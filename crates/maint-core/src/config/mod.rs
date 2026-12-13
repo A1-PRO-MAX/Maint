@@ -8,12 +8,12 @@ pub mod prefix_trie;
 pub mod session_cfg;
 pub mod telemetry_cfg;
 
-pub use catalog::{HomePaths, OutPaths, ProxySetupPaths, RepoPaths, DEFAULT_OUT_DIR};
+pub use catalog::{DEFAULT_OUT_DIR, HomePaths, OutPaths, ProxySetupPaths, RepoPaths};
 pub use catalog_overrides::{
-    AgentCatalogOverrideCfg, CatalogOverridesDoc, CleanCatalogOverrideCfg,
-    ElevationRegistryOverrideCfg, GovernanceMatrixOverrideCfg, PortAppRuleOverrideSpec,
-    ProxyStackCatalogOverrideCfg, ProxyStackOverrideSpec, ToolchainProbeSpec,
-    CATALOG_OVERRIDES_SCHEMA,
+    AgentCatalogOverrideCfg, CATALOG_OVERRIDES_SCHEMA, CatalogOverridesDoc,
+    CleanCatalogOverrideCfg, ElevationRegistryOverrideCfg, GovernanceMatrixOverrideCfg,
+    PortAppRuleOverrideSpec, ProxyStackCatalogOverrideCfg, ProxyStackOverrideSpec,
+    ToolchainProbeSpec,
 };
 
 use crate::error::Result;
@@ -29,24 +29,17 @@ pub use logging_cfg::{
     LifecycleCfg, LoggingPolicy, ObservabilityConfig, ThirdPartyLogCfg, WinEventLogCfg,
 };
 pub use network_cfg::{
-    classify_observed_listener, detect_proxy_stack_for_process, BandInfo, BandPlanEntry,
-    ClientBindingFormat, ClientPortBinding, DetectedProxyEndpoint, DnsDohConfig, DnsHealthState,
-    DohEndpointSet, DohRotationCfg, EphemeralPolicies, ExternalDynamicSvc, NetworkConfig,
-    NormalizedPortEntry, NormalizedPortMap, NormalizedPortSummary, PortAppCategory,
-    PortClassification, PortRole, PortsBridges, PortsConfig, ProxyTransportKind, RegisteredService,
-    RetiredPort, WslPortProxyCfg,
+    BandInfo, BandPlanEntry, ClientBindingFormat, ClientPortBinding, DetectedProxyEndpoint,
+    DnsDohConfig, DnsHealthState, DohEndpointSet, DohRotationCfg, EphemeralPolicies,
+    ExternalDynamicSvc, NetworkConfig, NormalizedPortEntry, NormalizedPortMap,
+    NormalizedPortSummary, PortAppCategory, PortClassification, PortRole, PortsBridges,
+    PortsConfig, ProxyTransportKind, RegisteredService, RetiredPort, WslPortProxyCfg,
+    classify_observed_listener, detect_proxy_stack_for_process,
 };
 pub use policy::{
-    parse_https_probe_target, AgentAdapterSpec, AgentStorageGovCfg, AppLogRetentionCfg, AutoGcCfg,
-    CleanBehaviorCfg, CliLeakCategoryRule, CompanionLivenessProbeSpec, CompanionSupervisorSpec,
+    AgentAdapterSpec, AgentStorageGovCfg, AppLogRetentionCfg, AutoGcCfg, CleanBehaviorCfg,
+    CliLeakCategoryRule, CompanionLivenessProbeSpec, CompanionSupervisorSpec,
     CompanionWatchReloadCfg, ContextGovCfg, CustomCommandMeasureSpec, CustomProjectMarkerSpec,
-    DaemonScheduleCfg, DeployPipelineCfg, DohDefaultsCfg, DohGuardPolicyCfg, HardwareGuardCfg,
-    HotReloadCfg, HttpClientPolicyCfg, HttpsProbeCfg, HttpsProbeTarget, InferenceGovCfg,
-    LedgerCategoryRuleSpec, LocaleTriplet, McpProfileCfg, MemoryBridgeCfg, MonitoredPluginSpec,
-    NetworkLogRotationCfg, NetworkProfileCfg, OrphanPruneRuleSpec, PluginProbeSpec, Policy,
-    ProcessIsolationCfg, RuntimeMonCfg, RuntimePoolsCfg, ScanZoneCfg, ScheduledTaskTemplateSpec,
-    SupervisorPolicyCfg, SystemTuningCfg, TaskEventTriggerSpec, TaskHealthPolicyCfg,
-    TasksCatalogCfg, ThresholdsCfg, WorkspaceAliasCfg, WslCleanCfg, WslCleanRuleSpec, WslGovCfg,
     DEFAULT_A1_DAYS, DEFAULT_A6_MIN_REPORT_MB, DEFAULT_AGENT_HEALTHY_ALL_DISK_GB,
     DEFAULT_AGENT_HEALTHY_RECLAIMABLE_SAFE_MB, DEFAULT_AGENT_HEALTHY_UNCOMPRESSED_COLD_MB,
     DEFAULT_CARGO_BUCKET_MIN_REPORT_MB, DEFAULT_CARGO_CAP_GREEN_MB, DEFAULT_CARGO_CAP_RED_MB,
@@ -70,59 +63,50 @@ pub use policy::{
     DEFAULT_TIER1_MAX_ITEM_GB, DEFAULT_TREND_MAX_ROWS, DEFAULT_TREND_MIN_INTERVAL_SEC,
     DEFAULT_TRIAGE_CLEANABLE_TRIGGER_MB, DEFAULT_USN_NOISE_SUBSTRINGS, DEFAULT_WATERMARK_RED_GB,
     DEFAULT_WATERMARK_RED_PCT, DEFAULT_WATERMARK_YELLOW_GB, DEFAULT_WATERMARK_YELLOW_PCT,
-    DEFAULT_WSL_PROXY_SCRIPT,
+    DEFAULT_WSL_PROXY_SCRIPT, DaemonScheduleCfg, DeployPipelineCfg, DohDefaultsCfg,
+    DohGuardPolicyCfg, HardwareGuardCfg, HotReloadCfg, HttpClientPolicyCfg, HttpsProbeCfg,
+    HttpsProbeTarget, InferenceGovCfg, LedgerCategoryRuleSpec, LocaleTriplet, McpProfileCfg,
+    MemoryBridgeCfg, MonitoredPluginSpec, NetworkLogRotationCfg, NetworkProfileCfg,
+    OrphanPruneRuleSpec, PluginProbeSpec, Policy, ProcessIsolationCfg, RuntimeMonCfg,
+    RuntimePoolsCfg, ScanZoneCfg, ScheduledTaskTemplateSpec, SupervisorPolicyCfg, SystemTuningCfg,
+    TaskEventTriggerSpec, TaskHealthPolicyCfg, TasksCatalogCfg, ThresholdsCfg, WorkspaceAliasCfg,
+    WslCleanCfg, WslCleanRuleSpec, WslGovCfg, parse_https_probe_target,
 };
 pub use prefix_trie::PathPrefixTrie;
 pub use session_cfg::{
-    default_agent_catalog_doc, load_agent_catalog_doc, validate_readonly_select_sql,
     AdapterOverrideSpec, AgentCatalogDoc, AgentParserSpec, AgentTierPolicySpec, ArchiveVaultCfg,
     GatewayInteropProfileCfg, ProtobufWireMapSpec, ReclaimRuleOverrideSpec,
     SessionAutoLifecycleCfg, SessionGovernanceCfg, SessionLifecyclePreset, SessionReclaimRuleSpec,
-    SqliteSessionQuerySpec, SubAgentGcCfg,
+    SqliteSessionQuerySpec, SubAgentGcCfg, default_agent_catalog_doc, load_agent_catalog_doc,
+    validate_readonly_select_sql,
 };
 pub use telemetry_cfg::{
-    DigestPushCfg, DigestWebhookSpec, TelemetryDigestCfg, DEFAULT_DIGEST_PIPE_NAME,
-    DEFAULT_DIGEST_SSE_BIND, DEFAULT_DIGEST_SSE_PORT,
+    DEFAULT_DIGEST_PIPE_NAME, DEFAULT_DIGEST_SSE_BIND, DEFAULT_DIGEST_SSE_PORT, DigestPushCfg,
+    DigestWebhookSpec, TelemetryDigestCfg,
 };
 
 #[inline]
 #[must_use]
 pub fn or_pos_f64(val: f64, default: f64) -> f64 {
-    if val > 0.0 {
-        val
-    } else {
-        default
-    }
+    if val > 0.0 { val } else { default }
 }
 
 #[inline]
 #[must_use]
 pub fn or_pos_u32(val: u32, default: u32) -> u32 {
-    if val > 0 {
-        val
-    } else {
-        default
-    }
+    if val > 0 { val } else { default }
 }
 
 #[inline]
 #[must_use]
 pub fn or_pos_u64(val: u64, default: u64) -> u64 {
-    if val > 0 {
-        val
-    } else {
-        default
-    }
+    if val > 0 { val } else { default }
 }
 
 #[inline]
 #[must_use]
 pub fn or_pos_usize(val: usize, default: usize) -> usize {
-    if val > 0 {
-        val
-    } else {
-        default
-    }
+    if val > 0 { val } else { default }
 }
 
 /// Deserialize a merged `serde_json::Value` through the canonical `StrRead` JSON parser,
@@ -142,17 +126,18 @@ pub fn expand_env_vars(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len() + 32);
     let mut i = 0usize;
     while i < bytes.len() {
-        if bytes[i] == b'%' {
-            if let Some(rel_end) = raw[i + 1..].find('%') {
-                let end = i + 1 + rel_end;
-                let key = &raw[i + 1..end];
-                if !key.is_empty() && !key.contains(['\\', '/', ' ']) {
-                    if let Some(val) = lookup_env_ci(key) {
-                        out.push_str(&val);
-                        i = end + 1;
-                        continue;
-                    }
-                }
+        if bytes[i] == b'%'
+            && let Some(rel_end) = raw[i + 1..].find('%')
+        {
+            let end = i + 1 + rel_end;
+            let key = &raw[i + 1..end];
+            if !key.is_empty()
+                && !key.contains(['\\', '/', ' '])
+                && let Some(val) = lookup_env_ci(key)
+            {
+                out.push_str(&val);
+                i = end + 1;
+                continue;
             }
         }
         if let Some(ch) = raw[i..].chars().next() {
@@ -264,10 +249,10 @@ pub fn merge_json_overlay(base: &mut Value, overlay: Value) {
 /// Read JSON from `base_path`, stripping optional UTF-8 BOM, and deep-merge any sibling `*.local.json` overlay.
 pub fn load_json_with_local_overlay(base_path: &Path) -> Result<Value> {
     let mut root: Value = crate::sync::read_json_no_bom(base_path)?;
-    if let Some(local_p) = local_overlay_path(base_path) {
-        if let Some(overlay) = read_optional_overlay(&local_p)? {
-            merge_json_overlay(&mut root, overlay);
-        }
+    if let Some(local_p) = local_overlay_path(base_path)
+        && let Some(overlay) = read_optional_overlay(&local_p)?
+    {
+        merge_json_overlay(&mut root, overlay);
     }
     Ok(root)
 }
@@ -280,7 +265,7 @@ pub fn read_optional_overlay(path: &Path) -> Result<Option<Value>> {
         Err(crate::MaintError::IoPath { source, .. })
             if source.kind() == std::io::ErrorKind::NotFound =>
         {
-            return Ok(None)
+            return Ok(None);
         }
         Err(err) => return Err(err),
     };
@@ -333,12 +318,10 @@ mod overlay_tests {
             .join(crate::config::catalog::FILE_POLICY_LOCAL_JSON);
         for invalid in ["{", "null", "[]", "false"] {
             assert!(crate::sync::write_atomic_utf8(&local, invalid).is_ok());
-            assert!(crate::pool::update_config_local_overlay(
-                &base,
-                &[("/key", true.into())],
-                false
-            )
-            .is_err());
+            assert!(
+                crate::pool::update_config_local_overlay(&base, &[("/key", true.into())], false)
+                    .is_err()
+            );
             assert!(crate::pool::reset_config_local_overlay(&base, &["/key"]).is_err());
             assert_eq!(
                 crate::sync::read_utf8_no_bom(&local).ok().as_deref(),
@@ -397,11 +380,13 @@ mod overlay_tests {
             }
         });
         assert!(std::fs::write(cfg_dir.join("logging-policy.json"), base_log.to_string()).is_ok());
-        assert!(std::fs::write(
-            cfg_dir.join("logging-policy.local.json"),
-            local_log.to_string()
-        )
-        .is_ok());
+        assert!(
+            std::fs::write(
+                cfg_dir.join("logging-policy.local.json"),
+                local_log.to_string()
+            )
+            .is_ok()
+        );
 
         let lp = LoggingPolicy::load_or_default(td.path());
         assert!(lp.distill.enabled);

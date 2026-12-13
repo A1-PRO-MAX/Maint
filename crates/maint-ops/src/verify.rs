@@ -1,10 +1,10 @@
+use maint_core::TempStageDir;
 use maint_core::config::catalog;
 use maint_core::error::MaintError;
-use maint_core::TempStageDir;
 use maint_win32::hidden_command;
 use maint_win32::network_win::query_best_ipv4_interface_index;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -450,29 +450,6 @@ pub fn run_verify_prod(opts: &VerifyProdOpts) -> anyhow::Result<VerifyProdReport
                 );
             }
         }
-        let cl_path = home.join("CHANGELOG.md");
-        if cl_path.is_file() {
-            if let Ok(cl_raw) = maint_core::sync::read_utf8_no_bom(&cl_path) {
-                let lint_rep = maint_core::lint_changelog_text(&cl_raw, None);
-                check(
-                    lint_rep.ok,
-                    format!(
-                        "CHANGELOG.md lint failed in {}: {}",
-                        cl_path.display(),
-                        lint_rep.errors.join("; ")
-                    ),
-                );
-                let has_cur_sec =
-                    maint_core::extract_version_section(&cl_raw, expected_ver).is_some();
-                check(
-                    has_cur_sec,
-                    format!(
-                        "CHANGELOG.md must contain section for deployed version {expected_str}"
-                    ),
-                );
-            }
-        }
-
         let hp = maint_core::HomePaths::new(home);
         let rel_dir = hp.releases_dir();
         let ledger_p = hp.deployments_ledger();
@@ -793,31 +770,29 @@ pub fn run_verify_prod(opts: &VerifyProdOpts) -> anyhow::Result<VerifyProdReport
                 !u_lkg && !s_lkg,
                 "Resident daemon reports hotReloadLkg=true after deploy/verify".to_owned(),
             );
-            if verify_runtime_ver {
-                if let Some(expected_ver) = manifest_version {
-                    let expected_str = expected_ver.to_string();
-                    let u_ver = dv
-                        .pointer("/userDaemon/snapshot/version")
+            if verify_runtime_ver && let Some(expected_ver) = manifest_version {
+                let expected_str = expected_ver.to_string();
+                let u_ver = dv
+                    .pointer("/userDaemon/snapshot/version")
+                    .and_then(Value::as_str);
+                check(
+                    u_ver == Some(expected_str.as_str()),
+                    format!(
+                        "Running userDaemon version `{:?}` mismatches deployed `{expected_str}`",
+                        u_ver
+                    ),
+                );
+                if expect_sys {
+                    let s_ver = dv
+                        .pointer("/sysDaemon/snapshot/version")
                         .and_then(Value::as_str);
                     check(
-                        u_ver == Some(expected_str.as_str()),
+                        s_ver == Some(expected_str.as_str()),
                         format!(
-                            "Running userDaemon version `{:?}` mismatches deployed `{expected_str}`",
-                            u_ver
+                            "Running sysDaemon version `{:?}` mismatches deployed `{expected_str}`",
+                            s_ver
                         ),
                     );
-                    if expect_sys {
-                        let s_ver = dv
-                            .pointer("/sysDaemon/snapshot/version")
-                            .and_then(Value::as_str);
-                        check(
-                            s_ver == Some(expected_str.as_str()),
-                            format!(
-                                "Running sysDaemon version `{:?}` mismatches deployed `{expected_str}`",
-                                s_ver
-                            ),
-                        );
-                    }
                 }
             }
         }
@@ -969,10 +944,11 @@ mod tests {
         assert!(rep.is_ok());
         if let Ok(r) = rep {
             assert!(!r.ok);
-            assert!(r
-                .errors
-                .iter()
-                .any(|e| e.contains("SHA-256") || e.contains("Missing deployed version dossier")));
+            assert!(
+                r.errors.iter().any(
+                    |e| e.contains("SHA-256") || e.contains("Missing deployed version dossier")
+                )
+            );
         }
     }
 }

@@ -1,28 +1,29 @@
-use crate::bench::{run_bench_gate, BenchGateOpts};
+use crate::bench::{BenchGateOpts, run_bench_gate};
 use crate::changelog::{
     build_artifact_deltas_map, collect_change_summary, collect_repo_commits,
     extract_bench_highlights, resolve_prev_binary_refs, resolve_prev_release_tag,
     write_dossier_files,
 };
+use crate::changelog_core::extract_version_section;
 use crate::changelog_gen::{
-    classify_bump_from_commits_and_diff, compose_release_body_with_diff,
-    compose_release_body_with_diff_localized, extract_unreleased_body, BumpClassificationReport,
-    RecommendedBump,
+    BumpClassificationReport, RecommendedBump, classify_bump_from_commits_and_diff,
+    compose_release_body_with_diff, compose_release_body_with_diff_localized,
+    extract_unreleased_body,
 };
 use crate::release_report::{
-    parse_cargo_test_summary, CheckStatus, ReleaseBenchSummary, ReleaseDossier,
-    VerificationGateEntry,
+    CheckStatus, ReleaseBenchSummary, ReleaseDossier, VerificationGateEntry,
+    parse_cargo_test_summary,
 };
 use crate::version_bump::{
-    compute_next_version, read_workspace_version, stamp_changelog_with_notes,
-    write_workspace_version_atomic, BumpIntent,
+    BumpIntent, compute_next_version, read_workspace_version, stamp_changelog_with_notes,
+    write_workspace_version_atomic,
 };
 use crate::zip_bundle::write_directory_zip;
 use maint_core::error::MaintError;
 use maint_core::sync::{read_utf8_no_bom, write_atomic_utf8};
-use maint_core::{extract_version_section, sha256_hex_file, SemVer3};
+use maint_core::{SemVer3, sha256_hex_file};
 use maint_ops::deploy::{
-    build_manifest_value, detect_target_toolchain, run_deploy, DeployOpts, DeployReport,
+    DeployOpts, DeployReport, build_manifest_value, detect_target_toolchain, run_deploy,
 };
 use maint_win32::hidden_command;
 use serde::Serialize;
@@ -286,12 +287,11 @@ fn resolve_target_release_dir(repo_root: &Path) -> anyhow::Result<PathBuf> {
         .current_dir(repo_root)
         .args(["metadata", "--no-deps", "--format-version", "1"])
         .output()?;
-    if out.status.success() {
-        if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&out.stdout) {
-            if let Some(td) = v.get("target_directory").and_then(|x| x.as_str()) {
-                return Ok(PathBuf::from(td).join("release"));
-            }
-        }
+    if out.status.success()
+        && let Ok(v) = serde_json::from_slice::<serde_json::Value>(&out.stdout)
+        && let Some(td) = v.get("target_directory").and_then(|x| x.as_str())
+    {
+        return Ok(PathBuf::from(td).join("release"));
     }
     Ok(repo_root.join("target").join("release"))
 }
@@ -1020,11 +1020,13 @@ mod tests {
         let Ok(td) = tempfile::tempdir() else {
             return;
         };
-        assert!(fs::write(
-            td.path().join("Cargo.toml"),
-            "[workspace.package]\nversion = \"0.14.4\"\n"
-        )
-        .is_ok());
+        assert!(
+            fs::write(
+                td.path().join("Cargo.toml"),
+                "[workspace.package]\nversion = \"0.14.4\"\n"
+            )
+            .is_ok()
+        );
         assert!(fs::write(td.path().join("CHANGELOG.md"), "## [Unreleased]\n").is_ok());
         let opts = ReleaseOpts {
             reuse_prebuilt_bins: true,

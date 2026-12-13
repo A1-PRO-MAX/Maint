@@ -1,18 +1,19 @@
 pub(crate) use maint_ops::mcp::{
-    compute_exposure_context, record_startup_exe_sig, McpExposureContext, McpExposureProfile,
+    McpExposureContext, McpExposureProfile, compute_exposure_context, record_startup_exe_sig,
 };
 
 use maint_core::{
-    rpc_err, ExecutionContext, ExposurePolicy, ExposureTier, MaintError, StreamFrameKind,
-    StreamSink, MAX_MCP_STDIO_LINE_BYTES,
+    ExecutionContext, ExposurePolicy, ExposureTier, MaintError, StreamFrameKind, StreamSink,
+    rpc_err,
 };
-use maint_ops::mcp::{process_mcp_request_with_subscriptions_and_ctx, McpRequestSession};
+use maint_ops::mcp::{McpRequestSession, process_mcp_request_with_subscriptions_and_ctx};
+use maint_protocol::MAX_MCP_STDIO_LINE_BYTES;
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::io::{self, BufRead, BufWriter, Stdout, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 
 fn exe_visibility_key(ctx: &McpExposureContext) -> (bool, bool, bool, bool) {
     (
@@ -135,7 +136,7 @@ impl StreamSink for McpStdioProgressSink {
     }
 
     fn should_cancel(&self) -> bool {
-        self.cancel.load(Ordering::Acquire) || maint_win32::stop_requested()
+        self.cancel.load(Ordering::Acquire) || maint_ops::services::stop_requested()
     }
 
     fn emit_frame_value(
@@ -250,10 +251,10 @@ impl CancelRegistry {
 
     #[inline(never)]
     fn cancel(&self, key: &str) {
-        if let Ok(map) = self.inner.lock() {
-            if let Some(flag) = map.get(key) {
-                flag.store(true, Ordering::Release);
-            }
+        if let Ok(map) = self.inner.lock()
+            && let Some(flag) = map.get(key)
+        {
+            flag.store(true, Ordering::Release);
         }
     }
 
@@ -338,10 +339,7 @@ pub(crate) fn run_mcp_serve(
 
     let mut last_ctx = compute_exposure_context(main_dir, profile_override);
     let mut subscribed_uris: BTreeSet<String> = BTreeSet::new();
-    #[cfg(feature = "telemetry-digest")]
-    let mut last_push_seq = maint_analytics::telemetry_digest::read_latest_push_seq(out_dir);
-    #[cfg(not(feature = "telemetry-digest"))]
-    let mut last_push_seq = 0_u64;
+    let mut last_push_seq = maint_ops::services::read_latest_push_seq(out_dir);
 
     while let Ok(frame) = rx.recv() {
         match frame {

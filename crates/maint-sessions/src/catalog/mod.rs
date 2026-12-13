@@ -4,16 +4,19 @@
 pub mod schema;
 
 pub use schema::{
-    open_sessions_catalog, open_sessions_catalog_readonly, sessions_catalog_db_path,
-    SESSIONS_CATALOG_SCHEMA_VERSION,
+    SESSIONS_CATALOG_SCHEMA_VERSION, open_sessions_catalog, open_sessions_catalog_readonly,
+    sessions_catalog_db_path,
 };
 
+/// Opaque SQLite catalog connection handle owned by `maint-sessions` so upper layers never import `rusqlite` directly.
+pub type SessionsDbConn = rusqlite::Connection;
+
 use crate::antigravity::protobuf_db::SessionIndexRow;
-use crate::core::{read_distilled_gz, DistilledDigest};
+use crate::core::{DistilledDigest, read_distilled_gz};
 use crate::usage_ledger::now_unix_secs;
-use maint_core::error::{MaintError, Result};
 use maint_core::FastHashMap;
-use rusqlite::{params, Connection};
+use maint_core::error::{MaintError, Result};
+use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -233,10 +236,10 @@ pub fn save_parse_cache_diff_lru(
                  last_access_epoch=excluded.last_access_epoch",
         )?;
         for (k, v) in cache {
-            if let Some(prev) = baseline {
-                if prev.get(k) == Some(v) {
-                    continue;
-                }
+            if let Some(prev) = baseline
+                && prev.get(k) == Some(v)
+            {
+                continue;
             }
             if let Ok(raw) = serde_json::to_string(v) {
                 if existing
@@ -761,13 +764,13 @@ pub fn export_normalized_ir_jsonl(con: &Connection, dest: &Path) -> Result<usize
          FROM v_normalized_sessions
          ORDER BY last_modified_ts DESC",
     )?;
-    if let Some(parent) = dest.parent() {
-        if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent).map_err(|source| MaintError::IoPath {
-                path: parent.to_path_buf(),
-                source,
-            })?;
-        }
+    if let Some(parent) = dest.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent).map_err(|source| MaintError::IoPath {
+            path: parent.to_path_buf(),
+            source,
+        })?;
     }
     let tmp = dest.with_extension("jsonl.tmp");
     let file = std::fs::File::create(&tmp).map_err(|source| MaintError::IoPath {

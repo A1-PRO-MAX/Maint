@@ -1,11 +1,11 @@
 use super::redact::{
-    for_each_md_heading, for_each_rel_file, for_each_symbol_err, for_each_win_path,
-    redact_secret_text, CompactTurn,
+    CompactTurn, for_each_md_heading, for_each_rel_file, for_each_symbol_err, for_each_win_path,
+    redact_secret_text,
 };
+use flate2::Compression;
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
-use flate2::Compression;
-use maint_core::config::{expand_env_vars, Policy, WorkspaceAliasCfg};
+use maint_core::config::{Policy, WorkspaceAliasCfg, expand_env_vars};
 use maint_core::error::Result;
 use maint_core::logging::parse_utc_datetime as parse_utc_flex;
 use maint_core::math::percent_decode;
@@ -147,10 +147,10 @@ fn get_prepared_norm(cfg: &WorkspaceNormCfg) -> Arc<PreparedNormCfg> {
         OnceLock::new();
     let key = norm_cfg_hash(cfg);
     let pool = CACHE.get_or_init(|| Mutex::new(maint_core::pool::BoundedLruCache::new(8)));
-    if let Ok(mut guard) = pool.lock() {
-        if let Some(hit) = guard.get(&key) {
-            return hit;
-        }
+    if let Ok(mut guard) = pool.lock()
+        && let Some(hit) = guard.get(&key)
+    {
+        return hit;
     }
     let aliases = cfg
         .aliases
@@ -228,12 +228,12 @@ impl WorkspaceNormCfg {
                 extra_roots.push(s);
             }
         }
-        if let Ok(plane) = maint_core::global_config_plane_pool().snapshot_for(main_dir) {
-            if plane.network.profile.enabled || plane.network.is_ports_configured() {
-                let setup = plane.network.resolved_proxy_setup_dir_in(main_dir);
-                if setup.exists() {
-                    extra_roots.push(setup.display().to_string());
-                }
+        if let Ok(plane) = maint_core::global_config_plane_pool().snapshot_for(main_dir)
+            && (plane.network.profile.enabled || plane.network.is_ports_configured())
+        {
+            let setup = plane.network.resolved_proxy_setup_dir_in(main_dir);
+            if setup.exists() {
+                extra_roots.push(setup.display().to_string());
             }
         }
         let mut aliases: Vec<WorkspaceAliasCfg> = policy
@@ -306,11 +306,7 @@ impl WorkspaceNormCfg {
 #[must_use]
 pub fn parse_ts_i64(n: i64) -> f64 {
     let f = n as f64;
-    if f > 1e12 {
-        f / 1000.0
-    } else {
-        f
-    }
+    if f > 1e12 { f / 1000.0 } else { f }
 }
 
 #[must_use]
@@ -877,10 +873,11 @@ pub struct DistilledDigest {
 
 /// Write compacted V3 dialogue digest atomically as `<out>.json.gz`.
 pub fn write_distilled_gz(digest: &DistilledDigest, out_gz: &Path) -> Result<()> {
-    if let Some(parent) = out_gz.parent() {
-        if !parent.as_os_str().is_empty() && !parent.exists() {
-            std::fs::create_dir_all(parent)?;
-        }
+    if let Some(parent) = out_gz.parent()
+        && !parent.as_os_str().is_empty()
+        && !parent.exists()
+    {
+        std::fs::create_dir_all(parent)?;
     }
     let tmp_path = out_gz.with_extension("tmp");
     {

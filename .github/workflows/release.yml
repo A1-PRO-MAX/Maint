@@ -149,6 +149,8 @@ jobs:
           if ($pdbs.Count -gt 0) { throw "Forbidden .pdb debug artifacts in ${rel}: $($pdbs -join ', ')" }
           .\target\release\maint.exe docs-verify --setup-dir . --format json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $runnerExe docs-verify --setup-dir . --format json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & $runnerExe changelog lint --strict-version --format json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $baseline = Get-Content -LiteralPath 'benches/baseline.json' -Raw | ConvertFrom-Json

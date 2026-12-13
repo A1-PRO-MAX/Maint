@@ -1,11 +1,11 @@
 //! Bounded kernel object, regex, buffer, and hot-reload configuration snapshot pools.
 
+use crate::FastHashMap;
 use crate::config::{
-    load_agent_catalog_doc, local_overlay_path, AgentCatalogDoc, LoggingPolicy, Policy,
+    AgentCatalogDoc, LoggingPolicy, Policy, load_agent_catalog_doc, local_overlay_path,
 };
 use crate::error::{MaintError, Result};
 use crate::sync::sha256_hex_file;
-use crate::FastHashMap;
 #[cfg(feature = "regex-rules")]
 use regex::Regex;
 use serde::Serialize;
@@ -232,11 +232,11 @@ impl RegexPool {
     }
 
     pub fn get_or_compile(&self, pattern: &str) -> Result<CompiledRegex> {
-        if let Ok(guard) = self.cache.read() {
-            if let Some(hit) = guard.get(pattern) {
-                self.hits.fetch_add(1, Ordering::Relaxed);
-                return Ok(hit.clone());
-            }
+        if let Ok(guard) = self.cache.read()
+            && let Some(hit) = guard.get(pattern)
+        {
+            self.hits.fetch_add(1, Ordering::Relaxed);
+            return Ok(hit.clone());
         }
         self.misses.fetch_add(1, Ordering::Relaxed);
         #[cfg(feature = "regex-rules")]
@@ -338,11 +338,11 @@ impl<T: Default, F: Fn() -> T> ObjectPool<T, F> {
         if (self.retain_check)(&item) {
             (self.reset)(&mut item);
             let cap = self.max_slots.load(Ordering::Relaxed);
-            if let Ok(mut g) = self.slots.lock() {
-                if g.len() < cap {
-                    g.push(item);
-                    return;
-                }
+            if let Ok(mut g) = self.slots.lock()
+                && g.len() < cap
+            {
+                g.push(item);
+                return;
             }
         }
         self.evictions.fetch_add(1, Ordering::Relaxed);
@@ -504,11 +504,11 @@ impl Drop for PooledByteBuf<'_> {
                     v.resize(self.pool.buf_capacity, 0);
                 }
                 let max_s = self.pool.max_slots.load(Ordering::Relaxed);
-                if let Ok(mut g) = self.pool.slots.lock() {
-                    if g.len() < max_s {
-                        g.push(v);
-                        return;
-                    }
+                if let Ok(mut g) = self.pool.slots.lock()
+                    && g.len() < max_s
+                {
+                    g.push(v);
+                    return;
                 }
             }
             self.pool.evictions.fetch_add(1, Ordering::Relaxed);
@@ -696,40 +696,38 @@ impl<T> ConfigSnapshotCache<T> {
         loader: impl FnOnce() -> Result<T>,
     ) -> Result<CachedSnapshot<T>> {
         let stat_sig = files_stat_sig(watch_paths);
-        if !bypass_stat {
-            if let Ok(guard) = self.entries.read() {
-                if let Some(ent) = guard.get(key) {
-                    if ent.stat_sig == stat_sig {
-                        let seq = self.access_seq.fetch_add(1, Ordering::Relaxed);
-                        ent.last_access.store(seq, Ordering::Relaxed);
-                        self.hits.fetch_add(1, Ordering::Relaxed);
-                        return Ok(ent.snapshot.clone());
-                    }
-                }
-            }
+        if !bypass_stat
+            && let Ok(guard) = self.entries.read()
+            && let Some(ent) = guard.get(key)
+            && ent.stat_sig == stat_sig
+        {
+            let seq = self.access_seq.fetch_add(1, Ordering::Relaxed);
+            ent.last_access.store(seq, Ordering::Relaxed);
+            self.hits.fetch_add(1, Ordering::Relaxed);
+            return Ok(ent.snapshot.clone());
         }
 
         let content_fp = files_content_sha(watch_paths);
         let mut refresh_hit: Option<CachedSnapshot<T>> = None;
         if !bypass_stat {
-            if let Ok(guard) = self.entries.read() {
-                if let Some(ent) = guard.get(key) {
-                    if ent.snapshot.fingerprint == content_fp && !ent.snapshot.loaded_from_lkg {
-                        refresh_hit = Some(ent.snapshot.clone());
-                    }
-                }
+            if let Ok(guard) = self.entries.read()
+                && let Some(ent) = guard.get(key)
+                && ent.snapshot.fingerprint == content_fp
+                && !ent.snapshot.loaded_from_lkg
+            {
+                refresh_hit = Some(ent.snapshot.clone());
             }
             if let Some(snap) = refresh_hit {
-                if let Ok(mut wguard) = self.entries.write() {
-                    if let Some(ent) = wguard.get_mut(key) {
-                        if ent.snapshot.fingerprint == content_fp && !ent.snapshot.loaded_from_lkg {
-                            ent.stat_sig = stat_sig;
-                            let seq = self.access_seq.fetch_add(1, Ordering::Relaxed);
-                            ent.last_access.store(seq, Ordering::Relaxed);
-                            self.hits.fetch_add(1, Ordering::Relaxed);
-                            return Ok(ent.snapshot.clone());
-                        }
-                    }
+                if let Ok(mut wguard) = self.entries.write()
+                    && let Some(ent) = wguard.get_mut(key)
+                    && ent.snapshot.fingerprint == content_fp
+                    && !ent.snapshot.loaded_from_lkg
+                {
+                    ent.stat_sig = stat_sig;
+                    let seq = self.access_seq.fetch_add(1, Ordering::Relaxed);
+                    ent.last_access.store(seq, Ordering::Relaxed);
+                    self.hits.fetch_add(1, Ordering::Relaxed);
+                    return Ok(ent.snapshot.clone());
                 }
                 self.hits.fetch_add(1, Ordering::Relaxed);
                 return Ok(snap);
@@ -744,15 +742,15 @@ impl<T> ConfigSnapshotCache<T> {
                     .write()
                     .map_err(|_| MaintError::InvalidConfig("config cache poisoned".to_owned()))?;
                 let cap = self.max_entries.load(Ordering::Relaxed);
-                if !guard.contains_key(key) && guard.len() >= cap {
-                    if let Some(victim) = guard
+                if !guard.contains_key(key)
+                    && guard.len() >= cap
+                    && let Some(victim) = guard
                         .iter()
                         .min_by_key(|(_, e)| e.last_access.load(Ordering::Relaxed))
                         .map(|(k, _)| k.clone())
-                    {
-                        guard.remove(&victim);
-                        self.evictions.fetch_add(1, Ordering::Relaxed);
-                    }
+                {
+                    guard.remove(&victim);
+                    self.evictions.fetch_add(1, Ordering::Relaxed);
                 }
                 let next_gen = guard
                     .get(key)
@@ -776,13 +774,13 @@ impl<T> ConfigSnapshotCache<T> {
                 Ok(snap)
             }
             Err(err) => {
-                if let Ok(mut guard) = self.entries.write() {
-                    if let Some(prev) = guard.get_mut(key) {
-                        prev.stat_sig = stat_sig;
-                        prev.snapshot.loaded_from_lkg = true;
-                        prev.snapshot.last_error = Some(err.to_string());
-                        return Ok(prev.snapshot.clone());
-                    }
+                if let Ok(mut guard) = self.entries.write()
+                    && let Some(prev) = guard.get_mut(key)
+                {
+                    prev.stat_sig = stat_sig;
+                    prev.snapshot.loaded_from_lkg = true;
+                    prev.snapshot.last_error = Some(err.to_string());
+                    return Ok(prev.snapshot.clone());
                 }
                 Err(err)
             }
@@ -790,10 +788,10 @@ impl<T> ConfigSnapshotCache<T> {
     }
 
     pub fn invalidate(&self, key: &Path) {
-        if let Ok(mut guard) = self.entries.write() {
-            if guard.remove(key).is_some() {
-                self.evictions.fetch_add(1, Ordering::Relaxed);
-            }
+        if let Ok(mut guard) = self.entries.write()
+            && guard.remove(key).is_some()
+        {
+            self.evictions.fetch_add(1, Ordering::Relaxed);
         }
     }
 
@@ -1023,11 +1021,12 @@ pub fn apply_json_pointer_value(
             "expected JSON object at target parent".to_owned(),
         ));
     };
-    if merge_objects && value.is_object() {
-        if let Some(existing) = map.get_mut(last).filter(|v| v.is_object()) {
-            crate::config::merge_json_overlay(existing, value);
-            return Ok(());
-        }
+    if merge_objects
+        && value.is_object()
+        && let Some(existing) = map.get_mut(last).filter(|v| v.is_object())
+    {
+        crate::config::merge_json_overlay(existing, value);
+        return Ok(());
     }
     map.insert(last.clone(), value);
     Ok(())
@@ -1283,10 +1282,10 @@ pub fn scope_map_bounded<T: Sync, R: Send>(items: &[T], f: &(dyn Fn(&T) -> R + S
                     }
                     local.push((idx, f(&items[idx])));
                 }
-                if !local.is_empty() {
-                    if let Ok(mut guard) = results.lock() {
-                        guard.extend(local);
-                    }
+                if !local.is_empty()
+                    && let Ok(mut guard) = results.lock()
+                {
+                    guard.extend(local);
                 }
             });
         }
@@ -1355,11 +1354,13 @@ mod tests {
         let Ok(td) = tempfile::tempdir() else { return };
         let cfg_dir = td.path().join("config");
         assert!(fs::create_dir_all(&cfg_dir).is_ok());
-        assert!(fs::write(
-            cfg_dir.join("policy.json"),
-            r#"{"version":"2.0","system_drive":"C:"}"#
-        )
-        .is_ok());
+        assert!(
+            fs::write(
+                cfg_dir.join("policy.json"),
+                r#"{"version":"2.0","system_drive":"C:"}"#
+            )
+            .is_ok()
+        );
 
         let pool = ConfigSnapshotPool::new();
         let s1 = pool.snapshot_for(td.path());

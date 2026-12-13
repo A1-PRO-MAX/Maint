@@ -1,14 +1,14 @@
 use crate::constants::{
     NT_DEVICE_PREFIX, REG_APP_PATHS_SUBKEY, REG_FILESYSTEM_SUBKEY, REG_MEMORY_MGMT_SUBKEY,
-    REG_RUNONCE_SUBKEY, REG_RUN_SUBKEY, REG_SERVICES_SUBKEY, REG_SESSION_ENV_SUBKEY,
+    REG_RUN_SUBKEY, REG_RUNONCE_SUBKEY, REG_SERVICES_SUBKEY, REG_SESSION_ENV_SUBKEY,
     REG_SESSION_POWER_SUBKEY, REG_UNINSTALL_SUBKEY, REG_UNINSTALL_WOW64_SUBKEY,
 };
 use maint_core::config::expand_env_vars;
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::path::Path;
-use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WRITE};
 use winreg::RegKey;
+use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WRITE};
 
 /// Write string registry value only if absent or different, returning `true` on mutation.
 pub fn reg_set_str_if_diff(key: &RegKey, name: &str, want: &str) -> bool {
@@ -75,13 +75,12 @@ fn collect_uninstall_names_and_footprints(collect_extra_footprints: bool) -> Vec
                 if let Ok(pub_name) = app_key.get_value::<String, _>("Publisher") {
                     push_tok(&pub_name);
                 }
-                if let Ok(inst_loc) = app_key.get_value::<String, _>("InstallLocation") {
-                    if let Some(leaf) = Path::new(inst_loc.trim().trim_matches('"'))
+                if let Ok(inst_loc) = app_key.get_value::<String, _>("InstallLocation")
+                    && let Some(leaf) = Path::new(inst_loc.trim().trim_matches('"'))
                         .file_name()
                         .and_then(|s| s.to_str())
-                    {
-                        push_tok(leaf);
-                    }
+                {
+                    push_tok(leaf);
                 }
             }
         }
@@ -124,17 +123,18 @@ pub fn list_installed_app_footprints() -> Vec<String> {
             let Ok(sk) = svc_root.open_subkey_with_flags(&svc_name, KEY_READ) else {
                 continue;
             };
-            if let Ok(disp) = sk.get_value::<String, _>("DisplayName") {
-                if !disp.starts_with('@') {
-                    push_tok(&disp);
-                }
+            if let Ok(disp) = sk.get_value::<String, _>("DisplayName")
+                && !disp.starts_with('@')
+            {
+                push_tok(&disp);
             }
             if let Ok(img) = sk.get_value::<String, _>("ImagePath") {
                 let first = img.trim().trim_matches('"');
-                if !first.is_empty() && !first.to_ascii_lowercase().contains(r"\windows\") {
-                    if let Some(stem) = Path::new(first).file_stem().and_then(|s| s.to_str()) {
-                        push_tok(stem);
-                    }
+                if !first.is_empty()
+                    && !first.to_ascii_lowercase().contains(r"\windows\")
+                    && let Some(stem) = Path::new(first).file_stem().and_then(|s| s.to_str())
+                {
+                    push_tok(stem);
                 }
             }
         }
@@ -402,7 +402,7 @@ fn scan_orphan_registry_inner(max_samples: usize, include_tasks: bool) -> Orphan
             let resolved = if let Some(rest) = raw_exe.strip_prefix(NT_DEVICE_PREFIX) {
                 rest.to_owned()
             } else {
-                raw_exe.clone()
+                raw_exe
             };
             if resolved.to_ascii_lowercase().starts_with(&sys_root_low)
                 || is_unc_network_path(&resolved)
@@ -485,10 +485,8 @@ fn scan_orphan_registry_inner(max_samples: usize, include_tasks: bool) -> Orphan
     }
 
     #[cfg(feature = "win32-tasks")]
-    if include_tasks {
-        if let Ok(tasks) = crate::tasks::query_user_and_custom_tasks(&[]) {
-            scan_task_script_orphans(&tasks, max_samples, &mut sum);
-        }
+    if include_tasks && let Ok(tasks) = crate::tasks::query_user_and_custom_tasks(&[]) {
+        scan_task_script_orphans(&tasks, max_samples, &mut sum);
     }
     #[cfg(not(feature = "win32-tasks"))]
     let _ = include_tasks;

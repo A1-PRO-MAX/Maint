@@ -177,12 +177,16 @@ mod tests {
             assert_eq!(a.bg_args, vec!["audit", "--scope", "Quick"]);
         }
 
-        assert!(Args::try_parse_from(["maintd-user.exe", "-V"])
-            .err()
-            .is_some_and(|e| e.contains("maintd-user")));
-        assert!(Args::try_parse_from(["maintd-user.exe", "--help"])
-            .err()
-            .is_some_and(|e| e.contains("--bg-exec")));
+        assert!(
+            Args::try_parse_from(["maintd-user.exe", "-V"])
+                .err()
+                .is_some_and(|e| e.contains("maintd-user"))
+        );
+        assert!(
+            Args::try_parse_from(["maintd-user.exe", "--help"])
+                .err()
+                .is_some_and(|e| e.contains("--bg-exec"))
+        );
         assert!(Args::try_parse_from(["maintd-user.exe", "--home"]).is_err());
         assert!(Args::try_parse_from(["maintd-user.exe", "--bogus"]).is_err());
     }

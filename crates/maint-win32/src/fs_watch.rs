@@ -3,7 +3,7 @@
 
 use crate::companion::snapshot_watch_tree;
 use crate::os_env::to_wide_nul;
-use maint_core::config::{expand_env_vars, CompanionWatchReloadCfg};
+use maint_core::config::{CompanionWatchReloadCfg, expand_env_vars};
 use std::collections::{BTreeSet, HashSet};
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
@@ -12,11 +12,11 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use windows_sys::Win32::Foundation::{CloseHandle, ERROR_IO_PENDING, HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::Storage::FileSystem::{
-    CreateFileW, ReadDirectoryChangesW, FILE_ACTION_ADDED, FILE_ACTION_MODIFIED,
-    FILE_ACTION_REMOVED, FILE_ACTION_RENAMED_NEW_NAME, FILE_ACTION_RENAMED_OLD_NAME,
-    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED, FILE_LIST_DIRECTORY,
-    FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_CHANGE_SIZE,
-    FILE_NOTIFY_INFORMATION, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+    CreateFileW, FILE_ACTION_ADDED, FILE_ACTION_MODIFIED, FILE_ACTION_REMOVED,
+    FILE_ACTION_RENAMED_NEW_NAME, FILE_ACTION_RENAMED_OLD_NAME, FILE_FLAG_BACKUP_SEMANTICS,
+    FILE_FLAG_OVERLAPPED, FILE_LIST_DIRECTORY, FILE_NOTIFY_CHANGE_FILE_NAME,
+    FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_CHANGE_SIZE, FILE_NOTIFY_INFORMATION,
+    FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING, ReadDirectoryChangesW,
 };
 use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 
@@ -194,12 +194,10 @@ fn watch_dir_thread(
                         .extension()
                         .and_then(|s| s.to_str())
                         .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+                        && let Ok(mut set) = shared.touched_json.lock()
+                        && set.len() < 256
                     {
-                        if let Ok(mut set) = shared.touched_json.lock() {
-                            if set.len() < 256 {
-                                set.insert(full);
-                            }
-                        }
+                        set.insert(full);
                     }
                 }
             }
@@ -254,20 +252,19 @@ impl NativeDirWatcher {
                         single_file_filter: None,
                     });
                 }
-            } else if p.is_file() {
-                if let (Some(parent), Some(leaf)) = (
+            } else if p.is_file()
+                && let (Some(parent), Some(leaf)) = (
                     p.parent().map(Path::to_path_buf),
                     p.file_name()
                         .and_then(|s| s.to_str())
                         .map(ToOwned::to_owned),
-                ) {
-                    if seen_dirs.insert((parent.clone(), Some(leaf.to_ascii_lowercase()))) {
-                        targets.push(WatchTarget {
-                            dir: parent,
-                            single_file_filter: Some(leaf),
-                        });
-                    }
-                }
+                )
+                && seen_dirs.insert((parent.clone(), Some(leaf.to_ascii_lowercase())))
+            {
+                targets.push(WatchTarget {
+                    dir: parent,
+                    single_file_filter: Some(leaf),
+                });
             }
         }
 

@@ -9,11 +9,11 @@
 
 mod scanners;
 
-use maint_core::error::{MaintError, Result};
 use maint_core::SemVer3;
+use maint_core::error::{MaintError, Result};
 use scanners::{
-    check_global_budget_ceilings, collect_repo_scan_files, normalize_rel_path, scan_file_contents,
-    validate_registry_metadata_and_paths, ScanAccum,
+    ScanAccum, check_global_budget_ceilings, collect_repo_scan_files, normalize_rel_path,
+    scan_file_contents, validate_registry_metadata_and_paths,
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -635,9 +635,10 @@ mod tests {
         assert!(fs::create_dir_all(&user_dir).is_ok());
 
         let bad_rs = src_dir.join("lib.rs");
-        assert!(fs::write(
-            &bad_rs,
-            r#"
+        assert!(
+            fs::write(
+                &bad_rs,
+                r#"
 #[derive(serde::Deserialize)]
 struct Bad {
     #[cfg_attr(feature = "serde", serde(
@@ -692,8 +693,9 @@ fn ok_external_json(v: &serde_json::Value) -> Option<&str> {
 }
 const OLD_DIR: &str = r"%LOCALAPPDATA%\PC-Maintenance";
 "#,
-        )
-        .is_ok());
+            )
+            .is_ok()
+        );
 
         assert!(fs::write(
             sb.path()
@@ -703,26 +705,30 @@ const OLD_DIR: &str = r"%LOCALAPPDATA%\PC-Maintenance";
             "[package]\nname = \"maint-core\"\n[features]\ndefault = [\n  \"testing\"\n]\n[dependencies]\nwindows-sys = \"0.61\"\n",
         )
         .is_ok());
-        let analytics_dir = sb.path().join("crates").join("maint-analytics");
-        assert!(fs::create_dir_all(&analytics_dir).is_ok());
+        let observe_dir = sb.path().join("crates").join("maint-observe");
+        assert!(fs::create_dir_all(&observe_dir).is_ok());
         assert!(fs::write(
-            analytics_dir.join("Cargo.toml"),
-            "[package]\nname = \"maint-analytics\"\nversion.workspace = true\nedition.workspace = true\nrust-version.workspace = true\n[lints]\nworkspace = true\n[dependencies]\nrusqlite = { workspace = true }\n",
+            observe_dir.join("Cargo.toml"),
+            "[package]\nname = \"maint-observe\"\nversion.workspace = true\nedition.workspace = true\nrust-version.workspace = true\n[lints]\nworkspace = true\n[dependencies]\nrusqlite = { workspace = true }\n",
         )
         .is_ok());
-        assert!(fs::write(
-            sb.path()
-                .join("crates")
-                .join("maintd-user")
-                .join("Cargo.toml"),
-            "[dependencies]\nrusqlite = \"0.43\"\n",
-        )
-        .is_ok());
-        assert!(fs::write(
-            user_dir.join("main.rs"),
-            "fn spawn() { let _ = std::process::Command::new(\"cmd\"); }\n",
-        )
-        .is_ok());
+        assert!(
+            fs::write(
+                sb.path()
+                    .join("crates")
+                    .join("maintd-user")
+                    .join("Cargo.toml"),
+                "[dependencies]\nrusqlite = \"0.43\"\n",
+            )
+            .is_ok()
+        );
+        assert!(
+            fs::write(
+                user_dir.join("main.rs"),
+                "fn spawn() { let _ = std::process::Command::new(\"cmd\"); }\n",
+            )
+            .is_ok()
+        );
 
         let rep = evaluate_compat_workspace(sb.path(), SemVer3::new(1, 2, 0));
         assert!(rep.is_ok());
@@ -739,29 +745,35 @@ const OLD_DIR: &str = r"%LOCALAPPDATA%\PC-Maintenance";
             assert_eq!(r.metrics.invalid_interop_annotations, 1);
             assert!(r.metrics.unregistered_env_fallbacks >= 2);
             assert!(r.metrics.architecture_isolation_violations >= 9);
-            assert!(r
-                .violations
-                .iter()
-                .any(|v| v.code == "TRANSITIVE_OPTIONAL_DEP_PROMOTED"));
-            assert!(r
-                .violations
-                .iter()
-                .any(|v| v.code == "FORBIDDEN_DEBUG_ONLY_CODE"));
+            assert!(
+                r.violations
+                    .iter()
+                    .any(|v| v.code == "TRANSITIVE_OPTIONAL_DEP_PROMOTED")
+            );
+            assert!(
+                r.violations
+                    .iter()
+                    .any(|v| v.code == "FORBIDDEN_DEBUG_ONLY_CODE")
+            );
             assert!(r.violations.iter().any(|v| v.code == "FORBIDDEN_DBG_MACRO"));
-            assert!(r
-                .violations
-                .iter()
-                .any(|v| v.code == "MISSING_WORKSPACE_LINTS_INHERITANCE"));
-            assert!(r
-                .violations
-                .iter()
-                .any(|v| v.code == "DEFAULT_FEATURE_LEAK"));
+            assert!(
+                r.violations
+                    .iter()
+                    .any(|v| v.code == "MISSING_WORKSPACE_LINTS_INHERITANCE")
+            );
+            assert!(
+                r.violations
+                    .iter()
+                    .any(|v| v.code == "DEFAULT_FEATURE_LEAK")
+            );
             assert_eq!(r.interop_boundaries.len(), 1);
             let sarif = render_compat_sarif(&r);
             assert_eq!(sarif["version"], "2.1.0");
-            assert!(!sarif["runs"][0]["results"]
-                .as_array()
-                .is_none_or(Vec::is_empty));
+            assert!(
+                !sarif["runs"][0]["results"]
+                    .as_array()
+                    .is_none_or(Vec::is_empty)
+            );
             let md = render_compat_markdown(&r);
             assert!(md.contains("FAIL"));
             assert!(md.contains("UNBOUNDED_LITERAL_REGEX_NEW"));
@@ -828,15 +840,17 @@ const OLD_DIR: &str = r"%LOCALAPPDATA%\PC-Maintenance";
             assert!(!r.ok);
             assert_eq!(r.documented_suppressions.len(), 1);
             assert_eq!(r.metrics.undocumented_lint_suppressions, 0);
-            assert!(r
-                .violations
-                .iter()
-                .any(|v| v.code == "STALE_COMPAT_REGISTRY_ENTRY"));
+            assert!(
+                r.violations
+                    .iter()
+                    .any(|v| v.code == "STALE_COMPAT_REGISTRY_ENTRY")
+            );
             assert!(r.violations.iter().any(|v| v.code == "TTL_CAP_EXCEEDED"));
-            assert!(r
-                .violations
-                .iter()
-                .any(|v| v.code == "DANGLING_COMPAT_PATH"));
+            assert!(
+                r.violations
+                    .iter()
+                    .any(|v| v.code == "DANGLING_COMPAT_PATH")
+            );
         }
     }
 

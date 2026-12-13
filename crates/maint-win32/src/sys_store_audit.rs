@@ -9,11 +9,11 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use windows_sys::Win32::Devices::DeviceAndDriverInstallation::SetupGetInfDriverStoreLocationW;
 use windows_sys::Win32::System::ApplicationInstallationAndServicing::{
-    MsiEnumPatchesExW, MsiEnumProductsExW, MsiGetPatchInfoExW, MsiGetProductInfoExW,
     INSTALLPROPERTY_LOCALPACKAGE, MSIINSTALLCONTEXT, MSIINSTALLCONTEXT_ALL, MSIPATCHSTATE_ALL,
+    MsiEnumPatchesExW, MsiEnumProductsExW, MsiGetPatchInfoExW, MsiGetProductInfoExW,
 };
-use winreg::enums::HKEY_LOCAL_MACHINE;
 use winreg::RegKey;
+use winreg::enums::HKEY_LOCAL_MACHINE;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -686,12 +686,12 @@ pub fn scan_stale_driver_packages() -> DriverStoreAuditReport {
             let dir_ref = &dir_by_pub;
             scope.spawn(move || {
                 for item in chunk {
-                    if let Some(dir) = dir_ref.get(&item.published_name.to_ascii_lowercase()) {
-                        if dir.is_dir() {
-                            item.estimated_bytes =
-                                get_dir_stats_kernel_simple(dir, false).logical_bytes;
-                            item.driver_store_dir = Some(dir.clone());
-                        }
+                    if let Some(dir) = dir_ref.get(&item.published_name.to_ascii_lowercase())
+                        && dir.is_dir()
+                    {
+                        item.estimated_bytes =
+                            get_dir_stats_kernel_simple(dir, false).logical_bytes;
+                        item.driver_store_dir = Some(dir.clone());
                     }
                 }
             });

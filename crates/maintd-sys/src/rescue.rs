@@ -1,5 +1,5 @@
 use maint_core::config::Policy;
-use maint_core::logging::{new_op_id, LogLevel, MaintEvent};
+use maint_core::logging::{LogLevel, MaintEvent, new_op_id};
 use maint_core::now_iso_utc;
 use maint_win32::doh::remove_wsl_portproxy_with;
 use maint_win32::network_win::append_svc_log;

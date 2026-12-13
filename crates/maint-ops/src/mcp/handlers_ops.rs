@@ -118,7 +118,7 @@ pub(super) fn handle_remediate_action(
                     let mut out = Vec::with_capacity(arr.len());
                     for raw in arr {
                         let norm = raw.trim().to_ascii_lowercase();
-                        let known = maint_analytics::scan_zones::ScanZone::from_id(&raw).is_some()
+                        let known = maint_observe::scan_zones::ScanZone::from_id(&raw).is_some()
                             || valid_zones.iter().any(|z| z.id.eq_ignore_ascii_case(&norm));
                         if !known {
                             return Err(DispatchErr::Protocol(
@@ -222,7 +222,7 @@ pub(super) fn handle_remediate_action(
                 exec_ctx.sink_mut(),
             )?;
             serde_json::to_value(rep)
-                .map_err(|e| DispatchErr::Tool(ToolRpcErr(map_error_envelope(e.into()))))
+                .map_err(|e| DispatchErr::Tool(ToolRpcErr::new(map_error_envelope(e.into()))))
         }
         "clean" => {
             let pol_cur = maint_core::config_plane::global_config_plane_pool()
@@ -230,7 +230,7 @@ pub(super) fn handle_remediate_action(
                 .policy;
             let raw_cats = parsed.categories.unwrap_or_default();
             let categories = if raw_cats.is_empty() {
-                maint_analytics::clean_catalog::default_safe_clean_categories(&pol_cur)
+                maint_observe::clean_catalog::default_safe_clean_categories(&pol_cur)
             } else {
                 raw_cats
             };
@@ -251,7 +251,7 @@ pub(super) fn handle_remediate_action(
             })?;
             let _ = exec_ctx.emit_progress(1, 1, "completed clean action");
             serde_json::to_value(rep)
-                .map_err(|e| DispatchErr::Tool(ToolRpcErr(map_error_envelope(e.into()))))
+                .map_err(|e| DispatchErr::Tool(ToolRpcErr::new(map_error_envelope(e.into()))))
         }
         "governor" => {
             exec_ctx.check_cancelled("maint_remediate:governor")?;
@@ -271,7 +271,7 @@ pub(super) fn handle_remediate_action(
             })?;
             let _ = exec_ctx.emit_progress(1, 1, "completed runtime governor tick");
             serde_json::to_value(rep)
-                .map_err(|e| DispatchErr::Tool(ToolRpcErr(map_error_envelope(e.into()))))
+                .map_err(|e| DispatchErr::Tool(ToolRpcErr::new(map_error_envelope(e.into()))))
         }
         "distill" => {
             let mode = parsed.mode.as_deref().unwrap_or("audit");
@@ -313,15 +313,14 @@ pub(super) fn handle_remediate_action(
                 || parsed.force_interval.unwrap_or(false)
             {
                 let mut agents = parsed.agents.unwrap_or_default();
-                if agents.is_empty() {
-                    if let Some(a) = parsed
+                if agents.is_empty()
+                    && let Some(a) = parsed
                         .agent
                         .as_deref()
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
-                    {
-                        agents.push(a.to_owned());
-                    }
+                {
+                    agents.push(a.to_owned());
                 }
                 let reclaim_cats = parsed.reclaim_categories.unwrap_or_default();
                 let lifecycle_auto = parsed.lifecycle_auto.unwrap_or(false);
@@ -354,7 +353,7 @@ pub(super) fn handle_remediate_action(
                     })
                 })?;
                 return serde_json::to_value(rep)
-                    .map_err(|e| DispatchErr::Tool(ToolRpcErr(map_error_envelope(e.into()))));
+                    .map_err(|e| DispatchErr::Tool(ToolRpcErr::new(map_error_envelope(e.into()))));
             }
             let eff_mode = match mode {
                 "audit" => mode,
@@ -389,13 +388,13 @@ pub(super) fn handle_remediate_action(
                 })
             })?;
             let mut val = serde_json::to_value(rep)
-                .map_err(|e| DispatchErr::Tool(ToolRpcErr(map_error_envelope(e.into()))))?;
-            if let Some(obj) = val.as_object_mut() {
-                if let Some(paths) = obj.get("lzxPendingPaths").and_then(Value::as_array) {
-                    let count = paths.len();
-                    obj.insert("lzxPendingCount".to_owned(), json!(count));
-                    obj.remove("lzxPendingPaths");
-                }
+                .map_err(|e| DispatchErr::Tool(ToolRpcErr::new(map_error_envelope(e.into()))))?;
+            if let Some(obj) = val.as_object_mut()
+                && let Some(paths) = obj.get("lzxPendingPaths").and_then(Value::as_array)
+            {
+                let count = paths.len();
+                obj.insert("lzxPendingCount".to_owned(), json!(count));
+                obj.remove("lzxPendingPaths");
             }
             Ok(val)
         }
@@ -408,12 +407,12 @@ pub(super) fn handle_remediate_action(
 
 struct SqlSessionLedgerProvider;
 
-impl maint_analytics::facade::SessionLedgerProvider for SqlSessionLedgerProvider {
+impl maint_observe::facade::SessionLedgerProvider for SqlSessionLedgerProvider {
     fn query_sessions(
         &self,
         main_dir: &Path,
         out_dir: &Path,
-        q: &maint_analytics::facade::SessionSectionQuery<'_>,
+        q: &maint_observe::facade::SessionSectionQuery<'_>,
     ) -> maint_core::Result<Value> {
         let limit = q.limit.clamp(1, 500);
         let query = q.query.unwrap_or("");
@@ -583,14 +582,14 @@ pub(super) fn handle_maint_reports(
         .as_deref()
         .ok_or_else(|| DispatchErr::Protocol(-32602, "missing kind".to_owned()))?;
     let section = parsed.section.as_deref().unwrap_or("summary");
-    if let Err(msg) = maint_core::validate_reports_kind_section(kind, section) {
+    if let Err(msg) = maint_protocol::validate_reports_kind_section(kind, section) {
         return Err(DispatchErr::Protocol(-32602, msg));
     }
     let limit = parsed.limit.unwrap_or(20) as usize;
     let hours = parsed.hours.unwrap_or(24);
     let compact = parsed.compact.unwrap_or(true);
     if matches!(kind, "logs" | "memcache" | "gc" | "sessions") {
-        let req = maint_analytics::facade::TelemetryQueryReq {
+        let req = maint_observe::facade::TelemetryQueryReq {
             kind,
             section,
             domain: parsed.domain.as_deref(),
@@ -609,7 +608,7 @@ pub(super) fn handle_maint_reports(
             sync_history: parsed.sync_history.unwrap_or(false),
             ..Default::default()
         };
-        let (val, _) = maint_analytics::facade::query_telemetry_report(
+        let (val, _) = maint_observe::facade::query_telemetry_report(
             main_dir,
             out_dir,
             &req,
@@ -705,15 +704,13 @@ pub(super) fn handle_maint_reports(
                     write_artifacts,
                 )?;
                 let push_outcome = if push_requested {
-                    Some(
-                        maint_analytics::telemetry_digest::emit_telemetry_push_event(
-                            out_dir,
-                            main_dir,
-                            "dev.maint.telemetry.digest.ready.v1",
-                            &built.digest,
-                            &obs.telemetry_digest,
-                        )?,
-                    )
+                    Some(maint_observe::telemetry_digest::emit_telemetry_push_event(
+                        out_dir,
+                        main_dir,
+                        "dev.maint.telemetry.digest.ready.v1",
+                        &built.digest,
+                        &obs.telemetry_digest,
+                    )?)
                 } else {
                     None
                 };
@@ -760,7 +757,7 @@ pub(super) fn handle_maint_reports(
                     }),
                     "schema" => json!({
                         "ok": true,
-                        "schema": maint_analytics::telemetry_digest::telemetry_json_schema_2020_12_raw(),
+                        "schema": maint_observe::telemetry_digest::telemetry_json_schema_2020_12_raw(),
                     }),
                     "all" => ensure_ok_true(serialize_tool_result(d)?),
                     _ => json!({

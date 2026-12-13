@@ -47,18 +47,18 @@ pub enum CompanionOp {
     },
 }
 use maint_core::config::{CompanionSupervisorSpec, OutPaths, Policy};
-use maint_core::network_stacks::{resolve_companion_network_env, NetworkStacksDoc};
+use maint_core::network_stacks::{NetworkStacksDoc, resolve_companion_network_env};
 use maint_core::third_party::{
     clear_companion_pause_flag, load_third_party_extensions, merge_user_extensions_into_policy,
     save_third_party_extensions, validate_third_party_safe_companion, write_companion_pause_flag,
 };
 use maint_win32::{
+    CompanionLiveProbe, CompanionProbeContext, CompanionSpawnEnv, NamedMutex,
     ensure_process_aliases, exec_companion_command_with_env, probe_companion_health_in,
     probe_companion_health_with_liveness_in, write_third_party_component_log_file_only,
-    CompanionLiveProbe, CompanionProbeContext, CompanionSpawnEnv, NamedMutex,
 };
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
 use std::fs::File;
 use std::io::{BufRead, BufReader};
@@ -176,12 +176,11 @@ fn resolve_spawn_ctx_for_spec(
         return CompanionSpawnEnv::default();
     };
     let resolved = resolve_companion_network_env(stack_id, upstream_port, stacks);
-    if !dry_run {
-        if let Some(ref net) = resolved {
-            if !net.process_aliases.is_empty() {
-                let _ = ensure_process_aliases(&net.process_aliases, false);
-            }
-        }
+    if !dry_run
+        && let Some(ref net) = resolved
+        && !net.process_aliases.is_empty()
+    {
+        let _ = ensure_process_aliases(&net.process_aliases, false);
     }
     CompanionSpawnEnv::from_resolved_network(resolved.as_ref())
 }
@@ -408,10 +407,10 @@ fn expand_safe_app_log_glob(pattern: &str) -> Vec<PathBuf> {
         if !ep.is_file() {
             continue;
         }
-        if let Some(name) = ep.file_name().and_then(|s| s.to_str()) {
-            if glob_name_matches(file_pat, name) {
-                out.push(ep);
-            }
+        if let Some(name) = ep.file_name().and_then(|s| s.to_str())
+            && glob_name_matches(file_pat, name)
+        {
+            out.push(ep);
         }
     }
     out.sort();
@@ -1407,9 +1406,11 @@ mod tests {
 
         let rm = remove_companion_spec(main_dir, &out_dir, &pol, "qqbot", true, false);
         assert!(rm.is_ok());
-        assert!(load_third_party_extensions(&out_dir)
-            .third_party_companions
-            .is_empty());
+        assert!(
+            load_third_party_extensions(&out_dir)
+                .third_party_companions
+                .is_empty()
+        );
     }
 
     #[test]
@@ -1460,24 +1461,26 @@ mod tests {
         };
         let up_res = upsert_companion_spec(main_dir, &out_dir, &pol, spec, true, false);
         assert!(up_res.is_ok(), "upsert failed: {:?}", up_res.err());
-        assert!(crate::net_stacks::upsert_network_stack_spec(
-            main_dir,
-            &out_dir,
-            &pol,
-            &maint_core::config::NetworkConfig::default(),
-            maint_core::NetworkStackSpec {
-                id: "bot_net".to_owned(),
-                owner: "bot-stack".to_owned(),
-                enabled: true,
-                optional: true,
-                mode: maint_core::NetworkRouteMode::DirectFirst,
-                process_names: vec!["pythonw.exe".to_owned()],
-                ..Default::default()
-            },
-            true,
-            false,
-        )
-        .is_ok());
+        assert!(
+            crate::net_stacks::upsert_network_stack_spec(
+                main_dir,
+                &out_dir,
+                &pol,
+                &maint_core::config::NetworkConfig::default(),
+                maint_core::NetworkStackSpec {
+                    id: "bot_net".to_owned(),
+                    owner: "bot-stack".to_owned(),
+                    enabled: true,
+                    optional: true,
+                    mode: maint_core::NetworkRouteMode::DirectFirst,
+                    process_names: vec!["pythonw.exe".to_owned()],
+                    ..Default::default()
+                },
+                true,
+                false,
+            )
+            .is_ok()
+        );
 
         let topo = build_topology_report_value(main_dir, &out_dir, &pol);
         assert!(topo.is_ok(), "topology failed: {:?}", topo.err());
@@ -1488,21 +1491,27 @@ mod tests {
 
         let dry_reset = reset_companion_circuit(main_dir, &out_dir, &pol, "bot_worker", true);
         assert!(dry_reset.is_ok());
-        assert!(!OutPaths::new(&out_dir)
-            .circuit_reset_file("bot_worker")
-            .is_file());
+        assert!(
+            !OutPaths::new(&out_dir)
+                .circuit_reset_file("bot_worker")
+                .is_file()
+        );
 
         let live_reset = reset_companion_circuit(main_dir, &out_dir, &pol, "bot_worker", false);
         assert!(live_reset.is_ok());
-        assert!(OutPaths::new(&out_dir)
-            .circuit_reset_file("bot_worker")
-            .is_file());
+        assert!(
+            OutPaths::new(&out_dir)
+                .circuit_reset_file("bot_worker")
+                .is_file()
+        );
         assert!(maint_core::third_party::consume_circuit_reset_flag(
             &out_dir,
             "bot_worker"
         ));
-        assert!(!OutPaths::new(&out_dir)
-            .circuit_reset_file("bot_worker")
-            .is_file());
+        assert!(
+            !OutPaths::new(&out_dir)
+                .circuit_reset_file("bot_worker")
+                .is_file()
+        );
     }
 }

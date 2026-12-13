@@ -1,12 +1,12 @@
 use crate::audit_ledger::{
-    collect_sccache_snapshot, git_head_and_branch, record_ledger_entry_best_effort,
-    AuditLedgerEntryV1, StageTiming,
+    AuditLedgerEntryV1, StageTiming, collect_sccache_snapshot, git_head_and_branch,
+    record_ledger_entry_best_effort,
 };
 use crate::changelog::run_changelog_lint;
-use maint_analytics::audit::verify_docs_contract;
 use maint_core::error::MaintError;
 use maint_core::sha256_hex_bytes;
 use maint_core::sync::{read_json_no_bom, write_atomic_utf8};
+use maint_observe::audit::verify_docs_contract_with_jargon;
 use maint_ops::deploy::resolve_repo_root;
 use maint_win32::hidden_command;
 use serde::{Deserialize, Serialize};
@@ -153,12 +153,13 @@ fn parse_workspace_package_version(cargo_toml: &str) -> Option<String> {
             in_ws_pkg = tr == "[workspace.package]" || tr == "[package]";
             continue;
         }
-        if in_ws_pkg && tr.starts_with("version") {
-            if let Some((_, rhs)) = tr.split_once('=') {
-                let clean = rhs.trim().trim_matches('"').trim_matches('\'');
-                if !clean.is_empty() {
-                    return Some(clean.to_owned());
-                }
+        if in_ws_pkg
+            && tr.starts_with("version")
+            && let Some((_, rhs)) = tr.split_once('=')
+        {
+            let clean = rhs.trim().trim_matches('"').trim_matches('\'');
+            if !clean.is_empty() {
+                return Some(clean.to_owned());
             }
         }
     }
@@ -174,18 +175,18 @@ fn verify_release_tag_object(repo_root: &Path, tag: &str) -> anyhow::Result<()> 
         ))
         .into());
     }
-    if let Some(raw_ver) = tag.strip_prefix('v') {
-        if maint_core::SemVer3::parse_cli(raw_ver).is_ok() {
-            let spec = format!("{ref_name}^{{commit}}:Cargo.toml");
-            let cargo_toml = git_stdout_trim(repo_root, &["show", &spec])?;
-            let found = parse_workspace_package_version(&cargo_toml);
-            if found.as_deref() != Some(raw_ver) {
-                return Err(MaintError::InvalidConfig(format!(
-                    "release tag `{tag}` points to Cargo.toml version `{}` instead of `{raw_ver}`",
-                    found.as_deref().unwrap_or("<missing>")
-                ))
-                .into());
-            }
+    if let Some(raw_ver) = tag.strip_prefix('v')
+        && maint_core::SemVer3::parse_cli(raw_ver).is_ok()
+    {
+        let spec = format!("{ref_name}^{{commit}}:Cargo.toml");
+        let cargo_toml = git_stdout_trim(repo_root, &["show", &spec])?;
+        let found = parse_workspace_package_version(&cargo_toml);
+        if found.as_deref() != Some(raw_ver) {
+            return Err(MaintError::InvalidConfig(format!(
+                "release tag `{tag}` points to Cargo.toml version `{}` instead of `{raw_ver}`",
+                found.as_deref().unwrap_or("<missing>")
+            ))
+            .into());
         }
     }
     Ok(())
@@ -195,17 +196,17 @@ fn should_disable_incremental_for_sccache(repo_root: &Path) -> bool {
     if std::env::var_os("CARGO_INCREMENTAL").is_some() {
         return false;
     }
-    if let Ok(w) = std::env::var("RUSTC_WRAPPER") {
-        if w.to_ascii_lowercase().contains("sccache") {
-            return true;
-        }
+    if let Ok(w) = std::env::var("RUSTC_WRAPPER")
+        && w.to_ascii_lowercase().contains("sccache")
+    {
+        return true;
     }
     if let Ok(ch) = std::env::var("CARGO_HOME") {
         let cfg = PathBuf::from(ch).join("config.toml");
-        if let Ok(txt) = std::fs::read_to_string(cfg) {
-            if txt.to_ascii_lowercase().contains("sccache") {
-                return true;
-            }
+        if let Ok(txt) = std::fs::read_to_string(cfg)
+            && txt.to_ascii_lowercase().contains("sccache")
+        {
+            return true;
         }
     }
     let repo_cfg = repo_root.join(".cargo").join("config.toml");
@@ -464,20 +465,20 @@ pub fn run_git_install_hooks(
     let mut hooks_lf_clean = true;
     for h in &hook_files {
         let p = hooks_dir.join(h);
-        if let Ok(bytes) = std::fs::read(&p) {
-            if bytes.starts_with(b"\xEF\xBB\xBF") || bytes.windows(2).any(|w| w == b"\r\n") {
-                if !eff_dry {
-                    let clean: Vec<u8> = bytes
-                        .strip_prefix(b"\xEF\xBB\xBF")
-                        .unwrap_or(&bytes)
-                        .iter()
-                        .copied()
-                        .filter(|&b| b != b'\r')
-                        .collect();
-                    let _ = std::fs::write(&p, clean);
-                } else {
-                    hooks_lf_clean = false;
-                }
+        if let Ok(bytes) = std::fs::read(&p)
+            && (bytes.starts_with(b"\xEF\xBB\xBF") || bytes.windows(2).any(|w| w == b"\r\n"))
+        {
+            if !eff_dry {
+                let clean: Vec<u8> = bytes
+                    .strip_prefix(b"\xEF\xBB\xBF")
+                    .unwrap_or(&bytes)
+                    .iter()
+                    .copied()
+                    .filter(|&b| b != b'\r')
+                    .collect();
+                let _ = std::fs::write(&p, clean);
+            } else {
+                hooks_lf_clean = false;
             }
         }
     }
@@ -604,11 +605,26 @@ pub fn run_git_preflight(
                 ],
             ),
             (
-                "cargo-clippy-analytics-minimal",
+                "cargo-clippy-observe-minimal",
                 vec![
                     "clippy",
                     "-p",
-                    "maint-analytics",
+                    "maint-observe",
+                    "--no-default-features",
+                    "--features",
+                    "telemetry-digest",
+                    "--all-targets",
+                    "--",
+                    "-D",
+                    "warnings",
+                ],
+            ),
+            (
+                "cargo-clippy-remediate-minimal",
+                vec![
+                    "clippy",
+                    "-p",
+                    "maint-remediate",
                     "--no-default-features",
                     "--features",
                     "telemetry-digest",
@@ -765,13 +781,27 @@ pub fn run_git_preflight(
         if full {
             checks.push(run_step_cmd_with_sccache(
                 &root,
-                "cargo-nextest-analytics-minimal",
+                "cargo-nextest-observe-minimal",
                 "cargo",
                 &[
                     "nextest",
                     "run",
                     "-p",
-                    "maint-analytics",
+                    "maint-observe",
+                    "--no-default-features",
+                    "--lib",
+                ],
+                disable_inc,
+            )?);
+            checks.push(run_step_cmd_with_sccache(
+                &root,
+                "cargo-nextest-remediate-minimal",
+                "cargo",
+                &[
+                    "nextest",
+                    "run",
+                    "-p",
+                    "maint-remediate",
                     "--no-default-features",
                     "--lib",
                 ],
@@ -913,7 +943,11 @@ pub fn run_git_preflight(
             })();
 
             let sw_dv = Instant::now();
-            let dv_c = match verify_docs_contract(&root, Some(main_dir)) {
+            let dv_c = match verify_docs_contract_with_jargon(
+                &root,
+                Some(main_dir),
+                Some(&crate::changelog_core::format_jargon_violations),
+            ) {
                 Ok(dv_rep) => GitGateCheck {
                     name: "docs-verify".to_owned(),
                     ok: dv_rep.failed_count == 0,
@@ -1143,12 +1177,12 @@ pub fn run_git_preflight(
             ],
         ),
         (
-            "maint-analytics(no-default-features)",
+            "maint-observe(no-default-features)",
             &[
                 "tree",
                 "--locked",
                 "-p",
-                "maint-analytics",
+                "maint-observe",
                 "--no-default-features",
                 "--edges",
                 "normal",
@@ -1158,6 +1192,7 @@ pub fn run_git_preflight(
                 "{p}",
             ],
             &[
+                "maint-remediate ",
                 "maint-sessions ",
                 "rusqlite ",
                 "libsqlite3-sys ",
@@ -1246,7 +1281,9 @@ pub fn run_git_preflight(
                 "{p}",
             ],
             &[
-                "maint-analytics ",
+                "maint-protocol ",
+                "maint-observe ",
+                "maint-remediate ",
                 "maint-sessions ",
                 "rusqlite ",
                 "rayon ",
@@ -1275,7 +1312,9 @@ pub fn run_git_preflight(
                 "{p}",
             ],
             &[
-                "maint-analytics ",
+                "maint-protocol ",
+                "maint-observe ",
+                "maint-remediate ",
                 "maint-sessions ",
                 "rusqlite ",
                 "rayon ",
@@ -1368,7 +1407,7 @@ pub fn run_git_preflight(
         skipped: false,
         duration_ms: sw_tree.elapsed().as_millis() as u64,
         detail: if tree_violations.is_empty() {
-            "maint-core/maint-analytics/maint-ops/maintd-user/maintd-sys/maint-cli isolation verified"
+            "maint-core/maint-protocol/maint-observe/maint-remediate/maint-ops/maintd-user/maintd-sys/maint-cli isolation verified"
                 .to_owned()
         } else {
             tree_violations.join("; ")
@@ -1592,21 +1631,19 @@ pub fn run_git_preflight(
         },
     );
 
-    if ok {
-        if let Ok(head_oid) = git_stdout_trim(&root, &["rev-parse", "HEAD"]) {
-            let stamp = PreflightStampV1 {
-                schema: 1,
-                head_oid,
-                status_hash: compute_worktree_status_hash(&root),
-                mode: mode_str.to_owned(),
-                skip_tests,
-                check_release_size,
-                created_epoch_sec: maint_core::UtcTimestamp::now().timestamp(),
-                ok: true,
-            };
-            if let Ok(pretty) = maint_core::to_pretty_json(&stamp) {
-                let _ = write_atomic_utf8(&preflight_stamp_path(&root), &format!("{pretty}\n"));
-            }
+    if ok && let Ok(head_oid) = git_stdout_trim(&root, &["rev-parse", "HEAD"]) {
+        let stamp = PreflightStampV1 {
+            schema: 1,
+            head_oid,
+            status_hash: compute_worktree_status_hash(&root),
+            mode: mode_str.to_owned(),
+            skip_tests,
+            check_release_size,
+            created_epoch_sec: maint_core::UtcTimestamp::now().timestamp(),
+            ok: true,
+        };
+        if let Ok(pretty) = maint_core::to_pretty_json(&stamp) {
+            let _ = write_atomic_utf8(&preflight_stamp_path(&root), &format!("{pretty}\n"));
         }
     }
 
@@ -1873,10 +1910,10 @@ fn check_repo_lf_line_endings(repo_root: &Path) -> GitGateCheck {
                 continue;
             }
             checked += 1;
-            if let Ok(bytes) = std::fs::read(&p) {
-                if bytes.windows(2).any(|w| w == b"\r\n") {
-                    bad.push(rel_unix);
-                }
+            if let Ok(bytes) = std::fs::read(&p)
+                && bytes.windows(2).any(|w| w == b"\r\n")
+            {
+                bad.push(rel_unix);
             }
         }
     }
@@ -1958,38 +1995,46 @@ mod tests {
             require_release_size: false,
         };
         assert!(validate_preflight_stamp_doc(&stamp, &ok_exp).is_ok());
-        assert!(validate_preflight_stamp_doc(
-            &stamp,
-            &StampExpect {
-                cur_head: "other",
-                ..ok_exp
-            }
-        )
-        .is_err());
-        assert!(validate_preflight_stamp_doc(
-            &stamp,
-            &StampExpect {
-                cur_status_hash: "dirty",
-                ..ok_exp
-            }
-        )
-        .is_err());
-        assert!(validate_preflight_stamp_doc(
-            &stamp,
-            &StampExpect {
-                now_epoch_sec: 2000,
-                ..ok_exp
-            }
-        )
-        .is_err());
-        assert!(validate_preflight_stamp_doc(
-            &stamp,
-            &StampExpect {
-                require_release_size: true,
-                ..ok_exp
-            }
-        )
-        .is_err());
+        assert!(
+            validate_preflight_stamp_doc(
+                &stamp,
+                &StampExpect {
+                    cur_head: "other",
+                    ..ok_exp
+                }
+            )
+            .is_err()
+        );
+        assert!(
+            validate_preflight_stamp_doc(
+                &stamp,
+                &StampExpect {
+                    cur_status_hash: "dirty",
+                    ..ok_exp
+                }
+            )
+            .is_err()
+        );
+        assert!(
+            validate_preflight_stamp_doc(
+                &stamp,
+                &StampExpect {
+                    now_epoch_sec: 2000,
+                    ..ok_exp
+                }
+            )
+            .is_err()
+        );
+        assert!(
+            validate_preflight_stamp_doc(
+                &stamp,
+                &StampExpect {
+                    require_release_size: true,
+                    ..ok_exp
+                }
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -2002,11 +2047,13 @@ mod tests {
         assert!(std::fs::create_dir_all(r.join(".githooks")).is_ok());
         assert!(std::fs::create_dir_all(r.join("crates")).is_ok());
         assert!(std::fs::write(r.join("deny.toml"), "ignore = [\"RUSTSEC-2026-0543\"]\n").is_ok());
-        assert!(std::fs::write(
-            r.join(".cargo/audit.toml"),
-            "ignore = [\"RUSTSEC-2026-0543\"]\n"
-        )
-        .is_ok());
+        assert!(
+            std::fs::write(
+                r.join(".cargo/audit.toml"),
+                "ignore = [\"RUSTSEC-2026-0543\"]\n"
+            )
+            .is_ok()
+        );
         assert!(std::fs::write(r.join("osv-scanner.toml"), "id = \"RUSTSEC-2026-0543\"\n").is_ok());
         assert!(std::fs::write(r.join("crates/ok.rs"), "pub fn ok() {}\n").is_ok());
         assert!(std::fs::write(r.join(".githooks/pre-commit"), "#!/bin/sh\n").is_ok());

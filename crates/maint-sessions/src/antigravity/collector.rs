@@ -1,22 +1,22 @@
-use super::brain::{agy_brain_walk, parse_agy_summaries_with_spec, BrainWalkResult};
+use super::brain::{BrainWalkResult, agy_brain_walk, parse_agy_summaries_with_spec};
 use super::protobuf_db::{
+    AgentCandidates, AgentStats, AgyDbMetrics, STATIC_ASSET_DIRS, SessionIndexRow,
     cached_dir_stats, dir_stats_full, inspect_agy_db_with_spec, is_uuid_name,
-    magpie_gob_matches_any, mb_f, stat_file_ntfs, AgentCandidates, AgentStats, AgyDbMetrics,
-    SessionIndexRow, STATIC_ASSET_DIRS,
+    magpie_gob_matches_any, mb_f, stat_file_ntfs,
 };
 use super::transcript_distill::{
-    distill_antigravity_db_fallback, distill_antigravity_transcript, TranscriptDistillInput,
+    TranscriptDistillInput, distill_antigravity_db_fallback, distill_antigravity_transcript,
 };
 use crate::catalog::{BrainWalkCacheEntry, DbCacheEntry, DistillCacheEntry};
 use crate::core::{
-    infer_workspace_from_texts_with, redact_secret_text, SubagentDescriptorMeta, WorkspaceNormCfg,
-    DISTILL_SCHEMA_VERSION,
+    DISTILL_SCHEMA_VERSION, SubagentDescriptorMeta, WorkspaceNormCfg,
+    infer_workspace_from_texts_with, redact_secret_text,
 };
-use crate::usage_ledger::{now_unix_secs, LedgerSessionTokens};
-use maint_core::config::AgentStorageGovCfg;
-use maint_core::math::round_n;
+use crate::usage_ledger::{LedgerSessionTokens, now_unix_secs};
 use maint_core::FastHashMap;
 use maint_core::UtcTimestamp;
+use maint_core::config::AgentStorageGovCfg;
+use maint_core::math::round_n;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -168,16 +168,16 @@ pub fn collect_antigravity_family(
                 }
             } else {
                 for sfx in [".db-wal", ".db-shm", ".db-journal"] {
-                    if let Some(stem) = nm.strip_suffix(sfx) {
-                        if is_uuid_name(stem) {
-                            let (l, _, _, _) = stat_file_ntfs(&p);
-                            raw_conv_sidecars.push((
-                                stem.to_ascii_lowercase(),
-                                p.clone(),
-                                l.max(meta.len()),
-                            ));
-                            break;
-                        }
+                    if let Some(stem) = nm.strip_suffix(sfx)
+                        && is_uuid_name(stem)
+                    {
+                        let (l, _, _, _) = stat_file_ntfs(&p);
+                        raw_conv_sidecars.push((
+                            stem.to_ascii_lowercase(),
+                            p.clone(),
+                            l.max(meta.len()),
+                        ));
+                        break;
                     }
                 }
             }
@@ -344,16 +344,16 @@ pub fn collect_antigravity_family(
         }
     }
 
-    if let Some(bd) = ctx.bin_dir {
-        if let Ok(rd) = std::fs::read_dir(bd) {
-            for ent in rd.flatten() {
-                let p = ent.path();
-                if p.extension().and_then(|s| s.to_str()) == Some("old") && p.is_file() {
-                    let (l, _, _, mt) = stat_file_ntfs(&p);
-                    if now_ts - mt > 86_400.0 {
-                        cands.old_bin_files.push(p.display().to_string());
-                        cands.old_bin_bytes += l;
-                    }
+    if let Some(bd) = ctx.bin_dir
+        && let Ok(rd) = std::fs::read_dir(bd)
+    {
+        for ent in rd.flatten() {
+            let p = ent.path();
+            if p.extension().and_then(|s| s.to_str()) == Some("old") && p.is_file() {
+                let (l, _, _, mt) = stat_file_ntfs(&p);
+                if now_ts - mt > 86_400.0 {
+                    cands.old_bin_files.push(p.display().to_string());
+                    cands.old_bin_bytes += l;
                 }
             }
         }
@@ -554,105 +554,102 @@ pub fn collect_antigravity_family(
             distilled_cnt += 1;
         }
 
-        if is_main_agy {
-            if let Some(ref bp) = sc.b_path {
-                for (tp, _, tp_phys) in &sc.b_stat.scratch_targets {
-                    cands.scratch_dirs.push(tp.clone());
-                    cands.scratch_bytes += *tp_phys;
-                }
-                if !is_hot && age_days >= 3.0 {
-                    for (sp, _, sp_phys) in &sc.b_stat.brain_scratch_dirs {
-                        cands.brain_scratch_dirs.push(sp.clone());
-                        cands.brain_scratch_bytes += *sp_phys;
-                        if is_sub && !sm.pinned {
-                            cands.subagent_artifact_paths.push(sp.clone());
-                            cands.subagent_artifact_bytes += *sp_phys;
-                        }
+        if is_main_agy && let Some(ref bp) = sc.b_path {
+            for (tp, _, tp_phys) in &sc.b_stat.scratch_targets {
+                cands.scratch_dirs.push(tp.clone());
+                cands.scratch_bytes += *tp_phys;
+            }
+            if !is_hot && age_days >= 3.0 {
+                for (sp, _, sp_phys) in &sc.b_stat.brain_scratch_dirs {
+                    cands.brain_scratch_dirs.push(sp.clone());
+                    cands.brain_scratch_bytes += *sp_phys;
+                    if is_sub && !sm.pinned {
+                        cands.subagent_artifact_paths.push(sp.clone());
+                        cands.subagent_artifact_bytes += *sp_phys;
                     }
                 }
-                if age_days >= tf_days && !is_hot {
-                    if let (Some(tf), Some(tj)) = (&sc.b_stat.tr_full, &sc.b_stat.tr_json) {
-                        if tj.1 > 0 {
-                            cands.tf_files.push(tf.0.clone());
-                            cands.tf_bytes += tf.2;
-                            tf_seen.insert(tf.0.clone());
-                            if is_sub && !sm.pinned {
-                                cands.subagent_artifact_paths.push(tf.0.clone());
-                                cands.subagent_artifact_bytes += tf.2;
-                            }
-                        }
+            }
+            if age_days >= tf_days
+                && !is_hot
+                && let (Some(tf), Some(tj)) = (&sc.b_stat.tr_full, &sc.b_stat.tr_json)
+                && tj.1 > 0
+            {
+                cands.tf_files.push(tf.0.clone());
+                cands.tf_bytes += tf.2;
+                tf_seen.insert(tf.0.clone());
+                if is_sub && !sm.pinned {
+                    cands.subagent_artifact_paths.push(tf.0.clone());
+                    cands.subagent_artifact_bytes += tf.2;
+                }
+            }
+            if age_days >= chunks_days
+                && !is_hot
+                && (sc.b_stat.tr_json.as_ref().is_some_and(|t| t.1 > 0)
+                    || sc.b_stat.tr_full.as_ref().is_some_and(|t| t.1 > 0)
+                    || has_distill)
+            {
+                for (cp, _, cp_phys, _) in &sc.b_stat.chunks_dirs {
+                    cands.logs_chunks_dirs.push(cp.clone());
+                    cands.logs_chunks_bytes += *cp_phys;
+                    if is_sub && !sm.pinned {
+                        cands.subagent_artifact_paths.push(cp.clone());
+                        cands.subagent_artifact_bytes += *cp_phys;
                     }
                 }
-                if age_days >= chunks_days
-                    && !is_hot
-                    && (sc.b_stat.tr_json.as_ref().is_some_and(|t| t.1 > 0)
-                        || sc.b_stat.tr_full.as_ref().is_some_and(|t| t.1 > 0)
-                        || has_distill)
-                {
-                    for (cp, _, cp_phys, _) in &sc.b_stat.chunks_dirs {
-                        cands.logs_chunks_dirs.push(cp.clone());
-                        cands.logs_chunks_bytes += *cp_phys;
-                        if is_sub && !sm.pinned {
-                            cands.subagent_artifact_paths.push(cp.clone());
-                            cands.subagent_artifact_bytes += *cp_phys;
-                        }
+            }
+            if !is_hot {
+                for (mp, mp_phys, mmt) in &sc.b_stat.media_files {
+                    if (now_ts - *mmt) / 86_400.0 >= media_days {
+                        cands.brain_media_files.push(mp.clone());
+                        cands.brain_media_bytes += *mp_phys;
                     }
                 }
-                if !is_hot {
-                    for (mp, mp_phys, mmt) in &sc.b_stat.media_files {
-                        if (now_ts - *mmt) / 86_400.0 >= media_days {
-                            cands.brain_media_files.push(mp.clone());
-                            cands.brain_media_bytes += *mp_phys;
-                        }
+            }
+            if age_days >= shard_days && (has_distill || is_sub || sm.archived) && !is_hot {
+                for (sp, _, sp_phys) in &sc.b_stat.shard_dirs {
+                    cands.shard_dirs.push(sp.clone());
+                    cands.shard_bytes += *sp_phys;
+                    if is_sub && !sm.pinned {
+                        cands.subagent_artifact_paths.push(sp.clone());
+                        cands.subagent_artifact_bytes += *sp_phys;
                     }
                 }
-                if age_days >= shard_days && (has_distill || is_sub || sm.archived) && !is_hot {
-                    for (sp, _, sp_phys) in &sc.b_stat.shard_dirs {
-                        cands.shard_dirs.push(sp.clone());
-                        cands.shard_bytes += *sp_phys;
-                        if is_sub && !sm.pinned {
-                            cands.subagent_artifact_paths.push(sp.clone());
-                            cands.subagent_artifact_bytes += *sp_phys;
-                        }
+            }
+            if is_sub && !sm.pinned && !is_hot && age_days >= sub_days {
+                let logs_dir = bp.join(".system_generated").join("logs");
+                if logs_dir.is_dir() && has_distill {
+                    let ls = crate::antigravity::dir_stats_full(&logs_dir, false);
+                    if ls.physical > 0 {
+                        cands
+                            .subagent_artifact_paths
+                            .push(logs_dir.display().to_string());
+                        cands.subagent_artifact_bytes += ls.physical;
                     }
                 }
-                if is_sub && !sm.pinned && !is_hot && age_days >= sub_days {
-                    let logs_dir = bp.join(".system_generated").join("logs");
-                    if logs_dir.is_dir() && has_distill {
-                        let ls = crate::antigravity::dir_stats_full(&logs_dir, false);
-                        if ls.physical > 0 {
-                            cands
-                                .subagent_artifact_paths
-                                .push(logs_dir.display().to_string());
-                            cands.subagent_artifact_bytes += ls.physical;
-                        }
-                    }
+            }
+            if age_days >= sub_days
+                && (is_sub || sm.archived)
+                && !sm.pinned
+                && !is_hot
+                && (sc.db_l > 0 || sc.b_stat.logical > 0)
+            {
+                if let Some(ref dp) = sc.db_path {
+                    cands.sub_arch_paths.push(dp.display().to_string());
+                    cands.sub_arch_bytes += sc.db_p;
                 }
-                if age_days >= sub_days
-                    && (is_sub || sm.archived)
-                    && !sm.pinned
-                    && !is_hot
-                    && (sc.db_l > 0 || sc.b_stat.logical > 0)
-                {
-                    if let Some(ref dp) = sc.db_path {
-                        cands.sub_arch_paths.push(dp.display().to_string());
-                        cands.sub_arch_bytes += sc.db_p;
-                    }
-                    cands.sub_arch_paths.push(bp.display().to_string());
-                    cands.sub_arch_bytes += sc.b_stat.physical;
-                }
+                cands.sub_arch_paths.push(bp.display().to_string());
+                cands.sub_arch_bytes += sc.b_stat.physical;
             }
         }
 
         if age_days >= comp_days && !is_hot {
-            if let Some(ref dp) = sc.db_path {
-                if sc.db_l >= 524_288
-                    && !sc.db_comp
-                    && !maint_core::kernel_probe_port().sqlite_has_active_sidecar(dp)
-                {
-                    cands.compact_paths.push(dp.display().to_string());
-                    cands.compact_logical += sc.db_l;
-                }
+            if let Some(ref dp) = sc.db_path
+                && sc.db_l >= 524_288
+                && !sc.db_comp
+                && !maint_core::kernel_probe_port().sqlite_has_active_sidecar(dp)
+            {
+                cands.compact_paths.push(dp.display().to_string());
+                cands.compact_logical += sc.db_l;
             }
             for (jp, jl, _, jc) in [&sc.b_stat.tr_json, &sc.b_stat.tr_full]
                 .into_iter()

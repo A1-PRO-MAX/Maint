@@ -5,19 +5,19 @@ use super::probe_tables::{base64url_no_pad, build_dns_a_query};
 use crate::os_env::to_wide_nul as to_wide_null;
 use maint_core::config::HttpClientPolicyCfg;
 use maint_core::error::{MaintError, Result};
-use maint_core::pool::{global_io_buffer_pool, BoundedLruCache};
+use maint_core::pool::{BoundedLruCache, global_io_buffer_pool};
 use std::ffi::c_void;
 use windows_sys::Win32::Foundation::GetLastError;
 use windows_sys::Win32::Networking::WinHttp::{
-    WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable,
+    WINHTTP_ACCESS_TYPE_NAMED_PROXY, WINHTTP_ACCESS_TYPE_NO_PROXY, WINHTTP_FLAG_SECURE,
+    WINHTTP_PROXY_INFO, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE, WinHttpCloseHandle,
+    WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable,
     WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
-    WinHttpSetDefaultProxyConfiguration, WinHttpSetTimeouts, WINHTTP_ACCESS_TYPE_NAMED_PROXY,
-    WINHTTP_ACCESS_TYPE_NO_PROXY, WINHTTP_FLAG_SECURE, WINHTTP_PROXY_INFO,
-    WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
+    WinHttpSetDefaultProxyConfiguration, WinHttpSetTimeouts,
 };
 use windows_sys::Win32::Networking::WinInet::InternetSetOptionW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    SendMessageTimeoutW, HWND_BROADCAST, SMTO_ABORTIFHUNG, WM_SETTINGCHANGE,
+    HWND_BROADCAST, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_SETTINGCHANGE,
 };
 
 struct WinHttpHandle(*mut c_void);
@@ -43,8 +43,8 @@ static WINHTTP_SESSION_POOL: std::sync::OnceLock<
     std::sync::Mutex<BoundedLruCache<SessionPoolKey, std::sync::Arc<WinHttpHandle>>>,
 > = std::sync::OnceLock::new();
 
-fn session_pool(
-) -> &'static std::sync::Mutex<BoundedLruCache<SessionPoolKey, std::sync::Arc<WinHttpHandle>>> {
+fn session_pool()
+-> &'static std::sync::Mutex<BoundedLruCache<SessionPoolKey, std::sync::Arc<WinHttpHandle>>> {
     WINHTTP_SESSION_POOL.get_or_init(|| std::sync::Mutex::new(BoundedLruCache::new(8)))
 }
 
@@ -94,10 +94,10 @@ fn acquire_pooled_winhttp_session(
         ua.to_owned(),
         bypass.to_owned(),
     );
-    if let Ok(mut g) = session_pool().lock() {
-        if let Some(hit) = g.get(&key) {
-            return Ok(hit);
-        }
+    if let Ok(mut g) = session_pool().lock()
+        && let Some(hit) = g.get(&key)
+    {
+        return Ok(hit);
     }
 
     let agent = to_wide_null(ua);

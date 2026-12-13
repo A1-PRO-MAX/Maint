@@ -512,7 +512,7 @@ fn handle_probe_custom_markers(
 ) -> std::result::Result<Value, DispatchErr> {
     let min_age = current_pol.autogc.resolved_dormant_min_age_days();
     let min_bytes = current_pol.autogc.resolved_dormant_artifact_min_mb() * 1_048_576;
-    let (hits, gc_roots_cnt) = maint_analytics::autogc::evaluate_ecosystem_artifacts(
+    let (hits, gc_roots_cnt) = maint_remediate::autogc::evaluate_ecosystem_artifacts(
         current_pol,
         home,
         min_age,

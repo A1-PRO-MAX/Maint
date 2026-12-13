@@ -1,11 +1,11 @@
 //! Cumulative Quantitative Audit Ledger & Historical Release Corpus Analytics (`maint-dev stats`).
 
-use crate::bench_baseline::{resolve_default_baseline, round2, BaselineDoc};
+use crate::bench_baseline::{BaselineDoc, resolve_default_baseline, round2};
 use crate::release_report::ReleaseDossier;
+use maint_core::SemVer3;
 use maint_core::math::round_n;
 use maint_core::store::RollingStore;
 use maint_core::sync::{read_json_no_bom, write_atomic_utf8};
-use maint_core::SemVer3;
 use maint_win32::hidden_command;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -251,13 +251,14 @@ pub fn parse_sccache_stats_text(raw: &str) -> Option<SccacheSnapshot> {
                     .next()
                     .and_then(|n| n.parse::<u64>().ok());
             }
-        } else if let Some(rest) = trimmed.strip_prefix("Cache misses") {
-            if !rest.trim_start().starts_with('(') && cache_misses.is_none() {
-                cache_misses = rest
-                    .split_whitespace()
-                    .next()
-                    .and_then(|n| n.parse::<u64>().ok());
-            }
+        } else if let Some(rest) = trimmed.strip_prefix("Cache misses")
+            && !rest.trim_start().starts_with('(')
+            && cache_misses.is_none()
+        {
+            cache_misses = rest
+                .split_whitespace()
+                .next()
+                .and_then(|n| n.parse::<u64>().ok());
         }
     }
     let reqs = compile_requests?;
@@ -301,10 +302,11 @@ fn collect_manifest_files_recursive(dir: &Path, out: &mut Vec<PathBuf>) {
         let p = ent.path();
         if p.is_dir() {
             collect_manifest_files_recursive(&p, out);
-        } else if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
-            if name.starts_with("release-manifest-") && name.ends_with(".json") {
-                out.push(p);
-            }
+        } else if let Some(name) = p.file_name().and_then(|n| n.to_str())
+            && name.starts_with("release-manifest-")
+            && name.ends_with(".json")
+        {
+            out.push(p);
         }
     }
 }
@@ -622,31 +624,31 @@ pub fn run_stats_report(opts: &StatsOpts) -> anyhow::Result<CumulativeAuditRepor
 
     let mut alerts = Vec::new();
     for bh in &corpus.binary_headroom {
-        if let Some(hr) = bh.warn_headroom_pct {
-            if hr < 5.0 {
-                alerts.push(format!(
-                    "Binary `{}` WarnSLA headroom is tight ({:.1}%).",
-                    bh.binary, hr
-                ));
-            }
-        }
-    }
-    if let Some(delta) = local_ledger.preflight_delta_pct {
-        if delta > 25.0 {
+        if let Some(hr) = bh.warn_headroom_pct
+            && hr < 5.0
+        {
             alerts.push(format!(
-                "Latest preflight duration regressed by +{delta:.1}% vs prior local median."
+                "Binary `{}` WarnSLA headroom is tight ({:.1}%).",
+                bh.binary, hr
             ));
         }
     }
-    if let Some(ref sc) = live_sccache {
-        if let Some(rate) = sc.hit_rate_pct {
-            if sc.compile_requests >= 20 && rate < 30.0 {
-                alerts.push(format!(
-                    "sccache hit rate is low ({rate:.1}% across {} requests); verify CARGO_INCREMENTAL=0.",
-                    sc.compile_requests
-                ));
-            }
-        }
+    if let Some(delta) = local_ledger.preflight_delta_pct
+        && delta > 25.0
+    {
+        alerts.push(format!(
+            "Latest preflight duration regressed by +{delta:.1}% vs prior local median."
+        ));
+    }
+    if let Some(ref sc) = live_sccache
+        && let Some(rate) = sc.hit_rate_pct
+        && sc.compile_requests >= 20
+        && rate < 30.0
+    {
+        alerts.push(format!(
+            "sccache hit rate is low ({rate:.1}% across {} requests); verify CARGO_INCREMENTAL=0.",
+            sc.compile_requests
+        ));
     }
     if !corpus.ratchet_streaks.is_empty() {
         let top: Vec<String> = corpus

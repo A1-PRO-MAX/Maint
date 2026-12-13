@@ -1,33 +1,34 @@
 //! OS-level user proxy cascade, GeoIP outbound probe, and exit-timezone/WSL/locale orchestration.
 
 use crate::network_win::{
-    broadcast_setting_change, cleanup_cascade_proxy_artifacts, notify_wininet_proxy_changed,
-    parse_curlrc_loopback_proxy, probe_proxy_hygiene, read_cascade_proxy_state, socks5_http_get,
-    winhttp_request, write_cascade_proxy_state, CascadeProxyState,
+    CascadeProxyState, broadcast_setting_change, cleanup_cascade_proxy_artifacts,
+    notify_wininet_proxy_changed, parse_curlrc_loopback_proxy, probe_proxy_hygiene,
+    read_cascade_proxy_state, socks5_http_get, winhttp_request, write_cascade_proxy_state,
 };
 use crate::os_env::write_maint_event;
 use crate::reg_helpers::reg_set_str_if_diff;
 use crate::sync::NamedEvent;
 use crate::tz_lookup::{
-    apply_hkcu_env_tz, apply_locale_and_geo, evaluate_tz_conflicts_for_mode,
-    probe_toolchain_timezone, query_current_windows_tz, read_env_tz_baseline, read_tz_sync_request,
-    resolve_country_region_info, resolve_iana_to_windows_tz, restore_env_tz_from_baseline,
-    set_windows_tz, snapshot_current_env_tz_baseline, windows_tz_to_iana, write_env_tz_baseline,
-    write_tz_sync_request, TzConflictInput, TzSyncRequest,
+    TzConflictInput, TzSyncRequest, apply_hkcu_env_tz, apply_locale_and_geo,
+    evaluate_tz_conflicts_for_mode, probe_toolchain_timezone, query_current_windows_tz,
+    read_env_tz_baseline, read_tz_sync_request, resolve_country_region_info,
+    resolve_iana_to_windows_tz, restore_env_tz_from_baseline, set_windows_tz,
+    snapshot_current_env_tz_baseline, windows_tz_to_iana, write_env_tz_baseline,
+    write_tz_sync_request,
 };
 use maint_core::config::catalog::{FILE_CURRENT_TZ_IANA, REL_ENV_TZ_BASELINE, REL_TZ_SYNC_REQUEST};
 use maint_core::config::{LocaleTriplet, ProxyTransportKind};
 use maint_core::logging::{
-    append_rotating_component_lines_locked, append_rotating_component_lines_with, new_op_id,
-    AppendComponentLogOpts, LogLevel, MaintEvent,
+    AppendComponentLogOpts, LogLevel, MaintEvent, append_rotating_component_lines_locked,
+    append_rotating_component_lines_with, new_op_id,
 };
 use maint_core::sync::write_atomic_utf8;
-use maint_core::{dedup_semicolon_list, now_iso_utc, parse_geoip_json, ExitInfo};
-use serde_json::{json, Value};
+use maint_core::{ExitInfo, dedup_semicolon_list, now_iso_utc, parse_geoip_json};
+use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
-use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_WRITE};
 use winreg::RegKey;
+use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_WRITE};
 
 pub fn append_user_log(log_path: &Path, level: &str, msg: &str) {
     append_user_log_cfg(
@@ -160,12 +161,11 @@ pub fn dedup_ie_proxy_override(hkcu: &RegKey) -> bool {
     if let Ok(ie) = hkcu.open_subkey_with_flags(
         crate::constants::REG_INTERNET_SETTINGS_SUBKEY,
         KEY_READ | KEY_WRITE,
-    ) {
-        if let Ok(po) = ie.get_value::<String, _>("ProxyOverride") {
-            let dedup = dedup_semicolon_list(&po);
-            if !dedup.is_empty() && dedup != po && ie.set_value("ProxyOverride", &dedup).is_ok() {
-                return true;
-            }
+    ) && let Ok(po) = ie.get_value::<String, _>("ProxyOverride")
+    {
+        let dedup = dedup_semicolon_list(&po);
+        if !dedup.is_empty() && dedup != po && ie.set_value("ProxyOverride", &dedup).is_ok() {
+            return true;
         }
     }
     false
@@ -204,7 +204,9 @@ pub fn teardown_stale_upstream_port(
             "INFO",
             &format!(
                 "[CASCADE_PORT_SWITCH_CLEANUP] oldPort={old_port} dryRun={dry_run} env={:?} curlrc={:?} wininetCleared={}",
-                cleaned.removed_env_vars, cleaned.removed_curlrc_files, cleaned.cleared_wininet_proxy
+                cleaned.removed_env_vars,
+                cleaned.removed_curlrc_files,
+                cleaned.cleared_wininet_proxy
             ),
         );
     }
@@ -297,7 +299,9 @@ pub fn apply_user_proxy_state_with_opts(
                     append_user_log(
                         log_path,
                         "WARN",
-                        &format!("Cascade UP: preserved custom user {fname} (non-managed directives present)"),
+                        &format!(
+                            "Cascade UP: preserved custom user {fname} (non-managed directives present)"
+                        ),
                     );
                 }
             }
@@ -319,20 +323,21 @@ pub fn apply_user_proxy_state_with_opts(
         cleanup_inet_broadcasted = cleaned.inet_changed;
         inet_changed |= cleaned.inet_changed || override_changed;
         curlrc_changed |= !cleaned.removed_curlrc_files.is_empty();
-        if let Some(old_p) = recorded_port {
-            if upstream_port > 0 && old_p != upstream_port {
-                let cleaned_cur = cleanup_cascade_proxy_artifacts(
-                    Some(upstream_port),
-                    wsl_proxy_script,
-                    ctx.no_proxy,
-                    true,
-                    false,
-                );
-                env_changed |= cleaned_cur.env_changed;
-                cleanup_inet_broadcasted |= cleaned_cur.inet_changed;
-                inet_changed |= cleaned_cur.inet_changed;
-                curlrc_changed |= !cleaned_cur.removed_curlrc_files.is_empty();
-            }
+        if let Some(old_p) = recorded_port
+            && upstream_port > 0
+            && old_p != upstream_port
+        {
+            let cleaned_cur = cleanup_cascade_proxy_artifacts(
+                Some(upstream_port),
+                wsl_proxy_script,
+                ctx.no_proxy,
+                true,
+                false,
+            );
+            env_changed |= cleaned_cur.env_changed;
+            cleanup_inet_broadcasted |= cleaned_cur.inet_changed;
+            inet_changed |= cleaned_cur.inet_changed;
+            curlrc_changed |= !cleaned_cur.removed_curlrc_files.is_empty();
         }
     }
 
@@ -570,31 +575,32 @@ pub fn reconcile_toolchain_tz_conflicts(ctx: TzConflictReconcileCtx<'_>) {
 
     let mut mutated_or_signaled = false;
     let os_win = query_current_windows_tz();
-    if let Some(ref want_win) = exp_win {
-        if !os_win.eq_ignore_ascii_case(want_win) && !ctx.dry_run {
-            if set_windows_tz(want_win) {
+    if let Some(ref want_win) = exp_win
+        && !os_win.eq_ignore_ascii_case(want_win)
+        && !ctx.dry_run
+    {
+        if set_windows_tz(want_win) {
+            mutated_or_signaled = true;
+        } else {
+            let req_path = ctx.out_dir.join(REL_TZ_SYNC_REQUEST);
+            let already_queued = read_tz_sync_request(&req_path).is_some_and(|r| {
+                r.applied_utc.is_none() && r.target_win_tz.eq_ignore_ascii_case(want_win)
+            });
+            if !already_queued {
+                let _ = write_tz_sync_request(
+                    &req_path,
+                    &TzSyncRequest {
+                        schema: 1,
+                        target_win_tz: want_win.clone(),
+                        target_iana: expected_exit_iana.to_owned(),
+                        reason: "drift_repair".to_owned(),
+                        requested_utc: now_iso_utc(),
+                        applied_utc: None,
+                        applied_ok: None,
+                    },
+                );
+                let _ = NamedEvent::signal_existing(ctx.sys_tz_sync_event);
                 mutated_or_signaled = true;
-            } else {
-                let req_path = ctx.out_dir.join(REL_TZ_SYNC_REQUEST);
-                let already_queued = read_tz_sync_request(&req_path).is_some_and(|r| {
-                    r.applied_utc.is_none() && r.target_win_tz.eq_ignore_ascii_case(want_win)
-                });
-                if !already_queued {
-                    let _ = write_tz_sync_request(
-                        &req_path,
-                        &TzSyncRequest {
-                            schema: 1,
-                            target_win_tz: want_win.clone(),
-                            target_iana: expected_exit_iana.to_owned(),
-                            reason: "drift_repair".to_owned(),
-                            requested_utc: now_iso_utc(),
-                            applied_utc: None,
-                            applied_ok: None,
-                        },
-                    );
-                    let _ = NamedEvent::signal_existing(ctx.sys_tz_sync_event);
-                    mutated_or_signaled = true;
-                }
             }
         }
     }
@@ -863,54 +869,44 @@ pub fn probe_exit_geoip(
             ProxyTransportKind::Socks5 if upstream_port > 0 => {
                 if let Some((status, body)) =
                     socks5_http_get(host_clean, upstream_port, u, bounded_ms as u64)
+                    && (200..300).contains(&status)
+                    && let Some(info) = parse_geoip_json(&body)
                 {
-                    if (200..300).contains(&status) {
-                        if let Some(info) = parse_geoip_json(&body) {
-                            return Some(info);
-                        }
-                    }
+                    return Some(info);
                 }
             }
             ProxyTransportKind::Mixed if upstream_port > 0 => {
-                if let Some(ref p) = px {
-                    if let Ok(resp) = winhttp_request("GET", u, Some(p), None, bounded_ms) {
-                        if (200..300).contains(&resp.status) {
-                            if let Some(info) = parse_geoip_json(&resp.body) {
-                                return Some(info);
-                            }
-                        }
-                    }
+                if let Some(ref p) = px
+                    && let Ok(resp) = winhttp_request("GET", u, Some(p), None, bounded_ms)
+                    && (200..300).contains(&resp.status)
+                    && let Some(info) = parse_geoip_json(&resp.body)
+                {
+                    return Some(info);
                 }
-                if u.starts_with("http://") {
-                    if let Some((status, body)) =
+                if u.starts_with("http://")
+                    && let Some((status, body)) =
                         socks5_http_get(host_clean, upstream_port, u, bounded_ms as u64)
-                    {
-                        if (200..300).contains(&status) {
-                            if let Some(info) = parse_geoip_json(&body) {
-                                return Some(info);
-                            }
-                        }
-                    }
+                    && (200..300).contains(&status)
+                    && let Some(info) = parse_geoip_json(&body)
+                {
+                    return Some(info);
                 }
             }
             ProxyTransportKind::Http if upstream_port > 0 => {
-                if let Some(ref p) = px {
-                    if let Ok(resp) = winhttp_request("GET", u, Some(p), None, bounded_ms) {
-                        if (200..300).contains(&resp.status) {
-                            if let Some(info) = parse_geoip_json(&resp.body) {
-                                return Some(info);
-                            }
-                        }
-                    }
+                if let Some(ref p) = px
+                    && let Ok(resp) = winhttp_request("GET", u, Some(p), None, bounded_ms)
+                    && (200..300).contains(&resp.status)
+                    && let Some(info) = parse_geoip_json(&resp.body)
+                {
+                    return Some(info);
                 }
             }
             _ => {
-                if let Ok(resp) = winhttp_request("GET", u, None, None, bounded_ms) {
-                    if (200..300).contains(&resp.status) {
-                        if let Some(info) = parse_geoip_json(&resp.body) {
-                            return Some(info);
-                        }
-                    }
+                if let Ok(resp) = winhttp_request("GET", u, None, None, bounded_ms)
+                    && (200..300).contains(&resp.status)
+                    && let Some(info) = parse_geoip_json(&resp.body)
+                {
+                    return Some(info);
                 }
             }
         }
@@ -921,7 +917,7 @@ pub fn probe_exit_geoip(
 #[cfg(test)]
 mod tests {
     use super::plan_curlrc_write;
-    use maint_core::{parse_geoip_json, ExitInfo, TzSwitchDecision, TzSwitchStabilizer};
+    use maint_core::{ExitInfo, TzSwitchDecision, TzSwitchStabilizer, parse_geoip_json};
 
     #[test]
     fn plan_curlrc_write_preserves_custom_user_directives() {

@@ -28,10 +28,10 @@ pub struct ExitInfo {
 #[must_use]
 pub fn parse_geoip_json(body: &[u8]) -> Option<ExitInfo> {
     let v: Value = serde_json::from_slice(body).ok()?;
-    if let Some(st) = v.get("status").and_then(Value::as_str) {
-        if st != "success" {
-            return None;
-        }
+    if let Some(st) = v.get("status").and_then(Value::as_str)
+        && st != "success"
+    {
+        return None;
     }
     if v.get("success").and_then(Value::as_bool) == Some(false) {
         return None;

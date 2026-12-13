@@ -1,7 +1,7 @@
 use super::common::query_portproxy_target;
 use crate::network_win::TcpRow;
 use crate::os_env::decode_win_cli_bytes;
-use maint_core::config::{expand_env_vars, ClientBindingFormat, ClientPortBinding, PortRole};
+use maint_core::config::{ClientBindingFormat, ClientPortBinding, PortRole, expand_env_vars};
 use maint_core::error::Result;
 use serde::Serialize;
 use serde_json::Value;
@@ -50,10 +50,11 @@ fn parse_excluded_port_ranges(proto: &str) -> Vec<(u16, u16)> {
         let (Some(a), Some(b)) = (parts.next(), parts.next()) else {
             continue;
         };
-        if let (Ok(start), Ok(end)) = (a.parse::<u16>(), b.parse::<u16>()) {
-            if start >= 10 && end >= start {
-                ranges.push((start, end));
-            }
+        if let (Ok(start), Ok(end)) = (a.parse::<u16>(), b.parse::<u16>())
+            && start >= 10
+            && end >= start
+        {
+            ranges.push((start, end));
         }
     }
     ranges
@@ -147,19 +148,19 @@ pub fn verify_ports_contract_for_cfg_with_tcp(
     let mut seen_ports: HashMap<u16, String> = HashMap::new();
     let mut dups = Vec::new();
     for (rk, rv) in &cfg.roles {
-        if rv.port > 0 {
-            if let Some(prev) = seen_ports.insert(rv.port, rk.clone()) {
-                dups.push(format!("{}({rk}/{prev})", rv.port));
-            }
+        if rv.port > 0
+            && let Some(prev) = seen_ports.insert(rv.port, rk.clone())
+        {
+            dups.push(format!("{}({rk}/{prev})", rv.port));
         }
     }
     for band in cfg.bands.values() {
         for svc in &band.registered_services {
             for &sp in &svc.ports {
-                if sp > 0 {
-                    if let Some(prev) = seen_ports.insert(sp, svc.name.clone()) {
-                        dups.push(format!("{sp}({}/{prev})", svc.name));
-                    }
+                if sp > 0
+                    && let Some(prev) = seen_ports.insert(sp, svc.name.clone())
+                {
+                    dups.push(format!("{sp}({}/{prev})", svc.name));
                 }
             }
         }
@@ -203,11 +204,11 @@ pub fn verify_ports_contract_for_cfg_with_tcp(
             !in_ex,
             format!("port {} tcpExcl={}", rv.port, excl_tcp.len()),
         );
-        if rv.exposure_policy == "LoopbackOnly" {
-            if let Some(addrs) = non_loopback_by_port.get(&rv.port) {
-                for addr in addrs {
-                    exp_violations.push(format!("{rk}:{} on {addr}", rv.port));
-                }
+        if rv.exposure_policy == "LoopbackOnly"
+            && let Some(addrs) = non_loopback_by_port.get(&rv.port)
+        {
+            for addr in addrs {
+                exp_violations.push(format!("{rk}:{} on {addr}", rv.port));
             }
         }
     }

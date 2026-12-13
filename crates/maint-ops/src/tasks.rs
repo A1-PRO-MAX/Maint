@@ -1,4 +1,3 @@
-use maint_analytics::audit::{evaluate_catalog_tasks_health, SCHED_NON_FAILURE_CODES};
 use maint_core::config::{
     CatalogOverridesDoc, ElevationTaskEntry, OutPaths, Policy, ScheduledTaskTemplateSpec,
     TasksCatalogCfg,
@@ -6,16 +5,17 @@ use maint_core::config::{
 use maint_core::discovery::resolve_out_dir_from_home;
 use maint_core::error::MaintError;
 use maint_core::third_party::{
-    load_third_party_extensions, save_third_party_extensions, ThirdPartyExtensionsDoc,
+    ThirdPartyExtensionsDoc, load_third_party_extensions, save_third_party_extensions,
 };
+use maint_observe::audit::{SCHED_NON_FAILURE_CODES, evaluate_catalog_tasks_health};
 use maint_win32::os_env::is_current_process_admin;
 use maint_win32::tasks::{
-    build_task_xml, delete_scheduled_task, query_task, query_user_and_custom_tasks,
-    register_task_xml, resolve_catalog_templates, run_scheduled_task, set_scheduled_task_enabled,
-    stop_scheduled_task, template_to_task_spec, MaintTaskTrigger, ScheduledTaskInfo, TaskRunState,
+    MaintTaskTrigger, ScheduledTaskInfo, TaskRunState, build_task_xml, delete_scheduled_task,
+    query_task, query_user_and_custom_tasks, register_task_xml, resolve_catalog_templates,
+    run_scheduled_task, set_scheduled_task_enabled, stop_scheduled_task, template_to_task_spec,
 };
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -330,30 +330,30 @@ pub fn run_tasks_status_filtered(
         }));
     }
 
-    if let Some(filter) = filter_opt {
-        if rows.is_empty() {
-            let norm_p = normalize_task_path(filter);
-            if let Some(hit) = by_uri.get(&norm_p.to_ascii_lowercase()) {
-                let cmd = match (hit.exec_command.as_deref(), hit.exec_arguments.as_deref()) {
-                    (Some(c), Some(a)) if !a.trim().is_empty() => format!("{c} {a}"),
-                    (Some(c), _) => c.to_owned(),
-                    _ => String::new(),
-                };
-                let issue = hit
-                    .last_task_result
-                    .filter(|rc| !SCHED_NON_FAILURE_CODES.contains(rc))
-                    .map(|rc| format!("last_task_result={rc} (0x{:08X})", rc as u32));
-                rows.push(row_from_live_and_template(TaskRowCtx {
-                    tpl: None,
-                    task_path: &hit.uri,
-                    trigger: "External".to_owned(),
-                    command: cmd,
-                    highest_run_level_cfg: hit.highest_run_level,
-                    hit: Some(hit),
-                    health_issue: issue,
-                    is_admin,
-                }));
-            }
+    if let Some(filter) = filter_opt
+        && rows.is_empty()
+    {
+        let norm_p = normalize_task_path(filter);
+        if let Some(hit) = by_uri.get(&norm_p.to_ascii_lowercase()) {
+            let cmd = match (hit.exec_command.as_deref(), hit.exec_arguments.as_deref()) {
+                (Some(c), Some(a)) if !a.trim().is_empty() => format!("{c} {a}"),
+                (Some(c), _) => c.to_owned(),
+                _ => String::new(),
+            };
+            let issue = hit
+                .last_task_result
+                .filter(|rc| !SCHED_NON_FAILURE_CODES.contains(rc))
+                .map(|rc| format!("last_task_result={rc} (0x{:08X})", rc as u32));
+            rows.push(row_from_live_and_template(TaskRowCtx {
+                tpl: None,
+                task_path: &hit.uri,
+                trigger: "External".to_owned(),
+                command: cmd,
+                highest_run_level_cfg: hit.highest_run_level,
+                hit: Some(hit),
+                health_issue: issue,
+                is_admin,
+            }));
         }
     }
 
@@ -1120,15 +1120,17 @@ mod tests {
             repetition_interval_iso: Some("PT10M".to_owned()),
             ..Default::default()
         };
-        assert!(run_task_register_scoped(
-            Path::new(r"C:\MaintHome"),
-            None,
-            &pol,
-            unsafe_elev,
-            false,
-            true,
-            true,
-        )
-        .is_err());
+        assert!(
+            run_task_register_scoped(
+                Path::new(r"C:\MaintHome"),
+                None,
+                &pol,
+                unsafe_elev,
+                false,
+                true,
+                true,
+            )
+            .is_err()
+        );
     }
 }

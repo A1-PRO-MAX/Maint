@@ -1,7 +1,7 @@
-use maint_core::error::{MaintError, MaintErrorEnvelope};
 use maint_core::StreamSink;
+use maint_core::error::{MaintError, MaintErrorEnvelope};
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// Unified machine/human output selector accepted globally via `--format`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,15 +92,15 @@ pub(crate) fn args_want_json(args: &[String]) -> bool {
             return true;
         }
         if arg == "--format" {
-            if let Some(next) = it.peek() {
-                if next.eq_ignore_ascii_case("json") || next.eq_ignore_ascii_case("jsonl") {
-                    return true;
-                }
-            }
-        } else if let Some(val) = arg.strip_prefix("--format=") {
-            if val.eq_ignore_ascii_case("json") || val.eq_ignore_ascii_case("jsonl") {
+            if let Some(next) = it.peek()
+                && (next.eq_ignore_ascii_case("json") || next.eq_ignore_ascii_case("jsonl"))
+            {
                 return true;
             }
+        } else if let Some(val) = arg.strip_prefix("--format=")
+            && (val.eq_ignore_ascii_case("json") || val.eq_ignore_ascii_case("jsonl"))
+        {
+            return true;
         }
     }
     false
@@ -134,7 +134,7 @@ pub(crate) fn emit_cli_error_with_stream(
 /// Emit a typed redacted error (JSON envelope when machine mode requested, plain text otherwise) and return semantic exit code.
 #[must_use]
 pub(crate) fn emit_cli_error(err: &anyhow::Error, wants_json: bool) -> i32 {
-    let env = maint_core::build_redacted_error_envelope(
+    let env = maint_protocol::build_redacted_error_envelope(
         err.downcast_ref::<MaintError>(),
         || err.to_string(),
         "Inspect runtime logs via `maint report logs --hours 24`",
@@ -154,6 +154,7 @@ pub(crate) fn emit_cli_error(err: &anyhow::Error, wants_json: bool) -> i32 {
 /// Emit `MaintErrorEnvelope` for argument/parse errors with exit code `30`.
 #[must_use]
 pub(crate) fn emit_parse_error(msg: &str, wants_json: bool) -> i32 {
+    let tc = maint_core::current_trace_context();
     let env = MaintErrorEnvelope {
         ok: false,
         exit_code: 30,
@@ -161,6 +162,8 @@ pub(crate) fn emit_parse_error(msg: &str, wants_json: bool) -> i32 {
         message: msg.trim().to_owned(),
         retryable: false,
         hint: "Run `maint --help` or `maint schema` for command contract".to_owned(),
+        trace_id: tc.trace_id,
+        op_id: tc.parent_op_id,
     };
     if wants_json {
         if let Ok(js) = serde_json::to_string(&env) {
@@ -173,15 +176,15 @@ pub(crate) fn emit_parse_error(msg: &str, wants_json: bool) -> i32 {
 }
 
 fn command_tier(name: &str) -> &'static str {
+    if let Some(op) = maint_protocol::lookup_cli_operation(name, None) {
+        return op.cli_tier_label;
+    }
     match name {
-        "audit" | "capabilities" | "schema" | "plan" | "report" | "context" | "net-verify"
-        | "tz-probe" | "docs-verify" | "releases" | "verify-prod" | "digest" => "T0_READONLY",
-        "apply" | "clean" | "governor" | "autogc" | "init" | "manual" | "rollback" | "distill"
-        | "dedup" | "sync-devmem" | "token-ledger" | "mcp-serve" => "T1_USER_AUTO_SAFE",
+        "init" | "manual" | "sync-devmem" | "token-ledger" | "mcp-serve" => "T1_USER_AUTO_SAFE",
         "daemon" | "tasks" | "config" | "zones" | "companion" | "net-stacks" => {
             "T1_MIXED_SUBCOMMAND"
         }
-        "deploy" | "uac-batch" | "uac-worker" | "doh" | "harden" => "T3_ELEVATED_BATCH",
+        "uac-worker" | "doh" | "harden" => "T3_ELEVATED_BATCH",
         #[cfg(feature = "testing")]
         "self-test" => "T0_READONLY",
         _ => "T2_UNKNOWN_VERIFY",
@@ -189,6 +192,11 @@ fn command_tier(name: &str) -> &'static str {
 }
 
 pub(crate) fn subcommand_tier(parent: &str, sub: &str) -> &'static str {
+    if let Some(op) = maint_protocol::lookup_cli_operation(parent, Some(sub))
+        && op.cli_subcommand.is_some()
+    {
+        return op.cli_tier_label;
+    }
     match (parent, sub) {
         ("daemon", "status")
         | ("tasks", "status")
@@ -272,10 +280,10 @@ pub(crate) fn build_cli_schema(cmd_filter: Option<&str>) -> Value {
                 "args": args,
                 "summary": sc.about,
             });
-            if !sub_details.is_empty() {
-                if let Some(m) = obj.as_object_mut() {
-                    m.insert("subcommands".to_owned(), Value::Array(sub_details));
-                }
+            if !sub_details.is_empty()
+                && let Some(m) = obj.as_object_mut()
+            {
+                m.insert("subcommands".to_owned(), Value::Array(sub_details));
             }
             obj
         })
@@ -290,13 +298,15 @@ pub(crate) fn build_cli_schema(cmd_filter: Option<&str>) -> Value {
         "hint": "string"
     });
 
-    let open_bus_routes: Vec<&'static str> =
-        maint_core::OPEN_BUS_ROUTES.iter().map(|r| r.path).collect();
+    let open_bus_routes: Vec<&'static str> = maint_protocol::OPEN_BUS_ROUTES
+        .iter()
+        .map(|r| r.path)
+        .collect();
     let open_bus = json!({
         "schema": "maint.telemetry.open_bus.v1",
         "httpRoutes": open_bus_routes,
         "namedPipe": maint_core::config::DEFAULT_DIGEST_PIPE_NAME,
-        "cloudEventTypes": maint_core::OPEN_BUS_CLOUD_EVENT_TYPES,
+        "cloudEventTypes": maint_protocol::OPEN_BUS_CLOUD_EVENT_TYPES,
     });
     if let Some(needle) = cmd_filter.map(str::trim).filter(|s| !s.is_empty()) {
         let lower = needle.to_ascii_lowercase();

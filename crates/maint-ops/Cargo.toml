@@ -14,13 +14,15 @@ workspace = true
 
 [features]
 default = ["telemetry-digest"]
-telemetry-digest = ["maint-analytics/telemetry-digest"]
+telemetry-digest = ["maint-observe/telemetry-digest", "maint-remediate/telemetry-digest"]
 
 [dependencies]
 maint-core = { workspace = true, features = ["regex-rules", "gzip-logs"] }
+maint-protocol.workspace = true
 maint-win32 = { workspace = true, features = ["win32-admin-com", "win32-tasks", "win32-firewall"] }
 maint-sessions = { workspace = true, features = ["sqlite-sessions"] }
-maint-analytics = { workspace = true, features = ["sqlite-sessions", "dedup", "full-scanners", "memcache-report"] }
+maint-observe = { workspace = true, features = ["sqlite-sessions", "full-scanners", "memcache-report"] }
+maint-remediate = { workspace = true, features = ["sqlite-sessions", "dedup", "full-scanners", "memcache-report"] }
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true

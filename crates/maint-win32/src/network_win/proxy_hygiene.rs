@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_WRITE};
 use winreg::RegKey;
+use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_WRITE};
 
 use maint_core::config::{DEFAULT_CASCADE_NO_PROXY, DEFAULT_WSL_PROXY_SCRIPT};
 
@@ -132,14 +132,14 @@ pub fn parse_curlrc_loopback_proxy(content: &str) -> (Option<u16>, bool) {
         } else {
             None
         };
-        if let Some(rhs) = rhs_opt {
-            if let Some(port) = parse_loopback_proxy_port(rhs) {
-                found_port = Some(port);
-                if lines.len() == 1 && line.contains('=') {
-                    single_managed = true;
-                }
-                break;
+        if let Some(rhs) = rhs_opt
+            && let Some(port) = parse_loopback_proxy_port(rhs)
+        {
+            found_port = Some(port);
+            if lines.len() == 1 && line.contains('=') {
+                single_managed = true;
             }
+            break;
         }
     }
     (found_port, single_managed)
@@ -197,23 +197,23 @@ pub fn evaluate_proxy_hygiene(snap: &ProxyHygieneSnapshot) -> ProxyHygieneReport
 
     let mut dead_env_proxy_vars = Vec::new();
     for (name, val) in env_entries {
-        if let Some(p) = parse_loopback_proxy_port(val) {
-            if !snap.listening_ports.contains(&p) {
-                dead_env_proxy_vars.push((*name).to_owned());
-            }
+        if let Some(p) = parse_loopback_proxy_port(val)
+            && !snap.listening_ports.contains(&p)
+        {
+            dead_env_proxy_vars.push((*name).to_owned());
         }
     }
 
     let mut stale_curlrc_files = Vec::new();
-    if let (Some(p), _) = curlrc_info {
-        if !snap.listening_ports.contains(&p) {
-            stale_curlrc_files.push(".curlrc".to_owned());
-        }
+    if let (Some(p), _) = curlrc_info
+        && !snap.listening_ports.contains(&p)
+    {
+        stale_curlrc_files.push(".curlrc".to_owned());
     }
-    if let (Some(p), _) = ucurlrc_info {
-        if !snap.listening_ports.contains(&p) {
-            stale_curlrc_files.push("_curlrc".to_owned());
-        }
+    if let (Some(p), _) = ucurlrc_info
+        && !snap.listening_ports.contains(&p)
+    {
+        stale_curlrc_files.push("_curlrc".to_owned());
     }
 
     let mut issues = Vec::new();
@@ -416,38 +416,34 @@ pub fn cleanup_cascade_proxy_artifacts(
     };
     if let Ok(env_k) = hkcu.open_subkey_with_flags(REG_HKCU_ENVIRONMENT_SUBKEY, env_flags) {
         for name in ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"] {
-            if let Ok(val) = env_k.get_value::<String, _>(name) {
-                if should_clean_proxy_var(&val, target_port)
-                    && (dry_run || reg_del_if_present(&env_k, name))
-                {
-                    rep.env_changed = true;
-                    rep.removed_env_vars.push(name.to_owned());
-                }
-            }
-        }
-        if let Ok(val) = env_k.get_value::<String, _>("NO_PROXY") {
-            if should_clean_no_proxy(&val, no_proxy)
-                && (dry_run || reg_del_if_present(&env_k, "NO_PROXY"))
+            if let Ok(val) = env_k.get_value::<String, _>(name)
+                && should_clean_proxy_var(&val, target_port)
+                && (dry_run || reg_del_if_present(&env_k, name))
             {
                 rep.env_changed = true;
-                rep.removed_env_vars.push("NO_PROXY".to_owned());
+                rep.removed_env_vars.push(name.to_owned());
             }
         }
-        if let Ok(val) = env_k.get_value::<String, _>("NODE_OPTIONS") {
-            if val.trim() == CASCADE_NODE_OPTIONS_VAL
-                && (dry_run || reg_del_if_present(&env_k, "NODE_OPTIONS"))
-            {
-                rep.env_changed = true;
-                rep.removed_env_vars.push("NODE_OPTIONS".to_owned());
-            }
+        if let Ok(val) = env_k.get_value::<String, _>("NO_PROXY")
+            && should_clean_no_proxy(&val, no_proxy)
+            && (dry_run || reg_del_if_present(&env_k, "NO_PROXY"))
+        {
+            rep.env_changed = true;
+            rep.removed_env_vars.push("NO_PROXY".to_owned());
         }
-        if let Ok(val) = env_k.get_value::<String, _>("BASH_ENV") {
-            if matches_managed_wsl_script(&val, wsl_proxy_script)
-                && (dry_run || reg_del_if_present(&env_k, "BASH_ENV"))
-            {
-                rep.env_changed = true;
-                rep.removed_env_vars.push("BASH_ENV".to_owned());
-            }
+        if let Ok(val) = env_k.get_value::<String, _>("NODE_OPTIONS")
+            && val.trim() == CASCADE_NODE_OPTIONS_VAL
+            && (dry_run || reg_del_if_present(&env_k, "NODE_OPTIONS"))
+        {
+            rep.env_changed = true;
+            rep.removed_env_vars.push("NODE_OPTIONS".to_owned());
+        }
+        if let Ok(val) = env_k.get_value::<String, _>("BASH_ENV")
+            && matches_managed_wsl_script(&val, wsl_proxy_script)
+            && (dry_run || reg_del_if_present(&env_k, "BASH_ENV"))
+        {
+            rep.env_changed = true;
+            rep.removed_env_vars.push("BASH_ENV".to_owned());
         }
         if let Ok(cur_wslenv) = env_k.get_value::<String, _>("WSLENV") {
             let parts: Vec<&str> = cur_wslenv

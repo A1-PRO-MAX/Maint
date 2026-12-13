@@ -2,26 +2,26 @@ use crate::os_env::{to_wide_nul as to_wide_null, with_wide_nul};
 use maint_core::error::{MaintError, Result};
 use maint_core::pal::LockPort;
 use windows_sys::Win32::Foundation::{
-    CloseHandle, GetLastError, LocalFree, ERROR_ALREADY_EXISTS, ERROR_BROKEN_PIPE,
-    ERROR_IO_PENDING, ERROR_NO_DATA, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, ERROR_PIPE_LISTENING,
-    HANDLE, INVALID_HANDLE_VALUE, WAIT_ABANDONED, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    CloseHandle, ERROR_ALREADY_EXISTS, ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_NO_DATA,
+    ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, ERROR_PIPE_LISTENING, GetLastError, HANDLE,
+    INVALID_HANDLE_VALUE, LocalFree, WAIT_ABANDONED, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
 };
 use windows_sys::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
 use windows_sys::Win32::Storage::FileSystem::{
-    FindCloseChangeNotification, FindFirstChangeNotificationW, FindNextChangeNotification,
-    ReadFile, WriteFile, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE,
-    PIPE_ACCESS_DUPLEX,
+    FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE, FindCloseChangeNotification,
+    FindFirstChangeNotificationW, FindNextChangeNotification, PIPE_ACCESS_DUPLEX, ReadFile,
+    WriteFile,
 };
 use windows_sys::Win32::System::Pipes::{
-    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PeekNamedPipe, PIPE_NOWAIT,
-    PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
+    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_NOWAIT, PIPE_READMODE_BYTE,
+    PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PeekNamedPipe,
 };
 use windows_sys::Win32::System::Threading::{
-    CreateEventW, CreateMutexW, OpenEventW, OpenMutexW, ReleaseMutex, SetEvent,
-    WaitForMultipleObjects, WaitForSingleObject, EVENT_MODIFY_STATE,
+    CreateEventW, CreateMutexW, EVENT_MODIFY_STATE, OpenEventW, OpenMutexW, ReleaseMutex, SetEvent,
+    WaitForMultipleObjects, WaitForSingleObject,
 };
 
 const MUTEX_SYNCHRONIZE: u32 = 0x0010_0000;
@@ -527,10 +527,11 @@ impl TelemetryPipeListener {
 
     fn ensure_listening_slot(&mut self) {
         let has_waiting = self.slots.iter().any(|s| !s.connected);
-        if !has_waiting && self.slots.len() < MAX_PIPE_CLIENTS {
-            if let Ok(slot) = self.alloc_listening_slot() {
-                self.slots.push(slot);
-            }
+        if !has_waiting
+            && self.slots.len() < MAX_PIPE_CLIENTS
+            && let Ok(slot) = self.alloc_listening_slot()
+        {
+            self.slots.push(slot);
         }
     }
 
@@ -835,31 +836,30 @@ mod tests {
         assert!(String::from_utf8_lossy(&buf[..n]).contains(r#""seq":1"#));
 
         let duplex_name = format!(r"\\.\pipe\MaintTelemetryDuplexTest_{}", std::process::id());
-        if let Ok(mut dsrv) = TelemetryPipeListener::bind(&duplex_name) {
-            if let Ok(mut dclient) = std::fs::OpenOptions::new()
+        if let Ok(mut dsrv) = TelemetryPipeListener::bind(&duplex_name)
+            && let Ok(mut dclient) = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&duplex_name)
+        {
+            use std::io::Write;
+            assert!(dsrv.poll_connected());
+            assert!(dclient.write_all(b"{\"op\":\"ping\"}\n").is_ok());
+            let cmds = dsrv.poll_inbound_lines();
+            assert_eq!(cmds, vec![r#"{"op":"ping"}"#.to_owned()]);
+
+            if let Ok(mut dclient2) = std::fs::OpenOptions::new()
                 .read(true)
                 .write(true)
                 .open(&duplex_name)
             {
-                use std::io::Write;
-                assert!(dsrv.poll_connected());
-                assert!(dclient.write_all(b"{\"op\":\"ping\"}\n").is_ok());
-                let cmds = dsrv.poll_inbound_lines();
-                assert_eq!(cmds, vec![r#"{"op":"ping"}"#.to_owned()]);
-
-                if let Ok(mut dclient2) = std::fs::OpenOptions::new()
-                    .read(true)
-                    .write(true)
-                    .open(&duplex_name)
-                {
-                    let accepted = dsrv.poll_accept_all();
-                    assert!(!accepted.is_empty());
-                    assert!(dsrv.connected_count() >= 2);
-                    assert!(dclient2.write_all(b"{\"op\":\"subscribe\"}\n").is_ok());
-                    let tagged = dsrv.poll_inbound_client_lines();
-                    assert_eq!(tagged.len(), 1);
-                    assert!(tagged[0].1.contains("subscribe"));
-                }
+                let accepted = dsrv.poll_accept_all();
+                assert!(!accepted.is_empty());
+                assert!(dsrv.connected_count() >= 2);
+                assert!(dclient2.write_all(b"{\"op\":\"subscribe\"}\n").is_ok());
+                let tagged = dsrv.poll_inbound_client_lines();
+                assert_eq!(tagged.len(), 1);
+                assert!(tagged[0].1.contains("subscribe"));
             }
         }
     }

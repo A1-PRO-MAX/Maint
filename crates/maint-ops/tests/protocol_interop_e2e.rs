@@ -1,23 +1,26 @@
-use maint_analytics::audit::{run_audit_with_sink, AuditOpts, AuditScope};
-use maint_analytics::autogc::{run_auto_gc_with_sink, AutoGcOpts};
-use maint_analytics::dedup::{run_dedup_with_sink, DedupOpts};
-use maint_analytics::telemetry_digest::build_telemetry_asyncapi_3_0_with;
-use maint_analytics::telemetry_digest::push_bus::{
-    build_open_bus_discovery_payload, dispatch_open_bus_mcp_in_dirs,
-};
-use maint_core::capabilities::{build_capability_registry, init_maint_home, ProbeSnapshot};
+use maint_core::capabilities::{ProbeSnapshot, build_capability_registry, init_maint_home};
 use maint_core::config::TelemetryDigestCfg;
 use maint_core::{
-    current_trace_context, format_ndjson_frame_redacted, project_mcp_tools, ExecutionContext,
-    ExposurePolicy, ExposureTier, MaintError, McpBackendEngine, McpToolProjection, Policy,
-    StreamFrameKind, VecStreamSink, MCP_TOOL_CATALOG, OPEN_BUS_CLOUD_EVENT_TYPES, OPEN_BUS_ROUTES,
+    ExecutionContext, ExposurePolicy, ExposureTier, MaintError, Policy, StreamFrameKind,
+    VecStreamSink, current_trace_context, format_ndjson_frame_redacted,
 };
-use maint_ops::mcp::{handle_jsonrpc_value_with_ctx, McpControlBackend};
-use serde_json::{json, Value};
+use maint_observe::audit::{AuditOpts, AuditScope, run_audit_with_sink};
+use maint_observe::telemetry_digest::build_telemetry_asyncapi_3_0_with;
+use maint_observe::telemetry_digest::push_bus::{
+    build_open_bus_discovery_payload, dispatch_open_bus_mcp_in_dirs,
+};
+use maint_ops::mcp::{McpControlBackend, handle_jsonrpc_value_with_ctx};
+use maint_protocol::{
+    MCP_TOOL_CATALOG, McpBackendEngine, McpToolProjection, OPEN_BUS_CLOUD_EVENT_TYPES,
+    OPEN_BUS_ROUTES, project_mcp_tools,
+};
+use maint_remediate::autogc::{AutoGcOpts, run_auto_gc_with_sink};
+use maint_remediate::dedup::{DedupOpts, run_dedup_with_sink};
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 fn handle_jsonrpc_value(req: &Value, main_dir: &Path, out_dir: &Path) -> Option<Value> {
     let mut exec_ctx = ExecutionContext::batch_readonly(
@@ -130,10 +133,12 @@ fn mcp_stdio_vs_http_parity() {
         &res_req,
         Arc::new(AtomicBool::new(false)),
     );
-    assert!(stdio_res
-        .as_ref()
-        .and_then(|v| v.pointer("/result/contents/0/text"))
-        .is_some());
+    assert!(
+        stdio_res
+            .as_ref()
+            .and_then(|v| v.pointer("/result/contents/0/text"))
+            .is_some()
+    );
     assert!(http_res.pointer("/result/contents/0/text").is_some());
 
     // 3. T0 tool parity (`maint_control_plane(action="config.domains")`)
@@ -256,7 +261,7 @@ fn stream_cancel_trace_e2e() {
         &json!({ "action": "audit", "scope": "Quick" }),
     );
     match mcp_res {
-        Err(maint_core::McpToolCallErr::Envelope(env)) => {
+        Err(maint_protocol::McpToolCallErr::Envelope(env)) => {
             assert_eq!(env.error_code, "E_CANCELLED");
             assert_eq!(env.exit_code, 130);
             assert!(env.retryable);
@@ -280,4 +285,64 @@ fn stream_cancel_trace_e2e() {
     if let Ok(line) = leaked_line {
         assert!(!line.contains("secret-token-xyz"));
     }
+}
+
+#[test]
+fn operation_ir_registry_and_error_envelopes_stay_in_cross_protocol_parity() {
+    let mut ids = BTreeSet::new();
+    let mcp_names: BTreeSet<&str> = MCP_TOOL_CATALOG.iter().map(|c| c.name).collect();
+    let http_paths: BTreeSet<&str> = OPEN_BUS_ROUTES.iter().map(|r| r.path).collect();
+
+    for op in maint_protocol::OPERATION_REGISTRY {
+        assert!(
+            ids.insert(op.id),
+            "duplicate OperationDescriptor id `{}`",
+            op.id
+        );
+        assert!(
+            op.schema_id.starts_with("maint.") && op.schema_id.ends_with(".v1"),
+            "invalid schema_id `{}` on `{}`",
+            op.schema_id,
+            op.id
+        );
+        if let Some(tool) = op.mcp_tool {
+            assert!(
+                mcp_names.contains(tool),
+                "OperationDescriptor `{}` references unknown MCP tool `{tool}`",
+                op.id
+            );
+        }
+        if let Some(route) = op.http_route {
+            assert!(
+                http_paths.contains(route),
+                "OperationDescriptor `{}` references unknown Open Bus route `{route}`",
+                op.id
+            );
+        }
+    }
+
+    let _ctx = ExecutionContext::enter(
+        Some("trace-ir-parity-1"),
+        Some("op-ir-parity-1"),
+        None,
+        ExposurePolicy::default(),
+        None,
+    );
+    let env = MaintError::ApprovalRequired {
+        op: "remediate.clean".to_owned(),
+    }
+    .to_envelope();
+    assert_eq!(env.exit_code, 20);
+    assert_eq!(env.error_code, "E_APPROVAL_REQUIRED");
+    assert_eq!(env.trace_id.as_deref(), Some("trace-ir-parity-1"));
+    assert_eq!(env.op_id.as_deref(), Some("op-ir-parity-1"));
+
+    let ok_env = maint_protocol::ServiceEnvelope::ok(
+        "maint.observe.capabilities.v1",
+        "op-ir-parity-1".to_owned(),
+        "trace-ir-parity-1".to_owned(),
+        json!({ "ready": true }),
+    );
+    assert!(ok_env.ok);
+    assert_eq!(ok_env.schema, "maint.observe.capabilities.v1");
 }

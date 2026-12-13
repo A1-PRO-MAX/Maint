@@ -118,11 +118,11 @@ fn utf16_push_lower_ascii_only_scalar(units: &[u16], dst: &mut String) {
 #[cfg(target_arch = "x86_64")]
 mod x86 {
     use std::arch::x86_64::{
-        __m128i, __m256i, _mm256_add_epi16, _mm256_and_si256, _mm256_cmpeq_epi16,
-        _mm256_cmpgt_epi16, _mm256_loadu_si256, _mm256_movemask_epi8, _mm256_packus_epi16,
-        _mm256_permute4x64_epi64, _mm256_set1_epi16, _mm256_testz_si256, _mm_add_epi16,
-        _mm_and_si128, _mm_cmpeq_epi16, _mm_cmpgt_epi16, _mm_loadu_si128, _mm_movemask_epi8,
-        _mm_packus_epi16, _mm_set1_epi16, _mm_storel_epi64,
+        __m128i, __m256i, _mm_add_epi16, _mm_and_si128, _mm_cmpeq_epi16, _mm_cmpgt_epi16,
+        _mm_loadu_si128, _mm_movemask_epi8, _mm_packus_epi16, _mm_set1_epi16, _mm_storel_epi64,
+        _mm256_add_epi16, _mm256_and_si256, _mm256_cmpeq_epi16, _mm256_cmpgt_epi16,
+        _mm256_loadu_si256, _mm256_movemask_epi8, _mm256_packus_epi16, _mm256_permute4x64_epi64,
+        _mm256_set1_epi16, _mm256_testz_si256,
     };
 
     #[target_feature(enable = "sse2")]

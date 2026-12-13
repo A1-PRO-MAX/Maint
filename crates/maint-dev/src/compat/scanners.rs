@@ -136,13 +136,13 @@ pub(super) fn collect_repo_scan_files(
         stack.push(wf_dir);
     }
     let hooks_dir = repo_root.join(".githooks");
-    if hooks_dir.is_dir() {
-        if let Ok(rd) = fs::read_dir(&hooks_dir) {
-            for ent in rd.flatten() {
-                let p = ent.path();
-                if p.is_file() {
-                    out.push(p);
-                }
+    if hooks_dir.is_dir()
+        && let Ok(rd) = fs::read_dir(&hooks_dir)
+    {
+        for ent in rd.flatten() {
+            let p = ent.path();
+            if p.is_file() {
+                out.push(p);
             }
         }
     }
@@ -172,13 +172,12 @@ pub(super) fn collect_repo_scan_files(
                 if !crate::should_skip_repo_scan_dir(name) {
                     stack.push(p);
                 }
-            } else if let Some(ext) = p.extension().and_then(|s| s.to_str()) {
-                if EXTRA_SCAN_EXTENSIONS
+            } else if let Some(ext) = p.extension().and_then(|s| s.to_str())
+                && EXTRA_SCAN_EXTENSIONS
                     .iter()
                     .any(|e| ext.eq_ignore_ascii_case(e))
-                {
-                    out.push(p);
-                }
+            {
+                out.push(p);
             }
         }
     }
@@ -260,11 +259,11 @@ where
         // Char or byte char literal (do not treat Rust lifetimes `'a` or `'static` as char literals)
         if b[i] == b'\'' {
             if i + 2 < b.len() && b[i + 1] == b'\\' {
-                if let Some(rel_end) = b[i + 2..].iter().position(|&c| c == b'\'') {
-                    if rel_end <= 6 {
-                        i = i + 2 + rel_end + 1;
-                        continue;
-                    }
+                if let Some(rel_end) = b[i + 2..].iter().position(|&c| c == b'\'')
+                    && rel_end <= 6
+                {
+                    i = i + 2 + rel_end + 1;
+                    continue;
                 }
             } else if i + 2 < b.len() && b[i + 2] == b'\'' {
                 i += 3;
@@ -774,8 +773,10 @@ pub(super) fn scan_file_contents(
             if !in_test_scope
                 && !is_bench_file(rel)
                 && (rel.starts_with("crates/maint-core/src/")
+                    || rel.starts_with("crates/maint-protocol/src/")
                     || rel.starts_with("crates/maint-sessions/src/")
-                    || rel.starts_with("crates/maint-analytics/src/")
+                    || rel.starts_with("crates/maint-observe/src/")
+                    || rel.starts_with("crates/maint-remediate/src/")
                     || rel.starts_with("crates/maint-ops/src/")
                     || rel.starts_with("crates/maintd-user/src/")
                     || rel.starts_with("crates/maintd-sys/src/"))
@@ -823,9 +824,11 @@ pub(super) fn scan_file_contents(
                     });
                 }
                 if (rel.starts_with("crates/maint-core/src/")
+                    || rel.starts_with("crates/maint-protocol/src/")
                     || rel.starts_with("crates/maint-win32/src/")
                     || rel.starts_with("crates/maint-sessions/src/")
-                    || rel.starts_with("crates/maint-analytics/src/")
+                    || rel.starts_with("crates/maint-observe/src/")
+                    || rel.starts_with("crates/maint-remediate/src/")
                     || rel.starts_with("crates/maint-ops/src/")
                     || (rel.starts_with("crates/maintd-user/src/")
                         && rel != "crates/maintd-user/src/cli.rs")
@@ -1096,7 +1099,12 @@ fn audit_crate_manifest_isolation(rel: &str, lines: &[&str], acc: &mut ScanAccum
             }
             match cur_sec {
                 "[workspace.dependencies]" => {
-                    for dep in ["maint-sessions", "maint-analytics", "maint-win32"] {
+                    for dep in [
+                        "maint-sessions",
+                        "maint-observe",
+                        "maint-remediate",
+                        "maint-win32",
+                    ] {
                         if trimmed
                             .strip_prefix(dep)
                             .is_some_and(|rest| rest.starts_with([' ', '=']))
@@ -1247,7 +1255,8 @@ fn audit_crate_manifest_isolation(rel: &str, lines: &[&str], acc: &mut ScanAccum
     // Prevent transitive optional dependency promotion into lightweight daemon binaries.
     if matches!(
         rel,
-        "crates/maint-analytics/Cargo.toml"
+        "crates/maint-observe/Cargo.toml"
+            | "crates/maint-remediate/Cargo.toml"
             | "crates/maint-sessions/Cargo.toml"
             | "crates/maint-win32/Cargo.toml"
     ) {
@@ -1290,110 +1299,636 @@ fn audit_crate_manifest_isolation(rel: &str, lines: &[&str], acc: &mut ScanAccum
 
     let forbidden: &[(&str, &str, &str)] = match rel {
         "crates/maint-core/Cargo.toml" => &[
-            ("windows =", "CORE_OS_BOUNDARY_BREACH", "maint-core must remain OS-agnostic (no windows crate)."),
-            ("windows.", "CORE_OS_BOUNDARY_BREACH", "maint-core must remain OS-agnostic (no windows crate)."),
-            ("windows-sys", "CORE_OS_BOUNDARY_BREACH", "maint-core must remain OS-agnostic (no windows-sys crate)."),
-            ("winreg", "CORE_OS_BOUNDARY_BREACH", "maint-core must remain OS-agnostic (no winreg crate)."),
-            ("rayon", "CORE_BOUNDARY_LEAK", "maint-core must stay lightweight without rayon."),
-            ("clap", "CORE_BOUNDARY_LEAK", "maint-core must remain CLI-parser-agnostic (no clap)."),
-            ("blake3", "CORE_BOUNDARY_LEAK", "maint-core must not depend on blake3."),
-            ("zstd", "CORE_BOUNDARY_LEAK", "maint-core must not depend on zstd."),
-            ("fastcdc", "CORE_BOUNDARY_LEAK", "maint-core must not depend on fastcdc."),
-            ("maint-dev", "CORE_BOUNDARY_LEAK", "maint-core must never depend on maint-dev."),
-            ("dev-ops", "CORE_BOUNDARY_LEAK", "maint-core must keep dev-ops strictly removed (isolated in maint-dev)."),
-            ("tempfile", "PROD_TEST_DEP_LEAK", "maint-core production [dependencies] must never include tempfile."),
-            ("parking_lot", "CORE_BOUNDARY_LEAK", "maint-core must not depend on parking_lot (use std::sync)."),
-            ("proptest", "PROD_TEST_DEP_LEAK", "maint-core production [dependencies] must never include proptest."),
-            ("criterion", "PROD_TEST_DEP_LEAK", "maint-core production [dependencies] must never include criterion."),
+            (
+                "windows =",
+                "CORE_OS_BOUNDARY_BREACH",
+                "maint-core must remain OS-agnostic (no windows crate).",
+            ),
+            (
+                "windows.",
+                "CORE_OS_BOUNDARY_BREACH",
+                "maint-core must remain OS-agnostic (no windows crate).",
+            ),
+            (
+                "windows-sys",
+                "CORE_OS_BOUNDARY_BREACH",
+                "maint-core must remain OS-agnostic (no windows-sys crate).",
+            ),
+            (
+                "winreg",
+                "CORE_OS_BOUNDARY_BREACH",
+                "maint-core must remain OS-agnostic (no winreg crate).",
+            ),
+            (
+                "rayon",
+                "CORE_BOUNDARY_LEAK",
+                "maint-core must stay lightweight without rayon.",
+            ),
+            (
+                "clap",
+                "CORE_BOUNDARY_LEAK",
+                "maint-core must remain CLI-parser-agnostic (no clap).",
+            ),
+            (
+                "blake3",
+                "CORE_BOUNDARY_LEAK",
+                "maint-core must not depend on blake3.",
+            ),
+            (
+                "zstd",
+                "CORE_BOUNDARY_LEAK",
+                "maint-core must not depend on zstd.",
+            ),
+            (
+                "fastcdc",
+                "CORE_BOUNDARY_LEAK",
+                "maint-core must not depend on fastcdc.",
+            ),
+            (
+                "maint-dev",
+                "CORE_BOUNDARY_LEAK",
+                "maint-core must never depend on maint-dev.",
+            ),
+            (
+                "maint-protocol",
+                "CORE_BOUNDARY_LEAK",
+                "maint-core must never depend upward on maint-protocol.",
+            ),
+            (
+                "dev-ops",
+                "CORE_BOUNDARY_LEAK",
+                "maint-core must keep dev-ops strictly removed (isolated in maint-dev).",
+            ),
+            (
+                "tempfile",
+                "PROD_TEST_DEP_LEAK",
+                "maint-core production [dependencies] must never include tempfile.",
+            ),
+            (
+                "parking_lot",
+                "CORE_BOUNDARY_LEAK",
+                "maint-core must not depend on parking_lot (use std::sync).",
+            ),
+            (
+                "proptest",
+                "PROD_TEST_DEP_LEAK",
+                "maint-core production [dependencies] must never include proptest.",
+            ),
+            (
+                "criterion",
+                "PROD_TEST_DEP_LEAK",
+                "maint-core production [dependencies] must never include criterion.",
+            ),
+        ],
+        "crates/maint-protocol/Cargo.toml" => &[
+            (
+                "windows =",
+                "PROTOCOL_OS_BOUNDARY_BREACH",
+                "maint-protocol must remain OS-agnostic (no windows crate).",
+            ),
+            (
+                "windows-sys",
+                "PROTOCOL_OS_BOUNDARY_BREACH",
+                "maint-protocol must remain OS-agnostic (no windows-sys crate).",
+            ),
+            (
+                "winreg",
+                "PROTOCOL_OS_BOUNDARY_BREACH",
+                "maint-protocol must remain OS-agnostic (no winreg crate).",
+            ),
+            (
+                "maint-win32",
+                "PROTOCOL_OS_BOUNDARY_BREACH",
+                "maint-protocol must remain OS-agnostic (no maint-win32).",
+            ),
+            (
+                "maint-sessions",
+                "PROTOCOL_BOUNDARY_LEAK",
+                "maint-protocol must not depend on maint-sessions.",
+            ),
+            (
+                "maint-observe",
+                "PROTOCOL_BOUNDARY_LEAK",
+                "maint-protocol must not depend on maint-observe.",
+            ),
+            (
+                "maint-remediate",
+                "PROTOCOL_BOUNDARY_LEAK",
+                "maint-protocol must not depend on maint-remediate.",
+            ),
+            (
+                "maint-ops",
+                "PROTOCOL_BOUNDARY_LEAK",
+                "maint-protocol must not depend on maint-ops.",
+            ),
+            (
+                "maint-cli",
+                "PROTOCOL_BOUNDARY_LEAK",
+                "maint-protocol must not depend on maint-cli.",
+            ),
+            (
+                "maint-dev",
+                "PROTOCOL_BOUNDARY_LEAK",
+                "maint-protocol must not depend on maint-dev.",
+            ),
+            (
+                "rusqlite",
+                "PROTOCOL_BOUNDARY_LEAK",
+                "maint-protocol must not depend on rusqlite.",
+            ),
+            (
+                "rayon",
+                "PROTOCOL_BOUNDARY_LEAK",
+                "maint-protocol must stay lightweight without rayon.",
+            ),
+            (
+                "tempfile",
+                "PROD_TEST_DEP_LEAK",
+                "maint-protocol production [dependencies] must never include tempfile.",
+            ),
+            (
+                "parking_lot",
+                "PROTOCOL_BOUNDARY_LEAK",
+                "maint-protocol must not depend on parking_lot.",
+            ),
         ],
         "crates/maint-sessions/Cargo.toml" => &[
-            ("maint-analytics", "SESSIONS_BOUNDARY_LEAK", "maint-sessions must not depend upward on maint-analytics."),
-            ("maint-ops", "SESSIONS_BOUNDARY_LEAK", "maint-sessions must not depend upward on maint-ops."),
-            ("maint-cli", "SESSIONS_BOUNDARY_LEAK", "maint-sessions must not depend upward on maint-cli."),
-            ("maint-dev", "SESSIONS_BOUNDARY_LEAK", "maint-sessions must not depend on maint-dev."),
-            ("tempfile", "PROD_TEST_DEP_LEAK", "maint-sessions production [dependencies] must never include tempfile."),
-            ("parking_lot", "SESSIONS_BOUNDARY_LEAK", "maint-sessions must not link parking_lot."),
-            ("proptest", "PROD_TEST_DEP_LEAK", "maint-sessions production [dependencies] must never include proptest."),
-            ("criterion", "PROD_TEST_DEP_LEAK", "maint-sessions production [dependencies] must never include criterion."),
+            (
+                "maint-observe",
+                "SESSIONS_BOUNDARY_LEAK",
+                "maint-sessions must not depend upward on maint-observe.",
+            ),
+            (
+                "maint-remediate",
+                "SESSIONS_BOUNDARY_LEAK",
+                "maint-sessions must not depend upward on maint-remediate.",
+            ),
+            (
+                "maint-ops",
+                "SESSIONS_BOUNDARY_LEAK",
+                "maint-sessions must not depend upward on maint-ops.",
+            ),
+            (
+                "maint-cli",
+                "SESSIONS_BOUNDARY_LEAK",
+                "maint-sessions must not depend upward on maint-cli.",
+            ),
+            (
+                "maint-dev",
+                "SESSIONS_BOUNDARY_LEAK",
+                "maint-sessions must not depend on maint-dev.",
+            ),
+            (
+                "tempfile",
+                "PROD_TEST_DEP_LEAK",
+                "maint-sessions production [dependencies] must never include tempfile.",
+            ),
+            (
+                "parking_lot",
+                "SESSIONS_BOUNDARY_LEAK",
+                "maint-sessions must not link parking_lot.",
+            ),
+            (
+                "proptest",
+                "PROD_TEST_DEP_LEAK",
+                "maint-sessions production [dependencies] must never include proptest.",
+            ),
+            (
+                "criterion",
+                "PROD_TEST_DEP_LEAK",
+                "maint-sessions production [dependencies] must never include criterion.",
+            ),
         ],
-        "crates/maint-analytics/Cargo.toml" => &[
-            ("maint-ops", "ANALYTICS_BOUNDARY_LEAK", "maint-analytics must not depend upward on maint-ops."),
-            ("maint-cli", "ANALYTICS_BOUNDARY_LEAK", "maint-analytics must not depend upward on maint-cli."),
-            ("maint-dev", "ANALYTICS_BOUNDARY_LEAK", "maint-analytics must not depend on maint-dev."),
-            ("tempfile", "PROD_TEST_DEP_LEAK", "maint-analytics production [dependencies] must never include tempfile."),
-            ("parking_lot", "ANALYTICS_BOUNDARY_LEAK", "maint-analytics must not link parking_lot."),
-            ("proptest", "PROD_TEST_DEP_LEAK", "maint-analytics production [dependencies] must never include proptest."),
-            ("criterion", "PROD_TEST_DEP_LEAK", "maint-analytics production [dependencies] must never include criterion."),
+        "crates/maint-observe/Cargo.toml" => &[
+            (
+                "maint-remediate",
+                "OBSERVE_BOUNDARY_LEAK",
+                "maint-observe (read-only) must not depend upward on maint-remediate (mutating).",
+            ),
+            (
+                "maint-ops",
+                "OBSERVE_BOUNDARY_LEAK",
+                "maint-observe must not depend upward on maint-ops.",
+            ),
+            (
+                "maint-cli",
+                "OBSERVE_BOUNDARY_LEAK",
+                "maint-observe must not depend upward on maint-cli.",
+            ),
+            (
+                "maint-dev",
+                "OBSERVE_BOUNDARY_LEAK",
+                "maint-observe must not depend on maint-dev.",
+            ),
+            (
+                "rusqlite",
+                "OBSERVE_SQLITE_BYPASS",
+                "maint-observe must not import rusqlite directly (route through maint-sessions).",
+            ),
+            (
+                "blake3",
+                "OBSERVE_BOUNDARY_LEAK",
+                "maint-observe must not depend on blake3 (dedup belongs in maint-remediate).",
+            ),
+            (
+                "tempfile",
+                "PROD_TEST_DEP_LEAK",
+                "maint-observe production [dependencies] must never include tempfile.",
+            ),
+            (
+                "parking_lot",
+                "OBSERVE_BOUNDARY_LEAK",
+                "maint-observe must not link parking_lot.",
+            ),
+            (
+                "proptest",
+                "PROD_TEST_DEP_LEAK",
+                "maint-observe production [dependencies] must never include proptest.",
+            ),
+            (
+                "criterion",
+                "PROD_TEST_DEP_LEAK",
+                "maint-observe production [dependencies] must never include criterion.",
+            ),
+        ],
+        "crates/maint-remediate/Cargo.toml" => &[
+            (
+                "maint-ops",
+                "REMEDIATE_BOUNDARY_LEAK",
+                "maint-remediate must not depend upward on maint-ops.",
+            ),
+            (
+                "maint-cli",
+                "REMEDIATE_BOUNDARY_LEAK",
+                "maint-remediate must not depend upward on maint-cli.",
+            ),
+            (
+                "maint-dev",
+                "REMEDIATE_BOUNDARY_LEAK",
+                "maint-remediate must not depend on maint-dev.",
+            ),
+            (
+                "rusqlite",
+                "REMEDIATE_SQLITE_BYPASS",
+                "maint-remediate must not import rusqlite directly (route through maint-sessions).",
+            ),
+            (
+                "tempfile",
+                "PROD_TEST_DEP_LEAK",
+                "maint-remediate production [dependencies] must never include tempfile.",
+            ),
+            (
+                "parking_lot",
+                "REMEDIATE_BOUNDARY_LEAK",
+                "maint-remediate must not link parking_lot.",
+            ),
+            (
+                "proptest",
+                "PROD_TEST_DEP_LEAK",
+                "maint-remediate production [dependencies] must never include proptest.",
+            ),
+            (
+                "criterion",
+                "PROD_TEST_DEP_LEAK",
+                "maint-remediate production [dependencies] must never include criterion.",
+            ),
         ],
         "crates/maint-ops/Cargo.toml" => &[
-            ("maint-cli", "OPS_BOUNDARY_LEAK", "maint-ops must not depend upward on maint-cli."),
-            ("maint-dev", "OPS_BOUNDARY_LEAK", "maint-ops must not depend on non-prod maint-dev."),
-            ("clap", "OPS_BOUNDARY_LEAK", "maint-ops must remain CLI-parser-agnostic."),
-            ("tempfile", "PROD_TEST_DEP_LEAK", "maint-ops production [dependencies] must never include tempfile."),
-            ("parking_lot", "OPS_BOUNDARY_LEAK", "maint-ops must not link parking_lot."),
-            ("proptest", "PROD_TEST_DEP_LEAK", "maint-ops production [dependencies] must never include proptest."),
-            ("criterion", "PROD_TEST_DEP_LEAK", "maint-ops production [dependencies] must never include criterion."),
+            (
+                "maint-cli",
+                "OPS_BOUNDARY_LEAK",
+                "maint-ops must not depend upward on maint-cli.",
+            ),
+            (
+                "maint-dev",
+                "OPS_BOUNDARY_LEAK",
+                "maint-ops must not depend on non-prod maint-dev.",
+            ),
+            (
+                "clap",
+                "OPS_BOUNDARY_LEAK",
+                "maint-ops must remain CLI-parser-agnostic.",
+            ),
+            (
+                "tempfile",
+                "PROD_TEST_DEP_LEAK",
+                "maint-ops production [dependencies] must never include tempfile.",
+            ),
+            (
+                "parking_lot",
+                "OPS_BOUNDARY_LEAK",
+                "maint-ops must not link parking_lot.",
+            ),
+            (
+                "proptest",
+                "PROD_TEST_DEP_LEAK",
+                "maint-ops production [dependencies] must never include proptest.",
+            ),
+            (
+                "criterion",
+                "PROD_TEST_DEP_LEAK",
+                "maint-ops production [dependencies] must never include criterion.",
+            ),
         ],
         "crates/maint-cli/Cargo.toml" => &[
-            ("maint-dev", "CLI_DEV_BOUNDARY_LEAK", "maint-cli production binary must never link maint-dev."),
-            ("dev-ops", "CLI_DEV_BOUNDARY_LEAK", "maint-cli must stay strictly separated from dev-ops tooling."),
-            ("parking_lot", "CLI_BOUNDARY_LEAK", "maint-cli must stay compact without parking_lot."),
-            ("tempfile", "PROD_TEST_DEP_LEAK", "maint-cli production [dependencies] must never include tempfile."),
-            ("proptest", "PROD_TEST_DEP_LEAK", "maint-cli production [dependencies] must never include proptest."),
-            ("criterion", "PROD_TEST_DEP_LEAK", "maint-cli production [dependencies] must never include criterion."),
+            (
+                "maint-win32",
+                "CLI_LAYER_BYPASS",
+                "maint-cli thin frontend must route platform ops through maint-ops::services (no direct maint-win32).",
+            ),
+            (
+                "maint-sessions",
+                "CLI_LAYER_BYPASS",
+                "maint-cli thin frontend must route session ops through maint-ops::services (no direct maint-sessions).",
+            ),
+            (
+                "maint-observe",
+                "CLI_LAYER_BYPASS",
+                "maint-cli thin frontend must route observe ops through maint-ops::services (no direct maint-observe).",
+            ),
+            (
+                "maint-remediate",
+                "CLI_LAYER_BYPASS",
+                "maint-cli thin frontend must route remediation ops through maint-ops::services (no direct maint-remediate).",
+            ),
+            (
+                "maint-dev",
+                "CLI_DEV_BOUNDARY_LEAK",
+                "maint-cli production binary must never link maint-dev.",
+            ),
+            (
+                "dev-ops",
+                "CLI_DEV_BOUNDARY_LEAK",
+                "maint-cli must stay strictly separated from dev-ops tooling.",
+            ),
+            (
+                "parking_lot",
+                "CLI_BOUNDARY_LEAK",
+                "maint-cli must stay compact without parking_lot.",
+            ),
+            (
+                "tempfile",
+                "PROD_TEST_DEP_LEAK",
+                "maint-cli production [dependencies] must never include tempfile.",
+            ),
+            (
+                "proptest",
+                "PROD_TEST_DEP_LEAK",
+                "maint-cli production [dependencies] must never include proptest.",
+            ),
+            (
+                "criterion",
+                "PROD_TEST_DEP_LEAK",
+                "maint-cli production [dependencies] must never include criterion.",
+            ),
         ],
         "crates/maint-dev/Cargo.toml" => &[
-            ("maint-cli", "DEV_BOUNDARY_LEAK", "maint-dev must depend on libraries (maint-core/win32/sessions/analytics/ops), not maint-cli binary crate."),
-            ("clap", "DEV_BOUNDARY_LEAK", "maint-dev keeps its zero-dependency CLI parser (no clap)."),
+            (
+                "maint-cli",
+                "DEV_BOUNDARY_LEAK",
+                "maint-dev must depend on libraries (maint-core/win32/sessions/analytics/ops), not maint-cli binary crate.",
+            ),
+            (
+                "clap",
+                "DEV_BOUNDARY_LEAK",
+                "maint-dev keeps its zero-dependency CLI parser (no clap).",
+            ),
         ],
         "crates/maint-win32/Cargo.toml" => &[
-            ("maint-sessions", "WIN32_BOUNDARY_LEAK", "maint-win32 must not depend on maint-sessions."),
-            ("maint-analytics", "WIN32_BOUNDARY_LEAK", "maint-win32 must not depend on maint-analytics."),
-            ("rusqlite", "WIN32_BOUNDARY_LEAK", "maint-win32 must remain isolated from rusqlite."),
-            ("rayon", "WIN32_BOUNDARY_LEAK", "maint-win32 must remain lightweight without rayon."),
-            ("blake3", "WIN32_BOUNDARY_LEAK", "maint-win32 must not link blake3."),
-            ("zstd", "WIN32_BOUNDARY_LEAK", "maint-win32 must not link zstd."),
-            ("ruzstd", "WIN32_BOUNDARY_LEAK", "maint-win32 must not link ruzstd."),
-            ("clap", "WIN32_BOUNDARY_LEAK", "maint-win32 must remain CLI-parser-agnostic."),
-            ("parking_lot", "WIN32_BOUNDARY_LEAK", "maint-win32 must not link parking_lot."),
-            ("tempfile", "PROD_TEST_DEP_LEAK", "maint-win32 production [dependencies] must never include tempfile."),
-            ("proptest", "PROD_TEST_DEP_LEAK", "maint-win32 production [dependencies] must never include proptest."),
-            ("criterion", "PROD_TEST_DEP_LEAK", "maint-win32 production [dependencies] must never include criterion."),
+            (
+                "maint-sessions",
+                "WIN32_BOUNDARY_LEAK",
+                "maint-win32 must not depend on maint-sessions.",
+            ),
+            (
+                "maint-observe",
+                "WIN32_BOUNDARY_LEAK",
+                "maint-win32 must not depend on maint-observe.",
+            ),
+            (
+                "maint-remediate",
+                "WIN32_BOUNDARY_LEAK",
+                "maint-win32 must not depend on maint-remediate.",
+            ),
+            (
+                "rusqlite",
+                "WIN32_BOUNDARY_LEAK",
+                "maint-win32 must remain isolated from rusqlite.",
+            ),
+            (
+                "rayon",
+                "WIN32_BOUNDARY_LEAK",
+                "maint-win32 must remain lightweight without rayon.",
+            ),
+            (
+                "blake3",
+                "WIN32_BOUNDARY_LEAK",
+                "maint-win32 must not link blake3.",
+            ),
+            (
+                "zstd",
+                "WIN32_BOUNDARY_LEAK",
+                "maint-win32 must not link zstd.",
+            ),
+            (
+                "ruzstd",
+                "WIN32_BOUNDARY_LEAK",
+                "maint-win32 must not link ruzstd.",
+            ),
+            (
+                "clap",
+                "WIN32_BOUNDARY_LEAK",
+                "maint-win32 must remain CLI-parser-agnostic.",
+            ),
+            (
+                "parking_lot",
+                "WIN32_BOUNDARY_LEAK",
+                "maint-win32 must not link parking_lot.",
+            ),
+            (
+                "tempfile",
+                "PROD_TEST_DEP_LEAK",
+                "maint-win32 production [dependencies] must never include tempfile.",
+            ),
+            (
+                "proptest",
+                "PROD_TEST_DEP_LEAK",
+                "maint-win32 production [dependencies] must never include proptest.",
+            ),
+            (
+                "criterion",
+                "PROD_TEST_DEP_LEAK",
+                "maint-win32 production [dependencies] must never include criterion.",
+            ),
         ],
         "crates/maintd-user/Cargo.toml" => &[
-            ("maint-sessions", "USER_DAEMON_FEATURE_LEAK", "maintd-user must remain isolated from maint-sessions/SQLite."),
-            ("rusqlite", "USER_DAEMON_FEATURE_LEAK", "maintd-user must remain isolated from rusqlite."),
-            ("sqlite-sessions", "USER_DAEMON_FEATURE_LEAK", "maintd-user must keep default-features = false on maint-analytics (no sqlite-sessions)."),
-            ("full-scanners", "USER_DAEMON_FEATURE_LEAK", "maintd-user must keep minimal maint-analytics without full-scanners."),
-            ("win32-admin-com", "USER_DAEMON_FEATURE_LEAK", "maintd-user must remain isolated from heavy WMI/DXGI COM (win32-admin-com)."),
-            ("win32-firewall", "USER_DAEMON_FEATURE_LEAK", "maintd-user must remain isolated from elevated firewall COM (win32-firewall)."),
-            ("zstd", "USER_DAEMON_FEATURE_LEAK", "maintd-user must remain compact without zstd dependency."),
-            ("blake3", "USER_DAEMON_FEATURE_LEAK", "maintd-user must remain compact without blake3 dedup dependency."),
-            ("fastcdc", "USER_DAEMON_FEATURE_LEAK", "maintd-user must remain compact without fastcdc dedup dependency."),
-            ("\"dedup\"", "USER_DAEMON_FEATURE_LEAK", "maintd-user must not enable maint-analytics dedup feature."),
-            ("clap", "USER_DAEMON_FEATURE_LEAK", "maintd-user must remain compact without clap."),
-            ("parking_lot", "USER_DAEMON_FEATURE_LEAK", "maintd-user must not link parking_lot."),
-            ("rayon", "USER_DAEMON_FEATURE_LEAK", "maintd-user must not depend on rayon thread pool."),
-            ("flate2", "USER_DAEMON_FEATURE_LEAK", "maintd-user must remain compact without flate2/zlib_rs."),
-            ("windows", "USER_DAEMON_FEATURE_LEAK", "maintd-user must remain isolated from heavy windows COM crates."),
-            ("tempfile", "PROD_TEST_DEP_LEAK", "maintd-user production [dependencies] must never include tempfile."),
-            ("proptest", "PROD_TEST_DEP_LEAK", "maintd-user production [dependencies] must never include proptest."),
-            ("criterion", "PROD_TEST_DEP_LEAK", "maintd-user production [dependencies] must never include criterion."),
+            (
+                "maint-sessions",
+                "USER_DAEMON_FEATURE_LEAK",
+                "maintd-user must remain isolated from maint-sessions/SQLite.",
+            ),
+            (
+                "rusqlite",
+                "USER_DAEMON_FEATURE_LEAK",
+                "maintd-user must remain isolated from rusqlite.",
+            ),
+            (
+                "sqlite-sessions",
+                "USER_DAEMON_FEATURE_LEAK",
+                "maintd-user must keep default-features = false on maint-analytics (no sqlite-sessions).",
+            ),
+            (
+                "full-scanners",
+                "USER_DAEMON_FEATURE_LEAK",
+                "maintd-user must keep minimal maint-analytics without full-scanners.",
+            ),
+            (
+                "win32-admin-com",
+                "USER_DAEMON_FEATURE_LEAK",
+                "maintd-user must remain isolated from heavy WMI/DXGI COM (win32-admin-com).",
+            ),
+            (
+                "win32-firewall",
+                "USER_DAEMON_FEATURE_LEAK",
+                "maintd-user must remain isolated from elevated firewall COM (win32-firewall).",
+            ),
+            (
+                "zstd",
+                "USER_DAEMON_FEATURE_LEAK",
+                "maintd-user must remain compact without zstd dependency.",
+            ),
+            (
+                "blake3",
+                "USER_DAEMON_FEATURE_LEAK",
+                "maintd-user must remain compact without blake3 dedup dependency.",
+            ),
+            (
+                "fastcdc",
+                "USER_DAEMON_FEATURE_LEAK",
+                "maintd-user must remain compact without fastcdc dedup dependency.",
+            ),
+            (
+                "\"dedup\"",
+                "USER_DAEMON_FEATURE_LEAK",
+                "maintd-user must not enable maint-analytics dedup feature.",
+            ),
+            (
+                "clap",
+                "USER_DAEMON_FEATURE_LEAK",
+                "maintd-user must remain compact without clap.",
+            ),
+            (
+                "parking_lot",
+                "USER_DAEMON_FEATURE_LEAK",
+                "maintd-user must not link parking_lot.",
+            ),
+            (
+                "rayon",
+                "USER_DAEMON_FEATURE_LEAK",
+                "maintd-user must not depend on rayon thread pool.",
+            ),
+            (
+                "flate2",
+                "USER_DAEMON_FEATURE_LEAK",
+                "maintd-user must remain compact without flate2/zlib_rs.",
+            ),
+            (
+                "windows",
+                "USER_DAEMON_FEATURE_LEAK",
+                "maintd-user must remain isolated from heavy windows COM crates.",
+            ),
+            (
+                "tempfile",
+                "PROD_TEST_DEP_LEAK",
+                "maintd-user production [dependencies] must never include tempfile.",
+            ),
+            (
+                "proptest",
+                "PROD_TEST_DEP_LEAK",
+                "maintd-user production [dependencies] must never include proptest.",
+            ),
+            (
+                "criterion",
+                "PROD_TEST_DEP_LEAK",
+                "maintd-user production [dependencies] must never include criterion.",
+            ),
         ],
         "crates/maintd-sys/Cargo.toml" => &[
-            ("maint-analytics", "SYS_DAEMON_FEATURE_LEAK", "maintd-sys must remain minimal without maint-analytics."),
-            ("maint-sessions", "SYS_DAEMON_FEATURE_LEAK", "maintd-sys must remain minimal without maint-sessions."),
-            ("win32-admin-com", "SYS_DAEMON_FEATURE_LEAK", "maintd-sys must remain isolated from WMI/DXGI COM (win32-admin-com)."),
-            ("win32-tasks", "SYS_DAEMON_FEATURE_LEAK", "maintd-sys must remain isolated from TaskScheduler COM (win32-tasks)."),
-            ("rusqlite", "SYS_DAEMON_FEATURE_LEAK", "maintd-sys must not link rusqlite."),
-            ("rayon", "SYS_DAEMON_FEATURE_LEAK", "maintd-sys must not link rayon thread pool."),
-            ("zstd", "SYS_DAEMON_FEATURE_LEAK", "maintd-sys must not link zstd."),
-            ("blake3", "SYS_DAEMON_FEATURE_LEAK", "maintd-sys must not link blake3."),
-            ("clap", "SYS_DAEMON_FEATURE_LEAK", "maintd-sys must remain compact without clap."),
-            ("parking_lot", "SYS_DAEMON_FEATURE_LEAK", "maintd-sys must not link parking_lot."),
-            ("tempfile", "PROD_TEST_DEP_LEAK", "maintd-sys production [dependencies] must never include tempfile."),
-            ("proptest", "PROD_TEST_DEP_LEAK", "maintd-sys production [dependencies] must never include proptest."),
-            ("criterion", "PROD_TEST_DEP_LEAK", "maintd-sys production [dependencies] must never include criterion."),
+            (
+                "maint-protocol",
+                "SYS_DAEMON_FEATURE_LEAK",
+                "maintd-sys must remain minimal without maint-protocol.",
+            ),
+            (
+                "maint-observe",
+                "SYS_DAEMON_FEATURE_LEAK",
+                "maintd-sys must remain minimal without maint-observe.",
+            ),
+            (
+                "maint-remediate",
+                "SYS_DAEMON_FEATURE_LEAK",
+                "maintd-sys must remain minimal without maint-remediate.",
+            ),
+            (
+                "maint-sessions",
+                "SYS_DAEMON_FEATURE_LEAK",
+                "maintd-sys must remain minimal without maint-sessions.",
+            ),
+            (
+                "win32-admin-com",
+                "SYS_DAEMON_FEATURE_LEAK",
+                "maintd-sys must remain isolated from WMI/DXGI COM (win32-admin-com).",
+            ),
+            (
+                "win32-tasks",
+                "SYS_DAEMON_FEATURE_LEAK",
+                "maintd-sys must remain isolated from TaskScheduler COM (win32-tasks).",
+            ),
+            (
+                "rusqlite",
+                "SYS_DAEMON_FEATURE_LEAK",
+                "maintd-sys must not link rusqlite.",
+            ),
+            (
+                "rayon",
+                "SYS_DAEMON_FEATURE_LEAK",
+                "maintd-sys must not link rayon thread pool.",
+            ),
+            (
+                "zstd",
+                "SYS_DAEMON_FEATURE_LEAK",
+                "maintd-sys must not link zstd.",
+            ),
+            (
+                "blake3",
+                "SYS_DAEMON_FEATURE_LEAK",
+                "maintd-sys must not link blake3.",
+            ),
+            (
+                "clap",
+                "SYS_DAEMON_FEATURE_LEAK",
+                "maintd-sys must remain compact without clap.",
+            ),
+            (
+                "parking_lot",
+                "SYS_DAEMON_FEATURE_LEAK",
+                "maintd-sys must not link parking_lot.",
+            ),
+            (
+                "tempfile",
+                "PROD_TEST_DEP_LEAK",
+                "maintd-sys production [dependencies] must never include tempfile.",
+            ),
+            (
+                "proptest",
+                "PROD_TEST_DEP_LEAK",
+                "maintd-sys production [dependencies] must never include proptest.",
+            ),
+            (
+                "criterion",
+                "PROD_TEST_DEP_LEAK",
+                "maintd-sys production [dependencies] must never include criterion.",
+            ),
         ],
         _ => return,
     };

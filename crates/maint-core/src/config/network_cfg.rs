@@ -595,14 +595,13 @@ pub fn detect_proxy_stack_for_process_with_overrides<'a>(
         }
     }
     for spec in crate::config::catalog::KNOWN_PROXY_STACK_SPECS {
-        if let Some(ref ps) = overrides.proxy_stacks {
-            if ps
+        if let Some(ref ps) = overrides.proxy_stacks
+            && ps
                 .disable_ids
                 .iter()
                 .any(|d| d.eq_ignore_ascii_case(spec.id))
-            {
-                continue;
-            }
+        {
+            continue;
         }
         if spec
             .process_names
@@ -658,28 +657,27 @@ pub fn classify_observed_listener(
     _exposure: &str,
 ) -> PortClassification {
     let trimmed = proc_name.trim();
-    if !trimmed.is_empty() {
-        if let Some(spec) = crate::config::catalog::KNOWN_PROXY_STACK_SPECS
+    if !trimmed.is_empty()
+        && let Some(spec) = crate::config::catalog::KNOWN_PROXY_STACK_SPECS
             .iter()
             .find(|spec| {
                 spec.process_names
                     .iter()
                     .any(|p| crate::sync::contains_ignore_ascii_case(trimmed, p))
             })
-        {
-            let cat = if spec.is_bridge {
-                PortAppCategory::ProxyRelay
-            } else {
-                PortAppCategory::ProxyUpstream
-            };
-            return PortClassification {
-                category: cat,
-                band_id: cat.band_id(),
-                protocol: spec.default_protocol,
-                proxy_stack_id: Some(spec.id),
-                proxy_stack_label: Some(spec.label),
-            };
-        }
+    {
+        let cat = if spec.is_bridge {
+            PortAppCategory::ProxyRelay
+        } else {
+            PortAppCategory::ProxyUpstream
+        };
+        return PortClassification {
+            category: cat,
+            band_id: cat.band_id(),
+            protocol: spec.default_protocol,
+            proxy_stack_id: Some(spec.id),
+            proxy_stack_label: Some(spec.label),
+        };
     }
     classify_port_app_rules_and_fallback(None, port, trimmed)
 }
@@ -821,19 +819,18 @@ impl NormalizedPortMap {
                         ));
                     }
                 }
-                if let Some(spec) = detect_proxy_stack_for_process(proc_name) {
-                    if !ps
+                if let Some(spec) = detect_proxy_stack_for_process(proc_name)
+                    && !ps
                         .disable_ids
                         .iter()
                         .any(|d| d.eq_ignore_ascii_case(spec.id))
-                    {
-                        return Some((
-                            spec.id.to_owned(),
-                            spec.label.to_owned(),
-                            spec.default_protocol.to_owned(),
-                            spec.is_bridge,
-                        ));
-                    }
+                {
+                    return Some((
+                        spec.id.to_owned(),
+                        spec.label.to_owned(),
+                        spec.default_protocol.to_owned(),
+                        spec.is_bridge,
+                    ));
                 }
                 return None;
             }

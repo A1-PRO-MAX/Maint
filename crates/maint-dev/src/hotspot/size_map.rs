@@ -1,9 +1,9 @@
 //! Binary section, LLD GNU linker map, `cargo-llvm-lines`, and `cargo-bloat` JSON aggregation.
 
-use maint_core::config::catalog::{
-    BIN_MAINTD_SYS_EXE, BIN_MAINTD_USER_EXE, BIN_MAINT_EXE, EXE_RUSTC,
-};
 use maint_core::TempStageDir;
+use maint_core::config::catalog::{
+    BIN_MAINT_EXE, BIN_MAINTD_SYS_EXE, BIN_MAINTD_USER_EXE, EXE_RUSTC,
+};
 use maint_ops::deploy::resolve_repo_root;
 use maint_win32::hidden_command;
 use serde::Serialize;
@@ -174,13 +174,13 @@ fn extract_crate_from_object_path(in_obj: &str) -> String {
     let norm = in_obj.replace('\\', "/");
     let file_part = norm.rsplit('/').next().unwrap_or(&norm);
     // Rust ThinLTO object names look like `<bin>.<crate>-<hash>.<crate>.<cgu>.rcgu.o` or `lib<crate>-<hash>.rlib(file.o)`.
-    if let Some(rest_after_bin) = file_part.split('.').nth(1) {
-        if let Some((prefix, hash)) = rest_after_bin.rsplit_once('-') {
-            if !prefix.is_empty() && hash.len() >= 8 && hash.bytes().all(|b| b.is_ascii_hexdigit())
-            {
-                return prefix.to_owned();
-            }
-        }
+    if let Some(rest_after_bin) = file_part.split('.').nth(1)
+        && let Some((prefix, hash)) = rest_after_bin.rsplit_once('-')
+        && !prefix.is_empty()
+        && hash.len() >= 8
+        && hash.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return prefix.to_owned();
     }
     let stem = file_part.split('(').next().unwrap_or(file_part);
     let base = stem
@@ -189,10 +189,12 @@ fn extract_crate_from_object_path(in_obj: &str) -> String {
         .trim_end_matches(".rlib")
         .trim_end_matches(".a")
         .trim_end_matches(".o");
-    if let Some((prefix, hash)) = base.rsplit_once('-') {
-        if !prefix.is_empty() && hash.len() >= 8 && hash.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return prefix.to_owned();
-        }
+    if let Some((prefix, hash)) = base.rsplit_once('-')
+        && !prefix.is_empty()
+        && hash.len() >= 8
+        && hash.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return prefix.to_owned();
     }
     if base.is_empty() {
         "<linker>".to_owned()
@@ -273,54 +275,54 @@ pub fn parse_lld_gnu_map(map_text: &str, top_n: usize) -> LldMapSummary {
             continue;
         }
         // Input object section line (` .text  0x1400017fc  0x20725  path/to/obj.o`)
-        if let Some(after_sp) = trimmed_end.strip_prefix(' ') {
-            if after_sp.starts_with('.') {
-                flush_section_symbols(
-                    current_sec_end,
-                    &current_out,
-                    &current_crate,
-                    &mut pending_syms,
-                    &mut sym_rows,
-                );
-                let mut iter = after_sp.split_whitespace();
-                let sec = iter.next().unwrap_or("");
-                let Some(vma) = iter.next().and_then(parse_hex_u64) else {
-                    continue;
-                };
-                let Some(size_bytes) = iter.next().and_then(parse_hex_u64) else {
-                    continue;
-                };
-                let obj_path = iter.collect::<Vec<_>>().join(" ");
-                current_crate = extract_crate_from_object_path(&obj_path);
-                current_sec_end = vma.saturating_add(size_bytes);
-                if size_bytes > 0
-                    && matches!(
-                        current_out.as_str(),
-                        ".text" | ".rdata" | ".data" | ".pdata" | ".xdata"
-                    )
-                    && !sec.starts_with(".debug")
-                {
-                    *crate_bytes.entry(current_crate.clone()).or_insert(0) += size_bytes;
-                    total_mapped_bytes = total_mapped_bytes.saturating_add(size_bytes);
-                }
+        if let Some(after_sp) = trimmed_end.strip_prefix(' ')
+            && after_sp.starts_with('.')
+        {
+            flush_section_symbols(
+                current_sec_end,
+                &current_out,
+                &current_crate,
+                &mut pending_syms,
+                &mut sym_rows,
+            );
+            let mut iter = after_sp.split_whitespace();
+            let sec = iter.next().unwrap_or("");
+            let Some(vma) = iter.next().and_then(parse_hex_u64) else {
                 continue;
+            };
+            let Some(size_bytes) = iter.next().and_then(parse_hex_u64) else {
+                continue;
+            };
+            let obj_path = iter.collect::<Vec<_>>().join(" ");
+            current_crate = extract_crate_from_object_path(&obj_path);
+            current_sec_end = vma.saturating_add(size_bytes);
+            if size_bytes > 0
+                && matches!(
+                    current_out.as_str(),
+                    ".text" | ".rdata" | ".data" | ".pdata" | ".xdata"
+                )
+                && !sec.starts_with(".debug")
+            {
+                *crate_bytes.entry(current_crate.clone()).or_insert(0) += size_bytes;
+                total_mapped_bytes = total_mapped_bytes.saturating_add(size_bytes);
             }
+            continue;
         }
         // Indented symbol line: `                0x0000000140001873                symbol_name`
         let trimmed = trimmed_end.trim_start();
-        if let Some((addr_tok, sym_rest)) = trimmed.split_once(char::is_whitespace) {
-            if let Some(addr) = parse_hex_u64(addr_tok) {
-                let sym = sym_rest.trim();
-                if !sym.is_empty()
-                    && !sym.starts_with(". =")
-                    && matches!(
-                        current_out.as_str(),
-                        ".text" | ".rdata" | ".pdata" | ".xdata"
-                    )
-                    && addr <= current_sec_end
-                {
-                    pending_syms.push((addr, sym.to_owned()));
-                }
+        if let Some((addr_tok, sym_rest)) = trimmed.split_once(char::is_whitespace)
+            && let Some(addr) = parse_hex_u64(addr_tok)
+        {
+            let sym = sym_rest.trim();
+            if !sym.is_empty()
+                && !sym.starts_with(". =")
+                && matches!(
+                    current_out.as_str(),
+                    ".text" | ".rdata" | ".pdata" | ".xdata"
+                )
+                && addr <= current_sec_end
+            {
+                pending_syms.push((addr, sym.to_owned()));
             }
         }
     }
@@ -380,14 +382,12 @@ pub fn parse_cargo_llvm_lines(stdout: &str, top_n: usize) -> LlvmLinesSummary {
         };
         if let Some((copies_tok, rest_total)) =
             after_lines.trim_start().split_once(char::is_whitespace)
+            && rest_total.trim() == "(TOTAL)"
+            && let Ok(copies) = copies_tok.parse::<u64>()
         {
-            if rest_total.trim() == "(TOTAL)" {
-                if let Ok(copies) = copies_tok.parse::<u64>() {
-                    total_lines = lines;
-                    total_copies = copies;
-                    continue;
-                }
-            }
+            total_lines = lines;
+            total_copies = copies;
+            continue;
         }
         let Some((lines_pct, after_pct1)) = take_pct_paren(after_lines) else {
             continue;

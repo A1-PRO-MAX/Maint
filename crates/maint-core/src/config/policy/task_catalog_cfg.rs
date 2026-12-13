@@ -231,11 +231,7 @@ impl ScheduledTaskTemplateSpec {
     #[must_use]
     pub fn resolved_owner(&self) -> &str {
         let o = self.owner.trim();
-        if o.is_empty() {
-            "custom"
-        } else {
-            o
-        }
+        if o.is_empty() { "custom" } else { o }
     }
 
     /// Resolve whether this template targets an internal `maint*` core binary vs a third-party executable.
@@ -375,13 +371,13 @@ impl ScheduledTaskTemplateSpec {
                 false,
             ),
         ] {
-            if let Some(raw) = val.map(str::trim).filter(|s| !s.is_empty()) {
-                if !is_valid_iso8601_duration(raw, allow_zero) {
-                    return Err(MaintError::InvalidConfig(format!(
-                        "tasks_catalog[`{}`].{fname} invalid ISO-8601 duration: '{raw}'",
-                        self.id
-                    )));
-                }
+            if let Some(raw) = val.map(str::trim).filter(|s| !s.is_empty())
+                && !is_valid_iso8601_duration(raw, allow_zero)
+            {
+                return Err(MaintError::InvalidConfig(format!(
+                    "tasks_catalog[`{}`].{fname} invalid ISO-8601 duration: '{raw}'",
+                    self.id
+                )));
             }
         }
         self.health_check

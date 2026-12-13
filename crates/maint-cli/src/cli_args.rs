@@ -1,7 +1,7 @@
-use crate::cli_parser::{parse_cli_tokens, ArgSpec, CliParseError, CmdSpec, ParsedArgs};
+use crate::cli_parser::{ArgSpec, CliParseError, CmdSpec, ParsedArgs, parse_cli_tokens};
 use crate::protocol::CliOutputFormat;
-use maint_analytics::audit::AuditScope;
-use maint_analytics::plan_engine::PlanTarget;
+use maint_ops::services::observe_api::audit::AuditScope;
+use maint_ops::services::remediate_api::plan_engine::PlanTarget;
 use std::path::PathBuf;
 
 fn parse_plan_target(s: &str) -> Option<PlanTarget> {
@@ -262,7 +262,10 @@ pub(crate) static ROOT_SUBCOMMANDS: &[CmdSpec] = &[
             CmdSpec {
                 name: "memcache",
                 about: "Memory & cache diagnostic telemetry report",
-                args: &[ArgSpec::val("hours", "HOURS"), ArgSpec::flag("include-live")],
+                args: &[
+                    ArgSpec::val("hours", "HOURS"),
+                    ArgSpec::flag("include-live"),
+                ],
                 subcommands: &[],
             },
             CmdSpec {
@@ -407,7 +410,10 @@ pub(crate) static ROOT_SUBCOMMANDS: &[CmdSpec] = &[
     CmdSpec {
         name: "tz-probe",
         about: "Probe active proxy runtime and OS/toolchain/WSL timezone drift or conflicts",
-        args: &[ArgSpec::flag("deep"), ArgSpec::val("setup-dir", "SETUP_DIR")],
+        args: &[
+            ArgSpec::flag("deep"),
+            ArgSpec::val("setup-dir", "SETUP_DIR"),
+        ],
         subcommands: &[],
     },
     CmdSpec {
@@ -447,7 +453,10 @@ pub(crate) static ROOT_SUBCOMMANDS: &[CmdSpec] = &[
             CmdSpec {
                 name: "restore",
                 about: "Restore baseline DNS settings",
-                args: &[ArgSpec::flag("full"), ArgSpec::val("setup-dir", "SETUP_DIR")],
+                args: &[
+                    ArgSpec::flag("full"),
+                    ArgSpec::val("setup-dir", "SETUP_DIR"),
+                ],
                 subcommands: &[],
             },
             CmdSpec {
@@ -712,7 +721,10 @@ pub(crate) static ROOT_SUBCOMMANDS: &[CmdSpec] = &[
             CmdSpec {
                 name: "schema",
                 about: "Emit field overview and safety guards for one or all consolidated config targets",
-                args: &[ArgSpec::val("target", "TARGET"), ArgSpec::val("domain", "DOMAIN")],
+                args: &[
+                    ArgSpec::val("target", "TARGET"),
+                    ArgSpec::val("domain", "DOMAIN"),
+                ],
                 subcommands: &[],
             },
             CmdSpec {

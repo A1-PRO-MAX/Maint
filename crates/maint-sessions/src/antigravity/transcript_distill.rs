@@ -1,16 +1,16 @@
 use super::protobuf_db::{
-    parse_agy_step_pb, parse_agy_step_pb_with_spec, AgyDbMetrics, PbFieldIter, PbWireValue,
+    AgyDbMetrics, PbFieldIter, PbWireValue, parse_agy_step_pb, parse_agy_step_pb_with_spec,
 };
 use crate::core::{
-    compact_dialogue_turns, extract_engineering_artifacts, infer_workspace_from_texts_with,
-    open_readonly_sqlite, redact_secret_text, strip_boilerplate, strip_media_bloat,
-    summarize_tool_call, write_distilled_gz, DistilledDigest, DistilledTokens,
-    ExtractArtifactsInput, RawTurn, SubagentDescriptorMeta, WorkspaceNormCfg,
-    DISTILL_SCHEMA_VERSION,
+    DISTILL_SCHEMA_VERSION, DistilledDigest, DistilledTokens, ExtractArtifactsInput, RawTurn,
+    SubagentDescriptorMeta, WorkspaceNormCfg, compact_dialogue_turns,
+    extract_engineering_artifacts, infer_workspace_from_texts_with, open_readonly_sqlite,
+    redact_secret_text, strip_boilerplate, strip_media_bloat, summarize_tool_call,
+    write_distilled_gz,
 };
 use maint_core::FastHashMap;
-use serde::de::{self, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::Deserialize;
+use serde::de::{self, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde_json::Value;
 use std::borrow::Cow;
 use std::fmt;
@@ -356,26 +356,27 @@ fn collect_pb_utf8_snippets(blob: &[u8], out: &mut Vec<String>, depth: usize) {
         let PbWireValue::Bytes(sb) = val else {
             continue;
         };
-        if sb.len() >= 20 && sb.len() <= 8192 {
-            if let Ok(s) = std::str::from_utf8(sb) {
-                let ctrl_cnt = s
-                    .chars()
-                    .take(128)
-                    .filter(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
-                    .count();
-                let trimmed = s.trim();
-                let is_id_only = trimmed.len() <= 40
-                    && (maint_core::is_ascii_uuid(trimmed)
-                        || trimmed
-                            .bytes()
-                            .all(|b| b.is_ascii_hexdigit() || b == b'-' || b == b'_'));
-                if ctrl_cnt == 0 && !trimmed.is_empty() && !is_id_only {
-                    out.push(trimmed.to_owned());
-                    if out.len() >= 12 {
-                        return;
-                    }
-                    continue;
+        if sb.len() >= 20
+            && sb.len() <= 8192
+            && let Ok(s) = std::str::from_utf8(sb)
+        {
+            let ctrl_cnt = s
+                .chars()
+                .take(128)
+                .filter(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+                .count();
+            let trimmed = s.trim();
+            let is_id_only = trimmed.len() <= 40
+                && (maint_core::is_ascii_uuid(trimmed)
+                    || trimmed
+                        .bytes()
+                        .all(|b| b.is_ascii_hexdigit() || b == b'-' || b == b'_'));
+            if ctrl_cnt == 0 && !trimmed.is_empty() && !is_id_only {
+                out.push(trimmed.to_owned());
+                if out.len() >= 12 {
+                    return;
                 }
+                continue;
             }
         }
         collect_pb_utf8_snippets(sb, out, depth + 1);
@@ -660,11 +661,7 @@ fn extract_tool_call_artifacts(
                         let p = if key == "lineRanges" {
                             // strip trailing :start-end while keeping Windows C:\ drive prefix
                             if let Some(idx) = s.rfind(':') {
-                                if idx > 2 {
-                                    &s[..idx]
-                                } else {
-                                    s
-                                }
+                                if idx > 2 { &s[..idx] } else { s }
                             } else {
                                 s
                             }

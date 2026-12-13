@@ -1,10 +1,11 @@
 # Scoped mutation-testing profile for `cargo mutants` (`cargo-mutants v27+`)
 # Run full high-risk gate: `just mutants-check` or `cargo mutants --in-diff <patch>`
 examine_globs = [
-  "crates/maint-core/src/compat/*.rs",
+  "crates/maint-dev/src/compat/*.rs",
   "crates/maint-core/src/redaction.rs",
   "crates/maint-core/src/rules.rs",
-  "crates/maint-core/src/prefix_trie.rs",
+  "crates/maint-core/src/config/prefix_trie.rs",
+  "crates/maint-core/src/exec_ctx.rs",
 ]
 exclude_globs = [
   "**/tests.rs",

@@ -4,12 +4,13 @@ mod common;
 
 use common::BenchRunner;
 use maint_win32::filesystem_ntfs::{
-    get_dir_stats_kernel, get_dir_stats_kernel_simple, get_dir_stats_parallel,
-    walk_kernel_tree_dyn, walk_kernel_tree_with, DirVisitSink, KernelDirScanOpts, KernelEntryRef,
+    DirVisitSink, KernelDirScanOpts, KernelEntryRef, get_dir_stats_kernel,
+    get_dir_stats_kernel_simple, get_dir_stats_parallel, walk_kernel_tree_dyn,
+    walk_kernel_tree_with,
 };
 use maint_win32::memory_pdh::{
-    query_os_memory_quick, query_power_and_idle_status, query_system_memory_lists,
-    read_kuser_interrupt_time_ms, PdhSampler, ProcessTableSoA,
+    PdhSampler, ProcessTableSoA, query_os_memory_quick, query_power_and_idle_status,
+    query_system_memory_lists, read_kuser_interrupt_time_ms,
 };
 
 fn main() {

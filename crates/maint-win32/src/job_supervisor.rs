@@ -1,9 +1,9 @@
 //! Win32 Job Object + I/O Completion Port (IOCP) process-tree supervisor and bounded
 //! timeout-guarded companion execution (`maint-win32`).
 
-use crate::companion::{split_cli_args, CompanionSpawnEnv};
+use crate::companion::{CompanionSpawnEnv, split_cli_args};
 use crate::os_env::hidden_command;
-use maint_core::config::{expand_env_vars, ProcessIsolationCfg};
+use maint_core::config::{ProcessIsolationCfg, expand_env_vars};
 use serde::Serialize;
 use std::ffi::c_void;
 use std::os::windows::io::AsRawHandle;
@@ -14,17 +14,17 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
+use windows_sys::Win32::System::IO::{CreateIoCompletionPort, GetQueuedCompletionStatus};
 use windows_sys::Win32::System::JobObjects::{
-    AssignProcessToJobObject, CreateJobObjectW, JobObjectAssociateCompletionPortInformation,
-    JobObjectBasicAndIoAccountingInformation, JobObjectCpuRateControlInformation,
-    JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject,
-    TerminateJobObject, JOBOBJECT_ASSOCIATE_COMPLETION_PORT,
-    JOBOBJECT_BASIC_AND_IO_ACCOUNTING_INFORMATION, JOBOBJECT_CPU_RATE_CONTROL_INFORMATION,
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_CPU_RATE_CONTROL_ENABLE,
+    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_CPU_RATE_CONTROL_ENABLE,
     JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     JOB_OBJECT_LIMIT_PROCESS_MEMORY, JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK,
+    JOBOBJECT_ASSOCIATE_COMPLETION_PORT, JOBOBJECT_BASIC_AND_IO_ACCOUNTING_INFORMATION,
+    JOBOBJECT_CPU_RATE_CONTROL_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    JobObjectAssociateCompletionPortInformation, JobObjectBasicAndIoAccountingInformation,
+    JobObjectCpuRateControlInformation, JobObjectExtendedLimitInformation,
+    QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
 };
-use windows_sys::Win32::System::IO::{CreateIoCompletionPort, GetQueuedCompletionStatus};
 
 const JOB_MSG_EXIT_PROCESS: usize = 7;
 const JOB_MSG_ABNORMAL_EXIT_PROCESS: usize = 8;
@@ -297,11 +297,11 @@ impl Win32JobGuard {
 
 impl Drop for Win32JobGuard {
     fn drop(&mut self) {
-        if let Some(ref iocp) = self.iocp {
-            if iocp.is_valid() {
-                // SAFETY: Close IOCP handle owned solely by this `Win32JobGuard`.
-                unsafe { CloseHandle(iocp.as_raw()) };
-            }
+        if let Some(ref iocp) = self.iocp
+            && iocp.is_valid()
+        {
+            // SAFETY: Close IOCP handle owned solely by this `Win32JobGuard`.
+            unsafe { CloseHandle(iocp.as_raw()) };
         }
         if self.job.is_valid() {
             // SAFETY: Close Job Object handle owned solely by this `Win32JobGuard`.
@@ -449,9 +449,9 @@ impl CompanionWorkerPool {
                 struct PoolPermitGuard(Arc<(Mutex<usize>, Condvar)>);
                 impl Drop for PoolPermitGuard {
                     fn drop(&mut self) {
-                        if let Ok(mut g) = self.0 .0.lock() {
+                        if let Ok(mut g) = self.0.0.lock() {
                             *g = g.saturating_sub(1);
-                            self.0 .1.notify_all();
+                            self.0.1.notify_all();
                         }
                     }
                 }

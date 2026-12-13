@@ -1,7 +1,7 @@
 use crate::uac_worker::{
-    execute_uac_plan_inner, launch_uac_batch_with_worker, UacDoneReport, UacPlan,
+    UacDoneReport, UacPlan, execute_uac_plan_inner, launch_uac_batch_with_worker,
 };
-use crate::verify::{run_verify_prod, VerifyProdOpts, VerifyProdReport};
+use crate::verify::{VerifyProdOpts, VerifyProdReport, run_verify_prod};
 use maint_core::config::catalog;
 use maint_core::discovery::resolve_out_dir_from_home;
 use maint_core::sync::write_atomic_utf8;
@@ -104,10 +104,10 @@ pub(super) fn run_verify_prod_out_of_process(
         }
         cmd.args(["--format", "json"]);
         if let Ok(out) = cmd.output() {
-            if let Ok(rep) = serde_json::from_slice::<VerifyProdReport>(&out.stdout) {
-                if !rep.home.trim().is_empty() {
-                    return Ok(rep);
-                }
+            if let Ok(rep) = serde_json::from_slice::<VerifyProdReport>(&out.stdout)
+                && !rep.home.trim().is_empty()
+            {
+                return Ok(rep);
             }
             let mut fallback = run_verify_prod(&VerifyProdOpts {
                 main_dir: target_home.to_path_buf(),

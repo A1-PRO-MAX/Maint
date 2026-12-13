@@ -1,5 +1,5 @@
 use libloading::Library;
-use std::ffi::{c_char, c_int, c_uint, CStr};
+use std::ffi::{CStr, c_char, c_int, c_uint};
 use std::sync::OnceLock;
 
 #[repr(C)]

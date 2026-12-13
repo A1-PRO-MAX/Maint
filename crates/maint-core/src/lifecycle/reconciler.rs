@@ -187,11 +187,11 @@ impl ManagedSlotState {
                 1u64.checked_shl(self.circuit.consecutive_failures.min(3))
                     .unwrap_or(8),
             );
-            if let Some(prev) = self.last_action_at_sec {
-                if inp.now_sec.saturating_sub(prev) < eff_cooldown {
-                    self.phase = LifecyclePhase::Degraded;
-                    return (ReconcileAction::None, None);
-                }
+            if let Some(prev) = self.last_action_at_sec
+                && inp.now_sec.saturating_sub(prev) < eff_cooldown
+            {
+                self.phase = LifecyclePhase::Degraded;
+                return (ReconcileAction::None, None);
             }
 
             self.last_action_at_sec = Some(inp.now_sec);
@@ -229,10 +229,10 @@ impl ManagedSlotState {
             self.phase = LifecyclePhase::WaitingDeps;
             return (ReconcileAction::None, None);
         }
-        if let Some(prev) = self.last_action_at_sec {
-            if inp.now_sec.saturating_sub(prev) < inp.restart_cooldown_sec.min(15) {
-                return (ReconcileAction::None, None);
-            }
+        if let Some(prev) = self.last_action_at_sec
+            && inp.now_sec.saturating_sub(prev) < inp.restart_cooldown_sec.min(15)
+        {
+            return (ReconcileAction::None, None);
         }
         self.last_action_at_sec = Some(inp.now_sec);
         self.phase = LifecyclePhase::Stopping;

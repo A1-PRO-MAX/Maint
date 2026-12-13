@@ -280,12 +280,12 @@ impl TelemetryDigestCfg {
                 self.timezone_mode
             )));
         }
-        if let Some(off) = self.tz_offset_minutes {
-            if !(-720..=840).contains(&off) {
-                return Err(MaintError::InvalidConfig(format!(
-                    "telemetry_digest.tz_offset_minutes out of range -720..=840 (got {off})"
-                )));
-            }
+        if let Some(off) = self.tz_offset_minutes
+            && !(-720..=840).contains(&off)
+        {
+            return Err(MaintError::InvalidConfig(format!(
+                "telemetry_digest.tz_offset_minutes out of range -720..=840 (got {off})"
+            )));
         }
         if self.refresh_interval_sec < 60 || self.refresh_interval_sec > 86_400 {
             return Err(MaintError::InvalidConfig(format!(

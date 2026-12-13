@@ -954,11 +954,7 @@ pub fn parse_rfc3339(raw: &str) -> Option<UtcTimestamp> {
             return None;
         }
         let mag = (oh as i64) * SECS_PER_HOUR + (om as i64) * SECS_PER_MIN;
-        if tz_rest[0] == b'-' {
-            -mag
-        } else {
-            mag
-        }
+        if tz_rest[0] == b'-' { -mag } else { mag }
     } else {
         return None;
     };

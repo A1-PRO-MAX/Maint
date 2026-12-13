@@ -1,4 +1,4 @@
-use crate::config::{catalog, expand_env_vars, HomePaths};
+use crate::config::{HomePaths, catalog, expand_env_vars};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone)]
@@ -23,17 +23,17 @@ pub fn resolve_maint_home(
     explicit_home: Option<&Path>,
     current_exe: Option<&Path>,
 ) -> MaintHomeResolution {
-    if let Some(p) = explicit_home {
-        if !p.as_os_str().is_empty() {
-            let expanded = PathBuf::from(expand_env_vars(&p.to_string_lossy()));
-            let out_dir = resolve_out_dir_from_home(&expanded, None);
-            return MaintHomeResolution {
-                initialized: has_policy_cfg(&expanded),
-                main_dir: expanded,
-                source: "cli_arg",
-                out_dir,
-            };
-        }
+    if let Some(p) = explicit_home
+        && !p.as_os_str().is_empty()
+    {
+        let expanded = PathBuf::from(expand_env_vars(&p.to_string_lossy()));
+        let out_dir = resolve_out_dir_from_home(&expanded, None);
+        return MaintHomeResolution {
+            initialized: has_policy_cfg(&expanded),
+            main_dir: expanded,
+            source: "cli_arg",
+            out_dir,
+        };
     }
 
     if let Ok(env_home) = std::env::var(catalog::ENV_MAINT_HOME) {
@@ -50,28 +50,28 @@ pub fn resolve_maint_home(
         }
     }
 
-    if let Some(exe) = current_exe {
-        if let Some(exe_dir) = exe.parent() {
-            if has_policy_cfg(exe_dir) {
-                let out_dir = resolve_out_dir_from_home(exe_dir, None);
-                return MaintHomeResolution {
-                    main_dir: exe_dir.to_path_buf(),
-                    source: "exe_dir",
-                    out_dir,
-                    initialized: true,
-                };
-            }
-            if let Some(parent) = exe_dir.parent() {
-                if has_policy_cfg(parent) {
-                    let out_dir = resolve_out_dir_from_home(parent, None);
-                    return MaintHomeResolution {
-                        main_dir: parent.to_path_buf(),
-                        source: "exe_parent",
-                        out_dir,
-                        initialized: true,
-                    };
-                }
-            }
+    if let Some(exe) = current_exe
+        && let Some(exe_dir) = exe.parent()
+    {
+        if has_policy_cfg(exe_dir) {
+            let out_dir = resolve_out_dir_from_home(exe_dir, None);
+            return MaintHomeResolution {
+                main_dir: exe_dir.to_path_buf(),
+                source: "exe_dir",
+                out_dir,
+                initialized: true,
+            };
+        }
+        if let Some(parent) = exe_dir.parent()
+            && has_policy_cfg(parent)
+        {
+            let out_dir = resolve_out_dir_from_home(parent, None);
+            return MaintHomeResolution {
+                main_dir: parent.to_path_buf(),
+                source: "exe_parent",
+                out_dir,
+                initialized: true,
+            };
         }
     }
 
@@ -89,19 +89,19 @@ pub fn resolve_maint_home(
 /// Platform-neutral fallback directory when no `MAINT_HOME` or exe-adjacent profile exists.
 #[must_use]
 pub fn default_user_maint_home() -> PathBuf {
-    if let Ok(localapp) = std::env::var("LOCALAPPDATA") {
-        if !localapp.trim().is_empty() {
-            return PathBuf::from(localapp).join("Maint");
-        }
+    if let Ok(localapp) = std::env::var("LOCALAPPDATA")
+        && !localapp.trim().is_empty()
+    {
+        return PathBuf::from(localapp).join("Maint");
     }
     // INTEROP_EXTERNAL: cross-OS sandbox runners populate POSIX HOME when Windows USERPROFILE is absent.
-    if let Ok(home) = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")) {
-        if !home.trim().is_empty() {
-            return PathBuf::from(home)
-                .join(".local")
-                .join("share")
-                .join("maint");
-        }
+    if let Ok(home) = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME"))
+        && !home.trim().is_empty()
+    {
+        return PathBuf::from(home)
+            .join(".local")
+            .join("share")
+            .join("maint");
     }
     std::env::temp_dir().join("maint")
 }
@@ -115,10 +115,10 @@ pub fn resolve_out_dir_from_home(main_dir: &Path, override_out: Option<&Path>) -
     if let Ok(snap) = crate::pool::global_policy_pool().snapshot_for(main_dir) {
         return snap.policy.resolved_output_dir();
     }
-    if let Ok(localapp) = std::env::var("LOCALAPPDATA") {
-        if !localapp.trim().is_empty() {
-            return PathBuf::from(localapp).join("Maint");
-        }
+    if let Ok(localapp) = std::env::var("LOCALAPPDATA")
+        && !localapp.trim().is_empty()
+    {
+        return PathBuf::from(localapp).join("Maint");
     }
     main_dir.join("data")
 }

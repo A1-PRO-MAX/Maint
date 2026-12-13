@@ -1,34 +1,36 @@
 use crate::agent_ops::{cmd_capabilities, cmd_daemon_reload, cmd_daemon_status, cmd_schema};
 use crate::cli_args::{Cli, CliNetworkInitMode, Cmd, DaemonCmd, ReportCmd};
-use crate::dispatch_admin::{dispatch_admin_cmd, AdminDispatchCtx};
-use crate::mcp_server::{run_mcp_serve, McpExposureProfile};
-use crate::protocol::{effective_output_format, print_value, CliOutputFormat};
-use maint_analytics::audit::{run_audit_with_sink, AuditOpts};
-use maint_analytics::autogc::{run_auto_gc_with_sink, AutoGcOpts};
-use maint_analytics::clean::{run_clean, CleanOpts};
-use maint_analytics::context_telemetry::invoke_context_audit;
-use maint_analytics::discovery::probe_capabilities;
-use maint_analytics::gc::{
-    build_maint_gc_trend_report, format_gc_agent_summary, sync_maint_gc_history,
-};
-use maint_analytics::governor::{run_runtime_governor, GovernorOpts};
-use maint_analytics::logs::{
-    format_logs_agent_summary, format_logs_markdown, get_maint_log_analytics, LogFilterOpts,
-};
-use maint_analytics::memcache::{build_maint_mem_cache_report, format_mem_cache_agent_summary};
-use maint_analytics::plan_engine::{
-    apply_plan_file, build_plan_from_scan, rollback_plan_file, run_session_lifecycle_op,
-    SessionLifecyclePlanOpts,
-};
-use maint_analytics::sessions_pipeline::{
-    run_session_lifecycle_tick, run_unified_pipeline, SessionLifecycleOpts, UnifiedPipelineOpts,
-};
-use maint_core::capabilities::{init_maint_home_with_network, NetworkInitMode};
+use crate::dispatch_admin::{AdminDispatchCtx, dispatch_admin_cmd};
+use crate::mcp_server::{McpExposureProfile, run_mcp_serve};
+use crate::protocol::{CliOutputFormat, effective_output_format, print_value};
+use maint_core::capabilities::{NetworkInitMode, init_maint_home_with_network};
 use maint_core::config::OutPaths;
 use maint_core::discovery::{resolve_maint_home, resolve_out_dir_from_home};
-use maint_core::now_iso_utc;
 use maint_core::sync::write_atomic_utf8;
-use serde_json::{json, Value};
+use maint_ops::services::observe_api::audit::{AuditOpts, run_audit_with_sink};
+use maint_ops::services::observe_api::context_telemetry::invoke_context_audit;
+use maint_ops::services::observe_api::discovery::probe_capabilities;
+use maint_ops::services::observe_api::gc::{
+    build_maint_gc_trend_report, format_gc_agent_summary, sync_maint_gc_history,
+};
+use maint_ops::services::observe_api::logs::{
+    LogFilterOpts, format_logs_agent_summary, format_logs_markdown, get_maint_log_analytics,
+};
+use maint_ops::services::observe_api::memcache::{
+    build_maint_mem_cache_report, format_mem_cache_agent_summary,
+};
+use maint_ops::services::remediate_api::autogc::{AutoGcOpts, run_auto_gc_with_sink};
+use maint_ops::services::remediate_api::clean::{CleanOpts, run_clean};
+use maint_ops::services::remediate_api::governor::{GovernorOpts, run_runtime_governor};
+use maint_ops::services::remediate_api::plan_engine::{
+    SessionLifecyclePlanOpts, apply_plan_file, build_plan_from_scan, rollback_plan_file,
+    run_session_lifecycle_op,
+};
+use maint_ops::services::remediate_api::sessions_pipeline::{
+    SessionLifecycleOpts, UnifiedPipelineOpts, run_session_lifecycle_tick, run_unified_pipeline,
+};
+use maint_ops::services::{HostOpsRuntime, ObserveService};
+use serde_json::{Value, json};
 use std::fs;
 use std::path::PathBuf;
 
@@ -101,12 +103,12 @@ fn cmd_init(opts: InitCliOpts<'_>) -> anyhow::Result<i32> {
         let _ = maint_core::config_plane::global_config_plane_pool().force_reload(main_dir);
     }
     let ext_rep = if discover {
-        let rep = maint_analytics::discovery::discover_suggested_extensions(
+        let rep = maint_ops::services::observe_api::discovery::discover_suggested_extensions(
             home,
             main_dir,
             registry.dev_drive_root.as_deref().map(std::path::Path::new),
         );
-        let _ = maint_analytics::discovery::apply_discovered_extensions_to_local_overlay(
+        let _ = maint_ops::services::observe_api::discovery::apply_discovered_extensions_to_local_overlay(
             main_dir, &rep, force,
         )?;
         let _ = maint_core::config_plane::global_config_plane_pool().force_reload(main_dir);
@@ -350,7 +352,9 @@ pub(crate) fn run_cli(cli: Box<Cli>) -> anyhow::Result<i32> {
                 .snapshot_for(main_dir)?
                 .policy;
             let resolved_cats = if categories.is_empty() && paths.is_empty() {
-                maint_analytics::clean_catalog::default_safe_clean_categories(&pol_cur)
+                maint_ops::services::observe_api::clean_catalog::default_safe_clean_categories(
+                    &pol_cur,
+                )
             } else {
                 categories
             };
@@ -477,9 +481,9 @@ fn run_digest_cli(opts: DigestCliOpts<'_>) -> anyhow::Result<i32> {
     let g_fmt = ctx.format;
     let g_agent = ctx.agent_summary;
     let g_quiet = ctx.quiet;
-    use maint_analytics::telemetry_digest::{
-        build_otlp_metrics_json, build_telemetry_digest_report, emit_telemetry_push_event,
-        format_digest_agent_summary, render_openmetrics_1_0, DigestWindowQuery,
+    use maint_ops::services::observe_api::telemetry_digest::{
+        DigestWindowQuery, build_otlp_metrics_json, build_telemetry_digest_report,
+        emit_telemetry_push_event, format_digest_agent_summary, render_openmetrics_1_0,
     };
 
     let snap_opt = maint_core::config_plane::global_config_plane_pool()
@@ -527,7 +531,7 @@ fn run_digest_cli(opts: DigestCliOpts<'_>) -> anyhow::Result<i32> {
         Some(emit_telemetry_push_event(
             out_dir,
             main_dir,
-            maint_core::CLOUD_EVENT_DIGEST_READY,
+            maint_protocol::CLOUD_EVENT_DIGEST_READY,
             &built.digest,
             &td_cfg,
         )?)
@@ -561,10 +565,10 @@ fn run_digest_cli(opts: DigestCliOpts<'_>) -> anyhow::Result<i32> {
         }
     } else if g_agent {
         let mut summary = format_digest_agent_summary(&built.digest);
-        if let Some(po) = push_outcome {
-            if let Some(obj) = summary.as_object_mut() {
-                obj.insert("pushOutcome".to_owned(), serde_json::to_value(po)?);
-            }
+        if let Some(po) = push_outcome
+            && let Some(obj) = summary.as_object_mut()
+        {
+            obj.insert("pushOutcome".to_owned(), serde_json::to_value(po)?);
         }
         print_value(&summary, Some(g_fmt.unwrap_or(CliOutputFormat::Jsonl)))?;
     } else {
@@ -603,7 +607,7 @@ fn cmd_companion_dispatch(
         ..
     } = *rc;
     use crate::cli_args::CompanionCmd;
-    use maint_ops::companion::{execute_companion_report, CompanionOp};
+    use maint_ops::companion::{CompanionOp, execute_companion_report};
     let op = match action {
         CompanionCmd::Status { id, no_liveness } => CompanionOp::Status { id, no_liveness },
         CompanionCmd::Register {
@@ -777,53 +781,8 @@ fn cmd_report_dispatch(kind: ReportCmd, rc: &CmdRunCtx<'_>) -> anyhow::Result<i3
             include_live,
         } => {
             let live_val = if include_live {
-                let pol = maint_core::config_plane::global_config_plane_pool()
-                    .snapshot_for(main_dir)?
-                    .policy;
-                let samp = maint_win32::memory_pdh::PdhSampler::open_system_monitor(false).ok();
-                let t0 = samp.as_ref().and_then(|s| s.collect().ok());
-                if t0.is_some() {
-                    std::thread::sleep(std::time::Duration::from_millis(
-                        maint_core::config::catalog::DEFAULT_PDH_FAST_SAMPLE_WINDOW_MS,
-                    ));
-                }
-                let os_m = maint_win32::memory_pdh::query_os_memory_quick()?;
-                let t1 = samp.as_ref().and_then(|s| s.collect().ok());
-                let d = match (&t0, &t1) {
-                    (Some(a), Some(b)) => maint_win32::memory_pdh::compute_mem_cache_delta(
-                        a,
-                        b,
-                        os_m.available_gb,
-                        os_m.commit_pct,
-                        &pol.runtime_monitoring,
-                    ),
-                    _ => maint_win32::memory_pdh::compute_mem_cache_delta(
-                        &Default::default(),
-                        &Default::default(),
-                        os_m.available_gb,
-                        os_m.commit_pct,
-                        &pol.runtime_monitoring,
-                    ),
-                };
-                Some(json!({
-                    "ts": now_iso_utc(),
-                    "reason": "live",
-                    "usedGb": os_m.used_gb,
-                    "freeGb": os_m.available_gb,
-                    "freeZeroGb": d.free_zero_gb,
-                    "standbyGb": d.standby_gb,
-                    "standbySqueezed": d.standby_squeezed,
-                    "compMb": 0.0,
-                    "commitPct": os_m.commit_pct,
-                    "pagesInSec": d.pages_input_per_sec,
-                    "repurposedSec": d.repurposed_per_sec,
-                    "copyActive": d.copy_read_active,
-                    "copyHitPct": d.copy_read_hit_pct,
-                    "copyHitDeltaPct": d.copy_read_hit_delta_pct,
-                    "copyOpsSec": d.copy_read_ops_per_sec,
-                    "softHitPct": d.soft_fault_hit_pct,
-                    "regime": d.cache_regime,
-                }))
+                let mut exec_ctx = maint_core::ExecutionContext::batch_readonly(None, None);
+                Some(HostOpsRuntime.sample_live_memcache(&mut exec_ctx, main_dir)?)
             } else {
                 None
             };
@@ -1052,7 +1011,7 @@ fn cmd_distill_dispatch(
     }
     let run_mode = if g_dry { "dry-run" } else { eff_mode };
     let mtx = maint_core::sync::named_mutex_key(maint_core::config::catalog::IPC_MUTEX_DISTILL);
-    let res = maint_win32::sync::with_named_mutex(&mtx, 15_000, || {
+    let res = maint_ops::services::with_named_mutex(&mtx, 15_000, || {
         run_unified_pipeline(&UnifiedPipelineOpts {
             mode: run_mode,
             home,

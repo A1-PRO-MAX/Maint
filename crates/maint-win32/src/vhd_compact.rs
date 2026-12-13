@@ -1,13 +1,13 @@
 use crate::filesystem_ntfs::{get_physical_file_size, is_file_locked};
-use crate::os_env::{to_wide_nul, OwnedWinHandle as VhdHandleGuard};
+use crate::os_env::{OwnedWinHandle as VhdHandleGuard, to_wide_nul};
 use maint_core::error::{MaintError, Result};
 use std::path::Path;
 use windows_sys::Win32::Foundation::{ERROR_SUCCESS, HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::Storage::Vhd::{
-    CompactVirtualDisk, OpenVirtualDisk, COMPACT_VIRTUAL_DISK_FLAG_NONE,
-    COMPACT_VIRTUAL_DISK_PARAMETERS, COMPACT_VIRTUAL_DISK_VERSION_1, OPEN_VIRTUAL_DISK_FLAG_NONE,
-    VIRTUAL_DISK_ACCESS_ATTACH_RO, VIRTUAL_DISK_ACCESS_METAOPS, VIRTUAL_STORAGE_TYPE,
-    VIRTUAL_STORAGE_TYPE_DEVICE_VHDX, VIRTUAL_STORAGE_TYPE_VENDOR_MICROSOFT,
+    COMPACT_VIRTUAL_DISK_FLAG_NONE, COMPACT_VIRTUAL_DISK_PARAMETERS,
+    COMPACT_VIRTUAL_DISK_VERSION_1, CompactVirtualDisk, OPEN_VIRTUAL_DISK_FLAG_NONE,
+    OpenVirtualDisk, VIRTUAL_DISK_ACCESS_ATTACH_RO, VIRTUAL_DISK_ACCESS_METAOPS,
+    VIRTUAL_STORAGE_TYPE, VIRTUAL_STORAGE_TYPE_DEVICE_VHDX, VIRTUAL_STORAGE_TYPE_VENDOR_MICROSOFT,
 };
 
 /// Outcome of an in-process Win32 `virtdisk.dll` offline VHDX compaction.

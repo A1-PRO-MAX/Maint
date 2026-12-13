@@ -197,19 +197,19 @@ impl LkgCompileRing {
         let mut idx =
             read_json_no_bom::<LkgRingIndexDoc>(&Self::index_path(ring_dir)).unwrap_or_default();
         idx.schema = 1;
-        let gen = snap.generation.max(Self::peek_next_generation(ring_dir));
-        snap.generation = gen;
+        let generation = snap.generation.max(Self::peek_next_generation(ring_dir));
+        snap.generation = generation;
         if snap.compiled_at_utc.trim().is_empty() {
             snap.compiled_at_utc = now_iso_utc();
         }
-        let file_name = format!("net-gen-{gen:06}.json");
+        let file_name = format!("net-gen-{generation:06}.json");
         let snap_path = ring_dir.join(&file_name);
         let mut body = serde_json::to_string(&snap)?;
         body.push('\n');
         write_atomic_utf8(&snap_path, &body)?;
 
         let entry = NetworkLkgEntry {
-            generation: gen,
+            generation,
             compiled_at_utc: snap.compiled_at_utc.clone(),
             source_sha256: snap.source_sha256.clone(),
             profile_sha256: snap.profile_sha256.clone(),
@@ -218,7 +218,7 @@ impl LkgCompileRing {
             conflict_count: snap.conflicts.len(),
             file_name,
         };
-        idx.entries.retain(|e| e.generation != gen);
+        idx.entries.retain(|e| e.generation != generation);
         idx.entries.push(entry.clone());
         idx.entries.sort_by_key(|a| std::cmp::Reverse(a.generation));
         let cap = keep_max.clamp(1, 20);
@@ -227,7 +227,7 @@ impl LkgCompileRing {
                 let _ = fs::remove_file(ring_dir.join(&evicted.file_name));
             }
         }
-        idx.next_generation = gen.saturating_add(1);
+        idx.next_generation = generation.saturating_add(1);
         let mut idx_body = serde_json::to_string(&idx)?;
         idx_body.push('\n');
         write_atomic_utf8(&Self::index_path(ring_dir), &idx_body)?;

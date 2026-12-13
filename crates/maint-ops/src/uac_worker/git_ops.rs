@@ -1,4 +1,4 @@
-use maint_core::config::{expand_env_vars, normalize_win_path, Policy};
+use maint_core::config::{Policy, expand_env_vars, normalize_win_path};
 use maint_win32::hidden_command;
 use maint_win32::os_env::decode_win_cli_bytes;
 use serde::{Deserialize, Serialize};
@@ -82,10 +82,10 @@ pub(super) fn execute_git_commit(
         .args(["-C", &repo_str, "status", "--porcelain"])
         .env("LC_ALL", "C")
         .output()
+        && st.status.success()
+        && decode_win_cli_bytes(&st.stdout).trim().is_empty()
     {
-        if st.status.success() && decode_win_cli_bytes(&st.stdout).trim().is_empty() {
-            return Ok(Some(format!("GitCommit:{repo_str}=clean")));
-        }
+        return Ok(Some(format!("GitCommit:{repo_str}=clean")));
     }
     let out = hidden_command(maint_core::config::catalog::EXE_GIT)
         .args(["-C", &repo_str, "commit", "-m", &gc.message])

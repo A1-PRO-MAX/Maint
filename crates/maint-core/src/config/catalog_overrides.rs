@@ -3,7 +3,7 @@ use crate::config::governance_cfg::{
 };
 use crate::config::policy::AgentAdapterSpec;
 use crate::config::session_cfg::{
-    default_agent_catalog_doc, AgentCatalogDoc, GatewayInteropProfileCfg,
+    AgentCatalogDoc, GatewayInteropProfileCfg, default_agent_catalog_doc,
 };
 use crate::error::Result;
 use serde::{Deserialize, Serialize};

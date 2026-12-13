@@ -1,5 +1,5 @@
 use super::protobuf_db::stat_file_ntfs;
-use crate::core::{decode_uri_or_path, parse_ts_i64, parse_ts_str, SubagentDescriptorMeta};
+use crate::core::{SubagentDescriptorMeta, decode_uri_or_path, parse_ts_i64, parse_ts_str};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -168,10 +168,9 @@ pub(super) fn agy_brain_walk(b_path: &Path, collect_subtrees: bool) -> BrainWalk
                     && p.extension()
                         .and_then(|s| s.to_str())
                         .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+                    && let Some(desc) = parse_subagent_descriptor_json(&p)
                 {
-                    if let Some(desc) = parse_subagent_descriptor_json(&p) {
-                        out.subagent_descriptors.push(desc);
-                    }
+                    out.subagent_descriptors.push(desc);
                 }
                 let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("");
                 let (l, phys, c, mt) = if chunk_acc.is_some() || is_media_ext(ext) {
@@ -216,13 +215,13 @@ pub(super) fn agy_brain_walk(b_path: &Path, collect_subtrees: bool) -> BrainWalk
                     }
                     SubTarget::None => {}
                 }
-                if let Some(ref ck) = chunk_acc {
-                    if let Some(e) = chunks_dirs.get_mut(ck) {
-                        e.0 += l;
-                        e.1 += phys;
-                        if mt > e.2 {
-                            e.2 = mt;
-                        }
+                if let Some(ref ck) = chunk_acc
+                    && let Some(e) = chunks_dirs.get_mut(ck)
+                {
+                    e.0 += l;
+                    e.1 += phys;
+                    if mt > e.2 {
+                        e.2 = mt;
                     }
                 }
                 if collect_subtrees {
@@ -336,16 +335,15 @@ pub(super) fn parse_agy_summaries_with_spec(
     let mut parent_map: HashMap<String, String> = HashMap::new();
     if let Ok(mut st) =
         con.prepare("SELECT conversation_id, parent_conversation_id FROM conversation_parents")
-    {
-        if let Ok(rows) = st.query_map([], |r| {
+        && let Ok(rows) = st.query_map([], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
-        }) {
-            for (cid, pid_opt) in rows.flatten() {
-                if let Some(pid) = pid_opt {
-                    if !pid.is_empty() {
-                        parent_map.insert(cid.to_ascii_lowercase(), pid.to_ascii_lowercase());
-                    }
-                }
+        })
+    {
+        for (cid, pid_opt) in rows.flatten() {
+            if let Some(pid) = pid_opt
+                && !pid.is_empty()
+            {
+                parent_map.insert(cid.to_ascii_lowercase(), pid.to_ascii_lowercase());
             }
         }
     }
@@ -361,8 +359,8 @@ pub(super) fn parse_agy_summaries_with_spec(
         crate::core::col_or(&cols, "raw_summary", "NULL"),
     );
 
-    if let Ok(mut st) = con.prepare(&sel) {
-        if let Ok(rows) = st.query_map([], |r| {
+    if let Ok(mut st) = con.prepare(&sel)
+        && let Ok(rows) = st.query_map([], |r| {
             let cid: String = r.get(0)?;
             let title: Option<String> = r.get(1)?;
             let scount: Option<i64> = r.get(2)?;
@@ -372,67 +370,67 @@ pub(super) fn parse_agy_summaries_with_spec(
             let pid: Option<String> = r.get(6)?;
             let raw_blob: Option<Vec<u8>> = r.get(8)?;
             Ok((cid, title, scount, lmt, w_raw, status, pid, raw_blob))
-        }) {
-            for (cid, title, scount, lmt_v, w_raw, status, pid, raw_blob) in rows.flatten() {
-                let cid_s = cid.to_ascii_lowercase();
-                let mut uris = Vec::new();
-                if let Some(wr) = w_raw.filter(|s| !s.trim().is_empty()) {
-                    if let Ok(arr) = serde_json::from_str::<Vec<String>>(&wr) {
-                        for xs in &arr {
-                            let dec = decode_uri_or_path(xs);
+        })
+    {
+        for (cid, title, scount, lmt_v, w_raw, status, pid, raw_blob) in rows.flatten() {
+            let cid_s = cid.to_ascii_lowercase();
+            let mut uris = Vec::new();
+            if let Some(wr) = w_raw.filter(|s| !s.trim().is_empty()) {
+                if let Ok(arr) = serde_json::from_str::<Vec<String>>(&wr) {
+                    for xs in &arr {
+                        let dec = decode_uri_or_path(xs);
+                        if !dec.is_empty() {
+                            uris.push(dec);
+                        }
+                    }
+                } else {
+                    for tok in wr.split([' ', ',', ';', '\t', '\n', '\r']) {
+                        if !tok.is_empty() {
+                            let dec = decode_uri_or_path(tok);
                             if !dec.is_empty() {
                                 uris.push(dec);
                             }
                         }
-                    } else {
-                        for tok in wr.split([' ', ',', ';', '\t', '\n', '\r']) {
-                            if !tok.is_empty() {
-                                let dec = decode_uri_or_path(tok);
-                                if !dec.is_empty() {
-                                    uris.push(dec);
-                                }
-                            }
-                        }
                     }
                 }
-                let st_str = status.unwrap_or_default();
-                let is_arch = st_str.to_ascii_lowercase().contains("archiv"); // typos:ignore
-                let is_pinned = raw_blob.as_deref().is_some_and(|blob| match wire_spec {
-                    Some(spec) => check_pb_pinned_with_spec(blob, spec),
-                    None => check_pb_pinned(blob),
-                });
-                let lmt_f = match lmt_v {
-                    rusqlite::types::Value::Integer(i) => parse_ts_i64(i),
-                    rusqlite::types::Value::Real(f) => {
-                        if f > 1e12 {
-                            f / 1000.0
-                        } else {
-                            f
-                        }
-                    }
-                    rusqlite::types::Value::Text(s) => parse_ts_str(&s),
-                    _ => 0.0,
-                };
-                let pid_clean = pid.unwrap_or_default().to_ascii_lowercase();
-                let eff_pid = if pid_clean.is_empty() {
-                    parent_map.get(&cid_s).cloned().unwrap_or_default()
-                } else {
-                    pid_clean
-                };
-                res.insert(
-                    cid_s,
-                    AgySummaryMeta {
-                        title: title.unwrap_or_default().trim().to_owned(),
-                        step_count: scount.unwrap_or(0).max(0) as usize,
-                        last_modified_ts: lmt_f,
-                        workspaces: uris,
-                        running: st_str == "CASCADE_RUN_STATUS_RUNNING",
-                        parent_id: eff_pid,
-                        archived: is_arch,
-                        pinned: is_pinned,
-                    },
-                );
             }
+            let st_str = status.unwrap_or_default();
+            let is_arch = st_str.to_ascii_lowercase().contains("archiv"); // typos:ignore
+            let is_pinned = raw_blob.as_deref().is_some_and(|blob| match wire_spec {
+                Some(spec) => check_pb_pinned_with_spec(blob, spec),
+                None => check_pb_pinned(blob),
+            });
+            let lmt_f = match lmt_v {
+                rusqlite::types::Value::Integer(i) => parse_ts_i64(i),
+                rusqlite::types::Value::Real(f) => {
+                    if f > 1e12 {
+                        f / 1000.0
+                    } else {
+                        f
+                    }
+                }
+                rusqlite::types::Value::Text(s) => parse_ts_str(&s),
+                _ => 0.0,
+            };
+            let pid_clean = pid.unwrap_or_default().to_ascii_lowercase();
+            let eff_pid = if pid_clean.is_empty() {
+                parent_map.get(&cid_s).cloned().unwrap_or_default()
+            } else {
+                pid_clean
+            };
+            res.insert(
+                cid_s,
+                AgySummaryMeta {
+                    title: title.unwrap_or_default().trim().to_owned(),
+                    step_count: scount.unwrap_or(0).max(0) as usize,
+                    last_modified_ts: lmt_f,
+                    workspaces: uris,
+                    running: st_str == "CASCADE_RUN_STATUS_RUNNING",
+                    parent_id: eff_pid,
+                    archived: is_arch,
+                    pinned: is_pinned,
+                },
+            );
         }
     }
     res

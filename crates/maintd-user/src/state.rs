@@ -1,28 +1,28 @@
-use super::companion_loop::{collect_companion_snaps, CompanionSlot, CompanionWatchSnap};
+use super::companion_loop::{CompanionSlot, CompanionWatchSnap, collect_companion_snaps};
 use super::task_watch::{MonitoredTaskSlot, MonitoredTaskWatchSnap};
 use crate::Args;
-use maint_analytics::discovery::resolve_wsl_distro;
-#[cfg(feature = "telemetry-digest")]
-use maint_analytics::telemetry_digest::PushBusRuntime;
 use maint_core::config::catalog::{
     DIR_ARCHIVE, REL_AUTOGC_ACTIVE_LOCK, REL_CASCADE_PROXY_STATE, REL_DAEMON_USER_STATE,
 };
 use maint_core::config::{
-    expand_env_vars, or_pos_u64, LoggingPolicy, NetworkConfig, Policy, ProxySetupPaths,
-    ProxyTransportKind,
+    LoggingPolicy, NetworkConfig, Policy, ProxySetupPaths, ProxyTransportKind, expand_env_vars,
+    or_pos_u64,
 };
 use maint_core::config_plane::{
-    global_config_plane_pool, ConfigPlaneSnapshot, DomainGenerationSet,
+    ConfigPlaneSnapshot, DomainGenerationSet, global_config_plane_pool,
 };
 use maint_core::discovery::resolve_out_dir_from_home;
-use maint_core::logging::{new_op_id, LogLevel, MaintEvent};
-use maint_core::{now_iso_utc, TzSwitchStabilizer};
+use maint_core::logging::{LogLevel, MaintEvent, new_op_id};
+use maint_core::{TzSwitchStabilizer, now_iso_utc};
+use maint_observe::discovery::resolve_wsl_distro;
+#[cfg(feature = "telemetry-digest")]
+use maint_observe::telemetry_digest::PushBusRuntime;
 use maint_win32::daemon_rt::{read_prev_daemon_meta, write_daemon_state_json};
 use maint_win32::network_win::{
+    HttpsProbeRuntime, HttpsProbeTargetState, InactiveCascadeCtx, RestoreEnvTzCtx,
     append_user_log_cfg, append_user_log_for_home, invalidate_winhttp_sessions,
     reconcile_inactive_cascade_state, restore_cascade_env_and_tz,
-    set_winhttp_session_pool_max_entries, teardown_stale_upstream_port, HttpsProbeRuntime,
-    HttpsProbeTargetState, InactiveCascadeCtx, RestoreEnvTzCtx,
+    set_winhttp_session_pool_max_entries, teardown_stale_upstream_port,
 };
 use maint_win32::os_env::write_maint_event;
 use maint_win32::sys_info::query_os_boot_and_uptime;
@@ -30,8 +30,8 @@ use maint_win32::tz_lookup::query_current_windows_tz;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Instant;
 
 struct UserStateSnap<'a> {
@@ -946,7 +946,7 @@ impl DaemonRuntimeState {
         *state_changed = true;
         #[cfg(feature = "telemetry-digest")]
         self.push_bus.emit_lifecycle_event(
-            maint_core::CLOUD_EVENT_CONFIG_RELOADED,
+            maint_protocol::CLOUD_EVENT_CONFIG_RELOADED,
             "maintd-user",
             vec![
                 format!("configGeneration={}", self.cfg_generation),
@@ -1014,18 +1014,16 @@ impl DaemonRuntimeState {
 
         let gov_state_path = maint_core::OutPaths::new(&self.out_dir).runtime_governor_state();
         if let Ok(mut gov_st) = maint_core::sync::read_json_no_bom::<
-            maint_analytics::governor::GovernorState,
+            maint_remediate::governor::GovernorState,
         >(&gov_state_path)
+            && !gov_st.eco_throttled_pids.is_empty()
         {
-            if !gov_st.eco_throttled_pids.is_empty() {
-                let released =
-                    maint_analytics::governor::release_all_eco_throttled_pids(&mut gov_st);
-                if released > 0 {
-                    if let Ok(mut s) = serde_json::to_string(&gov_st) {
-                        s.push('\n');
-                        let _ = maint_core::sync::write_atomic_utf8(&gov_state_path, &s);
-                    }
-                }
+            let released = maint_remediate::governor::release_all_eco_throttled_pids(&mut gov_st);
+            if released > 0
+                && let Ok(mut s) = serde_json::to_string(&gov_st)
+            {
+                s.push('\n');
+                let _ = maint_core::sync::write_atomic_utf8(&gov_state_path, &s);
             }
         }
 

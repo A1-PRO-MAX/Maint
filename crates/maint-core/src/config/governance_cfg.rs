@@ -433,10 +433,10 @@ impl DocsContractCfg {
             Some(setup_dir.join("docs-contract.json")),
         ];
         for cand in candidates.into_iter().flatten() {
-            if cand.is_file() {
-                if let Ok(parsed) = Self::load(&cand) {
-                    return Some(parsed);
-                }
+            if cand.is_file()
+                && let Ok(parsed) = Self::load(&cand)
+            {
+                return Some(parsed);
             }
         }
         None

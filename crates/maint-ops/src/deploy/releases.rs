@@ -1,10 +1,10 @@
 use super::resolve_repo_root;
 use maint_core::config::catalog;
 use maint_core::sync::{read_json_no_bom, read_utf8_no_bom};
-use maint_core::{parse_deployment_ledger, sha256_hex_file, MaintError, SemVer3};
+use maint_core::{MaintError, SemVer3, parse_deployment_ledger, sha256_hex_file};
 use maint_win32::network_win::winhttp_request_with_policy;
 use maint_win32::winhttp_download_to_file;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -247,21 +247,19 @@ pub fn run_releases_list(main_dir: &Path, out_dir: &Path) -> anyhow::Result<Valu
                         if let Ok(sub_rd) = fs::read_dir(&p) {
                             for sub in sub_rd.flatten() {
                                 let sp = sub.path();
-                                if sp.extension().is_some_and(|e| e == "md") {
-                                    if let Some(stem) = sp.file_stem().and_then(|s| s.to_str()) {
-                                        if let Ok(v) = SemVer3::parse_cli(stem) {
-                                            workspace_dossiers.push((v, stem.to_owned()));
-                                        }
-                                    }
+                                if sp.extension().is_some_and(|e| e == "md")
+                                    && let Some(stem) = sp.file_stem().and_then(|s| s.to_str())
+                                    && let Ok(v) = SemVer3::parse_cli(stem)
+                                {
+                                    workspace_dossiers.push((v, stem.to_owned()));
                                 }
                             }
                         }
-                    } else if p.extension().is_some_and(|e| e == "md") {
-                        if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
-                            if let Ok(v) = SemVer3::parse_cli(stem) {
-                                workspace_dossiers.push((v, stem.to_owned()));
-                            }
-                        }
+                    } else if p.extension().is_some_and(|e| e == "md")
+                        && let Some(stem) = p.file_stem().and_then(|s| s.to_str())
+                        && let Ok(v) = SemVer3::parse_cli(stem)
+                    {
+                        workspace_dossiers.push((v, stem.to_owned()));
                     }
                 }
             }

@@ -1,4 +1,6 @@
 use crate::error::{MaintError, Result};
+use std::fmt::Write as _;
+use std::path::Path;
 
 /// Validate that a raw byte slice is valid UTF-8 without a leading BOM and detect its line ending.
 pub fn validate_utf8_no_bom_nl(raw: &[u8]) -> Result<(&str, &'static str)> {
@@ -134,24 +136,22 @@ pub fn archive_excess_history_entries(
     let existing: std::collections::HashSet<&str> = archive_doc.lines().map(str::trim).collect();
     let mut appended = 0usize;
     let arch_has_fence = archive_doc.contains("```");
-    if arch_has_fence {
-        if let Some(close_idx) = new_archive.rfind("```") {
-            let mut insertion = String::new();
-            let before = &new_archive[..close_idx];
-            if !before.ends_with('\n') && !before.is_empty() {
-                insertion.push_str(arch_nl);
-            }
-            for ln in to_archive {
-                let t = ln.trim();
-                if !existing.contains(t) {
-                    insertion.push_str(t);
-                    insertion.push_str(arch_nl);
-                    appended += 1;
-                }
-            }
-            new_archive.insert_str(close_idx, &insertion);
-            return Ok((new_manual, new_archive, appended));
+    if arch_has_fence && let Some(close_idx) = new_archive.rfind("```") {
+        let mut insertion = String::new();
+        let before = &new_archive[..close_idx];
+        if !before.ends_with('\n') && !before.is_empty() {
+            insertion.push_str(arch_nl);
         }
+        for ln in to_archive {
+            let t = ln.trim();
+            if !existing.contains(t) {
+                insertion.push_str(t);
+                insertion.push_str(arch_nl);
+                appended += 1;
+            }
+        }
+        new_archive.insert_str(close_idx, &insertion);
+        return Ok((new_manual, new_archive, appended));
     }
     if !new_archive.is_empty() && !new_archive.ends_with('\n') {
         new_archive.push_str(arch_nl);
@@ -165,6 +165,95 @@ pub fn archive_excess_history_entries(
         }
     }
     Ok((new_manual, new_archive, appended))
+}
+
+/// Strip/inline-format relative markdown links whose targets do not exist under `deployed_root`.
+#[must_use]
+pub fn rewrite_unresolvable_doc_links_for_prod(markdown: &str, deployed_root: &Path) -> String {
+    rewrite_unresolvable_doc_links_for_doc(markdown, &[deployed_root], &[])
+}
+
+/// Strip/inline-format relative markdown links whose targets do not exist under any root in `search_roots`
+/// (nor in `preserved_rel_targets`), so `docs-verify` passes cleanly in minimal production homes.
+#[must_use]
+pub fn rewrite_unresolvable_doc_links_for_doc(
+    markdown: &str,
+    search_roots: &[&Path],
+    preserved_rel_targets: &[&str],
+) -> String {
+    let mut out_lines: Vec<String> = Vec::with_capacity(markdown.lines().count() + 1);
+    let mut in_fence = false;
+    for line in markdown.lines() {
+        if line.trim_start().starts_with("```") {
+            in_fence = !in_fence;
+            out_lines.push(line.to_owned());
+            continue;
+        }
+        if in_fence {
+            out_lines.push(line.to_owned());
+            continue;
+        }
+        out_lines.push(rewrite_line_links(
+            line,
+            search_roots,
+            preserved_rel_targets,
+        ));
+    }
+    let mut joined = out_lines.join("\n");
+    if markdown.ends_with('\n') {
+        joined.push('\n');
+    }
+    joined
+}
+
+fn rewrite_line_links(
+    line: &str,
+    search_roots: &[&Path],
+    preserved_rel_targets: &[&str],
+) -> String {
+    let mut res = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(open_b) = rest.find('[') {
+        res.push_str(&rest[..open_b]);
+        let after_b = &rest[open_b + 1..];
+        let Some(close_b) = after_b.find("](") else {
+            res.push('[');
+            rest = after_b;
+            continue;
+        };
+        let label = &after_b[..close_b];
+        let after_paren = &after_b[close_b + 2..];
+        let Some(close_p) = after_paren.find(')') else {
+            res.push('[');
+            rest = after_b;
+            continue;
+        };
+        let target = after_paren[..close_p].trim();
+        let is_external_or_anchor = target.is_empty()
+            || target.starts_with('#')
+            || target.starts_with("http://")
+            || target.starts_with("https://")
+            || target.starts_with("mailto:");
+        let path_part = target.split('#').next().unwrap_or("").trim();
+        let exists_anywhere = !path_part.is_empty()
+            && (preserved_rel_targets
+                .iter()
+                .any(|p| p.eq_ignore_ascii_case(path_part))
+                || search_roots
+                    .iter()
+                    .any(|root| root.join(path_part).exists()));
+        let keep = is_external_or_anchor || exists_anywhere;
+        if keep {
+            let _ = write!(res, "[{label}]({target})");
+        } else if label.trim_matches('`') == path_part {
+            let _ = write!(res, "`{path_part}`");
+        } else {
+            let _ = write!(res, "{label} (`{path_part}`)");
+        }
+        rest = &after_paren[close_p + 1..];
+    }
+    res.push_str(rest);
+    res
 }
 
 #[cfg(test)]
@@ -206,5 +295,21 @@ mod tests {
         let bom = b"\xEF\xBB\xBFhello";
         assert!(validate_utf8_no_bom_nl(bom).is_err());
         assert_eq!(validate_utf8_no_bom_nl(b"a\nb").ok(), Some(("a\nb", "\n")));
+    }
+
+    #[test]
+    fn rewrite_unresolvable_doc_links_preserves_existing_targets() {
+        let Ok(td) = tempfile::tempdir() else {
+            return;
+        };
+        let _ = std::fs::create_dir_all(td.path().join("docs"));
+        let _ = std::fs::write(td.path().join("docs/agent-telemetry-contract.md"), "# ok\n");
+        let rewritten = rewrite_unresolvable_doc_links_for_prod(
+            "See [`README.zh-CN.md`](README.zh-CN.md) and [contract](docs/agent-telemetry-contract.md).\n",
+            td.path(),
+        );
+        assert!(rewritten.contains("`README.zh-CN.md`"));
+        assert!(!rewritten.contains("(README.zh-CN.md)"));
+        assert!(rewritten.contains("[contract](docs/agent-telemetry-contract.md)"));
     }
 }

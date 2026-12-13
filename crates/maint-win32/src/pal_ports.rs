@@ -1,8 +1,8 @@
 //! Platform adapters implementing OS-agnostic [`maint_core`] PAL traits on Win32.
 
 use crate::filesystem_ntfs::{
-    filetime_to_datetime_utc, get_dir_stats_kernel_simple, is_file_locked, stat_file_physical,
-    walk_kernel_tree_with, DirVisitSink, KernelDirScanOpts, KernelEntryRef,
+    DirVisitSink, KernelDirScanOpts, KernelEntryRef, filetime_to_datetime_utc,
+    get_dir_stats_kernel_simple, is_file_locked, stat_file_physical, walk_kernel_tree_with,
 };
 use crate::os_env::{decode_win_cli_bytes, run_command_capture_bounded};
 use crate::wof::sqlite_has_active_sidecar;
@@ -17,12 +17,22 @@ use std::time::Duration;
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Win32KernelProbePort;
 
-/// Process-wide static instance of [`Win32KernelProbePort`].
+/// Process-wide static instances of Win32 PAL adapters.
 pub static WIN32_KERNEL_PROBE_PORT: Win32KernelProbePort = Win32KernelProbePort;
+static WIN32_KERNEL_FS_PORT: crate::filesystem_ntfs::Win32KernelFsPort =
+    crate::filesystem_ntfs::Win32KernelFsPort;
+static WIN32_LOCK_PORT: crate::sync::Win32LockPort = crate::sync::Win32LockPort;
+static SYSTEM_CLOCK_PORT: maint_core::SystemClockPort = maint_core::SystemClockPort;
 
 /// Register Win32 kernel PAL ports into `maint_core` (idempotent).
 pub fn init_win32_pal_ports() {
-    maint_core::register_kernel_probe_port(&WIN32_KERNEL_PROBE_PORT);
+    maint_core::register_platform_ports(maint_core::PlatformPorts {
+        backend: maint_core::PalBackendKind::Win32Native,
+        clock: &SYSTEM_CLOCK_PORT,
+        fs: &WIN32_KERNEL_FS_PORT,
+        kernel: &WIN32_KERNEL_PROBE_PORT,
+        lock: &WIN32_LOCK_PORT,
+    });
 }
 
 struct OwnedWalkEntry {

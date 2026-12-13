@@ -40,61 +40,64 @@ pub mod wmi_storage;
 pub mod wof;
 
 pub use companion::{
-    ensure_process_aliases, evaluate_liveness_response, exec_companion_command,
-    exec_companion_command_with_env, probe_companion_health_in,
-    probe_companion_health_with_liveness_in, probe_companion_liveness_check, snapshot_watch_tree,
-    split_cli_args, validate_json_watch_files, CompanionLiveProbe, CompanionLivenessLive,
-    CompanionProbeContext, CompanionSpawnEnv, ProcessAliasSyncItem, WatchTreeSnapshot,
-    Win32ProbeRunner,
+    CompanionLiveProbe, CompanionLivenessLive, CompanionProbeContext, CompanionSpawnEnv,
+    ProcessAliasSyncItem, WatchTreeSnapshot, Win32ProbeRunner, ensure_process_aliases,
+    evaluate_liveness_response, exec_companion_command, exec_companion_command_with_env,
+    probe_companion_health_in, probe_companion_health_with_liveness_in,
+    probe_companion_liveness_check, snapshot_watch_tree, split_cli_args, validate_json_watch_files,
 };
 pub use daemon_rt::{
-    build_daemon_status_payload, canonical_daemon_bin_name, create_named_event_or_exit,
-    discover_resident_daemons, read_prev_daemon_meta, trigger_daemon_reload_and_verify,
-    write_daemon_state_json, PrevDaemonStateMeta, ResidentDaemonsSnapshot,
+    PrevDaemonStateMeta, ResidentDaemonsSnapshot, build_daemon_status_payload,
+    canonical_daemon_bin_name, create_named_event_or_exit, discover_resident_daemons,
+    read_prev_daemon_meta, trigger_daemon_reload_and_verify, write_daemon_state_json,
 };
 pub use doh::{
+    DohApplyOpts, DohGuardReport, DohPaths, DohRestoreOpts, PortsVerifyReport, RegPolicyVal,
     apply_proxy_hardening, apply_proxy_hardening_with, apply_reg_policy_batch, doh_guard_decision,
     ensure_doh_tick_for_network, remove_wsl_portproxy_with, restore_dns_baseline_with,
-    set_doh_resolver_with, verify_ports_contract_for_cfg_with_tcp, DohApplyOpts, DohGuardReport,
-    DohPaths, DohRestoreOpts, PortsVerifyReport, RegPolicyVal,
+    set_doh_resolver_with, verify_ports_contract_for_cfg_with_tcp,
 };
 #[cfg(feature = "win32-admin-com")]
 pub use dxgi_gpu::query_video_adapters_fast;
 pub use event_ring::{
-    query_qpc_ticks, KernelEventKind, KernelEventSample, LockFreeRing, RingConsumer, RingProducer,
+    KernelEventKind, KernelEventSample, LockFreeRing, RingConsumer, RingProducer, query_qpc_ticks,
 };
 pub use filesystem_ntfs::{
-    align_up_cluster, check_no_pdbs_in, collect_pdb_files_in, delete_path_posix_or_clear_readonly,
-    empty_recycle_bin_safe, files_share_same_extents, filetime_to_datetime_utc,
-    find_dangling_reparse_points, get_dir_stats_kernel, get_dir_stats_kernel_simple,
-    get_dir_stats_parallel, get_physical_file_size, is_file_locked, is_ntfs_or_wof_compressed,
-    is_ntfs_or_wof_compressed_with_attrs, is_refs_volume_path, is_rotational_disk,
-    move_cross_volume_safe, move_to_quarantine_resilient, normalized_drive_prefix_upper,
-    normalized_drive_root_upper, open_file_sequential_read, open_unbuffered_sequential_reader,
-    probe_binary_version, probe_cli_version, probe_dir_hotspot_tree, punch_zero_ranges_sparse,
-    query_drive_free_gb, query_file_allocated_ranges, query_file_extents_lcns,
-    query_file_first_lcn, query_file_sparse_flag, query_fixed_volumes, query_recycle_bin_bytes,
+    CasLinkSample, DirFilterPredicate, DirHotspotNode, DirStats, DirVisitSink, FileExtentSlice,
+    HotspotScanOpts, KernelDirScanOpts, KernelEntryRef, PhysicalFileStat, QuarantineLockedItem,
+    QuarantineTransferReport, UnbufferedSequentialReader, VolumeSpaceInfo, WalkFileMeta,
+    Win32KernelFsPort, align_up_cluster, check_no_pdbs_in, collect_pdb_files_in,
+    delete_path_posix_or_clear_readonly, empty_recycle_bin_safe, files_share_same_extents,
+    filetime_to_datetime_utc, find_dangling_reparse_points, get_dir_stats_kernel,
+    get_dir_stats_kernel_simple, get_dir_stats_parallel, get_physical_file_size, is_file_locked,
+    is_ntfs_or_wof_compressed, is_ntfs_or_wof_compressed_with_attrs, is_refs_volume_path,
+    is_rotational_disk, move_cross_volume_safe, move_to_quarantine_resilient,
+    normalized_drive_prefix_upper, normalized_drive_root_upper, open_file_sequential_read,
+    open_unbuffered_sequential_reader, probe_binary_version, probe_cli_version,
+    probe_dir_hotspot_tree, punch_zero_ranges_sparse, query_drive_free_gb,
+    query_file_allocated_ranges, query_file_extents_lcns, query_file_first_lcn,
+    query_file_sparse_flag, query_fixed_volumes, query_recycle_bin_bytes,
     query_volume_cluster_bytes, query_volume_serial, remove_tree_safe, rename_posix_or_std,
     sample_dir_hardlink_sharing, schedule_delete_on_reboot, select_adaptive_hotspot_nodes,
     stat_file_physical, trim_file_allocated_ranges, walk_files_worksteal, walk_kernel_tree_dyn,
-    walk_kernel_tree_with, CasLinkSample, DirFilterPredicate, DirHotspotNode, DirStats,
-    DirVisitSink, FileExtentSlice, HotspotScanOpts, KernelDirScanOpts, KernelEntryRef,
-    PhysicalFileStat, QuarantineLockedItem, QuarantineTransferReport, UnbufferedSequentialReader,
-    VolumeSpaceInfo, WalkFileMeta, Win32KernelFsPort,
+    walk_kernel_tree_with,
 };
 pub use fs_watch::{NativeDirWatcher, NativeWatchPollResult};
 pub use hw_guard::{
-    apply_file_very_low_io_priority, parse_nvme_health_info_log, probe_nvme_smart_ioctl_by_drive,
-    query_max_nvme_temp_c_cached, set_process_eco_qos_and_mem_priority, update_win32_scan_hints,
-    win32_scan_hints, BackgroundThreadPriorityGuard, NvmeSmartHealthSample, ProcessEcoQosGuard,
-    ProcessMemoryPriorityGuard,
+    BackgroundThreadPriorityGuard, NvmeSmartHealthSample, ProcessEcoQosGuard,
+    ProcessMemoryPriorityGuard, apply_file_very_low_io_priority, parse_nvme_health_info_log,
+    probe_nvme_smart_ioctl_by_drive, query_max_nvme_temp_c_cached,
+    set_process_eco_qos_and_mem_priority, update_win32_scan_hints, win32_scan_hints,
 };
 pub use job_supervisor::{
-    exec_companion_command_isolated, CompanionExecOpts, CompanionWorkerPool, JobAccountingSnapshot,
-    JobObjectConfig, Win32JobGuard,
+    CompanionExecOpts, CompanionWorkerPool, JobAccountingSnapshot, JobObjectConfig, Win32JobGuard,
+    exec_companion_command_isolated,
 };
-pub use lock_probe::{query_locking_processes, LockingProcessInfo};
+pub use lock_probe::{LockingProcessInfo, query_locking_processes};
 pub use memory_pdh::{
+    CpuHwInfo, DiskRawSample, MemCacheDelta, NtCpuPerfTotals, OsMemoryQuick, PdhSampler,
+    PerfSnapshot, PowerAndIdleStatus, ProcActivity, ProcPerfBaseline, ProcPerfRates, ProcessRowRef,
+    ProcessTableSoA, StandbyRescueDecision, StandbyRescueSkipReason, SystemMemoryListStats,
     any_process_matches_ci, combine_physical_memory_pages, compute_mem_cache_delta,
     compute_proc_perf_deltas_soa, evaluate_low_priority_standby_rescue,
     find_matching_process_pids_ci, is_pid_alive_fast, match_process_names_dual_ci,
@@ -103,12 +106,12 @@ pub use memory_pdh::{
     query_process_command_line, query_system_memory_lists, query_visible_window_pids,
     read_kuser_interrupt_time_ms, snapshot_proc_perf_baseline, snapshot_process_io_bytes,
     snapshot_processes_soa, terminate_process_pid, trim_process_working_set,
-    trim_process_working_set_measured, CpuHwInfo, DiskRawSample, MemCacheDelta, NtCpuPerfTotals,
-    OsMemoryQuick, PdhSampler, PerfSnapshot, PowerAndIdleStatus, ProcActivity, ProcPerfBaseline,
-    ProcPerfRates, ProcessRowRef, ProcessTableSoA, StandbyRescueDecision, StandbyRescueSkipReason,
-    SystemMemoryListStats,
+    trim_process_working_set_measured,
 };
 pub use network_win::{
+    ActiveProxyRuntime, CascadeCleanupReport, CascadeProxyState, DefaultRouteRow, HttpResponse,
+    IpInterfaceWatcher, NetworkAdapterInfo, ProxyHygieneReport, ProxyHygieneSnapshot,
+    ScopedServicePauseGuard, TcpRow, TcpStatsSummary, UdpEndpointRow, WinServiceState,
     adapter_dns_by_family, base64url_no_pad, broadcast_setting_change, build_dns_a_query,
     classify_tun_adapter_name, classify_tun_adapter_name_with, cleanup_cascade_proxy_artifacts,
     cleanup_dead_wininet_entries, discover_active_proxy_runtime,
@@ -124,106 +127,104 @@ pub use network_win::{
     set_winhttp_session_pool_max_entries, socks5_http_get, start_service_by_name,
     tcp_connect_probe, test_doh_template_endpoint_for, test_http_proxy_connect,
     test_socks5_upstream, winhttp_download_to_file, winhttp_post_json, winhttp_request,
-    write_cascade_proxy_state, ActiveProxyRuntime, CascadeCleanupReport, CascadeProxyState,
-    DefaultRouteRow, HttpResponse, IpInterfaceWatcher, NetworkAdapterInfo, ProxyHygieneReport,
-    ProxyHygieneSnapshot, ScopedServicePauseGuard, TcpRow, TcpStatsSummary, UdpEndpointRow,
-    WinServiceState,
+    write_cascade_proxy_state,
 };
 pub use ntfs_dedup::{
-    link_immutable_duplicate_ntfs, link_immutable_duplicate_ntfs_preverified,
-    NtfsImmutableLinkOutcome,
+    NtfsImmutableLinkOutcome, link_immutable_duplicate_ntfs,
+    link_immutable_duplicate_ntfs_preverified,
 };
-pub use nvml::{query_nvidia_nvml, query_nvidia_nvml_with_thresholds, NvidiaTelemetry};
+pub use nvml::{NvidiaTelemetry, query_nvidia_nvml, query_nvidia_nvml_with_thresholds};
 pub use os_env::{
-    decode_win_cli_bytes, decode_win_cli_bytes_with_codepages, enable_utf8_console,
-    fill_csprng_bytes, hidden_command, is_current_process_admin, metadata_is_reparse_or_symlink,
-    resolve_known_folder_path, run_command_bounded, run_command_capture_bounded,
-    run_command_in_bounded, run_hidden_capture, set_dir_modified, to_wide_nul, write_maint_event,
-    write_maint_event_meta, write_third_party_component_log_file_only, WinKnownFolder,
-    CREATE_NO_WINDOW_FLAG,
+    CREATE_NO_WINDOW_FLAG, WinKnownFolder, decode_win_cli_bytes,
+    decode_win_cli_bytes_with_codepages, enable_utf8_console, fill_csprng_bytes, hidden_command,
+    is_current_process_admin, metadata_is_reparse_or_symlink, resolve_known_folder_path,
+    run_command_bounded, run_command_capture_bounded, run_command_in_bounded, run_hidden_capture,
+    set_dir_modified, to_wide_nul, write_maint_event, write_maint_event_meta,
+    write_third_party_component_log_file_only,
 };
-pub use pal_ports::{init_win32_pal_ports, Win32KernelProbePort, WIN32_KERNEL_PROBE_PORT};
+pub use pal_ports::{WIN32_KERNEL_PROBE_PORT, Win32KernelProbePort, init_win32_pal_ports};
 pub use pe_audit::{
-    inspect_pe_bytes, inspect_prod_pe_markers, read_pe_file_version, verify_pe_execution_level,
-    verify_prod_pe_hygiene, verify_stripped_pe32_plus, PeAuditInfo,
+    PeAuditInfo, inspect_pe_bytes, inspect_prod_pe_markers, read_pe_file_version,
+    verify_pe_execution_level, verify_prod_pe_hygiene, verify_stripped_pe32_plus,
 };
-pub use refs_clone::{clone_file_extents_refs, RefsCloneOutcome};
+pub use refs_clone::{RefsCloneOutcome, clone_file_extents_refs};
 pub use reg_helpers::{
-    apply_memory_mgmt_and_hiberboot_tuning, enable_win32_long_paths, export_hklm_subkey_backup,
-    list_installed_app_footprints, list_installed_display_names, prune_dead_hklm_uninstall_subkey,
-    reg_del_if_present, reg_set_str_if_diff, reg_set_u32_if_diff, reg_set_u64_if_diff,
-    scan_orphan_registry_and_path, OrphanAuditSummary, OrphanSystemEntry,
+    OrphanAuditSummary, OrphanSystemEntry, apply_memory_mgmt_and_hiberboot_tuning,
+    enable_win32_long_paths, export_hklm_subkey_backup, list_installed_app_footprints,
+    list_installed_display_names, prune_dead_hklm_uninstall_subkey, reg_del_if_present,
+    reg_set_str_if_diff, reg_set_u32_if_diff, reg_set_u64_if_diff, scan_orphan_registry_and_path,
 };
 #[cfg(feature = "win32-tasks")]
 pub use reg_helpers::{scan_orphan_registry_tasks_and_path, scan_task_script_orphans};
 pub use simd_utf16::{
-    active_simd_isa, current_simd_mode, set_global_simd_mode, utf16_ascii_lower_to_stack,
-    utf16_decode_with_lower, utf16_ends_with_ascii_lower, utf16_eq_ignore_ascii_case,
-    utf16_is_ascii, utf16_push_lower_lossy, SimdDispatchMode,
+    SimdDispatchMode, active_simd_isa, current_simd_mode, set_global_simd_mode,
+    utf16_ascii_lower_to_stack, utf16_decode_with_lower, utf16_ends_with_ascii_lower,
+    utf16_eq_ignore_ascii_case, utf16_is_ascii, utf16_push_lower_lossy,
 };
 pub use sync::{
-    with_named_mutex, DirChangeWatcher, NamedEvent, NamedMutex, TelemetryPipeListener,
-    Win32LockPort,
+    DirChangeWatcher, NamedEvent, NamedMutex, TelemetryPipeListener, Win32LockPort,
+    with_named_mutex,
 };
 pub use sys_info::{
-    canonical_power_scheme_label, discover_wsl_distros, enable_ctrl_c_handler,
-    find_path_executables, install_shutdown_event, list_wsl_distro_vhdx_paths,
-    parse_wsl_distro_list, query_active_power_scheme_name, query_defender_telemetry,
-    query_hiberboot_enabled, query_os_boot_and_uptime, query_os_readiness_telemetry,
-    query_pagefile_usage, query_recent_system_events, query_sysmain_state,
-    query_system_events_with, request_stop, resolve_wsl_distro, scan_path_executable_collisions,
-    scan_path_executable_collisions_with, shell_execute_elevated, stop_requested,
     DefenderTelemetry, EventChannelQuerySpec, EventLogSample, OsReadinessTelemetry,
-    PathCollisionGroup, PathShadowAudit, ReliabilityEventSummary,
+    PathCollisionGroup, PathShadowAudit, ReliabilityEventSummary, canonical_power_scheme_label,
+    discover_wsl_distros, enable_ctrl_c_handler, find_path_executables, install_shutdown_event,
+    list_wsl_distro_vhdx_paths, parse_wsl_distro_list, query_active_power_scheme_name,
+    query_defender_telemetry, query_hiberboot_enabled, query_os_boot_and_uptime,
+    query_os_readiness_telemetry, query_pagefile_usage, query_recent_system_events,
+    query_sysmain_state, query_system_events_with, request_stop, resolve_wsl_distro,
+    scan_path_executable_collisions, scan_path_executable_collisions_with, shell_execute_elevated,
+    stop_requested,
 };
 pub use sys_store_audit::{
+    DriverStoreAuditReport, MsiAuditReport, OrphanedMsiItem, StaleDriverPkg,
     collect_active_class_inf_names, collect_registered_msi_packages, diff_orphaned_msi_files,
     query_driver_store_pkg_folder, scan_orphaned_msi_packages, scan_stale_driver_packages,
-    DriverStoreAuditReport, MsiAuditReport, OrphanedMsiItem, StaleDriverPkg,
 };
 #[cfg(feature = "win32-tasks")]
 pub use tasks::{
-    build_default_task_specs, build_task_specs_with_digest, build_task_xml, delete_scheduled_task,
-    ole_date_to_rfc3339, query_all_tasks, query_task, query_tasks_batch,
-    query_user_and_custom_tasks, register_task_xml, resolve_catalog_templates, run_scheduled_task,
-    set_scheduled_task_enabled, stop_scheduled_task, template_to_task_spec, MaintTaskSpec,
-    MaintTaskTrigger, ScheduledTaskInfo, TaskRunState,
+    MaintTaskSpec, MaintTaskTrigger, ScheduledTaskInfo, TaskRunState, build_default_task_specs,
+    build_task_specs_with_digest, build_task_xml, delete_scheduled_task, ole_date_to_rfc3339,
+    query_all_tasks, query_task, query_tasks_batch, query_user_and_custom_tasks, register_task_xml,
+    resolve_catalog_templates, run_scheduled_task, set_scheduled_task_enabled, stop_scheduled_task,
+    template_to_task_spec,
 };
 #[cfg(not(feature = "win32-tasks"))]
 pub use tasks_lite::{
-    ole_date_to_rfc3339, query_tasks_batch, resolve_catalog_templates, run_scheduled_task,
-    ScheduledTaskInfo, TaskRunState,
+    ScheduledTaskInfo, TaskRunState, ole_date_to_rfc3339, query_tasks_batch,
+    resolve_catalog_templates, run_scheduled_task,
 };
 pub use tz_lookup::{
-    apply_hkcu_env_tz, apply_locale_and_geo, country_code_to_region_info, evaluate_tz_conflicts,
-    iana_to_windows_tz, probe_toolchain_timezone, probe_toolchain_timezone_with_runtimes,
+    CountryRegionInfo, CountryRegionSpec, EnvTzBaseline, RuntimeTzCheckItem,
+    ToolchainTzProbeReport, TzSyncRequest, apply_hkcu_env_tz, apply_locale_and_geo,
+    country_code_to_region_info, evaluate_tz_conflicts, iana_to_windows_tz,
+    probe_toolchain_timezone, probe_toolchain_timezone_with_runtimes,
     probe_toolchain_timezone_with_specs, query_current_tz_utc_bias_minutes,
     query_current_windows_tz, read_env_tz_baseline, read_hkcu_env_tz, read_tz_sync_request,
     resolve_country_geo_id_win32, resolve_country_region_info, resolve_iana_to_windows_tz,
     restore_env_tz_from_baseline, set_windows_tz, snapshot_current_env_tz_baseline,
-    windows_tz_to_iana, write_env_tz_baseline, write_tz_sync_request, CountryRegionInfo,
-    CountryRegionSpec, EnvTzBaseline, RuntimeTzCheckItem, ToolchainTzProbeReport, TzSyncRequest,
+    windows_tz_to_iana, write_env_tz_baseline, write_tz_sync_request,
 };
 pub use usn_journal::{
+    DirChildMeta, MftArenaEntry, MftArenaIndex, MftEnumOptions, RefsDirWatcher, UsnDirtySummary,
+    UsnDirtyTracker, UsnJournalHead, UsnTelemetryBatch, VolumeScanBackend,
     enum_ntfs_mft_arena_with_opts, peek_cached_ntfs_mft_arena, query_dir_children_meta_batch,
-    query_ntfs_usn_head, stat_mft_parent_dirs_batch, DirChildMeta, MftArenaEntry, MftArenaIndex,
-    MftEnumOptions, RefsDirWatcher, UsnDirtySummary, UsnDirtyTracker, UsnJournalHead,
-    UsnTelemetryBatch, VolumeScanBackend,
+    query_ntfs_usn_head, stat_mft_parent_dirs_batch,
 };
-pub use vhd_compact::{compact_vhdx_native, VhdCompactResult};
+pub use vhd_compact::{VhdCompactResult, compact_vhdx_native};
 #[cfg(feature = "win32-admin-com")]
 pub use wmi_storage::{
+    MmAgentStatus, PhysicalDiskHealth, VideoAdapterStatus, VolumeDevDriveInfo,
     configure_defender_exclusions_and_cpu, query_mmagent_status, query_physical_disks_health,
-    query_video_controllers, query_volumes_devdrive_info, MmAgentStatus, PhysicalDiskHealth,
-    VideoAdapterStatus, VolumeDevDriveInfo,
+    query_video_controllers, query_volumes_devdrive_info,
 };
 pub use wof::{
-    compress_file_wof, compress_tree_wof, compress_tree_wof_with_skip_extensions,
-    query_compact_os_status, query_volume_fs_flags_by_handle, query_wof_backing_state,
-    sample_shannon_entropy_windows, should_skip_lzx_file, should_skip_lzx_file_with_extra,
-    should_skip_wof_file_with_entropy, sqlite_has_active_sidecar, LzxCompressSummary, WofAlgorithm,
-    WofBackingState, WofCompressOpts, WofCompressOutcome, DEFAULT_LZX_MIN_BYTES,
-    DEFAULT_WOF_ENTROPY_SKIP_THRESHOLD,
+    DEFAULT_LZX_MIN_BYTES, DEFAULT_WOF_ENTROPY_SKIP_THRESHOLD, LzxCompressSummary, WofAlgorithm,
+    WofBackingState, WofCompressOpts, WofCompressOutcome, compress_file_wof, compress_tree_wof,
+    compress_tree_wof_with_skip_extensions, query_compact_os_status,
+    query_volume_fs_flags_by_handle, query_wof_backing_state, sample_shannon_entropy_windows,
+    should_skip_lzx_file, should_skip_lzx_file_with_extra, should_skip_wof_file_with_entropy,
+    sqlite_has_active_sidecar,
 };
 
 #[cfg(test)]

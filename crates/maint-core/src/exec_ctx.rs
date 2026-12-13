@@ -2,11 +2,11 @@
 //! cancellation, exposure policy gates, and dynamic-dispatched streaming progress sinks.
 
 use crate::error::{MaintError, Result};
-use crate::logging::{new_op_id, TraceScope};
-use crate::stream::{emit_stream_error, StreamFrameKind, StreamSink};
-use serde_json::{json, Value};
-use std::sync::atomic::{AtomicBool, Ordering};
+use crate::logging::{TraceScope, new_op_id};
+use crate::stream::{StreamFrameKind, StreamSink, emit_stream_error};
+use serde_json::{Value, json};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Exposure tier shared across CLI, Stdio MCP, Open Bus HTTP/MCP, and Named Pipe transports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

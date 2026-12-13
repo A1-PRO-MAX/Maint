@@ -1,17 +1,17 @@
-use crate::os_env::{to_wide_nul as to_wide_z, with_wide_nul, ScHandleGuard};
+use crate::os_env::{ScHandleGuard, to_wide_nul as to_wide_z, with_wide_nul};
 use std::net::IpAddr;
 
 use maint_core::error::{MaintError, Result};
-use windows_sys::core::GUID;
 use windows_sys::Win32::Foundation::GetLastError;
 use windows_sys::Win32::NetworkManagement::IpHelper::{
-    SetInterfaceDnsSettings, DNS_INTERFACE_SETTINGS, DNS_INTERFACE_SETTINGS_VERSION1,
-    DNS_SETTING_IPV6, DNS_SETTING_NAMESERVER,
+    DNS_INTERFACE_SETTINGS, DNS_INTERFACE_SETTINGS_VERSION1, DNS_SETTING_IPV6,
+    DNS_SETTING_NAMESERVER, SetInterfaceDnsSettings,
 };
 use windows_sys::Win32::System::Services::{
     ChangeServiceConfigW, OpenSCManagerW, OpenServiceW, SC_MANAGER_CONNECT, SERVICE_CHANGE_CONFIG,
     SERVICE_DEMAND_START, SERVICE_NO_CHANGE,
 };
+use windows_sys::core::GUID;
 
 #[link(name = "dnsapi", kind = "raw-dylib")]
 unsafe extern "system" {

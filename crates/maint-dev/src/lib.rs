@@ -5,6 +5,7 @@ pub mod audit_ledger;
 pub mod bench;
 pub mod bench_baseline;
 pub mod changelog;
+pub mod changelog_core;
 pub mod changelog_gen;
 pub mod cli;
 pub mod compat;

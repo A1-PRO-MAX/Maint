@@ -108,7 +108,7 @@ pub(super) fn read_mcp_resource(
             };
             json_pretty(
                 "protocol catalog",
-                &maint_core::build_mcp_protocol_catalog_payload(
+                &maint_protocol::build_mcp_protocol_catalog_payload(
                     prof_lbl,
                     pol.mcp.expose_mutation_tools,
                 ),
@@ -164,7 +164,7 @@ pub(super) fn read_mcp_resource(
                 || {
                     json!({
                         "ok": true,
-                        "tools": maint_core::project_open_bus_tools_cached(),
+                        "tools": maint_protocol::project_open_bus_tools_cached(),
                     })
                 },
                 |f| f(None),
@@ -231,10 +231,10 @@ pub(super) fn read_mcp_resource(
             if let Some((_, qs)) = other.split_once('?') {
                 for pair in qs.split('&').filter(|s| !s.is_empty()) {
                     let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
-                    if k.eq_ignore_ascii_case("limit") {
-                        if let Ok(n) = v.trim().parse::<usize>() {
-                            limit = n.clamp(1, 500);
-                        }
+                    if k.eq_ignore_ascii_case("limit")
+                        && let Ok(n) = v.trim().parse::<usize>()
+                    {
+                        limit = n.clamp(1, 500);
                     }
                 }
             }
@@ -268,14 +268,14 @@ pub(super) fn read_mcp_resource(
             if let Some((_, qs)) = other.split_once('?') {
                 for pair in qs.split('&').filter(|s| !s.is_empty()) {
                     let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
-                    if k.eq_ignore_ascii_case("hours") {
-                        if let Ok(h) = v.trim().parse::<i64>() {
-                            hours = h.clamp(1, 24 * 30);
-                        }
+                    if k.eq_ignore_ascii_case("hours")
+                        && let Ok(h) = v.trim().parse::<i64>()
+                    {
+                        hours = h.clamp(1, 24 * 30);
                     }
                 }
             }
-            let built = maint_analytics::memcache::build_maint_mem_cache_report(
+            let built = maint_observe::memcache::build_maint_mem_cache_report(
                 out_dir, main_dir, hours, None,
             )
             .map_err(|e| (-32000, e.to_string()))?;
@@ -285,7 +285,7 @@ pub(super) fn read_mcp_resource(
             )
         }
         "maint://reports/gc-trend" => {
-            let built = maint_analytics::gc::build_maint_gc_trend_report(out_dir, main_dir, false)
+            let built = maint_observe::gc::build_maint_gc_trend_report(out_dir, main_dir, false)
                 .map_err(|e| (-32000, e.to_string()))?;
             json_pretty(
                 "gc trend",
@@ -335,10 +335,10 @@ pub(super) fn read_mcp_resource(
         "maint://analytics/sessions-ir" => {
             let paths = OutPaths::new(out_dir);
             let ir_path = paths.sessions_ir_jsonl();
-            if !ir_path.is_file() {
-                if let Ok(con) = open_sessions_catalog_readonly(out_dir) {
-                    let _ = export_normalized_ir_jsonl(&con, &ir_path);
-                }
+            if !ir_path.is_file()
+                && let Ok(con) = open_sessions_catalog_readonly(out_dir)
+            {
+                let _ = export_normalized_ir_jsonl(&con, &ir_path);
             }
             let txt = if ir_path.is_file() {
                 read_mcp_resource_bounded(&ir_path, "application/x-ndjson")
@@ -364,11 +364,11 @@ pub(super) fn read_mcp_resource(
         "maint://releases/deployments" => {
             let mut entries = crate::deploy::run_releases_list(main_dir, out_dir)
                 .map_err(|e| (-32000, e.to_string()))?;
-            if let Some(arr) = entries.get_mut("deployments").and_then(Value::as_array_mut) {
-                if arr.len() > 20 {
-                    let drop_n = arr.len() - 20;
-                    *arr = arr.split_off(drop_n);
-                }
+            if let Some(arr) = entries.get_mut("deployments").and_then(Value::as_array_mut)
+                && arr.len() > 20
+            {
+                let drop_n = arr.len() - 20;
+                *arr = arr.split_off(drop_n);
             }
             json_pretty("deployments", &entries)
         }
@@ -398,7 +398,7 @@ fn read_logs_report_resource(
     let mut op_id = String::new();
     let mut trace_id = String::new();
     let mut source_scope = "all".to_owned();
-    let parsed = maint_core::parse_maint_resource_uri(uri);
+    let parsed = maint_protocol::parse_maint_resource_uri(uri);
     for (k, v_raw) in &parsed.query {
         let v = v_raw.trim();
         if v.is_empty() {
@@ -450,7 +450,7 @@ fn read_telemetry_resource(
             "telemetryDigest is disabled in logging-policy".to_owned(),
         ));
     }
-    let parsed = maint_core::parse_maint_resource_uri(uri);
+    let parsed = maint_protocol::parse_maint_resource_uri(uri);
     let base_uri = parsed.base;
     let query_opt = uri.split_once('?').map(|(_, q)| q);
     match base_uri {
@@ -498,7 +498,7 @@ fn read_telemetry_resource(
                     }
                 }
             }
-            let digest: maint_analytics::telemetry_digest::MaintTelemetryDigestV1 =
+            let digest: maint_observe::telemetry_digest::MaintTelemetryDigestV1 =
                 if has_window_override {
                     let q = parse_digest_window_query(query_opt.unwrap_or(""));
                     build_telemetry_digest_report(out_dir, main_dir, &q, None, false)
@@ -578,7 +578,7 @@ fn read_telemetry_resource(
         }
         "maint://telemetry/otlp-logs" => json_pretty(
             "otlp_logs",
-            &maint_analytics::telemetry_digest::build_otlp_logs_json(out_dir, main_dir, 24, 100),
+            &maint_observe::telemetry_digest::build_otlp_logs_json(out_dir, main_dir, 24, 100),
         ),
         "maint://telemetry/schema" => {
             if !obs.telemetry_digest.schema_discovery_enabled {
@@ -587,10 +587,10 @@ fn read_telemetry_resource(
                     "telemetry schema discovery is disabled in logging-policy".to_owned(),
                 ));
             }
-            let txt = maint_analytics::telemetry_digest::telemetry_json_schema_2020_12_raw()
+            let txt = maint_observe::telemetry_digest::telemetry_json_schema_2020_12_raw()
                 .map(|raw| raw.get().to_owned())
                 .unwrap_or_else(|| {
-                    maint_analytics::telemetry_digest::TELEMETRY_JSON_SCHEMA_2020_12_STR.to_owned()
+                    maint_observe::telemetry_digest::TELEMETRY_JSON_SCHEMA_2020_12_STR.to_owned()
                 });
             Ok(("application/schema+json".to_owned(), txt))
         }

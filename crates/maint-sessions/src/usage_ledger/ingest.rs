@@ -3,9 +3,9 @@ use maint_core::config::catalog::DEFAULT_SQLITE_BUSY_TIMEOUT_MS;
 use maint_core::error::{MaintError, Result};
 use maint_core::logging::parse_utc_datetime as parse_utc_flex;
 use maint_core::{
-    sha256_parts_hex_buf, ExecutionContext, StreamFrameKind, StreamSink, StringInterner,
+    ExecutionContext, StreamFrameKind, StreamSink, StringInterner, sha256_parts_hex_buf,
 };
-use rusqlite::{params, Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags, params};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::fmt::Write as _;
@@ -113,10 +113,12 @@ pub fn checkpoint_canonical_wal_stores(out_dir: &Path) -> Vec<String> {
         out_paths.usage_ledger_sqlite(),
     ] {
         let wal_p = PathBuf::from(format!("{}-wal", db_p.display()));
-        if db_p.is_file() && wal_p.is_file() && wal_p.metadata().map_or(0, |m| m.len()) > 0 {
-            if let Err(e) = checkpoint_sqlite_wal_file(&db_p) {
-                warnings.push(format!("WAL checkpoint skipped on {}: {e}", db_p.display()));
-            }
+        if db_p.is_file()
+            && wal_p.is_file()
+            && wal_p.metadata().map_or(0, |m| m.len()) > 0
+            && let Err(e) = checkpoint_sqlite_wal_file(&db_p)
+        {
+            warnings.push(format!("WAL checkpoint skipped on {}: {e}", db_p.display()));
         }
     }
     warnings
@@ -502,11 +504,7 @@ fn parse_utc_rfc3339_fast(s: &str) -> Option<(f64, &str, &str)> {
     let max_d = match m {
         2 => {
             let leap = (y % 4 == 0 && y % 100 != 0) || (y % 400 == 0);
-            if leap {
-                29
-            } else {
-                28
-            }
+            if leap { 29 } else { 28 }
         }
         4 | 6 | 9 | 11 => 30,
         _ => 31,
@@ -813,17 +811,17 @@ pub fn ingest_magpie_csv_with_sink(
                 out_tok, cw_tok, cr_tok, reas_tok, cost_usd, credits, dur_ms, ttft_ms, status,
                 is_err,
             ])?;
-            if total_rows.is_multiple_of(500) {
-                if let Some(s) = sink.as_deref_mut() {
-                    let _ = s.emit_frame_value(
-                        StreamFrameKind::Progress,
-                        &serde_json::json!({
-                            "stage": "usage_ledger_ingest",
-                            "totalRows": total_rows,
-                            "insertedRows": inserted_rows,
-                        }),
-                    );
-                }
+            if total_rows.is_multiple_of(500)
+                && let Some(s) = sink.as_deref_mut()
+            {
+                let _ = s.emit_frame_value(
+                    StreamFrameKind::Progress,
+                    &serde_json::json!({
+                        "stage": "usage_ledger_ingest",
+                        "totalRows": total_rows,
+                        "insertedRows": inserted_rows,
+                    }),
+                );
             }
         }
     }

@@ -2,17 +2,17 @@ use super::adapters_routes::{
     query_active_adapters, query_best_ipv4_interface_index, query_default_routes,
 };
 use super::probe_tables::{
-    is_loopback_ip, probe_proxy_port_protocol, query_tcp_listener_rows, TcpRow,
+    TcpRow, is_loopback_ip, probe_proxy_port_protocol, query_tcp_listener_rows,
 };
 use super::proxy_hygiene::parse_loopback_proxy_port;
 use crate::constants::{REG_HKCU_ENVIRONMENT_SUBKEY, REG_INTERNET_SETTINGS_SUBKEY};
-use crate::memory_pdh::{snapshot_processes_soa, ProcessTableSoA};
+use crate::memory_pdh::{ProcessTableSoA, snapshot_processes_soa};
 use maint_core::config::catalog::{KNOWN_PROXY_STACK_SPECS, TUN_ADAPTER_KEYWORDS};
 use maint_core::config::{NetworkProfileCfg, PortsConfig, ProxyTransportKind};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
-use winreg::enums::{HKEY_CURRENT_USER, KEY_READ};
 use winreg::RegKey;
+use winreg::enums::{HKEY_CURRENT_USER, KEY_READ};
 
 /// Active proxy / tunnel runtime endpoint discovered dynamically without hardcoding vendors.
 #[derive(Debug, Clone, Serialize, Default, PartialEq, Eq)]
@@ -150,47 +150,40 @@ fn read_live_wininet_or_env_proxy(
         let en = ie.get_value::<u32, _>("ProxyEnable").unwrap_or(0);
         if en == 1 {
             let srv = ie.get_value::<String, _>("ProxyServer").unwrap_or_default();
-            if let Some(p) = parse_loopback_proxy_port(&srv) {
-                if listening_ports.contains(&p) {
-                    if let Some(kind) = probe_proxy_port_protocol(
-                        maint_core::config::catalog::LOOPBACK_IPV4,
-                        p,
-                        probe_ms,
-                    ) {
-                        return Some(("wininet".to_owned(), p, kind));
-                    }
-                }
+            if let Some(p) = parse_loopback_proxy_port(&srv)
+                && listening_ports.contains(&p)
+                && let Some(kind) = probe_proxy_port_protocol(
+                    maint_core::config::catalog::LOOPBACK_IPV4,
+                    p,
+                    probe_ms,
+                )
+            {
+                return Some(("wininet".to_owned(), p, kind));
             }
         }
         let pac = ie
             .get_value::<String, _>("AutoConfigURL")
             .unwrap_or_default();
-        if let Some(p) = parse_loopback_proxy_port(&pac) {
-            if listening_ports.contains(&p) {
-                if let Some(kind) = probe_proxy_port_protocol(
-                    maint_core::config::catalog::LOOPBACK_IPV4,
-                    p,
-                    probe_ms,
-                ) {
-                    return Some(("wininet_pac".to_owned(), p, kind));
-                }
-            }
+        if let Some(p) = parse_loopback_proxy_port(&pac)
+            && listening_ports.contains(&p)
+            && let Some(kind) =
+                probe_proxy_port_protocol(maint_core::config::catalog::LOOPBACK_IPV4, p, probe_ms)
+        {
+            return Some(("wininet_pac".to_owned(), p, kind));
         }
     }
     if let Ok(env_k) = hkcu.open_subkey_with_flags(REG_HKCU_ENVIRONMENT_SUBKEY, KEY_READ) {
         for var in ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"] {
-            if let Ok(val) = env_k.get_value::<String, _>(var) {
-                if let Some(p) = parse_loopback_proxy_port(&val) {
-                    if listening_ports.contains(&p) {
-                        if let Some(kind) = probe_proxy_port_protocol(
-                            maint_core::config::catalog::LOOPBACK_IPV4,
-                            p,
-                            probe_ms,
-                        ) {
-                            return Some(("env_proxy".to_owned(), p, kind));
-                        }
-                    }
-                }
+            if let Ok(val) = env_k.get_value::<String, _>(var)
+                && let Some(p) = parse_loopback_proxy_port(&val)
+                && listening_ports.contains(&p)
+                && let Some(kind) = probe_proxy_port_protocol(
+                    maint_core::config::catalog::LOOPBACK_IPV4,
+                    p,
+                    probe_ms,
+                )
+            {
+                return Some(("env_proxy".to_owned(), p, kind));
             }
         }
     }
@@ -235,15 +228,15 @@ fn collect_candidate_ports_from_processes(
         } else {
             continue;
         };
-        if let Some((stack_id, pname)) = proxy_pids.get(&r.pid) {
-            if seen_ports.insert(r.local_port) {
-                candidates.push((
-                    r.local_port,
-                    bind_host.to_owned(),
-                    stack_id.clone(),
-                    pname.clone(),
-                ));
-            }
+        if let Some((stack_id, pname)) = proxy_pids.get(&r.pid)
+            && seen_ports.insert(r.local_port)
+        {
+            candidates.push((
+                r.local_port,
+                bind_host.to_owned(),
+                stack_id.clone(),
+                pname.clone(),
+            ));
         }
     }
     candidates
@@ -257,33 +250,32 @@ fn detect_active_tunnel_adapter(
     let best_idx = query_best_ipv4_interface_index();
     let routes = query_default_routes();
 
-    if let Some(idx) = best_idx {
-        if let Some(ad) = adapters.iter().find(|a| a.if_index == idx) {
-            if classify_tun_adapter_name_with(
-                &ad.name,
-                ad.if_type,
-                extra_tun_keywords,
-                exclude_keywords,
-            ) {
-                return Some(ad.name.clone());
-            }
-        }
+    if let Some(idx) = best_idx
+        && let Some(ad) = adapters.iter().find(|a| a.if_index == idx)
+        && classify_tun_adapter_name_with(
+            &ad.name,
+            ad.if_type,
+            extra_tun_keywords,
+            exclude_keywords,
+        )
+    {
+        return Some(ad.name.clone());
     }
     // Check default routes sorted by lowest metric (split-tunnel or secondary TUN adapters).
     let mut best_tun: Option<(u32, String)> = None;
     for route in routes {
-        if let Some(ad) = adapters.iter().find(|a| a.if_index == route.if_index) {
-            if classify_tun_adapter_name_with(
+        if let Some(ad) = adapters.iter().find(|a| a.if_index == route.if_index)
+            && classify_tun_adapter_name_with(
                 &ad.name,
                 ad.if_type,
                 extra_tun_keywords,
                 exclude_keywords,
-            ) && best_tun
+            )
+            && best_tun
                 .as_ref()
                 .is_none_or(|(cur_m, _)| route.metric < *cur_m)
-            {
-                best_tun = Some((route.metric, ad.name.clone()));
-            }
+        {
+            best_tun = Some((route.metric, ad.name.clone()));
         }
     }
     best_tun.map(|(_, n)| n)
@@ -320,22 +312,22 @@ pub fn discover_active_proxy_runtime_with_overrides(
         .map(|r| r.local_port)
         .collect();
 
-    if cfg_up > 0 && listening_ports.contains(&cfg_up) {
-        if let Some(kind) =
+    if cfg_up > 0
+        && listening_ports.contains(&cfg_up)
+        && let Some(kind) =
             probe_proxy_port_protocol(maint_core::config::catalog::LOOPBACK_IPV4, cfg_up, probe_ms)
-        {
-            return ActiveProxyRuntime {
-                detected: true,
-                source: "config_ports".to_owned(),
-                stack_id: Some("configured".to_owned()),
-                process_name: None,
-                transport: kind,
-                host: maint_core::config::catalog::LOOPBACK_IPV4.to_owned(),
-                port: cfg_up,
-                bridge_port: cfg_br,
-                tunnel_adapter: None,
-            };
-        }
+    {
+        return ActiveProxyRuntime {
+            detected: true,
+            source: "config_ports".to_owned(),
+            stack_id: Some("configured".to_owned()),
+            process_name: None,
+            transport: kind,
+            host: maint_core::config::catalog::LOOPBACK_IPV4.to_owned(),
+            port: cfg_up,
+            bridge_port: cfg_br,
+            tunnel_adapter: None,
+        };
     }
 
     if !net_cfg.auto_detect_proxy {

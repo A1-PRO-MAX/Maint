@@ -1,7 +1,7 @@
 //! Non-overlapping WinHTTP explicit-proxy HTTPS health probe state machine.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -442,9 +442,11 @@ mod tests {
         );
         assert_eq!(alarm_count, 0);
         assert!(runtime.targets[0].last_sample.is_none());
-        assert!(runtime
-            .next_sample
-            .is_some_and(|next| next > Instant::now()));
+        assert!(
+            runtime
+                .next_sample
+                .is_some_and(|next| next > Instant::now())
+        );
         assert!(runtime.tick(None, 3, false, |transitions, _| alarm_count +=
             transitions.into_iter().flatten().count()));
         assert!(runtime.snapshot().is_none());

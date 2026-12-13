@@ -1,12 +1,12 @@
 use crate::config::prefix_trie::PathPrefixTrie;
 use crate::config::{
-    expand_env_vars, normalize_win_path, or_pos_f64, or_pos_u32, or_pos_u64, or_pos_usize,
-    DEFAULT_OUT_DIR,
+    DEFAULT_OUT_DIR, expand_env_vars, normalize_win_path, or_pos_f64, or_pos_u32, or_pos_u64,
+    or_pos_usize,
 };
 use crate::error::{MaintError, Result};
 use crate::rules::{
-    is_valid_registry_id, validate_zones_rules_and_autogc, AutoGcPathRuleSpec, RecognitionZoneSpec,
-    RegisteredRuleSpec,
+    AutoGcPathRuleSpec, RecognitionZoneSpec, RegisteredRuleSpec, is_valid_registry_id,
+    validate_zones_rules_and_autogc,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -22,7 +22,7 @@ mod task_catalog_cfg;
 
 pub use autogc_cfg::*;
 pub use companion_cfg::*;
-pub use https_probe_cfg::{parse_https_probe_target, HttpsProbeCfg, HttpsProbeTarget};
+pub use https_probe_cfg::{HttpsProbeCfg, HttpsProbeTarget, parse_https_probe_target};
 pub use network_profile_cfg::*;
 pub use runtime_cfg::*;
 pub use task_catalog_cfg::*;
@@ -1112,11 +1112,7 @@ impl Policy {
         }
         let expanded = expand_env_vars(trimmed);
         let p = PathBuf::from(expanded);
-        if p.is_absolute() {
-            p
-        } else {
-            main_dir.join(p)
-        }
+        if p.is_absolute() { p } else { main_dir.join(p) }
     }
 
     /// Extract uppercase `<X>:` drive prefix for the resolved Dev Drive, if present.
@@ -1176,12 +1172,11 @@ impl Policy {
     }
 
     fn resolve_protected_trie(&self) -> Arc<PathPrefixTrie> {
-        if let Ok(guard) = self.protected_trie_cache.read() {
-            if let Some(ref existing) = *guard {
-                if existing.matches_current(&self.protected_prefixes) {
-                    return Arc::clone(existing);
-                }
-            }
+        if let Ok(guard) = self.protected_trie_cache.read()
+            && let Some(ref existing) = *guard
+            && existing.matches_current(&self.protected_prefixes)
+        {
+            return Arc::clone(existing);
         }
         let compiled = Arc::new(PathPrefixTrie::compile(&self.protected_prefixes));
         if let Ok(mut guard) = self.protected_trie_cache.write() {

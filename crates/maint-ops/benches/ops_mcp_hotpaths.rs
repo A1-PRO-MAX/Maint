@@ -5,8 +5,8 @@ mod common;
 use common::BenchRunner;
 use maint_core::ExecutionContext;
 use maint_ops::config_doctor::config_doctor;
-use maint_ops::mcp::{handle_jsonrpc_value_with_ctx, McpExposureProfile};
-use serde_json::{json, Value};
+use maint_ops::mcp::{McpExposureProfile, handle_jsonrpc_value_with_ctx};
+use serde_json::{Value, json};
 use std::path::Path;
 
 fn handle_jsonrpc_value_with_profile(

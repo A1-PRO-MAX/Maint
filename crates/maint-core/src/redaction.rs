@@ -484,35 +484,36 @@ pub fn redact_text_cow(input: &str) -> Cow<'_, str> {
         return Cow::Borrowed(input);
     }
     let mut cur: Cow<'_, str> = Cow::Borrowed(input);
-    if (mask & (1 << 8)) != 0 {
-        if let Cow::Owned(next) = mask_pem_private_key(&cur) {
-            cur = Cow::Owned(next);
-        }
+    if (mask & (1 << 8)) != 0
+        && let Cow::Owned(next) = mask_pem_private_key(&cur)
+    {
+        cur = Cow::Owned(next);
     }
-    if (mask & (1 << 0)) != 0 && memchr::memchr(b'@', cur.as_bytes()).is_some() {
-        if let Cow::Owned(next) = mask_url_creds(&cur) {
-            cur = Cow::Owned(next);
-        }
+    if (mask & (1 << 0)) != 0
+        && memchr::memchr(b'@', cur.as_bytes()).is_some()
+        && let Cow::Owned(next) = mask_url_creds(&cur)
+    {
+        cur = Cow::Owned(next);
     }
-    if (mask & (1 << 1)) != 0 {
-        if let Cow::Owned(next) = mask_bearer(&cur) {
-            cur = Cow::Owned(next);
-        }
+    if (mask & (1 << 1)) != 0
+        && let Cow::Owned(next) = mask_bearer(&cur)
+    {
+        cur = Cow::Owned(next);
     }
-    if (mask & ((1 << 2) | (1 << 7))) != 0 {
-        if let Cow::Owned(next) = mask_kv_or_header(&cur, auth_header_ac(), true) {
-            cur = Cow::Owned(next);
-        }
+    if (mask & ((1 << 2) | (1 << 7))) != 0
+        && let Cow::Owned(next) = mask_kv_or_header(&cur, auth_header_ac(), true)
+    {
+        cur = Cow::Owned(next);
     }
-    if (mask & (1 << 2)) != 0 {
-        if let Cow::Owned(next) = mask_kv_or_header(&cur, kv_secret_ac(), true) {
-            cur = Cow::Owned(next);
-        }
+    if (mask & (1 << 2)) != 0
+        && let Cow::Owned(next) = mask_kv_or_header(&cur, kv_secret_ac(), true)
+    {
+        cur = Cow::Owned(next);
     }
-    if (mask & ((1 << 3) | (1 << 4) | (1 << 5) | (1 << 6))) != 0 {
-        if let Cow::Owned(next) = mask_prefixed_secrets(&cur, mask) {
-            cur = Cow::Owned(next);
-        }
+    if (mask & ((1 << 3) | (1 << 4) | (1 << 5) | (1 << 6))) != 0
+        && let Cow::Owned(next) = mask_prefixed_secrets(&cur, mask)
+    {
+        cur = Cow::Owned(next);
     }
     cur
 }
@@ -686,13 +687,12 @@ pub fn redact_json_value(v: &mut Value) {
         }
         Value::Object(map) => {
             for (k, val) in map.iter_mut() {
-                if is_sensitive_json_key(k) {
-                    if let Value::String(s) = val {
-                        if !s.is_empty() {
-                            *s = "***".to_owned();
-                            continue;
-                        }
-                    }
+                if is_sensitive_json_key(k)
+                    && let Value::String(s) = val
+                    && !s.is_empty()
+                {
+                    *s = "***".to_owned();
+                    continue;
                 }
                 redact_json_value(val);
             }
@@ -1016,10 +1016,10 @@ fn replace_op_json(s: &str) -> Cow<'_, str> {
                 p = skip_ws(bs, p + 1);
                 if bs.get(p) == Some(&b'"') {
                     let vstart = p + 1;
-                    if let Some(rel_end) = bs[vstart..].iter().position(|&b| b == b'"') {
-                        if rel_end > 0 {
-                            return Some((pos, vstart + rel_end + 1, r#""opId":"<OP>""#));
-                        }
+                    if let Some(rel_end) = bs[vstart..].iter().position(|&b| b == b'"')
+                        && rel_end > 0
+                    {
+                        return Some((pos, vstart + rel_end + 1, r#""opId":"<OP>""#));
                     }
                 }
             }
@@ -1033,11 +1033,7 @@ fn replace_op_tok(s: &str) -> Cow<'_, str> {
     replace_with(s, |bs, mut i| {
         while i + 5 < bs.len() {
             let pfx_len = if bs[i..].starts_with(b"opId-") || bs[i..].starts_with(b"uac-") {
-                if bs[i..].starts_with(b"opId-") {
-                    5
-                } else {
-                    4
-                }
+                if bs[i..].starts_with(b"opId-") { 5 } else { 4 }
             } else if bs[i..].starts_with(b"audit-") {
                 6
             } else {
@@ -1322,14 +1318,14 @@ fn parse_ipv4_end(bs: &[u8], i: usize) -> Option<usize> {
 fn replace_ipv4_non_loopback(s: &str) -> Cow<'_, str> {
     replace_with(s, |bs, mut i| {
         while i + 7 <= bs.len() {
-            if bs[i].is_ascii_digit() {
-                if let Some(end) = parse_ipv4_end(bs, i) {
-                    if !bs[i..end].starts_with(b"127.") {
-                        return Some((i, end, "<IP>"));
-                    }
-                    i = end;
-                    continue;
+            if bs[i].is_ascii_digit()
+                && let Some(end) = parse_ipv4_end(bs, i)
+            {
+                if !bs[i..end].starts_with(b"127.") {
+                    return Some((i, end, "<IP>"));
                 }
+                i = end;
+                continue;
             }
             i += 1;
         }
@@ -1351,21 +1347,21 @@ pub fn anomaly_signature(line: &str) -> String {
                 let ev = head.event.filter(|s| !s.is_empty()).unwrap_or("evt");
                 return event_signature(cp, ev, msg);
             }
-        } else if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(trimmed) {
-            if let Some(msg_val) = map.get("message") {
-                let cp = map
-                    .get("component")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or("log");
-                let ev = map
-                    .get("event")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or("evt");
-                let msg = msg_val.as_str().unwrap_or("");
-                return event_signature(cp, ev, msg);
-            }
+        } else if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(trimmed)
+            && let Some(msg_val) = map.get("message")
+        {
+            let cp = map
+                .get("component")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("log");
+            let ev = map
+                .get("event")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("evt");
+            let msg = msg_val.as_str().unwrap_or("");
+            return event_signature(cp, ev, msg);
         }
         return normalize_signature_core(line, memchr::memchr(b'|', line.as_bytes()).is_some());
     }
@@ -1432,25 +1428,24 @@ fn normalize_signature_core(core: &str, allow_pid_ft_pair: bool) -> String {
         ac_mask |= 1u16 << mat.pattern().as_usize();
     }
 
-    if has_ts_sep {
-        if let Cow::Owned(next) = replace_ts_iso(&cur) {
-            cur = Cow::Owned(next);
-        }
+    if has_ts_sep && let Cow::Owned(next) = replace_ts_iso(&cur) {
+        cur = Cow::Owned(next);
     }
-    if (ac_mask & (1 << 0)) != 0 {
-        if let Cow::Owned(next) = replace_op_json(&cur) {
-            cur = Cow::Owned(next);
-        }
+    if (ac_mask & (1 << 0)) != 0
+        && let Cow::Owned(next) = replace_op_json(&cur)
+    {
+        cur = Cow::Owned(next);
     }
-    if (ac_mask & 0b111) != 0 {
-        if let Cow::Owned(next) = replace_op_tok(&cur) {
-            cur = Cow::Owned(next);
-        }
+    if (ac_mask & 0b111) != 0
+        && let Cow::Owned(next) = replace_op_tok(&cur)
+    {
+        cur = Cow::Owned(next);
     }
-    if has_hash && has_digit {
-        if let Cow::Owned(next) = replace_hash_pid(&cur) {
-            cur = Cow::Owned(next);
-        }
+    if has_hash
+        && has_digit
+        && let Cow::Owned(next) = replace_hash_pid(&cur)
+    {
+        cur = Cow::Owned(next);
     }
     if (ac_mask & (1 << 3)) != 0 && has_digit {
         if let Cow::Owned(next) = replace_pid_json(&cur) {
@@ -1460,54 +1455,52 @@ fn normalize_signature_core(core: &str, allow_pid_ft_pair: bool) -> String {
             cur = Cow::Owned(next);
         }
     }
-    if has_eq {
-        if let Cow::Owned(next) = replace_metric_kv(&cur) {
-            cur = Cow::Owned(next);
-        }
+    if has_eq && let Cow::Owned(next) = replace_metric_kv(&cur) {
+        cur = Cow::Owned(next);
     }
-    if (ac_mask & (1 << 4)) != 0 {
-        if let Cow::Owned(next) = replace_bracket_arr(&cur, b"top=[", "top=[<TOP>]") {
-            cur = Cow::Owned(next);
-        }
+    if (ac_mask & (1 << 4)) != 0
+        && let Cow::Owned(next) = replace_bracket_arr(&cur, b"top=[", "top=[<TOP>]")
+    {
+        cur = Cow::Owned(next);
     }
-    if (ac_mask & (1 << 5)) != 0 {
-        if let Cow::Owned(next) = replace_bracket_arr(&cur, b"Ghosts=[", "Ghosts=[<G>]") {
-            cur = Cow::Owned(next);
-        }
+    if (ac_mask & (1 << 5)) != 0
+        && let Cow::Owned(next) = replace_bracket_arr(&cur, b"Ghosts=[", "Ghosts=[<G>]")
+    {
+        cur = Cow::Owned(next);
     }
-    if (ac_mask & (1 << 6)) != 0 {
-        if let Cow::Owned(next) = replace_bracket_arr(&cur, b"DupSev=[", "DupSev=[<D>]") {
-            cur = Cow::Owned(next);
-        }
+    if (ac_mask & (1 << 6)) != 0
+        && let Cow::Owned(next) = replace_bracket_arr(&cur, b"DupSev=[", "DupSev=[<D>]")
+    {
+        cur = Cow::Owned(next);
     }
-    if (ac_mask & (1 << 7)) != 0 && has_digit {
-        if let Cow::Owned(next) = replace_hits_kv(&cur) {
-            cur = Cow::Owned(next);
-        }
+    if (ac_mask & (1 << 7)) != 0
+        && has_digit
+        && let Cow::Owned(next) = replace_hits_kv(&cur)
+    {
+        cur = Cow::Owned(next);
     }
-    if (ac_mask & (1 << 8)) != 0 && has_digit {
-        if let Cow::Owned(next) = replace_misses_kv(&cur) {
-            cur = Cow::Owned(next);
-        }
+    if (ac_mask & (1 << 8)) != 0
+        && has_digit
+        && let Cow::Owned(next) = replace_misses_kv(&cur)
+    {
+        cur = Cow::Owned(next);
     }
-    if (ac_mask & (1 << 9)) != 0 {
-        if let Cow::Owned(next) = replace_target_kv(&cur) {
-            cur = Cow::Owned(next);
-        }
+    if (ac_mask & (1 << 9)) != 0
+        && let Cow::Owned(next) = replace_target_kv(&cur)
+    {
+        cur = Cow::Owned(next);
     }
     if has_digit {
-        if allow_pid_ft_pair {
-            if let Cow::Owned(next) = replace_pid_ft_pair(&cur) {
-                cur = Cow::Owned(next);
-            }
+        if allow_pid_ft_pair && let Cow::Owned(next) = replace_pid_ft_pair(&cur) {
+            cur = Cow::Owned(next);
         }
         if let Cow::Owned(next) = replace_num_units(&cur) {
             cur = Cow::Owned(next);
         }
-        if memchr::memchr(b'.', cur.as_bytes()).is_some() {
-            if let Cow::Owned(next) = replace_ipv4_non_loopback(&cur) {
-                cur = Cow::Owned(next);
-            }
+        if memchr::memchr(b'.', cur.as_bytes()).is_some()
+            && let Cow::Owned(next) = replace_ipv4_non_loopback(&cur)
+        {
+            cur = Cow::Owned(next);
         }
     }
     let s = cur.trim();

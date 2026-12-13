@@ -1,27 +1,25 @@
 use crate::constants::REG_DISPLAY_CLASS_SUBKEY;
 use crate::os_env::wide_slice_to_string;
-use crate::wmi_storage::{query_video_controllers, VideoAdapterStatus};
+use crate::wmi_storage::{VideoAdapterStatus, query_video_controllers};
 use std::collections::BTreeMap;
-use windows::core::Interface;
 use windows::Win32::Graphics::Dxgi::{
-    CreateDXGIFactory1, IDXGIAdapter3, IDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE,
-    DXGI_MEMORY_SEGMENT_GROUP_LOCAL, DXGI_QUERY_VIDEO_MEMORY_INFO,
+    CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_MEMORY_SEGMENT_GROUP_LOCAL,
+    DXGI_QUERY_VIDEO_MEMORY_INFO, IDXGIAdapter3, IDXGIFactory1,
 };
-use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_READ};
+use windows::core::Interface;
 use winreg::RegKey;
+use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_READ};
 
 fn read_registry_gpu_drivers() -> BTreeMap<String, String> {
     type DriverMapCache = std::sync::Mutex<Option<(std::time::Instant, BTreeMap<String, String>)>>;
     static GPU_DRIVER_CACHE: std::sync::OnceLock<DriverMapCache> = std::sync::OnceLock::new();
     let cache = GPU_DRIVER_CACHE.get_or_init(|| std::sync::Mutex::new(None));
-    if let Ok(guard) = cache.lock() {
-        if let Some((ts, ref map)) = *guard {
-            if ts.elapsed()
-                < std::time::Duration::from_secs(crate::constants::DEFAULT_GPU_DRIVER_CACHE_TTL_SEC)
-            {
-                return map.clone();
-            }
-        }
+    if let Ok(guard) = cache.lock()
+        && let Some((ts, ref map)) = *guard
+        && ts.elapsed()
+            < std::time::Duration::from_secs(crate::constants::DEFAULT_GPU_DRIVER_CACHE_TTL_SEC)
+    {
+        return map.clone();
     }
     let mut drivers = BTreeMap::new();
     let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);

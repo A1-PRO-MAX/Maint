@@ -1,8 +1,7 @@
 use crate::config::{
-    commit_high_il_file_ops, config_split_local, find_host_local_leaks_in_base,
+    ConfigTargetKind, commit_high_il_file_ops, config_split_local, find_host_local_leaks_in_base,
     invalidate_target_cache, load_base_json, load_default_json, load_overlay_json,
     resolve_target_paths_with_out, validate_merged_target, write_config_backup_in_out_dir,
-    ConfigTargetKind,
 };
 use maint_core::config::catalog::{
     FILE_CATALOG_OVERRIDES_LOCAL_JSON, FILE_DNS_DOH_CONFIG_JSON, FILE_DOCS_CONTRACT_JSON,
@@ -10,12 +9,12 @@ use maint_core::config::catalog::{
     FILE_NETWORK_LOCAL_JSON, FILE_POLICY_JSON, FILE_POLICY_LOCAL_JSON,
     FILE_THIRD_PARTY_EXTENSIONS_JSON,
 };
-use maint_core::config::{merge_json_overlay, LoggingPolicy};
+use maint_core::config::{LoggingPolicy, merge_json_overlay};
 use maint_core::config_plane::global_config_plane_pool;
 use maint_core::sync::{read_json_no_bom, write_atomic_utf8};
 use maint_core::{HomePaths, OutPaths, Result};
 use serde::Serialize;
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -178,16 +177,16 @@ fn check_and_fix_dead_logging_fields(
                 merge_json_overlay(&mut eff, val.clone());
                 eff
             };
-            if let Ok(lp) = maint_core::config::parse_json_value::<LoggingPolicy>(&base) {
-                if lp.validate().is_ok() {
-                    let _ = write_config_backup_in_out_dir(out_dir, &path);
-                    let pretty = maint_core::to_pretty_json(&val)?;
-                    pending.writes.push((path.clone(), format!("{pretty}\n")));
-                    pending
-                        .invalidate_targets
-                        .push((ConfigTargetKind::LoggingPolicy, hp.logging_policy()));
-                    scheduled = true;
-                }
+            if let Ok(lp) = maint_core::config::parse_json_value::<LoggingPolicy>(&base)
+                && lp.validate().is_ok()
+            {
+                let _ = write_config_backup_in_out_dir(out_dir, &path);
+                let pretty = maint_core::to_pretty_json(&val)?;
+                pending.writes.push((path.clone(), format!("{pretty}\n")));
+                pending
+                    .invalidate_targets
+                    .push((ConfigTargetKind::LoggingPolicy, hp.logging_policy()));
+                scheduled = true;
             }
         }
         issues.push(DoctorIssue {
@@ -448,8 +447,8 @@ pub fn config_doctor(main_dir: &Path, out_dir: &Path, fix: bool, approve: bool) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use maint_core::config::NetworkConfig;
     use maint_core::Policy;
+    use maint_core::config::NetworkConfig;
 
     #[test]
     fn doctor_detects_and_fixes_stale_bak_dead_fields_and_redundant_overlays() {
@@ -462,27 +461,35 @@ mod tests {
         assert!(std::fs::create_dir_all(&cfg).is_ok());
         assert!(std::fs::create_dir_all(out.join("config")).is_ok());
 
-        assert!(std::fs::write(
-            cfg.join("policy.json"),
-            serde_json::to_string(&Policy::default()).unwrap_or_default()
-        )
-        .is_ok());
-        assert!(std::fs::write(
-            cfg.join("network.json"),
-            serde_json::to_string(&NetworkConfig::default()).unwrap_or_default()
-        )
-        .is_ok());
+        assert!(
+            std::fs::write(
+                cfg.join("policy.json"),
+                serde_json::to_string(&Policy::default()).unwrap_or_default()
+            )
+            .is_ok()
+        );
+        assert!(
+            std::fs::write(
+                cfg.join("network.json"),
+                serde_json::to_string(&NetworkConfig::default()).unwrap_or_default()
+            )
+            .is_ok()
+        );
         assert!(std::fs::write(cfg.join("policy.local.json.bak"), "{}").is_ok());
-        assert!(std::fs::write(
-            cfg.join("logging-policy.json"),
-            r#"{"schema":4,"logDir":"C:\\Old\\Logs","minLevel":"INFO"}"#,
-        )
-        .is_ok());
-        assert!(std::fs::write(
-            cfg.join("logging-policy.local.json"),
-            r#"{"minLevel":"INFO","distill":{"adjacentDays":3}}"#,
-        )
-        .is_ok());
+        assert!(
+            std::fs::write(
+                cfg.join("logging-policy.json"),
+                r#"{"schema":4,"logDir":"C:\\Old\\Logs","minLevel":"INFO"}"#,
+            )
+            .is_ok()
+        );
+        assert!(
+            std::fs::write(
+                cfg.join("logging-policy.local.json"),
+                r#"{"minLevel":"INFO","distill":{"adjacentDays":3}}"#,
+            )
+            .is_ok()
+        );
         assert!(std::fs::write(home.join("service.log"), "old log\n").is_ok());
 
         let dry = config_doctor(&home, &out, true, false).unwrap_or(Value::Null);

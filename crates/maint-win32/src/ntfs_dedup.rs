@@ -92,10 +92,9 @@ fn link_immutable_duplicate_ntfs_impl(
     if let (Some(c_id), Some(d_id)) = (
         query_file_identity(canonical),
         query_file_identity(duplicate),
-    ) {
-        if c_id == d_id {
-            return Ok(NtfsImmutableLinkOutcome::Skipped("already_hardlinked"));
-        }
+    ) && c_id == d_id
+    {
+        return Ok(NtfsImmutableLinkOutcome::Skipped("already_hardlinked"));
     }
     if is_file_locked(canonical) || is_file_locked(duplicate) {
         return Ok(NtfsImmutableLinkOutcome::Skipped("file_locked"));

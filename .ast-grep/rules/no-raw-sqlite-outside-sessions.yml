@@ -1,0 +1,14 @@
+id: no-raw-sqlite-outside-sessions
+language: Rust
+severity: error
+message: "Direct `rusqlite::` usage is prohibited outside `maint-sessions` and `maint-core` (route through `maint-sessions` ports)."
+files:
+  - "crates/maint-protocol/src/**/*.rs"
+  - "crates/maint-observe/src/**/*.rs"
+  - "crates/maint-remediate/src/**/*.rs"
+  - "crates/maint-ops/src/**/*.rs"
+  - "crates/maint-cli/src/**/*.rs"
+  - "crates/maint-win32/src/**/*.rs"
+rule:
+  kind: scoped_identifier
+  regex: '^rusqlite::'

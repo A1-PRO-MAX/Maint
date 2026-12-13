@@ -1,16 +1,16 @@
 //! Diff-Aware Automated Code & PR Review Engine (`maint-dev review`).
 
 use crate::audit_ledger::{
-    git_head_and_branch, record_ledger_entry_best_effort, AuditLedgerEntryV1,
+    AuditLedgerEntryV1, git_head_and_branch, record_ledger_entry_best_effort,
 };
 use crate::bench_baseline::check_baseline_contract;
 use crate::compat::evaluate_compat_workspace_for_paths;
 use crate::release_report::classify_repo_area;
 use crate::version_bump::read_workspace_version;
+use maint_core::TempStageDir;
 use maint_core::config::RepoPaths;
 use maint_core::error::MaintError;
 use maint_core::sync::write_atomic_utf8;
-use maint_core::TempStageDir;
 use maint_win32::hidden_command;
 use serde::Serialize;
 use serde_json::Value;
@@ -269,26 +269,23 @@ fn check_bilingual_doc_pairs(files: &[String]) -> Vec<String> {
 }
 
 fn parse_cov_summary_lines_pct(raw: &str) -> Option<f64> {
-    if let Ok(val) = serde_json::from_str::<Value>(raw) {
-        if let Some(pct) = val
+    if let Ok(val) = serde_json::from_str::<Value>(raw)
+        && let Some(pct) = val
             .pointer("/data/0/totals/lines/percent")
             .and_then(Value::as_f64)
-        {
-            return Some((pct * 100.0).round() / 100.0);
-        }
+    {
+        return Some((pct * 100.0).round() / 100.0);
     }
     for line in raw.lines() {
         let trimmed = line.trim();
-        if trimmed.starts_with("TOTAL") {
-            if let Some(last_pct) = trimmed
+        if trimmed.starts_with("TOTAL")
+            && let Some(last_pct) = trimmed
                 .split_whitespace()
                 .rev()
                 .find(|tok| tok.ends_with('%'))
-            {
-                if let Ok(v) = last_pct.trim_end_matches('%').parse::<f64>() {
-                    return Some((v * 100.0).round() / 100.0);
-                }
-            }
+            && let Ok(v) = last_pct.trim_end_matches('%').parse::<f64>()
+        {
+            return Some((v * 100.0).round() / 100.0);
         }
     }
     None
@@ -399,32 +396,32 @@ pub fn run_review(opts: &ReviewOpts) -> anyhow::Result<ReviewReport> {
         if !ast_rules_touched {
             cmd.args(&rs_files);
         }
-        if let Ok(out) = cmd.output() {
-            if !out.status.success() {
-                ast_ok = false;
-                let detail = String::from_utf8_lossy(&out.stderr)
-                    .lines()
-                    .chain(String::from_utf8_lossy(&out.stdout).lines())
-                    .filter(|l| !l.trim().is_empty())
-                    .take(5)
-                    .collect::<Vec<_>>()
-                    .join(" | ");
-                findings.push(ReviewFinding {
-                    rule_id: "AST_GREP_SCAN".to_owned(),
-                    level: "error".to_owned(),
-                    file: rs_files
-                        .first()
-                        .copied()
-                        .unwrap_or("sgconfig.yml")
-                        .to_owned(),
-                    line: 1,
-                    message: if detail.is_empty() {
-                        "ast-grep scan reported structural violations.".to_owned()
-                    } else {
-                        detail
-                    },
-                });
-            }
+        if let Ok(out) = cmd.output()
+            && !out.status.success()
+        {
+            ast_ok = false;
+            let detail = String::from_utf8_lossy(&out.stderr)
+                .lines()
+                .chain(String::from_utf8_lossy(&out.stdout).lines())
+                .filter(|l| !l.trim().is_empty())
+                .take(5)
+                .collect::<Vec<_>>()
+                .join(" | ");
+            findings.push(ReviewFinding {
+                rule_id: "AST_GREP_SCAN".to_owned(),
+                level: "error".to_owned(),
+                file: rs_files
+                    .first()
+                    .copied()
+                    .unwrap_or("sgconfig.yml")
+                    .to_owned(),
+                line: 1,
+                message: if detail.is_empty() {
+                    "ast-grep scan reported structural violations.".to_owned()
+                } else {
+                    detail
+                },
+            });
         }
     }
 
@@ -461,36 +458,37 @@ pub fn run_review(opts: &ReviewOpts) -> anyhow::Result<ReviewReport> {
     }
 
     let mut mutants_ok = None;
-    if opts.with_mutants && root.join(".config").join("mutants.toml").is_file() {
-        if let Ok(td) = TempStageDir::create("maint_review_diff") {
-            let diff_p = td.path().join("review.diff");
-            if write_atomic_utf8(&diff_p, &diff_text).is_ok() {
-                if let Ok(out) = hidden_command("cargo")
-                    .current_dir(root)
-                    .args(["mutants", "--config", ".config/mutants.toml", "--in-diff"])
-                    .arg(&diff_p)
-                    .args(["--baseline", "skip"])
-                    .output()
-                {
-                    let passed = out.status.success();
-                    mutants_ok = Some(passed);
-                    if !passed {
-                        findings.push(ReviewFinding {
-                            rule_id: "CARGO_MUTANTS_SURVIVED".to_owned(),
-                            level: "error".to_owned(),
-                            file: ".config/mutants.toml".to_owned(),
-                            line: 1,
-                            message: "Targeted `cargo mutants --in-diff` reported missed/failing mutants.".to_owned(),
-                        });
-                    }
-                }
+    if opts.with_mutants
+        && root.join(".config").join("mutants.toml").is_file()
+        && let Ok(td) = TempStageDir::create("maint_review_diff")
+    {
+        let diff_p = td.path().join("review.diff");
+        if write_atomic_utf8(&diff_p, &diff_text).is_ok()
+            && let Ok(out) = hidden_command("cargo")
+                .current_dir(root)
+                .args(["mutants", "--config", ".config/mutants.toml", "--in-diff"])
+                .arg(&diff_p)
+                .args(["--baseline", "skip"])
+                .output()
+        {
+            let passed = out.status.success();
+            mutants_ok = Some(passed);
+            if !passed {
+                findings.push(ReviewFinding {
+                    rule_id: "CARGO_MUTANTS_SURVIVED".to_owned(),
+                    level: "error".to_owned(),
+                    file: ".config/mutants.toml".to_owned(),
+                    line: 1,
+                    message: "Targeted `cargo mutants --in-diff` reported missed/failing mutants."
+                        .to_owned(),
+                });
             }
         }
     }
 
     let mut coverage_lines_pct = None;
-    if opts.with_coverage {
-        if let Ok(out) = hidden_command("cargo")
+    if opts.with_coverage
+        && let Ok(out) = hidden_command("cargo")
             .current_dir(root)
             .args([
                 "llvm-cov",
@@ -502,12 +500,9 @@ pub fn run_review(opts: &ReviewOpts) -> anyhow::Result<ReviewReport> {
                 "--json",
             ])
             .output()
-        {
-            if out.status.success() {
-                coverage_lines_pct =
-                    parse_cov_summary_lines_pct(&String::from_utf8_lossy(&out.stdout));
-            }
-        }
+        && out.status.success()
+    {
+        coverage_lines_pct = parse_cov_summary_lines_pct(&String::from_utf8_lossy(&out.stdout));
     }
 
     let has_errors = !ast_ok

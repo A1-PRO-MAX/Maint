@@ -1,8 +1,8 @@
 use super::ingest::IngestStats;
+use maint_core::FastHashMap;
 use maint_core::error::Result;
 use maint_core::math::round_n;
-use maint_core::FastHashMap;
-use rusqlite::{params, Connection};
+use rusqlite::{Connection, params};
 use serde::Serialize;
 use std::path::PathBuf;
 

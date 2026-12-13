@@ -1,26 +1,26 @@
 use std::path::{Path, PathBuf};
 
 use crate::filesystem_ntfs::{
-    is_file_locked, is_refs_volume_path, to_extended_wide, walk_kernel_tree_with, DirVisitSink,
-    KernelDirScanOpts, KernelEntryRef,
+    DirVisitSink, KernelDirScanOpts, KernelEntryRef, is_file_locked, is_refs_volume_path,
+    to_extended_wide, walk_kernel_tree_with,
 };
-use crate::os_env::{cached_system_root, to_wide_nul, OwnedWinHandle};
+use crate::os_env::{OwnedWinHandle, cached_system_root, to_wide_nul};
 use maint_core::error::{MaintError, Result};
 use windows_sys::Win32::Foundation::{
-    GetLastError, ERROR_COMPRESSION_NOT_BENEFICIAL, ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED,
+    ERROR_COMPRESSION_NOT_BENEFICIAL, ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED, GetLastError,
     INVALID_HANDLE_VALUE,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    CreateFileW, GetVolumeInformationByHandleW, ReadFile, SetFilePointerEx,
-    FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_BEGIN, FILE_FLAG_BACKUP_SEMANTICS,
-    FILE_FLAG_SEQUENTIAL_SCAN, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_READ_ATTRIBUTES,
-    FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+    CreateFileW, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_BEGIN,
+    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_SEQUENTIAL_SCAN, FILE_GENERIC_READ, FILE_GENERIC_WRITE,
+    FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    GetVolumeInformationByHandleW, OPEN_EXISTING, ReadFile, SetFilePointerEx,
 };
+use windows_sys::Win32::System::IO::DeviceIoControl;
 use windows_sys::Win32::System::Ioctl::{
     FILE_PROVIDER_CURRENT_VERSION, FILE_PROVIDER_EXTERNAL_INFO_V1, FSCTL_DELETE_EXTERNAL_BACKING,
     FSCTL_GET_EXTERNAL_BACKING, FSCTL_SET_EXTERNAL_BACKING, WOF_CURRENT_VERSION, WOF_EXTERNAL_INFO,
 };
-use windows_sys::Win32::System::IO::DeviceIoControl;
 
 pub(crate) const WOF_PROVIDER_FILE: u32 = 2;
 const FILE_PROVIDER_COMPRESSION_XPRESS4K: u32 = 0;
@@ -127,10 +127,10 @@ pub fn sqlite_has_active_sidecar(path: &Path) -> bool {
             if sp.exists() && is_file_locked(sp) {
                 return true;
             }
-        } else if let Ok(meta) = std::fs::metadata(sp) {
-            if meta.len() > 0 || is_file_locked(sp) {
-                return true;
-            }
+        } else if let Ok(meta) = std::fs::metadata(sp)
+            && (meta.len() > 0 || is_file_locked(sp))
+        {
+            return true;
         }
     }
     false
@@ -195,13 +195,13 @@ pub fn should_skip_lzx_file_with_extra(
     if should_skip_lzx_file(path, len, file_attrs, min_bytes) {
         return true;
     }
-    if let Some(ext) = path.extension().and_then(|s| s.to_str()) {
-        if extra_skip_extensions.iter().any(|s| {
+    if let Some(ext) = path.extension().and_then(|s| s.to_str())
+        && extra_skip_extensions.iter().any(|s| {
             let trimmed = s.trim().trim_start_matches('.');
             !trimmed.is_empty() && ext.eq_ignore_ascii_case(trimmed)
-        }) {
-            return true;
-        }
+        })
+    {
+        return true;
     }
     false
 }
@@ -220,22 +220,20 @@ pub fn should_skip_lzx_file(path: &Path, len: u64, file_attrs: u32, min_bytes: u
     {
         return true;
     }
-    if let Some(ext) = path.extension().and_then(|s| s.to_str()) {
-        if LZX_SKIP_EXTENSIONS
+    if let Some(ext) = path.extension().and_then(|s| s.to_str())
+        && LZX_SKIP_EXTENSIONS
             .iter()
             .chain(maint_core::config::catalog::SQLITE_JOURNAL_EXT_SUFFIXES.iter())
             .any(|skip| ext.eq_ignore_ascii_case(skip))
-        {
-            return true;
-        }
+    {
+        return true;
     }
-    if let Some(fname) = path.file_name().and_then(|s| s.to_str()) {
-        if maint_core::config::catalog::SQLITE_SIDECAR_SUFFIXES
+    if let Some(fname) = path.file_name().and_then(|s| s.to_str())
+        && maint_core::config::catalog::SQLITE_SIDECAR_SUFFIXES
             .iter()
             .any(|sfx| fname.ends_with(sfx))
-        {
-            return true;
-        }
+    {
+        return true;
     }
     false
 }
@@ -282,26 +280,26 @@ pub fn sample_shannon_entropy_windows(path: &Path, len: u64) -> Option<(f64, f64
 
     if len >= 16_384 {
         let mid = (len / 2).saturating_sub(2048);
-        if f.seek(SeekFrom::Start(mid)).is_ok() {
-            if let Ok(n2) = f.read(&mut buf) {
-                for &b in &buf[..n2] {
-                    hist[usize::from(b)] += 1;
-                }
-                total += n2;
-                max_win = max_win.max(window_shannon_entropy(&buf[..n2]));
+        if f.seek(SeekFrom::Start(mid)).is_ok()
+            && let Ok(n2) = f.read(&mut buf)
+        {
+            for &b in &buf[..n2] {
+                hist[usize::from(b)] += 1;
             }
+            total += n2;
+            max_win = max_win.max(window_shannon_entropy(&buf[..n2]));
         }
     }
     if len >= 32_768 {
         let tail = len.saturating_sub(4096);
-        if f.seek(SeekFrom::Start(tail)).is_ok() {
-            if let Ok(n3) = f.read(&mut buf) {
-                for &b in &buf[..n3] {
-                    hist[usize::from(b)] += 1;
-                }
-                total += n3;
-                max_win = max_win.max(window_shannon_entropy(&buf[..n3]));
+        if f.seek(SeekFrom::Start(tail)).is_ok()
+            && let Ok(n3) = f.read(&mut buf)
+        {
+            for &b in &buf[..n3] {
+                hist[usize::from(b)] += 1;
             }
+            total += n3;
+            max_win = max_win.max(window_shannon_entropy(&buf[..n3]));
         }
     }
     if total == 0 {
@@ -404,14 +402,13 @@ pub fn should_skip_wof_file_with_entropy(
     if should_skip_lzx_file(path, len, file_attrs, min_bytes) || sqlite_has_active_sidecar(path) {
         return true;
     }
-    if len >= 65_536 {
-        if let Some(th) = entropy_threshold {
-            if let Some((combined, max_win)) = sample_shannon_entropy_windows(path, len) {
-                let strict_tail = (th + 0.2).min(7.92);
-                if combined >= th || (max_win >= strict_tail && combined >= th - 0.8) {
-                    return true;
-                }
-            }
+    if len >= 65_536
+        && let Some(th) = entropy_threshold
+        && let Some((combined, max_win)) = sample_shannon_entropy_windows(path, len)
+    {
+        let strict_tail = (th + 0.2).min(7.92);
+        if combined >= th || (max_win >= strict_tail && combined >= th - 0.8) {
+            return true;
         }
     }
     false
@@ -422,10 +419,9 @@ pub fn should_skip_wof_file_with_entropy(
 pub fn query_compact_os_status() -> Option<bool> {
     if let Ok(hklm) = winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE)
         .open_subkey(crate::constants::REG_SETUP_COMPACT_SUBKEY)
+        && let Ok(v) = hklm.get_value::<u32, _>("Compact")
     {
-        if let Ok(v) = hklm.get_value::<u32, _>("Compact") {
-            return Some(v != 0);
-        }
+        return Some(v != 0);
     }
     let probe_bin = cached_system_root().join(crate::constants::EXE_SYSTEM32_NOTEPAD);
     probe_bin
@@ -778,31 +774,32 @@ pub fn compress_file_wof(
         } else {
             0.0
         };
-        if let Some(min_pct) = min_savings_pct {
-            if before_phys > 0 && savings_pct < min_pct {
-                let mut del_ret = 0u32;
-                // SAFETY: `h` has RW access; removes newly attached low-gain external backing cleanly.
-                let _ = unsafe {
-                    DeviceIoControl(
-                        h,
-                        FSCTL_DELETE_EXTERNAL_BACKING,
-                        std::ptr::null(),
-                        0,
-                        std::ptr::null_mut(),
-                        0,
-                        &mut del_ret,
-                        std::ptr::null_mut(),
-                    )
-                };
-                return Ok(WofCompressOutcome {
-                    compressed: false,
-                    reverted_low_gain: true,
-                    before_phys,
-                    after_phys,
-                    saved_bytes: 0,
-                    savings_pct,
-                });
-            }
+        if let Some(min_pct) = min_savings_pct
+            && before_phys > 0
+            && savings_pct < min_pct
+        {
+            let mut del_ret = 0u32;
+            // SAFETY: `h` has RW access; removes newly attached low-gain external backing cleanly.
+            let _ = unsafe {
+                DeviceIoControl(
+                    h,
+                    FSCTL_DELETE_EXTERNAL_BACKING,
+                    std::ptr::null(),
+                    0,
+                    std::ptr::null_mut(),
+                    0,
+                    &mut del_ret,
+                    std::ptr::null_mut(),
+                )
+            };
+            return Ok(WofCompressOutcome {
+                compressed: false,
+                reverted_low_gain: true,
+                before_phys,
+                after_phys,
+                saved_bytes: 0,
+                savings_pct,
+            });
         }
         return Ok(WofCompressOutcome {
             compressed: true,
@@ -863,14 +860,14 @@ fn compress_tree_file_wof(
     if is_handle_wof_backed(h) {
         return Some(WofCompressOutcome::default());
     }
-    if prefilter_incompressible && logical_eof >= 65_536 {
-        if let Some(th) = entropy_threshold {
-            if let Some((combined, max_win)) = sample_shannon_entropy_handle(h, logical_eof) {
-                let strict_tail = (th + 0.2).min(7.92);
-                if combined >= th || (max_win >= strict_tail && combined >= th - 0.8) {
-                    return Some(WofCompressOutcome::default());
-                }
-            }
+    if prefilter_incompressible
+        && logical_eof >= 65_536
+        && let Some(th) = entropy_threshold
+        && let Some((combined, max_win)) = sample_shannon_entropy_handle(h, logical_eof)
+    {
+        let strict_tail = (th + 0.2).min(7.92);
+        if combined >= th || (max_win >= strict_tail && combined >= th - 0.8) {
+            return Some(WofCompressOutcome::default());
         }
     }
 
@@ -908,31 +905,32 @@ fn compress_tree_file_wof(
         } else {
             0.0
         };
-        if let Some(min_pct) = min_savings_pct {
-            if before_phys > 0 && savings_pct < min_pct {
-                let mut del_ret = 0u32;
-                // SAFETY: `h` has RW access; removes newly attached low-gain external backing cleanly.
-                let _ = unsafe {
-                    DeviceIoControl(
-                        h,
-                        FSCTL_DELETE_EXTERNAL_BACKING,
-                        std::ptr::null(),
-                        0,
-                        std::ptr::null_mut(),
-                        0,
-                        &mut del_ret,
-                        std::ptr::null_mut(),
-                    )
-                };
-                return Some(WofCompressOutcome {
-                    compressed: false,
-                    reverted_low_gain: true,
-                    before_phys,
-                    after_phys,
-                    saved_bytes: 0,
-                    savings_pct,
-                });
-            }
+        if let Some(min_pct) = min_savings_pct
+            && before_phys > 0
+            && savings_pct < min_pct
+        {
+            let mut del_ret = 0u32;
+            // SAFETY: `h` has RW access; removes newly attached low-gain external backing cleanly.
+            let _ = unsafe {
+                DeviceIoControl(
+                    h,
+                    FSCTL_DELETE_EXTERNAL_BACKING,
+                    std::ptr::null(),
+                    0,
+                    std::ptr::null_mut(),
+                    0,
+                    &mut del_ret,
+                    std::ptr::null_mut(),
+                )
+            };
+            return Some(WofCompressOutcome {
+                compressed: false,
+                reverted_low_gain: true,
+                before_phys,
+                after_phys,
+                saved_bytes: 0,
+                savings_pct,
+            });
         }
         return Some(WofCompressOutcome {
             compressed: true,
@@ -969,11 +967,11 @@ impl DirVisitSink for WofTreeSink {
         if (entry.attributes & FILE_ATTRIBUTE_READONLY) != 0 {
             return;
         }
-        if let Some(cutoff) = self.max_write_ft_cutoff {
-            if entry.last_write_ft > cutoff {
-                local.files_skipped += 1;
-                return;
-            }
+        if let Some(cutoff) = self.max_write_ft_cutoff
+            && entry.last_write_ft > cutoff
+        {
+            local.files_skipped += 1;
+            return;
         }
         let nm = crate::simd_utf16::utf16_decode_compact(entry.name_u16);
         let p = entry.parent_dir.join(nm.as_str());
@@ -1102,11 +1100,11 @@ mod tests {
 
         let res = compress_file_wof(&target, WofAlgorithm::Lzx, None);
         assert!(res.is_ok(), "unexpected error: {res:?}");
-        if let Some((fs, _flags)) = query_volume_fs_flags_by_handle(&target) {
-            if fs.eq_ignore_ascii_case("NTFS") {
-                assert!(res.as_ref().is_ok_and(|o| o.compressed));
-                assert!(compressed_file_size(&target) < 64 * 1024);
-            }
+        if let Some((fs, _flags)) = query_volume_fs_flags_by_handle(&target)
+            && fs.eq_ignore_ascii_case("NTFS")
+        {
+            assert!(res.as_ref().is_ok_and(|o| o.compressed));
+            assert!(compressed_file_size(&target) < 64 * 1024);
         }
 
         let missing = dir.join("does_not_exist.bin");
@@ -1174,28 +1172,25 @@ mod tests {
         // Unachievable `99.9%` threshold triggers measured low-gain auto-reversion on NTFS.
         let revert_f = dir.join("low_gain_revert.txt");
         let _ = std::fs::write(&revert_f, vec![b'R'; 64 * 1024]);
-        if let Ok(outcome) = compress_file_wof(&revert_f, WofAlgorithm::Xpress4k, Some(99.9)) {
-            if let Some((fs, _)) = query_volume_fs_flags_by_handle(&revert_f) {
-                if fs.eq_ignore_ascii_case("NTFS") {
-                    assert!(!outcome.compressed);
-                    assert!(outcome.reverted_low_gain);
-                }
-            }
+        if let Ok(outcome) = compress_file_wof(&revert_f, WofAlgorithm::Xpress4k, Some(99.9))
+            && let Some((fs, _)) = query_volume_fs_flags_by_handle(&revert_f)
+            && fs.eq_ignore_ascii_case("NTFS")
+        {
+            assert!(!outcome.compressed);
+            assert!(outcome.reverted_low_gain);
         }
 
         // Verify 20-byte `FSCTL_GET_EXTERNAL_BACKING` query parity on an LZX-compressed NTFS file.
-        if let Some((fs, _)) = query_volume_fs_flags_by_handle(&target) {
-            if fs.eq_ignore_ascii_case("NTFS") {
-                if let Ok(out) = compress_file_wof(&target, WofAlgorithm::Lzx, None) {
-                    if out.compressed {
-                        assert_eq!(
-                            query_wof_backing_state(&target),
-                            WofBackingState::WofBacked(WofAlgorithm::Lzx)
-                        );
-                        assert!(is_ntfs_or_wof_compressed(&target));
-                    }
-                }
-            }
+        if let Some((fs, _)) = query_volume_fs_flags_by_handle(&target)
+            && fs.eq_ignore_ascii_case("NTFS")
+            && let Ok(out) = compress_file_wof(&target, WofAlgorithm::Lzx, None)
+            && out.compressed
+        {
+            assert_eq!(
+                query_wof_backing_state(&target),
+                WofBackingState::WofBacked(WofAlgorithm::Lzx)
+            );
+            assert!(is_ntfs_or_wof_compressed(&target));
         }
 
         let summary = compress_tree_wof(

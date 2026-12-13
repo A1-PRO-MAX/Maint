@@ -67,7 +67,7 @@ pub(crate) fn handle_net_control_action(
             let cap = probe_capabilities(Some(main_dir), Some(out_dir));
             let sdir = current_network.resolved_proxy_setup_dir_in(main_dir);
             let net_path = maint_core::HomePaths::new(main_dir).network();
-            let normalized_port_map = maint_analytics::discovery::build_live_normalized_port_map(
+            let normalized_port_map = maint_observe::discovery::build_live_normalized_port_map(
                 current_network
                     .is_ports_configured()
                     .then_some(&current_network.ports),

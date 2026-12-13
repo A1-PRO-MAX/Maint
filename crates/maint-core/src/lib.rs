@@ -43,7 +43,6 @@ macro_rules! static_regex {
     }};
 }
 pub mod capabilities;
-pub mod changelog;
 pub mod config;
 pub mod config_plane;
 pub mod discovery;
@@ -54,10 +53,8 @@ pub mod lifecycle;
 pub mod logging;
 pub mod manual;
 pub mod math;
-pub mod mcp_contract;
 pub mod net_url;
 pub mod network_stacks;
-pub mod open_bus_contract;
 pub mod pal;
 pub mod pool;
 pub mod probe_ir;
@@ -73,26 +70,20 @@ pub mod utc_time;
 pub mod version;
 
 pub use arena::{
-    group_sorted_collisions, partition_duplicates_by, CompactName, FastBuildHasher, FastHashMap,
-    FastHashSet, GuardedTarget, InlineText, PathNodeId, PathTrieArena, StringInterner, SymId,
-    Unchecked, Validated,
+    CompactName, FastBuildHasher, FastHashMap, FastHashSet, GuardedTarget, InlineText, PathNodeId,
+    PathTrieArena, StringInterner, SymId, Unchecked, Validated, group_sorted_collisions,
+    partition_duplicates_by,
 };
 pub use capabilities::{
-    build_capability_registry, build_upgrade_ssot_files, init_maint_home,
-    init_maint_home_with_network, CapabilityRegistry, InitReport, NetworkInitMode,
-    NetworkManagementDisclosure, ProbeSnapshot, UpgradeSsotPlan,
-};
-pub use changelog::{
-    extract_version_section, lint_bilingual_changelogs, lint_changelog_text,
-    normalize_subsection_key, rewrite_unresolvable_doc_links_for_doc,
-    rewrite_unresolvable_doc_links_for_prod, ChangelogLintReport,
+    CapabilityRegistry, InitReport, NetworkInitMode, NetworkManagementDisclosure, ProbeSnapshot,
+    UpgradeSsotPlan, build_capability_registry, build_upgrade_ssot_files, init_maint_home,
+    init_maint_home_with_network,
 };
 pub use config::{
-    catalog, classify_observed_listener, detect_proxy_stack_for_process, expand_env_vars,
-    expand_home_and_env, normalize_win_path, ActionTier, AgentAdapterSpec, AgentCatalogOverrideCfg,
-    AppLogRetentionCfg, CatalogOverridesDoc, CleanBehaviorCfg, CleanCatalogOverrideCfg,
-    CliLeakCategoryRule, CompanionLivenessProbeSpec, CompanionSupervisorSpec,
-    CompanionWatchReloadCfg, ContextGovCfg, CustomCommandMeasureSpec, CustomProjectMarkerSpec,
+    ActionTier, AgentAdapterSpec, AgentCatalogOverrideCfg, AppLogRetentionCfg, CatalogOverridesDoc,
+    CleanBehaviorCfg, CleanCatalogOverrideCfg, CliLeakCategoryRule, CompanionLivenessProbeSpec,
+    CompanionSupervisorSpec, CompanionWatchReloadCfg, ContextGovCfg, CustomCommandMeasureSpec,
+    CustomProjectMarkerSpec, DEFAULT_CASCADE_NO_PROXY, DEFAULT_OUT_DIR, DEFAULT_WSL_PROXY_SCRIPT,
     DeployPipelineCfg, DetectedProxyEndpoint, DnsDohConfig, DnsHealthState, DocsContractCfg,
     DomainClassifierRuleSpec, ElevationRegistry, ElevationRegistryOverrideCfg,
     ExternalReadOnlySourceSpec, GovernanceMatrix, GovernanceMatrixOverrideCfg, HardwareGuardCfg,
@@ -103,17 +94,18 @@ pub use config::{
     PortsConfig, ProcessIsolationCfg, ProxySetupPaths, ProxyStackCatalogOverrideCfg,
     ProxyStackOverrideSpec, ProxyTransportKind, RepoPaths, RuntimeMonCfg, RuntimePoolsCfg,
     ScheduledTaskTemplateSpec, TaskEventTriggerSpec, TaskHealthPolicyCfg, TasksCatalogCfg,
-    TelemetryDigestCfg, ThirdPartyLogCfg, ToolchainProbeSpec, WslCleanRuleSpec, WslGovCfg,
-    DEFAULT_CASCADE_NO_PROXY, DEFAULT_OUT_DIR, DEFAULT_WSL_PROXY_SCRIPT,
+    TelemetryDigestCfg, ThirdPartyLogCfg, ToolchainProbeSpec, WslCleanRuleSpec, WslGovCfg, catalog,
+    classify_observed_listener, detect_proxy_stack_for_process, expand_env_vars,
+    expand_home_and_env, normalize_win_path,
 };
 pub use config_plane::{
-    build_domain_inventory, domain_spec, global_config_plane_pool, ConfigDomainFingerprints,
-    ConfigDomainId, ConfigDomainSpec, ConfigDomainStatusRow, ConfigPlanePool, ConfigPlaneSnapshot,
-    CoreHostView, DaemonRuntimeView, DomainGenerationSet, SessionsMemoryView, StorageGcView,
-    CONFIG_DOMAIN_SPECS,
+    CONFIG_DOMAIN_SPECS, ConfigDomainFingerprints, ConfigDomainId, ConfigDomainSpec,
+    ConfigDomainStatusRow, ConfigPlanePool, ConfigPlaneSnapshot, CoreHostView, DaemonRuntimeView,
+    DomainGenerationSet, SessionsMemoryView, StorageGcView, build_domain_inventory, domain_spec,
+    global_config_plane_pool,
 };
 pub use discovery::{
-    maint_exe_display, resolve_maint_home, resolve_out_dir_from_home, MaintHomeResolution,
+    MaintHomeResolution, maint_exe_display, resolve_maint_home, resolve_out_dir_from_home,
 };
 pub use error::{MaintError, MaintErrorEnvelope, Result};
 pub use exec_ctx::{ExecutionContext, ExposurePolicy, ExposureTier};
@@ -129,7 +121,9 @@ pub use lifecycle::{
     ReconcileAction, ReconcileStepInput,
 };
 pub use logging::{
-    append_raw, append_rotating_component_lines_locked, append_rotating_component_lines_with,
+    AppendComponentLogOpts, LogLevel, LogRuntimeSnapshot, MaintEvent, MaintEventMeta,
+    ThirdPartyComponentLog, TraceContext, TraceScope, UTC_COMPACT_ISO_FMT, append_raw,
+    append_rotating_component_lines_locked, append_rotating_component_lines_with,
     append_rotating_component_lines_with_cfg, append_third_party_component_log,
     component_source_scope, compress_file_to_gz, current_trace_context, enable_async_log_sink,
     enable_async_log_sink_with_policy, flush_async_log_sink, flush_pending_rotated_archives,
@@ -137,123 +131,102 @@ pub use logging::{
     format_utc_compact_iso, get_line_utc, is_third_party_component, log_metrics_snapshot,
     new_op_id, parse_utc_datetime, read_any_log_lines, rotate_log_file, shutdown_async_log_sink,
     utc_compact_iso_stamp, write_maint_event_meta_with, write_maint_event_meta_with_cfg,
-    write_maint_event_with, AppendComponentLogOpts, LogLevel, LogRuntimeSnapshot, MaintEvent,
-    MaintEventMeta, ThirdPartyComponentLog, TraceContext, TraceScope, UTC_COMPACT_ISO_FMT,
+    write_maint_event_with,
 };
 pub use manual::{
-    append_manual_history_line, archive_excess_history_entries, update_manual_snapshot_line,
-    validate_utf8_no_bom_nl,
+    append_manual_history_line, archive_excess_history_entries,
+    rewrite_unresolvable_doc_links_for_doc, rewrite_unresolvable_doc_links_for_prod,
+    update_manual_snapshot_line, validate_utf8_no_bom_nl,
 };
 pub use math::{
-    bytes_to_mb, fmt_commas_u64, fmt_commas_usd, format_utc_iso, is_ascii_uuid, now_iso_utc,
-    now_iso_utc_stack, percent_decode, quantile, round_n, select_top_k_unstable_by,
-    sort_by_f64_key, strip_exe_suffix, unix_secs_to_filetime_100ns, BoundedRing, BoundedTopK,
-    RunningStats, BYTES_PER_GIB, BYTES_PER_KIB, BYTES_PER_MIB, FILETIME_TICKS_PER_SEC,
-    UNIX_EPOCH_IN_FILETIME_SECS,
-};
-pub use mcp_contract::{
-    bound_mcp_response_payload, build_mcp_protocol_catalog_payload, build_output_schema,
-    build_redacted_error_envelope, canonical_open_bus_resource_templates,
-    canonical_open_bus_resources, canonical_tool_output_schema, dispatch_mcp_jsonrpc_with_ctx,
-    filter_mcp_tools, filter_mcp_tools_ref, format_mcp_resource_read_ok, format_mcp_tool_call_err,
-    format_mcp_tool_call_ok, mcp_catalog_entry, mcp_tool_cluster, negotiate_mcp_protocol_version,
-    parse_maint_resource_uri, project_mcp_tools, project_open_bus_tools_arc,
-    project_open_bus_tools_cached, redact_error_envelope, validate_clustered_action_args,
-    validate_reports_kind_section, McpBackendEngine, McpToolCallErr, McpToolCallResult,
-    McpToolCatalogEntry, McpToolCluster, McpToolProjection, ParsedMaintResourceUri,
-    ALL_MCP_CLUSTERS, MAX_MCP_RESPONSE_BYTES, MAX_MCP_STDIO_LINE_BYTES, MCP_TOOL_CATALOG,
-    SUPPORTED_MCP_LOG_LEVELS, SUPPORTED_MCP_VERSIONS,
+    BYTES_PER_GIB, BYTES_PER_KIB, BYTES_PER_MIB, BoundedRing, BoundedTopK, FILETIME_TICKS_PER_SEC,
+    RunningStats, UNIX_EPOCH_IN_FILETIME_SECS, bytes_to_mb, fmt_commas_u64, fmt_commas_usd,
+    format_utc_iso, is_ascii_uuid, now_iso_utc, now_iso_utc_stack, percent_decode, quantile,
+    round_n, select_top_k_unstable_by, sort_by_f64_key, strip_exe_suffix,
+    unix_secs_to_filetime_100ns,
 };
 pub use network_stacks::{
+    CidrPrefix, CidrRadixSet, CompiledNetworkStacks, DEFAULT_NETWORK_LKG_KEEP, DomainSuffixTrie,
+    LkgCompileRing, NETWORK_STACKS_SCHEMA, NetworkCompileSnapshot, NetworkEnvCaseMode,
+    NetworkEnvPolicySpec, NetworkLkgEntry, NetworkNoProxyMode, NetworkProcessAliasSpec,
+    NetworkRouteMode, NetworkRuleDelta, NetworkRuleProvenance, NetworkRuleSpec,
+    NetworkSnapshotDiff, NetworkStackConflict, NetworkStackSpec, NetworkStacksDoc, PbProxyConfig,
+    PbProxyRule, PortRangeSet, ProxyBridgeProfileDoc, ResolvedCompanionNetwork,
     analyze_compiled_rule_shadows, compile_network_snapshot, compile_network_stacks,
     diff_pb_profiles, load_admin_network_stacks, merge_network_stacks,
     resolve_all_companion_network_envs, resolve_companion_network_env,
     save_admin_network_stacks_local, validate_network_stack_spec, validate_network_stacks_doc,
-    CidrPrefix, CidrRadixSet, CompiledNetworkStacks, DomainSuffixTrie, LkgCompileRing,
-    NetworkCompileSnapshot, NetworkEnvCaseMode, NetworkEnvPolicySpec, NetworkLkgEntry,
-    NetworkNoProxyMode, NetworkProcessAliasSpec, NetworkRouteMode, NetworkRuleDelta,
-    NetworkRuleProvenance, NetworkRuleSpec, NetworkSnapshotDiff, NetworkStackConflict,
-    NetworkStackSpec, NetworkStacksDoc, PbProxyConfig, PbProxyRule, PortRangeSet,
-    ProxyBridgeProfileDoc, ResolvedCompanionNetwork, DEFAULT_NETWORK_LKG_KEEP,
-    NETWORK_STACKS_SCHEMA,
-};
-pub use open_bus_contract::{
-    OpenBusRouteSpec, CLOUD_EVENT_AUDIT_COMPLETED, CLOUD_EVENT_CONFIG_RELOADED,
-    CLOUD_EVENT_CONNECTED, CLOUD_EVENT_DIGEST_READY, CLOUD_EVENT_GC_COMPLETED,
-    CLOUD_EVENT_LOG_ALERT, CLOUD_EVENT_OVERRUN, CLOUD_EVENT_TYPES, OPEN_BUS_CLOUD_EVENT_TYPES,
-    OPEN_BUS_DISCOVERY_MCP_RESOURCES, OPEN_BUS_DISCOVERY_SCHEMA_VERSION, OPEN_BUS_PROTOCOLS,
-    OPEN_BUS_ROUTES,
 };
 pub use pal::{
-    kernel_probe_port, register_kernel_probe_port, ClockPort, DirEntryMeta, FileSystemPort,
-    KernelDirStats, KernelEntryInfo, KernelFileStat, KernelPathProbePort, LockPort, NoopLockPort,
-    StdFileSystemPort, StdKernelPathProbePort, SystemClockPort,
+    ClockPort, DirEntryMeta, FileSystemPort, KernelDirStats, KernelEntryInfo, KernelFileStat,
+    KernelPathProbePort, LockPort, NoopLockPort, PalBackendKind, PlatformPorts, StdFileSystemPort,
+    StdKernelPathProbePort, SystemClockPort, is_native_pal_initialized, kernel_probe_port,
+    platform_ports, register_kernel_probe_port, register_platform_ports,
 };
 pub use pool::{
+    AlignedU64Pool, BoundedLruCache, ByteBufferPool, CachedSnapshot, CompiledRegex,
+    ConfigSnapshotCache, ConfigSnapshotPool, CorePoolsSummary, ObjectPool, PathVecPool,
+    PolicySnapshot, PoolStats, PooledByteBuf, PooledGuard, RegexPool, U16ScratchPool,
     active_guard_pool_hints, all_core_pool_stats, apply_json_pointer_value, aux_configs_sig,
     cached_agent_catalog, cached_logging_policy, global_agent_catalog_cache,
     global_aligned_u64_pool, global_io_buffer_pool, global_logging_policy_cache,
     global_path_vec_pool, global_policy_pool, global_regex_pool, global_u16_scratch_pool,
     invalidate_aux_config_caches, read_json_pointer_value, remove_json_pointer_value,
     reset_config_local_overlay, scope_map_bounded, set_guard_pool_hints,
-    update_config_local_overlay, update_policy_local_overlay, AlignedU64Pool, BoundedLruCache,
-    ByteBufferPool, CachedSnapshot, CompiledRegex, ConfigSnapshotCache, ConfigSnapshotPool,
-    CorePoolsSummary, ObjectPool, PathVecPool, PolicySnapshot, PoolStats, PooledByteBuf,
-    PooledGuard, RegexPool, U16ScratchPool,
+    update_config_local_overlay, update_policy_local_overlay,
 };
 pub use probe_ir::{
-    evaluate_rule_matcher_pure, evaluate_rule_matcher_pure_with_opts, MatchedLeaf, ProbeEvaluation,
-    ProbeProjection, RuleEvalOpts, RuleEvaluatorPort,
+    MatchedLeaf, ProbeEvaluation, ProbeProjection, RuleEvalOpts, RuleEvaluatorPort,
+    evaluate_rule_matcher_pure, evaluate_rule_matcher_pure_with_opts,
 };
 pub use redaction::{
     anomaly_domain, anomaly_signature, domain_hint_cmd, event_sig_id, event_signature,
     redact_json_value, redact_text, redact_text_cow, redact_user_paths_cow, sha1_hex8,
 };
 pub use release_report::{
-    append_deployment_ledger_jsonl, parse_deployment_ledger, render_deployments_index_markdown,
-    DeploymentLedgerEntry,
+    DeploymentLedgerEntry, append_deployment_ledger_jsonl, parse_deployment_ledger,
+    render_deployments_index_markdown,
 };
 pub use rules::{
-    builtin_recognition_zones, capability_satisfied, eval_aged_entries, eval_keep_newest_subdirs,
-    eval_versioned_subdirs, eval_zombie_empty_dirs, glob_match_ci, glob_match_relpath_ci,
-    is_shallow_system_root, is_valid_registry_id, merge_rule_specs, merge_zone_specs,
-    resolve_origin_path, should_activate_rule_detect, validate_matcher_spec,
-    validate_zones_and_rules, validate_zones_rules_and_autogc, AcPatternMatcher,
-    AutoGcPathRuleSpec, HostPathEnv, PathOriginSpec, RecognitionZoneSpec, RegisteredRuleSpec,
-    RuleMatcherSpec, SCHED_NON_FAILURE_CODES, ZONE_AI_AGENTS, ZONE_CACHES_BLINDSPOT,
-    ZONE_DEV_DRIVE, ZONE_OS_TEMP,
+    AcPatternMatcher, AutoGcPathRuleSpec, HostPathEnv, PathOriginSpec, RecognitionZoneSpec,
+    RegisteredRuleSpec, RuleMatcherSpec, SCHED_NON_FAILURE_CODES, ZONE_AI_AGENTS,
+    ZONE_CACHES_BLINDSPOT, ZONE_DEV_DRIVE, ZONE_OS_TEMP, builtin_recognition_zones,
+    capability_satisfied, eval_aged_entries, eval_keep_newest_subdirs, eval_versioned_subdirs,
+    eval_zombie_empty_dirs, glob_match_ci, glob_match_relpath_ci, is_shallow_system_root,
+    is_valid_registry_id, merge_rule_specs, merge_zone_specs, resolve_origin_path,
+    should_activate_rule_detect, validate_matcher_spec, validate_zones_and_rules,
+    validate_zones_rules_and_autogc,
 };
-pub use store::{read_tail_lines, write_capped_lines, RollingStore};
+pub use store::{RollingStore, read_tail_lines, write_capped_lines};
 #[cfg(any(test, feature = "testing"))]
 pub use stream::VecStreamSink;
 pub use stream::{
-    emit_stream_envelope, emit_stream_error, emit_typed_frame, format_ndjson_frame_redacted,
-    NdjsonFrameV1, NdjsonWriterSink, OwnedNdjsonFrameV1, StreamFrameKind, StreamSink,
-    STREAM_SCHEMA_V1,
+    NdjsonFrameV1, NdjsonWriterSink, OwnedNdjsonFrameV1, STREAM_SCHEMA_V1, StreamFrameKind,
+    StreamSink, emit_stream_envelope, emit_stream_error, emit_typed_frame,
+    format_ndjson_frame_redacted,
 };
 pub use sync::{
-    camel_to_snake_key, contains_ignore_ascii_case, contains_local_file_uri,
-    extract_zip_archive_safe, find_repo_root_near, is_safe_op_id, lexically_normalize_abs,
-    named_mutex_key, path_mutex_name, read_json_no_bom, read_utf8_no_bom, sha256_bytes_raw,
-    sha256_file_raw, sha256_hex_bytes, sha256_hex_file, sha256_parts_hex_buf, sha256_reader_raw,
-    starts_with_ignore_ascii_case, strip_utf8_bom, sweep_stale_sync_artifacts,
+    TempStageDir, ZipExtractLimits, camel_to_snake_key, contains_ignore_ascii_case,
+    contains_local_file_uri, extract_zip_archive_safe, find_repo_root_near, is_safe_op_id,
+    lexically_normalize_abs, named_mutex_key, path_mutex_name, read_json_no_bom, read_utf8_no_bom,
+    sha256_bytes_raw, sha256_file_raw, sha256_hex_bytes, sha256_hex_file, sha256_parts_hex_buf,
+    sha256_reader_raw, starts_with_ignore_ascii_case, strip_utf8_bom, sweep_stale_sync_artifacts,
     sweep_stale_sync_artifacts_in, truncate_chars_ellipsis, write_atomic_utf8, write_json_atomic,
-    TempStageDir, ZipExtractLimits,
 };
 pub use third_party::effective_policy_with_user_extensions;
 pub use third_party::{
+    CompanionPauseState, THIRD_PARTY_EXTENSIONS_SCHEMA, ThirdPartyExtensionsDoc,
     build_extension_topology, clear_companion_pause_flag, is_reserved_core_task_path,
     load_third_party_extensions, merge_user_extensions_into_policy, save_third_party_extensions,
     validate_third_party_doc, validate_third_party_safe_companion, validate_third_party_safe_task,
-    validate_third_party_safe_task_with_policy, write_companion_pause_flag, CompanionPauseState,
-    ThirdPartyExtensionsDoc, THIRD_PARTY_EXTENSIONS_SCHEMA,
+    validate_third_party_safe_task_with_policy, write_companion_pause_flag,
 };
 pub use tz_state::{
-    dedup_semicolon_list, parse_geoip_json, ExitInfo, TzSwitchDecision, TzSwitchStabilizer,
+    ExitInfo, TzSwitchDecision, TzSwitchStabilizer, dedup_semicolon_list, parse_geoip_json,
 };
 pub use utc_time::{
-    format_local_rfc3339_from_civil, parse_rfc3339, CivilDate, CivilDateTime, OffsetDateTime,
-    TimeDelta, UtcTimestamp, Weekday,
+    CivilDate, CivilDateTime, OffsetDateTime, TimeDelta, UtcTimestamp, Weekday,
+    format_local_rfc3339_from_civil, parse_rfc3339,
 };
 pub use version::SemVer3;
 
@@ -362,9 +335,10 @@ mod tests {
         assert!(pol.is_ancestor_of_protected(Path::new(r"C:\")));
         assert!(pol.ensure_safe_to_delete_tree(Path::new(r"C:\")).is_err());
         assert!(pol.ensure_safe_to_delete_tree(Path::new(r"R:\")).is_err());
-        assert!(pol
-            .ensure_safe_to_delete_tree(Path::new(r"R:\cargo-build\abc"))
-            .is_ok());
+        assert!(
+            pol.ensure_safe_to_delete_tree(Path::new(r"R:\cargo-build\abc"))
+                .is_ok()
+        );
     }
 
     #[test]

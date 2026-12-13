@@ -145,6 +145,51 @@ pub fn inspect_and_vacuum_sqlite(opts: &SqliteMaintOpts) -> Result<SqliteMaintRe
     })
 }
 
+/// Prune `event` table inside any enabled SQLite conversation DB (`A5`) while strictly preserving `session`/`message`/`part` (R6).
+pub fn prune_sqlite_event_table(
+    db_path: &std::path::Path,
+    dry_run: bool,
+) -> Result<(u64, u64, u64, bool)> {
+    if !db_path.is_file() {
+        return Ok((0, 0, 0, true));
+    }
+    let before_bytes = db_path.metadata().map(|m| m.len()).unwrap_or(0);
+    let flags = if dry_run {
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX
+    } else {
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX
+    };
+    let con = rusqlite::Connection::open_with_flags(db_path, flags)
+        .map_err(|e| maint_core::MaintError::InvalidConfig(e.to_string()))?;
+    let _ = con.busy_timeout(std::time::Duration::from_millis(
+        maint_core::config::catalog::DEFAULT_SQLITE_BUSY_TIMEOUT_MS,
+    ));
+    let event_cnt: i64 = con
+        .query_row("SELECT COUNT(*) FROM event", [], |r| r.get(0))
+        .unwrap_or(0);
+    if event_cnt <= 0 || dry_run {
+        return Ok((
+            u64::try_from(event_cnt).unwrap_or(0),
+            before_bytes,
+            before_bytes,
+            true,
+        ));
+    }
+    con.execute_batch("DELETE FROM event; VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")
+        .map_err(|e| maint_core::MaintError::InvalidConfig(e.to_string()))?;
+    let integrity: String = con
+        .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+        .unwrap_or_else(|_| "error".to_owned());
+    drop(con);
+    let after_bytes = db_path.metadata().map(|m| m.len()).unwrap_or(before_bytes);
+    Ok((
+        u64::try_from(event_cnt).unwrap_or(0),
+        before_bytes,
+        after_bytes,
+        integrity.eq_ignore_ascii_case("ok"),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -165,12 +210,13 @@ mod tests {
                     )
                     .is_ok());
                 for i in 0..800 {
-                    assert!(c
-                        .execute(
+                    assert!(
+                        c.execute(
                             "INSERT INTO items(id, body) VALUES (?1, ?2)",
                             rusqlite::params![i, "x".repeat(512)]
                         )
-                        .is_ok());
+                        .is_ok()
+                    );
                 }
                 assert!(c.execute("DELETE FROM items WHERE id >= 80", []).is_ok());
             }
@@ -210,5 +256,52 @@ mod tests {
             );
             assert_eq!(l.after_freelist_pct, 0.0);
         }
+    }
+
+    #[test]
+    fn prune_sqlite_event_table_deletes_only_events_and_keeps_sessions() {
+        let Ok(td) = tempfile::tempdir() else {
+            return;
+        };
+        let dbp = td.path().join("opencode.db");
+        let Ok(con) = rusqlite::Connection::open(&dbp) else {
+            return;
+        };
+        assert!(
+            con.execute_batch(
+                "CREATE TABLE session (id TEXT PRIMARY KEY, title TEXT);
+                 CREATE TABLE event (id INTEGER PRIMARY KEY, payload TEXT);
+                 INSERT INTO session VALUES ('ses_1', 'keep me');
+                 INSERT INTO event (payload) VALUES ('evt_a'), ('evt_b');",
+            )
+            .is_ok()
+        );
+        drop(con);
+
+        let dry = prune_sqlite_event_table(&dbp, true);
+        assert!(dry.is_ok());
+        if let Ok((cnt, _, _, ok)) = dry {
+            assert_eq!(cnt, 2);
+            assert!(ok);
+        }
+
+        let exec = prune_sqlite_event_table(&dbp, false);
+        assert!(exec.is_ok());
+        if let Ok((cnt, _, _, ok)) = exec {
+            assert_eq!(cnt, 2);
+            assert!(ok);
+        }
+
+        let Ok(verify_con) = rusqlite::Connection::open(&dbp) else {
+            return;
+        };
+        let ev_left: i64 = verify_con
+            .query_row("SELECT COUNT(*) FROM event", [], |r| r.get(0))
+            .unwrap_or(-1);
+        let sess_left: i64 = verify_con
+            .query_row("SELECT COUNT(*) FROM session", [], |r| r.get(0))
+            .unwrap_or(-1);
+        assert_eq!(ev_left, 0);
+        assert_eq!(sess_left, 1);
     }
 }

@@ -318,19 +318,19 @@ impl ProcessIsolationCfg {
     }
 
     pub fn validate(&self, comp_id: &str) -> Result<()> {
-        if let Some(pct) = self.cpu_rate_pct {
-            if pct == 0 || pct > 100 {
-                return Err(MaintError::InvalidConfig(format!(
-                    "companion_supervisors[`{comp_id}`].isolation.cpu_rate_pct must be 1..=100 (got {pct})"
-                )));
-            }
+        if let Some(pct) = self.cpu_rate_pct
+            && (pct == 0 || pct > 100)
+        {
+            return Err(MaintError::InvalidConfig(format!(
+                "companion_supervisors[`{comp_id}`].isolation.cpu_rate_pct must be 1..=100 (got {pct})"
+            )));
         }
-        if let Some(mem) = self.memory_limit_mb {
-            if mem < 16 {
-                return Err(MaintError::InvalidConfig(format!(
-                    "companion_supervisors[`{comp_id}`].isolation.memory_limit_mb must be >= 16 (got {mem})"
-                )));
-            }
+        if let Some(mem) = self.memory_limit_mb
+            && mem < 16
+        {
+            return Err(MaintError::InvalidConfig(format!(
+                "companion_supervisors[`{comp_id}`].isolation.memory_limit_mb must be >= 16 (got {mem})"
+            )));
         }
         Ok(())
     }
@@ -447,11 +447,7 @@ impl CompanionSupervisorSpec {
     #[must_use]
     pub fn resolved_owner(&self) -> &str {
         let o = self.owner.trim();
-        if o.is_empty() {
-            self.id.trim()
-        } else {
-            o
-        }
+        if o.is_empty() { self.id.trim() } else { o }
     }
 
     #[must_use]
@@ -627,13 +623,14 @@ impl CompanionSupervisorSpec {
         if let Some(ref wr) = self.watch_reload {
             wr.validate(&self.id)?;
         }
-        if let Some(ref nsid) = self.network_stack_id {
-            if !nsid.trim().is_empty() && !crate::rules::is_valid_registry_id(nsid.trim()) {
-                return Err(MaintError::InvalidConfig(format!(
-                    "companion_supervisors[`{}`].network_stack_id `{}` invalid (allowed: [A-Za-z0-9_-])",
-                    self.id, nsid
-                )));
-            }
+        if let Some(ref nsid) = self.network_stack_id
+            && !nsid.trim().is_empty()
+            && !crate::rules::is_valid_registry_id(nsid.trim())
+        {
+            return Err(MaintError::InvalidConfig(format!(
+                "companion_supervisors[`{}`].network_stack_id `{}` invalid (allowed: [A-Za-z0-9_-])",
+                self.id, nsid
+            )));
         }
         if let Some(ref sp) = self.startup_probe {
             sp.validate(&format!(

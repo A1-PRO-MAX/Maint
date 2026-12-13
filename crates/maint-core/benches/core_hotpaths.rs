@@ -177,20 +177,6 @@ fn main() {
         ok
     });
 
-    runner.run("mcp_contract_project_tools", 5, 30, || {
-        let std_tools = maint_core::project_mcp_tools(maint_core::McpToolProjection::Stdio {
-            is_core_profile: false,
-            expose_mutations: true,
-            expose_extensions: true,
-            default_dry_run: false,
-            summary_only_plans: false,
-            inspect_targets: &["capabilities", "telemetry_discovery", "daemons"],
-        });
-        let ro_tools =
-            maint_core::project_mcp_tools(maint_core::McpToolProjection::OpenBusReadOnly);
-        std_tools.as_array().map_or(0, Vec::len) + ro_tools.as_array().map_or(0, Vec::len)
-    });
-
     runner.run("ndjson_stream_sink_256_frames", 3, 25, || {
         use maint_core::{NdjsonWriterSink, StreamFrameKind, StreamSink};
         let buf: Vec<u8> = Vec::with_capacity(64 * 1024);

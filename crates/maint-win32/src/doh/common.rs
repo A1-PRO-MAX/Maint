@@ -1,12 +1,12 @@
 use crate::constants::{
     REG_LFSVC_SERVICE_SUBKEY, REG_LOCATION_CONSENT_SUBKEY, REG_TCPIP6_PARAMS_SUBKEY,
 };
+use crate::network_win::{
+    NetworkAdapterInfo, probe_dns_udp_server, query_active_adapters,
+    query_best_ipv4_interface_index,
+};
 #[cfg(feature = "win32-firewall")]
 use crate::network_win::{delete_firewall_rule, set_firewall_rule_remote_addresses};
-use crate::network_win::{
-    probe_dns_udp_server, query_active_adapters, query_best_ipv4_interface_index,
-    NetworkAdapterInfo,
-};
 
 #[cfg(not(feature = "win32-firewall"))]
 #[inline]
@@ -30,8 +30,8 @@ use maint_core::sync::write_atomic_utf8;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::Path;
-use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_READ, KEY_WRITE};
 use winreg::RegKey;
+use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_READ, KEY_WRITE};
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
@@ -272,20 +272,20 @@ pub fn apply_proxy_hardening_with(net_cfg: &NetworkProfileCfg) -> Result<Vec<Str
         }
         let loc_svc = net_cfg.doh_policy.resolved_location_service_name();
         let _ = crate::network_win::set_service_demand_start(loc_svc);
-        if loc_svc.eq_ignore_ascii_case("lfsvc") {
-            if let Ok(lf) = hklm.open_subkey_with_flags(REG_LFSVC_SERVICE_SUBKEY, KEY_WRITE) {
-                let _ = lf.set_value("Start", &3u32);
-            }
+        if loc_svc.eq_ignore_ascii_case("lfsvc")
+            && let Ok(lf) = hklm.open_subkey_with_flags(REG_LFSVC_SERVICE_SUBKEY, KEY_WRITE)
+        {
+            let _ = lf.set_value("Start", &3u32);
         }
         let _ = crate::network_win::start_service_by_name(loc_svc);
     }
-    if let Some(disabled_components) = net_cfg.supervisor_policy.tcpip6_disabled_components {
-        if let Ok((t6, _)) = hklm.create_subkey(REG_TCPIP6_PARAMS_SUBKEY) {
-            let _ = t6.set_value("DisabledComponents", &disabled_components);
-            notes.push(format!(
-                "Tcpip6 DisabledComponents=0x{disabled_components:x} ({disabled_components})"
-            ));
-        }
+    if let Some(disabled_components) = net_cfg.supervisor_policy.tcpip6_disabled_components
+        && let Ok((t6, _)) = hklm.create_subkey(REG_TCPIP6_PARAMS_SUBKEY)
+    {
+        let _ = t6.set_value("DisabledComponents", &disabled_components);
+        notes.push(format!(
+            "Tcpip6 DisabledComponents=0x{disabled_components:x} ({disabled_components})"
+        ));
     }
     for rule_name in &net_cfg.supervisor_policy.cleanup_firewall_rules {
         if !rule_name.trim().is_empty() {
@@ -423,10 +423,10 @@ pub fn remove_wsl_portproxy_with(wsl_port: u16, sup: &SupervisorPolicyCfg) -> (b
 
 pub(super) fn find_primary_adapter() -> Option<NetworkAdapterInfo> {
     let adapters = query_active_adapters();
-    if let Some(best_idx) = query_best_ipv4_interface_index() {
-        if let Some(found) = adapters.iter().find(|a| a.if_index == best_idx) {
-            return Some(found.clone());
-        }
+    if let Some(best_idx) = query_best_ipv4_interface_index()
+        && let Some(found) = adapters.iter().find(|a| a.if_index == best_idx)
+    {
+        return Some(found.clone());
     }
     adapters.into_iter().next()
 }

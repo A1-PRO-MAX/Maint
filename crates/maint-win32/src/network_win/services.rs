@@ -1,18 +1,18 @@
-use crate::os_env::{to_wide_nul as to_wide_null, ScHandleGuard};
+use crate::os_env::{ScHandleGuard, to_wide_nul as to_wide_null};
 use crate::sync::NamedEvent;
 use maint_core::error::{MaintError, Result};
 use std::ffi::c_void;
 use std::sync::Arc;
 use windows_sys::Win32::Foundation::{GetLastError, HANDLE};
 use windows_sys::Win32::NetworkManagement::IpHelper::{
-    CancelMibChangeNotify2, NotifyIpInterfaceChange, MIB_IPINTERFACE_ROW, MIB_NOTIFICATION_TYPE,
+    CancelMibChangeNotify2, MIB_IPINTERFACE_ROW, MIB_NOTIFICATION_TYPE, NotifyIpInterfaceChange,
 };
 use windows_sys::Win32::Networking::WinSock::AF_UNSPEC;
 use windows_sys::Win32::System::Services::{
-    ControlService, OpenSCManagerW, OpenServiceW, QueryServiceStatusEx, StartServiceW,
-    SC_MANAGER_CONNECT, SC_STATUS_PROCESS_INFO, SERVICE_CONTROL_STOP, SERVICE_QUERY_STATUS,
-    SERVICE_RUNNING, SERVICE_START, SERVICE_START_PENDING, SERVICE_STATUS, SERVICE_STATUS_PROCESS,
-    SERVICE_STOP, SERVICE_STOPPED, SERVICE_STOP_PENDING,
+    ControlService, OpenSCManagerW, OpenServiceW, QueryServiceStatusEx, SC_MANAGER_CONNECT,
+    SC_STATUS_PROCESS_INFO, SERVICE_CONTROL_STOP, SERVICE_QUERY_STATUS, SERVICE_RUNNING,
+    SERVICE_START, SERVICE_START_PENDING, SERVICE_STATUS, SERVICE_STATUS_PROCESS, SERVICE_STOP,
+    SERVICE_STOP_PENDING, SERVICE_STOPPED, StartServiceW,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -303,10 +303,12 @@ mod tests {
             query_service_state("MaintNonExistentServiceTest123"),
             WinServiceState::Missing
         );
-        assert!(ScopedServicePauseGuard::pause_allowlisted(
-            "non_allowlisted_service_name",
-            std::time::Duration::from_millis(50)
-        )
-        .is_none());
+        assert!(
+            ScopedServicePauseGuard::pause_allowlisted(
+                "non_allowlisted_service_name",
+                std::time::Duration::from_millis(50)
+            )
+            .is_none()
+        );
     }
 }

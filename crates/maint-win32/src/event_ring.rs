@@ -225,11 +225,7 @@ pub fn query_qpc_ticks() -> u64 {
     let mut c = 0i64;
     // SAFETY: stack-local `i64` out pointer for Win32 `QueryPerformanceCounter`.
     let ok = unsafe { QueryPerformanceCounter(&mut c) };
-    if ok != 0 && c > 0 {
-        c as u64
-    } else {
-        0
-    }
+    if ok != 0 && c > 0 { c as u64 } else { 0 }
 }
 
 #[cfg(test)]

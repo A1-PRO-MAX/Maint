@@ -1,11 +1,11 @@
 use crate::memory_pdh::{query_pid_exe_path, query_process_command_line, snapshot_processes_soa};
 use crate::sync::{NamedEvent, NamedMutex};
-use maint_core::config::catalog;
 use maint_core::config::Policy;
+use maint_core::config::catalog;
 use maint_core::error::Result;
 use maint_core::sync::read_json_no_bom;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Arc;
 

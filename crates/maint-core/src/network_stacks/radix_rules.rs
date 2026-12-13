@@ -326,11 +326,11 @@ impl PortRangeSet {
         raw_iv.sort_unstable();
         let mut merged: Vec<(u16, u16)> = Vec::with_capacity(raw_iv.len());
         for (lo, hi) in raw_iv {
-            if let Some(last) = merged.last_mut() {
-                if lo <= last.1.saturating_add(1) {
-                    last.1 = last.1.max(hi);
-                    continue;
-                }
+            if let Some(last) = merged.last_mut()
+                && lo <= last.1.saturating_add(1)
+            {
+                last.1 = last.1.max(hi);
+                continue;
             }
             merged.push((lo, hi));
         }
@@ -555,9 +555,11 @@ mod tests {
     fn cidr_domain_and_port_matchers_detect_shadowed_rules() {
         let cidr_broad = CidrPrefix::parse_host_spec("10.0.0.0/8");
         let cidr_narrow = CidrPrefix::parse_host_spec("10.10.1.5");
-        assert!(cidr_broad
-            .zip(cidr_narrow)
-            .is_some_and(|(b, n)| b.contains(&n) && !n.contains(&b)));
+        assert!(
+            cidr_broad
+                .zip(cidr_narrow)
+                .is_some_and(|(b, n)| b.contains(&n) && !n.contains(&b))
+        );
 
         let dom_broad = DomainSuffixTrie::from_pb_list("*.qq.com");
         let dom_narrow = DomainSuffixTrie::from_pb_list("bot.qq.com");

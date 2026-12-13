@@ -3,8 +3,8 @@ use maint_core::CompactName;
 use std::path::Path;
 use windows_sys::Win32::Foundation::{ERROR_MORE_DATA, ERROR_SUCCESS};
 use windows_sys::Win32::System::RestartManager::{
-    RmEndSession, RmGetList, RmRegisterResources, RmStartSession, CCH_RM_SESSION_KEY,
-    RM_PROCESS_INFO,
+    CCH_RM_SESSION_KEY, RM_PROCESS_INFO, RmEndSession, RmGetList, RmRegisterResources,
+    RmStartSession,
 };
 
 /// Process/service holding an open file handle as reported by Windows Restart Manager (`rstrtmgr.dll`).

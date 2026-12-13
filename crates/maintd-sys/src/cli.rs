@@ -44,7 +44,7 @@ impl Args {
                     out.main_dir = Some(PathBuf::from(v));
                 }
                 "-V" | "--version" => {
-                    return Err(format!("maintd-sys {}", env!("CARGO_PKG_VERSION")))
+                    return Err(format!("maintd-sys {}", env!("CARGO_PKG_VERSION")));
                 }
                 "-h" | "--help" => {
                     return Err("maintd-sys [--once] [--skip-doh] [--bg-doh-nudge] [--root-dir PATH] [--home PATH]".to_owned());
@@ -135,12 +135,16 @@ mod tests {
             assert_eq!(a.root_dir.as_deref(), Some(Path::new(r"C:\Proxy")));
         }
 
-        assert!(Args::try_parse_from(["maintd-sys.exe", "-V"])
-            .err()
-            .is_some_and(|e| e.contains("maintd-sys")));
-        assert!(Args::try_parse_from(["maintd-sys.exe", "-h"])
-            .err()
-            .is_some_and(|e| e.contains("--bg-doh-nudge")));
+        assert!(
+            Args::try_parse_from(["maintd-sys.exe", "-V"])
+                .err()
+                .is_some_and(|e| e.contains("maintd-sys"))
+        );
+        assert!(
+            Args::try_parse_from(["maintd-sys.exe", "-h"])
+                .err()
+                .is_some_and(|e| e.contains("--bg-doh-nudge"))
+        );
         assert!(Args::try_parse_from(["maintd-sys.exe", "--root-dir"]).is_err());
         assert!(Args::try_parse_from(["maintd-sys.exe", "--invalid"]).is_err());
 

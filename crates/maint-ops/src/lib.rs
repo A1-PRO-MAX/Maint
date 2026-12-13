@@ -9,6 +9,7 @@ pub mod deploy;
 pub mod manual;
 pub mod mcp;
 pub mod net_stacks;
+pub mod services;
 pub mod tasks;
 pub mod uac_worker;
 pub mod verify;

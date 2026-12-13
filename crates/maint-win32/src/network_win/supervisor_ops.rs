@@ -1,28 +1,28 @@
 //! High-IL proxy bridge supervision, TCP stack tuning, packet driver management, and DoH guard worker helpers.
 
-use crate::doh::{ensure_doh_tick_for_network, DohPaths};
+use crate::doh::{DohPaths, ensure_doh_tick_for_network};
 use crate::memory_pdh::{any_process_matches_ci, terminate_process_pid};
 use crate::network_win::{
-    query_service_state, start_service_by_name, IpInterfaceWatcher, WinServiceState,
+    IpInterfaceWatcher, WinServiceState, query_service_state, start_service_by_name,
 };
 use crate::sync::NamedEvent;
 use crate::sys_info::stop_requested;
-use maint_core::config::{expand_env_vars, NetworkConfig, SupervisorPolicyCfg};
+use maint_core::config::{NetworkConfig, SupervisorPolicyCfg, expand_env_vars};
 use maint_core::config_plane::global_config_plane_pool;
 use maint_core::logging::{
-    append_rotating_component_lines_locked, append_rotating_component_lines_with, rotate_log_file,
-    AppendComponentLogOpts,
+    AppendComponentLogOpts, append_rotating_component_lines_locked,
+    append_rotating_component_lines_with, rotate_log_file,
 };
 use maint_core::sync::{read_json_no_bom, sha256_hex_bytes, write_atomic_utf8};
-use maint_core::{sha256_hex_file, ProxyBridgeProfileDoc};
+use maint_core::{ProxyBridgeProfileDoc, sha256_hex_file};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
-use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_READ, KEY_WRITE};
 use winreg::RegKey;
+use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_READ, KEY_WRITE};
 
 pub fn append_svc_log(log_path: &Path, level: &str, msg: &str) {
     append_rotating_component_lines_locked(
@@ -349,7 +349,7 @@ pub fn spawn_bridge_with_spec(
 }
 
 pub fn stop_all_bridges(child: &mut Option<Child>, extra_pids: &[u32]) {
-    if let Some(ref mut ch) = child {
+    if let Some(ch) = child {
         let _ = ch.kill();
         let _ = ch.wait();
     }

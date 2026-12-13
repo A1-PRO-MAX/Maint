@@ -1,20 +1,20 @@
 use super::helpers::sql_val_to_f64;
 use crate::antigravity::{
-    dir_stats_full, join_native_rel, magpie_gob_matches_sqlite_session, mb_f, stat_file_ntfs,
-    AgentCandidates, AgentStats, SessionIndexRow,
+    AgentCandidates, AgentStats, SessionIndexRow, dir_stats_full, join_native_rel,
+    magpie_gob_matches_sqlite_session, mb_f, stat_file_ntfs,
 };
 use crate::catalog::{DbCacheEntry, DistillCacheEntry};
 use crate::core::{
-    compact_dialogue_turns, extract_engineering_artifacts, infer_workspace_from_text_slices_with,
-    infer_workspace_from_texts_with, redact_secret_text, strip_boilerplate, summarize_tool_call,
-    write_distilled_gz, DistilledDigest, DistilledTokens, ExtractArtifactsInput, RawTurn,
-    WorkspaceNormCfg, DISTILL_SCHEMA_VERSION,
+    DISTILL_SCHEMA_VERSION, DistilledDigest, DistilledTokens, ExtractArtifactsInput, RawTurn,
+    WorkspaceNormCfg, compact_dialogue_turns, extract_engineering_artifacts,
+    infer_workspace_from_text_slices_with, infer_workspace_from_texts_with, redact_secret_text,
+    strip_boilerplate, summarize_tool_call, write_distilled_gz,
 };
-use crate::usage_ledger::{now_unix_secs, LedgerSessionTokens};
-use maint_core::math::round_n;
-use maint_core::net_url::sanitize_path_component;
+use crate::usage_ledger::{LedgerSessionTokens, now_unix_secs};
 use maint_core::FastHashMap;
 use maint_core::UtcTimestamp;
+use maint_core::math::round_n;
+use maint_core::net_url::sanitize_path_component;
 use serde::Deserialize;
 use serde_json::Value;
 use std::borrow::Cow;
@@ -174,8 +174,8 @@ pub fn collect_sqlite_opencode_or_zcode(
                 rusqlite::types::Value,
             );
             let mut sess_rows: Vec<SRow> = Vec::new();
-            if let Ok(mut st) = con.prepare(&sel) {
-                if let Ok(iter) = st.query_map([], |r| {
+            if let Ok(mut st) = con.prepare(&sel)
+                && let Ok(iter) = st.query_map([], |r| {
                     Ok((
                         r.get(0)?,
                         r.get(1)?,
@@ -186,9 +186,9 @@ pub fn collect_sqlite_opencode_or_zcode(
                         r.get(6)?,
                         r.get(7)?,
                     ))
-                }) {
-                    sess_rows.extend(iter.flatten());
-                }
+                })
+            {
+                sess_rows.extend(iter.flatten());
             }
             let div = sess_rows.len().max(1) as u64;
             let avg_db_per_sess = dl / div;
@@ -243,25 +243,22 @@ pub fn collect_sqlite_opencode_or_zcode(
                     let mut msg_roles: HashMap<String, String> = HashMap::new();
                     if let Ok(mut ms) = con.prepare_cached(
                         "SELECT id, data FROM message WHERE session_id = ?1 ORDER BY time_created",
-                    ) {
-                        if let Ok(miter) = ms.query_map([&sid_s], |r| {
-                            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
-                        }) {
-                            for (mid, mdata) in miter.flatten() {
-                                if let Some(mo) = mdata
-                                    .as_deref()
-                                    .and_then(|s| serde_json::from_str::<SqliteMsgRole<'_>>(s).ok())
-                                {
-                                    msg_roles
-                                        .insert(mid, mo.role.as_deref().unwrap_or("").to_owned());
-                                }
+                    ) && let Ok(miter) = ms.query_map([&sid_s], |r| {
+                        Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+                    }) {
+                        for (mid, mdata) in miter.flatten() {
+                            if let Some(mo) = mdata
+                                .as_deref()
+                                .and_then(|s| serde_json::from_str::<SqliteMsgRole<'_>>(s).ok())
+                            {
+                                msg_roles.insert(mid, mo.role.as_deref().unwrap_or("").to_owned());
                             }
                         }
                     }
                     if let Ok(mut ps) = con.prepare_cached(
                         "SELECT message_id, data FROM part WHERE session_id = ?1 ORDER BY time_created",
-                    ) {
-                        if let Ok(piter) = ps.query_map([&sid_s], |r| {
+                    )
+                        && let Ok(piter) = ps.query_map([&sid_s], |r| {
                             Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
                         }) {
                             for (mid, pdata) in piter.flatten() {
@@ -330,7 +327,6 @@ pub fn collect_sqlite_opencode_or_zcode(
                                 }
                             }
                         }
-                    }
 
                     let a_t = a_msgs.len().saturating_sub(6);
                     let exp = if dir_str.is_empty() {
@@ -478,21 +474,21 @@ pub fn collect_sqlite_opencode_or_zcode(
         }
     }
 
-    if let Some(rd_dir) = ctx.rollout_dir {
-        if let Ok(rd) = std::fs::read_dir(rd_dir) {
-            for ent in rd.flatten() {
-                let p = ent.path();
-                let nm = ent.file_name().to_string_lossy().into_owned();
-                if p.is_file() && nm.starts_with("model-io-") && nm.ends_with(".jsonl") {
-                    let (rl, rp, rc, rmt) = stat_file_ntfs(&p);
-                    let age_r = (now_ts - rmt) / 86_400.0;
-                    if age_r >= 14.0 {
-                        cands.zcode_rollout_files.push(p.display().to_string());
-                        cands.zcode_rollout_bytes += rp;
-                    } else if age_r >= ctx.comp_days as f64 && !rc && rl >= 262_144 {
-                        cands.compact_paths.push(p.display().to_string());
-                        cands.compact_logical += rl;
-                    }
+    if let Some(rd_dir) = ctx.rollout_dir
+        && let Ok(rd) = std::fs::read_dir(rd_dir)
+    {
+        for ent in rd.flatten() {
+            let p = ent.path();
+            let nm = ent.file_name().to_string_lossy().into_owned();
+            if p.is_file() && nm.starts_with("model-io-") && nm.ends_with(".jsonl") {
+                let (rl, rp, rc, rmt) = stat_file_ntfs(&p);
+                let age_r = (now_ts - rmt) / 86_400.0;
+                if age_r >= 14.0 {
+                    cands.zcode_rollout_files.push(p.display().to_string());
+                    cands.zcode_rollout_bytes += rp;
+                } else if age_r >= ctx.comp_days as f64 && !rc && rl >= 262_144 {
+                    cands.compact_paths.push(p.display().to_string());
+                    cands.compact_logical += rl;
                 }
             }
         }

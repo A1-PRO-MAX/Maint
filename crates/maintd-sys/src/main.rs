@@ -10,18 +10,14 @@ mod state;
 
 #[cfg(feature = "testing")]
 use cli::SelfTestResult;
-use cli::{resolve_main_dir, resolve_proxy_root, verify_admin_or_exit, Args};
+use cli::{Args, resolve_main_dir, resolve_proxy_root, verify_admin_or_exit};
 use maint_core::config::{NetworkConfig, Policy};
-use maint_core::config_plane::{global_config_plane_pool, DomainGenerationSet};
+use maint_core::config_plane::{DomainGenerationSet, global_config_plane_pool};
 use maint_core::discovery::resolve_out_dir_from_home;
-use maint_core::logging::{new_op_id, LogLevel, MaintEvent};
+use maint_core::logging::{LogLevel, MaintEvent, new_op_id};
 use maint_core::now_iso_utc;
-#[cfg(test)]
-use maint_core::sha256_hex_file;
-#[cfg(test)]
-use maint_core::sync::write_atomic_utf8;
 use maint_win32::daemon_rt::{create_named_event_or_exit, read_prev_daemon_meta};
-use maint_win32::doh::{apply_proxy_hardening_with, ensure_doh_tick_for_network, DohPaths};
+use maint_win32::doh::{DohPaths, apply_proxy_hardening_with, ensure_doh_tick_for_network};
 #[cfg(feature = "testing")]
 use maint_win32::network_win::query_service_state;
 #[cfg(feature = "testing")]
@@ -44,22 +40,16 @@ use maint_win32::{find_matching_process_pids_ci, terminate_process_pid};
 use rescue::{
     cleanup_wsl_portproxy_for_setup, maybe_handle_standby_rescue, maybe_handle_sys_tz_sync,
 };
-#[cfg(test)]
-use state::wait_sys_events;
-#[cfg(test)]
-use state::SysWaitOutcome;
 use state::{
-    generic_upstream_fallbacks_cached, wait_sys_events_with_watchers, write_sys_state_snapshot,
-    SysEventHandles, SysStateSnap,
+    SysEventHandles, SysStateSnap, generic_upstream_fallbacks_cached,
+    wait_sys_events_with_watchers, write_sys_state_snapshot,
 };
 use std::fs;
 #[cfg(feature = "testing")]
 use std::io::Write;
 use std::process::Child;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
-#[cfg(test)]
-use std::time::UNIX_EPOCH;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 fn wait_sys_cycle(
@@ -562,36 +552,33 @@ fn main() {
                         last_port_ready = None;
                         port_down_streak = 0;
                         stable_hits = 0;
-                    } else if bridge_enabled {
-                        if let Some(next_sha) = resolve_bridge_profile(
+                    } else if bridge_enabled
+                        && let Some(next_sha) = resolve_bridge_profile(
                             &root,
                             &setup_dir,
                             &network.profile.supervisor_policy,
                         )
                         .and_then(|p| compute_bridge_profile_sha256_validated(&p))
-                        {
-                            if let Some(ref prev_sha) = last_profile_sha256 {
-                                if prev_sha != &next_sha {
-                                    let cur_pids = find_matching_process_pids_ci(
-                                        &network.profile.bridge_process_names,
-                                        default_bridge_fallback,
-                                    );
-                                    if !cur_pids.is_empty() || child.is_some() {
-                                        stop_all_bridges(&mut child, &cur_pids);
-                                        bridge_retry_not_before = None;
-                                        last_port_ready = None;
-                                        port_down_streak = 0;
-                                        stable_hits = 0;
-                                        append_svc_log(
-                                            &svc_log,
-                                            "INFO",
-                                            "[PROFILE_RELOAD] ProxyBridge profile sha256 changed; restarting bridge",
-                                        );
-                                    }
-                                    last_profile_sha256 = None;
-                                }
-                            }
+                        && let Some(ref prev_sha) = last_profile_sha256
+                        && prev_sha != &next_sha
+                    {
+                        let cur_pids = find_matching_process_pids_ci(
+                            &network.profile.bridge_process_names,
+                            default_bridge_fallback,
+                        );
+                        if !cur_pids.is_empty() || child.is_some() {
+                            stop_all_bridges(&mut child, &cur_pids);
+                            bridge_retry_not_before = None;
+                            last_port_ready = None;
+                            port_down_streak = 0;
+                            stable_hits = 0;
+                            append_svc_log(
+                                &svc_log,
+                                "INFO",
+                                "[PROFILE_RELOAD] ProxyBridge profile sha256 changed; restarting bridge",
+                            );
                         }
+                        last_profile_sha256 = None;
                     }
                     state_changed = true;
                     let _ = doh_wake_ev.signal();
@@ -1024,7 +1011,11 @@ fn main() {
                                     "WARN",
                                     &format!(
                                         "Circuit-break after {rapid_fails} failures (av_conflict={av_conflict}). Check packet driver: {}",
-                                        if drv_label.is_empty() { "configured_driver" } else { drv_label }
+                                        if drv_label.is_empty() {
+                                            "configured_driver"
+                                        } else {
+                                            drv_label
+                                        }
                                     ),
                                 );
                             }
@@ -1183,169 +1174,4 @@ fn main() {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[cfg(feature = "testing")]
-    #[test]
-    fn non_admin_guard_contract_blocks_unprivileged_daemon_unless_self_test() {
-        assert!(verify_admin_or_exit(true));
-        assert_eq!(verify_admin_or_exit(false), is_current_process_admin());
-    }
-
-    #[cfg(not(feature = "testing"))]
-    #[test]
-    fn non_admin_guard_contract_requires_admin_without_testing_feature() {
-        assert_eq!(verify_admin_or_exit(), is_current_process_admin());
-    }
-
-    #[test]
-    fn cli_parser_contract_gates_self_test_flag() {
-        let parsed = Args::try_parse_from(["maintd-sys", "--self-test"]);
-        #[cfg(feature = "testing")]
-        assert!(parsed.is_ok());
-        #[cfg(not(feature = "testing"))]
-        assert!(parsed.is_err());
-    }
-
-    #[test]
-    fn cli_parser_accepts_bg_doh_nudge_flag() {
-        let parsed = Args::try_parse_from(["maintd-sys", "--bg-doh-nudge"]);
-        assert!(parsed.is_ok());
-        if let Ok(a) = parsed {
-            assert!(a.bg_doh_nudge);
-        }
-    }
-
-    #[test]
-    fn sha256_integrity_helper_rejects_tampered_or_empty_manifest_fail_closed() {
-        let td = tempfile::tempdir().ok();
-        assert!(td.is_some());
-        if let Some(dir) = td {
-            let root = dir.path();
-            let setup = root.join("setup");
-            let arch = setup.join("archive");
-            let _ = fs::create_dir_all(&arch);
-            let exe = setup.join("ProxyBridge_CLI.exe");
-            let log = root.join("service.log");
-            let _ = write_atomic_utf8(&exe, "good-binary-bytes");
-            let sup = maint_core::config::SupervisorPolicyCfg {
-                bridge_exe_candidates: vec![exe.display().to_string()],
-                bridge_hash_rel_path: r"archive\proxybridge-cli.sha256".to_owned(),
-                ..Default::default()
-            };
-
-            let hash_file = arch.join("proxybridge-cli.sha256");
-            // Mismatched hash rejects
-            let _ = write_atomic_utf8(&hash_file, "deadbeef\n");
-            assert!(verify_bridge_integrity(root, &setup, &sup, &log).is_none());
-
-            // Empty manifest must Fail-Closed rather than bypass verification
-            let _ = write_atomic_utf8(&hash_file, "   \n");
-            assert!(verify_bridge_integrity(root, &setup, &sup, &log).is_none());
-
-            // Exact matching SHA-256 passes
-            let actual = sha256_hex_file(&exe).map(|(h, _)| h).unwrap_or_default();
-            let _ = write_atomic_utf8(&hash_file, &format!("{actual}\n"));
-            assert_eq!(verify_bridge_integrity(root, &setup, &sup, &log), Some(exe));
-        }
-    }
-
-    #[test]
-    fn usn_tracker_ring_records_and_drains_lifecycle_events() {
-        let mut tracker = UsnDirtyTracker::new();
-        tracker.record_event(maint_win32::KernelEventKind::ConfigHotReload, 42);
-        tracker.record_event(maint_win32::KernelEventKind::BridgeRestart, 9001);
-        let (drained, last_kind, last_qpc) = tracker.drain_telemetry();
-        assert_eq!(drained, 2);
-        assert_eq!(last_kind, Some("BridgeRestart"));
-        assert!(last_qpc > 0);
-        let (drained2, last_kind2, last_qpc2) = tracker.drain_telemetry();
-        assert_eq!(drained2, 0);
-        assert_eq!(last_kind2, None);
-        assert_eq!(last_qpc2, 0);
-    }
-
-    #[test]
-    fn medium_signallable_named_event_accepts_signal_and_wakes_wait_sys_events() {
-        let suffix = format!(
-            "{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |d| d.as_nanos())
-        );
-        let mk = |tag: &str| {
-            NamedEvent::create_auto_reset_medium_signallable(&format!(
-                r"Local\MaintSysTest_{tag}_{suffix}"
-            ))
-        };
-        let r_stop = mk("stop");
-        let r_wake = mk("wake");
-        let r_reload = mk("reload");
-        let r_rescue = mk("rescue");
-        let r_tz = mk("tz");
-        assert!(
-            r_stop.is_ok()
-                && r_wake.is_ok()
-                && r_reload.is_ok()
-                && r_rescue.is_ok()
-                && r_tz.is_ok()
-        );
-        if let (Ok(stop_ev), Ok(wake_ev), Ok(reload_ev), Ok(mem_rescue_ev), Ok(tz_sync_ev)) =
-            (r_stop, r_wake, r_reload, r_rescue, r_tz)
-        {
-            assert!(NamedEvent::signal_existing(&format!(
-                r"Local\MaintSysTest_rescue_{suffix}"
-            )));
-            assert_eq!(
-                wait_sys_events(
-                    &stop_ev,
-                    &wake_ev,
-                    &reload_ev,
-                    &mem_rescue_ev,
-                    &tz_sync_ev,
-                    50
-                ),
-                SysWaitOutcome {
-                    mem_rescue: true,
-                    ..Default::default()
-                }
-            );
-            assert!(NamedEvent::signal_existing(&format!(
-                r"Local\MaintSysTest_tz_{suffix}"
-            )));
-            assert_eq!(
-                wait_sys_events(
-                    &stop_ev,
-                    &wake_ev,
-                    &reload_ev,
-                    &mem_rescue_ev,
-                    &tz_sync_ev,
-                    50
-                ),
-                SysWaitOutcome {
-                    tz_sync: true,
-                    ..Default::default()
-                }
-            );
-            assert!(NamedEvent::signal_existing(&format!(
-                r"Local\MaintSysTest_stop_{suffix}"
-            )));
-            assert_eq!(
-                wait_sys_events(
-                    &stop_ev,
-                    &wake_ev,
-                    &reload_ev,
-                    &mem_rescue_ev,
-                    &tz_sync_ev,
-                    50
-                ),
-                SysWaitOutcome {
-                    stop: true,
-                    ..Default::default()
-                }
-            );
-        }
-    }
-}
+mod tests;

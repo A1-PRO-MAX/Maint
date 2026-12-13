@@ -9,7 +9,7 @@ use crate::verify::VerifyProdReport;
 use maint_core::config::catalog;
 use maint_core::discovery::resolve_out_dir_from_home;
 use maint_core::sync::read_json_no_bom;
-use maint_core::{find_repo_root_near, sha256_hex_file, MaintError, SemVer3, TempStageDir};
+use maint_core::{MaintError, SemVer3, TempStageDir, find_repo_root_near, sha256_hex_file};
 use maint_win32::hidden_command;
 use serde::Serialize;
 use serde_json::Value;
@@ -21,12 +21,12 @@ pub use releases::{run_releases_list, run_releases_show};
 pub use rollback::run_deploy_rollback;
 pub use stage::verify_clean_prod_binary_surface;
 use stage::{
-    append_deploy_ledger_to_sync, resolve_deploy_source_bin_dir, stage_and_verify_binaries,
-    stage_docs_configs_and_ledger, DeployLedgerSyncInput, StageDocsConfigsInput,
+    DeployLedgerSyncInput, StageDocsConfigsInput, append_deploy_ledger_to_sync,
+    resolve_deploy_source_bin_dir, stage_and_verify_binaries, stage_docs_configs_and_ledger,
 };
 use uac_exec::{
-    execute_staged_uac_plan, is_dir_writable_probe, record_deploy_audit,
-    run_verify_prod_out_of_process, DeployAuditRecord,
+    DeployAuditRecord, execute_staged_uac_plan, is_dir_writable_probe, record_deploy_audit,
+    run_verify_prod_out_of_process,
 };
 
 #[derive(Debug, Clone, Default)]
@@ -290,16 +290,15 @@ pub fn run_deploy(opts: &DeployOpts) -> anyhow::Result<DeployReport> {
     let effective_elevated_tasks =
         opts.include_elevated_tasks || (effective_install_tasks && net_cfg.profile.enabled);
     let mut git_commits = Vec::new();
-    if opts.target_home.join(".git").exists() {
-        if let Some(ref msg) = opts.git_commit_msg {
-            if !msg.trim().is_empty() {
-                git_commits.push(GitCommitSpec {
-                    repo_dir: opts.target_home.display().to_string(),
-                    message: msg.clone(),
-                    add_all: true,
-                });
-            }
-        }
+    if opts.target_home.join(".git").exists()
+        && let Some(ref msg) = opts.git_commit_msg
+        && !msg.trim().is_empty()
+    {
+        git_commits.push(GitCommitSpec {
+            repo_dir: opts.target_home.display().to_string(),
+            message: msg.clone(),
+            add_all: true,
+        });
     }
 
     append_deploy_ledger_to_sync(
@@ -569,15 +568,15 @@ pub fn run_deploy(opts: &DeployOpts) -> anyhow::Result<DeployReport> {
 }
 
 pub fn resolve_repo_root() -> anyhow::Result<PathBuf> {
-    if let Ok(cwd) = std::env::current_dir() {
-        if let Some(r) = find_repo_root_near(&cwd) {
-            return Ok(r);
-        }
+    if let Ok(cwd) = std::env::current_dir()
+        && let Some(r) = find_repo_root_near(&cwd)
+    {
+        return Ok(r);
     }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(r) = find_repo_root_near(&exe) {
-            return Ok(r);
-        }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(r) = find_repo_root_near(&exe)
+    {
+        return Ok(r);
     }
     Err(
         MaintError::InvalidConfig("cannot locate workspace Cargo.toml repository root".to_owned())
@@ -621,15 +620,19 @@ mod tests {
         let mut pairs = Vec::new();
         collect_backup_sync_pairs(&last_good, &last_good, &home, &mut pairs)?;
         anyhow::ensure!(pairs.len() == 2);
-        anyhow::ensure!(pairs
-            .iter()
-            .any(|p| p.dst == home.join("bin").join("maint.exe").display().to_string()));
-        anyhow::ensure!(pairs.iter().any(|p| p.dst
-            == home
-                .join("config")
-                .join("policy.json")
-                .display()
-                .to_string()));
+        anyhow::ensure!(
+            pairs
+                .iter()
+                .any(|p| p.dst == home.join("bin").join("maint.exe").display().to_string())
+        );
+        anyhow::ensure!(pairs.iter().any(|p| {
+            p.dst
+                == home
+                    .join("config")
+                    .join("policy.json")
+                    .display()
+                    .to_string()
+        }));
         Ok(())
     }
 

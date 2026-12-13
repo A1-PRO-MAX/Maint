@@ -1,27 +1,27 @@
 use crate::bench_baseline::{BaselineDoc, BenchGateReport};
+use crate::changelog_core::{
+    ChangelogLintReport, extract_version_section, lint_bilingual_changelogs, lint_changelog_text,
+};
 use crate::changelog_gen::{
+    BumpClassificationReport, ChangelogCategoryBreakdown, ParsedCommit, RecommendedBump,
     classify_bump_from_commits_and_diff, compose_release_body_with_diff,
     compose_release_body_with_diff_localized, extract_unreleased_body, parse_commits_for_changelog,
     parse_git_log_records, summarize_commit_categories,
-    sync_unreleased_section_with_diff_localized, validate_commit_message, BumpClassificationReport,
-    ChangelogCategoryBreakdown, ParsedCommit, RecommendedBump,
+    sync_unreleased_section_with_diff_localized, validate_commit_message,
 };
 use crate::release_report::{
-    compute_artifact_delta, parse_git_numstat, render_release_dossier_markdown, ArtifactDelta,
-    BenchDeltaHighlight, CheckStatus, ReleaseBenchSummary, ReleaseChangeSummary, ReleaseDossier,
-    VerificationGateEntry,
+    ArtifactDelta, BenchDeltaHighlight, CheckStatus, ReleaseBenchSummary, ReleaseChangeSummary,
+    ReleaseDossier, VerificationGateEntry, compute_artifact_delta, parse_git_numstat,
+    render_release_dossier_markdown,
 };
 use crate::version_bump::read_workspace_version;
+use maint_core::SemVer3;
 use maint_core::error::MaintError;
 use maint_core::sync::{read_json_no_bom, read_utf8_no_bom, write_atomic_utf8};
-use maint_core::{
-    extract_version_section, lint_bilingual_changelogs, lint_changelog_text, ChangelogLintReport,
-    SemVer3,
-};
 use maint_ops::deploy::detect_target_toolchain;
 use maint_win32::hidden_command;
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
@@ -227,10 +227,10 @@ pub fn resolve_prev_binary_refs(
             if refs.contains_key(name) {
                 continue;
             }
-            if let Some(b) = val.get("baselineBytes").and_then(Value::as_u64) {
-                if b > 0 {
-                    refs.insert(name.clone(), (b, "baseline.json".to_owned()));
-                }
+            if let Some(b) = val.get("baselineBytes").and_then(Value::as_u64)
+                && b > 0
+            {
+                refs.insert(name.clone(), (b, "baseline.json".to_owned()));
             }
         }
     }

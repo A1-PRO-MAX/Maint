@@ -1,5 +1,5 @@
 # Stable-only rustfmt options for pc-maintenance-rs (`Maint`).
-edition = "2021"
+edition = "2024"
 max_width = 100
 newline_style = "Unix"
 tab_spaces = 4

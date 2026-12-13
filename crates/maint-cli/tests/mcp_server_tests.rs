@@ -1,11 +1,11 @@
-use maint_core::capabilities::{build_capability_registry, init_maint_home, ProbeSnapshot};
-use maint_core::{sync::write_atomic_utf8, ExecutionContext, OutPaths, Policy};
+use maint_core::capabilities::{ProbeSnapshot, build_capability_registry, init_maint_home};
+use maint_core::{ExecutionContext, OutPaths, Policy, sync::write_atomic_utf8};
 use maint_ops::mcp::{
-    collect_updated_resource_notifications, compute_exposure_context,
-    handle_jsonrpc_value_with_ctx, process_mcp_request_with_subscriptions_and_ctx, tool_defs,
-    McpExposureProfile, McpRequestSession,
+    McpExposureProfile, McpRequestSession, collect_updated_resource_notifications,
+    compute_exposure_context, handle_jsonrpc_value_with_ctx,
+    process_mcp_request_with_subscriptions_and_ctx, tool_defs,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -77,10 +77,12 @@ fn mcp_v2_dynamic_tools_resources_prompts_and_zone_registration_work() {
         &home,
         &out_dir,
     );
-    assert!(init_r
-        .as_ref()
-        .and_then(|v| v.pointer("/result/capabilities/resources"))
-        .is_some());
+    assert!(
+        init_r
+            .as_ref()
+            .and_then(|v| v.pointer("/result/capabilities/resources"))
+            .is_some()
+    );
 
     let notif = handle_jsonrpc_value(
         &json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
@@ -134,11 +136,13 @@ fn mcp_v2_dynamic_tools_resources_prompts_and_zone_registration_work() {
         "targets": [{"id": "media", "url": "https://media.example.org/check"}]
     });
     let overlay_path = home.join("config").join("network.local.json");
-    assert!(std::fs::write(
-        &overlay_path,
-        json!({"profile": {"https_probe": probe}}).to_string()
-    )
-    .is_ok());
+    assert!(
+        std::fs::write(
+            &overlay_path,
+            json!({"profile": {"https_probe": probe}}).to_string()
+        )
+        .is_ok()
+    );
     let net_apply = handle_jsonrpc_value(
         &json!({
             "jsonrpc": "2.0",
@@ -197,22 +201,26 @@ fn mcp_v2_dynamic_tools_resources_prompts_and_zone_registration_work() {
         &home,
         &out_dir,
     );
-    assert!(res_r
-        .as_ref()
-        .and_then(|v| v.pointer("/result/contents/0/text"))
-        .and_then(Value::as_str)
-        .is_some_and(|s| s.contains("os_temp")));
+    assert!(
+        res_r
+            .as_ref()
+            .and_then(|v| v.pointer("/result/contents/0/text"))
+            .and_then(Value::as_str)
+            .is_some_and(|s| s.contains("os_temp"))
+    );
 
     let prompt_r = handle_jsonrpc_value(
         &json!({"jsonrpc":"2.0","id":4,"method":"prompts/get","params":{"name":"maint_routine_checkup","arguments":{"scope":"Full"}}}),
         &home,
         &out_dir,
     );
-    assert!(prompt_r
-        .as_ref()
-        .and_then(|v| v.pointer("/result/messages/0/content/text"))
-        .and_then(Value::as_str)
-        .is_some_and(|s| s.contains("Full")));
+    assert!(
+        prompt_r
+            .as_ref()
+            .and_then(|v| v.pointer("/result/messages/0/content/text"))
+            .and_then(Value::as_str)
+            .is_some_and(|s| s.contains("Full"))
+    );
 
     // Observe cluster inspects capabilities seamlessly in Standard profile.
     let call_r = handle_jsonrpc_value(
@@ -369,11 +377,13 @@ fn mcp_v2_dynamic_tools_resources_prompts_and_zone_registration_work() {
             .and_then(Value::as_str),
         Some("pct")
     );
-    assert!(ag_set
-        .as_ref()
-        .and_then(|v| v.pointer("/result/structuredContent/hotReloadSignaled/user"))
-        .and_then(Value::as_bool)
-        .is_some());
+    assert!(
+        ag_set
+            .as_ref()
+            .and_then(|v| v.pointer("/result/structuredContent/hotReloadSignaled/user"))
+            .and_then(Value::as_bool)
+            .is_some()
+    );
 
     // Probe arbitrary directory via maint_observe(inspect, probe_candidate) & register via maint_storage_policy.
     let sample_cache = dir.path().join("custom_sdk_cache");
@@ -856,10 +866,12 @@ fn mcp_v2_dynamic_tools_resources_prompts_and_zone_registration_work() {
             .and_then(Value::as_u64),
         Some(2)
     );
-    assert!(log_rep
-        .as_ref()
-        .and_then(|v| v.pointer("/result/structuredContent/extAnoms"))
-        .is_none());
+    assert!(
+        log_rep
+            .as_ref()
+            .and_then(|v| v.pointer("/result/structuredContent/extAnoms"))
+            .is_none()
+    );
 
     // MCP host disk presets, governance customization, custom marker upsert/probe, and NTFS dedup flow cleanly.
     let preset_res = handle_jsonrpc_value(
@@ -926,7 +938,7 @@ fn mcp_v2_dynamic_tools_resources_prompts_and_zone_registration_work() {
                     "action": "dedup",
                     "path": dedup_dir.display().to_string(),
                     "minKb": 64,
-                    "mode": if maint_win32::is_refs_volume_path(&dedup_dir) { "refs_clone" } else { "ntfs_immutable_hardlink" },
+                    "mode": if maint_ops::services::is_refs_volume_path(&dedup_dir) { "refs_clone" } else { "ntfs_immutable_hardlink" },
                     "dryRun": false,
                     "approve": true
                 }
@@ -1050,11 +1062,13 @@ fn mcp_v2_dynamic_tools_resources_prompts_and_zone_registration_work() {
             &home,
             &out_dir,
         );
-        assert!(rep_om
-            .as_ref()
-            .and_then(|v| v.pointer("/result/structuredContent/openmetrics"))
-            .and_then(Value::as_str)
-            .is_some_and(|s| s.contains("# EOF")));
+        assert!(
+            rep_om
+                .as_ref()
+                .and_then(|v| v.pointer("/result/structuredContent/openmetrics"))
+                .and_then(Value::as_str)
+                .is_some_and(|s| s.contains("# EOF"))
+        );
 
         let rep_otlp = handle_jsonrpc_value(
             &json!({
@@ -1069,10 +1083,12 @@ fn mcp_v2_dynamic_tools_resources_prompts_and_zone_registration_work() {
             &home,
             &out_dir,
         );
-        assert!(rep_otlp
-            .as_ref()
-            .and_then(|v| v.pointer("/result/structuredContent/otlp/resourceMetrics/0"))
-            .is_some());
+        assert!(
+            rep_otlp
+                .as_ref()
+                .and_then(|v| v.pointer("/result/structuredContent/otlp/resourceMetrics/0"))
+                .is_some()
+        );
 
         let res_schema = handle_jsonrpc_value(
             &json!({
@@ -1084,11 +1100,13 @@ fn mcp_v2_dynamic_tools_resources_prompts_and_zone_registration_work() {
             &home,
             &out_dir,
         );
-        assert!(res_schema
-            .as_ref()
-            .and_then(|v| v.pointer("/result/contents/0/text"))
-            .and_then(Value::as_str)
-            .is_some_and(|s| s.contains("2020-12")));
+        assert!(
+            res_schema
+                .as_ref()
+                .and_then(|v| v.pointer("/result/contents/0/text"))
+                .and_then(Value::as_str)
+                .is_some_and(|s| s.contains("2020-12"))
+        );
 
         let res_asyncapi = handle_jsonrpc_value(
             &json!({
@@ -1100,11 +1118,13 @@ fn mcp_v2_dynamic_tools_resources_prompts_and_zone_registration_work() {
             &home,
             &out_dir,
         );
-        assert!(res_asyncapi
-            .as_ref()
-            .and_then(|v| v.pointer("/result/contents/0/text"))
-            .and_then(Value::as_str)
-            .is_some_and(|s| s.contains("asyncapi: '3.0.0'")));
+        assert!(
+            res_asyncapi
+                .as_ref()
+                .and_then(|v| v.pointer("/result/contents/0/text"))
+                .and_then(Value::as_str)
+                .is_some_and(|s| s.contains("asyncapi: '3.0.0'"))
+        );
     }
 }
 
@@ -1224,15 +1244,19 @@ fn mcp_v2025_protocol_negotiation_validation_and_parity_work() {
             .and_then(Value::as_str),
         Some("2025-11-25")
     );
-    assert!(init_latest
-        .as_ref()
-        .and_then(|v| v.pointer("/result/capabilities/logging"))
-        .is_some());
-    assert!(init_latest
-        .as_ref()
-        .and_then(|v| v.pointer("/result/serverInfo/title"))
-        .and_then(Value::as_str)
-        .is_some());
+    assert!(
+        init_latest
+            .as_ref()
+            .and_then(|v| v.pointer("/result/capabilities/logging"))
+            .is_some()
+    );
+    assert!(
+        init_latest
+            .as_ref()
+            .and_then(|v| v.pointer("/result/serverInfo/title"))
+            .and_then(Value::as_str)
+            .is_some()
+    );
 
     let init_compat = handle_jsonrpc_value(
         &json!({"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}),
@@ -1273,22 +1297,25 @@ fn mcp_v2025_protocol_negotiation_validation_and_parity_work() {
         &home,
         &out_dir,
     );
-    assert!(tmpl
-        .as_ref()
-        .and_then(|v| v.pointer("/result/resourceTemplates"))
-        .and_then(Value::as_array)
-        .is_some_and(|a| !a.is_empty()));
+    assert!(
+        tmpl.as_ref()
+            .and_then(|v| v.pointer("/result/resourceTemplates"))
+            .and_then(Value::as_array)
+            .is_some_and(|a| !a.is_empty())
+    );
 
     let logs_tmpl = handle_jsonrpc_value(
         &json!({"jsonrpc":"2.0","id":6,"method":"resources/read","params":{"uri":"maint://reports/logs?hours=24"}}),
         &home,
         &out_dir,
     );
-    assert!(logs_tmpl
-        .as_ref()
-        .and_then(|v| v.pointer("/result/contents/0/text"))
-        .and_then(Value::as_str)
-        .is_some());
+    assert!(
+        logs_tmpl
+            .as_ref()
+            .and_then(|v| v.pointer("/result/contents/0/text"))
+            .and_then(Value::as_str)
+            .is_some()
+    );
 
     // resources/subscribe rejects unknown URI with -32602
     let bad_sub = handle_jsonrpc_value(
@@ -1352,20 +1379,22 @@ fn mcp_v2025_protocol_negotiation_validation_and_parity_work() {
         &out_dir,
         Some(McpExposureProfile::Core),
     );
-    assert!(core_tools
-        .as_ref()
-        .and_then(|v| v.pointer("/result/tools"))
-        .and_then(Value::as_array)
-        .is_some_and(|arr| {
-            arr.iter()
-                .find(|t| t.get("name").and_then(Value::as_str) == Some("maint_remediate"))
-                .and_then(|t| t.pointer("/inputSchema/properties/action/enum"))
-                .and_then(Value::as_array)
-                .is_some_and(|e| e.iter().any(|v| v.as_str() == Some("rollback_plan")))
-                && arr
-                    .iter()
-                    .all(|t| t.get("title").and_then(Value::as_str).is_some())
-        }));
+    assert!(
+        core_tools
+            .as_ref()
+            .and_then(|v| v.pointer("/result/tools"))
+            .and_then(Value::as_array)
+            .is_some_and(|arr| {
+                arr.iter()
+                    .find(|t| t.get("name").and_then(Value::as_str) == Some("maint_remediate"))
+                    .and_then(|t| t.pointer("/inputSchema/properties/action/enum"))
+                    .and_then(Value::as_array)
+                    .is_some_and(|e| e.iter().any(|v| v.as_str() == Some("rollback_plan")))
+                    && arr
+                        .iter()
+                        .all(|t| t.get("title").and_then(Value::as_str).is_some())
+            })
+    );
 
     // CLI-parity tools: maint_control_plane(daemon.reload), maint_observe(inspect, token_ledger)
     let reload_dry = handle_jsonrpc_value(
@@ -1397,18 +1426,22 @@ fn mcp_v2025_protocol_negotiation_validation_and_parity_work() {
     // Disable mutations and telemetry_digest: schemas narrow and telemetry resources disappear cleanly
     let mut pol = Policy::load_from_main_dir(&home).unwrap_or_default();
     pol.mcp.expose_mutation_tools = false;
-    assert!(write_atomic_utf8(
-        &home.join("config").join("policy.json"),
-        &maint_core::to_pretty_json(&pol).unwrap_or_default()
-    )
-    .is_ok());
+    assert!(
+        write_atomic_utf8(
+            &home.join("config").join("policy.json"),
+            &maint_core::to_pretty_json(&pol).unwrap_or_default()
+        )
+        .is_ok()
+    );
     let mut lp = maint_core::config::LoggingPolicy::load_or_default(&home);
     lp.telemetry_digest.enabled = false;
-    assert!(write_atomic_utf8(
-        &home.join("config").join("logging-policy.json"),
-        &maint_core::to_pretty_json(&lp).unwrap_or_default()
-    )
-    .is_ok());
+    assert!(
+        write_atomic_utf8(
+            &home.join("config").join("logging-policy.json"),
+            &maint_core::to_pretty_json(&lp).unwrap_or_default()
+        )
+        .is_ok()
+    );
     let _ = std::fs::remove_file(home.join("config").join("logging-policy.local.json"));
     let _ = maint_core::config_plane::global_config_plane_pool().force_reload(&home);
 
@@ -1432,25 +1465,29 @@ fn mcp_v2025_protocol_negotiation_validation_and_parity_work() {
             .and_then(Value::as_bool),
         Some(true)
     );
-    assert!(cfg_tool
-        .and_then(|t| t.pointer("/inputSchema/properties/action/enum"))
-        .and_then(Value::as_array)
-        .is_some_and(|e| !e.iter().any(|v| v.as_str() == Some("config.patch"))));
+    assert!(
+        cfg_tool
+            .and_then(|t| t.pointer("/inputSchema/properties/action/enum"))
+            .and_then(Value::as_array)
+            .is_some_and(|e| !e.iter().any(|v| v.as_str() == Some("config.patch")))
+    );
 
     let res_list = handle_jsonrpc_value(
         &json!({"jsonrpc":"2.0","id":15,"method":"resources/list"}),
         &home,
         &out_dir,
     );
-    assert!(res_list
-        .as_ref()
-        .and_then(|v| v.pointer("/result/resources"))
-        .and_then(Value::as_array)
-        .is_some_and(|arr| !arr.iter().any(|r| {
-            r.get("uri")
-                .and_then(Value::as_str)
-                .is_some_and(|u| u.starts_with("maint://telemetry/"))
-        })));
+    assert!(
+        res_list
+            .as_ref()
+            .and_then(|v| v.pointer("/result/resources"))
+            .and_then(Value::as_array)
+            .is_some_and(|arr| !arr.iter().any(|r| {
+                r.get("uri")
+                    .and_then(Value::as_str)
+                    .is_some_and(|u| u.starts_with("maint://telemetry/"))
+            }))
+    );
 
     let digest_disabled = handle_jsonrpc_value(
         &json!({"jsonrpc":"2.0","id":16,"method":"tools/call","params":{"name":"maint_telemetry","arguments":{"kind":"digest"}}}),
@@ -1701,11 +1738,13 @@ fn mcp_session_lifecycle_customization_and_opt_in_roundtrip() {
             .and_then(Value::as_bool),
         Some(true)
     );
-    assert!(upsert_res
-        .as_ref()
-        .and_then(|v| v.pointer("/result/structuredContent/effectiveAdapters"))
-        .and_then(Value::as_array)
-        .is_some_and(|arr| arr.len() > 1));
+    assert!(
+        upsert_res
+            .as_ref()
+            .and_then(|v| v.pointer("/result/structuredContent/effectiveAdapters"))
+            .and_then(Value::as_array)
+            .is_some_and(|arr| arr.len() > 1)
+    );
 
     let remove_res = handle_jsonrpc_value_with_profile(
         &json!({
@@ -1779,11 +1818,13 @@ fn mcp_session_lifecycle_customization_and_opt_in_roundtrip() {
         &home,
         &out_dir,
     );
-    assert!(res_read
-        .as_ref()
-        .and_then(|v| v.pointer("/result/contents/0/text"))
-        .and_then(Value::as_str)
-        .is_some_and(|t| t.contains("\"balanced_hygiene\"")));
+    assert!(
+        res_read
+            .as_ref()
+            .and_then(|v| v.pointer("/result/contents/0/text"))
+            .and_then(Value::as_str)
+            .is_some_and(|t| t.contains("\"balanced_hygiene\""))
+    );
 
     // 6. SubAgent GC customization (get_subagent_gc, set_subagent_gc, preview_subagent_gc)
     let sg_get = handle_jsonrpc_value_with_profile(
@@ -1983,9 +2024,11 @@ fn mcp_v2_ui_resources_templates_and_discovery_work() {
             .cloned()
             .unwrap_or_default();
         assert!(!series.is_empty());
-        assert!(series
-            .iter()
-            .all(|c| c.get("domain").and_then(Value::as_str) == Some("disk_gc")));
+        assert!(
+            series
+                .iter()
+                .all(|c| c.get("domain").and_then(Value::as_str) == Some("disk_gc"))
+        );
     }
 
     let cap = maint_ops::agent_ops::build_capabilities_payload(&home, &out_dir);
@@ -2066,22 +2109,25 @@ fn mcp_v2_ui_resources_templates_and_discovery_work() {
         &home,
         &out_dir,
     );
-    assert!(lh
-        .as_ref()
-        .and_then(|v| v.pointer("/result/contents/0/text"))
-        .and_then(Value::as_str)
-        .is_some_and(|s| s.contains("\"logHealth\"")));
+    assert!(
+        lh.as_ref()
+            .and_then(|v| v.pointer("/result/contents/0/text"))
+            .and_then(Value::as_str)
+            .is_some_and(|s| s.contains("\"logHealth\""))
+    );
 
     let l_trace = handle_jsonrpc_value(
         &json!({ "jsonrpc": "2.0", "id": 311, "method": "resources/read", "params": { "uri": "maint://reports/logs?traceId=tr-mcp-1" } }),
         &home,
         &out_dir,
     );
-    assert!(l_trace
-        .as_ref()
-        .and_then(|v| v.pointer("/result/contents/0/text"))
-        .and_then(Value::as_str)
-        .is_some_and(|s| s.contains("ERROR_ACTIVE") && s.contains("opTrace")));
+    assert!(
+        l_trace
+            .as_ref()
+            .and_then(|v| v.pointer("/result/contents/0/text"))
+            .and_then(Value::as_str)
+            .is_some_and(|s| s.contains("ERROR_ACTIVE") && s.contains("opTrace"))
+    );
 
     let l_health_tool = handle_jsonrpc_value(
         &json!({
@@ -2103,10 +2149,12 @@ fn mcp_v2_ui_resources_templates_and_discovery_work() {
             .and_then(Value::as_bool),
         Some(true)
     );
-    assert!(l_health_tool
-        .as_ref()
-        .and_then(|v| v.pointer("/result/structuredContent/logHealth"))
-        .is_some());
+    assert!(
+        l_health_tool
+            .as_ref()
+            .and_then(|v| v.pointer("/result/structuredContent/logHealth"))
+            .is_some()
+    );
 }
 
 #[test]
@@ -2120,18 +2168,22 @@ fn mcp_all_tools_declare_output_schema_resource_links_and_kind_section_errors() 
     let _ = std::fs::create_dir_all(&out_dir);
     let mut pol = Policy::default();
     pol.mcp.expose_mutation_tools = true;
-    assert!(write_atomic_utf8(
-        &home.join("config").join("policy.json"),
-        &maint_core::to_pretty_json(&pol).unwrap_or_default()
-    )
-    .is_ok());
+    assert!(
+        write_atomic_utf8(
+            &home.join("config").join("policy.json"),
+            &maint_core::to_pretty_json(&pol).unwrap_or_default()
+        )
+        .is_ok()
+    );
     let mut lp = maint_core::config::LoggingPolicy::default();
     lp.telemetry_digest.enabled = true;
-    assert!(write_atomic_utf8(
-        &home.join("config").join("logging-policy.json"),
-        &maint_core::to_pretty_json(&lp).unwrap_or_default()
-    )
-    .is_ok());
+    assert!(
+        write_atomic_utf8(
+            &home.join("config").join("logging-policy.json"),
+            &maint_core::to_pretty_json(&lp).unwrap_or_default()
+        )
+        .is_ok()
+    );
 
     let init = handle_jsonrpc_value_with_profile(
         &json!({
@@ -2194,11 +2246,12 @@ fn mcp_all_tools_declare_output_schema_resource_links_and_kind_section_errors() 
             .and_then(Value::as_i64),
         Some(-32602)
     );
-    assert!(bad
-        .as_ref()
-        .and_then(|v| v.pointer("/error/message"))
-        .and_then(Value::as_str)
-        .is_some_and(|m| m.contains("valid sections:")));
+    assert!(
+        bad.as_ref()
+            .and_then(|v| v.pointer("/error/message"))
+            .and_then(Value::as_str)
+            .is_some_and(|m| m.contains("valid sections:"))
+    );
 
     // digest(insights) returns ResourceLink alongside text
     let dig = handle_jsonrpc_value_with_profile(
@@ -2238,11 +2291,13 @@ fn mcp_cluster_ssot_parity_and_bounded_stdio_line() {
     let _ = std::fs::create_dir_all(&out_dir);
     let mut pol = Policy::default();
     pol.mcp.expose_mutation_tools = true;
-    assert!(write_atomic_utf8(
-        &home.join("config").join("policy.json"),
-        &maint_core::to_pretty_json(&pol).unwrap_or_default()
-    )
-    .is_ok());
+    assert!(
+        write_atomic_utf8(
+            &home.join("config").join("policy.json"),
+            &maint_core::to_pretty_json(&pol).unwrap_or_default()
+        )
+        .is_ok()
+    );
 
     let list = handle_jsonrpc_value_with_profile(
         &json!({ "jsonrpc": "2.0", "id": 100, "method": "tools/list" }),
@@ -2256,10 +2311,10 @@ fn mcp_cluster_ssot_parity_and_bounded_stdio_line() {
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    assert_eq!(tools.len(), maint_core::MCP_TOOL_CATALOG.len());
+    assert_eq!(tools.len(), maint_protocol::MCP_TOOL_CATALOG.len());
     for t in &tools {
         let name = t.get("name").and_then(Value::as_str).unwrap_or("");
-        let expected_cluster = maint_core::mcp_tool_cluster(name).map(|c| c.as_str());
+        let expected_cluster = maint_protocol::mcp_tool_cluster(name).map(|c| c.as_str());
         assert_eq!(
             t.pointer("/_meta/cluster").and_then(Value::as_str),
             expected_cluster,
@@ -2267,7 +2322,7 @@ fn mcp_cluster_ssot_parity_and_bounded_stdio_line() {
         );
         assert_eq!(
             t.get("outputSchema").cloned(),
-            Some(maint_core::canonical_tool_output_schema(name)),
+            Some(maint_protocol::canonical_tool_output_schema(name)),
             "outputSchema mismatch for {name}"
         );
     }

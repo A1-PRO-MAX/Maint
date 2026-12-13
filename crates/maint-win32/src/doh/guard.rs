@@ -1,10 +1,10 @@
 use super::common::{
-    append_dns_log, compact_network_logs, delete_doh_well_known_server, doh_guard_decision,
-    enforce_browser_policies_with, ensure_wsl_portproxy_with, find_primary_adapter,
-    read_doh_health, read_doh_registered_servers, same_str_set, save_doh_health,
-    test_dns_resolve_udp_or_os, DohGuardReport, DohPaths,
+    DohGuardReport, DohPaths, append_dns_log, compact_network_logs, delete_doh_well_known_server,
+    doh_guard_decision, enforce_browser_policies_with, ensure_wsl_portproxy_with,
+    find_primary_adapter, read_doh_health, read_doh_registered_servers, same_str_set,
+    save_doh_health, test_dns_resolve_udp_or_os,
 };
-use super::resolver::{set_doh_resolver_with, DohApplyOpts};
+use super::resolver::{DohApplyOpts, set_doh_resolver_with};
 use crate::network_win::{
     adapter_dns_by_family, flush_dns_resolver_cache, set_interface_dns_servers,
 };

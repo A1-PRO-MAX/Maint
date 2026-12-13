@@ -138,11 +138,11 @@ fn capture_trimmed_frames() -> Vec<String> {
     for line in rendered.lines() {
         let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.starts_with("at ") {
-            if trimmed.starts_with("at ") {
-                if let Some(last) = frames.last_mut() {
-                    let loc = trimmed.trim_start_matches("at ").trim();
-                    *last = format!("{last} ({loc})");
-                }
+            if trimmed.starts_with("at ")
+                && let Some(last) = frames.last_mut()
+            {
+                let loc = trimmed.trim_start_matches("at ").trim();
+                *last = format!("{last} ({loc})");
             }
             continue;
         }

@@ -1,22 +1,23 @@
 use super::common::{
-    append_dns_log, delete_doh_well_known_server, ensure_doh_template, find_primary_adapter,
-    remove_wsl_portproxy_with, test_dns_resolve_udp_or_os, DnsAppliedState, DnsBaseline, DohPaths,
+    DnsAppliedState, DnsBaseline, DohPaths, append_dns_log, delete_doh_well_known_server,
+    ensure_doh_template, find_primary_adapter, remove_wsl_portproxy_with,
+    test_dns_resolve_udp_or_os,
 };
-use crate::constants::{REG_TCPIP6_INTERFACES_PREFIX, REG_TCPIP_INTERFACES_PREFIX};
+use crate::constants::{REG_TCPIP_INTERFACES_PREFIX, REG_TCPIP6_INTERFACES_PREFIX};
 use crate::network_win::{
     adapter_dns_by_family, cleanup_cascade_proxy_artifacts, cleanup_dead_wininet_entries,
     flush_dns_resolver_cache, query_active_adapters, reset_winhttp_default_proxy,
     set_interface_dns_servers, test_doh_template_endpoint_for,
 };
 use crate::os_env::is_current_process_admin;
+use maint_core::UtcTimestamp;
 use maint_core::config::{DnsDohConfig, NetworkProfileCfg};
 use maint_core::error::Result;
 use maint_core::sync::write_atomic_utf8;
-use maint_core::UtcTimestamp;
 use std::collections::HashSet;
 use std::fs;
-use winreg::enums::HKEY_LOCAL_MACHINE;
 use winreg::RegKey;
+use winreg::enums::HKEY_LOCAL_MACHINE;
 
 #[derive(Debug, Clone)]
 pub struct DohApplyOpts {

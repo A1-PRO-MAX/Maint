@@ -8,16 +8,13 @@ mod protocol;
 
 use cli_args::{Cli, Cmd};
 use cli_dispatch::run_cli;
-use maint_win32::os_env::enable_utf8_console;
-use maint_win32::sys_info::enable_ctrl_c_handler;
 use protocol::{
-    args_want_json, args_want_stream, emit_cli_error_with_stream, emit_parse_error, CliOutputFormat,
+    CliOutputFormat, args_want_json, args_want_stream, emit_cli_error_with_stream, emit_parse_error,
 };
 
 pub fn run_cli_entrypoint() -> i32 {
     maint_core::trace_chrome_scope!("cli.entrypoint", "cli");
-    enable_utf8_console();
-    enable_ctrl_c_handler();
+    maint_ops::services::init_host_runtime();
     let raw_args: Vec<String> = std::env::args().collect();
     let pre_wants_json = args_want_json(&raw_args);
     let pre_wants_stream = args_want_stream(&raw_args);
@@ -58,7 +55,7 @@ pub fn run_cli_entrypoint() -> i32 {
 #[cfg(test)]
 mod tests {
     use super::cli_args::Cli;
-    use maint_win32::os_env::decode_win_cli_bytes_with_codepages;
+    use maint_ops::services::decode_win_cli_bytes_with_codepages;
 
     #[test]
     fn cli_subcommand_parses_all_production_routes() {
@@ -129,15 +126,17 @@ mod tests {
         assert!(Cli::try_parse_from(["maint", "rollback", "--plan", "p.json"]).is_ok());
         assert!(Cli::try_parse_from(["maint", "daemon", "status"]).is_ok());
         assert!(Cli::try_parse_from(["maint", "mcp-serve"]).is_ok());
-        assert!(Cli::try_parse_from([
-            "maint",
-            "dedup",
-            "--path",
-            r"R:\cargo-build",
-            "--min-kb",
-            "128"
-        ])
-        .is_ok());
+        assert!(
+            Cli::try_parse_from([
+                "maint",
+                "dedup",
+                "--path",
+                r"R:\cargo-build",
+                "--min-kb",
+                "128"
+            ])
+            .is_ok()
+        );
         assert!(Cli::try_parse_from(["maint", "changelog", "preview"]).is_err());
         assert!(
             Cli::try_parse_from(["maint", "release", "--follow-commits", "--dry-run"]).is_err()
@@ -182,5 +181,15 @@ mod tests {
                 "这不是开发人员卷"
             );
         }
+    }
+
+    #[test]
+    fn host_runtime_registers_native_win32_pal() {
+        maint_ops::services::init_host_runtime();
+        assert!(maint_core::is_native_pal_initialized());
+        assert_eq!(
+            maint_core::platform_ports().backend,
+            maint_core::PalBackendKind::Win32Native
+        );
     }
 }

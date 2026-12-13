@@ -1,4 +1,4 @@
-use super::{to_wide_null, WinHttpHandle};
+use super::{WinHttpHandle, to_wide_null};
 use maint_core::config::parse_https_probe_target;
 use maint_core::error::{MaintError, Result};
 use std::collections::HashMap;
@@ -10,20 +10,20 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
-use windows_sys::Win32::Foundation::{GetLastError, ERROR_INVALID_PARAMETER, ERROR_IO_PENDING};
+use windows_sys::Win32::Foundation::{ERROR_INVALID_PARAMETER, ERROR_IO_PENDING, GetLastError};
 use windows_sys::Win32::Networking::WinHttp::{
-    WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpQueryOption,
-    WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption, WinHttpSetStatusCallback,
-    WinHttpSetTimeouts, ERROR_WINHTTP_INVALID_SERVER_RESPONSE, ERROR_WINHTTP_TIMEOUT,
-    WINHTTP_ACCESS_TYPE_NAMED_PROXY, WINHTTP_ASYNC_RESULT, WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH,
+    ERROR_WINHTTP_INVALID_SERVER_RESPONSE, ERROR_WINHTTP_TIMEOUT, WINHTTP_ACCESS_TYPE_NAMED_PROXY,
+    WINHTTP_ASYNC_RESULT, WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH,
     WINHTTP_CALLBACK_STATUS_HEADERS_AVAILABLE, WINHTTP_CALLBACK_STATUS_REQUEST_ERROR,
     WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE, WINHTTP_DISABLE_AUTHENTICATION,
     WINHTTP_DISABLE_COOKIES, WINHTTP_DISABLE_REDIRECTS, WINHTTP_FLAG_ASYNC, WINHTTP_FLAG_SECURE,
     WINHTTP_OPTION_AUTOLOGON_POLICY, WINHTTP_OPTION_DISABLE_FEATURE,
     WINHTTP_OPTION_RECEIVE_PROXY_CONNECT_RESPONSE, WINHTTP_OPTION_SERVER_CERT_CONTEXT,
-    WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
+    WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE, WinHttpConnect, WinHttpOpen,
+    WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpQueryOption, WinHttpReceiveResponse,
+    WinHttpSendRequest, WinHttpSetOption, WinHttpSetStatusCallback, WinHttpSetTimeouts,
 };
-use windows_sys::Win32::Security::Cryptography::{CertFreeCertificateContext, CERT_CONTEXT};
+use windows_sys::Win32::Security::Cryptography::{CERT_CONTEXT, CertFreeCertificateContext};
 
 const PROXY_AUTH_REQUIRED: u16 = 407;
 
@@ -207,8 +207,8 @@ static ASYNC_PROBE_POOL: std::sync::OnceLock<
     Mutex<maint_core::pool::BoundedLruCache<String, std::sync::Arc<WinHttpHandle>>>,
 > = std::sync::OnceLock::new();
 
-fn async_probe_pool(
-) -> &'static Mutex<maint_core::pool::BoundedLruCache<String, std::sync::Arc<WinHttpHandle>>> {
+fn async_probe_pool()
+-> &'static Mutex<maint_core::pool::BoundedLruCache<String, std::sync::Arc<WinHttpHandle>>> {
     ASYNC_PROBE_POOL.get_or_init(|| Mutex::new(maint_core::pool::BoundedLruCache::new(8)))
 }
 
@@ -230,10 +230,10 @@ fn acquire_async_probe_session(
     };
     let clamped_ms = timeout_ms.clamp(500, 60_000);
     let cache_key = format!("{proxy_key}|{clamped_ms}|{ua}");
-    if let Ok(mut g) = async_probe_pool().lock() {
-        if let Some(hit) = g.get(&cache_key) {
-            return Ok(hit);
-        }
+    if let Ok(mut g) = async_probe_pool().lock()
+        && let Some(hit) = g.get(&cache_key)
+    {
+        return Ok(hit);
     }
     let proxy_w = to_wide_null(proxy_key);
     let agent = to_wide_null(ua);

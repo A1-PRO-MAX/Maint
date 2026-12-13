@@ -1,10 +1,10 @@
-use crate::protocol::{build_cli_schema, effective_output_format, print_value, CliOutputFormat};
+use crate::protocol::{CliOutputFormat, build_cli_schema, effective_output_format, print_value};
 use maint_core::discovery::MaintHomeResolution;
 use serde_json::Value;
 use std::path::Path;
 
 pub(crate) use maint_ops::agent_ops::{
-    build_capabilities_payload_for_home, execute_zones_op, resolve_setup_dir, ZonesOp,
+    ZonesOp, build_capabilities_payload_for_home, execute_zones_op, resolve_setup_dir,
 };
 pub(crate) use maint_ops::agent_ops::{
     build_daemon_status_payload, trigger_daemon_reload_and_verify,

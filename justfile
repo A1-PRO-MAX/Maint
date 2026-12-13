@@ -8,14 +8,18 @@ default:
 fmt:
     cargo fmt --all -- --check
 
-# Run 8-matrix zero-panic & documented-unsafe Clippy gate (maint-ops covered by --workspace)
+# Run full multi-profile zero-panic & documented-unsafe Clippy gate
 clippy:
     cargo clippy --workspace --all-targets -- -D warnings
     cargo clippy -p maint-core --no-default-features --all-targets -- -D warnings
     cargo clippy -p maint-core --features testing --all-targets -- -D warnings
     cargo clippy -p maint-core --features alloc-prof,trace-chrome --all-targets -- -D warnings
+    cargo clippy -p maint-win32 --no-default-features --all-targets -- -D warnings
+    cargo clippy -p maint-sessions --no-default-features --all-targets -- -D warnings
     cargo clippy -p maint-sessions --no-default-features --features sqlite-sessions --all-targets -- -D warnings
-    cargo clippy -p maint-analytics --no-default-features --features telemetry-digest --all-targets -- -D warnings
+    cargo clippy -p maint-sessions --no-default-features --features legacy-v1-zstd --all-targets -- -D warnings
+    cargo clippy -p maint-observe --no-default-features --features telemetry-digest --all-targets -- -D warnings
+    cargo clippy -p maint-remediate --no-default-features --features telemetry-digest --all-targets -- -D warnings
     cargo clippy -p maint-cli --features mimalloc-alloc --all-targets -- -D warnings
     cargo clippy -p maint-cli --features dhat-heap,trace-chrome --all-targets -- -D warnings
     cargo clippy -p maint-dev --features mimalloc-alloc --all-targets -- -D warnings
@@ -28,7 +32,7 @@ doc:
 
 # Run full workspace + isolated feature tests (auto-prefers cargo-nextest when installed)
 test:
-    if (Get-Command cargo-nextest -ErrorAction SilentlyContinue) { cargo nextest run --workspace --features maint-core/testing,maint-cli/testing --no-fail-fast && cargo test --doc --workspace && cargo nextest run -p maint-analytics --no-default-features --lib && cargo nextest run -p maint-sessions --features sqlite-sessions && cargo nextest run -p maintd-user --features testing && cargo nextest run -p maintd-sys --features testing } else { cargo test --workspace --features maint-core/testing,maint-cli/testing --no-fail-fast && cargo test --doc --workspace && cargo test -p maint-analytics --no-default-features --lib && cargo test -p maint-sessions --features sqlite-sessions --quiet && cargo test -p maintd-user --features testing --quiet && cargo test -p maintd-sys --features testing --quiet }
+    if (Get-Command cargo-nextest -ErrorAction SilentlyContinue) { cargo nextest run --workspace --features maint-core/testing,maint-cli/testing --no-fail-fast && cargo test --doc --workspace && cargo nextest run -p maint-observe --no-default-features --lib && cargo nextest run -p maint-remediate --no-default-features --lib && cargo nextest run -p maint-sessions --features sqlite-sessions && cargo nextest run -p maintd-user --features testing && cargo nextest run -p maintd-sys --features testing } else { cargo test --workspace --features maint-core/testing,maint-cli/testing --no-fail-fast && cargo test --doc --workspace && cargo test -p maint-observe --no-default-features --lib && cargo test -p maint-remediate --no-default-features --lib && cargo test -p maint-sessions --features sqlite-sessions --quiet && cargo test -p maintd-user --features testing --quiet && cargo test -p maintd-sys --features testing --quiet }
 
 # Run fast workspace unit/integration loop via cargo-nextest
 test-fast:
@@ -41,7 +45,8 @@ contracts:
     cargo run -p maint-dev --bin maint-dev -- bench --check-baseline --format json
     cargo run -p maint-dev --bin maint-dev -- docs-verify --setup-dir . --format json
     cargo test -p maint-core --lib config_plane:: --quiet
-    cargo test -p maint-analytics --test ssot_drift --quiet
+    cargo test -p maint-observe --test ssot_drift --quiet
+    cargo test -p maint-remediate --test ssot_remediate_drift --quiet
     cargo test -p maint-ops --lib config::tests --quiet
 
 # Validate benchmark gradient invariants and guard against SLA relaxation
@@ -61,12 +66,14 @@ compat-diff base="origin/main":
 isolation-audit:
     cargo metadata --format-version 1 --locked --no-deps | Out-Null
     cargo test -p maint-dev compat --quiet
-    cargo tree --locked -p maint-core --all-features --edges normal --prefix none --format "{p}" | Select-String -Pattern '^(windows|windows-sys|winreg|parking_lot|tempfile|chrono) ' | ForEach-Object { throw "maint-core leaked OS dep: $_" }
-    cargo tree --locked -p maint-analytics --no-default-features --edges normal --prefix none --format "{p}" | Select-String -Pattern '^(maint-sessions|rusqlite|libsqlite3-sys|zstd|ruzstd|blake3|fastcdc|rayon|flate2|zlib-rs|windows|parking_lot|regex|tempfile|chrono) ' | ForEach-Object { throw "maint-analytics(minimal) leaked dep: $_" }
+    cargo tree --locked -p maint-core --all-features --edges normal --prefix none --format "{p}" | Select-String -Pattern '^(windows|windows-sys|winreg|maint-protocol|parking_lot|tempfile|chrono) ' | ForEach-Object { throw "maint-core leaked OS/protocol dep: $_" }
+    cargo tree --locked -p maint-protocol --all-features --edges normal --prefix none --format "{p}" | Select-String -Pattern '^(windows|windows-sys|winreg|maint-win32|maint-sessions|maint-observe|maint-remediate|maint-ops|rusqlite|rayon|parking_lot|tempfile|chrono) ' | ForEach-Object { throw "maint-protocol leaked dep: $_" }
+    cargo tree --locked -p maint-observe --no-default-features --edges normal --prefix none --format "{p}" | Select-String -Pattern '^(maint-remediate|maint-sessions|rusqlite|libsqlite3-sys|zstd|ruzstd|blake3|fastcdc|rayon|flate2|zlib-rs|windows|parking_lot|regex|tempfile|chrono) ' | ForEach-Object { throw "maint-observe(minimal) leaked dep: $_" }
+    cargo tree --locked -p maint-remediate --no-default-features --edges normal --prefix none --format "{p}" | Select-String -Pattern '^(maint-sessions|rusqlite|libsqlite3-sys|zstd|ruzstd|blake3|fastcdc|rayon|flate2|zlib-rs|windows|parking_lot|regex|tempfile|chrono) ' | ForEach-Object { throw "maint-remediate(minimal) leaked dep: $_" }
     cargo tree --locked -p maintd-user --no-default-features --edges normal --prefix none --format "{p}" | Select-String -Pattern '^(maint-sessions|rusqlite|libsqlite3-sys|zstd|ruzstd|blake3|fastcdc|rayon|flate2|zlib-rs|windows|parking_lot|regex|tempfile|chrono) ' | ForEach-Object { throw "maintd-user(minimal) leaked dep: $_" }
     cargo tree --locked -p maintd-user --features mimalloc-alloc --edges normal --prefix none --format "{p}" | Select-String -Pattern '^(maint-sessions|rusqlite|libsqlite3-sys|zstd|ruzstd|blake3|fastcdc|rayon|flate2|zlib-rs|windows|parking_lot|regex|tempfile|chrono) ' | ForEach-Object { throw "maintd-user leaked dep: $_" }
-    cargo tree --locked -p maintd-sys --all-features --edges normal --prefix none --format "{p}" | Select-String -Pattern '^(maint-analytics|maint-sessions|rusqlite|rayon|zstd|ruzstd|blake3|flate2|zlib-rs|parking_lot|tempfile|chrono) ' | ForEach-Object { throw "maintd-sys leaked dep: $_" }
-    cargo tree --locked -p maintd-sys --features mimalloc-alloc --edges normal --prefix none --format "{p}" | Select-String -Pattern '^(maint-analytics|maint-sessions|rusqlite|rayon|zstd|ruzstd|blake3|regex|flate2|zlib-rs|parking_lot|tempfile|chrono) ' | ForEach-Object { throw "maintd-sys(prod) leaked dep: $_" }
+    cargo tree --locked -p maintd-sys --all-features --edges normal --prefix none --format "{p}" | Select-String -Pattern '^(maint-protocol|maint-observe|maint-remediate|maint-sessions|rusqlite|rayon|zstd|ruzstd|blake3|flate2|zlib-rs|parking_lot|tempfile|chrono) ' | ForEach-Object { throw "maintd-sys leaked dep: $_" }
+    cargo tree --locked -p maintd-sys --features mimalloc-alloc --edges normal --prefix none --format "{p}" | Select-String -Pattern '^(maint-protocol|maint-observe|maint-remediate|maint-sessions|rusqlite|rayon|zstd|ruzstd|blake3|regex|flate2|zlib-rs|parking_lot|tempfile|chrono) ' | ForEach-Object { throw "maintd-sys(prod) leaked dep: $_" }
     cargo tree --locked -p maint-ops --edges normal --prefix none --format "{p}" | Select-String -Pattern '^(maint-cli|maint-dev|parking_lot|ruzstd|tempfile|chrono) ' | ForEach-Object { throw "maint-ops leaked dep: $_" }
     cargo tree --locked -p maint-cli --features mimalloc-alloc --edges normal --prefix none --format "{p}" | Select-String -Pattern '^(maint-dev|parking_lot|ruzstd|tempfile|chrono) ' | ForEach-Object { throw "maint-cli leaked dep: $_" }
     if (Get-Command cargo-machete -ErrorAction SilentlyContinue) { cargo machete --skip-target-dir }
@@ -88,11 +95,11 @@ build-prod:
 
 # Build production Release binaries and enforce PE32+ + benches/baseline.json size SLAs
 size-gate: build-prod
-    cargo run -p maint-dev --bin maint-dev -- bench --binaries-only --exe-path target/release/maint.exe
+    $tdir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }; cargo run -p maint-dev --bin maint-dev -- bench --binaries-only --exe-path (Join-Path $tdir 'release\maint.exe')
 
-# Inspect duplicate crate versions in Cargo.lock
+# Inspect duplicate crate versions in Cargo.lock (root duplicate crates only)
 dup-deps:
-    cargo tree -d --locked --edges normal
+    cargo tree -d --locked --edges normal --depth 0 --prefix none --format "{p}"
 
 # Inspect .text binary bloat breakdown across all 3 release binaries (via unstripped size-audit profile)
 bloat-audit:

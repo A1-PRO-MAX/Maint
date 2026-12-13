@@ -1,12 +1,13 @@
-use super::ingest::{now_unix_secs, IngestStats};
+use super::ingest::{IngestStats, now_unix_secs};
 use super::queries::{
-    cache_hit_pct, query_all_window_stats, AgentTokenRow, BuiltTokenAnalytics, DailyTokenRow,
-    FallbackUnindexed, ModelTokenRow, MonthlyTokenRow, TokenAnalyticsReport, WorkspaceTokenRow,
+    AgentTokenRow, BuiltTokenAnalytics, DailyTokenRow, FallbackUnindexed, ModelTokenRow,
+    MonthlyTokenRow, TokenAnalyticsReport, WorkspaceTokenRow, cache_hit_pct,
+    query_all_window_stats,
 };
+use maint_core::UtcTimestamp;
 use maint_core::error::Result;
 use maint_core::math::{fmt_commas_u64, fmt_commas_usd, round_n};
 use maint_core::sync::write_atomic_utf8;
-use maint_core::UtcTimestamp;
 use maint_core::{FastHashMap, FastHashSet};
 use rusqlite::Connection;
 use std::path::Path;

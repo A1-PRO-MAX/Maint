@@ -1,9 +1,9 @@
-use crate::memory_pdh::{any_process_matches_ci, snapshot_processes_soa, ProcessTableSoA};
+use crate::memory_pdh::{ProcessTableSoA, any_process_matches_ci, snapshot_processes_soa};
 use crate::network_win::{query_listening_port_set, tcp_connect_probe, winhttp_request};
 use crate::os_env::hidden_command;
 use maint_core::config::{
-    expand_env_vars, CompanionLivenessProbeSpec, CompanionSupervisorSpec, CompanionWatchReloadCfg,
-    OutPaths,
+    CompanionLivenessProbeSpec, CompanionSupervisorSpec, CompanionWatchReloadCfg, OutPaths,
+    expand_env_vars,
 };
 use maint_core::lifecycle::{ProbePhaseRole, ProbeRunner, ProbeTargetKind, ProbeVerdict};
 use maint_core::network_stacks::{NetworkProcessAliasSpec, ResolvedCompanionNetwork};
@@ -75,12 +75,10 @@ fn check_pause_flag_active_at(path: &Path, now_unix: i64) -> bool {
             .get("expiresAtUtc")
             .or_else(|| v.get("expires_at_utc"))
             .and_then(Value::as_str)
+            && let Some(dt) = maint_core::parse_rfc3339(iso.trim())
+            && now_unix >= dt.timestamp()
         {
-            if let Some(dt) = maint_core::parse_rfc3339(iso.trim()) {
-                if now_unix >= dt.timestamp() {
-                    return false;
-                }
-            }
+            return false;
         }
         return true;
     }
@@ -114,12 +112,12 @@ fn resolve_bearer_token(env_key: &str, env_file: &str) -> Option<String> {
             continue;
         }
         let clean = trimmed.strip_prefix("export ").unwrap_or(trimmed).trim();
-        if let Some((k, v)) = clean.split_once('=') {
-            if k.trim() == key {
-                let val = v.trim().trim_matches('"').trim_matches('\'').trim();
-                if !val.is_empty() {
-                    return Some(val.to_owned());
-                }
+        if let Some((k, v)) = clean.split_once('=')
+            && k.trim() == key
+        {
+            let val = v.trim().trim_matches('"').trim_matches('\'').trim();
+            if !val.is_empty() {
+                return Some(val.to_owned());
             }
         }
     }
@@ -546,10 +544,10 @@ pub fn snapshot_watch_tree(cfg: &CompanionWatchReloadCfg) -> WatchTreeSnapshot {
                 continue;
             }
             if ft.is_dir() {
-                if let Some(name) = p.file_name().and_then(|s| s.to_str()) {
-                    if ignore.iter().any(|d| d.eq_ignore_ascii_case(name)) {
-                        continue;
-                    }
+                if let Some(name) = p.file_name().and_then(|s| s.to_str())
+                    && ignore.iter().any(|d| d.eq_ignore_ascii_case(name))
+                {
+                    continue;
                 }
                 stack.push(p);
                 continue;
@@ -722,18 +720,17 @@ pub fn ensure_process_aliases(
             });
             continue;
         };
-        if dst.is_file() {
-            if let Ok((dst_hash, _)) = sha256_hex_file(&dst) {
-                if dst_hash == src_hash {
-                    out.push(ProcessAliasSyncItem {
-                        source_exe: src_s,
-                        alias_exe: dst_s,
-                        action: "in_sync".to_owned(),
-                        error: None,
-                    });
-                    continue;
-                }
-            }
+        if dst.is_file()
+            && let Ok((dst_hash, _)) = sha256_hex_file(&dst)
+            && dst_hash == src_hash
+        {
+            out.push(ProcessAliasSyncItem {
+                source_exe: src_s,
+                alias_exe: dst_s,
+                action: "in_sync".to_owned(),
+                error: None,
+            });
+            continue;
         }
         if dry_run {
             out.push(ProcessAliasSyncItem {
@@ -744,16 +741,16 @@ pub fn ensure_process_aliases(
             });
             continue;
         }
-        if let Some(parent) = dst.parent() {
-            if let Err(e) = std::fs::create_dir_all(parent) {
-                out.push(ProcessAliasSyncItem {
-                    source_exe: src_s,
-                    alias_exe: dst_s,
-                    action: "error".to_owned(),
-                    error: Some(format!("create alias dir failed: {e}")),
-                });
-                continue;
-            }
+        if let Some(parent) = dst.parent()
+            && let Err(e) = std::fs::create_dir_all(parent)
+        {
+            out.push(ProcessAliasSyncItem {
+                source_exe: src_s,
+                alias_exe: dst_s,
+                action: "error".to_owned(),
+                error: Some(format!("create alias dir failed: {e}")),
+            });
+            continue;
         }
         let tmp_name = format!(
             ".{}.maint-alias.tmp",

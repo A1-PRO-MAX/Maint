@@ -765,15 +765,15 @@ impl SessionGovernanceCfg {
                         "session_governance.adapter_overrides.{ad_id}.reclaim_rule_overrides key cannot be empty"
                     )));
                 }
-                if let Some(ref ak) = r_ov.action_kind {
-                    if !matches!(
+                if let Some(ref ak) = r_ov.action_kind
+                    && !matches!(
                         ak.as_str(),
                         "QuarantineClean" | "LzxCompress" | "Xpress4kCompress" | "SealColdArchive"
-                    ) {
-                        return Err(MaintError::InvalidConfig(format!(
-                            "invalid action_kind `{ak}` in adapter_overrides.{ad_id}.{rule_id}"
-                        )));
-                    }
+                    )
+                {
+                    return Err(MaintError::InvalidConfig(format!(
+                        "invalid action_kind `{ak}` in adapter_overrides.{ad_id}.{rule_id}"
+                    )));
                 }
             }
             for extra in &ov.extra_reclaim_rules {

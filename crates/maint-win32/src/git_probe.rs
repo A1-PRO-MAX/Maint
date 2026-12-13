@@ -1,7 +1,7 @@
 //! Single-pass `NtQueryDirectoryFileEx` `.git` repository health probe (`Zero-Subprocess` hot path).
 
 use crate::filesystem_ntfs::{
-    walk_kernel_tree_with, DirVisitSink, KernelDirScanOpts, KernelEntryRef,
+    DirVisitSink, KernelDirScanOpts, KernelEntryRef, walk_kernel_tree_with,
 };
 use crate::memory_pdh::{find_matching_process_pids_ci, query_process_command_line};
 use crate::os_env::metadata_is_reparse_or_symlink;

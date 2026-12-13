@@ -1,5 +1,5 @@
 use windows_sys::Win32::System::Time::{
-    GetDynamicTimeZoneInformation, DYNAMIC_TIME_ZONE_INFORMATION,
+    DYNAMIC_TIME_ZONE_INFORMATION, GetDynamicTimeZoneInformation,
 };
 
 /// Read current active Windows TimeZone ID (e.g. `"China Standard Time"`, `"Central Standard Time"`) directly from Win32 API.
@@ -33,7 +33,7 @@ use crate::os_env::OwnedWinHandle as TokenHandleGuard;
 fn enable_time_zone_privilege() -> bool {
     use windows_sys::Win32::Foundation::{GetLastError, LUID};
     use windows_sys::Win32::Security::{
-        AdjustTokenPrivileges, LookupPrivilegeValueW, LUID_AND_ATTRIBUTES, SE_PRIVILEGE_ENABLED,
+        AdjustTokenPrivileges, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW, SE_PRIVILEGE_ENABLED,
         SE_TIME_ZONE_NAME, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY,
     };
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
@@ -82,7 +82,7 @@ fn find_dynamic_tz_by_key(
     target: &str,
 ) -> Option<windows_sys::Win32::System::Time::DYNAMIC_TIME_ZONE_INFORMATION> {
     use windows_sys::Win32::System::Time::{
-        EnumDynamicTimeZoneInformation, DYNAMIC_TIME_ZONE_INFORMATION,
+        DYNAMIC_TIME_ZONE_INFORMATION, EnumDynamicTimeZoneInformation,
     };
     let needle = target.trim();
     if needle.is_empty() {
@@ -604,19 +604,19 @@ fn query_geo_str(geoid: i32, geo_type: i32) -> Option<String> {
 fn cached_win32_geo_table() -> &'static Vec<(String, u32, String)> {
     use std::sync::{Mutex, OnceLock};
     use windows_sys::Win32::Globalization::{
-        EnumSystemGeoID, GEOCLASS_NATION, GEO_FRIENDLYNAME, GEO_ISO2,
+        EnumSystemGeoID, GEO_FRIENDLYNAME, GEO_ISO2, GEOCLASS_NATION,
     };
 
     static COLLECTOR: Mutex<Vec<(String, u32, String)>> = Mutex::new(Vec::new());
     static TABLE: OnceLock<Vec<(String, u32, String)>> = OnceLock::new();
 
     unsafe extern "system" fn geo_enum_cb(geoid: i32) -> i32 {
-        if geoid > 0 {
-            if let Some(iso2) = query_geo_str(geoid, GEO_ISO2) {
-                let name = query_geo_str(geoid, GEO_FRIENDLYNAME).unwrap_or_else(|| iso2.clone());
-                if let Ok(mut guard) = COLLECTOR.lock() {
-                    guard.push((iso2.to_ascii_uppercase(), geoid as u32, name));
-                }
+        if geoid > 0
+            && let Some(iso2) = query_geo_str(geoid, GEO_ISO2)
+        {
+            let name = query_geo_str(geoid, GEO_FRIENDLYNAME).unwrap_or_else(|| iso2.clone());
+            if let Ok(mut guard) = COLLECTOR.lock() {
+                guard.push((iso2.to_ascii_uppercase(), geoid as u32, name));
             }
         }
         1
@@ -806,8 +806,8 @@ pub fn write_tz_sync_request(
 /// Read current `HKCU\Environment\TZ` value (`None` when unset or empty).
 #[must_use]
 pub fn read_hkcu_env_tz() -> Option<String> {
-    use winreg::enums::{HKEY_CURRENT_USER, KEY_READ};
     use winreg::RegKey;
+    use winreg::enums::{HKEY_CURRENT_USER, KEY_READ};
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     let env_k = hkcu
         .open_subkey_with_flags(crate::constants::REG_HKCU_ENVIRONMENT_SUBKEY, KEY_READ)
@@ -843,8 +843,8 @@ fn update_wslenv_tz_list(cur: &str, add_tz: bool) -> Option<String> {
 /// Returns `true` when registry state actually changed.
 pub fn apply_hkcu_env_tz(target_iana: Option<&str>, manage_wslenv: bool, dry_run: bool) -> bool {
     use crate::reg_helpers::{reg_del_if_present, reg_set_str_if_diff};
-    use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_WRITE};
     use winreg::RegKey;
+    use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_WRITE};
 
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     let flags = if dry_run {
@@ -872,10 +872,10 @@ pub fn apply_hkcu_env_tz(target_iana: Option<&str>, manage_wslenv: bool, dry_run
             }
             if manage_wslenv {
                 let cur_wsl = env_k.get_value::<String, _>("WSLENV").unwrap_or_default();
-                if let Some(want_wsl) = update_wslenv_tz_list(&cur_wsl, true) {
-                    if dry_run || env_k.set_value("WSLENV", &want_wsl).is_ok() {
-                        changed = true;
-                    }
+                if let Some(want_wsl) = update_wslenv_tz_list(&cur_wsl, true)
+                    && (dry_run || env_k.set_value("WSLENV", &want_wsl).is_ok())
+                {
+                    changed = true;
                 }
             }
         }
@@ -884,20 +884,19 @@ pub fn apply_hkcu_env_tz(target_iana: Option<&str>, manage_wslenv: bool, dry_run
             if cur_tz.is_some() && (dry_run || reg_del_if_present(&env_k, "TZ")) {
                 changed = true;
             }
-            if manage_wslenv {
-                if let Ok(cur_wsl) = env_k.get_value::<String, _>("WSLENV") {
-                    if let Some(want_wsl) = update_wslenv_tz_list(&cur_wsl, false) {
-                        let ok = if dry_run {
-                            true
-                        } else if want_wsl.is_empty() {
-                            env_k.delete_value("WSLENV").is_ok()
-                        } else {
-                            env_k.set_value("WSLENV", &want_wsl).is_ok()
-                        };
-                        if ok {
-                            changed = true;
-                        }
-                    }
+            if manage_wslenv
+                && let Ok(cur_wsl) = env_k.get_value::<String, _>("WSLENV")
+                && let Some(want_wsl) = update_wslenv_tz_list(&cur_wsl, false)
+            {
+                let ok = if dry_run {
+                    true
+                } else if want_wsl.is_empty() {
+                    env_k.delete_value("WSLENV").is_ok()
+                } else {
+                    env_k.set_value("WSLENV", &want_wsl).is_ok()
+                };
+                if ok {
+                    changed = true;
                 }
             }
         }
@@ -911,8 +910,8 @@ pub fn apply_hkcu_env_tz(target_iana: Option<&str>, manage_wslenv: bool, dry_run
 /// Capture live user International + Geo registry baseline fields alongside `WinTZ` and `TZ` env.
 #[must_use]
 pub fn snapshot_current_env_tz_baseline(wsl_tz: Option<String>) -> EnvTzBaseline {
-    use winreg::enums::{HKEY_CURRENT_USER, KEY_READ};
     use winreg::RegKey;
+    use winreg::enums::{HKEY_CURRENT_USER, KEY_READ};
 
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     let mut b = EnvTzBaseline {
@@ -956,8 +955,8 @@ pub fn apply_locale_and_geo(
     geo_nation: Option<&str>,
 ) -> bool {
     use crate::reg_helpers::reg_set_str_if_diff;
-    use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_WRITE};
     use winreg::RegKey;
+    use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_WRITE};
 
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     let mut changed = false;
@@ -978,13 +977,13 @@ pub fn apply_locale_and_geo(
             changed |= reg_set_str_if_diff(&intl, "sCountry", sc);
         }
     }
-    if let Some(nat) = geo_nation.map(str::trim).filter(|s| !s.is_empty()) {
-        if let Ok((geo, _)) = hkcu.create_subkey_with_flags(
+    if let Some(nat) = geo_nation.map(str::trim).filter(|s| !s.is_empty())
+        && let Ok((geo, _)) = hkcu.create_subkey_with_flags(
             crate::constants::REG_INTERNATIONAL_GEO_SUBKEY,
             KEY_READ | KEY_WRITE,
-        ) {
-            changed |= reg_set_str_if_diff(&geo, "Nation", nat);
-        }
+        )
+    {
+        changed |= reg_set_str_if_diff(&geo, "Nation", nat);
     }
     if changed {
         crate::network_win::broadcast_setting_change("intl");
@@ -1024,10 +1023,9 @@ pub fn evaluate_tz_conflicts_for_mode(input: &TzConflictInput<'_>) -> Vec<String
                 .map(str::trim)
                 .filter(|s| !s.is_empty()),
             input.hkcu_env_tz.map(str::trim).filter(|s| !s.is_empty()),
-        ) {
-            if !os_iana.eq_ignore_ascii_case(env_tz) {
-                reasons.push(format!("hkcu_env_tz_mismatch({env_tz} != {os_iana})"));
-            }
+        ) && !os_iana.eq_ignore_ascii_case(env_tz)
+        {
+            reasons.push(format!("hkcu_env_tz_mismatch({env_tz} != {os_iana})"));
         }
         return reasons;
     };
@@ -1036,13 +1034,12 @@ pub fn evaluate_tz_conflicts_for_mode(input: &TzConflictInput<'_>) -> Vec<String
         .expected_win_tz
         .map(str::trim)
         .filter(|s| !s.is_empty())
+        && !input.os_win_tz.eq_ignore_ascii_case(exp_w)
     {
-        if !input.os_win_tz.eq_ignore_ascii_case(exp_w) {
-            reasons.push(format!(
-                "os_win_tz_mismatch({} != {exp_w})",
-                input.os_win_tz
-            ));
-        }
+        reasons.push(format!(
+            "os_win_tz_mismatch({} != {exp_w})",
+            input.os_win_tz
+        ));
     }
     if input.require_hkcu_tz {
         match input.hkcu_env_tz.map(str::trim).filter(|s| !s.is_empty()) {
@@ -1055,21 +1052,19 @@ pub fn evaluate_tz_conflicts_for_mode(input: &TzConflictInput<'_>) -> Vec<String
             _ => {}
         }
     }
-    if input.include_process_env {
-        if let Some(ptz) = input
+    if input.include_process_env
+        && let Some(ptz) = input
             .process_env_tz
             .map(str::trim)
             .filter(|s| !s.is_empty())
-        {
-            if !ptz.eq_ignore_ascii_case(exp_iana) {
-                reasons.push(format!("process_env_tz_conflict({ptz} != {exp_iana})"));
-            }
-        }
+        && !ptz.eq_ignore_ascii_case(exp_iana)
+    {
+        reasons.push(format!("process_env_tz_conflict({ptz} != {exp_iana})"));
     }
-    if let Some(wtz) = input.wsl_tz.map(str::trim).filter(|s| !s.is_empty()) {
-        if !wtz.eq_ignore_ascii_case(exp_iana) {
-            reasons.push(format!("wsl_tz_conflict({wtz} != {exp_iana})"));
-        }
+    if let Some(wtz) = input.wsl_tz.map(str::trim).filter(|s| !s.is_empty())
+        && !wtz.eq_ignore_ascii_case(exp_iana)
+    {
+        reasons.push(format!("wsl_tz_conflict({wtz} != {exp_iana})"));
     }
     reasons
 }
@@ -1105,8 +1100,8 @@ pub fn probe_toolchain_timezone(
     baseline_path: Option<&std::path::Path>,
     wsl_tz_file_path: Option<&std::path::Path>,
 ) -> ToolchainTzProbeReport {
-    use winreg::enums::{HKEY_CURRENT_USER, KEY_READ};
     use winreg::RegKey;
+    use winreg::enums::{HKEY_CURRENT_USER, KEY_READ};
 
     let baseline = baseline_path.and_then(read_env_tz_baseline);
     let eff_exit_iana = expected_exit_iana
@@ -1261,10 +1256,9 @@ pub fn probe_toolchain_timezone_with_specs(
         let mut ok = true;
         if let (Some(exp_bias), Some((_, obs_bias_s))) =
             (rep.os_utc_bias_minutes, py_tz.split_once('|'))
+            && let Ok(obs_bias) = obs_bias_s.trim().parse::<i32>()
         {
-            if let Ok(obs_bias) = obs_bias_s.trim().parse::<i32>() {
-                ok = obs_bias == exp_bias;
-            }
+            ok = obs_bias == exp_bias;
         }
         if !ok {
             rep.conflict_detected = true;

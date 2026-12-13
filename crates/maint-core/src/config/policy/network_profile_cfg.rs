@@ -200,11 +200,7 @@ impl DohGuardPolicyCfg {
     #[must_use]
     pub fn resolved_location_service_name(&self) -> &str {
         let s = self.location_service_name.trim();
-        if s.is_empty() {
-            "lfsvc"
-        } else {
-            s
-        }
+        if s.is_empty() { "lfsvc" } else { s }
     }
 }
 
@@ -767,9 +763,5 @@ impl NetworkProfileCfg {
 #[inline]
 pub(super) fn non_empty_trimmed<'a>(raw: &'a str, fallback: &'a str) -> &'a str {
     let t = raw.trim();
-    if t.is_empty() {
-        fallback
-    } else {
-        t
-    }
+    if t.is_empty() { fallback } else { t }
 }

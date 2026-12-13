@@ -1,8 +1,8 @@
 use super::UacPlan;
-use maint_analytics::gc::GcLedgerItem;
-use maint_core::config::{expand_env_vars, normalize_win_path, Policy};
+use maint_core::config::{Policy, expand_env_vars, normalize_win_path};
 use maint_core::error::{MaintError, Result};
 use maint_core::math::round_n;
+use maint_observe::gc::GcLedgerItem;
 use maint_win32::filesystem_ntfs::{get_dir_stats_kernel_simple, remove_tree_safe};
 use maint_win32::memory_pdh::{snapshot_processes_soa, terminate_process_pid};
 use maint_win32::network_win::ScopedServicePauseGuard;
@@ -162,15 +162,14 @@ pub(super) fn sync_file_pair_with_purgatory(
     } else {
         old.clone()
     };
-    if fs::symlink_metadata(&old).is_ok() {
-        if let Err(err) = fs::remove_file(&old) {
-            if err.kind() != std::io::ErrorKind::NotFound {
-                let _ = maint_win32::schedule_delete_on_reboot(&old);
-                if old_target == old {
-                    old_target = dst.with_extension(format!("{}.old-sync", std::process::id()));
-                    let _ = fs::remove_file(&old_target);
-                }
-            }
+    if fs::symlink_metadata(&old).is_ok()
+        && let Err(err) = fs::remove_file(&old)
+        && err.kind() != std::io::ErrorKind::NotFound
+    {
+        let _ = maint_win32::schedule_delete_on_reboot(&old);
+        if old_target == old {
+            old_target = dst.with_extension(format!("{}.old-sync", std::process::id()));
+            let _ = fs::remove_file(&old_target);
         }
     }
     let tmp = dst.with_extension("tmp-sync");
@@ -188,10 +187,10 @@ pub(super) fn sync_file_pair_with_purgatory(
             let _ = fs::remove_file(&tmp);
             return Err(e.into());
         }
-        if let Err(err) = fs::remove_file(&old_target) {
-            if err.kind() != std::io::ErrorKind::NotFound {
-                let _ = maint_win32::schedule_delete_on_reboot(&old_target);
-            }
+        if let Err(err) = fs::remove_file(&old_target)
+            && err.kind() != std::io::ErrorKind::NotFound
+        {
+            let _ = maint_win32::schedule_delete_on_reboot(&old_target);
         }
     } else if let Err(e) = fs::rename(&tmp, dst) {
         let _ = fs::remove_file(&tmp);
@@ -229,16 +228,16 @@ pub(super) fn wait_stop_resident_daemons(
         }
         std::thread::sleep(std::time::Duration::from_millis(poll_ms));
     }
-    if dp.drain_bg_workers_on_deploy {
-        if let Some(home_dir) = bin_dir.parent() {
-            let drain_iters = (dp.resolved_drain_wait_ms() / poll_ms).max(1) as u32;
-            for _ in 0..drain_iters {
-                let snap = maint_win32::discover_resident_daemons(home_dir, net_profile);
-                if snap.bg_worker_pids.is_empty() {
-                    break;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(poll_ms));
+    if dp.drain_bg_workers_on_deploy
+        && let Some(home_dir) = bin_dir.parent()
+    {
+        let drain_iters = (dp.resolved_drain_wait_ms() / poll_ms).max(1) as u32;
+        for _ in 0..drain_iters {
+            let snap = maint_win32::discover_resident_daemons(home_dir, net_profile);
+            if snap.bg_worker_pids.is_empty() {
+                break;
             }
+            std::thread::sleep(std::time::Duration::from_millis(poll_ms));
         }
     }
 

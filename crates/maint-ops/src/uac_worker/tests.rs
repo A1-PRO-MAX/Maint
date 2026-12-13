@@ -352,30 +352,34 @@ fn uac_worker_blocks_op_id_traversal_and_corrupt_policy_fail_closed() {
     assert!(fs::write(main_dir.join("config").join("policy.json"), "{bad json").is_ok());
 
     let bad_op_plan = root.join("bad_op.json");
-    assert!(fs::write(
-        &bad_op_plan,
-        serde_json::json!({
-            "schema": 1,
-            "opId": "../../evil",
-            "mainDir": main_dir.display().to_string(),
-        })
-        .to_string()
-    )
-    .is_ok());
+    assert!(
+        fs::write(
+            &bad_op_plan,
+            serde_json::json!({
+                "schema": 1,
+                "opId": "../../evil",
+                "mainDir": main_dir.display().to_string(),
+            })
+            .to_string()
+        )
+        .is_ok()
+    );
     let op_err = execute_uac_plan_inner(&bad_op_plan);
     assert_eq!(op_err.err().map(|e| e.exit_code()), Some(30));
 
     let corrupt_pol_plan = root.join("corrupt_pol.json");
-    assert!(fs::write(
-        &corrupt_pol_plan,
-        serde_json::json!({
-            "schema": 1,
-            "opId": "valid-op-1",
-            "mainDir": main_dir.display().to_string(),
-        })
-        .to_string()
-    )
-    .is_ok());
+    assert!(
+        fs::write(
+            &corrupt_pol_plan,
+            serde_json::json!({
+                "schema": 1,
+                "opId": "valid-op-1",
+                "mainDir": main_dir.display().to_string(),
+            })
+            .to_string()
+        )
+        .is_ok()
+    );
     let pol_err = execute_uac_plan_inner(&corrupt_pol_plan);
     assert!(pol_err.is_err(), "corrupt policy.json must fail-closed");
 }
@@ -397,17 +401,21 @@ fn uac_backup_cleans_stale_files_rotates_generations_and_skips_append_only_ledge
     assert!(fs::create_dir_all(&stage).is_ok());
     assert!(fs::create_dir_all(&out_dir).is_ok());
 
-    assert!(fs::write(
-        main_dir.join("config").join("policy.json"),
-        serde_json::json!({"output_dir": out_dir.display().to_string()}).to_string()
-    )
-    .is_ok());
+    assert!(
+        fs::write(
+            main_dir.join("config").join("policy.json"),
+            serde_json::json!({"output_dir": out_dir.display().to_string()}).to_string()
+        )
+        .is_ok()
+    );
     assert!(fs::write(main_dir.join("bin").join("maint.exe"), b"v1-bin").is_ok());
-    assert!(fs::write(
-        main_dir.join("bin").join("maint-build-manifest.json"),
-        r#"{"version":"0.24.0"}"#
-    )
-    .is_ok());
+    assert!(
+        fs::write(
+            main_dir.join("bin").join("maint-build-manifest.json"),
+            r#"{"version":"0.24.0"}"#
+        )
+        .is_ok()
+    );
     assert!(fs::write(main_dir.join("releases").join("deployments.jsonl"), "{}\n").is_ok());
     assert!(fs::write(last_good.join("stale").join("ancient.md"), "old garbage").is_ok());
 
@@ -447,10 +455,12 @@ fn uac_backup_cleans_stale_files_rotates_generations_and_skips_append_only_ledge
         fs::read(last_good.join("bin").join("maint.exe")).unwrap_or_default(),
         b"v1-bin"
     );
-    assert!(!last_good
-        .join("releases")
-        .join("deployments.jsonl")
-        .exists());
+    assert!(
+        !last_good
+            .join("releases")
+            .join("deployments.jsonl")
+            .exists()
+    );
 }
 
 #[test]

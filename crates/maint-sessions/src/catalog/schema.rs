@@ -3,7 +3,7 @@
 
 use crate::core::{open_readonly_sqlite, open_wal_sqlite};
 use maint_core::config::catalog::{
-    OutPaths, DEFAULT_SQLITE_BUSY_TIMEOUT_MS, DEFAULT_SQLITE_READONLY_TIMEOUT_MS,
+    DEFAULT_SQLITE_BUSY_TIMEOUT_MS, DEFAULT_SQLITE_READONLY_TIMEOUT_MS, OutPaths,
 };
 use maint_core::error::Result;
 use rusqlite::Connection;

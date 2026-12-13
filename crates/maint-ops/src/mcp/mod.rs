@@ -2,76 +2,76 @@ use crate::agent_ops::{
     build_capabilities_payload, build_daemon_status_payload, resolve_setup_dir,
 };
 use crate::config::{
-    config_domains, config_get, config_inventory, config_patch_or_set, config_reset_overlay,
-    config_schema_summary, resolve_target_and_domain, ConfigTargetKind,
+    ConfigTargetKind, config_domains, config_get, config_inventory, config_patch_or_set,
+    config_reset_overlay, config_schema_summary, resolve_target_and_domain,
 };
 use crate::tasks::{
-    run_task_control, run_task_register_scoped, run_task_unregister_scoped,
+    TaskControlOp, run_task_control, run_task_register_scoped, run_task_unregister_scoped,
     run_tasks_install_with_opts, run_tasks_status_filtered, run_tasks_uninstall_with_opts,
-    TaskControlOp,
 };
-use crate::verify::{run_verify_prod, VerifyProdOpts};
-use maint_analytics::audit::docs::verify_docs_contract;
-use maint_analytics::audit::{run_audit_with_sink, AuditOpts, AuditScope};
-use maint_analytics::autogc::{run_auto_gc_with_sink, AutoGcOpts};
-use maint_analytics::clean::{run_clean, CleanOpts};
-use maint_analytics::clean_catalog::{
-    build_host_path_env, effective_recognition_zones, effective_registered_rules_cow,
-};
-use maint_analytics::context_telemetry::invoke_context_audit;
-use maint_analytics::dedup::{run_dedup_with_sink, DedupExecutionMode, DedupOpts};
-use maint_analytics::discovery::resolve_effective_adapters_for_home;
-use maint_analytics::discovery::{
-    apply_discovered_extensions_to_local_overlay, discover_suggested_extensions, probe_capabilities,
-};
-use maint_analytics::governor::{run_runtime_governor, GovernorOpts};
-use maint_analytics::logs::{
-    build_log_health_snapshot, format_logs_agent_summary_value, get_maint_log_analytics,
-    LogFilterOpts,
-};
-use maint_analytics::plan_engine::{
-    apply_plan_file, build_plan_from_scan_opts, rollback_plan_file, run_session_lifecycle_op,
-    PlanBuildOpts, PlanTarget, SessionLifecyclePlanOpts,
-};
-use maint_analytics::probe_engine::{discover_autogc_candidate_paths, preview_mcp_probe};
-use maint_analytics::session_lifecycle::evaluate_session_lifecycle_due;
-use maint_analytics::sessions_pipeline::{
-    run_session_lifecycle_tick, run_unified_pipeline, SessionLifecycleOpts, UnifiedPipelineOpts,
-};
-#[cfg(feature = "telemetry-digest")]
-use maint_analytics::telemetry_digest::{
-    build_open_bus_discovery_payload, build_otlp_metrics_json, build_telemetry_asyncapi_3_0_with,
-    build_telemetry_digest_report, filter_curves_by_domain, parse_digest_window_query,
-    read_latest_push_seq, render_openmetrics_1_0, DigestWindowQuery,
-};
+use crate::verify::{VerifyProdOpts, run_verify_prod};
+use maint_core::ExecutionContext;
 use maint_core::config::{
-    expand_env_vars, local_overlay_path, AgentAdapterSpec, AutoGcCfg, CustomCommandMeasureSpec,
-    CustomProjectMarkerSpec, DaemonScheduleCfg, HardwareGuardCfg, McpProfileCfg, NetworkProfileCfg,
-    OutPaths, Policy, PortsConfig, ScanZoneCfg, SessionGovernanceCfg, TelemetryDigestCfg,
-    ThresholdsCfg, WslCleanCfg,
+    AgentAdapterSpec, AutoGcCfg, CustomCommandMeasureSpec, CustomProjectMarkerSpec,
+    DaemonScheduleCfg, HardwareGuardCfg, McpProfileCfg, NetworkProfileCfg, OutPaths, Policy,
+    PortsConfig, ScanZoneCfg, SessionGovernanceCfg, TelemetryDigestCfg, ThresholdsCfg, WslCleanCfg,
+    expand_env_vars, local_overlay_path,
 };
 use maint_core::error::{MaintError, MaintErrorEnvelope};
 use maint_core::rules::{
-    validate_zones_rules_and_autogc, AutoGcPathRuleSpec, RecognitionZoneSpec, RegisteredRuleSpec,
-    RuleMatcherSpec,
+    AutoGcPathRuleSpec, RecognitionZoneSpec, RegisteredRuleSpec, RuleMatcherSpec,
+    validate_zones_rules_and_autogc,
 };
 use maint_core::sync::{read_json_no_bom, write_atomic_utf8};
-use maint_core::{
-    canonical_open_bus_resource_templates, canonical_open_bus_resources,
-    dispatch_mcp_jsonrpc_with_ctx, project_mcp_tools, ExecutionContext, McpBackendEngine,
-    McpToolCallErr, McpToolCallResult, McpToolProjection, SUPPORTED_MCP_LOG_LEVELS,
+use maint_observe::audit::docs::verify_docs_contract;
+use maint_observe::audit::{AuditOpts, AuditScope, run_audit_with_sink};
+use maint_observe::clean_catalog::{
+    build_host_path_env, effective_recognition_zones, effective_registered_rules_cow,
+};
+use maint_observe::context_telemetry::invoke_context_audit;
+use maint_observe::discovery::resolve_effective_adapters_for_home;
+use maint_observe::discovery::{
+    apply_discovered_extensions_to_local_overlay, discover_suggested_extensions, probe_capabilities,
+};
+use maint_observe::logs::{
+    LogFilterOpts, build_log_health_snapshot, format_logs_agent_summary_value,
+    get_maint_log_analytics,
+};
+use maint_observe::probe_engine::{discover_autogc_candidate_paths, preview_mcp_probe};
+use maint_observe::session_lifecycle::evaluate_session_lifecycle_due;
+#[cfg(feature = "telemetry-digest")]
+use maint_observe::telemetry_digest::{
+    DigestWindowQuery, build_open_bus_discovery_payload, build_otlp_metrics_json,
+    build_telemetry_asyncapi_3_0_with, build_telemetry_digest_report, filter_curves_by_domain,
+    parse_digest_window_query, read_latest_push_seq, render_openmetrics_1_0,
+};
+use maint_protocol::{
+    McpBackendEngine, McpToolCallErr, McpToolCallResult, McpToolProjection,
+    SUPPORTED_MCP_LOG_LEVELS, canonical_open_bus_resource_templates, canonical_open_bus_resources,
+    dispatch_mcp_jsonrpc_with_ctx, project_mcp_tools,
+};
+use maint_remediate::autogc::{AutoGcOpts, run_auto_gc_with_sink};
+use maint_remediate::clean::{CleanOpts, run_clean};
+use maint_remediate::dedup::{DedupExecutionMode, DedupOpts, run_dedup_with_sink};
+use maint_remediate::governor::{GovernorOpts, run_runtime_governor};
+use maint_remediate::plan_engine::{
+    PlanBuildOpts, PlanTarget, SessionLifecyclePlanOpts, apply_plan_file,
+    build_plan_from_scan_opts, rollback_plan_file, run_session_lifecycle_op,
+};
+use maint_remediate::sessions_pipeline::{
+    SessionLifecycleOpts, UnifiedPipelineOpts, run_session_lifecycle_tick, run_unified_pipeline,
 };
 use maint_sessions::catalog::{
     export_normalized_ir_jsonl, list_cold_archives, open_sessions_catalog_readonly,
     query_recent_subagent_sessions, search_sessions_fts,
 };
 use maint_sessions::usage_ledger::{
-    build_token_analytics, open_ledger_readonly, usage_ledger_db_path, IngestStats,
+    IngestStats, build_token_analytics, open_ledger_readonly, usage_ledger_db_path,
 };
 use maint_win32::trigger_daemon_reload_and_verify;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -254,11 +254,7 @@ pub fn compute_exposure_context(
         || pol.inference_governance.enabled == Some(true);
     let extensions_exposure = {
         let s = pol.mcp.extensions_exposure.trim().to_ascii_lowercase();
-        if s.is_empty() {
-            "auto".to_owned()
-        } else {
-            s
-        }
+        if s.is_empty() { "auto".to_owned() } else { s }
     };
     McpExposureContext {
         profile,
@@ -419,18 +415,25 @@ pub(crate) fn prompt_defs() -> Value {
 }
 
 fn map_error_envelope(err: anyhow::Error) -> MaintErrorEnvelope {
-    maint_core::build_redacted_error_envelope(
+    maint_protocol::build_redacted_error_envelope(
         err.downcast_ref::<MaintError>(),
         || err.to_string(),
         "Inspect logs via `maint_telemetry(kind='logs')` or verify arguments.",
     )
 }
 
-struct ToolRpcErr(MaintErrorEnvelope);
+struct ToolRpcErr(Box<MaintErrorEnvelope>);
+
+impl ToolRpcErr {
+    #[inline]
+    fn new(env: MaintErrorEnvelope) -> Self {
+        Self(Box::new(env))
+    }
+}
 
 impl From<anyhow::Error> for ToolRpcErr {
     fn from(err: anyhow::Error) -> Self {
-        Self(map_error_envelope(err))
+        Self::new(map_error_envelope(err))
     }
 }
 
@@ -441,13 +444,13 @@ enum DispatchErr {
 
 impl From<anyhow::Error> for DispatchErr {
     fn from(err: anyhow::Error) -> Self {
-        Self::Tool(ToolRpcErr(map_error_envelope(err)))
+        Self::Tool(ToolRpcErr::new(map_error_envelope(err)))
     }
 }
 
 impl From<MaintError> for DispatchErr {
     fn from(err: MaintError) -> Self {
-        Self::Tool(ToolRpcErr(err.to_envelope()))
+        Self::Tool(ToolRpcErr::new(err.to_envelope()))
     }
 }
 
@@ -465,7 +468,7 @@ fn parse_typed_args<A: DeserializeOwned + Default>(
 #[inline]
 fn serialize_tool_result<R: Serialize>(res: R) -> std::result::Result<Value, DispatchErr> {
     serde_json::to_value(res)
-        .map_err(|e| DispatchErr::Tool(ToolRpcErr(map_error_envelope(e.into()))))
+        .map_err(|e| DispatchErr::Tool(ToolRpcErr::new(map_error_envelope(e.into()))))
 }
 
 fn invoke_typed<A, R>(
@@ -986,10 +989,10 @@ pub fn process_mcp_request_with_subscriptions_and_ctx(
             if let Some(uri) = req.pointer("/params/uri").and_then(Value::as_str) {
                 sess.subscribed_uris.insert(uri.to_owned());
             }
-        } else if method == "resources/unsubscribe" {
-            if let Some(uri) = req.pointer("/params/uri").and_then(Value::as_str) {
-                sess.subscribed_uris.remove(uri);
-            }
+        } else if method == "resources/unsubscribe"
+            && let Some(uri) = req.pointer("/params/uri").and_then(Value::as_str)
+        {
+            sess.subscribed_uris.remove(uri);
         }
     }
     let notifs = collect_updated_resource_notifications(

@@ -9,15 +9,15 @@ use std::sync::{Arc, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::Storage::FileSystem::{
-    CreateFileW, GetFinalPathNameByHandleW, OpenFileById, FILE_FLAG_BACKUP_SEMANTICS,
-    FILE_ID_DESCRIPTOR, FILE_ID_DESCRIPTOR_0, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
-    FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+    CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_ID_DESCRIPTOR, FILE_ID_DESCRIPTOR_0,
+    FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    GetFinalPathNameByHandleW, OPEN_EXISTING, OpenFileById,
 };
+use windows_sys::Win32::System::IO::DeviceIoControl;
 use windows_sys::Win32::System::Ioctl::{
     FSCTL_ENUM_USN_DATA, FSCTL_QUERY_USN_JOURNAL, FSCTL_READ_USN_JOURNAL, MFT_ENUM_DATA_V0,
     READ_USN_JOURNAL_DATA_V0, USN_JOURNAL_DATA_V0, USN_RECORD_V2,
 };
-use windows_sys::Win32::System::IO::DeviceIoControl;
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -484,22 +484,21 @@ impl MftArenaIndex {
         let n = self.arena.node_count();
         for i in 0..n {
             let nid = maint_core::PathNodeId(i as u32);
-            if let Some(ref allow) = allowed {
-                if !allow.contains(&nid) {
-                    continue;
-                }
+            if let Some(ref allow) = allowed
+                && !allow.contains(&nid)
+            {
+                continue;
             }
-            if let Some((_, seg)) = self.arena.node_info(nid) {
-                if leaf_names_ci
+            if let Some((_, seg)) = self.arena.node_info(nid)
+                && leaf_names_ci
                     .iter()
                     .any(|want| seg.eq_ignore_ascii_case(want))
-                {
-                    self.arena
-                        .materialize_into(nid, &mut path_s, &mut sym_scratch);
-                    let low = path_s.to_ascii_lowercase();
-                    if seen.insert(low) {
-                        out.push(std::path::PathBuf::from(&path_s));
-                    }
+            {
+                self.arena
+                    .materialize_into(nid, &mut path_s, &mut sym_scratch);
+                let low = path_s.to_ascii_lowercase();
+                if seen.insert(low) {
+                    out.push(std::path::PathBuf::from(&path_s));
                 }
             }
         }
@@ -509,10 +508,10 @@ impl MftArenaIndex {
                 if (e.attributes & FILE_ATTRIBUTE_DIRECTORY) != 0 {
                     continue;
                 }
-                if let Some(ref allow) = allowed {
-                    if !allow.contains(&e.dir_node) {
-                        continue;
-                    }
+                if let Some(ref allow) = allowed
+                    && !allow.contains(&e.dir_node)
+                {
+                    continue;
                 }
                 if leaf_names_ci
                     .iter()
@@ -851,17 +850,17 @@ pub fn enum_ntfs_mft_arena_with_opts(
     } else {
         opts.max_records
     };
-    if ttl_sec > 0.0 {
-        if let Some(hit) = peek_cached_ntfs_mft_arena(root, req_cap, ttl_sec) {
-            return Some(hit);
-        }
+    if ttl_sec > 0.0
+        && let Some(hit) = peek_cached_ntfs_mft_arena(root, req_cap, ttl_sec)
+    {
+        return Some(hit);
     }
     let refresh_mtx = MFT_REFRESH_LOCK.get_or_init(|| std::sync::Mutex::new(()));
     let _refresh_guard = refresh_mtx.lock().ok();
-    if ttl_sec > 0.0 {
-        if let Some(hit) = peek_cached_ntfs_mft_arena(root, req_cap, ttl_sec) {
-            return Some(hit);
-        }
+    if ttl_sec > 0.0
+        && let Some(hit) = peek_cached_ntfs_mft_arena(root, req_cap, ttl_sec)
+    {
+        return Some(hit);
     }
     let (drv, _) = parse_drive_and_root_norm(root)?;
     let arena_idx = enum_ntfs_mft_drive_arena(drv, opts)?;
@@ -1097,11 +1096,11 @@ impl RefsDirWatcher {
     }
 
     fn arm_read(&mut self) -> bool {
-        use windows_sys::Win32::Foundation::{GetLastError, ERROR_IO_PENDING};
+        use windows_sys::Win32::Foundation::{ERROR_IO_PENDING, GetLastError};
         use windows_sys::Win32::Storage::FileSystem::{
-            ReadDirectoryChangesW, ReadDirectoryNotifyExtendedInformation,
             FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME,
-            FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_CHANGE_SIZE,
+            FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_CHANGE_SIZE, ReadDirectoryChangesW,
+            ReadDirectoryNotifyExtendedInformation,
         };
         use windows_sys::Win32::System::Threading::ResetEvent;
 
@@ -1223,8 +1222,8 @@ impl RefsDirWatcher {
             FILE_ACTION_MODIFIED, FILE_ATTRIBUTE_DIRECTORY, FILE_NOTIFY_EXTENDED_INFORMATION,
             FILE_NOTIFY_INFORMATION,
         };
-        use windows_sys::Win32::System::Threading::WaitForSingleObject;
         use windows_sys::Win32::System::IO::GetOverlappedResult;
+        use windows_sys::Win32::System::Threading::WaitForSingleObject;
 
         if !self.pending_read && !self.arm_read() {
             return Vec::new();
@@ -1472,10 +1471,10 @@ impl UsnDirtyTracker {
                 *ttl = 6;
             }
         } else {
-            if self.sticky_dirty_prefixes.len() >= 128 {
-                if let Some((old_p, _)) = self.sticky_dirty_prefixes.pop_front() {
-                    self.sticky_dirty_set.remove(&old_p.to_ascii_lowercase());
-                }
+            if self.sticky_dirty_prefixes.len() >= 128
+                && let Some((old_p, _)) = self.sticky_dirty_prefixes.pop_front()
+            {
+                self.sticky_dirty_set.remove(&old_p.to_ascii_lowercase());
             }
             self.sticky_dirty_set.insert(p_low);
             self.sticky_dirty_prefixes.push_back((prefix, 6));
@@ -1716,13 +1715,16 @@ mod tests {
         assert!(idx.dir_has_component(dir_a, |seg| seg.eq_ignore_ascii_case("cache")));
         assert!(!idx.dir_has_component(dir_b, |seg| seg.eq_ignore_ascii_case("cache")));
 
-        assert!(idx
-            .matching_dir_nodes(std::path::Path::new(r"C:\"))
-            .is_none());
+        assert!(
+            idx.matching_dir_nodes(std::path::Path::new(r"C:\"))
+                .is_none()
+        );
         let sub_match = idx.matching_dir_nodes(std::path::Path::new(r"C:\users\dev"));
-        assert!(sub_match
-            .as_ref()
-            .is_some_and(|s| s.contains(&dir_a) && !s.contains(&dir_b)));
+        assert!(
+            sub_match
+                .as_ref()
+                .is_some_and(|s| s.contains(&dir_a) && !s.contains(&dir_b))
+        );
         let deep_cache_dirs =
             idx.find_paths_by_leaf_names(std::path::Path::new(r"C:\Users\dev"), &["cache"], true);
         assert_eq!(
@@ -1764,10 +1766,12 @@ mod tests {
         };
         let batch = stat_mft_parent_dirs_batch(&fs_idx, &[fs_node, fs_node]);
         assert_eq!(batch.len(), 1);
-        assert!(batch
-            .get(&fs_node)
-            .and_then(|m| m.get("sample.dat"))
-            .is_some_and(|m| m.logical_eof == 4096));
+        assert!(
+            batch
+                .get(&fs_node)
+                .and_then(|m| m.get("sample.dat"))
+                .is_some_and(|m| m.logical_eof == 4096)
+        );
     }
 
     #[test]

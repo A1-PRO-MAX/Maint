@@ -15,8 +15,8 @@ use std::cell::RefCell;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub mod async_sink;
 mod reader;
@@ -152,15 +152,15 @@ fn env_trace_fallback(key: &str) -> Option<&'static str> {
 pub fn current_trace_context() -> TraceContext {
     let tl = TRACE_STACK.with(|st| st.borrow().last().cloned());
     let mut ctx = tl.unwrap_or_default();
-    if ctx.trace_id.is_none() {
-        if let Some(v) = env_trace_fallback(catalog::ENV_MAINT_TRACE_ID) {
-            ctx.trace_id = Some(v.to_owned());
-        }
+    if ctx.trace_id.is_none()
+        && let Some(v) = env_trace_fallback(catalog::ENV_MAINT_TRACE_ID)
+    {
+        ctx.trace_id = Some(v.to_owned());
     }
-    if ctx.parent_op_id.is_none() {
-        if let Some(v) = env_trace_fallback(catalog::ENV_MAINT_PARENT_OP_ID) {
-            ctx.parent_op_id = Some(v.to_owned());
-        }
+    if ctx.parent_op_id.is_none()
+        && let Some(v) = env_trace_fallback(catalog::ENV_MAINT_PARENT_OP_ID)
+    {
+        ctx.parent_op_id = Some(v.to_owned());
     }
     ctx
 }
@@ -984,13 +984,14 @@ pub fn append_rotating_component_lines<'a, I>(
 }
 
 pub fn append_raw(path: &Path, bytes: &[u8]) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() && !parent.exists() {
-            std::fs::create_dir_all(parent).map_err(|source| MaintError::IoPath {
-                path: parent.to_path_buf(),
-                source,
-            })?;
-        }
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+        && !parent.exists()
+    {
+        std::fs::create_dir_all(parent).map_err(|source| MaintError::IoPath {
+            path: parent.to_path_buf(),
+            source,
+        })?;
     }
     let mut f = OpenOptions::new()
         .create(true)
@@ -1086,40 +1087,44 @@ mod tests {
 
         let _scope = TraceScope::enter("0123456789abcdef0123456789abcdef", Some("parent-op-1"));
         // Debug filtered out for normal component under INFO policy:
-        assert!(write_maint_event_with(
-            MaintEvent {
-                out_dir: Some(dir.path()),
-                main_dir: dir.path(),
-                component: "audit",
-                event: "trace_skip",
-                message: "should drop debug",
-                level: LogLevel::Debug,
-                op_id: "op-dbg",
-                data: None,
-            },
-            &NoopLockPort,
-            false
-        )
-        .is_ok());
-
-        // Identical WARN bursts collapse after 1st occurrence within stormDedupSecs:
-        for idx in 0..3 {
-            let oid = format!("op-net-{idx}");
-            assert!(write_maint_event_with(
+        assert!(
+            write_maint_event_with(
                 MaintEvent {
                     out_dir: Some(dir.path()),
                     main_dir: dir.path(),
-                    component: "maintd-user",
-                    event: "tz_flap",
-                    message: "CON-PORT warning exit=1",
-                    level: LogLevel::Warn,
-                    op_id: &oid,
+                    component: "audit",
+                    event: "trace_skip",
+                    message: "should drop debug",
+                    level: LogLevel::Debug,
+                    op_id: "op-dbg",
                     data: None,
                 },
                 &NoopLockPort,
                 false
             )
-            .is_ok());
+            .is_ok()
+        );
+
+        // Identical WARN bursts collapse after 1st occurrence within stormDedupSecs:
+        for idx in 0..3 {
+            let oid = format!("op-net-{idx}");
+            assert!(
+                write_maint_event_with(
+                    MaintEvent {
+                        out_dir: Some(dir.path()),
+                        main_dir: dir.path(),
+                        component: "maintd-user",
+                        event: "tz_flap",
+                        message: "CON-PORT warning exit=1",
+                        level: LogLevel::Warn,
+                        op_id: &oid,
+                        data: None,
+                    },
+                    &NoopLockPort,
+                    false
+                )
+                .is_ok()
+            );
         }
         let jsonl = std::fs::read_to_string(dir.path().join("logs").join("maintenance.jsonl"))
             .unwrap_or_default();
@@ -1132,9 +1137,11 @@ mod tests {
         assert_eq!(rows[0]["traceId"], "0123456789abcdef0123456789abcdef");
         assert_eq!(rows[0]["parentOpId"], "parent-op-1");
         assert_eq!(rows[0]["domain"], "NET");
-        assert!(rows[0]["sigId"]
-            .as_str()
-            .is_some_and(|s| s.starts_with("NET-")));
+        assert!(
+            rows[0]["sigId"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("NET-"))
+        );
         assert!(rows[0]["hintCmd"].as_str().is_some());
 
         // Trigger O(1) pending rename & out-of-lock flush -> .gz:
@@ -1161,8 +1168,10 @@ mod tests {
         let flushed = flush_pending_rotated_archives(&logs_dir);
         assert!(flushed >= 1);
         assert!(!seed_pending.exists());
-        assert!(logs_dir
-            .join("maintenance.20261208T010203Z.jsonl.gz")
-            .is_file());
+        assert!(
+            logs_dir
+                .join("maintenance.20261208T010203Z.jsonl.gz")
+                .is_file()
+        );
     }
 }

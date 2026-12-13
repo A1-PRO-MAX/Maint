@@ -633,10 +633,10 @@ impl Drop for DfsScratchGuard {
                 b.stack.shrink_to(256);
             }
             DFS_SCRATCH.with(|cell| {
-                if let Ok(mut slot) = cell.try_borrow_mut() {
-                    if slot.is_none() {
-                        *slot = Some(b);
-                    }
+                if let Ok(mut slot) = cell.try_borrow_mut()
+                    && slot.is_none()
+                {
+                    *slot = Some(b);
                 }
             });
         }
@@ -658,8 +658,8 @@ fn open_dir_relative_nt(
 ) -> Option<windows_sys::Win32::Foundation::HANDLE> {
     use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
     use windows_sys::Wdk::Storage::FileSystem::{
-        NtOpenFile, FILE_DIRECTORY_FILE, FILE_OPEN_FOR_BACKUP_INTENT, FILE_OPEN_REPARSE_POINT,
-        FILE_SYNCHRONOUS_IO_NONALERT,
+        FILE_DIRECTORY_FILE, FILE_OPEN_FOR_BACKUP_INTENT, FILE_OPEN_REPARSE_POINT,
+        FILE_SYNCHRONOUS_IO_NONALERT, NtOpenFile,
     };
     use windows_sys::Win32::Foundation::UNICODE_STRING;
 
@@ -1719,10 +1719,10 @@ pub fn probe_dir_hotspot_tree(root: &Path, opts: HotspotScanOpts) -> Vec<DirHots
     impl HotspotSink<'_> {
         #[inline]
         fn resolve_bucket_idx(&self, local: &mut HotspotLocal, parent_wide: &[u16]) -> usize {
-            if let Some(idx) = local.last_bucket_idx {
-                if local.last_parent_wide.as_slice() == parent_wide {
-                    return idx;
-                }
+            if let Some(idx) = local.last_bucket_idx
+                && local.last_parent_wide.as_slice() == parent_wide
+            {
+                return idx;
             }
             local.last_parent_wide.clear();
             local.last_parent_wide.extend_from_slice(parent_wide);
@@ -1760,16 +1760,15 @@ pub fn probe_dir_hotspot_tree(root: &Path, opts: HotspotScanOpts) -> Vec<DirHots
         }
 
         fn on_file(&self, local: &mut Self::Local, entry: &KernelEntryRef<'_>) {
-            if let Some(ref shards) = self.fid_shards {
-                if entry.file_id_128 != 0 {
-                    let shard_idx = (entry.file_id_128 as usize) & (FID_SHARDS - 1);
-                    if let Ok(mut guard) = shards[shard_idx].lock() {
-                        if guard.len() < self.per_shard_cap
-                            && !guard.insert((entry.volume_serial, entry.file_id_128))
-                        {
-                            return;
-                        }
-                    }
+            if let Some(ref shards) = self.fid_shards
+                && entry.file_id_128 != 0
+            {
+                let shard_idx = (entry.file_id_128 as usize) & (FID_SHARDS - 1);
+                if let Ok(mut guard) = shards[shard_idx].lock()
+                    && guard.len() < self.per_shard_cap
+                    && !guard.insert((entry.volume_serial, entry.file_id_128))
+                {
+                    return;
                 }
             }
             let idx = self.resolve_bucket_idx(local, entry.parent_wide);

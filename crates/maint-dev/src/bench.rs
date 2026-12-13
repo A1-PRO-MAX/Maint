@@ -1,12 +1,12 @@
 pub use crate::bench_baseline::{
-    check_baseline_contract, format_bench_table, BaselineCheckReport, BenchGateOpts,
+    BaselineCheckReport, BenchGateOpts, check_baseline_contract, format_bench_table,
 };
 use crate::bench_baseline::{
-    measure_cmd_median_ms, measure_cmd_median_ms_with_env, resolve_cargo_toml_near,
-    resolve_default_baseline, round2, BaselineDoc, BenchAccumulator, BenchGateReport, BenchRecord,
+    BaselineDoc, BenchAccumulator, BenchGateReport, BenchRecord, measure_cmd_median_ms,
+    measure_cmd_median_ms_with_env, resolve_cargo_toml_near, resolve_default_baseline, round2,
 };
 use maint_core::sync::write_atomic_utf8;
-use maint_core::{format_utc_iso, TempStageDir, TimeDelta, UtcTimestamp};
+use maint_core::{TempStageDir, TimeDelta, UtcTimestamp, format_utc_iso};
 use maint_win32::hidden_command;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -52,20 +52,20 @@ fn apply_record_or_ratchet(
     };
     if u.record {
         spec.insert(u.base_key.to_owned(), new_val);
-        if let Some(old_warn) = spec.get(u.warn_key).and_then(Value::as_f64) {
-            if old_warn < u.cur_val {
-                let max_cap = spec
-                    .get(u.max_key)
-                    .and_then(Value::as_f64)
-                    .unwrap_or(u.cur_val);
-                let bumped = (u.cur_val * (1.0 + u.reg_pct / 100.0)).min(max_cap);
-                let w_val = if u.as_int {
-                    serde_json::json!(bumped.round() as u64)
-                } else {
-                    serde_json::json!(round2(bumped))
-                };
-                spec.insert(u.warn_key.to_owned(), w_val);
-            }
+        if let Some(old_warn) = spec.get(u.warn_key).and_then(Value::as_f64)
+            && old_warn < u.cur_val
+        {
+            let max_cap = spec
+                .get(u.max_key)
+                .and_then(Value::as_f64)
+                .unwrap_or(u.cur_val);
+            let bumped = (u.cur_val * (1.0 + u.reg_pct / 100.0)).min(max_cap);
+            let w_val = if u.as_int {
+                serde_json::json!(bumped.round() as u64)
+            } else {
+                serde_json::json!(round2(bumped))
+            };
+            spec.insert(u.warn_key.to_owned(), w_val);
         }
         return true;
     }
@@ -174,98 +174,99 @@ pub fn run_bench_gate(opts: &BenchGateOpts) -> anyhow::Result<BenchGateReport> {
     }
 
     // 2. Microbenchmarks (optional when Cargo.toml exists beside baseline.json)
-    if !opts.binaries_only && !opts.skip_micro {
-        if let Some(cargo_toml) = resolve_cargo_toml_near(&baseline_path) {
-            let out = hidden_command("cargo")
-                .args(["bench", "--manifest-path"])
-                .arg(&cargo_toml)
-                .arg("--workspace")
-                .env("MAINT_BENCH_JSON", "1")
-                .output()?;
-            if !out.status.success() {
-                anyhow::bail!(
-                    "cargo bench --workspace failed: {}",
-                    String::from_utf8_lossy(&out.stderr).trim()
-                );
+    if !opts.binaries_only
+        && !opts.skip_micro
+        && let Some(cargo_toml) = resolve_cargo_toml_near(&baseline_path)
+    {
+        let out = hidden_command("cargo")
+            .args(["bench", "--manifest-path"])
+            .arg(&cargo_toml)
+            .arg("--workspace")
+            .env("MAINT_BENCH_JSON", "1")
+            .output()?;
+        if !out.status.success() {
+            anyhow::bail!(
+                "cargo bench --workspace failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
+        }
+        let stdout_s = String::from_utf8_lossy(&out.stdout);
+        let mut micro_stats: HashMap<String, (f64, Option<f64>)> = HashMap::new();
+        for line in stdout_s.lines() {
+            let t = line.trim();
+            if t.starts_with('{')
+                && t.contains("\"v\":1")
+                && let Ok(v) = serde_json::from_str::<Value>(t)
+                && let (Some(nm), Some(p50)) = (
+                    v.get("name").and_then(Value::as_str),
+                    v.get("p50Us").and_then(Value::as_f64),
+                )
+            {
+                let p95 = v.get("p95Us").and_then(Value::as_f64);
+                micro_stats.insert(nm.to_owned(), (p50, p95));
             }
-            let stdout_s = String::from_utf8_lossy(&out.stdout);
-            let mut micro_stats: HashMap<String, (f64, Option<f64>)> = HashMap::new();
-            for line in stdout_s.lines() {
-                let t = line.trim();
-                if t.starts_with('{') && t.contains("\"v\":1") {
-                    if let Ok(v) = serde_json::from_str::<Value>(t) {
-                        if let (Some(nm), Some(p50)) = (
-                            v.get("name").and_then(Value::as_str),
-                            v.get("p50Us").and_then(Value::as_f64),
-                        ) {
-                            let p95 = v.get("p95Us").and_then(Value::as_f64);
-                            micro_stats.insert(nm.to_owned(), (p50, p95));
-                        }
-                    }
-                }
-            }
-            let mut unregistered: Vec<String> = micro_stats
-                .keys()
-                .filter(|k| !opts.record && !base.microbenchmarks.contains_key(k.as_str()))
-                .cloned()
-                .collect();
-            unregistered.sort();
-            if !unregistered.is_empty() {
-                anyhow::bail!(
-                    "unregistered microbenchmark(s) missing from baseline.json: {}",
-                    unregistered.join(", ")
-                );
-            }
-            let m_keys: Vec<String> = base.microbenchmarks.keys().cloned().collect();
-            for m_name in m_keys {
-                let Some(&(cur, cur_p95)) = micro_stats.get(&m_name) else {
-                    anyhow::bail!("microbenchmark missing from cargo bench output: {m_name}");
-                };
-                let Some(spec) = base
-                    .microbenchmarks
-                    .get_mut(&m_name)
-                    .and_then(Value::as_object_mut)
-                else {
-                    continue;
-                };
-                let b_val = spec
-                    .get("baselineUs")
-                    .and_then(Value::as_f64)
-                    .unwrap_or(0.0);
-                let warn_val = spec.get("warnUs").and_then(Value::as_f64);
-                let max_val = spec
-                    .get("maxUs")
-                    .and_then(Value::as_f64)
-                    .unwrap_or(f64::MAX);
-                acc.record_metric(BenchRecord {
-                    layer: "Micro",
-                    metric: &m_name,
-                    unit: "us",
-                    current: cur,
-                    base_val: b_val,
-                    explicit_warn: warn_val,
-                    max_sla: max_val,
-                    drift_pct: base.tolerance.micro_drift_pct,
+        }
+        let mut unregistered: Vec<String> = micro_stats
+            .keys()
+            .filter(|k| !opts.record && !base.microbenchmarks.contains_key(k.as_str()))
+            .cloned()
+            .collect();
+        unregistered.sort();
+        if !unregistered.is_empty() {
+            anyhow::bail!(
+                "unregistered microbenchmark(s) missing from baseline.json: {}",
+                unregistered.join(", ")
+            );
+        }
+        let m_keys: Vec<String> = base.microbenchmarks.keys().cloned().collect();
+        for m_name in m_keys {
+            let Some(&(cur, cur_p95)) = micro_stats.get(&m_name) else {
+                anyhow::bail!("microbenchmark missing from cargo bench output: {m_name}");
+            };
+            let Some(spec) = base
+                .microbenchmarks
+                .get_mut(&m_name)
+                .and_then(Value::as_object_mut)
+            else {
+                continue;
+            };
+            let b_val = spec
+                .get("baselineUs")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0);
+            let warn_val = spec.get("warnUs").and_then(Value::as_f64);
+            let max_val = spec
+                .get("maxUs")
+                .and_then(Value::as_f64)
+                .unwrap_or(f64::MAX);
+            acc.record_metric(BenchRecord {
+                layer: "Micro",
+                metric: &m_name,
+                unit: "us",
+                current: cur,
+                base_val: b_val,
+                explicit_warn: warn_val,
+                max_sla: max_val,
+                drift_pct: base.tolerance.micro_drift_pct,
+                reg_pct: base.tolerance.micro_regression_pct,
+                min_delta: base.tolerance.micro_min_delta_us,
+                p95: cur_p95,
+            });
+            if apply_record_or_ratchet(
+                spec,
+                &MetricUpdate {
+                    base_key: "baselineUs",
+                    warn_key: "warnUs",
+                    max_key: "maxUs",
+                    cur_val: cur,
+                    old_base: b_val,
                     reg_pct: base.tolerance.micro_regression_pct,
-                    min_delta: base.tolerance.micro_min_delta_us,
-                    p95: cur_p95,
-                });
-                if apply_record_or_ratchet(
-                    spec,
-                    &MetricUpdate {
-                        base_key: "baselineUs",
-                        warn_key: "warnUs",
-                        max_key: "maxUs",
-                        cur_val: cur,
-                        old_base: b_val,
-                        reg_pct: base.tolerance.micro_regression_pct,
-                        record: opts.record,
-                        ratchet: opts.ratchet,
-                        as_int: false,
-                    },
-                ) {
-                    mutated_baseline = true;
-                }
+                    record: opts.record,
+                    ratchet: opts.ratchet,
+                    as_int: false,
+                },
+            ) {
+                mutated_baseline = true;
             }
         }
     }
@@ -323,8 +324,8 @@ pub fn run_bench_gate(opts: &BenchGateOpts) -> anyhow::Result<BenchGateReport> {
         for i in 0..3072i64 {
             let ts = format_utc_iso(t0 + TimeDelta::minutes(i * 5));
             let row = format!(
-            "{{\"ts\":\"{ts}\",\"reason\":\"scheduled\",\"usedGb\":15.4,\"freeGb\":16.0,\"commitPct\":38.2,\"standbyGb\":15.2,\"freeZeroGb\":1.1,\"compMb\":180,\"pagesInSec\":12.5,\"copyActive\":true,\"copyOpsSec\":48.0,\"copyHitPct\":98.4,\"copyHitDeltaPct\":98.4,\"copyBootPct\":97.5,\"softHitPct\":99.1,\"regime\":\"HEALTHY_WARM\",\"top3\":[\"Code#1:820M\"]}}\n"
-        );
+                "{{\"ts\":\"{ts}\",\"reason\":\"scheduled\",\"usedGb\":15.4,\"freeGb\":16.0,\"commitPct\":38.2,\"standbyGb\":15.2,\"freeZeroGb\":1.1,\"compMb\":180,\"pagesInSec\":12.5,\"copyActive\":true,\"copyOpsSec\":48.0,\"copyHitPct\":98.4,\"copyHitDeltaPct\":98.4,\"copyBootPct\":97.5,\"softHitPct\":99.1,\"regime\":\"HEALTHY_WARM\",\"top3\":[\"Code#1:820M\"]}}\n"
+            );
             trend_buf.push_str(&row);
         }
         write_atomic_utf8(&sbx_mc_out.join(r"reports\runtime-trend.jsonl"), &trend_buf)?;
@@ -618,9 +619,9 @@ pub fn run_bench_gate(opts: &BenchGateOpts) -> anyhow::Result<BenchGateReport> {
             let pol_path = opts.live_home.join(r"config\policy.json");
             if !pol_path.is_file() {
                 anyhow::bail!(
-                "missing live home policy for LiveHost benchmark: {} (pass `--home <MAINT_HOME>` or set `MAINT_HOME`)",
-                pol_path.display()
-            );
+                    "missing live home policy for LiveHost benchmark: {} (pass `--home <MAINT_HOME>` or set `MAINT_HOME`)",
+                    pol_path.display()
+                );
             }
             let live_out = sbx.join("live_out");
             fs::create_dir_all(live_out.join("logs"))?;

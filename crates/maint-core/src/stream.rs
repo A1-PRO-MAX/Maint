@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::borrow::Cow;
 use std::io::{BufWriter, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// Schema identifier stamped onto every emitted NDJSON streaming frame.
@@ -138,13 +138,12 @@ impl Serialize for RedactedJsonValue<'_> {
                 use serde::ser::SerializeMap;
                 let mut m = serializer.serialize_map(Some(map.len()))?;
                 for (k, v) in map {
-                    if is_sensitive_json_key(k) {
-                        if let Value::String(s) = v {
-                            if !s.is_empty() {
-                                m.serialize_entry(k, "***")?;
-                                continue;
-                            }
-                        }
+                    if is_sensitive_json_key(k)
+                        && let Value::String(s) = v
+                        && !s.is_empty()
+                    {
+                        m.serialize_entry(k, "***")?;
+                        continue;
                     }
                     m.serialize_entry(k, &RedactedJsonValue(v))?;
                 }
@@ -289,25 +288,24 @@ impl<W: Write> StreamSink for NdjsonWriterSink<W> {
     fn emit_raw_json_slice(&mut self, kind: StreamFrameKind, raw_json: &[u8]) -> Result<()> {
         let need_dom = (self.redact_payloads || kind == StreamFrameKind::Error)
             && json_bytes_need_dom_redaction(raw_json);
-        if !need_dom {
-            if let Ok(raw_str) = std::str::from_utf8(raw_json) {
-                if let Ok(raw_val) = serde_json::from_str::<&serde_json::value::RawValue>(raw_str) {
-                    let seq = self.next_seq();
-                    let mut ts_buf = [0u8; 20];
-                    let ts = crate::now_iso_utc_stack(&mut ts_buf);
-                    let frame = NdjsonFrameV1 {
-                        schema: STREAM_SCHEMA_V1,
-                        frame: kind,
-                        seq,
-                        ts,
-                        op_id: &self.op_id,
-                        payload: raw_val,
-                    };
-                    serde_json::to_writer(&mut self.writer, &frame)?;
-                    self.writer.write_all(b"\n")?;
-                    return self.maybe_flush(kind, seq);
-                }
-            }
+        if !need_dom
+            && let Ok(raw_str) = std::str::from_utf8(raw_json)
+            && let Ok(raw_val) = serde_json::from_str::<&serde_json::value::RawValue>(raw_str)
+        {
+            let seq = self.next_seq();
+            let mut ts_buf = [0u8; 20];
+            let ts = crate::now_iso_utc_stack(&mut ts_buf);
+            let frame = NdjsonFrameV1 {
+                schema: STREAM_SCHEMA_V1,
+                frame: kind,
+                seq,
+                ts,
+                op_id: &self.op_id,
+                payload: raw_val,
+            };
+            serde_json::to_writer(&mut self.writer, &frame)?;
+            self.writer.write_all(b"\n")?;
+            return self.maybe_flush(kind, seq);
         }
         let val: Value = serde_json::from_slice(raw_json)?;
         self.emit_frame_value(kind, &val)
@@ -421,18 +419,21 @@ mod tests {
         let sink = NdjsonWriterSink::new(Vec::<u8>::new(), "op-test-1");
         let mut sink = sink;
         assert!(!sink.should_cancel());
-        assert!(sink
-            .emit_frame_value(StreamFrameKind::Meta, &json!({ "command": "audit" }))
-            .is_ok());
-        assert!(sink
-            .emit_frame_value(
+        assert!(
+            sink.emit_frame_value(StreamFrameKind::Meta, &json!({ "command": "audit" }))
+                .is_ok()
+        );
+        assert!(
+            sink.emit_frame_value(
                 StreamFrameKind::Item,
                 &json!({ "note": "Authorization: Bearer super_secret_tok_123456" })
             )
-            .is_ok());
-        assert!(sink
-            .emit_frame_value(StreamFrameKind::Summary, &json!({ "ok": true, "count": 1 }))
-            .is_ok());
+            .is_ok()
+        );
+        assert!(
+            sink.emit_frame_value(StreamFrameKind::Summary, &json!({ "ok": true, "count": 1 }))
+                .is_ok()
+        );
         let bytes = sink.into_inner().unwrap_or_default();
         let text = String::from_utf8(bytes).unwrap_or_default();
         let lines: Vec<&str> = text.lines().collect();

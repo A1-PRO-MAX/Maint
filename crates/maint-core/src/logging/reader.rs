@@ -1,5 +1,5 @@
 use crate::error::{MaintError, Result};
-use crate::utc_time::{parse_rfc3339, CivilDate, CivilDateTime, UtcTimestamp};
+use crate::utc_time::{CivilDate, CivilDateTime, UtcTimestamp, parse_rfc3339};
 #[cfg(feature = "gzip-logs")]
 use flate2::read::GzDecoder;
 use std::fs::File;
@@ -317,10 +317,10 @@ pub fn get_line_utc(line: &str, fallback: UtcTimestamp) -> UtcTimestamp {
             }
             if bs.get(p) == Some(&b'"') {
                 let s_start = p + 1;
-                if let Some(end_rel) = bs[s_start..].iter().position(|&b| b == b'"') {
-                    if let Some(dt) = parse_utc_datetime(&line[s_start..s_start + end_rel]) {
-                        return dt;
-                    }
+                if let Some(end_rel) = bs[s_start..].iter().position(|&b| b == b'"')
+                    && let Some(dt) = parse_utc_datetime(&line[s_start..s_start + end_rel])
+                {
+                    return dt;
                 }
             }
         }

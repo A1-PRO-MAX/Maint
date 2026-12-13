@@ -11,9 +11,8 @@ mod state;
 mod task_watch;
 mod tz_proxy_tick;
 
-use cli::{run_windowless_maint_exec, Args};
+use cli::{Args, run_windowless_maint_exec};
 use governor_tick::{tick_background_workers, tick_probes_and_telemetry};
-use maint_analytics::governor::{run_runtime_governor, GovernorOpts};
 use maint_core::config::catalog::{
     DEFAULT_USER_BOOT_GOV_DELAY_SEC, EVENT_USER_RELOAD_FALLBACK, EVENT_USER_STOP_FALLBACK,
     EVENT_USER_WAKE_FALLBACK, IPC_EVENT_USER_NET_CHANGE_PREFIX, IPC_EVENT_USER_POWER_WAKE_PREFIX,
@@ -21,9 +20,10 @@ use maint_core::config::catalog::{
 use maint_core::discovery::resolve_maint_home;
 use maint_core::now_iso_utc;
 use maint_core::{TimeDelta, UtcTimestamp};
+use maint_remediate::governor::{GovernorOpts, run_runtime_governor};
 use maint_win32::daemon_rt::create_named_event_or_exit;
 use maint_win32::network_win::{
-    append_user_log_for_home, invalidate_winhttp_sessions, IpInterfaceWatcher,
+    IpInterfaceWatcher, append_user_log_for_home, invalidate_winhttp_sessions,
 };
 use maint_win32::sync::{DirChangeWatcher, NamedEvent, NamedMutex};
 use maint_win32::sys_info::{
@@ -194,19 +194,19 @@ fn main() {
             Some(2) => st.reload_requested = true,
             Some(4) => st.net_change_requested = true,
             Some(idx) if main_watch_idx == Some(idx) => {
-                if let Some(w) = main_cfg_watch.as_mut() {
-                    if !w.rearm() {
-                        main_cfg_watch = None;
-                        st.has_dir_watch = false;
-                    }
+                if let Some(w) = main_cfg_watch.as_mut()
+                    && !w.rearm()
+                {
+                    main_cfg_watch = None;
+                    st.has_dir_watch = false;
                 }
                 st.reload_requested = true;
             }
             Some(idx) if ext_watch_idx == Some(idx) => {
-                if let Some(w) = ext_cfg_watch.as_mut() {
-                    if !w.rearm() {
-                        ext_cfg_watch = None;
-                    }
+                if let Some(w) = ext_cfg_watch.as_mut()
+                    && !w.rearm()
+                {
+                    ext_cfg_watch = None;
                 }
                 st.reload_requested = true;
             }

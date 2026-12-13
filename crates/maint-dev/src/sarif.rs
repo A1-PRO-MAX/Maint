@@ -1,4 +1,4 @@
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 /// Optional rule-level SARIF metadata descriptor (`driver.rules[]`).
@@ -31,16 +31,16 @@ pub fn build_sarif_2_1_0(
     let mut results = Vec::new();
 
     for item in items {
-        if let Some(ref meta) = item.rule_meta {
-            if rules_seen.insert(meta.id) {
-                rules.push(json!({
-                    "id": meta.id,
-                    "name": meta.name,
-                    "shortDescription": { "text": meta.short_description },
-                    "help": { "text": meta.help_text },
-                    "defaultConfiguration": { "level": item.level }
-                }));
-            }
+        if let Some(ref meta) = item.rule_meta
+            && rules_seen.insert(meta.id)
+        {
+            rules.push(json!({
+                "id": meta.id,
+                "name": meta.name,
+                "shortDescription": { "text": meta.short_description },
+                "help": { "text": meta.help_text },
+                "defaultConfiguration": { "level": item.level }
+            }));
         }
         results.push(json!({
             "ruleId": item.rule_id,
@@ -65,10 +65,10 @@ pub fn build_sarif_2_1_0(
         "version": tool_version,
         "informationUri": env!("CARGO_PKG_REPOSITORY"),
     });
-    if !rules.is_empty() {
-        if let Some(obj) = driver.as_object_mut() {
-            obj.insert("rules".to_owned(), Value::Array(rules));
-        }
+    if !rules.is_empty()
+        && let Some(obj) = driver.as_object_mut()
+    {
+        obj.insert("rules".to_owned(), Value::Array(rules));
     }
 
     json!({

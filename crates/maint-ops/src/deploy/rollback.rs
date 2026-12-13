@@ -1,14 +1,14 @@
 use super::uac_exec::{
-    execute_staged_uac_plan, is_dir_writable_probe, record_deploy_audit,
-    run_verify_prod_out_of_process, DeployAuditRecord,
+    DeployAuditRecord, execute_staged_uac_plan, is_dir_writable_probe, record_deploy_audit,
+    run_verify_prod_out_of_process,
 };
-use super::{detect_resident_daemons, detect_target_toolchain, DeployReport};
+use super::{DeployReport, detect_resident_daemons, detect_target_toolchain};
 use crate::uac_worker::{SyncPair, UacPlan};
 use maint_core::config::catalog;
 use maint_core::sync::{read_json_no_bom, read_utf8_no_bom, write_atomic_utf8};
 use maint_core::{
-    append_deployment_ledger_jsonl, parse_deployment_ledger, render_deployments_index_markdown,
-    DeploymentLedgerEntry, MaintError, TempStageDir,
+    DeploymentLedgerEntry, MaintError, TempStageDir, append_deployment_ledger_jsonl,
+    parse_deployment_ledger, render_deployments_index_markdown,
 };
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -36,16 +36,16 @@ pub(super) fn collect_backup_sync_pairs(
         let p = ent.path();
         if ent.file_type()?.is_dir() {
             collect_backup_sync_pairs(backup_root, &p, target_home, out)?;
-        } else if p.is_file() {
-            if let Ok(rel) = p.strip_prefix(backup_root) {
-                if is_rollback_skipped_rel(rel) {
-                    continue;
-                }
-                out.push(SyncPair {
-                    src: p.display().to_string(),
-                    dst: target_home.join(rel).display().to_string(),
-                });
+        } else if p.is_file()
+            && let Ok(rel) = p.strip_prefix(backup_root)
+        {
+            if is_rollback_skipped_rel(rel) {
+                continue;
             }
+            out.push(SyncPair {
+                src: p.display().to_string(),
+                dst: target_home.join(rel).display().to_string(),
+            });
         }
     }
     Ok(())
@@ -145,29 +145,27 @@ fn stage_rollback_ledger_update(
     let td = TempStageDir::create("maint_rb_ledger").ok()?;
     let existing =
         read_utf8_no_bom(&target_home.join(catalog::REL_DEPLOYMENT_LEDGER)).unwrap_or_default();
-    if let Ok(next_ledger) = append_deployment_ledger_jsonl(&existing, &entry) {
-        if let Ok(parsed) = parse_deployment_ledger(&next_ledger) {
-            let idx_md = render_deployments_index_markdown(&parsed);
-            let sl = td.path().join(catalog::FILE_DEPLOYMENTS_JSONL);
-            let si = td.path().join(catalog::FILE_DEPLOYMENTS_README);
-            if write_atomic_utf8(&sl, &next_ledger).is_ok()
-                && write_atomic_utf8(&si, &idx_md).is_ok()
-            {
-                sync_pairs.push(SyncPair {
-                    src: sl.display().to_string(),
-                    dst: target_home
-                        .join(catalog::REL_DEPLOYMENT_LEDGER)
-                        .display()
-                        .to_string(),
-                });
-                sync_pairs.push(SyncPair {
-                    src: si.display().to_string(),
-                    dst: target_home
-                        .join(catalog::REL_DEPLOYMENTS_README)
-                        .display()
-                        .to_string(),
-                });
-            }
+    if let Ok(next_ledger) = append_deployment_ledger_jsonl(&existing, &entry)
+        && let Ok(parsed) = parse_deployment_ledger(&next_ledger)
+    {
+        let idx_md = render_deployments_index_markdown(&parsed);
+        let sl = td.path().join(catalog::FILE_DEPLOYMENTS_JSONL);
+        let si = td.path().join(catalog::FILE_DEPLOYMENTS_README);
+        if write_atomic_utf8(&sl, &next_ledger).is_ok() && write_atomic_utf8(&si, &idx_md).is_ok() {
+            sync_pairs.push(SyncPair {
+                src: sl.display().to_string(),
+                dst: target_home
+                    .join(catalog::REL_DEPLOYMENT_LEDGER)
+                    .display()
+                    .to_string(),
+            });
+            sync_pairs.push(SyncPair {
+                src: si.display().to_string(),
+                dst: target_home
+                    .join(catalog::REL_DEPLOYMENTS_README)
+                    .display()
+                    .to_string(),
+            });
         }
     }
     Some(td)

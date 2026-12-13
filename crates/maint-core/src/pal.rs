@@ -362,18 +362,71 @@ impl KernelPathProbePort for StdKernelPathProbePort {
     }
 }
 
+/// Identifies which concrete platform backend is currently bound in [`PlatformPorts`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PalBackendKind {
+    StdFallback,
+    Win32Native,
+    TestDouble,
+}
+
+/// Unified zero-allocation bundle of platform-injected infrastructure ports.
+#[derive(Clone, Copy)]
+pub struct PlatformPorts {
+    pub backend: PalBackendKind,
+    pub clock: &'static dyn ClockPort,
+    pub fs: &'static dyn FileSystemPort,
+    pub kernel: &'static dyn KernelPathProbePort,
+    pub lock: &'static dyn LockPort,
+}
+
 static KERNEL_PROBE_PORT: std::sync::OnceLock<&'static dyn KernelPathProbePort> =
     std::sync::OnceLock::new();
+static PLATFORM_PORTS: std::sync::OnceLock<PlatformPorts> = std::sync::OnceLock::new();
 static STD_KERNEL_PROBE_PORT: StdKernelPathProbePort = StdKernelPathProbePort;
+static STD_CLOCK_PORT: SystemClockPort = SystemClockPort;
+static STD_FS_PORT: StdFileSystemPort = StdFileSystemPort;
+static STD_LOCK_PORT: NoopLockPort = NoopLockPort;
+static STD_PLATFORM_PORTS: PlatformPorts = PlatformPorts {
+    backend: PalBackendKind::StdFallback,
+    clock: &STD_CLOCK_PORT,
+    fs: &STD_FS_PORT,
+    kernel: &STD_KERNEL_PROBE_PORT,
+    lock: &STD_LOCK_PORT,
+};
 
 /// Register a platform-native [`KernelPathProbePort`] (e.g. `maint_win32::Win32KernelProbePort`) once at startup.
 pub fn register_kernel_probe_port(port: &'static dyn KernelPathProbePort) {
     let _ = KERNEL_PROBE_PORT.set(port);
 }
 
+/// Register the complete platform-native [`PlatformPorts`] bundle once at startup.
+pub fn register_platform_ports(ports: PlatformPorts) {
+    let _ = KERNEL_PROBE_PORT.set(ports.kernel);
+    let _ = PLATFORM_PORTS.set(ports);
+}
+
+/// Access the active [`PlatformPorts`] bundle (falls back cleanly to portable std ports).
+#[must_use]
+pub fn platform_ports() -> &'static PlatformPorts {
+    PLATFORM_PORTS.get().unwrap_or(&STD_PLATFORM_PORTS)
+}
+
+/// True when a native platform PAL bundle (e.g. `Win32Native`) has been registered.
+#[must_use]
+pub fn is_native_pal_initialized() -> bool {
+    PLATFORM_PORTS
+        .get()
+        .is_some_and(|p| p.backend == PalBackendKind::Win32Native)
+        || KERNEL_PROBE_PORT.get().is_some()
+}
+
 /// Access the active [`KernelPathProbePort`] (falls back cleanly to [`StdKernelPathProbePort`]).
 #[must_use]
 pub fn kernel_probe_port() -> &'static dyn KernelPathProbePort {
+    if let Some(p) = PLATFORM_PORTS.get() {
+        return p.kernel;
+    }
     KERNEL_PROBE_PORT
         .get()
         .copied()

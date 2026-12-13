@@ -13,6 +13,7 @@ if [ "${SKIP_PRE_PUSH:-0}" = "1" ]; then
 fi
 
 REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+TARGET_DIR="${CARGO_TARGET_DIR:-$REPO_ROOT/target}"
 cd "$REPO_ROOT"
 
 # 1. Inspect pushed refs from stdin: <local ref> <local sha> <remote ref> <remote sha>
@@ -56,10 +57,10 @@ if [ "${CHECK_RELEASE_SIZE:-0}" = "1" ]; then
 fi
 
 MAINT_DEV_EXE=""
-if [ -x "$REPO_ROOT/target/release-dev/maint-dev.exe" ]; then
-    MAINT_DEV_EXE="$REPO_ROOT/target/release-dev/maint-dev.exe"
-elif [ -x "$REPO_ROOT/target/debug/maint-dev.exe" ]; then
-    MAINT_DEV_EXE="$REPO_ROOT/target/debug/maint-dev.exe"
+if [ -x "$TARGET_DIR/release-dev/maint-dev.exe" ]; then
+    MAINT_DEV_EXE="$TARGET_DIR/release-dev/maint-dev.exe"
+elif [ -x "$TARGET_DIR/debug/maint-dev.exe" ]; then
+    MAINT_DEV_EXE="$TARGET_DIR/debug/maint-dev.exe"
 fi
 
 if [ "${PRE_PUSH_FORCE_RUN:-0}" != "1" ] && [ -n "$MAINT_DEV_EXE" ]; then

@@ -1,6 +1,6 @@
+use maint_core::SemVer3;
 use maint_core::error::{MaintError, Result};
 use maint_core::sync::{read_utf8_no_bom, write_atomic_utf8};
-use maint_core::SemVer3;
 use std::path::Path;
 
 /// Explicit intent controlling `MAJOR.MINOR` vs automated unbounded `PATCH`.
@@ -145,10 +145,10 @@ fn find_workspace_version_str(text: &str) -> Option<&str> {
             let after_ws = after.trim_start();
             if let Some(rhs) = after_ws.strip_prefix('=') {
                 let val_part = rhs.trim_start();
-                if let Some(inner) = val_part.strip_prefix('"') {
-                    if let Some((ver, _)) = inner.split_once('"') {
-                        return Some(ver);
-                    }
+                if let Some(inner) = val_part.strip_prefix('"')
+                    && let Some((ver, _)) = inner.split_once('"')
+                {
+                    return Some(ver);
                 }
             }
         }
@@ -172,26 +172,28 @@ pub fn write_workspace_version_atomic(cargo_toml: &Path, next: SemVer3) -> Resul
             out_lines.push(line.to_owned());
             continue;
         }
-        if in_ws_pkg && !replaced && !trimmed.starts_with('#') {
-            if let Some(eq_idx) = line.find('=') {
-                let lhs = line[..eq_idx].trim();
-                if lhs == "version" {
-                    let rhs = &line[eq_idx + 1..];
-                    if let Some(q1) = rhs.find('"') {
-                        let after_q1 = &rhs[q1 + 1..];
-                        if let Some(q2) = after_q1.find('"') {
-                            let new_line = format!(
-                                "{}{}{}{}{}",
-                                &line[..eq_idx + 1],
-                                &rhs[..q1 + 1],
-                                next_str,
-                                "\"",
-                                &after_q1[q2 + 1..]
-                            );
-                            out_lines.push(new_line);
-                            replaced = true;
-                            continue;
-                        }
+        if in_ws_pkg
+            && !replaced
+            && !trimmed.starts_with('#')
+            && let Some(eq_idx) = line.find('=')
+        {
+            let lhs = line[..eq_idx].trim();
+            if lhs == "version" {
+                let rhs = &line[eq_idx + 1..];
+                if let Some(q1) = rhs.find('"') {
+                    let after_q1 = &rhs[q1 + 1..];
+                    if let Some(q2) = after_q1.find('"') {
+                        let new_line = format!(
+                            "{}{}{}{}{}",
+                            &line[..eq_idx + 1],
+                            &rhs[..q1 + 1],
+                            next_str,
+                            "\"",
+                            &after_q1[q2 + 1..]
+                        );
+                        out_lines.push(new_line);
+                        replaced = true;
+                        continue;
                     }
                 }
             }
@@ -323,23 +325,27 @@ mod tests {
     #[test]
     fn bump_intent_enforces_explicit_major_and_minor_guards() {
         let cur = SemVer3::new(0, 2, 17);
-        assert!(compute_next_version(
-            cur,
-            BumpIntent::ExplicitMajor {
-                set_major: None,
-                set_minor: None,
-                confirm_major: false
-            }
-        )
-        .is_err());
-        assert!(compute_next_version(
-            cur,
-            BumpIntent::Exact {
-                target: SemVer3::new(1, 0, 0),
-                confirm_major: false
-            }
-        )
-        .is_err());
+        assert!(
+            compute_next_version(
+                cur,
+                BumpIntent::ExplicitMajor {
+                    set_major: None,
+                    set_minor: None,
+                    confirm_major: false
+                }
+            )
+            .is_err()
+        );
+        assert!(
+            compute_next_version(
+                cur,
+                BumpIntent::Exact {
+                    target: SemVer3::new(1, 0, 0),
+                    confirm_major: false
+                }
+            )
+            .is_err()
+        );
         assert_eq!(
             compute_next_version(
                 cur,
@@ -363,14 +369,16 @@ mod tests {
             .ok(),
             Some(SemVer3::new(0, 3, 0))
         );
-        assert!(compute_next_version(
-            cur,
-            BumpIntent::ExplicitMinor {
-                set_minor: Some(1),
-                keep_patch: false
-            }
-        )
-        .is_err());
+        assert!(
+            compute_next_version(
+                cur,
+                BumpIntent::ExplicitMinor {
+                    set_minor: Some(1),
+                    keep_patch: false
+                }
+            )
+            .is_err()
+        );
     }
 
     #[test]

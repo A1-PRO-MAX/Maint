@@ -92,57 +92,56 @@ pub fn run_hotspot_deps(opts: &DepsHotspotOpts) -> anyhow::Result<DepsHotspotRep
             .current_dir(&root)
             .args(["metadata", "--format-version", "1", "--locked", "--no-deps"])
             .output()?;
-        if meta_out.status.success() {
-            if let Ok(meta) = serde_json::from_slice::<Value>(&meta_out.stdout) {
-                if let Some(pkgs) = meta.get("packages").and_then(Value::as_array) {
-                    for pkg in pkgs {
-                        let pkg_name = pkg
-                            .get("name")
-                            .and_then(Value::as_str)
-                            .unwrap_or("")
-                            .to_owned();
-                        let Some(deps) = pkg.get("dependencies").and_then(Value::as_array) else {
-                            continue;
-                        };
-                        for dep in deps {
-                            let uses_default = dep
-                                .get("uses_default_features")
-                                .and_then(Value::as_bool)
-                                .unwrap_or(true);
-                            if !uses_default {
-                                continue;
-                            }
-                            let dep_name = dep
-                                .get("name")
-                                .and_then(Value::as_str)
-                                .unwrap_or("")
-                                .to_owned();
-                            let kind = dep.get("kind").and_then(Value::as_str);
-                            if kind.is_some() || dep_name.starts_with("maint-") {
-                                continue;
-                            }
-                            let optional = dep
-                                .get("optional")
-                                .and_then(Value::as_bool)
-                                .unwrap_or(false);
-                            let enabled_features = dep
-                                .get("features")
-                                .and_then(Value::as_array)
-                                .map(|arr| {
-                                    arr.iter()
-                                        .filter_map(|v| v.as_str().map(str::to_owned))
-                                        .collect()
-                                })
-                                .unwrap_or_default();
-                            default_feature_candidates.push(DefaultFeatureCandidate {
-                                package: pkg_name.clone(),
-                                dependency: dep_name,
-                                optional,
-                                uses_default_features: uses_default,
-                                enabled_features,
-                            });
-                        }
+        if meta_out.status.success()
+            && let Ok(meta) = serde_json::from_slice::<Value>(&meta_out.stdout)
+            && let Some(pkgs) = meta.get("packages").and_then(Value::as_array)
+        {
+            for pkg in pkgs {
+                let pkg_name = pkg
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned();
+                let Some(deps) = pkg.get("dependencies").and_then(Value::as_array) else {
+                    continue;
+                };
+                for dep in deps {
+                    let uses_default = dep
+                        .get("uses_default_features")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(true);
+                    if !uses_default {
+                        continue;
                     }
+                    let dep_name = dep
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_owned();
+                    let kind = dep.get("kind").and_then(Value::as_str);
+                    if kind.is_some() || dep_name.starts_with("maint-") {
+                        continue;
+                    }
+                    let optional = dep
+                        .get("optional")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    let enabled_features = dep
+                        .get("features")
+                        .and_then(Value::as_array)
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|v| v.as_str().map(str::to_owned))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    default_feature_candidates.push(DefaultFeatureCandidate {
+                        package: pkg_name.clone(),
+                        dependency: dep_name,
+                        optional,
+                        uses_default_features: uses_default,
+                        enabled_features,
+                    });
                 }
             }
         }

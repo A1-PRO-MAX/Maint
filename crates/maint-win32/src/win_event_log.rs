@@ -2,7 +2,7 @@
 
 use crate::os_env::to_wide_nul;
 use maint_core::config::WinEventLogCfg;
-use maint_core::logging::{record_win_event_write, LogLevel};
+use maint_core::logging::{LogLevel, record_win_event_write};
 use maint_core::redaction::redact_text_cow;
 
 /// Map [`LogLevel`] to Win32 `ReportEventW` event type constant.

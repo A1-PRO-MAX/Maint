@@ -1,3 +1,4 @@
+use maint_core::UtcTimestamp;
 use maint_core::config::expand_env_vars;
 use maint_core::manual::{
     append_manual_history_line, archive_excess_history_entries, update_manual_snapshot_line,
@@ -5,9 +6,8 @@ use maint_core::manual::{
 };
 use maint_core::math::round_n;
 use maint_core::sync::read_json_no_bom;
-use maint_core::UtcTimestamp;
 use maint_win32::filesystem_ntfs::query_drive_free_gb;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 

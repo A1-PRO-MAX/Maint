@@ -1,0 +1,31 @@
+//! OS-agnostic wire protocol contracts for `Maint`:
+//! MCP 2.0 clustered tool/resource projections, Open Bus HTTP/SSE/Named-Pipe route contracts,
+//! CloudEvents v1.0 type catalog, and the unified Operation IR & Service Envelope SSOT.
+
+pub mod mcp_contract;
+pub mod open_bus_contract;
+pub mod operation_ir;
+
+pub use mcp_contract::{
+    ALL_MCP_CLUSTERS, MAX_MCP_RESPONSE_BYTES, MAX_MCP_STDIO_LINE_BYTES, MCP_TOOL_CATALOG,
+    McpBackendEngine, McpToolCallErr, McpToolCallResult, McpToolCatalogEntry, McpToolCluster,
+    McpToolProjection, ParsedMaintResourceUri, SUPPORTED_MCP_LOG_LEVELS, SUPPORTED_MCP_VERSIONS,
+    bound_mcp_response_payload, build_mcp_protocol_catalog_payload, build_output_schema,
+    build_redacted_error_envelope, canonical_open_bus_resource_templates,
+    canonical_open_bus_resources, canonical_tool_output_schema, dispatch_mcp_jsonrpc_with_ctx,
+    filter_mcp_tools, filter_mcp_tools_ref, format_mcp_resource_read_ok, format_mcp_tool_call_err,
+    format_mcp_tool_call_ok, mcp_catalog_entry, mcp_tool_cluster, negotiate_mcp_protocol_version,
+    parse_maint_resource_uri, project_mcp_tools, project_open_bus_tools_arc,
+    project_open_bus_tools_cached, redact_error_envelope, validate_clustered_action_args,
+    validate_reports_kind_section,
+};
+pub use open_bus_contract::{
+    CLOUD_EVENT_AUDIT_COMPLETED, CLOUD_EVENT_CONFIG_RELOADED, CLOUD_EVENT_CONNECTED,
+    CLOUD_EVENT_DIGEST_READY, CLOUD_EVENT_GC_COMPLETED, CLOUD_EVENT_LOG_ALERT, CLOUD_EVENT_OVERRUN,
+    CLOUD_EVENT_TYPES, OPEN_BUS_CLOUD_EVENT_TYPES, OPEN_BUS_DISCOVERY_MCP_RESOURCES,
+    OPEN_BUS_DISCOVERY_SCHEMA_VERSION, OPEN_BUS_PROTOCOLS, OPEN_BUS_ROUTES, OpenBusRouteSpec,
+};
+pub use operation_ir::{
+    OPERATION_REGISTRY, OperationDescriptor, ServiceEnvelope, lookup_cli_operation,
+    lookup_mcp_operation, operation_tier_label,
+};

@@ -1,9 +1,9 @@
 use crate::os_env::wide_ptr_to_string;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use windows_sys::Win32::NetworkManagement::IpHelper::{
-    FreeMibTable, GetAdaptersAddresses, GetBestInterfaceEx, GetIpForwardTable2,
-    GAA_FLAG_INCLUDE_GATEWAYS, GAA_FLAG_INCLUDE_PREFIX, IP_ADAPTER_ADDRESSES_LH,
-    MIB_IPFORWARD_ROW2, MIB_IPFORWARD_TABLE2,
+    FreeMibTable, GAA_FLAG_INCLUDE_GATEWAYS, GAA_FLAG_INCLUDE_PREFIX, GetAdaptersAddresses,
+    GetBestInterfaceEx, GetIpForwardTable2, IP_ADAPTER_ADDRESSES_LH, MIB_IPFORWARD_ROW2,
+    MIB_IPFORWARD_TABLE2,
 };
 use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6, AF_UNSPEC, SOCKADDR_IN};
 
@@ -160,10 +160,11 @@ fn collect_gateways(
     while !ptr.is_null() {
         // SAFETY: linked list node inside `GetAdaptersAddresses` buffer.
         let node = unsafe { &*ptr };
-        if let Some((_, ip)) = sockaddr_to_ip(node.Address.lpSockaddr) {
-            if ip != "0.0.0.0" && ip != "::" {
-                gws.push(ip);
-            }
+        if let Some((_, ip)) = sockaddr_to_ip(node.Address.lpSockaddr)
+            && ip != "0.0.0.0"
+            && ip != "::"
+        {
+            gws.push(ip);
         }
         ptr = node.Next;
     }
@@ -177,10 +178,10 @@ fn collect_dns(
     while !ptr.is_null() {
         // SAFETY: linked list node inside `GetAdaptersAddresses` buffer.
         let node = unsafe { &*ptr };
-        if let Some((_, ip)) = sockaddr_to_ip(node.Address.lpSockaddr) {
-            if !ip.starts_with("fec0:0:0:ffff::") {
-                raw.push(ip);
-            }
+        if let Some((_, ip)) = sockaddr_to_ip(node.Address.lpSockaddr)
+            && !ip.starts_with("fec0:0:0:ffff::")
+        {
+            raw.push(ip);
         }
         ptr = node.Next;
     }
@@ -208,11 +209,7 @@ pub fn query_best_ipv4_interface_index_for(probe_ipv4: &str) -> Option<u32> {
     let mut idx = 0u32;
     // SAFETY: stack `SOCKADDR_IN` and stack `u32` index output.
     let rc = unsafe { GetBestInterfaceEx((&addr as *const SOCKADDR_IN).cast(), &mut idx) };
-    if rc == 0 && idx > 0 {
-        Some(idx)
-    } else {
-        None
-    }
+    if rc == 0 && idx > 0 { Some(idx) } else { None }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

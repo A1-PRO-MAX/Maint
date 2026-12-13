@@ -5,7 +5,7 @@ use crate::constants::{
 use crate::sync::Win32LockPort;
 use maint_core::config::catalog;
 use maint_core::error::Result;
-use maint_core::logging::{current_trace_context, MaintEvent, MaintEventMeta};
+use maint_core::logging::{MaintEvent, MaintEventMeta, current_trace_context};
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::process::CommandExt;
@@ -111,8 +111,8 @@ pub(crate) struct ComGuard(pub(crate) bool);
 ))]
 impl ComGuard {
     pub(crate) fn init_multithreaded() -> windows::core::Result<Self> {
+        use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
         use windows::core::HRESULT;
-        use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
         const RPC_E_CHANGED_MODE_HR: HRESULT = HRESULT(0x8001_0106u32 as i32);
         // SAFETY: thread-safe COM apartment init; paired with `CoUninitialize` only when `hr.is_ok()`.
         let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
@@ -330,10 +330,10 @@ fn run_command_capture_inner(
         }
         buf
     });
-    if let Some(bytes) = stdin_bytes {
-        if let Some(mut sin) = child.stdin.take() {
-            let _ = sin.write_all(bytes);
-        }
+    if let Some(bytes) = stdin_bytes
+        && let Some(mut sin) = child.stdin.take()
+    {
+        let _ = sin.write_all(bytes);
     }
     let ok = wait_child_bounded(&mut child, timeout);
     let buf = reader.join().unwrap_or_default();
@@ -418,14 +418,14 @@ pub fn run_command_in_bounded(
     Some(wait_child_bounded(&mut child, timeout))
 }
 use windows_sys::Win32::Globalization::{
-    GetACP, GetOEMCP, MultiByteToWideChar, CP_ACP, CP_OEMCP, MB_ERR_INVALID_CHARS,
+    CP_ACP, CP_OEMCP, GetACP, GetOEMCP, MB_ERR_INVALID_CHARS, MultiByteToWideChar,
 };
 use windows_sys::Win32::Security::{
     AllocateAndInitializeSid, CheckTokenMembership, FreeSid, SID_IDENTIFIER_AUTHORITY,
 };
 use windows_sys::Win32::System::Console::{SetConsoleCP, SetConsoleOutputCP};
-use winreg::enums::HKEY_LOCAL_MACHINE;
 use winreg::RegKey;
+use winreg::enums::HKEY_LOCAL_MACHINE;
 
 const SECURITY_BUILTIN_DOMAIN_RID_U32: u32 = 0x0000_0020;
 const DOMAIN_ALIAS_RID_ADMINS: u32 = 0x0000_0220;
@@ -539,17 +539,19 @@ fn decode_win_cli_bytes_inner(bytes: &[u8], strict_cps: &[u32], fallback_cps: &[
         return utf8_s.to_owned();
     }
     for &cp in strict_cps {
-        if cp != 0 && cp != 65001 {
-            if let Some(s) = try_decode_mbcs(clean, cp, MB_ERR_INVALID_CHARS) {
-                return s;
-            }
+        if cp != 0
+            && cp != 65001
+            && let Some(s) = try_decode_mbcs(clean, cp, MB_ERR_INVALID_CHARS)
+        {
+            return s;
         }
     }
     for &cp in fallback_cps {
-        if cp != 0 && cp != 65001 {
-            if let Some(s) = try_decode_mbcs(clean, cp, 0) {
-                return s;
-            }
+        if cp != 0
+            && cp != 65001
+            && let Some(s) = try_decode_mbcs(clean, cp, 0)
+        {
+            return s;
         }
     }
     String::from_utf8_lossy(clean).into_owned()
@@ -687,7 +689,7 @@ pub fn shutdown_daemon_async_logging() {
 #[must_use]
 pub fn fill_csprng_bytes(out: &mut [u8]) -> bool {
     use windows_sys::Win32::Security::Cryptography::{
-        BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+        BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom,
     };
     if out.is_empty() {
         return true;

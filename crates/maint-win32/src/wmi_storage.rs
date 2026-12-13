@@ -1,9 +1,8 @@
 use crate::os_env::ComGuard;
 use maint_core::error::{MaintError, Result};
 use std::path::Path;
-use windows::core::{Interface, BSTR, PCWSTR};
 use windows::Win32::System::Com::{
-    CoCreateInstance, CoSetProxyBlanket, CLSCTX_INPROC_SERVER, EOAC_NONE, RPC_C_AUTHN_LEVEL_CALL,
+    CLSCTX_INPROC_SERVER, CoCreateInstance, CoSetProxyBlanket, EOAC_NONE, RPC_C_AUTHN_LEVEL_CALL,
     RPC_C_IMP_LEVEL_IMPERSONATE, SAFEARRAY,
 };
 use windows::Win32::System::Ole::{
@@ -11,13 +10,14 @@ use windows::Win32::System::Ole::{
     SafeArrayGetUBound, SafeArrayPutElement, SafeArrayUnaccessData,
 };
 use windows::Win32::System::Variant::{
-    VariantClear, VARIANT, VT_ARRAY, VT_BOOL, VT_BSTR, VT_EMPTY, VT_I2, VT_I4, VT_NULL, VT_UI1,
-    VT_UI2, VT_UI4, VT_UNKNOWN,
+    VARIANT, VT_ARRAY, VT_BOOL, VT_BSTR, VT_EMPTY, VT_I2, VT_I4, VT_NULL, VT_UI1, VT_UI2, VT_UI4,
+    VT_UNKNOWN, VariantClear,
 };
 use windows::Win32::System::Wmi::{
-    IWbemClassObject, IWbemLocator, IWbemServices, WbemLocator, WBEM_FLAG_FORWARD_ONLY,
-    WBEM_FLAG_RETURN_IMMEDIATELY,
+    IWbemClassObject, IWbemLocator, IWbemServices, WBEM_FLAG_FORWARD_ONLY,
+    WBEM_FLAG_RETURN_IMMEDIATELY, WbemLocator,
 };
+use windows::core::{BSTR, Interface, PCWSTR};
 
 const RPC_C_AUTHN_WINNT_U32: u32 = 10;
 const RPC_C_AUTHZ_NONE_U32: u32 = 0;
@@ -221,10 +221,10 @@ fn read_prop_bstr_vec(obj: &IWbemClassObject, name: &str) -> Option<Vec<String>>
         let bstrs = std::slice::from_raw_parts(raw_ptr.cast::<*const u16>(), count);
         let mut out = Vec::with_capacity(count);
         for &ptr in bstrs {
-            if !ptr.is_null() {
-                if let Ok(s) = PCWSTR(ptr).to_string() {
-                    out.push(s);
-                }
+            if !ptr.is_null()
+                && let Ok(s) = PCWSTR(ptr).to_string()
+            {
+                out.push(s);
             }
         }
         Some(out)
@@ -422,7 +422,9 @@ pub fn query_physical_disks_health() -> Vec<PhysicalDiskHealth> {
     // SAFETY: scoped WMI COM calls strictly read-only with bounded enumerator iteration.
     unsafe {
         let wql = BSTR::from("WQL");
-        let q = BSTR::from("SELECT DeviceId, FriendlyName, MediaType, BusType, Size, HealthStatus FROM MSFT_PhysicalDisk");
+        let q = BSTR::from(
+            "SELECT DeviceId, FriendlyName, MediaType, BusType, Size, HealthStatus FROM MSFT_PhysicalDisk",
+        );
         let Ok(enm) = svc.ExecQuery(
             &wql,
             &q,

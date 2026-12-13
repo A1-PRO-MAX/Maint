@@ -11,11 +11,11 @@ pub mod lkg_ring;
 pub mod radix_rules;
 
 pub use lkg_ring::{
-    diff_pb_profiles, LkgCompileRing, NetworkCompileSnapshot, NetworkLkgEntry, NetworkRuleDelta,
-    NetworkSnapshotDiff, DEFAULT_NETWORK_LKG_KEEP,
+    DEFAULT_NETWORK_LKG_KEEP, LkgCompileRing, NetworkCompileSnapshot, NetworkLkgEntry,
+    NetworkRuleDelta, NetworkSnapshotDiff, diff_pb_profiles,
 };
 pub use radix_rules::{
-    analyze_compiled_rule_shadows, CidrPrefix, CidrRadixSet, DomainSuffixTrie, PortRangeSet,
+    CidrPrefix, CidrRadixSet, DomainSuffixTrie, PortRangeSet, analyze_compiled_rule_shadows,
 };
 
 use crate::config::expand_env_vars;
@@ -500,11 +500,7 @@ impl NetworkStackSpec {
     #[must_use]
     pub fn resolved_owner(&self) -> &str {
         let o = self.owner.trim();
-        if o.is_empty() {
-            self.id.trim()
-        } else {
-            o
-        }
+        if o.is_empty() { self.id.trim() } else { o }
     }
 
     /// Return the effective process image names (`*.exe`) controlled by this stack in `.pbprofile`.
@@ -667,10 +663,10 @@ pub fn compile_network_stacks(
 ) -> Result<CompiledNetworkStacks> {
     validate_network_stacks_doc(doc, false)?;
     let mut out_profile = base_profile.clone();
-    if let Some(port) = upstream_port_override.filter(|&p| p > 0) {
-        if let Some(first_cfg) = out_profile.proxy_configs.first_mut() {
-            first_cfg.port = port.to_string();
-        }
+    if let Some(port) = upstream_port_override.filter(|&p| p > 0)
+        && let Some(first_cfg) = out_profile.proxy_configs.first_mut()
+    {
+        first_cfg.port = port.to_string();
     }
 
     let default_proxy_id = default_proxy_config_id(&out_profile);
@@ -946,10 +942,10 @@ pub fn resolve_all_companion_network_envs(
 ) -> BTreeMap<String, ResolvedCompanionNetwork> {
     let mut map = BTreeMap::new();
     for s in &doc.stacks {
-        if s.enabled {
-            if let Some(env) = resolve_companion_network_env(&s.id, upstream_port, doc) {
-                map.insert(s.id.trim().to_ascii_lowercase(), env);
-            }
+        if s.enabled
+            && let Some(env) = resolve_companion_network_env(&s.id, upstream_port, doc)
+        {
+            map.insert(s.id.trim().to_ascii_lowercase(), env);
         }
     }
     map

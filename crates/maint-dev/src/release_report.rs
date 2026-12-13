@@ -1,4 +1,4 @@
-use crate::changelog_gen::{render_commits_markdown, ParsedCommit};
+use crate::changelog_gen::{ParsedCommit, render_commits_markdown};
 use maint_core::math::round_n;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -145,12 +145,16 @@ pub fn classify_repo_area(rel_path: &str) -> &'static str {
     let norm = rel_path.trim().replace('\\', "/");
     if norm.starts_with("crates/maint-core/") {
         "maint-core"
+    } else if norm.starts_with("crates/maint-protocol/") {
+        "maint-protocol"
     } else if norm.starts_with("crates/maint-win32/") {
         "maint-win32"
     } else if norm.starts_with("crates/maint-sessions/") {
         "maint-sessions"
-    } else if norm.starts_with("crates/maint-analytics/") {
-        "maint-analytics"
+    } else if norm.starts_with("crates/maint-observe/") {
+        "maint-observe"
+    } else if norm.starts_with("crates/maint-remediate/") {
+        "maint-remediate"
     } else if norm.starts_with("crates/maint-ops/") {
         "maint-ops"
     } else if norm.starts_with("crates/maint-cli/") {
@@ -484,8 +488,8 @@ pub fn render_release_dossier_markdown(d: &ReleaseDossier) -> String {
 mod tests {
     use super::*;
     use maint_core::{
-        append_deployment_ledger_jsonl, parse_deployment_ledger, render_deployments_index_markdown,
-        DeploymentLedgerEntry,
+        DeploymentLedgerEntry, append_deployment_ledger_jsonl, parse_deployment_ledger,
+        render_deployments_index_markdown,
     };
     use std::collections::BTreeMap;
 

@@ -543,17 +543,15 @@ impl LoggingPolicy {
                 .component_levels
                 .iter()
                 .find(|(k, _)| k.eq_ignore_ascii_case(component))
+                && let Some(parsed) = crate::logging::LogLevel::parse_strict(lv)
             {
-                if let Some(parsed) = crate::logging::LogLevel::parse_strict(lv) {
-                    return parsed;
-                }
+                return parsed;
             }
-            if crate::logging::is_third_party_component(component) {
-                if let Some(parsed) =
+            if crate::logging::is_third_party_component(component)
+                && let Some(parsed) =
                     crate::logging::LogLevel::parse_strict(&self.third_party.default_min_level)
-                {
-                    return parsed;
-                }
+            {
+                return parsed;
             }
         }
         crate::logging::LogLevel::parse_strict(&self.min_level)

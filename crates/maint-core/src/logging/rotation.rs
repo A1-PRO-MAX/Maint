@@ -1,15 +1,15 @@
 #[cfg(feature = "gzip-logs")]
 use super::format_utc_compact_iso;
 use super::{
-    matches_rotated_archive_name, utc_compact_iso_stamp, LOG_COMPRESSION_ERRORS, LOG_ROTATIONS,
+    LOG_COMPRESSION_ERRORS, LOG_ROTATIONS, matches_rotated_archive_name, utc_compact_iso_stamp,
 };
 use crate::error::{MaintError, Result};
 #[cfg(feature = "gzip-logs")]
 use crate::utc_time::UtcTimestamp;
 #[cfg(feature = "gzip-logs")]
-use flate2::write::GzEncoder;
-#[cfg(feature = "gzip-logs")]
 use flate2::Compression;
+#[cfg(feature = "gzip-logs")]
+use flate2::write::GzEncoder;
 #[cfg(feature = "gzip-logs")]
 use std::fs::{File, OpenOptions};
 #[cfg(feature = "gzip-logs")]
@@ -81,10 +81,10 @@ fn compress_file_to_gz_dest(
             path: gz_path.clone(),
             source,
         })?;
-        if let Some(mt) = mtime {
-            if let Ok(f) = OpenOptions::new().write(true).open(&gz_path) {
-                let _ = f.set_modified(mt);
-            }
+        if let Some(mt) = mtime
+            && let Ok(f) = OpenOptions::new().write(true).open(&gz_path)
+        {
+            let _ = f.set_modified(mt);
         }
         if delete_source {
             let _ = std::fs::remove_file(path);

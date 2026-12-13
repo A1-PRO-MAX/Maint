@@ -1,6 +1,6 @@
-use super::fs_ops::{is_safe_task_name, ReclaimAccumulator};
 use super::UacPlan;
-use maint_core::config::{expand_env_vars, Policy};
+use super::fs_ops::{ReclaimAccumulator, is_safe_task_name};
+use maint_core::config::{Policy, expand_env_vars};
 use maint_core::math::round_n;
 use maint_core::now_iso_utc;
 use maint_core::sync::{read_json_no_bom, write_atomic_utf8};
@@ -15,7 +15,7 @@ use maint_win32::tasks::{delete_scheduled_task, set_scheduled_task_enabled};
 use maint_win32::wmi_storage::{
     configure_defender_exclusions_and_cpu, query_mmagent_status, query_volumes_devdrive_info,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -247,11 +247,9 @@ pub(super) fn apply_system_tuning(
         }
     }
 
-    if snap_touched {
-        if let Ok(mut s) = maint_core::to_pretty_json(&snap_obj) {
-            s.push('\n');
-            let _ = write_atomic_utf8(&snap_path, &s);
-        }
+    if snap_touched && let Ok(mut s) = maint_core::to_pretty_json(&snap_obj) {
+        s.push('\n');
+        let _ = write_atomic_utf8(&snap_path, &s);
     }
 }
 

@@ -503,12 +503,14 @@ pub(super) fn for_each_rel_file(text: &str, mut f: impl FnMut(&str)) {
         }
         if end > slash + 1 && bytes.get(end).is_none_or(|&b| !is_word_byte(b)) {
             let cand = &text[start..end];
-            if let Some((stem, ext)) = cand.rsplit_once('.') {
-                if stem.contains('/') && !stem.ends_with('/') && is_supported_rel_ext(ext) {
-                    f(cand);
-                    scan = end;
-                    continue;
-                }
+            if let Some((stem, ext)) = cand.rsplit_once('.')
+                && stem.contains('/')
+                && !stem.ends_with('/')
+                && is_supported_rel_ext(ext)
+            {
+                f(cand);
+                scan = end;
+                continue;
             }
         }
         scan = slash + 1;
@@ -539,13 +541,13 @@ fn match_symbol_err_token(tok: &str) -> bool {
                 .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_');
     }
     for pfx in RULE_PFXS {
-        if let Some(rest) = tok.strip_prefix(pfx) {
-            if let Some((mid, tail)) = rest.split_once('-') {
-                return !mid.is_empty()
-                    && mid.bytes().all(|c| c.is_ascii_uppercase())
-                    && !tail.is_empty()
-                    && tail.bytes().all(|c| c.is_ascii_digit());
-            }
+        if let Some(rest) = tok.strip_prefix(pfx)
+            && let Some((mid, tail)) = rest.split_once('-')
+        {
+            return !mid.is_empty()
+                && mid.bytes().all(|c| c.is_ascii_uppercase())
+                && !tail.is_empty()
+                && tail.bytes().all(|c| c.is_ascii_digit());
         }
     }
     !tok.contains('-')
@@ -579,19 +581,17 @@ pub(super) fn for_each_symbol_err(text: &str, mut f: impl FnMut(&str)) {
                 ext_end += 1;
             }
             let cand = &text[start..ext_end];
-            if let Some((head, tail)) = cand.split_once('-') {
-                if let Some((mid, ext_ok)) = tail.rsplit_once('.') {
-                    if matches!(ext_ok, "ps1" | "py" | "sh")
-                        && !head.is_empty()
-                        && head.bytes().all(|c| c.is_ascii_alphabetic())
-                        && !mid.is_empty()
-                        && mid.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
-                    {
-                        f(cand);
-                        i = ext_end;
-                        continue;
-                    }
-                }
+            if let Some((head, tail)) = cand.split_once('-')
+                && let Some((mid, ext_ok)) = tail.rsplit_once('.')
+                && matches!(ext_ok, "ps1" | "py" | "sh")
+                && !head.is_empty()
+                && head.bytes().all(|c| c.is_ascii_alphabetic())
+                && !mid.is_empty()
+                && mid.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+            {
+                f(cand);
+                i = ext_end;
+                continue;
             }
         }
         let tok = &text[start..end];
@@ -928,10 +928,10 @@ pub fn summarize_tool_call(
                     }
                 }
             }
-        } else if let Some(s) = val.as_str() {
-            if !s.is_empty() {
-                target = Some(redact_secret_text(s, 120, true));
-            }
+        } else if let Some(s) = val.as_str()
+            && !s.is_empty()
+        {
+            target = Some(redact_secret_text(s, 120, true));
         }
     }
     let st_opt = if status.is_empty() {
@@ -1122,9 +1122,10 @@ mod tests {
             .collect();
         let out = compact_dialogue_turns(&raw, 48, 2500);
         assert_eq!(out.len(), 10);
-        assert!(out
-            .iter()
-            .all(|t| t.text.as_deref().map_or(0, |s| s.chars().count()) == 200));
+        assert!(
+            out.iter()
+                .all(|t| t.text.as_deref().map_or(0, |s| s.chars().count()) == 200)
+        );
     }
 
     #[test]

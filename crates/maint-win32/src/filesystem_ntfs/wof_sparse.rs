@@ -563,10 +563,9 @@ impl PageAlignedChunk {
         if let Ok(mut guard) = ALIGNED_CHUNK_POOL
             .get_or_init(|| std::sync::Mutex::new(Vec::with_capacity(8)))
             .lock()
+            && let Some(chunk) = guard.pop()
         {
-            if let Some(chunk) = guard.pop() {
-                return Ok(chunk);
-            }
+            return Ok(chunk);
         }
         Self::new()
     }
@@ -575,10 +574,9 @@ impl PageAlignedChunk {
         if let Ok(mut guard) = ALIGNED_CHUNK_POOL
             .get_or_init(|| std::sync::Mutex::new(Vec::with_capacity(8)))
             .lock()
+            && guard.len() < 8
         {
-            if guard.len() < 8 {
-                guard.push(chunk);
-            }
+            guard.push(chunk);
         }
     }
 
@@ -745,35 +743,35 @@ pub(super) fn get_physical_file_size_wide(wide_nul: &[u16]) -> Option<u64> {
 /// Query compressed on-disk NTFS size via `GetCompressedFileSizeW` using a stack fast path for `<= 250` char paths.
 #[must_use]
 pub fn get_physical_file_size(path: &Path) -> Option<u64> {
-    if let Some(s) = path.as_os_str().to_str() {
-        if !s.contains('/') && s.len() <= 250 {
-            let mut buf = [0u16; 260];
-            let mut n = 0usize;
-            let (prefix, tail) = if let Some(unc_tail) = s.strip_prefix(r"\\") {
-                if s.starts_with(NT_EXTENDED_PREFIX) {
-                    ("", s)
-                } else {
-                    (NT_EXTENDED_UNC_PREFIX, unc_tail)
-                }
-            } else if !s.starts_with(NT_EXTENDED_PREFIX) && s.len() >= 2 && s.as_bytes()[1] == b':'
-            {
-                (NT_EXTENDED_PREFIX, s)
-            } else {
+    if let Some(s) = path.as_os_str().to_str()
+        && !s.contains('/')
+        && s.len() <= 250
+    {
+        let mut buf = [0u16; 260];
+        let mut n = 0usize;
+        let (prefix, tail) = if let Some(unc_tail) = s.strip_prefix(r"\\") {
+            if s.starts_with(NT_EXTENDED_PREFIX) {
                 ("", s)
-            };
-            let mut fit = true;
-            for u in prefix.encode_utf16().chain(tail.encode_utf16()) {
-                if n >= 259 {
-                    fit = false;
-                    break;
-                }
-                buf[n] = u;
-                n += 1;
+            } else {
+                (NT_EXTENDED_UNC_PREFIX, unc_tail)
             }
-            if fit {
-                buf[n] = 0;
-                return get_physical_file_size_wide(&buf[..=n]);
+        } else if !s.starts_with(NT_EXTENDED_PREFIX) && s.len() >= 2 && s.as_bytes()[1] == b':' {
+            (NT_EXTENDED_PREFIX, s)
+        } else {
+            ("", s)
+        };
+        let mut fit = true;
+        for u in prefix.encode_utf16().chain(tail.encode_utf16()) {
+            if n >= 259 {
+                fit = false;
+                break;
             }
+            buf[n] = u;
+            n += 1;
+        }
+        if fit {
+            buf[n] = 0;
+            return get_physical_file_size_wide(&buf[..=n]);
         }
     }
     let mut w = maint_core::global_u16_scratch_pool().acquire();
@@ -971,17 +969,17 @@ pub fn punch_zero_ranges_sparse(path: &Path, min_zero_run: u64) -> Result<u64> {
                 if run_start.is_none() {
                     run_start = Some(cur_off);
                 }
-            } else if let Some(rs) = run_start.take() {
-                if cur_off - rs >= min_run {
-                    zero_holes.push((rs, cur_off));
-                }
+            } else if let Some(rs) = run_start.take()
+                && cur_off - rs >= min_run
+            {
+                zero_holes.push((rs, cur_off));
             }
             cur_off += nr_usize as u64;
         }
-        if let Some(rs) = run_start {
-            if cur_off - rs >= min_run {
-                zero_holes.push((rs, cur_off));
-            }
+        if let Some(rs) = run_start
+            && cur_off - rs >= min_run
+        {
+            zero_holes.push((rs, cur_off));
         }
     }
     if zero_holes.is_empty() {
@@ -1137,7 +1135,7 @@ pub fn query_file_sparse_flag(path: &Path) -> Option<bool> {
 pub fn sample_dir_hardlink_sharing(root: &Path, max_samples: usize) -> CasLinkSample {
     use std::os::windows::fs::MetadataExt;
     use windows_sys::Win32::Storage::FileSystem::{
-        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
     };
 
     let mut out = CasLinkSample {
@@ -1214,7 +1212,7 @@ pub fn sample_dir_hardlink_sharing(root: &Path, max_samples: usize) -> CasLinkSa
 #[must_use]
 pub(crate) fn query_file_identity(path: &Path) -> Option<(u32, u64)> {
     use windows_sys::Win32::Storage::FileSystem::{
-        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
     };
     let wide = to_extended_wide(path);
     // SAFETY: read-attributes handle query without modifying file contents or ShareMode blocking.

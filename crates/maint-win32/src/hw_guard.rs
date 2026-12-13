@@ -9,24 +9,24 @@ use std::sync::{OnceLock, RwLock};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::Storage::FileSystem::{
-    CreateFileW, FileIoPriorityHintInfo, IoPriorityHintVeryLow, SetFileInformationByHandle,
-    FILE_ATTRIBUTE_NORMAL, FILE_IO_PRIORITY_HINT_INFO, FILE_SHARE_READ, FILE_SHARE_WRITE,
-    OPEN_EXISTING,
-};
-use windows_sys::Win32::System::Ioctl::{
-    NVMeDataTypeLogPage, PropertyStandardQuery, ProtocolTypeNvme,
-    StorageDeviceProtocolSpecificProperty, IOCTL_STORAGE_QUERY_PROPERTY, STORAGE_PROPERTY_QUERY,
-    STORAGE_PROTOCOL_DATA_DESCRIPTOR, STORAGE_PROTOCOL_SPECIFIC_DATA,
-};
-use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, GetCurrentThread, OpenProcess, ProcessMemoryPriority,
-    ProcessPowerThrottling, SetProcessInformation, SetThreadPriority, MEMORY_PRIORITY_INFORMATION,
-    MEMORY_PRIORITY_LOW, MEMORY_PRIORITY_NORMAL, MEMORY_PRIORITY_VERY_LOW,
-    PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
-    PROCESS_POWER_THROTTLING_STATE, PROCESS_SET_INFORMATION, THREAD_MODE_BACKGROUND_BEGIN,
-    THREAD_MODE_BACKGROUND_END,
+    CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_IO_PRIORITY_HINT_INFO, FILE_SHARE_READ,
+    FILE_SHARE_WRITE, FileIoPriorityHintInfo, IoPriorityHintVeryLow, OPEN_EXISTING,
+    SetFileInformationByHandle,
 };
 use windows_sys::Win32::System::IO::DeviceIoControl;
+use windows_sys::Win32::System::Ioctl::{
+    IOCTL_STORAGE_QUERY_PROPERTY, NVMeDataTypeLogPage, PropertyStandardQuery, ProtocolTypeNvme,
+    STORAGE_PROPERTY_QUERY, STORAGE_PROTOCOL_DATA_DESCRIPTOR, STORAGE_PROTOCOL_SPECIFIC_DATA,
+    StorageDeviceProtocolSpecificProperty,
+};
+use windows_sys::Win32::System::Threading::{
+    GetCurrentProcess, GetCurrentThread, MEMORY_PRIORITY_INFORMATION, MEMORY_PRIORITY_LOW,
+    MEMORY_PRIORITY_NORMAL, MEMORY_PRIORITY_VERY_LOW, OpenProcess,
+    PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+    PROCESS_POWER_THROTTLING_STATE, PROCESS_SET_INFORMATION, ProcessMemoryPriority,
+    ProcessPowerThrottling, SetProcessInformation, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN,
+    THREAD_MODE_BACKGROUND_END,
+};
 
 /// Scoped RAII guard shifting the current worker thread into Windows background I/O & CPU scheduling mode.
 /// `!Send + !Sync` because `THREAD_MODE_BACKGROUND_BEGIN` / `END` applies strictly to the calling thread.
@@ -490,25 +490,21 @@ pub fn probe_nvme_temp_ioctl() -> Option<i64> {
 pub fn query_max_nvme_temp_c_cached(ttl_sec: f64) -> Option<i64> {
     let cache = NVME_TEMP_CACHE.get_or_init(|| RwLock::new(None));
     let ttl = Duration::from_secs_f64(ttl_sec.clamp(0.0, 300.0));
-    if ttl > Duration::ZERO {
-        if let Ok(guard) = cache.read() {
-            if let Some((ts, val)) = *guard {
-                if ts.elapsed() <= ttl {
-                    return val;
-                }
-            }
-        }
+    if ttl > Duration::ZERO
+        && let Ok(guard) = cache.read()
+        && let Some((ts, val)) = *guard
+        && ts.elapsed() <= ttl
+    {
+        return val;
     }
     let refresh_mtx = NVME_REFRESH_LOCK.get_or_init(|| std::sync::Mutex::new(()));
     let _refresh_guard = refresh_mtx.lock().ok();
-    if ttl > Duration::ZERO {
-        if let Ok(guard) = cache.read() {
-            if let Some((ts, val)) = *guard {
-                if ts.elapsed() <= ttl {
-                    return val;
-                }
-            }
-        }
+    if ttl > Duration::ZERO
+        && let Ok(guard) = cache.read()
+        && let Some((ts, val)) = *guard
+        && ts.elapsed() <= ttl
+    {
+        return val;
     }
     #[cfg(feature = "win32-admin-com")]
     let max_t = probe_nvme_temp_ioctl().or_else(|| {
@@ -546,10 +542,10 @@ mod tests {
             return;
         };
         let p = td.path().join("io_prio.bin");
-        if std::fs::write(&p, b"maint-low-io-prio-test").is_ok() {
-            if let Ok(f) = std::fs::File::open(&p) {
-                let _ = apply_file_very_low_io_priority(&f);
-            }
+        if std::fs::write(&p, b"maint-low-io-prio-test").is_ok()
+            && let Ok(f) = std::fs::File::open(&p)
+        {
+            let _ = apply_file_very_low_io_priority(&f);
         }
     }
 

@@ -52,6 +52,15 @@ pub enum MaintError {
 
     #[error("Operation `{op_id}` cancelled: {reason}")]
     Cancelled { op_id: String, reason: String },
+
+    #[error("Operation `{method}` is not exposed under active profile/tier")]
+    MethodNotExposed { method: String },
+
+    #[error("Explicit approval (`--approve` / `dryRun=false, approve=true`) required for `{op}`")]
+    ApprovalRequired { op: String },
+
+    #[error("Verification or audit verdict failed: {detail}")]
+    VerdictFailed { detail: String },
 }
 
 #[cfg(feature = "sqlite")]
@@ -74,14 +83,22 @@ pub struct MaintErrorEnvelope {
     pub message: String,
     pub retryable: bool,
     pub hint: String,
+    #[serde(rename = "traceId", default, skip_serializing_if = "Option::is_none")]
+    pub trace_id: Option<String>,
+    #[serde(rename = "opId", default, skip_serializing_if = "Option::is_none")]
+    pub op_id: Option<String>,
 }
 
 impl MaintError {
-    /// Semantic process exit code (`1` runtime, `20` privilege/protected path, `30` invalid config/plan).
+    /// Semantic process exit code (`1` runtime, `10` verdict, `20` privilege/policy, `30` invalid config/plan, `130` cancelled).
     #[must_use]
     pub fn exit_code(&self) -> i32 {
         match self {
-            Self::RequiresAdmin { .. } | Self::ProtectedPath { .. } => 20,
+            Self::VerdictFailed { .. } => 10,
+            Self::RequiresAdmin { .. }
+            | Self::ProtectedPath { .. }
+            | Self::MethodNotExposed { .. }
+            | Self::ApprovalRequired { .. } => 20,
             Self::InvalidConfig(_) => 30,
             Self::Cancelled { .. } => 130,
             _ => 1,
@@ -104,6 +121,9 @@ impl MaintError {
             Self::Database(_) => "E_DATABASE",
             Self::LockTimeout { .. } => "E_LOCK_TIMEOUT",
             Self::Cancelled { .. } => "E_CANCELLED",
+            Self::MethodNotExposed { .. } => "E_NOT_EXPOSED",
+            Self::ApprovalRequired { .. } => "E_APPROVAL_REQUIRED",
+            Self::VerdictFailed { .. } => "E_VERDICT_FAILED",
         }
     }
 
@@ -126,8 +146,18 @@ impl MaintError {
             Self::Cancelled { .. } => {
                 "Operation was cancelled cooperatively; re-run or resume when ready"
             }
+            Self::MethodNotExposed { .. } => {
+                "Inspect active profile/policy via `maint capabilities` or `maint://protocol/catalog`"
+            }
+            Self::ApprovalRequired { .. } => {
+                "Preview first with dry-run, then re-run with `--approve` (or `dryRun=false, approve=true`)"
+            }
+            Self::VerdictFailed { .. } => {
+                "Inspect constraint rows in the structured audit/verification report"
+            }
             _ => "Inspect runtime logs via `maint report logs --hours 24`",
         };
+        let tc = crate::logging::current_trace_context();
         MaintErrorEnvelope {
             ok: false,
             exit_code: self.exit_code(),
@@ -135,6 +165,8 @@ impl MaintError {
             message: self.to_string(),
             retryable: matches!(self, Self::LockTimeout { .. } | Self::Cancelled { .. }),
             hint: hint.to_owned(),
+            trace_id: tc.trace_id,
+            op_id: tc.parent_op_id,
         }
     }
 }

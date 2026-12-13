@@ -1,9 +1,8 @@
 use super::cli::run_windowless_maint_exec;
-use super::companion_loop::{tick_companions, CompanionTickCtx};
+use super::companion_loop::{CompanionTickCtx, tick_companions};
 use super::compute_boot_adaptive_interval_sec;
 use super::state::DaemonRuntimeState;
-use super::task_watch::{tick_monitored_tasks, TaskWatchCtx};
-use maint_analytics::governor::{run_runtime_governor, GovernorOpts};
+use super::task_watch::{TaskWatchCtx, tick_monitored_tasks};
 use maint_core::config::catalog::{
     DEFAULT_DAEMON_COMPANION_DOWN_WAIT_MS, DEFAULT_DAEMON_MIN_WAIT_MS,
     DEFAULT_HTTPS_PROBE_TIMEOUT_MS, DEFAULT_USER_GOV_MIN_INTERVAL_SEC,
@@ -11,10 +10,11 @@ use maint_core::config::catalog::{
 };
 use maint_core::logging::MaintEvent;
 use maint_core::{TimeDelta, UtcTimestamp};
+use maint_remediate::governor::{GovernorOpts, run_runtime_governor};
 use maint_win32::network_win::append_user_log_cfg;
 use maint_win32::os_env::write_maint_event;
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 pub(crate) fn tick_background_workers(
@@ -116,7 +116,7 @@ pub(crate) fn tick_background_workers(
         && maint_core::HomePaths::new(&st.main_dir).policy().is_file()
     {
         st.last_session_lc_check = Some(Instant::now());
-        let due_st = maint_analytics::session_lifecycle::evaluate_session_lifecycle_due(
+        let due_st = maint_observe::session_lifecycle::evaluate_session_lifecycle_due(
             &st.out_dir,
             &st.policy,
         );
@@ -127,7 +127,7 @@ pub(crate) fn tick_background_workers(
                 !pwr.on_ac_power
                     || pwr.power_saver
                     || pwr.foreground_fullscreen
-                    || maint_analytics::compute_guard::is_active_build_workload_soa(&procs)
+                    || maint_observe::compute_guard::is_active_build_workload_soa(&procs)
             } else {
                 false
             };
@@ -255,7 +255,7 @@ pub(crate) fn tick_probes_and_telemetry(
     if *state_changed || st.last_snap.elapsed().as_secs() >= st.snap_interval_sec {
         #[cfg(feature = "telemetry-digest")]
         st.push_bus
-            .maybe_refresh_digest_async(maint_core::CLOUD_EVENT_DIGEST_READY);
+            .maybe_refresh_digest_async(maint_protocol::CLOUD_EVENT_DIGEST_READY);
         st.emit_snapshot("online", st.last_proxy_state, false, None);
         st.last_snap = Instant::now();
     }

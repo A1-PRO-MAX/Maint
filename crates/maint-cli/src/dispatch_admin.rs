@@ -1,44 +1,32 @@
 use crate::agent_ops::resolve_setup_dir;
 use crate::cli_args::{Cmd, ConfigCmd, DohCmd, ManualCmd, NetStacksCmd, ReleasesCmd, TasksCmd};
-use crate::protocol::{effective_output_format, print_value, CliOutputFormat};
-use maint_analytics::audit::verify_docs_contract;
+use crate::protocol::{CliOutputFormat, effective_output_format, print_value};
 use maint_core::discovery::MaintHomeResolution;
 use maint_core::sync::write_atomic_utf8;
 use maint_ops::config::{
-    config_domains, config_get, config_inventory, config_patch_or_set, config_reset_overlay,
-    config_schema_summary, config_split_local, ConfigPatchReq,
+    ConfigPatchReq, config_domains, config_get, config_inventory, config_patch_or_set,
+    config_reset_overlay, config_schema_summary, config_split_local,
 };
 use maint_ops::config_doctor::config_doctor;
-use maint_ops::deploy::{run_deploy, run_releases_list, run_releases_show, DeployOpts};
+use maint_ops::deploy::{DeployOpts, run_deploy, run_releases_list, run_releases_show};
 use maint_ops::manual::{run_manual_archive, run_manual_log, run_manual_snapshot};
 use maint_ops::net_stacks::{
     remove_network_stack_spec, run_net_stacks_diff, run_net_stacks_env,
     run_net_stacks_rollback_gen, run_net_stacks_status, run_net_stacks_sync,
     upsert_network_stack_spec,
 };
+use maint_ops::services::{
+    DohServiceAction, HostOpsRuntime, ObserveService, RemediateService, parse_volume_scan_backend,
+    remediate_api::dedup::{DedupExecutionMode, DedupOpts},
+    run_doh_service_action, run_harden_service, run_token_ledger_sync, signal_daemons_reload,
+};
 use maint_ops::tasks::{
-    run_task_control, run_task_register_scoped, run_task_unregister_scoped,
+    TaskControlOp, run_task_control, run_task_register_scoped, run_task_unregister_scoped,
     run_tasks_install_with_opts, run_tasks_status_filtered, run_tasks_uninstall_with_opts,
-    TaskControlOp,
 };
 use maint_ops::uac_worker::{self, GitCommitSpec, UacPlan};
-use maint_ops::verify::{run_verify_prod, VerifyProdOpts};
-use maint_sessions::usage_ledger::ingest::pull_magpie_usage_incremental_with_args;
-use maint_sessions::usage_ledger::{
-    build_token_analytics, ingest_magpie_csv_with_ctx, open_ledger, usage_ledger_db_path,
-    IngestStats,
-};
-#[cfg(feature = "testing")]
-use maint_win32::doh::doh_guard_decision;
-use maint_win32::doh::{
-    apply_proxy_hardening_with, ensure_doh_tick_for_network, restore_dns_baseline_with,
-    set_doh_resolver_with, verify_ports_contract_for_cfg_with_tcp, DohApplyOpts, DohPaths,
-    DohRestoreOpts,
-};
-use maint_win32::os_env::is_current_process_admin;
-use maint_win32::sync::{NamedEvent, NamedMutex};
-use maint_win32::sys_info::find_path_executables;
-use serde_json::{json, Value};
+use maint_ops::verify::{VerifyProdOpts, run_verify_prod};
+use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -91,7 +79,7 @@ pub(crate) fn dispatch_admin_cmd(cmd: Cmd, ctx: AdminDispatchCtx<'_>) -> anyhow:
             let policy = maint_core::config_plane::global_config_plane_pool()
                 .snapshot_for(main_dir)?
                 .policy;
-            let res = maint_analytics::session_lifecycle::run_devmem_sync_bridge(
+            let res = maint_ops::services::observe_api::session_lifecycle::run_devmem_sync_bridge(
                 main_dir,
                 &out_dir,
                 &policy,
@@ -123,62 +111,28 @@ pub(crate) fn dispatch_admin_cmd(cmd: Cmd, ctx: AdminDispatchCtx<'_>) -> anyhow:
             Ok(if res.ok { 0 } else { 1 })
         }
         Cmd::NetVerify { setup_dir } => {
-            let net_cfg = net_opt.as_deref().cloned().unwrap_or_default();
-            let sdir = resolve_setup_dir(setup_dir, Some(&net_cfg), main_dir);
-            let tcp_rows = maint_win32::network_win::query_tcp_listener_rows();
-            let rep = verify_ports_contract_for_cfg_with_tcp(&sdir, &net_cfg.ports, &tcp_rows)?;
+            let sdir = resolve_setup_dir(setup_dir, net_opt.as_deref(), main_dir);
+            let mut exec_ctx = maint_core::ExecutionContext::batch_readonly(None, None);
+            let rep = HostOpsRuntime.net_verify(&mut exec_ctx, &sdir, main_dir)?;
+            let failed = rep.get("failedCount").and_then(Value::as_u64).unwrap_or(0);
             print_value(&rep, out_fmt)?;
-            Ok(if rep.failed_count == 0 { 0 } else { 10 })
+            Ok(if failed == 0 { 0 } else { 10 })
         }
         Cmd::NetStacks { action } => dispatch_net_stacks_cmd(
             action, main_dir, &out_dir, out_fmt, g_dry, g_approve, g_quiet,
         ),
         Cmd::TzProbe { deep, setup_dir } => {
             let sdir = resolve_setup_dir(setup_dir, net_opt.as_deref(), main_dir);
-            let net_cfg = net_opt.as_deref().cloned().unwrap_or_default();
-            let baseline_p = out_dir.join(maint_core::config::catalog::REL_ENV_TZ_BASELINE);
-            let baseline = maint_win32::read_env_tz_baseline(&baseline_p);
-            let expected_exit_iana = baseline
-                .as_ref()
-                .filter(|b| b.override_active)
-                .and_then(|b| b.managed_exit_iana.as_deref());
-            let wsl_file = sdir
-                .join(maint_core::config::catalog::DIR_ARCHIVE)
-                .join(maint_core::config::catalog::FILE_CURRENT_TZ_IANA);
-            let ports_cfg_opt = net_cfg
-                .is_ports_configured()
-                .then_some(net_cfg.ports.clone());
-            let catalog_ov = maint_core::config_plane::global_config_plane_pool()
-                .snapshot_for(main_dir)
-                .ok()
-                .map(|s| std::sync::Arc::clone(&s.catalog_overrides));
-            let runtime = maint_win32::discover_active_proxy_runtime_with_overrides(
-                &net_cfg.profile,
-                ports_cfg_opt.as_ref(),
-                catalog_ov.as_deref().and_then(|c| c.proxy_stacks.as_ref()),
-            );
-            let probe = maint_win32::tz_lookup::probe_toolchain_timezone_with_specs(
-                expected_exit_iana,
-                Some(&baseline_p),
-                Some(&wsl_file),
-                deep,
-                catalog_ov.as_deref().map_or(&[], |c| &c.toolchain_probes),
-            );
-            let conflict = probe.conflict_detected;
-            print_value(
-                &json!({
-                    "ok": !conflict,
-                    "activeProxyRuntime": runtime,
-                    "toolchainTzProbe": probe,
-                    "baselineActive": baseline.as_ref().is_some_and(|b| b.override_active),
-                }),
-                out_fmt,
-            )?;
+            let mut exec_ctx = maint_core::ExecutionContext::batch_readonly(None, None);
+            let rep = HostOpsRuntime.tz_probe(&mut exec_ctx, &sdir, main_dir, &out_dir, deep)?;
+            let conflict = rep.get("ok").and_then(Value::as_bool) == Some(false);
+            print_value(&rep, out_fmt)?;
             Ok(if conflict { 10 } else { 0 })
         }
         Cmd::DocsVerify { setup_dir } => {
             let sdir = resolve_setup_dir(setup_dir, net_opt.as_deref(), main_dir);
-            let rep = verify_docs_contract(&sdir, Some(main_dir))?;
+            let mut exec_ctx = maint_core::ExecutionContext::batch_readonly(None, None);
+            let rep = HostOpsRuntime.docs_verify(&mut exec_ctx, &sdir, main_dir)?;
             print_value(&rep, out_fmt)?;
             Ok(if rep.failed_count == 0 { 0 } else { 10 })
         }
@@ -192,11 +146,7 @@ pub(crate) fn dispatch_admin_cmd(cmd: Cmd, ctx: AdminDispatchCtx<'_>) -> anyhow:
             g_quiet,
         ),
         Cmd::Harden => {
-            let net_cfg = net_opt
-                .as_ref()
-                .map(|n| n.profile.clone())
-                .unwrap_or_default();
-            let msgs = apply_proxy_hardening_with(&net_cfg)?;
+            let msgs = run_harden_service(net_opt.as_deref())?;
             print_value(&msgs, out_fmt)?;
             Ok(0)
         }
@@ -447,7 +397,7 @@ pub(crate) fn dispatch_admin_cmd(cmd: Cmd, ctx: AdminDispatchCtx<'_>) -> anyhow:
                         .and_then(Value::as_bool)
                         .unwrap_or(false)
                     {
-                        let _ = maint_win32::daemon_rt::signal_daemons_reload(&pol);
+                        signal_daemons_reload(&pol);
                     }
                     rep
                 }
@@ -469,7 +419,7 @@ pub(crate) fn dispatch_admin_cmd(cmd: Cmd, ctx: AdminDispatchCtx<'_>) -> anyhow:
                         .and_then(Value::as_bool)
                         .unwrap_or(false)
                     {
-                        let _ = maint_win32::daemon_rt::signal_daemons_reload(&pol);
+                        signal_daemons_reload(&pol);
                     }
                     rep
                 }
@@ -483,7 +433,7 @@ pub(crate) fn dispatch_admin_cmd(cmd: Cmd, ctx: AdminDispatchCtx<'_>) -> anyhow:
                         .and_then(Value::as_bool)
                         .unwrap_or(false)
                     {
-                        let _ = maint_win32::daemon_rt::signal_daemons_reload(&pol);
+                        signal_daemons_reload(&pol);
                     }
                     rep
                 }
@@ -494,7 +444,7 @@ pub(crate) fn dispatch_admin_cmd(cmd: Cmd, ctx: AdminDispatchCtx<'_>) -> anyhow:
                         .and_then(Value::as_bool)
                         .unwrap_or(false)
                     {
-                        let _ = maint_win32::daemon_rt::signal_daemons_reload(&pol);
+                        signal_daemons_reload(&pol);
                     }
                     rep
                 }
@@ -513,40 +463,32 @@ pub(crate) fn dispatch_admin_cmd(cmd: Cmd, ctx: AdminDispatchCtx<'_>) -> anyhow:
         } => {
             let pol = policy_opt.unwrap_or_default();
             let exec_mode = if ntfs_hardlink {
-                maint_analytics::dedup::DedupExecutionMode::NtfsImmutableHardlink
+                DedupExecutionMode::NtfsImmutableHardlink
             } else if refs_clone {
-                maint_analytics::dedup::DedupExecutionMode::RefsClone
+                DedupExecutionMode::RefsClone
             } else {
                 match mode.trim().to_ascii_lowercase().as_str() {
-                    "dry_run" | "dry-run" => maint_analytics::dedup::DedupExecutionMode::DryRun,
-                    "refs_clone" | "refs" => maint_analytics::dedup::DedupExecutionMode::RefsClone,
+                    "dry_run" | "dry-run" => DedupExecutionMode::DryRun,
+                    "refs_clone" | "refs" => DedupExecutionMode::RefsClone,
                     "ntfs_immutable_hardlink" | "ntfs_hardlink" | "hardlink" => {
-                        maint_analytics::dedup::DedupExecutionMode::NtfsImmutableHardlink
+                        DedupExecutionMode::NtfsImmutableHardlink
                     }
-                    _ => maint_analytics::dedup::DedupExecutionMode::AutoByVolume,
+                    _ => DedupExecutionMode::AutoByVolume,
                 }
             };
-            let has_mut_intent = refs_clone
-                || ntfs_hardlink
-                || exec_mode != maint_analytics::dedup::DedupExecutionMode::DryRun;
+            let has_mut_intent =
+                refs_clone || ntfs_hardlink || exec_mode != DedupExecutionMode::DryRun;
             let eff_dry = g_dry || !g_approve || !has_mut_intent;
-            if !eff_dry {
-                pol.require_mutation_safelist()?;
-            }
             let scan_root = path
                 .or_else(|| pol.resolved_dev_drive())
                 .unwrap_or_else(|| main_dir.to_owned());
-            let backend = match scan_backend.trim().to_ascii_lowercase().as_str() {
-                "mft" | "mft_usn_enum" => maint_win32::VolumeScanBackend::MftUsnEnum,
-                "worksteal" | "walk" => maint_win32::VolumeScanBackend::WorkstealDirWalk,
-                _ => maint_win32::VolumeScanBackend::Auto,
-            };
-            let dedup_opts = maint_analytics::dedup::DedupOpts {
+            let backend = parse_volume_scan_backend(&scan_backend);
+            let dedup_opts = DedupOpts {
                 root: scan_root,
                 min_kb,
-                refs_clone: exec_mode == maint_analytics::dedup::DedupExecutionMode::RefsClone,
+                refs_clone: exec_mode == DedupExecutionMode::RefsClone,
                 execution_mode: if eff_dry {
-                    maint_analytics::dedup::DedupExecutionMode::DryRun
+                    DedupExecutionMode::DryRun
                 } else {
                     exec_mode
                 },
@@ -556,20 +498,30 @@ pub(crate) fn dispatch_admin_cmd(cmd: Cmd, ctx: AdminDispatchCtx<'_>) -> anyhow:
                 scan_backend: backend,
                 max_groups_reported: 50,
             };
+            let exp = maint_core::ExposurePolicy {
+                tier: if eff_dry {
+                    maint_core::ExposureTier::T0ReadOnly
+                } else {
+                    maint_core::ExposureTier::T1Reversible
+                },
+                dry_run: eff_dry,
+                approve: g_approve,
+                ..Default::default()
+            };
             if g_stream && !g_quiet {
                 let stdout = std::io::stdout();
                 let mut sink = maint_core::NdjsonWriterSink::new(
                     stdout.lock(),
                     maint_core::new_op_id("dedup"),
                 );
-                let _rep = maint_analytics::dedup::run_dedup_with_sink(
-                    &pol,
-                    &dedup_opts,
-                    Some(&mut sink),
-                )?;
+                let mut exec_ctx =
+                    maint_core::ExecutionContext::enter(None, None, None, exp, Some(&mut sink));
+                let _rep = HostOpsRuntime.run_dedup(&mut exec_ctx, &pol, &dedup_opts)?;
+                drop(exec_ctx);
                 let _ = sink.flush();
             } else {
-                let rep = maint_analytics::dedup::run_dedup_with_sink(&pol, &dedup_opts, None)?;
+                let mut exec_ctx = maint_core::ExecutionContext::enter(None, None, None, exp, None);
+                let rep = HostOpsRuntime.run_dedup(&mut exec_ctx, &pol, &dedup_opts)?;
                 print_value(&rep, out_fmt)?;
             }
             Ok(0)
@@ -596,7 +548,7 @@ pub(crate) fn dispatch_admin_cmd(cmd: Cmd, ctx: AdminDispatchCtx<'_>) -> anyhow:
         Cmd::SelfTest => {
             let val = json!({
                 "ok": true,
-                "admin": is_current_process_admin(),
+                "admin": maint_ops::services::is_current_process_admin(),
                 "maintHome": main_dir.display().to_string(),
                 "homeSource": home_res.source,
                 "initialized": home_res.initialized,
@@ -688,152 +640,46 @@ fn dispatch_doh_cmd(
     out_fmt: Option<CliOutputFormat>,
     g_quiet: bool,
 ) -> anyhow::Result<i32> {
-    match action {
-        DohCmd::Check { setup_dir } => {
-            let sdir = resolve_setup_dir(setup_dir, net_opt, main_dir);
-            let arch = maint_core::config::catalog::ProxySetupPaths::new(&sdir).archive_dir();
-            let net_cfg = net_opt.cloned().unwrap_or_default();
-            let net_p = maint_core::HomePaths::new(main_dir).network();
-            let paths = DohPaths::with_files(&sdir, &arch, &net_p, &net_p);
-            let r = ensure_doh_tick_for_network(&paths, &net_cfg, true, false)?;
-            print_value(&r, out_fmt)?;
-            Ok(0)
-        }
-        DohCmd::Ensure { setup_dir } => {
-            let sdir = resolve_setup_dir(setup_dir, net_opt, main_dir);
-            let arch = maint_core::config::catalog::ProxySetupPaths::new(&sdir).archive_dir();
-            let net_cfg = net_opt.cloned().unwrap_or_default();
-            let net_p = maint_core::HomePaths::new(main_dir).network();
-            let paths = DohPaths::with_files(&sdir, &arch, &net_p, &net_p);
-            let r = ensure_doh_tick_for_network(&paths, &net_cfg, g_quiet, true)?;
-            if !g_quiet {
-                print_value(&r, out_fmt)?;
-            }
-            Ok(0)
-        }
+    let svc_act = match action {
+        DohCmd::Check { setup_dir } => DohServiceAction::Check { setup_dir },
+        DohCmd::Ensure { setup_dir } => DohServiceAction::Ensure {
+            setup_dir,
+            quiet: g_quiet,
+        },
         DohCmd::Apply {
             server,
             secondary,
             template,
             setup_dir,
-        } => {
-            let sdir = resolve_setup_dir(setup_dir, net_opt, main_dir);
-            let arch = maint_core::config::catalog::ProxySetupPaths::new(&sdir).archive_dir();
-            let net_cfg = net_opt.cloned().unwrap_or_default();
-            let net_p = maint_core::HomePaths::new(main_dir).network();
-            let dd = net_cfg.profile.doh_defaults.clone();
-            let cfg_srv = net_cfg.doh.server.trim().to_owned();
-            let cfg_sec = net_cfg.doh.secondary.trim().to_owned();
-            let cfg_tpl = net_cfg.doh.template.trim().to_owned();
-            let resolved_srv = server
-                .or_else(|| (!cfg_srv.is_empty()).then_some(cfg_srv))
-                .unwrap_or(dd.server);
-            let resolved_sec = secondary
-                .or_else(|| (!cfg_sec.is_empty()).then_some(cfg_sec))
-                .unwrap_or(dd.secondary);
-            let resolved_tpl = template
-                .or_else(|| (!cfg_tpl.is_empty()).then_some(cfg_tpl))
-                .unwrap_or(dd.template);
-            let paths = DohPaths::with_files(&sdir, &arch, &net_p, &net_p);
-            let rc = set_doh_resolver_with(
-                &paths,
-                DohApplyOpts {
-                    server: resolved_srv,
-                    secondary: resolved_sec,
-                    template: resolved_tpl,
-                    probe_timeout_sec: net_cfg.profile.doh_policy.resolved_probe_timeout_sec(),
-                    ..Default::default()
-                },
-                &net_cfg.profile,
-            )?;
-            Ok(if rc == 0 { 0 } else { 1 })
-        }
-        DohCmd::Restore { full, setup_dir } => {
-            let sdir = resolve_setup_dir(setup_dir, net_opt, main_dir);
-            let arch = maint_core::config::catalog::ProxySetupPaths::new(&sdir).archive_dir();
-            let net_cfg = net_opt.cloned().unwrap_or_default();
-            let net_p = maint_core::HomePaths::new(main_dir).network();
-            let paths = DohPaths::with_files(&sdir, &arch, &net_p, &net_p);
-            let rc = restore_dns_baseline_with(
-                &paths,
-                DohRestoreOpts {
-                    quiet: g_quiet,
-                    full,
-                    fallback_iana_tz: net_cfg.profile.fallback_iana_tz.clone(),
-                },
-                &net_cfg.profile,
-            )?;
-            if full && rc != 2 {
-                let _ = maint_win32::write_cascade_proxy_state(
-                    &out_dir.join(maint_core::config::catalog::REL_CASCADE_PROXY_STATE),
-                    &maint_win32::CascadeProxyState {
-                        schema: 1,
-                        cascade_owned: false,
-                        upstream_port: 0,
-                        wsl_proxy_script: net_cfg.profile.resolved_wsl_proxy_script().to_owned(),
-                        updated_utc: maint_core::now_iso_utc(),
-                    },
-                );
-                let _ = maint_win32::restore_env_tz_from_baseline(
-                    &out_dir.join(maint_core::config::catalog::REL_ENV_TZ_BASELINE),
-                    Some(&out_dir.join(maint_core::config::catalog::REL_TZ_SYNC_REQUEST)),
-                    Some(net_cfg.profile.resolved_sys_tz_sync_event()),
-                );
-            }
-            Ok(if rc == 0 { 0 } else { 1 })
-        }
-        DohCmd::Nudge { setup_dir } => {
-            let admin = is_current_process_admin();
-            let net_cfg = net_opt.cloned().unwrap_or_default();
-            let signaled = NamedEvent::signal_existing(net_cfg.profile.resolved_sys_wake_event());
-            let mut fallback_ran = false;
-            if !signaled && admin {
-                let sdir = resolve_setup_dir(setup_dir, net_opt, main_dir);
-                let arch = maint_core::config::catalog::ProxySetupPaths::new(&sdir).archive_dir();
-                let net_p = maint_core::HomePaths::new(main_dir).network();
-                let paths = DohPaths::with_files(&sdir, &arch, &net_p, &net_p);
-                fallback_ran =
-                    ensure_doh_tick_for_network(&paths, &net_cfg, g_quiet, false).is_ok();
-            }
-            if !g_quiet {
-                print_value(
-                    &json!({"nudged":signaled,"admin":admin,"fallbackApplied":fallback_ran}),
-                    Some(g_fmt.unwrap_or(CliOutputFormat::Jsonl)),
-                )?;
-            }
-            Ok(0)
-        }
-        DohCmd::Status { setup_dir } => {
-            let sdir = resolve_setup_dir(setup_dir, net_opt, main_dir);
-            let health_p = sdir.join(maint_core::config::catalog::REL_ARCHIVE_DNS_HEALTH);
-            let st: Value = fs::read_to_string(&health_p)
-                .ok()
-                .and_then(|s| serde_json::from_str(maint_core::strip_utf8_bom(&s)).ok())
-                .unwrap_or_else(|| json!({}));
-            let sup_mutex = net_opt
-                .map_or(maint_core::config::catalog::DEFAULT_SUPERVISOR_MUTEX, |n| {
-                    n.profile.resolved_supervisor_mutex()
-                });
-            let out = json!({
-                "supervisorAlive": NamedMutex::is_existing(sup_mutex),
-                "dnsHealth": st,
-            });
-            print_value(&out, out_fmt)?;
-            Ok(0)
-        }
+        } => DohServiceAction::Apply {
+            server,
+            secondary,
+            template,
+            setup_dir,
+        },
+        DohCmd::Restore { full, setup_dir } => DohServiceAction::Restore {
+            full,
+            quiet: g_quiet,
+            setup_dir,
+        },
+        DohCmd::Nudge { setup_dir } => DohServiceAction::Nudge {
+            quiet: g_quiet,
+            setup_dir,
+        },
+        DohCmd::Status { setup_dir } => DohServiceAction::Status { setup_dir },
         #[cfg(feature = "testing")]
-        DohCmd::Selftest => {
-            anyhow::ensure!(
-                doh_guard_decision(false, true, true) == "cooldown"
-                    && doh_guard_decision(true, false, false) == "failopen"
-                    && doh_guard_decision(false, false, false) == "skip"
-                    && doh_guard_decision(true, true, false) == "continue",
-                "doh guard decision table check failed"
-            );
-            println!("{{\"selftest\":\"ok\"}}");
-            Ok(0)
-        }
+        DohCmd::Selftest => DohServiceAction::Selftest,
+    };
+    let res = run_doh_service_action(svc_act, main_dir, out_dir, net_opt)?;
+    if let Some(payload) = res.payload {
+        let fmt = if res.compact_default {
+            Some(g_fmt.unwrap_or(CliOutputFormat::Jsonl))
+        } else {
+            out_fmt
+        };
+        print_value(&payload, fmt)?;
     }
+    Ok(res.exit_code)
 }
 
 #[inline(never)]
@@ -846,67 +692,8 @@ fn dispatch_token_ledger_cmd(
     g_dry: bool,
     g_approve: bool,
 ) -> anyhow::Result<i32> {
-    let ledger_p = usage_ledger_db_path(out_dir);
-    let con = open_ledger(&ledger_p)?;
-    let mut ingest_st = IngestStats {
-        total_csv_rows: 0,
-        inserted_rows: 0,
-        window: None,
-    };
-    let csv_str = if let Some(p) = csv {
-        fs::read_to_string(p).unwrap_or_default()
-    } else {
-        let policy = maint_core::config_plane::global_config_plane_pool()
-            .snapshot_for(main_dir)?
-            .policy;
-        let Some(gw) = policy.session_governance.active_gateway() else {
-            return Err(maint_core::MaintError::InvalidConfig(
-                "no enabled gateway profile configured for token-ledger CLI pull; pass `--csv <path>` or configure `session_governance.gateway_interop`"
-                    .to_owned(),
-            )
-            .into());
-        };
-        let mut candidates: Vec<&str> = Vec::new();
-        if !gw.executable.trim().is_empty() {
-            candidates.push(gw.executable.trim());
-        }
-        for fb in &gw.fallback_executables {
-            if !fb.trim().is_empty() {
-                candidates.push(fb.trim());
-            }
-        }
-        let bins = find_path_executables(&candidates);
-        let gw_bin = candidates
-            .iter()
-            .find_map(|c| bins.get(*c).and_then(|v| v.first()).map(String::as_str))
-            .or_else(|| candidates.first().copied())
-            .ok_or_else(|| {
-                maint_core::MaintError::InvalidConfig(format!(
-                    "gateway `{}` has no `executable` configured; pass `--csv <path>`",
-                    gw.id
-                ))
-            })?;
-        let (c, _) =
-            pull_magpie_usage_incremental_with_args(&con, gw_bin, &gw.usage_csv_args, full_sync);
-        c
-    };
-    if !csv_str.is_empty() {
-        let mut exec_ctx = maint_core::ExecutionContext::enter(
-            None,
-            None,
-            None,
-            maint_core::ExposurePolicy {
-                tier: maint_core::ExposureTier::T1Reversible,
-                dry_run: g_dry,
-                approve: g_approve,
-                ..Default::default()
-            },
-            None,
-        );
-        ingest_st = ingest_magpie_csv_with_ctx(&con, &csv_str, &mut exec_ctx)?;
-    }
-    let built = build_token_analytics(&con, out_dir, ingest_st, None)?;
-    print_value(&built.report, out_fmt)?;
+    let rep = run_token_ledger_sync(csv, full_sync, main_dir, out_dir, g_dry, g_approve)?;
+    print_value(&rep, out_fmt)?;
     Ok(0)
 }
 

@@ -137,12 +137,11 @@ pub fn sha256_hex_file(path: &Path) -> Result<(String, u64)> {
 /// Locate the workspace repository root (`Cargo.toml` + `crates/`) near `cwd` or an ancestor of `hint`.
 #[must_use]
 pub fn find_repo_root_near(hint: &Path) -> Option<PathBuf> {
-    if let Ok(cwd) = std::env::current_dir() {
-        if cwd.join(crate::config::catalog::FILE_CARGO_TOML).is_file()
-            && cwd.join("crates").is_dir()
-        {
-            return Some(cwd);
-        }
+    if let Ok(cwd) = std::env::current_dir()
+        && cwd.join(crate::config::catalog::FILE_CARGO_TOML).is_file()
+        && cwd.join("crates").is_dir()
+    {
+        return Some(cwd);
     }
     hint.ancestors()
         .find(|p| {
@@ -223,13 +222,14 @@ static ATOMIC_WRITE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::Atomi
 
 /// Atomic binary file write via same-directory unique staging file (`pid + seq`) + flush + rename.
 pub fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() && !parent.exists() {
-            std::fs::create_dir_all(parent).map_err(|source| MaintError::IoPath {
-                path: parent.to_path_buf(),
-                source,
-            })?;
-        }
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+        && !parent.exists()
+    {
+        std::fs::create_dir_all(parent).map_err(|source| MaintError::IoPath {
+            path: parent.to_path_buf(),
+            source,
+        })?;
     }
     let pid = std::process::id();
     let seq = ATOMIC_WRITE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

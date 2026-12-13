@@ -1,6 +1,6 @@
 use crate::compat::{
-    evaluate_compat_workspace_for_paths, render_compat_markdown, render_compat_sarif,
-    CompatAuditReport,
+    CompatAuditReport, evaluate_compat_workspace_for_paths, render_compat_markdown,
+    render_compat_sarif,
 };
 use crate::version_bump::read_workspace_version;
 use maint_core::config::RepoPaths;
@@ -50,22 +50,21 @@ fn collect_changed_paths(repo_root: &Path, base_ref: &str) -> anyhow::Result<BTr
         .current_dir(repo_root)
         .args(["status", "--porcelain=v1", "-uall"])
         .output()
+        && st.status.success()
     {
-        if st.status.success() {
-            for line in String::from_utf8_lossy(&st.stdout).lines() {
-                if line.len() <= 3 {
-                    continue;
-                }
-                let raw_path = line[3..].trim();
-                let target = raw_path
-                    .rsplit(" -> ")
-                    .next()
-                    .unwrap_or(raw_path)
-                    .trim_matches('"')
-                    .replace('\\', "/");
-                if !target.is_empty() {
-                    paths.insert(target);
-                }
+        for line in String::from_utf8_lossy(&st.stdout).lines() {
+            if line.len() <= 3 {
+                continue;
+            }
+            let raw_path = line[3..].trim();
+            let target = raw_path
+                .rsplit(" -> ")
+                .next()
+                .unwrap_or(raw_path)
+                .trim_matches('"')
+                .replace('\\', "/");
+            if !target.is_empty() {
+                paths.insert(target);
             }
         }
     }

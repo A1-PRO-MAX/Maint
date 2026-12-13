@@ -1,7 +1,7 @@
 use crate::catalog::{DbCacheEntry, StaticDirCacheEntry};
+use maint_core::FastHashMap;
 use maint_core::math::{bytes_to_gb, bytes_to_mb, round_n};
 use maint_core::sha256_hex_bytes;
-use maint_core::FastHashMap;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -140,10 +140,11 @@ pub fn cached_dir_stats(
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    if let Some(DbCacheEntry::StaticDir(entry)) = cache_map.get(cache_key) {
-        if u128::from(entry.mtime_ns) == mtime_ns && (now_ts - entry.ts) < 3600.0 {
-            return entry.stats.clone();
-        }
+    if let Some(DbCacheEntry::StaticDir(entry)) = cache_map.get(cache_key)
+        && u128::from(entry.mtime_ns) == mtime_ns
+        && (now_ts - entry.ts) < 3600.0
+    {
+        return entry.stats.clone();
     }
     let st = dir_stats_full(path_obj, fast_logical_only);
     cache_map.insert(
@@ -469,26 +470,26 @@ pub(super) fn inspect_agy_db_with_spec(
     };
     let mut tools: maint_core::FastHashMap<String, usize> = Default::default();
     let mut cmds: Vec<String> = Vec::new();
-    if let Ok(mut st) = con.prepare("SELECT metadata FROM steps") {
-        if let Ok(mut rows) = st.query([]) {
-            while let Ok(Some(r)) = rows.next() {
-                info.steps += 1;
-                if let Ok(meta_ref) = r.get_ref(0) {
-                    if let Ok(meta) = meta_ref.as_blob() {
-                        let (i_t, o_t, c_t, tool, cmd) = match wire_spec {
-                            Some(spec) => parse_agy_step_pb_with_spec(meta, cmds.len() < 24, spec),
-                            None => parse_agy_step_pb(meta, cmds.len() < 24),
-                        };
-                        info.in_tokens += i_t;
-                        info.out_tokens += o_t;
-                        info.cache_tokens += c_t;
-                        if !tool.is_empty() {
-                            *tools.entry(tool).or_insert(0) += 1;
-                        }
-                        if !cmd.is_empty() && cmds.len() < 24 {
-                            cmds.push(cmd.chars().take(240).collect());
-                        }
-                    }
+    if let Ok(mut st) = con.prepare("SELECT metadata FROM steps")
+        && let Ok(mut rows) = st.query([])
+    {
+        while let Ok(Some(r)) = rows.next() {
+            info.steps += 1;
+            if let Ok(meta_ref) = r.get_ref(0)
+                && let Ok(meta) = meta_ref.as_blob()
+            {
+                let (i_t, o_t, c_t, tool, cmd) = match wire_spec {
+                    Some(spec) => parse_agy_step_pb_with_spec(meta, cmds.len() < 24, spec),
+                    None => parse_agy_step_pb(meta, cmds.len() < 24),
+                };
+                info.in_tokens += i_t;
+                info.out_tokens += o_t;
+                info.cache_tokens += c_t;
+                if !tool.is_empty() {
+                    *tools.entry(tool).or_insert(0) += 1;
+                }
+                if !cmd.is_empty() && cmds.len() < 24 {
+                    cmds.push(cmd.chars().take(240).collect());
                 }
             }
         }

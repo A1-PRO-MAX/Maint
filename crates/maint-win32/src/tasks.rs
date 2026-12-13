@@ -1,18 +1,18 @@
 use crate::os_env::ComGuard;
 use crate::tasks_lite::split_task_path;
 pub use crate::tasks_lite::{
-    ole_date_to_rfc3339, resolve_catalog_templates, ScheduledTaskInfo, TaskRunState,
+    ScheduledTaskInfo, TaskRunState, ole_date_to_rfc3339, resolve_catalog_templates,
 };
 use maint_core::error::{MaintError, Result};
-use windows::core::BSTR;
 use windows::Win32::Foundation::{VARIANT_BOOL, VARIANT_FALSE, VARIANT_TRUE};
-use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::System::TaskScheduler::{
-    IRegisteredTask, ITaskFolder, ITaskService, TaskScheduler, TASK_CREATE_OR_UPDATE,
-    TASK_ENUM_HIDDEN, TASK_LOGON_INTERACTIVE_TOKEN, TASK_RUNLEVEL_HIGHEST, TASK_RUNLEVEL_TYPE,
-    TASK_STATE, TASK_STATE_DISABLED, TASK_STATE_QUEUED, TASK_STATE_READY, TASK_STATE_RUNNING,
+    IRegisteredTask, ITaskFolder, ITaskService, TASK_CREATE_OR_UPDATE, TASK_ENUM_HIDDEN,
+    TASK_LOGON_INTERACTIVE_TOKEN, TASK_RUNLEVEL_HIGHEST, TASK_RUNLEVEL_TYPE, TASK_STATE,
+    TASK_STATE_DISABLED, TASK_STATE_QUEUED, TASK_STATE_READY, TASK_STATE_RUNNING, TaskScheduler,
 };
 use windows::Win32::System::Variant::VARIANT;
+use windows::core::BSTR;
 
 fn map_task_state(st: TASK_STATE) -> TaskRunState {
     if st == TASK_STATE_DISABLED {
@@ -169,45 +169,44 @@ fn collect_folder_tasks_filtered(
     }
     // SAFETY: Task Scheduler COM collections are 1-based (`1..=cnt`) and release on Drop.
     unsafe {
-        if let Ok(tasks) = folder.GetTasks(TASK_ENUM_HIDDEN.0) {
-            if let Ok(cnt) = tasks.Count() {
-                for i in 1..=cnt {
-                    let idx = VARIANT::from(i);
-                    if let Ok(t) = tasks.get_Item(&idx) {
-                        if let Some(info) = extract_registered_task_info(&t, true) {
-                            out.push(info);
-                        }
-                    }
+        if let Ok(tasks) = folder.GetTasks(TASK_ENUM_HIDDEN.0)
+            && let Ok(cnt) = tasks.Count()
+        {
+            for i in 1..=cnt {
+                let idx = VARIANT::from(i);
+                if let Ok(t) = tasks.get_Item(&idx)
+                    && let Some(info) = extract_registered_task_info(&t, true)
+                {
+                    out.push(info);
                 }
             }
         }
-        if let Ok(subs) = folder.GetFolders(0) {
-            if let Ok(cnt) = subs.Count() {
-                for i in 1..=cnt {
-                    let idx = VARIANT::from(i);
-                    if let Ok(sub) = subs.get_Item(&idx) {
-                        if let Some(allowed_ms) = extra_ms_prefixes {
-                            let sub_path = sub.Path().map(|b| b.to_string()).unwrap_or_default();
-                            if sub_path
-                                .get(..10)
-                                .is_some_and(|p| p.eq_ignore_ascii_case(r"\microsoft"))
-                                && (sub_path.len() == 10
-                                    || sub_path.as_bytes().get(10) == Some(&b'\\'))
-                            {
-                                let sub_low = sub_path.to_ascii_lowercase();
-                                let want = allowed_ms.iter().any(|pref| {
-                                    let p_low = pref.to_ascii_lowercase();
-                                    p_low.starts_with(&sub_low)
-                                        && (p_low.len() == sub_low.len()
-                                            || p_low.as_bytes().get(sub_low.len()) == Some(&b'\\'))
-                                });
-                                if !want {
-                                    continue;
-                                }
+        if let Ok(subs) = folder.GetFolders(0)
+            && let Ok(cnt) = subs.Count()
+        {
+            for i in 1..=cnt {
+                let idx = VARIANT::from(i);
+                if let Ok(sub) = subs.get_Item(&idx) {
+                    if let Some(allowed_ms) = extra_ms_prefixes {
+                        let sub_path = sub.Path().map(|b| b.to_string()).unwrap_or_default();
+                        if sub_path
+                            .get(..10)
+                            .is_some_and(|p| p.eq_ignore_ascii_case(r"\microsoft"))
+                            && (sub_path.len() == 10 || sub_path.as_bytes().get(10) == Some(&b'\\'))
+                        {
+                            let sub_low = sub_path.to_ascii_lowercase();
+                            let want = allowed_ms.iter().any(|pref| {
+                                let p_low = pref.to_ascii_lowercase();
+                                p_low.starts_with(&sub_low)
+                                    && (p_low.len() == sub_low.len()
+                                        || p_low.as_bytes().get(sub_low.len()) == Some(&b'\\'))
+                            });
+                            if !want {
+                                continue;
                             }
                         }
-                        collect_folder_tasks_filtered(&sub, extra_ms_prefixes, out, depth + 1);
                     }
+                    collect_folder_tasks_filtered(&sub, extra_ms_prefixes, out, depth + 1);
                 }
             }
         }
@@ -711,7 +710,7 @@ pub fn template_to_task_spec(
     main_dir: &std::path::Path,
     tpl: &maint_core::config::ScheduledTaskTemplateSpec,
 ) -> Option<MaintTaskSpec> {
-    use maint_core::config::catalog::{BIN_MAINTD_SYS_EXE, BIN_MAINTD_USER_EXE, BIN_MAINT_EXE};
+    use maint_core::config::catalog::{BIN_MAINT_EXE, BIN_MAINTD_SYS_EXE, BIN_MAINTD_USER_EXE};
 
     let task_path = tpl.task_path.trim().to_owned();
     if task_path.is_empty() {
@@ -936,8 +935,10 @@ mod tests {
             },
             ..Default::default()
         });
-        assert!(boot_xml
-            .contains("<BootTrigger><Enabled>true</Enabled><Delay>PT45S</Delay></BootTrigger>"));
+        assert!(
+            boot_xml
+                .contains("<BootTrigger><Enabled>true</Enabled><Delay>PT45S</Delay></BootTrigger>")
+        );
 
         let idle_xml = build_task_xml(&MaintTaskSpec {
             trigger: MaintTaskTrigger::Idle,
@@ -990,9 +991,11 @@ mod tests {
             true,
         );
         assert_eq!(built.len(), base.len() + 1);
-        assert!(built
-            .iter()
-            .any(|s| s.task_path == r"\Maint-RuntimeGovernor"));
+        assert!(
+            built
+                .iter()
+                .any(|s| s.task_path == r"\Maint-RuntimeGovernor")
+        );
         let qq = built.iter().find(|s| s.task_path == r"\Maint-QQAgentStack");
         assert!(qq.is_some());
         if let Some(spec) = qq {

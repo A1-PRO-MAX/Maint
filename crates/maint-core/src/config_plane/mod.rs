@@ -8,6 +8,7 @@
 //! 4. `config/catalog-overrides.local.json` -> `governance_ssot` (sparse overrides on compiled-in SSOT catalogs)
 //! 5. `<out_dir>/config/third-party-extensions.json` -> `user_extensions` (Medium-IL only; `maintd-sys` never reads)
 
+use crate::config::HomePaths;
 use crate::config::catalog_overrides::CatalogOverridesDoc;
 use crate::config::governance_cfg::{ElevationRegistry, GovernanceMatrix};
 use crate::config::logging_cfg::LoggingPolicy;
@@ -20,7 +21,6 @@ use crate::config::policy::{
     SystemTuningCfg, TasksCatalogCfg, ThresholdsCfg, WorkspaceAliasCfg, WslCleanCfg, WslGovCfg,
 };
 use crate::config::session_cfg::{AgentCatalogDoc, SessionGovernanceCfg};
-use crate::config::HomePaths;
 use crate::error::{MaintError, Result};
 use crate::pool::{ConfigSnapshotCache, PoolStats};
 use crate::rules::{AutoGcPathRuleSpec, RecognitionZoneSpec, RegisteredRuleSpec};
@@ -116,7 +116,13 @@ pub const CONFIG_DOMAIN_SPECS: &[ConfigDomainSpec] = &[
         default_pointer_prefix: "/",
         il_boundary: "AdminWrite / AllRead",
         sys_daemon_readable: true,
-        consumer_crates: &["maint-core", "maint-win32", "maint-analytics", "maint-cli"],
+        consumer_crates: &[
+            "maint-core",
+            "maint-win32",
+            "maint-observe",
+            "maint-remediate",
+            "maint-ops",
+        ],
         hot_reload_group: "core",
         key_sections: &[
             "version",
@@ -138,7 +144,12 @@ pub const CONFIG_DOMAIN_SPECS: &[ConfigDomainSpec] = &[
         default_pointer_prefix: "/",
         il_boundary: "AdminWrite / MediumRead",
         sys_daemon_readable: false,
-        consumer_crates: &["maint-analytics", "maint-cli", "maintd-user"],
+        consumer_crates: &[
+            "maint-observe",
+            "maint-remediate",
+            "maint-ops",
+            "maintd-user",
+        ],
         hot_reload_group: "core",
         key_sections: &[
             "thresholds",
@@ -163,8 +174,8 @@ pub const CONFIG_DOMAIN_SPECS: &[ConfigDomainSpec] = &[
         consumer_crates: &[
             "maint-core",
             "maint-win32",
-            "maint-analytics",
-            "maint-cli",
+            "maint-observe",
+            "maint-ops",
             "maintd-user",
             "maintd-sys",
         ],
@@ -182,9 +193,9 @@ pub const CONFIG_DOMAIN_SPECS: &[ConfigDomainSpec] = &[
         sys_daemon_readable: true,
         consumer_crates: &[
             "maint-core::logging",
-            "maint-analytics::logs",
-            "maint-analytics::telemetry_digest",
-            "maint-cli",
+            "maint-observe::logs",
+            "maint-observe::telemetry_digest",
+            "maint-ops",
             "maintd-user",
             "maintd-sys",
         ],
@@ -210,7 +221,13 @@ pub const CONFIG_DOMAIN_SPECS: &[ConfigDomainSpec] = &[
         default_pointer_prefix: "/",
         il_boundary: "AdminWrite / DualILRead",
         sys_daemon_readable: true,
-        consumer_crates: &["maint-analytics", "maint-cli", "maintd-user", "maintd-sys"],
+        consumer_crates: &[
+            "maint-observe",
+            "maint-remediate",
+            "maint-ops",
+            "maintd-user",
+            "maintd-sys",
+        ],
         hot_reload_group: "core",
         key_sections: &[
             "daemon_schedule",
@@ -234,7 +251,12 @@ pub const CONFIG_DOMAIN_SPECS: &[ConfigDomainSpec] = &[
         default_pointer_prefix: "/",
         il_boundary: "AdminWrite / CLI-MCP-Only (No SQLite in Daemons)",
         sys_daemon_readable: false,
-        consumer_crates: &["maint-sessions", "maint-analytics", "maint-cli"],
+        consumer_crates: &[
+            "maint-sessions",
+            "maint-observe",
+            "maint-remediate",
+            "maint-ops",
+        ],
         hot_reload_group: "core",
         key_sections: &[
             "agent_storage_governance",
@@ -254,7 +276,7 @@ pub const CONFIG_DOMAIN_SPECS: &[ConfigDomainSpec] = &[
         default_pointer_prefix: "/",
         il_boundary: "CompiledSSOT + AdminSparseOverride",
         sys_daemon_readable: false,
-        consumer_crates: &["maint-analytics::audit", "maint-sessions", "maint-cli"],
+        consumer_crates: &["maint-observe::audit", "maint-sessions", "maint-ops"],
         hot_reload_group: "catalog_overrides",
         key_sections: &["agentCatalog", "governanceMatrix", "elevationRegistry"],
     },
@@ -749,8 +771,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn logging_policy_cache_keeps_valid_overlay_on_failure(
-    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    fn logging_policy_cache_keeps_valid_overlay_on_failure()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
         let dir = tempfile::tempdir()?;
         let root = dir.path();
         let hp = crate::config::HomePaths::new(root);
@@ -774,8 +796,8 @@ mod tests {
     }
 
     #[test]
-    fn inventory_hashes_each_policy_layer_once(
-    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    fn inventory_hashes_each_policy_layer_once()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
         let dir = tempfile::tempdir()?;
         let root = dir.path();
         let hp = HomePaths::new(root);
@@ -839,8 +861,9 @@ mod tests {
         };
         let rows = build_domain_inventory(sb.path(), Some(sb.path()));
         assert_eq!(rows.len(), ConfigDomainId::ALL.len());
-        assert!(rows
-            .iter()
-            .any(|r| r.id == "governance_ssot" && r.base_path == "compiled-in://ssot"));
+        assert!(
+            rows.iter()
+                .any(|r| r.id == "governance_ssot" && r.base_path == "compiled-in://ssot")
+        );
     }
 }

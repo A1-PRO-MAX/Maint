@@ -2,7 +2,7 @@ use crate::capabilities::CapabilityRegistry;
 use crate::config::ScanZoneCfg;
 use crate::error::{MaintError, Result};
 use crate::pal::{ClockPort, DirEntryMeta, FileSystemPort};
-use crate::pool::{global_regex_pool, CompiledRegex};
+use crate::pool::{CompiledRegex, global_regex_pool};
 use crate::utc_time::TimeDelta;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -1116,14 +1116,13 @@ where
                     r.id
                 )));
             }
-            if r.cleanable {
-                if let Some(resolved) = resolve_origin_for_validation(origin, env) {
-                    if is_shallow_system_root(&resolved) || is_protected(&resolved) {
-                        return Err(MaintError::ProtectedPath {
-                            path: resolved.display().to_string(),
-                        });
-                    }
-                }
+            if r.cleanable
+                && let Some(resolved) = resolve_origin_for_validation(origin, env)
+                && (is_shallow_system_root(&resolved) || is_protected(&resolved))
+            {
+                return Err(MaintError::ProtectedPath {
+                    path: resolved.display().to_string(),
+                });
             }
         }
     }
@@ -1181,14 +1180,13 @@ where
                 ar.id
             )));
         }
-        if let Some(resolved) = resolve_origin_for_validation(&ar.origin, env) {
-            if (ar.safe_auto || ar.action_kind != "None")
-                && (is_shallow_system_root(&resolved) || is_protected(&resolved))
-            {
-                return Err(MaintError::ProtectedPath {
-                    path: resolved.display().to_string(),
-                });
-            }
+        if let Some(resolved) = resolve_origin_for_validation(&ar.origin, env)
+            && (ar.safe_auto || ar.action_kind != "None")
+            && (is_shallow_system_root(&resolved) || is_protected(&resolved))
+        {
+            return Err(MaintError::ProtectedPath {
+                path: resolved.display().to_string(),
+            });
         }
     }
     Ok(())

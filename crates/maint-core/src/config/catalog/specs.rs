@@ -204,14 +204,13 @@ pub fn collect_agent_dot_dirs_from_adapters(
         }
         for raw in &spec.store_paths {
             let trimmed = raw.trim().replace('/', "\\");
-            if let Some(rest) = trimmed.strip_prefix("~\\") {
-                if let Some(seg) = rest.split('\\').next() {
-                    if seg.starts_with('.') {
-                        let needle = format!("\\{}\\", seg.to_ascii_lowercase());
-                        if !out.contains(&needle) {
-                            out.push(needle);
-                        }
-                    }
+            if let Some(rest) = trimmed.strip_prefix("~\\")
+                && let Some(seg) = rest.split('\\').next()
+                && seg.starts_with('.')
+            {
+                let needle = format!("\\{}\\", seg.to_ascii_lowercase());
+                if !out.contains(&needle) {
+                    out.push(needle);
                 }
             }
         }

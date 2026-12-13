@@ -1,5 +1,5 @@
-use flate2::write::DeflateEncoder;
 use flate2::Compression;
+use flate2::write::DeflateEncoder;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};

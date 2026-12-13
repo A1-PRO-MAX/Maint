@@ -2,24 +2,24 @@ use super::releases::{
     find_dossier_sources, locate_extracted_bin_dir, prepare_release_source_dir,
     verify_archive_sha256_sidecar,
 };
-use super::{build_manifest_value, detect_target_toolchain, DeployOpts};
+use super::{DeployOpts, build_manifest_value, detect_target_toolchain};
 use crate::uac_worker::SyncPair;
 use crate::verify::contains_self_test;
-use maint_analytics::discovery::probe_capabilities;
 use maint_core::capabilities::{build_upgrade_ssot_files, init_maint_home};
 use maint_core::config::catalog;
 use maint_core::sync::{
-    extract_zip_archive_safe, read_json_no_bom, read_utf8_no_bom, write_atomic_utf8,
-    ZipExtractLimits,
+    ZipExtractLimits, extract_zip_archive_safe, read_json_no_bom, read_utf8_no_bom,
+    write_atomic_utf8,
 };
 use maint_core::{
-    append_deployment_ledger_jsonl, extract_version_section, parse_deployment_ledger,
-    render_deployments_index_markdown, rewrite_unresolvable_doc_links_for_doc,
-    rewrite_unresolvable_doc_links_for_prod, sha256_hex_file, DeploymentLedgerEntry, MaintError,
-    Policy, SemVer3, TempStageDir,
+    DeploymentLedgerEntry, MaintError, Policy, SemVer3, TempStageDir,
+    append_deployment_ledger_jsonl, parse_deployment_ledger, render_deployments_index_markdown,
+    rewrite_unresolvable_doc_links_for_doc, rewrite_unresolvable_doc_links_for_prod,
+    sha256_hex_file,
 };
+use maint_observe::discovery::probe_capabilities;
 use maint_win32::hidden_command;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -385,27 +385,6 @@ pub(super) fn stage_docs_configs_and_ledger(
             });
         }
     }
-    let changelog_src = repo_root
-        .map(|r| r.join("CHANGELOG.md"))
-        .filter(|p| p.is_file())
-        .or_else(|| {
-            source_bin_dir
-                .parent()
-                .map(|p| p.join("CHANGELOG.md"))
-                .filter(|p| p.is_file())
-        });
-    if let Some(ref cl_src) = changelog_src {
-        if let Ok(raw_cl) = read_utf8_no_bom(cl_src) {
-            let sanitized = rewrite_unresolvable_doc_links_for_prod(&raw_cl, stage_dir);
-            let cl_stage = stage_dir.join("CHANGELOG.md");
-            write_atomic_utf8(&cl_stage, &sanitized)?;
-            sync_pairs.push(SyncPair {
-                src: cl_stage.display().to_string(),
-                dst: opts.target_home.join("CHANGELOG.md").display().to_string(),
-            });
-        }
-    }
-
     let dossier_rel_name = format!("v{maint_ver}.md");
     let dossier_manifest_name = format!("v{maint_ver}.manifest.json");
     let (src_dossier_md, src_dossier_json) =
@@ -419,20 +398,10 @@ pub(super) fn stage_docs_configs_and_ledger(
         .as_ref()
         .and_then(|md_p| read_utf8_no_bom(md_p).ok())
         .unwrap_or_else(|| {
-            let cl_fallback = changelog_src
-                .as_ref()
-                .and_then(|p| read_utf8_no_bom(p).ok())
-                .and_then(|s| extract_version_section(&s, maint_ver))
-                .unwrap_or_else(|| format!("## [{maint_ver}]\n\n- Deployed from binary stage.\n"));
-            let mut s = format!(
-                "# Release v{maint_ver}\n\n- Source Commit: `{source_git_commit}`\n- Toolchain: `{}`\n\n{}\n",
+            format!(
+                "# Release v{maint_ver}\n\n- Source Commit: `{source_git_commit}`\n- Toolchain: `{}`\n\n## [{maint_ver}]\n\n- Deployed from binary stage.\n",
                 detect_target_toolchain(),
-                cl_fallback
-            );
-            if !s.ends_with('\n') {
-                s.push('\n');
-            }
-            s
+            )
         });
     let sanitized_dossier = rewrite_unresolvable_doc_links_for_prod(&raw_dossier_md, stage_dir);
     let stage_dossier_md = stage_releases.join(&dossier_rel_name);
@@ -466,22 +435,22 @@ pub(super) fn stage_docs_configs_and_ledger(
             .to_string(),
     });
 
-    if let Some(root) = repo_root {
-        if opts.include_devmem_bridge {
-            let bridge_src = root.join(r"scripts\optional\devmem_bridge.py");
-            if bridge_src.is_file() {
-                fs::create_dir_all(&stage_lib)?;
-                let bridge_stage = stage_lib.join("devmem_bridge.py");
-                fs::copy(&bridge_src, &bridge_stage)?;
-                sync_pairs.push(SyncPair {
-                    src: bridge_stage.display().to_string(),
-                    dst: opts
-                        .target_home
-                        .join(r"lib\devmem_bridge.py")
-                        .display()
-                        .to_string(),
-                });
-            }
+    if let Some(root) = repo_root
+        && opts.include_devmem_bridge
+    {
+        let bridge_src = root.join(r"scripts\optional\devmem_bridge.py");
+        if bridge_src.is_file() {
+            fs::create_dir_all(&stage_lib)?;
+            let bridge_stage = stage_lib.join("devmem_bridge.py");
+            fs::copy(&bridge_src, &bridge_stage)?;
+            sync_pairs.push(SyncPair {
+                src: bridge_stage.display().to_string(),
+                dst: opts
+                    .target_home
+                    .join(r"lib\devmem_bridge.py")
+                    .display()
+                    .to_string(),
+            });
         }
     }
 
@@ -574,21 +543,21 @@ fn stage_configs_and_overlays(
         deploy_warnings.extend(ssot_plan.warnings);
     }
 
-    if let Some(ref ov_dir) = opts.site_overlay_dir {
-        if ov_dir.is_dir() {
-            for ov_name in catalog::SITE_OVERLAY_FILES {
-                let src_p = ov_dir.join(ov_name);
-                if src_p.is_file() {
-                    let dst_rel = if ov_name.ends_with(".json") {
-                        format!("{}\\{ov_name}", catalog::REL_CONFIG_DIR)
-                    } else {
-                        (*ov_name).to_owned()
-                    };
-                    sync_pairs.push(SyncPair {
-                        src: src_p.display().to_string(),
-                        dst: opts.target_home.join(dst_rel).display().to_string(),
-                    });
-                }
+    if let Some(ref ov_dir) = opts.site_overlay_dir
+        && ov_dir.is_dir()
+    {
+        for ov_name in catalog::SITE_OVERLAY_FILES {
+            let src_p = ov_dir.join(ov_name);
+            if src_p.is_file() {
+                let dst_rel = if ov_name.ends_with(".json") {
+                    format!("{}\\{ov_name}", catalog::REL_CONFIG_DIR)
+                } else {
+                    (*ov_name).to_owned()
+                };
+                sync_pairs.push(SyncPair {
+                    src: src_p.display().to_string(),
+                    dst: opts.target_home.join(dst_rel).display().to_string(),
+                });
             }
         }
     }

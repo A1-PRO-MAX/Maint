@@ -1,13 +1,13 @@
-use maint_analytics::clean_catalog::{
+use maint_core::config::{Policy, catalog, local_overlay_path};
+use maint_core::discovery::MaintHomeResolution;
+use maint_core::rules::{AutoGcPathRuleSpec, RuleMatcherSpec, validate_zones_rules_and_autogc};
+use maint_core::sync::read_json_no_bom;
+use maint_observe::clean_catalog::{
     build_host_path_env, effective_recognition_zones, effective_registered_rules_cow,
 };
-use maint_analytics::facade::{build_capabilities_payload as build_cap_facade, CapabilitiesInput};
-use maint_analytics::probe_engine::{discover_autogc_candidate_paths, preview_mcp_probe};
-use maint_core::config::{catalog, local_overlay_path, Policy};
-use maint_core::discovery::MaintHomeResolution;
-use maint_core::rules::{validate_zones_rules_and_autogc, AutoGcPathRuleSpec, RuleMatcherSpec};
-use maint_core::sync::read_json_no_bom;
-use serde_json::{json, Value};
+use maint_observe::facade::{CapabilitiesInput, build_capabilities_payload as build_cap_facade};
+use maint_observe::probe_engine::{discover_autogc_candidate_paths, preview_mcp_probe};
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 pub use maint_win32::{
@@ -17,7 +17,7 @@ pub use maint_win32::{
 /// Read live Open Bus `(telemetryPushEndpoint, telemetryPipeName)` from `daemon-user-state.json`.
 #[must_use]
 pub fn read_live_telemetry_binding(out_dir: &Path) -> (Option<String>, Option<String>) {
-    maint_analytics::facade::read_live_telemetry_binding(out_dir)
+    maint_observe::facade::read_live_telemetry_binding(out_dir)
 }
 
 #[must_use]

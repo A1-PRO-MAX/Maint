@@ -392,14 +392,13 @@ impl BenchAccumulator {
             ("NOMINAL", "PASS")
         };
 
-        if let Some(p95) = rec.p95 {
-            if p95 >= 50.0
-                && rec.current > 0.0
-                && (p95 / rec.current) > self.p95_ratio_warn
-                && p95 > warn_limit
-            {
-                self.tail_jitter_count += 1;
-            }
+        if let Some(p95) = rec.p95
+            && p95 >= 50.0
+            && rec.current > 0.0
+            && (p95 / rec.current) > self.p95_ratio_warn
+            && p95 > warn_limit
+        {
+            self.tail_jitter_count += 1;
         }
 
         let headroom_pct = if rec.max_sla > 0.0 {
@@ -569,13 +568,13 @@ fn validate_local_baseline(doc: &BaselineDoc, violations: &mut Vec<String>) -> u
                     lk.name, metric, lk.base_key, lk.max_key
                 ));
             }
-            if let Some(w) = warn_v {
-                if !w.is_finite() || w < b || w > m {
-                    violations.push(format!(
-                        "{}.{}: {} ({w}) must satisfy {} ({b}) <= warn <= {} ({m})",
-                        lk.name, metric, lk.warn_key, lk.base_key, lk.max_key
-                    ));
-                }
+            if let Some(w) = warn_v
+                && (!w.is_finite() || w < b || w > m)
+            {
+                violations.push(format!(
+                    "{}.{}: {} ({w}) must satisfy {} ({b}) <= warn <= {} ({m})",
+                    lk.name, metric, lk.warn_key, lk.base_key, lk.max_key
+                ));
             }
         }
     }

@@ -211,10 +211,10 @@ pub(crate) fn wait_sys_events_with_watchers(
             ..Default::default()
         },
         Some(idx) if dir_idx == Some(idx) => {
-            if let Some(w) = dir_watch.as_mut() {
-                if !w.rearm() {
-                    *dir_watch = None;
-                }
+            if let Some(w) = dir_watch.as_mut()
+                && !w.rearm()
+            {
+                *dir_watch = None;
             }
             SysWaitOutcome {
                 reload: true,

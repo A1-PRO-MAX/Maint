@@ -121,17 +121,17 @@ fn kernel_dir_stats_deduplicates_hardlinked_file_ids() {
 
     // Read-only file must NOT be misclassified as actively locked by another process
     let ro_f = td.path().join("readonly_probe.txt");
-    if std::fs::write(&ro_f, b"read-only-probe").is_ok() {
-        if let Ok(mut perm) = std::fs::metadata(&ro_f).map(|m| m.permissions()) {
-            perm.set_readonly(true);
-            let _ = std::fs::set_permissions(&ro_f, perm);
-            assert!(!is_file_locked(&ro_f));
-            assert_eq!(
-                remove_tree_safe(&Policy::default(), &ro_f, false).ok(),
-                Some(0)
-            );
-            assert!(!ro_f.exists());
-        }
+    if std::fs::write(&ro_f, b"read-only-probe").is_ok()
+        && let Ok(mut perm) = std::fs::metadata(&ro_f).map(|m| m.permissions())
+    {
+        perm.set_readonly(true);
+        let _ = std::fs::set_permissions(&ro_f, perm);
+        assert!(!is_file_locked(&ro_f));
+        assert_eq!(
+            remove_tree_safe(&Policy::default(), &ro_f, false).ok(),
+            Some(0)
+        );
+        assert!(!ro_f.exists());
     }
 
     // UNC conversion + reparse tag separation tests
@@ -275,9 +275,11 @@ fn kernel_entry_size_resolution_handles_wof_allocation_and_nested_utf16_stack() 
         assert!(Win32KernelFsPort.is_dir(&deep));
         assert!(Win32KernelFsPort.is_file(&p1));
         if let Ok(entries) = Win32KernelFsPort.read_dir_entries(&deep) {
-            assert!(entries
-                .iter()
-                .any(|e| e.name == "large.bin" && e.physical_bytes.is_some()));
+            assert!(
+                entries
+                    .iter()
+                    .any(|e| e.name == "large.bin" && e.physical_bytes.is_some())
+            );
         }
         let d0 = get_dir_stats_kernel(
             td.path(),
@@ -412,9 +414,11 @@ fn deep_long_path_and_hotspot_tree_probe_roll_up_all_levels() {
             ..Default::default()
         },
     );
-    assert!(nodes
-        .iter()
-        .any(|n| n.depth == 0 && n.logical_bytes >= 36_864));
+    assert!(
+        nodes
+            .iter()
+            .any(|n| n.depth == 0 && n.logical_bytes >= 36_864)
+    );
     let drilled = select_adaptive_hotspot_nodes(
         &nodes,
         16_384,
@@ -423,9 +427,11 @@ fn deep_long_path_and_hotspot_tree_probe_roll_up_all_levels() {
         |n| n.rel_path.ends_with("node_modules"),
     );
     assert!(!drilled.is_empty());
-    assert!(drilled
-        .iter()
-        .all(|n| n.depth >= 4 && n.logical_bytes >= 36_864));
+    assert!(
+        drilled
+            .iter()
+            .all(|n| n.depth >= 4 && n.logical_bytes >= 36_864)
+    );
 
     // Confirm iterative `remove_tree_safe` removes >260 char nested directories cleanly.
     let pol = maint_core::config::Policy::default();

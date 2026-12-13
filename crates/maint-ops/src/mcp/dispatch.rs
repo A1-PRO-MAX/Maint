@@ -158,9 +158,9 @@ fn exec_dedup(
         .filter(|s| !s.is_empty())
         .ok_or_else(|| DispatchErr::Protocol(-32602, "missing path".to_owned()))?;
     let pol = cached_policy_or_default(main_dir);
-    let mut val = serialize_tool_result(maint_analytics::dedup::run_dedup_with_sink(
+    let mut val = serialize_tool_result(maint_remediate::dedup::run_dedup_with_sink(
         &pol,
-        &maint_analytics::dedup::DedupOpts {
+        &maint_remediate::dedup::DedupOpts {
             root: PathBuf::from(raw_path),
             min_kb: a.min_kb.unwrap_or(64),
             refs_clone: false,
@@ -206,7 +206,7 @@ fn exec_context(
         "mcp",
     )?;
     serde_json::from_str::<Value>(&built.agent_summary_json)
-        .map_err(|e| DispatchErr::Tool(ToolRpcErr(map_error_envelope(e.into()))))
+        .map_err(|e| DispatchErr::Tool(ToolRpcErr::new(map_error_envelope(e.into()))))
 }
 
 fn exec_net_verify(
@@ -219,7 +219,7 @@ fn exec_net_verify(
         .map(|s| (*s.network).clone())
         .unwrap_or_default();
     let sdir = resolve_setup_dir(a.setup_dir.map(PathBuf::from), Some(&net_cfg), main_dir);
-    Ok(maint_analytics::facade::probe_net_verify(&sdir, main_dir)?)
+    Ok(maint_observe::facade::probe_net_verify(&sdir, main_dir)?)
 }
 
 pub(super) fn exec_tz_probe(
@@ -232,7 +232,7 @@ pub(super) fn exec_tz_probe(
         .map(|s| (*s.network).clone())
         .unwrap_or_default();
     let sdir = resolve_setup_dir(a.setup_dir.map(PathBuf::from), Some(&net_cfg), main_dir);
-    Ok(maint_analytics::facade::probe_tz_status(
+    Ok(maint_observe::facade::probe_tz_status(
         &sdir, main_dir, out_dir, a.deep,
     ))
 }
@@ -411,10 +411,10 @@ pub(super) fn dispatch_tool_call(
         ));
     }
     let act = resolve_tool_action(name, args);
-    if !act.is_empty() {
-        if let Err(msg) = maint_core::validate_clustered_action_args(name, act, args) {
-            return Err(DispatchErr::Protocol(-32602, msg));
-        }
+    if !act.is_empty()
+        && let Err(msg) = maint_protocol::validate_clustered_action_args(name, act, args)
+    {
+        return Err(DispatchErr::Protocol(-32602, msg));
     }
     dispatch_tool_call_inner(name, act, args, main_dir, out_dir, ctx, exec_ctx)
 }
@@ -437,10 +437,11 @@ fn dispatch_tool_call_inner(
                     let p = OutPaths::new(out_dir).audit_latest_json();
                     let raw = super::resources::read_mcp_resource_bounded(&p, "application/json")
                         .map_err(|e| {
-                        DispatchErr::Tool(ToolRpcErr(map_error_envelope(e.into())))
+                        DispatchErr::Tool(ToolRpcErr::new(map_error_envelope(e.into())))
                     })?;
-                    return serde_json::from_str::<Value>(&raw)
-                        .map_err(|e| DispatchErr::Tool(ToolRpcErr(map_error_envelope(e.into()))));
+                    return serde_json::from_str::<Value>(&raw).map_err(|e| {
+                        DispatchErr::Tool(ToolRpcErr::new(map_error_envelope(e.into())))
+                    });
                 }
                 let scope_raw = a.scope.as_deref().unwrap_or("Quick");
                 let scope = match scope_raw {
@@ -472,7 +473,7 @@ fn dispatch_tool_call_inner(
                 )?;
                 let _ = exec_ctx.emit_progress(1, 1, "completed host audit");
                 serde_json::from_str::<Value>(&res.agent_summary_json)
-                    .map_err(|e| DispatchErr::Tool(ToolRpcErr(map_error_envelope(e.into()))))
+                    .map_err(|e| DispatchErr::Tool(ToolRpcErr::new(map_error_envelope(e.into()))))
             }
             "inspect" => {
                 if ctx.profile == McpExposureProfile::Core {
@@ -520,7 +521,9 @@ fn dispatch_tool_call_inner(
                         other => {
                             return Err(DispatchErr::Protocol(
                                 -32602,
-                                format!("unknown maint_observe(inspect, target=extensions) inspectAction `{other}`"),
+                                format!(
+                                    "unknown maint_observe(inspect, target=extensions) inspectAction `{other}`"
+                                ),
                             ));
                         }
                     };
@@ -587,8 +590,9 @@ fn dispatch_tool_call_inner(
                 let saved = OutPaths::new(out_dir)
                     .plans_dir()
                     .join(format!("{}.json", plan.plan_id));
-                let text = maint_core::to_pretty_json(&plan)
-                    .map_err(|e| DispatchErr::Tool(ToolRpcErr(map_error_envelope(e.into()))))?;
+                let text = maint_core::to_pretty_json(&plan).map_err(|e| {
+                    DispatchErr::Tool(ToolRpcErr::new(map_error_envelope(e.into())))
+                })?;
                 write_atomic_utf8(&saved, &format!("{text}\n"))?;
                 let est_mb: f64 = plan.steps.iter().map(|s| s.estimated_mb).sum();
                 if summary_only {
@@ -866,7 +870,7 @@ fn dispatch_inspect_target(
                 .map(|s| (*s.network).clone())
                 .unwrap_or_default();
             let sdir = resolve_setup_dir(setup_dir, Some(&net_cfg), main_dir);
-            Ok(maint_analytics::facade::probe_doh_status(&sdir, main_dir)?)
+            Ok(maint_observe::facade::probe_doh_status(&sdir, main_dir)?)
         }
         "tz_probe" => invoke_typed_ctx(args, main_dir, out_dir, exec_tz_probe),
         "verify_prod" => invoke_typed_ctx(args, main_dir, out_dir, exec_verify_prod),

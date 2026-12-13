@@ -4,7 +4,7 @@ use crate::constants::{
     REG_FILESYSTEM_SUBKEY, REG_POWER_SCHEMES_SUBKEY, REG_SESSION_MANAGER_SUBKEY,
     REG_SESSION_POWER_SUBKEY, REG_SYSMAIN_SERVICE_SUBKEY, REG_WU_REBOOT_REQUIRED_SUBKEY,
 };
-use crate::network_win::{query_service_state, WinServiceState};
+use crate::network_win::{WinServiceState, query_service_state};
 use crate::sync::NamedEvent;
 use maint_core::error::{MaintError, Result};
 use maint_core::math::round_n;
@@ -14,7 +14,6 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, OnceLock};
-use windows_sys::core::BOOL;
 use windows_sys::Wdk::System::SystemInformation::{
     NtQuerySystemInformation, SYSTEM_INFORMATION_CLASS,
 };
@@ -27,14 +26,15 @@ use windows_sys::Win32::System::EventLog::{
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::SystemInformation::{GetSystemInfo, GetTickCount64, SYSTEM_INFO};
 use windows_sys::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
-use windows_sys::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
+use windows_sys::Win32::UI::Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, RegisterClassExW,
-    TranslateMessage, MSG, SW_SHOWNORMAL, WM_ENDSESSION, WM_POWERBROADCAST, WM_QUERYENDSESSION,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, MSG, RegisterClassExW,
+    SW_SHOWNORMAL, TranslateMessage, WM_ENDSESSION, WM_POWERBROADCAST, WM_QUERYENDSESSION,
     WNDCLASSEXW, WS_OVERLAPPED,
 };
-use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_READ};
+use windows_sys::core::BOOL;
 use winreg::RegKey;
+use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_READ};
 
 const SYSTEM_PAGEFILE_INFORMATION_CLASS: SYSTEM_INFORMATION_CLASS = 18;
 const STATUS_INFO_LENGTH_MISMATCH: i32 = crate::constants::NT_STATUS_INFO_LENGTH_MISMATCH;
@@ -491,23 +491,21 @@ pub fn query_defender_telemetry() -> DefenderTelemetry {
         Err(_) => {}
     }
     #[cfg(feature = "win32-admin-com")]
-    if registry_denied {
-        if let Some(wmi) = crate::wmi_storage::query_defender_preference_wmi() {
-            if out.rtp_enabled.is_none() {
-                out.rtp_enabled = wmi.rtp_enabled;
-            }
-            if out.dev_drive_protection.is_none() {
-                out.dev_drive_protection = wmi.dev_drive_protection;
-            }
-            if out.scan_avg_cpu_factor.is_none() {
-                out.scan_avg_cpu_factor = wmi.scan_avg_cpu_factor;
-            }
-            if out.exclusion_paths_count.is_none() {
-                out.exclusion_paths_count = wmi.exclusion_paths_count;
-            }
-            if out.exclusion_procs_count.is_none() {
-                out.exclusion_procs_count = wmi.exclusion_procs_count;
-            }
+    if registry_denied && let Some(wmi) = crate::wmi_storage::query_defender_preference_wmi() {
+        if out.rtp_enabled.is_none() {
+            out.rtp_enabled = wmi.rtp_enabled;
+        }
+        if out.dev_drive_protection.is_none() {
+            out.dev_drive_protection = wmi.dev_drive_protection;
+        }
+        if out.scan_avg_cpu_factor.is_none() {
+            out.scan_avg_cpu_factor = wmi.scan_avg_cpu_factor;
+        }
+        if out.exclusion_paths_count.is_none() {
+            out.exclusion_paths_count = wmi.exclusion_paths_count;
+        }
+        if out.exclusion_procs_count.is_none() {
+            out.exclusion_procs_count = wmi.exclusion_procs_count;
         }
     }
     #[cfg(not(feature = "win32-admin-com"))]
@@ -601,12 +599,12 @@ pub fn query_active_power_scheme_name() -> Option<String> {
         return Some(label.into_owned());
     }
     let sub_name = guid.trim().trim_matches(['{', '}']);
-    if let Ok(sub) = root.open_subkey_with_flags(sub_name, KEY_READ) {
-        if let Ok(friendly) = sub.get_value::<String, _>("FriendlyName") {
-            let trimmed = friendly.trim();
-            if !trimmed.is_empty() && !trimmed.starts_with('@') {
-                return Some(trimmed.to_owned());
-            }
+    if let Ok(sub) = root.open_subkey_with_flags(sub_name, KEY_READ)
+        && let Ok(friendly) = sub.get_value::<String, _>("FriendlyName")
+    {
+        let trimmed = friendly.trim();
+        if !trimmed.is_empty() && !trimmed.starts_with('@') {
+            return Some(trimmed.to_owned());
         }
     }
     Some(label.into_owned())
@@ -813,17 +811,23 @@ pub fn query_recent_system_events(
         EventChannelQuerySpec {
             tag: "Defender",
             channel: "Microsoft-Windows-Windows Defender/Operational",
-            query_xpath: format!("*[System[(EventID=1116 or EventID=1117 or EventID=1118 or EventID=1119) and TimeCreated[timediff(@SystemTime) <= {ms_window}]]]"),
+            query_xpath: format!(
+                "*[System[(EventID=1116 or EventID=1117 or EventID=1118 or EventID=1119) and TimeCreated[timediff(@SystemTime) <= {ms_window}]]]"
+            ),
         },
         EventChannelQuerySpec {
             tag: "Application",
             channel: "Application",
-            query_xpath: format!("*[System[Provider[@Name='Application Error'] and EventID=1000 and TimeCreated[timediff(@SystemTime) <= {ms_window}]]]"),
+            query_xpath: format!(
+                "*[System[Provider[@Name='Application Error'] and EventID=1000 and TimeCreated[timediff(@SystemTime) <= {ms_window}]]]"
+            ),
         },
         EventChannelQuerySpec {
             tag: "System",
             channel: "System",
-            query_xpath: format!("*[System[((Provider[@Name='Microsoft-Windows-Kernel-Power'] and EventID=41) or (Provider[@Name='Microsoft-Windows-WHEA-Logger'] and (Level=1 or Level=2))) and TimeCreated[timediff(@SystemTime) <= {ms_window}]]]"),
+            query_xpath: format!(
+                "*[System[((Provider[@Name='Microsoft-Windows-Kernel-Power'] and EventID=41) or (Provider[@Name='Microsoft-Windows-WHEA-Logger'] and (Level=1 or Level=2))) and TimeCreated[timediff(@SystemTime) <= {ms_window}]]]"
+            ),
         },
     ];
     query_system_events_with(&specs, lookback_hours, max_samples)
@@ -974,15 +978,15 @@ pub fn scan_path_executable_collisions_with(
             if in_win && !focus_set.contains(stem_low.as_str()) {
                 continue;
             }
-            if seen_in_dir.insert(stem_low.clone()) {
-                if let Ok(meta) = ent.metadata() {
-                    if meta.is_file() && meta.len() > 0 {
-                        by_stem
-                            .entry(stem_low)
-                            .or_default()
-                            .push(ent.path().to_string_lossy().into_owned());
-                    }
-                }
+            if seen_in_dir.insert(stem_low.clone())
+                && let Ok(meta) = ent.metadata()
+                && meta.is_file()
+                && meta.len() > 0
+            {
+                by_stem
+                    .entry(stem_low)
+                    .or_default()
+                    .push(ent.path().to_string_lossy().into_owned());
             }
         }
     }

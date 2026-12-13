@@ -7,20 +7,20 @@ mod tests;
 pub use git_ops::GitCommitSpec;
 
 use fs_ops::{
-    ensure_start_resident_daemons, execute_elevated_cache_cleanup, execute_scoped_removals,
-    quarantine_orphaned_msi_files, sync_file_pair_with_purgatory, wait_stop_resident_daemons,
-    ReclaimAccumulator,
+    ReclaimAccumulator, ensure_start_resident_daemons, execute_elevated_cache_cleanup,
+    execute_scoped_removals, quarantine_orphaned_msi_files, sync_file_pair_with_purgatory,
+    wait_stop_resident_daemons,
 };
 use git_ops::execute_git_commit;
-use maint_analytics::gc::{
-    build_maint_gc_trend_report, write_maint_gc_event, GcLedgerEvent, GcLedgerItem,
-};
-use maint_core::config::{expand_env_vars, NetworkConfig, Policy};
+use maint_core::config::{NetworkConfig, Policy, expand_env_vars};
 use maint_core::discovery::resolve_maint_home;
 use maint_core::error::{MaintError, Result};
-use maint_core::logging::{new_op_id, LogLevel, MaintEvent};
+use maint_core::logging::{LogLevel, MaintEvent, new_op_id};
 use maint_core::math::round_n;
 use maint_core::sync::{read_json_no_bom, write_atomic_utf8};
+use maint_observe::gc::{
+    GcLedgerEvent, GcLedgerItem, build_maint_gc_trend_report, write_maint_gc_event,
+};
 use maint_win32::doh::apply_proxy_hardening_with;
 use maint_win32::filesystem_ntfs::query_drive_free_gb;
 use maint_win32::os_env::{is_current_process_admin, write_maint_event};
@@ -483,17 +483,17 @@ fn sync_plan_files_and_reload(
         let _ = fs::create_dir_all(bdir);
         for sp in &plan.sync_pairs {
             let dst = PathBuf::from(expand_env_vars(&sp.dst));
-            if dst.is_file() {
-                if let Ok(rel) = dst.strip_prefix(main_dir) {
-                    if is_ledger_append_only_rel(rel) {
-                        continue;
-                    }
-                    let bdst = bdir.join(rel);
-                    if let Some(par) = bdst.parent() {
-                        let _ = fs::create_dir_all(par);
-                    }
-                    let _ = fs::copy(&dst, &bdst);
+            if dst.is_file()
+                && let Ok(rel) = dst.strip_prefix(main_dir)
+            {
+                if is_ledger_append_only_rel(rel) {
+                    continue;
                 }
+                let bdst = bdir.join(rel);
+                if let Some(par) = bdst.parent() {
+                    let _ = fs::create_dir_all(par);
+                }
+                let _ = fs::copy(&dst, &bdst);
             }
         }
         let meta = serde_json::json!({
@@ -523,16 +523,15 @@ fn sync_plan_files_and_reload(
         &purgatory_dir,
         std::time::Duration::from_secs(1),
     );
-    if !plan.sync_pairs.is_empty() {
-        if let Ok(reloaded) =
+    if !plan.sync_pairs.is_empty()
+        && let Ok(reloaded) =
             maint_core::config_plane::global_config_plane_pool().force_reload(main_dir)
-        {
-            **policy = (*reloaded.policy).clone();
-            **network = (*reloaded.network).clone();
-            **out_dir = out_override
-                .map(Path::to_path_buf)
-                .unwrap_or_else(|| policy.resolved_output_dir());
-        }
+    {
+        **policy = (*reloaded.policy).clone();
+        **network = (*reloaded.network).clone();
+        **out_dir = out_override
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| policy.resolved_output_dir());
     }
 }
 

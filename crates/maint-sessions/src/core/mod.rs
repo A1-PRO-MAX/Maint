@@ -2,20 +2,19 @@ pub mod digest;
 pub mod redact;
 
 pub use digest::{
-    decode_uri_or_path, extract_engineering_artifacts, infer_workspace_from_text_slices_with,
+    ChildSubagentRollupItem, DistilledDigest, DistilledTokens, EngineeringArtifacts,
+    ExtractArtifactsInput, SubagentDescriptorMeta, WorkspaceNormCfg, decode_uri_or_path,
+    extract_engineering_artifacts, infer_workspace_from_text_slices_with,
     infer_workspace_from_texts_with, normalize_to_repo_root_with, parse_ts_flex, parse_ts_i64,
-    parse_ts_str, read_distilled_gz, sha1_hex, write_distilled_gz, ChildSubagentRollupItem,
-    DistilledDigest, DistilledTokens, EngineeringArtifacts, ExtractArtifactsInput,
-    SubagentDescriptorMeta, WorkspaceNormCfg,
+    parse_ts_str, read_distilled_gz, sha1_hex, write_distilled_gz,
 };
 pub use redact::{
-    compact_dialogue_turns, redact_secret_text, strip_boilerplate, strip_media_bloat,
-    summarize_tool_call, CompactTurn, RawTurn, ToolCallSummary, DISTILL_SCHEMA_VERSION,
+    CompactTurn, DISTILL_SCHEMA_VERSION, RawTurn, ToolCallSummary, compact_dialogue_turns,
+    redact_secret_text, strip_boilerplate, strip_media_bloat, summarize_tool_call,
 };
 
 #[cfg(feature = "sqlite-sessions")]
-pub const SQLITE_WAL_PRAGMAS: &str =
-    "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY; PRAGMA cache_size=-16384;";
+pub const SQLITE_WAL_PRAGMAS: &str = "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY; PRAGMA cache_size=-16384;";
 
 #[cfg(feature = "sqlite-sessions")]
 /// Open an existing SQLite database in read-only, no-mutex mode with a bounded busy timeout and read cache pragmas.
@@ -39,11 +38,11 @@ pub fn sqlite_table_columns(
     table: &str,
 ) -> maint_core::FastHashSet<String> {
     let mut cols = maint_core::FastHashSet::default();
-    if let Ok(mut st) = con.prepare(&format!("PRAGMA table_info('{table}')")) {
-        if let Ok(rows) = st.query_map([], |r| r.get::<_, String>(1)) {
-            for c in rows.flatten() {
-                cols.insert(c);
-            }
+    if let Ok(mut st) = con.prepare(&format!("PRAGMA table_info('{table}')"))
+        && let Ok(rows) = st.query_map([], |r| r.get::<_, String>(1))
+    {
+        for c in rows.flatten() {
+            cols.insert(c);
         }
     }
     cols
@@ -58,11 +57,7 @@ pub fn col_or<'a>(
     col: &'a str,
     fallback: &'a str,
 ) -> &'a str {
-    if cols.contains(col) {
-        col
-    } else {
-        fallback
-    }
+    if cols.contains(col) { col } else { fallback }
 }
 
 #[cfg(feature = "sqlite-sessions")]
@@ -71,10 +66,11 @@ pub fn open_wal_sqlite(
     path: &std::path::Path,
     busy_timeout_ms: u64,
 ) -> std::result::Result<rusqlite::Connection, rusqlite::Error> {
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() && !parent.exists() {
-            let _ = std::fs::create_dir_all(parent);
-        }
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+        && !parent.exists()
+    {
+        let _ = std::fs::create_dir_all(parent);
     }
     let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE
         | rusqlite::OpenFlags::SQLITE_OPEN_CREATE

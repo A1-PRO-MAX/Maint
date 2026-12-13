@@ -1,7 +1,7 @@
 use crate::core::{parse_ts_i64, parse_ts_str};
 use maint_core::val_str;
-use serde::de::{self, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::Deserialize;
+use serde::de::{self, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde_json::Value;
 use std::borrow::Cow;
 use std::fmt;

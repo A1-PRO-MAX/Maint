@@ -3,13 +3,13 @@
 
 use crate::catalog::open_sessions_catalog;
 use fastcdc::v2020::FastCDC;
+use flate2::Compression;
 use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
-use flate2::Compression;
 use maint_core::config::{ArchiveVaultCfg, OutPaths};
 use maint_core::error::{MaintError, Result};
 use maint_core::sync::{sha256_bytes_raw, write_atomic_bytes};
-use maint_core::{sha256_hex_bytes, sha256_parts_hex_buf, FastHashMap, UtcTimestamp};
+use maint_core::{FastHashMap, UtcTimestamp, sha256_hex_bytes, sha256_parts_hex_buf};
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -397,13 +397,13 @@ where
     if remove_originals {
         for (p, _) in &files {
             if p.is_file() {
-                if let Ok(m) = fs::metadata(p) {
-                    if m.permissions().readonly() {
-                        let mut perms = m.permissions();
-                        #[allow(clippy::permissions_set_readonly_false)]
-                        perms.set_readonly(false);
-                        let _ = fs::set_permissions(p, perms);
-                    }
+                if let Ok(m) = fs::metadata(p)
+                    && m.permissions().readonly()
+                {
+                    let mut perms = m.permissions();
+                    #[allow(clippy::permissions_set_readonly_false)]
+                    perms.set_readonly(false);
+                    let _ = fs::set_permissions(p, perms);
                 }
                 if let Err(source) = fs::remove_file(p) {
                     return Err(MaintError::IoPath {
@@ -568,12 +568,12 @@ where
         }
         if !dry_run {
             write_atomic_bytes(&dest, &buf)?;
-            if entry.readonly {
-                if let Ok(m) = fs::metadata(&dest) {
-                    let mut p = m.permissions();
-                    p.set_readonly(true);
-                    let _ = fs::set_permissions(&dest, p);
-                }
+            if entry.readonly
+                && let Ok(m) = fs::metadata(&dest)
+            {
+                let mut p = m.permissions();
+                p.set_readonly(true);
+                let _ = fs::set_permissions(&dest, p);
             }
         }
         bytes_restored = bytes_restored.saturating_add(buf.len() as u64);

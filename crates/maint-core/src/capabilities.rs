@@ -500,17 +500,16 @@ pub fn build_upgrade_ssot_files(
         plan.updated_keys.push("logging_policy".to_owned());
     }
 
-    if let Ok(raw_pol) = crate::sync::read_json_no_bom::<serde_json::Value>(&target_hp.policy()) {
-        if raw_pol
+    if let Ok(raw_pol) = crate::sync::read_json_no_bom::<serde_json::Value>(&target_hp.policy())
+        && raw_pol
             .get("dev_drive_root")
             .and_then(serde_json::Value::as_str)
             .is_some_and(|s| !s.trim().is_empty())
-        {
-            plan.warnings.push(
+    {
+        plan.warnings.push(
                 "config\\policy.json still defines non-empty `dev_drive_root`; prefer moving host-specific overrides into config\\policy.local.json"
                     .to_owned(),
             );
-        }
     }
 
     Ok(plan)

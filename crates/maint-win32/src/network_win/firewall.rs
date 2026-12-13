@@ -1,7 +1,7 @@
 use crate::os_env::ComGuard;
-use windows::core::BSTR;
 use windows::Win32::NetworkManagement::WindowsFirewall::{INetFwPolicy2, NetFwPolicy2};
-use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+use windows::core::BSTR;
 
 fn with_fw_policy2<F>(f: F) -> bool
 where

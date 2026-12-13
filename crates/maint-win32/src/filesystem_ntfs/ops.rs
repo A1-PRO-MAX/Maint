@@ -66,9 +66,9 @@ pub(crate) fn clear_readonly_attr(p: &Path, cur_attrs: u32) {
 /// falling back cleanly to clearing `FILE_ATTRIBUTE_READONLY` + standard removal on older filesystems.
 pub fn delete_path_posix_or_clear_readonly(path: &Path) -> std::io::Result<()> {
     use windows_sys::Win32::Storage::FileSystem::{
-        FileDispositionInfoEx, SetFileInformationByHandle, DELETE, FILE_DISPOSITION_FLAG_DELETE,
-        FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
-        FILE_DISPOSITION_INFO_EX,
+        DELETE, FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
+        FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO_EX, FileDispositionInfoEx,
+        SetFileInformationByHandle,
     };
 
     let meta = std::fs::symlink_metadata(path)?;
@@ -131,7 +131,7 @@ pub fn rename_posix_or_std(src: &Path, dst: &Path) -> std::io::Result<()> {
     }
 
     use windows_sys::Win32::Storage::FileSystem::{
-        FileRenameInfoEx, SetFileInformationByHandle, DELETE, FILE_RENAME_INFO,
+        DELETE, FILE_RENAME_INFO, FileRenameInfoEx, SetFileInformationByHandle,
     };
     use windows_sys::Win32::System::WindowsProgramming::{
         FILE_RENAME_FLAG_POSIX_SEMANTICS, FILE_RENAME_FLAG_REPLACE_IF_EXISTS,
@@ -418,10 +418,11 @@ pub fn query_drive_free_gb(root: &str) -> Option<f64> {
 
 /// Empty the Windows Recycle Bin silently without UI confirmations (`SHEmptyRecycleBinW`).
 pub fn empty_recycle_bin_safe(drive_root: Option<&str>) -> Result<()> {
-    if let Some((bytes, items)) = query_recycle_bin_bytes(drive_root) {
-        if bytes == 0 && items == 0 {
-            return Ok(());
-        }
+    if let Some((bytes, items)) = query_recycle_bin_bytes(drive_root)
+        && bytes == 0
+        && items == 0
+    {
+        return Ok(());
     }
     let wide = drive_root
         .map(str::trim)
@@ -603,10 +604,10 @@ fn quarantine_tree_resilient_inner(
             let child_dst = dst.join(ent.file_name());
             quarantine_tree_resilient_inner(&child_src, &child_dst, report)?;
         }
-        if let Err(e) = delete_path_posix_or_clear_readonly(src) {
-            if !matches!(e.raw_os_error(), Some(5 | 32 | 145)) {
-                return Err(e);
-            }
+        if let Err(e) = delete_path_posix_or_clear_readonly(src)
+            && !matches!(e.raw_os_error(), Some(5 | 32 | 145))
+        {
+            return Err(e);
         }
     } else {
         let op_res = std::fs::copy(src, dst).and_then(|_| delete_path_posix_or_clear_readonly(src));

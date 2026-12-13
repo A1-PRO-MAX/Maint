@@ -521,14 +521,18 @@ mod tests {
         pe_sec[0x200 + 12..0x200 + 16].copy_from_slice(&16u32.to_le_bytes()); // REPRO
         pe_sec[0x200 + 28 + 12..0x200 + 28 + 16].copy_from_slice(&20u32.to_le_bytes()); // EX_DLLCHARACTERISTICS
         let sec_info = inspect_pe_bytes(&pe_sec, "msvc.exe");
-        assert!(sec_info
-            .and_then(|v| verify_debug_directory_clean(&pe_sec, v, "msvc.exe"))
-            .is_ok());
+        assert!(
+            sec_info
+                .and_then(|v| verify_debug_directory_clean(&pe_sec, v, "msvc.exe"))
+                .is_ok()
+        );
         pe_sec[0x200 + 28 + 12..0x200 + 28 + 16].copy_from_slice(&2u32.to_le_bytes()); // CODEVIEW
         let cv_info = inspect_pe_bytes(&pe_sec, "cv.exe");
-        assert!(cv_info
-            .and_then(|v| verify_debug_directory_clean(&pe_sec, v, "cv.exe"))
-            .is_err());
+        assert!(
+            cv_info
+                .and_then(|v| verify_debug_directory_clean(&pe_sec, v, "cv.exe"))
+                .is_err()
+        );
 
         // DWARF `.debug_info` section must always be rejected even when DebugDirectory is empty.
         let mut dwarf_pe = synthetic_clean_pe32_plus();

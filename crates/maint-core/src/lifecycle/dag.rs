@@ -303,15 +303,14 @@ impl DependencyDag {
             let mut dfs_state = BTreeMap::new();
             let mut stack = Vec::new();
             for k in by_key.keys() {
-                if dfs_state.get(k.as_str()).copied().unwrap_or(0) == 0 {
-                    if let Some(cycle) =
+                if dfs_state.get(k.as_str()).copied().unwrap_or(0) == 0
+                    && let Some(cycle) =
                         find_cycle_dfs(k.as_str(), &adj, &mut dfs_state, &mut stack)
-                    {
-                        return Err(MaintError::InvalidConfig(format!(
-                            "dependency cycle detected: {}",
-                            cycle.join(" -> ")
-                        )));
-                    }
+                {
+                    return Err(MaintError::InvalidConfig(format!(
+                        "dependency cycle detected: {}",
+                        cycle.join(" -> ")
+                    )));
                 }
             }
             return Err(MaintError::InvalidConfig(
@@ -419,9 +418,10 @@ mod tests {
         ];
         let err = DependencyDag::build(&cyc).err();
         assert!(err.is_some());
-        assert!(err
-            .map(|e| e.to_string().contains("cycle"))
-            .unwrap_or(false));
+        assert!(
+            err.map(|e| e.to_string().contains("cycle"))
+                .unwrap_or(false)
+        );
     }
 
     #[test]

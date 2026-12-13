@@ -1,12 +1,12 @@
 use crate::os_env::with_wide_nul;
+use maint_core::FastHashMap;
 use maint_core::config::RuntimeMonCfg;
 use maint_core::error::{MaintError, Result};
 use maint_core::math::round_n;
-use maint_core::FastHashMap;
 use windows_sys::Win32::System::Performance::{
-    PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhGetRawCounterArrayW,
-    PdhGetRawCounterValue, PdhOpenQueryW, PDH_CSTATUS_NEW_DATA, PDH_CSTATUS_VALID_DATA,
-    PDH_HCOUNTER, PDH_HQUERY, PDH_MORE_DATA, PDH_RAW_COUNTER, PDH_RAW_COUNTER_ITEM_W,
+    PDH_CSTATUS_NEW_DATA, PDH_CSTATUS_VALID_DATA, PDH_HCOUNTER, PDH_HQUERY, PDH_MORE_DATA,
+    PDH_RAW_COUNTER, PDH_RAW_COUNTER_ITEM_W, PdhAddEnglishCounterW, PdhCloseQuery,
+    PdhCollectQueryData, PdhGetRawCounterArrayW, PdhGetRawCounterValue, PdhOpenQueryW,
 };
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -116,18 +116,18 @@ pub struct PdhSampler {
 #[must_use]
 pub fn discover_physical_drive_indices() -> Vec<u32> {
     use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
-        SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInterfaces, SetupDiGetClassDevsW,
-        SetupDiGetDeviceInterfaceDetailW, DIGCF_DEVICEINTERFACE, DIGCF_PRESENT,
-        SP_DEVICE_INTERFACE_DATA, SP_DEVICE_INTERFACE_DETAIL_DATA_W,
+        DIGCF_DEVICEINTERFACE, DIGCF_PRESENT, SP_DEVICE_INTERFACE_DATA,
+        SP_DEVICE_INTERFACE_DETAIL_DATA_W, SetupDiDestroyDeviceInfoList,
+        SetupDiEnumDeviceInterfaces, SetupDiGetClassDevsW, SetupDiGetDeviceInterfaceDetailW,
     };
     use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
     use windows_sys::Win32::Storage::FileSystem::{
         CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
     };
+    use windows_sys::Win32::System::IO::DeviceIoControl;
     use windows_sys::Win32::System::Ioctl::{
         GUID_DEVINTERFACE_DISK, IOCTL_STORAGE_GET_DEVICE_NUMBER, STORAGE_DEVICE_NUMBER,
     };
-    use windows_sys::Win32::System::IO::DeviceIoControl;
 
     // SAFETY: `SetupDiGetClassDevsW` enumerates active disk device interfaces into an HDEVINFO list.
     let h_dev = unsafe {
@@ -254,8 +254,8 @@ fn open_physical_drive_handles(indices: &[u32]) -> Vec<(u32, crate::os_env::Owne
     use windows_sys::Win32::Storage::FileSystem::{
         CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
     };
-    use windows_sys::Win32::System::Ioctl::{DISK_PERFORMANCE, IOCTL_DISK_PERFORMANCE};
     use windows_sys::Win32::System::IO::DeviceIoControl;
+    use windows_sys::Win32::System::Ioctl::{DISK_PERFORMANCE, IOCTL_DISK_PERFORMANCE};
 
     let mut handles = Vec::new();
     for &idx in indices {
@@ -312,8 +312,8 @@ fn query_cached_disks_ioctl_into(
     handles: &[(u32, crate::os_env::OwnedWinHandle)],
     disks: &mut FastHashMap<String, DiskRawSample>,
 ) {
-    use windows_sys::Win32::System::Ioctl::{DISK_PERFORMANCE, IOCTL_DISK_PERFORMANCE};
     use windows_sys::Win32::System::IO::DeviceIoControl;
+    use windows_sys::Win32::System::Ioctl::{DISK_PERFORMANCE, IOCTL_DISK_PERFORMANCE};
 
     for (idx, owned) in handles {
         let mut dp = DISK_PERFORMANCE::default();
@@ -605,14 +605,14 @@ impl PdhSampler {
             });
         }
         let mut snap = PerfSnapshot::default();
-        if self.native_cpu {
-            if let Some(cpu) = super::os_cpu::query_cpu_perf_nt() {
-                snap.cpu_ts_100ns = cpu.ts_100ns;
-                snap.proc_time = cpu.idle_100ns;
-                snap.priv_time = cpu.priv_100ns;
-                snap.int_time = cpu.int_100ns;
-                snap.dpc_time = cpu.dpc_100ns;
-            }
+        if self.native_cpu
+            && let Some(cpu) = super::os_cpu::query_cpu_perf_nt()
+        {
+            snap.cpu_ts_100ns = cpu.ts_100ns;
+            snap.proc_time = cpu.idle_100ns;
+            snap.priv_time = cpu.priv_100ns;
+            snap.int_time = cpu.int_100ns;
+            snap.dpc_time = cpu.dpc_100ns;
         }
         if !self.native_disks.is_empty() {
             query_cached_disks_ioctl_into(&self.native_disks, &mut snap.disks);
@@ -754,10 +754,10 @@ fn collect_sum_array(ch: PDH_HCOUNTER, scratch: &mut Vec<u64>) -> i64 {
 
 /// Group per-PID WDDM GPU engine instances by physical engine (`luid_..._phys_..._eng_..._engtype_...`).
 pub(crate) fn gpu_engine_bucket(instance_name: &str) -> &str {
-    if let Some(after_pid) = instance_name.strip_prefix("pid_") {
-        if let Some((_, rest)) = after_pid.split_once('_') {
-            return rest;
-        }
+    if let Some(after_pid) = instance_name.strip_prefix("pid_")
+        && let Some((_, rest)) = after_pid.split_once('_')
+    {
+        return rest;
     }
     instance_name
 }
@@ -1106,10 +1106,10 @@ pub fn compute_mem_cache_delta(
     let tot_gb = {
         static TOTAL_GB: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
         *TOTAL_GB.get_or_init(|| {
-            if let Ok(mem) = super::os_cpu::query_os_memory_quick() {
-                if mem.total_gb > 0.5 {
-                    return mem.total_gb;
-                }
+            if let Ok(mem) = super::os_cpu::query_os_memory_quick()
+                && mem.total_gb > 0.5
+            {
+                return mem.total_gb;
             }
             32.0
         })
@@ -1197,11 +1197,7 @@ pub fn compute_mem_cache_delta(
 
 #[inline]
 fn nz(v: f64, fallback: f64) -> f64 {
-    if v > 0.0 {
-        v
-    } else {
-        fallback
-    }
+    if v > 0.0 { v } else { fallback }
 }
 
 #[cfg(test)]

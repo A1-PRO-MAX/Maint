@@ -1,7 +1,7 @@
 //! O(depth) component-wise prefix trie for `policy.protected_prefixes` checks.
 
-use crate::config::{expand_env_vars, normalize_win_path};
 use crate::FastHashMap;
+use crate::config::{expand_env_vars, normalize_win_path};
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -48,15 +48,15 @@ fn extract_env_keys(raw_prefixes: &[String]) -> Vec<String> {
         let bytes = raw.as_bytes();
         let mut i = 0usize;
         while i < bytes.len() {
-            if bytes[i] == b'%' {
-                if let Some(rel_end) = raw[i + 1..].find('%') {
-                    let end = i + 1 + rel_end;
-                    let key = &raw[i + 1..end];
-                    if !key.is_empty() && !key.contains(['\\', '/', ' ']) {
-                        keys.insert(key.to_ascii_uppercase());
-                        i = end + 1;
-                        continue;
-                    }
+            if bytes[i] == b'%'
+                && let Some(rel_end) = raw[i + 1..].find('%')
+            {
+                let end = i + 1 + rel_end;
+                let key = &raw[i + 1..end];
+                if !key.is_empty() && !key.contains(['\\', '/', ' ']) {
+                    keys.insert(key.to_ascii_uppercase());
+                    i = end + 1;
+                    continue;
                 }
             }
             if let Some(ch) = raw[i..].chars().next() {

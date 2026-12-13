@@ -5,9 +5,9 @@ mod common;
 use common::BenchRunner;
 use maint_core::config::WorkspaceAliasCfg;
 use maint_sessions::core::{
+    CompactTurn, DistilledDigest, DistilledTokens, RawTurn, ToolCallSummary, WorkspaceNormCfg,
     compact_dialogue_turns, infer_workspace_from_text_slices_with, normalize_to_repo_root_with,
-    read_distilled_gz, strip_media_bloat, write_distilled_gz, CompactTurn, DistilledDigest,
-    DistilledTokens, RawTurn, ToolCallSummary, WorkspaceNormCfg,
+    read_distilled_gz, strip_media_bloat, write_distilled_gz,
 };
 use std::collections::BTreeMap;
 

@@ -1,26 +1,26 @@
-use maint_analytics::facade::config_read::load_effective_target_json;
-pub use maint_analytics::facade::config_read::{
-    load_base_json, load_default_json, load_overlay_json, resolve_target_and_domain,
-    resolve_target_paths_with_out, target_from_domain, ConfigTargetKind,
-};
 use maint_core::config::{
-    local_overlay_path, merge_json_overlay, CatalogOverridesDoc, LoggingPolicy, NetworkConfig,
+    CatalogOverridesDoc, LoggingPolicy, NetworkConfig, local_overlay_path, merge_json_overlay,
 };
 use maint_core::config_plane::{
-    build_domain_inventory, domain_spec, global_config_plane_pool, ConfigDomainId,
+    ConfigDomainId, build_domain_inventory, domain_spec, global_config_plane_pool,
 };
 use maint_core::discovery::resolve_out_dir_from_home;
-use maint_core::logging::{new_op_id, LogLevel, MaintEvent, TraceScope};
+use maint_core::logging::{LogLevel, MaintEvent, TraceScope, new_op_id};
 use maint_core::pool::{
     apply_json_pointer_value, global_logging_policy_cache, read_json_pointer_value,
     remove_json_pointer_value, reset_config_local_overlay, update_config_local_overlay,
 };
 use maint_core::sync::{read_json_no_bom, write_atomic_utf8};
-use maint_core::third_party::{validate_third_party_doc, ThirdPartyExtensionsDoc};
+use maint_core::third_party::{ThirdPartyExtensionsDoc, validate_third_party_doc};
 use maint_core::{
-    is_shallow_system_root, sha256_hex_bytes, HomePaths, MaintError, OutPaths, Policy, Result,
+    HomePaths, MaintError, OutPaths, Policy, Result, is_shallow_system_root, sha256_hex_bytes,
 };
-use serde_json::{json, Map, Value};
+use maint_observe::facade::config_read::load_effective_target_json;
+pub use maint_observe::facade::config_read::{
+    ConfigTargetKind, load_base_json, load_default_json, load_overlay_json,
+    resolve_target_and_domain, resolve_target_paths_with_out, target_from_domain,
+};
+use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -995,7 +995,7 @@ mod tests {
 
     #[test]
     fn catalog_views_agree_without_creating_optional_files() {
-        use maint_analytics::facade::config_read::{read_config_slice_payload, ConfigReadView};
+        use maint_observe::facade::config_read::{ConfigReadView, read_config_slice_payload};
         let sandbox = tempfile::tempdir();
         assert!(sandbox.is_ok());
         let Ok(sandbox) = sandbox else { return };
@@ -1039,7 +1039,7 @@ mod tests {
         let home = sandbox.path();
         let local = home.join("catalog-overrides.local.json");
         let target = ConfigTargetKind::CatalogOverrides;
-        let effective = maint_analytics::facade::config_read::load_effective_target_json(
+        let effective = maint_observe::facade::config_read::load_effective_target_json(
             home, target, home, &local,
         );
         assert!(effective.is_ok());
@@ -1152,23 +1152,29 @@ mod tests {
             ],
             ..Default::default()
         };
-        assert!(std::fs::write(
-            cfg_dir.join("policy.json"),
-            maint_core::to_pretty_json(&pol).unwrap_or_default()
-        )
-        .is_ok());
+        assert!(
+            std::fs::write(
+                cfg_dir.join("policy.json"),
+                maint_core::to_pretty_json(&pol).unwrap_or_default()
+            )
+            .is_ok()
+        );
         let out_dir = resolve_out_dir_from_home(home, None);
         assert_eq!(out_dir, sandbox_out);
-        assert!(std::fs::write(
-            cfg_dir.join("network.json"),
-            maint_core::to_pretty_json(&NetworkConfig::default()).unwrap_or_default()
-        )
-        .is_ok());
-        assert!(std::fs::write(
-            cfg_dir.join("logging-policy.json"),
-            maint_core::to_pretty_json(&LoggingPolicy::default()).unwrap_or_default()
-        )
-        .is_ok());
+        assert!(
+            std::fs::write(
+                cfg_dir.join("network.json"),
+                maint_core::to_pretty_json(&NetworkConfig::default()).unwrap_or_default()
+            )
+            .is_ok()
+        );
+        assert!(
+            std::fs::write(
+                cfg_dir.join("logging-policy.json"),
+                maint_core::to_pretty_json(&LoggingPolicy::default()).unwrap_or_default()
+            )
+            .is_ok()
+        );
 
         let inv = config_inventory(home);
         assert!(inv.is_ok());
@@ -1211,10 +1217,12 @@ mod tests {
             approve: true,
         });
         assert!(ext_patched.is_ok());
-        assert!(!out_dir
-            .join("config")
-            .join("third-party-extensions.local.json")
-            .exists());
+        assert!(
+            !out_dir
+                .join("config")
+                .join("third-party-extensions.local.json")
+                .exists()
+        );
 
         let got = config_get(
             home,
@@ -1270,11 +1278,13 @@ mod tests {
         polluted.code_roots = vec![r"Z:\Code".to_owned()];
         polluted.archive_path = r"Z:\Archive".to_owned();
         polluted.autogc.watched_data_drives = vec!["Y:".to_owned()];
-        assert!(std::fs::write(
-            cfg_dir.join("policy.json"),
-            maint_core::to_pretty_json(&polluted).unwrap_or_default()
-        )
-        .is_ok());
+        assert!(
+            std::fs::write(
+                cfg_dir.join("policy.json"),
+                maint_core::to_pretty_json(&polluted).unwrap_or_default()
+            )
+            .is_ok()
+        );
         let dry_split = config_split_local(home, true, false);
         assert!(dry_split.is_ok());
         assert_eq!(

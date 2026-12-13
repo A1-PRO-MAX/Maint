@@ -1,8 +1,8 @@
 use crate::audit_ledger::{
-    git_head_and_branch, record_ledger_entry_best_effort, render_stats_markdown, run_stats_report,
-    AuditLedgerEntryV1, StatsOpts,
+    AuditLedgerEntryV1, StatsOpts, git_head_and_branch, record_ledger_entry_best_effort,
+    render_stats_markdown, run_stats_report,
 };
-use crate::bench::{format_bench_table, run_bench_gate, run_check_baseline_gate, BenchGateOpts};
+use crate::bench::{BenchGateOpts, format_bench_table, run_bench_gate, run_check_baseline_gate};
 use crate::changelog::{
     run_changelog_lint, run_changelog_lint_commit, run_changelog_notes, run_changelog_preview,
     run_changelog_report, run_changelog_sync,
@@ -10,10 +10,10 @@ use crate::changelog::{
 use crate::compat::render_compat_markdown;
 use crate::compat_ops::run_compat_audit_with_opts;
 use crate::git::{
-    run_git_install_hooks, run_git_preflight, run_git_push, verify_preflight_stamp, GitPushOpts,
+    GitPushOpts, run_git_install_hooks, run_git_preflight, run_git_push, verify_preflight_stamp,
 };
-use crate::release::{run_release, ReleaseOpts};
-use crate::review::{render_review_markdown, run_review, ReviewOpts};
+use crate::release::{ReleaseOpts, run_release};
+use crate::review::{ReviewOpts, render_review_markdown, run_review};
 use maint_core::discovery::resolve_maint_home;
 use maint_core::error::MaintError;
 use maint_ops::deploy::resolve_repo_root;
@@ -90,6 +90,8 @@ fn help_text() -> &'static str {
 }
 
 pub fn run_dev_cli_entrypoint() -> i32 {
+    maint_win32::init_win32_pal_ports();
+    maint_remediate::init_remediate_hooks();
     match run_inner() {
         Ok(code) => code,
         Err(e) => {
@@ -241,24 +243,24 @@ fn run_compat_cmd(
         sarif.as_deref(),
         md_out.as_deref(),
     )?;
-    if action == "gate" {
-        if let Ok(root) = resolve_repo_root() {
-            let (head, branch) = git_head_and_branch(&root);
-            record_ledger_entry_best_effort(
-                out_dir,
-                &AuditLedgerEntryV1 {
-                    schema: 1,
-                    ts_utc: maint_core::now_iso_utc(),
-                    git_head: head,
-                    branch,
-                    kind: "compat".to_owned(),
-                    ok: rep.ok,
-                    compat_violations: Some(rep.violations.len()),
-                    compat_interop_boundaries: Some(rep.interop_boundaries.len()),
-                    ..Default::default()
-                },
-            );
-        }
+    if action == "gate"
+        && let Ok(root) = resolve_repo_root()
+    {
+        let (head, branch) = git_head_and_branch(&root);
+        record_ledger_entry_best_effort(
+            out_dir,
+            &AuditLedgerEntryV1 {
+                schema: 1,
+                ts_utc: maint_core::now_iso_utc(),
+                git_head: head,
+                branch,
+                kind: "compat".to_owned(),
+                ok: rep.ok,
+                compat_violations: Some(rep.violations.len()),
+                compat_interop_boundaries: Some(rep.interop_boundaries.len()),
+                ..Default::default()
+            },
+        );
     }
     if !quiet {
         if matches!(fmt_opt, Some(DevOutFormat::Md | DevOutFormat::Human)) {
@@ -377,7 +379,9 @@ fn run_bench_cmd(
     out_fmt: DevOutFormat,
 ) -> anyhow::Result<i32> {
     if args.iter().any(|a| matches!(a.as_str(), "-h" | "--help")) {
-        println!("USAGE: maint-dev bench [--record|--ratchet|--check-baseline] [--base <REF>] [--exe-path <PATH>] [--baseline <PATH>] [--sandbox-only] [--binaries-only] [--include-live-host-readonly] [--skip-micro] [--strict-baseline] [--strict-drift] [--iterations <N>] [--out-json <PATH>] [--out-md <PATH>]");
+        println!(
+            "USAGE: maint-dev bench [--record|--ratchet|--check-baseline] [--base <REF>] [--exe-path <PATH>] [--baseline <PATH>] [--sandbox-only] [--binaries-only] [--include-live-host-readonly] [--skip-micro] [--strict-baseline] [--strict-drift] [--iterations <N>] [--out-json <PATH>] [--out-md <PATH>]"
+        );
         return Ok(0);
     }
     let mut record = false;
@@ -567,7 +571,9 @@ fn run_review_cmd(
     out_fmt: DevOutFormat,
 ) -> anyhow::Result<i32> {
     if args.iter().any(|a| matches!(a.as_str(), "-h" | "--help")) {
-        println!("USAGE: maint-dev review [--base <REF>] [--staged] [--with-mutants] [--with-coverage] [--sarif <FILE>] [--md <FILE>]");
+        println!(
+            "USAGE: maint-dev review [--base <REF>] [--staged] [--with-mutants] [--with-coverage] [--sarif <FILE>] [--md <FILE>]"
+        );
         return Ok(0);
     }
     let mut base_ref = "origin/main".to_owned();
@@ -653,7 +659,9 @@ fn run_release_cmd(
     out_fmt: DevOutFormat,
 ) -> anyhow::Result<i32> {
     if args.iter().any(|a| matches!(a.as_str(), "-h" | "--help")) {
-        println!("USAGE: maint-dev release [--bump-patch|--bump-minor|--bump-major|--set-major <N>|--set-minor <N>|--set-version <X.Y.Z>|--keep-version] [--confirm-major] [--follow-commits] [--allow-empty-changelog] [--reuse-prebuilt-bins] [--skip-checks] [--run-bench] [--dist-dir <PATH>] [--deploy-target <PATH>] [--git-commit] [--git-tag]");
+        println!(
+            "USAGE: maint-dev release [--bump-patch|--bump-minor|--bump-major|--set-major <N>|--set-minor <N>|--set-version <X.Y.Z>|--keep-version] [--confirm-major] [--follow-commits] [--allow-empty-changelog] [--reuse-prebuilt-bins] [--skip-checks] [--run-bench] [--dist-dir <PATH>] [--deploy-target <PATH>] [--git-commit] [--git-tag]"
+        );
         return Ok(0);
     }
     let mut opts = ReleaseOpts {
@@ -749,7 +757,11 @@ fn run_docs_verify_cmd(
         Some(p) => p,
         None => resolve_repo_root()?,
     };
-    let rep = maint_analytics::audit::verify_docs_contract(&target_dir, Some(main_dir))?;
+    let rep = maint_observe::audit::verify_docs_contract_with_jargon(
+        &target_dir,
+        Some(main_dir),
+        Some(&crate::changelog_core::format_jargon_violations),
+    )?;
     print_val(&rep, out_fmt)?;
     Ok(if rep.failed_count == 0 { 0 } else { 1 })
 }

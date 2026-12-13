@@ -4,8 +4,8 @@ use crate::error::{MaintError, Result};
 use crate::pal::{ClockPort, FileSystemPort};
 use crate::pool::global_regex_pool;
 use crate::rules::{
-    eval_aged_entries, eval_keep_newest_subdirs, eval_versioned_subdirs, eval_zombie_empty_dirs,
-    glob_match_ci, resolve_origin_path, HostPathEnv, PathOriginSpec, RuleMatcherSpec,
+    HostPathEnv, PathOriginSpec, RuleMatcherSpec, eval_aged_entries, eval_keep_newest_subdirs,
+    eval_versioned_subdirs, eval_zombie_empty_dirs, glob_match_ci, resolve_origin_path,
 };
 use crate::utc_time::{TimeDelta, UtcTimestamp};
 use serde::{Deserialize, Serialize};

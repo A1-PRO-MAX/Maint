@@ -1,3 +1,4 @@
+use maint_core::SCHED_NON_FAILURE_CODES;
 use maint_core::config::{Policy, ScheduledTaskTemplateSpec};
 use maint_core::lifecycle::{
     CircuitStateKind, DependencyDag, LifecyclePhase, ManagedResourceKind, ManagedResourceSpec,
@@ -5,14 +6,13 @@ use maint_core::lifecycle::{
 };
 use maint_core::logging::{LogLevel, MaintEvent, MaintEventMeta};
 use maint_core::third_party::consume_circuit_reset_flag;
-use maint_core::SCHED_NON_FAILURE_CODES;
 use maint_win32::network_win::append_user_log_cfg;
 use maint_win32::os_env::{
     write_maint_event, write_maint_event_meta, write_third_party_component_log_file_only,
 };
 use maint_win32::tasks::{
-    query_tasks_batch, resolve_catalog_templates, run_scheduled_task, ScheduledTaskInfo,
-    TaskRunState,
+    ScheduledTaskInfo, TaskRunState, query_tasks_batch, resolve_catalog_templates,
+    run_scheduled_task,
 };
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -151,29 +151,22 @@ pub(crate) fn evaluate_monitored_task_slot_with_deps(
                     }
                 }
             } else if info.state == TaskRunState::Running {
-                if tpl.health_check.max_running_sec > 0 {
-                    if let Some(ref lr) = info.last_run_time {
-                        if let Some(dt) = maint_core::parse_rfc3339(lr) {
-                            let elapsed = now_utc.signed_duration_since(dt).num_seconds();
-                            if elapsed
-                                > i64::try_from(tpl.health_check.max_running_sec)
-                                    .unwrap_or(i64::MAX)
-                            {
-                                let msg = format!(
-                                    "task={} id={} stuck_running={}s limit={}s",
-                                    tpl.task_path,
-                                    tpl.id,
-                                    elapsed,
-                                    tpl.health_check.max_running_sec
-                                );
-                                issue = Some(format!("stuck_running_{elapsed}s"));
-                                if slot.stuck_warned_for_run.as_deref() != Some(lr.as_str()) {
-                                    slot.stuck_warned_for_run = Some(lr.clone());
-                                    decision.event =
-                                        Some(("task_stuck_timeout", LogLevel::Warn, msg));
-                                    decision.changed = true;
-                                }
-                            }
+                if tpl.health_check.max_running_sec > 0
+                    && let Some(ref lr) = info.last_run_time
+                    && let Some(dt) = maint_core::parse_rfc3339(lr)
+                {
+                    let elapsed = now_utc.signed_duration_since(dt).num_seconds();
+                    if elapsed > i64::try_from(tpl.health_check.max_running_sec).unwrap_or(i64::MAX)
+                    {
+                        let msg = format!(
+                            "task={} id={} stuck_running={}s limit={}s",
+                            tpl.task_path, tpl.id, elapsed, tpl.health_check.max_running_sec
+                        );
+                        issue = Some(format!("stuck_running_{elapsed}s"));
+                        if slot.stuck_warned_for_run.as_deref() != Some(lr.as_str()) {
+                            slot.stuck_warned_for_run = Some(lr.clone());
+                            decision.event = Some(("task_stuck_timeout", LogLevel::Warn, msg));
+                            decision.changed = true;
                         }
                     }
                 }
@@ -270,34 +263,33 @@ pub(crate) fn evaluate_monitored_task_slot_with_deps(
                 slot.last_seen_result = Some(rc);
             }
 
-            if issue.is_none() && tpl.health_check.expected_max_interval_sec > 0 {
-                if let Some(ref lr) = info.last_run_time {
-                    if let Some(dt) = maint_core::parse_rfc3339(lr) {
-                        let age = now_utc.signed_duration_since(dt).num_seconds();
-                        if age
-                            > i64::try_from(tpl.health_check.expected_max_interval_sec)
-                                .unwrap_or(i64::MAX)
-                        {
-                            issue = Some(format!("overdue_{age}s"));
-                            if !slot.overdue_warned {
-                                slot.overdue_warned = true;
-                                decision.event = Some((
-                                    "task_overdue",
-                                    LogLevel::Warn,
-                                    format!(
-                                        "task={} id={} overdue={}s limit={}s",
-                                        tpl.task_path,
-                                        tpl.id,
-                                        age,
-                                        tpl.health_check.expected_max_interval_sec
-                                    ),
-                                ));
-                                decision.changed = true;
-                            }
-                        } else {
-                            slot.overdue_warned = false;
-                        }
+            if issue.is_none()
+                && tpl.health_check.expected_max_interval_sec > 0
+                && let Some(ref lr) = info.last_run_time
+                && let Some(dt) = maint_core::parse_rfc3339(lr)
+            {
+                let age = now_utc.signed_duration_since(dt).num_seconds();
+                if age
+                    > i64::try_from(tpl.health_check.expected_max_interval_sec).unwrap_or(i64::MAX)
+                {
+                    issue = Some(format!("overdue_{age}s"));
+                    if !slot.overdue_warned {
+                        slot.overdue_warned = true;
+                        decision.event = Some((
+                            "task_overdue",
+                            LogLevel::Warn,
+                            format!(
+                                "task={} id={} overdue={}s limit={}s",
+                                tpl.task_path,
+                                tpl.id,
+                                age,
+                                tpl.health_check.expected_max_interval_sec
+                            ),
+                        ));
+                        decision.changed = true;
                     }
+                } else {
+                    slot.overdue_warned = false;
                 }
             }
             if issue.is_none() && info.missed_runs.unwrap_or(0) > 0 {

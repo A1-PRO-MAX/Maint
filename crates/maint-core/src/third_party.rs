@@ -16,7 +16,7 @@ use crate::error::{MaintError, Result};
 use crate::lifecycle::{
     DagNodeInput, DependencyDag, DependencyKind, ManagedUnitKind, ProbeSpec, ProbeTargetKind,
 };
-use crate::network_stacks::{validate_network_stack_spec, NetworkStackSpec, NetworkStacksDoc};
+use crate::network_stacks::{NetworkStackSpec, NetworkStacksDoc, validate_network_stack_spec};
 use crate::sync::{read_json_no_bom, write_atomic_utf8};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;

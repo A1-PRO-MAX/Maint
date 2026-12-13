@@ -1,4 +1,4 @@
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 #[must_use]
 pub fn rpc_ok(id: Value, result: Value) -> Value {

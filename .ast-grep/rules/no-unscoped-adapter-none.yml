@@ -4,10 +4,11 @@ severity: error
 message: "Bypassing `main_dir` with `None` in `resolve_effective_adapters_for_home` drops `catalog-overrides.local.json`."
 note: "Pass `Some(main_dir)` or query `global_agent_catalog_cache()`."
 files:
-  - "crates/maint-analytics/src/**/*.rs"
+  - "crates/maint-observe/src/**/*.rs"
+  - "crates/maint-remediate/src/**/*.rs"
   - "crates/maint-ops/src/**/*.rs"
 ignores:
-  - "crates/maint-analytics/src/discovery.rs"
+  - "crates/maint-observe/src/discovery.rs"
   - "**/tests.rs"
   - "**/tests/**/*.rs"
 rule:

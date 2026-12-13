@@ -7,7 +7,7 @@ pub mod deps_audit;
 pub mod size_map;
 pub mod timings;
 
-use crate::cli::{print_val, take_val, DevOutFormat};
+use crate::cli::{DevOutFormat, print_val, take_val};
 use serde::Serialize;
 use std::path::PathBuf;
 

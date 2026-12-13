@@ -1,15 +1,15 @@
 use anyhow::Result;
-use maint_core::config::{expand_env_vars, NetworkConfig, OutPaths, Policy};
+use maint_core::config::{NetworkConfig, OutPaths, Policy, expand_env_vars};
 use maint_core::network_stacks::{
-    compile_network_snapshot, compile_network_stacks, diff_pb_profiles, load_admin_network_stacks,
-    merge_network_stacks, resolve_companion_network_env, save_admin_network_stacks_local,
-    validate_network_stack_spec, LkgCompileRing, NetworkLkgEntry, NetworkProcessAliasSpec,
+    DEFAULT_NETWORK_LKG_KEEP, LkgCompileRing, NetworkLkgEntry, NetworkProcessAliasSpec,
     NetworkRuleProvenance, NetworkSnapshotDiff, NetworkStackConflict, NetworkStackSpec,
-    NetworkStacksDoc, ProxyBridgeProfileDoc, ResolvedCompanionNetwork, DEFAULT_NETWORK_LKG_KEEP,
+    NetworkStacksDoc, ProxyBridgeProfileDoc, ResolvedCompanionNetwork, compile_network_snapshot,
+    compile_network_stacks, diff_pb_profiles, load_admin_network_stacks, merge_network_stacks,
+    resolve_companion_network_env, save_admin_network_stacks_local, validate_network_stack_spec,
 };
 use maint_core::sync::{read_json_no_bom, sha256_hex_file, write_atomic_utf8};
 use maint_core::third_party::{load_third_party_extensions, save_third_party_extensions};
-use maint_win32::{ensure_process_aliases, ProcessAliasSyncItem};
+use maint_win32::{ProcessAliasSyncItem, ensure_process_aliases};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -378,12 +378,10 @@ pub fn run_net_stacks_sync(
             &merged,
             (upstream_port > 0).then_some(upstream_port),
             next_gen,
-        ) {
-            if let Ok(entry) =
-                LkgCompileRing::record_snapshot(&ring_dir, snap, DEFAULT_NETWORK_LKG_KEEP)
-            {
-                compiled_generation = Some(entry.generation);
-            }
+        ) && let Ok(entry) =
+            LkgCompileRing::record_snapshot(&ring_dir, snap, DEFAULT_NETWORK_LKG_KEEP)
+        {
+            compiled_generation = Some(entry.generation);
         }
         hot_reload = Some(signal_daemons_reload(main_dir, policy));
     } else if !effective_dry_run && LkgCompileRing::list_entries(&ring_dir).is_empty() {
@@ -395,12 +393,10 @@ pub fn run_net_stacks_sync(
             &merged,
             (upstream_port > 0).then_some(upstream_port),
             next_gen,
-        ) {
-            if let Ok(entry) =
-                LkgCompileRing::record_snapshot(&ring_dir, snap, DEFAULT_NETWORK_LKG_KEEP)
-            {
-                compiled_generation = Some(entry.generation);
-            }
+        ) && let Ok(entry) =
+            LkgCompileRing::record_snapshot(&ring_dir, snap, DEFAULT_NETWORK_LKG_KEEP)
+        {
+            compiled_generation = Some(entry.generation);
         }
     }
 
@@ -785,11 +781,13 @@ mod tests {
 
         let diff_synced = run_net_stacks_diff(&main_dir, &out_dir, &net_cfg);
         assert!(diff_synced.is_ok());
-        assert!(diff_synced
-            .as_ref()
-            .ok()
-            .and_then(|r| r.diff.as_ref())
-            .is_some_and(|d| d.in_sync));
+        assert!(
+            diff_synced
+                .as_ref()
+                .ok()
+                .and_then(|r| r.diff.as_ref())
+                .is_some_and(|d| d.in_sync)
+        );
 
         let rb = run_net_stacks_sync(&main_dir, &out_dir, &pol, &net_cfg, false, true, true);
         assert!(rb.is_ok());
@@ -798,11 +796,13 @@ mod tests {
 
         let diff_drifted = run_net_stacks_diff(&main_dir, &out_dir, &net_cfg);
         assert!(diff_drifted.is_ok());
-        assert!(diff_drifted
-            .as_ref()
-            .ok()
-            .and_then(|r| r.diff.as_ref())
-            .is_some_and(|d| !d.in_sync && d.added_rules.len() == 1));
+        assert!(
+            diff_drifted
+                .as_ref()
+                .ok()
+                .and_then(|r| r.diff.as_ref())
+                .is_some_and(|d| !d.in_sync && d.added_rules.len() == 1)
+        );
 
         let rb_gen =
             run_net_stacks_rollback_gen(&main_dir, &out_dir, &pol, &net_cfg, Some(1), false, true);

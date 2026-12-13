@@ -5,14 +5,14 @@
 use maint_core::error::{MaintError, Result};
 use std::collections::HashMap;
 use std::ffi::c_void;
-use windows_sys::core::{IUnknown_Vtbl, BSTR, GUID, HRESULT};
 use windows_sys::Win32::Foundation::{
-    SysAllocStringLen, SysFreeString, SysStringLen, SYSTEMTIME, VARIANT_BOOL, VARIANT_TRUE,
+    SYSTEMTIME, SysAllocStringLen, SysFreeString, SysStringLen, VARIANT_BOOL, VARIANT_TRUE,
 };
 use windows_sys::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
+    CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
 };
-use windows_sys::Win32::System::Variant::{VariantTimeToSystemTime, VARIANT};
+use windows_sys::Win32::System::Variant::{VARIANT, VariantTimeToSystemTime};
+use windows_sys::core::{BSTR, GUID, HRESULT, IUnknown_Vtbl};
 
 const CLSID_TASK_SCHEDULER: GUID = GUID::from_u128(0x0f87369f_a4e5_4cfc_bd3e_73e6154572dd);
 const IID_ITASK_SERVICE: GUID = GUID::from_u128(0x2faba4c7_4da9_4013_9697_20cc3fd40f85);

@@ -1,21 +1,21 @@
 use super::helpers::{
-    extract_uuid_from_filename, for_each_session_line, sql_val_to_f64, ExtractedText,
+    ExtractedText, extract_uuid_from_filename, for_each_session_line, sql_val_to_f64,
 };
 use crate::antigravity::{
-    dir_stats_full, magpie_gob_matches_any, mb_f, stat_file_ntfs, AgentCandidates, AgentStats,
-    SessionIndexRow,
+    AgentCandidates, AgentStats, SessionIndexRow, dir_stats_full, magpie_gob_matches_any, mb_f,
+    stat_file_ntfs,
 };
 use crate::catalog::{CodexTokenCacheEntry, DbCacheEntry, DistillCacheEntry};
 use crate::core::{
-    compact_dialogue_turns, extract_engineering_artifacts, infer_workspace_from_texts_with,
-    redact_secret_text, sha1_hex, strip_boilerplate, summarize_tool_call, write_distilled_gz,
-    DistilledDigest, DistilledTokens, ExtractArtifactsInput, RawTurn, SubagentDescriptorMeta,
-    WorkspaceNormCfg, DISTILL_SCHEMA_VERSION,
+    DISTILL_SCHEMA_VERSION, DistilledDigest, DistilledTokens, ExtractArtifactsInput, RawTurn,
+    SubagentDescriptorMeta, WorkspaceNormCfg, compact_dialogue_turns,
+    extract_engineering_artifacts, infer_workspace_from_texts_with, redact_secret_text, sha1_hex,
+    strip_boilerplate, summarize_tool_call, write_distilled_gz,
 };
-use crate::usage_ledger::{now_unix_secs, LedgerSessionTokens};
-use maint_core::math::round_n;
+use crate::usage_ledger::{LedgerSessionTokens, now_unix_secs};
 use maint_core::FastHashMap;
 use maint_core::UtcTimestamp;
+use maint_core::math::round_n;
 use serde::Deserialize;
 use serde_json::Value;
 use std::borrow::Cow;
@@ -141,46 +141,46 @@ fn parse_codex_subagent_source(
     let mut is_sub = !parent.is_empty();
     let mut type_name = String::new();
     let mut role_label = agent_role.unwrap_or("").trim().to_owned();
-    if role_label.is_empty() {
-        if let Some(nick) = agent_nick.map(str::trim).filter(|s| !s.is_empty()) {
-            role_label = nick.to_owned();
-        }
+    if role_label.is_empty()
+        && let Some(nick) = agent_nick.map(str::trim).filter(|s| !s.is_empty())
+    {
+        role_label = nick.to_owned();
     }
     if let Some(src) = source_raw.map(str::trim).filter(|s| !s.is_empty()) {
         if src.starts_with('{') {
-            if let Ok(v) = serde_json::from_str::<CodexSourceField<'_>>(src) {
-                if let Some(sa) = v.subagent {
-                    is_sub = true;
-                    type_name = "subagent".to_owned();
-                    match sa {
-                        CodexSubagentField::Obj(obj) => {
-                            if let Some(ts_obj) = obj.thread_spawn {
-                                if parent.is_empty() {
-                                    parent = ts_obj
-                                        .parent_thread_id
-                                        .as_deref()
-                                        .unwrap_or("")
-                                        .trim()
-                                        .to_ascii_lowercase();
-                                }
-                                if role_label.is_empty() {
-                                    role_label = ts_obj
-                                        .agent_role
-                                        .as_deref()
-                                        .unwrap_or("thread_spawn")
-                                        .trim()
-                                        .to_owned();
-                                }
-                            } else if let Some(oth) = obj.other {
-                                if role_label.is_empty() {
-                                    role_label = oth.trim().to_owned();
-                                }
+            if let Ok(v) = serde_json::from_str::<CodexSourceField<'_>>(src)
+                && let Some(sa) = v.subagent
+            {
+                is_sub = true;
+                type_name = "subagent".to_owned();
+                match sa {
+                    CodexSubagentField::Obj(obj) => {
+                        if let Some(ts_obj) = obj.thread_spawn {
+                            if parent.is_empty() {
+                                parent = ts_obj
+                                    .parent_thread_id
+                                    .as_deref()
+                                    .unwrap_or("")
+                                    .trim()
+                                    .to_ascii_lowercase();
                             }
-                        }
-                        CodexSubagentField::Str(s) => {
                             if role_label.is_empty() {
-                                role_label = s.trim().to_owned();
+                                role_label = ts_obj
+                                    .agent_role
+                                    .as_deref()
+                                    .unwrap_or("thread_spawn")
+                                    .trim()
+                                    .to_owned();
                             }
+                        } else if let Some(oth) = obj.other
+                            && role_label.is_empty()
+                        {
+                            role_label = oth.trim().to_owned();
+                        }
+                    }
+                    CodexSubagentField::Str(s) => {
+                        if role_label.is_empty() {
+                            role_label = s.trim().to_owned();
                         }
                     }
                 }
@@ -258,77 +258,77 @@ pub fn collect_codex_family(ctx: &mut CodexCollectCtx<'_>) -> (Vec<SessionIndexR
     let mut sub_arch_bytes = 0u64;
     let mut state_meta: HashMap<String, CodexStateMeta> = HashMap::new();
     let s5 = ctx.base_dir.join("state_5.sqlite");
-    if s5.is_file() {
-        if let Ok(con) = crate::core::open_readonly_sqlite(
+    if s5.is_file()
+        && let Ok(con) = crate::core::open_readonly_sqlite(
             &s5,
             maint_core::config::catalog::DEFAULT_SQLITE_READONLY_TIMEOUT_MS,
-        ) {
-            let cols = crate::core::sqlite_table_columns(&con, "threads");
-            let sel = format!(
-                "SELECT id, cwd, title, updated_at, tokens_used, archived, is_pinned, first_user_message, {}, {}, {}, {} FROM threads",
-                crate::core::col_or(&cols, "source", "''"),
-                crate::core::col_or(&cols, "agent_role", "''"),
-                crate::core::col_or(&cols, "agent_nickname", "''"),
-                crate::core::col_or(&cols, "attached_thread_parent_id", "''"),
-            );
-            if let Ok(mut st) = con.prepare(&sel) {
-                if let Ok(iter) = st.query_map([], |r| {
-                    Ok((
-                        r.get::<_, String>(0)?,
-                        r.get::<_, Option<String>>(1)?,
-                        r.get::<_, Option<String>>(2)?,
-                        r.get::<_, rusqlite::types::Value>(3)?,
-                        r.get::<_, Option<i64>>(4)?,
-                        r.get::<_, Option<i64>>(5)?,
-                        r.get::<_, Option<i64>>(6)?,
-                        r.get::<_, Option<String>>(7)?,
-                        r.get::<_, Option<String>>(8)?,
-                        r.get::<_, Option<String>>(9)?,
-                        r.get::<_, Option<String>>(10)?,
-                        r.get::<_, Option<String>>(11)?,
-                    ))
-                }) {
-                    for (tid, cwd, title, upd, tok, arch, pin, fmsg, src, a_role, a_nick, att_p) in
-                        iter.flatten()
-                    {
-                        let (is_sub, parent_id, subagent_meta) = parse_codex_subagent_source(
-                            src.as_deref(),
-                            a_role.as_deref(),
-                            a_nick.as_deref(),
-                            att_p.as_deref(),
-                        );
-                        state_meta.insert(
-                            tid.to_ascii_lowercase(),
-                            CodexStateMeta {
-                                cwd: cwd.unwrap_or_default(),
-                                title: title.unwrap_or_default(),
-                                ts: sql_val_to_f64(&upd),
-                                tokens: tok.unwrap_or(0),
-                                archived: arch.unwrap_or(0) != 0,
-                                pinned: pin.unwrap_or(0) != 0,
-                                first_msg: fmsg.unwrap_or_default(),
-                                is_sub,
-                                parent_id,
-                                subagent_meta,
-                            },
-                        );
-                    }
-                }
+        )
+    {
+        let cols = crate::core::sqlite_table_columns(&con, "threads");
+        let sel = format!(
+            "SELECT id, cwd, title, updated_at, tokens_used, archived, is_pinned, first_user_message, {}, {}, {}, {} FROM threads",
+            crate::core::col_or(&cols, "source", "''"),
+            crate::core::col_or(&cols, "agent_role", "''"),
+            crate::core::col_or(&cols, "agent_nickname", "''"),
+            crate::core::col_or(&cols, "attached_thread_parent_id", "''"),
+        );
+        if let Ok(mut st) = con.prepare(&sel)
+            && let Ok(iter) = st.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, rusqlite::types::Value>(3)?,
+                    r.get::<_, Option<i64>>(4)?,
+                    r.get::<_, Option<i64>>(5)?,
+                    r.get::<_, Option<i64>>(6)?,
+                    r.get::<_, Option<String>>(7)?,
+                    r.get::<_, Option<String>>(8)?,
+                    r.get::<_, Option<String>>(9)?,
+                    r.get::<_, Option<String>>(10)?,
+                    r.get::<_, Option<String>>(11)?,
+                ))
+            })
+        {
+            for (tid, cwd, title, upd, tok, arch, pin, fmsg, src, a_role, a_nick, att_p) in
+                iter.flatten()
+            {
+                let (is_sub, parent_id, subagent_meta) = parse_codex_subagent_source(
+                    src.as_deref(),
+                    a_role.as_deref(),
+                    a_nick.as_deref(),
+                    att_p.as_deref(),
+                );
+                state_meta.insert(
+                    tid.to_ascii_lowercase(),
+                    CodexStateMeta {
+                        cwd: cwd.unwrap_or_default(),
+                        title: title.unwrap_or_default(),
+                        ts: sql_val_to_f64(&upd),
+                        tokens: tok.unwrap_or(0),
+                        archived: arch.unwrap_or(0) != 0,
+                        pinned: pin.unwrap_or(0) != 0,
+                        first_msg: fmsg.unwrap_or_default(),
+                        is_sub,
+                        parent_id,
+                        subagent_meta,
+                    },
+                );
             }
         }
     }
 
     let mut th_meta: HashMap<String, (f64, usize)> = HashMap::new();
     let th = ctx.base_dir.join("thread_history_1.sqlite");
-    if th.is_file() {
-        if let Ok(con) = crate::core::open_readonly_sqlite(
+    if th.is_file()
+        && let Ok(con) = crate::core::open_readonly_sqlite(
             &th,
             maint_core::config::catalog::DEFAULT_SQLITE_READONLY_TIMEOUT_MS,
-        ) {
-            if let Ok(mut st) = con.prepare(
+        )
+            && let Ok(mut st) = con.prepare(
                 "SELECT lower(thread_id), COALESCE(MAX(created_at_ms), 0), COUNT(*) FROM thread_items GROUP BY thread_id",
-            ) {
-                if let Ok(iter) = st.query_map([], |r| {
+            )
+                && let Ok(iter) = st.query_map([], |r| {
                     Ok((
                         r.get::<_, String>(0)?,
                         r.get::<_, rusqlite::types::Value>(1)?,
@@ -339,9 +339,6 @@ pub fn collect_codex_family(ctx: &mut CodexCollectCtx<'_>) -> (Vec<SessionIndexR
                         th_meta.insert(tid, (sql_val_to_f64(&max_cts), cnt.max(0) as usize));
                     }
                 }
-            }
-        }
-    }
 
     // Walk sessions dir
     let mut sess_files: Vec<(PathBuf, u64, u64, bool, f64)> = Vec::new();
@@ -838,15 +835,14 @@ pub fn collect_codex_family(ctx: &mut CodexCollectCtx<'_>) -> (Vec<SessionIndexR
         let mut eff_is_sub = it.sm.is_sub;
         let mut eff_parent_id = it.sm.parent_id.clone();
         let mut eff_sub_meta = it.sm.subagent_meta.clone();
-        if !eff_is_sub {
-            if let Some(cd_v) = it.cd.as_ref() {
-                if cd_v.is_sub == Some(true) {
-                    eff_is_sub = true;
-                    eff_parent_id = cd_v.parent_id.clone().unwrap_or_default();
-                    if eff_sub_meta.is_none() {
-                        eff_sub_meta = cd_v.subagent_meta.clone();
-                    }
-                }
+        if !eff_is_sub
+            && let Some(cd_v) = it.cd.as_ref()
+            && cd_v.is_sub == Some(true)
+        {
+            eff_is_sub = true;
+            eff_parent_id = cd_v.parent_id.clone().unwrap_or_default();
+            if eff_sub_meta.is_none() {
+                eff_sub_meta = cd_v.subagent_meta.clone();
             }
         }
         let ws_can: String;

@@ -1,3 +1,4 @@
+use maint_core::ManagedResourceSpec;
 use maint_core::config::{CompanionLivenessProbeSpec, CompanionSupervisorSpec, Policy};
 use maint_core::lifecycle::{
     CircuitStateKind, DependencyDag, LifecyclePhase, ManagedResourceKind, ManagedSlotState,
@@ -5,20 +6,19 @@ use maint_core::lifecycle::{
 };
 use maint_core::logging::{LogLevel, MaintEvent, MaintEventMeta};
 use maint_core::network_stacks::{
-    resolve_companion_network_env, NetworkProcessAliasSpec, NetworkStacksDoc,
-    ResolvedCompanionNetwork,
+    NetworkProcessAliasSpec, NetworkStacksDoc, ResolvedCompanionNetwork,
+    resolve_companion_network_env,
 };
 use maint_core::third_party::{
     clear_companion_pause_flag, consume_circuit_reset_flag, write_companion_pause_flag,
 };
-use maint_core::ManagedResourceSpec;
 use maint_win32::os_env::{write_maint_event_meta, write_third_party_component_log_file_only};
 use maint_win32::sync::NamedMutex;
 use maint_win32::{
-    ensure_process_aliases, exec_companion_command_isolated, probe_companion_health_in,
-    probe_companion_liveness_check, snapshot_watch_tree, validate_json_watch_files,
     CompanionExecOpts, CompanionProbeContext, CompanionSpawnEnv, CompanionWorkerPool,
-    NativeDirWatcher, Win32ProbeRunner,
+    NativeDirWatcher, Win32ProbeRunner, ensure_process_aliases, exec_companion_command_isolated,
+    probe_companion_health_in, probe_companion_liveness_check, snapshot_watch_tree,
+    validate_json_watch_files,
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -572,11 +572,11 @@ fn tick_watch_reload(
         slot.watch.auto_paused = false;
         slot.watch.last_json_err = None;
         slot.watch.accumulated_json_files.clear();
-        if let Some(ref mut w) = slot.watch.watcher {
-            if w.is_active() {
-                let _ = w.poll_changes(wr);
-                return;
-            }
+        if let Some(ref mut w) = slot.watch.watcher
+            && w.is_active()
+        {
+            let _ = w.poll_changes(wr);
+            return;
         }
         let snap = snapshot_watch_tree(wr);
         slot.watch.baseline_fingerprint = Some(snap.fingerprint);

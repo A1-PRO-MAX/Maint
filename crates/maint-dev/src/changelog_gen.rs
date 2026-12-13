@@ -1,6 +1,5 @@
-use maint_core::changelog::scan_internal_jargon_violations;
+use crate::changelog_core::{normalize_subsection_key, scan_internal_jargon_violations};
 use maint_core::error::{MaintError, Result};
-use maint_core::normalize_subsection_key;
 use maint_core::sync::{read_utf8_no_bom, write_atomic_utf8};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -438,9 +437,11 @@ pub struct BumpClassificationReport {
 
 const CORE_RUNTIME_CRATES: &[&str] = &[
     "maint-core",
+    "maint-protocol",
     "maint-win32",
     "maint-sessions",
-    "maint-analytics",
+    "maint-observe",
+    "maint-remediate",
     "maint-ops",
     "maint-cli",
     "maintd-user",
@@ -869,12 +870,13 @@ pub fn compose_release_body_with_diff_localized(
     };
 
     let has_sparse_commits = !commits.is_empty() && commits.iter().any(|c| c.details.is_empty());
-    if curated.is_empty() && has_sparse_commits {
-        if let Some(ch) = changes {
-            let scope_note = format_change_scope_note(ch, zh_cn);
-            if !scope_note.is_empty() {
-                base = merge_markdown_sections(&base, &scope_note);
-            }
+    if curated.is_empty()
+        && has_sparse_commits
+        && let Some(ch) = changes
+    {
+        let scope_note = format_change_scope_note(ch, zh_cn);
+        if !scope_note.is_empty() {
+            base = merge_markdown_sections(&base, &scope_note);
         }
     }
 
@@ -939,12 +941,13 @@ pub fn sync_unreleased_section_with_diff_localized(
         return Ok(false);
     }
     let has_sparse_commits = commits.iter().any(|c| c.details.is_empty());
-    if curated.is_empty() && has_sparse_commits {
-        if let Some(ch) = changes {
-            let scope_note = format_change_scope_note(ch, zh_cn);
-            if !scope_note.is_empty() {
-                rendered = merge_markdown_sections(&rendered, &scope_note);
-            }
+    if curated.is_empty()
+        && has_sparse_commits
+        && let Some(ch) = changes
+    {
+        let scope_note = format_change_scope_note(ch, zh_cn);
+        if !scope_note.is_empty() {
+            rendered = merge_markdown_sections(&rendered, &scope_note);
         }
     }
 
@@ -1005,8 +1008,7 @@ mod tests {
         assert!(validate_commit_message("fix(core): harden Phase 3 retention").is_err());
         assert!(validate_commit_message("fix(core): use two-phase commit verification").is_ok());
 
-        let raw =
-            "aaaa1111\x1faaaa111\x1ffeat(analytics): add ReFS CoW dedup\x1f- Wire DeviceIoControl extent cloning\n- Add dry-run safety guard\nCo-authored-by: bot <bot@example.com>\x1f2026-12-01\x1e\
+        let raw = "aaaa1111\x1faaaa111\x1ffeat(analytics): add ReFS CoW dedup\x1f- Wire DeviceIoControl extent cloning\n- Add dry-run safety guard\nCo-authored-by: bot <bot@example.com>\x1f2026-12-01\x1e\
                    bbbb2222\x1fbbbb222\x1ffix(win32): handle BOM\x1f\x1f2026-12-01\x1e\
                    cccc3333\x1fcccc333\x1fchore(release): v0.2.1\x1f\x1f2026-12-01\x1e";
         let inputs = parse_git_log_records(raw);
