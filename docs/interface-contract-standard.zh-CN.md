@@ -2,7 +2,7 @@
 
 > [English](interface-contract-standard.md) · [简体中文](interface-contract-standard.zh-CN.md) · [文档中心](README.zh-CN.md) · [遥测与 MCP 契约](agent-telemetry-contract.zh-CN.md)
 >
-> 最后验证：2026-12-13（`v2.9.0` / Rust Edition 2024）
+> 最后验证：2026-12-13（`v2.10.0` / Rust Edition 2024）
 
 本规范定义 `Maint` 11-Crate 工作区的严格分层依赖 DAG、原生 PAL 启动契约、强类型服务门面、`Operation IR` 单一事实源与跨协议错误信封标准。
 

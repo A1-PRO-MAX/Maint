@@ -13,7 +13,7 @@ Read-only by default, reversible on disk, and native to any MCP 2.0 coding agent
 
 **[Docs](docs/README.md)** &nbsp;·&nbsp; **[Quick start](#quick-start)** &nbsp;·&nbsp; **[Changelog](CHANGELOG.md)** &nbsp;·&nbsp; **[For AI Agents](AGENTS.md)** &nbsp;·&nbsp; **[Security](SECURITY.md)** &nbsp;·&nbsp; **English** · [简体中文](README.zh-CN.md)
 
-<sub>Last Verified: 2026-12-13 (`v2.9.1`) · Release: [`v2.9.1`](https://github.com/guilingzhouyi-creator/Maint/releases/tag/v2.9.1) · [Download `maint-v2.9.1-win64.zip`](https://github.com/guilingzhouyi-creator/Maint/releases/download/v2.9.1/maint-v2.9.1-win64.zip) · [SHA256SUMS](https://github.com/guilingzhouyi-creator/Maint/releases/download/v2.9.1/SHA256SUMS-v2.9.1.txt) · [CycloneDX SBOM](https://github.com/guilingzhouyi-creator/Maint/releases/download/v2.9.1/maint-v2.9.1-sbom.cdx.json)</sub>
+<sub>Last Verified: 2026-12-13 (`v2.10.0`) · Release: [`v2.10.0`](https://github.com/guilingzhouyi-creator/Maint/releases/tag/v2.10.0) · [Download `maint-v2.10.0-win64.zip`](https://github.com/guilingzhouyi-creator/Maint/releases/download/v2.10.0/maint-v2.10.0-win64.zip) · [SHA256SUMS](https://github.com/guilingzhouyi-creator/Maint/releases/download/v2.10.0/SHA256SUMS-v2.10.0.txt) · [CycloneDX SBOM](https://github.com/guilingzhouyi-creator/Maint/releases/download/v2.10.0/maint-v2.10.0-sbom.cdx.json)</sub>
 
 </div>
 
@@ -37,9 +37,9 @@ If you run a single stock Windows VM with no background agents, heavy build cach
 
 ## Quick start
 
-**1 · Download** [`maint-v2.9.1-win64.zip`](https://github.com/guilingzhouyi-creator/Maint/releases/download/v2.9.1/maint-v2.9.1-win64.zip) and [`SHA256SUMS-v2.9.1.txt`](https://github.com/guilingzhouyi-creator/Maint/releases/download/v2.9.1/SHA256SUMS-v2.9.1.txt) from [GitHub Releases](https://github.com/guilingzhouyi-creator/Maint/releases), and extract into a dedicated home folder such as `C:\Maintenance`.
+**1 · Download** [`maint-v2.10.0-win64.zip`](https://github.com/guilingzhouyi-creator/Maint/releases/download/v2.10.0/maint-v2.10.0-win64.zip) and [`SHA256SUMS-v2.10.0.txt`](https://github.com/guilingzhouyi-creator/Maint/releases/download/v2.10.0/SHA256SUMS-v2.10.0.txt) from [GitHub Releases](https://github.com/guilingzhouyi-creator/Maint/releases), and extract into a dedicated home folder such as `C:\Maintenance`.
 
-<sub>Verify SLSA provenance with `gh attestation verify maint-v2.9.1-win64.zip -R guilingzhouyi-creator/Maint`. Maint keeps networking neutral (`enabled = false`) and all paths machine-agnostic out of the box—your host overrides live strictly in `<MAINT_HOME>\config\*.local.json` and survive upgrades untouched.</sub>
+<sub>Verify SLSA provenance with `gh attestation verify maint-v2.10.0-win64.zip -R guilingzhouyi-creator/Maint`. Maint keeps networking neutral (`enabled = false`) and all paths machine-agnostic out of the box—your host overrides live strictly in `<MAINT_HOME>\config\*.local.json` and survive upgrades untouched.</sub>
 
 **2 · Discover your workstation** cleanly (read-only; modifies nothing outside `<MAINT_HOME>`):
 
@@ -94,7 +94,7 @@ cargo build --profile release-dev --locked -p maint-dev --bin maint-dev --featur
 .\target\release-dev\maint-dev.exe git preflight --full
 .\target\release-dev\maint-dev.exe compat gate --format json
 .\target\release-dev\maint-dev.exe bench --sandbox-only --exe-path .\target\release\maint.exe
-.\target\release\maint.exe deploy --source-bin-dir dist\maint-v2.9.1-win64\bin --home C:\Maintenance --force-restart-daemons --approve
+.\target\release\maint.exe deploy --source-bin-dir dist\maint-v2.10.0-win64\bin --home C:\Maintenance --force-restart-daemons --approve
 ```
 
 </details>
