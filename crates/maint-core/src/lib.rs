@@ -63,6 +63,7 @@ pub mod probe_ir;
 pub mod redaction;
 pub mod release_report;
 pub mod rules;
+pub mod stats;
 pub mod store;
 pub mod stream;
 pub mod sync;
@@ -200,6 +201,10 @@ pub use rules::{
     is_valid_registry_id, merge_rule_specs, merge_zone_specs, resolve_origin_path,
     should_activate_rule_detect, validate_matcher_spec, validate_zones_and_rules,
     validate_zones_rules_and_autogc,
+};
+pub use stats::{
+    ChangePointAlert, ChangePointDirection, CusumDetector, DdSketch, EwmaState, EwmaTracker,
+    detect_series_change_points,
 };
 pub use store::{RollingStore, read_tail_lines, write_capped_lines};
 #[cfg(any(test, feature = "testing"))]

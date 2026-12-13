@@ -1,8 +1,8 @@
-# Architecture & Engineering Evolution Chronicle (`v0.1.0 → v2.4.0`)
+# Architecture & Engineering Evolution Chronicle (`v0.1.0 → v3.2.0`)
 
 > [English](evolution-and-architecture.md) · [简体中文](evolution-and-architecture.zh-CN.md) · [Docs Hub](README.md) · [README](../README.md) · [Config-Driven Architecture](config-driven-architecture.md) · [Win32 Kernel Internals](win32-kernel-internals.md)
 >
-> Last Verified: 2026-12-12 (`v2.4.0`)
+> Last Verified: 2026-12-14 (`v3.2.0`)
 >
 > How `Maint` *(formerly `pc-maintenance-rs`)* evolved from fragmented `PowerShell` host scripts into a zero-shim, Dual-IL, machine-agnostic Windows maintenance kernel, silent AutoGC engine, hosted companion & network stack orchestrator, and `v1.0.0-clean-contract` baseline.
 
@@ -26,24 +26,28 @@ flowchart TB
 
     P51["12 · Strict Governance, Lifecycle DAG, DOD & Streaming Bus (v1.2.0 – v1.4.0)<br/>14-Dim CompatGate + MFT Deep Hotspot Probes + 4+1 Control Plane<br/>Job Containment + LKG Ring + DOD SoA + maint.stream.v1 + 6-Cluster MCP"]
     P52["13 · 9-Crate Decoupling, Generalized Config & Automated Review (v2.0.0 – v2.4.0)<br/>maint-ops + Standalone maint-dev + ExecutionContext Cancellation<br/>Zero-Alloc DOD Caches + Typed RollingStore + sccache Preflight & Stats Ledger"]
+    P53["14 · 14-Crate Clean Architecture, Strict Governance & OS-Agnostic Algorithms (v2.10.0 – v3.2.0)<br/>+maint-data / +maint-governance / +maint-bus + Legacy Protocol Sunset<br/>10-Crate forbid(unsafe_code) + DST + RFC 6962 Merkle + DdSketch/CUSUM + CRC32C/Upcaster"]
 
-    P0 --> P3 --> P14 --> P20 --> P26 --> P36 --> P40 --> P43 --> P48 --> P49 --> P50 --> P51 --> P52
+    P0 --> P3 --> P14 --> P20 --> P26 --> P36 --> P40 --> P43 --> P48 --> P49 --> P50 --> P51 --> P52 --> P53
 ```
 
-### 11-Crate Workspace Boundary
+### 14-Crate Workspace Boundary
 
 | Crate | Layer Role | Dependencies |
 | :--- | :--- | :--- |
-| `maint-core` | OS-agnostic SSOT schemas, `Policy`, `PathPrefixTrie`, `ObjectPool`, `ExecutionContext`, `PlatformPorts` | Pure Rust std |
-| `maint-protocol` | OS-agnostic wire contracts (`mcp_contract`, `open_bus_contract`, `operation_ir`, `ServiceEnvelope<T>`) | `maint-core` |
+| `maint-core` | OS-agnostic SSOT schemas, `Policy`, `PathPrefixTrie`, `ObjectPool`, `stats/` (`DdSketch`, `EwmaTracker`, `CusumDetector`), `PlatformPorts` | Pure Rust std |
+| `maint-data` | OS-agnostic `#![forbid(unsafe_code)]` Data Domain (`DATASET_CATALOG`, `AtomicJsonStore`, `LkgRingStore`, CRC32C `framing`, `UpcasterChain`, DST `FaultInjectFs`) | `maint-core` |
+| `maint-governance` | OS-agnostic `#![forbid(unsafe_code)]` Governance Kernel (`GovernanceKernel`, linear `GovernancePermit`, SHA-256 chain + RFC 6962 `MerkleLog`, Kleene policy analyzer) | `maint-core` |
+| `maint-protocol` | OS-agnostic `#![forbid(unsafe_code)]` wire contracts (`mcp_contract/{catalog,schema,envelope,dispatch}`, `stream_wire`, `open_bus_contract`, `operation_ir`) | `maint-core` |
 | `maint-win32` | Native Win32/NT/DXGI/IOCTL/WOF/USN/MFT/PDH/SIMD FFI, native PAL ports, `companion`, `daemon_rt` | `maint-core` |
-| `maint-sessions` | Session redaction/distillation, `usage-ledger`, multi-agent adapters, `.maintpack` vault (sole `rusqlite` owner) | `maint-core`, `maint-win32` |
-| `maint-observe` | Pure read-only audits (`22` `CON-*`), capabilities, AutoGC scanners, `docs-verify`, Open Bus | `maint-core`, `maint-protocol`, `maint-win32`, `maint-sessions` |
-| `maint-remediate` | Reversible remediation executors (`autogc`, `clean`, `dedup`, `governor`, `plan_engine`, `wsl_clean`) | `maint-core`, `maint-win32`, `maint-sessions`, `maint-observe` |
-| `maint-ops` | Typed `services/` facade, `net_stacks`, `uac_worker`, `deploy`, `verify-prod`, `mcp/` engine | `maint-core`, `maint-protocol`, `maint-win32`, `maint-sessions`, `maint-observe`, `maint-remediate` |
-| `maint-cli` | Thin `maint.exe` CLI (`cli_parser`), NDJSON streaming & concurrent stdio MCP 2.0 | `maint-core`, `maint-protocol`, `maint-ops` |
-| `maint-dev` | Non-production dev CLI (`maint-dev.exe`: `compat`, `bench`, `review`, `stats`, `changelog_core`, `git`, `release`) | `maint-core`, `maint-win32`, `maint-observe`, `maint-remediate`, `maint-ops` |
-| `maintd-user` / `maintd-sys` | Windowless Medium-IL & High-IL background daemons (`cli`/`state`/`rescue`/`main`) | `maint-core` / `maint-win32` / `maint-observe` & `maint-remediate` (`default-features = false`) |
+| `maint-sessions` | OS-agnostic `#![forbid(unsafe_code)]` session vault, `usage-ledger` (`STRICT, WITHOUT ROWID` rollup), multi-agent adapters, `.maintpack` (sole `rusqlite` owner) | `maint-core` |
+| `maint-observe` | 100% read-only `#![forbid(unsafe_code)]` audits (`22` `CON-*`), capabilities, AutoGC/Cargo planners, `telemetry_digest` (`p95` + CUSUM drift) | `maint-core`, `maint-data`, `maint-protocol`, `maint-win32`, `maint-sessions` |
+| `maint-bus` | Decoupled `#![forbid(unsafe_code)]` loopback HTTP/1.1 + SSE + Named Pipe + Streamable HTTP `/mcp` server (`PushBusRuntime`) | `maint-core`, `maint-protocol`, `maint-win32`, `maint-observe` |
+| `maint-remediate` | Permit-gated `#![forbid(unsafe_code)]` remediation executors (`autogc`, `clean`, `dedup`, `governor`, `log_retention`, `plan_engine`, `wsl_clean`) | `maint-core`, `maint-data`, `maint-governance`, `maint-win32`, `maint-sessions`, `maint-observe` |
+| `maint-ops` | Typed `#![forbid(unsafe_code)]` `services/` facade, `config_doctor` (policy conflicts + Merkle head), `net_stacks`, `uac_worker`, `deploy`, `verify-prod`, `mcp/` engine | `maint-core`, `maint-data`, `maint-governance`, `maint-protocol`, `maint-win32`, `maint-sessions`, `maint-observe`, `maint-bus`, `maint-remediate` |
+| `maint-cli` | Thin `#![forbid(unsafe_code)]` `maint.exe` CLI (`cli_parser`), NDJSON streaming & concurrent stdio MCP 2.0 | `maint-core`, `maint-protocol`, `maint-ops` |
+| `maint-dev` | Non-production `#![forbid(unsafe_code)]` dev CLI (`maint-dev.exe`: `compat`, `bench`, `review`, `stats`, `changelog_core`, `git`, `release`) | `maint-core`, `maint-win32`, `maint-observe`, `maint-remediate`, `maint-ops` |
+| `maintd-user` / `maintd-sys` | Windowless Medium-IL & High-IL background daemons (`cli`/`state`/`rescue`/`main`) | `maint-core` / `maint-win32` / `maint-bus` / `maint-observe` & `maint-remediate` (`default-features = false`) |
 
 ---
 

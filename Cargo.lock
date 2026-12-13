@@ -292,7 +292,7 @@ checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
 name = "maint-bus"
-version = "3.1.0"
+version = "3.2.0"
 dependencies = [
  "maint-core",
  "maint-observe",
@@ -305,7 +305,7 @@ dependencies = [
 
 [[package]]
 name = "maint-cli"
-version = "3.1.0"
+version = "3.2.0"
 dependencies = [
  "anyhow",
  "maint-core",
@@ -319,7 +319,7 @@ dependencies = [
 
 [[package]]
 name = "maint-core"
-version = "3.1.0"
+version = "3.2.0"
 dependencies = [
  "aho-corasick",
  "flate2",
@@ -336,7 +336,7 @@ dependencies = [
 
 [[package]]
 name = "maint-data"
-version = "3.1.0"
+version = "3.2.0"
 dependencies = [
  "maint-core",
  "serde",
@@ -346,7 +346,7 @@ dependencies = [
 
 [[package]]
 name = "maint-dev"
-version = "3.1.0"
+version = "3.2.0"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -364,7 +364,7 @@ dependencies = [
 
 [[package]]
 name = "maint-governance"
-version = "3.1.0"
+version = "3.2.0"
 dependencies = [
  "maint-core",
  "maint-data",
@@ -375,7 +375,7 @@ dependencies = [
 
 [[package]]
 name = "maint-observe"
-version = "3.1.0"
+version = "3.2.0"
 dependencies = [
  "maint-core",
  "maint-data",
@@ -392,7 +392,7 @@ dependencies = [
 
 [[package]]
 name = "maint-ops"
-version = "3.1.0"
+version = "3.2.0"
 dependencies = [
  "anyhow",
  "maint-bus",
@@ -410,7 +410,7 @@ dependencies = [
 
 [[package]]
 name = "maint-protocol"
-version = "3.1.0"
+version = "3.2.0"
 dependencies = [
  "maint-core",
  "serde",
@@ -419,7 +419,7 @@ dependencies = [
 
 [[package]]
 name = "maint-remediate"
-version = "3.1.0"
+version = "3.2.0"
 dependencies = [
  "blake3",
  "maint-core",
@@ -436,7 +436,7 @@ dependencies = [
 
 [[package]]
 name = "maint-sessions"
-version = "3.1.0"
+version = "3.2.0"
 dependencies = [
  "fastcdc",
  "flate2",
@@ -451,7 +451,7 @@ dependencies = [
 
 [[package]]
 name = "maint-win32"
-version = "3.1.0"
+version = "3.2.0"
 dependencies = [
  "crossbeam-deque",
  "libloading",
@@ -466,7 +466,7 @@ dependencies = [
 
 [[package]]
 name = "maintd-sys"
-version = "3.1.0"
+version = "3.2.0"
 dependencies = [
  "maint-core",
  "maint-win32",
@@ -478,7 +478,7 @@ dependencies = [
 
 [[package]]
 name = "maintd-user"
-version = "3.1.0"
+version = "3.2.0"
 dependencies = [
  "maint-bus",
  "maint-core",

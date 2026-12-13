@@ -68,6 +68,8 @@ pub struct CurveSummaryStats {
     pub min: Option<f64>,
     pub max: Option<f64>,
     pub mean: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub p95: Option<f64>,
     pub latest: Option<f64>,
     pub total: Option<f64>,
     #[serde(rename = "prevTotal", skip_serializing_if = "Option::is_none")]

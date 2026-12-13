@@ -1,8 +1,8 @@
-# 架构与工程演进编年史（`v0.1.0 → v2.4.0`）
+# 架构与工程演进编年史（`v0.1.0 → v3.2.0`）
 
 > [English](evolution-and-architecture.md) · [简体中文](evolution-and-architecture.zh-CN.md) · [文档中心](README.zh-CN.md) · [README](../README.zh-CN.md) · [配置驱动与泛化架构](config-driven-architecture.zh-CN.md) · [Win32 内核原语详解](win32-kernel-internals.zh-CN.md)
 >
-> 最后验证：2026-12-12（`v2.4.0`）
+> 最后验证：2026-12-14（`v3.2.0`）
 >
 > 记录 `Maint`（前身历史标识 `pc-maintenance-rs`）如何从早期散落的 PowerShell 维护脚本，演进为零兼容壳、Dual-IL 双权限隔离、第三方伴生托管与声明式网络栈、`v1.0.0-clean-contract` 纯净契约系统内核。
 
@@ -26,24 +26,28 @@ flowchart TB
 
     P51["12 · 严苛门禁、DAG 生命周期、DOD 与流式总线 (v1.2.0 – v1.4.0)<br/>14 维 CompatGate + 自适应 MFT 下钻 + 4+1 控制面与 8 域<br/>Job 隔离 + LKG 环 + DOD 列存 + maint.stream.v1 + 6 聚类 MCP"]
     P52["13 · 9-Crate 解耦、泛化自洽与自动化审查 (v2.0.0 – v2.4.0)<br/>maint-ops + 独立 maint-dev + ExecutionContext 并发取消<br/>零分配 DOD 缓存 + 强类型 RollingStore + 加速预检与累计量化台账"]
+    P53["14 · 14-Crate 物理强解耦、严格治理内核与跨平台算法库 (v2.10.0 – v3.2.0)<br/>+maint-data / +maint-governance / +maint-bus + 老协议清零<br/>10-Crate forbid(unsafe_code) + DST + RFC 6962 Merkle + DdSketch/CUSUM + CRC32C/Upcaster"]
 
-    P0 --> P3 --> P14 --> P20 --> P26 --> P36 --> P40 --> P43 --> P48 --> P49 --> P50 --> P51 --> P52
+    P0 --> P3 --> P14 --> P20 --> P26 --> P36 --> P40 --> P43 --> P48 --> P49 --> P50 --> P51 --> P52 --> P53
 ```
 
-### Workspace 11-Crate 边界分层
+### Workspace 14-Crate 边界分层
 
 | Crate | 职责分层 | 依赖方向 |
 | :--- | :--- | :--- |
-| `maint-core` | 跨平台 SSOT 模型、`Policy`、`PathPrefixTrie`、`ObjectPool`、`ExecutionContext`、`PlatformPorts` | 纯 Rust std |
-| `maint-protocol` | 跨平台协议契约（`mcp_contract`、`open_bus_contract`、`operation_ir`、`ServiceEnvelope<T>`） | `maint-core` |
+| `maint-core` | 跨平台 SSOT 模型、`Policy`、`PathPrefixTrie`、`ObjectPool`、`stats/`（`DdSketch`、`EwmaTracker`、`CusumDetector`）、`PlatformPorts` | 纯 Rust std |
+| `maint-data` | 跨平台 `#![forbid(unsafe_code)]` 数据域（`DATASET_CATALOG`、`AtomicJsonStore`、`LkgRingStore`、CRC32C `framing`、`UpcasterChain`、DST `FaultInjectFs`） | `maint-core` |
+| `maint-governance` | 跨平台 `#![forbid(unsafe_code)]` 严格治理内核（`GovernanceKernel`、线性防重放 `GovernancePermit`、SHA-256 链 + RFC 6962 `MerkleLog`、Kleene 冲突分析） | `maint-core` |
+| `maint-protocol` | 跨平台 `#![forbid(unsafe_code)]` 协议契约（`mcp_contract/{catalog,schema,envelope,dispatch}`、`stream_wire`、`open_bus_contract`、`operation_ir`） | `maint-core` |
 | `maint-win32` | 原生 Win32/NT/DXGI/IOCTL/WOF/USN/MFT/PDH/SIMD FFI、原生 PAL、`companion`、`daemon_rt` | `maint-core` |
-| `maint-sessions` | AI 会话脱敏/蒸馏、`usage-ledger`、多助手适配器与 `.maintpack` 金库（唯一 `rusqlite` 持有者） | `maint-core`、`maint-win32` |
-| `maint-observe` | 纯只读审计（`22` 条 `CON-*`）、能力探测、AutoGC 扫描、`docs-verify`、开放总线 | `maint-core`、`maint-protocol`、`maint-win32`、`maint-sessions` |
-| `maint-remediate` | 可逆变更执行器（`autogc`、`clean`、`dedup`、`governor`、`plan_engine`、`wsl_clean`） | `maint-core`、`maint-win32`、`maint-sessions`、`maint-observe` |
-| `maint-ops` | 强类型 `services/` 门面、`net_stacks`、`uac_worker`、`deploy`、`verify-prod`、`mcp/` 引擎 | `maint-core`、`maint-protocol`、`maint-win32`、`maint-sessions`、`maint-observe`、`maint-remediate` |
-| `maint-cli` | 瘦 CLI 前端（`cli_parser`）、NDJSON 流式输出与并发读写分离 stdio MCP 2.0 | `maint-core`、`maint-protocol`、`maint-ops` |
-| `maint-dev` | 非生产开发工具（`maint-dev.exe`：`compat`、`bench`、`review`、`stats`、`changelog_core`、`git`、`release`） | `maint-core`、`maint-win32`、`maint-observe`、`maint-remediate`、`maint-ops` |
-| `maintd-user` / `maintd-sys` | 无窗口 Medium-IL / High-IL 常驻守护（`cli`/`state`/`rescue`/`main`） | `maint-core` / `maint-win32` / `maint-observe` & `maint-remediate`（`default-features = false`） |
+| `maint-sessions` | 跨平台 `#![forbid(unsafe_code)]` 会话金库、`usage-ledger`（含 `STRICT, WITHOUT ROWID` 日汇总）、多助手适配器与 `.maintpack`（唯一 `rusqlite` 持有者） | `maint-core` |
+| `maint-observe` | 100% 纯只读 `#![forbid(unsafe_code)]` 审计（`22` 条 `CON-*`）、能力探测、AutoGC/Cargo 规划、`telemetry_digest`（`p95` + CUSUM 漂移） | `maint-core`、`maint-data`、`maint-protocol`、`maint-win32`、`maint-sessions` |
+| `maint-bus` | 独立 `#![forbid(unsafe_code)]` 回环 HTTP/1.1 + SSE + Named Pipe + Streamable HTTP `/mcp` 总线服务端（`PushBusRuntime`） | `maint-core`、`maint-protocol`、`maint-win32`、`maint-observe` |
+| `maint-remediate` | 持证可逆 `#![forbid(unsafe_code)]` 变更执行器（`autogc`、`clean`、`dedup`、`governor`、`log_retention`、`plan_engine`、`wsl_clean`） | `maint-core`、`maint-data`、`maint-governance`、`maint-win32`、`maint-sessions`、`maint-observe` |
+| `maint-ops` | 强类型 `#![forbid(unsafe_code)]` `services/` 门面、`config_doctor`（策略冲突 + Merkle 根）、`net_stacks`、`uac_worker`、`deploy`、`verify-prod`、`mcp/` 引擎 | `maint-core`、`maint-data`、`maint-governance`、`maint-protocol`、`maint-win32`、`maint-sessions`、`maint-observe`、`maint-bus`、`maint-remediate` |
+| `maint-cli` | 瘦 `#![forbid(unsafe_code)]` CLI 前端（`cli_parser`）、NDJSON 流式输出与并发读写分离 stdio MCP 2.0 | `maint-core`、`maint-protocol`、`maint-ops` |
+| `maint-dev` | 非生产 `#![forbid(unsafe_code)]` 开发工具（`maint-dev.exe`：`compat`、`bench`、`review`、`stats`、`changelog_core`、`git`、`release`） | `maint-core`、`maint-win32`、`maint-observe`、`maint-remediate`、`maint-ops` |
+| `maintd-user` / `maintd-sys` | 无窗口 Medium-IL / High-IL 常驻守护（`cli`/`state`/`rescue`/`main`） | `maint-core` / `maint-win32` / `maint-bus` / `maint-observe` & `maint-remediate`（`default-features = false`） |
 
 ---
 

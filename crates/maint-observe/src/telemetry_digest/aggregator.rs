@@ -50,6 +50,7 @@ fn summarize_series(
     let mut min_v = f64::INFINITY;
     let mut max_v = f64::NEG_INFINITY;
     let mut latest = None;
+    let mut sketch = maint_core::DdSketch::default();
     for p in points {
         if let Some(v) = p.value {
             cnt += 1;
@@ -57,6 +58,7 @@ fn summarize_series(
             min_v = min_v.min(v);
             max_v = max_v.max(v);
             latest = Some(v);
+            sketch.add(v);
         }
     }
     if cnt == 0 {
@@ -67,6 +69,9 @@ fn summarize_series(
         };
     }
     let mean = round_n(sum / cnt as f64, 2);
+    let p95 = (cnt >= 3)
+        .then(|| sketch.quantile(0.95).map(|v| round_n(v, 2)))
+        .flatten();
     let min_r = round_n(min_v, 2);
     let max_r = round_n(max_v, 2);
     let latest_r = latest.map(|v| round_n(v, 2));
@@ -80,6 +85,7 @@ fn summarize_series(
         min: Some(min_r),
         max: Some(max_r),
         mean: Some(mean),
+        p95,
         latest: latest_r,
         total: tot,
         prev_total: prev_total.map(|v| round_n(v, 2)),
@@ -224,7 +230,13 @@ pub fn compute_telemetry_digest(
         ai_cost_delta_pct: ai_sessions.cost_delta_pct,
     };
 
-    let insights = synthesize_insights(&disk_gc, &memory_cache, &audit_health, &ai_sessions);
+    let insights = synthesize_insights(
+        &disk_gc,
+        &memory_cache,
+        &audit_health,
+        &ai_sessions,
+        &curves,
+    );
 
     Ok(MaintTelemetryDigestV1 {
         schema_version: "1.0".to_owned(),
@@ -1310,6 +1322,7 @@ fn synthesize_insights(
     mem: &DigestMemCacheDomain,
     audit: &DigestAuditDomain,
     ai: &DigestAiDomain,
+    curves: &[QuantitativeCurve],
 ) -> Vec<DigestInsightItem> {
     let mut out = Vec::new();
     if let Some(dev_vol) = disk.volume_forecasts.iter().find(|v| v.role == "dev_drive")
@@ -1370,6 +1383,43 @@ fn synthesize_insights(
                 ai.requests, ai.cache_hit_pct, ai.cost_usd
             ),
         });
+    }
+    let mut drift_emitted = 0usize;
+    for curve in curves {
+        if drift_emitted >= 2 {
+            break;
+        }
+        let series: Vec<f64> = curve
+            .points
+            .iter()
+            .filter_map(|p| p.value.filter(|v| v.is_finite()))
+            .collect();
+        if series.len() < 8 {
+            continue;
+        }
+        let warmup = (series.len() / 2).clamp(4, 12);
+        let alerts = maint_core::detect_series_change_points(&series, warmup, 0.5, 4.5);
+        if let Some(last) = alerts.last() {
+            let dir = match last.direction {
+                maint_core::ChangePointDirection::Upward => "upward",
+                maint_core::ChangePointDirection::Downward => "downward",
+            };
+            out.push(DigestInsightItem {
+                code: "DIGEST-CUSUM-DRIFT".to_owned(),
+                severity: "S1_LOW".to_owned(),
+                message: format!(
+                    "CUSUM detected {} regime shift on '{}' ({:.2} {} vs baseline {:.2} {}, score {:.2}).",
+                    dir,
+                    curve.title,
+                    last.value,
+                    curve.unit,
+                    last.baseline_mean,
+                    curve.unit,
+                    last.cusum_score
+                ),
+            });
+            drift_emitted += 1;
+        }
     }
     out
 }

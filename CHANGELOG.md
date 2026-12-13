@@ -7,6 +7,18 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [3.2.0] - 2026-12-14
+
+### Added
+- **Zero-Dependency OS-Agnostic Streaming Algorithms (`maint-core::stats`, `maint-observe::telemetry_digest`)**:
+  - Added VLDB 2019 mergeable relative-error quantile sketch [`DdSketch`] (logarithmic sparse bins, exact `[min, max]` clamping, lowest-magnitude collapsing to cap memory while preserving upper-tail accuracy) and wired `p95` directly into `telemetry_digest` `CurveSummaryStats`.
+  - Added [`EwmaTracker`] (exponentially weighted moving average + variance) and Page's two-sided [`CusumDetector`] sequential change-point engine (`detect_series_change_points`), wired into `telemetry_digest` to emit bounded `DIGEST-CUSUM-DRIFT` regime-shift insights.
+- **Crash-Safe CRC32C Framing & On-Read Schema Evolution (`maint-data::framing`, `maint-data::upcast`)**:
+  - Implemented zero-dependency Castagnoli CRC32C (`0x82F6_3B78`, RFC 3720 verified `0xE306_9283`) binary record framing (`encode_framed_record` / `decode_framed_records_recovering`) with exact `valid_prefix_bytes` torn-tail recovery, verified across 200 hostile DST seeds (`torn_write_pct` + `bitflip_pct` + `io_denied_pct`).
+  - Implemented monotonic on-read schema evolution pipeline (`VersionedEnvelope`, `SchemaUpcaster`, `FnUpcaster`, `UpcasterChain`) supporting lazy `v1 -> v2 -> v3` read-time migration with downgrade, gap, and hop-limit guards.
+- **SQLite `STRICT, WITHOUT ROWID` Daily Rollup Projection (`maint-sessions::usage_ledger`)**:
+  - Added `ledger_daily_strict_rollups` (`STRICT, WITHOUT ROWID`) alongside backwards-compatible `api_calls` / `api_calls_rollups`, with atomic `rebuild_daily_strict_rollups` triggered automatically during ledger compaction and verified against invalid-type writes.
+
 ## [3.1.0] - 2026-12-14
 
 ### Added

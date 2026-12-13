@@ -79,6 +79,15 @@ CREATE TABLE IF NOT EXISTS ledger_meta (
     k TEXT PRIMARY KEY,
     v TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS ledger_daily_strict_rollups (
+    day TEXT NOT NULL,
+    agent TEXT NOT NULL,
+    requests INTEGER NOT NULL DEFAULT 0,
+    error_requests INTEGER NOT NULL DEFAULT 0,
+    total_tokens INTEGER NOT NULL DEFAULT 0,
+    cost_usd REAL NOT NULL DEFAULT 0.0,
+    PRIMARY KEY (day, agent)
+) STRICT, WITHOUT ROWID;
 "#;
 
 /// Canonical persistent WAL SQLite path (`out_dir/analytics/sessions/usage-ledger.sqlite`).
@@ -211,10 +220,50 @@ pub fn compact_api_calls_before_days(
         params![cutoff],
     )?;
     tx.commit()?;
+    let _ = rebuild_daily_strict_rollups(con);
     if deleted >= 500 {
         let _ = con.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);");
     }
     Ok(deleted)
+}
+
+/// Rebuild the `STRICT, WITHOUT ROWID` daily-by-agent projection table from live `api_calls`
+/// and compacted `api_calls_rollups` inside a single atomic transaction.
+pub fn rebuild_daily_strict_rollups(con: &Connection) -> Result<usize> {
+    let tx = con.unchecked_transaction()?;
+    tx.execute("DELETE FROM ledger_daily_strict_rollups", [])?;
+    let rows = tx.execute(
+        "INSERT INTO ledger_daily_strict_rollups (
+            day, agent, requests, error_requests, total_tokens, cost_usd
+         )
+         SELECT day, agent,
+                SUM(requests) AS requests,
+                SUM(error_requests) AS error_requests,
+                SUM(total_tokens) AS total_tokens,
+                SUM(cost_usd) AS cost_usd
+         FROM (
+             SELECT day, agent,
+                    COUNT(*) AS requests,
+                    COALESCE(SUM(CASE WHEN is_error=1 THEN 1 ELSE 0 END), 0) AS error_requests,
+                    COALESCE(SUM(input_tokens + output_tokens + cache_write_tokens + cache_read_tokens + reasoning_tokens), 0) AS total_tokens,
+                    COALESCE(SUM(cost_usd), 0.0) AS cost_usd
+             FROM api_calls
+             WHERE day != '1970-01-01'
+             GROUP BY day, agent
+             UNION ALL
+             SELECT day, agent,
+                    requests,
+                    error_requests,
+                    (input_tokens + output_tokens + cache_write_tokens + cache_read_tokens + reasoning_tokens) AS total_tokens,
+                    cost_usd
+             FROM api_calls_rollups
+             WHERE day != '1970-01-01'
+         )
+         GROUP BY day, agent",
+        [],
+    )?;
+    tx.commit()?;
+    Ok(rows)
 }
 
 #[must_use]
@@ -919,5 +968,23 @@ mod tests {
             )
             .unwrap_or(0);
         assert_eq!(all_reqs, 2);
+
+        // STRICT, WITHOUT ROWID daily projection must match combined totals and enforce column types.
+        let strict_rows: i64 = con
+            .query_row(
+                "SELECT COALESCE(SUM(requests), 0) FROM ledger_daily_strict_rollups WHERE agent='codex'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        assert_eq!(strict_rows, 2);
+        let bad_type = con.execute(
+            "INSERT INTO ledger_daily_strict_rollups(day, agent, requests, error_requests, total_tokens, cost_usd) VALUES ('2026-12-09', 'codex', 'not-an-int', 0, 0, 0.0)",
+            [],
+        );
+        assert!(
+            bad_type.is_err(),
+            "STRICT table must reject non-INTEGER text in requests column"
+        );
     }
 }

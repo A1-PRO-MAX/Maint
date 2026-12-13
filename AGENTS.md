@@ -1,6 +1,6 @@
 # AI Agent Repository Guide — `Maint` (`AGENTS.md`)
 
-[Docs Hub](docs/README.md) · [Agent Guide (EN)](docs/agent-guide.md) · [导读 (zh-CN)](docs/agent-guide.zh-CN.md) · [Interface Contract](docs/interface-contract-standard.md) · [Telemetry & MCP Contract](docs/agent-telemetry-contract.md) · Last Verified: 2026-12-13 (`v3.0.0`)
+[Docs Hub](docs/README.md) · [Agent Guide (EN)](docs/agent-guide.md) · [导读 (zh-CN)](docs/agent-guide.zh-CN.md) · [Interface Contract](docs/interface-contract-standard.md) · [Telemetry & MCP Contract](docs/agent-telemetry-contract.md) · Last Verified: 2026-12-14 (`v3.2.0`)
 
 `Maint` is a Windows 10/11 x64 Pure-Rust host maintenance, storage optimization, telemetry, network/timezone orchestration, and local governance suite with an AI-agent CLI and cold-start stdio MCP 2.0 server (`policy.json` / `network.json` / `logging-policy.json` default neutral; host overrides belong in `<MAINT_HOME>\config\*.local.json` including `catalog-overrides.local.json`, with `.bak` snapshots isolated in `<out_dir>\backups\config\`).
 
@@ -17,9 +17,9 @@
 
 ## 2. Repository Map
 
-- `crates/maint-core`: OS-agnostic SSOT policy/overlays, ProbeIR, `PathPrefixTrie`, bounded rings/LRU, pools, PAL (`pal::testing`, `PlatformPorts` incl. `HttpClientPort` & `PrivilegePort`).
-- `crates/maint-data`: OS-agnostic Data Domain (`DATASET_CATALOG` 14-dataset SSOT, `AtomicJsonStore`, `LkgRingStore`, deduplicated `boot_snapshots`, `RollingStore`, pure read-only `RetentionPlan`).
-- `crates/maint-governance`: OS-agnostic Strict Governance Kernel (`GovernanceKernel` PDP, compile-time sealed `GovernancePermit` capability token, SHA-256 hash-chained `governance-decisions.jsonl` ledger + `verify_governance_ledger_chain`, property & Kani proofs).
+- `crates/maint-core`: OS-agnostic SSOT policy/overlays, ProbeIR, `PathPrefixTrie`, bounded rings/LRU, pools, streaming `stats/` (`DdSketch`, `EwmaTracker`, `CusumDetector`), PAL (`pal::testing`, `PlatformPorts` incl. `HttpClientPort` & `PrivilegePort`).
+- `crates/maint-data`: OS-agnostic `#![forbid(unsafe_code)]` Data Domain (`DATASET_CATALOG` 14-dataset SSOT, `AtomicJsonStore`, `LkgRingStore`, deduplicated `boot_snapshots`, `RollingStore`, CRC32C `framing`, on-read `UpcasterChain`, DST `FaultInjectFs`, pure read-only `RetentionPlan`).
+- `crates/maint-governance`: OS-agnostic `#![forbid(unsafe_code)]` Strict Governance Kernel (`GovernanceKernel` PDP, linear non-`Clone` TTL `GovernancePermit::consume_once`, SHA-256 hash-chained `governance-decisions.jsonl` ledger + RFC 6962 `MerkleLog` + `analyze_policy_conflicts` 3-valued Kleene analyzer, property & Kani proofs).
 - `crates/maint-protocol`: OS-agnostic wire contracts (modular `mcp_contract/{catalog,schema,envelope,dispatch}` narrowed to `["2025-11-25", "2025-06-18"]`, `stream_wire`, `open_bus_contract`, `operation_ir::OPERATION_REGISTRY`, `ServiceEnvelope<T>`, `governance_ir`).
 - `crates/maint-win32`: Native Win32/NT/MFT FRN/USN/PDH/COM/WMI/WOF/RestartManager/VHDX/NVML/ICU TZ/SOCKS5, native PAL ports (`init_win32_pal_ports`) & `daemon_rt`.
 - `crates/maint-sessions`: OS-agnostic session redaction/distillation, `usage-ledger` SQLite FTS5 store (`ingest_usage_csv` + `UsageCsvAdapterSpec`), multi-agent adapters, archive `.maintpack` vault, SQLite maintenance (sole `rusqlite` owner), and bounded Rayon pool hints (`default = []`, `sqlite-sessions` opt-in).
@@ -34,7 +34,7 @@
 
 ## 3. Non-Negotiable Engineering Invariants
 
-1. **Zero-Panic & Documented-Unsafe Workspace**: `[workspace.lints]` enforces `unwrap_used`, `expect_used`, `panic`, `panic_in_result_fn`, `todo`, `unimplemented`, `dbg_macro`, `missing_safety_doc`, `undocumented_unsafe_blocks`, and `unsafe_op_in_unsafe_fn` = **`deny`**. `clippy.toml` additionally enforces `msrv = "1.89"` and `disallowed-methods` (forbidding `std::env::set_var`/`remove_var`). Return typed `maint_core::MaintError` or safe fallbacks.
+1. **Zero-Panic & Compiler-Enforced Zero-Unsafe Workspace**: `[workspace.lints]` enforces `unwrap_used`, `expect_used`, `panic`, `panic_in_result_fn`, `todo`, `unimplemented`, `dbg_macro`, `missing_safety_doc`, `undocumented_unsafe_blocks`, and `unsafe_op_in_unsafe_fn` = **`deny`**, `Cargo.toml` uses `resolver = "3"`, and all 10 non-FFI crates enforce `#![forbid(unsafe_code)]` (`maint-data`, `maint-governance`, `maint-protocol`, `maint-sessions`, `maint-observe`, `maint-bus`, `maint-remediate`, `maint-ops`, `maint-cli`, `maint-dev`). `clippy.toml` additionally enforces `msrv = "1.89"` and `disallowed-methods` (forbidding `std::env::set_var`/`remove_var`). Return typed `maint_core::MaintError` or safe fallbacks.
 2. **Strict OS Boundary**: Keep the 5 OS-agnostic crates (`maint-core`, `maint-data`, `maint-governance`, `maint-protocol`, `maint-sessions`) 100% free of Windows dependencies (verified on Ubuntu Linux CI); isolate raw `windows`/`windows-sys`/`winreg` FFI and `CREATE_NO_WINDOW` inside `crates/maint-win32`. Never shell out to `powershell.exe`/`cmd.exe` from Rust hot paths.
 3. **Zero Hardcoded Host State**: Never commit personal paths, drive letters, or site-specific proxy/tool names as global defaults; use `init --discover`, `*.local.json`, or `NetworkPreset`.
 4. **Mutating Safety & Dry-Run First**: Inspect live state via T0 commands (`capabilities`, `audit --scope Quick`, `plan --target clean`, `config doctor`, `dedup` without `--refs-clone --approve`, or read-only MCP `maint_observe`/`maint_telemetry`/`maint_remediate(action='plan')`). Mutations require `--approve` (or `dryRun: false, approve: true`), pass `Policy::require_mutation_safelist()`, and use reversible quarantine (`plan -> apply -> rollback`). Elevated ops go strictly via `maint uac-batch` / `UacPlan` (including automatic UAC fallback for locked High-IL `<MAINT_HOME>\config\` patching/doctor fixes).

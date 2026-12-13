@@ -144,6 +144,10 @@ mutants-check base="origin/main":
 miri-check:
     cargo +nightly miri test -p maint-core --lib formal_proofs::property_tests::prop_utc_time_civil_calendar_bijection -- --nocapture
     cargo +nightly miri test -p maint-core --lib formal_proofs::property_tests::prop_prefix_trie_monotonic_and_zero_bypass -- --nocapture
+    cargo +nightly miri test -p maint-core --lib stats:: -- --nocapture
+    cargo +nightly miri test -p maint-data --lib framing:: -- --nocapture
+    cargo +nightly miri test -p maint-data --lib upcast:: -- --nocapture
+    cargo +nightly miri test -p maint-data --lib dst:: -- --nocapture
     cargo +nightly miri test -p maint-governance --lib formal_proofs::tests::prop_governance_never_mints_permit_when_dry_run_or_unapproved -- --nocapture
 
 # Run Kani bounded model checking formal proofs on OS-agnostic kernels (requires kani-verifier on Linux/WSL)

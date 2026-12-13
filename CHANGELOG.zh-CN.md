@@ -6,6 +6,18 @@
 
 ## [Unreleased]
 
+## [3.2.0] - 2026-12-14
+
+### 新增能力（Added）
+- **零依赖跨平台流式算法库（`maint-core::stats`、`maint-observe::telemetry_digest`）**：
+  - 实现 VLDB 2019 可合并有界相对误差分位数草图 `DdSketch`（稀疏对数桶、精确 `[min, max]` 夹紧与低位折叠保尾精度），并在 `telemetry_digest` 的 `CurveSummaryStats` 中输出单遍有界内存计算的 `p95`。
+  - 实现 `EwmaTracker`（指数加权移动均值与方差）与 Page 双向 `CusumDetector` 序贯变点检测引擎（`detect_series_change_points`），并接入 `telemetry_digest` 自动产出有界 `DIGEST-CUSUM-DRIFT` 趋势漂移洞察。
+- **抗截断 Castagnoli CRC32C 帧编解码器与读时 Schema 演进管线（`maint-data::framing`、`maint-data::upcast`）**：
+  - 实现零依赖 Castagnoli CRC32C（`0x82F6_3B78`，通过 RFC 3720 `0xE306_9283` 标准向量校验）二进制记录帧编解码与精确前缀恢复（`encode_framed_record` / `decode_framed_records_recovering`），经 200 种子 DST 撕裂写、静默位翻转与 I/O 拒绝仿真验证零脏数据泄漏。
+  - 实现严格单调读时 Schema 演进管线（`VersionedEnvelope`、`SchemaUpcaster`、`FnUpcaster`、`UpcasterChain`），支持追加日志不改写历史即完成 `v1 -> v2 -> v3` 惰性升级，并具备降级/断链/跳数上限防呆。
+- **SQLite `STRICT, WITHOUT ROWID` 日汇总只读投影表（`maint-sessions::usage_ledger`）**：
+  - 在完全向后兼容现有 `api_calls` / `api_calls_rollups` 表的基础上新增 `ledger_daily_strict_rollups`（`STRICT, WITHOUT ROWID`），在压缩归档时自动通过 `rebuild_daily_strict_rollups` 原子刷新并强制 SQLite 严格列类型约束。
+
 ## [3.1.0] - 2026-12-14
 
 ### 新增能力（Added）

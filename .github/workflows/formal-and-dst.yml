@@ -65,8 +65,11 @@ jobs:
         run: |
           cargo +nightly miri test --locked -p maint-core --lib formal_proofs::property_tests::prop_utc_time_civil_calendar_bijection
           cargo +nightly miri test --locked -p maint-core --lib formal_proofs::property_tests::prop_prefix_trie_monotonic_and_zero_bypass
+          cargo +nightly miri test --locked -p maint-core --lib stats::
           cargo +nightly miri test --locked -p maint-governance --lib formal_proofs::tests::prop_governance_never_mints_permit_when_dry_run_or_unapproved
           cargo +nightly miri test --locked -p maint-data --lib dst::
+          cargo +nightly miri test --locked -p maint-data --lib framing::
+          cargo +nightly miri test --locked -p maint-data --lib upcast::
 
   kani-bounded-model-checking:
     name: Kani Symbolic Proofs (maint-core & maint-governance)

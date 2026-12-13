@@ -1,0 +1,15 @@
+//! OS-agnostic streaming statistical sketches and sequential change-point detection.
+//!
+//! Zero external dependencies, zero `unsafe`, deterministic across Windows and Linux:
+//! - [`DdSketch`]: VLDB 2019 mergeable relative-error quantile sketch with bounded collapsing bins.
+//! - [`EwmaTracker`]: Exponentially weighted moving average and variance tracker.
+//! - [`CusumDetector`]: Page's two-sided cumulative sum (CUSUM) sequential drift detector.
+
+pub mod change_point;
+pub mod ddsketch;
+
+pub use change_point::{
+    ChangePointAlert, ChangePointDirection, CusumDetector, EwmaState, EwmaTracker,
+    detect_series_change_points,
+};
+pub use ddsketch::DdSketch;
