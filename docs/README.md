@@ -2,7 +2,7 @@
 
 > [English](README.md) · [简体中文](README.zh-CN.md) · [Project Root](../README.md) · [Changelog](../CHANGELOG.md)
 >
-> Last Verified: 2026-12-13 (`v2.11.0`)
+> Last Verified: 2026-12-13 (`v2.12.0`)
 >
 > Unified map for **Maint** *(formerly `pc-maintenance-rs`)*: a Pure-Rust Windows 10/11 workstation kernel, silent Dual-IL daemon suite, hosted companion & network stack orchestrator, and AI-native MCP 2.0 control plane.
 
@@ -33,9 +33,9 @@
 
 ```text
 Maint/
-├── README.{md,zh-CN.md}                     # Product overview, quick start, comparison & v2.11.0 benchmarks
+├── README.{md,zh-CN.md}                     # Product overview, quick start, comparison & v2.12.0 benchmarks
 ├── AGENTS.md                                # Root agent guide, 11-crate split & non-negotiable invariants
-├── CHANGELOG.{md,zh-CN.md}                  # Bilingual release notes (v0.1.0 .. v2.11.0)
+├── CHANGELOG.{md,zh-CN.md}                  # Bilingual release notes (v0.1.0 .. v2.12.0)
 ├── CONTRIBUTING.{md,zh-CN.md}               # Zero-panic, Rustdoc, isolation & SemVer workflows
 ├── justfile · clippy.toml · rustfmt.toml    # Unified task runner & Magpie+ strict toolchain gates
 ├── deny.toml · cliff.toml · .editorconfig   # Supply-chain confidence, changelog & LF hygiene
@@ -48,7 +48,7 @@ Maint/
     ├── interface-contract-standard.{md,zh-CN.md} # 11-crate DAG, PAL bootstrap, ServiceEnvelope & Operation IR
     ├── agent-telemetry-contract.{md,zh-CN.md} # Exit codes, CLI/MCP 2.0 6-cluster contract & 22 CON-* rules
     ├── config-driven-architecture.{md,zh-CN.md} # Neutral defaults, 4+1 overlays, network_stacks & pools
-    ├── evolution-and-architecture.{md,zh-CN.md} # Architecture chronicle (v0.1.0 -> v2.11.0)
+    ├── evolution-and-architecture.{md,zh-CN.md} # Architecture chronicle (v0.1.0 -> v2.12.0)
     ├── win32-kernel-internals.{md,zh-CN.md} # Dual-IL, NT/MFT/USN, WOF, VHDX, icu.dll & SIMD internals
     ├── compat-policy.{md,zh-CN.md}          # v1.2.0-strict-governance 14-dimension Compat & Isolation Gate
     ├── benchmarking.{md,zh-CN.md}           # 3-layer zero-regression SLA suite

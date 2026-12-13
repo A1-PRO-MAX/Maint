@@ -2,7 +2,7 @@
 
 > [English](interface-contract-standard.md) · [简体中文](interface-contract-standard.zh-CN.md) · [Docs Hub](README.md) · [Telemetry & MCP Contract](agent-telemetry-contract.md)
 >
-> Last Verified: 2026-12-13 (`v2.11.0` / Rust Edition 2024)
+> Last Verified: 2026-12-13 (`v2.12.0` / Rust Edition 2024)
 
 This specification defines the canonical architectural layers, service trait boundaries, protocol IR, PAL initialization contract, and error envelope parity rules enforced across the 11-crate `Maint` workspace.
 

@@ -6,6 +6,18 @@
 
 ## [Unreleased]
 
+### 新增能力（Added）
+- **MCP `2025-11-25` 交互协议全对齐：异步 Tasks、自动补全、标准分页与 Streamable HTTP `GET /mcp`（`maint-protocol`、`maint-ops`、`maint-observe`）**：
+  - 新增有界内存 MCP `2025-11-25` 异步任务执行器（`crates/maint-ops/src/mcp/tasks.rs`：最多 4 并发、32 条 TTL 环、绑定 `ExecutionContext` 协作取消），完整实现 `tools/call` `params.task`、`tasks/get`、`tasks/result`、`tasks/list`、`tasks/cancel` 与 `"execution": { "taskSupport": "optional" }` 元数据。
+  - 新增本地零网络 `completion/complete` 参数自动补全、`tools/list` / `resources/list` / `resources/templates/list` / `prompts/list` / `tasks/list` 标准 `cursor`/`nextCursor` 分页、`initialize` 客户端能力协商、`tools/list <= 32 KiB` Schema 体积门禁，以及 Open Bus Streamable HTTP `GET /mcp` SSE 下行流与 `MCP-Protocol-Version` 请求头强校验。
+- **高精 OTLP 遥测管线：延迟直方图、因果 Traces 与可靠推送死信队列（`maint-observe`、`maint-protocol`、`maint-ops`）**：
+  - 新增 `build_otlp_latency_histogram`（显式毫秒分桶 + `traceId`/`spanId` Exemplars）与 `build_otlp_traces_json`（标准 OTLP `ExportTraceServiceRequest`，暴露于 `/v1/otlp/traces` 与 `maint://telemetry/otlp-traces`）。
+  - 为 Webhook / OTLP 推送新增有界 2 次退避重试、有界死信队列（`<out_dir>/analytics/push-dlq.jsonl`，封顶 500 条）与 OpenMetrics 1.0 推送自监控指标（`maint_telemetry_push_*`）。
+
+### 问题修复（Fixed）
+- **修复生产升级移除退场 `CHANGELOG.md` 时的文档链接重写 TOCTOU（`maint-ops`）**：
+  - 将 `crates/maint-ops/src/deploy/stage.rs` 中 `README.md` / `AGENTS.md` 链接重写基准收紧为 `&[stage_dir]`，确保在存量宿主机删除旧 `CHANGELOG.md` 前即准确重写相对链接并通过 `verify-prod` `docs-verify`。
+
 ## [2.11.0] - 2026-12-13
 
 ### 新增能力（Added）
