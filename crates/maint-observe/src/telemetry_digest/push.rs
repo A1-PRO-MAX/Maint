@@ -7,9 +7,105 @@ use maint_core::discovery::resolve_out_dir_from_home;
 use maint_core::error::Result;
 use maint_core::store::RollingStore;
 use maint_core::{FastHashMap, OutPaths, now_iso_utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+static PUSH_DELIVERED_TOTAL: AtomicU64 = AtomicU64::new(0);
+static PUSH_DROPPED_TOTAL: AtomicU64 = AtomicU64::new(0);
+static PUSH_DLQ_WRITTEN_TOTAL: AtomicU64 = AtomicU64::new(0);
+static PUSH_LAST_LATENCY_US: AtomicU64 = AtomicU64::new(0);
+
+/// Process-local self-telemetry snapshot for webhook/OTLP delivery health.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PushTelemetryStats {
+    pub delivered_total: u64,
+    pub dropped_total: u64,
+    pub dlq_written_total: u64,
+    pub last_latency_us: u64,
+}
+
+#[must_use]
+pub fn push_telemetry_snapshot() -> PushTelemetryStats {
+    PushTelemetryStats {
+        delivered_total: PUSH_DELIVERED_TOTAL.load(Ordering::Relaxed),
+        dropped_total: PUSH_DROPPED_TOTAL.load(Ordering::Relaxed),
+        dlq_written_total: PUSH_DLQ_WRITTEN_TOTAL.load(Ordering::Relaxed),
+        last_latency_us: PUSH_LAST_LATENCY_US.load(Ordering::Relaxed),
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PushDlqRecord {
+    ts: String,
+    sink: String,
+    endpoint: String,
+    event_type: String,
+    seq: u64,
+    reason: String,
+}
+
+fn append_push_dlq(
+    out_dir: &Path,
+    sink: &str,
+    endpoint: &str,
+    event_type: &str,
+    seq: u64,
+    reason: &str,
+) {
+    let dlq_path = OutPaths::new(out_dir)
+        .analytics_dir()
+        .join("push-dlq.jsonl");
+    let store = RollingStore::<PushDlqRecord>::new(&dlq_path, 500);
+    let rec = PushDlqRecord {
+        ts: now_iso_utc(),
+        sink: sink.to_owned(),
+        endpoint: maint_core::redaction::redact_text_cow(endpoint).into_owned(),
+        event_type: event_type.to_owned(),
+        seq,
+        reason: reason.to_owned(),
+    };
+    if store.append_serialized_capped(&rec).is_ok() {
+        PUSH_DLQ_WRITTEN_TOTAL.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+fn post_with_bounded_retry(
+    url: &str,
+    body: &str,
+    headers: Option<&str>,
+    timeout_ms: i32,
+    http_pol: &maint_core::config::HttpClientPolicyCfg,
+) -> std::result::Result<u32, String> {
+    let mut last_err = String::new();
+    for attempt in 0..2u8 {
+        let t0 = Instant::now();
+        match maint_win32::winhttp_post_json(url, None, body, headers, timeout_ms, http_pol) {
+            Ok(resp) => {
+                PUSH_LAST_LATENCY_US.store(t0.elapsed().as_micros() as u64, Ordering::Relaxed);
+                if (200..300).contains(&resp.status) {
+                    return Ok(resp.status);
+                }
+                last_err = format!("http_{}", resp.status);
+                if resp.status < 500 && resp.status != 429 {
+                    break;
+                }
+            }
+            Err(e) => {
+                PUSH_LAST_LATENCY_US.store(t0.elapsed().as_micros() as u64, Ordering::Relaxed);
+                last_err = format!("transport_err:{e}");
+            }
+        }
+        if attempt == 0 {
+            std::thread::sleep(Duration::from_millis(150));
+        }
+    }
+    Err(last_err)
+}
 
 static PROCESS_PUSH_SEQS: OnceLock<Mutex<FastHashMap<String, u64>>> = OnceLock::new();
 
@@ -201,16 +297,21 @@ fn dispatch_cloud_event_and_sinks(
                     continue;
                 }
                 wh_att += 1;
-                if let Ok(resp) = maint_win32::winhttp_post_json(
+                match post_with_bounded_retry(
                     wh.url.trim(),
-                    None,
                     &body,
                     Some("Content-Type: application/cloudevents+json; charset=utf-8\r\n"),
                     wh.timeout_ms.clamp(1, 30_000) as i32,
                     &http_pol,
-                ) && (200..300).contains(&resp.status)
-                {
-                    wh_ok += 1;
+                ) {
+                    Ok(_) => {
+                        wh_ok += 1;
+                        PUSH_DELIVERED_TOTAL.fetch_add(1, Ordering::Relaxed);
+                    }
+                    Err(reason) => {
+                        PUSH_DROPPED_TOTAL.fetch_add(1, Ordering::Relaxed);
+                        append_push_dlq(out_dir, "webhook", wh.url.trim(), &ce_type, seq, &reason);
+                    }
                 }
             }
         }
@@ -232,16 +333,21 @@ fn dispatch_cloud_event_and_sinks(
                             tok.trim()
                         )
                     });
-                if let Ok(resp) = maint_win32::winhttp_post_json(
+                match post_with_bounded_retry(
                     ep.url.trim(),
-                    None,
                     &otlp_body,
                     bearer_hdr.as_deref(),
                     ep.timeout_ms.clamp(1, 30_000) as i32,
                     &http_pol,
-                ) && (200..300).contains(&resp.status)
-                {
-                    otlp_ok += 1;
+                ) {
+                    Ok(_) => {
+                        otlp_ok += 1;
+                        PUSH_DELIVERED_TOTAL.fetch_add(1, Ordering::Relaxed);
+                    }
+                    Err(reason) => {
+                        PUSH_DROPPED_TOTAL.fetch_add(1, Ordering::Relaxed);
+                        append_push_dlq(out_dir, "otlp", ep.url.trim(), &ce_type, seq, &reason);
+                    }
                 }
             }
         }

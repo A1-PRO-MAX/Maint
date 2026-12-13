@@ -1,0 +1,305 @@
+//! Bounded in-memory MCP `2025-11-25` Tasks runtime (`tasks/get`, `tasks/result`, `tasks/list`, `tasks/cancel`).
+
+use super::{DispatchErr, McpExposureContext, dispatch_tool_call, tool_resource_link};
+use maint_core::exec_ctx::{ExecutionContext, ExposurePolicy};
+use maint_protocol::{format_mcp_tool_call_err, format_mcp_tool_call_ok};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+const MAX_TASKS_RETAINED: usize = 32;
+const MAX_CONCURRENT_TASK_WORKERS: usize = 4;
+const DEFAULT_TASK_TTL_MS: u64 = 300_000;
+const MAX_TASK_TTL_MS: u64 = 900_000;
+const DEFAULT_POLL_INTERVAL_MS: u64 = 1_000;
+
+struct TaskRecord {
+    task_id: String,
+    tool_name: String,
+    status: String,
+    status_message: String,
+    created_at: String,
+    last_updated_at: String,
+    ttl_ms: u64,
+    created_instant: Instant,
+    cancel_flag: Arc<AtomicBool>,
+    result_payload: Option<Value>,
+}
+
+impl TaskRecord {
+    fn to_wire_json(&self) -> Value {
+        json!({
+            "taskId": self.task_id,
+            "status": self.status,
+            "statusMessage": self.status_message,
+            "createdAt": self.created_at,
+            "lastUpdatedAt": self.last_updated_at,
+            "ttl": self.ttl_ms,
+            "pollInterval": DEFAULT_POLL_INTERVAL_MS,
+            "_meta": {
+                "tool": self.tool_name
+            }
+        })
+    }
+
+    fn is_terminal(&self) -> bool {
+        matches!(self.status.as_str(), "completed" | "failed" | "cancelled")
+    }
+}
+
+struct McpTaskRegistry {
+    tasks: Mutex<BTreeMap<String, TaskRecord>>,
+    active_workers: AtomicUsize,
+}
+
+impl McpTaskRegistry {
+    fn new() -> Self {
+        Self {
+            tasks: Mutex::new(BTreeMap::new()),
+            active_workers: AtomicUsize::new(0),
+        }
+    }
+
+    fn prune_locked(map: &mut BTreeMap<String, TaskRecord>) {
+        let now = Instant::now();
+        map.retain(|_, rec| {
+            !rec.is_terminal()
+                || now.duration_since(rec.created_instant)
+                    < Duration::from_millis(rec.ttl_ms.max(10_000))
+        });
+        while map.len() >= MAX_TASKS_RETAINED {
+            let oldest = map
+                .iter()
+                .filter(|(_, r)| r.is_terminal())
+                .min_by_key(|(_, r)| r.created_instant)
+                .map(|(k, _)| k.clone())
+                .or_else(|| {
+                    map.iter()
+                        .min_by_key(|(_, r)| r.created_instant)
+                        .map(|(k, _)| k.clone())
+                });
+            let Some(k) = oldest else {
+                break;
+            };
+            map.remove(&k);
+        }
+    }
+}
+
+fn global_task_registry() -> &'static Arc<McpTaskRegistry> {
+    static REG: OnceLock<Arc<McpTaskRegistry>> = OnceLock::new();
+    REG.get_or_init(|| Arc::new(McpTaskRegistry::new()))
+}
+
+/// Enqueue a bounded asynchronous MCP `2025-11-25` tool task and return `CreateTaskResult`.
+pub(super) fn spawn_mcp_tool_task(
+    tool_name: &str,
+    args: &Value,
+    main_dir: &Path,
+    out_dir: &Path,
+    ctx: McpExposureContext,
+    ttl_ms: Option<u64>,
+) -> std::result::Result<Value, (i64, String)> {
+    let reg = Arc::clone(global_task_registry());
+    let cur = reg.active_workers.fetch_add(1, Ordering::AcqRel);
+    if cur >= MAX_CONCURRENT_TASK_WORKERS {
+        reg.active_workers.fetch_sub(1, Ordering::AcqRel);
+        return Err((
+            -32001,
+            format!(
+                "MCP async task capacity exhausted (max {MAX_CONCURRENT_TASK_WORKERS} concurrent tasks)"
+            ),
+        ));
+    }
+
+    let task_id = maint_core::new_op_id("mcptask");
+    let now_iso = maint_core::now_iso_utc();
+    let eff_ttl = ttl_ms
+        .unwrap_or(DEFAULT_TASK_TTL_MS)
+        .clamp(5_000, MAX_TASK_TTL_MS);
+    let cancel_flag = Arc::new(AtomicBool::new(false));
+    let record = TaskRecord {
+        task_id: task_id.clone(),
+        tool_name: tool_name.to_owned(),
+        status: "working".to_owned(),
+        status_message: format!("Executing `{tool_name}` asynchronously"),
+        created_at: now_iso.clone(),
+        last_updated_at: now_iso,
+        ttl_ms: eff_ttl,
+        created_instant: Instant::now(),
+        cancel_flag: Arc::clone(&cancel_flag),
+        result_payload: None,
+    };
+    let wire = record.to_wire_json();
+
+    if let Ok(mut map) = reg.tasks.lock() {
+        McpTaskRegistry::prune_locked(&mut map);
+        map.insert(task_id.clone(), record);
+    } else {
+        reg.active_workers.fetch_sub(1, Ordering::AcqRel);
+        return Err((-32603, "task registry lock poisoned".to_owned()));
+    }
+
+    let tname_owned = tool_name.to_owned();
+    let args_owned = args.clone();
+    let main_owned: PathBuf = main_dir.to_path_buf();
+    let out_owned: PathBuf = out_dir.to_path_buf();
+    let tid_worker = task_id.clone();
+    let reg_worker = Arc::clone(&reg);
+
+    let spawn_res = std::thread::Builder::new()
+        .name("maint-mcp-task".to_owned())
+        .stack_size(512 * 1024)
+        .spawn(move || {
+            let mut exec_ctx = ExecutionContext::enter(
+                Some(&tid_worker),
+                Some(&tid_worker),
+                Some(Arc::clone(&cancel_flag)),
+                ExposurePolicy::default(),
+                None,
+            );
+            let call_res = dispatch_tool_call(
+                &tname_owned,
+                &args_owned,
+                &main_owned,
+                &out_owned,
+                &ctx,
+                &mut exec_ctx,
+            );
+            let done_iso = maint_core::now_iso_utc();
+            if let Ok(mut map) = reg_worker.tasks.lock()
+                && let Some(rec) = map.get_mut(&tid_worker)
+            {
+                rec.last_updated_at = done_iso.clone();
+                if cancel_flag.load(Ordering::Acquire) || rec.status == "cancelled" {
+                    rec.status = "cancelled".to_owned();
+                    rec.status_message = "Task cancelled by client".to_owned();
+                } else {
+                    match call_res {
+                        Ok(raw) => {
+                            let link = tool_resource_link(&tname_owned, &args_owned);
+                            rec.status = "completed".to_owned();
+                            rec.status_message = "Completed".to_owned();
+                            rec.result_payload =
+                                Some(format_mcp_tool_call_ok(raw, link, &done_iso));
+                        }
+                        Err(DispatchErr::Tool(env)) => {
+                            rec.status = "completed".to_owned();
+                            rec.status_message = "Completed with tool error envelope".to_owned();
+                            rec.result_payload = Some(format_mcp_tool_call_err(*env.0));
+                        }
+                        Err(DispatchErr::Protocol(code, msg)) => {
+                            rec.status = "failed".to_owned();
+                            rec.status_message = format!("RPC {code}: {msg}");
+                            rec.result_payload = Some(json!({
+                                "isError": true,
+                                "content": [{ "type": "text", "text": msg }],
+                                "structuredContent": { "ok": false, "code": code, "message": msg }
+                            }));
+                        }
+                    }
+                }
+            }
+            reg_worker.active_workers.fetch_sub(1, Ordering::AcqRel);
+        });
+
+    if let Err(e) = spawn_res {
+        reg.active_workers.fetch_sub(1, Ordering::AcqRel);
+        if let Ok(mut map) = reg.tasks.lock() {
+            map.remove(&task_id);
+        }
+        return Err((-32603, format!("failed to spawn MCP task worker: {e}")));
+    }
+
+    Ok(json!({ "task": wire }))
+}
+
+pub(super) fn get_mcp_task(task_id: &str) -> std::result::Result<Value, (i64, String)> {
+    let reg = global_task_registry();
+    let Ok(mut map) = reg.tasks.lock() else {
+        return Err((-32603, "task registry lock poisoned".to_owned()));
+    };
+    McpTaskRegistry::prune_locked(&mut map);
+    let Some(rec) = map.get(task_id) else {
+        return Err((-32602, format!("unknown or expired taskId `{task_id}`")));
+    };
+    Ok(rec.to_wire_json())
+}
+
+pub(super) fn get_mcp_task_result(task_id: &str) -> std::result::Result<Value, (i64, String)> {
+    let reg = global_task_registry();
+    let Ok(mut map) = reg.tasks.lock() else {
+        return Err((-32603, "task registry lock poisoned".to_owned()));
+    };
+    McpTaskRegistry::prune_locked(&mut map);
+    let Some(rec) = map.get(task_id) else {
+        return Err((-32602, format!("unknown or expired taskId `{task_id}`")));
+    };
+    if !rec.is_terminal() {
+        return Err((
+            -32002,
+            format!(
+                "task `{task_id}` is still `{}` (poll via tasks/get)",
+                rec.status
+            ),
+        ));
+    }
+    if rec.status == "cancelled" {
+        return Err((-32003, format!("task `{task_id}` was cancelled")));
+    }
+    let mut payload = rec.result_payload.clone().unwrap_or_else(|| json!({}));
+    if let Some(obj) = payload.as_object_mut() {
+        obj.insert(
+            "_meta".to_owned(),
+            json!({
+                "io.modelcontextprotocol/related-task": { "taskId": task_id }
+            }),
+        );
+    }
+    Ok(payload)
+}
+
+pub(super) fn list_mcp_tasks(cursor: Option<&str>) -> std::result::Result<Value, (i64, String)> {
+    let reg = global_task_registry();
+    let Ok(mut map) = reg.tasks.lock() else {
+        return Err((-32603, "task registry lock poisoned".to_owned()));
+    };
+    McpTaskRegistry::prune_locked(&mut map);
+    let items: Vec<Value> = map.values().map(TaskRecord::to_wire_json).collect();
+    let (page, next_cursor) = maint_protocol::paginate_mcp_array(Value::Array(items), cursor, 20)
+        .map_err(|e| (-32602, e))?;
+    let mut out = json!({ "tasks": page });
+    if let Some(nc) = next_cursor
+        && let Some(obj) = out.as_object_mut()
+    {
+        obj.insert("nextCursor".to_owned(), Value::String(nc));
+    }
+    Ok(out)
+}
+
+pub(super) fn cancel_mcp_task(task_id: &str) -> std::result::Result<Value, (i64, String)> {
+    let reg = global_task_registry();
+    let Ok(mut map) = reg.tasks.lock() else {
+        return Err((-32603, "task registry lock poisoned".to_owned()));
+    };
+    let Some(rec) = map.get_mut(task_id) else {
+        return Err((-32602, format!("unknown or expired taskId `{task_id}`")));
+    };
+    if rec.is_terminal() {
+        return Err((
+            -32602,
+            format!(
+                "cannot cancel terminal task `{task_id}` (status={})",
+                rec.status
+            ),
+        ));
+    }
+    rec.cancel_flag.store(true, Ordering::Release);
+    rec.status = "cancelled".to_owned();
+    rec.status_message = "Cancelled by client via tasks/cancel".to_owned();
+    rec.last_updated_at = maint_core::now_iso_utc();
+    Ok(rec.to_wire_json())
+}

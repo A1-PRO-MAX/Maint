@@ -8,8 +8,8 @@ pub mod wire_standards;
 
 pub use aggregator::compute_telemetry_digest;
 pub use push::{
-    PushDispatchOutcome, emit_lifecycle_cloud_event, emit_telemetry_push_event,
-    read_latest_push_seq, read_push_stream_since,
+    PushDispatchOutcome, PushTelemetryStats, emit_lifecycle_cloud_event, emit_telemetry_push_event,
+    push_telemetry_snapshot, read_latest_push_seq, read_push_stream_since,
 };
 pub use push_bus::{
     PushBusRuntime, PushRuntimeState, build_open_bus_discovery_payload, filter_curves_by_domain,
@@ -27,9 +27,10 @@ pub use types::{
 };
 pub use window::{ComputedWindowBounds, bucket_key_for_dt, resolve_digest_window};
 pub use wire_standards::{
-    TELEMETRY_JSON_SCHEMA_2020_12_STR, build_otlp_logs_json, build_otlp_metrics_json,
-    build_telemetry_asyncapi_3_0, build_telemetry_asyncapi_3_0_with,
-    build_telemetry_json_schema_2020_12, render_openmetrics_1_0, telemetry_json_schema_2020_12_raw,
+    TELEMETRY_JSON_SCHEMA_2020_12_STR, build_otlp_latency_histogram, build_otlp_logs_json,
+    build_otlp_metrics_json, build_otlp_traces_json, build_telemetry_asyncapi_3_0,
+    build_telemetry_asyncapi_3_0_with, build_telemetry_json_schema_2020_12, render_openmetrics_1_0,
+    telemetry_json_schema_2020_12_raw,
 };
 
 #[cfg(test)]

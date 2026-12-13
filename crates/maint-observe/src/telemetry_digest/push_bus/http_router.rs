@@ -524,6 +524,7 @@ pub(super) fn handle_http_conn(
     let mut host_header: Option<String> = None;
     let mut accept_header: Option<String> = None;
     let mut mcp_session_header: Option<String> = None;
+    let mut mcp_proto_ver_header: Option<String> = None;
     let mut trace_header: Option<String> = None;
     let mut op_header: Option<String> = None;
     for ln in lines {
@@ -543,6 +544,8 @@ pub(super) fn handle_http_conn(
                 accept_header = Some(v.trim().to_owned());
             } else if k.eq_ignore_ascii_case("mcp-session-id") {
                 mcp_session_header = Some(v.trim().to_owned());
+            } else if k.eq_ignore_ascii_case("mcp-protocol-version") {
+                mcp_proto_ver_header = Some(v.trim().to_owned());
             } else if k.eq_ignore_ascii_case("x-trace-id") {
                 let s = v.trim();
                 if !s.is_empty() {
@@ -618,7 +621,7 @@ pub(super) fn handle_http_conn(
         return;
     }
     let method_allowed = match path {
-        "/mcp" => matches!(method, "POST" | "DELETE"),
+        "/mcp" => matches!(method, "GET" | "POST" | "DELETE"),
         _ => method == "GET",
     };
     if !method_allowed {
@@ -668,6 +671,38 @@ pub(super) fn handle_http_conn(
     }
 
     if path == "/mcp" {
+        if let Some(ref proto_v) = mcp_proto_ver_header
+            && !proto_v.is_empty()
+            && !maint_protocol::SUPPORTED_MCP_VERSIONS.contains(&proto_v.as_str())
+        {
+            shared.http_rejected_total.fetch_add(1, Ordering::Relaxed);
+            write_http_err_json(
+                &mut stream,
+                "400 Bad Request",
+                "E_UNSUPPORTED_MCP_VERSION",
+                "unsupported_mcp_protocol_version",
+                cors_origin,
+            );
+            return;
+        }
+        if method == "GET" {
+            let wants_sse = accept_header
+                .as_deref()
+                .is_some_and(|a| a.to_ascii_lowercase().contains("text/event-stream"));
+            if !wants_sse {
+                shared.http_rejected_total.fetch_add(1, Ordering::Relaxed);
+                write_http_err_json(
+                    &mut stream,
+                    "406 Not Acceptable",
+                    "E_ACCEPT_SSE_REQUIRED",
+                    "get_mcp_requires_accept_text_event_stream",
+                    cors_origin,
+                );
+                return;
+            }
+            serve_sse_stream(stream, shared, stop, last_event_id, cors_origin, &[], false);
+            return;
+        }
         if method == "DELETE" {
             if let Some(ref sid) = mcp_session_header
                 && let Ok(mut map) = shared.mcp_sessions.lock()
@@ -1185,6 +1220,23 @@ pub(super) fn handle_http_conn(
                 .unwrap_or(200)
                 .clamp(1, 500);
             let payload = wire_standards::build_otlp_logs_json(
+                &shared.out_dir,
+                &shared.main_dir,
+                hours,
+                limit,
+            );
+            write_json_response(&mut stream, "200 OK", &payload, cors_origin);
+        }
+        "/v1/otlp/traces" => {
+            let hours = parse_query_param(target, "hours")
+                .and_then(|s| s.trim().parse::<i64>().ok())
+                .unwrap_or(24)
+                .clamp(1, 24 * 30);
+            let limit = parse_query_param(target, "limit")
+                .and_then(|s| s.trim().parse::<usize>().ok())
+                .unwrap_or(100)
+                .clamp(1, 256);
+            let payload = wire_standards::build_otlp_traces_json(
                 &shared.out_dir,
                 &shared.main_dir,
                 hours,

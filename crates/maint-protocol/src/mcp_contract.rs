@@ -391,6 +391,15 @@ fn cached_base_tool_schema(raw: &str) -> Value {
                     canonical_tool_output_schema(&tname),
                 );
             }
+            if matches!(
+                tname.as_str(),
+                "maint_observe"
+                    | "maint_remediate"
+                    | "maint_storage_policy"
+                    | "maint_control_plane"
+            ) {
+                obj.insert("execution".to_owned(), json!({ "taskSupport": "optional" }));
+            }
         }
         tool
     };
@@ -1433,6 +1442,35 @@ pub fn negotiate_mcp_protocol_version(requested: &str) -> &'static str {
         .unwrap_or(SUPPORTED_MCP_VERSIONS[0])
 }
 
+/// Paginate a JSON array using opaque MCP `cursor` (`off:<usize>`) and `page_size`.
+/// When `cursor` is `None` and the array fits within `page_size`, returns the full array with `nextCursor: None`.
+pub fn paginate_mcp_array(
+    items: Value,
+    cursor: Option<&str>,
+    page_size: usize,
+) -> std::result::Result<(Value, Option<String>), String> {
+    let Value::Array(vec) = items else {
+        return Ok((items, None));
+    };
+    let eff_page = page_size.max(1);
+    let offset = match cursor.map(str::trim).filter(|s| !s.is_empty()) {
+        None => 0usize,
+        Some(raw) => raw
+            .strip_prefix("off:")
+            .and_then(|n| n.parse::<usize>().ok())
+            .ok_or_else(|| format!("invalid pagination cursor `{raw}`"))?,
+    };
+    if offset == 0 && vec.len() <= eff_page {
+        return Ok((Value::Array(vec), None));
+    }
+    if offset >= vec.len() {
+        return Ok((Value::Array(Vec::new()), None));
+    }
+    let end = offset.saturating_add(eff_page).min(vec.len());
+    let next = (end < vec.len()).then(|| format!("off:{end}"));
+    Ok((Value::Array(vec[offset..end].to_vec()), next))
+}
+
 /// Filter and optionally compact a borrowed MCP `tools/list` array without cloning excluded tools or stripped schemas.
 pub fn filter_mcp_tools_ref(
     tools: &Value,
@@ -1590,6 +1628,7 @@ pub type McpToolCallResult =
 /// Transport-neutral MCP server backend implemented by stdio `maint mcp-serve` and Open Bus `POST /mcp`.
 pub trait McpBackendEngine {
     fn initialize_result(&mut self, negotiated_version: &str) -> Value;
+    fn capture_client_capabilities(&mut self, _caps: &Value) {}
     fn set_log_level(&mut self, _level: &str) -> std::result::Result<(), (i64, String)> {
         Ok(())
     }
@@ -1605,6 +1644,49 @@ pub trait McpBackendEngine {
         args: &Value,
     ) -> McpToolCallResult {
         self.call_tool(name, args)
+    }
+    fn call_tool_as_task(
+        &mut self,
+        _name: &str,
+        _args: &Value,
+        _ttl_ms: Option<u64>,
+    ) -> std::result::Result<Value, (i64, String)> {
+        Err((
+            -32601,
+            "tasks augmentation not supported on this transport".to_owned(),
+        ))
+    }
+    fn task_get(&mut self, _task_id: &str) -> std::result::Result<Value, (i64, String)> {
+        Err((
+            -32601,
+            "tasks/get not supported on this transport".to_owned(),
+        ))
+    }
+    fn task_result(&mut self, _task_id: &str) -> std::result::Result<Value, (i64, String)> {
+        Err((
+            -32601,
+            "tasks/result not supported on this transport".to_owned(),
+        ))
+    }
+    fn task_list(&mut self, _cursor: Option<&str>) -> std::result::Result<Value, (i64, String)> {
+        Err((
+            -32601,
+            "tasks/list not supported on this transport".to_owned(),
+        ))
+    }
+    fn task_cancel(&mut self, _task_id: &str) -> std::result::Result<Value, (i64, String)> {
+        Err((
+            -32601,
+            "tasks/cancel not supported on this transport".to_owned(),
+        ))
+    }
+    fn complete(
+        &mut self,
+        _ref_obj: &Value,
+        _arg_name: &str,
+        _arg_value: &str,
+    ) -> std::result::Result<Value, (i64, String)> {
+        Ok(json!({ "completion": { "values": [], "total": 0, "hasMore": false } }))
     }
     fn list_resources(&mut self) -> Value;
     fn list_resource_templates(&mut self) -> Value;
@@ -1653,6 +1735,9 @@ pub fn dispatch_mcp_jsonrpc_with_ctx(
                 .pointer("/params/protocolVersion")
                 .and_then(Value::as_str)
                 .unwrap_or("");
+            if let Some(caps) = req.pointer("/params/capabilities") {
+                backend.capture_client_capabilities(caps);
+            }
             let negotiated = negotiate_mcp_protocol_version(requested);
             rpc_ok(id, backend.initialize_result(negotiated))
         }
@@ -1683,13 +1768,26 @@ pub fn dispatch_mcp_jsonrpc_with_ctx(
                 .get("compact")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
+            let cursor = params.get("cursor").and_then(Value::as_str);
+            let page_size = params
+                .get("pageSize")
+                .and_then(Value::as_u64)
+                .map_or(64usize, |n| (n as usize).clamp(1, 64));
             let filtered_res = if let Some(arc_tools) = backend.list_tools_arc() {
                 filter_mcp_tools_ref(&arc_tools, cluster, compact)
             } else {
                 filter_mcp_tools(backend.list_tools(), cluster, compact)
             };
-            match filtered_res {
-                Ok(filtered) => rpc_ok(id, json!({ "tools": filtered })),
+            match filtered_res.and_then(|v| paginate_mcp_array(v, cursor, page_size)) {
+                Ok((page, next_cursor)) => {
+                    let mut out = json!({ "tools": page });
+                    if let Some(nc) = next_cursor
+                        && let Some(m) = out.as_object_mut()
+                    {
+                        m.insert("nextCursor".to_owned(), Value::String(nc));
+                    }
+                    rpc_ok(id, out)
+                }
                 Err(msg) => rpc_err(id, -32602, &msg),
             }
         }
@@ -1699,22 +1797,114 @@ pub fn dispatch_mcp_jsonrpc_with_ctx(
                 return Some(rpc_err(id, -32602, "missing params.name"));
             };
             let targs = params.get("arguments").unwrap_or(&Value::Null);
-            match backend.call_tool_with_ctx(ctx, tname, targs) {
-                Ok((raw_payload, link_info)) => rpc_ok(
-                    id,
-                    format_mcp_tool_call_ok(raw_payload, link_info, timestamp_iso),
-                ),
-                Err(McpToolCallErr::Protocol(code, msg)) => {
-                    rpc_err(id, code, redact_text_cow(&msg).as_ref())
+            if let Some(task_spec) = params.get("task").and_then(Value::as_object) {
+                let ttl_ms = task_spec.get("ttl").and_then(Value::as_u64);
+                match backend.call_tool_as_task(tname, targs, ttl_ms) {
+                    Ok(created) => rpc_ok(id, created),
+                    Err((code, msg)) => rpc_err(id, code, &msg),
                 }
-                Err(McpToolCallErr::Envelope(env)) => rpc_ok(id, format_mcp_tool_call_err(*env)),
+            } else {
+                match backend.call_tool_with_ctx(ctx, tname, targs) {
+                    Ok((raw_payload, link_info)) => rpc_ok(
+                        id,
+                        format_mcp_tool_call_ok(raw_payload, link_info, timestamp_iso),
+                    ),
+                    Err(McpToolCallErr::Protocol(code, msg)) => {
+                        rpc_err(id, code, redact_text_cow(&msg).as_ref())
+                    }
+                    Err(McpToolCallErr::Envelope(env)) => {
+                        rpc_ok(id, format_mcp_tool_call_err(*env))
+                    }
+                }
             }
         }
-        "resources/list" => rpc_ok(id, json!({ "resources": backend.list_resources() })),
-        "resources/templates/list" => rpc_ok(
-            id,
-            json!({ "resourceTemplates": backend.list_resource_templates() }),
-        ),
+        "tasks/get" => {
+            let Some(tid) = req.pointer("/params/taskId").and_then(Value::as_str) else {
+                return Some(rpc_err(id, -32602, "missing params.taskId"));
+            };
+            match backend.task_get(tid) {
+                Ok(val) => rpc_ok(id, val),
+                Err((code, msg)) => rpc_err(id, code, &msg),
+            }
+        }
+        "tasks/result" => {
+            let Some(tid) = req.pointer("/params/taskId").and_then(Value::as_str) else {
+                return Some(rpc_err(id, -32602, "missing params.taskId"));
+            };
+            match backend.task_result(tid) {
+                Ok(val) => rpc_ok(id, val),
+                Err((code, msg)) => rpc_err(id, code, &msg),
+            }
+        }
+        "tasks/list" => {
+            let cursor = req.pointer("/params/cursor").and_then(Value::as_str);
+            match backend.task_list(cursor) {
+                Ok(val) => rpc_ok(id, val),
+                Err((code, msg)) => rpc_err(id, code, &msg),
+            }
+        }
+        "tasks/cancel" => {
+            let Some(tid) = req.pointer("/params/taskId").and_then(Value::as_str) else {
+                return Some(rpc_err(id, -32602, "missing params.taskId"));
+            };
+            match backend.task_cancel(tid) {
+                Ok(val) => rpc_ok(id, val),
+                Err((code, msg)) => rpc_err(id, code, &msg),
+            }
+        }
+        "completion/complete" => {
+            let params = req.get("params").unwrap_or(&Value::Null);
+            let ref_obj = params.get("ref").unwrap_or(&Value::Null);
+            let Some(arg_name) = params.pointer("/argument/name").and_then(Value::as_str) else {
+                return Some(rpc_err(id, -32602, "missing params.argument.name"));
+            };
+            let arg_value = params
+                .pointer("/argument/value")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            match backend.complete(ref_obj, arg_name, arg_value) {
+                Ok(val) => rpc_ok(id, val),
+                Err((code, msg)) => rpc_err(id, code, &msg),
+            }
+        }
+        "resources/list" => {
+            let cursor = req.pointer("/params/cursor").and_then(Value::as_str);
+            let page_size = req
+                .pointer("/params/pageSize")
+                .and_then(Value::as_u64)
+                .map_or(64usize, |n| (n as usize).clamp(1, 64));
+            match paginate_mcp_array(backend.list_resources(), cursor, page_size) {
+                Ok((page, next_cursor)) => {
+                    let mut out = json!({ "resources": page });
+                    if let Some(nc) = next_cursor
+                        && let Some(m) = out.as_object_mut()
+                    {
+                        m.insert("nextCursor".to_owned(), Value::String(nc));
+                    }
+                    rpc_ok(id, out)
+                }
+                Err(msg) => rpc_err(id, -32602, &msg),
+            }
+        }
+        "resources/templates/list" => {
+            let cursor = req.pointer("/params/cursor").and_then(Value::as_str);
+            let page_size = req
+                .pointer("/params/pageSize")
+                .and_then(Value::as_u64)
+                .map_or(64usize, |n| (n as usize).clamp(1, 64));
+            match paginate_mcp_array(backend.list_resource_templates(), cursor, page_size) {
+                Ok((page, next_cursor)) => {
+                    let mut out = json!({ "resourceTemplates": page });
+                    if let Some(nc) = next_cursor
+                        && let Some(m) = out.as_object_mut()
+                    {
+                        m.insert("nextCursor".to_owned(), Value::String(nc));
+                    }
+                    rpc_ok(id, out)
+                }
+                Err(msg) => rpc_err(id, -32602, &msg),
+            }
+        }
         "resources/read" => {
             let Some(uri) = req.pointer("/params/uri").and_then(Value::as_str) else {
                 return Some(rpc_err(id, -32602, "missing params.uri"));
@@ -1742,7 +1932,25 @@ pub fn dispatch_mcp_jsonrpc_with_ctx(
                 Err((code, msg)) => rpc_err(id, code, &msg),
             }
         }
-        "prompts/list" => rpc_ok(id, json!({ "prompts": backend.list_prompts() })),
+        "prompts/list" => {
+            let cursor = req.pointer("/params/cursor").and_then(Value::as_str);
+            let page_size = req
+                .pointer("/params/pageSize")
+                .and_then(Value::as_u64)
+                .map_or(64usize, |n| (n as usize).clamp(1, 64));
+            match paginate_mcp_array(backend.list_prompts(), cursor, page_size) {
+                Ok((page, next_cursor)) => {
+                    let mut out = json!({ "prompts": page });
+                    if let Some(nc) = next_cursor
+                        && let Some(m) = out.as_object_mut()
+                    {
+                        m.insert("nextCursor".to_owned(), Value::String(nc));
+                    }
+                    rpc_ok(id, out)
+                }
+                Err(msg) => rpc_err(id, -32602, &msg),
+            }
+        }
         "prompts/get" => {
             let params = req.get("params").unwrap_or(&Value::Null);
             let Some(pname) = params.get("name").and_then(Value::as_str) else {

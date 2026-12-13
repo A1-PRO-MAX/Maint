@@ -436,3 +436,210 @@ fn staged_prod_docs_pass_docs_verify_in_clean_sandbox() {
         assert_eq!(r.status, "PASS");
     }
 }
+
+#[test]
+fn mcp_2025_11_25_tasks_completions_pagination_and_otlp_traces_work() {
+    let Ok(td) = tempfile::tempdir() else {
+        return;
+    };
+    let home = td.path().join("home");
+    let out_dir = td.path().join("out");
+    assert!(std::fs::create_dir_all(home.join("config")).is_ok());
+    assert!(std::fs::create_dir_all(&out_dir).is_ok());
+
+    let mut ctx = ExecutionContext::batch_readonly(None, None);
+    let init_resp = handle_jsonrpc_value_with_ctx(
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-11-25",
+                "capabilities": { "tasks": {}, "elicitation": { "form": {} } }
+            }
+        }),
+        &home,
+        &out_dir,
+        None,
+        None,
+        &mut ctx,
+    );
+    assert!(init_resp.is_some(), "missing initialize response");
+    let Some(init) = init_resp else {
+        return;
+    };
+    assert_eq!(
+        init.pointer("/result/protocolVersion")
+            .and_then(Value::as_str),
+        Some("2025-11-25")
+    );
+    assert!(init.pointer("/result/capabilities/completions").is_some());
+    assert!(
+        init.pointer("/result/capabilities/tasks/requests/tools/call")
+            .is_some()
+    );
+
+    // Verify full tools/list schema stays within token budget (<= 32 KiB) & supports pagination.
+    let list_all = handle_jsonrpc_value_with_ctx(
+        &json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {} }),
+        &home,
+        &out_dir,
+        Some(maint_ops::mcp::McpExposureProfile::Full),
+        None,
+        &mut ctx,
+    );
+    assert!(list_all.is_some(), "missing tools/list response");
+    let Some(all_val) = list_all else {
+        return;
+    };
+    let serialized_len = serde_json::to_string(&all_val).map_or(usize::MAX, |s| s.len());
+    assert!(
+        serialized_len <= 32 * 1024,
+        "tools/list schema exceeded 32 KiB budget: {serialized_len} bytes"
+    );
+
+    let page1 = handle_jsonrpc_value_with_ctx(
+        &json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/list", "params": { "pageSize": 2 } }),
+        &home,
+        &out_dir,
+        Some(maint_ops::mcp::McpExposureProfile::Full),
+        None,
+        &mut ctx,
+    );
+    assert_eq!(
+        page1
+            .as_ref()
+            .and_then(|v| v.pointer("/result/tools"))
+            .and_then(Value::as_array)
+            .map(Vec::len),
+        Some(2)
+    );
+    let next_cur = page1
+        .as_ref()
+        .and_then(|v| v.pointer("/result/nextCursor"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    assert_eq!(next_cur, "off:2");
+
+    // Verify completion/complete for config domain prefix.
+    let comp = handle_jsonrpc_value_with_ctx(
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "completion/complete",
+            "params": {
+                "ref": { "type": "ref/resource", "uri": "maint://config/domain/{domain}" },
+                "argument": { "name": "domain", "value": "net" }
+            }
+        }),
+        &home,
+        &out_dir,
+        None,
+        None,
+        &mut ctx,
+    );
+    let vals = comp
+        .as_ref()
+        .and_then(|v| v.pointer("/result/completion/values"))
+        .and_then(Value::as_array);
+    assert!(vals.is_some_and(|a| a.iter().any(|x| x.as_str() == Some("network"))));
+
+    // Verify MCP 2025-11-25 async task lifecycle (tools/call with params.task -> tasks/get -> tasks/result).
+    let created = handle_jsonrpc_value_with_ctx(
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "tools/call",
+            "params": {
+                "name": "maint_control_plane",
+                "arguments": { "action": "config.inventory" },
+                "task": { "ttl": 30000 }
+            }
+        }),
+        &home,
+        &out_dir,
+        Some(maint_ops::mcp::McpExposureProfile::Standard),
+        None,
+        &mut ctx,
+    );
+    let tid = created
+        .as_ref()
+        .and_then(|v| v.pointer("/result/task/taskId"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    assert!(
+        tid.starts_with("mcptask-"),
+        "unexpected taskId: {created:?}"
+    );
+
+    let mut finished = false;
+    for _ in 0..40 {
+        let st = handle_jsonrpc_value_with_ctx(
+            &json!({ "jsonrpc": "2.0", "id": 6, "method": "tasks/get", "params": { "taskId": tid } }),
+            &home,
+            &out_dir,
+            None,
+            None,
+            &mut ctx,
+        );
+        if st
+            .as_ref()
+            .and_then(|v| v.pointer("/result/status"))
+            .and_then(Value::as_str)
+            == Some("completed")
+        {
+            finished = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    assert!(finished, "async MCP task did not complete within 1s");
+
+    let tres = handle_jsonrpc_value_with_ctx(
+        &json!({ "jsonrpc": "2.0", "id": 7, "method": "tasks/result", "params": { "taskId": tid } }),
+        &home,
+        &out_dir,
+        None,
+        None,
+        &mut ctx,
+    );
+    assert_eq!(
+        tres.as_ref()
+            .and_then(|v| v.pointer("/result/structuredContent/ok"))
+            .and_then(Value::as_bool),
+        Some(true)
+    );
+
+    // Verify OTLP latency histogram & traces JSON contract.
+    let hist = maint_observe::telemetry_digest::build_otlp_latency_histogram(
+        "maint.audit.duration",
+        "Audit latency",
+        &[
+            (
+                12.5,
+                Some("0123456789abcdef0123456789abcdef"),
+                Some("0123456789abcdef"),
+            ),
+            (120.0, None, None),
+        ],
+        "1000",
+        "2000",
+    );
+    assert_eq!(
+        hist.pointer("/histogram/dataPoints/0/count")
+            .and_then(Value::as_str),
+        Some("2")
+    );
+    assert!(
+        hist.pointer("/histogram/dataPoints/0/exemplars/0/traceId")
+            .is_some()
+    );
+
+    let traces = maint_observe::telemetry_digest::build_otlp_traces_json(&out_dir, &home, 24, 20);
+    assert!(
+        traces
+            .pointer("/resourceSpans/0/scopeSpans/0/spans")
+            .is_some()
+    );
+}

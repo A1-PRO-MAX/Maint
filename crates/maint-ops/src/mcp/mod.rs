@@ -81,6 +81,7 @@ mod dispatch;
 mod handlers_config;
 mod handlers_ops;
 mod resources;
+mod tasks;
 
 use dispatch::dispatch_tool_call;
 use handlers_config::{
@@ -634,6 +635,12 @@ impl McpBackendEngine for McpControlBackend<'_> {
                 "tools": { "listChanged": true },
                 "resources": { "subscribe": true, "listChanged": true },
                 "prompts": { "listChanged": false },
+                "completions": {},
+                "tasks": {
+                    "list": {},
+                    "cancel": {},
+                    "requests": { "tools": { "call": {} } }
+                },
                 "logging": {}
             },
             "serverInfo": {
@@ -691,6 +698,139 @@ impl McpBackendEngine for McpControlBackend<'_> {
             Err(DispatchErr::Protocol(code, msg)) => Err(McpToolCallErr::Protocol(code, msg)),
             Err(DispatchErr::Tool(ToolRpcErr(env))) => Err(McpToolCallErr::Envelope(env)),
         }
+    }
+
+    fn call_tool_as_task(
+        &mut self,
+        name: &str,
+        args: &Value,
+        ttl_ms: Option<u64>,
+    ) -> std::result::Result<Value, (i64, String)> {
+        let ctx = *self.get_ctx();
+        tasks::spawn_mcp_tool_task(name, args, self.main_dir, self.out_dir, ctx, ttl_ms)
+    }
+
+    fn task_get(&mut self, task_id: &str) -> std::result::Result<Value, (i64, String)> {
+        tasks::get_mcp_task(task_id)
+    }
+
+    fn task_result(&mut self, task_id: &str) -> std::result::Result<Value, (i64, String)> {
+        tasks::get_mcp_task_result(task_id)
+    }
+
+    fn task_list(&mut self, cursor: Option<&str>) -> std::result::Result<Value, (i64, String)> {
+        tasks::list_mcp_tasks(cursor)
+    }
+
+    fn task_cancel(&mut self, task_id: &str) -> std::result::Result<Value, (i64, String)> {
+        tasks::cancel_mcp_task(task_id)
+    }
+
+    fn complete(
+        &mut self,
+        _ref_obj: &Value,
+        arg_name: &str,
+        arg_value: &str,
+    ) -> std::result::Result<Value, (i64, String)> {
+        let prefix = arg_value.trim().to_ascii_lowercase();
+        let mut candidates: Vec<String> = match arg_name.trim() {
+            "target" => vec![
+                "policy",
+                "network",
+                "observability",
+                "catalog-overrides",
+                "third-party-extensions",
+                "clean",
+                "autogc",
+                "dedup",
+                "sessions",
+                "all",
+            ]
+            .into_iter()
+            .map(ToOwned::to_owned)
+            .collect(),
+            "domain" => vec![
+                "core_host",
+                "storage_gc",
+                "network",
+                "observability_logs",
+                "daemon_runtime",
+                "sessions_memory",
+                "governance_ssot",
+                "user_extensions",
+            ]
+            .into_iter()
+            .map(ToOwned::to_owned)
+            .collect(),
+            "kind" => vec!["logs", "memcache", "gc", "sessions", "digest"]
+                .into_iter()
+                .map(ToOwned::to_owned)
+                .collect(),
+            "section" => vec![
+                "summary",
+                "agent",
+                "trace",
+                "kpis",
+                "curves",
+                "openmetrics",
+                "otlp",
+                "schema",
+                "health",
+            ]
+            .into_iter()
+            .map(ToOwned::to_owned)
+            .collect(),
+            "scope" => vec!["Quick", "Full", "Security", "Network", "Context"]
+                .into_iter()
+                .map(ToOwned::to_owned)
+                .collect(),
+            "component" => vec![
+                "audit",
+                "governor",
+                "autogc",
+                "clean",
+                "config",
+                "maintd-user",
+                "maintd-sys",
+                "uac-worker",
+            ]
+            .into_iter()
+            .map(ToOwned::to_owned)
+            .collect(),
+            "id" => {
+                let pol = cached_policy_or_default(self.main_dir);
+                let mut ids: Vec<String> = pol
+                    .companion_supervisors
+                    .iter()
+                    .map(|c| c.id.clone())
+                    .collect();
+                for ad in &pol.agent_adapters {
+                    ids.push(ad.id.clone());
+                }
+                if let Ok(cat) = maint_core::cached_agent_catalog(self.main_dir) {
+                    for ad in &cat.adapters {
+                        ids.push(ad.id.clone());
+                    }
+                }
+                ids.sort();
+                ids.dedup();
+                ids
+            }
+            _ => Vec::new(),
+        };
+        if !prefix.is_empty() {
+            candidates.retain(|c| c.to_ascii_lowercase().starts_with(&prefix));
+        }
+        let total = candidates.len();
+        let has_more = total > 100;
+        candidates.truncate(100);
+        Ok(json!({
+            "completion": {
+                "values": candidates,
+                "total": total,
+                "hasMore": has_more
+            }
+        }))
     }
 
     fn list_resources(&mut self) -> Value {

@@ -580,6 +580,10 @@ fn read_telemetry_resource(
             "otlp_logs",
             &maint_observe::telemetry_digest::build_otlp_logs_json(out_dir, main_dir, 24, 100),
         ),
+        "maint://telemetry/otlp-traces" => json_pretty(
+            "otlp_traces",
+            &maint_observe::telemetry_digest::build_otlp_traces_json(out_dir, main_dir, 24, 100),
+        ),
         "maint://telemetry/schema" => {
             if !obs.telemetry_digest.schema_discovery_enabled {
                 return Err((

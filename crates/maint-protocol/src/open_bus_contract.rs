@@ -38,7 +38,7 @@ pub const OPEN_BUS_CLOUD_EVENT_TYPES: [&str; 7] = [
 pub const CLOUD_EVENT_TYPES: [&str; 7] = OPEN_BUS_CLOUD_EVENT_TYPES;
 
 /// Canonical MCP resource URIs associated with the Open Telemetry Bus discovery manifest.
-pub const OPEN_BUS_DISCOVERY_MCP_RESOURCES: [&str; 21] = [
+pub const OPEN_BUS_DISCOVERY_MCP_RESOURCES: [&str; 22] = [
     "maint://runtime/daemons",
     "maint://config/capabilities",
     "maint://config/domains",
@@ -58,6 +58,7 @@ pub const OPEN_BUS_DISCOVERY_MCP_RESOURCES: [&str; 21] = [
     "maint://telemetry/openmetrics",
     "maint://telemetry/otlp-metrics",
     "maint://telemetry/otlp-logs",
+    "maint://telemetry/otlp-traces",
     "maint://telemetry/push-stream",
     "maint://telemetry/asyncapi",
 ];
@@ -74,8 +75,8 @@ pub struct OpenBusRouteSpec {
     pub summary: &'static str,
 }
 
-/// Complete Open Telemetry Bus HTTP route table (25 live routes).
-pub const OPEN_BUS_ROUTES: [OpenBusRouteSpec; 25] = [
+/// Complete Open Telemetry Bus HTTP route table (26 live routes).
+pub const OPEN_BUS_ROUTES: [OpenBusRouteSpec; 26] = [
     OpenBusRouteSpec {
         key: "health",
         template: "/v1/telemetry/health",
@@ -259,6 +260,14 @@ pub const OPEN_BUS_ROUTES: [OpenBusRouteSpec; 25] = [
         method: "GET",
         content_type: "application/json",
         summary: "OpenTelemetry OTLP/HTTP JSON logs export",
+    },
+    OpenBusRouteSpec {
+        key: "otlpTraces",
+        template: "/v1/otlp/traces{?hours,limit}",
+        path: "/v1/otlp/traces",
+        method: "GET",
+        content_type: "application/json",
+        summary: "OpenTelemetry OTLP/HTTP JSON causal trace spans export",
     },
     OpenBusRouteSpec {
         key: "extensionsTopology",

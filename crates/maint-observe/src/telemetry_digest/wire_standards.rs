@@ -234,6 +234,51 @@ pub fn render_openmetrics_1_0(d: &MaintTelemetryDigestV1) -> String {
     );
     let _ = writeln!(out, "maint_log_dropped_total {}", lm.dropped_lock_timeout);
 
+    let pm = super::push::push_telemetry_snapshot();
+    let _ = writeln!(out, "# TYPE maint_telemetry_push_delivered counter");
+    let _ = writeln!(
+        out,
+        "# HELP maint_telemetry_push_delivered Successfully delivered webhook/OTLP telemetry frames."
+    );
+    let _ = writeln!(
+        out,
+        "maint_telemetry_push_delivered_total {}",
+        pm.delivered_total
+    );
+
+    let _ = writeln!(out, "# TYPE maint_telemetry_push_dropped counter");
+    let _ = writeln!(
+        out,
+        "# HELP maint_telemetry_push_dropped Failed webhook/OTLP telemetry frames routed to DLQ."
+    );
+    let _ = writeln!(
+        out,
+        "maint_telemetry_push_dropped_total {}",
+        pm.dropped_total
+    );
+
+    let _ = writeln!(out, "# TYPE maint_telemetry_push_dlq_written counter");
+    let _ = writeln!(
+        out,
+        "# HELP maint_telemetry_push_dlq_written Telemetry frames persisted to bounded push-dlq.jsonl."
+    );
+    let _ = writeln!(
+        out,
+        "maint_telemetry_push_dlq_written_total {}",
+        pm.dlq_written_total
+    );
+
+    let _ = writeln!(out, "# TYPE maint_telemetry_push_last_latency_us gauge");
+    let _ = writeln!(
+        out,
+        "# HELP maint_telemetry_push_last_latency_us Last push sink delivery latency in microseconds."
+    );
+    let _ = writeln!(
+        out,
+        "maint_telemetry_push_last_latency_us {}",
+        pm.last_latency_us
+    );
+
     let _ = writeln!(out, "# EOF");
     out
 }
@@ -689,6 +734,193 @@ components:\n\
       description: Duplex pipe control frames (maint.pipe.ctrl.v1: ping, subscribe, replay, query, error)\n",
         env!("CARGO_PKG_VERSION")
     )
+}
+
+/// Build a standard OTLP/HTTP JSON `histogram` metric with explicit millisecond latency bounds and optional causal exemplars.
+#[must_use]
+pub fn build_otlp_latency_histogram(
+    name: &str,
+    description: &str,
+    samples_ms: &[(f64, Option<&str>, Option<&str>)],
+    start_time_nano: &str,
+    time_nano: &str,
+) -> Value {
+    const BOUNDS: [f64; 8] = [5.0, 20.0, 50.0, 100.0, 250.0, 500.0, 1000.0, 5000.0];
+    let mut bucket_counts = [0u64; 9];
+    let mut sum = 0.0f64;
+    let mut min_v = f64::INFINITY;
+    let mut max_v = f64::NEG_INFINITY;
+    let mut exemplars: Vec<Value> = Vec::new();
+
+    for &(ms, trace_id, span_id) in samples_ms {
+        if !ms.is_finite() || ms < 0.0 {
+            continue;
+        }
+        sum += ms;
+        if ms < min_v {
+            min_v = ms;
+        }
+        if ms > max_v {
+            max_v = ms;
+        }
+        let idx = BOUNDS.iter().position(|&b| ms <= b).unwrap_or(BOUNDS.len());
+        bucket_counts[idx] = bucket_counts[idx].saturating_add(1);
+        if exemplars.len() < 8
+            && let Some(tid) = trace_id.filter(|s| !s.trim().is_empty())
+        {
+            let mut ex = json!({
+                "timeUnixNano": time_nano,
+                "asDouble": ms,
+                "traceId": tid,
+            });
+            if let Some(sid) = span_id.filter(|s| !s.trim().is_empty())
+                && let Some(obj) = ex.as_object_mut()
+            {
+                obj.insert("spanId".to_owned(), Value::String(sid.to_owned()));
+            }
+            exemplars.push(ex);
+        }
+    }
+    let count: u64 = bucket_counts.iter().sum();
+    let mut dp = json!({
+        "startTimeUnixNano": start_time_nano,
+        "timeUnixNano": time_nano,
+        "count": count.to_string(),
+        "sum": sum,
+        "explicitBounds": BOUNDS,
+        "bucketCounts": bucket_counts.iter().map(ToString::to_string).collect::<Vec<_>>(),
+    });
+    if count > 0
+        && let Some(obj) = dp.as_object_mut()
+    {
+        obj.insert("min".to_owned(), json!(min_v));
+        obj.insert("max".to_owned(), json!(max_v));
+        if !exemplars.is_empty() {
+            obj.insert("exemplars".to_owned(), Value::Array(exemplars));
+        }
+    }
+    json!({
+        "name": name,
+        "description": description,
+        "unit": "ms",
+        "histogram": {
+            "dataPoints": [dp],
+            "aggregationTemporality": 1
+        }
+    })
+}
+
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    for &b in bytes {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
+
+/// Build an OpenTelemetry OTLP/HTTP JSON `ExportTraceServiceRequest` (`resourceSpans`) from recent central JSONL events.
+#[must_use]
+pub fn build_otlp_traces_json(out_dir: &Path, main_dir: &Path, hours: i64, limit: usize) -> Value {
+    let report = crate::logs::get_maint_log_analytics(
+        Some(out_dir),
+        main_dir,
+        &crate::logs::LogFilterOpts {
+            hours: hours.clamp(1, 24 * 30),
+            ..Default::default()
+        },
+    );
+    let mut spans: Vec<Value> = Vec::new();
+    let max_spans = limit.clamp(1, 256);
+    if let Ok(rep) = report {
+        let mut push_span = |idx: usize,
+                             ts: &str,
+                             event: &str,
+                             level: &str,
+                             domain: &str,
+                             op_id: &str,
+                             source_scope: &str| {
+            if spans.len() >= max_spans {
+                return;
+            }
+            let ts_ns = parse_utc_datetime(ts)
+                .map_or(0i128, |dt| {
+                    i128::from(dt.timestamp()) * 1_000_000_000
+                        + i128::from(dt.timestamp_subsec_nanos())
+                })
+                .max(0);
+            let start_ns = ts_ns.saturating_sub(1_000_000);
+            let trace_seed = if !op_id.trim().is_empty() {
+                op_id
+            } else {
+                event
+            };
+            let h1 = fnv1a_64(trace_seed.as_bytes());
+            let h2 = fnv1a_64(format!("{trace_seed}:{ts}:{idx}").as_bytes());
+            let trace_id = format!("{h1:016x}{h2:016x}");
+            let span_id = format!("{h2:016x}");
+            let status_code = if level.eq_ignore_ascii_case("ERROR") {
+                2
+            } else {
+                1
+            };
+            spans.push(json!({
+                "traceId": trace_id,
+                "spanId": span_id,
+                "name": format!("{domain}.{event}"),
+                "kind": 1,
+                "startTimeUnixNano": start_ns.to_string(),
+                "endTimeUnixNano": ts_ns.to_string(),
+                "attributes": [
+                    otlp_attr("maint.domain", domain),
+                    otlp_attr("maint.level", level),
+                    otlp_attr("maint.op_id", op_id),
+                    otlp_attr("maint.source_scope", source_scope),
+                ],
+                "status": { "code": status_code }
+            }));
+        };
+        for (idx, ev) in rep.last_by_component.values().enumerate() {
+            push_span(
+                idx,
+                &ev.ts,
+                &ev.event,
+                &ev.level,
+                &ev.domain,
+                &ev.op_id,
+                &ev.source_scope,
+            );
+        }
+        let base_idx = rep.last_by_component.len();
+        for (idx, ev) in rep.recent_warn_errors.iter().enumerate() {
+            push_span(
+                base_idx + idx,
+                &ev.ts,
+                &ev.event,
+                &ev.level,
+                &ev.domain,
+                &ev.op_id,
+                &ev.source_scope,
+            );
+        }
+    }
+    json!({
+        "resourceSpans": [{
+            "resource": {
+                "attributes": [
+                    otlp_attr("service.name", "maint"),
+                    otlp_attr("service.version", env!("CARGO_PKG_VERSION")),
+                ]
+            },
+            "scopeSpans": [{
+                "scope": {
+                    "name": "maint.telemetry.traces",
+                    "version": env!("CARGO_PKG_VERSION")
+                },
+                "spans": spans
+            }]
+        }]
+    })
 }
 
 /// Emit an AsyncAPI 3.0 contract describing all push/streaming/pull channels exposed by Maint kernel.

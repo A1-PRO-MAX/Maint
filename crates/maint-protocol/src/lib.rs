@@ -21,7 +21,7 @@ pub use mcp_contract::{
     canonical_open_bus_resources, canonical_tool_output_schema, dispatch_mcp_jsonrpc_with_ctx,
     filter_mcp_tools, filter_mcp_tools_ref, format_mcp_resource_read_ok, format_mcp_tool_call_err,
     format_mcp_tool_call_ok, mcp_catalog_entry, mcp_tool_cluster, negotiate_mcp_protocol_version,
-    parse_maint_resource_uri, project_mcp_tools, project_open_bus_tools_arc,
+    paginate_mcp_array, parse_maint_resource_uri, project_mcp_tools, project_open_bus_tools_arc,
     project_open_bus_tools_cached, redact_error_envelope, validate_clustered_action_args,
     validate_reports_kind_section,
 };
