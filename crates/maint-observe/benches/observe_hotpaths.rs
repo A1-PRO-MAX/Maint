@@ -5,7 +5,7 @@ mod common;
 use common::BenchRunner;
 use maint_core::config::{ScanZoneCfg, WorkspaceAliasCfg};
 use maint_core::{TimeDelta, UtcTimestamp};
-use maint_observe::logs::save_maint_boot_snapshot_entry;
+use maint_data::save_boot_snapshot_entry;
 use maint_observe::memcache::build_maint_mem_cache_report;
 use maint_observe::scan_zones::{
     ScanZone, ZoneAuditCacheEntry, ZoneProbeInput, build_usn_dirty_zone_mask,
@@ -16,7 +16,7 @@ use maint_sessions::core::{
     strip_boilerplate,
 };
 use maint_sessions::usage_ledger::{
-    IngestStats, build_token_analytics, ingest_magpie_csv, open_ledger,
+    IngestStats, build_token_analytics, ingest_usage_csv, open_ledger,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -167,7 +167,7 @@ fn main() {
             "startupOffenders": ["MsMpEng#900(600s):1020M", "Code#220(25s):450M"]
         });
         runner.run("boot_snapshot_envelope_merge", 2, 15, || {
-            save_maint_boot_snapshot_entry(&boot_path, Some(&merge_entry), 90, 60)
+            save_boot_snapshot_entry(&boot_path, Some(&merge_entry), 90, 60)
                 .map(|r| r.rows)
                 .unwrap_or(0)
         });
@@ -189,7 +189,7 @@ fn main() {
         }
         let db_path = td.path().join("bench-ledger.sqlite");
         if let Ok(con) = open_ledger(&db_path) {
-            let _ = ingest_magpie_csv(&con, &csv_buf);
+            let _ = ingest_usage_csv(&con, &csv_buf);
             runner.run("usage_ledger_query_analytics_1k", 2, 15, || {
                 build_token_analytics(
                     &con,
@@ -206,7 +206,7 @@ fn main() {
             });
 
             runner.run("usage_ledger_idempotent_reingest_1k", 2, 10, || {
-                let st: Value = json!(ingest_magpie_csv(&con, &csv_buf).ok());
+                let st: Value = json!(ingest_usage_csv(&con, &csv_buf).ok());
                 st.get("totalCsvRows").and_then(Value::as_u64).unwrap_or(0)
             });
         }
@@ -249,12 +249,6 @@ fn main() {
         });
 
         let td_cfg = maint_core::config::TelemetryDigestCfg::default();
-        let mcp_ro_req = json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "tools/list",
-            "params": {}
-        });
         runner.run("open_bus_discovery_and_mcp_ro", 3, 20, || {
             let disc = maint_observe::telemetry_digest::build_open_bus_discovery_payload(
                 &main_dir,
@@ -263,15 +257,8 @@ fn main() {
                 Some("http://127.0.0.1:0"),
                 None,
             );
-            let (_st, resp, _) =
-                maint_observe::telemetry_digest::push_bus::dispatch_open_bus_mcp_in_dirs(
-                    main_dir.clone(),
-                    out_dir.clone(),
-                    &td_cfg,
-                    &mcp_ro_req,
-                    std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
-                );
-            disc.to_string().len() + resp.to_string().len()
+            let tools = maint_protocol::project_open_bus_tools_cached();
+            disc.to_string().len() + tools.to_string().len()
         });
     }
 

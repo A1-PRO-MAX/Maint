@@ -4,7 +4,6 @@ use crate::audit_findings::{
     AuditFinding, FindingsSummary, scan_audit_findings_dynamic_in, summarize_audit_findings,
 };
 use crate::clean_catalog::effective_recognition_zones;
-use crate::logs::save_maint_boot_snapshot_entry;
 use crate::scan_zones::{
     ScanZoneCacheStore, ZoneAuditCacheEntry, ZoneProbeInput, build_usn_dirty_zone_mask,
     resolve_system_usn_dirty_prefixes,
@@ -15,6 +14,7 @@ use maint_core::logging::parse_utc_datetime as parse_utc_flex;
 use maint_core::math::round_n;
 use maint_core::store::RollingStore;
 use maint_core::sync::read_json_no_bom;
+use maint_data::save_boot_snapshot_entry;
 use maint_win32::filesystem_ntfs::{VolumeSpaceInfo, query_drive_free_gb};
 use maint_win32::memory_pdh::{ProcessTableSoA, query_power_and_idle_status};
 use maint_win32::sync::with_named_mutex;
@@ -533,7 +533,7 @@ pub(super) fn record_audit_history(input: &AuditHistoryInput<'_>) -> Option<Valu
                 cpu_pct: Some(hw.metrics.load_pct),
                 boot_win_max_min: policy.daemon_schedule.boot_spike_window_min as f64,
             });
-        let _ = save_maint_boot_snapshot_entry(
+        let _ = save_boot_snapshot_entry(
             &log_dir.join(maint_core::config::catalog::FILE_BOOT_SNAPSHOTS_JSONL),
             Some(&boot_payload),
             lp.boot_snapshots_max_rows.max(1),

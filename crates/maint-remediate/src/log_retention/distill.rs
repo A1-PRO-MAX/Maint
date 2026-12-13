@@ -1,11 +1,3 @@
-use super::helpers::{
-    compile_opt_regex, load_spike_rows, noise_context_rx, read_first_lines, read_tail_lines,
-    resolve_log_dirs,
-};
-use super::types::{
-    DayOriginGroup, DistillFileCursor, DistillIndex, DistillStatsEntry, DistillSummary,
-    IncidentMeta, IncidentsIndex, SigAgg, SpikeRow,
-};
 use maint_core::config::expand_env_vars;
 use maint_core::error::Result;
 use maint_core::logging::get_line_utc;
@@ -14,6 +6,14 @@ use maint_core::redaction::{anomaly_domain, anomaly_signature, redact_text};
 use maint_core::sync::{named_mutex_key, write_atomic_utf8};
 use maint_core::truncate_chars_ellipsis;
 use maint_core::{TimeDelta, UtcTimestamp};
+use maint_observe::logs::helpers::{
+    compile_opt_regex, load_spike_rows, noise_context_rx, read_first_lines, read_tail_lines,
+    resolve_log_dirs,
+};
+use maint_observe::logs::types::{
+    DayOriginGroup, DistillFileCursor, DistillIndex, DistillStatsEntry, DistillSummary,
+    IncidentMeta, IncidentsIndex, SigAgg, SpikeRow,
+};
 use maint_win32::sync::with_named_mutex;
 use serde::Deserialize;
 use std::borrow::Cow;
@@ -664,7 +664,7 @@ pub fn invoke_maint_log_distill(
     {
         let obs_cfg = maint_core::cached_logging_policy(main_dir);
         if obs_cfg.telemetry_digest.enabled && obs_cfg.telemetry_digest.push.enabled {
-            let _ = crate::telemetry_digest::emit_lifecycle_cloud_event(
+            let _ = maint_observe::telemetry_digest::emit_lifecycle_cloud_event(
                 od,
                 main_dir,
                 "dev.maint.telemetry.log.alert.v1",

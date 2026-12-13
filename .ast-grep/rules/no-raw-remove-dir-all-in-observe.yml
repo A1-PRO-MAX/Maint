@@ -1,7 +1,7 @@
 id: no-raw-remove-dir-all-in-observe
 language: Rust
 severity: error
-message: "Pure read-only `maint-observe` must not call `remove_dir_all` (mutations belong strictly in `maint-remediate`)."
+message: "Pure read-only `maint-observe` must not perform filesystem deletes or renames (mutations belong strictly in `maint-remediate`)."
 files:
   - "crates/maint-observe/src/**/*.rs"
 ignores:
@@ -11,3 +11,7 @@ rule:
   any:
     - pattern: std::fs::remove_dir_all($$$)
     - pattern: fs::remove_dir_all($$$)
+    - pattern: std::fs::remove_file($$$)
+    - pattern: fs::remove_file($$$)
+    - pattern: std::fs::rename($$$)
+    - pattern: fs::rename($$$)

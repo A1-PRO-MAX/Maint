@@ -1034,7 +1034,7 @@ fn cmd_distill_dispatch(
             main_dir: Some(main_dir),
             policy: Some(&policy),
             skip_magpie: skip_gateway,
-            magpie_csv_file: None,
+            usage_csv_file: None,
             full_ledger_sync,
         })
     })?;

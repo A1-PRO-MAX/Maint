@@ -1,0 +1,23 @@
+[package]
+name = "maint-data"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "OS-agnostic data domain for Maint: DatasetCatalog SSOT, RollingStore, AtomicJsonStore, LkgRingStore, boot snapshots, and read-only retention planning"
+
+[lib]
+bench = false
+
+[lints]
+workspace = true
+
+[dependencies]
+maint-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

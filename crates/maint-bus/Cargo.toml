@@ -1,0 +1,30 @@
+[package]
+name = "maint-bus"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Open Telemetry Bus & Streamable HTTP MCP transport server decoupled from pure read-only maint-observe"
+
+[lib]
+bench = false
+
+[lints]
+workspace = true
+
+[features]
+default = ["memcache-report"]
+memcache-report = ["maint-observe/memcache-report"]
+
+[dependencies]
+maint-core = { workspace = true, default-features = false }
+maint-protocol.workspace = true
+maint-observe = { workspace = true, default-features = false, features = ["telemetry-digest"] }
+maint-win32 = { workspace = true, default-features = false }
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

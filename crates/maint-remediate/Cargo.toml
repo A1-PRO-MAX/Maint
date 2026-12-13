@@ -17,12 +17,14 @@ default = ["sqlite-sessions", "telemetry-digest", "dedup", "full-scanners", "reg
 sqlite-sessions = ["maint-core/sqlite", "maint-observe/sqlite-sessions", "dep:maint-sessions", "maint-sessions/sqlite-sessions", "dep:rayon"]
 telemetry-digest = ["maint-observe/telemetry-digest"]
 dedup = ["dep:blake3", "dep:rayon", "maint-observe/rayon-pool"]
-full-scanners = ["maint-core/gzip-logs", "maint-core/regex-rules", "maint-observe/full-scanners", "dep:rayon", "maint-win32/win32-admin-com", "maint-win32/win32-tasks", "maint-win32/win32-firewall"]
+full-scanners = ["maint-core/gzip-logs", "maint-core/regex-rules", "maint-observe/full-scanners", "dep:maint-governance", "dep:rayon", "maint-win32/win32-admin-com", "maint-win32/win32-tasks", "maint-win32/win32-firewall"]
 regex-rules = ["maint-core/regex-rules", "maint-observe/regex-rules"]
 memcache-report = ["maint-observe/memcache-report"]
 
 [dependencies]
 maint-core = { workspace = true, default-features = false }
+maint-data.workspace = true
+maint-governance = { workspace = true, optional = true }
 maint-win32 = { workspace = true, default-features = false }
 maint-observe = { workspace = true, default-features = false }
 maint-sessions = { workspace = true, optional = true }

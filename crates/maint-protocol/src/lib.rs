@@ -6,6 +6,7 @@ pub mod governance_ir;
 pub mod mcp_contract;
 pub mod open_bus_contract;
 pub mod operation_ir;
+pub mod stream_wire;
 
 pub use governance_ir::{
     AuditMetricBag, CompareOp, DeclarativeConstraintRule, evaluate_declarative_rule,
@@ -34,4 +35,7 @@ pub use open_bus_contract::{
 pub use operation_ir::{
     OPERATION_REGISTRY, OperationDescriptor, ServiceEnvelope, lookup_cli_operation,
     lookup_mcp_operation, operation_tier_label,
+};
+pub use stream_wire::{
+    build_parse_error_envelope, canonical_error_envelope_schema_json, canonical_exit_codes_json,
 };

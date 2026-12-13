@@ -19,6 +19,7 @@ clippy:
     cargo clippy -p maint-sessions --no-default-features --features sqlite-sessions --all-targets -- -D warnings
     cargo clippy -p maint-sessions --no-default-features --features legacy-v1-zstd --all-targets -- -D warnings
     cargo clippy -p maint-observe --no-default-features --features telemetry-digest --all-targets -- -D warnings
+    cargo clippy -p maint-bus --no-default-features --all-targets -- -D warnings
     cargo clippy -p maint-remediate --no-default-features --features telemetry-digest --all-targets -- -D warnings
     cargo clippy -p maint-cli --features mimalloc-alloc --all-targets -- -D warnings
     cargo clippy -p maint-cli --features dhat-heap,trace-chrome --all-targets -- -D warnings
@@ -66,9 +67,13 @@ compat-diff base="origin/main":
 isolation-audit:
     cargo metadata --format-version 1 --locked --no-deps | Out-Null
     cargo test -p maint-dev compat --quiet
-    cargo tree --locked -p maint-core --all-features --edges normal --prefix none --format "{p}" | Select-String -Pattern '^(windows|windows-sys|winreg|maint-protocol|parking_lot|tempfile|chrono) ' | ForEach-Object { throw "maint-core leaked OS/protocol dep: $_" }
-    cargo tree --locked -p maint-protocol --all-features --edges normal --prefix none --format "{p}" | Select-String -Pattern '^(windows|windows-sys|winreg|maint-win32|maint-sessions|maint-observe|maint-remediate|maint-ops|rusqlite|rayon|parking_lot|tempfile|chrono) ' | ForEach-Object { throw "maint-protocol leaked dep: $_" }
-    cargo tree --locked -p maint-observe --no-default-features --edges normal --prefix none --format "{p}" | Select-String -Pattern '^(maint-remediate|maint-sessions|rusqlite|libsqlite3-sys|zstd|ruzstd|blake3|fastcdc|rayon|flate2|zlib-rs|windows|parking_lot|regex|tempfile|chrono) ' | ForEach-Object { throw "maint-observe(minimal) leaked dep: $_" }
+    cargo tree --locked -p maint-core --all-features --edges normal --prefix none --format "{p}" | Select-String -Pattern '^(windows|windows-sys|winreg|maint-protocol|maint-data|maint-governance|maint-bus|parking_lot|tempfile|chrono) ' | ForEach-Object { throw "maint-core leaked OS/protocol dep: $_" }
+    cargo tree --locked -p maint-data --all-features --edges normal --prefix none --format "{p}" | Select-String -Pattern '^(windows|windows-sys|winreg|maint-win32|maint-observe|maint-bus|maint-remediate|maint-ops|rusqlite|rayon|parking_lot|tempfile|chrono) ' | ForEach-Object { throw "maint-data leaked dep: $_" }
+    cargo tree --locked -p maint-governance --all-features --edges normal --prefix none --format "{p}" | Select-String -Pattern '^(windows|windows-sys|winreg|maint-win32|maint-observe|maint-bus|maint-remediate|maint-ops|rusqlite|rayon|parking_lot|tempfile|chrono) ' | ForEach-Object { throw "maint-governance leaked dep: $_" }
+    cargo tree --locked -p maint-protocol --all-features --edges normal --prefix none --format "{p}" | Select-String -Pattern '^(windows|windows-sys|winreg|maint-win32|maint-sessions|maint-observe|maint-bus|maint-remediate|maint-ops|rusqlite|rayon|parking_lot|tempfile|chrono) ' | ForEach-Object { throw "maint-protocol leaked dep: $_" }
+    cargo tree --locked -p maint-sessions --all-features --edges normal --prefix none --format "{p}" | Select-String -Pattern '^(windows|windows-sys|winreg|maint-win32|maint-observe|maint-bus|maint-remediate|maint-ops|parking_lot|tempfile|chrono) ' | ForEach-Object { throw "maint-sessions leaked OS/upward dep: $_" }
+    cargo tree --locked -p maint-observe --no-default-features --edges normal --prefix none --format "{p}" | Select-String -Pattern '^(maint-bus|maint-remediate|maint-sessions|rusqlite|libsqlite3-sys|zstd|ruzstd|blake3|fastcdc|rayon|flate2|zlib-rs|windows|parking_lot|regex|tempfile|chrono) ' | ForEach-Object { throw "maint-observe(minimal) leaked dep: $_" }
+    cargo tree --locked -p maint-bus --no-default-features --edges normal --prefix none --format "{p}" | Select-String -Pattern '^(maint-remediate|maint-ops|maint-sessions|rusqlite|libsqlite3-sys|zstd|ruzstd|blake3|fastcdc|rayon|flate2|zlib-rs|windows|parking_lot|regex|tempfile|chrono) ' | ForEach-Object { throw "maint-bus(minimal) leaked dep: $_" }
     cargo tree --locked -p maint-remediate --no-default-features --edges normal --prefix none --format "{p}" | Select-String -Pattern '^(maint-sessions|rusqlite|libsqlite3-sys|zstd|ruzstd|blake3|fastcdc|rayon|flate2|zlib-rs|windows|parking_lot|regex|tempfile|chrono) ' | ForEach-Object { throw "maint-remediate(minimal) leaked dep: $_" }
     cargo tree --locked -p maintd-user --no-default-features --edges normal --prefix none --format "{p}" | Select-String -Pattern '^(maint-sessions|rusqlite|libsqlite3-sys|zstd|ruzstd|blake3|fastcdc|rayon|flate2|zlib-rs|windows|parking_lot|regex|tempfile|chrono) ' | ForEach-Object { throw "maintd-user(minimal) leaked dep: $_" }
     cargo tree --locked -p maintd-user --features mimalloc-alloc --edges normal --prefix none --format "{p}" | Select-String -Pattern '^(maint-sessions|rusqlite|libsqlite3-sys|zstd|ruzstd|blake3|fastcdc|rayon|flate2|zlib-rs|windows|parking_lot|regex|tempfile|chrono) ' | ForEach-Object { throw "maintd-user leaked dep: $_" }
@@ -139,10 +144,12 @@ mutants-check base="origin/main":
 miri-check:
     cargo +nightly miri test -p maint-core --lib formal_proofs::property_tests::prop_utc_time_civil_calendar_bijection -- --nocapture
     cargo +nightly miri test -p maint-core --lib formal_proofs::property_tests::prop_prefix_trie_monotonic_and_zero_bypass -- --nocapture
+    cargo +nightly miri test -p maint-governance --lib formal_proofs::tests::prop_governance_never_mints_permit_when_dry_run_or_unapproved -- --nocapture
 
-# Run Kani bounded model checking formal proofs on maint-core (requires kani-verifier on Linux/WSL)
+# Run Kani bounded model checking formal proofs on OS-agnostic kernels (requires kani-verifier on Linux/WSL)
 kani-check:
     cargo kani -p maint-core --all-features
+    cargo kani -p maint-governance --all-features
 
 # Generate workspace library LLVM source coverage summary
 cov-gate:

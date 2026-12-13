@@ -5,10 +5,9 @@ use crate::agent_ops::resolve_setup_dir;
 use maint_core::config::{NetworkConfig, Policy};
 use maint_core::error::{MaintError, Result};
 use maint_core::{ExecutionContext, ExposurePolicy, ExposureTier};
-use maint_sessions::usage_ledger::ingest::pull_magpie_usage_incremental_with_args;
 use maint_sessions::usage_ledger::{
-    IngestStats, build_token_analytics, ingest_magpie_csv_with_ctx, open_ledger,
-    usage_ledger_db_path,
+    IngestStats, build_token_analytics, ingest_usage_csv_with_ctx, open_ledger,
+    pull_usage_incremental_with_args, usage_ledger_db_path,
 };
 use maint_win32::doh::{
     DohApplyOpts, DohPaths, DohRestoreOpts, apply_proxy_hardening_with,
@@ -363,8 +362,7 @@ pub fn run_token_ledger_sync(
                     gw.id
                 ))
             })?;
-        let (c, _) =
-            pull_magpie_usage_incremental_with_args(&con, gw_bin, &gw.usage_csv_args, full_sync);
+        let (c, _) = pull_usage_incremental_with_args(&con, gw_bin, &gw.usage_csv_args, full_sync);
         c
     };
     if !csv_str.is_empty() {
@@ -380,7 +378,7 @@ pub fn run_token_ledger_sync(
             },
             None,
         );
-        ingest_st = ingest_magpie_csv_with_ctx(&con, &csv_str, &mut exec_ctx)?;
+        ingest_st = ingest_usage_csv_with_ctx(&con, &csv_str, &mut exec_ctx)?;
     }
     let built = build_token_analytics(&con, out_dir, ingest_st, None)?;
     Ok(serde_json::to_value(built.report)?)

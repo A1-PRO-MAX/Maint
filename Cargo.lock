@@ -291,8 +291,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
+name = "maint-bus"
+version = "3.0.0"
+dependencies = [
+ "maint-core",
+ "maint-observe",
+ "maint-protocol",
+ "maint-win32",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "maint-cli"
-version = "2.13.0"
+version = "3.0.0"
 dependencies = [
  "anyhow",
  "maint-core",
@@ -306,7 +319,7 @@ dependencies = [
 
 [[package]]
 name = "maint-core"
-version = "2.13.0"
+version = "3.0.0"
 dependencies = [
  "aho-corasick",
  "flate2",
@@ -322,8 +335,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "maint-data"
+version = "3.0.0"
+dependencies = [
+ "maint-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "maint-dev"
-version = "2.13.0"
+version = "3.0.0"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -340,10 +363,22 @@ dependencies = [
 ]
 
 [[package]]
-name = "maint-observe"
-version = "2.13.0"
+name = "maint-governance"
+version = "3.0.0"
 dependencies = [
  "maint-core",
+ "maint-data",
+ "serde",
+ "sha2",
+ "tempfile",
+]
+
+[[package]]
+name = "maint-observe"
+version = "3.0.0"
+dependencies = [
+ "maint-core",
+ "maint-data",
  "maint-protocol",
  "maint-sessions",
  "maint-win32",
@@ -357,10 +392,12 @@ dependencies = [
 
 [[package]]
 name = "maint-ops"
-version = "2.13.0"
+version = "3.0.0"
 dependencies = [
  "anyhow",
+ "maint-bus",
  "maint-core",
+ "maint-governance",
  "maint-observe",
  "maint-protocol",
  "maint-remediate",
@@ -373,7 +410,7 @@ dependencies = [
 
 [[package]]
 name = "maint-protocol"
-version = "2.13.0"
+version = "3.0.0"
 dependencies = [
  "maint-core",
  "serde",
@@ -382,10 +419,12 @@ dependencies = [
 
 [[package]]
 name = "maint-remediate"
-version = "2.13.0"
+version = "3.0.0"
 dependencies = [
  "blake3",
  "maint-core",
+ "maint-data",
+ "maint-governance",
  "maint-observe",
  "maint-sessions",
  "maint-win32",
@@ -397,7 +436,7 @@ dependencies = [
 
 [[package]]
 name = "maint-sessions"
-version = "2.13.0"
+version = "3.0.0"
 dependencies = [
  "fastcdc",
  "flate2",
@@ -412,7 +451,7 @@ dependencies = [
 
 [[package]]
 name = "maint-win32"
-version = "2.13.0"
+version = "3.0.0"
 dependencies = [
  "crossbeam-deque",
  "libloading",
@@ -427,7 +466,7 @@ dependencies = [
 
 [[package]]
 name = "maintd-sys"
-version = "2.13.0"
+version = "3.0.0"
 dependencies = [
  "maint-core",
  "maint-win32",
@@ -439,8 +478,9 @@ dependencies = [
 
 [[package]]
 name = "maintd-user"
-version = "2.13.0"
+version = "3.0.0"
 dependencies = [
+ "maint-bus",
  "maint-core",
  "maint-observe",
  "maint-protocol",

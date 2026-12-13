@@ -72,10 +72,10 @@ Emitted when `--format json|jsonl` or `--agent-summary` encounters an error:
 ## 3. Dynamic MCP Server (`maint mcp-serve`, Protocol `2025-11-25`)
 
 - **Exposure Matrix**: `maint mcp-serve` exposes tools dynamically by `--profile core|standard|full` (`policy.mcp.profile`, default `standard`), `policy.mcp.expose_mutation_tools`, and host state.
-- **6 Physical Orthogonal Cluster Tools (`maint_core::mcp_contract`)**: All MCP tools converge 1:1 onto `observe` (`maint_observe`), `telemetry` (`maint_telemetry`), `remediate` (`maint_remediate`), `storage_policy` (`maint_storage_policy`), `control_plane` (`maint_control_plane`), and `extensions` (`maint_extensions`).
+- **6 Physical Orthogonal Cluster Tools (`maint_protocol::mcp_contract`)**: All MCP tools converge 1:1 onto `observe` (`maint_observe`), `telemetry` (`maint_telemetry`), `remediate` (`maint_remediate`), `storage_policy` (`maint_storage_policy`), `control_plane` (`maint_control_plane`), and `extensions` (`maint_extensions`).
 
 - **Protocol & Capabilities**:
-  - Negotiates `2025-11-25` (default), `2025-06-18`, `2025-03-26`, and `2024-11-05`;
+  - Negotiates `2025-11-25` (default) and `2025-06-18` (retired legacy `2024-11-05` & `2025-03-26` purged in `v3.0.0`, older requests automatically negotiate to `2025-11-25`);
   - Declares `logging` (`logging/setLevel`), `resources/templates/list`, `title` + `_meta` cluster metadata, canonical Draft 2020-12 `outputSchema`, `notifications/progress` tokens, `1 MiB` stdio line cap, `1.5 MiB` payload cap, and secret-redacted `MaintErrorEnvelope`.
 
 ### Tools by Exposure Profile (6 Orthogonal Cluster Tools)

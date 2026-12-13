@@ -2,10 +2,13 @@
 resolver = "2"
 members = [
     "crates/maint-core",
+    "crates/maint-data",
+    "crates/maint-governance",
     "crates/maint-protocol",
     "crates/maint-win32",
     "crates/maint-sessions",
     "crates/maint-observe",
+    "crates/maint-bus",
     "crates/maint-remediate",
     "crates/maint-ops",
     "crates/maint-cli",
@@ -16,7 +19,7 @@ members = [
 exclude = ["fuzz"]
 
 [workspace.package]
-version = "2.13.0"
+version = "3.0.0"
 edition = "2024"
 rust-version = "1.89"
 authors = ["guiling"]
@@ -70,10 +73,13 @@ mutex_atomic = "deny"
 
 [workspace.dependencies]
 maint-core = { path = "crates/maint-core", default-features = false }
+maint-data = { path = "crates/maint-data" }
+maint-governance = { path = "crates/maint-governance" }
 maint-protocol = { path = "crates/maint-protocol" }
 maint-win32 = { path = "crates/maint-win32", default-features = false }
 maint-sessions = { path = "crates/maint-sessions", default-features = false }
 maint-observe = { path = "crates/maint-observe", default-features = false }
+maint-bus = { path = "crates/maint-bus", default-features = false }
 maint-remediate = { path = "crates/maint-remediate", default-features = false }
 maint-ops = { path = "crates/maint-ops" }
 

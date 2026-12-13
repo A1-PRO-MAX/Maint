@@ -1,3 +1,4 @@
+use crate::log_retention::invoke_maint_log_retention;
 use maint_core::FastHashSet;
 use maint_core::config::catalog::FILE_CLEAN_ROTATING_LOG;
 use maint_core::config::{Policy, expand_env_vars};
@@ -17,7 +18,6 @@ use maint_observe::gc::{
     GcLedgerEvent, GcLedgerItem, build_maint_gc_trend_report, gc_clean_category_name, gc_drive_key,
     write_maint_gc_event,
 };
-use maint_observe::logs::invoke_maint_log_retention;
 use maint_win32::filesystem_ntfs::{
     DirVisitSink, KernelDirScanOpts, KernelEntryRef, empty_recycle_bin_safe, get_dir_stats_kernel,
     is_file_locked, query_drive_free_gb, query_recycle_bin_bytes, remove_tree_safe,
@@ -1186,8 +1186,22 @@ pub fn run_clean(opts: CleanOpts<'_>) -> Result<CleanReport> {
     let _ = rotate_log_file(&log_file, lp.max_file_bytes, lp.keep_archives, false);
 
     let dry_run = !opts.approve;
+    let mut _gov_permit = None;
     if !dry_run {
-        policy.require_mutation_safelist()?;
+        _gov_permit = Some(maint_governance::GovernanceKernel::authorize_standalone(
+            &policy,
+            Some(&out_dir),
+            &maint_governance::GovernanceRequest {
+                op_id: &op_id,
+                action_name: "clean",
+                required_tier: maint_core::ExposureTier::T1Reversible,
+                dry_run: false,
+                approve: true,
+                target_paths: &[],
+                requires_safelist: true,
+                requires_delete_tree_guard: false,
+            },
+        )?);
     }
     let sys_drv = policy.resolved_system_drive();
     let dev_drv_opt = policy.resolved_dev_drive_prefix();

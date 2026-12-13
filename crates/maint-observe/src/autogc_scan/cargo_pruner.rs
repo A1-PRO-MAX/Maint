@@ -8,7 +8,7 @@
 use maint_core::config::Policy;
 use maint_core::error::Result;
 use maint_core::{FastHashMap, FastHashSet, UtcTimestamp};
-use maint_win32::filesystem_ntfs::{get_dir_stats_kernel_simple, remove_tree_safe};
+use maint_win32::filesystem_ntfs::get_dir_stats_kernel_simple;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -156,23 +156,41 @@ fn is_protected_top_level_binary(name: &str) -> bool {
     low.ends_with(".exe") || low.ends_with(".dll")
 }
 
-/// Surgically prune stale artifacts in a Cargo `target` / bucket directory.
-pub fn prune_cargo_target_native(
+/// Single candidate artifact selected by read-only Cargo graph planning.
+#[derive(Debug, Clone)]
+pub struct PrunableCargoEntry {
+    pub path: PathBuf,
+    pub is_dir: bool,
+    pub bytes: u64,
+}
+
+/// Pure read-only Cargo prune plan computed by `maint-observe` for execution in `maint-remediate`.
+#[derive(Debug, Clone, Default)]
+pub struct CargoPrunePlan {
+    pub report: NativeCargoPruneReport,
+    pub targets: Vec<PrunableCargoEntry>,
+}
+
+/// Pure read-only Cargo artifact-graph planner (zero disk writes or deletions).
+pub fn plan_cargo_target_prune(
     policy: &Policy,
     target_root: &Path,
     opts: NativeCargoPruneOpts,
-) -> Result<NativeCargoPruneReport> {
-    let mut rep = NativeCargoPruneReport {
-        dry_run: opts.dry_run,
-        ..Default::default()
+) -> Result<CargoPrunePlan> {
+    let mut plan = CargoPrunePlan {
+        report: NativeCargoPruneReport {
+            dry_run: opts.dry_run,
+            ..Default::default()
+        },
+        targets: Vec::new(),
     };
     if !target_root.is_dir() || policy.ensure_unprotected(target_root).is_err() {
-        return Ok(rep);
+        return Ok(plan);
     }
     let before_bytes = get_dir_stats_kernel_simple(target_root, true).physical_bytes;
     let cap_bytes = opts.cap_mb.saturating_mul(1_048_576);
     if !opts.force_age_prune && cap_bytes > 0 && before_bytes <= cap_bytes {
-        return Ok(rep);
+        return Ok(plan);
     }
 
     let now_secs = UtcTimestamp::now().timestamp();
@@ -180,7 +198,7 @@ pub fn prune_cargo_target_native(
     let active_window_secs = 2 * 86_400; // keep all hashes touched in last 48h as warm
 
     let profile_dirs = collect_cargo_profile_dirs(target_root);
-    rep.profiles_scanned = profile_dirs.len();
+    plan.report.profiles_scanned = profile_dirs.len();
     let mut candidates: Vec<PrunableEntry> = Vec::new();
     let keep_inc = opts.keep_incremental_sessions.max(1);
 
@@ -191,7 +209,7 @@ pub fn prune_cargo_target_native(
         } else {
             (FastHashSet::default(), FastHashMap::default())
         };
-        rep.protected_hashes += active_hashes.len();
+        plan.report.protected_hashes += active_hashes.len();
 
         // 1. Redundant per-crate incremental sessions
         let incr_dir = prof.join("incremental");
@@ -334,41 +352,33 @@ pub fn prune_cargo_target_native(
         u64::MAX
     };
 
+    let mut planned_bytes = 0u64;
     for item in candidates {
-        if !opts.force_age_prune && rep.reclaimed_bytes >= need_reclaim {
+        if !opts.force_age_prune && planned_bytes >= need_reclaim {
             break;
         }
         if opts.force_age_prune && item.priority > 0 && item.mtime_secs >= cutoff_secs {
             continue;
         }
-        if opts.dry_run {
-            rep.reclaimed_bytes = rep.reclaimed_bytes.saturating_add(item.bytes);
-            rep.pruned_entries += 1;
-            if rep.sample_pruned_paths.len() < 12 {
-                rep.sample_pruned_paths
-                    .push(item.path.display().to_string());
-            }
-            continue;
-        }
         if policy.ensure_unprotected(&item.path).is_err() {
             continue;
         }
-        let ok = if item.is_dir {
-            remove_tree_safe(policy, &item.path, false).is_ok()
-        } else {
-            fs::remove_file(&item.path).is_ok()
-        };
-        if ok {
-            rep.reclaimed_bytes = rep.reclaimed_bytes.saturating_add(item.bytes);
-            rep.pruned_entries += 1;
-            if rep.sample_pruned_paths.len() < 12 {
-                rep.sample_pruned_paths
-                    .push(item.path.display().to_string());
-            }
+        planned_bytes = planned_bytes.saturating_add(item.bytes);
+        plan.report.reclaimed_bytes = planned_bytes;
+        plan.report.pruned_entries += 1;
+        if plan.report.sample_pruned_paths.len() < 12 {
+            plan.report
+                .sample_pruned_paths
+                .push(item.path.display().to_string());
         }
+        plan.targets.push(PrunableCargoEntry {
+            path: item.path,
+            is_dir: item.is_dir,
+            bytes: item.bytes,
+        });
     }
     let _ = UtcTimestamp::UNIX_EPOCH;
-    Ok(rep)
+    Ok(plan)
 }
 
 #[cfg(test)]
@@ -418,7 +428,7 @@ mod tests {
         let _ = maint_win32::set_dir_modified(&incr_old, old_time);
 
         let pol = Policy::default();
-        let rep = prune_cargo_target_native(
+        let plan = plan_cargo_target_prune(
             &pol,
             &tgt,
             NativeCargoPruneOpts {
@@ -427,22 +437,19 @@ mod tests {
                 force_age_prune: true,
                 preserve_binaries: true,
                 keep_incremental_sessions: 1,
-                dry_run: false,
+                dry_run: true,
             },
         );
-        assert!(rep.is_ok());
-        if let Ok(r) = rep {
-            assert!(r.pruned_entries >= 2);
-            assert!(r.reclaimed_bytes > 0);
+        assert!(plan.is_ok());
+        if let Ok(p) = plan {
+            assert!(p.report.pruned_entries >= 2);
+            assert!(p.report.reclaimed_bytes > 0);
+            assert!(p.targets.iter().any(|t| t.path == old_dep));
+            assert!(!p.targets.iter().any(|t| t.path == exe_p));
         }
+        // Pure read-only planner must never mutate files on disk
         assert!(exe_p.is_file(), "active executable must be preserved");
         assert!(new_dep.is_file(), "active dep must be preserved");
-        assert!(!old_dep.exists(), "stale unreferenced dep must be pruned");
-        assert!(!fp_old.exists(), "stale fingerprint dir must be pruned");
-        assert!(incr_new.is_dir(), "newest incremental session must remain");
-        assert!(
-            !incr_old.exists(),
-            "older incremental session must be pruned"
-        );
+        assert!(old_dep.is_file(), "read-only planner must not delete files");
     }
 }

@@ -1,22 +1,24 @@
 //! MCP 2025-11-25 Streamable HTTP (`POST /mcp`) handler for the Open Telemetry Bus.
 //! Kept strictly T0 read-only and compatible with minimal daemon builds (`default-features = false`, zero SQLite).
 
-use super::super::wire_standards::{
-    TELEMETRY_JSON_SCHEMA_2020_12_STR, build_otlp_logs_json, build_otlp_metrics_json,
-    build_telemetry_asyncapi_3_0, render_openmetrics_1_0,
-};
-use super::super::{DigestWindowQuery, MaintTelemetryDigestV1};
 use super::PushRuntimeState;
-use super::http_router::{build_open_bus_discovery_payload, get_or_build_cached_digest};
-use crate::facade::{
-    CachedJsonSessionProvider, CapabilitiesInput, ConfigReadView, TelemetryQueryReq,
-    build_capabilities_payload, build_config_domains_payload, query_telemetry_report,
-    read_bounded_json_text, read_cached_token_analytics, read_config_slice_payload,
-};
+use super::http_router::get_or_build_cached_digest;
 use maint_core::config::TelemetryDigestCfg;
 use maint_core::{
     ExecutionContext, ExposurePolicy, ExposureTier, OutPaths, StreamFrameKind, StreamSink,
     current_trace_context, now_iso_utc_stack, redact_text_cow, rpc_err,
+};
+use maint_observe::facade::{
+    CachedJsonSessionProvider, CapabilitiesInput, ConfigReadView, TelemetryQueryReq,
+    build_capabilities_payload, build_config_domains_payload, query_telemetry_report,
+    read_bounded_json_text, read_cached_token_analytics, read_config_slice_payload,
+};
+use maint_observe::telemetry_digest::wire_standards::{
+    TELEMETRY_JSON_SCHEMA_2020_12_STR, build_otlp_logs_json, build_otlp_metrics_json,
+    build_telemetry_asyncapi_3_0, render_openmetrics_1_0,
+};
+use maint_observe::telemetry_digest::{
+    DigestWindowQuery, MaintTelemetryDigestV1, build_open_bus_discovery_payload,
 };
 use maint_protocol::{
     McpBackendEngine, McpToolCallErr, McpToolCallResult, build_mcp_protocol_catalog_payload,
@@ -292,7 +294,7 @@ fn call_tool(
                 }),
                 "logs_health" => json!({
                     "ok": true,
-                    "logHealth": crate::logs::build_log_health_snapshot(Some(out_dir), main_dir)
+                    "logHealth": maint_observe::logs::build_log_health_snapshot(Some(out_dir), main_dir)
                 }),
                 "token_ledger" => {
                     let p = OutPaths::new(out_dir).token_analytics_latest();
@@ -516,7 +518,7 @@ fn read_resource(
             };
             let d = read_digest_cached_or_err(shared, &q, uri)?;
             let dom = parsed.query.get("domain").map(String::as_str);
-            let series = crate::telemetry_digest::filter_curves_by_domain(&d.curves, dom);
+            let series = crate::filter_curves_by_domain(&d.curves, dom);
             Ok((
                 "application/json",
                 maint_core::to_pretty_json(&json!({
@@ -589,7 +591,7 @@ fn read_resource(
         )),
         "maint://logs/health" => Ok((
             "application/json",
-            maint_core::to_pretty_json(&crate::logs::build_log_health_snapshot(
+            maint_core::to_pretty_json(&maint_observe::logs::build_log_health_snapshot(
                 Some(out_dir),
                 main_dir,
             ))

@@ -28,6 +28,7 @@ memcache-report = []
 
 [dependencies]
 maint-core = { workspace = true, default-features = false }
+maint-data.workspace = true
 maint-protocol.workspace = true
 maint-win32 = { workspace = true, default-features = false }
 maint-sessions = { workspace = true, optional = true }

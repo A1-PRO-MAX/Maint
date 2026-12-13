@@ -7,6 +7,31 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-13
+
+### Breaking Changes
+- **Mandatory Legacy Protocol & Compatibility Layer Sunset (`PROTOCOL_SUNSET_SCHEDULE` = 0 Violations)**:
+  - Purged retired MCP protocol versions `"2024-11-05"` and `"2025-03-26"` from `SUPPORTED_MCP_VERSIONS` (`maint-protocol` now negotiates `["2025-11-25", "2025-06-18"]`, automatically upgrading older clients to `2025-11-25`).
+  - Removed vendor-specific `ingest_magpie_csv`, `ingest_magpie_csv_with_ctx`, `pull_magpie_usage_incremental`, and `magpie_csv_file` APIs in favor of host-neutral `ingest_usage_csv`, `ingest_usage_csv_with_ctx`, `pull_usage_incremental`, `usage_csv_file`, and `UsageCsvAdapterSpec`.
+  - Purged legacy `AntigravityProxyPair-*` hardcoded firewall rule literals from `NetworkProfileCfg::preset_proxypair()` and ratcheted `ALLOWED_PROXYPAIR_PRESET_FILES = &[]` in `maint-dev::compat`.
+
+### Added
+- **14-Crate Layered Clean Architecture & 5-Crate OS-Agnostic Kernel (`maint-data`, `maint-governance`, `maint-bus`)**:
+  - Added OS-agnostic **`crates/maint-data`** (Layer 1A): `DATASET_CATALOG` 14-dataset SSOT registry + read-only `audit_dataset_budgets`, typed `AtomicJsonStore<T>`, `LkgRingStore<T>` with corrupt-primary generation fallback, PAL-synchronized `save_boot_snapshot_entry`, and pure read-only `plan_stale_dataset_cleanup`.
+  - Added OS-agnostic **`crates/maint-governance`** (Layer 1B): central `GovernanceKernel` PDP minting compile-time sealed `GovernancePermit` capability tokens, tamper-evident SHA-256 hash-chained `governance-decisions.jsonl` receipts (`verify_governance_ledger_chain`), plus deterministic property tests and `#[cfg(kani)]` symbolic proof.
+  - Extracted **`crates/maint-bus`** (Layer 3 transport): decoupled the loopback HTTP/1.1 + WHATWG SSE + Named Pipe + Streamable HTTP `/mcp` server (`PushBusRuntime`) out of `maint-observe`, keeping `maintd-user` strictly free of `maint-ops`/`rusqlite`/`rayon`/`windows`.
+- **Expanded OS-Agnostic PAL (`maint-core::pal`, `maint-win32::pal_ports`)**:
+  - Extended `PlatformPorts` with `HttpClientPort` (`Win32HttpClientPort`) and `PrivilegePort` (`Win32PrivilegePort`), and promoted `maint-sessions` alongside `maint-core`, `maint-data`, `maint-governance`, and `maint-protocol` into the Ubuntu Linux CI verification matrix.
+- **Modular Protocol Layer (`maint-protocol`)**:
+  - Split the monolithic `mcp_contract.rs` into four cohesive submodules (`mcp_contract/{catalog,schema,envelope,dispatch}`) and introduced `maint_protocol::stream_wire` as the canonical exit-code & error-envelope schema SSOT consumed by `maint-cli`.
+
+### Changed & Hardened
+- **100% Pure Read-Only `maint-observe` & Permit-Gated `maint-remediate`**:
+  - Moved disk-mutating log distillation/retention (`log_retention/{distill,retention}.rs`) and native Cargo artifact deletion (`autogc/cargo_pruner.rs`) into `maint-remediate`, leaving `maint-observe` strictly read-only (`plan_cargo_target_prune` + `discovery.rs`) and enforced via tightened `ast-grep` rule `no-raw-remove-dir-all-in-observe.yml`.
+  - Wired `plan_engine::{apply_plan_file, purge_expired_plan_quarantines}`, `clean::run_clean`, `autogc::run_auto_gc_with_sink`, and `maint_ops::config::config_patch_or_set` through `GovernanceKernel::authorize_standalone` with hash-chained audit receipts.
+  - Added permit-gated `clear_readonly_attrs_recursive` fallback (skipping symlinks/reparse points) to `purge_quarantine_dir_with_permit` so Windows read-only cache trees inside expired `plan-*` quarantine directories reclaim cleanly without `os error 5`.
+  - Expanded `just isolation-audit`, `maint-dev compat gate`, `.config/mutants.toml`, and GitHub Actions CI powerset/Linux gates to enforce the full 14-crate isolation matrix.
+
 ## [2.13.0] - 2026-12-13
 
 ### Added

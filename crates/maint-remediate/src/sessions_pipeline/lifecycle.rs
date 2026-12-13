@@ -478,7 +478,7 @@ pub fn run_session_lifecycle_tick(
                 main_dir: Some(opts.main_dir),
                 policy: Some(opts.policy),
                 skip_magpie: opts.skip_magpie,
-                magpie_csv_file: None,
+                usage_csv_file: None,
                 full_ledger_sync: opts.full_ledger_sync,
             },
             eff_agents,

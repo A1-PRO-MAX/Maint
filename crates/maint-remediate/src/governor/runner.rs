@@ -7,14 +7,15 @@ use super::runtime_guards::{
 };
 #[cfg(feature = "full-scanners")]
 use crate::autogc::{AutoGcOpts, run_auto_gc};
+use crate::log_retention::invoke_maint_log_retention;
 use maint_core::UtcTimestamp;
 use maint_core::config::{or_pos_f64, or_pos_u32, or_pos_u64};
 use maint_core::error::Result;
 use maint_core::logging::{LogLevel, MaintEvent, MaintEventMeta, new_op_id};
 use maint_core::math::round_n;
 use maint_core::sync::{named_mutex_key, write_atomic_utf8};
+use maint_data::save_boot_snapshot_entry;
 use maint_observe::gc::{GcLedgerEvent, write_maint_gc_event};
-use maint_observe::logs::{invoke_maint_log_retention, save_maint_boot_snapshot_entry};
 #[cfg(feature = "memcache-report")]
 use maint_observe::memcache::build_maint_mem_cache_report;
 use maint_observe::memcache::save_maint_runtime_trend_entry;
@@ -520,7 +521,7 @@ pub fn run_runtime_governor(opts: &GovernorOpts<'_>) -> Result<GovernorTickRepor
                 },
             );
             let lp = maint_core::cached_logging_policy(opts.main_dir);
-            let _ = save_maint_boot_snapshot_entry(
+            let _ = save_boot_snapshot_entry(
                 &outp.boot_snapshots(),
                 Some(&boot_payload),
                 lp.boot_snapshots_max_rows.max(1),

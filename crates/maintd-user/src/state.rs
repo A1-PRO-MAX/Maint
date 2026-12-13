@@ -1,6 +1,8 @@
 use super::companion_loop::{CompanionSlot, CompanionWatchSnap, collect_companion_snaps};
 use super::task_watch::{MonitoredTaskSlot, MonitoredTaskWatchSnap};
 use crate::Args;
+#[cfg(feature = "telemetry-digest")]
+use maint_bus::PushBusRuntime;
 use maint_core::config::catalog::{
     DIR_ARCHIVE, REL_AUTOGC_ACTIVE_LOCK, REL_CASCADE_PROXY_STATE, REL_DAEMON_USER_STATE,
 };
@@ -15,8 +17,6 @@ use maint_core::discovery::resolve_out_dir_from_home;
 use maint_core::logging::{LogLevel, MaintEvent, MaintEventMeta, new_op_id};
 use maint_core::{TzSwitchStabilizer, now_iso_utc};
 use maint_observe::discovery::resolve_wsl_distro;
-#[cfg(feature = "telemetry-digest")]
-use maint_observe::telemetry_digest::PushBusRuntime;
 use maint_win32::daemon_rt::{read_prev_daemon_meta, write_daemon_state_json};
 use maint_win32::network_win::{
     HttpsProbeRuntime, HttpsProbeTargetState, InactiveCascadeCtx, RestoreEnvTzCtx,

@@ -479,8 +479,28 @@ pub fn apply_plan_file(
 ) -> Result<Value> {
     let (plan, policy) = load_and_validate_plan(plan_path)?;
     let effective_dry_run = dry_run || !approve;
+    let mut _gov_permit = None;
     if !effective_dry_run {
-        policy.require_mutation_safelist()?;
+        let step_targets: Vec<PathBuf> = plan
+            .steps
+            .iter()
+            .map(|s| PathBuf::from(&s.target_path))
+            .collect();
+        let permit = maint_governance::GovernanceKernel::authorize_standalone(
+            &policy,
+            Some(out_dir),
+            &maint_governance::GovernanceRequest {
+                op_id: &plan.plan_id,
+                action_name: "plan.apply",
+                required_tier: maint_core::ExposureTier::T1Reversible,
+                dry_run: false,
+                approve: true,
+                target_paths: &step_targets,
+                requires_safelist: true,
+                requires_delete_tree_guard: false,
+            },
+        )?;
+        _gov_permit = Some(permit);
     }
     let q_dir = quarantine_root(out_dir, &plan.plan_id);
     let mut rollback_items = Vec::new();
@@ -940,7 +960,7 @@ fn append_session_plan_steps(
         main_dir: Some(main_dir),
         policy: Some(policy),
         skip_magpie: true,
-        magpie_csv_file: None,
+        usage_csv_file: None,
         full_ledger_sync: false,
     }) else {
         return;
@@ -1255,6 +1275,43 @@ pub fn measure_quarantine_usage(out_dir: &Path) -> (usize, u64) {
     (count, total)
 }
 
+/// Safely clear Win32 `FILE_ATTRIBUTE_READONLY` inside a permit-authorized quarantine directory
+/// (never traversing symlinks or Windows reparse points).
+fn clear_readonly_attrs_recursive(root: &Path, depth: u32) {
+    use std::os::windows::fs::MetadataExt;
+    if depth >= 32 {
+        return;
+    }
+    if let Ok(meta) = fs::symlink_metadata(root) {
+        if meta.file_type().is_symlink() || maint_win32::metadata_is_reparse_or_symlink(&meta) {
+            return;
+        }
+        maint_win32::filesystem_ntfs::clear_readonly_attr(root, meta.file_attributes());
+        if meta.is_dir()
+            && let Ok(rd) = fs::read_dir(root)
+        {
+            for ent in rd.flatten() {
+                clear_readonly_attrs_recursive(&ent.path(), depth + 1);
+            }
+        }
+    }
+}
+
+/// Remove a single expired `plan-*` quarantine directory strictly under a sealed [`maint_governance::GovernancePermit`].
+pub fn purge_quarantine_dir_with_permit(
+    plan_dir: &Path,
+    _permit: &maint_governance::GovernancePermit,
+) -> std::io::Result<()> {
+    match fs::remove_dir_all(plan_dir) {
+        Ok(()) => Ok(()),
+        Err(first_err) if first_err.kind() == std::io::ErrorKind::PermissionDenied => {
+            clear_readonly_attrs_recursive(plan_dir, 0);
+            fs::remove_dir_all(plan_dir)
+        }
+        Err(e) => Err(e),
+    }
+}
+
 /// Inspect or purge expired `plan-*` quarantine directories older than `ttl_days` (min 1 day).
 /// Never removes directories younger than `ttl_days` or with an active rollback receipt younger than 30 minutes.
 pub fn purge_expired_plan_quarantines(
@@ -1265,6 +1322,26 @@ pub fn purge_expired_plan_quarantines(
     let eff_ttl_days = ttl_days.max(1);
     let keep_secs = u64::from(eff_ttl_days) * 86_400;
     let q_base = OutPaths::new(out_dir).quarantine_dir();
+    let permit_opt = if dry_run {
+        None
+    } else {
+        let policy = Policy::default();
+        let op_id = maint_core::new_op_id("qpurge");
+        Some(maint_governance::GovernanceKernel::authorize_standalone(
+            &policy,
+            Some(out_dir),
+            &maint_governance::GovernanceRequest {
+                op_id: &op_id,
+                action_name: "plan.purge_quarantine",
+                required_tier: maint_core::ExposureTier::T1Reversible,
+                dry_run: false,
+                approve: true,
+                target_paths: &[],
+                requires_safelist: false,
+                requires_delete_tree_guard: false,
+            },
+        )?)
+    };
     let mut scanned = 0usize;
     let mut eligible = 0usize;
     let mut purged = 0usize;
@@ -1308,11 +1385,8 @@ pub fn purge_expired_plan_quarantines(
                 continue;
             }
             eligible += 1;
-            let status = if dry_run {
-                remaining_bytes = remaining_bytes.saturating_add(bytes);
-                "DRYRUN_WOULD_PURGE".to_owned()
-            } else {
-                match fs::remove_dir_all(&p) {
+            let status = if let Some(ref permit) = permit_opt {
+                match purge_quarantine_dir_with_permit(&p, permit) {
                     Ok(()) => {
                         purged += 1;
                         reclaimed_bytes = reclaimed_bytes.saturating_add(bytes);
@@ -1323,6 +1397,9 @@ pub fn purge_expired_plan_quarantines(
                         format!("ERROR:{e}")
                     }
                 }
+            } else {
+                remaining_bytes = remaining_bytes.saturating_add(bytes);
+                "DRYRUN_WOULD_PURGE".to_owned()
             };
             items.push(QuarantinePurgeItem {
                 plan_id: name,

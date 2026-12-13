@@ -17,12 +17,76 @@ use std::time::Duration;
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Win32KernelProbePort;
 
+/// Concrete Win32 HTTP(S) client port backed by `winhttp.dll`.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Win32HttpClientPort;
+
+/// Concrete Win32 process elevation privilege port.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Win32PrivilegePort;
+
+impl maint_core::HttpClientPort for Win32HttpClientPort {
+    fn request(
+        &self,
+        method: &str,
+        url: &str,
+        proxy_host_port: Option<&str>,
+        extra_headers: Option<&str>,
+        timeout_ms: i32,
+        policy: &maint_core::config::HttpClientPolicyCfg,
+    ) -> maint_core::Result<maint_core::HttpPortResponse> {
+        let resp = crate::network_win::winhttp_request_with_policy(
+            method,
+            url,
+            proxy_host_port,
+            extra_headers,
+            timeout_ms,
+            policy,
+        )?;
+        Ok(maint_core::HttpPortResponse {
+            status: resp.status,
+            body: resp.body,
+        })
+    }
+
+    fn post_json(
+        &self,
+        url: &str,
+        proxy_host_port: Option<&str>,
+        json_body: &str,
+        extra_headers: Option<&str>,
+        timeout_ms: i32,
+        policy: &maint_core::config::HttpClientPolicyCfg,
+    ) -> maint_core::Result<maint_core::HttpPortResponse> {
+        let resp = crate::network_win::winhttp_post_json(
+            url,
+            proxy_host_port,
+            json_body,
+            extra_headers,
+            timeout_ms,
+            policy,
+        )?;
+        Ok(maint_core::HttpPortResponse {
+            status: resp.status,
+            body: resp.body,
+        })
+    }
+}
+
+impl maint_core::PrivilegePort for Win32PrivilegePort {
+    fn is_elevated(&self) -> bool {
+        crate::os_env::is_current_process_admin()
+    }
+}
+
 /// Process-wide static instances of Win32 PAL adapters.
 pub static WIN32_KERNEL_PROBE_PORT: Win32KernelProbePort = Win32KernelProbePort;
 static WIN32_KERNEL_FS_PORT: crate::filesystem_ntfs::Win32KernelFsPort =
     crate::filesystem_ntfs::Win32KernelFsPort;
 static WIN32_LOCK_PORT: crate::sync::Win32LockPort = crate::sync::Win32LockPort;
 static SYSTEM_CLOCK_PORT: maint_core::SystemClockPort = maint_core::SystemClockPort;
+static WIN32_HTTP_CLIENT_PORT: Win32HttpClientPort = Win32HttpClientPort;
+static WIN32_PRIVILEGE_PORT: Win32PrivilegePort = Win32PrivilegePort;
 
 /// Register Win32 kernel PAL ports into `maint_core` (idempotent).
 pub fn init_win32_pal_ports() {
@@ -32,6 +96,8 @@ pub fn init_win32_pal_ports() {
         fs: &WIN32_KERNEL_FS_PORT,
         kernel: &WIN32_KERNEL_PROBE_PORT,
         lock: &WIN32_LOCK_PORT,
+        http_client: &WIN32_HTTP_CLIENT_PORT,
+        privilege: &WIN32_PRIVILEGE_PORT,
     });
 }
 

@@ -1,5 +1,5 @@
 use maint_core::StreamSink;
-use maint_core::error::{MaintError, MaintErrorEnvelope};
+use maint_core::error::MaintError;
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -154,17 +154,7 @@ pub(crate) fn emit_cli_error(err: &anyhow::Error, wants_json: bool) -> i32 {
 /// Emit `MaintErrorEnvelope` for argument/parse errors with exit code `30`.
 #[must_use]
 pub(crate) fn emit_parse_error(msg: &str, wants_json: bool) -> i32 {
-    let tc = maint_core::current_trace_context();
-    let env = MaintErrorEnvelope {
-        ok: false,
-        exit_code: 30,
-        error_code: "E_INVALID_ARGS".to_owned(),
-        message: msg.trim().to_owned(),
-        retryable: false,
-        hint: "Run `maint --help` or `maint schema` for command contract".to_owned(),
-        trace_id: tc.trace_id,
-        op_id: tc.parent_op_id,
-    };
+    let env = maint_protocol::build_parse_error_envelope(msg);
     if wants_json {
         if let Ok(js) = serde_json::to_string(&env) {
             println!("{js}");
@@ -232,13 +222,7 @@ pub(crate) fn subcommand_tier(parent: &str, sub: &str) -> &'static str {
 /// Return machine-readable schema metadata derived directly from static `CmdSpec` tables (zero drift).
 #[must_use]
 pub(crate) fn build_cli_schema(cmd_filter: Option<&str>) -> Value {
-    let exit_codes = json!({
-        "0": "Healthy / succeeded cleanly",
-        "1": "Unhandled runtime or Win32/IO failure",
-        "10": "Audit or verification constraint breach (`verdict != HEALTHY`)",
-        "20": "Missing Administrator privilege or protected path blocked (`E_REQUIRES_ADMIN` / `E_PROTECTED_PATH`)",
-        "30": "Invalid CLI argument, expired/tampered plan, or config schema violation (`E_INVALID_CONFIG`)"
-    });
+    let exit_codes = maint_protocol::canonical_exit_codes_json();
     let global_flags: Vec<String> = crate::cli_args::GLOBAL_ARGS
         .iter()
         .map(crate::cli_parser::ArgSpec::schema_spec)
@@ -289,14 +273,7 @@ pub(crate) fn build_cli_schema(cmd_filter: Option<&str>) -> Value {
         })
         .collect();
 
-    let error_envelope_schema = json!({
-        "ok": false,
-        "exitCode": "i32 (1|20|30; 10 for CLI verdict/contract failures)",
-        "errorCode": "string",
-        "message": "string",
-        "retryable": "bool",
-        "hint": "string"
-    });
+    let error_envelope_schema = maint_protocol::canonical_error_envelope_schema_json();
 
     let open_bus_routes: Vec<&'static str> = maint_protocol::OPEN_BUS_ROUTES
         .iter()

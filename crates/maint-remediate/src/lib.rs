@@ -8,6 +8,7 @@ pub mod clean;
 #[cfg(feature = "dedup")]
 pub mod dedup;
 pub mod governor;
+pub mod log_retention;
 #[cfg(all(
     feature = "sqlite-sessions",
     feature = "dedup",
@@ -41,7 +42,7 @@ pub fn init_remediate_hooks() {
                         main_dir: Some(main_dir),
                         policy: Some(policy),
                         skip_magpie: false,
-                        magpie_csv_file: None,
+                        usage_csv_file: None,
                         full_ledger_sync: false,
                     },
                 );

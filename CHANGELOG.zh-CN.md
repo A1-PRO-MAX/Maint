@@ -6,6 +6,31 @@
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-13
+
+### 破坏性变更（Breaking Changes）
+- **老协议与历史兼容层按约彻底清零（`PROTOCOL_SUNSET_SCHEDULE` = 0 违规）**：
+  - 从 `SUPPORTED_MCP_VERSIONS` 彻底移除历史 MCP 协议版本 `"2024-11-05"` 与 `"2025-03-26"`（`maint-protocol` 收口至 `["2025-11-25", "2025-06-18"]`，旧版客户端自动协商升级至 `2025-11-25`）。
+  - 彻底移除厂商绑定接口 `ingest_magpie_csv`、`ingest_magpie_csv_with_ctx`、`pull_magpie_usage_incremental` 与 `magpie_csv_file`，全面切换为宿主中立 `ingest_usage_csv`、`ingest_usage_csv_with_ctx`、`pull_usage_incremental`、`usage_csv_file` 及 `UsageCsvAdapterSpec`。
+  - 清除 `NetworkProfileCfg::preset_proxypair()` 中遗留的 `AntigravityProxyPair-*` 硬编码防火墙规则名，并将 `maint-dev::compat` 中的 `ALLOWED_PROXYPAIR_PRESET_FILES` 棘轮收口至空集 `&[]`。
+
+### 新增能力（Added）
+- **14-Crate 五层物理强解耦与 5-Crate OS 无关内核（`maint-data`、`maint-governance`、`maint-bus`）**：
+  - 新增 100% OS 无关数据域 **`crates/maint-data`**：建立覆盖全系统 14 类持久化数据集的 `DATASET_CATALOG` SSOT 注册表与只读预算审计 `audit_dataset_budgets`，提供强类型 `AtomicJsonStore<T>`、主文件损坏自动回退的 `LkgRingStore<T>`、PAL 同步 `save_boot_snapshot_entry` 与纯只读 `plan_stale_dataset_cleanup`。
+  - 新增 100% OS 无关严格治理内核 **`crates/maint-governance`**：落地集中 PDP `GovernanceKernel`、编译期不可伪造的密封能力令牌 **`GovernancePermit`**、防篡改 SHA-256 哈希链裁决账本 `governance-decisions.jsonl`（含 `verify_governance_ledger_chain`），以及零依赖性质不变量测试与 `#[cfg(kani)]` 符号证明。
+  - 抽离独立传输层 **`crates/maint-bus`**：将回环 HTTP/1.1 + WHATWG SSE + Named Pipe + Streamable HTTP `/mcp` 服务端（`PushBusRuntime`）彻底迁出 `maint-observe`，保持 `maintd-user` 零 `maint-ops` / 零 `rusqlite` / 零 `rayon` / 零 `windows` 体积纯净。
+- **OS 无关 PAL 端口补齐（`maint-core::pal`、`maint-win32::pal_ports`）**：
+  - 为 `PlatformPorts` 新增 `HttpClientPort`（`Win32HttpClientPort`）与 `PrivilegePort`（`Win32PrivilegePort`），并将 `maint-sessions` 与 `maint-core`/`maint-data`/`maint-governance`/`maint-protocol` 一并纳入 Ubuntu Linux CI 跨平台验证矩阵。
+- **协议层模块化与流线契约收口（`maint-protocol`）**：
+  - 将超长单体 `mcp_contract.rs` 拆分为 `mcp_contract/{catalog,schema,envelope,dispatch}` 四个高内聚子模块，并新增 `maint_protocol::stream_wire` 统一退出码与错误信封 Schema SSOT。
+
+### 架构加固与修复（Changed & Fixed）
+- **100% 纯只读 `maint-observe` 与持证 `maint-remediate`**：
+  - 将含磁盘写删的日志蒸馏/保留执行器（`log_retention/{distill,retention}.rs`）与原生 Cargo 裁枝删除器（`autogc/cargo_pruner.rs`）迁入 `maint-remediate`，`maint-observe` 仅保留纯只读分析/规划（`plan_cargo_target_prune` 与 `discovery.rs`）并由强化后的 `ast-grep` 规则 `no-raw-remove-dir-all-in-observe.yml` 静态锁死零删改。
+  - 将 `plan_engine`（`apply_plan_file` / `purge_expired_plan_quarantines`）、`clean::run_clean`、`autogc::run_auto_gc_with_sink` 与 `maint_ops::config::config_patch_or_set` 统一接入 `GovernanceKernel::authorize_standalone` 并落盘哈希链裁决回执。
+  - 在持证 `purge_quarantine_dir_with_permit` 中新增跳过符号链接/重解析点的安全只读属性清除能力（`clear_readonly_attrs_recursive`），彻底修复 Windows 只读缓存文件导致过期 `plan-*` 隔离目录回收报 `os error 5` 的问题。
+  - 同步升级 `just isolation-audit`、`maint-dev compat gate`、`.config/mutants.toml` 与 GitHub Actions CI 14-Crate 物理隔离与 Linux 跨平台验证矩阵。
+
 ## [2.13.0] - 2026-12-13
 
 ### 新增能力（Added）

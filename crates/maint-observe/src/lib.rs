@@ -53,7 +53,7 @@ mod tests {
         normalize_to_repo_root_with, redact_secret_text, strip_boilerplate,
     };
     use maint_sessions::usage_ledger::{
-        IngestStats, build_token_analytics, ingest_magpie_csv, open_ledger,
+        IngestStats, build_token_analytics, ingest_usage_csv, open_ledger,
     };
     use serde_json::json;
     use tempfile::tempdir;
@@ -144,8 +144,8 @@ mod tests {
         };
         let csv = "time,source,agent,model,provider,session,input_tokens,output_tokens,cache_write_tokens,cache_read_tokens,reasoning_tokens,cost_usd,credits,duration_ms,ttft_ms,status,error\n\
                    2026-11-30T01:00:00Z,gateway,antigravity,claude-sonnet-4,anthropic,sess-1,1000,200,0,4000,0,0.012,0,350,120,200,\n";
-        let s1 = ingest_magpie_csv(&con, csv).ok();
-        let s2 = ingest_magpie_csv(&con, csv).ok();
+        let s1 = ingest_usage_csv(&con, csv).ok();
+        let s2 = ingest_usage_csv(&con, csv).ok();
         assert_eq!(s1.map(|s| s.inserted_rows), Some(1));
         assert_eq!(s2.map(|s| s.inserted_rows), Some(0));
 

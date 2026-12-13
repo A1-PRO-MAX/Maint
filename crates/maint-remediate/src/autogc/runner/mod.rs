@@ -218,26 +218,43 @@ pub fn run_auto_gc_with_sink(
         .snapshot_for(opts.main_dir)?
         .policy;
     let eff_autogc = resolve_effective_autogc(&policy.autogc, opts)?;
+    let out_dir = opts
+        .out_dir_override
+        .map(PathBuf::from)
+        .unwrap_or_else(|| policy.resolved_output_dir());
+    let op_id = new_op_id("autogc");
+    let mut _gov_permit = None;
     if !opts.dry_run
         && (opts.approve
             || opts.auto_safe_tier1
             || eff_autogc.auto_safe_tier1
             || opts.auto_compact_cold)
     {
-        policy.require_mutation_safelist()?;
+        _gov_permit = Some(maint_governance::GovernanceKernel::authorize_standalone(
+            &policy,
+            Some(&out_dir),
+            &maint_governance::GovernanceRequest {
+                op_id: &op_id,
+                action_name: "autogc",
+                required_tier: if opts.approve {
+                    maint_core::ExposureTier::T2Elevated
+                } else {
+                    maint_core::ExposureTier::T1Reversible
+                },
+                dry_run: false,
+                approve: true,
+                target_paths: &[],
+                requires_safelist: true,
+                requires_delete_tree_guard: false,
+            },
+        )?);
     }
-    let out_dir = opts
-        .out_dir_override
-        .map(PathBuf::from)
-        .unwrap_or_else(|| policy.resolved_output_dir());
     let outp = maint_core::OutPaths::new(&out_dir);
     let log_dir = outp.logs_dir();
     let log_file = log_dir.join(FILE_AUTOGC_ROTATING_LOG);
     let rep_dir = outp.reports_dir();
     fs::create_dir_all(&log_dir)?;
     fs::create_dir_all(&rep_dir)?;
-
-    let op_id = new_op_id("autogc");
     let mode_str = resolve_effective_mode_str(opts, &policy);
     if let Some(s) = sink.as_deref_mut() {
         let _ = s.emit_frame_value(

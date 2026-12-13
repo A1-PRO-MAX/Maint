@@ -1,3 +1,4 @@
+use maint_bus::{build_open_bus_discovery_payload, dispatch_open_bus_mcp_in_dirs};
 use maint_core::capabilities::{ProbeSnapshot, build_capability_registry, init_maint_home};
 use maint_core::config::TelemetryDigestCfg;
 use maint_core::{
@@ -6,9 +7,6 @@ use maint_core::{
 };
 use maint_observe::audit::{AuditOpts, AuditScope, run_audit_with_sink};
 use maint_observe::telemetry_digest::build_telemetry_asyncapi_3_0_with;
-use maint_observe::telemetry_digest::push_bus::{
-    build_open_bus_discovery_payload, dispatch_open_bus_mcp_in_dirs,
-};
 use maint_ops::mcp::{McpControlBackend, handle_jsonrpc_value_with_ctx};
 use maint_protocol::{
     MCP_TOOL_CATALOG, McpBackendEngine, McpToolProjection, OPEN_BUS_CLOUD_EVENT_TYPES,

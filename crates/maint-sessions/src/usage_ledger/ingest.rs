@@ -282,9 +282,9 @@ pub fn pull_usage_csv_with_args(
     }
 }
 
-pub fn pull_magpie_usage_incremental_with_args(
+pub fn pull_usage_incremental_with_args(
     con: &Connection,
-    magpie_bin: &str,
+    usage_bin: &str,
     base_args: &[String],
     full_sync: bool,
 ) -> (String, String) {
@@ -303,7 +303,7 @@ pub fn pull_magpie_usage_incremental_with_args(
         .unwrap_or(0.0);
     let need_full = full_sync || row_cnt == 0 || (now_s - last_full) >= 7.0 * 86_400.0;
     let win = if need_full { "all" } else { "recent2d" };
-    let csv_text = pull_usage_csv_with_args(magpie_bin, base_args, win, 25.0);
+    let csv_text = pull_usage_csv_with_args(usage_bin, base_args, win, 25.0);
     if !csv_text.is_empty() && need_full {
         let stamp = format!("{now_s:.1}");
         let _ = con.execute(
@@ -314,12 +314,12 @@ pub fn pull_magpie_usage_incremental_with_args(
     (csv_text, win.to_owned())
 }
 
-pub fn pull_magpie_usage_incremental(
+pub fn pull_usage_incremental(
     con: &Connection,
-    magpie_bin: &str,
+    usage_bin: &str,
     full_sync: bool,
 ) -> (String, String) {
-    pull_magpie_usage_incremental_with_args(con, magpie_bin, &[], full_sync)
+    pull_usage_incremental_with_args(con, usage_bin, &[], full_sync)
 }
 
 #[inline]
@@ -554,7 +554,7 @@ fn parse_utc_rfc3339_fast(s: &str) -> Option<(f64, &str, &str)> {
 }
 
 #[derive(Default)]
-struct MagpieCsvCols {
+struct UsageCsvCols {
     time: Option<usize>,
     source: Option<usize>,
     agent: Option<usize>,
@@ -576,7 +576,7 @@ struct MagpieCsvCols {
     error: Option<usize>,
 }
 
-impl MagpieCsvCols {
+impl UsageCsvCols {
     fn from_header(header: &[Cow<'_, str>]) -> Self {
         let mut cols = Self::default();
         for (i, h) in header.iter().enumerate() {
@@ -661,27 +661,27 @@ pub struct IngestStats {
     pub window: Option<String>,
 }
 
-/// Idempotently insert Magpie CSV usage calls into SQLite via SHA-256 call keys.
-pub fn ingest_magpie_csv(con: &Connection, csv_text: &str) -> Result<IngestStats> {
-    ingest_magpie_csv_with_sink(con, csv_text, None)
+/// Idempotently insert generic gateway CSV usage calls into SQLite via SHA-256 call keys.
+pub fn ingest_usage_csv(con: &Connection, csv_text: &str) -> Result<IngestStats> {
+    ingest_usage_csv_with_sink(con, csv_text, None)
 }
 
-/// Ingest Magpie usage CSV rows bound to an [`ExecutionContext`], guaranteeing cooperative cancellation rollback.
-pub fn ingest_magpie_csv_with_ctx(
+/// Ingest usage CSV rows bound to an [`ExecutionContext`], guaranteeing cooperative cancellation rollback.
+pub fn ingest_usage_csv_with_ctx(
     con: &Connection,
     csv_text: &str,
     ctx: &mut ExecutionContext<'_>,
 ) -> Result<IngestStats> {
     ctx.check_cancelled("pre-ingest")?;
-    let res = ingest_magpie_csv_with_sink(con, csv_text, ctx.sink_mut());
+    let res = ingest_usage_csv_with_sink(con, csv_text, ctx.sink_mut());
     if res.is_ok() {
         ctx.check_cancelled("post-ingest")?;
     }
     res
 }
 
-/// Ingest Magpie usage CSV rows using batch-local string interning and optional incremental progress streaming.
-pub fn ingest_magpie_csv_with_sink(
+/// Ingest usage CSV rows using batch-local string interning and optional incremental progress streaming.
+pub fn ingest_usage_csv_with_sink(
     con: &Connection,
     csv_text: &str,
     mut sink: Option<&mut dyn StreamSink>,
@@ -715,7 +715,7 @@ pub fn ingest_magpie_csv_with_sink(
             window: None,
         });
     }
-    let cols = MagpieCsvCols::from_header(&row);
+    let cols = UsageCsvCols::from_header(&row);
 
     let mut inserted_rows = 0usize;
     let mut total_rows = 0usize;
@@ -842,7 +842,7 @@ pub fn ingest_magpie_csv_with_sink(
         tx.rollback()?;
         return Err(MaintError::Cancelled {
             op_id,
-            reason: "cancelled during Magpie CSV usage ingestion".to_owned(),
+            reason: "cancelled during CSV usage ingestion".to_owned(),
         });
     }
     tx.commit()?;
@@ -859,7 +859,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ingest_magpie_csv_preserves_call_key_and_parses_fast_and_offset_ts() {
+    fn ingest_usage_csv_preserves_call_key_and_parses_fast_and_offset_ts() {
         let Ok(con) = Connection::open_in_memory() else {
             return;
         };
@@ -867,10 +867,10 @@ mod tests {
         let csv = "\u{FEFF}time,source,agent,model,provider,session,input_tokens,output_tokens,cache_write_tokens,cache_read_tokens,reasoning_tokens,cost_usd,credits,duration_ms,ttft_ms,status,error\n\
 2026-12-07T12:34:56.25Z,gateway,Codex,\"gpt-5.4\",openai,S1,100,20,0,50,5,0.01,0,320,80,200,false\n\
 2026-02-28T23:59:59+09:00,proxy,Gemini,gemini-2.5,\"google,vertex\",\"sess \"\"q\"\"\",10,20,1,2,3,0.0,0,100,10,ok,\n";
-        let stats = ingest_magpie_csv(&con, csv).ok();
+        let stats = ingest_usage_csv(&con, csv).ok();
         assert_eq!(stats.as_ref().map(|s| s.total_csv_rows), Some(2));
         assert_eq!(stats.as_ref().map(|s| s.inserted_rows), Some(2));
-        let re = ingest_magpie_csv(&con, csv).ok();
+        let re = ingest_usage_csv(&con, csv).ok();
         assert_eq!(re.as_ref().map(|s| s.inserted_rows), Some(0));
 
         let expected_key = maint_core::sha256_hex_bytes(

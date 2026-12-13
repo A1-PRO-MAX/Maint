@@ -383,7 +383,7 @@ pub(super) fn handle_remediate_action(
                     main_dir: Some(main_dir),
                     policy: Some(&policy),
                     skip_magpie: parsed.skip_magpie.unwrap_or(false),
-                    magpie_csv_file: None,
+                    usage_csv_file: None,
                     full_ledger_sync: parsed.full_ledger_sync.unwrap_or(false),
                 })
             })?;

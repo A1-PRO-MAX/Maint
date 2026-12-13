@@ -61,9 +61,13 @@ jobs:
           ast-grep scan --error
           actionlint
           cargo check --manifest-path fuzz/Cargo.toml --bins
-          cargo tree --locked -p maint-core --all-features --edges normal | (! grep -E -q '(^| )(windows|windows-sys|winreg|maint-protocol|parking_lot|tempfile|chrono) ')
-          cargo tree --locked -p maint-protocol --all-features --edges normal | (! grep -E -q '(^| )(windows|windows-sys|winreg|maint-win32|maint-sessions|maint-observe|maint-remediate|maint-ops|rusqlite|rayon|parking_lot|tempfile|chrono) ')
-          cargo tree --locked -p maint-observe --no-default-features --edges normal | (! grep -E -q '(^| )(maint-remediate|maint-sessions|rusqlite|libsqlite3-sys|zstd|ruzstd|blake3|fastcdc|rayon|flate2|zlib-rs|windows|parking_lot|regex|tempfile|chrono) ')
+          cargo tree --locked -p maint-core --all-features --edges normal | (! grep -E -q '(^| )(windows|windows-sys|winreg|maint-protocol|maint-data|maint-governance|maint-bus|parking_lot|tempfile|chrono) ')
+          cargo tree --locked -p maint-data --all-features --edges normal | (! grep -E -q '(^| )(windows|windows-sys|winreg|maint-win32|maint-observe|maint-bus|maint-remediate|maint-ops|rusqlite|rayon|parking_lot|tempfile|chrono) ')
+          cargo tree --locked -p maint-governance --all-features --edges normal | (! grep -E -q '(^| )(windows|windows-sys|winreg|maint-win32|maint-observe|maint-bus|maint-remediate|maint-ops|rusqlite|rayon|parking_lot|tempfile|chrono) ')
+          cargo tree --locked -p maint-protocol --all-features --edges normal | (! grep -E -q '(^| )(windows|windows-sys|winreg|maint-win32|maint-sessions|maint-observe|maint-bus|maint-remediate|maint-ops|rusqlite|rayon|parking_lot|tempfile|chrono) ')
+          cargo tree --locked -p maint-sessions --all-features --edges normal | (! grep -E -q '(^| )(windows|windows-sys|winreg|maint-win32|maint-observe|maint-bus|maint-remediate|maint-ops|parking_lot|tempfile|chrono) ')
+          cargo tree --locked -p maint-observe --no-default-features --edges normal | (! grep -E -q '(^| )(maint-bus|maint-remediate|maint-sessions|rusqlite|libsqlite3-sys|zstd|ruzstd|blake3|fastcdc|rayon|flate2|zlib-rs|windows|parking_lot|regex|tempfile|chrono) ')
+          cargo tree --locked -p maint-bus --no-default-features --edges normal | (! grep -E -q '(^| )(maint-remediate|maint-ops|maint-sessions|rusqlite|libsqlite3-sys|zstd|ruzstd|blake3|fastcdc|rayon|flate2|zlib-rs|windows|parking_lot|regex|tempfile|chrono) ')
           cargo tree --locked -p maint-remediate --no-default-features --edges normal | (! grep -E -q '(^| )(maint-sessions|rusqlite|libsqlite3-sys|zstd|ruzstd|blake3|fastcdc|rayon|flate2|zlib-rs|windows|parking_lot|regex|tempfile|chrono) ')
           cargo tree --locked -p maintd-user --no-default-features --edges normal | (! grep -E -q '(^| )(maint-sessions|rusqlite|libsqlite3-sys|zstd|ruzstd|blake3|fastcdc|rayon|flate2|zlib-rs|windows|parking_lot|regex|tempfile|chrono) ')
           cargo tree --locked -p maintd-user --features mimalloc-alloc --edges normal | (! grep -E -q '(^| )(maint-sessions|rusqlite|libsqlite3-sys|zstd|ruzstd|blake3|fastcdc|rayon|flate2|zlib-rs|windows|parking_lot|regex|tempfile|chrono) ')
@@ -115,8 +119,8 @@ jobs:
               sys.exit(1)
           PY
 
-      - name: Verify maint-core & maint-protocol OS-agnostic portability on Linux
-        run: cargo test --locked -p maint-core -p maint-protocol --all-features
+      - name: Verify 5 OS-agnostic crates (core/data/governance/protocol/sessions) on Linux
+        run: cargo test --locked -p maint-core -p maint-data -p maint-governance -p maint-protocol -p maint-sessions --all-features
 
   msrv-and-feature-powerset:
     name: MSRV 1.89 & Feature Powerset Matrix
@@ -168,7 +172,7 @@ jobs:
 
       - name: Verify feature powerset permutations (cargo-hack)
         run: |
-          cargo hack check --locked -p maint-core -p maint-protocol -p maint-win32 -p maint-sessions -p maint-observe -p maint-remediate -p maint-ops -p maint-dev -p maintd-user -p maintd-sys --feature-powerset --depth 2
+          cargo hack check --locked -p maint-core -p maint-data -p maint-governance -p maint-protocol -p maint-win32 -p maint-sessions -p maint-observe -p maint-bus -p maint-remediate -p maint-ops -p maint-dev -p maintd-user -p maintd-sys --feature-powerset --depth 2
           cargo hack check --locked -p maint-cli --each-feature
 
   lint-and-test:
@@ -243,6 +247,7 @@ jobs:
           cargo clippy -p maint-sessions --no-default-features --features sqlite-sessions --all-targets -- -D warnings
           cargo clippy -p maint-sessions --no-default-features --features legacy-v1-zstd --all-targets -- -D warnings
           cargo clippy -p maint-observe --no-default-features --features telemetry-digest --all-targets -- -D warnings
+          cargo clippy -p maint-bus --no-default-features --all-targets -- -D warnings
           cargo clippy -p maint-remediate --no-default-features --features telemetry-digest --all-targets -- -D warnings
           cargo clippy -p maint-cli --features mimalloc-alloc --all-targets -- -D warnings
           cargo clippy -p maint-cli --features dhat-heap,trace-chrome --all-targets -- -D warnings

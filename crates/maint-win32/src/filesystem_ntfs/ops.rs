@@ -50,7 +50,7 @@ pub fn is_file_locked(path: &Path) -> bool {
     unsafe { GetLastError() == ERROR_SHARING_VIOLATION_U32 }
 }
 
-pub(crate) fn clear_readonly_attr(p: &Path, cur_attrs: u32) {
+pub fn clear_readonly_attr(p: &Path, cur_attrs: u32) {
     if (cur_attrs & FILE_ATTRIBUTE_READONLY) != 0 {
         let wide = to_extended_wide(p);
         let cleared = cur_attrs & !FILE_ATTRIBUTE_READONLY;

@@ -187,7 +187,7 @@ pub fn evaluate_ecosystem_artifacts_with_projects(
                 } else {
                     latest_write_age_days(dir, 2).0
                 };
-                if let Ok(prune_rep) = super::cargo_pruner::prune_cargo_target_native(
+                if let Ok(prune_plan) = super::cargo_pruner::plan_cargo_target_prune(
                     policy,
                     dir,
                     super::cargo_pruner::NativeCargoPruneOpts {
@@ -200,8 +200,9 @@ pub fn evaluate_ecosystem_artifacts_with_projects(
                             .resolved_cargo_incremental_keep_sessions(),
                         dry_run: true,
                     },
-                ) && prune_rep.reclaimed_bytes >= min_bytes.min(32 * 1024 * 1024)
+                ) && prune_plan.report.reclaimed_bytes >= min_bytes.min(32 * 1024 * 1024)
                 {
+                    let prune_rep = prune_plan.report;
                     let base_reason = format!(
                         "rust '{}' 仓库内 target 原生指纹图可安全精剪 {:.1} MB ({} 项，保留活跃可执行体)",
                         proj.pkg_name,

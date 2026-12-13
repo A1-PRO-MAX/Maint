@@ -804,6 +804,25 @@ pub fn config_patch_or_set(req: ConfigPatchReq<'_>) -> Result<Value> {
 
     let mutated = !dry_run && approve;
     if mutated {
+        let gov_policy = maint_core::pool::global_policy_pool()
+            .snapshot_for(main_dir)
+            .map(|s| (*s.policy).clone())
+            .unwrap_or_default();
+        let gov_op = maint_core::new_op_id("cfgpatch");
+        let _gov_permit = maint_governance::GovernanceKernel::authorize_standalone(
+            &gov_policy,
+            Some(&out_dir),
+            &maint_governance::GovernanceRequest {
+                op_id: &gov_op,
+                action_name: "config.patch",
+                required_tier: maint_core::ExposureTier::T1Reversible,
+                dry_run: false,
+                approve: true,
+                target_paths: &[],
+                requires_safelist: false,
+                requires_delete_tree_guard: false,
+            },
+        )?;
         let _ = write_config_backup_in_out_dir(&out_dir, &local_p);
         if target.has_local_overlay() || target.is_overlay_only_target() {
             let norm_ptr: std::borrow::Cow<'_, str> = if ptr.is_empty() || ptr.starts_with('/') {

@@ -1,8 +1,8 @@
 use super::http_router::write_http_err_json;
 use super::{PushRuntimeState, read_stream_file_sig, try_acquire_slot};
-use crate::telemetry_digest::{MaintTelemetryDigestV1, read_push_stream_since};
 use maint_core::sync::read_json_no_bom;
 use maint_core::{OutPaths, now_iso_utc};
+use maint_observe::telemetry_digest::{MaintTelemetryDigestV1, read_push_stream_since};
 use serde_json::json;
 use std::io::Write;
 use std::net::TcpStream;

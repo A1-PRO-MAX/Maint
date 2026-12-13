@@ -7,10 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const ALLOWED_PROXYPAIR_PRESET_FILES: &[&str] = &[
-    "crates/maint-core/src/config/catalog/constants.rs",
-    "crates/maint-core/src/config/policy/network_profile_cfg.rs",
-];
+const ALLOWED_PROXYPAIR_PRESET_FILES: &[&str] = &[];
 
 const HOST_PERSONAL_LEAK_NEEDLES: &[&str] = &[
     "guiling",
@@ -1102,6 +1099,7 @@ fn audit_crate_manifest_isolation(rel: &str, lines: &[&str], acc: &mut ScanAccum
                     for dep in [
                         "maint-sessions",
                         "maint-observe",
+                        "maint-bus",
                         "maint-remediate",
                         "maint-win32",
                     ] {
@@ -1380,6 +1378,110 @@ fn audit_crate_manifest_isolation(rel: &str, lines: &[&str], acc: &mut ScanAccum
                 "maint-core production [dependencies] must never include criterion.",
             ),
         ],
+        "crates/maint-data/Cargo.toml" => &[
+            (
+                "windows =",
+                "DATA_OS_BOUNDARY_BREACH",
+                "maint-data must remain OS-agnostic (no windows crate).",
+            ),
+            (
+                "windows-sys",
+                "DATA_OS_BOUNDARY_BREACH",
+                "maint-data must remain OS-agnostic (no windows-sys crate).",
+            ),
+            (
+                "winreg",
+                "DATA_OS_BOUNDARY_BREACH",
+                "maint-data must remain OS-agnostic (no winreg crate).",
+            ),
+            (
+                "maint-win32",
+                "DATA_OS_BOUNDARY_BREACH",
+                "maint-data must remain OS-agnostic (no maint-win32).",
+            ),
+            (
+                "maint-observe",
+                "DATA_BOUNDARY_LEAK",
+                "maint-data must not depend upward on maint-observe.",
+            ),
+            (
+                "maint-remediate",
+                "DATA_BOUNDARY_LEAK",
+                "maint-data must not depend upward on maint-remediate.",
+            ),
+            (
+                "maint-ops",
+                "DATA_BOUNDARY_LEAK",
+                "maint-data must not depend upward on maint-ops.",
+            ),
+            (
+                "rusqlite",
+                "DATA_BOUNDARY_LEAK",
+                "maint-data must not import rusqlite directly.",
+            ),
+            (
+                "rayon",
+                "DATA_BOUNDARY_LEAK",
+                "maint-data must stay lightweight without rayon.",
+            ),
+            (
+                "tempfile",
+                "PROD_TEST_DEP_LEAK",
+                "maint-data production [dependencies] must never include tempfile.",
+            ),
+        ],
+        "crates/maint-governance/Cargo.toml" => &[
+            (
+                "windows =",
+                "GOV_OS_BOUNDARY_BREACH",
+                "maint-governance must remain OS-agnostic (no windows crate).",
+            ),
+            (
+                "windows-sys",
+                "GOV_OS_BOUNDARY_BREACH",
+                "maint-governance must remain OS-agnostic (no windows-sys crate).",
+            ),
+            (
+                "winreg",
+                "GOV_OS_BOUNDARY_BREACH",
+                "maint-governance must remain OS-agnostic (no winreg crate).",
+            ),
+            (
+                "maint-win32",
+                "GOV_OS_BOUNDARY_BREACH",
+                "maint-governance must remain OS-agnostic (no maint-win32).",
+            ),
+            (
+                "maint-observe",
+                "GOV_BOUNDARY_LEAK",
+                "maint-governance must not depend upward on maint-observe.",
+            ),
+            (
+                "maint-remediate",
+                "GOV_BOUNDARY_LEAK",
+                "maint-governance must not depend upward on maint-remediate.",
+            ),
+            (
+                "maint-ops",
+                "GOV_BOUNDARY_LEAK",
+                "maint-governance must not depend upward on maint-ops.",
+            ),
+            (
+                "rusqlite",
+                "GOV_BOUNDARY_LEAK",
+                "maint-governance must not import rusqlite directly.",
+            ),
+            (
+                "rayon",
+                "GOV_BOUNDARY_LEAK",
+                "maint-governance must stay lightweight without rayon.",
+            ),
+            (
+                "tempfile",
+                "PROD_TEST_DEP_LEAK",
+                "maint-governance production [dependencies] must never include tempfile.",
+            ),
+        ],
         "crates/maint-protocol/Cargo.toml" => &[
             (
                 "windows =",
@@ -1454,6 +1556,26 @@ fn audit_crate_manifest_isolation(rel: &str, lines: &[&str], acc: &mut ScanAccum
         ],
         "crates/maint-sessions/Cargo.toml" => &[
             (
+                "windows =",
+                "SESSIONS_OS_BOUNDARY_BREACH",
+                "maint-sessions must remain OS-agnostic (no windows crate).",
+            ),
+            (
+                "windows-sys",
+                "SESSIONS_OS_BOUNDARY_BREACH",
+                "maint-sessions must remain OS-agnostic (no windows-sys crate).",
+            ),
+            (
+                "winreg",
+                "SESSIONS_OS_BOUNDARY_BREACH",
+                "maint-sessions must remain OS-agnostic (no winreg crate).",
+            ),
+            (
+                "maint-win32",
+                "SESSIONS_OS_BOUNDARY_BREACH",
+                "maint-sessions must remain OS-agnostic (no maint-win32).",
+            ),
+            (
                 "maint-observe",
                 "SESSIONS_BOUNDARY_LEAK",
                 "maint-sessions must not depend upward on maint-observe.",
@@ -1500,6 +1622,11 @@ fn audit_crate_manifest_isolation(rel: &str, lines: &[&str], acc: &mut ScanAccum
             ),
         ],
         "crates/maint-observe/Cargo.toml" => &[
+            (
+                "maint-bus",
+                "OBSERVE_BOUNDARY_LEAK",
+                "maint-observe (read-only) must not depend upward on maint-bus transport server.",
+            ),
             (
                 "maint-remediate",
                 "OBSERVE_BOUNDARY_LEAK",
@@ -1549,6 +1676,53 @@ fn audit_crate_manifest_isolation(rel: &str, lines: &[&str], acc: &mut ScanAccum
                 "criterion",
                 "PROD_TEST_DEP_LEAK",
                 "maint-observe production [dependencies] must never include criterion.",
+            ),
+        ],
+        "crates/maint-bus/Cargo.toml" => &[
+            (
+                "maint-remediate",
+                "BUS_BOUNDARY_LEAK",
+                "maint-bus (read-only transport) must not depend on maint-remediate.",
+            ),
+            (
+                "maint-ops",
+                "BUS_BOUNDARY_LEAK",
+                "maint-bus must not depend upward on maint-ops.",
+            ),
+            (
+                "maint-cli",
+                "BUS_BOUNDARY_LEAK",
+                "maint-bus must not depend upward on maint-cli.",
+            ),
+            (
+                "maint-dev",
+                "BUS_BOUNDARY_LEAK",
+                "maint-bus must not depend on maint-dev.",
+            ),
+            (
+                "maint-sessions",
+                "BUS_BOUNDARY_LEAK",
+                "maint-bus must stay daemon-lightweight without maint-sessions.",
+            ),
+            (
+                "rusqlite",
+                "BUS_BOUNDARY_LEAK",
+                "maint-bus must stay daemon-lightweight without rusqlite.",
+            ),
+            (
+                "rayon",
+                "BUS_BOUNDARY_LEAK",
+                "maint-bus must stay daemon-lightweight without rayon.",
+            ),
+            (
+                "blake3",
+                "BUS_BOUNDARY_LEAK",
+                "maint-bus must not depend on blake3.",
+            ),
+            (
+                "tempfile",
+                "PROD_TEST_DEP_LEAK",
+                "maint-bus production [dependencies] must never include tempfile.",
             ),
         ],
         "crates/maint-remediate/Cargo.toml" => &[

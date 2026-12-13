@@ -362,6 +362,87 @@ impl KernelPathProbePort for StdKernelPathProbePort {
     }
 }
 
+/// Portable HTTP response payload returned through [`HttpClientPort`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HttpPortResponse {
+    pub status: u32,
+    pub body: Vec<u8>,
+}
+
+/// Platform-injected HTTP client abstraction decoupling telemetry/probe layers from WinHTTP FFI.
+pub trait HttpClientPort: Send + Sync {
+    fn request(
+        &self,
+        method: &str,
+        url: &str,
+        proxy_host_port: Option<&str>,
+        extra_headers: Option<&str>,
+        timeout_ms: i32,
+        policy: &crate::config::HttpClientPolicyCfg,
+    ) -> Result<HttpPortResponse>;
+
+    fn post_json(
+        &self,
+        url: &str,
+        proxy_host_port: Option<&str>,
+        json_body: &str,
+        extra_headers: Option<&str>,
+        timeout_ms: i32,
+        policy: &crate::config::HttpClientPolicyCfg,
+    ) -> Result<HttpPortResponse>;
+}
+
+/// Portable std-only fallback [`HttpClientPort`] (returns `Unsupported` when no OS HTTP adapter is bound).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct StdHttpClientPort;
+
+impl HttpClientPort for StdHttpClientPort {
+    fn request(
+        &self,
+        _method: &str,
+        _url: &str,
+        _proxy_host_port: Option<&str>,
+        _extra_headers: Option<&str>,
+        _timeout_ms: i32,
+        _policy: &crate::config::HttpClientPolicyCfg,
+    ) -> Result<HttpPortResponse> {
+        Err(crate::error::MaintError::Io(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "no native HttpClientPort registered for current platform",
+        )))
+    }
+
+    fn post_json(
+        &self,
+        _url: &str,
+        _proxy_host_port: Option<&str>,
+        _json_body: &str,
+        _extra_headers: Option<&str>,
+        _timeout_ms: i32,
+        _policy: &crate::config::HttpClientPolicyCfg,
+    ) -> Result<HttpPortResponse> {
+        Err(crate::error::MaintError::Io(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "no native HttpClientPort registered for current platform",
+        )))
+    }
+}
+
+/// Platform-injected process privilege probe decoupling OS-agnostic logic from Win32 token APIs.
+pub trait PrivilegePort: Send + Sync {
+    fn is_elevated(&self) -> bool;
+}
+
+/// Portable std-only fallback [`PrivilegePort`] (fail-closed `false`).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct StdPrivilegePort;
+
+impl PrivilegePort for StdPrivilegePort {
+    fn is_elevated(&self) -> bool {
+        false
+    }
+}
+
 /// Identifies which concrete platform backend is currently bound in [`PlatformPorts`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PalBackendKind {
@@ -378,6 +459,8 @@ pub struct PlatformPorts {
     pub fs: &'static dyn FileSystemPort,
     pub kernel: &'static dyn KernelPathProbePort,
     pub lock: &'static dyn LockPort,
+    pub http_client: &'static dyn HttpClientPort,
+    pub privilege: &'static dyn PrivilegePort,
 }
 
 static KERNEL_PROBE_PORT: std::sync::OnceLock<&'static dyn KernelPathProbePort> =
@@ -387,12 +470,16 @@ static STD_KERNEL_PROBE_PORT: StdKernelPathProbePort = StdKernelPathProbePort;
 static STD_CLOCK_PORT: SystemClockPort = SystemClockPort;
 static STD_FS_PORT: StdFileSystemPort = StdFileSystemPort;
 static STD_LOCK_PORT: NoopLockPort = NoopLockPort;
+static STD_HTTP_CLIENT_PORT: StdHttpClientPort = StdHttpClientPort;
+static STD_PRIVILEGE_PORT: StdPrivilegePort = StdPrivilegePort;
 static STD_PLATFORM_PORTS: PlatformPorts = PlatformPorts {
     backend: PalBackendKind::StdFallback,
     clock: &STD_CLOCK_PORT,
     fs: &STD_FS_PORT,
     kernel: &STD_KERNEL_PROBE_PORT,
     lock: &STD_LOCK_PORT,
+    http_client: &STD_HTTP_CLIENT_PORT,
+    privilege: &STD_PRIVILEGE_PORT,
 };
 
 /// Register a platform-native [`KernelPathProbePort`] (e.g. `maint_win32::Win32KernelProbePort`) once at startup.
@@ -431,6 +518,18 @@ pub fn kernel_probe_port() -> &'static dyn KernelPathProbePort {
         .get()
         .copied()
         .unwrap_or(&STD_KERNEL_PROBE_PORT)
+}
+
+/// Access the active [`HttpClientPort`] (falls back cleanly to [`StdHttpClientPort`]).
+#[must_use]
+pub fn http_client_port() -> &'static dyn HttpClientPort {
+    platform_ports().http_client
+}
+
+/// Access the active [`PrivilegePort`] (falls back cleanly to [`StdPrivilegePort`]).
+#[must_use]
+pub fn privilege_port() -> &'static dyn PrivilegePort {
+    platform_ports().privilege
 }
 
 /// Reusable deterministic test doubles available across workspace crates.

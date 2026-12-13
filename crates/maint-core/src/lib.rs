@@ -160,10 +160,12 @@ pub use network_stacks::{
     save_admin_network_stacks_local, validate_network_stack_spec, validate_network_stacks_doc,
 };
 pub use pal::{
-    ClockPort, DirEntryMeta, FileSystemPort, KernelDirStats, KernelEntryInfo, KernelFileStat,
-    KernelPathProbePort, LockPort, NoopLockPort, PalBackendKind, PlatformPorts, StdFileSystemPort,
-    StdKernelPathProbePort, SystemClockPort, is_native_pal_initialized, kernel_probe_port,
-    platform_ports, register_kernel_probe_port, register_platform_ports,
+    ClockPort, DirEntryMeta, FileSystemPort, HttpClientPort, HttpPortResponse, KernelDirStats,
+    KernelEntryInfo, KernelFileStat, KernelPathProbePort, LockPort, NoopLockPort, PalBackendKind,
+    PlatformPorts, PrivilegePort, StdFileSystemPort, StdHttpClientPort, StdKernelPathProbePort,
+    StdPrivilegePort, SystemClockPort, http_client_port, is_native_pal_initialized,
+    kernel_probe_port, platform_ports, privilege_port, register_kernel_probe_port,
+    register_platform_ports,
 };
 pub use pool::{
     AlignedU64Pool, BoundedLruCache, ByteBufferPool, CachedSnapshot, CompiledRegex,

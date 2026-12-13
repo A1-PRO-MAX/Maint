@@ -72,10 +72,10 @@
 ## 3. 动态裁剪 MCP 服务端（`maint mcp-serve`，协议 `2025-11-25`）
 
 - **动态裁剪门控**：`maint mcp-serve` 根据 `--profile core|standard|full`（默认 `standard`）、`policy.mcp.expose_mutation_tools` 与宿主能力动态注册工具面。
-- **6 个物理正交聚类工具（`maint_core::mcp_contract`）**：全部 MCP 工具收敛为 `observe`（`maint_observe`）、`telemetry`（`maint_telemetry`）、`remediate`（`maint_remediate`）、`storage_policy`（`maint_storage_policy`）、`control_plane`（`maint_control_plane`）、`extensions`（`maint_extensions`）。
+- **6 个物理正交聚类工具（`maint_protocol::mcp_contract`）**：全部 MCP 工具收敛为 `observe`（`maint_observe`）、`telemetry`（`maint_telemetry`）、`remediate`（`maint_remediate`）、`storage_policy`（`maint_storage_policy`）、`control_plane`（`maint_control_plane`）、`extensions`（`maint_extensions`）。
 
 - **协议与能力声明**：
-  - 支持 `2025-11-25`（默认）、`2025-06-18`、`2025-03-26`、`2024-11-05` 协商；
+  - 支持 `2025-11-25`（默认）与 `2025-06-18` 协商（`v3.0.0` 已彻底移除历史 `2024-11-05` 与 `2025-03-26`，老版本请求自动协商升级至 `2025-11-25`）；
   - 声明 `logging`（`logging/setLevel`）、`resources/templates/list`、`title` + `_meta` 聚类元数据、Draft 2020-12 `outputSchema`、`notifications/progress` 令牌推送、`1 MiB` stdio 行长边界、`1.5 MiB` 体积封顶及全链路脱敏 `MaintErrorEnvelope`。
 
 ### 各 Profile 暴露工具列表（6 大正交聚类）

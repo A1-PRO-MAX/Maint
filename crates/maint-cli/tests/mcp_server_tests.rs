@@ -1259,7 +1259,7 @@ fn mcp_v2025_protocol_negotiation_validation_and_parity_work() {
     );
 
     let init_compat = handle_jsonrpc_value(
-        &json!({"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}),
+        &json!({"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}),
         &home,
         &out_dir,
     );
@@ -1268,7 +1268,20 @@ fn mcp_v2025_protocol_negotiation_validation_and_parity_work() {
             .as_ref()
             .and_then(|v| v.pointer("/result/protocolVersion"))
             .and_then(Value::as_str),
-        Some("2024-11-05")
+        Some("2025-06-18")
+    );
+    let legacy_ver = format!("{}-11-05", 2024);
+    let init_sunset = handle_jsonrpc_value(
+        &json!({"jsonrpc":"2.0","id":20,"method":"initialize","params":{"protocolVersion": legacy_ver}}),
+        &home,
+        &out_dir,
+    );
+    assert_eq!(
+        init_sunset
+            .as_ref()
+            .and_then(|v| v.pointer("/result/protocolVersion"))
+            .and_then(Value::as_str),
+        Some("2025-11-25")
     );
 
     // logging/setLevel validation

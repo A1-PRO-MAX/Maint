@@ -2,12 +2,11 @@ use super::types::{SpikePayload, SpikeRow};
 use maint_core::UtcTimestamp;
 use maint_core::config::{LoggingPolicy, expand_env_vars};
 use maint_core::logging::{get_line_utc, parse_utc_datetime as parse_utc_flex, read_any_log_lines};
-use maint_win32::os_env::decode_win_cli_bytes;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
-pub(super) fn read_tail_lines(path: &Path, max_lines: usize) -> Vec<String> {
+pub fn read_tail_lines(path: &Path, max_lines: usize) -> Vec<String> {
     if !path.is_file() || max_lines == 0 {
         return Vec::new();
     }
@@ -52,7 +51,7 @@ pub(super) fn read_tail_lines(path: &Path, max_lines: usize) -> Vec<String> {
         if raw_line.iter().all(|b| b.is_ascii_whitespace()) {
             continue;
         }
-        let decoded = decode_win_cli_bytes(raw_line);
+        let decoded = maint_core::kernel_probe_port().decode_cli_bytes(raw_line);
         if !decoded.trim().is_empty() {
             rev_lines.push(decoded);
         }
@@ -61,7 +60,7 @@ pub(super) fn read_tail_lines(path: &Path, max_lines: usize) -> Vec<String> {
     rev_lines
 }
 
-pub(super) fn read_first_lines(path: &Path, count: usize) -> String {
+pub fn read_first_lines(path: &Path, count: usize) -> String {
     let Ok(f) = File::open(path) else {
         return String::new();
     };
@@ -73,7 +72,7 @@ pub(super) fn read_first_lines(path: &Path, count: usize) -> String {
     parts.join("\n")
 }
 
-pub(super) fn noise_context_rx() -> &'static maint_core::AcPatternMatcher<()> {
+pub fn noise_context_rx() -> &'static maint_core::AcPatternMatcher<()> {
     static AC: std::sync::OnceLock<maint_core::AcPatternMatcher<()>> = std::sync::OnceLock::new();
     // ALLOW_REASON: static `noise_context_rx` Aho-Corasick patterns built once in `OnceLock`.
     #[allow(clippy::expect_used)]
@@ -95,7 +94,7 @@ pub(super) fn noise_context_rx() -> &'static maint_core::AcPatternMatcher<()> {
     })
 }
 
-pub(super) fn resolve_log_dirs(
+pub fn resolve_log_dirs(
     out_dir: Option<&Path>,
     _cfg: &LoggingPolicy,
 ) -> (PathBuf, PathBuf, PathBuf) {
@@ -111,7 +110,7 @@ pub(super) fn resolve_log_dirs(
     (op.logs_dir(), op.reports_dir(), op.incidents_dir())
 }
 
-pub(super) fn compile_opt_regex(raw: &str) -> Option<maint_core::CompiledRegex> {
+pub fn compile_opt_regex(raw: &str) -> Option<maint_core::CompiledRegex> {
     if raw.trim().is_empty() {
         None
     } else {
@@ -119,7 +118,7 @@ pub(super) fn compile_opt_regex(raw: &str) -> Option<maint_core::CompiledRegex> 
     }
 }
 
-pub(super) fn load_spike_rows(log_dir: &Path) -> Vec<SpikeRow> {
+pub fn load_spike_rows(log_dir: &Path) -> Vec<SpikeRow> {
     let sp_path = log_dir.join(maint_core::config::catalog::FILE_RESOURCE_SPIKES_JSONL);
     let Ok(lines) = read_any_log_lines(&sp_path) else {
         return Vec::new();

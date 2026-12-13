@@ -437,10 +437,13 @@ pub struct BumpClassificationReport {
 
 const CORE_RUNTIME_CRATES: &[&str] = &[
     "maint-core",
+    "maint-data",
+    "maint-governance",
     "maint-protocol",
     "maint-win32",
     "maint-sessions",
     "maint-observe",
+    "maint-bus",
     "maint-remediate",
     "maint-ops",
     "maint-cli",

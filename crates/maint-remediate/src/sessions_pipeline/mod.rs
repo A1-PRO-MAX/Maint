@@ -26,7 +26,8 @@ use maint_sessions::catalog::{
 use maint_sessions::core::WorkspaceNormCfg;
 use maint_sessions::usage_ledger::{
     IngestStats, build_token_analytics, compact_api_calls_before_days, get_session_token_map,
-    ingest_magpie_csv, now_unix_secs, open_ledger, upsert_session_rollups, usage_ledger_db_path,
+    ingest_usage_csv, now_unix_secs, open_ledger, pull_usage_incremental_with_args,
+    upsert_session_rollups, usage_ledger_db_path,
 };
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -51,7 +52,7 @@ pub struct UnifiedPipelineOpts<'a> {
     pub main_dir: Option<&'a Path>,
     pub policy: Option<&'a Policy>,
     pub skip_magpie: bool,
-    pub magpie_csv_file: Option<&'a Path>,
+    pub usage_csv_file: Option<&'a Path>,
     pub full_ledger_sync: bool,
 }
 
@@ -214,7 +215,7 @@ pub(crate) fn run_unified_pipeline_with_backfill(
     };
     let mut csv_text = String::new();
     let mut sync_win = "none".to_owned();
-    if let Some(csv_f) = opts.magpie_csv_file {
+    if let Some(csv_f) = opts.usage_csv_file {
         if csv_f.is_file() {
             csv_text = std::fs::read_to_string(csv_f).unwrap_or_default();
             sync_win = "file".to_owned();
@@ -225,19 +226,18 @@ pub(crate) fn run_unified_pipeline_with_backfill(
             .filter(|s| !s.trim().is_empty());
         if let Some(gw_exe) = gw_exe {
             let gw_args: &[String] = active_gw.map_or(&[], |g| g.usage_csv_args.as_slice());
-            let (ct, w) =
-                maint_sessions::usage_ledger::ingest::pull_magpie_usage_incremental_with_args(
-                    &ledger_con,
-                    gw_exe,
-                    gw_args,
-                    opts.full_ledger_sync,
-                );
+            let (ct, w) = pull_usage_incremental_with_args(
+                &ledger_con,
+                gw_exe,
+                gw_args,
+                opts.full_ledger_sync,
+            );
             csv_text = ct;
             sync_win = w;
         }
     }
     if !csv_text.is_empty() {
-        ingest_stats = ingest_magpie_csv(&ledger_con, &csv_text)?;
+        ingest_stats = ingest_usage_csv(&ledger_con, &csv_text)?;
         ingest_stats.window = Some(sync_win);
     }
     let ledger_sess_map = get_session_token_map(&ledger_con)?;

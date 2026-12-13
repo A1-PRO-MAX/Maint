@@ -310,8 +310,8 @@ impl SupervisorPolicyCfg {
             portproxy_remote_cidrs: crate::config::catalog::DEFAULT_PORTPROXY_REMOTE_CIDRS
                 .to_owned(),
             cleanup_firewall_rules: vec![
-                "AntigravityProxyPair-Block-Direct-IPv6-Outbound".to_owned(),
-                "AntigravityProxyPair-Allow-Mihomo-IPv6-Outbound".to_owned(),
+                "Maint-NetStack-Default-Block-Direct-IPv6-Outbound".to_owned(),
+                "Maint-NetStack-Default-Allow-Proxy-IPv6-Outbound".to_owned(),
             ],
             tcpip6_disabled_components: Some(40),
             tcp_fin_wait2_delay: Some(30),

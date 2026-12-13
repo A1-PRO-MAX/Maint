@@ -10,6 +10,8 @@ use crate::tasks::{
     run_tasks_install_with_opts, run_tasks_status_filtered, run_tasks_uninstall_with_opts,
 };
 use crate::verify::{VerifyProdOpts, run_verify_prod};
+#[cfg(feature = "telemetry-digest")]
+use maint_bus::parse_digest_window_query;
 use maint_core::ExecutionContext;
 use maint_core::config::{
     AgentAdapterSpec, AutoGcCfg, CustomCommandMeasureSpec, CustomProjectMarkerSpec,
@@ -43,7 +45,7 @@ use maint_observe::session_lifecycle::evaluate_session_lifecycle_due;
 use maint_observe::telemetry_digest::{
     DigestWindowQuery, build_open_bus_discovery_payload, build_otlp_metrics_json,
     build_telemetry_asyncapi_3_0_with, build_telemetry_digest_report, filter_curves_by_domain,
-    parse_digest_window_query, read_latest_push_seq, render_openmetrics_1_0,
+    read_latest_push_seq, render_openmetrics_1_0,
 };
 use maint_protocol::{
     McpBackendEngine, McpToolCallErr, McpToolCallResult, McpToolProjection,

@@ -1,13 +1,13 @@
 //! Loopback HTTP/1.1 + WHATWG SSE + Windows Named Pipe telemetry push bus runtime.
 
-use super::{
+use maint_core::config::TelemetryDigestCfg;
+use maint_core::sync::write_atomic_utf8;
+use maint_core::{FastHashMap, OutPaths, now_iso_utc};
+use maint_observe::telemetry_digest::{
     DigestWindowQuery, MaintTelemetryDigestV1, build_telemetry_digest_report,
     emit_lifecycle_cloud_event, emit_telemetry_push_event, read_latest_push_seq,
     read_push_stream_since,
 };
-use maint_core::config::TelemetryDigestCfg;
-use maint_core::sync::write_atomic_utf8;
-use maint_core::{FastHashMap, OutPaths, now_iso_utc};
 use maint_win32::{TelemetryPipeListener, fill_csprng_bytes};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -20,8 +20,9 @@ mod mcp_http;
 mod sse;
 
 use http_router::handle_http_conn;
-pub use http_router::{
-    build_open_bus_discovery_payload, filter_curves_by_domain, parse_digest_window_query,
+pub use http_router::parse_digest_window_query;
+pub use maint_observe::telemetry_digest::{
+    build_open_bus_discovery_payload, filter_curves_by_domain,
 };
 
 /// Execute a single Open Bus HTTP `POST /mcp` JSON-RPC request in-process without binding sockets.
@@ -197,28 +198,30 @@ fn handle_pipe_inbound_command(
                 .unwrap_or("");
             let result_val = match target {
                 "daemons" => maint_win32::build_daemon_status_payload(main_dir, out_dir),
-                "capabilities" => {
-                    crate::facade::build_capabilities_payload(&crate::facade::CapabilitiesInput {
+                "capabilities" => maint_observe::facade::build_capabilities_payload(
+                    &maint_observe::facade::CapabilitiesInput {
                         main_dir,
                         out_dir,
                         home_source: "named_pipe",
                         initialized: true,
                         include_open_bus: false,
                         include_mcp_snippet: false,
-                    })
+                    },
+                ),
+                "config.domains" => {
+                    maint_observe::facade::build_config_domains_payload(main_dir, out_dir)
                 }
-                "config.domains" => crate::facade::build_config_domains_payload(main_dir, out_dir),
                 "config.get" => {
                     let dom = val.get("domain").and_then(serde_json::Value::as_str);
                     let cfg_target = val.get("configTarget").and_then(serde_json::Value::as_str);
                     let ptr = val.get("pointer").and_then(serde_json::Value::as_str);
-                    match crate::facade::read_config_slice_payload(
+                    match maint_observe::facade::read_config_slice_payload(
                         main_dir,
                         out_dir,
                         cfg_target,
                         dom.or(Some("observability_logs")),
                         ptr,
-                        crate::facade::ConfigReadView::Effective,
+                        maint_observe::facade::ConfigReadView::Effective,
                     ) {
                         Ok(v) => v,
                         Err(e) => {
@@ -235,7 +238,7 @@ fn handle_pipe_inbound_command(
                         .get("section")
                         .and_then(serde_json::Value::as_str)
                         .unwrap_or("summary");
-                    let req = crate::facade::TelemetryQueryReq {
+                    let req = maint_observe::facade::TelemetryQueryReq {
                         kind,
                         section,
                         hours: val
@@ -249,8 +252,8 @@ fn handle_pipe_inbound_command(
                         compact: true,
                         ..Default::default()
                     };
-                    let ledger = crate::facade::CachedJsonSessionProvider;
-                    match crate::facade::query_telemetry_report(
+                    let ledger = maint_observe::facade::CachedJsonSessionProvider;
+                    match maint_observe::facade::query_telemetry_report(
                         main_dir, out_dir, &req, None, &ledger,
                     ) {
                         Ok((v, _)) => v,
@@ -286,7 +289,7 @@ fn handle_pipe_inbound_command(
     }
 }
 
-pub(super) fn try_acquire_slot(counter: &AtomicUsize, limit: usize) -> bool {
+pub(crate) fn try_acquire_slot(counter: &AtomicUsize, limit: usize) -> bool {
     let mut cur = counter.load(Ordering::Acquire);
     while cur < limit {
         match counter.compare_exchange_weak(cur, cur + 1, Ordering::AcqRel, Ordering::Acquire) {
@@ -297,7 +300,7 @@ pub(super) fn try_acquire_slot(counter: &AtomicUsize, limit: usize) -> bool {
     false
 }
 
-pub(super) struct CachedOpenBusDigest {
+pub(crate) struct CachedOpenBusDigest {
     pub seq: u64,
     pub query_key: String,
     pub built_at: Instant,
@@ -318,11 +321,11 @@ pub struct PushRuntimeState {
     pub http_rejected_total: AtomicU64,
     pub digest_refresh_in_flight: AtomicBool,
     pub push_wake: (Mutex<u64>, Condvar),
-    pub(super) snapshot_cache: Mutex<Option<CachedOpenBusDigest>>,
-    pub(super) mcp_sessions: Mutex<FastHashMap<String, Instant>>,
+    pub(crate) snapshot_cache: Mutex<Option<CachedOpenBusDigest>>,
+    pub(crate) mcp_sessions: Mutex<FastHashMap<String, Instant>>,
 }
 
-pub(super) fn read_stream_file_sig(out_dir: &Path) -> Option<(u64, u128)> {
+pub(crate) fn read_stream_file_sig(out_dir: &Path) -> Option<(u64, u128)> {
     let stream_p = OutPaths::new(out_dir).telemetry_push_stream_jsonl();
     let meta = std::fs::metadata(&stream_p).ok()?;
     let mtime_ns = meta
@@ -347,7 +350,7 @@ fn generate_boot_bearer_token() -> String {
     maint_core::sha256_hex_bytes(seed.as_bytes())
 }
 
-pub(super) fn ct_eq_bytes(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn ct_eq_bytes(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
     }
@@ -823,7 +826,9 @@ fn run_push_bus_loop(shared: Arc<PushRuntimeState>, stop: Arc<AtomicBool>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::telemetry_digest::types::{TelemetryCloudEventDataV1, TelemetryCloudEventV1};
+    use maint_observe::telemetry_digest::types::{
+        TelemetryCloudEventDataV1, TelemetryCloudEventV1,
+    };
     use std::io::{Read, Write};
 
     #[test]

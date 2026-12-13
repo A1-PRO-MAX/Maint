@@ -35,113 +35,113 @@ pub struct IncidentMeta {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub(super) struct DistillStatsEntry {
+pub struct DistillStatsEntry {
     #[serde(rename = "hitsRaw")]
-    pub(super) hits_raw: usize,
+    pub hits_raw: usize,
     #[serde(rename = "hitsUnique")]
-    pub(super) hits_unique: usize,
+    pub hits_unique: usize,
     #[serde(rename = "updatedUtc")]
-    pub(super) updated_utc: String,
+    pub updated_utc: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub(super) struct DistillFileCursor {
-    pub(super) len: u64,
+pub struct DistillFileCursor {
+    pub len: u64,
     #[serde(rename = "mtimeNs")]
-    pub(super) mtime_ns: u128,
+    pub mtime_ns: u128,
     #[serde(rename = "daysSeen")]
-    pub(super) days_seen: Vec<String>,
+    pub days_seen: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub(super) struct DistillIndex {
-    pub(super) schema: u32,
+pub struct DistillIndex {
+    pub schema: u32,
     #[serde(rename = "updatedUtc")]
-    pub(super) updated_utc: String,
+    pub updated_utc: String,
     #[serde(rename = "extractedDays")]
-    pub(super) extracted_days: Vec<String>,
+    pub extracted_days: Vec<String>,
     #[serde(rename = "extractedStats")]
-    pub(super) extracted_stats: BTreeMap<String, DistillStatsEntry>,
+    pub extracted_stats: BTreeMap<String, DistillStatsEntry>,
     #[serde(rename = "fileCursors")]
-    pub(super) file_cursors: BTreeMap<String, DistillFileCursor>,
+    pub file_cursors: BTreeMap<String, DistillFileCursor>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub(super) struct IncidentsIndex {
-    pub(super) schema: u32,
+pub struct IncidentsIndex {
+    pub schema: u32,
     #[serde(rename = "updatedUtc")]
-    pub(super) updated_utc: String,
+    pub updated_utc: String,
     #[serde(rename = "totalBundles")]
-    pub(super) total_bundles: usize,
-    pub(super) incidents: Vec<IncidentMeta>,
+    pub total_bundles: usize,
+    pub incidents: Vec<IncidentMeta>,
 }
 
-pub(super) struct SigAgg {
-    pub(super) signature: String,
-    pub(super) domain: String,
-    pub(super) count: usize,
-    pub(super) first_utc: UtcTimestamp,
-    pub(super) last_utc: UtcTimestamp,
-    pub(super) op_ids: BTreeSet<String>,
-    pub(super) sample: String,
+pub struct SigAgg {
+    pub signature: String,
+    pub domain: String,
+    pub count: usize,
+    pub first_utc: UtcTimestamp,
+    pub last_utc: UtcTimestamp,
+    pub op_ids: BTreeSet<String>,
+    pub sample: String,
 }
 
-pub(super) struct DayOriginGroup {
-    pub(super) day_utc: UtcTimestamp,
-    pub(super) day_str: String,
-    pub(super) origin: String,
-    pub(super) sig_map: HashMap<String, SigAgg>,
-    pub(super) domains: BTreeSet<String>,
-    pub(super) raw_hits: usize,
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub(super) struct SpikeMemData {
-    pub(super) used_gb: f64,
-    pub(super) commit_pct: f64,
-    pub(super) standby_gb: f64,
-    pub(super) rt_ok: Option<bool>,
+pub struct DayOriginGroup {
+    pub day_utc: UtcTimestamp,
+    pub day_str: String,
+    pub origin: String,
+    pub sig_map: HashMap<String, SigAgg>,
+    pub domains: BTreeSet<String>,
+    pub raw_hits: usize,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
-pub(super) struct SpikeCpuData {
-    pub(super) load_pct: f64,
-    pub(super) queue: i64,
+pub struct SpikeMemData {
+    pub used_gb: f64,
+    pub commit_pct: f64,
+    pub standby_gb: f64,
+    pub rt_ok: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
-pub(super) struct SpikeGpuData {
-    pub(super) temp_c: f64,
-    pub(super) vram_pct: f64,
+pub struct SpikeCpuData {
+    pub load_pct: f64,
+    pub queue: i64,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
-pub(super) struct SpikeDiskData {
-    pub(super) max_lat_ms: f64,
+pub struct SpikeGpuData {
+    pub temp_c: f64,
+    pub vram_pct: f64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SpikeDiskData {
+    pub max_lat_ms: f64,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
-pub(super) struct SpikePayload {
-    pub(super) ts: String,
-    pub(super) triggers: Vec<String>,
-    pub(super) mem: Option<SpikeMemData>,
-    pub(super) cpu: Option<SpikeCpuData>,
-    pub(super) gpu: Option<SpikeGpuData>,
-    pub(super) disk: Option<SpikeDiskData>,
+pub struct SpikePayload {
+    pub ts: String,
+    pub triggers: Vec<String>,
+    pub mem: Option<SpikeMemData>,
+    pub cpu: Option<SpikeCpuData>,
+    pub gpu: Option<SpikeGpuData>,
+    pub disk: Option<SpikeDiskData>,
 }
 
-pub(super) struct SpikeRow {
-    pub(super) utc: UtcTimestamp,
-    pub(super) ts_iso: String,
-    pub(super) data: SpikePayload,
+pub struct SpikeRow {
+    pub utc: UtcTimestamp,
+    pub ts_iso: String,
+    pub data: SpikePayload,
 }
 
 pub(super) struct ClusterAccum {
@@ -358,13 +358,6 @@ pub struct LogAnalyticsReport {
     pub log_health: LogHealthSnapshot,
     #[serde(rename = "topNextCmd")]
     pub top_next_cmd: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct BootSnapshotSaveResult {
-    pub changed: bool,
-    pub rows: usize,
-    pub before: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]

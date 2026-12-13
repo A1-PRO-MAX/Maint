@@ -1,19 +1,18 @@
 pub mod aggregator;
+pub mod discovery;
 pub mod push;
-pub mod push_bus;
 pub mod report;
 pub mod types;
 pub mod window;
 pub mod wire_standards;
 
 pub use aggregator::compute_telemetry_digest;
+pub use discovery::{
+    build_open_bus_discovery_json, build_open_bus_discovery_payload, filter_curves_by_domain,
+};
 pub use push::{
     PushDispatchOutcome, PushTelemetryStats, emit_lifecycle_cloud_event, emit_telemetry_push_event,
     push_telemetry_snapshot, read_latest_push_seq, read_push_stream_since,
-};
-pub use push_bus::{
-    PushBusRuntime, PushRuntimeState, build_open_bus_discovery_payload, filter_curves_by_domain,
-    parse_digest_window_query,
 };
 pub use report::{
     build_telemetry_digest_report, format_digest_agent_summary, render_digest_markdown,
@@ -449,14 +448,6 @@ mod tests {
         if let Some(rm) = lh_val.get("runtimeMetrics") {
             check_required(rm, "/$defs/LogHealthV1/properties/runtimeMetrics/required");
         }
-        let disc = super::push_bus::build_open_bus_discovery_payload(
-            std::path::Path::new("."),
-            std::path::Path::new("."),
-            &maint_core::config::TelemetryDigestCfg::default(),
-            None,
-            None,
-        );
-        check_required(&disc, "/$defs/OpenBusDiscoveryV1/required");
     }
 
     #[test]
@@ -539,7 +530,7 @@ mod tests {
                 "time,source,agent,model,provider,session,input_tokens,output_tokens,cache_write_tokens,cache_read_tokens,reasoning_tokens,cost_usd,credits,duration_ms,ttft_ms,status,error\n\
                  {now_iso},magpie,codex,gpt-6,openai,sess-1,1000,200,0,9000,0,1.25,0,200,50,200,\n"
             );
-            let _ = maint_sessions::usage_ledger::ingest_magpie_csv(&con, &csv);
+            let _ = maint_sessions::usage_ledger::ingest_usage_csv(&con, &csv);
             drop(con);
 
             let d_sql = compute_telemetry_digest(
