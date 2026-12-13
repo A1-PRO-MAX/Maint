@@ -1,0 +1,360 @@
+{
+  "schema": 1,
+  "version": "2.9.1",
+  "previousVersion": "2.9.0",
+  "releaseDate": "2026-12-13",
+  "generatedAtUtc": "2026-12-13T10:21:35Z",
+  "sourceRange": "v2.9.0..HEAD",
+  "toolchain": "stable-x86_64-pc-windows-gnu",
+  "zeroTest": true,
+  "curatedSummary": "### Fixed\n- **Track `crates/maint-observe/src/logs/` & Anchor Runtime `.gitignore` Directories (`.gitignore`, `maint-observe`)**:\n  - Anchored `/logs/`, `/reports/`, and `/quarantine/` to the repository root in `.gitignore` and committed `crates/maint-observe/src/logs/` so clean CI and Release checkouts resolve `maint_observe::logs` deterministically.",
+  "commits": [
+    {
+      "shortHash": "7687402",
+      "kind": "fix",
+      "scope": "observe",
+      "description": "track crates/maint-observe/src/logs and anchor runtime .gitignore dirs",
+      "breaking": false,
+      "section": "### Fixed"
+    }
+  ],
+  "changes": {
+    "sinceTag": "v2.9.0",
+    "toRef": "HEAD",
+    "commitCount": 1,
+    "filesChanged": 13,
+    "insertions": 3341,
+    "deletions": 12,
+    "areas": [
+      {
+        "area": "maint-observe",
+        "files": 7,
+        "insertions": 3321,
+        "deletions": 0,
+        "samplePaths": [
+          "crates/maint-observe/src/logs/analytics.rs",
+          "crates/maint-observe/src/logs/distill.rs",
+          "crates/maint-observe/src/logs/format.rs",
+          "crates/maint-observe/src/logs/helpers.rs",
+          "crates/maint-observe/src/logs/mod.rs",
+          "crates/maint-observe/src/logs/retention.rs"
+        ],
+        "allPaths": [
+          "crates/maint-observe/src/logs/analytics.rs",
+          "crates/maint-observe/src/logs/distill.rs",
+          "crates/maint-observe/src/logs/format.rs",
+          "crates/maint-observe/src/logs/helpers.rs",
+          "crates/maint-observe/src/logs/mod.rs",
+          "crates/maint-observe/src/logs/retention.rs",
+          "crates/maint-observe/src/logs/types.rs"
+        ]
+      },
+      {
+        "area": "docs",
+        "files": 5,
+        "insertions": 17,
+        "deletions": 9,
+        "samplePaths": [
+          "AGENTS.md",
+          "CHANGELOG.md",
+          "CHANGELOG.zh-CN.md",
+          "README.md",
+          "README.zh-CN.md"
+        ],
+        "allPaths": [
+          "AGENTS.md",
+          "CHANGELOG.md",
+          "CHANGELOG.zh-CN.md",
+          "README.md",
+          "README.zh-CN.md"
+        ]
+      },
+      {
+        "area": "ci-and-config",
+        "files": 1,
+        "insertions": 3,
+        "deletions": 3,
+        "samplePaths": [
+          ".gitignore"
+        ],
+        "allPaths": [
+          ".gitignore"
+        ]
+      }
+    ]
+  },
+  "artifacts": [
+    {
+      "name": "maint.exe",
+      "bytes": 9256960,
+      "sha256": "ab9e5adae4af5bf17d511d4de78f292b976f96dae0d3ac7b1c2231a7efc9f19a",
+      "prevBytes": 9257472,
+      "prevSource": "v2.9.0",
+      "deltaBytes": -512,
+      "deltaPct": -0.01
+    },
+    {
+      "name": "maintd-sys.exe",
+      "bytes": 2398720,
+      "sha256": "09916ccb70db853ec8ef49570cf0d80052a670bb9df5feadc910e71c77590e0d",
+      "prevBytes": 2398720,
+      "prevSource": "v2.9.0",
+      "deltaBytes": 0,
+      "deltaPct": 0.0
+    },
+    {
+      "name": "maintd-user.exe",
+      "bytes": 4151808,
+      "sha256": "f699743e490db8118802c6287a9e9812f88dbf283f1d8d8810433ce637fa5dd1",
+      "prevBytes": 4151808,
+      "prevSource": "v2.9.0",
+      "deltaBytes": 0,
+      "deltaPct": 0.0
+    }
+  ],
+  "benchmarks": {
+    "executed": true,
+    "ok": true,
+    "failCount": 0,
+    "warnCount": 8,
+    "note": "mode=Verify, totalMetrics=68",
+    "highlights": [
+      {
+        "layer": "Binary",
+        "metric": "maint.exe",
+        "unit": "B",
+        "baseline": 9215488.0,
+        "current": 9256960.0,
+        "maxSla": 10300000.0,
+        "deltaPct": 0.5,
+        "status": "PASS"
+      },
+      {
+        "layer": "Binary",
+        "metric": "maintd-sys.exe",
+        "unit": "B",
+        "baseline": 2294784.0,
+        "current": 2398720.0,
+        "maxSla": 3480000.0,
+        "deltaPct": 4.5,
+        "status": "PASS"
+      },
+      {
+        "layer": "Binary",
+        "metric": "maintd-user.exe",
+        "unit": "B",
+        "baseline": 4140032.0,
+        "current": 4151808.0,
+        "maxSla": 5200000.0,
+        "deltaPct": 0.3,
+        "status": "PASS"
+      },
+      {
+        "layer": "Micro",
+        "metric": "kernel_walk_dir_visit_sink",
+        "unit": "us",
+        "baseline": 576.15,
+        "current": 1207.1,
+        "maxSla": 3000.0,
+        "deltaPct": 109.5,
+        "status": "WARN"
+      },
+      {
+        "layer": "Micro",
+        "metric": "net_url_loopback_parse_1k",
+        "unit": "us",
+        "baseline": 0.82,
+        "current": 0.71,
+        "maxSla": 25.0,
+        "deltaPct": -13.4,
+        "status": "PASS"
+      },
+      {
+        "layer": "Micro",
+        "metric": "ops_mcp_observe_inspect_caps",
+        "unit": "us",
+        "baseline": 46018.45,
+        "current": 7662.85,
+        "maxSla": 150000.0,
+        "deltaPct": -83.3,
+        "status": "PASS"
+      },
+      {
+        "layer": "Micro",
+        "metric": "ops_mcp_tools_list_projection",
+        "unit": "us",
+        "baseline": 468.01,
+        "current": 769.39,
+        "maxSla": 2200.0,
+        "deltaPct": 64.4,
+        "status": "WARN"
+      },
+      {
+        "layer": "Micro",
+        "metric": "pdh_sampler_collect_once",
+        "unit": "us",
+        "baseline": 1984.2,
+        "current": 3599.85,
+        "maxSla": 15000.0,
+        "deltaPct": 81.4,
+        "status": "WARN"
+      },
+      {
+        "layer": "Micro",
+        "metric": "rolling_store_3072_read_tail_64",
+        "unit": "us",
+        "baseline": 68.7,
+        "current": 58.9,
+        "maxSla": 400.0,
+        "deltaPct": -14.3,
+        "status": "PASS"
+      },
+      {
+        "layer": "Micro",
+        "metric": "scan_zone_select_interleaved",
+        "unit": "us",
+        "baseline": 2.1,
+        "current": 8.19,
+        "maxSla": 15.0,
+        "deltaPct": 290.0,
+        "status": "WARN"
+      },
+      {
+        "layer": "Micro",
+        "metric": "simd_utf16_ascii_lower_1k",
+        "unit": "us",
+        "baseline": 80.4,
+        "current": 71.9,
+        "maxSla": 400.0,
+        "deltaPct": -10.6,
+        "status": "PASS"
+      },
+      {
+        "layer": "Micro",
+        "metric": "simd_utf16_stack_lower_1k",
+        "unit": "us",
+        "baseline": 3.0,
+        "current": 2.7,
+        "maxSla": 25.0,
+        "deltaPct": -10.0,
+        "status": "PASS"
+      },
+      {
+        "layer": "Micro",
+        "metric": "snapshot_processes_soa",
+        "unit": "us",
+        "baseline": 1288.95,
+        "current": 2596.85,
+        "maxSla": 18000.0,
+        "deltaPct": 101.5,
+        "status": "WARN"
+      },
+      {
+        "layer": "Micro",
+        "metric": "usn_dirty_zone_mask_ac_100",
+        "unit": "us",
+        "baseline": 10.04,
+        "current": 16.17,
+        "maxSla": 60.0,
+        "deltaPct": 61.1,
+        "status": "WARN"
+      },
+      {
+        "layer": "SandboxCLI",
+        "metric": "cli_capabilities_jsonl",
+        "unit": "ms",
+        "baseline": 82.26,
+        "current": 115.66,
+        "maxSla": 240.0,
+        "deltaPct": 40.6,
+        "status": "WARN"
+      },
+      {
+        "layer": "SandboxCLI",
+        "metric": "sandbox_audit_quick",
+        "unit": "ms",
+        "baseline": 855.31,
+        "current": 787.79,
+        "maxSla": 2000.0,
+        "deltaPct": -7.9,
+        "status": "PASS"
+      },
+      {
+        "layer": "SandboxCLI",
+        "metric": "sandbox_init_discover",
+        "unit": "ms",
+        "baseline": 95.12,
+        "current": 144.11,
+        "maxSla": 900.0,
+        "deltaPct": 51.5,
+        "status": "WARN"
+      },
+      {
+        "layer": "SandboxCLI",
+        "metric": "sandbox_plan_clean",
+        "unit": "ms",
+        "baseline": 270.94,
+        "current": 276.6,
+        "maxSla": 1200.0,
+        "deltaPct": 2.1,
+        "status": "PASS"
+      }
+    ]
+  },
+  "gates": [
+    {
+      "name": "cargo fmt",
+      "command": "cargo fmt --all -- --check",
+      "status": "PASS",
+      "summary": "formatting check passed with zero diffs",
+      "durationMs": 1802
+    },
+    {
+      "name": "cargo clippy (default)",
+      "command": "cargo clippy --workspace --all-targets -- -D warnings",
+      "status": "PASS",
+      "summary": "0 warnings in production profile",
+      "durationMs": 24734
+    },
+    {
+      "name": "cargo clippy (testing)",
+      "command": "cargo clippy --workspace --all-targets --features maint-core/testing -- -D warnings",
+      "status": "PASS",
+      "summary": "0 warnings with testing feature enabled",
+      "durationMs": 210
+    },
+    {
+      "name": "cargo test",
+      "command": "cargo test --workspace --features maint-core/testing",
+      "status": "PASS",
+      "summary": "438 passed, 0 failed, 0 ignored across 18 active suites (29 total test targets)",
+      "durationMs": 94330
+    },
+    {
+      "name": "compat gate",
+      "command": "maint-dev compat gate --format json",
+      "status": "PASS",
+      "summary": "378 files scanned, 0 violations"
+    },
+    {
+      "name": "release binary build",
+      "command": "cargo build --release --locked (-p maint-cli, -p maintd-user, -p maintd-sys)",
+      "status": "PASS",
+      "summary": "built stripped PE32+ release binaries with isolated feature graphs (`--locked`)",
+      "durationMs": 232543
+    },
+    {
+      "name": "PE32+ zero-debug & zero-test",
+      "command": "verify_stripped_pe32_plus + probe_binary_version + verify_clean_prod_binary_surface",
+      "status": "PASS",
+      "summary": "all 3 binaries clean PE32+ with version `2.9.1`, proper UAC manifests, and zero test/dev-ops surface"
+    },
+    {
+      "name": "maint bench (sandbox-only)",
+      "command": "maint bench --sandbox-only",
+      "status": "PASS",
+      "summary": "68 metrics checked (failCount=0, warnCount=8)",
+      "durationMs": 80269
+    }
+  ]
+}

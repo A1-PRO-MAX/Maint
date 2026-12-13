@@ -7,9 +7,12 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.9.1] - 2026-12-13
+
 ### Fixed
 - **Track `crates/maint-observe/src/logs/` & Anchor Runtime `.gitignore` Directories (`.gitignore`, `maint-observe`)**:
   - Anchored `/logs/`, `/reports/`, and `/quarantine/` to the repository root in `.gitignore` and committed `crates/maint-observe/src/logs/` so clean CI and Release checkouts resolve `maint_observe::logs` deterministically.
+- **observe**: track crates/maint-observe/src/logs and anchor runtime .gitignore dirs (`7687402`)
 
 ## [2.9.0] - 2026-12-13
 
