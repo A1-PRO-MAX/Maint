@@ -1,7 +1,6 @@
 #[cfg(feature = "alloc-prof")]
 pub mod alloc_prof;
-pub mod arena;
-pub mod bounds;
+pub use maint_primitives::{arena, bounds, governance_port, radix_rules, stats};
 #[cfg(feature = "trace-chrome")]
 pub mod trace_chrome;
 
@@ -64,7 +63,6 @@ pub mod probe_ir;
 pub mod redaction;
 pub mod release_report;
 pub mod rules;
-pub mod stats;
 pub mod store;
 pub mod stream;
 pub mod sync;
@@ -117,6 +115,7 @@ pub use discovery::{
 };
 pub use error::{MaintError, MaintErrorEnvelope, Result};
 pub use exec_ctx::{ExecutionContext, ExposurePolicy, ExposureTier};
+pub use governance_port::{GovernancePolicyDenial, GovernancePolicyPort};
 pub use json_val::{
     mcp_ro_annotations, rpc_err, rpc_ok, to_pretty_json, val_bool, val_f64, val_i64, val_str,
     val_str_arr,

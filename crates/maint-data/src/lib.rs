@@ -20,7 +20,7 @@ pub use atomic_json::AtomicJsonStore;
 pub use boot_snapshots::{BootSnapshotSaveResult, save_boot_snapshot_entry};
 pub use catalog::{
     DATASET_CATALOG, DatasetBudgetAuditRow, DatasetContract, DatasetFormat, audit_dataset_budgets,
-    datasets_for_layer, find_dataset,
+    audit_dataset_budgets_with, datasets_for_layer, find_dataset,
 };
 pub use framing::{
     DecodedFrame, FRAME_HEADER_LEN, FRAME_MAGIC_V1, FRAME_TRAILER_LEN, FrameStopReason,

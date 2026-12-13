@@ -23,6 +23,7 @@ alloc-prof = []
 trace-chrome = []
 
 [dependencies]
+maint-primitives.workspace = true
 aho-corasick.workspace = true
 flate2 = { workspace = true, optional = true }
 hex.workspace = true

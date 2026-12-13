@@ -4,9 +4,9 @@ use maint_core::config::Policy;
 use maint_core::error::{MaintError, Result};
 use maint_core::{
     ExecutionContext, ExposurePolicy, ExposureTier, OutPaths, new_op_id, now_iso_utc,
-    sha256_hex_bytes,
 };
 use maint_data::RollingStore;
+use maint_primitives::{GovernancePolicyDenial, GovernancePolicyPort};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -196,15 +196,12 @@ fn compute_receipt_hash(r: &GovernanceDecisionReceipt) -> String {
     hex_out
 }
 
-fn policy_fingerprint_hex(policy: &Policy) -> String {
-    let mut raw = String::with_capacity(256);
-    raw.push_str(&policy.version);
-    raw.push('|');
-    for p in &policy.protected_prefixes {
-        raw.push_str(p);
-        raw.push(';');
+fn denial_to_error(denial: GovernancePolicyDenial) -> MaintError {
+    match denial {
+        GovernancePolicyDenial::SafelistMissing(msg)
+        | GovernancePolicyDenial::InvalidPolicy(msg) => MaintError::InvalidConfig(msg),
+        GovernancePolicyDenial::ProtectedPath { path } => MaintError::ProtectedPath { path },
     }
-    sha256_hex_bytes(raw.as_bytes())
 }
 
 fn tier_str(tier: ExposureTier) -> &'static str {
@@ -215,17 +212,16 @@ fn tier_str(tier: ExposureTier) -> &'static str {
     }
 }
 
-fn append_decision_receipt(
-    out_dir: Option<&Path>,
+fn append_decision_receipt_at(
+    ledger_path: Option<&Path>,
     mut receipt: GovernanceDecisionReceipt,
 ) -> GovernanceDecisionReceipt {
-    let Some(base) = out_dir else {
+    let Some(path) = ledger_path else {
         receipt.prev_hash = GENESIS_HASH.to_owned();
         receipt.receipt_hash = compute_receipt_hash(&receipt);
         return receipt;
     };
-    let path = governance_decisions_path(base);
-    let store = RollingStore::<GovernanceDecisionReceipt>::new(&path, MAX_GOVERNANCE_LEDGER_ROWS)
+    let store = RollingStore::<GovernanceDecisionReceipt>::new(path, MAX_GOVERNANCE_LEDGER_ROWS)
         .with_compaction_slack(GOVERNANCE_LEDGER_SLACK);
     let lock_key = store.lock_key();
     let _ = maint_core::platform_ports()
@@ -252,17 +248,17 @@ fn append_decision_receipt(
 pub struct GovernanceKernel;
 
 impl GovernanceKernel {
-    /// Authorize a mutating operation under an active [`ExecutionContext`], appending a
-    /// tamper-evident SHA-256 hash-chained receipt to `<out_dir>/logs/governance-decisions.jsonl`.
-    pub fn authorize(
+    /// Authorize a mutating operation under an active [`ExecutionContext`] against any
+    /// domain-agnostic [`GovernancePolicyPort`], appending a SHA-256 hash-chained receipt.
+    pub fn authorize_port(
         ctx: &ExecutionContext<'_>,
-        policy: &Policy,
-        out_dir: Option<&Path>,
+        policy: &dyn GovernancePolicyPort,
+        ledger_path: Option<&Path>,
         req: &GovernanceRequest<'_>,
     ) -> Result<GovernancePermit> {
         let decision_id = new_op_id("gov");
         let ts_utc = now_iso_utc();
-        let policy_sha256 = policy_fingerprint_hex(policy);
+        let policy_sha256 = policy.policy_fingerprint();
         let trace_id = if ctx.trace_id.is_empty() {
             maint_core::current_trace_context()
                 .trace_id
@@ -293,7 +289,7 @@ impl GovernanceKernel {
         };
 
         if let Err(err) = ctx.check_cancelled("governance-pdp") {
-            let _ = append_decision_receipt(out_dir, make_receipt("DENY", err.to_string()));
+            let _ = append_decision_receipt_at(ledger_path, make_receipt("DENY", err.to_string()));
             return Err(err);
         }
 
@@ -301,7 +297,7 @@ impl GovernanceKernel {
             .exposure
             .require_tier(req.required_tier, req.action_name)
         {
-            let _ = append_decision_receipt(out_dir, make_receipt("DENY", err.to_string()));
+            let _ = append_decision_receipt_at(ledger_path, make_receipt("DENY", err.to_string()));
             return Err(err);
         }
 
@@ -312,31 +308,36 @@ impl GovernanceKernel {
             let err = MaintError::ApprovalRequired {
                 op: req.action_name.to_owned(),
             };
-            let _ = append_decision_receipt(out_dir, make_receipt("DENY", err.to_string()));
+            let _ = append_decision_receipt_at(ledger_path, make_receipt("DENY", err.to_string()));
             return Err(err);
         }
 
         if req.requires_safelist
-            && let Err(err) = policy.require_mutation_safelist()
+            && let Err(denial) = policy.require_mutation_safelist()
         {
-            let _ = append_decision_receipt(out_dir, make_receipt("DENY", err.to_string()));
+            let err = denial_to_error(denial);
+            let _ = append_decision_receipt_at(ledger_path, make_receipt("DENY", err.to_string()));
             return Err(err);
         }
 
         for target in req.target_paths {
             let check = if req.requires_delete_tree_guard {
-                policy.ensure_safe_to_delete_tree(target)
+                policy.check_safe_to_delete_tree(target)
             } else {
-                policy.ensure_unprotected(target)
+                policy.check_unprotected(target)
             };
-            if let Err(err) = check {
-                let _ = append_decision_receipt(out_dir, make_receipt("DENY", err.to_string()));
+            if let Err(denial) = check {
+                let err = denial_to_error(denial);
+                let _ =
+                    append_decision_receipt_at(ledger_path, make_receipt("DENY", err.to_string()));
                 return Err(err);
             }
         }
 
-        let _ =
-            append_decision_receipt(out_dir, make_receipt("ALLOW", "pdp_authorized".to_owned()));
+        let _ = append_decision_receipt_at(
+            ledger_path,
+            make_receipt("ALLOW", "pdp_authorized".to_owned()),
+        );
 
         let issued_epoch = maint_core::platform_ports().clock.now_utc().timestamp();
         Ok(GovernancePermit {
@@ -347,10 +348,23 @@ impl GovernanceKernel {
             tier: req.required_tier,
             policy_sha256,
             issued_utc: ts_utc,
-            expires_at_epoch_sec: issued_epoch.saturating_add(300),
+            expires_at_epoch_sec: issued_epoch
+                .saturating_add(maint_core::config::catalog::DEFAULT_GOVERNANCE_PERMIT_TTL_SEC),
             authorized_targets: req.target_paths.to_vec(),
             _sealed: (),
         })
+    }
+
+    /// Authorize a mutating operation under an active [`ExecutionContext`], appending a
+    /// tamper-evident SHA-256 hash-chained receipt to `<out_dir>/logs/governance-decisions.jsonl`.
+    pub fn authorize(
+        ctx: &ExecutionContext<'_>,
+        policy: &Policy,
+        out_dir: Option<&Path>,
+        req: &GovernanceRequest<'_>,
+    ) -> Result<GovernancePermit> {
+        let ledger_path = out_dir.map(governance_decisions_path);
+        Self::authorize_port(ctx, policy, ledger_path.as_deref(), req)
     }
 
     /// Convenience entrypoint for direct CLI/service callers without a pre-existing [`ExecutionContext`].
@@ -466,5 +480,88 @@ pub fn compute_governance_merkle_head(out_dir: &Path) -> crate::merkle::MerkleTr
         tree_size: leaves.len(),
         root_hex: crate::merkle::hash32_to_hex(&root),
         ts_utc: now_iso_utc(),
+    }
+}
+
+#[cfg(test)]
+mod port_tests {
+    use super::*;
+
+    struct CustomMockPolicy {
+        protected: String,
+    }
+
+    impl GovernancePolicyPort for CustomMockPolicy {
+        fn policy_fingerprint(&self) -> String {
+            "custom-policy-sha256".to_owned()
+        }
+
+        fn require_mutation_safelist(&self) -> std::result::Result<(), GovernancePolicyDenial> {
+            Ok(())
+        }
+
+        fn check_safe_to_delete_tree(
+            &self,
+            path: &Path,
+        ) -> std::result::Result<(), GovernancePolicyDenial> {
+            self.check_unprotected(path)
+        }
+
+        fn check_unprotected(
+            &self,
+            path: &Path,
+        ) -> std::result::Result<(), GovernancePolicyDenial> {
+            let s = path.to_string_lossy();
+            if s.starts_with(&self.protected) {
+                Err(GovernancePolicyDenial::ProtectedPath {
+                    path: s.into_owned(),
+                })
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    #[test]
+    fn authorize_port_works_without_host_policy_and_enforces_consume_once() {
+        let pol = CustomMockPolicy {
+            protected: "/protected".to_owned(),
+        };
+        let ctx = ExecutionContext::enter(
+            None,
+            None,
+            None,
+            ExposurePolicy {
+                tier: ExposureTier::T1Reversible,
+                dry_run: false,
+                approve: true,
+                ..Default::default()
+            },
+            None,
+        );
+        let safe_target = vec![PathBuf::from("/tmp/scratch")];
+        let req = GovernanceRequest {
+            op_id: "op-port-1",
+            action_name: "custom.action",
+            required_tier: ExposureTier::T1Reversible,
+            dry_run: false,
+            approve: true,
+            target_paths: &safe_target,
+            requires_safelist: true,
+            requires_delete_tree_guard: true,
+        };
+        let permit = GovernanceKernel::authorize_port(&ctx, &pol, None, &req);
+        assert!(permit.is_ok());
+        if let Ok(p) = permit {
+            assert_eq!(p.policy_sha256(), "custom-policy-sha256");
+            assert!(p.consume_once("custom.action").is_ok());
+        }
+
+        let blocked_target = vec![PathBuf::from("/protected/secret")];
+        let blocked_req = GovernanceRequest {
+            target_paths: &blocked_target,
+            ..req
+        };
+        assert!(GovernanceKernel::authorize_port(&ctx, &pol, None, &blocked_req).is_err());
     }
 }

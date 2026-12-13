@@ -143,7 +143,9 @@ pub struct ReleaseDossier {
 #[must_use]
 pub fn classify_repo_area(rel_path: &str) -> &'static str {
     let norm = rel_path.trim().replace('\\', "/");
-    if norm.starts_with("crates/maint-core/") {
+    if norm.starts_with("crates/maint-primitives/") {
+        "maint-primitives"
+    } else if norm.starts_with("crates/maint-core/") {
         "maint-core"
     } else if norm.starts_with("crates/maint-data/") {
         "maint-data"

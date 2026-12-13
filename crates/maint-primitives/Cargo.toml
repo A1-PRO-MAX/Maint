@@ -1,0 +1,19 @@
+[package]
+name = "maint-primitives"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "OS-agnostic zero-unsafe pure-Rust foundation primitives: bounded numeric types, DDSketch/EWMA/CUSUM streaming stats, path/string arenas, L3/L4 radix matchers, and domain-agnostic GovernancePolicyPort traits"
+
+[lib]
+bench = false
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true

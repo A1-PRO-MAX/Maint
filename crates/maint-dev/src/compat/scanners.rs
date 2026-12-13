@@ -1378,6 +1378,43 @@ fn audit_crate_manifest_isolation(rel: &str, lines: &[&str], acc: &mut ScanAccum
                 "maint-core production [dependencies] must never include criterion.",
             ),
         ],
+        "crates/maint-primitives/Cargo.toml" => &[
+            (
+                "windows =",
+                "PRIMITIVES_OS_BOUNDARY_BREACH",
+                "maint-primitives must remain OS-agnostic (no windows crate).",
+            ),
+            (
+                "windows-sys",
+                "PRIMITIVES_OS_BOUNDARY_BREACH",
+                "maint-primitives must remain OS-agnostic (no windows-sys crate).",
+            ),
+            (
+                "winreg",
+                "PRIMITIVES_OS_BOUNDARY_BREACH",
+                "maint-primitives must remain OS-agnostic (no winreg crate).",
+            ),
+            (
+                "maint-core",
+                "PRIMITIVES_BOUNDARY_LEAK",
+                "maint-primitives is Layer 0 and must never depend upward on maint-core.",
+            ),
+            (
+                "maint-win32",
+                "PRIMITIVES_OS_BOUNDARY_BREACH",
+                "maint-primitives must never depend on maint-win32.",
+            ),
+            (
+                "rusqlite",
+                "PRIMITIVES_BOUNDARY_LEAK",
+                "maint-primitives must stay lightweight without rusqlite.",
+            ),
+            (
+                "tempfile",
+                "PROD_TEST_DEP_LEAK",
+                "maint-primitives production [dependencies] must never include tempfile.",
+            ),
+        ],
         "crates/maint-data/Cargo.toml" => &[
             (
                 "windows =",

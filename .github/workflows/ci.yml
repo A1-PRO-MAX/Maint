@@ -61,6 +61,7 @@ jobs:
           ast-grep scan --error
           actionlint
           cargo check --manifest-path fuzz/Cargo.toml --bins
+          cargo tree --locked -p maint-primitives --all-features --edges normal | (! grep -E -q '(^| )(windows|windows-sys|winreg|maint-core|maint-protocol|maint-data|maint-governance|maint-bus|maint-win32|rusqlite|rayon|parking_lot|tempfile|chrono) ')
           cargo tree --locked -p maint-core --all-features --edges normal | (! grep -E -q '(^| )(windows|windows-sys|winreg|maint-protocol|maint-data|maint-governance|maint-bus|parking_lot|tempfile|chrono) ')
           cargo tree --locked -p maint-data --all-features --edges normal | (! grep -E -q '(^| )(windows|windows-sys|winreg|maint-win32|maint-observe|maint-bus|maint-remediate|maint-ops|rusqlite|rayon|parking_lot|tempfile|chrono) ')
           cargo tree --locked -p maint-governance --all-features --edges normal | (! grep -E -q '(^| )(windows|windows-sys|winreg|maint-win32|maint-observe|maint-bus|maint-remediate|maint-ops|rusqlite|rayon|parking_lot|tempfile|chrono) ')
@@ -119,8 +120,8 @@ jobs:
               sys.exit(1)
           PY
 
-      - name: Verify 5 OS-agnostic crates (core/data/governance/protocol/sessions) on Linux
-        run: cargo test --locked -p maint-core -p maint-data -p maint-governance -p maint-protocol -p maint-sessions --all-features
+      - name: Verify 6 OS-agnostic crates (primitives/core/data/governance/protocol/sessions) on Linux
+        run: cargo test --locked -p maint-primitives -p maint-core -p maint-data -p maint-governance -p maint-protocol -p maint-sessions --all-features
 
   msrv-and-feature-powerset:
     name: MSRV 1.89 & Feature Powerset Matrix
@@ -172,7 +173,7 @@ jobs:
 
       - name: Verify feature powerset permutations (cargo-hack)
         run: |
-          cargo hack check --locked -p maint-core -p maint-data -p maint-governance -p maint-protocol -p maint-win32 -p maint-sessions -p maint-observe -p maint-bus -p maint-remediate -p maint-ops -p maint-dev -p maintd-user -p maintd-sys --feature-powerset --depth 2
+          cargo hack check --locked -p maint-primitives -p maint-core -p maint-data -p maint-governance -p maint-protocol -p maint-win32 -p maint-sessions -p maint-observe -p maint-bus -p maint-remediate -p maint-ops -p maint-dev -p maintd-user -p maintd-sys --feature-powerset --depth 2
           cargo hack check --locked -p maint-cli --each-feature
 
   lint-and-test:

@@ -67,6 +67,7 @@ compat-diff base="origin/main":
 isolation-audit:
     cargo metadata --format-version 1 --locked --no-deps | Out-Null
     cargo test -p maint-dev compat --quiet
+    cargo tree --locked -p maint-primitives --all-features --edges normal --prefix none --format "{p}" | Select-String -Pattern '^(windows|windows-sys|winreg|maint-core|maint-protocol|maint-data|maint-governance|maint-bus|maint-win32|rusqlite|rayon|regex|flate2|parking_lot|tempfile|chrono) ' | ForEach-Object { throw "maint-primitives leaked dep: $_" }
     cargo tree --locked -p maint-core --all-features --edges normal --prefix none --format "{p}" | Select-String -Pattern '^(windows|windows-sys|winreg|maint-protocol|maint-data|maint-governance|maint-bus|parking_lot|tempfile|chrono) ' | ForEach-Object { throw "maint-core leaked OS/protocol dep: $_" }
     cargo tree --locked -p maint-data --all-features --edges normal --prefix none --format "{p}" | Select-String -Pattern '^(windows|windows-sys|winreg|maint-win32|maint-observe|maint-bus|maint-remediate|maint-ops|rusqlite|rayon|parking_lot|tempfile|chrono) ' | ForEach-Object { throw "maint-data leaked dep: $_" }
     cargo tree --locked -p maint-governance --all-features --edges normal --prefix none --format "{p}" | Select-String -Pattern '^(windows|windows-sys|winreg|maint-win32|maint-observe|maint-bus|maint-remediate|maint-ops|rusqlite|rayon|parking_lot|tempfile|chrono) ' | ForEach-Object { throw "maint-governance leaked dep: $_" }
@@ -142,9 +143,10 @@ mutants-check base="origin/main":
 
 # Run Miri UB verification on OS-agnostic pure-Rust property suites (requires nightly + miri)
 miri-check:
+    cargo +nightly miri test -p maint-primitives --lib stats:: -- --nocapture
+    cargo +nightly miri test -p maint-primitives --lib bounds:: -- --nocapture
     cargo +nightly miri test -p maint-core --lib formal_proofs::property_tests::prop_utc_time_civil_calendar_bijection -- --nocapture
     cargo +nightly miri test -p maint-core --lib formal_proofs::property_tests::prop_prefix_trie_monotonic_and_zero_bypass -- --nocapture
-    cargo +nightly miri test -p maint-core --lib stats:: -- --nocapture
     cargo +nightly miri test -p maint-data --lib framing:: -- --nocapture
     cargo +nightly miri test -p maint-data --lib upcast:: -- --nocapture
     cargo +nightly miri test -p maint-data --lib dst:: -- --nocapture

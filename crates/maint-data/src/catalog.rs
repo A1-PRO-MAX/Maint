@@ -252,10 +252,19 @@ fn recursive_dir_bytes(dir: &Path, depth: u32) -> u64 {
 #[must_use]
 pub fn audit_dataset_budgets(out_dir: &Path) -> Vec<DatasetBudgetAuditRow> {
     let base = OutPaths::new(out_dir).root().to_path_buf();
-    DATASET_CATALOG
+    audit_dataset_budgets_with(&base, DATASET_CATALOG)
+}
+
+/// Domain-agnostic read-only audit of observed byte footprints under `root` against any caller-supplied dataset catalog.
+#[must_use]
+pub fn audit_dataset_budgets_with(
+    root: &Path,
+    catalog: &[DatasetContract],
+) -> Vec<DatasetBudgetAuditRow> {
+    catalog
         .iter()
         .map(|spec| {
-            let mut dir = PathBuf::from(&base);
+            let mut dir = PathBuf::from(root);
             for seg in spec.rel_dir.split('/') {
                 if !seg.is_empty() {
                     dir.push(seg);

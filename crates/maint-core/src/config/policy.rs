@@ -1362,6 +1362,45 @@ fn is_candidate_empty_fast(candidate: &Path) -> bool {
     }
 }
 
+impl crate::GovernancePolicyPort for Policy {
+    fn policy_fingerprint(&self) -> String {
+        let mut raw = String::with_capacity(256);
+        raw.push_str(&self.version);
+        raw.push('|');
+        for p in &self.protected_prefixes {
+            raw.push_str(p);
+            raw.push(';');
+        }
+        crate::sync::sha256_hex_bytes(raw.as_bytes())
+    }
+
+    fn require_mutation_safelist(&self) -> std::result::Result<(), crate::GovernancePolicyDenial> {
+        self.require_mutation_safelist()
+            .map_err(|e| crate::GovernancePolicyDenial::SafelistMissing(e.to_string()))
+    }
+
+    fn check_safe_to_delete_tree(
+        &self,
+        path: &std::path::Path,
+    ) -> std::result::Result<(), crate::GovernancePolicyDenial> {
+        self.ensure_safe_to_delete_tree(path).map_err(|_| {
+            crate::GovernancePolicyDenial::ProtectedPath {
+                path: path.display().to_string(),
+            }
+        })
+    }
+
+    fn check_unprotected(
+        &self,
+        path: &std::path::Path,
+    ) -> std::result::Result<(), crate::GovernancePolicyDenial> {
+        self.ensure_unprotected(path)
+            .map_err(|_| crate::GovernancePolicyDenial::ProtectedPath {
+                path: path.display().to_string(),
+            })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

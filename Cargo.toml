@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/maint-primitives",
     "crates/maint-core",
     "crates/maint-data",
     "crates/maint-governance",
@@ -19,7 +20,7 @@ members = [
 exclude = ["fuzz"]
 
 [workspace.package]
-version = "3.3.0"
+version = "3.4.0"
 edition = "2024"
 rust-version = "1.89"
 authors = ["guiling"]
@@ -72,6 +73,7 @@ unnecessary_self_imports = "deny"
 mutex_atomic = "deny"
 
 [workspace.dependencies]
+maint-primitives = { path = "crates/maint-primitives" }
 maint-core = { path = "crates/maint-core", default-features = false }
 maint-data = { path = "crates/maint-data" }
 maint-governance = { path = "crates/maint-governance" }

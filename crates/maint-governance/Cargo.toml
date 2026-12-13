@@ -15,6 +15,7 @@ bench = false
 workspace = true
 
 [dependencies]
+maint-primitives.workspace = true
 maint-core.workspace = true
 maint-data.workspace = true
 serde.workspace = true

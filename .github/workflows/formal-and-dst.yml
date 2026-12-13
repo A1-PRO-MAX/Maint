@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
     paths:
+      - 'crates/maint-primitives/**'
       - 'crates/maint-core/**'
       - 'crates/maint-data/**'
       - 'crates/maint-governance/**'
@@ -14,6 +15,7 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - 'crates/maint-primitives/**'
       - 'crates/maint-core/**'
       - 'crates/maint-data/**'
       - 'crates/maint-governance/**'
@@ -63,9 +65,10 @@ jobs:
         env:
           MIRIFLAGS: "-Zmiri-disable-isolation"
         run: |
+          cargo +nightly miri test --locked -p maint-primitives --lib stats::
+          cargo +nightly miri test --locked -p maint-primitives --lib bounds::
           cargo +nightly miri test --locked -p maint-core --lib formal_proofs::property_tests::prop_utc_time_civil_calendar_bijection
           cargo +nightly miri test --locked -p maint-core --lib formal_proofs::property_tests::prop_prefix_trie_monotonic_and_zero_bypass
-          cargo +nightly miri test --locked -p maint-core --lib stats::
           cargo +nightly miri test --locked -p maint-governance --lib formal_proofs::tests::prop_governance_never_mints_permit_when_dry_run_or_unapproved
           cargo +nightly miri test --locked -p maint-data --lib dst::
           cargo +nightly miri test --locked -p maint-data --lib framing::
@@ -120,4 +123,4 @@ jobs:
       - name: Check fuzz crate & run OS-agnostic seed smoke tests
         run: |
           cargo check --manifest-path fuzz/Cargo.toml --bins
-          cargo test --locked -p maint-core -p maint-data -p maint-governance -p maint-protocol --all-features -- fuzz_seed_regression_smoke
+          cargo test --locked -p maint-primitives -p maint-core -p maint-data -p maint-governance -p maint-protocol --all-features -- fuzz_seed_regression_smoke

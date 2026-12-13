@@ -6,6 +6,17 @@
 
 ## [Unreleased]
 
+## [3.4.0] - 2026-12-14
+
+### 新增能力与库化重构（Added & Changed）
+- **15-Crate 物理分层基座 —— 抽离 Layer 0 独立基础库 `crates/maint-primitives`（`#![forbid(unsafe_code)]`）**：
+  - 物理抽离纯泛型、零宿主业务知识、仅依赖 `serde`/`serde_json` 的 Layer 0 原语库 **`crates/maint-primitives`**，承载 `bounds`（有界整数与 `BoundRange*`）、`stats`（`DdSketch`/`EwmaTracker`/`CusumDetector`）、`arena`（`PathTrieArena`/`StringInterner`/`GuardedTarget`）、`radix_rules`（`CidrPrefix`/`CidrRadixSet`/`DomainSuffixTrie`/`PortRangeSet`）与领域无关的 `governance_port`（`GovernancePolicyPort`）。
+  - `maint-core` 无缝重导出全部原语保持下游零破坏性，全工作区 `#![forbid(unsafe_code)]` 覆盖提升至 **11 / 15 Crate**。
+- **`maint-data` 与 `maint-governance` Trait 端口解耦**：
+  - 新增领域无关 [`GovernanceKernel::authorize_port`]，通过 `&dyn GovernancePolicyPort` 与显式账本路径彻底解耦宿主 `Policy`（由 `maint_core::Policy` 实现 Trait）并完成无宿主依赖的 Mock 策略单测。
+  - 新增通用 [`maint_data::audit_dataset_budgets_with`] 与 `LkgRingStore::in_dir`，摆脱对 Maint 固定目录结构的硬依赖。
+  - 同步升级 `just isolation-audit`、`just miri-check`、`maint-dev`（`compat`/`git`/`release_report`/`changelog_gen`）、`.githooks/pre-commit`、`.github/workflows/ci.yml`（Linux 6-Crate OS 无关矩阵）与 `.github/workflows/formal-and-dst.yml` 至完整 15-Crate 隔离矩阵。
+
 ## [3.3.0] - 2026-12-14
 
 ### 问题修复（Fixed）

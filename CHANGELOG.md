@@ -7,6 +7,17 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [3.4.0] - 2026-12-14
+
+### Added & Changed
+- **15-Crate Layered Foundation — Extracted Layer 0 `crates/maint-primitives` (`#![forbid(unsafe_code)]`)**:
+  - Extracted pure zero-unsafe, zero-domain-knowledge foundation library **`crates/maint-primitives`** (depending solely on `serde`/`serde_json`): `bounds` (`BoundedU32/U64/Usize/I64`, `BoundRange*`, `NonEmptyTrimmed`), `stats` (`DdSketch`, `EwmaTracker`, `CusumDetector`), `arena` (`PathTrieArena`, `StringInterner`, `GuardedTarget`, `FastHashMap`), `radix_rules` (`CidrPrefix`, `CidrRadixSet`, `DomainSuffixTrie`, `PortRangeSet`), and `governance_port` (`GovernancePolicyPort`, `GovernancePolicyDenial`).
+  - Re-exported seamlessly from `maint-core` with zero breaking downstream imports, bringing `#![forbid(unsafe_code)]` coverage to **11 of 15 workspace crates**.
+- **Trait-Decoupled Reusable Data & Governance Libraries (`maint-data`, `maint-governance`)**:
+  - Added domain-agnostic [`GovernanceKernel::authorize_port`] accepting any `&dyn GovernancePolicyPort` and explicit ledger path (`maint_core::Policy` implements `GovernancePolicyPort`), verified with standalone mock-policy unit tests.
+  - Added domain-agnostic [`maint_data::audit_dataset_budgets_with`] accepting arbitrary root paths and dataset catalogs alongside `LkgRingStore::in_dir`.
+  - Synchronized `just isolation-audit`, `just miri-check`, `maint-dev` (`compat`, `git`, `release_report`, `changelog_gen`), `.githooks/pre-commit`, `.github/workflows/ci.yml` (6-crate Linux OS-agnostic matrix), and `.github/workflows/formal-and-dst.yml` to the full 15-crate workspace.
+
 ## [3.3.0] - 2026-12-14
 
 ### Fixed
