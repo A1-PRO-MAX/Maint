@@ -12,7 +12,7 @@
 
 1. **零野生兼容漂移**：严禁私自新增 `#[serde(alias)]`、`cfg_attr` 变体别名、Clap CLI 参数别名、环境变量 `.or_else()` 回退、`#[deprecated]` 残留、遗留品牌引用或盘符/特定代理耦合键（临时注册条目 TTL 封顶 `<= 3` 个次版本）。
 2. **互操作与抑制双审（`// INTEROP_EXTERNAL:` 与 `// ALLOW_REASON:`）**：第三方外部格式解析必须附带 `>= 12` 字符的非敷衍 `// INTEROP_EXTERNAL: <reason>`（禁止 `todo`/`temp`/`hack`/`workaround`）；测试与基准之外的高风险 `#[allow(...)]` 抑制须附 `>= 10` 字符的 `// ALLOW_REASON:` 不变式说明。
-3. **热路径与 Crate 隔离硬边界**：生产 Rust 代码仅允许在 `OnceLock` / `LazyLock` / `static_regex!` 内编译字面量 `Regex::new(...)`；强制校验 `maint-core` 零 Win32 Crate、`maintd-user` 零 `sqlite-sessions` / `rusqlite` / `zstd` / `blake3` / `fastcdc`、`maintd-sys` 零 `maint-analytics` / `maint-sessions` / `rayon`。
+3. **热路径与 Crate 隔离硬边界**：生产 Rust 代码仅允许在 `OnceLock` / `LazyLock` / `static_regex!` 内编译字面量 `Regex::new(...)`；强制校验 `maint-core`/`maint-protocol` 零 Win32 Crate、`maintd-user` 零 `sqlite-sessions` / `rusqlite` / `zstd` / `blake3` / `fastcdc`、`maintd-sys` 零 `maint-protocol` / `maint-observe` / `maint-remediate` / `maint-sessions` / `rayon`，且 `maint-cli` 仅依赖 `maint-core` / `maint-protocol` / `maint-ops`。
 4. **Fail-Closed 多端触发**：`maint-dev compat gate`（及 `compat diff --base <ref> --sarif <path>`）覆盖全部 Crate、脚本、Fuzz、Workflows、Hooks、根目录工具配置与编目，任一指标超限、条目到期或路径悬空立即阻断合并与发版。
 
 ---

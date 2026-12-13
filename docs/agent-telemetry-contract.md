@@ -98,7 +98,7 @@ Emitted when `--format json|jsonl` or `--agent-summary` encounters an error:
 
 ## 4. `22` Governance Constraints (`CON-*`) & Persistence Stores
 
-- **SSOT Parity**: `ActionTier` specs (`CONSTRAINT_SPECS` in `crates/maint-analytics/src/audit/rules.rs`) stay 1:1 with `GovernanceMatrix::default_baseline()` (sparse overrides in `catalog-overrides.local.json`).
+- **SSOT Parity**: `ActionTier` specs (`CONSTRAINT_SPECS` in `crates/maint-observe/src/audit/rules.rs`) stay 1:1 with `GovernanceMatrix::default_baseline()` (sparse overrides in `catalog-overrides.local.json`).
 - **Resolved Thresholds**: Values resolve via `ThresholdsCfg::resolved_*` and `LoggingPolicy::resolved_uncompressed_log_warn_days`:
 
 | Domain | Rule IDs & Default Tier |

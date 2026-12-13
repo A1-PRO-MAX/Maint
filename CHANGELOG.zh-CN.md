@@ -6,6 +6,27 @@
 
 ## [Unreleased]
 
+### 新增能力（Added）
+- **11-Crate 协议层抽离与读写分离架构重构（`maint-protocol`、`maint-observe`、`maint-remediate`、`maint-ops`、`maint-cli`）**：
+  - 将平台无关协议契约（`mcp_contract`、`open_bus_contract`）与统一 `Operation IR`（`operation_ir::OPERATION_REGISTRY`、`ServiceEnvelope<T>`、`lookup_cli_operation`、`lookup_mcp_operation`）抽离至独立 `crates/maint-protocol`。
+  - 将 `maint-analytics` 拆分为纯只读 `crates/maint-observe` 与可逆变更执行器 `crates/maint-remediate`，并在 `maint-ops::services` 落地 `ObserveService` / `RemediateService` / `ControlPlaneService` 强类型门面（`HostOpsRuntime`），使 `maint-cli` 仅依赖 `maint-core` + `maint-protocol` + `maint-ops`。
+  - 新增跨协议对齐集成测试（`operation_ir_registry_and_error_envelopes_stay_in_cross_protocol_parity`）、带因果链路 `traceId`/`opId` 透传与堆装箱防膨胀的 `MaintErrorEnvelope`（补齐 `MethodNotExposed`、`ApprovalRequired`、`VerdictFailed`）、两条 AST 架构隔离规则（`no-cli-bypass-ops.yml`、`no-raw-sqlite-outside-sessions.yml`）及双语规范文档 `docs/interface-contract-standard.{md,zh-CN.md}`。
+
+### 问题修复（Fixed）
+- **Win32 原生 PAL 启动初始化补盲与工具链门禁统一（`maint-core`、`maint-win32`、`maint-ops`、`maint-cli`、`maint-dev`、`justfile`、`.github/workflows/ci.yml`、`.config/mutants.toml`）**：
+  - 修复 `maint.exe` 与 `maint-dev.exe` 启动阶段未注册原生 Win32 PAL 的缺陷：在 `maint-core::pal` 统一 `PlatformPorts` / `PalBackendKind`，启动即执行 `init_host_runtime()` / `maint_win32::init_win32_pal_ports()` 并由 `host_runtime_registers_native_win32_pal` 单测守门。
+  - 删除 `crates/maint-cli/src/bin/maint_dev.rs` 孤儿目标并启用 `autobins = false`，修复 `.config/mutants.toml` 过期路径匹配，对齐 `justfile`、`ci.yml`、`release.yml` 与 `.githooks` 的 14 矩阵 Clippy 与 11-Crate 依赖隔离门禁。
+
+### 性能优化（Performance）
+- **Capabilities 60s 静态硬件缓存、`RollingStore` 零分配哈希、`DirVisitSink` 与原生 `Win32KernelFsPort`（`maint-observe`、`maint-remediate`、`maint-core`）**：
+  - 在 `maint-observe::discovery::probe_capabilities` 引入 60 秒进程内静态硬件探测 TTL 缓存（`STATIC_HW_PROBE_CACHE`），同时保持卷空间/进程/TCP 实时探测，使 `ops_mcp_observe_inspect_caps` 由 `46.02 ms` 降至 `6.08 ms`（`-86.8%`），`ops_mcp_control_plane_config_domains` 降低 `-17.9%`。
+  - 将 `RollingStore` 行缓存键改写为栈上 FNV-1a `u64` 并合并行尾单次系统调用写入（`rolling_store_3072_read_tail_64` 降低 `-15.3%`），将全部 5 处 `walk_kernel_tree_dyn` 迁移至零虚表静态 `DirVisitSink`，并将 `maint-remediate::clean` 切至原生 `platform_ports().fs`（`Win32KernelFsPort`）。
+
+### 架构与变更（Changed）
+- **Rust Edition 2024 升级、更新日志 Dev 域隔离与 SQLite 独占收敛（`Cargo.toml`、`fuzz/Cargo.toml`、`maint-dev`、`maint-sessions`、`maint-ops`、`maintd-sys`）**：
+  - 将全工作区、`fuzz/Cargo.toml`、`rustfmt.toml` 与本地 Git Hook 统一升级至 Rust Edition `2024`（修复 `gen` 保留字、模式匹配人体工程学与 let-chains）。
+  - 将变更日志解析/校验/行话扫描（`changelog_core`）彻底隔离至 `maint-dev`，从生产 `maint-ops::{deploy,verify}` 剥离 `CHANGELOG.md` 分发与校验，通过 `verify_docs_contract_with_jargon` 解耦文档校验回调，将全部 `rusqlite` 访问收归 `maint-sessions`（`sqlite_maint.rs`）独占，并拆分 `crates/maintd-sys/src/tests.rs`。
+
 ## [2.8.0] - 2026-12-13
 
 ### 新增能力（Added）

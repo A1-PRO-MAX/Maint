@@ -2,7 +2,7 @@
 
 > [English](benchmarking.md) · [简体中文](benchmarking.zh-CN.md) · [文档中心](README.zh-CN.md) · [README](../README.zh-CN.md) · [遥测与 MCP 契约](agent-telemetry-contract.zh-CN.md)
 >
-> 最后验证：2026-12-13（`v2.8.0`）
+> 最后验证：2026-12-13（`v2.9.0`）
 >
 > **`Maint`**（仓库历史标识 `pc-maintenance-rs`）通过锚定于 [`benches/baseline.json`](../benches/baseline.json) 的 **75 项指标三层五级梯度基准体系**守护性能与体积不退化。全部基准校验由独立开发端 **`maint-dev.exe`**（`crates/maint-dev`）驱动，直接检验剥离态生产 `maint.exe`。
 
@@ -12,7 +12,7 @@
 
 | 层级 | 执行命令 | 核验内容 |
 | :--- | :--- | :--- |
-| **Layer 1 · 微基准热路径（51 项）** | `cargo bench --workspace` | 覆盖 `maint-core`、`maint-win32`、`maint-sessions`、`maint-analytics` 与 `maint-ops` 零框架 `harness = false` 套件：脱敏正则、前缀字典树与 Aho-Corasick 掩码、`RollingStore<T>`、URL/MCP/NDJSON 契约、`ConfigPlanePool`、SIMD UTF-16 小写化、NTFS 内核目录遍历与硬链去重、NT 进程 SoA、PDH 采样、`memcache` 及 SQLite WAL/FTS5 读写。 |
+| **Layer 1 · 微基准热路径（51 项）** | `cargo bench --workspace` | 覆盖 `maint-core`、`maint-protocol`、`maint-win32`、`maint-sessions`、`maint-observe`、`maint-remediate` 与 `maint-ops` 零框架 `harness = false` 套件：脱敏正则、前缀字典树与 Aho-Corasick 掩码、`RollingStore<T>`、URL/MCP/NDJSON 契约、`ConfigPlanePool`、SIMD UTF-16 小写化、NTFS 内核目录遍历与硬链去重、NT 进程 SoA、PDH 采样、`memcache` 及 SQLite WAL/FTS5 读写。 |
 | **Layer 2 · 剥离 PE 与沙箱 CLI（17 项）** | `maint-dev.exe bench --sandbox-only` | 原生检查 PE32+ 头（`DebugDirectory == 0`、无 DWARF/RSDS）、三件套产物体积梯度、协议冷启动（`--help`、`capabilities`、`schema audit`、`mcp-serve`）以及纯隔离临时沙箱 CLI/NDJSON 流式耗时。 |
 | **Layer 3 · 梯度 SLA 与 LiveHost（7 项）** | `maint-dev.exe bench --include-live-host-readonly` | 基于缩放噪声地板强制执行五级梯度状态机（`OPTIMIZED` / `NOMINAL` / `DRIFT` / `WARN` / `FAIL`）与 `p95` 尾部毛刺检测（`microDriftPct = 20% / microRegressionPct = 35%`、`cliDriftPct = 18% / cliRegressionPct = 30%`、`binaryDriftPct = 8% / binaryRegressionPct = 12%`）。 |
 
@@ -28,7 +28,7 @@
 
 ---
 
-## 2. 当前 `v2.8.0` 梯度基线总览（`benches/baseline.json`）
+## 2. 当前 `v2.9.0` 梯度基线总览（`benches/baseline.json`）
 
 记录于 `2026-12-13T07:55:00Z`（剥离态 PE32+、`LTO = fat`、`opt-level = "z"`，schema `2`）：
 

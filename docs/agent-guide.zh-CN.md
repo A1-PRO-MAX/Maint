@@ -29,20 +29,25 @@
 ### Crate 依赖拓扑
 
 ```text
-maint-core  <──  maint-win32  <──  maint-sessions  <──┬──  maint-ops  <──  maint-cli (maint.exe)
-    ▲                 ▲                               │
-    │                 └──────────  maint-analytics  ──┴──  maint-dev (maint-dev.exe，非生产)
-    └────  maintd-sys                  ▲
-                                       └───  maintd-user (default-features = false)
+maint-core <── maint-protocol
+    ▲                 ▲
+    ├── maint-win32 <── maint-sessions（唯一 rusqlite）
+    │        ▲                 ▲
+    │        └── maint-observe（纯只读）<── maint-remediate（变更）
+    │                 ▲                        ▲
+    └── maintd-sys    ├── maintd-user          ├── maint-ops <── maint-cli (maint.exe)
+                      └────────────────────────┴── maint-dev (maint-dev.exe，非生产)
 ```
 
-- **改 OS 无关策略、缓存池、`ProbeIR`、`network_stacks`、`third_party`、`mcp_contract`**：看 `crates/maint-core/src/`。
+- **改 OS 无关策略、缓存池、`ProbeIR`、`network_stacks`、`third_party`、PAL**：看 `crates/maint-core/src/`。
+- **改跨协议契约（`mcp_contract`、`open_bus_contract`、`operation_ir`、`ServiceEnvelope`）**：看 `crates/maint-protocol/src/`。
 - **改 Win32/NT FFI、MFT/USN、WOF、VHDX、Restart Manager、PDH、DXGI、`companion`、`daemon_rt`**：看 `crates/maint-win32/src/`。
 - **改 AI 会话脱敏/蒸馏、`usage-ledger` SQLite FTS5、适配器或 `.maintpack` 金库**：看 `crates/maint-sessions/src/`。
-- **改审计规则、`22` 条 `CON-*`、4-Zone AutoGC、Governor、`dedup`、`logs` 或开放总线**：看 `crates/maint-analytics/src/`。
-- **改变更门面、`net_stacks`、`uac_worker`、`deploy`/`verify-prod` 或 `mcp/` 后端引擎**：看 `crates/maint-ops/src/`。
-- **改零依赖 CLI 前端（`cli_parser`）、NDJSON 流式输出与并发 stdio MCP 2.0**：看 `crates/maint-cli/src/`。
-- **改独立开发工具（`compat/`、`bench`、`review`、`audit_ledger`/`stats`、`changelog`、`git`、`release`）**：看 `crates/maint-dev/src/`。
+- **改纯只读审计（`22` 条 `CON-*`）、能力探测、AutoGC 扫描、`logs` 或开放总线**：看 `crates/maint-observe/src/`。
+- **改可逆变更执行器（`autogc`、`clean`、`dedup`、`governor`、`plan_engine`、`wsl_clean`）**：看 `crates/maint-remediate/src/`。
+- **改强类型服务门面（`services/`）、`net_stacks`、`uac_worker`、`deploy`/`verify-prod` 或 `mcp/` 引擎**：看 `crates/maint-ops/src/`。
+- **改瘦 CLI 前端（`maint.exe`，仅依赖 `maint-core`/`maint-protocol`/`maint-ops`）**：看 `crates/maint-cli/src/`。
+- **改独立开发工具（`compat/`、`bench`、`review`、`stats`、`changelog_core`、`git`、`release`）**：看 `crates/maint-dev/src/`。
 
 ---
 

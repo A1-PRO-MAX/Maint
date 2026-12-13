@@ -13,7 +13,7 @@ Read-only by default, reversible on disk, and native to any MCP 2.0 coding agent
 
 **[Docs](docs/README.md)** &nbsp;·&nbsp; **[Quick start](#quick-start)** &nbsp;·&nbsp; **[Changelog](CHANGELOG.md)** &nbsp;·&nbsp; **[For AI Agents](AGENTS.md)** &nbsp;·&nbsp; **[Security](SECURITY.md)** &nbsp;·&nbsp; **English** · [简体中文](README.zh-CN.md)
 
-<sub>Last Verified: 2026-12-13 (`v2.8.0`) · Release: [`v2.8.0`](https://github.com/guilingzhouyi-creator/Maint/releases/tag/v2.8.0) · [Download `maint-v2.8.0-win64.zip`](https://github.com/guilingzhouyi-creator/Maint/releases/download/v2.8.0/maint-v2.8.0-win64.zip) · [SHA256SUMS](https://github.com/guilingzhouyi-creator/Maint/releases/download/v2.8.0/SHA256SUMS-v2.8.0.txt) · [CycloneDX SBOM](https://github.com/guilingzhouyi-creator/Maint/releases/download/v2.8.0/maint-v2.8.0-sbom.cdx.json)</sub>
+<sub>Last Verified: 2026-12-13 (`v2.9.0`) · Release: [`v2.9.0`](https://github.com/guilingzhouyi-creator/Maint/releases/tag/v2.9.0) · [Download `maint-v2.9.0-win64.zip`](https://github.com/guilingzhouyi-creator/Maint/releases/download/v2.9.0/maint-v2.9.0-win64.zip) · [SHA256SUMS](https://github.com/guilingzhouyi-creator/Maint/releases/download/v2.9.0/SHA256SUMS-v2.9.0.txt) · [CycloneDX SBOM](https://github.com/guilingzhouyi-creator/Maint/releases/download/v2.9.0/maint-v2.9.0-sbom.cdx.json)</sub>
 
 </div>
 
@@ -23,7 +23,7 @@ Read-only by default, reversible on disk, and native to any MCP 2.0 coding agent
 
 Running dozens of dev toolchains, local proxy bridges, background services, and AI coding agents on Windows leaves behind `1–2s` PowerShell cold starts, mixed elevated side effects, silent SSD wear, timezone drift, and noisy logs agents cannot parse.
 
-**Maint** replaces that pile with a **9-crate Pure-Rust kernel** built around practical guarantees:
+**Maint** replaces that pile with an **11-crate Pure-Rust (Edition 2024) kernel** built around practical guarantees:
 
 - **Dry-run by default, reversible on disk**: Every cleanup builds a 30-minute SHA-256 plan (`plan -> apply --approve -> rollback`) backed by quarantine manifests and a fail-closed `PathPrefixTrie` safelist.
 - **Zero-wear storage optimization**: 4-zone interleaved AutoGC scheduling and `< 0.1 ms` NTFS USN Change Journal cursors skip clean volumes, while `ComputeGuard` yields to batteries, fullscreen apps, and warm NVMe drives.
@@ -37,9 +37,9 @@ If you run a single stock Windows VM with no background agents, heavy build cach
 
 ## Quick start
 
-**1 · Download** [`maint-v2.8.0-win64.zip`](https://github.com/guilingzhouyi-creator/Maint/releases/download/v2.8.0/maint-v2.8.0-win64.zip) and [`SHA256SUMS-v2.8.0.txt`](https://github.com/guilingzhouyi-creator/Maint/releases/download/v2.8.0/SHA256SUMS-v2.8.0.txt) from [GitHub Releases](https://github.com/guilingzhouyi-creator/Maint/releases), and extract into a dedicated home folder such as `C:\Maintenance`.
+**1 · Download** [`maint-v2.9.0-win64.zip`](https://github.com/guilingzhouyi-creator/Maint/releases/download/v2.9.0/maint-v2.9.0-win64.zip) and [`SHA256SUMS-v2.9.0.txt`](https://github.com/guilingzhouyi-creator/Maint/releases/download/v2.9.0/SHA256SUMS-v2.9.0.txt) from [GitHub Releases](https://github.com/guilingzhouyi-creator/Maint/releases), and extract into a dedicated home folder such as `C:\Maintenance`.
 
-<sub>Verify SLSA provenance with `gh attestation verify maint-v2.8.0-win64.zip -R guilingzhouyi-creator/Maint`. Maint keeps networking neutral (`enabled = false`) and all paths machine-agnostic out of the box—your host overrides live strictly in `<MAINT_HOME>\config\*.local.json` and survive upgrades untouched.</sub>
+<sub>Verify SLSA provenance with `gh attestation verify maint-v2.9.0-win64.zip -R guilingzhouyi-creator/Maint`. Maint keeps networking neutral (`enabled = false`) and all paths machine-agnostic out of the box—your host overrides live strictly in `<MAINT_HOME>\config\*.local.json` and survive upgrades untouched.</sub>
 
 **2 · Discover your workstation** cleanly (read-only; modifies nothing outside `<MAINT_HOME>`):
 
@@ -94,7 +94,7 @@ cargo build --profile release-dev --locked -p maint-dev --bin maint-dev --featur
 .\target\release-dev\maint-dev.exe git preflight --full
 .\target\release-dev\maint-dev.exe compat gate --format json
 .\target\release-dev\maint-dev.exe bench --sandbox-only --exe-path .\target\release\maint.exe
-.\target\release\maint.exe deploy --source-bin-dir dist\maint-v2.3.0-win64\bin --home C:\Maintenance --force-restart-daemons --approve
+.\target\release\maint.exe deploy --source-bin-dir dist\maint-v2.9.0-win64\bin --home C:\Maintenance --force-restart-daemons --approve
 ```
 
 </details>
@@ -109,26 +109,28 @@ Maint enforces a strict **Dual-IL privilege wall** and an **OS-agnostic core (`m
 flowchart LR
     Agent["User / Coding Agent / IDE"] -->|"JSON / JSONL / Exit Codes / stdio MCP 2.0"| CLI["maint.exe (maint-cli)"]
     Dev["Maintainer / CI"] -->|"release / bench / changelog / compat / git"| DevCLI["maint-dev.exe (maint-dev)"]
-    subgraph Kernel["9-Crate Pure-Rust Workspace"]
-        CLI --> Ops["maint-ops<br/>Config · Deploy · UAC · Tasks · MCP Dispatch"]
-        Ops --> Analytics["maint-analytics<br/>Scoped Audit · 4-Zone AutoGC · Governor · Dedup · Open Bus"]
-        CLI --> Analytics
-        CLI --> Sessions["maint-sessions<br/>Redaction · Distillation · Usage Ledger · .maintpack Vault"]
-        Analytics --> Sessions
+    subgraph Kernel["11-Crate Pure-Rust Workspace (Edition 2024)"]
+        CLI --> Ops["maint-ops<br/>Typed Services · Config · Deploy · UAC · MCP Engine"]
+        CLI --> Proto["maint-protocol<br/>MCP · Open Bus · Operation IR · ServiceEnvelope"]
+        Ops --> Observe["maint-observe (Pure R/O)<br/>Scoped Audit · Capabilities · Logs · Open Bus"]
+        Ops --> Remediate["maint-remediate (R/W)<br/>4-Zone AutoGC · Clean · Dedup · Governor · Plan"]
+        Remediate --> Observe
+        Observe --> Sessions["maint-sessions (Sole rusqlite)<br/>Redaction · Distillation · Usage Ledger · .maintpack"]
+        Remediate --> Sessions
         Ops --> Sessions
-        Analytics --> Win32["maint-win32<br/>NT · MFT · USN · DXGI · PDH · COM · WOF · RM · VHDX · NVML"]
+        Observe --> Win32["maint-win32<br/>NT · MFT · USN · DXGI · PDH · COM · WOF · Native PAL"]
+        Remediate --> Win32
         Sessions --> Win32
         Ops --> Win32
-        Sessions --> Core
-        Analytics --> Core["maint-core<br/>SSOT Overlays · ProbeIR · PrefixTrie · NetworkStacks · PAL"]
-        Ops --> Core
+        Proto --> Core["maint-core<br/>SSOT Overlays · ProbeIR · PrefixTrie · PlatformPorts"]
         Win32 --> Core
     end
     subgraph Daemons["Windowless Dual-IL Daemons"]
-        UserD["maintd-user.exe (Medium IL)<br/>3s/9s Watcher · EcoQoS · Companion Loop · Open Bus"] --> Analytics
+        UserD["maintd-user.exe (Medium IL)<br/>3s/9s Watcher · EcoQoS · Companion Loop · Open Bus"] --> Observe
+        UserD --> Remediate
         SysD["maintd-sys.exe (High IL, Optional)<br/>cli / state / rescue / main · DoH & .pbprofile Guard"] --> Win32
     end
-    Analytics -->|"Atomic RollingStore JSONL + WAL SQLite"| State["%LOCALAPPDATA%\\Maint"]
+    Observe -->|"Atomic RollingStore JSONL + WAL SQLite"| State["%LOCALAPPDATA%\\Maint"]
     UserD -->|"CloudEvents v1.0 / OpenMetrics / OTLP / SSE"| Consumers["External UIs & Telemetry Collectors"]
 ```
 
@@ -240,8 +242,9 @@ See [`docs/benchmarking.md`](docs/benchmarking.md) for all 75 metrics, cumulativ
 | [`AGENTS.md`](AGENTS.md) · [`docs/agent-guide.md`](docs/agent-guide.md) | **AI Coding Agent Playbook** ([中文版](docs/agent-guide.zh-CN.md)) |
 | [`docs/config-driven-architecture.md`](docs/config-driven-architecture.md) | **Neutral Defaults, Overlays, Network Stacks & Kernel Pools** ([中文版](docs/config-driven-architecture.zh-CN.md)) |
 | [`docs/win32-kernel-internals.md`](docs/win32-kernel-internals.md) | **Dual-IL, NT/MFT/USN, WOF, VHDX, `icu.dll` & SIMD Internals** ([中文版](docs/win32-kernel-internals.zh-CN.md)) |
+| [`docs/interface-contract-standard.md`](docs/interface-contract-standard.md) | **11-Crate Boundary, PAL Bootstrap, Service Traits & Operation IR** ([中文版](docs/interface-contract-standard.zh-CN.md)) |
 | [`docs/agent-telemetry-contract.md`](docs/agent-telemetry-contract.md) | **CLI, Open Bus, MCP 2.0 Schemas & 22 `CON-*` Constraints** ([中文版](docs/agent-telemetry-contract.zh-CN.md)) |
 | [`docs/compat-policy.md`](docs/compat-policy.md) · [`docs/benchmarking.md`](docs/benchmarking.md) | **Strict CompatGate Ratchet, Diff Review & 75-Metric Benchmarking** ([兼容性](docs/compat-policy.zh-CN.md) · [基准指南](docs/benchmarking.zh-CN.md)) |
-| [`docs/evolution-and-architecture.md`](docs/evolution-and-architecture.md) | **Architecture Evolution Chronicle (`v0.1.0 – v2.8.0`)** ([中文版](docs/evolution-and-architecture.zh-CN.md)) |
+| [`docs/evolution-and-architecture.md`](docs/evolution-and-architecture.md) | **Architecture Evolution Chronicle (`v0.1.0 – v2.9.0`)** ([中文版](docs/evolution-and-architecture.zh-CN.md)) |
 | [`CHANGELOG.md`](CHANGELOG.md) · [`CHANGELOG.zh-CN.md`](CHANGELOG.zh-CN.md) | **Bilingual Release Notes & History** |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) · [`SECURITY.md`](SECURITY.md) · [`SUPPORT.md`](SUPPORT.md) · [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) | **Contributor Gates, Security Boundaries & Community Support** ([贡献指南](CONTRIBUTING.zh-CN.md) · [安全策略](SECURITY.zh-CN.md) · [支持与交流](SUPPORT.zh-CN.md)) |

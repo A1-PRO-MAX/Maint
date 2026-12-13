@@ -30,18 +30,20 @@ flowchart TB
     P0 --> P3 --> P14 --> P20 --> P26 --> P36 --> P40 --> P43 --> P48 --> P49 --> P50 --> P51 --> P52
 ```
 
-### 9-Crate Workspace Boundary
+### 11-Crate Workspace Boundary
 
 | Crate | Layer Role | Dependencies |
 | :--- | :--- | :--- |
-| `maint-core` | OS-agnostic SSOT schemas, `Policy`, `PathPrefixTrie`, `ObjectPool`, `ExecutionContext`, `mcp_contract` | Pure Rust std |
-| `maint-win32` | Native Win32/NT/DXGI/IOCTL/WOF/USN/MFT/PDH/SIMD FFI, `companion`, `daemon_rt` | `maint-core` |
-| `maint-sessions` | Session redaction/distillation, `usage-ledger`, multi-agent adapters, `.maintpack` vault | `maint-core`, `maint-win32` |
-| `maint-analytics` | Rule engines, `22` `CON-*`, AutoGC, `dedup`, `discovery`, `docs-verify`, Open Bus | `maint-core`, `maint-win32`, `maint-sessions` |
-| `maint-ops` | Mutating operations facade, `net_stacks`, `uac_worker`, `deploy`, `verify-prod`, `mcp/` engine | `maint-core`, `maint-win32`, `maint-sessions`, `maint-analytics` |
-| `maint-cli` | Thin `maint.exe` CLI (`cli_parser`), NDJSON streaming & concurrent stdio MCP 2.0 | `maint-core`, `maint-win32`, `maint-sessions`, `maint-analytics`, `maint-ops` |
-| `maint-dev` | Non-production dev CLI (`maint-dev.exe`: `compat`, `bench`, `review`, `stats`, `changelog`, `git`, `release`) | `maint-core`, `maint-win32`, `maint-sessions`, `maint-analytics` |
-| `maintd-user` / `maintd-sys` | Windowless Medium-IL & High-IL background daemons (`cli`/`state`/`rescue`/`main`) | `maint-core` / `maint-win32` / `maint-analytics` (`default-features = false`) |
+| `maint-core` | OS-agnostic SSOT schemas, `Policy`, `PathPrefixTrie`, `ObjectPool`, `ExecutionContext`, `PlatformPorts` | Pure Rust std |
+| `maint-protocol` | OS-agnostic wire contracts (`mcp_contract`, `open_bus_contract`, `operation_ir`, `ServiceEnvelope<T>`) | `maint-core` |
+| `maint-win32` | Native Win32/NT/DXGI/IOCTL/WOF/USN/MFT/PDH/SIMD FFI, native PAL ports, `companion`, `daemon_rt` | `maint-core` |
+| `maint-sessions` | Session redaction/distillation, `usage-ledger`, multi-agent adapters, `.maintpack` vault (sole `rusqlite` owner) | `maint-core`, `maint-win32` |
+| `maint-observe` | Pure read-only audits (`22` `CON-*`), capabilities, AutoGC scanners, `docs-verify`, Open Bus | `maint-core`, `maint-protocol`, `maint-win32`, `maint-sessions` |
+| `maint-remediate` | Reversible remediation executors (`autogc`, `clean`, `dedup`, `governor`, `plan_engine`, `wsl_clean`) | `maint-core`, `maint-win32`, `maint-sessions`, `maint-observe` |
+| `maint-ops` | Typed `services/` facade, `net_stacks`, `uac_worker`, `deploy`, `verify-prod`, `mcp/` engine | `maint-core`, `maint-protocol`, `maint-win32`, `maint-sessions`, `maint-observe`, `maint-remediate` |
+| `maint-cli` | Thin `maint.exe` CLI (`cli_parser`), NDJSON streaming & concurrent stdio MCP 2.0 | `maint-core`, `maint-protocol`, `maint-ops` |
+| `maint-dev` | Non-production dev CLI (`maint-dev.exe`: `compat`, `bench`, `review`, `stats`, `changelog_core`, `git`, `release`) | `maint-core`, `maint-win32`, `maint-observe`, `maint-remediate`, `maint-ops` |
+| `maintd-user` / `maintd-sys` | Windowless Medium-IL & High-IL background daemons (`cli`/`state`/`rescue`/`main`) | `maint-core` / `maint-win32` / `maint-observe` & `maint-remediate` (`default-features = false`) |
 
 ---
 
@@ -208,6 +210,7 @@ flowchart TB
 | 12 · DAG, DOD & Streaming MCP | `v1.2.0–v1.4.0` | 14-dim `CompatGate` (`AST`/`cargo-machete`/`deny`), adaptive MFT deep probes, 4+1 config plane + 8 domains, `CircuitBreaker`/`DependencyDag`/Win32 Job + `NativeDirWatcher`, `LkgCompileRing`, DOD UTF-16/`StringInterner`/`DenseBucketIndex`, `maint.stream.v1` NDJSON/OpenAPI 3.1, and 6-cluster `mcp_contract` SSOT | `maint.exe` `10.30 MB` SLA; single-pass zero-alloc Kondo scans; Open Bus HTTP/MCP parity + DNS-rebinding & `1 MiB` stdio guards |
 | 13 · 9-Crate Split, Config & Auto-Review | `v2.0.0–v2.4.0` | Extracted `maint-ops` & standalone `crates/maint-dev`, added `ExecutionContext` cancellation, full `Policy`/`NetworkConfig`/`LoggingPolicy` wiring, native `DriverDatabase`+`Lxss` probes, typed `RollingStore<T>`, `OnceLock` schemas, `MFT_ENUM_SLAB`, Rust 1.100.1 alignment, `maint-dev review` SARIF + `maint-dev stats` ledger + parallelized `git preflight` | `maint.exe` `9.53 MB` / `maintd-sys` `2.43 MB`; 6-matrix Clippy & `sccache` dev-opt speedup; zero-duplicate preflight stamp + 59-release cumulative ledger |
 | 14 · Core/Optional Split, Hotspot & SIMD Scanners | `v2.5.0–v2.8.0` | Added zero-dep `alloc_prof`/`trace_chrome` + `maint-dev hotspot`, zero-`chrono` `utc_time`, static `StaticCleanRule` Core/Optional split (`CleanCatalogOverrideCfg`), `tasks_lite` raw COM vtables isolating `maintd-user` from `windows`/`rayon`/`gzip-logs`, workspace `regex-lite`, SIMD `memchr` session scanners, and streaming `archive.rs` | `maint.exe` `9.22 MB` / `maintd-user.exe` `4.14 MB`; `75` 3-layer metrics; `sessions_strip_media_fast_vs_bloat` `0.31 us` (`-78.3%`); `Cargo.lock` pruned |
+| 15 · 11-Crate Split, Edition 2024 & Typed Contracts | `v2.9.0` | Migrated workspace & `fuzz/` to Rust Edition `2024`; extracted `maint-protocol` (`OPERATION_REGISTRY`, `ServiceEnvelope<T>`), split `maint-analytics` into read-only `maint-observe` + mutating `maint-remediate`, isolated `changelog_core` into `maint-dev`, restricted `rusqlite` exclusively to `maint-sessions`, enforced thin `maint-cli` via `maint-ops::services`, fixed Win32 PAL bootstrap (`PlatformPorts`), and added 60s Capabilities HW TTL cache + `DirVisitSink` | `ops_mcp_observe_inspect_caps` `46.02 ms -> 6.08 ms` (`-86.8%`); `ops_mcp_control_plane_config_domains` `-17.9%`; `14`-profile Clippy + `ast-grep` layer isolation |
 
 ## Core Design Invariants (Do Not Regress)
 

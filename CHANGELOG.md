@@ -7,6 +7,27 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- **11-Crate Protocol & Read/Write Architecture Split (`maint-protocol`, `maint-observe`, `maint-remediate`, `maint-ops`, `maint-cli`)**:
+  - Extracted OS-agnostic wire contracts (`mcp_contract`, `open_bus_contract`) and unified Operation IR (`operation_ir::OPERATION_REGISTRY`, `ServiceEnvelope<T>`, `lookup_cli_operation`, `lookup_mcp_operation`) into standalone `crates/maint-protocol`.
+  - Split `maint-analytics` into pure read-only `crates/maint-observe` and mutating `crates/maint-remediate`, wiring explicit `ObserveService` / `RemediateService` / `ControlPlaneService` traits (`HostOpsRuntime`) in `maint-ops::services` so `maint-cli` depends solely on `maint-core` + `maint-protocol` + `maint-ops`.
+  - Added cross-protocol parity verification (`operation_ir_registry_and_error_envelopes_stay_in_cross_protocol_parity`), boxed `MaintErrorEnvelope` with causal `traceId`/`opId` propagation (`MethodNotExposed`, `ApprovalRequired`, `VerdictFailed`), `.ast-grep/rules/{no-cli-bypass-ops,no-raw-sqlite-outside-sessions}.yml`, and bilingual `docs/interface-contract-standard.{md,zh-CN.md}`.
+
+### Fixed
+- **Native Win32 PAL Bootstrap & Toolchain Gate Parity (`maint-core`, `maint-win32`, `maint-ops`, `maint-cli`, `maint-dev`, `justfile`, `.github/workflows/ci.yml`, `.config/mutants.toml`)**:
+  - Fixed the startup PAL initialization gap in `maint.exe` and `maint-dev.exe` by unifying `PlatformPorts` / `PalBackendKind` in `maint-core::pal` and wiring `init_host_runtime()` / `maint_win32::init_win32_pal_ports()` on startup (`host_runtime_registers_native_win32_pal`).
+  - Removed orphan `crates/maint-cli/src/bin/maint_dev.rs`, enforced `autobins = false` on `maint-cli`, repaired stale globs in `.config/mutants.toml`, and aligned `justfile`, `ci.yml`, `release.yml`, and `.githooks` across all 14 Clippy profiles and 11-crate isolation checks.
+
+### Performance
+- **Capabilities Static HW TTL Cache, Zero-Alloc `RollingStore`, `DirVisitSink` & Native `Win32KernelFsPort` (`maint-observe`, `maint-remediate`, `maint-core`)**:
+  - Added a 60-second in-process static hardware probe TTL cache (`STATIC_HW_PROBE_CACHE`) in `maint-observe::discovery::probe_capabilities` while keeping volumes/processes/TCP live, cutting `ops_mcp_observe_inspect_caps` from `46.02 ms` to `6.08 ms` (`-86.8%`) and `ops_mcp_control_plane_config_domains` by `-17.9%`.
+  - Replaced heap-allocated `RollingStore` row cache keys with stack FNV-1a `u64` hashes and single-syscall line writes (`rolling_store_3072_read_tail_64` `-15.3%`), migrated all 5 remaining `walk_kernel_tree_dyn` callers to static `DirVisitSink`, and switched `maint-remediate::clean` onto native `platform_ports().fs` (`Win32KernelFsPort`).
+
+### Changed
+- **Rust Edition 2024 Migration, Dev-Only Changelog Isolation & Exclusive SQLite Ownership (`Cargo.toml`, `fuzz/Cargo.toml`, `maint-dev`, `maint-sessions`, `maint-ops`, `maintd-sys`)**:
+  - Upgraded the entire workspace, `fuzz/Cargo.toml`, `rustfmt.toml`, and pre-commit hooks from Rust Edition `2021` to Edition `2024` (resolving reserved `gen` identifiers, match ergonomics, and let-chains).
+  - Moved changelog parsing, linting, and jargon scanning (`changelog_core`) strictly into `maint-dev`, removed `CHANGELOG.md` staging/lint from production `maint-ops::{deploy,verify}`, decoupled `docs-verify` via `verify_docs_contract_with_jargon`, consolidated all `rusqlite` access inside `maint-sessions` (`sqlite_maint.rs`), and split `maintd-sys` unit tests into `crates/maintd-sys/src/tests.rs`.
+
 ## [2.8.0] - 2026-12-13
 
 ### Added

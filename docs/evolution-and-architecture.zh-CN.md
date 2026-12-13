@@ -30,18 +30,20 @@ flowchart TB
     P0 --> P3 --> P14 --> P20 --> P26 --> P36 --> P40 --> P43 --> P48 --> P49 --> P50 --> P51 --> P52
 ```
 
-### Workspace 9-Crate 边界分层
+### Workspace 11-Crate 边界分层
 
 | Crate | 职责分层 | 依赖方向 |
 | :--- | :--- | :--- |
-| `maint-core` | 跨平台 SSOT 模型、`Policy`、`PathPrefixTrie`、`ObjectPool`、`ExecutionContext`、`mcp_contract` | 纯 Rust std |
-| `maint-win32` | 原生 Win32/NT/DXGI/IOCTL/WOF/USN/MFT/PDH/SIMD FFI、`companion`、`daemon_rt` | `maint-core` |
-| `maint-sessions` | AI 会话脱敏/蒸馏、`usage-ledger`、多助手适配器与 `.maintpack` 金库 | `maint-core`、`maint-win32` |
-| `maint-analytics` | 规则引擎、`22` 条 `CON-*`、AutoGC、`dedup`、`discovery`、`docs-verify`、开放总线 | `maint-core`、`maint-win32`、`maint-sessions` |
-| `maint-ops` | 变更门面、`net_stacks`、`uac_worker`、`deploy`、`verify-prod`、`mcp/` 后端引擎 | `maint-core`、`maint-win32`、`maint-sessions`、`maint-analytics` |
-| `maint-cli` | 瘦 CLI 前端（`cli_parser`）、NDJSON 流式输出与并发读写分离 stdio MCP 2.0 | `maint-core`、`maint-win32`、`maint-sessions`、`maint-analytics`、`maint-ops` |
-| `maint-dev` | 非生产开发工具（`maint-dev.exe`：`compat`、`bench`、`review`、`stats`、`changelog`、`git`、`release`） | `maint-core`、`maint-win32`、`maint-sessions`、`maint-analytics` |
-| `maintd-user` / `maintd-sys` | 无窗口 Medium-IL / High-IL 常驻守护（`cli`/`state`/`rescue`/`main`） | `maint-core` / `maint-win32` / `maint-analytics`（`default-features = false`） |
+| `maint-core` | 跨平台 SSOT 模型、`Policy`、`PathPrefixTrie`、`ObjectPool`、`ExecutionContext`、`PlatformPorts` | 纯 Rust std |
+| `maint-protocol` | 跨平台协议契约（`mcp_contract`、`open_bus_contract`、`operation_ir`、`ServiceEnvelope<T>`） | `maint-core` |
+| `maint-win32` | 原生 Win32/NT/DXGI/IOCTL/WOF/USN/MFT/PDH/SIMD FFI、原生 PAL、`companion`、`daemon_rt` | `maint-core` |
+| `maint-sessions` | AI 会话脱敏/蒸馏、`usage-ledger`、多助手适配器与 `.maintpack` 金库（唯一 `rusqlite` 持有者） | `maint-core`、`maint-win32` |
+| `maint-observe` | 纯只读审计（`22` 条 `CON-*`）、能力探测、AutoGC 扫描、`docs-verify`、开放总线 | `maint-core`、`maint-protocol`、`maint-win32`、`maint-sessions` |
+| `maint-remediate` | 可逆变更执行器（`autogc`、`clean`、`dedup`、`governor`、`plan_engine`、`wsl_clean`） | `maint-core`、`maint-win32`、`maint-sessions`、`maint-observe` |
+| `maint-ops` | 强类型 `services/` 门面、`net_stacks`、`uac_worker`、`deploy`、`verify-prod`、`mcp/` 引擎 | `maint-core`、`maint-protocol`、`maint-win32`、`maint-sessions`、`maint-observe`、`maint-remediate` |
+| `maint-cli` | 瘦 CLI 前端（`cli_parser`）、NDJSON 流式输出与并发读写分离 stdio MCP 2.0 | `maint-core`、`maint-protocol`、`maint-ops` |
+| `maint-dev` | 非生产开发工具（`maint-dev.exe`：`compat`、`bench`、`review`、`stats`、`changelog_core`、`git`、`release`） | `maint-core`、`maint-win32`、`maint-observe`、`maint-remediate`、`maint-ops` |
+| `maintd-user` / `maintd-sys` | 无窗口 Medium-IL / High-IL 常驻守护（`cli`/`state`/`rescue`/`main`） | `maint-core` / `maint-win32` / `maint-observe` & `maint-remediate`（`default-features = false`） |
 
 ---
 
@@ -209,6 +211,7 @@ flowchart TB
 | 12 · 生命周期 DAG、DOD 与流式 MCP | `v1.2.0–v1.4.0` | 14 维 `CompatGate`（`AST`/`machete`/`deny`）、自适应 MFT 热点下钻、4+1 配置与 8 域控制面、`CircuitBreaker`/`DependencyDag`/Win32 Job + `NativeDirWatcher`、`LkgCompileRing`、DOD UTF-16/`StringInterner`/`DenseBucketIndex`、`maint.stream.v1` NDJSON/OpenAPI 3.1 与 6 聚类 `mcp_contract` SSOT | `maint.exe` 严守 `10.30 MB` 基线；Kondo 零分配遍历；Open Bus 与 stdio MCP 全对齐并加固 DNS 重绑定与 `1 MiB` 行长封顶 |
 | 13 · 9-Crate 解耦、全量泛化与自动化审查 | `v2.0.0–v2.4.0` | 拆分 `maint-ops` 与独立 `crates/maint-dev`，落地 `ExecutionContext` 并发取消、配置链路彻底闭合、`DriverDatabase`+`Lxss` 原生探测、强类型 `RollingStore<T>`、`OnceLock` Schema 缓存、`MFT_ENUM_SLAB` 复用、Rust 1.100.1 对齐、`maint-dev review` SARIF + `maint-dev stats` 累计台账与并发预检戳 | `maint.exe` `9.53 MB` / `maintd-sys` `2.43 MB`；6 矩阵 Clippy 与 `sccache` 提速；预检无重复戳记 + 59 版本累计量化台账 |
 | 14 · 核心/可选拆分、热点剖析与 SIMD 无正则引擎 | `v2.5.0–v2.8.0` | 引入零依赖 `alloc_prof`/`trace_chrome` 与 `maint-dev hotspot`、纯 Rust `utc_time`（去 `chrono`）、`StaticCleanRule` 核心/可选规则拆包（`CleanCatalogOverrideCfg`）、`tasks_lite` 裸 COM vtable 隔离 `maintd-user`（剥离 `windows`/`rayon`/`gzip-logs`）、全仓切换 `regex-lite`、`maint-sessions` 无正则 SIMD `memchr` 扫描及流式 `archive.rs` | `maint.exe` `9.22 MB` / `maintd-user.exe` `4.14 MB`；`75` 项三层基准；`sessions_strip_media_fast_vs_bloat` 降至 `0.31 us`（`-78.3%`） |
+| 15 · 11-Crate 读写/协议解耦、Edition 2024 与强类型契约 | `v2.9.0` | 全工作区与 `fuzz/` 升级 Rust Edition `2024`；抽离 `maint-protocol`（`OPERATION_REGISTRY`、`ServiceEnvelope<T>`），将 `maint-analytics` 拆为纯只读 `maint-observe` 与变更执行器 `maint-remediate`，将 `changelog_core` 与行话扫描彻底收口至 `maint-dev`，`rusqlite` 收归 `maint-sessions` 独占，通过 `maint-ops::services` 落地瘦 `maint-cli`，补齐 Win32 原生 PAL 启动初始化（`PlatformPorts`）并引入 60s Capabilities 静态硬件缓存与全量 `DirVisitSink` | `ops_mcp_observe_inspect_caps` `46.02 ms -> 6.08 ms`（`-86.8%`）；`ops_mcp_control_plane_config_domains` `-17.9%`；14 矩阵 Clippy 与 `ast-grep` 分层门禁全绿 |
 
 ## 不可退化的五大核心架构不变式
 

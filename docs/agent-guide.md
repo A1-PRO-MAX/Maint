@@ -29,20 +29,25 @@
 ### Crate Dependency DAG
 
 ```text
-maint-core  <──  maint-win32  <──  maint-sessions  <──┬──  maint-ops  <──  maint-cli (maint.exe)
-    ▲                 ▲                               │
-    │                 └──────────  maint-analytics  ──┴──  maint-dev (maint-dev.exe, non-prod)
-    └────  maintd-sys                  ▲
-                                       └───  maintd-user (default-features = false)
+maint-core <── maint-protocol
+    ▲                 ▲
+    ├── maint-win32 <── maint-sessions (sole rusqlite)
+    │        ▲                 ▲
+    │        └── maint-observe (R/O) <── maint-remediate (R/W)
+    │                 ▲                        ▲
+    └── maintd-sys    ├── maintd-user          ├── maint-ops <── maint-cli (maint.exe)
+                      └────────────────────────┴── maint-dev (maint-dev.exe, non-prod)
 ```
 
-- **OS-agnostic policy overlays, pools, `ProbeIR`, `network_stacks`, `third_party`, `mcp_contract`**: `crates/maint-core/src/`.
+- **OS-agnostic policy overlays, pools, `ProbeIR`, `network_stacks`, `third_party`, PAL**: `crates/maint-core/src/`.
+- **Wire contracts (`mcp_contract`, `open_bus_contract`, `operation_ir`, `ServiceEnvelope`)**: `crates/maint-protocol/src/`.
 - **Win32/NT APIs, MFT/USN, WOF, VHDX, Restart Manager, PDH, DXGI, `companion`, `daemon_rt`**: `crates/maint-win32/src/`.
 - **AI session redaction/distillation, `usage-ledger` SQLite FTS5, adapters, `.maintpack` vault**: `crates/maint-sessions/src/`.
-- **Scoped audits, `22` `CON-*` constraints, AutoGC zones, Governor, `dedup`, `logs`, Open Bus**: `crates/maint-analytics/src/`.
-- **Mutating operations facade, `net_stacks`, `uac_worker`, `deploy`, `verify-prod`, `mcp/` backend engine**: `crates/maint-ops/src/`.
-- **Thin CLI frontend (`cli_parser`), NDJSON streaming & concurrent stdio MCP 2.0**: `crates/maint-cli/src/`.
-- **Standalone dev tooling (`compat/`, `bench`, `review`, `audit_ledger`/`stats`, `changelog`, `git`, `release`)**: `crates/maint-dev/src/`.
+- **Pure read-only audits (`22` `CON-*`), capabilities, AutoGC scanners, `logs`, Open Bus**: `crates/maint-observe/src/`.
+- **Reversible remediation (`autogc`, `clean`, `dedup`, `governor`, `plan_engine`, `wsl_clean`)**: `crates/maint-remediate/src/`.
+- **Typed service facade (`services/`), `net_stacks`, `uac_worker`, `deploy`, `verify-prod`, `mcp/` engine**: `crates/maint-ops/src/`.
+- **Thin CLI frontend (`maint.exe`, `cli_parser`, depends only on `maint-core`/`maint-protocol`/`maint-ops`)**: `crates/maint-cli/src/`.
+- **Standalone dev tooling (`compat/`, `bench`, `review`, `stats`, `changelog_core`, `git`, `release`)**: `crates/maint-dev/src/`.
 
 ---
 

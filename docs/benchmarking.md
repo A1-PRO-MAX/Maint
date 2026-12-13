@@ -2,7 +2,7 @@
 
 > [English](benchmarking.md) · [简体中文](benchmarking.zh-CN.md) · [Docs Hub](README.md) · [README](../README.md) · [Telemetry & MCP Contract](agent-telemetry-contract.md)
 >
-> Last Verified: 2026-12-13 (`v2.8.0`)
+> Last Verified: 2026-12-13 (`v2.9.0`)
 >
 > **`Maint`** *(repository `pc-maintenance-rs`)* enforces a 75-metric, 3-layer benchmark and gradient SLA suite anchored in [`benches/baseline.json`](../benches/baseline.json). All verification gates run via standalone **`maint-dev.exe`** (`crates/maint-dev`) against stripped production `maint.exe`.
 
@@ -12,7 +12,7 @@
 
 | Layer | Command | What It Verifies |
 | :--- | :--- | :--- |
-| **Layer 1 · Microbenchmarks (51 metrics)** | `cargo bench --workspace` | Zero-framework `harness = false` suites in `maint-core`, `maint-win32`, `maint-sessions`, `maint-analytics`, and `maint-ops`: redaction, Aho-Corasick trie/masking, `RollingStore<T>`, URL/MCP/NDJSON contracts, `ConfigPlanePool`, policy merge, SIMD UTF-16 case folding, NT memory/process SoA, NTFS kernel directory walk/dedup, PDH sampling, `memcache`, and SQLite WAL/FTS5 ingestion & queries. |
+| **Layer 1 · Microbenchmarks (51 metrics)** | `cargo bench --workspace` | Zero-framework `harness = false` suites in `maint-core`, `maint-protocol`, `maint-win32`, `maint-sessions`, `maint-observe`, `maint-remediate`, and `maint-ops`: redaction, Aho-Corasick trie/masking, `RollingStore<T>`, URL/MCP/NDJSON contracts, `ConfigPlanePool`, policy merge, SIMD UTF-16 case folding, NT memory/process SoA, NTFS kernel directory walk/dedup, PDH sampling, `memcache`, and SQLite WAL/FTS5 ingestion & queries. |
 | **Layer 2 · Stripped PE & Sandbox CLI (17 metrics)** | `maint-dev.exe bench --sandbox-only` | Native PE32+ verification (`DebugDirectory == 0`, zero DWARF/RSDS), release byte caps (`maint.exe`, `maintd-user.exe`, `maintd-sys.exe`), cold-start protocol latency (`--help`, `capabilities`, `schema audit`, `mcp-serve`), and isolated temp-sandbox CLI/NDJSON runs. |
 | **Layer 3 · Gradient SLA & LiveHost (7 metrics)** | `maint-dev.exe bench --include-live-host-readonly` | Enforces monotonic gradient ceilings across 5 tiers (`OPTIMIZED`, `NOMINAL`, `DRIFT`, `WARN`, `FAIL`) with scale-aware noise floors (`microDriftPct = 20% / microRegressionPct = 35%`, `cliDriftPct = 18% / cliRegressionPct = 30%`, `binaryDriftPct = 8% / binaryRegressionPct = 12%`) and `p95` tail-jitter checks. |
 
@@ -28,7 +28,7 @@
 
 ---
 
-## 2. Current `v2.8.0` Gradient Summary (`benches/baseline.json`)
+## 2. Current `v2.9.0` Gradient Summary (`benches/baseline.json`)
 
 Recorded at `2026-12-13T07:55:00Z` with stripped PE32+ artifacts (`LTO = fat`, `opt-level = "z"`, schema `2`):
 
