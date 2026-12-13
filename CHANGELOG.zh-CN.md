@@ -6,6 +6,18 @@
 
 ## [Unreleased]
 
+### 新增能力（Added）
+- **过期 `plan-*` 隔离区 TTL 回收器、`maint plan purge` 与 AutoGC 纳管（`maint-core`、`maint-remediate`、`maint-ops`、`maint-cli`、`maint-protocol`）**：
+  - 新增 `CleanBehaviorCfg.{quarantine_plan_ttl_days, quarantine_max_total_mb}`（默认 `7` 天 / `2048 MiB`）、`purge_expired_plan_quarantines`、`measure_quarantine_usage`、CLI `maint plan purge --older-than-days <N> [--approve]`、MCP `maint_remediate(action="purge_quarantine")`、`OPERATION_REGISTRY` 条目 `remediate.purge_quarantine` 与 AutoGC 自动候选采集（双重守卫活跃 30 分钟回滚窗口）。
+- **声明式配置平面契约、全目标统一 LKG 快照、RFC 6902 `config.diff` 与 `RuleEvalIR` 治理内核（`maint-core`、`maint-protocol`、`maint-observe`、`maint-ops`、`maint-dev`）**：
+  - 新增 `maint_core::config_plane::contract`，对 `policy` / `network` / `observability` / `catalog-overrides` 执行热重载前置契约校验，落盘统一 LKG 快照（`<out_dir>/state/config-lkg/<target>.lkg.json`），并提供确定性 RFC 6902 语义差异预览（`compute_json_patch_diff` / `maint_control_plane(action="config.diff")`）。
+  - 在 `maint-core` 新增 `CompareOp`、`DeclarativeConstraintRule`、`AuditMetricBag` 与 `evaluate_declarative_rule`，在 `maint-protocol::governance_ir` 校验自定义规则与 `OPERATION_REGISTRY` 修复动作绑定，并在 `maint-observe::audit::evaluator` 中与 22 条内置 `CON-*` 统一确定性求值。
+  - 新增宿主中立 `UsageCsvAdapterSpec` 与 `pull_usage_csv_with_adapter`，并在 `maint-dev::compat` 落地 `PROTOCOL_SUNSET_SCHEDULE`（三版本窗口后于 `v3.0.0` 强制清空遗留协议与兼容层）。
+
+### 性能优化（Performance）
+- **SQLite 增量回收、FTS5 优化、过期迁移备份清理与 Open Bus 紧凑线程栈（`maint-sessions`、`maint-remediate`、`maint-observe`、`maint-ops`）**：
+  - 在 `maint-sessions` 启用 `PRAGMA auto_vacuum=INCREMENTAL`、`PRAGMA incremental_vacuum` 与 `sessions_fts` `'optimize'`，将 AutoGC SQLite 维护扩展至 `usage-ledger.sqlite` 与 `sessions-catalog.sqlite` 双库，将 `ledger_retain_days` 默认值调整为 `30` 天实现无损明细归并；在日志保留与生产部署阶段自动清理超 30 天迁移 `.bak` 与退场 `CHANGELOG.md`，并将 Open Bus HTTP/SSE/Digest 后台线程栈收紧至 `256 KiB` / `512 KiB`。
+
 ## [2.10.0] - 2026-12-13
 
 ### 新增能力（Added）
