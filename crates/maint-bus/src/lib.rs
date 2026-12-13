@@ -1,5 +1,7 @@
 //! Loopback HTTP/1.1 + WHATWG SSE + Windows Named Pipe telemetry push bus runtime.
 
+#![forbid(unsafe_code)]
+
 use maint_core::config::TelemetryDigestCfg;
 use maint_core::sync::write_atomic_utf8;
 use maint_core::{FastHashMap, OutPaths, now_iso_utc};

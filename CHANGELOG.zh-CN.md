@@ -6,6 +6,20 @@
 
 ## [Unreleased]
 
+## [3.1.0] - 2026-12-14
+
+### 新增能力（Added）
+- **编译期 `#![forbid(unsafe_code)]` 防火墙与零盲区门禁闭环（`Cargo.toml`、`deny.toml`、`maint-dev`、`.github/workflows/formal-and-dst.yml`）**：
+  - 为全部 10 个零 `unsafe` Crate（`maint-data`、`maint-governance`、`maint-protocol`、`maint-sessions`、`maint-observe`、`maint-bus`、`maint-remediate`、`maint-ops`、`maint-cli`、`maint-dev`）加上编译器级 `#![forbid(unsafe_code)]`，将 `unsafe` 物理收敛至 `maint-win32` 与 `maint-core` 2 处底层原语。
+  - 将工作区依赖解析升级至 Rust 2024 MSRV 感知的 `resolver = "3"`，在 `deny.toml` 中增补 `x86_64-unknown-linux-gnu` 目标依赖图校验，并同步升级 `maint-dev git preflight` 与 `.githooks/pre-commit` 至完整 14-Crate 隔离矩阵。
+  - 新增独立 Linux 深度验证工作流 `.github/workflows/formal-and-dst.yml`，在 Ubuntu Linux 上自动执行 `cargo +nightly miri test`、`cargo kani` 符号证明与 `fuzz/` 语料回归，零阻塞主 CI。
+- **零依赖确定性故障仿真测试框架（`maint-data::dst`）**：
+  - 借鉴 TigerBeetle / FoundationDB 落地 `SimRng`、`VirtualClock`、`FaultSchedule` 与 `FaultInjectFs`，支持单 `u64` 种子确定性注入半写撕裂（Torn Write）、静默位翻转与 I/O 拒绝并验证 200+ 对抗种子下原子写零损。
+- **线性防重放 `GovernancePermit`、RFC 6962 `MerkleLog` 与 3 值 Kleene 策略静态冲突分析器（`maint-governance`、`maint-ops::config_doctor`）**：
+  - 移除 `GovernancePermit` 的 `Clone` 实现，新增 TTL 过期与按值一次性消耗 `consume_once(expected_action)` 彻底阻断跨动作凭证重放。
+  - 实现 RFC 6962 域分离 SHA-256 `MerkleLog`（`0x00 || leaf`、`0x01 || left || right`）、$O(\log N)$ `MerkleInclusionProof` 校验与 `compute_governance_merkle_head` 透明日志检查点。
+  - 借鉴 Cedar 落地 3 值 Kleene `PolicyEffect::combine_forbid_overrides` 与静态策略冲突/阴影分析器 `analyze_policy_conflicts`，并接入 `maint config doctor` 输出 `governanceLedger` 链与 Merkle 根体检。
+
 ## [3.0.0] - 2026-12-13
 
 ### 破坏性变更（Breaking Changes）

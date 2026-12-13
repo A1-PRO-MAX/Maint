@@ -175,4 +175,40 @@ mod tests {
         assert!(!bad_audit.ok);
         assert!(bad_audit.tampered_hashes >= 1);
     }
+
+    #[test]
+    fn linear_governance_permit_consume_once_enforces_action_and_merkle_checkpoint() {
+        let Ok(td) = tempfile::tempdir() else { return };
+        let policy = Policy {
+            protected_prefixes: vec![r"C:\Windows".to_owned()],
+            ..Default::default()
+        };
+        let req = GovernanceRequest {
+            op_id: "op-linear-1",
+            action_name: "clean",
+            required_tier: ExposureTier::T1Reversible,
+            dry_run: false,
+            approve: true,
+            target_paths: &[],
+            requires_safelist: true,
+            requires_delete_tree_guard: false,
+        };
+        let p_bad = GovernanceKernel::authorize_standalone(&policy, Some(td.path()), &req);
+        assert!(p_bad.is_ok());
+        if let Ok(permit) = p_bad {
+            // Attempting to consume with wrong action fails closed
+            assert!(permit.consume_once("plan.apply").is_err());
+        }
+
+        let p_ok = GovernanceKernel::authorize_standalone(&policy, Some(td.path()), &req);
+        assert!(p_ok.is_ok());
+        if let Ok(permit) = p_ok {
+            let receipt = permit.consume_once("clean");
+            assert!(receipt.is_ok());
+        }
+
+        let head = crate::compute_governance_merkle_head(td.path());
+        assert_eq!(head.tree_size, 2);
+        assert_eq!(head.root_hex.len(), 64);
+    }
 }

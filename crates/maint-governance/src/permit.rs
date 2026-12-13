@@ -28,20 +28,32 @@ pub fn governance_decisions_path(out_dir: &Path) -> PathBuf {
         .join(FILE_GOVERNANCE_DECISIONS_JSONL)
 }
 
-/// Sealed capability token proving a mutation passed [`GovernanceKernel::authorize`].
+/// Sealed linear (non-`Clone`) capability token proving a mutation passed [`GovernanceKernel::authorize`].
 ///
-/// The private `_sealed` field makes it impossible for external crates to construct or forge
-/// a permit without traversing the central PDP.
-#[derive(Debug, Clone)]
+/// The private `_sealed` field prevents forging outside `maint-governance`, while omitting `Clone`
+/// prevents replaying a single permit across unrelated mutations.
+#[derive(Debug)]
 pub struct GovernancePermit {
     decision_id: String,
     op_id: String,
     trace_id: String,
+    action_name: String,
     tier: ExposureTier,
     policy_sha256: String,
     issued_utc: String,
+    expires_at_epoch_sec: i64,
     authorized_targets: Vec<PathBuf>,
     _sealed: (),
+}
+
+/// Receipt proving a [`GovernancePermit`] was consumed once for its authorized action.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConsumedPermitReceipt {
+    pub decision_id: String,
+    pub op_id: String,
+    pub action_name: String,
+    pub consumed_utc: String,
 }
 
 impl GovernancePermit {
@@ -61,6 +73,11 @@ impl GovernancePermit {
     }
 
     #[must_use]
+    pub fn action_name(&self) -> &str {
+        &self.action_name
+    }
+
+    #[must_use]
     pub const fn tier(&self) -> ExposureTier {
         self.tier
     }
@@ -76,8 +93,41 @@ impl GovernancePermit {
     }
 
     #[must_use]
+    pub const fn expires_at_epoch_sec(&self) -> i64 {
+        self.expires_at_epoch_sec
+    }
+
+    #[must_use]
+    pub fn is_expired_at(&self, now_epoch_sec: i64) -> bool {
+        now_epoch_sec > self.expires_at_epoch_sec
+    }
+
+    #[must_use]
     pub fn authorized_targets(&self) -> &[PathBuf] {
         &self.authorized_targets
+    }
+
+    /// Consume this linear capability token by value for `expected_action`, rejecting action mismatch or expiry.
+    pub fn consume_once(self, expected_action: &str) -> Result<ConsumedPermitReceipt> {
+        if self.action_name != expected_action {
+            return Err(MaintError::InvalidConfig(format!(
+                "governance permit action mismatch: issued for `{}`, attempted `{expected_action}`",
+                self.action_name
+            )));
+        }
+        let now = maint_core::platform_ports().clock.now_utc().timestamp();
+        if self.is_expired_at(now) {
+            return Err(MaintError::InvalidConfig(format!(
+                "governance permit `{}` expired before execution",
+                self.decision_id
+            )));
+        }
+        Ok(ConsumedPermitReceipt {
+            decision_id: self.decision_id,
+            op_id: self.op_id,
+            action_name: self.action_name,
+            consumed_utc: now_iso_utc(),
+        })
     }
 }
 
@@ -289,13 +339,16 @@ impl GovernanceKernel {
         let _ =
             append_decision_receipt(out_dir, make_receipt("ALLOW", "pdp_authorized".to_owned()));
 
+        let issued_epoch = maint_core::platform_ports().clock.now_utc().timestamp();
         Ok(GovernancePermit {
             decision_id,
             op_id,
             trace_id,
+            action_name: req.action_name.to_owned(),
             tier: req.required_tier,
             policy_sha256,
             issued_utc: ts_utc,
+            expires_at_epoch_sec: issued_epoch.saturating_add(300),
             authorized_targets: req.target_paths.to_vec(),
             _sealed: (),
         })
@@ -392,5 +445,27 @@ pub fn verify_governance_ledger_chain(out_dir: &Path) -> GovernanceChainAudit {
         broken_links,
         tampered_hashes,
         head_hash,
+    }
+}
+
+/// Compute an RFC 6962 [`crate::merkle::MerkleTreeHead`] checkpoint over all receipts in `governance-decisions.jsonl`.
+#[must_use]
+pub fn compute_governance_merkle_head(out_dir: &Path) -> crate::merkle::MerkleTreeHead {
+    let path = governance_decisions_path(out_dir);
+    let rows = if path.is_file() {
+        RollingStore::<GovernanceDecisionReceipt>::new(&path, MAX_GOVERNANCE_LEDGER_ROWS).read_all()
+    } else {
+        Vec::new()
+    };
+    let leaves: Vec<crate::merkle::Hash32> = rows
+        .iter()
+        .map(|r| crate::merkle::hash_leaf(r.receipt_hash.as_bytes()))
+        .collect();
+    let root = crate::merkle::merkle_root_from_leaves(&leaves);
+    crate::merkle::MerkleTreeHead {
+        schema: 1,
+        tree_size: leaves.len(),
+        root_hex: crate::merkle::hash32_to_hex(&root),
+        ts_utc: now_iso_utc(),
     }
 }

@@ -1,0 +1,120 @@
+name: Formal Verification & DST (Linux)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'crates/maint-core/**'
+      - 'crates/maint-data/**'
+      - 'crates/maint-governance/**'
+      - 'crates/maint-protocol/**'
+      - 'crates/maint-sessions/**'
+      - 'fuzz/**'
+      - '.github/workflows/formal-and-dst.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'crates/maint-core/**'
+      - 'crates/maint-data/**'
+      - 'crates/maint-governance/**'
+      - 'crates/maint-protocol/**'
+      - 'crates/maint-sessions/**'
+      - 'fuzz/**'
+      - '.github/workflows/formal-and-dst.yml'
+  schedule:
+    - cron: '0 4 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: formal-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  miri-and-dst:
+    name: Miri UB & Deterministic Simulation (5 OS-Agnostic Crates)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install Rust nightly with Miri
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: nightly
+          components: miri
+
+      - name: Cache Cargo registry & Miri build
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: miri-os-agnostic
+
+      - name: Run Miri on OS-agnostic pure-Rust invariants
+        env:
+          MIRIFLAGS: "-Zmiri-disable-isolation"
+        run: |
+          cargo +nightly miri test --locked -p maint-core --lib formal_proofs::property_tests::prop_utc_time_civil_calendar_bijection
+          cargo +nightly miri test --locked -p maint-core --lib formal_proofs::property_tests::prop_prefix_trie_monotonic_and_zero_bypass
+          cargo +nightly miri test --locked -p maint-governance --lib formal_proofs::tests::prop_governance_never_mints_permit_when_dry_run_or_unapproved
+          cargo +nightly miri test --locked -p maint-data --lib dst::
+
+  kani-bounded-model-checking:
+    name: Kani Symbolic Proofs (maint-core & maint-governance)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+
+      - name: Cache Cargo registry
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: kani-proofs
+
+      - name: Install kani-verifier
+        run: |
+          cargo install --locked kani-verifier
+          cargo kani setup
+
+      - name: Verify symbolic proofs
+        run: |
+          cargo kani -p maint-core --all-features
+          cargo kani -p maint-governance --all-features
+
+  fuzz-compile-and-regression:
+    name: Fuzz Targets Build & Seed Smoke Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+
+      - name: Cache Cargo registry
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: fuzz-smoke
+
+      - name: Check fuzz crate & run OS-agnostic seed smoke tests
+        run: |
+          cargo check --manifest-path fuzz/Cargo.toml --bins
+          cargo test --locked -p maint-core -p maint-data -p maint-governance -p maint-protocol --all-features -- fuzz_seed_regression_smoke

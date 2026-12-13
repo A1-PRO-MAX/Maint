@@ -1,6 +1,8 @@
 //! Non-deployed developer engineering, compatibility sunset gate, release dossier,
 //! git preflight, changelog generator, and 3-layer benchmark suite (`maint-dev.exe`).
 
+#![forbid(unsafe_code)]
+
 pub mod audit_ledger;
 pub mod bench;
 pub mod bench_baseline;

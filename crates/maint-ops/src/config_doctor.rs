@@ -385,6 +385,30 @@ pub fn config_doctor(main_dir: &Path, out_dir: &Path, fix: bool, approve: bool) 
     check_and_fix_dead_logging_fields(main_dir, out_dir, mutated, &mut pending, &mut issues)?;
     check_and_fix_redundant_overlays(main_dir, out_dir, mutated, &mut pending, &mut issues)?;
     check_network_config_convergence(main_dir, &mut issues);
+    if let Ok(snap) = global_config_plane_pool().snapshot_for(main_dir) {
+        let decl_rules: Vec<maint_core::config::DeclarativeConstraintRule> = snap
+            .catalog_overrides
+            .governance_matrix
+            .as_ref()
+            .map(|gm| gm.declarative_rules.clone())
+            .unwrap_or_default();
+        let conflict_rep = maint_governance::analyze_policy_conflicts(&snap.policy, &decl_rules);
+        for f in conflict_rep.findings {
+            issues.push(DoctorIssue {
+                id: format!("policy-conflict:{}", f.code),
+                severity: if f.severity == "ERROR" {
+                    "error"
+                } else {
+                    "warn"
+                },
+                category: "governance_policy_conflict",
+                path: f.pointer,
+                detail: f.message,
+                auto_fixable: false,
+                fixed: false,
+            });
+        }
+    }
 
     let root_service_log = main_dir.join(maint_core::config::catalog::FILE_SERVICE_LOG);
     if root_service_log.is_file() {
@@ -429,8 +453,10 @@ pub fn config_doctor(main_dir: &Path, out_dir: &Path, fix: bool, approve: bool) 
     let remaining_count = issues.iter().filter(|i| !i.fixed).count();
     let auto_fixable_remaining = issues.iter().filter(|i| !i.fixed && i.auto_fixable).count();
 
+    let gov_chain = maint_governance::verify_governance_ledger_chain(out_dir);
+    let gov_merkle = maint_governance::compute_governance_merkle_head(out_dir);
     Ok(json!({
-        "ok": remaining_count == 0,
+        "ok": remaining_count == 0 && gov_chain.ok,
         "fixRequested": fix,
         "dryRun": !mutated,
         "persisted": mutated && fixed_count > 0,
@@ -440,6 +466,10 @@ pub fn config_doctor(main_dir: &Path, out_dir: &Path, fix: bool, approve: bool) 
         "remainingCount": remaining_count,
         "autoFixableRemaining": auto_fixable_remaining,
         "configBackupsDir": op.config_backups_dir().display().to_string(),
+        "governanceLedger": {
+            "chain": gov_chain,
+            "merkleHead": gov_merkle,
+        },
         "issues": issues,
     }))
 }

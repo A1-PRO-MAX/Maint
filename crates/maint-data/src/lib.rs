@@ -4,9 +4,13 @@
 //! typed atomic/ring stores, boot snapshot deduplication, and pure read-only retention planning.
 //! Zero OS-specific FFI dependencies — verified natively on Linux CI, Miri, and Kani.
 
+#![forbid(unsafe_code)]
+
 pub mod atomic_json;
 pub mod boot_snapshots;
 pub mod catalog;
+#[cfg(any(test, feature = "testing"))]
+pub mod dst;
 pub mod lkg_ring;
 pub mod retention_plan;
 

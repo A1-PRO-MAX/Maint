@@ -5,11 +5,22 @@
 //! tamper-evident SHA-256 hash-chained ledger (`<out_dir>/logs/governance-decisions.jsonl`).
 //! Zero OS-specific FFI dependencies — verified natively on Linux CI, Miri, and Kani.
 
+#![forbid(unsafe_code)]
+
+pub mod analyzer;
 pub mod formal_proofs;
+pub mod merkle;
 pub mod permit;
 
+pub use analyzer::{
+    PolicyConflictFinding, PolicyConflictReport, PolicyEffect, analyze_policy_conflicts,
+};
+pub use merkle::{
+    Hash32, MerkleInclusionProof, MerkleProofStep, MerkleTreeHead, generate_inclusion_proof,
+    hash_leaf, hash_node, hash32_to_hex, merkle_root_from_leaves, verify_inclusion_proof,
+};
 pub use permit::{
-    FILE_GOVERNANCE_DECISIONS_JSONL, GENESIS_HASH, GovernanceChainAudit, GovernanceDecisionReceipt,
-    GovernanceKernel, GovernancePermit, GovernanceRequest, governance_decisions_path,
-    verify_governance_ledger_chain,
+    ConsumedPermitReceipt, FILE_GOVERNANCE_DECISIONS_JSONL, GENESIS_HASH, GovernanceChainAudit,
+    GovernanceDecisionReceipt, GovernanceKernel, GovernancePermit, GovernanceRequest,
+    compute_governance_merkle_head, governance_decisions_path, verify_governance_ledger_chain,
 };

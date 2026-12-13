@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 mod agent_ops;
 mod cli_args;
 mod cli_dispatch;

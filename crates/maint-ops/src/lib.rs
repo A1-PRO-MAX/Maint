@@ -1,6 +1,8 @@
 //! Application control-plane, orchestration, UAC elevation, deployment, and shared MCP kernel services.
 //! Kept strictly free of CLI argument parsing and stdout/stdin transport logic (`maint-cli`).
 
+#![forbid(unsafe_code)]
+
 pub mod agent_ops;
 pub mod companion;
 pub mod config;

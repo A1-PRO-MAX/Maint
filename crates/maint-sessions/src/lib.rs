@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 #[cfg(feature = "sqlite-sessions")]
 pub mod antigravity;
 #[cfg(feature = "sqlite-sessions")]

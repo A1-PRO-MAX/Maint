@@ -1,6 +1,8 @@
 //! Read-only host observation, 4-zone audit, clean/zone catalogs, T0 service facades,
 //! runtime trend/GC/log analytics, and headless Open Telemetry Bus (`maint-observe`).
 
+#![forbid(unsafe_code)]
+
 #[cfg(feature = "full-scanners")]
 pub mod audit;
 #[cfg(feature = "full-scanners")]

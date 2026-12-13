@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 #[cfg(feature = "dhat-heap")]
 #[global_allocator]
 static GLOBAL_ALLOCATOR: maint_core::alloc_prof::DhatSystemAlloc =

@@ -2,6 +2,8 @@
 //! MCP 2.0 clustered tool/resource projections, Open Bus HTTP/SSE/Named-Pipe route contracts,
 //! CloudEvents v1.0 type catalog, and the unified Operation IR & Service Envelope SSOT.
 
+#![forbid(unsafe_code)]
+
 pub mod governance_ir;
 pub mod mcp_contract;
 pub mod open_bus_contract;

@@ -1,6 +1,8 @@
 //! Mutating host remediation executors, reversible quarantine plan engine, AutoGC,
 //! BLAKE3/ReFS dedup, runtime memory/WSL governor, and AI session distillation pipelines (`maint-remediate`).
 
+#![forbid(unsafe_code)]
+
 #[cfg(feature = "full-scanners")]
 pub mod autogc;
 #[cfg(feature = "full-scanners")]

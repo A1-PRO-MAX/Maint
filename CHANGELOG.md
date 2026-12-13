@@ -7,6 +7,20 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [3.1.0] - 2026-12-14
+
+### Added
+- **Compiler-Enforced Zero-Unsafe Firewall & Zero-Blindspot Quality Gates (`Cargo.toml`, `deny.toml`, `maint-dev`, `.github/workflows/formal-and-dst.yml`)**:
+  - Added `#![forbid(unsafe_code)]` across all 10 zero-unsafe crates (`maint-data`, `maint-governance`, `maint-protocol`, `maint-sessions`, `maint-observe`, `maint-bus`, `maint-remediate`, `maint-ops`, `maint-cli`, `maint-dev`), physically restricting `unsafe` to `maint-win32` and 2 audited low-level primitives in `maint-core`.
+  - Upgraded workspace dependency resolution to Rust 2024 MSRV-aware `resolver = "3"`, expanded `deny.toml` `[graph].targets` to include `x86_64-unknown-linux-gnu`, and synchronized `maint-dev git preflight` & `.githooks/pre-commit` to the full 14-crate isolation matrix.
+  - Added dedicated Linux workflow `.github/workflows/formal-and-dst.yml` executing `cargo +nightly miri test`, `cargo kani` symbolic proofs (`maint-core` & `maint-governance`), and `fuzz/` seed smoke regressions without slowing main Windows CI.
+- **Deterministic Simulation Testing (DST) Harness (`maint-data::dst`)**:
+  - Implemented zero-dependency TigerBeetle/FoundationDB-inspired `SimRng`, `VirtualClock`, `FaultSchedule`, and `FaultInjectFs` injecting reproducible torn writes, single-bit storage corruption, and permission denials across 200+ hostile seeds.
+- **Linear Anti-Replay `GovernancePermit`, RFC 6962 `MerkleLog` & 3-Valued Kleene Policy Analyzer (`maint-governance`, `maint-ops::config_doctor`)**:
+  - Removed `Clone` from `GovernancePermit` and added TTL expiration + affine `consume_once(expected_action)` preventing permit replay across unrelated actions.
+  - Implemented RFC 6962 domain-separated SHA-256 `MerkleLog` (`0x00 || leaf`, `0x01 || left || right`), O(log N) `MerkleInclusionProof` verification, and `compute_governance_merkle_head`.
+  - Added Cedar-inspired 3-valued Kleene policy algebra (`PolicyEffect::combine_forbid_overrides`) and static policy conflict/shadowing analysis (`analyze_policy_conflicts`), wired directly into `maint config doctor` alongside `governanceLedger` integrity & Merkle head reporting.
+
 ## [3.0.0] - 2026-12-13
 
 ### Breaking Changes
