@@ -226,7 +226,7 @@ impl<W: Write> NdjsonWriterSink<W> {
         self
     }
 
-    /// Configure whether non-error payloads pass through [`redact_json_value`] before serialization.
+    /// Configure whether non-error payloads pass through streaming secret redaction before serialization.
     #[must_use]
     pub fn with_redaction(mut self, enabled: bool) -> Self {
         self.redact_payloads = enabled;
