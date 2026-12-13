@@ -34,9 +34,9 @@ Cargo.toml.orig
 *.pem
 *.key
 *.log
-logs/
-reports/
-quarantine/
+/logs/
+/reports/
+/quarantine/
 parity-tmp/
 .sandbox/
 test-sandbox/

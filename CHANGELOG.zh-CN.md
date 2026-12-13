@@ -6,6 +6,10 @@
 
 ## [Unreleased]
 
+### 问题修复（Fixed）
+- **补全 `crates/maint-observe/src/logs/` 源码追踪并锚定 `.gitignore` 运行目录（`.gitignore`、`maint-observe`）**：
+  - 将 `.gitignore` 中的 `logs/`、`reports/`、`quarantine/` 锚定至仓库根目录（`/logs/`、`/reports/`、`/quarantine/`），并正式纳入 `crates/maint-observe/src/logs/`，确保 CI 与 Release 洁净检出可稳定解析 `maint_observe::logs` 模块。
+
 ## [2.9.0] - 2026-12-13
 
 ### 新增能力（Added）
