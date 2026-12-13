@@ -7,6 +7,8 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.11.0] - 2026-12-13
+
 ### Added
 - **Expired `plan-*` Quarantine TTL Sweeper, `maint plan purge` & AutoGC Integration (`maint-core`, `maint-remediate`, `maint-ops`, `maint-cli`, `maint-protocol`)**:
   - Added `CleanBehaviorCfg.{quarantine_plan_ttl_days, quarantine_max_total_mb}` (defaults `7` days / `2048 MiB`), `purge_expired_plan_quarantines`, `measure_quarantine_usage`, CLI `maint plan purge --older-than-days <N> [--approve]`, MCP `maint_remediate(action="purge_quarantine")`, `OPERATION_REGISTRY` binding `remediate.purge_quarantine`, and automatic AutoGC candidate collection protecting active 30-minute rollback windows.
@@ -15,9 +17,14 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - Added `CompareOp`, `DeclarativeConstraintRule`, `AuditMetricBag`, and `evaluate_declarative_rule` in `maint-core` + `OPERATION_REGISTRY` remediation binding validation in `maint-protocol::governance_ir`, evaluated deterministically in `maint-observe::audit::evaluator` alongside the 22 built-in `CON-*` constraints.
   - Added host-neutral `UsageCsvAdapterSpec` + `pull_usage_csv_with_adapter` in `maint-sessions` and hard-enforced `PROTOCOL_SUNSET_SCHEDULE` (`v3.0.0` removal horizon after 3 minor releases) in `maint-dev::compat`.
 
+- **disk,governance,config**: add quarantine TTL sweeper, SQLite incremental vacuum, declarative contracts and RuleEvalIR (`0519a57`)
+
 ### Performance
 - **SQLite Incremental Auto-Vacuum, FTS5 Optimize, Stale Backup Pruning & Compact Open Bus Stacks (`maint-sessions`, `maint-remediate`, `maint-observe`, `maint-ops`)**:
   - Enabled `PRAGMA auto_vacuum=INCREMENTAL`, `PRAGMA incremental_vacuum`, and `sessions_fts` `'optimize'` in `maint-sessions`, extended AutoGC SQLite maintenance to cover both `usage-ledger.sqlite` and `sessions-catalog.sqlite`, changed default `ledger_retain_days` to `30` for lossless raw-to-rollup compaction, pruned stale `>30d` migration `.bak` artifacts and retired production `CHANGELOG.md`, and sized Open Bus HTTP/SSE/digest background thread stacks to `256 KiB` / `512 KiB`.
+
+### Documentation
+- update v2.11.0 changelog and architecture documentation (`8794336`)
 
 ## [2.10.0] - 2026-12-13
 
