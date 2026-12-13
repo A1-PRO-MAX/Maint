@@ -19,7 +19,7 @@ pub struct DaemonScheduleCfg {
     pub circuit_break_after: u32,
     pub stable_polls_after_start: u32,
     pub port_down_grace_polls: u32,
-    pub clash_exit_grace_ms: u32,
+    pub upstream_exit_grace_ms: u32,
     pub upstream_down_thresh_proc: u32,
     pub upstream_down_thresh_no_proc: u32,
     pub power_resume_wall_jump_sec: i64,
@@ -49,7 +49,7 @@ impl Default for DaemonScheduleCfg {
             circuit_break_after: 5,
             stable_polls_after_start: 4,
             port_down_grace_polls: 3,
-            clash_exit_grace_ms: 5000,
+            upstream_exit_grace_ms: 5000,
             upstream_down_thresh_proc: 6,
             upstream_down_thresh_no_proc: 2,
             power_resume_wall_jump_sec: 90,
@@ -127,8 +127,8 @@ impl DaemonScheduleCfg {
     }
 
     #[must_use]
-    pub fn resolved_clash_exit_grace_ms(&self) -> u32 {
-        or_pos_u32(self.clash_exit_grace_ms, 5000)
+    pub fn resolved_upstream_exit_grace_ms(&self) -> u32 {
+        or_pos_u32(self.upstream_exit_grace_ms, 5000)
     }
 
     #[must_use]

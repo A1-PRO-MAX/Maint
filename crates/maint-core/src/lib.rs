@@ -1,6 +1,7 @@
 #[cfg(feature = "alloc-prof")]
 pub mod alloc_prof;
 pub mod arena;
+pub mod bounds;
 #[cfg(feature = "trace-chrome")]
 pub mod trace_chrome;
 
@@ -76,6 +77,10 @@ pub use arena::{
     CompactName, FastBuildHasher, FastHashMap, FastHashSet, GuardedTarget, InlineText, PathNodeId,
     PathTrieArena, StringInterner, SymId, Unchecked, Validated, group_sorted_collisions,
     partition_duplicates_by,
+};
+pub use bounds::{
+    BoundRangeF64, BoundRangeI64, BoundRangeU32, BoundRangeU64, BoundRangeUsize, BoundedI64,
+    BoundedU32, BoundedU64, BoundedUsize, NonEmptyTrimmed,
 };
 pub use capabilities::{
     CapabilityRegistry, InitReport, NetworkInitMode, NetworkManagementDisclosure, ProbeSnapshot,
@@ -185,8 +190,9 @@ pub use probe_ir::{
     evaluate_rule_matcher_pure, evaluate_rule_matcher_pure_with_opts,
 };
 pub use redaction::{
-    anomaly_domain, anomaly_signature, domain_hint_cmd, event_sig_id, event_signature,
-    redact_json_value, redact_text, redact_text_cow, redact_user_paths_cow, sha1_hex8,
+    anomaly_domain, anomaly_signature, domain_hint_cmd, domain_hint_cmd_with_rules, event_sig_id,
+    event_signature, redact_json_value, redact_text, redact_text_cow, redact_user_paths_cow,
+    sha1_hex8,
 };
 pub use release_report::{
     DeploymentLedgerEntry, append_deployment_ledger_jsonl, parse_deployment_ledger,

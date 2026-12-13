@@ -27,7 +27,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub const PLAN_SCHEMA_VERSION: u32 = 1;
-pub const DEFAULT_TTL_MINUTES: i64 = 30;
+pub const DEFAULT_TTL_MINUTES: i64 = catalog::DEFAULT_PLAN_TTL_MINUTES;
 pub const PLAN_KIND_QUARANTINE_CLEAN: &str = catalog::ACTION_KIND_QUARANTINE_CLEAN;
 pub const PLAN_KIND_LZX_COMPRESS: &str = catalog::ACTION_KIND_LZX_COMPRESS;
 pub const PLAN_KIND_XPRESS4K_COMPRESS: &str = catalog::ACTION_KIND_XPRESS4K_COMPRESS;

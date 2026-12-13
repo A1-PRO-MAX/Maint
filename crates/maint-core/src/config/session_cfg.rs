@@ -193,7 +193,7 @@ pub struct GatewayInteropProfileCfg {
     pub calls_cache_dir: String,
     pub calls_cache_ext: String,
     pub memory_index_json: String,
-    pub bili_stats_rel: String,
+    pub saved_stats_rel: String,
     pub request_archive_dir: String,
     pub bundled_mcp_servers: Vec<String>,
     pub export_ir_enabled: bool,

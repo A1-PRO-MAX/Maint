@@ -12,17 +12,10 @@ pub struct DohDefaultsCfg {
 }
 
 impl DohDefaultsCfg {
-    /// Optional preset carrying AliDNS/DNSPod IPv4 bootstrap defaults for ProxyPair users.
+    /// Neutral opt-in DoH bootstrap template (host-specific resolvers belong in `network.local.json`).
     #[must_use]
     pub fn preset_proxypair() -> Self {
-        Self {
-            server: "1.12.12.12".to_owned(),
-            secondary: "120.53.53.53".to_owned(),
-            template: "https://doh.pub/dns-query".to_owned(),
-            ipv6_server: String::new(),
-            ipv6_secondary: String::new(),
-            ipv6_template: String::new(),
-        }
+        Self::default()
     }
 }
 
@@ -121,9 +114,10 @@ impl Default for DohGuardPolicyCfg {
             location_service_name: "lfsvc".to_owned(),
             stale_servers_to_purge: Vec::new(),
             probe_domains: vec!["example.com".to_owned()],
-            probe_timeout_sec: 12,
-            retry_delay_sec: 5,
-            failopen_cooldown_minutes: 30,
+            probe_timeout_sec: crate::config::catalog::RANGE_DOH_PROBE_TIMEOUT_SEC.default,
+            retry_delay_sec: crate::config::catalog::RANGE_DOH_RETRY_DELAY_SEC.default,
+            failopen_cooldown_minutes: crate::config::catalog::RANGE_DOH_FAILOPEN_COOLDOWN_MIN
+                .default,
             restart_flag_file: String::new(),
         }
     }
@@ -137,29 +131,19 @@ impl DohGuardPolicyCfg {
                 crate::config::catalog::REG_POLICY_CHROME.to_owned(),
                 crate::config::catalog::REG_POLICY_EDGE.to_owned(),
             ],
-            browser_doh_templates: vec![
-                "https://223.5.5.5/dns-query{?dns}".to_owned(),
-                "https://1.12.12.12/dns-query{?dns}".to_owned(),
-                "https://dns.alidns.com/dns-query{?dns}".to_owned(),
-                "https://doh.pub/dns-query{?dns}".to_owned(),
-            ],
+            browser_doh_templates: Vec::new(),
             browser_preferred_languages: "en-US,en".to_owned(),
             disable_quic: true,
             disable_non_proxied_udp: true,
             enforce_privacy_policies: true,
             location_service_name: "lfsvc".to_owned(),
-            stale_servers_to_purge: vec![
-                "120.53.53.53".to_owned(),
-                "223.5.5.5".to_owned(),
-                "223.6.6.6".to_owned(),
-                "1.12.12.12".to_owned(),
-                "2400:3200::1".to_owned(),
-            ],
-            probe_domains: vec!["example.com".to_owned(), "www.baidu.com".to_owned()],
-            probe_timeout_sec: 12,
-            retry_delay_sec: 5,
-            failopen_cooldown_minutes: 30,
-            restart_flag_file: "restart-mihomo.flag".to_owned(),
+            stale_servers_to_purge: Vec::new(),
+            probe_domains: vec!["example.com".to_owned()],
+            probe_timeout_sec: crate::config::catalog::RANGE_DOH_PROBE_TIMEOUT_SEC.default,
+            retry_delay_sec: crate::config::catalog::RANGE_DOH_RETRY_DELAY_SEC.default,
+            failopen_cooldown_minutes: crate::config::catalog::RANGE_DOH_FAILOPEN_COOLDOWN_MIN
+                .default,
+            restart_flag_file: "restart-upstream.flag".to_owned(),
         }
     }
 
@@ -180,21 +164,18 @@ impl DohGuardPolicyCfg {
 
     #[must_use]
     pub fn resolved_probe_timeout_sec(&self) -> u64 {
-        or_pos_u64(self.probe_timeout_sec, 12)
+        crate::config::catalog::RANGE_DOH_PROBE_TIMEOUT_SEC.resolve(self.probe_timeout_sec)
     }
 
     #[must_use]
     pub fn resolved_retry_delay_sec(&self) -> u64 {
-        or_pos_u64(self.retry_delay_sec, 5)
+        crate::config::catalog::RANGE_DOH_RETRY_DELAY_SEC.resolve(self.retry_delay_sec)
     }
 
     #[must_use]
     pub fn resolved_failopen_cooldown_minutes(&self) -> i64 {
-        if self.failopen_cooldown_minutes > 0 {
-            self.failopen_cooldown_minutes
-        } else {
-            30
-        }
+        crate::config::catalog::RANGE_DOH_FAILOPEN_COOLDOWN_MIN
+            .resolve_pos(self.failopen_cooldown_minutes)
     }
 
     #[must_use]
@@ -294,19 +275,20 @@ impl SupervisorPolicyCfg {
                 r"%PROXY_ROOT%\ProxyBridge_CLI.exe".to_owned(),
             ],
             bridge_profile_candidates: vec![
-                r"%LOCALAPPDATA%\ProxyBridge\antigravity.pbprofile".to_owned(),
-                r"%PROXY_SETUP%\antigravity.pbprofile".to_owned(),
+                r"%LOCALAPPDATA%\ProxyBridge\default.pbprofile".to_owned(),
+                r"%PROXY_SETUP%\default.pbprofile".to_owned(),
             ],
             bridge_cli_args: vec![
                 "--config".to_owned(),
                 "{profile}".to_owned(),
                 "--silent".to_owned(),
             ],
-            bridge_hash_rel_path: r"archive\proxybridge-cli.sha256".to_owned(),
+            bridge_hash_rel_path: r"archive\bridge-cli.sha256".to_owned(),
             packet_driver_service: "WinDivert".to_owned(),
             packet_driver_sys_file: "WinDivert64.sys".to_owned(),
             conflict_av_processes: Vec::new(),
-            portproxy_fw_rule_prefix: "CCSwitch WSL proxy".to_owned(),
+            portproxy_fw_rule_prefix: crate::config::catalog::DEFAULT_PORTPROXY_FW_RULE_PREFIX
+                .to_owned(),
             portproxy_remote_cidrs: crate::config::catalog::DEFAULT_PORTPROXY_REMOTE_CIDRS
                 .to_owned(),
             cleanup_firewall_rules: vec![
@@ -462,12 +444,12 @@ impl Default for NetworkProfileCfg {
             timezone_cascade: false,
             toolchain_tz_override: false,
             dynamic_locale_from_exit: false,
-            tz_switch_stabilize_sec: 12,
-            tz_switch_min_confirm_hits: 2,
-            tz_confirm_interval_sec: 8,
-            tz_flap_max_switches: 3,
-            tz_flap_window_sec: 180,
-            tz_flap_cooldown_sec: 120,
+            tz_switch_stabilize_sec: crate::config::catalog::RANGE_TZ_STABILIZE_SEC.default,
+            tz_switch_min_confirm_hits: crate::config::catalog::RANGE_TZ_MIN_CONFIRM_HITS.default,
+            tz_confirm_interval_sec: crate::config::catalog::RANGE_TZ_CONFIRM_INTERVAL_SEC.default,
+            tz_flap_max_switches: crate::config::catalog::RANGE_TZ_FLAP_MAX_SWITCHES.default,
+            tz_flap_window_sec: crate::config::catalog::RANGE_TZ_FLAP_WINDOW_SEC.default,
+            tz_flap_cooldown_sec: crate::config::catalog::RANGE_TZ_FLAP_COOLDOWN_SEC.default,
             proxy_root: String::new(),
             upstream_role: String::new(),
             bridge_role: String::new(),
@@ -564,7 +546,7 @@ impl NetworkProfileCfg {
             proxy_root: crate::config::catalog::DEFAULT_NETWORK_ROOT.to_owned(),
             upstream_role: "upstream".to_owned(),
             bridge_role: "bridge".to_owned(),
-            upstream_process_names: vec!["verge-mihomo".to_owned(), "clash-verge".to_owned()],
+            upstream_process_names: Vec::new(),
             bridge_process_names: vec!["proxybridge_cli".to_owned()],
             supervisor_mutex: crate::config::catalog::DEFAULT_SUPERVISOR_MUTEX.to_owned(),
             user_daemon_mutex: crate::config::catalog::DEFAULT_USER_DAEMON_MUTEX.to_owned(),
@@ -576,19 +558,14 @@ impl NetworkProfileCfg {
             supervisor_task_name: crate::config::catalog::TASK_PATH_PROXY_SUPERVISOR.to_owned(),
             wsl_proxy_script: DEFAULT_WSL_PROXY_SCRIPT.to_owned(),
             fallback_iana_tz: None,
-            geoip_endpoints: vec![
-                "http://ip-api.com/json/?fields=status,country,countryCode,city,timezone,query"
-                    .to_owned(),
-                "https://ipinfo.io/json".to_owned(),
-            ],
-            geoip_timeout_ms: 3500,
-            probe_timeout_ms: 900,
+            geoip_endpoints: crate::config::catalog::DEFAULT_GEOIP_ENDPOINTS
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect(),
+            geoip_timeout_ms: crate::config::catalog::RANGE_GEOIP_TIMEOUT_MS.default as i32,
+            probe_timeout_ms: crate::config::catalog::RANGE_NET_PROBE_TIMEOUT_MS.default,
             locale_up: LocaleTriplet::default(),
-            locale_down: LocaleTriplet {
-                locale_name: "zh-CN".to_owned(),
-                s_language: "CHS".to_owned(),
-                locale_hex: "00000804".to_owned(),
-            },
+            locale_down: LocaleTriplet::default(),
             doh_defaults: DohDefaultsCfg::preset_proxypair(),
             http_client: HttpClientPolicyCfg {
                 no_proxy: DEFAULT_CASCADE_NO_PROXY.to_owned(),
@@ -678,56 +655,32 @@ impl NetworkProfileCfg {
 
     #[must_use]
     pub fn resolved_tz_switch_stabilize_sec(&self) -> u64 {
-        if self.tz_switch_stabilize_sec > 0 {
-            self.tz_switch_stabilize_sec
-        } else {
-            12
-        }
+        crate::config::catalog::RANGE_TZ_STABILIZE_SEC.resolve(self.tz_switch_stabilize_sec)
     }
 
     #[must_use]
     pub fn resolved_tz_switch_min_confirm_hits(&self) -> u32 {
-        if self.tz_switch_min_confirm_hits > 0 {
-            self.tz_switch_min_confirm_hits
-        } else {
-            2
-        }
+        crate::config::catalog::RANGE_TZ_MIN_CONFIRM_HITS.resolve(self.tz_switch_min_confirm_hits)
     }
 
     #[must_use]
     pub fn resolved_tz_confirm_interval_sec(&self) -> u64 {
-        if self.tz_confirm_interval_sec > 0 {
-            self.tz_confirm_interval_sec
-        } else {
-            8
-        }
+        crate::config::catalog::RANGE_TZ_CONFIRM_INTERVAL_SEC.resolve(self.tz_confirm_interval_sec)
     }
 
     #[must_use]
     pub fn resolved_tz_flap_max_switches(&self) -> u32 {
-        if self.tz_flap_max_switches > 0 {
-            self.tz_flap_max_switches
-        } else {
-            3
-        }
+        crate::config::catalog::RANGE_TZ_FLAP_MAX_SWITCHES.resolve(self.tz_flap_max_switches)
     }
 
     #[must_use]
     pub fn resolved_tz_flap_window_sec(&self) -> u64 {
-        if self.tz_flap_window_sec > 0 {
-            self.tz_flap_window_sec
-        } else {
-            180
-        }
+        crate::config::catalog::RANGE_TZ_FLAP_WINDOW_SEC.resolve(self.tz_flap_window_sec)
     }
 
     #[must_use]
     pub fn resolved_tz_flap_cooldown_sec(&self) -> u64 {
-        if self.tz_flap_cooldown_sec > 0 {
-            self.tz_flap_cooldown_sec
-        } else {
-            120
-        }
+        crate::config::catalog::RANGE_TZ_FLAP_COOLDOWN_SEC.resolve(self.tz_flap_cooldown_sec)
     }
 
     #[must_use]
@@ -742,16 +695,13 @@ impl NetworkProfileCfg {
 
     #[must_use]
     pub fn resolved_geoip_timeout_ms(&self) -> i32 {
-        if self.geoip_timeout_ms > 0 {
-            self.geoip_timeout_ms
-        } else {
-            3500
-        }
+        crate::config::catalog::RANGE_GEOIP_TIMEOUT_MS.resolve_pos(i64::from(self.geoip_timeout_ms))
+            as i32
     }
 
     #[must_use]
     pub fn resolved_probe_timeout_ms(&self) -> u64 {
-        or_pos_u64(self.probe_timeout_ms, 900)
+        crate::config::catalog::RANGE_NET_PROBE_TIMEOUT_MS.resolve(self.probe_timeout_ms)
     }
 
     #[must_use]

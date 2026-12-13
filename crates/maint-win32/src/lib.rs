@@ -135,11 +135,12 @@ pub use ntfs_dedup::{
 };
 pub use nvml::{NvidiaTelemetry, query_nvidia_nvml, query_nvidia_nvml_with_thresholds};
 pub use os_env::{
-    CREATE_NO_WINDOW_FLAG, WinKnownFolder, decode_win_cli_bytes,
-    decode_win_cli_bytes_with_codepages, enable_utf8_console, fill_csprng_bytes, hidden_command,
-    is_current_process_admin, metadata_is_reparse_or_symlink, resolve_known_folder_path,
-    run_command_bounded, run_command_capture_bounded, run_command_in_bounded, run_hidden_capture,
-    set_dir_modified, to_wide_nul, write_maint_event, write_maint_event_meta,
+    CREATE_NO_WINDOW_FLAG, WinKnownFolder, cached_program_files_dir, cached_program_files_x86_dir,
+    cached_system_root, decode_win_cli_bytes, decode_win_cli_bytes_with_codepages,
+    enable_utf8_console, fill_csprng_bytes, hidden_command, is_current_process_admin,
+    metadata_is_reparse_or_symlink, resolve_known_folder_path, run_command_bounded,
+    run_command_capture_bounded, run_command_in_bounded, run_hidden_capture, set_dir_modified,
+    to_wide_nul, write_maint_event, write_maint_event_meta,
     write_third_party_component_log_file_only,
 };
 pub use pal_ports::{WIN32_KERNEL_PROBE_PORT, Win32KernelProbePort, init_win32_pal_ports};

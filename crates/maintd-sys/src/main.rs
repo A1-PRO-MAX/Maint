@@ -278,7 +278,7 @@ fn main() {
         main_dir: &main_dir,
         component: "maintd-sys",
         event: "daemon_start",
-        message: "Elevated ProxyBridge + DoH Guard supervisor online",
+        message: "Elevated network bridge + DoH Guard supervisor online",
         level: LogLevel::Info,
         op_id: &op_id,
         data: None,
@@ -303,7 +303,10 @@ fn main() {
         append_svc_log(
             &svc_log,
             "INFO",
-            "ProxyBridge supervision disabled (network profile disabled or ports missing)",
+            &format!(
+                "{} supervision disabled (network profile disabled or ports missing)",
+                network.profile.supervisor_policy.resolved_bridge_label()
+            ),
         );
     }
 
@@ -576,7 +579,10 @@ fn main() {
                             append_svc_log(
                                 &svc_log,
                                 "INFO",
-                                "[PROFILE_RELOAD] ProxyBridge profile sha256 changed; restarting bridge",
+                                &format!(
+                                    "[PROFILE_RELOAD] {} profile sha256 changed; restarting bridge",
+                                    network.profile.supervisor_policy.resolved_bridge_label()
+                                ),
                             );
                         }
                         last_profile_sha256 = None;
@@ -712,7 +718,7 @@ fn main() {
                     "INFO",
                     "Upstream proxy GUI exited; waiting grace before stopping bridge",
                 );
-                let _ = stop_ev.wait(policy.daemon_schedule.resolved_clash_exit_grace_ms());
+                let _ = stop_ev.wait(policy.daemon_schedule.resolved_upstream_exit_grace_ms());
                 let (still_up, cur_pids) = maint_win32::memory_pdh::match_process_names_dual_ci(
                     &network.profile.upstream_process_names,
                     generic_upstream_fallbacks,
@@ -729,7 +735,10 @@ fn main() {
                     append_svc_log(
                         &svc_log,
                         "INFO",
-                        "ProxyBridge stopped after upstream proxy exit",
+                        &format!(
+                            "{} stopped after upstream proxy exit",
+                            network.profile.supervisor_policy.resolved_bridge_label()
+                        ),
                     );
                 }
             }

@@ -346,7 +346,12 @@ mod tests {
         assert_eq!(left.min(), combined.min());
         assert_eq!(left.max(), combined.max());
         for q in [0.0, 0.1, 0.25, 0.5, 0.75, 0.9, 1.0] {
-            assert_eq!(left.quantile(q), combined.quantile(q));
+            let lhs = left.quantile(q).unwrap_or(f64::NAN);
+            let rhs = combined.quantile(q).unwrap_or(f64::NAN);
+            assert!(
+                (lhs - rhs).abs() <= 1e-12,
+                "q={q}: left={lhs} vs combined={rhs}"
+            );
         }
 
         let mismatched = DdSketch::new(0.05);

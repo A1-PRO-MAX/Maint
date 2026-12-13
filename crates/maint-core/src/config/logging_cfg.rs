@@ -42,6 +42,9 @@ pub struct DomainClassifierRuleSpec {
     pub domain: String,
     /// `"component"` | `"message"` | `"any"`
     pub scope: String,
+    /// Optional declarative CLI remediation suffix for custom domains (e.g., `"report logs --domain MYAPP --agent-summary"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint_cmd: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

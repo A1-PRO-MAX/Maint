@@ -25,6 +25,8 @@ pub enum WinKnownFolder {
     RoamingAppData,
     ProgramData,
     Windows,
+    ProgramFiles,
+    ProgramFilesX86,
 }
 
 /// Resolve a Windows Known Folder natively via `SHGetKnownFolderPath` + `CoTaskMemFree` fallback-safe cleanup.
@@ -33,7 +35,8 @@ pub fn resolve_known_folder_path(folder: WinKnownFolder) -> Option<PathBuf> {
     use windows_sys::Win32::System::Com::CoTaskMemFree;
     use windows_sys::Win32::UI::Shell::{
         FOLDERID_LocalAppData, FOLDERID_LocalAppDataLow, FOLDERID_Profile, FOLDERID_ProgramData,
-        FOLDERID_RoamingAppData, FOLDERID_Windows, SHGetKnownFolderPath,
+        FOLDERID_ProgramFiles, FOLDERID_ProgramFilesX86, FOLDERID_RoamingAppData, FOLDERID_Windows,
+        SHGetKnownFolderPath,
     };
     const KF_FLAG_DONT_VERIFY: u32 = 0x0000_4000;
     let rfid = match folder {
@@ -43,6 +46,8 @@ pub fn resolve_known_folder_path(folder: WinKnownFolder) -> Option<PathBuf> {
         WinKnownFolder::RoamingAppData => &FOLDERID_RoamingAppData,
         WinKnownFolder::ProgramData => &FOLDERID_ProgramData,
         WinKnownFolder::Windows => &FOLDERID_Windows,
+        WinKnownFolder::ProgramFiles => &FOLDERID_ProgramFiles,
+        WinKnownFolder::ProgramFilesX86 => &FOLDERID_ProgramFilesX86,
     };
     let mut ptr: windows_sys::core::PWSTR = std::ptr::null_mut();
     // SAFETY: `rfid` points to static GUID, `ptr` receives CoTaskMem-allocated UTF-16 string freed below.
@@ -138,7 +143,7 @@ impl Drop for ComGuard {
 }
 
 /// Process-wide cached `%SystemRoot%` directory (`SHGetKnownFolderPath(Windows)` fallback -> `DEFAULT_SYSTEM_ROOT`).
-pub(crate) fn cached_system_root() -> &'static Path {
+pub fn cached_system_root() -> &'static Path {
     static SYS_ROOT: OnceLock<PathBuf> = OnceLock::new();
     SYS_ROOT.get_or_init(|| {
         std::env::var_os("SystemRoot")
@@ -146,6 +151,30 @@ pub(crate) fn cached_system_root() -> &'static Path {
             .map(PathBuf::from)
             .or_else(|| resolve_known_folder_path(WinKnownFolder::Windows))
             .unwrap_or_else(|| PathBuf::from(crate::constants::DEFAULT_SYSTEM_ROOT))
+    })
+}
+
+/// Process-wide cached `%ProgramFiles%` directory (`SHGetKnownFolderPath(ProgramFiles)` fallback).
+pub fn cached_program_files_dir() -> &'static Path {
+    static PF: OnceLock<PathBuf> = OnceLock::new();
+    PF.get_or_init(|| {
+        std::env::var_os("ProgramFiles")
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| resolve_known_folder_path(WinKnownFolder::ProgramFiles))
+            .unwrap_or_else(|| PathBuf::from(crate::constants::DEFAULT_PROGRAM_FILES))
+    })
+}
+
+/// Process-wide cached `%ProgramFiles(x86)%` directory (`SHGetKnownFolderPath(ProgramFilesX86)` fallback).
+pub fn cached_program_files_x86_dir() -> &'static Path {
+    static PF86: OnceLock<PathBuf> = OnceLock::new();
+    PF86.get_or_init(|| {
+        std::env::var_os("ProgramFiles(x86)")
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| resolve_known_folder_path(WinKnownFolder::ProgramFilesX86))
+            .unwrap_or_else(|| PathBuf::from(crate::constants::DEFAULT_PROGRAM_FILES_X86))
     })
 }
 

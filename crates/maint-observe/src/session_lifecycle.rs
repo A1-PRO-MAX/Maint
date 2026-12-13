@@ -230,12 +230,8 @@ pub fn run_devmem_sync_bridge(
     };
     let py_raw = expand_env_vars(&policy.memory_bridge.python_bin);
     let py_trimmed = py_raw.trim();
-    let venv_py = policy
-        .resolved_dev_drive()
-        .map(|d| d.join(r"dev-memory\.venv\Scripts\python.exe"))
-        .filter(|p| p.is_file());
-    let py_cmd = if py_trimmed.is_empty() || py_trimmed.eq_ignore_ascii_case("python") {
-        venv_py.map_or_else(|| "python".to_owned(), |p| p.display().to_string())
+    let py_cmd = if py_trimmed.is_empty() {
+        "python".to_owned()
     } else {
         py_trimmed.to_owned()
     };

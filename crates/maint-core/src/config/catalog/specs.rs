@@ -136,7 +136,6 @@ pub const TOOLCHAIN_PROBES: &[&str] = &[
     "rtk",
     "just",
     "ast-grep",
-    "devtools",
 ];
 
 /// Default command stems inspected for `PATH` shadowing collisions across dev/system setups (SSOT).
@@ -174,7 +173,6 @@ pub const DEFAULT_PATH_FOCUS_CMDS: &[&str] = &[
     "ninja",
     "just",
     "ast-grep",
-    "devtools",
     "maint",
 ];
 

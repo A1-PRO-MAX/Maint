@@ -546,7 +546,20 @@ fn resolve_origin_for_validation(
         PathOriginSpec::SystemDrive { rel } => {
             let sd = crate::config::expand_env_vars("%SystemDrive%");
             let base = if sd.contains('%') || sd.trim().is_empty() {
-                PathBuf::from(r"C:\")
+                std::env::var_os("SystemRoot")
+                    .and_then(|v| {
+                        let s = v.to_string_lossy();
+                        let b = s.as_bytes();
+                        (b.len() >= 2 && b[1] == b':')
+                            .then(|| PathBuf::from(format!("{}\\", &s[..2])))
+                    })
+                    .unwrap_or_else(|| {
+                        if cfg!(windows) {
+                            PathBuf::from(r"\")
+                        } else {
+                            PathBuf::from("/")
+                        }
+                    })
             } else {
                 PathBuf::from(format!("{}\\", sd.trim().trim_end_matches(['\\', '/'])))
             };

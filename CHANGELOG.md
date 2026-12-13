@@ -7,6 +7,22 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [3.3.0] - 2026-12-14
+
+### Fixed
+- **Linux Miri Floating-Point Determinism (`maint-core::stats::ddsketch`)**:
+  - Updated `ddsketch_merge_is_exact_and_handles_negatives_zeros_and_non_finite` to compare merged quantiles within `1e-12` tolerance, eliminating false failures under Miri's intentional transcendental ULP perturbation.
+- **Open Custom Port Classification (`maint-core::config::network_cfg`)**:
+  - Upgraded `PortClassification` to `Cow<'static, str>` for `category_label`, `band_id`, and `protocol`, fixing silent truncation of custom `port_app_rules` defined in `catalog-overrides.local.json`.
+
+### Added & Changed
+- **Compile-Time Bounded Numeric Primitives & SSOT Limits Catalog (`maint-core::bounds`, `maint-core::config::catalog::limits`)**:
+  - Added zero-dependency `BoundedU32<MIN, MAX>`, `BoundedU64`, `BoundedUsize`, `BoundedI64`, `BoundRange*` SSOT descriptors, and `NonEmptyTrimmed`, alongside unified operational bounds (`LIMIT_API_ROWS`, `LIMIT_LOOKBACK_HOURS_*`, `LIMIT_DIGEST_DAYS`, `LIMIT_LKG_GENERATIONS`, `LIMIT_DEFENDER_CPU_PCT`, `BUS_MAX_*`) and canonical `TIER_*` / `SEVERITY_*` / `EXIT_CODE_*` / `ERROR_CODE_*` registries.
+  - Added `LkgRingStore::in_dir`, `OutPaths::{governance_decisions_jsonl, config_lkg_dir, dedup_edge_cache, telemetry_dir}`, and native `maint_win32::{cached_system_root, cached_program_files_dir, cached_program_files_x86_dir}` (`SHGetKnownFolderPath`) eliminating hardcoded `C:\` fallbacks.
+- **Host-Neutral De-Privatization & Declarative Extensibility**:
+  - Removed personal/vendor-specific literals and defaults (`devtools` from global toolchain probes, `bili_stats_rel`/`BiliSavedStats` -> neutral `saved_stats_rel`/`GatewaySavedStats`, `dev-memory\.venv` hardcoded path, `CCSwitch`/`antigravity.pbprofile`/`restart-mihomo.flag`/`www.baidu.com`/`zh-CN`/`verge-mihomo` from `preset_proxypair`, hardcoded `"ProxyBridge"` logs in `maintd-sys`, vendor-named `clash_exit_grace_ms` -> `upstream_exit_grace_ms`, `magpie_request_archive_*` -> `gateway_request_archive_*`, vendor category strings in `session_reclaim_category_for`, and hardcoded worktree path prefixes in `maint-sessions`).
+  - Added declarative `hint_cmd` on `DomainClassifierRuleSpec` (`domain_hint_cmd_with_rules`) and configurable `active_session_env_vars` on `AgentStorageGovCfg`.
+
 ## [3.2.0] - 2026-12-14
 
 ### Added

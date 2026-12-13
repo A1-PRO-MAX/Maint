@@ -20,7 +20,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-const MAX_HTTP_HDR_BYTES: usize = 16 * 1024;
+const MAX_HTTP_HDR_BYTES: usize = maint_core::config::catalog::BUS_MAX_HTTP_HDR_BYTES;
 
 fn parse_query_param(target: &str, key: &str) -> Option<String> {
     let (_, qs) = target.split_once('?')?;
@@ -107,7 +107,7 @@ fn read_http_request(stream: &mut TcpStream) -> Option<(String, Vec<u8>, bool)> 
             content_len = v.trim().parse::<usize>().unwrap_or(0);
         }
     }
-    const MAX_MCP_BODY_BYTES: usize = 256 * 1024;
+    const MAX_MCP_BODY_BYTES: usize = maint_core::config::catalog::BUS_MAX_MCP_BODY_BYTES;
     if content_len > MAX_MCP_BODY_BYTES {
         return Some((head_txt, Vec::new(), true));
     }

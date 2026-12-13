@@ -572,7 +572,7 @@ pub fn audit_global_context_with_cfg(home: &Path, cg: &ContextGovCfg) -> GlobalC
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
-pub struct BiliSavedStats {
+pub struct GatewaySavedStats {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub folds: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -586,8 +586,8 @@ pub struct BiliSavedStats {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct MagpieMcpAudit {
-    #[serde(rename = "biliSaved")]
-    pub bili_saved: BiliSavedStats,
+    #[serde(rename = "savedStats")]
+    pub saved_stats: GatewaySavedStats,
     #[serde(rename = "mcpSchemaDirCount")]
     pub mcp_schema_dir_count: usize,
     #[serde(rename = "mcpSchemaBytes")]
@@ -650,19 +650,19 @@ fn audit_magpie_and_mcp_with_scan(
         .and_then(|md| maint_core::cached_agent_catalog(md).ok())
         .map(|arc| (*arc).clone())
         .unwrap_or_else(|| maint_core::config::default_agent_catalog_doc().clone());
-    let mut bili_saved = BiliSavedStats::default();
+    let mut saved_stats = GatewaySavedStats::default();
     if !cg.mcp_registry_dir.trim().is_empty() {
         let reg_dir = expand_home_path(cg.mcp_registry_dir.trim(), home);
         for gw in &catalog.gateways {
-            let stats_rel = gw.bili_stats_rel.trim();
+            let stats_rel = gw.saved_stats_rel.trim();
             if stats_rel.is_empty() {
                 continue;
             }
-            let bili_p = reg_dir.join(stats_rel);
-            if let Ok(b) = maint_core::sync::read_json_no_bom::<Value>(&bili_p) {
+            let stats_p = reg_dir.join(stats_rel);
+            if let Ok(b) = maint_core::sync::read_json_no_bom::<Value>(&stats_p) {
                 let gross = val_i64(&b, "gross").unwrap_or(0);
                 let net = val_i64(&b, "net").unwrap_or(0);
-                bili_saved = BiliSavedStats {
+                saved_stats = GatewaySavedStats {
                     folds: Some(val_i64(&b, "folds").unwrap_or(0)),
                     requests: Some(val_i64(&b, "requests").unwrap_or(0)),
                     saved_chars: Some((gross - net).max(0)),
@@ -675,7 +675,7 @@ fn audit_magpie_and_mcp_with_scan(
 
     if !active_cfg {
         return MagpieMcpAudit {
-            bili_saved,
+            saved_stats,
             mcp_schema_dir_count: 0,
             mcp_schema_bytes: 0,
             stale_mcp_dirs: Vec::new(),
@@ -744,7 +744,7 @@ fn audit_magpie_and_mcp_with_scan(
         }
     }
     MagpieMcpAudit {
-        bili_saved,
+        saved_stats,
         mcp_schema_dir_count: dir_cnt,
         mcp_schema_bytes: total_mcp_bytes,
         stale_mcp_dirs: stale_dirs,

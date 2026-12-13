@@ -291,7 +291,7 @@ pub fn invoke_context_audit(
         ),
     ];
     {
-        let gw_folds = mag.bili_saved.folds.unwrap_or(0);
+        let gw_folds = mag.saved_stats.folds.unwrap_or(0);
         let gw_txt = if gw_folds > 0 {
             format!(" ｜ Gateway folds={gw_folds}")
         } else {

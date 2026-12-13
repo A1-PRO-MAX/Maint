@@ -603,20 +603,25 @@ pub(super) struct AutoGcExecCtx<'a> {
 #[cfg(feature = "sqlite-sessions")]
 pub(crate) fn session_reclaim_category_for(rule_id: &str, action_kind: &str) -> String {
     match rule_id {
-        "session.logs_chunks" => "GeminiLogsChunks".to_owned(),
-        "session.transcript_full" => "GeminiTranscriptFull".to_owned(),
-        "session.sysgen_shards" => "GeminiSysGenShards".to_owned(),
-        "session.scratch_targets" => "GeminiScratch".to_owned(),
-        "session.old_bin" => "GeminiOldBin".to_owned(),
-        "session.brain_media" => "GeminiBrainMedia".to_owned(),
-        "session.rollout_logs" | "session.electron_cache" => "ZCodeCacheAndRollout".to_owned(),
+        maint_core::config::catalog::RULE_SESSION_LOGS_CHUNKS => "SessionLogsChunks".to_owned(),
+        maint_core::config::catalog::RULE_SESSION_TRANSCRIPT_FULL => {
+            "SessionTranscriptFull".to_owned()
+        }
+        maint_core::config::catalog::RULE_SESSION_SYSGEN_SHARDS => "SessionSysGenShards".to_owned(),
+        maint_core::config::catalog::RULE_SESSION_SCRATCH_TARGETS => "SessionScratch".to_owned(),
+        maint_core::config::catalog::RULE_SESSION_OLD_BIN => "SessionOldBin".to_owned(),
+        maint_core::config::catalog::RULE_SESSION_BRAIN_MEDIA => "SessionBrainMedia".to_owned(),
+        maint_core::config::catalog::RULE_SESSION_ROLLOUT_LOGS
+        | maint_core::config::catalog::RULE_SESSION_ELECTRON_CACHE => {
+            "SessionCacheAndRollout".to_owned()
+        }
         maint_core::config::catalog::RULE_GATEWAY_REQUEST_ARCHIVE_PRUNE => {
-            "MagpieArchivePrune".to_owned()
+            "GatewayArchivePrune".to_owned()
         }
         maint_core::config::catalog::RULE_SESSION_SUBAGENT_ARTIFACTS => {
             "SubAgentArtifacts".to_owned()
         }
-        maint_core::config::catalog::RULE_SESSION_BRAIN_SCRATCH => "GeminiBrainScratch".to_owned(),
+        maint_core::config::catalog::RULE_SESSION_BRAIN_SCRATCH => "SessionBrainScratch".to_owned(),
         maint_core::config::catalog::RULE_SESSION_ORPHAN_WAL => "OrphanSqliteSidecar".to_owned(),
         maint_core::config::catalog::RULE_SESSION_SUBAGENT_COLD => "SubAgentColdSession".to_owned(),
         _ if action_kind == maint_core::config::catalog::ACTION_KIND_SEAL_COLD_ARCHIVE => {

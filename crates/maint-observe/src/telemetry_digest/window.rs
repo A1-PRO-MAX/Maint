@@ -18,11 +18,12 @@ pub struct ComputedWindowBounds {
 #[must_use]
 pub fn resolve_tz_offset_minutes(cfg: &TelemetryDigestCfg, query: &DigestWindowQuery) -> i32 {
     if let Some(m) = query.tz_offset_minutes {
-        return m.clamp(-720, 840);
+        return maint_core::config::catalog::LIMIT_TZ_OFFSET_MINUTES.clamp(i64::from(m)) as i32;
     }
     match cfg.timezone_mode.trim().to_ascii_lowercase().as_str() {
         "utc" => 0,
-        "offset" => cfg.tz_offset_minutes.unwrap_or(0).clamp(-720, 840),
+        "offset" => maint_core::config::catalog::LIMIT_TZ_OFFSET_MINUTES
+            .clamp(i64::from(cfg.tz_offset_minutes.unwrap_or(0))) as i32,
         _ => maint_win32::query_current_tz_utc_bias_minutes().unwrap_or(0),
     }
 }
@@ -121,7 +122,8 @@ pub fn resolve_digest_window(
                 MaintError::InvalidConfig(format!("invalid fromUtc timestamp `{s}`"))
             })?,
             None => {
-                let d = query.days.unwrap_or(cfg.custom_days).clamp(0.05, 3650.0);
+                let d = maint_core::config::catalog::LIMIT_DIGEST_DAYS
+                    .clamp(query.days.unwrap_or(cfg.custom_days));
                 to_dt - TimeDelta::seconds((d * 86_400.0).round() as i64)
             }
         };
@@ -141,13 +143,13 @@ pub fn resolve_digest_window(
         );
         ("custom".to_owned(), lbl, from_dt, to_dt)
     } else if let Some(hours) = query.hours.filter(|&h| h > 0) {
-        let clamped = hours.clamp(1, 24 * 365);
+        let clamped = maint_core::config::catalog::LIMIT_LOOKBACK_HOURS_365D.clamp(hours);
         let from_dt = now_utc - TimeDelta::hours(clamped);
         let kind = format!("rolling_{clamped}h");
         let lbl = format!("Rolling {clamped}h");
         (kind, lbl, from_dt, now_utc)
     } else if let Some(days) = query.days.filter(|d| d.is_finite() && *d > 0.0) {
-        let clamped = days.clamp(0.05, 3650.0);
+        let clamped = maint_core::config::catalog::LIMIT_DIGEST_DAYS.clamp(days);
         let secs = (clamped * 86_400.0).round() as i64;
         let from_dt = now_utc - TimeDelta::seconds(secs);
         let kind = if (clamped - 7.0).abs() < 1e-6 {
@@ -204,7 +206,7 @@ pub fn resolve_digest_window(
                 now_utc,
             ),
             "custom_days" | "custom" => {
-                let clamped = cfg.custom_days.clamp(0.1, 3650.0);
+                let clamped = maint_core::config::catalog::LIMIT_DIGEST_DAYS.clamp(cfg.custom_days);
                 let secs = (clamped * 86_400.0).round() as i64;
                 (
                     "custom_days".to_owned(),

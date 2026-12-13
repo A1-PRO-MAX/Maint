@@ -243,9 +243,7 @@ fn sample_full_or_quick_parallel(
     } else {
         maint_core::config::catalog::DEFAULT_PDH_FAST_SAMPLE_WINDOW_MS
     };
-    let sys_dir = std::env::var_os("SystemRoot")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::path::PathBuf::from(maint_win32::constants::DEFAULT_SYSTEM_ROOT));
+    let sys_dir = maint_win32::cached_system_root().to_path_buf();
     let nvml_present = sys_dir
         .join(maint_win32::constants::DLL_SYSTEM32_NVML)
         .is_file();

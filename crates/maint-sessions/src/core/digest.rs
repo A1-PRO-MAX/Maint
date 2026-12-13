@@ -365,10 +365,7 @@ pub fn normalize_to_repo_root_with(path_str: &str, cfg: &WorkspaceNormCfg) -> St
     let p_slash = p.replace('\\', "/");
     let low = p_slash.to_ascii_lowercase();
     let worktree_tail = if cfg.worktree_prefixes.is_empty() {
-        low.split_once("/.gemini/antigravity/worktrees/")
-            .or_else(|| low.split_once("/workbuddy/worktrees/"))
-            .or_else(|| low.split_once("/.workbuddy/worktrees/"))
-            .map(|(_, t)| t)
+        low.split_once("/worktrees/").map(|(_, t)| t)
     } else {
         cfg.worktree_prefixes
             .iter()

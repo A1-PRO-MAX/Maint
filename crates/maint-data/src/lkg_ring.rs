@@ -35,11 +35,18 @@ where
 {
     #[must_use]
     pub fn for_out_dir(out_dir: &Path, target_id: &str, max_generations: usize) -> Self {
-        let dir = OutPaths::new(out_dir).state_dir().join("config-lkg");
+        let dir = OutPaths::new(out_dir).config_lkg_dir();
+        Self::in_dir(dir, target_id, max_generations)
+    }
+
+    /// Construct a domain-agnostic LKG ring rooted at any directory.
+    #[must_use]
+    pub fn in_dir(dir: PathBuf, target_id: &str, max_generations: usize) -> Self {
         Self {
             dir,
             target_id: sanitize_target_id(target_id),
-            max_generations: max_generations.clamp(1, 8),
+            max_generations: maint_core::config::catalog::LIMIT_LKG_GENERATIONS
+                .clamp(max_generations),
             _marker: PhantomData,
         }
     }

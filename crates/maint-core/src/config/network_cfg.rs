@@ -183,7 +183,7 @@ impl PortsConfig {
                 exp.clone()
             };
             let band_entry = bands
-                .entry(cls.band_id.to_owned())
+                .entry(cls.band_id.as_ref().to_owned())
                 .or_insert_with(|| BandInfo {
                     range: [1024, 49151],
                     policy: cls.category.default_policy().to_owned(),
@@ -193,7 +193,7 @@ impl PortsConfig {
                 name: label,
                 ports: vec![*port],
                 process: proc_name.clone(),
-                protocol: cls.protocol.to_owned(),
+                protocol: cls.protocol.as_ref().to_owned(),
                 exposure_policy: exp_val.clone(),
                 target_port: None,
             });
@@ -203,8 +203,8 @@ impl PortsConfig {
                     PortRole {
                         port: *port,
                         udp_port: None,
-                        band: cls.band_id.to_owned(),
-                        protocol: cls.protocol.to_owned(),
+                        band: cls.band_id.as_ref().to_owned(),
+                        protocol: cls.protocol.as_ref().to_owned(),
                         exposure_policy: exp_val,
                         owner: proc_name.clone(),
                         configurable: true,
@@ -218,8 +218,8 @@ impl PortsConfig {
                     PortRole {
                         port: *port,
                         udp_port: None,
-                        band: cls.band_id.to_owned(),
-                        protocol: cls.protocol.to_owned(),
+                        band: cls.band_id.as_ref().to_owned(),
+                        protocol: cls.protocol.as_ref().to_owned(),
                         exposure_policy: exp_val,
                         owner: proc_name.clone(),
                         configurable: true,
@@ -253,7 +253,7 @@ impl PortsConfig {
         }
     }
 
-    /// Explicit opt-in preset carrying ProxyBridge + Clash Verge + Antigravity Studio client bindings.
+    /// Explicit opt-in neutral dual-role upstream + bridge relay port template.
     #[must_use]
     pub fn preset_proxypair() -> Self {
         let mut roles = BTreeMap::new();
@@ -265,9 +265,9 @@ impl PortsConfig {
                 band: "coreProxy".to_owned(),
                 protocol: "mixed".to_owned(),
                 exposure_policy: "LoopbackOnly".to_owned(),
-                owner: "verge-mihomo".to_owned(),
+                owner: "proxy-upstream".to_owned(),
                 configurable: true,
-                where_located: Some("Clash Verge".to_owned()),
+                where_located: Some("Configured Proxy Client".to_owned()),
                 note: "Primary local SOCKS5/HTTP mixed upstream".to_owned(),
             },
         );
@@ -279,9 +279,9 @@ impl PortsConfig {
                 band: "bridgeRelay".to_owned(),
                 protocol: "tcp-relay".to_owned(),
                 exposure_policy: "LoopbackOnly".to_owned(),
-                owner: "ProxyBridge_CLI".to_owned(),
+                owner: "proxy-bridge".to_owned(),
                 configurable: true,
-                where_located: Some("antigravity.pbprofile".to_owned()),
+                where_located: Some("default.pbprofile".to_owned()),
                 note: "Transparent WFP redirector local bridge".to_owned(),
             },
         );
@@ -477,11 +477,15 @@ impl PortAppCategory {
 }
 
 /// Result of classifying one observed `(port, process, exposure)` listener.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// Preserves open custom `category_label`, `band_id`, and `protocol` metadata from
+/// `catalog-overrides.local.json` while retaining fast `PortAppCategory` bucket indexing.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PortClassification {
     pub category: PortAppCategory,
-    pub band_id: &'static str,
-    pub protocol: &'static str,
+    pub category_label: std::borrow::Cow<'static, str>,
+    pub band_id: std::borrow::Cow<'static, str>,
+    pub protocol: std::borrow::Cow<'static, str>,
     pub proxy_stack_id: Option<&'static str>,
     pub proxy_stack_label: Option<&'static str>,
 }
@@ -509,14 +513,32 @@ fn classify_port_app_rules_and_fallback(
     port: u16,
     proc_trimmed: &str,
 ) -> PortClassification {
+    use std::borrow::Cow;
     if let Some(ov) = overrides {
         for rule in &ov.port_app_rules {
             let sub = rule.process_substr.trim();
             if !sub.is_empty() && crate::sync::contains_ignore_ascii_case(proc_trimmed, sub) {
+                let cat = PortAppCategory::from_label(&rule.category_id);
+                let cat_label = if rule.category_id.trim().is_empty() {
+                    Cow::Borrowed(cat.as_str())
+                } else {
+                    Cow::Owned(rule.category_id.trim().to_owned())
+                };
+                let band_id = if rule.band_id.trim().is_empty() {
+                    Cow::Borrowed(cat.band_id())
+                } else {
+                    Cow::Owned(rule.band_id.trim().to_owned())
+                };
+                let protocol = if rule.protocol.trim().is_empty() {
+                    Cow::Borrowed("tcp")
+                } else {
+                    Cow::Owned(rule.protocol.trim().to_owned())
+                };
                 return PortClassification {
-                    category: PortAppCategory::from_label(&rule.category_id),
-                    band_id: "localServices",
-                    protocol: "tcp",
+                    category: cat,
+                    category_label: cat_label,
+                    band_id,
+                    protocol,
                     proxy_stack_id: None,
                     proxy_stack_label: None,
                 };
@@ -525,10 +547,12 @@ fn classify_port_app_rules_and_fallback(
     }
     for rule in crate::config::catalog::KNOWN_PORT_APP_RULES {
         if crate::sync::contains_ignore_ascii_case(proc_trimmed, rule.process_substr) {
+            let cat = PortAppCategory::from_label(rule.category_id);
             return PortClassification {
-                category: PortAppCategory::from_label(rule.category_id),
-                band_id: rule.band_id,
-                protocol: rule.protocol,
+                category: cat,
+                category_label: Cow::Borrowed(rule.category_id),
+                band_id: Cow::Borrowed(rule.band_id),
+                protocol: Cow::Borrowed(rule.protocol),
                 proxy_stack_id: None,
                 proxy_stack_label: None,
             };
@@ -538,8 +562,9 @@ fn classify_port_app_rules_and_fallback(
     if port > 0 && port < 1024 {
         return PortClassification {
             category: PortAppCategory::SystemRuntime,
-            band_id: PortAppCategory::SystemRuntime.band_id(),
-            protocol: "tcp",
+            category_label: Cow::Borrowed(PortAppCategory::SystemRuntime.as_str()),
+            band_id: Cow::Borrowed(PortAppCategory::SystemRuntime.band_id()),
+            protocol: Cow::Borrowed("tcp"),
             proxy_stack_id: None,
             proxy_stack_label: None,
         };
@@ -556,8 +581,9 @@ fn classify_port_app_rules_and_fallback(
     };
     PortClassification {
         category: PortAppCategory::LocalService,
-        band_id: PortAppCategory::LocalService.band_id(),
-        protocol,
+        category_label: Cow::Borrowed(PortAppCategory::LocalService.as_str()),
+        band_id: Cow::Borrowed(PortAppCategory::LocalService.band_id()),
+        protocol: Cow::Borrowed(protocol),
         proxy_stack_id: None,
         proxy_stack_label: None,
     }
@@ -632,15 +658,12 @@ pub fn classify_observed_listener_with_overrides(
         };
         return PortClassification {
             category: cat,
-            band_id: cat.band_id(),
-            protocol: if proto.eq_ignore_ascii_case("socks5") {
-                "socks5"
-            } else if proto.eq_ignore_ascii_case("http") {
-                "http"
-            } else if proto.eq_ignore_ascii_case("mixed") {
-                "mixed"
+            category_label: std::borrow::Cow::Borrowed(cat.as_str()),
+            band_id: std::borrow::Cow::Borrowed(cat.band_id()),
+            protocol: if proto.trim().is_empty() {
+                std::borrow::Cow::Borrowed("tcp")
             } else {
-                "tcp"
+                std::borrow::Cow::Owned(proto.trim().to_ascii_lowercase())
             },
             proxy_stack_id: None,
             proxy_stack_label: None,
@@ -673,8 +696,9 @@ pub fn classify_observed_listener(
         };
         return PortClassification {
             category: cat,
-            band_id: cat.band_id(),
-            protocol: spec.default_protocol,
+            category_label: std::borrow::Cow::Borrowed(cat.as_str()),
+            band_id: std::borrow::Cow::Borrowed(cat.band_id()),
+            protocol: std::borrow::Cow::Borrowed(spec.default_protocol),
             proxy_stack_id: Some(spec.id),
             proxy_stack_label: Some(spec.label),
         };
@@ -864,7 +888,7 @@ impl NormalizedPortMap {
                     PortAppCategory::from_label(&rv.band)
                 };
                 let protocol = if rv.protocol.trim().is_empty() {
-                    proto_override(rv.port, cls.protocol)
+                    proto_override(rv.port, cls.protocol.as_ref())
                 } else {
                     rv.protocol.trim().to_owned()
                 };
@@ -903,7 +927,7 @@ impl NormalizedPortMap {
                             PortAppCategory::from_label(band_name)
                         };
                         let protocol = if svc.protocol.trim().is_empty() {
-                            proto_override(sp, cls.protocol)
+                            proto_override(sp, cls.protocol.as_ref())
                         } else {
                             svc.protocol.trim().to_owned()
                         };
@@ -985,8 +1009,8 @@ impl NormalizedPortMap {
                     port: *port,
                     process: proc_name.clone(),
                     category: cls.category,
-                    band: cls.band_id.to_owned(),
-                    protocol: proto_override(*port, cls.protocol),
+                    band: cls.band_id.into_owned(),
+                    protocol: proto_override(*port, cls.protocol.as_ref()),
                     exposure_policy: if exp.is_empty() {
                         "LoopbackOnly".to_owned()
                     } else {
@@ -1262,5 +1286,26 @@ mod tests {
             tpl.roles.get("upstream").map(|r| r.port),
             Some(2080 | 10808)
         ));
+    }
+
+    #[test]
+    fn custom_port_app_rules_preserve_open_category_band_and_protocol() {
+        let mut ov = crate::config::CatalogOverridesDoc::default();
+        ov.port_app_rules
+            .push(crate::config::PortAppRuleOverrideSpec {
+                process_substr: "my-custom-broker".to_owned(),
+                category_id: "EventBroker".to_owned(),
+                band_id: "messagingMesh".to_owned(),
+                protocol: "grpc".to_owned(),
+            });
+        let cls = classify_observed_listener_with_overrides(
+            &ov,
+            9092,
+            "my-custom-broker.exe",
+            "LoopbackOnly",
+        );
+        assert_eq!(cls.category_label.as_ref(), "EventBroker");
+        assert_eq!(cls.band_id.as_ref(), "messagingMesh");
+        assert_eq!(cls.protocol.as_ref(), "grpc");
     }
 }

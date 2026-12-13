@@ -171,7 +171,9 @@ pub(super) fn apply_system_tuning(
             }
         }
         if !excls.is_empty() {
-            let factor = policy.system_tuning.defender_scan_cpu_factor.clamp(10, 50) as u8;
+            let factor = maint_core::config::catalog::LIMIT_DEFENDER_CPU_PCT
+                .clamp(policy.system_tuning.defender_scan_cpu_factor)
+                as u8;
             if let Err(e) = configure_defender_exclusions_and_cpu(&excls, factor) {
                 errors.push(format!("Defender preference update failed: {e}"));
             }

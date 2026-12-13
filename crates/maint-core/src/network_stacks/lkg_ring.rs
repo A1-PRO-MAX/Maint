@@ -221,7 +221,7 @@ impl LkgCompileRing {
         idx.entries.retain(|e| e.generation != generation);
         idx.entries.push(entry.clone());
         idx.entries.sort_by_key(|a| std::cmp::Reverse(a.generation));
-        let cap = keep_max.clamp(1, 20);
+        let cap = crate::config::catalog::LIMIT_LKG_GENERATIONS.clamp(keep_max);
         while idx.entries.len() > cap {
             if let Some(evicted) = idx.entries.pop() {
                 let _ = fs::remove_file(ring_dir.join(&evicted.file_name));

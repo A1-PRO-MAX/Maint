@@ -731,10 +731,7 @@ pub(super) fn quarantine_orphaned_msi_files(
     if plan.quarantine_orphan_msi.is_empty() {
         return;
     }
-    let sys_root = PathBuf::from(
-        std::env::var("SystemRoot")
-            .unwrap_or_else(|_| maint_win32::constants::DEFAULT_SYSTEM_ROOT.to_owned()),
-    );
+    let sys_root = maint_win32::cached_system_root().to_path_buf();
     let registered = maint_win32::collect_registered_msi_packages();
     if registered.is_empty() {
         errors.push("QuarantineOrphanMsi refused: empty active MSI registry".to_owned());

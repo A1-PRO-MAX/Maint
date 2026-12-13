@@ -12,20 +12,19 @@ use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
 /// Canonical governance decision ledger file name under `<out_dir>/logs/`.
-pub const FILE_GOVERNANCE_DECISIONS_JSONL: &str = "governance-decisions.jsonl";
+pub const FILE_GOVERNANCE_DECISIONS_JSONL: &str =
+    maint_core::config::catalog::FILE_GOVERNANCE_DECISIONS_JSONL;
 
 /// Canonical 64-zero genesis hash anchoring the first decision receipt in a fresh ledger.
 pub const GENESIS_HASH: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 
-const MAX_GOVERNANCE_LEDGER_ROWS: usize = 4096;
-const GOVERNANCE_LEDGER_SLACK: usize = 256;
+const MAX_GOVERNANCE_LEDGER_ROWS: usize = maint_core::config::catalog::MAX_GOVERNANCE_LEDGER_ROWS;
+const GOVERNANCE_LEDGER_SLACK: usize = maint_core::config::catalog::GOVERNANCE_LEDGER_SLACK;
 
 /// Resolve `<out_dir>/logs/governance-decisions.jsonl`.
 #[must_use]
 pub fn governance_decisions_path(out_dir: &Path) -> PathBuf {
-    OutPaths::new(out_dir)
-        .logs_dir()
-        .join(FILE_GOVERNANCE_DECISIONS_JSONL)
+    OutPaths::new(out_dir).governance_decisions_jsonl()
 }
 
 /// Sealed linear (non-`Clone`) capability token proving a mutation passed [`GovernanceKernel::authorize`].

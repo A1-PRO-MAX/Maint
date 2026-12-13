@@ -6,6 +6,20 @@
 
 ## [Unreleased]
 
+## [3.3.0] - 2026-12-14
+
+### 问题修复（Fixed）
+- **Linux Miri 浮点容差收敛（`maint-core::stats::ddsketch`）**：将 `ddsketch_merge` 分位数断言改为 `1e-12` 容差比较，彻底消除 Miri 超越函数 1–2 ULP 微扰导致的误报。
+- **修复自定义端口分类元数据截断 Bug（`maint-core::config::network_cfg`）**：将 `PortClassification` 的 `category_label`/`band_id`/`protocol` 升级为 `Cow<'static, str>`，完整保留 `catalog-overrides.local.json` 中自定义 `port_app_rules` 元数据，不再静默回退为 `localServices`/`tcp`。
+
+### 新增能力与架构泛化（Added & Changed）
+- **强类型有界区间库与 SSOT 常量中心（`maint-core::bounds`、`maint-core::config::catalog::limits`）**：
+  - 新增零依赖 `BoundedU32/U64/Usize/I64<MIN, MAX>`、`BoundRange*` 与 `NonEmptyTrimmed`，统一跨 Crate 边界常量（`LIMIT_API_ROWS`、`LIMIT_LOOKBACK_HOURS_*`、`LIMIT_DIGEST_DAYS`、`LIMIT_LKG_GENERATIONS`、`LIMIT_DEFENDER_CPU_PCT`、`BUS_MAX_*`）及 `TIER_*`/`SEVERITY_*`/`EXIT_CODE_*`/`ERROR_CODE_*` 常量表。
+  - 补齐 `LkgRingStore::in_dir`、`OutPaths::{governance_decisions_jsonl, config_lkg_dir, dedup_edge_cache, telemetry_dir}` 与原生 `SHGetKnownFolderPath` 缓存解析（`cached_system_root`/`cached_program_files_dir`/`cached_program_files_x86_dir`），清除硬编码 `C:\` 回退。
+- **全面去私有化与声明式泛化**：
+  - 清除残存的个人/站点/厂商硬编码（移除全局 `devtools`、`bili_stats_rel`/`BiliSavedStats` 中性化为 `saved_stats_rel`/`GatewaySavedStats`、移除 `dev-memory\.venv` 硬编码回退、净化 `preset_proxypair` 中的 `CCSwitch`/`antigravity.pbprofile`/`restart-mihomo.flag`/`www.baidu.com`/`zh-CN`/`verge-mihomo`、`maintd-sys` 日志改用动态 `resolved_bridge_label()`、`clash_exit_grace_ms` → `upstream_exit_grace_ms`、`magpie_request_archive_*` → `gateway_request_archive_*`、`session_reclaim_category_for` 去除厂商前缀、`maint-sessions` worktree 路径通用化）。
+  - 为 `DomainClassifierRuleSpec` 新增声明式 `hint_cmd`（`domain_hint_cmd_with_rules`），为 `AgentStorageGovCfg` 新增可配置 `active_session_env_vars`。
+
 ## [3.2.0] - 2026-12-14
 
 ### 新增能力（Added）

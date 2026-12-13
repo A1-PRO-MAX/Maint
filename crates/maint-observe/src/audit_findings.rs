@@ -1245,12 +1245,10 @@ fn collect_a6_multi_version_dirs(policy: &Policy) -> Vec<AuditFinding> {
         .then(|| rx_pool.get_or_compile(&policy.a6_exclude_dir_regex).ok())
         .flatten();
     let localapp = std::env::var("LOCALAPPDATA").unwrap_or_default();
-    let pf = std::env::var("ProgramFiles")
-        .unwrap_or_else(|_| maint_win32::constants::DEFAULT_PROGRAM_FILES.to_owned());
-    let pf86 = std::env::var("ProgramFiles(x86)")
-        .unwrap_or_else(|_| maint_win32::constants::DEFAULT_PROGRAM_FILES_X86.to_owned());
+    let pf = maint_win32::cached_program_files_dir().to_path_buf();
+    let pf86 = maint_win32::cached_program_files_x86_dir().to_path_buf();
 
-    let mut roots: Vec<(PathBuf, usize)> = vec![(PathBuf::from(pf), 4), (PathBuf::from(pf86), 4)];
+    let mut roots: Vec<(PathBuf, usize)> = vec![(pf, 4), (pf86, 4)];
     if !localapp.is_empty() {
         roots.push((Path::new(&localapp).join("Programs"), 3));
     }

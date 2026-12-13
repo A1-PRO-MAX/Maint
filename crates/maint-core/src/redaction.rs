@@ -881,7 +881,28 @@ pub fn anomaly_domain_with_rules(
 
 #[must_use]
 pub fn domain_hint_cmd(domain: &str) -> String {
+    domain_hint_cmd_with_rules(domain, &[])
+}
+
+/// Resolve CLI diagnostic hint command for `domain`, honoring declarative `hint_cmd` overrides on custom rules first.
+#[must_use]
+pub fn domain_hint_cmd_with_rules(
+    domain: &str,
+    rules: &[crate::config::DomainClassifierRuleSpec],
+) -> String {
     let exe = crate::discovery::maint_exe_display();
+    if let Some(custom) = rules.iter().find_map(|r| {
+        if r.domain.trim().eq_ignore_ascii_case(domain) {
+            r.hint_cmd
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        } else {
+            None
+        }
+    }) {
+        return format!("\"{exe}\" {custom}");
+    }
     let suffix = match domain {
         "MEM" => "report logs --domain MEM --agent-summary",
         "CPU" | "GPU" => "audit --scope Quick --no-wsl --agent-summary",

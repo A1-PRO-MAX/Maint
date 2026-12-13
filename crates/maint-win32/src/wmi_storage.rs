@@ -815,7 +815,8 @@ pub fn configure_defender_exclusions_and_cpu(exclusions: &[String], cpu_factor: 
         unsafe {
             let inner = &mut *cpu_var.Anonymous.Anonymous;
             inner.vt = VT_UI1;
-            inner.Anonymous.bVal = cpu_factor.clamp(10, 50);
+            inner.Anonymous.bVal = maint_core::config::catalog::LIMIT_DEFENDER_CPU_PCT
+                .clamp(u32::from(cpu_factor)) as u8;
         }
         let prop_cpu: Vec<u16> = "ScanAvgCPULoadFactor"
             .encode_utf16()

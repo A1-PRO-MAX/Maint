@@ -9,7 +9,7 @@ pub use orchestrator::{
     build_context_analytics,
 };
 pub use probes::{
-    BiliSavedStats, CONTEXT_SCHEMA_VERSION, DupPluginEntry, GlobalContextAudit, MagpieMcpAudit,
+    CONTEXT_SCHEMA_VERSION, DupPluginEntry, GatewaySavedStats, GlobalContextAudit, MagpieMcpAudit,
     SystemSyncAudit, WorkspaceContextFull, WorkspaceSkillItem, audit_global_context,
     audit_magpie_and_mcp, audit_system_and_gc_state, audit_workspace_context,
 };

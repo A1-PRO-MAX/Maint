@@ -446,7 +446,7 @@
       "calls_cache_dir": "~/.cache/magpie/calls-v15",
       "calls_cache_ext": ".gob",
       "memory_index_json": "~/.config/magpie/memory/index.json",
-      "bili_stats_rel": "",
+      "saved_stats_rel": "",
       "request_archive_dir": "~/.config/magpie/request-archive",
       "bundled_mcp_servers": [],
       "export_ir_enabled": true,

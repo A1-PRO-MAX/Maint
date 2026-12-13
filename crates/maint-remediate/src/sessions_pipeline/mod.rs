@@ -157,19 +157,26 @@ pub(crate) fn run_unified_pipeline_with_backfill(
     } else {
         3
     };
-    let ra_comp_days = if cfg.magpie_request_archive_compact_days > 0 {
-        cfg.magpie_request_archive_compact_days as f64
+    let ra_comp_days = if cfg.gateway_request_archive_compact_days > 0 {
+        cfg.gateway_request_archive_compact_days as f64
     } else {
         3.0
     };
-    let ra_prune_days = if cfg.magpie_request_archive_prune_days > 0 {
-        cfg.magpie_request_archive_prune_days as f64
+    let ra_prune_days = if cfg.gateway_request_archive_prune_days > 0 {
+        cfg.gateway_request_archive_prune_days as f64
     } else {
         14.0
     };
-    // INTEROP_EXTERNAL: external Antigravity IDE host exports active conversation id via ANTIGRAVITY_CONVERSATION_ID.
     let active_conv = std::env::var(maint_core::config::catalog::ENV_MAINT_ACTIVE_CONVERSATION_ID)
-        .or_else(|_| std::env::var("ANTIGRAVITY_CONVERSATION_ID"))
+        .ok()
+        // INTEROP_EXTERNAL: external IDE hosts may export active session id via user-configured `active_session_env_vars`.
+        .or_else(|| {
+            cfg.active_session_env_vars.iter().find_map(|k| {
+                std::env::var(k.trim())
+                    .ok()
+                    .filter(|v| !v.trim().is_empty())
+            })
+        })
         .unwrap_or_default()
         .trim()
         .to_ascii_lowercase();

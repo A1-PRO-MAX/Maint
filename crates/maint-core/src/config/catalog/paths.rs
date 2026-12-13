@@ -1,4 +1,5 @@
 use super::constants::*;
+use super::limits::*;
 use crate::version::SemVer3;
 use std::path::{Path, PathBuf};
 
@@ -464,6 +465,26 @@ impl<'a> OutPaths<'a> {
     #[must_use]
     pub fn runtime_governor_state(self) -> PathBuf {
         self.logs_dir().join(FILE_RUNTIME_GOVERNOR_STATE_JSON)
+    }
+
+    #[must_use]
+    pub fn governance_decisions_jsonl(self) -> PathBuf {
+        self.logs_dir().join(FILE_GOVERNANCE_DECISIONS_JSONL)
+    }
+
+    #[must_use]
+    pub fn config_lkg_dir(self) -> PathBuf {
+        self.state_dir().join(DIR_CONFIG_LKG)
+    }
+
+    #[must_use]
+    pub fn dedup_edge_cache(self) -> PathBuf {
+        self.state_dir().join(FILE_DEDUP_EDGE_CACHE_BLAKE3_BIN)
+    }
+
+    #[must_use]
+    pub fn telemetry_dir(self) -> PathBuf {
+        self.root.join(DIR_TELEMETRY)
     }
 
     #[must_use]
