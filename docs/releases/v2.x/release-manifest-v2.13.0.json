@@ -1,0 +1,392 @@
+{
+  "schema": 1,
+  "version": "2.13.0",
+  "previousVersion": "2.12.0",
+  "releaseDate": "2026-12-13",
+  "generatedAtUtc": "2026-12-13T13:40:12Z",
+  "sourceRange": "v2.12.0..HEAD",
+  "toolchain": "stable-x86_64-pc-windows-gnu",
+  "zeroTest": true,
+  "curatedSummary": "### Added\n- **Zero-Dependency Randomized Property Invariants & `Kani` Formal Verification Harnesses (`maint-core`, `maint-protocol`, `Cargo.toml`)**:\n  - Added `crates/maint-core/src/formal_proofs.rs` and `crates/maint-protocol/tests/property_invariants.rs` implementing 8 deterministic randomized property-based test suites (`MAINT_PROP_CASES`, zero `Cargo.lock` additions) verifying `PathPrefixTrie` fail-closed monotonicity, `redact_text_cow` idempotency & zero raw secret leakage, `ConfigSnapshotCache` monotonic generation, `CircuitBreaker`/`DependencyDag` state-machine & cycle rejection invariants, `utc_time` civil calendar bijection, `bound_mcp_response_payload` byte ceiling, `paginate_mcp_array` partition completeness, and `evaluate_declarative_rule` semantics.\n  - Added 4 `#[cfg(kani)]` bounded model checking proofs (`proof_circuit_breaker_transition_invariants`, `proof_utc_civil_calendar_roundtrip`, `proof_log_storm_guard_bounded_slots`, `proof_declarative_compare_op_determinism`) with workspace `check-cfg = ['cfg(kani)']`.\n- **Hardened Mutation, Miri, Coverage & Structural AST Gates (`.config/mutants.toml`, `.ast-grep/rules/`, `justfile`)**:\n  - Expanded `.config/mutants.toml` to 11 core security/protocol/remediation modules, added `just miri-check`, `just kani-check`, and `just cov-gate`, and added 3 structural `ast-grep` rules (`no-bare-thread-spawn-in-daemons`, `no-hardcoded-drive-letter-in-protocol`, `no-raw-remove-dir-all-in-observe`).",
+  "commits": [
+    {
+      "shortHash": "ddd2cb3",
+      "kind": "docs",
+      "scope": null,
+      "description": "update v2.13.0 changelog and architecture documentation",
+      "breaking": false,
+      "section": "### Documentation"
+    },
+    {
+      "shortHash": "838add9",
+      "kind": "feat",
+      "scope": "verify,gates",
+      "description": "add zero-dep property invariants, Kani formal proofs, and hardened AST/mutants/Miri gates",
+      "breaking": false,
+      "section": "### Added"
+    }
+  ],
+  "changes": {
+    "sinceTag": "v2.12.0",
+    "toRef": "HEAD",
+    "commitCount": 2,
+    "filesChanged": 24,
+    "insertions": 524,
+    "deletions": 25,
+    "areas": [
+      {
+        "area": "maint-core",
+        "files": 2,
+        "insertions": 301,
+        "deletions": 0,
+        "samplePaths": [
+          "crates/maint-core/src/formal_proofs.rs",
+          "crates/maint-core/src/lib.rs"
+        ],
+        "allPaths": [
+          "crates/maint-core/src/formal_proofs.rs",
+          "crates/maint-core/src/lib.rs"
+        ]
+      },
+      {
+        "area": "maint-protocol",
+        "files": 1,
+        "insertions": 127,
+        "deletions": 0,
+        "samplePaths": [
+          "crates/maint-protocol/tests/property_invariants.rs"
+        ],
+        "allPaths": [
+          "crates/maint-protocol/tests/property_invariants.rs"
+        ]
+      },
+      {
+        "area": "docs",
+        "files": 15,
+        "insertions": 41,
+        "deletions": 25,
+        "samplePaths": [
+          "AGENTS.md",
+          "CHANGELOG.md",
+          "CHANGELOG.zh-CN.md",
+          "README.md",
+          "README.zh-CN.md",
+          "docs/README.md"
+        ],
+        "allPaths": [
+          "AGENTS.md",
+          "CHANGELOG.md",
+          "CHANGELOG.zh-CN.md",
+          "README.md",
+          "README.zh-CN.md",
+          "docs/README.md",
+          "docs/README.zh-CN.md",
+          "docs/benchmarking.md",
+          "docs/benchmarking.zh-CN.md",
+          "docs/config-driven-architecture.md",
+          "docs/config-driven-architecture.zh-CN.md",
+          "docs/evolution-and-architecture.md",
+          "docs/evolution-and-architecture.zh-CN.md",
+          "docs/interface-contract-standard.md",
+          "docs/interface-contract-standard.zh-CN.md"
+        ]
+      },
+      {
+        "area": "ci-and-config",
+        "files": 6,
+        "insertions": 55,
+        "deletions": 0,
+        "samplePaths": [
+          ".ast-grep/rules/no-bare-thread-spawn-in-daemons.yml",
+          ".ast-grep/rules/no-hardcoded-drive-letter-in-protocol.yml",
+          ".ast-grep/rules/no-raw-remove-dir-all-in-observe.yml",
+          ".config/mutants.toml",
+          "Cargo.toml",
+          "justfile"
+        ],
+        "allPaths": [
+          ".ast-grep/rules/no-bare-thread-spawn-in-daemons.yml",
+          ".ast-grep/rules/no-hardcoded-drive-letter-in-protocol.yml",
+          ".ast-grep/rules/no-raw-remove-dir-all-in-observe.yml",
+          ".config/mutants.toml",
+          "Cargo.toml",
+          "justfile"
+        ]
+      }
+    ]
+  },
+  "artifacts": [
+    {
+      "name": "maint.exe",
+      "bytes": 9358336,
+      "sha256": "8a8c73b93e90edb3339285fb783b634403c48efa1c81754e8ff231881eadc810",
+      "prevBytes": 9358336,
+      "prevSource": "v2.12.0",
+      "deltaBytes": 0,
+      "deltaPct": 0.0
+    },
+    {
+      "name": "maintd-sys.exe",
+      "bytes": 2241536,
+      "sha256": "da6bd74b5672e5ae2f0450073962230ff62167e1e19533bfec516c75ea4b5807",
+      "prevBytes": 2242048,
+      "prevSource": "v2.12.0",
+      "deltaBytes": -512,
+      "deltaPct": -0.02
+    },
+    {
+      "name": "maintd-user.exe",
+      "bytes": 4021760,
+      "sha256": "ee5d389563035b4d7fbfedee15e6b5e5ff0f62ac27dda00b7b5ea644ab9474a5",
+      "prevBytes": 4022784,
+      "prevSource": "v2.12.0",
+      "deltaBytes": -1024,
+      "deltaPct": -0.03
+    }
+  ],
+  "benchmarks": {
+    "executed": true,
+    "ok": true,
+    "failCount": 0,
+    "warnCount": 7,
+    "note": "mode=Verify, totalMetrics=68",
+    "highlights": [
+      {
+        "layer": "Binary",
+        "metric": "maint.exe",
+        "unit": "B",
+        "baseline": 9215488.0,
+        "current": 9358336.0,
+        "maxSla": 10300000.0,
+        "deltaPct": 1.6,
+        "status": "PASS"
+      },
+      {
+        "layer": "Binary",
+        "metric": "maintd-sys.exe",
+        "unit": "B",
+        "baseline": 2294784.0,
+        "current": 2241536.0,
+        "maxSla": 3480000.0,
+        "deltaPct": -2.3,
+        "status": "PASS"
+      },
+      {
+        "layer": "Binary",
+        "metric": "maintd-user.exe",
+        "unit": "B",
+        "baseline": 4140032.0,
+        "current": 4021760.0,
+        "maxSla": 5200000.0,
+        "deltaPct": -2.9,
+        "status": "PASS"
+      },
+      {
+        "layer": "Micro",
+        "metric": "kernel_walk_dir_visit_sink",
+        "unit": "us",
+        "baseline": 576.15,
+        "current": 1149.6,
+        "maxSla": 3000.0,
+        "deltaPct": 99.5,
+        "status": "WARN"
+      },
+      {
+        "layer": "Micro",
+        "metric": "ops_mcp_control_plane_config_domains",
+        "unit": "us",
+        "baseline": 768.65,
+        "current": 635.4,
+        "maxSla": 3500.0,
+        "deltaPct": -17.3,
+        "status": "PASS"
+      },
+      {
+        "layer": "Micro",
+        "metric": "ops_mcp_observe_inspect_caps",
+        "unit": "us",
+        "baseline": 46018.45,
+        "current": 6831.5,
+        "maxSla": 150000.0,
+        "deltaPct": -85.2,
+        "status": "PASS"
+      },
+      {
+        "layer": "Micro",
+        "metric": "ops_mcp_tools_list_projection",
+        "unit": "us",
+        "baseline": 468.01,
+        "current": 796.83,
+        "maxSla": 2200.0,
+        "deltaPct": 70.3,
+        "status": "WARN"
+      },
+      {
+        "layer": "Micro",
+        "metric": "pdh_sampler_collect_once",
+        "unit": "us",
+        "baseline": 1984.2,
+        "current": 4591.25,
+        "maxSla": 15000.0,
+        "deltaPct": 131.4,
+        "status": "WARN"
+      },
+      {
+        "layer": "Micro",
+        "metric": "policy_overlay_deep_merge",
+        "unit": "us",
+        "baseline": 77.23,
+        "current": 68.91,
+        "maxSla": 500.0,
+        "deltaPct": -10.8,
+        "status": "PASS"
+      },
+      {
+        "layer": "Micro",
+        "metric": "scan_zone_select_interleaved",
+        "unit": "us",
+        "baseline": 2.1,
+        "current": 7.92,
+        "maxSla": 15.0,
+        "deltaPct": 277.1,
+        "status": "WARN"
+      },
+      {
+        "layer": "Micro",
+        "metric": "simd_utf16_ascii_lower_1k",
+        "unit": "us",
+        "baseline": 80.4,
+        "current": 71.05,
+        "maxSla": 400.0,
+        "deltaPct": -11.6,
+        "status": "PASS"
+      },
+      {
+        "layer": "Micro",
+        "metric": "snapshot_processes_soa",
+        "unit": "us",
+        "baseline": 1288.95,
+        "current": 2679.6,
+        "maxSla": 18000.0,
+        "deltaPct": 107.9,
+        "status": "WARN"
+      },
+      {
+        "layer": "SandboxCLI",
+        "metric": "cli_capabilities_jsonl",
+        "unit": "ms",
+        "baseline": 82.26,
+        "current": 125.04,
+        "maxSla": 240.0,
+        "deltaPct": 52.0,
+        "status": "WARN"
+      },
+      {
+        "layer": "SandboxCLI",
+        "metric": "cli_config_domains",
+        "unit": "ms",
+        "baseline": 29.77,
+        "current": 25.91,
+        "maxSla": 180.0,
+        "deltaPct": -13.0,
+        "status": "PASS"
+      },
+      {
+        "layer": "SandboxCLI",
+        "metric": "daemon_user_help_startup",
+        "unit": "ms",
+        "baseline": 10.28,
+        "current": 8.24,
+        "maxSla": 120.0,
+        "deltaPct": -19.8,
+        "status": "PASS"
+      },
+      {
+        "layer": "SandboxCLI",
+        "metric": "sandbox_audit_quick",
+        "unit": "ms",
+        "baseline": 855.31,
+        "current": 777.03,
+        "maxSla": 2000.0,
+        "deltaPct": -9.2,
+        "status": "PASS"
+      },
+      {
+        "layer": "SandboxCLI",
+        "metric": "sandbox_init_discover",
+        "unit": "ms",
+        "baseline": 95.12,
+        "current": 155.12,
+        "maxSla": 900.0,
+        "deltaPct": 63.1,
+        "status": "WARN"
+      },
+      {
+        "layer": "SandboxCLI",
+        "metric": "sandbox_plan_clean",
+        "unit": "ms",
+        "baseline": 270.94,
+        "current": 270.85,
+        "maxSla": 1200.0,
+        "deltaPct": -0.0,
+        "status": "PASS"
+      }
+    ]
+  },
+  "gates": [
+    {
+      "name": "cargo fmt",
+      "command": "cargo fmt --all -- --check",
+      "status": "PASS",
+      "summary": "formatting check passed with zero diffs",
+      "durationMs": 1998
+    },
+    {
+      "name": "cargo clippy (default)",
+      "command": "cargo clippy --workspace --all-targets -- -D warnings",
+      "status": "PASS",
+      "summary": "0 warnings in production profile",
+      "durationMs": 37871
+    },
+    {
+      "name": "cargo clippy (testing)",
+      "command": "cargo clippy --workspace --all-targets --features maint-core/testing -- -D warnings",
+      "status": "PASS",
+      "summary": "0 warnings with testing feature enabled",
+      "durationMs": 212
+    },
+    {
+      "name": "cargo test",
+      "command": "cargo test --workspace --features maint-core/testing",
+      "status": "PASS",
+      "summary": "454 passed, 0 failed, 0 ignored across 19 active suites (30 total test targets)",
+      "durationMs": 92432
+    },
+    {
+      "name": "compat gate",
+      "command": "maint-dev compat gate --format json",
+      "status": "PASS",
+      "summary": "383 files scanned, 0 violations"
+    },
+    {
+      "name": "release binary build",
+      "command": "cargo build --release --locked (-p maint-cli, -p maintd-user, -p maintd-sys)",
+      "status": "PASS",
+      "summary": "built stripped PE32+ release binaries with isolated feature graphs (`--locked`)",
+      "durationMs": 242337
+    },
+    {
+      "name": "PE32+ zero-debug & zero-test",
+      "command": "verify_stripped_pe32_plus + probe_binary_version + verify_clean_prod_binary_surface",
+      "status": "PASS",
+      "summary": "all 3 binaries clean PE32+ with version `2.13.0`, proper UAC manifests, and zero test/dev-ops surface"
+    },
+    {
+      "name": "maint bench (sandbox-only)",
+      "command": "maint bench --sandbox-only",
+      "status": "PASS",
+      "summary": "68 metrics checked (failCount=0, warnCount=7)",
+      "durationMs": 87057
+    }
+  ]
+}

@@ -6,12 +6,18 @@
 
 ## [Unreleased]
 
+## [2.13.0] - 2026-12-13
+
 ### 新增能力（Added）
 - **零外部依赖随机化数学性质测试与 `Kani` 形式化证明套件（`maint-core`、`maint-protocol`、`Cargo.toml`）**：
   - 新增 `crates/maint-core/src/formal_proofs.rs` 与 `crates/maint-protocol/tests/property_invariants.rs`，以零 `Cargo.lock` 依赖膨胀落地 8 组随机化不变量测试（支持 `MAINT_PROP_CASES` 配置），系统验证 `PathPrefixTrie` 防绕过单调性、`redact_text_cow` 幂等与零密钥泄露、`ConfigSnapshotCache` 单调世代、`CircuitBreaker`/`DependencyDag` 状态机与环路拒绝、`utc_time` 历法双射、`bound_mcp_response_payload` 封顶、`paginate_mcp_array` 完整分片与声明式规则求值。
   - 新增 4 个 `#[cfg(kani)]` 有界模型检验符号证明并在工作区 `Cargo.toml` 注册 `check-cfg = ['cfg(kani)']`。
 - **变异测试、Miri、覆盖率与结构化 AST 门禁补强（`.config/mutants.toml`、`.ast-grep/rules/`、`justfile`）**：
   - 将 `.config/mutants.toml` 扩展至 11 个核心安全/协议/修复模块，新增 `just miri-check`、`just kani-check` 与 `just cov-gate`，并新增 3 条结构化 `ast-grep` 规则（`no-bare-thread-spawn-in-daemons`、`no-hardcoded-drive-letter-in-protocol`、`no-raw-remove-dir-all-in-observe`）。
+- **verify,gates**: add zero-dep property invariants, Kani formal proofs, and hardened AST/mutants/Miri gates (`838add9`)
+
+### 文档完善（Documentation）
+- update v2.13.0 changelog and architecture documentation (`ddd2cb3`)
 
 ## [2.12.0] - 2026-12-13
 
