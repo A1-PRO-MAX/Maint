@@ -153,6 +153,7 @@ pub fn severity_rank(sev: &str) -> u8 {
 #[derive(Debug, Clone, Default)]
 pub struct ConstraintRegistry {
     matrix_by_id: FastHashMap<String, GovernanceConstraintSpec>,
+    declarative_rules: Vec<maint_core::config::DeclarativeConstraintRule>,
 }
 
 impl ConstraintRegistry {
@@ -175,7 +176,14 @@ impl ConstraintRegistry {
                 .iter()
                 .map(|c| (c.id.clone(), c.clone()))
                 .collect(),
+            declarative_rules: matrix.declarative_rules.clone(),
         }
+    }
+
+    /// Return configured declarative rules for deterministic `AuditMetricBag` evaluation.
+    #[must_use]
+    pub fn declarative_rules(&self) -> &[maint_core::config::DeclarativeConstraintRule] {
+        &self.declarative_rules
     }
 
     /// Materialize an `AuditConstraintRow` honoring `governance-matrix.json` baseline severity + optional escalation.

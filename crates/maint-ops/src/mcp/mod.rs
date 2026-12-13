@@ -56,7 +56,8 @@ use maint_remediate::dedup::{DedupExecutionMode, DedupOpts, run_dedup_with_sink}
 use maint_remediate::governor::{GovernorOpts, run_runtime_governor};
 use maint_remediate::plan_engine::{
     PlanBuildOpts, PlanTarget, SessionLifecyclePlanOpts, apply_plan_file,
-    build_plan_from_scan_opts, rollback_plan_file, run_session_lifecycle_op,
+    build_plan_from_scan_opts, purge_expired_plan_quarantines, rollback_plan_file,
+    run_session_lifecycle_op,
 };
 use maint_remediate::sessions_pipeline::{
     SessionLifecycleOpts, UnifiedPipelineOpts, run_session_lifecycle_tick, run_unified_pipeline,

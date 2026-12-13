@@ -8,6 +8,14 @@
 //! 4. `config/catalog-overrides.local.json` -> `governance_ssot` (sparse overrides on compiled-in SSOT catalogs)
 //! 5. `<out_dir>/config/third-party-extensions.json` -> `user_extensions` (Medium-IL only; `maintd-sys` never reads)
 
+pub mod contract;
+pub use contract::{
+    ConfigDiffEntry, ContractValidationReport, ContractViolation, check_pointer_contract,
+    compute_json_patch_diff, config_lkg_path, load_config_lkg_snapshot, save_config_lkg_snapshot,
+    validate_catalog_overrides_contract, validate_network_contract,
+    validate_observability_contract, validate_policy_contract,
+};
+
 use crate::config::HomePaths;
 use crate::config::catalog_overrides::CatalogOverridesDoc;
 use crate::config::governance_cfg::{ElevationRegistry, GovernanceMatrix};

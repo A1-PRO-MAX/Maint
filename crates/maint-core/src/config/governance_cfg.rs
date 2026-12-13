@@ -233,6 +233,120 @@ impl ElevationRegistry {
     }
 }
 
+/// Declarative comparison operator for [`DeclarativeConstraintRule`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum CompareOp {
+    Lt,
+    #[default]
+    Lte,
+    Gt,
+    Gte,
+    Eq,
+    Ne,
+}
+
+impl CompareOp {
+    #[must_use]
+    pub fn eval(self, actual: f64, threshold: f64) -> bool {
+        match self {
+            Self::Lt => actual < threshold,
+            Self::Lte => actual <= threshold,
+            Self::Gt => actual > threshold,
+            Self::Gte => actual >= threshold,
+            Self::Eq => (actual - threshold).abs() <= f64::EPSILON,
+            Self::Ne => (actual - threshold).abs() > f64::EPSILON,
+        }
+    }
+
+    #[must_use]
+    pub const fn symbol(self) -> &'static str {
+        match self {
+            Self::Lt => "<",
+            Self::Lte => "<=",
+            Self::Gt => ">",
+            Self::Gte => ">=",
+            Self::Eq => "==",
+            Self::Ne => "!=",
+        }
+    }
+}
+
+/// Declarative governance constraint rule evaluated deterministically against an [`AuditMetricBag`].
+/// Allows extending or tuning host constraints in `catalog-overrides.local.json` without recompiling.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct DeclarativeConstraintRule {
+    pub id: String,
+    pub metric_key: String,
+    pub op: CompareOp,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warn_threshold: Option<f64>,
+    pub fail_threshold: f64,
+    pub severity: String,
+    pub action_tier: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remediation_op_id: Option<String>,
+    pub description: String,
+}
+
+/// Normalized numeric metric bag emitted by the audit runner for declarative rule evaluation.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AuditMetricBag {
+    pub metrics: BTreeMap<String, f64>,
+}
+
+impl AuditMetricBag {
+    pub fn insert(&mut self, key: impl Into<String>, val: f64) {
+        if val.is_finite() {
+            self.metrics.insert(key.into(), val);
+        }
+    }
+
+    #[must_use]
+    pub fn get(&self, key: &str) -> Option<f64> {
+        self.metrics.get(key).copied()
+    }
+}
+
+/// Evaluate a single [`DeclarativeConstraintRule`] against observed metrics.
+/// Returns `None` if `metric_key` is absent from the current scope's bag.
+#[must_use]
+pub fn evaluate_declarative_rule<'a>(
+    bag: &AuditMetricBag,
+    rule: &'a DeclarativeConstraintRule,
+) -> Option<(bool, Option<&'a str>, String)> {
+    let actual = bag.get(rule.metric_key.trim())?;
+    let pass_fail = rule.op.eval(actual, rule.fail_threshold);
+    let pass_warn = rule.warn_threshold.is_none_or(|w| rule.op.eval(actual, w));
+    let pass = pass_fail && pass_warn;
+    let sev = if !pass_fail {
+        Some(if rule.severity.trim().is_empty() {
+            "S2_MEDIUM"
+        } else {
+            rule.severity.trim()
+        })
+    } else if !pass_warn {
+        Some("S1_LOW")
+    } else {
+        None
+    };
+    let rem_tag = rule
+        .remediation_op_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|op| format!(" remediation={op}"))
+        .unwrap_or_default();
+    let detail = format!(
+        "{}={actual:.2} (expected {} {:.2}){rem_tag}",
+        rule.metric_key,
+        rule.op.symbol(),
+        rule.fail_threshold
+    );
+    Some((pass, sev, detail))
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct GovernanceConstraintSpec {
@@ -251,6 +365,12 @@ pub struct GovernanceMatrix {
     #[serde(rename = "severityLevels")]
     pub severity_levels: Vec<serde_json::Value>,
     pub constraints: Vec<GovernanceConstraintSpec>,
+    #[serde(
+        rename = "declarativeRules",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub declarative_rules: Vec<DeclarativeConstraintRule>,
 }
 
 impl GovernanceMatrix {

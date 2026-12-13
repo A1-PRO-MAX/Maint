@@ -100,6 +100,10 @@ pub(super) fn collect_all_candidates(
         collect_sqlite_vacuum_candidate(eff_autogc, out_dir, &mut state);
     }
 
+    if ctx.want_zone(maint_core::rules::ZONE_CACHES_BLINDSPOT) {
+        collect_expired_plan_quarantine_candidates(policy, out_dir, &mut state);
+    }
+
     state.cand_zones = (0..state.candidates.len())
         .map(|idx| {
             if let Some(z) = state.custom_zone_tags.get(&idx) {
@@ -1031,48 +1035,99 @@ fn collect_dormant_and_ecosystem_candidates(
     }
 }
 
+fn collect_expired_plan_quarantine_candidates(
+    policy: &Policy,
+    out_dir: &Path,
+    state: &mut CollectedCandidates,
+) {
+    let ttl_days = policy.clean_behavior.resolved_quarantine_plan_ttl_days();
+    let Ok(rep) = crate::plan_engine::purge_expired_plan_quarantines(out_dir, ttl_days, true)
+    else {
+        return;
+    };
+    for item in rep.items {
+        if item.bytes < 1024 * 1024 {
+            continue;
+        }
+        let p = Path::new(&item.path);
+        let id = state.alloc_id();
+        state.candidates.push(build_candidate(CandidateSpec {
+            id,
+            category: "PlanQuarantine",
+            title: format!("过期清理计划隔离区 ({})", item.plan_id),
+            path: p,
+            total_bytes_for_display: item.bytes,
+            reclaimable_bytes: item.bytes,
+            safe_auto: true,
+            locked: false,
+            reason: format!(
+                "已超过 {} 天回滚保留期（已存放 {:.1} 天，占用 {:.1} MB）",
+                ttl_days, item.age_days, item.mb
+            ),
+            action_kind: ACTION_KIND_REMOVE_DIR,
+            action_meta: json!({
+                "planId": item.plan_id,
+                "ageDays": item.age_days,
+                "ttlDays": ttl_days,
+            }),
+        }));
+    }
+}
+
 #[cfg(feature = "sqlite-sessions")]
 fn collect_sqlite_vacuum_candidate(
     eff_autogc: &AutoGcCfg,
     out_dir: &Path,
     state: &mut CollectedCandidates,
 ) {
-    let ledger_db = maint_sessions::usage_ledger::usage_ledger_db_path(out_dir);
+    let db_targets = [
+        (
+            maint_sessions::usage_ledger::usage_ledger_db_path(out_dir),
+            "SQLite 账本 WAL CheckPoint + VACUUM",
+        ),
+        (
+            maint_core::OutPaths::new(out_dir).sessions_catalog_sqlite(),
+            "SQLite 会话目录 WAL CheckPoint + FTS5 优化",
+        ),
+    ];
     let sql_min_freelist = eff_autogc.resolved_sqlite_vacuum_min_freelist_pct();
     let sql_min_wal = eff_autogc.resolved_sqlite_vacuum_min_wal_bytes();
-    if let Ok(sql_rep) = maint_sessions::sqlite_maint::inspect_and_vacuum_sqlite(
-        &maint_sessions::sqlite_maint::SqliteMaintOpts {
-            db_path: ledger_db.clone(),
-            min_freelist_pct: sql_min_freelist,
-            min_wal_bytes: sql_min_wal,
-            dry_run: true,
-        },
-    ) && (sql_rep.before_freelist_pct >= sql_min_freelist || sql_rep.wal_bytes >= sql_min_wal)
-    {
-        let est_recl = ((sql_rep.before_bytes as f64) * (sql_rep.before_freelist_pct / 100.0))
-            as u64
-            + sql_rep.wal_bytes;
-        let id = state.alloc_id();
-        state.candidates.push(build_candidate(CandidateSpec {
-            id,
-            category: "SqliteVacuum",
-            title: "SQLite 账本 WAL CheckPoint + VACUUM".to_owned(),
-            path: &ledger_db,
-            total_bytes_for_display: sql_rep.before_bytes + sql_rep.wal_bytes,
-            reclaimable_bytes: est_recl.max(1024),
-            safe_auto: true,
-            locked: false,
-            reason: format!(
-                "碎片率 {:.1}%, WAL {:.1} MB, 执行无锁 VACUUM",
-                sql_rep.before_freelist_pct,
-                sql_rep.wal_bytes as f64 / 1_048_576.0
-            ),
-            action_kind: ACTION_KIND_SQLITE_VACUUM,
-            action_meta: json!({
-                "freelistPct": sql_rep.before_freelist_pct,
-                "walBytes": sql_rep.wal_bytes,
-            }),
-        }));
+    for (db_path, title) in db_targets {
+        if let Ok(sql_rep) = maint_sessions::sqlite_maint::inspect_and_vacuum_sqlite(
+            &maint_sessions::sqlite_maint::SqliteMaintOpts {
+                db_path: db_path.clone(),
+                min_freelist_pct: sql_min_freelist,
+                min_wal_bytes: sql_min_wal,
+                dry_run: true,
+            },
+        ) && (sql_rep.before_freelist_pct >= sql_min_freelist
+            || sql_rep.wal_bytes >= sql_min_wal)
+        {
+            let est_recl = ((sql_rep.before_bytes as f64) * (sql_rep.before_freelist_pct / 100.0))
+                as u64
+                + sql_rep.wal_bytes;
+            let id = state.alloc_id();
+            state.candidates.push(build_candidate(CandidateSpec {
+                id,
+                category: "SqliteVacuum",
+                title: title.to_owned(),
+                path: &db_path,
+                total_bytes_for_display: sql_rep.before_bytes + sql_rep.wal_bytes,
+                reclaimable_bytes: est_recl.max(1024),
+                safe_auto: true,
+                locked: false,
+                reason: format!(
+                    "碎片率 {:.1}%, WAL {:.1} MB, 执行无锁增量回收与 VACUUM",
+                    sql_rep.before_freelist_pct,
+                    sql_rep.wal_bytes as f64 / 1_048_576.0
+                ),
+                action_kind: ACTION_KIND_SQLITE_VACUUM,
+                action_meta: json!({
+                    "freelistPct": sql_rep.before_freelist_pct,
+                    "walBytes": sql_rep.wal_bytes,
+                }),
+            }));
+        }
     }
 }
 

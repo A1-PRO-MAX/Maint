@@ -23,8 +23,8 @@ use maint_ops::services::remediate_api::autogc::{AutoGcOpts, run_auto_gc_with_si
 use maint_ops::services::remediate_api::clean::{CleanOpts, run_clean};
 use maint_ops::services::remediate_api::governor::{GovernorOpts, run_runtime_governor};
 use maint_ops::services::remediate_api::plan_engine::{
-    SessionLifecyclePlanOpts, apply_plan_file, build_plan_from_scan, rollback_plan_file,
-    run_session_lifecycle_op,
+    SessionLifecyclePlanOpts, apply_plan_file, build_plan_from_scan,
+    purge_expired_plan_quarantines, rollback_plan_file, run_session_lifecycle_op,
 };
 use maint_ops::services::remediate_api::sessions_pipeline::{
     SessionLifecycleOpts, UnifiedPipelineOpts, run_session_lifecycle_tick, run_unified_pipeline,
@@ -232,6 +232,20 @@ pub(crate) fn run_cli(cli: Box<Cli>) -> anyhow::Result<i32> {
             } else {
                 print_value(&out_val, out_fmt)?;
             }
+            Ok(0)
+        }
+        Cmd::PlanPurge { older_than_days } => {
+            let ttl_days = match older_than_days {
+                Some(d) => d.max(1),
+                None => maint_core::config_plane::global_config_plane_pool()
+                    .snapshot_for(main_dir)
+                    .map_or(7, |s| {
+                        s.policy.clean_behavior.resolved_quarantine_plan_ttl_days()
+                    }),
+            };
+            let eff_dry = g_dry || !g_approve;
+            let rep = purge_expired_plan_quarantines(&out_dir, ttl_days, eff_dry)?;
+            print_value(&serde_json::to_value(rep)?, out_fmt)?;
             Ok(0)
         }
         Cmd::Apply { plan } => {

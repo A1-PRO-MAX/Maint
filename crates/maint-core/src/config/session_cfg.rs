@@ -624,7 +624,7 @@ impl Default for SessionGovernanceCfg {
             capsule_max_chars: 24_000,
             parse_cache_max_entries: 16_384,
             reclaim_quarantine_ttl_days: 14,
-            ledger_retain_days: 0,
+            ledger_retain_days: 30,
             noise_keywords: cat.default_noise_keywords.clone(),
             boilerplate_patterns: cat.default_boilerplate_markers.clone(),
             artifact_prefixes: cat.default_artifact_prefixes.clone(),
@@ -633,6 +633,51 @@ impl Default for SessionGovernanceCfg {
             auto_lifecycle: SessionAutoLifecycleCfg::default(),
             subagent_gc: SubAgentGcCfg::default(),
             adapter_overrides: BTreeMap::new(),
+        }
+    }
+}
+
+/// Host-neutral declarative adapter descriptor for pulling AI token usage CSV/JSONL into `usage-ledger.sqlite`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct UsageCsvAdapterSpec {
+    pub id: String,
+    pub command: String,
+    pub base_args: Vec<String>,
+    pub delimiter: char,
+    pub timestamp_col: String,
+    pub model_col: String,
+    pub agent_col: String,
+    pub input_tokens_col: String,
+    pub output_tokens_col: String,
+    pub cache_read_col: String,
+    pub cache_write_col: String,
+    pub cost_col: String,
+}
+
+impl Default for UsageCsvAdapterSpec {
+    fn default() -> Self {
+        Self::default_generic()
+    }
+}
+
+impl UsageCsvAdapterSpec {
+    /// Host-neutral generic CSV adapter descriptor (command unset until configured by host overlay).
+    #[must_use]
+    pub fn default_generic() -> Self {
+        Self {
+            id: "generic-csv".to_owned(),
+            command: String::new(),
+            base_args: vec!["usage".to_owned(), "--csv".to_owned()],
+            delimiter: ',',
+            timestamp_col: "timestamp".to_owned(),
+            model_col: "model".to_owned(),
+            agent_col: "agent".to_owned(),
+            input_tokens_col: "input_tokens".to_owned(),
+            output_tokens_col: "output_tokens".to_owned(),
+            cache_read_col: "cache_read_tokens".to_owned(),
+            cache_write_col: "cache_write_tokens".to_owned(),
+            cost_col: "cost_usd".to_owned(),
         }
     }
 }

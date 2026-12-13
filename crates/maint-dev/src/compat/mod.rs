@@ -115,6 +115,49 @@ pub const CURRENT_COMPAT_BUDGET: CompatBudgetCeiling = CompatBudgetCeiling {
 /// Single Source of Truth registry for all active temporary compatibility/migration allowances (ratcheted empty at `v0.22.0`).
 pub const COMPAT_REGISTRY: &[CompatEntry] = &[];
 
+/// Scheduled hard-removal sunset items enforced fail-closed once `current_ver >= sunset_ver`
+/// (3-minor-release horizon: `v2.11.0 -> v2.12.0 -> v2.13.0`, hard purge at `v3.0.0`).
+#[derive(Debug, Clone, Copy)]
+pub struct ProtocolSunsetSpec {
+    pub id: &'static str,
+    pub sunset_ver: SemVer3,
+    pub pattern: &'static str,
+    pub target_replacement: &'static str,
+}
+
+pub const PROTOCOL_SUNSET_SCHEDULE: &[ProtocolSunsetSpec] = &[
+    ProtocolSunsetSpec {
+        id: "SUNSET-MCP-2024-11-05",
+        sunset_ver: SemVer3 {
+            major: 3,
+            minor: 0,
+            patch: 0,
+        },
+        pattern: "\"2024-11-05\"",
+        target_replacement: "MCP 2025-11-25 only",
+    },
+    ProtocolSunsetSpec {
+        id: "SUNSET-MCP-2025-03-26",
+        sunset_ver: SemVer3 {
+            major: 3,
+            minor: 0,
+            patch: 0,
+        },
+        pattern: "\"2025-03-26\"",
+        target_replacement: "MCP 2025-11-25 only",
+    },
+    ProtocolSunsetSpec {
+        id: "SUNSET-MAGPIE-CSV-COMPAT",
+        sunset_ver: SemVer3 {
+            major: 3,
+            minor: 0,
+            patch: 0,
+        },
+        pattern: "ingest_magpie_csv",
+        target_replacement: "UsageCsvAdapterSpec generic CSV ledger engine",
+    },
+];
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CompatEntryStatus {
@@ -345,6 +388,23 @@ fn evaluate_compat_workspace_with_spec(
             &allowed_schema,
             &mut accum,
         );
+        for item in PROTOCOL_SUNSET_SCHEDULE {
+            if current_ver >= item.sunset_ver && raw.contains(item.pattern) {
+                accum.metrics.expired_entries += 1;
+                accum.violations.push(CompatViolation {
+                    code: "PROTOCOL_SUNSET_EXPIRED",
+                    dimension: "ProtocolSunset",
+                    file: rel.clone(),
+                    line: 1,
+                    pattern: item.pattern.to_owned(),
+                    message: format!(
+                        "{} expired at v{} (replace with: {})",
+                        item.id, item.sunset_ver, item.target_replacement
+                    ),
+                    remediation: item.target_replacement.to_owned(),
+                });
+            }
+        }
     }
 
     let mut registry = Vec::with_capacity(registry_spec.len());

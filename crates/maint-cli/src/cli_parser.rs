@@ -599,36 +599,49 @@ pub(crate) fn parse_cli_tokens(
     };
 
     if !cmd_spec.subcommands.is_empty() {
-        let Some(second) = rest.get(1) else {
-            return Err(CliParseError::error(format_cmd_help(
-                &[cmd_spec.name],
-                cmd_spec,
-                global_specs,
-            )));
+        let maybe_sub = rest.get(1);
+        let dispatch_sub = if cmd_spec.args.is_empty() {
+            true
+        } else {
+            maybe_sub.is_some_and(|s| {
+                s == "-h"
+                    || s == "--help"
+                    || s == "help"
+                    || find_cmd(cmd_spec.subcommands, s).is_some()
+            })
         };
-        if second == "-h" || second == "--help" || second == "help" {
-            return Err(CliParseError::display_exit_zero(format_cmd_help(
-                &[cmd_spec.name],
-                cmd_spec,
-                global_specs,
-            )));
+        if dispatch_sub {
+            let Some(second) = maybe_sub else {
+                return Err(CliParseError::error(format_cmd_help(
+                    &[cmd_spec.name],
+                    cmd_spec,
+                    global_specs,
+                )));
+            };
+            if second == "-h" || second == "--help" || second == "help" {
+                return Err(CliParseError::display_exit_zero(format_cmd_help(
+                    &[cmd_spec.name],
+                    cmd_spec,
+                    global_specs,
+                )));
+            }
+            let Some(sub_spec) = find_cmd(cmd_spec.subcommands, second) else {
+                return Err(CliParseError::error(format!(
+                    "unrecognized subcommand '{} {second}'",
+                    cmd_spec.name
+                )));
+            };
+            let tail = &rest[2..];
+            if tail.iter().any(|t| t == "-h" || t == "--help") {
+                return Err(CliParseError::display_exit_zero(format_cmd_help(
+                    &[cmd_spec.name, sub_spec.name],
+                    sub_spec,
+                    global_specs,
+                )));
+            }
+            let parsed = parse_leaf_args(tail, sub_spec.args)?;
+            return Ok((globals, cmd_spec.name, Some(sub_spec.name), parsed));
         }
-        let Some(sub_spec) = find_cmd(cmd_spec.subcommands, second) else {
-            return Err(CliParseError::error(format!(
-                "unrecognized subcommand '{} {second}'",
-                cmd_spec.name
-            )));
-        };
-        let tail = &rest[2..];
-        if tail.iter().any(|t| t == "-h" || t == "--help") {
-            return Err(CliParseError::display_exit_zero(format_cmd_help(
-                &[cmd_spec.name, sub_spec.name],
-                sub_spec,
-                global_specs,
-            )));
-        }
-        let parsed = parse_leaf_args(tail, sub_spec.args)?;
-        return Ok((globals, cmd_spec.name, Some(sub_spec.name), parsed));
     }
 
     let tail = &rest[1..];

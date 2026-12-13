@@ -118,14 +118,41 @@ pub fn inspect_and_vacuum_sqlite(opts: &SqliteMaintOpts) -> Result<SqliteMaintRe
     }
 
     let timeout_ms = maint_core::config::catalog::DEFAULT_SQLITE_BUSY_TIMEOUT_MS;
+    // Optimize FTS5 shadow segments when maintaining a catalog DB with `sessions_fts`.
+    let has_sessions_fts: bool = con
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='sessions_fts');",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap_or(0)
+        > 0;
+    if has_sessions_fts {
+        let _ = con.execute_batch("INSERT INTO sessions_fts(sessions_fts) VALUES('optimize');");
+    }
+    let auto_vac_mode: i64 = con
+        .query_row("PRAGMA auto_vacuum;", [], |r| r.get(0))
+        .unwrap_or(0);
     if needs_vacuum {
-        con.execute_batch(&format!(
-            "PRAGMA busy_timeout={timeout_ms}; PRAGMA wal_checkpoint(TRUNCATE); VACUUM; PRAGMA wal_checkpoint(TRUNCATE);"
-        ))?;
+        let sql = if auto_vac_mode != 2 {
+            format!(
+                "PRAGMA busy_timeout={timeout_ms}; PRAGMA auto_vacuum=INCREMENTAL; PRAGMA wal_checkpoint(TRUNCATE); VACUUM; PRAGMA wal_checkpoint(TRUNCATE);"
+            )
+        } else {
+            format!(
+                "PRAGMA busy_timeout={timeout_ms}; PRAGMA wal_checkpoint(TRUNCATE); PRAGMA incremental_vacuum(1024); VACUUM; PRAGMA wal_checkpoint(TRUNCATE);"
+            )
+        };
+        con.execute_batch(&sql)?;
     } else {
-        con.execute_batch(&format!(
-            "PRAGMA busy_timeout={timeout_ms}; PRAGMA wal_checkpoint(TRUNCATE);"
-        ))?;
+        let sql = if auto_vac_mode == 2 {
+            format!(
+                "PRAGMA busy_timeout={timeout_ms}; PRAGMA incremental_vacuum(512); PRAGMA wal_checkpoint(TRUNCATE);"
+            )
+        } else {
+            format!("PRAGMA busy_timeout={timeout_ms}; PRAGMA wal_checkpoint(TRUNCATE);")
+        };
+        con.execute_batch(&sql)?;
     }
     let (after_bytes, after_wal_bytes, after_pct) = read_db_metrics(&con, &opts.db_path)?;
     let reclaimed_bytes = before_bytes

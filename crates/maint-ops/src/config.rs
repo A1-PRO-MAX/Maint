@@ -68,10 +68,30 @@ pub fn validate_merged_target(
                     });
                 }
             }
+            let c_rep = maint_core::config_plane::validate_policy_contract(&next);
+            if !c_rep.ok {
+                let first = c_rep
+                    .violations
+                    .iter()
+                    .find(|v| v.severity == "ERROR")
+                    .map(|v| format!("{}: {}", v.pointer, v.message))
+                    .unwrap_or_else(|| "policy contract validation failed".to_owned());
+                return Err(MaintError::InvalidConfig(first));
+            }
         }
         ConfigTargetKind::Network => {
             let next: NetworkConfig = maint_core::config::parse_json_value(merged)?;
             next.validate()?;
+            let c_rep = maint_core::config_plane::validate_network_contract(&next);
+            if !c_rep.ok {
+                let first = c_rep
+                    .violations
+                    .iter()
+                    .find(|v| v.severity == "ERROR")
+                    .map(|v| format!("{}: {}", v.pointer, v.message))
+                    .unwrap_or_else(|| "network contract validation failed".to_owned());
+                return Err(MaintError::InvalidConfig(first));
+            }
             let mut seen_ports = BTreeSet::new();
             for (name, role) in &next.ports.roles {
                 if role.port > 0 && !seen_ports.insert(role.port) {
@@ -112,9 +132,36 @@ pub fn validate_merged_target(
         ConfigTargetKind::LoggingPolicy => {
             let next: LoggingPolicy = maint_core::config::parse_json_value(merged)?;
             next.validate()?;
+            let c_rep = maint_core::config_plane::validate_observability_contract(&next);
+            if !c_rep.ok {
+                let first = c_rep
+                    .violations
+                    .iter()
+                    .find(|v| v.severity == "ERROR")
+                    .map(|v| format!("{}: {}", v.pointer, v.message))
+                    .unwrap_or_else(|| "observability contract validation failed".to_owned());
+                return Err(MaintError::InvalidConfig(first));
+            }
         }
         ConfigTargetKind::CatalogOverrides => {
             let next: CatalogOverridesDoc = maint_core::config::parse_json_value(merged)?;
+            let c_rep = maint_core::config_plane::validate_catalog_overrides_contract(&next);
+            if !c_rep.ok {
+                let first = c_rep
+                    .violations
+                    .iter()
+                    .find(|v| v.severity == "ERROR")
+                    .map(|v| format!("{}: {}", v.pointer, v.message))
+                    .unwrap_or_else(|| "catalog-overrides contract validation failed".to_owned());
+                return Err(MaintError::InvalidConfig(first));
+            }
+            if let Some(ref gm) = next.governance_matrix {
+                let bind_errs =
+                    maint_protocol::validate_declarative_rule_bindings(&gm.declarative_rules);
+                if let Some(first) = bind_errs.first() {
+                    return Err(MaintError::InvalidConfig(first.clone()));
+                }
+            }
             let eff_cat = next.apply_to_agent_catalog();
             for ad in &eff_cat.adapters {
                 if ad.id.trim().is_empty() {
@@ -796,6 +843,8 @@ pub fn config_patch_or_set(req: ConfigPatchReq<'_>) -> Result<Value> {
             write_atomic_utf8(&base_p, &format!("{pretty}\n"))?;
         }
         invalidate_target_cache(main_dir, target, &base_p);
+        let _ =
+            maint_core::config_plane::save_config_lkg_snapshot(&out_dir, target.id(), &next_eff);
         record_config_mutation_event(
             main_dir,
             &out_dir,
@@ -817,6 +866,7 @@ pub fn config_patch_or_set(req: ConfigPatchReq<'_>) -> Result<Value> {
         "localOverlayPath": local_p.display().to_string(),
         "diffCount": diffs.len(),
         "diffs": diffs,
+        "patchDiffs": maint_core::config_plane::compute_json_patch_diff(&prev_eff, &next_eff),
     }))
 }
 

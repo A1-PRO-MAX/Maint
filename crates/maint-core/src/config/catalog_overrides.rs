@@ -1,5 +1,6 @@
 use crate::config::governance_cfg::{
-    ElevationRegistry, ElevationTiers, GovernanceConstraintSpec, GovernanceMatrix,
+    DeclarativeConstraintRule, ElevationRegistry, ElevationTiers, GovernanceConstraintSpec,
+    GovernanceMatrix,
 };
 use crate::config::policy::AgentAdapterSpec;
 use crate::config::session_cfg::{
@@ -62,6 +63,12 @@ pub struct ToolchainProbeSpec {
 #[serde(default)]
 pub struct GovernanceMatrixOverrideCfg {
     pub constraints: Vec<GovernanceConstraintSpec>,
+    #[serde(
+        rename = "declarativeRules",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub declarative_rules: Vec<DeclarativeConstraintRule>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -225,6 +232,17 @@ impl CatalogOverridesDoc {
                     *slot = c.clone();
                 } else {
                     matrix.constraints.push(c.clone());
+                }
+            }
+            for dr in &ov.declarative_rules {
+                if let Some(slot) = matrix
+                    .declarative_rules
+                    .iter_mut()
+                    .find(|x| x.id.eq_ignore_ascii_case(&dr.id))
+                {
+                    *slot = dr.clone();
+                } else {
+                    matrix.declarative_rules.push(dr.clone());
                 }
             }
         }

@@ -2,9 +2,15 @@
 //! MCP 2.0 clustered tool/resource projections, Open Bus HTTP/SSE/Named-Pipe route contracts,
 //! CloudEvents v1.0 type catalog, and the unified Operation IR & Service Envelope SSOT.
 
+pub mod governance_ir;
 pub mod mcp_contract;
 pub mod open_bus_contract;
 pub mod operation_ir;
+
+pub use governance_ir::{
+    AuditMetricBag, CompareOp, DeclarativeConstraintRule, evaluate_declarative_rule,
+    validate_declarative_rule_bindings,
+};
 
 pub use mcp_contract::{
     ALL_MCP_CLUSTERS, MAX_MCP_RESPONSE_BYTES, MAX_MCP_STDIO_LINE_BYTES, MCP_TOOL_CATALOG,

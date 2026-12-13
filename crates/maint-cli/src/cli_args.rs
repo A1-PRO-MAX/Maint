@@ -139,14 +139,19 @@ pub(crate) static ROOT_SUBCOMMANDS: &[CmdSpec] = &[
     },
     CmdSpec {
         name: "plan",
-        about: "Generate a fingerprinted, short-TTL remediation plan JSON without mutating files",
+        about: "Generate a fingerprinted, short-TTL remediation plan JSON without mutating files (or `plan purge` expired quarantines)",
         args: &[
             ArgSpec::enum_val("target", &["clean", "autogc", "dedup", "sessions", "all"]),
             ArgSpec::csv("categories", "CATEGORIES"),
             ArgSpec::val("out", "OUT"),
             ArgSpec::val("max-temp-days", "MAX_TEMP_DAYS"),
         ],
-        subcommands: &[],
+        subcommands: &[CmdSpec {
+            name: "purge",
+            about: "Inspect or purge expired `plan-*` quarantine directories older than retention TTL (dry-run unless --approve)",
+            args: &[ArgSpec::val("older-than-days", "DAYS")],
+            subcommands: &[],
+        }],
     },
     CmdSpec {
         name: "apply",
@@ -970,6 +975,9 @@ fn build_cmd(root: &str, sub: Option<&str>, a: &ParsedArgs) -> Result<Cmd, CliPa
         ("schema", None) => Ok(Cmd::Schema {
             command: a.opt_pos(0),
         }),
+        ("plan", Some("purge")) => Ok(Cmd::PlanPurge {
+            older_than_days: a.opt_parse("older-than-days")?,
+        }),
         ("plan", None) => Ok(Cmd::Plan {
             target: a.enum_or("target", PlanTarget::Clean, parse_plan_target)?,
             categories: a.vec("categories"),
@@ -1561,6 +1569,9 @@ pub(crate) enum Cmd {
         categories: Vec<String>,
         out: Option<PathBuf>,
         max_temp_days: Option<i64>,
+    },
+    PlanPurge {
+        older_than_days: Option<u32>,
     },
     Apply {
         plan: PathBuf,

@@ -225,7 +225,20 @@ pub fn now_unix_secs() -> f64 {
         .unwrap_or(0.0)
 }
 
-/// Spawn configured usage CLI (e.g. `magpie.com usage --csv`) cleanly with bounded timeout and UTF-8 capture.
+/// Pull usage CSV using a host-neutral declarative [`maint_core::config::UsageCsvAdapterSpec`].
+#[must_use]
+pub fn pull_usage_csv_with_adapter(
+    spec: &maint_core::config::UsageCsvAdapterSpec,
+    window: &str,
+    timeout_sec: f64,
+) -> String {
+    if spec.command.trim().is_empty() {
+        return String::new();
+    }
+    pull_usage_csv_with_args(spec.command.trim(), &spec.base_args, window, timeout_sec)
+}
+
+/// Spawn configured usage CLI cleanly with bounded timeout and UTF-8 capture.
 #[must_use]
 pub fn pull_usage_csv_with_args(
     magpie_bin: &str,

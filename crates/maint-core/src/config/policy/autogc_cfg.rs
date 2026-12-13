@@ -163,6 +163,22 @@ pub struct CleanBehaviorCfg {
     pub empty_recycle_bin_min_mb: u64,
     pub coordinate_update_services: bool,
     pub skip_dirs: Vec<String>,
+    /// Retention TTL in days for expired `plan-*` quarantine directories (default: 7, min: 1).
+    pub quarantine_plan_ttl_days: u32,
+    /// Soft ceiling (MiB) for total `<out_dir>/quarantine` footprint before audit warns (default: 2048).
+    pub quarantine_max_total_mb: u64,
+}
+
+impl CleanBehaviorCfg {
+    #[must_use]
+    pub fn resolved_quarantine_plan_ttl_days(&self) -> u32 {
+        self.quarantine_plan_ttl_days.max(1)
+    }
+
+    #[must_use]
+    pub fn resolved_quarantine_max_total_mb(&self) -> u64 {
+        self.quarantine_max_total_mb.max(128)
+    }
 }
 
 impl Default for CleanBehaviorCfg {
@@ -173,6 +189,8 @@ impl Default for CleanBehaviorCfg {
             empty_recycle_bin_min_mb: 1024,
             coordinate_update_services: true,
             skip_dirs: Vec::new(),
+            quarantine_plan_ttl_days: 7,
+            quarantine_max_total_mb: 2048,
         }
     }
 }

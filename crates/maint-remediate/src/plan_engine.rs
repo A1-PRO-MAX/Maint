@@ -1176,6 +1176,193 @@ pub fn run_session_lifecycle_op(opts: &SessionLifecyclePlanOpts<'_>) -> Result<V
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuarantinePurgeItem {
+    pub plan_id: String,
+    pub path: String,
+    pub age_days: f64,
+    pub bytes: u64,
+    pub mb: f64,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuarantinePurgeReport {
+    pub ok: bool,
+    pub dry_run: bool,
+    pub ttl_days: u32,
+    pub scanned_plans: usize,
+    pub eligible_plans: usize,
+    pub purged_plans: usize,
+    pub skipped_active_plans: usize,
+    pub reclaimed_bytes: u64,
+    pub reclaimed_mb: f64,
+    pub remaining_bytes: u64,
+    pub remaining_mb: f64,
+    pub items: Vec<QuarantinePurgeItem>,
+}
+
+fn dir_size_bytes_bounded(root: &Path, max_entries: usize) -> u64 {
+    let mut total = 0u64;
+    let mut visited = 0usize;
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(rd) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for ent in rd.flatten() {
+            visited += 1;
+            if visited > max_entries {
+                return total;
+            }
+            let Ok(ft) = ent.file_type() else {
+                continue;
+            };
+            if ft.is_symlink() {
+                continue;
+            }
+            if ft.is_dir() {
+                stack.push(ent.path());
+            } else if let Ok(meta) = ent.metadata() {
+                total = total.saturating_add(meta.len());
+            }
+        }
+    }
+    total
+}
+
+/// Measure total `plan-*` quarantine directory count and size in bytes under `<out_dir>/quarantine`.
+#[must_use]
+pub fn measure_quarantine_usage(out_dir: &Path) -> (usize, u64) {
+    let q_base = OutPaths::new(out_dir).quarantine_dir();
+    let Ok(rd) = fs::read_dir(&q_base) else {
+        return (0, 0);
+    };
+    let mut count = 0usize;
+    let mut total = 0u64;
+    for ent in rd.flatten() {
+        let Ok(meta) = ent.metadata() else {
+            continue;
+        };
+        if !meta.is_dir() {
+            continue;
+        }
+        count += 1;
+        total = total.saturating_add(dir_size_bytes_bounded(&ent.path(), 200_000));
+    }
+    (count, total)
+}
+
+/// Inspect or purge expired `plan-*` quarantine directories older than `ttl_days` (min 1 day).
+/// Never removes directories younger than `ttl_days` or with an active rollback receipt younger than 30 minutes.
+pub fn purge_expired_plan_quarantines(
+    out_dir: &Path,
+    ttl_days: u32,
+    dry_run: bool,
+) -> Result<QuarantinePurgeReport> {
+    let eff_ttl_days = ttl_days.max(1);
+    let keep_secs = u64::from(eff_ttl_days) * 86_400;
+    let q_base = OutPaths::new(out_dir).quarantine_dir();
+    let mut scanned = 0usize;
+    let mut eligible = 0usize;
+    let mut purged = 0usize;
+    let mut skipped_active = 0usize;
+    let mut reclaimed_bytes = 0u64;
+    let mut remaining_bytes = 0u64;
+    let mut items = Vec::new();
+
+    if let Ok(rd) = fs::read_dir(&q_base) {
+        let mut entries: Vec<_> = rd.flatten().collect();
+        entries.sort_by_key(|e| e.file_name());
+        for ent in entries {
+            let name = ent.file_name().to_string_lossy().into_owned();
+            if !name.starts_with("plan-") {
+                continue;
+            }
+            let p = ent.path();
+            let Ok(meta) = ent.metadata() else {
+                continue;
+            };
+            if !meta.is_dir() {
+                continue;
+            }
+            scanned += 1;
+            let bytes = dir_size_bytes_bounded(&p, 200_000);
+            let receipt_mt = p
+                .join(FILE_ROLLBACK_JSON)
+                .metadata()
+                .ok()
+                .and_then(|m| m.modified().ok());
+            let ref_mt = receipt_mt.or_else(|| meta.modified().ok());
+            let age_secs = ref_mt
+                .and_then(|t| t.elapsed().ok())
+                .map_or(0, |d| d.as_secs());
+            let age_days = maint_core::math::round_n(age_secs as f64 / 86_400.0, 2);
+
+            // Fail-closed guard: protect active 30m rollback window and anything younger than TTL.
+            if age_secs < keep_secs || age_secs < (DEFAULT_TTL_MINUTES as u64) * 60 {
+                skipped_active += 1;
+                remaining_bytes = remaining_bytes.saturating_add(bytes);
+                continue;
+            }
+            eligible += 1;
+            let status = if dry_run {
+                remaining_bytes = remaining_bytes.saturating_add(bytes);
+                "DRYRUN_WOULD_PURGE".to_owned()
+            } else {
+                match fs::remove_dir_all(&p) {
+                    Ok(()) => {
+                        purged += 1;
+                        reclaimed_bytes = reclaimed_bytes.saturating_add(bytes);
+                        "PURGED".to_owned()
+                    }
+                    Err(e) => {
+                        remaining_bytes = remaining_bytes.saturating_add(bytes);
+                        format!("ERROR:{e}")
+                    }
+                }
+            };
+            items.push(QuarantinePurgeItem {
+                plan_id: name,
+                path: p.display().to_string(),
+                age_days,
+                bytes,
+                mb: maint_core::math::round_n(bytes as f64 / 1_048_576.0, 2),
+                status,
+            });
+        }
+    }
+
+    Ok(QuarantinePurgeReport {
+        ok: true,
+        dry_run,
+        ttl_days: eff_ttl_days,
+        scanned_plans: scanned,
+        eligible_plans: eligible,
+        purged_plans: purged,
+        skipped_active_plans: skipped_active,
+        reclaimed_bytes: if dry_run {
+            items.iter().map(|i| i.bytes).sum()
+        } else {
+            reclaimed_bytes
+        },
+        reclaimed_mb: maint_core::math::round_n(
+            (if dry_run {
+                items.iter().map(|i| i.bytes).sum::<u64>()
+            } else {
+                reclaimed_bytes
+            }) as f64
+                / 1_048_576.0,
+            2,
+        ),
+        remaining_bytes,
+        remaining_mb: maint_core::math::round_n(remaining_bytes as f64 / 1_048_576.0, 2),
+        items,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1337,5 +1524,32 @@ mod tests {
         assert!(!ok_file.exists());
         assert!(locked_file.is_file());
         drop(hold);
+    }
+
+    #[test]
+    fn purge_expired_plan_quarantines_respects_ttl_and_dry_run() {
+        let Ok(td) = tempfile::tempdir() else {
+            return;
+        };
+        let q_base = OutPaths::new(td.path()).quarantine_dir();
+        let fresh = q_base.join("plan-fresh-1");
+        assert!(fs::create_dir_all(&fresh).is_ok());
+        assert!(fs::write(fresh.join("payload.bin"), vec![0u8; 4096]).is_ok());
+
+        // Fresh directory is younger than 1 day -> must be skipped even with dry_run=false.
+        let rep = purge_expired_plan_quarantines(td.path(), 1, false);
+        assert!(rep.is_ok(), "purge failed: {rep:?}");
+        if let Ok(r) = rep {
+            assert_eq!(r.scanned_plans, 1);
+            assert_eq!(r.eligible_plans, 0);
+            assert_eq!(r.purged_plans, 0);
+            assert_eq!(r.skipped_active_plans, 1);
+            assert!(r.remaining_bytes >= 4096);
+        }
+        assert!(fresh.is_dir());
+
+        let (cnt, bytes) = measure_quarantine_usage(td.path());
+        assert_eq!(cnt, 1);
+        assert!(bytes >= 4096);
     }
 }

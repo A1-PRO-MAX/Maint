@@ -735,6 +735,41 @@ pub(super) fn evaluate_audit_constraints(input: &AuditEvalInput<'_>) -> Vec<Audi
         );
     }
 
+    // Evaluate declarative custom governance rules from `catalog-overrides.local.json` (`RuleEvalIR`).
+    if !registry.declarative_rules().is_empty() {
+        let mut bag = maint_core::config::AuditMetricBag::default();
+        bag.insert("disk.system_free_gb", c_free);
+        bag.insert("mem.commit_pct", os_mem.commit_pct);
+        bag.insert("mem.non_paged_gb", os_mem.non_paged_gb);
+        bag.insert("mem.used_gb", os_mem.used_gb);
+        bag.insert("mem.standby_gb", mc_delta.standby_gb);
+        bag.insert("mem.ghost_commit_count", ghost_commits.len() as f64);
+        bag.insert("mem.handle_leak_count", handle_leaks.len() as f64);
+        bag.insert("agent.mcp_count", mcp_cnt as f64);
+        bag.insert("agent.llm_count", llm_cnt as f64);
+        bag.insert("wsl.vmmem_priv_mb", vmmem_priv_mb);
+        bag.insert("log.warn_error_count", log_an.warn_error_count as f64);
+        bag.insert("log.budget_used_pct", log_an.log_health.budget_used_pct);
+        for rule in registry.declarative_rules() {
+            if let Some((pass, sev, detail)) =
+                maint_core::config::evaluate_declarative_rule(&bag, rule)
+            {
+                let tier = maint_core::config::ActionTier::parse_flex(&rule.action_tier).as_str();
+                constraints.push(AuditConstraintRow {
+                    id: rule.id.clone(),
+                    pass,
+                    sev: if pass {
+                        std::borrow::Cow::Borrowed("S0_INFO")
+                    } else {
+                        std::borrow::Cow::Owned(sev.unwrap_or("S2_MEDIUM").to_owned())
+                    },
+                    tier: std::borrow::Cow::Borrowed(tier),
+                    detail,
+                });
+            }
+        }
+    }
+
     constraints
 }
 

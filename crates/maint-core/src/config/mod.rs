@@ -21,8 +21,9 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 pub use governance_cfg::{
-    ActionTier, DocsContractCfg, ElevationRegistry, ElevationTaskEntry, ElevationTiers,
-    GovernanceConstraintSpec, GovernanceMatrix,
+    ActionTier, AuditMetricBag, CompareOp, DeclarativeConstraintRule, DocsContractCfg,
+    ElevationRegistry, ElevationTaskEntry, ElevationTiers, GovernanceConstraintSpec,
+    GovernanceMatrix, evaluate_declarative_rule,
 };
 pub use logging_cfg::{
     ComponentRotationCfg, DistillCfg, DomainClassifierRuleSpec, ExternalReadOnlySourceSpec,
@@ -77,8 +78,8 @@ pub use session_cfg::{
     AdapterOverrideSpec, AgentCatalogDoc, AgentParserSpec, AgentTierPolicySpec, ArchiveVaultCfg,
     GatewayInteropProfileCfg, ProtobufWireMapSpec, ReclaimRuleOverrideSpec,
     SessionAutoLifecycleCfg, SessionGovernanceCfg, SessionLifecyclePreset, SessionReclaimRuleSpec,
-    SqliteSessionQuerySpec, SubAgentGcCfg, default_agent_catalog_doc, load_agent_catalog_doc,
-    validate_readonly_select_sql,
+    SqliteSessionQuerySpec, SubAgentGcCfg, UsageCsvAdapterSpec, default_agent_catalog_doc,
+    load_agent_catalog_doc, validate_readonly_select_sql,
 };
 pub use telemetry_cfg::{
     DEFAULT_DIGEST_PIPE_NAME, DEFAULT_DIGEST_SSE_BIND, DEFAULT_DIGEST_SSE_PORT, DigestPushCfg,

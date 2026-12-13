@@ -614,6 +614,36 @@ pub fn invoke_maint_log_retention(
                     saved_bytes += sz;
                 }
             }
+            // Reclaim stale (>30d) one-shot historical migration backup artifacts under analytics/ & reports/.
+            let op = maint_core::OutPaths::new(base_out);
+            for dir in [op.analytics_dir(), op.reports_dir()] {
+                let Ok(rd) = std::fs::read_dir(&dir) else {
+                    continue;
+                };
+                for ent in rd.flatten() {
+                    let name = ent.file_name().to_string_lossy().into_owned();
+                    let low = name.to_ascii_lowercase();
+                    if !(low.ends_with(".migrated.bak")
+                        || (low.contains(".v0.") && low.ends_with(".bak")))
+                    {
+                        continue;
+                    }
+                    let Ok(meta) = ent.metadata() else {
+                        continue;
+                    };
+                    if !meta.is_file() {
+                        continue;
+                    }
+                    let expired = meta
+                        .modified()
+                        .map(|t| (now_utc - UtcTimestamp::from(t)).num_seconds() > 30 * 86_400)
+                        .unwrap_or(false);
+                    if expired && std::fs::remove_file(ent.path()).is_ok() {
+                        reclaimed += 1;
+                        saved_bytes += meta.len();
+                    }
+                }
+            }
         }
 
         Ok(())

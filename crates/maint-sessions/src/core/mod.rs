@@ -14,7 +14,7 @@ pub use redact::{
 };
 
 #[cfg(feature = "sqlite-sessions")]
-pub const SQLITE_WAL_PRAGMAS: &str = "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY; PRAGMA cache_size=-16384;";
+pub const SQLITE_WAL_PRAGMAS: &str = "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY; PRAGMA cache_size=-16384; PRAGMA auto_vacuum=INCREMENTAL;";
 
 #[cfg(feature = "sqlite-sessions")]
 /// Open an existing SQLite database in read-only, no-mutex mode with a bounded busy timeout and read cache pragmas.

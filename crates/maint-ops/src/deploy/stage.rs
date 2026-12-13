@@ -459,6 +459,9 @@ pub(super) fn stage_docs_configs_and_ledger(
     if opts.target_home.join("tests").is_dir() {
         remove_dirs.push("tests".to_owned());
     }
+    if opts.target_home.join(catalog::FILE_CHANGELOG_MD).is_file() {
+        remove_files.push(catalog::FILE_CHANGELOG_MD.to_owned());
+    }
     if let Ok(rd) = fs::read_dir(opts.target_home.join(catalog::REL_BIN_DIR)) {
         for ent in rd.flatten() {
             let name = ent.file_name().to_string_lossy().into_owned();

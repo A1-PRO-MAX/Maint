@@ -470,6 +470,7 @@ impl PushBusRuntime {
         let shared = Arc::clone(&self.shared);
         if std::thread::Builder::new()
             .name("maint-digest-bg".to_owned())
+            .stack_size(512 * 1024)
             .spawn(move || {
                 Self::refresh_digest_shared(&shared, &cfg, true, reason);
                 shared
@@ -573,6 +574,7 @@ impl PushBusRuntime {
         let stop = Arc::clone(&self.stop);
         if let Ok(jh) = std::thread::Builder::new()
             .name("maint-push-bus".to_owned())
+            .stack_size(256 * 1024)
             .spawn(move || run_push_bus_loop(shared, stop))
         {
             self.worker = Some(jh);
@@ -630,6 +632,7 @@ fn run_push_bus_loop(shared: Arc<PushRuntimeState>, stop: Arc<AtomicBool>) {
                 let st_acc = Arc::clone(&stop);
                 accept_thread = std::thread::Builder::new()
                     .name("maint-sse-accept".to_owned())
+                    .stack_size(256 * 1024)
                     .spawn(move || {
                         while !st_acc.load(Ordering::Acquire) {
                             match l.accept() {
@@ -647,6 +650,7 @@ fn run_push_bus_loop(shared: Arc<PushRuntimeState>, stop: Arc<AtomicBool>) {
                                     let st = Arc::clone(&st_acc);
                                     if std::thread::Builder::new()
                                         .name("maint-sse-conn".to_owned())
+                                        .stack_size(256 * 1024)
                                         .spawn(move || handle_http_conn(stream, sh, st))
                                         .is_err()
                                     {

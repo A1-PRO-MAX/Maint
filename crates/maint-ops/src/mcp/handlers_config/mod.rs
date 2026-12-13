@@ -156,16 +156,16 @@ pub(super) fn handle_config_control_action(
             pointer_opt,
             view,
         )?),
-        "validate" | "set" | "patch" => {
+        "validate" | "diff" | "set" | "patch" => {
             let val = parsed.value.ok_or_else(|| {
                 DispatchErr::Protocol(
                     -32602,
-                    "missing `value` for config validate/set/patch".to_owned(),
+                    "missing `value` for config validate/diff/set/patch".to_owned(),
                 )
             })?;
-            let is_validate = action == "validate";
-            let eff_dry = if is_validate { true } else { dry_run };
-            let eff_approve = if is_validate { false } else { approve };
+            let is_readonly = action == "validate" || action == "diff";
+            let eff_dry = if is_readonly { true } else { dry_run };
+            let eff_approve = if is_readonly { false } else { approve };
             let eff_merge = if action == "set" {
                 false
             } else {

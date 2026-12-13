@@ -647,6 +647,37 @@ fn dispatch_tool_call_inner(
                 let dry_run = a.dry_run.unwrap_or(false);
                 Ok(rollback_plan_file(Path::new(plan_path), out_dir, dry_run)?)
             }
+            "purge_quarantine" => {
+                if !ctx.expose_mutations {
+                    return Err(DispatchErr::Protocol(
+                        -32601,
+                        "mutating `maint_remediate(purge_quarantine)` is disabled (expose_mutation_tools=false)"
+                            .to_owned(),
+                    ));
+                }
+                let approve = args
+                    .get("approve")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let dry_run = args
+                    .get("dryRun")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(!approve || ctx.default_dry_run);
+                let eff_dry = dry_run || !approve;
+                let ttl_days = args
+                    .get("olderThanDays")
+                    .and_then(Value::as_u64)
+                    .map(|v| (v.min(u64::from(u32::MAX)) as u32).max(1))
+                    .unwrap_or_else(|| {
+                        maint_core::config_plane::global_config_plane_pool()
+                            .snapshot_for(main_dir)
+                            .map_or(7, |s| {
+                                s.policy.clean_behavior.resolved_quarantine_plan_ttl_days()
+                            })
+                    });
+                let rep = purge_expired_plan_quarantines(out_dir, ttl_days, eff_dry)?;
+                Ok(serde_json::to_value(rep).map_err(MaintError::from)?)
+            }
             "autogc" | "clean" | "dedup" | "governor" | "distill" => {
                 if !ctx.expose_mutations {
                     return Err(DispatchErr::Protocol(
