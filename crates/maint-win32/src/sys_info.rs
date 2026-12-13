@@ -568,15 +568,20 @@ pub fn query_os_readiness_telemetry() -> OsReadinessTelemetry {
 
 /// Map canonical Windows Power Scheme GUIDs to concise human-readable scheme labels.
 #[must_use]
-pub fn canonical_power_scheme_label(guid: &str) -> String {
-    let norm = guid.trim().trim_matches(['{', '}']).to_ascii_lowercase();
-    match norm.as_str() {
-        "381b4222-f694-41f0-9685-ff5bb260df2e" => "Balanced".to_owned(),
-        "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c" => "HighPerformance".to_owned(),
-        "a1841308-3541-4fab-bc81-f71556f20b4a" => "PowerSaver".to_owned(),
-        "e9a42b02-d5df-448d-aa00-03f14749eb61" => "UltimatePerformance".to_owned(),
-        other if !other.is_empty() => format!("Custom({other})"),
-        _ => "Unknown".to_owned(),
+pub fn canonical_power_scheme_label(guid: &str) -> std::borrow::Cow<'static, str> {
+    let norm = guid.trim().trim_matches(['{', '}']);
+    if norm.eq_ignore_ascii_case(crate::constants::POWER_SCHEME_BALANCED_GUID) {
+        std::borrow::Cow::Borrowed("Balanced")
+    } else if norm.eq_ignore_ascii_case(crate::constants::POWER_SCHEME_HIGH_PERF_GUID) {
+        std::borrow::Cow::Borrowed("HighPerformance")
+    } else if norm.eq_ignore_ascii_case(crate::constants::POWER_SCHEME_POWER_SAVER_GUID) {
+        std::borrow::Cow::Borrowed("PowerSaver")
+    } else if norm.eq_ignore_ascii_case(crate::constants::POWER_SCHEME_ULTIMATE_PERF_GUID) {
+        std::borrow::Cow::Borrowed("UltimatePerformance")
+    } else if !norm.is_empty() {
+        std::borrow::Cow::Owned(format!("Custom({})", norm.to_ascii_lowercase()))
+    } else {
+        std::borrow::Cow::Borrowed("Unknown")
     }
 }
 
@@ -593,7 +598,7 @@ pub fn query_active_power_scheme_name() -> Option<String> {
     }
     let label = canonical_power_scheme_label(&guid);
     if !label.starts_with("Custom(") {
-        return Some(label);
+        return Some(label.into_owned());
     }
     let sub_name = guid.trim().trim_matches(['{', '}']);
     if let Ok(sub) = root.open_subkey_with_flags(sub_name, KEY_READ) {
@@ -604,7 +609,7 @@ pub fn query_active_power_scheme_name() -> Option<String> {
             }
         }
     }
-    Some(label)
+    Some(label.into_owned())
 }
 
 /// Launch `exe` with `runas` UAC elevation via `ShellExecuteExW` and return child exit code after bounded wait.

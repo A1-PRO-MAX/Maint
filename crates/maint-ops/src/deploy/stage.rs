@@ -695,7 +695,7 @@ pub(super) fn append_deploy_ledger_to_sync(
         src: stage_index.display().to_string(),
         dst: opts
             .target_home
-            .join(r"releases\README.md")
+            .join(catalog::REL_DEPLOYMENTS_README)
             .display()
             .to_string(),
     });

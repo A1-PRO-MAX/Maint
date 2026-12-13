@@ -304,6 +304,8 @@ pub const KNOWN_PROXY_STACK_SPECS: &[KnownProxyStackSpec] = &[
     },
 ];
 
+pub const DEFAULT_BRIDGE_PROCESS_NAMES: &[&str] = &["proxybridge_cli", "proxybridge"];
+
 /// Return bridge relay process names derived from [`KNOWN_PROXY_STACK_SPECS`].
 #[must_use]
 pub fn default_bridge_process_names() -> Vec<&'static str> {

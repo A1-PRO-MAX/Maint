@@ -121,17 +121,24 @@ struct Sample {
 impl Sample {
     fn from_result(elapsed_ms: u128, result: maint_core::error::Result<u16>) -> Self {
         let (http_status, error, win_http_code) = match result {
-            Ok(407) => (Some(407), Some("proxy_authentication"), None),
+            Ok(crate::constants::HTTP_STATUS_PROXY_AUTH_REQUIRED) => (
+                Some(crate::constants::HTTP_STATUS_PROXY_AUTH_REQUIRED),
+                Some("proxy_authentication"),
+                None,
+            ),
             Ok(status) => (Some(status), None, None),
             Err(MaintError::Win32 { code, .. }) => {
                 let category = match code {
-                    12002 => "timeout",
-                    12007 => "name_resolution",
-                    12029..=12031 => "connection",
+                    crate::constants::WINHTTP_ERROR_TIMEOUT_U32 => "timeout",
+                    crate::constants::WINHTTP_ERROR_NAME_NOT_RESOLVED_U32 => "name_resolution",
+                    crate::constants::WINHTTP_ERROR_CANNOT_CONNECT_U32
+                        ..=crate::constants::WINHTTP_ERROR_CONNECTION_RESET_U32 => "connection",
                     12037 | 12038 | 12044 | 12045 | 12057 | 12157 | 12169 | 12170 | 12175
                     | 12179 => "tls",
-                    12015 => "authentication",
-                    12152 => "invalid_http_response",
+                    crate::constants::WINHTTP_ERROR_LOGIN_FAILURE_U32 => "authentication",
+                    crate::constants::WINHTTP_ERROR_INVALID_SERVER_RESPONSE_U32 => {
+                        "invalid_http_response"
+                    }
                     _ => "winhttp",
                 };
                 (None, Some(category), Some(code))

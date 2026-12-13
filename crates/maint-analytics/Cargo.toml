@@ -19,20 +19,20 @@ workspace = true
 
 [features]
 default = ["sqlite-sessions", "telemetry-digest", "dedup", "full-scanners", "regex-rules", "memcache-report"]
-sqlite-sessions = ["maint-core/sqlite", "dep:maint-sessions", "maint-sessions/sqlite-sessions", "dep:rusqlite"]
+sqlite-sessions = ["maint-core/sqlite", "dep:maint-sessions", "maint-sessions/sqlite-sessions", "dep:rusqlite", "dep:rayon"]
 telemetry-digest = []
-dedup = ["dep:blake3"]
-full-scanners = ["maint-core/regex-rules", "dep:regex", "maint-win32/win32-admin-com", "maint-win32/win32-tasks", "maint-win32/win32-firewall"]
+dedup = ["dep:blake3", "dep:rayon"]
+full-scanners = ["maint-core/gzip-logs", "maint-core/regex-rules", "dep:regex", "dep:rayon", "maint-win32/win32-admin-com", "maint-win32/win32-tasks", "maint-win32/win32-firewall"]
 regex-rules = ["maint-core/regex-rules", "dep:regex"]
 memcache-report = []
 
 [dependencies]
-maint-core = { workspace = true, features = ["gzip-logs"] }
+maint-core = { workspace = true, default-features = false }
 maint-win32 = { workspace = true, default-features = false }
 maint-sessions = { workspace = true, optional = true }
 blake3 = { workspace = true, optional = true }
 memchr.workspace = true
-rayon.workspace = true
+rayon = { workspace = true, optional = true }
 regex = { workspace = true, optional = true }
 rusqlite = { workspace = true, optional = true }
 serde.workspace = true

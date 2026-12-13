@@ -10,8 +10,13 @@ ignores:
   - "**/tests.rs"
   - "**/tests/**/*.rs"
 rule:
-  kind: generic_type
-  regex: "^RollingStore<\\s*(serde_json::)?Value\\s*>$"
+  any:
+    - kind: generic_type
+      regex: "^RollingStore<\\s*(serde_json::)?Value\\s*>$"
+    - pattern: RollingStore::<Value>
+    - pattern: RollingStore::<serde_json::Value>
+    - pattern: maint_core::RollingStore::<Value>
+    - pattern: maint_core::store::RollingStore::<Value>
   not:
     inside:
       kind: mod_item

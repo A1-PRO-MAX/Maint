@@ -810,9 +810,10 @@ fn dispatch_doh_cmd(
                 .ok()
                 .and_then(|s| serde_json::from_str(maint_core::strip_utf8_bom(&s)).ok())
                 .unwrap_or_else(|| json!({}));
-            let sup_mutex = net_opt.map_or(r"Global\MaintNetworkSupervisor", |n| {
-                n.profile.resolved_supervisor_mutex()
-            });
+            let sup_mutex = net_opt
+                .map_or(maint_core::config::catalog::DEFAULT_SUPERVISOR_MUTEX, |n| {
+                    n.profile.resolved_supervisor_mutex()
+                });
             let out = json!({
                 "supervisorAlive": NamedMutex::is_existing(sup_mutex),
                 "dnsHealth": st,

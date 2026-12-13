@@ -326,8 +326,16 @@ fn spawn_liveness_recover_worker(
     let spawn_ok = ctx.worker_pool.try_spawn(
         &format!("companion-recover-{}-{}", spec.id, chk.id),
         move || {
-            let lock_name = format!(r"Local\MaintCompanionSync_{id_owned}");
-            let _guard = NamedMutex::acquire(&lock_name, 15_000).ok().flatten();
+            let lock_name = format!(
+                "{}{id_owned}",
+                maint_core::config::catalog::DEFAULT_COMPANION_SYNC_MUTEX_PREFIX
+            );
+            let _guard = NamedMutex::acquire(
+                &lock_name,
+                maint_core::config::catalog::DEFAULT_COMPANION_SYNC_MUTEX_WAIT_MS,
+            )
+            .ok()
+            .flatten();
             if !aliases.is_empty() {
                 let _ = ensure_process_aliases(&aliases, false);
             }
@@ -435,8 +443,16 @@ fn spawn_watch_reload_worker(
     let spawn_ok = ctx
         .worker_pool
         .try_spawn(&format!("companion-watch-{}", spec.id), move || {
-            let lock_name = format!(r"Local\MaintCompanionSync_{id_owned}");
-            let _guard = NamedMutex::acquire(&lock_name, 15_000).ok().flatten();
+            let lock_name = format!(
+                "{}{id_owned}",
+                maint_core::config::catalog::DEFAULT_COMPANION_SYNC_MUTEX_PREFIX
+            );
+            let _guard = NamedMutex::acquire(
+                &lock_name,
+                maint_core::config::catalog::DEFAULT_COMPANION_SYNC_MUTEX_WAIT_MS,
+            )
+            .ok()
+            .flatten();
             if !aliases.is_empty() {
                 let _ = ensure_process_aliases(&aliases, false);
             }
@@ -1157,8 +1173,16 @@ pub(crate) fn tick_companions(
             let spawn_ok =
                 ctx.worker_pool
                     .try_spawn(&format!("companion-{}", spec.id), move || {
-                        let lock_name = format!(r"Local\MaintCompanionSync_{id_owned}");
-                        let _guard = NamedMutex::acquire(&lock_name, 15_000).ok().flatten();
+                        let lock_name = format!(
+                            "{}{id_owned}",
+                            maint_core::config::catalog::DEFAULT_COMPANION_SYNC_MUTEX_PREFIX
+                        );
+                        let _guard = NamedMutex::acquire(
+                            &lock_name,
+                            maint_core::config::catalog::DEFAULT_COMPANION_SYNC_MUTEX_WAIT_MS,
+                        )
+                        .ok()
+                        .flatten();
                         if is_start && !aliases.is_empty() {
                             let _ = ensure_process_aliases(&aliases, false);
                         }

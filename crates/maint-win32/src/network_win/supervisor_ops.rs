@@ -30,8 +30,8 @@ pub fn append_svc_log(log_path: &Path, level: &str, msg: &str) {
         "maintd-sys",
         level,
         std::iter::once(msg),
-        2 * 1024 * 1024,
-        6,
+        maint_core::config::catalog::DEFAULT_SYS_DAEMON_LOG_MAX_BYTES,
+        maint_core::config::catalog::DEFAULT_SYS_DAEMON_LOG_KEEP_FILES,
         &crate::sync::Win32LockPort,
     );
 }
@@ -287,17 +287,31 @@ pub fn spawn_bridge_with_spec(
     let (out_max, out_keep) = sup
         .log_rotations
         .iter()
-        .find(|r| r.file_name.eq_ignore_ascii_case("bridge.log"))
-        .map_or((8 * 1024 * 1024, 10), |r| {
-            (r.max_bytes.max(65_536), r.keep_files.max(1))
-        });
+        .find(|r| {
+            r.file_name
+                .eq_ignore_ascii_case(maint_core::config::catalog::FILE_BRIDGE_LOG)
+        })
+        .map_or(
+            (
+                maint_core::config::catalog::DEFAULT_BRIDGE_LOG_MAX_BYTES,
+                maint_core::config::catalog::DEFAULT_BRIDGE_LOG_KEEP_FILES,
+            ),
+            |r| (r.max_bytes.max(65_536), r.keep_files.max(1)),
+        );
     let (err_max, err_keep) = sup
         .log_rotations
         .iter()
-        .find(|r| r.file_name.eq_ignore_ascii_case("bridge-error.log"))
-        .map_or((1024 * 1024, 4), |r| {
-            (r.max_bytes.max(65_536), r.keep_files.max(1))
-        });
+        .find(|r| {
+            r.file_name
+                .eq_ignore_ascii_case(maint_core::config::catalog::FILE_BRIDGE_ERROR_LOG)
+        })
+        .map_or(
+            (
+                maint_core::config::catalog::DEFAULT_BRIDGE_ERROR_LOG_MAX_BYTES,
+                maint_core::config::catalog::DEFAULT_BRIDGE_ERROR_LOG_KEEP_FILES,
+            ),
+            |r| (r.max_bytes.max(65_536), r.keep_files.max(1)),
+        );
     let _ = rotate_log_file(bridge_log, out_max, out_keep, true);
     let _ = rotate_log_file(bridge_err, err_max, err_keep, true);
     let stdout_f = OpenOptions::new()

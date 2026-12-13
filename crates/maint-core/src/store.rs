@@ -3,7 +3,7 @@ use crate::error::Result;
 use crate::sync::{path_mutex_name, write_atomic_bytes, write_atomic_utf8};
 use crate::utc_time::UtcTimestamp;
 use serde::de::DeserializeOwned;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::marker::PhantomData;
@@ -701,6 +701,12 @@ where
         Ok(removed)
     }
 }
+
+/// Lossless typed JSON-object wrapper for `RollingStore` history streams (`history-metrics.jsonl`),
+/// avoiding `RollingStore<serde_json::Value>` DOM monomorphization bloat.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct AuditHistoryRecord(pub serde_json::Map<String, serde_json::Value>);
 
 #[cfg(test)]
 mod tests {

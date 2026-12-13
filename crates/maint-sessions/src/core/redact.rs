@@ -1,61 +1,623 @@
 use maint_core::FastHashSet;
-use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::borrow::Cow;
 use std::sync::OnceLock;
 
 pub const DISTILL_SCHEMA_VERSION: u32 = 3;
 
-pub(super) struct ExtractRegexes {
-    query_secret: Regex,
-    ws: Regex,
-    data_img: Regex,
-    data_uri: Regex,
-    media_tag: Regex,
-    img_self: Regex,
-    user_req: Regex,
-    xml_block: Regex,
-    blank_runs: Regex,
-    pub(super) ws_path: Regex,
-    pub(super) rel_file: Regex,
-    pub(super) symbol_err: Regex,
-    pub(super) heading: Regex,
+#[inline]
+fn starts_with_ascii_ci(haystack: &[u8], prefix: &[u8]) -> bool {
+    haystack
+        .get(..prefix.len())
+        .is_some_and(|s| s.eq_ignore_ascii_case(prefix))
 }
 
-pub(super) fn rxs() -> &'static ExtractRegexes {
-    static RX: OnceLock<ExtractRegexes> = OnceLock::new();
-    // ALLOW_REASON: static session redaction regex table initialized once in `OnceLock`.
-    #[allow(clippy::expect_used)]
-    RX.get_or_init(|| ExtractRegexes {
-        query_secret: Regex::new(r#"([?&](?i-u:token|key|secret|auth|sig|password)=)[^&\s'"]+"#)
-            .expect("static regex"),
-        ws: Regex::new(r"\s+").expect("static regex"),
-        data_img: Regex::new(r"!\[[^\]]*\]\((?i-u:data:image/)[^)]+\)").expect("static regex"),
-        data_uri: Regex::new(
-            r"(?i-u:data:(?:image|video|audio|application/octet-stream)/)[A-Za-z0-9.+-]+;base64,[A-Za-z0-9+/=]{32,}",
-        )
-        .expect("static regex"),
-        media_tag: Regex::new(
-            r"(?s)<(?i-u:image|img|thumbnail|attachment_image|inline_media)\b[^>]*>.*?</(?i-u:image|img|thumbnail|attachment_image|inline_media)>",
-        )
-        .expect("static regex"),
-        img_self: Regex::new(r"(?s)<(?i-u:img)\b[^>]*>").expect("static regex"),
-        user_req: Regex::new(r"(?s)<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>").expect("static regex"),
-        xml_block: Regex::new(r"(?s)<[A-Za-z0-9_.-]{1,48}>.*?</[A-Za-z0-9_.-]{1,48}>")
-            .expect("static regex"),
-        blank_runs: Regex::new(r"\n{3,}").expect("static regex"),
-        ws_path: Regex::new(r#"(?:(?i-u:file:///))?([A-Za-z]:[/\\][^\s"'<>|`\]\)]+)"#)
-            .expect("static regex"),
-        rel_file: Regex::new(
-            r"\b([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+\.(?:rs|ts|tsx|js|jsx|py|ps1|psm1|sh|gd|json|toml|md|yml|yaml|cmd|vbs))\b",
-        )
-        .expect("static regex"),
-        symbol_err: Regex::new(
-            r"\b(?:CON-[A-Z]+-\d+|GUARD-[A-Z]+-\d+|FGT-[A-Z]+-\d+|ARCH-[A-Z]+-\d+|ADV-[A-Z]+-\d+|ERR_[A-Z0-9_]+|BLOCK_[A-Z0-9_]+|E\d{4}|CS\d{4}|TS\d{4}|[A-Z][A-Za-z0-9]+(?:Service|Manager|Engine|Bridge|Gate|Guard|Probe|Adapter|Store|Cache)|[A-Za-z]+-[A-Za-z0-9-]+\.(?:ps1|py|sh))\b",
-        )
-        .expect("static regex"),
-        heading: Regex::new(r"(?m)^(#{2,4})\s+(.+?)\s*$").expect("static regex"),
-    })
+#[inline]
+fn is_word_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+fn redact_query_secrets(s: &str) -> Cow<'_, str> {
+    const KEYS: &[&[u8]] = &[
+        b"token=",
+        b"key=",
+        b"secret=",
+        b"auth=",
+        b"sig=",
+        b"password=",
+    ];
+    let bytes = s.as_bytes();
+    if memchr::memchr(b'=', bytes).is_none() {
+        return Cow::Borrowed(s);
+    }
+    let mut out = String::new();
+    let mut copy_from = 0usize;
+    let mut scan = 0usize;
+    while let Some(rel) = memchr::memchr2(b'?', b'&', &bytes[scan..]) {
+        let p = scan + rel;
+        let rest = &bytes[p + 1..];
+        let matched_len = KEYS
+            .iter()
+            .find(|k| starts_with_ascii_ci(rest, k))
+            .map(|k| k.len());
+        let Some(klen) = matched_len else {
+            scan = p + 1;
+            continue;
+        };
+        let val_start = p + 1 + klen;
+        let tail = &s[val_start..];
+        let mut val_len = 0usize;
+        for (idx, ch) in tail.char_indices() {
+            if ch == '&' || ch == '\'' || ch == '"' || ch.is_whitespace() {
+                break;
+            }
+            val_len = idx + ch.len_utf8();
+        }
+        if val_len == 0 {
+            scan = val_start;
+            continue;
+        }
+        if copy_from == 0 {
+            out.reserve(s.len());
+        }
+        out.push_str(&s[copy_from..val_start]);
+        out.push_str("[REDACTED]");
+        let end = val_start + val_len;
+        copy_from = end;
+        scan = end;
+    }
+    if copy_from == 0 {
+        Cow::Borrowed(s)
+    } else {
+        out.push_str(&s[copy_from..]);
+        Cow::Owned(out)
+    }
+}
+
+fn collapse_ws_trimmed(s: &str) -> String {
+    let mut out = String::with_capacity(s.len().min(512));
+    for part in s.split_whitespace() {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(part);
+    }
+    out
+}
+
+fn strip_data_image_md(s: &str) -> Cow<'_, str> {
+    let bytes = s.as_bytes();
+    if find_ascii_ci(bytes, b"data:image/").is_none() {
+        return Cow::Borrowed(s);
+    }
+    let mut out = String::new();
+    let mut copy_from = 0usize;
+    let mut scan = 0usize;
+    while let Some(rel) = memchr::memmem::find(&bytes[scan..], b"](") {
+        let pos = scan + rel;
+        let uri_start = pos + 2;
+        if !starts_with_ascii_ci(&bytes[uri_start..], b"data:image/") {
+            scan = uri_start;
+            continue;
+        }
+        let mut open_bracket = None;
+        let mut i = pos;
+        while i > copy_from {
+            i -= 1;
+            let b = bytes[i];
+            if b == b']' {
+                break;
+            }
+            if b == b'[' {
+                if i > copy_from && bytes[i - 1] == b'!' {
+                    open_bracket = Some(i - 1);
+                }
+                break;
+            }
+        }
+        let Some(start) = open_bracket else {
+            scan = uri_start;
+            continue;
+        };
+        let Some(rel_close) = memchr::memchr(b')', &bytes[uri_start..]) else {
+            scan = uri_start;
+            continue;
+        };
+        let end = uri_start + rel_close + 1;
+        if copy_from == 0 {
+            out.reserve(s.len());
+        }
+        out.push_str(&s[copy_from..start]);
+        out.push_str("[image-omitted]");
+        copy_from = end;
+        scan = end;
+    }
+    if copy_from == 0 {
+        Cow::Borrowed(s)
+    } else {
+        out.push_str(&s[copy_from..]);
+        Cow::Owned(out)
+    }
+}
+
+fn strip_data_base64_uri(s: &str) -> Cow<'_, str> {
+    const MEDIA_PREFIXES: &[&[u8]] = &[
+        b"data:image",
+        b"data:video",
+        b"data:audio",
+        b"data:application/octet-stream",
+    ];
+    let bytes = s.as_bytes();
+    if memchr::memmem::find(bytes, b";base64,").is_none() {
+        return Cow::Borrowed(s);
+    }
+    let mut out = String::new();
+    let mut copy_from = 0usize;
+    let mut scan = 0usize;
+    while let Some(rel) = memchr::memmem::find(&bytes[scan..], b";base64,") {
+        let semi = scan + rel;
+        let b64_start = semi + 8;
+        let mut b64_end = b64_start;
+        while b64_end < bytes.len()
+            && matches!(
+                bytes[b64_end],
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'+' | b'/' | b'='
+            )
+        {
+            b64_end += 1;
+        }
+        if b64_end - b64_start < 32 {
+            scan = semi + 8;
+            continue;
+        }
+        let mut sub_start = semi;
+        while sub_start > copy_from
+            && matches!(
+                bytes[sub_start - 1],
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'.' | b'+' | b'-'
+            )
+        {
+            sub_start -= 1;
+        }
+        if sub_start == semi || sub_start == copy_from || bytes[sub_start - 1] != b'/' {
+            scan = semi + 8;
+            continue;
+        }
+        let slash = sub_start - 1;
+        let start = MEDIA_PREFIXES.iter().find_map(|pfx| {
+            slash
+                .checked_sub(pfx.len())
+                .filter(|&st| st >= copy_from && bytes[st..slash].eq_ignore_ascii_case(pfx))
+        });
+        let Some(start) = start else {
+            scan = semi + 8;
+            continue;
+        };
+        if copy_from == 0 {
+            out.reserve(s.len());
+        }
+        out.push_str(&s[copy_from..start]);
+        out.push_str("[base64-media-omitted]");
+        copy_from = b64_end;
+        scan = b64_end;
+    }
+    if copy_from == 0 {
+        Cow::Borrowed(s)
+    } else {
+        out.push_str(&s[copy_from..]);
+        Cow::Owned(out)
+    }
+}
+
+fn find_media_close_end(bytes: &[u8]) -> Option<usize> {
+    const MEDIA_TAGS: &[&[u8]] = &[
+        b"attachment_image",
+        b"inline_media",
+        b"thumbnail",
+        b"image",
+        b"img",
+    ];
+    let mut pos = 0usize;
+    while let Some(rel) = memchr::memmem::find(&bytes[pos..], b"</") {
+        let s = pos + rel + 2;
+        let rest = &bytes[s..];
+        if let Some(tag) = MEDIA_TAGS
+            .iter()
+            .find(|t| starts_with_ascii_ci(rest, t) && rest.get(t.len()) == Some(&b'>'))
+        {
+            return Some(s + tag.len() + 1);
+        }
+        pos = s;
+    }
+    None
+}
+
+fn strip_media_tags_fast(s: &str) -> Cow<'_, str> {
+    const MEDIA_TAGS: &[&[u8]] = &[
+        b"attachment_image",
+        b"inline_media",
+        b"thumbnail",
+        b"image",
+        b"img",
+    ];
+    let bytes = s.as_bytes();
+    if memchr::memchr(b'<', bytes).is_none() {
+        return Cow::Borrowed(s);
+    }
+    let mut out = String::new();
+    let mut copy_from = 0usize;
+    let mut scan = 0usize;
+    while let Some(rel) = memchr::memchr(b'<', &bytes[scan..]) {
+        let lt = scan + rel;
+        let rest = &bytes[lt + 1..];
+        let matched = MEDIA_TAGS.iter().find(|t| {
+            starts_with_ascii_ci(rest, t) && rest.get(t.len()).is_some_and(|&b| !is_word_byte(b))
+        });
+        let Some(tag) = matched else {
+            scan = lt + 1;
+            continue;
+        };
+        let after_tag = lt + 1 + tag.len();
+        let Some(gt_rel) = memchr::memchr(b'>', &bytes[after_tag..]) else {
+            scan = after_tag;
+            continue;
+        };
+        let open_end = after_tag + gt_rel + 1;
+        let end = if let Some(close_rel) = find_media_close_end(&bytes[open_end..]) {
+            open_end + close_rel
+        } else if tag.eq_ignore_ascii_case(b"img") {
+            open_end
+        } else {
+            scan = open_end;
+            continue;
+        };
+        if copy_from == 0 {
+            out.reserve(s.len());
+        }
+        out.push_str(&s[copy_from..lt]);
+        out.push_str("[image-omitted]");
+        copy_from = end;
+        scan = end;
+    }
+    if copy_from == 0 {
+        Cow::Borrowed(s)
+    } else {
+        out.push_str(&s[copy_from..]);
+        Cow::Owned(out)
+    }
+}
+
+fn is_xml_block_name_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-')
+}
+
+fn parse_simple_xml_tag_end(bytes: &[u8], name_start: usize) -> Option<usize> {
+    let max_end = bytes.len().min(name_start + 49);
+    let mut i = name_start;
+    while i < max_end {
+        let b = bytes[i];
+        if b == b'>' {
+            return (i > name_start).then_some(i + 1);
+        }
+        if !is_xml_block_name_byte(b) {
+            return None;
+        }
+        i += 1;
+    }
+    None
+}
+
+fn strip_user_req_or_xml_blocks(s: &str) -> Cow<'_, str> {
+    let bytes = s.as_bytes();
+    if let Some(u_open) = memchr::memmem::find(bytes, b"<USER_REQUEST>") {
+        let body_start = u_open + b"<USER_REQUEST>".len();
+        if let Some(u_close_rel) = memchr::memmem::find(&bytes[body_start..], b"</USER_REQUEST>") {
+            return Cow::Borrowed(s[body_start..body_start + u_close_rel].trim());
+        }
+    }
+    if memchr::memmem::find(bytes, b"</").is_none() {
+        return Cow::Borrowed(s);
+    }
+    let mut out = String::new();
+    let mut copy_from = 0usize;
+    let mut scan = 0usize;
+    while let Some(rel) = memchr::memchr(b'<', &bytes[scan..]) {
+        let lt = scan + rel;
+        let Some(open_end) = parse_simple_xml_tag_end(bytes, lt + 1) else {
+            scan = lt + 1;
+            continue;
+        };
+        let mut close_search = open_end;
+        let mut matched_end = None;
+        while let Some(c_rel) = memchr::memmem::find(&bytes[close_search..], b"</") {
+            let c_name = close_search + c_rel + 2;
+            if let Some(c_end) = parse_simple_xml_tag_end(bytes, c_name) {
+                matched_end = Some(c_end);
+                break;
+            }
+            close_search = c_name;
+        }
+        let Some(end) = matched_end else {
+            scan = open_end;
+            continue;
+        };
+        if copy_from == 0 {
+            out.reserve(s.len());
+        }
+        out.push_str(&s[copy_from..lt]);
+        out.push(' ');
+        copy_from = end;
+        scan = end;
+    }
+    if copy_from == 0 {
+        Cow::Borrowed(s)
+    } else {
+        out.push_str(&s[copy_from..]);
+        Cow::Owned(out)
+    }
+}
+
+fn collapse_blank_runs_trimmed(s: &str) -> String {
+    let trimmed = s.trim();
+    if memchr::memmem::find(trimmed.as_bytes(), b"\n\n\n").is_none() {
+        return trimmed.to_owned();
+    }
+    let mut out = String::with_capacity(trimmed.len());
+    let mut nl_run = 0usize;
+    for ch in trimmed.chars() {
+        if ch == '\n' {
+            nl_run += 1;
+            if nl_run <= 2 {
+                out.push('\n');
+            }
+        } else {
+            nl_run = 0;
+            out.push(ch);
+        }
+    }
+    out
+}
+
+pub(super) fn for_each_win_path(text: &str, mut f: impl FnMut(&str)) {
+    let bytes = text.as_bytes();
+    let mut scan = 0usize;
+    while let Some(rel) = memchr::memchr(b':', &bytes[scan..]) {
+        let colon = scan + rel;
+        if colon >= 4
+            && bytes[colon - 4..colon].eq_ignore_ascii_case(b"file")
+            && bytes.get(colon + 1..colon + 4) == Some(b"///")
+        {
+            scan = colon + 4;
+            continue;
+        }
+        let Some(drv) = colon.checked_sub(1).and_then(|idx| bytes.get(idx)) else {
+            scan = colon + 1;
+            continue;
+        };
+        if !drv.is_ascii_alphabetic()
+            || !matches!(bytes.get(colon + 1), Some(b'/' | b'\\'))
+            || bytes.get(colon + 2) == Some(&b'/')
+        {
+            scan = colon + 1;
+            continue;
+        }
+        let start = colon - 1;
+        let tail_start = colon + 2;
+        let tail = &text[tail_start..];
+        let mut tail_len = 0usize;
+        for (idx, ch) in tail.char_indices() {
+            if ch.is_whitespace() || matches!(ch, '"' | '\'' | '<' | '>' | '|' | '`' | ']' | ')') {
+                break;
+            }
+            tail_len = idx + ch.len_utf8();
+        }
+        if tail_len == 0 {
+            scan = tail_start;
+            continue;
+        }
+        let end = tail_start + tail_len;
+        f(&text[start..end]);
+        scan = end;
+    }
+}
+
+pub(super) fn for_each_md_heading(text: &str, mut f: impl FnMut(&str)) {
+    for line in text.lines() {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        let hashes = line.bytes().take_while(|&b| b == b'#').count();
+        if !(2..=4).contains(&hashes) {
+            continue;
+        }
+        let rest = &line[hashes..];
+        let after_ws = rest.trim_start();
+        if after_ws.len() == rest.len() {
+            continue;
+        }
+        let title = after_ws.trim_end();
+        if !title.is_empty() {
+            f(title);
+        }
+    }
+}
+
+#[inline]
+fn is_rel_path_byte(b: u8) -> bool {
+    is_word_byte(b) || b == b'.' || b == b'-'
+}
+
+fn is_supported_rel_ext(ext: &str) -> bool {
+    matches!(
+        ext,
+        "rs" | "ts"
+            | "tsx"
+            | "js"
+            | "jsx"
+            | "py"
+            | "ps1"
+            | "psm1"
+            | "sh"
+            | "gd"
+            | "json"
+            | "toml"
+            | "md"
+            | "yml"
+            | "yaml"
+            | "cmd"
+            | "vbs"
+    )
+}
+
+pub(super) fn for_each_rel_file(text: &str, mut f: impl FnMut(&str)) {
+    let bytes = text.as_bytes();
+    let mut scan = 0usize;
+    while let Some(rel) = memchr::memchr(b'/', &bytes[scan..]) {
+        let slash = scan + rel;
+        let mut start = slash;
+        while start > scan && is_rel_path_byte(bytes[start - 1]) {
+            start -= 1;
+        }
+        while start < slash && !is_word_byte(bytes[start]) {
+            start += 1;
+        }
+        if start == slash || (start > 0 && is_word_byte(bytes[start - 1])) {
+            scan = slash + 1;
+            continue;
+        }
+        let mut pos = slash;
+        while pos < bytes.len() {
+            if bytes[pos] == b'/' {
+                if pos + 1 >= bytes.len() || !is_rel_path_byte(bytes[pos + 1]) {
+                    break;
+                }
+                pos += 1;
+            } else if is_rel_path_byte(bytes[pos]) {
+                pos += 1;
+            } else {
+                break;
+            }
+        }
+        let mut end = pos;
+        while end > slash && !is_word_byte(bytes[end - 1]) {
+            end -= 1;
+        }
+        if end > slash + 1 && bytes.get(end).is_none_or(|&b| !is_word_byte(b)) {
+            let cand = &text[start..end];
+            if let Some((stem, ext)) = cand.rsplit_once('.') {
+                if stem.contains('/') && !stem.ends_with('/') && is_supported_rel_ext(ext) {
+                    f(cand);
+                    scan = end;
+                    continue;
+                }
+            }
+        }
+        scan = slash + 1;
+    }
+}
+
+fn match_symbol_err_token(tok: &str) -> bool {
+    const RULE_PFXS: &[&str] = &["CON-", "GUARD-", "FGT-", "ARCH-", "ADV-"];
+    const SUFFIXES: &[&str] = &[
+        "Service", "Manager", "Engine", "Bridge", "Gate", "Guard", "Probe", "Adapter", "Store",
+        "Cache",
+    ];
+    let b = tok.as_bytes();
+    if (b.len() == 5 && b[0] == b'E' && b[1..].iter().all(u8::is_ascii_digit))
+        || (b.len() == 6
+            && (b.starts_with(b"CS") || b.starts_with(b"TS"))
+            && b[2..].iter().all(u8::is_ascii_digit))
+    {
+        return true;
+    }
+    if let Some(rest) = tok
+        .strip_prefix("ERR_")
+        .or_else(|| tok.strip_prefix("BLOCK_"))
+    {
+        return !rest.is_empty()
+            && rest
+                .bytes()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_');
+    }
+    for pfx in RULE_PFXS {
+        if let Some(rest) = tok.strip_prefix(pfx) {
+            if let Some((mid, tail)) = rest.split_once('-') {
+                return !mid.is_empty()
+                    && mid.bytes().all(|c| c.is_ascii_uppercase())
+                    && !tail.is_empty()
+                    && tail.bytes().all(|c| c.is_ascii_digit());
+            }
+        }
+    }
+    !tok.contains('-')
+        && !tok.contains('.')
+        && b.first().is_some_and(u8::is_ascii_uppercase)
+        && b.iter().all(u8::is_ascii_alphanumeric)
+        && SUFFIXES
+            .iter()
+            .any(|sfx| tok.len() > sfx.len() && tok.ends_with(sfx))
+}
+
+pub(super) fn for_each_symbol_err(text: &str, mut f: impl FnMut(&str)) {
+    let bytes = text.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if !is_word_byte(bytes[i]) {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < bytes.len() && (is_word_byte(bytes[i]) || bytes[i] == b'-') {
+            i += 1;
+        }
+        let mut end = i;
+        while end > start && !is_word_byte(bytes[end - 1]) {
+            end -= 1;
+        }
+        if end < bytes.len() && bytes[end] == b'.' {
+            let mut ext_end = end + 1;
+            while ext_end < bytes.len() && is_word_byte(bytes[ext_end]) {
+                ext_end += 1;
+            }
+            let cand = &text[start..ext_end];
+            if let Some((head, tail)) = cand.split_once('-') {
+                if let Some((mid, ext_ok)) = tail.rsplit_once('.') {
+                    if matches!(ext_ok, "ps1" | "py" | "sh")
+                        && !head.is_empty()
+                        && head.bytes().all(|c| c.is_ascii_alphabetic())
+                        && !mid.is_empty()
+                        && mid.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+                    {
+                        f(cand);
+                        i = ext_end;
+                        continue;
+                    }
+                }
+            }
+        }
+        let tok = &text[start..end];
+        if match_symbol_err_token(tok) {
+            f(tok);
+            i = end;
+            continue;
+        }
+        let mut sub_s = start;
+        while sub_s < end {
+            if !is_word_byte(bytes[sub_s]) {
+                sub_s += 1;
+                continue;
+            }
+            let mut sub_e = sub_s;
+            while sub_e < end && is_word_byte(bytes[sub_e]) {
+                sub_e += 1;
+            }
+            let sub = &text[sub_s..sub_e];
+            if match_symbol_err_token(sub) {
+                f(sub);
+            }
+            sub_s = sub_e + 1;
+        }
+        i = end;
+    }
 }
 
 #[must_use]
@@ -64,12 +626,9 @@ pub fn redact_secret_text(s: &str, limit: usize, collapse_ws: bool) -> String {
         return String::new();
     }
     let redacted = maint_core::redaction::redact_text_cow(s);
-    let rx = rxs();
-    let q_clean = rx
-        .query_secret
-        .replace_all(redacted.as_ref(), "${1}[REDACTED]");
+    let q_clean = redact_query_secrets(redacted.as_ref());
     let norm = if collapse_ws {
-        rx.ws.replace_all(&q_clean, " ").trim().to_owned()
+        collapse_ws_trimmed(q_clean.as_ref())
     } else {
         q_clean.trim().to_owned()
     };
@@ -82,38 +641,29 @@ pub fn strip_media_bloat(s: &str) -> String {
         return String::new();
     }
     let bytes = s.as_bytes();
-    let has_data = memchr::memmem::find(bytes, b"data:").is_some();
+    let has_data = find_ascii_ci(bytes, b"data:").is_some();
     let has_lt = memchr::memchr(b'<', bytes).is_some();
     if !has_data && !has_lt {
         return s.to_owned();
     }
-    let rx = rxs();
-    let mut cur = std::borrow::Cow::Borrowed(s);
-    if has_data {
-        cur = std::borrow::Cow::Owned(
-            rx.data_img
-                .replace_all(&cur, "[image-omitted]")
-                .into_owned(),
-        );
-        if memchr::memmem::find(cur.as_bytes(), b"data:").is_some() {
-            cur = std::borrow::Cow::Owned(
-                rx.data_uri
-                    .replace_all(&cur, "[base64-media-omitted]")
-                    .into_owned(),
-            );
-        }
-    }
+    let mut cur = Cow::Borrowed(s);
     if has_lt {
-        cur = std::borrow::Cow::Owned(
-            rx.media_tag
-                .replace_all(&cur, "[image-omitted]")
-                .into_owned(),
-        );
-        cur = std::borrow::Cow::Owned(
-            rx.img_self
-                .replace_all(&cur, "[image-omitted]")
-                .into_owned(),
-        );
+        cur = match strip_media_tags_fast(cur.as_ref()) {
+            Cow::Borrowed(_) => cur,
+            Cow::Owned(v) => Cow::Owned(v),
+        };
+    }
+    if has_data && find_ascii_ci(cur.as_bytes(), b"data:").is_some() {
+        cur = match strip_data_image_md(cur.as_ref()) {
+            Cow::Borrowed(_) => cur,
+            Cow::Owned(v) => Cow::Owned(v),
+        };
+        if find_ascii_ci(cur.as_bytes(), b"data:").is_some() {
+            cur = match strip_data_base64_uri(cur.as_ref()) {
+                Cow::Borrowed(_) => cur,
+                Cow::Owned(v) => Cow::Owned(v),
+            };
+        }
     }
     cur.into_owned()
 }
@@ -234,7 +784,6 @@ pub fn strip_boilerplate(s: &str) -> String {
     if s.is_empty() {
         return String::new();
     }
-    let rx = rxs();
     let media_clean = strip_media_bloat(s);
     let tag_clean = strip_boilerplate_tags(&media_clean);
     if tag_clean
@@ -243,12 +792,8 @@ pub fn strip_boilerplate(s: &str) -> String {
     {
         return String::new();
     }
-    let body = if let Some(c) = rx.user_req.captures(&tag_clean) {
-        c[1].to_owned()
-    } else {
-        rx.xml_block.replace_all(&tag_clean, " ").into_owned()
-    };
-    rx.blank_runs.replace_all(&body, "\n\n").trim().to_owned()
+    let body = strip_user_req_or_xml_blocks(&tag_clean);
+    collapse_blank_runs_trimmed(body.as_ref())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -580,5 +1125,59 @@ mod tests {
         assert!(out
             .iter()
             .all(|t| t.text.as_deref().map_or(0, |s| s.chars().count()) == 200));
+    }
+
+    #[test]
+    fn byte_scanners_preserve_redaction_media_and_artifact_extraction() {
+        assert_eq!(
+            redact_query_secrets("https://x.test/a?TOKEN=abc123&ok=1"),
+            "https://x.test/a?TOKEN=[REDACTED]&ok=1"
+        );
+        assert_eq!(
+            redact_secret_text("https://x.test/a?sig=abc123&ok=1   extra", 120, true),
+            "https://x.test/a?sig=[REDACTED]&ok=1 extra"
+        );
+        assert_eq!(
+            strip_media_bloat("pre ![shot](DATA:IMAGE/png;base64,AAAA) <IMG src=\"x\"/> post"),
+            "pre [image-omitted] [image-omitted] post"
+        );
+        let b64 = "A".repeat(40);
+        let uri = format!("prefix data:application/octet-stream/raw;base64,{b64} suffix");
+        assert_eq!(
+            strip_media_bloat(&uri),
+            "prefix [base64-media-omitted] suffix"
+        );
+        assert_eq!(
+            strip_boilerplate("<foo>skip</foo><USER_REQUEST>\n  hello\n</USER_REQUEST>"),
+            "hello"
+        );
+        assert_eq!(strip_boilerplate("a\n\n\n\nb <tag>mid</tag>"), "a\n\nb");
+
+        let mut wps = Vec::new();
+        for_each_win_path("file:///R:/CODE/repo/a.rs and C:\\Temp\\b.txt)", |p| {
+            wps.push(p.to_owned())
+        });
+        assert_eq!(wps, vec!["R:/CODE/repo/a.rs", "C:\\Temp\\b.txt"]);
+
+        let mut hdrs = Vec::new();
+        for_each_md_heading("## Architecture  \n#### Details\n# Ignore\n", |h| {
+            hdrs.push(h.to_owned())
+        });
+        assert_eq!(hdrs, vec!["Architecture", "Details"]);
+
+        let mut files = Vec::new();
+        for_each_rel_file("crates/maint-core/src/lib.rs and https://x/y.rs", |f| {
+            files.push(f.to_owned())
+        });
+        assert_eq!(files, vec!["crates/maint-core/src/lib.rs", "x/y.rs"]);
+
+        let mut syms = Vec::new();
+        for_each_symbol_err("CON-SEC-01 E0308 AuthService run-gate.ps1", |s| {
+            syms.push(s.to_owned())
+        });
+        assert_eq!(
+            syms,
+            vec!["CON-SEC-01", "E0308", "AuthService", "run-gate.ps1"]
+        );
     }
 }

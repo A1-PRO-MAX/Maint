@@ -6,9 +6,38 @@ use maint_core::config::catalog;
 use maint_core::discovery::resolve_out_dir_from_home;
 use maint_core::sync::write_atomic_utf8;
 use maint_win32::hidden_command;
-use serde_json::Value;
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct DeployAuditRecord {
+    pub schema: u8,
+    pub ts: String,
+    pub op_id: String,
+    pub action: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous_deployed_version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub restored_version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_home: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hot_reloaded: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rolled_back: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verify_ok: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verify_asserts: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verify_errors: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub errors: Option<String>,
+}
 
 pub(super) fn is_dir_writable_probe(dir: &Path) -> bool {
     let probe_dir = if dir.join(catalog::REL_BIN_DIR).is_dir() {
@@ -107,11 +136,14 @@ pub(super) fn run_verify_prod_out_of_process(
 pub(super) fn record_deploy_audit(
     target_home: &Path,
     out_dir_override: Option<&Path>,
-    row: &Value,
+    row: &DeployAuditRecord,
 ) {
     let eff_out_dir = resolve_out_dir_from_home(target_home, out_dir_override);
     let audit_path = eff_out_dir.join(catalog::REL_DEPLOY_AUDIT_LOG);
-    let _ = maint_core::RollingStore::<Value>::new(&audit_path, 500)
-        .with_compaction_slack(64)
-        .append_capped(row);
+    let _ = maint_core::RollingStore::<DeployAuditRecord>::new(
+        &audit_path,
+        catalog::DEFAULT_DEPLOY_AUDIT_MAX_ROWS,
+    )
+    .with_compaction_slack(catalog::DEFAULT_DEPLOY_AUDIT_COMPACTION_SLACK)
+    .append_capped(row);
 }

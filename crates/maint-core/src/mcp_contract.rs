@@ -692,60 +692,77 @@ pub fn canonical_open_bus_resources(
     telemetry_enabled: bool,
     schema_discovery_enabled: bool,
 ) -> Value {
-    let mut out = vec![
-        json!({ "uri": "maint://protocol/catalog", "name": "protocol_catalog", "title": "MCP 6-Cluster Protocol & Tool Governance Matrix", "mimeType": "application/json" }),
-        json!({ "uri": "maint://runtime/daemons", "name": "runtime_daemons", "title": "Dual-IL Daemon Live Status & Queue", "mimeType": "application/json" }),
-        json!({ "uri": "maint://config/capabilities", "name": "capabilities", "title": "Host Capabilities & Tool Cache Paths", "mimeType": "application/json" }),
-        json!({ "uri": "maint://config/domains", "name": "config_domains", "title": "8-Domain Configuration Plane & Generations", "mimeType": "application/json" }),
-        json!({ "uri": "maint://logs/health", "name": "logs_health", "title": "Logging Storage Budget, Rotation & Self-Telemetry Health", "mimeType": "application/json" }),
-        json!({ "uri": "maint://reports/audit-latest", "name": "audit_latest", "title": "Latest Host Audit Report", "mimeType": "application/json" }),
-    ];
-    if telemetry_enabled {
-        out.extend([
-            json!({ "uri": "maint://telemetry/discovery", "name": "telemetry_discovery", "title": "Open Bus Endpoint & Discovery Manifest", "mimeType": "application/json" }),
-            json!({ "uri": "maint://telemetry/endpoints", "name": "telemetry_endpoints", "title": "Open Bus HTTP/SSE & Named Pipe Endpoints", "mimeType": "application/json" }),
-            json!({ "uri": "maint://telemetry/snapshot", "name": "telemetry_snapshot", "title": "Headless Telemetry Snapshot V1 (JSON)", "mimeType": "application/json" }),
-            json!({ "uri": "maint://telemetry/series", "name": "telemetry_series", "title": "Normalized Quantitative Series V1 (JSON)", "mimeType": "application/json" }),
-            json!({ "uri": "maint://telemetry/openmetrics", "name": "telemetry_openmetrics", "title": "CNCF OpenMetrics 1.0 Exposition Text", "mimeType": "application/openmetrics-text; version=1.0.0; charset=utf-8" }),
-            json!({ "uri": "maint://telemetry/otlp-metrics", "name": "telemetry_otlp", "title": "OpenTelemetry OTLP/HTTP JSON Metrics V1", "mimeType": "application/json" }),
-            json!({ "uri": "maint://telemetry/otlp-logs", "name": "telemetry_otlp_logs", "title": "OpenTelemetry OTLP/HTTP JSON Logs V1", "mimeType": "application/json" }),
-        ]);
-        if schema_discovery_enabled {
+    static RES_OFF: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    static RES_TEL: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    static RES_ALL: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    let slot = match (telemetry_enabled, schema_discovery_enabled) {
+        (false, _) => &RES_OFF,
+        (true, false) => &RES_TEL,
+        (true, true) => &RES_ALL,
+    };
+    slot.get_or_init(|| {
+        let mut out = vec![
+            json!({ "uri": "maint://protocol/catalog", "name": "protocol_catalog", "title": "MCP 6-Cluster Protocol & Tool Governance Matrix", "mimeType": "application/json" }),
+            json!({ "uri": "maint://runtime/daemons", "name": "runtime_daemons", "title": "Dual-IL Daemon Live Status & Queue", "mimeType": "application/json" }),
+            json!({ "uri": "maint://config/capabilities", "name": "capabilities", "title": "Host Capabilities & Tool Cache Paths", "mimeType": "application/json" }),
+            json!({ "uri": "maint://config/domains", "name": "config_domains", "title": "8-Domain Configuration Plane & Generations", "mimeType": "application/json" }),
+            json!({ "uri": "maint://logs/health", "name": "logs_health", "title": "Logging Storage Budget, Rotation & Self-Telemetry Health", "mimeType": "application/json" }),
+            json!({ "uri": "maint://reports/audit-latest", "name": "audit_latest", "title": "Latest Host Audit Report", "mimeType": "application/json" }),
+        ];
+        if telemetry_enabled {
             out.extend([
-                json!({ "uri": "maint://telemetry/schema", "name": "telemetry_schema", "title": "Telemetry JSON Schema Draft 2020-12 Contract", "mimeType": "application/schema+json" }),
-                json!({ "uri": "maint://telemetry/asyncapi", "name": "telemetry_asyncapi", "title": "Maint Open Telemetry Bus AsyncAPI 3.0 Spec", "mimeType": "application/yaml" }),
+                json!({ "uri": "maint://telemetry/discovery", "name": "telemetry_discovery", "title": "Open Bus Endpoint & Discovery Manifest", "mimeType": "application/json" }),
+                json!({ "uri": "maint://telemetry/endpoints", "name": "telemetry_endpoints", "title": "Open Bus HTTP/SSE & Named Pipe Endpoints", "mimeType": "application/json" }),
+                json!({ "uri": "maint://telemetry/snapshot", "name": "telemetry_snapshot", "title": "Headless Telemetry Snapshot V1 (JSON)", "mimeType": "application/json" }),
+                json!({ "uri": "maint://telemetry/series", "name": "telemetry_series", "title": "Normalized Quantitative Series V1 (JSON)", "mimeType": "application/json" }),
+                json!({ "uri": "maint://telemetry/openmetrics", "name": "telemetry_openmetrics", "title": "CNCF OpenMetrics 1.0 Exposition Text", "mimeType": "application/openmetrics-text; version=1.0.0; charset=utf-8" }),
+                json!({ "uri": "maint://telemetry/otlp-metrics", "name": "telemetry_otlp", "title": "OpenTelemetry OTLP/HTTP JSON Metrics V1", "mimeType": "application/json" }),
+                json!({ "uri": "maint://telemetry/otlp-logs", "name": "telemetry_otlp_logs", "title": "OpenTelemetry OTLP/HTTP JSON Logs V1", "mimeType": "application/json" }),
             ]);
+            if schema_discovery_enabled {
+                out.extend([
+                    json!({ "uri": "maint://telemetry/schema", "name": "telemetry_schema", "title": "Telemetry JSON Schema Draft 2020-12 Contract", "mimeType": "application/schema+json" }),
+                    json!({ "uri": "maint://telemetry/asyncapi", "name": "telemetry_asyncapi", "title": "Maint Open Telemetry Bus AsyncAPI 3.0 Spec", "mimeType": "application/yaml" }),
+                ]);
+            }
         }
-    }
-    Value::Array(out)
+        Value::Array(out)
+    })
+    .clone()
 }
 
 /// Canonical Open Bus MCP Resource Templates list shared across HTTP `/mcp` and stdio.
 #[must_use]
 pub fn canonical_open_bus_resource_templates(telemetry_enabled: bool) -> Value {
-    let mut out = vec![json!({
-        "uriTemplate": "maint://reports/logs{?hours,domain,level,component,opId,traceId}",
-        "name": "reports_logs_filtered",
-        "title": "Filtered Maint Log Analytics",
-        "mimeType": "application/json"
-    })];
-    if telemetry_enabled {
-        out.extend([
-            json!({
-                "uriTemplate": "maint://telemetry/snapshot{?window,bucket,hours}",
-                "name": "telemetry_snapshot_window",
-                "title": "Windowed Telemetry Snapshot",
-                "mimeType": "application/json"
-            }),
-            json!({
-                "uriTemplate": "maint://telemetry/series{?window,bucket,domain}",
-                "name": "filtered_telemetry_series",
-                "title": "Domain-Filtered Telemetry Quantitative Series",
-                "mimeType": "application/json"
-            }),
-        ]);
-    }
-    Value::Array(out)
+    static TPL_OFF: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    static TPL_ON: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    let slot = if telemetry_enabled { &TPL_ON } else { &TPL_OFF };
+    slot.get_or_init(|| {
+        let mut out = vec![json!({
+            "uriTemplate": "maint://reports/logs{?hours,domain,level,component,opId,traceId}",
+            "name": "reports_logs_filtered",
+            "title": "Filtered Maint Log Analytics",
+            "mimeType": "application/json"
+        })];
+        if telemetry_enabled {
+            out.extend([
+                json!({
+                    "uriTemplate": "maint://telemetry/snapshot{?window,bucket,hours}",
+                    "name": "telemetry_snapshot_window",
+                    "title": "Windowed Telemetry Snapshot",
+                    "mimeType": "application/json"
+                }),
+                json!({
+                    "uriTemplate": "maint://telemetry/series{?window,bucket,domain}",
+                    "name": "filtered_telemetry_series",
+                    "title": "Domain-Filtered Telemetry Quantitative Series",
+                    "mimeType": "application/json"
+                }),
+            ]);
+        }
+        Value::Array(out)
+    })
+    .clone()
 }
 
 /// Canonical SSOT validation for `maint_telemetry(kind, section)` across stdio MCP and Open Bus HTTP.

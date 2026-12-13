@@ -1,9 +1,8 @@
 use super::types::TrendSaveResult;
 #[cfg(any(feature = "telemetry-digest", feature = "memcache-report"))]
 use super::types::{McThresholds, TrendPt};
-use crate::shared::val_str;
 #[cfg(any(feature = "telemetry-digest", feature = "memcache-report"))]
-use crate::shared::{val_bool, val_f64, val_str_arr};
+use crate::shared::{val_bool, val_f64, val_str, val_str_arr};
 use maint_core::error::Result;
 use maint_core::logging::parse_utc_datetime as parse_utc_flex;
 #[cfg(feature = "memcache-report")]
@@ -442,23 +441,43 @@ pub fn save_maint_runtime_trend_entry(
     } else {
         0
     };
-    let store =
-        maint_core::RollingStore::<Value>::new(trend_path, max_rows).with_compaction_slack(slack);
+    let entry_row =
+        maint_core::store::AuditHistoryRecord(entry.as_object().cloned().unwrap_or_default());
+    let store = maint_core::RollingStore::<maint_core::store::AuditHistoryRecord>::new(
+        trend_path, max_rows,
+    )
+    .with_compaction_slack(slack);
     let mtx = path_mutex_name(&trend_path.to_string_lossy());
     with_named_mutex(&mtx, 2500, || {
-        let new_reason = val_str(entry, "reason").unwrap_or_default();
-        let new_dt = val_str(entry, "ts").and_then(|s| parse_utc_flex(&s));
-        let (rows, deduped) = store.append_or_replace_last_capped(entry, |last_obj| {
+        let new_reason = entry_row
+            .0
+            .get("reason")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let new_dt = entry_row
+            .0
+            .get("ts")
+            .and_then(Value::as_str)
+            .and_then(parse_utc_flex);
+        let (rows, deduped) = store.append_or_replace_last_capped(&entry_row, |last_obj| {
             if min_scheduled_interval_sec <= 0.0 || new_reason != "scheduled" {
                 return false;
             }
-            let l_reason = val_str(last_obj, "reason").unwrap_or_default();
+            let l_reason = last_obj
+                .0
+                .get("reason")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
             if !l_reason.is_empty() && l_reason != "scheduled" {
                 return false;
             }
             if let (Some(ndt), Some(ldt)) = (
                 new_dt,
-                val_str(last_obj, "ts").and_then(|s| parse_utc_flex(&s)),
+                last_obj
+                    .0
+                    .get("ts")
+                    .and_then(Value::as_str)
+                    .and_then(parse_utc_flex),
             ) {
                 let delta_s = (ndt - ldt).num_milliseconds() as f64 / 1000.0;
                 delta_s >= 0.0 && delta_s < min_scheduled_interval_sec

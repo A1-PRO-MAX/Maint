@@ -501,7 +501,10 @@ impl DaemonRuntimeState {
             network.profile.resolved_tz_flap_cooldown_sec(),
         );
         let geo_poll_sec = or_pos_u64(policy.daemon_schedule.geoip_poll_sec, 150);
-        let gov_interval_sec = or_pos_u64(policy.daemon_schedule.governor_interval_sec, 300);
+        let gov_interval_sec = or_pos_u64(
+            policy.daemon_schedule.governor_interval_sec,
+            maint_core::config::catalog::DEFAULT_DAEMON_GOV_INTERVAL_SEC,
+        );
         let hb_interval_sec = or_pos_u64(policy.daemon_schedule.user_heartbeat_sec, 1800);
         let poll_sleep_ms = policy.daemon_schedule.resolved_poll_sleep_ms();
         let stable_poll_ms = policy.daemon_schedule.resolved_stable_poll_sleep_ms();
@@ -513,7 +516,10 @@ impl DaemonRuntimeState {
             .daemon_schedule
             .boot_spike_window_min
             .saturating_mul(60);
-        let boot_spike_iv = or_pos_u64(policy.daemon_schedule.boot_spike_interval_sec, 60);
+        let boot_spike_iv = or_pos_u64(
+            policy.daemon_schedule.boot_spike_interval_sec,
+            maint_core::config::catalog::DEFAULT_DAEMON_BOOT_SPIKE_IV_SEC,
+        );
         let task_watch_iv_sec = policy.daemon_schedule.resolved_task_watch_interval_sec();
         let eco_qos = Some(maint_win32::ProcessEcoQosGuard::enter(
             policy.runtime_monitoring.worker_eco_qos,
@@ -702,7 +708,10 @@ impl DaemonRuntimeState {
         } else {
             global_config_plane_pool().snapshot_for(&self.main_dir)
         };
-        let cur_aux_sig = if explicit_reload || self.last_aux_poll.elapsed().as_secs() >= 30 {
+        let cur_aux_sig = if explicit_reload
+            || self.last_aux_poll.elapsed().as_secs()
+                >= maint_core::config::catalog::DEFAULT_USER_AUX_POLL_INTERVAL_SEC
+        {
             self.last_aux_poll = Instant::now();
             maint_core::aux_configs_sig(&self.main_dir)
         } else {
@@ -824,7 +833,10 @@ impl DaemonRuntimeState {
         self.wsl_proxy_script = self.network.profile.resolved_wsl_proxy_script().to_owned();
         self.wsl_distro = resolve_wsl_distro(&self.policy.wsl_governor.distro);
         self.geo_poll_sec = or_pos_u64(self.policy.daemon_schedule.geoip_poll_sec, 150);
-        self.gov_interval_sec = or_pos_u64(self.policy.daemon_schedule.governor_interval_sec, 300);
+        self.gov_interval_sec = or_pos_u64(
+            self.policy.daemon_schedule.governor_interval_sec,
+            maint_core::config::catalog::DEFAULT_DAEMON_GOV_INTERVAL_SEC,
+        );
         self.hb_interval_sec = or_pos_u64(self.policy.daemon_schedule.user_heartbeat_sec, 1800);
         self.poll_sleep_ms = self.policy.daemon_schedule.resolved_poll_sleep_ms();
         self.stable_poll_ms = self.policy.daemon_schedule.resolved_stable_poll_sleep_ms();
@@ -844,7 +856,10 @@ impl DaemonRuntimeState {
             .daemon_schedule
             .boot_spike_window_min
             .saturating_mul(60);
-        self.boot_spike_iv = or_pos_u64(self.policy.daemon_schedule.boot_spike_interval_sec, 60);
+        self.boot_spike_iv = or_pos_u64(
+            self.policy.daemon_schedule.boot_spike_interval_sec,
+            maint_core::config::catalog::DEFAULT_DAEMON_BOOT_SPIKE_IV_SEC,
+        );
         self.task_watch_iv_sec = self
             .policy
             .daemon_schedule

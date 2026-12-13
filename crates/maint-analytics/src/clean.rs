@@ -1,5 +1,6 @@
 use crate::clean_catalog::{
-    build_host_path_env, discover_rustup_tmp_roots_with_env, effective_registered_rules_cow,
+    build_host_path_env, discover_rustup_tmp_roots_with_env,
+    effective_registered_rules_with_overrides,
 };
 use crate::gc::{
     build_maint_gc_trend_report, gc_clean_category_name, gc_drive_key, write_maint_gc_event,
@@ -946,11 +947,20 @@ fn clean_aged_large_logs_flat_dir(
 
 fn clean_a12_dumps_and_agy(ctx: &mut CleanRunCtx<'_>) {
     let cd_dir = Path::new(ctx.localapp).join("CrashDumps");
+    let cut_utc = UtcTimestamp::now() - TimeDelta::days(7);
     if let Ok(entries) = fs::read_dir(&cd_dir) {
         for ent in entries.flatten() {
             let p = ent.path();
-            if p.extension().and_then(|s| s.to_str()) == Some("dmp") && !is_file_locked(&p) {
-                ctx.remove_safe("A12", &p, false);
+            if p.extension().and_then(|s| s.to_str()) == Some("dmp") {
+                let is_aged = ent
+                    .metadata()
+                    .ok()
+                    .and_then(|m| m.modified().ok())
+                    .map(UtcTimestamp::from)
+                    .is_some_and(|mt| mt < cut_utc);
+                if is_aged && !is_file_locked(&p) {
+                    ctx.remove_safe("A12", &p, false);
+                }
             }
         }
     }
@@ -1089,8 +1099,10 @@ fn clean_a13_rustup_pnpm(ctx: &mut CleanRunCtx<'_>) {
     {
         ctx.remove_safe("A13", &tmp_dir, true);
     }
-    let pw_root = std::env::var("PLAYWRIGHT_BROWSERS_PATH")
-        .ok()
+    let pw_root = ctx
+        .env
+        .tool_cache_paths
+        .get("playwright_browsers")
         .filter(|s| !s.trim().is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| Path::new(ctx.localapp).join("ms-playwright"));
@@ -1234,13 +1246,17 @@ pub fn run_clean(opts: CleanOpts<'_>) -> Result<CleanReport> {
     }
     let is_cargo = running_lower.contains("cargo") || running_lower.contains("rustc");
 
-    let home = std::env::var("USERPROFILE").unwrap_or_default();
-    let localapp = std::env::var("LOCALAPPDATA").unwrap_or_default();
-    let appdata = std::env::var("APPDATA").unwrap_or_default();
+    let env = build_host_path_env(&policy);
+    let home = env.home.to_string_lossy().into_owned();
+    let localapp = env.local_app.to_string_lossy().into_owned();
+    let appdata = env.app_data.to_string_lossy().into_owned();
     let temp_dir = std::env::temp_dir();
 
-    let env = build_host_path_env(&policy);
-    let reg_rules = effective_registered_rules_cow(&policy);
+    let clean_ov = maint_core::config_plane::global_config_plane_pool()
+        .snapshot_for(opts.main_dir)
+        .ok()
+        .and_then(|s| s.catalog_overrides.clean_catalog.clone());
+    let reg_rules = effective_registered_rules_with_overrides(&policy, clean_ov.as_ref());
     let effective_adapters = crate::discovery::resolve_effective_adapters_for_home(
         Some(&policy),
         Path::new(&home),

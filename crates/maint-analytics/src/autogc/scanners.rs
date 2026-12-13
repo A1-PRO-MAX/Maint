@@ -25,8 +25,8 @@ pub(super) fn append_gc_log(log_path: &Path, line: &str) {
         "autogc",
         "INFO",
         std::iter::once(line),
-        1_048_576,
-        5,
+        maint_core::config::catalog::DEFAULT_USER_DAEMON_LOG_MAX_BYTES * 2,
+        maint_core::config::catalog::DEFAULT_USER_DAEMON_LOG_KEEP_FILES,
         &maint_win32::sync::Win32LockPort,
     );
 }
@@ -67,7 +67,8 @@ pub(super) fn scan_r_drive_breakdown_skip(
                         compute_physical: true,
                         probe_wof_physical: false,
                         dedup_hardlinks: true,
-                        max_tracked_file_ids: 250_000,
+                        max_tracked_file_ids:
+                            maint_core::config::catalog::DEFAULT_MAX_HARDLINK_TRACK_IDS,
                         max_depth: None,
                     },
                 );

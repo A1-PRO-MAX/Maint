@@ -131,36 +131,14 @@ impl Default for LifecycleCfg {
             reclaim_stale_plain_logs_after_days: 7,
             uncompressed_log_warn_days: super::catalog::DEFAULT_UNCOMPRESSED_LOG_WARN_DAYS,
             max_total_storage_mb: 50.0,
-            never_delete: vec![
-                catalog::FILE_MAINT_EVENTS_JSONL.to_owned(),
-                catalog::FILE_MAINTENANCE_LOG.to_owned(),
-                catalog::FILE_AUDIT_LOG.to_owned(),
-                catalog::FILE_AUDIT_LATEST_MD.to_owned(),
-                catalog::FILE_AUDIT_LATEST_JSON.to_owned(),
-                catalog::FILE_AUTOGC_LATEST_MD.to_owned(),
-                catalog::FILE_AUTOGC_LATEST_JSON.to_owned(),
-                catalog::FILE_AUTOGC_PATHS_JSON.to_owned(),
-                catalog::FILE_CONTEXT_AUDIT_LATEST_MD.to_owned(),
-                catalog::FILE_CONTEXT_AUDIT_LATEST_JSON.to_owned(),
-                catalog::FILE_CONTEXT_HISTORY_JSONL.to_owned(),
-                catalog::FILE_GC_TREND_LATEST_MD.to_owned(),
-                catalog::FILE_GC_TREND_LATEST_JSON.to_owned(),
-                catalog::FILE_MEMCACHE_TREND_LATEST_MD.to_owned(),
-                catalog::FILE_MEMCACHE_TREND_LATEST_JSON.to_owned(),
-                catalog::FILE_GC_LEDGER_JSONL.to_owned(),
-                catalog::FILE_HISTORY_METRICS_JSONL.to_owned(),
-                catalog::FILE_BOOT_SNAPSHOTS_JSONL.to_owned(),
-                catalog::FILE_RESOURCE_SPIKES_JSONL.to_owned(),
-                catalog::FILE_RUNTIME_TREND_JSONL.to_owned(),
-                catalog::FILE_RUNTIME_GOVERNOR_STATE_JSON.to_owned(),
-                catalog::FILE_ELEVATED_SNAPSHOT_JSON.to_owned(),
-                catalog::FILE_DISTILL_INDEX_JSON.to_owned(),
-                catalog::FILE_INCIDENTS_INDEX_JSON.to_owned(),
-            ],
-            protected_patterns: vec![
-                r"^devdrive-setup\.log$".to_owned(),
-                r"^boot-opt-backup-.*\.json(?:\.gz)?$".to_owned(),
-            ],
+            never_delete: catalog::DEFAULT_LOG_NEVER_DELETE
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect(),
+            protected_patterns: catalog::DEFAULT_LOG_PROTECTED_PATTERNS
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect(),
         }
     }
 }
@@ -319,8 +297,8 @@ impl Default for LoggingPolicy {
         Self {
             schema: 5,
             updated: String::new(),
-            central_jsonl: "maintenance.jsonl".to_owned(),
-            central_text: "maintenance.log".to_owned(),
+            central_jsonl: catalog::FILE_MAINT_EVENTS_JSONL.to_owned(),
+            central_text: catalog::FILE_MAINTENANCE_LOG.to_owned(),
             max_file_bytes: 2_097_152,
             keep_archives: 6,
             min_level: "INFO".to_owned(),
@@ -339,10 +317,10 @@ impl Default for LoggingPolicy {
             rollback_backup_keep_days: 30,
             daemon_log_rotate_bytes: 512 * 1024,
             daemon_log_keep_files: 5,
-            async_ring_capacity: 512,
-            async_batch_limit: 64,
-            async_linger_ms: 150,
-            lock_wait_ms: 2_000,
+            async_ring_capacity: catalog::DEFAULT_ASYNC_LOG_RING_CAPACITY,
+            async_batch_limit: catalog::DEFAULT_ASYNC_LOG_BATCH_LIMIT,
+            async_linger_ms: catalog::DEFAULT_ASYNC_LOG_LINGER_MS,
+            lock_wait_ms: catalog::DEFAULT_ASYNC_LOG_LOCK_WAIT_MS,
             domain_classifier_overrides: Vec::new(),
             custom_secret_prefixes: Vec::new(),
             trend_max_rows: super::policy::DEFAULT_TREND_MAX_ROWS,
@@ -359,33 +337,45 @@ impl LoggingPolicy {
     /// Resolve daemon text log rotation ceiling (`daemonLogRotateBytes`, default 512 KiB).
     #[must_use]
     pub fn resolved_daemon_log_rotate_bytes(&self) -> u64 {
-        super::or_pos_u64(self.daemon_log_rotate_bytes, 512 * 1024)
+        super::or_pos_u64(
+            self.daemon_log_rotate_bytes,
+            catalog::DEFAULT_USER_DAEMON_LOG_MAX_BYTES,
+        )
     }
 
     /// Resolve daemon rotated archive count (`daemonLogKeepFiles`, default 5).
     #[must_use]
     pub fn resolved_daemon_log_keep_files(&self) -> usize {
-        super::or_pos_usize(self.daemon_log_keep_files, 5)
+        super::or_pos_usize(
+            self.daemon_log_keep_files,
+            catalog::DEFAULT_USER_DAEMON_LOG_KEEP_FILES,
+        )
     }
 
     #[must_use]
     pub fn resolved_async_ring_capacity(&self) -> usize {
-        super::or_pos_usize(self.async_ring_capacity, 512)
+        super::or_pos_usize(
+            self.async_ring_capacity,
+            catalog::DEFAULT_ASYNC_LOG_RING_CAPACITY,
+        )
     }
 
     #[must_use]
     pub fn resolved_async_batch_limit(&self) -> usize {
-        super::or_pos_usize(self.async_batch_limit, 64)
+        super::or_pos_usize(
+            self.async_batch_limit,
+            catalog::DEFAULT_ASYNC_LOG_BATCH_LIMIT,
+        )
     }
 
     #[must_use]
     pub fn resolved_async_linger_ms(&self) -> u64 {
-        super::or_pos_u64(self.async_linger_ms, 150)
+        super::or_pos_u64(self.async_linger_ms, catalog::DEFAULT_ASYNC_LOG_LINGER_MS)
     }
 
     #[must_use]
     pub fn resolved_lock_wait_ms(&self) -> u64 {
-        super::or_pos_u64(self.lock_wait_ms, 2_000)
+        super::or_pos_u64(self.lock_wait_ms, catalog::DEFAULT_ASYNC_LOG_LOCK_WAIT_MS)
     }
 
     /// Resolve runtime trend retention row limit (`trendMaxRows`, default `DEFAULT_TREND_MAX_ROWS`).
@@ -435,16 +425,16 @@ impl LoggingPolicy {
     }
 
     pub(crate) fn load_layers(base: &Path, local: &Path) -> Result<Self> {
-        let has_local = local.try_exists()?;
+        let overlay = super::read_optional_overlay(local)?;
         let mut value = if base.try_exists()? {
             crate::sync::read_json_no_bom(base)?
-        } else if has_local {
+        } else if overlay.is_some() {
             serde_json::to_value(Self::default())?
         } else {
             return Ok(Self::default());
         };
-        if has_local {
-            super::merge_json_overlay(&mut value, crate::sync::read_json_no_bom(local)?);
+        if let Some(overlay) = overlay {
+            super::merge_json_overlay(&mut value, overlay);
         }
         let parsed: Self = super::parse_json_value(&value)?;
         parsed.validate()?;

@@ -314,8 +314,10 @@ pub fn trigger_daemon_reload_and_verify(main_dir: &Path, out_dir: &Path) -> Resu
     let mut user_verified = !user_alive || !user_signaled;
     let mut sys_verified = !sys_alive || !sys_signaled;
     if user_signaled || sys_signaled {
-        for _ in 0..20 {
-            std::thread::sleep(std::time::Duration::from_millis(100));
+        for _ in 0..catalog::DEFAULT_DAEMON_RELOAD_POLL_ATTEMPTS {
+            std::thread::sleep(std::time::Duration::from_millis(
+                catalog::DEFAULT_DAEMON_RELOAD_POLL_INTERVAL_MS,
+            ));
             if user_signaled {
                 user_after = read_daemon_state_val(&user_state_path);
                 let gen_bumped = state_generation(&user_after) != user_gen_before;

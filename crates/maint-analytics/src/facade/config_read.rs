@@ -218,18 +218,16 @@ pub fn load_base_json(
     if target.has_local_overlay() && base_path.is_file() {
         return read_json_no_bom(base_path);
     }
-    if target == ConfigTargetKind::ThirdPartyExtensions && base_path.is_file() {
-        return read_json_no_bom(base_path);
+    if target == ConfigTargetKind::ThirdPartyExtensions {
+        if let Some(doc) = maint_core::config::read_optional_overlay(base_path)? {
+            return Ok(doc);
+        }
     }
     load_default_json(main_dir, target)
 }
 
 pub fn load_overlay_json(local_path: &Path) -> Result<Value> {
-    if local_path.is_file() {
-        read_json_no_bom(local_path)
-    } else {
-        Ok(json!({}))
-    }
+    Ok(maint_core::config::read_optional_overlay(local_path)?.unwrap_or_else(|| json!({})))
 }
 
 pub fn load_effective_target_json(
@@ -239,11 +237,7 @@ pub fn load_effective_target_json(
     local_p: &Path,
 ) -> Result<Value> {
     if target == ConfigTargetKind::CatalogOverrides {
-        let ov_doc: CatalogOverridesDoc = if local_p.is_file() {
-            read_json_no_bom(local_p)?
-        } else {
-            CatalogOverridesDoc::default()
-        };
+        let ov_doc = CatalogOverridesDoc::load_optional(local_p)?;
         return Ok(catalog_overrides_view_json(main_dir, &ov_doc));
     }
     let mut eff = load_base_json(main_dir, target, base_p)?;

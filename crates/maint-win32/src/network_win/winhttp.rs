@@ -519,8 +519,18 @@ pub fn test_doh_template_endpoint_for(template: &str, domain: &str, timeout_ms: 
 pub fn notify_wininet_proxy_changed() {
     // SAFETY: NULL internet handle applies globally per WinINET documented contract.
     unsafe {
-        let _ = InternetSetOptionW(std::ptr::null(), 39, std::ptr::null(), 0);
-        let _ = InternetSetOptionW(std::ptr::null(), 37, std::ptr::null(), 0);
+        let _ = InternetSetOptionW(
+            std::ptr::null(),
+            crate::constants::INTERNET_OPTION_SETTINGS_CHANGED_U32,
+            std::ptr::null(),
+            0,
+        );
+        let _ = InternetSetOptionW(
+            std::ptr::null(),
+            crate::constants::INTERNET_OPTION_REFRESH_U32,
+            std::ptr::null(),
+            0,
+        );
     }
 }
 
@@ -547,7 +557,7 @@ pub fn broadcast_setting_change(area: &str) {
             0,
             w.as_ptr() as isize,
             SMTO_ABORTIFHUNG,
-            500,
+            crate::constants::DEFAULT_BROADCAST_SETTING_TIMEOUT_MS,
             &mut res,
         );
     }

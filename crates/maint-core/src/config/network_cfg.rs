@@ -1142,9 +1142,8 @@ impl NetworkConfig {
             Self::load(&base_p)
         } else {
             let local_p = hp.network_local();
-            if local_p.is_file() {
+            if let Some(ov) = super::read_optional_overlay(&local_p)? {
                 let mut val = serde_json::to_value(Self::default())?;
-                let ov = crate::sync::read_json_no_bom::<serde_json::Value>(&local_p)?;
                 super::merge_json_overlay(&mut val, ov);
                 let parsed: Self = super::parse_json_value(&val)?;
                 parsed.validate()?;
@@ -1169,10 +1168,11 @@ impl NetworkConfig {
     pub fn resolved_proxy_setup_dir(&self) -> std::path::PathBuf {
         let root_raw = self.profile.proxy_root.trim();
         if !root_raw.is_empty() {
-            return std::path::PathBuf::from(super::expand_env_vars(root_raw)).join("setup");
+            return std::path::PathBuf::from(super::expand_env_vars(root_raw))
+                .join(super::catalog::DIR_SETUP);
         }
         std::path::PathBuf::from(super::expand_env_vars(super::catalog::DEFAULT_NETWORK_ROOT))
-            .join("setup")
+            .join(super::catalog::DIR_SETUP)
     }
 
     /// Resolve runtime proxy setup workspace relative to `main_dir`.
@@ -1186,7 +1186,7 @@ impl NetworkConfig {
             } else {
                 main_dir.join(root_p)
             };
-            return abs_root.join("setup");
+            return abs_root.join(super::catalog::DIR_SETUP);
         }
         main_dir.join(super::catalog::DIR_CONFIG)
     }

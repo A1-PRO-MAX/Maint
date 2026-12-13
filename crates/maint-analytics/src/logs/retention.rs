@@ -828,10 +828,16 @@ mod tests {
                 }
             }
         }
+        #[cfg(feature = "full-scanners")]
         assert!(names.iter().any(|n| n.starts_with("maintenance-")
             && n.ends_with(".jsonl.gz")
             && n.contains('T')
             && n.contains("Z.jsonl.gz")));
+        #[cfg(not(feature = "full-scanners"))]
+        assert!(names.iter().any(|n| n.starts_with("maintenance-")
+            && n.ends_with(".jsonl")
+            && n.contains('T')
+            && n.contains("Z.jsonl")));
     }
 
     #[test]

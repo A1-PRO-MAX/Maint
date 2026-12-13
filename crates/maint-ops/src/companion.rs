@@ -204,8 +204,17 @@ fn sync_one(spec: &CompanionSupervisorSpec, opts: &SyncOneOpts<'_>) -> Companion
     let dry_run = opts.dry_run;
     let upstream_port = opts.upstream_port;
     let stacks = opts.stacks;
-    let lock_name = format!(r"Local\MaintCompanionSync_{}", spec.id);
-    let _guard = NamedMutex::acquire(&lock_name, 15_000).ok().flatten();
+    let lock_name = format!(
+        "{}{}",
+        maint_core::config::catalog::DEFAULT_COMPANION_SYNC_MUTEX_PREFIX,
+        spec.id
+    );
+    let _guard = NamedMutex::acquire(
+        &lock_name,
+        maint_core::config::catalog::DEFAULT_COMPANION_SYNC_MUTEX_WAIT_MS,
+    )
+    .ok()
+    .flatten();
 
     let mut probe = probe_companion_health_in(Some(ctx_probe), spec, Some(out_dir));
     if !spec.enabled {
@@ -509,14 +518,37 @@ fn collect_error_clusters(
     rows
 }
 
-fn is_safe_prunable_app_log(path: &Path) -> bool {
+fn is_safe_prunable_app_log(path: &Path, main_dir: &Path, out_dir: &Path, policy: &Policy) -> bool {
     if !path.is_file() {
         return false;
     }
-    let low = path.to_string_lossy().to_ascii_lowercase();
-    if low.starts_with(r"c:\windows")
-        || low.starts_with(r"c:\program files")
-        || low.contains(r"\appdata\local\maint\logs\")
+    if policy.is_protected_path(path) || maint_core::rules::is_shallow_system_root(path) {
+        return false;
+    }
+    let norm = maint_core::config::normalize_win_path(path).to_ascii_lowercase();
+    let sys_drive = policy.resolved_system_drive().to_ascii_lowercase();
+    let win_prefix = format!(r"{sys_drive}\windows\");
+    let pf_prefix = format!(r"{sys_drive}\program files\");
+    let pf86_prefix = format!(r"{sys_drive}\program files (x86)\");
+    let out_logs_prefix = format!(
+        r"{}\",
+        maint_core::config::normalize_win_path(
+            &out_dir.join(maint_core::config::catalog::DIR_LOGS)
+        )
+        .to_ascii_lowercase()
+    );
+    let main_logs_prefix = format!(
+        r"{}\",
+        maint_core::config::normalize_win_path(
+            &main_dir.join(maint_core::config::catalog::DIR_LOGS)
+        )
+        .to_ascii_lowercase()
+    );
+    if norm.starts_with(&win_prefix)
+        || norm.starts_with(&pf_prefix)
+        || norm.starts_with(&pf86_prefix)
+        || norm.starts_with(&out_logs_prefix)
+        || norm.starts_with(&main_logs_prefix)
     {
         return false;
     }
@@ -535,8 +567,15 @@ fn prune_app_logs_for_specs(
 ) -> AppLogPruneReport {
     let mut rep = AppLogPruneReport::default();
     let now = SystemTime::now();
-    let global_ret = maint_core::config_plane::global_config_plane_pool()
+    let plane = maint_core::config_plane::global_config_plane_pool()
         .snapshot_for(main_dir)
+        .ok();
+    let fallback_policy = Policy::default();
+    let policy_ref = plane
+        .as_ref()
+        .map_or(&fallback_policy, |s| s.policy.as_ref());
+    let global_ret = plane
+        .as_ref()
         .map(|s| s.observability.app_log_retention.clone())
         .unwrap_or_default();
     for spec in specs {
@@ -552,7 +591,7 @@ fn prune_app_logs_for_specs(
         let mut files: Vec<(SystemTime, u64, PathBuf)> = Vec::new();
         for g in &spec.app_log_globs {
             for fp in expand_safe_app_log_glob(g) {
-                if !is_safe_prunable_app_log(&fp) {
+                if !is_safe_prunable_app_log(&fp, main_dir, out_dir, policy_ref) {
                     continue;
                 }
                 if let Ok(meta) = fp.metadata() {

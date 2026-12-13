@@ -257,7 +257,10 @@ impl GovernanceMatrix {
     /// Generate a complete 22-constraint machine-agnostic baseline matrix using default `Policy` thresholds.
     #[must_use]
     pub fn default_baseline() -> Self {
-        Self::default_baseline_for_policy(&super::Policy::default())
+        static BASELINE: std::sync::OnceLock<GovernanceMatrix> = std::sync::OnceLock::new();
+        BASELINE
+            .get_or_init(|| Self::default_baseline_for_policy(&super::Policy::default()))
+            .clone()
     }
 
     /// Generate a complete 22-constraint baseline matrix parameterizing descriptions from `policy` thresholds.

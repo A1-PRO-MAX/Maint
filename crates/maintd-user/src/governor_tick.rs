@@ -4,7 +4,11 @@ use super::compute_boot_adaptive_interval_sec;
 use super::state::DaemonRuntimeState;
 use super::task_watch::{tick_monitored_tasks, TaskWatchCtx};
 use maint_analytics::governor::{run_runtime_governor, GovernorOpts};
-use maint_core::config::catalog::DEFAULT_USER_SESSION_LC_DEBOUNCE_SEC;
+use maint_core::config::catalog::{
+    DEFAULT_DAEMON_COMPANION_DOWN_WAIT_MS, DEFAULT_DAEMON_MIN_WAIT_MS,
+    DEFAULT_HTTPS_PROBE_TIMEOUT_MS, DEFAULT_USER_GOV_MIN_INTERVAL_SEC,
+    DEFAULT_USER_SESSION_LC_CHECK_INTERVAL_SEC, DEFAULT_USER_SESSION_LC_DEBOUNCE_SEC,
+};
 use maint_core::logging::MaintEvent;
 use maint_core::{TimeDelta, UtcTimestamp};
 use maint_win32::network_win::append_user_log_cfg;
@@ -21,7 +25,10 @@ pub(crate) fn tick_background_workers(
     if st.gov_done_flag.swap(0, Ordering::AcqRel) != 0 {
         let (_, up_min_now, _) = maint_win32::sys_info::query_os_boot_and_uptime();
         let up_sec_now = (up_min_now * 60.0).max(0.0) as u64;
-        let rec_sec = st.gov_rec_sec.load(Ordering::Acquire).max(30);
+        let rec_sec = st
+            .gov_rec_sec
+            .load(Ordering::Acquire)
+            .max(DEFAULT_USER_GOV_MIN_INTERVAL_SEC);
         st.active_gov_iv_sec = compute_boot_adaptive_interval_sec(
             st.boot_spike_win_sec,
             up_sec_now,
@@ -76,9 +83,10 @@ pub(crate) fn tick_background_workers(
                     inference_only: false,
                     immediate_if_idle: false,
                 });
-                let rec = rep_res
-                    .as_ref()
-                    .map_or(g_fallback_iv, |r| r.recommended_next_sec.max(30));
+                let rec = rep_res.as_ref().map_or(g_fallback_iv, |r| {
+                    r.recommended_next_sec
+                        .max(DEFAULT_USER_GOV_MIN_INTERVAL_SEC)
+                });
                 g_rec.store(rec, Ordering::Release);
                 g_done.store(1, Ordering::Release);
                 g_in_flight.store(false, Ordering::Release);
@@ -101,7 +109,7 @@ pub(crate) fn tick_background_workers(
         && !st.session_lc_in_flight.load(Ordering::Acquire)
         && st
             .last_session_lc_check
-            .is_none_or(|t| t.elapsed().as_secs() >= 60)
+            .is_none_or(|t| t.elapsed().as_secs() >= DEFAULT_USER_SESSION_LC_CHECK_INTERVAL_SEC)
         && st
             .last_session_lc_spawn
             .is_none_or(|t| t.elapsed().as_secs() >= DEFAULT_USER_SESSION_LC_DEBOUNCE_SEC)
@@ -200,7 +208,11 @@ pub(crate) fn tick_probes_and_telemetry(
     let probe_cfg = &st.network.profile.https_probe;
     let enabled_probe =
         (!st.dry_run && st.network.profile.enabled && probe_cfg.enabled).then_some(probe_cfg);
-    let probe_timeout_ms = st.network.profile.resolved_probe_timeout_ms().max(8_000);
+    let probe_timeout_ms = st
+        .network
+        .profile
+        .resolved_probe_timeout_ms()
+        .max(DEFAULT_HTTPS_PROBE_TIMEOUT_MS);
     let ua = st.network.profile.http_client.user_agent.as_str();
     *state_changed |= st.https_probe.tick_with_http_policy(
         enabled_probe,
@@ -301,12 +313,14 @@ pub(crate) fn tick_probes_and_telemetry(
             .next_gov_at
             .saturating_duration_since(Instant::now())
             .as_millis();
-        let clamped = u32::try_from(rem_ms).unwrap_or(u32::MAX).max(500);
+        let clamped = u32::try_from(rem_ms)
+            .unwrap_or(u32::MAX)
+            .max(DEFAULT_DAEMON_MIN_WAIT_MS);
         wait_ms = wait_ms.min(clamped);
     }
     let wait_ms = st.https_probe.clamp_wait(wait_ms);
     if st.pending_companion_down {
-        wait_ms.min(2500)
+        wait_ms.min(DEFAULT_DAEMON_COMPANION_DOWN_WAIT_MS)
     } else {
         wait_ms
     }

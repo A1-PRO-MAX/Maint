@@ -419,7 +419,7 @@ impl PdhSampler {
         };
         let native_disks = !native_disks_vec.is_empty();
 
-        let mut paths: Vec<(PdhCounterKey, &'static str, bool)> = vec![
+        const BASE_COUNTERS: &[(PdhCounterKey, &str, bool)] = &[
             (
                 PdhCounterKey::SbNorm,
                 r"\Memory\Standby Cache Normal Priority Bytes",
@@ -477,87 +477,102 @@ impl PdhSampler {
                 true,
             ),
         ];
-        if !native_cpu {
-            paths.push((
-                PdhCounterKey::CpuTime,
-                r"\Processor Information(_Total)\% Processor Time",
+        const CPU_TIME_COUNTER: (PdhCounterKey, &str, bool) = (
+            PdhCounterKey::CpuTime,
+            r"\Processor Information(_Total)\% Processor Time",
+            false,
+        );
+        const CPU_CORE_COUNTERS: &[(PdhCounterKey, &str, bool)] = &[
+            (
+                PdhCounterKey::CpuPriv,
+                r"\Processor Information(_Total)\% Privileged Time",
                 false,
-            ));
+            ),
+            (
+                PdhCounterKey::CpuInt,
+                r"\Processor Information(_Total)\% Interrupt Time",
+                false,
+            ),
+            (
+                PdhCounterKey::CpuDpc,
+                r"\Processor Information(_Total)\% DPC Time",
+                false,
+            ),
+        ];
+        const CPU_PERF_COUNTERS: &[(PdhCounterKey, &str, bool)] = &[
+            (
+                PdhCounterKey::CpuPerf,
+                r"\Processor Information(_Total)\% Processor Performance",
+                false,
+            ),
+            (
+                PdhCounterKey::QLen,
+                r"\System\Processor Queue Length",
+                false,
+            ),
+            (PdhCounterKey::CtxSw, r"\System\Context Switches/sec", false),
+        ];
+        const DISK_COUNTERS: &[(PdhCounterKey, &str, bool)] = &[
+            (
+                PdhCounterKey::DiskIdle,
+                r"\PhysicalDisk(*)\% Idle Time",
+                true,
+            ),
+            (
+                PdhCounterKey::DiskReadBytes,
+                r"\PhysicalDisk(*)\Disk Read Bytes/sec",
+                true,
+            ),
+            (
+                PdhCounterKey::DiskWriteBytes,
+                r"\PhysicalDisk(*)\Disk Write Bytes/sec",
+                true,
+            ),
+            (
+                PdhCounterKey::DiskReadLat,
+                r"\PhysicalDisk(*)\Avg. Disk sec/Read",
+                true,
+            ),
+            (
+                PdhCounterKey::DiskWriteLat,
+                r"\PhysicalDisk(*)\Avg. Disk sec/Write",
+                true,
+            ),
+            (
+                PdhCounterKey::DiskQueueLen,
+                r"\PhysicalDisk(*)\Current Disk Queue Length",
+                true,
+            ),
+        ];
+        const GPU_ENGINE_COUNTER: (PdhCounterKey, &str, bool) = (
+            PdhCounterKey::GpuEngineUtil,
+            r"\GPU Engine(*)\Utilization Percentage",
+            true,
+        );
+
+        let mut paths: Vec<(PdhCounterKey, &'static str, bool)> = Vec::with_capacity(
+            BASE_COUNTERS.len()
+                + 1
+                + CPU_CORE_COUNTERS.len()
+                + CPU_PERF_COUNTERS.len()
+                + DISK_COUNTERS.len()
+                + 1,
+        );
+        paths.extend_from_slice(BASE_COUNTERS);
+        if !native_cpu {
+            paths.push(CPU_TIME_COUNTER);
         }
         if include_cpu_and_disk {
             if !native_cpu {
-                paths.extend_from_slice(&[
-                    (
-                        PdhCounterKey::CpuPriv,
-                        r"\Processor Information(_Total)\% Privileged Time",
-                        false,
-                    ),
-                    (
-                        PdhCounterKey::CpuInt,
-                        r"\Processor Information(_Total)\% Interrupt Time",
-                        false,
-                    ),
-                    (
-                        PdhCounterKey::CpuDpc,
-                        r"\Processor Information(_Total)\% DPC Time",
-                        false,
-                    ),
-                ]);
+                paths.extend_from_slice(CPU_CORE_COUNTERS);
             }
-            paths.extend_from_slice(&[
-                (
-                    PdhCounterKey::CpuPerf,
-                    r"\Processor Information(_Total)\% Processor Performance",
-                    false,
-                ),
-                (
-                    PdhCounterKey::QLen,
-                    r"\System\Processor Queue Length",
-                    false,
-                ),
-                (PdhCounterKey::CtxSw, r"\System\Context Switches/sec", false),
-            ]);
+            paths.extend_from_slice(CPU_PERF_COUNTERS);
             if !native_disks {
-                paths.extend_from_slice(&[
-                    (
-                        PdhCounterKey::DiskIdle,
-                        r"\PhysicalDisk(*)\% Idle Time",
-                        true,
-                    ),
-                    (
-                        PdhCounterKey::DiskReadBytes,
-                        r"\PhysicalDisk(*)\Disk Read Bytes/sec",
-                        true,
-                    ),
-                    (
-                        PdhCounterKey::DiskWriteBytes,
-                        r"\PhysicalDisk(*)\Disk Write Bytes/sec",
-                        true,
-                    ),
-                    (
-                        PdhCounterKey::DiskReadLat,
-                        r"\PhysicalDisk(*)\Avg. Disk sec/Read",
-                        true,
-                    ),
-                    (
-                        PdhCounterKey::DiskWriteLat,
-                        r"\PhysicalDisk(*)\Avg. Disk sec/Write",
-                        true,
-                    ),
-                    (
-                        PdhCounterKey::DiskQueueLen,
-                        r"\PhysicalDisk(*)\Current Disk Queue Length",
-                        true,
-                    ),
-                ]);
+                paths.extend_from_slice(DISK_COUNTERS);
             }
         }
         if include_gpu_engine {
-            paths.push((
-                PdhCounterKey::GpuEngineUtil,
-                r"\GPU Engine(*)\Utilization Percentage",
-                true,
-            ));
+            paths.push(GPU_ENGINE_COUNTER);
         }
 
         let mut counters = Vec::with_capacity(paths.len());

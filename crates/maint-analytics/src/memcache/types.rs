@@ -1,6 +1,8 @@
 #[cfg(any(feature = "telemetry-digest", feature = "memcache-report"))]
 use maint_core::config::Policy;
 use maint_core::UtcTimestamp;
+#[cfg(feature = "memcache-report")]
+use serde::Deserialize;
 use serde::Serialize;
 use serde_json::Value;
 use std::path::PathBuf;
@@ -415,4 +417,58 @@ pub struct BuiltMemCacheReport {
     pub analytics: MemCacheAnalytics,
     pub json_path: PathBuf,
     pub md_path: PathBuf,
+}
+
+#[cfg(feature = "memcache-report")]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(crate) struct McSpikeMemRaw {
+    pub top_runtime: Vec<Value>,
+    pub copy_hit_delta_pct: Option<f64>,
+    pub top_io3: Vec<String>,
+    pub commit_pct: Option<f64>,
+    pub standby_gb: Option<f64>,
+    pub free_gb: Option<f64>,
+    pub repurposed_sec: Option<f64>,
+    pub used_gb: Option<f64>,
+    pub pages_in_sec: Option<f64>,
+    pub soft_hit_pct: Option<f64>,
+    pub regime: Option<String>,
+}
+
+#[cfg(feature = "memcache-report")]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(crate) struct McSpikeRawRow {
+    pub ts: Option<String>,
+    pub source: Option<String>,
+    pub triggers: Vec<String>,
+    pub mem: Option<McSpikeMemRaw>,
+}
+
+#[cfg(feature = "memcache-report")]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(crate) struct McBootFamilyRaw {
+    pub family: Option<String>,
+    pub priv_mb: Option<f64>,
+}
+
+#[cfg(feature = "memcache-report")]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(crate) struct McBootRawRow {
+    pub boot_time_utc: Option<String>,
+    pub core_boot_priv_gb: Option<f64>,
+    pub early_app_priv_gb: Option<f64>,
+    pub used_gb: Option<f64>,
+    pub compressed_mb: Option<f64>,
+    pub pagefile_peak_mb: Option<f64>,
+    pub sys_main_state: Option<String>,
+    pub hiberboot_enabled: Option<i64>,
+    pub core_top_families: Vec<McBootFamilyRaw>,
+    pub peak_used_gb: Option<f64>,
+    pub peak_commit_pct: Option<f64>,
+    pub peak_boot_cpu_pct: Option<f64>,
+    pub startup_offenders: Vec<String>,
 }

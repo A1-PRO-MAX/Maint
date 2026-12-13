@@ -248,7 +248,7 @@ impl Default for SupervisorPolicyCfg {
             tcp_fin_wait2_delay: None,
             tcp_timed_wait_delay: None,
             tcp_max_user_port: None,
-            wsl_proxy_disable_flag: "wsl-proxy-disabled.flag".to_owned(),
+            wsl_proxy_disable_flag: crate::config::catalog::FILE_WSL_PROXY_DISABLED_FLAG.to_owned(),
             log_rotations: Vec::new(),
         }
     }
@@ -343,21 +343,21 @@ impl SupervisorPolicyCfg {
                 },
                 NetworkLogRotationCfg {
                     scope: "root".to_owned(),
-                    file_name: "timezone-cascade.log".to_owned(),
-                    max_bytes: 512 * 1024,
-                    keep_files: 5,
+                    file_name: crate::config::catalog::FILE_TIMEZONE_CASCADE_LOG.to_owned(),
+                    max_bytes: crate::config::catalog::DEFAULT_USER_DAEMON_LOG_MAX_BYTES,
+                    keep_files: crate::config::catalog::DEFAULT_USER_DAEMON_LOG_KEEP_FILES,
                 },
                 NetworkLogRotationCfg {
                     scope: "root".to_owned(),
-                    file_name: "bridge.log".to_owned(),
-                    max_bytes: 8 * 1024 * 1024,
-                    keep_files: 10,
+                    file_name: crate::config::catalog::FILE_BRIDGE_LOG.to_owned(),
+                    max_bytes: crate::config::catalog::DEFAULT_BRIDGE_LOG_MAX_BYTES,
+                    keep_files: crate::config::catalog::DEFAULT_BRIDGE_LOG_KEEP_FILES,
                 },
                 NetworkLogRotationCfg {
                     scope: "root".to_owned(),
-                    file_name: "bridge-error.log".to_owned(),
-                    max_bytes: 1024 * 1024,
-                    keep_files: 4,
+                    file_name: crate::config::catalog::FILE_BRIDGE_ERROR_LOG.to_owned(),
+                    max_bytes: crate::config::catalog::DEFAULT_BRIDGE_ERROR_LOG_MAX_BYTES,
+                    keep_files: crate::config::catalog::DEFAULT_BRIDGE_ERROR_LOG_KEEP_FILES,
                 },
                 NetworkLogRotationCfg {
                     scope: "root".to_owned(),

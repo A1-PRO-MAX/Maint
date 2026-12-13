@@ -240,7 +240,8 @@ pub(super) fn read_mcp_resource(
             }
             let hist_p = OutPaths::new(out_dir).history_metrics();
             let rows = if hist_p.is_file() {
-                maint_core::RollingStore::<Value>::new(&hist_p, 0).read_tail(limit)
+                maint_core::RollingStore::<maint_core::store::AuditHistoryRecord>::new(&hist_p, 0)
+                    .read_tail(limit)
             } else {
                 Vec::new()
             };

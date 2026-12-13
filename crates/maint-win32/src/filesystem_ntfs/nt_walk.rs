@@ -623,7 +623,7 @@ impl Drop for DfsScratchGuard {
             b.stack.clear();
             b.arena_u16.clear();
             b.cur_dir_wide.clear();
-            if b.arena_u16.capacity() > 262_144 {
+            if b.arena_u16.capacity() > crate::constants::MAX_SCRATCH_U64_CAPACITY {
                 b.arena_u16.shrink_to(16_384);
             }
             if b.cur_dir_wide.capacity() > 32_768 {

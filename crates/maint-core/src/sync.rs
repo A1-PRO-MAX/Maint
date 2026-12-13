@@ -138,12 +138,16 @@ pub fn sha256_hex_file(path: &Path) -> Result<(String, u64)> {
 #[must_use]
 pub fn find_repo_root_near(hint: &Path) -> Option<PathBuf> {
     if let Ok(cwd) = std::env::current_dir() {
-        if cwd.join("Cargo.toml").is_file() && cwd.join("crates").is_dir() {
+        if cwd.join(crate::config::catalog::FILE_CARGO_TOML).is_file()
+            && cwd.join("crates").is_dir()
+        {
             return Some(cwd);
         }
     }
     hint.ancestors()
-        .find(|p| p.join("Cargo.toml").is_file() && p.join("crates").is_dir())
+        .find(|p| {
+            p.join(crate::config::catalog::FILE_CARGO_TOML).is_file() && p.join("crates").is_dir()
+        })
         .map(Path::to_path_buf)
 }
 

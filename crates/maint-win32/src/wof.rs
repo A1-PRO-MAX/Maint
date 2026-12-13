@@ -30,7 +30,8 @@ const FILE_PROVIDER_COMPRESSION_XPRESS16K: u32 = 3;
 /// CompactGUI-aligned default cluster-worthwhile minimum (32 KiB) for WOF compression.
 pub const DEFAULT_LZX_MIN_BYTES: u64 = 32_768;
 /// Default Shannon entropy upper bound (`bits/byte`, max `8.0`): files at or above are skipped before WOF IOCTL.
-pub const DEFAULT_WOF_ENTROPY_SKIP_THRESHOLD: f64 = 7.6;
+pub const DEFAULT_WOF_ENTROPY_SKIP_THRESHOLD: f64 =
+    maint_core::config::catalog::DEFAULT_WOF_ENTROPY_SKIP_THRESHOLD;
 
 /// Supported Windows Overlay Filter (`wof.sys`) file compression algorithms (`FSCTL_SET_EXTERNAL_BACKING`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

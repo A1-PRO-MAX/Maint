@@ -526,7 +526,7 @@ pub fn run_verify_prod(opts: &VerifyProdOpts) -> anyhow::Result<VerifyProdReport
                 cur_dossier.is_file(),
                 format!("Missing deployed version dossier {}", cur_dossier.display()),
             );
-            for rel_doc in [cur_dossier, rel_dir.join("README.md")] {
+            for rel_doc in [cur_dossier, rel_dir.join(catalog::FILE_README_MD)] {
                 if rel_doc.is_file() {
                     let raw = fs::read_to_string(&rel_doc).unwrap_or_default();
                     check(

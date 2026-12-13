@@ -45,7 +45,7 @@ impl Default for DaemonScheduleCfg {
             state_snapshot_interval_sec: 300,
             boot_spike_window_min: 15,
             boot_spike_interval_sec: 60,
-            backoff_sec: vec![3, 6, 12, 24, 48, 60],
+            backoff_sec: crate::config::catalog::DEFAULT_DAEMON_BACKOFF_SEC.to_vec(),
             circuit_break_after: 5,
             stable_polls_after_start: 4,
             port_down_grace_polls: 3,
@@ -85,7 +85,7 @@ impl DaemonScheduleCfg {
     #[must_use]
     pub fn resolved_backoff_schedule(&self) -> Vec<u64> {
         if self.backoff_sec.is_empty() {
-            Self::default().backoff_sec
+            crate::config::catalog::DEFAULT_DAEMON_BACKOFF_SEC.to_vec()
         } else {
             self.backoff_sec.clone()
         }
@@ -663,12 +663,13 @@ pub struct RuntimePoolsCfg {
 impl Default for RuntimePoolsCfg {
     fn default() -> Self {
         Self {
-            regex_pool_max_entries: 128,
-            io_buffer_size_bytes: 65_536,
-            io_buffer_pool_max_slots: 16,
-            http_session_pool_max_entries: 8,
-            deploy_hash_threads: 4,
-            companion_worker_pool_size: 4,
+            regex_pool_max_entries: crate::config::catalog::DEFAULT_REGEX_POOL_MAX_ENTRIES,
+            io_buffer_size_bytes: crate::config::catalog::DEFAULT_IO_BUF_BYTES,
+            io_buffer_pool_max_slots: crate::config::catalog::DEFAULT_IO_BUF_POOL_SLOTS,
+            http_session_pool_max_entries:
+                crate::config::catalog::DEFAULT_HTTP_SESSION_POOL_MAX_ENTRIES,
+            deploy_hash_threads: crate::config::catalog::DEFAULT_DEPLOY_HASH_THREADS,
+            companion_worker_pool_size: crate::config::catalog::DEFAULT_COMPANION_WORKER_POOL_SIZE,
         }
     }
 }
@@ -679,7 +680,7 @@ impl RuntimePoolsCfg {
         if self.regex_pool_max_entries > 0 {
             self.regex_pool_max_entries.clamp(16, 4096)
         } else {
-            128
+            crate::config::catalog::DEFAULT_REGEX_POOL_MAX_ENTRIES
         }
     }
 
@@ -688,7 +689,7 @@ impl RuntimePoolsCfg {
         if self.io_buffer_size_bytes > 0 {
             self.io_buffer_size_bytes.clamp(4096, 1_048_576)
         } else {
-            65_536
+            crate::config::catalog::DEFAULT_IO_BUF_BYTES
         }
     }
 
@@ -697,7 +698,7 @@ impl RuntimePoolsCfg {
         if self.deploy_hash_threads > 0 {
             self.deploy_hash_threads.clamp(1, 16)
         } else {
-            4
+            crate::config::catalog::DEFAULT_DEPLOY_HASH_THREADS
         }
     }
 }

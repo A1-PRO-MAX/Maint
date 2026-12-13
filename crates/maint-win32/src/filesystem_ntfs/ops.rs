@@ -418,9 +418,6 @@ pub fn query_drive_free_gb(root: &str) -> Option<f64> {
 
 /// Empty the Windows Recycle Bin silently without UI confirmations (`SHEmptyRecycleBinW`).
 pub fn empty_recycle_bin_safe(drive_root: Option<&str>) -> Result<()> {
-    const SHERB_NOCONFIRMATION: u32 = 0x0000_0001;
-    const SHERB_NOPROGRESSUI: u32 = 0x0000_0002;
-    const SHERB_NOSOUND: u32 = 0x0000_0004;
     if let Some((bytes, items)) = query_recycle_bin_bytes(drive_root) {
         if bytes == 0 && items == 0 {
             return Ok(());
@@ -442,10 +439,12 @@ pub fn empty_recycle_bin_safe(drive_root: Option<&str>) -> Result<()> {
         SHEmptyRecycleBinW(
             std::ptr::null_mut(),
             ptr,
-            SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND,
+            crate::constants::SHERB_NOCONFIRMATION_U32
+                | crate::constants::SHERB_NOPROGRESSUI_U32
+                | crate::constants::SHERB_NOSOUND_U32,
         )
     };
-    if hr == 0 || hr == -2147418113_i32 {
+    if hr == 0 || hr == crate::constants::HRESULT_E_UNEXPECTED_I32 {
         Ok(())
     } else {
         Err(MaintError::Win32 {

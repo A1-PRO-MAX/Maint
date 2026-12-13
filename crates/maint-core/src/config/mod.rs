@@ -10,9 +10,10 @@ pub mod telemetry_cfg;
 
 pub use catalog::{HomePaths, OutPaths, ProxySetupPaths, RepoPaths, DEFAULT_OUT_DIR};
 pub use catalog_overrides::{
-    AgentCatalogOverrideCfg, CatalogOverridesDoc, ElevationRegistryOverrideCfg,
-    GovernanceMatrixOverrideCfg, PortAppRuleOverrideSpec, ProxyStackCatalogOverrideCfg,
-    ProxyStackOverrideSpec, ToolchainProbeSpec, CATALOG_OVERRIDES_SCHEMA,
+    AgentCatalogOverrideCfg, CatalogOverridesDoc, CleanCatalogOverrideCfg,
+    ElevationRegistryOverrideCfg, GovernanceMatrixOverrideCfg, PortAppRuleOverrideSpec,
+    ProxyStackCatalogOverrideCfg, ProxyStackOverrideSpec, ToolchainProbeSpec,
+    CATALOG_OVERRIDES_SCHEMA,
 };
 
 use crate::error::Result;
@@ -263,16 +264,88 @@ pub fn merge_json_overlay(base: &mut Value, overlay: Value) {
 /// Read JSON from `base_path`, stripping optional UTF-8 BOM, and deep-merge any sibling `*.local.json` overlay.
 pub fn load_json_with_local_overlay(base_path: &Path) -> Result<Value> {
     let mut root: Value = crate::sync::read_json_no_bom(base_path)?;
-    if let Some(local_p) = local_overlay_path(base_path).filter(|p| p.is_file()) {
-        let overlay: Value = crate::sync::read_json_no_bom(&local_p)?;
-        merge_json_overlay(&mut root, overlay);
+    if let Some(local_p) = local_overlay_path(base_path) {
+        if let Some(overlay) = read_optional_overlay(&local_p)? {
+            merge_json_overlay(&mut root, overlay);
+        }
     }
     Ok(root)
+}
+
+/// Only absence and JSON whitespace (after BOM stripping) mean no local settings.
+/// A malformed or non-object overlay must never be replaced by an implicit empty object.
+pub fn read_optional_overlay(path: &Path) -> Result<Option<Value>> {
+    let text = match crate::sync::read_utf8_no_bom(path) {
+        Ok(text) => text,
+        Err(crate::MaintError::IoPath { source, .. })
+            if source.kind() == std::io::ErrorKind::NotFound =>
+        {
+            return Ok(None)
+        }
+        Err(err) => return Err(err),
+    };
+    if text.trim_matches([' ', '\t', '\r', '\n']).is_empty() {
+        return Ok(None);
+    }
+    let value: Value = serde_json::from_str(&text)?;
+    if !value.is_object() {
+        return Err(crate::MaintError::InvalidConfig(format!(
+            "{} must contain a JSON object",
+            path.display()
+        )));
+    }
+    Ok(Some(value))
 }
 
 #[cfg(test)]
 mod overlay_tests {
     use crate::config::{ExternalReadOnlySourceSpec, LoggingPolicy, Policy};
+
+    #[test]
+    fn optional_overlay_blanks_are_absent_but_core_is_strict() {
+        let Ok(dir) = crate::sync::TempStageDir::create("maint_overlay_blank") else {
+            return;
+        };
+        let base = dir.path().join(crate::config::catalog::FILE_POLICY_JSON);
+        let local = dir
+            .path()
+            .join(crate::config::catalog::FILE_POLICY_LOCAL_JSON);
+        assert!(crate::sync::write_atomic_utf8(&base, r#"{"keep":true}"#).is_ok());
+        for blank in ["", " \r\n\t", "\u{feff} \n"] {
+            assert!(crate::sync::write_atomic_utf8(&local, blank).is_ok());
+            assert_eq!(
+                super::load_json_with_local_overlay(&base).ok(),
+                Some(serde_json::json!({"keep":true}))
+            );
+        }
+        assert!(crate::sync::write_atomic_utf8(&base, " ").is_ok());
+        assert!(super::load_json_with_local_overlay(&base).is_err());
+    }
+
+    #[test]
+    fn invalid_overlay_survives_patch_and_partial_reset() {
+        let Ok(dir) = crate::sync::TempStageDir::create("maint_overlay_invalid") else {
+            return;
+        };
+        let base = dir.path().join(crate::config::catalog::FILE_POLICY_JSON);
+        let local = dir
+            .path()
+            .join(crate::config::catalog::FILE_POLICY_LOCAL_JSON);
+        for invalid in ["{", "null", "[]", "false"] {
+            assert!(crate::sync::write_atomic_utf8(&local, invalid).is_ok());
+            assert!(crate::pool::update_config_local_overlay(
+                &base,
+                &[("/key", true.into())],
+                false
+            )
+            .is_err());
+            assert!(crate::pool::reset_config_local_overlay(&base, &["/key"]).is_err());
+            assert_eq!(
+                crate::sync::read_utf8_no_bom(&local).ok().as_deref(),
+                Some(invalid)
+            );
+        }
+    }
 
     #[test]
     fn policy_and_logging_load_merge_site_local_overlays_recursively() {

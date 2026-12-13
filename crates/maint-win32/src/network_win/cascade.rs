@@ -30,7 +30,13 @@ use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_WRITE};
 use winreg::RegKey;
 
 pub fn append_user_log(log_path: &Path, level: &str, msg: &str) {
-    append_user_log_cfg(log_path, level, msg, 512 * 1024, 5);
+    append_user_log_cfg(
+        log_path,
+        level,
+        msg,
+        maint_core::config::catalog::DEFAULT_USER_DAEMON_LOG_MAX_BYTES,
+        maint_core::config::catalog::DEFAULT_USER_DAEMON_LOG_KEEP_FILES,
+    );
 }
 
 pub fn append_user_log_cfg(

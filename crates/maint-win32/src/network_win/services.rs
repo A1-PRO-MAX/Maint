@@ -113,7 +113,7 @@ pub fn start_service_by_name(service_name: &str) -> Result<()> {
     if unsafe { StartServiceW(svc.0, 0, std::ptr::null()) } == 0 {
         // SAFETY: error lookup (note ERROR_SERVICE_ALREADY_RUNNING = 1056 is non-fatal).
         let code = unsafe { GetLastError() };
-        if code != 1056 {
+        if code != crate::constants::ERROR_SERVICE_ALREADY_RUNNING_U32 {
             return Err(MaintError::Win32 {
                 api: "StartServiceW",
                 code,
@@ -140,11 +140,24 @@ impl ScopedServicePauseGuard {
         service_name: &str,
         wait_timeout: std::time::Duration,
     ) -> Option<Self> {
+        Self::pause_allowlisted_with_extra(service_name, &[], wait_timeout)
+    }
+
+    /// Stop `service_name` if it is in `PAUSABLE_MAINT_SERVICES` or `extra_allowlist` and currently `Running`.
+    #[must_use]
+    pub fn pause_allowlisted_with_extra(
+        service_name: &str,
+        extra_allowlist: &[String],
+        wait_timeout: std::time::Duration,
+    ) -> Option<Self> {
         let trimmed = service_name.trim();
-        if !PAUSABLE_MAINT_SERVICES
+        let allowed = PAUSABLE_MAINT_SERVICES
             .iter()
             .any(|s| s.eq_ignore_ascii_case(trimmed))
-        {
+            || extra_allowlist
+                .iter()
+                .any(|s| s.trim().eq_ignore_ascii_case(trimmed));
+        if !allowed {
             return None;
         }
         if !matches!(

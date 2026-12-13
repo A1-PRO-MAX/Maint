@@ -25,6 +25,11 @@ pub mod memcache;
     feature = "full-scanners"
 ))]
 pub mod plan_engine;
+#[cfg(any(
+    feature = "full-scanners",
+    feature = "dedup",
+    feature = "sqlite-sessions"
+))]
 pub mod pool;
 #[cfg(feature = "full-scanners")]
 pub mod probe_engine;

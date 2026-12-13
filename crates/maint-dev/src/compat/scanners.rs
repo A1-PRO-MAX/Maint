@@ -872,15 +872,33 @@ pub(super) fn scan_file_contents(
                         | "crates/maint-win32/src/constants.rs"
                         | "crates/maint-dev/src/compat/scanners.rs"
                 );
-                if !is_ssot_constants_file && !rel.starts_with("crates/maint-dev/") {
+                if !in_test_scope
+                    && !is_ssot_constants_file
+                    && !rel.starts_with("crates/maint-dev/")
+                {
                     let raw_open_bus_bind = ["127.0.0.1", ":34020"].concat();
                     let raw_maint_env = ["std::env::var(\"", "MAINT_"].concat();
+                    let raw_maint_env_os = ["std::env::var_os(\"", "MAINT_"].concat();
                     let raw_tcp_eq = ["r.state", " == 2"].concat();
                     let raw_tcp_ne = ["r.state", " != 2"].concat();
+                    let raw_rolling_val = ["RollingStore::<", "Value>"].concat();
+                    let raw_rolling_serde_val = ["RollingStore::<serde_json::", "Value>"].concat();
+                    let raw_win_drive = ["r\"c:\\", "windows"].concat();
+                    let raw_pf_drive = ["r\"c:\\", "program files"].concat();
+                    let is_profiling_shim = matches!(
+                        rel,
+                        "crates/maint-core/src/alloc_prof.rs"
+                            | "crates/maint-core/src/trace_chrome.rs"
+                    );
                     if code_only.contains(&raw_open_bus_bind)
                         || code_only.contains(&raw_maint_env)
+                        || (!is_profiling_shim && code_only.contains(&raw_maint_env_os))
                         || code_only.contains(&raw_tcp_eq)
                         || code_only.contains(&raw_tcp_ne)
+                        || code_only.contains(&raw_rolling_val)
+                        || code_only.contains(&raw_rolling_serde_val)
+                        || code_only.contains(&raw_win_drive)
+                        || code_only.contains(&raw_pf_drive)
                     {
                         acc.metrics.architecture_isolation_violations += 1;
                         acc.violations.push(CompatViolation {
@@ -889,8 +907,8 @@ pub(super) fn scan_file_contents(
                             file: rel.to_owned(),
                             line: line_no,
                             pattern: trimmed.chars().take(64).collect(),
-                            message: "Production code bypassed `catalog` / `maint_win32::constants` SSOT constant.".to_owned(),
-                            remediation: "Use `DEFAULT_DIGEST_SSE_*`, `ENV_MAINT_*`, or `TCP_STATE_LISTEN`.".to_owned(),
+                            message: "Production code bypassed `catalog` / `maint_win32::constants` / typed `RollingStore<T>` SSOT contract.".to_owned(),
+                            remediation: "Use `maint_core::config::catalog::*`, `maint_win32::constants::*`, or typed `RollingStore<T>` structs.".to_owned(),
                         });
                     }
                 }
@@ -1246,7 +1264,9 @@ fn audit_crate_manifest_isolation(rel: &str, lines: &[&str], acc: &mut ScanAccum
             if !in_deps {
                 continue;
             }
-            for dep in ["rusqlite", "blake3", "zstd", "ruzstd", "fastcdc", "windows"] {
+            for dep in [
+                "rusqlite", "blake3", "zstd", "ruzstd", "fastcdc", "windows", "rayon",
+            ] {
                 let is_decl = trimmed
                     .strip_prefix(dep)
                     .is_some_and(|rest| rest.starts_with([' ', '.', '=']));
@@ -1353,6 +1373,9 @@ fn audit_crate_manifest_isolation(rel: &str, lines: &[&str], acc: &mut ScanAccum
             ("\"dedup\"", "USER_DAEMON_FEATURE_LEAK", "maintd-user must not enable maint-analytics dedup feature."),
             ("clap", "USER_DAEMON_FEATURE_LEAK", "maintd-user must remain compact without clap."),
             ("parking_lot", "USER_DAEMON_FEATURE_LEAK", "maintd-user must not link parking_lot."),
+            ("rayon", "USER_DAEMON_FEATURE_LEAK", "maintd-user must not depend on rayon thread pool."),
+            ("flate2", "USER_DAEMON_FEATURE_LEAK", "maintd-user must remain compact without flate2/zlib_rs."),
+            ("windows", "USER_DAEMON_FEATURE_LEAK", "maintd-user must remain isolated from heavy windows COM crates."),
             ("tempfile", "PROD_TEST_DEP_LEAK", "maintd-user production [dependencies] must never include tempfile."),
             ("proptest", "PROD_TEST_DEP_LEAK", "maintd-user production [dependencies] must never include proptest."),
             ("criterion", "PROD_TEST_DEP_LEAK", "maintd-user production [dependencies] must never include criterion."),

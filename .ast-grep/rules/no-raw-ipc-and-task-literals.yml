@@ -12,7 +12,7 @@ ignores:
   - "**/tests/**/*.rs"
 rule:
   kind: string_literal
-  regex: "^r?\"(\\\\\\\\\\.\\\\pipe\\\\Maint|\\\\Maint-[A-Z]|(Local|Global)\\\\Maint-)"
+  regex: "^r?\"(\\\\\\\\\\.\\\\pipe\\\\Maint|\\\\Maint-[A-Z]|(Local|Global)\\\\+Maint)"
   not:
     inside:
       kind: mod_item

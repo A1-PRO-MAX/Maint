@@ -26,6 +26,11 @@ pub mod sys_info;
 pub mod sys_store_audit;
 #[cfg(feature = "win32-tasks")]
 pub mod tasks;
+pub mod tasks_lite;
+#[cfg(not(feature = "win32-tasks"))]
+pub mod tasks {
+    pub use crate::tasks_lite::*;
+}
 pub mod tz_lookup;
 pub mod usn_journal;
 pub mod vhd_compact;
@@ -183,6 +188,11 @@ pub use tasks::{
     query_user_and_custom_tasks, register_task_xml, resolve_catalog_templates, run_scheduled_task,
     set_scheduled_task_enabled, stop_scheduled_task, template_to_task_spec, MaintTaskSpec,
     MaintTaskTrigger, ScheduledTaskInfo, TaskRunState,
+};
+#[cfg(not(feature = "win32-tasks"))]
+pub use tasks_lite::{
+    ole_date_to_rfc3339, query_tasks_batch, resolve_catalog_templates, run_scheduled_task,
+    ScheduledTaskInfo, TaskRunState,
 };
 pub use tz_lookup::{
     apply_hkcu_env_tz, apply_locale_and_geo, country_code_to_region_info, evaluate_tz_conflicts,

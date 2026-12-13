@@ -1,4 +1,7 @@
-use super::redact::{redact_secret_text, rxs, CompactTurn};
+use super::redact::{
+    for_each_md_heading, for_each_rel_file, for_each_symbol_err, for_each_win_path,
+    redact_secret_text, CompactTurn,
+};
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use flate2::Compression;
@@ -468,10 +471,9 @@ pub fn infer_workspace_from_text_slices_with(
             }
         }
     }
-    let rx = rxs();
     for text in groups.iter().flat_map(|g| g.iter()).take(40) {
-        for cap in rx.ws_path.captures_iter(text) {
-            let cand = decode_uri_or_path(&cap[1]);
+        for_each_win_path(text, |raw_path| {
+            let cand = decode_uri_or_path(raw_path);
             let low = cand.replace('\\', "/").to_ascii_lowercase();
             if cfg.is_candidate_path(&low) {
                 let r = normalize_to_repo_root_with(&cand, cfg);
@@ -479,7 +481,7 @@ pub fn infer_workspace_from_text_slices_with(
                     *counts.entry(r).or_insert(0) += 1;
                 }
             }
-        }
+        });
     }
     let best = counts
         .into_iter()
@@ -541,19 +543,17 @@ pub fn extract_engineering_artifacts(inp: &ExtractArtifactsInput<'_>) -> Enginee
     for c in commands {
         all_parts.push(c);
     }
-    let rx = rxs();
-
     // Headings
     let mut headings = Vec::new();
     let mut seen_h: HashSet<String> = HashSet::new();
     let h_start = assistant_msgs.len().saturating_sub(8);
     for am in &assistant_msgs[h_start..] {
-        for cap in rx.heading.captures_iter(am) {
-            let h = redact_secret_text(&cap[2], 100, true);
+        for_each_md_heading(am, |raw_h| {
+            let h = redact_secret_text(raw_h, 100, true);
             if !h.is_empty() && seen_h.insert(h.to_ascii_lowercase()) && headings.len() < 12 {
                 headings.push(h);
             }
-        }
+        });
     }
 
     // Relative paths
@@ -605,12 +605,11 @@ pub fn extract_engineering_artifacts(inp: &ExtractArtifactsInput<'_>) -> Enginee
         }
     }
     for part in &all_parts {
-        for cap in rx.rel_file.captures_iter(part) {
-            let fp = &cap[1];
+        for_each_rel_file(part, |fp| {
             if !fp.starts_with("http") && !fp.to_ascii_lowercase().contains("brain/") {
                 *fp_counts.entry(fp.to_owned()).or_insert(0) += 1;
             }
-        }
+        });
     }
     let file_paths: Vec<String> = maint_core::select_top_k_unstable_by(fp_counts, 12, |a, b| {
         b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0))
@@ -622,9 +621,9 @@ pub fn extract_engineering_artifacts(inp: &ExtractArtifactsInput<'_>) -> Enginee
     // Symbols
     let mut sym_counts: HashMap<String, usize> = HashMap::new();
     for part in &all_parts {
-        for m in rx.symbol_err.find_iter(part) {
-            *sym_counts.entry(m.as_str().to_owned()).or_insert(0) += 1;
-        }
+        for_each_symbol_err(part, |sym| {
+            *sym_counts.entry(sym.to_owned()).or_insert(0) += 1;
+        });
     }
     let symbols: Vec<String> = maint_core::select_top_k_unstable_by(sym_counts, 12, |a, b| {
         b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0))

@@ -72,6 +72,14 @@ pub struct ElevationRegistryOverrideCfg {
     pub admin_scripts: Vec<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct CleanCatalogOverrideCfg {
+    pub disabled_packs: Vec<String>,
+    pub disabled_rules: Vec<String>,
+    pub enable_packs: Vec<String>,
+}
+
 /// Sparse host-local overrides for compiled-in SSOT catalogs (`config\catalog-overrides.local.json`).
 ///
 /// Replaces static baseline files (`agent-catalog.json`, `governance-matrix.json`, `elevation-registry.json`)
@@ -89,6 +97,14 @@ pub struct CatalogOverridesDoc {
     pub elevation_registry: Option<ElevationRegistryOverrideCfg>,
     #[serde(rename = "proxyStacks", skip_serializing_if = "Option::is_none")]
     pub proxy_stacks: Option<ProxyStackCatalogOverrideCfg>,
+    #[serde(rename = "cleanCatalog", skip_serializing_if = "Option::is_none")]
+    pub clean_catalog: Option<CleanCatalogOverrideCfg>,
+    #[serde(
+        rename = "servicePauseAllowlist",
+        skip_serializing_if = "Vec::is_empty",
+        default
+    )]
+    pub service_pause_allowlist: Vec<String>,
     #[serde(
         rename = "portAppRules",
         skip_serializing_if = "Vec::is_empty",
@@ -112,6 +128,8 @@ impl Default for CatalogOverridesDoc {
             governance_matrix: None,
             elevation_registry: None,
             proxy_stacks: None,
+            clean_catalog: None,
+            service_pause_allowlist: Vec::new(),
             port_app_rules: Vec::new(),
             toolchain_probes: Vec::new(),
         }
@@ -122,11 +140,14 @@ impl CatalogOverridesDoc {
     /// Load sparse `<main_dir>\config\catalog-overrides.local.json`, returning empty defaults when absent.
     pub fn load_from_main_dir(main_dir: &Path) -> Result<Self> {
         let p = super::HomePaths::new(main_dir).catalog_overrides_local();
-        if p.is_file() {
-            crate::sync::read_json_no_bom(&p)
-        } else {
-            Ok(Self::default())
-        }
+        Self::load_optional(&p)
+    }
+
+    pub fn load_optional(path: &Path) -> Result<Self> {
+        Ok(super::read_optional_overlay(path)?
+            .map(serde_json::from_value)
+            .transpose()?
+            .unwrap_or_default())
     }
 
     /// Return `true` when all override sections are unset/empty.
@@ -136,6 +157,8 @@ impl CatalogOverridesDoc {
             && self.governance_matrix.is_none()
             && self.elevation_registry.is_none()
             && self.proxy_stacks.is_none()
+            && self.clean_catalog.is_none()
+            && self.service_pause_allowlist.is_empty()
             && self.port_app_rules.is_empty()
             && self.toolchain_probes.is_empty()
     }

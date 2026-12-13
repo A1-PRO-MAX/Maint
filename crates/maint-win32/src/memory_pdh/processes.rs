@@ -238,7 +238,7 @@ pub fn query_pid_exe_path(pid: u32) -> Option<String> {
 fn acquire_nt_process_buf(u64_buf: &mut Vec<u64>) -> Option<usize> {
     let init_u64s = NT_PROC_HIGH_WATER_U64S
         .load(std::sync::atomic::Ordering::Relaxed)
-        .clamp(32_768, 262_144);
+        .clamp(32_768, crate::constants::MAX_SCRATCH_U64_CAPACITY);
     if u64_buf.len() < init_u64s {
         u64_buf.resize(init_u64s, 0);
     }
@@ -266,8 +266,10 @@ fn acquire_nt_process_buf(u64_buf: &mut Vec<u64>) -> Option<usize> {
             && (ret_len as usize) > cap_bytes
         {
             let need_u64 = ((ret_len as usize) + 65_536).div_ceil(std::mem::size_of::<u64>());
-            NT_PROC_HIGH_WATER_U64S
-                .store(need_u64.min(262_144), std::sync::atomic::Ordering::Relaxed);
+            NT_PROC_HIGH_WATER_U64S.store(
+                need_u64.min(crate::constants::MAX_SCRATCH_U64_CAPACITY),
+                std::sync::atomic::Ordering::Relaxed,
+            );
             u64_buf.resize(need_u64, 0);
             continue;
         }

@@ -196,12 +196,13 @@ fn compile_regex_compat(pattern: &str) -> Result<Regex> {
     if let Ok(re) = Regex::new(pattern) {
         return Ok(re);
     }
-    // `regex` is built without `unicode-case` to save binary size; fall back to ASCII `-u`
-    // flag scoping when user/legacy patterns specify `(?i)` without `(?-u)`.
+    // `regex-lite` does not parse `(?-u)` / `-u` inline flags; normalize legacy patterns
+    // written for full `regex` without `unicode-case` so ASCII rules keep compiling.
     let normalized = pattern
-        .replace("(?is)", "(?is-u)")
-        .replace("(?im)", "(?im-u)")
-        .replace("(?i)", "(?i-u)");
+        .replace("(?is-u)", "(?is)")
+        .replace("(?im-u)", "(?im)")
+        .replace("(?i-u)", "(?i)")
+        .replace("(?-u)", "");
     Ok(Regex::new(&normalized)?)
 }
 
@@ -411,27 +412,27 @@ pub type AlignedU64Pool = ObjectPool<Vec<u64>, fn() -> Vec<u64>>;
 pub type U16ScratchPool = ObjectPool<Vec<u16>, fn() -> Vec<u16>>;
 
 fn make_aligned_u64_vec() -> Vec<u64> {
-    vec![0u64; 8192]
+    vec![0u64; crate::config::catalog::DEFAULT_ALIGNED_U64_BASE_LEN]
 }
 
 fn reset_aligned_u64_vec(v: &mut Vec<u64>) {
-    if v.len() < 8192 {
-        v.resize(8192, 0);
+    if v.len() < crate::config::catalog::DEFAULT_ALIGNED_U64_BASE_LEN {
+        v.resize(crate::config::catalog::DEFAULT_ALIGNED_U64_BASE_LEN, 0);
     }
 }
 
 fn retain_aligned_u64_vec(v: &Vec<u64>) -> bool {
-    v.capacity() <= 262_144 // <= 2 MiB (covers 64 KiB dir scans and busy Win11 NT process slabs)
+    v.capacity() <= crate::config::catalog::DEFAULT_ALIGNED_U64_MAX_RETAIN_LEN // <= 2 MiB (covers 64 KiB dir scans and busy Win11 NT process slabs)
 }
 
 static GLOBAL_ALIGNED_U64_POOL: OnceLock<AlignedU64Pool> = OnceLock::new();
 
-/// Shared 8-byte aligned kernel query slab pool (`64 KiB` base slot, up to `1 MiB` capacity retained).
+/// Shared 8-byte aligned kernel query slab pool (`64 KiB` base slot, up to `2 MiB` capacity retained).
 #[must_use]
 pub fn global_aligned_u64_pool() -> &'static AlignedU64Pool {
     GLOBAL_ALIGNED_U64_POOL.get_or_init(|| {
         ObjectPool::new(
-            12,
+            crate::config::catalog::DEFAULT_ALIGNED_U64_POOL_SLOTS,
             make_aligned_u64_vec,
             reset_aligned_u64_vec,
             retain_aligned_u64_vec,
@@ -440,7 +441,7 @@ pub fn global_aligned_u64_pool() -> &'static AlignedU64Pool {
 }
 
 fn make_u16_scratch() -> Vec<u16> {
-    Vec::with_capacity(512)
+    Vec::with_capacity(crate::config::catalog::DEFAULT_U16_SCRATCH_BASE_CAP)
 }
 
 fn reset_u16_scratch(v: &mut Vec<u16>) {
@@ -448,7 +449,7 @@ fn reset_u16_scratch(v: &mut Vec<u16>) {
 }
 
 fn retain_u16_scratch(v: &Vec<u16>) -> bool {
-    v.capacity() <= 8192
+    v.capacity() <= crate::config::catalog::DEFAULT_U16_SCRATCH_MAX_RETAIN_CAP
 }
 
 static GLOBAL_U16_SCRATCH_POOL: OnceLock<U16ScratchPool> = OnceLock::new();
@@ -570,7 +571,12 @@ static GLOBAL_IO_BUFFER_POOL: OnceLock<ByteBufferPool> = OnceLock::new();
 
 #[must_use]
 pub fn global_io_buffer_pool() -> &'static ByteBufferPool {
-    GLOBAL_IO_BUFFER_POOL.get_or_init(|| ByteBufferPool::new(64 * 1024, 16))
+    GLOBAL_IO_BUFFER_POOL.get_or_init(|| {
+        ByteBufferPool::new(
+            crate::config::catalog::DEFAULT_IO_BUF_BYTES,
+            crate::config::catalog::DEFAULT_IO_BUF_POOL_SLOTS,
+        )
+    })
 }
 
 #[derive(Debug)]
@@ -1065,14 +1071,8 @@ pub fn update_config_local_overlay(
             source: e,
         })?;
     }
-    let mut local_val: serde_json::Value = if local_path.is_file() {
-        crate::sync::read_json_no_bom(&local_path).unwrap_or_else(|_| serde_json::json!({}))
-    } else {
-        serde_json::json!({})
-    };
-    if !local_val.is_object() {
-        local_val = serde_json::json!({});
-    }
+    let mut local_val =
+        crate::config::read_optional_overlay(&local_path)?.unwrap_or_else(|| serde_json::json!({}));
     for (ptr, val) in pointer_patches {
         let norm_ptr = if ptr.is_empty() || ptr.starts_with('/') {
             (*ptr).to_owned()
@@ -1108,8 +1108,9 @@ pub fn reset_config_local_overlay(
         })?;
         return Ok((local_path, true));
     }
-    let mut local_val: serde_json::Value =
-        crate::sync::read_json_no_bom(&local_path).unwrap_or_else(|_| serde_json::json!({}));
+    let Some(mut local_val) = crate::config::read_optional_overlay(&local_path)? else {
+        return Ok((local_path, false));
+    };
     let mut changed = false;
     for ptr in pointers {
         let norm_ptr = if ptr.starts_with('/') {

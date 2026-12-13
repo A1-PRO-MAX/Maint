@@ -1,6 +1,6 @@
 use crate::clean_catalog::{
     build_host_path_env, collect_blindspot_skip_names, effective_recognition_zones,
-    effective_registered_rules,
+    effective_registered_rules_with_overrides,
 };
 use crate::probe_engine::{evaluate_registered_rule_host, AuditFindingProjCtx};
 use crate::shared::is_proc_macro_temp_dir;
@@ -235,6 +235,52 @@ fn is_orphan_app_candidate(
     )
 }
 
+const COMMON_CONTAINER_VENDORS: &[&str] = &[
+    "microsoft",
+    "programs",
+    "google",
+    "bravesoftware",
+    "mozilla",
+    "nvidia",
+    "nvidia corporation",
+    "intel",
+    "amd",
+    "jetbrains",
+    "adobe",
+    "anthropic",
+    "openai",
+    "cache",
+];
+
+fn is_common_vendor_or_safelist(leaf_lower: &str) -> bool {
+    const SAFELIST_ONLY: &[&str] = &[
+        "windows",
+        "packages",
+        "cursor",
+        "code",
+        "git",
+        "rust",
+        "cargo",
+        "uv",
+        "npm",
+        "pnpm",
+        "python",
+        "realtek",
+        "temp",
+        "crashdumps",
+        "d3dscache",
+        "pip",
+        "go",
+        "scoop",
+        "squirrel",
+        "local",
+    ];
+    COMMON_CONTAINER_VENDORS
+        .iter()
+        .chain(SAFELIST_ONLY.iter())
+        .any(|s| leaf_lower.contains(s))
+}
+
 fn is_orphan_app_candidate_with_ft(
     policy: &Policy,
     effective_adapters: &[maint_core::config::AgentAdapterSpec],
@@ -247,46 +293,7 @@ fn is_orphan_app_candidate_with_ft(
     if policy.is_protected_path(dir) || leaf_lower.len() < 3 {
         return false;
     }
-    const COMMON_VENDOR_SAFELIST: &[&str] = &[
-        "microsoft",
-        "windows",
-        "packages",
-        "programs",
-        "nvidia",
-        "nvidia corporation",
-        "intel",
-        "amd",
-        "google",
-        "bravesoftware",
-        "mozilla",
-        "anthropic",
-        "openai",
-        "cursor",
-        "code",
-        "git",
-        "rust",
-        "cargo",
-        "uv",
-        "npm",
-        "pnpm",
-        "python",
-        "jetbrains",
-        "adobe",
-        "realtek",
-        "temp",
-        "crashdumps",
-        "d3dscache",
-        "pip",
-        "go",
-        "scoop",
-        "squirrel",
-        "local",
-        "cache",
-    ];
-    if !policy.autogc.blindspot_vendor_safelist_replace
-        && COMMON_VENDOR_SAFELIST
-            .iter()
-            .any(|s| leaf_lower.contains(s))
+    if !policy.autogc.blindspot_vendor_safelist_replace && is_common_vendor_or_safelist(leaf_lower)
     {
         return false;
     }
@@ -323,29 +330,15 @@ fn is_orphan_app_candidate_with_ft(
 }
 
 fn is_blindspot_container_segment(seg_low: &str) -> bool {
-    matches!(
-        seg_low,
-        "microsoft"
-            | "google"
-            | "programs"
-            | "bravesoftware"
-            | "mozilla"
-            | "jetbrains"
-            | "adobe"
-            | "anthropic"
-            | "openai"
-            | "nvidia"
-            | "nvidia corporation"
-            | "intel"
-            | "amd"
-            | "user data"
-            | "application"
-            | "data"
-            | "roaming"
-            | "local"
-            | "cache"
-            | "caches"
-    )
+    const CONTAINER_EXTRA: &[&str] = &[
+        "user data",
+        "application",
+        "data",
+        "roaming",
+        "local",
+        "caches",
+    ];
+    COMMON_CONTAINER_VENDORS.contains(&seg_low) || CONTAINER_EXTRA.contains(&seg_low)
 }
 
 fn is_blindspot_container_node(rel_path: &str, l1_low: &str) -> bool {
@@ -785,7 +778,13 @@ pub fn scan_audit_findings_dynamic_in(
     let want_zone = |zid: &str| active_zone_ids.is_none_or(|s| s.contains(zid));
     let env = build_host_path_env(policy);
     let zones = effective_recognition_zones(policy);
-    let mut rules = effective_registered_rules(policy);
+    let clean_ov = main_dir.and_then(|dir| {
+        maint_core::config_plane::global_config_plane_pool()
+            .snapshot_for(dir)
+            .ok()
+            .and_then(|s| s.catalog_overrides.clean_catalog.clone())
+    });
+    let mut rules = effective_registered_rules_with_overrides(policy, clean_ov.as_ref());
     rules.retain(|r| {
         if !want_zone(&r.zone_id) {
             return false;

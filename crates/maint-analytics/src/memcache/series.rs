@@ -2,11 +2,10 @@ use super::trend_io::{avg_opt, RawHistMetricRow};
 use super::types::{
     DailyMcPoint, HourlyMcPoint, McBootBaseline, McDriver, McSpikeRecord, McThresholds, TrendPt,
 };
-use crate::shared::{val_f64, val_i64, val_str, val_str_arr};
+use crate::shared::{val_f64, val_str};
 use maint_core::logging::parse_utc_datetime as parse_utc_flex;
 use maint_core::math::{quantile, round_n};
 use maint_core::FastHashMap;
-use serde_json::Value;
 use std::collections::BTreeMap;
 
 pub(super) struct SeriesOutput {
@@ -21,7 +20,7 @@ pub(super) fn build_series_and_drivers(
     all_trend: &[TrendPt],
     win_spikes: &[&McSpikeRecord],
     raw_hist: &[RawHistMetricRow],
-    raw_boot: Vec<Value>,
+    raw_boot: Vec<super::types::McBootRawRow>,
     active_basis: &str,
     cfg: &McThresholds,
 ) -> SeriesOutput {
@@ -407,9 +406,10 @@ pub(super) fn build_series_and_drivers(
     // Boot baseline
     let mut sorted_boots = raw_boot;
     sorted_boots.sort_by(|a, b| {
-        val_str(a, "bootTimeUtc")
+        a.boot_time_utc
+            .as_deref()
             .unwrap_or_default()
-            .cmp(&val_str(b, "bootTimeUtc").unwrap_or_default())
+            .cmp(b.boot_time_utc.as_deref().unwrap_or_default())
     });
     let boot_skip = sorted_boots.len().saturating_sub(10);
     let boot_baseline: Vec<McBootBaseline> = sorted_boots
@@ -417,36 +417,32 @@ pub(super) fn build_series_and_drivers(
         .skip(boot_skip)
         .map(|b| {
             let core_top = b
-                .get("coreTopFamilies")
-                .and_then(Value::as_array)
-                .map(|arr| {
-                    arr.iter()
-                        .take(3)
-                        .map(|f| {
-                            format!(
-                                "{}:{}M",
-                                val_str(f, "family").unwrap_or_default(),
-                                val_f64(f, "privMb").unwrap_or(0.0).round() as i64
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                        .join(",")
+                .core_top_families
+                .iter()
+                .take(3)
+                .map(|f| {
+                    format!(
+                        "{}:{}M",
+                        f.family.as_deref().unwrap_or_default(),
+                        f.priv_mb.unwrap_or(0.0).round() as i64
+                    )
                 })
-                .unwrap_or_default();
+                .collect::<Vec<_>>()
+                .join(",");
             McBootBaseline {
-                boot_time_utc: val_str(&b, "bootTimeUtc").unwrap_or_default(),
-                core_boot_priv_gb: val_f64(&b, "coreBootPrivGb").unwrap_or(0.0),
-                early_app_priv_gb: val_f64(&b, "earlyAppPrivGb").unwrap_or(0.0),
-                used_gb: val_f64(&b, "usedGb").unwrap_or(0.0),
-                compressed_mb: val_f64(&b, "compressedMb").unwrap_or(0.0),
-                pagefile_peak_mb: val_f64(&b, "pagefilePeakMb").unwrap_or(0.0) as i64,
-                sys_main_state: val_str(&b, "sysMainState").unwrap_or_default(),
-                hiberboot_enabled: val_i64(&b, "hiberbootEnabled"),
+                boot_time_utc: b.boot_time_utc.unwrap_or_default(),
+                core_boot_priv_gb: b.core_boot_priv_gb.unwrap_or(0.0),
+                early_app_priv_gb: b.early_app_priv_gb.unwrap_or(0.0),
+                used_gb: b.used_gb.unwrap_or(0.0),
+                compressed_mb: b.compressed_mb.unwrap_or(0.0),
+                pagefile_peak_mb: b.pagefile_peak_mb.unwrap_or(0.0) as i64,
+                sys_main_state: b.sys_main_state.unwrap_or_default(),
+                hiberboot_enabled: b.hiberboot_enabled,
                 core_top,
-                peak_used_gb: val_f64(&b, "peakUsedGb"),
-                peak_commit_pct: val_f64(&b, "peakCommitPct"),
-                peak_boot_cpu_pct: val_f64(&b, "peakBootCpuPct"),
-                startup_offenders: val_str_arr(&b, "startupOffenders"),
+                peak_used_gb: b.peak_used_gb,
+                peak_commit_pct: b.peak_commit_pct,
+                peak_boot_cpu_pct: b.peak_boot_cpu_pct,
+                startup_offenders: b.startup_offenders,
             }
         })
         .collect();

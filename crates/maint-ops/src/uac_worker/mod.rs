@@ -363,7 +363,7 @@ fn is_ledger_append_only_rel(rel: &Path) -> bool {
         .replace('/', "\\")
         .to_ascii_lowercase();
     s == maint_core::config::catalog::REL_DEPLOYMENT_LEDGER.to_ascii_lowercase()
-        || s == r"releases\readme.md"
+        || s == maint_core::config::catalog::REL_DEPLOYMENTS_README.to_ascii_lowercase()
 }
 
 fn rotate_last_good_into_generations(
@@ -670,7 +670,7 @@ fn record_uac_ledger_and_done(ctx: UacFinalizeCtx<'_>) -> Result<UacDoneReport> 
                 source: "uac".to_owned(),
                 mode: "ELEVATED".to_owned(),
                 op_id: op_id.to_owned(),
-                log_ref: r"logs\maintenance.jsonl".to_owned(),
+                log_ref: maint_core::config::catalog::REL_MAINT_EVENTS_JSONL.to_owned(),
                 realm: "DISK".to_owned(),
                 disk_reclaimed_mb: round_n(tot_mb, 2),
                 by_drive_mb: by_drive,

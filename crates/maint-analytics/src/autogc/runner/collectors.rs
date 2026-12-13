@@ -15,7 +15,9 @@ use crate::autogc::scanners::{
 };
 use maint_core::config::catalog::{
     ACTION_KIND_CARGO_SWEEP, ACTION_KIND_COMPACT_NTFS_PATHS, ACTION_KIND_NONE,
-    ACTION_KIND_REMOVE_DIR,
+    ACTION_KIND_NTFS_IMMUTABLE_HARDLINK, ACTION_KIND_REFS_BLOCK_CLONE, ACTION_KIND_REMOVE_DIR,
+    ACTION_KIND_REMOVE_PATHS_SIDECAR, ACTION_KIND_SPARSE_ZERO_PUNCH, ACTION_KIND_SQLITE_VACUUM,
+    ACTION_KIND_TRIM_SCCACHE_LRU, ACTION_KIND_VHDX_COMPACT,
 };
 use maint_core::config::{or_pos_usize, AutoGcCfg, Policy};
 use maint_core::math::round_n;
@@ -189,7 +191,7 @@ fn collect_dev_drive_candidates(
                 locked: ctx.cargo_busy,
                 soft_locked: false,
                 reason: "可由 .crate 压缩包即时重解压，安全删除".to_owned(),
-                action_kind: "RemoveDir".to_owned(),
+                action_kind: ACTION_KIND_REMOVE_DIR.to_owned(),
                 action_meta: json!({ "targetDir": reg_src.display().to_string() }),
                 executed: false,
             });
@@ -237,7 +239,7 @@ fn collect_dev_drive_candidates(
                 "该构建目录绑定 rustc {} (未在本机已装工具链列表中) 且已闲置 {:.1} 天",
                 dead_tc.recorded_rustc, dead_tc.age_days
             ),
-            action_kind: "RemoveDir",
+            action_kind: ACTION_KIND_REMOVE_DIR,
             action_meta: json!({
                 "recordedRustc": dead_tc.recorded_rustc,
                 "ageDays": dead_tc.age_days,
@@ -318,7 +320,7 @@ fn collect_sccache_candidate(
                 ctx.watermark,
                 sc_victims.len()
             ),
-            action_kind: "TrimSccacheLru",
+            action_kind: ACTION_KIND_TRIM_SCCACHE_LRU,
             action_meta: json!({
                 "capGb": sccache_cap,
                 "targetDir": sccache_dir.display().to_string(),
@@ -368,7 +370,7 @@ fn collect_blindspot_candidates(
                 safe_auto: true,
                 locked: false,
                 reason: format!("可淘汰 {} 个历史 Gradle wrapper 发行目录", gr_victims.len()),
-                action_kind: "RemovePathsSidecar",
+                action_kind: ACTION_KIND_REMOVE_PATHS_SIDECAR,
                 action_meta: json!({
                     "pathCount": gr_victims.len(),
                     "sidecarRef": format!("autogc-paths.json#{id}")
@@ -560,7 +562,7 @@ fn collect_cold_wof_and_sparse(
                 reason: format!(
                     "冷静态根目录超过 {min_cold_age_days:.1} 天未修改且具备 WOF 压缩空间"
                 ),
-                action_kind: "CompactNtfsPaths",
+                action_kind: ACTION_KIND_COMPACT_NTFS_PATHS,
                 action_meta: json!({
                     "pathCount": count,
                     "sidecarRef": format!("autogc-paths.json#{id}")
@@ -587,7 +589,7 @@ fn collect_cold_wof_and_sparse(
                 safe_auto: !ctx.cargo_busy,
                 locked: ctx.cargo_busy,
                 reason: "通过 NTFS FSCTL_SET_ZERO_DATA 释放空洞簇而不改逻辑视图".to_owned(),
-                action_kind: "SparseZeroPunch",
+                action_kind: ACTION_KIND_SPARSE_ZERO_PUNCH,
                 action_meta: json!({
                     "pathCount": count,
                     "sidecarRef": format!("autogc-paths.json#{id}")
@@ -680,9 +682,9 @@ fn collect_dedup_candidates(
                             grp.reclaimable_bytes as f64 / 1_048_576.0
                         ),
                         action_kind: if is_refs {
-                            "RefsBlockClone"
+                            ACTION_KIND_REFS_BLOCK_CLONE
                         } else {
-                            "NtfsImmutableHardlink"
+                            ACTION_KIND_NTFS_IMMUTABLE_HARDLINK
                         },
                         action_meta: json!({
                             "pathCount": count,
@@ -738,7 +740,7 @@ fn collect_vhdx_candidates(ctx: &AutoGcScanCtx, policy: &Policy, state: &mut Col
             } else {
                 "T3 手动确认项: 可在 `wsl --shutdown` 后执行稀疏打洞 / Optimize-VHD 收缩".to_owned()
             },
-            action_kind: "VhdxCompact",
+            action_kind: ACTION_KIND_VHDX_COMPACT,
             action_meta: json!({
                 "kind": kind_lbl,
                 "physicalGb": round_n(phy_b as f64 / 1_073_741_824.0, 2),
@@ -868,7 +870,7 @@ fn collect_ai_agent_log_candidates(
                     safe_auto: true,
                     locked: false,
                     reason: format!("已停用工具日志(最近写入: {})", dt.to_date_z()),
-                    action_kind: "RemoveDir",
+                    action_kind: ACTION_KIND_REMOVE_DIR,
                     action_meta: json!({ "targetDir": log_dir.display().to_string() }),
                 }));
             }
@@ -907,7 +909,7 @@ fn collect_dormant_and_ecosystem_candidates(
                     d.age_days,
                     d.dt.to_date_z()
                 ),
-                action_kind: "None",
+                action_kind: ACTION_KIND_NONE,
                 action_meta: json!({ "scope": d.scope, "ageDays": d.age_days }),
             }));
         }
@@ -1066,7 +1068,7 @@ fn collect_sqlite_vacuum_candidate(
                     sql_rep.before_freelist_pct,
                     sql_rep.wal_bytes as f64 / 1_048_576.0
                 ),
-                action_kind: "SqliteVacuum",
+                action_kind: ACTION_KIND_SQLITE_VACUUM,
                 action_meta: json!({
                     "freelistPct": sql_rep.before_freelist_pct,
                     "walBytes": sql_rep.wal_bytes,

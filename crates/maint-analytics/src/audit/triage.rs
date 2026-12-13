@@ -2,16 +2,20 @@ use super::runner::AuditConstraintRow;
 use maint_core::config::DEFAULT_TRIAGE_CLEANABLE_TRIGGER_MB;
 use serde_json::{json, Value};
 
-fn safe_cleanup_categories_csv() -> String {
-    crate::clean_catalog::all_t1_safe_clean_categories(&maint_core::config::Policy::default())
-        .join(",")
+fn safe_cleanup_categories_csv() -> &'static str {
+    static CSV: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    CSV.get_or_init(|| {
+        crate::clean_catalog::all_t1_safe_clean_categories(&maint_core::config::Policy::default())
+            .join(",")
+    })
+    .as_str()
 }
 
 fn action_entry(
     id: &str,
     tier: &str,
     reason: String,
-    cli_args: Vec<String>,
+    cli_args: &[&str],
     plan_target: Option<&str>,
 ) -> Value {
     json!({
@@ -70,11 +74,7 @@ pub fn build_next_actions_with_threshold(
             "clean.plan_safe",
             "T1_USER_AUTO_SAFE",
             format!("{sys_drv} cleanable cache reached {mb}MB (>{trig_mb}MB)"),
-            vec![
-                "clean".to_owned(),
-                "--categories".to_owned(),
-                safe_cleanup_categories_csv(),
-            ],
+            &["clean", "--categories", safe_cleanup_categories_csv()],
             Some("clean"),
         ));
     }
@@ -86,7 +86,7 @@ pub fn build_next_actions_with_threshold(
                     "autogc.dry_run",
                     "T1_USER_AUTO_SAFE",
                     format!("{}: {}", row.id, row.detail),
-                    vec!["autogc".to_owned(), "--dry-run".to_owned()],
+                    &["autogc", "--dry-run"],
                     Some("autogc"),
                 ));
             }
@@ -95,11 +95,7 @@ pub fn build_next_actions_with_threshold(
                     "distill.clean",
                     "T1_USER_AUTO_SAFE",
                     format!("{}: {}", row.id, row.detail),
-                    vec![
-                        "distill".to_owned(),
-                        "--mode".to_owned(),
-                        "clean".to_owned(),
-                    ],
+                    &["distill", "--mode", "clean"],
                     Some("autogc"),
                 ));
             }
@@ -111,7 +107,7 @@ pub fn build_next_actions_with_threshold(
                         "doh.restore_full",
                         "T3_ELEVATED_BATCH",
                         format!("{}: {}", row.id, row.detail),
-                        vec!["doh".to_owned(), "restore".to_owned(), "--full".to_owned()],
+                        &["doh", "restore", "--full"],
                         None,
                     ));
                 } else {
@@ -119,7 +115,7 @@ pub fn build_next_actions_with_threshold(
                         "net.verify",
                         "T0_READONLY",
                         format!("{}: {}", row.id, row.detail),
-                        vec!["net-verify".to_owned()],
+                        &["net-verify"],
                         None,
                     ));
                 }
@@ -129,7 +125,7 @@ pub fn build_next_actions_with_threshold(
                     "net.verify",
                     "T0_READONLY",
                     format!("{}: {}", row.id, row.detail),
-                    vec!["net-verify".to_owned()],
+                    &["net-verify"],
                     None,
                 ));
             }
@@ -138,11 +134,7 @@ pub fn build_next_actions_with_threshold(
                     "elevated.inspect_uac",
                     row.tier.as_ref(),
                     format!("{}: {}", row.id, row.detail),
-                    vec![
-                        "audit".to_owned(),
-                        "--scope".to_owned(),
-                        "Security".to_owned(),
-                    ],
+                    &["audit", "--scope", "Security"],
                     None,
                 ));
             }
@@ -151,13 +143,7 @@ pub fn build_next_actions_with_threshold(
                     "inspect.con-mem-03",
                     row.tier.as_ref(),
                     format!("{}: {}", row.id, row.detail),
-                    vec![
-                        "report".to_owned(),
-                        "memcache".to_owned(),
-                        "--hours".to_owned(),
-                        "6".to_owned(),
-                        "--include-live".to_owned(),
-                    ],
+                    &["report", "memcache", "--hours", "6", "--include-live"],
                     None,
                 ));
             }
@@ -166,12 +152,7 @@ pub fn build_next_actions_with_threshold(
                     "logs.distill",
                     "T1_USER_AUTO_SAFE",
                     format!("{}: {}", row.id, row.detail),
-                    vec![
-                        "report".to_owned(),
-                        "logs".to_owned(),
-                        "--hours".to_owned(),
-                        "24".to_owned(),
-                    ],
+                    &["report", "logs", "--hours", "24"],
                     None,
                 ));
             }
@@ -180,11 +161,7 @@ pub fn build_next_actions_with_threshold(
                     "governor.once",
                     "T1_USER_AUTO_SAFE",
                     format!("{}: {}", row.id, row.detail),
-                    vec![
-                        "governor".to_owned(),
-                        "--once".to_owned(),
-                        "--dry-run".to_owned(),
-                    ],
+                    &["governor", "--once", "--dry-run"],
                     None,
                 ));
             }
@@ -193,7 +170,7 @@ pub fn build_next_actions_with_threshold(
                     &format!("inspect.{}", row.id.to_ascii_lowercase()),
                     row.tier.as_ref(),
                     format!("{}: {}", row.id, row.detail),
-                    vec!["audit".to_owned(), "--scope".to_owned(), "Quick".to_owned()],
+                    &["audit", "--scope", "Quick"],
                     None,
                 ));
             }

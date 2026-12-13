@@ -300,7 +300,7 @@ impl Default for AutoGcCfg {
             data_drive_yellow_gb: 50.0,
             data_drive_red_gb: 25.0,
             wof_algorithm: "adaptive".to_owned(),
-            wof_entropy_skip_threshold: 7.6,
+            wof_entropy_skip_threshold: crate::config::catalog::DEFAULT_WOF_ENTROPY_SKIP_THRESHOLD,
             wof_skip_extensions_extra: Vec::new(),
             compact_vhdx_native: true,
             auto_clean_dormant_artifacts: false,
@@ -308,14 +308,11 @@ impl Default for AutoGcCfg {
             auto_dedup_ntfs_hardlink: false,
             immutable_dedup_roots: Vec::new(),
             auto_sparse_punch_cold: false,
-            sparse_punch_min_mb: 64,
-            sparse_punch_extensions: vec![
-                "vhdx".to_owned(),
-                "img".to_owned(),
-                "log".to_owned(),
-                "raw".to_owned(),
-                "bak".to_owned(),
-            ],
+            sparse_punch_min_mb: crate::config::catalog::DEFAULT_SPARSE_PUNCH_MIN_MB,
+            sparse_punch_extensions: crate::config::catalog::DEFAULT_SPARSE_PUNCH_EXTENSIONS
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect(),
             wof_cold_compress_roots: Vec::new(),
             wof_cold_min_age_days: 3.0,
             wof_min_savings_pct: 10.0,
@@ -524,12 +521,20 @@ impl AutoGcCfg {
 
     #[must_use]
     pub fn resolved_wof_entropy_threshold(&self) -> f64 {
-        or_pos_f64(self.wof_entropy_skip_threshold, 7.6).clamp(5.0, 7.99)
+        or_pos_f64(
+            self.wof_entropy_skip_threshold,
+            crate::config::catalog::DEFAULT_WOF_ENTROPY_SKIP_THRESHOLD,
+        )
+        .clamp(5.0, 7.99)
     }
 
     #[must_use]
     pub fn resolved_sparse_punch_min_bytes(&self) -> u64 {
-        or_pos_u64(self.sparse_punch_min_mb, 64).saturating_mul(1_048_576)
+        or_pos_u64(
+            self.sparse_punch_min_mb,
+            crate::config::catalog::DEFAULT_SPARSE_PUNCH_MIN_MB,
+        )
+        .saturating_mul(1_048_576)
     }
 
     #[must_use]

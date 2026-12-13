@@ -9,7 +9,7 @@ use flate2::Compression;
 use maint_core::config::{ArchiveVaultCfg, OutPaths};
 use maint_core::error::{MaintError, Result};
 use maint_core::sync::{sha256_bytes_raw, write_atomic_bytes};
-use maint_core::{sha256_hex_bytes, FastHashMap, UtcTimestamp};
+use maint_core::{sha256_hex_bytes, sha256_parts_hex_buf, FastHashMap, UtcTimestamp};
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -260,15 +260,6 @@ where
     let avg_sz = (cfg.fastcdc_avg_kb.clamp(cfg.fastcdc_min_kb, 128) as usize) * 1024;
     let max_sz = (cfg.fastcdc_max_kb.clamp(cfg.fastcdc_avg_kb, 512) as usize) * 1024;
 
-    let mut raw_blobs: Vec<Vec<u8>> = Vec::with_capacity(files.len());
-    for (p, _) in &files {
-        let data = fs::read(p).map_err(|source| MaintError::IoPath {
-            path: p.clone(),
-            source,
-        })?;
-        raw_blobs.push(data);
-    }
-
     let op = OutPaths::new(out_dir);
     let dict_sha256_hex = String::new();
 
@@ -279,9 +270,13 @@ where
     let mut raw_bytes = 0u64;
     let mut unique_bytes = 0u64;
 
-    for ((src_path, rel_path), data) in files.iter().zip(raw_blobs.iter()) {
+    for (src_path, rel_path) in &files {
+        let data = fs::read(src_path).map_err(|source| MaintError::IoPath {
+            path: src_path.clone(),
+            source,
+        })?;
         raw_bytes = raw_bytes.saturating_add(data.len() as u64);
-        let digest_hex = sha256_hex_bytes(data);
+        let digest_hex = sha256_hex_bytes(&data);
         let readonly = fs::metadata(src_path)
             .map(|m| m.permissions().readonly())
             .unwrap_or(false);
@@ -289,13 +284,13 @@ where
         if data.is_empty() {
             // Empty files require 0 chunks.
         } else if data.len() <= min_sz {
-            let ch = sha256_bytes_raw(data);
+            let ch = sha256_bytes_raw(&data);
             let idx = match chunk_index_by_hash.get(&ch) {
                 Some(&existing) => existing,
                 None => {
                     let ni = chunk_sizes.len();
                     chunk_sizes.push(data.len());
-                    unique_chunks.extend_from_slice(data);
+                    unique_chunks.extend_from_slice(&data);
                     unique_bytes = unique_bytes.saturating_add(data.len() as u64);
                     chunk_index_by_hash.insert(ch, ni);
                     ni
@@ -306,7 +301,7 @@ where
                 len: data.len(),
             });
         } else {
-            let chunker = FastCDC::new(data, min_sz, avg_sz, max_sz);
+            let chunker = FastCDC::new(&data, min_sz, avg_sz, max_sz);
             for chunk in chunker {
                 let slice = &data[chunk.offset..chunk.offset + chunk.length];
                 let ch = sha256_bytes_raw(slice);
@@ -361,7 +356,9 @@ where
     };
 
     let compressed = compress_payload_zlib(&unique_chunks, cfg.zstd_level)?;
+    drop(unique_chunks);
     let pack_blob = encode_pack_bytes(&manifest, &compressed)?;
+    drop(compressed);
 
     // Self-check round-trip integrity in memory before persisting/removing originals.
     verify_pack_blob_roundtrip(&pack_blob, None)?;
@@ -477,15 +474,18 @@ fn verify_pack_blob_roundtrip(blob: &[u8], dict: Option<&[u8]>) -> Result<()> {
     let (manifest, codec, comp) = decode_pack_bytes(blob)?;
     let unique_buf = decompress_pack_payload(codec, comp, dict)?;
     let offsets = reconstruct_chunk_offsets(&manifest, &unique_buf)?;
+    let mut slices: Vec<&[u8]> = Vec::new();
+    let mut hex_buf = [0u8; 64];
     for entry in &manifest.files {
-        let mut reconstructed = Vec::with_capacity(entry.size_bytes as usize);
+        slices.clear();
+        slices.reserve(entry.chunks.len());
         for cr in &entry.chunks {
             let &(s, e) = offsets.get(cr.chunk_idx).ok_or_else(|| {
                 MaintError::InvalidConfig("invalid chunk_idx in cold archive".to_owned())
             })?;
-            reconstructed.extend_from_slice(&unique_buf[s..e]);
+            slices.push(&unique_buf[s..e]);
         }
-        if sha256_hex_bytes(&reconstructed) != entry.sha256_hex {
+        if sha256_parts_hex_buf(&slices, &mut hex_buf) != entry.sha256_hex {
             return Err(MaintError::InvalidConfig(format!(
                 "round-trip SHA-256 mismatch on cold archive entry `{}`",
                 entry.rel_path

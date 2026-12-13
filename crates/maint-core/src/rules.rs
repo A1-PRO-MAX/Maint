@@ -43,7 +43,7 @@ impl Default for RecognitionZoneSpec {
         Self {
             id: String::new(),
             label: String::new(),
-            ttl_hours: 12.0,
+            ttl_hours: crate::config::catalog::DEFAULT_ZONE_TTL_HOURS,
             heavy: false,
             uses_dev_drive: false,
             requires_capabilities: Vec::new(),
@@ -218,7 +218,7 @@ impl Default for AutoGcPathRuleSpec {
             origin: PathOriginSpec::LocalAppData { rel: String::new() },
             matcher: RuleMatcherSpec::DirSize,
             action_tier: "T2_CONFIRM".to_owned(),
-            action_kind: "None".to_owned(),
+            action_kind: crate::config::catalog::ACTION_KIND_NONE.to_owned(),
             safe_auto: false,
             min_reclaim_mb: 32,
             trigger_watermark: "ANY".to_owned(),
@@ -243,10 +243,7 @@ pub fn is_shallow_system_root(path: &Path) -> bool {
     }
     if stripped.len() >= 2 && stripped.as_bytes()[1] == b':' {
         let rest = &stripped[2..];
-        return matches!(
-            rest,
-            r"\windows" | r"\program files" | r"\program files (x86)" | r"\programdata" | r"\users"
-        );
+        return crate::config::catalog::SHALLOW_SYSTEM_ROOTS.contains(&rest);
     }
     false
 }

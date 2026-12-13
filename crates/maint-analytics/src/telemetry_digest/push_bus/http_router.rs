@@ -175,6 +175,39 @@ pub(super) fn build_open_bus_discovery_json(
     out
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OpenBusAuthPayload {
+    bearer_required: bool,
+    token_file: String,
+    token_file_exists: bool,
+    loopback_cors_only: bool,
+    methods: [&'static str; 4],
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OpenBusDiscoveryPayload<'a> {
+    ok: bool,
+    schema_version: &'static str,
+    protocols: &'static [&'static str],
+    mcp_resources: &'static [&'static str],
+    cloud_event_types: &'static [&'static str],
+    enable_hint: &'static str,
+    maint_home: String,
+    out_dir: String,
+    enabled: bool,
+    sse_enabled: bool,
+    named_pipe_enabled: bool,
+    endpoint: Option<&'a str>,
+    configured_endpoint: String,
+    pipe_name: Option<&'a str>,
+    configured_pipe_name: &'a str,
+    latest_seq: u64,
+    auth: OpenBusAuthPayload,
+    routes: serde_json::Map<String, Value>,
+}
+
 /// Build the canonical headless Open Bus discovery payload (`OpenBusDiscoveryV1`) without exposing raw Bearer secrets.
 #[must_use]
 pub fn build_open_bus_discovery_payload(
@@ -202,32 +235,33 @@ pub fn build_open_bus_discovery_payload(
         full.push_str(spec.template);
         routes.insert(spec.key.to_owned(), Value::String(full));
     }
-    json!({
-        "ok": true,
-        "schemaVersion": OPEN_BUS_DISCOVERY_SCHEMA_VERSION,
-        "protocols": OPEN_BUS_PROTOCOLS,
-        "mcpResources": OPEN_BUS_DISCOVERY_MCP_RESOURCES,
-        "cloudEventTypes": OPEN_BUS_CLOUD_EVENT_TYPES,
-        "enableHint": "maint config patch --target logging_policy --pointer /telemetryDigest/push/sse_enabled --json-value true --approve",
-        "maintHome": main_dir.display().to_string(),
-        "outDir": out_dir.display().to_string(),
-        "enabled": cfg.enabled,
-        "sseEnabled": sse_on,
-        "namedPipeEnabled": pipe_on,
-        "endpoint": live_endpoint,
-        "configuredEndpoint": configured_ep,
-        "pipeName": live_pipe,
-        "configuredPipeName": cfg.push.resolved_pipe_name(),
-        "latestSeq": seq,
-        "auth": {
-            "bearerRequired": cfg.push.sse_require_bearer,
-            "tokenFile": token_p.display().to_string(),
-            "tokenFileExists": token_p.is_file(),
-            "loopbackCorsOnly": true,
-            "methods": ["GET", "POST", "DELETE", "OPTIONS"],
+    let payload = OpenBusDiscoveryPayload {
+        ok: true,
+        schema_version: OPEN_BUS_DISCOVERY_SCHEMA_VERSION,
+        protocols: &OPEN_BUS_PROTOCOLS,
+        mcp_resources: &OPEN_BUS_DISCOVERY_MCP_RESOURCES,
+        cloud_event_types: &OPEN_BUS_CLOUD_EVENT_TYPES,
+        enable_hint: "maint config patch --target logging_policy --pointer /telemetryDigest/push/sse_enabled --json-value true --approve",
+        maint_home: main_dir.display().to_string(),
+        out_dir: out_dir.display().to_string(),
+        enabled: cfg.enabled,
+        sse_enabled: sse_on,
+        named_pipe_enabled: pipe_on,
+        endpoint: live_endpoint,
+        configured_endpoint: configured_ep,
+        pipe_name: live_pipe,
+        configured_pipe_name: cfg.push.resolved_pipe_name(),
+        latest_seq: seq,
+        auth: OpenBusAuthPayload {
+            bearer_required: cfg.push.sse_require_bearer,
+            token_file: token_p.display().to_string(),
+            token_file_exists: token_p.is_file(),
+            loopback_cors_only: true,
+            methods: ["GET", "POST", "DELETE", "OPTIONS"],
         },
-        "routes": Value::Object(routes),
-    })
+        routes,
+    };
+    serde_json::to_value(payload).unwrap_or(Value::Null)
 }
 
 #[must_use]
@@ -1055,7 +1089,8 @@ pub(super) fn handle_http_conn(
                 .clamp(1, 500);
             let hist_p = OutPaths::new(&shared.out_dir).history_metrics();
             let rows = if hist_p.is_file() {
-                RollingStore::<Value>::new(&hist_p, 0).read_tail(limit)
+                RollingStore::<maint_core::store::AuditHistoryRecord>::new(&hist_p, 0)
+                    .read_tail(limit)
             } else {
                 Vec::new()
             };
@@ -1273,7 +1308,8 @@ pub(super) fn handle_http_conn(
             }) && parse_query_param(target, "format").as_deref() != Some("ndjson");
             let hist_p = OutPaths::new(&shared.out_dir).history_metrics();
             let all_rows = if hist_p.is_file() {
-                RollingStore::<Value>::new(&hist_p, 0).read_tail(500)
+                RollingStore::<maint_core::store::AuditHistoryRecord>::new(&hist_p, 0)
+                    .read_tail(500)
             } else {
                 Vec::new()
             };

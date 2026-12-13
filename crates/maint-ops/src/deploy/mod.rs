@@ -12,7 +12,7 @@ use maint_core::sync::read_json_no_bom;
 use maint_core::{find_repo_root_near, sha256_hex_file, MaintError, SemVer3, TempStageDir};
 use maint_win32::hidden_command;
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -26,7 +26,7 @@ use stage::{
 };
 use uac_exec::{
     execute_staged_uac_plan, is_dir_writable_probe, record_deploy_audit,
-    run_verify_prod_out_of_process,
+    run_verify_prod_out_of_process, DeployAuditRecord,
 };
 
 #[derive(Debug, Clone, Default)]
@@ -418,15 +418,16 @@ pub fn run_deploy(opts: &DeployOpts) -> anyhow::Result<DeployReport> {
             record_deploy_audit(
                 &opts.target_home,
                 opts.out_dir_override.as_deref(),
-                &json!({
-                    "schema": 1,
-                    "ts": maint_core::now_iso_utc(),
-                    "opId": op_id,
-                    "action": "deploy_uac_error",
-                    "version": maint_ver.to_string(),
-                    "rolledBack": rb_ok,
-                    "errors": err_msg,
-                }),
+                &DeployAuditRecord {
+                    schema: 1,
+                    ts: maint_core::now_iso_utc(),
+                    op_id: op_id.clone(),
+                    action: "deploy_uac_error".to_owned(),
+                    version: Some(maint_ver.to_string()),
+                    rolled_back: Some(rb_ok),
+                    errors: Some(err_msg.clone()),
+                    ..Default::default()
+                },
             );
             return Err(MaintError::ExternalCommand {
                 cmd: "uac-batch(deploy)".to_owned(),
@@ -532,20 +533,25 @@ pub fn run_deploy(opts: &DeployOpts) -> anyhow::Result<DeployReport> {
     record_deploy_audit(
         &opts.target_home,
         opts.out_dir_override.as_deref(),
-        &json!({
-            "schema": 1,
-            "ts": maint_core::now_iso_utc(),
-            "opId": op_id,
-            "action": if notify_hot_reload { "l1_hot_reload" } else { "l2_deploy" },
-            "version": maint_ver.to_string(),
-            "previousDeployedVersion": prev_deployed_version,
-            "targetHome": opts.target_home.display().to_string(),
-            "hotReloaded": notify_hot_reload,
-            "rolledBack": rolled_back,
-            "verifyOk": verify.ok,
-            "verifyAsserts": verify.asserts,
-            "verifyErrors": verify.errors,
-        }),
+        &DeployAuditRecord {
+            schema: 1,
+            ts: maint_core::now_iso_utc(),
+            op_id,
+            action: if notify_hot_reload {
+                "l1_hot_reload".to_owned()
+            } else {
+                "l2_deploy".to_owned()
+            },
+            version: Some(maint_ver.to_string()),
+            previous_deployed_version: prev_deployed_version.clone(),
+            target_home: Some(opts.target_home.display().to_string()),
+            hot_reloaded: Some(notify_hot_reload),
+            rolled_back: Some(rolled_back),
+            verify_ok: Some(verify.ok),
+            verify_asserts: Some(verify.asserts),
+            verify_errors: Some(verify.errors.clone()),
+            ..Default::default()
+        },
     );
 
     Ok(DeployReport {

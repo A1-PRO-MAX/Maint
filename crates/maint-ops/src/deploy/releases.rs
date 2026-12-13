@@ -270,8 +270,7 @@ pub fn run_releases_list(main_dir: &Path, out_dir: &Path) -> anyhow::Result<Valu
     }
     workspace_dossiers.sort_by_key(|a| std::cmp::Reverse(a.0));
 
-    let cur_manifest =
-        read_json_no_bom::<Value>(&main_dir.join(r"bin\maint-build-manifest.json")).ok();
+    let cur_manifest = read_json_no_bom::<Value>(&main_dir.join(catalog::REL_BUILD_MANIFEST)).ok();
     Ok(json!({
         "ok": true,
         "maintHome": main_dir.display().to_string(),
@@ -290,9 +289,7 @@ pub fn run_releases_show(main_dir: &Path, version_opt: Option<&str>) -> anyhow::
     let ver = match version_opt.map(str::trim).filter(|s| !s.is_empty()) {
         Some(v) => SemVer3::parse_cli(v)?,
         None => {
-            if let Ok(mv) =
-                read_json_no_bom::<Value>(&main_dir.join(r"bin\maint-build-manifest.json"))
-            {
+            if let Ok(mv) = read_json_no_bom::<Value>(&main_dir.join(catalog::REL_BUILD_MANIFEST)) {
                 if let Some(vs) = mv.get("version").and_then(Value::as_str) {
                     SemVer3::parse_strict(vs)?
                 } else {

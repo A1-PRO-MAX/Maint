@@ -250,8 +250,7 @@ fn main() {
     let doh_wait_ms_cfg = Arc::new(AtomicU32::new(
         policy.daemon_schedule.resolved_doh_guard_wait_ms(),
     ));
-    let default_bridge_fallback = maint_core::config::catalog::default_bridge_process_names();
-    let default_bridge_fallback = default_bridge_fallback.as_slice();
+    let default_bridge_fallback = maint_core::config::catalog::DEFAULT_BRIDGE_PROCESS_NAMES;
 
     if args.once {
         if network.profile.enabled {
@@ -320,7 +319,11 @@ fn main() {
 
     fn build_bridge_cb_policy(sched: &[u64], cb_after: u32) -> maint_core::CircuitBreakerPolicyCfg {
         let base = sched.first().copied().unwrap_or(5);
-        let max_s = sched.last().copied().unwrap_or(60).max(base);
+        let fallback_max = maint_core::config::catalog::DEFAULT_DAEMON_BACKOFF_SEC
+            .last()
+            .copied()
+            .unwrap_or(60);
+        let max_s = sched.last().copied().unwrap_or(fallback_max).max(base);
         maint_core::CircuitBreakerPolicyCfg {
             enabled: true,
             failure_threshold: cb_after.max(1),
@@ -447,7 +450,10 @@ fn main() {
             } else {
                 global_config_plane_pool().snapshot_for(&main_dir)
             };
-            let cur_aux_sig = if explicit_reload || last_aux_poll.elapsed().as_secs() >= 30 {
+            let cur_aux_sig = if explicit_reload
+                || last_aux_poll.elapsed().as_secs()
+                    >= maint_core::config::catalog::DEFAULT_USER_AUX_POLL_INTERVAL_SEC
+            {
                 last_aux_poll = Instant::now();
                 maint_core::aux_configs_sig(&main_dir)
             } else {
@@ -963,7 +969,7 @@ fn main() {
                                 if tcp_connect_probe(
                                     maint_core::config::catalog::LOOPBACK_IPV4,
                                     bridge_port,
-                                    400,
+                                    maint_core::config::catalog::DEFAULT_TCP_PROBE_TIMEOUT_MS,
                                 )
                                 .0
                                 {

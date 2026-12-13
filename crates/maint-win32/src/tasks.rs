@@ -1,39 +1,18 @@
 use crate::os_env::ComGuard;
+use crate::tasks_lite::split_task_path;
+pub use crate::tasks_lite::{
+    ole_date_to_rfc3339, resolve_catalog_templates, ScheduledTaskInfo, TaskRunState,
+};
 use maint_core::error::{MaintError, Result};
 use windows::core::BSTR;
-use windows::Win32::Foundation::{SYSTEMTIME, VARIANT_BOOL, VARIANT_FALSE, VARIANT_TRUE};
+use windows::Win32::Foundation::{VARIANT_BOOL, VARIANT_FALSE, VARIANT_TRUE};
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 use windows::Win32::System::TaskScheduler::{
     IRegisteredTask, ITaskFolder, ITaskService, TaskScheduler, TASK_CREATE_OR_UPDATE,
     TASK_ENUM_HIDDEN, TASK_LOGON_INTERACTIVE_TOKEN, TASK_RUNLEVEL_HIGHEST, TASK_RUNLEVEL_TYPE,
     TASK_STATE, TASK_STATE_DISABLED, TASK_STATE_QUEUED, TASK_STATE_READY, TASK_STATE_RUNNING,
 };
-use windows::Win32::System::Variant::{VariantTimeToSystemTime, VARIANT};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TaskRunState {
-    Unknown,
-    Disabled,
-    Queued,
-    Ready,
-    Running,
-}
-
-#[derive(Debug, Clone)]
-pub struct ScheduledTaskInfo {
-    pub uri: String,
-    pub name: String,
-    pub enabled: bool,
-    pub highest_run_level: bool,
-    pub state: TaskRunState,
-    pub last_run_time: Option<String>,
-    pub next_run_time: Option<String>,
-    pub last_task_result: Option<i32>,
-    pub missed_runs: Option<u32>,
-    pub exec_command: Option<String>,
-    pub exec_arguments: Option<String>,
-}
+use windows::Win32::System::Variant::VARIANT;
 
 fn map_task_state(st: TASK_STATE) -> TaskRunState {
     if st == TASK_STATE_DISABLED {
@@ -47,31 +26,6 @@ fn map_task_state(st: TASK_STATE) -> TaskRunState {
     } else {
         TaskRunState::Unknown
     }
-}
-
-/// Convert a COM OLE Automation `DATE` (`f64` local timestamp) to RFC3339, filtering Task Scheduler
-/// "never ran" sentinel dates (`<= 1900-01-01` and COM variant zero-epoch sentinel `1999-11-30`).
-#[must_use]
-pub fn ole_date_to_rfc3339(ole_days: f64) -> Option<String> {
-    if !ole_days.is_finite() || ole_days <= 2.0 {
-        return None;
-    }
-    let mut st = SYSTEMTIME::default();
-    // SAFETY: `st` is an initialized stack out-struct and `VariantTimeToSystemTime` returns 0 on error.
-    let ok = unsafe { VariantTimeToSystemTime(ole_days, &mut st) };
-    if ok == 0 || st.wYear <= 1900 || (st.wYear == 1999 && st.wMonth == 11 && st.wDay == 30) {
-        return None;
-    }
-    let bias_min = crate::tz_lookup::query_current_tz_utc_bias_minutes().unwrap_or(0);
-    maint_core::format_local_rfc3339_from_civil(
-        i32::from(st.wYear),
-        u32::from(st.wMonth),
-        u32::from(st.wDay),
-        u32::from(st.wHour),
-        u32::from(st.wMinute),
-        u32::from(st.wSecond),
-        bias_min,
-    )
 }
 
 fn extract_xml_tag_value(xml: &str, tag: &str) -> Option<String> {
@@ -113,17 +67,6 @@ fn connect_task_service() -> Result<(ComGuard, ITaskService)> {
         detail: e.to_string(),
     })?;
     Ok((guard, svc))
-}
-
-fn split_task_path(raw: &str) -> (&str, &str) {
-    let trimmed = raw.trim();
-    if let Some(pos) = trimmed.rfind('\\') {
-        let dir = &trimmed[..pos];
-        let leaf = &trimmed[pos + 1..];
-        (if dir.is_empty() { "\\" } else { dir }, leaf)
-    } else {
-        ("\\", trimmed)
-    }
 }
 
 fn resolve_task_folder_and_leaf(
@@ -615,6 +558,7 @@ pub fn build_task_xml(spec: &MaintTaskSpec) -> String {
     } else {
         "Parallel"
     };
+    let xml_ns = crate::constants::TASK_XML_NS_2004;
     let time_limit = spec
         .execution_time_limit_iso
         .as_deref()
@@ -655,7 +599,7 @@ pub fn build_task_xml(spec: &MaintTaskSpec) -> String {
 
     format!(
         r#"<?xml version="1.0" encoding="UTF-16"?>
-<Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+<Task version="1.4" xmlns="{xml_ns}">
   <RegistrationInfo>
     <Description>{desc}</Description>
   </RegistrationInfo>
@@ -759,44 +703,6 @@ pub fn register_task_xml(task_path: &str, xml: &str) -> Result<()> {
         detail: format!("{task_path}: {e}"),
     })?;
     Ok(())
-}
-
-/// Resolve the effective merged template list (`specs` + `custom_specs` merged by `task_path`).
-#[must_use]
-pub fn resolve_catalog_templates(
-    policy: &maint_core::config::Policy,
-    net_profile: &maint_core::config::NetworkProfileCfg,
-) -> Vec<maint_core::config::ScheduledTaskTemplateSpec> {
-    let mut templates = if policy.tasks_catalog.specs.is_empty() {
-        maint_core::config::TasksCatalogCfg::default().specs
-    } else {
-        policy.tasks_catalog.specs.clone()
-    };
-    for custom in &policy.tasks_catalog.custom_specs {
-        let cpath = custom.task_path.trim();
-        if cpath.is_empty() {
-            continue;
-        }
-        if let Some(pos) = templates
-            .iter()
-            .position(|t| t.task_path.trim().eq_ignore_ascii_case(cpath))
-        {
-            templates[pos] = custom.clone();
-        } else {
-            templates.push(custom.clone());
-        }
-    }
-    for tpl in &mut templates {
-        if tpl.id == "runtime_governor" {
-            tpl.task_path = policy
-                .daemon_schedule
-                .resolved_user_daemon_task_name()
-                .to_owned();
-        } else if tpl.id == "proxy_supervisor" {
-            tpl.task_path = net_profile.resolved_supervisor_task_name().to_owned();
-        }
-    }
-    templates
 }
 
 /// Convert a single `ScheduledTaskTemplateSpec` into a concrete Win32 `MaintTaskSpec`.

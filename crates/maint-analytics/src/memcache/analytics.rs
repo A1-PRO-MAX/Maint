@@ -2,8 +2,11 @@ use super::trend_io::{
     ols_slope_per_hour, parse_trend_row, read_hist_metrics_typed, read_trend_pts_fast,
     read_trend_pts_windowed, resolve_boot_segment,
 };
-use super::types::{McSlopes, McSpikeRecord, McSummary, McThresholds, MemCacheAnalytics, TrendPt};
-use crate::shared::{val_f64, val_str, val_str_arr};
+use super::types::{
+    McBootRawRow, McSlopes, McSpikeRawRow, McSpikeRecord, McSummary, McThresholds,
+    MemCacheAnalytics, TrendPt,
+};
+use crate::shared::{val_f64, val_str};
 use maint_core::config::Policy;
 use maint_core::error::Result;
 use maint_core::logging::parse_utc_datetime as parse_utc_flex;
@@ -34,14 +37,15 @@ pub fn get_maint_mem_cache_analytics(
     let mut all_trend: Vec<TrendPt> =
         read_trend_pts_windowed(&outp.runtime_trend(), &cfg, Some(cutoff_utc));
     let raw_hist = read_hist_metrics_typed(&outp.history_metrics());
-    let raw_spike = maint_core::store::RollingStore::<Value>::new(outp.resource_spikes(), 0)
-        .read_tail_until(10_000, |v| {
-            val_str(v, "ts")
-                .and_then(|s| parse_utc_flex(&s))
-                .is_some_and(|dt| dt < cutoff_utc)
-        });
-    let raw_boot =
-        maint_core::store::RollingStore::<Value>::new(outp.boot_snapshots(), 0).read_tail(32);
+    let raw_spike =
+        maint_core::store::RollingStore::<McSpikeRawRow>::new(outp.resource_spikes(), 0)
+            .read_tail_until(10_000, |v| {
+                v.ts.as_deref()
+                    .and_then(parse_utc_flex)
+                    .is_some_and(|dt| dt < cutoff_utc)
+            });
+    let raw_boot = maint_core::store::RollingStore::<McBootRawRow>::new(outp.boot_snapshots(), 0)
+        .read_tail(32);
 
     let elev_snap: Option<Value> = std::fs::read_to_string(outp.elevated_snapshot())
         .ok()
@@ -79,16 +83,12 @@ pub fn get_maint_mem_cache_analytics(
 
     // Spikes
     let mut all_spikes: Vec<McSpikeRecord> = Vec::new();
-    for sp in &raw_spike {
-        let Some(dt) = val_str(sp, "ts").and_then(|s| parse_utc_flex(&s)) else {
+    for sp in raw_spike {
+        let Some(dt) = sp.ts.as_deref().and_then(parse_utc_flex) else {
             continue;
         };
-        let Some(mem) = sp.get("mem") else { continue };
-        let rt_list = mem
-            .get("topRuntime")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
+        let Some(mem) = sp.mem else { continue };
+        let rt_list = mem.top_runtime;
         let top_arr: Vec<String> = rt_list
             .iter()
             .take(3)
@@ -98,16 +98,17 @@ pub fn get_maint_mem_cache_analytics(
                 format!("{fnm}({pm}M)")
             })
             .collect();
-        let s_hit = val_f64(mem, "copyHitDeltaPct");
-        let s_io = val_str_arr(mem, "topIo3")
+        let s_hit = mem.copy_hit_delta_pct;
+        let s_io = mem
+            .top_io3
             .into_iter()
             .take(2)
             .collect::<Vec<_>>()
             .join(", ");
-        let sp_com = val_f64(mem, "commitPct").unwrap_or(0.0);
-        let sp_sb = val_f64(mem, "standbyGb");
-        let sp_free = val_f64(mem, "freeGb");
-        let sp_rep = val_f64(mem, "repurposedSec");
+        let sp_com = mem.commit_pct.unwrap_or(0.0);
+        let sp_sb = mem.standby_gb;
+        let sp_free = mem.free_gb;
+        let sp_rep = mem.repurposed_sec;
         let sp_benign = sp_sb.is_some_and(|s| s >= cfg.cold_sb_min_gb)
             && sp_free.is_none_or(|f| f >= cfg.cold_sb_min_gb)
             && sp_com < cfg.commit_warn_pct
@@ -117,17 +118,20 @@ pub fn get_maint_mem_cache_analytics(
             dt,
             day: dt.to_ymd(),
             hour_key: dt.to_hour_key(),
-            source: val_str(sp, "source").unwrap_or_else(|| "audit".to_owned()),
-            triggers: val_str_arr(sp, "triggers"),
-            used_gb: val_f64(mem, "usedGb").unwrap_or(0.0),
+            source: sp
+                .source
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "audit".to_owned()),
+            triggers: sp.triggers,
+            used_gb: mem.used_gb.unwrap_or(0.0),
             commit_pct: sp_com,
             standby_gb: sp_sb,
             free_gb: sp_free,
-            pages_in_sec: val_f64(mem, "pagesInSec"),
+            pages_in_sec: mem.pages_in_sec,
             copy_hit_pct: s_hit,
-            soft_hit_pct: val_f64(mem, "softHitPct"),
+            soft_hit_pct: mem.soft_hit_pct,
             repurposed_sec: sp_rep,
-            regime: val_str(mem, "regime").unwrap_or_default(),
+            regime: mem.regime.unwrap_or_default(),
             is_benign_cold: sp_benign,
             top_procs: top_arr.join(", "),
             top_io: s_io,

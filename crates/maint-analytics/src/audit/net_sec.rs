@@ -754,12 +754,14 @@ pub(super) fn build_security_section(
         }
         for raw_sp in &spec.store_paths {
             let base = maint_core::expand_home_and_env(raw_sp, &home_dir);
+            const DEFAULT_AUTH_REL_PATHS: &[&str] =
+                &["auth.json", "settings.json", "credentials.json"];
             let leaves: Vec<&str> = if spec.auth_rel_paths.is_empty() {
-                vec!["auth.json", "settings.json", "credentials.json"]
+                DEFAULT_AUTH_REL_PATHS.to_vec()
             } else {
                 spec.auth_rel_paths.iter().map(String::as_str).collect()
             };
-            for leaf in leaves {
+            for leaf in &leaves {
                 let p = base.join(leaf.trim());
                 if !cred_candidates.contains(&p) {
                     cred_candidates.push(p);

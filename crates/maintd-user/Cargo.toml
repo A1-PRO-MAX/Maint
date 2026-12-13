@@ -22,7 +22,7 @@ mimalloc-alloc = ["dep:mimalloc"]
 
 [dependencies]
 maint-core.workspace = true
-maint-win32 = { workspace = true, default-features = false, features = ["win32-tasks"] }
+maint-win32 = { workspace = true, default-features = false }
 maint-analytics.workspace = true
 mimalloc = { workspace = true, optional = true }
 serde.workspace = true

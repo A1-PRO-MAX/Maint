@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updatedAtUtc": "2026-12-12T04:55:00Z",
+  "updatedAtUtc": "2026-12-13T07:55:00Z",
   "tolerance": {
     "microDriftPct": 20.0,
     "microRegressionPct": 35.0,
@@ -15,9 +15,9 @@
   },
   "binaries": {
     "maint.exe": {
-      "baselineBytes": 9398272,
-      "maxBytes": 10440000,
-      "warnBytes": 9900000
+      "baselineBytes": 9215488,
+      "maxBytes": 10300000,
+      "warnBytes": 9750000
     },
     "maintd-sys.exe": {
       "baselineBytes": 2294784,
@@ -25,9 +25,9 @@
       "warnBytes": 2570158
     },
     "maintd-user.exe": {
-      "baselineBytes": 4177920,
-      "maxBytes": 5300000,
-      "warnBytes": 4600000
+      "baselineBytes": 4140032,
+      "maxBytes": 5200000,
+      "warnBytes": 4550000
     }
   },
   "microbenchmarks": {
@@ -212,24 +212,24 @@
       "warnUs": 4.5
     },
     "sessions_compact_dialogue_32turns": {
-      "baselineUs": 147.05,
-      "maxUs": 600.0,
-      "warnUs": 220.0
+      "baselineUs": 137.0,
+      "maxUs": 550.0,
+      "warnUs": 210.0
     },
     "sessions_distilled_gz_roundtrip": {
-      "baselineUs": 1513.8,
-      "maxUs": 8000.0,
-      "warnUs": 2500.0
+      "baselineUs": 1428.1,
+      "maxUs": 7500.0,
+      "warnUs": 2350.0
     },
     "sessions_extract_artifacts": {
-      "baselineUs": 16.91,
-      "maxUs": 100.0,
-      "warnUs": 30.0
+      "baselineUs": 12.76,
+      "maxUs": 85.0,
+      "warnUs": 26.0
     },
     "sessions_infer_ws_text_slices": {
-      "baselineUs": 7.9,
-      "maxUs": 80.0,
-      "warnUs": 20.0
+      "baselineUs": 4.94,
+      "maxUs": 65.0,
+      "warnUs": 16.0
     },
     "sessions_normalize_repo_root": {
       "baselineUs": 1.74,
@@ -237,9 +237,9 @@
       "warnUs": 4.0
     },
     "sessions_strip_media_fast_vs_bloat": {
-      "baselineUs": 1.43,
-      "maxUs": 30.0,
-      "warnUs": 6.0
+      "baselineUs": 0.35,
+      "maxUs": 25.0,
+      "warnUs": 4.0
     },
     "simd_utf16_ascii_lower_1k": {
       "baselineUs": 80.4,

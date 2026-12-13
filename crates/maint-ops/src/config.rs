@@ -132,9 +132,13 @@ pub fn validate_merged_target(
                 }
             }
             let eff_gov = next.apply_to_governance_matrix();
-            if eff_gov.constraints.len() < 20 {
+            let min_constraints =
+                maint_core::config::governance_cfg::GovernanceMatrix::default_baseline()
+                    .constraints
+                    .len();
+            if eff_gov.constraints.len() < min_constraints {
                 return Err(MaintError::InvalidConfig(format!(
-                    "governanceMatrix must retain at least 20 baseline constraints (got {})",
+                    "governanceMatrix must retain at least {min_constraints} baseline constraints (got {})",
                     eff_gov.constraints.len()
                 )));
             }
@@ -447,11 +451,7 @@ pub fn config_split_local(main_dir: &Path, dry_run: bool, approve: bool) -> Resu
     } else {
         json!({})
     };
-    let local_val = if local_p.is_file() {
-        read_json_no_bom(&local_p)?
-    } else {
-        json!({})
-    };
+    let local_val = load_overlay_json(&local_p)?;
     let mut next_base_val = base_val;
     let mut next_local_val = local_val.clone();
 

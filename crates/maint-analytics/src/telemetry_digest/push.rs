@@ -44,12 +44,16 @@ fn next_push_seq(out_dir: &Path) -> u64 {
 /// Read the latest monotonic sequence number recorded in `push-stream.jsonl`.
 #[must_use]
 pub fn read_latest_push_seq(out_dir: &Path) -> u64 {
+    #[derive(serde::Deserialize, serde::Serialize)]
+    struct PushSeqRow {
+        #[serde(default)]
+        maintseq: u64,
+    }
     let stream_p = OutPaths::new(out_dir).telemetry_push_stream_jsonl();
-    RollingStore::<serde_json::Value>::new(&stream_p, 1)
+    RollingStore::<PushSeqRow>::new(&stream_p, 1)
         .read_tail(1)
         .first()
-        .and_then(|v| v.get("maintseq").and_then(serde_json::Value::as_u64))
-        .unwrap_or(0)
+        .map_or(0, |r| r.maintseq)
 }
 
 /// Read CloudEvents v1.0 frames with `maintseq > after_seq` (capped at `limit`) for SSE `Last-Event-ID` or tailing consumers.

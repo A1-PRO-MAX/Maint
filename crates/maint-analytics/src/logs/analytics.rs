@@ -699,7 +699,17 @@ mod tests {
         let row = r#"{"ts":"2026-12-06T01:02:03Z","opId":"audit-20261206T010203Z-abcd","level":"INFO","component":"audit","event":"audit_done","message":"scope=Quick verdict=HEALTHY"}"#;
         let _ = std::fs::write(&shard_plain, format!("{row}\n"));
         let gz_res = maint_core::logging::compress_file_to_gz(&shard_plain, true);
-        assert!(gz_res.is_ok());
+        #[cfg(feature = "full-scanners")]
+        let expected_src = {
+            assert!(gz_res.is_ok());
+            "maintenance-20261206T010203Z.jsonl.gz"
+        };
+        #[cfg(not(feature = "full-scanners"))]
+        let expected_src = {
+            assert!(gz_res.is_err());
+            let _ = std::fs::write(log_dir.join("maintenance.jsonl"), format!("{row}\n"));
+            "maintenance.jsonl"
+        };
         let opts = LogFilterOpts {
             op_id: "audit-20261206T010203Z-abcd".to_owned(),
             ..Default::default()
@@ -708,10 +718,7 @@ mod tests {
         assert!(rep.is_ok());
         if let Ok(r) = rep {
             assert_eq!(r.op_trace.len(), 1);
-            assert_eq!(
-                r.op_trace[0].source,
-                "maintenance-20261206T010203Z.jsonl.gz"
-            );
+            assert_eq!(r.op_trace[0].source, expected_src);
         }
     }
 

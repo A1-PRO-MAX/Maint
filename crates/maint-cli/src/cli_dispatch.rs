@@ -783,7 +783,9 @@ fn cmd_report_dispatch(kind: ReportCmd, rc: &CmdRunCtx<'_>) -> anyhow::Result<i3
                 let samp = maint_win32::memory_pdh::PdhSampler::open_system_monitor(false).ok();
                 let t0 = samp.as_ref().and_then(|s| s.collect().ok());
                 if t0.is_some() {
-                    std::thread::sleep(std::time::Duration::from_millis(500));
+                    std::thread::sleep(std::time::Duration::from_millis(
+                        maint_core::config::catalog::DEFAULT_PDH_FAST_SAMPLE_WINDOW_MS,
+                    ));
                 }
                 let os_m = maint_win32::memory_pdh::query_os_memory_quick()?;
                 let t1 = samp.as_ref().and_then(|s| s.collect().ok());

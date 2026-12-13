@@ -11,7 +11,10 @@ ignores:
   - "**/tests.rs"
   - "**/tests/**/*.rs"
 rule:
-  pattern: $P.join($LIT)
+  any:
+    - pattern: $P.join($LIT)
+    - kind: string_literal
+      regex: "^r?\"(bin|releases|logs|reports|config|state)\\\\+[a-zA-Z0-9._-]+\"$"
   not:
     inside:
       kind: mod_item
@@ -21,4 +24,4 @@ rule:
       stopBy: end
 constraints:
   LIT:
-    regex: "^\"((policy|network|logging-policy|catalog-overrides|agent-catalog|governance-matrix|elevation-registry|network-stacks|third-party-extensions|ports)(\\.local)?\\.json|(audit|autogc|gc-trend|telemetry-digest|token-analytics|sessions-analytics)-latest\\.(json|md)|(rollback|daemon-user-state|daemon-sys-state|maint-build-manifest|uac-plan|reload-trace|quarantine-msi-receipt)\\.json|(deployments|maintenance|gc-ledger)\\.jsonl|service\\.log)\"$"
+    regex: "^\"((policy|network|logging-policy|catalog-overrides|agent-catalog|governance-matrix|elevation-registry|network-stacks|third-party-extensions|ports)(\\.local)?\\.json|(audit|autogc|gc-trend|telemetry-digest|token-analytics|sessions-analytics|mem-cache-trend|context-audit)-latest\\.(json|md)|(rollback|daemon-user-state|daemon-sys-state|maint-build-manifest|uac-plan|reload-trace|quarantine-msi-receipt|runtime-governor-state|elevated-system-snapshot|boot-snapshots|autogc-active)\\.json|(deployments|maintenance|gc-ledger|deploy-audit|history-metrics|boot-snapshots|resource-spikes|runtime-trend)\\.jsonl|service\\.log|README\\.md)\"$"

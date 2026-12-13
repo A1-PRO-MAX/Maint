@@ -1,6 +1,6 @@
 use super::uac_exec::{
     execute_staged_uac_plan, is_dir_writable_probe, record_deploy_audit,
-    run_verify_prod_out_of_process,
+    run_verify_prod_out_of_process, DeployAuditRecord,
 };
 use super::{detect_resident_daemons, detect_target_toolchain, DeployReport};
 use crate::uac_worker::{SyncPair, UacPlan};
@@ -10,7 +10,7 @@ use maint_core::{
     append_deployment_ledger_jsonl, parse_deployment_ledger, render_deployments_index_markdown,
     DeploymentLedgerEntry, MaintError, TempStageDir,
 };
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -21,7 +21,7 @@ fn is_rollback_skipped_rel(rel: &Path) -> bool {
         .replace('/', "\\")
         .to_ascii_lowercase();
     s == catalog::REL_DEPLOYMENT_LEDGER.to_ascii_lowercase()
-        || s == r"releases\readme.md"
+        || s == catalog::REL_DEPLOYMENTS_README.to_ascii_lowercase()
         || s == catalog::FILE_ROLLBACK_META_JSON.to_ascii_lowercase()
 }
 
@@ -163,7 +163,7 @@ fn stage_rollback_ledger_update(
                 sync_pairs.push(SyncPair {
                     src: si.display().to_string(),
                     dst: target_home
-                        .join(r"releases\README.md")
+                        .join(catalog::REL_DEPLOYMENTS_README)
                         .display()
                         .to_string(),
                 });
@@ -342,17 +342,18 @@ fn finish_rollback_execution(args: RollbackFinishArgs<'_>) -> anyhow::Result<Dep
     record_deploy_audit(
         target_home,
         out_dir_override,
-        &json!({
-            "schema": 1,
-            "ts": maint_core::now_iso_utc(),
-            "opId": op_id,
-            "action": "rollback",
-            "restoredVersion": restored_ver,
-            "targetHome": target_home.display().to_string(),
-            "verifyOk": verify.ok,
-            "verifyAsserts": verify.asserts,
-            "verifyErrors": verify.errors,
-        }),
+        &DeployAuditRecord {
+            schema: 1,
+            ts: maint_core::now_iso_utc(),
+            op_id: op_id.to_owned(),
+            action: "rollback".to_owned(),
+            restored_version: restored_ver,
+            target_home: Some(target_home.display().to_string()),
+            verify_ok: Some(verify.ok),
+            verify_asserts: Some(verify.asserts),
+            verify_errors: Some(verify.errors.clone()),
+            ..Default::default()
+        },
     );
 
     Ok(DeployReport {
