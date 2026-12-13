@@ -1,5 +1,55 @@
+use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
+
+static BENCH_ALLOC_OPS: AtomicU64 = AtomicU64::new(0);
+static BENCH_ALLOC_BYTES: AtomicU64 = AtomicU64::new(0);
+
+struct BenchCountingAlloc;
+
+// SAFETY: Delegates directly to `std::alloc::System` with identical layout invariants while counting allocations atomically.
+unsafe impl GlobalAlloc for BenchCountingAlloc {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        // SAFETY: Caller provides a valid non-zero layout for `System::alloc`.
+        let ptr = unsafe { System.alloc(layout) };
+        if !ptr.is_null() {
+            BENCH_ALLOC_OPS.fetch_add(1, Ordering::Relaxed);
+            BENCH_ALLOC_BYTES.fetch_add(layout.size() as u64, Ordering::Relaxed);
+        }
+        ptr
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        // SAFETY: Caller guarantees `ptr` was allocated by `System` with `layout`.
+        unsafe { System.dealloc(ptr, layout) };
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        // SAFETY: Caller provides a valid layout for `System::alloc_zeroed`.
+        let ptr = unsafe { System.alloc_zeroed(layout) };
+        if !ptr.is_null() {
+            BENCH_ALLOC_OPS.fetch_add(1, Ordering::Relaxed);
+            BENCH_ALLOC_BYTES.fetch_add(layout.size() as u64, Ordering::Relaxed);
+        }
+        ptr
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        // SAFETY: Caller guarantees `ptr` was allocated with `layout` and `new_size` is valid.
+        let out = unsafe { System.realloc(ptr, layout, new_size) };
+        if !out.is_null() {
+            BENCH_ALLOC_OPS.fetch_add(1, Ordering::Relaxed);
+            if new_size > layout.size() {
+                BENCH_ALLOC_BYTES.fetch_add((new_size - layout.size()) as u64, Ordering::Relaxed);
+            }
+        }
+        out
+    }
+}
+
+#[global_allocator]
+static BENCH_ALLOCATOR: BenchCountingAlloc = BenchCountingAlloc;
 
 #[derive(Debug, Clone)]
 pub struct BenchConfig {
@@ -65,6 +115,8 @@ pub struct BenchResult {
     pub p95_us: f64,
     pub max_us: f64,
     pub ops_per_sec: f64,
+    pub allocs_per_iter: f64,
+    pub alloc_bytes_per_iter: f64,
 }
 
 pub struct BenchRunner {
@@ -80,8 +132,15 @@ impl BenchRunner {
         if !cfg.json {
             println!("=== Bench Suite: {suite} ===");
             println!(
-                "{:<42} {:>7} {:>10} {:>10} {:>10} {:>11}",
-                "Benchmark", "Samples", "p50 (us)", "mean (us)", "p95 (us)", "ops/sec"
+                "{:<42} {:>7} {:>10} {:>10} {:>10} {:>11} {:>9} {:>11}",
+                "Benchmark",
+                "Samples",
+                "p50 (us)",
+                "mean (us)",
+                "p95 (us)",
+                "ops/sec",
+                "alloc/it",
+                "bytes/it"
             );
         }
         Self {
@@ -132,6 +191,8 @@ impl BenchRunner {
         }
 
         let mut timings_us = Vec::with_capacity(eff_samples);
+        let ops_before = BENCH_ALLOC_OPS.load(Ordering::Relaxed);
+        let bytes_before = BENCH_ALLOC_BYTES.load(Ordering::Relaxed);
         for _ in 0..eff_samples {
             let start = Instant::now();
             for _ in 0..eff_batch {
@@ -141,6 +202,11 @@ impl BenchRunner {
             let per_op_us = (elapsed.as_secs_f64() * 1_000_000.0) / (eff_batch as f64);
             timings_us.push(per_op_us);
         }
+        let ops_after = BENCH_ALLOC_OPS.load(Ordering::Relaxed);
+        let bytes_after = BENCH_ALLOC_BYTES.load(Ordering::Relaxed);
+        let total_iters = (eff_samples * eff_batch) as f64;
+        let allocs_per_iter = (ops_after.saturating_sub(ops_before) as f64) / total_iters;
+        let alloc_bytes_per_iter = (bytes_after.saturating_sub(bytes_before) as f64) / total_iters;
 
         timings_us.sort_by(f64::total_cmp);
         let n = timings_us.len();
@@ -167,6 +233,8 @@ impl BenchRunner {
             p95_us,
             max_us,
             ops_per_sec,
+            allocs_per_iter,
+            alloc_bytes_per_iter,
         };
         self.emit(&res);
         self.results.push(res);
@@ -186,12 +254,21 @@ impl BenchRunner {
                 "p95Us": round2(r.p95_us),
                 "maxUs": round2(r.max_us),
                 "opsPerSec": round2(r.ops_per_sec),
+                "allocsPerIter": round2(r.allocs_per_iter),
+                "allocBytesPerIter": round2(r.alloc_bytes_per_iter),
             });
             println!("{obj}");
         } else {
             println!(
-                "{:<42} {:>7} {:>10.2} {:>10.2} {:>10.2} {:>11.1}",
-                r.name, r.samples, r.p50_us, r.mean_us, r.p95_us, r.ops_per_sec
+                "{:<42} {:>7} {:>10.2} {:>10.2} {:>10.2} {:>11.1} {:>9.2} {:>11.1}",
+                r.name,
+                r.samples,
+                r.p50_us,
+                r.mean_us,
+                r.p95_us,
+                r.ops_per_sec,
+                r.allocs_per_iter,
+                r.alloc_bytes_per_iter
             );
         }
     }

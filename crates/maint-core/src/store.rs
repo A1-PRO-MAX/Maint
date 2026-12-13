@@ -532,8 +532,7 @@ where
         };
         let mut buf = Vec::with_capacity(slice.len().saturating_mul(160));
         for item in slice {
-            let line = serde_json::to_string(item)?;
-            buf.extend_from_slice(line.as_bytes());
+            serde_json::to_writer(&mut buf, item)?;
             buf.push(b'\n');
         }
         write_raw_lines_buf(&self.path, &buf, slice.len())
@@ -541,14 +540,22 @@ where
 
     /// Append a serializable item directly to the JSONL store without building an intermediate `serde_json::Value`.
     pub fn append_serialized_capped<S: Serialize>(&self, item: &S) -> Result<usize> {
-        let line = serde_json::to_string(item)?;
-        self.append_raw_line_capped(&line)
+        let mut buf = crate::pool::global_io_buffer_pool().acquire();
+        buf.clear();
+        serde_json::to_writer(&mut *buf, item)?;
+        let line = std::str::from_utf8(&buf)
+            .map_err(|e| crate::error::MaintError::InvalidConfig(e.to_string()))?;
+        self.append_raw_line_capped(line)
     }
 
     /// Append a single item using O(1) append when below `max_rows + compaction_slack`, or single-slice atomic rewrite on watermark compaction.
     pub fn append_capped(&self, item: &T) -> Result<usize> {
-        let line = serde_json::to_string(item)?;
-        self.append_raw_line_capped(&line)
+        let mut buf = crate::pool::global_io_buffer_pool().acquire();
+        buf.clear();
+        serde_json::to_writer(&mut *buf, item)?;
+        let line = std::str::from_utf8(&buf)
+            .map_err(|e| crate::error::MaintError::InvalidConfig(e.to_string()))?;
+        self.append_raw_line_capped(line)
     }
 
     /// Append a pre-serialized JSON line using O(1) append below watermark or zero-copy `memchr` tail-slicing on compaction.

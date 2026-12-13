@@ -246,6 +246,7 @@ pub fn get_dir_stats_kernel(root: &Path, opts: KernelDirScanOpts) -> DirStats {
     let sink = ParallelStatsSink {
         compute_physical: opts.compute_physical,
         dedup_hardlinks: opts.dedup_hardlinks,
+        track_seen_ids: false,
         max_tracked_file_ids: opts.max_tracked_file_ids,
         out: std::sync::Mutex::new(DirStats::default()),
     };
@@ -456,7 +457,7 @@ fn fallback_findfirst_into_sink<S: DirVisitSink>(
     depth: usize,
     shared: &WalkDirShared<'_, S>,
     local_state: &mut S::Local,
-    push_child: &mut impl FnMut(Box<[u16]>, usize),
+    push_child: &mut impl FnMut(&[u16], usize),
 ) {
     let mut fd = WIN32_FIND_DATAW::default();
     let mut pat = maint_core::global_u16_scratch_pool().acquire();
@@ -529,7 +530,7 @@ fn fallback_findfirst_into_sink<S: DirVisitSink>(
             if is_dir {
                 if can_descend && shared.sink.should_enter_dir(local_state, &kentry) {
                     append_child_extended_wide(dir_wide, nm_slice, &mut child_wide);
-                    push_child(child_wide.as_slice().into(), depth + 1);
+                    push_child(child_wide.as_slice(), depth + 1);
                 }
             } else {
                 shared.sink.on_file(local_state, &kentry);
@@ -574,6 +575,70 @@ impl Drop for SharedDirHandle {
             unsafe {
                 (*self.active_counter).fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
             }
+        }
+    }
+}
+
+struct ArenaWalkFrame {
+    off: u32,
+    end: u32,
+    depth: u16,
+    rel_len: u16,
+    rel_handle: Option<std::sync::Arc<SharedDirHandle>>,
+}
+
+struct DfsScratchBufs {
+    arena_u16: Vec<u16>,
+    cur_dir_wide: Vec<u16>,
+    stack: Vec<ArenaWalkFrame>,
+}
+
+thread_local! {
+    // ALLOW_REASON: clippy false-positive on `thread_local!` `const { ... }` initializer.
+    #[allow(clippy::missing_const_for_thread_local)]
+    static DFS_SCRATCH: std::cell::RefCell<Option<DfsScratchBufs>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+struct DfsScratchGuard {
+    bufs: Option<DfsScratchBufs>,
+}
+
+impl DfsScratchGuard {
+    fn acquire() -> Self {
+        let bufs = DFS_SCRATCH
+            .with(|cell| cell.try_borrow_mut().ok().and_then(|mut s| s.take()))
+            .unwrap_or_else(|| DfsScratchBufs {
+                arena_u16: Vec::with_capacity(4096),
+                cur_dir_wide: Vec::with_capacity(512),
+                stack: Vec::with_capacity(64),
+            });
+        Self { bufs: Some(bufs) }
+    }
+}
+
+impl Drop for DfsScratchGuard {
+    fn drop(&mut self) {
+        if let Some(mut b) = self.bufs.take() {
+            b.stack.clear();
+            b.arena_u16.clear();
+            b.cur_dir_wide.clear();
+            if b.arena_u16.capacity() > 262_144 {
+                b.arena_u16.shrink_to(16_384);
+            }
+            if b.cur_dir_wide.capacity() > 32_768 {
+                b.cur_dir_wide.shrink_to(2_048);
+            }
+            if b.stack.capacity() > 4_096 {
+                b.stack.shrink_to(256);
+            }
+            DFS_SCRATCH.with(|cell| {
+                if let Ok(mut slot) = cell.try_borrow_mut() {
+                    if slot.is_none() {
+                        *slot = Some(b);
+                    }
+                }
+            });
         }
     }
 }
@@ -652,7 +717,7 @@ fn visit_dir_into_sink<S: DirVisitSink>(
     depth: usize,
     shared: &WalkDirShared<'_, S>,
     scratch: &mut WalkDirScratch<'_, S::Local>,
-    push_child: &mut impl FnMut(WalkWorkItem),
+    push_child: &mut impl FnMut(&[u16], usize, Option<(std::sync::Arc<SharedDirHandle>, u16)>),
 ) {
     let cur = if S::NEEDS_PARENT_DIR {
         wide_to_display_path(dir_wide, shared.keep_ext_prefix)
@@ -689,7 +754,7 @@ fn visit_dir_into_sink<S: DirVisitSink>(
             depth,
             shared,
             scratch.local_state,
-            &mut |next_wide, next_depth| push_child((next_wide, next_depth, None)),
+            &mut |next_wide, next_depth| push_child(next_wide, next_depth, None),
         );
         return;
     }
@@ -755,7 +820,7 @@ fn visit_dir_into_sink<S: DirVisitSink>(
                         .as_ref()
                         .map(|arc| (std::sync::Arc::clone(arc), nlen))
                 });
-                push_child((scratch.child_wide.as_slice().into(), depth + 1, rel));
+                push_child(scratch.child_wide, depth + 1, rel);
             }
         } else {
             shared.sink.on_file(scratch.local_state, &kentry);
@@ -774,7 +839,7 @@ fn visit_dir_into_sink<S: DirVisitSink>(
             depth,
             shared,
             scratch.local_state,
-            &mut |next_wide, next_depth| push_child((next_wide, next_depth, None)),
+            &mut |next_wide, next_depth| push_child(next_wide, next_depth, None),
         );
     }
 }
@@ -897,18 +962,49 @@ pub fn walk_kernel_tree_with<S: DirVisitSink>(
             raw_buf: &mut raw_buf[..SCAN_U64S],
             child_wide: &mut child_wide,
         };
-        let mut stack: Vec<WalkWorkItem> = Vec::with_capacity(64);
-        stack.push((to_extended_wide(root).into_boxed_slice(), 0, None));
-        while let Some((dir_wide, depth, rel_open)) = stack.pop() {
-            visit_dir_into_sink(
-                &dir_wide,
-                rel_open.as_ref(),
-                depth,
-                &shared_walk,
-                &mut scratch,
-                &mut |item| stack.push(item),
-            );
+        let mut dfs_guard = DfsScratchGuard::acquire();
+        if let Some(ref mut dfs) = dfs_guard.bufs {
+            let arena_u16 = &mut dfs.arena_u16;
+            let cur_dir_wide = &mut dfs.cur_dir_wide;
+            let stack = &mut dfs.stack;
+            to_extended_wide_into(root, arena_u16);
+            stack.push(ArenaWalkFrame {
+                off: 0,
+                end: u32::try_from(arena_u16.len()).unwrap_or(u32::MAX),
+                depth: 0,
+                rel_len: 0,
+                rel_handle: None,
+            });
+            while let Some(frame) = stack.pop() {
+                cur_dir_wide.clear();
+                cur_dir_wide.extend_from_slice(&arena_u16[frame.off as usize..frame.end as usize]);
+                arena_u16.truncate(frame.off as usize);
+                let rel_pair = frame.rel_handle.map(|h| (h, frame.rel_len));
+                visit_dir_into_sink(
+                    cur_dir_wide,
+                    rel_pair.as_ref(),
+                    frame.depth as usize,
+                    &shared_walk,
+                    &mut scratch,
+                    &mut |child_slice, child_depth, rel| {
+                        let c_off = arena_u16.len();
+                        arena_u16.extend_from_slice(child_slice);
+                        let (rel_handle, rel_len) = match rel {
+                            Some((h, l)) => (Some(h), l),
+                            None => (None, 0),
+                        };
+                        stack.push(ArenaWalkFrame {
+                            off: u32::try_from(c_off).unwrap_or(u32::MAX),
+                            end: u32::try_from(arena_u16.len()).unwrap_or(u32::MAX),
+                            depth: u16::try_from(child_depth).unwrap_or(u16::MAX),
+                            rel_len,
+                            rel_handle,
+                        });
+                    },
+                );
+            }
         }
+        drop(dfs_guard);
         sink.merge(vec![local_state]);
         return;
     }
@@ -982,9 +1078,9 @@ pub fn walk_kernel_tree_with<S: DirVisitSink>(
                             depth,
                             shared_ref,
                             &mut scratch,
-                            &mut |item| {
+                            &mut |child_slice, child_depth, rel| {
                                 pend.fetch_add(1, Ordering::AcqRel);
-                                local_q.push(item);
+                                local_q.push((child_slice.into(), child_depth, rel));
                             },
                         );
                         pend.fetch_sub(1, Ordering::Release);
@@ -1054,6 +1150,7 @@ struct ParallelStatsLocal {
 struct ParallelStatsSink {
     compute_physical: bool,
     dedup_hardlinks: bool,
+    track_seen_ids: bool,
     max_tracked_file_ids: usize,
     out: std::sync::Mutex<DirStats>,
 }
@@ -1082,9 +1179,11 @@ impl DirVisitSink for ParallelStatsSink {
                     .saturating_add(entry.logical_eof);
                 return;
             }
-            local
-                .seen_ids
-                .push((entry.file_id_128, entry.logical_eof, entry.physical_bytes));
+            if self.track_seen_ids {
+                local
+                    .seen_ids
+                    .push((entry.file_id_128, entry.logical_eof, entry.physical_bytes));
+            }
         }
         local.stats.logical_bytes = local.stats.logical_bytes.saturating_add(entry.logical_eof);
         if self.compute_physical {
@@ -1208,6 +1307,7 @@ pub fn get_dir_stats_parallel(root: &Path, compute_physical: bool) -> DirStats {
     let sink = ParallelStatsSink {
         compute_physical,
         dedup_hardlinks: true,
+        track_seen_ids: workers > 1,
         max_tracked_file_ids: MAX_HARDLINK_TRACK_IDS,
         out: std::sync::Mutex::new(DirStats::default()),
     };
@@ -1342,7 +1442,11 @@ pub fn find_dangling_reparse_points(
     }
     let eff_max_depth = max_depth.min(HARD_MAX_DEPTH);
     let keep_ext_prefix = root_has_extended_prefix(root);
-    let mut stack: Vec<(Box<[u16]>, usize)> = vec![(to_extended_wide(root).into_boxed_slice(), 0)];
+    let mut arena_u16 = maint_core::global_u16_scratch_pool().acquire();
+    to_extended_wide_into(root, &mut arena_u16);
+    let mut stack: Vec<(usize, usize, usize)> = Vec::with_capacity(64);
+    stack.push((0, arena_u16.len(), 0));
+    let mut dir_wide = maint_core::global_u16_scratch_pool().acquire();
     let mut raw_buf = maint_core::global_aligned_u64_pool().acquire();
     if raw_buf.len() < KERNEL_DIR_INFO_SLAB_U64 {
         raw_buf.resize(KERNEL_DIR_INFO_SLAB_U64, 0);
@@ -1370,10 +1474,13 @@ pub fn find_dangling_reparse_points(
         }
     };
 
-    while let Some((dir_wide, depth)) = stack.pop() {
+    while let Some((off, end, depth)) = stack.pop() {
         if hits.len() >= max_hits {
             break;
         }
+        dir_wide.clear();
+        dir_wide.extend_from_slice(&arena_u16[off..end]);
+        arena_u16.truncate(off);
         let dir_disp = wide_to_display_path(&dir_wide, keep_ext_prefix);
         let ok_nt = for_each_nt_dir_entry_with_scratch(
             &dir_wide,
@@ -1396,7 +1503,9 @@ pub fn find_dangling_reparse_points(
                     if want_reparse {
                         check_reparse(&dir_disp, &child_wide, &mut hits);
                     } else {
-                        stack.push((child_wide.as_slice().into(), depth + 1));
+                        let c_off = arena_u16.len();
+                        arena_u16.extend_from_slice(&child_wide);
+                        stack.push((c_off, arena_u16.len(), depth + 1));
                     }
                 }
             },
@@ -1449,7 +1558,9 @@ pub fn find_dangling_reparse_points(
                         break;
                     }
                 } else {
-                    stack.push((child_wide.as_slice().into(), depth + 1));
+                    let c_off = arena_u16.len();
+                    arena_u16.extend_from_slice(&child_wide);
+                    stack.push((c_off, arena_u16.len(), depth + 1));
                 }
             }
             // SAFETY: valid FindFirst handle and initialized `fd`.

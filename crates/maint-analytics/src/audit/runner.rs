@@ -13,6 +13,7 @@ use super::probe_helpers::{
 use crate::context_telemetry::invoke_context_audit;
 use crate::gc::build_maint_gc_trend_report;
 use crate::logs::{get_maint_log_analytics, LogFilterOpts};
+#[cfg(feature = "memcache-report")]
 use crate::memcache::build_maint_mem_cache_report;
 use crate::shared::val_f64;
 use crate::shared::{probe_inference_health, resolve_inference_base_url};
@@ -258,9 +259,14 @@ pub fn run_audit_with_sink(
         let h_gc = (!is_focused_domain).then(|| {
             scope.spawn(|| build_maint_gc_trend_report(&out_dir, opts.main_dir, false).ok())
         });
+        #[cfg(feature = "memcache-report")]
         let h_mc = (!is_focused_domain).then(|| {
             scope.spawn(|| build_maint_mem_cache_report(&out_dir, opts.main_dir, 48, None).ok())
         });
+        #[cfg(not(feature = "memcache-report"))]
+        let h_mc: Option<
+            std::thread::ScopedJoinHandle<'_, Option<crate::memcache::BuiltMemCacheReport>>,
+        > = None;
         let h_qnet = (opts.scope == AuditScope::Quick).then(|| {
             scope.spawn(|| build_quick_network_section(&net_cfg, opts.main_dir, &out_dir))
         });

@@ -633,6 +633,20 @@ pub fn run_git_preflight(
                 ],
             ),
             (
+                "cargo-clippy-cli-profiling",
+                vec![
+                    "clippy",
+                    "-p",
+                    "maint-cli",
+                    "--features",
+                    "dhat-heap,trace-chrome",
+                    "--all-targets",
+                    "--",
+                    "-D",
+                    "warnings",
+                ],
+            ),
+            (
                 "cargo-clippy-dev",
                 vec![
                     "clippy",
@@ -1418,6 +1432,50 @@ pub fn run_git_preflight(
 
     checks.push(check_advisory_ignore_parity(&root));
     checks.push(check_repo_lf_line_endings(&root));
+
+    if full {
+        let sw_hs = Instant::now();
+        let has_llvm_lines = tool_is_available("cargo-llvm-lines", &["--version"]);
+        let hs_res = crate::hotspot::size_map::run_hotspot_size(
+            &crate::hotspot::size_map::SizeHotspotOpts {
+                package: "maint-cli".to_owned(),
+                bin_name: "maint".to_owned(),
+                profile: "size-audit".to_owned(),
+                top_n: 10,
+                with_lld_map: true,
+                with_llvm_lines: has_llvm_lines,
+                with_cargo_bloat: false,
+            },
+        );
+        let (ok, detail) = match hs_res {
+            Ok(rep) => {
+                let top_crate = rep
+                    .lld_map
+                    .as_ref()
+                    .and_then(|m| m.top_crates.first())
+                    .map_or_else(
+                        || "none".to_owned(),
+                        |c| format!("{}:{}B", c.crate_name, c.bytes),
+                    );
+                let ir_lines = rep.llvm_lines.as_ref().map_or(0, |l| l.total_lines);
+                (
+                    rep.ok,
+                    format!(
+                        "topCrate={top_crate}, llvmIrLines={ir_lines}, warnings={}",
+                        rep.warnings.len()
+                    ),
+                )
+            }
+            Err(err) => (false, format!("size-audit hotspot check failed: {err}")),
+        };
+        checks.push(GitGateCheck {
+            name: "hotspot-size-audit-llvm-lines".to_owned(),
+            ok,
+            skipped: false,
+            duration_ms: sw_hs.elapsed().as_millis() as u64,
+            detail,
+        });
+    }
 
     if check_release_size {
         let sw_sz = Instant::now();

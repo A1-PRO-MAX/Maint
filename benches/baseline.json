@@ -25,9 +25,9 @@
       "warnBytes": 2570158
     },
     "maintd-user.exe": {
-      "baselineBytes": 4290560,
-      "maxBytes": 5600000,
-      "warnBytes": 4800000
+      "baselineBytes": 4177920,
+      "maxBytes": 5300000,
+      "warnBytes": 4600000
     }
   },
   "microbenchmarks": {
@@ -57,12 +57,12 @@
       "warnUs": 9400.0
     },
     "kernel_dir_stats_200_files_dedup": {
-      "baselineUs": 476.6,
+      "baselineUs": 435.0,
       "maxUs": 2500.0,
       "warnUs": 850.0
     },
     "kernel_dir_stats_single_thread": {
-      "baselineUs": 476.95,
+      "baselineUs": 445.0,
       "maxUs": 2500.0,
       "warnUs": 850.0
     },
@@ -82,19 +82,19 @@
       "warnUs": 0.0
     },
     "mcp_contract_project_tools": {
-      "baselineUs": 244.15,
-      "maxUs": 1200.0,
-      "warnUs": 380.0
+      "baselineUs": 125.0,
+      "maxUs": 800.0,
+      "warnUs": 260.0
     },
     "mded05_edge_cache_lookup": {
-      "baselineUs": 440.26,
-      "maxUs": 2000.0,
-      "warnUs": 650.0
+      "baselineUs": 10.0,
+      "maxUs": 150.0,
+      "warnUs": 30.0
     },
     "memcache_3072_report_build": {
-      "baselineUs": 3251.15,
+      "baselineUs": 2850.0,
       "maxUs": 15000.0,
-      "warnUs": 5000.0
+      "warnUs": 4400.0
     },
     "native_cargo_pruner_fingerprint_graph": {
       "baselineUs": 2067.9,
@@ -102,9 +102,9 @@
       "warnUs": 3500.0
     },
     "ndjson_stream_sink_256_frames": {
-      "baselineUs": 573.3,
-      "maxUs": 2500.0,
-      "warnUs": 860.0
+      "baselineUs": 250.0,
+      "maxUs": 1500.0,
+      "warnUs": 450.0
     },
     "net_proxy_tun_classify_1k": {
       "baselineUs": 1.29,
@@ -122,7 +122,7 @@
       "warnUs": 1.5
     },
     "open_bus_discovery_and_mcp_ro": {
-      "baselineUs": 499.65,
+      "baselineUs": 480.0,
       "maxUs": 2500.0,
       "warnUs": 750.0
     },
@@ -200,6 +200,11 @@
       "baselineUs": 68.7,
       "maxUs": 400.0,
       "warnUs": 115.0
+    },
+    "rolling_store_3072_steady_o1_append": {
+      "baselineUs": 4160.0,
+      "maxUs": 18000.0,
+      "warnUs": 6500.0
     },
     "scan_zone_select_interleaved": {
       "baselineUs": 2.1,
@@ -304,7 +309,7 @@
       "warnMs": 55.0
     },
     "cli_help": {
-      "baselineMs": 26.59,
+      "baselineMs": 23.0,
       "maxMs": 150.0,
       "warnMs": 45.0
     },
@@ -314,7 +319,7 @@
       "warnMs": 65.0
     },
     "cli_schema_audit": {
-      "baselineMs": 25.31,
+      "baselineMs": 22.0,
       "maxMs": 150.0,
       "warnMs": 45.0
     },
@@ -344,9 +349,9 @@
       "warnMs": 123.66
     },
     "sandbox_memcache_3072_report": {
-      "baselineMs": 31.52,
+      "baselineMs": 26.0,
       "maxMs": 250.0,
-      "warnMs": 60.0
+      "warnMs": 50.0
     },
     "sandbox_plan_clean": {
       "baselineMs": 270.94,

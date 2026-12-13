@@ -1,3 +1,4 @@
+#[cfg(any(feature = "telemetry-digest", feature = "memcache-report"))]
 use maint_core::config::Policy;
 use maint_core::UtcTimestamp;
 use serde::Serialize;
@@ -11,6 +12,8 @@ pub struct TrendSaveResult {
     pub rows: usize,
 }
 
+// ALLOW_REASON: shared runtime-trend fields populated by trend_io even when memcache-report formatting is disabled in minimal daemons.
+#[cfg_attr(not(feature = "memcache-report"), allow(dead_code))]
 #[derive(Debug, Clone)]
 pub(crate) struct TrendPt {
     pub(crate) ts: String,
@@ -37,11 +40,13 @@ pub(crate) struct TrendPt {
     pub(crate) top_fam3: Vec<String>,
 }
 
+#[cfg(feature = "memcache-report")]
 const HOUR_LABELS: [&str; 24] = [
     "00h", "01h", "02h", "03h", "04h", "05h", "06h", "07h", "08h", "09h", "10h", "11h", "12h",
     "13h", "14h", "15h", "16h", "17h", "18h", "19h", "20h", "21h", "22h", "23h",
 ];
 
+#[cfg(feature = "memcache-report")]
 impl TrendPt {
     #[inline]
     pub(crate) fn day_slice(&self) -> &str {
@@ -70,6 +75,8 @@ impl TrendPt {
     }
 }
 
+// ALLOW_REASON: shared threshold knobs parsed from Policy for trend classification even when memcache-report is disabled.
+#[cfg_attr(not(feature = "memcache-report"), allow(dead_code))]
 pub(crate) struct McThresholds {
     pub(crate) copy_warn_pct: f64,
     pub(crate) copy_min_ops: f64,
@@ -84,6 +91,7 @@ pub(crate) struct McThresholds {
     pub(crate) creep_slope_lim: f64,
 }
 
+#[cfg(any(feature = "telemetry-digest", feature = "memcache-report"))]
 impl McThresholds {
     pub(crate) fn from_policy(pol: &Policy) -> Self {
         let m = &pol.runtime_monitoring;

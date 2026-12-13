@@ -428,27 +428,33 @@ impl LoggingPolicy {
         super::HomePaths::new(main_dir).logging_policy()
     }
 
+    /// Missing layers are optional. Invalid layers must reach callers that retain a last good value.
+    pub fn load_from_main_dir(main_dir: &Path) -> Result<Self> {
+        let hp = super::HomePaths::new(main_dir);
+        Self::load_layers(&hp.logging_policy(), &hp.logging_policy_local())
+    }
+
+    pub(crate) fn load_layers(base: &Path, local: &Path) -> Result<Self> {
+        let has_local = local.try_exists()?;
+        let mut value = if base.try_exists()? {
+            crate::sync::read_json_no_bom(base)?
+        } else if has_local {
+            serde_json::to_value(Self::default())?
+        } else {
+            return Ok(Self::default());
+        };
+        if has_local {
+            super::merge_json_overlay(&mut value, crate::sync::read_json_no_bom(local)?);
+        }
+        let parsed: Self = super::parse_json_value(&value)?;
+        parsed.validate()?;
+        Ok(parsed)
+    }
+
+    /// Best effort for callers without a previous snapshot.
     #[must_use]
     pub fn load_or_default(main_dir: &Path) -> Self {
-        let candidate = Self::resolve_policy_candidate_path(main_dir);
-        if candidate.is_file() {
-            return Self::load_from_path(&candidate).unwrap_or_default();
-        }
-        let local_p = super::HomePaths::new(main_dir).logging_policy_local();
-        if local_p.is_file() {
-            if let (Ok(mut base), Ok(ov)) = (
-                serde_json::to_value(Self::default()),
-                crate::sync::read_json_no_bom::<serde_json::Value>(&local_p),
-            ) {
-                super::merge_json_overlay(&mut base, ov);
-                if let Ok(parsed) = super::parse_json_value::<Self>(&base) {
-                    if parsed.validate().is_ok() {
-                        return parsed;
-                    }
-                }
-            }
-        }
-        Self::default()
+        Self::load_from_main_dir(main_dir).unwrap_or_default()
     }
 
     pub fn validate(&self) -> Result<()> {

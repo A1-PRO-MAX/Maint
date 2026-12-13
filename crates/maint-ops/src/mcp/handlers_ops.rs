@@ -760,7 +760,7 @@ pub(super) fn handle_maint_reports(
                     }),
                     "schema" => json!({
                         "ok": true,
-                        "schema": build_telemetry_json_schema_2020_12(),
+                        "schema": maint_analytics::telemetry_digest::telemetry_json_schema_2020_12_raw(),
                     }),
                     "all" => ensure_ok_true(serialize_tool_result(d)?),
                     _ => json!({

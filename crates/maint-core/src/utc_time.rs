@@ -597,14 +597,54 @@ impl UtcTimestamp {
         })
     }
 
+    /// Format as `%Y-%m-%dT%H:%M:%SZ` into a caller-owned 20-byte stack buffer.
+    #[inline]
+    #[must_use]
+    pub fn format_iso_z_stack(self, out: &mut [u8; 20]) -> &str {
+        let c = self.civil_utc();
+        let y = c.date.year.clamp(0, 9999) as u16;
+        out[0] = b'0' + ((y / 1000) % 10) as u8;
+        out[1] = b'0' + ((y / 100) % 10) as u8;
+        out[2] = b'0' + ((y / 10) % 10) as u8;
+        out[3] = b'0' + (y % 10) as u8;
+        out[4] = b'-';
+        let mo = c.date.month.min(99);
+        out[5] = b'0' + (mo / 10);
+        out[6] = b'0' + (mo % 10);
+        out[7] = b'-';
+        let d = c.date.day.min(99);
+        out[8] = b'0' + (d / 10);
+        out[9] = b'0' + (d % 10);
+        out[10] = b'T';
+        let h = c.hour.min(99);
+        out[11] = b'0' + (h / 10);
+        out[12] = b'0' + (h % 10);
+        out[13] = b':';
+        let mi = c.minute.min(99);
+        out[14] = b'0' + (mi / 10);
+        out[15] = b'0' + (mi % 10);
+        out[16] = b':';
+        let s = c.second.min(99);
+        out[17] = b'0' + (s / 10);
+        out[18] = b'0' + (s % 10);
+        out[19] = b'Z';
+        // SAFETY: `out` is populated exclusively with ASCII digits and `-`, `T`, `:`, `Z`.
+        unsafe { std::str::from_utf8_unchecked(out) }
+    }
+
     /// Format as `%Y-%m-%dT%H:%M:%SZ`.
     #[must_use]
     pub fn to_iso_z(self) -> String {
         let c = self.civil_utc();
-        format!(
-            "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
-            c.date.year, c.date.month, c.date.day, c.hour, c.minute, c.second
-        )
+        if (0..=9999).contains(&c.date.year) {
+            let mut buf = [0u8; 20];
+            self.format_iso_z_stack(&mut buf).to_owned()
+        } else {
+            format!(
+                "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
+                c.date.year, c.date.month, c.date.day, c.hour, c.minute, c.second
+            )
+        }
     }
 
     /// Format as RFC3339 seconds precision (`%Y-%m-%dT%H:%M:%SZ`).
@@ -806,13 +846,23 @@ impl Sub<UtcTimestamp> for UtcTimestamp {
 
 impl fmt::Display for UtcTimestamp {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.to_iso_z())
+        if (0..=9999).contains(&self.civil_utc().date.year) {
+            let mut buf = [0u8; 20];
+            f.write_str(self.format_iso_z_stack(&mut buf))
+        } else {
+            f.write_str(&self.to_iso_z())
+        }
     }
 }
 
 impl Serialize for UtcTimestamp {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(&self.to_iso_z())
+        if (0..=9999).contains(&self.civil_utc().date.year) {
+            let mut buf = [0u8; 20];
+            serializer.serialize_str(self.format_iso_z_stack(&mut buf))
+        } else {
+            serializer.serialize_str(&self.to_iso_z())
+        }
     }
 }
 

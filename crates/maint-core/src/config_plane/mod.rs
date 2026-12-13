@@ -20,7 +20,7 @@ use crate::config::policy::{
     SystemTuningCfg, TasksCatalogCfg, ThresholdsCfg, WorkspaceAliasCfg, WslCleanCfg, WslGovCfg,
 };
 use crate::config::session_cfg::{AgentCatalogDoc, SessionGovernanceCfg};
-use crate::config::{HomePaths, OutPaths};
+use crate::config::HomePaths;
 use crate::error::{MaintError, Result};
 use crate::pool::{ConfigSnapshotCache, PoolStats};
 use crate::rules::{AutoGcPathRuleSpec, RecognitionZoneSpec, RegisteredRuleSpec};
@@ -537,11 +537,7 @@ impl ConfigPlanePool {
             main_dir,
             &[obs_base.as_path(), obs_local.as_path()],
             bypass_stat,
-            || {
-                let lp = LoggingPolicy::load_or_default(main_dir);
-                lp.validate()?;
-                Ok(lp)
-            },
+            || LoggingPolicy::load_layers(&obs_base, &obs_local),
         )?;
 
         let cat_snap = self.catalog_overrides.get_or_load_with(
@@ -653,26 +649,17 @@ pub struct ConfigDomainStatusRow {
     pub key_sections: &'static [&'static str],
 }
 
-fn resolve_domain_paths(main_dir: &Path, out_dir: Option<&Path>, id: &str) -> (PathBuf, PathBuf) {
-    let hp = HomePaths::new(main_dir);
-    match id {
-        "core_host" | "storage_gc" | "daemon_runtime" | "sessions_memory" => {
-            (hp.policy(), hp.policy_local())
-        }
-        "network" => (hp.network(), hp.network_local()),
-        "observability_logs" => (hp.logging_policy(), hp.logging_policy_local()),
-        "governance_ssot" => (PathBuf::new(), hp.catalog_overrides_local()),
-        "user_extensions" => {
-            let ext_p = out_dir
-                .map(|o| OutPaths::new(o).third_party_extensions())
-                .unwrap_or_else(|| {
-                    OutPaths::new(&crate::discovery::resolve_out_dir_from_home(main_dir, None))
-                        .third_party_extensions()
-                });
-            (ext_p, PathBuf::new())
-        }
-        _ => (PathBuf::new(), PathBuf::new()),
+fn domain_path(main_dir: &Path, out_dir: Option<&Path>, file: &str) -> PathBuf {
+    if file.is_empty() {
+        return PathBuf::new();
     }
+    if let Some(relative) = file.strip_prefix(r"<out_dir>\") {
+        return out_dir.map_or_else(
+            || crate::discovery::resolve_out_dir_from_home(main_dir, None).join(relative),
+            |out| out.join(relative),
+        );
+    }
+    main_dir.join(file)
 }
 
 /// Build the complete live status inventory across all 8 configuration domains.
@@ -685,17 +672,42 @@ pub fn build_domain_inventory(
         .snapshot_for(main_dir)
         .map(|s| s.generations)
         .unwrap_or_default();
-    let mut rows = Vec::with_capacity(CONFIG_DOMAIN_SPECS.len());
+    inventory_rows(main_dir, out_dir, gens, |path| {
+        sha256_hex_file(path).ok().map(|(h, _)| h)
+    })
+}
+
+fn inventory_rows(
+    main_dir: &Path,
+    out_dir: Option<&Path>,
+    gens: DomainGenerationSet,
+    mut hash: impl FnMut(&Path) -> Option<String>,
+) -> Vec<ConfigDomainStatusRow> {
+    let mut rows: Vec<ConfigDomainStatusRow> = Vec::with_capacity(CONFIG_DOMAIN_SPECS.len());
     for spec in CONFIG_DOMAIN_SPECS {
-        let (base_p, ov_p) = resolve_domain_paths(main_dir, out_dir, spec.id);
-        let base_exists = !base_p.as_os_str().is_empty() && base_p.is_file();
-        let overlay_exists = !ov_p.as_os_str().is_empty() && ov_p.is_file();
-        let base_sha256 = base_exists
-            .then(|| sha256_hex_file(&base_p))
-            .and_then(Result::ok);
-        let overlay_sha256 = overlay_exists
-            .then(|| sha256_hex_file(&ov_p))
-            .and_then(Result::ok);
+        let base_p = domain_path(main_dir, out_dir, spec.base_file);
+        let ov_p = domain_path(main_dir, out_dir, spec.overlay_file);
+        // Several logical domains share a file. Reuse the first observation only within this call.
+        let prior = rows
+            .iter()
+            .find(|row| row.physical_target == spec.physical_target);
+        let (base_exists, overlay_exists, base_sha256, overlay_sha256) = if let Some(row) = prior {
+            (
+                row.base_exists,
+                row.overlay_exists,
+                row.base_sha256.clone(),
+                row.overlay_sha256.clone(),
+            )
+        } else {
+            let base = !base_p.as_os_str().is_empty() && base_p.is_file();
+            let local = !ov_p.as_os_str().is_empty() && ov_p.is_file();
+            (
+                base,
+                local,
+                if base { hash(&base_p) } else { None },
+                if local { hash(&ov_p) } else { None },
+            )
+        };
         let generation = match spec.hot_reload_group {
             "core" => gens.core,
             "network" => gens.network,
@@ -719,8 +731,8 @@ pub fn build_domain_inventory(
                 ov_p.display().to_string()
             },
             overlay_exists,
-            base_sha256: base_sha256.map(|(h, _)| h),
-            overlay_sha256: overlay_sha256.map(|(h, _)| h),
+            base_sha256,
+            overlay_sha256,
             generation,
             il_boundary: spec.il_boundary,
             sys_daemon_readable: spec.sys_daemon_readable,
@@ -735,6 +747,79 @@ pub fn build_domain_inventory(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn logging_policy_cache_keeps_valid_overlay_on_failure(
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let hp = crate::config::HomePaths::new(root);
+        std::fs::create_dir_all(root.join(crate::config::catalog::DIR_CONFIG))?;
+        let local = hp.logging_policy_local();
+        std::fs::write(&local, r#"{"lifecycle":{"uncompressedLogWarnDays":37}}"#)?;
+        let first = crate::pool::cached_logging_policy(root);
+        if first.resolved_uncompressed_log_warn_days() != 37 {
+            return Err("expected initial warn days 37".into());
+        }
+        std::fs::write(&local, "{")?;
+        let fallback = crate::pool::cached_logging_policy(root);
+        if !std::sync::Arc::ptr_eq(&first, &fallback) {
+            return Err("expected invalid overlay to keep cached policy".into());
+        }
+        std::fs::write(&local, r#"{"lifecycle":{"uncompressedLogWarnDays":101}}"#)?;
+        if crate::pool::cached_logging_policy(root).resolved_uncompressed_log_warn_days() != 101 {
+            return Err("expected updated warn days 101".into());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn inventory_hashes_each_policy_layer_once(
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let hp = HomePaths::new(root);
+        let out = root.join("out");
+        std::fs::create_dir_all(root.join(crate::config::catalog::DIR_CONFIG))?;
+        let files = [
+            hp.policy(),
+            hp.policy_local(),
+            hp.network(),
+            hp.network_local(),
+            hp.logging_policy(),
+            hp.logging_policy_local(),
+            hp.catalog_overrides_local(),
+            crate::config::OutPaths::new(&out).third_party_extensions(),
+        ];
+        for file in &files {
+            std::fs::create_dir_all(file.parent().ok_or("missing parent")?)?;
+            std::fs::write(file, "{}")?;
+        }
+        let mut hashes = Vec::new();
+        let rows = inventory_rows(root, Some(&out), DomainGenerationSet::default(), |path| {
+            hashes.push(path.to_owned());
+            Some(path.display().to_string())
+        });
+        if hashes.len() != files.len() {
+            return Err("expected each policy layer file hashed once".into());
+        }
+        for file in files {
+            if !hashes.contains(&file) {
+                return Err(format!("missing {file:?}").into());
+            }
+        }
+        for row in rows {
+            if row.base_exists && row.base_sha256.as_deref() != Some(row.base_path.as_str()) {
+                return Err("base_sha256 mismatch".into());
+            }
+            if row.overlay_exists
+                && row.overlay_sha256.as_deref() != Some(row.overlay_path.as_str())
+            {
+                return Err("overlay_sha256 mismatch".into());
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn config_domain_specs_cover_all_ids_with_canonical_paths() {

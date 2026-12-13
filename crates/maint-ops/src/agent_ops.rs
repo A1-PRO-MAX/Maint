@@ -1,5 +1,5 @@
 use maint_analytics::clean_catalog::{
-    build_host_path_env, effective_recognition_zones, effective_registered_rules,
+    build_host_path_env, effective_recognition_zones, effective_registered_rules_cow,
 };
 use maint_analytics::facade::{build_capabilities_payload as build_cap_facade, CapabilitiesInput};
 use maint_analytics::probe_engine::{discover_autogc_candidate_paths, preview_mcp_probe};
@@ -122,7 +122,7 @@ pub fn execute_zones_op(
     let out: Value = match action {
         ZonesOp::List => {
             let zones = effective_recognition_zones(&pol);
-            let rules = effective_registered_rules(&pol);
+            let rules = effective_registered_rules_cow(&pol);
             json!({
                 "ok": true,
                 "effectiveZoneCount": zones.len(),

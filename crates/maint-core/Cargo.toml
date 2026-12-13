@@ -14,13 +14,17 @@ bench = false
 workspace = true
 
 [features]
+default = ["gzip-logs"]
+gzip-logs = ["dep:flate2"]
 sqlite = ["dep:rusqlite"]
 regex-rules = ["dep:regex"]
 testing = ["regex-rules"]
+alloc-prof = []
+trace-chrome = []
 
 [dependencies]
 aho-corasick.workspace = true
-flate2.workspace = true
+flate2 = { workspace = true, optional = true }
 hex.workspace = true
 memchr.workspace = true
 regex = { workspace = true, optional = true }

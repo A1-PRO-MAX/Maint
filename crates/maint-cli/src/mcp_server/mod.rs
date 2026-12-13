@@ -8,7 +8,7 @@ use maint_core::{
 };
 use maint_ops::mcp::{process_mcp_request_with_subscriptions_and_ctx, McpRequestSession};
 use serde_json::Value;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::io::{self, BufRead, BufWriter, Stdout, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -229,6 +229,42 @@ enum StdinFrame {
     LineOverflow,
 }
 
+struct CancelRegistry {
+    inner: Mutex<maint_core::FastHashMap<String, Arc<AtomicBool>>>,
+}
+
+impl CancelRegistry {
+    #[inline(never)]
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            inner: Mutex::new(maint_core::FastHashMap::default()),
+        })
+    }
+
+    #[inline(never)]
+    fn insert(&self, key: String, flag: Arc<AtomicBool>) {
+        if let Ok(mut map) = self.inner.lock() {
+            map.insert(key, flag);
+        }
+    }
+
+    #[inline(never)]
+    fn cancel(&self, key: &str) {
+        if let Ok(map) = self.inner.lock() {
+            if let Some(flag) = map.get(key) {
+                flag.store(true, Ordering::Release);
+            }
+        }
+    }
+
+    #[inline(never)]
+    fn remove(&self, key: &str) {
+        if let Ok(mut map) = self.inner.lock() {
+            map.remove(key);
+        }
+    }
+}
+
 /// Cold-start concurrent reader + worker stdio JSON-RPC 2.0 MCP loop supporting `notifications/cancelled`.
 pub(crate) fn run_mcp_serve(
     main_dir: &Path,
@@ -237,8 +273,7 @@ pub(crate) fn run_mcp_serve(
 ) -> anyhow::Result<i32> {
     record_startup_exe_sig();
     let out = Arc::new(Mutex::new(BufWriter::new(io::stdout())));
-    let inflight_cancels: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>> =
-        Arc::new(Mutex::new(HashMap::new()));
+    let inflight_cancels = CancelRegistry::new();
     let (tx, rx) = mpsc::channel::<StdinFrame>();
 
     let reader_cancels = Arc::clone(&inflight_cancels);
@@ -272,20 +307,14 @@ pub(crate) fn run_mcp_serve(
                             if let Some(key) =
                                 req.pointer("/params/requestId").and_then(jsonrpc_id_key)
                             {
-                                if let Ok(map) = reader_cancels.lock() {
-                                    if let Some(flag) = map.get(&key) {
-                                        flag.store(true, Ordering::Release);
-                                    }
-                                }
+                                reader_cancels.cancel(&key);
                             }
                             continue;
                         }
                         let cancel = Arc::new(AtomicBool::new(false));
                         let id_key = req.get("id").and_then(jsonrpc_id_key);
                         if let Some(ref k) = id_key {
-                            if let Ok(mut map) = reader_cancels.lock() {
-                                map.insert(k.clone(), Arc::clone(&cancel));
-                            }
+                            reader_cancels.insert(k.clone(), Arc::clone(&cancel));
                         }
                         if tx
                             .send(StdinFrame::Request {
@@ -387,9 +416,7 @@ pub(crate) fn run_mcp_serve(
                     process_mcp_request_with_subscriptions_and_ctx(&req, &mut sess, &mut exec_ctx);
                 drop(exec_ctx);
                 if let Some(k) = id_key {
-                    if let Ok(mut map) = inflight_cancels.lock() {
-                        map.remove(&k);
-                    }
+                    inflight_cancels.remove(&k);
                 }
 
                 if let Some(tok) = progress_tok {

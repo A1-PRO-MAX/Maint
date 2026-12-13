@@ -252,7 +252,7 @@ fn main() {
         build_usn_dirty_zone_mask(&sample_dirty, &dirty_pol)
     });
 
-    runner.run_batched("mded05_edge_cache_lookup", 10, 40, 200, || {
+    {
         use maint_analytics::dedup::{EdgeCacheIndex, EdgeCacheRecord};
         let entry_count = 40_000usize;
         let queries = 128usize;
@@ -267,17 +267,20 @@ fn main() {
                 edge_blake3: [0xABu8; 32],
             });
         }
+        records.sort_unstable_by_key(|r| r.path_hash128);
         let idx = EdgeCacheIndex::from_records(records);
-        let mut hits = 0usize;
-        for q in 0..queries {
-            let mut needle = [0u8; 16];
-            needle[..8].copy_from_slice(&(((q * 7919) % entry_count) as u64).to_be_bytes());
-            if idx.lookup(needle).is_some() {
-                hits += 1;
+        runner.run_batched("mded05_edge_cache_lookup", 10, 40, 200, || {
+            let mut hits = 0usize;
+            for q in 0..queries {
+                let mut needle = [0u8; 16];
+                needle[..8].copy_from_slice(&(((q * 7919) % entry_count) as u64).to_be_bytes());
+                if idx.lookup(needle).is_some() {
+                    hits += 1;
+                }
             }
-        }
-        hits
-    });
+            hits
+        });
+    }
 
     if let Ok(td) = tempfile::tempdir() {
         let tgt = td.path().join("target");

@@ -739,21 +739,32 @@ pub fn extract_zip_archive_safe(
                     out_file.write_all(&io_buf[..n])?;
                 }
             } else {
-                let mut dec = flate2::read::DeflateDecoder::new(comp_reader);
-                loop {
-                    let n = dec.read(&mut io_buf)?;
-                    if n == 0 {
-                        break;
+                #[cfg(feature = "gzip-logs")]
+                {
+                    let mut dec = flate2::read::DeflateDecoder::new(comp_reader);
+                    loop {
+                        let n = dec.read(&mut io_buf)?;
+                        if n == 0 {
+                            break;
+                        }
+                        written = written.saturating_add(n as u64);
+                        if written > limits.max_file_bytes {
+                            return Err(std::io::Error::new(
+                                std::io::ErrorKind::InvalidData,
+                                "ZIP deflate stream exceeded per-file limit",
+                            ));
+                        }
+                        crc = crc32_update(crc, &io_buf[..n]);
+                        out_file.write_all(&io_buf[..n])?;
                     }
-                    written = written.saturating_add(n as u64);
-                    if written > limits.max_file_bytes {
-                        return Err(std::io::Error::new(
-                            std::io::ErrorKind::InvalidData,
-                            "ZIP deflate stream exceeded per-file limit",
-                        ));
-                    }
-                    crc = crc32_update(crc, &io_buf[..n]);
-                    out_file.write_all(&io_buf[..n])?;
+                }
+                #[cfg(not(feature = "gzip-logs"))]
+                {
+                    let _ = (comp_reader, &mut out_file, limits.max_file_bytes, &mut crc);
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::Unsupported,
+                        "ZIP deflate stream requires gzip-logs feature",
+                    ));
                 }
             }
             out_file.sync_all()
@@ -859,6 +870,7 @@ mod tests {
         assert_eq!(truncate_chars_ellipsis("中文字符测试数据", 5), "中文...");
     }
 
+    #[cfg(feature = "gzip-logs")]
     fn build_test_zip(entries: &[(&str, u16, &[u8], u32)], force_crc_mismatch: bool) -> Vec<u8> {
         let mut out = Vec::new();
         let mut cd = Vec::new();
@@ -926,6 +938,7 @@ mod tests {
         out
     }
 
+    #[cfg(feature = "gzip-logs")]
     #[test]
     fn extract_zip_archive_safe_unpacks_deflate_and_stored_and_blocks_traversal() {
         let Ok(td) = tempfile::tempdir() else {

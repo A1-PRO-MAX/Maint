@@ -1,5 +1,6 @@
 use crate::error::{MaintError, Result};
 use crate::utc_time::{parse_rfc3339, CivilDate, CivilDateTime, UtcTimestamp};
+#[cfg(feature = "gzip-logs")]
 use flate2::read::GzDecoder;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
@@ -141,11 +142,21 @@ where
         }
     }
     if path.extension().is_some_and(|e| e == "gz") {
-        let reader = BufReader::with_capacity(
-            crate::config::catalog::DEFAULT_IO_BUF_BYTES,
-            GzDecoder::new(f),
-        );
-        stream_buf(reader, &mut cb);
+        #[cfg(feature = "gzip-logs")]
+        {
+            let reader = BufReader::with_capacity(
+                crate::config::catalog::DEFAULT_IO_BUF_BYTES,
+                GzDecoder::new(f),
+            );
+            stream_buf(reader, &mut cb);
+        }
+        #[cfg(not(feature = "gzip-logs"))]
+        {
+            drop(f);
+            return Err(MaintError::InvalidConfig(
+                "gzip-logs feature disabled in this binary".to_owned(),
+            ));
+        }
     } else {
         let reader = BufReader::with_capacity(crate::config::catalog::DEFAULT_IO_BUF_BYTES, f);
         stream_buf(reader, &mut cb);

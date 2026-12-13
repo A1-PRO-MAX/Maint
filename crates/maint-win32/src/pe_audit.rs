@@ -349,6 +349,9 @@ const M_FIXED_CLOCK: &[u8] = &xor_encode(b"FixedClockPort");
 const M_VEC_SINK: &[u8] = &xor_encode(b"VecStreamSink");
 const M_SELF_TEST: &[u8] = &xor_encode(b"--self-test");
 const M_MOCK_STATE: &[u8] = &xor_encode(b"mock_state");
+const M_DHAT_PROF: &[u8] = &xor_encode(b"MAINT_DHAT_OUT");
+const M_DHAT_JSON: &[u8] = &xor_encode(b"dhat-heap.json");
+const M_TRACE_CHROME: &[u8] = &xor_encode(b"MAINT_TRACE_OUT");
 
 /// Inspect raw PE bytes and reject leaked `testing` harness/mock/self-test markers.
 /// Needles are XOR-encoded at compile time so LLVM/LLD literal pooling cannot emit contiguous marker bytes in `.rdata`.
@@ -359,6 +362,9 @@ pub fn inspect_prod_pe_markers(bytes: &[u8], label: &str, is_daemon: bool) -> Re
         M_FAKE_REG,
         M_FIXED_CLOCK,
         M_VEC_SINK,
+        M_DHAT_PROF,
+        M_DHAT_JSON,
+        M_TRACE_CHROME,
     ];
     const DAEMON_MARKERS: &[&[u8]] = &[M_SELF_TEST, M_MOCK_STATE];
 

@@ -897,20 +897,15 @@ pub fn global_agent_catalog_cache() -> &'static ConfigSnapshotCache<AgentCatalog
 #[must_use]
 #[inline(never)]
 pub fn cached_logging_policy(main_dir: &Path) -> Arc<LoggingPolicy> {
-    let lp_base = main_dir
-        .join(crate::config::catalog::DIR_CONFIG)
-        .join(crate::config::catalog::FILE_LOGGING_POLICY_JSON);
-    let lp_local = local_overlay_path(&lp_base).unwrap_or_else(|| {
-        main_dir
-            .join(crate::config::catalog::DIR_CONFIG)
-            .join(crate::config::catalog::FILE_LOGGING_POLICY_LOCAL_JSON)
-    });
+    let hp = crate::config::HomePaths::new(main_dir);
+    let lp_base = hp.logging_policy();
+    let lp_local = hp.logging_policy_local();
     global_logging_policy_cache()
         .get_or_load_with(
             main_dir,
             &[lp_base.as_path(), lp_local.as_path()],
             false,
-            || Ok(LoggingPolicy::load_or_default(main_dir)),
+            || LoggingPolicy::load_layers(&lp_base, &lp_local),
         )
         .map(|s| s.value)
         .unwrap_or_else(|_| Arc::new(LoggingPolicy::default()))

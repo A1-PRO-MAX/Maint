@@ -179,12 +179,30 @@ pub fn resolve_target_paths_with_out(
     }
 }
 
-pub fn load_default_json(_main_dir: &Path, target: ConfigTargetKind) -> Result<Value> {
+fn catalog_overrides_view_json(main_dir: &Path, ov_doc: &CatalogOverridesDoc) -> Value {
+    let net_enabled = global_config_plane_pool()
+        .snapshot_for(main_dir)
+        .is_ok_and(|s| s.network.profile.enabled);
+    json!({
+        "schema": ov_doc.schema,
+        "updated": ov_doc.updated,
+        "agentCatalog": ov_doc.apply_to_agent_catalog(),
+        "governanceMatrix": ov_doc.apply_to_governance_matrix(),
+        "elevationRegistry": ov_doc.apply_to_elevation_registry(net_enabled, main_dir),
+        "proxyStacks": ov_doc.proxy_stacks,
+        "portAppRules": ov_doc.port_app_rules,
+        "toolchainProbes": ov_doc.toolchain_probes,
+    })
+}
+
+pub fn load_default_json(main_dir: &Path, target: ConfigTargetKind) -> Result<Value> {
     let val = match target {
         ConfigTargetKind::Policy => serde_json::to_value(Policy::default())?,
         ConfigTargetKind::Network => serde_json::to_value(NetworkConfig::default())?,
         ConfigTargetKind::LoggingPolicy => serde_json::to_value(LoggingPolicy::default())?,
-        ConfigTargetKind::CatalogOverrides => serde_json::to_value(CatalogOverridesDoc::default())?,
+        ConfigTargetKind::CatalogOverrides => {
+            catalog_overrides_view_json(main_dir, &CatalogOverridesDoc::default())
+        }
         ConfigTargetKind::ThirdPartyExtensions => {
             serde_json::to_value(maint_core::ThirdPartyExtensionsDoc::default())?
         }
@@ -226,16 +244,7 @@ pub fn load_effective_target_json(
         } else {
             CatalogOverridesDoc::default()
         };
-        let net_enabled = global_config_plane_pool()
-            .snapshot_for(main_dir)
-            .is_ok_and(|s| s.network.profile.enabled);
-        return Ok(json!({
-            "schema": ov_doc.schema,
-            "updated": ov_doc.updated,
-            "agentCatalog": ov_doc.apply_to_agent_catalog(),
-            "governanceMatrix": ov_doc.apply_to_governance_matrix(),
-            "elevationRegistry": ov_doc.apply_to_elevation_registry(net_enabled, main_dir),
-        }));
+        return Ok(catalog_overrides_view_json(main_dir, &ov_doc));
     }
     let mut eff = load_base_json(main_dir, target, base_p)?;
     if target.has_local_overlay() {

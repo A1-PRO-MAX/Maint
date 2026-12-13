@@ -16,7 +16,7 @@ use maint_analytics::audit::{run_audit_with_sink, AuditOpts, AuditScope};
 use maint_analytics::autogc::{run_auto_gc_with_sink, AutoGcOpts};
 use maint_analytics::clean::{run_clean, CleanOpts};
 use maint_analytics::clean_catalog::{
-    build_host_path_env, effective_recognition_zones, effective_registered_rules,
+    build_host_path_env, effective_recognition_zones, effective_registered_rules_cow,
 };
 use maint_analytics::context_telemetry::invoke_context_audit;
 use maint_analytics::dedup::{run_dedup_with_sink, DedupExecutionMode, DedupOpts};
@@ -41,8 +41,8 @@ use maint_analytics::sessions_pipeline::{
 #[cfg(feature = "telemetry-digest")]
 use maint_analytics::telemetry_digest::{
     build_open_bus_discovery_payload, build_otlp_metrics_json, build_telemetry_asyncapi_3_0_with,
-    build_telemetry_digest_report, build_telemetry_json_schema_2020_12, filter_curves_by_domain,
-    parse_digest_window_query, read_latest_push_seq, render_openmetrics_1_0, DigestWindowQuery,
+    build_telemetry_digest_report, filter_curves_by_domain, parse_digest_window_query,
+    read_latest_push_seq, render_openmetrics_1_0, DigestWindowQuery,
 };
 use maint_core::config::{
     expand_env_vars, local_overlay_path, AgentAdapterSpec, AutoGcCfg, CustomCommandMeasureSpec,
@@ -537,13 +537,14 @@ impl<'a> McpControlBackend<'a> {
             .get_or_init(|| compute_exposure_context(self.main_dir, self.profile_override))
     }
 
-    fn cached_defs(&self, need_tools: bool) -> Value {
+    fn cached_defs_arc(&self, need_tools: bool) -> std::sync::Arc<Value> {
+        use std::sync::Arc;
         struct CachedSurface {
             main_dir: PathBuf,
             profile_override: Option<McpExposureProfile>,
             ctx: McpExposureContext,
-            tools: Option<Value>,
-            resources: Option<Value>,
+            tools: Option<Arc<Value>>,
+            resources: Option<Arc<Value>>,
         }
         static SURFACE_CACHE: OnceLock<Mutex<Vec<CachedSurface>>> = OnceLock::new();
 
@@ -561,21 +562,21 @@ impl<'a> McpControlBackend<'a> {
                     &mut hit.resources
                 };
                 if let Some(existing) = slot {
-                    return existing.clone();
+                    return Arc::clone(existing);
                 }
-                let built = if need_tools {
+                let built = Arc::new(if need_tools {
                     tool_defs(ctx)
                 } else {
                     resource_defs(ctx)
-                };
-                *slot = Some(built.clone());
+                });
+                *slot = Some(Arc::clone(&built));
                 return built;
             }
-            let built = if need_tools {
+            let built = Arc::new(if need_tools {
                 tool_defs(ctx)
             } else {
                 resource_defs(ctx)
-            };
+            });
             guard.retain(|c| {
                 !(c.main_dir == self.main_dir && c.profile_override == self.profile_override)
             });
@@ -587,23 +588,27 @@ impl<'a> McpControlBackend<'a> {
                 profile_override: self.profile_override,
                 ctx: ctx.clone(),
                 tools: if need_tools {
-                    Some(built.clone())
+                    Some(Arc::clone(&built))
                 } else {
                     None
                 },
                 resources: if need_tools {
                     None
                 } else {
-                    Some(built.clone())
+                    Some(Arc::clone(&built))
                 },
             });
             return built;
         }
-        if need_tools {
+        Arc::new(if need_tools {
             tool_defs(ctx)
         } else {
             resource_defs(ctx)
-        }
+        })
+    }
+
+    fn cached_defs(&self, need_tools: bool) -> Value {
+        (*self.cached_defs_arc(need_tools)).clone()
     }
 }
 
@@ -645,6 +650,10 @@ impl McpBackendEngine for McpControlBackend<'_> {
 
     fn list_tools(&mut self) -> Value {
         self.cached_defs(true)
+    }
+
+    fn list_tools_arc(&mut self) -> Option<std::sync::Arc<Value>> {
+        Some(self.cached_defs_arc(true))
     }
 
     fn call_tool(&mut self, name: &str, args: &Value) -> McpToolCallResult {
@@ -721,7 +730,13 @@ pub fn handle_jsonrpc_value_with_ctx(
     exec_ctx: &mut ExecutionContext<'_>,
 ) -> Option<Value> {
     let mut backend = McpControlBackend::new(main_dir, out_dir, profile_override, cli_schema_fn);
-    dispatch_mcp_jsonrpc_with_ctx(req, &mut backend, exec_ctx, &maint_core::now_iso_utc())
+    let mut ts_buf = [0u8; 20];
+    dispatch_mcp_jsonrpc_with_ctx(
+        req,
+        &mut backend,
+        exec_ctx,
+        maint_core::now_iso_utc_stack(&mut ts_buf),
+    )
 }
 
 #[must_use]

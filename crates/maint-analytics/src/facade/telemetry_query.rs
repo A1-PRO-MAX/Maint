@@ -206,56 +206,122 @@ fn query_memcache_section(
 ) -> Result<Value> {
     let limit = req.limit.clamp(1, 500);
     let hours = req.hours.clamp(1, 24 * 30);
-    let live_val = if req.include_live {
-        Some(crate::memcache::sample_live_memcache_value(
+    #[cfg(feature = "memcache-report")]
+    {
+        let live_val = if req.include_live {
+            Some(crate::memcache::sample_live_memcache_value(
+                main_dir,
+                "query_live",
+            )?)
+        } else {
+            None
+        };
+        let built = crate::memcache::build_maint_mem_cache_report(
+            out_dir,
             main_dir,
-            "query_live",
-        )?)
-    } else {
-        None
-    };
-    let built =
-        crate::memcache::build_maint_mem_cache_report(out_dir, main_dir, hours, live_val.as_ref())?;
-    let an = built.analytics;
-    let v = match req.section {
-        "kpis" => json!({
-            "ok": true,
-            "hours": hours,
-            "verdict": an.verdict,
-            "healthy": an.healthy,
-            "summary": an.summary,
-            "slopes": an.slopes,
-        }),
-        "curves" => json!({
-            "ok": true,
-            "hours": hours,
-            "hourlySeries": an.hourly_series.into_iter().rev().take(limit).collect::<Vec<_>>(),
-            "dailySeries": an.daily_series.into_iter().rev().take(limit).collect::<Vec<_>>(),
-            "bootBaseline": an.boot_baseline,
-        }),
-        "recent" => json!({
-            "ok": true,
-            "hours": hours,
-            "recentSpikes": an.recent_spikes.into_iter().take(limit).collect::<Vec<_>>(),
-            "topDrivers": an.top_drivers.into_iter().take(limit).collect::<Vec<_>>(),
-        }),
-        "insights" => json!({
-            "ok": true,
-            "hours": hours,
-            "verdict": an.verdict,
-            "insights": an.insights,
-            "nextActions": an.next_actions,
-        }),
-        "all" => serialize_ok_envelope(&an)?,
-        _ => json!({
-            "ok": true,
-            "hours": hours,
-            "verdict": an.verdict,
-            "healthy": an.healthy,
-            "summary": an.summary,
-        }),
-    };
-    Ok(v)
+            hours,
+            live_val.as_ref(),
+        )?;
+        let an = built.analytics;
+        let v = match req.section {
+            "kpis" => json!({
+                "ok": true,
+                "hours": hours,
+                "verdict": an.verdict,
+                "healthy": an.healthy,
+                "summary": an.summary,
+                "slopes": an.slopes,
+            }),
+            "curves" => json!({
+                "ok": true,
+                "hours": hours,
+                "hourlySeries": an.hourly_series.into_iter().rev().take(limit).collect::<Vec<_>>(),
+                "dailySeries": an.daily_series.into_iter().rev().take(limit).collect::<Vec<_>>(),
+                "bootBaseline": an.boot_baseline,
+            }),
+            "recent" => json!({
+                "ok": true,
+                "hours": hours,
+                "recentSpikes": an.recent_spikes.into_iter().take(limit).collect::<Vec<_>>(),
+                "topDrivers": an.top_drivers.into_iter().take(limit).collect::<Vec<_>>(),
+            }),
+            "insights" => json!({
+                "ok": true,
+                "hours": hours,
+                "verdict": an.verdict,
+                "insights": an.insights,
+                "nextActions": an.next_actions,
+            }),
+            "all" => serialize_ok_envelope(&an)?,
+            _ => json!({
+                "ok": true,
+                "hours": hours,
+                "verdict": an.verdict,
+                "healthy": an.healthy,
+                "summary": an.summary,
+            }),
+        };
+        Ok(v)
+    }
+    #[cfg(not(feature = "memcache-report"))]
+    {
+        let _ = (main_dir, req.include_live);
+        let mut an: Value = read_json_no_bom(&OutPaths::new(out_dir).memcache_trend_latest())?;
+        if let Some(obj) = an.as_object_mut() {
+            obj.entry("ok").or_insert(Value::Bool(true));
+        }
+        let rev_take = |key: &str| -> Vec<Value> {
+            an.get(key)
+                .and_then(Value::as_array)
+                .map(|arr| arr.iter().rev().take(limit).cloned().collect())
+                .unwrap_or_default()
+        };
+        let fwd_take = |key: &str| -> Vec<Value> {
+            an.get(key)
+                .and_then(Value::as_array)
+                .map(|arr| arr.iter().take(limit).cloned().collect())
+                .unwrap_or_default()
+        };
+        let v = match req.section {
+            "kpis" => json!({
+                "ok": true,
+                "hours": hours,
+                "verdict": an.get("verdict").cloned().unwrap_or(Value::Null),
+                "healthy": an.get("healthy").cloned().unwrap_or(Value::Null),
+                "summary": an.get("summary").cloned().unwrap_or(Value::Null),
+                "slopes": an.get("slopes").cloned().unwrap_or(Value::Null),
+            }),
+            "curves" => json!({
+                "ok": true,
+                "hours": hours,
+                "hourlySeries": rev_take("hourlySeries"),
+                "dailySeries": rev_take("dailySeries"),
+                "bootBaseline": an.get("bootBaseline").cloned().unwrap_or(Value::Null),
+            }),
+            "recent" => json!({
+                "ok": true,
+                "hours": hours,
+                "recentSpikes": fwd_take("recentSpikes"),
+                "topDrivers": fwd_take("topDrivers"),
+            }),
+            "insights" => json!({
+                "ok": true,
+                "hours": hours,
+                "verdict": an.get("verdict").cloned().unwrap_or(Value::Null),
+                "insights": an.get("insights").cloned().unwrap_or_else(|| json!([])),
+                "nextActions": an.get("nextActions").cloned().unwrap_or_else(|| json!([])),
+            }),
+            "all" => an,
+            _ => json!({
+                "ok": true,
+                "hours": hours,
+                "verdict": an.get("verdict").cloned().unwrap_or(Value::Null),
+                "healthy": an.get("healthy").cloned().unwrap_or(Value::Null),
+                "summary": an.get("summary").cloned().unwrap_or(Value::Null),
+            }),
+        };
+        Ok(v)
+    }
 }
 
 fn query_logs_section(
@@ -490,7 +556,7 @@ pub fn query_telemetry_report(
                 }),
                 "schema" => json!({
                     "ok": true,
-                    "schema": wire_standards::build_telemetry_json_schema_2020_12(),
+                    "schema": wire_standards::telemetry_json_schema_2020_12_raw(),
                 }),
                 "all" => serialize_ok_envelope(d.as_ref())?,
                 _ => json!({

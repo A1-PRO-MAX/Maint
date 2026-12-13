@@ -1,5 +1,5 @@
 use crate::clean_catalog::{
-    build_host_path_env, discover_rustup_tmp_roots_with_env, effective_registered_rules,
+    build_host_path_env, discover_rustup_tmp_roots_with_env, effective_registered_rules_cow,
 };
 use crate::gc::{
     build_maint_gc_trend_report, gc_clean_category_name, gc_drive_key, write_maint_gc_event,
@@ -128,6 +128,7 @@ struct LockedFileProbeSink {
 
 impl DirVisitSink for LockedFileProbeSink {
     type Local = Option<PathBuf>;
+    const NEEDS_PARENT_DIR: bool = false;
     fn should_enter_dir(&self, _local: &mut Self::Local, _entry: &KernelEntryRef<'_>) -> bool {
         !self.found.load(std::sync::atomic::Ordering::Relaxed)
     }
@@ -138,10 +139,7 @@ impl DirVisitSink for LockedFileProbeSink {
         if self.filter_probe_exts && !has_lock_probe_ext_u16(entry.name_u16) {
             return;
         }
-        use std::os::windows::ffi::OsStringExt;
-        let p = entry
-            .parent_dir
-            .join(std::ffi::OsString::from_wide(entry.name_u16));
+        let p = entry.materialize_child_path();
         if is_file_locked(&p) {
             if self.capture_path {
                 *local = Some(p);
@@ -1242,7 +1240,7 @@ pub fn run_clean(opts: CleanOpts<'_>) -> Result<CleanReport> {
     let temp_dir = std::env::temp_dir();
 
     let env = build_host_path_env(&policy);
-    let reg_rules = effective_registered_rules(&policy);
+    let reg_rules = effective_registered_rules_cow(&policy);
     let effective_adapters = crate::discovery::resolve_effective_adapters_for_home(
         Some(&policy),
         Path::new(&home),

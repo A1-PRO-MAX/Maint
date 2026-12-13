@@ -21,7 +21,7 @@ use serde::Serialize;
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum DevOutFormat {
+pub(crate) enum DevOutFormat {
     Human,
     Json,
     Jsonl,
@@ -42,7 +42,7 @@ impl DevOutFormat {
     }
 }
 
-fn print_val<T: Serialize>(v: &T, fmt: DevOutFormat) -> anyhow::Result<()> {
+pub(crate) fn print_val<T: Serialize>(v: &T, fmt: DevOutFormat) -> anyhow::Result<()> {
     match fmt {
         DevOutFormat::Jsonl => {
             println!("{}", serde_json::to_string(v)?);
@@ -54,7 +54,7 @@ fn print_val<T: Serialize>(v: &T, fmt: DevOutFormat) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn take_val(args: &[String], idx: &mut usize, flag: &str) -> anyhow::Result<String> {
+pub(crate) fn take_val(args: &[String], idx: &mut usize, flag: &str) -> anyhow::Result<String> {
     let next = *idx + 1;
     let Some(v) = args.get(next) else {
         anyhow::bail!("missing value for `{flag}`");
@@ -83,6 +83,7 @@ fn help_text() -> &'static str {
        bench        [--record | --ratchet | --check-baseline] ...\n\
        review       [--base <REF>] [--staged] [--with-mutants] [--with-coverage] [--sarif <FILE>] [--md <FILE>]\n\
        stats        [--limit <N>] [--since-ver <X.Y.Z>] [--out-md <FILE>]\n\
+       hotspot      [size | deps | alloc | cpu | timings]\n\
        docs-verify  [--setup-dir <DIR>]\n\
        git          [install-hooks | preflight | push]\n\
        release      [--bump-patch | --bump-minor | --bump-major | --set-version X.Y.Z | --keep-version]\n"
@@ -187,6 +188,7 @@ fn run_inner() -> anyhow::Result<i32> {
         ),
         "review" => run_review_cmd(tail, &out_dir, out_fmt),
         "stats" | "audit-ledger" => run_stats_cmd(tail, &out_dir, out_fmt),
+        "hotspot" => crate::hotspot::run_hotspot_cmd(tail, out_fmt),
         "git" => run_git_cmd(tail, &main_dir, &out_dir, dry_run, approve, out_fmt),
         "docs-verify" => run_docs_verify_cmd(tail, &main_dir, out_fmt),
         "release" => run_release_cmd(tail, dry_run, fmt_opt.is_some() || agent, out_fmt),

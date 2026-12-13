@@ -6,6 +6,33 @@
 
 ## [Unreleased]
 
+### 新增能力（Added）
+- **Agent 原生体积与性能热点分析及零依赖剖析套件（`maint-core`、`maint-cli`、`maint-dev`、`maint-win32`、`Cargo.toml`、`justfile`）**：
+  - 在 `Cargo.toml` 新增不剥离符号的 `[profile.size-audit]`（`debug = "line-tables-only"`、`strip = "none"`、`lto = "fat"`），修复 `just bloat-audit` 并输出 JSON。
+  - 新增零外部依赖纯 Rust 剖析模块 `maint_core::alloc_prof`（输出 DHAT v2 `dhat-heap.json`）与 `maint_core::trace_chrome`（输出 Chrome Trace JSON 与零成本 `trace_chrome_scope!` 宏），通过 `maint-cli` / `maint-dev` 的互斥非生产特性 `dhat-heap` / `trace-chrome` 按需开启，并在 `BenchRunner` 增加原子级每次迭代分配次数与字节统计（`allocsPerIter` / `allocBytesPerIter`）。
+  - 新增 `maint-dev hotspot [size | deps | alloc | cpu | timings]` 子命令矩阵（`crates/maint-dev/src/hotspot/`），统一归并 `llvm-size -A`、GNU LLD `-Map`、`cargo llvm-lines`、`cargo shear`、`dhat-heap.json`、`trace-chrome`/`wperf --json`/`samply .json.gz` 与 `cargo --timings=json` 为标准 JSON，并扩展 `maint-core::config::catalog`（`TOOLCHAIN_PROBES`、`DEFAULT_PATH_FOCUS_CMDS`）联动主机工具探测及 `justfile` 快捷命令（`hotspot-*`）。
+- **Pre-Push 体积链接门禁与生产 PE 剖析残留防护（`maint-dev`、`maint-win32`）**：
+  - 将 `[profile.size-audit]` LLD 链接映射 + `cargo llvm-lines`（`hotspot-size-audit-llvm-lines`）与 `maint-cli --features dhat-heap,trace-chrome` Clippy 校验接入 `maint-dev git preflight --full`（`.githooks/pre-push`）。
+  - 在 `maint_win32::pe_audit::inspect_prod_pe_markers` 增设编译期 XOR 编码的剖析残留拦截标记（`MAINT_DHAT_OUT`、`dhat-heap.json`、`MAINT_TRACE_OUT`）。
+
+### 性能优化（Performance）
+- **最小守护进程特性剪枝减脂（`maint-core`、`maint-analytics`、`maintd-user`、`maintd-sys`、`justfile`）**：
+  - 在 `maint-core` 新增默认特性 `gzip-logs` 封装 `.gz` 日志编解码，`maintd-sys` 与 `maintd-user` 关闭该特性并由 `just isolation-audit` 锁死零 `flate2`/`zlib-rs` 传递依赖（`maintd-sys.exe` 约 `2.32 MB`）。
+  - 在 `maint-analytics` 新增 `memcache-report` 特性隔离重型趋势报表与分析引擎，使 `maintd-user.exe`（`4.18 MB`）彻底剥离 `McDriver` 与 `get_maint_mem_cache_analytics`。
+- **数据导向零分配热路径与体积收紧（`maint-core`、`maint-win32`、`maint-analytics`、`maint-ops`、`maint-cli`、`benches/baseline.json`）**：
+  - 启用 `serde_json/raw_value`，引入 `OnceLock<Arc<Value>>` / `RawValue` MCP 与遥测 Schema 透传缓存（`filter_mcp_tools_ref`、`McpBackendEngine::list_tools_arc`、`project_open_bus_tools_arc`）；`build_open_bus_discovery_payload` 改为直接构造 `Value` 消除 JSON 往返解析；`memcache::report`（`OptF64Fmt`）与 `clean_catalog`（`effective_registered_rules_cow`、`visit_effective_registered_rules`）消除只读规则与表格单元格克隆开销。
+  - 引入 `[u8; 20]` 栈上 UTC ISO 格式化（`UtcTimestamp::format_iso_z_stack`、`now_iso_utc_stack`）与 `RedactedJsonValue` 流式直写，将 `ndjson_stream_sink_256_frames` 堆分配由 `4,619` 降至 `267 alloc/it`（`252.3 us`），并优化 `RollingStore::write_capped` 直接流式写入。
+  - 用紧凑有序 `port_slots` 二分表替换 `network_cfg` 的 65,536 槽数组，在 `dedup` 引入 `[u32; 257]` `EdgeCacheIndex` 定长桶索引，并在 `nt_walk` 单工作线程遍历引入非泛型线程本地池化 LIFO `u16` Arena（`DfsScratchGuard` + `to_extended_wide_into`），使 `plan --target clean` 全程堆分配由 `73.00 MB` 降至 `42.53 MB`（**-41.7%**）。
+  - 提炼 `maint-cli`（`cli_dispatch.rs`、`dispatch_admin.rs`）与 `maint-ops`（`CancelRegistry`、`TopologyReport`）冷分支，收紧 `benches/baseline.json` 至 **75 项** 梯度基线（`51` 微基准 + `17` 体积/沙箱 + `7` 实机只读）。
+
+### 问题修复（Fixed）
+- **修复 `CatalogOverrides` 配置视图一致性（`maint-analytics`、`maint-ops`）**：
+  - 统一 `maint_analytics::facade::config_read::load_base_json` 与 CLI `config_get` 共用 `catalog_overrides_view_json`，确保在零可选覆盖文件落盘时 `base` 与 `effective` 视图契约完全一致并通过 `config::tests` 与全工作区 Clippy。
+
+### 文档与变更（Changed）
+- **文档与基准表格同步（`AGENTS.md`、`README*.md`、`docs/README*.md`、`docs/benchmarking*.md`）**：
+  - 补充 `maint-dev hotspot` 剖析命令矩阵、更新 75 项梯度基线数字与已验证版本标识。
+
 ## [2.6.0] - 2026-12-12
 
 ### 新增能力（Added）

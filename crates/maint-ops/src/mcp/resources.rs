@@ -145,7 +145,7 @@ pub(super) fn read_mcp_resource(
             )
         }
         "maint://config/rules" => {
-            let rules = effective_registered_rules(&pol);
+            let rules = effective_registered_rules_cow(&pol);
             json_pretty(
                 "rules",
                 &json!({
@@ -161,10 +161,12 @@ pub(super) fn read_mcp_resource(
         "maint://config/schema" => json_pretty(
             "schema",
             &cli_schema_fn.map_or_else(
-                || json!({
-                    "ok": true,
-                    "tools": maint_core::project_mcp_tools(maint_core::McpToolProjection::OpenBusReadOnly),
-                }),
+                || {
+                    json!({
+                        "ok": true,
+                        "tools": maint_core::project_open_bus_tools_cached(),
+                    })
+                },
                 |f| f(None),
             ),
         ),
@@ -584,8 +586,11 @@ fn read_telemetry_resource(
                     "telemetry schema discovery is disabled in logging-policy".to_owned(),
                 ));
             }
-            let txt = maint_core::to_pretty_json(&build_telemetry_json_schema_2020_12())
-                .map_err(|e| (-32603, format!("serialize schema error: {e}")))?;
+            let txt = maint_analytics::telemetry_digest::telemetry_json_schema_2020_12_raw()
+                .map(|raw| raw.get().to_owned())
+                .unwrap_or_else(|| {
+                    maint_analytics::telemetry_digest::TELEMETRY_JSON_SCHEMA_2020_12_STR.to_owned()
+                });
             Ok(("application/schema+json".to_owned(), txt))
         }
         "maint://telemetry/endpoints" | "maint://telemetry/discovery" => {

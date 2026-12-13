@@ -29,6 +29,7 @@ pub use window::{bucket_key_for_dt, resolve_digest_window, ComputedWindowBounds}
 pub use wire_standards::{
     build_otlp_logs_json, build_otlp_metrics_json, build_telemetry_asyncapi_3_0,
     build_telemetry_asyncapi_3_0_with, build_telemetry_json_schema_2020_12, render_openmetrics_1_0,
+    telemetry_json_schema_2020_12_raw, TELEMETRY_JSON_SCHEMA_2020_12_STR,
 };
 
 #[cfg(test)]

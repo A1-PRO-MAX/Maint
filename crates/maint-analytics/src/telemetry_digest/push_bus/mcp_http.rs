@@ -17,9 +17,10 @@ use maint_core::config::TelemetryDigestCfg;
 use maint_core::{
     build_mcp_protocol_catalog_payload, canonical_open_bus_resource_templates,
     canonical_open_bus_resources, current_trace_context, dispatch_mcp_jsonrpc_with_ctx,
-    now_iso_utc, parse_maint_resource_uri, project_mcp_tools, redact_text_cow, rpc_err,
-    ExecutionContext, ExposurePolicy, ExposureTier, McpBackendEngine, McpToolCallErr,
-    McpToolCallResult, McpToolProjection, OutPaths, StreamFrameKind, StreamSink,
+    now_iso_utc_stack, parse_maint_resource_uri, project_open_bus_tools_arc,
+    project_open_bus_tools_cached, redact_text_cow, rpc_err, ExecutionContext, ExposurePolicy,
+    ExposureTier, McpBackendEngine, McpToolCallErr, McpToolCallResult, OutPaths, StreamFrameKind,
+    StreamSink,
 };
 use serde_json::{json, Value};
 use std::sync::atomic::AtomicBool;
@@ -664,7 +665,11 @@ impl McpBackendEngine for OpenBusMcpBackend<'_> {
     }
 
     fn list_tools(&mut self) -> Value {
-        project_mcp_tools(McpToolProjection::OpenBusReadOnly)
+        project_open_bus_tools_cached().clone()
+    }
+
+    fn list_tools_arc(&mut self) -> Option<Arc<Value>> {
+        Some(Arc::clone(project_open_bus_tools_arc()))
     }
 
     fn call_tool(&mut self, name: &str, args: &Value) -> McpToolCallResult {
@@ -784,7 +789,9 @@ pub(super) fn handle_mcp_http_post(
         live_ep,
         live_pipe,
     };
-    let resp_opt = dispatch_mcp_jsonrpc_with_ctx(&req, &mut backend, &mut ctx, &now_iso_utc());
+    let mut ts_buf = [0u8; 20];
+    let resp_opt =
+        dispatch_mcp_jsonrpc_with_ctx(&req, &mut backend, &mut ctx, now_iso_utc_stack(&mut ts_buf));
     drop(ctx);
 
     let Some(resp) = resp_opt else {

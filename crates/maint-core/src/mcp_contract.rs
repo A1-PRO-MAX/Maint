@@ -355,7 +355,43 @@ fn cached_base_tool_schema(raw: &str) -> Value {
     static STORAGE_POLICY: OnceLock<Value> = OnceLock::new();
     static CONTROL_PLANE: OnceLock<Value> = OnceLock::new();
     static EXTENSIONS: OnceLock<Value> = OnceLock::new();
-    let parse = || serde_json::from_str(raw).unwrap_or(Value::Null);
+    let parse = || {
+        let mut tool: Value = serde_json::from_str(raw).unwrap_or(Value::Null);
+        if let Some(obj) = tool.as_object_mut() {
+            obj.insert("annotations".to_owned(), mcp_ro_annotations());
+            let tname = obj
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            if let Some(entry) = mcp_catalog_entry(&tname) {
+                let default_transports: &[&str] = if entry.http_open_bus {
+                    &["stdio", "http"]
+                } else {
+                    &["stdio"]
+                };
+                obj.insert(
+                    "_meta".to_owned(),
+                    json!({
+                        "cluster": entry.cluster.as_str(),
+                        "tier": entry.tier,
+                        "minProfile": entry.min_profile,
+                        "actionSubgroups": entry.action_subgroups,
+                        "transports": default_transports,
+                    }),
+                );
+            }
+            if let Some(cached_out) = canonical_tool_output_schema_ref(&tname) {
+                obj.insert("outputSchema".to_owned(), cached_out.clone());
+            } else {
+                obj.insert(
+                    "outputSchema".to_owned(),
+                    canonical_tool_output_schema(&tname),
+                );
+            }
+        }
+        tool
+    };
     if std::ptr::eq(raw, SSOT_TOOL_MAINT_OBSERVE) {
         OBSERVE.get_or_init(parse).clone()
     } else if std::ptr::eq(raw, SSOT_TOOL_MAINT_TELEMETRY) {
@@ -381,40 +417,103 @@ fn build_projected_tool(
     transports_override: Option<&[&str]>,
 ) -> Value {
     let mut tool: Value = cached_base_tool_schema(raw);
+    if mut_ann.is_none()
+        && tier_override.is_none()
+        && action_subgroups_override.is_none()
+        && transports_override.is_none()
+    {
+        return tool;
+    }
     if let Some(obj) = tool.as_object_mut() {
-        let ann = match mut_ann {
-            Some((destructive, idempotent)) => mcp_mut_annotations(destructive, idempotent),
-            None => mcp_ro_annotations(),
-        };
-        obj.insert("annotations".to_owned(), ann);
-        let tname = obj
-            .get("name")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned();
-        if let Some(entry) = mcp_catalog_entry(&tname) {
-            let default_transports: &[&str] = if entry.http_open_bus {
-                &["stdio", "http"]
-            } else {
-                &["stdio"]
-            };
+        if let Some((destructive, idempotent)) = mut_ann {
             obj.insert(
-                "_meta".to_owned(),
-                json!({
-                    "cluster": entry.cluster.as_str(),
-                    "tier": tier_override.unwrap_or(entry.tier),
-                    "minProfile": entry.min_profile,
-                    "actionSubgroups": action_subgroups_override.unwrap_or(entry.action_subgroups),
-                    "transports": transports_override.unwrap_or(default_transports),
-                }),
+                "annotations".to_owned(),
+                mcp_mut_annotations(destructive, idempotent),
             );
         }
-        obj.insert(
-            "outputSchema".to_owned(),
-            canonical_tool_output_schema(&tname),
-        );
+        if tier_override.is_some()
+            || action_subgroups_override.is_some()
+            || transports_override.is_some()
+        {
+            if let Some(meta) = obj.get_mut("_meta").and_then(Value::as_object_mut) {
+                if let Some(tier) = tier_override {
+                    meta.insert("tier".to_owned(), Value::String(tier.to_owned()));
+                }
+                if let Some(sub) = action_subgroups_override {
+                    meta.insert("actionSubgroups".to_owned(), json!(sub));
+                }
+                if let Some(tr) = transports_override {
+                    meta.insert("transports".to_owned(), json!(tr));
+                }
+            }
+        }
     }
     tool
+}
+
+/// Cached `OnceLock<Arc<Value>>` projection for Open Bus T0 Read-Only `/mcp` tool list (zero per-call rebuild).
+#[must_use]
+pub fn project_open_bus_tools_arc() -> &'static std::sync::Arc<Value> {
+    static OPEN_BUS_TOOLS: std::sync::OnceLock<std::sync::Arc<Value>> = std::sync::OnceLock::new();
+    OPEN_BUS_TOOLS.get_or_init(|| {
+        let mut obs = build_projected_tool(
+            SSOT_TOOL_MAINT_OBSERVE,
+            None,
+            Some("T0_RO"),
+            Some(&["audit", "inspect"]),
+            Some(&["http"]),
+        );
+        patch_schema_prop(&mut obs, "action", "enum", json!(["audit", "inspect"]));
+        patch_schema_prop(
+            &mut obs,
+            "target",
+            "enum",
+            json!([
+                "telemetry_discovery",
+                "daemons",
+                "capabilities",
+                "logs_health",
+                "token_ledger"
+            ]),
+        );
+        patch_schema_prop(&mut obs, "cachedOnly", "default", Value::Bool(true));
+
+        let mut tel = build_projected_tool(
+            SSOT_TOOL_MAINT_TELEMETRY,
+            None,
+            Some("T0_RO"),
+            Some(&["digest", "gc", "memcache", "logs", "sessions"]),
+            Some(&["stdio", "http"]),
+        );
+        patch_schema_prop(&mut tel, "refresh", "enum", json!([false]));
+        patch_schema_prop(&mut tel, "push", "enum", json!([false]));
+
+        let mut cp = build_projected_tool(
+            SSOT_TOOL_MAINT_CONTROL_PLANE,
+            None,
+            Some("T0_RO"),
+            Some(&["config.domains", "config.get"]),
+            Some(&["stdio", "http"]),
+        );
+        patch_schema_prop(
+            &mut cp,
+            "action",
+            "enum",
+            json!(["config.domains", "config.get"]),
+        );
+        patch_schema_prop(&mut cp, "action", "default", json!("config.domains"));
+        if let Some(obj) = cp.get_mut("inputSchema").and_then(Value::as_object_mut) {
+            obj.insert("required".to_owned(), json!(["action"]));
+        }
+
+        std::sync::Arc::new(Value::Array(vec![tel, obs, cp]))
+    })
+}
+
+/// Cached `OnceLock<Value>` reference for Open Bus T0 Read-Only `/mcp` tool list (zero per-call rebuild).
+#[must_use]
+pub fn project_open_bus_tools_cached() -> &'static Value {
+    project_open_bus_tools_arc().as_ref()
 }
 
 /// Project canonical MCP tool definitions cleanly for either Stdio or Open Bus T0 Read-Only `/mcp`.
@@ -422,59 +521,7 @@ fn build_projected_tool(
 #[must_use]
 pub fn project_mcp_tools(projection: McpToolProjection<'_>) -> Value {
     match projection {
-        McpToolProjection::OpenBusReadOnly => {
-            let mut obs = build_projected_tool(
-                SSOT_TOOL_MAINT_OBSERVE,
-                None,
-                Some("T0_RO"),
-                Some(&["audit", "inspect"]),
-                Some(&["http"]),
-            );
-            patch_schema_prop(&mut obs, "action", "enum", json!(["audit", "inspect"]));
-            patch_schema_prop(
-                &mut obs,
-                "target",
-                "enum",
-                json!([
-                    "telemetry_discovery",
-                    "daemons",
-                    "capabilities",
-                    "logs_health",
-                    "token_ledger"
-                ]),
-            );
-            patch_schema_prop(&mut obs, "cachedOnly", "default", Value::Bool(true));
-
-            let mut tel = build_projected_tool(
-                SSOT_TOOL_MAINT_TELEMETRY,
-                None,
-                Some("T0_RO"),
-                Some(&["digest", "gc", "memcache", "logs", "sessions"]),
-                Some(&["stdio", "http"]),
-            );
-            patch_schema_prop(&mut tel, "refresh", "enum", json!([false]));
-            patch_schema_prop(&mut tel, "push", "enum", json!([false]));
-
-            let mut cp = build_projected_tool(
-                SSOT_TOOL_MAINT_CONTROL_PLANE,
-                None,
-                Some("T0_RO"),
-                Some(&["config.domains", "config.get"]),
-                Some(&["stdio", "http"]),
-            );
-            patch_schema_prop(
-                &mut cp,
-                "action",
-                "enum",
-                json!(["config.domains", "config.get"]),
-            );
-            patch_schema_prop(&mut cp, "action", "default", json!("config.domains"));
-            if let Some(obj) = cp.get_mut("inputSchema").and_then(Value::as_object_mut) {
-                obj.insert("required".to_owned(), json!(["action"]));
-            }
-
-            Value::Array(vec![tel, obs, cp])
-        }
+        McpToolProjection::OpenBusReadOnly => project_open_bus_tools_cached().clone(),
         McpToolProjection::Stdio {
             is_core_profile,
             expose_mutations,
@@ -1049,9 +1096,39 @@ pub fn build_output_schema(fields: &[(&str, &str)], required: &[&str]) -> Value 
     })
 }
 
+fn canonical_tool_output_schema_ref(name: &str) -> Option<&'static Value> {
+    use std::sync::OnceLock;
+    static OBS: OnceLock<Value> = OnceLock::new();
+    static TEL: OnceLock<Value> = OnceLock::new();
+    static REM: OnceLock<Value> = OnceLock::new();
+    static STO: OnceLock<Value> = OnceLock::new();
+    static CP: OnceLock<Value> = OnceLock::new();
+    static EXT: OnceLock<Value> = OnceLock::new();
+    match name {
+        "maint_observe" => Some(OBS.get_or_init(|| canonical_tool_output_schema_uncached(name))),
+        "maint_telemetry" => Some(TEL.get_or_init(|| canonical_tool_output_schema_uncached(name))),
+        "maint_remediate" => Some(REM.get_or_init(|| canonical_tool_output_schema_uncached(name))),
+        "maint_storage_policy" => {
+            Some(STO.get_or_init(|| canonical_tool_output_schema_uncached(name)))
+        }
+        "maint_control_plane" => {
+            Some(CP.get_or_init(|| canonical_tool_output_schema_uncached(name)))
+        }
+        "maint_extensions" => Some(EXT.get_or_init(|| canonical_tool_output_schema_uncached(name))),
+        _ => None,
+    }
+}
+
 /// Canonical shared `outputSchema` for any of the 6 physical cluster `maint_*` tools (used by both stdio & HTTP `/mcp`).
 #[must_use]
 pub fn canonical_tool_output_schema(name: &str) -> Value {
+    match canonical_tool_output_schema_ref(name) {
+        Some(v) => v.clone(),
+        None => canonical_tool_output_schema_uncached(name),
+    }
+}
+
+fn canonical_tool_output_schema_uncached(name: &str) -> Value {
     match name {
         "maint_observe" => build_output_schema(
             &[
@@ -1332,6 +1409,50 @@ pub fn negotiate_mcp_protocol_version(requested: &str) -> &'static str {
         .unwrap_or(SUPPORTED_MCP_VERSIONS[0])
 }
 
+/// Filter and optionally compact a borrowed MCP `tools/list` array without cloning excluded tools or stripped schemas.
+pub fn filter_mcp_tools_ref(
+    tools: &Value,
+    cluster: Option<&str>,
+    compact: bool,
+) -> std::result::Result<Value, String> {
+    if let Some(c) = cluster {
+        if !ALL_MCP_CLUSTERS.iter().any(|k| k.as_str() == c) {
+            return Err(format!(
+                "unknown MCP cluster `{c}` (expected: observe, telemetry, remediate, storage_policy, control_plane, extensions)"
+            ));
+        }
+    }
+    if cluster.is_none() && !compact {
+        return Ok(tools.clone());
+    }
+    let Value::Array(items) = tools else {
+        return Ok(tools.clone());
+    };
+    let mut out = Vec::with_capacity(if cluster.is_some() { 1 } else { items.len() });
+    for item in items {
+        if let Some(target_cluster) = cluster {
+            let item_cluster = item.pointer("/_meta/cluster").and_then(Value::as_str);
+            if item_cluster != Some(target_cluster) {
+                continue;
+            }
+        }
+        if compact {
+            if let Some(obj) = item.as_object() {
+                let mut compact_obj = serde_json::Map::with_capacity(obj.len());
+                for (k, v) in obj {
+                    if k != "inputSchema" && k != "outputSchema" {
+                        compact_obj.insert(k.clone(), v.clone());
+                    }
+                }
+                out.push(Value::Object(compact_obj));
+                continue;
+            }
+        }
+        out.push(item.clone());
+    }
+    Ok(Value::Array(out))
+}
+
 /// Filter and optionally compact an MCP `tools/list` array for progressive token-light discovery.
 pub fn filter_mcp_tools(
     tools: Value,
@@ -1344,6 +1465,9 @@ pub fn filter_mcp_tools(
                 "unknown MCP cluster `{c}` (expected: observe, telemetry, remediate, storage_policy, control_plane, extensions)"
             ));
         }
+    }
+    if cluster.is_none() && !compact {
+        return Ok(tools);
     }
     let Value::Array(items) = tools else {
         return Ok(tools);
@@ -1442,6 +1566,9 @@ pub trait McpBackendEngine {
         Ok(())
     }
     fn list_tools(&mut self) -> Value;
+    fn list_tools_arc(&mut self) -> Option<std::sync::Arc<Value>> {
+        None
+    }
     fn call_tool(&mut self, name: &str, args: &Value) -> McpToolCallResult;
     fn call_tool_with_ctx(
         &mut self,
@@ -1528,8 +1655,12 @@ pub fn dispatch_mcp_jsonrpc_with_ctx(
                 .get("compact")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            let tools = backend.list_tools();
-            match filter_mcp_tools(tools, cluster, compact) {
+            let filtered_res = if let Some(arc_tools) = backend.list_tools_arc() {
+                filter_mcp_tools_ref(&arc_tools, cluster, compact)
+            } else {
+                filter_mcp_tools(backend.list_tools(), cluster, compact)
+            };
+            match filtered_res {
                 Ok(filtered) => rpc_ok(id, json!({ "tools": filtered })),
                 Err(msg) => rpc_err(id, -32602, &msg),
             }

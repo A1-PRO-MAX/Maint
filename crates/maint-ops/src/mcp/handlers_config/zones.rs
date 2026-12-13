@@ -39,7 +39,7 @@ pub(crate) fn handle_maint_storage_policy(
     match action {
         "list" => {
             let zones = effective_recognition_zones(&current_pol);
-            let rules = effective_registered_rules(&current_pol);
+            let rules = effective_registered_rules_cow(&current_pol);
             Ok(json!({
                 "ok": true,
                 "customZones": current_pol.registered_zones,

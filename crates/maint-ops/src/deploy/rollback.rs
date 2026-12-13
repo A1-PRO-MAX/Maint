@@ -258,16 +258,54 @@ pub fn run_deploy_rollback(
         });
     }
 
-    let needs_uac = plan.restart_daemons || !is_dir_writable_probe(target_home);
     let timeout_sec = pol_cfg.deploy_pipeline.resolved_uac_timeout_sec();
     let shadow_hint = pol_cfg
         .deploy_pipeline
         .use_shadow_uac_worker
         .then_some(backup_maint.as_path());
+    finish_rollback_execution(RollbackFinishArgs {
+        target_home,
+        out_dir_override,
+        last_good_dir: &last_good_dir,
+        op_id: &op_id,
+        stamp: &stamp,
+        has_resident_daemons,
+        timeout_sec,
+        shadow_hint,
+        plan,
+    })
+}
+
+struct RollbackFinishArgs<'a> {
+    target_home: &'a Path,
+    out_dir_override: Option<&'a Path>,
+    last_good_dir: &'a Path,
+    op_id: &'a str,
+    stamp: &'a str,
+    has_resident_daemons: bool,
+    timeout_sec: u32,
+    shadow_hint: Option<&'a Path>,
+    plan: UacPlan,
+}
+
+#[inline(never)]
+fn finish_rollback_execution(args: RollbackFinishArgs<'_>) -> anyhow::Result<DeployReport> {
+    let RollbackFinishArgs {
+        target_home,
+        out_dir_override,
+        last_good_dir,
+        op_id,
+        stamp,
+        has_resident_daemons,
+        timeout_sec,
+        shadow_hint,
+        plan,
+    } = args;
+    let needs_uac = plan.restart_daemons || !is_dir_writable_probe(target_home);
     let uac = execute_staged_uac_plan(
         &plan,
         "maint_uac_rollback",
-        &stamp,
+        stamp,
         needs_uac,
         timeout_sec,
         shadow_hint,

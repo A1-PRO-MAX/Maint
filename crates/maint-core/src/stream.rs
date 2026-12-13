@@ -1,10 +1,12 @@
 //! Canonical NDJSON/JSONL streaming frame contract (`maint.stream.v1`) and backpressure-aware sink abstraction.
 
 use crate::error::{MaintError, MaintErrorEnvelope, Result};
-use crate::math::now_iso_utc;
-use crate::redaction::{redact_json_value, redact_text_cow};
+#[cfg(any(test, feature = "testing"))]
+use crate::redaction::redact_json_value;
+use crate::redaction::{is_sensitive_json_key, json_bytes_need_dom_redaction, redact_text_cow};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::borrow::Cow;
 use std::io::{BufWriter, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -59,6 +61,18 @@ pub trait StreamSink {
     /// Emit a single frame payload. Implementations should fail gracefully or flush periodically.
     fn emit_frame_value(&mut self, kind: StreamFrameKind, payload: &Value) -> Result<()>;
 
+    /// Return `true` when the sink can directly consume serialized JSON slices without intermediate [`Value`] DOM.
+    #[inline]
+    fn supports_raw_json(&self) -> bool {
+        false
+    }
+
+    /// Emit a pre-serialized UTF-8 JSON payload directly without forcing intermediate [`Value`] allocation.
+    fn emit_raw_json_slice(&mut self, kind: StreamFrameKind, raw_json: &[u8]) -> Result<()> {
+        let val: Value = serde_json::from_slice(raw_json)?;
+        self.emit_frame_value(kind, &val)
+    }
+
     /// Check cooperative cancellation requested by an upper-layer transport (e.g., MCP `notifications/cancelled`).
     #[inline]
     fn should_cancel(&self) -> bool {
@@ -72,6 +86,12 @@ pub fn emit_typed_frame<S: StreamSink + ?Sized, T: Serialize>(
     kind: StreamFrameKind,
     payload: &T,
 ) -> Result<()> {
+    if sink.supports_raw_json() {
+        let mut buf = crate::pool::global_io_buffer_pool().acquire();
+        buf.clear();
+        serde_json::to_writer(&mut *buf, payload)?;
+        return sink.emit_raw_json_slice(kind, &buf);
+    }
     let val = serde_json::to_value(payload)?;
     sink.emit_frame_value(kind, &val)
 }
@@ -94,6 +114,47 @@ pub fn emit_stream_envelope<S: StreamSink + ?Sized>(
     emit_typed_frame(sink, StreamFrameKind::Error, &env)
 }
 
+struct RedactedJsonValue<'a>(&'a Value);
+
+impl Serialize for RedactedJsonValue<'_> {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        match self.0 {
+            Value::String(s) => match redact_text_cow(s) {
+                Cow::Borrowed(b) => serializer.serialize_str(b),
+                Cow::Owned(o) => serializer.serialize_str(&o),
+            },
+            Value::Array(arr) => {
+                use serde::ser::SerializeSeq;
+                let mut seq = serializer.serialize_seq(Some(arr.len()))?;
+                for item in arr {
+                    seq.serialize_element(&RedactedJsonValue(item))?;
+                }
+                seq.end()
+            }
+            Value::Object(map) => {
+                use serde::ser::SerializeMap;
+                let mut m = serializer.serialize_map(Some(map.len()))?;
+                for (k, v) in map {
+                    if is_sensitive_json_key(k) {
+                        if let Value::String(s) = v {
+                            if !s.is_empty() {
+                                m.serialize_entry(k, "***")?;
+                                continue;
+                            }
+                        }
+                    }
+                    m.serialize_entry(k, &RedactedJsonValue(v))?;
+                }
+                m.end()
+            }
+            other => other.serialize(serializer),
+        }
+    }
+}
+
 /// Format a [`StreamFrameKind`] + JSON payload into a single redacted `maint.stream.v1` NDJSON line (trailing `\n`).
 pub fn format_ndjson_frame_redacted(
     kind: StreamFrameKind,
@@ -102,27 +163,27 @@ pub fn format_ndjson_frame_redacted(
     payload: &Value,
     redact: bool,
 ) -> Result<String> {
-    let ts = now_iso_utc();
-    let owned_redacted;
-    let payload_ref = if redact || kind == StreamFrameKind::Error {
-        owned_redacted = {
-            let mut v = payload.clone();
-            redact_json_value(&mut v);
-            v
-        };
-        &owned_redacted
+    let mut ts_buf = [0u8; 20];
+    let ts = crate::now_iso_utc_stack(&mut ts_buf);
+    let mut line = if redact || kind == StreamFrameKind::Error {
+        serde_json::to_string(&NdjsonFrameV1 {
+            schema: STREAM_SCHEMA_V1,
+            frame: kind,
+            seq,
+            ts,
+            op_id,
+            payload: &RedactedJsonValue(payload),
+        })?
     } else {
-        payload
+        serde_json::to_string(&NdjsonFrameV1 {
+            schema: STREAM_SCHEMA_V1,
+            frame: kind,
+            seq,
+            ts,
+            op_id,
+            payload,
+        })?
     };
-    let frame = NdjsonFrameV1 {
-        schema: STREAM_SCHEMA_V1,
-        frame: kind,
-        seq,
-        ts: &ts,
-        op_id,
-        payload: payload_ref,
-    };
-    let mut line = serde_json::to_string(&frame)?;
     line.push('\n');
     Ok(line)
 }
@@ -196,6 +257,20 @@ impl<W: Write> NdjsonWriterSink<W> {
     }
 }
 
+impl<W: Write> NdjsonWriterSink<W> {
+    fn maybe_flush(&mut self, kind: StreamFrameKind, seq: u64) -> Result<()> {
+        if matches!(
+            kind,
+            StreamFrameKind::Meta | StreamFrameKind::Summary | StreamFrameKind::Error
+        ) || seq.is_multiple_of(self.flush_every_n)
+            || self.last_flush.elapsed() >= self.flush_interval
+        {
+            self.flush()?;
+        }
+        Ok(())
+    }
+}
+
 impl<W: Write> StreamSink for NdjsonWriterSink<W> {
     fn op_id(&self) -> &str {
         &self.op_id
@@ -206,20 +281,65 @@ impl<W: Write> StreamSink for NdjsonWriterSink<W> {
         self.seq
     }
 
+    #[inline]
+    fn supports_raw_json(&self) -> bool {
+        true
+    }
+
+    fn emit_raw_json_slice(&mut self, kind: StreamFrameKind, raw_json: &[u8]) -> Result<()> {
+        let need_dom = (self.redact_payloads || kind == StreamFrameKind::Error)
+            && json_bytes_need_dom_redaction(raw_json);
+        if !need_dom {
+            if let Ok(raw_str) = std::str::from_utf8(raw_json) {
+                if let Ok(raw_val) = serde_json::from_str::<&serde_json::value::RawValue>(raw_str) {
+                    let seq = self.next_seq();
+                    let mut ts_buf = [0u8; 20];
+                    let ts = crate::now_iso_utc_stack(&mut ts_buf);
+                    let frame = NdjsonFrameV1 {
+                        schema: STREAM_SCHEMA_V1,
+                        frame: kind,
+                        seq,
+                        ts,
+                        op_id: &self.op_id,
+                        payload: raw_val,
+                    };
+                    serde_json::to_writer(&mut self.writer, &frame)?;
+                    self.writer.write_all(b"\n")?;
+                    return self.maybe_flush(kind, seq);
+                }
+            }
+        }
+        let val: Value = serde_json::from_slice(raw_json)?;
+        self.emit_frame_value(kind, &val)
+    }
+
     fn emit_frame_value(&mut self, kind: StreamFrameKind, payload: &Value) -> Result<()> {
         let seq = self.next_seq();
-        let line =
-            format_ndjson_frame_redacted(kind, seq, &self.op_id, payload, self.redact_payloads)?;
-        self.writer.write_all(line.as_bytes())?;
-        if matches!(
-            kind,
-            StreamFrameKind::Meta | StreamFrameKind::Summary | StreamFrameKind::Error
-        ) || seq.is_multiple_of(self.flush_every_n)
-            || self.last_flush.elapsed() >= self.flush_interval
-        {
-            self.flush()?;
+        let mut ts_buf = [0u8; 20];
+        let ts = crate::now_iso_utc_stack(&mut ts_buf);
+        if self.redact_payloads || kind == StreamFrameKind::Error {
+            let frame = NdjsonFrameV1 {
+                schema: STREAM_SCHEMA_V1,
+                frame: kind,
+                seq,
+                ts,
+                op_id: &self.op_id,
+                payload: &RedactedJsonValue(payload),
+            };
+            serde_json::to_writer(&mut self.writer, &frame)?;
+        } else {
+            let frame = NdjsonFrameV1 {
+                schema: STREAM_SCHEMA_V1,
+                frame: kind,
+                seq,
+                ts,
+                op_id: &self.op_id,
+                payload,
+            };
+            serde_json::to_writer(&mut self.writer, &frame)?;
         }
-        Ok(())
+        self.writer.write_all(b"\n")?;
+        self.maybe_flush(kind, seq)
     }
 
     fn should_cancel(&self) -> bool {
@@ -277,7 +397,7 @@ impl StreamSink for VecStreamSink {
             schema: STREAM_SCHEMA_V1.to_owned(),
             frame: kind,
             seq,
-            ts: now_iso_utc(),
+            ts: crate::now_iso_utc(),
             op_id: self.op_id.clone(),
             payload: clean,
         });

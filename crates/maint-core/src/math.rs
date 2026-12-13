@@ -40,6 +40,13 @@ pub fn now_iso_utc() -> String {
     UtcTimestamp::now().to_iso_z()
 }
 
+/// Format current UTC timestamp into a caller-provided 20-byte stack buffer (`YYYY-MM-DDTHH:MM:SSZ`).
+#[inline]
+#[must_use]
+pub fn now_iso_utc_stack(buf: &mut [u8; 20]) -> &str {
+    UtcTimestamp::now().format_iso_z_stack(buf)
+}
+
 /// Zero-allocation ASCII `8-4-4-4-12` UUID/GUID validator shared across cleaners and session scanners.
 #[inline]
 #[must_use]

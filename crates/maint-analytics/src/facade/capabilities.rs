@@ -1,5 +1,5 @@
 #[cfg(feature = "full-scanners")]
-use crate::clean_catalog::{effective_recognition_zones, effective_registered_rules};
+use crate::clean_catalog::{effective_recognition_zones, effective_registered_rules_cow};
 #[cfg(feature = "full-scanners")]
 use crate::discovery::probe_capabilities;
 use crate::discovery::resolve_effective_adapters_for_home;
@@ -77,21 +77,21 @@ pub fn build_capabilities_payload(input: &CapabilitiesInput<'_>) -> Value {
     )
     .len();
     #[cfg(feature = "full-scanners")]
-    let (effective_zones, effective_rules, autogc_rule_count) = (
-        policy_opt
-            .as_deref()
-            .map(effective_recognition_zones)
-            .unwrap_or_else(|| maint_core::rules::builtin_recognition_zones(&Default::default())),
-        policy_opt
-            .as_deref()
-            .map(effective_registered_rules)
-            .unwrap_or_else(crate::clean_catalog::builtin_registered_rules),
+    let (effective_zone_count, effective_rule_count, autogc_rule_count) = (
+        policy_opt.as_deref().map_or_else(
+            || maint_core::rules::builtin_recognition_zones(&Default::default()).len(),
+            |p| effective_recognition_zones(p).len(),
+        ),
+        policy_opt.as_deref().map_or_else(
+            || crate::clean_catalog::builtin_registered_rules_slice().len(),
+            |p| effective_registered_rules_cow(p).len(),
+        ),
         crate::autogc::AUTOGC_RULES.len(),
     );
     #[cfg(not(feature = "full-scanners"))]
-    let (effective_zones, effective_rules, autogc_rule_count) = (
-        maint_core::rules::builtin_recognition_zones(&Default::default()),
-        Vec::<maint_core::rules::RegisteredRuleSpec>::new(),
+    let (effective_zone_count, effective_rule_count, autogc_rule_count) = (
+        maint_core::rules::builtin_recognition_zones(&Default::default()).len(),
+        0usize,
         0usize,
     );
     let exe_str = std::env::current_exe()
@@ -176,8 +176,8 @@ pub fn build_capabilities_payload(input: &CapabilitiesInput<'_>) -> Value {
             "cleanupRuleCount": cleanup_rule_count,
             "autogcRuleCount": autogc_rule_count,
             "activeAgentAdapters": adapter_count,
-            "recognitionZoneCount": effective_zones.len(),
-            "registeredRuleCount": effective_rules.len(),
+            "recognitionZoneCount": effective_zone_count,
+            "registeredRuleCount": effective_rule_count,
         },
         "protocol": {
             "formats": ["json", "jsonl", "md", "human"],

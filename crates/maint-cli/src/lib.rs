@@ -15,6 +15,7 @@ use protocol::{
 };
 
 pub fn run_cli_entrypoint() -> i32 {
+    maint_core::trace_chrome_scope!("cli.entrypoint", "cli");
     enable_utf8_console();
     enable_ctrl_c_handler();
     let raw_args: Vec<String> = std::env::args().collect();

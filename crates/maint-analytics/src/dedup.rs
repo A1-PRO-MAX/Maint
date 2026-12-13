@@ -199,27 +199,60 @@ fn hash32_to_hex(h: &[u8; 32]) -> String {
     String::from_utf8(out).unwrap_or_default()
 }
 
-/// Sorted fixed-stride `MDED05` index supporting $O(\log N)$ binary search with zero heap `String` keys.
+/// Sorted fixed-stride `MDED05` index with 256-bucket prefix directory supporting narrowed $O(\log N)$ lookup.
 #[doc(hidden)]
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct EdgeCacheIndex {
     records: Vec<EdgeCacheRecord>,
+    bucket_bounds: [u32; 257],
+}
+
+impl Default for EdgeCacheIndex {
+    fn default() -> Self {
+        Self {
+            records: Vec::new(),
+            bucket_bounds: [0; 257],
+        }
+    }
+}
+
+fn build_edge_bucket_bounds(records: &[EdgeCacheRecord]) -> [u32; 257] {
+    let mut bounds = [0u32; 257];
+    let mut counts = [0u32; 256];
+    for r in records {
+        counts[usize::from(r.path_hash128[0])] += 1;
+    }
+    let mut acc = 0u32;
+    for b in 0..256 {
+        bounds[b] = acc;
+        acc = acc.saturating_add(counts[b]);
+    }
+    bounds[256] = acc;
+    bounds
 }
 
 impl EdgeCacheIndex {
     #[must_use]
     pub fn from_records(records: Vec<EdgeCacheRecord>) -> Self {
-        Self { records }
+        let bucket_bounds = build_edge_bucket_bounds(&records);
+        Self {
+            records,
+            bucket_bounds,
+        }
     }
 
     #[inline]
     #[must_use]
     pub fn lookup(&self, key: [u8; 16]) -> Option<(u64, i64, [u8; 32])> {
-        self.records
+        let b = usize::from(key[0]);
+        let lo = self.bucket_bounds[b] as usize;
+        let hi = self.bucket_bounds[b + 1] as usize;
+        let slice = self.records.get(lo..hi)?;
+        slice
             .binary_search_by_key(&key, |r| r.path_hash128)
             .ok()
-            .map(|idx| {
-                let r = &self.records[idx];
+            .map(|rel| {
+                let r = &slice[rel];
                 (r.len, r.mtime_ft, r.edge_blake3)
             })
     }
@@ -291,7 +324,7 @@ fn load_edge_cache(dir: Option<&Path>) -> EdgeCacheIndex {
         records.sort_unstable_by_key(|r| r.path_hash128);
         records.dedup_by_key(|r| r.path_hash128);
     }
-    EdgeCacheIndex { records }
+    EdgeCacheIndex::from_records(records)
 }
 
 fn save_edge_cache(

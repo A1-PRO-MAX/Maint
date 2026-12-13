@@ -545,6 +545,26 @@ impl KernelEntryRef<'_> {
         }
         h ^ ((self.parent_dir.as_os_str().len() as u64) << 40)
     }
+
+    /// Materialize the parent directory [`PathBuf`] from `parent_wide` (used on match when `NEEDS_PARENT_DIR = false`).
+    #[inline]
+    #[must_use]
+    pub fn materialize_parent_dir(&self) -> PathBuf {
+        if !self.parent_dir.as_os_str().is_empty() {
+            return self.parent_dir.to_path_buf();
+        }
+        wide_to_display_path(self.parent_wide, false)
+    }
+
+    /// Materialize the full child path [`PathBuf`] (`parent_wide \ name_u16`) only when needed on a hit.
+    #[inline]
+    #[must_use]
+    pub fn materialize_child_path(&self) -> PathBuf {
+        use std::os::windows::ffi::OsStringExt as _;
+        let mut p = self.materialize_parent_dir();
+        p.push(std::ffi::OsString::from_wide(self.name_u16));
+        p
+    }
 }
 
 /// Zero-cost monomorphizable visitor sink for [`walk_kernel_tree_with`].

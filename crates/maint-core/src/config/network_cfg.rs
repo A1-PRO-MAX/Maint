@@ -491,25 +491,28 @@ pub struct PortClassification {
 pub fn detect_proxy_stack_for_process(
     proc_name: &str,
 ) -> Option<&'static crate::config::catalog::KnownProxyStackSpec> {
-    let low = proc_name.trim().to_ascii_lowercase();
-    if low.is_empty() {
+    let trimmed = proc_name.trim();
+    if trimmed.is_empty() {
         return None;
     }
     crate::config::catalog::KNOWN_PROXY_STACK_SPECS
         .iter()
-        .find(|spec| spec.process_names.iter().any(|p| low.contains(p)))
+        .find(|spec| {
+            spec.process_names
+                .iter()
+                .any(|p| crate::sync::contains_ignore_ascii_case(trimmed, p))
+        })
 }
 
 fn classify_port_app_rules_and_fallback(
     overrides: Option<&crate::config::CatalogOverridesDoc>,
     port: u16,
-    low: &str,
+    proc_trimmed: &str,
 ) -> PortClassification {
     if let Some(ov) = overrides {
         for rule in &ov.port_app_rules {
-            if !rule.process_substr.trim().is_empty()
-                && low.contains(&rule.process_substr.trim().to_ascii_lowercase())
-            {
+            let sub = rule.process_substr.trim();
+            if !sub.is_empty() && crate::sync::contains_ignore_ascii_case(proc_trimmed, sub) {
                 return PortClassification {
                     category: PortAppCategory::from_label(&rule.category_id),
                     band_id: "localServices",
@@ -521,7 +524,7 @@ fn classify_port_app_rules_and_fallback(
         }
     }
     for rule in crate::config::catalog::KNOWN_PORT_APP_RULES {
-        if low.contains(rule.process_substr) {
+        if crate::sync::contains_ignore_ascii_case(proc_trimmed, rule.process_substr) {
             return PortClassification {
                 category: PortAppCategory::from_label(rule.category_id),
                 band_id: rule.band_id,
@@ -570,7 +573,6 @@ pub fn detect_proxy_stack_for_process_with_overrides<'a>(
     if trimmed.is_empty() {
         return None;
     }
-    let low = trimmed.to_ascii_lowercase();
     if let Some(ref ps) = overrides.proxy_stacks {
         for spec in &ps.stacks {
             let disabled = ps
@@ -578,10 +580,10 @@ pub fn detect_proxy_stack_for_process_with_overrides<'a>(
                 .iter()
                 .any(|d| d.eq_ignore_ascii_case(spec.id.trim()));
             if !disabled
-                && spec
-                    .process_names
-                    .iter()
-                    .any(|p| !p.trim().is_empty() && low.contains(&p.trim().to_ascii_lowercase()))
+                && spec.process_names.iter().any(|p| {
+                    let pt = p.trim();
+                    !pt.is_empty() && crate::sync::contains_ignore_ascii_case(trimmed, pt)
+                })
             {
                 let proto = if spec.default_protocol.trim().is_empty() {
                     "tcp"
@@ -602,7 +604,11 @@ pub fn detect_proxy_stack_for_process_with_overrides<'a>(
                 continue;
             }
         }
-        if spec.process_names.iter().any(|p| low.contains(p)) {
+        if spec
+            .process_names
+            .iter()
+            .any(|p| crate::sync::contains_ignore_ascii_case(trimmed, p))
+        {
             return Some((spec.id, spec.label, spec.is_bridge, spec.default_protocol));
         }
     }
@@ -641,8 +647,7 @@ pub fn classify_observed_listener_with_overrides(
             proxy_stack_label: None,
         };
     }
-    let low = proc_name.trim().to_ascii_lowercase();
-    classify_port_app_rules_and_fallback(Some(overrides), port, &low)
+    classify_port_app_rules_and_fallback(Some(overrides), port, proc_name.trim())
 }
 
 /// Classify an observed host listener into a normalized domain category, band, and protocol.
@@ -652,11 +657,15 @@ pub fn classify_observed_listener(
     proc_name: &str,
     _exposure: &str,
 ) -> PortClassification {
-    let low = proc_name.trim().to_ascii_lowercase();
-    if !low.is_empty() {
+    let trimmed = proc_name.trim();
+    if !trimmed.is_empty() {
         if let Some(spec) = crate::config::catalog::KNOWN_PROXY_STACK_SPECS
             .iter()
-            .find(|spec| spec.process_names.iter().any(|p| low.contains(p)))
+            .find(|spec| {
+                spec.process_names
+                    .iter()
+                    .any(|p| crate::sync::contains_ignore_ascii_case(trimmed, p))
+            })
         {
             let cat = if spec.is_bridge {
                 PortAppCategory::ProxyRelay
@@ -672,7 +681,7 @@ pub fn classify_observed_listener(
             };
         }
     }
-    classify_port_app_rules_and_fallback(None, port, &low)
+    classify_port_app_rules_and_fallback(None, port, trimmed)
 }
 
 /// Canonical entry inside [`NormalizedPortMap`].
@@ -725,7 +734,8 @@ pub struct NormalizedPortSummary {
 /// while grouping entries deterministically by domain category and protocol.
 #[derive(Debug, Clone)]
 pub struct NormalizedPortMap {
-    slots: Vec<Option<u16>>,
+    /// Sorted `(port, entry_idx)` index (L1-resident, eliminates 262 KiB dense allocation).
+    port_slots: Vec<(u16, u16)>,
     entries: Vec<NormalizedPortEntry>,
     by_category: BTreeMap<PortAppCategory, Vec<u16>>,
     detected_proxies: Vec<DetectedProxyEndpoint>,
@@ -757,8 +767,8 @@ impl NormalizedPortMap {
                 .to_owned()
         };
         let match_override_rule = |proc_name: &str| -> Option<(PortAppCategory, String, String)> {
-            let low = proc_name.trim().to_ascii_lowercase();
-            if low.is_empty() {
+            let trimmed = proc_name.trim();
+            if trimmed.is_empty() {
                 return None;
             }
             let extra_iter = cfg
@@ -766,8 +776,8 @@ impl NormalizedPortMap {
                 .flat_map(|c| c.app_rules.iter())
                 .chain(overrides.into_iter().flat_map(|o| o.port_app_rules.iter()));
             for rule in extra_iter {
-                let sub = rule.process_substr.trim().to_ascii_lowercase();
-                if !sub.is_empty() && low.contains(&sub) {
+                let sub = rule.process_substr.trim();
+                if !sub.is_empty() && crate::sync::contains_ignore_ascii_case(trimmed, sub) {
                     let cat = PortAppCategory::from_label(&rule.category_id);
                     let band = if rule.band_id.trim().is_empty() {
                         cat.band_id().to_owned()
@@ -785,15 +795,15 @@ impl NormalizedPortMap {
             None
         };
         let match_proxy_stack = |proc_name: &str| -> Option<(String, String, String, bool)> {
-            let low = proc_name.trim().to_ascii_lowercase();
-            if low.is_empty() {
+            let trimmed = proc_name.trim();
+            if trimmed.is_empty() {
                 return None;
             }
             if let Some(ps) = overrides.and_then(|o| o.proxy_stacks.as_ref()) {
                 for st in &ps.stacks {
                     if st.process_names.iter().any(|p| {
-                        let pl = p.trim().to_ascii_lowercase();
-                        !pl.is_empty() && low.contains(&pl)
+                        let pl = p.trim();
+                        !pl.is_empty() && crate::sync::contains_ignore_ascii_case(trimmed, pl)
                     }) {
                         return Some((
                             st.id.clone(),
@@ -1003,12 +1013,12 @@ impl NormalizedPortMap {
         // Cap cleanly at u16::MAX so slot index conversion never truncates.
         entries.truncate(usize::from(u16::MAX));
 
-        let mut slots = vec![None; 65_536];
+        let mut port_slots: Vec<(u16, u16)> = Vec::with_capacity(entries.len());
         let mut by_category: BTreeMap<PortAppCategory, Vec<u16>> = BTreeMap::new();
         let mut detected_proxies = Vec::new();
         for (idx, entry) in entries.iter().enumerate() {
             if let Ok(idx_u16) = u16::try_from(idx) {
-                slots[usize::from(entry.port)] = Some(idx_u16);
+                port_slots.push((entry.port, idx_u16));
                 by_category.entry(entry.category).or_default().push(idx_u16);
             }
             if let Some((id, label, _, is_bridge)) = match_proxy_stack(&entry.process) {
@@ -1023,19 +1033,24 @@ impl NormalizedPortMap {
                 });
             }
         }
+        port_slots.sort_unstable_by_key(|&(p, _)| p);
 
         Self {
-            slots,
+            port_slots,
             entries,
             by_category,
             detected_proxies,
         }
     }
 
-    /// Strict O(1) lookup by numeric port.
+    /// Lookup entry by numeric port via compact sorted binary search.
     #[must_use]
     pub fn lookup(&self, port: u16) -> Option<&NormalizedPortEntry> {
-        let idx = self.slots.get(usize::from(port)).copied().flatten()?;
+        let pos = self
+            .port_slots
+            .binary_search_by_key(&port, |&(p, _)| p)
+            .ok()?;
+        let (_, idx) = self.port_slots[pos];
         self.entries.get(usize::from(idx))
     }
 

@@ -142,6 +142,20 @@ pub(crate) fn run_cli(cli: Box<Cli>) -> anyhow::Result<i32> {
     let g_approve = cli.approve && !g_dry;
     let g_quiet = cli.quiet;
 
+    let run_ctx = CmdRunCtx {
+        main_dir,
+        out_dir: &out_dir,
+        out_dir_override: cli.out_dir.as_deref(),
+        home: &home,
+        g_fmt,
+        out_fmt,
+        g_agent,
+        g_stream,
+        g_dry,
+        g_approve,
+        g_quiet,
+    };
+
     match cli.cmd {
         Cmd::Init {
             discover,
@@ -235,73 +249,7 @@ pub(crate) fn run_cli(cli: Box<Cli>) -> anyhow::Result<i32> {
         Cmd::Zones { action } => {
             crate::agent_ops::cmd_zones(action, main_dir, g_dry, g_approve, g_fmt, g_agent)
         }
-        Cmd::Companion { action } => {
-            use crate::cli_args::CompanionCmd;
-            use maint_ops::companion::{execute_companion_report, CompanionOp};
-            let op = match action {
-                CompanionCmd::Status { id, no_liveness } => CompanionOp::Status { id, no_liveness },
-                CompanionCmd::Register {
-                    spec_json,
-                    spec_file,
-                    user_scope,
-                    optional,
-                    owner,
-                    log_component,
-                } => CompanionOp::Register {
-                    spec_json,
-                    spec_file,
-                    user_scope,
-                    optional,
-                    owner,
-                    log_component,
-                },
-                CompanionCmd::Remove { id, user_scope } => CompanionOp::Remove { id, user_scope },
-                CompanionCmd::Logs {
-                    id,
-                    lines,
-                    include_app_logs,
-                    cluster_errors,
-                    prune_app_logs,
-                } => CompanionOp::Logs {
-                    id,
-                    lines,
-                    include_app_logs,
-                    cluster_errors,
-                    prune_app_logs,
-                },
-                CompanionCmd::Pause {
-                    id,
-                    ttl_sec,
-                    reason,
-                } => CompanionOp::Pause {
-                    id,
-                    ttl_sec,
-                    reason,
-                },
-                CompanionCmd::Resume { id } => CompanionOp::Resume { id },
-                CompanionCmd::Sync {
-                    id,
-                    wait_sec,
-                    stop_if_dep_down,
-                } => CompanionOp::Sync {
-                    id,
-                    wait_sec,
-                    stop_if_dep_down,
-                },
-                CompanionCmd::Stop { id } => CompanionOp::Stop { id },
-                CompanionCmd::Topology => CompanionOp::Topology,
-                CompanionCmd::CircuitReset { id } => CompanionOp::CircuitReset { id },
-            };
-            let policy = maint_core::config_plane::global_config_plane_pool()
-                .snapshot_for(main_dir)?
-                .policy;
-            let report =
-                execute_companion_report(op, main_dir, &out_dir, &policy, g_dry, g_approve)?;
-            if !g_quiet {
-                print_value(&report, out_fmt)?;
-            }
-            Ok(if report.ok { 0 } else { 1 })
-        }
+        Cmd::Companion { action } => cmd_companion_dispatch(action, &run_ctx),
         Cmd::McpServe { profile } => run_mcp_serve(
             main_dir,
             &out_dir,
@@ -391,84 +339,7 @@ pub(crate) fn run_cli(cli: Box<Cli>) -> anyhow::Result<i32> {
             }
             Ok(0)
         }
-        Cmd::Autogc(args) => {
-            let crate::cli_args::AutogcCliArgs {
-                all_safe,
-                auto_safe_tier1,
-                include_dormant_scan,
-                include_git,
-                force_cargo_sweep,
-                auto_compact_cold,
-                compact_only,
-                include_soft_locked,
-                interleaved,
-                all_zones,
-                ignore_boot_quiet,
-                ignore_hw_guard,
-                include_wsl,
-                skip_context_audit,
-                ids,
-                categories,
-                only_zones,
-                watermark_mode,
-                yellow_gb,
-                red_gb,
-                yellow_pct,
-                red_pct,
-            } = *args;
-            let mut ag_opts = AutoGcOpts::new(main_dir);
-            ag_opts.out_dir_override = cli.out_dir.as_deref();
-            ag_opts.approve = g_approve;
-            ag_opts.auto_safe_tier1 = all_safe || auto_safe_tier1;
-            ag_opts.dry_run = g_dry;
-            ag_opts.include_dormant_scan = include_dormant_scan;
-            ag_opts.include_git = include_git;
-            ag_opts.force_cargo_sweep = force_cargo_sweep;
-            ag_opts.auto_compact_cold = auto_compact_cold;
-            ag_opts.skip_context_audit = skip_context_audit;
-            ag_opts.ids = ids;
-            ag_opts.categories = categories;
-            ag_opts.only_zone_ids = only_zones;
-            ag_opts.compact_only = compact_only;
-            ag_opts.include_soft_locked = include_soft_locked;
-            ag_opts.interleaved = interleaved;
-            ag_opts.all_zones = all_zones;
-            ag_opts.ignore_boot_quiet = ignore_boot_quiet;
-            ag_opts.ignore_hw_guard = ignore_hw_guard;
-            ag_opts.include_wsl = include_wsl;
-            ag_opts.watermark_mode_override = watermark_mode.as_deref();
-            ag_opts.yellow_gb_override = yellow_gb;
-            ag_opts.red_gb_override = red_gb;
-            ag_opts.yellow_pct_override = yellow_pct;
-            ag_opts.red_pct_override = red_pct;
-            if g_stream && !g_quiet {
-                let stdout = std::io::stdout();
-                let mut sink = maint_core::NdjsonWriterSink::new(
-                    stdout.lock(),
-                    maint_core::new_op_id("autogc"),
-                );
-                let _rep = run_auto_gc_with_sink(&ag_opts, Some(&mut sink))?;
-                let _ = sink.flush();
-            } else {
-                let rep = run_auto_gc_with_sink(&ag_opts, None)?;
-                if !g_quiet {
-                    if g_agent {
-                        let compact = json!({
-                            "mode": rep.mode,
-                            "watermark": rep.watermark,
-                            "drives": rep.drives,
-                            "summary": rep.summary,
-                            "executedCount": rep.executed.len(),
-                            "executed": rep.executed,
-                        });
-                        print_value(&compact, Some(g_fmt.unwrap_or(CliOutputFormat::Jsonl)))?;
-                    } else {
-                        print_value(&rep, g_fmt)?;
-                    }
-                }
-            }
-            Ok(0)
-        }
+        Cmd::Autogc(args) => cmd_autogc_dispatch(*args, &run_ctx),
         Cmd::Clean {
             categories,
             paths,
@@ -500,175 +371,7 @@ pub(crate) fn run_cli(cli: Box<Cli>) -> anyhow::Result<i32> {
             }
             Ok(0)
         }
-        Cmd::Report { kind } => match kind {
-            ReportCmd::Memcache {
-                hours,
-                include_live,
-            } => {
-                let live_val = if include_live {
-                    let pol = maint_core::config_plane::global_config_plane_pool()
-                        .snapshot_for(main_dir)?
-                        .policy;
-                    let samp = maint_win32::memory_pdh::PdhSampler::open_system_monitor(false).ok();
-                    let t0 = samp.as_ref().and_then(|s| s.collect().ok());
-                    if t0.is_some() {
-                        std::thread::sleep(std::time::Duration::from_millis(500));
-                    }
-                    let os_m = maint_win32::memory_pdh::query_os_memory_quick()?;
-                    let t1 = samp.as_ref().and_then(|s| s.collect().ok());
-                    let d = match (&t0, &t1) {
-                        (Some(a), Some(b)) => maint_win32::memory_pdh::compute_mem_cache_delta(
-                            a,
-                            b,
-                            os_m.available_gb,
-                            os_m.commit_pct,
-                            &pol.runtime_monitoring,
-                        ),
-                        _ => maint_win32::memory_pdh::compute_mem_cache_delta(
-                            &Default::default(),
-                            &Default::default(),
-                            os_m.available_gb,
-                            os_m.commit_pct,
-                            &pol.runtime_monitoring,
-                        ),
-                    };
-                    Some(json!({
-                        "ts": now_iso_utc(),
-                        "reason": "live",
-                        "usedGb": os_m.used_gb,
-                        "freeGb": os_m.available_gb,
-                        "freeZeroGb": d.free_zero_gb,
-                        "standbyGb": d.standby_gb,
-                        "standbySqueezed": d.standby_squeezed,
-                        "compMb": 0.0,
-                        "commitPct": os_m.commit_pct,
-                        "pagesInSec": d.pages_input_per_sec,
-                        "repurposedSec": d.repurposed_per_sec,
-                        "copyActive": d.copy_read_active,
-                        "copyHitPct": d.copy_read_hit_pct,
-                        "copyHitDeltaPct": d.copy_read_hit_delta_pct,
-                        "copyOpsSec": d.copy_read_ops_per_sec,
-                        "softHitPct": d.soft_fault_hit_pct,
-                        "regime": d.cache_regime,
-                    }))
-                } else {
-                    None
-                };
-                let built =
-                    build_maint_mem_cache_report(&out_dir, main_dir, hours, live_val.as_ref())?;
-                if matches!(g_fmt, Some(CliOutputFormat::Json | CliOutputFormat::Jsonl)) {
-                    let raw = fs::read_to_string(&built.json_path)?;
-                    if g_fmt == Some(CliOutputFormat::Jsonl) {
-                        let v: Value = serde_json::from_str(&raw)?;
-                        println!("{}", serde_json::to_string(&v)?);
-                    } else {
-                        println!("{raw}");
-                    }
-                } else if g_agent {
-                    println!("{}", format_mem_cache_agent_summary(&built, &out_dir));
-                } else {
-                    println!("{}", fs::read_to_string(&built.md_path)?);
-                }
-                Ok(0)
-            }
-            ReportCmd::Gc { sync_history } => {
-                if sync_history {
-                    let _ = sync_maint_gc_history(&out_dir, main_dir, false)?;
-                }
-                let built = build_maint_gc_trend_report(&out_dir, main_dir, sync_history)?;
-                if matches!(g_fmt, Some(CliOutputFormat::Json | CliOutputFormat::Jsonl)) {
-                    let raw = fs::read_to_string(&built.json_path)?;
-                    if g_fmt == Some(CliOutputFormat::Jsonl) {
-                        let v: Value = serde_json::from_str(&raw)?;
-                        println!("{}", serde_json::to_string(&v)?);
-                    } else {
-                        println!("{raw}");
-                    }
-                } else if g_agent {
-                    println!("{}", format_gc_agent_summary(&built));
-                } else {
-                    println!("{}", fs::read_to_string(&built.md_path)?);
-                }
-                Ok(0)
-            }
-            ReportCmd::Logs {
-                hours,
-                level,
-                component,
-                domain,
-                op_id,
-                trace_id,
-                scope,
-                no_external,
-            } => {
-                let an = get_maint_log_analytics(
-                    Some(&out_dir),
-                    main_dir,
-                    &LogFilterOpts {
-                        hours,
-                        levels: level,
-                        components: component,
-                        domains: domain,
-                        op_id: op_id.clone().unwrap_or_default(),
-                        trace_id: trace_id.unwrap_or_default(),
-                        include_external: !no_external,
-                        source_scope: Some(scope),
-                    },
-                )?;
-                let op = op_id.as_deref().unwrap_or("");
-                if g_stream {
-                    crate::protocol::stream_ndjson_batch(
-                        "logs",
-                        &json!({
-                            "command": "report.logs",
-                            "hours": hours,
-                            "verdict": an.triage_verdict,
-                            "totalMatchedEvents": an.total_matched_events,
-                        }),
-                        &an.warn_error_clusters,
-                        &json!({
-                            "ok": true,
-                            "verdict": an.triage_verdict,
-                            "warnErrorCount": an.warn_error_count,
-                            "uniqueClustersCount": an.unique_clusters_count,
-                        }),
-                    )?;
-                } else if matches!(g_fmt, Some(CliOutputFormat::Json | CliOutputFormat::Jsonl)) {
-                    print_value(&an, g_fmt)?;
-                } else if g_agent {
-                    println!("{}", format_logs_agent_summary(&an, op));
-                } else {
-                    println!("{}", format_logs_markdown(&an, op));
-                }
-                Ok(0)
-            }
-            #[cfg(feature = "telemetry-digest")]
-            ReportCmd::Digest {
-                window,
-                days,
-                hours,
-                from,
-                to,
-                bucket,
-                export_spec,
-            } => run_digest_cli(DigestCliOpts {
-                main_dir,
-                out_dir: &out_dir,
-                window,
-                days,
-                hours,
-                from,
-                to,
-                bucket,
-                export_spec: &export_spec,
-                push: false,
-                ctx: crate::protocol::CliGlobalCtx {
-                    format: g_fmt,
-                    agent_summary: g_agent,
-                    quiet: g_quiet,
-                },
-            }),
-        },
+        Cmd::Report { kind } => cmd_report_dispatch(kind, &run_ctx),
         #[cfg(feature = "telemetry-digest")]
         Cmd::Digest {
             window,
@@ -696,120 +399,7 @@ pub(crate) fn run_cli(cli: Box<Cli>) -> anyhow::Result<i32> {
                 quiet: g_quiet,
             },
         }),
-        Cmd::Distill(args) => {
-            let crate::cli_args::DistillCliArgs {
-                mode,
-                lifecycle_auto,
-                force_interval,
-                reclaim_categories,
-                include_l1_compact,
-                include_l4_seal,
-                sync_devmem,
-                subagent_gc_mode,
-                subagent_min_age_days,
-                backfill_fts_limit,
-                skip_gateway,
-                full_ledger_sync,
-                agent,
-                search,
-                export_ir,
-                seal_session,
-                restore_archive,
-                sources,
-            } = *args;
-            let policy = maint_core::config_plane::global_config_plane_pool()
-                .snapshot_for(main_dir)?
-                .policy;
-            let eff_mode = if restore_archive.is_some() {
-                "restore"
-            } else if seal_session.is_some() {
-                "seal"
-            } else if export_ir {
-                "export-ir"
-            } else {
-                mode.as_str()
-            };
-            if search.is_some() || matches!(eff_mode, "export-ir" | "seal" | "restore") {
-                let res = run_session_lifecycle_op(&SessionLifecyclePlanOpts {
-                    out_dir: &out_dir,
-                    policy: &policy,
-                    mode: eff_mode,
-                    agent: agent.as_deref(),
-                    session_id: seal_session.as_deref(),
-                    archive_id: restore_archive.as_deref(),
-                    query: search.as_deref(),
-                    sources: &sources,
-                    allow_mut: !g_dry && g_approve,
-                })?;
-                if !g_quiet {
-                    print_value(&res, out_fmt)?;
-                }
-                return Ok(0);
-            }
-            if lifecycle_auto
-                || force_interval
-                || !reclaim_categories.is_empty()
-                || include_l1_compact.is_some()
-                || include_l4_seal.is_some()
-                || sync_devmem.is_some()
-                || subagent_gc_mode.is_some()
-                || subagent_min_age_days.is_some()
-                || backfill_fts_limit.is_some()
-            {
-                let target_agents: Vec<String> = agent
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(|s| vec![s.to_owned()])
-                    .unwrap_or_default();
-                let rep = run_session_lifecycle_tick(&SessionLifecycleOpts {
-                    main_dir,
-                    home: &home,
-                    out_dir: &out_dir,
-                    policy: &policy,
-                    dry_run: g_dry,
-                    approve: g_approve,
-                    lifecycle_auto,
-                    force_interval,
-                    skip_magpie: skip_gateway,
-                    full_ledger_sync,
-                    skip_ledger_write: false,
-                    mode_override: (!lifecycle_auto).then_some(eff_mode),
-                    target_agents: &target_agents,
-                    reclaim_categories: &reclaim_categories,
-                    include_l1_compact,
-                    include_l4_seal,
-                    sync_devmem,
-                    subagent_gc_mode_override: subagent_gc_mode.as_deref(),
-                    subagent_min_age_override: subagent_min_age_days,
-                    backfill_fts_limit,
-                })?;
-                if !g_quiet {
-                    print_value(&rep, out_fmt)?;
-                }
-                return Ok(0);
-            }
-            let run_mode = if g_dry { "dry-run" } else { eff_mode };
-            let mtx =
-                maint_core::sync::named_mutex_key(maint_core::config::catalog::IPC_MUTEX_DISTILL);
-            let res = maint_win32::sync::with_named_mutex(&mtx, 15_000, || {
-                run_unified_pipeline(&UnifiedPipelineOpts {
-                    mode: run_mode,
-                    home: &home,
-                    out_dir: &out_dir,
-                    policy_cfg: &policy.agent_storage_governance,
-                    main_dir: Some(main_dir),
-                    policy: Some(&policy),
-                    skip_magpie: skip_gateway,
-                    magpie_csv_file: None,
-                    full_ledger_sync,
-                })
-            })?;
-            if !g_quiet {
-                print_value(&res, out_fmt)?;
-            }
-            Ok(0)
-        }
+        Cmd::Distill(args) => cmd_distill_dispatch(*args, &run_ctx),
         Cmd::Context { force_refresh } => {
             let policy = maint_core::config_plane::global_config_plane_pool()
                 .snapshot_for(main_dir)?
@@ -979,6 +569,502 @@ fn run_digest_cli(opts: DigestCliOpts<'_>) -> anyhow::Result<i32> {
         print_value(&summary, Some(g_fmt.unwrap_or(CliOutputFormat::Jsonl)))?;
     } else {
         println!("{}", built.markdown);
+    }
+    Ok(0)
+}
+
+#[derive(Clone, Copy)]
+struct CmdRunCtx<'a> {
+    main_dir: &'a std::path::Path,
+    out_dir: &'a std::path::Path,
+    out_dir_override: Option<&'a std::path::Path>,
+    home: &'a std::path::Path,
+    g_fmt: Option<CliOutputFormat>,
+    out_fmt: Option<CliOutputFormat>,
+    g_agent: bool,
+    g_stream: bool,
+    g_dry: bool,
+    g_approve: bool,
+    g_quiet: bool,
+}
+
+#[inline(never)]
+fn cmd_companion_dispatch(
+    action: crate::cli_args::CompanionCmd,
+    rc: &CmdRunCtx<'_>,
+) -> anyhow::Result<i32> {
+    let CmdRunCtx {
+        main_dir,
+        out_dir,
+        out_fmt,
+        g_dry,
+        g_approve,
+        g_quiet,
+        ..
+    } = *rc;
+    use crate::cli_args::CompanionCmd;
+    use maint_ops::companion::{execute_companion_report, CompanionOp};
+    let op = match action {
+        CompanionCmd::Status { id, no_liveness } => CompanionOp::Status { id, no_liveness },
+        CompanionCmd::Register {
+            spec_json,
+            spec_file,
+            user_scope,
+            optional,
+            owner,
+            log_component,
+        } => CompanionOp::Register {
+            spec_json,
+            spec_file,
+            user_scope,
+            optional,
+            owner,
+            log_component,
+        },
+        CompanionCmd::Remove { id, user_scope } => CompanionOp::Remove { id, user_scope },
+        CompanionCmd::Logs {
+            id,
+            lines,
+            include_app_logs,
+            cluster_errors,
+            prune_app_logs,
+        } => CompanionOp::Logs {
+            id,
+            lines,
+            include_app_logs,
+            cluster_errors,
+            prune_app_logs,
+        },
+        CompanionCmd::Pause {
+            id,
+            ttl_sec,
+            reason,
+        } => CompanionOp::Pause {
+            id,
+            ttl_sec,
+            reason,
+        },
+        CompanionCmd::Resume { id } => CompanionOp::Resume { id },
+        CompanionCmd::Sync {
+            id,
+            wait_sec,
+            stop_if_dep_down,
+        } => CompanionOp::Sync {
+            id,
+            wait_sec,
+            stop_if_dep_down,
+        },
+        CompanionCmd::Stop { id } => CompanionOp::Stop { id },
+        CompanionCmd::Topology => CompanionOp::Topology,
+        CompanionCmd::CircuitReset { id } => CompanionOp::CircuitReset { id },
+    };
+    let policy = maint_core::config_plane::global_config_plane_pool()
+        .snapshot_for(main_dir)?
+        .policy;
+    let report = execute_companion_report(op, main_dir, out_dir, &policy, g_dry, g_approve)?;
+    if !g_quiet {
+        print_value(&report, out_fmt)?;
+    }
+    Ok(if report.ok { 0 } else { 1 })
+}
+
+#[inline(never)]
+fn cmd_autogc_dispatch(
+    args: crate::cli_args::AutogcCliArgs,
+    rc: &CmdRunCtx<'_>,
+) -> anyhow::Result<i32> {
+    let CmdRunCtx {
+        main_dir,
+        out_dir_override,
+        g_fmt,
+        g_agent,
+        g_stream,
+        g_dry,
+        g_approve,
+        g_quiet,
+        ..
+    } = *rc;
+    let crate::cli_args::AutogcCliArgs {
+        all_safe,
+        auto_safe_tier1,
+        include_dormant_scan,
+        include_git,
+        force_cargo_sweep,
+        auto_compact_cold,
+        compact_only,
+        include_soft_locked,
+        interleaved,
+        all_zones,
+        ignore_boot_quiet,
+        ignore_hw_guard,
+        include_wsl,
+        skip_context_audit,
+        ids,
+        categories,
+        only_zones,
+        watermark_mode,
+        yellow_gb,
+        red_gb,
+        yellow_pct,
+        red_pct,
+    } = args;
+    let mut ag_opts = AutoGcOpts::new(main_dir);
+    ag_opts.out_dir_override = out_dir_override;
+    ag_opts.approve = g_approve;
+    ag_opts.auto_safe_tier1 = all_safe || auto_safe_tier1;
+    ag_opts.dry_run = g_dry;
+    ag_opts.include_dormant_scan = include_dormant_scan;
+    ag_opts.include_git = include_git;
+    ag_opts.force_cargo_sweep = force_cargo_sweep;
+    ag_opts.auto_compact_cold = auto_compact_cold;
+    ag_opts.skip_context_audit = skip_context_audit;
+    ag_opts.ids = ids;
+    ag_opts.categories = categories;
+    ag_opts.only_zone_ids = only_zones;
+    ag_opts.compact_only = compact_only;
+    ag_opts.include_soft_locked = include_soft_locked;
+    ag_opts.interleaved = interleaved;
+    ag_opts.all_zones = all_zones;
+    ag_opts.ignore_boot_quiet = ignore_boot_quiet;
+    ag_opts.ignore_hw_guard = ignore_hw_guard;
+    ag_opts.include_wsl = include_wsl;
+    ag_opts.watermark_mode_override = watermark_mode.as_deref();
+    ag_opts.yellow_gb_override = yellow_gb;
+    ag_opts.red_gb_override = red_gb;
+    ag_opts.yellow_pct_override = yellow_pct;
+    ag_opts.red_pct_override = red_pct;
+    if g_stream && !g_quiet {
+        let stdout = std::io::stdout();
+        let mut sink =
+            maint_core::NdjsonWriterSink::new(stdout.lock(), maint_core::new_op_id("autogc"));
+        let _rep = run_auto_gc_with_sink(&ag_opts, Some(&mut sink))?;
+        let _ = sink.flush();
+    } else {
+        let rep = run_auto_gc_with_sink(&ag_opts, None)?;
+        if !g_quiet {
+            if g_agent {
+                let compact = json!({
+                    "mode": rep.mode,
+                    "watermark": rep.watermark,
+                    "drives": rep.drives,
+                    "summary": rep.summary,
+                    "executedCount": rep.executed.len(),
+                    "executed": rep.executed,
+                });
+                print_value(&compact, Some(g_fmt.unwrap_or(CliOutputFormat::Jsonl)))?;
+            } else {
+                print_value(&rep, g_fmt)?;
+            }
+        }
+    }
+    Ok(0)
+}
+
+#[inline(never)]
+fn cmd_report_dispatch(kind: ReportCmd, rc: &CmdRunCtx<'_>) -> anyhow::Result<i32> {
+    let CmdRunCtx {
+        main_dir,
+        out_dir,
+        g_fmt,
+        g_agent,
+        g_stream,
+        g_quiet,
+        ..
+    } = *rc;
+    match kind {
+        ReportCmd::Memcache {
+            hours,
+            include_live,
+        } => {
+            let live_val = if include_live {
+                let pol = maint_core::config_plane::global_config_plane_pool()
+                    .snapshot_for(main_dir)?
+                    .policy;
+                let samp = maint_win32::memory_pdh::PdhSampler::open_system_monitor(false).ok();
+                let t0 = samp.as_ref().and_then(|s| s.collect().ok());
+                if t0.is_some() {
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                }
+                let os_m = maint_win32::memory_pdh::query_os_memory_quick()?;
+                let t1 = samp.as_ref().and_then(|s| s.collect().ok());
+                let d = match (&t0, &t1) {
+                    (Some(a), Some(b)) => maint_win32::memory_pdh::compute_mem_cache_delta(
+                        a,
+                        b,
+                        os_m.available_gb,
+                        os_m.commit_pct,
+                        &pol.runtime_monitoring,
+                    ),
+                    _ => maint_win32::memory_pdh::compute_mem_cache_delta(
+                        &Default::default(),
+                        &Default::default(),
+                        os_m.available_gb,
+                        os_m.commit_pct,
+                        &pol.runtime_monitoring,
+                    ),
+                };
+                Some(json!({
+                    "ts": now_iso_utc(),
+                    "reason": "live",
+                    "usedGb": os_m.used_gb,
+                    "freeGb": os_m.available_gb,
+                    "freeZeroGb": d.free_zero_gb,
+                    "standbyGb": d.standby_gb,
+                    "standbySqueezed": d.standby_squeezed,
+                    "compMb": 0.0,
+                    "commitPct": os_m.commit_pct,
+                    "pagesInSec": d.pages_input_per_sec,
+                    "repurposedSec": d.repurposed_per_sec,
+                    "copyActive": d.copy_read_active,
+                    "copyHitPct": d.copy_read_hit_pct,
+                    "copyHitDeltaPct": d.copy_read_hit_delta_pct,
+                    "copyOpsSec": d.copy_read_ops_per_sec,
+                    "softHitPct": d.soft_fault_hit_pct,
+                    "regime": d.cache_regime,
+                }))
+            } else {
+                None
+            };
+            let built = build_maint_mem_cache_report(out_dir, main_dir, hours, live_val.as_ref())?;
+            if matches!(g_fmt, Some(CliOutputFormat::Json | CliOutputFormat::Jsonl)) {
+                let raw = fs::read_to_string(&built.json_path)?;
+                if g_fmt == Some(CliOutputFormat::Jsonl) {
+                    let v: Value = serde_json::from_str(&raw)?;
+                    println!("{}", serde_json::to_string(&v)?);
+                } else {
+                    println!("{raw}");
+                }
+            } else if g_agent {
+                println!("{}", format_mem_cache_agent_summary(&built, out_dir));
+            } else {
+                println!("{}", fs::read_to_string(&built.md_path)?);
+            }
+            Ok(0)
+        }
+        ReportCmd::Gc { sync_history } => {
+            if sync_history {
+                let _ = sync_maint_gc_history(out_dir, main_dir, false)?;
+            }
+            let built = build_maint_gc_trend_report(out_dir, main_dir, sync_history)?;
+            if matches!(g_fmt, Some(CliOutputFormat::Json | CliOutputFormat::Jsonl)) {
+                let raw = fs::read_to_string(&built.json_path)?;
+                if g_fmt == Some(CliOutputFormat::Jsonl) {
+                    let v: Value = serde_json::from_str(&raw)?;
+                    println!("{}", serde_json::to_string(&v)?);
+                } else {
+                    println!("{raw}");
+                }
+            } else if g_agent {
+                println!("{}", format_gc_agent_summary(&built));
+            } else {
+                println!("{}", fs::read_to_string(&built.md_path)?);
+            }
+            Ok(0)
+        }
+        ReportCmd::Logs {
+            hours,
+            level,
+            component,
+            domain,
+            op_id,
+            trace_id,
+            scope,
+            no_external,
+        } => {
+            let an = get_maint_log_analytics(
+                Some(out_dir),
+                main_dir,
+                &LogFilterOpts {
+                    hours,
+                    levels: level,
+                    components: component,
+                    domains: domain,
+                    op_id: op_id.clone().unwrap_or_default(),
+                    trace_id: trace_id.unwrap_or_default(),
+                    include_external: !no_external,
+                    source_scope: Some(scope),
+                },
+            )?;
+            let op = op_id.as_deref().unwrap_or("");
+            if g_stream {
+                crate::protocol::stream_ndjson_batch(
+                    "logs",
+                    &json!({
+                        "command": "report.logs",
+                        "hours": hours,
+                        "verdict": an.triage_verdict,
+                        "totalMatchedEvents": an.total_matched_events,
+                    }),
+                    &an.warn_error_clusters,
+                    &json!({
+                        "ok": true,
+                        "verdict": an.triage_verdict,
+                        "warnErrorCount": an.warn_error_count,
+                        "uniqueClustersCount": an.unique_clusters_count,
+                    }),
+                )?;
+            } else if matches!(g_fmt, Some(CliOutputFormat::Json | CliOutputFormat::Jsonl)) {
+                print_value(&an, g_fmt)?;
+            } else if g_agent {
+                println!("{}", format_logs_agent_summary(&an, op));
+            } else {
+                println!("{}", format_logs_markdown(&an, op));
+            }
+            Ok(0)
+        }
+        #[cfg(feature = "telemetry-digest")]
+        ReportCmd::Digest {
+            window,
+            days,
+            hours,
+            from,
+            to,
+            bucket,
+            export_spec,
+        } => run_digest_cli(DigestCliOpts {
+            main_dir,
+            out_dir,
+            window,
+            days,
+            hours,
+            from,
+            to,
+            bucket,
+            export_spec: &export_spec,
+            push: false,
+            ctx: crate::protocol::CliGlobalCtx {
+                format: g_fmt,
+                agent_summary: g_agent,
+                quiet: g_quiet,
+            },
+        }),
+    }
+}
+
+#[inline(never)]
+fn cmd_distill_dispatch(
+    args: crate::cli_args::DistillCliArgs,
+    rc: &CmdRunCtx<'_>,
+) -> anyhow::Result<i32> {
+    let CmdRunCtx {
+        main_dir,
+        out_dir,
+        home,
+        out_fmt,
+        g_dry,
+        g_approve,
+        g_quiet,
+        ..
+    } = *rc;
+    let crate::cli_args::DistillCliArgs {
+        mode,
+        lifecycle_auto,
+        force_interval,
+        reclaim_categories,
+        include_l1_compact,
+        include_l4_seal,
+        sync_devmem,
+        subagent_gc_mode,
+        subagent_min_age_days,
+        backfill_fts_limit,
+        skip_gateway,
+        full_ledger_sync,
+        agent,
+        search,
+        export_ir,
+        seal_session,
+        restore_archive,
+        sources,
+    } = args;
+    let policy = maint_core::config_plane::global_config_plane_pool()
+        .snapshot_for(main_dir)?
+        .policy;
+    let eff_mode = if restore_archive.is_some() {
+        "restore"
+    } else if seal_session.is_some() {
+        "seal"
+    } else if export_ir {
+        "export-ir"
+    } else {
+        mode.as_str()
+    };
+    if search.is_some() || matches!(eff_mode, "export-ir" | "seal" | "restore") {
+        let res = run_session_lifecycle_op(&SessionLifecyclePlanOpts {
+            out_dir,
+            policy: &policy,
+            mode: eff_mode,
+            agent: agent.as_deref(),
+            session_id: seal_session.as_deref(),
+            archive_id: restore_archive.as_deref(),
+            query: search.as_deref(),
+            sources: &sources,
+            allow_mut: !g_dry && g_approve,
+        })?;
+        if !g_quiet {
+            print_value(&res, out_fmt)?;
+        }
+        return Ok(0);
+    }
+    if lifecycle_auto
+        || force_interval
+        || !reclaim_categories.is_empty()
+        || include_l1_compact.is_some()
+        || include_l4_seal.is_some()
+        || sync_devmem.is_some()
+        || subagent_gc_mode.is_some()
+        || subagent_min_age_days.is_some()
+        || backfill_fts_limit.is_some()
+    {
+        let target_agents: Vec<String> = agent
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| vec![s.to_owned()])
+            .unwrap_or_default();
+        let rep = run_session_lifecycle_tick(&SessionLifecycleOpts {
+            main_dir,
+            home,
+            out_dir,
+            policy: &policy,
+            dry_run: g_dry,
+            approve: g_approve,
+            lifecycle_auto,
+            force_interval,
+            skip_magpie: skip_gateway,
+            full_ledger_sync,
+            skip_ledger_write: false,
+            mode_override: (!lifecycle_auto).then_some(eff_mode),
+            target_agents: &target_agents,
+            reclaim_categories: &reclaim_categories,
+            include_l1_compact,
+            include_l4_seal,
+            sync_devmem,
+            subagent_gc_mode_override: subagent_gc_mode.as_deref(),
+            subagent_min_age_override: subagent_min_age_days,
+            backfill_fts_limit,
+        })?;
+        if !g_quiet {
+            print_value(&rep, out_fmt)?;
+        }
+        return Ok(0);
+    }
+    let run_mode = if g_dry { "dry-run" } else { eff_mode };
+    let mtx = maint_core::sync::named_mutex_key(maint_core::config::catalog::IPC_MUTEX_DISTILL);
+    let res = maint_win32::sync::with_named_mutex(&mtx, 15_000, || {
+        run_unified_pipeline(&UnifiedPipelineOpts {
+            mode: run_mode,
+            home,
+            out_dir,
+            policy_cfg: &policy.agent_storage_governance,
+            main_dir: Some(main_dir),
+            policy: Some(&policy),
+            skip_magpie: skip_gateway,
+            magpie_csv_file: None,
+            full_ledger_sync,
+        })
+    })?;
+    if !g_quiet {
+        print_value(&res, out_fmt)?;
     }
     Ok(0)
 }

@@ -474,21 +474,21 @@ impl HostRuleEvaluator {
         }
         impl DirVisitSink for AgedLogsSink<'_> {
             type Local = AgedLogsLocal;
+            const NEEDS_PARENT_DIR: bool = false;
             fn on_file(&self, local: &mut Self::Local, entry: &KernelEntryRef<'_>) {
                 local.total_bytes = local.total_bytes.saturating_add(entry.logical_eof);
                 if entry.logical_eof < self.min_size_bytes || entry.last_write_ft >= self.cutoff_ft
                 {
                     return;
                 }
-                let cname = maint_win32::simd_utf16::utf16_decode_compact(entry.name_u16);
-                let ext_ok = Path::new(cname.as_str())
-                    .extension()
-                    .and_then(|s| s.to_str())
-                    .is_some_and(|ext| self.exts_clean.iter().any(|w| w.eq_ignore_ascii_case(ext)));
+                let ext_ok = self
+                    .exts_clean
+                    .iter()
+                    .any(|ext| entry.ext_eq_ascii_icase(ext));
                 if !ext_ok {
                     return;
                 }
-                let p = entry.parent_dir.join(cname.as_str());
+                let p = entry.materialize_child_path();
                 if let Some(rx) = self.exclude_rx {
                     let s = p.to_string_lossy();
                     if rx.is_match(&s) {
@@ -604,6 +604,7 @@ impl HostRuleEvaluator {
         }
         impl DirVisitSink for GlobSink<'_> {
             type Local = GlobLocal;
+            const NEEDS_PARENT_DIR: bool = false;
             fn on_file(&self, local: &mut Self::Local, entry: &KernelEntryRef<'_>) {
                 local.total_bytes = local.total_bytes.saturating_add(entry.logical_eof);
                 if self.min_age_days > 0 && entry.last_write_ft >= self.cutoff_ft {
@@ -625,8 +626,10 @@ impl HostRuleEvaluator {
                 {
                     return;
                 }
+                let mut child = entry.materialize_parent_dir();
+                child.push(nm);
                 local.hits.push((
-                    entry.parent_dir.join(nm),
+                    child,
                     entry.logical_eof,
                     entry.physical_bytes,
                     entry.last_write_ft,

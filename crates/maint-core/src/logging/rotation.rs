@@ -1,12 +1,18 @@
+#[cfg(feature = "gzip-logs")]
+use super::format_utc_compact_iso;
 use super::{
-    format_utc_compact_iso, matches_rotated_archive_name, utc_compact_iso_stamp,
-    LOG_COMPRESSION_ERRORS, LOG_ROTATIONS,
+    matches_rotated_archive_name, utc_compact_iso_stamp, LOG_COMPRESSION_ERRORS, LOG_ROTATIONS,
 };
 use crate::error::{MaintError, Result};
+#[cfg(feature = "gzip-logs")]
 use crate::utc_time::UtcTimestamp;
+#[cfg(feature = "gzip-logs")]
 use flate2::write::GzEncoder;
+#[cfg(feature = "gzip-logs")]
 use flate2::Compression;
+#[cfg(feature = "gzip-logs")]
 use std::fs::{File, OpenOptions};
+#[cfg(feature = "gzip-logs")]
 use std::io::{BufReader, BufWriter};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -21,60 +27,70 @@ fn compress_file_to_gz_dest(
     explicit_stem_path: Option<&Path>,
     delete_source: bool,
 ) -> Result<Option<(PathBuf, u64)>> {
-    let Ok(meta) = std::fs::metadata(path) else {
-        return Ok(None);
-    };
-    if !meta.is_file() || path.extension().is_some_and(|e| e == "gz") {
-        return Ok(None);
-    }
-    let orig_len = meta.len();
-    let mtime = meta.modified().ok();
-    let base_for_name = explicit_stem_path.unwrap_or(path);
-    let mut gz_path = PathBuf::from(format!("{}.gz", base_for_name.display()));
-    if gz_path.exists() {
-        let stamp = format_utc_compact_iso(
-            mtime
-                .map(UtcTimestamp::from)
-                .unwrap_or_else(UtcTimestamp::now),
-        );
-        gz_path = PathBuf::from(format!("{}.{stamp}.gz", base_for_name.display()));
-    }
-    let tmp_path = PathBuf::from(format!("{}.tmp", gz_path.display()));
+    #[cfg(not(feature = "gzip-logs"))]
     {
-        let src = File::open(path).map_err(|source| MaintError::IoPath {
-            path: path.to_path_buf(),
-            source,
-        })?;
-        let mut src_reader =
-            BufReader::with_capacity(crate::config::catalog::DEFAULT_IO_BUF_BYTES, src);
-        let out_file = File::create(&tmp_path).map_err(|source| MaintError::IoPath {
-            path: tmp_path.clone(),
-            source,
-        })?;
-        let out_writer =
-            BufWriter::with_capacity(crate::config::catalog::DEFAULT_IO_BUF_BYTES, out_file);
-        let mut enc = GzEncoder::new(out_writer, Compression::fast());
-        std::io::copy(&mut src_reader, &mut enc)?;
-        let _out_writer = enc.finish()?;
+        let _ = (path, explicit_stem_path, delete_source);
+        Err(MaintError::InvalidConfig(
+            "gzip-logs feature disabled in this binary".to_owned(),
+        ))
     }
-    let tmp_len = std::fs::metadata(&tmp_path).map(|m| m.len()).unwrap_or(0);
-    if tmp_len == 0 {
-        let _ = std::fs::remove_file(&tmp_path);
-        return Ok(None);
-    }
-    std::fs::rename(&tmp_path, &gz_path).map_err(|source| MaintError::IoPath {
-        path: gz_path.clone(),
-        source,
-    })?;
-    if let Some(mt) = mtime {
-        if let Ok(f) = OpenOptions::new().write(true).open(&gz_path) {
-            let _ = f.set_modified(mt);
+    #[cfg(feature = "gzip-logs")]
+    {
+        let Ok(meta) = std::fs::metadata(path) else {
+            return Ok(None);
+        };
+        if !meta.is_file() || path.extension().is_some_and(|e| e == "gz") {
+            return Ok(None);
         }
+        let orig_len = meta.len();
+        let mtime = meta.modified().ok();
+        let base_for_name = explicit_stem_path.unwrap_or(path);
+        let mut gz_path = PathBuf::from(format!("{}.gz", base_for_name.display()));
+        if gz_path.exists() {
+            let stamp = format_utc_compact_iso(
+                mtime
+                    .map(UtcTimestamp::from)
+                    .unwrap_or_else(UtcTimestamp::now),
+            );
+            gz_path = PathBuf::from(format!("{}.{stamp}.gz", base_for_name.display()));
+        }
+        let tmp_path = PathBuf::from(format!("{}.tmp", gz_path.display()));
+        {
+            let src = File::open(path).map_err(|source| MaintError::IoPath {
+                path: path.to_path_buf(),
+                source,
+            })?;
+            let mut src_reader =
+                BufReader::with_capacity(crate::config::catalog::DEFAULT_IO_BUF_BYTES, src);
+            let out_file = File::create(&tmp_path).map_err(|source| MaintError::IoPath {
+                path: tmp_path.clone(),
+                source,
+            })?;
+            let out_writer =
+                BufWriter::with_capacity(crate::config::catalog::DEFAULT_IO_BUF_BYTES, out_file);
+            let mut enc = GzEncoder::new(out_writer, Compression::fast());
+            std::io::copy(&mut src_reader, &mut enc)?;
+            let _out_writer = enc.finish()?;
+        }
+        let tmp_len = std::fs::metadata(&tmp_path).map(|m| m.len()).unwrap_or(0);
+        if tmp_len == 0 {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Ok(None);
+        }
+        std::fs::rename(&tmp_path, &gz_path).map_err(|source| MaintError::IoPath {
+            path: gz_path.clone(),
+            source,
+        })?;
+        if let Some(mt) = mtime {
+            if let Ok(f) = OpenOptions::new().write(true).open(&gz_path) {
+                let _ = f.set_modified(mt);
+            }
+        }
+        if delete_source {
+            let _ = std::fs::remove_file(path);
+        }
+        Ok(Some((gz_path, orig_len.saturating_sub(tmp_len))))
     }
-    if delete_source {
-        let _ = std::fs::remove_file(path);
-    }
-    Ok(Some((gz_path, orig_len.saturating_sub(tmp_len))))
 }
 
 pub(super) fn compress_pending_shard_best_effort(pending: &Path) -> Result<Option<(PathBuf, u64)>> {

@@ -11,10 +11,13 @@ fmt:
 # Run 8-matrix zero-panic & documented-unsafe Clippy gate (maint-ops covered by --workspace)
 clippy:
     cargo clippy --workspace --all-targets -- -D warnings
+    cargo clippy -p maint-core --no-default-features --all-targets -- -D warnings
     cargo clippy -p maint-core --features testing --all-targets -- -D warnings
+    cargo clippy -p maint-core --features alloc-prof,trace-chrome --all-targets -- -D warnings
     cargo clippy -p maint-sessions --no-default-features --features sqlite-sessions --all-targets -- -D warnings
     cargo clippy -p maint-analytics --no-default-features --features telemetry-digest --all-targets -- -D warnings
     cargo clippy -p maint-cli --features mimalloc-alloc --all-targets -- -D warnings
+    cargo clippy -p maint-cli --features dhat-heap,trace-chrome --all-targets -- -D warnings
     cargo clippy -p maint-dev --features mimalloc-alloc --all-targets -- -D warnings
     cargo clippy -p maintd-user --features mimalloc-alloc --all-targets -- -D warnings
     cargo clippy -p maintd-sys --features mimalloc-alloc --all-targets -- -D warnings
@@ -37,6 +40,7 @@ contracts:
     cargo run -p maint-dev --bin maint-dev -- changelog lint --strict-version --format json
     cargo run -p maint-dev --bin maint-dev -- bench --check-baseline --format json
     cargo run -p maint-dev --bin maint-dev -- docs-verify --setup-dir . --format json
+    cargo test -p maint-core --lib config_plane:: --quiet
     cargo test -p maint-analytics --test ssot_drift --quiet
     cargo test -p maint-ops --lib config::tests --quiet
 
@@ -61,8 +65,8 @@ isolation-audit:
     cargo tree --locked -p maint-analytics --no-default-features --edges normal --prefix none --format "{p}" | Select-String -Pattern '^(maint-sessions|rusqlite|libsqlite3-sys|zstd|ruzstd|blake3|fastcdc|parking_lot|regex|tempfile|chrono) ' | ForEach-Object { throw "maint-analytics(minimal) leaked dep: $_" }
     cargo tree --locked -p maintd-user --no-default-features --edges normal --prefix none --format "{p}" | Select-String -Pattern '^(maint-sessions|rusqlite|libsqlite3-sys|zstd|ruzstd|blake3|fastcdc|parking_lot|regex|tempfile|chrono) ' | ForEach-Object { throw "maintd-user(minimal) leaked dep: $_" }
     cargo tree --locked -p maintd-user --features mimalloc-alloc --edges normal --prefix none --format "{p}" | Select-String -Pattern '^(maint-sessions|rusqlite|libsqlite3-sys|zstd|ruzstd|blake3|fastcdc|parking_lot|regex|tempfile|chrono) ' | ForEach-Object { throw "maintd-user leaked dep: $_" }
-    cargo tree --locked -p maintd-sys --all-features --edges normal --prefix none --format "{p}" | Select-String -Pattern '^(maint-analytics|maint-sessions|rusqlite|rayon|zstd|ruzstd|blake3|parking_lot|tempfile|chrono) ' | ForEach-Object { throw "maintd-sys leaked dep: $_" }
-    cargo tree --locked -p maintd-sys --features mimalloc-alloc --edges normal --prefix none --format "{p}" | Select-String -Pattern '^(maint-analytics|maint-sessions|rusqlite|rayon|zstd|ruzstd|blake3|regex|parking_lot|tempfile|chrono) ' | ForEach-Object { throw "maintd-sys(prod) leaked dep: $_" }
+    cargo tree --locked -p maintd-sys --all-features --edges normal --prefix none --format "{p}" | Select-String -Pattern '^(maint-analytics|maint-sessions|rusqlite|rayon|zstd|ruzstd|blake3|flate2|zlib-rs|parking_lot|tempfile|chrono) ' | ForEach-Object { throw "maintd-sys leaked dep: $_" }
+    cargo tree --locked -p maintd-sys --features mimalloc-alloc --edges normal --prefix none --format "{p}" | Select-String -Pattern '^(maint-analytics|maint-sessions|rusqlite|rayon|zstd|ruzstd|blake3|regex|flate2|zlib-rs|parking_lot|tempfile|chrono) ' | ForEach-Object { throw "maintd-sys(prod) leaked dep: $_" }
     cargo tree --locked -p maint-ops --edges normal --prefix none --format "{p}" | Select-String -Pattern '^(maint-cli|maint-dev|parking_lot|ruzstd|tempfile|chrono) ' | ForEach-Object { throw "maint-ops leaked dep: $_" }
     cargo tree --locked -p maint-cli --features mimalloc-alloc --edges normal --prefix none --format "{p}" | Select-String -Pattern '^(maint-dev|parking_lot|ruzstd|tempfile|chrono) ' | ForEach-Object { throw "maint-cli leaked dep: $_" }
     if (Get-Command cargo-machete -ErrorAction SilentlyContinue) { cargo machete --skip-target-dir }
@@ -90,9 +94,25 @@ size-gate: build-prod
 dup-deps:
     cargo tree -d --locked --edges normal
 
-# Inspect .text binary bloat breakdown across all 3 release binaries (via release-dev symbols)
+# Inspect .text binary bloat breakdown across all 3 release binaries (via unstripped size-audit profile)
 bloat-audit:
-    if (Get-Command cargo-bloat -ErrorAction SilentlyContinue) { cargo bloat --profile release-dev --locked -p maint-cli --bin maint --features mimalloc-alloc --crates -n 20; cargo bloat --profile release-dev --locked -p maintd-user --bin maintd-user --features mimalloc-alloc --crates -n 15; cargo bloat --profile release-dev --locked -p maintd-sys --bin maintd-sys --features mimalloc-alloc --crates -n 15 } else { Write-Error "cargo-bloat not installed" }
+    if (Get-Command cargo-bloat -ErrorAction SilentlyContinue) { cargo bloat --profile size-audit --locked -p maint-cli --bin maint --features mimalloc-alloc --crates -n 20 --message-format json; cargo bloat --profile size-audit --locked -p maintd-user --bin maintd-user --features mimalloc-alloc --crates -n 15 --message-format json; cargo bloat --profile size-audit --locked -p maintd-sys --bin maintd-sys --features mimalloc-alloc --crates -n 15 --message-format json } else { Write-Error "cargo-bloat not installed" }
+
+# Run Agent-native normalized JSON hotspot analyzers via maint-dev
+hotspot-size:
+    cargo run -p maint-dev --bin maint-dev -- hotspot size --full --format json
+
+hotspot-deps:
+    cargo run -p maint-dev --bin maint-dev -- hotspot deps --format json
+
+hotspot-alloc args="audit --scope Quick --format json":
+    cargo run -p maint-dev --bin maint-dev -- hotspot alloc --format json --run-cli {{args}}
+
+hotspot-cpu trace="trace-chrome.json":
+    cargo run -p maint-dev --bin maint-dev -- hotspot cpu --trace {{trace}} --format json
+
+hotspot-timings:
+    cargo run -p maint-dev --bin maint-dev -- hotspot timings --run-check --format json
 
 # Run ast-grep structural Rust architecture rules
 ast-audit:

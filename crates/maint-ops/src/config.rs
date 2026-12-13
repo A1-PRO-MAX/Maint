@@ -1,5 +1,8 @@
-use maint_core::config::governance_cfg::{ElevationRegistry, GovernanceMatrix};
-use maint_core::config::session_cfg::default_agent_catalog_doc;
+use maint_analytics::facade::config_read::load_effective_target_json;
+pub use maint_analytics::facade::config_read::{
+    load_base_json, load_default_json, load_overlay_json, resolve_target_and_domain,
+    resolve_target_paths_with_out, target_from_domain, ConfigTargetKind,
+};
 use maint_core::config::{
     local_overlay_path, merge_json_overlay, CatalogOverridesDoc, LoggingPolicy, NetworkConfig,
 };
@@ -17,220 +20,13 @@ use maint_core::third_party::{validate_third_party_doc, ThirdPartyExtensionsDoc}
 use maint_core::{
     is_shallow_system_root, sha256_hex_bytes, HomePaths, MaintError, OutPaths, Policy, Result,
 };
-use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum ConfigTargetKind {
-    Policy,
-    Network,
-    LoggingPolicy,
-    CatalogOverrides,
-    ThirdPartyExtensions,
-}
-
-impl ConfigTargetKind {
-    pub const ALL: [Self; 5] = [
-        Self::Policy,
-        Self::Network,
-        Self::LoggingPolicy,
-        Self::CatalogOverrides,
-        Self::ThirdPartyExtensions,
-    ];
-
-    #[must_use]
-    pub fn id(self) -> &'static str {
-        match self {
-            Self::Policy => "policy",
-            Self::Network => "network",
-            Self::LoggingPolicy => "logging_policy",
-            Self::CatalogOverrides => "catalog_overrides",
-            Self::ThirdPartyExtensions => "third_party_extensions",
-        }
-    }
-
-    #[must_use]
-    pub fn has_local_overlay(self) -> bool {
-        matches!(self, Self::Policy | Self::Network | Self::LoggingPolicy)
-    }
-
-    #[must_use]
-    pub fn is_overlay_only_target(self) -> bool {
-        matches!(self, Self::CatalogOverrides)
-    }
-
-    #[must_use]
-    pub fn default_domain_id(self) -> &'static str {
-        match self {
-            Self::Policy => ConfigDomainId::CoreHost.id(),
-            Self::Network => ConfigDomainId::Network.id(),
-            Self::LoggingPolicy => ConfigDomainId::ObservabilityLogs.id(),
-            Self::CatalogOverrides => ConfigDomainId::GovernanceSsot.id(),
-            Self::ThirdPartyExtensions => ConfigDomainId::UserExtensions.id(),
-        }
-    }
-
-    pub fn parse(raw: &str) -> Result<Self> {
-        match raw.trim().to_ascii_lowercase().as_str() {
-            "policy" | "policy.json" => Ok(Self::Policy),
-            "network" | "network.json" => Ok(Self::Network),
-            "logging_policy" | "logging" | "logging-policy" | "logging-policy.json" => {
-                Ok(Self::LoggingPolicy)
-            }
-            "catalog_overrides" | "catalog-overrides" | "catalog-overrides.local.json" => {
-                Ok(Self::CatalogOverrides)
-            }
-            "third_party_extensions"
-            | "third-party-extensions"
-            | "extensions"
-            | "third-party-extensions.json" => Ok(Self::ThirdPartyExtensions),
-            other => Err(MaintError::InvalidConfig(format!(
-                "unknown config target `{other}` (expected policy|network|logging_policy|catalog_overrides|third_party_extensions)"
-            ))),
-        }
-    }
-}
-
-pub fn target_from_domain(domain: ConfigDomainId) -> ConfigTargetKind {
-    match domain {
-        ConfigDomainId::CoreHost
-        | ConfigDomainId::StorageGc
-        | ConfigDomainId::DaemonRuntime
-        | ConfigDomainId::SessionsMemory => ConfigTargetKind::Policy,
-        ConfigDomainId::Network => ConfigTargetKind::Network,
-        ConfigDomainId::ObservabilityLogs => ConfigTargetKind::LoggingPolicy,
-        ConfigDomainId::GovernanceSsot => ConfigTargetKind::CatalogOverrides,
-        ConfigDomainId::UserExtensions => ConfigTargetKind::ThirdPartyExtensions,
-    }
-}
-
-pub fn resolve_target_and_domain(
-    target_opt: Option<&str>,
-    domain_opt: Option<&str>,
-    pointer_opt: Option<&str>,
-) -> Result<(ConfigTargetKind, Option<ConfigDomainId>, String)> {
-    let dom = match domain_opt.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(raw) => Some(ConfigDomainId::parse(raw)?),
-        None => None,
-    };
-    let target = if let Some(d) = dom {
-        let implied = target_from_domain(d);
-        if let Some(t_raw) = target_opt.map(str::trim).filter(|s| !s.is_empty()) {
-            let explicit = ConfigTargetKind::parse(t_raw)?;
-            if explicit != implied {
-                return Err(MaintError::InvalidConfig(format!(
-                    "domain `{}` maps to target `{}`, conflicting with explicit target `{}`",
-                    d.id(),
-                    implied.id(),
-                    explicit.id()
-                )));
-            }
-        }
-        implied
-    } else if let Some(t_raw) = target_opt.map(str::trim).filter(|s| !s.is_empty()) {
-        ConfigTargetKind::parse(t_raw)?
-    } else {
-        ConfigTargetKind::Policy
-    };
-    let ptr = pointer_opt.map(str::trim).unwrap_or("").to_owned();
-    Ok((target, dom, ptr))
-}
-
-pub fn resolve_target_paths_with_out(
-    main_dir: &Path,
-    out_dir: &Path,
-    target: ConfigTargetKind,
-) -> (PathBuf, PathBuf) {
-    let hp = HomePaths::new(main_dir);
-    match target {
-        ConfigTargetKind::Policy => (hp.policy(), hp.policy_local()),
-        ConfigTargetKind::Network => (hp.network(), hp.network_local()),
-        ConfigTargetKind::LoggingPolicy => (hp.logging_policy(), hp.logging_policy_local()),
-        ConfigTargetKind::CatalogOverrides => {
-            (hp.catalog_overrides(), hp.catalog_overrides_local())
-        }
-        ConfigTargetKind::ThirdPartyExtensions => {
-            let p = OutPaths::new(out_dir).third_party_extensions();
-            (p.clone(), p)
-        }
-    }
-}
-
 fn resolve_target_paths(main_dir: &Path, target: ConfigTargetKind) -> (PathBuf, PathBuf) {
     let out_dir = resolve_out_dir_from_home(main_dir, None);
     resolve_target_paths_with_out(main_dir, &out_dir, target)
-}
-
-pub fn load_default_json(main_dir: &Path, target: ConfigTargetKind) -> Result<Value> {
-    let val = match target {
-        ConfigTargetKind::Policy => serde_json::to_value(Policy::default())?,
-        ConfigTargetKind::Network => serde_json::to_value(NetworkConfig::default())?,
-        ConfigTargetKind::LoggingPolicy => serde_json::to_value(LoggingPolicy::default())?,
-        ConfigTargetKind::CatalogOverrides => serde_json::to_value(CatalogOverridesDoc::default())?,
-        ConfigTargetKind::ThirdPartyExtensions => {
-            serde_json::to_value(ThirdPartyExtensionsDoc::default())?
-        }
-    };
-    let _ = main_dir;
-    Ok(val)
-}
-
-pub fn load_base_json(
-    main_dir: &Path,
-    target: ConfigTargetKind,
-    base_path: &Path,
-) -> Result<Value> {
-    if target.has_local_overlay() && base_path.is_file() {
-        return read_json_no_bom(base_path);
-    }
-    if target == ConfigTargetKind::ThirdPartyExtensions && base_path.is_file() {
-        return read_json_no_bom(base_path);
-    }
-    load_default_json(main_dir, target)
-}
-
-pub fn load_overlay_json(local_path: &Path) -> Result<Value> {
-    if local_path.is_file() {
-        read_json_no_bom(local_path)
-    } else {
-        Ok(json!({}))
-    }
-}
-
-fn load_effective_target_json(
-    main_dir: &Path,
-    target: ConfigTargetKind,
-    base_p: &Path,
-    local_p: &Path,
-) -> Result<Value> {
-    if target == ConfigTargetKind::CatalogOverrides {
-        let ov_doc: CatalogOverridesDoc = if local_p.is_file() {
-            read_json_no_bom(local_p)?
-        } else {
-            CatalogOverridesDoc::default()
-        };
-        let net_enabled = global_config_plane_pool()
-            .snapshot_for(main_dir)
-            .is_ok_and(|s| s.network.profile.enabled);
-        return Ok(json!({
-            "schema": ov_doc.schema,
-            "updated": ov_doc.updated,
-            "agentCatalog": ov_doc.apply_to_agent_catalog(),
-            "governanceMatrix": ov_doc.apply_to_governance_matrix(),
-            "elevationRegistry": ov_doc.apply_to_elevation_registry(net_enabled, main_dir),
-            "proxyStacks": ov_doc.proxy_stacks,
-            "portAppRules": ov_doc.port_app_rules,
-            "toolchainProbes": ov_doc.toolchain_probes,
-        }));
-    }
-    let mut eff = load_base_json(main_dir, target, base_p)?;
-    if target.has_local_overlay() {
-        let ov = load_overlay_json(local_p)?;
-        merge_json_overlay(&mut eff, ov);
-    }
-    Ok(eff)
 }
 
 pub fn validate_merged_target(
@@ -803,24 +599,7 @@ pub fn config_get(
     let (target, domain_id, ptr) = resolve_target_and_domain(target_opt, domain_opt, pointer_opt)?;
     let (base_p, local_p) = resolve_target_paths(main_dir, target);
     let root = match view.trim().to_ascii_lowercase().as_str() {
-        "base" => {
-            if target == ConfigTargetKind::CatalogOverrides {
-                let net_enabled = global_config_plane_pool()
-                    .snapshot_for(main_dir)
-                    .is_ok_and(|s| s.network.profile.enabled);
-                json!({
-                    "schema": 1,
-                    "agentCatalog": default_agent_catalog_doc(),
-                    "governanceMatrix": GovernanceMatrix::default_baseline(),
-                    "elevationRegistry": ElevationRegistry::default_for_capabilities(net_enabled, main_dir),
-                    "proxyStacks": Value::Null,
-                    "portAppRules": Vec::<Value>::new(),
-                    "toolchainProbes": Vec::<Value>::new(),
-                })
-            } else {
-                load_base_json(main_dir, target, &base_p)?
-            }
-        }
+        "base" => load_base_json(main_dir, target, &base_p)?,
         "local_overlay" | "local" | "overlay" => load_overlay_json(&local_p)?,
         _ => load_effective_target_json(main_dir, target, &base_p, &local_p)?,
     };
@@ -1215,6 +994,63 @@ mod tests {
     use super::*;
 
     #[test]
+    fn catalog_views_agree_without_creating_optional_files() {
+        use maint_analytics::facade::config_read::{read_config_slice_payload, ConfigReadView};
+        let sandbox = tempfile::tempdir();
+        assert!(sandbox.is_ok());
+        let Ok(sandbox) = sandbox else { return };
+        let home = sandbox.path();
+        let target = ConfigTargetKind::CatalogOverrides;
+        let (base, local) = resolve_target_paths(home, target);
+        for (name, view) in [
+            ("base", ConfigReadView::Base),
+            ("effective", ConfigReadView::Effective),
+        ] {
+            let cli = config_get(home, Some(target.id()), None, None, name);
+            assert!(cli.is_ok());
+            let Ok(cli) = cli else { return };
+            let facade = read_config_slice_payload(home, home, Some(target.id()), None, None, view);
+            assert!(facade.is_ok());
+            let Ok(facade) = facade else { return };
+            for key in [
+                "agentCatalog",
+                "governanceMatrix",
+                "elevationRegistry",
+                "proxyStacks",
+                "portAppRules",
+                "toolchainProbes",
+            ] {
+                assert!(cli["value"].get(key).is_some(), "missing CLI {name}/{key}");
+                assert!(
+                    facade["value"].get(key).is_some(),
+                    "missing facade {name}/{key}"
+                );
+                assert_eq!(cli["value"][key], facade["value"][key], "{name}/{key}");
+            }
+        }
+        assert!(!base.exists() && !local.exists());
+    }
+
+    #[test]
+    fn config_catalog_effective_includes_optional_rules() {
+        let sandbox = tempfile::tempdir();
+        assert!(sandbox.is_ok());
+        let Ok(sandbox) = sandbox else { return };
+        let home = sandbox.path();
+        let local = home.join("catalog-overrides.local.json");
+        let target = ConfigTargetKind::CatalogOverrides;
+        let effective = maint_analytics::facade::config_read::load_effective_target_json(
+            home, target, home, &local,
+        );
+        assert!(effective.is_ok());
+        let Ok(effective) = effective else { return };
+        for key in ["proxyStacks", "portAppRules", "toolchainProbes"] {
+            assert!(effective.get(key).is_some(), "missing catalog key {key}");
+        }
+        assert!(!local.exists());
+    }
+
+    #[test]
     fn config_patch_validates_https_probe_before_persisting() -> Result<()> {
         let sandbox = tempfile::tempdir()?;
         let home = sandbox.path();
@@ -1246,7 +1082,7 @@ mod tests {
             Ok(_) => {
                 return Err(MaintError::InvalidConfig(
                     "non-loopback probe proxy was accepted".to_owned(),
-                ))
+                ));
             }
         }
         if overlay.exists() {

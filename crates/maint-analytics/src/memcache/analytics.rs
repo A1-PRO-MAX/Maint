@@ -1,5 +1,5 @@
 use super::trend_io::{
-    ols_slope_per_hour, parse_trend_row, read_jsonl_safe, read_trend_pts_fast,
+    ols_slope_per_hour, parse_trend_row, read_hist_metrics_typed, read_trend_pts_fast,
     read_trend_pts_windowed, resolve_boot_segment,
 };
 use super::types::{McSlopes, McSpikeRecord, McSummary, McThresholds, MemCacheAnalytics, TrendPt};
@@ -33,7 +33,7 @@ pub fn get_maint_mem_cache_analytics(
 
     let mut all_trend: Vec<TrendPt> =
         read_trend_pts_windowed(&outp.runtime_trend(), &cfg, Some(cutoff_utc));
-    let raw_hist = read_jsonl_safe(&outp.history_metrics());
+    let raw_hist = read_hist_metrics_typed(&outp.history_metrics());
     let raw_spike = maint_core::store::RollingStore::<Value>::new(outp.resource_spikes(), 0)
         .read_tail_until(10_000, |v| {
             val_str(v, "ts")

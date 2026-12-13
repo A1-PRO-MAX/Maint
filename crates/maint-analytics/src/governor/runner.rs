@@ -8,7 +8,9 @@ use super::runtime_guards::{
 use crate::autogc::{run_auto_gc, AutoGcOpts};
 use crate::gc::{write_maint_gc_event, GcLedgerEvent};
 use crate::logs::{invoke_maint_log_retention, save_maint_boot_snapshot_entry};
-use crate::memcache::{build_maint_mem_cache_report, save_maint_runtime_trend_entry};
+#[cfg(feature = "memcache-report")]
+use crate::memcache::build_maint_mem_cache_report;
+use crate::memcache::save_maint_runtime_trend_entry;
 use maint_core::config::{or_pos_f64, or_pos_u32, or_pos_u64};
 use maint_core::error::Result;
 use maint_core::logging::{new_op_id, LogLevel, MaintEvent};
@@ -820,9 +822,15 @@ pub fn run_runtime_governor(opts: &GovernorOpts<'_>) -> Result<GovernorTickRepor
                 .is_ok_and(|mt| {
                     (UtcTimestamp::now() - UtcTimestamp::from(mt)).num_minutes() as f64 >= mc_iv_m
                 });
+        #[cfg(feature = "memcache-report")]
         let memcache_rebuilt = if !opts.dry_run && need_mc {
             build_maint_mem_cache_report(&out_dir, opts.main_dir, 48, Some(&trend_entry)).is_ok()
         } else {
+            false
+        };
+        #[cfg(not(feature = "memcache-report"))]
+        let memcache_rebuilt = {
+            let _ = (need_mc, &mc_path, mc_iv_m);
             false
         };
 

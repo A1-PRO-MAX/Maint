@@ -80,6 +80,13 @@ fn main() {
             let _ = store.write_capped(&seed_rows);
             store.append_capped(&next_row).unwrap_or(0)
         });
+        let slack_store =
+            RollingStore::<TrendRowBench>::new(td.path().join("trend-slack.jsonl"), 3072)
+                .with_compaction_slack(256);
+        let _ = slack_store.write_capped(&seed_rows);
+        runner.run("rolling_store_3072_steady_o1_append", 5, 25, || {
+            slack_store.append_capped(&next_row).unwrap_or(0)
+        });
         runner.run("rolling_store_3072_read_tail_64", 3, 25, || {
             store.read_tail(64).len()
         });

@@ -79,10 +79,23 @@ pub fn builtin_registered_rules_slice() -> &'static [RegisteredRuleSpec] {
     BUILTIN_RULES
         .get_or_init(|| {
             let mut rules = rules_core::core_registered_rules();
+            rules.reserve(96);
             rules_apps::append_app_rules(&mut rules);
             rules_system::append_extended_rules(&mut rules);
             rules
         })
+        .as_slice()
+}
+
+fn builtin_enabled_registered_rules_slice() -> &'static [RegisteredRuleSpec] {
+    static BUILTIN_ENABLED: std::sync::OnceLock<Vec<RegisteredRuleSpec>> =
+        std::sync::OnceLock::new();
+    let base = builtin_registered_rules_slice();
+    if base.iter().all(|r| r.enabled) {
+        return base;
+    }
+    BUILTIN_ENABLED
+        .get_or_init(|| base.iter().filter(|r| r.enabled).cloned().collect())
         .as_slice()
 }
 
@@ -101,7 +114,65 @@ pub fn effective_recognition_zones(policy: &Policy) -> Vec<RecognitionZoneSpec> 
 /// Effective rules merging built-in catalog + internalized manual rules with `policy.registered_rules`.
 #[must_use]
 pub fn effective_registered_rules(policy: &Policy) -> Vec<RegisteredRuleSpec> {
+    if policy.registered_rules.is_empty() {
+        return builtin_enabled_registered_rules_slice().to_vec();
+    }
     merge_rule_specs(builtin_registered_rules(), &policy.registered_rules)
+}
+
+/// Zero-clone read-only view of effective rules when no custom `policy.registered_rules` overlay is present.
+#[must_use]
+pub fn effective_registered_rules_cow(
+    policy: &Policy,
+) -> std::borrow::Cow<'static, [RegisteredRuleSpec]> {
+    if policy.registered_rules.is_empty() {
+        std::borrow::Cow::Borrowed(builtin_enabled_registered_rules_slice())
+    } else {
+        std::borrow::Cow::Owned(effective_registered_rules(policy))
+    }
+}
+
+/// Visit effective enabled rules without cloning built-in [`RegisteredRuleSpec`] payloads.
+pub fn visit_effective_registered_rules(policy: &Policy, mut f: impl FnMut(&RegisteredRuleSpec)) {
+    let custom = &policy.registered_rules;
+    let base = builtin_registered_rules_slice();
+    if custom.is_empty() {
+        for r in builtin_enabled_registered_rules_slice() {
+            f(r);
+        }
+        return;
+    }
+    let mut matched_custom = vec![false; custom.len()];
+    for br in base {
+        let mut override_idx: Option<usize> = None;
+        for (i, cr) in custom.iter().enumerate() {
+            if cr.id.trim().is_empty() || cr.name.trim().is_empty() {
+                continue;
+            }
+            if br.id.eq_ignore_ascii_case(&cr.id) && br.name.eq_ignore_ascii_case(&cr.name) {
+                override_idx = Some(i);
+            }
+        }
+        match override_idx {
+            Some(idx) => {
+                matched_custom[idx] = true;
+                if custom[idx].enabled {
+                    f(&custom[idx]);
+                }
+            }
+            None if br.enabled => f(br),
+            None => {}
+        }
+    }
+    for (i, cr) in custom.iter().enumerate() {
+        if !matched_custom[i]
+            && cr.enabled
+            && !cr.id.trim().is_empty()
+            && !cr.name.trim().is_empty()
+        {
+            f(cr);
+        }
+    }
 }
 
 /// Complete ordered list of `T1_USER_AUTO_SAFE` cleanup categories combining imperative [`crate::clean::CLEANUP_RULES`] and declarative catalog rules.
@@ -126,15 +197,15 @@ pub fn all_t1_safe_clean_categories(policy: &Policy) -> Vec<String> {
 #[must_use]
 pub fn default_safe_clean_categories(policy: &Policy) -> Vec<String> {
     let mut ids: Vec<String> = Vec::new();
-    for rule in effective_registered_rules(policy) {
+    visit_effective_registered_rules(policy, |rule| {
         if rule.cleanable
             && rule.action_tier == "T1_USER_AUTO_SAFE"
             && !rule.id.trim().is_empty()
             && !ids.iter().any(|x| x == &rule.id)
         {
-            ids.push(rule.id);
+            ids.push(rule.id.clone());
         }
-    }
+    });
     if ids.is_empty() {
         vec!["A1".to_owned(), "A3".to_owned()]
     } else {

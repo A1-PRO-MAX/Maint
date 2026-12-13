@@ -34,12 +34,14 @@ default = ["telemetry-digest"]
 telemetry-digest = ["maint-analytics/telemetry-digest", "maint-ops/telemetry-digest"]
 testing = ["maint-core/testing"]
 mimalloc-alloc = ["dep:mimalloc"]
+dhat-heap = ["maint-core/alloc-prof"]
+trace-chrome = ["maint-core/trace-chrome"]
 
 [dependencies]
-maint-core = { workspace = true, features = ["regex-rules"] }
+maint-core = { workspace = true, features = ["regex-rules", "gzip-logs"] }
 maint-win32 = { workspace = true, features = ["win32-admin-com", "win32-tasks", "win32-firewall"] }
 maint-sessions = { workspace = true, features = ["sqlite-sessions"] }
-maint-analytics = { workspace = true, features = ["sqlite-sessions", "dedup", "full-scanners"] }
+maint-analytics = { workspace = true, features = ["sqlite-sessions", "dedup", "full-scanners", "memcache-report"] }
 maint-ops.workspace = true
 anyhow.workspace = true
 mimalloc = { workspace = true, optional = true }

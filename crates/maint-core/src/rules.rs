@@ -825,6 +825,10 @@ pub fn merge_rule_specs(
     custom: &[RegisteredRuleSpec],
 ) -> Vec<RegisteredRuleSpec> {
     let mut out = builtin;
+    if custom.is_empty() {
+        out.retain(|r| r.enabled);
+        return out;
+    }
     for cr in custom {
         if cr.id.trim().is_empty() || cr.name.trim().is_empty() {
             continue;
@@ -841,7 +845,8 @@ pub fn merge_rule_specs(
             out.push(cr.clone());
         }
     }
-    out.into_iter().filter(|r| r.enabled).collect()
+    out.retain(|r| r.enabled);
+    out
 }
 
 /// Check safe identifier syntax (`[A-Za-z0-9_-]{1,64}`).

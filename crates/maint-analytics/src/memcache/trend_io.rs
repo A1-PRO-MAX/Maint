@@ -1,22 +1,54 @@
-use super::types::{McThresholds, TrendPt, TrendSaveResult};
-use crate::shared::{val_bool, val_f64, val_str, val_str_arr};
+use super::types::TrendSaveResult;
+#[cfg(any(feature = "telemetry-digest", feature = "memcache-report"))]
+use super::types::{McThresholds, TrendPt};
+use crate::shared::val_str;
+#[cfg(any(feature = "telemetry-digest", feature = "memcache-report"))]
+use crate::shared::{val_bool, val_f64, val_str_arr};
 use maint_core::error::Result;
 use maint_core::logging::parse_utc_datetime as parse_utc_flex;
+#[cfg(feature = "memcache-report")]
 use maint_core::math::round_n;
+#[cfg(feature = "memcache-report")]
 use maint_core::store::RollingStore;
 use maint_core::sync::path_mutex_name;
-use maint_core::{CivilDate, TimeDelta, UtcTimestamp};
+#[cfg(feature = "memcache-report")]
+use maint_core::TimeDelta;
+#[cfg(any(feature = "telemetry-digest", feature = "memcache-report"))]
+use maint_core::{CivilDate, UtcTimestamp};
 use maint_win32::sync::with_named_mutex;
+#[cfg(any(feature = "telemetry-digest", feature = "memcache-report"))]
 use serde::{Deserialize, Deserializer};
-use serde_json::Value;
+use serde_json::{json, Value};
+#[cfg(any(feature = "telemetry-digest", feature = "memcache-report"))]
 use std::fs::File;
 use std::path::Path;
 
-pub(super) fn read_jsonl_safe(path: &Path) -> Vec<Value> {
-    RollingStore::<Value>::new(path, 0).read_all()
+#[cfg(feature = "memcache-report")]
+#[derive(Default, serde::Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(super) struct RawHistMetricRow {
+    pub ts: Option<String>,
+    #[serde(deserialize_with = "de_flex_opt_f64")]
+    pub mem_used_gb: Option<f64>,
+    #[serde(deserialize_with = "de_flex_opt_f64")]
+    pub commit_pct: Option<f64>,
+    #[serde(deserialize_with = "de_flex_opt_f64")]
+    pub standby_gb: Option<f64>,
+    #[serde(deserialize_with = "de_flex_opt_f64")]
+    pub free_zero_gb: Option<f64>,
+    #[serde(deserialize_with = "de_flex_opt_f64")]
+    pub pages_in_sec: Option<f64>,
+    #[serde(deserialize_with = "de_flex_opt_f64")]
+    pub core_boot_priv_gb: Option<f64>,
 }
 
-fn de_flex_opt_f64<'de, D>(deserializer: D) -> std::result::Result<Option<f64>, D::Error>
+#[cfg(feature = "memcache-report")]
+pub(super) fn read_hist_metrics_typed(path: &Path) -> Vec<RawHistMetricRow> {
+    RollingStore::<RawHistMetricRow>::new(path, 0).read_all()
+}
+
+#[cfg(any(feature = "telemetry-digest", feature = "memcache-report"))]
+pub(super) fn de_flex_opt_f64<'de, D>(deserializer: D) -> std::result::Result<Option<f64>, D::Error>
 where
     D: Deserializer<'de>,
 {
@@ -71,6 +103,7 @@ where
     deserializer.deserialize_option(FlexOptF64Visitor)
 }
 
+#[cfg(any(feature = "telemetry-digest", feature = "memcache-report"))]
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RawTrendLine<'a> {
@@ -114,6 +147,7 @@ struct RawTrendLine<'a> {
     top_fam3: Option<Vec<std::borrow::Cow<'a, str>>>,
 }
 
+#[cfg(any(feature = "telemetry-digest", feature = "memcache-report"))]
 #[inline]
 fn parse_2d(b: &[u8]) -> Option<u32> {
     let d0 = b[0].wrapping_sub(b'0');
@@ -121,6 +155,7 @@ fn parse_2d(b: &[u8]) -> Option<u32> {
     (d0 < 10 && d1 < 10).then_some((d0 as u32) * 10 + (d1 as u32))
 }
 
+#[cfg(any(feature = "telemetry-digest", feature = "memcache-report"))]
 #[inline]
 fn parse_4d(b: &[u8]) -> Option<i32> {
     let hi = parse_2d(&b[0..2])? as i32;
@@ -128,6 +163,7 @@ fn parse_4d(b: &[u8]) -> Option<i32> {
     Some(hi * 100 + lo)
 }
 
+#[cfg(any(feature = "telemetry-digest", feature = "memcache-report"))]
 #[inline]
 fn parse_iso_utc_z_fast(raw: &str) -> Option<(UtcTimestamp, bool)> {
     let b = raw.as_bytes();
@@ -151,6 +187,7 @@ fn parse_iso_utc_z_fast(raw: &str) -> Option<(UtcTimestamp, bool)> {
     parse_utc_flex(raw).map(|dt| (dt, false))
 }
 
+#[cfg(any(feature = "telemetry-digest", feature = "memcache-report"))]
 #[inline]
 fn extract_inline_iso_ts(raw: &[u8]) -> Option<&str> {
     let key_idx = memchr::memmem::find(raw, br#""ts":"#)?;
@@ -164,6 +201,7 @@ fn extract_inline_iso_ts(raw: &[u8]) -> Option<&str> {
 }
 
 /// Stream-read and parse `runtime-trend.jsonl` with optional UTC cutoff pre-filter before full JSON deserialization.
+#[cfg(any(feature = "telemetry-digest", feature = "memcache-report"))]
 #[must_use]
 pub(crate) fn read_trend_pts_windowed(
     path: &Path,
@@ -208,10 +246,12 @@ pub(crate) fn read_trend_pts_windowed(
 
 /// Stream-read and parse `runtime-trend.jsonl` directly into typed `TrendPt` rows, prefiltering non-trend lines with SIMD `memchr::memmem`.
 #[must_use]
+#[cfg(feature = "memcache-report")]
 pub(crate) fn read_trend_pts_fast(path: &Path, cfg: &McThresholds) -> Vec<TrendPt> {
     read_trend_pts_windowed(path, cfg, None)
 }
 
+#[cfg(any(feature = "telemetry-digest", feature = "memcache-report"))]
 struct TrendClassInput<'a> {
     used_gb: f64,
     commit_pct: f64,
@@ -226,6 +266,7 @@ struct TrendClassInput<'a> {
     regime_raw: &'a str,
 }
 
+#[cfg(any(feature = "telemetry-digest", feature = "memcache-report"))]
 struct TrendClassification {
     is_cold_empty: bool,
     is_sb_squeezed: bool,
@@ -234,6 +275,7 @@ struct TrendClassification {
     high_ops_copy: bool,
 }
 
+#[cfg(any(feature = "telemetry-digest", feature = "memcache-report"))]
 fn classify_trend_pt(inp: &TrendClassInput<'_>, cfg: &McThresholds) -> TrendClassification {
     let is_cold_empty = inp.standby_gb.is_some_and(|sb| sb < cfg.sb_warn_gb)
         && (inp.free_zero_gb.is_some_and(|fz| fz >= cfg.sb_max_fz_gb)
@@ -313,6 +355,7 @@ fn classify_trend_pt(inp: &TrendClassInput<'_>, cfg: &McThresholds) -> TrendClas
     }
 }
 
+#[cfg(any(feature = "telemetry-digest", feature = "memcache-report"))]
 fn build_trend_pt_from_raw(raw: RawTrendLine<'_>, cfg: &McThresholds) -> Option<TrendPt> {
     let ts_raw = raw.ts?;
     let (dt, exact_iso_z) = parse_iso_utc_z_fast(ts_raw.as_ref())?;
@@ -431,6 +474,7 @@ pub fn save_maint_runtime_trend_entry(
     })
 }
 
+#[cfg(feature = "memcache-report")]
 pub(super) fn resolve_boot_segment(sorted: &[TrendPt], lookback_hours: i64) -> &[TrendPt] {
     let Some(last) = sorted.last() else {
         return &[];
@@ -459,6 +503,7 @@ pub(super) fn resolve_boot_segment(sorted: &[TrendPt], lookback_hours: i64) -> &
     }
 }
 
+#[cfg(feature = "memcache-report")]
 pub(super) fn ols_slope_per_hour<F>(seg: &[TrendPt], pick: F) -> Option<f64>
 where
     F: Fn(&TrendPt) -> Option<f64>,
@@ -493,6 +538,7 @@ where
     Some(round_n(num / den, 3))
 }
 
+#[cfg(any(feature = "telemetry-digest", feature = "memcache-report"))]
 pub(super) fn parse_trend_row(tr: &Value, cfg: &McThresholds) -> Option<TrendPt> {
     let dt = val_str(tr, "ts").and_then(|s| parse_utc_flex(&s))?;
     let row_used = val_f64(tr, "usedGb")?;
@@ -556,6 +602,7 @@ pub(super) fn parse_trend_row(tr: &Value, cfg: &McThresholds) -> Option<TrendPt>
     })
 }
 
+#[cfg(feature = "memcache-report")]
 pub(super) fn avg_opt(vals: &[f64], digits: i32) -> Option<f64> {
     if vals.is_empty() {
         None
@@ -565,4 +612,39 @@ pub(super) fn avg_opt(vals: &[f64], digits: i32) -> Option<f64> {
             digits,
         ))
     }
+}
+
+/// Sample live OS memory & cache PDH counters into the standard `runtime-trend.jsonl` point schema.
+pub fn sample_live_memcache_value(main_dir: &Path, reason: &str) -> Result<Value> {
+    let pol = maint_core::pool::global_policy_pool()
+        .snapshot_for(main_dir)
+        .map(|s| s.policy)
+        .unwrap_or_default();
+    let os_m = maint_win32::memory_pdh::query_os_memory_quick()?;
+    let d = maint_win32::memory_pdh::compute_mem_cache_delta(
+        &Default::default(),
+        &Default::default(),
+        os_m.available_gb,
+        os_m.commit_pct,
+        &pol.runtime_monitoring,
+    );
+    Ok(json!({
+        "ts": maint_core::now_iso_utc(),
+        "reason": reason,
+        "usedGb": os_m.used_gb,
+        "freeGb": os_m.available_gb,
+        "freeZeroGb": d.free_zero_gb,
+        "standbyGb": d.standby_gb,
+        "standbySqueezed": d.standby_squeezed,
+        "compMb": 0.0,
+        "commitPct": os_m.commit_pct,
+        "pagesInSec": d.pages_input_per_sec,
+        "repurposedSec": d.repurposed_per_sec,
+        "copyActive": d.copy_read_active,
+        "copyHitPct": d.copy_read_hit_pct,
+        "copyHitDeltaPct": d.copy_read_hit_delta_pct,
+        "copyOpsSec": d.copy_read_ops_per_sec,
+        "softHitPct": d.soft_fault_hit_pct,
+        "regime": d.cache_regime,
+    }))
 }

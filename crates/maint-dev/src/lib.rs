@@ -11,6 +11,7 @@ pub mod compat;
 pub mod compat_ops;
 pub mod git;
 pub mod git_util;
+pub mod hotspot;
 pub mod release;
 pub mod release_report;
 pub mod review;

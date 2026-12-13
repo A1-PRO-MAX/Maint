@@ -1,4 +1,4 @@
-use super::trend_io::avg_opt;
+use super::trend_io::{avg_opt, RawHistMetricRow};
 use super::types::{
     DailyMcPoint, HourlyMcPoint, McBootBaseline, McDriver, McSpikeRecord, McThresholds, TrendPt,
 };
@@ -20,7 +20,7 @@ pub(super) fn build_series_and_drivers(
     win_trend: &[TrendPt],
     all_trend: &[TrendPt],
     win_spikes: &[&McSpikeRecord],
-    raw_hist: &[Value],
+    raw_hist: &[RawHistMetricRow],
     raw_boot: Vec<Value>,
     active_basis: &str,
     cfg: &McThresholds,
@@ -329,12 +329,12 @@ pub(super) fn build_series_and_drivers(
         }
     }
     for hm in raw_hist {
-        let Some(hdt) = val_str(hm, "ts").and_then(|s| parse_utc_flex(&s)) else {
+        let Some(hdt) = hm.ts.as_deref().and_then(parse_utc_flex) else {
             continue;
         };
         let dm = day_map.entry(hdt.to_ymd()).or_default();
         dm.hist_cnt += 1;
-        let h_used = val_f64(hm, "memUsedGb");
+        let h_used = hm.mem_used_gb;
         if let Some(mu) = h_used {
             if dm.trend_cnt == 0 {
                 dm.used_sum += mu;
@@ -343,13 +343,13 @@ pub(super) fn build_series_and_drivers(
                 dm.used_max = mu;
             }
         }
-        if let Some(cp) = val_f64(hm, "commitPct") {
+        if let Some(cp) = hm.commit_pct {
             if dm.trend_cnt == 0 {
                 dm.commit_sum += cp;
             }
         }
-        let sbv = val_f64(hm, "standbyGb");
-        let fzv = val_f64(hm, "freeZeroGb");
+        let sbv = hm.standby_gb;
+        let fzv = hm.free_zero_gb;
         let hm_cold = sbv.is_some_and(|s| s < cfg.sb_warn_gb)
             && (fzv.is_some_and(|f| f >= cfg.sb_max_fz_gb)
                 || (fzv.is_none() && h_used.is_some_and(|u| u < 12.0)));
@@ -359,12 +359,12 @@ pub(super) fn build_series_and_drivers(
                 dm.sb_real.record(s);
             }
         }
-        if let Some(pin) = val_f64(hm, "pagesInSec") {
+        if let Some(pin) = hm.pages_in_sec {
             if pin > dm.max_pin {
                 dm.max_pin = pin;
             }
         }
-        if let Some(cb) = val_f64(hm, "coreBootPrivGb") {
+        if let Some(cb) = hm.core_boot_priv_gb {
             dm.boot_core = Some(cb);
         }
     }

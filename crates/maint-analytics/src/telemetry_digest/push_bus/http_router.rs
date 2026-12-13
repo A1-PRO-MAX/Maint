@@ -184,8 +184,50 @@ pub fn build_open_bus_discovery_payload(
     live_endpoint: Option<&str>,
     live_pipe: Option<&str>,
 ) -> Value {
-    let raw = build_open_bus_discovery_json(main_dir, out_dir, cfg, live_endpoint, live_pipe);
-    serde_json::from_str(&raw).unwrap_or(Value::Null)
+    let outp = OutPaths::new(out_dir);
+    let configured_ep = format!(
+        "http://{}:{}",
+        cfg.push.resolved_bind_addr(),
+        cfg.push.sse_port
+    );
+    let seq = read_latest_push_seq(out_dir);
+    let token_p = outp.telemetry_push_token_file();
+    let base_url = live_endpoint.unwrap_or(&configured_ep);
+    let sse_on = cfg.enabled && cfg.push.enabled && cfg.push.sse_enabled;
+    let pipe_on = cfg.enabled && cfg.push.enabled && cfg.push.named_pipe_enabled;
+    let mut routes = serde_json::Map::with_capacity(OPEN_BUS_ROUTES.len());
+    for spec in OPEN_BUS_ROUTES {
+        let mut full = String::with_capacity(base_url.len() + spec.template.len());
+        full.push_str(base_url);
+        full.push_str(spec.template);
+        routes.insert(spec.key.to_owned(), Value::String(full));
+    }
+    json!({
+        "ok": true,
+        "schemaVersion": OPEN_BUS_DISCOVERY_SCHEMA_VERSION,
+        "protocols": OPEN_BUS_PROTOCOLS,
+        "mcpResources": OPEN_BUS_DISCOVERY_MCP_RESOURCES,
+        "cloudEventTypes": OPEN_BUS_CLOUD_EVENT_TYPES,
+        "enableHint": "maint config patch --target logging_policy --pointer /telemetryDigest/push/sse_enabled --json-value true --approve",
+        "maintHome": main_dir.display().to_string(),
+        "outDir": out_dir.display().to_string(),
+        "enabled": cfg.enabled,
+        "sseEnabled": sse_on,
+        "namedPipeEnabled": pipe_on,
+        "endpoint": live_endpoint,
+        "configuredEndpoint": configured_ep,
+        "pipeName": live_pipe,
+        "configuredPipeName": cfg.push.resolved_pipe_name(),
+        "latestSeq": seq,
+        "auth": {
+            "bearerRequired": cfg.push.sse_require_bearer,
+            "tokenFile": token_p.display().to_string(),
+            "tokenFileExists": token_p.is_file(),
+            "loopbackCorsOnly": true,
+            "methods": ["GET", "POST", "DELETE", "OPTIONS"],
+        },
+        "routes": Value::Object(routes),
+    })
 }
 
 #[must_use]
@@ -943,24 +985,37 @@ pub(super) fn handle_http_conn(
                 .clamp(1, 24 * 30);
             let include_live = parse_query_param(target, "includeLive")
                 .is_some_and(|v| matches!(v.trim(), "1" | "true" | "TRUE"));
-            let live_val = if include_live {
-                crate::memcache::sample_live_memcache_value(&shared.main_dir, "open_bus_live").ok()
-            } else {
-                None
+            #[cfg(feature = "memcache-report")]
+            let mc_res = {
+                let live_val = if include_live {
+                    crate::memcache::sample_live_memcache_value(&shared.main_dir, "open_bus_live")
+                        .ok()
+                } else {
+                    None
+                };
+                crate::memcache::build_maint_mem_cache_report(
+                    &shared.out_dir,
+                    &shared.main_dir,
+                    hours,
+                    live_val.as_ref(),
+                )
+                .and_then(|b| Ok(serde_json::to_value(b.analytics)?))
             };
-            match crate::memcache::build_maint_mem_cache_report(
-                &shared.out_dir,
-                &shared.main_dir,
-                hours,
-                live_val.as_ref(),
-            ) {
-                Ok(built) => write_json_response(
+            #[cfg(not(feature = "memcache-report"))]
+            let mc_res: maint_core::error::Result<Value> = {
+                let _ = include_live;
+                maint_core::sync::read_json_no_bom(
+                    &maint_core::OutPaths::new(&shared.out_dir).memcache_trend_latest(),
+                )
+            };
+            match mc_res {
+                Ok(analytics) => write_json_response(
                     &mut stream,
                     "200 OK",
                     &json!({
                         "ok": true,
                         "hours": hours,
-                        "analytics": built.analytics,
+                        "analytics": analytics,
                     }),
                     cors_origin,
                 ),

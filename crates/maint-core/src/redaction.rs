@@ -608,29 +608,67 @@ pub fn redact_user_paths_cow(input: &str) -> Cow<'_, str> {
     })
 }
 
-fn is_sensitive_json_key(key: &str) -> bool {
-    let k = key.to_ascii_lowercase();
-    contains_any(
-        &k,
-        &[
-            "token",
-            "secret",
-            "password",
-            "passwd",
-            "apikey",
-            "api_key",
-            "authorization",
-            "cookie",
-            "credential",
-            "private_key",
-            "privatekey",
-            "jwt",
-            "x-api-key",
-        ],
-    ) && !k.ends_with("tokens")
-        && !k.ends_with("_tokens")
-        && !k.contains("tokenbudget")
-        && !k.contains("token_budget")
+const SENSITIVE_KEY_NEEDLES: [&str; 13] = [
+    "token",
+    "secret",
+    "password",
+    "passwd",
+    "apikey",
+    "api_key",
+    "authorization",
+    "cookie",
+    "credential",
+    "private_key",
+    "privatekey",
+    "jwt",
+    "x-api-key",
+];
+
+#[inline]
+fn bytes_eq_ascii_icase_tail(hay: &[u8], tail: &[u8]) -> bool {
+    hay.len() >= tail.len() && hay[hay.len() - tail.len()..].eq_ignore_ascii_case(tail)
+}
+
+#[must_use]
+pub(crate) fn is_sensitive_json_key(key: &str) -> bool {
+    let has_match = SENSITIVE_KEY_NEEDLES
+        .iter()
+        .any(|n| crate::sync::contains_ignore_ascii_case(key, n));
+    if !has_match {
+        return false;
+    }
+    !bytes_eq_ascii_icase_tail(key.as_bytes(), b"tokens")
+        && !bytes_eq_ascii_icase_tail(key.as_bytes(), b"_tokens")
+        && !crate::sync::contains_ignore_ascii_case(key, "tokenbudget")
+        && !crate::sync::contains_ignore_ascii_case(key, "token_budget")
+}
+
+/// Fast zero-allocation precheck on serialized JSON bytes: returns `true` only if secret patterns or sensitive keys may exist.
+#[must_use]
+pub fn json_bytes_need_dom_redaction(raw_json: &[u8]) -> bool {
+    if redact_ac().find(raw_json).is_some() {
+        return true;
+    }
+    let Ok(text) = std::str::from_utf8(raw_json) else {
+        return true;
+    };
+    SENSITIVE_KEY_NEEDLES
+        .iter()
+        .any(|n| crate::sync::contains_ignore_ascii_case(text, n))
+}
+
+/// Zero-allocation read-only check whether a [`Value`] contains any secret text or non-empty sensitive key field.
+#[must_use]
+pub fn value_needs_dom_redaction(v: &Value) -> bool {
+    match v {
+        Value::String(s) => !s.is_empty() && redact_ac().find(s.as_bytes()).is_some(),
+        Value::Array(arr) => arr.iter().any(value_needs_dom_redaction),
+        Value::Object(map) => map.iter().any(|(k, val)| {
+            (is_sensitive_json_key(k) && matches!(val, Value::String(s) if !s.is_empty()))
+                || value_needs_dom_redaction(val)
+        }),
+        _ => false,
+    }
 }
 
 /// Recursively redact secrets in structured JSON values (strings and secret-key fields).
@@ -826,11 +864,6 @@ pub fn anomaly_domain_with_rules(
         }
     }
     anomaly_domain(component, message).to_owned()
-}
-
-#[inline]
-fn contains_any(haystack: &str, needles: &[&str]) -> bool {
-    needles.iter().any(|n| haystack.contains(n))
 }
 
 #[must_use]
@@ -1352,7 +1385,24 @@ pub fn event_signature(component: &str, event: &str, msg: &str) -> String {
     };
     let ev = if event.is_empty() { "evt" } else { event };
     let msg_has_pipe = memchr::memchr(b'|', msg.as_bytes()).is_some();
-    let mut core = String::with_capacity(cp.len() + ev.len() + msg.len() + 2);
+    let total_len = cp.len() + ev.len() + msg.len() + 2;
+    let mut stack = [0u8; 512];
+    if total_len <= stack.len() {
+        let mut p = 0usize;
+        stack[p..p + cp.len()].copy_from_slice(cp.as_bytes());
+        p += cp.len();
+        stack[p] = b'|';
+        p += 1;
+        stack[p..p + ev.len()].copy_from_slice(ev.as_bytes());
+        p += ev.len();
+        stack[p] = b'|';
+        p += 1;
+        stack[p..p + msg.len()].copy_from_slice(msg.as_bytes());
+        if let Ok(core) = std::str::from_utf8(&stack[..total_len]) {
+            return normalize_signature_core(core, msg_has_pipe);
+        }
+    }
+    let mut core = String::with_capacity(total_len);
     core.push_str(cp);
     core.push('|');
     core.push_str(ev);

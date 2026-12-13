@@ -1,4 +1,24 @@
+#[cfg(feature = "alloc-prof")]
+pub mod alloc_prof;
 pub mod arena;
+#[cfg(feature = "trace-chrome")]
+pub mod trace_chrome;
+
+/// Emit a zero-overhead scoped Chrome Trace duration span when `trace-chrome` is enabled.
+#[cfg(feature = "trace-chrome")]
+#[macro_export]
+macro_rules! trace_chrome_scope {
+    ($name:expr, $cat:expr $(,)?) => {
+        let _maint_trace_scope = $crate::trace_chrome::ChromeSpan::enter($name, $cat);
+    };
+}
+
+/// Emit a zero-overhead scoped Chrome Trace duration span (no-op in production builds).
+#[cfg(not(feature = "trace-chrome"))]
+#[macro_export]
+macro_rules! trace_chrome_scope {
+    ($name:expr, $cat:expr $(,)?) => {};
+}
 #[cfg(feature = "regex-rules")]
 #[doc(hidden)]
 pub mod __macro_support {
@@ -126,21 +146,23 @@ pub use manual::{
 };
 pub use math::{
     bytes_to_mb, fmt_commas_u64, fmt_commas_usd, format_utc_iso, is_ascii_uuid, now_iso_utc,
-    percent_decode, quantile, round_n, select_top_k_unstable_by, sort_by_f64_key, strip_exe_suffix,
-    unix_secs_to_filetime_100ns, BoundedRing, BoundedTopK, RunningStats, BYTES_PER_GIB,
-    BYTES_PER_KIB, BYTES_PER_MIB, FILETIME_TICKS_PER_SEC, UNIX_EPOCH_IN_FILETIME_SECS,
+    now_iso_utc_stack, percent_decode, quantile, round_n, select_top_k_unstable_by,
+    sort_by_f64_key, strip_exe_suffix, unix_secs_to_filetime_100ns, BoundedRing, BoundedTopK,
+    RunningStats, BYTES_PER_GIB, BYTES_PER_KIB, BYTES_PER_MIB, FILETIME_TICKS_PER_SEC,
+    UNIX_EPOCH_IN_FILETIME_SECS,
 };
 pub use mcp_contract::{
     bound_mcp_response_payload, build_mcp_protocol_catalog_payload, build_output_schema,
     build_redacted_error_envelope, canonical_open_bus_resource_templates,
     canonical_open_bus_resources, canonical_tool_output_schema, dispatch_mcp_jsonrpc_with_ctx,
-    filter_mcp_tools, format_mcp_resource_read_ok, format_mcp_tool_call_err,
+    filter_mcp_tools, filter_mcp_tools_ref, format_mcp_resource_read_ok, format_mcp_tool_call_err,
     format_mcp_tool_call_ok, mcp_catalog_entry, mcp_tool_cluster, negotiate_mcp_protocol_version,
-    parse_maint_resource_uri, project_mcp_tools, redact_error_envelope,
-    validate_clustered_action_args, validate_reports_kind_section, McpBackendEngine,
-    McpToolCallErr, McpToolCallResult, McpToolCatalogEntry, McpToolCluster, McpToolProjection,
-    ParsedMaintResourceUri, ALL_MCP_CLUSTERS, MAX_MCP_RESPONSE_BYTES, MAX_MCP_STDIO_LINE_BYTES,
-    MCP_TOOL_CATALOG, SUPPORTED_MCP_LOG_LEVELS, SUPPORTED_MCP_VERSIONS,
+    parse_maint_resource_uri, project_mcp_tools, project_open_bus_tools_arc,
+    project_open_bus_tools_cached, redact_error_envelope, validate_clustered_action_args,
+    validate_reports_kind_section, McpBackendEngine, McpToolCallErr, McpToolCallResult,
+    McpToolCatalogEntry, McpToolCluster, McpToolProjection, ParsedMaintResourceUri,
+    ALL_MCP_CLUSTERS, MAX_MCP_RESPONSE_BYTES, MAX_MCP_STDIO_LINE_BYTES, MCP_TOOL_CATALOG,
+    SUPPORTED_MCP_LOG_LEVELS, SUPPORTED_MCP_VERSIONS,
 };
 pub use network_stacks::{
     analyze_compiled_rule_shadows, compile_network_snapshot, compile_network_stacks,

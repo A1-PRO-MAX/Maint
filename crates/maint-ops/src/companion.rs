@@ -905,7 +905,21 @@ pub fn remove_companion_spec(
     Ok(rep)
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TopologyReport<'a, D: serde::Serialize> {
+    ok: bool,
+    dag: &'a D,
+    node_count: usize,
+    edge_count: usize,
+    topo_tiers: &'a [Vec<String>],
+    merge_warnings: &'a [String],
+    live_companions: &'a Value,
+    live_tasks: &'a Value,
+}
+
 /// Build consolidated dependency DAG topology + live daemon companion/task slot state payload.
+#[inline(never)]
 pub fn build_topology_report_value(
     main_dir: &Path,
     out_dir: &Path,
@@ -919,24 +933,19 @@ pub fn build_topology_report_value(
     let user_state_path = OutPaths::new(out_dir).daemon_user_state();
     let user_state: Value =
         maint_core::sync::read_json_no_bom(&user_state_path).unwrap_or(Value::Null);
-    let live_companions = user_state
-        .get("companions")
-        .cloned()
-        .unwrap_or_else(|| json!([]));
-    let live_tasks = user_state
-        .get("monitoredTasks")
-        .cloned()
-        .unwrap_or_else(|| json!([]));
-    Ok(json!({
-        "ok": true,
-        "dag": dag,
-        "nodeCount": dag.nodes.len(),
-        "edgeCount": dag.edges.len(),
-        "topoTiers": dag.topo_tiers,
-        "mergeWarnings": merge_warnings,
-        "liveCompanions": live_companions,
-        "liveTasks": live_tasks,
-    }))
+    let empty_arr = Value::Array(Vec::new());
+    let live_companions = user_state.get("companions").unwrap_or(&empty_arr);
+    let live_tasks = user_state.get("monitoredTasks").unwrap_or(&empty_arr);
+    Ok(serde_json::to_value(TopologyReport {
+        ok: true,
+        dag: &dag,
+        node_count: dag.nodes.len(),
+        edge_count: dag.edges.len(),
+        topo_tiers: &dag.topo_tiers,
+        merge_warnings: &merge_warnings,
+        live_companions,
+        live_tasks,
+    })?)
 }
 
 /// Request a circuit-breaker reset for a configured companion or monitored custom task.
