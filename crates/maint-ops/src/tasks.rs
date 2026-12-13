@@ -399,6 +399,23 @@ pub fn run_tasks_install_with_opts(
         include_digest_task,
     );
     let is_admin = is_current_process_admin();
+    if !dry_run {
+        let out_dir = maint_core::resolve_out_dir_from_home(main_dir, None);
+        let _receipt = crate::governance_gate::authorize_ops_mutation_with_policy(
+            None,
+            policy,
+            Some(&out_dir),
+            "tasks.install",
+            if include_elevated {
+                maint_core::ExposureTier::T2Elevated
+            } else {
+                maint_core::ExposureTier::T1Reversible
+            },
+            true,
+            &[],
+            false,
+        )?;
+    }
     let mut registered = Vec::new();
     let mut skipped = Vec::new();
     let mut errors = Vec::new();

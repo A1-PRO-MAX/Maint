@@ -7,6 +7,15 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [3.5.0] - 2026-12-14
+
+### Added & Hardened
+- **100% Zero-Bypass Strict Governance Kernel Enforcement (`maint-governance`, `maint-remediate`, `maint-ops`, `.ast-grep/rules/no-unconsumed-governance-permit.yml`)**:
+  - Annotated [`GovernancePermit`] with `#[must_use]` and introduced atomic PDP+PEP consumption helpers [`GovernanceKernel::authorize_and_consume`] and [`GovernanceKernel::authorize_standalone_and_consume`] returning [`ConsumedPermitReceipt`], eliminating all unconsumed `_gov_permit` bindings across the workspace.
+  - Made `maint-governance` a non-optional dependency of `maint-remediate` and wired permit consumption across `plan_engine::{apply, rollback, purge, seal, restore}`, `clean`, `autogc`, `dedup`, `wsl_clean`, `log_retention` (closing the `maint-data::RetentionPlan` contract), and `sessions_pipeline`.
+  - Added centralized [`maint_ops::governance_gate`] middleware covering `config::{patch_or_set, split_local, reset_overlay}`, `config_doctor` auto-fix, `agent_ops`, `deploy` / `deploy_rollback`, High-IL `uac_worker`, `tasks`, `companion`, `net_stacks`, `manual`, and MCP `commit_overlay_with_reload`.
+  - Added `ast-grep` rule `.ast-grep/rules/no-unconsumed-governance-permit.yml` statically blocking discarded governance permits in CI and pre-commit hooks, and slimmed `maint-primitives` to a single production dependency (`serde`).
+
 ## [3.4.0] - 2026-12-14
 
 ### Added & Changed

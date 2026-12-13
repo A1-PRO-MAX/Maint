@@ -313,13 +313,38 @@ pub fn invoke_maint_log_retention(
             }
         }
 
-        // Execute read-only stale dataset cleanup plan produced by `maint-data`
+        // Execute read-only stale dataset cleanup plan produced by `maint-data` under consumed GovernancePermit
         if let Some(base_out) = log_dir.parent() {
             let plan = plan_stale_dataset_cleanup(base_out, now_utc);
-            for act in plan.actions {
-                if std::fs::remove_file(&act.path).is_ok() {
-                    reclaimed += 1;
-                    saved_bytes += act.bytes;
+            if !plan.actions.is_empty() {
+                let pol = maint_core::global_policy_pool()
+                    .snapshot_for(main_dir)
+                    .map(|s| (*s.policy).clone())
+                    .unwrap_or_default();
+                let op_id = maint_core::new_op_id("lret");
+                let targets: Vec<PathBuf> = plan.actions.iter().map(|a| a.path.clone()).collect();
+                if maint_governance::GovernanceKernel::authorize_standalone_and_consume(
+                    &pol,
+                    Some(base_out),
+                    &maint_governance::GovernanceRequest {
+                        op_id: &op_id,
+                        action_name: "logs.retention_stale_datasets",
+                        required_tier: maint_core::ExposureTier::T1Reversible,
+                        dry_run: false,
+                        approve: true,
+                        target_paths: &targets,
+                        requires_safelist: false,
+                        requires_delete_tree_guard: false,
+                    },
+                )
+                .is_ok()
+                {
+                    for act in plan.actions {
+                        if std::fs::remove_file(&act.path).is_ok() {
+                            reclaimed += 1;
+                            saved_bytes += act.bytes;
+                        }
+                    }
                 }
             }
         }

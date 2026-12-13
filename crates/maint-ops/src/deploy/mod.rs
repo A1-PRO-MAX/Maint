@@ -229,6 +229,22 @@ pub fn run_deploy(opts: &DeployOpts) -> anyhow::Result<DeployReport> {
             .map(|s| s.network.clone())
             .unwrap_or_default(),
     );
+    if !opts.dry_run {
+        let out_dir = opts
+            .out_dir_override
+            .clone()
+            .unwrap_or_else(|| maint_core::resolve_out_dir_from_home(&opts.target_home, None));
+        let _receipt = crate::governance_gate::authorize_ops_mutation_with_policy(
+            None,
+            &pol_cfg,
+            Some(&out_dir),
+            "deploy.apply",
+            maint_core::ExposureTier::T2Elevated,
+            true,
+            &[],
+            false,
+        )?;
+    }
 
     let (source_bin_dir, _archive_stage_td) = resolve_deploy_source_bin_dir(opts, &pol_cfg)?;
     let src_maint = source_bin_dir.join(catalog::BIN_MAINT_EXE);

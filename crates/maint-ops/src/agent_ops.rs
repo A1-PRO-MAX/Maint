@@ -91,6 +91,16 @@ fn persist_autogc_paths_if_approved(
     let mutated = !dry_run && approve;
     let base_p = main_dir.join(catalog::REL_POLICY_JSON);
     let local_p = if mutated {
+        let _receipt = crate::governance_gate::authorize_ops_mutation_with_policy(
+            None,
+            pol,
+            Some(&maint_core::resolve_out_dir_from_home(main_dir, None)),
+            "zones.mutate",
+            maint_core::ExposureTier::T1Reversible,
+            true,
+            &[],
+            false,
+        )?;
         maint_core::pool::update_policy_local_overlay(
             main_dir,
             &[("registered_autogc_paths", serde_json::to_value(next_ag)?)],

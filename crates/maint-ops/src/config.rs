@@ -535,6 +535,16 @@ pub fn config_split_local(main_dir: &Path, dry_run: bool, approve: bool) -> Resu
     let mut used_uac = false;
 
     if will_persist && base_changed {
+        let _receipt = crate::governance_gate::authorize_ops_mutation_with_policy(
+            None,
+            &validated_pol,
+            Some(&resolve_out_dir_from_home(main_dir, None)),
+            "config.split_local",
+            maint_core::ExposureTier::T1Reversible,
+            true,
+            &[],
+            false,
+        )?;
         let local_pretty = format!("{}\n", maint_core::to_pretty_json(&next_local_val)?);
         let base_pretty = format!("{}\n", maint_core::to_pretty_json(&next_base_val)?);
         let mut ops: Vec<(PathBuf, String)> = Vec::new();
@@ -804,24 +814,15 @@ pub fn config_patch_or_set(req: ConfigPatchReq<'_>) -> Result<Value> {
 
     let mutated = !dry_run && approve;
     if mutated {
-        let gov_policy = maint_core::pool::global_policy_pool()
-            .snapshot_for(main_dir)
-            .map(|s| (*s.policy).clone())
-            .unwrap_or_default();
-        let gov_op = maint_core::new_op_id("cfgpatch");
-        let _gov_permit = maint_governance::GovernanceKernel::authorize_standalone(
-            &gov_policy,
+        let _receipt = crate::governance_gate::authorize_ops_mutation(
+            None,
+            main_dir,
             Some(&out_dir),
-            &maint_governance::GovernanceRequest {
-                op_id: &gov_op,
-                action_name: "config.patch",
-                required_tier: maint_core::ExposureTier::T1Reversible,
-                dry_run: false,
-                approve: true,
-                target_paths: &[],
-                requires_safelist: false,
-                requires_delete_tree_guard: false,
-            },
+            "config.patch",
+            maint_core::ExposureTier::T1Reversible,
+            true,
+            &[],
+            false,
         )?;
         let _ = write_config_backup_in_out_dir(&out_dir, &local_p);
         if target.has_local_overlay() || target.is_overlay_only_target() {
@@ -914,6 +915,16 @@ pub fn config_reset_overlay(
     let had_overlay = local_p.is_file();
     let mutated = !dry_run && approve;
     let changed = if mutated {
+        let _receipt = crate::governance_gate::authorize_ops_mutation(
+            None,
+            main_dir,
+            Some(&out_dir),
+            "config.reset_overlay",
+            maint_core::ExposureTier::T1Reversible,
+            true,
+            &[],
+            false,
+        )?;
         let _ = write_config_backup_in_out_dir(&out_dir, &local_p);
         let ch = match reset_config_local_overlay(&base_p, &pointers) {
             Ok((_, c)) => c,

@@ -223,14 +223,13 @@ pub fn run_auto_gc_with_sink(
         .map(PathBuf::from)
         .unwrap_or_else(|| policy.resolved_output_dir());
     let op_id = new_op_id("autogc");
-    let mut _gov_permit = None;
     if !opts.dry_run
         && (opts.approve
             || opts.auto_safe_tier1
             || eff_autogc.auto_safe_tier1
             || opts.auto_compact_cold)
     {
-        _gov_permit = Some(maint_governance::GovernanceKernel::authorize_standalone(
+        let _receipt = maint_governance::GovernanceKernel::authorize_standalone_and_consume(
             &policy,
             Some(&out_dir),
             &maint_governance::GovernanceRequest {
@@ -247,7 +246,7 @@ pub fn run_auto_gc_with_sink(
                 requires_safelist: true,
                 requires_delete_tree_guard: false,
             },
-        )?);
+        )?;
     }
     let outp = maint_core::OutPaths::new(&out_dir);
     let log_dir = outp.logs_dir();

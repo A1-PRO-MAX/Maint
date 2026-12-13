@@ -208,6 +208,21 @@ pub fn run_deploy_rollback(
         .as_ref()
         .map(|s| s.policy.clone())
         .unwrap_or_default();
+    if !dry_run {
+        let out_dir = out_dir_override
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| maint_core::resolve_out_dir_from_home(target_home, None));
+        let _receipt = crate::governance_gate::authorize_ops_mutation_with_policy(
+            None,
+            &pol_cfg,
+            Some(&out_dir),
+            "deploy.rollback",
+            maint_core::ExposureTier::T2Elevated,
+            true,
+            &[],
+            false,
+        )?;
+    }
     let net_cfg = cfg_snap
         .as_ref()
         .map(|s| s.network.clone())

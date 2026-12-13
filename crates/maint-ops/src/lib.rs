@@ -8,6 +8,7 @@ pub mod companion;
 pub mod config;
 pub mod config_doctor;
 pub mod deploy;
+pub mod governance_gate;
 pub mod manual;
 pub mod mcp;
 pub mod net_stacks;

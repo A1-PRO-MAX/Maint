@@ -1186,9 +1186,8 @@ pub fn run_clean(opts: CleanOpts<'_>) -> Result<CleanReport> {
     let _ = rotate_log_file(&log_file, lp.max_file_bytes, lp.keep_archives, false);
 
     let dry_run = !opts.approve;
-    let mut _gov_permit = None;
     if !dry_run {
-        _gov_permit = Some(maint_governance::GovernanceKernel::authorize_standalone(
+        let _receipt = maint_governance::GovernanceKernel::authorize_standalone_and_consume(
             &policy,
             Some(&out_dir),
             &maint_governance::GovernanceRequest {
@@ -1201,7 +1200,7 @@ pub fn run_clean(opts: CleanOpts<'_>) -> Result<CleanReport> {
                 requires_safelist: true,
                 requires_delete_tree_guard: false,
             },
-        )?);
+        )?;
     }
     let sys_drv = policy.resolved_system_drive();
     let dev_drv_opt = policy.resolved_dev_drive_prefix();

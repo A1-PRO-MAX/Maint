@@ -556,6 +556,24 @@ pub fn run_dedup_with_sink(
             });
         }
     }
+    if !opts.dry_run && (opts.refs_clone || opts.execution_mode != DedupExecutionMode::DryRun) {
+        let op_id = maint_core::new_op_id("dedup");
+        let target_paths = [opts.root.clone()];
+        let _receipt = maint_governance::GovernanceKernel::authorize_standalone_and_consume(
+            policy,
+            opts.cache_dir.as_deref(),
+            &maint_governance::GovernanceRequest {
+                op_id: &op_id,
+                action_name: "dedup.apply",
+                required_tier: maint_core::ExposureTier::T1Reversible,
+                dry_run: false,
+                approve: true,
+                target_paths: &target_paths,
+                requires_safelist: true,
+                requires_delete_tree_guard: false,
+            },
+        )?;
+    }
     let hw = maint_observe::compute_guard::evaluate_hardware_guard(
         &policy.hardware_guard,
         opts.ignore_hw_guard,
@@ -1289,7 +1307,10 @@ mod tests {
         assert!(fs::write(&f_small, b"tiny").is_ok());
         assert!(fs::write(&f_git, &payload_a).is_ok());
 
-        let pol = Policy::default();
+        let pol = Policy {
+            protected_prefixes: vec![r"C:\Windows".to_owned()],
+            ..Default::default()
+        };
         let cache_dir = root.join("cache_state");
         let rep = run_dedup(
             &pol,

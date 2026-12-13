@@ -76,6 +76,16 @@ pub fn run_manual_log(
     };
     let updated = append_manual_history_line(doc, &entry)?;
     let used_uac = if approve {
+        let _receipt = crate::governance_gate::authorize_ops_mutation_with_policy(
+            None,
+            &pol,
+            Some(out_dir),
+            "manual.log",
+            maint_core::ExposureTier::T1Reversible,
+            true,
+            &[],
+            false,
+        )?;
         write_or_uac_sync_pairs(main_dir, out_dir, vec![(man_path.clone(), updated.clone())])?
     } else {
         false

@@ -6,6 +6,15 @@
 
 ## [Unreleased]
 
+## [3.5.0] - 2026-12-14
+
+### 安全与治理加固（Added & Hardened）
+- **全写路径零绕过严格治理内核收口（`maint-governance`、`maint-remediate`、`maint-ops`、`.ast-grep/rules/no-unconsumed-governance-permit.yml`）**：
+  - 为 [`GovernancePermit`] 增加编译器级 `#[must_use]` 约束并新增原子化 PDP+PEP 消耗接口 [`GovernanceKernel::authorize_and_consume`] 与 [`GovernanceKernel::authorize_standalone_and_consume`]（返回 [`ConsumedPermitReceipt`]），彻底清零全仓未消费的 `_gov_permit` 闲置绑定。
+  - 将 `maint-governance` 升级为 `maint-remediate` 必选基础依赖，全量打通 `plan_engine`（`apply`/`rollback`/`purge`/`seal`/`restore`）、`clean`、`autogc`、`dedup`、`wsl_clean`、`log_retention`（闭环 `maint-data::RetentionPlan` 持证执行）与 `sessions_pipeline` 线性持证消费。
+  - 在 `maint-ops` 落地集中式 [`governance_gate`] 门控中间件，覆盖 `config`（`patch`/`split_local`/`reset_overlay`）、`config_doctor` 自动修复、`agent_ops`、`deploy`/`rollback`、High-IL `uac_worker`、`tasks`、`companion`、`net_stacks`、`manual` 及 MCP `commit_overlay_with_reload` 全部控制面写入口。
+  - 新增 `ast-grep` 规则 `.ast-grep/rules/no-unconsumed-governance-permit.yml` 静态封禁未消费令牌，同时将 `maint-primitives` 生产依赖精简至单一 `serde`。
+
 ## [3.4.0] - 2026-12-14
 
 ### 新增能力与库化重构（Added & Changed）

@@ -270,6 +270,22 @@ pub fn run_net_stacks_sync(
     rollback: bool,
 ) -> Result<NetStacksReport> {
     let effective_dry_run = dry_run || !approve;
+    if !effective_dry_run {
+        let _receipt = crate::governance_gate::authorize_ops_mutation_with_policy(
+            None,
+            policy,
+            Some(out_dir),
+            if rollback {
+                "net_stacks.rollback"
+            } else {
+                "net_stacks.sync"
+            },
+            maint_core::ExposureTier::T1Reversible,
+            true,
+            &[],
+            false,
+        )?;
+    }
     let (merged, admin_ids, merge_warnings) = load_merged_network_stacks(main_dir, out_dir);
     let upstream_port = resolve_policy_upstream_port(net_cfg);
     let (active_opt, base_opt) = resolve_active_and_base_profiles(main_dir, net_cfg, &merged);

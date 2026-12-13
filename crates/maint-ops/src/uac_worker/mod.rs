@@ -173,6 +173,22 @@ pub fn execute_uac_plan_inner(plan_path: &Path) -> Result<UacDoneReport> {
     if has_destructive_pre_sync {
         policy.require_mutation_safelist()?;
     }
+    let out_for_gov = plan
+        .out_dir_override
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| maint_core::resolve_out_dir_from_home(&main_dir, None));
+    let _uac_receipt = crate::governance_gate::authorize_ops_mutation_with_policy(
+        None,
+        &policy,
+        Some(&out_for_gov),
+        "uac.execute_batch",
+        maint_core::ExposureTier::T2Elevated,
+        true,
+        &[],
+        has_destructive_pre_sync,
+    )?;
     let has_high_risk_servicing =
         plan.dism_component_cleanup || !plan.remove_stale_drivers.is_empty();
     if has_high_risk_servicing && !plan.ignore_pending_reboot {

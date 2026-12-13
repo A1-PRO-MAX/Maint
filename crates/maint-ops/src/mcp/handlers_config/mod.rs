@@ -85,6 +85,16 @@ pub(crate) fn commit_overlay_with_reload(
 ) -> std::result::Result<(bool, Value), DispatchErr> {
     let mutated = !dry_run && approve;
     if mutated && !patches.is_empty() {
+        let _receipt = crate::governance_gate::authorize_ops_mutation(
+            None,
+            main_dir,
+            None,
+            "mcp.overlay_mutate",
+            maint_core::ExposureTier::T1Reversible,
+            true,
+            &[],
+            false,
+        )?;
         let _ = maint_core::pool::update_policy_local_overlay(main_dir, patches)?;
         let _ = maint_core::config_plane::global_config_plane_pool().force_reload(main_dir);
     }

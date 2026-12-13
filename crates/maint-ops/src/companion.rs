@@ -1057,6 +1057,18 @@ pub fn execute_companion_report(
     approve: bool,
 ) -> anyhow::Result<CompanionReport> {
     let specs = effective_companions(out_dir, policy);
+    if !matches!(action, CompanionOp::Status { .. }) && !dry_run && approve {
+        let _receipt = crate::governance_gate::authorize_ops_mutation_with_policy(
+            None,
+            policy,
+            Some(out_dir),
+            "companion.mutate",
+            maint_core::ExposureTier::T1Reversible,
+            true,
+            &[],
+            false,
+        )?;
+    }
     match action {
         CompanionOp::Status { id, no_liveness } => {
             let selected = select_specs(&specs, id.as_deref());

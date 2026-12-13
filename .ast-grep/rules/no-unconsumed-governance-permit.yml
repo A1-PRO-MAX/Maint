@@ -1,0 +1,13 @@
+id: no-unconsumed-governance-permit
+language: Rust
+severity: error
+message: "GovernancePermit must never be discarded into `_gov_permit`; consume it via `consume_once()` or `authorize_*_and_consume()`."
+files:
+  - "crates/**/*.rs"
+ignores:
+  - "**/tests.rs"
+  - "**/tests/**"
+rule:
+  any:
+    - pattern: let _gov_permit = $EXPR;
+    - pattern: let mut _gov_permit = $EXPR;

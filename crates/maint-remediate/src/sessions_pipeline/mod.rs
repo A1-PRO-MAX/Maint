@@ -145,6 +145,25 @@ pub(crate) fn run_unified_pipeline_with_backfill(
     exclude_rules: &[String],
     backfill_limit_override: Option<usize>,
 ) -> Result<UnifiedCliSummary> {
+    if !opts.mode.eq_ignore_ascii_case("audit")
+        && let Some(policy) = opts.policy
+    {
+        let op_id = maint_core::new_op_id("sess");
+        let _receipt = maint_governance::GovernanceKernel::authorize_standalone_and_consume(
+            policy,
+            Some(opts.out_dir),
+            &maint_governance::GovernanceRequest {
+                op_id: &op_id,
+                action_name: "sessions.pipeline",
+                required_tier: maint_core::ExposureTier::T1Reversible,
+                dry_run: false,
+                approve: true,
+                target_paths: &[],
+                requires_safelist: true,
+                requires_delete_tree_guard: false,
+            },
+        )?;
+    }
     let now_ts = now_unix_secs();
     let cfg = opts.policy_cfg;
     let hot_days = if cfg.hot_window_days > 0 {

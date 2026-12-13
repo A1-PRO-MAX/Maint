@@ -479,14 +479,13 @@ pub fn apply_plan_file(
 ) -> Result<Value> {
     let (plan, policy) = load_and_validate_plan(plan_path)?;
     let effective_dry_run = dry_run || !approve;
-    let mut _gov_permit = None;
     if !effective_dry_run {
         let step_targets: Vec<PathBuf> = plan
             .steps
             .iter()
             .map(|s| PathBuf::from(&s.target_path))
             .collect();
-        let permit = maint_governance::GovernanceKernel::authorize_standalone(
+        let _receipt = maint_governance::GovernanceKernel::authorize_standalone_and_consume(
             &policy,
             Some(out_dir),
             &maint_governance::GovernanceRequest {
@@ -500,7 +499,6 @@ pub fn apply_plan_file(
                 requires_delete_tree_guard: false,
             },
         )?;
-        _gov_permit = Some(permit);
     }
     let q_dir = quarantine_root(out_dir, &plan.plan_id);
     let mut rollback_items = Vec::new();
@@ -800,6 +798,22 @@ pub fn rollback_plan_file(plan_path: &Path, out_dir: &Path, dry_run: bool) -> Re
         .policy)
         .clone();
     policy.require_mutation_safelist()?;
+    if !dry_run {
+        let _receipt = maint_governance::GovernanceKernel::authorize_standalone_and_consume(
+            &policy,
+            Some(out_dir),
+            &maint_governance::GovernanceRequest {
+                op_id: plan_id,
+                action_name: "plan.rollback",
+                required_tier: maint_core::ExposureTier::T1Reversible,
+                dry_run: false,
+                approve: true,
+                target_paths: &[],
+                requires_safelist: true,
+                requires_delete_tree_guard: false,
+            },
+        )?;
+    }
 
     let q_root = quarantine_root(out_dir, plan_id);
     let receipt_path = q_root.join(FILE_ROLLBACK_JSON);
@@ -1162,7 +1176,21 @@ pub fn run_session_lifecycle_op(opts: &SessionLifecyclePlanOpts<'_>) -> Result<V
                     "sources": resolved_sources.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
                 }));
             }
-            opts.policy.require_mutation_safelist()?;
+            let op_id = maint_core::new_op_id("seal");
+            let _receipt = maint_governance::GovernanceKernel::authorize_standalone_and_consume(
+                opts.policy,
+                Some(opts.out_dir),
+                &maint_governance::GovernanceRequest {
+                    op_id: &op_id,
+                    action_name: "sessions.seal",
+                    required_tier: maint_core::ExposureTier::T1Reversible,
+                    dry_run: false,
+                    approve: true,
+                    target_paths: &resolved_sources,
+                    requires_safelist: true,
+                    requires_delete_tree_guard: false,
+                },
+            )?;
             let receipt: SealedArchiveReceipt = seal_cold_session(
                 opts.out_dir,
                 &resolved_agent,
@@ -1183,7 +1211,22 @@ pub fn run_session_lifecycle_op(opts: &SessionLifecyclePlanOpts<'_>) -> Result<V
                     MaintError::InvalidConfig("restore mode requires `archiveId`".to_owned())
                 })?;
             if opts.allow_mut {
-                opts.policy.require_mutation_safelist()?;
+                let op_id = maint_core::new_op_id("restore");
+                let _receipt =
+                    maint_governance::GovernanceKernel::authorize_standalone_and_consume(
+                        opts.policy,
+                        Some(opts.out_dir),
+                        &maint_governance::GovernanceRequest {
+                            op_id: &op_id,
+                            action_name: "sessions.restore",
+                            required_tier: maint_core::ExposureTier::T1Reversible,
+                            dry_run: false,
+                            approve: true,
+                            target_paths: &[],
+                            requires_safelist: true,
+                            requires_delete_tree_guard: false,
+                        },
+                    )?;
             }
             let receipt = restore_cold_session(opts.out_dir, aid, !opts.allow_mut, true, |p| {
                 opts.policy.is_protected_path(p)
@@ -1297,10 +1340,10 @@ fn clear_readonly_attrs_recursive(root: &Path, depth: u32) {
     }
 }
 
-/// Remove a single expired `plan-*` quarantine directory strictly under a sealed [`maint_governance::GovernancePermit`].
+/// Remove a single expired `plan-*` quarantine directory strictly under a consumed [`maint_governance::ConsumedPermitReceipt`].
 pub fn purge_quarantine_dir_with_permit(
     plan_dir: &Path,
-    _permit: &maint_governance::GovernancePermit,
+    _receipt: &maint_governance::ConsumedPermitReceipt,
 ) -> std::io::Result<()> {
     match fs::remove_dir_all(plan_dir) {
         Ok(()) => Ok(()),
@@ -1322,25 +1365,27 @@ pub fn purge_expired_plan_quarantines(
     let eff_ttl_days = ttl_days.max(1);
     let keep_secs = u64::from(eff_ttl_days) * 86_400;
     let q_base = OutPaths::new(out_dir).quarantine_dir();
-    let permit_opt = if dry_run {
+    let receipt_opt = if dry_run {
         None
     } else {
         let policy = Policy::default();
         let op_id = maint_core::new_op_id("qpurge");
-        Some(maint_governance::GovernanceKernel::authorize_standalone(
-            &policy,
-            Some(out_dir),
-            &maint_governance::GovernanceRequest {
-                op_id: &op_id,
-                action_name: "plan.purge_quarantine",
-                required_tier: maint_core::ExposureTier::T1Reversible,
-                dry_run: false,
-                approve: true,
-                target_paths: &[],
-                requires_safelist: false,
-                requires_delete_tree_guard: false,
-            },
-        )?)
+        Some(
+            maint_governance::GovernanceKernel::authorize_standalone_and_consume(
+                &policy,
+                Some(out_dir),
+                &maint_governance::GovernanceRequest {
+                    op_id: &op_id,
+                    action_name: "plan.purge_quarantine",
+                    required_tier: maint_core::ExposureTier::T1Reversible,
+                    dry_run: false,
+                    approve: true,
+                    target_paths: std::slice::from_ref(&q_base),
+                    requires_safelist: false,
+                    requires_delete_tree_guard: false,
+                },
+            )?,
+        )
     };
     let mut scanned = 0usize;
     let mut eligible = 0usize;
@@ -1385,8 +1430,8 @@ pub fn purge_expired_plan_quarantines(
                 continue;
             }
             eligible += 1;
-            let status = if let Some(ref permit) = permit_opt {
-                match purge_quarantine_dir_with_permit(&p, permit) {
+            let status = if let Some(ref receipt) = receipt_opt {
+                match purge_quarantine_dir_with_permit(&p, receipt) {
                     Ok(()) => {
                         purged += 1;
                         reclaimed_bytes = reclaimed_bytes.saturating_add(bytes);

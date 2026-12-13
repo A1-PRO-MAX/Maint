@@ -438,6 +438,18 @@ pub fn config_doctor(main_dir: &Path, out_dir: &Path, fix: bool, approve: bool) 
     }
 
     let used_uac = if mutated {
+        if !pending.writes.is_empty() || !pending.removals.is_empty() {
+            let _receipt = crate::governance_gate::authorize_ops_mutation(
+                None,
+                main_dir,
+                Some(out_dir),
+                "config.doctor_fix",
+                maint_core::ExposureTier::T1Reversible,
+                true,
+                &[],
+                false,
+            )?;
+        }
         let uac =
             commit_high_il_file_ops(main_dir, "cfgdoc", &pending.writes, &pending.removals, true)?;
         for (target, base_p) in &pending.invalidate_targets {

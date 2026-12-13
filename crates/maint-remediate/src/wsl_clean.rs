@@ -325,6 +325,23 @@ pub fn run_wsl_safe_clean(
     dry_run: bool,
     only_if_running: bool,
 ) -> Result<WslCleanReport> {
+    if !dry_run {
+        let op_id = maint_core::new_op_id("wslc");
+        let _receipt = maint_governance::GovernanceKernel::authorize_standalone_and_consume(
+            policy,
+            Some(out_dir),
+            &maint_governance::GovernanceRequest {
+                op_id: &op_id,
+                action_name: "wsl.clean",
+                required_tier: maint_core::ExposureTier::T1Reversible,
+                dry_run: false,
+                approve: true,
+                target_paths: &[],
+                requires_safelist: true,
+                requires_delete_tree_guard: false,
+            },
+        )?;
+    }
     let configured = policy.wsl_governor.distro.trim();
     let candidates: Vec<String> =
         if configured.is_empty() || configured.eq_ignore_ascii_case("auto") {

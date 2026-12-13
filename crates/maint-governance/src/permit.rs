@@ -32,6 +32,7 @@ pub fn governance_decisions_path(out_dir: &Path) -> PathBuf {
 /// The private `_sealed` field prevents forging outside `maint-governance`, while omitting `Clone`
 /// prevents replaying a single permit across unrelated mutations.
 #[derive(Debug)]
+#[must_use = "GovernancePermit MUST be consumed via consume_once() before executing side effects"]
 pub struct GovernancePermit {
     decision_id: String,
     op_id: String,
@@ -367,6 +368,18 @@ impl GovernanceKernel {
         Self::authorize_port(ctx, policy, ledger_path.as_deref(), req)
     }
 
+    /// Authorize and immediately consume a linear [`GovernancePermit`] under an active [`ExecutionContext`],
+    /// returning a [`ConsumedPermitReceipt`] proving PDP authorization and anti-replay consumption.
+    pub fn authorize_and_consume(
+        ctx: &ExecutionContext<'_>,
+        policy: &Policy,
+        out_dir: Option<&Path>,
+        req: &GovernanceRequest<'_>,
+    ) -> Result<ConsumedPermitReceipt> {
+        let permit = Self::authorize(ctx, policy, out_dir, req)?;
+        permit.consume_once(req.action_name)
+    }
+
     /// Convenience entrypoint for direct CLI/service callers without a pre-existing [`ExecutionContext`].
     pub fn authorize_standalone(
         policy: &Policy,
@@ -386,6 +399,16 @@ impl GovernanceKernel {
             None,
         );
         Self::authorize(&ctx, policy, out_dir, req)
+    }
+
+    /// Authorize and consume a linear [`GovernancePermit`] in a single atomic call for standalone executors.
+    pub fn authorize_standalone_and_consume(
+        policy: &Policy,
+        out_dir: Option<&Path>,
+        req: &GovernanceRequest<'_>,
+    ) -> Result<ConsumedPermitReceipt> {
+        let permit = Self::authorize_standalone(policy, out_dir, req)?;
+        permit.consume_once(req.action_name)
     }
 }
 
