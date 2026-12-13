@@ -135,6 +135,19 @@ workflow-audit:
 mutants-check base="origin/main":
     cargo mutants --config .config/mutants.toml --in-diff (git diff {{base}} -- . ':!*.md') --baseline skip
 
+# Run Miri UB verification on OS-agnostic pure-Rust property suites (requires nightly + miri)
+miri-check:
+    cargo +nightly miri test -p maint-core --lib formal_proofs::property_tests::prop_utc_time_civil_calendar_bijection -- --nocapture
+    cargo +nightly miri test -p maint-core --lib formal_proofs::property_tests::prop_prefix_trie_monotonic_and_zero_bypass -- --nocapture
+
+# Run Kani bounded model checking formal proofs on maint-core (requires kani-verifier on Linux/WSL)
+kani-check:
+    cargo kani -p maint-core --all-features
+
+# Generate workspace library LLVM source coverage summary
+cov-gate:
+    cargo llvm-cov --workspace --lib --summary-only
+
 # Run automated diff code review (AST, compat diff, baseline check, optional mutants/coverage)
 review base="origin/main":
     cargo run -p maint-dev --bin maint-dev -- review --base {{base}} --format md

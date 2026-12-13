@@ -48,6 +48,8 @@ pub mod config_plane;
 pub mod discovery;
 pub mod error;
 pub mod exec_ctx;
+#[cfg(any(test, kani))]
+mod formal_proofs;
 pub mod json_val;
 pub mod lifecycle;
 pub mod logging;

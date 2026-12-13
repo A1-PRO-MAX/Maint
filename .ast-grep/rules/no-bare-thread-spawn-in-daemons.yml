@@ -1,0 +1,13 @@
+id: no-bare-thread-spawn-in-daemons
+language: Rust
+severity: error
+message: "Resident daemons must spawn threads via `std::thread::Builder::new().name(...).stack_size(...)`, never bare `std::thread::spawn`."
+files:
+  - "crates/maintd-user/src/**/*.rs"
+  - "crates/maintd-sys/src/**/*.rs"
+ignores:
+  - "**/tests.rs"
+rule:
+  any:
+    - pattern: std::thread::spawn($$$)
+    - pattern: thread::spawn($$$)

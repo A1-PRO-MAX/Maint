@@ -1,0 +1,9 @@
+id: no-hardcoded-drive-letter-in-protocol
+language: Rust
+severity: error
+message: "OS-agnostic `maint-protocol` must not hardcode Windows drive letters (`C:\\` or `R:\\`)."
+files:
+  - "crates/maint-protocol/src/**/*.rs"
+rule:
+  kind: string_literal
+  regex: '"[CR]:\\\\'

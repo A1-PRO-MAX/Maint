@@ -30,6 +30,7 @@ categories = ["command-line-utilities", "os::windows-apis"]
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 unused_import_braces = "deny"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
 
 [workspace.lints.clippy]
 unwrap_used = "deny"
