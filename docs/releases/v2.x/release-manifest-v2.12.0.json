@@ -1,0 +1,215 @@
+{
+  "schema": 1,
+  "version": "2.12.0",
+  "previousVersion": "2.11.0",
+  "releaseDate": "2026-12-13",
+  "generatedAtUtc": "2026-12-13T13:18:01Z",
+  "sourceRange": "v2.11.0..HEAD",
+  "toolchain": "stable-x86_64-pc-windows-gnu",
+  "zeroTest": true,
+  "curatedSummary": "### Added\n- **MCP `2025-11-25` Full Protocol Parity: Async Tasks, Completions, Pagination & Streamable HTTP `GET /mcp` (`maint-protocol`, `maint-ops`, `maint-observe`)**:\n  - Added bounded in-memory MCP `2025-11-25` task execution (`crates/maint-ops/src/mcp/tasks.rs`: max 4 concurrent workers, 32-entry TTL ring, cooperative `ExecutionContext` cancellation) implementing `tools/call` `params.task`, `tasks/get`, `tasks/result`, `tasks/list`, `tasks/cancel`, and `\"execution\": { \"taskSupport\": \"optional\" }` metadata.\n  - Added offline `completion/complete` argument autocompletion, standard opaque `cursor`/`nextCursor` pagination across `tools/list`, `resources/list`, `resources/templates/list`, `prompts/list`, and `tasks/list`, `initialize` client capability capture, `tools/list <= 32 KiB` schema token-budget E2E gate, and Open Bus Streamable HTTP `GET /mcp` SSE streaming + strict `MCP-Protocol-Version` header validation.\n- **High-Precision OTLP Telemetry Pipeline: Histograms, Causal Traces & Reliable Push DLQ (`maint-observe`, `maint-protocol`, `maint-ops`)**:\n  - Added `build_otlp_latency_histogram` (explicit ms buckets + `traceId`/`spanId` Exemplars) and `build_otlp_traces_json` (`ExportTraceServiceRequest` exposed at `/v1/otlp/traces` and `maint://telemetry/otlp-traces`).\n  - Added bounded 2-attempt retry backoff, bounded dead-letter queue (`<out_dir>/analytics/push-dlq.jsonl`, 500-entry cap), and atomic delivery/drop/latency self-telemetry counters exported in OpenMetrics 1.0 (`maint_telemetry_push_*`).\n\n### Fixed\n- **Staging Doc Link Rewrite TOCTOU on Retired `CHANGELOG.md` (`maint-ops`)**:\n  - Scoped `rewrite_unresolvable_doc_links_for_doc` in `crates/maint-ops/src/deploy/stage.rs` strictly to `&[stage_dir]` so upgrades removing legacy `<target_home>/CHANGELOG.md` rewrite links deterministically before `verify-prod` runs `docs-verify`.",
+  "commits": [
+    {
+      "shortHash": "6c5c7bb",
+      "kind": "docs",
+      "scope": null,
+      "description": "update v2.12.0 changelog and architecture documentation",
+      "breaking": false,
+      "section": "### Documentation"
+    },
+    {
+      "shortHash": "3262271",
+      "kind": "feat",
+      "scope": "mcp,telemetry",
+      "description": "align MCP 2025-11-25 tasks/completions/GET /mcp, add OTLP histograms/traces/DLQ, and fix stage.rs link TOCTOU",
+      "breaking": false,
+      "section": "### Added"
+    }
+  ],
+  "changes": {
+    "sinceTag": "v2.11.0",
+    "toRef": "HEAD",
+    "commitCount": 2,
+    "filesChanged": 27,
+    "insertions": 1354,
+    "deletions": 64,
+    "areas": [
+      {
+        "area": "maint-ops",
+        "files": 5,
+        "insertions": 658,
+        "deletions": 2,
+        "samplePaths": [
+          "crates/maint-ops/src/deploy/stage.rs",
+          "crates/maint-ops/src/mcp/mod.rs",
+          "crates/maint-ops/src/mcp/resources.rs",
+          "crates/maint-ops/src/mcp/tasks.rs",
+          "crates/maint-ops/tests/protocol_interop_e2e.rs"
+        ],
+        "allPaths": [
+          "crates/maint-ops/src/deploy/stage.rs",
+          "crates/maint-ops/src/mcp/mod.rs",
+          "crates/maint-ops/src/mcp/resources.rs",
+          "crates/maint-ops/src/mcp/tasks.rs",
+          "crates/maint-ops/tests/protocol_interop_e2e.rs"
+        ]
+      },
+      {
+        "area": "maint-observe",
+        "files": 4,
+        "insertions": 408,
+        "deletions": 17,
+        "samplePaths": [
+          "crates/maint-observe/src/telemetry_digest/mod.rs",
+          "crates/maint-observe/src/telemetry_digest/push.rs",
+          "crates/maint-observe/src/telemetry_digest/push_bus/http_router.rs",
+          "crates/maint-observe/src/telemetry_digest/wire_standards.rs"
+        ],
+        "allPaths": [
+          "crates/maint-observe/src/telemetry_digest/mod.rs",
+          "crates/maint-observe/src/telemetry_digest/push.rs",
+          "crates/maint-observe/src/telemetry_digest/push_bus/http_router.rs",
+          "crates/maint-observe/src/telemetry_digest/wire_standards.rs"
+        ]
+      },
+      {
+        "area": "maint-protocol",
+        "files": 3,
+        "insertions": 237,
+        "deletions": 20,
+        "samplePaths": [
+          "crates/maint-protocol/src/lib.rs",
+          "crates/maint-protocol/src/mcp_contract.rs",
+          "crates/maint-protocol/src/open_bus_contract.rs"
+        ],
+        "allPaths": [
+          "crates/maint-protocol/src/lib.rs",
+          "crates/maint-protocol/src/mcp_contract.rs",
+          "crates/maint-protocol/src/open_bus_contract.rs"
+        ]
+      },
+      {
+        "area": "docs",
+        "files": 15,
+        "insertions": 51,
+        "deletions": 25,
+        "samplePaths": [
+          "AGENTS.md",
+          "CHANGELOG.md",
+          "CHANGELOG.zh-CN.md",
+          "README.md",
+          "README.zh-CN.md",
+          "docs/README.md"
+        ],
+        "allPaths": [
+          "AGENTS.md",
+          "CHANGELOG.md",
+          "CHANGELOG.zh-CN.md",
+          "README.md",
+          "README.zh-CN.md",
+          "docs/README.md",
+          "docs/README.zh-CN.md",
+          "docs/benchmarking.md",
+          "docs/benchmarking.zh-CN.md",
+          "docs/config-driven-architecture.md",
+          "docs/config-driven-architecture.zh-CN.md",
+          "docs/evolution-and-architecture.md",
+          "docs/evolution-and-architecture.zh-CN.md",
+          "docs/interface-contract-standard.md",
+          "docs/interface-contract-standard.zh-CN.md"
+        ]
+      }
+    ]
+  },
+  "artifacts": [
+    {
+      "name": "maint.exe",
+      "bytes": 9358336,
+      "sha256": "0ded535a28f33d4cea9cab9d75dbc5e87b9df57e96088cbc04f5e400c30bd348",
+      "prevBytes": 9320448,
+      "prevSource": "v2.11.0",
+      "deltaBytes": 37888,
+      "deltaPct": 0.41
+    },
+    {
+      "name": "maintd-sys.exe",
+      "bytes": 2242048,
+      "sha256": "ad223f1f61bb5d4eca756b3432193daab24c2eeb1620e2a5db43167fff17e66b",
+      "prevBytes": 2242048,
+      "prevSource": "v2.11.0",
+      "deltaBytes": 0,
+      "deltaPct": 0.0
+    },
+    {
+      "name": "maintd-user.exe",
+      "bytes": 4022784,
+      "sha256": "da04f30ab340d8cff540d433283962b7bcd0afa29c9b2edf686c30452b11f690",
+      "prevBytes": 4006400,
+      "prevSource": "v2.11.0",
+      "deltaBytes": 16384,
+      "deltaPct": 0.41
+    }
+  ],
+  "benchmarks": {
+    "executed": false,
+    "failCount": 0,
+    "warnCount": 0,
+    "note": "--run-bench omitted",
+    "highlights": []
+  },
+  "gates": [
+    {
+      "name": "cargo fmt",
+      "command": "cargo fmt --all -- --check",
+      "status": "PASS",
+      "summary": "formatting check passed with zero diffs",
+      "durationMs": 2032
+    },
+    {
+      "name": "cargo clippy (default)",
+      "command": "cargo clippy --workspace --all-targets -- -D warnings",
+      "status": "PASS",
+      "summary": "0 warnings in production profile",
+      "durationMs": 30633
+    },
+    {
+      "name": "cargo clippy (testing)",
+      "command": "cargo clippy --workspace --all-targets --features maint-core/testing -- -D warnings",
+      "status": "PASS",
+      "summary": "0 warnings with testing feature enabled",
+      "durationMs": 224
+    },
+    {
+      "name": "cargo test",
+      "command": "cargo test --workspace --features maint-core/testing",
+      "status": "PASS",
+      "summary": "446 passed, 0 failed, 0 ignored across 18 active suites (29 total test targets)",
+      "durationMs": 103721
+    },
+    {
+      "name": "compat gate",
+      "command": "maint-dev compat gate --format json",
+      "status": "PASS",
+      "summary": "381 files scanned, 0 violations"
+    },
+    {
+      "name": "release binary build",
+      "command": "cargo build --release --locked (-p maint-cli, -p maintd-user, -p maintd-sys)",
+      "status": "PASS",
+      "summary": "built stripped PE32+ release binaries with isolated feature graphs (`--locked`)",
+      "durationMs": 233174
+    },
+    {
+      "name": "PE32+ zero-debug & zero-test",
+      "command": "verify_stripped_pe32_plus + probe_binary_version + verify_clean_prod_binary_surface",
+      "status": "PASS",
+      "summary": "all 3 binaries clean PE32+ with version `2.12.0`, proper UAC manifests, and zero test/dev-ops surface"
+    },
+    {
+      "name": "maint bench (sandbox-only)",
+      "command": "maint bench --sandbox-only",
+      "status": "NOT_RUN",
+      "summary": "--run-bench omitted"
+    }
+  ]
+}

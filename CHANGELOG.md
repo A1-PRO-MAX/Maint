@@ -7,6 +7,8 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.12.0] - 2026-12-13
+
 ### Added
 - **MCP `2025-11-25` Full Protocol Parity: Async Tasks, Completions, Pagination & Streamable HTTP `GET /mcp` (`maint-protocol`, `maint-ops`, `maint-observe`)**:
   - Added bounded in-memory MCP `2025-11-25` task execution (`crates/maint-ops/src/mcp/tasks.rs`: max 4 concurrent workers, 32-entry TTL ring, cooperative `ExecutionContext` cancellation) implementing `tools/call` `params.task`, `tasks/get`, `tasks/result`, `tasks/list`, `tasks/cancel`, and `"execution": { "taskSupport": "optional" }` metadata.
@@ -15,9 +17,14 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - Added `build_otlp_latency_histogram` (explicit ms buckets + `traceId`/`spanId` Exemplars) and `build_otlp_traces_json` (`ExportTraceServiceRequest` exposed at `/v1/otlp/traces` and `maint://telemetry/otlp-traces`).
   - Added bounded 2-attempt retry backoff, bounded dead-letter queue (`<out_dir>/analytics/push-dlq.jsonl`, 500-entry cap), and atomic delivery/drop/latency self-telemetry counters exported in OpenMetrics 1.0 (`maint_telemetry_push_*`).
 
+- **mcp,telemetry**: align MCP 2025-11-25 tasks/completions/GET /mcp, add OTLP histograms/traces/DLQ, and fix stage.rs link TOCTOU (`3262271`)
+
 ### Fixed
 - **Staging Doc Link Rewrite TOCTOU on Retired `CHANGELOG.md` (`maint-ops`)**:
   - Scoped `rewrite_unresolvable_doc_links_for_doc` in `crates/maint-ops/src/deploy/stage.rs` strictly to `&[stage_dir]` so upgrades removing legacy `<target_home>/CHANGELOG.md` rewrite links deterministically before `verify-prod` runs `docs-verify`.
+
+### Documentation
+- update v2.12.0 changelog and architecture documentation (`6c5c7bb`)
 
 ## [2.11.0] - 2026-12-13
 

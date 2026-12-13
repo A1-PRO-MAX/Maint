@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [2.12.0] - 2026-12-13
+
 ### 新增能力（Added）
 - **MCP `2025-11-25` 交互协议全对齐：异步 Tasks、自动补全、标准分页与 Streamable HTTP `GET /mcp`（`maint-protocol`、`maint-ops`、`maint-observe`）**：
   - 新增有界内存 MCP `2025-11-25` 异步任务执行器（`crates/maint-ops/src/mcp/tasks.rs`：最多 4 并发、32 条 TTL 环、绑定 `ExecutionContext` 协作取消），完整实现 `tools/call` `params.task`、`tasks/get`、`tasks/result`、`tasks/list`、`tasks/cancel` 与 `"execution": { "taskSupport": "optional" }` 元数据。
@@ -14,9 +16,14 @@
   - 新增 `build_otlp_latency_histogram`（显式毫秒分桶 + `traceId`/`spanId` Exemplars）与 `build_otlp_traces_json`（标准 OTLP `ExportTraceServiceRequest`，暴露于 `/v1/otlp/traces` 与 `maint://telemetry/otlp-traces`）。
   - 为 Webhook / OTLP 推送新增有界 2 次退避重试、有界死信队列（`<out_dir>/analytics/push-dlq.jsonl`，封顶 500 条）与 OpenMetrics 1.0 推送自监控指标（`maint_telemetry_push_*`）。
 
+- **mcp,telemetry**: align MCP 2025-11-25 tasks/completions/GET /mcp, add OTLP histograms/traces/DLQ, and fix stage.rs link TOCTOU (`3262271`)
+
 ### 问题修复（Fixed）
 - **修复生产升级移除退场 `CHANGELOG.md` 时的文档链接重写 TOCTOU（`maint-ops`）**：
   - 将 `crates/maint-ops/src/deploy/stage.rs` 中 `README.md` / `AGENTS.md` 链接重写基准收紧为 `&[stage_dir]`，确保在存量宿主机删除旧 `CHANGELOG.md` 前即准确重写相对链接并通过 `verify-prod` `docs-verify`。
+
+### 文档完善（Documentation）
+- update v2.12.0 changelog and architecture documentation (`6c5c7bb`)
 
 ## [2.11.0] - 2026-12-13
 
