@@ -2,7 +2,7 @@
 
 > [English](config-driven-architecture.md) · [简体中文](config-driven-architecture.zh-CN.md) · [Docs Hub](README.md) · [README](../README.md) · [Telemetry & MCP Contract](agent-telemetry-contract.md)
 >
-> Last Verified: 2026-12-13 (`v2.12.0`)
+> Last Verified: 2026-12-13 (`v2.13.0`)
 >
 > `Maint` *(formerly `pc-maintenance-rs`)* runs identically across laptops, CI runners, single-drive VMs, and ReFS Dev Drive workstations without recompiling. This guide covers overlays, neutral defaults, declarative network stacks, and generic kernel pools.
 

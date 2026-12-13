@@ -7,6 +7,13 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- **Zero-Dependency Randomized Property Invariants & `Kani` Formal Verification Harnesses (`maint-core`, `maint-protocol`, `Cargo.toml`)**:
+  - Added `crates/maint-core/src/formal_proofs.rs` and `crates/maint-protocol/tests/property_invariants.rs` implementing 8 deterministic randomized property-based test suites (`MAINT_PROP_CASES`, zero `Cargo.lock` additions) verifying `PathPrefixTrie` fail-closed monotonicity, `redact_text_cow` idempotency & zero raw secret leakage, `ConfigSnapshotCache` monotonic generation, `CircuitBreaker`/`DependencyDag` state-machine & cycle rejection invariants, `utc_time` civil calendar bijection, `bound_mcp_response_payload` byte ceiling, `paginate_mcp_array` partition completeness, and `evaluate_declarative_rule` semantics.
+  - Added 4 `#[cfg(kani)]` bounded model checking proofs (`proof_circuit_breaker_transition_invariants`, `proof_utc_civil_calendar_roundtrip`, `proof_log_storm_guard_bounded_slots`, `proof_declarative_compare_op_determinism`) with workspace `check-cfg = ['cfg(kani)']`.
+- **Hardened Mutation, Miri, Coverage & Structural AST Gates (`.config/mutants.toml`, `.ast-grep/rules/`, `justfile`)**:
+  - Expanded `.config/mutants.toml` to 11 core security/protocol/remediation modules, added `just miri-check`, `just kani-check`, and `just cov-gate`, and added 3 structural `ast-grep` rules (`no-bare-thread-spawn-in-daemons`, `no-hardcoded-drive-letter-in-protocol`, `no-raw-remove-dir-all-in-observe`).
+
 ## [2.12.0] - 2026-12-13
 
 ### Added

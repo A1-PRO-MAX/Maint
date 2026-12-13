@@ -2,7 +2,7 @@
 
 > [English](README.md) · [简体中文](README.zh-CN.md) · [项目主页 README](../README.zh-CN.md) · [更新日志](../CHANGELOG.zh-CN.md)
 >
-> 最后验证：2026-12-13（`v2.12.0`）
+> 最后验证：2026-12-13（`v2.13.0`）
 >
 > **Maint**（前身仓库标识 `pc-maintenance-rs`）全量技术文档导航：涵盖产品定位、Dual-IL 权限隔离、配置驱动中立设计、Win32/NT 内核原语、Agent MCP 2.0 协议契约与历代版本档案。
 
@@ -33,9 +33,9 @@
 
 ```text
 Maint/
-├── README.{md,zh-CN.md}                       # 项目概览、快速开始、同类对比与 v2.12.0 基准
+├── README.{md,zh-CN.md}                       # 项目概览、快速开始、同类对比与 v2.13.0 基准
 ├── AGENTS.md                                  # AI Agent 根目录总纲、11 Crate 分域与工程红线
-├── CHANGELOG.{md,zh-CN.md}                    # 中英双语完整发版日志（v0.1.0 .. v2.12.0）
+├── CHANGELOG.{md,zh-CN.md}                    # 中英双语完整发版日志（v0.1.0 .. v2.13.0）
 ├── CONTRIBUTING.{md,zh-CN.md}                 # 零 Panic、Rustdoc、架构隔离与 SemVer 规范
 ├── justfile · clippy.toml · rustfmt.toml      # 统一任务入口与超 Magpie 严格工具链门禁
 ├── deny.toml · cliff.toml · .editorconfig     # 供应链置信度、变更日志与换行卫生配置
@@ -48,7 +48,7 @@ Maint/
     ├── interface-contract-standard.{md,zh-CN.md} # 11-Crate DAG、PAL 启动契约、ServiceEnvelope 与 Operation IR
     ├── agent-telemetry-contract.{md,zh-CN.md} # 退出码、CLI/MCP 2.0 六聚类契约与 22 条 CON-* 规则
     ├── config-driven-architecture.{md,zh-CN.md} # 中立默认、4+1 覆盖层、网络栈与泛型池
-    ├── evolution-and-architecture.{md,zh-CN.md} # 架构演进编年史（v0.1.0 -> v2.12.0）
+    ├── evolution-and-architecture.{md,zh-CN.md} # 架构演进编年史（v0.1.0 -> v2.13.0）
     ├── win32-kernel-internals.{md,zh-CN.md}   # Dual-IL、NT/MFT/USN、WOF、VHDX、icu.dll 与 SIMD
     ├── compat-policy.{md,zh-CN.md}            # v1.2.0-strict-governance 14 维兼容与架构隔离门禁
     ├── benchmarking.{md,zh-CN.md}             # 三层防退化基准门禁与 SLA 基线
