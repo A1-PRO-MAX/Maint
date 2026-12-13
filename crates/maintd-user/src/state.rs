@@ -12,7 +12,7 @@ use maint_core::config_plane::{
     ConfigPlaneSnapshot, DomainGenerationSet, global_config_plane_pool,
 };
 use maint_core::discovery::resolve_out_dir_from_home;
-use maint_core::logging::{LogLevel, MaintEvent, new_op_id};
+use maint_core::logging::{LogLevel, MaintEvent, MaintEventMeta, new_op_id};
 use maint_core::{TzSwitchStabilizer, now_iso_utc};
 use maint_observe::discovery::resolve_wsl_distro;
 #[cfg(feature = "telemetry-digest")]
@@ -24,7 +24,7 @@ use maint_win32::network_win::{
     reconcile_inactive_cascade_state, restore_cascade_env_and_tz,
     set_winhttp_session_pool_max_entries, teardown_stale_upstream_port,
 };
-use maint_win32::os_env::write_maint_event;
+use maint_win32::os_env::{write_maint_event, write_maint_event_meta};
 use maint_win32::sys_info::query_os_boot_and_uptime;
 use maint_win32::tz_lookup::query_current_windows_tz;
 use serde::Serialize;
@@ -116,6 +116,7 @@ fn write_user_state_snapshot(path: &Path, snap: &UserStateSnap<'_>) {
             aux_generation: snap.aux_generation,
             hot_reload_lkg: snap.hot_reload_lkg,
             last_reload_error: snap.last_reload_error,
+            log_metrics: Some(maint_core::logging::log_metrics_snapshot()),
         },
         proxy_active: snap.proxy_active,
         proxy_online: snap.proxy_online,
@@ -303,6 +304,8 @@ pub(crate) struct DaemonRuntimeState {
     pub last_snap: Instant,
     pub last_cfg_poll: Instant,
     pub last_aux_poll: Instant,
+    pub last_mem_trim: Instant,
+    pub last_explicit_reload_at: Option<Instant>,
     pub reload_requested: bool,
     pub external_wake_requested: bool,
     pub steady_polls: u32,
@@ -417,6 +420,9 @@ impl DaemonRuntimeState {
 
         let started_at = Instant::now();
         let out_dir = resolve_out_dir_from_home(&main_dir, None);
+        let _ = maint_core::logging::flush_pending_rotated_archives(
+            &out_dir.join(maint_core::config::catalog::DIR_LOGS),
+        );
         let state_path = out_dir.join(REL_DAEMON_USER_STATE);
         let cascade_state_path = out_dir.join(REL_CASCADE_PROXY_STATE);
         let (boot_dt, _, _) = query_os_boot_and_uptime();
@@ -600,6 +606,8 @@ impl DaemonRuntimeState {
             last_snap: Instant::now(),
             last_cfg_poll: Instant::now(),
             last_aux_poll: Instant::now(),
+            last_mem_trim: Instant::now(),
+            last_explicit_reload_at: None,
             reload_requested: false,
             external_wake_requested: false,
             steady_polls: 0,
@@ -694,13 +702,25 @@ impl DaemonRuntimeState {
     }
 
     pub fn check_hot_reload(&mut self, state_changed: &mut bool) {
-        let explicit_reload = std::mem::take(&mut self.reload_requested);
+        let mut explicit_reload = std::mem::take(&mut self.reload_requested);
+        if explicit_reload
+            && self
+                .last_explicit_reload_at
+                .is_some_and(|t| t.elapsed().as_millis() < 1_000)
+        {
+            // Coalesce rapid reload bursts within 1s without dropping pending signal.
+            self.reload_requested = true;
+            explicit_reload = false;
+        }
         let reload_iv = self.policy.hot_reload.resolved_check_interval_sec();
         if !explicit_reload
             && (!self.policy.hot_reload.enabled
                 || self.last_cfg_poll.elapsed().as_secs() < reload_iv)
         {
             return;
+        }
+        if explicit_reload {
+            self.last_explicit_reload_at = Some(Instant::now());
         }
         self.last_cfg_poll = Instant::now();
         let snap_res = if explicit_reload {
@@ -971,25 +991,32 @@ impl DaemonRuntimeState {
             ),
         );
         let reload_op = new_op_id("usrrld");
-        let _ = write_maint_event(MaintEvent {
-            out_dir: Some(&self.out_dir),
-            main_dir: &self.main_dir,
-            component: "maintd-user",
-            event: "config_reloaded",
-            message: &format!(
-                "gen={} netGen={} obsGen={} catGen={} auxGen={} portsGen={} lkg={}",
-                self.generations.core,
-                self.generations.network,
-                self.generations.observability,
-                self.generations.catalog_overrides,
-                self.aux_generation,
-                self.ports_generation,
-                self.hot_reload_lkg
-            ),
-            level: LogLevel::Info,
-            op_id: &reload_op,
-            data: None,
-        });
+        let _ = write_maint_event_meta(
+            MaintEvent {
+                out_dir: Some(&self.out_dir),
+                main_dir: &self.main_dir,
+                component: "maintd-user",
+                event: "config_reloaded",
+                message: &format!(
+                    "gen={} netGen={} obsGen={} catGen={} auxGen={} portsGen={} lkg={}",
+                    self.generations.core,
+                    self.generations.network,
+                    self.generations.observability,
+                    self.generations.catalog_overrides,
+                    self.aux_generation,
+                    self.ports_generation,
+                    self.hot_reload_lkg
+                ),
+                level: LogLevel::Info,
+                op_id: &reload_op,
+                data: None,
+            },
+            MaintEventMeta {
+                domain: Some("CONFIG"),
+                outcome: Some(if self.hot_reload_lkg { "lkg" } else { "ok" }),
+                ..Default::default()
+            },
+        );
     }
 
     pub fn shutdown(&mut self) {

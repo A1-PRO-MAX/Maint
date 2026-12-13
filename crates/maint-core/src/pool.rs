@@ -317,6 +317,19 @@ impl<T: Default, F: Fn() -> T> ObjectPool<T, F> {
         self.max_slots.store(max_slots.max(1), Ordering::Relaxed);
     }
 
+    /// Release surplus pooled items down to `keep_slots` during idle periods.
+    pub fn shrink_to_max(&self, keep_slots: usize) -> usize {
+        let Ok(mut g) = self.slots.lock() else {
+            return 0;
+        };
+        let before = g.len();
+        if before > keep_slots {
+            g.truncate(keep_slots);
+            g.shrink_to_fit();
+        }
+        before.saturating_sub(g.len())
+    }
+
     #[must_use]
     pub fn acquire(&self) -> PooledGuard<'_, T, F> {
         let reused = self.slots.lock().ok().and_then(|mut g| g.pop());
@@ -533,6 +546,19 @@ impl ByteBufferPool {
         self.max_slots.store(max_slots.max(1), Ordering::Relaxed);
     }
 
+    /// Release surplus pooled I/O buffers down to `keep_slots` during idle daemon cycles.
+    pub fn shrink_to_max(&self, keep_slots: usize) -> usize {
+        let Ok(mut g) = self.slots.lock() else {
+            return 0;
+        };
+        let before = g.len();
+        if before > keep_slots {
+            g.truncate(keep_slots);
+            g.shrink_to_fit();
+        }
+        before.saturating_sub(g.len())
+    }
+
     #[must_use]
     pub fn acquire(&self) -> PooledByteBuf<'_> {
         let reused = self.slots.lock().ok().and_then(|mut g| g.pop());
@@ -577,6 +603,25 @@ pub fn global_io_buffer_pool() -> &'static ByteBufferPool {
             crate::config::catalog::DEFAULT_IO_BUF_POOL_SLOTS,
         )
     })
+}
+
+/// Release surplus pooled scratch buffers and oversized caches during idle daemon ticks.
+pub fn shrink_idle_caches() -> usize {
+    let mut freed = 0usize;
+    if let Some(pool) = GLOBAL_IO_BUFFER_POOL.get() {
+        freed = freed.saturating_add(pool.shrink_to_max(2));
+    }
+    if let Some(pool) = GLOBAL_PATH_VEC_POOL.get() {
+        freed = freed.saturating_add(pool.shrink_to_max(2));
+    }
+    if let Some(pool) = GLOBAL_ALIGNED_U64_POOL.get() {
+        freed = freed.saturating_add(pool.shrink_to_max(1));
+    }
+    if let Some(pool) = GLOBAL_U16_SCRATCH_POOL.get() {
+        freed = freed.saturating_add(pool.shrink_to_max(2));
+    }
+    freed = freed.saturating_add(crate::store::shrink_row_count_cache());
+    freed
 }
 
 #[derive(Debug)]
@@ -670,6 +715,7 @@ pub struct ConfigSnapshotCache<T> {
     entries: RwLock<FastHashMap<PathBuf, CachedSnapshotEntry<T>>>,
     max_entries: AtomicUsize,
     access_seq: AtomicU64,
+    gen_floor: AtomicU64,
     hits: AtomicU64,
     reloads: AtomicU64,
     evictions: AtomicU64,
@@ -682,6 +728,7 @@ impl<T> ConfigSnapshotCache<T> {
             entries: RwLock::new(FastHashMap::default()),
             max_entries: AtomicUsize::new(max_entries.max(4)),
             access_seq: AtomicU64::new(1),
+            gen_floor: AtomicU64::new(0),
             hits: AtomicU64::new(0),
             reloads: AtomicU64::new(0),
             evictions: AtomicU64::new(0),
@@ -752,9 +799,12 @@ impl<T> ConfigSnapshotCache<T> {
                     guard.remove(&victim);
                     self.evictions.fetch_add(1, Ordering::Relaxed);
                 }
-                let next_gen = guard
+                let floor = self.gen_floor.load(Ordering::Relaxed);
+                let prev_gen = guard
                     .get(key)
-                    .map_or(1, |prev| prev.snapshot.generation.saturating_add(1));
+                    .map_or(floor, |prev| prev.snapshot.generation.max(floor));
+                let next_gen = prev_gen.saturating_add(1);
+                self.gen_floor.fetch_max(next_gen, Ordering::Relaxed);
                 let snap = CachedSnapshot {
                     value: Arc::new(parsed),
                     generation: next_gen,
@@ -789,8 +839,10 @@ impl<T> ConfigSnapshotCache<T> {
 
     pub fn invalidate(&self, key: &Path) {
         if let Ok(mut guard) = self.entries.write()
-            && guard.remove(key).is_some()
+            && let Some(prev) = guard.remove(key)
         {
+            self.gen_floor
+                .fetch_max(prev.snapshot.generation, Ordering::Relaxed);
             self.evictions.fetch_add(1, Ordering::Relaxed);
         }
     }

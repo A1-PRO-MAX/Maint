@@ -20,6 +20,21 @@ struct CachedDigestEntry {
 static DIGEST_REPORT_CACHE: OnceLock<Mutex<FastHashMap<String, CachedDigestEntry>>> =
     OnceLock::new();
 
+pub(crate) fn shrink_digest_report_cache() -> usize {
+    let Some(lock) = DIGEST_REPORT_CACHE.get() else {
+        return 0;
+    };
+    let Ok(mut g) = lock.lock() else {
+        return 0;
+    };
+    let before = g.len();
+    g.retain(|_, v| v.cached_at.elapsed().as_secs() < 60);
+    if g.is_empty() && before > 0 {
+        g.shrink_to_fit();
+    }
+    before.saturating_sub(g.len())
+}
+
 fn digest_inputs_stat_sig(out_dir: &Path, main_dir: &Path) -> u128 {
     let paths = OutPaths::new(out_dir);
     let hp = maint_core::HomePaths::new(main_dir);

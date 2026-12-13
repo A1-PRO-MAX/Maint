@@ -99,7 +99,7 @@ fn persist_autogc_paths_if_approved(
         local_overlay_path(&base_p).unwrap_or_else(|| main_dir.join(catalog::REL_POLICY_LOCAL_JSON))
     };
     if mutated {
-        let _ = maint_win32::daemon_rt::signal_daemons_reload(pol);
+        let _ = crate::config::signal_daemons_reload_json(main_dir, pol);
     }
     Ok(json!({
         "ok": true,

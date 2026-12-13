@@ -105,6 +105,23 @@ static STATIC_HW_PROBE_CACHE: std::sync::OnceLock<std::sync::Mutex<Option<Cached
 const STATIC_HW_PROBE_TTL_SECS: u64 = 60;
 
 #[cfg(feature = "full-scanners")]
+pub(crate) fn shrink_static_hw_probe_cache() -> usize {
+    let Some(lock) = STATIC_HW_PROBE_CACHE.get() else {
+        return 0;
+    };
+    let Ok(mut g) = lock.lock() else {
+        return 0;
+    };
+    if g.as_ref()
+        .is_some_and(|hit| hit.captured_at.elapsed().as_secs() >= STATIC_HW_PROBE_TTL_SECS)
+    {
+        *g = None;
+        return 1;
+    }
+    0
+}
+
+#[cfg(feature = "full-scanners")]
 fn probe_static_hw_cached() -> CachedStaticHwProbe {
     let lock = STATIC_HW_PROBE_CACHE.get_or_init(|| std::sync::Mutex::new(None));
     if let Ok(guard) = lock.lock()

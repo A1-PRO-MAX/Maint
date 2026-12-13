@@ -15,7 +15,7 @@ workspace = true
 [features]
 default = []
 sqlite-sessions = ["maint-core/sqlite", "dep:rusqlite", "dep:fastcdc"]
-legacy-v1-zstd = ["dep:ruzstd"]
+legacy-v1-zstd = ["sqlite-sessions", "dep:ruzstd"]
 
 [dependencies]
 maint-core.workspace = true

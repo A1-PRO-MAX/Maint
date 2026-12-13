@@ -24,8 +24,11 @@ use windows_sys::Win32::System::EventLog::{
     EvtRenderEventXml,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::Memory::{GetProcessHeap, HeapCompact, SetProcessWorkingSetSizeEx};
 use windows_sys::Win32::System::SystemInformation::{GetSystemInfo, GetTickCount64, SYSTEM_INFO};
-use windows_sys::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
+use windows_sys::Win32::System::Threading::{
+    GetCurrentProcess, GetExitCodeProcess, WaitForSingleObject,
+};
 use windows_sys::Win32::UI::Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, MSG, RegisterClassExW,
@@ -192,6 +195,7 @@ pub fn install_lifecycle_message_pump(stop_ev: Arc<NamedEvent>, wake_ev: Option<
     }
     let _ = std::thread::Builder::new()
         .name("win32-lifecycle-pump".to_owned())
+        .stack_size(256 * 1024)
         .spawn(|| {
             let class_w: Vec<u16> = "MaintLifecycleHiddenWindow\0".encode_utf16().collect();
             let title_w: Vec<u16> = "MaintLifecycle\0".encode_utf16().collect();
@@ -1098,6 +1102,22 @@ pub fn resolve_wsl_distro(configured: &str) -> Option<String> {
         discover_wsl_distros().into_iter().next()
     } else {
         Some(trimmed.to_owned())
+    }
+}
+
+/// Compact the default process heap and gently trim the current daemon's idle working set.
+/// Returns `true` if the OS accepted the working-set trim request.
+pub fn trim_current_process_idle_memory() -> bool {
+    // SAFETY: `GetProcessHeap` returns the default process heap handle (or null);
+    // `HeapCompact` with `flags = 0` safely coalesces free blocks and decommits unused pages.
+    unsafe {
+        let heap = GetProcessHeap();
+        if !heap.is_null() {
+            let _ = HeapCompact(heap, 0);
+        }
+        // Passing `usize::MAX` for both min and max asks Windows to trim the current process
+        // working set cleanly without setting a hard working-set ceiling.
+        SetProcessWorkingSetSizeEx(GetCurrentProcess(), usize::MAX, usize::MAX, 0) != 0
     }
 }
 

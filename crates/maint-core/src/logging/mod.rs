@@ -47,7 +47,8 @@ static LOG_REDACTED_HITS: AtomicU64 = AtomicU64::new(0);
 static LOG_WIN_EVENT_WRITES: AtomicU64 = AtomicU64::new(0);
 
 /// Process-local runtime telemetry snapshot for logging self-observability.
-#[derive(Debug, Clone, Copy, Default, Serialize)]
+#[derive(Debug, Clone, Copy, Default, Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct LogRuntimeSnapshot {
     pub written: u64,
     #[serde(rename = "componentWrites")]
@@ -67,6 +68,28 @@ pub struct LogRuntimeSnapshot {
     pub redacted_hits: u64,
     #[serde(rename = "winEventWrites")]
     pub win_event_writes: u64,
+}
+
+impl LogRuntimeSnapshot {
+    /// Accumulate counters from another process snapshot (e.g. resident daemon heartbeat state).
+    pub fn merge_add(&mut self, other: &Self) {
+        self.written = self.written.saturating_add(other.written);
+        self.component_writes = self.component_writes.saturating_add(other.component_writes);
+        self.suppressed_storm = self.suppressed_storm.saturating_add(other.suppressed_storm);
+        self.dropped_lock_timeout = self
+            .dropped_lock_timeout
+            .saturating_add(other.dropped_lock_timeout);
+        self.io_errors = self.io_errors.saturating_add(other.io_errors);
+        self.async_ring_dropped = self
+            .async_ring_dropped
+            .saturating_add(other.async_ring_dropped);
+        self.rotations = self.rotations.saturating_add(other.rotations);
+        self.compression_errors = self
+            .compression_errors
+            .saturating_add(other.compression_errors);
+        self.redacted_hits = self.redacted_hits.saturating_add(other.redacted_hits);
+        self.win_event_writes = self.win_event_writes.saturating_add(other.win_event_writes);
+    }
 }
 
 #[must_use]
@@ -482,14 +505,14 @@ pub fn write_maint_event_meta_with_cfg(
 
     let suppressed_count = if cfg.storm_dedup_secs > 0 && !meta.bypass_storm_dedup {
         let sig_hash = sha1_hex8(&event_signature(ev.component, ev.event, clean_msg.as_ref()));
-        let storm_key = format!(
-            "{}|{}|{}|{}|{}",
-            log_dir.to_string_lossy(),
+        let dir_str = log_dir.to_string_lossy();
+        let storm_key = storm_guard::storm_key_hash(&[
+            dir_str.as_ref(),
             ev.level.as_str(),
             ev.component,
             ev.event,
-            sig_hash
-        );
+            sig_hash.as_str(),
+        ]);
         let (allow, prev_sup) = storm_guard::check_storm_dedup(
             storm_key,
             cfg.storm_dedup_secs,

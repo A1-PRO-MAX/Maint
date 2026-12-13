@@ -121,6 +121,7 @@ fn enable_async_log_sink_with_bounds(
     if should_spawn {
         if let Ok(jh) = std::thread::Builder::new()
             .name("maint-log-sink".to_owned())
+            .stack_size(256 * 1024)
             .spawn(run_async_sink_loop)
         {
             let mut wg = h.worker.lock().unwrap_or_else(|e| e.into_inner());

@@ -10,7 +10,7 @@ use crate::autogc::{AutoGcOpts, run_auto_gc};
 use maint_core::UtcTimestamp;
 use maint_core::config::{or_pos_f64, or_pos_u32, or_pos_u64};
 use maint_core::error::Result;
-use maint_core::logging::{LogLevel, MaintEvent, new_op_id};
+use maint_core::logging::{LogLevel, MaintEvent, MaintEventMeta, new_op_id};
 use maint_core::math::round_n;
 use maint_core::sync::{named_mutex_key, write_atomic_utf8};
 use maint_observe::gc::{GcLedgerEvent, write_maint_gc_event};
@@ -25,7 +25,7 @@ use maint_win32::memory_pdh::{
     evaluate_low_priority_standby_rescue, query_os_memory_quick, query_power_and_idle_status,
     query_system_memory_lists, snapshot_proc_perf_baseline, snapshot_processes_soa,
 };
-use maint_win32::os_env::{is_current_process_admin, write_maint_event};
+use maint_win32::os_env::{is_current_process_admin, write_maint_event, write_maint_event_meta};
 use maint_win32::sync::{NamedEvent, with_named_mutex};
 use maint_win32::sys_info::{
     query_hiberboot_enabled, query_os_boot_and_uptime, query_pagefile_usage, query_sysmain_state,
@@ -37,6 +37,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 pub fn run_runtime_governor(opts: &GovernorOpts<'_>) -> Result<GovernorTickReport> {
+    let tick_started = Instant::now();
     let policy = maint_core::pool::global_policy_pool()
         .snapshot_for(opts.main_dir)?
         .policy;
@@ -1078,16 +1079,29 @@ pub fn run_runtime_governor(opts: &GovernorOpts<'_>) -> Result<GovernorTickRepor
             mem_rescue_signaled
         );
         if !opts.dry_run {
-            let _ = write_maint_event(MaintEvent {
-                out_dir: Some(&out_dir),
-                main_dir: opts.main_dir,
-                component: "governor",
-                event: "governor_tick",
-                message: &summary_msg,
-                level: LogLevel::Info,
-                op_id: &op_id,
-                data: None,
-            });
+            let outcome = if spike_triggers.is_empty() && !mem_rescue_signaled {
+                "ok"
+            } else {
+                "mitigated"
+            };
+            let _ = write_maint_event_meta(
+                MaintEvent {
+                    out_dir: Some(&out_dir),
+                    main_dir: opts.main_dir,
+                    component: "governor",
+                    event: "governor_tick",
+                    message: &summary_msg,
+                    level: LogLevel::Info,
+                    op_id: &op_id,
+                    data: None,
+                },
+                MaintEventMeta {
+                    domain: Some("MEM"),
+                    outcome: Some(outcome),
+                    duration_ms: Some(tick_started.elapsed().as_millis() as u64),
+                    ..Default::default()
+                },
+            );
         }
 
         let normal_iv = or_pos_u64(policy.daemon_schedule.governor_interval_sec, 300);

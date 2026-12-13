@@ -391,6 +391,7 @@ fn main() {
         .saturating_add(generations.catalog_overrides)
         .max(1);
     let mut last_aux_poll = Instant::now();
+    let mut last_mem_trim = Instant::now();
     let mut last_usn_micro = Instant::now();
     const USN_MICRO_POLL_SEC: u64 = maint_core::config::catalog::DEFAULT_SYS_USN_MICRO_POLL_SEC;
     let init_telem = usn_tracker.collect(&policy.resolved_system_drive());
@@ -1095,6 +1096,12 @@ fn main() {
                 ),
             );
             last_hb = Instant::now();
+        }
+
+        if last_mem_trim.elapsed().as_secs() >= 600 {
+            let _ = maint_core::pool::shrink_idle_caches();
+            let _ = maint_win32::trim_current_process_idle_memory();
+            last_mem_trim = Instant::now();
         }
 
         let refs_handles = usn_tracker.refs_wait_handles();

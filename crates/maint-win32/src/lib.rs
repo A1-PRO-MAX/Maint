@@ -174,7 +174,7 @@ pub use sys_info::{
     query_os_readiness_telemetry, query_pagefile_usage, query_recent_system_events,
     query_sysmain_state, query_system_events_with, request_stop, resolve_wsl_distro,
     scan_path_executable_collisions, scan_path_executable_collisions_with, shell_execute_elevated,
-    stop_requested,
+    stop_requested, trim_current_process_idle_memory,
 };
 pub use sys_store_audit::{
     DriverStoreAuditReport, MsiAuditReport, OrphanedMsiItem, StaleDriverPkg,

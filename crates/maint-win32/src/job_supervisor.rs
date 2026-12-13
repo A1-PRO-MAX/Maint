@@ -445,6 +445,7 @@ impl CompanionWorkerPool {
         let shared = Arc::clone(&self.state);
         let spawned = std::thread::Builder::new()
             .name(name.to_owned())
+            .stack_size(512 * 1024)
             .spawn(move || {
                 struct PoolPermitGuard(Arc<(Mutex<usize>, Condvar)>);
                 impl Drop for PoolPermitGuard {

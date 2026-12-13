@@ -160,6 +160,13 @@ fn main() {
             port_alive,
             &mut state_changed,
         );
+        if st.last_mem_trim.elapsed().as_secs() >= 600
+            && !st.gov_in_flight.load(std::sync::atomic::Ordering::Acquire)
+        {
+            let _ = maint_observe::shrink_idle_caches();
+            let _ = maint_win32::trim_current_process_idle_memory();
+            st.last_mem_trim = Instant::now();
+        }
         let _keep_eco_qos = &st.eco_qos;
         let mut extra_handles = [0isize; 2];
         let mut extra_len = 0usize;

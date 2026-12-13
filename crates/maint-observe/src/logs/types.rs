@@ -324,6 +324,8 @@ pub struct LogAnalyticsReport {
     pub window_hours: i64,
     #[serde(rename = "triageVerdict")]
     pub triage_verdict: String,
+    #[serde(rename = "triageReason", skip_serializing_if = "String::is_empty")]
+    pub triage_reason: String,
     #[serde(rename = "totalMatchedEvents")]
     pub total_matched_events: usize,
     #[serde(rename = "byLevel")]

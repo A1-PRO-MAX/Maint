@@ -588,10 +588,8 @@ pub fn run_release(opts: &ReleaseOpts) -> anyhow::Result<ReleaseReport> {
                 "maintd-user",
                 "--bin",
                 "maintd-user",
-                "--features",
-                "mimalloc-alloc",
             ],
-            "cargo build --release maintd-user (mimalloc-alloc)",
+            "cargo build --release maintd-user (native LFH)",
         )?;
         let (_, build_sys_ms) = run_cargo_captured(
             &repo_root,
@@ -603,10 +601,8 @@ pub fn run_release(opts: &ReleaseOpts) -> anyhow::Result<ReleaseReport> {
                 "maintd-sys",
                 "--bin",
                 "maintd-sys",
-                "--features",
-                "mimalloc-alloc",
             ],
-            "cargo build --release maintd-sys (mimalloc-alloc)",
+            "cargo build --release maintd-sys (native LFH)",
         )?;
         let build_ms = build_cli_ms + build_user_ms + build_sys_ms;
         gates.push(VerificationGateEntry {

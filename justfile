@@ -87,11 +87,11 @@ build-dev:
 preflight:
     cargo run -p maint-dev --bin maint-dev -- git preflight --full --format json
 
-# Build production Release binaries per-package (preserving maintd-user feature isolation)
+# Build production Release binaries per-package (CLI uses mimalloc; 24/7 daemons use Windows native LFH for minimal RSS/commit)
 build-prod:
     cargo build --release --locked -p maint-cli --bin maint --features mimalloc-alloc
-    cargo build --release --locked -p maintd-user --bin maintd-user --features mimalloc-alloc
-    cargo build --release --locked -p maintd-sys --bin maintd-sys --features mimalloc-alloc
+    cargo build --release --locked -p maintd-user --bin maintd-user
+    cargo build --release --locked -p maintd-sys --bin maintd-sys
 
 # Build production Release binaries and enforce PE32+ + benches/baseline.json size SLAs
 size-gate: build-prod
@@ -103,7 +103,7 @@ dup-deps:
 
 # Inspect .text binary bloat breakdown across all 3 release binaries (via unstripped size-audit profile)
 bloat-audit:
-    if (Get-Command cargo-bloat -ErrorAction SilentlyContinue) { cargo bloat --profile size-audit --locked -p maint-cli --bin maint --features mimalloc-alloc --crates -n 20 --message-format json; cargo bloat --profile size-audit --locked -p maintd-user --bin maintd-user --features mimalloc-alloc --crates -n 15 --message-format json; cargo bloat --profile size-audit --locked -p maintd-sys --bin maintd-sys --features mimalloc-alloc --crates -n 15 --message-format json } else { Write-Error "cargo-bloat not installed" }
+    if (Get-Command cargo-bloat -ErrorAction SilentlyContinue) { cargo bloat --profile size-audit --locked -p maint-cli --bin maint --features mimalloc-alloc --crates -n 20 --message-format json; cargo bloat --profile size-audit --locked -p maintd-user --bin maintd-user --crates -n 15 --message-format json; cargo bloat --profile size-audit --locked -p maintd-sys --bin maintd-sys --crates -n 15 --message-format json } else { Write-Error "cargo-bloat not installed" }
 
 # Run Agent-native normalized JSON hotspot analyzers via maint-dev
 hotspot-size:

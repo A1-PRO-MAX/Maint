@@ -13,9 +13,85 @@ use maint_core::{TimeDelta, UtcTimestamp};
 use maint_remediate::governor::{GovernorOpts, run_runtime_governor};
 use maint_win32::network_win::append_user_log_cfg;
 use maint_win32::os_env::write_maint_event;
-use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Instant;
+
+struct GovJob {
+    main_dir: PathBuf,
+    reason: &'static str,
+    dry_run: bool,
+    fallback_iv: u64,
+    in_flight: Arc<AtomicBool>,
+    done: Arc<AtomicU64>,
+    rec: Arc<AtomicU64>,
+}
+
+struct ReusableGovWorker {
+    slot: Arc<(Mutex<Option<GovJob>>, Condvar)>,
+}
+
+impl ReusableGovWorker {
+    fn global() -> &'static Self {
+        static WORKER: OnceLock<ReusableGovWorker> = OnceLock::new();
+        WORKER.get_or_init(|| {
+            let slot: Arc<(Mutex<Option<GovJob>>, Condvar)> =
+                Arc::new((Mutex::new(None), Condvar::new()));
+            let bg = Arc::clone(&slot);
+            let _ = std::thread::Builder::new()
+                .name("maint-gov-tick".to_owned())
+                .stack_size(512 * 1024)
+                .spawn(move || {
+                    loop {
+                        let job = {
+                            let (mtx, cv) = &*bg;
+                            let mut g = mtx.lock().unwrap_or_else(|e| e.into_inner());
+                            while g.is_none() {
+                                g = cv.wait(g).unwrap_or_else(|e| e.into_inner());
+                            }
+                            g.take()
+                        };
+                        if let Some(j) = job {
+                            let rep_res = run_runtime_governor(&GovernorOpts {
+                                main_dir: &j.main_dir,
+                                out_dir_override: None,
+                                reason: j.reason,
+                                dry_run: j.dry_run,
+                                force_memcache_report: false,
+                                force_log_distill: false,
+                                skip_wsl: false,
+                                wsl_only: false,
+                                inference_only: false,
+                                immediate_if_idle: false,
+                            });
+                            let rec = rep_res.as_ref().map_or(j.fallback_iv, |r| {
+                                r.recommended_next_sec
+                                    .max(DEFAULT_USER_GOV_MIN_INTERVAL_SEC)
+                            });
+                            j.rec.store(rec, Ordering::Release);
+                            j.done.store(1, Ordering::Release);
+                            j.in_flight.store(false, Ordering::Release);
+                        }
+                    }
+                });
+            Self { slot }
+        })
+    }
+
+    fn dispatch(&self, job: GovJob) -> bool {
+        let (mtx, cv) = &*self.slot;
+        let Ok(mut g) = mtx.lock() else {
+            return false;
+        };
+        if g.is_some() {
+            return false;
+        }
+        *g = Some(job);
+        cv.notify_one();
+        true
+    }
+}
 
 pub(crate) fn tick_background_workers(
     st: &mut DaemonRuntimeState,
@@ -68,30 +144,16 @@ pub(crate) fn tick_background_workers(
         let g_in_flight = Arc::clone(&st.gov_in_flight);
         let g_done = Arc::clone(&st.gov_done_flag);
         let g_rec = Arc::clone(&st.gov_rec_sec);
-        let spawn_res = std::thread::Builder::new()
-            .name("maint-gov-tick".to_owned())
-            .spawn(move || {
-                let rep_res = run_runtime_governor(&GovernorOpts {
-                    main_dir: &g_main_dir,
-                    out_dir_override: None,
-                    reason: gov_reason,
-                    dry_run: g_dry,
-                    force_memcache_report: false,
-                    force_log_distill: false,
-                    skip_wsl: false,
-                    wsl_only: false,
-                    inference_only: false,
-                    immediate_if_idle: false,
-                });
-                let rec = rep_res.as_ref().map_or(g_fallback_iv, |r| {
-                    r.recommended_next_sec
-                        .max(DEFAULT_USER_GOV_MIN_INTERVAL_SEC)
-                });
-                g_rec.store(rec, Ordering::Release);
-                g_done.store(1, Ordering::Release);
-                g_in_flight.store(false, Ordering::Release);
-            });
-        if spawn_res.is_err() {
+        let dispatched = ReusableGovWorker::global().dispatch(GovJob {
+            main_dir: g_main_dir,
+            reason: gov_reason,
+            dry_run: g_dry,
+            fallback_iv: g_fallback_iv,
+            in_flight: g_in_flight,
+            done: g_done,
+            rec: g_rec,
+        });
+        if !dispatched {
             st.gov_in_flight.store(false, Ordering::Release);
         } else {
             // Advance next_gov_at tentatively while async worker executes.
@@ -139,6 +201,7 @@ pub(crate) fn tick_background_workers(
                 let lc_flag = Arc::clone(&st.session_lc_in_flight);
                 let spawn_lc = std::thread::Builder::new()
                     .name("maint-session-lc".to_owned())
+                    .stack_size(256 * 1024)
                     .spawn(move || {
                         let args_vec = vec![
                             "--approve".to_owned(),

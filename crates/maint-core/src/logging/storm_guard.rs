@@ -10,13 +10,28 @@ struct StormSlot {
 
 #[derive(Default)]
 pub(super) struct LogStormGuard {
-    slots: FastHashMap<String, StormSlot>,
+    slots: FastHashMap<u64, StormSlot>,
+}
+
+/// Zero-allocation FNV-1a 64-bit hash over storm deduplication key segments.
+#[inline]
+pub(super) fn storm_key_hash(parts: &[&str]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for part in parts {
+        for &b in part.as_bytes() {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        h ^= u64::from(b'|');
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
 }
 
 impl LogStormGuard {
     pub(super) fn check(
         &mut self,
-        key: String,
+        key: u64,
         window_secs: u64,
         max_slots: usize,
     ) -> (bool, Option<u64>) {
@@ -46,7 +61,7 @@ impl LogStormGuard {
                     .slots
                     .iter()
                     .min_by_key(|(_, v)| v.last_seen)
-                    .map(|(k, _)| k.clone());
+                    .map(|(&k, _)| k);
                 let Some(victim) = oldest else {
                     break;
                 };
@@ -71,7 +86,7 @@ fn storm_guard() -> &'static Mutex<LogStormGuard> {
 }
 
 pub(super) fn check_storm_dedup(
-    key: String,
+    key: u64,
     window_secs: u64,
     max_slots: usize,
 ) -> (bool, Option<u64>) {
@@ -86,17 +101,17 @@ mod tests {
     #[test]
     fn storm_guard_evicts_lru_without_wiping_active_slots() {
         let mut g = LogStormGuard::default();
-        for i in 0..8 {
-            let (allow, _) = g.check(format!("k-{i}"), 60, 8);
+        for i in 0..8u64 {
+            let (allow, _) = g.check(i + 1, 60, 8);
             assert!(allow);
         }
-        // Hit k-1..k-7 again so k-0 becomes LRU victim; burst must stay suppressed after k-8 inserts.
-        assert_eq!(g.check("k-7".to_owned(), 60, 8), (false, None));
-        let (allow_new, _) = g.check("k-8".to_owned(), 60, 8);
+        // Hit k-7 again so k-1 becomes LRU victim; burst must stay suppressed after k-9 inserts.
+        assert_eq!(g.check(8, 60, 8), (false, None));
+        let (allow_new, _) = g.check(9, 60, 8);
         assert!(allow_new);
         assert_eq!(g.slots.len(), 8);
-        assert!(!g.slots.contains_key("k-0"));
-        assert!(g.slots.contains_key("k-7"));
-        assert_eq!(g.check("k-7".to_owned(), 60, 8), (false, None));
+        assert!(!g.slots.contains_key(&1));
+        assert!(g.slots.contains_key(&8));
+        assert_eq!(g.check(8, 60, 8), (false, None));
     }
 }

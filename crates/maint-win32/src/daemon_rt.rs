@@ -31,6 +31,8 @@ pub struct DaemonStateHeader<'a> {
     pub hot_reload_lkg: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_reload_error: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub log_metrics: Option<maint_core::logging::LogRuntimeSnapshot>,
 }
 
 /// Lightweight PID check for `logs\autogc-active.json` using zero-table `is_pid_alive_fast`.

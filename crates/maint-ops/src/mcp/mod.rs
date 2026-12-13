@@ -165,7 +165,7 @@ impl McpExposureProfile {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct McpExposureContext {
     pub profile: McpExposureProfile,
     pub expose_mutations: bool,
@@ -175,14 +175,14 @@ pub struct McpExposureContext {
     pub prod_initialized: bool,
     pub manual_present: bool,
     pub extensions_configured: bool,
-    pub extensions_exposure: String,
+    pub extensions_exposure: &'static str,
     pub telemetry_enabled: bool,
     pub schema_discovery_enabled: bool,
 }
 
 impl McpExposureContext {
     pub(crate) fn should_expose_extensions(&self) -> bool {
-        match self.extensions_exposure.as_str() {
+        match self.extensions_exposure {
             "off" => false,
             "always" => self.profile != McpExposureProfile::Core && self.expose_mutations,
             "full_only" => self.profile == McpExposureProfile::Full,
@@ -253,8 +253,16 @@ pub fn compute_exposure_context(
         || pol.context_governance.enabled == Some(true)
         || pol.inference_governance.enabled == Some(true);
     let extensions_exposure = {
-        let s = pol.mcp.extensions_exposure.trim().to_ascii_lowercase();
-        if s.is_empty() { "auto".to_owned() } else { s }
+        let s = pol.mcp.extensions_exposure.trim();
+        if s.eq_ignore_ascii_case("off") {
+            "off"
+        } else if s.eq_ignore_ascii_case("always") {
+            "always"
+        } else if s.eq_ignore_ascii_case("full_only") {
+            "full_only"
+        } else {
+            "auto"
+        }
     };
     McpExposureContext {
         profile,
@@ -589,7 +597,7 @@ impl<'a> McpControlBackend<'a> {
             guard.push(CachedSurface {
                 main_dir: self.main_dir.to_path_buf(),
                 profile_override: self.profile_override,
-                ctx: ctx.clone(),
+                ctx: *ctx,
                 tools: if need_tools {
                     Some(Arc::clone(&built))
                 } else {

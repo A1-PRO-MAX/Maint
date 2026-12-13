@@ -22,6 +22,23 @@ type RowCountMap = Mutex<FastHashMap<u64, RowCountEntry>>;
 
 static ROLLING_ROW_COUNT_CACHE: OnceLock<RowCountMap> = OnceLock::new();
 
+/// Trim the rolling store row-count cache when it exceeds 64 entries during idle cycles.
+pub(crate) fn shrink_row_count_cache() -> usize {
+    let Some(map) = ROLLING_ROW_COUNT_CACHE.get() else {
+        return 0;
+    };
+    let Ok(mut g) = map.lock() else {
+        return 0;
+    };
+    let before = g.len();
+    if before > 64 {
+        g.clear();
+        g.shrink_to_fit();
+        return before;
+    }
+    0
+}
+
 #[inline]
 fn row_cache_key(path: &Path) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;

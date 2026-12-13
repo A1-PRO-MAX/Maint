@@ -671,17 +671,33 @@ pub struct ConfigDomainStatusRow {
     pub key_sections: &'static [&'static str],
 }
 
+fn push_portable_rel(base: &Path, rel: &str) -> PathBuf {
+    let mut out = base.to_path_buf();
+    for seg in rel.split(['\\', '/']).filter(|s| !s.is_empty()) {
+        out.push(seg);
+    }
+    out
+}
+
 fn domain_path(main_dir: &Path, out_dir: Option<&Path>, file: &str) -> PathBuf {
     if file.is_empty() {
         return PathBuf::new();
     }
-    if let Some(relative) = file.strip_prefix(r"<out_dir>\") {
+    if let Some(relative) = file
+        .strip_prefix(r"<out_dir>\")
+        .or_else(|| file.strip_prefix("<out_dir>/"))
+    {
         return out_dir.map_or_else(
-            || crate::discovery::resolve_out_dir_from_home(main_dir, None).join(relative),
-            |out| out.join(relative),
+            || {
+                push_portable_rel(
+                    &crate::discovery::resolve_out_dir_from_home(main_dir, None),
+                    relative,
+                )
+            },
+            |out| push_portable_rel(out, relative),
         );
     }
-    main_dir.join(file)
+    push_portable_rel(main_dir, file)
 }
 
 /// Build the complete live status inventory across all 8 configuration domains.

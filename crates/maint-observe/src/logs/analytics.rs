@@ -103,6 +103,29 @@ pub fn build_log_health_snapshot(out_dir: Option<&Path>, main_dir: &Path) -> Log
     } else {
         0.0
     };
+    let mut runtime_metrics = log_metrics_snapshot();
+    let eff_out_root = out_dir.map_or_else(
+        || maint_core::discovery::resolve_out_dir_from_home(main_dir, None),
+        Path::to_path_buf,
+    );
+    #[derive(Deserialize, Default)]
+    #[serde(default)]
+    struct DaemonLogMetricsOverlay {
+        #[serde(rename = "logMetrics")]
+        log_metrics: Option<maint_core::logging::LogRuntimeSnapshot>,
+    }
+    for rel in [
+        maint_core::config::catalog::REL_DAEMON_USER_STATE,
+        maint_core::config::catalog::REL_DAEMON_SYS_STATE,
+    ] {
+        let p = eff_out_root.join(rel);
+        if p.is_file()
+            && let Ok(ov) = maint_core::sync::read_json_no_bom::<DaemonLogMetricsOverlay>(&p)
+            && let Some(dm) = ov.log_metrics
+        {
+            runtime_metrics.merge_add(&dm);
+        }
+    }
     LogHealthSnapshot {
         total_storage_mb: total_mb,
         budget_mb,
@@ -111,7 +134,7 @@ pub fn build_log_health_snapshot(out_dir: Option<&Path>, main_dir: &Path) -> Log
         pending_compress_files: pending_files,
         third_party_storage_mb: tp_mb,
         third_party_log_files: third_party_files,
-        runtime_metrics: log_metrics_snapshot(),
+        runtime_metrics,
     }
 }
 
@@ -638,22 +661,33 @@ pub fn get_maint_log_analytics(
         by_level.get("ERROR").copied().unwrap_or(0) + by_level.get("FATAL").copied().unwrap_or(0);
     let wrn_cnt = *by_level.get("WARN").unwrap_or(&0);
     let log_health = build_log_health_snapshot(out_dir, main_dir);
-    let verdict = if err_cnt > 0 {
-        "ERROR_ACTIVE"
-    } else if wrn_cnt > 0 || !ext_anoms.is_empty() {
-        "WARN_ACTIVE"
+    let (verdict, triage_reason) = if err_cnt > 0 {
+        ("ERROR_ACTIVE", "core_error")
+    } else if wrn_cnt > 0 {
+        ("WARN_ACTIVE", "core_warn")
+    } else if !ext_anoms.is_empty() {
+        ("WARN_ACTIVE", "external_anomaly_only")
     } else {
-        "CLEAN"
-    }
-    .to_owned();
+        ("CLEAN", "clean")
+    };
+    let verdict = verdict.to_owned();
+    let triage_reason = triage_reason.to_owned();
     let top_next = clusters
         .first()
         .map(|c| c.hint_cmd.clone())
         .unwrap_or_else(|| {
-            format!(
-                "{} audit --scope Quick --no-wsl --agent-summary",
-                maint_core::discovery::maint_exe_display()
-            )
+            if triage_reason == "external_anomaly_only" {
+                format!(
+                    "{} report logs --hours {} --format json",
+                    maint_core::discovery::maint_exe_display(),
+                    hours
+                )
+            } else {
+                format!(
+                    "{} audit --scope Quick --no-wsl --agent-summary",
+                    maint_core::discovery::maint_exe_display()
+                )
+            }
         });
 
     Ok(LogAnalyticsReport {
@@ -664,6 +698,7 @@ pub fn get_maint_log_analytics(
                 .to_owned(),
         window_hours: hours,
         triage_verdict: verdict,
+        triage_reason,
         total_matched_events: matched_lines,
         by_level,
         by_component: by_comp,
@@ -810,5 +845,27 @@ mod tests {
             assert_eq!(r.total_matched_events, 1);
             assert_eq!(r.by_domain.get("EXT").map(|d| d.warn_error), Some(1));
         }
+    }
+
+    #[test]
+    fn log_health_aggregates_daemon_runtime_metrics() {
+        let Ok(td) = tempfile::tempdir() else { return };
+        let state_dir = td.path().join("state");
+        let main_dir = td.path().join("main");
+        let _ = std::fs::create_dir_all(&state_dir);
+        let _ = std::fs::create_dir_all(&main_dir);
+        let _ = std::fs::write(
+            state_dir.join("daemon-user-state.json"),
+            r#"{"logMetrics":{"written":42,"suppressedStorm":3,"rotations":1}}"#,
+        );
+        let _ = std::fs::write(
+            state_dir.join("daemon-sys-state.json"),
+            r#"{"logMetrics":{"written":8,"winEventWrites":2}}"#,
+        );
+        let snap = build_log_health_snapshot(Some(td.path()), &main_dir);
+        assert!(snap.runtime_metrics.written >= 50);
+        assert!(snap.runtime_metrics.suppressed_storm >= 3);
+        assert!(snap.runtime_metrics.rotations >= 1);
+        assert!(snap.runtime_metrics.win_event_writes >= 2);
     }
 }

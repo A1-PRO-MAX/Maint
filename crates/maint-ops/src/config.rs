@@ -314,10 +314,28 @@ pub fn find_host_local_leaks_in_base(main_dir: &Path) -> Result<Vec<String>> {
     Ok(leaks)
 }
 
+fn is_sandbox_temp_dir(path: &Path) -> bool {
+    let tmp = std::env::temp_dir();
+    let norm = |p: &Path| {
+        let s = p.to_string_lossy().replace('/', "\\");
+        s.strip_prefix(r"\\?\")
+            .unwrap_or(&s)
+            .trim_end_matches('\\')
+            .to_ascii_lowercase()
+    };
+    let p_norm = norm(path);
+    let t_norm = norm(&tmp);
+    !t_norm.is_empty() && (p_norm == t_norm || p_norm.starts_with(&format!("{t_norm}\\")))
+}
+
 /// Force-reload in-memory config plane and signal both resident daemons (`{ "user": bool, "sys": bool }`).
+/// Skips host-global IPC signaling when invoked from unit/integration sandboxes under the OS temp directory.
 #[must_use]
 pub fn signal_daemons_reload_json(main_dir: &Path, policy: &Policy) -> Value {
     let _ = global_config_plane_pool().force_reload(main_dir);
+    if cfg!(test) || is_sandbox_temp_dir(main_dir) {
+        return serde_json::json!({ "user": false, "sys": false, "sandboxSkipped": true });
+    }
     let (user, sys) = maint_win32::daemon_rt::signal_daemons_reload(policy);
     serde_json::json!({ "user": user, "sys": sys })
 }

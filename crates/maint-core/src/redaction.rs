@@ -711,6 +711,7 @@ const COMP_DOMAIN_SPECS: &[(&str, u8)] = &[
     ("agent", 0),
     ("mem", 1),
     ("boot", 1),
+    ("governor", 1),
     ("cpu", 2),
     ("gpu", 3),
     ("disk", 4),
@@ -724,6 +725,8 @@ const COMP_DOMAIN_SPECS: &[(&str, u8)] = &[
     ("uac", 6),
     ("elev", 6),
     ("audit", 8),
+    ("config", 9),
+    ("maintd-", 10),
 ];
 
 const MSG_DOMAIN_SPECS: &[(&str, u8)] = &[
@@ -768,6 +771,10 @@ const MSG_DOMAIN_SPECS: &[(&str, u8)] = &[
     ("companion=", 7),
     ("ext-task:", 7),
     ("third_party", 7),
+    ("config_reloaded", 9),
+    ("hot_reload", 9),
+    ("gen=", 9),
+    ("daemon_", 10),
 ];
 
 fn anomaly_matchers() -> &'static AnomalyDomainMatchers {
@@ -829,6 +836,12 @@ pub fn anomaly_domain(component: &str, message: &str) -> &'static str {
     if (combined & (1 << 8)) != 0 {
         return "AUDIT";
     }
+    if (combined & (1 << 9)) != 0 {
+        return "CONFIG";
+    }
+    if (combined & (1 << 10)) != 0 {
+        return "DAEMON";
+    }
     "OTHER"
 }
 
@@ -877,6 +890,8 @@ pub fn domain_hint_cmd(domain: &str) -> String {
         "UAC" => "audit --scope Security --no-wsl --agent-summary",
         "AGENT" => "report logs --domain AGENT --agent-summary",
         "EXT" => "report logs --scope third_party --agent-summary",
+        "CONFIG" => "config doctor --format json",
+        "DAEMON" => "daemon status --format json",
         _ => "report logs --hours 24 --agent-summary",
     };
     format!("\"{exe}\" {suffix}")

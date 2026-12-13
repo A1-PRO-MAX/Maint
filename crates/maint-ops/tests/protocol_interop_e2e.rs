@@ -346,3 +346,93 @@ fn operation_ir_registry_and_error_envelopes_stay_in_cross_protocol_parity() {
     assert!(ok_env.ok);
     assert_eq!(ok_env.schema, "maint.observe.capabilities.v1");
 }
+
+#[test]
+fn staged_prod_docs_pass_docs_verify_in_clean_sandbox() {
+    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .unwrap_or_else(|| Path::new("."));
+    let Ok(sb) = tempfile::tempdir() else { return };
+    let root = sb.path();
+    let docs_dir = root.join("docs");
+    assert!(std::fs::create_dir_all(&docs_dir).is_ok());
+
+    let contract_src = repo_root.join(maint_core::config::catalog::REL_CONTRACT_DOC);
+    let readme_src = repo_root.join(maint_core::config::catalog::FILE_README_MD);
+    let agents_src = repo_root.join(maint_core::config::catalog::FILE_AGENTS_MD);
+    if !contract_src.is_file() || !readme_src.is_file() || !agents_src.is_file() {
+        return;
+    }
+
+    let Ok(raw_contract) = maint_core::sync::read_utf8_no_bom(&contract_src) else {
+        return;
+    };
+    let clean_contract = maint_core::rewrite_unresolvable_doc_links_for_doc(
+        &raw_contract,
+        &[&docs_dir, root],
+        &[
+            maint_core::config::catalog::FILE_CONTRACT_DOC,
+            maint_core::config::catalog::FILE_README_MD,
+            maint_core::config::catalog::FILE_AGENTS_MD,
+        ],
+    );
+    assert!(
+        maint_core::sync::write_atomic_utf8(
+            &docs_dir.join(maint_core::config::catalog::FILE_CONTRACT_DOC),
+            &clean_contract,
+        )
+        .is_ok()
+    );
+
+    let Ok(raw_readme) = maint_core::sync::read_utf8_no_bom(&readme_src) else {
+        return;
+    };
+    let clean_readme = maint_core::rewrite_unresolvable_doc_links_for_doc(
+        &raw_readme,
+        &[root],
+        &[
+            "docs/agent-telemetry-contract.md",
+            maint_core::config::catalog::FILE_AGENTS_MD,
+        ],
+    );
+    assert!(
+        maint_core::sync::write_atomic_utf8(
+            &root.join(maint_core::config::catalog::FILE_README_MD),
+            &clean_readme,
+        )
+        .is_ok()
+    );
+
+    let Ok(raw_agents) = maint_core::sync::read_utf8_no_bom(&agents_src) else {
+        return;
+    };
+    let clean_agents = maint_core::rewrite_unresolvable_doc_links_for_doc(
+        &raw_agents,
+        &[root],
+        &["docs/agent-telemetry-contract.md", "README.md"],
+    );
+    assert!(
+        maint_core::sync::write_atomic_utf8(
+            &root.join(maint_core::config::catalog::FILE_AGENTS_MD),
+            &clean_agents,
+        )
+        .is_ok()
+    );
+
+    let rep = maint_observe::audit::verify_docs_contract(root, None);
+    assert!(rep.is_ok());
+    if let Ok(r) = rep {
+        let failed: Vec<String> = r
+            .checks
+            .iter()
+            .filter(|c| !c.ok)
+            .map(|c| format!("{}:{}={}", c.file, c.check, c.detail))
+            .collect();
+        assert_eq!(
+            r.failed_count, 0,
+            "clean sandbox prod docs failed verify_docs_contract: {failed:?}"
+        );
+        assert_eq!(r.status, "PASS");
+    }
+}

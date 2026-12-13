@@ -1412,7 +1412,7 @@ impl UsnDirtyTracker {
             vol_handles: FastHashMap::default(),
             frn_cache: FastHashMap::default(),
             refs_watchers: Vec::new(),
-            sticky_dirty_prefixes: std::collections::VecDeque::with_capacity(128),
+            sticky_dirty_prefixes: std::collections::VecDeque::with_capacity(64),
             sticky_dirty_set: Default::default(),
             noise_substrings: maint_core::config::DEFAULT_USN_NOISE_SUBSTRINGS
                 .iter()
@@ -1468,16 +1468,16 @@ impl UsnDirtyTracker {
                 .iter_mut()
                 .find(|(x, _)| x.eq_ignore_ascii_case(&prefix))
             {
-                *ttl = 6;
+                *ttl = 4;
             }
         } else {
-            if self.sticky_dirty_prefixes.len() >= 128
+            if self.sticky_dirty_prefixes.len() >= 64
                 && let Some((old_p, _)) = self.sticky_dirty_prefixes.pop_front()
             {
                 self.sticky_dirty_set.remove(&old_p.to_ascii_lowercase());
             }
             self.sticky_dirty_set.insert(p_low);
-            self.sticky_dirty_prefixes.push_back((prefix, 6));
+            self.sticky_dirty_prefixes.push_back((prefix, 4));
         }
         true
     }

@@ -311,6 +311,7 @@ mod tests {
             contract: "utc".to_owned(),
             window_hours: 24,
             triage_verdict: "WARN_ACTIVE".to_owned(),
+            triage_reason: "core_warn".to_owned(),
             total_matched_events: 15,
             by_level: BTreeMap::new(),
             by_component: BTreeMap::new(),

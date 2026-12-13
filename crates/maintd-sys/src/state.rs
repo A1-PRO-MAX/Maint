@@ -92,6 +92,7 @@ pub(crate) fn write_sys_state_snapshot(path: &Path, snap: &SysStateSnap<'_>) {
             aux_generation: snap.aux_generation,
             hot_reload_lkg: snap.hot_reload_lkg,
             last_reload_error: snap.last_reload_error,
+            log_metrics: Some(maint_core::logging::log_metrics_snapshot()),
         },
         bridge_enabled: snap.bridge_enabled,
         bridge_port: snap.bridge_port,

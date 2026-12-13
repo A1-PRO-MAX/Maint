@@ -333,11 +333,7 @@ pub(super) fn stage_docs_configs_and_ledger(
                 let sanitized_readme = rewrite_unresolvable_doc_links_for_doc(
                     &raw_readme,
                     &[stage_dir, &opts.target_home],
-                    &[
-                        "docs/agent-telemetry-contract.md",
-                        catalog::FILE_CHANGELOG_MD,
-                        catalog::FILE_AGENTS_MD,
-                    ],
+                    &["docs/agent-telemetry-contract.md", catalog::FILE_AGENTS_MD],
                 );
                 write_atomic_utf8(&readme_stage, &sanitized_readme)?;
                 sync_pairs.push(SyncPair {
@@ -372,11 +368,7 @@ pub(super) fn stage_docs_configs_and_ledger(
             let sanitized_agents = rewrite_unresolvable_doc_links_for_doc(
                 &raw_agents,
                 &[stage_dir, &opts.target_home],
-                &[
-                    "docs/agent-telemetry-contract.md",
-                    "CHANGELOG.md",
-                    "README.md",
-                ],
+                &["docs/agent-telemetry-contract.md", "README.md"],
             );
             write_atomic_utf8(&agents_stage, &sanitized_agents)?;
             sync_pairs.push(SyncPair {

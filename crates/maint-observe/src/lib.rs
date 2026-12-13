@@ -28,6 +28,20 @@ pub mod shared;
 #[cfg(feature = "telemetry-digest")]
 pub mod telemetry_digest;
 
+/// Evict expired observation caches and trim core scratch pools during idle daemon cycles.
+pub fn shrink_idle_caches() -> usize {
+    let mut freed = maint_core::pool::shrink_idle_caches();
+    #[cfg(feature = "full-scanners")]
+    {
+        freed = freed.saturating_add(discovery::shrink_static_hw_probe_cache());
+    }
+    #[cfg(feature = "telemetry-digest")]
+    {
+        freed = freed.saturating_add(telemetry_digest::report::shrink_digest_report_cache());
+    }
+    freed
+}
+
 #[cfg(all(test, feature = "sqlite-sessions", feature = "full-scanners"))]
 mod tests {
     use super::gc::{GcLedgerEvent, gc_clean_category_name, gc_drive_key, write_maint_gc_event};

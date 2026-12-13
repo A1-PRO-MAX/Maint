@@ -114,9 +114,9 @@ jobs:
           if ($isKeepMode) {
             cargo build --release --locked -p maint-cli --bin maint --features mimalloc-alloc
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            cargo build --release --locked -p maintd-user --bin maintd-user --features mimalloc-alloc
+            cargo build --release --locked -p maintd-user --bin maintd-user
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            cargo build --release --locked -p maintd-sys --bin maintd-sys --features mimalloc-alloc
+            cargo build --release --locked -p maintd-sys --bin maintd-sys
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
           $bumpArgs = @()
@@ -188,10 +188,10 @@ jobs:
               for p in meta.get('packages', [])
           }
           crates_map = {}
-          for pkg in ('maint-cli', 'maintd-user', 'maintd-sys'):
+          for pkg, extra in (('maint-cli', ['--features', 'mimalloc-alloc']), ('maintd-user', []), ('maintd-sys', [])):
               out = subprocess.check_output(
                   [
-                      'cargo', 'tree', '--locked', '-p', pkg, '--features', 'mimalloc-alloc',
+                      'cargo', 'tree', '--locked', '-p', pkg, *extra,
                       '--edges', 'normal', '--prefix', 'none', '--format', '{p}',
                   ],
                   text=True,
