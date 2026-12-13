@@ -7,11 +7,15 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.9.0] - 2026-12-13
+
 ### Added
 - **11-Crate Protocol & Read/Write Architecture Split (`maint-protocol`, `maint-observe`, `maint-remediate`, `maint-ops`, `maint-cli`)**:
   - Extracted OS-agnostic wire contracts (`mcp_contract`, `open_bus_contract`) and unified Operation IR (`operation_ir::OPERATION_REGISTRY`, `ServiceEnvelope<T>`, `lookup_cli_operation`, `lookup_mcp_operation`) into standalone `crates/maint-protocol`.
   - Split `maint-analytics` into pure read-only `crates/maint-observe` and mutating `crates/maint-remediate`, wiring explicit `ObserveService` / `RemediateService` / `ControlPlaneService` traits (`HostOpsRuntime`) in `maint-ops::services` so `maint-cli` depends solely on `maint-core` + `maint-protocol` + `maint-ops`.
   - Added cross-protocol parity verification (`operation_ir_registry_and_error_envelopes_stay_in_cross_protocol_parity`), boxed `MaintErrorEnvelope` with causal `traceId`/`opId` propagation (`MethodNotExposed`, `ApprovalRequired`, `VerdictFailed`), `.ast-grep/rules/{no-cli-bypass-ops,no-raw-sqlite-outside-sessions}.yml`, and bilingual `docs/interface-contract-standard.{md,zh-CN.md}`.
+
+- **workspace,protocol**: migrate to Edition 2024, split 11 crates, wire native PAL, and optimize hot paths (`36c75c1`)
 
 ### Fixed
 - **Native Win32 PAL Bootstrap & Toolchain Gate Parity (`maint-core`, `maint-win32`, `maint-ops`, `maint-cli`, `maint-dev`, `justfile`, `.github/workflows/ci.yml`, `.config/mutants.toml`)**:
@@ -27,6 +31,9 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Rust Edition 2024 Migration, Dev-Only Changelog Isolation & Exclusive SQLite Ownership (`Cargo.toml`, `fuzz/Cargo.toml`, `maint-dev`, `maint-sessions`, `maint-ops`, `maintd-sys`)**:
   - Upgraded the entire workspace, `fuzz/Cargo.toml`, `rustfmt.toml`, and pre-commit hooks from Rust Edition `2021` to Edition `2024` (resolving reserved `gen` identifiers, match ergonomics, and let-chains).
   - Moved changelog parsing, linting, and jargon scanning (`changelog_core`) strictly into `maint-dev`, removed `CHANGELOG.md` staging/lint from production `maint-ops::{deploy,verify}`, decoupled `docs-verify` via `verify_docs_contract_with_jargon`, consolidated all `rusqlite` access inside `maint-sessions` (`sqlite_maint.rs`), and split `maintd-sys` unit tests into `crates/maintd-sys/src/tests.rs`.
+
+### Documentation
+- update v2.9.0 changelog, interface contract standard, and architecture documentation (`0fb7ccd`)
 
 ## [2.8.0] - 2026-12-13
 
