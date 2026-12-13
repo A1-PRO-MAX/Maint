@@ -7,11 +7,15 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.10.0] - 2026-12-13
+
 ### Added
 - **Cross-Process Daemon Log Metrics, Domain Taxonomy & Full `OPERATION_REGISTRY` Coverage (`maint-core`, `maint-win32`, `maint-observe`, `maint-remediate`, `maint-protocol`, `maintd-user`, `maintd-sys`)**:
   - Extended `maint_core::redaction` domain taxonomy with explicit `MEM` (`governor`), `CONFIG` (`config`, `config_reloaded`, `hot_reload`, `gen=`), and `DAEMON` (`maintd-*`, `daemon_`) domains and upgraded `governor_tick` / `config_reloaded` telemetry to `write_maint_event_meta`.
   - Added `logMetrics: Option<LogRuntimeSnapshot>` to `DaemonStateHeader` (`daemon-user-state.json` / `daemon-sys-state.json`) and aggregated live daemon counters into `build_log_health_snapshot` alongside semantic `triageReason` (`core_error` / `core_warn` / `external_anomaly_only` / `clean`) and startup `.pending` log shard flush in `maintd-user`.
   - Expanded `maint_protocol::operation_ir::OPERATION_REGISTRY` to cover all remaining top-level CLI subcommands (`uac-worker`, `doh`, `harden`, `init`, `manual`, `sync-devmem`, `token-ledger`, `mcp-serve`, `daemon`, `tasks`, `config`, `zones`, `companion`, `net-stacks`).
+
+- **logging,perf,daemons**: switch daemons to LFH, upgrade log metrics, and fix CI/sandbox fractures (`39fe95c`)
 
 ### Fixed
 - **Cross-Platform `config_plane` Paths, Clean-Sandbox `docs-verify` & Sandbox Reload IPC Isolation (`maint-core`, `maint-ops`, `maint-sessions`, `maintd-user`)**:
@@ -23,6 +27,9 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Windows Native LFH Daemon Allocator, Reusable Governor Worker, Idle Memory Trim & Zero-Alloc `LogStormGuard` (`maintd-user`, `maintd-sys`, `maint-win32`, `maint-core`, `maint-observe`, `maint-ops`, `justfile`, `maint-dev`)**:
   - Switched 24/7 idle production daemons (`maintd-user.exe`, `maintd-sys.exe`) from `mimalloc-alloc` to Windows native LFH (`System` allocator) while preserving `mimalloc-alloc` for short-lived `maint.exe` and `maint-dev.exe`, trimming `maintd-user.exe` to `3,993,088 B` (`-3.5%`) and `maintd-sys.exe` to `2,230,784 B` (`-2.8%`) and slashing idle private/virtual memory footprint.
   - Replaced per-tick ephemeral `maint-gov-tick` thread creation with a single `ReusableGovWorker`, sized daemon background thread stacks to `256 KiB` / `512 KiB`, tightened USN `sticky_dirty_prefixes` (`128 -> 64`, TTL `6 -> 4`), added 10-minute periodic `shrink_idle_caches()` + `trim_current_process_idle_memory()` (`HeapCompact` + `SetProcessWorkingSetSizeEx`), converted `LogStormGuard` keys to zero-alloc FNV-1a `u64`, and made `McpExposureContext` stack-`Copy`.
+
+### Documentation
+- update v2.10.0 changelog and architecture documentation (`06648ff`)
 
 ## [2.9.1] - 2026-12-13
 

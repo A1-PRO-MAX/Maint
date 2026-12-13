@@ -6,11 +6,15 @@
 
 ## [Unreleased]
 
+## [2.10.0] - 2026-12-13
+
 ### 新增能力（Added）
 - **跨进程守护日志健康聚合、日志域精细分类与全量 `OPERATION_REGISTRY` 覆盖（`maint-core`、`maint-win32`、`maint-observe`、`maint-remediate`、`maint-protocol`、`maintd-user`、`maintd-sys`）**：
   - 扩展 `maint_core::redaction` 日志域分类规则，显式划分 `MEM`（`governor`）、`CONFIG`（`config` / `config_reloaded` / `hot_reload` / `gen=`）与 `DAEMON`（`maintd-*` / `daemon_`）域，并将 `governor_tick` 与 `config_reloaded` 升级为结构化 `write_maint_event_meta`。
   - 在 `DaemonStateHeader`（`daemon-user-state.json` / `daemon-sys-state.json`）中新增 `logMetrics: Option<LogRuntimeSnapshot>`，在 `build_log_health_snapshot` 中实时聚合在线守护进程的日志运行计数，并新增 `triageReason`（`core_error` / `core_warn` / `external_anomaly_only` / `clean`）及 `maintd-user` 启动时 `.pending` 遗留分片自动压缩清理。
   - 补全 `maint_protocol::operation_ir::OPERATION_REGISTRY`，覆盖剩余全部顶层 CLI 命令（`uac-worker`、`doh`、`harden`、`init`、`manual`、`sync-devmem`、`token-ledger`、`mcp-serve`、`daemon`、`tasks`、`config`、`zones`、`companion`、`net-stacks`）。
+
+- **logging,perf,daemons**: switch daemons to LFH, upgrade log metrics, and fix CI/sandbox fractures (`39fe95c`)
 
 ### 问题修复（Fixed）
 - **Linux `config_plane` 跨平台路径、洁净沙箱 `docs-verify` 与沙箱重载 IPC 隔离（`maint-core`、`maint-ops`、`maint-sessions`、`maintd-user`）**：
@@ -22,6 +26,9 @@
 - **守护进程切换 Windows 原生 LFH、可复用 Governor 工作线程、空闲内存回收与零分配 `LogStormGuard`（`maintd-user`、`maintd-sys`、`maint-win32`、`maint-core`、`maint-observe`、`maint-ops`、`justfile`、`maint-dev`）**：
   - 将 24/7 常驻生产守护进程（`maintd-user.exe`、`maintd-sys.exe`）由 `mimalloc-alloc` 切换为 Windows 原生 LFH（`System` 分配器），短生命周期 CLI（`maint.exe`、`maint-dev.exe`）继续保留 `mimalloc-alloc`，使 `maintd-user.exe` 降至 `3,993,088 B`（`-3.5%`）、`maintd-sys.exe` 降至 `2,230,784 B`（`-2.8%`）并大幅压缩常驻私有提交内存与虚拟保留地址空间。
   - 以单一可复用 `ReusableGovWorker` 取代每轮重建的临时 `maint-gov-tick` 线程，将守护进程后台线程栈收紧至 `256 KiB` / `512 KiB`，收紧 USN `sticky_dirty_prefixes`（`128 -> 64`、TTL `6 -> 4`），新增 10 分钟周期 `shrink_idle_caches()` + `trim_current_process_idle_memory()`（`HeapCompact` + `SetProcessWorkingSetSizeEx`），将 `LogStormGuard` 键改写为零堆分配 FNV-1a `u64`，并将 `McpExposureContext` 改为栈上 `Copy`。
+
+### 文档完善（Documentation）
+- update v2.10.0 changelog and architecture documentation (`06648ff`)
 
 ## [2.9.1] - 2026-12-13
 
