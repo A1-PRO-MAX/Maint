@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [2.7.0] - 2026-12-13
+
 ### 新增能力（Added）
 - **Agent 原生体积与性能热点分析及零依赖剖析套件（`maint-core`、`maint-cli`、`maint-dev`、`maint-win32`、`Cargo.toml`、`justfile`）**：
   - 在 `Cargo.toml` 新增不剥离符号的 `[profile.size-audit]`（`debug = "line-tables-only"`、`strip = "none"`、`lto = "fat"`），修复 `just bloat-audit` 并输出 JSON。
@@ -14,6 +16,12 @@
 - **Pre-Push 体积链接门禁与生产 PE 剖析残留防护（`maint-dev`、`maint-win32`）**：
   - 将 `[profile.size-audit]` LLD 链接映射 + `cargo llvm-lines`（`hotspot-size-audit-llvm-lines`）与 `maint-cli --features dhat-heap,trace-chrome` Clippy 校验接入 `maint-dev git preflight --full`（`.githooks/pre-push`）。
   - 在 `maint_win32::pe_audit::inspect_prod_pe_markers` 增设编译期 XOR 编码的剖析残留拦截标记（`MAINT_DHAT_OUT`、`dhat-heap.json`、`MAINT_TRACE_OUT`）。
+
+- **workspace,perf,hotspot**: add hotspot diagnostics, decouple daemon features, and optimize DOD hot paths (`45f6ab9`)
+
+### 问题修复（Fixed）
+- **修复 `CatalogOverrides` 配置视图一致性（`maint-analytics`、`maint-ops`）**：
+  - 统一 `maint_analytics::facade::config_read::load_base_json` 与 CLI `config_get` 共用 `catalog_overrides_view_json`，确保在零可选覆盖文件落盘时 `base` 与 `effective` 视图契约完全一致并通过 `config::tests` 与全工作区 Clippy。
 
 ### 性能优化（Performance）
 - **最小守护进程特性剪枝减脂（`maint-core`、`maint-analytics`、`maintd-user`、`maintd-sys`、`justfile`）**：
@@ -24,10 +32,6 @@
   - 引入 `[u8; 20]` 栈上 UTC ISO 格式化（`UtcTimestamp::format_iso_z_stack`、`now_iso_utc_stack`）与 `RedactedJsonValue` 流式直写，将 `ndjson_stream_sink_256_frames` 堆分配由 `4,619` 降至 `267 alloc/it`（`252.3 us`），并优化 `RollingStore::write_capped` 直接流式写入。
   - 用紧凑有序 `port_slots` 二分表替换 `network_cfg` 的 65,536 槽数组，在 `dedup` 引入 `[u32; 257]` `EdgeCacheIndex` 定长桶索引，并在 `nt_walk` 单工作线程遍历引入非泛型线程本地池化 LIFO `u16` Arena（`DfsScratchGuard` + `to_extended_wide_into`），使 `plan --target clean` 全程堆分配由 `73.00 MB` 降至 `42.53 MB`（**-41.7%**）。
   - 提炼 `maint-cli`（`cli_dispatch.rs`、`dispatch_admin.rs`）与 `maint-ops`（`CancelRegistry`、`TopologyReport`）冷分支，收紧 `benches/baseline.json` 至 **75 项** 梯度基线（`51` 微基准 + `17` 体积/沙箱 + `7` 实机只读）。
-
-### 问题修复（Fixed）
-- **修复 `CatalogOverrides` 配置视图一致性（`maint-analytics`、`maint-ops`）**：
-  - 统一 `maint_analytics::facade::config_read::load_base_json` 与 CLI `config_get` 共用 `catalog_overrides_view_json`，确保在零可选覆盖文件落盘时 `base` 与 `effective` 视图契约完全一致并通过 `config::tests` 与全工作区 Clippy。
 
 ### 文档与变更（Changed）
 - **文档与基准表格同步（`AGENTS.md`、`README*.md`、`docs/README*.md`、`docs/benchmarking*.md`）**：

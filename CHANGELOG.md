@@ -7,6 +7,8 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.7.0] - 2026-12-13
+
 ### Added
 - **Agent-Native Hotspot Diagnostics & Zero-Dep Profiling Suite (`maint-core`, `maint-cli`, `maint-dev`, `maint-win32`, `Cargo.toml`, `justfile`)**:
   - Added `[profile.size-audit]` (`debug = "line-tables-only"`, `strip = "none"`, `lto = "fat"`) in `Cargo.toml` and fixed `just bloat-audit` to emit unstripped `cargo bloat --crates --message-format json`.
@@ -15,6 +17,12 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Pre-Push Size-Audit Gate & Production PE Profiling Guard (`maint-dev`, `maint-win32`)**:
   - Wired `[profile.size-audit]` LLD map + `cargo llvm-lines` hygiene (`hotspot-size-audit-llvm-lines`) and `maint-cli --features dhat-heap,trace-chrome` Clippy check into `maint-dev git preflight --full` (`.githooks/pre-push`).
   - Added XOR-encoded profiling markers (`MAINT_DHAT_OUT`, `dhat-heap.json`, `MAINT_TRACE_OUT`) to `maint_win32::pe_audit::inspect_prod_pe_markers`.
+
+- **workspace,perf,hotspot**: add hotspot diagnostics, decouple daemon features, and optimize DOD hot paths (`45f6ab9`)
+
+### Fixed
+- **Catalog Overrides View Parity (`maint-analytics`, `maint-ops`)**:
+  - Unified `load_base_json` (`maint_analytics::facade::config_read`) and CLI `config_get` (`maint_ops::config`) on a shared `catalog_overrides_view_json` helper so `base` and `effective` views expose identical SSOT catalog schemas without creating optional local override files on disk.
 
 ### Performance
 - **Feature Decoupling for Minimal Daemons (`maint-core`, `maint-analytics`, `maintd-user`, `maintd-sys`, `justfile`)**:
@@ -25,10 +33,6 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - Added stack-allocated UTC ISO formatting (`UtcTimestamp::format_iso_z_stack`, `now_iso_utc_stack`) and `RedactedJsonValue` direct writer serialization in `NdjsonWriterSink` & `RollingStore::write_capped`, cutting `ndjson_stream_sink_256_frames` allocations from `4,619` to `267 alloc/it` (`252.3 us`).
   - Replaced `network_cfg` 65,536-slot lookup table with sorted `port_slots` binary search (`Vec<(u16, u16)>`), added `[u32; 257]` `EdgeCacheIndex` indexing in `dedup`, and introduced non-generic thread-local LIFO `u16` Arena pooling (`DfsScratchGuard` + `to_extended_wide_into`) in `nt_walk`, reducing `plan --target clean` total heap allocations from `73.00 MB` down to `42.53 MB` (`-41.7%`).
   - Outlined cold dispatch arms in `maint-cli` (`cli_dispatch.rs`, `dispatch_admin.rs`) and `maint-ops` (`CancelRegistry`, `TopologyReport`), and tightened `benches/baseline.json` across `75` metrics (`51` microbenchmarks + `17` binary/sandbox + `7` live-host).
-
-### Fixed
-- **Catalog Overrides View Parity (`maint-analytics`, `maint-ops`)**:
-  - Unified `load_base_json` (`maint_analytics::facade::config_read`) and CLI `config_get` (`maint_ops::config`) on a shared `catalog_overrides_view_json` helper so `base` and `effective` views expose identical SSOT catalog schemas without creating optional local override files on disk.
 
 ### Changed
 - **Documentation & Baseline Sync (`AGENTS.md`, `README*.md`, `docs/README*.md`, `docs/benchmarking*.md`)**:
