@@ -2,7 +2,7 @@
 
 > [English](config-driven-architecture.md) · [简体中文](config-driven-architecture.zh-CN.md) · [Docs Hub](README.md) · [README](../README.md) · [Telemetry & MCP Contract](agent-telemetry-contract.md)
 >
-> Last Verified: 2026-12-12 (`v2.4.0`)
+> Last Verified: 2026-12-13 (`v2.8.0`)
 >
 > `Maint` *(formerly `pc-maintenance-rs`)* runs identically across laptops, CI runners, single-drive VMs, and ReFS Dev Drive workstations without recompiling. This guide covers overlays, neutral defaults, declarative network stacks, and generic kernel pools.
 
@@ -17,7 +17,7 @@ Every `<MAINT_HOME>\config\` directory consolidates settings into **4 core files
 | `policy.json` + `policy.local.json` | Thresholds, schedules, AutoGC, `daemon_runtime`, `sessions_memory`, `memory_bridge` | Portable SSOT baseline + **host-local** overlay | `global_config_plane_pool().snapshot_for(home).policy` |
 | `network.json` + `network.local.json` | Unified `NetworkConfig`: `profile` (`enabled`, `preset`, `https_probe`), `ports`, `doh`, admin `stacks` | Neutral default + **host-local** overlay | `global_config_plane_pool().snapshot_for(home).network` |
 | `logging-policy.json` + `logging-policy.local.json` | Unified `LoggingPolicy` (`ObservabilityConfig`): log rotation, `thirdParty` EXT routing, redaction, `telemetryDigest`, daemon log retention, trend limits | Portable + **host-local** overlay | `global_config_plane_pool().snapshot_for(home).observability` |
-| `catalog-overrides.local.json` | Unified sparse `CatalogOverridesDoc`: overrides over compiled `agentCatalog`, `governanceMatrix`, and `elevationRegistry` baselines | **Host-local sparse overlay** (compiled SSOT baselines live in binary) | `load_agent_catalog_doc` / `ConfigPlanePool` |
+| `catalog-overrides.local.json` | Unified sparse `CatalogOverridesDoc`: overrides over compiled `agentCatalog`, `governanceMatrix`, `elevationRegistry`, `cleanCatalog` (optional pack/rule gating preserving `CORE_OS_RULES`), and `servicePauseAllowlist` | **Host-local sparse overlay** (compiled SSOT baselines live in binary) | `load_agent_catalog_doc` / `ConfigPlanePool` |
 | `<out_dir>\config\third-party-extensions.json` | User-scope Medium-IL tasks, companions & user network stack entries | **User-writable** (`maintd-sys` **never** loads it) | `load_third_party_extensions` |
 
 ### 8-Domain Logical Config Plane (`ConfigDomainId`)

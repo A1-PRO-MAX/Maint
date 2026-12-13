@@ -7,6 +7,29 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- **Core vs Optional Clean Catalog Split & Override Control (`maint-core`, `maint-analytics`, `maint-win32`)**:
+  - Added `CleanCatalogOverrideCfg` and `CatalogOverridesDoc.{clean_catalog, service_pause_allowlist}` (`catalog-overrides.local.json`) paired with `ScopedServicePauseGuard::pause_allowlisted_with_extra`, allowing selective disabling of optional third-party app/ecosystem packs (`OPTIONAL_APP_RULES`, `OPTIONAL_EXT_RULES`) while keeping Windows core OS rules (`CORE_OS_RULES`, `is_core_os = true`) always active.
+- **Zero-`windows`-Crate Raw COM Task Probing (`maint-win32`, `maintd-user`)**:
+  - Added `crates/maint-win32/src/tasks_lite.rs` implementing raw `windows-sys` COM vtable bindings (`ITaskServiceVtbl`, `ITaskFolderVtbl`, `IRegisteredTaskVtbl`) for locale-independent, subprocess-free Task Scheduler telemetry in `maintd-user.exe` while isolating `win32-tasks` (`windows` crate) to `maint.exe`.
+
+### Performance
+- **Compile-Time `StaticCleanRule` Table & SSOT Deduplication (`maint-analytics`, `maint-core`)**:
+  - Converted all `77` builtin cleanup specifications in `clean_catalog` (`rules_core.rs`, `rules_apps.rs`, `rules_system.rs`) into zero-heap-allocation `const StaticCleanRule` entries materialized via a single out-of-line `to_registered_spec`, cached `safe_cleanup_categories_csv()` / `GovernanceMatrix::default_baseline()` / `canonical_open_bus_resources*` in `OnceLock`, and replaced dynamic `json!({...})` construction in `build_open_bus_discovery_payload` with typed `#[derive(Serialize)]` (`OpenBusDiscoveryPayload<'a>`).
+- **Minimal Daemon Feature & Dependency Isolation (`maintd-user`, `maint-analytics`, `justfile`)**:
+  - Isolated `rayon` and `maint-core/gzip-logs` out of minimal `maint-analytics` and `maintd-user.exe` (verified zero leaks via `just isolation-audit`), trimming `maintd-user.exe` to `4,140,032 B` (`-37,888 B`).
+- **Workspace `regex-lite` Migration, SIMD `memchr` Session Scanners & Streaming `.maintpack` (`Cargo.toml`, `maint-core`, `maint-sessions`, `benches/baseline.json`)**:
+  - Switched workspace `regex` dependency to `regex-lite` (`56,102 B` in LLD map) with `-u` inline-flag normalization in `maint_core::pool::compile_regex_compat`, trimming `maint.exe` to `9,215,488 B` (`-182,784 B` vs `v2.7.0`).
+  - Removed `regex` entirely from `crates/maint-sessions` and replaced all `13` redaction/artifact extraction regexes in `core/redact.rs` & `core/digest.rs` with `memchr::memmem` / `memchr` linear scanners (`sessions_strip_media_fast_vs_bloat` `1.43 us -> 0.31 us`, `sessions_infer_ws_text_slices` `7.90 us -> 4.94 us`, `sessions_extract_artifacts` `16.91 us -> 12.76 us`, `sessions_compact_dialogue_32turns` `147.05 us -> 137.00 us`), while streaming `seal_cold_session` per source file and verifying round-trips via `sha256_parts_hex_buf` in `archive.rs`.
+
+### Changed
+- **SSOT Constant Consolidation, Typed Stores & Strict Test Chaining (`maint-core`, `maint-win32`, `maint-analytics`, `maint-ops`, `maint-cli`, `maintd-*`, `maint-dev`, `.ast-grep/rules/`, `justfile`)**:
+  - Unified pool/daemon/logging/WinHTTP/SHERB/TaskXML constants into `maint_core::config::catalog` and `maint_win32::constants`, aligned `LoggingPolicy::lock_wait_ms` (`1_500`), replaced all production `RollingStore::<Value>` stores with typed structs (`AuditHistoryRecord`, `DeployAuditRecord`, `McSpikeRawRow`, `McBootRawRow`, `PushSeqRow`), tightened `.ast-grep/rules/` & compat `T13`, updated `just test` in `justfile` to fail-fast `&&` chaining, and tightened improved size/session metrics in `benches/baseline.json`.
+
+### Fixed
+- **Overlay Safety, Empty-Reset Branch & Minimal-Feature Log Tests (`maint-core`, `maint-analytics`)**:
+  - Fixed Rust 2021 `if let` compatibility in `load_json_with_local_overlay`, fixed the missing `(local_path, false)` return tuple in `reset_config_local_overlay`, enforced `FILE_POLICY_*` catalog constants in overlay tests, and gated `maint-analytics::logs` `.jsonl.gz` vs plain `.jsonl` assertions under `full-scanners` / `not(full-scanners)` (`compress_file_to_gz` fail-closed verification).
+
 ## [2.7.0] - 2026-12-13
 
 ### Added

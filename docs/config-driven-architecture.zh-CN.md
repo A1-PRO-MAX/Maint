@@ -2,7 +2,7 @@
 
 > [English](config-driven-architecture.md) · [简体中文](config-driven-architecture.zh-CN.md) · [文档中心](README.zh-CN.md) · [README](../README.zh-CN.md) · [遥测与 MCP 契约](agent-telemetry-contract.zh-CN.md)
 >
-> 最后验证：2026-12-12（`v2.4.0`）
+> 最后验证：2026-12-13（`v2.8.0`）
 >
 > **Maint**（前身仓库标识 `pc-maintenance-rs`）无需重编译即可在便携笔记本、CI Runner、单盘虚拟机与 ReFS Dev Drive 工作站之间迁移运行。本文说明其分层覆盖配置、网络中立默认、声明式网络栈与泛型内核原语。
 
@@ -17,7 +17,7 @@
 | `policy.json` + `policy.local.json` | 阈值、调度周期、AutoGC、`daemon_runtime`、`sessions_memory`、`memory_bridge` | 跨主机通用 SSOT 基线 + **本机私有覆盖** | `global_config_plane_pool().snapshot_for(home).policy` |
 | `network.json` + `network.local.json` | 统一 `NetworkConfig`：`profile`（`enabled`/`preset`/`https_probe`）、`ports`、`doh` 与管理员 `stacks` | 中立默认 + **本机私有覆盖** | `global_config_plane_pool().snapshot_for(home).network` |
 | `logging-policy.json` + `logging-policy.local.json` | 统一 `LoggingPolicy`（`ObservabilityConfig`）：日志轮转、`thirdParty` EXT 分流、脱敏、`telemetryDigest`、守护日志保留与趋势上限 | 通用 + **本机私有覆盖** | `global_config_plane_pool().snapshot_for(home).observability` |
-| `catalog-overrides.local.json` | 统一稀疏 `CatalogOverridesDoc`：按需覆盖内建 `agentCatalog`、`governanceMatrix` 与 `elevationRegistry` 基线 | **本机稀疏覆盖**（默认基线随二进制内建） | `load_agent_catalog_doc` / `ConfigPlanePool` |
+| `catalog-overrides.local.json` | 统一稀疏 `CatalogOverridesDoc`：按需覆盖内建 `agentCatalog`、`governanceMatrix`、`elevationRegistry`、`cleanCatalog`（在恒启 `CORE_OS_RULES` 之上控制可选包开关）与 `servicePauseAllowlist` | **本机稀疏覆盖**（默认基线随二进制内建） | `load_agent_catalog_doc` / `ConfigPlanePool` |
 | `<out_dir>\config\third-party-extensions.json` | 用户态 Medium-IL 计划任务、伴生服务与用户网络栈 | **用户可写**（`maintd-sys` **绝不**读取） | `load_third_party_extensions` |
 
 ### 8 大逻辑配置域（`ConfigDomainId`）

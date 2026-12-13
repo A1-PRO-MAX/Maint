@@ -208,6 +208,7 @@ flowchart TB
 | 11 · 九配置统一治理 | `v1.1.0` | `9` 目标 `maint_config`、`ports`/`dns-doh` 单路径 SSOT 与 `ports.local` 热重载、影子字段清理、独立配置备份区、17 项嵌套 `split-local` 与 `config doctor` 自检 | 消除配置多目录分叉与孤立 `.bak`；`config doctor` 支持 High-IL UAC 自愈；340+ 项工作区校验全绿 |
 | 12 · 生命周期 DAG、DOD 与流式 MCP | `v1.2.0–v1.4.0` | 14 维 `CompatGate`（`AST`/`machete`/`deny`）、自适应 MFT 热点下钻、4+1 配置与 8 域控制面、`CircuitBreaker`/`DependencyDag`/Win32 Job + `NativeDirWatcher`、`LkgCompileRing`、DOD UTF-16/`StringInterner`/`DenseBucketIndex`、`maint.stream.v1` NDJSON/OpenAPI 3.1 与 6 聚类 `mcp_contract` SSOT | `maint.exe` 严守 `10.30 MB` 基线；Kondo 零分配遍历；Open Bus 与 stdio MCP 全对齐并加固 DNS 重绑定与 `1 MiB` 行长封顶 |
 | 13 · 9-Crate 解耦、全量泛化与自动化审查 | `v2.0.0–v2.4.0` | 拆分 `maint-ops` 与独立 `crates/maint-dev`，落地 `ExecutionContext` 并发取消、配置链路彻底闭合、`DriverDatabase`+`Lxss` 原生探测、强类型 `RollingStore<T>`、`OnceLock` Schema 缓存、`MFT_ENUM_SLAB` 复用、Rust 1.100.1 对齐、`maint-dev review` SARIF + `maint-dev stats` 累计台账与并发预检戳 | `maint.exe` `9.53 MB` / `maintd-sys` `2.43 MB`；6 矩阵 Clippy 与 `sccache` 提速；预检无重复戳记 + 59 版本累计量化台账 |
+| 14 · 核心/可选拆分、热点剖析与 SIMD 无正则引擎 | `v2.5.0–v2.8.0` | 引入零依赖 `alloc_prof`/`trace_chrome` 与 `maint-dev hotspot`、纯 Rust `utc_time`（去 `chrono`）、`StaticCleanRule` 核心/可选规则拆包（`CleanCatalogOverrideCfg`）、`tasks_lite` 裸 COM vtable 隔离 `maintd-user`（剥离 `windows`/`rayon`/`gzip-logs`）、全仓切换 `regex-lite`、`maint-sessions` 无正则 SIMD `memchr` 扫描及流式 `archive.rs` | `maint.exe` `9.22 MB` / `maintd-user.exe` `4.14 MB`；`75` 项三层基准；`sessions_strip_media_fast_vs_bloat` 降至 `0.31 us`（`-78.3%`） |
 
 ## 不可退化的五大核心架构不变式
 

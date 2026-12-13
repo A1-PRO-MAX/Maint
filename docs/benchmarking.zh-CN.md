@@ -2,7 +2,7 @@
 
 > [English](benchmarking.md) · [简体中文](benchmarking.zh-CN.md) · [文档中心](README.zh-CN.md) · [README](../README.zh-CN.md) · [遥测与 MCP 契约](agent-telemetry-contract.zh-CN.md)
 >
-> 最后验证：2026-12-13（`v2.7.0`）
+> 最后验证：2026-12-13（`v2.8.0`）
 >
 > **`Maint`**（仓库历史标识 `pc-maintenance-rs`）通过锚定于 [`benches/baseline.json`](../benches/baseline.json) 的 **75 项指标三层五级梯度基准体系**守护性能与体积不退化。全部基准校验由独立开发端 **`maint-dev.exe`**（`crates/maint-dev`）驱动，直接检验剥离态生产 `maint.exe`。
 
@@ -28,14 +28,15 @@
 
 ---
 
-## 2. 当前 `v2.7.0` 梯度基线总览（`benches/baseline.json`）
+## 2. 当前 `v2.8.0` 梯度基线总览（`benches/baseline.json`）
 
-记录于 `2026-12-13T04:21:00Z`（剥离态 PE32+、`LTO = fat`、`opt-level = "z"`，schema `2`）：
+记录于 `2026-12-13T07:55:00Z`（剥离态 PE32+、`LTO = fat`、`opt-level = "z"`，schema `2`）：
 
 | 类别 | 代表指标名称 | 基线中位数 | 梯度 `WarnSLA` | 硬性 `MaxSLA` |
 | :--- | :--- | ---: | ---: | ---: |
-| **产物体积** | `maint.exe` / `maintd-user.exe` / `maintd-sys.exe` | `9.40` / `4.18` / `2.29` MB | `9.90` / `4.60` / `2.57` MB | `10.44` / `5.30` / `3.48` MB |
+| **产物体积** | `maint.exe` / `maintd-user.exe` / `maintd-sys.exe` | `9.22` / `4.14` / `2.29` MB | `9.75` / `4.55` / `2.57` MB | `10.30` / `5.20` / `3.48` MB |
 | **Layer 1** | `query_power_and_idle_status` / `scan_zone_select_interleaved` | `0.62` / `2.10` us | `3.0` / `4.5` us | `25` / `15` us |
+| **Layer 1** | `sessions_strip_media_fast_vs_bloat` / `sessions_infer_ws_text_slices` | `0.35` / `4.94` us | `4.0` / `16.0` us | `25` / `65` us |
 | **Layer 1** | `redact_text_mixed_4_lines` / `usn_dirty_zone_mask_ac_100` | `2.32` / `10.04` us | `3.13` / `16.0` us | `30` / `60` us |
 | **Layer 1** | `prefix_trie_1k_probes` / `mded05_edge_cache_lookup` | `204.45` / `10.00` us | `300.0` / `30.0` us | `1,000` / `150` us |
 | **Layer 1** | `ndjson_stream_sink_256_frames` / `open_bus_discovery_and_mcp_ro` | `250.0` / `480.0` us | `450.0` / `750.0` us | `1,500` / `2,500` us |

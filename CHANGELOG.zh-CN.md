@@ -6,6 +6,29 @@
 
 ## [Unreleased]
 
+### 新增能力（Added）
+- **清理目录核心/可选包拆分与覆盖控制（`maint-core`、`maint-analytics`、`maint-win32`）**：
+  - 在 `catalog-overrides.local.json` 新增 `CleanCatalogOverrideCfg` 与 `CatalogOverridesDoc.{clean_catalog, service_pause_allowlist}`，配合 `ScopedServicePauseGuard::pause_allowlisted_with_extra`，支持按规则包分组按需关闭可选第三方软件/生态规则（`OPTIONAL_APP_RULES`、`OPTIONAL_EXT_RULES`），同时强制锁死 Windows 核心规则（`CORE_OS_RULES`、`is_core_os = true`）不可被屏蔽。
+- **零 `windows` Crate 裸 COM 任务探测（`maint-win32`、`maintd-user`）**：
+  - 新增 `crates/maint-win32/src/tasks_lite.rs`，基于 `windows-sys` 裸 COM vtable（`ITaskServiceVtbl`、`ITaskFolderVtbl`、`IRegisteredTaskVtbl`）为 `maintd-user.exe` 提供无子进程、区域语言无关的任务状态只读探测，彻底将重型 `windows` crate 收口至 `maint.exe`。
+
+### 性能优化（Performance）
+- **编译期 `StaticCleanRule` 静态表化与 SSOT 去重（`maint-analytics`、`maint-core`）**：
+  - 将 `clean_catalog` 全部 `77` 条内置清理规则（`rules_core.rs`、`rules_apps.rs`、`rules_system.rs`）改写为零堆分配 `const StaticCleanRule` 静态表并通过单份 out-of-line `to_registered_spec` 物化；为 `safe_cleanup_categories_csv()`、`GovernanceMatrix::default_baseline()` 与 `canonical_open_bus_resources*` 增加 `OnceLock` 缓存，并将 `build_open_bus_discovery_payload` 从巨型 `json!({...})` 宏改写为结构化 `#[derive(Serialize)]`（`OpenBusDiscoveryPayload<'a>`）。
+- **最小守护进程依赖彻底隔离（`maintd-user`、`maint-analytics`、`justfile`）**：
+  - 从 `maint-analytics` 最小特性集与 `maintd-user.exe` 彻底剥离 `rayon` 与 `maint-core/gzip-logs`（经 `just isolation-audit` 锁死零泄露），使 `maintd-user.exe` 体积降至 `4,140,032 B`（`-37,888 B`）。
+- **Workspace 切换 `regex-lite`、SIMD `memchr` 会话扫描器与流式 `.maintpack`（`Cargo.toml`、`maint-core`、`maint-sessions`、`benches/baseline.json`）**：
+  - 工作区 `regex` 切换为 `regex-lite`（LLD 映射仅 `56,102 B`）并在 `maint_core::pool::compile_regex_compat` 兼容剥离旧 `-u` 标志，使 `maint.exe` 体积降至 `9,215,488 B`（较 `v2.7.0` 缩减 `-182,784 B`）。
+  - 在 `crates/maint-sessions` 彻底移除 `regex` 依赖，将 `core/redact.rs` 与 `core/digest.rs` 中全部 `13` 条脱敏与制品提取正则替换为基于 `memchr::memmem` / `memchr` 的单趟线性字节扫描器（`sessions_strip_media_fast_vs_bloat` `1.43 us -> 0.31 us`、`sessions_infer_ws_text_slices` `7.90 us -> 4.94 us`、`sessions_extract_artifacts` `16.91 us -> 12.76 us`、`sessions_compact_dialogue_32turns` `147.05 us -> 137.00 us`）；同时将 `archive.rs` `seal_cold_session` 改造为逐文件流式读取分块并复用 `sha256_parts_hex_buf` 校验。
+
+### 架构与变更（Changed）
+- **SSOT 常量收敛、强类型持久化与严格链式测试（`maint-core`、`maint-win32`、`maint-analytics`、`maint-ops`、`maint-cli`、`maintd-*`、`maint-dev`、`.ast-grep/rules/`、`justfile`）**：
+  - 将池上限、守护心跳、日志轮转及 WinHTTP/SHERB/TaskXML 常量收敛至 `maint_core::config::catalog` 与 `maint_win32::constants`，对齐 `LoggingPolicy::lock_wait_ms`（`1_500`），将全部生产 `RollingStore::<Value>` 替换为强类型记录（`AuditHistoryRecord`、`DeployAuditRecord`、`McSpikeRawRow`、`McBootRawRow`、`PushSeqRow`），强化 `.ast-grep/rules/` 与 `T13` 门禁，将 `justfile` `test` 配方加严为 `&&` 链式错误传播，并严格下调 `benches/baseline.json` 中受益的体积与会话基线阈值。
+
+### 问题修复（Fixed）
+- **覆盖层路径兼容性、空复位分支与最小特性日志单测修复（`maint-core`、`maint-analytics`）**：
+  - 修复 `load_json_with_local_overlay` 的 Rust 2021 `if let` 兼容性与 `reset_config_local_overlay` 空路径返回元组，将覆盖层测试文件名统一至 `FILE_POLICY_*` 常量，并在 `maint-analytics::logs` 为 `--no-default-features`（无 `gzip-logs`）补齐纯 `.jsonl` 归档与 `compress_file_to_gz` fail-closed 单测校验。
+
 ## [2.7.0] - 2026-12-13
 
 ### 新增能力（Added）
