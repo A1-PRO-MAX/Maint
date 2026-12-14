@@ -3,17 +3,20 @@
 
 #![forbid(unsafe_code)]
 
-#[cfg(feature = "full-scanners")]
+pub mod adapters;
+#[cfg(all(windows, feature = "full-scanners"))]
 pub mod audit;
-#[cfg(feature = "full-scanners")]
+#[cfg(all(windows, feature = "full-scanners"))]
 pub mod audit_findings;
-#[cfg(feature = "full-scanners")]
+#[cfg(all(windows, feature = "full-scanners"))]
 pub mod autogc_scan;
-#[cfg(feature = "full-scanners")]
+#[cfg(all(windows, feature = "full-scanners"))]
 pub mod clean_catalog;
+#[cfg(windows)]
 pub mod compute_guard;
 #[cfg(feature = "sqlite-sessions")]
 pub mod context_telemetry;
+#[cfg(windows)]
 pub mod discovery;
 pub mod facade;
 pub mod gc;
@@ -21,9 +24,9 @@ pub mod logs;
 pub mod memcache;
 #[cfg(feature = "rayon-pool")]
 pub mod pool;
-#[cfg(feature = "full-scanners")]
+#[cfg(all(windows, feature = "full-scanners"))]
 pub mod probe_engine;
-#[cfg(feature = "full-scanners")]
+#[cfg(all(windows, feature = "full-scanners"))]
 pub mod scan_zones;
 pub mod session_lifecycle;
 pub mod shared;
@@ -33,7 +36,7 @@ pub mod telemetry_digest;
 /// Evict expired observation caches and trim core scratch pools during idle daemon cycles.
 pub fn shrink_idle_caches() -> usize {
     let mut freed = maint_core::pool::shrink_idle_caches();
-    #[cfg(feature = "full-scanners")]
+    #[cfg(all(windows, feature = "full-scanners"))]
     {
         freed = freed.saturating_add(discovery::shrink_static_hw_probe_cache());
     }

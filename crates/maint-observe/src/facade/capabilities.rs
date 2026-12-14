@@ -1,8 +1,8 @@
-#[cfg(feature = "full-scanners")]
+use crate::adapters::resolve_effective_adapters_for_home;
+#[cfg(all(windows, feature = "full-scanners"))]
 use crate::clean_catalog::{effective_recognition_zones, effective_registered_rules_cow};
-#[cfg(feature = "full-scanners")]
+#[cfg(all(windows, feature = "full-scanners"))]
 use crate::discovery::probe_capabilities;
-use crate::discovery::resolve_effective_adapters_for_home;
 use maint_core::sync::read_json_no_bom;
 use maint_core::{HomePaths, OutPaths};
 use serde_json::{Value, json};
@@ -49,9 +49,9 @@ pub fn read_live_telemetry_binding(out_dir: &Path) -> (Option<String>, Option<St
 pub fn build_capabilities_payload(input: &CapabilitiesInput<'_>) -> Value {
     let main_dir = input.main_dir;
     let out_dir = input.out_dir;
-    #[cfg(feature = "full-scanners")]
+    #[cfg(all(windows, feature = "full-scanners"))]
     let mut cap = probe_capabilities(Some(main_dir), Some(out_dir));
-    #[cfg(not(feature = "full-scanners"))]
+    #[cfg(not(all(windows, feature = "full-scanners")))]
     let mut cap = maint_core::capabilities::build_capability_registry(
         maint_core::capabilities::ProbeSnapshot {
             maint_home: main_dir.to_path_buf(),
@@ -69,12 +69,7 @@ pub fn build_capabilities_payload(input: &CapabilitiesInput<'_>) -> Value {
     let obs_opt = cfg_snap
         .as_ref()
         .map(|s| std::sync::Arc::clone(&s.observability));
-    let home_dir = std::env::var("USERPROFILE")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_default();
-    let roam_dir = std::env::var("APPDATA")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|_| home_dir.join("AppData").join("Roaming"));
+    let (home_dir, roam_dir) = crate::adapters::host_user_and_config_dirs();
     let adapter_count = resolve_effective_adapters_for_home(
         policy_opt.as_deref(),
         &home_dir,
@@ -82,10 +77,10 @@ pub fn build_capabilities_payload(input: &CapabilitiesInput<'_>) -> Value {
         Some(main_dir),
     )
     .len();
-    #[cfg(feature = "full-scanners")]
+    #[cfg(all(windows, feature = "full-scanners"))]
     let (registered_autogc_cnt, registered_cleanup_cnt) =
         REMEDIATION_RULE_COUNTS.get().copied().unwrap_or((0, 0));
-    #[cfg(feature = "full-scanners")]
+    #[cfg(all(windows, feature = "full-scanners"))]
     let (effective_zone_count, effective_rule_count, autogc_rule_count) = (
         policy_opt.as_deref().map_or_else(
             || maint_core::rules::builtin_recognition_zones(&Default::default()).len(),
@@ -97,7 +92,7 @@ pub fn build_capabilities_payload(input: &CapabilitiesInput<'_>) -> Value {
         ),
         registered_autogc_cnt,
     );
-    #[cfg(not(feature = "full-scanners"))]
+    #[cfg(not(all(windows, feature = "full-scanners")))]
     let (effective_zone_count, effective_rule_count, autogc_rule_count) = (
         maint_core::rules::builtin_recognition_zones(&Default::default()).len(),
         0usize,
@@ -130,8 +125,15 @@ pub fn build_capabilities_payload(input: &CapabilitiesInput<'_>) -> Value {
     let hp = HomePaths::new(main_dir);
     let op = OutPaths::new(out_dir);
     let disk_maint_exe = hp.maint_exe();
-    let disk_pe_ver = if disk_maint_exe.is_file() {
-        maint_win32::read_pe_file_version(&disk_maint_exe)
+    let disk_pe_ver: Option<String> = if disk_maint_exe.is_file() {
+        #[cfg(windows)]
+        {
+            maint_win32::read_pe_file_version(&disk_maint_exe)
+        }
+        #[cfg(not(windows))]
+        {
+            None
+        }
     } else {
         None
     };
@@ -147,10 +149,10 @@ pub fn build_capabilities_payload(input: &CapabilitiesInput<'_>) -> Value {
             })
         });
 
-    #[cfg(feature = "full-scanners")]
+    #[cfg(all(windows, feature = "full-scanners"))]
     let (constraint_count, cleanup_rule_count) =
         (crate::audit::CONSTRAINT_SPECS.len(), registered_cleanup_cnt);
-    #[cfg(not(feature = "full-scanners"))]
+    #[cfg(not(all(windows, feature = "full-scanners")))]
     let (constraint_count, cleanup_rule_count) = (
         maint_core::config::governance_cfg::GovernanceMatrix::default_baseline()
             .constraints

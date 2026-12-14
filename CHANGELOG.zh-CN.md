@@ -6,6 +6,18 @@
 
 ## [Unreleased]
 
+## [3.9.0] - 2026-12-14
+
+### 跨平台 `maint-observe` 与 `maint-bus` Linux CI 实测贯通（9/16 Crate）+ `maint-core` 去写死收口
+- **便携层 `maint-observe` 与完整 `maint-bus`（HTTP/SSE MCP 2.0）登顶 Linux CI（`maint-core`、`maint-win32`、`maint-observe`、`maint-bus`、CI）**：
+  - 将 `crates/maint-observe/Cargo.toml` 中的 `maint-win32` 收敛至 `[target.'cfg(windows)'.dependencies]`，抽离 OS 无关的 `maint_observe::adapters` 模块，并将 `telemetry_digest`、`memcache`、`gc`、`facade`、`session_lifecycle`、`shared` 与 `pool` 全面路由至 `maint_core::platform_ports()`（新增泛型 `with_named_lock` 与 `FsVolumePort::query_drive_free_gb`），非 Windows 平台优雅返回 `PortOutcome::Unsupported`。
+  - 将 `quick_mem_cache_regime` 提升至 `maint_core::platform_dto`，让内存缓存态势分类摆脱 Win32 PDH 耦合。
+  - Linux CI（`ubuntu-latest`）验证范围由 7 个扩展至 **9 个 Crate**，在真实 Linux 环境零 Win32 依赖直接编译并跑通完整的 `maint-bus` HTTP/1.1 + Streamable SSE `/mcp` + `/.well-known/mcp.json` + OpenAPI 3.1 与便携 `maint-observe` 测试套件。
+- **`maint-core` 残余写死清零与最终未门控 `std::os::windows` 收口（`maint-core`、`maint-remediate`）**：
+  - 泛化 `TasksCatalogCfg` `task_path` 校验，统一支持 Windows（`\Task`）、POSIX（`/task/name`）、自定义 Rust OS Scheme（`sys://tasks/gc`）及便携调度单元名（`maint-governor.timer`），同时保持路径穿越、危险字符与受保护命名空间拦截。
+  - 升级 `HomePaths::{maint_exe, user_daemon_exe, sys_daemon_exe}` 经由 `HomePaths::platform_bin` 动态遵循 `platform_ports().identity.exe_suffix`（Windows 为 `.exe`，POSIX/自研 Rust OS 为空后缀）。
+  - 为 `maint-remediate::plan_engine` 最后一处 Windows 专属 `OpenOptionsExt::share_mode(0)` 测试补齐 `#[cfg(windows)]` 门控，实现非 `maint-win32` Crate 零未门控 `std::os::windows` 泄漏。
+
 ## [3.8.1] - 2026-12-14
 
 ### 性能优化、跨系统路径还原、形式化验证闭环与隔离门禁加固

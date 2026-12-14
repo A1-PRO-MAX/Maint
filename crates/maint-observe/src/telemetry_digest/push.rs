@@ -237,7 +237,7 @@ fn dispatch_cloud_event_and_sinks(
         let mtx =
             maint_core::sync::named_mutex_key(maint_core::config::catalog::IPC_MUTEX_PUSH_STREAM);
         let mut locked_env = None;
-        match maint_win32::sync::with_named_mutex(&mtx, 1500, || -> Result<()> {
+        match maint_core::with_named_lock(&mtx, 1500, || -> Result<()> {
             let s = next_push_seq(out_dir);
             let env = build_cloud_event_env(s, ce_type.clone(), subject, data.clone());
             store.append_serialized_capped(&env)?;

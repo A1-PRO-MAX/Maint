@@ -163,10 +163,23 @@ pub fn build_maint_mem_cache_report(
     let hs = &analytics.hourly_series;
     if !hs.is_empty() {
         md.push_str("## 2. 近 24h 缓存命中与内存压力趋势表 (Hourly Cache & Pressure Trend)\n");
-        if let Some(m) = maint_win32::memory_pdh::query_os_memory_quick()
-            .ok()
-            .filter(|m| m.total_gb > 0.0)
+        let live_mem = match maint_core::platform_ports()
+            .host_telemetry
+            .query_os_memory_quick()
         {
+            maint_core::PortOutcome::Ok(m) => Some(m),
+            _ => {
+                #[cfg(windows)]
+                {
+                    maint_win32::memory_pdh::query_os_memory_quick().ok()
+                }
+                #[cfg(not(windows))]
+                {
+                    None
+                }
+            }
+        };
+        if let Some(m) = live_mem.filter(|m| m.total_gb > 0.0) {
             let _ = writeln!(
                 md,
                 "| 时段 | CopyHit均值 (预警<70%) | Standby最低 (挤压<4G) | 物理内存峰值 (80%线 {:.1}G) | 硬缺页峰值/s | 主导驱动 |",

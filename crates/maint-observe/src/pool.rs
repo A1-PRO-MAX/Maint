@@ -1,3 +1,4 @@
+#[cfg(windows)]
 use maint_win32::BackgroundThreadPriorityGuard;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -37,10 +38,13 @@ fn acquire_bounded_pool(
         .num_threads(clamped)
         .thread_name(move |idx| format!("maint-hwg-{clamped}-{idx}"));
     if bg_priority {
-        builder = builder.start_handler(|_| {
-            // Keep dedicated background pool worker threads in `THREAD_MODE_BACKGROUND_BEGIN` across their lifetime.
-            let _ = std::mem::ManuallyDrop::new(BackgroundThreadPriorityGuard::enter(true));
-        });
+        #[cfg(windows)]
+        {
+            builder = builder.start_handler(|_| {
+                // Keep dedicated background pool worker threads in `THREAD_MODE_BACKGROUND_BEGIN` across their lifetime.
+                let _ = std::mem::ManuallyDrop::new(BackgroundThreadPriorityGuard::enter(true));
+            });
+        }
     }
     let built = builder.build().ok().map(|pool| {
         let arc = Arc::new(pool);
@@ -63,6 +67,7 @@ pub fn run_in_bounded_pool<R: Send>(
     if let (_, Some(pool)) = acquire_bounded_pool(threads, bg_priority) {
         pool.install(f)
     } else {
+        #[cfg(windows)]
         let _bg = BackgroundThreadPriorityGuard::enter(bg_priority);
         f()
     }

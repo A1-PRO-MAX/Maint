@@ -67,3 +67,18 @@ pub enum FileCompressionState {
     Compressed,
     Unsupported,
 }
+
+/// OS-neutral quick memory cache regime classifier when only instantaneous memory telemetry
+/// (`available_gb`, `commit_pct`) is sampled without an active kernel counter delta window.
+#[must_use]
+pub fn quick_mem_cache_regime(
+    available_gb: f64,
+    cfg: &crate::config::RuntimeMonCfg,
+) -> (bool, &'static str) {
+    let nz = |v: f64, d: f64| if v > 0.0 { v } else { d };
+    let sb_warn = nz(cfg.standby_warn_gb, 4.0);
+    let sb_max_fz = nz(cfg.standby_squeeze_max_free_zero_gb, 2.0);
+    let sb_max_av = nz(cfg.standby_squeeze_max_avail_gb, 8.0);
+    let standby_squeezed = 0.0 < sb_warn && 0.0 < sb_max_fz && available_gb < sb_max_av;
+    (standby_squeezed, "IDLE_NO_COPYREAD")
+}

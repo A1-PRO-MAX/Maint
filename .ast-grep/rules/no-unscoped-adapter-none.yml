@@ -8,7 +8,7 @@ files:
   - "crates/maint-remediate/src/**/*.rs"
   - "crates/maint-ops/src/**/*.rs"
 ignores:
-  - "crates/maint-observe/src/discovery.rs"
+  - "crates/maint-observe/src/adapters.rs"
   - "**/tests.rs"
   - "**/tests/**/*.rs"
 rule:

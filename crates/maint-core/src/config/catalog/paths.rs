@@ -30,19 +30,31 @@ impl<'a> HomePaths<'a> {
         self.bin_dir().join(exe_name)
     }
 
+    /// Resolve a binary filename honoring the active platform's `exe_suffix`
+    /// (`".exe"` on Windows, `""` on POSIX / custom Rust OSes).
+    #[must_use]
+    pub fn platform_bin(self, stem: &str) -> PathBuf {
+        let suffix = crate::platform_ports().identity.exe_suffix;
+        if suffix.is_empty() || stem.ends_with(suffix) {
+            self.bin(stem)
+        } else {
+            self.bin(&format!("{stem}{suffix}"))
+        }
+    }
+
     #[must_use]
     pub fn maint_exe(self) -> PathBuf {
-        self.bin(BIN_MAINT_EXE)
+        self.platform_bin("maint")
     }
 
     #[must_use]
     pub fn user_daemon_exe(self) -> PathBuf {
-        self.bin(BIN_MAINTD_USER_EXE)
+        self.platform_bin("maintd-user")
     }
 
     #[must_use]
     pub fn sys_daemon_exe(self) -> PathBuf {
-        self.bin(BIN_MAINTD_SYS_EXE)
+        self.platform_bin("maintd-sys")
     }
 
     #[must_use]

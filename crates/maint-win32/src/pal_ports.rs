@@ -125,6 +125,16 @@ impl maint_core::FsVolumePort for Win32FsVolumePort {
         maint_core::PortOutcome::Ok(crate::query_fixed_volumes())
     }
 
+    fn query_drive_free_gb(&self, drive: &str) -> maint_core::PortOutcome<f64> {
+        match crate::filesystem_ntfs::query_drive_free_gb(drive) {
+            Some(gb) => maint_core::PortOutcome::Ok(gb),
+            None => maint_core::PortOutcome::Err(maint_core::MaintError::Io(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                format!("unable to query free space for volume `{drive}`"),
+            ))),
+        }
+    }
+
     fn clear_readonly_attr(&self, path: &Path) -> maint_core::PortOutcome<bool> {
         use std::os::windows::fs::MetadataExt;
         let Ok(meta) = std::fs::symlink_metadata(path) else {

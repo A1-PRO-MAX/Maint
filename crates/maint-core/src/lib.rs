@@ -178,6 +178,7 @@ pub use pal::{
     SystemClockPort, TaskAndElevationPort, default_std_platform_ports, http_client_port,
     is_native_pal_initialized, kernel_probe_port, platform_ports, privilege_port,
     register_kernel_probe_port, register_platform_ports, validate_open_ipc_endpoint,
+    with_named_lock,
 };
 pub use platform_dto::{
     FileCompressionState, OsMemoryQuick, TcpListenerRow, VolumeScanBackend, VolumeSpaceInfo,

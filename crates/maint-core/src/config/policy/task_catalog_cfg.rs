@@ -278,14 +278,33 @@ impl ScheduledTaskTemplateSpec {
             )));
         }
         let tp = self.task_path.trim();
-        if tp.is_empty() || !tp.starts_with('\\') || tp.ends_with('\\') {
+        let is_scheme = tp.split_once("://").is_some_and(|(scheme, rest)| {
+            !scheme.is_empty()
+                && !rest.is_empty()
+                && scheme
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+        });
+        let has_valid_prefix = tp.starts_with('\\')
+            || tp.starts_with('/')
+            || is_scheme
+            || tp
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+        if tp.is_empty()
+            || !has_valid_prefix
+            || tp.ends_with('\\')
+            || tp.ends_with('/')
+            || tp == "\\"
+            || tp == "/"
+        {
             return Err(MaintError::InvalidConfig(format!(
-                "tasks_catalog[`{}`].task_path must start with '\\' and have a non-empty task name (got '{}')",
+                "tasks_catalog[`{}`].task_path must be a valid Windows (`\\Name`), POSIX (`/name`), scheme (`sys://name`), or symbolic task id (got '{}')",
                 self.id, self.task_path
             )));
         }
         if tp.contains("..")
-            || tp.contains('/')
+            || (tp.starts_with('\\') && tp.contains('/'))
             || tp
                 .chars()
                 .any(|c| matches!(c, '<' | '>' | '"' | '*' | '?' | '|') || c.is_control())
@@ -295,7 +314,10 @@ impl ScheduledTaskTemplateSpec {
                 self.id, self.task_path
             )));
         }
-        if !allow_microsoft_prefix && tp.to_ascii_lowercase().starts_with(r"\microsoft\") {
+        let tp_low = tp.to_ascii_lowercase();
+        if !allow_microsoft_prefix
+            && (tp_low.starts_with(r"\microsoft\") || tp_low.starts_with("/microsoft/"))
+        {
             return Err(MaintError::InvalidConfig(format!(
                 "tasks_catalog[`{}`].task_path cannot target protected \\Microsoft\\ namespace",
                 self.id
@@ -597,9 +619,31 @@ mod tests {
         bad_iv.custom_specs[0].repetition_interval_iso = Some("PT0S".to_owned());
         assert!(bad_iv.validate().is_err());
 
-        let mut dup = cat;
+        let mut dup = cat.clone();
         let second = dup.custom_specs[0].clone();
         dup.custom_specs.push(second);
         assert!(dup.validate().is_err());
+
+        // Cross-OS task identifiers: POSIX path, custom Rust-OS scheme, and systemd timer unit.
+        for valid_path in [
+            "/maint/governor",
+            "sys://tasks/governor",
+            "maint-governor.timer",
+        ] {
+            let mut cross = cat.clone();
+            cross.custom_specs[0].task_path = valid_path.to_owned();
+            assert!(
+                cross.validate().is_ok(),
+                "expected `{valid_path}` to be accepted"
+            );
+        }
+        for bad_path in ["", "/", r"\", r"\Maint\..\Evil", "/maint/", "sys://"] {
+            let mut cross = cat.clone();
+            cross.custom_specs[0].task_path = bad_path.to_owned();
+            assert!(
+                cross.validate().is_err(),
+                "expected `{bad_path}` to be rejected"
+            );
+        }
     }
 }

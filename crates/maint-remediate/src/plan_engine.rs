@@ -1551,6 +1551,7 @@ mod tests {
         assert!(load_and_validate_plan(&plan_p).is_ok());
     }
 
+    #[cfg(windows)]
     #[test]
     fn apply_plan_writes_rollback_receipt_on_partial_locked_quarantine() {
         use std::os::windows::fs::OpenOptionsExt;

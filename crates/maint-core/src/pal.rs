@@ -12,6 +12,23 @@ pub trait LockPort: Send + Sync {
     ) -> Result<()>;
 }
 
+/// Run `action` under the active platform's named lock (`LockPort::with_lock`), returning its typed value.
+pub fn with_named_lock<T>(
+    name: &str,
+    timeout_ms: u32,
+    action: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    let mut act = Some(action);
+    let mut slot: Option<T> = None;
+    platform_ports().lock.with_lock(name, timeout_ms, &mut || {
+        if let Some(f) = act.take() {
+            slot = Some(f()?);
+        }
+        Ok(())
+    })?;
+    slot.ok_or_else(|| MaintError::InvalidConfig("lock action did not execute".to_owned()))
+}
+
 /// Monotonic/wall-clock UTC source enabling deterministic replay in tests.
 pub trait ClockPort: Send + Sync {
     fn now_utc(&self) -> UtcTimestamp;
@@ -664,6 +681,13 @@ pub trait FsVolumePort: Send + Sync {
             capability: "fs_volume.query_fixed_volumes",
             platform_id: platform_ports().identity.id,
             reason: "fixed volume enumeration not implemented by active platform port".to_owned(),
+        })
+    }
+    fn query_drive_free_gb(&self, _drive: &str) -> PortOutcome<f64> {
+        PortOutcome::Unsupported(CapabilityUnavailable {
+            capability: "fs_volume.query_drive_free_gb",
+            platform_id: platform_ports().identity.id,
+            reason: "drive free-space query not implemented by active platform port".to_owned(),
         })
     }
     fn clear_readonly_attr(&self, _path: &Path) -> PortOutcome<bool> {

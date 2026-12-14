@@ -228,7 +228,12 @@ fn check_and_fix_redundant_overlays(
         let base_val = load_base_json(main_dir, target, &base_p)?;
         let mut eff_base = load_default_json(main_dir, target)?;
         merge_json_overlay(&mut eff_base, base_val);
-        let prev_ov = load_overlay_json(&local_p)?;
+        let prev_ov =
+            if let Some((_, staged)) = pending.writes.iter().rev().find(|(p, _)| p == &local_p) {
+                serde_json::from_str::<Value>(staged)?
+            } else {
+                load_overlay_json(&local_p)?
+            };
         let mut prev_eff = eff_base.clone();
         merge_json_overlay(&mut prev_eff, prev_ov.clone());
 
@@ -245,6 +250,7 @@ fn check_and_fix_redundant_overlays(
         let mut scheduled = false;
         if mutated && semantics_unchanged {
             let _ = write_config_backup_in_out_dir(out_dir, &local_p);
+            pending.writes.retain(|(p, _)| p != &local_p);
             if next_ov.as_object().is_some_and(Map::is_empty) {
                 pending.removals.push(local_p.clone());
             } else {
@@ -549,5 +555,19 @@ mod tests {
 
         let clean = config_doctor(&home, &out, false, false).unwrap_or(Value::Null);
         assert_eq!(clean.get("ok").and_then(Value::as_bool), Some(true));
+
+        // Both repairs touch the same overlay. Neither may undo the other.
+        let local = cfg.join("logging-policy.local.json");
+        let mixed = r#"{"logDir":"obsolete","minLevel":"INFO","distill":{"adjacentDays":4}}"#;
+        assert!(std::fs::write(&local, mixed).is_ok());
+        assert!(config_doctor(&home, &out, true, false).is_ok());
+        assert_eq!(std::fs::read_to_string(&local).ok().as_deref(), Some(mixed));
+        assert!(config_doctor(&home, &out, true, true).is_ok());
+        assert_eq!(
+            read_json_no_bom::<Value>(&local).ok(),
+            Some(json!({"distill": {"adjacentDays": 4}}))
+        );
+        let again = config_doctor(&home, &out, false, false).unwrap_or(Value::Null);
+        assert_eq!(again["issueCount"], 0);
     }
 }

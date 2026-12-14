@@ -7,6 +7,18 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [3.9.0] - 2026-12-14
+
+### Portable `maint-observe` & `maint-bus` Linux CI Unlock (9/16 Linux-Verified Crates) + Zero-Hardcode Core
+- **Portable `maint-observe` & Full `maint-bus` Open Bus / MCP 2.0 on Linux (`maint-core`, `maint-win32`, `maint-observe`, `maint-bus`, CI)**:
+  - Moved `maint-win32` in `crates/maint-observe/Cargo.toml` under `[target.'cfg(windows)'.dependencies]`, extracted OS-agnostic agent adapter resolution into `maint_observe::adapters`, and routed `telemetry_digest`, `memcache`, `gc`, `facade`, `session_lifecycle`, `shared`, and `pool` through `maint_core::platform_ports()` (`with_named_lock`, `FsVolumePort::query_drive_free_gb`, `HostTelemetryPort`, `NetworkProbeAndConfigPort`, `DaemonControlPort`, `ProcessSpawnPort`) with graceful `PortOutcome::Unsupported` responses on non-Windows targets.
+  - Promoted `quick_mem_cache_regime` to `maint_core::platform_dto` and added generic `maint_core::with_named_lock` wrapping `LockPort::with_lock`.
+  - Expanded Linux CI (`ubuntu-latest`) from 7 to **9 verified crates**, running the full `maint-bus` HTTP/1.1 + Streamable SSE `/mcp` + `/.well-known/mcp.json` + OpenAPI 3.1 test suite and portable `maint-observe` natively on Linux with zero Win32 crates in the dependency graph.
+- **Zero-Hardcode Core & Final Ungated Win32 Leak Cleanup (`maint-core`, `maint-remediate`)**:
+  - Generalized `TasksCatalogCfg` `task_path` validation to accept Windows (`\Task`), POSIX (`/task/name`), custom Rust-OS scheme (`sys://tasks/gc`), and portable scheduler unit IDs (`maint-governor.timer`) while keeping traversal/metacharacter/protected-namespace defenses strict.
+  - Made `HomePaths::{maint_exe, user_daemon_exe, sys_daemon_exe}` honor `platform_ports().identity.exe_suffix` via `HomePaths::platform_bin` (`".exe"` on Windows, `""` on POSIX / custom Rust OSes).
+  - Gated the final Windows-only `OpenOptionsExt::share_mode(0)` lock test in `maint-remediate::plan_engine` under `#[cfg(windows)]`.
+
 ## [3.8.1] - 2026-12-14
 
 ### Performance, Cross-OS Path Fidelity, Formal Verification & Boundary Gates

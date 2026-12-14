@@ -3,7 +3,7 @@ use maint_core::error::Result;
 use maint_core::logging::parse_utc_datetime as parse_utc_flex;
 use maint_core::math::round_n;
 use maint_core::sync::{read_json_no_bom, write_atomic_utf8};
-use maint_win32::hidden_command;
+#[cfg(windows)]
 use maint_win32::os_env::decode_win_cli_bytes;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -250,7 +250,9 @@ pub fn run_devmem_sync_bridge(
         });
     }
     let pol_p = maint_core::HomePaths::new(main_dir).policy();
-    let mut cmd = hidden_command(&py_cmd);
+    let mut cmd = maint_core::platform_ports()
+        .process_spawn
+        .command_hidden(py_cmd.as_ref());
     cmd.env("PYTHONUTF8", "1")
         .env("PYTHONIOENCODING", "utf-8")
         .arg(&script)
@@ -270,8 +272,16 @@ pub fn run_devmem_sync_bridge(
         cmd.arg("--wake-gpu");
     }
     let out = cmd.output()?;
-    let stdout_s = decode_win_cli_bytes(&out.stdout);
-    let stderr_s = decode_win_cli_bytes(&out.stderr);
+    #[cfg(windows)]
+    let (stdout_s, stderr_s) = (
+        decode_win_cli_bytes(&out.stdout),
+        decode_win_cli_bytes(&out.stderr),
+    );
+    #[cfg(not(windows))]
+    let (stdout_s, stderr_s) = (
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    );
     let combined = if stderr_s.trim().is_empty() {
         stdout_s.clone()
     } else {

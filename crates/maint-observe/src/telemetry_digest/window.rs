@@ -24,7 +24,22 @@ pub fn resolve_tz_offset_minutes(cfg: &TelemetryDigestCfg, query: &DigestWindowQ
         "utc" => 0,
         "offset" => maint_core::config::catalog::LIMIT_TZ_OFFSET_MINUTES
             .clamp(i64::from(cfg.tz_offset_minutes.unwrap_or(0))) as i32,
-        _ => maint_win32::query_current_tz_utc_bias_minutes().unwrap_or(0),
+        _ => match maint_core::platform_ports()
+            .network_probe
+            .current_tz_utc_bias_minutes()
+        {
+            maint_core::PortOutcome::Ok(mins) => mins,
+            _ => {
+                #[cfg(windows)]
+                {
+                    maint_win32::query_current_tz_utc_bias_minutes().unwrap_or(0)
+                }
+                #[cfg(not(windows))]
+                {
+                    0
+                }
+            }
+        },
     }
 }
 

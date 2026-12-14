@@ -11,10 +11,46 @@ use maint_core::error::Result;
 use maint_core::logging::{parse_utc_datetime as parse_utc_flex, read_any_log_lines};
 use maint_core::math::round_n;
 use maint_core::{TimeDelta, UtcTimestamp};
-use maint_win32::filesystem_ntfs::query_drive_free_gb;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
+
+fn pal_drive_free_gb(drive: &str) -> Option<f64> {
+    match maint_core::platform_ports()
+        .fs_volume
+        .query_drive_free_gb(drive)
+    {
+        maint_core::PortOutcome::Ok(gb) => Some(gb),
+        maint_core::PortOutcome::Err(_) => None,
+        maint_core::PortOutcome::Unsupported(_) => {
+            #[cfg(windows)]
+            {
+                maint_win32::filesystem_ntfs::query_drive_free_gb(drive)
+            }
+            #[cfg(not(windows))]
+            {
+                None
+            }
+        }
+    }
+}
+
+fn pal_fixed_volumes() -> Vec<maint_core::VolumeSpaceInfo> {
+    match maint_core::platform_ports().fs_volume.query_fixed_volumes() {
+        maint_core::PortOutcome::Ok(vols) => vols,
+        maint_core::PortOutcome::Err(_) => Vec::new(),
+        maint_core::PortOutcome::Unsupported(_) => {
+            #[cfg(windows)]
+            {
+                maint_win32::filesystem_ntfs::query_fixed_volumes()
+            }
+            #[cfg(not(windows))]
+            {
+                Vec::new()
+            }
+        }
+    }
+}
 
 /// Compute multi-day GC analytics across disk, LZX, RAM & VRAM (`Get-MaintGcAnalytics`).
 pub fn get_maint_gc_analytics(
@@ -116,8 +152,8 @@ pub fn get_maint_gc_analytics(
         }
     }
 
-    let live_c = query_drive_free_gb(&sys_drv);
-    let live_r = dev_drv_opt.as_deref().and_then(query_drive_free_gb);
+    let live_c = pal_drive_free_gb(&sys_drv);
+    let live_r = dev_drv_opt.as_deref().and_then(pal_drive_free_gb);
     if live_c.is_some() || live_r.is_some() {
         add_vol_snap(&now_utc.to_iso_z(), live_c, live_r);
     }
@@ -369,7 +405,7 @@ pub fn get_maint_gc_analytics(
     {
         dev_drv_opt.as_deref().and_then(|dd| {
             let want = dd.trim_end_matches(['\\', '/']);
-            maint_win32::filesystem_ntfs::query_fixed_volumes()
+            pal_fixed_volumes()
                 .into_iter()
                 .find(|v| {
                     v.drive
@@ -475,7 +511,7 @@ pub fn get_maint_gc_analytics(
         out_b
     };
 
-    let fixed_vols_now = maint_win32::filesystem_ntfs::query_fixed_volumes();
+    let fixed_vols_now = pal_fixed_volumes();
     let gov_burn_emas: BTreeMap<String, f64> = maint_core::sync::read_json_no_bom::<Value>(
         &maint_core::OutPaths::new(out_dir).runtime_governor_state(),
     )

@@ -5,7 +5,6 @@ use maint_core::error::Result;
 use maint_core::logging::{parse_utc_datetime as parse_utc_flex, read_any_log_lines};
 use maint_core::math::round_n;
 use maint_core::sync::{named_mutex_key, write_atomic_utf8};
-use maint_win32::sync::with_named_mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
@@ -382,7 +381,7 @@ pub fn sync_maint_gc_history(
             .gc_ledger_max_rows
             .max(100);
         let mtx = named_mutex_key(maint_core::config::catalog::IPC_MUTEX_GC_LEDGER);
-        with_named_mutex(&mtx, 1500, || {
+        maint_core::with_named_lock(&mtx, 1500, || {
             let mut all = read_maint_gc_ledger(out_dir);
             let mut kset: HashSet<String> = all
                 .iter()

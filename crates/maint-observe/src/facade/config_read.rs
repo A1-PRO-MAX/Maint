@@ -253,7 +253,9 @@ pub fn load_effective_target_json(
 pub fn build_config_domains_payload(main_dir: &Path, out_dir: &Path) -> Value {
     let domains = build_domain_inventory(main_dir, Some(out_dir));
     let plane_meta = global_config_plane_pool().snapshot_for(main_dir).ok();
-    let daemons = maint_win32::build_daemon_status_payload(main_dir, out_dir);
+    let daemons = maint_core::platform_ports()
+        .daemon_control
+        .build_daemon_status_payload(main_dir, out_dir);
     json!({
         "ok": true,
         "schemaVersion": "1.0",

@@ -4,7 +4,6 @@ use maint_core::error::Result;
 use maint_core::logging::{parse_utc_datetime as parse_utc_flex, read_any_log_lines};
 use maint_core::math::round_n;
 use maint_core::sync::named_mutex_key;
-use maint_win32::sync::with_named_mutex;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -217,7 +216,7 @@ pub fn write_maint_gc_event(
     };
     let store = maint_core::RollingStore::<super::types::GcLedgerEvent>::new(&lp, max_rows)
         .with_compaction_slack(slack);
-    with_named_mutex(&mtx, 1500, || {
+    maint_core::with_named_lock(&mtx, 1500, || {
         let ev_key = ev.event_id.to_ascii_lowercase();
         let op_key = if ev.op_id.is_empty() {
             String::new()

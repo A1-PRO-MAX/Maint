@@ -11,6 +11,7 @@ on:
       - 'crates/maint-protocol/**'
       - 'crates/maint-sessions/**'
       - 'crates/maint-posix/**'
+      - 'crates/maint-bus/**'
       - 'fuzz/**'
       - '.github/workflows/formal-and-dst.yml'
   pull_request:
@@ -23,6 +24,7 @@ on:
       - 'crates/maint-protocol/**'
       - 'crates/maint-sessions/**'
       - 'crates/maint-posix/**'
+      - 'crates/maint-bus/**'
       - 'fuzz/**'
       - '.github/workflows/formal-and-dst.yml'
   schedule:

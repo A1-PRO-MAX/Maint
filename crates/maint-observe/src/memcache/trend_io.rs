@@ -14,7 +14,6 @@ use maint_core::store::RollingStore;
 use maint_core::sync::path_mutex_name;
 #[cfg(any(feature = "telemetry-digest", feature = "memcache-report"))]
 use maint_core::{CivilDate, UtcTimestamp};
-use maint_win32::sync::with_named_mutex;
 #[cfg(any(feature = "telemetry-digest", feature = "memcache-report"))]
 use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
@@ -445,7 +444,7 @@ pub fn save_maint_runtime_trend_entry(
     )
     .with_compaction_slack(slack);
     let mtx = path_mutex_name(&trend_path.to_string_lossy());
-    with_named_mutex(&mtx, 2500, || {
+    maint_core::with_named_lock(&mtx, 2500, || {
         let new_reason = entry_row
             .0
             .get("reason")
@@ -636,12 +635,25 @@ pub fn sample_live_memcache_value(main_dir: &Path, reason: &str) -> Result<Value
         .snapshot_for(main_dir)
         .map(|s| s.policy)
         .unwrap_or_default();
-    let os_m = maint_win32::memory_pdh::query_os_memory_quick()?;
-    let d = maint_win32::memory_pdh::compute_mem_cache_delta(
-        &Default::default(),
-        &Default::default(),
+    let os_m = match maint_core::platform_ports()
+        .host_telemetry
+        .query_os_memory_quick()
+    {
+        maint_core::PortOutcome::Ok(m) => m,
+        maint_core::PortOutcome::Err(e) => return Err(e),
+        maint_core::PortOutcome::Unsupported(_) => {
+            #[cfg(windows)]
+            {
+                maint_win32::memory_pdh::query_os_memory_quick()?
+            }
+            #[cfg(not(windows))]
+            {
+                maint_core::OsMemoryQuick::default()
+            }
+        }
+    };
+    let (standby_squeezed, cache_regime) = maint_core::platform_dto::quick_mem_cache_regime(
         os_m.available_gb,
-        os_m.commit_pct,
         &pol.runtime_monitoring,
     );
     Ok(json!({
@@ -649,18 +661,18 @@ pub fn sample_live_memcache_value(main_dir: &Path, reason: &str) -> Result<Value
         "reason": reason,
         "usedGb": os_m.used_gb,
         "freeGb": os_m.available_gb,
-        "freeZeroGb": d.free_zero_gb,
-        "standbyGb": d.standby_gb,
-        "standbySqueezed": d.standby_squeezed,
+        "freeZeroGb": 0.0,
+        "standbyGb": 0.0,
+        "standbySqueezed": standby_squeezed,
         "compMb": 0.0,
         "commitPct": os_m.commit_pct,
-        "pagesInSec": d.pages_input_per_sec,
-        "repurposedSec": d.repurposed_per_sec,
-        "copyActive": d.copy_read_active,
-        "copyHitPct": d.copy_read_hit_pct,
-        "copyHitDeltaPct": d.copy_read_hit_delta_pct,
-        "copyOpsSec": d.copy_read_ops_per_sec,
-        "softHitPct": d.soft_fault_hit_pct,
-        "regime": d.cache_regime,
+        "pagesInSec": 0.0,
+        "repurposedSec": 0.0,
+        "copyActive": false,
+        "copyHitPct": Option::<f64>::None,
+        "copyHitDeltaPct": Option::<f64>::None,
+        "copyOpsSec": 0.0,
+        "softHitPct": Option::<f64>::None,
+        "regime": cache_regime,
     }))
 }

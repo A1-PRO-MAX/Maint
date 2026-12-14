@@ -1,23 +1,32 @@
-#[cfg(feature = "full-scanners")]
+#[cfg(all(windows, feature = "full-scanners"))]
 use maint_core::FastHashSet;
-use maint_core::config::{AutoGcCfg, Policy, expand_env_vars, or_pos_f64};
+use maint_core::config::AutoGcCfg;
+#[cfg(windows)]
+use maint_core::config::{Policy, expand_env_vars, or_pos_f64};
 use maint_core::math::round_n;
+#[cfg(windows)]
 use maint_core::{FastHashMap, UtcTimestamp};
-#[cfg(not(feature = "full-scanners"))]
+#[cfg(all(windows, not(feature = "full-scanners")))]
 use maint_win32::filesystem_ntfs::filetime_to_datetime_utc;
-#[cfg(feature = "full-scanners")]
+#[cfg(all(windows, feature = "full-scanners"))]
 use maint_win32::filesystem_ntfs::{
     DirVisitSink, KernelDirScanOpts, KernelEntryRef, filetime_to_datetime_utc,
     get_physical_file_size, walk_kernel_tree_with,
 };
+#[cfg(windows)]
 use maint_win32::memory_pdh::{MemCacheDelta, OsMemoryQuick, ProcessTableSoA};
+#[cfg(windows)]
 use maint_win32::network_win::is_loopback_http_reachable;
+#[cfg(windows)]
 use maint_win32::os_env::run_command_capture_in_cwd_bounded;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(windows)]
+use serde_json::json;
 use std::collections::BTreeMap;
-#[cfg(feature = "full-scanners")]
+#[cfg(all(windows, feature = "full-scanners"))]
 use std::path::Path;
+#[cfg(windows)]
 use std::path::PathBuf;
 
 pub use maint_core::{val_bool, val_f64, val_i64, val_str, val_str_arr};
@@ -84,7 +93,7 @@ impl AuditFindingTableSoA {
 }
 
 /// Discover Docker Desktop and WSL2 `.vhdx` virtual disks plus the largest WSL2 store candidate.
-#[cfg(feature = "full-scanners")]
+#[cfg(all(windows, feature = "full-scanners"))]
 pub fn discover_host_vhdx_and_largest_wsl(
     localapp: &str,
 ) -> (Vec<Value>, Option<(PathBuf, f64, f64)>) {
@@ -285,6 +294,7 @@ pub fn parse_inference_health_metrics(hv: &Value) -> (u64, usize, f64, f64) {
     (active_req, loaded_cnt, idle_sec, vram_mb)
 }
 
+#[cfg(windows)]
 pub struct BootSnapshotInput<'a> {
     pub policy: &'a Policy,
     pub procs: &'a ProcessTableSoA,
@@ -301,6 +311,7 @@ pub struct BootSnapshotInput<'a> {
     pub boot_win_max_min: f64,
 }
 
+#[cfg(windows)]
 fn summarize_phase_families(
     map: FastHashMap<String, (usize, f64, f64, f64, u32)>,
     phase: &str,
@@ -327,6 +338,7 @@ fn summarize_phase_families(
 }
 
 /// Shared boot-window telemetry & startup-spike snapshot builder used by both `audit` and `governor`.
+#[cfg(windows)]
 #[must_use]
 pub fn build_boot_snapshot_payload(inp: &BootSnapshotInput<'_>) -> Value {
     let core_win = or_pos_f64(inp.policy.thresholds.m6_core_window_minutes, 1.5);
@@ -476,6 +488,7 @@ pub fn probe_inference_health(
     timeout_ms: i32,
 ) -> std::result::Result<Value, InferenceProbeError> {
     let health_url = format!("{base_url}/health");
+    #[cfg(windows)]
     if !is_loopback_http_reachable(&health_url) {
         return Err(InferenceProbeError::Unreachable);
     }
@@ -509,6 +522,7 @@ pub struct CustomMeasureExecOutcome {
 
 /// Safely execute enabled `policy.custom_measures` for `phase` (`probe`, `clean`, or `autogc`)
 /// directly via `Command` (no shell wrapper), honoring dry-run & approval gates.
+#[cfg(windows)]
 #[must_use]
 pub fn execute_custom_measures_for_phase(
     policy: &Policy,
@@ -638,7 +652,7 @@ pub fn evaluate_dev_watermark(
 /// Evaluate watched non-system data drives (`watched_data_drives`, e.g. `D:`) returning `(min_free_gb, watermark)`.
 #[must_use]
 pub fn evaluate_watched_data_drives(
-    vols: &[maint_win32::filesystem_ntfs::VolumeSpaceInfo],
+    vols: &[maint_core::VolumeSpaceInfo],
     cfg: &AutoGcCfg,
 ) -> (Option<f64>, &'static str) {
     let drives = cfg.resolved_watched_data_drives();
@@ -655,7 +669,25 @@ pub fn evaluate_watched_data_drives(
                     .eq_ignore_ascii_case(&drv)
             })
             .map(|v| v.free_gb)
-            .or_else(|| maint_win32::filesystem_ntfs::query_drive_free_gb(&drv));
+            .or_else(|| {
+                match maint_core::platform_ports()
+                    .fs_volume
+                    .query_drive_free_gb(&drv)
+                {
+                    maint_core::PortOutcome::Ok(gb) => Some(gb),
+                    maint_core::PortOutcome::Err(_) => None,
+                    maint_core::PortOutcome::Unsupported(_) => {
+                        #[cfg(windows)]
+                        {
+                            maint_win32::filesystem_ntfs::query_drive_free_gb(&drv)
+                        }
+                        #[cfg(not(windows))]
+                        {
+                            None
+                        }
+                    }
+                }
+            });
         if let Some(fg) = free_opt {
             min_free = Some(min_free.map_or(fg, |cur| cur.min(fg)));
         }
