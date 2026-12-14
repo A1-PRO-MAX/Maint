@@ -192,13 +192,22 @@ pub(super) fn spawn_mcp_tool_task(
                             rec.result_payload = Some(format_mcp_tool_call_err(*env.0));
                         }
                         Err(DispatchErr::Protocol(code, msg)) => {
+                            let tc = maint_core::current_trace_context();
                             rec.status = "failed".to_owned();
                             rec.status_message = format!("RPC {code}: {msg}");
-                            rec.result_payload = Some(json!({
-                                "isError": true,
-                                "content": [{ "type": "text", "text": msg }],
-                                "structuredContent": { "ok": false, "code": code, "message": msg }
-                            }));
+                            rec.result_payload = Some(format_mcp_tool_call_err(
+                                maint_core::error::MaintErrorEnvelope {
+                                    ok: false,
+                                    exit_code: if code == -32602 { 30 } else { 1 },
+                                    error_code: format!("E_MCP_RPC_{}", code.unsigned_abs()),
+                                    message: msg,
+                                    retryable: false,
+                                    hint: "Inspect tool schema via `tools/list` or `maint://protocol/catalog`."
+                                        .to_owned(),
+                                    trace_id: tc.trace_id,
+                                    op_id: tc.parent_op_id,
+                                },
+                            ));
                         }
                     }
                 }

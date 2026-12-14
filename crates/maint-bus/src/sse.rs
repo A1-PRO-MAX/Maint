@@ -169,3 +169,124 @@ pub(super) fn serve_sse_stream(
         }
     }
 }
+
+/// Serve MCP Streamable HTTP `GET /mcp` SSE stream emitting strictly JSON-RPC 2.0 `event: message` frames.
+pub(super) fn serve_mcp_sse_stream(
+    mut stream: TcpStream,
+    shared: Arc<PushRuntimeState>,
+    stop: Arc<AtomicBool>,
+    last_event_id: Option<u64>,
+    session_id: Option<&str>,
+    negotiated_version: &str,
+    cors_origin: Option<&str>,
+) {
+    struct ClientGuard(Arc<PushRuntimeState>);
+    impl Drop for ClientGuard {
+        fn drop(&mut self) {
+            self.0.active_sse_clients.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
+    if !try_acquire_slot(&shared.active_sse_clients, MAX_SSE_CLIENTS) {
+        write_http_err_json(
+            &mut stream,
+            "503 Service Unavailable",
+            "E_TOO_MANY_SSE_CLIENTS",
+            "too_many_sse_clients",
+            cors_origin,
+        );
+        return;
+    }
+    let _guard = ClientGuard(Arc::clone(&shared));
+
+    let mut hdr = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\nMcp-Protocol-Version: {negotiated_version}\r\n"
+    );
+    if let Some(sid) = session_id {
+        hdr.push_str(&format!("Mcp-Session-Id: {sid}\r\n"));
+    }
+    if let Some(org) = cors_origin {
+        hdr.push_str(&format!(
+            "Access-Control-Allow-Origin: {org}\r\nAccess-Control-Allow-Headers: Authorization, Content-Type, Accept, Mcp-Session-Id, Mcp-Protocol-Version, Mcp-Method, Mcp-Name, Last-Event-ID, X-Trace-Id, Traceparent\r\nVary: Origin\r\n"
+        ));
+    }
+    hdr.push_str("\r\nretry: 3000\n\n");
+    if stream.write_all(hdr.as_bytes()).is_err() || stream.flush().is_err() {
+        return;
+    }
+
+    if let Some(after_id) = last_event_id {
+        let replay: Vec<(u64, String)> = shared
+            .mcp_sse_replay
+            .lock()
+            .map(|q| q.iter().filter(|(id, _)| *id > after_id).cloned().collect())
+            .unwrap_or_default();
+        for (id, payload) in replay {
+            let frame = format!("id: {id}\nevent: message\ndata: {payload}\n\n");
+            if stream.write_all(frame.as_bytes()).is_err() || stream.flush().is_err() {
+                return;
+            }
+        }
+    }
+
+    let mut cursor = shared.latest_seq.load(Ordering::Acquire);
+    let mut last_hb = Instant::now();
+    let mut seen_wake_gen = shared.push_wake.0.lock().map(|g| *g).unwrap_or(0);
+    while !stop.load(Ordering::Acquire) {
+        let cur_gen = shared
+            .push_wake
+            .0
+            .lock()
+            .map(|g| *g)
+            .unwrap_or(seen_wake_gen);
+        if cur_gen != seen_wake_gen {
+            seen_wake_gen = cur_gen;
+            let frames = read_push_stream_since(&shared.out_dir, cursor, SSE_BATCH_LIMIT);
+            for ev in frames {
+                cursor = cursor.max(ev.maintseq);
+                let rpc_notif = json!({
+                    "jsonrpc": "2.0",
+                    "method": "notifications/message",
+                    "params": {
+                        "level": "info",
+                        "logger": "maint.open_bus",
+                        "data": {
+                            "eventType": ev.event_type,
+                            "seq": ev.maintseq,
+                            "time": ev.time,
+                        }
+                    }
+                });
+                let seq = shared.mcp_sse_seq.fetch_add(1, Ordering::AcqRel) + 1;
+                if let Ok(line) = serde_json::to_string(&rpc_notif) {
+                    if let Ok(mut q) = shared.mcp_sse_replay.lock() {
+                        if q.len() >= 64 {
+                            q.pop_front();
+                        }
+                        q.push_back((seq, line.clone()));
+                    }
+                    let frame = format!("id: {seq}\nevent: message\ndata: {line}\n\n");
+                    if stream.write_all(frame.as_bytes()).is_err() || stream.flush().is_err() {
+                        return;
+                    }
+                    last_hb = Instant::now();
+                }
+            }
+        }
+        if last_hb.elapsed() >= Duration::from_secs(15) {
+            if stream.write_all(b": heartbeat\n\n").is_err() || stream.flush().is_err() {
+                return;
+            }
+            last_hb = Instant::now();
+        }
+        let hb_wait = Duration::from_secs(15)
+            .saturating_sub(last_hb.elapsed())
+            .clamp(Duration::from_millis(500), Duration::from_secs(15));
+        if let Ok(guard) = shared.push_wake.0.lock() {
+            if *guard == seen_wake_gen && !stop.load(Ordering::Acquire) {
+                let _ = shared.push_wake.1.wait_timeout(guard, hb_wait);
+            }
+        } else {
+            std::thread::sleep(hb_wait);
+        }
+    }
+}

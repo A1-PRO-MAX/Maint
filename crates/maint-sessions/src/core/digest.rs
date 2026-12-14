@@ -14,7 +14,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
-use std::io::{BufReader, BufWriter, Write};
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -876,18 +875,15 @@ pub fn write_distilled_gz(digest: &DistilledDigest, out_gz: &Path) -> Result<()>
     {
         std::fs::create_dir_all(parent)?;
     }
+    let mut gz = GzEncoder::new(Vec::with_capacity(4096), Compression::new(6));
+    serde_json::to_writer(&mut gz, digest)?;
+    let compressed = gz.finish()?;
+
     let tmp_path = out_gz.with_extension("tmp");
     {
-        let f = File::create(&tmp_path)?;
-        let bw = BufWriter::with_capacity(maint_core::config::catalog::DEFAULT_IO_BUF_BYTES, f);
-        let mut gz = GzEncoder::new(bw, Compression::new(6));
-        serde_json::to_writer(&mut gz, digest)?;
-        gz.flush()?;
-        let bw = gz.finish()?;
-        let f = bw
-            .into_inner()
-            .map_err(|e| std::io::Error::new(e.error().kind(), e.to_string()))?;
-        f.sync_all()?;
+        let mut f = File::create(&tmp_path)?;
+        std::io::Write::write_all(&mut f, &compressed)?;
+        f.sync_data()?;
     }
     std::fs::rename(&tmp_path, out_gz)?;
     Ok(())
@@ -895,12 +891,10 @@ pub fn write_distilled_gz(digest: &DistilledDigest, out_gz: &Path) -> Result<()>
 
 /// Read and decode a distilled `.json.gz` capsule back into `DistilledDigest`.
 pub fn read_distilled_gz(in_gz: &Path) -> Result<DistilledDigest> {
-    let f = File::open(in_gz)?;
-    let dec = GzDecoder::new(BufReader::with_capacity(
-        maint_core::config::catalog::DEFAULT_IO_BUF_BYTES,
-        f,
-    ));
-    let reader = BufReader::with_capacity(maint_core::config::catalog::DEFAULT_IO_BUF_BYTES, dec);
-    let parsed: DistilledDigest = serde_json::from_reader(reader)?;
+    let compressed = std::fs::read(in_gz)?;
+    let mut dec = GzDecoder::new(compressed.as_slice());
+    let mut json_buf = Vec::with_capacity(compressed.len().saturating_mul(3).max(4096));
+    std::io::Read::read_to_end(&mut dec, &mut json_buf)?;
+    let parsed: DistilledDigest = serde_json::from_slice(&json_buf)?;
     Ok(parsed)
 }

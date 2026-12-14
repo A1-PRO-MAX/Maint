@@ -166,19 +166,8 @@ pub(crate) fn emit_parse_error(msg: &str, wants_json: bool) -> i32 {
 }
 
 fn command_tier(name: &str) -> &'static str {
-    if let Some(op) = maint_protocol::lookup_cli_operation(name, None) {
-        return op.cli_tier_label;
-    }
-    match name {
-        "init" | "manual" | "sync-devmem" | "token-ledger" | "mcp-serve" => "T1_USER_AUTO_SAFE",
-        "daemon" | "tasks" | "config" | "zones" | "companion" | "net-stacks" => {
-            "T1_MIXED_SUBCOMMAND"
-        }
-        "uac-worker" | "doh" | "harden" => "T3_ELEVATED_BATCH",
-        #[cfg(feature = "testing")]
-        "self-test" => "T0_READONLY",
-        _ => "T2_UNKNOWN_VERIFY",
-    }
+    maint_protocol::lookup_cli_operation(name, None)
+        .map_or("T2_UNKNOWN_VERIFY", |op| op.cli_tier_label)
 }
 
 pub(crate) fn subcommand_tier(parent: &str, sub: &str) -> &'static str {
@@ -187,36 +176,7 @@ pub(crate) fn subcommand_tier(parent: &str, sub: &str) -> &'static str {
     {
         return op.cli_tier_label;
     }
-    match (parent, sub) {
-        ("daemon", "status")
-        | ("tasks", "status")
-        | ("config", "inventory" | "domains" | "get" | "schema" | "doctor")
-        | ("zones", "list" | "probe" | "discover-autogc")
-        | ("companion", "status" | "logs" | "topology")
-        | ("net-stacks", "status" | "diff" | "env")
-        | ("report", _)
-        | ("doh", "check" | "status")
-        | ("releases", _) => "T0_READONLY",
-        #[cfg(feature = "testing")]
-        ("doh", "selftest") => "T0_READONLY",
-        ("config", "split-local")
-        | ("tasks", "register" | "unregister")
-        | ("net-stacks", "register" | "remove" | "rollback") => "T2_USER_APPROVAL_GATED",
-        ("daemon", "reload")
-        | ("config", "patch" | "reset-overlay")
-        | ("zones", "register-autogc" | "unregister-autogc")
-        | (
-            "companion",
-            "register" | "remove" | "pause" | "resume" | "sync" | "stop" | "circuit-reset",
-        )
-        | ("net-stacks", "sync")
-        | ("tasks", "run" | "stop" | "enable" | "disable")
-        | ("manual", _) => "T1_USER_AUTO_SAFE",
-        ("tasks", "install" | "uninstall") | ("doh", "ensure" | "apply" | "restore" | "nudge") => {
-            "T3_ELEVATED_BATCH"
-        }
-        _ => command_tier(parent),
-    }
+    command_tier(parent)
 }
 
 /// Return machine-readable schema metadata derived directly from static `CmdSpec` tables (zero drift).

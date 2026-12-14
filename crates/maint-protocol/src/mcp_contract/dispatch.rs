@@ -1,17 +1,45 @@
-use super::SUPPORTED_MCP_LOG_LEVELS;
 use super::envelope::{
-    McpToolCallErr, McpToolCallResult, filter_mcp_tools, filter_mcp_tools_ref,
-    format_mcp_resource_read_ok, format_mcp_tool_call_err, format_mcp_tool_call_ok,
-    negotiate_mcp_protocol_version, paginate_mcp_array,
+    McpToolCallErr, McpToolCallResult, build_rpc_protocol_err, filter_mcp_tools,
+    filter_mcp_tools_ref, format_mcp_resource_read_ok, format_mcp_tool_call_err,
+    format_mcp_tool_call_ok, negotiate_mcp_protocol_version, paginate_mcp_array,
+};
+use super::{
+    MCP_CATALOG_TTL_MS, MCP_TASKS_EXTENSION_ID, SUPPORTED_MCP_LOG_LEVELS, SUPPORTED_MCP_VERSIONS,
 };
 use maint_core::exec_ctx::ExecutionContext;
-use maint_core::json_val::{rpc_err, rpc_ok};
-use maint_core::redaction::redact_text_cow;
+use maint_core::json_val::rpc_ok;
 use serde_json::{Value, json};
 
-/// Transport-neutral MCP server backend implemented by stdio `maint mcp-serve` and Open Bus `POST /mcp`.
+/// Transport-neutral MCP server backend implemented by stdio `maint mcp-serve`, Open Bus `POST /mcp`,
+/// and custom OS [`crate::transport::AgentMessageChannel`] hosts.
 pub trait McpBackendEngine {
     fn initialize_result(&mut self, negotiated_version: &str) -> Value;
+    /// MCP `2026-07-28` stateless server discovery response (`server/discover`).
+    fn discover_result(&mut self) -> Value {
+        let init = self.initialize_result(SUPPORTED_MCP_VERSIONS[0]);
+        let caps = init
+            .get("capabilities")
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+        let server_info = init.get("serverInfo").cloned().unwrap_or_else(|| json!({}));
+        let has_tasks = caps.get("tasks").is_some();
+        let mut extensions = Vec::new();
+        if has_tasks {
+            extensions.push(MCP_TASKS_EXTENSION_ID);
+        }
+        json!({
+            "protocolVersions": SUPPORTED_MCP_VERSIONS,
+            "defaultProtocolVersion": SUPPORTED_MCP_VERSIONS[0],
+            "serverInfo": server_info,
+            "capabilities": caps,
+            "extensions": extensions,
+            "stateless": true,
+            "cache": {
+                "ttlMs": MCP_CATALOG_TTL_MS,
+                "cacheScope": "session"
+            }
+        })
+    }
     fn capture_client_capabilities(&mut self, _caps: &Value) {}
     fn set_log_level(&mut self, _level: &str) -> std::result::Result<(), (i64, String)> {
         Ok(())
@@ -101,19 +129,29 @@ pub fn dispatch_mcp_jsonrpc_with_ctx(
     timestamp_iso: &str,
 ) -> Option<Value> {
     let Some(obj) = req.as_object() else {
-        return Some(rpc_err(Value::Null, -32600, "invalid JSON-RPC request"));
+        return Some(build_rpc_protocol_err(
+            Value::Null,
+            -32600,
+            "invalid JSON-RPC request",
+            ctx,
+        ));
     };
-    let id = obj.get("id")?.clone();
+    let method = obj.get("method").and_then(Value::as_str).unwrap_or("");
+    let Some(id) = obj.get("id").cloned() else {
+        // JSON-RPC 2.0 notification (no `id`): never emit a response frame.
+        return None;
+    };
     if obj.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
-        return Some(rpc_err(
+        return Some(build_rpc_protocol_err(
             id,
             -32600,
             "invalid JSON-RPC version (expected 2.0)",
+            ctx,
         ));
     }
-    let method = obj.get("method").and_then(Value::as_str).unwrap_or("");
     let resp = match method {
         "ping" => rpc_ok(id, json!({})),
+        "server/discover" => rpc_ok(id, backend.discover_result()),
         "initialize" => {
             let requested = req
                 .pointer("/params/protocolVersion")
@@ -127,18 +165,24 @@ pub fn dispatch_mcp_jsonrpc_with_ctx(
         }
         "logging/setLevel" => {
             let Some(level) = req.pointer("/params/level").and_then(Value::as_str) else {
-                return Some(rpc_err(id, -32602, "missing params.level"));
+                return Some(build_rpc_protocol_err(
+                    id,
+                    -32602,
+                    "missing params.level",
+                    ctx,
+                ));
             };
             if !SUPPORTED_MCP_LOG_LEVELS.contains(&level) {
-                return Some(rpc_err(
+                return Some(build_rpc_protocol_err(
                     id,
                     -32602,
                     &format!("unsupported logging level `{level}`"),
+                    ctx,
                 ));
             }
             match backend.set_log_level(level) {
                 Ok(()) => rpc_ok(id, json!({})),
-                Err((code, msg)) => rpc_err(id, code, &msg),
+                Err((code, msg)) => build_rpc_protocol_err(id, code, &msg, ctx),
             }
         }
         "tools/list" => {
@@ -164,7 +208,13 @@ pub fn dispatch_mcp_jsonrpc_with_ctx(
             };
             match filtered_res.and_then(|v| paginate_mcp_array(v, cursor, page_size)) {
                 Ok((page, next_cursor)) => {
-                    let mut out = json!({ "tools": page });
+                    let mut out = json!({
+                        "tools": page,
+                        "_meta": {
+                            "ttlMs": MCP_CATALOG_TTL_MS,
+                            "cacheScope": "session"
+                        }
+                    });
                     if let Some(nc) = next_cursor
                         && let Some(m) = out.as_object_mut()
                     {
@@ -172,20 +222,25 @@ pub fn dispatch_mcp_jsonrpc_with_ctx(
                     }
                     rpc_ok(id, out)
                 }
-                Err(msg) => rpc_err(id, -32602, &msg),
+                Err(msg) => build_rpc_protocol_err(id, -32602, &msg, ctx),
             }
         }
         "tools/call" => {
             let params = req.get("params").unwrap_or(&Value::Null);
             let Some(tname) = params.get("name").and_then(Value::as_str) else {
-                return Some(rpc_err(id, -32602, "missing params.name"));
+                return Some(build_rpc_protocol_err(
+                    id,
+                    -32602,
+                    "missing params.name",
+                    ctx,
+                ));
             };
             let targs = params.get("arguments").unwrap_or(&Value::Null);
             if let Some(task_spec) = params.get("task").and_then(Value::as_object) {
                 let ttl_ms = task_spec.get("ttl").and_then(Value::as_u64);
                 match backend.call_tool_as_task(tname, targs, ttl_ms) {
                     Ok(created) => rpc_ok(id, created),
-                    Err((code, msg)) => rpc_err(id, code, &msg),
+                    Err((code, msg)) => build_rpc_protocol_err(id, code, &msg, ctx),
                 }
             } else {
                 match backend.call_tool_with_ctx(ctx, tname, targs) {
@@ -194,7 +249,7 @@ pub fn dispatch_mcp_jsonrpc_with_ctx(
                         format_mcp_tool_call_ok(raw_payload, link_info, timestamp_iso),
                     ),
                     Err(McpToolCallErr::Protocol(code, msg)) => {
-                        rpc_err(id, code, redact_text_cow(&msg).as_ref())
+                        build_rpc_protocol_err(id, code, &msg, ctx)
                     }
                     Err(McpToolCallErr::Envelope(env)) => {
                         rpc_ok(id, format_mcp_tool_call_err(*env))
@@ -204,43 +259,63 @@ pub fn dispatch_mcp_jsonrpc_with_ctx(
         }
         "tasks/get" => {
             let Some(tid) = req.pointer("/params/taskId").and_then(Value::as_str) else {
-                return Some(rpc_err(id, -32602, "missing params.taskId"));
+                return Some(build_rpc_protocol_err(
+                    id,
+                    -32602,
+                    "missing params.taskId",
+                    ctx,
+                ));
             };
             match backend.task_get(tid) {
                 Ok(val) => rpc_ok(id, val),
-                Err((code, msg)) => rpc_err(id, code, &msg),
+                Err((code, msg)) => build_rpc_protocol_err(id, code, &msg, ctx),
             }
         }
         "tasks/result" => {
             let Some(tid) = req.pointer("/params/taskId").and_then(Value::as_str) else {
-                return Some(rpc_err(id, -32602, "missing params.taskId"));
+                return Some(build_rpc_protocol_err(
+                    id,
+                    -32602,
+                    "missing params.taskId",
+                    ctx,
+                ));
             };
             match backend.task_result(tid) {
                 Ok(val) => rpc_ok(id, val),
-                Err((code, msg)) => rpc_err(id, code, &msg),
+                Err((code, msg)) => build_rpc_protocol_err(id, code, &msg, ctx),
             }
         }
         "tasks/list" => {
             let cursor = req.pointer("/params/cursor").and_then(Value::as_str);
             match backend.task_list(cursor) {
                 Ok(val) => rpc_ok(id, val),
-                Err((code, msg)) => rpc_err(id, code, &msg),
+                Err((code, msg)) => build_rpc_protocol_err(id, code, &msg, ctx),
             }
         }
         "tasks/cancel" => {
             let Some(tid) = req.pointer("/params/taskId").and_then(Value::as_str) else {
-                return Some(rpc_err(id, -32602, "missing params.taskId"));
+                return Some(build_rpc_protocol_err(
+                    id,
+                    -32602,
+                    "missing params.taskId",
+                    ctx,
+                ));
             };
             match backend.task_cancel(tid) {
                 Ok(val) => rpc_ok(id, val),
-                Err((code, msg)) => rpc_err(id, code, &msg),
+                Err((code, msg)) => build_rpc_protocol_err(id, code, &msg, ctx),
             }
         }
         "completion/complete" => {
             let params = req.get("params").unwrap_or(&Value::Null);
             let ref_obj = params.get("ref").unwrap_or(&Value::Null);
             let Some(arg_name) = params.pointer("/argument/name").and_then(Value::as_str) else {
-                return Some(rpc_err(id, -32602, "missing params.argument.name"));
+                return Some(build_rpc_protocol_err(
+                    id,
+                    -32602,
+                    "missing params.argument.name",
+                    ctx,
+                ));
             };
             let arg_value = params
                 .pointer("/argument/value")
@@ -248,7 +323,7 @@ pub fn dispatch_mcp_jsonrpc_with_ctx(
                 .unwrap_or("");
             match backend.complete(ref_obj, arg_name, arg_value) {
                 Ok(val) => rpc_ok(id, val),
-                Err((code, msg)) => rpc_err(id, code, &msg),
+                Err((code, msg)) => build_rpc_protocol_err(id, code, &msg, ctx),
             }
         }
         "resources/list" => {
@@ -259,7 +334,13 @@ pub fn dispatch_mcp_jsonrpc_with_ctx(
                 .map_or(64usize, |n| (n as usize).clamp(1, 64));
             match paginate_mcp_array(backend.list_resources(), cursor, page_size) {
                 Ok((page, next_cursor)) => {
-                    let mut out = json!({ "resources": page });
+                    let mut out = json!({
+                        "resources": page,
+                        "_meta": {
+                            "ttlMs": MCP_CATALOG_TTL_MS,
+                            "cacheScope": "session"
+                        }
+                    });
                     if let Some(nc) = next_cursor
                         && let Some(m) = out.as_object_mut()
                     {
@@ -267,7 +348,7 @@ pub fn dispatch_mcp_jsonrpc_with_ctx(
                     }
                     rpc_ok(id, out)
                 }
-                Err(msg) => rpc_err(id, -32602, &msg),
+                Err(msg) => build_rpc_protocol_err(id, -32602, &msg, ctx),
             }
         }
         "resources/templates/list" => {
@@ -278,7 +359,13 @@ pub fn dispatch_mcp_jsonrpc_with_ctx(
                 .map_or(64usize, |n| (n as usize).clamp(1, 64));
             match paginate_mcp_array(backend.list_resource_templates(), cursor, page_size) {
                 Ok((page, next_cursor)) => {
-                    let mut out = json!({ "resourceTemplates": page });
+                    let mut out = json!({
+                        "resourceTemplates": page,
+                        "_meta": {
+                            "ttlMs": MCP_CATALOG_TTL_MS,
+                            "cacheScope": "session"
+                        }
+                    });
                     if let Some(nc) = next_cursor
                         && let Some(m) = out.as_object_mut()
                     {
@@ -286,34 +373,49 @@ pub fn dispatch_mcp_jsonrpc_with_ctx(
                     }
                     rpc_ok(id, out)
                 }
-                Err(msg) => rpc_err(id, -32602, &msg),
+                Err(msg) => build_rpc_protocol_err(id, -32602, &msg, ctx),
             }
         }
         "resources/read" => {
             let Some(uri) = req.pointer("/params/uri").and_then(Value::as_str) else {
-                return Some(rpc_err(id, -32602, "missing params.uri"));
+                return Some(build_rpc_protocol_err(
+                    id,
+                    -32602,
+                    "missing params.uri",
+                    ctx,
+                ));
             };
             match backend.read_resource(uri) {
                 Ok((mime, text)) => rpc_ok(id, format_mcp_resource_read_ok(uri, &mime, text)),
-                Err((code, msg)) => rpc_err(id, code, &msg),
+                Err((code, msg)) => build_rpc_protocol_err(id, code, &msg, ctx),
             }
         }
         "resources/subscribe" => {
             let Some(uri) = req.pointer("/params/uri").and_then(Value::as_str) else {
-                return Some(rpc_err(id, -32602, "missing params.uri"));
+                return Some(build_rpc_protocol_err(
+                    id,
+                    -32602,
+                    "missing params.uri",
+                    ctx,
+                ));
             };
             match backend.subscribe_resource(uri) {
                 Ok(()) => rpc_ok(id, json!({})),
-                Err((code, msg)) => rpc_err(id, code, &msg),
+                Err((code, msg)) => build_rpc_protocol_err(id, code, &msg, ctx),
             }
         }
         "resources/unsubscribe" => {
-            let Some(_uri) = req.pointer("/params/uri").and_then(Value::as_str) else {
-                return Some(rpc_err(id, -32602, "missing params.uri"));
+            let Some(uri) = req.pointer("/params/uri").and_then(Value::as_str) else {
+                return Some(build_rpc_protocol_err(
+                    id,
+                    -32602,
+                    "missing params.uri",
+                    ctx,
+                ));
             };
-            match backend.unsubscribe_resource(_uri) {
+            match backend.unsubscribe_resource(uri) {
                 Ok(()) => rpc_ok(id, json!({})),
-                Err((code, msg)) => rpc_err(id, code, &msg),
+                Err((code, msg)) => build_rpc_protocol_err(id, code, &msg, ctx),
             }
         }
         "prompts/list" => {
@@ -324,7 +426,13 @@ pub fn dispatch_mcp_jsonrpc_with_ctx(
                 .map_or(64usize, |n| (n as usize).clamp(1, 64));
             match paginate_mcp_array(backend.list_prompts(), cursor, page_size) {
                 Ok((page, next_cursor)) => {
-                    let mut out = json!({ "prompts": page });
+                    let mut out = json!({
+                        "prompts": page,
+                        "_meta": {
+                            "ttlMs": MCP_CATALOG_TTL_MS,
+                            "cacheScope": "session"
+                        }
+                    });
                     if let Some(nc) = next_cursor
                         && let Some(m) = out.as_object_mut()
                     {
@@ -332,22 +440,27 @@ pub fn dispatch_mcp_jsonrpc_with_ctx(
                     }
                     rpc_ok(id, out)
                 }
-                Err(msg) => rpc_err(id, -32602, &msg),
+                Err(msg) => build_rpc_protocol_err(id, -32602, &msg, ctx),
             }
         }
         "prompts/get" => {
             let params = req.get("params").unwrap_or(&Value::Null);
             let Some(pname) = params.get("name").and_then(Value::as_str) else {
-                return Some(rpc_err(id, -32602, "missing params.name"));
+                return Some(build_rpc_protocol_err(
+                    id,
+                    -32602,
+                    "missing params.name",
+                    ctx,
+                ));
             };
             let pargs = params.get("arguments").unwrap_or(&Value::Null);
             match backend.get_prompt(pname, pargs) {
                 Ok(val) => rpc_ok(id, val),
-                Err((code, msg)) => rpc_err(id, code, &msg),
+                Err((code, msg)) => build_rpc_protocol_err(id, code, &msg, ctx),
             }
         }
-        "" => rpc_err(id, -32600, "missing JSON-RPC method"),
-        _ => rpc_err(id, -32601, &format!("method not found: {method}")),
+        "" => build_rpc_protocol_err(id, -32600, "missing JSON-RPC method", ctx),
+        _ => build_rpc_protocol_err(id, -32601, &format!("method not found: {method}"), ctx),
     };
     Some(resp)
 }
@@ -451,7 +564,17 @@ mod tests {
             arr[0].get("name").and_then(Value::as_str),
             Some("maint_observe")
         );
-        assert!(arr[0].get("inputSchema").is_none());
+        assert_eq!(
+            arr[0].get("inputSchema"),
+            Some(&json!({ "type": "object" }))
+        );
+        assert_eq!(
+            arr[0]
+                .pointer("/_meta/compactSchema")
+                .and_then(Value::as_bool),
+            Some(true)
+        );
+        assert!(arr[0].get("outputSchema").is_none());
         assert!(filter_mcp_tools(tools, Some("nonexistent"), false).is_err());
     }
 }

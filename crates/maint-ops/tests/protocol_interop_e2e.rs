@@ -53,9 +53,40 @@ fn protocol_ssot_parity() {
     assert!(ssot_routes.contains("/v1/config/domains"));
     assert!(ssot_routes.contains("/v1/streams/logs"));
 
-    if let Some(arr) = disc.pointer("/http/routes").and_then(Value::as_array) {
-        let disc_routes: BTreeSet<&str> = arr.iter().filter_map(Value::as_str).collect();
-        assert_eq!(disc_routes, ssot_routes);
+    let disc_routes_opt = disc.pointer("/routes").and_then(Value::as_object);
+    assert!(
+        disc_routes_opt.is_some(),
+        "discovery payload must expose /routes object"
+    );
+    if let Some(disc_routes) = disc_routes_opt {
+        for spec in &OPEN_BUS_ROUTES {
+            assert!(
+                disc_routes.contains_key(spec.key),
+                "discovery /routes missing SSOT key `{}`",
+                spec.key
+            );
+        }
+    }
+    let disc_res_opt = disc.pointer("/mcpResources").and_then(Value::as_array);
+    assert!(
+        disc_res_opt.is_some(),
+        "discovery payload must expose /mcpResources array"
+    );
+    if let Some(disc_res) = disc_res_opt {
+        let disc_uris: BTreeSet<&str> = disc_res.iter().filter_map(Value::as_str).collect();
+        let canonical_val = maint_protocol::canonical_open_bus_resources(true, true);
+        let canonical_uris: BTreeSet<&str> = canonical_val
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.get("uri").and_then(Value::as_str))
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert_eq!(
+            disc_uris, canonical_uris,
+            "OPEN_BUS_DISCOVERY_MCP_RESOURCES must match canonical_open_bus_resources(true, true) 1:1"
+        );
     }
 
     let asyncapi =

@@ -388,6 +388,9 @@ pub fn project_open_bus_tools_arc() -> &'static std::sync::Arc<Value> {
             Some(&["audit", "inspect"]),
             Some(&["http"]),
         );
+        if let Some(obj) = obs.as_object_mut() {
+            obj.remove("execution");
+        }
         patch_schema_prop(&mut obs, "action", "enum", json!(["audit", "inspect"]));
         patch_schema_prop(
             &mut obs,
@@ -427,6 +430,9 @@ pub fn project_open_bus_tools_arc() -> &'static std::sync::Arc<Value> {
             json!(["config.domains", "config.get"]),
         );
         patch_schema_prop(&mut cp, "action", "default", json!("config.domains"));
+        if let Some(obj) = cp.as_object_mut() {
+            obj.remove("execution");
+        }
         if let Some(obj) = cp.get_mut("inputSchema").and_then(Value::as_object_mut) {
             obj.insert("required".to_owned(), json!(["action"]));
         }
@@ -467,7 +473,11 @@ pub fn project_mcp_tools(projection: McpToolProjection<'_>) -> Value {
 
             let mut remediate = build_projected_tool(
                 SSOT_TOOL_MAINT_REMEDIATE,
-                Some((expose_mutations, !expose_mutations)),
+                if expose_mutations {
+                    Some((true, false))
+                } else {
+                    None
+                },
                 if expose_mutations {
                     None
                 } else {
@@ -517,7 +527,7 @@ pub fn project_mcp_tools(projection: McpToolProjection<'_>) -> Value {
 
             if !is_core_profile {
                 let cp_ann = if expose_mutations {
-                    Some((false, true))
+                    Some((true, false))
                 } else {
                     None
                 };
@@ -561,7 +571,7 @@ pub fn project_mcp_tools(projection: McpToolProjection<'_>) -> Value {
 
                 if expose_extensions {
                     let ext_ann = if expose_mutations {
-                        Some((false, true))
+                        Some((true, false))
                     } else {
                         None
                     };
@@ -610,6 +620,28 @@ pub fn project_mcp_tools(projection: McpToolProjection<'_>) -> Value {
             Value::Array(tools)
         }
     }
+}
+
+/// Canonical list of all 15 Open Bus T0 MCP resource URIs (SSOT shared with `OPEN_BUS_DISCOVERY_MCP_RESOURCES`).
+#[must_use]
+pub const fn canonical_open_bus_resource_uris() -> [&'static str; 15] {
+    [
+        "maint://protocol/catalog",
+        "maint://runtime/daemons",
+        "maint://config/capabilities",
+        "maint://config/domains",
+        "maint://logs/health",
+        "maint://reports/audit-latest",
+        "maint://telemetry/discovery",
+        "maint://telemetry/endpoints",
+        "maint://telemetry/snapshot",
+        "maint://telemetry/series",
+        "maint://telemetry/openmetrics",
+        "maint://telemetry/otlp-metrics",
+        "maint://telemetry/otlp-logs",
+        "maint://telemetry/schema",
+        "maint://telemetry/asyncapi",
+    ]
 }
 
 /// Canonical Open Bus T0 telemetry resources list shared across HTTP `/mcp` and stdio discovery alignment.

@@ -5,14 +5,19 @@ use serde::Serialize;
 /// Canonical static prefix / schema version for Open Bus discovery payloads.
 pub const OPEN_BUS_DISCOVERY_SCHEMA_VERSION: &str = "1.0";
 
+/// Canonical well-known discovery paths for AI Agent & MCP clients.
+pub const WELL_KNOWN_MCP_PATH: &str = "/.well-known/mcp.json";
+pub const WELL_KNOWN_AGENT_CARD_PATH: &str = "/.well-known/agent-card.json";
+
 /// Supported Open Telemetry Bus protocols advertised in `/v1/telemetry/discovery` and `/v1/telemetry/health`.
-pub const OPEN_BUS_PROTOCOLS: [&str; 6] = [
+pub const OPEN_BUS_PROTOCOLS: [&str; 7] = [
     "cloudevents/1.0",
     "openmetrics/1.0",
     "otlp-http-json/1.0",
     "json-schema/2020-12",
     "asyncapi/3.0",
     "mcp/2025-11-25",
+    "mcp/2026-07-28",
 ];
 
 pub const CLOUD_EVENT_CONNECTED: &str = "dev.maint.telemetry.connected.v1";
@@ -37,31 +42,10 @@ pub const OPEN_BUS_CLOUD_EVENT_TYPES: [&str; 7] = [
 /// Alias for consumers expecting `CLOUD_EVENT_TYPES`.
 pub const CLOUD_EVENT_TYPES: [&str; 7] = OPEN_BUS_CLOUD_EVENT_TYPES;
 
-/// Canonical MCP resource URIs associated with the Open Telemetry Bus discovery manifest.
-pub const OPEN_BUS_DISCOVERY_MCP_RESOURCES: [&str; 22] = [
-    "maint://runtime/daemons",
-    "maint://config/capabilities",
-    "maint://config/domains",
-    "maint://config/catalog",
-    "maint://extensions/topology",
-    "maint://reports/audit-latest",
-    "maint://reports/autogc-latest",
-    "maint://reports/memcache",
-    "maint://reports/gc-trend",
-    "maint://reports/audit-history",
-    "maint://reports/logs",
-    "maint://logs/health",
-    "maint://telemetry/endpoints",
-    "maint://telemetry/discovery",
-    "maint://telemetry/snapshot",
-    "maint://telemetry/series",
-    "maint://telemetry/openmetrics",
-    "maint://telemetry/otlp-metrics",
-    "maint://telemetry/otlp-logs",
-    "maint://telemetry/otlp-traces",
-    "maint://telemetry/push-stream",
-    "maint://telemetry/asyncapi",
-];
+/// Canonical MCP resource URIs associated with the Open Telemetry Bus discovery manifest
+/// (SSOT: 1:1 with [`crate::canonical_open_bus_resource_uris()`], zero phantom URIs).
+pub const OPEN_BUS_DISCOVERY_MCP_RESOURCES: [&str; 15] =
+    crate::mcp_contract::catalog::canonical_open_bus_resource_uris();
 
 /// Canonical HTTP route descriptor shared across `http_router`, AsyncAPI 3.0, OpenAPI 3.1, and `maint schema`.
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -75,8 +59,24 @@ pub struct OpenBusRouteSpec {
     pub summary: &'static str,
 }
 
-/// Complete Open Telemetry Bus HTTP route table (26 live routes).
-pub const OPEN_BUS_ROUTES: [OpenBusRouteSpec; 26] = [
+/// Complete Open Telemetry Bus HTTP route table (29 live routes).
+pub const OPEN_BUS_ROUTES: [OpenBusRouteSpec; 29] = [
+    OpenBusRouteSpec {
+        key: "wellKnownMcp",
+        template: WELL_KNOWN_MCP_PATH,
+        path: WELL_KNOWN_MCP_PATH,
+        method: "GET",
+        content_type: "application/json",
+        summary: "Standardized MCP 2026-07-28 / 2025-11-25 server discovery document",
+    },
+    OpenBusRouteSpec {
+        key: "wellKnownAgentCard",
+        template: WELL_KNOWN_AGENT_CARD_PATH,
+        path: WELL_KNOWN_AGENT_CARD_PATH,
+        method: "GET",
+        content_type: "application/json",
+        summary: "AI Agent capability card linking MCP, OpenAPI, AsyncAPI, and telemetry contracts",
+    },
     OpenBusRouteSpec {
         key: "health",
         template: "/v1/telemetry/health",
@@ -99,7 +99,15 @@ pub const OPEN_BUS_ROUTES: [OpenBusRouteSpec; 26] = [
         path: "/mcp",
         method: "POST",
         content_type: "application/json",
-        summary: "MCP 2025-11-25 Streamable HTTP T0 read-only JSON-RPC / SSE endpoint",
+        summary: "MCP 2026-07-28 / 2025-11-25 Streamable HTTP T0 read-only JSON-RPC / SSE endpoint",
+    },
+    OpenBusRouteSpec {
+        key: "mcpStream",
+        template: "/mcp",
+        path: "/mcp",
+        method: "GET",
+        content_type: "text/event-stream",
+        summary: "MCP Streamable HTTP JSON-RPC server notification SSE stream (event: message)",
     },
     OpenBusRouteSpec {
         key: "snapshot",
@@ -295,10 +303,16 @@ mod tests {
     #[test]
     fn open_bus_routes_and_cloud_events_are_unique() {
         let keys: BTreeSet<&str> = OPEN_BUS_ROUTES.iter().map(|r| r.key).collect();
-        let paths: BTreeSet<&str> = OPEN_BUS_ROUTES.iter().map(|r| r.path).collect();
+        let method_paths: BTreeSet<(&str, &str)> =
+            OPEN_BUS_ROUTES.iter().map(|r| (r.method, r.path)).collect();
         assert_eq!(keys.len(), OPEN_BUS_ROUTES.len());
-        assert_eq!(paths.len(), OPEN_BUS_ROUTES.len());
+        assert_eq!(method_paths.len(), OPEN_BUS_ROUTES.len());
         assert!(OPEN_BUS_CLOUD_EVENT_TYPES.contains(&"dev.maint.telemetry.overrun.v1"));
         assert!(OPEN_BUS_PROTOCOLS.contains(&"mcp/2025-11-25"));
+        assert!(OPEN_BUS_PROTOCOLS.contains(&"mcp/2026-07-28"));
+        assert_eq!(
+            OPEN_BUS_DISCOVERY_MCP_RESOURCES.as_slice(),
+            crate::canonical_open_bus_resource_uris().as_slice()
+        );
     }
 }

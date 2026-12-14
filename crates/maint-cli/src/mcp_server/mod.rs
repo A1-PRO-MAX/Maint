@@ -101,6 +101,7 @@ struct McpStdioProgressSink {
     op_id: String,
     trace_id: String,
     seq: u64,
+    emitted_any: bool,
     progress_token: Option<Value>,
     cancel: Arc<AtomicBool>,
     out: Arc<Mutex<BufWriter<Stdout>>>,
@@ -118,6 +119,7 @@ impl McpStdioProgressSink {
             op_id,
             trace_id,
             seq: 0,
+            emitted_any: false,
             progress_token,
             cancel,
             out,
@@ -170,6 +172,7 @@ impl StreamSink for McpStdioProgressSink {
                 source,
             }
         })?;
+        self.emitted_any = true;
         let _ = flush_stdio(&self.out);
         Ok(())
     }
@@ -337,118 +340,192 @@ pub(crate) fn run_mcp_serve(
             }
         })?;
 
-    let mut last_ctx = compute_exposure_context(main_dir, profile_override);
-    let mut subscribed_uris: BTreeSet<String> = BTreeSet::new();
-    let mut last_push_seq = maint_ops::services::read_latest_push_seq(out_dir);
+    struct SharedStdioSession {
+        last_ctx: McpExposureContext,
+        subscribed_uris: BTreeSet<String>,
+        last_push_seq: u64,
+    }
+    let shared_session = Arc::new(Mutex::new(SharedStdioSession {
+        last_ctx: compute_exposure_context(main_dir, profile_override),
+        subscribed_uris: BTreeSet::new(),
+        last_push_seq: maint_ops::services::read_latest_push_seq(out_dir),
+    }));
+    let shared_rx = Arc::new(Mutex::new(rx));
+    const STDIO_MCP_WORKERS: usize = 4;
 
-    while let Ok(frame) = rx.recv() {
-        match frame {
-            StdinFrame::LineOverflow => {
-                let err_val = rpc_err(
-                    Value::Null,
-                    -32600,
-                    "JSON-RPC request line exceeds 1 MiB stdio ceiling",
-                );
-                write_stdio_json_line(&out, &err_val)?;
-                flush_stdio(&out)?;
-            }
-            StdinFrame::ParseError(msg) => {
-                let err_val = rpc_err(Value::Null, -32700, &format!("parse error: {msg}"));
-                write_stdio_json_line(&out, &err_val)?;
-                flush_stdio(&out)?;
-            }
-            StdinFrame::Request {
-                req,
-                id_key,
-                cancel,
-            } => {
-                let is_call = req.get("method").and_then(Value::as_str) == Some("tools/call");
-                let progress_tok = is_call
-                    .then(|| req.pointer("/params/_meta/progressToken").cloned())
-                    .flatten();
-                let progress_tool = is_call
-                    .then(|| {
-                        req.pointer("/params/name")
-                            .and_then(Value::as_str)
-                            .map(ToOwned::to_owned)
-                    })
-                    .flatten();
-                if let Some(ref tok) = progress_tok {
-                    let msg = format!("executing {}", progress_tool.as_deref().unwrap_or("tool"));
-                    write_progress_notif(&out, tok, 0, Some(1), &msg)?;
-                    flush_stdio(&out)?;
-                }
+    std::thread::scope(|scope| {
+        for _ in 0..STDIO_MCP_WORKERS {
+            let rx_w = Arc::clone(&shared_rx);
+            let out_w = Arc::clone(&out);
+            let cancels_w = Arc::clone(&inflight_cancels);
+            let sess_w = Arc::clone(&shared_session);
+            scope.spawn(move || {
+                loop {
+                    let frame = match rx_w.lock() {
+                        Ok(guard) => match guard.recv() {
+                            Ok(f) => f,
+                            Err(_) => break,
+                        },
+                        Err(_) => break,
+                    };
+                    match frame {
+                        StdinFrame::LineOverflow => {
+                            let err_val = rpc_err(
+                                Value::Null,
+                                -32600,
+                                "JSON-RPC request line exceeds 1 MiB stdio ceiling",
+                            );
+                            let _ = write_stdio_json_line(&out_w, &err_val);
+                            let _ = flush_stdio(&out_w);
+                        }
+                        StdinFrame::ParseError(msg) => {
+                            let err_val =
+                                rpc_err(Value::Null, -32700, &format!("parse error: {msg}"));
+                            let _ = write_stdio_json_line(&out_w, &err_val);
+                            let _ = flush_stdio(&out_w);
+                        }
+                        StdinFrame::Request {
+                            req,
+                            id_key,
+                            cancel,
+                        } => {
+                            let is_call =
+                                req.get("method").and_then(Value::as_str) == Some("tools/call");
+                            let progress_tok = is_call
+                                .then(|| req.pointer("/params/_meta/progressToken").cloned())
+                                .flatten();
+                            let progress_tool = is_call
+                                .then(|| {
+                                    req.pointer("/params/name")
+                                        .and_then(Value::as_str)
+                                        .map(ToOwned::to_owned)
+                                })
+                                .flatten();
 
-                let op_id = maint_core::new_op_id("mcp");
-                let trace_id = req
-                    .pointer("/params/_meta/traceId")
-                    .and_then(Value::as_str)
-                    .map_or_else(|| op_id.clone(), ToOwned::to_owned);
-                let mut sink = McpStdioProgressSink::new(
-                    op_id.clone(),
-                    trace_id.clone(),
-                    progress_tok.clone(),
-                    Arc::clone(&cancel),
-                    Arc::clone(&out),
-                );
-                let mut exec_ctx = ExecutionContext::enter(
-                    Some(&trace_id),
-                    Some(&op_id),
-                    Some(Arc::clone(&cancel)),
-                    ExposurePolicy {
-                        tier: ExposureTier::T2Elevated,
-                        ..Default::default()
-                    },
-                    Some(&mut sink),
-                );
+                            let op_id = maint_core::new_op_id("mcp");
+                            let trace_id = req
+                                .pointer("/params/_meta/traceId")
+                                .and_then(Value::as_str)
+                                .map_or_else(|| op_id.clone(), ToOwned::to_owned);
+                            let mut sink = McpStdioProgressSink::new(
+                                op_id.clone(),
+                                trace_id.clone(),
+                                progress_tok.clone(),
+                                Arc::clone(&cancel),
+                                Arc::clone(&out_w),
+                            );
+                            let mut exec_ctx = ExecutionContext::enter(
+                                Some(&trace_id),
+                                Some(&op_id),
+                                Some(Arc::clone(&cancel)),
+                                ExposurePolicy {
+                                    tier: ExposureTier::T2Elevated,
+                                    ..Default::default()
+                                },
+                                Some(&mut sink),
+                            );
 
-                let mut sess = McpRequestSession {
-                    main_dir,
-                    out_dir,
-                    profile_override,
-                    cli_schema_fn: Some(&crate::protocol::build_cli_schema),
-                    subscribed_uris: &mut subscribed_uris,
-                    last_push_seq: &mut last_push_seq,
-                };
-                let (resp, resource_notifs) =
-                    process_mcp_request_with_subscriptions_and_ctx(&req, &mut sess, &mut exec_ctx);
-                drop(exec_ctx);
-                if let Some(k) = id_key {
-                    inflight_cancels.remove(&k);
-                }
+                            let (mut local_subs, mut local_seq) = sess_w
+                                .lock()
+                                .map(|g| (g.subscribed_uris.clone(), g.last_push_seq))
+                                .unwrap_or_else(|_| (BTreeSet::new(), 0));
+                            let mut sess = McpRequestSession {
+                                main_dir,
+                                out_dir,
+                                profile_override,
+                                cli_schema_fn: Some(&crate::protocol::build_cli_schema),
+                                subscribed_uris: &mut local_subs,
+                                last_push_seq: &mut local_seq,
+                            };
+                            let (resp, resource_notifs) =
+                                process_mcp_request_with_subscriptions_and_ctx(
+                                    &req,
+                                    &mut sess,
+                                    &mut exec_ctx,
+                                );
+                            drop(exec_ctx);
+                            let emitted_any = sink.emitted_any;
+                            if let Some(k) = id_key {
+                                cancels_w.remove(&k);
+                            }
 
-                if let Some(tok) = progress_tok {
-                    let msg = format!("completed {}", progress_tool.as_deref().unwrap_or("tool"));
-                    write_progress_notif(&out, &tok, 1, Some(1), &msg)?;
-                }
-                if let Some(val) = resp {
-                    write_stdio_json_line(&out, &val)?;
-                    if is_call {
-                        let cur_ctx = compute_exposure_context(main_dir, profile_override);
-                        if cur_ctx != last_ctx {
-                            let resources_changed =
-                                exe_visibility_key(&cur_ctx) != exe_visibility_key(&last_ctx);
-                            last_ctx = cur_ctx;
-                            write_stdio_raw_line(
-                                &out,
-                                b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\"}\n",
-                            )?;
-                            if resources_changed {
-                                write_stdio_raw_line(
-                                    &out,
-                                    b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/resources/list_changed\"}\n",
-                                )?;
+                            if let Ok(mut g) = sess_w.lock() {
+                                if matches!(
+                                    req.get("method").and_then(Value::as_str),
+                                    Some("resources/subscribe" | "resources/unsubscribe")
+                                ) {
+                                    g.subscribed_uris = local_subs;
+                                }
+                                if local_seq > g.last_push_seq {
+                                    g.last_push_seq = local_seq;
+                                }
+                            }
+
+                            if let Some(tok) = progress_tok
+                                && !emitted_any
+                            {
+                                let msg = format!(
+                                    "completed {}",
+                                    progress_tool.as_deref().unwrap_or("tool")
+                                );
+                                let _ = write_progress_notif(&out_w, &tok, 1, Some(1), &msg);
+                            }
+                            if let Some(val) = resp {
+                                if is_call
+                                    && val.pointer("/result/isError").and_then(Value::as_bool)
+                                        == Some(true)
+                                    && maint_ops::mcp::current_mcp_log_rank()
+                                        <= maint_core::logging::LogLevel::Warn.rank()
+                                {
+                                    let log_notif = serde_json::json!({
+                                        "jsonrpc": "2.0",
+                                        "method": "notifications/message",
+                                        "params": {
+                                            "level": "warning",
+                                            "logger": "maint.mcp",
+                                            "data": {
+                                                "tool": progress_tool.as_deref().unwrap_or("unknown"),
+                                                "errorCode": val.pointer("/result/structuredContent/errorCode"),
+                                                "traceId": trace_id,
+                                                "opId": op_id,
+                                            }
+                                        }
+                                    });
+                                    let _ = write_stdio_json_line(&out_w, &log_notif);
+                                }
+                                let _ = write_stdio_json_line(&out_w, &val);
+                                if is_call {
+                                    let cur_ctx =
+                                        compute_exposure_context(main_dir, profile_override);
+                                    if let Ok(mut g) = sess_w.lock()
+                                        && cur_ctx != g.last_ctx
+                                    {
+                                        let resources_changed = exe_visibility_key(&cur_ctx)
+                                            != exe_visibility_key(&g.last_ctx);
+                                        g.last_ctx = cur_ctx;
+                                        let _ = write_stdio_raw_line(
+                                            &out_w,
+                                            b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\"}\n",
+                                        );
+                                        if resources_changed {
+                                            let _ = write_stdio_raw_line(
+                                                &out_w,
+                                                b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/resources/list_changed\"}\n",
+                                            );
+                                        }
+                                    }
+                                }
+                                for rn in resource_notifs {
+                                    let _ = write_stdio_json_line(&out_w, &rn);
+                                }
+                                let _ = flush_stdio(&out_w);
                             }
                         }
                     }
-                    for rn in resource_notifs {
-                        write_stdio_json_line(&out, &rn)?;
-                    }
-                    flush_stdio(&out)?;
                 }
-            }
+            });
         }
-    }
+    });
     let _ = reader_handle.join();
     Ok(0)
 }

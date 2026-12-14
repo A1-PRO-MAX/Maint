@@ -11,6 +11,19 @@ pub fn rpc_err(id: Value, code: i64, message: &str) -> Value {
 }
 
 #[must_use]
+pub fn rpc_err_with_data(id: Value, code: i64, message: &str, data: Value) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": {
+            "code": code,
+            "message": message,
+            "data": data
+        }
+    })
+}
+
+#[must_use]
 pub fn mcp_ro_annotations() -> Value {
     json!({
         "readOnlyHint": true,

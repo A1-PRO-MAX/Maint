@@ -1,0 +1,9 @@
+id: no-mcp-bypass-services
+language: Rust
+severity: error
+message: "MCP handler modules under `crates/maint-ops/src/mcp/` must not directly import or call `maint_win32::*` (route through `crate::services` or `maint_core::pal::platform_ports()`)."
+files:
+  - "crates/maint-ops/src/mcp/**/*.rs"
+rule:
+  kind: scoped_identifier
+  regex: '^maint_win32::'

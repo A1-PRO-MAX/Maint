@@ -6,6 +6,17 @@
 
 ## [Unreleased]
 
+## [3.6.0] - 2026-12-14
+
+### 安全、协议标准化与 AI Agent 总线升级（Security, Protocol & Agent Bus）
+- **传输无关交互总线与 MCP `2026-07-28` / `2025-11-25` 双标准对齐（`maint-protocol`、`maint-bus`、`maint-ops`、`maint-cli`）**：
+  - 新增 [`maint_protocol::transport`]（`AgentMessageChannel`、`AgentWireFrame`、`TransportDescriptor`、`MemoryAgentChannel`、`serve_channel_sync`），将 MCP 2.0 协议引擎与 Stdio、HTTP/SSE、Named Pipe、Unix Socket 及未来自研 Rust OS 原生通道彻底解耦。
+  - 升级 `SUPPORTED_MCP_VERSIONS` 至 `["2026-07-28", "2025-11-25", "2025-06-18"]`，实装 `server/discover`、目录缓存提示 `_meta.{ttlMs, cacheScope}`、`io.modelcontextprotocol/tasks` 扩展声明、结构化 JSON-RPC `error.data`、`structuredContent` 必填 `ok` 保障、合法 `compact=true` 最小 Schema、精准工具 `annotations` 与 Open Bus `taskSupport` 剔除，并将 `OPEN_BUS_DISCOVERY_MCP_RESOURCES` 1:1 统一至 `canonical_open_bus_resource_uris()`（修复 `protocol_interop_e2e.rs` 路由与资源断言）。
+  - 全面加固 `maint-bus` Streamable HTTP：修复 `is_loopback_origin` 前缀绕过漏洞（拦截 `http://localhost.attacker.tld` 返回 `403` 且零反射 ACAO）、实装 `Mcp-Session-Id` 完整生命周期（`initialize` → `DELETE` → `404`）、动态回显协商版 `Mcp-Protocol-Version`、隔离 `GET /mcp` 纯 JSON-RPC `event: message` SSE 与 `/v1/telemetry/stream` CloudEvents、修正 `POST /mcp` 标准帧与 `Last-Event-ID` 回放及 `chunked` 解码和 `notifications/cancelled`、新增 `/.well-known/mcp.json` 与 `/.well-known/agent-card.json` 自动发现端点，并补全 OpenAPI 3.1（`application/openapi+json`）参数、鉴权与 Schema。
+  - 将 `maint mcp-serve` 升级为有界 4-Worker 并发 Stdio 分发池（耗时工具不阻塞 `ping`/`tasks/get`/`resources/read`），消除重复合成进度帧、真实下发 `notifications/message`、启用 `capture_client_capabilities`（`elicitation`/`sampling`/`roots`）、升级 ref 感知 `completion/complete`、全面扩充 `OPERATION_REGISTRY` 删除 `maint-cli/src/protocol.rs` 重复分级表、清零 `crates/maint-ops/src/mcp/` 对 `maint_win32` 的直调并新增 `.ast-grep/rules/no-mcp-bypass-services.yml` 静态门禁。
+- **远端形式化验证与热路径 I/O 修复（`maint-core`、`maint-sessions`）**：
+  - 将 `maint_core::logging::storm_guard` 提升为 `pub(crate)` 修复 Linux Kani `E0603` 编译错误；优化 `write_distilled_gz`/`read_distilled_gz` 为内存整包压缩 + `sync_data` + `from_slice` 零双重缓冲解码。
+
 ## [3.5.0] - 2026-12-14
 
 ### 安全与治理加固（Added & Hardened）

@@ -1,6 +1,6 @@
 use super::ct_eq_bytes;
-use super::sse::serve_sse_stream;
-use super::{CachedOpenBusDigest, PushRuntimeState};
+use super::sse::{serve_mcp_sse_stream, serve_sse_stream};
+use super::{CachedOpenBusDigest, McpSessionEntry, PushRuntimeState};
 use maint_core::store::RollingStore;
 use maint_core::sync::read_json_no_bom;
 use maint_core::{
@@ -12,7 +12,10 @@ use maint_observe::telemetry_digest::{
     build_otlp_metrics_json, build_telemetry_asyncapi_3_0_with, build_telemetry_digest_report,
     filter_curves_by_domain, render_openmetrics_1_0, wire_standards,
 };
-use maint_protocol::{OPEN_BUS_PROTOCOLS, OPEN_BUS_ROUTES};
+use maint_protocol::{
+    OPEN_BUS_PROTOCOLS, OPEN_BUS_ROUTES, SUPPORTED_MCP_VERSIONS, WELL_KNOWN_AGENT_CARD_PATH,
+    WELL_KNOWN_MCP_PATH,
+};
 use serde_json::{Value, json};
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -97,17 +100,57 @@ fn read_http_request(stream: &mut TcpStream) -> Option<(String, Vec<u8>, bool)> 
     let split_at = header_end.unwrap_or(acc.len());
     let head_txt = String::from_utf8_lossy(&acc[..split_at]).into_owned();
     let mut content_len: usize = 0;
+    let mut is_chunked = false;
     for ln in head_txt.lines().skip(1) {
         if ln.trim().is_empty() {
             break;
         }
-        if let Some((k, v)) = ln.split_once(':')
-            && k.eq_ignore_ascii_case("content-length")
-        {
-            content_len = v.trim().parse::<usize>().unwrap_or(0);
+        if let Some((k, v)) = ln.split_once(':') {
+            if k.eq_ignore_ascii_case("content-length") {
+                content_len = v.trim().parse::<usize>().unwrap_or(0);
+            } else if k.eq_ignore_ascii_case("transfer-encoding")
+                && v.to_ascii_lowercase().contains("chunked")
+            {
+                is_chunked = true;
+            }
         }
     }
     const MAX_MCP_BODY_BYTES: usize = maint_core::config::catalog::BUS_MAX_MCP_BODY_BYTES;
+    if is_chunked {
+        let mut raw = Vec::new();
+        if split_at < acc.len() {
+            raw.extend_from_slice(&acc[split_at..]);
+        }
+        while !raw.windows(5).any(|w| w == b"0\r\n\r\n") && raw.len() <= MAX_MCP_BODY_BYTES + 1024 {
+            match stream.read(&mut chunk) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => raw.extend_from_slice(&chunk[..n]),
+            }
+        }
+        let mut decoded = Vec::new();
+        let mut pos = 0usize;
+        while pos < raw.len() {
+            let Some(crlf) = raw[pos..].windows(2).position(|w| w == b"\r\n") else {
+                break;
+            };
+            let size_line = String::from_utf8_lossy(&raw[pos..pos + crlf]);
+            let hex_part = size_line.split(';').next().unwrap_or("").trim();
+            let Ok(chunk_sz) = usize::from_str_radix(hex_part, 16) else {
+                break;
+            };
+            pos += crlf + 2;
+            if chunk_sz == 0 {
+                break;
+            }
+            if decoded.len().saturating_add(chunk_sz) > MAX_MCP_BODY_BYTES {
+                return Some((head_txt, Vec::new(), true));
+            }
+            let end = pos.saturating_add(chunk_sz).min(raw.len());
+            decoded.extend_from_slice(&raw[pos..end]);
+            pos = end.saturating_add(2);
+        }
+        return Some((head_txt, decoded, false));
+    }
     if content_len > MAX_MCP_BODY_BYTES {
         return Some((head_txt, Vec::new(), true));
     }
@@ -128,9 +171,16 @@ fn read_http_request(stream: &mut TcpStream) -> Option<(String, Vec<u8>, bool)> 
 
 fn is_loopback_origin(origin: &str) -> bool {
     let low = origin.trim().to_ascii_lowercase();
-    low.starts_with("http://127.0.0.1")
-        || low.starts_with("http://localhost")
-        || low.starts_with("http://[::1]")
+    let Some(authority) = low
+        .strip_prefix("http://")
+        .or_else(|| low.strip_prefix("https://"))
+    else {
+        return false;
+    };
+    if authority.contains('/') || authority.contains('@') {
+        return false;
+    }
+    is_loopback_host_header(authority)
 }
 
 fn is_loopback_host_header(host: &str) -> bool {
@@ -201,40 +251,168 @@ pub(super) fn get_or_build_cached_digest(
 }
 
 fn build_open_bus_openapi_3_1_json(base_ep: &str) -> String {
-    use std::fmt::Write as _;
-
-    let server_url = serde_json::to_string(base_ep).unwrap_or_else(|_| "\"\"".to_owned());
-    let mut out = String::with_capacity(3072);
-    let _ = write!(
-        out,
-        r#"{{"openapi":"3.1.0","info":{{"title":"Maint Open Telemetry Bus","version":"{}","description":"Headless loopback HTTP/1.1 + SSE + Streamable MCP observability and streaming API."}},"servers":[{{"url":{server_url}}}],"paths":{{"#,
-        env!("CARGO_PKG_VERSION")
-    );
-    let mut first = true;
+    let mut paths = serde_json::Map::new();
     for spec in &OPEN_BUS_ROUTES {
-        let p = spec.path;
-        let name = spec.key;
-        if !first {
-            out.push(',');
+        if spec.path == "/mcp" {
+            let entry = paths
+                .entry(spec.path.to_owned())
+                .or_insert_with(|| json!({}));
+            if let Some(obj) = entry.as_object_mut() {
+                if spec.method == "POST" {
+                    obj.insert(
+                        "post".to_owned(),
+                        json!({
+                            "operationId": "mcpPost",
+                            "summary": spec.summary,
+                            "parameters": [
+                                { "name": "Mcp-Session-Id", "in": "header", "required": false, "schema": { "type": "string" } },
+                                { "name": "Mcp-Protocol-Version", "in": "header", "required": false, "schema": { "type": "string", "enum": SUPPORTED_MCP_VERSIONS } },
+                                { "name": "Mcp-Method", "in": "header", "required": false, "schema": { "type": "string" } },
+                                { "name": "Mcp-Name", "in": "header", "required": false, "schema": { "type": "string" } }
+                            ],
+                            "requestBody": {
+                                "required": true,
+                                "content": {
+                                    "application/json": {
+                                        "schema": { "$ref": "#/components/schemas/McpJsonRpcRequest" }
+                                    }
+                                }
+                            },
+                            "responses": {
+                                "200": { "description": "JSON-RPC response or Streamable HTTP SSE stream" },
+                                "202": { "description": "JSON-RPC notification accepted" },
+                                "400": { "description": "Invalid JSON-RPC or unsupported protocol version", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MaintErrorEnvelope" } } } },
+                                "403": { "description": "Forbidden Host or Origin (DNS rebinding guard)" },
+                                "404": { "description": "Unknown or terminated Mcp-Session-Id" }
+                            }
+                        }),
+                    );
+                    obj.insert(
+                        "delete".to_owned(),
+                        json!({
+                            "operationId": "mcpSessionDelete",
+                            "summary": "Terminate active Mcp-Session-Id",
+                            "parameters": [
+                                { "name": "Mcp-Session-Id", "in": "header", "required": true, "schema": { "type": "string" } }
+                            ],
+                            "responses": {
+                                "204": { "description": "Session terminated" },
+                                "404": { "description": "Unknown session id" }
+                            }
+                        }),
+                    );
+                } else if spec.method == "GET" {
+                    obj.insert(
+                        "get".to_owned(),
+                        json!({
+                            "operationId": "mcpStream",
+                            "summary": spec.summary,
+                            "parameters": [
+                                { "name": "Mcp-Session-Id", "in": "header", "required": false, "schema": { "type": "string" } },
+                                { "name": "Last-Event-ID", "in": "header", "required": false, "schema": { "type": "integer" } }
+                            ],
+                            "responses": {
+                                "200": { "description": "MCP JSON-RPC 2.0 Server-Sent Events stream (event: message)" },
+                                "406": { "description": "Accept: text/event-stream required" }
+                            }
+                        }),
+                    );
+                }
+            }
+            continue;
         }
-        first = false;
-        let path_json = serde_json::to_string(p).unwrap_or_else(|_| "\"\"".to_owned());
-        if p == "/mcp" {
-            let _ = write!(
-                out,
-                r#"{path_json}:{{"post":{{"operationId":"mcpPost","summary":"{}","responses":{{"200":{{"description":"JSON-RPC response or SSE stream"}}}}}},"delete":{{"operationId":"mcpSessionDelete","summary":"Terminate active Mcp-Session-Id","responses":{{"204":{{"description":"Session terminated"}}}}}}}}"#,
-                spec.summary
-            );
-        } else {
-            let _ = write!(
-                out,
-                r#"{path_json}:{{"get":{{"operationId":"{name}","summary":"{}","responses":{{"200":{{"description":"OK"}}}}}}}}"#,
-                spec.summary
-            );
+        let mut params = Vec::new();
+        if let Some(q_part) = spec
+            .template
+            .split_once("{?")
+            .and_then(|(_, rest)| rest.strip_suffix('}'))
+        {
+            for name in q_part.split(',').filter(|s| !s.is_empty()) {
+                params.push(json!({
+                    "name": name,
+                    "in": "query",
+                    "required": false,
+                    "schema": { "type": "string" }
+                }));
+            }
         }
+        let mut op = json!({
+            "operationId": spec.key,
+            "summary": spec.summary,
+            "responses": {
+                "200": {
+                    "description": "OK",
+                    "content": {
+                        spec.content_type: { "schema": { "type": "object" } }
+                    }
+                },
+                "401": { "description": "Unauthorized", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MaintErrorEnvelope" } } } }
+            }
+        });
+        if !params.is_empty()
+            && let Some(m) = op.as_object_mut()
+        {
+            m.insert("parameters".to_owned(), Value::Array(params));
+        }
+        paths.insert(spec.path.to_owned(), json!({ "get": op }));
     }
-    out.push_str("}}");
-    out
+    let doc = json!({
+        "openapi": "3.1.0",
+        "info": {
+            "title": "Maint Open Telemetry Bus",
+            "version": env!("CARGO_PKG_VERSION"),
+            "description": "Headless loopback HTTP/1.1 + SSE + Streamable MCP (2026-07-28 / 2025-11-25) observability and AI Agent interaction API."
+        },
+        "servers": [{ "url": base_ep }],
+        "security": [{ "bearerAuth": [] }],
+        "paths": Value::Object(paths),
+        "components": {
+            "securitySchemes": {
+                "bearerAuth": {
+                    "type": "http",
+                    "scheme": "bearer",
+                    "description": "Per-boot loopback bearer token stored in telemetry-push-token.txt"
+                }
+            },
+            "schemas": {
+                "MaintErrorEnvelope": {
+                    "type": "object",
+                    "required": ["ok", "exitCode", "errorCode", "message", "retryable", "hint"],
+                    "properties": {
+                        "ok": { "type": "boolean", "const": false },
+                        "exitCode": { "type": "integer" },
+                        "errorCode": { "type": "string" },
+                        "message": { "type": "string" },
+                        "retryable": { "type": "boolean" },
+                        "hint": { "type": "string" },
+                        "traceId": { "type": "string" },
+                        "opId": { "type": "string" }
+                    }
+                },
+                "McpJsonRpcRequest": {
+                    "type": "object",
+                    "required": ["jsonrpc", "method"],
+                    "properties": {
+                        "jsonrpc": { "type": "string", "const": "2.0" },
+                        "id": {},
+                        "method": { "type": "string" },
+                        "params": { "type": "object" }
+                    }
+                },
+                "McpJsonRpcResponse": {
+                    "type": "object",
+                    "required": ["jsonrpc", "id"],
+                    "properties": {
+                        "jsonrpc": { "type": "string", "const": "2.0" },
+                        "id": {},
+                        "result": { "type": "object" },
+                        "error": { "type": "object" }
+                    }
+                }
+            }
+        }
+    });
+    serde_json::to_string(&doc).unwrap_or_else(|_| "{}".to_owned())
 }
 
 fn write_chunked_ndjson_head(stream: &mut TcpStream, cors_origin: Option<&str>) -> bool {
@@ -458,7 +636,7 @@ pub(super) fn handle_http_conn(
     if path == "/mcp" {
         if let Some(ref proto_v) = mcp_proto_ver_header
             && !proto_v.is_empty()
-            && !maint_protocol::SUPPORTED_MCP_VERSIONS.contains(&proto_v.as_str())
+            && !SUPPORTED_MCP_VERSIONS.contains(&proto_v.as_str())
         {
             shared.http_rejected_total.fetch_add(1, Ordering::Relaxed);
             write_http_err_json(
@@ -470,6 +648,10 @@ pub(super) fn handle_http_conn(
             );
             return;
         }
+        let req_session_id = mcp_session_header
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
         if method == "GET" {
             let wants_sse = accept_header
                 .as_deref()
@@ -485,14 +667,61 @@ pub(super) fn handle_http_conn(
                 );
                 return;
             }
-            serve_sse_stream(stream, shared, stop, last_event_id, cors_origin, &[], false);
+            let negotiated = if let Some(sid) = req_session_id {
+                let found = shared
+                    .mcp_sessions
+                    .lock()
+                    .ok()
+                    .and_then(|m| m.get(sid).map(|e| e.negotiated_version));
+                let Some(ver) = found else {
+                    shared.http_rejected_total.fetch_add(1, Ordering::Relaxed);
+                    write_http_err_json(
+                        &mut stream,
+                        "404 Not Found",
+                        "E_MCP_SESSION_NOT_FOUND",
+                        "unknown_or_terminated_mcp_session",
+                        cors_origin,
+                    );
+                    return;
+                };
+                ver
+            } else {
+                mcp_proto_ver_header.as_deref().map_or(
+                    SUPPORTED_MCP_VERSIONS[0],
+                    maint_protocol::negotiate_mcp_protocol_version,
+                )
+            };
+            serve_mcp_sse_stream(
+                stream,
+                shared,
+                stop,
+                last_event_id,
+                req_session_id,
+                negotiated,
+                cors_origin,
+            );
             return;
         }
         if method == "DELETE" {
-            if let Some(ref sid) = mcp_session_header
-                && let Ok(mut map) = shared.mcp_sessions.lock()
-            {
-                map.remove(sid);
+            let removed = req_session_id
+                .and_then(|sid| {
+                    shared
+                        .mcp_sessions
+                        .lock()
+                        .ok()
+                        .and_then(|mut m| m.remove(sid))
+                })
+                .is_some();
+            if req_session_id.is_some() && !removed {
+                shared.http_rejected_total.fetch_add(1, Ordering::Relaxed);
+                write_http_err_json(
+                    &mut stream,
+                    "404 Not Found",
+                    "E_MCP_SESSION_NOT_FOUND",
+                    "unknown_or_terminated_mcp_session",
+                    cors_origin,
+                );
+                return;
             }
             write_http_response(
                 &mut stream,
@@ -503,23 +732,54 @@ pub(super) fn handle_http_conn(
             );
             return;
         }
+        let existing_session_ver = if let Some(sid) = req_session_id {
+            let found = shared.mcp_sessions.lock().ok().and_then(|mut m| {
+                m.get_mut(sid).map(|entry| {
+                    entry.last_seen = Instant::now();
+                    entry.negotiated_version
+                })
+            });
+            if found.is_none() {
+                shared.http_rejected_total.fetch_add(1, Ordering::Relaxed);
+                write_http_err_json(
+                    &mut stream,
+                    "404 Not Found",
+                    "E_MCP_SESSION_NOT_FOUND",
+                    "unknown_or_terminated_mcp_session",
+                    cors_origin,
+                );
+                return;
+            }
+            found
+        } else {
+            None
+        };
         let ep = shared.live_endpoint.read().ok().and_then(|g| g.clone());
         let pipe = shared.live_pipe.read().ok().and_then(|g| g.clone());
-        let wants_sse = accept_header
+        let accept_low = accept_header
             .as_deref()
-            .is_some_and(|a| a.to_ascii_lowercase().contains("text/event-stream"));
-        let session_id = mcp_session_header
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map_or_else(|| maint_core::new_op_id("mcp"), ToOwned::to_owned);
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
+        let wants_sse = accept_low.contains("text/event-stream");
+        let force_sse = wants_sse && !accept_low.contains("application/json");
+        let session_id = req_session_id
+            .map(ToOwned::to_owned)
+            .unwrap_or_else(|| maint_core::new_op_id("mcp"));
+        let negotiated_ver = existing_session_ver
+            .or_else(|| {
+                mcp_proto_ver_header
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .map(maint_protocol::negotiate_mcp_protocol_version)
+            })
+            .unwrap_or(SUPPORTED_MCP_VERSIONS[0]);
         let sse_writer = if wants_sse {
             let mut hdr = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-cache\r\nTransfer-Encoding: chunked\r\nMcp-Session-Id: {session_id}\r\nMcp-Protocol-Version: 2025-11-25\r\nX-Trace-Id: {http_trace_id}\r\nX-Op-Id: {http_op_id}\r\nConnection: close\r\n"
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-cache\r\nTransfer-Encoding: chunked\r\nMcp-Session-Id: {session_id}\r\nMcp-Protocol-Version: {negotiated_ver}\r\nX-Trace-Id: {http_trace_id}\r\nX-Op-Id: {http_op_id}\r\nConnection: close\r\n"
             );
             if let Some(org) = cors_origin {
                 hdr.push_str(&format!(
-                    "Access-Control-Allow-Origin: {org}\r\nAccess-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\nAccess-Control-Allow-Headers: Authorization, Content-Type, Accept, Mcp-Session-Id, Mcp-Protocol-Version, Last-Event-ID, X-Trace-Id, Traceparent\r\nVary: Origin\r\n"
+                    "Access-Control-Allow-Origin: {org}\r\nAccess-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\nAccess-Control-Allow-Headers: Authorization, Content-Type, Accept, Mcp-Session-Id, Mcp-Protocol-Version, Mcp-Method, Mcp-Name, Last-Event-ID, X-Trace-Id, Traceparent\r\nVary: Origin\r\n"
                 ));
             }
             hdr.push_str("\r\n");
@@ -531,39 +791,54 @@ pub(super) fn handle_http_conn(
             &req_body,
             super::mcp_http::McpHttpPostCtx {
                 session_id,
+                negotiated_version: negotiated_ver,
                 shared: &shared,
                 cfg: &cfg_snap,
                 live_ep: ep.as_deref(),
                 live_pipe: pipe.as_deref(),
                 cancel_flag: Arc::clone(&stop),
                 sse_writer,
+                force_sse,
             },
         );
-        if let Ok(mut map) = shared.mcp_sessions.lock() {
+        if out.is_initialize
+            && let Ok(mut map) = shared.mcp_sessions.lock()
+        {
             let now = Instant::now();
             if map.len() >= 64 {
-                map.retain(|_, t| now.duration_since(*t) < Duration::from_secs(1800));
+                map.retain(|_, e| now.duration_since(e.last_seen) < Duration::from_secs(1800));
                 if map.len() >= 64
-                    && let Some(oldest_k) =
-                        map.iter().min_by_key(|(_, t)| **t).map(|(k, _)| k.clone())
+                    && let Some(oldest_k) = map
+                        .iter()
+                        .min_by_key(|(_, e)| e.last_seen)
+                        .map(|(k, _)| k.clone())
                 {
                     map.remove(&oldest_k);
                 }
             }
-            map.insert(out.session_id.clone(), now);
+            map.insert(
+                out.session_id.clone(),
+                McpSessionEntry {
+                    negotiated_version: out.negotiated_version,
+                    last_seen: now,
+                },
+            );
         }
         if out.streamed_sse {
             return;
         }
         let mut hdr = format!(
-            "HTTP/1.1 {}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nMcp-Session-Id: {}\r\nMcp-Protocol-Version: 2025-11-25\r\nConnection: close\r\n",
+            "HTTP/1.1 {}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nMcp-Protocol-Version: {}\r\nX-Trace-Id: {http_trace_id}\r\nX-Op-Id: {http_op_id}\r\nConnection: close\r\n",
             out.status,
             out.body.len(),
-            out.session_id
+            out.negotiated_version
         );
+        if out.is_initialize || req_session_id.is_some() {
+            hdr.push_str(&format!("Mcp-Session-Id: {}\r\n", out.session_id));
+        }
         if let Some(org) = cors_origin {
             hdr.push_str(&format!(
-                "Access-Control-Allow-Origin: {org}\r\nAccess-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\nAccess-Control-Allow-Headers: Authorization, Content-Type, Accept, Mcp-Session-Id, Mcp-Protocol-Version, Last-Event-ID\r\nVary: Origin\r\n"
+                "Access-Control-Allow-Origin: {org}\r\nAccess-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\nAccess-Control-Allow-Headers: Authorization, Content-Type, Accept, Mcp-Session-Id, Mcp-Protocol-Version, Mcp-Method, Mcp-Name, Last-Event-ID, X-Trace-Id, Traceparent\r\nVary: Origin\r\n"
             ));
         }
         hdr.push_str("\r\n");
@@ -576,6 +851,69 @@ pub(super) fn handle_http_conn(
     }
 
     match path {
+        WELL_KNOWN_MCP_PATH => {
+            let ep = shared.live_endpoint.read().ok().and_then(|g| g.clone());
+            let base = ep.unwrap_or_else(|| {
+                format!(
+                    "http://{}:{}",
+                    cfg_snap.push.resolved_bind_addr(),
+                    cfg_snap.push.sse_port
+                )
+            });
+            let payload = json!({
+                "schema": "maint.well_known.mcp.v1",
+                "serverInfo": {
+                    "name": maint_core::config::catalog::OPEN_BUS_SERVER_NAME,
+                    "version": env!("CARGO_PKG_VERSION")
+                },
+                "protocolVersions": SUPPORTED_MCP_VERSIONS,
+                "defaultProtocolVersion": SUPPORTED_MCP_VERSIONS[0],
+                "stateless": true,
+                "endpoints": {
+                    "mcp": format!("{base}/mcp"),
+                    "discovery": format!("{base}/v1/telemetry/discovery"),
+                    "openapi": format!("{base}/v1/telemetry/openapi.json"),
+                    "asyncapi": format!("{base}/v1/telemetry/asyncapi"),
+                    "agentCard": format!("{base}{WELL_KNOWN_AGENT_CARD_PATH}")
+                },
+                "auth": {
+                    "type": if cfg_snap.push.sse_require_bearer { "bearer" } else { "none" },
+                    "loopbackOnly": true
+                },
+                "exposureTier": "T0_RO"
+            });
+            write_json_response(&mut stream, "200 OK", &payload, cors_origin);
+        }
+        WELL_KNOWN_AGENT_CARD_PATH => {
+            let ep = shared.live_endpoint.read().ok().and_then(|g| g.clone());
+            let base = ep.unwrap_or_else(|| {
+                format!(
+                    "http://{}:{}",
+                    cfg_snap.push.resolved_bind_addr(),
+                    cfg_snap.push.sse_port
+                )
+            });
+            let payload = json!({
+                "schema": "maint.well_known.agent_card.v1",
+                "name": "Maint Host Governance & Telemetry Bus",
+                "version": env!("CARGO_PKG_VERSION"),
+                "protocols": OPEN_BUS_PROTOCOLS,
+                "mcp": {
+                    "endpoint": format!("{base}/mcp"),
+                    "wellKnown": format!("{base}{WELL_KNOWN_MCP_PATH}"),
+                    "supportedVersions": SUPPORTED_MCP_VERSIONS,
+                    "tools": ["maint_observe", "maint_telemetry", "maint_control_plane"],
+                    "readOnly": true
+                },
+                "contracts": {
+                    "openapi": format!("{base}/v1/telemetry/openapi.json"),
+                    "asyncapi": format!("{base}/v1/telemetry/asyncapi"),
+                    "jsonSchema": format!("{base}/v1/telemetry/schema"),
+                    "openmetrics": format!("{base}/metrics")
+                }
+            });
+            write_json_response(&mut stream, "200 OK", &payload, cors_origin);
+        }
         "/v1/telemetry/health" => {
             let ep = shared.live_endpoint.read().ok().and_then(|g| g.clone());
             let pipe = shared.live_pipe.read().ok().and_then(|g| g.clone());
@@ -698,7 +1036,7 @@ pub(super) fn handle_http_conn(
             write_http_response(
                 &mut stream,
                 "200 OK",
-                "application/json; charset=utf-8",
+                "application/openapi+json; charset=utf-8",
                 spec.as_bytes(),
                 cors_origin,
             );

@@ -39,6 +39,8 @@ pub(super) struct McpHttpOutcome {
     pub status: &'static str,
     pub body: Vec<u8>,
     pub session_id: String,
+    pub negotiated_version: &'static str,
+    pub is_initialize: bool,
     pub is_notification: bool,
     pub streamed_sse: bool,
     pub progress_events: Vec<String>,
@@ -57,6 +59,7 @@ fn write_http_chunk(stream: &mut TcpStream, data: &[u8]) -> std::io::Result<()> 
 struct ChunkedSseStreamSink<'a> {
     op_id: String,
     seq: u64,
+    shared: &'a PushRuntimeState,
     cancel: Arc<AtomicBool>,
     progress_token: Option<Value>,
     sse_writer: Option<(&'a mut TcpStream, String)>,
@@ -78,7 +81,7 @@ impl<'a> ChunkedSseStreamSink<'a> {
         Ok(())
     }
 
-    fn write_sse_frame(&mut self, event_name: &str, data_json: &str) {
+    fn write_sse_frame(&mut self, data_json: &str) {
         if self.io_failed {
             return;
         }
@@ -91,7 +94,18 @@ impl<'a> ChunkedSseStreamSink<'a> {
         let Some((ref mut stream, _)) = self.sse_writer else {
             return;
         };
-        let frame = format!("event: {event_name}\ndata: {data_json}\n\n");
+        let event_id = self
+            .shared
+            .mcp_sse_seq
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
+            + 1;
+        if let Ok(mut q) = self.shared.mcp_sse_replay.lock() {
+            if q.len() >= 64 {
+                q.pop_front();
+            }
+            q.push_back((event_id, data_json.to_owned()));
+        }
+        let frame = format!("id: {event_id}\nevent: message\ndata: {data_json}\n\n");
         if write_http_chunk(stream, frame.as_bytes()).is_err() {
             self.io_failed = true;
             self.cancel
@@ -99,11 +113,11 @@ impl<'a> ChunkedSseStreamSink<'a> {
         }
     }
 
-    fn finish_with_response(&mut self, resp_json: &str) -> bool {
-        if self.sse_writer.is_none() || self.io_failed {
-            return false;
+    fn finish_with_response(&mut self, resp_json: &str, force_sse: bool) -> bool {
+        if (!self.headers_written && !force_sse) || self.sse_writer.is_none() || self.io_failed {
+            return self.headers_written;
         }
-        self.write_sse_frame("message", resp_json);
+        self.write_sse_frame(resp_json);
         if self.io_failed {
             return true;
         }
@@ -151,8 +165,8 @@ impl StreamSink for ChunkedSseStreamSink<'_> {
                 "params": params,
             });
             if let Ok(line) = serde_json::to_string(&notif) {
-                if self.sse_writer.is_some() {
-                    self.write_sse_frame("progress", &line);
+                if self.sse_writer.is_some() && self.progress_token.is_some() {
+                    self.write_sse_frame(&line);
                 } else {
                     self.collected_events.push(line);
                 }
@@ -627,12 +641,12 @@ fn read_resource(
         "maint://reports/audit-latest" => {
             let p = OutPaths::new(out_dir).audit_latest_json();
             let raw = read_bounded_json_text(&p, MAX_BOUNDED_MCP_RESOURCE_BYTES)
-                .map_err(|e| (-32004, redact_text_cow(&e.to_string()).into_owned()))?;
+                .map_err(|e| (-32002, redact_text_cow(&e.to_string()).into_owned()))?;
             Ok(("application/json", raw))
         }
         "maint://telemetry/otlp-logs" => {
             if !cfg.enabled {
-                return Err((-32004, "telemetry_digest_disabled".to_owned()));
+                return Err((-32002, "telemetry_digest_disabled".to_owned()));
             }
             Ok((
                 "application/json",
@@ -649,12 +663,15 @@ struct OpenBusMcpBackend<'a> {
     cfg: &'a TelemetryDigestCfg,
     live_ep: Option<&'a str>,
     live_pipe: Option<&'a str>,
+    negotiated_version: &'static str,
 }
 
 impl McpBackendEngine for OpenBusMcpBackend<'_> {
     fn initialize_result(&mut self, negotiated_version: &str) -> Value {
+        self.negotiated_version =
+            maint_protocol::negotiate_mcp_protocol_version(negotiated_version);
         json!({
-            "protocolVersion": negotiated_version,
+            "protocolVersion": self.negotiated_version,
             "capabilities": {
                 "tools": { "listChanged": false },
                 "resources": { "subscribe": false, "listChanged": false },
@@ -724,12 +741,14 @@ impl McpBackendEngine for OpenBusMcpBackend<'_> {
 
 pub(super) struct McpHttpPostCtx<'a> {
     pub session_id: String,
+    pub negotiated_version: &'static str,
     pub shared: &'a PushRuntimeState,
     pub cfg: &'a TelemetryDigestCfg,
     pub live_ep: Option<&'a str>,
     pub live_pipe: Option<&'a str>,
     pub cancel_flag: Arc<AtomicBool>,
     pub sse_writer: Option<(&'a mut TcpStream, String)>,
+    pub force_sse: bool,
 }
 
 pub(super) fn handle_mcp_http_post(
@@ -738,12 +757,14 @@ pub(super) fn handle_mcp_http_post(
 ) -> McpHttpOutcome {
     let McpHttpPostCtx {
         session_id,
+        negotiated_version,
         shared,
         cfg,
         live_ep,
         live_pipe,
         cancel_flag,
         sse_writer,
+        force_sse,
     } = post_ctx;
     let Ok(req) = serde_json::from_slice::<Value>(body_bytes) else {
         let body = serde_json::to_string(&rpc_err(Value::Null, -32700, "invalid JSON-RPC payload"))
@@ -753,11 +774,51 @@ pub(super) fn handle_mcp_http_post(
             status: "400 Bad Request",
             body,
             session_id,
+            negotiated_version,
+            is_initialize: false,
             is_notification: false,
             streamed_sse: false,
             progress_events: Vec::new(),
         };
     };
+
+    let method_name = req.get("method").and_then(Value::as_str).unwrap_or("");
+    let is_initialize = method_name == "initialize";
+    if method_name == "notifications/cancelled" {
+        if let Some(req_id) = req.pointer("/params/requestId") {
+            let key = req_id
+                .as_str()
+                .map_or_else(|| req_id.to_string(), ToOwned::to_owned);
+            if let Ok(map) = shared.mcp_inflight_cancels.lock()
+                && let Some(flag) = map.get(&key)
+            {
+                flag.store(true, std::sync::atomic::Ordering::Release);
+            }
+        }
+        return McpHttpOutcome {
+            status: "202 Accepted",
+            body: Vec::new(),
+            session_id,
+            negotiated_version,
+            is_initialize: false,
+            is_notification: true,
+            streamed_sse: false,
+            progress_events: Vec::new(),
+        };
+    }
+
+    let req_cancel = Arc::new(AtomicBool::new(
+        cancel_flag.load(std::sync::atomic::Ordering::Acquire),
+    ));
+    let req_id_key = req.get("id").map(|id| {
+        id.as_str()
+            .map_or_else(|| id.to_string(), ToOwned::to_owned)
+    });
+    if let Some(ref k) = req_id_key
+        && let Ok(mut map) = shared.mcp_inflight_cancels.lock()
+    {
+        map.insert(k.clone(), Arc::clone(&req_cancel));
+    }
 
     let req_trace = req
         .pointer("/params/_meta/traceId")
@@ -768,7 +829,8 @@ pub(super) fn handle_mcp_http_post(
     let mut progress_sink = ChunkedSseStreamSink {
         op_id: session_id.clone(),
         seq: 0,
-        cancel: Arc::clone(&cancel_flag),
+        shared,
+        cancel: Arc::clone(&req_cancel),
         progress_token,
         sse_writer,
         headers_written: false,
@@ -785,7 +847,7 @@ pub(super) fn handle_mcp_http_post(
     let mut ctx = ExecutionContext::enter(
         req_trace.as_deref(),
         Some(&session_id),
-        Some(cancel_flag),
+        Some(Arc::clone(&req_cancel)),
         policy,
         Some(&mut progress_sink),
     );
@@ -794,17 +856,26 @@ pub(super) fn handle_mcp_http_post(
         cfg,
         live_ep,
         live_pipe,
+        negotiated_version,
     };
     let mut ts_buf = [0u8; 20];
     let resp_opt =
         dispatch_mcp_jsonrpc_with_ctx(&req, &mut backend, &mut ctx, now_iso_utc_stack(&mut ts_buf));
+    let final_version = backend.negotiated_version;
     drop(ctx);
+    if let Some(ref k) = req_id_key
+        && let Ok(mut map) = shared.mcp_inflight_cancels.lock()
+    {
+        map.remove(k);
+    }
 
     let Some(resp) = resp_opt else {
         return McpHttpOutcome {
             status: "202 Accepted",
             body: Vec::new(),
             session_id,
+            negotiated_version: final_version,
+            is_initialize,
             is_notification: true,
             streamed_sse: false,
             progress_events: Vec::new(),
@@ -812,7 +883,7 @@ pub(super) fn handle_mcp_http_post(
     };
 
     let resp_str = serde_json::to_string(&resp).unwrap_or_default();
-    let streamed_sse = progress_sink.finish_with_response(&resp_str);
+    let streamed_sse = progress_sink.finish_with_response(&resp_str, force_sse);
     McpHttpOutcome {
         status: "200 OK",
         body: if streamed_sse {
@@ -821,6 +892,8 @@ pub(super) fn handle_mcp_http_post(
             resp_str.into_bytes()
         },
         session_id,
+        negotiated_version: final_version,
+        is_initialize,
         is_notification: false,
         streamed_sse,
         progress_events: progress_sink.collected_events,

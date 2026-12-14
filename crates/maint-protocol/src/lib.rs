@@ -9,6 +9,7 @@ pub mod mcp_contract;
 pub mod open_bus_contract;
 pub mod operation_ir;
 pub mod stream_wire;
+pub mod transport;
 
 pub use governance_ir::{
     AuditMetricBag, CompareOp, DeclarativeConstraintRule, evaluate_declarative_rule,
@@ -16,11 +17,12 @@ pub use governance_ir::{
 };
 
 pub use mcp_contract::{
-    ALL_MCP_CLUSTERS, MAX_MCP_RESPONSE_BYTES, MAX_MCP_STDIO_LINE_BYTES, MCP_TOOL_CATALOG,
-    McpBackendEngine, McpToolCallErr, McpToolCallResult, McpToolCatalogEntry, McpToolCluster,
-    McpToolProjection, ParsedMaintResourceUri, SUPPORTED_MCP_LOG_LEVELS, SUPPORTED_MCP_VERSIONS,
-    bound_mcp_response_payload, build_mcp_protocol_catalog_payload, build_output_schema,
-    build_redacted_error_envelope, canonical_open_bus_resource_templates,
+    ALL_MCP_CLUSTERS, MAX_MCP_RESPONSE_BYTES, MAX_MCP_STDIO_LINE_BYTES, MCP_CATALOG_TTL_MS,
+    MCP_TASKS_EXTENSION_ID, MCP_TOOL_CATALOG, McpBackendEngine, McpToolCallErr, McpToolCallResult,
+    McpToolCatalogEntry, McpToolCluster, McpToolProjection, ParsedMaintResourceUri,
+    SUPPORTED_MCP_LOG_LEVELS, SUPPORTED_MCP_VERSIONS, bound_mcp_response_payload,
+    build_mcp_protocol_catalog_payload, build_redacted_error_envelope, build_rpc_protocol_err,
+    canonical_open_bus_resource_templates, canonical_open_bus_resource_uris,
     canonical_open_bus_resources, canonical_tool_output_schema, dispatch_mcp_jsonrpc_with_ctx,
     filter_mcp_tools, filter_mcp_tools_ref, format_mcp_resource_read_ok, format_mcp_tool_call_err,
     format_mcp_tool_call_ok, mcp_catalog_entry, mcp_tool_cluster, negotiate_mcp_protocol_version,
@@ -33,11 +35,17 @@ pub use open_bus_contract::{
     CLOUD_EVENT_DIGEST_READY, CLOUD_EVENT_GC_COMPLETED, CLOUD_EVENT_LOG_ALERT, CLOUD_EVENT_OVERRUN,
     CLOUD_EVENT_TYPES, OPEN_BUS_CLOUD_EVENT_TYPES, OPEN_BUS_DISCOVERY_MCP_RESOURCES,
     OPEN_BUS_DISCOVERY_SCHEMA_VERSION, OPEN_BUS_PROTOCOLS, OPEN_BUS_ROUTES, OpenBusRouteSpec,
+    WELL_KNOWN_AGENT_CARD_PATH, WELL_KNOWN_MCP_PATH,
 };
 pub use operation_ir::{
     OPERATION_REGISTRY, OperationDescriptor, ServiceEnvelope, lookup_cli_operation,
-    lookup_mcp_operation, operation_tier_label,
+    lookup_http_operation, lookup_mcp_operation, lookup_mcp_operation_with_target,
+    operation_tier_label,
 };
 pub use stream_wire::{
     build_parse_error_envelope, canonical_error_envelope_schema_json, canonical_exit_codes_json,
+};
+pub use transport::{
+    AgentMessageChannel, AgentWireFrame, MemoryAgentChannel, TransportDescriptor,
+    serve_channel_sync,
 };

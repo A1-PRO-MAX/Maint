@@ -383,3 +383,100 @@ pub fn run_token_ledger_sync(
     let built = build_token_analytics(&con, out_dir, ingest_st, None)?;
     Ok(serde_json::to_value(built.report)?)
 }
+
+/// Service-layer facade for PATH executable shadow / collision inspection.
+#[must_use]
+pub fn scan_path_executable_collisions(max_groups: usize) -> maint_win32::PathShadowAudit {
+    maint_win32::sys_info::scan_path_executable_collisions(max_groups)
+}
+
+/// Service-layer facade for recent OS system event log sampling.
+#[must_use]
+pub fn query_recent_system_events(
+    lookback_hours: u32,
+    max_samples: usize,
+) -> maint_win32::sys_info::ReliabilityEventSummary {
+    maint_win32::sys_info::query_recent_system_events(lookback_hours, max_samples)
+}
+
+/// Service-layer facade for resident daemon reload signaling & verification.
+pub fn trigger_daemon_reload_and_verify(main_dir: &Path, out_dir: &Path) -> Result<Value> {
+    maint_win32::trigger_daemon_reload_and_verify(main_dir, out_dir)
+}
+
+/// Service-layer facade for cleaning up disabled network cascade/port-proxy artifacts.
+#[must_use]
+pub fn cleanup_disabled_network_artifacts(
+    simulated: &maint_core::config::NetworkConfig,
+    out_dir: &Path,
+) -> (Value, Value, bool) {
+    let mut proxy_cleanup_val = Value::Null;
+    let mut port_proxy_cleanup_val = Value::Null;
+    let tz_baseline_restored = maint_win32::restore_env_tz_from_baseline(
+        &out_dir.join(maint_core::config::catalog::REL_ENV_TZ_BASELINE),
+        Some(&out_dir.join(maint_core::config::catalog::REL_TZ_SYNC_REQUEST)),
+        Some(simulated.profile.resolved_sys_tz_sync_event()),
+    )
+    .unwrap_or(false);
+    let cascade_state_p = out_dir.join(maint_core::config::catalog::REL_CASCADE_PROXY_STATE);
+    let marker_active =
+        maint_win32::read_cascade_proxy_state(&cascade_state_p).is_some_and(|st| st.cascade_owned);
+    let wsl_script = simulated.profile.resolved_wsl_proxy_script();
+    let hygiene = maint_win32::probe_proxy_hygiene(false, wsl_script, marker_active, None);
+    if marker_active || hygiene.orphan_cascade_detected {
+        let cleaned = maint_win32::cleanup_cascade_proxy_artifacts(
+            None,
+            wsl_script,
+            simulated.profile.http_client.resolved_no_proxy(),
+            true,
+            false,
+        );
+        let _ = maint_win32::write_cascade_proxy_state(
+            &cascade_state_p,
+            &maint_win32::CascadeProxyState {
+                schema: 1,
+                cascade_owned: false,
+                upstream_port: 0,
+                wsl_proxy_script: wsl_script.to_owned(),
+                updated_utc: maint_core::now_iso_utc(),
+            },
+        );
+        if let Ok(v) = serde_json::to_value(cleaned) {
+            proxy_cleanup_val = v;
+        }
+    }
+    if let Some(wsl_port) = simulated
+        .ports
+        .bridges
+        .wsl_port_proxy
+        .as_ref()
+        .map(|w| w.port)
+        .filter(|&p| p > 0)
+    {
+        let admin = maint_win32::os_env::is_current_process_admin();
+        if admin {
+            let (ok, changed) = maint_win32::remove_wsl_portproxy_with(
+                wsl_port,
+                &simulated.profile.supervisor_policy,
+            );
+            port_proxy_cleanup_val = serde_json::json!({
+                "port": wsl_port,
+                "elevated": true,
+                "cleanOrRemoved": ok,
+                "changed": changed,
+            });
+        } else {
+            port_proxy_cleanup_val = serde_json::json!({
+                "port": wsl_port,
+                "elevated": false,
+                "delegatedToSysHotReload": true,
+                "manualFallback": "maint doh restore --full (Admin)",
+            });
+        }
+    }
+    (
+        proxy_cleanup_val,
+        port_proxy_cleanup_val,
+        tz_baseline_restored,
+    )
+}

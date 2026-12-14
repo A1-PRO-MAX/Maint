@@ -190,9 +190,9 @@ pub(super) fn handle_remediate_action(
             let requested_mode =
                 DedupExecutionMode::from_str_opt(parsed.mode.as_deref().or(Some("auto_by_volume")));
             let scan_backend = match parsed.scan_backend.as_deref().unwrap_or("auto") {
-                "auto" => maint_win32::VolumeScanBackend::Auto,
-                "mft" => maint_win32::VolumeScanBackend::MftUsnEnum,
-                "worksteal" => maint_win32::VolumeScanBackend::WorkstealDirWalk,
+                raw @ ("auto" | "mft" | "worksteal") => {
+                    crate::services::parse_volume_scan_backend(raw)
+                }
                 other => {
                     return Err(DispatchErr::Protocol(
                         -32602,
@@ -328,7 +328,7 @@ pub(super) fn handle_remediate_action(
                 let mtx = maint_core::sync::named_mutex_key(
                     maint_core::config::catalog::IPC_MUTEX_DISTILL,
                 );
-                let rep = maint_win32::sync::with_named_mutex(&mtx, 15_000, || {
+                let rep = crate::services::with_named_mutex(&mtx, 15_000, || {
                     run_session_lifecycle_tick(&SessionLifecycleOpts {
                         main_dir,
                         home: &home,
@@ -374,7 +374,7 @@ pub(super) fn handle_remediate_action(
             let home = PathBuf::from(std::env::var("USERPROFILE").unwrap_or_default());
             let mtx =
                 maint_core::sync::named_mutex_key(maint_core::config::catalog::IPC_MUTEX_DISTILL);
-            let rep = maint_win32::sync::with_named_mutex(&mtx, 15_000, || {
+            let rep = crate::services::with_named_mutex(&mtx, 15_000, || {
                 run_unified_pipeline(&UnifiedPipelineOpts {
                     mode: eff_mode,
                     home: &home,

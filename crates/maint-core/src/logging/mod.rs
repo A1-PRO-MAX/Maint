@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub mod async_sink;
 mod reader;
 mod rotation;
-mod storm_guard;
+pub(crate) mod storm_guard;
 
 pub use reader::*;
 use rotation::compress_pending_shard_best_effort;

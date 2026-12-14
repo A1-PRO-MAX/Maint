@@ -7,10 +7,12 @@ pub mod runtime;
 pub use maint_observe as observe_api;
 pub use maint_remediate as remediate_api;
 pub use runtime::{
-    DohServiceAction, DohServiceResult, HostOpsRuntime, decode_win_cli_bytes_with_codepages,
-    init_host_runtime, is_current_process_admin, is_refs_volume_path, parse_volume_scan_backend,
+    DohServiceAction, DohServiceResult, HostOpsRuntime, cleanup_disabled_network_artifacts,
+    decode_win_cli_bytes_with_codepages, init_host_runtime, is_current_process_admin,
+    is_refs_volume_path, parse_volume_scan_backend, query_recent_system_events,
     read_latest_push_seq, run_doh_service_action, run_harden_service, run_token_ledger_sync,
-    signal_daemons_reload, stop_requested, with_named_mutex,
+    scan_path_executable_collisions, signal_daemons_reload, stop_requested,
+    trigger_daemon_reload_and_verify, with_named_mutex,
 };
 
 use maint_core::config::Policy;

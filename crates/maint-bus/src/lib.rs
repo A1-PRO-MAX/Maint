@@ -11,6 +11,7 @@ use maint_observe::telemetry_digest::{
     read_push_stream_since,
 };
 use maint_win32::{TelemetryPipeListener, fill_csprng_bytes};
+use std::collections::VecDeque;
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -51,18 +52,23 @@ pub fn dispatch_open_bus_mcp_in_dirs(
         push_wake: (Mutex::new(0), Condvar::new()),
         snapshot_cache: Mutex::new(None),
         mcp_sessions: Mutex::new(FastHashMap::default()),
+        mcp_inflight_cancels: Mutex::new(FastHashMap::default()),
+        mcp_sse_replay: Mutex::new(VecDeque::new()),
+        mcp_sse_seq: AtomicU64::new(0),
     };
     let bytes = serde_json::to_vec(req).unwrap_or_default();
     let outcome = mcp_http::handle_mcp_http_post(
         &bytes,
         mcp_http::McpHttpPostCtx {
             session_id: maint_core::new_op_id("mcp"),
+            negotiated_version: maint_protocol::SUPPORTED_MCP_VERSIONS[0],
             shared: &shared,
             cfg,
             live_ep: None,
             live_pipe: None,
             cancel_flag,
             sse_writer: None,
+            force_sse: false,
         },
     );
     let parsed = serde_json::from_slice(&outcome.body).unwrap_or(serde_json::Value::Null);
@@ -309,6 +315,11 @@ pub(crate) struct CachedOpenBusDigest {
     pub digest: Arc<MaintTelemetryDigestV1>,
 }
 
+pub(crate) struct McpSessionEntry {
+    pub negotiated_version: &'static str,
+    pub last_seen: Instant,
+}
+
 pub struct PushRuntimeState {
     pub main_dir: PathBuf,
     pub out_dir: PathBuf,
@@ -324,7 +335,10 @@ pub struct PushRuntimeState {
     pub digest_refresh_in_flight: AtomicBool,
     pub push_wake: (Mutex<u64>, Condvar),
     pub(crate) snapshot_cache: Mutex<Option<CachedOpenBusDigest>>,
-    pub(crate) mcp_sessions: Mutex<FastHashMap<String, Instant>>,
+    pub(crate) mcp_sessions: Mutex<FastHashMap<String, McpSessionEntry>>,
+    pub(crate) mcp_inflight_cancels: Mutex<FastHashMap<String, Arc<AtomicBool>>>,
+    pub(crate) mcp_sse_replay: Mutex<VecDeque<(u64, String)>>,
+    pub(crate) mcp_sse_seq: AtomicU64,
 }
 
 pub(crate) fn read_stream_file_sig(out_dir: &Path) -> Option<(u64, u128)> {
@@ -404,6 +418,9 @@ impl PushBusRuntime {
             push_wake: (Mutex::new(0), Condvar::new()),
             snapshot_cache: Mutex::new(None),
             mcp_sessions: Mutex::new(FastHashMap::default()),
+            mcp_inflight_cancels: Mutex::new(FastHashMap::default()),
+            mcp_sse_replay: Mutex::new(VecDeque::new()),
+            mcp_sse_seq: AtomicU64::new(0),
         });
         let stop = Arc::new(AtomicBool::new(false));
 
@@ -1194,8 +1211,96 @@ mod tests {
             let mut resp = String::new();
             let _ = sock.read_to_string(&mut resp);
             assert!(resp.contains("Transfer-Encoding: chunked"));
-            assert!(resp.contains("event: progress\n"));
+            assert!(resp.contains("id: "));
             assert!(resp.contains("event: message\n"));
+            assert!(resp.contains("notifications/progress"));
+        }
+        // Verify strict Origin DNS-rebinding guard rejects localhost.attacker.tld
+        if let Ok(mut sock) = TcpStream::connect(host_port) {
+            let req = "GET /v1/telemetry/health HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: http://localhost.attacker.tld\r\n\r\n";
+            let _ = sock.write_all(req.as_bytes());
+            let mut resp = String::new();
+            let _ = sock.read_to_string(&mut resp);
+            assert!(
+                resp.contains("403 Forbidden"),
+                "expected 403 for spoofed localhost origin: {resp}"
+            );
+            assert!(
+                !resp.contains("Access-Control-Allow-Origin"),
+                "must not reflect forbidden origin: {resp}"
+            );
+        }
+        // Verify /.well-known/mcp.json & /.well-known/agent-card.json + server/discover + session 404 lifecycle
+        for (wk_route, wk_needle) in [
+            ("/.well-known/mcp.json", "2026-07-28"),
+            (
+                "/.well-known/agent-card.json",
+                "maint.well_known.agent_card.v1",
+            ),
+        ] {
+            if let Ok(mut sock) = TcpStream::connect(host_port) {
+                let req = format!("GET {wk_route} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+                let _ = sock.write_all(req.as_bytes());
+                let mut resp = String::new();
+                let _ = sock.read_to_string(&mut resp);
+                assert!(resp.contains("200 OK"), "{wk_route} failed: {resp}");
+                assert!(resp.contains(wk_needle), "{wk_route} missing {wk_needle}");
+            }
+        }
+        if let Ok(mut sock) = TcpStream::connect(host_port) {
+            let body = r#"{"jsonrpc":"2.0","id":21,"method":"server/discover"}"#;
+            let req = format!(
+                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = sock.write_all(req.as_bytes());
+            let mut resp = String::new();
+            let _ = sock.read_to_string(&mut resp);
+            assert!(resp.contains("200 OK") && resp.contains("2026-07-28"));
+        }
+        if let Ok(mut sock) = TcpStream::connect(host_port) {
+            let body = r#"{"jsonrpc":"2.0","id":22,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#;
+            let req = format!(
+                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = sock.write_all(req.as_bytes());
+            let mut resp = String::new();
+            let _ = sock.read_to_string(&mut resp);
+            assert!(resp.contains("Mcp-Protocol-Version: 2025-06-18"), "{resp}");
+            let sid = resp
+                .lines()
+                .find_map(|l| l.strip_prefix("Mcp-Session-Id: "))
+                .map(str::trim)
+                .unwrap_or("")
+                .to_owned();
+            assert!(
+                !sid.is_empty(),
+                "initialize must mint Mcp-Session-Id: {resp}"
+            );
+            if let Ok(mut del_sock) = TcpStream::connect(host_port) {
+                let del_req = format!(
+                    "DELETE /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nMcp-Session-Id: {sid}\r\n\r\n"
+                );
+                let _ = del_sock.write_all(del_req.as_bytes());
+                let mut del_resp = String::new();
+                let _ = del_sock.read_to_string(&mut del_resp);
+                assert!(del_resp.contains("204 No Content"), "{del_resp}");
+            }
+            if let Ok(mut dead_sock) = TcpStream::connect(host_port) {
+                let ping = r#"{"jsonrpc":"2.0","id":23,"method":"ping"}"#;
+                let dead_req = format!(
+                    "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nMcp-Session-Id: {sid}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{ping}",
+                    ping.len()
+                );
+                let _ = dead_sock.write_all(dead_req.as_bytes());
+                let mut dead_resp = String::new();
+                let _ = dead_sock.read_to_string(&mut dead_resp);
+                assert!(
+                    dead_resp.contains("404 Not Found"),
+                    "terminated session must return 404: {dead_resp}"
+                );
+            }
         }
         if let Ok(mut sock) = TcpStream::connect(host_port) {
             let body = r#"{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"maint_observe","arguments":{"action":"audit","cachedOnly":false}}}"#;

@@ -8,10 +8,11 @@ use serde_json::{Value, json};
 pub fn canonical_exit_codes_json() -> Value {
     json!({
         "0": "Healthy / succeeded cleanly",
-        "1": "Unhandled runtime or Win32/IO failure",
+        "1": "Unhandled runtime or platform IO failure",
         "10": "Audit or verification constraint breach (`verdict != HEALTHY`)",
-        "20": "Missing Administrator privilege or protected path blocked (`E_REQUIRES_ADMIN` / `E_PROTECTED_PATH`)",
-        "30": "Invalid CLI argument, expired/tampered plan, or config schema violation (`E_INVALID_CONFIG`)"
+        "20": "Missing elevated privilege or protected path blocked (`E_REQUIRES_ADMIN` / `E_PROTECTED_PATH`)",
+        "30": "Invalid CLI argument, expired/tampered plan, or config schema violation (`E_INVALID_CONFIG`)",
+        "130": "Cooperative cancellation (`Ctrl+C` / `notifications/cancelled`)"
     })
 }
 
@@ -20,11 +21,13 @@ pub fn canonical_exit_codes_json() -> Value {
 pub fn canonical_error_envelope_schema_json() -> Value {
     json!({
         "ok": false,
-        "exitCode": "i32 (1|20|30; 10 for CLI verdict/contract failures)",
+        "exitCode": "i32 (1|20|30|130; 10 for CLI verdict/contract failures)",
         "errorCode": "string",
         "message": "string",
         "retryable": "bool",
-        "hint": "string"
+        "hint": "string",
+        "traceId": "string (32-char W3C trace id)",
+        "opId": "string (operation span id)"
     })
 }
 

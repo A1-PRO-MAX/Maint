@@ -3,6 +3,8 @@ use super::{
     ALL_MCP_CLUSTERS, MAX_MCP_RESPONSE_BYTES, MAX_MCP_STDIO_LINE_BYTES, SUPPORTED_MCP_VERSIONS,
 };
 use maint_core::error::MaintErrorEnvelope;
+use maint_core::exec_ctx::ExecutionContext;
+use maint_core::json_val::rpc_err_with_data;
 use maint_core::redaction::redact_text_cow;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -249,9 +251,22 @@ pub fn filter_mcp_tools_ref(
         if compact && let Some(obj) = item.as_object() {
             let mut compact_obj = serde_json::Map::with_capacity(obj.len());
             for (k, v) in obj {
-                if k != "inputSchema" && k != "outputSchema" {
+                if k == "inputSchema" {
+                    compact_obj.insert(k.clone(), json!({ "type": "object" }));
+                } else if k != "outputSchema" {
                     compact_obj.insert(k.clone(), v.clone());
                 }
+            }
+            if let Some(meta) = compact_obj
+                .entry("_meta".to_owned())
+                .or_insert_with(|| json!({}))
+                .as_object_mut()
+            {
+                meta.insert("compactSchema".to_owned(), Value::Bool(true));
+                meta.insert(
+                    "schemaUri".to_owned(),
+                    Value::String("maint://protocol/catalog".to_owned()),
+                );
             }
             out.push(Value::Object(compact_obj));
             continue;
@@ -289,21 +304,106 @@ pub fn filter_mcp_tools(
             }
         }
         if compact && let Some(obj) = item.as_object_mut() {
-            obj.remove("inputSchema");
+            obj.insert("inputSchema".to_owned(), json!({ "type": "object" }));
             obj.remove("outputSchema");
+            if let Some(meta) = obj
+                .entry("_meta".to_owned())
+                .or_insert_with(|| json!({}))
+                .as_object_mut()
+            {
+                meta.insert("compactSchema".to_owned(), Value::Bool(true));
+                meta.insert(
+                    "schemaUri".to_owned(),
+                    Value::String("maint://protocol/catalog".to_owned()),
+                );
+            }
         }
         out.push(item);
     }
     Ok(Value::Array(out))
 }
 
+/// Build a JSON-RPC 2.0 protocol error carrying structured machine-readable `error.data`
+/// (`errorCode`, `exitCode`, `retryable`, `hint`, `traceId`, `opId`) for agent recovery.
+#[must_use]
+pub fn build_rpc_protocol_err(
+    id: Value,
+    code: i64,
+    message: &str,
+    ctx: &ExecutionContext<'_>,
+) -> Value {
+    let clean_msg = redact_text_cow(message);
+    let (error_code, exit_code, retryable, hint) = match code {
+        -32700 => (
+            "E_RPC_PARSE",
+            30,
+            false,
+            "Verify valid UTF-8 JSON-RPC 2.0 syntax.",
+        ),
+        -32600 => (
+            "E_RPC_INVALID_REQUEST",
+            30,
+            false,
+            "Include jsonrpc='2.0' and a non-empty method field.",
+        ),
+        -32601 => (
+            "E_RPC_METHOD_NOT_FOUND",
+            30,
+            false,
+            "Call `server/discover` or `initialize` to inspect supported methods and extensions.",
+        ),
+        -32602 => (
+            "E_INVALID_ARGS",
+            30,
+            false,
+            "Inspect the tool or method schema via `tools/list` or `maint://protocol/catalog`.",
+        ),
+        -32002 => (
+            "E_RESOURCE_NOT_FOUND",
+            30,
+            false,
+            "List available URIs via `resources/list` or `resources/templates/list`.",
+        ),
+        -32003 => (
+            "E_CANCELLED",
+            130,
+            true,
+            "Operation was cooperatively cancelled; retry when ready.",
+        ),
+        _ => (
+            "E_RPC_INTERNAL",
+            1,
+            false,
+            "Inspect runtime logs via `maint_telemetry(kind='logs')`.",
+        ),
+    };
+    rpc_err_with_data(
+        id,
+        code,
+        clean_msg.as_ref(),
+        json!({
+            "errorCode": error_code,
+            "exitCode": exit_code,
+            "retryable": retryable,
+            "hint": hint,
+            "traceId": ctx.trace_id,
+            "opId": ctx.op_id,
+        }),
+    )
+}
+
 /// Format a successful MCP `tools/call` result with payload bounding, optional `resource_link`, and `structuredContent`.
 #[must_use]
 pub fn format_mcp_tool_call_ok(
-    raw_payload: Value,
+    mut raw_payload: Value,
     link_info: Option<(&str, &str)>,
     timestamp_iso: &str,
 ) -> Value {
+    if let Some(obj) = raw_payload.as_object_mut() {
+        obj.entry("ok".to_owned()).or_insert(Value::Bool(true));
+    } else {
+        raw_payload = json!({ "ok": true, "value": raw_payload });
+    }
     let (payload, _trunc) = bound_mcp_response_payload(
         raw_payload,
         MAX_MCP_RESPONSE_BYTES,

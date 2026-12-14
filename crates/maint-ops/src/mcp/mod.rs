@@ -5,6 +5,7 @@ use crate::config::{
     ConfigTargetKind, config_domains, config_get, config_inventory, config_patch_or_set,
     config_reset_overlay, config_schema_summary, resolve_target_and_domain,
 };
+use crate::services::trigger_daemon_reload_and_verify;
 use crate::tasks::{
     TaskControlOp, run_task_control, run_task_register_scoped, run_task_unregister_scoped,
     run_tasks_install_with_opts, run_tasks_status_filtered, run_tasks_uninstall_with_opts,
@@ -71,7 +72,6 @@ use maint_sessions::catalog::{
 use maint_sessions::usage_ledger::{
     IngestStats, build_token_analytics, open_ledger_readonly, usage_ledger_db_path,
 };
-use maint_win32::trigger_daemon_reload_and_verify;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -201,6 +201,18 @@ impl McpExposureContext {
 }
 
 pub static MCP_SESSION_LOG_RANK: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(3);
+/// Bitmask of negotiated MCP client capabilities (`bit 0 = elicitation`, `bit 1 = sampling`, `bit 2 = roots`).
+pub static MCP_CLIENT_CAPS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+#[must_use]
+pub fn current_mcp_log_rank() -> u8 {
+    MCP_SESSION_LOG_RANK.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+#[must_use]
+pub fn mcp_client_supports_elicitation() -> bool {
+    (MCP_CLIENT_CAPS.load(std::sync::atomic::Ordering::Relaxed) & 0b001) != 0
+}
 
 #[must_use]
 pub fn mcp_log_level_rank(raw: &str) -> u8 {
@@ -658,6 +670,20 @@ impl McpBackendEngine for McpControlBackend<'_> {
         })
     }
 
+    fn capture_client_capabilities(&mut self, caps: &Value) {
+        let mut mask = 0u8;
+        if caps.get("elicitation").is_some() {
+            mask |= 0b001;
+        }
+        if caps.get("sampling").is_some() {
+            mask |= 0b010;
+        }
+        if caps.get("roots").is_some() {
+            mask |= 0b100;
+        }
+        MCP_CLIENT_CAPS.store(mask, std::sync::atomic::Ordering::Relaxed);
+    }
+
     fn set_log_level(&mut self, level: &str) -> std::result::Result<(), (i64, String)> {
         if !SUPPORTED_MCP_LOG_LEVELS.contains(&level) {
             return Err((-32602, format!("unsupported logging level `{level}`")));
@@ -730,13 +756,66 @@ impl McpBackendEngine for McpControlBackend<'_> {
 
     fn complete(
         &mut self,
-        _ref_obj: &Value,
+        ref_obj: &Value,
         arg_name: &str,
         arg_value: &str,
     ) -> std::result::Result<Value, (i64, String)> {
         let prefix = arg_value.trim().to_ascii_lowercase();
-        let mut candidates: Vec<String> = match arg_name.trim() {
-            "target" => vec![
+        let ref_type = ref_obj.get("type").and_then(Value::as_str).unwrap_or("");
+        let ref_name = if ref_type == "ref/resource" {
+            ref_obj.get("uri")
+        } else {
+            ref_obj.get("name")
+        }
+        .and_then(Value::as_str)
+        .unwrap_or("");
+        let mut candidates: Vec<String> = match (ref_type, arg_name.trim()) {
+            ("ref/resource", "scope") => vec!["all", "core", "third_party"]
+                .into_iter()
+                .map(ToOwned::to_owned)
+                .collect(),
+            ("ref/resource", "window") | (_, "window") => vec![
+                "rolling_24h",
+                "rolling_7d",
+                "rolling_14d",
+                "rolling_30d",
+                "calendar_week",
+            ]
+            .into_iter()
+            .map(ToOwned::to_owned)
+            .collect(),
+            (_, "bucket") => vec!["auto", "hour", "day"]
+                .into_iter()
+                .map(ToOwned::to_owned)
+                .collect(),
+            (_, "preset") => if ref_name.contains("disk") || ref_name.contains("storage") {
+                vec!["read_only", "silent_hygiene", "dev_aggressive"]
+            } else {
+                vec![
+                    "neutral",
+                    "auto_proxy",
+                    "local_ports",
+                    "proxypair_doh",
+                    "read_only",
+                    "silent_hygiene",
+                    "dev_aggressive",
+                    "balanced_hygiene",
+                    "full_lifecycle_vault",
+                ]
+            }
+            .into_iter()
+            .map(ToOwned::to_owned)
+            .collect(),
+            (_, "stackId") => {
+                let net = maint_core::config_plane::global_config_plane_pool()
+                    .snapshot_for(self.main_dir)
+                    .map(|s| std::sync::Arc::clone(&s.network))
+                    .unwrap_or_else(|_| {
+                        std::sync::Arc::new(maint_core::config::NetworkConfig::default())
+                    });
+                net.stacks.stacks.iter().map(|s| s.id.clone()).collect()
+            }
+            (_, "target") => vec![
                 "policy",
                 "network",
                 "observability",
@@ -751,7 +830,7 @@ impl McpBackendEngine for McpControlBackend<'_> {
             .into_iter()
             .map(ToOwned::to_owned)
             .collect(),
-            "domain" => vec![
+            (_, "domain") => vec![
                 "core_host",
                 "storage_gc",
                 "network",
@@ -764,11 +843,11 @@ impl McpBackendEngine for McpControlBackend<'_> {
             .into_iter()
             .map(ToOwned::to_owned)
             .collect(),
-            "kind" => vec!["logs", "memcache", "gc", "sessions", "digest"]
+            (_, "kind") => vec!["logs", "memcache", "gc", "sessions", "digest"]
                 .into_iter()
                 .map(ToOwned::to_owned)
                 .collect(),
-            "section" => vec![
+            (_, "section") => vec![
                 "summary",
                 "agent",
                 "trace",
@@ -782,11 +861,11 @@ impl McpBackendEngine for McpControlBackend<'_> {
             .into_iter()
             .map(ToOwned::to_owned)
             .collect(),
-            "scope" => vec!["Quick", "Full", "Security", "Network", "Context"]
+            (_, "scope") => vec!["Quick", "Full", "Security", "Network", "Context"]
                 .into_iter()
                 .map(ToOwned::to_owned)
                 .collect(),
-            "component" => vec![
+            (_, "component") => vec![
                 "audit",
                 "governor",
                 "autogc",
@@ -799,7 +878,7 @@ impl McpBackendEngine for McpControlBackend<'_> {
             .into_iter()
             .map(ToOwned::to_owned)
             .collect(),
-            "id" => {
+            (_, "id") => {
                 let pol = cached_policy_or_default(self.main_dir);
                 let mut ids: Vec<String> = pol
                     .companion_supervisors

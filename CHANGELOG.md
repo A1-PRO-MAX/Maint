@@ -7,6 +7,17 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [3.6.0] - 2026-12-14
+
+### Security, Protocol & Agent Bus Standardization
+- **Transport-Agnostic Agent Bus & MCP `2026-07-28` / `2025-11-25` Alignment (`maint-protocol`, `maint-bus`, `maint-ops`, `maint-cli`)**:
+  - Added [`maint_protocol::transport`] (`AgentMessageChannel`, `AgentWireFrame`, `TransportDescriptor`, `MemoryAgentChannel`, `serve_channel_sync`), decoupling the MCP 2.0 protocol engine from Stdio, TCP/HTTP, Named Pipe, Unix Socket, and future custom Rust-OS IPC channels.
+  - Upgraded `SUPPORTED_MCP_VERSIONS` to `["2026-07-28", "2025-11-25", "2025-06-18"]`, implemented `server/discover`, catalog `_meta.{ttlMs, cacheScope}` cache hints, `MCP_TASKS_EXTENSION_ID` (`io.modelcontextprotocol/tasks`), structured JSON-RPC `error.data` (`errorCode`, `exitCode`, `retryable`, `hint`, `traceId`, `opId`), guaranteed `ok` in `structuredContent`, fixed `compact=true` schema validity, corrected tool `annotations` & Open Bus `taskSupport`, and unified `OPEN_BUS_DISCOVERY_MCP_RESOURCES` 1:1 with `canonical_open_bus_resource_uris()` (fixing `protocol_interop_e2e.rs` discovery route/resource assertions).
+  - Hardened `maint-bus` Streamable HTTP: fixed `is_loopback_origin` authority boundary guard against `http://localhost.attacker.tld` CORS/DNS-rebinding bypass (`403 Forbidden`), enforced `Mcp-Session-Id` lifecycle (`initialize` -> `DELETE` -> `404 Not Found`), echoed negotiated `Mcp-Protocol-Version` dynamically, separated `GET /mcp` JSON-RPC `event: message` SSE from `/v1/telemetry/stream` CloudEvents, fixed `POST /mcp` `event: message` + monotonic `id:` + bounded `Last-Event-ID` replay + chunked body decoding + `notifications/cancelled`, added `GET /.well-known/mcp.json` & `GET /.well-known/agent-card.json`, and enriched `/v1/telemetry/openapi.json` (`application/openapi+json`) with full schemas, parameters, and `bearerAuth`.
+  - Upgraded `maint mcp-serve` to a bounded 4-worker concurrent Stdio dispatch pool (preventing slow calls from blocking `ping`/`tasks/get`/`resources/read`), removed duplicate synthetic progress frames, emitted `notifications/message` honoring `MCP_SESSION_LOG_RANK`, activated `capture_client_capabilities` (`elicitation`/`sampling`/`roots`), upgraded ref-aware `completion/complete`, expanded `OPERATION_REGISTRY` SSOT (removing duplicate tier tables in `maint-cli/src/protocol.rs`), routed all `crates/maint-ops/src/mcp/` Win32 calls through `maint_ops::services`, and enforced `.ast-grep/rules/no-mcp-bypass-services.yml`.
+- **CI Formal Proof & Hot-Path I/O Fixes (`maint-core`, `maint-sessions`)**:
+  - Exposed `maint_core::logging::storm_guard` as `pub(crate)` fixing Linux Kani `E0603` in `formal_proofs.rs`, and optimized `write_distilled_gz` / `read_distilled_gz` to single-write in-memory gzip + `sync_data` + `from_slice` decoding.
+
 ## [3.5.0] - 2026-12-14
 
 ### Added & Hardened

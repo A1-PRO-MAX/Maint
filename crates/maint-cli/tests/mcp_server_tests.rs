@@ -1281,7 +1281,7 @@ fn mcp_v2025_protocol_negotiation_validation_and_parity_work() {
             .as_ref()
             .and_then(|v| v.pointer("/result/protocolVersion"))
             .and_then(Value::as_str),
-        Some("2025-11-25")
+        Some("2026-07-28")
     );
 
     // logging/setLevel validation
@@ -2441,7 +2441,11 @@ fn mcp_cluster_ssot_parity_and_bounded_stdio_line() {
         .map(Vec::as_slice)
         .unwrap_or(&[]);
     assert_eq!(obs_tools.len(), 1);
-    assert!(obs_tools.iter().all(|t| t.get("inputSchema").is_none()));
+    assert!(obs_tools.iter().all(|t| {
+        t.get("inputSchema") == Some(&json!({ "type": "object" }))
+            && t.pointer("/_meta/compactSchema").and_then(Value::as_bool) == Some(true)
+            && t.get("outputSchema").is_none()
+    }));
 
     let probe_obs = handle_jsonrpc_value_with_profile(
         &json!({

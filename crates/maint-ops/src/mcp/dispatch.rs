@@ -133,13 +133,13 @@ struct ReleasesArgs {
 }
 
 fn exec_path_collisions(a: PathCollisionsArgs) -> std::result::Result<Value, DispatchErr> {
-    serialize_tool_result(maint_win32::sys_info::scan_path_executable_collisions(
+    serialize_tool_result(crate::services::scan_path_executable_collisions(
         a.max_groups.unwrap_or(20),
     ))
 }
 
 fn exec_eventlog(a: EventLogArgs) -> std::result::Result<Value, DispatchErr> {
-    serialize_tool_result(maint_win32::sys_info::query_recent_system_events(
+    serialize_tool_result(crate::services::query_recent_system_events(
         a.hours.unwrap_or(168),
         20,
     ))
