@@ -791,7 +791,8 @@ mod tests {
             hp.policy_local(),
             home.join("config").join("policy.local.json")
         );
-        assert_eq!(hp.maint_exe(), home.join("bin").join("maint.exe"));
+        let expected_maint = format!("maint{}", crate::platform_ports().identity.exe_suffix);
+        assert_eq!(hp.maint_exe(), home.join("bin").join(expected_maint));
         assert_eq!(
             hp.deployments_ledger(),
             home.join("releases").join("deployments.jsonl")
