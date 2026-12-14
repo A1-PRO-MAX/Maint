@@ -1,7 +1,7 @@
 use super::analytics::get_maint_mem_cache_analytics;
 use super::types::{BuiltMemCacheReport, McInsight};
 use maint_core::error::Result;
-use maint_core::sync::write_atomic_utf8;
+use maint_core::sync::write_atomic_utf8_no_sync;
 use serde_json::{Map, Value, json};
 use std::fmt::Write as _;
 use std::path::Path;
@@ -36,7 +36,7 @@ pub fn build_maint_mem_cache_report(
     }
     let json_path = outp.memcache_trend_latest();
     let md_path = outp.memcache_trend_latest_md();
-    write_atomic_utf8(&json_path, &serde_json::to_string(&analytics)?)?;
+    write_atomic_utf8_no_sync(&json_path, &serde_json::to_string(&analytics)?)?;
 
     let s = &analytics.summary;
     let sl = &analytics.slopes;
@@ -330,7 +330,7 @@ pub fn build_maint_mem_cache_report(
         json_path.display(),
         rep_dir.display()
     );
-    write_atomic_utf8(&md_path, &md)?;
+    write_atomic_utf8_no_sync(&md_path, &md)?;
 
     Ok(BuiltMemCacheReport {
         analytics,

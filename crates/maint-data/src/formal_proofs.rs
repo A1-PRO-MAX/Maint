@@ -79,7 +79,12 @@ mod dst_tests {
         let ring = LkgRingStore::<SimConfigDoc>::in_dir(PathBuf::from("/sim/lkg"), "policy", 3);
         let atomic = AtomicJsonStore::<SimConfigDoc>::new(PathBuf::from("/sim/state/doc.json"));
 
-        for seed in 1..=200_u64 {
+        #[cfg(miri)]
+        const MAX_SEEDS: u64 = 6;
+        #[cfg(not(miri))]
+        const MAX_SEEDS: u64 = 200;
+
+        for seed in 1..=MAX_SEEDS {
             // Seed clean baseline v1 first, then apply hostile crash/torn-write schedule.
             let fs = FaultInjectFs::new(FaultSchedule {
                 seed,

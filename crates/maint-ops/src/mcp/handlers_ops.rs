@@ -319,7 +319,8 @@ pub(super) fn handle_remediate_action(
                 MaintError::InvalidConfig(format!(
                     "maint_remediate({action}) requires full-scanners platform adapter (active platform: `{}`)",
                     maint_core::platform_ports().identity.id
-                )),
+                ))
+                .into(),
             ))))
         }
         #[cfg(windows)]

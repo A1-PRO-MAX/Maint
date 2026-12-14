@@ -10,7 +10,7 @@ use maint_core::logging::{
     AppendComponentLogOpts, LogLevel, MaintEvent, append_rotating_component_lines_with,
 };
 use maint_core::math::round_n;
-use maint_core::sync::write_atomic_utf8;
+use maint_core::sync::write_atomic_utf8_no_sync;
 use maint_win32::filesystem_ntfs::VolumeSpaceInfo;
 use maint_win32::memory_pdh::{CpuHwInfo, MemCacheDelta, OsMemoryQuick};
 use maint_win32::nvml::NvidiaTelemetry;
@@ -524,7 +524,7 @@ pub(super) fn finalize_and_write_audit_report(inp: AuditReportInput<'_>) -> Resu
         "audit-{}.md",
         maint_core::format_utc_compact_iso(now_utc)
     ));
-    write_atomic_utf8(&rep_json_path, &serde_json::to_string(&report_val)?)?;
+    write_atomic_utf8_no_sync(&rep_json_path, &serde_json::to_string(&report_val)?)?;
 
     let mut md = vec![
         format!("# 系统维护巡检报告 ({} · {})", opts.scope.as_str(), now_iso),
@@ -567,8 +567,8 @@ pub(super) fn finalize_and_write_audit_report(inp: AuditReportInput<'_>) -> Resu
         ));
     }
     let md_txt = format!("{}\n", md.join("\n"));
-    write_atomic_utf8(&rep_md_path, &md_txt)?;
-    write_atomic_utf8(&snap_md_path, &md_txt)?;
+    write_atomic_utf8_no_sync(&rep_md_path, &md_txt)?;
+    write_atomic_utf8_no_sync(&snap_md_path, &md_txt)?;
 
     let audit_log_line = format!(
         "{now_iso} scope={} verdict={verdict} pass={pass_cnt}/{tot_cnt} cFree={c_free} mem={}G",

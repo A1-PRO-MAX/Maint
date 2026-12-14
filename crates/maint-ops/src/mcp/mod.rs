@@ -21,7 +21,6 @@ use maint_core::config::{
     expand_env_vars, local_overlay_path,
 };
 use maint_core::error::{MaintError, MaintErrorEnvelope};
-#[cfg(windows)]
 use maint_core::platform_dto::{AuditScope, PlanTarget};
 use maint_core::rules::{
     AutoGcPathRuleSpec, RecognitionZoneSpec, RegisteredRuleSpec, RuleMatcherSpec,

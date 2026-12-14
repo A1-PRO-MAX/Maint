@@ -779,7 +779,8 @@ fn dispatch_tool_call_inner(
                             MaintError::InvalidConfig(
                                 "maint_remediate(plan) requires full-scanners platform adapter"
                                     .to_owned(),
-                            ),
+                            )
+                            .into(),
                         ))))
                     }
                 }
@@ -810,11 +811,12 @@ fn dispatch_tool_call_inner(
                     {
                         let _ = (plan_path, dry_run, approve);
                         Err(DispatchErr::Tool(ToolRpcErr::new(map_error_envelope(
-                        MaintError::InvalidConfig(
-                            "maint_remediate(apply_plan) requires full-scanners platform adapter"
-                                .to_owned(),
-                        ),
-                    ))))
+                            MaintError::InvalidConfig(
+                                "maint_remediate(apply_plan) requires full-scanners platform adapter"
+                                    .to_owned(),
+                            )
+                            .into(),
+                        ))))
                     }
                 }
                 "rollback_plan" => {
@@ -838,11 +840,12 @@ fn dispatch_tool_call_inner(
                     {
                         let _ = (plan_path, dry_run);
                         Err(DispatchErr::Tool(ToolRpcErr::new(map_error_envelope(
-                        MaintError::InvalidConfig(
-                            "maint_remediate(rollback_plan) requires full-scanners platform adapter"
-                                .to_owned(),
-                        ),
-                    ))))
+                            MaintError::InvalidConfig(
+                                "maint_remediate(rollback_plan) requires full-scanners platform adapter"
+                                    .to_owned(),
+                            )
+                            .into(),
+                        ))))
                     }
                 }
                 "purge_quarantine" => {
@@ -882,11 +885,12 @@ fn dispatch_tool_call_inner(
                     {
                         let _ = (ttl_days, eff_dry);
                         Err(DispatchErr::Tool(ToolRpcErr::new(map_error_envelope(
-                        MaintError::InvalidConfig(
-                            "maint_remediate(purge_quarantine) requires full-scanners platform adapter"
-                                .to_owned(),
-                        ),
-                    ))))
+                            MaintError::InvalidConfig(
+                                "maint_remediate(purge_quarantine) requires full-scanners platform adapter"
+                                    .to_owned(),
+                            )
+                            .into(),
+                        ))))
                     }
                 }
                 "autogc" | "clean" | "dedup" | "governor" | "distill" => {

@@ -2,7 +2,7 @@ use super::analytics::get_maint_gc_analytics;
 use super::ledger_io::gc_ledger_path;
 use super::types::BuiltGcTrendReport;
 use maint_core::error::Result;
-use maint_core::sync::write_atomic_utf8;
+use maint_core::sync::write_atomic_utf8_no_sync;
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -27,7 +27,7 @@ pub fn build_maint_gc_trend_report(
     let json_path = outp.gc_trend_latest_json();
     let md_path = outp.gc_trend_latest_md();
     let ledger_path = gc_ledger_path(out_dir);
-    write_atomic_utf8(&json_path, &serde_json::to_string(&analytics)?)?;
+    write_atomic_utf8_no_sync(&json_path, &serde_json::to_string(&analytics)?)?;
 
     let s = &analytics.summary;
     let mut md = Vec::new();
@@ -236,7 +236,7 @@ pub fn build_maint_gc_trend_report(
         json_path.display(),
         ledger_path.display()
     ));
-    write_atomic_utf8(&md_path, &format!("{}\n", md.join("\n")))?;
+    write_atomic_utf8_no_sync(&md_path, &format!("{}\n", md.join("\n")))?;
 
     Ok(BuiltGcTrendReport {
         analytics,
