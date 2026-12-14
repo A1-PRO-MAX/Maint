@@ -1,6 +1,7 @@
 //! Host runtime bootstrap and platform/session orchestration services owned by `maint-ops`
 //! so transport frontends (`maint-cli`) never import `maint-win32` or `maint-sessions` directly.
 
+#[cfg(windows)]
 use crate::agent_ops::resolve_setup_dir;
 use maint_core::config::{NetworkConfig, Policy};
 use maint_core::error::{MaintError, Result};

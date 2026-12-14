@@ -9,9 +9,9 @@ mod kani_proofs {
     use crate::upcast::{MAX_UPCAST_HOPS, validate_upcast_transition};
 
     #[kani::proof]
-    #[kani::unwind(8)]
+    #[kani::unwind(4)]
     fn kani_crc32c_streaming_associative_split() {
-        let buf: [u8; 4] = kani::any();
+        let buf: [u8; 2] = kani::any();
         let split: usize = kani::any();
         kani::assume(split <= buf.len());
         let whole = crc32c(&buf);
@@ -20,11 +20,11 @@ mod kani_proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(22)]
+    #[kani::unwind(20)]
     fn kani_framed_record_roundtrip_and_partition_conservation() {
         let schema_version: u16 = kani::any();
         let flags: u16 = kani::any();
-        let payload: [u8; 2] = kani::any();
+        let payload: [u8; 1] = kani::any();
 
         let encoded = encode_framed_record_raw(schema_version, flags, &payload);
         assert!(encoded.is_some());

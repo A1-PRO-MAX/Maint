@@ -766,7 +766,6 @@ fn dispatch_tool_call_inner(
                     #[cfg(not(windows))]
                     {
                         let _ = (
-                            format!("{a:?}"),
                             tgt,
                             cats,
                             reclaim_cats,
@@ -774,6 +773,9 @@ fn dispatch_tool_call_inner(
                             summary_only,
                             max_steps,
                             default_temp_days,
+                            a.include_cold_seal,
+                            a.dedup_min_kb,
+                            a.dedup_mode,
                         );
                         Err(DispatchErr::Tool(ToolRpcErr::new(map_error_envelope(
                             MaintError::InvalidConfig(
