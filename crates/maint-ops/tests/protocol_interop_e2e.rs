@@ -1,3 +1,5 @@
+#![cfg(windows)]
+
 use maint_bus::{build_open_bus_discovery_payload, dispatch_open_bus_mcp_in_dirs};
 use maint_core::capabilities::{ProbeSnapshot, build_capability_registry, init_maint_home};
 use maint_core::config::TelemetryDigestCfg;

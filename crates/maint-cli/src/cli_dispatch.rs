@@ -812,8 +812,9 @@ fn cmd_companion_dispatch(
 #[cfg(not(windows))]
 fn cmd_autogc_dispatch(
     args: crate::cli_args::AutogcCliArgs,
-    _rc: &CmdRunCtx<'_>,
+    rc: &CmdRunCtx<'_>,
 ) -> anyhow::Result<i32> {
+    let _ = (rc.out_dir_override, rc.home);
     let crate::cli_args::AutogcCliArgs {
         all_safe,
         auto_safe_tier1,
