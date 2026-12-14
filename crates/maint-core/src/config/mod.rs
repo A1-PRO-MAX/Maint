@@ -162,10 +162,10 @@ fn lookup_env_ci(target: &str) -> Option<String> {
     #[cfg(not(windows))]
     {
         for (k, v) in std::env::vars_os() {
-            if let Some(ks) = k.to_str() {
-                if ks.eq_ignore_ascii_case(target) {
-                    return Some(v.to_string_lossy().into_owned());
-                }
+            if let Some(ks) = k.to_str()
+                && ks.eq_ignore_ascii_case(target)
+            {
+                return Some(v.to_string_lossy().into_owned());
             }
         }
         None

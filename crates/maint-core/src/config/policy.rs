@@ -1,7 +1,6 @@
 use crate::config::prefix_trie::PathPrefixTrie;
 use crate::config::{
-    DEFAULT_OUT_DIR, expand_env_vars, normalize_win_path, or_pos_f64, or_pos_u32, or_pos_u64,
-    or_pos_usize,
+    expand_env_vars, normalize_win_path, or_pos_f64, or_pos_u32, or_pos_u64, or_pos_usize,
 };
 use crate::error::{MaintError, Result};
 use crate::rules::{
@@ -1054,7 +1053,7 @@ impl Policy {
         if self.output_dir.trim().is_empty() {
             #[cfg(windows)]
             {
-                return PathBuf::from(expand_env_vars(DEFAULT_OUT_DIR));
+                return PathBuf::from(expand_env_vars(crate::config::DEFAULT_OUT_DIR));
             }
             #[cfg(not(windows))]
             {
