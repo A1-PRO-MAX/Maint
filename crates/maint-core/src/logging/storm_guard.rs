@@ -10,7 +10,7 @@ struct StormSlot {
 
 #[derive(Default)]
 pub(crate) struct LogStormGuard {
-    /// Sorted by `key` for deterministic O(log N) lookup, compact memory, and Kani-verifiable bounds.
+    /// Compact flat slot buffer with O(1) `swap_remove` eviction (zero `memmove`, Kani-friendly).
     slots: Vec<StormSlot>,
     seq: u64,
 }
@@ -60,8 +60,7 @@ impl LogStormGuard {
         }
         self.seq = self.seq.saturating_add(1);
         let seq = self.seq;
-        if let Ok(idx) = self.slots.binary_search_by_key(&key, |s| s.key) {
-            let slot = &mut self.slots[idx];
+        if let Some(slot) = self.slots.iter_mut().find(|s| s.key == key) {
             slot.last_seen_seq = seq;
             if now_secs.saturating_sub(slot.window_start_secs) < window_secs {
                 slot.suppressed = slot.suppressed.saturating_add(1);
@@ -74,35 +73,35 @@ impl LogStormGuard {
         }
         let cap = max_slots.clamp(1, 1024);
         if self.slots.len() >= cap {
-            self.slots
-                .retain(|v| now_secs.saturating_sub(v.window_start_secs) < window_secs);
-            // LRU eviction of oldest-seen entry instead of clearing the entire active window map.
+            let mut i = 0;
+            while i < self.slots.len() {
+                if now_secs.saturating_sub(self.slots[i].window_start_secs) >= window_secs {
+                    self.slots.swap_remove(i);
+                } else {
+                    i += 1;
+                }
+            }
+            // LRU eviction of oldest-seen entry without shifting remaining slots.
             while self.slots.len() >= cap {
-                let oldest = self
-                    .slots
-                    .iter()
-                    .enumerate()
-                    .min_by_key(|(_, v)| v.last_seen_seq)
-                    .map(|(idx, _)| idx);
-                let Some(victim_idx) = oldest else {
-                    break;
-                };
-                self.slots.remove(victim_idx);
+                let mut victim_idx = 0;
+                let mut oldest_seq = self.slots[0].last_seen_seq;
+                let mut j = 1;
+                while j < self.slots.len() {
+                    if self.slots[j].last_seen_seq < oldest_seq {
+                        oldest_seq = self.slots[j].last_seen_seq;
+                        victim_idx = j;
+                    }
+                    j += 1;
+                }
+                self.slots.swap_remove(victim_idx);
             }
         }
-        let insert_idx = self
-            .slots
-            .binary_search_by_key(&key, |s| s.key)
-            .unwrap_or_else(|pos| pos);
-        self.slots.insert(
-            insert_idx,
-            StormSlot {
-                key,
-                window_start_secs: now_secs,
-                last_seen_seq: seq,
-                suppressed: 0,
-            },
-        );
+        self.slots.push(StormSlot {
+            key,
+            window_start_secs: now_secs,
+            last_seen_seq: seq,
+            suppressed: 0,
+        });
         (true, None)
     }
 
@@ -146,8 +145,8 @@ mod tests {
         let (allow_new, _) = g.check(9, 60, 8);
         assert!(allow_new);
         assert_eq!(g.len(), 8);
-        assert!(g.slots.binary_search_by_key(&1, |s| s.key).is_err());
-        assert!(g.slots.binary_search_by_key(&8, |s| s.key).is_ok());
+        assert!(!g.slots.iter().any(|s| s.key == 1));
+        assert!(g.slots.iter().any(|s| s.key == 8));
         assert_eq!(g.check(8, 60, 8), (false, None));
 
         let mut det = LogStormGuard::new();

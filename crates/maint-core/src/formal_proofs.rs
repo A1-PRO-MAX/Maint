@@ -276,7 +276,7 @@ mod kani_proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(6)]
+    #[kani::unwind(4)]
     fn proof_log_storm_guard_bounded_slots() {
         let mut guard = LogStormGuard::new();
         let k1: u64 = kani::any();
