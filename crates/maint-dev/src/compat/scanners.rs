@@ -766,9 +766,10 @@ pub(super) fn scan_file_contents(
                 });
             }
 
-            // T11b: Forbid raw `std::process::Command::new` / shell spawns outside `maint-win32`, `maint-cli`, and `maint-dev`.
+            // T11b: Forbid raw `std::process::Command::new` / shell spawns outside PAL default (`pal.rs`), OS adapters (`maint-win32`, `maint-posix`), `maint-cli`, and `maint-dev`.
             if !in_test_scope
                 && !is_bench_file(rel)
+                && rel != "crates/maint-core/src/pal.rs"
                 && (rel.starts_with("crates/maint-core/src/")
                     || rel.starts_with("crates/maint-protocol/src/")
                     || rel.starts_with("crates/maint-sessions/src/")
@@ -1413,6 +1414,23 @@ fn audit_crate_manifest_isolation(rel: &str, lines: &[&str], acc: &mut ScanAccum
                 "tempfile",
                 "PROD_TEST_DEP_LEAK",
                 "maint-primitives production [dependencies] must never include tempfile.",
+            ),
+        ],
+        "crates/maint-posix/Cargo.toml" => &[
+            (
+                "windows =",
+                "POSIX_OS_BOUNDARY_BREACH",
+                "maint-posix must never depend on Windows crates.",
+            ),
+            (
+                "windows-sys",
+                "POSIX_OS_BOUNDARY_BREACH",
+                "maint-posix must never depend on windows-sys.",
+            ),
+            (
+                "maint-win32",
+                "POSIX_OS_BOUNDARY_BREACH",
+                "maint-posix must never depend on maint-win32.",
             ),
         ],
         "crates/maint-data/Cargo.toml" => &[

@@ -442,6 +442,7 @@ const CORE_RUNTIME_CRATES: &[&str] = &[
     "maint-governance",
     "maint-protocol",
     "maint-win32",
+    "maint-posix",
     "maint-sessions",
     "maint-observe",
     "maint-bus",

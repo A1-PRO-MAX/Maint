@@ -13,6 +13,7 @@ files:
   - "crates/maintd-user/src/**/*.rs"
   - "crates/maintd-sys/src/**/*.rs"
 ignores:
+  - "crates/maint-core/src/pal.rs"
   - "**/tests.rs"
   - "**/tests/**/*.rs"
 rule:

@@ -1135,8 +1135,9 @@ pub(super) fn handle_http_conn(
             write_json_response(&mut stream, "200 OK", &payload, cors_origin);
         }
         "/v1/runtime/daemons" => {
-            let payload =
-                maint_win32::build_daemon_status_payload(&shared.main_dir, &shared.out_dir);
+            let payload = maint_core::platform_ports()
+                .daemon_control
+                .build_daemon_status_payload(&shared.main_dir, &shared.out_dir);
             write_json_response(&mut stream, "200 OK", &payload, cors_origin);
         }
         "/v1/extensions/topology" => {

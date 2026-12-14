@@ -10,7 +10,6 @@ use maint_observe::telemetry_digest::{
     emit_lifecycle_cloud_event, emit_telemetry_push_event, read_latest_push_seq,
     read_push_stream_since,
 };
-use maint_win32::{TelemetryPipeListener, fill_csprng_bytes};
 use std::collections::VecDeque;
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -205,7 +204,9 @@ fn handle_pipe_inbound_command(
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or("");
             let result_val = match target {
-                "daemons" => maint_win32::build_daemon_status_payload(main_dir, out_dir),
+                "daemons" => maint_core::platform_ports()
+                    .daemon_control
+                    .build_daemon_status_payload(main_dir, out_dir),
                 "capabilities" => maint_observe::facade::build_capabilities_payload(
                     &maint_observe::facade::CapabilitiesInput {
                         main_dir,
@@ -354,7 +355,10 @@ pub(crate) fn read_stream_file_sig(out_dir: &Path) -> Option<(u64, u128)> {
 
 fn generate_boot_bearer_token() -> String {
     let mut entropy = [0u8; 32];
-    if fill_csprng_bytes(&mut entropy) {
+    if maint_core::platform_ports()
+        .entropy
+        .fill_csprng_bytes(&mut entropy)
+    {
         return entropy.iter().map(|b| format!("{b:02x}")).collect();
     }
     let seed = format!(
@@ -704,7 +708,7 @@ fn run_push_bus_loop(shared: Arc<PushRuntimeState>, stop: Arc<AtomicBool>) {
 
     let mut pipe_srv = if cfg.push.named_pipe_enabled {
         let pn = cfg.push.resolved_pipe_name();
-        match TelemetryPipeListener::bind(pn) {
+        match maint_core::platform_ports().ipc_bus.bind(pn) {
             Ok(srv) => {
                 if let Ok(mut p) = shared.live_pipe.write() {
                     *p = Some(pn.to_owned());
@@ -712,7 +716,7 @@ fn run_push_bus_loop(shared: Arc<PushRuntimeState>, stop: Arc<AtomicBool>) {
                 Some(srv)
             }
             Err(e) => {
-                let msg = format!("TelemetryPipeListener bind {pn} failed: {e}");
+                let msg = format!("IpcBusListenerPort bind {pn} failed: {e}");
                 maint_core::logging::append_rotating_component_lines(
                     &OutPaths::new(&shared.out_dir).maintenance_log(),
                     "telemetry_push",
@@ -821,7 +825,7 @@ fn run_push_bus_loop(shared: Arc<PushRuntimeState>, stop: Arc<AtomicBool>) {
         let has_sse = shared.active_sse_clients.load(Ordering::Relaxed) > 0;
         let has_pipe_client = pipe_srv
             .as_ref()
-            .is_some_and(TelemetryPipeListener::is_client_connected);
+            .is_some_and(|srv| srv.is_client_connected());
         let wait_dur = if has_pipe_client {
             Duration::from_millis(500)
         } else if has_sse {

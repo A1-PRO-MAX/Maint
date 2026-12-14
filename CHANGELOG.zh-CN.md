@@ -6,6 +6,16 @@
 
 ## [Unreleased]
 
+## [3.7.0] - 2026-12-14
+
+### 跨系统零写死底座、开放式 PAL 与 `maint-bus` 解耦（Cross-OS Neutrality & Open PAL）
+- **开放 `PlatformIdentity`、`PathStyle`、`PortOutcome<T>` 与 5 大核心基础设施 Port（`maint-primitives`、`maint-core`、`maint-win32`、`maint-posix`）**：
+  - 在 `maint-primitives` 新增开放式 [`PathStyle`] 并升级 `PathTrieArena`，无损支持 Windows 盘符/UNC、POSIX `/` 根与未来自研 Rust OS 自定义 Scheme 路径（如 `sys://...`、`cap://...`）。
+  - 升级 `maint-core` `expand_home_and_env`、`is_shallow_system_root`（同时阻断 Windows、POSIX/macOS 浅层根目录、无子路径 Scheme 根与 `HostPathsPort::protected_system_roots()` 动态保护根），以及 `DigestPushCfg::validate`（经 `validate_open_ipc_endpoint` 兼容 `\\.\pipe\Maint*`、`*.sock` 与开放 IPC URI `pipe://`/`unix://`/`ipc://`/`chan://`/`ring://`）。
+  - 引入开放式 [`PlatformIdentity`]（废除封闭 OS 枚举依赖）、[`PortOutcome<T>`] 与 5 大基础 Port：`EntropyPort`、`IpcBusListenerPort` + `IpcBusListener`、`DaemonControlPort`、`HostPathsPort`、`ProcessSpawnPort`。
+  - **彻底移除 `maint-bus` 对 `maint-win32` 的直接依赖**；收口 `maint-observe`、`maint-remediate` 与 `maint-dev`（14 处 `hidden_command` + 权限/HTTP 直调）回归 `PlatformPorts`，新增 `.ast-grep/rules/no-bypass-pal-ports.yml` 静态防绕过门禁。
+  - 新增 `#![forbid(unsafe_code)]` 的 POSIX 参考适配 Crate **`crates/maint-posix`** 并纳入 16-Crate 工作区与 Linux CI 矩阵；新增 `crates/maint-protocol/tests/custom_rustos_e2e.rs` 验证非 Windows/非 POSIX 虚拟自研 Rust OS 通过零 Socket 内存通道 `chan://mcp` 完整跑通 MCP 2.0 与路径防误删闭环。
+
 ## [3.6.0] - 2026-12-14
 
 ### 安全、协议标准化与 AI Agent 总线升级（Security, Protocol & Agent Bus）

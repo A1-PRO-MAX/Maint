@@ -17,7 +17,7 @@ use maint_win32::ntfs_dedup::{
 };
 use maint_win32::refs_clone::{RefsCloneOutcome, clone_file_extents_refs};
 use maint_win32::usn_journal::{enum_ntfs_mft_arena_with_opts, stat_mft_parent_dirs_batch};
-use maint_win32::{MftEnumOptions, VolumeScanBackend, is_current_process_admin};
+use maint_win32::{MftEnumOptions, VolumeScanBackend};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -597,7 +597,7 @@ pub fn run_dedup_with_sink(
         && !is_refs
         && match opts.scan_backend {
             VolumeScanBackend::MftUsnEnum => true,
-            VolumeScanBackend::Auto => is_drive_root && is_current_process_admin(),
+            VolumeScanBackend::Auto => is_drive_root && maint_core::privilege_port().is_elevated(),
             VolumeScanBackend::WorkstealDirWalk => false,
         };
     let mut scan_backend_used = "worksteal_dir_walk";

@@ -365,6 +365,52 @@ struct PathNode {
     seg: SymId,
 }
 
+/// Open, OS-neutral path formatting & matching semantics (Windows, POSIX, or custom Rust-OS schemes).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PathStyle {
+    pub sep: char,
+    pub alt_sep: Option<char>,
+    pub case_sensitive: bool,
+    pub scheme_aware: bool,
+}
+
+impl PathStyle {
+    pub const WINDOWS: Self = Self {
+        sep: '\\',
+        alt_sep: Some('/'),
+        case_sensitive: false,
+        scheme_aware: false,
+    };
+    pub const POSIX: Self = Self {
+        sep: '/',
+        alt_sep: None,
+        case_sensitive: true,
+        scheme_aware: false,
+    };
+
+    #[must_use]
+    pub const fn custom_scheme(sep: char, case_sensitive: bool) -> Self {
+        Self {
+            sep,
+            alt_sep: None,
+            case_sensitive,
+            scheme_aware: true,
+        }
+    }
+
+    #[must_use]
+    pub const fn native() -> Self {
+        #[cfg(windows)]
+        {
+            Self::WINDOWS
+        }
+        #[cfg(not(windows))]
+        {
+            Self::POSIX
+        }
+    }
+}
+
 /// Prefix-compressed file path arena (`8 B` per path node + deduplicated directory segments).
 #[derive(Debug, Default)]
 pub struct PathTrieArena {
@@ -404,7 +450,8 @@ impl PathTrieArena {
         self.push_path_str(base, &raw)
     }
 
-    /// Zero-`PathBuf` string-slice path insertion under optional `base`, splitting cleanly on separators.
+    /// Zero-`PathBuf` string-slice path insertion under optional `base`, preserving Windows drives,
+    /// UNC roots (`\\server`), POSIX leading `/`, and custom OS scheme roots (`sys://`, `cap://`).
     pub fn push_path_str(&mut self, base: Option<PathNodeId>, raw: &str) -> PathNodeId {
         let trimmed = raw.strip_prefix(r"\\?\").unwrap_or(raw);
         let mut cur = base;
@@ -418,6 +465,21 @@ impl PathTrieArena {
                     Some(self.push_child(cur, part))
                 };
             }
+        } else if let Some((scheme, rest)) = trimmed.split_once("://")
+            && !scheme.is_empty()
+            && scheme
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+        {
+            cur = Some(self.push_child(cur, &format!("{scheme}://")));
+            for part in rest.split(['\\', '/']).filter(|p| !p.is_empty()) {
+                cur = Some(self.push_child(cur, part));
+            }
+        } else if let Some(posix_rest) = trimmed.strip_prefix('/') {
+            cur = Some(self.push_child(cur, "/"));
+            for part in posix_rest.split(['\\', '/']).filter(|p| !p.is_empty()) {
+                cur = Some(self.push_child(cur, part));
+            }
         } else {
             for part in trimmed.split(['\\', '/']).filter(|p| !p.is_empty()) {
                 cur = Some(self.push_child(cur, part));
@@ -426,8 +488,14 @@ impl PathTrieArena {
         cur.unwrap_or_else(|| self.push_child(base, ""))
     }
 
-    /// Materialize the reconstructed Windows path string into caller-owned `out` (`out` cleared first).
-    pub fn materialize_into(&self, id: PathNodeId, out: &mut String, scratch: &mut Vec<SymId>) {
+    /// Materialize the reconstructed path string using an explicit [`PathStyle`] (`out` cleared first).
+    pub fn materialize_into_with_style(
+        &self,
+        id: PathNodeId,
+        style: PathStyle,
+        out: &mut String,
+        scratch: &mut Vec<SymId>,
+    ) {
         out.clear();
         scratch.clear();
         let mut cur = id.0;
@@ -440,15 +508,32 @@ impl PathTrieArena {
             cur = node.parent;
             hops += 1;
         }
+        let first_seg = scratch
+            .last()
+            .map(|sym| self.interner.resolve(*sym))
+            .unwrap_or("");
+        let is_scheme = first_seg.ends_with("://");
+        let is_posix_root = first_seg == "/";
+        let sep = if is_scheme || is_posix_root {
+            '/'
+        } else {
+            style.sep
+        };
         for (i, sym) in scratch.iter().rev().enumerate() {
-            if i > 0 {
-                out.push('\\');
+            let seg = self.interner.resolve(*sym);
+            if i > 0 && !(i == 1 && (is_posix_root || is_scheme)) {
+                out.push(sep);
             }
-            out.push_str(self.interner.resolve(*sym));
+            out.push_str(seg);
         }
-        if scratch.len() == 1 && out.ends_with(':') {
-            out.push('\\');
+        if scratch.len() == 1 && out.ends_with(':') && !is_scheme {
+            out.push(sep);
         }
+    }
+
+    /// Materialize the reconstructed path string into caller-owned `out` (`out` cleared first).
+    pub fn materialize_into(&self, id: PathNodeId, out: &mut String, scratch: &mut Vec<SymId>) {
+        self.materialize_into_with_style(id, PathStyle::native(), out, scratch);
     }
 
     #[must_use]
@@ -638,5 +723,29 @@ mod tests {
             }
         });
         assert_eq!(good.map(|g| g.into_inner()), Ok("R:\\tmp\\cache"));
+    }
+
+    #[test]
+    fn path_trie_arena_preserves_posix_and_custom_rustos_scheme_paths() {
+        let mut arena = PathTrieArena::with_capacity(8);
+        let mut out = String::new();
+        let mut scratch = Vec::new();
+
+        let p_posix = arena.push_path_str(None, "/var/lib/maint/state.json");
+        arena.materialize_into_with_style(p_posix, PathStyle::POSIX, &mut out, &mut scratch);
+        assert_eq!(out, "/var/lib/maint/state.json");
+
+        let p_scheme = arena.push_path_str(None, "sys://maint/ledger/governance.jsonl");
+        arena.materialize_into_with_style(
+            p_scheme,
+            PathStyle::custom_scheme('/', true),
+            &mut out,
+            &mut scratch,
+        );
+        assert_eq!(out, "sys://maint/ledger/governance.jsonl");
+
+        let p_win = arena.push_path_str(None, r"C:\Maintenance\config\policy.json");
+        arena.materialize_into_with_style(p_win, PathStyle::WINDOWS, &mut out, &mut scratch);
+        assert_eq!(out, r"C:\Maintenance\config\policy.json");
     }
 }

@@ -1,0 +1,210 @@
+//! End-to-end simulation proving a brand-new custom Rust OS (non-Windows, non-macOS, non-iOS,
+//! non-Android, non-Linux) can drive Maint's full OS-agnostic MCP 2.0 + Governance + Data stack
+//! using ONLY custom `sys://` paths and an in-memory `chan://mcp` [`AgentMessageChannel`]
+//! with ZERO sockets, ZERO pipes, ZERO stdio, and ZERO edits to OS-agnostic crates.
+
+use maint_core::pal::{
+    DaemonControlPort, EntropyPort, HostPathsPort, PalBackendKind, PlatformIdentity, PlatformPorts,
+    default_std_platform_ports, register_platform_ports, validate_open_ipc_endpoint,
+};
+use maint_core::rules::is_shallow_system_root;
+use maint_core::{PathStyle, PathTrieArena};
+use maint_protocol::transport::{MemoryAgentChannel, serve_channel_sync};
+use maint_protocol::{McpBackendEngine, McpToolCallResult, SUPPORTED_MCP_VERSIONS};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
+const SIM_RUSTOS_IDENTITY: PlatformIdentity = PlatformIdentity {
+    id: "sim-rustos-microkernel",
+    family: "custom-rustos",
+    is_native: true,
+    path_style: PathStyle::custom_scheme('/', true),
+    exe_suffix: "",
+};
+
+struct SimRustOsEntropy;
+impl EntropyPort for SimRustOsEntropy {
+    fn fill_csprng_bytes(&self, out: &mut [u8]) -> bool {
+        for (i, b) in out.iter_mut().enumerate() {
+            *b = (i as u8).wrapping_mul(37).wrapping_add(0x5A);
+        }
+        true
+    }
+}
+
+struct SimRustOsPaths;
+impl HostPathsPort for SimRustOsPaths {
+    fn default_data_dir(&self) -> PathBuf {
+        PathBuf::from("sys://state/maint")
+    }
+
+    fn protected_system_roots(&self) -> &'static [&'static str] {
+        &["sys://kernel", "cap://boot"]
+    }
+}
+
+struct SimRustOsDaemon;
+impl DaemonControlPort for SimRustOsDaemon {
+    fn build_daemon_status_payload(&self, main_dir: &Path, out_dir: &Path) -> Value {
+        json!({
+            "ok": true,
+            "platform": SIM_RUSTOS_IDENTITY.id,
+            "mainDir": main_dir.display().to_string(),
+            "outDir": out_dir.display().to_string(),
+            "daemons": [{ "name": "maint-cap-daemon", "alive": true }]
+        })
+    }
+}
+
+struct SimRustOsMcpBackend;
+impl McpBackendEngine for SimRustOsMcpBackend {
+    fn initialize_result(&mut self, negotiated_version: &str) -> Value {
+        json!({
+            "protocolVersion": negotiated_version,
+            "capabilities": { "tools": { "listChanged": false }, "resources": { "subscribe": false } },
+            "serverInfo": { "name": "Maint-SimRustOS", "version": env!("CARGO_PKG_VERSION") }
+        })
+    }
+
+    fn list_tools(&mut self) -> Value {
+        json!([{
+            "name": "maint_observe",
+            "inputSchema": { "type": "object" },
+            "annotations": { "readOnlyHint": true }
+        }])
+    }
+
+    fn call_tool(&mut self, name: &str, _args: &Value) -> McpToolCallResult {
+        Ok((
+            json!({
+                "tool": name,
+                "platform": maint_core::platform_ports().identity.id,
+                "family": maint_core::platform_ports().identity.family,
+                "daemonStatus": maint_core::platform_ports().daemon_control.build_daemon_status_payload(
+                    Path::new("sys://config/maint"),
+                    Path::new("sys://state/maint")
+                )
+            }),
+            None,
+        ))
+    }
+
+    fn list_resources(&mut self) -> Value {
+        json!([{ "uri": "maint://runtime/daemons", "name": "daemons", "mimeType": "application/json" }])
+    }
+
+    fn list_resource_templates(&mut self) -> Value {
+        json!([])
+    }
+
+    fn read_resource(&mut self, uri: &str) -> Result<(String, String), (i64, String)> {
+        if uri == "maint://runtime/daemons" {
+            let v = maint_core::platform_ports()
+                .daemon_control
+                .build_daemon_status_payload(
+                    Path::new("sys://config/maint"),
+                    Path::new("sys://state/maint"),
+                );
+            return Ok(("application/json".to_owned(), v.to_string()));
+        }
+        Err((-32002, format!("not found: {uri}")))
+    }
+
+    fn list_prompts(&mut self) -> Value {
+        json!([])
+    }
+
+    fn get_prompt(&mut self, name: &str, _args: &Value) -> Result<Value, (i64, String)> {
+        Err((-32602, format!("unknown prompt: {name}")))
+    }
+}
+
+static SIM_ENTROPY: SimRustOsEntropy = SimRustOsEntropy;
+static SIM_PATHS: SimRustOsPaths = SimRustOsPaths;
+static SIM_DAEMON: SimRustOsDaemon = SimRustOsDaemon;
+
+#[test]
+fn custom_non_win_non_posix_rust_os_runs_full_mcp_and_path_guards() {
+    let mut ports: PlatformPorts = default_std_platform_ports();
+    ports.backend = PalBackendKind::Native(SIM_RUSTOS_IDENTITY.id);
+    ports.identity = SIM_RUSTOS_IDENTITY;
+    ports.entropy = &SIM_ENTROPY;
+    ports.host_paths = &SIM_PATHS;
+    ports.daemon_control = &SIM_DAEMON;
+    register_platform_ports(ports);
+
+    assert!(maint_core::is_native_pal_initialized());
+    assert_eq!(
+        maint_core::platform_ports().identity.family,
+        "custom-rustos"
+    );
+
+    // Custom OS shallow root guards & open IPC URI validation
+    assert!(is_shallow_system_root(Path::new("sys://kernel")));
+    assert!(is_shallow_system_root(Path::new("sys://")));
+    assert!(is_shallow_system_root(Path::new("/etc")));
+    assert!(!is_shallow_system_root(Path::new("sys://state/maint/logs")));
+    assert!(validate_open_ipc_endpoint("chan://maint/telemetry").is_ok());
+    assert!(validate_open_ipc_endpoint("ring://maint/bus0").is_ok());
+    assert!(validate_open_ipc_endpoint("unix:///run/user/1000/maint.sock").is_ok());
+    assert!(validate_open_ipc_endpoint(r"\\.\pipe\MaintTelemetryV1").is_ok());
+    assert!(validate_open_ipc_endpoint("evil/unnamespaced").is_err());
+
+    // PathTrieArena preserves custom scheme paths losslessly
+    let mut arena = PathTrieArena::with_capacity(4);
+    let node = arena.push_path_str(None, "sys://state/maint/governance.jsonl");
+    let mut mat = String::new();
+    let mut scratch = Vec::new();
+    arena.materialize_into_with_style(node, SIM_RUSTOS_IDENTITY.path_style, &mut mat, &mut scratch);
+    assert_eq!(mat, "sys://state/maint/governance.jsonl");
+
+    // Drive full MCP 2026-07-28 + 2025-11-25 session over zero-socket in-memory `chan://mcp`
+    let mut channel = MemoryAgentChannel::new(
+        "chan",
+        vec![
+            json!({"jsonrpc":"2.0","id":1,"method":"server/discover"}),
+            json!({"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion": SUPPORTED_MCP_VERSIONS[0]}}),
+            json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"maint_observe","arguments":{}}}),
+            json!({"jsonrpc":"2.0","id":4,"method":"resources/read","params":{"uri":"maint://runtime/daemons"}}),
+        ],
+    );
+    let mut backend = SimRustOsMcpBackend;
+    let stop = Arc::new(AtomicBool::new(false));
+    let count = serve_channel_sync(&mut channel, &mut backend, &stop).unwrap_or(0);
+    assert_eq!(count, 4);
+
+    let responses = channel.into_outbound_payloads();
+    assert_eq!(responses.len(), 4);
+    assert_eq!(
+        responses[0]
+            .pointer("/result/defaultProtocolVersion")
+            .and_then(Value::as_str),
+        Some("2026-07-28")
+    );
+    assert_eq!(
+        responses[1]
+            .pointer("/result/protocolVersion")
+            .and_then(Value::as_str),
+        Some("2026-07-28")
+    );
+    assert_eq!(
+        responses[2]
+            .pointer("/result/structuredContent/ok")
+            .and_then(Value::as_bool),
+        Some(true)
+    );
+    assert_eq!(
+        responses[2]
+            .pointer("/result/structuredContent/family")
+            .and_then(Value::as_str),
+        Some("custom-rustos")
+    );
+    assert!(
+        responses[3]
+            .pointer("/result/contents/0/text")
+            .and_then(Value::as_str)
+            .is_some_and(|t| t.contains("maint-cap-daemon"))
+    );
+}

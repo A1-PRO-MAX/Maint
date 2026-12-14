@@ -7,6 +7,7 @@ members = [
     "crates/maint-governance",
     "crates/maint-protocol",
     "crates/maint-win32",
+    "crates/maint-posix",
     "crates/maint-sessions",
     "crates/maint-observe",
     "crates/maint-bus",
@@ -20,7 +21,7 @@ members = [
 exclude = ["fuzz"]
 
 [workspace.package]
-version = "3.6.0"
+version = "3.7.0"
 edition = "2024"
 rust-version = "1.89"
 authors = ["guiling"]

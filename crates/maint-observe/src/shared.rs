@@ -11,7 +11,7 @@ use maint_win32::filesystem_ntfs::{
     get_physical_file_size, walk_kernel_tree_with,
 };
 use maint_win32::memory_pdh::{MemCacheDelta, OsMemoryQuick, ProcessTableSoA};
-use maint_win32::network_win::{is_loopback_http_reachable, winhttp_request};
+use maint_win32::network_win::is_loopback_http_reachable;
 use maint_win32::os_env::run_command_capture_in_cwd_bounded;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -481,7 +481,15 @@ pub fn probe_inference_health(
     if !is_loopback_http_reachable(&health_url) {
         return Err(InferenceProbeError::Unreachable);
     }
-    let resp = winhttp_request("GET", &health_url, None, None, timeout_ms)
+    let resp = maint_core::http_client_port()
+        .request(
+            "GET",
+            &health_url,
+            None,
+            None,
+            timeout_ms,
+            &maint_core::config::HttpClientPolicyCfg::default(),
+        )
         .map_err(|_| InferenceProbeError::Unreachable)?;
     if !(200..300).contains(&resp.status) {
         return Err(InferenceProbeError::HttpStatus(resp.status));

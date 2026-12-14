@@ -1,4 +1,4 @@
-use maint_win32::hidden_command;
+use crate::hidden_command;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::io::Write;

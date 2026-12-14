@@ -9,6 +9,7 @@ use crate::changelog_gen::{
     parse_git_log_records, summarize_commit_categories,
     sync_unreleased_section_with_diff_localized, validate_commit_message,
 };
+use crate::hidden_command;
 use crate::release_report::{
     ArtifactDelta, BenchDeltaHighlight, CheckStatus, ReleaseBenchSummary, ReleaseChangeSummary,
     ReleaseDossier, VerificationGateEntry, compute_artifact_delta, parse_git_numstat,
@@ -19,7 +20,6 @@ use maint_core::SemVer3;
 use maint_core::error::MaintError;
 use maint_core::sync::{read_json_no_bom, read_utf8_no_bom, write_atomic_utf8};
 use maint_ops::deploy::detect_target_toolchain;
-use maint_win32::hidden_command;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};

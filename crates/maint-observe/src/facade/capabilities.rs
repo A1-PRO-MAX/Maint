@@ -5,7 +5,6 @@ use crate::discovery::probe_capabilities;
 use crate::discovery::resolve_effective_adapters_for_home;
 use maint_core::sync::read_json_no_bom;
 use maint_core::{HomePaths, OutPaths};
-use maint_win32::is_current_process_admin;
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -163,7 +162,7 @@ pub fn build_capabilities_payload(input: &CapabilitiesInput<'_>) -> Value {
         "ok": true,
         "version": running_ver,
         "runningBinaryDrift": running_drift,
-        "admin": is_current_process_admin(),
+        "admin": maint_core::privilege_port().is_elevated(),
         "maintHome": main_dir.display().to_string(),
         "outDir": out_dir.display().to_string(),
         "homeSource": input.home_source,

@@ -1,12 +1,12 @@
 //! Cumulative Quantitative Audit Ledger & Historical Release Corpus Analytics (`maint-dev stats`).
 
 use crate::bench_baseline::{BaselineDoc, resolve_default_baseline, round2};
+use crate::hidden_command;
 use crate::release_report::ReleaseDossier;
 use maint_core::SemVer3;
 use maint_core::math::round_n;
 use maint_core::store::RollingStore;
 use maint_core::sync::{read_json_no_bom, write_atomic_utf8};
-use maint_win32::hidden_command;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};

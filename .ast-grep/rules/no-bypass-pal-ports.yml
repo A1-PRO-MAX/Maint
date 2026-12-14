@@ -1,0 +1,11 @@
+id: no-bypass-pal-ports
+language: Rust
+severity: error
+message: "Do not bypass `maint_core::platform_ports()` (`privilege_port`, `http_client_port`, `ipc_bus`, `daemon_control`, `entropy`) by directly calling Win32 equivalents in `maint-bus`, `maint-observe`, or `maint-remediate`."
+files:
+  - "crates/maint-bus/src/**/*.rs"
+  - "crates/maint-observe/src/**/*.rs"
+  - "crates/maint-remediate/src/**/*.rs"
+rule:
+  kind: scoped_identifier
+  regex: '^maint_win32::((os_env::)?is_current_process_admin|winhttp_post_json|TelemetryPipeListener|fill_csprng_bytes)$'

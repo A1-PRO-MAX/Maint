@@ -173,35 +173,39 @@ fn lookup_env_ci(target: &str) -> Option<String> {
 }
 
 /// Expand leading `~/`, `~\`, `$HOME`, `%USERPROFILE%`, and `%VAR%` environment placeholders into a normalized `PathBuf`.
+/// Preserves custom OS URI schemes (e.g. `sys://state/maint`) and respects the active platform's [`maint_primitives::PathStyle`].
 #[must_use]
 pub fn expand_home_and_env(raw: &str, home: &Path) -> PathBuf {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return PathBuf::new();
     }
-    if trimmed == "~" {
+    if trimmed == "~" || trimmed == "$HOME" {
         return home.to_path_buf();
     }
+    let style = crate::pal::platform_ports().identity.path_style;
+    let norm_sep = |s: String| -> String {
+        if style.sep == '\\' && !s.contains("://") && !s.starts_with('/') {
+            s.replace('/', "\\")
+        } else {
+            s
+        }
+    };
     if let Some(rest) = trimmed
         .strip_prefix("~/")
         .or_else(|| trimmed.strip_prefix(r"~\"))
     {
-        let expanded = expand_env_vars(rest);
-        return home.join(expanded.replace('/', "\\"));
+        return home.join(norm_sep(expand_env_vars(rest)));
     }
     if let Some(rest) = trimmed
         .strip_prefix("$HOME/")
         .or_else(|| trimmed.strip_prefix(r"$HOME\"))
     {
-        let expanded = expand_env_vars(rest);
-        return home.join(expanded.replace('/', "\\"));
-    }
-    if trimmed == "$HOME" {
-        return home.to_path_buf();
+        return home.join(norm_sep(expand_env_vars(rest)));
     }
     let home_str = home.to_string_lossy();
     let expanded_home = trimmed.replace("$HOME", &home_str);
-    PathBuf::from(expand_env_vars(&expanded_home).replace('/', "\\"))
+    PathBuf::from(norm_sep(expand_env_vars(&expanded_home)))
 }
 
 /// Normalize Windows path for case-insensitive prefix comparisons (strips trailing slash except `X:\`).

@@ -73,7 +73,7 @@ pub mod version;
 
 pub use arena::{
     CompactName, FastBuildHasher, FastHashMap, FastHashSet, GuardedTarget, InlineText, PathNodeId,
-    PathTrieArena, StringInterner, SymId, Unchecked, Validated, group_sorted_collisions,
+    PathStyle, PathTrieArena, StringInterner, SymId, Unchecked, Validated, group_sorted_collisions,
     partition_duplicates_by,
 };
 pub use bounds::{
@@ -165,12 +165,15 @@ pub use network_stacks::{
     save_admin_network_stacks_local, validate_network_stack_spec, validate_network_stacks_doc,
 };
 pub use pal::{
-    ClockPort, DirEntryMeta, FileSystemPort, HttpClientPort, HttpPortResponse, KernelDirStats,
-    KernelEntryInfo, KernelFileStat, KernelPathProbePort, LockPort, NoopLockPort, PalBackendKind,
-    PlatformPorts, PrivilegePort, StdFileSystemPort, StdHttpClientPort, StdKernelPathProbePort,
-    StdPrivilegePort, SystemClockPort, http_client_port, is_native_pal_initialized,
+    CapabilityUnavailable, ClockPort, DaemonControlPort, DirEntryMeta, EntropyPort, FileSystemPort,
+    HostPathsPort, HttpClientPort, HttpPortResponse, IpcBusListener, IpcBusListenerPort,
+    KernelDirStats, KernelEntryInfo, KernelFileStat, KernelPathProbePort, LockPort, NoopLockPort,
+    PalBackendKind, PlatformIdentity, PlatformPorts, PortOutcome, PrivilegePort, ProcessSpawnPort,
+    StdDaemonControlPort, StdEntropyPort, StdFileSystemPort, StdHostPathsPort, StdHttpClientPort,
+    StdIpcBusListenerPort, StdKernelPathProbePort, StdPrivilegePort, StdProcessSpawnPort,
+    SystemClockPort, default_std_platform_ports, http_client_port, is_native_pal_initialized,
     kernel_probe_port, platform_ports, privilege_port, register_kernel_probe_port,
-    register_platform_ports,
+    register_platform_ports, validate_open_ipc_endpoint,
 };
 pub use pool::{
     AlignedU64Pool, BoundedLruCache, ByteBufferPool, CachedSnapshot, CompiledRegex,

@@ -25,6 +25,94 @@ pub struct Win32HttpClientPort;
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Win32PrivilegePort;
 
+/// Concrete Win32 CSPRNG entropy port backed by `BCryptGenRandom`.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Win32EntropyPort;
+
+/// Concrete Win32 Named Pipe local IPC bus listener factory port.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Win32IpcBusListenerPort;
+
+/// Concrete Win32 daemon status & hot-reload control port.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Win32DaemonControlPort;
+
+/// Concrete Win32 host path defaults & protected root port.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Win32HostPathsPort;
+
+/// Concrete Win32 hidden-console subprocess spawning port (`CREATE_NO_WINDOW`).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Win32ProcessSpawnPort;
+
+impl maint_core::EntropyPort for Win32EntropyPort {
+    fn fill_csprng_bytes(&self, out: &mut [u8]) -> bool {
+        crate::fill_csprng_bytes(out)
+    }
+}
+
+impl maint_core::IpcBusListener for crate::TelemetryPipeListener {
+    fn poll_accept_all(&mut self) -> Vec<u64> {
+        crate::TelemetryPipeListener::poll_accept_all(self)
+    }
+
+    fn poll_inbound_client_lines(&mut self) -> Vec<(u64, String)> {
+        crate::TelemetryPipeListener::poll_inbound_client_lines(self)
+    }
+
+    fn try_push_to_client(&mut self, client_id: u64, line: &str) -> bool {
+        crate::TelemetryPipeListener::try_push_to_client(self, client_id, line)
+    }
+
+    fn client_ids(&self) -> Vec<u64> {
+        crate::TelemetryPipeListener::client_ids(self)
+    }
+
+    fn is_client_connected(&self) -> bool {
+        crate::TelemetryPipeListener::is_client_connected(self)
+    }
+}
+
+impl maint_core::IpcBusListenerPort for Win32IpcBusListenerPort {
+    fn bind(&self, endpoint: &str) -> maint_core::Result<Box<dyn maint_core::IpcBusListener>> {
+        let pipe_name = endpoint.strip_prefix("pipe://").unwrap_or(endpoint);
+        let srv = crate::TelemetryPipeListener::bind(pipe_name)?;
+        Ok(Box::new(srv))
+    }
+
+    fn supported_schemes(&self) -> &'static [&'static str] {
+        &["pipe", r"\\.\pipe\"]
+    }
+}
+
+impl maint_core::DaemonControlPort for Win32DaemonControlPort {
+    fn build_daemon_status_payload(&self, main_dir: &Path, out_dir: &Path) -> serde_json::Value {
+        crate::build_daemon_status_payload(main_dir, out_dir)
+    }
+
+    fn signal_reload(&self, _out_dir: &Path) -> maint_core::PortOutcome<()> {
+        let _ = crate::daemon_rt::signal_daemons_reload(&maint_core::Policy::default());
+        maint_core::PortOutcome::Ok(())
+    }
+}
+
+impl maint_core::HostPathsPort for Win32HostPathsPort {
+    fn default_data_dir(&self) -> PathBuf {
+        if let Ok(local) = std::env::var("LOCALAPPDATA")
+            && !local.trim().is_empty()
+        {
+            return PathBuf::from(local).join("Maint");
+        }
+        PathBuf::from(crate::cached_system_root()).join("Maintenance")
+    }
+}
+
+impl maint_core::ProcessSpawnPort for Win32ProcessSpawnPort {
+    fn command_hidden(&self, program: &std::ffi::OsStr) -> std::process::Command {
+        crate::hidden_command(program)
+    }
+}
+
 impl maint_core::HttpClientPort for Win32HttpClientPort {
     fn request(
         &self,
@@ -87,17 +175,28 @@ static WIN32_LOCK_PORT: crate::sync::Win32LockPort = crate::sync::Win32LockPort;
 static SYSTEM_CLOCK_PORT: maint_core::SystemClockPort = maint_core::SystemClockPort;
 static WIN32_HTTP_CLIENT_PORT: Win32HttpClientPort = Win32HttpClientPort;
 static WIN32_PRIVILEGE_PORT: Win32PrivilegePort = Win32PrivilegePort;
+static WIN32_ENTROPY_PORT: Win32EntropyPort = Win32EntropyPort;
+static WIN32_IPC_BUS_PORT: Win32IpcBusListenerPort = Win32IpcBusListenerPort;
+static WIN32_DAEMON_CONTROL_PORT: Win32DaemonControlPort = Win32DaemonControlPort;
+static WIN32_HOST_PATHS_PORT: Win32HostPathsPort = Win32HostPathsPort;
+static WIN32_PROCESS_SPAWN_PORT: Win32ProcessSpawnPort = Win32ProcessSpawnPort;
 
 /// Register Win32 kernel PAL ports into `maint_core` (idempotent).
 pub fn init_win32_pal_ports() {
     maint_core::register_platform_ports(maint_core::PlatformPorts {
         backend: maint_core::PalBackendKind::Win32Native,
+        identity: maint_core::PlatformIdentity::WIN32_NATIVE,
         clock: &SYSTEM_CLOCK_PORT,
         fs: &WIN32_KERNEL_FS_PORT,
         kernel: &WIN32_KERNEL_PROBE_PORT,
         lock: &WIN32_LOCK_PORT,
         http_client: &WIN32_HTTP_CLIENT_PORT,
         privilege: &WIN32_PRIVILEGE_PORT,
+        entropy: &WIN32_ENTROPY_PORT,
+        ipc_bus: &WIN32_IPC_BUS_PORT,
+        daemon_control: &WIN32_DAEMON_CONTROL_PORT,
+        host_paths: &WIN32_HOST_PATHS_PORT,
+        process_spawn: &WIN32_PROCESS_SPAWN_PORT,
     });
 }
 

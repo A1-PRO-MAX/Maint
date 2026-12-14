@@ -231,8 +231,67 @@ impl Default for AutoGcPathRuleSpec {
     }
 }
 
+const SHALLOW_POSIX_SYSTEM_ROOTS: &[&str] = &[
+    "/",
+    "/bin",
+    "/boot",
+    "/dev",
+    "/etc",
+    "/home",
+    "/lib",
+    "/lib64",
+    "/proc",
+    "/root",
+    "/sbin",
+    "/sys",
+    "/usr",
+    "/var",
+    "/system",
+    "/library",
+    "/applications",
+];
+
 pub fn is_shallow_system_root(path: &Path) -> bool {
-    let s = path.to_string_lossy().replace('/', "\\");
+    let raw = path.to_string_lossy();
+    let trimmed_raw = raw.trim();
+    if trimmed_raw.is_empty() {
+        return true;
+    }
+    // Check dynamic protected system roots declared by the active platform adapter (including custom Rust OS schemes).
+    let dynamic_roots = crate::pal::platform_ports()
+        .host_paths
+        .protected_system_roots();
+    if !dynamic_roots.is_empty() {
+        let low_raw = trimmed_raw
+            .trim_end_matches(['/', '\\'])
+            .to_ascii_lowercase();
+        for root in dynamic_roots {
+            let norm_root = root
+                .trim()
+                .trim_end_matches(['/', '\\'])
+                .to_ascii_lowercase();
+            if !norm_root.is_empty() && low_raw == norm_root {
+                return true;
+            }
+        }
+    }
+    // POSIX / macOS shallow roots (e.g. "/", "/etc", "/usr", "/System").
+    if trimmed_raw.starts_with('/') {
+        let posix_norm = trimmed_raw.trim_end_matches('/').to_ascii_lowercase();
+        if posix_norm.is_empty() || SHALLOW_POSIX_SYSTEM_ROOTS.contains(&posix_norm.as_str()) {
+            return true;
+        }
+        return false;
+    }
+    // Custom OS scheme root with no subpath (e.g. "sys://" or "cap://").
+    if let Some((scheme, rest)) = trimmed_raw.split_once("://")
+        && !scheme.is_empty()
+        && rest.trim_matches('/').is_empty()
+    {
+        return true;
+    }
+    // Windows drive / shallow root guard.
+    let s = trimmed_raw.replace('/', "\\");
     let stripped = s
         .strip_prefix(r"\\?\")
         .unwrap_or(&s)

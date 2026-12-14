@@ -558,7 +558,7 @@ pub(super) fn finalize_and_write_audit_report(inp: AuditReportInput<'_>) -> Resu
             component: "audit",
             level: "INFO",
             msgs: std::iter::once(audit_log_line.as_str()),
-            elevated: maint_win32::os_env::is_current_process_admin(),
+            elevated: maint_core::privilege_port().is_elevated(),
         },
         &maint_win32::sync::Win32LockPort,
     );

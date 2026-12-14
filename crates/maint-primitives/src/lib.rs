@@ -17,7 +17,7 @@ pub mod stats;
 
 pub use arena::{
     CompactName, FastBuildHasher, FastHashMap, FastHashSet, GuardedTarget, InlineText, PathNodeId,
-    PathTrieArena, StringInterner, SymId, Unchecked, Validated, group_sorted_collisions,
+    PathStyle, PathTrieArena, StringInterner, SymId, Unchecked, Validated, group_sorted_collisions,
     partition_duplicates_by,
 };
 pub use bounds::{

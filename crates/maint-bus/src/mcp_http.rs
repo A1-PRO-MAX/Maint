@@ -297,7 +297,9 @@ fn call_tool(
                 "telemetry_discovery" => {
                     build_open_bus_discovery_payload(main_dir, out_dir, cfg, live_ep, live_pipe)
                 }
-                "daemons" => maint_win32::build_daemon_status_payload(main_dir, out_dir),
+                "daemons" => maint_core::platform_ports()
+                    .daemon_control
+                    .build_daemon_status_payload(main_dir, out_dir),
                 "capabilities" => build_capabilities_payload(&CapabilitiesInput {
                     main_dir,
                     out_dir,
@@ -581,9 +583,11 @@ fn read_resource(
         }
         "maint://runtime/daemons" => Ok((
             "application/json",
-            maint_core::to_pretty_json(&maint_win32::build_daemon_status_payload(
-                main_dir, out_dir,
-            ))
+            maint_core::to_pretty_json(
+                &maint_core::platform_ports()
+                    .daemon_control
+                    .build_daemon_status_payload(main_dir, out_dir),
+            )
             .unwrap_or_default(),
         )),
         "maint://config/capabilities" => Ok((

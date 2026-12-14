@@ -1,11 +1,11 @@
 //! Binary section, LLD GNU linker map, `cargo-llvm-lines`, and `cargo-bloat` JSON aggregation.
 
+use crate::hidden_command;
 use maint_core::TempStageDir;
 use maint_core::config::catalog::{
     BIN_MAINT_EXE, BIN_MAINTD_SYS_EXE, BIN_MAINTD_USER_EXE, EXE_RUSTC,
 };
 use maint_ops::deploy::resolve_repo_root;
-use maint_win32::hidden_command;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;

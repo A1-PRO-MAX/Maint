@@ -84,7 +84,9 @@ fn post_with_bounded_retry(
     let mut last_err = String::new();
     for attempt in 0..2u8 {
         let t0 = Instant::now();
-        match maint_win32::winhttp_post_json(url, None, body, headers, timeout_ms, http_pol) {
+        match maint_core::http_client_port()
+            .post_json(url, None, body, headers, timeout_ms, http_pol)
+        {
             Ok(resp) => {
                 PUSH_LAST_LATENCY_US.store(t0.elapsed().as_micros() as u64, Ordering::Relaxed);
                 if (200..300).contains(&resp.status) {

@@ -153,6 +153,8 @@ pub fn classify_repo_area(rel_path: &str) -> &'static str {
         "maint-governance"
     } else if norm.starts_with("crates/maint-protocol/") {
         "maint-protocol"
+    } else if norm.starts_with("crates/maint-posix/") {
+        "maint-posix"
     } else if norm.starts_with("crates/maint-win32/") {
         "maint-win32"
     } else if norm.starts_with("crates/maint-sessions/") {

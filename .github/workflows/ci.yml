@@ -120,8 +120,8 @@ jobs:
               sys.exit(1)
           PY
 
-      - name: Verify 6 OS-agnostic crates (primitives/core/data/governance/protocol/sessions) on Linux
-        run: cargo test --locked -p maint-primitives -p maint-core -p maint-data -p maint-governance -p maint-protocol -p maint-sessions --all-features
+      - name: Verify 7 OS-agnostic & POSIX crates (primitives/core/data/governance/protocol/sessions/posix) on Linux
+        run: cargo test --locked -p maint-primitives -p maint-core -p maint-data -p maint-governance -p maint-protocol -p maint-sessions -p maint-posix --all-features
 
   msrv-and-feature-powerset:
     name: MSRV 1.89 & Feature Powerset Matrix

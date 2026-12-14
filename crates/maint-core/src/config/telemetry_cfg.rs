@@ -129,11 +129,9 @@ impl DigestPushCfg {
             )));
         }
         let pipe = self.resolved_pipe_name();
-        if !pipe.to_ascii_lowercase().starts_with(r"\\.\pipe\maint") {
-            return Err(MaintError::InvalidConfig(format!(
-                "telemetry_digest.push.pipe_name must start with `\\\\.\\pipe\\Maint` (got `{pipe}`)"
-            )));
-        }
+        crate::pal::platform_ports()
+            .host_paths
+            .validate_ipc_endpoint(pipe)?;
         for wh in &self.webhooks {
             if wh.id.trim().is_empty() {
                 return Err(MaintError::InvalidConfig(

@@ -1,6 +1,6 @@
-use crate::error::Result;
+use crate::error::{MaintError, Result};
 use crate::utc_time::UtcTimestamp;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Named synchronization lock abstraction decoupling core logic from OS mutex primitives.
 pub trait LockPort: Send + Sync {
@@ -443,11 +443,222 @@ impl PrivilegePort for StdPrivilegePort {
     }
 }
 
+/// Open, self-describing platform identity allowing any OS (Windows, POSIX, or a brand-new
+/// custom Rust OS) to describe its identity and path semantics without closed enums.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlatformIdentity {
+    pub id: &'static str,
+    pub family: &'static str,
+    pub is_native: bool,
+    pub path_style: maint_primitives::PathStyle,
+    pub exe_suffix: &'static str,
+}
+
+impl PlatformIdentity {
+    pub const STD_FALLBACK: Self = Self {
+        id: "std-fallback",
+        family: "portable",
+        is_native: false,
+        path_style: maint_primitives::PathStyle::native(),
+        exe_suffix: std::env::consts::EXE_SUFFIX,
+    };
+
+    pub const WIN32_NATIVE: Self = Self {
+        id: "win32-native",
+        family: "windows",
+        is_native: true,
+        path_style: maint_primitives::PathStyle::WINDOWS,
+        exe_suffix: ".exe",
+    };
+}
+
+/// Typed capability unavailability reason for progressive OS bring-up.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CapabilityUnavailable {
+    pub capability: &'static str,
+    pub platform_id: &'static str,
+    pub reason: String,
+}
+
+/// Typed return envelope for optional platform ports that may be unsupported on minimal/custom OSes.
+#[derive(Debug)]
+pub enum PortOutcome<T> {
+    Ok(T),
+    Unsupported(CapabilityUnavailable),
+    Err(MaintError),
+}
+
+/// OS CSPRNG entropy provider (decouples token/nonce generation from Win32 BCrypt / POSIX getrandom).
+pub trait EntropyPort: Send + Sync {
+    fn fill_csprng_bytes(&self, out: &mut [u8]) -> bool;
+}
+
+/// Portable fallback [`EntropyPort`] (returns `false`, signaling caller to apply deterministic fallback).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct StdEntropyPort;
+
+impl EntropyPort for StdEntropyPort {
+    fn fill_csprng_bytes(&self, _out: &mut [u8]) -> bool {
+        false
+    }
+}
+
+/// Transport-neutral pollable local IPC bus listener (Named Pipe on Win32, UDS on POSIX,
+/// Capability IPC / Shared-Memory RingBuffer on custom Rust OSes).
+pub trait IpcBusListener: Send {
+    fn poll_accept_all(&mut self) -> Vec<u64>;
+    fn poll_inbound_client_lines(&mut self) -> Vec<(u64, String)>;
+    fn try_push_to_client(&mut self, client_id: u64, line: &str) -> bool;
+    fn client_ids(&self) -> Vec<u64>;
+    fn is_client_connected(&self) -> bool;
+}
+
+/// Factory port binding a local IPC bus endpoint by URI/path without hardcoding Pipe or Socket APIs.
+pub trait IpcBusListenerPort: Send + Sync {
+    fn bind(&self, endpoint: &str) -> Result<Box<dyn IpcBusListener>>;
+    fn supported_schemes(&self) -> &'static [&'static str];
+}
+
+/// Portable fallback [`IpcBusListenerPort`] reporting unsupported IPC binding.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct StdIpcBusListenerPort;
+
+impl IpcBusListenerPort for StdIpcBusListenerPort {
+    fn bind(&self, endpoint: &str) -> Result<Box<dyn IpcBusListener>> {
+        Err(MaintError::InvalidConfig(format!(
+            "no native IpcBusListenerPort registered for endpoint `{endpoint}`"
+        )))
+    }
+
+    fn supported_schemes(&self) -> &'static [&'static str] {
+        &[]
+    }
+}
+
+/// Platform-injected daemon status & reload control port decoupling Open Bus / Ops from Win32 IPC.
+pub trait DaemonControlPort: Send + Sync {
+    fn build_daemon_status_payload(&self, main_dir: &Path, out_dir: &Path) -> serde_json::Value;
+    fn signal_reload(&self, _out_dir: &Path) -> PortOutcome<()> {
+        PortOutcome::Unsupported(CapabilityUnavailable {
+            capability: "daemon_reload",
+            platform_id: platform_ports().identity.id,
+            reason: "daemon reload signaling not implemented by active platform port".to_owned(),
+        })
+    }
+}
+
+/// Portable fallback [`DaemonControlPort`] returning minimal structured status without OS FFI.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct StdDaemonControlPort;
+
+impl DaemonControlPort for StdDaemonControlPort {
+    fn build_daemon_status_payload(&self, main_dir: &Path, out_dir: &Path) -> serde_json::Value {
+        serde_json::json!({
+            "ok": true,
+            "platform": platform_ports().identity.id,
+            "mainDir": main_dir.display().to_string(),
+            "outDir": out_dir.display().to_string(),
+            "sysDaemon": { "running": false, "pids": [] },
+            "userDaemon": { "running": false, "pids": [] },
+            "daemons": []
+        })
+    }
+}
+
+/// Platform-injected host path defaults, protected root declarations, and open IPC endpoint validation.
+pub trait HostPathsPort: Send + Sync {
+    fn default_data_dir(&self) -> PathBuf;
+    fn protected_system_roots(&self) -> &'static [&'static str] {
+        &[]
+    }
+    fn validate_ipc_endpoint(&self, endpoint: &str) -> Result<()> {
+        validate_open_ipc_endpoint(endpoint)
+    }
+}
+
+/// Validate an open IPC endpoint string (Windows `\\.\pipe\Maint*`, POSIX `*.sock`, or open URI
+/// schemes `pipe://`, `unix://`, `ipc://`, `chan://`, `ring://`), rejecting traversal & control chars.
+pub fn validate_open_ipc_endpoint(endpoint: &str) -> Result<()> {
+    let trimmed = endpoint.trim();
+    if trimmed.is_empty() || trimmed.contains("..") || trimmed.chars().any(char::is_control) {
+        return Err(MaintError::InvalidConfig(format!(
+            "IPC endpoint contains empty/traversal/control characters: `{endpoint}`"
+        )));
+    }
+    let low = trimmed.to_ascii_lowercase();
+    let valid_win_pipe = low.starts_with(r"\\.\pipe\maint");
+    let valid_uri = low.starts_with("pipe://")
+        || low.starts_with("unix://")
+        || low.starts_with("ipc://")
+        || low.starts_with("chan://")
+        || low.starts_with("ring://");
+    let valid_sock = low.ends_with(".sock") && (trimmed.starts_with('/') || trimmed.contains('/'));
+    if valid_win_pipe || valid_uri || valid_sock {
+        return Ok(());
+    }
+    Err(MaintError::InvalidConfig(format!(
+        "telemetry_digest.push.pipe_name must be `\\\\.\\pipe\\Maint*`, `*.sock`, or an open IPC URI (`pipe://`, `unix://`, `ipc://`, `chan://`, `ring://`; got `{trimmed}`)"
+    )))
+}
+
+/// Portable std-only [`HostPathsPort`] resolving XDG / HOME / LOCALAPPDATA cleanly.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct StdHostPathsPort;
+
+impl HostPathsPort for StdHostPathsPort {
+    fn default_data_dir(&self) -> PathBuf {
+        if let Ok(local) = std::env::var("LOCALAPPDATA")
+            && !local.trim().is_empty()
+        {
+            return PathBuf::from(local).join("Maint");
+        }
+        if let Ok(xdg) = std::env::var("XDG_DATA_HOME")
+            && !xdg.trim().is_empty()
+        {
+            return PathBuf::from(xdg).join("maint");
+        }
+        if let Ok(home) = std::env::var("HOME")
+            && !home.trim().is_empty()
+        {
+            return PathBuf::from(home)
+                .join(".local")
+                .join("share")
+                .join("maint");
+        }
+        PathBuf::from(".").join("maint")
+    }
+}
+
+/// Platform-injected subprocess spawning port (decouples hidden console / `CREATE_NO_WINDOW` from callers).
+pub trait ProcessSpawnPort: Send + Sync {
+    fn command_hidden(&self, program: &std::ffi::OsStr) -> std::process::Command {
+        std::process::Command::new(program)
+    }
+    fn run_capture_bounded(
+        &self,
+        program: &str,
+        args: &[&str],
+        timeout_ms: u32,
+        max_bytes: usize,
+    ) -> Option<(bool, Vec<u8>)> {
+        platform_ports()
+            .kernel
+            .run_command_capture_bounded(program, args, timeout_ms, max_bytes)
+    }
+}
+
+/// Portable std-only [`ProcessSpawnPort`].
+#[derive(Debug, Default, Clone, Copy)]
+pub struct StdProcessSpawnPort;
+
+impl ProcessSpawnPort for StdProcessSpawnPort {}
+
 /// Identifies which concrete platform backend is currently bound in [`PlatformPorts`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PalBackendKind {
     StdFallback,
     Win32Native,
+    Native(&'static str),
     TestDouble,
 }
 
@@ -455,12 +666,18 @@ pub enum PalBackendKind {
 #[derive(Clone, Copy)]
 pub struct PlatformPorts {
     pub backend: PalBackendKind,
+    pub identity: PlatformIdentity,
     pub clock: &'static dyn ClockPort,
     pub fs: &'static dyn FileSystemPort,
     pub kernel: &'static dyn KernelPathProbePort,
     pub lock: &'static dyn LockPort,
     pub http_client: &'static dyn HttpClientPort,
     pub privilege: &'static dyn PrivilegePort,
+    pub entropy: &'static dyn EntropyPort,
+    pub ipc_bus: &'static dyn IpcBusListenerPort,
+    pub daemon_control: &'static dyn DaemonControlPort,
+    pub host_paths: &'static dyn HostPathsPort,
+    pub process_spawn: &'static dyn ProcessSpawnPort,
 }
 
 static KERNEL_PROBE_PORT: std::sync::OnceLock<&'static dyn KernelPathProbePort> =
@@ -472,15 +689,32 @@ static STD_FS_PORT: StdFileSystemPort = StdFileSystemPort;
 static STD_LOCK_PORT: NoopLockPort = NoopLockPort;
 static STD_HTTP_CLIENT_PORT: StdHttpClientPort = StdHttpClientPort;
 static STD_PRIVILEGE_PORT: StdPrivilegePort = StdPrivilegePort;
+static STD_ENTROPY_PORT: StdEntropyPort = StdEntropyPort;
+static STD_IPC_BUS_PORT: StdIpcBusListenerPort = StdIpcBusListenerPort;
+static STD_DAEMON_CONTROL_PORT: StdDaemonControlPort = StdDaemonControlPort;
+static STD_HOST_PATHS_PORT: StdHostPathsPort = StdHostPathsPort;
+static STD_PROCESS_SPAWN_PORT: StdProcessSpawnPort = StdProcessSpawnPort;
 static STD_PLATFORM_PORTS: PlatformPorts = PlatformPorts {
     backend: PalBackendKind::StdFallback,
+    identity: PlatformIdentity::STD_FALLBACK,
     clock: &STD_CLOCK_PORT,
     fs: &STD_FS_PORT,
     kernel: &STD_KERNEL_PROBE_PORT,
     lock: &STD_LOCK_PORT,
     http_client: &STD_HTTP_CLIENT_PORT,
     privilege: &STD_PRIVILEGE_PORT,
+    entropy: &STD_ENTROPY_PORT,
+    ipc_bus: &STD_IPC_BUS_PORT,
+    daemon_control: &STD_DAEMON_CONTROL_PORT,
+    host_paths: &STD_HOST_PATHS_PORT,
+    process_spawn: &STD_PROCESS_SPAWN_PORT,
 };
+
+/// Construct a [`PlatformPorts`] bundle populated with portable std defaults for any unoverridden ports.
+#[must_use]
+pub const fn default_std_platform_ports() -> PlatformPorts {
+    STD_PLATFORM_PORTS
+}
 
 /// Register a platform-native [`KernelPathProbePort`] (e.g. `maint_win32::Win32KernelProbePort`) once at startup.
 pub fn register_kernel_probe_port(port: &'static dyn KernelPathProbePort) {
@@ -499,12 +733,12 @@ pub fn platform_ports() -> &'static PlatformPorts {
     PLATFORM_PORTS.get().unwrap_or(&STD_PLATFORM_PORTS)
 }
 
-/// True when a native platform PAL bundle (e.g. `Win32Native`) has been registered.
+/// True when any native platform PAL bundle (Windows, POSIX, or custom Rust OS) has been registered.
 #[must_use]
 pub fn is_native_pal_initialized() -> bool {
     PLATFORM_PORTS
         .get()
-        .is_some_and(|p| p.backend == PalBackendKind::Win32Native)
+        .is_some_and(|p| p.identity.is_native || !matches!(p.backend, PalBackendKind::StdFallback))
         || KERNEL_PROBE_PORT.get().is_some()
 }
 

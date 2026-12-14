@@ -5,13 +5,13 @@ use crate::audit_ledger::{
 };
 use crate::bench_baseline::check_baseline_contract;
 use crate::compat::evaluate_compat_workspace_for_paths;
+use crate::hidden_command;
 use crate::release_report::classify_repo_area;
 use crate::version_bump::read_workspace_version;
 use maint_core::TempStageDir;
 use maint_core::config::RepoPaths;
 use maint_core::error::MaintError;
 use maint_core::sync::write_atomic_utf8;
-use maint_win32::hidden_command;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeSet, HashSet};

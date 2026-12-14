@@ -1025,7 +1025,7 @@ pub fn scan_audit_findings_dynamic_in(
         }
     }
 
-    if full_scan && want_zone(ZONE_OS_TEMP) && maint_win32::is_current_process_admin() {
+    if full_scan && want_zone(ZONE_OS_TEMP) && maint_core::privilege_port().is_elevated() {
         if let Some(f) = probe_winsxs_dism_reclaimable(&env.sys_root) {
             by_zone.push(ZONE_OS_TEMP, f.clone());
             items.push(f);

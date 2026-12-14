@@ -3,12 +3,12 @@ use crate::audit_ledger::{
     record_ledger_entry_best_effort,
 };
 use crate::changelog::run_changelog_lint;
+use crate::hidden_command;
 use maint_core::error::MaintError;
 use maint_core::sha256_hex_bytes;
 use maint_core::sync::{read_json_no_bom, write_atomic_utf8};
 use maint_observe::audit::verify_docs_contract_with_jargon;
 use maint_ops::deploy::resolve_repo_root;
-use maint_win32::hidden_command;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::time::Instant;

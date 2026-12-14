@@ -1,7 +1,7 @@
 //! Parse `cargo check/build --timings=json` NDJSON into slowest crate units and parallelism bottlenecks.
 
+use crate::hidden_command;
 use maint_ops::deploy::resolve_repo_root;
-use maint_win32::hidden_command;
 use serde::Serialize;
 use serde_json::Value;
 use std::fs;

@@ -10,6 +10,7 @@ use crate::changelog_gen::{
     compose_release_body_with_diff, compose_release_body_with_diff_localized,
     extract_unreleased_body,
 };
+use crate::hidden_command;
 use crate::release_report::{
     CheckStatus, ReleaseBenchSummary, ReleaseDossier, VerificationGateEntry,
     parse_cargo_test_summary,
@@ -25,7 +26,6 @@ use maint_core::{SemVer3, sha256_hex_file};
 use maint_ops::deploy::{
     DeployOpts, DeployReport, build_manifest_value, detect_target_toolchain, run_deploy,
 };
-use maint_win32::hidden_command;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::fs;

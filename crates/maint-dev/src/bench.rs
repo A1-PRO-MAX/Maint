@@ -5,9 +5,9 @@ use crate::bench_baseline::{
     BaselineDoc, BenchAccumulator, BenchGateReport, BenchRecord, measure_cmd_median_ms,
     measure_cmd_median_ms_with_env, resolve_cargo_toml_near, resolve_default_baseline, round2,
 };
+use crate::hidden_command;
 use maint_core::sync::write_atomic_utf8;
 use maint_core::{TempStageDir, TimeDelta, UtcTimestamp, format_utc_iso};
-use maint_win32::hidden_command;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fs;

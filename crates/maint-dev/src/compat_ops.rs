@@ -2,11 +2,11 @@ use crate::compat::{
     CompatAuditReport, evaluate_compat_workspace_for_paths, render_compat_markdown,
     render_compat_sarif,
 };
+use crate::hidden_command;
 use crate::version_bump::read_workspace_version;
 use maint_core::config::RepoPaths;
 use maint_core::error::MaintError;
 use maint_ops::deploy::resolve_repo_root;
-use maint_win32::hidden_command;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;

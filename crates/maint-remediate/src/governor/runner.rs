@@ -26,7 +26,7 @@ use maint_win32::memory_pdh::{
     evaluate_low_priority_standby_rescue, query_os_memory_quick, query_power_and_idle_status,
     query_system_memory_lists, snapshot_proc_perf_baseline, snapshot_processes_soa,
 };
-use maint_win32::os_env::{is_current_process_admin, write_maint_event, write_maint_event_meta};
+use maint_win32::os_env::{write_maint_event, write_maint_event_meta};
 use maint_win32::sync::{NamedEvent, with_named_mutex};
 use maint_win32::sys_info::{
     query_hiberboot_enabled, query_os_boot_and_uptime, query_pagefile_usage, query_sysmain_state,
@@ -367,7 +367,7 @@ pub fn run_runtime_governor(opts: &GovernorOpts<'_>) -> Result<GovernorTickRepor
                     .resolved_standby_rescue_commit_pct()
                 || delta.standby_squeezed)
         {
-            if is_current_process_admin() {
+            if maint_core::privilege_port().is_elevated() {
                 if let Some(lists) = query_system_memory_lists() {
                     let dec = evaluate_low_priority_standby_rescue(
                         &lists,

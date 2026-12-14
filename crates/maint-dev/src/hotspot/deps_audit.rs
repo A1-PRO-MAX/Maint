@@ -1,7 +1,7 @@
 //! Dependency duplication, unused dependency (`cargo-shear`), and Cargo default-feature bloat inspection.
 
+use crate::hidden_command;
 use maint_ops::deploy::resolve_repo_root;
-use maint_win32::hidden_command;
 use serde::Serialize;
 use serde_json::Value;
 

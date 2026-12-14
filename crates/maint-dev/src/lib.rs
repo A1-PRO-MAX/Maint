@@ -75,3 +75,11 @@ pub fn should_skip_repo_scan_dir(name: &str) -> bool {
     ) || name.starts_with("mutants.out")
         || name.starts_with("target-")
 }
+
+/// Platform-neutral hidden subprocess command routed through [`maint_core::ProcessSpawnPort`].
+#[must_use]
+pub(crate) fn hidden_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    maint_core::platform_ports()
+        .process_spawn
+        .command_hidden(program.as_ref())
+}

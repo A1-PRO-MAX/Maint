@@ -1,0 +1,22 @@
+[package]
+name = "maint-posix"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Zero-unsafe POSIX/Unix platform adapter implementing maint-core PAL ports (UDS IPC, /dev/urandom, XDG host paths)"
+
+[lib]
+bench = false
+
+[lints]
+workspace = true
+
+[dependencies]
+maint-core = { workspace = true, default-features = false }
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

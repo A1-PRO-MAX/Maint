@@ -7,6 +7,16 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [3.7.0] - 2026-12-14
+
+### Cross-OS Neutrality, Open PAL & Future Custom Rust-OS Foundation
+- **Open `PlatformIdentity`, `PathStyle`, `PortOutcome<T>` & Core PAL Expansion (`maint-primitives`, `maint-core`, `maint-win32`, `maint-posix`)**:
+  - Added open [`PathStyle`] (`WINDOWS`, `POSIX`, `custom_scheme`) to `maint-primitives` and upgraded `PathTrieArena` to losslessly preserve Windows drive/UNC roots, POSIX leading `/`, and custom Rust-OS URI scheme paths (`sys://...`, `cap://...`).
+  - Upgraded `maint-core` `expand_home_and_env`, `is_shallow_system_root` (protecting Windows, POSIX/macOS roots, scheme roots, and dynamic `HostPathsPort::protected_system_roots()`), and `DigestPushCfg::validate` (via `validate_open_ipc_endpoint` accepting `\\.\pipe\Maint*`, `*.sock`, and open URI schemes `pipe://`, `unix://`, `ipc://`, `chan://`, `ring://`).
+  - Introduced open [`PlatformIdentity`] (removing closed-OS enum assumptions), [`PortOutcome<T>`] (`Ok`/`Unsupported`/`Err`), and 5 core infrastructure ports on `PlatformPorts`: `EntropyPort`, `IpcBusListenerPort` + `IpcBusListener`, `DaemonControlPort`, `HostPathsPort`, and `ProcessSpawnPort`.
+  - **Completely decoupled `maint-bus` from `maint-win32`** (`crates/maint-bus/Cargo.toml` now has zero direct `maint-win32` dependency), routed `maint-observe`/`maint-remediate`/`maint-dev` PAL bypasses through `PlatformPorts`, and added `.ast-grep/rules/no-bypass-pal-ports.yml`.
+  - Added `#![forbid(unsafe_code)]` POSIX reference adapter **`crates/maint-posix`** (UDS `0600`, `/dev/urandom`, XDG/HOME host paths, `/proc/self/status` euid check) to the 16-crate workspace & Linux CI matrix, plus `crates/maint-protocol/tests/custom_rustos_e2e.rs` verifying a virtual non-Windows/non-POSIX custom Rust OS running the full MCP 2.0 stack over zero-socket `chan://mcp`.
+
 ## [3.6.0] - 2026-12-14
 
 ### Security, Protocol & Agent Bus Standardization

@@ -1,4 +1,4 @@
-use maint_win32::hidden_command;
+use crate::hidden_command;
 use std::path::Path;
 
 /// Validate that a user/CI-supplied git ref is safe to pass to `git` without flag/range injection.
