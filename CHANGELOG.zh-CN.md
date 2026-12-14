@@ -6,6 +6,18 @@
 
 ## [Unreleased]
 
+## [3.11.0] - 2026-12-14
+
+### MCP 零反序列化 `JsonArgs`、`TrendPt` 紧凑内存编排与 10-Crate Linux CI（`maint-remediate` 解耦）
+- **MCP 参数直提器消除 22 份 `Deserialize` 展开（`maint-ops`）**：
+  - 新增统一零泛型 `JsonArgs<'a>` Map 直提器（`FromJsonArgs`），替换 `dispatch.rs`、`handlers_ops.rs`、`handlers_config/{mod,extensions,net,zones}.rs` 中全部 22 个 MCP `*Args` 的 `#[derive(Deserialize)]` 状态机，顺带清除 2 个冗余死字段（`TasksManageArgs::action`、`MaintainArgs::action`），消除每次 MCP 调用的 `Value` 二次反序列化与大量 `.text` 膨胀。
+- **高频时序结构体内存压缩与零 `Vec` 流式折叠（`maint-observe`）**：
+  - 将 `TrendPt` 紧凑重排为 4 字节 NaN 哨兵 `OptF32` + 1 字节 `TrendFlags` 位域 + `Box<str>` / `Box<[Box<str>]>`，单条常驻内存由约 304 B 压缩至 <=144 B（降幅 >52%，并固化布局回归单测）。
+  - 新增 `for_each_trend_pt_windowed` 并将 `telemetry_digest::aggregator` 切换为零 `Vec` 流式折叠（关闭未使用的 `top3`/`topFam3` 堆分配）。
+- **10/16 Crate Linux CI 实编解耦与全仓用户目录去硬编码（`maint-observe`、`maint-remediate`、`maint-ops`、CI）**：
+  - 清零 `maint-observe`、`maint-ops` 与 `maint-remediate` 中剩余全部 27 处 `USERPROFILE`/`APPDATA`/`LOCALAPPDATA` 环境变量直读，统一收口至 `maint_core::host_user_dirs()`。
+  - 将 `crates/maint-remediate/Cargo.toml` 中的 `maint-win32` 移入 `[target.'cfg(windows)'.dependencies]`，将 `log_retention`、`sessions_pipeline::lifecycle` 与 `governor::runner` 命名锁统一迁移至 `maint_core::with_named_lock`，为 `dedup.rs` 补齐跨 OS 便携扫描器（支持 Unix `dev`/`ino` 硬链接去重与 `MDED05` 边缘缓存），并将 Linux CI 验证矩阵由 9 个扩展至 **10 个 Crate**。
+
 ## [3.10.0] - 2026-12-14
 
 ### 二进制体积去单态化裁剪、波态峰值内存深挖与全跨系统零硬编码底座

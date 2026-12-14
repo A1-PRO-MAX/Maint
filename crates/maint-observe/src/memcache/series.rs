@@ -56,8 +56,9 @@ pub(super) fn build_series_and_drivers(
                 }
             }
         }
-        let active_low = (pt.high_ops_copy || (pt.copy_active.is_none() && pt.likely_active_copy))
-            && pt.copy_hit_pct.is_some_and(|h| h < cfg.copy_warn_pct);
+        let active_low = (pt.flags.high_ops_copy()
+            || (pt.flags.copy_active().is_none() && pt.flags.likely_active_copy()))
+            && pt.copy_hit_pct.get().is_some_and(|h| h < cfg.copy_warn_pct);
         for (&fk, &val_mb) in &row_fam_sum {
             let da = if let Some(existing) = drv_acc.get_mut(fk) {
                 existing
@@ -175,32 +176,33 @@ pub(super) fn build_series_and_drivers(
         let mut drv_cnts: FastHashMap<&str, usize> = FastHashMap::default();
 
         for p in &grp {
-            if let Some(ch) = p.copy_hit_pct {
+            if let Some(ch) = p.copy_hit_pct.get() {
                 all_copy.record(ch);
-                if p.high_ops_copy {
+                if p.flags.high_ops_copy() {
                     high_ops_h.push(ch);
                 }
-                if p.copy_active == Some(true) || (p.copy_active.is_none() && p.likely_active_copy)
+                if p.flags.copy_active() == Some(true)
+                    || (p.flags.copy_active().is_none() && p.flags.likely_active_copy())
                 {
                     exact_act_h.push(ch);
                 }
             }
-            if let Some(v) = p.soft_hit_pct {
+            if let Some(v) = p.soft_hit_pct.get() {
                 soft.record(v);
             }
-            if let Some(v) = p.standby_gb {
+            if let Some(v) = p.standby_gb.get() {
                 sb.record(v);
-                if !p.is_cold_empty {
+                if !p.flags.is_cold_empty() {
                     sb_real.record(v);
                 }
             }
-            if let Some(v) = p.free_zero_gb {
+            if let Some(v) = p.free_zero_gb.get() {
                 fz.record(v);
             }
-            used.record(p.used_gb);
-            commit.record(p.commit_pct);
-            pin.record(p.pages_in_sec);
-            comp.record(p.comp_mb);
+            used.record(f64::from(p.used_gb));
+            commit.record(f64::from(p.commit_pct));
+            pin.record(f64::from(p.pages_in_sec));
+            comp.record(f64::from(p.comp_mb));
 
             *reg_cnts.entry(p.regime.as_ref()).or_insert(0) += 1;
             if let Some(first_f) = p.top_fam3.first().and_then(|s| s.split(':').next())
@@ -290,26 +292,28 @@ pub(super) fn build_series_and_drivers(
             day_map.entry(day_s.to_owned()).or_default()
         };
         dm.trend_cnt += 1;
-        dm.used_sum += pt.used_gb;
-        if pt.used_gb > dm.used_max {
-            dm.used_max = pt.used_gb;
+        let pt_used = f64::from(pt.used_gb);
+        dm.used_sum += pt_used;
+        if pt_used > dm.used_max {
+            dm.used_max = pt_used;
         }
-        dm.commit_sum += pt.commit_pct;
-        if let Some(sb) = pt.standby_gb {
+        dm.commit_sum += f64::from(pt.commit_pct);
+        if let Some(sb) = pt.standby_gb.get() {
             dm.sb.record(sb);
-            if !pt.is_cold_empty {
+            if !pt.flags.is_cold_empty() {
                 dm.sb_real.record(sb);
             }
         }
-        if pt.pages_in_sec > dm.max_pin {
-            dm.max_pin = pt.pages_in_sec;
+        let pt_pin = f64::from(pt.pages_in_sec);
+        if pt_pin > dm.max_pin {
+            dm.max_pin = pt_pin;
         }
-        if pt.pages_in_sec >= cfg.cm_pages_warn {
+        if pt_pin >= cfg.cm_pages_warn {
             dm.hard_fault_cnt += 1;
         }
-        if (pt.high_ops_copy || (pt.copy_active.is_none() && pt.likely_active_copy))
-            && pt.copy_hit_pct.is_some()
-            && let Some(ch) = pt.copy_hit_pct
+        if (pt.flags.high_ops_copy()
+            || (pt.flags.copy_active().is_none() && pt.flags.likely_active_copy()))
+            && let Some(ch) = pt.copy_hit_pct.get()
         {
             dm.active_copy_cnt += 1;
             dm.copy_sum += ch;
@@ -317,7 +321,7 @@ pub(super) fn build_series_and_drivers(
                 dm.low_hit_cnt += 1;
             }
         }
-        if let Some(sh) = pt.soft_hit_pct {
+        if let Some(sh) = pt.soft_hit_pct.get() {
             dm.soft_cnt += 1;
             dm.soft_sum += sh;
         }

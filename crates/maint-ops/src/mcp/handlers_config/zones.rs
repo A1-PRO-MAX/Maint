@@ -1,8 +1,7 @@
 use super::super::*;
 use super::{canonical_autogc_key, commit_overlay_with_reload};
 
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[derive(Default)]
 struct ZonesArgs {
     action: Option<String>,
     dry_run: Option<bool>,
@@ -20,6 +19,29 @@ struct ZonesArgs {
     zone: Option<Value>,
     id: Option<String>,
     name: Option<String>,
+}
+
+impl FromJsonArgs for ZonesArgs {
+    fn from_json_args(a: &JsonArgs<'_>) -> std::result::Result<Self, DispatchErr> {
+        Ok(Self {
+            action: a.opt_str("action")?,
+            dry_run: a.opt_bool("dryRun")?,
+            approve: a.opt_bool("approve")?,
+            mode: a.opt_str("mode")?,
+            rule: a.opt_val("rule"),
+            autogc_rule: a.opt_val("autogcRule"),
+            matcher: a.opt_val("matcher"),
+            path: a.opt_str("path")?,
+            limit: a.opt_u64("limit")?,
+            autogc_policy: a.opt_val("autogcPolicy"),
+            preset: a.opt_str("preset")?,
+            governance_policy: a.opt_val("governancePolicy"),
+            wsl_policy: a.opt_val("wslPolicy"),
+            zone: a.opt_val("zone"),
+            id: a.opt_str("id")?,
+            name: a.opt_str("name")?,
+        })
+    }
 }
 
 pub(crate) fn handle_maint_storage_policy(

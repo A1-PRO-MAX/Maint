@@ -30,7 +30,7 @@ use maint_sessions::usage_ledger::{
     upsert_session_rollups, usage_ledger_db_path,
 };
 use serde::Serialize;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -199,9 +199,7 @@ pub(crate) fn run_unified_pipeline_with_backfill(
         .unwrap_or_default()
         .trim()
         .to_ascii_lowercase();
-    let roam_app = std::env::var("APPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| opts.home.join("AppData").join("Roaming"));
+    let roam_app = maint_core::host_user_dirs().config_dir;
 
     let adapters = maint_observe::discovery::resolve_effective_adapters_for_home(
         opts.policy,

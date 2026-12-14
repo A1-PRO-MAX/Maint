@@ -965,7 +965,7 @@ fn append_session_plan_steps(
     steps: &mut Vec<PlanStep>,
     next_idx: &mut usize,
 ) {
-    let home = PathBuf::from(std::env::var("USERPROFILE").unwrap_or_default());
+    let home = maint_core::host_user_dirs().home;
     let Ok(summary) = run_unified_pipeline(&UnifiedPipelineOpts {
         mode: "audit",
         home: &home,

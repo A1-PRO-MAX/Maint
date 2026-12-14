@@ -97,16 +97,12 @@ pub fn audit_rtk_leaks_with_cfg(rolling_days: i64, cg: &ContextGovCfg) -> RtkLea
             leaks: Vec::new(),
         };
     }
-    let local_app = std::env::var("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from(expand_env_vars(r"%USERPROFILE%\AppData\Local")));
+    let udirs = maint_core::host_user_dirs();
+    let local_app = udirs.data_dir;
     let roam_dir = if !cg.rtk_config_dir.trim().is_empty() {
         PathBuf::from(expand_env_vars(cg.rtk_config_dir.trim()))
     } else {
-        std::env::var("APPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| PathBuf::from(expand_env_vars(r"%USERPROFILE%\AppData\Roaming")))
-            .join("rtk")
+        udirs.config_dir.join("rtk")
     };
 
     let db_path = local_app.join("rtk").join("history.db");

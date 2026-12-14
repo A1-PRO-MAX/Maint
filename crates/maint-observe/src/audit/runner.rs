@@ -188,8 +188,9 @@ pub fn run_audit_with_sink(
     check_audit_cancelled(&sink, "init")?;
     let now_utc = UtcTimestamp::now();
     let now_iso = now_utc.to_iso_z();
-    let localapp = std::env::var("LOCALAPPDATA").unwrap_or_default();
-    let home = PathBuf::from(std::env::var("USERPROFILE").unwrap_or_default());
+    let udirs = maint_core::host_user_dirs();
+    let localapp = udirs.data_dir.to_string_lossy().into_owned();
+    let home = udirs.home;
     let is_focused_domain = matches!(
         opts.scope,
         AuditScope::Security | AuditScope::Network | AuditScope::Context

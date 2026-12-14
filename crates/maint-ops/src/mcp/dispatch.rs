@@ -1,63 +1,115 @@
 use super::*;
 
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[derive(Default)]
 struct PathCollisionsArgs {
     max_groups: Option<usize>,
 }
+impl FromJsonArgs for PathCollisionsArgs {
+    fn from_json_args(a: &JsonArgs<'_>) -> std::result::Result<Self, DispatchErr> {
+        Ok(Self {
+            max_groups: a.opt_usize("maxGroups")?,
+        })
+    }
+}
 
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[derive(Default)]
 struct EventLogArgs {
     hours: Option<u32>,
 }
+impl FromJsonArgs for EventLogArgs {
+    fn from_json_args(a: &JsonArgs<'_>) -> std::result::Result<Self, DispatchErr> {
+        Ok(Self {
+            hours: a.opt_u32("hours")?,
+        })
+    }
+}
 
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[derive(Default)]
 struct DedupArgs {
     path: Option<String>,
     min_kb: Option<u64>,
     limit: Option<usize>,
 }
+impl FromJsonArgs for DedupArgs {
+    fn from_json_args(a: &JsonArgs<'_>) -> std::result::Result<Self, DispatchErr> {
+        Ok(Self {
+            path: a.opt_str("path")?,
+            min_kb: a.opt_u64("minKb")?,
+            limit: a.opt_usize("limit")?,
+        })
+    }
+}
 
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[derive(Default)]
 struct NetVerifyArgs {
     setup_dir: Option<String>,
 }
+impl FromJsonArgs for NetVerifyArgs {
+    fn from_json_args(a: &JsonArgs<'_>) -> std::result::Result<Self, DispatchErr> {
+        Ok(Self {
+            setup_dir: a.opt_str("setupDir")?,
+        })
+    }
+}
 
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[derive(Default)]
 pub(super) struct TzProbeArgs {
     pub setup_dir: Option<String>,
     pub deep: bool,
 }
+impl FromJsonArgs for TzProbeArgs {
+    fn from_json_args(a: &JsonArgs<'_>) -> std::result::Result<Self, DispatchErr> {
+        Ok(Self {
+            setup_dir: a.opt_str("setupDir")?,
+            deep: a.bool_or("deep", false)?,
+        })
+    }
+}
 
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[derive(Default)]
 struct VerifyProdArgs {
     expect_daemons: Option<bool>,
     expect_network_proxy: Option<bool>,
 }
+impl FromJsonArgs for VerifyProdArgs {
+    fn from_json_args(a: &JsonArgs<'_>) -> std::result::Result<Self, DispatchErr> {
+        Ok(Self {
+            expect_daemons: a.opt_bool("expectDaemons")?,
+            expect_network_proxy: a.opt_bool("expectNetworkProxy")?,
+        })
+    }
+}
 
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[derive(Default)]
 struct ContextArgs {
     force_refresh: Option<bool>,
 }
+impl FromJsonArgs for ContextArgs {
+    fn from_json_args(a: &JsonArgs<'_>) -> std::result::Result<Self, DispatchErr> {
+        Ok(Self {
+            force_refresh: a.opt_bool("forceRefresh")?,
+        })
+    }
+}
 
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[derive(Default)]
 struct TasksStatusArgs {
     target: Option<String>,
     include_elevated: Option<bool>,
     include_digest_task: Option<bool>,
 }
+impl FromJsonArgs for TasksStatusArgs {
+    fn from_json_args(a: &JsonArgs<'_>) -> std::result::Result<Self, DispatchErr> {
+        Ok(Self {
+            target: a.opt_str("target")?,
+            include_elevated: a.opt_bool("includeElevated")?,
+            include_digest_task: a.opt_bool("includeDigestTask")?,
+        })
+    }
+}
 
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[derive(Default)]
 struct TasksManageArgs {
-    action: Option<String>,
     target: Option<String>,
     task: Option<Value>,
     register_elevation: Option<bool>,
@@ -71,9 +123,26 @@ struct TasksManageArgs {
     dry_run: Option<bool>,
     approve: Option<bool>,
 }
+impl FromJsonArgs for TasksManageArgs {
+    fn from_json_args(a: &JsonArgs<'_>) -> std::result::Result<Self, DispatchErr> {
+        Ok(Self {
+            target: a.opt_str("target")?,
+            task: a.opt_val("task"),
+            register_elevation: a.opt_bool("registerElevation")?,
+            remove_config: a.opt_bool("removeConfig")?,
+            user_scope: a.opt_bool("userScope")?,
+            optional: a.opt_bool("optional")?,
+            owner: a.opt_str("owner")?,
+            log_component: a.opt_str("logComponent")?,
+            include_elevated: a.opt_bool("includeElevated")?,
+            include_digest_task: a.opt_bool("includeDigestTask")?,
+            dry_run: a.opt_bool("dryRun")?,
+            approve: a.opt_bool("approve")?,
+        })
+    }
+}
 
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[derive(Default)]
 struct AuditArgs {
     cached_only: Option<bool>,
     scope: Option<String>,
@@ -81,9 +150,19 @@ struct AuditArgs {
     include_context: Option<bool>,
     all_zones: Option<bool>,
 }
+impl FromJsonArgs for AuditArgs {
+    fn from_json_args(a: &JsonArgs<'_>) -> std::result::Result<Self, DispatchErr> {
+        Ok(Self {
+            cached_only: a.opt_bool("cachedOnly")?,
+            scope: a.opt_str("scope")?,
+            no_wsl: a.opt_bool("noWsl")?,
+            include_context: a.opt_bool("includeContext")?,
+            all_zones: a.opt_bool("allZones")?,
+        })
+    }
+}
 
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[derive(Default)]
 struct PlanArgs {
     target: Option<String>,
     categories: Option<Vec<String>>,
@@ -95,41 +174,92 @@ struct PlanArgs {
     summary_only: Option<bool>,
     max_steps: Option<u64>,
 }
+impl FromJsonArgs for PlanArgs {
+    fn from_json_args(a: &JsonArgs<'_>) -> std::result::Result<Self, DispatchErr> {
+        Ok(Self {
+            target: a.opt_str("target")?,
+            categories: a.opt_str_vec("categories")?,
+            reclaim_categories: a.opt_str_vec("reclaimCategories")?,
+            include_cold_seal: a.opt_bool("includeColdSeal")?,
+            dedup_root: a.opt_str("dedupRoot")?,
+            dedup_min_kb: a.opt_u64("dedupMinKb")?,
+            dedup_mode: a.opt_str("dedupMode")?,
+            summary_only: a.opt_bool("summaryOnly")?,
+            max_steps: a.opt_u64("maxSteps")?,
+        })
+    }
+}
 
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[derive(Default)]
 struct PlanPathActionArgs {
     plan_path: Option<String>,
     approve: Option<bool>,
     dry_run: Option<bool>,
 }
+impl FromJsonArgs for PlanPathActionArgs {
+    fn from_json_args(a: &JsonArgs<'_>) -> std::result::Result<Self, DispatchErr> {
+        Ok(Self {
+            plan_path: a.opt_str("planPath")?,
+            approve: a.opt_bool("approve")?,
+            dry_run: a.opt_bool("dryRun")?,
+        })
+    }
+}
 
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[derive(Default)]
 struct DryApproveArgs {
     dry_run: Option<bool>,
     approve: Option<bool>,
 }
+impl FromJsonArgs for DryApproveArgs {
+    fn from_json_args(a: &JsonArgs<'_>) -> std::result::Result<Self, DispatchErr> {
+        Ok(Self {
+            dry_run: a.opt_bool("dryRun")?,
+            approve: a.opt_bool("approve")?,
+        })
+    }
+}
 
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[derive(Default)]
 struct InspectArgs {
     target: Option<String>,
     action: Option<String>,
     inspect_action: Option<String>,
 }
+impl FromJsonArgs for InspectArgs {
+    fn from_json_args(a: &JsonArgs<'_>) -> std::result::Result<Self, DispatchErr> {
+        Ok(Self {
+            target: a.opt_str("target")?,
+            action: a.opt_str("action")?,
+            inspect_action: a.opt_str("inspectAction")?,
+        })
+    }
+}
 
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[derive(Default)]
 struct SetupDirArgs {
     setup_dir: Option<String>,
 }
+impl FromJsonArgs for SetupDirArgs {
+    fn from_json_args(a: &JsonArgs<'_>) -> std::result::Result<Self, DispatchErr> {
+        Ok(Self {
+            setup_dir: a.opt_str("setupDir")?,
+        })
+    }
+}
 
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[derive(Default)]
 struct ReleasesArgs {
     action: Option<String>,
     version: Option<String>,
+}
+impl FromJsonArgs for ReleasesArgs {
+    fn from_json_args(a: &JsonArgs<'_>) -> std::result::Result<Self, DispatchErr> {
+        Ok(Self {
+            action: a.opt_str("action")?,
+            version: a.opt_str("version")?,
+        })
+    }
 }
 
 fn exec_path_collisions(a: PathCollisionsArgs) -> std::result::Result<Value, DispatchErr> {
@@ -196,7 +326,7 @@ fn exec_context(
     let pol = maint_core::config_plane::global_config_plane_pool()
         .snapshot_for(main_dir)?
         .policy;
-    let home = PathBuf::from(std::env::var("USERPROFILE").unwrap_or_default());
+    let home = maint_core::host_user_dirs().home;
     let built = invoke_context_audit(
         &home,
         out_dir,

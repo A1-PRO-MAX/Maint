@@ -59,22 +59,20 @@ pub fn get_maint_mem_cache_analytics(
             .is_none_or(|prev| (pt.dt - prev.dt).num_seconds() >= 15);
         if gap_ok {
             if ls.get("copyActive").is_none() {
-                pt.copy_active = Some(true);
-                pt.likely_active_copy = true;
-                pt.high_ops_copy = pt.copy_hit_pct.is_some();
+                pt.flags.set_live_copy_override(pt.copy_hit_pct.is_some());
             }
             all_trend.push(pt);
         }
     }
 
-    if !all_trend.is_sorted_by_key(|p| p.ts.as_str()) {
+    if !all_trend.is_sorted_by_key(|p| p.ts.as_ref()) {
         all_trend.sort_by(|a, b| a.ts.cmp(&b.ts));
     }
     let mut win_start = all_trend.partition_point(|p| p.dt < cutoff_utc);
     if win_start >= all_trend.len() && !all_trend.is_empty() {
         // Fallback when all recorded points predate `cutoff_utc`: re-read with full top3 vectors.
         all_trend = read_trend_pts_fast(&outp.runtime_trend(), &cfg);
-        if !all_trend.is_sorted_by_key(|p| p.ts.as_str()) {
+        if !all_trend.is_sorted_by_key(|p| p.ts.as_ref()) {
             all_trend.sort_by(|a, b| a.ts.cmp(&b.ts));
         }
         win_start = 0;
@@ -157,16 +155,16 @@ pub fn get_maint_mem_cache_analytics(
     let mut heuristic_cnt = 0usize;
     let mut low_ops_filtered_cnt = 0usize;
     for p in win_trend {
-        if p.copy_active == Some(true) && p.copy_hit_pct.is_some() {
+        if p.flags.copy_active() == Some(true) && p.copy_hit_pct.is_some() {
             exact_active_cnt += 1;
-            if !p.high_ops_copy {
+            if !p.flags.high_ops_copy() {
                 low_ops_filtered_cnt += 1;
             }
         }
-        if p.high_ops_copy {
+        if p.flags.high_ops_copy() {
             high_ops_cnt += 1;
         }
-        if p.likely_active_copy && p.copy_hit_pct.is_some() {
+        if p.flags.likely_active_copy() && p.copy_hit_pct.is_some() {
             heuristic_cnt += 1;
         }
     }
@@ -240,13 +238,15 @@ pub fn get_maint_mem_cache_analytics(
 
     for p in win_trend {
         let is_active_sample = match basis_mode {
-            ActiveBasisMode::HighOps => p.high_ops_copy,
-            ActiveBasisMode::Exact => p.copy_active == Some(true) && p.copy_hit_pct.is_some(),
-            ActiveBasisMode::Heuristic => p.likely_active_copy && p.copy_hit_pct.is_some(),
+            ActiveBasisMode::HighOps => p.flags.high_ops_copy(),
+            ActiveBasisMode::Exact => {
+                p.flags.copy_active() == Some(true) && p.copy_hit_pct.is_some()
+            }
+            ActiveBasisMode::Heuristic => p.flags.likely_active_copy() && p.copy_hit_pct.is_some(),
         };
         if is_active_sample {
             active_copy_samples += 1;
-            if let Some(v) = p.copy_hit_pct {
+            if let Some(v) = p.copy_hit_pct.get() {
                 active_hits.push(v);
                 act_acc.push(v);
                 if v < cfg.copy_warn_pct {
@@ -254,36 +254,37 @@ pub fn get_maint_mem_cache_analytics(
                 }
             }
         }
-        if let Some(v) = p.soft_hit_pct {
+        if let Some(v) = p.soft_hit_pct.get() {
             soft_hits.push(v);
             soft_acc.push(v);
         }
-        used_acc.push(p.used_gb);
-        commit_acc.push(p.commit_pct);
-        if let Some(sb) = p.standby_gb {
+        used_acc.push(f64::from(p.used_gb));
+        commit_acc.push(f64::from(p.commit_pct));
+        if let Some(sb) = p.standby_gb.get() {
             sb_acc.push(sb);
-            if !p.is_cold_empty {
+            if !p.flags.is_cold_empty() {
                 sb_real_acc.push(sb);
             }
         }
-        if p.is_cold_empty {
+        if p.flags.is_cold_empty() {
             cold_boot_sb_cnt += 1;
         }
-        if let Some(fz) = p.free_zero_gb {
+        if let Some(fz) = p.free_zero_gb.get() {
             fz_acc.push(fz);
         }
-        pin_acc.push(p.pages_in_sec);
-        comp_acc.push(p.comp_mb);
-        if let Some(sc) = p.sys_cache_mb {
+        let pin = f64::from(p.pages_in_sec);
+        pin_acc.push(pin);
+        comp_acc.push(f64::from(p.comp_mb));
+        if let Some(sc) = p.sys_cache_mb.get() {
             sys_cache_acc.push(sc);
         }
-        if let Some(rp) = p.repurposed_sec {
+        if let Some(rp) = p.repurposed_sec.get() {
             rep_acc.push(rp);
         }
-        if p.pages_in_sec >= cfg.cm_pages_warn {
+        if pin >= cfg.cm_pages_warn {
             hard_fault_cnt += 1;
         }
-        if p.is_sb_squeezed {
+        if p.flags.is_sb_squeezed() {
             sb_squeeze_cnt += 1;
         }
     }
@@ -309,25 +310,29 @@ pub fn get_maint_mem_cache_analytics(
     let latest_pt = all_trend.last();
     let seg6h = resolve_boot_segment(&all_trend, 6);
     let seg2h = resolve_boot_segment(&all_trend, 2);
-    let used_slope_6h = ols_slope_per_hour(seg6h, |p| Some(p.used_gb));
-    let commit_slope_6h = ols_slope_per_hour(seg6h, |p| Some(p.commit_pct));
-    let sb_slope_6h = ols_slope_per_hour(seg6h, |p| p.standby_gb);
-    let used_slope_2h = ols_slope_per_hour(seg2h, |p| Some(p.used_gb));
-    let commit_slope_2h = ols_slope_per_hour(seg2h, |p| Some(p.commit_pct));
-    let sb_slope_2h = ols_slope_per_hour(seg2h, |p| p.standby_gb);
+    let used_slope_6h = ols_slope_per_hour(seg6h, |p| Some(f64::from(p.used_gb)));
+    let commit_slope_6h = ols_slope_per_hour(seg6h, |p| Some(f64::from(p.commit_pct)));
+    let sb_slope_6h = ols_slope_per_hour(seg6h, |p| p.standby_gb.get());
+    let used_slope_2h = ols_slope_per_hour(seg2h, |p| Some(f64::from(p.used_gb)));
+    let commit_slope_2h = ols_slope_per_hour(seg2h, |p| Some(f64::from(p.commit_pct)));
+    let sb_slope_2h = ols_slope_per_hour(seg2h, |p| p.standby_gb.get());
     let eff_commit_slope = commit_slope_2h.or(commit_slope_6h);
     let eff_sb_slope = sb_slope_2h.or(sb_slope_6h);
 
     let mut is_tail_recovering = false;
     if let (Some(lp), true) = (latest_pt, seg2h.len() >= 4) {
-        let peak_used = seg2h.iter().map(|p| p.used_gb).fold(0.0_f64, f64::max);
+        let peak_used = seg2h
+            .iter()
+            .map(|p| f64::from(p.used_gb))
+            .fold(0.0_f64, f64::max);
         let tail_start = seg2h.len().saturating_sub((seg2h.len() / 2).clamp(3, 7));
-        let tail_used_delta = lp.used_gb - seg2h[tail_start].used_gb;
-        let tail_sb_delta = match (lp.standby_gb, seg2h[tail_start].standby_gb) {
+        let lp_used = f64::from(lp.used_gb);
+        let tail_used_delta = lp_used - f64::from(seg2h[tail_start].used_gb);
+        let tail_sb_delta = match (lp.standby_gb.get(), seg2h[tail_start].standby_gb.get()) {
             (Some(a), Some(b)) => a - b,
             _ => 0.0,
         };
-        if (peak_used - lp.used_gb >= 1.5 && tail_used_delta <= 0.3)
+        if (peak_used - lp_used >= 1.5 && tail_used_delta <= 0.3)
             || (tail_used_delta <= -0.25 && tail_sb_delta >= 0.25)
         {
             is_tail_recovering = true;
@@ -336,21 +341,22 @@ pub fn get_maint_mem_cache_analytics(
 
     let hours_to_commit_80 = latest_pt.and_then(|lp| {
         let sc = eff_commit_slope?;
+        let lp_commit = f64::from(lp.commit_pct);
         if !is_tail_recovering
             && sc >= 0.8
-            && lp.commit_pct < cfg.commit_warn_pct
-            && (lp.commit_pct >= 65.0 || sc >= 6.0)
+            && lp_commit < cfg.commit_warn_pct
+            && (lp_commit >= 65.0 || sc >= 6.0)
         {
-            Some(round_n((cfg.commit_warn_pct - lp.commit_pct) / sc, 1))
+            Some(round_n((cfg.commit_warn_pct - lp_commit) / sc, 1))
         } else {
             None
         }
     });
     let hours_to_standby_4 = latest_pt.and_then(|lp| {
-        let sb = lp.standby_gb?;
+        let sb = lp.standby_gb.get()?;
         let ss = eff_sb_slope?;
         if !is_tail_recovering
-            && !lp.is_cold_empty
+            && !lp.flags.is_cold_empty()
             && ss <= -0.25
             && sb > cfg.sb_warn_gb
             && (sb < 9.0 || ss <= -2.0)
@@ -428,20 +434,22 @@ pub fn get_maint_mem_cache_analytics(
             p10_active_copy_hit_pct: p10_copy_hit,
             min_active_copy_hit_pct: min_copy_hit,
             low_copy_hit_count: low_copy_hit_cnt,
-            latest_boot_copy_hit_pct: latest_pt.and_then(|p| p.copy_boot_pct),
+            latest_boot_copy_hit_pct: latest_pt.and_then(|p| p.copy_boot_pct.get()),
             soft_samples: soft_hits.len(),
             avg_soft_fault_hit_pct: avg_soft_hit,
             p10_soft_fault_hit_pct: p10_soft_hit,
-            latest_boot_soft_hit_pct: latest_pt.and_then(|p| p.soft_boot_pct),
+            latest_boot_soft_hit_pct: latest_pt.and_then(|p| p.soft_boot_pct.get()),
             avg_used_gb,
             max_used_gb,
-            latest_used_gb: latest_pt.map(|p| p.used_gb),
+            latest_used_gb: latest_pt.map(|p| round_n(f64::from(p.used_gb), 2)),
             avg_commit_pct,
             max_commit_pct,
-            latest_commit_pct: latest_pt.map(|p| p.commit_pct),
+            latest_commit_pct: latest_pt.map(|p| round_n(f64::from(p.commit_pct), 1)),
             avg_standby_gb,
             min_standby_gb,
-            latest_standby_gb: latest_pt.and_then(|p| p.standby_gb),
+            latest_standby_gb: latest_pt
+                .and_then(|p| p.standby_gb.get())
+                .map(|v| round_n(v, 2)),
             min_free_zero_gb: min_fz_gb,
             avg_sys_cache_mb: avg_sys_cache,
             avg_comp_mb,

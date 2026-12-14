@@ -25,13 +25,15 @@ memcache-report = ["maint-observe/memcache-report"]
 maint-core = { workspace = true, default-features = false }
 maint-data.workspace = true
 maint-governance.workspace = true
-maint-win32 = { workspace = true, default-features = false }
 maint-observe = { workspace = true, default-features = false }
 maint-sessions = { workspace = true, optional = true }
 blake3 = { workspace = true, optional = true }
 rayon = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+maint-win32 = { workspace = true, default-features = false }
 
 [dev-dependencies]
 maint-core = { workspace = true, features = ["testing"] }

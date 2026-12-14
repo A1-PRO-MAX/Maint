@@ -824,9 +824,7 @@ fn collect_ai_agent_log_candidates(
     policy: &Policy,
     state: &mut CollectedCandidates,
 ) {
-    let roam_app = std::env::var("APPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| ctx.home.join("AppData").join("Roaming"));
+    let roam_app = maint_core::host_user_dirs().config_dir;
     let adapters = maint_observe::discovery::resolve_effective_adapters_for_home(
         Some(policy),
         &ctx.home,
@@ -893,7 +891,7 @@ fn collect_dormant_and_ecosystem_candidates(
             &ctx.main_dir,
             &ctx.home,
             &ctx.localapp,
-            &std::env::var("APPDATA").unwrap_or_default(),
+            &maint_core::host_user_dirs().config_dir.to_string_lossy(),
             ctx.dev_root_opt.as_deref(),
             policy,
         ) {

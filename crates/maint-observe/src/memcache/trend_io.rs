@@ -1,6 +1,6 @@
 use super::types::TrendSaveResult;
 #[cfg(any(feature = "telemetry-digest", feature = "memcache-report"))]
-use super::types::{McThresholds, TrendPt};
+use super::types::{McThresholds, OptF32, TrendFlags, TrendPt};
 #[cfg(any(feature = "telemetry-digest", feature = "memcache-report"))]
 use crate::shared::{val_bool, val_f64, val_str, val_str_arr};
 #[cfg(feature = "memcache-report")]
@@ -198,21 +198,19 @@ fn extract_inline_iso_ts(raw: &[u8]) -> Option<&str> {
     None
 }
 
-/// Stream-read and parse `runtime-trend.jsonl` with optional UTC cutoff pre-filter before full JSON deserialization.
+/// Stream-read and visit `runtime-trend.jsonl` points with optional UTC cutoff pre-filter
+/// and zero `Vec<TrendPt>` materialization.
 #[cfg(any(feature = "telemetry-digest", feature = "memcache-report"))]
-#[must_use]
-pub(crate) fn read_trend_pts_windowed(
+pub(crate) fn for_each_trend_pt_windowed(
     path: &Path,
     cfg: &McThresholds,
     cutoff_utc: Option<UtcTimestamp>,
-) -> Vec<TrendPt> {
+    include_drivers: bool,
+    mut on_pt: impl FnMut(TrendPt),
+) {
     let Ok(f) = File::open(path) else {
-        return Vec::new();
+        return;
     };
-    let cap_hint = f
-        .metadata()
-        .map_or(256, |m| (m.len() / 220).clamp(16, 4096) as usize);
-    let mut out = Vec::with_capacity(cap_hint);
     let _ = maint_core::for_each_matching_line_memchr(f, b"\"usedGb\"", |_, raw| {
         if let Some(cutoff) = cutoff_utc
             && let Some(ts_slice) = extract_inline_iso_ts(raw)
@@ -222,10 +220,10 @@ pub(crate) fn read_trend_pts_windowed(
             return;
         }
         if let Ok(parsed) = maint_core::from_json_bytes::<RawTrendLine<'_>>(raw) {
-            if let Some(pt) = build_trend_pt_from_raw(parsed, cfg)
+            if let Some(pt) = build_trend_pt_from_raw(parsed, cfg, include_drivers)
                 && cutoff_utc.is_none_or(|c| pt.dt >= c)
             {
-                out.push(pt);
+                on_pt(pt);
             }
             return;
         }
@@ -233,9 +231,23 @@ pub(crate) fn read_trend_pts_windowed(
             && let Some(pt) = parse_trend_row(&v, cfg)
             && cutoff_utc.is_none_or(|c| pt.dt >= c)
         {
-            out.push(pt);
+            on_pt(pt);
         }
     });
+}
+
+/// Stream-read and parse `runtime-trend.jsonl` with optional UTC cutoff pre-filter before full JSON deserialization.
+#[cfg(feature = "memcache-report")]
+#[must_use]
+pub(crate) fn read_trend_pts_windowed(
+    path: &Path,
+    cfg: &McThresholds,
+    cutoff_utc: Option<UtcTimestamp>,
+) -> Vec<TrendPt> {
+    let cap_hint =
+        std::fs::metadata(path).map_or(256, |m| (m.len() / 220).clamp(16, 4096) as usize);
+    let mut out = Vec::with_capacity(cap_hint);
+    for_each_trend_pt_windowed(path, cfg, cutoff_utc, true, |pt| out.push(pt));
     out
 }
 
@@ -351,7 +363,11 @@ fn classify_trend_pt(inp: &TrendClassInput<'_>, cfg: &McThresholds) -> TrendClas
 }
 
 #[cfg(any(feature = "telemetry-digest", feature = "memcache-report"))]
-fn build_trend_pt_from_raw(raw: RawTrendLine<'_>, cfg: &McThresholds) -> Option<TrendPt> {
+fn build_trend_pt_from_raw(
+    raw: RawTrendLine<'_>,
+    cfg: &McThresholds,
+    include_drivers: bool,
+) -> Option<TrendPt> {
     let ts_raw = raw.ts?;
     let (dt, exact_iso_z) = parse_iso_utc_z_fast(ts_raw.as_ref())?;
     let row_used = raw.used_gb?;
@@ -383,45 +399,51 @@ fn build_trend_pt_from_raw(raw: RawTrendLine<'_>, cfg: &McThresholds) -> Option<
         cfg,
     );
 
-    let ts = if exact_iso_z {
-        ts_raw.into_owned()
+    let ts: Box<str> = if exact_iso_z {
+        ts_raw.as_ref().into()
     } else {
-        dt.to_iso_z()
+        dt.to_iso_z().into_boxed_str()
+    };
+
+    let top3: Box<[Box<str>]> = if include_drivers {
+        raw.top3
+            .unwrap_or_default()
+            .into_iter()
+            .map(|c| c.as_ref().into())
+            .collect()
+    } else {
+        Box::new([])
+    };
+    let top_fam3: Box<[Box<str>]> = if include_drivers {
+        raw.top_fam3
+            .unwrap_or_default()
+            .into_iter()
+            .map(|c| c.as_ref().into())
+            .collect()
+    } else {
+        Box::new([])
     };
 
     Some(TrendPt {
-        ts,
-        dt,
-        used_gb: row_used,
-        commit_pct: row_commit,
-        standby_gb: row_sb,
-        is_cold_empty: cls.is_cold_empty,
-        is_sb_squeezed: cls.is_sb_squeezed,
-        free_zero_gb: row_fz,
-        comp_mb: raw.comp_mb.unwrap_or(0.0),
-        sys_cache_mb: raw.sys_cache_mb,
-        pages_in_sec: pin,
-        repurposed_sec: rep_s,
-        copy_active: copy_act,
-        likely_active_copy: cls.likely_active_copy,
-        high_ops_copy: cls.high_ops_copy,
-        copy_hit_pct: c_hit,
-        copy_boot_pct: raw.copy_boot_pct,
-        soft_hit_pct: soft_h,
-        soft_boot_pct: raw.soft_boot_pct,
         regime: cls.regime,
-        top3: raw
-            .top3
-            .unwrap_or_default()
-            .into_iter()
-            .map(std::borrow::Cow::into_owned)
-            .collect(),
-        top_fam3: raw
-            .top_fam3
-            .unwrap_or_default()
-            .into_iter()
-            .map(std::borrow::Cow::into_owned)
-            .collect(),
+        ts,
+        top3,
+        top_fam3,
+        dt,
+        used_gb: row_used as f32,
+        commit_pct: row_commit as f32,
+        comp_mb: raw.comp_mb.unwrap_or(0.0) as f32,
+        pages_in_sec: pin as f32,
+        standby_gb: OptF32::from_opt(row_sb),
+        free_zero_gb: OptF32::from_opt(row_fz),
+        sys_cache_mb: OptF32::from_opt(raw.sys_cache_mb),
+        repurposed_sec: OptF32::from_opt(rep_s),
+        copy_hit_pct: OptF32::from_opt(c_hit),
+        copy_boot_pct: OptF32::from_opt(raw.copy_boot_pct),
+        soft_hit_pct: OptF32::from_opt(soft_h),
+        soft_boot_pct: OptF32::from_opt(raw.soft_boot_pct),
+        flags: TrendFlags::from_standby(cls.is_cold_empty, cls.is_sb_squeezed, copy_act)
+            .with_copy_heuristics(cls.likely_active_copy, cls.high_ops_copy),
     })
 }
 
@@ -592,28 +614,31 @@ pub(super) fn parse_trend_row(tr: &Value, cfg: &McThresholds) -> Option<TrendPt>
     );
 
     Some(TrendPt {
-        ts: dt.to_iso_z(),
-        dt,
-        used_gb: row_used,
-        commit_pct: row_commit,
-        standby_gb: row_sb,
-        is_cold_empty: cls.is_cold_empty,
-        is_sb_squeezed: cls.is_sb_squeezed,
-        free_zero_gb: row_fz,
-        comp_mb: val_f64(tr, "compMb").unwrap_or(0.0),
-        sys_cache_mb: val_f64(tr, "sysCacheMb"),
-        pages_in_sec: pin,
-        repurposed_sec: rep_s,
-        copy_active: copy_act,
-        likely_active_copy: cls.likely_active_copy,
-        high_ops_copy: cls.high_ops_copy,
-        copy_hit_pct: c_hit,
-        copy_boot_pct: val_f64(tr, "copyBootPct"),
-        soft_hit_pct: soft_h,
-        soft_boot_pct: val_f64(tr, "softBootPct"),
         regime: cls.regime,
-        top3: val_str_arr(tr, "top3"),
-        top_fam3: val_str_arr(tr, "topFam3"),
+        ts: dt.to_iso_z().into_boxed_str(),
+        top3: val_str_arr(tr, "top3")
+            .into_iter()
+            .map(String::into_boxed_str)
+            .collect(),
+        top_fam3: val_str_arr(tr, "topFam3")
+            .into_iter()
+            .map(String::into_boxed_str)
+            .collect(),
+        dt,
+        used_gb: row_used as f32,
+        commit_pct: row_commit as f32,
+        comp_mb: val_f64(tr, "compMb").unwrap_or(0.0) as f32,
+        pages_in_sec: pin as f32,
+        standby_gb: OptF32::from_opt(row_sb),
+        free_zero_gb: OptF32::from_opt(row_fz),
+        sys_cache_mb: OptF32::from_opt(val_f64(tr, "sysCacheMb")),
+        repurposed_sec: OptF32::from_opt(rep_s),
+        copy_hit_pct: OptF32::from_opt(c_hit),
+        copy_boot_pct: OptF32::from_opt(val_f64(tr, "copyBootPct")),
+        soft_hit_pct: OptF32::from_opt(soft_h),
+        soft_boot_pct: OptF32::from_opt(val_f64(tr, "softBootPct")),
+        flags: TrendFlags::from_standby(cls.is_cold_empty, cls.is_sb_squeezed, copy_act)
+            .with_copy_heuristics(cls.likely_active_copy, cls.high_ops_copy),
     })
 }
 

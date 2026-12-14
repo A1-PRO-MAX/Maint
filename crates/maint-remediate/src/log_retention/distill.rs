@@ -5,6 +5,7 @@ use maint_core::net_url::sanitize_path_component;
 use maint_core::redaction::{anomaly_domain, anomaly_signature, redact_text};
 use maint_core::sync::{named_mutex_key, write_atomic_utf8};
 use maint_core::truncate_chars_ellipsis;
+use maint_core::with_named_lock;
 use maint_core::{TimeDelta, UtcTimestamp};
 use maint_observe::logs::helpers::{
     compile_opt_regex, load_spike_rows, noise_context_rx, read_first_lines, read_tail_lines,
@@ -14,7 +15,6 @@ use maint_observe::logs::types::{
     DayOriginGroup, DistillFileCursor, DistillIndex, DistillStatsEntry, DistillSummary,
     IncidentMeta, IncidentsIndex, SigAgg, SpikeRow,
 };
-use maint_win32::sync::with_named_mutex;
 use serde::Deserialize;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -71,7 +71,7 @@ pub fn invoke_maint_log_distill(
     let mut skipped = 0usize;
 
     let mtx_name = named_mutex_key(maint_core::config::catalog::IPC_MUTEX_LOG_DISTILL);
-    with_named_mutex(&mtx_name, 1500, || {
+    with_named_lock(&mtx_name, 1500, || {
         let mut seen_keys: HashSet<String> = HashSet::new();
         let mut seen_stats: HashMap<String, DistillStatsEntry> = HashMap::new();
         let prev_idx = maint_core::sync::read_json_no_bom::<DistillIndex>(&idx_path).ok();

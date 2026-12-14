@@ -7,7 +7,7 @@ use super::types::{
 use super::window::{ComputedWindowBounds, resolve_digest_window};
 use crate::gc::analytics::get_maint_gc_analytics;
 use crate::gc::ledger_io::{gc_drive_key, gc_ledger_path, read_maint_gc_ledger};
-use crate::memcache::trend_io::read_trend_pts_windowed;
+use crate::memcache::trend_io::for_each_trend_pt_windowed;
 use crate::memcache::types::McThresholds;
 use maint_core::config::Policy;
 use maint_core::error::Result;
@@ -569,8 +569,6 @@ fn aggregate_memory_and_cache(
     } else {
         win.from_utc
     };
-    let pts = read_trend_pts_windowed(&trend_path, &cfg, Some(cutoff));
-
     let bucket_index = DenseBucketIndex::from_window(win);
     let mut cur_buckets = McBucketsSoA::with_len(win.resolved.bucket_keys.len());
     let (mut prev_copy_sum, mut prev_copy_cnt) = (0.0_f64, 0usize);
@@ -584,62 +582,63 @@ fn aggregate_memory_and_cache(
     let mut max_pin = 0.0_f64;
     let mut total_samples = 0usize;
 
-    for p in &pts {
+    for_each_trend_pt_windowed(&trend_path, &cfg, Some(cutoff), false, |p| {
+        let p_used = f64::from(p.used_gb);
+        let p_commit = f64::from(p.commit_pct);
+        let p_pin = f64::from(p.pages_in_sec);
+        let p_sb = p.standby_gb.get();
+        let p_copy = p.copy_hit_pct.get();
+        let p_soft = p.soft_hit_pct.get();
+        let likely_copy = p.flags.likely_active_copy();
         if compare_prev && p.dt >= win.prev_from_utc && p.dt < win.prev_to_utc {
-            prev_used_sum += p.used_gb;
+            prev_used_sum += p_used;
             prev_used_cnt += 1;
-            if p.likely_active_copy
-                && let Some(ch) = p.copy_hit_pct
-            {
+            if likely_copy && let Some(ch) = p_copy {
                 prev_copy_sum += ch;
                 prev_copy_cnt += 1;
             }
-            continue;
+            return;
         }
         if p.dt < win.from_utc || p.dt > win.to_utc {
-            continue;
+            return;
         }
         total_samples += 1;
-        cur_used_sum += p.used_gb;
+        cur_used_sum += p_used;
         cur_used_cnt += 1;
-        cur_commit_sum += p.commit_pct;
+        cur_commit_sum += p_commit;
         cur_commit_cnt += 1;
-        max_used = max_used.max(p.used_gb);
-        max_pin = max_pin.max(p.pages_in_sec);
-        if let Some(sb) = p.standby_gb {
+        max_used = max_used.max(p_used);
+        max_pin = max_pin.max(p_pin);
+        if let Some(sb) = p_sb {
             min_sb = min_sb.min(sb);
         }
-        if p.likely_active_copy
-            && let Some(ch) = p.copy_hit_pct
-        {
+        if likely_copy && let Some(ch) = p_copy {
             cur_copy_hits.push(ch);
         }
-        if let Some(sh) = p.soft_hit_pct {
+        if let Some(sh) = p_soft {
             cur_soft_sum += sh;
             cur_soft_cnt += 1;
         }
 
         if let Some(bi) = bucket_index.index_of(p.dt) {
             cur_buckets.samples[bi] += 1;
-            cur_buckets.used_sum[bi] += p.used_gb;
-            cur_buckets.used_max[bi] = cur_buckets.used_max[bi].max(p.used_gb);
-            cur_buckets.commit_sum[bi] += p.commit_pct;
-            if let Some(sb) = p.standby_gb {
+            cur_buckets.used_sum[bi] += p_used;
+            cur_buckets.used_max[bi] = cur_buckets.used_max[bi].max(p_used);
+            cur_buckets.commit_sum[bi] += p_commit;
+            if let Some(sb) = p_sb {
                 cur_buckets.standby_min[bi] =
                     Some(cur_buckets.standby_min[bi].map_or(sb, |m| m.min(sb)));
             }
-            if p.likely_active_copy
-                && let Some(ch) = p.copy_hit_pct
-            {
+            if likely_copy && let Some(ch) = p_copy {
                 cur_buckets.copy_sum[bi] += ch;
                 cur_buckets.copy_cnt[bi] += 1;
             }
-            if let Some(sh) = p.soft_hit_pct {
+            if let Some(sh) = p_soft {
                 cur_buckets.soft_sum[bi] += sh;
                 cur_buckets.soft_cnt[bi] += 1;
             }
         }
-    }
+    });
 
     #[derive(Deserialize, Serialize)]
     struct SpikeTsRow {

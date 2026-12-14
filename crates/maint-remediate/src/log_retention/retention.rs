@@ -6,11 +6,11 @@ use maint_core::logging::{
 };
 use maint_core::math::round_n;
 use maint_core::sync::{named_mutex_key, write_atomic_utf8};
+use maint_core::with_named_lock;
 use maint_core::{CivilDate, TimeDelta, UtcTimestamp};
 use maint_data::{plan_stale_dataset_cleanup, save_boot_snapshot_entry};
 use maint_observe::logs::helpers::resolve_log_dirs;
 use maint_observe::logs::types::RetentionSummary;
-use maint_win32::sync::with_named_mutex;
 use serde_json::Value;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -98,7 +98,7 @@ pub fn invoke_maint_log_retention(
     let mut saved_bytes = 0u64;
 
     let mtx_name = named_mutex_key(maint_core::config::catalog::IPC_MUTEX_RETENTION);
-    with_named_mutex(&mtx_name, 2000, || {
+    with_named_lock(&mtx_name, 2000, || {
         compressed = compressed.saturating_add(
             maint_core::logging::flush_pending_rotated_archives(&log_dir),
         );

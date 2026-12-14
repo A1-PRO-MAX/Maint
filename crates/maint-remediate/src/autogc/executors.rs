@@ -165,9 +165,7 @@ impl<'a> LzxPolicyMatcher<'a> {
         let mut adapter_paths = Vec::new();
         let mut adapter_raw_paths = Vec::new();
         let effective_adapters = {
-            let roam_dir = std::env::var("APPDATA")
-                .map(std::path::PathBuf::from)
-                .unwrap_or_else(|_| home.join("AppData").join("Roaming"));
+            let roam_dir = maint_core::host_user_dirs().config_dir;
             maint_observe::discovery::resolve_effective_adapters_for_home(
                 Some(policy),
                 home,

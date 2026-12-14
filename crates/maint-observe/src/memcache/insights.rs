@@ -72,10 +72,11 @@ pub(super) fn build_insights_and_verdict(inp: &InsightsInput<'_>) -> InsightsOut
         if (now_utc - p.dt).num_seconds() > 7200 {
             continue;
         }
-        max_pages_2h_raw = Some(max_pages_2h_raw.map_or(p.pages_in_sec, |m| m.max(p.pages_in_sec)));
-        if let Some(sb) = p.standby_gb {
+        let pin = f64::from(p.pages_in_sec);
+        max_pages_2h_raw = Some(max_pages_2h_raw.map_or(pin, |m| m.max(pin)));
+        if let Some(sb) = p.standby_gb.get() {
             min_sb_any = Some(min_sb_any.map_or(sb, |m| m.min(sb)));
-            if !p.is_cold_empty {
+            if !p.flags.is_cold_empty() {
                 min_sb_non_cold = Some(min_sb_non_cold.map_or(sb, |m| m.min(sb)));
             }
         }
@@ -158,8 +159,10 @@ pub(super) fn build_insights_and_verdict(inp: &InsightsInput<'_>) -> InsightsOut
             ),
         });
     }
-    let latest_sb_val = latest_pt.and_then(|p| p.standby_gb);
-    let latest_com_val = latest_pt.map_or(0.0, |p| p.commit_pct);
+    let latest_sb_val = latest_pt
+        .and_then(|p| p.standby_gb.get())
+        .map(|v| round_n(v, 2));
+    let latest_com_val = latest_pt.map_or(0.0, |p| round_n(f64::from(p.commit_pct), 1));
     let latest_sb_disp = latest_sb_val.map_or_else(|| "n/a".to_owned(), |v| format!("{v}GB"));
     let sb_under_stress =
         latest_sb_val.is_some_and(|v| v < 8.0) || min_standby_2h.is_some_and(|v| v < 6.0);

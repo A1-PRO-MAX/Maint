@@ -213,9 +213,7 @@ pub fn build_context_analytics_for_main_dir(
             .find(|p| p.is_dir())
             .unwrap_or_default()
     };
-    let roam_app = std::env::var("APPDATA")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|_| home.join("AppData").join("Roaming"));
+    let roam_app = maint_core::host_user_dirs().config_dir;
     let effective_adapters = crate::discovery::resolve_effective_adapters_for_home(
         Some(policy),
         home,

@@ -10,8 +10,7 @@ pub(crate) use zones::{
     execute_autogc_paths_args, execute_probe_candidate_args, handle_maint_storage_policy,
 };
 
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[derive(Default)]
 struct ConfigArgs {
     target: Option<String>,
     domain: Option<String>,
@@ -22,6 +21,22 @@ struct ConfigArgs {
     approve: Option<bool>,
     merge_objects: Option<bool>,
     value: Option<Value>,
+}
+
+impl FromJsonArgs for ConfigArgs {
+    fn from_json_args(a: &JsonArgs<'_>) -> std::result::Result<Self, DispatchErr> {
+        Ok(Self {
+            target: a.opt_str("target")?,
+            domain: a.opt_str("domain")?,
+            pointer: a.opt_str("pointer")?,
+            view: a.opt_str("view")?,
+            fix: a.opt_bool("fix")?,
+            dry_run: a.opt_bool("dryRun")?,
+            approve: a.opt_bool("approve")?,
+            merge_objects: a.opt_bool("mergeObjects")?,
+            value: a.opt_val("value"),
+        })
+    }
 }
 
 fn merge_typed_component<T: Serialize + DeserializeOwned>(

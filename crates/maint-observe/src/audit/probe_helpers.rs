@@ -74,9 +74,7 @@ pub(super) fn measure_agent_sqlite_db_mb(
     if is_focused_domain {
         return 0.0;
     }
-    let roam_app = std::env::var("APPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| home.join("AppData").join("Roaming"));
+    let roam_app = maint_core::host_user_dirs().config_dir;
     let adapters = crate::discovery::resolve_effective_adapters_for_home(
         Some(policy),
         home,

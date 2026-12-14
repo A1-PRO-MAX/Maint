@@ -4,8 +4,7 @@ use super::{
     signal_hot_reload,
 };
 
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[derive(Default)]
 struct ExtensionsArgs {
     action: Option<String>,
     dry_run: Option<bool>,
@@ -45,6 +44,49 @@ struct ExtensionsArgs {
     subagent_min_age_days: Option<u32>,
 }
 
+impl FromJsonArgs for ExtensionsArgs {
+    fn from_json_args(a: &JsonArgs<'_>) -> std::result::Result<Self, DispatchErr> {
+        Ok(Self {
+            action: a.opt_str("action")?,
+            dry_run: a.opt_bool("dryRun")?,
+            approve: a.opt_bool("approve")?,
+            force: a.opt_bool("force")?,
+            merge_objects: a.opt_bool("mergeObjects")?,
+            user_scope: a.opt_bool("userScope")?,
+            adapter: a.opt_val("adapter"),
+            id: a.opt_str("id")?,
+            enabled: a.opt_bool("enabled")?,
+            measure: a.opt_val("measure"),
+            custom_marker: a.opt_val("customMarker"),
+            companion: a.opt_val("companion"),
+            wait_sec: a.opt_u64("waitSec")?,
+            stop_if_dep_down: a.opt_bool("stopIfDepDown")?,
+            ttl_sec: a.opt_u64("ttlSec")?,
+            reason: a.opt_str("reason")?,
+            include_app_logs: a.opt_bool("includeAppLogs")?,
+            cluster_errors: a.opt_bool("clusterErrors")?,
+            lines: a.opt_usize("lines")?,
+            component: a.opt_str("component")?,
+            config: a.opt_val("config"),
+            session_policy: a.opt_val("sessionPolicy"),
+            preset: a.opt_str("preset")?,
+            adapter_id: a.opt_str("adapterId")?,
+            rule_id: a.opt_str("ruleId")?,
+            adapter_override: a.opt_val("adapterOverride"),
+            rule_override: a.opt_val("ruleOverride"),
+            extra_rule: a.opt_val("extraRule"),
+            agents: a.opt_str_vec("agents")?,
+            reclaim_categories: a.opt_str_vec("reclaimCategories")?,
+            include_l1_compact: a.opt_bool("includeL1Compact")?,
+            include_l4_seal: a.opt_bool("includeL4Seal")?,
+            sync_devmem: a.opt_bool("syncDevmem")?,
+            subagent_gc_policy: a.opt_val("subagentGcPolicy"),
+            subagent_gc_mode: a.opt_str("subagentGcMode")?,
+            subagent_min_age_days: a.opt_u32("subagentMinAgeDays")?,
+        })
+    }
+}
+
 #[inline]
 fn mut_eff_dry(dry_run: Option<bool>, approve: Option<bool>, default_dry_run: bool) -> bool {
     dry_run.unwrap_or(default_dry_run) || !approve.unwrap_or(false)
@@ -72,7 +114,7 @@ pub(crate) fn handle_maint_extensions(
         .as_ref()
         .map(|s| std::sync::Arc::clone(&s.observability))
         .unwrap_or_else(|| std::sync::Arc::new(maint_core::config::LoggingPolicy::default()));
-    let home = PathBuf::from(std::env::var("USERPROFILE").unwrap_or_default());
+    let home = maint_core::host_user_dirs().home;
 
     match action {
         "list" | "show" => Ok(json!({
@@ -97,7 +139,7 @@ pub(crate) fn handle_maint_extensions(
         })),
         "get_session_lifecycle" => {
             let lifecycle_status = evaluate_session_lifecycle_due(out_dir, &current_pol);
-            let roam_app = PathBuf::from(std::env::var("APPDATA").unwrap_or_default());
+            let roam_app = maint_core::host_user_dirs().config_dir;
             let effective_adapters = resolve_effective_adapters_for_home(
                 Some(&current_pol),
                 &home,
@@ -701,7 +743,7 @@ fn handle_mutate_extensions(
     simulated.validate()?;
     let (mutated, hot_reload) =
         commit_overlay_with_reload(main_dir, &overlay_patches, dry_run, approve)?;
-    let roam_app = PathBuf::from(std::env::var("APPDATA").unwrap_or_default());
+    let roam_app = maint_core::host_user_dirs().config_dir;
     let effective_adapters =
         resolve_effective_adapters_for_home(Some(&simulated), home, &roam_app, Some(main_dir));
     Ok(json!({
@@ -1067,7 +1109,7 @@ fn apply_upsert_adapter_rule(
                 "missing `adapterId` (or `id`) for upsert_adapter_rule".to_owned(),
             )
         })?;
-    let roam_app = PathBuf::from(std::env::var("APPDATA").unwrap_or_default());
+    let roam_app = maint_core::host_user_dirs().config_dir;
     let known =
         resolve_effective_adapters_for_home(Some(simulated), home, &roam_app, Some(main_dir));
     let cat_doc = maint_core::config::load_agent_catalog_doc(Some(main_dir))

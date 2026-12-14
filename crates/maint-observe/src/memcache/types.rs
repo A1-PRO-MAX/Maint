@@ -14,32 +14,158 @@ pub struct TrendSaveResult {
     pub rows: usize,
 }
 
+/// 4-byte optional float using NaN as the `None` sentinel (halves `Option<f64>` from 16B to 4B).
+// ALLOW_REASON: helper methods used across memcache-report and telemetry-digest profiles.
+#[cfg_attr(not(feature = "memcache-report"), allow(dead_code))]
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct OptF32(f32);
+
+// ALLOW_REASON: helper methods used across memcache-report and telemetry-digest profiles.
+#[cfg_attr(not(feature = "memcache-report"), allow(dead_code))]
+impl OptF32 {
+    #[inline]
+    pub(crate) fn from_opt(v: Option<f64>) -> Self {
+        match v {
+            Some(x) if !x.is_nan() => Self(x as f32),
+            _ => Self(f32::NAN),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn get(self) -> Option<f64> {
+        (!self.0.is_nan()).then_some(f64::from(self.0))
+    }
+
+    #[inline]
+    pub(crate) fn is_some(self) -> bool {
+        !self.0.is_nan()
+    }
+}
+
+/// 1-byte bitfield packing `TrendPt` classification flags and tri-state `copy_active`.
+// ALLOW_REASON: flag accessors used across memcache-report and telemetry-digest profiles.
+#[cfg_attr(not(feature = "memcache-report"), allow(dead_code))]
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct TrendFlags(u8);
+
+// ALLOW_REASON: flag accessors used across memcache-report and telemetry-digest profiles.
+#[cfg_attr(not(feature = "memcache-report"), allow(dead_code))]
+impl TrendFlags {
+    const COLD_EMPTY: u8 = 1 << 0;
+    const SB_SQUEEZED: u8 = 1 << 1;
+    const LIKELY_ACTIVE_COPY: u8 = 1 << 2;
+    const HIGH_OPS_COPY: u8 = 1 << 3;
+    const COPY_ACTIVE_SOME: u8 = 1 << 4;
+    const COPY_ACTIVE_TRUE: u8 = 1 << 5;
+
+    #[inline]
+    pub(crate) fn from_standby(
+        is_cold_empty: bool,
+        is_sb_squeezed: bool,
+        copy_active: Option<bool>,
+    ) -> Self {
+        let mut bits = 0u8;
+        if is_cold_empty {
+            bits |= Self::COLD_EMPTY;
+        }
+        if is_sb_squeezed {
+            bits |= Self::SB_SQUEEZED;
+        }
+        if let Some(ca) = copy_active {
+            bits |= Self::COPY_ACTIVE_SOME;
+            if ca {
+                bits |= Self::COPY_ACTIVE_TRUE;
+            }
+        }
+        Self(bits)
+    }
+
+    #[inline]
+    pub(crate) fn with_copy_heuristics(
+        mut self,
+        likely_active_copy: bool,
+        high_ops_copy: bool,
+    ) -> Self {
+        if likely_active_copy {
+            self.0 |= Self::LIKELY_ACTIVE_COPY;
+        }
+        if high_ops_copy {
+            self.0 |= Self::HIGH_OPS_COPY;
+        }
+        self
+    }
+
+    #[inline]
+    pub(crate) fn is_cold_empty(self) -> bool {
+        (self.0 & Self::COLD_EMPTY) != 0
+    }
+    #[inline]
+    pub(crate) fn is_sb_squeezed(self) -> bool {
+        (self.0 & Self::SB_SQUEEZED) != 0
+    }
+    #[inline]
+    pub(crate) fn likely_active_copy(self) -> bool {
+        (self.0 & Self::LIKELY_ACTIVE_COPY) != 0
+    }
+    #[inline]
+    pub(crate) fn high_ops_copy(self) -> bool {
+        (self.0 & Self::HIGH_OPS_COPY) != 0
+    }
+    #[inline]
+    pub(crate) fn copy_active(self) -> Option<bool> {
+        if (self.0 & Self::COPY_ACTIVE_SOME) == 0 {
+            None
+        } else {
+            Some((self.0 & Self::COPY_ACTIVE_TRUE) != 0)
+        }
+    }
+    #[inline]
+    pub(crate) fn set_live_copy_override(&mut self, high_ops: bool) {
+        self.0 |= Self::COPY_ACTIVE_SOME | Self::COPY_ACTIVE_TRUE | Self::LIKELY_ACTIVE_COPY;
+        if high_ops {
+            self.0 |= Self::HIGH_OPS_COPY;
+        } else {
+            self.0 &= !Self::HIGH_OPS_COPY;
+        }
+    }
+}
+
 // ALLOW_REASON: shared runtime-trend fields populated by trend_io even when memcache-report formatting is disabled in minimal daemons.
 #[cfg_attr(not(feature = "memcache-report"), allow(dead_code))]
 #[derive(Debug, Clone)]
 pub(crate) struct TrendPt {
-    pub(crate) ts: String,
-    pub(crate) dt: UtcTimestamp,
-    pub(crate) used_gb: f64,
-    pub(crate) commit_pct: f64,
-    pub(crate) standby_gb: Option<f64>,
-    pub(crate) is_cold_empty: bool,
-    pub(crate) is_sb_squeezed: bool,
-    pub(crate) free_zero_gb: Option<f64>,
-    pub(crate) comp_mb: f64,
-    pub(crate) sys_cache_mb: Option<f64>,
-    pub(crate) pages_in_sec: f64,
-    pub(crate) repurposed_sec: Option<f64>,
-    pub(crate) copy_active: Option<bool>,
-    pub(crate) likely_active_copy: bool,
-    pub(crate) high_ops_copy: bool,
-    pub(crate) copy_hit_pct: Option<f64>,
-    pub(crate) copy_boot_pct: Option<f64>,
-    pub(crate) soft_hit_pct: Option<f64>,
-    pub(crate) soft_boot_pct: Option<f64>,
     pub(crate) regime: std::borrow::Cow<'static, str>,
-    pub(crate) top3: Vec<String>,
-    pub(crate) top_fam3: Vec<String>,
+    pub(crate) ts: Box<str>,
+    pub(crate) top3: Box<[Box<str>]>,
+    pub(crate) top_fam3: Box<[Box<str>]>,
+    pub(crate) dt: UtcTimestamp,
+    pub(crate) used_gb: f32,
+    pub(crate) commit_pct: f32,
+    pub(crate) comp_mb: f32,
+    pub(crate) pages_in_sec: f32,
+    pub(crate) standby_gb: OptF32,
+    pub(crate) free_zero_gb: OptF32,
+    pub(crate) sys_cache_mb: OptF32,
+    pub(crate) repurposed_sec: OptF32,
+    pub(crate) copy_hit_pct: OptF32,
+    pub(crate) copy_boot_pct: OptF32,
+    pub(crate) soft_hit_pct: OptF32,
+    pub(crate) soft_boot_pct: OptF32,
+    pub(crate) flags: TrendFlags,
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::TrendPt;
+
+    #[test]
+    fn trend_pt_remains_compact_under_144_bytes() {
+        assert!(
+            std::mem::size_of::<TrendPt>() <= 144,
+            "TrendPt regressed to {} bytes",
+            std::mem::size_of::<TrendPt>()
+        );
+    }
 }
 
 #[cfg(feature = "memcache-report")]

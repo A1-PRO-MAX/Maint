@@ -933,9 +933,7 @@ pub fn scan_audit_findings_dynamic_in(
     }
 
     if want_zone(ZONE_AI_AGENTS) {
-        let roam_app = std::env::var("APPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| env.home.join("AppData").join("Roaming"));
+        let roam_app = maint_core::host_user_dirs().config_dir;
         let effective_adapters = crate::discovery::resolve_effective_adapters_for_home(
             Some(policy),
             &env.home,
@@ -1244,13 +1242,13 @@ fn collect_a6_multi_version_dirs(policy: &Policy) -> Vec<AuditFinding> {
     let excl_rx = (!policy.a6_exclude_dir_regex.trim().is_empty())
         .then(|| rx_pool.get_or_compile(&policy.a6_exclude_dir_regex).ok())
         .flatten();
-    let localapp = std::env::var("LOCALAPPDATA").unwrap_or_default();
+    let localapp = maint_core::host_user_dirs().data_dir;
     let pf = maint_win32::cached_program_files_dir().to_path_buf();
     let pf86 = maint_win32::cached_program_files_x86_dir().to_path_buf();
 
     let mut roots: Vec<(PathBuf, usize)> = vec![(pf, 4), (pf86, 4)];
-    if !localapp.is_empty() {
-        roots.push((Path::new(&localapp).join("Programs"), 3));
+    if !localapp.as_os_str().is_empty() {
+        roots.push((localapp.join("Programs"), 3));
     }
 
     let mut out = Vec::new();

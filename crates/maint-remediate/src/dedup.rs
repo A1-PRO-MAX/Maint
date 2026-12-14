@@ -1,23 +1,30 @@
+#[cfg(windows)]
+use maint_core::FastHashMap;
 use maint_core::config::Policy;
 use maint_core::error::{MaintError, Result};
 use maint_core::math::round_n;
 use maint_core::{
-    FastHashMap, FastHashSet, GuardedTarget, PathNodeId, PathTrieArena, StreamFrameKind,
-    StreamSink, SymId, emit_typed_frame, group_sorted_collisions, partition_duplicates_by,
+    FastHashSet, GuardedTarget, PathNodeId, PathTrieArena, StreamFrameKind, StreamSink, SymId,
+    VolumeScanBackend, emit_typed_frame, group_sorted_collisions, partition_duplicates_by,
 };
+#[cfg(windows)]
+use maint_win32::MftEnumOptions;
+#[cfg(windows)]
 use maint_win32::filesystem_ntfs::{
     DirVisitSink, KernelDirScanOpts, KernelEntryRef, files_share_same_extents, is_file_locked,
     is_refs_volume_path, is_rotational_disk, open_file_sequential_read,
     open_unbuffered_sequential_reader, query_file_allocated_ranges, query_file_first_lcn,
     query_volume_serial, walk_kernel_tree_with,
 };
+#[cfg(windows)]
 use maint_win32::ntfs_dedup::{
     NtfsImmutableLinkOutcome, link_immutable_duplicate_ntfs,
     link_immutable_duplicate_ntfs_preverified,
 };
+#[cfg(windows)]
 use maint_win32::refs_clone::{RefsCloneOutcome, clone_file_extents_refs};
+#[cfg(windows)]
 use maint_win32::usn_journal::{enum_ntfs_mft_arena_with_opts, stat_mft_parent_dirs_batch};
-use maint_win32::{MftEnumOptions, VolumeScanBackend};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -461,26 +468,58 @@ fn save_edge_cache(
     }
 }
 
+#[cfg(not(windows))]
+#[inline]
+fn open_file_sequential_read(path: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::File::open(path)
+}
+
+#[cfg(not(windows))]
+#[inline]
+fn query_file_first_lcn(_path: &Path) -> Option<u64> {
+    None
+}
+
+#[cfg(not(windows))]
+#[inline]
+fn files_share_same_extents(_a: &Path, _b: &Path) -> bool {
+    false
+}
+
+#[cfg(not(windows))]
+#[inline]
+fn is_file_locked(_path: &Path) -> bool {
+    false
+}
+
 fn hash_file_stream_blake3(path: &Path, len: u64, attributes: u32) -> std::io::Result<[u8; 32]> {
-    const UNBUFFERED_DEDUP_MIN_BYTES: u64 = 1_048_576;
-    let special_attrs = maint_win32::constants::FILE_ATTR_SPARSE_U32
-        | maint_win32::constants::FILE_ATTR_COMPRESSED_U32
-        | maint_win32::constants::FILE_ATTR_REPARSE_POINT_U32;
-    if len >= UNBUFFERED_DEDUP_MIN_BYTES
-        && (attributes & special_attrs) == 0
-        && let Ok(unbuf) = open_unbuffered_sequential_reader(path)
-        && let Ok(digest) = hash_reader_blake3(unbuf)
+    #[cfg(windows)]
     {
-        return Ok(digest);
+        const UNBUFFERED_DEDUP_MIN_BYTES: u64 = 1_048_576;
+        let special_attrs = maint_win32::constants::FILE_ATTR_SPARSE_U32
+            | maint_win32::constants::FILE_ATTR_COMPRESSED_U32
+            | maint_win32::constants::FILE_ATTR_REPARSE_POINT_U32;
+        if len >= UNBUFFERED_DEDUP_MIN_BYTES
+            && (attributes & special_attrs) == 0
+            && let Ok(unbuf) = open_unbuffered_sequential_reader(path)
+            && let Ok(digest) = hash_reader_blake3(unbuf)
+        {
+            return Ok(digest);
+        }
+        let f = open_file_sequential_read(path)?;
+        if (attributes & maint_win32::constants::FILE_ATTR_SPARSE_U32) != 0
+            && len > 0
+            && let Some(ranges) = query_file_allocated_ranges(path, len)
+        {
+            return hash_reader_blake3(SparseAllocatedReader::new(f, len, ranges));
+        }
+        hash_reader_blake3(f)
     }
-    let f = open_file_sequential_read(path)?;
-    if (attributes & maint_win32::constants::FILE_ATTR_SPARSE_U32) != 0
-        && len > 0
-        && let Some(ranges) = query_file_allocated_ranges(path, len)
+    #[cfg(not(windows))]
     {
-        return hash_reader_blake3(SparseAllocatedReader::new(f, len, ranges));
+        let _ = (len, attributes);
+        hash_reader_blake3(open_file_sequential_read(path)?)
     }
-    hash_reader_blake3(f)
 }
 
 fn hash_reader_blake3<R: Read>(mut reader: R) -> std::io::Result<[u8; 32]> {
@@ -496,6 +535,7 @@ fn hash_reader_blake3<R: Read>(mut reader: R) -> std::io::Result<[u8; 32]> {
     Ok(*hasher.finalize().as_bytes())
 }
 
+#[cfg(windows)]
 struct SparseAllocatedReader<R> {
     reader: R,
     total_len: u64,
@@ -505,6 +545,7 @@ struct SparseAllocatedReader<R> {
     seeked_to: Option<u64>,
 }
 
+#[cfg(windows)]
 impl<R> SparseAllocatedReader<R> {
     fn new(reader: R, total_len: u64, ranges: Vec<(u64, u64)>) -> Self {
         Self {
@@ -518,6 +559,7 @@ impl<R> SparseAllocatedReader<R> {
     }
 }
 
+#[cfg(windows)]
 impl<R: Read + Seek> Read for SparseAllocatedReader<R> {
     fn read(&mut self, dst: &mut [u8]) -> std::io::Result<usize> {
         if dst.is_empty() || self.cursor >= self.total_len {
@@ -649,33 +691,35 @@ pub fn run_dedup_with_sink(
             },
         )?;
     }
-    let hw = maint_observe::compute_guard::evaluate_hardware_guard(
-        &policy.hardware_guard,
-        opts.ignore_hw_guard,
-        false,
-    );
-    let min_bytes = opts.min_kb.max(1).saturating_mul(1024);
-    let is_refs = is_refs_volume_path(&opts.root);
-    let is_hdd = is_rotational_disk(&opts.root).unwrap_or(false);
-
-    // Stage 0: Elevated NTFS fast path via MFT FRN (`FSCTL_ENUM_USN_DATA`) for drive-root scans
-    // (or explicit `VolumeScanBackend::MftUsnEnum`), else parallel work-stealing directory walk.
-    let is_drive_root = {
-        let raw = opts.root.to_string_lossy();
-        let clean = raw
-            .strip_prefix(r"\\?\")
-            .unwrap_or(&raw)
-            .trim_end_matches(['\\', '/']);
-        clean.len() == 2 && clean.as_bytes()[0].is_ascii_alphabetic() && clean.as_bytes()[1] == b':'
+    #[cfg(windows)]
+    let (hw_effective_threads, hw_bg_io) = {
+        let hw = maint_observe::compute_guard::evaluate_hardware_guard(
+            &policy.hardware_guard,
+            opts.ignore_hw_guard,
+            false,
+        );
+        (hw.effective_threads, hw.background_io_priority)
     };
-    let try_mft = opts.root.is_dir()
-        && !is_refs
-        && match opts.scan_backend {
-            VolumeScanBackend::MftUsnEnum => true,
-            VolumeScanBackend::Auto => is_drive_root && maint_core::privilege_port().is_elevated(),
-            VolumeScanBackend::WorkstealDirWalk => false,
-        };
-    let mut scan_backend_used = "worksteal_dir_walk";
+    #[cfg(not(windows))]
+    let (hw_effective_threads, hw_bg_io) = {
+        let _ = (&policy.hardware_guard, opts.ignore_hw_guard);
+        (
+            std::thread::available_parallelism()
+                .map_or(2, usize::from)
+                .clamp(1, 8),
+            false,
+        )
+    };
+    let min_bytes = opts.min_kb.max(1).saturating_mul(1024);
+    #[cfg(windows)]
+    let is_refs = is_refs_volume_path(&opts.root);
+    #[cfg(not(windows))]
+    let is_refs = false;
+    #[cfg(windows)]
+    let is_hdd = is_rotational_disk(&opts.root).unwrap_or(false);
+    #[cfg(not(windows))]
+    let is_hdd = false;
+
     let mut arena = PathTrieArena::with_capacity(1024);
     let mut candidates: Vec<FileCandidate> = Vec::new();
     let mut seen_file_ids: FastHashSet<(u32, u128)> =
@@ -685,214 +729,310 @@ pub fn run_dedup_with_sink(
     let mut cloud_placeholders_skipped = 0usize;
 
     let protected_trie = policy.compiled_protected_trie();
-    let mut run_dir_walk = || {
-        #[derive(Default)]
-        struct WalkLocal {
-            cloud_skipped: usize,
-            files: Vec<(String, u64, u64, u32, u32, u128)>,
-        }
-        struct DedupWalkSink<'a> {
-            protected_trie: &'a maint_core::config::PathPrefixTrie,
-            min_bytes: u64,
-            out: std::sync::Mutex<WalkLocal>,
-        }
-        impl DirVisitSink for DedupWalkSink<'_> {
-            type Local = WalkLocal;
-
-            fn should_enter_dir(
-                &self,
-                _local: &mut Self::Local,
-                entry: &KernelEntryRef<'_>,
-            ) -> bool {
-                let cname = maint_win32::simd_utf16::utf16_decode_compact(entry.name_u16);
-                let name_str = cname.as_str();
-                if is_excluded_dedup_dir(name_str) {
-                    return false;
+    #[cfg(windows)]
+    let scan_backend_used = {
+        // Stage 0: Elevated NTFS fast path via MFT FRN (`FSCTL_ENUM_USN_DATA`) for drive-root scans
+        // (or explicit `VolumeScanBackend::MftUsnEnum`), else parallel work-stealing directory walk.
+        let is_drive_root = {
+            let raw = opts.root.to_string_lossy();
+            let clean = raw
+                .strip_prefix(r"\\?\")
+                .unwrap_or(&raw)
+                .trim_end_matches(['\\', '/']);
+            clean.len() == 2
+                && clean.as_bytes()[0].is_ascii_alphabetic()
+                && clean.as_bytes()[1] == b':'
+        };
+        let try_mft = opts.root.is_dir()
+            && !is_refs
+            && match opts.scan_backend {
+                VolumeScanBackend::MftUsnEnum => true,
+                VolumeScanBackend::Auto => {
+                    is_drive_root && maint_core::privilege_port().is_elevated()
                 }
-                let p = entry.parent_dir.join(name_str);
-                !self.protected_trie.contains_or_is_descendant(&p)
+                VolumeScanBackend::WorkstealDirWalk => false,
+            };
+        let mut backend_label = "worksteal_dir_walk";
+        let mut run_dir_walk = || {
+            #[derive(Default)]
+            struct WalkLocal {
+                cloud_skipped: usize,
+                files: Vec<(String, u64, u64, u32, u32, u128)>,
             }
-
-            fn on_file(&self, local: &mut Self::Local, entry: &KernelEntryRef<'_>) {
-                if (entry.attributes & maint_win32::constants::FILE_ATTR_CLOUD_PLACEHOLDER_MASK)
-                    != 0
-                {
-                    local.cloud_skipped += 1;
-                    return;
-                }
-                if entry.logical_eof < self.min_bytes {
-                    return;
-                }
-                let cname = maint_win32::simd_utf16::utf16_decode_compact(entry.name_u16);
-                let p = entry.parent_dir.join(cname.as_str());
-                if self.protected_trie.contains_or_is_descendant(&p) {
-                    return;
-                }
-                local.files.push((
-                    p.to_string_lossy().into_owned(),
-                    entry.logical_eof,
-                    entry.last_write_ft,
-                    entry.attributes,
-                    entry.volume_serial,
-                    entry.file_id_128,
-                ));
+            struct DedupWalkSink<'a> {
+                protected_trie: &'a maint_core::config::PathPrefixTrie,
+                min_bytes: u64,
+                out: std::sync::Mutex<WalkLocal>,
             }
+            impl DirVisitSink for DedupWalkSink<'_> {
+                type Local = WalkLocal;
 
-            fn merge(&self, locals: Vec<Self::Local>) {
-                if let Ok(mut g) = self.out.lock() {
-                    for l in locals {
-                        g.cloud_skipped += l.cloud_skipped;
-                        g.files.extend(l.files);
+                fn should_enter_dir(
+                    &self,
+                    _local: &mut Self::Local,
+                    entry: &KernelEntryRef<'_>,
+                ) -> bool {
+                    let cname = maint_win32::simd_utf16::utf16_decode_compact(entry.name_u16);
+                    let name_str = cname.as_str();
+                    if is_excluded_dedup_dir(name_str) {
+                        return false;
+                    }
+                    let p = entry.parent_dir.join(name_str);
+                    !self.protected_trie.contains_or_is_descendant(&p)
+                }
+
+                fn on_file(&self, local: &mut Self::Local, entry: &KernelEntryRef<'_>) {
+                    if (entry.attributes & maint_win32::constants::FILE_ATTR_CLOUD_PLACEHOLDER_MASK)
+                        != 0
+                    {
+                        local.cloud_skipped += 1;
+                        return;
+                    }
+                    if entry.logical_eof < self.min_bytes {
+                        return;
+                    }
+                    let cname = maint_win32::simd_utf16::utf16_decode_compact(entry.name_u16);
+                    let p = entry.parent_dir.join(cname.as_str());
+                    if self.protected_trie.contains_or_is_descendant(&p) {
+                        return;
+                    }
+                    local.files.push((
+                        p.to_string_lossy().into_owned(),
+                        entry.logical_eof,
+                        entry.last_write_ft,
+                        entry.attributes,
+                        entry.volume_serial,
+                        entry.file_id_128,
+                    ));
+                }
+
+                fn merge(&self, locals: Vec<Self::Local>) {
+                    if let Ok(mut g) = self.out.lock() {
+                        for l in locals {
+                            g.cloud_skipped += l.cloud_skipped;
+                            g.files.extend(l.files);
+                        }
                     }
                 }
             }
-        }
-        let sink = DedupWalkSink {
-            protected_trie: &protected_trie,
-            min_bytes,
-            out: std::sync::Mutex::new(WalkLocal::default()),
-        };
-        walk_kernel_tree_with(
-            &opts.root,
-            KernelDirScanOpts {
-                compute_physical: false,
-                probe_wof_physical: false,
-                dedup_hardlinks: false,
-                max_tracked_file_ids: 0,
-                max_depth: None,
-            },
-            hw.effective_threads,
-            hw.background_io_priority,
-            &sink,
-        );
-        let collected = sink.out.into_inner().unwrap_or_default();
-        cloud_placeholders_skipped += collected.cloud_skipped;
-        candidates.reserve(collected.files.len());
-        seen_file_ids.reserve(collected.files.len());
-        for (p_str, len, write_ft, attributes, vol_ser, fid_128) in collected.files {
-            if fid_128 != 0 && !seen_file_ids.insert((vol_ser, fid_128)) {
-                hardlinks_skipped += 1;
-                continue;
-            }
-            scanned_files += 1;
-            let node = arena.push_path_str(None, &p_str);
-            candidates.push(FileCandidate {
-                len,
-                alloc_bytes: len,
-                write_ft,
-                attributes,
-                node,
-            });
-        }
-    };
-
-    if try_mft {
-        if let Some(arena_idx) = enum_ntfs_mft_arena_with_opts(
-            &opts.root,
-            MftEnumOptions {
-                max_records: 5_000_000,
-                skip_system_noise: true,
-            },
-            60.0,
-        ) {
-            scan_backend_used = "mft_usn_enum";
-            let vol_ser = query_volume_serial(&opts.root);
-            let allowed_dirs = arena_idx.matching_dir_nodes(&opts.root);
-            let mut dir_cache: FastHashMap<PathNodeId, bool> = FastHashMap::default();
-            let mut matching_indices: Vec<usize> =
-                Vec::with_capacity(arena_idx.entries.len().min(65_536));
-            let mut unique_dir_nodes: Vec<PathNodeId> = Vec::new();
-            let mut seen_dir_nodes: FastHashSet<PathNodeId> = FastHashSet::default();
-            let mut path_buf = String::with_capacity(160);
-            let mut sym_scratch: Vec<SymId> = Vec::with_capacity(16);
-
-            for (idx, e) in arena_idx.entries.iter().enumerate() {
-                if (e.attributes & maint_win32::constants::FILE_ATTR_CLOUD_PLACEHOLDER_MASK) != 0 {
-                    cloud_placeholders_skipped += 1;
-                    continue;
-                }
-                if let Some(ref allowed) = allowed_dirs
-                    && !allowed.contains(&e.dir_node)
-                {
-                    continue;
-                }
-                let dir_ok = if let Some(&cached) = dir_cache.get(&e.dir_node) {
-                    cached
-                } else {
-                    let excluded = arena_idx.dir_has_component(e.dir_node, is_excluded_dedup_dir);
-                    let ok = if excluded {
-                        false
-                    } else {
-                        arena_idx.arena.materialize_into(
-                            e.dir_node,
-                            &mut path_buf,
-                            &mut sym_scratch,
-                        );
-                        !protected_trie.contains_or_is_descendant(Path::new(&path_buf))
-                    };
-                    dir_cache.insert(e.dir_node, ok);
-                    ok
-                };
-                if !dir_ok {
-                    continue;
-                }
-                matching_indices.push(idx);
-                if seen_dir_nodes.insert(e.dir_node) {
-                    unique_dir_nodes.push(e.dir_node);
-                }
-            }
-
-            let dir_meta_map = stat_mft_parent_dirs_batch(&arena_idx, &unique_dir_nodes);
-            candidates.reserve(matching_indices.len());
-            seen_file_ids.reserve(matching_indices.len());
-            for idx in matching_indices {
-                let e = &arena_idx.entries[idx];
-                let Some(children) = dir_meta_map.get(&e.dir_node) else {
-                    continue;
-                };
-                let Some(&meta) = children.get(&e.name) else {
-                    continue;
-                };
-                if meta.is_dir {
-                    continue;
-                }
-                if (meta.attributes & maint_win32::constants::FILE_ATTR_CLOUD_PLACEHOLDER_MASK) != 0
-                {
-                    cloud_placeholders_skipped += 1;
-                    continue;
-                }
-                if meta.logical_eof < min_bytes {
-                    continue;
-                }
-                let fid_128 = if meta.file_id_128 != 0 {
-                    meta.file_id_128
-                } else {
-                    u128::from(e.frn)
-                };
+            let sink = DedupWalkSink {
+                protected_trie: &protected_trie,
+                min_bytes,
+                out: std::sync::Mutex::new(WalkLocal::default()),
+            };
+            walk_kernel_tree_with(
+                &opts.root,
+                KernelDirScanOpts {
+                    compute_physical: false,
+                    probe_wof_physical: false,
+                    dedup_hardlinks: false,
+                    max_tracked_file_ids: 0,
+                    max_depth: None,
+                },
+                hw_effective_threads,
+                hw_bg_io,
+                &sink,
+            );
+            let collected = sink.out.into_inner().unwrap_or_default();
+            cloud_placeholders_skipped += collected.cloud_skipped;
+            candidates.reserve(collected.files.len());
+            seen_file_ids.reserve(collected.files.len());
+            for (p_str, len, write_ft, attributes, vol_ser, fid_128) in collected.files {
                 if fid_128 != 0 && !seen_file_ids.insert((vol_ser, fid_128)) {
                     hardlinks_skipped += 1;
                     continue;
                 }
-                arena_idx.materialize_entry_into(e, &mut path_buf, &mut sym_scratch);
-                if protected_trie.contains_or_is_descendant(Path::new(&path_buf)) {
-                    continue;
-                }
                 scanned_files += 1;
-                let node = arena.push_path_str(None, &path_buf);
+                let node = arena.push_path_str(None, &p_str);
                 candidates.push(FileCandidate {
-                    len: meta.logical_eof,
-                    alloc_bytes: meta.logical_eof,
-                    write_ft: meta.write_ft,
-                    attributes: meta.attributes,
+                    len,
+                    alloc_bytes: len,
+                    write_ft,
+                    attributes,
                     node,
                 });
+            }
+        };
+
+        if try_mft {
+            if let Some(arena_idx) = enum_ntfs_mft_arena_with_opts(
+                &opts.root,
+                MftEnumOptions {
+                    max_records: 5_000_000,
+                    skip_system_noise: true,
+                },
+                60.0,
+            ) {
+                backend_label = "mft_usn_enum";
+                let vol_ser = query_volume_serial(&opts.root);
+                let allowed_dirs = arena_idx.matching_dir_nodes(&opts.root);
+                let mut dir_cache: FastHashMap<PathNodeId, bool> = FastHashMap::default();
+                let mut matching_indices: Vec<usize> =
+                    Vec::with_capacity(arena_idx.entries.len().min(65_536));
+                let mut unique_dir_nodes: Vec<PathNodeId> = Vec::new();
+                let mut seen_dir_nodes: FastHashSet<PathNodeId> = FastHashSet::default();
+                let mut path_buf = String::with_capacity(160);
+                let mut sym_scratch: Vec<SymId> = Vec::with_capacity(16);
+
+                for (idx, e) in arena_idx.entries.iter().enumerate() {
+                    if (e.attributes & maint_win32::constants::FILE_ATTR_CLOUD_PLACEHOLDER_MASK)
+                        != 0
+                    {
+                        cloud_placeholders_skipped += 1;
+                        continue;
+                    }
+                    if let Some(ref allowed) = allowed_dirs
+                        && !allowed.contains(&e.dir_node)
+                    {
+                        continue;
+                    }
+                    let dir_ok = if let Some(&cached) = dir_cache.get(&e.dir_node) {
+                        cached
+                    } else {
+                        let excluded =
+                            arena_idx.dir_has_component(e.dir_node, is_excluded_dedup_dir);
+                        let ok = if excluded {
+                            false
+                        } else {
+                            arena_idx.arena.materialize_into(
+                                e.dir_node,
+                                &mut path_buf,
+                                &mut sym_scratch,
+                            );
+                            !protected_trie.contains_or_is_descendant(Path::new(&path_buf))
+                        };
+                        dir_cache.insert(e.dir_node, ok);
+                        ok
+                    };
+                    if !dir_ok {
+                        continue;
+                    }
+                    matching_indices.push(idx);
+                    if seen_dir_nodes.insert(e.dir_node) {
+                        unique_dir_nodes.push(e.dir_node);
+                    }
+                }
+
+                let dir_meta_map = stat_mft_parent_dirs_batch(&arena_idx, &unique_dir_nodes);
+                candidates.reserve(matching_indices.len());
+                seen_file_ids.reserve(matching_indices.len());
+                for idx in matching_indices {
+                    let e = &arena_idx.entries[idx];
+                    let Some(children) = dir_meta_map.get(&e.dir_node) else {
+                        continue;
+                    };
+                    let Some(&meta) = children.get(&e.name) else {
+                        continue;
+                    };
+                    if meta.is_dir {
+                        continue;
+                    }
+                    if (meta.attributes & maint_win32::constants::FILE_ATTR_CLOUD_PLACEHOLDER_MASK)
+                        != 0
+                    {
+                        cloud_placeholders_skipped += 1;
+                        continue;
+                    }
+                    if meta.logical_eof < min_bytes {
+                        continue;
+                    }
+                    let fid_128 = if meta.file_id_128 != 0 {
+                        meta.file_id_128
+                    } else {
+                        u128::from(e.frn)
+                    };
+                    if fid_128 != 0 && !seen_file_ids.insert((vol_ser, fid_128)) {
+                        hardlinks_skipped += 1;
+                        continue;
+                    }
+                    arena_idx.materialize_entry_into(e, &mut path_buf, &mut sym_scratch);
+                    if protected_trie.contains_or_is_descendant(Path::new(&path_buf)) {
+                        continue;
+                    }
+                    scanned_files += 1;
+                    let node = arena.push_path_str(None, &path_buf);
+                    candidates.push(FileCandidate {
+                        len: meta.logical_eof,
+                        alloc_bytes: meta.logical_eof,
+                        write_ft: meta.write_ft,
+                        attributes: meta.attributes,
+                        node,
+                    });
+                }
+            } else if opts.root.is_dir() {
+                run_dir_walk();
             }
         } else if opts.root.is_dir() {
             run_dir_walk();
         }
-    } else if opts.root.is_dir() {
-        run_dir_walk();
-    }
+        backend_label
+    };
+    #[cfg(not(windows))]
+    let scan_backend_used = {
+        let _ = opts.scan_backend;
+        if opts.root.is_dir() {
+            let mut stack = vec![opts.root.clone()];
+            while let Some(dir) = stack.pop() {
+                let Ok(rd) = std::fs::read_dir(&dir) else {
+                    continue;
+                };
+                for entry in rd.flatten() {
+                    let p = entry.path();
+                    let Ok(meta) = std::fs::symlink_metadata(&p) else {
+                        continue;
+                    };
+                    let ft = meta.file_type();
+                    if ft.is_symlink() {
+                        continue;
+                    }
+                    if ft.is_dir() {
+                        if let Some(name) = p.file_name().and_then(|s| s.to_str())
+                            && is_excluded_dedup_dir(name)
+                        {
+                            continue;
+                        }
+                        if !protected_trie.contains_or_is_descendant(&p) {
+                            stack.push(p);
+                        }
+                        continue;
+                    }
+                    if !ft.is_file() || meta.len() < min_bytes {
+                        continue;
+                    }
+                    if protected_trie.contains_or_is_descendant(&p) {
+                        continue;
+                    }
+                    #[cfg(unix)]
+                    let (vol_ser, fid_128) = {
+                        use std::os::unix::fs::MetadataExt;
+                        (meta.dev() as u32, u128::from(meta.ino()))
+                    };
+                    #[cfg(not(unix))]
+                    let (vol_ser, fid_128) = (0u32, 0u128);
+                    if fid_128 != 0 && !seen_file_ids.insert((vol_ser, fid_128)) {
+                        hardlinks_skipped += 1;
+                        continue;
+                    }
+                    let write_ft = meta
+                        .modified()
+                        .ok()
+                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map_or(0, |d| d.as_secs().saturating_mul(10_000_000));
+                    scanned_files += 1;
+                    let node = arena.push_path_str(None, &p.to_string_lossy());
+                    candidates.push(FileCandidate {
+                        len: meta.len(),
+                        alloc_bytes: meta.len(),
+                        write_ft,
+                        attributes: 0,
+                        node,
+                    });
+                }
+            }
+        }
+        cloud_placeholders_skipped = 0;
+        "portable_dir_walk"
+    };
 
     // Stage 1: Flat-sort duplicate size buckets (`partition_duplicates_by`).
     let size_groups = partition_duplicates_by(candidates, |c| Some(c.len));
@@ -901,9 +1041,12 @@ pub fn run_dedup_with_sink(
     let mut path_scratch = String::with_capacity(128);
     let mut sym_scratch: Vec<SymId> = Vec::with_capacity(16);
     for (_, grp) in size_groups {
-        for mut cand in grp {
+        for cand in grp {
+            #[cfg(windows)]
+            let mut cand = cand;
             arena.materialize_into(cand.node, &mut path_scratch, &mut sym_scratch);
             let pb = PathBuf::from(&path_scratch);
+            #[cfg(windows)]
             if (cand.attributes & maint_win32::constants::FILE_ATTR_SPARSE_U32) != 0
                 && let Some(ranges) = query_file_allocated_ranges(&pb, cand.len)
             {
@@ -1011,12 +1154,12 @@ pub fn run_dedup_with_sink(
     }
 
     let io_threads = if is_hdd {
-        hw.effective_threads.min(2)
+        hw_effective_threads.min(2)
     } else {
-        hw.effective_threads
+        hw_effective_threads
     };
     let fresh_hits: Vec<Stage2Hashed> =
-        maint_observe::pool::run_in_bounded_pool(io_threads, hw.background_io_priority, || {
+        maint_observe::pool::run_in_bounded_pool(io_threads, hw_bg_io, || {
             to_hash
                 .into_par_iter()
                 .filter_map(|job| {
@@ -1112,7 +1255,7 @@ pub fn run_dedup_with_sink(
     // Files `<= TRIPLE_EDGE_LIMIT` (`12 KiB`) were completely read and hashed in Stage 2, skipping redundant open/read.
     type FullGroupVal = (PathBuf, u64, u64);
     let full_keyed: Vec<((u64, [u8; 32]), FullGroupVal)> =
-        maint_observe::pool::run_in_bounded_pool(io_threads, hw.background_io_priority, || {
+        maint_observe::pool::run_in_bounded_pool(io_threads, hw_bg_io, || {
             partial_candidates
                 .into_par_iter()
                 .filter_map(|c| {
@@ -1224,6 +1367,7 @@ pub fn run_dedup_with_sink(
                         }
                         Ok(guarded) => {
                             let (s, d) = guarded.into_inner();
+                            #[cfg(windows)]
                             if use_refs_action {
                                 match clone_file_extents_refs(s, d) {
                                     Ok(RefsCloneOutcome::Cloned { logical_bytes, .. }) => {
@@ -1265,6 +1409,17 @@ pub fn run_dedup_with_sink(
                                             .or_insert(0) += 1;
                                     }
                                 }
+                            }
+                            #[cfg(not(windows))]
+                            {
+                                let _ = (s, d, use_refs_action, canonical_wft, dup_wft);
+                                cloned_files = 0;
+                                cloned_bytes = 0;
+                                linked_files = 0;
+                                linked_bytes = 0;
+                                *skipped_reasons
+                                    .entry("platform_unsupported".to_owned())
+                                    .or_insert(0) += 1;
                             }
                         }
                     }
@@ -1440,6 +1595,7 @@ mod tests {
             0
         );
 
+        #[cfg(windows)]
         if !maint_win32::is_refs_volume_path(root) {
             let link_rep = run_dedup(
                 &pol,

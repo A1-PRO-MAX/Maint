@@ -7,10 +7,8 @@ fn ensure_ok_true(mut val: Value) -> Value {
     val
 }
 
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[derive(Default)]
 struct MaintainArgs {
-    action: Option<String>,
     dry_run: Option<bool>,
     approve: Option<bool>,
     categories: Option<Vec<String>>,
@@ -62,10 +60,65 @@ struct MaintainArgs {
     backfill_fts_limit: Option<usize>,
 }
 
-#[derive(Default, Deserialize)]
+impl FromJsonArgs for MaintainArgs {
+    fn from_json_args(a: &JsonArgs<'_>) -> std::result::Result<Self, DispatchErr> {
+        Ok(Self {
+            dry_run: a.opt_bool("dryRun")?,
+            approve: a.opt_bool("approve")?,
+            categories: a.opt_str_vec("categories")?,
+            only_zones: a.opt_str_vec("onlyZones")?,
+            all_safe: a.opt_bool("allSafe")?,
+            auto_compact_cold: a.opt_bool("autoCompactCold")?,
+            include_dormant_scan: a.opt_bool("includeDormantScan")?,
+            include_git: a.opt_bool("includeGit")?,
+            force_cargo_sweep: a.opt_bool("forceCargoSweep")?,
+            compact_only: a.opt_bool("compactOnly")?,
+            ignore_boot_quiet: a.opt_bool("ignoreBootQuiet")?,
+            ignore_hw_guard: a.opt_bool("ignoreHwGuard")?,
+            all_zones: a.opt_bool("allZones")?,
+            include_wsl: a.opt_bool("includeWsl")?,
+            watermark_mode: a.opt_str("watermarkMode")?,
+            yellow_gb: a.opt_f64("yellowGb")?,
+            red_gb: a.opt_f64("redGb")?,
+            yellow_pct: a.opt_f64("yellowPct")?,
+            red_pct: a.opt_f64("redPct")?,
+            path: a.opt_str("path")?,
+            min_kb: a.opt_u64("minKb")?,
+            mode: a.opt_str("mode")?,
+            scan_backend: a.opt_str("scanBackend")?,
+            max_groups_reported: a.opt_u64("maxGroupsReported")?,
+            max_temp_days: a.opt_i64("maxTempDays")?,
+            reason: a.opt_str("reason")?,
+            force_memcache_report: a.opt_bool("forceMemcacheReport")?,
+            force_log_distill: a.opt_bool("forceLogDistill")?,
+            skip_wsl: a.opt_bool("skipWsl")?,
+            wsl_only: a.opt_bool("wslOnly")?,
+            inference_only: a.opt_bool("inferenceOnly")?,
+            immediate_if_idle: a.opt_bool("immediateIfIdle")?,
+            agent: a.opt_str("agent")?,
+            session_id: a.opt_str("sessionId")?,
+            archive_id: a.opt_str("archiveId")?,
+            query: a.opt_str("query")?,
+            sources: a.opt_str_vec("sources")?,
+            skip_magpie: a.opt_bool("skipMagpie")?,
+            full_ledger_sync: a.opt_bool("fullLedgerSync")?,
+            lifecycle_auto: a.opt_bool("lifecycleAuto")?,
+            force_interval: a.opt_bool("forceInterval")?,
+            agents: a.opt_str_vec("agents")?,
+            reclaim_categories: a.opt_str_vec("reclaimCategories")?,
+            include_l1_compact: a.opt_bool("includeL1Compact")?,
+            include_l4_seal: a.opt_bool("includeL4Seal")?,
+            sync_devmem: a.opt_bool("syncDevmem")?,
+            subagent_gc_mode: a.opt_str("subagentGcMode")?,
+            subagent_min_age_days: a.opt_u32("subagentMinAgeDays")?,
+            backfill_fts_limit: a.opt_usize("backfillFtsLimit")?,
+        })
+    }
+}
+
+#[derive(Default)]
 // ALLOW_REASON: ReportsArgs is constructed and read only when telemetry-digest feature is enabled.
 #[cfg_attr(not(feature = "telemetry-digest"), allow(dead_code))]
-#[serde(default, rename_all = "camelCase")]
 struct ReportsArgs {
     kind: Option<String>,
     section: Option<String>,
@@ -91,6 +144,39 @@ struct ReportsArgs {
     tz_offset_minutes: Option<i64>,
     refresh: Option<bool>,
     push: Option<bool>,
+}
+
+// ALLOW_REASON: FromJsonArgs impl for ReportsArgs is invoked only when telemetry-digest feature is enabled.
+#[cfg_attr(not(feature = "telemetry-digest"), allow(dead_code))]
+impl FromJsonArgs for ReportsArgs {
+    fn from_json_args(a: &JsonArgs<'_>) -> std::result::Result<Self, DispatchErr> {
+        Ok(Self {
+            kind: a.opt_str("kind")?,
+            section: a.opt_str("section")?,
+            limit: a.opt_u64("limit")?,
+            hours: a.opt_i64("hours")?,
+            compact: a.opt_bool("compact")?,
+            domain: a.opt_str("domain")?,
+            level: a.opt_str("level")?,
+            component: a.opt_str("component")?,
+            op_id: a.opt_str("opId")?,
+            trace_id: a.opt_str("traceId")?,
+            scope: a.opt_str("scope")?,
+            include_external: a.opt_bool("includeExternal")?,
+            include_live: a.opt_bool("includeLive")?,
+            sync_history: a.opt_bool("syncHistory")?,
+            query: a.opt_str("query")?,
+            agent: a.opt_str("agent")?,
+            window: a.opt_str("window")?,
+            days: a.opt_f64("days")?,
+            from_utc: a.opt_str("fromUtc")?,
+            to_utc: a.opt_str("toUtc")?,
+            bucket: a.opt_str("bucket")?,
+            tz_offset_minutes: a.opt_i64("tzOffsetMinutes")?,
+            refresh: a.opt_bool("refresh")?,
+            push: a.opt_bool("push")?,
+        })
+    }
 }
 
 pub(super) fn handle_remediate_action(
@@ -324,7 +410,7 @@ pub(super) fn handle_remediate_action(
                 }
                 let reclaim_cats = parsed.reclaim_categories.unwrap_or_default();
                 let lifecycle_auto = parsed.lifecycle_auto.unwrap_or(false);
-                let home = PathBuf::from(std::env::var("USERPROFILE").unwrap_or_default());
+                let home = maint_core::host_user_dirs().home;
                 let mtx = maint_core::sync::named_mutex_key(
                     maint_core::config::catalog::IPC_MUTEX_DISTILL,
                 );
@@ -371,7 +457,7 @@ pub(super) fn handle_remediate_action(
                     ));
                 }
             };
-            let home = PathBuf::from(std::env::var("USERPROFILE").unwrap_or_default());
+            let home = maint_core::host_user_dirs().home;
             let mtx =
                 maint_core::sync::named_mutex_key(maint_core::config::catalog::IPC_MUTEX_DISTILL);
             let rep = crate::services::with_named_mutex(&mtx, 15_000, || {

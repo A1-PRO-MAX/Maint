@@ -70,11 +70,12 @@ pub fn probe_tool_cache_paths() -> BTreeMap<String, String> {
             }
         }
     }
+    let cfg_dir = maint_core::host_user_dirs().config_dir;
     if (!tool_cache_paths.contains_key("go_cache")
         || !tool_cache_paths.contains_key("go_mod_cache"))
-        && let Ok(appdata) = std::env::var("APPDATA")
+        && !cfg_dir.as_os_str().is_empty()
     {
-        let go_env = Path::new(appdata.trim()).join("go").join("env");
+        let go_env = cfg_dir.join("go").join("env");
         if go_env.is_file()
             && let Ok(raw) = std::fs::read_to_string(&go_env)
         {
@@ -206,7 +207,7 @@ pub fn probe_capabilities(
         Policy::resolved_system_drive,
     );
 
-    let home_dir = PathBuf::from(std::env::var("USERPROFILE").unwrap_or_default());
+    let home_dir = maint_core::host_user_dirs().home;
     let cat_doc = maint_core::cached_agent_catalog(&res.main_dir)
         .map(|arc| (*arc).clone())
         .unwrap_or_else(|_| default_agent_catalog_doc().clone());
@@ -595,12 +596,17 @@ pub fn discover_suggested_extensions(
     dev_drive_root: Option<&Path>,
 ) -> ExtensionDiscoveryReport {
     let mut rep = ExtensionDiscoveryReport::default();
-    let localapp = std::env::var("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| home.join(r"AppData\Local"));
-    let roamapp = std::env::var("APPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| home.join(r"AppData\Roaming"));
+    let udirs = maint_core::host_user_dirs();
+    let localapp = if udirs.data_dir.as_os_str().is_empty() {
+        home.join("AppData").join("Local")
+    } else {
+        udirs.data_dir
+    };
+    let roamapp = if udirs.config_dir.as_os_str().is_empty() {
+        home.join("AppData").join("Roaming")
+    } else {
+        udirs.config_dir
+    };
 
     let loaded_pol = maint_core::config::Policy::load_from_main_dir(main_dir).ok();
     let cfg_cg = loaded_pol.as_ref().map(|p| &p.context_governance);

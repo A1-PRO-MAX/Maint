@@ -1,8 +1,7 @@
 use super::super::*;
 use super::signal_hot_reload;
 
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[derive(Default)]
 struct NetConfigArgs {
     dry_run: Option<bool>,
     approve: Option<bool>,
@@ -15,6 +14,24 @@ struct NetConfigArgs {
     stack_id: Option<String>,
     generation: Option<u64>,
     user_scope: Option<bool>,
+}
+
+impl FromJsonArgs for NetConfigArgs {
+    fn from_json_args(a: &JsonArgs<'_>) -> std::result::Result<Self, DispatchErr> {
+        Ok(Self {
+            dry_run: a.opt_bool("dryRun")?,
+            approve: a.opt_bool("approve")?,
+            preset: a.opt_str("preset")?,
+            network_profile: a.opt_val("networkProfile"),
+            process_families: a.opt_val("processFamilies"),
+            ports_config: a.opt_val("portsConfig"),
+            dns_doh_config: a.opt_val("dnsDohConfig"),
+            network_stack: a.opt_val("networkStack"),
+            stack_id: a.opt_str("stackId")?,
+            generation: a.opt_u64("generation")?,
+            user_scope: a.opt_bool("userScope")?,
+        })
+    }
 }
 
 pub(crate) fn handle_net_control_action(

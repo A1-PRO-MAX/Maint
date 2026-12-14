@@ -193,8 +193,9 @@ pub(super) fn prepare_scan_context(
     eff_autogc: &AutoGcCfg,
     out_dir: &Path,
 ) -> AutoGcScanCtx {
-    let home = PathBuf::from(&std::env::var("USERPROFILE").unwrap_or_default());
-    let localapp = std::env::var("LOCALAPPDATA").unwrap_or_default();
+    let udirs = maint_core::host_user_dirs();
+    let home = udirs.home;
+    let localapp = udirs.data_dir.to_string_lossy().into_owned();
     let sys_drv = policy.resolved_system_drive();
     let dev_root_opt = policy.resolved_dev_drive();
     let dev_drv_opt = policy.resolved_dev_drive_prefix();

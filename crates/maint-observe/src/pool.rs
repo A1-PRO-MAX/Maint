@@ -34,18 +34,23 @@ fn acquire_bounded_pool(
     if let Some(p) = cached {
         return (true, Some(p));
     }
-    let mut builder = rayon::ThreadPoolBuilder::new()
-        .num_threads(clamped)
-        .thread_name(move |idx| format!("maint-hwg-{clamped}-{idx}"));
-    if bg_priority {
-        #[cfg(windows)]
-        {
-            builder = builder.start_handler(|_| {
+    #[cfg(windows)]
+    let builder = {
+        let mut b = rayon::ThreadPoolBuilder::new()
+            .num_threads(clamped)
+            .thread_name(move |idx| format!("maint-hwg-{clamped}-{idx}"));
+        if bg_priority {
+            b = b.start_handler(|_| {
                 // Keep dedicated background pool worker threads in `THREAD_MODE_BACKGROUND_BEGIN` across their lifetime.
                 let _ = std::mem::ManuallyDrop::new(BackgroundThreadPriorityGuard::enter(true));
             });
         }
-    }
+        b
+    };
+    #[cfg(not(windows))]
+    let builder = rayon::ThreadPoolBuilder::new()
+        .num_threads(clamped)
+        .thread_name(move |idx| format!("maint-hwg-{clamped}-{idx}"));
     let built = builder.build().ok().map(|pool| {
         let arc = Arc::new(pool);
         if let Ok(mut g) = bounded_pools().lock()

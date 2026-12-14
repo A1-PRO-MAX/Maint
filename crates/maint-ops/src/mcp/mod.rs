@@ -72,18 +72,21 @@ use maint_sessions::catalog::{
 use maint_sessions::usage_ledger::{
     IngestStats, build_token_analytics, open_ledger_readonly, usage_ledger_db_path,
 };
+use serde::Serialize;
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
+mod arg_extract;
 mod dispatch;
 mod handlers_config;
 mod handlers_ops;
 mod resources;
 mod tasks;
+
+use arg_extract::{FromJsonArgs, JsonArgs};
 
 use dispatch::dispatch_tool_call;
 use handlers_config::{
@@ -478,15 +481,9 @@ impl From<MaintError> for DispatchErr {
     }
 }
 
-fn parse_typed_args<A: DeserializeOwned + Default>(
-    args: &Value,
-) -> std::result::Result<A, DispatchErr> {
-    if args.is_null() {
-        Ok(A::default())
-    } else {
-        maint_core::config::parse_json_value(args)
-            .map_err(|e| DispatchErr::Protocol(-32602, format!("invalid params: {e}")))
-    }
+fn parse_typed_args<A: FromJsonArgs>(args: &Value) -> std::result::Result<A, DispatchErr> {
+    let ja = JsonArgs::parse(args)?;
+    A::from_json_args(&ja)
 }
 
 #[inline]
@@ -500,7 +497,7 @@ fn invoke_typed<A, R>(
     exec: fn(A) -> std::result::Result<R, DispatchErr>,
 ) -> std::result::Result<Value, DispatchErr>
 where
-    A: DeserializeOwned + Default,
+    A: FromJsonArgs,
     R: Serialize,
 {
     let typed: A = parse_typed_args(args)?;
@@ -514,7 +511,7 @@ fn invoke_typed_ctx<A, R>(
     exec: fn(A, &Path, &Path) -> std::result::Result<R, DispatchErr>,
 ) -> std::result::Result<Value, DispatchErr>
 where
-    A: DeserializeOwned + Default,
+    A: FromJsonArgs,
     R: Serialize,
 {
     let typed: A = parse_typed_args(args)?;

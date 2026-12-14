@@ -171,12 +171,9 @@ pub(super) fn read_mcp_resource(
             ),
         ),
         "maint://config/extensions" => {
-            let home_dir = std::env::var("USERPROFILE")
-                .map(PathBuf::from)
-                .unwrap_or_default();
-            let roam_dir = std::env::var("APPDATA")
-                .map(PathBuf::from)
-                .unwrap_or_else(|_| home_dir.join("AppData").join("Roaming"));
+            let udirs = maint_core::host_user_dirs();
+            let home_dir = udirs.home;
+            let roam_dir = udirs.config_dir;
             let effective_adapters = resolve_effective_adapters_for_home(
                 Some(&pol),
                 &home_dir,

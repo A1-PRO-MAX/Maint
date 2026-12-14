@@ -722,7 +722,8 @@ pub(super) fn build_security_section(
         }
     }
     // C3: metadata-only credential inventory across configured policy entries & registered adapter stores (never read secret values per R6).
-    let home_dir = PathBuf::from(std::env::var("USERPROFILE").unwrap_or_default());
+    let udirs = maint_core::host_user_dirs();
+    let home_dir = udirs.home;
     let mut cred_candidates: Vec<PathBuf> = Vec::new();
     for raw_cf in &policy.context_governance.auth_credential_files {
         let trimmed = raw_cf.trim();
@@ -739,9 +740,7 @@ pub(super) fn build_security_section(
             cred_candidates.push(p);
         }
     }
-    let roam_app = std::env::var("APPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| home_dir.join("AppData").join("Roaming"));
+    let roam_app = udirs.config_dir;
     let effective_adapters = crate::discovery::resolve_effective_adapters_for_home(
         Some(policy),
         &home_dir,

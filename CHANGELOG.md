@@ -7,6 +7,18 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [3.11.0] - 2026-12-14
+
+### Zero-Deserializer MCP `JsonArgs`, Compact `TrendPt` Layout & 10-Crate Linux CI (`maint-remediate`)
+- **Zero-Deserializer MCP Argument Extraction (`maint-ops`)**:
+  - Replaced `#[derive(Deserialize)]` on all 22 MCP `*Args` structs (`dispatch.rs`, `handlers_ops.rs`, `handlers_config/{mod,extensions,net,zones}.rs`) with a single non-generic `JsonArgs<'a>` direct Map extractor (`FromJsonArgs`), eliminating per-struct `serde::de::Visitor` monomorphization, removing 2 unread argument fields (`TasksManageArgs::action`, `MaintainArgs::action`), and avoiding full `Value` re-deserialization on every MCP tool call.
+- **Compact Struct Packing & Zero-Vec Trend Streaming (`maint-observe`)**:
+  - Packed `TrendPt` from ~304 B down to <=144 B (-52%+) using 4-byte NaN-sentinel `OptF32`, 1-byte `TrendFlags` bitfield, and `Box<str>` / `Box<[Box<str>]>` (enforced by a layout regression unit test).
+  - Added streaming `for_each_trend_pt_windowed` and switched `telemetry_digest::aggregator` to zero-`Vec` trend folding with `include_drivers = false` (skipping unused `top3`/`topFam3` allocations).
+- **10/16 Linux-Verified Crates & Workspace-Wide Zero-Hardcode User Dirs (`maint-observe`, `maint-remediate`, `maint-ops`, CI)**:
+  - Eliminated all 27 remaining direct `USERPROFILE` / `APPDATA` / `LOCALAPPDATA` environment reads across `maint-observe`, `maint-ops`, and `maint-remediate`, routing uniformly through `maint_core::host_user_dirs()`.
+  - Moved `maint-win32` in `crates/maint-remediate/Cargo.toml` under `[target.'cfg(windows)'.dependencies]`, switched `log_retention`, `sessions_pipeline::lifecycle`, and `governor::runner` locks to `maint_core::with_named_lock`, added a portable directory walker with Unix `dev`/`ino` hardlink deduplication & `MDED05` edge cache support in `dedup.rs`, and expanded Linux CI (`ubuntu-latest`) from 9 to **10 verified crates**.
+
 ## [3.10.0] - 2026-12-14
 
 ### Binary-Size De-Monomorphization, Wave-State Peak-RAM Reduction & Cross-OS Zero-Hardcode Core

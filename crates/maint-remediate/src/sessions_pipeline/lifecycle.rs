@@ -461,7 +461,7 @@ pub fn run_session_lifecycle_tick(
 
     let mtx = named_mutex_key(IPC_MUTEX_DISTILL);
     let sw = std::time::Instant::now();
-    maint_win32::sync::with_named_mutex(&mtx, 15_000, || {
+    maint_core::with_named_lock(&mtx, 15_000, || {
         let pipeline_mode = if effective_dry_run || eff_mode == "audit" {
             "audit"
         } else if want_l2 {

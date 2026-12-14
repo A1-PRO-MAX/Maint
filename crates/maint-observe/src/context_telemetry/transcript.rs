@@ -655,9 +655,7 @@ pub(super) fn collect_transcript_telemetry(
     recent_days: i64,
     tracked_batch_tools: &[String],
 ) -> (TranscriptAgg, usize) {
-    let roam_app = std::env::var("APPDATA")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|_| home.join("AppData").join("Roaming"));
+    let roam_app = maint_core::host_user_dirs().config_dir;
     let mut brain_dirs: Vec<std::path::PathBuf> = Vec::new();
     for ad in adapters {
         if !ad.enabled || !ad.kind.eq_ignore_ascii_case("antigravity") {

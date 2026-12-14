@@ -14,6 +14,7 @@ use maint_core::error::Result;
 use maint_core::logging::{LogLevel, MaintEvent, MaintEventMeta, new_op_id};
 use maint_core::math::round_n;
 use maint_core::sync::{named_mutex_key, write_atomic_utf8};
+use maint_core::with_named_lock;
 use maint_data::save_boot_snapshot_entry;
 use maint_observe::gc::{GcLedgerEvent, write_maint_gc_event};
 #[cfg(feature = "memcache-report")]
@@ -27,7 +28,7 @@ use maint_win32::memory_pdh::{
     query_system_memory_lists, snapshot_proc_perf_baseline, snapshot_processes_soa,
 };
 use maint_win32::os_env::{write_maint_event, write_maint_event_meta};
-use maint_win32::sync::{NamedEvent, with_named_mutex};
+use maint_win32::sync::NamedEvent;
 use maint_win32::sys_info::{
     query_hiberboot_enabled, query_os_boot_and_uptime, query_pagefile_usage, query_sysmain_state,
 };
@@ -759,7 +760,7 @@ pub fn run_runtime_governor(opts: &GovernorOpts<'_>) -> Result<GovernorTickRepor
                     lp.resource_spikes_max_rows.max(1),
                 );
                 let lock_key = spike_store.lock_key();
-                let _ = with_named_mutex(&lock_key, 1500, || spike_store.append_capped(&spike_rec));
+                let _ = with_named_lock(&lock_key, 1500, || spike_store.append_capped(&spike_rec));
                 let spike_msg = format!(
                     "triggers=[{}] commit={}% used={}G standby={}G regime={}",
                     spike_triggers.join(","),
@@ -1170,7 +1171,7 @@ pub fn run_runtime_governor(opts: &GovernorOpts<'_>) -> Result<GovernorTickRepor
         run_inner()
     } else {
         let mtx = named_mutex_key(maint_core::config::catalog::IPC_MUTEX_RUNTIME_GOVERNOR);
-        with_named_mutex(&mtx, 15_000, run_inner)
+        with_named_lock(&mtx, 15_000, run_inner)
     }
 }
 
