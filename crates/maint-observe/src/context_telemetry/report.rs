@@ -10,6 +10,7 @@ use maint_core::error::Result;
 use maint_core::logging::{LogLevel, MaintEvent, parse_utc_datetime as parse_utc_flex};
 use maint_core::math::round_n;
 use maint_core::sync::write_atomic_utf8;
+#[cfg(windows)]
 use maint_win32::os_env::write_maint_event;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -388,7 +389,7 @@ pub fn invoke_context_audit(
         "staleMcpCount": stale_mcp_count, "rtkSavedPct30d": rtk_30_pct,
         "rtkAllSavedPct": rtk_all_pct, "rtkAllSavedTok": rtk.all_time_saved_tokens,
     });
-    let _ = write_maint_event(MaintEvent {
+    let evt = MaintEvent {
         out_dir: Some(out_dir),
         main_dir,
         component: "context-audit",
@@ -397,7 +398,11 @@ pub fn invoke_context_audit(
         level: evt_lvl,
         op_id,
         data: Some(&evt_data),
-    });
+    };
+    #[cfg(windows)]
+    let _ = write_maint_event(evt);
+    #[cfg(not(windows))]
+    let _ = maint_core::logging::write_maint_event_with(evt, None);
 
     let cold_sk_names: Vec<&str> = cand.cold_skills.iter().map(|s| s.name.as_str()).collect();
     let cold_sb_names: Vec<&str> = cand

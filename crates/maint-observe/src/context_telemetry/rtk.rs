@@ -3,7 +3,6 @@ use maint_core::config::{ContextGovCfg, expand_env_vars};
 use maint_core::math::round_n;
 use maint_core::sha256_hex_bytes;
 use maint_core::{TimeDelta, UtcTimestamp};
-use maint_win32::run_command_capture_bounded;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -59,14 +58,16 @@ pub struct RtkLeaksAudit {
 }
 
 pub(super) fn run_rtk_gain_json() -> Option<Value> {
-    let (ok, bytes) = run_command_capture_bounded(
-        maint_core::config::catalog::EXE_RTK,
-        &["gain", "-a", "-f", "json"],
-        None,
-        std::time::Duration::from_secs(
-            maint_core::config::catalog::DEFAULT_RTK_SUBPROCESS_TIMEOUT_SEC,
-        ),
-    )?;
+    let timeout_ms = (maint_core::config::catalog::DEFAULT_RTK_SUBPROCESS_TIMEOUT_SEC * 1_000)
+        .min(u64::from(u32::MAX)) as u32;
+    let (ok, bytes) = maint_core::platform_ports()
+        .process_spawn
+        .run_capture_bounded(
+            maint_core::config::catalog::EXE_RTK,
+            &["gain", "-a", "-f", "json"],
+            timeout_ms,
+            4 * 1024 * 1024,
+        )?;
     if !ok {
         return None;
     }

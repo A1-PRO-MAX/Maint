@@ -662,7 +662,7 @@ pub(super) fn collect_transcript_telemetry(
             continue;
         }
         for raw_sp in &ad.store_paths {
-            let b = crate::discovery::expand_adapter_path(raw_sp, home, &roam_app).join("brain");
+            let b = crate::adapters::expand_adapter_path(raw_sp, home, &roam_app).join("brain");
             if b.is_dir() && !brain_dirs.contains(&b) {
                 brain_dirs.push(b);
             }

@@ -135,7 +135,36 @@ pub(super) fn extract_frontmatter_desc_len(skill_md: &Path) -> usize {
 }
 
 pub(super) fn dir_files_size(root: &Path) -> u64 {
-    maint_win32::filesystem_ntfs::get_dir_stats_kernel_simple(root, false).logical_bytes
+    #[cfg(windows)]
+    {
+        maint_win32::filesystem_ntfs::get_dir_stats_kernel_simple(root, false).logical_bytes
+    }
+    #[cfg(not(windows))]
+    {
+        let mut total = 0u64;
+        let mut stack = vec![root.to_path_buf()];
+        while let Some(dir) = stack.pop() {
+            let Ok(rd) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for ent in rd.flatten() {
+                let Ok(ft) = ent.file_type() else {
+                    continue;
+                };
+                if ft.is_symlink() {
+                    continue;
+                }
+                if ft.is_dir() {
+                    stack.push(ent.path());
+                } else if ft.is_file()
+                    && let Ok(meta) = ent.metadata()
+                {
+                    total = total.saturating_add(meta.len());
+                }
+            }
+        }
+        total
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

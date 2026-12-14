@@ -21,12 +21,15 @@ use maint_core::config::{
     expand_env_vars, local_overlay_path,
 };
 use maint_core::error::{MaintError, MaintErrorEnvelope};
+#[cfg(windows)]
 use maint_core::platform_dto::{AuditScope, PlanTarget};
 use maint_core::rules::{
     AutoGcPathRuleSpec, RecognitionZoneSpec, RegisteredRuleSpec, RuleMatcherSpec,
     validate_zones_rules_and_autogc,
 };
-use maint_core::sync::{read_json_no_bom, write_atomic_utf8};
+use maint_core::sync::read_json_no_bom;
+#[cfg(windows)]
+use maint_core::sync::write_atomic_utf8;
 use maint_observe::adapters::resolve_effective_adapters_for_home;
 #[cfg(windows)]
 use maint_observe::audit::docs::verify_docs_contract;

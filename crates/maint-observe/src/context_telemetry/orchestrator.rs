@@ -214,7 +214,7 @@ pub fn build_context_analytics_for_main_dir(
             .unwrap_or_default()
     };
     let roam_app = maint_core::host_user_dirs().config_dir;
-    let effective_adapters = crate::discovery::resolve_effective_adapters_for_home(
+    let effective_adapters = crate::adapters::resolve_effective_adapters_for_home(
         Some(policy),
         home,
         &roam_app,
