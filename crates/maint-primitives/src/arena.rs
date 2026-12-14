@@ -514,8 +514,14 @@ impl PathTrieArena {
             .unwrap_or("");
         let is_scheme = first_seg.ends_with("://");
         let is_posix_root = first_seg == "/";
+        let is_windows_root = first_seg.starts_with(r"\\")
+            || (first_seg.len() == 2
+                && first_seg.as_bytes()[0].is_ascii_alphabetic()
+                && first_seg.as_bytes()[1] == b':');
         let sep = if is_scheme || is_posix_root {
             '/'
+        } else if is_windows_root {
+            '\\'
         } else {
             style.sep
         };
@@ -745,7 +751,13 @@ mod tests {
         assert_eq!(out, "sys://maint/ledger/governance.jsonl");
 
         let p_win = arena.push_path_str(None, r"C:\Maintenance\config\policy.json");
-        arena.materialize_into_with_style(p_win, PathStyle::WINDOWS, &mut out, &mut scratch);
+        arena.materialize_into_with_style(p_win, PathStyle::POSIX, &mut out, &mut scratch);
         assert_eq!(out, r"C:\Maintenance\config\policy.json");
+
+        let p_rel = arena.push_path_str(None, "nested/sub/item.json");
+        arena.materialize_into_with_style(p_rel, PathStyle::POSIX, &mut out, &mut scratch);
+        assert_eq!(out, "nested/sub/item.json");
+        arena.materialize_into_with_style(p_rel, PathStyle::WINDOWS, &mut out, &mut scratch);
+        assert_eq!(out, r"nested\sub\item.json");
     }
 }
