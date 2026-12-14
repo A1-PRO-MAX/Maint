@@ -402,7 +402,11 @@ pub fn invoke_context_audit(
     #[cfg(windows)]
     let _ = write_maint_event(evt);
     #[cfg(not(windows))]
-    let _ = maint_core::logging::write_maint_event_with(evt, None);
+    let _ = maint_core::logging::write_maint_event_with(
+        evt,
+        maint_core::platform_ports().lock,
+        maint_core::platform_ports().privilege.is_elevated(),
+    );
 
     let cold_sk_names: Vec<&str> = cand.cold_skills.iter().map(|s| s.name.as_str()).collect();
     let cold_sb_names: Vec<&str> = cand

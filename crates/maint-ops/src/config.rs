@@ -772,21 +772,25 @@ pub fn record_config_mutation_event(
         data: Some(&data),
     });
     #[cfg(not(windows))]
-    let _ = maint_core::logging::append_central_maint_event(MaintEvent {
-        out_dir: Some(out_dir),
-        main_dir,
-        component: "maint-config",
-        event: action,
-        message: &format!(
-            "{action} target={} domain={} ptr={}",
-            target.id(),
-            domain.map_or_else(|| target.default_domain_id(), ConfigDomainId::id),
-            if pointer.is_empty() { "/" } else { pointer }
-        ),
-        level: LogLevel::Info,
-        op_id: &op_id,
-        data: Some(&data),
-    });
+    let _ = maint_core::logging::write_maint_event_with(
+        MaintEvent {
+            out_dir: Some(out_dir),
+            main_dir,
+            component: "maint-config",
+            event: action,
+            message: &format!(
+                "{action} target={} domain={} ptr={}",
+                target.id(),
+                domain.map_or_else(|| target.default_domain_id(), ConfigDomainId::id),
+                if pointer.is_empty() { "/" } else { pointer }
+            ),
+            level: LogLevel::Info,
+            op_id: &op_id,
+            data: Some(&data),
+        },
+        maint_core::platform_ports().lock,
+        maint_core::platform_ports().privilege.is_elevated(),
+    );
 }
 
 pub struct ConfigPatchReq<'a> {
