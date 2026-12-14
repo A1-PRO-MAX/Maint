@@ -261,6 +261,7 @@ mod kani_proofs {
     }
 
     #[kani::proof]
+    #[kani::unwind(24)]
     fn proof_utc_civil_calendar_roundtrip() {
         let secs: i64 = kani::any();
         kani::assume((0..=4_102_444_799).contains(&secs));
@@ -275,13 +276,16 @@ mod kani_proofs {
     }
 
     #[kani::proof]
+    #[kani::unwind(6)]
     fn proof_log_storm_guard_bounded_slots() {
         let mut guard = LogStormGuard::new();
         let k1: u64 = kani::any();
         let k2: u64 = kani::any();
-        let _ = guard.check_and_record(k1, 100, 60, 4);
-        let _ = guard.check_and_record(k2, 101, 60, 4);
-        assert!(guard.len() <= 4);
+        let k3: u64 = kani::any();
+        let _ = guard.check_and_record(k1, 100, 60, 2);
+        let _ = guard.check_and_record(k2, 101, 60, 2);
+        let _ = guard.check_and_record(k3, 102, 60, 2);
+        assert!(guard.len() <= 2);
     }
 
     #[kani::proof]

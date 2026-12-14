@@ -1,8 +1,8 @@
-use crate::arena::FastHashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
 struct StormSlot {
+    key: u64,
     window_start_secs: u64,
     last_seen_seq: u64,
     suppressed: u64,
@@ -10,7 +10,8 @@ struct StormSlot {
 
 #[derive(Default)]
 pub(crate) struct LogStormGuard {
-    slots: FastHashMap<u64, StormSlot>,
+    /// Sorted by `key` for deterministic O(log N) lookup, compact memory, and Kani-verifiable bounds.
+    slots: Vec<StormSlot>,
     seq: u64,
 }
 
@@ -59,7 +60,8 @@ impl LogStormGuard {
         }
         self.seq = self.seq.saturating_add(1);
         let seq = self.seq;
-        if let Some(slot) = self.slots.get_mut(&key) {
+        if let Ok(idx) = self.slots.binary_search_by_key(&key, |s| s.key) {
+            let slot = &mut self.slots[idx];
             slot.last_seen_seq = seq;
             if now_secs.saturating_sub(slot.window_start_secs) < window_secs {
                 slot.suppressed = slot.suppressed.saturating_add(1);
@@ -73,23 +75,29 @@ impl LogStormGuard {
         let cap = max_slots.clamp(1, 1024);
         if self.slots.len() >= cap {
             self.slots
-                .retain(|_, v| now_secs.saturating_sub(v.window_start_secs) < window_secs);
+                .retain(|v| now_secs.saturating_sub(v.window_start_secs) < window_secs);
             // LRU eviction of oldest-seen entry instead of clearing the entire active window map.
             while self.slots.len() >= cap {
                 let oldest = self
                     .slots
                     .iter()
+                    .enumerate()
                     .min_by_key(|(_, v)| v.last_seen_seq)
-                    .map(|(&k, _)| k);
-                let Some(victim) = oldest else {
+                    .map(|(idx, _)| idx);
+                let Some(victim_idx) = oldest else {
                     break;
                 };
-                self.slots.remove(&victim);
+                self.slots.remove(victim_idx);
             }
         }
+        let insert_idx = self
+            .slots
+            .binary_search_by_key(&key, |s| s.key)
+            .unwrap_or_else(|pos| pos);
         self.slots.insert(
-            key,
+            insert_idx,
             StormSlot {
+                key,
                 window_start_secs: now_secs,
                 last_seen_seq: seq,
                 suppressed: 0,
@@ -138,8 +146,8 @@ mod tests {
         let (allow_new, _) = g.check(9, 60, 8);
         assert!(allow_new);
         assert_eq!(g.len(), 8);
-        assert!(!g.slots.contains_key(&1));
-        assert!(g.slots.contains_key(&8));
+        assert!(g.slots.binary_search_by_key(&1, |s| s.key).is_err());
+        assert!(g.slots.binary_search_by_key(&8, |s| s.key).is_ok());
         assert_eq!(g.check(8, 60, 8), (false, None));
 
         let mut det = LogStormGuard::new();

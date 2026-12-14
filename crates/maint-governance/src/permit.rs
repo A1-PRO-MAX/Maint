@@ -245,6 +245,26 @@ fn append_decision_receipt_at(
     receipt
 }
 
+/// Compact approval flags pair (`dry_run`, `approve`) for fail-closed PDP gating.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ApprovalFlags {
+    pub dry_run: bool,
+    pub approve: bool,
+}
+
+/// Pure fail-closed approval predicate enforced by [`GovernanceKernel::authorize_port`]
+/// (zero-syscall, zero-allocation so Kani symbolically proves all Boolean/tier combinations).
+#[inline]
+#[must_use]
+pub(crate) const fn check_mutation_approval_gate(
+    required_tier: ExposureTier,
+    req: ApprovalFlags,
+    ctx: ApprovalFlags,
+) -> bool {
+    matches!(required_tier, ExposureTier::T0ReadOnly)
+        || (!req.dry_run && req.approve && !ctx.dry_run && ctx.approve)
+}
+
 /// Central Policy Decision Point (PDP) exclusively authorized to mint [`GovernancePermit`].
 pub struct GovernanceKernel;
 
@@ -303,9 +323,17 @@ impl GovernanceKernel {
         }
 
         // Fail-closed mutation invariant: >= T1 mutations MUST have dry_run=false AND approve=true.
-        if req.required_tier != ExposureTier::T0ReadOnly
-            && (req.dry_run || !req.approve || ctx.exposure.dry_run || !ctx.exposure.approve)
-        {
+        if !check_mutation_approval_gate(
+            req.required_tier,
+            ApprovalFlags {
+                dry_run: req.dry_run,
+                approve: req.approve,
+            },
+            ApprovalFlags {
+                dry_run: ctx.exposure.dry_run,
+                approve: ctx.exposure.approve,
+            },
+        ) {
             let err = MaintError::ApprovalRequired {
                 op: req.action_name.to_owned(),
             };

@@ -7,29 +7,38 @@
 
 #[cfg(kani)]
 mod kani_proofs {
-    use crate::{GovernanceKernel, GovernanceRequest};
+    use crate::permit::{ApprovalFlags, check_mutation_approval_gate};
     use maint_core::ExposureTier;
-    use maint_core::config::Policy;
 
     #[kani::proof]
     fn kani_governance_never_permits_unapproved_or_dry_run() {
-        let dry_run: bool = kani::any();
-        let approve: bool = kani::any();
-        kani::assume(dry_run || !approve);
-
-        let policy = Policy::default();
-        let req = GovernanceRequest {
-            op_id: "kani-op",
-            action_name: "clean",
-            required_tier: ExposureTier::T2Elevated,
-            dry_run,
-            approve,
-            target_paths: &[],
-            requires_safelist: false,
-            requires_delete_tree_guard: false,
+        let tier_idx: u8 = kani::any();
+        kani::assume(tier_idx < 4);
+        let tier = match tier_idx {
+            0 => ExposureTier::T0ReadOnly,
+            1 => ExposureTier::T1Reversible,
+            2 => ExposureTier::T2Elevated,
+            _ => ExposureTier::T3System,
         };
-        let res = GovernanceKernel::authorize_standalone(&policy, None, &req);
-        assert!(res.is_err());
+        let req = ApprovalFlags {
+            dry_run: kani::any(),
+            approve: kani::any(),
+        };
+        let ctx = ApprovalFlags {
+            dry_run: kani::any(),
+            approve: kani::any(),
+        };
+
+        let allowed = check_mutation_approval_gate(tier, req, ctx);
+        if tier != ExposureTier::T0ReadOnly {
+            if req.dry_run || !req.approve || ctx.dry_run || !ctx.approve {
+                assert!(!allowed);
+            } else {
+                assert!(allowed);
+            }
+        } else {
+            assert!(allowed);
+        }
     }
 }
 
