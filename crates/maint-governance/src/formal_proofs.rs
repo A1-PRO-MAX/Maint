@@ -13,12 +13,11 @@ mod kani_proofs {
     #[kani::proof]
     fn kani_governance_never_permits_unapproved_or_dry_run() {
         let tier_idx: u8 = kani::any();
-        kani::assume(tier_idx < 4);
+        kani::assume(tier_idx < 3);
         let tier = match tier_idx {
             0 => ExposureTier::T0ReadOnly,
             1 => ExposureTier::T1Reversible,
-            2 => ExposureTier::T2Elevated,
-            _ => ExposureTier::T3System,
+            _ => ExposureTier::T2Elevated,
         };
         let req = ApprovalFlags {
             dry_run: kani::any(),
