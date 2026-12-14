@@ -114,11 +114,8 @@ pub fn build_log_health_snapshot(out_dir: Option<&Path>, main_dir: &Path) -> Log
         #[serde(rename = "logMetrics")]
         log_metrics: Option<maint_core::logging::LogRuntimeSnapshot>,
     }
-    for rel in [
-        maint_core::config::catalog::REL_DAEMON_USER_STATE,
-        maint_core::config::catalog::REL_DAEMON_SYS_STATE,
-    ] {
-        let p = eff_out_root.join(rel);
+    let eff_op = maint_core::OutPaths::new(&eff_out_root);
+    for p in [eff_op.daemon_user_state(), eff_op.daemon_sys_state()] {
         if p.is_file()
             && let Ok(ov) = maint_core::sync::read_json_no_bom::<DaemonLogMetricsOverlay>(&p)
             && let Some(dm) = ov.log_metrics

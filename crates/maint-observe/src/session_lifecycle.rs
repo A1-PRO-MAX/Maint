@@ -288,10 +288,13 @@ pub fn run_devmem_sync_bridge(
         format!("{stdout_s}\n[stderr]\n{stderr_s}")
     };
     let _ = write_atomic_utf8(
-        &out_dir.join(maint_core::config::catalog::REL_BRIDGE_SYNC_LAST_LOG),
+        &out_dir.join("logs").join("memory-bridge-sync-last.log"),
         &combined,
     );
-    let rep_p = out_dir.join(maint_core::config::catalog::REL_BRIDGE_SYNC_LATEST_JSON);
+    let rep_p = out_dir
+        .join("analytics")
+        .join("sessions")
+        .join("memory-bridge-sync-latest.json");
     let rep = if out.status.success() && rep_p.is_file() {
         read_json_no_bom::<Value>(&rep_p).ok()
     } else {
