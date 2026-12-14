@@ -602,10 +602,9 @@ pub fn snapshot_watch_tree(cfg: &CompanionWatchReloadCfg) -> WatchTreeSnapshot {
 pub fn validate_json_watch_files(files: &[PathBuf]) -> std::result::Result<usize, String> {
     let mut checked = 0usize;
     for path in files {
-        let file = std::fs::File::open(path)
+        let raw = std::fs::read_to_string(path)
             .map_err(|e| format!("open {} failed: {e}", path.display()))?;
-        let reader = std::io::BufReader::new(file);
-        serde_json::from_reader::<_, Value>(reader)
+        serde_json::from_str::<Value>(maint_core::strip_utf8_bom(&raw))
             .map_err(|e| format!("invalid JSON {}: {e}", path.display()))?;
         checked += 1;
     }

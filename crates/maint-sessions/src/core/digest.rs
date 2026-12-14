@@ -875,8 +875,9 @@ pub fn write_distilled_gz(digest: &DistilledDigest, out_gz: &Path) -> Result<()>
     {
         std::fs::create_dir_all(parent)?;
     }
+    let raw_json = serde_json::to_vec(digest)?;
     let mut gz = GzEncoder::new(Vec::with_capacity(4096), Compression::new(6));
-    serde_json::to_writer(&mut gz, digest)?;
+    std::io::Write::write_all(&mut gz, &raw_json)?;
     let compressed = gz.finish()?;
 
     let tmp_path = out_gz.with_extension("tmp");

@@ -90,25 +90,9 @@ pub fn build_mcp_protocol_catalog_payload(exposure_profile: &str, expose_mutatio
     })
 }
 
-struct JsonByteCounter(usize);
-
-impl std::io::Write for JsonByteCounter {
-    #[inline]
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0 = self.0.saturating_add(buf.len());
-        Ok(buf.len())
-    }
-
-    #[inline]
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 #[inline]
 fn serialized_json_len<T: Serialize + ?Sized>(val: &T) -> Option<usize> {
-    let mut cw = JsonByteCounter(0);
-    serde_json::to_writer(&mut cw, val).ok().map(|()| cw.0)
+    serde_json::to_vec(val).ok().map(|b| b.len())
 }
 
 /// Bound oversized MCP `structuredContent` responses cleanly without blowing stdout/HTTP buffers.

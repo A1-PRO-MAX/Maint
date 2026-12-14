@@ -667,7 +667,7 @@ pub fn collect_workbuddy_or_dsh(
                 new_digests.push(digest);
                 ctx.db_cache.insert(
                     ck.clone(),
-                    DbCacheEntry::Distill(DistillCacheEntry {
+                    DbCacheEntry::Distill(Box::new(DistillCacheEntry {
                         ver: DISTILL_SCHEMA_VERSION,
                         eff_ts: eff_r,
                         signal_score: art.signal_score,
@@ -678,7 +678,7 @@ pub fn collect_workbuddy_or_dsh(
                         subagent_meta: None,
                         steps: Some(steps_n),
                         title: Some(title_eff),
-                    }),
+                    })),
                 );
                 newly_distilled += 1;
             }
@@ -758,7 +758,7 @@ pub fn collect_workbuddy_or_dsh(
             } else {
                 String::new()
             },
-            subagent_meta: sub_meta_opt,
+            subagent_meta: sub_meta_opt.map(Box::new),
         });
     }
 

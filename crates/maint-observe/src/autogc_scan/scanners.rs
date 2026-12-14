@@ -410,7 +410,9 @@ fn file_prefix_contains(path: &Path, needle: &[u8], ascii_ci: bool) -> bool {
     let Ok(mut f) = fs::File::open(path) else {
         return false;
     };
-    let mut buf = [0u8; 32_768];
+    let mut pooled = maint_core::global_io_buffer_pool().acquire();
+    let cap = pooled.len().min(32_768);
+    let buf = &mut pooled[..cap];
     let mut n = 0usize;
     while n < buf.len() {
         match f.read(&mut buf[n..]) {

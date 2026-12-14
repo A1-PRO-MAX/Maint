@@ -981,7 +981,7 @@ pub struct RefsDirWatcher {
     dir_handle: HANDLE,
     event_handle: HANDLE,
     overlapped: std::pin::Pin<Box<windows_sys::Win32::System::IO::OVERLAPPED>>,
-    buffer: std::pin::Pin<Box<[u32; 8_192]>>,
+    buffer: std::pin::Pin<Box<[u32]>>,
     pending_read: bool,
     extended_mode: bool,
 }
@@ -1065,7 +1065,7 @@ impl RefsDirWatcher {
             dir_handle,
             event_handle,
             overlapped,
-            buffer: Box::pin([0u32; 8_192]),
+            buffer: std::pin::Pin::from(vec![0u32; 8_192].into_boxed_slice()),
             pending_read: false,
             extended_mode: resolve_read_dir_changes_ex().is_some(),
         };

@@ -7,6 +7,21 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [3.12.0] - 2026-12-14
+
+### Compact Memory Layouts, Single-Backend `serde_json` & Zero-Blindspot Gates
+- **Layer 0 `OptF32` & Compact Struct/Enum Packing (`maint-primitives`, `maint-core`, `maint-sessions`, `maint-observe`, `maint-remediate`, `maint-ops`)**:
+  - Promoted 4-byte NaN-sentinel `OptF32` (with transparent JSON `number | null` serde support) to `maint-primitives::bounds` and re-exported in `maint-core`.
+  - Boxed oversized enum variants: `DbCacheEntry` (`320 B -> <= 64 B`, `-80%`, saving up to ~25.6 MB at 100k LRU rows) and `AutoGcAction` (`64 B -> <= 16 B`, `-75%`).
+  - Compacted hot structs with `OptF32`, `Box<str>`, `Box<[_]>`, and boxed optional metadata while preserving 100% wire JSON parity: `McSpikeRecord` (`368 -> <= 216 B`), `CorrelatedSpikeSummary` (`152 -> <= 64 B`), `RecentWarnErr` (`208 -> <= 144 B`), `LogCluster` (`288 -> <= 208 B`), `OpTraceEntry` (`296 -> <= 224 B`), `GcLedgerEvent` (`368 -> <= 328 B`), `SessionIndexRow` (`360 -> <= 296 B`, boxing `SubagentDescriptorMeta`), `NormalizedSessionIrRow` (`368 -> <= 280 B`), `ToolCallSummary` (`96 -> <= 64 B`), and `CompactTurn` (`136 -> <= 96 B`), locked by **15 `size_of` layout regression unit tests**.
+- **Final `serde_json` Serializer/Reader Unification (`maint-core`, `maint-protocol`, `maint-sessions`, `maint-win32`, `maint-cli`)**:
+  - Eliminated the last 6 duplicate `serde_json` backends (`from_reader` `IoRead`, `GzEncoder`, `BufWriter<File>`, `BufWriter<Stdout>`, `BufWriter<StdoutLock>`, `JsonByteCounter`), unifying the entire workspace onto a single `Serializer<&mut Vec<u8>>` and `StrRead`.
+  - Replaced three 32–64 KiB stack array allocations (`wof_sparse.rs`, `usn_journal.rs`, `autogc_scan/scanners.rs`) with pooled I/O buffers / direct heap `Pin<Box<[u32]>>`.
+- **Zero-Blindspot Engineering Gates (`Cargo.toml`, `clippy.toml`, `.ast-grep/rules/`, `maint-dev`, CI)**:
+  - Enabled `large_enum_variant = "deny"`, `large_stack_arrays = "deny"`, `large_futures = "deny"` (`enum-variant-size-threshold = 128`) and added them to `MONITORED_SUPPRESSION_KEYS`.
+  - Added 3 new `ast-grep` rules (`no-raw-windows-user-env`, `no-serde-json-bloat-apis`, `no-raw-fs-write-in-prod`) and expanded `no-bypass-pal-ports` (migrating `probe_helpers.rs` to `with_named_lock` and `wsl_clean.rs` to `write_atomic_utf8`).
+  - Enabled `cargo clippy --locked ... -- -D warnings` on Linux CI across all 10 portable crates (including `maint-posix`) and added `-p maint-posix` to the `cargo-hack` powerset matrix.
+
 ## [3.11.0] - 2026-12-14
 
 ### Zero-Deserializer MCP `JsonArgs`, Compact `TrendPt` Layout & 10-Crate Linux CI (`maint-remediate`)

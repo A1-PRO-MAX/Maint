@@ -1,0 +1,32 @@
+id: no-serde-json-bloat-apis
+language: Rust
+severity: error
+message: "Direct `serde_json::{to_value, from_value, from_slice, from_reader}` duplicates generic Visitor/Serializer monomorphizations across production binaries."
+note: "Use `maint_core::{to_json_value, from_json_bytes}` or `serde_json::from_str` instead."
+files:
+  - "crates/*/src/**/*.rs"
+ignores:
+  - "crates/maint-core/src/json_val.rs"
+  - "crates/maint-dev/src/**/*.rs"
+  - "**/tests.rs"
+  - "**/tests/**/*.rs"
+rule:
+  any:
+    - pattern: serde_json::to_value($$$)
+    - pattern: serde_json::from_value($$$)
+    - pattern: serde_json::from_slice($$$)
+    - pattern: serde_json::from_reader($$$)
+  not:
+    any:
+      - inside:
+          kind: mod_item
+          follows:
+            kind: attribute_item
+            regex: "cfg\\(.*test.*\\)"
+          stopBy: end
+      - inside:
+          kind: function_item
+          follows:
+            kind: attribute_item
+            regex: "test"
+          stopBy: end

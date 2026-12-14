@@ -40,13 +40,13 @@ pub struct GcLedgerEvent {
     #[serde(rename = "orphansPruned")]
     pub orphans_pruned: i64,
     #[serde(rename = "systemFreeBeforeGb")]
-    pub system_free_before_gb: Option<f64>,
+    pub system_free_before_gb: maint_core::OptF32,
     #[serde(rename = "systemFreeAfterGb")]
-    pub system_free_after_gb: Option<f64>,
+    pub system_free_after_gb: maint_core::OptF32,
     #[serde(rename = "devFreeBeforeGb")]
-    pub dev_free_before_gb: Option<f64>,
+    pub dev_free_before_gb: maint_core::OptF32,
     #[serde(rename = "devFreeAfterGb")]
-    pub dev_free_after_gb: Option<f64>,
+    pub dev_free_after_gb: maint_core::OptF32,
     pub items: Vec<GcLedgerItem>,
     pub backfilled: bool,
 }
@@ -69,13 +69,27 @@ impl Default for GcLedgerEvent {
             mem_reclaimed_mb: 0.0,
             vram_reclaimed_mb: 0.0,
             orphans_pruned: 0,
-            system_free_before_gb: None,
-            system_free_after_gb: None,
-            dev_free_before_gb: None,
-            dev_free_after_gb: None,
+            system_free_before_gb: maint_core::OptF32::NONE,
+            system_free_after_gb: maint_core::OptF32::NONE,
+            dev_free_before_gb: maint_core::OptF32::NONE,
+            dev_free_after_gb: maint_core::OptF32::NONE,
             items: Vec::new(),
             backfilled: false,
         }
+    }
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::GcLedgerEvent;
+
+    #[test]
+    fn gc_ledger_event_respects_compact_layout_budget() {
+        assert!(
+            std::mem::size_of::<GcLedgerEvent>() <= 328,
+            "GcLedgerEvent regressed to {} B",
+            std::mem::size_of::<GcLedgerEvent>()
+        );
     }
 }
 

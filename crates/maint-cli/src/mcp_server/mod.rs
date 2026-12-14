@@ -31,8 +31,9 @@ fn write_stdio_json_line<T: serde::Serialize>(
     let mut guard = out
         .lock()
         .map_err(|_| io::Error::other("stdout lock poisoned"))?;
-    serde_json::to_writer(&mut *guard, val).map_err(io::Error::other)?;
-    guard.write_all(b"\n")?;
+    let mut line = serde_json::to_vec(val).map_err(io::Error::other)?;
+    line.push(b'\n');
+    guard.write_all(&line)?;
     Ok(())
 }
 

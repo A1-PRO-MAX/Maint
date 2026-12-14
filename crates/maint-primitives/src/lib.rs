@@ -22,7 +22,7 @@ pub use arena::{
 };
 pub use bounds::{
     BoundRangeF64, BoundRangeI64, BoundRangeU32, BoundRangeU64, BoundRangeUsize, BoundedI64,
-    BoundedU32, BoundedU64, BoundedUsize, NonEmptyTrimmed,
+    BoundedU32, BoundedU64, BoundedUsize, NonEmptyTrimmed, OptF32,
 };
 pub use governance_port::{GovernancePolicyDenial, GovernancePolicyPort};
 pub use radix_rules::{CidrPrefix, CidrRadixSet, DomainSuffixTrie, PortRangeSet};

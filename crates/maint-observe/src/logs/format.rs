@@ -40,7 +40,7 @@ pub fn format_logs_agent_summary_value(an: &LogAnalyticsReport, op_id: &str) -> 
                 "msg".to_owned(),
                 json!(truncate_chars_ellipsis(&c.sample_msg, 180)),
             );
-            if !c.hint_cmd.is_empty() && c.hint_cmd != an.top_next_cmd {
+            if !c.hint_cmd.is_empty() && c.hint_cmd.as_ref() != an.top_next_cmd.as_str() {
                 m.insert("next".to_owned(), json!(c.hint_cmd));
             }
             Value::Object(m)
@@ -247,12 +247,12 @@ pub fn format_logs_markdown(an: &LogAnalyticsReport, op_id: &str) -> String {
                 "- [{} | {}] MEM={}GB(Commit={}%,rtOk={}) CPU={}% GPU={}C DiskLat={}ms",
                 sp.ts,
                 sp.triggers.join(","),
-                sp.mem_used_gb.unwrap_or(0.0),
-                sp.commit_pct.unwrap_or(0.0),
+                sp.mem_used_gb.get().unwrap_or(0.0),
+                sp.commit_pct.get().unwrap_or(0.0),
                 sp.rt_ok.unwrap_or(false),
-                sp.cpu_pct.unwrap_or(0.0),
-                sp.gpu_temp_c.unwrap_or(0.0),
-                sp.disk_lat_ms.unwrap_or(0.0)
+                sp.cpu_pct.get().unwrap_or(0.0),
+                sp.gpu_temp_c.get().unwrap_or(0.0),
+                sp.disk_lat_ms.get().unwrap_or(0.0)
             ));
         }
     }
@@ -319,20 +319,20 @@ mod tests {
             warn_error_count: 2,
             unique_clusters_count: 1,
             warn_error_clusters: vec![LogCluster {
-                sig_id: "NET-1234abcd".to_owned(),
-                domain: "NET".to_owned(),
-                level: "WARN".to_owned(),
-                component: "maintd-user".to_owned(),
-                event: "tz_flap_circuit_open".to_owned(),
+                sig_id: "NET-1234abcd".into(),
+                domain: "NET".into(),
+                level: "WARN".into(),
+                component: "maintd-user".into(),
+                event: "tz_flap_circuit_open".into(),
                 count: 2,
                 suppressed_total: 0,
-                first_ts: "2026-12-05T10:00:01.000Z".to_owned(),
-                last_ts: "2026-12-05T10:00:01.500Z".to_owned(),
-                latest_op_id: "usr-1".to_owned(),
+                first_ts: "2026-12-05T10:00:01.000Z".into(),
+                last_ts: "2026-12-05T10:00:01.500Z".into(),
+                latest_op_id: "usr-1".into(),
                 op_count: 1,
-                sample_msg: "circuit breaker open".to_owned(),
-                hint_cmd: "maint audit --scope Network".to_owned(),
-                source_scope: "core".to_owned(),
+                sample_msg: "circuit breaker open".into(),
+                hint_cmd: "maint audit --scope Network".into(),
+                source_scope: "core".into(),
             }],
             recent_warn_errors: Vec::new(),
             correlated_spikes: Vec::new(),

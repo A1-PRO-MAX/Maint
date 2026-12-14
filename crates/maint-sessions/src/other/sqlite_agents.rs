@@ -388,7 +388,7 @@ pub fn collect_sqlite_opencode_or_zcode(
                         new_digests.push(digest);
                         ctx.db_cache.insert(
                             ck.clone(),
-                            DbCacheEntry::Distill(DistillCacheEntry {
+                            DbCacheEntry::Distill(Box::new(DistillCacheEntry {
                                 ver: DISTILL_SCHEMA_VERSION,
                                 eff_ts: eff_r,
                                 signal_score: art.signal_score,
@@ -399,7 +399,7 @@ pub fn collect_sqlite_opencode_or_zcode(
                                 subagent_meta: None,
                                 steps: Some(m_len),
                                 title: None,
-                            }),
+                            })),
                         );
                         newly_distilled += 1;
                     }

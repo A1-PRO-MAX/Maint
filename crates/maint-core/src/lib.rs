@@ -79,7 +79,7 @@ pub use arena::{
 };
 pub use bounds::{
     BoundRangeF64, BoundRangeI64, BoundRangeU32, BoundRangeU64, BoundRangeUsize, BoundedI64,
-    BoundedU32, BoundedU64, BoundedUsize, NonEmptyTrimmed,
+    BoundedU32, BoundedU64, BoundedUsize, NonEmptyTrimmed, OptF32,
 };
 pub use capabilities::{
     CapabilityRegistry, InitReport, NetworkInitMode, NetworkManagementDisclosure, ProbeSnapshot,

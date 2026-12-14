@@ -77,11 +77,11 @@ pub struct BrainWalkCacheEntry {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum DbCacheEntry {
-    Distill(DistillCacheEntry),
+    Distill(Box<DistillCacheEntry>),
     CodexTokens(CodexTokenCacheEntry),
     StaticDir(StaticDirCacheEntry),
-    BrainWalk(BrainWalkCacheEntry),
-    AgyDb(crate::antigravity::protobuf_db::AgyDbMetrics),
+    BrainWalk(Box<BrainWalkCacheEntry>),
+    AgyDb(Box<crate::antigravity::protobuf_db::AgyDbMetrics>),
     Other(Value),
 }
 
@@ -90,7 +90,7 @@ impl DbCacheEntry {
     #[must_use]
     pub fn as_distill(&self) -> Option<&DistillCacheEntry> {
         match self {
-            Self::Distill(d) => Some(d),
+            Self::Distill(d) => Some(d.as_ref()),
             _ => None,
         }
     }
@@ -108,7 +108,7 @@ impl DbCacheEntry {
     #[must_use]
     pub fn as_brain_walk(&self) -> Option<&BrainWalkCacheEntry> {
         match self {
-            Self::BrainWalk(b) => Some(b),
+            Self::BrainWalk(b) => Some(b.as_ref()),
             _ => None,
         }
     }
@@ -117,7 +117,7 @@ impl DbCacheEntry {
     #[must_use]
     pub fn as_agy_db(&self) -> Option<&crate::antigravity::protobuf_db::AgyDbMetrics> {
         match self {
-            Self::AgyDb(a) => Some(a),
+            Self::AgyDb(a) => Some(a.as_ref()),
             _ => None,
         }
     }
@@ -159,12 +159,7 @@ pub struct ColdArchiveRecord {
 #[serde(rename_all = "camelCase")]
 pub struct NormalizedSessionIrRow {
     pub schema_version: u32,
-    pub agent: String,
-    pub session_id: String,
-    pub role: String,
-    pub parent_id: String,
-    pub workspace: String,
-    pub title: String,
+    pub signal_score: u32,
     pub last_modified_ts: f64,
     pub steps: usize,
     pub requests: i64,
@@ -173,15 +168,20 @@ pub struct NormalizedSessionIrRow {
     pub in_tokens: i64,
     pub out_tokens: i64,
     pub cache_tokens: i64,
-    pub signal_score: u32,
-    pub kind_hint: String,
+    pub agent: Box<str>,
+    pub session_id: Box<str>,
+    pub role: Box<str>,
+    pub parent_id: Box<str>,
+    pub workspace: Box<str>,
+    pub title: Box<str>,
+    pub kind_hint: Box<str>,
+    pub archive_state: Box<str>,
+    pub archive_id: Box<str>,
+    pub wof_algo: Box<str>,
+    pub source_path: Box<str>,
+    pub distilled_path: Box<str>,
     pub gateway_matched: bool,
     pub gateway_distilled: bool,
-    pub archive_state: String,
-    pub archive_id: String,
-    pub wof_algo: String,
-    pub source_path: String,
-    pub distilled_path: String,
 }
 
 /// Load parse cache entries directly from `sessions-catalog.sqlite`.
@@ -783,12 +783,12 @@ pub fn export_normalized_ir_jsonl(con: &Connection, dest: &Path) -> Result<usize
     let rows = stmt.query_map([], |r| {
         Ok(NormalizedSessionIrRow {
             schema_version: SESSIONS_CATALOG_SCHEMA_VERSION,
-            agent: r.get(0)?,
-            session_id: r.get(1)?,
-            role: r.get(2)?,
-            parent_id: r.get(3)?,
-            workspace: r.get(4)?,
-            title: r.get(5)?,
+            agent: r.get::<_, String>(0)?.into_boxed_str(),
+            session_id: r.get::<_, String>(1)?.into_boxed_str(),
+            role: r.get::<_, String>(2)?.into_boxed_str(),
+            parent_id: r.get::<_, String>(3)?.into_boxed_str(),
+            workspace: r.get::<_, String>(4)?.into_boxed_str(),
+            title: r.get::<_, String>(5)?.into_boxed_str(),
             last_modified_ts: r.get(6)?,
             steps: r.get::<_, i64>(7)?.max(0) as usize,
             requests: r.get(8)?,
@@ -798,19 +798,24 @@ pub fn export_normalized_ir_jsonl(con: &Connection, dest: &Path) -> Result<usize
             out_tokens: r.get(12)?,
             cache_tokens: r.get(13)?,
             signal_score: r.get::<_, i64>(14)?.max(0) as u32,
-            kind_hint: r.get(15)?,
+            kind_hint: r.get::<_, String>(15)?.into_boxed_str(),
             gateway_matched: r.get::<_, i64>(16)? != 0,
             gateway_distilled: r.get::<_, i64>(17)? != 0,
-            archive_state: r.get(18)?,
-            archive_id: r.get(19)?,
-            wof_algo: r.get(20)?,
-            source_path: r.get(21)?,
-            distilled_path: r.get(22)?,
+            archive_state: r.get::<_, String>(18)?.into_boxed_str(),
+            archive_id: r.get::<_, String>(19)?.into_boxed_str(),
+            wof_algo: r.get::<_, String>(20)?.into_boxed_str(),
+            source_path: r.get::<_, String>(21)?.into_boxed_str(),
+            distilled_path: r.get::<_, String>(22)?.into_boxed_str(),
         })
     })?;
+    let mut line_buf = Vec::with_capacity(512);
     for row in rows.flatten() {
-        if serde_json::to_writer(&mut writer, &row).is_ok() && writer.write_all(b"\n").is_ok() {
-            count += 1;
+        line_buf.clear();
+        if serde_json::to_writer(&mut line_buf, &row).is_ok() {
+            line_buf.push(b'\n');
+            if writer.write_all(&line_buf).is_ok() {
+                count += 1;
+            }
         }
     }
     writer.flush().map_err(|source| MaintError::IoPath {
@@ -913,7 +918,7 @@ mod tests {
         for k in ["k1", "k2", "k3"] {
             seed_cache.insert(
                 k.to_owned(),
-                DbCacheEntry::Distill(DistillCacheEntry {
+                DbCacheEntry::Distill(Box::new(DistillCacheEntry {
                     ver: 3,
                     eff_ts: 0.0,
                     signal_score: 0,
@@ -924,7 +929,7 @@ mod tests {
                     subagent_meta: None,
                     steps: None,
                     title: None,
-                }),
+                })),
             );
         }
         assert!(save_parse_cache_lru(&mut con, &seed_cache, 600).is_ok());
@@ -934,7 +939,7 @@ mod tests {
         assert_eq!(cache.len(), 3);
         cache.insert(
             "k4".to_owned(),
-            DbCacheEntry::Distill(DistillCacheEntry {
+            DbCacheEntry::Distill(Box::new(DistillCacheEntry {
                 ver: 3,
                 eff_ts: 0.0,
                 signal_score: 0,
@@ -945,7 +950,7 @@ mod tests {
                 subagent_meta: None,
                 steps: None,
                 title: None,
-            }),
+            })),
         );
         assert!(save_parse_cache_lru(&mut con, &cache, 600).is_ok());
 
@@ -1087,6 +1092,37 @@ mod tests {
             )
             .ok(),
             Some(1)
+        );
+    }
+
+    #[test]
+    fn session_hot_types_respect_compact_layout_budgets() {
+        use crate::antigravity::protobuf_db::SessionIndexRow;
+        use crate::core::{CompactTurn, ToolCallSummary};
+        assert!(
+            std::mem::size_of::<DbCacheEntry>() <= 64,
+            "DbCacheEntry regressed to {} B",
+            std::mem::size_of::<DbCacheEntry>()
+        );
+        assert!(
+            std::mem::size_of::<SessionIndexRow>() <= 296,
+            "SessionIndexRow regressed to {} B",
+            std::mem::size_of::<SessionIndexRow>()
+        );
+        assert!(
+            std::mem::size_of::<NormalizedSessionIrRow>() <= 280,
+            "NormalizedSessionIrRow regressed to {} B",
+            std::mem::size_of::<NormalizedSessionIrRow>()
+        );
+        assert!(
+            std::mem::size_of::<ToolCallSummary>() <= 64,
+            "ToolCallSummary regressed to {} B",
+            std::mem::size_of::<ToolCallSummary>()
+        );
+        assert!(
+            std::mem::size_of::<CompactTurn>() <= 96,
+            "CompactTurn regressed to {} B",
+            std::mem::size_of::<CompactTurn>()
         );
     }
 }

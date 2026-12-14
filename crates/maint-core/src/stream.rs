@@ -303,8 +303,11 @@ impl<W: Write> StreamSink for NdjsonWriterSink<W> {
                 op_id: &self.op_id,
                 payload: raw_val,
             };
-            serde_json::to_writer(&mut self.writer, &frame)?;
-            self.writer.write_all(b"\n")?;
+            let mut buf = crate::global_io_buffer_pool().acquire();
+            buf.clear();
+            serde_json::to_writer(&mut *buf, &frame)?;
+            buf.push(b'\n');
+            self.writer.write_all(&buf)?;
             return self.maybe_flush(kind, seq);
         }
         let val: Value = crate::from_json_bytes(raw_json)?;
@@ -315,6 +318,8 @@ impl<W: Write> StreamSink for NdjsonWriterSink<W> {
         let seq = self.next_seq();
         let mut ts_buf = [0u8; 20];
         let ts = crate::now_iso_utc_stack(&mut ts_buf);
+        let mut buf = crate::global_io_buffer_pool().acquire();
+        buf.clear();
         if self.redact_payloads || kind == StreamFrameKind::Error {
             let frame = NdjsonFrameV1 {
                 schema: STREAM_SCHEMA_V1,
@@ -324,7 +329,7 @@ impl<W: Write> StreamSink for NdjsonWriterSink<W> {
                 op_id: &self.op_id,
                 payload: &RedactedJsonValue(payload),
             };
-            serde_json::to_writer(&mut self.writer, &frame)?;
+            serde_json::to_writer(&mut *buf, &frame)?;
         } else {
             let frame = NdjsonFrameV1 {
                 schema: STREAM_SCHEMA_V1,
@@ -334,9 +339,10 @@ impl<W: Write> StreamSink for NdjsonWriterSink<W> {
                 op_id: &self.op_id,
                 payload,
             };
-            serde_json::to_writer(&mut self.writer, &frame)?;
+            serde_json::to_writer(&mut *buf, &frame)?;
         }
-        self.writer.write_all(b"\n")?;
+        buf.push(b'\n');
+        self.writer.write_all(&buf)?;
         self.maybe_flush(kind, seq)
     }
 

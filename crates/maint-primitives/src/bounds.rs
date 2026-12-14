@@ -391,6 +391,98 @@ impl BoundRangeF64 {
     }
 }
 
+/// 4-byte optional floating-point value using `f32::NAN` as the `None` sentinel.
+///
+/// Shrinks `Option<f64>` (16 bytes with 8-byte discriminant padding) down to 4 bytes while
+/// serializing identically as JSON `number | null` (compatible with `skip_serializing_if = "OptF32::is_none"`).
+#[derive(Debug, Clone, Copy)]
+pub struct OptF32(f32);
+
+impl OptF32 {
+    pub const NONE: Self = Self(f32::NAN);
+
+    #[inline]
+    #[must_use]
+    pub const fn from_f32(v: f32) -> Self {
+        if v.is_nan() { Self::NONE } else { Self(v) }
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn from_opt(v: Option<f64>) -> Self {
+        match v {
+            Some(x) if !x.is_nan() => Self(x as f32),
+            _ => Self::NONE,
+        }
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn from_opt_f32(v: Option<f32>) -> Self {
+        match v {
+            Some(x) if !x.is_nan() => Self(x),
+            _ => Self::NONE,
+        }
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn get(self) -> Option<f64> {
+        (!self.0.is_nan()).then_some(f64::from(self.0))
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn get_f32(self) -> Option<f32> {
+        (!self.0.is_nan()).then_some(self.0)
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn is_some(self) -> bool {
+        !self.0.is_nan()
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn is_none(self) -> bool {
+        self.0.is_nan()
+    }
+}
+
+impl Default for OptF32 {
+    #[inline]
+    fn default() -> Self {
+        Self::NONE
+    }
+}
+
+impl PartialEq for OptF32 {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.get() == other.get()
+    }
+}
+
+impl Serialize for OptF32 {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        match self.get() {
+            Some(v) => serializer.serialize_some(&v),
+            None => serializer.serialize_none(),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for OptF32 {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        let raw = Option::<f64>::deserialize(deserializer)?;
+        Ok(Self::from_opt(raw))
+    }
+}
+
 /// Validated non-empty trimmed string wrapper.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(transparent)]
@@ -443,5 +535,15 @@ mod tests {
                 .map(NonEmptyTrimmed::as_str),
             Some("abc")
         );
+
+        assert_eq!(std::mem::size_of::<OptF32>(), 4);
+        assert!(OptF32::NONE.is_none());
+        assert_eq!(OptF32::from_opt(Some(f64::NAN)), OptF32::NONE);
+        assert_eq!(OptF32::from_opt(Some(12.5)).get(), Some(12.5));
+        let ser_none = serde_json::to_string(&OptF32::NONE).unwrap_or_default();
+        assert_eq!(ser_none, "null");
+        let ser_val = serde_json::to_string(&OptF32::from_opt(Some(3.5))).unwrap_or_default();
+        let back: OptF32 = serde_json::from_str(&ser_val).unwrap_or_default();
+        assert_eq!(back.get(), Some(3.5));
     }
 }

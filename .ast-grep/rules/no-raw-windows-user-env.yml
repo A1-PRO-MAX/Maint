@@ -1,0 +1,35 @@
+id: no-raw-windows-user-env
+language: Rust
+severity: error
+message: "Do not hardcode Windows user-dir environment variables (`USERPROFILE`/`APPDATA`/`LOCALAPPDATA`) outside `maint-core`/`maint-win32`."
+note: "Use `maint_core::host_user_dirs()` instead."
+files:
+  - "crates/*/src/**/*.rs"
+ignores:
+  - "crates/maint-core/src/**/*.rs"
+  - "crates/maint-win32/src/**/*.rs"
+  - "crates/maint-dev/src/**/*.rs"
+  - "**/tests.rs"
+  - "**/tests/**/*.rs"
+rule:
+  any:
+    - pattern: std::env::var("USERPROFILE")
+    - pattern: std::env::var("APPDATA")
+    - pattern: std::env::var("LOCALAPPDATA")
+    - pattern: env::var("USERPROFILE")
+    - pattern: env::var("APPDATA")
+    - pattern: env::var("LOCALAPPDATA")
+  not:
+    any:
+      - inside:
+          kind: mod_item
+          follows:
+            kind: attribute_item
+            regex: "cfg\\(.*test.*\\)"
+          stopBy: end
+      - inside:
+          kind: function_item
+          follows:
+            kind: attribute_item
+            regex: "test"
+          stopBy: end

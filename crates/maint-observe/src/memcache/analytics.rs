@@ -112,28 +112,33 @@ pub fn get_maint_mem_cache_analytics(
             && sp_com < cfg.commit_warn_pct
             && sp_rep.is_none_or(|r| r < cfg.rep_thrash_lim);
         all_spikes.push(McSpikeRecord {
-            ts: dt.to_iso_z(),
+            ts: dt.to_iso_z().into_boxed_str(),
             dt,
-            day: dt.to_ymd(),
-            hour_key: dt.to_hour_key(),
+            day: dt.to_ymd().into_boxed_str(),
+            hour_key: dt.to_hour_key().into_boxed_str(),
             source: sp
                 .source
                 .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| "audit".to_owned()),
-            triggers: sp.triggers,
-            used_gb: mem.used_gb.unwrap_or(0.0),
-            commit_pct: sp_com,
-            standby_gb: sp_sb,
-            free_gb: sp_free,
-            pages_in_sec: mem.pages_in_sec,
-            copy_hit_pct: s_hit,
-            soft_hit_pct: mem.soft_hit_pct,
-            repurposed_sec: sp_rep,
-            regime: mem.regime.unwrap_or_default(),
+                .unwrap_or_else(|| "audit".to_owned())
+                .into_boxed_str(),
+            triggers: sp
+                .triggers
+                .into_iter()
+                .map(String::into_boxed_str)
+                .collect(),
+            used_gb: mem.used_gb.unwrap_or(0.0) as f32,
+            commit_pct: sp_com as f32,
+            standby_gb: maint_core::OptF32::from_opt(sp_sb),
+            free_gb: maint_core::OptF32::from_opt(sp_free),
+            pages_in_sec: maint_core::OptF32::from_opt(mem.pages_in_sec),
+            copy_hit_pct: maint_core::OptF32::from_opt(s_hit),
+            soft_hit_pct: maint_core::OptF32::from_opt(mem.soft_hit_pct),
+            repurposed_sec: maint_core::OptF32::from_opt(sp_rep),
+            regime: mem.regime.unwrap_or_default().into_boxed_str(),
             is_benign_cold: sp_benign,
-            top_procs: top_arr.join(", "),
-            top_io: s_io,
-            top_raw: rt_list,
+            top_procs: top_arr.join(", ").into_boxed_str(),
+            top_io: s_io.into_boxed_str(),
+            top_raw: rt_list.into_boxed_slice(),
         });
     }
     all_spikes.sort_by(|a, b| a.ts.cmp(&b.ts));
@@ -142,11 +147,11 @@ pub fn get_maint_mem_cache_analytics(
     let cache_miss_win: Vec<&McSpikeRecord> = win_spikes
         .iter()
         .copied()
-        .filter(|s| s.triggers.iter().any(|t| t == "CACHE_MISS") && !s.is_benign_cold)
+        .filter(|s| s.triggers.iter().any(|t| t.as_ref() == "CACHE_MISS") && !s.is_benign_cold)
         .collect();
     let mem_spikes_cnt = win_spikes
         .iter()
-        .filter(|s| s.triggers.iter().any(|t| t == "MEM"))
+        .filter(|s| s.triggers.iter().any(|t| t.as_ref() == "MEM"))
         .count();
 
     // Window KPIs (single-pass mode tally + scalar/quantile accumulation without extra Vec<&TrendPt> buffers)

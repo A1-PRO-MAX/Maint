@@ -153,13 +153,13 @@ impl maint_core::FsVolumePort for PosixFsVolumePort {
                 return maint_core::PortOutcome::Ok(false);
             }
             let next = std::fs::Permissions::from_mode(mode | 0o200);
-            return match std::fs::set_permissions(path, next) {
+            match std::fs::set_permissions(path, next) {
                 Ok(()) => maint_core::PortOutcome::Ok(true),
                 Err(source) => maint_core::PortOutcome::Err(MaintError::IoPath {
                     path: path.to_path_buf(),
                     source,
                 }),
-            };
+            }
         }
         #[cfg(not(unix))]
         {
@@ -343,12 +343,12 @@ impl IpcBusListenerPort for PosixIpcBusListenerPort {
             let listener = std::os::unix::net::UnixListener::bind(&sock_path)?;
             listener.set_nonblocking(true)?;
             let _ = std::fs::set_permissions(&sock_path, std::fs::Permissions::from_mode(0o600));
-            return Ok(Box::new(UdsBusListener {
+            Ok(Box::new(UdsBusListener {
                 listener,
                 sock_path,
                 next_id: 1,
                 clients: Vec::new(),
-            }));
+            }))
         }
         #[cfg(not(unix))]
         {

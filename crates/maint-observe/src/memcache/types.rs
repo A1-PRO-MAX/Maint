@@ -14,33 +14,7 @@ pub struct TrendSaveResult {
     pub rows: usize,
 }
 
-/// 4-byte optional float using NaN as the `None` sentinel (halves `Option<f64>` from 16B to 4B).
-// ALLOW_REASON: helper methods used across memcache-report and telemetry-digest profiles.
-#[cfg_attr(not(feature = "memcache-report"), allow(dead_code))]
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct OptF32(f32);
-
-// ALLOW_REASON: helper methods used across memcache-report and telemetry-digest profiles.
-#[cfg_attr(not(feature = "memcache-report"), allow(dead_code))]
-impl OptF32 {
-    #[inline]
-    pub(crate) fn from_opt(v: Option<f64>) -> Self {
-        match v {
-            Some(x) if !x.is_nan() => Self(x as f32),
-            _ => Self(f32::NAN),
-        }
-    }
-
-    #[inline]
-    pub(crate) fn get(self) -> Option<f64> {
-        (!self.0.is_nan()).then_some(f64::from(self.0))
-    }
-
-    #[inline]
-    pub(crate) fn is_some(self) -> bool {
-        !self.0.is_nan()
-    }
-}
+pub(crate) use maint_core::OptF32;
 
 /// 1-byte bitfield packing `TrendPt` classification flags and tri-state `copy_active`.
 // ALLOW_REASON: flag accessors used across memcache-report and telemetry-digest profiles.
@@ -156,14 +130,19 @@ pub(crate) struct TrendPt {
 
 #[cfg(test)]
 mod layout_tests {
-    use super::TrendPt;
+    use super::{McSpikeRecord, TrendPt};
 
     #[test]
-    fn trend_pt_remains_compact_under_144_bytes() {
+    fn trend_pt_and_spike_record_respect_compact_layout_budgets() {
         assert!(
             std::mem::size_of::<TrendPt>() <= 144,
             "TrendPt regressed to {} bytes",
             std::mem::size_of::<TrendPt>()
+        );
+        assert!(
+            std::mem::size_of::<McSpikeRecord>() <= 216,
+            "McSpikeRecord regressed to {} bytes",
+            std::mem::size_of::<McSpikeRecord>()
         );
     }
 }
@@ -327,39 +306,39 @@ pub struct McDriver {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct McSpikeRecord {
-    pub ts: String,
+    pub ts: Box<str>,
     #[serde(skip_serializing)]
     pub dt: UtcTimestamp,
-    pub day: String,
+    pub day: Box<str>,
     #[serde(rename = "hourKey")]
-    pub hour_key: String,
-    pub source: String,
-    pub triggers: Vec<String>,
+    pub hour_key: Box<str>,
+    pub source: Box<str>,
+    pub triggers: Box<[Box<str>]>,
+    pub regime: Box<str>,
+    #[serde(rename = "topProcs")]
+    pub top_procs: Box<str>,
+    #[serde(rename = "topIo")]
+    pub top_io: Box<str>,
+    #[serde(rename = "topRaw")]
+    pub top_raw: Box<[Value]>,
     #[serde(rename = "usedGb")]
-    pub used_gb: f64,
+    pub used_gb: f32,
     #[serde(rename = "commitPct")]
-    pub commit_pct: f64,
+    pub commit_pct: f32,
     #[serde(rename = "standbyGb")]
-    pub standby_gb: Option<f64>,
+    pub standby_gb: OptF32,
     #[serde(rename = "freeGb")]
-    pub free_gb: Option<f64>,
+    pub free_gb: OptF32,
     #[serde(rename = "pagesInSec")]
-    pub pages_in_sec: Option<f64>,
+    pub pages_in_sec: OptF32,
     #[serde(rename = "copyHitPct")]
-    pub copy_hit_pct: Option<f64>,
+    pub copy_hit_pct: OptF32,
     #[serde(rename = "softHitPct")]
-    pub soft_hit_pct: Option<f64>,
+    pub soft_hit_pct: OptF32,
     #[serde(rename = "repurposedSec")]
-    pub repurposed_sec: Option<f64>,
-    pub regime: String,
+    pub repurposed_sec: OptF32,
     #[serde(rename = "isBenignCold")]
     pub is_benign_cold: bool,
-    #[serde(rename = "topProcs")]
-    pub top_procs: String,
-    #[serde(rename = "topIo")]
-    pub top_io: String,
-    #[serde(rename = "topRaw")]
-    pub top_raw: Vec<Value>,
 }
 
 #[derive(Debug, Clone, Serialize)]

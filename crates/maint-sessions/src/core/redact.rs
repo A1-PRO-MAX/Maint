@@ -798,13 +798,13 @@ pub fn strip_boilerplate(s: &str) -> String {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToolCallSummary {
-    pub tool: String,
+    pub tool: Box<str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub target: Option<String>,
+    pub target: Option<Box<str>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub status: Option<String>,
+    pub status: Option<Box<str>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub err: Option<String>,
+    pub err: Option<Box<str>>,
 }
 
 #[must_use]
@@ -949,10 +949,10 @@ pub fn summarize_tool_call(
         ))
     };
     ToolCallSummary {
-        tool: t_name,
-        target,
-        status: st_opt,
-        err: err_opt,
+        tool: t_name.into_boxed_str(),
+        target: target.map(String::into_boxed_str),
+        status: st_opt.map(String::into_boxed_str),
+        err: err_opt.map(String::into_boxed_str),
     }
 }
 
@@ -969,21 +969,26 @@ pub struct RawTurn {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CompactTurn {
     pub i: usize,
-    pub role: String,
+    pub role: Box<str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub ts: Option<String>,
+    pub ts: Option<Box<str>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
+    pub model: Option<Box<str>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub text: Option<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty", default)]
-    pub tools: Vec<ToolCallSummary>,
+    pub text: Option<Box<str>>,
+    #[serde(skip_serializing_if = "slice_is_empty", default)]
+    pub tools: Box<[ToolCallSummary]>,
     #[serde(
         rename = "hasError",
         skip_serializing_if = "std::ops::Not::not",
         default
     )]
     pub has_error: bool,
+}
+
+#[inline]
+fn slice_is_empty<T>(s: &[T]) -> bool {
+    s.is_empty()
 }
 
 /// Deduplicate prompt preambles, keep head + mid errors + tail within bounds (`compact_dialogue_turns`).
@@ -1023,19 +1028,29 @@ pub fn compact_dialogue_turns(
         }
         cleaned.push(CompactTurn {
             i: cleaned.len(),
-            role,
+            role: role.into_boxed_str(),
             ts: if t.ts.is_empty() {
                 None
             } else {
-                Some(t.ts.chars().take(25).collect())
+                Some(t.ts.chars().take(25).collect::<String>().into_boxed_str())
             },
             model: if t.model.is_empty() {
                 None
             } else {
-                Some(t.model.chars().take(48).collect())
+                Some(
+                    t.model
+                        .chars()
+                        .take(48)
+                        .collect::<String>()
+                        .into_boxed_str(),
+                )
             },
-            text: if txt.is_empty() { None } else { Some(txt) },
-            tools,
+            text: if txt.is_empty() {
+                None
+            } else {
+                Some(txt.into_boxed_str())
+            },
+            tools: tools.into_boxed_slice(),
             has_error: t.has_error,
         });
     }
@@ -1087,7 +1102,7 @@ pub fn compact_dialogue_turns(
             let mut new_t: String = t.chars().take(157).collect();
             new_t.push_str("...");
             let new_chars = 160;
-            *t = new_t;
+            *t = new_t.into_boxed_str();
             char_lens[mid_idx] = new_chars;
             total_c = total_c.saturating_sub(old_chars.saturating_sub(new_chars));
         }

@@ -57,9 +57,9 @@ fn main() {
             model: "gemini-pro".to_owned(),
             text,
             tools: vec![ToolCallSummary {
-                tool: "read_file".to_owned(),
-                target: Some("crates/maint-sessions/src/core/digest.rs".to_owned()),
-                status: Some("ok".to_owned()),
+                tool: "read_file".into(),
+                target: Some("crates/maint-sessions/src/core/digest.rs".into()),
+                status: Some("ok".into()),
                 err: None,
             }],
             has_error: idx == 15,

@@ -1,6 +1,6 @@
 # AI Agent Repository Guide — `Maint` (`AGENTS.md`)
 
-[Docs Hub](docs/README.md) · [Agent Guide (EN)](docs/agent-guide.md) · [导读 (zh-CN)](docs/agent-guide.zh-CN.md) · [Interface Contract](docs/interface-contract-standard.md) · [Telemetry & MCP Contract](docs/agent-telemetry-contract.md) · Last Verified: 2026-12-14 (`v3.11.0`)
+[Docs Hub](docs/README.md) · [Agent Guide (EN)](docs/agent-guide.md) · [导读 (zh-CN)](docs/agent-guide.zh-CN.md) · [Interface Contract](docs/interface-contract-standard.md) · [Telemetry & MCP Contract](docs/agent-telemetry-contract.md) · Last Verified: 2026-12-14 (`v3.12.0`)
 
 `Maint` is a Windows 10/11 x64 Pure-Rust host maintenance, storage optimization, telemetry, network/timezone orchestration, and local governance suite with an AI-agent CLI and cold-start stdio MCP 2.0 server (`policy.json` / `network.json` / `logging-policy.json` default neutral; host overrides belong in `<MAINT_HOME>\config\*.local.json` including `catalog-overrides.local.json`, with `.bak` snapshots isolated in `<out_dir>\backups\config\`).
 

@@ -203,7 +203,7 @@ pub struct SessionIndexRow {
         default,
         skip_serializing_if = "Option::is_none"
     )]
-    pub subagent_meta: Option<crate::core::SubagentDescriptorMeta>,
+    pub subagent_meta: Option<Box<crate::core::SubagentDescriptorMeta>>,
 }
 
 #[derive(Debug, Clone, Default)]

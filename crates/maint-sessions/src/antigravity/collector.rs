@@ -269,11 +269,11 @@ pub fn collect_antigravity_family(
                     if !b_sig.is_empty() {
                         new_bw_cache = Some((
                             bw_ck,
-                            DbCacheEntry::BrainWalk(BrainWalkCacheEntry {
+                            DbCacheEntry::BrainWalk(Box::new(BrainWalkCacheEntry {
                                 sig: b_sig,
                                 ts: round_n(now_ts, 1),
                                 st: bw.clone(),
-                            }),
+                            })),
                         ));
                     }
                     bw
@@ -305,7 +305,7 @@ pub fn collect_antigravity_family(
                 Some(m) => m,
                 None => {
                     let m = inspect_agy_db_with_spec(dp, *mns, db_l, ctx.wire_map);
-                    new_db_cache = Some((ck, DbCacheEntry::AgyDb(m.clone())));
+                    new_db_cache = Some((ck, DbCacheEntry::AgyDb(Box::new(m.clone()))));
                     m
                 }
             }
@@ -529,7 +529,7 @@ pub fn collect_antigravity_family(
                 new_digests.push(d_out.digest);
                 ctx.db_cache.insert(
                     sig_key,
-                    DbCacheEntry::Distill(DistillCacheEntry {
+                    DbCacheEntry::Distill(Box::new(DistillCacheEntry {
                         ver: DISTILL_SCHEMA_VERSION,
                         eff_ts: eff_ts_round,
                         signal_score,
@@ -540,7 +540,7 @@ pub fn collect_antigravity_family(
                         subagent_meta: None,
                         steps: None,
                         title: None,
-                    }),
+                    })),
                 );
                 newly_distilled += 1;
             }
@@ -705,7 +705,7 @@ pub fn collect_antigravity_family(
             } else {
                 String::new()
             },
-            subagent_meta: eff_sub_meta,
+            subagent_meta: eff_sub_meta.map(Box::new),
         });
     }
 

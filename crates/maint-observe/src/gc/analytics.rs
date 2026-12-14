@@ -128,8 +128,14 @@ pub fn get_maint_gc_analytics(
     };
 
     for e in &rows {
-        let c_v = e.system_free_after_gb.or(e.system_free_before_gb);
-        let r_v = e.dev_free_after_gb.or(e.dev_free_before_gb);
+        let c_v = e
+            .system_free_after_gb
+            .get()
+            .or_else(|| e.system_free_before_gb.get());
+        let r_v = e
+            .dev_free_after_gb
+            .get()
+            .or_else(|| e.dev_free_before_gb.get());
         if c_v.is_some() || r_v.is_some() {
             add_vol_snap(&e.ts, c_v, r_v);
         }
@@ -741,8 +747,8 @@ pub fn get_maint_gc_analytics(
                 disk_mb: e.disk_reclaimed_mb,
                 mem_mb: e.mem_reclaimed_mb,
                 vram_mb: e.vram_reclaimed_mb,
-                system_free: fmt_pair(e.system_free_before_gb, e.system_free_after_gb),
-                dev_free: fmt_pair(e.dev_free_before_gb, e.dev_free_after_gb),
+                system_free: fmt_pair(e.system_free_before_gb.get(), e.system_free_after_gb.get()),
+                dev_free: fmt_pair(e.dev_free_before_gb.get(), e.dev_free_after_gb.get()),
                 top_items: top_txt,
                 op_id: e.op_id.clone(),
                 log_ref: e.log_ref.clone(),

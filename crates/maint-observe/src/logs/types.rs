@@ -180,67 +180,72 @@ pub struct DomainCount {
     pub warn_error: usize,
 }
 
+#[inline]
+fn box_str_is_empty(s: &str) -> bool {
+    s.is_empty()
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct LogCluster {
     #[serde(rename = "sigId")]
-    pub sig_id: String,
-    pub domain: String,
-    pub level: String,
-    pub component: String,
-    pub event: String,
+    pub sig_id: Box<str>,
+    pub domain: Box<str>,
+    pub level: Box<str>,
+    pub component: Box<str>,
+    pub event: Box<str>,
     pub count: usize,
     #[serde(rename = "suppressedTotal")]
     pub suppressed_total: u64,
     #[serde(rename = "firstTs")]
-    pub first_ts: String,
+    pub first_ts: Box<str>,
     #[serde(rename = "lastTs")]
-    pub last_ts: String,
+    pub last_ts: Box<str>,
     #[serde(rename = "latestOpId")]
-    pub latest_op_id: String,
+    pub latest_op_id: Box<str>,
     #[serde(rename = "opCount")]
     pub op_count: usize,
     #[serde(rename = "sampleMsg")]
-    pub sample_msg: String,
+    pub sample_msg: Box<str>,
     #[serde(rename = "hintCmd")]
-    pub hint_cmd: String,
+    pub hint_cmd: Box<str>,
     #[serde(rename = "sourceScope", default)]
-    pub source_scope: String,
+    pub source_scope: Box<str>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct RecentWarnErr {
-    pub ts: String,
-    pub level: String,
-    pub domain: String,
-    pub component: String,
-    pub event: String,
+    pub ts: Box<str>,
+    pub level: Box<str>,
+    pub domain: Box<str>,
+    pub component: Box<str>,
+    pub event: Box<str>,
     #[serde(rename = "opId")]
-    pub op_id: String,
+    pub op_id: Box<str>,
     #[serde(rename = "suppressedCount", skip_serializing_if = "Option::is_none")]
     pub suppressed_count: Option<u64>,
     #[serde(rename = "sourceScope", default)]
-    pub source_scope: String,
-    pub message: String,
+    pub source_scope: Box<str>,
+    pub message: Box<str>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct CorrelatedSpikeSummary {
-    pub ts: String,
-    pub triggers: Vec<String>,
+    pub ts: Box<str>,
+    pub triggers: Box<[Box<str>]>,
     #[serde(rename = "memUsedGb")]
-    pub mem_used_gb: Option<f64>,
+    pub mem_used_gb: maint_core::OptF32,
     #[serde(rename = "commitPct")]
-    pub commit_pct: Option<f64>,
+    pub commit_pct: maint_core::OptF32,
     #[serde(rename = "standbyGb")]
-    pub standby_gb: Option<f64>,
+    pub standby_gb: maint_core::OptF32,
+    #[serde(rename = "cpuPct")]
+    pub cpu_pct: maint_core::OptF32,
+    #[serde(rename = "gpuTempC")]
+    pub gpu_temp_c: maint_core::OptF32,
+    #[serde(rename = "diskLatMs")]
+    pub disk_lat_ms: maint_core::OptF32,
     #[serde(rename = "rtOk")]
     pub rt_ok: Option<bool>,
-    #[serde(rename = "cpuPct")]
-    pub cpu_pct: Option<f64>,
-    #[serde(rename = "gpuTempC")]
-    pub gpu_temp_c: Option<f64>,
-    #[serde(rename = "diskLatMs")]
-    pub disk_lat_ms: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -258,27 +263,56 @@ pub struct ExtAnomaly {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct OpTraceEntry {
-    pub ts: String,
-    pub source: String,
-    pub level: String,
-    pub domain: String,
-    pub component: String,
-    pub event: String,
-    #[serde(rename = "opId", skip_serializing_if = "String::is_empty")]
-    pub op_id: String,
+    pub ts: Box<str>,
+    pub source: Box<str>,
+    pub level: Box<str>,
+    pub domain: Box<str>,
+    pub component: Box<str>,
+    pub event: Box<str>,
+    #[serde(rename = "opId", skip_serializing_if = "box_str_is_empty")]
+    pub op_id: Box<str>,
     #[serde(rename = "traceId", skip_serializing_if = "Option::is_none")]
-    pub trace_id: Option<String>,
+    pub trace_id: Option<Box<str>>,
     #[serde(rename = "parentOpId", skip_serializing_if = "Option::is_none")]
-    pub parent_op_id: Option<String>,
+    pub parent_op_id: Option<Box<str>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub outcome: Option<String>,
+    pub outcome: Option<Box<str>>,
     #[serde(rename = "durationMs", skip_serializing_if = "Option::is_none")]
     pub duration_ms: Option<u64>,
     #[serde(rename = "suppressedCount", skip_serializing_if = "Option::is_none")]
     pub suppressed_count: Option<u64>,
     #[serde(rename = "sourceScope", default)]
-    pub source_scope: String,
-    pub message: String,
+    pub source_scope: Box<str>,
+    pub message: Box<str>,
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::{CorrelatedSpikeSummary, LogCluster, OpTraceEntry, RecentWarnErr};
+
+    #[test]
+    fn logs_hot_types_respect_compact_layout_budgets() {
+        assert!(
+            std::mem::size_of::<CorrelatedSpikeSummary>() <= 64,
+            "CorrelatedSpikeSummary regressed to {} B",
+            std::mem::size_of::<CorrelatedSpikeSummary>()
+        );
+        assert!(
+            std::mem::size_of::<RecentWarnErr>() <= 144,
+            "RecentWarnErr regressed to {} B",
+            std::mem::size_of::<RecentWarnErr>()
+        );
+        assert!(
+            std::mem::size_of::<LogCluster>() <= 208,
+            "LogCluster regressed to {} B",
+            std::mem::size_of::<LogCluster>()
+        );
+        assert!(
+            std::mem::size_of::<OpTraceEntry>() <= 224,
+            "OpTraceEntry regressed to {} B",
+            std::mem::size_of::<OpTraceEntry>()
+        );
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize)]

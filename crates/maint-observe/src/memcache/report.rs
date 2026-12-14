@@ -301,10 +301,10 @@ pub fn build_maint_mem_cache_report(
                 sp.triggers.join(","),
                 sp.used_gb,
                 sp.commit_pct,
-                fmt_opt(sp.standby_gb, ""),
-                fmt_opt(sp.pages_in_sec, ""),
-                fmt_opt(sp.copy_hit_pct, "%"),
-                fmt_opt(sp.soft_hit_pct, "%"),
+                fmt_opt(sp.standby_gb.get(), ""),
+                fmt_opt(sp.pages_in_sec.get(), ""),
+                fmt_opt(sp.copy_hit_pct.get(), "%"),
+                fmt_opt(sp.soft_hit_pct.get(), "%"),
                 sp.top_procs
             );
             if !sp.top_io.is_empty() {
@@ -394,7 +394,7 @@ pub fn format_mem_cache_agent_summary(built: &BuiltMemCacheReport, out_dir: &Pat
                     t.push_str("...");
                     t
                 } else {
-                    sp.top_procs.clone()
+                    sp.top_procs.to_string()
                 };
                 let mut m = Map::new();
                 m.insert("ts".to_owned(), json!(sp.ts));

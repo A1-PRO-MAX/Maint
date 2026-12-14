@@ -250,7 +250,7 @@ fn run_wsl_safe_clean_single(
     fs::create_dir_all(&script_dir)?;
     let script_path = script_dir.join(format!("wsl-clean-{}.sh", std::process::id()));
     let body = build_wsl_clean_script(&policy.wsl_clean, &policy.wsl_governor, dry_run);
-    fs::write(&script_path, body.as_bytes())?;
+    maint_core::sync::write_atomic_utf8(&script_path, &body)?;
 
     let wsl_path = script_path.to_string_lossy().replace('\\', "/");
     let mnt_path = if wsl_path.len() >= 2 && wsl_path.as_bytes()[1] == b':' {

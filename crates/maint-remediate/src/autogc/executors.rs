@@ -657,14 +657,15 @@ pub(super) fn execute_candidates_and_lzx(
         }
         let action = AutoGcAction::from_candidate(cand, policy);
         let recl_mb: f64 = match action {
-            AutoGcAction::CargoSweep {
-                manifest_dir: mf_dir,
-                cap_mb,
-                days,
-                force_sweep,
-                preserve_binaries,
-                keep_incremental,
-            } => {
+            AutoGcAction::CargoSweep(cs) => {
+                let maint_observe::autogc_scan::rules::CargoSweepAction {
+                    manifest_dir: mf_dir,
+                    cap_mb,
+                    days,
+                    keep_incremental,
+                    force_sweep,
+                    preserve_binaries,
+                } = *cs;
                 let bkt = Path::new(&cand.path);
                 if policy.ensure_unprotected(bkt).is_err() {
                     continue;
@@ -688,7 +689,7 @@ pub(super) fn execute_candidates_and_lzx(
                             let _ = run_command_in_bounded(
                                 Path::new(sweep_exe),
                                 &arg_refs,
-                                (!mf_dir.is_empty()).then_some(Path::new(&mf_dir)),
+                                (!mf_dir.is_empty()).then_some(Path::new(mf_dir.as_ref())),
                                 &[("CARGO_TARGET_DIR", bkt)],
                                 StdDuration::from_secs(
                                     maint_core::config::catalog::DEFAULT_CARGO_SWEEP_TIMEOUT_SEC,
@@ -867,9 +868,10 @@ pub(super) fn execute_candidates_and_lzx(
                 #[cfg(not(feature = "sqlite-sessions"))]
                 continue;
             }
-            AutoGcAction::GitMaintain { repo_root, mode } => {
+            AutoGcAction::GitMaintain(gm) => {
+                let maint_observe::autogc_scan::rules::GitMaintainAction { repo_root, mode } = *gm;
                 let repo_dir = if !repo_root.trim().is_empty() {
-                    Path::new(&repo_root).to_path_buf()
+                    Path::new(repo_root.as_ref()).to_path_buf()
                 } else {
                     Path::new(&cand.path)
                         .parent()
@@ -902,7 +904,7 @@ pub(super) fn execute_candidates_and_lzx(
                 };
                 let obj_dir = git_dir.join("objects");
                 let before_b = get_dir_stats_kernel_simple(&obj_dir, true).physical_bytes;
-                let res = if mode == "incremental_repack" {
+                let res = if mode.as_ref() == "incremental_repack" {
                     let m_res = run_command_in_bounded(
                         Path::new(git_exe),
                         &[

@@ -14,10 +14,10 @@ use maint_core::logging::parse_utc_datetime as parse_utc_flex;
 use maint_core::math::round_n;
 use maint_core::store::RollingStore;
 use maint_core::sync::read_json_no_bom;
+use maint_core::with_named_lock;
 use maint_data::save_boot_snapshot_entry;
 use maint_win32::filesystem_ntfs::{VolumeSpaceInfo, query_drive_free_gb};
 use maint_win32::memory_pdh::{ProcessTableSoA, query_power_and_idle_status};
-use maint_win32::sync::with_named_mutex;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -510,7 +510,7 @@ pub(super) fn record_audit_history(input: &AuditHistoryInput<'_>) -> Option<Valu
         warn_err_24h: warn_error_count,
     };
     let hist_lock = hist_store.lock_key();
-    let _ = with_named_mutex(&hist_lock, 1500, || {
+    let _ = with_named_lock(&hist_lock, 1500, || {
         hist_store.append_serialized_capped(&hist_row)
     });
 

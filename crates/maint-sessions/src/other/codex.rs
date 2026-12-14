@@ -914,7 +914,7 @@ pub fn collect_codex_family(ctx: &mut CodexCollectCtx<'_>) -> (Vec<SessionIndexR
                 new_digests.push(digest);
                 ctx.db_cache.insert(
                     it.ck.clone(),
-                    DbCacheEntry::Distill(DistillCacheEntry {
+                    DbCacheEntry::Distill(Box::new(DistillCacheEntry {
                         ver: DISTILL_SCHEMA_VERSION,
                         eff_ts: round_n(it.eff_ts, 1),
                         signal_score: art.signal_score,
@@ -925,7 +925,7 @@ pub fn collect_codex_family(ctx: &mut CodexCollectCtx<'_>) -> (Vec<SessionIndexR
                         subagent_meta: eff_sub_meta.clone(),
                         steps: None,
                         title: None,
-                    }),
+                    })),
                 );
                 newly_distilled += 1;
             }
@@ -996,7 +996,7 @@ pub fn collect_codex_family(ctx: &mut CodexCollectCtx<'_>) -> (Vec<SessionIndexR
             } else {
                 String::new()
             },
-            subagent_meta: eff_sub_meta,
+            subagent_meta: eff_sub_meta.map(Box::new),
         });
     }
 

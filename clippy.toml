@@ -1,5 +1,6 @@
 # Strict Clippy configuration aligned with workspace MSRV and safety policies.
 msrv = "1.89"
+enum-variant-size-threshold = 128
 
 doc-valid-idents = [
     "AsyncAPI",

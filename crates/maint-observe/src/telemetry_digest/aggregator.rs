@@ -342,7 +342,11 @@ fn aggregate_disk_and_gc(
             tot_disk_mb += ev.disk_reclaimed_mb;
             acc.disk_mb += ev.disk_reclaimed_mb;
         }
-        if let Some(drv_map_fn) = ev.system_free_after_gb.or(ev.system_free_before_gb) {
+        if let Some(drv_map_fn) = ev
+            .system_free_after_gb
+            .get()
+            .or_else(|| ev.system_free_before_gb.get())
+        {
             let _ = drv_map_fn;
         }
 

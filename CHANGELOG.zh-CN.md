@@ -6,6 +6,21 @@
 
 ## [Unreleased]
 
+## [3.12.0] - 2026-12-14
+
+### 紧凑内存布局、全仓唯一 `serde_json` 编解码收敛与零盲区门禁
+- **Layer 0 `OptF32` 与大枚举/热结构体紧凑编排（`maint-primitives`、`maint-core`、`maint-sessions`、`maint-observe`、`maint-remediate`、`maint-ops`）**：
+  - 将 4 字节 NaN 哨兵 `OptF32`（透明 JSON `number | null` 编解码）下沉至 `maint-primitives::bounds` 并经 `maint-core` 统一导出。
+  - 大枚举变体 `Box` 化：`DbCacheEntry`（`320 B -> <= 64 B`，降幅 80%，10 万条 LRU 最高省 ~25.6 MB RAM）与 `AutoGcAction`（`64 B -> <= 16 B`，降幅 75%）。
+  - 在 100% 保持 JSON Wire 契约前提下全面压缩 10 个高频结构体：`McSpikeRecord`（`368 -> <= 216 B`）、`CorrelatedSpikeSummary`（`152 -> <= 64 B`）、`RecentWarnErr`（`208 -> <= 144 B`）、`LogCluster`（`288 -> <= 208 B`）、`OpTraceEntry`（`296 -> <= 224 B`）、`GcLedgerEvent`（`368 -> <= 328 B`）、`SessionIndexRow`（`360 -> <= 296 B`，`Box` 化 `SubagentDescriptorMeta`）、`NormalizedSessionIrRow`（`368 -> <= 280 B`）、`ToolCallSummary`（`96 -> <= 64 B`）与 `CompactTurn`（`136 -> <= 96 B`），固化 **15 项 `size_of` 布局回归单测**。
+- **全仓剩余 6 处重复 `serde_json` 后端清零与大栈帧消除（`maint-core`、`maint-protocol`、`maint-sessions`、`maint-win32`、`maint-cli`）**：
+  - 清除全部剩余 `from_reader`（`IoRead`）、`GzEncoder`、`BufWriter<File>`、`BufWriter<Stdout>`、`BufWriter<StdoutLock>`、`JsonByteCounter` 重复序列化/反序列化展开，收口为全工作区唯一 `Serializer<&mut Vec<u8>>` 与 `StrRead`。
+  - 消除 3 处 `32–64 KiB` 栈数组热点（`wof_sparse.rs`、`usn_journal.rs`、`autogc_scan/scanners.rs`），改为复用全局 I/O 缓冲池或直接堆上 `Pin<Box<[u32]>>`。
+- **工程门禁全面封盲（`Cargo.toml`、`clippy.toml`、`.ast-grep/rules/`、`maint-dev`、CI）**：
+  - 新增 `large_enum_variant` / `large_stack_arrays` / `large_futures` = `deny`（阈值 `128 B`）并同步纳入 `MONITORED_SUPPRESSION_KEYS`。
+  - 新增 3 条 `ast-grep` 规则（`no-raw-windows-user-env`、`no-serde-json-bloat-apis`、`no-raw-fs-write-in-prod`）并扩展 `no-bypass-pal-ports`（顺带修复 `probe_helpers.rs` 锁绕过与 `wsl_clean.rs` 裸写）。
+  - 在 Linux CI 中为全部 10 个便携 Crate（含 `maint-posix`）开启 `cargo clippy -D warnings`，并将 `maint-posix` 纳入 `cargo-hack` powerset 校验。
+
 ## [3.11.0] - 2026-12-14
 
 ### MCP 零反序列化 `JsonArgs`、`TrendPt` 紧凑内存编排与 10-Crate Linux CI（`maint-remediate` 解耦）

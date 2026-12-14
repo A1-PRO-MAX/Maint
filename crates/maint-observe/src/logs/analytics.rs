@@ -357,23 +357,20 @@ pub fn get_maint_log_analytics(
 
             if need_trace {
                 op_trace_list.push(OpTraceEntry {
-                    ts: lu_iso.clone(),
-                    source: src_name.clone(),
-                    level: lv.to_owned(),
-                    domain: dom.as_ref().to_owned(),
-                    component: cp.to_owned(),
-                    event: ev.to_owned(),
-                    op_id: oid.to_owned(),
-                    trace_id: (!tid.is_empty()).then(|| tid.to_owned()),
-                    parent_op_id: row
-                        .parent_op_id
-                        .filter(|s| !s.is_empty())
-                        .map(ToOwned::to_owned),
-                    outcome: row.outcome.filter(|s| !s.is_empty()).map(ToOwned::to_owned),
+                    ts: lu_iso.as_str().into(),
+                    source: src_name.as_str().into(),
+                    level: lv.into(),
+                    domain: dom.as_ref().into(),
+                    component: cp.into(),
+                    event: ev.into(),
+                    op_id: oid.into(),
+                    trace_id: (!tid.is_empty()).then(|| tid.into()),
+                    parent_op_id: row.parent_op_id.filter(|s| !s.is_empty()).map(Into::into),
+                    outcome: row.outcome.filter(|s| !s.is_empty()).map(Into::into),
                     duration_ms: row.duration_ms,
                     suppressed_count: row.suppressed_count,
-                    source_scope: src_scope.to_owned(),
-                    message: red_msg_cow.as_ref().to_owned(),
+                    source_scope: src_scope.into(),
+                    message: red_msg_cow.as_ref().into(),
                 });
             }
 
@@ -382,15 +379,15 @@ pub fn get_maint_log_analytics(
                 dc.warn_error += 1;
                 let red_msg = red_msg_cow.into_owned();
                 warn_err.push(RecentWarnErr {
-                    ts: lu_iso.clone(),
-                    level: lv.to_owned(),
-                    domain: dom.as_ref().to_owned(),
-                    component: cp.to_owned(),
-                    event: ev.to_owned(),
-                    op_id: oid.to_owned(),
+                    ts: lu_iso.as_str().into(),
+                    level: lv.into(),
+                    domain: dom.as_ref().into(),
+                    component: cp.into(),
+                    event: ev.into(),
+                    op_id: oid.into(),
                     suppressed_count: row.suppressed_count,
-                    source_scope: src_scope.to_owned(),
-                    message: red_msg.clone(),
+                    source_scope: src_scope.into(),
+                    message: red_msg.as_str().into(),
                 });
                 let pre_sig_id = row.sig_id.filter(|s| !s.is_empty());
                 // Avoid second serde_json parse: derive signature directly from parsed (cp, ev, red_msg).
@@ -502,20 +499,20 @@ pub fn get_maint_log_analytics(
     let clusters: Vec<LogCluster> = cluster_top
         .into_iter()
         .map(|c| LogCluster {
-            sig_id: c.sig_id,
-            domain: c.domain,
-            level: c.level,
-            component: c.component,
-            event: c.event,
+            sig_id: c.sig_id.into_boxed_str(),
+            domain: c.domain.into_boxed_str(),
+            level: c.level.into_boxed_str(),
+            component: c.component.into_boxed_str(),
+            event: c.event.into_boxed_str(),
             count: c.count,
             suppressed_total: c.suppressed_total,
-            first_ts: c.first_ts,
-            last_ts: c.last_ts,
-            latest_op_id: c.latest_op_id,
+            first_ts: c.first_ts.into_boxed_str(),
+            last_ts: c.last_ts.into_boxed_str(),
+            latest_op_id: c.latest_op_id.into_boxed_str(),
             op_count: c.op_ids.len(),
-            sample_msg: c.sample_msg,
-            hint_cmd: c.hint_cmd,
-            source_scope: c.source_scope,
+            sample_msg: c.sample_msg.into_boxed_str(),
+            hint_cmd: c.hint_cmd.into_boxed_str(),
+            source_scope: c.source_scope.into_boxed_str(),
         })
         .collect();
 
@@ -538,15 +535,15 @@ pub fn get_maint_log_analytics(
             let gpu = sp.data.gpu.as_ref();
             let disk = sp.data.disk.as_ref();
             Some(CorrelatedSpikeSummary {
-                ts: sp.ts_iso,
-                triggers: trigs,
-                mem_used_gb: mem.map(|m| m.used_gb),
-                commit_pct: mem.map(|m| m.commit_pct),
-                standby_gb: mem.map(|m| m.standby_gb),
+                ts: sp.ts_iso.into_boxed_str(),
+                triggers: trigs.into_iter().map(String::into_boxed_str).collect(),
+                mem_used_gb: maint_core::OptF32::from_opt(mem.map(|m| m.used_gb)),
+                commit_pct: maint_core::OptF32::from_opt(mem.map(|m| m.commit_pct)),
+                standby_gb: maint_core::OptF32::from_opt(mem.map(|m| m.standby_gb)),
                 rt_ok: mem.and_then(|m| m.rt_ok),
-                cpu_pct: cpu.map(|c| c.load_pct),
-                gpu_temp_c: gpu.map(|g| g.temp_c),
-                disk_lat_ms: disk.map(|d| d.max_lat_ms),
+                cpu_pct: maint_core::OptF32::from_opt(cpu.map(|c| c.load_pct)),
+                gpu_temp_c: maint_core::OptF32::from_opt(gpu.map(|g| g.temp_c)),
+                disk_lat_ms: maint_core::OptF32::from_opt(disk.map(|d| d.max_lat_ms)),
             })
         })
         .collect();
@@ -674,7 +671,7 @@ pub fn get_maint_log_analytics(
     let triage_reason = triage_reason.to_owned();
     let top_next = clusters
         .first()
-        .map(|c| c.hint_cmd.clone())
+        .map(|c| c.hint_cmd.to_string())
         .unwrap_or_else(|| {
             if triage_reason == "external_anomaly_only" {
                 format!(
@@ -753,7 +750,7 @@ mod tests {
         assert!(rep.is_ok());
         if let Ok(r) = rep {
             assert_eq!(r.op_trace.len(), 1);
-            assert_eq!(r.op_trace[0].source, expected_src);
+            assert_eq!(r.op_trace[0].source.as_ref(), expected_src);
         }
     }
 
@@ -785,7 +782,7 @@ mod tests {
             assert_eq!(r.op_trace.len(), 2);
             assert_eq!(r.op_trace[1].parent_op_id.as_deref(), Some("op-a"));
             assert_eq!(r.op_trace[1].duration_ms, Some(42));
-            assert_eq!(r.warn_error_clusters[0].sig_id, "UAC-cafebabe");
+            assert_eq!(r.warn_error_clusters[0].sig_id.as_ref(), "UAC-cafebabe");
             assert_eq!(r.warn_error_clusters[1].suppressed_total, 4);
             assert!(r.log_health.central_jsonl_bytes > 0);
         }

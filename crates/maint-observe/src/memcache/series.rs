@@ -139,7 +139,7 @@ pub(super) fn build_series_and_drivers(
     // Hourly 24h aggregation
     let mut spike_by_hour: FastHashMap<&str, usize> = FastHashMap::default();
     for sp in win_spikes {
-        *spike_by_hour.entry(sp.hour_key.as_str()).or_insert(0) += 1;
+        *spike_by_hour.entry(sp.hour_key.as_ref()).or_insert(0) += 1;
     }
     let mut hourly_map: BTreeMap<&str, Vec<&TrendPt>> = BTreeMap::new();
     for pt in win_trend {

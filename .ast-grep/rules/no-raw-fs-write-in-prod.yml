@@ -1,0 +1,32 @@
+id: no-raw-fs-write-in-prod
+language: Rust
+severity: error
+message: "Avoid raw `std::fs::write` in data/governance/remediation/daemon production paths (risks torn files on crash)."
+note: "Use `maint_data::AtomicJsonStore` or `maint_core::sync::{write_atomic_utf8, write_atomic_bytes}` instead."
+files:
+  - "crates/maint-data/src/**/*.rs"
+  - "crates/maint-governance/src/**/*.rs"
+  - "crates/maint-remediate/src/**/*.rs"
+  - "crates/maintd-user/src/**/*.rs"
+  - "crates/maintd-sys/src/**/*.rs"
+ignores:
+  - "**/tests.rs"
+  - "**/tests/**/*.rs"
+rule:
+  any:
+    - pattern: std::fs::write($$$)
+    - pattern: fs::write($$$)
+  not:
+    any:
+      - inside:
+          kind: mod_item
+          follows:
+            kind: attribute_item
+            regex: "cfg\\(.*test.*\\)"
+          stopBy: end
+      - inside:
+          kind: function_item
+          follows:
+            kind: attribute_item
+            regex: "test"
+          stopBy: end

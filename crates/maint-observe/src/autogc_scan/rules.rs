@@ -135,18 +135,29 @@ pub const AUTOGC_RULES: &[AutoGcRuleSpec] = &[
     },
 ];
 
+/// Boxed payload for [`AutoGcAction::CargoSweep`] keeping the enum compact (`<= 16 B`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CargoSweepAction {
+    pub manifest_dir: Box<str>,
+    pub cap_mb: u64,
+    pub days: u64,
+    pub keep_incremental: usize,
+    pub force_sweep: bool,
+    pub preserve_binaries: bool,
+}
+
+/// Boxed payload for [`AutoGcAction::GitMaintain`] keeping the enum compact (`<= 16 B`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitMaintainAction {
+    pub repo_root: Box<str>,
+    pub mode: Box<str>,
+}
+
 /// Typed dispatch action decoded from [`AutoGcCandidate`] (`actionKind` + `actionMeta`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AutoGcAction {
     None,
-    CargoSweep {
-        manifest_dir: String,
-        cap_mb: u64,
-        days: u64,
-        force_sweep: bool,
-        preserve_binaries: bool,
-        keep_incremental: usize,
-    },
+    CargoSweep(Box<CargoSweepAction>),
     RemoveDir,
     TrimSccacheLru,
     RemovePathsSidecar,
@@ -156,10 +167,7 @@ pub enum AutoGcAction {
     SparseZeroPunch,
     SqliteVacuum,
     VhdxCompact,
-    GitMaintain {
-        repo_root: String,
-        mode: String,
-    },
+    GitMaintain(Box<GitMaintainAction>),
 }
 
 impl AutoGcAction {
@@ -201,14 +209,14 @@ impl AutoGcAction {
                         || policy.autogc.resolved_cargo_incremental_keep_sessions(),
                         |v| v as usize,
                     );
-                Self::CargoSweep {
-                    manifest_dir,
+                Self::CargoSweep(Box::new(CargoSweepAction {
+                    manifest_dir: manifest_dir.into_boxed_str(),
                     cap_mb,
                     days,
+                    keep_incremental,
                     force_sweep,
                     preserve_binaries,
-                    keep_incremental,
-                }
+                }))
             }
             ACTION_KIND_REMOVE_DIR => Self::RemoveDir,
             ACTION_KIND_TRIM_SCCACHE_LRU => Self::TrimSccacheLru,
@@ -219,20 +227,20 @@ impl AutoGcAction {
             ACTION_KIND_SPARSE_ZERO_PUNCH => Self::SparseZeroPunch,
             ACTION_KIND_SQLITE_VACUUM => Self::SqliteVacuum,
             ACTION_KIND_VHDX_COMPACT => Self::VhdxCompact,
-            ACTION_KIND_GIT_MAINTAIN => Self::GitMaintain {
+            ACTION_KIND_GIT_MAINTAIN => Self::GitMaintain(Box::new(GitMaintainAction {
                 repo_root: cand
                     .action_meta
                     .get("repoRoot")
                     .and_then(Value::as_str)
                     .unwrap_or("")
-                    .to_owned(),
+                    .into(),
                 mode: cand
                     .action_meta
                     .get("mode")
                     .and_then(Value::as_str)
                     .unwrap_or("incremental_repack")
-                    .to_owned(),
-            },
+                    .into(),
+            })),
             _ => Self::None,
         }
     }
@@ -271,5 +279,19 @@ pub fn build_candidate(spec: CandidateSpec<'_>) -> AutoGcCandidate {
         action_kind: spec.action_kind.to_owned(),
         action_meta: spec.action_meta,
         executed: false,
+    }
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::AutoGcAction;
+
+    #[test]
+    fn autogc_action_enum_stays_compact_at_16_bytes() {
+        assert!(
+            std::mem::size_of::<AutoGcAction>() <= 16,
+            "AutoGcAction regressed to {} B",
+            std::mem::size_of::<AutoGcAction>()
+        );
     }
 }

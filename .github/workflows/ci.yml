@@ -23,17 +23,17 @@ jobs:
   static-community-gates:
     name: Fast Format, Machete, Typos & Actionlint
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
-      - name: Install Rust stable with rustfmt
+      - name: Install Rust stable with rustfmt & clippy
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
-          components: rustfmt
+          components: rustfmt, clippy
 
       - name: Install cargo-machete, typos & ast-grep
         uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2
@@ -120,8 +120,12 @@ jobs:
               sys.exit(1)
           PY
 
-      - name: Verify 10 OS-agnostic, POSIX, Open Bus & Remediation crates on Linux
+      - name: Verify 10 OS-agnostic, POSIX, Open Bus & Remediation crates on Linux (Clippy + Tests)
         run: |
+          cargo clippy --locked -p maint-primitives -p maint-core -p maint-data -p maint-governance -p maint-protocol -p maint-sessions -p maint-posix --all-features --all-targets -- -D warnings
+          cargo clippy --locked -p maint-observe --no-default-features --features telemetry-digest,memcache-report --all-targets -- -D warnings
+          cargo clippy --locked -p maint-bus --all-targets -- -D warnings
+          cargo clippy --locked -p maint-remediate --no-default-features --features dedup,telemetry-digest,memcache-report --all-targets -- -D warnings
           cargo test --locked -p maint-primitives -p maint-core -p maint-data -p maint-governance -p maint-protocol -p maint-sessions -p maint-posix --all-features
           cargo test --locked -p maint-observe --no-default-features --features telemetry-digest,memcache-report
           cargo test --locked -p maint-bus
@@ -177,7 +181,7 @@ jobs:
 
       - name: Verify feature powerset permutations (cargo-hack)
         run: |
-          cargo hack check --locked -p maint-primitives -p maint-core -p maint-data -p maint-governance -p maint-protocol -p maint-win32 -p maint-sessions -p maint-observe -p maint-bus -p maint-remediate -p maint-ops -p maint-dev -p maintd-user -p maintd-sys --feature-powerset --depth 2
+          cargo hack check --locked -p maint-primitives -p maint-core -p maint-data -p maint-governance -p maint-protocol -p maint-posix -p maint-win32 -p maint-sessions -p maint-observe -p maint-bus -p maint-remediate -p maint-ops -p maint-dev -p maintd-user -p maintd-sys --feature-powerset --depth 2
           cargo hack check --locked -p maint-cli --each-feature
 
   lint-and-test:
