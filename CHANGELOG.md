@@ -7,6 +7,17 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [3.8.1] - 2026-12-14
+
+### Performance, Cross-OS Path Fidelity, Formal Verification & Boundary Gates
+- **Compact Zero-`memmove` `LogStormGuard` & Pure ASCII Timestamp Parsing (`maint-core`)**:
+  - Replaced `FastHashMap` in `LogStormGuard` with a compact flat `Vec<StormSlot>` using `O(1)` `swap_remove` + `push` and deterministic monotonic sequence LRU eviction (eliminating hash-table overhead and `memmove` shifts while enabling sub-second Kani symbolic boundedness proofs).
+  - Switched `parse_ymd`, `parse_space_hms`, and `parse_rfc3339` in `maint_core::utc_time` from Unicode `.trim()` to zero-overhead `.trim_ascii()`, accelerating log/telemetry timestamp parsing and eliminating Unicode whitespace tables from CBMC verification.
+- **Cross-OS Path Fidelity & Formal Verification Closure (`maint-primitives`, `maint-governance`, `.github/workflows`)**:
+  - Preserved `\` separators for Windows drive (`C:`, `R:`) and UNC (`\\server`) roots in `PathTrieArena::materialize_into_with_style` regardless of host OS, while retaining `/` for POSIX `/` and custom Rust-OS scheme roots (`sys://`) and applying `style.sep` to relative paths.
+  - Extracted zero-allocation pure predicate `check_mutation_approval_gate(ExposureTier, ApprovalFlags, ApprovalFlags)` directly shared by `GovernanceKernel::authorize_port` and Kani symbolic verification (all 5/5 Kani proofs + Miri + Fuzz green on Linux CI).
+  - Locked `maint-bus` zero-Win32 isolation (`maint-win32`/`windows`/`windows-sys`/`winreg` forbidden in `compat-gate`) and expanded Linux Miri CI coverage to `maint-primitives::arena` and `maint-core::logging::storm_guard`.
+
 ## [3.8.0] - 2026-12-14
 
 ### Shared Platform DTOs, Full Optional Domain PAL Ports & Pure DI Composition Root

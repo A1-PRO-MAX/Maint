@@ -200,7 +200,7 @@ impl CivilDate {
 
     #[must_use]
     pub fn parse_ymd(raw: &str) -> Option<Self> {
-        let b = raw.trim().as_bytes();
+        let b = raw.trim_ascii().as_bytes();
         if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
             return None;
         }
@@ -366,7 +366,8 @@ impl CivilDateTime {
     /// Parse `YYYY-MM-DD HH:MM:SS(.frac)?` (`Z` optional) into `CivilDateTime`.
     #[must_use]
     pub fn parse_space_hms(raw: &str) -> Option<Self> {
-        let s = raw.trim().strip_suffix('Z').unwrap_or_else(|| raw.trim());
+        let trimmed = raw.trim_ascii();
+        let s = trimmed.strip_suffix('Z').unwrap_or(trimmed);
         let b = s.as_bytes();
         if b.len() < 19 {
             return None;
@@ -910,7 +911,7 @@ fn parse_frac_nanos(bytes: &[u8]) -> Option<u32> {
 /// Strict zero-dependency RFC 3339 timestamp parser normalizing any offset (`Z`, `z`, `+HH:MM`, `-HH:MM`) to UTC.
 #[must_use]
 pub fn parse_rfc3339(raw: &str) -> Option<UtcTimestamp> {
-    let b = raw.trim().as_bytes();
+    let b = raw.trim_ascii().as_bytes();
     if b.len() < 20 {
         return None;
     }

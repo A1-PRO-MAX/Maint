@@ -1735,6 +1735,26 @@ fn audit_crate_manifest_isolation(rel: &str, lines: &[&str], acc: &mut ScanAccum
         ],
         "crates/maint-bus/Cargo.toml" => &[
             (
+                "maint-win32",
+                "BUS_BOUNDARY_LEAK",
+                "maint-bus must remain zero-Win32 and route IPC/process/daemon ops via maint-core PlatformPorts.",
+            ),
+            (
+                "windows",
+                "BUS_BOUNDARY_LEAK",
+                "maint-bus must remain zero-Win32 (no direct windows crate).",
+            ),
+            (
+                "windows-sys",
+                "BUS_BOUNDARY_LEAK",
+                "maint-bus must remain zero-Win32 (no direct windows-sys crate).",
+            ),
+            (
+                "winreg",
+                "BUS_BOUNDARY_LEAK",
+                "maint-bus must remain zero-Win32 (no direct winreg crate).",
+            ),
+            (
                 "maint-remediate",
                 "BUS_BOUNDARY_LEAK",
                 "maint-bus (read-only transport) must not depend on maint-remediate.",

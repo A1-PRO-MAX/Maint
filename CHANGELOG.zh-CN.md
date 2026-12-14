@@ -6,6 +6,17 @@
 
 ## [Unreleased]
 
+## [3.8.1] - 2026-12-14
+
+### 性能优化、跨系统路径还原、形式化验证闭环与隔离门禁加固
+- **零 `memmove` 紧凑 `LogStormGuard` 与纯 ASCII 时间解析优化（`maint-core`）**：
+  - 将 `LogStormGuard` 由 `FastHashMap` 重构为紧凑扁平 `Vec<StormSlot>`，采用 `O(1)` `swap_remove` + `push` 与确定性单调序号 LRU 驱逐（消除哈希表负载开销与数组搬移，并实现 Kani 毫秒级有界容量符号证明）。
+  - 将 `maint_core::utc_time` 中 `parse_ymd`、`parse_space_hms`、`parse_rfc3339` 由 Unicode `.trim()` 升级为纯 ASCII `.trim_ascii()`，降低日志与遥测时间解析开销并消除 CBMC 中的 Unicode 空白字符表展开。
+- **跨平台路径一致性、Kani 5/5 闭环与隔离门禁强化（`maint-primitives`、`maint-governance`、`maint-dev`、CI）**：
+  - 修复 `PathTrieArena::materialize_into_with_style` 在 Linux 宿主下还原 Windows 盘符/UNC 根路径的分隔符一致性（保留 `\`，POSIX `/` 与自定义 Rust OS Scheme `sys://` 保留 `/`，相对路径遵循 `style.sep`）。
+  - 从 `GovernanceKernel::authorize_port` 抽离零分配纯函数 `check_mutation_approval_gate(ExposureTier, ApprovalFlags, ApprovalFlags)`，打通 Linux CI 全套 5/5 Kani 符号证明与 Miri/Fuzz 验证。
+  - 在 `maint-dev compat-gate` 中永久锁定 `maint-bus` 零 Win32 隔离边界（禁止 `maint-win32`/`windows`/`windows-sys`/`winreg`），并将 `maint-primitives::arena` 与 `maint-core::logging::storm_guard` 纳入 Linux Miri 持续检测。
+
 ## [3.8.0] - 2026-12-14
 
 ### 共享跨 OS DTO 提升、全量可选能力域 PAL Port 与纯依赖倒置装配根（Platform DTO & Full Domain PAL）
