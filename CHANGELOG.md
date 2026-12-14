@@ -7,6 +7,22 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [3.13.0] - 2026-12-14
+
+### Strict Data Domain, 17 Kani Symbolic Proofs, 200-Seed DST & Fail-Closed Ledger Hardening
+- **Strict Data Domain & Crash-Safe Persistence (`maint-core`, `maint-data`, `maint-observe`, `maint-remediate`, `maint-ops`)**:
+  - Added `f.sync_data()` before atomic rename in `maint-core::sync::write_atomic_bytes`, eliminating power-loss zero-byte/torn-write windows across all persisted configs, ledgers, and state files.
+  - Added OS-agnostic `DataFsPort` trait (`StdDataFs` + `FaultInjectFs` DST impl) in `maint-data::fs_port`, refactored `AtomicJsonStore` and `LkgRingStore` onto `DataFsPort`, and eliminated non-atomic `std::fs::copy` in `LkgRingStore::commit` in favor of atomic staged generation rotation.
+  - Added `DatasetRootScope` (`OutDir` / `MainHome`) to `DATASET_CATALOG`, fixed 4 path drifts (`telemetry.push_events`, `telemetry.push_dlq`, `telemetry.history_metrics`, `deployments.ledger`) locked by 1:1 `OutPaths`/`HomePaths` alignment tests, and wired `audit_dataset_budgets_full` into `maint audit` (`datasetBudgets` JSON & Markdown summary).
+  - Upgraded `maint-ops` `config patch` to multi-generation `maint_data::LkgRingStore`, wired `maint-remediate::plan_engine` to `maint_data::UpcasterChain` (v0->v1 upcast + strict fail-closed downgrade guard), and upgraded `dedup` edge cache `MDED05 -> MDED06` with Castagnoli CRC32C checksums (`maint_data::crc32c`), atomic replace, and transparent legacy rebuild.
+- **Security & Performance Fixes Discovered by DST & Benchmarks (`maint-governance`, `maint-core`, `maint-remediate`)**:
+  - Fixed a fail-open tamper gap in `verify_governance_ledger_chain`: malformed/corrupted JSONL lines and invalid UTF-8 bytes now fail closed (`ok: false`, `tampered_hashes += 1`) instead of being silently skipped by `RollingStore::read_all`.
+  - Added a dedicated reusable `scratch: Vec<u8>` buffer to `NdjsonWriterSink`, removing per-frame global pool mutex contention and cutting `ndjson_stream_sink_256_frames` p50 to ~289 us.
+  - Guarded `CidrPrefix::contains` against out-of-range prefix lengths (`>32`/`>128`) for unconditional panic-freedom across all `u8` inputs, and resolved Linux-only `dedup.rs` `unused_assignments` and `maint-observe` minimal-feature `unused_mut` lints.
+- **17 Kani Symbolic Proofs, 200-Seed DST & 8 Fuzz Targets (`maint-primitives`, `maint-core`, `maint-data`, `maint-governance`, `maint-protocol`, `maint-remediate`, `fuzz/`, CI)**:
+  - Expanded Kani formal verification from 5 to **17 symbolic proofs** across 5 crates (`maint-primitives` +4, `maint-core` +1, `maint-data` +3, `maint-governance` +2, `maint-remediate::dedup` +2) and added 200-seed `FaultInjectFs` DST for `LkgRingStore`/`AtomicJsonStore` and `VirtualClock` TTL expiry tests.
+  - Added 3 new libFuzzer targets (`fuzz_framed_record`, `fuzz_mded06_edge_cache`, `fuzz_mcp_jsonrpc`) + `fuzz_seed_regression_smoke` across `maint-data`, `maint-protocol`, and `maint-remediate`, and expanded `.github/workflows/formal-and-dst.yml` to run all 17 Kani proofs and expanded Miri checks on Linux CI.
+
 ## [3.12.0] - 2026-12-14
 
 ### Compact Memory Layouts, Single-Backend `serde_json` & Zero-Blindspot Gates

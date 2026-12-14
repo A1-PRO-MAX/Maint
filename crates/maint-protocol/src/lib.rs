@@ -49,3 +49,35 @@ pub use transport::{
     AgentMessageChannel, AgentWireFrame, MemoryAgentChannel, TransportDescriptor,
     serve_channel_sync,
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fuzz_seed_regression_smoke() {
+        let seeds = [
+            "",
+            "maint://reports/audit-latest.json",
+            "maint://../../../etc/passwd",
+            "2026-07-28",
+            "invalid-version\0\r\n",
+            r#"{"action":"audit","scope":"Quick"}"#,
+            r#"{"action":"plan","target":"clean","dryRun":true}"#,
+            r#"[1,2,3,4,5]"#,
+        ];
+        for seed in seeds {
+            let _ = parse_maint_resource_uri(seed);
+            let _ = negotiate_mcp_protocol_version(seed);
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(seed) {
+                let act = val
+                    .get("action")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("");
+                let _ = validate_clustered_action_args("maint_observe", act, &val);
+                let _ = validate_clustered_action_args("maint_remediate", act, &val);
+                let _ = paginate_mcp_array(val, Some(seed), 16);
+            }
+        }
+    }
+}

@@ -1,8 +1,8 @@
 //! Bounded Last-Known-Good (LKG) snapshot ring store under `<out_dir>/state/config-lkg/`.
 
+use crate::fs_port::{DataFsPort, StdDataFs};
 use maint_core::OutPaths;
 use maint_core::error::Result;
-use maint_core::sync::{read_json_no_bom, write_atomic_utf8};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::marker::PhantomData;
@@ -66,34 +66,46 @@ where
         }
     }
 
-    /// Rotate previous LKG generations and atomically write the new latest snapshot.
+    /// Rotate previous LKG generations atomically and write the new latest snapshot.
     pub fn commit(&self, value: &T) -> Result<PathBuf> {
-        if !self.dir.exists() {
-            std::fs::create_dir_all(&self.dir)?;
-        }
+        self.commit_with_fs(&StdDataFs, value)
+    }
+
+    /// Crash-safe rotation & commit over an explicit [`DataFsPort`] (zero non-atomic `fs::copy`).
+    pub fn commit_with_fs(&self, fs: &dyn DataFsPort, value: &T) -> Result<PathBuf> {
         if self.max_generations > 1 {
             for idx in (1..self.max_generations).rev() {
                 let src = self.generation_path(idx - 1);
                 let dst = self.generation_path(idx);
-                if src.is_file() {
-                    let _ = std::fs::copy(&src, &dst);
+                if fs.exists(&src)
+                    && let Ok(bytes) = fs.read_bytes(&src)
+                {
+                    let _ = fs.write_atomic_bytes(&dst, &bytes);
                 }
             }
         }
         let latest = self.latest_path();
         let mut text = maint_core::to_pretty_json(value)?;
         text.push('\n');
-        write_atomic_utf8(&latest, &text)?;
+        fs.write_atomic_bytes(&latest, text.as_bytes())?;
         Ok(latest)
     }
 
     /// Load the newest valid LKG snapshot (falling back to older ring generations if primary is corrupt).
     #[must_use]
     pub fn load_latest_valid(&self) -> Option<T> {
+        self.load_latest_valid_with_fs(&StdDataFs)
+    }
+
+    /// Load the newest valid LKG snapshot via `fs`, falling back across older ring generations on corruption.
+    #[must_use]
+    pub fn load_latest_valid_with_fs(&self, fs: &dyn DataFsPort) -> Option<T> {
         for idx in 0..self.max_generations {
             let p = self.generation_path(idx);
-            if p.is_file()
-                && let Ok(val) = read_json_no_bom::<T>(&p)
+            if fs.exists(&p)
+                && let Ok(raw) = fs.read_bytes(&p)
+                && let Ok(text) = std::str::from_utf8(&raw)
+                && let Ok(val) = serde_json::from_str::<T>(maint_core::strip_utf8_bom(text))
             {
                 return Some(val);
             }

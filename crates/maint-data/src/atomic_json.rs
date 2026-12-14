@@ -1,7 +1,8 @@
 //! Typed atomic JSON file store with UTF-8 BOM tolerance and SHA-256 verification.
 
-use maint_core::error::Result;
-use maint_core::sync::{read_json_no_bom, sha256_hex_file, write_atomic_utf8};
+use crate::fs_port::{DataFsPort, StdDataFs};
+use maint_core::error::{MaintError, Result};
+use maint_core::sync::sha256_hex_file;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::marker::PhantomData;
@@ -40,25 +41,45 @@ where
     }
 
     pub fn load(&self) -> Result<T> {
-        read_json_no_bom(&self.path)
+        self.load_with_fs(&StdDataFs)
+    }
+
+    /// Load and parse the JSON document via an explicit [`DataFsPort`] (supports DST `FaultInjectFs`).
+    pub fn load_with_fs(&self, fs: &dyn DataFsPort) -> Result<T> {
+        let raw = fs.read_bytes(&self.path)?;
+        let text = std::str::from_utf8(&raw).map_err(|e| {
+            MaintError::InvalidConfig(format!("invalid UTF-8 in `{}`: {e}", self.path.display()))
+        })?;
+        Ok(serde_json::from_str(maint_core::strip_utf8_bom(text))?)
     }
 
     #[must_use]
     pub fn load_optional(&self) -> Option<T> {
-        if !self.path.is_file() {
+        self.load_optional_with_fs(&StdDataFs)
+    }
+
+    /// Load the JSON document via `fs`, returning `None` if absent or unreadable/corrupt.
+    #[must_use]
+    pub fn load_optional_with_fs(&self, fs: &dyn DataFsPort) -> Option<T> {
+        if !fs.exists(&self.path) {
             return None;
         }
-        read_json_no_bom(&self.path).ok()
+        self.load_with_fs(fs).ok()
     }
 
     pub fn save(&self, value: &T) -> Result<()> {
+        self.save_with_fs(&StdDataFs, value)
+    }
+
+    /// Atomically persist `value` through `fs` (`sync_data` + rename on production hosts).
+    pub fn save_with_fs(&self, fs: &dyn DataFsPort, value: &T) -> Result<()> {
         let mut text = if self.pretty {
             maint_core::to_pretty_json(value)?
         } else {
             serde_json::to_string(value)?
         };
         text.push('\n');
-        write_atomic_utf8(&self.path, &text)
+        fs.write_atomic_bytes(&self.path, text.as_bytes())
     }
 
     pub fn sha256_hex(&self) -> Result<String> {

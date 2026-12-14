@@ -399,12 +399,42 @@ pub fn build_plan_from_scan_opts(opts: &PlanBuildOpts<'_>) -> Result<MaintPlan> 
     })
 }
 
+/// Build the canonical [`maint_data::UpcasterChain`] governing on-read `MaintPlan` schema evolution.
+#[must_use]
+pub fn build_plan_upcaster_chain() -> maint_data::UpcasterChain {
+    let mut chain = maint_data::UpcasterChain::new();
+    // Legacy v0 plans (omitting schemaVersion) upcast deterministically to v1.
+    let _ = chain.register(maint_data::FnUpcaster::new("maint.plan", 0, 1, |mut v| {
+        if let Some(obj) = v.as_object_mut() {
+            obj.insert("schemaVersion".to_owned(), serde_json::json!(1));
+        }
+        Ok(v)
+    }));
+    chain
+}
+
 pub fn load_and_validate_plan(plan_path: &Path) -> Result<(MaintPlan, Policy)> {
     let raw = fs::read_to_string(plan_path).map_err(|source| MaintError::IoPath {
         path: plan_path.to_path_buf(),
         source,
     })?;
-    let plan: MaintPlan = serde_json::from_str(maint_core::strip_utf8_bom(&raw))?;
+    let clean = maint_core::strip_utf8_bom(&raw);
+    let raw_val: Value = serde_json::from_str(clean)?;
+    let observed_ver = raw_val
+        .get("schemaVersion")
+        .and_then(Value::as_u64)
+        .and_then(|v| u32::try_from(v).ok())
+        .unwrap_or(0);
+    let upcasted = build_plan_upcaster_chain().upcast_to(
+        maint_data::VersionedEnvelope::new(observed_ver, "maint.plan", raw_val),
+        PLAN_SCHEMA_VERSION,
+    )?;
+    let plan: MaintPlan = if upcasted.steps_applied == 0 {
+        serde_json::from_str(clean)?
+    } else {
+        let re_encoded = serde_json::to_string(&upcasted.envelope.payload)?;
+        serde_json::from_str(&re_encoded)?
+    };
     if plan.schema_version != PLAN_SCHEMA_VERSION {
         return Err(MaintError::InvalidConfig(format!(
             "unsupported plan schemaVersion {}",
@@ -1674,5 +1704,29 @@ mod tests {
         let (cnt, bytes) = measure_quarantine_usage(td.path());
         assert_eq!(cnt, 1);
         assert!(bytes >= 4096);
+    }
+
+    #[test]
+    fn plan_upcaster_chain_upcasts_legacy_v0_and_rejects_downgrade() {
+        let chain = build_plan_upcaster_chain();
+        let v0 = maint_data::VersionedEnvelope::new(
+            0,
+            "maint.plan",
+            serde_json::json!({"planId": "p1"}),
+        );
+        let up = chain.upcast_to(v0, PLAN_SCHEMA_VERSION);
+        assert!(up.is_ok());
+        if let Ok(res) = up {
+            assert_eq!(res.steps_applied, 1);
+            assert_eq!(res.envelope.schema_version, PLAN_SCHEMA_VERSION);
+            assert_eq!(res.envelope.payload["schemaVersion"], 1);
+        }
+        // Future v2 plan MUST fail closed (no downgrade).
+        let v2 = maint_data::VersionedEnvelope::new(
+            2,
+            "maint.plan",
+            serde_json::json!({"schemaVersion": 2}),
+        );
+        assert!(chain.upcast_to(v2, PLAN_SCHEMA_VERSION).is_err());
     }
 }

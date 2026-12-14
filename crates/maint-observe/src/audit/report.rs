@@ -448,6 +448,16 @@ pub(super) fn finalize_and_write_audit_report(inp: AuditReportInput<'_>) -> Resu
         },
     };
     let compact_agent_sessions = summarize_agent_sessions_for_audit(sess_v);
+    let dataset_budget_rows = maint_data::audit_dataset_budgets_full(opts.main_dir, out_dir);
+    let dataset_total_bytes: u64 = dataset_budget_rows
+        .iter()
+        .map(|r| r.observed_bytes)
+        .fold(0u64, u64::saturating_add);
+    let dataset_over_budget_ids: Vec<&'static str> = dataset_budget_rows
+        .iter()
+        .filter(|r| r.over_budget)
+        .map(|r| r.id)
+        .collect();
     let report_val = json!({
         "schemaVersion": "3.3",
         "generatedAt": now_iso,
@@ -496,6 +506,13 @@ pub(super) fn finalize_and_write_audit_report(inp: AuditReportInput<'_>) -> Resu
             "warnError24h": log_an.warn_error_count,
             "uniqueClusters24h": log_an.unique_clusters_count,
         },
+        "datasetBudgets": {
+            "totalDatasets": dataset_budget_rows.len(),
+            "overBudgetCount": dataset_over_budget_ids.len(),
+            "overBudgetIds": dataset_over_budget_ids,
+            "totalObservedMb": round_n(dataset_total_bytes as f64 / 1_048_576.0, 2),
+            "datasets": dataset_budget_rows,
+        },
         "network": net_val,
         "gcTrend": gc_built.as_ref().map(|b| &b.analytics.summary),
         "memCacheTrend": mc_built.as_ref().map(|b| &b.analytics.summary),
@@ -539,6 +556,14 @@ pub(super) fn finalize_and_write_audit_report(inp: AuditReportInput<'_>) -> Resu
             if c.pass { "PASS" } else { "FAIL" },
             c.sev,
             c.detail
+        ));
+    }
+    if !dataset_over_budget_ids.is_empty() {
+        md.push(format!(
+            "- 数据域预算告警：超预算数据集 **{}** 个（`{}` · 托管总量 **{:.2} MB**）",
+            dataset_over_budget_ids.len(),
+            dataset_over_budget_ids.join(", "),
+            round_n(dataset_total_bytes as f64 / 1_048_576.0, 2)
         ));
     }
     let md_txt = format!("{}\n", md.join("\n"));

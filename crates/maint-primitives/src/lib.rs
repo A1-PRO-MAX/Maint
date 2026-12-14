@@ -11,6 +11,8 @@
 
 pub mod arena;
 pub mod bounds;
+#[cfg(any(test, kani))]
+mod formal_proofs;
 pub mod governance_port;
 pub mod radix_rules;
 pub mod stats;

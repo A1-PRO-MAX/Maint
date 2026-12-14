@@ -7,6 +7,8 @@
 
 #[cfg(kani)]
 mod kani_proofs {
+    use crate::analyzer::PolicyEffect;
+    use crate::merkle::largest_pow2_lt;
     use crate::permit::{ApprovalFlags, check_mutation_approval_gate};
     use maint_core::ExposureTier;
 
@@ -38,6 +40,47 @@ mod kani_proofs {
         } else {
             assert!(allowed);
         }
+    }
+
+    #[kani::proof]
+    fn kani_kleene_forbid_overrides_lattice_axioms() {
+        let pick = |v: u8| -> PolicyEffect {
+            match v {
+                0 => PolicyEffect::Allow,
+                1 => PolicyEffect::Deny,
+                _ => PolicyEffect::Indeterminate,
+            }
+        };
+        let ai: u8 = kani::any();
+        let bi: u8 = kani::any();
+        let ci: u8 = kani::any();
+        kani::assume(ai < 3 && bi < 3 && ci < 3);
+        let (a, b, c) = (pick(ai), pick(bi), pick(ci));
+
+        // Commutativity, idempotence, associativity, Deny absorption, Indeterminate never elevates
+        assert!(a.combine_forbid_overrides(b) == b.combine_forbid_overrides(a));
+        assert!(a.combine_forbid_overrides(a) == a);
+        assert!(
+            a.combine_forbid_overrides(b).combine_forbid_overrides(c)
+                == a.combine_forbid_overrides(b.combine_forbid_overrides(c))
+        );
+        assert!(a.combine_forbid_overrides(PolicyEffect::Deny) == PolicyEffect::Deny);
+        assert!(
+            !PolicyEffect::Indeterminate
+                .combine_forbid_overrides(a)
+                .is_explicit_allow()
+        );
+    }
+
+    #[kani::proof]
+    #[kani::unwind(24)]
+    fn kani_merkle_largest_pow2_lt_exact_split() {
+        let n: usize = kani::any();
+        kani::assume((2..=65_536).contains(&n));
+        let k = largest_pow2_lt(n);
+        assert!(k.is_power_of_two());
+        assert!(k < n);
+        assert!(k >= n / 2);
     }
 }
 
@@ -218,5 +261,51 @@ mod tests {
         let head = crate::compute_governance_merkle_head(td.path());
         assert_eq!(head.tree_size, 2);
         assert_eq!(head.root_hex.len(), 64);
+    }
+
+    #[test]
+    fn dst_permit_expiry_virtual_clock_and_tampered_ledger_fail_closed() {
+        use maint_core::ClockPort;
+        use maint_data::dst::VirtualClock;
+
+        let Ok(td) = tempfile::tempdir() else { return };
+        let policy = Policy {
+            protected_prefixes: vec![r"C:\Windows".to_owned()],
+            ..Default::default()
+        };
+        let req = GovernanceRequest {
+            op_id: "op-dst-ttl-1",
+            action_name: "clean",
+            required_tier: ExposureTier::T1Reversible,
+            dry_run: false,
+            approve: true,
+            target_paths: &[],
+            requires_safelist: true,
+            requires_delete_tree_guard: false,
+        };
+        let permit = GovernanceKernel::authorize_standalone(&policy, Some(td.path()), &req);
+        assert!(permit.is_ok());
+        if let Ok(p) = permit {
+            let clk = VirtualClock::new(p.expires_at_epoch_sec());
+            assert!(!p.is_expired_at(clk.now_utc().timestamp()));
+            clk.advance_secs(1);
+            assert!(p.is_expired_at(clk.now_utc().timestamp()));
+            let _ = p.consume_once("clean");
+        }
+
+        // Flip any byte inside the written JSONL decision row -> chain audit MUST fail closed
+        let ledger_p = governance_decisions_path(td.path());
+        let orig = std::fs::read(&ledger_p).unwrap_or_default();
+        assert!(!orig.is_empty());
+        for probe_idx in [2usize, orig.len() / 2, orig.len().saturating_sub(3)] {
+            let mut mutated = orig.clone();
+            mutated[probe_idx] ^= 0x01;
+            assert!(std::fs::write(&ledger_p, &mutated).is_ok());
+            let audit = verify_governance_ledger_chain(td.path());
+            assert!(
+                !audit.ok,
+                "single-bit flip at offset {probe_idx} was not rejected by governance chain audit"
+            );
+        }
     }
 }

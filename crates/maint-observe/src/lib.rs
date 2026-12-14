@@ -35,15 +35,11 @@ pub mod telemetry_digest;
 
 /// Evict expired observation caches and trim core scratch pools during idle daemon cycles.
 pub fn shrink_idle_caches() -> usize {
-    let mut freed = maint_core::pool::shrink_idle_caches();
+    let freed = maint_core::pool::shrink_idle_caches();
     #[cfg(all(windows, feature = "full-scanners"))]
-    {
-        freed = freed.saturating_add(discovery::shrink_static_hw_probe_cache());
-    }
+    let freed = freed.saturating_add(discovery::shrink_static_hw_probe_cache());
     #[cfg(feature = "telemetry-digest")]
-    {
-        freed = freed.saturating_add(telemetry_digest::report::shrink_digest_report_cache());
-    }
+    let freed = freed.saturating_add(telemetry_digest::report::shrink_digest_report_cache());
     freed
 }
 

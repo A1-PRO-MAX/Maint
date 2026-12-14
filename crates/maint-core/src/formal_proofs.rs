@@ -235,6 +235,7 @@ mod kani_proofs {
     use crate::config::governance_cfg::CompareOp;
     use crate::lifecycle::{CircuitBreaker, CircuitBreakerPolicyCfg, CircuitStateKind};
     use crate::logging::storm_guard::LogStormGuard;
+    use crate::math::BoundedRing;
     use crate::utc_time::{UtcTimestamp, parse_rfc3339};
 
     #[kani::proof]
@@ -299,5 +300,23 @@ mod kani_proofs {
         assert!(CompareOp::Lte.eval(af, bf) == (a <= b));
         assert!(CompareOp::Gt.eval(af, bf) == (a > b));
         assert!(CompareOp::Gte.eval(af, bf) == (a >= b));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(10)]
+    fn proof_bounded_ring_len_and_wraparound_invariants() {
+        let n: usize = kani::any();
+        kani::assume(n <= 8);
+        let mut ring = BoundedRing::<u32, 3>::new();
+        let mut last = 0u32;
+        for i in 0..n {
+            let v: u32 = kani::any();
+            ring.push(v);
+            last = v;
+            assert!(ring.len() == (i + 1).min(3));
+            assert!(ring.back() == Some(&last));
+        }
+        assert!(ring.len() == n.min(3));
+        assert!(ring.is_empty() == (n == 0));
     }
 }

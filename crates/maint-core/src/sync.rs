@@ -247,6 +247,7 @@ pub fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
             .open(&tmp_path)?;
         f.write_all(bytes)?;
         f.flush()?;
+        f.sync_data()?;
         Ok(())
     })();
     if let Err(source) = write_res {

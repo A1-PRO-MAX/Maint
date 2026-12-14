@@ -863,8 +863,8 @@ pub fn config_patch_or_set(req: ConfigPatchReq<'_>) -> Result<Value> {
             write_atomic_utf8(&base_p, &format!("{pretty}\n"))?;
         }
         invalidate_target_cache(main_dir, target, &base_p);
-        let _ =
-            maint_core::config_plane::save_config_lkg_snapshot(&out_dir, target.id(), &next_eff);
+        let lkg_ring = maint_data::LkgRingStore::for_out_dir(&out_dir, target.id(), 5);
+        let _ = lkg_ring.commit(&next_eff);
         record_config_mutation_event(
             main_dir,
             &out_dir,

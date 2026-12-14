@@ -11,7 +11,9 @@ on:
       - 'crates/maint-protocol/**'
       - 'crates/maint-sessions/**'
       - 'crates/maint-posix/**'
+      - 'crates/maint-observe/**'
       - 'crates/maint-bus/**'
+      - 'crates/maint-remediate/**'
       - 'fuzz/**'
       - '.github/workflows/formal-and-dst.yml'
   pull_request:
@@ -24,7 +26,9 @@ on:
       - 'crates/maint-protocol/**'
       - 'crates/maint-sessions/**'
       - 'crates/maint-posix/**'
+      - 'crates/maint-observe/**'
       - 'crates/maint-bus/**'
+      - 'crates/maint-remediate/**'
       - 'fuzz/**'
       - '.github/workflows/formal-and-dst.yml'
   schedule:
@@ -72,6 +76,7 @@ jobs:
           cargo +nightly miri test --locked -p maint-primitives --lib stats::
           cargo +nightly miri test --locked -p maint-primitives --lib bounds::
           cargo +nightly miri test --locked -p maint-primitives --lib arena::
+          cargo +nightly miri test --locked -p maint-primitives --lib formal_proofs::
           cargo +nightly miri test --locked -p maint-core --lib logging::storm_guard::
           cargo +nightly miri test --locked -p maint-core --lib formal_proofs::property_tests::prop_utc_time_civil_calendar_bijection
           cargo +nightly miri test --locked -p maint-core --lib formal_proofs::property_tests::prop_prefix_trie_monotonic_and_zero_bypass
@@ -79,11 +84,14 @@ jobs:
           cargo +nightly miri test --locked -p maint-data --lib dst::
           cargo +nightly miri test --locked -p maint-data --lib framing::
           cargo +nightly miri test --locked -p maint-data --lib upcast::
+          cargo +nightly miri test --locked -p maint-data --lib formal_proofs::
+          cargo +nightly miri test --locked -p maint-protocol --lib mcp_contract::
+          cargo +nightly miri test --locked -p maint-remediate --no-default-features --features dedup --lib dedup::tests::fuzz_seed_regression_smoke
 
   kani-bounded-model-checking:
-    name: Kani Symbolic Proofs (maint-core & maint-governance)
+    name: Kani Symbolic Proofs (17 Proofs across 5 Crates)
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -105,8 +113,11 @@ jobs:
 
       - name: Verify symbolic proofs
         run: |
+          cargo kani -p maint-primitives --all-features
           cargo kani -p maint-core --all-features
+          cargo kani -p maint-data --all-features
           cargo kani -p maint-governance --all-features
+          cargo kani -p maint-remediate --no-default-features --features dedup
 
   fuzz-compile-and-regression:
     name: Fuzz Targets Build & Seed Smoke Check
@@ -130,3 +141,4 @@ jobs:
         run: |
           cargo check --manifest-path fuzz/Cargo.toml --bins
           cargo test --locked -p maint-primitives -p maint-core -p maint-data -p maint-governance -p maint-protocol --all-features -- fuzz_seed_regression_smoke
+          cargo test --locked -p maint-remediate --no-default-features --features dedup -- fuzz_seed_regression_smoke

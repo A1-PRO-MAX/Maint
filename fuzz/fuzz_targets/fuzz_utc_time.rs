@@ -1,7 +1,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use maint_core::{parse_rfc3339, CivilDate, UtcTimestamp};
+use maint_core::{CivilDate, UtcTimestamp, parse_rfc3339};
 
 fuzz_target!(|data: &[u8]| {
     let text = String::from_utf8_lossy(data);

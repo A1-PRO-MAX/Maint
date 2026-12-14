@@ -154,8 +154,9 @@ pub struct DedupReport {
 const EDGE_WINDOW: usize = 4096;
 const TRIPLE_EDGE_LIMIT: u64 = (EDGE_WINDOW * 3) as u64;
 const EDGE_CACHE_FILE_BLAKE3: &str = maint_core::config::catalog::FILE_DEDUP_EDGE_CACHE_BLAKE3_BIN;
-const EDGE_CACHE_MAGIC_V5: &[u8; 6] = b"MDED05";
-const EDGE_CACHE_VERSION_V5: u16 = 5;
+const EDGE_CACHE_MAGIC_V6: &[u8; 6] = b"MDED06";
+const EDGE_CACHE_VERSION_V6: u16 = 6;
+const EDGE_CACHE_CRC_OFFSET: usize = 16;
 const EDGE_CACHE_HEADER_LEN: usize = 64;
 const EDGE_CACHE_RECORD_LEN: usize = 64;
 const EDGE_CACHE_MAX_ENTRIES: usize = 250_000;
@@ -265,31 +266,55 @@ impl EdgeCacheIndex {
     }
 }
 
-fn load_edge_cache(dir: Option<&Path>) -> EdgeCacheIndex {
-    let Some(d) = dir else {
-        return EdgeCacheIndex::default();
-    };
-    let bin_p = d.join(EDGE_CACHE_FILE_BLAKE3);
-    let Ok(raw) = std::fs::read(&bin_p) else {
-        return EdgeCacheIndex::default();
-    };
-    if raw.len() < EDGE_CACHE_HEADER_LEN || &raw[..6] != EDGE_CACHE_MAGIC_V5 {
+/// Pure, panic-free `MDED06` binary edge cache parser with Castagnoli CRC32C verification.
+///
+/// Legacy `MDED05` files, truncated buffers, or single-bit corruptions safely return an empty index
+/// so the caller transparently rebuilds a clean `MDED06` cache.
+#[must_use]
+pub fn parse_mded06_edge_cache(raw: &[u8]) -> EdgeCacheIndex {
+    if raw.len() < EDGE_CACHE_HEADER_LEN || &raw[..6] != EDGE_CACHE_MAGIC_V6 {
         return EdgeCacheIndex::default();
     }
     let ver = u16::from_le_bytes([raw[6], raw[7]]);
-    if ver != EDGE_CACHE_VERSION_V5 {
+    if ver != EDGE_CACHE_VERSION_V6 {
         return EdgeCacheIndex::default();
     }
-    let count = u64::from_le_bytes([
+    let count_u64 = u64::from_le_bytes([
         raw[8], raw[9], raw[10], raw[11], raw[12], raw[13], raw[14], raw[15],
-    ]) as usize;
-    let max_in_buf = (raw.len() - EDGE_CACHE_HEADER_LEN) / EDGE_CACHE_RECORD_LEN;
-    let take_cnt = count.min(max_in_buf).min(EDGE_CACHE_MAX_ENTRIES);
-    let mut records = Vec::with_capacity(take_cnt);
+    ]);
+    let Ok(count) = usize::try_from(count_u64) else {
+        return EdgeCacheIndex::default();
+    };
+    if count > EDGE_CACHE_MAX_ENTRIES {
+        return EdgeCacheIndex::default();
+    }
+    let Some(expected_len) = count
+        .checked_mul(EDGE_CACHE_RECORD_LEN)
+        .and_then(|n| n.checked_add(EDGE_CACHE_HEADER_LEN))
+    else {
+        return EdgeCacheIndex::default();
+    };
+    if raw.len() != expected_len {
+        return EdgeCacheIndex::default();
+    }
+    let stored_crc = u32::from_le_bytes([
+        raw[EDGE_CACHE_CRC_OFFSET],
+        raw[EDGE_CACHE_CRC_OFFSET + 1],
+        raw[EDGE_CACHE_CRC_OFFSET + 2],
+        raw[EDGE_CACHE_CRC_OFFSET + 3],
+    ]);
+    let crc_prefix = maint_data::crc32c(&raw[..EDGE_CACHE_CRC_OFFSET]);
+    let crc_zero = maint_data::crc32c_update(crc_prefix, &[0u8; 4]);
+    let computed_crc = maint_data::crc32c_update(crc_zero, &raw[EDGE_CACHE_CRC_OFFSET + 4..]);
+    if stored_crc != computed_crc {
+        return EdgeCacheIndex::default();
+    }
+
+    let mut records = Vec::with_capacity(count);
     let mut sorted = true;
     let mut prev_key = [0u8; 16];
     let mut off = EDGE_CACHE_HEADER_LEN;
-    for idx in 0..take_cnt {
+    for idx in 0..count {
         let rec_slice = &raw[off..off + EDGE_CACHE_RECORD_LEN];
         let mut path_hash128 = [0u8; 16];
         path_hash128.copy_from_slice(&rec_slice[..16]);
@@ -332,6 +357,17 @@ fn load_edge_cache(dir: Option<&Path>) -> EdgeCacheIndex {
         records.dedup_by_key(|r| r.path_hash128);
     }
     EdgeCacheIndex::from_records(records)
+}
+
+fn load_edge_cache(dir: Option<&Path>) -> EdgeCacheIndex {
+    let Some(d) = dir else {
+        return EdgeCacheIndex::default();
+    };
+    let bin_p = d.join(EDGE_CACHE_FILE_BLAKE3);
+    let Ok(raw) = std::fs::read(&bin_p) else {
+        return EdgeCacheIndex::default();
+    };
+    parse_mded06_edge_cache(&raw)
 }
 
 /// Two-pointer sorted merge over `existing` (already sorted by `load_edge_cache`) and `updates`
@@ -401,7 +437,7 @@ fn save_edge_cache(
     let mut live_budget = total_live.min(EDGE_CACHE_MAX_ENTRIES);
     let mut stale_budget = out_count.saturating_sub(live_budget);
 
-    // Pass 2: stream header + selected records directly through a 64 KiB BufWriter to a temp file.
+    // Pass 2: stream MDED06 header + selected records through 64 KiB BufWriter while computing streaming CRC32C.
     let target = d.join(EDGE_CACHE_FILE_BLAKE3);
     let tmp = d.join(format!(
         "{EDGE_CACHE_FILE_BLAKE3}.{}.tmp",
@@ -412,11 +448,11 @@ fn save_edge_cache(
     };
     let mut w = std::io::BufWriter::with_capacity(64 * 1024, file);
     let mut header = [0u8; EDGE_CACHE_HEADER_LEN];
-    let ver_bytes = EDGE_CACHE_VERSION_V5.to_le_bytes();
+    let ver_bytes = EDGE_CACHE_VERSION_V6.to_le_bytes();
     let cnt_bytes = (out_count as u64).to_le_bytes();
     let mut hpos = 0usize;
-    header[hpos..hpos + EDGE_CACHE_MAGIC_V5.len()].copy_from_slice(EDGE_CACHE_MAGIC_V5);
-    hpos += EDGE_CACHE_MAGIC_V5.len();
+    header[hpos..hpos + EDGE_CACHE_MAGIC_V6.len()].copy_from_slice(EDGE_CACHE_MAGIC_V6);
+    hpos += EDGE_CACHE_MAGIC_V6.len();
     header[hpos..hpos + ver_bytes.len()].copy_from_slice(&ver_bytes);
     hpos += ver_bytes.len();
     header[hpos..hpos + cnt_bytes.len()].copy_from_slice(&cnt_bytes);
@@ -425,6 +461,7 @@ fn save_edge_cache(
         return;
     }
 
+    let mut running_crc = maint_data::crc32c(&header);
     let mut write_ok = true;
     let mut rec_buf = [0u8; EDGE_CACHE_RECORD_LEN];
     for_each_merged_edge_record(&existing, &updates, |r| {
@@ -448,6 +485,7 @@ fn save_edge_cache(
         rec_buf[16..24].copy_from_slice(&r.len.to_le_bytes());
         rec_buf[24..32].copy_from_slice(&r.mtime_ft.to_le_bytes());
         rec_buf[32..64].copy_from_slice(&r.edge_blake3);
+        running_crc = maint_data::crc32c_update(running_crc, &rec_buf);
         if std::io::Write::write_all(&mut w, &rec_buf).is_err() {
             write_ok = false;
         }
@@ -457,14 +495,22 @@ fn save_edge_cache(
         let _ = std::fs::remove_file(&tmp);
         return;
     }
-    if let Ok(inner) = w.into_inner() {
-        let _ = inner.sync_data();
+    let Ok(mut inner) = w.into_inner() else {
+        let _ = std::fs::remove_file(&tmp);
+        return;
+    };
+    if inner
+        .seek(SeekFrom::Start(EDGE_CACHE_CRC_OFFSET as u64))
+        .is_err()
+        || std::io::Write::write_all(&mut inner, &running_crc.to_le_bytes()).is_err()
+        || inner.sync_data().is_err()
+    {
+        let _ = std::fs::remove_file(&tmp);
+        return;
     }
+    drop(inner);
     if std::fs::rename(&tmp, &target).is_err() {
-        let _ = std::fs::remove_file(&target);
-        if std::fs::rename(&tmp, &target).is_err() {
-            let _ = std::fs::remove_file(&tmp);
-        }
+        let _ = std::fs::remove_file(&tmp);
     }
 }
 
@@ -726,7 +772,10 @@ pub fn run_dedup_with_sink(
         FastHashSet::with_capacity_and_hasher(4096, Default::default());
     let mut scanned_files = 0usize;
     let mut hardlinks_skipped = 0usize;
+    #[cfg(windows)]
     let mut cloud_placeholders_skipped = 0usize;
+    #[cfg(not(windows))]
+    let cloud_placeholders_skipped = 0usize;
 
     let protected_trie = policy.compiled_protected_trie();
     #[cfg(windows)]
@@ -1030,7 +1079,6 @@ pub fn run_dedup_with_sink(
                 }
             }
         }
-        cloud_placeholders_skipped = 0;
         "portable_dir_walk"
     };
 
@@ -1501,6 +1549,71 @@ pub fn run_dedup_with_sink(
     Ok(rep)
 }
 
+#[cfg(kani)]
+mod kani_proofs {
+    use super::{EdgeCacheRecord, build_edge_bucket_bounds, for_each_merged_edge_record};
+
+    #[kani::proof]
+    #[kani::unwind(260)]
+    fn kani_edge_bucket_bounds_monotonic_and_complete() {
+        let mut recs = [EdgeCacheRecord {
+            path_hash128: [0u8; 16],
+            len: 0,
+            mtime_ft: 0,
+            edge_blake3: [0u8; 32],
+        }; 4];
+        recs[0].path_hash128[0] = kani::any();
+        recs[1].path_hash128[0] = kani::any();
+        recs[2].path_hash128[0] = kani::any();
+        recs[3].path_hash128[0] = kani::any();
+
+        let bounds = build_edge_bucket_bounds(&recs);
+        assert!(bounds[0] == 0);
+        assert!(bounds[256] == 4);
+        let idx: usize = kani::any();
+        kani::assume(idx < 256);
+        assert!(bounds[idx] <= bounds[idx + 1]);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn kani_merged_edge_record_sorted_unique_updates_precedence() {
+        let k_e0: u8 = kani::any();
+        let k_e1: u8 = kani::any();
+        let k_u0: u8 = kani::any();
+        let k_u1: u8 = kani::any();
+        kani::assume(k_e0 < k_e1 && k_u0 < k_u1);
+
+        let make = |k: u8, tag: u64| EdgeCacheRecord {
+            path_hash128: [k, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            len: tag,
+            mtime_ft: 0,
+            edge_blake3: [0u8; 32],
+        };
+        let existing = [make(k_e0, 1), make(k_e1, 1)];
+        let updates = [make(k_u0, 2), make(k_u1, 2)];
+
+        let mut out_keys = [0u8; 4];
+        let mut out_tags = [0u64; 4];
+        let mut count = 0usize;
+        for_each_merged_edge_record(&existing, &updates, |r| {
+            out_keys[count] = r.path_hash128[0];
+            out_tags[count] = r.len;
+            count += 1;
+        });
+
+        assert!((2..=4).contains(&count));
+        for i in 1..count {
+            assert!(out_keys[i - 1] < out_keys[i]);
+        }
+        for i in 0..count {
+            if out_keys[i] == k_u0 || out_keys[i] == k_u1 {
+                assert!(out_tags[i] == 2);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1586,14 +1699,23 @@ mod tests {
         }
         assert!(cache_dir.join(EDGE_CACHE_FILE_BLAKE3).is_file());
 
-        // Verify MDED05 header magic & sorted 64B records directly on disk.
+        // Verify MDED06 header magic, CRC32C integrity, and single-bit flip rejection.
         let raw_cache = fs::read(cache_dir.join(EDGE_CACHE_FILE_BLAKE3)).unwrap_or_default();
         assert!(raw_cache.len() >= EDGE_CACHE_HEADER_LEN + EDGE_CACHE_RECORD_LEN);
-        assert_eq!(&raw_cache[..6], b"MDED05");
+        assert_eq!(&raw_cache[..6], b"MDED06");
         assert_eq!(
             (raw_cache.len() - EDGE_CACHE_HEADER_LEN) % EDGE_CACHE_RECORD_LEN,
             0
         );
+        let parsed_ok = parse_mded06_edge_cache(&raw_cache);
+        assert!(!parsed_ok.records.is_empty());
+        let mut flipped = raw_cache.clone();
+        flipped[EDGE_CACHE_HEADER_LEN + 5] ^= 0x01;
+        assert!(parse_mded06_edge_cache(&flipped).records.is_empty());
+        // Legacy MDED05 header returns empty cleanly to trigger gentle rebuild.
+        let mut legacy = raw_cache;
+        legacy[..6].copy_from_slice(b"MDED05");
+        assert!(parse_mded06_edge_cache(&legacy).records.is_empty());
 
         #[cfg(windows)]
         if !maint_win32::is_refs_volume_path(root) {
@@ -1727,5 +1849,20 @@ mod tests {
         let mut cancelled_sink =
             maint_core::VecStreamSink::new("dedup-cancel").with_cancel_flag(cancel_flag);
         assert!(run_dedup_with_sink(&pol, &opts, Some(&mut cancelled_sink)).is_err());
+    }
+
+    #[test]
+    fn fuzz_seed_regression_smoke() {
+        let seeds: &[&[u8]] = &[
+            b"",
+            b"MDED05",
+            b"MDED06\x06\x00\xff\xff\xff\xff\xff\xff\xff\xff",
+            &[0u8; 64],
+            &[0xFFu8; 128],
+        ];
+        for seed in seeds {
+            let idx = parse_mded06_edge_cache(seed);
+            assert!(idx.records.len() <= EDGE_CACHE_MAX_ENTRIES);
+        }
     }
 }

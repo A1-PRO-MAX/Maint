@@ -468,12 +468,35 @@ pub fn verify_governance_ledger_chain(out_dir: &Path) -> GovernanceChainAudit {
             head_hash: GENESIS_HASH.to_owned(),
         };
     }
-    let store = RollingStore::<GovernanceDecisionReceipt>::new(&path, MAX_GOVERNANCE_LEDGER_ROWS);
-    let rows = store.read_all();
+    let Ok(raw_text) = std::fs::read_to_string(&path) else {
+        return GovernanceChainAudit {
+            ok: false,
+            total_records: 0,
+            allow_count: 0,
+            deny_count: 0,
+            broken_links: 0,
+            tampered_hashes: 1,
+            head_hash: GENESIS_HASH.to_owned(),
+        };
+    };
+    let mut rows: Vec<GovernanceDecisionReceipt> = Vec::new();
     let mut allow_count = 0usize;
     let mut deny_count = 0usize;
     let mut broken_links = 0usize;
     let mut tampered_hashes = 0usize;
+    for raw_line in maint_core::strip_utf8_bom(&raw_text).lines() {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        match maint_core::from_json_bytes::<GovernanceDecisionReceipt>(trimmed.as_bytes()) {
+            Ok(row) => rows.push(row),
+            Err(_) => {
+                // Fail-closed: any corrupted/unparseable JSONL line breaks tamper-evidence.
+                tampered_hashes += 1;
+            }
+        }
+    }
     let mut expected_prev: Option<String> = None;
     let mut head_hash = GENESIS_HASH.to_owned();
 

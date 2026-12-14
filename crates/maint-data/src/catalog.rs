@@ -16,11 +16,20 @@ pub enum DatasetFormat {
     LkgSnapshotRing,
 }
 
-/// Declarative persistence contract for a governed dataset under `<out_dir>`.
+/// Root directory anchor for a governed dataset (`<out_dir>` vs `<main_dir>`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DatasetRootScope {
+    OutDir,
+    MainHome,
+}
+
+/// Declarative persistence contract for a governed dataset.
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DatasetContract {
     pub id: &'static str,
+    pub root_scope: DatasetRootScope,
     pub rel_dir: &'static str,
     pub file_pattern: &'static str,
     pub format: DatasetFormat,
@@ -30,10 +39,29 @@ pub struct DatasetContract {
     pub owner_layer: &'static str,
 }
 
+impl DatasetContract {
+    /// Resolve the dataset's concrete directory under `main_dir` / `out_dir`.
+    #[must_use]
+    pub fn resolve_dir(&self, main_dir: Option<&Path>, out_dir: &Path) -> PathBuf {
+        let anchor = match self.root_scope {
+            DatasetRootScope::OutDir => out_dir,
+            DatasetRootScope::MainHome => main_dir.unwrap_or(out_dir),
+        };
+        let mut dir = PathBuf::from(anchor);
+        for seg in self.rel_dir.split('/') {
+            if !seg.is_empty() {
+                dir.push(seg);
+            }
+        }
+        dir
+    }
+}
+
 /// Canonical 14-dataset SSOT catalog covering all Maint persistent artifacts.
 pub const DATASET_CATALOG: &[DatasetContract] = &[
     DatasetContract {
         id: "logs.central",
+        root_scope: DatasetRootScope::OutDir,
         rel_dir: "logs",
         file_pattern: "maintenance.jsonl",
         format: DatasetFormat::JsonlRolling,
@@ -44,6 +72,7 @@ pub const DATASET_CATALOG: &[DatasetContract] = &[
     },
     DatasetContract {
         id: "logs.audit",
+        root_scope: DatasetRootScope::OutDir,
         rel_dir: "logs",
         file_pattern: "audit.log",
         format: DatasetFormat::JsonlRolling,
@@ -54,6 +83,7 @@ pub const DATASET_CATALOG: &[DatasetContract] = &[
     },
     DatasetContract {
         id: "logs.boot_snapshots",
+        root_scope: DatasetRootScope::OutDir,
         rel_dir: "logs",
         file_pattern: "boot-snapshots.jsonl",
         format: DatasetFormat::JsonlRolling,
@@ -64,6 +94,7 @@ pub const DATASET_CATALOG: &[DatasetContract] = &[
     },
     DatasetContract {
         id: "governance.decisions",
+        root_scope: DatasetRootScope::OutDir,
         rel_dir: "logs",
         file_pattern: "governance-decisions.jsonl",
         format: DatasetFormat::JsonlRolling,
@@ -74,8 +105,9 @@ pub const DATASET_CATALOG: &[DatasetContract] = &[
     },
     DatasetContract {
         id: "telemetry.push_events",
-        rel_dir: "telemetry",
-        file_pattern: "push-events.jsonl",
+        root_scope: DatasetRootScope::OutDir,
+        rel_dir: "analytics",
+        file_pattern: "push-stream.jsonl",
         format: DatasetFormat::JsonlRolling,
         default_ttl_days: 7,
         max_budget_mb: 32,
@@ -84,7 +116,8 @@ pub const DATASET_CATALOG: &[DatasetContract] = &[
     },
     DatasetContract {
         id: "telemetry.push_dlq",
-        rel_dir: "telemetry",
+        root_scope: DatasetRootScope::OutDir,
+        rel_dir: "analytics",
         file_pattern: "push-dlq.jsonl",
         format: DatasetFormat::JsonlRolling,
         default_ttl_days: 14,
@@ -94,7 +127,8 @@ pub const DATASET_CATALOG: &[DatasetContract] = &[
     },
     DatasetContract {
         id: "telemetry.history_metrics",
-        rel_dir: "analytics",
+        root_scope: DatasetRootScope::OutDir,
+        rel_dir: "reports",
         file_pattern: "history-metrics.jsonl",
         format: DatasetFormat::JsonlRolling,
         default_ttl_days: 90,
@@ -104,6 +138,7 @@ pub const DATASET_CATALOG: &[DatasetContract] = &[
     },
     DatasetContract {
         id: "quarantine.plans",
+        root_scope: DatasetRootScope::OutDir,
         rel_dir: "quarantine",
         file_pattern: "plan-*",
         format: DatasetFormat::QuarantineDir,
@@ -114,6 +149,7 @@ pub const DATASET_CATALOG: &[DatasetContract] = &[
     },
     DatasetContract {
         id: "state.config_lkg",
+        root_scope: DatasetRootScope::OutDir,
         rel_dir: "state/config-lkg",
         file_pattern: "*.lkg.json",
         format: DatasetFormat::LkgSnapshotRing,
@@ -124,6 +160,7 @@ pub const DATASET_CATALOG: &[DatasetContract] = &[
     },
     DatasetContract {
         id: "state.dedup_edge_cache",
+        root_scope: DatasetRootScope::OutDir,
         rel_dir: "state",
         file_pattern: "dedup-edge-cache-blake3.bin",
         format: DatasetFormat::BinaryCache,
@@ -134,6 +171,7 @@ pub const DATASET_CATALOG: &[DatasetContract] = &[
     },
     DatasetContract {
         id: "state.daemon_runtime",
+        root_scope: DatasetRootScope::OutDir,
         rel_dir: "state",
         file_pattern: "daemon-*.json",
         format: DatasetFormat::AtomicJson,
@@ -144,6 +182,7 @@ pub const DATASET_CATALOG: &[DatasetContract] = &[
     },
     DatasetContract {
         id: "sqlite.usage_ledger",
+        root_scope: DatasetRootScope::OutDir,
         rel_dir: "analytics/sessions",
         file_pattern: "usage-ledger.sqlite",
         format: DatasetFormat::SqliteWal,
@@ -154,6 +193,7 @@ pub const DATASET_CATALOG: &[DatasetContract] = &[
     },
     DatasetContract {
         id: "sqlite.sessions_catalog",
+        root_scope: DatasetRootScope::OutDir,
         rel_dir: "analytics/sessions",
         file_pattern: "sessions-catalog.sqlite",
         format: DatasetFormat::SqliteWal,
@@ -164,7 +204,8 @@ pub const DATASET_CATALOG: &[DatasetContract] = &[
     },
     DatasetContract {
         id: "deployments.ledger",
-        rel_dir: "logs",
+        root_scope: DatasetRootScope::MainHome,
+        rel_dir: "releases",
         file_pattern: "deployments.jsonl",
         format: DatasetFormat::JsonlRolling,
         default_ttl_days: 365,
@@ -248,7 +289,29 @@ fn recursive_dir_bytes(dir: &Path, depth: u32) -> u64 {
     sum
 }
 
-/// Pure read-only audit of observed byte footprints against [`DATASET_CATALOG`] budgets.
+/// Pure read-only audit of observed byte footprints against [`DATASET_CATALOG`] budgets across both `<main_dir>` and `<out_dir>`.
+#[must_use]
+pub fn audit_dataset_budgets_full(main_dir: &Path, out_dir: &Path) -> Vec<DatasetBudgetAuditRow> {
+    let base_out = OutPaths::new(out_dir).root().to_path_buf();
+    DATASET_CATALOG
+        .iter()
+        .map(|spec| {
+            let dir = spec.resolve_dir(Some(main_dir), &base_out);
+            let observed_bytes = dir_size_matching_simple(&dir, spec.file_pattern);
+            let max_budget_bytes = spec.max_budget_mb.saturating_mul(1_048_576);
+            DatasetBudgetAuditRow {
+                id: spec.id,
+                owner_layer: spec.owner_layer,
+                resolved_dir: dir.display().to_string(),
+                observed_bytes,
+                max_budget_bytes,
+                over_budget: max_budget_bytes > 0 && observed_bytes > max_budget_bytes,
+            }
+        })
+        .collect()
+}
+
+/// Pure read-only audit of observed byte footprints against [`DATASET_CATALOG`] budgets under `<out_dir>`.
 #[must_use]
 pub fn audit_dataset_budgets(out_dir: &Path) -> Vec<DatasetBudgetAuditRow> {
     let base = OutPaths::new(out_dir).root().to_path_buf();
@@ -316,5 +379,53 @@ mod tests {
             assert_eq!(c.observed_bytes, 12);
             assert!(!c.over_budget);
         }
+    }
+
+    #[test]
+    fn dataset_catalog_paths_align_1_to_1_with_out_and_home_paths() {
+        let out_root = Path::new("out_root");
+        let main_root = Path::new("main_root");
+        let op = OutPaths::new(out_root);
+        let hp = maint_core::HomePaths::new(main_root);
+
+        let resolve_file = |id: &str| {
+            find_dataset(id).map(|spec| {
+                spec.resolve_dir(Some(main_root), out_root)
+                    .join(spec.file_pattern)
+            })
+        };
+        assert_eq!(resolve_file("logs.audit"), Some(op.audit_log()));
+        assert_eq!(
+            resolve_file("logs.boot_snapshots"),
+            Some(op.boot_snapshots())
+        );
+        assert_eq!(
+            resolve_file("governance.decisions"),
+            Some(op.governance_decisions_jsonl())
+        );
+        assert_eq!(
+            resolve_file("telemetry.push_events"),
+            Some(op.telemetry_push_stream_jsonl())
+        );
+        assert_eq!(
+            resolve_file("telemetry.push_dlq"),
+            Some(op.analytics_dir().join("push-dlq.jsonl"))
+        );
+        assert_eq!(
+            resolve_file("telemetry.history_metrics"),
+            Some(op.history_metrics())
+        );
+        assert_eq!(
+            resolve_file("state.dedup_edge_cache"),
+            Some(op.dedup_edge_cache())
+        );
+        assert_eq!(
+            resolve_file("sqlite.sessions_catalog"),
+            Some(op.sessions_catalog_sqlite())
+        );
+        assert_eq!(
+            resolve_file("deployments.ledger"),
+            Some(hp.root().join("releases").join("deployments.jsonl"))
+        );
     }
 }

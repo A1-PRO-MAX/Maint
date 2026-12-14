@@ -10,6 +10,9 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 maint-core = { path = "../crates/maint-core" }
+maint-data = { path = "../crates/maint-data" }
+maint-protocol = { path = "../crates/maint-protocol" }
+maint-remediate = { path = "../crates/maint-remediate", default-features = false, features = ["dedup"] }
 maint-sessions = { path = "../crates/maint-sessions", features = ["sqlite-sessions"] }
 serde_json = "1.0"
 
@@ -44,6 +47,27 @@ bench = false
 [[bin]]
 name = "fuzz_utc_time"
 path = "fuzz_targets/fuzz_utc_time.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_framed_record"
+path = "fuzz_targets/fuzz_framed_record.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_mded06_edge_cache"
+path = "fuzz_targets/fuzz_mded06_edge_cache.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_mcp_jsonrpc"
+path = "fuzz_targets/fuzz_mcp_jsonrpc.rs"
 test = false
 doc = false
 bench = false

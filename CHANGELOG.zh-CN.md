@@ -6,6 +6,22 @@
 
 ## [Unreleased]
 
+## [3.13.0] - 2026-12-14
+
+### 严格数据域全面收口、17 项 Kani 符号证明、200-Seed 断电仿真与账本 Fail-Closed 加固
+- **严格数据域与断电级持久化收口（`maint-core`、`maint-data`、`maint-observe`、`maint-remediate`、`maint-ops`）**：
+  - 在 `maint-core::sync::write_atomic_bytes` 原子 `rename` 前加入 `f.sync_data()`，消除配置/状态/账本断电零字节或半写窗口。
+  - 在 `maint-data::fs_port` 新增 OS 无关 `DataFsPort` trait（`StdDataFs` + `FaultInjectFs` 实现），将 `AtomicJsonStore` 与 `LkgRingStore` 统一抽象到 `DataFsPort`，彻底替换 `LkgRingStore::commit` 中非原子的 `std::fs::copy` 为原子暂存代际轮转。
+  - 为 `DATASET_CATALOG` 增补 `DatasetRootScope`（`OutDir` / `MainHome`），修复 4 处路径漂移（`telemetry.push_events`、`telemetry.push_dlq`、`telemetry.history_metrics`、`deployments.ledger`）并固化 1:1 路径对齐单测，将 `audit_dataset_budgets_full` 正式接入 `maint audit` 报告（`datasetBudgets` JSON 与超预算 Markdown 告警）。
+  - 将 `maint-ops` `config patch` 升级为多代际原子 `LkgRingStore`，`plan_engine` 接入 `UpcasterChain`（支持 v0->v1 透明升级与严格 fail-closed 降级拒绝），`dedup` 边缘缓存由 `MDED05` 升级至带 Castagnoli CRC32C 校验和的 `MDED06`（复用 `maint_data::crc32c`，读到旧版本或位翻转自动安全重建并消除非原子回退删文件窗口）。
+- **DST 仿真与微基准捕获的安全/性能修复（`maint-governance`、`maint-core`、`maint-remediate`）**：
+  - 修复 `verify_governance_ledger_chain` 遇非法 JSONL/损坏 UTF-8 行时被 `RollingStore::read_all` 静默跳过的安全缺口，现改为逐行严格校验并 Fail-Closed（`ok: false`、`tampered_hashes += 1`）。
+  - 为 `NdjsonWriterSink` 增加实例级复用 `scratch: Vec<u8>`，消除逐帧全局缓冲池锁竞争，将 `ndjson_stream_sink_256_frames` p50 压降至 ~289 us（远低于 1500 us 基线）。
+  - 为 `CidrPrefix::contains` 增加前缀长度越界防卫（`>32`/`>128` 恒返回 `false`，全 `u8` 零 panic），并修复 `dedup.rs` Linux 分支 `unused_assignments` 与 `maint-observe` 最小特性 `unused_mut` 告警。
+- **17 项 Kani 符号证明、200-Seed DST 与 8 个 Fuzz Targets（`maint-primitives`、`maint-core`、`maint-data`、`maint-governance`、`maint-protocol`、`maint-remediate`、`fuzz/`、CI）**：
+  - 将 Kani 符号验证从 5 项扩容至横跨 5 个 Crate 的 **17 项符号证明**（`maint-primitives` +4、`maint-core` +1、`maint-data` +3、`maint-governance` +2、`maint-remediate::dedup` +2），新增 `LkgRingStore`/`AtomicJsonStore` 200-seed `FaultInjectFs` 断电仿真与 `VirtualClock` 令牌过期测试。
+  - 新增 3 个 libFuzzer 目标（`fuzz_framed_record`、`fuzz_mded06_edge_cache`、`fuzz_mcp_jsonrpc`）及对应 `fuzz_seed_regression_smoke`，同步扩展 `.github/workflows/formal-and-dst.yml` 覆盖全部 17 项 Kani 证明与更广 Miri 验证。
+
 ## [3.12.0] - 2026-12-14
 
 ### 紧凑内存布局、全仓唯一 `serde_json` 编解码收敛与零盲区门禁

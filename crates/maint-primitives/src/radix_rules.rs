@@ -97,7 +97,7 @@ impl CidrPrefix {
                     prefix_len: bl,
                 },
             ) => {
-                if *al > *bl {
+                if *al > 32 || *bl > 32 || *al > *bl {
                     return false;
                 }
                 if *al == 0 {
@@ -116,7 +116,7 @@ impl CidrPrefix {
                     prefix_len: bl,
                 },
             ) => {
-                if *al > *bl {
+                if *al > 128 || *bl > 128 || *al > *bl {
                     return false;
                 }
                 if *al == 0 {

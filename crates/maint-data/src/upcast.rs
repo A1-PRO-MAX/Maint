@@ -8,6 +8,29 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+/// Pure fail-closed transition invariant verified by Kani (`cur < next <= target` and `steps < MAX_UPCAST_HOPS`).
+#[inline]
+pub(crate) const fn validate_upcast_transition(
+    cur_ver: u32,
+    next_ver: u32,
+    target_ver: u32,
+    steps_applied: usize,
+) -> std::result::Result<(), &'static str> {
+    if cur_ver > target_ver {
+        return Err("downgrade disallowed");
+    }
+    if steps_applied >= MAX_UPCAST_HOPS {
+        return Err("max hops exceeded");
+    }
+    if next_ver <= cur_ver {
+        return Err("non-monotonic upcast step");
+    }
+    if next_ver > target_ver {
+        return Err("upcast overshoots target");
+    }
+    Ok(())
+}
+
 /// Hard hop guard preventing cycles or runaway migration chains.
 pub const MAX_UPCAST_HOPS: usize = 64;
 
@@ -173,13 +196,18 @@ impl UpcasterChain {
                     envelope.kind, envelope.schema_version, target_version
                 )));
             };
-            if step.target_version() > target_version {
+            if let Err(reason) = validate_upcast_transition(
+                envelope.schema_version,
+                step.target_version(),
+                target_version,
+                steps_applied,
+            ) {
                 return Err(MaintError::InvalidConfig(format!(
-                    "upcaster for '{}' overshoots target v{} (v{} -> v{})",
+                    "upcaster for '{}' rejected ({reason}: v{} -> v{}, target v{})",
                     envelope.kind,
-                    target_version,
-                    step.source_version(),
-                    step.target_version()
+                    envelope.schema_version,
+                    step.target_version(),
+                    target_version
                 )));
             }
             envelope.payload = step.upcast(envelope.payload)?;

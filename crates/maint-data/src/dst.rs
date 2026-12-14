@@ -4,6 +4,7 @@
 //! in-memory filesystem (`FaultInjectFs`) capable of simulating torn writes, single-bit storage corruption,
 //! transient I/O denial, and lock contention reproducibly from a single `u64` seed (100% safe Rust & Miri-ready).
 
+use crate::fs_port::DataFsPort;
 use maint_core::ClockPort;
 use maint_core::UtcTimestamp;
 use maint_core::error::{MaintError, Result};
@@ -221,12 +222,50 @@ impl FaultInjectFs {
         Ok(data)
     }
 
+    /// Return `true` if `path` currently exists in the simulated filesystem.
+    #[must_use]
+    pub fn exists(&self, path: &Path) -> bool {
+        let g = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        g.files.contains_key(&Self::norm_key(path))
+    }
+
+    /// Remove `path` from the simulated filesystem if present.
+    pub fn remove_file(&self, path: &Path) -> Result<()> {
+        let mut g = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        g.files.remove(&Self::norm_key(path));
+        Ok(())
+    }
+
     #[must_use]
     pub fn stats(&self) -> SimFaultStats {
         self.inner
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .stats
+    }
+}
+
+impl DataFsPort for FaultInjectFs {
+    fn read_bytes(&self, path: &Path) -> Result<Vec<u8>> {
+        Self::read_bytes(self, path)
+    }
+
+    fn write_atomic_bytes(&self, path: &Path, data: &[u8]) -> Result<()> {
+        Self::write_atomic(self, path, data)
+    }
+
+    fn exists(&self, path: &Path) -> bool {
+        Self::exists(self, path)
+    }
+
+    fn remove_file(&self, path: &Path) -> Result<()> {
+        Self::remove_file(self, path)
     }
 }
 

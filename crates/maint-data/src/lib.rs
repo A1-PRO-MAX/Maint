@@ -11,7 +11,10 @@ pub mod boot_snapshots;
 pub mod catalog;
 #[cfg(any(test, feature = "testing"))]
 pub mod dst;
+#[cfg(any(test, kani))]
+mod formal_proofs;
 pub mod framing;
+pub mod fs_port;
 pub mod lkg_ring;
 pub mod retention_plan;
 pub mod upcast;
@@ -19,14 +22,16 @@ pub mod upcast;
 pub use atomic_json::AtomicJsonStore;
 pub use boot_snapshots::{BootSnapshotSaveResult, save_boot_snapshot_entry};
 pub use catalog::{
-    DATASET_CATALOG, DatasetBudgetAuditRow, DatasetContract, DatasetFormat, audit_dataset_budgets,
-    audit_dataset_budgets_with, datasets_for_layer, find_dataset,
+    DATASET_CATALOG, DatasetBudgetAuditRow, DatasetContract, DatasetFormat, DatasetRootScope,
+    audit_dataset_budgets, audit_dataset_budgets_full, audit_dataset_budgets_with,
+    datasets_for_layer, find_dataset,
 };
 pub use framing::{
     DecodedFrame, FRAME_HEADER_LEN, FRAME_MAGIC_V1, FRAME_TRAILER_LEN, FrameStopReason,
     FramedRecoveryResult, MAX_FRAMED_RECORD_BYTES, crc32c, crc32c_update,
     decode_framed_records_recovering, encode_framed_record, encode_framed_record_with_flags,
 };
+pub use fs_port::{DataFsPort, StdDataFs};
 pub use lkg_ring::LkgRingStore;
 pub use maint_core::store::{
     AuditHistoryRecord, RollingStore, read_tail_lines, write_capped_lines,
