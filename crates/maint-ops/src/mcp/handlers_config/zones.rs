@@ -255,7 +255,7 @@ pub(crate) fn execute_autogc_paths_args(
     }
     #[cfg(not(windows))]
     {
-        let _ = (current_pol, limit);
+        let _ = (current_pol, limit, parsed.path);
         Ok(json!({
             "ok": true,
             "supported": false,

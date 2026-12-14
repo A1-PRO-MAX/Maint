@@ -143,7 +143,6 @@ impl FromJsonArgs for TasksManageArgs {
 }
 
 #[derive(Default)]
-#[cfg_attr(not(windows), derive(Debug))]
 struct AuditArgs {
     cached_only: Option<bool>,
     scope: Option<String>,
@@ -612,7 +611,7 @@ fn dispatch_tool_call_inner(
                 }
                 #[cfg(not(windows))]
                 {
-                    let _ = (format!("{a:?}"), scope);
+                    let _ = (a.no_wsl, a.include_context, a.all_zones, scope);
                     let budgets = maint_data::audit_dataset_budgets_full(main_dir, out_dir);
                     let _ = exec_ctx.emit_progress(1, 1, "completed portable audit");
                     Ok(json!({

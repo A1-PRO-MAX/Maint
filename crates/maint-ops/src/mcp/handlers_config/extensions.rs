@@ -5,7 +5,6 @@ use super::{
 };
 
 #[derive(Default)]
-#[cfg_attr(not(windows), derive(Debug))]
 struct ExtensionsArgs {
     action: Option<String>,
     dry_run: Option<bool>,
@@ -416,7 +415,14 @@ pub(crate) fn handle_maint_extensions(
             }
             #[cfg(not(windows))]
             {
-                let _ = format!("{parsed:?}");
+                let _ = (
+                    parsed.force,
+                    parsed.agents,
+                    parsed.reclaim_categories,
+                    parsed.include_l1_compact,
+                    parsed.include_l4_seal,
+                    parsed.sync_devmem,
+                );
                 Ok(json!({
                     "ok": true,
                     "supported": false,
