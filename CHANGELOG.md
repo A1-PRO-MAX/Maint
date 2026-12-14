@@ -7,6 +7,19 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [3.10.0] - 2026-12-14
+
+### Binary-Size De-Monomorphization, Wave-State Peak-RAM Reduction & Cross-OS Zero-Hardcode Core
+- **Unified `serde_json` Reader/Writer Architecture (`maint-core`, `maint-data`, `maint-bus`, `maint-observe`, `maint-remediate`, `maint-ops`, `maint-sessions`, `maint-cli`, `maint-win32`, `maintd-user`)**:
+  - Added canonical `maint_core::from_json_bytes<'a, T>` (`StrRead`-unified zero-copy UTF-8 deserializer) and `maint_core::to_json_value<T>` (compact text roundtrip), eliminating duplicate `serde_json::de::SliceRead` visitors, `serde_json::value::de` (`from_value`), and `serde_json::value::ser` (`to_value`) monomorphizations across all production binaries.
+- **Wave-State Peak-RAM & Daemon Steady-State Optimizations (`maint-core`, `maint-observe`, `maint-remediate`, `maintd-user`)**:
+  - Rewrote `dedup::save_edge_cache` into a two-pointer streaming merge directly into a 64 KiB `BufWriter` temp file, cutting transient peak RAM at 250k entries from ~84 MB to ~64 KiB.
+  - Converted `RollingStore::for_each_nonempty_jsonl_line` to 64 KiB streaming `BufReader` (halving `read_all` peak RAM), added zero-Vec reverse fold `RollingStore::for_each_tail_until`, and switched `prune_by_age` to in-place `retain`.
+  - Eliminated full-file `Vec<String>` and DOM slurping in `telemetry_digest::aggregator`, `gc::ledger_io`, `gc::analytics`, `logs::helpers::load_spike_rows`, and `log_retention::distill` (bounded `VecDeque` ring for `.gz` tails); added zero-clone `BoundedRing::into_vec_rev()`, zero-alloc ASCII log filter matching, `select_top_k_unstable_by` partial selection, and hoisted loop lowercase normalizations.
+  - Cached `catalog_overrides: Arc<CatalogOverridesDoc>` on `maintd-user` `DaemonRuntimeState` (eliminating 7 `fs::metadata` syscalls & deep clones per proxy poll tick) and switched `CachedSnapshot` / `ConfigDomainFingerprints` fingerprints to zero-clone `Arc<str>`.
+- **Zero-Hardcode Cross-OS Foundation (`maint-core`, `maint-observe`, `maint-ops`, `maint-cli`)**:
+  - Added portable `maint_core::host_user_dirs()` (`HostUserDirs`), made `Policy::{resolved_output_dir, resolved_system_drive}`, `maint_exe_display()`, `init` protected prefixes, and `adapters::expand_adapter_path` (`%LOCALAPPDATA%`) fully platform-aware, replaced backslash `REL_POLICY_*` joins in `pool.rs` with `HomePaths`, and hardened `companion::is_safe_prunable_app_log` against POSIX system roots (`/etc/`, `/usr/`, `/var/log/`, `/bin/`, `/sbin/`, `/lib/`, `/system/`, `/boot/`).
+
 ## [3.9.0] - 2026-12-14
 
 ### Portable `maint-observe` & `maint-bus` Linux CI Unlock (9/16 Linux-Verified Crates) + Zero-Hardcode Core

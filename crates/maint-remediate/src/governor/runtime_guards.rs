@@ -271,6 +271,20 @@ pub(super) fn govern_inference_daemon(
             .filter(|pf| pf.is_file())
             .and_then(|pf| fs::read_to_string(pf).ok())
             .and_then(|s| s.trim().parse::<u32>().ok());
+        let proc_names_lower: Vec<String> = ig
+            .process_names
+            .iter()
+            .map(|p| p.trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty())
+            .collect();
+        let mcp_tokens_lower: Vec<String> = ig
+            .mcp_process_tokens
+            .iter()
+            .map(|t| t.trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty())
+            .collect();
+        let ep_port_pair = maint_win32::parse_loopback_http_port(&endpoint)
+            .map(|p| (format!(":{p}"), p.to_string()));
         let srv_proc = (0..procs.len()).find(|&i| {
             let priv_mb = f64::from(procs.private_kb[i]) / 1024.0;
             if priv_mb < ig.unloaded_bloat_exit_priv_mb {
@@ -281,10 +295,9 @@ pub(super) fn govern_inference_daemon(
                 return pid == rpid;
             }
             let name_lower = procs.names_lower[i].as_str();
-            let cfg_match = ig.process_names.iter().any(|p| {
-                let pl = p.trim().to_ascii_lowercase();
-                !pl.is_empty() && name_lower.contains(&pl)
-            });
+            let cfg_match = proc_names_lower
+                .iter()
+                .any(|pl| name_lower.contains(pl.as_str()));
             if cfg_match
                 || name_lower.contains("llama")
                 || name_lower.contains("embedding")
@@ -294,19 +307,15 @@ pub(super) fn govern_inference_daemon(
                 return true;
             }
             if name_lower == "python" || name_lower == "python.exe" {
-                let ep_port = maint_win32::parse_loopback_http_port(&endpoint);
                 return query_process_command_line(pid).is_some_and(|cmd| {
                     let cl = cmd.to_ascii_lowercase();
                     cl.contains("inference")
                         || cl.contains("embedding")
                         || cl.contains("llama")
                         || cl.contains("uvicorn")
-                        || ig.mcp_process_tokens.iter().any(|t| {
-                            let tl = t.trim().to_ascii_lowercase();
-                            !tl.is_empty() && cl.contains(&tl)
-                        })
-                        || ep_port.is_some_and(|p| {
-                            cl.contains(&format!(":{p}")) || cl.contains(&p.to_string())
+                        || mcp_tokens_lower.iter().any(|tl| cl.contains(tl.as_str()))
+                        || ep_port_pair.as_ref().is_some_and(|(colon_p, plain_p)| {
+                            cl.contains(colon_p.as_str()) || cl.contains(plain_p.as_str())
                         })
                 });
             }
@@ -1144,7 +1153,7 @@ pub(super) fn build_governor_spike_record(inp: &GovernorSpikeInput<'_>) -> Value
         },
         gpu: None,
     };
-    serde_json::to_value(rec).unwrap_or(Value::Null)
+    maint_core::to_json_value(rec).unwrap_or(Value::Null)
 }
 
 /// Evaluate rolling PID private-memory leak slope across recent tracker samples.

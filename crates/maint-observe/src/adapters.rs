@@ -6,7 +6,7 @@ use maint_core::config::{
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-/// Expand an adapter store/rollout path containing `%APPDATA%`, `~/`, or environment variables.
+/// Expand an adapter store/rollout path containing `%APPDATA%`, `%LOCALAPPDATA%`, `~/`, or env vars.
 #[must_use]
 pub fn expand_adapter_path(raw: &str, home: &Path, roam_app: &Path) -> PathBuf {
     let trimmed = raw.trim();
@@ -14,6 +14,13 @@ pub fn expand_adapter_path(raw: &str, home: &Path, roam_app: &Path) -> PathBuf {
         let rep = trimmed
             .replace("%APPDATA%", &roam_app.to_string_lossy())
             .replace("%appdata%", &roam_app.to_string_lossy());
+        return maint_core::expand_home_and_env(&rep, home);
+    }
+    if trimmed.contains("%LOCALAPPDATA%") || trimmed.contains("%localappdata%") {
+        let local_data = maint_core::host_user_dirs().data_dir;
+        let rep = trimmed
+            .replace("%LOCALAPPDATA%", &local_data.to_string_lossy())
+            .replace("%localappdata%", &local_data.to_string_lossy());
         return maint_core::expand_home_and_env(&rep, home);
     }
     maint_core::expand_home_and_env(trimmed, home)
@@ -165,27 +172,11 @@ pub fn resolve_effective_adapters_for_home(
     out
 }
 
-/// Resolve the active platform's `(user_home, user_config_dir)` without cross-OS env fallbacks.
+/// Resolve the active platform's `(user_home, user_config_dir)` via `maint_core::host_user_dirs()`.
 #[must_use]
 pub(crate) fn host_user_and_config_dirs() -> (PathBuf, PathBuf) {
-    #[cfg(windows)]
-    {
-        let home = std::env::var("USERPROFILE")
-            .map(PathBuf::from)
-            .unwrap_or_default();
-        let roam = std::env::var("APPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| home.join("AppData").join("Roaming"));
-        (home, roam)
-    }
-    #[cfg(not(windows))]
-    {
-        let home = std::env::var("HOME").map(PathBuf::from).unwrap_or_default();
-        let config = std::env::var("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| home.join(".config"));
-        (home, config)
-    }
+    let dirs = maint_core::host_user_dirs();
+    (dirs.home, dirs.config_dir)
 }
 
 /// Resolve active agent adapters from `policy.agent_adapters` (or auto-present host catalog).

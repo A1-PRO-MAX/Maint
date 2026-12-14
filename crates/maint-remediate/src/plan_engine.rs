@@ -1200,7 +1200,7 @@ pub fn run_session_lifecycle_op(opts: &SessionLifecyclePlanOpts<'_>) -> Result<V
                 true,
                 |p| opts.policy.is_protected_path(p),
             )?;
-            Ok(serde_json::to_value(receipt)?)
+            Ok(maint_core::to_json_value(receipt)?)
         }
         "restore" => {
             let aid = opts
@@ -1231,7 +1231,7 @@ pub fn run_session_lifecycle_op(opts: &SessionLifecyclePlanOpts<'_>) -> Result<V
             let receipt = restore_cold_session(opts.out_dir, aid, !opts.allow_mut, true, |p| {
                 opts.policy.is_protected_path(p)
             })?;
-            Ok(serde_json::to_value(receipt)?)
+            Ok(maint_core::to_json_value(receipt)?)
         }
         other => Err(MaintError::InvalidConfig(format!(
             "unsupported session lifecycle mode `{other}`"

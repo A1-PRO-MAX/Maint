@@ -491,7 +491,7 @@ fn parse_typed_args<A: DeserializeOwned + Default>(
 
 #[inline]
 fn serialize_tool_result<R: Serialize>(res: R) -> std::result::Result<Value, DispatchErr> {
-    serde_json::to_value(res)
+    maint_core::to_json_value(res)
         .map_err(|e| DispatchErr::Tool(ToolRpcErr::new(map_error_envelope(e.into()))))
 }
 

@@ -56,7 +56,7 @@ struct RawSubagentDescFile {
 
 fn parse_subagent_descriptor_json(path: &Path) -> Option<BrainSubagentDescriptor> {
     let raw = std::fs::read(path).ok()?;
-    let parsed: RawSubagentDescFile = serde_json::from_slice(&raw).ok()?;
+    let parsed: RawSubagentDescFile = maint_core::from_json_bytes(&raw).ok()?;
     let cid = parsed.conversation_id.trim().to_ascii_lowercase();
     if cid.is_empty() {
         return None;

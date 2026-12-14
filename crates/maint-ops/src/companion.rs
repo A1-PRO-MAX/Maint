@@ -524,6 +524,24 @@ fn is_safe_prunable_app_log(path: &Path, main_dir: &Path, out_dir: &Path, policy
     if policy.is_protected_path(path) || maint_core::rules::is_shallow_system_root(path) {
         return false;
     }
+    let raw_norm = path
+        .to_string_lossy()
+        .replace('\\', "/")
+        .to_ascii_lowercase();
+    for posix_sys in [
+        "/etc/",
+        "/usr/",
+        "/var/log/",
+        "/bin/",
+        "/sbin/",
+        "/lib/",
+        "/system/",
+        "/boot/",
+    ] {
+        if raw_norm.starts_with(posix_sys) {
+            return false;
+        }
+    }
     let norm = maint_core::config::normalize_win_path(path).to_ascii_lowercase();
     let sys_drive = policy.resolved_system_drive().to_ascii_lowercase();
     let win_prefix = format!(r"{sys_drive}\windows\");
@@ -837,7 +855,7 @@ pub fn upsert_companion_spec(
         save_third_party_extensions(out_dir, &doc)?;
         storage_path
     } else {
-        let val = serde_json::to_value(&next_admin)?;
+        let val = maint_core::to_json_value(&next_admin)?;
         maint_core::pool::update_policy_local_overlay(main_dir, &[("companion_supervisors", val)])?
             .display()
             .to_string()
@@ -922,7 +940,7 @@ pub fn remove_companion_spec(
     }
     if !user_scope && in_admin {
         next_admin.retain(|c| !c.id.trim().eq_ignore_ascii_case(target));
-        let val = serde_json::to_value(&next_admin)?;
+        let val = maint_core::to_json_value(&next_admin)?;
         let lp = maint_core::pool::update_policy_local_overlay(
             main_dir,
             &[("companion_supervisors", val)],
@@ -974,7 +992,7 @@ pub fn build_topology_report_value(
     let empty_arr = Value::Array(Vec::new());
     let live_companions = user_state.get("companions").unwrap_or(&empty_arr);
     let live_tasks = user_state.get("monitoredTasks").unwrap_or(&empty_arr);
-    Ok(serde_json::to_value(TopologyReport {
+    Ok(maint_core::to_json_value(TopologyReport {
         ok: true,
         dag: &dag,
         node_count: dag.nodes.len(),

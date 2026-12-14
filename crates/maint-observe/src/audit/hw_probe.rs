@@ -821,5 +821,5 @@ pub(super) fn build_m6_value(
             high_priority_standby_gb: ml.high_priority_standby_gb,
         }),
     };
-    serde_json::to_value(m6).unwrap_or(Value::Null)
+    maint_core::to_json_value(m6).unwrap_or(Value::Null)
 }

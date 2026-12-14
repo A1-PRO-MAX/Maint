@@ -327,63 +327,138 @@ fn load_edge_cache(dir: Option<&Path>) -> EdgeCacheIndex {
     EdgeCacheIndex::from_records(records)
 }
 
+/// Two-pointer sorted merge over `existing` (already sorted by `load_edge_cache`) and `updates`
+/// (`updates` wins on equal `path_hash128`), streaming zero-copy references to `on_rec`.
+fn for_each_merged_edge_record<'a>(
+    existing: &'a [EdgeCacheRecord],
+    updates: &'a [EdgeCacheRecord],
+    mut on_rec: impl FnMut(&'a EdgeCacheRecord),
+) {
+    let (mut i, mut j) = (0usize, 0usize);
+    while i < existing.len() && j < updates.len() {
+        match existing[i].path_hash128.cmp(&updates[j].path_hash128) {
+            std::cmp::Ordering::Less => {
+                on_rec(&existing[i]);
+                i += 1;
+            }
+            std::cmp::Ordering::Greater => {
+                on_rec(&updates[j]);
+                j += 1;
+            }
+            std::cmp::Ordering::Equal => {
+                on_rec(&updates[j]);
+                i += 1;
+                j += 1;
+            }
+        }
+    }
+    while i < existing.len() {
+        on_rec(&existing[i]);
+        i += 1;
+    }
+    while j < updates.len() {
+        on_rec(&updates[j]);
+        j += 1;
+    }
+}
+
 fn save_edge_cache(
     dir: Option<&Path>,
-    mut existing: Vec<EdgeCacheRecord>,
-    updates: Vec<EdgeCacheRecord>,
+    existing: Vec<EdgeCacheRecord>,
+    mut updates: Vec<EdgeCacheRecord>,
     live_keys: &FastHashSet<[u8; 16]>,
 ) {
     let Some(d) = dir else {
         return;
     };
-    // Merge updates over existing: reverse existing order is avoided by tagging `existing` with rank 0 and `updates` with rank 1.
-    let mut tagged: Vec<(EdgeCacheRecord, u8)> =
-        Vec::with_capacity(existing.len().saturating_add(updates.len()));
-    for rec in existing.drain(..) {
-        tagged.push((rec, 0));
+    if std::fs::create_dir_all(d).is_err() {
+        return;
     }
-    for rec in updates {
-        tagged.push((rec, 1));
-    }
-    tagged.sort_unstable_by(|a, b| a.0.path_hash128.cmp(&b.0.path_hash128).then(b.1.cmp(&a.1)));
-    tagged.dedup_by(|a, b| a.0.path_hash128 == b.0.path_hash128);
+    // Sort and deduplicate only the delta `updates` (keeping the latest update if duplicated).
+    updates.reverse();
+    updates.sort_by_key(|r| r.path_hash128);
+    updates.dedup_by_key(|r| r.path_hash128);
 
-    let mut merged: Vec<EdgeCacheRecord> = if tagged.len() > EDGE_CACHE_MAX_ENTRIES {
-        let mut live = Vec::with_capacity(EDGE_CACHE_MAX_ENTRIES);
-        let mut stale = Vec::new();
-        for (rec, _) in tagged {
-            if live_keys.contains(&rec.path_hash128) {
-                if live.len() < EDGE_CACHE_MAX_ENTRIES {
-                    live.push(rec);
+    // Pass 1: count merged total & live records without allocating any merged/tagged Vec.
+    let mut total_merged = 0usize;
+    let mut total_live = 0usize;
+    for_each_merged_edge_record(&existing, &updates, |rec| {
+        total_merged += 1;
+        if live_keys.contains(&rec.path_hash128) {
+            total_live += 1;
+        }
+    });
+
+    let need_evict = total_merged > EDGE_CACHE_MAX_ENTRIES;
+    let out_count = total_merged.min(EDGE_CACHE_MAX_ENTRIES);
+    let mut live_budget = total_live.min(EDGE_CACHE_MAX_ENTRIES);
+    let mut stale_budget = out_count.saturating_sub(live_budget);
+
+    // Pass 2: stream header + selected records directly through a 64 KiB BufWriter to a temp file.
+    let target = d.join(EDGE_CACHE_FILE_BLAKE3);
+    let tmp = d.join(format!(
+        "{EDGE_CACHE_FILE_BLAKE3}.{}.tmp",
+        std::process::id()
+    ));
+    let Ok(file) = std::fs::File::create(&tmp) else {
+        return;
+    };
+    let mut w = std::io::BufWriter::with_capacity(64 * 1024, file);
+    let mut header = [0u8; EDGE_CACHE_HEADER_LEN];
+    let ver_bytes = EDGE_CACHE_VERSION_V5.to_le_bytes();
+    let cnt_bytes = (out_count as u64).to_le_bytes();
+    let mut hpos = 0usize;
+    header[hpos..hpos + EDGE_CACHE_MAGIC_V5.len()].copy_from_slice(EDGE_CACHE_MAGIC_V5);
+    hpos += EDGE_CACHE_MAGIC_V5.len();
+    header[hpos..hpos + ver_bytes.len()].copy_from_slice(&ver_bytes);
+    hpos += ver_bytes.len();
+    header[hpos..hpos + cnt_bytes.len()].copy_from_slice(&cnt_bytes);
+    if std::io::Write::write_all(&mut w, &header).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return;
+    }
+
+    let mut write_ok = true;
+    let mut rec_buf = [0u8; EDGE_CACHE_RECORD_LEN];
+    for_each_merged_edge_record(&existing, &updates, |r| {
+        if !write_ok {
+            return;
+        }
+        if need_evict {
+            if live_keys.contains(&r.path_hash128) {
+                if live_budget == 0 {
+                    return;
                 }
+                live_budget -= 1;
             } else {
-                stale.push(rec);
+                if stale_budget == 0 {
+                    return;
+                }
+                stale_budget -= 1;
             }
         }
-        let rem = EDGE_CACHE_MAX_ENTRIES.saturating_sub(live.len());
-        live.extend(stale.into_iter().take(rem));
-        live.sort_unstable_by_key(|r| r.path_hash128);
-        live
-    } else {
-        tagged.into_iter().map(|(r, _)| r).collect()
-    };
+        rec_buf[0..16].copy_from_slice(&r.path_hash128);
+        rec_buf[16..24].copy_from_slice(&r.len.to_le_bytes());
+        rec_buf[24..32].copy_from_slice(&r.mtime_ft.to_le_bytes());
+        rec_buf[32..64].copy_from_slice(&r.edge_blake3);
+        if std::io::Write::write_all(&mut w, &rec_buf).is_err() {
+            write_ok = false;
+        }
+    });
 
-    if merged.len() > EDGE_CACHE_MAX_ENTRIES {
-        merged.truncate(EDGE_CACHE_MAX_ENTRIES);
+    if !write_ok || std::io::Write::flush(&mut w).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return;
     }
-    let mut raw = Vec::with_capacity(EDGE_CACHE_HEADER_LEN + merged.len() * EDGE_CACHE_RECORD_LEN);
-    raw.extend_from_slice(EDGE_CACHE_MAGIC_V5);
-    raw.extend_from_slice(&EDGE_CACHE_VERSION_V5.to_le_bytes());
-    raw.extend_from_slice(&(merged.len() as u64).to_le_bytes());
-    raw.resize(EDGE_CACHE_HEADER_LEN, 0);
-    for r in &merged {
-        raw.extend_from_slice(&r.path_hash128);
-        raw.extend_from_slice(&r.len.to_le_bytes());
-        raw.extend_from_slice(&r.mtime_ft.to_le_bytes());
-        raw.extend_from_slice(&r.edge_blake3);
+    if let Ok(inner) = w.into_inner() {
+        let _ = inner.sync_data();
     }
-    let target = d.join(EDGE_CACHE_FILE_BLAKE3);
-    let _ = maint_core::sync::write_atomic_bytes(&target, &raw);
+    if std::fs::rename(&tmp, &target).is_err() {
+        let _ = std::fs::remove_file(&target);
+        if std::fs::rename(&tmp, &target).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+    }
 }
 
 fn hash_file_stream_blake3(path: &Path, len: u64, attributes: u32) -> std::io::Result<[u8; 32]> {

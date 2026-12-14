@@ -192,26 +192,29 @@ pub fn read_tail_lines(path: &Path, limit: usize) -> Vec<String> {
 }
 
 fn for_each_nonempty_jsonl_line(path: &Path, cb: &mut dyn FnMut(&[u8])) {
-    let Ok(raw) = fs::read(path) else {
+    let Ok(file) = File::open(path) else {
         return;
     };
-    let clean = raw.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&raw);
-    let mut start = 0usize;
-    for nl in memchr::memchr_iter(b'\n', clean) {
-        let line = clean[start..nl]
-            .strip_suffix(b"\r")
-            .unwrap_or(&clean[start..nl]);
-        if !line.iter().all(|b| b.is_ascii_whitespace()) {
-            cb(line);
+    let mut reader = std::io::BufReader::with_capacity(64 * 1024, file);
+    let mut line_buf: Vec<u8> = Vec::with_capacity(512);
+    let mut is_first = true;
+    loop {
+        line_buf.clear();
+        let Ok(n) = std::io::BufRead::read_until(&mut reader, b'\n', &mut line_buf) else {
+            break;
+        };
+        if n == 0 {
+            break;
         }
-        start = nl + 1;
-    }
-    if start < clean.len() {
-        let line = clean[start..]
-            .strip_suffix(b"\r")
-            .unwrap_or(&clean[start..]);
-        if !line.iter().all(|b| b.is_ascii_whitespace()) {
-            cb(line);
+        let mut slice = line_buf.as_slice();
+        if is_first {
+            is_first = false;
+            slice = slice.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(slice);
+        }
+        slice = slice.strip_suffix(b"\n").unwrap_or(slice);
+        slice = slice.strip_suffix(b"\r").unwrap_or(slice);
+        if !slice.iter().all(|b| b.is_ascii_whitespace()) {
+            cb(slice);
         }
     }
 }
@@ -528,7 +531,7 @@ where
     pub fn read_all(&self) -> Vec<T> {
         let mut out = Vec::new();
         for_each_nonempty_jsonl_line(&self.path, &mut |line| {
-            if let Ok(item) = serde_json::from_slice::<T>(line) {
+            if let Ok(item) = crate::from_json_bytes::<T>(line) {
                 out.push(item);
             }
         });
@@ -541,6 +544,30 @@ where
         self.read_tail_until(limit, |_| false)
     }
 
+    /// Stream parsed JSONL rows backwards from EOF in bounded 64 KiB chunks without allocating
+    /// an intermediate `Vec<T>`. Stops when `on_item` returns `true` or `limit` items are visited.
+    pub fn for_each_tail_until<F>(&self, limit: usize, mut on_item: F)
+    where
+        F: FnMut(T) -> bool,
+    {
+        if limit == 0 {
+            return;
+        }
+        let mut visited = 0usize;
+        scan_tail_jsonl_bytes_rev(&self.path, &mut |trimmed| {
+            if let Ok(item) = crate::from_json_bytes::<T>(trimmed) {
+                if on_item(item) {
+                    return true;
+                }
+                visited += 1;
+                if visited >= limit {
+                    return true;
+                }
+            }
+            false
+        });
+    }
+
     /// Scan backwards from EOF in bounded 64 KiB chunks, parsing JSONL rows until `should_stop(&item)` returns `true` or `limit` is reached.
     #[must_use]
     pub fn read_tail_until<F>(&self, limit: usize, mut should_stop: F) -> Vec<T>
@@ -551,16 +578,11 @@ where
             return Vec::new();
         }
         let mut rev_items: Vec<T> = Vec::new();
-        scan_tail_jsonl_bytes_rev(&self.path, &mut |trimmed| {
-            if let Ok(item) = serde_json::from_slice::<T>(trimmed) {
-                if should_stop(&item) {
-                    return true;
-                }
-                rev_items.push(item);
-                if rev_items.len() >= limit {
-                    return true;
-                }
+        self.for_each_tail_until(limit, |item| {
+            if should_stop(&item) {
+                return true;
             }
+            rev_items.push(item);
             false
         });
         rev_items.reverse();
@@ -640,7 +662,7 @@ where
                         let last_slice = trimmed[last_start_rel..]
                             .strip_suffix(b"\r")
                             .unwrap_or(&trimmed[last_start_rel..]);
-                        if let Ok(last) = serde_json::from_slice::<T>(last_slice)
+                        if let Ok(last) = crate::from_json_bytes::<T>(last_slice)
                             && should_replace_last(&last)
                         {
                             let line = serde_json::to_string(item)?;
@@ -717,15 +739,12 @@ where
         if !self.path.is_file() {
             return Ok(0);
         }
-        let items = self.read_all();
+        let mut items = self.read_all();
         let before = items.len();
-        let kept: Vec<T> = items
-            .into_iter()
-            .filter(|it| extract_ts(it).is_none_or(|ts| ts >= cutoff_utc))
-            .collect();
-        let removed = before.saturating_sub(kept.len());
+        items.retain(|it| extract_ts(it).is_none_or(|ts| ts >= cutoff_utc));
+        let removed = before.saturating_sub(items.len());
         if removed > 0 {
-            let _ = self.write_capped(&kept)?;
+            let _ = self.write_capped(&items)?;
         }
         Ok(removed)
     }

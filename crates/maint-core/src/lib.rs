@@ -112,14 +112,15 @@ pub use config_plane::{
     global_config_plane_pool,
 };
 pub use discovery::{
-    MaintHomeResolution, maint_exe_display, resolve_maint_home, resolve_out_dir_from_home,
+    HostUserDirs, MaintHomeResolution, host_user_dirs, maint_exe_display, resolve_maint_home,
+    resolve_out_dir_from_home,
 };
 pub use error::{MaintError, MaintErrorEnvelope, Result};
 pub use exec_ctx::{ExecutionContext, ExposurePolicy, ExposureTier};
 pub use governance_port::{GovernancePolicyDenial, GovernancePolicyPort};
 pub use json_val::{
-    mcp_ro_annotations, rpc_err, rpc_ok, to_pretty_json, val_bool, val_f64, val_i64, val_str,
-    val_str_arr,
+    from_json_bytes, mcp_ro_annotations, rpc_err, rpc_ok, to_json_value, to_pretty_json, val_bool,
+    val_f64, val_i64, val_str, val_str_arr,
 };
 pub use lifecycle::{
     BackoffSchedule, CircuitBreaker, CircuitBreakerPolicyCfg, CircuitStateKind, CircuitTransition,

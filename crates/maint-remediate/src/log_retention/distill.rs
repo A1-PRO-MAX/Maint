@@ -505,20 +505,32 @@ pub fn invoke_maint_log_distill(
                 if sb.len() >= max_bytes.saturating_sub(2048) {
                     break;
                 }
-                let candidate_lines: Vec<String> =
-                    if wf.extension().and_then(|s| s.to_str()) == Some("gz") {
-                        maint_core::logging::read_any_log_lines(&wf).unwrap_or_default()
-                    } else {
-                        read_tail_lines(&wf, tail_lines)
-                    };
-                let mut raw_lines: Vec<String> = candidate_lines
-                    .into_iter()
-                    .filter(|l| {
-                        !l.is_empty()
+                let mut raw_lines: Vec<String> = if wf.extension().and_then(|s| s.to_str())
+                    == Some("gz")
+                {
+                    let mut ring = std::collections::VecDeque::with_capacity(tail_lines.min(1024));
+                    let _ = maint_core::logging::for_each_any_log_line(&wf, |l| {
+                        if !l.is_empty()
                             && !noise_rx.is_match(l.as_bytes())
                             && ext_noise_rx.as_ref().is_none_or(|rx| !rx.is_match(l))
-                    })
-                    .collect();
+                        {
+                            if tail_lines > 0 && ring.len() >= tail_lines {
+                                ring.pop_front();
+                            }
+                            ring.push_back(l.to_owned());
+                        }
+                    });
+                    ring.into_iter().collect()
+                } else {
+                    read_tail_lines(&wf, tail_lines)
+                        .into_iter()
+                        .filter(|l| {
+                            !l.is_empty()
+                                && !noise_rx.is_match(l.as_bytes())
+                                && ext_noise_rx.as_ref().is_none_or(|rx| !rx.is_match(l))
+                        })
+                        .collect()
+                };
                 if raw_lines.len() > tail_lines {
                     raw_lines = raw_lines.split_off(raw_lines.len() - tail_lines);
                 }

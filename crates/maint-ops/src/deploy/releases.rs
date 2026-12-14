@@ -146,7 +146,7 @@ pub(super) fn prepare_release_source_dir(
         }
         .into());
     }
-    let rel_json: Value = serde_json::from_slice(&resp.body)?;
+    let rel_json: Value = maint_core::from_json_bytes(&resp.body)?;
     let assets = rel_json
         .get("assets")
         .and_then(Value::as_array)

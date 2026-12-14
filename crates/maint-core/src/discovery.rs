@@ -106,7 +106,58 @@ pub fn default_user_maint_home() -> PathBuf {
     std::env::temp_dir().join("maint")
 }
 
-/// Resolve output/data root cleanly from override, `policy.output_dir`, or `%LOCALAPPDATA%\Maint` / `<home>\data`.
+/// Platform-neutral standard user directory bundle (`home`, `config_dir`, `data_dir`, `cache_dir`).
+#[derive(Debug, Clone, Default)]
+pub struct HostUserDirs {
+    pub home: PathBuf,
+    pub config_dir: PathBuf,
+    pub data_dir: PathBuf,
+    pub cache_dir: PathBuf,
+}
+
+/// Resolve active platform user directories without hardcoding Windows env vars on non-Windows targets.
+#[must_use]
+pub fn host_user_dirs() -> HostUserDirs {
+    #[cfg(windows)]
+    {
+        let home = std::env::var("USERPROFILE")
+            .map(PathBuf::from)
+            .unwrap_or_default();
+        let config_dir = std::env::var("APPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| home.join("AppData").join("Roaming"));
+        let data_dir = std::env::var("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| home.join("AppData").join("Local"));
+        HostUserDirs {
+            home,
+            config_dir,
+            cache_dir: data_dir.clone(),
+            data_dir,
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let home = std::env::var("HOME").map(PathBuf::from).unwrap_or_default();
+        let config_dir = std::env::var("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| home.join(".config"));
+        let data_dir = std::env::var("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| home.join(".local").join("share"));
+        let cache_dir = std::env::var("XDG_CACHE_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| home.join(".cache"));
+        HostUserDirs {
+            home,
+            config_dir,
+            data_dir,
+            cache_dir,
+        }
+    }
+}
+
+/// Resolve output/data root cleanly from override, `policy.output_dir`, or active platform data dir / `<home>/data`.
 #[must_use]
 pub fn resolve_out_dir_from_home(main_dir: &Path, override_out: Option<&Path>) -> PathBuf {
     if let Some(ov) = override_out {
@@ -115,18 +166,17 @@ pub fn resolve_out_dir_from_home(main_dir: &Path, override_out: Option<&Path>) -
     if let Ok(snap) = crate::pool::global_policy_pool().snapshot_for(main_dir) {
         return snap.policy.resolved_output_dir();
     }
-    if let Ok(localapp) = std::env::var("LOCALAPPDATA")
-        && !localapp.trim().is_empty()
-    {
-        return PathBuf::from(localapp).join("Maint");
+    let user_dirs = host_user_dirs();
+    if !user_dirs.data_dir.as_os_str().is_empty() {
+        return user_dirs.data_dir.join("Maint");
     }
     main_dir.join("data")
 }
 
-/// Return invoked executable path string for hint/action commands instead of hardcoding `C:\Maintenance\bin\maint.exe`.
+/// Return invoked executable path string for hint/action commands using the active platform's `exe_suffix`.
 #[must_use]
 pub fn maint_exe_display() -> String {
     std::env::current_exe()
         .map(|p| p.display().to_string())
-        .unwrap_or_else(|_| catalog::BIN_MAINT_EXE.to_owned())
+        .unwrap_or_else(|_| format!("maint{}", crate::platform_ports().identity.exe_suffix))
 }

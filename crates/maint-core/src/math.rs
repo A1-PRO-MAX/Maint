@@ -284,6 +284,13 @@ impl<T, const N: usize> BoundedRing<T, N> {
         self.buf.front()
     }
 
+    /// Consume the ring buffer in reverse chronological order without cloning elements.
+    #[inline]
+    #[must_use]
+    pub fn into_vec_rev(self) -> Vec<T> {
+        self.buf.into_iter().rev().collect()
+    }
+
     #[inline]
     #[must_use]
     pub fn back(&self) -> Option<&T> {

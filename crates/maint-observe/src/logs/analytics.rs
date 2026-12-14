@@ -276,7 +276,7 @@ pub fn get_maint_log_analytics(
             let cp = row.component.unwrap_or("");
             let ev = row.event.unwrap_or("");
             let msg_raw = row.message.unwrap_or("");
-            if !lv_filters.is_empty() && !lv_filters.contains(&lv.to_ascii_uppercase()) {
+            if !lv_filters.is_empty() && !lv_filters.iter().any(|f| f.eq_ignore_ascii_case(lv)) {
                 return;
             }
             if !cp_filters.is_empty() && !cp_filters.contains(cp) {
@@ -287,7 +287,11 @@ pub fn get_maint_log_analytics(
                 Some(d) => std::borrow::Cow::Borrowed(d),
                 None => std::borrow::Cow::Borrowed(anomaly_domain(cp, red_msg_cow.as_ref())),
             };
-            if !dm_filters.is_empty() && !dm_filters.contains(&dom.to_ascii_uppercase()) {
+            if !dm_filters.is_empty()
+                && !dm_filters
+                    .iter()
+                    .any(|f| f.eq_ignore_ascii_case(dom.as_ref()))
+            {
                 return;
             }
             let src_scope = row
@@ -481,8 +485,7 @@ pub fn get_maint_log_analytics(
         })
         .collect();
 
-    let mut latest_warn_errs: Vec<RecentWarnErr> = warn_err.iter().cloned().collect();
-    latest_warn_errs.reverse();
+    let latest_warn_errs: Vec<RecentWarnErr> = warn_err.into_vec_rev();
 
     let uniq_clusters_count = cluster_map.len();
     let cluster_top =

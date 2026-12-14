@@ -8,7 +8,7 @@ use crate::shared::{val_f64, val_str};
 use maint_core::config::{AutoGcCfg, DEFAULT_WATERMARK_YELLOW_GB, Policy};
 use maint_core::discovery::maint_exe_display;
 use maint_core::error::Result;
-use maint_core::logging::{parse_utc_datetime as parse_utc_flex, read_any_log_lines};
+use maint_core::logging::parse_utc_datetime as parse_utc_flex;
 use maint_core::math::round_n;
 use maint_core::{TimeDelta, UtcTimestamp};
 use serde_json::Value;
@@ -134,22 +134,28 @@ pub fn get_maint_gc_analytics(
             add_vol_snap(&e.ts, c_v, r_v);
         }
     }
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct VolSnapLine<'a> {
+        #[serde(default)]
+        ts: &'a str,
+        #[serde(default)]
+        system_free_gb: Option<f64>,
+        #[serde(default)]
+        dev_free_gb: Option<f64>,
+    }
     for path in [outp.history_metrics(), outp.runtime_trend()] {
-        if let Ok(lines) = read_any_log_lines(&path) {
-            for ln in lines {
-                let Ok(jo) = serde_json::from_str::<Value>(&ln) else {
-                    continue;
-                };
-                let Some(ts_s) = val_str(&jo, "ts") else {
-                    continue;
-                };
-                let cf = val_f64(&jo, "systemFreeGb");
-                let rf = val_f64(&jo, "devFreeGb");
-                if cf.is_some() || rf.is_some() {
-                    add_vol_snap(&ts_s, cf, rf);
-                }
+        let _ = maint_core::logging::for_each_any_log_line(&path, |ln| {
+            if !ln.contains("systemFreeGb") && !ln.contains("devFreeGb") {
+                return;
             }
-        }
+            let Ok(row) = serde_json::from_str::<VolSnapLine<'_>>(ln) else {
+                return;
+            };
+            if !row.ts.is_empty() && (row.system_free_gb.is_some() || row.dev_free_gb.is_some()) {
+                add_vol_snap(row.ts, row.system_free_gb, row.dev_free_gb);
+            }
+        });
     }
 
     let live_c = pal_drive_free_gb(&sys_drv);

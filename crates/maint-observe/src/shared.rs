@@ -505,7 +505,7 @@ pub fn probe_inference_health(
     if !(200..300).contains(&resp.status) {
         return Err(InferenceProbeError::HttpStatus(resp.status));
     }
-    serde_json::from_slice::<Value>(&resp.body).map_err(|_| InferenceProbeError::InvalidJson)
+    maint_core::from_json_bytes::<Value>(&resp.body).map_err(|_| InferenceProbeError::InvalidJson)
 }
 
 #[derive(Debug, Clone, Serialize)]

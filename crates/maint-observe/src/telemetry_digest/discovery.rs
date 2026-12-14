@@ -217,5 +217,5 @@ pub fn build_open_bus_discovery_payload(
         },
         routes,
     };
-    serde_json::to_value(payload).unwrap_or(Value::Null)
+    maint_core::to_json_value(payload).unwrap_or(Value::Null)
 }

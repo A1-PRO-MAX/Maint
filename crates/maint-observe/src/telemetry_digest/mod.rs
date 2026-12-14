@@ -360,7 +360,7 @@ mod tests {
                 history_jsonl: "hist.jsonl".to_owned(),
             },
         };
-        let v = serde_json::to_value(&sample).unwrap_or(serde_json::Value::Null);
+        let v = maint_core::to_json_value(&sample).unwrap_or(serde_json::Value::Null);
         let check_required = |obj: &serde_json::Value, req_ptr: &str| {
             let req = schema
                 .pointer(req_ptr)
@@ -437,13 +437,13 @@ mod tests {
                 delta_highlights: vec!["ok".to_owned()],
             },
         };
-        let ce_val = serde_json::to_value(&ce).unwrap_or(serde_json::Value::Null);
+        let ce_val = maint_core::to_json_value(&ce).unwrap_or(serde_json::Value::Null);
         check_required(&ce_val, "/$defs/TelemetryCloudEventV1/required");
         if let Some(ce_data) = ce_val.get("data") {
             check_required(ce_data, "/$defs/TelemetryCloudEventDataV1/required");
         }
         let lh = crate::logs::LogHealthSnapshot::default();
-        let lh_val = serde_json::to_value(&lh).unwrap_or(serde_json::Value::Null);
+        let lh_val = maint_core::to_json_value(&lh).unwrap_or(serde_json::Value::Null);
         check_required(&lh_val, "/$defs/LogHealthV1/required");
         if let Some(rm) = lh_val.get("runtimeMetrics") {
             check_required(rm, "/$defs/LogHealthV1/properties/runtimeMetrics/required");

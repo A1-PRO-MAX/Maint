@@ -190,7 +190,7 @@ pub(crate) fn handle_maint_extensions(
                 true,
                 false,
             )?;
-            Ok(serde_json::to_value(rep).map_err(MaintError::from)?)
+            Ok(maint_core::to_json_value(rep).map_err(MaintError::from)?)
         }
         "topology" => {
             crate::companion::build_topology_report_value(main_dir, out_dir, &current_pol)
@@ -210,7 +210,7 @@ pub(crate) fn handle_maint_extensions(
                 id_raw,
                 eff_dry,
             )?;
-            Ok(serde_json::to_value(rep).map_err(MaintError::from)?)
+            Ok(maint_core::to_json_value(rep).map_err(MaintError::from)?)
         }
         "companion_logs" => {
             let rep = crate::companion::execute_companion_report(
@@ -227,7 +227,7 @@ pub(crate) fn handle_maint_extensions(
                 true,
                 false,
             )?;
-            Ok(serde_json::to_value(rep).map_err(MaintError::from)?)
+            Ok(maint_core::to_json_value(rep).map_err(MaintError::from)?)
         }
         "pause_companion" | "resume_companion" => {
             let eff_dry = mut_eff_dry(parsed.dry_run, parsed.approve, default_dry_run);
@@ -253,7 +253,7 @@ pub(crate) fn handle_maint_extensions(
                     eff_dry,
                 )?
             };
-            Ok(serde_json::to_value(rep).map_err(MaintError::from)?)
+            Ok(maint_core::to_json_value(rep).map_err(MaintError::from)?)
         }
         "sync_companion" | "stop_companion" => {
             let eff_dry = mut_eff_dry(parsed.dry_run, parsed.approve, default_dry_run);
@@ -275,7 +275,7 @@ pub(crate) fn handle_maint_extensions(
                 eff_dry,
                 approve,
             )?;
-            Ok(serde_json::to_value(rep).map_err(MaintError::from)?)
+            Ok(maint_core::to_json_value(rep).map_err(MaintError::from)?)
         }
         "upsert_companion" if parsed.user_scope.unwrap_or(false) => {
             let eff_dry = mut_eff_dry(parsed.dry_run, parsed.approve, default_dry_run);
@@ -292,7 +292,7 @@ pub(crate) fn handle_maint_extensions(
                 true,
                 eff_dry,
             )?;
-            Ok(serde_json::to_value(rep).map_err(MaintError::from)?)
+            Ok(maint_core::to_json_value(rep).map_err(MaintError::from)?)
         }
         "remove_companion" if parsed.user_scope.unwrap_or(false) => {
             let eff_dry = mut_eff_dry(parsed.dry_run, parsed.approve, default_dry_run);
@@ -307,7 +307,7 @@ pub(crate) fn handle_maint_extensions(
                 true,
                 eff_dry,
             )?;
-            Ok(serde_json::to_value(rep).map_err(MaintError::from)?)
+            Ok(maint_core::to_json_value(rep).map_err(MaintError::from)?)
         }
         "discover_optional" => {
             let discovered = discover_suggested_extensions(
@@ -586,7 +586,7 @@ fn handle_mutate_extensions(
                 let next: TelemetryDigestCfg =
                     merge_typed_component(&cur_obs.telemetry_digest, cfg_val, merge_objects)?;
                 next.validate()?;
-                let td_val = serde_json::to_value(&next).map_err(MaintError::from)?;
+                let td_val = maint_core::to_json_value(&next).map_err(MaintError::from)?;
                 let mutated = !dry_run && approve;
                 if mutated {
                     let lp_base = maint_core::HomePaths::new(main_dir).logging_policy();
@@ -636,7 +636,8 @@ fn handle_mutate_extensions(
             }
             overlay_patches.push((
                 "session_governance",
-                serde_json::to_value(&simulated.session_governance).map_err(MaintError::from)?,
+                maint_core::to_json_value(&simulated.session_governance)
+                    .map_err(MaintError::from)?,
             ));
         }
         "set_session_lifecycle" => {
@@ -653,7 +654,8 @@ fn handle_mutate_extensions(
             apply_session_policy_patch(&mut simulated.session_governance, patch, merge_objects)?;
             overlay_patches.push((
                 "session_governance",
-                serde_json::to_value(&simulated.session_governance).map_err(MaintError::from)?,
+                maint_core::to_json_value(&simulated.session_governance)
+                    .map_err(MaintError::from)?,
             ));
         }
         "set_subagent_gc" => {
@@ -676,7 +678,8 @@ fn handle_mutate_extensions(
             simulated.session_governance.subagent_gc = next;
             overlay_patches.push((
                 "session_governance",
-                serde_json::to_value(&simulated.session_governance).map_err(MaintError::from)?,
+                maint_core::to_json_value(&simulated.session_governance)
+                    .map_err(MaintError::from)?,
             ));
         }
         "upsert_adapter_rule" => {
@@ -735,7 +738,7 @@ fn apply_list_extension_mutation(
             simulated.agent_adapters.push(spec);
             overlay_patches.push((
                 "agent_adapters",
-                serde_json::to_value(&simulated.agent_adapters).map_err(MaintError::from)?,
+                maint_core::to_json_value(&simulated.agent_adapters).map_err(MaintError::from)?,
             ));
         }
         "toggle_adapter" => {
@@ -761,7 +764,7 @@ fn apply_list_extension_mutation(
             }
             overlay_patches.push((
                 "agent_adapters",
-                serde_json::to_value(&simulated.agent_adapters).map_err(MaintError::from)?,
+                maint_core::to_json_value(&simulated.agent_adapters).map_err(MaintError::from)?,
             ));
         }
         "remove_adapter" => {
@@ -774,7 +777,7 @@ fn apply_list_extension_mutation(
                 .retain(|a| !a.id.eq_ignore_ascii_case(id));
             overlay_patches.push((
                 "agent_adapters",
-                serde_json::to_value(&simulated.agent_adapters).map_err(MaintError::from)?,
+                maint_core::to_json_value(&simulated.agent_adapters).map_err(MaintError::from)?,
             ));
         }
         "upsert_custom_measure" => {
@@ -789,7 +792,7 @@ fn apply_list_extension_mutation(
             simulated.custom_measures.push(spec);
             overlay_patches.push((
                 "custom_measures",
-                serde_json::to_value(&simulated.custom_measures).map_err(MaintError::from)?,
+                maint_core::to_json_value(&simulated.custom_measures).map_err(MaintError::from)?,
             ));
         }
         "toggle_custom_measure" => {
@@ -815,7 +818,7 @@ fn apply_list_extension_mutation(
             }
             overlay_patches.push((
                 "custom_measures",
-                serde_json::to_value(&simulated.custom_measures).map_err(MaintError::from)?,
+                maint_core::to_json_value(&simulated.custom_measures).map_err(MaintError::from)?,
             ));
         }
         "remove_custom_measure" => {
@@ -828,7 +831,7 @@ fn apply_list_extension_mutation(
                 .retain(|m| !m.id.eq_ignore_ascii_case(id));
             overlay_patches.push((
                 "custom_measures",
-                serde_json::to_value(&simulated.custom_measures).map_err(MaintError::from)?,
+                maint_core::to_json_value(&simulated.custom_measures).map_err(MaintError::from)?,
             ));
         }
         "upsert_custom_marker" => {
@@ -849,7 +852,7 @@ fn apply_list_extension_mutation(
             simulated.custom_project_markers.push(spec);
             overlay_patches.push((
                 "custom_project_markers",
-                serde_json::to_value(&simulated.custom_project_markers)
+                maint_core::to_json_value(&simulated.custom_project_markers)
                     .map_err(MaintError::from)?,
             ));
         }
@@ -864,7 +867,7 @@ fn apply_list_extension_mutation(
             });
             overlay_patches.push((
                 "custom_project_markers",
-                serde_json::to_value(&simulated.custom_project_markers)
+                maint_core::to_json_value(&simulated.custom_project_markers)
                     .map_err(MaintError::from)?,
             ));
         }
@@ -880,7 +883,8 @@ fn apply_list_extension_mutation(
             simulated.companion_supervisors.push(spec);
             overlay_patches.push((
                 "companion_supervisors",
-                serde_json::to_value(&simulated.companion_supervisors).map_err(MaintError::from)?,
+                maint_core::to_json_value(&simulated.companion_supervisors)
+                    .map_err(MaintError::from)?,
             ));
         }
         "remove_companion" => {
@@ -892,7 +896,8 @@ fn apply_list_extension_mutation(
                 .retain(|c| !c.id.eq_ignore_ascii_case(id_raw));
             overlay_patches.push((
                 "companion_supervisors",
-                serde_json::to_value(&simulated.companion_supervisors).map_err(MaintError::from)?,
+                maint_core::to_json_value(&simulated.companion_supervisors)
+                    .map_err(MaintError::from)?,
             ));
         }
         _ => {}
@@ -920,7 +925,7 @@ fn apply_component_policy_mutation(
                 merge_typed_component(&simulated.memory_bridge, cfg_val, merge_objects)?;
             overlay_patches.push((
                 "memory_bridge",
-                serde_json::to_value(&simulated.memory_bridge).map_err(MaintError::from)?,
+                maint_core::to_json_value(&simulated.memory_bridge).map_err(MaintError::from)?,
             ));
         }
         "context_governance" => {
@@ -928,7 +933,8 @@ fn apply_component_policy_mutation(
                 merge_typed_component(&simulated.context_governance, cfg_val, merge_objects)?;
             overlay_patches.push((
                 "context_governance",
-                serde_json::to_value(&simulated.context_governance).map_err(MaintError::from)?,
+                maint_core::to_json_value(&simulated.context_governance)
+                    .map_err(MaintError::from)?,
             ));
         }
         "inference_governance" => {
@@ -936,7 +942,8 @@ fn apply_component_policy_mutation(
                 merge_typed_component(&simulated.inference_governance, cfg_val, merge_objects)?;
             overlay_patches.push((
                 "inference_governance",
-                serde_json::to_value(&simulated.inference_governance).map_err(MaintError::from)?,
+                maint_core::to_json_value(&simulated.inference_governance)
+                    .map_err(MaintError::from)?,
             ));
         }
         "session_governance" => {
@@ -944,7 +951,8 @@ fn apply_component_policy_mutation(
                 merge_typed_component(&simulated.session_governance, cfg_val, merge_objects)?;
             overlay_patches.push((
                 "session_governance",
-                serde_json::to_value(&simulated.session_governance).map_err(MaintError::from)?,
+                maint_core::to_json_value(&simulated.session_governance)
+                    .map_err(MaintError::from)?,
             ));
         }
         "session_auto_lifecycle" => {
@@ -955,7 +963,8 @@ fn apply_component_policy_mutation(
             )?;
             overlay_patches.push((
                 "session_governance",
-                serde_json::to_value(&simulated.session_governance).map_err(MaintError::from)?,
+                maint_core::to_json_value(&simulated.session_governance)
+                    .map_err(MaintError::from)?,
             ));
         }
         "subagent_gc" => {
@@ -966,7 +975,8 @@ fn apply_component_policy_mutation(
             )?;
             overlay_patches.push((
                 "session_governance",
-                serde_json::to_value(&simulated.session_governance).map_err(MaintError::from)?,
+                maint_core::to_json_value(&simulated.session_governance)
+                    .map_err(MaintError::from)?,
             ));
         }
         "agent_storage_governance" => {
@@ -974,7 +984,7 @@ fn apply_component_policy_mutation(
                 merge_typed_component(&simulated.agent_storage_governance, cfg_val, merge_objects)?;
             overlay_patches.push((
                 "agent_storage_governance",
-                serde_json::to_value(&simulated.agent_storage_governance)
+                maint_core::to_json_value(&simulated.agent_storage_governance)
                     .map_err(MaintError::from)?,
             ));
         }
@@ -1002,7 +1012,7 @@ fn apply_component_policy_mutation(
                 simulated.custom_project_markers = maint_core::config::parse_json_value(m)?;
                 overlay_patches.push((
                     "custom_project_markers",
-                    serde_json::to_value(&simulated.custom_project_markers)
+                    maint_core::to_json_value(&simulated.custom_project_markers)
                         .map_err(MaintError::from)?,
                 ));
             }
@@ -1011,7 +1021,7 @@ fn apply_component_policy_mutation(
                     maint_core::config::parse_json_value(v)?;
                 overlay_patches.push((
                     "blindspot_vendor_safelist_extra",
-                    serde_json::to_value(&simulated.blindspot_vendor_safelist_extra)
+                    maint_core::to_json_value(&simulated.blindspot_vendor_safelist_extra)
                         .map_err(MaintError::from)?,
                 ));
             }
@@ -1019,7 +1029,7 @@ fn apply_component_policy_mutation(
                 simulated.dev_drive_skip_dirs_extra = maint_core::config::parse_json_value(d)?;
                 overlay_patches.push((
                     "dev_drive_skip_dirs_extra",
-                    serde_json::to_value(&simulated.dev_drive_skip_dirs_extra)
+                    maint_core::to_json_value(&simulated.dev_drive_skip_dirs_extra)
                         .map_err(MaintError::from)?,
                 ));
             }
@@ -1027,7 +1037,7 @@ fn apply_component_policy_mutation(
                 simulated.mcp.extensions_exposure = e.to_owned();
                 overlay_patches.push((
                     "mcp",
-                    serde_json::to_value(&simulated.mcp).map_err(MaintError::from)?,
+                    maint_core::to_json_value(&simulated.mcp).map_err(MaintError::from)?,
                 ));
             }
         }
@@ -1138,7 +1148,7 @@ fn apply_upsert_adapter_rule(
         .insert(canonical_id, entry);
     overlay_patches.push((
         "session_governance",
-        serde_json::to_value(&simulated.session_governance).map_err(MaintError::from)?,
+        maint_core::to_json_value(&simulated.session_governance).map_err(MaintError::from)?,
     ));
     Ok(())
 }
@@ -1202,7 +1212,7 @@ fn apply_remove_adapter_rule(
     }
     overlay_patches.push((
         "session_governance",
-        serde_json::to_value(&simulated.session_governance).map_err(MaintError::from)?,
+        maint_core::to_json_value(&simulated.session_governance).map_err(MaintError::from)?,
     ));
     Ok(())
 }

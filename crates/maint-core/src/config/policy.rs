@@ -1051,29 +1051,63 @@ impl Policy {
 
     #[must_use]
     pub fn resolved_output_dir(&self) -> PathBuf {
-        let raw = if self.output_dir.trim().is_empty() {
-            DEFAULT_OUT_DIR
-        } else {
-            &self.output_dir
-        };
-        PathBuf::from(expand_env_vars(raw))
+        if self.output_dir.trim().is_empty() {
+            #[cfg(windows)]
+            {
+                return PathBuf::from(expand_env_vars(DEFAULT_OUT_DIR));
+            }
+            #[cfg(not(windows))]
+            {
+                let d = crate::discovery::host_user_dirs().data_dir;
+                if !d.as_os_str().is_empty() {
+                    return d.join("maint");
+                }
+                return std::env::temp_dir().join("maint");
+            }
+        }
+        PathBuf::from(expand_env_vars(&self.output_dir))
     }
 
-    /// Resolve system drive prefix (`"C:"`) from `policy.system_drive` or `%SystemDrive%`.
+    /// Resolve system root/drive prefix (`"C:"` on Windows, `"/"` on POSIX, or custom OS scheme).
     #[must_use]
     pub fn resolved_system_drive(&self) -> String {
         let raw = if !self.system_drive.trim().is_empty() {
             expand_env_vars(self.system_drive.trim())
         } else {
-            std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_owned())
+            #[cfg(windows)]
+            {
+                std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_owned())
+            }
+            #[cfg(not(windows))]
+            {
+                "/".to_owned()
+            }
         };
-        let cleaned = raw.trim().trim_end_matches(['\\', '/']);
+        let t = raw.trim();
+        if t == "/" {
+            return "/".to_owned();
+        }
+        if let Some((scheme, _)) = t.split_once("://")
+            && !scheme.is_empty()
+        {
+            return format!("{scheme}://");
+        }
+        let cleaned = t.trim_end_matches(['\\', '/']);
         if cleaned.len() == 1 && cleaned.as_bytes()[0].is_ascii_alphabetic() {
             format!("{}:", cleaned.to_ascii_uppercase())
         } else if cleaned.len() >= 2 && cleaned.as_bytes()[1] == b':' {
             format!("{}:", (cleaned.as_bytes()[0] as char).to_ascii_uppercase())
+        } else if t.starts_with('/') {
+            "/".to_owned()
         } else {
-            "C:".to_owned()
+            #[cfg(windows)]
+            {
+                "C:".to_owned()
+            }
+            #[cfg(not(windows))]
+            {
+                "/".to_owned()
+            }
         }
     }
 

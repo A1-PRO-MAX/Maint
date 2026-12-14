@@ -790,7 +790,10 @@ pub fn apply_discovered_extensions_to_local_overlay(
                 merged.push(cand.clone());
             }
         }
-        root_obj.insert("agent_adapters".to_owned(), serde_json::to_value(merged)?);
+        root_obj.insert(
+            "agent_adapters".to_owned(),
+            maint_core::to_json_value(merged)?,
+        );
         changed = true;
     }
 
@@ -801,7 +804,10 @@ pub fn apply_discovered_extensions_to_local_overlay(
             fams.entry(k.clone()).or_insert_with(|| v.clone());
         }
         if force || fams.len() > before {
-            root_obj.insert("process_families".to_owned(), serde_json::to_value(fams)?);
+            root_obj.insert(
+                "process_families".to_owned(),
+                maint_core::to_json_value(fams)?,
+            );
             changed = true;
         }
     }
@@ -852,7 +858,10 @@ pub fn apply_discovered_extensions_to_local_overlay(
             cg_changed = true;
         }
         if cg_changed {
-            root_obj.insert("context_governance".to_owned(), serde_json::to_value(cg)?);
+            root_obj.insert(
+                "context_governance".to_owned(),
+                maint_core::to_json_value(cg)?,
+            );
             changed = true;
         }
     }
@@ -880,7 +889,7 @@ pub fn apply_discovered_extensions_to_local_overlay(
             if mb.kind.trim().is_empty() {
                 mb.kind = "generic".to_owned();
             }
-            root_obj.insert("memory_bridge".to_owned(), serde_json::to_value(mb)?);
+            root_obj.insert("memory_bridge".to_owned(), maint_core::to_json_value(mb)?);
             changed = true;
         }
     }
@@ -892,7 +901,10 @@ pub fn apply_discovered_extensions_to_local_overlay(
             .unwrap_or_else(|| current_pol.inference_governance.clone());
         if force || ig.cache_db_path.trim().is_empty() {
             ig.cache_db_path = cdb.clone();
-            root_obj.insert("inference_governance".to_owned(), serde_json::to_value(ig)?);
+            root_obj.insert(
+                "inference_governance".to_owned(),
+                maint_core::to_json_value(ig)?,
+            );
             changed = true;
         }
     }
@@ -914,7 +926,7 @@ pub fn apply_discovered_extensions_to_local_overlay(
             }
         }
         if force || wg.ignored_daemon_args_patterns.len() > before_len {
-            root_obj.insert("wsl_governor".to_owned(), serde_json::to_value(wg)?);
+            root_obj.insert("wsl_governor".to_owned(), maint_core::to_json_value(wg)?);
             changed = true;
         }
     }

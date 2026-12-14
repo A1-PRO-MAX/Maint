@@ -104,7 +104,7 @@ pub(super) fn run_verify_prod_out_of_process(
         }
         cmd.args(["--format", "json"]);
         if let Ok(out) = cmd.output() {
-            if let Ok(rep) = serde_json::from_slice::<VerifyProdReport>(&out.stdout)
+            if let Ok(rep) = maint_core::from_json_bytes::<VerifyProdReport>(&out.stdout)
                 && !rep.home.trim().is_empty()
             {
                 return Ok(rep);

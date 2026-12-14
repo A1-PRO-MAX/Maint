@@ -32,7 +32,6 @@ use maint_ops::services::remediate_api::sessions_pipeline::{
 use maint_ops::services::{HostOpsRuntime, ObserveService};
 use serde_json::{Value, json};
 use std::fs;
-use std::path::PathBuf;
 
 struct InitCliOpts<'a> {
     main_dir: &'a std::path::Path,
@@ -135,7 +134,7 @@ pub(crate) fn run_cli(cli: Box<Cli>) -> anyhow::Result<i32> {
     let home_res = resolve_maint_home(cli.main_dir.as_deref(), exe_p.as_deref());
     let main_dir = &home_res.main_dir;
     let out_dir = resolve_out_dir_from_home(main_dir, cli.out_dir.as_deref());
-    let home = PathBuf::from(std::env::var("USERPROFILE").unwrap_or_default());
+    let home = maint_core::host_user_dirs().home;
     let g_fmt = cli.format;
     let g_agent = cli.agent_summary;
     let g_stream = cli.stream;
@@ -245,7 +244,7 @@ pub(crate) fn run_cli(cli: Box<Cli>) -> anyhow::Result<i32> {
             };
             let eff_dry = g_dry || !g_approve;
             let rep = purge_expired_plan_quarantines(&out_dir, ttl_days, eff_dry)?;
-            print_value(&serde_json::to_value(rep)?, out_fmt)?;
+            print_value(&maint_core::to_json_value(rep)?, out_fmt)?;
             Ok(0)
         }
         Cmd::Apply { plan } => {
@@ -569,9 +568,9 @@ fn run_digest_cli(opts: DigestCliOpts<'_>) -> anyhow::Result<i32> {
     }
     if matches!(g_fmt, Some(CliOutputFormat::Json | CliOutputFormat::Jsonl)) {
         if let Some(po) = push_outcome {
-            let mut val = serde_json::to_value(&built.digest)?;
+            let mut val = maint_core::to_json_value(&built.digest)?;
             if let Some(obj) = val.as_object_mut() {
-                obj.insert("pushOutcome".to_owned(), serde_json::to_value(po)?);
+                obj.insert("pushOutcome".to_owned(), maint_core::to_json_value(po)?);
             }
             print_value(&val, g_fmt)?;
         } else {
@@ -582,7 +581,7 @@ fn run_digest_cli(opts: DigestCliOpts<'_>) -> anyhow::Result<i32> {
         if let Some(po) = push_outcome
             && let Some(obj) = summary.as_object_mut()
         {
-            obj.insert("pushOutcome".to_owned(), serde_json::to_value(po)?);
+            obj.insert("pushOutcome".to_owned(), maint_core::to_json_value(po)?);
         }
         print_value(&summary, Some(g_fmt.unwrap_or(CliOutputFormat::Jsonl)))?;
     } else {

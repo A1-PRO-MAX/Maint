@@ -14,7 +14,7 @@ struct OkEnvelope<'a, T: ?Sized + Serialize> {
 
 #[inline]
 fn serialize_ok_envelope<T: ?Sized + Serialize>(body: &T) -> Result<Value> {
-    Ok(serde_json::to_value(OkEnvelope { ok: true, body })?)
+    Ok(maint_core::to_json_value(OkEnvelope { ok: true, body })?)
 }
 use std::io::Read as _;
 use std::path::Path;
@@ -451,7 +451,7 @@ fn query_logs_section(
             "externalAnomalies": an.external_anomalies.into_iter().take(limit).collect::<Vec<_>>(),
         }),
         "all" => {
-            let mut val = serde_json::to_value(an)?;
+            let mut val = maint_core::to_json_value(an)?;
             if let Some(m) = val.as_object_mut() {
                 m.insert("ok".to_owned(), json!(true));
                 m.insert("configGenerations".to_owned(), json!(cfg_gens));

@@ -292,7 +292,7 @@ pub(crate) fn tick_probes_and_telemetry(
             for transition in transitions.into_iter().flatten() {
                 let event = transition.event();
                 let level = transition.level();
-                let data = serde_json::to_value(target).ok();
+                let data = maint_core::to_json_value(target).ok();
                 let message = format!("event={event} target={}", target.id());
                 append_user_log_cfg(
                     &st.tz_log,

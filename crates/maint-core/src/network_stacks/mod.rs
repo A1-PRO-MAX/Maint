@@ -1176,7 +1176,7 @@ pub fn save_admin_network_stacks_local(
     validate_network_stacks_doc(doc, false)?;
     let hp = crate::config::HomePaths::new(main_dir);
     let base_p = hp.network();
-    let val = serde_json::to_value(doc)?;
+    let val = crate::to_json_value(doc)?;
     let local_p = crate::pool::update_config_local_overlay(&base_p, &[("/stacks", val)], false)?;
     crate::config_plane::global_config_plane_pool().invalidate(main_dir);
     Ok(local_p)

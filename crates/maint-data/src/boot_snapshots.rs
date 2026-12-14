@@ -273,7 +273,7 @@ pub fn save_boot_snapshot_entry(
                 }
             });
             if let Some(ent) = new_entry
-                && let Ok(parsed) = serde_json::from_value::<BootSnapshotRow>(ent.clone())
+                && let Ok(parsed) = maint_core::config::parse_json_value::<BootSnapshotRow>(ent)
             {
                 insert_row(parsed);
             }

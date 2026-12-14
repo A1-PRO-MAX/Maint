@@ -1,7 +1,7 @@
 use super::types::GcLedgerEvent;
 use maint_core::UtcTimestamp;
 use maint_core::error::Result;
-use maint_core::logging::{parse_utc_datetime as parse_utc_flex, read_any_log_lines};
+use maint_core::logging::parse_utc_datetime as parse_utc_flex;
 use maint_core::math::round_n;
 use maint_core::sync::named_mutex_key;
 use std::collections::BTreeMap;
@@ -262,15 +262,17 @@ pub fn write_maint_gc_event(
 
 pub fn read_maint_gc_ledger(out_dir: &Path) -> Vec<super::types::GcLedgerEvent> {
     let lp = gc_ledger_path(out_dir);
-    let Ok(lines) = read_any_log_lines(&lp) else {
-        return Vec::new();
-    };
-    let mut rows: Vec<super::types::GcLedgerEvent> = lines
-        .into_iter()
-        .filter(|l| !l.trim().is_empty())
-        .filter_map(|l| serde_json::from_str::<super::types::GcLedgerEvent>(&l).ok())
-        .filter(|e| !e.ts.is_empty())
-        .collect();
+    let mut rows: Vec<super::types::GcLedgerEvent> = Vec::new();
+    let _ = maint_core::logging::for_each_any_log_line(&lp, |l| {
+        if l.trim_ascii().is_empty() {
+            return;
+        }
+        if let Ok(ev) = serde_json::from_str::<super::types::GcLedgerEvent>(l)
+            && !ev.ts.is_empty()
+        {
+            rows.push(ev);
+        }
+    });
     rows.sort_by(|a, b| a.ts.cmp(&b.ts));
     rows
 }

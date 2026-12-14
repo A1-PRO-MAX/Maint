@@ -676,7 +676,7 @@ fn dispatch_tool_call_inner(
                             })
                     });
                 let rep = purge_expired_plan_quarantines(out_dir, ttl_days, eff_dry)?;
-                Ok(serde_json::to_value(rep).map_err(MaintError::from)?)
+                Ok(maint_core::to_json_value(rep).map_err(MaintError::from)?)
             }
             "autogc" | "clean" | "dedup" | "governor" | "distill" => {
                 if !ctx.expose_mutations {

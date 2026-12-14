@@ -27,7 +27,7 @@ pub struct ExitInfo {
 /// Parse common JSON GeoIP payloads (`ipwho.is`, `ip-api.com`, `ipapi.co`, `ipinfo.io`) into [`ExitInfo`].
 #[must_use]
 pub fn parse_geoip_json(body: &[u8]) -> Option<ExitInfo> {
-    let v: Value = serde_json::from_slice(body).ok()?;
+    let v: Value = crate::from_json_bytes(body).ok()?;
     if let Some(st) = v.get("status").and_then(Value::as_str)
         && st != "success"
     {

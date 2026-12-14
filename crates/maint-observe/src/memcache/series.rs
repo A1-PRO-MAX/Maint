@@ -106,15 +106,13 @@ pub(super) fn build_series_and_drivers(
             }
         }
     }
-    let mut drv_vals: Vec<DrvAcc> = drv_acc.into_values().collect();
-    drv_vals.sort_by(|a, b| {
+    let drv_vals = maint_core::select_top_k_unstable_by(drv_acc.into_values(), 10, |a, b| {
         let sa = a.spike_hits * 5 + a.low_hit_hits * 3 + a.trend_hits;
         let sb = b.spike_hits * 5 + b.low_hit_hits * 3 + b.trend_hits;
         sb.cmp(&sa).then_with(|| b.max_mb.total_cmp(&a.max_mb))
     });
     let top_drivers: Vec<McDriver> = drv_vals
         .into_iter()
-        .take(10)
         .map(|d| {
             let avg_mb = if d.trend_hits > 0 {
                 round_n(d.sum_mb / d.trend_hits as f64, 1)

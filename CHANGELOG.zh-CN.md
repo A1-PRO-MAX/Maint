@@ -6,6 +6,19 @@
 
 ## [Unreleased]
 
+## [3.10.0] - 2026-12-14
+
+### 二进制体积去单态化裁剪、波态峰值内存深挖与全跨系统零硬编码底座
+- **统一 `serde_json` 编解码内核裁剪体积与 DOM 抖动（全生产 Crate）**：
+  - 在 `maint-core` 新增 `from_json_bytes<'a, T>`（统一 `StrRead` 零拷贝借用反序列化）与 `to_json_value<T>`（经紧凑文本中转），彻底清除全部生产二进制中的重复 `SliceRead`、`serde_json::value::de`（`from_value`）与 `serde_json::value::ser`（`to_value`）单态化膨胀。
+- **波态峰值内存、守护进程常驻开销与热循环算法优化（`maint-core`、`maint-observe`、`maint-remediate`、`maintd-user`）**：
+  - 将 `dedup::save_edge_cache` 重构为双指针有序流式归并直写 64 KiB `BufWriter` 临时文件，25 万条目写回峰值内存从约 84 MB 降至约 64 KiB。
+  - 将 `RollingStore::for_each_nonempty_jsonl_line` 改为 64 KiB 流式读取（`read_all` 峰值内存减半），新增零 `Vec` 倒序折叠 `for_each_tail_until`，并将 `prune_by_age` 改为原地 `retain`。
+  - 消除 `telemetry_digest::aggregator`、`gc::ledger_io`、`gc::analytics`、`logs::helpers::load_spike_rows` 与 `log_retention::distill`（`.gz` 改用有界 `VecDeque` 环形缓冲）中的整文件 `Vec<String>` 与全量 DOM 解析；新增零克隆 `BoundedRing::into_vec_rev()`、零分配 ASCII 日志过滤、Top-K 局部选择 `select_top_k_unstable_by` 与循环外提小写规整。
+  - 在 `maintd-user` `DaemonRuntimeState` 常驻缓存 `Arc<CatalogOverridesDoc>`（消除每次代理轮询的 7 次 `fs::metadata` 系统调用与深拷贝），并将 `CachedSnapshot` / `ConfigDomainFingerprints` 指纹升级为零拷贝 `Arc<str>`。
+- **跨 OS 零硬编码与路径安全加固（`maint-core`、`maint-observe`、`maint-ops`、`maint-cli`）**：
+  - 新增平台无关 `maint_core::host_user_dirs()`（`HostUserDirs`），使 `Policy::{resolved_output_dir, resolved_system_drive}`、`maint_exe_display()`、`init` 保护前缀与 `adapters::expand_adapter_path`（补齐 `%LOCALAPPDATA%`）全面自适应目标平台；清理 `pool.rs` 反斜杠 `REL_POLICY_*` 拼接为 `HomePaths`，并为 `companion::is_safe_prunable_app_log` 增补 POSIX 系统根路径保护。
+
 ## [3.9.0] - 2026-12-14
 
 ### 跨平台 `maint-observe` 与 `maint-bus` Linux CI 实测贯通（9/16 Crate）+ `maint-core` 去写死收口

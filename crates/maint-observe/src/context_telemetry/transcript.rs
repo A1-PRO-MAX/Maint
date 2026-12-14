@@ -500,7 +500,7 @@ struct PlannerLine<'a> {
 
 #[cfg(test)]
 fn count_agy_fast_logical_ops(tool_name: &str, args: &Value) -> usize {
-    let parsed: ArgumentsHint = serde_json::from_value(args.clone()).unwrap_or_default();
+    let parsed: ArgumentsHint = maint_core::config::parse_json_value(args).unwrap_or_default();
     parsed.0.count_ops(tool_name)
 }
 
@@ -527,7 +527,7 @@ pub(super) fn parse_one_transcript(
         if finder.find(line_bytes).is_none() {
             return;
         }
-        let Ok(pl) = serde_json::from_slice::<PlannerLine<'_>>(line_bytes) else {
+        let Ok(pl) = maint_core::from_json_bytes::<PlannerLine<'_>>(line_bytes) else {
             return;
         };
         rec.steps += 1;

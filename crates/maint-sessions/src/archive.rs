@@ -206,7 +206,7 @@ fn decode_pack_bytes(blob: &[u8]) -> Result<(ColdPackManifest, PackCodec, &[u8])
         .checked_add(man_len)
         .filter(|&end| end <= blob.len())
         .ok_or_else(|| MaintError::InvalidConfig("corrupted .maintpack manifest len".to_owned()))?;
-    let manifest: ColdPackManifest = serde_json::from_slice(&blob[man_start..man_end])?;
+    let manifest: ColdPackManifest = maint_core::from_json_bytes(&blob[man_start..man_end])?;
     Ok((manifest, codec, &blob[man_end..]))
 }
 

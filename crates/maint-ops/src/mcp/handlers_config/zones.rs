@@ -188,7 +188,7 @@ pub(crate) fn execute_probe_candidate_args(
         parsed.path.as_deref(),
         matcher_opt.as_ref(),
     )?;
-    Ok(serde_json::to_value(prev).map_err(MaintError::from)?)
+    Ok(maint_core::to_json_value(prev).map_err(MaintError::from)?)
 }
 
 pub(crate) fn execute_autogc_paths_args(
@@ -220,7 +220,8 @@ fn handle_set_autogc_policy(
         .and_then(Value::as_object)
         .ok_or_else(|| MaintError::InvalidConfig("missing `autogcPolicy` object".to_owned()))?;
 
-    let mut merged_val = serde_json::to_value(&current_pol.autogc).map_err(MaintError::from)?;
+    let mut merged_val =
+        maint_core::to_json_value(&current_pol.autogc).map_err(MaintError::from)?;
     if let Some(m) = merged_val.as_object_mut() {
         for (raw_k, v) in patch_obj {
             let snake_k = canonical_autogc_key(raw_k);
@@ -240,7 +241,7 @@ fn handle_set_autogc_policy(
 
     let patches = [(
         "autogc",
-        serde_json::to_value(&next_autogc).map_err(MaintError::from)?,
+        maint_core::to_json_value(&next_autogc).map_err(MaintError::from)?,
     )];
     let (mutated, hot_reload) = commit_overlay_with_reload(main_dir, &patches, dry_run, approve)?;
     Ok(json!({
@@ -286,7 +287,7 @@ fn handle_apply_disk_preset(
 
     let patches = [(
         "autogc",
-        serde_json::to_value(&next_autogc).map_err(MaintError::from)?,
+        maint_core::to_json_value(&next_autogc).map_err(MaintError::from)?,
     )];
     let (mutated, hot_reload) = commit_overlay_with_reload(main_dir, &patches, dry_run, approve)?;
     Ok(json!({
@@ -332,7 +333,7 @@ fn handle_set_governance_policy(
                 simulated.autogc.watched_data_drives = maint_core::config::parse_json_value(v)?;
                 patches.push((
                     "autogc",
-                    serde_json::to_value(&simulated.autogc).map_err(MaintError::from)?,
+                    maint_core::to_json_value(&simulated.autogc).map_err(MaintError::from)?,
                 ));
             }
             "hardwareGuard" | "hardware_guard" => {
@@ -340,7 +341,8 @@ fn handle_set_governance_policy(
                 simulated.hardware_guard = hw;
                 patches.push((
                     "hardware_guard",
-                    serde_json::to_value(&simulated.hardware_guard).map_err(MaintError::from)?,
+                    maint_core::to_json_value(&simulated.hardware_guard)
+                        .map_err(MaintError::from)?,
                 ));
             }
             "scanZones" | "scan_zones" => {
@@ -348,7 +350,7 @@ fn handle_set_governance_policy(
                 simulated.scan_zones = sz;
                 patches.push((
                     "scan_zones",
-                    serde_json::to_value(&simulated.scan_zones).map_err(MaintError::from)?,
+                    maint_core::to_json_value(&simulated.scan_zones).map_err(MaintError::from)?,
                 ));
             }
             "thresholds" => {
@@ -356,7 +358,7 @@ fn handle_set_governance_policy(
                 simulated.thresholds = th;
                 patches.push((
                     "thresholds",
-                    serde_json::to_value(&simulated.thresholds).map_err(MaintError::from)?,
+                    maint_core::to_json_value(&simulated.thresholds).map_err(MaintError::from)?,
                 ));
             }
             "daemonSchedule" | "daemon_schedule" => {
@@ -364,7 +366,8 @@ fn handle_set_governance_policy(
                 simulated.daemon_schedule = ds;
                 patches.push((
                     "daemon_schedule",
-                    serde_json::to_value(&simulated.daemon_schedule).map_err(MaintError::from)?,
+                    maint_core::to_json_value(&simulated.daemon_schedule)
+                        .map_err(MaintError::from)?,
                 ));
             }
             "mcp" => {
@@ -372,7 +375,7 @@ fn handle_set_governance_policy(
                 simulated.mcp = mp;
                 patches.push((
                     "mcp",
-                    serde_json::to_value(&simulated.mcp).map_err(MaintError::from)?,
+                    maint_core::to_json_value(&simulated.mcp).map_err(MaintError::from)?,
                 ));
             }
             other => {
@@ -425,7 +428,7 @@ fn handle_set_wsl_policy(
 
     let patches = [(
         "wsl_clean",
-        serde_json::to_value(&wsl_cfg).map_err(MaintError::from)?,
+        maint_core::to_json_value(&wsl_cfg).map_err(MaintError::from)?,
     )];
     let (mutated, hot_reload) = commit_overlay_with_reload(main_dir, &patches, dry_run, approve)?;
     Ok(json!({
@@ -528,15 +531,15 @@ fn handle_mutate_registered(
     let patches = [
         (
             "registered_zones",
-            serde_json::to_value(&next_zones).map_err(MaintError::from)?,
+            maint_core::to_json_value(&next_zones).map_err(MaintError::from)?,
         ),
         (
             "registered_rules",
-            serde_json::to_value(&next_rules).map_err(MaintError::from)?,
+            maint_core::to_json_value(&next_rules).map_err(MaintError::from)?,
         ),
         (
             "registered_autogc_paths",
-            serde_json::to_value(&next_autogc).map_err(MaintError::from)?,
+            maint_core::to_json_value(&next_autogc).map_err(MaintError::from)?,
         ),
     ];
     let (mutated, hot_reload) = commit_overlay_with_reload(main_dir, &patches, dry_run, approve)?;

@@ -100,7 +100,7 @@ pub(crate) fn handle_net_control_action(
         "get_stacks" => {
             let rep = crate::net_stacks::run_net_stacks_status(main_dir, out_dir, &current_network)
                 .map_err(|e| DispatchErr::Protocol(-32000, e.to_string()))?;
-            serde_json::to_value(rep).map_err(|e| DispatchErr::Protocol(-32000, e.to_string()))
+            maint_core::to_json_value(rep).map_err(|e| DispatchErr::Protocol(-32000, e.to_string()))
         }
         "compile_diagnostics" => {
             let rep = crate::net_stacks::run_net_stacks_status(main_dir, out_dir, &current_network)
@@ -135,7 +135,7 @@ pub(crate) fn handle_net_control_action(
         "diff_stacks" => {
             let rep = crate::net_stacks::run_net_stacks_diff(main_dir, out_dir, &current_network)
                 .map_err(|e| DispatchErr::Protocol(-32000, e.to_string()))?;
-            serde_json::to_value(rep).map_err(|e| DispatchErr::Protocol(-32000, e.to_string()))
+            maint_core::to_json_value(rep).map_err(|e| DispatchErr::Protocol(-32000, e.to_string()))
         }
         "rollback_lkg_gen" => {
             let dry_run = parsed.dry_run.unwrap_or(default_dry_run);
@@ -150,7 +150,7 @@ pub(crate) fn handle_net_control_action(
                 approve,
             )
             .map_err(|e| DispatchErr::Protocol(-32000, e.to_string()))?;
-            serde_json::to_value(rep).map_err(|e| DispatchErr::Protocol(-32000, e.to_string()))
+            maint_core::to_json_value(rep).map_err(|e| DispatchErr::Protocol(-32000, e.to_string()))
         }
         "sync_stacks" | "rollback_stacks" => {
             let dry_run = parsed.dry_run.unwrap_or(default_dry_run);
@@ -166,7 +166,7 @@ pub(crate) fn handle_net_control_action(
                 rollback,
             )
             .map_err(|e| DispatchErr::Protocol(-32000, e.to_string()))?;
-            serde_json::to_value(rep).map_err(|e| DispatchErr::Protocol(-32000, e.to_string()))
+            maint_core::to_json_value(rep).map_err(|e| DispatchErr::Protocol(-32000, e.to_string()))
         }
         "register_stack" => {
             let dry_run = parsed.dry_run.unwrap_or(default_dry_run);
@@ -188,7 +188,7 @@ pub(crate) fn handle_net_control_action(
                 dry_run || !approve,
             )
             .map_err(|e| DispatchErr::Protocol(-32000, e.to_string()))?;
-            serde_json::to_value(rep).map_err(|e| DispatchErr::Protocol(-32000, e.to_string()))
+            maint_core::to_json_value(rep).map_err(|e| DispatchErr::Protocol(-32000, e.to_string()))
         }
         "remove_stack" => {
             let dry_run = parsed.dry_run.unwrap_or(default_dry_run);
@@ -210,7 +210,7 @@ pub(crate) fn handle_net_control_action(
                 dry_run || !approve,
             )
             .map_err(|e| DispatchErr::Protocol(-32000, e.to_string()))?;
-            serde_json::to_value(rep).map_err(|e| DispatchErr::Protocol(-32000, e.to_string()))
+            maint_core::to_json_value(rep).map_err(|e| DispatchErr::Protocol(-32000, e.to_string()))
         }
         _ => Err(DispatchErr::Protocol(
             -32602,
@@ -281,7 +281,8 @@ fn handle_mutate_net_config(
         simulated_net.profile.https_probe = current_network.profile.https_probe.clone();
     } else {
         if let Some(np_val) = parsed.network_profile.as_ref() {
-            let merged_np = if let Ok(mut cur_v) = serde_json::to_value(&simulated_net.profile) {
+            let merged_np = if let Ok(mut cur_v) = maint_core::to_json_value(&simulated_net.profile)
+            {
                 maint_core::config::merge_json_overlay(&mut cur_v, np_val.clone());
                 cur_v
             } else {
@@ -372,7 +373,7 @@ fn persist_network_mutation(save: NetworkMutationSave<'_>) -> std::result::Resul
     } = save;
     let mut net_patches: Vec<(String, Value)> = Vec::new();
     if let Value::Object(mut fields) =
-        serde_json::to_value(&simulated_net.profile).map_err(MaintError::from)?
+        maint_core::to_json_value(&simulated_net.profile).map_err(MaintError::from)?
     {
         if action == "apply_preset"
             || parsed
@@ -392,13 +393,13 @@ fn persist_network_mutation(save: NetworkMutationSave<'_>) -> std::result::Resul
     if ports_changed {
         net_patches.push((
             "/ports".to_owned(),
-            serde_json::to_value(&simulated_net.ports).map_err(MaintError::from)?,
+            maint_core::to_json_value(&simulated_net.ports).map_err(MaintError::from)?,
         ));
     }
     if doh_changed {
         net_patches.push((
             "/doh".to_owned(),
-            serde_json::to_value(&simulated_net.doh).map_err(MaintError::from)?,
+            maint_core::to_json_value(&simulated_net.doh).map_err(MaintError::from)?,
         ));
     }
     let refs: Vec<(&str, Value)> = net_patches
@@ -410,7 +411,7 @@ fn persist_network_mutation(save: NetworkMutationSave<'_>) -> std::result::Resul
     }
     if parsed.process_families.is_some() {
         let pf_val =
-            serde_json::to_value(&simulated_pol.process_families).map_err(MaintError::from)?;
+            maint_core::to_json_value(&simulated_pol.process_families).map_err(MaintError::from)?;
         let _ = maint_core::pool::update_policy_local_overlay(
             main_dir,
             &[("process_families", pf_val)],

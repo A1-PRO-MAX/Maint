@@ -651,7 +651,7 @@ pub fn run_runtime_governor(opts: &GovernorOpts<'_>) -> Result<GovernorTickRepor
             uptime_hours: f64,
         }
 
-        let trend_entry = serde_json::to_value(RuntimeTrendEntry {
+        let trend_entry = maint_core::to_json_value(RuntimeTrendEntry {
             ts: &now_iso,
             reason: opts.reason,
             used_gb: os_mem.used_gb,

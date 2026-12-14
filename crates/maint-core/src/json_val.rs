@@ -152,6 +152,22 @@ pub fn to_pretty_json<T: serde::Serialize + ?Sized>(val: &T) -> serde_json::Resu
     Ok(pretty_indent_json(&compact))
 }
 
+/// Convert `val` into [`serde_json::Value`] through compact JSON text so callers avoid
+/// instantiating per-type `serde_json::value::ser` monomorphizations across the workspace.
+pub fn to_json_value<T: serde::Serialize>(val: T) -> serde_json::Result<Value> {
+    let compact = serde_json::to_string(&val)?;
+    serde_json::from_str(&compact)
+}
+
+/// Deserialize JSON from UTF-8 bytes via `serde_json::from_str` (`StrRead`), avoiding
+/// duplicate `serde_json::de::SliceRead` visitor monomorphizations while preserving zero-copy borrows.
+pub fn from_json_bytes<'a, T: serde::Deserialize<'a>>(bytes: &'a [u8]) -> serde_json::Result<T> {
+    let s = std::str::from_utf8(bytes).map_err(|e| {
+        serde_json::Error::io(std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+    })?;
+    serde_json::from_str(s)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

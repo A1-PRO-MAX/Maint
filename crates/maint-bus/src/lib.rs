@@ -70,7 +70,7 @@ pub fn dispatch_open_bus_mcp_in_dirs(
             force_sse: false,
         },
     );
-    let parsed = serde_json::from_slice(&outcome.body).unwrap_or(serde_json::Value::Null);
+    let parsed = maint_core::from_json_bytes(&outcome.body).unwrap_or(serde_json::Value::Null);
     (outcome.status, parsed, outcome.progress_events)
 }
 

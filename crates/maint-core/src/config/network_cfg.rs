@@ -1164,7 +1164,7 @@ impl NetworkConfig {
         } else {
             let local_p = hp.network_local();
             if let Some(ov) = super::read_optional_overlay(&local_p)? {
-                let mut val = serde_json::to_value(Self::default())?;
+                let mut val = crate::to_json_value(Self::default())?;
                 super::merge_json_overlay(&mut val, ov);
                 let parsed: Self = super::parse_json_value(&val)?;
                 parsed.validate()?;

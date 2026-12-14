@@ -141,7 +141,7 @@ pub fn evaluate_liveness_response(
     if probe.json_equals.is_empty() {
         return (true, format!("http_status={status}"));
     }
-    let Ok(json_val) = serde_json::from_slice::<Value>(body) else {
+    let Ok(json_val) = maint_core::from_json_bytes::<Value>(body) else {
         return (false, "invalid_json_response".to_owned());
     };
     for (ptr, expected) in &probe.json_equals {

@@ -221,7 +221,7 @@ pub(crate) fn read_trend_pts_windowed(
         {
             return;
         }
-        if let Ok(parsed) = serde_json::from_slice::<RawTrendLine<'_>>(raw) {
+        if let Ok(parsed) = maint_core::from_json_bytes::<RawTrendLine<'_>>(raw) {
             if let Some(pt) = build_trend_pt_from_raw(parsed, cfg)
                 && cutoff_utc.is_none_or(|c| pt.dt >= c)
             {
@@ -229,7 +229,7 @@ pub(crate) fn read_trend_pts_windowed(
             }
             return;
         }
-        if let Ok(v) = serde_json::from_slice::<Value>(raw)
+        if let Ok(v) = maint_core::from_json_bytes::<Value>(raw)
             && let Some(pt) = parse_trend_row(&v, cfg)
             && cutoff_utc.is_none_or(|c| pt.dt >= c)
         {

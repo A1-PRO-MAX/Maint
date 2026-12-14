@@ -92,7 +92,7 @@ pub fn probe_net_verify(setup_dir: &Path, main_dir: &Path) -> Result<Value> {
             &net_cfg.ports,
             &tcp_rows,
         )?;
-        Ok(serde_json::to_value(rep)?)
+        Ok(maint_core::to_json_value(rep)?)
     }
     #[cfg(not(windows))]
     {
@@ -126,7 +126,7 @@ pub fn probe_doh_status(setup_dir: &Path, main_dir: &Path) -> Result<Value> {
         let net_p = HomePaths::new(main_dir).network();
         let paths = maint_win32::DohPaths::with_files(setup_dir, &arch, &net_p, &net_p);
         let rep = maint_win32::ensure_doh_tick_for_network(&paths, &net_cfg, true, false)?;
-        Ok(serde_json::to_value(rep)?)
+        Ok(maint_core::to_json_value(rep)?)
     }
     #[cfg(not(windows))]
     {

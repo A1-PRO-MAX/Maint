@@ -432,7 +432,7 @@ impl LoggingPolicy {
         let mut value = if base.try_exists()? {
             crate::sync::read_json_no_bom(base)?
         } else if overlay.is_some() {
-            serde_json::to_value(Self::default())?
+            crate::to_json_value(Self::default())?
         } else {
             return Ok(Self::default());
         };

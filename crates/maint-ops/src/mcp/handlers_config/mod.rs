@@ -32,7 +32,7 @@ fn merge_typed_component<T: Serialize + DeserializeOwned>(
     if !merge_objects {
         return maint_core::config::parse_json_value(patch).map_err(DispatchErr::from);
     }
-    let mut base = serde_json::to_value(current).map_err(MaintError::from)?;
+    let mut base = maint_core::to_json_value(current).map_err(MaintError::from)?;
     maint_core::config::merge_json_overlay(&mut base, patch.clone());
     maint_core::config::parse_json_value(&base).map_err(DispatchErr::from)
 }

@@ -172,7 +172,7 @@ fn check_and_fix_dead_logging_fields(
                 let mut eff = if hp.logging_policy().is_file() {
                     read_json_no_bom(&hp.logging_policy()).unwrap_or_else(|_| json!({}))
                 } else {
-                    serde_json::to_value(LoggingPolicy::default())?
+                    maint_core::to_json_value(LoggingPolicy::default())?
                 };
                 merge_json_overlay(&mut eff, val.clone());
                 eff

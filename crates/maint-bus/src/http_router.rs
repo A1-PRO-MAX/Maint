@@ -446,7 +446,7 @@ fn write_ndjson_frame_chunk<T: serde::Serialize>(
     payload: &T,
 ) -> bool {
     *seq = seq.saturating_add(1);
-    let Ok(val) = serde_json::to_value(payload) else {
+    let Ok(val) = maint_core::to_json_value(payload) else {
         return false;
     };
     let Ok(line) = format_ndjson_frame_redacted(kind, *seq, op_id, &val, true) else {
@@ -1204,7 +1204,7 @@ pub(super) fn handle_http_conn(
                     hours,
                     live_val.as_ref(),
                 )
-                .and_then(|b| Ok(serde_json::to_value(b.analytics)?))
+                .and_then(|b| Ok(maint_core::to_json_value(b.analytics)?))
             };
             #[cfg(not(feature = "memcache-report"))]
             let mc_res: maint_core::error::Result<Value> = {

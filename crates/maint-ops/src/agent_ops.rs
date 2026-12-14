@@ -103,7 +103,10 @@ fn persist_autogc_paths_if_approved(
         )?;
         maint_core::pool::update_policy_local_overlay(
             main_dir,
-            &[("registered_autogc_paths", serde_json::to_value(next_ag)?)],
+            &[(
+                "registered_autogc_paths",
+                maint_core::to_json_value(next_ag)?,
+            )],
         )?
     } else {
         local_overlay_path(&base_p).unwrap_or_else(|| main_dir.join(catalog::REL_POLICY_LOCAL_JSON))
@@ -158,7 +161,7 @@ pub fn execute_zones_op(
             };
             let path_str = path.to_string_lossy();
             let prev = preview_mcp_probe(&pol, &mode, None, None, Some(&path_str), Some(&matcher))?;
-            serde_json::to_value(prev)?
+            maint_core::to_json_value(prev)?
         }
         ZonesOp::DiscoverAutogc { limit } => {
             let suggestions = discover_autogc_candidate_paths(&pol, limit);

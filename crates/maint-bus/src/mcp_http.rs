@@ -770,7 +770,7 @@ pub(super) fn handle_mcp_http_post(
         sse_writer,
         force_sse,
     } = post_ctx;
-    let Ok(req) = serde_json::from_slice::<Value>(body_bytes) else {
+    let Ok(req) = maint_core::from_json_bytes::<Value>(body_bytes) else {
         let body = serde_json::to_string(&rpc_err(Value::Null, -32700, "invalid JSON-RPC payload"))
             .unwrap_or_default()
             .into_bytes();

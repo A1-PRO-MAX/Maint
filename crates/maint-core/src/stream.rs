@@ -69,7 +69,7 @@ pub trait StreamSink {
 
     /// Emit a pre-serialized UTF-8 JSON payload directly without forcing intermediate [`Value`] allocation.
     fn emit_raw_json_slice(&mut self, kind: StreamFrameKind, raw_json: &[u8]) -> Result<()> {
-        let val: Value = serde_json::from_slice(raw_json)?;
+        let val: Value = crate::from_json_bytes(raw_json)?;
         self.emit_frame_value(kind, &val)
     }
 
@@ -92,7 +92,7 @@ pub fn emit_typed_frame<S: StreamSink + ?Sized, T: Serialize>(
         serde_json::to_writer(&mut *buf, payload)?;
         return sink.emit_raw_json_slice(kind, &buf);
     }
-    let val = serde_json::to_value(payload)?;
+    let val = crate::to_json_value(payload)?;
     sink.emit_frame_value(kind, &val)
 }
 
@@ -307,7 +307,7 @@ impl<W: Write> StreamSink for NdjsonWriterSink<W> {
             self.writer.write_all(b"\n")?;
             return self.maybe_flush(kind, seq);
         }
-        let val: Value = serde_json::from_slice(raw_json)?;
+        let val: Value = crate::from_json_bytes(raw_json)?;
         self.emit_frame_value(kind, &val)
     }
 

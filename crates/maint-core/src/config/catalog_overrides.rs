@@ -152,7 +152,7 @@ impl CatalogOverridesDoc {
 
     pub fn load_optional(path: &Path) -> Result<Self> {
         Ok(super::read_optional_overlay(path)?
-            .map(serde_json::from_value)
+            .map(|v| super::parse_json_value(&v))
             .transpose()?
             .unwrap_or_default())
     }

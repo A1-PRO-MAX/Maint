@@ -895,6 +895,6 @@ pub fn read_distilled_gz(in_gz: &Path) -> Result<DistilledDigest> {
     let mut dec = GzDecoder::new(compressed.as_slice());
     let mut json_buf = Vec::with_capacity(compressed.len().saturating_mul(3).max(4096));
     std::io::Read::read_to_end(&mut dec, &mut json_buf)?;
-    let parsed: DistilledDigest = serde_json::from_slice(&json_buf)?;
+    let parsed: DistilledDigest = maint_core::from_json_bytes(&json_buf)?;
     Ok(parsed)
 }

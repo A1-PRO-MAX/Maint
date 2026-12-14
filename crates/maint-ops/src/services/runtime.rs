@@ -161,7 +161,7 @@ pub fn run_doh_service_action(
             let r = ensure_doh_tick_for_network(&paths, &net_cfg, true, false)?;
             Ok(DohServiceResult {
                 exit_code: 0,
-                payload: Some(serde_json::to_value(r)?),
+                payload: Some(maint_core::to_json_value(r)?),
                 compact_default: false,
             })
         }
@@ -174,7 +174,7 @@ pub fn run_doh_service_action(
             let r = ensure_doh_tick_for_network(&paths, &net_cfg, quiet, true)?;
             Ok(DohServiceResult {
                 exit_code: 0,
-                payload: (!quiet).then(|| serde_json::to_value(r)).transpose()?,
+                payload: (!quiet).then(|| maint_core::to_json_value(r)).transpose()?,
                 compact_default: false,
             })
         }
@@ -393,7 +393,7 @@ pub fn run_token_ledger_sync(
         ingest_st = ingest_usage_csv_with_ctx(&con, &csv_str, &mut exec_ctx)?;
     }
     let built = build_token_analytics(&con, out_dir, ingest_st, None)?;
-    Ok(serde_json::to_value(built.report)?)
+    Ok(maint_core::to_json_value(built.report)?)
 }
 
 /// Service-layer facade for PATH executable shadow / collision inspection.
@@ -453,7 +453,7 @@ pub fn cleanup_disabled_network_artifacts(
                 updated_utc: maint_core::now_iso_utc(),
             },
         );
-        if let Ok(v) = serde_json::to_value(cleaned) {
+        if let Ok(v) = maint_core::to_json_value(cleaned) {
             proxy_cleanup_val = v;
         }
     }

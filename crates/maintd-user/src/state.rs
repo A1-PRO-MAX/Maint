@@ -139,6 +139,7 @@ pub(crate) struct DaemonBootstrapConfig {
     pub policy: Arc<Policy>,
     pub network: Arc<NetworkConfig>,
     pub observability: Arc<LoggingPolicy>,
+    pub catalog_overrides: Arc<maint_core::config::CatalogOverridesDoc>,
     pub generations: DomainGenerationSet,
     pub cfg_generation: u64,
     pub setup_dir: PathBuf,
@@ -160,24 +161,27 @@ impl DaemonBootstrapConfig {
     pub fn load(args: &Args, main_dir: &Path) -> Self {
         let initial_snap: Option<ConfigPlaneSnapshot> =
             global_config_plane_pool().snapshot_for(main_dir).ok();
-        let (policy, network, observability, generations) = initial_snap.as_ref().map_or_else(
-            || {
-                (
-                    Arc::new(Policy::default()),
-                    Arc::new(NetworkConfig::default()),
-                    Arc::new(LoggingPolicy::default()),
-                    DomainGenerationSet::default(),
-                )
-            },
-            |s| {
-                (
-                    Arc::clone(&s.policy),
-                    Arc::clone(&s.network),
-                    Arc::clone(&s.observability),
-                    s.generations,
-                )
-            },
-        );
+        let (policy, network, observability, catalog_overrides, generations) =
+            initial_snap.as_ref().map_or_else(
+                || {
+                    (
+                        Arc::new(Policy::default()),
+                        Arc::new(NetworkConfig::default()),
+                        Arc::new(LoggingPolicy::default()),
+                        Arc::new(maint_core::config::CatalogOverridesDoc::default()),
+                        DomainGenerationSet::default(),
+                    )
+                },
+                |s| {
+                    (
+                        Arc::clone(&s.policy),
+                        Arc::clone(&s.network),
+                        Arc::clone(&s.observability),
+                        Arc::clone(&s.catalog_overrides),
+                        s.generations,
+                    )
+                },
+            );
         let cfg_generation = generations.core;
         let root = args
             .root_dir
@@ -218,6 +222,7 @@ impl DaemonBootstrapConfig {
             policy,
             network,
             observability,
+            catalog_overrides,
             generations,
             cfg_generation,
             setup_dir,
@@ -257,6 +262,7 @@ pub(crate) struct DaemonRuntimeState {
     pub policy: Arc<Policy>,
     pub network: Arc<NetworkConfig>,
     pub observability: Arc<LoggingPolicy>,
+    pub catalog_overrides: Arc<maint_core::config::CatalogOverridesDoc>,
     pub generations: DomainGenerationSet,
     pub cfg_generation: u64,
     pub ports_generation: u64,
@@ -383,6 +389,7 @@ impl DaemonRuntimeState {
         let mut policy = boot.policy;
         let network = boot.network;
         let observability = boot.observability;
+        let catalog_overrides = boot.catalog_overrides;
         let out_dir_early = resolve_out_dir_from_home(&main_dir, None);
         let network_stacks =
             merge_user_extensions_into(Arc::make_mut(&mut policy), &network.stacks, &out_dir_early);
@@ -555,6 +562,7 @@ impl DaemonRuntimeState {
             policy,
             network,
             observability,
+            catalog_overrides,
             generations: boot.generations,
             cfg_generation: boot.cfg_generation,
             ports_generation: boot.generations.network.max(1),
@@ -777,6 +785,7 @@ impl DaemonRuntimeState {
         self.policy = snap.policy;
         self.network = snap.network;
         self.observability = snap.observability;
+        self.catalog_overrides = snap.catalog_overrides;
         self.generations = snap.generations;
         self.network_stacks = merge_user_extensions_into(
             Arc::make_mut(&mut self.policy),

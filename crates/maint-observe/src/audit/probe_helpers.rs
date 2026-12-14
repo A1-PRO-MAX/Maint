@@ -488,7 +488,7 @@ pub(super) fn record_audit_history(input: &AuditHistoryInput<'_>) -> Option<Valu
                 .non_paged_gb
                 .map(|v| round_n(hw.os_mem.non_paged_gb - v, 2)),
         };
-        serde_json::to_value(delta).ok()
+        maint_core::to_json_value(delta).ok()
     });
 
     let hist_row = HistoryMetricRow {
@@ -635,5 +635,5 @@ pub(super) fn build_triage_value(input: AuditTriageInput<'_>) -> Value {
         action_count: next_actions.len(),
         next_actions,
     };
-    serde_json::to_value(triage).unwrap_or(Value::Null)
+    maint_core::to_json_value(triage).unwrap_or(Value::Null)
 }

@@ -197,14 +197,14 @@ fn catalog_overrides_view_json(main_dir: &Path, ov_doc: &CatalogOverridesDoc) ->
 
 pub fn load_default_json(main_dir: &Path, target: ConfigTargetKind) -> Result<Value> {
     let val = match target {
-        ConfigTargetKind::Policy => serde_json::to_value(Policy::default())?,
-        ConfigTargetKind::Network => serde_json::to_value(NetworkConfig::default())?,
-        ConfigTargetKind::LoggingPolicy => serde_json::to_value(LoggingPolicy::default())?,
+        ConfigTargetKind::Policy => maint_core::to_json_value(Policy::default())?,
+        ConfigTargetKind::Network => maint_core::to_json_value(NetworkConfig::default())?,
+        ConfigTargetKind::LoggingPolicy => maint_core::to_json_value(LoggingPolicy::default())?,
         ConfigTargetKind::CatalogOverrides => {
             catalog_overrides_view_json(main_dir, &CatalogOverridesDoc::default())
         }
         ConfigTargetKind::ThirdPartyExtensions => {
-            serde_json::to_value(maint_core::ThirdPartyExtensionsDoc::default())?
+            maint_core::to_json_value(maint_core::ThirdPartyExtensionsDoc::default())?
         }
     };
     Ok(val)

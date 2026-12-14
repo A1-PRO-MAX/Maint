@@ -1,7 +1,7 @@
 use super::types::{SpikePayload, SpikeRow};
 use maint_core::UtcTimestamp;
 use maint_core::config::{LoggingPolicy, expand_env_vars};
-use maint_core::logging::{get_line_utc, parse_utc_datetime as parse_utc_flex, read_any_log_lines};
+use maint_core::logging::{get_line_utc, parse_utc_datetime as parse_utc_flex};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -120,19 +120,16 @@ pub fn compile_opt_regex(raw: &str) -> Option<maint_core::CompiledRegex> {
 
 pub fn load_spike_rows(log_dir: &Path) -> Vec<SpikeRow> {
     let sp_path = log_dir.join(maint_core::config::catalog::FILE_RESOURCE_SPIKES_JSONL);
-    let Ok(lines) = read_any_log_lines(&sp_path) else {
-        return Vec::new();
-    };
     let mut out = Vec::new();
-    for ln in lines {
-        if ln.trim().is_empty() {
-            continue;
+    let _ = maint_core::logging::for_each_any_log_line(&sp_path, |ln| {
+        if ln.trim_ascii().is_empty() {
+            return;
         }
-        let Ok(payload) = serde_json::from_str::<SpikePayload>(&ln) else {
-            continue;
+        let Ok(payload) = serde_json::from_str::<SpikePayload>(ln) else {
+            return;
         };
         if payload.ts.trim().is_empty() {
-            continue;
+            return;
         }
         let su = parse_utc_flex(&payload.ts).unwrap_or_else(|| {
             let probe = format!(r#""ts":"{}""#, payload.ts);
@@ -144,6 +141,6 @@ pub fn load_spike_rows(log_dir: &Path) -> Vec<SpikeRow> {
             ts_iso,
             data: payload,
         });
-    }
+    });
     out
 }

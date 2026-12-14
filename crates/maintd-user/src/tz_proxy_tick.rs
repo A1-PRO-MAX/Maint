@@ -32,14 +32,10 @@ pub(crate) fn tick_proxy_and_tz(
         .network
         .is_ports_configured()
         .then_some(&st.network.ports);
-    let proxy_overrides = maint_core::config_plane::global_config_plane_pool()
-        .snapshot_for(&st.main_dir)
-        .ok()
-        .and_then(|s| s.catalog_overrides.proxy_stacks.clone());
     let active_rt = discover_active_proxy_runtime_with_overrides(
         &st.network.profile,
         ports_opt,
-        proxy_overrides.as_ref(),
+        st.catalog_overrides.proxy_stacks.as_ref(),
     );
     let proxy_proc_alive = active_rt.process_name.is_some();
     let alive_now = active_rt.detected;

@@ -401,7 +401,7 @@ pub(super) fn build_network_section(
         .map(|a| a.dns_servers.clone())
         .unwrap_or_default();
 
-    Ok(serde_json::to_value(NetworkSectionReport {
+    Ok(maint_core::to_json_value(NetworkSectionReport {
         supervisor_mutex_alive: mtx_alive,
         proxy_bridge_running: pb_proc,
         proxy_bridge_expected,

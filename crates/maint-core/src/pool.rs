@@ -628,9 +628,9 @@ pub fn shrink_idle_caches() -> usize {
 pub struct CachedSnapshot<T> {
     pub value: Arc<T>,
     pub generation: u64,
-    pub fingerprint: String,
+    pub fingerprint: Arc<str>,
     pub loaded_from_lkg: bool,
-    pub last_error: Option<String>,
+    pub last_error: Option<Arc<str>>,
 }
 
 impl<T> Clone for CachedSnapshot<T> {
@@ -638,9 +638,9 @@ impl<T> Clone for CachedSnapshot<T> {
         Self {
             value: Arc::clone(&self.value),
             generation: self.generation,
-            fingerprint: self.fingerprint.clone(),
+            fingerprint: Arc::clone(&self.fingerprint),
             loaded_from_lkg: self.loaded_from_lkg,
-            last_error: self.last_error.clone(),
+            last_error: self.last_error.as_ref().map(Arc::clone),
         }
     }
 }
@@ -759,7 +759,7 @@ impl<T> ConfigSnapshotCache<T> {
         if !bypass_stat {
             if let Ok(guard) = self.entries.read()
                 && let Some(ent) = guard.get(key)
-                && ent.snapshot.fingerprint == content_fp
+                && ent.snapshot.fingerprint.as_ref() == content_fp.as_str()
                 && !ent.snapshot.loaded_from_lkg
             {
                 refresh_hit = Some(ent.snapshot.clone());
@@ -767,7 +767,7 @@ impl<T> ConfigSnapshotCache<T> {
             if let Some(snap) = refresh_hit {
                 if let Ok(mut wguard) = self.entries.write()
                     && let Some(ent) = wguard.get_mut(key)
-                    && ent.snapshot.fingerprint == content_fp
+                    && ent.snapshot.fingerprint.as_ref() == content_fp.as_str()
                     && !ent.snapshot.loaded_from_lkg
                 {
                     ent.stat_sig = stat_sig;
@@ -808,7 +808,7 @@ impl<T> ConfigSnapshotCache<T> {
                 let snap = CachedSnapshot {
                     value: Arc::new(parsed),
                     generation: next_gen,
-                    fingerprint: content_fp,
+                    fingerprint: Arc::from(content_fp),
                     loaded_from_lkg: false,
                     last_error: None,
                 };
@@ -829,7 +829,7 @@ impl<T> ConfigSnapshotCache<T> {
                 {
                     prev.stat_sig = stat_sig;
                     prev.snapshot.loaded_from_lkg = true;
-                    prev.snapshot.last_error = Some(err.to_string());
+                    prev.snapshot.last_error = Some(Arc::from(err.to_string()));
                     return Ok(prev.snapshot.clone());
                 }
                 Err(err)
@@ -869,9 +869,9 @@ impl<T> Default for ConfigSnapshotCache<T> {
 pub struct PolicySnapshot {
     pub policy: Arc<Policy>,
     pub generation: u64,
-    pub fingerprint: String,
+    pub fingerprint: Arc<str>,
     pub loaded_from_lkg: bool,
-    pub last_error: Option<String>,
+    pub last_error: Option<Arc<str>>,
 }
 
 /// Versioned, Last-Known-Good safe hot-reload pool for `<main_dir>\config\policy(.local).json`.
@@ -896,9 +896,9 @@ impl ConfigSnapshotPool {
     }
 
     fn load_impl(&self, main_dir: &Path, bypass_stat: bool) -> Result<PolicySnapshot> {
-        let base = main_dir.join(crate::config::catalog::REL_POLICY_JSON);
-        let local = local_overlay_path(&base)
-            .unwrap_or_else(|| main_dir.join(crate::config::catalog::REL_POLICY_LOCAL_JSON));
+        let hp = crate::HomePaths::new(main_dir);
+        let base = hp.policy();
+        let local = local_overlay_path(&base).unwrap_or_else(|| hp.policy_local());
         let snap = self.inner.get_or_load_with(
             main_dir,
             &[base.as_path(), local.as_path()],
@@ -1188,7 +1188,7 @@ pub fn update_policy_local_overlay(
     main_dir: &Path,
     patches: &[(&str, serde_json::Value)],
 ) -> Result<std::path::PathBuf> {
-    let pol_path = main_dir.join(crate::config::catalog::REL_POLICY_JSON);
+    let pol_path = crate::HomePaths::new(main_dir).policy();
     let local_path = update_config_local_overlay(&pol_path, patches, false)?;
     let _ = global_policy_pool().force_reload(main_dir);
     Ok(local_path)

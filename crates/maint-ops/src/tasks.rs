@@ -669,7 +669,7 @@ pub fn run_task_register_scoped(
         save_third_party_extensions(&out_dir, &ext_doc)?;
         OutPaths::new(&out_dir).third_party_extensions()
     } else {
-        let custom_val = serde_json::to_value(&next_custom)?;
+        let custom_val = maint_core::to_json_value(&next_custom)?;
         maint_core::pool::update_policy_local_overlay(
             main_dir,
             &[("/tasks_catalog/custom_specs", custom_val)],
@@ -696,7 +696,7 @@ pub fn run_task_register_scoped(
                 script: String::new(),
                 purpose: spec.description.clone(),
             });
-        let val = serde_json::to_value(&elev_ov.tiers.tier1_scheduled_highest)?;
+        let val = maint_core::to_json_value(&elev_ov.tiers.tier1_scheduled_highest)?;
         let virt_base = maint_core::HomePaths::new(main_dir).catalog_overrides();
         let _ = maint_core::pool::update_config_local_overlay(
             &virt_base,
@@ -838,7 +838,7 @@ pub fn run_task_unregister_scoped(
                     main_dir,
                     &[(
                         "/tasks_catalog/custom_specs",
-                        serde_json::to_value(&next_custom)?,
+                        maint_core::to_json_value(&next_custom)?,
                     )],
                 )?;
                 persisted = true;

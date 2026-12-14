@@ -340,7 +340,7 @@ pub fn collect_workbuddy_or_dsh(
             let mut parent_id = String::new();
             if is_whole_json
                 && let Ok(bytes) = std::fs::read(&sf)
-                && let Ok(doc) = serde_json::from_slice::<DesktopWholeDoc<'_>>(&bytes)
+                && let Ok(doc) = maint_core::from_json_bytes::<DesktopWholeDoc<'_>>(&bytes)
             {
                 // INTEROP_EXTERNAL: external session JSON uses `customTitle` or `title`.
                 if let Some(t) = doc.custom_title.as_deref().or(doc.title.as_deref())

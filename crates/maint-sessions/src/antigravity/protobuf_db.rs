@@ -395,7 +395,7 @@ pub fn parse_agy_step_pb_with_spec(
                         #[serde(rename = "SearchPath")]
                         search_path: Option<&'a str>,
                     }
-                    if let Ok(prev) = serde_json::from_slice::<ToolArgsPreview<'_>>(sb) {
+                    if let Ok(prev) = maint_core::from_json_bytes::<ToolArgsPreview<'_>>(sb) {
                         for cand in [
                             prev.command_line,
                             prev.path,

@@ -387,13 +387,21 @@ pub struct DomainGenerationSet {
     pub catalog_overrides: u64,
 }
 
+fn ser_arc_str<S: serde::Serializer>(v: &Arc<str>, ser: S) -> std::result::Result<S::Ok, S::Error> {
+    ser.serialize_str(v)
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConfigDomainFingerprints {
-    pub core: String,
-    pub network: String,
-    pub observability: String,
-    pub catalog_overrides: String,
+    #[serde(serialize_with = "ser_arc_str")]
+    pub core: Arc<str>,
+    #[serde(serialize_with = "ser_arc_str")]
+    pub network: Arc<str>,
+    #[serde(serialize_with = "ser_arc_str")]
+    pub observability: Arc<str>,
+    #[serde(serialize_with = "ser_arc_str")]
+    pub catalog_overrides: Arc<str>,
 }
 
 #[derive(Debug, Clone)]
@@ -587,7 +595,7 @@ impl ConfigPlanePool {
         .into_iter()
         .flatten()
         {
-            errs.push(e.as_str());
+            errs.push(e.as_ref());
         }
 
         Ok(ConfigPlaneSnapshot {

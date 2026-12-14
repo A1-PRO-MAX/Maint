@@ -221,7 +221,7 @@ pub(super) fn handle_remediate_action(
                 },
                 exec_ctx.sink_mut(),
             )?;
-            serde_json::to_value(rep)
+            maint_core::to_json_value(rep)
                 .map_err(|e| DispatchErr::Tool(ToolRpcErr::new(map_error_envelope(e.into()))))
         }
         "clean" => {
@@ -250,7 +250,7 @@ pub(super) fn handle_remediate_action(
                 include_wsl: parsed.include_wsl.unwrap_or(false),
             })?;
             let _ = exec_ctx.emit_progress(1, 1, "completed clean action");
-            serde_json::to_value(rep)
+            maint_core::to_json_value(rep)
                 .map_err(|e| DispatchErr::Tool(ToolRpcErr::new(map_error_envelope(e.into()))))
         }
         "governor" => {
@@ -270,7 +270,7 @@ pub(super) fn handle_remediate_action(
                 immediate_if_idle: parsed.immediate_if_idle.unwrap_or(false),
             })?;
             let _ = exec_ctx.emit_progress(1, 1, "completed runtime governor tick");
-            serde_json::to_value(rep)
+            maint_core::to_json_value(rep)
                 .map_err(|e| DispatchErr::Tool(ToolRpcErr::new(map_error_envelope(e.into()))))
         }
         "distill" => {
@@ -352,7 +352,7 @@ pub(super) fn handle_remediate_action(
                         backfill_fts_limit: parsed.backfill_fts_limit,
                     })
                 })?;
-                return serde_json::to_value(rep)
+                return maint_core::to_json_value(rep)
                     .map_err(|e| DispatchErr::Tool(ToolRpcErr::new(map_error_envelope(e.into()))));
             }
             let eff_mode = match mode {
@@ -387,7 +387,7 @@ pub(super) fn handle_remediate_action(
                     full_ledger_sync: parsed.full_ledger_sync.unwrap_or(false),
                 })
             })?;
-            let mut val = serde_json::to_value(rep)
+            let mut val = maint_core::to_json_value(rep)
                 .map_err(|e| DispatchErr::Tool(ToolRpcErr::new(map_error_envelope(e.into()))))?;
             if let Some(obj) = val.as_object_mut()
                 && let Some(paths) = obj.get("lzxPendingPaths").and_then(Value::as_array)
@@ -536,7 +536,7 @@ impl maint_observe::facade::SessionLedgerProvider for SqlSessionLedgerProvider {
                     if let Some(obj) = doc.as_object_mut() {
                         obj.insert(
                             "lifecycleStatus".to_owned(),
-                            serde_json::to_value(&lifecycle_status).unwrap_or(Value::Null),
+                            maint_core::to_json_value(&lifecycle_status).unwrap_or(Value::Null),
                         );
                     }
                     return Ok(doc);
@@ -781,7 +781,7 @@ pub(super) fn handle_maint_reports(
                 if let (Some(po), Some(obj)) = (push_outcome, res.as_object_mut()) {
                     obj.insert(
                         "pushOutcome".to_owned(),
-                        serde_json::to_value(po).unwrap_or(Value::Null),
+                        maint_core::to_json_value(po).unwrap_or(Value::Null),
                     );
                 }
                 Ok(res)

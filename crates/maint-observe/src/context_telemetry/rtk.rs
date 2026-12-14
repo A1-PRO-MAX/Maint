@@ -70,7 +70,7 @@ pub(super) fn run_rtk_gain_json() -> Option<Value> {
     if !ok {
         return None;
     }
-    serde_json::from_slice::<Value>(&bytes).ok()
+    maint_core::from_json_bytes::<Value>(&bytes).ok()
 }
 
 #[must_use]

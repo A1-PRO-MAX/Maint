@@ -346,7 +346,7 @@ pub fn find_host_local_leaks_in_base(main_dir: &Path) -> Result<Vec<String>> {
     if !base_p.is_file() {
         return Ok(Vec::new());
     }
-    let default_val = serde_json::to_value(Policy::default())?;
+    let default_val = maint_core::to_json_value(Policy::default())?;
     let base_val = read_json_no_bom::<Value>(&base_p)?;
     let mut leaks = Vec::new();
     for &ptr in HOST_LOCAL_POLICY_POINTERS {
@@ -510,7 +510,7 @@ pub fn config_split_local(main_dir: &Path, dry_run: bool, approve: bool) -> Resu
     let base_p = hp.policy();
     let local_p = local_overlay_path(&base_p).unwrap_or_else(|| hp.policy_local());
 
-    let default_val = serde_json::to_value(Policy::default())?;
+    let default_val = maint_core::to_json_value(Policy::default())?;
     let base_val = if base_p.is_file() {
         read_json_no_bom(&base_p)?
     } else {
@@ -1428,7 +1428,7 @@ mod tests {
 
     #[test]
     fn host_local_policy_pointers_all_resolve_on_default_policy() {
-        let def_val = serde_json::to_value(Policy::default()).unwrap_or(Value::Null);
+        let def_val = maint_core::to_json_value(Policy::default()).unwrap_or(Value::Null);
         assert!(def_val.is_object());
         for &ptr in HOST_LOCAL_POLICY_POINTERS {
             assert!(

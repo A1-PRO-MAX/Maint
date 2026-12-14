@@ -161,7 +161,7 @@ pub fn build_manifest_value(
     repo_root: Option<&Path>,
     manifest_files: BTreeMap<String, Value>,
 ) -> Value {
-    serde_json::to_value(BuildManifest {
+    maint_core::to_json_value(BuildManifest {
         schema: 3,
         version: version.to_string(),
         semver: BuildManifestSemVer {

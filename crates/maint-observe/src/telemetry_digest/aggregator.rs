@@ -394,9 +394,8 @@ fn aggregate_disk_and_gc(
         }
     }
 
-    let mut top_categories: Vec<DigestCategorySummary> = cats
-        .into_iter()
-        .map(|(cat, a)| DigestCategorySummary {
+    let top_categories: Vec<DigestCategorySummary> = maint_core::select_top_k_unstable_by(
+        cats.into_iter().map(|(cat, a)| DigestCategorySummary {
             category: cat,
             mb: round_n(a.mb, 1),
             gb: round_n(a.mb / 1024.0, 2),
@@ -408,10 +407,10 @@ fn aggregate_disk_and_gc(
             count: a.count,
             max_mb: round_n(a.max_mb, 1),
             last_ts: a.last_ts,
-        })
-        .collect();
-    top_categories.sort_by(|a, b| b.mb.total_cmp(&a.mb));
-    top_categories.truncate(10);
+        }),
+        10,
+        |a, b| b.mb.total_cmp(&a.mb),
+    );
 
     let mut daily_pts = Vec::with_capacity(win.resolved.bucket_keys.len());
     let mut cum_pts = Vec::with_capacity(win.resolved.bucket_keys.len());
@@ -648,13 +647,18 @@ fn aggregate_memory_and_cache(
         ts: String,
     }
     let spikes_p = OutPaths::new(out_dir).resource_spikes();
-    let spike_events = RollingStore::<SpikeTsRow>::new(&spikes_p, 0)
-        .read_tail_until(10_000, |r| {
-            parse_utc_flex(&r.ts).is_some_and(|dt| dt < win.from_utc)
-        })
-        .into_iter()
-        .filter(|r| parse_utc_flex(&r.ts).is_some_and(|dt| dt >= win.from_utc && dt <= win.to_utc))
-        .count();
+    let mut spike_events = 0usize;
+    RollingStore::<SpikeTsRow>::new(&spikes_p, 0).for_each_tail_until(10_000, |r| {
+        if let Some(dt) = parse_utc_flex(&r.ts) {
+            if dt < win.from_utc {
+                return true;
+            }
+            if dt <= win.to_utc {
+                spike_events += 1;
+            }
+        }
+        false
+    });
 
     let mut used_pts = Vec::with_capacity(win.resolved.bucket_keys.len());
     let mut sb_pts = Vec::with_capacity(win.resolved.bucket_keys.len());
@@ -801,9 +805,6 @@ fn aggregate_audit_history(
         dev_free_gb: Option<f64>,
     }
     let hist_p = OutPaths::new(out_dir).history_metrics();
-    let rows = RollingStore::<AuditHistRow>::new(&hist_p, 0).read_tail_until(10_000, |r| {
-        parse_utc_flex(&r.ts).is_some_and(|dt| dt < win.from_utc)
-    });
     let bucket_index = DenseBucketIndex::from_window(win);
     let mut cur_buckets = vec![AuditBucketAcc::default(); win.resolved.bucket_keys.len()];
     let mut total_runs = 0usize;
@@ -812,12 +813,15 @@ fn aggregate_audit_history(
     let mut verdicts: BTreeMap<String, usize> = BTreeMap::new();
     let mut latest_verdict: Option<String> = None;
 
-    for r in &rows {
+    RollingStore::<AuditHistRow>::new(&hist_p, 0).for_each_tail_until(10_000, |r| {
         let Some(dt) = parse_utc_flex(&r.ts) else {
-            continue;
+            return false;
         };
-        if dt < win.from_utc || dt > win.to_utc {
-            continue;
+        if dt < win.from_utc {
+            return true;
+        }
+        if dt > win.to_utc {
+            return false;
         }
         total_runs += 1;
         let v_slice = if r.verdict.is_empty() {
@@ -834,7 +838,9 @@ fn aggregate_audit_history(
         if is_h {
             healthy_runs += 1;
         }
-        latest_verdict = Some(v_slice.to_owned());
+        if latest_verdict.is_none() {
+            latest_verdict = Some(v_slice.to_owned());
+        }
 
         let pass = r.con_pass.unwrap_or(0.0);
         let tot = r.con_tot.unwrap_or(0.0);
@@ -848,14 +854,19 @@ fn aggregate_audit_history(
                 acc.healthy += 1;
             }
             acc.pass_ratio_sum += ratio;
-            if let Some(cf) = r.system_free_gb.filter(|&x| x > 0.0) {
+            if acc.system_free_end.is_none()
+                && let Some(cf) = r.system_free_gb.filter(|&x| x > 0.0)
+            {
                 acc.system_free_end = Some(cf);
             }
-            if let Some(rf) = r.dev_free_gb.filter(|&x| x > 0.0) {
+            if acc.dev_free_end.is_none()
+                && let Some(rf) = r.dev_free_gb.filter(|&x| x > 0.0)
+            {
                 acc.dev_free_end = Some(rf);
             }
         }
-    }
+        false
+    });
 
     let mut pass_pts = Vec::with_capacity(win.resolved.bucket_keys.len());
     let mut sys_free_pts = Vec::with_capacity(win.resolved.bucket_keys.len());

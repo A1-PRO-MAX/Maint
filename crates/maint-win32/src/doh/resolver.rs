@@ -239,7 +239,7 @@ pub fn set_doh_resolver_with(
         rotation: prev_rot.unwrap_or_default(),
     };
     let base_net_p = config_file.with_file_name(maint_core::config::catalog::FILE_NETWORK_JSON);
-    if let Ok(doh_val) = serde_json::to_value(&new_cfg) {
+    if let Ok(doh_val) = maint_core::to_json_value(&new_cfg) {
         let _ = maint_core::update_config_local_overlay(&base_net_p, &[("/doh", doh_val)], false);
     }
     let _ = fs::remove_file(&flag_file);
