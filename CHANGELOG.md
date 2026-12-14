@@ -7,6 +7,16 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [3.8.0] - 2026-12-14
+
+### Shared Platform DTOs, Full Optional Domain PAL Ports & Pure DI Composition Root
+- **Promoted Cross-OS `maint_core::platform_dto` & 6 Optional Capability Domain Ports (`maint-core`, `maint-protocol`, `maint-win32`, `maint-posix`, `maint-observe`, `maint-remediate`, `maint-ops`)**:
+  - Created [`maint_core::platform_dto`] owning `VolumeSpaceInfo`, `VolumeScanBackend`, `OsMemoryQuick`, `TcpListenerRow`, and `FileCompressionState` (re-exported cleanly from `maint-win32` with zero duplicate struct definitions).
+  - Completed the progressive capability PAL architecture on `PlatformPorts` with 6 optional domain ports returning typed [`PortOutcome<T>`] (`FsVolumePort`, `FsOptimizationPort`, `HostTelemetryPort`, `ProcessControlPort`, `NetworkProbeAndConfigPort`, `TaskAndElevationPort`) plus self-describing [`PlatformPorts::capability_summary()`], automatically published inside MCP `2026-07-28` `server/discover`.
+  - Implemented all 6 domain ports in `maint-win32` and core POSIX ports (`/proc/meminfo`, `/proc/uptime`, owner-write `0o200` `clear_readonly_attr`) in `maint-posix`.
+  - Eliminated all 8 ungated production `std::os::windows` imports in `maint-observe` and `maint-remediate` via `KernelEntryRef::full_path()` and `FsVolumePort::clear_readonly_attr`.
+  - Added pure dependency-inversion composition root [`HostOpsRuntime::bootstrap_with_ports(PlatformPorts)`] in `maint-ops`, allowing any future Windows, POSIX, or custom Rust-OS adapter crate to integrate cleanly without modifying OS-agnostic layers.
+
 ## [3.7.0] - 2026-12-14
 
 ### Cross-OS Neutrality, Open PAL & Future Custom Rust-OS Foundation

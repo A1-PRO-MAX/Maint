@@ -866,10 +866,7 @@ pub(super) fn collect_reclaim_candidates(
                         local: &mut Self::Local,
                         entry: &KernelEntryRef<'_>,
                     ) -> bool {
-                        use std::os::windows::ffi::OsStringExt;
-                        let p = entry
-                            .parent_dir
-                            .join(std::ffi::OsString::from_wide(entry.name_u16));
+                        let p = entry.full_path();
                         if let Some(hit) = (self.check_hit)(&p, false) {
                             local.push(hit);
                         }
@@ -877,10 +874,7 @@ pub(super) fn collect_reclaim_candidates(
                             .is_ok_and(|rel| rel.components().count() < 4)
                     }
                     fn on_file(&self, local: &mut Self::Local, entry: &KernelEntryRef<'_>) {
-                        use std::os::windows::ffi::OsStringExt;
-                        let p = entry
-                            .parent_dir
-                            .join(std::ffi::OsString::from_wide(entry.name_u16));
+                        let p = entry.full_path();
                         if let Some(hit) = (self.check_hit)(&p, true) {
                             local.push(hit);
                         }

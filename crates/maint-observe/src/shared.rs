@@ -141,9 +141,7 @@ pub fn discover_host_vhdx_and_largest_wsl(
                 type Local = Vec<PathBuf>;
                 fn on_file(&self, local: &mut Self::Local, entry: &KernelEntryRef<'_>) {
                     if entry.name_eq_ascii_icase("ext4.vhdx") {
-                        use std::os::windows::ffi::OsStringExt;
-                        let nm = std::ffi::OsString::from_wide(entry.name_u16);
-                        local.push(entry.parent_dir.join(nm));
+                        local.push(entry.full_path());
                     }
                 }
                 fn merge(&self, locals: Vec<Self::Local>) {

@@ -1318,18 +1318,18 @@ pub fn measure_quarantine_usage(out_dir: &Path) -> (usize, u64) {
     (count, total)
 }
 
-/// Safely clear Win32 `FILE_ATTRIBUTE_READONLY` inside a permit-authorized quarantine directory
-/// (never traversing symlinks or Windows reparse points).
+/// Safely clear read-only attributes inside a permit-authorized quarantine directory
+/// via [`maint_core::FsVolumePort`] (never traversing symlinks or reparse points).
 fn clear_readonly_attrs_recursive(root: &Path, depth: u32) {
-    use std::os::windows::fs::MetadataExt;
     if depth >= 32 {
         return;
     }
+    let fs_vol = maint_core::platform_ports().fs_volume;
     if let Ok(meta) = fs::symlink_metadata(root) {
-        if meta.file_type().is_symlink() || maint_win32::metadata_is_reparse_or_symlink(&meta) {
+        if meta.file_type().is_symlink() || fs_vol.is_reparse_or_symlink(root) {
             return;
         }
-        maint_win32::filesystem_ntfs::clear_readonly_attr(root, meta.file_attributes());
+        let _ = fs_vol.clear_readonly_attr(root);
         if meta.is_dir()
             && let Ok(rd) = fs::read_dir(root)
         {

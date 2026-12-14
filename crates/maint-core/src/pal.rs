@@ -653,6 +653,156 @@ pub struct StdProcessSpawnPort;
 
 impl ProcessSpawnPort for StdProcessSpawnPort {}
 
+/// Optional Domain Port 1: Mounted volume discovery & safe filesystem mutations (readonly attr,
+/// symlink/reparse detection, resilient cross-volume move, safe recursive removal).
+pub trait FsVolumePort: Send + Sync {
+    fn is_supported(&self) -> bool {
+        false
+    }
+    fn query_fixed_volumes(&self) -> PortOutcome<Vec<crate::platform_dto::VolumeSpaceInfo>> {
+        PortOutcome::Unsupported(CapabilityUnavailable {
+            capability: "fs_volume.query_fixed_volumes",
+            platform_id: platform_ports().identity.id,
+            reason: "fixed volume enumeration not implemented by active platform port".to_owned(),
+        })
+    }
+    fn clear_readonly_attr(&self, _path: &Path) -> PortOutcome<bool> {
+        PortOutcome::Unsupported(CapabilityUnavailable {
+            capability: "fs_volume.clear_readonly_attr",
+            platform_id: platform_ports().identity.id,
+            reason: "platform-safe readonly attribute clearing not implemented by active port"
+                .to_owned(),
+        })
+    }
+    fn is_reparse_or_symlink(&self, path: &Path) -> bool {
+        std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+pub struct StdFsVolumePort;
+impl FsVolumePort for StdFsVolumePort {}
+
+/// Optional Domain Port 2: Filesystem storage optimization (transparent compression WOF/btrfs/APFS,
+/// CoW block cloning ReFS/FICLONE/clonefile, sparse hole punching, virtual disk compaction).
+pub trait FsOptimizationPort: Send + Sync {
+    fn is_supported(&self) -> bool {
+        false
+    }
+    fn supports_cow_clone(&self, _path: &Path) -> bool {
+        false
+    }
+    fn query_compression_state(&self, _path: &Path) -> crate::platform_dto::FileCompressionState {
+        crate::platform_dto::FileCompressionState::Unsupported
+    }
+    fn clone_file_extents(&self, _src: &Path, _dst: &Path) -> PortOutcome<bool> {
+        PortOutcome::Unsupported(CapabilityUnavailable {
+            capability: "fs_optimization.cow_clone",
+            platform_id: platform_ports().identity.id,
+            reason: "CoW block cloning not supported by active platform port".to_owned(),
+        })
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+pub struct StdFsOptimizationPort;
+impl FsOptimizationPort for StdFsOptimizationPort {}
+
+/// Optional Domain Port 3: Host memory, uptime, and system reliability telemetry.
+pub trait HostTelemetryPort: Send + Sync {
+    fn is_supported(&self) -> bool {
+        false
+    }
+    fn query_os_memory_quick(&self) -> PortOutcome<crate::platform_dto::OsMemoryQuick> {
+        PortOutcome::Unsupported(CapabilityUnavailable {
+            capability: "host_telemetry.memory",
+            platform_id: platform_ports().identity.id,
+            reason: "OS memory telemetry not implemented by active platform port".to_owned(),
+        })
+    }
+    fn query_uptime_secs(&self) -> PortOutcome<u64> {
+        PortOutcome::Unsupported(CapabilityUnavailable {
+            capability: "host_telemetry.uptime",
+            platform_id: platform_ports().identity.id,
+            reason: "OS uptime probe not implemented by active platform port".to_owned(),
+        })
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+pub struct StdHostTelemetryPort;
+impl HostTelemetryPort for StdHostTelemetryPort {}
+
+/// Optional Domain Port 4: Process termination, QoS/priority control, and idle memory hints.
+pub trait ProcessControlPort: Send + Sync {
+    fn is_supported(&self) -> bool {
+        false
+    }
+    fn terminate_pid(&self, _pid: u32) -> PortOutcome<bool> {
+        PortOutcome::Unsupported(CapabilityUnavailable {
+            capability: "process_control.terminate",
+            platform_id: platform_ports().identity.id,
+            reason: "process termination not implemented by active platform port".to_owned(),
+        })
+    }
+    fn trim_current_process_idle_memory(&self) -> PortOutcome<()> {
+        PortOutcome::Unsupported(CapabilityUnavailable {
+            capability: "process_control.trim_idle_memory",
+            platform_id: platform_ports().identity.id,
+            reason: "process working-set trim hint not supported by active platform port"
+                .to_owned(),
+        })
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+pub struct StdProcessControlPort;
+impl ProcessControlPort for StdProcessControlPort {}
+
+/// Optional Domain Port 5: TCP listener enumeration and system timezone bias probing.
+pub trait NetworkProbeAndConfigPort: Send + Sync {
+    fn is_supported(&self) -> bool {
+        false
+    }
+    fn query_tcp_listeners(&self) -> PortOutcome<Vec<crate::platform_dto::TcpListenerRow>> {
+        PortOutcome::Unsupported(CapabilityUnavailable {
+            capability: "network.tcp_listeners",
+            platform_id: platform_ports().identity.id,
+            reason: "TCP listener table probe not implemented by active platform port".to_owned(),
+        })
+    }
+    fn current_tz_utc_bias_minutes(&self) -> PortOutcome<i32> {
+        PortOutcome::Unsupported(CapabilityUnavailable {
+            capability: "network.timezone_bias",
+            platform_id: platform_ports().identity.id,
+            reason: "OS timezone bias probe not implemented by active platform port".to_owned(),
+        })
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+pub struct StdNetworkProbeAndConfigPort;
+impl NetworkProbeAndConfigPort for StdNetworkProbeAndConfigPort {}
+
+/// Optional Domain Port 6: Scheduled task listing, binary hygiene verification, and elevation.
+pub trait TaskAndElevationPort: Send + Sync {
+    fn is_supported(&self) -> bool {
+        false
+    }
+    fn verify_stripped_binary(&self, _path: &Path) -> PortOutcome<bool> {
+        PortOutcome::Unsupported(CapabilityUnavailable {
+            capability: "admin.verify_stripped_binary",
+            platform_id: platform_ports().identity.id,
+            reason: "executable format verification not implemented by active platform port"
+                .to_owned(),
+        })
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+pub struct StdTaskAndElevationPort;
+impl TaskAndElevationPort for StdTaskAndElevationPort {}
+
 /// Identifies which concrete platform backend is currently bound in [`PlatformPorts`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PalBackendKind {
@@ -662,7 +812,8 @@ pub enum PalBackendKind {
     TestDouble,
 }
 
-/// Unified zero-allocation bundle of platform-injected infrastructure ports.
+/// Unified zero-allocation bundle of platform-injected infrastructure ports
+/// (4 required core ports for minimal custom Rust-OS bring-up + 8 optional domain ports).
 #[derive(Clone, Copy)]
 pub struct PlatformPorts {
     pub backend: PalBackendKind,
@@ -678,6 +829,37 @@ pub struct PlatformPorts {
     pub daemon_control: &'static dyn DaemonControlPort,
     pub host_paths: &'static dyn HostPathsPort,
     pub process_spawn: &'static dyn ProcessSpawnPort,
+    pub fs_volume: &'static dyn FsVolumePort,
+    pub fs_optimization: &'static dyn FsOptimizationPort,
+    pub host_telemetry: &'static dyn HostTelemetryPort,
+    pub process_control: &'static dyn ProcessControlPort,
+    pub network_probe: &'static dyn NetworkProbeAndConfigPort,
+    pub task_elevation: &'static dyn TaskAndElevationPort,
+}
+
+impl PlatformPorts {
+    /// Self-describing capability summary published in MCP `server/discover` and `capabilities`.
+    #[must_use]
+    pub fn capability_summary(&self) -> serde_json::Value {
+        serde_json::json!({
+            "id": self.identity.id,
+            "family": self.identity.family,
+            "isNative": self.identity.is_native,
+            "pathSeparator": self.identity.path_style.sep.to_string(),
+            "caseSensitivePaths": self.identity.path_style.case_sensitive,
+            "schemeAwarePaths": self.identity.path_style.scheme_aware,
+            "exeSuffix": self.identity.exe_suffix,
+            "ipcSchemes": self.ipc_bus.supported_schemes(),
+            "domains": {
+                "fsVolume": self.fs_volume.is_supported(),
+                "fsOptimization": self.fs_optimization.is_supported(),
+                "hostTelemetry": self.host_telemetry.is_supported(),
+                "processControl": self.process_control.is_supported(),
+                "networkProbe": self.network_probe.is_supported(),
+                "taskAndElevation": self.task_elevation.is_supported(),
+            }
+        })
+    }
 }
 
 static KERNEL_PROBE_PORT: std::sync::OnceLock<&'static dyn KernelPathProbePort> =
@@ -694,6 +876,12 @@ static STD_IPC_BUS_PORT: StdIpcBusListenerPort = StdIpcBusListenerPort;
 static STD_DAEMON_CONTROL_PORT: StdDaemonControlPort = StdDaemonControlPort;
 static STD_HOST_PATHS_PORT: StdHostPathsPort = StdHostPathsPort;
 static STD_PROCESS_SPAWN_PORT: StdProcessSpawnPort = StdProcessSpawnPort;
+static STD_FS_VOLUME_PORT: StdFsVolumePort = StdFsVolumePort;
+static STD_FS_OPT_PORT: StdFsOptimizationPort = StdFsOptimizationPort;
+static STD_HOST_TELEMETRY_PORT: StdHostTelemetryPort = StdHostTelemetryPort;
+static STD_PROCESS_CONTROL_PORT: StdProcessControlPort = StdProcessControlPort;
+static STD_NETWORK_PROBE_PORT: StdNetworkProbeAndConfigPort = StdNetworkProbeAndConfigPort;
+static STD_TASK_ELEVATION_PORT: StdTaskAndElevationPort = StdTaskAndElevationPort;
 static STD_PLATFORM_PORTS: PlatformPorts = PlatformPorts {
     backend: PalBackendKind::StdFallback,
     identity: PlatformIdentity::STD_FALLBACK,
@@ -708,6 +896,12 @@ static STD_PLATFORM_PORTS: PlatformPorts = PlatformPorts {
     daemon_control: &STD_DAEMON_CONTROL_PORT,
     host_paths: &STD_HOST_PATHS_PORT,
     process_spawn: &STD_PROCESS_SPAWN_PORT,
+    fs_volume: &STD_FS_VOLUME_PORT,
+    fs_optimization: &STD_FS_OPT_PORT,
+    host_telemetry: &STD_HOST_TELEMETRY_PORT,
+    process_control: &STD_PROCESS_CONTROL_PORT,
+    network_probe: &STD_NETWORK_PROBE_PORT,
+    task_elevation: &STD_TASK_ELEVATION_PORT,
 };
 
 /// Construct a [`PlatformPorts`] bundle populated with portable std defaults for any unoverridden ports.

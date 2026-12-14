@@ -24,6 +24,18 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Default, Clone, Copy)]
 pub struct HostOpsRuntime;
 
+impl HostOpsRuntime {
+    /// Pure dependency-inversion composition root: bootstrap `maint-ops` with ANY caller-supplied
+    /// [`maint_core::PlatformPorts`] (Windows, POSIX, or a brand-new custom Rust OS adapter)
+    /// without coupling the caller to Win32 or POSIX internals.
+    #[must_use]
+    pub fn bootstrap_with_ports(ports: maint_core::PlatformPorts) -> Self {
+        maint_core::register_platform_ports(ports);
+        maint_remediate::init_remediate_hooks();
+        Self
+    }
+}
+
 /// Initialize process-wide host runtime adapters (Win32 PAL, remediation hooks, UTF-8 console, Ctrl-C).
 pub fn init_host_runtime() {
     maint_win32::init_win32_pal_ports();
@@ -38,10 +50,10 @@ pub fn stop_requested() -> bool {
     maint_win32::stop_requested()
 }
 
-/// True if current process token holds Administrator privileges.
+/// True if current process token holds elevated privileges (via [`maint_core::PrivilegePort`]).
 #[must_use]
 pub fn is_current_process_admin() -> bool {
-    maint_win32::os_env::is_current_process_admin()
+    maint_core::privilege_port().is_elevated()
 }
 
 /// Signal resident Dual-IL daemons to reload updated configuration overlays.

@@ -33,6 +33,7 @@ pub trait McpBackendEngine {
             "serverInfo": server_info,
             "capabilities": caps,
             "extensions": extensions,
+            "platform": maint_core::platform_ports().capability_summary(),
             "stateless": true,
             "cache": {
                 "ttlMs": MCP_CATALOG_TTL_MS,

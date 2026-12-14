@@ -190,10 +190,7 @@ pub fn verify_docs_contract_with_jargon(
             impl DirVisitSink for MdCollectSink {
                 type Local = Vec<PathBuf>;
                 fn on_file(&self, local: &mut Self::Local, entry: &KernelEntryRef<'_>) {
-                    use std::os::windows::ffi::OsStringExt;
-                    let p = entry
-                        .parent_dir
-                        .join(std::ffi::OsString::from_wide(entry.name_u16));
+                    let p = entry.full_path();
                     if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("md")) {
                         local.push(p);
                     }

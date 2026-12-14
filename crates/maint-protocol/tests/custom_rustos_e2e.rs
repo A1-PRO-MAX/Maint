@@ -184,6 +184,47 @@ fn custom_non_win_non_posix_rust_os_runs_full_mcp_and_path_guards() {
         Some("2026-07-28")
     );
     assert_eq!(
+        responses[0]
+            .pointer("/result/platform/id")
+            .and_then(Value::as_str),
+        Some("sim-rustos-microkernel")
+    );
+    assert_eq!(
+        responses[0]
+            .pointer("/result/platform/family")
+            .and_then(Value::as_str),
+        Some("custom-rustos")
+    );
+    assert_eq!(
+        responses[0]
+            .pointer("/result/platform/schemeAwarePaths")
+            .and_then(Value::as_bool),
+        Some(true)
+    );
+    assert_eq!(
+        responses[0]
+            .pointer("/result/platform/domains/fsOptimization")
+            .and_then(Value::as_bool),
+        Some(false)
+    );
+    // Optional domain ports degrade cleanly via PortOutcome::Unsupported on a minimal 4-port Rust OS
+    assert!(matches!(
+        maint_core::platform_ports().fs_volume.query_fixed_volumes(),
+        maint_core::PortOutcome::Unsupported(_)
+    ));
+    assert!(matches!(
+        maint_core::platform_ports()
+            .host_telemetry
+            .query_os_memory_quick(),
+        maint_core::PortOutcome::Unsupported(_)
+    ));
+    assert!(matches!(
+        maint_core::platform_ports()
+            .network_probe
+            .query_tcp_listeners(),
+        maint_core::PortOutcome::Unsupported(_)
+    ));
+    assert_eq!(
         responses[1]
             .pointer("/result/protocolVersion")
             .and_then(Value::as_str),

@@ -133,6 +133,108 @@ pub struct PosixProcessSpawnPort;
 
 impl ProcessSpawnPort for PosixProcessSpawnPort {}
 
+#[derive(Debug, Default, Clone, Copy)]
+pub struct PosixFsVolumePort;
+
+impl maint_core::FsVolumePort for PosixFsVolumePort {
+    fn is_supported(&self) -> bool {
+        true
+    }
+
+    fn clear_readonly_attr(&self, path: &Path) -> maint_core::PortOutcome<bool> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let Ok(meta) = std::fs::symlink_metadata(path) else {
+                return maint_core::PortOutcome::Ok(false);
+            };
+            let mode = meta.permissions().mode();
+            if (mode & 0o200) != 0 {
+                return maint_core::PortOutcome::Ok(false);
+            }
+            let next = std::fs::Permissions::from_mode(mode | 0o200);
+            return match std::fs::set_permissions(path, next) {
+                Ok(()) => maint_core::PortOutcome::Ok(true),
+                Err(source) => maint_core::PortOutcome::Err(MaintError::IoPath {
+                    path: path.to_path_buf(),
+                    source,
+                }),
+            };
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = path;
+            maint_core::PortOutcome::Unsupported(maint_core::CapabilityUnavailable {
+                capability: "fs_volume.clear_readonly_attr",
+                platform_id: POSIX_PLATFORM_IDENTITY.id,
+                reason: "POSIX chmod requires Unix host".to_owned(),
+            })
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+pub struct PosixHostTelemetryPort;
+
+impl maint_core::HostTelemetryPort for PosixHostTelemetryPort {
+    fn is_supported(&self) -> bool {
+        cfg!(unix)
+    }
+
+    fn query_os_memory_quick(&self) -> maint_core::PortOutcome<maint_core::OsMemoryQuick> {
+        #[cfg(unix)]
+        if let Ok(text) = std::fs::read_to_string("/proc/meminfo") {
+            let mut total_kb = 0u64;
+            let mut avail_kb = 0u64;
+            for line in text.lines() {
+                if let Some(rest) = line.strip_prefix("MemTotal:") {
+                    total_kb = rest
+                        .split_whitespace()
+                        .next()
+                        .and_then(|n| n.parse::<u64>().ok())
+                        .unwrap_or(0);
+                } else if let Some(rest) = line.strip_prefix("MemAvailable:") {
+                    avail_kb = rest
+                        .split_whitespace()
+                        .next()
+                        .and_then(|n| n.parse::<u64>().ok())
+                        .unwrap_or(0);
+                }
+            }
+            let total_gb = (total_kb as f64) / (1024.0 * 1024.0);
+            let available_gb = (avail_kb as f64) / (1024.0 * 1024.0);
+            return maint_core::PortOutcome::Ok(maint_core::OsMemoryQuick {
+                total_gb,
+                available_gb,
+                used_gb: (total_gb - available_gb).max(0.0),
+                ..Default::default()
+            });
+        }
+        maint_core::PortOutcome::Unsupported(maint_core::CapabilityUnavailable {
+            capability: "host_telemetry.memory",
+            platform_id: POSIX_PLATFORM_IDENTITY.id,
+            reason: "/proc/meminfo not available on this host".to_owned(),
+        })
+    }
+
+    fn query_uptime_secs(&self) -> maint_core::PortOutcome<u64> {
+        #[cfg(unix)]
+        if let Ok(text) = std::fs::read_to_string("/proc/uptime")
+            && let Some(secs) = text
+                .split_whitespace()
+                .next()
+                .and_then(|s| s.parse::<f64>().ok())
+        {
+            return maint_core::PortOutcome::Ok(secs.max(0.0) as u64);
+        }
+        maint_core::PortOutcome::Unsupported(maint_core::CapabilityUnavailable {
+            capability: "host_telemetry.uptime",
+            platform_id: POSIX_PLATFORM_IDENTITY.id,
+            reason: "/proc/uptime not available on this host".to_owned(),
+        })
+    }
+}
+
 #[cfg(unix)]
 struct UdsClient {
     id: u64,
@@ -267,6 +369,8 @@ static POSIX_HOST_PATHS: PosixHostPathsPort = PosixHostPathsPort;
 static POSIX_DAEMON_CONTROL: PosixDaemonControlPort = PosixDaemonControlPort;
 static POSIX_PROCESS_SPAWN: PosixProcessSpawnPort = PosixProcessSpawnPort;
 static POSIX_IPC_BUS: PosixIpcBusListenerPort = PosixIpcBusListenerPort;
+static POSIX_FS_VOLUME: PosixFsVolumePort = PosixFsVolumePort;
+static POSIX_HOST_TELEMETRY: PosixHostTelemetryPort = PosixHostTelemetryPort;
 
 /// Construct the [`PlatformPorts`] bundle for POSIX / Unix hosts.
 #[must_use]
@@ -280,6 +384,8 @@ pub const fn posix_platform_ports() -> PlatformPorts {
     ports.daemon_control = &POSIX_DAEMON_CONTROL;
     ports.host_paths = &POSIX_HOST_PATHS;
     ports.process_spawn = &POSIX_PROCESS_SPAWN;
+    ports.fs_volume = &POSIX_FS_VOLUME;
+    ports.host_telemetry = &POSIX_HOST_TELEMETRY;
     ports
 }
 

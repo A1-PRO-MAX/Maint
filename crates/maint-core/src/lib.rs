@@ -58,6 +58,7 @@ pub mod math;
 pub mod net_url;
 pub mod network_stacks;
 pub mod pal;
+pub mod platform_dto;
 pub mod pool;
 pub mod probe_ir;
 pub mod redaction;
@@ -166,14 +167,20 @@ pub use network_stacks::{
 };
 pub use pal::{
     CapabilityUnavailable, ClockPort, DaemonControlPort, DirEntryMeta, EntropyPort, FileSystemPort,
-    HostPathsPort, HttpClientPort, HttpPortResponse, IpcBusListener, IpcBusListenerPort,
-    KernelDirStats, KernelEntryInfo, KernelFileStat, KernelPathProbePort, LockPort, NoopLockPort,
-    PalBackendKind, PlatformIdentity, PlatformPorts, PortOutcome, PrivilegePort, ProcessSpawnPort,
-    StdDaemonControlPort, StdEntropyPort, StdFileSystemPort, StdHostPathsPort, StdHttpClientPort,
-    StdIpcBusListenerPort, StdKernelPathProbePort, StdPrivilegePort, StdProcessSpawnPort,
-    SystemClockPort, default_std_platform_ports, http_client_port, is_native_pal_initialized,
-    kernel_probe_port, platform_ports, privilege_port, register_kernel_probe_port,
-    register_platform_ports, validate_open_ipc_endpoint,
+    FsOptimizationPort, FsVolumePort, HostPathsPort, HostTelemetryPort, HttpClientPort,
+    HttpPortResponse, IpcBusListener, IpcBusListenerPort, KernelDirStats, KernelEntryInfo,
+    KernelFileStat, KernelPathProbePort, LockPort, NetworkProbeAndConfigPort, NoopLockPort,
+    PalBackendKind, PlatformIdentity, PlatformPorts, PortOutcome, PrivilegePort,
+    ProcessControlPort, ProcessSpawnPort, StdDaemonControlPort, StdEntropyPort, StdFileSystemPort,
+    StdFsOptimizationPort, StdFsVolumePort, StdHostPathsPort, StdHostTelemetryPort,
+    StdHttpClientPort, StdIpcBusListenerPort, StdKernelPathProbePort, StdNetworkProbeAndConfigPort,
+    StdPrivilegePort, StdProcessControlPort, StdProcessSpawnPort, StdTaskAndElevationPort,
+    SystemClockPort, TaskAndElevationPort, default_std_platform_ports, http_client_port,
+    is_native_pal_initialized, kernel_probe_port, platform_ports, privilege_port,
+    register_kernel_probe_port, register_platform_ports, validate_open_ipc_endpoint,
+};
+pub use platform_dto::{
+    FileCompressionState, OsMemoryQuick, TcpListenerRow, VolumeScanBackend, VolumeSpaceInfo,
 };
 pub use pool::{
     AlignedU64Pool, BoundedLruCache, ByteBufferPool, CachedSnapshot, CompiledRegex,

@@ -307,16 +307,7 @@ fn read_usn_dirty_parents_on_handle(
     })
 }
 
-/// Traversal backend selector for volume/directory scanning (`Auto` uses MFT FRN on elevated NTFS volumes,
-/// transparently falling back to `WorkstealDirWalk` on ReFS or unprivileged Medium-IL handles).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum VolumeScanBackend {
-    #[default]
-    Auto,
-    MftUsnEnum,
-    WorkstealDirWalk,
-}
+pub use maint_core::platform_dto::VolumeScanBackend;
 
 /// Compact file record stored inside [`MftArenaIndex`] without per-file `PathBuf` allocations.
 #[derive(Debug, Clone)]

@@ -31,25 +31,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use winreg::RegKey;
 use winreg::enums::HKEY_LOCAL_MACHINE;
 
-#[derive(Debug, Clone, Default)]
-pub struct OsMemoryQuick {
-    pub total_gb: f64,
-    pub available_gb: f64,
-    pub used_gb: f64,
-    pub commit_gb: f64,
-    pub commit_limit_gb: f64,
-    pub commit_peak_gb: f64,
-    pub commit_pct: f64,
-    pub non_paged_gb: f64,
-    pub paged_gb: f64,
-    pub kernel_total_gb: f64,
-    pub system_cache_gb: f64,
-    pub handle_count: u32,
-    pub process_count: u32,
-    pub thread_count: u32,
-    pub pagefile_alloc_mb: u64,
-    pub pagefile_used_mb: u64,
-}
+pub use maint_core::platform_dto::OsMemoryQuick;
 
 pub fn query_os_memory_quick() -> Result<OsMemoryQuick> {
     let mut ms = MEMORYSTATUSEX {

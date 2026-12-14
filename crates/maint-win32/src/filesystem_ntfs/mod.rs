@@ -504,6 +504,21 @@ impl KernelEntryRef<'_> {
         u16_eq_ascii_icase(self.name_u16, ascii)
     }
 
+    /// Convert `name_u16` to a native `OsString` without requiring callers to import `std::os::windows`.
+    #[inline]
+    #[must_use]
+    pub fn name_os_string(&self) -> std::ffi::OsString {
+        use std::os::windows::ffi::OsStringExt;
+        std::ffi::OsString::from_wide(self.name_u16)
+    }
+
+    /// Materialize `parent_dir.join(name_u16)` without leaking `std::os::windows` into upper crates.
+    #[inline]
+    #[must_use]
+    pub fn full_path(&self) -> PathBuf {
+        self.parent_dir.join(self.name_os_string())
+    }
+
     /// Zero-allocation case-insensitive ASCII prefix check against `self.name_u16`.
     #[inline]
     #[must_use]
@@ -607,15 +622,7 @@ pub struct FileExtentSlice {
     pub cluster_count: i64,
 }
 
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct VolumeSpaceInfo {
-    pub drive: String,
-    pub fs: String,
-    pub size_gb: f64,
-    pub free_gb: f64,
-    pub free_pct: f64,
-    pub used_pct: f64,
-}
+pub use maint_core::platform_dto::VolumeSpaceInfo;
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct CasLinkSample {

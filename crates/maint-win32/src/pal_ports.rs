@@ -113,6 +113,155 @@ impl maint_core::ProcessSpawnPort for Win32ProcessSpawnPort {
     }
 }
 
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Win32FsVolumePort;
+
+impl maint_core::FsVolumePort for Win32FsVolumePort {
+    fn is_supported(&self) -> bool {
+        true
+    }
+
+    fn query_fixed_volumes(&self) -> maint_core::PortOutcome<Vec<maint_core::VolumeSpaceInfo>> {
+        maint_core::PortOutcome::Ok(crate::query_fixed_volumes())
+    }
+
+    fn clear_readonly_attr(&self, path: &Path) -> maint_core::PortOutcome<bool> {
+        use std::os::windows::fs::MetadataExt;
+        let Ok(meta) = std::fs::symlink_metadata(path) else {
+            return maint_core::PortOutcome::Ok(false);
+        };
+        let attrs = meta.file_attributes();
+        if (attrs & 0x1) == 0 {
+            return maint_core::PortOutcome::Ok(false);
+        }
+        crate::filesystem_ntfs::clear_readonly_attr(path, attrs);
+        maint_core::PortOutcome::Ok(true)
+    }
+
+    fn is_reparse_or_symlink(&self, path: &Path) -> bool {
+        std::fs::symlink_metadata(path).is_ok_and(|m| crate::metadata_is_reparse_or_symlink(&m))
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Win32FsOptimizationPort;
+
+impl maint_core::FsOptimizationPort for Win32FsOptimizationPort {
+    fn is_supported(&self) -> bool {
+        true
+    }
+
+    fn supports_cow_clone(&self, path: &Path) -> bool {
+        crate::is_refs_volume_path(path)
+    }
+
+    fn query_compression_state(&self, path: &Path) -> maint_core::FileCompressionState {
+        match crate::wof::query_wof_backing_state(path) {
+            crate::wof::WofBackingState::WofBacked(_)
+            | crate::wof::WofBackingState::OtherCompressedOrSparse => {
+                maint_core::FileCompressionState::Compressed
+            }
+            crate::wof::WofBackingState::Uncompressed => {
+                maint_core::FileCompressionState::Uncompressed
+            }
+        }
+    }
+
+    fn clone_file_extents(&self, src: &Path, dst: &Path) -> maint_core::PortOutcome<bool> {
+        match crate::clone_file_extents_refs(src, dst) {
+            Ok(_) => maint_core::PortOutcome::Ok(true),
+            Err(e) => maint_core::PortOutcome::Err(e),
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Win32HostTelemetryPort;
+
+impl maint_core::HostTelemetryPort for Win32HostTelemetryPort {
+    fn is_supported(&self) -> bool {
+        true
+    }
+
+    fn query_os_memory_quick(&self) -> maint_core::PortOutcome<maint_core::OsMemoryQuick> {
+        match crate::query_os_memory_quick() {
+            Ok(m) => maint_core::PortOutcome::Ok(m),
+            Err(e) => maint_core::PortOutcome::Err(e),
+        }
+    }
+
+    fn query_uptime_secs(&self) -> maint_core::PortOutcome<u64> {
+        let (_, up_sec, _) = crate::query_os_boot_and_uptime();
+        maint_core::PortOutcome::Ok(up_sec.max(0.0) as u64)
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Win32ProcessControlPort;
+
+impl maint_core::ProcessControlPort for Win32ProcessControlPort {
+    fn is_supported(&self) -> bool {
+        true
+    }
+
+    fn terminate_pid(&self, pid: u32) -> maint_core::PortOutcome<bool> {
+        maint_core::PortOutcome::Ok(crate::terminate_process_pid(pid))
+    }
+
+    fn trim_current_process_idle_memory(&self) -> maint_core::PortOutcome<()> {
+        let _ = crate::trim_current_process_idle_memory();
+        maint_core::PortOutcome::Ok(())
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Win32NetworkProbePort;
+
+impl maint_core::NetworkProbeAndConfigPort for Win32NetworkProbePort {
+    fn is_supported(&self) -> bool {
+        true
+    }
+
+    fn query_tcp_listeners(&self) -> maint_core::PortOutcome<Vec<maint_core::TcpListenerRow>> {
+        let rows = crate::query_tcp_listener_rows()
+            .into_iter()
+            .map(|r| maint_core::TcpListenerRow {
+                local_addr: r.local_addr,
+                local_port: r.local_port,
+                pid: r.pid,
+            })
+            .collect();
+        maint_core::PortOutcome::Ok(rows)
+    }
+
+    fn current_tz_utc_bias_minutes(&self) -> maint_core::PortOutcome<i32> {
+        match crate::tz_lookup::query_current_tz_utc_bias_minutes() {
+            Some(m) => maint_core::PortOutcome::Ok(m),
+            None => maint_core::PortOutcome::Unsupported(maint_core::CapabilityUnavailable {
+                capability: "network.timezone_bias",
+                platform_id: maint_core::PlatformIdentity::WIN32_NATIVE.id,
+                reason: "Win32 timezone bias query returned unavailable".to_owned(),
+            }),
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Win32TaskAndElevationPort;
+
+impl maint_core::TaskAndElevationPort for Win32TaskAndElevationPort {
+    fn is_supported(&self) -> bool {
+        true
+    }
+
+    fn verify_stripped_binary(&self, path: &Path) -> maint_core::PortOutcome<bool> {
+        match crate::verify_stripped_pe32_plus(path) {
+            Ok(_) => maint_core::PortOutcome::Ok(true),
+            Err(e) => maint_core::PortOutcome::Err(e),
+        }
+    }
+}
+
 impl maint_core::HttpClientPort for Win32HttpClientPort {
     fn request(
         &self,
@@ -180,6 +329,12 @@ static WIN32_IPC_BUS_PORT: Win32IpcBusListenerPort = Win32IpcBusListenerPort;
 static WIN32_DAEMON_CONTROL_PORT: Win32DaemonControlPort = Win32DaemonControlPort;
 static WIN32_HOST_PATHS_PORT: Win32HostPathsPort = Win32HostPathsPort;
 static WIN32_PROCESS_SPAWN_PORT: Win32ProcessSpawnPort = Win32ProcessSpawnPort;
+static WIN32_FS_VOLUME_PORT: Win32FsVolumePort = Win32FsVolumePort;
+static WIN32_FS_OPT_PORT: Win32FsOptimizationPort = Win32FsOptimizationPort;
+static WIN32_HOST_TELEMETRY_PORT: Win32HostTelemetryPort = Win32HostTelemetryPort;
+static WIN32_PROCESS_CONTROL_PORT: Win32ProcessControlPort = Win32ProcessControlPort;
+static WIN32_NETWORK_PROBE_PORT: Win32NetworkProbePort = Win32NetworkProbePort;
+static WIN32_TASK_ELEVATION_PORT: Win32TaskAndElevationPort = Win32TaskAndElevationPort;
 
 /// Register Win32 kernel PAL ports into `maint_core` (idempotent).
 pub fn init_win32_pal_ports() {
@@ -197,6 +352,12 @@ pub fn init_win32_pal_ports() {
         daemon_control: &WIN32_DAEMON_CONTROL_PORT,
         host_paths: &WIN32_HOST_PATHS_PORT,
         process_spawn: &WIN32_PROCESS_SPAWN_PORT,
+        fs_volume: &WIN32_FS_VOLUME_PORT,
+        fs_optimization: &WIN32_FS_OPT_PORT,
+        host_telemetry: &WIN32_HOST_TELEMETRY_PORT,
+        process_control: &WIN32_PROCESS_CONTROL_PORT,
+        network_probe: &WIN32_NETWORK_PROBE_PORT,
+        task_elevation: &WIN32_TASK_ELEVATION_PORT,
     });
 }
 

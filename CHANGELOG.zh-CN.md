@@ -6,6 +6,15 @@
 
 ## [Unreleased]
 
+## [3.8.0] - 2026-12-14
+
+### 共享跨 OS DTO 提升、全量可选能力域 PAL Port 与纯依赖倒置装配根（Platform DTO & Full Domain PAL）
+- **共享 DTO 提升与 6 大可选能力域 PAL 贯通（`maint-core`、`maint-protocol`、`maint-win32`、`maint-posix`、`maint-observe`、`maint-remediate`、`maint-ops`）**：
+  - 新增 [`maint_core::platform_dto`] 统一承载 `VolumeSpaceInfo`、`VolumeScanBackend`、`OsMemoryQuick`、`TcpListenerRow` 与 `FileCompressionState`（`maint-win32` 零重复定义直接重导出）。
+  - 在 `PlatformPorts` 补齐 6 大可选能力域 Port（`FsVolumePort`、`FsOptimizationPort`、`HostTelemetryPort`、`ProcessControlPort`、`NetworkProbeAndConfigPort`、`TaskAndElevationPort`）及自描述 [`PlatformPorts::capability_summary()`]，自动注入 MCP `2026-07-28` `server/discover` 响应。
+  - 在 `maint-win32` 完成全部 6 大领域 Port 实现，在 `maint-posix` 完成 `/proc/meminfo`、`/proc/uptime` 与仅属主可写 `0o200` `clear_readonly_attr` 实现；彻底清零 `maint-observe` 与 `maint-remediate` 中全部 8 处无门控 `std::os::windows` 生产调用。
+  - 在 `maint-ops` 新增纯依赖倒置注入入口 [`HostOpsRuntime::bootstrap_with_ports(PlatformPorts)`]，使未来任意新操作系统（含非 Win/macOS/Linux 全新自研 Rust OS）仅需实现并注入 `PlatformPorts` 即可无缝整合全部上层能力。
+
 ## [3.7.0] - 2026-12-14
 
 ### 跨系统零写死底座、开放式 PAL 与 `maint-bus` 解耦（Cross-OS Neutrality & Open PAL）

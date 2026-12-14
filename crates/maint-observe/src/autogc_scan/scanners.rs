@@ -653,20 +653,15 @@ pub fn discover_dev_projects_in_roots(
         type Local = KondoLocal;
 
         fn should_enter_dir(&self, local: &mut Self::Local, entry: &KernelEntryRef<'_>) -> bool {
-            use std::os::windows::ffi::OsStringExt;
             if is_kondo_skip_dir_entry(entry) {
                 if self.include_nested_artifacts
                     && let Some(eco) = ecosystem_for_nested_safe_cache_entry(entry)
                 {
-                    let name_os = std::ffi::OsString::from_wide(entry.name_u16);
-                    local
-                        .nested_caches
-                        .push((entry.parent_dir.join(&name_os), eco));
+                    local.nested_caches.push((entry.full_path(), eco));
                 }
                 return false;
             }
-            let name_os = std::ffi::OsString::from_wide(entry.name_u16);
-            let dir_path = entry.parent_dir.join(&name_os);
+            let dir_path = entry.full_path();
             if self.toolchain_trie.contains_or_is_descendant(&dir_path)
                 || is_kondo_monorepo_frontend_src(&dir_path)
             {
@@ -684,14 +679,10 @@ pub fn discover_dev_projects_in_roots(
         }
 
         fn on_file(&self, local: &mut Self::Local, entry: &KernelEntryRef<'_>) {
-            use std::os::windows::ffi::OsStringExt;
             let mut materialized: Option<PathBuf> = None;
             let mut materialize = || -> PathBuf {
                 materialized
-                    .get_or_insert_with(|| {
-                        let name_os = std::ffi::OsString::from_wide(entry.name_u16);
-                        entry.parent_dir.join(&name_os)
-                    })
+                    .get_or_insert_with(|| entry.full_path())
                     .clone()
             };
             for spec in PROJECT_MARKERS {
@@ -1453,15 +1444,11 @@ pub fn collect_sccache_lru_candidates(
                 impl DirVisitSink for SccacheShardSink {
                     type Local = SccacheShardScan;
                     fn on_file(&self, local: &mut Self::Local, entry: &KernelEntryRef<'_>) {
-                        use std::os::windows::ffi::OsStringExt;
                         let len = entry.logical_eof;
                         local.0 = local.0.saturating_add(len);
                         if entry.last_write_ft > 0 && entry.last_write_ft < self.cutoff_ft {
                             let dt = filetime_to_datetime_utc(entry.last_write_ft);
-                            let p = entry
-                                .parent_dir
-                                .join(std::ffi::OsString::from_wide(entry.name_u16));
-                            local.1.push((dt.timestamp(), len, p));
+                            local.1.push((dt.timestamp(), len, entry.full_path()));
                         }
                     }
                     fn merge(&self, locals: Vec<Self::Local>) {
