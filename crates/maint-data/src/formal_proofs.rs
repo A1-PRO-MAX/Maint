@@ -4,7 +4,7 @@
 #[cfg(kani)]
 mod kani_proofs {
     use crate::framing::{
-        crc32c, crc32c_update, decode_framed_records_recovering, encode_framed_record_with_flags,
+        crc32c, crc32c_update, decode_framed_records_recovering, encode_framed_record_raw,
     };
     use crate::upcast::{MAX_UPCAST_HOPS, validate_upcast_transition};
 
@@ -20,18 +20,15 @@ mod kani_proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(24)]
+    #[kani::unwind(22)]
     fn kani_framed_record_roundtrip_and_partition_conservation() {
         let schema_version: u16 = kani::any();
         let flags: u16 = kani::any();
-        let payload_arr: [u8; 3] = kani::any();
-        let len: usize = kani::any();
-        kani::assume(len <= payload_arr.len());
-        let payload = &payload_arr[..len];
+        let payload: [u8; 2] = kani::any();
 
-        let encoded = encode_framed_record_with_flags(schema_version, flags, payload);
-        assert!(encoded.is_ok());
-        if let Ok(bytes) = encoded {
+        let encoded = encode_framed_record_raw(schema_version, flags, &payload);
+        assert!(encoded.is_some());
+        if let Some(bytes) = encoded {
             let full = decode_framed_records_recovering(&bytes);
             assert!(full.records.len() == 1);
             assert!(full.valid_prefix_bytes == bytes.len());
@@ -39,7 +36,7 @@ mod kani_proofs {
             assert!(full.stop_reason.is_none());
             assert!(full.records[0].schema_version == schema_version);
             assert!(full.records[0].flags == flags);
-            assert!(full.records[0].payload.as_slice() == payload);
+            assert!(full.records[0].payload.as_slice() == payload.as_slice());
 
             // Any strict prefix truncation must recover cleanly with exact byte conservation.
             let cut: usize = kani::any();

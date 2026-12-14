@@ -60,8 +60,17 @@ pub(crate) fn handle_maint_storage_policy(
 
     match action {
         "list" => {
-            let zones = effective_recognition_zones(&current_pol);
-            let rules = effective_registered_rules_cow(&current_pol);
+            #[cfg(windows)]
+            let (zones, rule_cnt) = (
+                effective_recognition_zones(&current_pol),
+                effective_registered_rules_cow(&current_pol).len(),
+            );
+            #[cfg(not(windows))]
+            let (zones, rule_cnt) = {
+                let mut z = maint_core::rules::builtin_recognition_zones(&Default::default());
+                z.extend(current_pol.registered_zones.iter().cloned());
+                (z, current_pol.registered_rules.len())
+            };
             Ok(json!({
                 "ok": true,
                 "customZones": current_pol.registered_zones,
@@ -70,7 +79,7 @@ pub(crate) fn handle_maint_storage_policy(
                 "customAutogcRuleCount": current_pol.registered_autogc_paths.len(),
                 "wslClean": current_pol.wsl_clean,
                 "effectiveZoneCount": zones.len(),
-                "effectiveRuleCount": rules.len(),
+                "effectiveRuleCount": rule_cnt,
                 "effectiveZoneIds": zones.iter().map(|z| z.id.as_str()).collect::<Vec<_>>(),
             }))
         }
@@ -148,12 +157,15 @@ pub(crate) fn handle_maint_storage_policy(
             default_dry_run,
         ),
         "validate" => {
-            let env = build_host_path_env(&current_pol);
+            #[cfg(windows)]
+            let env_opt = Some(build_host_path_env(&current_pol));
+            #[cfg(not(windows))]
+            let env_opt: Option<maint_core::rules::HostPathEnv> = None;
             validate_zones_rules_and_autogc(
                 &current_pol.registered_zones,
                 &current_pol.registered_rules,
                 &current_pol.registered_autogc_paths,
-                Some(&env),
+                env_opt.as_ref(),
                 |p| current_pol.is_protected_path(p),
             )?;
             Ok(json!({
@@ -202,15 +214,28 @@ pub(crate) fn execute_probe_candidate_args(
         Some(v) if !v.is_null() => Some(maint_core::config::parse_json_value(v)?),
         _ => None,
     };
-    let prev = preview_mcp_probe(
-        current_pol,
-        mode,
-        rule_opt.as_ref(),
-        autogc_opt.as_ref(),
-        parsed.path.as_deref(),
-        matcher_opt.as_ref(),
-    )?;
-    Ok(maint_core::to_json_value(prev).map_err(MaintError::from)?)
+    #[cfg(windows)]
+    {
+        let prev = preview_mcp_probe(
+            current_pol,
+            mode,
+            rule_opt.as_ref(),
+            autogc_opt.as_ref(),
+            parsed.path.as_deref(),
+            matcher_opt.as_ref(),
+        )?;
+        Ok(maint_core::to_json_value(prev).map_err(MaintError::from)?)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (current_pol, mode, rule_opt, autogc_opt, matcher_opt);
+        Ok(json!({
+            "ok": false,
+            "supported": false,
+            "platform": maint_core::platform_ports().identity.id,
+            "reason": "probe_candidate requires full-scanners platform adapter",
+        }))
+    }
 }
 
 pub(crate) fn execute_autogc_paths_args(
@@ -219,12 +244,25 @@ pub(crate) fn execute_autogc_paths_args(
 ) -> std::result::Result<Value, DispatchErr> {
     let parsed: ZonesArgs = parse_typed_args(args)?;
     let limit = parsed.limit.map_or(15, |n| n as usize);
-    let suggestions = discover_autogc_candidate_paths(current_pol, limit);
-    Ok(json!({
-        "ok": true,
-        "count": suggestions.len(),
-        "suggestions": suggestions,
-    }))
+    #[cfg(windows)]
+    {
+        let suggestions = discover_autogc_candidate_paths(current_pol, limit);
+        Ok(json!({
+            "ok": true,
+            "count": suggestions.len(),
+            "suggestions": suggestions,
+        }))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (current_pol, limit);
+        Ok(json!({
+            "ok": true,
+            "supported": false,
+            "count": 0,
+            "suggestions": [],
+        }))
+    }
 }
 
 fn handle_set_autogc_policy(
@@ -536,7 +574,10 @@ fn handle_mutate_registered(
         _ => {}
     }
 
-    let env = build_host_path_env(current_pol);
+    #[cfg(windows)]
+    let env_opt = Some(build_host_path_env(current_pol));
+    #[cfg(not(windows))]
+    let env_opt: Option<maint_core::rules::HostPathEnv> = None;
     let mut simulated = current_pol.clone();
     simulated.registered_zones = next_zones.clone();
     simulated.registered_rules = next_rules.clone();
@@ -546,7 +587,7 @@ fn handle_mutate_registered(
         &simulated.registered_zones,
         &simulated.registered_rules,
         &simulated.registered_autogc_paths,
-        Some(&env),
+        env_opt.as_ref(),
         |p| simulated.is_protected_path(p),
     )?;
 

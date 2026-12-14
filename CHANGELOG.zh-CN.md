@@ -6,6 +6,19 @@
 
 ## [Unreleased]
 
+## [3.14.0] - 2026-12-14
+
+### 12/16 Crate 全跨 OS 解耦（`maint-ops` + `maint-cli` 原生 Linux 实编运行）与确定性 `DdSketch`
+- **`maint-ops` 与 `maint-cli` 跨 OS 彻底解耦（`maint-core`、`maint-observe`、`maint-remediate`、`maint-win32`、`maint-ops`、`maint-cli`、CI）**：
+  - 将共享跨 OS DTO（`AuditScope`、`PlanTarget`、`ProcessAliasSyncItem`）上提至 `maint-core::platform_dto`，并在 `maint-observe` / `maint-remediate` / `maint-win32` 保留零破坏重导出。
+  - 将 `crates/maint-ops/Cargo.toml` 中的 `maint-win32` 与 Windows `full-scanners` 特性移入 `[target.'cfg(windows)'.dependencies]`，并在 `[target.'cfg(unix)'.dependencies]` 接入 `maint-posix`，使 Linux/Unix 端自动引导原生 `PosixPlatformPorts`（`/dev/urandom`、`/proc/meminfo`、`/proc/uptime`、XDG 路径、`0600` UDS IPC）。
+  - 全面改造 `manual.rs`、`config.rs`、`agent_ops.rs`、`net_stacks.rs`、`deploy/uac_exec.rs`、`services/{mod,runtime}.rs`、`mcp/*` 及 `maint-cli`，经由 `PlatformPorts` 路由，并经 `portable_stubs` 为 Windows 专属管理面（`deploy`/`tasks`/`uac_worker`/`verify`/`companion`）提供结构化非 Windows 降级门面。
+  - 新增跨 OS 集成测试 `crates/maint-cli/tests/portable_cli_and_mcp.rs`（实跑 `maint --help`、`maint capabilities --format json` 与 `maint mcp-serve` JSON-RPC 2.0 `initialize`/`tools/list`），并将 Ubuntu Linux CI 验证矩阵由 10 个扩展至 **12/16 个 Crate**（含 `cargo tree` 零 `maint-win32` 依赖断言与 `-D warnings` Clippy）。
+- **确定性纯 Rust `DdSketch`、派生视图原子写分层与 Kani 帧证明收敛（`maint-primitives`、`maint-core`、`maint-sessions`、`maint-data`）**：
+  - 以纯 IEEE-754 快速幂 `powi_exact` 替代 `f64::powi`，消除跨平台 libm ULP 抖动并彻底修复 Nightly Miri 浮点单调性校验。
+  - 在 `maint-core::sync` 中新增 `write_atomic_bytes_no_sync` / `write_atomic_utf8_no_sync` 专用于可重建派生视图（SQLite 支撑的 `token-analytics-latest.{json,md}`），默认状态/配置仍保持 `sync_data()` 断电持久性，同时消除派生视图双次 `FlushFileBuffers` 抖动。
+  - 抽离零 `format!` 的 `maint-data::framing::encode_framed_record_raw` 供 `kani_framed_record_roundtrip_and_partition_conservation` 使用，避免 CBMC 在 `core::fmt::rt` 中展开超时。
+
 ## [3.13.0] - 2026-12-14
 
 ### 严格数据域全面收口、17 项 Kani 符号证明、200-Seed 断电仿真与账本 Fail-Closed 加固

@@ -1,7 +1,6 @@
 use crate::cli_parser::{ArgSpec, CliParseError, CmdSpec, ParsedArgs, parse_cli_tokens};
 use crate::protocol::CliOutputFormat;
-use maint_ops::services::observe_api::audit::AuditScope;
-use maint_ops::services::remediate_api::plan_engine::PlanTarget;
+use maint_core::platform_dto::{AuditScope, PlanTarget};
 use std::path::PathBuf;
 
 fn parse_plan_target(s: &str) -> Option<PlanTarget> {

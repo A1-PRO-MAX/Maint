@@ -35,27 +35,7 @@ pub const PLAN_KIND_REFS_CLONE_DEDUP: &str = catalog::ACTION_KIND_REFS_CLONE_DED
 pub const PLAN_KIND_NTFS_HARDLINK_DEDUP: &str = catalog::ACTION_KIND_NTFS_HARDLINK_DEDUP;
 pub const PLAN_KIND_SEAL_COLD_ARCHIVE: &str = catalog::ACTION_KIND_SEAL_COLD_ARCHIVE;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PlanTarget {
-    Clean,
-    Autogc,
-    Dedup,
-    Sessions,
-    All,
-}
-
-impl PlanTarget {
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Clean => "clean",
-            Self::Autogc => "autogc",
-            Self::Dedup => "dedup",
-            Self::Sessions => "sessions",
-            Self::All => "all",
-        }
-    }
-}
+pub use maint_core::platform_dto::PlanTarget;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlanStep {

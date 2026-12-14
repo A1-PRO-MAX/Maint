@@ -220,8 +220,20 @@ pub fn named_mutex_key(key: &str) -> String {
 
 static ATOMIC_WRITE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// Atomic binary file write via same-directory unique staging file (`pid + seq`) + flush + rename.
+/// Atomic binary file write via same-directory unique staging file (`pid + seq`) + flush + `sync_data` + rename.
 pub fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
+    write_atomic_bytes_impl(path, bytes, true)
+}
+
+/// Atomic binary file write via temp-file + flush + rename without `sync_data` (`fsync`).
+///
+/// Use ONLY for derived/regenerable view artifacts whose source of truth is already persisted
+/// durably (e.g., SQLite-backed markdown/JSON summaries); crash-critical state must use [`write_atomic_bytes`].
+pub fn write_atomic_bytes_no_sync(path: &Path, bytes: &[u8]) -> Result<()> {
+    write_atomic_bytes_impl(path, bytes, false)
+}
+
+fn write_atomic_bytes_impl(path: &Path, bytes: &[u8], durable_sync: bool) -> Result<()> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
         && !parent.exists()
@@ -247,7 +259,9 @@ pub fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
             .open(&tmp_path)?;
         f.write_all(bytes)?;
         f.flush()?;
-        f.sync_data()?;
+        if durable_sync {
+            f.sync_data()?;
+        }
         Ok(())
     })();
     if let Err(source) = write_res {
@@ -268,9 +282,14 @@ pub fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// Atomic UTF-8 (no BOM, LF) file write via [`write_atomic_bytes`].
+/// Atomic UTF-8 (no BOM, LF) durable file write via [`write_atomic_bytes`].
 pub fn write_atomic_utf8(path: &Path, content: &str) -> Result<()> {
     write_atomic_bytes(path, content.as_bytes())
+}
+
+/// Atomic UTF-8 (no BOM, LF) file write for derived/regenerable views without `fsync`.
+pub fn write_atomic_utf8_no_sync(path: &Path, content: &str) -> Result<()> {
+    write_atomic_bytes_no_sync(path, content.as_bytes())
 }
 
 /// Atomic pretty-printed JSON write (trailing LF) without `serde_json::PrettyFormatter` monomorphization bloat.

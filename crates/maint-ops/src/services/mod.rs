@@ -51,7 +51,7 @@ pub trait ObserveService: Send + Sync {
         ctx: &mut ExecutionContext<'_>,
         setup_dir: &Path,
         main_dir: &Path,
-    ) -> Result<maint_observe::audit::DocsVerifyReport>;
+    ) -> Result<Value>;
 
     fn daemon_status(
         &self,
@@ -152,9 +152,24 @@ impl ObserveService for HostOpsRuntime {
         ctx: &mut ExecutionContext<'_>,
         setup_dir: &Path,
         main_dir: &Path,
-    ) -> Result<maint_observe::audit::DocsVerifyReport> {
+    ) -> Result<Value> {
         ctx.check_cancelled("observe.docs_verify")?;
-        maint_observe::audit::verify_docs_contract(setup_dir, Some(main_dir))
+        #[cfg(windows)]
+        {
+            let rep = maint_observe::audit::verify_docs_contract(setup_dir, Some(main_dir))?;
+            Ok(maint_core::to_json_value(rep)?)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (setup_dir, main_dir);
+            Ok(serde_json::json!({
+                "ok": true,
+                "supported": false,
+                "failedCount": 0,
+                "platform": maint_core::platform_ports().identity.id,
+                "reason": "production docs contract audit requires full-scanners adapter",
+            }))
+        }
     }
 
     fn daemon_status(
@@ -189,12 +204,22 @@ impl RemediateService for HostOpsRuntime {
         ctx.check_cancelled("remediate.apply_plan")?;
         ctx.exposure
             .require_tier(ExposureTier::T1Reversible, "remediate.apply_plan")?;
-        maint_remediate::plan_engine::apply_plan_file(
-            plan_path,
-            out_dir,
-            ctx.exposure.dry_run,
-            ctx.exposure.approve,
-        )
+        #[cfg(windows)]
+        {
+            maint_remediate::plan_engine::apply_plan_file(
+                plan_path,
+                out_dir,
+                ctx.exposure.dry_run,
+                ctx.exposure.approve,
+            )
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (plan_path, out_dir);
+            Err(maint_core::MaintError::InvalidConfig(
+                "apply_plan requires full-scanners platform adapter".to_owned(),
+            ))
+        }
     }
 
     fn rollback_plan(
@@ -206,7 +231,21 @@ impl RemediateService for HostOpsRuntime {
         ctx.check_cancelled("remediate.rollback_plan")?;
         ctx.exposure
             .require_tier(ExposureTier::T1Reversible, "remediate.rollback_plan")?;
-        maint_remediate::plan_engine::rollback_plan_file(plan_path, out_dir, ctx.exposure.dry_run)
+        #[cfg(windows)]
+        {
+            maint_remediate::plan_engine::rollback_plan_file(
+                plan_path,
+                out_dir,
+                ctx.exposure.dry_run,
+            )
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (plan_path, out_dir);
+            Err(maint_core::MaintError::InvalidConfig(
+                "rollback_plan requires full-scanners platform adapter".to_owned(),
+            ))
+        }
     }
 
     fn run_dedup(

@@ -81,17 +81,31 @@ pub(crate) fn handle_net_control_action(
             ]
         })),
         "get" => {
-            let cap = probe_capabilities(Some(main_dir), Some(out_dir));
+            #[cfg(windows)]
+            let (cap, normalized_port_map) = (
+                probe_capabilities(Some(main_dir), Some(out_dir)),
+                maint_observe::discovery::build_live_normalized_port_map(
+                    current_network
+                        .is_ports_configured()
+                        .then_some(&current_network.ports),
+                    None,
+                    None,
+                )
+                .summary(),
+            );
+            #[cfg(not(windows))]
+            let (cap, normalized_port_map) = (
+                maint_core::capabilities::build_capability_registry(
+                    maint_core::capabilities::ProbeSnapshot {
+                        maint_home: main_dir.to_path_buf(),
+                        out_dir: out_dir.to_path_buf(),
+                        ..Default::default()
+                    },
+                ),
+                json!({ "supported": false, "platform": maint_core::platform_ports().identity.id }),
+            );
             let sdir = current_network.resolved_proxy_setup_dir_in(main_dir);
             let net_path = maint_core::HomePaths::new(main_dir).network();
-            let normalized_port_map = maint_observe::discovery::build_live_normalized_port_map(
-                current_network
-                    .is_ports_configured()
-                    .then_some(&current_network.ports),
-                None,
-                None,
-            )
-            .summary();
             Ok(json!({
                 "ok": true,
                 "networkConfigPath": net_path.display().to_string(),
@@ -274,7 +288,16 @@ fn handle_mutate_net_config(
                 simulated_net.profile.managed_by_user = Some(true);
             }
             "local_ports" | "local" => {
+                #[cfg(windows)]
                 let cap = probe_capabilities(Some(main_dir), Some(out_dir));
+                #[cfg(not(windows))]
+                let cap = maint_core::capabilities::build_capability_registry(
+                    maint_core::capabilities::ProbeSnapshot {
+                        maint_home: main_dir.to_path_buf(),
+                        out_dir: out_dir.to_path_buf(),
+                        ..Default::default()
+                    },
+                );
                 simulated_net.profile = NetworkProfileCfg::preset_local_ports();
                 simulated_net.ports = PortsConfig::build_neutral_managed_template(
                     &cap.network_disclosure.discovered_ports(),

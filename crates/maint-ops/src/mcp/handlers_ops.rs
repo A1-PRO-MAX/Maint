@@ -8,6 +8,7 @@ fn ensure_ok_true(mut val: Value) -> Value {
 }
 
 #[derive(Default)]
+#[cfg_attr(not(windows), derive(Debug))]
 struct MaintainArgs {
     dry_run: Option<bool>,
     approve: Option<bool>,
@@ -193,6 +194,7 @@ pub(super) fn handle_remediate_action(
     let allow_mut = !dry_run && approve;
 
     match action {
+        #[cfg(windows)]
         "autogc" => {
             let categories = parsed.categories.unwrap_or_default();
             let only_zone_ids: Vec<String> = match parsed.only_zones {
@@ -310,6 +312,17 @@ pub(super) fn handle_remediate_action(
             maint_core::to_json_value(rep)
                 .map_err(|e| DispatchErr::Tool(ToolRpcErr::new(map_error_envelope(e.into()))))
         }
+        #[cfg(not(windows))]
+        "autogc" | "clean" | "governor" | "distill" => {
+            let _ = format!("{parsed:?}");
+            Err(DispatchErr::Tool(ToolRpcErr::new(map_error_envelope(
+                MaintError::InvalidConfig(format!(
+                    "maint_remediate({action}) requires full-scanners platform adapter (active platform: `{}`)",
+                    maint_core::platform_ports().identity.id
+                )),
+            ))))
+        }
+        #[cfg(windows)]
         "clean" => {
             let pol_cur = maint_core::config_plane::global_config_plane_pool()
                 .snapshot_for(main_dir)?
@@ -339,6 +352,7 @@ pub(super) fn handle_remediate_action(
             maint_core::to_json_value(rep)
                 .map_err(|e| DispatchErr::Tool(ToolRpcErr::new(map_error_envelope(e.into()))))
         }
+        #[cfg(windows)]
         "governor" => {
             exec_ctx.check_cancelled("maint_remediate:governor")?;
             let _ = exec_ctx.emit_progress(0, 1, "running runtime governor tick");
@@ -359,6 +373,7 @@ pub(super) fn handle_remediate_action(
             maint_core::to_json_value(rep)
                 .map_err(|e| DispatchErr::Tool(ToolRpcErr::new(map_error_envelope(e.into()))))
         }
+        #[cfg(windows)]
         "distill" => {
             let mode = parsed.mode.as_deref().unwrap_or("audit");
             let policy = maint_core::config_plane::global_config_plane_pool()

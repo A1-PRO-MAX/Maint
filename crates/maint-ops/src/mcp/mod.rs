@@ -21,18 +21,23 @@ use maint_core::config::{
     expand_env_vars, local_overlay_path,
 };
 use maint_core::error::{MaintError, MaintErrorEnvelope};
+use maint_core::platform_dto::{AuditScope, PlanTarget};
 use maint_core::rules::{
     AutoGcPathRuleSpec, RecognitionZoneSpec, RegisteredRuleSpec, RuleMatcherSpec,
     validate_zones_rules_and_autogc,
 };
 use maint_core::sync::{read_json_no_bom, write_atomic_utf8};
+use maint_observe::adapters::resolve_effective_adapters_for_home;
+#[cfg(windows)]
 use maint_observe::audit::docs::verify_docs_contract;
-use maint_observe::audit::{AuditOpts, AuditScope, run_audit_with_sink};
+#[cfg(windows)]
+use maint_observe::audit::{AuditOpts, run_audit_with_sink};
+#[cfg(windows)]
 use maint_observe::clean_catalog::{
     build_host_path_env, effective_recognition_zones, effective_registered_rules_cow,
 };
 use maint_observe::context_telemetry::invoke_context_audit;
-use maint_observe::discovery::resolve_effective_adapters_for_home;
+#[cfg(windows)]
 use maint_observe::discovery::{
     apply_discovered_extensions_to_local_overlay, discover_suggested_extensions, probe_capabilities,
 };
@@ -40,6 +45,7 @@ use maint_observe::logs::{
     LogFilterOpts, build_log_health_snapshot, format_logs_agent_summary_value,
     get_maint_log_analytics,
 };
+#[cfg(windows)]
 use maint_observe::probe_engine::{discover_autogc_candidate_paths, preview_mcp_probe};
 use maint_observe::session_lifecycle::evaluate_session_lifecycle_due;
 #[cfg(feature = "telemetry-digest")]
@@ -53,15 +59,19 @@ use maint_protocol::{
     SUPPORTED_MCP_LOG_LEVELS, canonical_open_bus_resource_templates, canonical_open_bus_resources,
     dispatch_mcp_jsonrpc_with_ctx, project_mcp_tools,
 };
+#[cfg(windows)]
 use maint_remediate::autogc::{AutoGcOpts, run_auto_gc_with_sink};
+#[cfg(windows)]
 use maint_remediate::clean::{CleanOpts, run_clean};
 use maint_remediate::dedup::{DedupExecutionMode, DedupOpts, run_dedup_with_sink};
+#[cfg(windows)]
 use maint_remediate::governor::{GovernorOpts, run_runtime_governor};
+#[cfg(windows)]
 use maint_remediate::plan_engine::{
-    PlanBuildOpts, PlanTarget, SessionLifecyclePlanOpts, apply_plan_file,
-    build_plan_from_scan_opts, purge_expired_plan_quarantines, rollback_plan_file,
-    run_session_lifecycle_op,
+    PlanBuildOpts, SessionLifecyclePlanOpts, apply_plan_file, build_plan_from_scan_opts,
+    purge_expired_plan_quarantines, rollback_plan_file, run_session_lifecycle_op,
 };
+#[cfg(windows)]
 use maint_remediate::sessions_pipeline::{
     SessionLifecycleOpts, UnifiedPipelineOpts, run_session_lifecycle_tick, run_unified_pipeline,
 };

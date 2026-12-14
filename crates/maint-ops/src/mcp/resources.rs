@@ -133,7 +133,14 @@ pub(super) fn read_mcp_resource(
             json_pretty("config target", &got)
         }
         "maint://config/zones" => {
+            #[cfg(windows)]
             let zones = effective_recognition_zones(&pol);
+            #[cfg(not(windows))]
+            let zones = {
+                let mut z = maint_core::rules::builtin_recognition_zones(&Default::default());
+                z.extend(pol.registered_zones.iter().cloned());
+                z
+            };
             json_pretty(
                 "zones",
                 &json!({
@@ -145,7 +152,10 @@ pub(super) fn read_mcp_resource(
             )
         }
         "maint://config/rules" => {
+            #[cfg(windows)]
             let rules = effective_registered_rules_cow(&pol);
+            #[cfg(not(windows))]
+            let rules = &pol.registered_rules;
             json_pretty(
                 "rules",
                 &json!({

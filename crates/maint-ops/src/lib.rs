@@ -4,15 +4,25 @@
 #![forbid(unsafe_code)]
 
 pub mod agent_ops;
+#[cfg(windows)]
 pub mod companion;
 pub mod config;
 pub mod config_doctor;
+#[cfg(windows)]
 pub mod deploy;
 pub mod governance_gate;
 pub mod manual;
 pub mod mcp;
 pub mod net_stacks;
+#[cfg(not(windows))]
+mod portable_stubs;
 pub mod services;
+#[cfg(windows)]
 pub mod tasks;
+#[cfg(windows)]
 pub mod uac_worker;
+#[cfg(windows)]
 pub mod verify;
+
+#[cfg(not(windows))]
+pub use portable_stubs::{companion, deploy, tasks, uac_worker, verify};

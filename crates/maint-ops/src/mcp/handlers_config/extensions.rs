@@ -5,6 +5,7 @@ use super::{
 };
 
 #[derive(Default)]
+#[cfg_attr(not(windows), derive(Debug))]
 struct ExtensionsArgs {
     action: Option<String>,
     dry_run: Option<bool>,
@@ -352,50 +353,79 @@ pub(crate) fn handle_maint_extensions(
             Ok(maint_core::to_json_value(rep).map_err(MaintError::from)?)
         }
         "discover_optional" => {
-            let discovered = discover_suggested_extensions(
-                &home,
-                main_dir,
-                current_pol.resolved_dev_drive().as_deref(),
-            );
-            Ok(json!({
-                "ok": true,
-                "discovered": discovered,
-                "configuredAdapterCount": current_pol.agent_adapters.len(),
-                "configuredMeasureCount": current_pol.custom_measures.len(),
-            }))
+            #[cfg(windows)]
+            {
+                let discovered = discover_suggested_extensions(
+                    &home,
+                    main_dir,
+                    current_pol.resolved_dev_drive().as_deref(),
+                );
+                Ok(json!({
+                    "ok": true,
+                    "discovered": discovered,
+                    "configuredAdapterCount": current_pol.agent_adapters.len(),
+                    "configuredMeasureCount": current_pol.custom_measures.len(),
+                }))
+            }
+            #[cfg(not(windows))]
+            {
+                Ok(json!({
+                    "ok": true,
+                    "supported": false,
+                    "discovered": [],
+                    "configuredAdapterCount": current_pol.agent_adapters.len(),
+                    "configuredMeasureCount": current_pol.custom_measures.len(),
+                }))
+            }
         }
         "apply_discovered" => {
-            let dry_run = parsed.dry_run.unwrap_or(default_dry_run);
-            let approve = parsed.approve.unwrap_or(false);
-            let force = parsed.force.unwrap_or(false);
-            let discovered = discover_suggested_extensions(
-                &home,
-                main_dir,
-                current_pol.resolved_dev_drive().as_deref(),
-            );
-            let mutated = !dry_run && approve;
-            let persisted = if mutated {
-                let changed =
-                    apply_discovered_extensions_to_local_overlay(main_dir, &discovered, force)?;
-                let _ = maint_core::config_plane::global_config_plane_pool().force_reload(main_dir);
-                changed
-            } else {
-                false
-            };
-            let hot_reload = if mutated {
-                signal_hot_reload(main_dir)
-            } else {
-                json!({ "user": false, "sys": false })
-            };
-            Ok(json!({
-                "ok": true,
-                "action": action,
-                "dryRun": !mutated,
-                "persisted": persisted,
-                "policyLocalPath": local_path.display().to_string(),
-                "discovered": discovered,
-                "hotReloadSignaled": hot_reload,
-            }))
+            #[cfg(windows)]
+            {
+                let dry_run = parsed.dry_run.unwrap_or(default_dry_run);
+                let approve = parsed.approve.unwrap_or(false);
+                let force = parsed.force.unwrap_or(false);
+                let discovered = discover_suggested_extensions(
+                    &home,
+                    main_dir,
+                    current_pol.resolved_dev_drive().as_deref(),
+                );
+                let mutated = !dry_run && approve;
+                let persisted = if mutated {
+                    let changed =
+                        apply_discovered_extensions_to_local_overlay(main_dir, &discovered, force)?;
+                    let _ =
+                        maint_core::config_plane::global_config_plane_pool().force_reload(main_dir);
+                    changed
+                } else {
+                    false
+                };
+                let hot_reload = if mutated {
+                    signal_hot_reload(main_dir)
+                } else {
+                    json!({ "user": false, "sys": false })
+                };
+                Ok(json!({
+                    "ok": true,
+                    "action": action,
+                    "dryRun": !mutated,
+                    "persisted": persisted,
+                    "policyLocalPath": local_path.display().to_string(),
+                    "discovered": discovered,
+                    "hotReloadSignaled": hot_reload,
+                }))
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = format!("{parsed:?}");
+                Ok(json!({
+                    "ok": true,
+                    "supported": false,
+                    "action": action,
+                    "dryRun": true,
+                    "persisted": false,
+                    "discovered": [],
+                }))
+            }
         }
         "probe_custom_markers" => handle_probe_custom_markers(&current_pol, &home),
         "upsert_adapter"
@@ -448,38 +478,53 @@ fn handle_preview_session_lifecycle(
         apply_session_policy_patch(&mut preview_pol.session_governance, sp, merge_objects)?;
     }
     preview_pol.validate()?;
-    let agents_slice = parsed.agents.as_deref().unwrap_or(&[]);
-    let reclaim_slice = parsed.reclaim_categories.as_deref().unwrap_or(&[]);
-    let rep = run_session_lifecycle_tick(&SessionLifecycleOpts {
-        main_dir,
-        home,
-        out_dir,
-        policy: &preview_pol,
-        dry_run: true,
-        approve: false,
-        lifecycle_auto: false,
-        force_interval: true,
-        skip_magpie: false,
-        full_ledger_sync: false,
-        skip_ledger_write: true,
-        mode_override: None,
-        target_agents: agents_slice,
-        reclaim_categories: reclaim_slice,
-        include_l1_compact: parsed.include_l1_compact,
-        include_l4_seal: parsed.include_l4_seal,
-        sync_devmem: parsed.sync_devmem,
-        subagent_gc_mode_override: parsed.subagent_gc_mode.as_deref(),
-        subagent_min_age_override: parsed.subagent_min_age_days,
-        backfill_fts_limit: Some(0),
-    })?;
-    Ok(json!({
-        "ok": rep.ok,
-        "action": action,
-        "dryRun": true,
-        "persisted": false,
-        "detectedPreset": preview_pol.session_governance.detected_lifecycle_preset(),
-        "report": rep,
-    }))
+    #[cfg(windows)]
+    {
+        let agents_slice = parsed.agents.as_deref().unwrap_or(&[]);
+        let reclaim_slice = parsed.reclaim_categories.as_deref().unwrap_or(&[]);
+        let rep = run_session_lifecycle_tick(&SessionLifecycleOpts {
+            main_dir,
+            home,
+            out_dir,
+            policy: &preview_pol,
+            dry_run: true,
+            approve: false,
+            lifecycle_auto: false,
+            force_interval: true,
+            skip_magpie: false,
+            full_ledger_sync: false,
+            skip_ledger_write: true,
+            mode_override: None,
+            target_agents: agents_slice,
+            reclaim_categories: reclaim_slice,
+            include_l1_compact: parsed.include_l1_compact,
+            include_l4_seal: parsed.include_l4_seal,
+            sync_devmem: parsed.sync_devmem,
+            subagent_gc_mode_override: parsed.subagent_gc_mode.as_deref(),
+            subagent_min_age_override: parsed.subagent_min_age_days,
+            backfill_fts_limit: Some(0),
+        })?;
+        Ok(json!({
+            "ok": rep.ok,
+            "action": action,
+            "dryRun": true,
+            "persisted": false,
+            "detectedPreset": preview_pol.session_governance.detected_lifecycle_preset(),
+            "report": rep,
+        }))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (main_dir, home, out_dir);
+        Ok(json!({
+            "ok": true,
+            "supported": false,
+            "action": action,
+            "dryRun": true,
+            "persisted": false,
+            "detectedPreset": preview_pol.session_governance.detected_lifecycle_preset(),
+        }))
+    }
 }
 
 fn handle_preview_subagent_gc(
@@ -511,81 +556,113 @@ fn handle_preview_subagent_gc(
         preview_pol.session_governance.subagent_gc.min_age_days = d;
     }
     preview_pol.validate()?;
-    let agents_slice = parsed.agents.as_deref().unwrap_or(&[]);
-    let rep = run_session_lifecycle_tick(&SessionLifecycleOpts {
-        main_dir,
-        home,
-        out_dir,
-        policy: &preview_pol,
-        dry_run: true,
-        approve: false,
-        lifecycle_auto: false,
-        force_interval: true,
-        skip_magpie: true,
-        full_ledger_sync: false,
-        skip_ledger_write: true,
-        mode_override: Some("audit"),
-        target_agents: agents_slice,
-        reclaim_categories: &[],
-        include_l1_compact: Some(false),
-        include_l4_seal: Some(false),
-        sync_devmem: Some(false),
-        subagent_gc_mode_override: Some(preview_pol.session_governance.subagent_gc.resolved_mode()),
-        subagent_min_age_override: parsed.subagent_min_age_days,
-        backfill_fts_limit: Some(0),
-    })?;
-    Ok(json!({
-        "ok": rep.ok,
-        "action": action,
-        "dryRun": true,
-        "persisted": false,
-        "subagentGcConfig": preview_pol.session_governance.subagent_gc,
-        "subagentGcMode": rep.subagent_gc_mode,
-        "subagentCandidateCount": rep.subagent_candidate_count,
-        "subagentCandidateMb": rep.subagent_candidate_mb,
-        "previewSubagentItems": rep.preview_subagent_items,
-        "warnings": rep.warnings,
-    }))
+    #[cfg(windows)]
+    {
+        let agents_slice = parsed.agents.as_deref().unwrap_or(&[]);
+        let rep = run_session_lifecycle_tick(&SessionLifecycleOpts {
+            main_dir,
+            home,
+            out_dir,
+            policy: &preview_pol,
+            dry_run: true,
+            approve: false,
+            lifecycle_auto: false,
+            force_interval: true,
+            skip_magpie: true,
+            full_ledger_sync: false,
+            skip_ledger_write: true,
+            mode_override: Some("audit"),
+            target_agents: agents_slice,
+            reclaim_categories: &[],
+            include_l1_compact: Some(false),
+            include_l4_seal: Some(false),
+            sync_devmem: Some(false),
+            subagent_gc_mode_override: Some(
+                preview_pol.session_governance.subagent_gc.resolved_mode(),
+            ),
+            subagent_min_age_override: parsed.subagent_min_age_days,
+            backfill_fts_limit: Some(0),
+        })?;
+        Ok(json!({
+            "ok": rep.ok,
+            "action": action,
+            "dryRun": true,
+            "persisted": false,
+            "subagentGcConfig": preview_pol.session_governance.subagent_gc,
+            "subagentGcMode": rep.subagent_gc_mode,
+            "subagentCandidateCount": rep.subagent_candidate_count,
+            "subagentCandidateMb": rep.subagent_candidate_mb,
+            "previewSubagentItems": rep.preview_subagent_items,
+            "warnings": rep.warnings,
+        }))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (main_dir, home, out_dir);
+        Ok(json!({
+            "ok": true,
+            "supported": false,
+            "action": action,
+            "dryRun": true,
+            "persisted": false,
+            "subagentGcConfig": preview_pol.session_governance.subagent_gc,
+        }))
+    }
 }
 
 fn handle_probe_custom_markers(
     current_pol: &Policy,
     home: &Path,
 ) -> std::result::Result<Value, DispatchErr> {
-    let min_age = current_pol.autogc.resolved_dormant_min_age_days();
-    let min_bytes = current_pol.autogc.resolved_dormant_artifact_min_mb() * 1_048_576;
-    let (hits, gc_roots_cnt) = maint_remediate::autogc::evaluate_ecosystem_artifacts(
-        current_pol,
-        home,
-        min_age,
-        min_bytes,
-        true,
-    );
-    let mapped: Vec<Value> = hits
-        .into_iter()
-        .map(|h| {
-            json!({
-                "ecosystem": h.ecosystem,
-                "package": h.pkg_name,
-                "path": h.path.display().to_string(),
-                "logicalMb": ((h.logical_bytes as f64 / 1_048_576.0) * 10.0).round() / 10.0,
-                "reclaimableMb": ((h.effective_reclaimable_bytes as f64 / 1_048_576.0) * 10.0).round() / 10.0,
-                "ageDays": (h.age_days * 10.0).round() / 10.0,
-                "casHardlinked": h.cas_hardlinked,
-                "safeAuto": h.safe_auto,
-                "protectedBy": h.protected_by,
-                "reason": h.reason,
+    #[cfg(windows)]
+    {
+        let min_age = current_pol.autogc.resolved_dormant_min_age_days();
+        let min_bytes = current_pol.autogc.resolved_dormant_artifact_min_mb() * 1_048_576;
+        let (hits, gc_roots_cnt) = maint_remediate::autogc::evaluate_ecosystem_artifacts(
+            current_pol,
+            home,
+            min_age,
+            min_bytes,
+            true,
+        );
+        let mapped: Vec<Value> = hits
+            .into_iter()
+            .map(|h| {
+                json!({
+                    "ecosystem": h.ecosystem,
+                    "package": h.pkg_name,
+                    "path": h.path.display().to_string(),
+                    "logicalMb": ((h.logical_bytes as f64 / 1_048_576.0) * 10.0).round() / 10.0,
+                    "reclaimableMb": ((h.effective_reclaimable_bytes as f64 / 1_048_576.0) * 10.0).round() / 10.0,
+                    "ageDays": (h.age_days * 10.0).round() / 10.0,
+                    "casHardlinked": h.cas_hardlinked,
+                    "safeAuto": h.safe_auto,
+                    "protectedBy": h.protected_by,
+                    "reason": h.reason,
+                })
             })
-        })
-        .collect();
-    Ok(json!({
-        "ok": true,
-        "action": "probe_custom_markers",
-        "gcRootsProtected": gc_roots_cnt,
-        "customMarkerCount": current_pol.custom_project_markers.len(),
-        "count": mapped.len(),
-        "artifacts": mapped,
-    }))
+            .collect();
+        Ok(json!({
+            "ok": true,
+            "action": "probe_custom_markers",
+            "gcRootsProtected": gc_roots_cnt,
+            "customMarkerCount": current_pol.custom_project_markers.len(),
+            "count": mapped.len(),
+            "artifacts": mapped,
+        }))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = home;
+        Ok(json!({
+            "ok": true,
+            "supported": false,
+            "action": "probe_custom_markers",
+            "customMarkerCount": current_pol.custom_project_markers.len(),
+            "count": 0,
+            "artifacts": [],
+        }))
+    }
 }
 
 fn handle_mutate_extensions(

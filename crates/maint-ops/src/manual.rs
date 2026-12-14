@@ -6,10 +6,39 @@ use maint_core::manual::{
 };
 use maint_core::math::round_n;
 use maint_core::sync::read_json_no_bom;
-use maint_win32::filesystem_ntfs::query_drive_free_gb;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
+
+fn pal_drive_free_gb(drive: &str) -> Option<f64> {
+    match maint_core::platform_ports()
+        .fs_volume
+        .query_drive_free_gb(drive)
+    {
+        maint_core::PortOutcome::Ok(gb) => Some(gb),
+        maint_core::PortOutcome::Err(_) => None,
+        maint_core::PortOutcome::Unsupported(_) => {
+            #[cfg(windows)]
+            {
+                maint_win32::filesystem_ntfs::query_drive_free_gb(drive)
+            }
+            #[cfg(not(windows))]
+            {
+                None
+            }
+        }
+    }
+}
+
+fn pal_tz_utc_bias_minutes() -> i32 {
+    match maint_core::platform_ports()
+        .network_probe
+        .current_tz_utc_bias_minutes()
+    {
+        maint_core::PortOutcome::Ok(mins) => mins,
+        _ => 0,
+    }
+}
 
 fn extract_manual_version(doc: &str) -> &str {
     for ln in doc.lines().take(20) {
@@ -54,7 +83,7 @@ pub fn run_manual_log(
     let raw = fs::read(&man_path)?;
     let (doc, _) = validate_utf8_no_bom_nl(&raw)?;
     let ver = extract_manual_version(doc);
-    let local_bias = maint_win32::query_current_tz_utc_bias_minutes().unwrap_or(0);
+    let local_bias = pal_tz_utc_bias_minutes();
     let ts = UtcTimestamp::now()
         .with_offset_minutes(local_bias)
         .map_or_else(|| UtcTimestamp::now().to_space_hm(), |o| o.to_space_hm());
@@ -119,14 +148,14 @@ pub fn run_manual_snapshot(
     let m1 = audit_val
         .pointer("/baseline/m1FreeGb")
         .and_then(Value::as_f64)
-        .or_else(|| query_drive_free_gb(&sys_drv))
+        .or_else(|| pal_drive_free_gb(&sys_drv))
         .map_or(0.0, |v| round_n(v, 2));
     let r_free = audit_val
         .pointer("/baseline/devFreeGb")
         .and_then(Value::as_f64)
         .or_else(|| {
             pol.resolved_dev_drive_prefix()
-                .and_then(|d| query_drive_free_gb(&d))
+                .and_then(|d| pal_drive_free_gb(&d))
         })
         .map_or(0.0, |v| round_n(v, 2));
     let regime = audit_val
@@ -141,7 +170,7 @@ pub fn run_manual_snapshot(
         .pointer("/baseline/m6/commitPct")
         .and_then(Value::as_f64)
         .unwrap_or(0.0);
-    let local_bias = maint_win32::query_current_tz_utc_bias_minutes().unwrap_or(0);
+    let local_bias = pal_tz_utc_bias_minutes();
     let today = UtcTimestamp::now()
         .with_offset_minutes(local_bias)
         .map_or_else(|| UtcTimestamp::now().to_ymd(), |o| o.to_ymd());

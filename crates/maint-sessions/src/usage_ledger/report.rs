@@ -7,7 +7,7 @@ use super::queries::{
 use maint_core::UtcTimestamp;
 use maint_core::error::Result;
 use maint_core::math::{fmt_commas_u64, fmt_commas_usd, round_n};
-use maint_core::sync::write_atomic_utf8;
+use maint_core::sync::write_atomic_utf8_no_sync;
 use maint_core::{FastHashMap, FastHashSet};
 use rusqlite::Connection;
 use std::path::Path;
@@ -292,7 +292,7 @@ pub fn build_token_analytics(
     }
     let json_path = outp.token_analytics_latest();
     let md_path = outp.token_analytics_latest_md();
-    write_atomic_utf8(
+    write_atomic_utf8_no_sync(
         &json_path,
         &format!("{}\n", maint_core::to_pretty_json(&report)?),
     )?;
@@ -377,7 +377,7 @@ pub fn build_token_analytics(
             fmt_commas_usd(d.cost_usd),
         ));
     }
-    write_atomic_utf8(&md_path, &format!("{}\n", md.join("\n")))?;
+    write_atomic_utf8_no_sync(&md_path, &format!("{}\n", md.join("\n")))?;
 
     Ok(BuiltTokenAnalytics {
         report,

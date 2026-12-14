@@ -143,6 +143,7 @@ impl FromJsonArgs for TasksManageArgs {
 }
 
 #[derive(Default)]
+#[cfg_attr(not(windows), derive(Debug))]
 struct AuditArgs {
     cached_only: Option<bool>,
     scope: Option<String>,
@@ -163,6 +164,7 @@ impl FromJsonArgs for AuditArgs {
 }
 
 #[derive(Default)]
+#[cfg_attr(not(windows), derive(Debug))]
 struct PlanArgs {
     target: Option<String>,
     categories: Option<Vec<String>>,
@@ -588,22 +590,39 @@ fn dispatch_tool_call_inner(
                     }
                 };
                 let _ = exec_ctx.emit_progress(0, 1, "starting host audit");
-                let res = run_audit_with_sink(
-                    &AuditOpts {
-                        main_dir,
-                        out_dir_override: Some(out_dir),
-                        scope,
-                        no_wsl: a.no_wsl.unwrap_or(true),
-                        quiet: true,
-                        agent_summary: true,
-                        include_context: a.include_context.unwrap_or(false),
-                        all_zones: a.all_zones.unwrap_or(false),
-                    },
-                    exec_ctx.sink_mut(),
-                )?;
-                let _ = exec_ctx.emit_progress(1, 1, "completed host audit");
-                serde_json::from_str::<Value>(&res.agent_summary_json)
-                    .map_err(|e| DispatchErr::Tool(ToolRpcErr::new(map_error_envelope(e.into()))))
+                #[cfg(windows)]
+                {
+                    let res = run_audit_with_sink(
+                        &AuditOpts {
+                            main_dir,
+                            out_dir_override: Some(out_dir),
+                            scope,
+                            no_wsl: a.no_wsl.unwrap_or(true),
+                            quiet: true,
+                            agent_summary: true,
+                            include_context: a.include_context.unwrap_or(false),
+                            all_zones: a.all_zones.unwrap_or(false),
+                        },
+                        exec_ctx.sink_mut(),
+                    )?;
+                    let _ = exec_ctx.emit_progress(1, 1, "completed host audit");
+                    serde_json::from_str::<Value>(&res.agent_summary_json).map_err(|e| {
+                        DispatchErr::Tool(ToolRpcErr::new(map_error_envelope(e.into())))
+                    })
+                }
+                #[cfg(not(windows))]
+                {
+                    let _ = (format!("{a:?}"), scope);
+                    let budgets = maint_data::audit_dataset_budgets_full(main_dir, out_dir);
+                    let _ = exec_ctx.emit_progress(1, 1, "completed portable audit");
+                    Ok(json!({
+                        "ok": true,
+                        "supported": false,
+                        "platform": maint_core::platform_ports().identity.id,
+                        "datasetBudgetsCount": budgets.len(),
+                        "reason": "full 4-zone host audit requires full-scanners platform adapter",
+                    }))
+                }
             }
             "inspect" => {
                 if ctx.profile == McpExposureProfile::Core {
@@ -672,165 +691,228 @@ fn dispatch_tool_call_inner(
             )),
         },
         "maint_telemetry" => handle_maint_reports(args, main_dir, out_dir, ctx),
-        "maint_remediate" => match action {
-            "plan" => {
-                let a: PlanArgs = parse_typed_args(args)?;
-                let tgt_raw = a.target.as_deref().unwrap_or("clean");
-                let tgt = match tgt_raw {
-                    "clean" => PlanTarget::Clean,
-                    "autogc" => PlanTarget::Autogc,
-                    "dedup" => PlanTarget::Dedup,
-                    "sessions" => PlanTarget::Sessions,
-                    "all" => PlanTarget::All,
-                    other => {
-                        return Err(DispatchErr::Protocol(
-                            -32602,
-                            format!("unknown maint_remediate(plan) target `{other}`"),
-                        ));
+        "maint_remediate" => {
+            match action {
+                "plan" => {
+                    let a: PlanArgs = parse_typed_args(args)?;
+                    let tgt_raw = a.target.as_deref().unwrap_or("clean");
+                    let tgt = match tgt_raw {
+                        "clean" => PlanTarget::Clean,
+                        "autogc" => PlanTarget::Autogc,
+                        "dedup" => PlanTarget::Dedup,
+                        "sessions" => PlanTarget::Sessions,
+                        "all" => PlanTarget::All,
+                        other => {
+                            return Err(DispatchErr::Protocol(
+                                -32602,
+                                format!("unknown maint_remediate(plan) target `{other}`"),
+                            ));
+                        }
+                    };
+                    let cats = a.categories.unwrap_or_default();
+                    let reclaim_cats = a.reclaim_categories.unwrap_or_default();
+                    let dedup_root_buf = a
+                        .dedup_root
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(|s| PathBuf::from(expand_env_vars(s)));
+                    let summary_only = a.summary_only.unwrap_or(ctx.summary_only_plans);
+                    let max_steps = a.max_steps.unwrap_or(25) as usize;
+                    let default_temp_days = maint_core::config_plane::global_config_plane_pool()
+                        .snapshot_for(main_dir)
+                        .map_or(7, |s| s.policy.thresholds.resolved_a1_days());
+                    exec_ctx.check_cancelled("maint_remediate:plan")?;
+                    #[cfg(windows)]
+                    {
+                        let _ = exec_ctx.emit_progress(0, 2, "scanning remediation targets");
+                        let plan = build_plan_from_scan_opts(&PlanBuildOpts {
+                            main_dir,
+                            out_dir,
+                            target: tgt,
+                            categories: &cats,
+                            max_temp_days: default_temp_days,
+                            include_cold_seal: a.include_cold_seal,
+                            reclaim_categories: &reclaim_cats,
+                            dedup_root: dedup_root_buf.as_deref(),
+                            dedup_min_kb: a.dedup_min_kb,
+                            dedup_mode: a.dedup_mode.as_deref(),
+                        })?;
+                        let _ = exec_ctx.emit_progress(2, 2, "remediation plan prepared");
+                        let saved = OutPaths::new(out_dir)
+                            .plans_dir()
+                            .join(format!("{}.json", plan.plan_id));
+                        let text = maint_core::to_pretty_json(&plan).map_err(|e| {
+                            DispatchErr::Tool(ToolRpcErr::new(map_error_envelope(e.into())))
+                        })?;
+                        write_atomic_utf8(&saved, &format!("{text}\n"))?;
+                        let est_mb: f64 = plan.steps.iter().map(|s| s.estimated_mb).sum();
+                        if summary_only {
+                            Ok(json!({
+                                "ok": true,
+                                "planPath": saved.display().to_string(),
+                                "planId": plan.plan_id,
+                                "expiresAtUtc": plan.expires_at_utc,
+                                "stepCount": plan.steps.len(),
+                                "estimatedMb": (est_mb * 100.0).round() / 100.0,
+                                "previewSteps": plan.steps.iter().take(max_steps).collect::<Vec<_>>(),
+                            }))
+                        } else {
+                            Ok(
+                                json!({ "ok": true, "planPath": saved.display().to_string(), "plan": plan }),
+                            )
+                        }
                     }
-                };
-                let cats = a.categories.unwrap_or_default();
-                let reclaim_cats = a.reclaim_categories.unwrap_or_default();
-                let dedup_root_buf = a
-                    .dedup_root
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(|s| PathBuf::from(expand_env_vars(s)));
-                let summary_only = a.summary_only.unwrap_or(ctx.summary_only_plans);
-                let max_steps = a.max_steps.unwrap_or(25) as usize;
-                let default_temp_days = maint_core::config_plane::global_config_plane_pool()
-                    .snapshot_for(main_dir)
-                    .map_or(7, |s| s.policy.thresholds.resolved_a1_days());
-                exec_ctx.check_cancelled("maint_remediate:plan")?;
-                let _ = exec_ctx.emit_progress(0, 2, "scanning remediation targets");
-                let plan = build_plan_from_scan_opts(&PlanBuildOpts {
-                    main_dir,
-                    out_dir,
-                    target: tgt,
-                    categories: &cats,
-                    max_temp_days: default_temp_days,
-                    include_cold_seal: a.include_cold_seal,
-                    reclaim_categories: &reclaim_cats,
-                    dedup_root: dedup_root_buf.as_deref(),
-                    dedup_min_kb: a.dedup_min_kb,
-                    dedup_mode: a.dedup_mode.as_deref(),
-                })?;
-                let _ = exec_ctx.emit_progress(2, 2, "remediation plan prepared");
-                let saved = OutPaths::new(out_dir)
-                    .plans_dir()
-                    .join(format!("{}.json", plan.plan_id));
-                let text = maint_core::to_pretty_json(&plan).map_err(|e| {
-                    DispatchErr::Tool(ToolRpcErr::new(map_error_envelope(e.into())))
-                })?;
-                write_atomic_utf8(&saved, &format!("{text}\n"))?;
-                let est_mb: f64 = plan.steps.iter().map(|s| s.estimated_mb).sum();
-                if summary_only {
-                    Ok(json!({
-                        "ok": true,
-                        "planPath": saved.display().to_string(),
-                        "planId": plan.plan_id,
-                        "expiresAtUtc": plan.expires_at_utc,
-                        "stepCount": plan.steps.len(),
-                        "estimatedMb": (est_mb * 100.0).round() / 100.0,
-                        "previewSteps": plan.steps.iter().take(max_steps).collect::<Vec<_>>(),
-                    }))
-                } else {
-                    Ok(json!({ "ok": true, "planPath": saved.display().to_string(), "plan": plan }))
+                    #[cfg(not(windows))]
+                    {
+                        let _ = (
+                            format!("{a:?}"),
+                            tgt,
+                            cats,
+                            reclaim_cats,
+                            dedup_root_buf,
+                            summary_only,
+                            max_steps,
+                            default_temp_days,
+                        );
+                        Err(DispatchErr::Tool(ToolRpcErr::new(map_error_envelope(
+                            MaintError::InvalidConfig(
+                                "maint_remediate(plan) requires full-scanners platform adapter"
+                                    .to_owned(),
+                            ),
+                        ))))
+                    }
                 }
-            }
-            "apply_plan" => {
-                if !ctx.expose_mutations {
-                    return Err(DispatchErr::Protocol(
+                "apply_plan" => {
+                    if !ctx.expose_mutations {
+                        return Err(DispatchErr::Protocol(
                         -32601,
                         "mutating `maint_remediate(apply_plan)` is disabled (expose_mutation_tools=false)"
                             .to_owned(),
                     ));
+                    }
+                    let a: PlanPathActionArgs = parse_typed_args(args)?;
+                    let plan_path = a.plan_path.as_deref().ok_or_else(|| {
+                        DispatchErr::Protocol(-32602, "missing planPath".to_owned())
+                    })?;
+                    let approve = a.approve.unwrap_or(false);
+                    let dry_run = a.dry_run.unwrap_or(!approve || ctx.default_dry_run);
+                    #[cfg(windows)]
+                    {
+                        Ok(apply_plan_file(
+                            Path::new(plan_path),
+                            out_dir,
+                            dry_run,
+                            approve,
+                        )?)
+                    }
+                    #[cfg(not(windows))]
+                    {
+                        let _ = (plan_path, dry_run, approve);
+                        Err(DispatchErr::Tool(ToolRpcErr::new(map_error_envelope(
+                        MaintError::InvalidConfig(
+                            "maint_remediate(apply_plan) requires full-scanners platform adapter"
+                                .to_owned(),
+                        ),
+                    ))))
+                    }
                 }
-                let a: PlanPathActionArgs = parse_typed_args(args)?;
-                let plan_path = a
-                    .plan_path
-                    .as_deref()
-                    .ok_or_else(|| DispatchErr::Protocol(-32602, "missing planPath".to_owned()))?;
-                let approve = a.approve.unwrap_or(false);
-                let dry_run = a.dry_run.unwrap_or(!approve || ctx.default_dry_run);
-                Ok(apply_plan_file(
-                    Path::new(plan_path),
-                    out_dir,
-                    dry_run,
-                    approve,
-                )?)
-            }
-            "rollback_plan" => {
-                if !ctx.expose_mutations {
-                    return Err(DispatchErr::Protocol(
+                "rollback_plan" => {
+                    if !ctx.expose_mutations {
+                        return Err(DispatchErr::Protocol(
                         -32601,
                         "mutating `maint_remediate(rollback_plan)` is disabled (expose_mutation_tools=false)"
                             .to_owned(),
                     ));
+                    }
+                    let a: PlanPathActionArgs = parse_typed_args(args)?;
+                    let plan_path = a.plan_path.as_deref().ok_or_else(|| {
+                        DispatchErr::Protocol(-32602, "missing planPath".to_owned())
+                    })?;
+                    let dry_run = a.dry_run.unwrap_or(false);
+                    #[cfg(windows)]
+                    {
+                        Ok(rollback_plan_file(Path::new(plan_path), out_dir, dry_run)?)
+                    }
+                    #[cfg(not(windows))]
+                    {
+                        let _ = (plan_path, dry_run);
+                        Err(DispatchErr::Tool(ToolRpcErr::new(map_error_envelope(
+                        MaintError::InvalidConfig(
+                            "maint_remediate(rollback_plan) requires full-scanners platform adapter"
+                                .to_owned(),
+                        ),
+                    ))))
+                    }
                 }
-                let a: PlanPathActionArgs = parse_typed_args(args)?;
-                let plan_path = a
-                    .plan_path
-                    .as_deref()
-                    .ok_or_else(|| DispatchErr::Protocol(-32602, "missing planPath".to_owned()))?;
-                let dry_run = a.dry_run.unwrap_or(false);
-                Ok(rollback_plan_file(Path::new(plan_path), out_dir, dry_run)?)
-            }
-            "purge_quarantine" => {
-                if !ctx.expose_mutations {
-                    return Err(DispatchErr::Protocol(
+                "purge_quarantine" => {
+                    if !ctx.expose_mutations {
+                        return Err(DispatchErr::Protocol(
                         -32601,
                         "mutating `maint_remediate(purge_quarantine)` is disabled (expose_mutation_tools=false)"
                             .to_owned(),
                     ));
-                }
-                let approve = args
-                    .get("approve")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
-                let dry_run = args
-                    .get("dryRun")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(!approve || ctx.default_dry_run);
-                let eff_dry = dry_run || !approve;
-                let ttl_days = args
-                    .get("olderThanDays")
-                    .and_then(Value::as_u64)
-                    .map(|v| (v.min(u64::from(u32::MAX)) as u32).max(1))
-                    .unwrap_or_else(|| {
-                        maint_core::config_plane::global_config_plane_pool()
-                            .snapshot_for(main_dir)
-                            .map_or(7, |s| {
-                                s.policy.clean_behavior.resolved_quarantine_plan_ttl_days()
-                            })
-                    });
-                let rep = purge_expired_plan_quarantines(out_dir, ttl_days, eff_dry)?;
-                Ok(maint_core::to_json_value(rep).map_err(MaintError::from)?)
-            }
-            "autogc" | "clean" | "dedup" | "governor" | "distill" => {
-                if !ctx.expose_mutations {
-                    return Err(DispatchErr::Protocol(
-                        -32601,
-                        format!(
-                            "mutating `maint_remediate({action})` is disabled (expose_mutation_tools=false)"
+                    }
+                    let approve = args
+                        .get("approve")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    let dry_run = args
+                        .get("dryRun")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(!approve || ctx.default_dry_run);
+                    let eff_dry = dry_run || !approve;
+                    let ttl_days = args
+                        .get("olderThanDays")
+                        .and_then(Value::as_u64)
+                        .map(|v| (v.min(u64::from(u32::MAX)) as u32).max(1))
+                        .unwrap_or_else(|| {
+                            maint_core::config_plane::global_config_plane_pool()
+                                .snapshot_for(main_dir)
+                                .map_or(7, |s| {
+                                    s.policy.clean_behavior.resolved_quarantine_plan_ttl_days()
+                                })
+                        });
+                    #[cfg(windows)]
+                    {
+                        let rep = purge_expired_plan_quarantines(out_dir, ttl_days, eff_dry)?;
+                        Ok(maint_core::to_json_value(rep).map_err(MaintError::from)?)
+                    }
+                    #[cfg(not(windows))]
+                    {
+                        let _ = (ttl_days, eff_dry);
+                        Err(DispatchErr::Tool(ToolRpcErr::new(map_error_envelope(
+                        MaintError::InvalidConfig(
+                            "maint_remediate(purge_quarantine) requires full-scanners platform adapter"
+                                .to_owned(),
                         ),
-                    ));
+                    ))))
+                    }
                 }
-                handle_remediate_action(
-                    action,
-                    args,
-                    main_dir,
-                    out_dir,
-                    ctx.default_dry_run,
-                    exec_ctx,
-                )
+                "autogc" | "clean" | "dedup" | "governor" | "distill" => {
+                    if !ctx.expose_mutations {
+                        return Err(DispatchErr::Protocol(
+                            -32601,
+                            format!(
+                                "mutating `maint_remediate({action})` is disabled (expose_mutation_tools=false)"
+                            ),
+                        ));
+                    }
+                    handle_remediate_action(
+                        action,
+                        args,
+                        main_dir,
+                        out_dir,
+                        ctx.default_dry_run,
+                        exec_ctx,
+                    )
+                }
+                other => Err(DispatchErr::Protocol(
+                    -32602,
+                    format!("unknown maint_remediate action `{other}`"),
+                )),
             }
-            other => Err(DispatchErr::Protocol(
-                -32602,
-                format!("unknown maint_remediate action `{other}`"),
-            )),
-        },
+        }
         "maint_storage_policy" => handle_maint_storage_policy(args, main_dir, ctx.default_dry_run),
         "maint_control_plane" => {
             if let Some(sub) = action.strip_prefix("config.") {
@@ -986,14 +1068,27 @@ fn dispatch_inspect_target(
                 .map(|s| (*s.network).clone())
                 .unwrap_or_default();
             let sdir = resolve_setup_dir(setup_dir, Some(&net_cfg), main_dir);
-            let rep = verify_docs_contract(&sdir, Some(main_dir))?;
-            let mut val = serialize_tool_result(rep)?;
-            if let Some(obj) = val.as_object_mut() {
-                let failed = obj.get("failedCount").and_then(Value::as_u64).unwrap_or(0);
-                obj.entry("ok".to_owned())
-                    .or_insert_with(|| json!(failed == 0));
+            #[cfg(windows)]
+            {
+                let rep = verify_docs_contract(&sdir, Some(main_dir))?;
+                let mut val = serialize_tool_result(rep)?;
+                if let Some(obj) = val.as_object_mut() {
+                    let failed = obj.get("failedCount").and_then(Value::as_u64).unwrap_or(0);
+                    obj.entry("ok".to_owned())
+                        .or_insert_with(|| json!(failed == 0));
+                }
+                Ok(val)
             }
-            Ok(val)
+            #[cfg(not(windows))]
+            {
+                let _ = sdir;
+                Ok(json!({
+                    "ok": true,
+                    "supported": false,
+                    "failedCount": 0,
+                    "platform": maint_core::platform_ports().identity.id,
+                }))
+            }
         }
         "token_ledger" => {
             let db_p = usage_ledger_db_path(out_dir);

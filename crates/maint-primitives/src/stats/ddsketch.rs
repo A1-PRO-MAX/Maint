@@ -11,6 +11,27 @@ use std::collections::BTreeMap;
 pub const DEFAULT_RELATIVE_ACCURACY: f64 = 0.01;
 /// Default maximum number of sparse bins retained before lowest-magnitude collapsing.
 pub const DEFAULT_MAX_BINS: usize = 2048;
+/// Pure IEEE-754 exponentiation by squaring (deterministic across CPUs, OSes, and Miri without libm ULP jitter).
+#[inline]
+fn powi_exact(base: f64, exp: i32) -> f64 {
+    if exp == 0 {
+        return 1.0;
+    }
+    let mut n = exp.unsigned_abs();
+    let mut b = base;
+    let mut acc = 1.0_f64;
+    while n > 0 {
+        if (n & 1) != 0 {
+            acc *= b;
+        }
+        n >>= 1;
+        if n > 0 {
+            b *= b;
+        }
+    }
+    if exp < 0 { 1.0 / acc } else { acc }
+}
+
 /// Magnitude threshold below which values are folded into the zero bucket.
 const MIN_INDEXABLE_ABS: f64 = 1e-9;
 const MIN_BIN_INDEX: i32 = i32::MIN / 2;
@@ -251,7 +272,7 @@ impl DdSketch {
 
     #[inline]
     fn value_for_key(&self, key: i32) -> f64 {
-        2.0 * self.gamma.powi(key) / (self.gamma + 1.0)
+        2.0 * powi_exact(self.gamma, key) / (self.gamma + 1.0)
     }
 
     #[inline]

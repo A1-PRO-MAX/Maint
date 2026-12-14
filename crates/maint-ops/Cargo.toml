@@ -21,14 +21,21 @@ maint-core = { workspace = true, features = ["regex-rules", "gzip-logs"] }
 maint-data.workspace = true
 maint-governance.workspace = true
 maint-protocol.workspace = true
-maint-win32 = { workspace = true, features = ["win32-admin-com", "win32-tasks", "win32-firewall"] }
 maint-sessions = { workspace = true, features = ["sqlite-sessions"] }
-maint-observe = { workspace = true, features = ["sqlite-sessions", "full-scanners", "memcache-report"] }
+maint-observe = { workspace = true, default-features = false, features = ["sqlite-sessions", "memcache-report"] }
 maint-bus = { workspace = true, optional = true, features = ["memcache-report"] }
-maint-remediate = { workspace = true, features = ["sqlite-sessions", "dedup", "full-scanners", "memcache-report"] }
+maint-remediate = { workspace = true, default-features = false, features = ["sqlite-sessions", "dedup", "memcache-report"] }
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+maint-win32 = { workspace = true, features = ["win32-admin-com", "win32-tasks", "win32-firewall"] }
+maint-observe = { workspace = true, default-features = false, features = ["full-scanners"] }
+maint-remediate = { workspace = true, default-features = false, features = ["full-scanners"] }
+
+[target.'cfg(unix)'.dependencies]
+maint-posix.workspace = true
 
 [dev-dependencies]
 maint-core = { workspace = true, features = ["testing"] }

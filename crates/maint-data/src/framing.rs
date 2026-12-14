@@ -96,6 +96,28 @@ pub fn encode_framed_record(schema_version: u16, payload: &[u8]) -> Result<Vec<u
     encode_framed_record_with_flags(schema_version, 0, payload)
 }
 
+/// Pure zero-formatting frame encoder shared with formal verification (`#[cfg(kani)]`) harnesses.
+/// Returns `None` when `payload.len() > MAX_FRAMED_RECORD_BYTES` or exceeds `u32::MAX`.
+pub(crate) fn encode_framed_record_raw(
+    schema_version: u16,
+    flags: u16,
+    payload: &[u8],
+) -> Option<Vec<u8>> {
+    if payload.len() > MAX_FRAMED_RECORD_BYTES {
+        return None;
+    }
+    let payload_len = u32::try_from(payload.len()).ok()?;
+    let mut out = Vec::with_capacity(FRAME_HEADER_LEN + payload.len() + FRAME_TRAILER_LEN);
+    out.extend_from_slice(&FRAME_MAGIC_V1);
+    out.extend_from_slice(&flags.to_le_bytes());
+    out.extend_from_slice(&schema_version.to_le_bytes());
+    out.extend_from_slice(&payload_len.to_le_bytes());
+    out.extend_from_slice(payload);
+    let checksum = crc32c(&out);
+    out.extend_from_slice(&checksum.to_le_bytes());
+    Some(out)
+}
+
 /// Encode a single payload with explicit flags and schema version into a CRC32C-protected frame.
 pub fn encode_framed_record_with_flags(
     schema_version: u16,
@@ -109,17 +131,8 @@ pub fn encode_framed_record_with_flags(
             MAX_FRAMED_RECORD_BYTES
         )));
     }
-    let payload_len = u32::try_from(payload.len())
-        .map_err(|_| MaintError::InvalidConfig("framed payload length exceeds u32".to_owned()))?;
-    let mut out = Vec::with_capacity(FRAME_HEADER_LEN + payload.len() + FRAME_TRAILER_LEN);
-    out.extend_from_slice(&FRAME_MAGIC_V1);
-    out.extend_from_slice(&flags.to_le_bytes());
-    out.extend_from_slice(&schema_version.to_le_bytes());
-    out.extend_from_slice(&payload_len.to_le_bytes());
-    out.extend_from_slice(payload);
-    let checksum = crc32c(&out);
-    out.extend_from_slice(&checksum.to_le_bytes());
-    Ok(out)
+    encode_framed_record_raw(schema_version, flags, payload)
+        .ok_or_else(|| MaintError::InvalidConfig("framed payload length exceeds u32".to_owned()))
 }
 
 /// Decode all intact leading frames from `bytes`, stopping safely at the first torn or corrupted tail.

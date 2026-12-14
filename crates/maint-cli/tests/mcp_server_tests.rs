@@ -1,3 +1,5 @@
+#![cfg(windows)]
+
 use maint_core::capabilities::{ProbeSnapshot, build_capability_registry, init_maint_home};
 use maint_core::{ExecutionContext, OutPaths, Policy, sync::write_atomic_utf8};
 use maint_ops::mcp::{

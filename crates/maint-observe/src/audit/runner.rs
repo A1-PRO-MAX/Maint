@@ -23,34 +23,14 @@ use maint_core::logging::new_op_id;
 use maint_core::math::round_n;
 use maint_core::{StreamFrameKind, StreamSink, emit_typed_frame};
 use maint_win32::filesystem_ntfs::query_fixed_volumes;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Value;
 use std::borrow::Cow;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum AuditScope {
-    Quick,
-    Full,
-    Security,
-    Network,
-    Context,
-}
-
-impl AuditScope {
-    #[must_use]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Quick => "Quick",
-            Self::Full => "Full",
-            Self::Security => "Security",
-            Self::Network => "Network",
-            Self::Context => "Context",
-        }
-    }
-}
+pub use maint_core::platform_dto::AuditScope;
 
 #[derive(Debug, Clone)]
 pub struct AuditOpts<'a> {

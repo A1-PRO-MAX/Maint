@@ -383,7 +383,13 @@ pub fn signal_daemons_reload_json(main_dir: &Path, policy: &Policy) -> Value {
     if cfg!(test) || is_sandbox_temp_dir(main_dir) {
         return serde_json::json!({ "user": false, "sys": false, "sandboxSkipped": true });
     }
+    #[cfg(windows)]
     let (user, sys) = maint_win32::daemon_rt::signal_daemons_reload(policy);
+    #[cfg(not(windows))]
+    let (user, sys) = {
+        let _ = policy;
+        (false, false)
+    };
     serde_json::json!({ "user": user, "sys": sys })
 }
 
@@ -411,7 +417,7 @@ pub fn commit_high_il_file_ops_with_out(
     let mut pending_writes: Vec<&(PathBuf, String)> = Vec::new();
     let mut pending_removals: Vec<&PathBuf> = Vec::new();
     let mut need_uac = false;
-    let can_uac = !maint_win32::is_current_process_admin();
+    let can_uac = !maint_core::privilege_port().is_elevated();
 
     for item in writes {
         match write_atomic_utf8(&item.0, &item.1) {
@@ -749,7 +755,24 @@ pub fn record_config_mutation_event(
         "pointer": if pointer.is_empty() { "/" } else { pointer },
         "generations": snap_gens,
     });
+    #[cfg(windows)]
     let _ = maint_win32::os_env::write_maint_event(MaintEvent {
+        out_dir: Some(out_dir),
+        main_dir,
+        component: "maint-config",
+        event: action,
+        message: &format!(
+            "{action} target={} domain={} ptr={}",
+            target.id(),
+            domain.map_or_else(|| target.default_domain_id(), ConfigDomainId::id),
+            if pointer.is_empty() { "/" } else { pointer }
+        ),
+        level: LogLevel::Info,
+        op_id: &op_id,
+        data: Some(&data),
+    });
+    #[cfg(not(windows))]
+    let _ = maint_core::logging::append_central_maint_event(MaintEvent {
         out_dir: Some(out_dir),
         main_dir,
         component: "maint-config",
@@ -835,7 +858,7 @@ pub fn config_patch_or_set(req: ConfigPatchReq<'_>) -> Result<Value> {
                 Ok(_) => {}
                 Err(MaintError::IoPath { ref source, .. })
                     if source.kind() == std::io::ErrorKind::PermissionDenied
-                        && !maint_win32::is_current_process_admin() =>
+                        && !maint_core::privilege_port().is_elevated() =>
                 {
                     if let Some(m) = next_ov.as_object_mut() {
                         m.entry("updated")
@@ -930,7 +953,7 @@ pub fn config_reset_overlay(
             Ok((_, c)) => c,
             Err(MaintError::IoPath { ref source, .. })
                 if source.kind() == std::io::ErrorKind::PermissionDenied
-                    && !maint_win32::is_current_process_admin() =>
+                    && !maint_core::privilege_port().is_elevated() =>
             {
                 if pointers.is_empty() {
                     commit_high_il_file_ops(

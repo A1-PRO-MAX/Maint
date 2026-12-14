@@ -68,6 +68,63 @@ pub enum FileCompressionState {
     Unsupported,
 }
 
+/// Audit execution scope selector shared across CLI, MCP, and read-only audit runners.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AuditScope {
+    Quick,
+    Full,
+    Security,
+    Network,
+    Context,
+}
+
+impl AuditScope {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Quick => "Quick",
+            Self::Full => "Full",
+            Self::Security => "Security",
+            Self::Network => "Network",
+            Self::Context => "Context",
+        }
+    }
+}
+
+/// Remediation plan generation target selector shared across CLI, MCP, and `plan_engine`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlanTarget {
+    Clean,
+    Autogc,
+    Dedup,
+    Sessions,
+    All,
+}
+
+impl PlanTarget {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Clean => "clean",
+            Self::Autogc => "autogc",
+            Self::Dedup => "dedup",
+            Self::Sessions => "sessions",
+            Self::All => "all",
+        }
+    }
+}
+
+/// Result row for isolated process-alias synchronization (portable DTO shared with OS adapters).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcessAliasSyncItem {
+    pub source_exe: String,
+    pub alias_exe: String,
+    pub action: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
 /// OS-neutral quick memory cache regime classifier when only instantaneous memory telemetry
 /// (`available_gb`, `commit_pct`) is sampled without an active kernel counter delta window.
 #[must_use]

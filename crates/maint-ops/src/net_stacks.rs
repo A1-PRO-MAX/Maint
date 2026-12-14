@@ -7,9 +7,11 @@ use maint_core::network_stacks::{
     compile_network_stacks, diff_pb_profiles, load_admin_network_stacks, merge_network_stacks,
     resolve_companion_network_env, save_admin_network_stacks_local, validate_network_stack_spec,
 };
+use maint_core::platform_dto::ProcessAliasSyncItem;
 use maint_core::sync::{read_json_no_bom, sha256_hex_file, write_atomic_utf8};
 use maint_core::third_party::{load_third_party_extensions, save_third_party_extensions};
-use maint_win32::{ProcessAliasSyncItem, ensure_process_aliases};
+#[cfg(windows)]
+use maint_win32::ensure_process_aliases;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -222,7 +224,10 @@ pub fn run_net_stacks_status(
         .filter(|p| p.is_file())
         .and_then(|p| sha256_hex_file(p).ok().map(|(h, _)| h));
     let in_sync = active_sha.as_deref() == Some(compiled.profile_sha256.as_str());
+    #[cfg(windows)]
     let alias_sync = ensure_process_aliases(&compiled.process_aliases, true);
+    #[cfg(not(windows))]
+    let alias_sync: Vec<ProcessAliasSyncItem> = Vec::new();
 
     let lkg_history = LkgCompileRing::list_entries(&OutPaths::new(out_dir).network_lkg_ring_dir());
     Ok(NetStacksReport {
@@ -363,7 +368,10 @@ pub fn run_net_stacks_sync(
         &merged,
         (upstream_port > 0).then_some(upstream_port),
     )?;
+    #[cfg(windows)]
     let alias_sync = ensure_process_aliases(&compiled.process_aliases, effective_dry_run);
+    #[cfg(not(windows))]
+    let alias_sync: Vec<ProcessAliasSyncItem> = Vec::new();
     let alias_ok = alias_sync.iter().all(|a| a.error.is_none());
 
     let active_sha = active_p

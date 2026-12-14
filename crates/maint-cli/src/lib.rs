@@ -57,6 +57,7 @@ pub fn run_cli_entrypoint() -> i32 {
 #[cfg(test)]
 mod tests {
     use super::cli_args::Cli;
+    #[cfg(windows)]
     use maint_ops::services::decode_win_cli_bytes_with_codepages;
 
     #[test]
@@ -167,6 +168,7 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
     #[test]
     fn manifested_cli_decodes_cp936_fsutil_bytes_losslessly() {
         let gbk_fsutil = [
@@ -185,6 +187,7 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
     #[test]
     fn host_runtime_registers_native_win32_pal() {
         maint_ops::services::init_host_runtime();
@@ -193,5 +196,13 @@ mod tests {
             maint_core::platform_ports().backend,
             maint_core::PalBackendKind::Win32Native
         );
+    }
+
+    #[cfg(all(unix, not(windows)))]
+    #[test]
+    fn host_runtime_registers_native_posix_pal() {
+        maint_ops::services::init_host_runtime();
+        assert!(maint_core::is_native_pal_initialized());
+        assert_eq!(maint_core::platform_ports().identity.family, "posix");
     }
 }

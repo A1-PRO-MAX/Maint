@@ -9,15 +9,40 @@ use maint_sessions::usage_ledger::{
     IngestStats, build_token_analytics, ingest_usage_csv_with_ctx, open_ledger,
     pull_usage_incremental_with_args, usage_ledger_db_path,
 };
+#[cfg(windows)]
 use maint_win32::doh::{
     DohApplyOpts, DohPaths, DohRestoreOpts, apply_proxy_hardening_with,
     ensure_doh_tick_for_network, restore_dns_baseline_with, set_doh_resolver_with,
 };
+#[cfg(windows)]
 use maint_win32::sync::{NamedEvent, NamedMutex};
+#[cfg(windows)]
 use maint_win32::sys_info::find_path_executables;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
+
+#[cfg(not(windows))]
+fn find_path_executables(candidates: &[&str]) -> std::collections::BTreeMap<String, Vec<String>> {
+    let mut out = std::collections::BTreeMap::new();
+    let Some(path_os) = std::env::var_os("PATH") else {
+        return out;
+    };
+    let dirs: Vec<PathBuf> = std::env::split_paths(&path_os).collect();
+    for &cand in candidates {
+        let mut hits = Vec::new();
+        for dir in &dirs {
+            let p = dir.join(cand);
+            if p.is_file() {
+                hits.push(p.display().to_string());
+            }
+        }
+        if !hits.is_empty() {
+            out.insert(cand.to_owned(), hits);
+        }
+    }
+    out
+}
 
 /// Zero-sized default host service runtime implementing [`super::ObserveService`],
 /// [`super::RemediateService`], and [`super::ControlPlaneService`].
@@ -36,18 +61,37 @@ impl HostOpsRuntime {
     }
 }
 
-/// Initialize process-wide host runtime adapters (Win32 PAL, remediation hooks, UTF-8 console, Ctrl-C).
+/// Initialize process-wide host runtime adapters (native PAL, remediation hooks, console/signals).
 pub fn init_host_runtime() {
-    maint_win32::init_win32_pal_ports();
-    maint_remediate::init_remediate_hooks();
-    maint_win32::os_env::enable_utf8_console();
-    maint_win32::sys_info::enable_ctrl_c_handler();
+    #[cfg(windows)]
+    {
+        maint_win32::init_win32_pal_ports();
+        maint_remediate::init_remediate_hooks();
+        maint_win32::os_env::enable_utf8_console();
+        maint_win32::sys_info::enable_ctrl_c_handler();
+    }
+    #[cfg(all(unix, not(windows)))]
+    {
+        maint_posix::init_posix_pal_ports();
+        maint_remediate::init_remediate_hooks();
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        maint_remediate::init_remediate_hooks();
+    }
 }
 
 /// True if cooperative process stop (Ctrl-C / console break) has been signaled.
 #[must_use]
 pub fn stop_requested() -> bool {
-    maint_win32::stop_requested()
+    #[cfg(windows)]
+    {
+        maint_win32::stop_requested()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
 }
 
 /// True if current process token holds elevated privileges (via [`maint_core::PrivilegePort`]).
@@ -58,15 +102,22 @@ pub fn is_current_process_admin() -> bool {
 
 /// Signal resident Dual-IL daemons to reload updated configuration overlays.
 pub fn signal_daemons_reload(pol: &Policy) {
-    let _ = maint_win32::daemon_rt::signal_daemons_reload(pol);
+    #[cfg(windows)]
+    {
+        let _ = maint_win32::daemon_rt::signal_daemons_reload(pol);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pol;
+    }
 }
 
-/// Execute `action` under a cross-process Win32 named mutex with bounded timeout.
+/// Execute `action` under a cross-process named lock via [`maint_core::LockPort`] with bounded timeout.
 pub fn with_named_mutex<T, F>(name: &str, timeout_ms: u32, action: F) -> Result<T>
 where
     F: FnOnce() -> Result<T>,
 {
-    maint_win32::sync::with_named_mutex(name, timeout_ms, action)
+    maint_core::with_named_lock(name, timeout_ms, action)
 }
 
 /// Read the latest CloudEvents push stream sequence number when `telemetry-digest` is enabled.
@@ -83,26 +134,42 @@ pub fn read_latest_push_seq(out_dir: &Path) -> u64 {
     }
 }
 
-/// Parse user-provided volume scan backend flag into the Win32 backend selector.
+/// Parse user-provided volume scan backend flag into the OS-agnostic [`maint_core::VolumeScanBackend`].
 #[must_use]
-pub fn parse_volume_scan_backend(raw: &str) -> maint_win32::VolumeScanBackend {
+pub fn parse_volume_scan_backend(raw: &str) -> maint_core::VolumeScanBackend {
     match raw.trim().to_ascii_lowercase().as_str() {
-        "mft" | "mft_usn_enum" => maint_win32::VolumeScanBackend::MftUsnEnum,
-        "worksteal" | "walk" => maint_win32::VolumeScanBackend::WorkstealDirWalk,
-        _ => maint_win32::VolumeScanBackend::Auto,
+        "mft" | "mft_usn_enum" => maint_core::VolumeScanBackend::MftUsnEnum,
+        "worksteal" | "walk" => maint_core::VolumeScanBackend::WorkstealDirWalk,
+        _ => maint_core::VolumeScanBackend::Auto,
     }
 }
 
 /// Lossless Windows CLI byte decoding helper exposed for transport contract tests.
 #[must_use]
 pub fn decode_win_cli_bytes_with_codepages(bytes: &[u8], oem_cp: u32, ansi_cp: u32) -> String {
-    maint_win32::os_env::decode_win_cli_bytes_with_codepages(bytes, oem_cp, ansi_cp)
+    #[cfg(windows)]
+    {
+        maint_win32::os_env::decode_win_cli_bytes_with_codepages(bytes, oem_cp, ansi_cp)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (oem_cp, ansi_cp);
+        String::from_utf8_lossy(bytes).into_owned()
+    }
 }
 
 /// True when `path` resides on a ReFS volume supporting block-clone deduplication.
 #[must_use]
 pub fn is_refs_volume_path(path: &Path) -> bool {
-    maint_win32::is_refs_volume_path(path)
+    #[cfg(windows)]
+    {
+        maint_win32::is_refs_volume_path(path)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        false
+    }
 }
 
 /// Transport-neutral DoH service action request.
@@ -145,6 +212,7 @@ pub struct DohServiceResult {
 }
 
 /// Execute DoH check/ensure/apply/restore/nudge/status operations cleanly inside `maint-ops`.
+#[cfg(windows)]
 pub fn run_doh_service_action(
     action: DohServiceAction,
     main_dir: &Path,
@@ -320,10 +388,42 @@ pub fn run_doh_service_action(
     }
 }
 
+/// Execute DoH check/ensure/apply/restore/nudge/status operations cleanly inside `maint-ops`.
+#[cfg(not(windows))]
+pub fn run_doh_service_action(
+    action: DohServiceAction,
+    main_dir: &Path,
+    out_dir: &Path,
+    net_opt: Option<&NetworkConfig>,
+) -> Result<DohServiceResult> {
+    let _ = (action, main_dir, out_dir, net_opt);
+    Ok(DohServiceResult {
+        exit_code: 0,
+        payload: Some(json!({
+            "ok": true,
+            "supported": false,
+            "platform": maint_core::platform_ports().identity.id,
+            "reason": "OS DoH guard requires native Windows network adapter",
+        })),
+        compact_default: false,
+    })
+}
+
 /// Apply proxy hardening baseline for the configured network profile.
 pub fn run_harden_service(net_opt: Option<&NetworkConfig>) -> Result<Vec<String>> {
-    let profile = net_opt.map(|n| n.profile.clone()).unwrap_or_default();
-    apply_proxy_hardening_with(&profile)
+    #[cfg(windows)]
+    {
+        let profile = net_opt.map(|n| n.profile.clone()).unwrap_or_default();
+        apply_proxy_hardening_with(&profile)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = net_opt;
+        Err(MaintError::InvalidConfig(format!(
+            "proxy hardening requires native Windows adapter (active platform: `{}`)",
+            maint_core::platform_ports().identity.id
+        )))
+    }
 }
 
 /// Ingest gateway CSV into usage-ledger SQLite and build token analytics report.
@@ -397,12 +497,26 @@ pub fn run_token_ledger_sync(
 }
 
 /// Service-layer facade for PATH executable shadow / collision inspection.
+#[cfg(windows)]
 #[must_use]
 pub fn scan_path_executable_collisions(max_groups: usize) -> maint_win32::PathShadowAudit {
     maint_win32::sys_info::scan_path_executable_collisions(max_groups)
 }
 
+#[cfg(not(windows))]
+#[must_use]
+pub fn scan_path_executable_collisions(max_groups: usize) -> Value {
+    let _ = max_groups;
+    json!({
+        "ok": true,
+        "supported": false,
+        "platform": maint_core::platform_ports().identity.id,
+        "collisions": [],
+    })
+}
+
 /// Service-layer facade for recent OS system event log sampling.
+#[cfg(windows)]
 #[must_use]
 pub fn query_recent_system_events(
     lookback_hours: u32,
@@ -411,12 +525,37 @@ pub fn query_recent_system_events(
     maint_win32::sys_info::query_recent_system_events(lookback_hours, max_samples)
 }
 
+#[cfg(not(windows))]
+#[must_use]
+pub fn query_recent_system_events(lookback_hours: u32, max_samples: usize) -> Value {
+    let _ = (lookback_hours, max_samples);
+    json!({
+        "ok": true,
+        "supported": false,
+        "platform": maint_core::platform_ports().identity.id,
+        "events": [],
+    })
+}
+
 /// Service-layer facade for resident daemon reload signaling & verification.
 pub fn trigger_daemon_reload_and_verify(main_dir: &Path, out_dir: &Path) -> Result<Value> {
-    maint_win32::trigger_daemon_reload_and_verify(main_dir, out_dir)
+    #[cfg(windows)]
+    {
+        maint_win32::trigger_daemon_reload_and_verify(main_dir, out_dir)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (main_dir, out_dir);
+        Ok(json!({
+            "ok": true,
+            "supported": false,
+            "platform": maint_core::platform_ports().identity.id,
+        }))
+    }
 }
 
 /// Service-layer facade for cleaning up disabled network cascade/port-proxy artifacts.
+#[cfg(windows)]
 #[must_use]
 pub fn cleanup_disabled_network_artifacts(
     simulated: &maint_core::config::NetworkConfig,
@@ -491,4 +630,13 @@ pub fn cleanup_disabled_network_artifacts(
         port_proxy_cleanup_val,
         tz_baseline_restored,
     )
+}
+
+#[cfg(not(windows))]
+#[must_use]
+pub fn cleanup_disabled_network_artifacts(
+    _simulated: &maint_core::config::NetworkConfig,
+    _out_dir: &Path,
+) -> (Value, Value, bool) {
+    (Value::Null, Value::Null, false)
 }

@@ -4,11 +4,15 @@ use crate::dispatch_admin::{AdminDispatchCtx, dispatch_admin_cmd};
 use crate::mcp_server::{McpExposureProfile, run_mcp_serve};
 use crate::protocol::{CliOutputFormat, effective_output_format, print_value};
 use maint_core::capabilities::{NetworkInitMode, init_maint_home_with_network};
+#[cfg(windows)]
 use maint_core::config::OutPaths;
 use maint_core::discovery::{resolve_maint_home, resolve_out_dir_from_home};
+#[cfg(windows)]
 use maint_core::sync::write_atomic_utf8;
+#[cfg(windows)]
 use maint_ops::services::observe_api::audit::{AuditOpts, run_audit_with_sink};
 use maint_ops::services::observe_api::context_telemetry::invoke_context_audit;
+#[cfg(windows)]
 use maint_ops::services::observe_api::discovery::probe_capabilities;
 use maint_ops::services::observe_api::gc::{
     build_maint_gc_trend_report, format_gc_agent_summary, sync_maint_gc_history,
@@ -19,13 +23,18 @@ use maint_ops::services::observe_api::logs::{
 use maint_ops::services::observe_api::memcache::{
     build_maint_mem_cache_report, format_mem_cache_agent_summary,
 };
+#[cfg(windows)]
 use maint_ops::services::remediate_api::autogc::{AutoGcOpts, run_auto_gc_with_sink};
+#[cfg(windows)]
 use maint_ops::services::remediate_api::clean::{CleanOpts, run_clean};
+#[cfg(windows)]
 use maint_ops::services::remediate_api::governor::{GovernorOpts, run_runtime_governor};
+#[cfg(windows)]
 use maint_ops::services::remediate_api::plan_engine::{
     SessionLifecyclePlanOpts, apply_plan_file, build_plan_from_scan,
     purge_expired_plan_quarantines, rollback_plan_file, run_session_lifecycle_op,
 };
+#[cfg(windows)]
 use maint_ops::services::remediate_api::sessions_pipeline::{
     SessionLifecycleOpts, UnifiedPipelineOpts, run_session_lifecycle_tick, run_unified_pipeline,
 };
@@ -68,7 +77,17 @@ fn cmd_init(opts: InitCliOpts<'_>) -> anyhow::Result<i32> {
     fs::create_dir_all(outp.logs_dir())?;
     fs::create_dir_all(outp.reports_dir())?;
     fs::create_dir_all(outp.analytics_dir())?;
+    #[cfg(windows)]
     let mut registry = Box::new(probe_capabilities(Some(main_dir), Some(out_dir)));
+    #[cfg(not(windows))]
+    let mut registry = Box::new(maint_core::capabilities::build_capability_registry(
+        maint_core::capabilities::ProbeSnapshot {
+            maint_home: main_dir.to_path_buf(),
+            out_dir: out_dir.to_path_buf(),
+            home_source: home_source.to_owned(),
+            ..Default::default()
+        },
+    ));
     registry.home_source = home_source.to_owned();
     let resolved_net_mode = match network_mode {
         CliNetworkInitMode::Managed => NetworkInitMode::Managed,
@@ -102,16 +121,24 @@ fn cmd_init(opts: InitCliOpts<'_>) -> anyhow::Result<i32> {
         let _ = maint_core::config_plane::global_config_plane_pool().force_reload(main_dir);
     }
     let ext_rep = if discover {
-        let rep = maint_ops::services::observe_api::discovery::discover_suggested_extensions(
-            home,
-            main_dir,
-            registry.dev_drive_root.as_deref().map(std::path::Path::new),
-        );
-        let _ = maint_ops::services::observe_api::discovery::apply_discovered_extensions_to_local_overlay(
-            main_dir, &rep, force,
-        )?;
-        let _ = maint_core::config_plane::global_config_plane_pool().force_reload(main_dir);
-        Some(rep)
+        #[cfg(windows)]
+        {
+            let rep = maint_ops::services::observe_api::discovery::discover_suggested_extensions(
+                home,
+                main_dir,
+                registry.dev_drive_root.as_deref().map(std::path::Path::new),
+            );
+            let _ = maint_ops::services::observe_api::discovery::apply_discovered_extensions_to_local_overlay(
+                main_dir, &rep, force,
+            )?;
+            let _ = maint_core::config_plane::global_config_plane_pool().force_reload(main_dir);
+            Some(rep)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = home;
+            Option::<Value>::None
+        }
     } else {
         None
     };
@@ -190,72 +217,121 @@ pub(crate) fn run_cli(cli: Box<Cli>) -> anyhow::Result<i32> {
             out,
             max_temp_days,
         } => {
-            let resolved_temp_days = match max_temp_days {
-                Some(d) => d.max(0),
-                None => maint_core::config_plane::global_config_plane_pool()
-                    .snapshot_for(main_dir)
-                    .map_or(7, |s| s.policy.thresholds.resolved_a1_days()),
-            };
-            let plan =
-                build_plan_from_scan(main_dir, &out_dir, target, &categories, resolved_temp_days)?;
-            let saved_path = out.unwrap_or_else(|| {
-                OutPaths::new(&out_dir)
-                    .plans_dir()
-                    .join(format!("{}.json", plan.plan_id))
-            });
-            let mut text = maint_core::to_pretty_json(&plan)?;
-            text.push('\n');
-            write_atomic_utf8(&saved_path, &text)?;
-            let out_val = json!({
-                "ok": true,
-                "planPath": saved_path.display().to_string(),
-                "plan": plan,
-            });
-            if g_stream {
-                crate::protocol::stream_ndjson_batch(
-                    "plan",
-                    &json!({
-                        "command": "plan",
-                        "planId": plan.plan_id,
-                        "planPath": saved_path.display().to_string(),
-                        "stepCount": plan.steps.len(),
-                    }),
-                    &plan.steps,
-                    &json!({
-                        "ok": true,
-                        "planId": plan.plan_id,
-                        "planPath": saved_path.display().to_string(),
-                        "stepCount": plan.steps.len(),
-                    }),
+            #[cfg(windows)]
+            {
+                let resolved_temp_days = match max_temp_days {
+                    Some(d) => d.max(0),
+                    None => maint_core::config_plane::global_config_plane_pool()
+                        .snapshot_for(main_dir)
+                        .map_or(7, |s| s.policy.thresholds.resolved_a1_days()),
+                };
+                let plan = build_plan_from_scan(
+                    main_dir,
+                    &out_dir,
+                    target,
+                    &categories,
+                    resolved_temp_days,
                 )?;
-            } else {
-                print_value(&out_val, out_fmt)?;
+                let saved_path = out.unwrap_or_else(|| {
+                    OutPaths::new(&out_dir)
+                        .plans_dir()
+                        .join(format!("{}.json", plan.plan_id))
+                });
+                let mut text = maint_core::to_pretty_json(&plan)?;
+                text.push('\n');
+                write_atomic_utf8(&saved_path, &text)?;
+                let out_val = json!({
+                    "ok": true,
+                    "planPath": saved_path.display().to_string(),
+                    "plan": plan,
+                });
+                if g_stream {
+                    crate::protocol::stream_ndjson_batch(
+                        "plan",
+                        &json!({
+                            "command": "plan",
+                            "planId": plan.plan_id,
+                            "planPath": saved_path.display().to_string(),
+                            "stepCount": plan.steps.len(),
+                        }),
+                        &plan.steps,
+                        &json!({
+                            "ok": true,
+                            "planId": plan.plan_id,
+                            "planPath": saved_path.display().to_string(),
+                            "stepCount": plan.steps.len(),
+                        }),
+                    )?;
+                } else {
+                    print_value(&out_val, out_fmt)?;
+                }
+                Ok(0)
             }
-            Ok(0)
+            #[cfg(not(windows))]
+            {
+                let _ = (target, categories, out, max_temp_days);
+                Err(maint_core::MaintError::InvalidConfig(
+                    "plan requires full-scanners platform adapter".to_owned(),
+                )
+                .into())
+            }
         }
         Cmd::PlanPurge { older_than_days } => {
-            let ttl_days = match older_than_days {
-                Some(d) => d.max(1),
-                None => maint_core::config_plane::global_config_plane_pool()
-                    .snapshot_for(main_dir)
-                    .map_or(7, |s| {
-                        s.policy.clean_behavior.resolved_quarantine_plan_ttl_days()
-                    }),
-            };
-            let eff_dry = g_dry || !g_approve;
-            let rep = purge_expired_plan_quarantines(&out_dir, ttl_days, eff_dry)?;
-            print_value(&maint_core::to_json_value(rep)?, out_fmt)?;
-            Ok(0)
+            #[cfg(windows)]
+            {
+                let ttl_days = match older_than_days {
+                    Some(d) => d.max(1),
+                    None => maint_core::config_plane::global_config_plane_pool()
+                        .snapshot_for(main_dir)
+                        .map_or(7, |s| {
+                            s.policy.clean_behavior.resolved_quarantine_plan_ttl_days()
+                        }),
+                };
+                let eff_dry = g_dry || !g_approve;
+                let rep = purge_expired_plan_quarantines(&out_dir, ttl_days, eff_dry)?;
+                print_value(&maint_core::to_json_value(rep)?, out_fmt)?;
+                Ok(0)
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = older_than_days;
+                Err(maint_core::MaintError::InvalidConfig(
+                    "plan purge requires full-scanners platform adapter".to_owned(),
+                )
+                .into())
+            }
         }
         Cmd::Apply { plan } => {
-            let val = apply_plan_file(&plan, &out_dir, g_dry, g_approve)?;
-            print_value(&val, out_fmt)?;
-            Ok(0)
+            #[cfg(windows)]
+            {
+                let val = apply_plan_file(&plan, &out_dir, g_dry, g_approve)?;
+                print_value(&val, out_fmt)?;
+                Ok(0)
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = plan;
+                Err(maint_core::MaintError::InvalidConfig(
+                    "apply requires full-scanners platform adapter".to_owned(),
+                )
+                .into())
+            }
         }
         Cmd::Rollback { plan } => {
-            let val = rollback_plan_file(&plan, &out_dir, g_dry)?;
-            print_value(&val, out_fmt)?;
-            Ok(0)
+            #[cfg(windows)]
+            {
+                let val = rollback_plan_file(&plan, &out_dir, g_dry)?;
+                print_value(&val, out_fmt)?;
+                Ok(0)
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = plan;
+                Err(maint_core::MaintError::InvalidConfig(
+                    "rollback requires full-scanners platform adapter".to_owned(),
+                )
+                .into())
+            }
         }
         Cmd::Daemon { action } => match action {
             DaemonCmd::Status => cmd_daemon_status(main_dir, &out_dir, g_fmt, g_agent),
@@ -280,47 +356,64 @@ pub(crate) fn run_cli(cli: Box<Cli>) -> anyhow::Result<i32> {
             include_context,
             all_zones,
         } => {
-            let audit_opts = AuditOpts {
-                main_dir,
-                out_dir_override: cli.out_dir.as_deref(),
-                scope: scope.into(),
-                no_wsl,
-                quiet: g_quiet,
-                agent_summary: g_agent,
-                include_context,
-                all_zones,
-            };
-            let res = if g_stream {
-                let stdout = std::io::stdout();
-                let mut sink = maint_core::NdjsonWriterSink::new(
-                    stdout.lock(),
-                    maint_core::new_op_id("audit"),
-                );
-                let res = run_audit_with_sink(&audit_opts, Some(&mut sink))?;
-                let _ = sink.flush();
-                return Ok(res.exit_code);
-            } else {
-                run_audit_with_sink(&audit_opts, None)?
-            };
-            if g_fmt == Some(CliOutputFormat::Md) {
-                println!("{}", fs::read_to_string(&res.report_md_path)?);
-            } else if g_fmt == Some(CliOutputFormat::Json) {
-                if g_agent {
-                    let v: Value = serde_json::from_str(&res.agent_summary_json)?;
-                    print_value(&v, Some(CliOutputFormat::Json))?;
+            #[cfg(windows)]
+            {
+                let audit_opts = AuditOpts {
+                    main_dir,
+                    out_dir_override: cli.out_dir.as_deref(),
+                    scope: scope.into(),
+                    no_wsl,
+                    quiet: g_quiet,
+                    agent_summary: g_agent,
+                    include_context,
+                    all_zones,
+                };
+                let res = if g_stream {
+                    let stdout = std::io::stdout();
+                    let mut sink = maint_core::NdjsonWriterSink::new(
+                        stdout.lock(),
+                        maint_core::new_op_id("audit"),
+                    );
+                    let res = run_audit_with_sink(&audit_opts, Some(&mut sink))?;
+                    let _ = sink.flush();
+                    return Ok(res.exit_code);
                 } else {
-                    print_value(&res.report, Some(CliOutputFormat::Json))?;
-                }
-            } else if g_fmt == Some(CliOutputFormat::Jsonl) {
-                if g_agent {
+                    run_audit_with_sink(&audit_opts, None)?
+                };
+                if g_fmt == Some(CliOutputFormat::Md) {
+                    println!("{}", fs::read_to_string(&res.report_md_path)?);
+                } else if g_fmt == Some(CliOutputFormat::Json) {
+                    if g_agent {
+                        let v: Value = serde_json::from_str(&res.agent_summary_json)?;
+                        print_value(&v, Some(CliOutputFormat::Json))?;
+                    } else {
+                        print_value(&res.report, Some(CliOutputFormat::Json))?;
+                    }
+                } else if g_fmt == Some(CliOutputFormat::Jsonl) {
+                    if g_agent {
+                        println!("{}", res.agent_summary_json);
+                    } else {
+                        print_value(&res.report, Some(CliOutputFormat::Jsonl))?;
+                    }
+                } else if g_agent || !g_quiet {
                     println!("{}", res.agent_summary_json);
-                } else {
-                    print_value(&res.report, Some(CliOutputFormat::Jsonl))?;
                 }
-            } else if g_agent || !g_quiet {
-                println!("{}", res.agent_summary_json);
+                Ok(res.exit_code)
             }
-            Ok(res.exit_code)
+            #[cfg(not(windows))]
+            {
+                let _ = (scope, no_wsl, include_context, all_zones);
+                let payload = json!({
+                    "ok": true,
+                    "supported": false,
+                    "platform": maint_core::platform_ports().identity.id,
+                    "reason": "full 4-zone host audit requires full-scanners platform adapter",
+                });
+                if !g_quiet {
+                    print_value(&payload, out_fmt)?;
+                }
+                Ok(0)
+            }
         }
         Cmd::Governor {
             once,
@@ -332,27 +425,47 @@ pub(crate) fn run_cli(cli: Box<Cli>) -> anyhow::Result<i32> {
             inference_only,
             immediate_if_idle,
         } => {
-            let eff_reason = if once && reason == "manual" {
-                "once".to_owned()
-            } else {
-                reason
-            };
-            let rep = run_runtime_governor(&GovernorOpts {
-                main_dir,
-                out_dir_override: cli.out_dir.as_deref(),
-                reason: &eff_reason,
-                dry_run: g_dry,
-                force_memcache_report,
-                force_log_distill,
-                skip_wsl,
-                wsl_only,
-                inference_only,
-                immediate_if_idle,
-            })?;
-            if !g_quiet {
-                print_value(&rep, out_fmt)?;
+            #[cfg(windows)]
+            {
+                let eff_reason = if once && reason == "manual" {
+                    "once".to_owned()
+                } else {
+                    reason
+                };
+                let rep = run_runtime_governor(&GovernorOpts {
+                    main_dir,
+                    out_dir_override: cli.out_dir.as_deref(),
+                    reason: &eff_reason,
+                    dry_run: g_dry,
+                    force_memcache_report,
+                    force_log_distill,
+                    skip_wsl,
+                    wsl_only,
+                    inference_only,
+                    immediate_if_idle,
+                })?;
+                if !g_quiet {
+                    print_value(&rep, out_fmt)?;
+                }
+                Ok(0)
             }
-            Ok(0)
+            #[cfg(not(windows))]
+            {
+                let _ = (
+                    once,
+                    reason,
+                    force_memcache_report,
+                    force_log_distill,
+                    skip_wsl,
+                    wsl_only,
+                    inference_only,
+                    immediate_if_idle,
+                );
+                Err(maint_core::MaintError::InvalidConfig(
+                    "governor requires full-scanners platform adapter".to_owned(),
+                )
+                .into())
+            }
         }
         Cmd::Autogc(args) => cmd_autogc_dispatch(*args, &run_ctx),
         Cmd::Clean {
@@ -361,32 +474,43 @@ pub(crate) fn run_cli(cli: Box<Cli>) -> anyhow::Result<i32> {
             max_temp_days,
             wsl,
         } => {
-            let pol_cur = maint_core::config_plane::global_config_plane_pool()
-                .snapshot_for(main_dir)?
-                .policy;
-            let resolved_cats = if categories.is_empty() && paths.is_empty() {
-                maint_ops::services::observe_api::clean_catalog::default_safe_clean_categories(
-                    &pol_cur,
-                )
-            } else {
-                categories
-            };
-            let resolved_temp_days = max_temp_days
-                .unwrap_or_else(|| pol_cur.thresholds.resolved_a1_days())
-                .max(0);
-            let rep = run_clean(CleanOpts {
-                main_dir,
-                out_dir_override: cli.out_dir.as_deref(),
-                categories: resolved_cats,
-                paths,
-                approve: g_approve,
-                max_temp_days: resolved_temp_days,
-                include_wsl: wsl,
-            })?;
-            if !g_quiet {
-                print_value(&rep, out_fmt)?;
+            #[cfg(windows)]
+            {
+                let pol_cur = maint_core::config_plane::global_config_plane_pool()
+                    .snapshot_for(main_dir)?
+                    .policy;
+                let resolved_cats = if categories.is_empty() && paths.is_empty() {
+                    maint_ops::services::observe_api::clean_catalog::default_safe_clean_categories(
+                        &pol_cur,
+                    )
+                } else {
+                    categories
+                };
+                let resolved_temp_days = max_temp_days
+                    .unwrap_or_else(|| pol_cur.thresholds.resolved_a1_days())
+                    .max(0);
+                let rep = run_clean(CleanOpts {
+                    main_dir,
+                    out_dir_override: cli.out_dir.as_deref(),
+                    categories: resolved_cats,
+                    paths,
+                    approve: g_approve,
+                    max_temp_days: resolved_temp_days,
+                    include_wsl: wsl,
+                })?;
+                if !g_quiet {
+                    print_value(&rep, out_fmt)?;
+                }
+                Ok(0)
             }
-            Ok(0)
+            #[cfg(not(windows))]
+            {
+                let _ = (categories, paths, max_temp_days, wsl);
+                Err(maint_core::MaintError::InvalidConfig(
+                    "clean requires full-scanners platform adapter".to_owned(),
+                )
+                .into())
+            }
         }
         Cmd::Report { kind } => cmd_report_dispatch(kind, &run_ctx),
         #[cfg(feature = "telemetry-digest")]
@@ -685,6 +809,19 @@ fn cmd_companion_dispatch(
     Ok(if report.ok { 0 } else { 1 })
 }
 
+#[cfg(not(windows))]
+fn cmd_autogc_dispatch(
+    args: crate::cli_args::AutogcCliArgs,
+    _rc: &CmdRunCtx<'_>,
+) -> anyhow::Result<i32> {
+    let _ = format!("{args:?}");
+    Err(maint_core::MaintError::InvalidConfig(
+        "autogc requires full-scanners platform adapter".to_owned(),
+    )
+    .into())
+}
+
+#[cfg(windows)]
 #[inline(never)]
 fn cmd_autogc_dispatch(
     args: crate::cli_args::AutogcCliArgs,
@@ -915,6 +1052,19 @@ fn cmd_report_dispatch(kind: ReportCmd, rc: &CmdRunCtx<'_>) -> anyhow::Result<i3
     }
 }
 
+#[cfg(not(windows))]
+fn cmd_distill_dispatch(
+    args: crate::cli_args::DistillCliArgs,
+    _rc: &CmdRunCtx<'_>,
+) -> anyhow::Result<i32> {
+    let _ = format!("{args:?}");
+    Err(maint_core::MaintError::InvalidConfig(
+        "distill requires full-scanners platform adapter".to_owned(),
+    )
+    .into())
+}
+
+#[cfg(windows)]
 #[inline(never)]
 fn cmd_distill_dispatch(
     args: crate::cli_args::DistillCliArgs,

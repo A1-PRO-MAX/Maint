@@ -5,7 +5,6 @@ use crate::verify::{VerifyProdOpts, VerifyProdReport, run_verify_prod};
 use maint_core::config::catalog;
 use maint_core::discovery::resolve_out_dir_from_home;
 use maint_core::sync::write_atomic_utf8;
-use maint_win32::hidden_command;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
@@ -90,7 +89,9 @@ pub(super) fn run_verify_prod_out_of_process(
     expect_network_proxy: bool,
 ) -> anyhow::Result<VerifyProdReport> {
     if deployed_maint.is_file() {
-        let mut cmd = hidden_command(deployed_maint);
+        let mut cmd = maint_core::platform_ports()
+            .process_spawn
+            .command_hidden(deployed_maint.as_os_str());
         cmd.arg("--home").arg(target_home);
         if let Some(od) = out_dir_override {
             cmd.arg("--out-dir").arg(od);

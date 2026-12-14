@@ -1,0 +1,103 @@
+//! Cross-OS integration tests verifying native `maint` CLI & stdio MCP 2.0 JSON-RPC execution
+//! on Windows, Linux/POSIX, and future custom Rust OS platforms.
+
+use serde_json::Value;
+use std::io::Write;
+use std::process::{Command, Stdio};
+
+#[test]
+fn portable_cli_help_capabilities_config_and_mcp_stdio_roundtrip() {
+    let Ok(home_td) = tempfile::tempdir() else {
+        return;
+    };
+    let Ok(out_td) = tempfile::tempdir() else {
+        return;
+    };
+    let exe = env!("CARGO_BIN_EXE_maint");
+
+    // 1. `--help` exits 0 cleanly
+    let help = Command::new(exe).arg("--help").output();
+    assert!(help.is_ok());
+    if let Ok(out) = help {
+        assert!(out.status.success());
+        assert!(String::from_utf8_lossy(&out.stdout).contains("capabilities"));
+    }
+
+    // 2. `capabilities --format json` returns valid JSON with open PlatformIdentity
+    let cap = Command::new(exe)
+        .arg("--home")
+        .arg(home_td.path())
+        .arg("--out-dir")
+        .arg(out_td.path())
+        .args(["capabilities", "--format", "json"])
+        .output();
+    assert!(cap.is_ok());
+    if let Ok(out) = cap {
+        assert!(
+            out.status.success(),
+            "capabilities failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let parsed: Result<Value, _> = serde_json::from_slice(&out.stdout);
+        assert!(parsed.is_ok());
+        if let Ok(v) = parsed {
+            assert_eq!(v.get("ok").and_then(Value::as_bool), Some(true));
+            #[cfg(all(unix, not(windows)))]
+            assert_eq!(
+                v.pointer("/capabilities/platform/family")
+                    .and_then(Value::as_str),
+                Some("posix")
+            );
+        }
+    }
+
+    // 3. `mcp-serve` stdio JSON-RPC initialize + tools/list works identically across OSes
+    let child_res = Command::new(exe)
+        .arg("--home")
+        .arg(home_td.path())
+        .arg("--out-dir")
+        .arg(out_td.path())
+        .args(["mcp-serve", "--profile", "core"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn();
+    assert!(child_res.is_ok());
+    if let Ok(mut child) = child_res {
+        if let Some(mut stdin) = child.stdin.take() {
+            let reqs = concat!(
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2026-07-28\",\"capabilities\":{},\"clientInfo\":{\"name\":\"cross-os-smoke\",\"version\":\"1.0\"}}}\n",
+                "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}\n"
+            );
+            let _ = stdin.write_all(reqs.as_bytes());
+        }
+        let out = child.wait_with_output();
+        assert!(out.is_ok());
+        if let Ok(res) = out {
+            assert!(
+                res.status.success(),
+                "mcp-serve stderr: {}",
+                String::from_utf8_lossy(&res.stderr)
+            );
+            let stdout = String::from_utf8_lossy(&res.stdout);
+            let lines: Vec<&str> = stdout.lines().filter(|l| !l.trim().is_empty()).collect();
+            assert!(
+                lines.len() >= 2,
+                "expected >=2 JSON-RPC responses, got: {stdout}"
+            );
+            let init_v: Value = serde_json::from_str(lines[0]).unwrap_or(Value::Null);
+            assert_eq!(
+                init_v
+                    .pointer("/result/protocolVersion")
+                    .and_then(Value::as_str),
+                Some("2026-07-28")
+            );
+            let tools_v: Value = serde_json::from_str(lines[1]).unwrap_or(Value::Null);
+            let tools_cnt = tools_v
+                .pointer("/result/tools")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            assert!(tools_cnt >= 3, "expected >=3 MCP tools, got {tools_cnt}");
+        }
+    }
+}

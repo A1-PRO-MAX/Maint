@@ -7,6 +7,19 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [3.14.0] - 2026-12-14
+
+### 12/16 Cross-OS Linux-Verified Workspace (`maint-ops` & `maint-cli` Decoupled) & Deterministic `DdSketch`
+- **Cross-OS `maint-ops` & `maint-cli` Decoupling (`maint-core`, `maint-observe`, `maint-remediate`, `maint-win32`, `maint-ops`, `maint-cli`, CI)**:
+  - Promoted shared OS-agnostic DTOs (`AuditScope`, `PlanTarget`, `ProcessAliasSyncItem`) into `maint-core::platform_dto` while keeping zero-breakage re-exports in `maint-observe`, `maint-remediate`, and `maint-win32`.
+  - Moved `maint-win32` and Windows `full-scanners` dependencies in `crates/maint-ops/Cargo.toml` under `[target.'cfg(windows)'.dependencies]`, and added `[target.'cfg(unix)'.dependencies] maint-posix` so Unix/Linux builds automatically bootstrap native `PosixPlatformPorts` (`/dev/urandom`, `/proc/meminfo`, `/proc/uptime`, XDG paths, `0600` UDS IPC).
+  - Decoupled `manual.rs`, `config.rs`, `agent_ops.rs`, `net_stacks.rs`, `deploy/uac_exec.rs`, `services/{mod,runtime}.rs`, `mcp/{mod,dispatch,handlers_ops,resources,handlers_config/*}.rs`, and `maint-cli` (`cli_args.rs`, `cli_dispatch.rs`, `dispatch_admin.rs`, `lib.rs`) to route through `PlatformPorts` (`FsVolumePort`, `NetworkProbeAndConfigPort`, `PrivilegePort`, `DaemonControlPort`, `ProcessSpawnPort`, `LockPort`) with structured `portable_stubs` for Windows-only admin/COM/PE32+ surfaces (`deploy`, `tasks`, `uac_worker`, `verify`, `companion`).
+  - Added cross-OS integration test `crates/maint-cli/tests/portable_cli_and_mcp.rs` verifying `maint --help`, `maint capabilities --format json` (asserting `posix` family on Unix), and `maint mcp-serve` stdio JSON-RPC `initialize` + `tools/list`, and expanded Linux CI (`ubuntu-latest`) from 10 to **12 verified crates** (`maint-primitives` .. `maint-remediate` + `maint-ops` + `maint-cli`) with `cargo tree` zero-`maint-win32` isolation checks and `-D warnings` Clippy.
+- **Deterministic Pure-Rust `DdSketch`, Derived-View Atomic I/O & Fast Kani Framing Proof (`maint-primitives`, `maint-core`, `maint-sessions`, `maint-data`)**:
+  - Replaced libm `f64::powi` in `DdSketch::value_for_key` with pure IEEE-754 exponentiation by squaring (`powi_exact`), eliminating libm ULP jitter across CPUs, OSes, and Nightly Miri verification.
+  - Added `maint-core::sync::write_atomic_bytes_no_sync` / `write_atomic_utf8_no_sync` for regenerable derived view artifacts (`token-analytics-latest.{json,md}` backed by durable SQLite), preserving `sync_data()` by default for crash-critical state while keeping `usage_ledger_query_analytics_1k` well below CI SLA.
+  - Extracted zero-formatting `maint-data::framing::encode_framed_record_raw` for `kani_framed_record_roundtrip_and_partition_conservation`, preventing CBMC symbolic blowup in `core::fmt::rt`.
+
 ## [3.13.0] - 2026-12-14
 
 ### Strict Data Domain, 17 Kani Symbolic Proofs, 200-Seed DST & Fail-Closed Ledger Hardening

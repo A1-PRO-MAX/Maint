@@ -1,18 +1,42 @@
 use maint_core::config::{Policy, catalog, local_overlay_path};
 use maint_core::discovery::MaintHomeResolution;
-use maint_core::rules::{AutoGcPathRuleSpec, RuleMatcherSpec, validate_zones_rules_and_autogc};
+#[cfg(windows)]
+use maint_core::rules::RuleMatcherSpec;
+use maint_core::rules::{AutoGcPathRuleSpec, validate_zones_rules_and_autogc};
 use maint_core::sync::read_json_no_bom;
+#[cfg(windows)]
 use maint_observe::clean_catalog::{
     build_host_path_env, effective_recognition_zones, effective_registered_rules_cow,
 };
 use maint_observe::facade::{CapabilitiesInput, build_capabilities_payload as build_cap_facade};
+#[cfg(windows)]
 use maint_observe::probe_engine::{discover_autogc_candidate_paths, preview_mcp_probe};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
-pub use maint_win32::{
-    build_daemon_status_payload, discover_resident_daemons, trigger_daemon_reload_and_verify,
-};
+#[cfg(windows)]
+pub use maint_win32::{discover_resident_daemons, trigger_daemon_reload_and_verify};
+
+/// Build resident daemon status payload via the active platform's [`maint_core::DaemonControlPort`].
+#[must_use]
+pub fn build_daemon_status_payload(main_dir: &Path, out_dir: &Path) -> Value {
+    maint_core::platform_ports()
+        .daemon_control
+        .build_daemon_status_payload(main_dir, out_dir)
+}
+
+#[cfg(not(windows))]
+pub fn trigger_daemon_reload_and_verify(
+    _main_dir: &Path,
+    _out_dir: &Path,
+) -> maint_core::error::Result<Value> {
+    Ok(json!({
+        "ok": true,
+        "supported": false,
+        "platform": maint_core::platform_ports().identity.id,
+        "reason": "resident daemon hot-reload requires native daemon adapter",
+    }))
+}
 
 /// Read live Open Bus `(telemetryPushEndpoint, telemetryPipeName)` from `daemon-user-state.json`.
 #[must_use]
@@ -134,12 +158,21 @@ pub fn execute_zones_op(
         .policy;
     let out: Value = match action {
         ZonesOp::List => {
-            let zones = effective_recognition_zones(&pol);
-            let rules = effective_registered_rules_cow(&pol);
+            #[cfg(windows)]
+            let (zone_cnt, rule_cnt) = (
+                effective_recognition_zones(&pol).len(),
+                effective_registered_rules_cow(&pol).len(),
+            );
+            #[cfg(not(windows))]
+            let (zone_cnt, rule_cnt) = (
+                maint_core::rules::builtin_recognition_zones(&Default::default()).len()
+                    + pol.registered_zones.len(),
+                pol.registered_rules.len(),
+            );
             json!({
                 "ok": true,
-                "effectiveZoneCount": zones.len(),
-                "effectiveRuleCount": rules.len(),
+                "effectiveZoneCount": zone_cnt,
+                "effectiveRuleCount": rule_cnt,
                 "customZones": pol.registered_zones,
                 "customRules": pol.registered_rules,
                 "customAutogcRules": pol.registered_autogc_paths,
@@ -150,33 +183,64 @@ pub fn execute_zones_op(
             mode,
             min_age_days,
         } => {
-            let matcher = if min_age_days > 0 {
-                RuleMatcherSpec::AgedEntries {
-                    min_age_days,
-                    exclude_regex: String::new(),
-                    stale_swap_vhdx_hours: None,
-                }
-            } else {
-                RuleMatcherSpec::DirSize
-            };
-            let path_str = path.to_string_lossy();
-            let prev = preview_mcp_probe(&pol, &mode, None, None, Some(&path_str), Some(&matcher))?;
-            maint_core::to_json_value(prev)?
+            #[cfg(windows)]
+            {
+                let matcher = if min_age_days > 0 {
+                    RuleMatcherSpec::AgedEntries {
+                        min_age_days,
+                        exclude_regex: String::new(),
+                        stale_swap_vhdx_hours: None,
+                    }
+                } else {
+                    RuleMatcherSpec::DirSize
+                };
+                let path_str = path.to_string_lossy();
+                let prev =
+                    preview_mcp_probe(&pol, &mode, None, None, Some(&path_str), Some(&matcher))?;
+                maint_core::to_json_value(prev)?
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = (path, mode, min_age_days);
+                json!({
+                    "ok": false,
+                    "supported": false,
+                    "platform": maint_core::platform_ports().identity.id,
+                    "reason": "zone probe requires full-scanners platform adapter",
+                })
+            }
         }
         ZonesOp::DiscoverAutogc { limit } => {
-            let suggestions = discover_autogc_candidate_paths(&pol, limit);
-            json!({
-                "ok": true,
-                "count": suggestions.len(),
-                "suggestions": suggestions,
-            })
+            #[cfg(windows)]
+            {
+                let suggestions = discover_autogc_candidate_paths(&pol, limit);
+                json!({
+                    "ok": true,
+                    "count": suggestions.len(),
+                    "suggestions": suggestions,
+                })
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = limit;
+                json!({
+                    "ok": true,
+                    "supported": false,
+                    "count": 0,
+                    "suggestions": [],
+                    "platform": maint_core::platform_ports().identity.id,
+                })
+            }
         }
         ZonesOp::RegisterAutogc { json_file } => {
             let spec: AutoGcPathRuleSpec = read_json_no_bom(&json_file)?;
             let mut next_ag = pol.registered_autogc_paths.clone();
             next_ag.retain(|r| !r.id.eq_ignore_ascii_case(&spec.id));
             next_ag.push(spec);
-            let env = build_host_path_env(&pol);
+            #[cfg(windows)]
+            let env_opt = Some(build_host_path_env(&pol));
+            #[cfg(not(windows))]
+            let env_opt: Option<maint_core::rules::HostPathEnv> = None;
             let mut sim = (*pol).clone();
             sim.registered_autogc_paths = next_ag.clone();
             sim.validate()?;
@@ -184,7 +248,7 @@ pub fn execute_zones_op(
                 &sim.registered_zones,
                 &sim.registered_rules,
                 &sim.registered_autogc_paths,
-                Some(&env),
+                env_opt.as_ref(),
                 |p| sim.is_protected_path(p),
             )?;
             persist_autogc_paths_if_approved(main_dir, &pol, &next_ag, dry_run, approve)?

@@ -134,7 +134,8 @@ pub(crate) fn dispatch_admin_cmd(cmd: Cmd, ctx: AdminDispatchCtx<'_>) -> anyhow:
             let mut exec_ctx = maint_core::ExecutionContext::batch_readonly(None, None);
             let rep = HostOpsRuntime.docs_verify(&mut exec_ctx, &sdir, main_dir)?;
             print_value(&rep, out_fmt)?;
-            Ok(if rep.failed_count == 0 { 0 } else { 10 })
+            let failed = rep.get("failedCount").and_then(Value::as_u64).unwrap_or(0);
+            Ok(if failed == 0 { 0 } else { 10 })
         }
         Cmd::Doh { action } => dispatch_doh_cmd(
             action,

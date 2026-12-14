@@ -669,15 +669,7 @@ impl CompanionSpawnEnv {
     }
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct ProcessAliasSyncItem {
-    pub source_exe: String,
-    pub alias_exe: String,
-    pub action: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-}
+pub use maint_core::platform_dto::ProcessAliasSyncItem;
 
 /// Ensure isolated executable aliases exist and match `source_exe` content SHA-256
 /// (using NTFS hardlink first, falling back to atomic cross-volume copy).

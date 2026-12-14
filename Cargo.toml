@@ -21,7 +21,7 @@ members = [
 exclude = ["fuzz"]
 
 [workspace.package]
-version = "3.13.0"
+version = "3.14.0"
 edition = "2024"
 rust-version = "1.89"
 authors = ["guiling"]
@@ -83,6 +83,7 @@ maint-data = { path = "crates/maint-data" }
 maint-governance = { path = "crates/maint-governance" }
 maint-protocol = { path = "crates/maint-protocol" }
 maint-win32 = { path = "crates/maint-win32", default-features = false }
+maint-posix = { path = "crates/maint-posix" }
 maint-sessions = { path = "crates/maint-sessions", default-features = false }
 maint-observe = { path = "crates/maint-observe", default-features = false }
 maint-bus = { path = "crates/maint-bus", default-features = false }
