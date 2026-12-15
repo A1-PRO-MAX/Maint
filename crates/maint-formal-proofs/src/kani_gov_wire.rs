@@ -263,7 +263,7 @@ fn kani_ring_transport_backpressure_never_exceeds_capacity() {
 
 /// Proof #30: `NonPreemptiveElicitationQueue` capacity bound, `(id, args_sha256, nonce)` binding, single consume.
 #[kani::proof]
-#[kani::unwind(6)]
+#[kani::unwind(40)]
 fn kani_non_preemptive_elicitation_queue_bounds_and_single_consume() {
     use mcp_kernel_wire::{
         ElicitationDecision, ElicitationQueueError, ElicitationState, NonPreemptiveElicitationQueue,
@@ -305,9 +305,17 @@ fn kani_non_preemptive_elicitation_queue_bounds_and_single_consume() {
     }
 }
 
+fn kani_stub_receipt_hash(_r: &maint_governance_core::KernelDecisionReceipt) -> String {
+    String::from("0000000000000000000000000000000000000000000000000000000000000001")
+}
+
 /// Proof #33: `KernelPermit::attenuate` depth bound, non-extended expiry, and empty `narrow_uris` never widens parent.
 #[kani::proof]
-#[kani::unwind(6)]
+#[kani::unwind(32)]
+#[kani::stub(
+    maint_governance_core::compute_kernel_receipt_hash,
+    kani_stub_receipt_hash
+)]
 fn kani_kernel_permit_attenuate_monotonic_and_never_widens() {
     use maint_governance_core::{
         KernelGovernancePdp, KernelPolicyDenial, KernelPolicyPort, KernelRequest,

@@ -136,8 +136,10 @@ jobs:
           cargo kani setup
 
       - name: Verify symbolic proofs (${{ matrix.shard }})
+        env:
+          RUSTFLAGS: '--cfg sha2_backend="soft"'
         run: |
-          cargo kani -p maint-formal-proofs --harness "${{ matrix.filter }}"
+          cargo kani -Z stubbing -p maint-formal-proofs --harness "${{ matrix.filter }}"
 
   fuzz-compile-and-regression:
     name: Fuzz Targets Build & Seed Smoke Check

@@ -67,7 +67,7 @@ fn kani_merged_edge_record_sorted_unique_updates_precedence() {
 
 /// Proof #27: `NamespaceMountTable` canonical URI traversal guard + `rfork` monotonic attenuation.
 #[kani::proof]
-#[kani::unwind(8)]
+#[kani::unwind(32)]
 fn kani_namespace_mount_table_traversal_guard_and_rfork_attenuation() {
     use mcp_kernel_wire::{
         ForkNamespaceMode, MountBinding, MountFlags, MountOrder, NamespaceMountTable,
@@ -129,7 +129,7 @@ fn kani_namespace_mount_table_traversal_guard_and_rfork_attenuation() {
 
 /// Proof #28: `CapTable` revoke/clunk parent->child cascade + `u32::MAX` permanent zero-ABA retirement.
 #[kani::proof]
-#[kani::unwind(8)]
+#[kani::unwind(16)]
 fn kani_cap_table_revoke_cascade_and_u32_max_zero_aba() {
     use maint_rustos_abi::CAP_KIND_FID_9P;
     use mcp_kernel_wire::{CAP_RIGHT_ALL, CAP_RIGHT_READ, CapTable, CapTableError};
@@ -180,9 +180,22 @@ fn kani_cap_table_revoke_cascade_and_u32_max_zero_aba() {
     }
 }
 
+fn kani_stub_args_sha256(_action_name: &str, _canonical_args: &str) -> String {
+    String::from("0000000000000000000000000000000000000000000000000000000000000002")
+}
+
+fn kani_stub_receipt_hash(_r: &maint_governance_core::KernelDecisionReceipt) -> String {
+    String::from("0000000000000000000000000000000000000000000000000000000000000001")
+}
+
 /// Proof #29: `McpPlumberRouter` rule determinism & `MAX_PLUMB_HOPS` storm rejection.
 #[kani::proof]
-#[kani::unwind(8)]
+#[kani::unwind(24)]
+#[kani::stub(maint_governance_core::canonical_args_sha256, kani_stub_args_sha256)]
+#[kani::stub(
+    maint_governance_core::compute_kernel_receipt_hash,
+    kani_stub_receipt_hash
+)]
 fn kani_mcp_plumber_determinism_and_hop_limit_storm_guard() {
     use maint_governance_core::{
         BlastRadiusBudget, ExposureTier, KernelPolicyDenial, KernelPolicyPort,

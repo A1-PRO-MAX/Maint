@@ -329,15 +329,32 @@ pub fn compact_tail_slice(raw: &[u8], max_prev_rows: usize) -> (&[u8], usize) {
     }
     let mut keep_start = 0usize;
     let mut seen = 0usize;
-    for idx in memchr::memchr_iter(b'\n', trimmed_bytes).rev() {
-        seen += 1;
-        if seen == max_prev_rows {
-            keep_start = idx + 1;
-            break;
+    if trimmed_bytes.len() < 32 {
+        for (idx, &b) in trimmed_bytes.iter().enumerate().rev() {
+            if b == b'\n' {
+                seen += 1;
+                if seen == max_prev_rows {
+                    keep_start = idx + 1;
+                    break;
+                }
+            }
+        }
+    } else {
+        for idx in memchr::memchr_iter(b'\n', trimmed_bytes).rev() {
+            seen += 1;
+            if seen == max_prev_rows {
+                keep_start = idx + 1;
+                break;
+            }
         }
     }
-    let existing_rows = seen.min(max_prev_rows) + usize::from(keep_start == 0);
-    (&trimmed_bytes[keep_start..], existing_rows)
+    let tail = &trimmed_bytes[keep_start..];
+    let existing_rows = if tail.is_empty() {
+        0
+    } else {
+        seen.min(max_prev_rows) + usize::from(keep_start == 0)
+    };
+    (tail, existing_rows)
 }
 
 /// Non-generic core backing [`RollingStore::append_raw_line_capped`] (avoids monomorphizing file/memchr logic per `T`).
