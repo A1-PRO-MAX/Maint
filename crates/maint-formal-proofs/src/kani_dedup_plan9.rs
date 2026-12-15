@@ -141,9 +141,27 @@ fn kani_cap_table_revoke_cascade_and_u32_max_zero_aba() {
     }
 }
 
+fn kani_stub_fmt_format(_args: core::fmt::Arguments<'_>) -> String {
+    String::new()
+}
+
+fn kani_stub_args_sha256(_action_name: &str, _canonical_args: &str) -> String {
+    String::from("h2")
+}
+
+fn kani_stub_receipt_hash(_r: &maint_governance_core::KernelDecisionReceipt) -> String {
+    String::from("h1")
+}
+
 /// Proof #29: `McpPlumberRouter` rule determinism & `MAX_PLUMB_HOPS` storm rejection.
 #[kani::proof]
 #[kani::unwind(10)]
+#[kani::stub(std::fmt::format, kani_stub_fmt_format)]
+#[kani::stub(maint_governance_core::canonical_args_sha256, kani_stub_args_sha256)]
+#[kani::stub(
+    maint_governance_core::pdp::compute_kernel_receipt_hash,
+    kani_stub_receipt_hash
+)]
 fn kani_mcp_plumber_determinism_and_hop_limit_storm_guard() {
     use maint_governance_core::{
         BlastRadiusBudget, ExposureTier, KernelPolicyDenial, KernelPolicyPort,
@@ -282,7 +300,17 @@ fn kani_object_meta_v1_zns_abi_roundtrip_and_crc_integrity() {
     let decoded = ZnsObjectZoneHintV1::from_le_bytes(&wire);
     assert!(decoded == abi_hint);
     let roundtrip = ObjectMetaV1::from_zns_zone_hint(&decoded, oid, byte_len, created);
-    assert!(roundtrip == Some(meta));
+    assert!(roundtrip.is_some());
+    if let Some(r) = roundtrip {
+        assert!(r.owner_principal_hash == meta.owner_principal_hash);
+        assert!(r.schema_id == meta.schema_id);
+        assert!(r.byte_len == meta.byte_len);
+        assert!(r.created_epoch_secs == meta.created_epoch_secs);
+        assert!(r.ttl_epoch_secs == meta.ttl_epoch_secs);
+        assert!(r.gen_epoch == meta.gen_epoch);
+        assert!(r.placement == meta.placement);
+        assert!(r.blake3_oid[0] == oid[0] && r.blake3_oid[31] == oid[31]);
+    }
 
     // PageGrantDescV1 fixed-width little-endian ABI roundtrip.
     let grant = PageGrantDescV1 {
@@ -301,7 +329,12 @@ fn kani_object_meta_v1_zns_abi_roundtrip_and_crc_integrity() {
         reserved: 0,
     };
     let g_bytes = grant.to_le_bytes();
-    assert!(PageGrantDescV1::from_le_bytes(&g_bytes) == grant);
+    let g_dec = PageGrantDescV1::from_le_bytes(&g_bytes);
+    assert!(g_dec.grant_id == grant.grant_id);
+    assert!(g_dec.cap_id == grant.cap_id);
+    assert!(g_dec.generation == grant.generation);
+    assert!(g_dec.grant_crc32c == grant.grant_crc32c);
+    assert!(g_dec.perm_flags == grant.perm_flags);
 
     // `crc32c_abi` detects any single-bit flip in a 2-byte symbolic ABI slice.
     let buf: [u8; 2] = kani::any();

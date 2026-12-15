@@ -309,6 +309,10 @@ fn kani_stub_receipt_hash(_r: &maint_governance_core::KernelDecisionReceipt) -> 
     String::from("h1")
 }
 
+fn kani_stub_fmt_format(_args: core::fmt::Arguments<'_>) -> String {
+    String::new()
+}
+
 /// Proof #33: `KernelPermit::attenuate` depth bound, non-extended expiry, and empty `narrow_uris` never widens parent.
 #[kani::proof]
 #[kani::unwind(8)]
@@ -316,6 +320,7 @@ fn kani_stub_receipt_hash(_r: &maint_governance_core::KernelDecisionReceipt) -> 
     maint_governance_core::pdp::compute_kernel_receipt_hash,
     kani_stub_receipt_hash
 )]
+#[kani::stub(std::fmt::format, kani_stub_fmt_format)]
 fn kani_kernel_permit_attenuate_monotonic_and_never_widens() {
     use maint_governance_core::{
         KernelGovernancePdp, KernelPolicyDenial, KernelPolicyPort, KernelRequest,

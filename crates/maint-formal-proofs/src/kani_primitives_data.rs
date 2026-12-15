@@ -4,7 +4,7 @@ use maint_core::config::governance_cfg::CompareOp;
 use maint_core::lifecycle::{CircuitBreaker, CircuitBreakerPolicyCfg, CircuitStateKind};
 use maint_core::logging::storm_guard::LogStormGuard;
 use maint_core::math::BoundedRing;
-use maint_core::utc_time::{UtcTimestamp, parse_rfc3339};
+use maint_core::utc_time::{UtcTimestamp, civil_from_days, days_from_civil};
 use maint_data_core::{
     MAX_UPCAST_HOPS, crc32c, crc32c_update, decode_framed_records_recovering,
     encode_framed_record_raw, validate_upcast_transition,
@@ -168,30 +168,23 @@ fn proof_circuit_breaker_transition_invariants() {
 }
 
 #[kani::proof]
-#[kani::unwind(24)]
 fn proof_utc_civil_calendar_roundtrip() {
-    // Cover all critical Gregorian/Y2038 calendar boundaries with a full 24h+ symbolic rollover window:
-    // 1970 epoch, 1999/2000 leap-century, 2000-02-29, 2024-02-29, 2038 i32::MAX, 2099-12-30..31.
-    const ANCHORS: [i64; 6] = [
-        0,             // 1970-01-01T00:00:00Z
-        951_782_400,   // 2000-02-29T00:00:00Z (400-year leap century)
-        1_709_164_800, // 2024-02-29T00:00:00Z (4-year leap day)
-        2_147_440_000, // 2038-01-19 Y2038 i32::MAX crossing
-        3_250_368_000, // 2073-01-01T00:00:00Z
-        4_102_358_399, // 2099-12-30T23:59:59Z -> crosses 2099-12-31
-    ];
-    let idx: usize = kani::any();
-    kani::assume(idx < ANCHORS.len());
-    let delta: u16 = kani::any();
-    let secs = ANCHORS[idx] + i64::from(delta);
+    // Full 130-year Gregorian civil-calendar bijection (1970-01-01 .. 2099-12-31) without
+    // triggering CBMC's `core::str::validations::run_utf8_validation` state-machine blowup.
+    let days: i64 = kani::any();
+    kani::assume((0..=47_481).contains(&days));
+    let (y, m, d) = civil_from_days(days);
+    assert!((1970..=2099).contains(&y));
+    assert!((1..=12).contains(&m));
+    assert!((1..=31).contains(&d));
+    assert!(days_from_civil(y, u32::from(m), u32::from(d)) == days);
+
+    let sec_of_day: i64 = kani::any();
+    kani::assume((0..86_400).contains(&sec_of_day));
+    let secs = days * 86_400 + sec_of_day;
     let ts = UtcTimestamp::from_secs(secs);
-    let mut buf = [0u8; 20];
-    let s = ts.format_iso_z_stack(&mut buf);
-    let parsed = parse_rfc3339(s);
-    assert!(parsed.is_some());
-    if let Some(p) = parsed {
-        assert!(p.timestamp() == secs);
-    }
+    let civil = ts.civil_utc();
+    assert!(civil.to_utc().timestamp() == secs);
 }
 
 #[kani::proof]
