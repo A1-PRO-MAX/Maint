@@ -167,23 +167,36 @@ pub fn canonicalize_kernel_uri(raw: &str) -> Result<String, NamespaceError> {
     if find_scheme_delim(rest.as_bytes()).is_some() {
         return Err(NamespaceError::InvalidUri(raw.to_owned()));
     }
-    let trimmed_rest = rest.trim_end_matches('/');
+    let mut end = rest.len();
+    let rest_bytes = rest.as_bytes();
+    while end > 0 && rest_bytes[end - 1] == b'/' {
+        end -= 1;
+    }
+    let trimmed_rest = &rest[..end];
     if trimmed_rest.is_empty() {
         return Ok(alloc::format!("{scheme}://"));
     }
     let mut out = String::with_capacity(scheme.len() + 3 + trimmed_rest.len());
     out.push_str(scheme);
     out.push_str("://");
+    let tbytes = trimmed_rest.as_bytes();
+    let mut seg_start = 0usize;
+    let mut i = 0usize;
     let mut first = true;
-    for seg in trimmed_rest.split('/') {
-        if seg.is_empty() || seg == "." || seg == ".." {
-            return Err(NamespaceError::InvalidUri(raw.to_owned()));
+    while i <= tbytes.len() {
+        if i == tbytes.len() || tbytes[i] == b'/' {
+            let seg = &trimmed_rest[seg_start..i];
+            if seg.is_empty() || seg == "." || seg == ".." {
+                return Err(NamespaceError::InvalidUri(raw.to_owned()));
+            }
+            if !first {
+                out.push('/');
+            }
+            out.push_str(seg);
+            first = false;
+            seg_start = i + 1;
         }
-        if !first {
-            out.push('/');
-        }
-        out.push_str(seg);
-        first = false;
+        i += 1;
     }
     Ok(out)
 }
