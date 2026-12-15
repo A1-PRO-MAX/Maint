@@ -9,7 +9,7 @@ body:
       label: Affected Layer / Crate
       options:
         - Binary Size (maint / maintd-* stripped PE32+)
-        - Microbenchmark (maint-core / maint-win32 / maint-analytics)
+        - Microbenchmark (maint-core / maint-win32 / maint-observe / maint-remediate)
         - SandboxCLI (audit / clean / dedup / init latency)
         - LiveHost (daemon tick / USN / WMI probe)
     validations:

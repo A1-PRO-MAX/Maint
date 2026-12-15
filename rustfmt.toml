@@ -1,4 +1,4 @@
-# Stable-only rustfmt options for pc-maintenance-rs (`Maint`).
+# Stable-only rustfmt options for `Maint`.
 edition = "2024"
 max_width = 100
 newline_style = "Unix"

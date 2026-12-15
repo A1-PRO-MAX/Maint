@@ -4,9 +4,9 @@ severity: error
 message: "Hardcoded 64 KiB I/O buffer size in `BufReader`/`BufWriter`; use `maint_core::config::catalog::DEFAULT_IO_BUF_BYTES`."
 note: "Replace `65_536` / `64 * 1024` with `maint_core::config::catalog::DEFAULT_IO_BUF_BYTES`."
 files:
-  - "crates/*/src/**/*.rs"
+  - "crates/*/*/src/**/*.rs"
 ignores:
-  - "crates/maint-core/src/config/catalog/**/*.rs"
+  - "crates/domain/maint-core/src/config/catalog/**/*.rs"
   - "**/tests.rs"
   - "**/tests/**/*.rs"
 rule:

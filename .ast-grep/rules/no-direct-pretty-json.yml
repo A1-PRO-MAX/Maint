@@ -4,9 +4,9 @@ severity: error
 message: "Direct `to_string_pretty` / `to_writer_pretty` instantiates per-type `PrettyFormatter` binary bloat."
 note: "Use `maint_core::to_pretty_json(&val)` instead."
 files:
-  - "crates/*/src/**/*.rs"
+  - "crates/*/*/src/**/*.rs"
 ignores:
-  - "crates/maint-core/src/json_val.rs"
+  - "crates/domain/maint-core/src/json_val.rs"
   - "**/tests.rs"
   - "**/tests/**/*.rs"
 rule:

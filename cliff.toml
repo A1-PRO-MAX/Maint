@@ -1,4 +1,4 @@
-# git-cliff configuration for Maint (pc-maintenance-rs).
+# git-cliff configuration for Maint.
 [changelog]
 header = """
 # Changelog

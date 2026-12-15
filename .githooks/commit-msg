@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# Conventional Commits gate for pc-maintenance-rs.
+# Conventional Commits gate for Maint.
 # Bypass intentionally when needed: SKIP_COMMIT_LINT=1 git commit ...
 set -eu
 

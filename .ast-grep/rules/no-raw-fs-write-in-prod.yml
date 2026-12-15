@@ -4,11 +4,11 @@ severity: error
 message: "Avoid raw `std::fs::write` in data/governance/remediation/daemon production paths (risks torn files on crash)."
 note: "Use `maint_data::AtomicJsonStore` or `maint_core::sync::{write_atomic_utf8, write_atomic_bytes}` instead."
 files:
-  - "crates/maint-data/src/**/*.rs"
-  - "crates/maint-governance/src/**/*.rs"
-  - "crates/maint-remediate/src/**/*.rs"
-  - "crates/maintd-user/src/**/*.rs"
-  - "crates/maintd-sys/src/**/*.rs"
+  - "crates/domain/maint-data/src/**/*.rs"
+  - "crates/domain/maint-governance/src/**/*.rs"
+  - "crates/engine/maint-remediate/src/**/*.rs"
+  - "crates/apps/maintd-user/src/**/*.rs"
+  - "crates/apps/maintd-sys/src/**/*.rs"
 ignores:
   - "**/tests.rs"
   - "**/tests/**/*.rs"

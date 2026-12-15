@@ -3,12 +3,12 @@ language: Rust
 severity: error
 message: "Direct `rusqlite::` usage is prohibited outside `maint-sessions` and `maint-core` (route through `maint-sessions` ports)."
 files:
-  - "crates/maint-protocol/src/**/*.rs"
-  - "crates/maint-observe/src/**/*.rs"
-  - "crates/maint-remediate/src/**/*.rs"
-  - "crates/maint-ops/src/**/*.rs"
-  - "crates/maint-cli/src/**/*.rs"
-  - "crates/maint-win32/src/**/*.rs"
+  - "crates/domain/maint-protocol/src/**/*.rs"
+  - "crates/engine/maint-observe/src/**/*.rs"
+  - "crates/engine/maint-remediate/src/**/*.rs"
+  - "crates/engine/maint-ops/src/**/*.rs"
+  - "crates/apps/maint-cli/src/**/*.rs"
+  - "crates/platform/maint-win32/src/**/*.rs"
 rule:
   kind: scoped_identifier
   regex: '^rusqlite::'

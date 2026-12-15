@@ -1,4 +1,4 @@
-# Supply-chain, advisory, license, duplicate-crate, and source policy for `Maint` (`pc-maintenance-rs`)
+# Supply-chain, advisory, license, duplicate-crate, and source policy for `Maint`
 
 [graph]
 targets = [

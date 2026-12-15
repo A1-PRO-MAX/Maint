@@ -4,11 +4,11 @@ severity: error
 message: "Do not hardcode Windows user-dir environment variables (`USERPROFILE`/`APPDATA`/`LOCALAPPDATA`) outside `maint-core`/`maint-win32`."
 note: "Use `maint_core::host_user_dirs()` instead."
 files:
-  - "crates/*/src/**/*.rs"
+  - "crates/*/*/src/**/*.rs"
 ignores:
-  - "crates/maint-core/src/**/*.rs"
-  - "crates/maint-win32/src/**/*.rs"
-  - "crates/maint-dev/src/**/*.rs"
+  - "crates/domain/maint-core/src/**/*.rs"
+  - "crates/platform/maint-win32/src/**/*.rs"
+  - "crates/dev/maint-dev/src/**/*.rs"
   - "**/tests.rs"
   - "**/tests/**/*.rs"
 rule:

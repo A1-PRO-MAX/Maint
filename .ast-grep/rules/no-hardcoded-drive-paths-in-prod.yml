@@ -1,0 +1,14 @@
+id: no-hardcoded-drive-paths-in-prod
+language: Rust
+severity: error
+message: "Production `src/` must never hardcode personal drive letters (`R:\\` / `R:/`) or local `CODE` workspace paths."
+note: "Resolve drives dynamically via `Policy`, `init --discover`, or volume enumeration."
+files:
+  - "crates/core/**/src/**/*.rs"
+  - "crates/domain/**/src/**/*.rs"
+  - "crates/platform/**/src/**/*.rs"
+  - "crates/engine/**/src/**/*.rs"
+  - "crates/apps/**/src/**/*.rs"
+rule:
+  kind: string_literal
+  regex: '("[Rr]:(\\\\|/)|[A-Za-z]:\\\\CODE(_|\\\\))'

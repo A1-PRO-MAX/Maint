@@ -1,0 +1,949 @@
+use maint_core::FastHashMap;
+#[cfg(feature = "full-scanners")]
+use maint_core::capabilities::{
+    CapabilityRegistry, DiscoveredAgentStore, DiscoveredVolume, GpuCapability,
+    NetworkManagementDisclosure, ProbeSnapshot, ProxyCapability, WindowsOptimizationCapability,
+    build_capability_registry, parse_wslconfig_settings,
+};
+#[cfg(feature = "full-scanners")]
+use maint_core::config::Policy;
+#[cfg(feature = "full-scanners")]
+use maint_core::config::expand_env_vars;
+use maint_core::config::{
+    AgentAdapterSpec, ContextGovCfg, InferenceGovCfg, MemoryBridgeCfg, MonitoredPluginSpec,
+    WslGovCfg, default_agent_catalog_doc,
+};
+#[cfg(feature = "full-scanners")]
+use maint_core::discovery::{resolve_maint_home, resolve_out_dir_from_home};
+use maint_core::sync::{read_json_no_bom, write_atomic_utf8};
+#[cfg(feature = "full-scanners")]
+use maint_win32::dxgi_gpu::query_video_adapters_fast;
+#[cfg(feature = "full-scanners")]
+use maint_win32::filesystem_ntfs::query_fixed_volumes;
+use maint_win32::memory_pdh::{ProcessTableSoA, any_process_matches_ci, snapshot_processes_soa};
+use maint_win32::network_win::query_tcp_table;
+#[cfg(feature = "full-scanners")]
+use maint_win32::nvml::query_nvidia_nvml;
+use maint_win32::os_env::{decode_win_cli_bytes, run_hidden_capture};
+#[cfg(feature = "full-scanners")]
+use maint_win32::sys_info::{
+    find_path_executables, query_active_power_scheme_name, query_defender_telemetry,
+    query_os_readiness_telemetry,
+};
+use serde::Serialize;
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+/// Parse `go env -w` key-value lines into `go_cache` / `go_mod_cache` entries when missing from process env.
+#[doc(hidden)]
+pub fn parse_go_env_text(raw: &str, out: &mut BTreeMap<String, String>) {
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let body = trimmed.strip_prefix("set ").unwrap_or(trimmed).trim();
+        let Some((k, v)) = body.split_once('=') else {
+            continue;
+        };
+        let key = match k.trim() {
+            "GOCACHE" => "go_cache",
+            "GOMODCACHE" => "go_mod_cache",
+            _ => continue,
+        };
+        let val = v.trim().trim_matches('"').trim_matches('\'').trim();
+        if !val.is_empty() && !out.contains_key(key) {
+            out.insert(key.to_owned(), val.to_owned());
+        }
+    }
+}
+
+/// Probe dynamic toolchain cache environment overrides without spawning subprocesses.
+#[must_use]
+pub fn probe_tool_cache_paths() -> BTreeMap<String, String> {
+    let mut tool_cache_paths: BTreeMap<String, String> = BTreeMap::new();
+    for spec in maint_core::config::catalog::TOOLCHAIN_CACHE_ENV_KEYS {
+        if let Ok(val) = std::env::var(spec.env_var) {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() {
+                tool_cache_paths.insert(spec.cache_key.to_owned(), trimmed.to_owned());
+            }
+        }
+    }
+    let cfg_dir = maint_core::host_user_dirs().config_dir;
+    if (!tool_cache_paths.contains_key("go_cache")
+        || !tool_cache_paths.contains_key("go_mod_cache"))
+        && !cfg_dir.as_os_str().is_empty()
+    {
+        let go_env = cfg_dir.join("go").join("env");
+        if go_env.is_file()
+            && let Ok(raw) = std::fs::read_to_string(&go_env)
+        {
+            parse_go_env_text(&raw, &mut tool_cache_paths);
+        }
+    }
+    tool_cache_paths
+}
+
+pub use maint_win32::sys_info::{discover_wsl_distros, parse_wsl_distro_list, resolve_wsl_distro};
+
+#[cfg(feature = "full-scanners")]
+#[derive(Clone)]
+struct CachedStaticHwProbe {
+    captured_at: std::time::Instant,
+    wsl_distros: Vec<String>,
+    gpu: GpuCapability,
+    toolchains: Vec<String>,
+    tool_cache_paths: BTreeMap<String, String>,
+    defender: maint_win32::sys_info::DefenderTelemetry,
+    os_ready: maint_win32::sys_info::OsReadinessTelemetry,
+    active_power_scheme: Option<String>,
+}
+
+#[cfg(feature = "full-scanners")]
+static STATIC_HW_PROBE_CACHE: std::sync::OnceLock<std::sync::Mutex<Option<CachedStaticHwProbe>>> =
+    std::sync::OnceLock::new();
+
+#[cfg(feature = "full-scanners")]
+const STATIC_HW_PROBE_TTL_SECS: u64 = 60;
+
+#[cfg(feature = "full-scanners")]
+pub(crate) fn shrink_static_hw_probe_cache() -> usize {
+    let Some(lock) = STATIC_HW_PROBE_CACHE.get() else {
+        return 0;
+    };
+    let Ok(mut g) = lock.lock() else {
+        return 0;
+    };
+    if g.as_ref()
+        .is_some_and(|hit| hit.captured_at.elapsed().as_secs() >= STATIC_HW_PROBE_TTL_SECS)
+    {
+        *g = None;
+        return 1;
+    }
+    0
+}
+
+#[cfg(feature = "full-scanners")]
+fn probe_static_hw_cached() -> CachedStaticHwProbe {
+    let lock = STATIC_HW_PROBE_CACHE.get_or_init(|| std::sync::Mutex::new(None));
+    if let Ok(guard) = lock.lock()
+        && let Some(ref hit) = *guard
+        && hit.captured_at.elapsed().as_secs() < STATIC_HW_PROBE_TTL_SECS
+    {
+        return hit.clone();
+    }
+    let (
+        (wsl_distros, gpu, toolchains, tool_cache_paths),
+        (defender, os_ready, active_power_scheme),
+    ) = std::thread::scope(|s| {
+        let h_gpu = s.spawn(|| {
+            let nv = query_nvidia_nvml();
+            let adapters = query_video_adapters_fast();
+            let gpu = GpuCapability {
+                present: nv.is_some() || !adapters.is_empty(),
+                adapter_names: adapters.into_iter().map(|a| a.name).collect(),
+                nvml_available: nv.is_some(),
+            };
+            let found_bins = find_path_executables(maint_core::config::catalog::TOOLCHAIN_PROBES);
+            let mut toolchains: Vec<String> = maint_core::config::catalog::TOOLCHAIN_PROBES
+                .iter()
+                .filter(|&&tool| found_bins.get(tool).is_some_and(|paths| !paths.is_empty()))
+                .map(|&tool| tool.to_owned())
+                .collect();
+            toolchains.sort();
+            (
+                discover_wsl_distros(),
+                gpu,
+                toolchains,
+                probe_tool_cache_paths(),
+            )
+        });
+        let defender = query_defender_telemetry();
+        let os_ready = query_os_readiness_telemetry();
+        let power = query_active_power_scheme_name();
+        let hw = h_gpu.join().unwrap_or_else(|_| {
+            (
+                Vec::new(),
+                GpuCapability::default(),
+                Vec::new(),
+                BTreeMap::new(),
+            )
+        });
+        (hw, (defender, os_ready, power))
+    });
+    let fresh = CachedStaticHwProbe {
+        captured_at: std::time::Instant::now(),
+        wsl_distros,
+        gpu,
+        toolchains,
+        tool_cache_paths,
+        defender,
+        os_ready,
+        active_power_scheme,
+    };
+    if let Ok(mut guard) = lock.lock() {
+        *guard = Some(fresh.clone());
+    }
+    fresh
+}
+
+/// Probe host capabilities (volumes, GPU, WSL, proxy stack, AI agent stores, memory bridge) cleanly.
+#[must_use]
+#[cfg(feature = "full-scanners")]
+pub fn probe_capabilities(
+    explicit_home: Option<&Path>,
+    explicit_out_dir: Option<&Path>,
+) -> CapabilityRegistry {
+    let exe_p = std::env::current_exe().ok();
+    let res = resolve_maint_home(explicit_home, exe_p.as_deref());
+    let policy = maint_core::pool::global_policy_pool()
+        .snapshot_for(&res.main_dir)
+        .ok()
+        .map(|s| s.policy);
+    let out_dir = resolve_out_dir_from_home(&res.main_dir, explicit_out_dir);
+    let sys_drv = policy.as_deref().map_or_else(
+        || Policy::default().resolved_system_drive(),
+        Policy::resolved_system_drive,
+    );
+
+    let home_dir = maint_core::host_user_dirs().home;
+    let cat_doc = maint_core::cached_agent_catalog(&res.main_dir)
+        .map(|arc| (*arc).clone())
+        .unwrap_or_else(|_| default_agent_catalog_doc().clone());
+
+    let static_hw = probe_static_hw_cached();
+    let wsl_distros = static_hw.wsl_distros;
+    let gpu = static_hw.gpu;
+    let toolchains = static_hw.toolchains;
+    let tool_cache_paths = static_hw.tool_cache_paths;
+    let defender = static_hw.defender;
+    let os_ready = static_hw.os_ready;
+    let active_power_scheme = static_hw.active_power_scheme;
+
+    // Run volatile volume, process/TCP, and agent store checks concurrently.
+    let (volumes, (procs_soa, tcp_rows), agent_stores) = std::thread::scope(|s| {
+        let sys_drv_ref = sys_drv.as_str();
+        let home_dir_ref = &home_dir;
+        let cat_doc_ref = &cat_doc;
+        let pol_ref = policy.as_deref();
+
+        let h_vol = s.spawn(move || {
+            query_fixed_volumes()
+                .into_iter()
+                .map(|v| {
+                    let is_sys = v.drive.eq_ignore_ascii_case(sys_drv_ref);
+                    let fs_low = v.fs.to_ascii_lowercase();
+                    let root_p = PathBuf::from(format!("{}\\", v.drive));
+                    let is_dev_drive = fs_low == "refs"
+                        || maint_win32::wof::query_is_persistent_dev_volume(&root_p) == Some(true);
+                    DiscoveredVolume {
+                        is_dev_drive,
+                        is_system: is_sys,
+                        drive: v.drive,
+                        filesystem: v.fs,
+                        size_gb: v.size_gb,
+                        free_gb: v.free_gb,
+                    }
+                })
+                .collect::<Vec<_>>()
+        });
+
+        let h_proc = s.spawn(|| {
+            let procs = snapshot_processes_soa();
+            let (tcp_rows, _) = query_tcp_table();
+            (procs, tcp_rows)
+        });
+
+        let mut stores: Vec<DiscoveredAgentStore> = cat_doc_ref
+            .adapters
+            .iter()
+            .filter_map(|ad| {
+                let first_raw = ad.store_paths.first()?;
+                let expanded = expand_home_rel_probe(first_raw, home_dir_ref);
+                let present = ad
+                    .store_paths
+                    .iter()
+                    .any(|raw| expand_home_rel_probe(raw, home_dir_ref).is_dir());
+                Some(DiscoveredAgentStore {
+                    id: ad.id.clone(),
+                    present,
+                    path: expanded.display().to_string(),
+                })
+            })
+            .collect();
+        if let Some(pol) = pol_ref {
+            for ad in &pol.agent_adapters {
+                if !ad.enabled || ad.id.trim().is_empty() {
+                    continue;
+                }
+                if stores
+                    .iter()
+                    .any(|s| s.id.eq_ignore_ascii_case(ad.id.trim()))
+                {
+                    continue;
+                }
+                if let Some(first_raw) = ad.store_paths.first() {
+                    let expanded = PathBuf::from(maint_core::config::expand_env_vars(first_raw));
+                    let present = ad.store_paths.iter().any(|raw| {
+                        PathBuf::from(maint_core::config::expand_env_vars(raw)).is_dir()
+                    });
+                    stores.push(DiscoveredAgentStore {
+                        id: ad.id.trim().to_owned(),
+                        present,
+                        path: expanded.display().to_string(),
+                    });
+                }
+            }
+        }
+
+        let vols = h_vol.join().unwrap_or_default();
+        let proc_res = h_proc.join().unwrap_or_default();
+        (vols, proc_res, stores)
+    });
+    let net_cfg_opt = maint_core::global_config_plane_pool()
+        .snapshot_for(&res.main_dir)
+        .ok()
+        .map(|s| s.network);
+    let ports_present = net_cfg_opt
+        .as_ref()
+        .is_some_and(|nc| nc.is_ports_configured());
+    let bridge_present = net_cfg_opt.as_ref().is_some_and(|nc| {
+        let sdir = nc.resolved_proxy_setup_dir_in(&res.main_dir);
+        let root_d = sdir.parent().unwrap_or(&sdir);
+        nc.profile
+            .supervisor_policy
+            .bridge_exe_candidates
+            .iter()
+            .any(|raw| {
+                let expanded = expand_env_vars(
+                    &raw.replace("%PROXY_SETUP%", &sdir.display().to_string())
+                        .replace("%PROXY_ROOT%", &root_d.display().to_string()),
+                );
+                !expanded.trim().is_empty() && Path::new(expanded.trim()).is_file()
+            })
+    });
+    let proxy_detected = net_cfg_opt.as_ref().is_some_and(|nc| {
+        !nc.profile.upstream_process_names.is_empty()
+            && procs_soa.names_lower.iter().any(|n| {
+                let nl = n.as_str();
+                nc.profile
+                    .upstream_process_names
+                    .iter()
+                    .any(|u| nl.contains(&u.trim().to_ascii_lowercase()))
+            })
+    });
+    let proxy_enabled = net_cfg_opt.as_ref().is_some_and(|nc| nc.profile.enabled);
+    let proxy_stack = ProxyCapability {
+        configured: proxy_enabled && ports_present,
+        ports_json_present: ports_present,
+        bridge_exe_present: bridge_present,
+        proxy_detected,
+    };
+
+    let (tcp_rows, _) = (tcp_rows, ());
+    let discovered_listeners = collect_observed_listeners_pairs(
+        procs_soa
+            .pids
+            .iter()
+            .copied()
+            .zip(procs_soa.names.iter().map(|n| n.as_str())),
+        &tcp_rows,
+    );
+    let ports_cfg_opt = net_cfg_opt
+        .as_ref()
+        .filter(|nc| nc.is_ports_configured())
+        .map(|nc| &nc.ports);
+    let port_map = maint_core::NormalizedPortMap::from_ports_and_observed(
+        ports_cfg_opt,
+        &discovered_listeners,
+    );
+    let port_summary = port_map.summary();
+    let mut detected_proxy_apps = Vec::new();
+    for ep in &port_summary.detected_proxy_endpoints {
+        let tag = format!("{} ({}/{})", ep.label, ep.port, ep.protocol);
+        if !detected_proxy_apps.contains(&tag) {
+            detected_proxy_apps.push(tag);
+        }
+    }
+    let listening_ports_sample: Vec<String> = discovered_listeners
+        .iter()
+        .take(16)
+        .map(|(port, pname, exp)| format!("{port}({pname}/{exp})"))
+        .collect();
+    let listener_cnt = discovered_listeners.len();
+    let currently_managed = proxy_enabled;
+    let disclosure_needed = !currently_managed
+        && net_cfg_opt
+            .as_ref()
+            .is_none_or(|nc| nc.profile.managed_by_user.is_none());
+    let active_preset = net_cfg_opt.as_ref().map_or_else(
+        || "neutral".to_owned(),
+        |nc| {
+            let pr = nc.profile.preset.trim();
+            if pr.is_empty() {
+                "neutral".to_owned()
+            } else {
+                pr.to_owned()
+            }
+        },
+    );
+    let network_disclosure = NetworkManagementDisclosure {
+        disclosure_needed,
+        currently_managed,
+        ports_config_present: ports_present,
+        active_preset,
+        detected_listeners_count: listener_cnt,
+        listening_ports_sample,
+        available_presets: vec![
+            "neutral".to_owned(),
+            "auto_proxy".to_owned(),
+            "local_ports".to_owned(),
+            "relay_doh".to_owned(),
+        ],
+        detected_proxy_apps,
+        normalized_categories: port_summary.categories,
+        recommended_protocols: vec![
+            "http".to_owned(),
+            "socks5".to_owned(),
+            "mixed".to_owned(),
+            "dns".to_owned(),
+            "tcp".to_owned(),
+            "udp".to_owned(),
+        ],
+        prompt_summary: format!(
+            "First-install notice / 首次安装公示: detected {listener_cnt} active listening port(s) and normalized them internally. Default remains neutral (zero Clash/third-party assumptions; inactive probe still builds the internal O(1) NormalizedPortMap); choose generic auto-detect+TZ sync or custom bands via `maint init --network-mode managed|skip|preset` (--network-preset auto_proxy|local_ports|relay_doh) or MCP `maint_control_plane(action='net.set_profile')`."
+        ),
+        discovered_listeners,
+    };
+
+    let memory_bridge_available = policy
+        .as_ref()
+        .is_some_and(|p| p.resolved_memory_bridge_script(&res.main_dir).is_some());
+
+    let mem_comp_running = procs_soa
+        .names_lower
+        .iter()
+        .any(|n| n.as_str().starts_with("memory compression"));
+    let wslconfig_path = home_dir.join(".wslconfig");
+    let wsl_config_present = wslconfig_path.is_file();
+    let (wsl_auto_memory_reclaim, wsl_sparse_vhd_configured) = if wsl_config_present {
+        std::fs::read_to_string(&wslconfig_path)
+            .map(|raw| parse_wslconfig_settings(&raw))
+            .unwrap_or((None, None))
+    } else {
+        (None, None)
+    };
+    let windows_optimization = WindowsOptimizationCapability {
+        defender_rtp_enabled: defender.rtp_enabled,
+        dev_drive_protection: defender.dev_drive_protection,
+        defender_exclusion_paths_count: defender.exclusion_paths_count,
+        memory_compression_running: mem_comp_running,
+        wsl_config_present,
+        wsl_auto_memory_reclaim,
+        wsl_sparse_vhd_configured,
+        long_paths_enabled: os_ready.long_paths_enabled,
+        developer_mode_enabled: os_ready.developer_mode_enabled,
+        pending_reboot: os_ready.pending_reboot,
+        active_power_scheme,
+    };
+
+    build_capability_registry(ProbeSnapshot {
+        maint_home: res.main_dir,
+        home_source: res.source.to_owned(),
+        out_dir,
+        system_drive: sys_drv,
+        volumes,
+        wsl_distros,
+        gpu,
+        proxy_stack,
+        agent_stores,
+        memory_bridge_available,
+        toolchains,
+        windows_optimization,
+        tool_cache_paths,
+        network_disclosure,
+    })
+}
+
+pub use crate::adapters::{
+    expand_adapter_path, resolve_effective_adapters, resolve_effective_adapters_for_home,
+};
+
+/// Host discovery output for optional AI agents, context telemetry plugins, RTK, and memory bridges.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionDiscoveryReport {
+    pub discovered_adapters: Vec<AgentAdapterSpec>,
+    pub discovered_monitored_plugins: Vec<MonitoredPluginSpec>,
+    pub context_config_dir: Option<String>,
+    pub mcp_registry_dir: Option<String>,
+    pub expected_mcp_servers: Vec<String>,
+    pub cli_filter_detected: bool,
+    pub cli_filter_config_dir: Option<String>,
+    pub memory_bridge_script: Option<String>,
+    pub memory_projects_dir: Option<String>,
+    pub inference_cache_db: Option<String>,
+    pub process_families: BTreeMap<String, String>,
+    pub wsl_ignored_daemon_args: Vec<String>,
+    pub notes: Vec<String>,
+}
+
+/// Collect unique `(port, process_name, exposure_policy)` listeners from `(pid, process_name)` pairs.
+fn collect_observed_listeners_pairs<'a>(
+    procs: impl Iterator<Item = (u32, &'a str)>,
+    tcp_rows: &[maint_win32::network_win::TcpRow],
+) -> Vec<(u16, String, String)> {
+    let proc_by_pid: FastHashMap<u32, &'a str> = procs.collect();
+    let mut seen: std::collections::BTreeSet<(u16, String)> = std::collections::BTreeSet::new();
+    let mut out = Vec::new();
+    for r in tcp_rows
+        .iter()
+        .filter(|r| r.state == maint_win32::constants::TCP_STATE_LISTEN && r.local_port > 0)
+    {
+        let pname = proc_by_pid
+            .get(&r.pid)
+            .copied()
+            .unwrap_or("system")
+            .to_owned();
+        if !seen.insert((r.local_port, pname.clone())) {
+            continue;
+        }
+        let exposure = if r.local_addr == maint_core::config::catalog::LOOPBACK_IPV4
+            || r.local_addr == "::1"
+        {
+            "LoopbackOnly".to_owned()
+        } else {
+            "LocalOrLan".to_owned()
+        };
+        out.push((r.local_port, pname, exposure));
+    }
+    out
+}
+
+/// Collect unique `(port, process_name, exposure_policy)` listeners from live process + TCP snapshots.
+#[must_use]
+pub fn collect_observed_listeners(
+    procs: &ProcessTableSoA,
+    tcp_rows: &[maint_win32::network_win::TcpRow],
+) -> Vec<(u16, String, String)> {
+    collect_observed_listeners_pairs(
+        procs
+            .pids
+            .iter()
+            .copied()
+            .zip(procs.names.iter().map(|n| n.as_str())),
+        tcp_rows,
+    )
+}
+
+/// Build an internal O(1) [`maint_core::NormalizedPortMap`] from optional `ports.json` + live listeners.
+#[must_use]
+pub fn build_live_normalized_port_map(
+    ports_cfg: Option<&maint_core::PortsConfig>,
+    procs: Option<&ProcessTableSoA>,
+    tcp_rows: Option<&[maint_win32::network_win::TcpRow]>,
+) -> maint_core::NormalizedPortMap {
+    build_live_normalized_port_map_with_overrides(ports_cfg, procs, tcp_rows, None)
+}
+
+/// Build an internal O(1) [`maint_core::NormalizedPortMap`] honoring `CatalogOverridesDoc`.
+#[must_use]
+pub fn build_live_normalized_port_map_with_overrides(
+    ports_cfg: Option<&maint_core::PortsConfig>,
+    procs: Option<&ProcessTableSoA>,
+    tcp_rows: Option<&[maint_win32::network_win::TcpRow]>,
+    overrides: Option<&maint_core::config::CatalogOverridesDoc>,
+) -> maint_core::NormalizedPortMap {
+    let owned_tcp;
+    let tcp_ref = match tcp_rows {
+        Some(t) => t,
+        None => {
+            owned_tcp = query_tcp_table().0;
+            &owned_tcp
+        }
+    };
+    let owned_soa;
+    let soa_ref = match procs {
+        Some(p) => p,
+        None => {
+            owned_soa = snapshot_processes_soa();
+            &owned_soa
+        }
+    };
+    let observed = collect_observed_listeners(soa_ref, tcp_ref);
+    maint_core::NormalizedPortMap::from_ports_and_observed_with_overrides(
+        ports_cfg, &observed, overrides,
+    )
+}
+
+fn known_discoverable_adapters(main_dir: &Path) -> Vec<AgentAdapterSpec> {
+    maint_core::cached_agent_catalog(main_dir)
+        .map(|d| d.adapters.clone())
+        .unwrap_or_else(|_| default_agent_catalog_doc().adapters.clone())
+}
+
+#[inline]
+fn expand_home_rel_probe(raw: &str, home: &Path) -> PathBuf {
+    maint_core::expand_home_and_env(raw, home)
+}
+
+/// Probe locally installed optional agent stores, context plugins, RTK, and memory bridges without modifying files.
+#[must_use]
+pub fn discover_suggested_extensions(
+    home: &Path,
+    main_dir: &Path,
+    dev_drive_root: Option<&Path>,
+) -> ExtensionDiscoveryReport {
+    let mut rep = ExtensionDiscoveryReport::default();
+    let udirs = maint_core::host_user_dirs();
+    let localapp = if udirs.data_dir.as_os_str().is_empty() {
+        home.join("AppData").join("Local")
+    } else {
+        udirs.data_dir
+    };
+    let roamapp = if udirs.config_dir.as_os_str().is_empty() {
+        home.join("AppData").join("Roaming")
+    } else {
+        udirs.config_dir
+    };
+
+    let loaded_pol = maint_core::config::Policy::load_from_main_dir(main_dir).ok();
+    let cfg_cg = loaded_pol.as_ref().map(|p| &p.context_governance);
+
+    for ad in known_discoverable_adapters(main_dir) {
+        let present = ad
+            .store_paths
+            .iter()
+            .chain(ad.archive_dirs.iter())
+            .any(|raw| expand_home_rel_probe(raw, home).exists());
+        if present {
+            for fam in &ad.process_families {
+                let k = fam.trim().to_ascii_lowercase();
+                if !k.is_empty() {
+                    let v = if ad.label.trim().is_empty() {
+                        ad.id.clone()
+                    } else {
+                        ad.label.clone()
+                    };
+                    rep.process_families.insert(k, v);
+                }
+            }
+            rep.discovered_adapters.push(ad);
+        }
+    }
+
+    let cfg_dir_raw = cfg_cg
+        .map(|c| c.config_dir.trim())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("");
+    let context_cfg = if cfg_dir_raw.is_empty() {
+        home.join(r".gemini\config")
+    } else {
+        expand_home_rel_probe(cfg_dir_raw, home)
+    };
+    if context_cfg.is_dir() {
+        rep.context_config_dir = Some(if cfg_dir_raw.is_empty() {
+            r"%USERPROFILE%\.gemini\config".to_owned()
+        } else {
+            cfg_dir_raw.to_owned()
+        });
+        if let Some(cg) = cfg_cg {
+            for probe in &cg.plugin_probes {
+                let rel = probe.rel_path.trim();
+                if rel.is_empty() {
+                    continue;
+                }
+                if context_cfg.join(rel).is_dir() {
+                    let rule_rel = probe
+                        .rule_files
+                        .first()
+                        .map(|s| s.trim().to_owned())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| r"rules\AGENTS.md".to_owned());
+                    let dir_str = if cfg_dir_raw.is_empty() {
+                        format!(r"%USERPROFILE%\.gemini\config\{rel}")
+                    } else {
+                        format!(r"{cfg_dir_raw}\{rel}")
+                    };
+                    rep.discovered_monitored_plugins.push(MonitoredPluginSpec {
+                        id: probe.id.clone(),
+                        kind: "mcp_plugin".to_owned(),
+                        dir: dir_str,
+                        mcp_config_rel: "mcp_config.json".to_owned(),
+                        server_key: probe.id.clone(),
+                        rules_rel: rule_rel,
+                        max_rule_bytes: probe.max_bytes,
+                        forbidden_eager_tools: Vec::new(),
+                        enabled: true,
+                    });
+                    rep.expected_mcp_servers.push(probe.id.clone());
+                }
+            }
+        }
+    }
+    if let Some(cg) = cfg_cg {
+        let reg_raw = cg.mcp_registry_dir.trim();
+        if !reg_raw.is_empty() && expand_home_rel_probe(reg_raw, home).is_dir() {
+            rep.mcp_registry_dir = Some(reg_raw.to_owned());
+        }
+    }
+    rep.expected_mcp_servers.push("maint".to_owned());
+
+    // INTEROP_EXTERNAL: external rtk CLI filter store detection under `%APPDATA%/rtk` / `%LOCALAPPDATA%/rtk`.
+    let cli_flt_roam = roamapp.join("rtk");
+    let cli_flt_local = localapp.join("rtk");
+    if cli_flt_roam.join("config.toml").is_file() || cli_flt_local.join("history.db").is_file() {
+        rep.cli_filter_detected = true;
+        rep.cli_filter_config_dir = Some(r"%APPDATA%\rtk".to_owned());
+    }
+
+    if let Some(bridge_script) = loaded_pol
+        .as_ref()
+        .and_then(|p| p.resolved_memory_bridge_script(main_dir))
+    {
+        rep.memory_bridge_script = Some(bridge_script.display().to_string());
+    }
+    if let Some(ref pol) = loaded_pol {
+        let pdir_raw = pol.memory_bridge.projects_dir.trim();
+        if !pdir_raw.is_empty() {
+            let pdir = expand_home_rel_probe(pdir_raw, home);
+            if pdir.is_dir() {
+                rep.memory_projects_dir = Some(pdir.display().to_string());
+            }
+        }
+        if let Some(drv) = dev_drive_root {
+            for rel in &pol.inference_governance.cache_db_fallback_paths {
+                let rel_tr = rel.trim();
+                if rel_tr.is_empty() {
+                    continue;
+                }
+                let dbp = drv.join(rel_tr);
+                if dbp.is_file() {
+                    rep.inference_cache_db = Some(dbp.display().to_string());
+                    break;
+                }
+            }
+        }
+    }
+    if any_process_matches_ci(&["vmmem*".to_owned()], &[])
+        && let Some(distro) = resolve_wsl_distro("auto")
+        && let Ok(out) = run_hidden_capture(
+            maint_core::config::catalog::EXE_WSL,
+            &["-d", &distro, "--", "ps", "-eo", "args="],
+            None,
+        )
+        && out.status.success()
+    {
+        let ps_txt = decode_win_cli_bytes(&out.stdout).to_ascii_lowercase();
+        let mut markers: Vec<String> = vec!["unattended-upgrade-shutdown".to_owned()];
+        if let Some(ref pol) = loaded_pol {
+            for m in &pol.wsl_governor.custom_shim_markers {
+                let ml = m.trim().to_ascii_lowercase();
+                if !ml.is_empty() && !markers.contains(&ml) {
+                    markers.push(ml);
+                }
+            }
+        }
+        for marker in markers {
+            if ps_txt.contains(&marker) && !rep.wsl_ignored_daemon_args.iter().any(|x| x == &marker)
+            {
+                rep.wsl_ignored_daemon_args.push(marker);
+            }
+        }
+    }
+    rep.notes.push(format!(
+        "discovered {} agent adapter(s), {} monitored plugin(s), cli_filter={}, memory_bridge={}, wsl_shims={}",
+        rep.discovered_adapters.len(),
+        rep.discovered_monitored_plugins.len(),
+        rep.cli_filter_detected,
+        rep.memory_bridge_script.is_some(),
+        rep.wsl_ignored_daemon_args.len()
+    ));
+    rep
+}
+
+/// Merge newly discovered extensions into `config\policy.local.json` cleanly (idempotent unless `force=true`).
+pub fn apply_discovered_extensions_to_local_overlay(
+    main_dir: &Path,
+    rep: &ExtensionDiscoveryReport,
+    force: bool,
+) -> maint_core::error::Result<bool> {
+    let hp = maint_core::HomePaths::new(main_dir);
+    let local_p = hp.policy_local();
+    let current_pol = maint_core::global_policy_pool()
+        .force_reload(main_dir)
+        .map(|s| s.policy)
+        .unwrap_or_default();
+    let mut overlay: Value = if local_p.is_file() {
+        read_json_no_bom(&local_p).unwrap_or_else(|_| json!({}))
+    } else {
+        json!({})
+    };
+    let Some(root_obj) = overlay.as_object_mut() else {
+        return Ok(false);
+    };
+    let mut changed = false;
+
+    if !rep.discovered_adapters.is_empty() && (force || current_pol.agent_adapters.is_empty()) {
+        let mut merged = if force {
+            Vec::new()
+        } else {
+            current_pol.agent_adapters.clone()
+        };
+        let mut seen: BTreeSet<String> = merged.iter().map(|a| a.id.to_ascii_lowercase()).collect();
+        for cand in &rep.discovered_adapters {
+            if seen.insert(cand.id.to_ascii_lowercase()) {
+                merged.push(cand.clone());
+            }
+        }
+        root_obj.insert(
+            "agent_adapters".to_owned(),
+            maint_core::to_json_value(merged)?,
+        );
+        changed = true;
+    }
+
+    if !rep.process_families.is_empty() {
+        let mut fams = current_pol.process_families.clone();
+        let before = fams.len();
+        for (k, v) in &rep.process_families {
+            fams.entry(k.clone()).or_insert_with(|| v.clone());
+        }
+        if force || fams.len() > before {
+            root_obj.insert(
+                "process_families".to_owned(),
+                maint_core::to_json_value(fams)?,
+            );
+            changed = true;
+        }
+    }
+
+    if rep.context_config_dir.is_some()
+        || rep.mcp_registry_dir.is_some()
+        || !rep.discovered_monitored_plugins.is_empty()
+        || rep.cli_filter_detected
+    {
+        let mut cg: ContextGovCfg = root_obj
+            .get("context_governance")
+            .and_then(|v| maint_core::config::parse_json_value(v).ok())
+            .unwrap_or_else(|| current_pol.context_governance.clone());
+        let mut cg_changed = false;
+        if cg.enabled.is_none() {
+            cg.enabled = Some(true);
+            cg_changed = true;
+        }
+        if cg.config_dir.trim().is_empty()
+            && let Some(ref d) = rep.context_config_dir
+        {
+            cg.config_dir = d.clone();
+            cg_changed = true;
+        }
+        if cg.mcp_registry_dir.trim().is_empty()
+            && let Some(ref d) = rep.mcp_registry_dir
+        {
+            cg.mcp_registry_dir = d.clone();
+            cg_changed = true;
+        }
+        if cg.expected_mcp_servers.is_empty() && !rep.expected_mcp_servers.is_empty() {
+            cg.expected_mcp_servers = rep.expected_mcp_servers.clone();
+            cg_changed = true;
+        }
+        if (force || cg.monitored_plugins.is_empty())
+            && !rep.discovered_monitored_plugins.is_empty()
+        {
+            cg.monitored_plugins = rep.discovered_monitored_plugins.clone();
+            cg_changed = true;
+        }
+        if rep.cli_filter_detected && !cg.cli_filter_audit_enabled {
+            cg.cli_filter_audit_enabled = true;
+            if cg.cli_filter_config_dir.trim().is_empty()
+                && let Some(ref d) = rep.cli_filter_config_dir
+            {
+                cg.cli_filter_config_dir = d.clone();
+            }
+            cg_changed = true;
+        }
+        if cg_changed {
+            root_obj.insert(
+                "context_governance".to_owned(),
+                maint_core::to_json_value(cg)?,
+            );
+            changed = true;
+        }
+    }
+
+    if rep.memory_bridge_script.is_some() || rep.memory_projects_dir.is_some() {
+        let mut mb: MemoryBridgeCfg = root_obj
+            .get("memory_bridge")
+            .and_then(|v| maint_core::config::parse_json_value(v).ok())
+            .unwrap_or_else(|| current_pol.memory_bridge.clone());
+        let mut mb_changed = false;
+        if let Some(ref script) = rep.memory_bridge_script
+            && (force || mb.script_path.trim().is_empty() || mb.enabled.is_none())
+        {
+            mb.enabled = Some(true);
+            mb.script_path = script.clone();
+            mb_changed = true;
+        }
+        if let Some(ref pdir) = rep.memory_projects_dir
+            && (force || mb.projects_dir.trim().is_empty())
+        {
+            mb.projects_dir = pdir.clone();
+            mb_changed = true;
+        }
+        if mb_changed {
+            if mb.kind.trim().is_empty() {
+                mb.kind = "generic".to_owned();
+            }
+            root_obj.insert("memory_bridge".to_owned(), maint_core::to_json_value(mb)?);
+            changed = true;
+        }
+    }
+
+    if let Some(ref cdb) = rep.inference_cache_db {
+        let mut ig: InferenceGovCfg = root_obj
+            .get("inference_governance")
+            .and_then(|v| maint_core::config::parse_json_value(v).ok())
+            .unwrap_or_else(|| current_pol.inference_governance.clone());
+        if force || ig.cache_db_path.trim().is_empty() {
+            ig.cache_db_path = cdb.clone();
+            root_obj.insert(
+                "inference_governance".to_owned(),
+                maint_core::to_json_value(ig)?,
+            );
+            changed = true;
+        }
+    }
+
+    if !rep.wsl_ignored_daemon_args.is_empty() {
+        let mut wg: WslGovCfg = root_obj
+            .get("wsl_governor")
+            .and_then(|v| maint_core::config::parse_json_value(v).ok())
+            .unwrap_or_else(|| current_pol.wsl_governor.clone());
+        let before_len = wg.ignored_daemon_args_patterns.len();
+        let mut seen: BTreeSet<String> = wg
+            .ignored_daemon_args_patterns
+            .iter()
+            .map(|s| s.trim().to_ascii_lowercase())
+            .collect();
+        for pat in &rep.wsl_ignored_daemon_args {
+            if seen.insert(pat.to_ascii_lowercase()) {
+                wg.ignored_daemon_args_patterns.push(pat.clone());
+            }
+        }
+        if force || wg.ignored_daemon_args_patterns.len() > before_len {
+            root_obj.insert("wsl_governor".to_owned(), maint_core::to_json_value(wg)?);
+            changed = true;
+        }
+    }
+
+    if changed {
+        write_atomic_utf8(
+            &local_p,
+            &format!("{}\n", maint_core::to_pretty_json(&overlay)?),
+        )?;
+    }
+    Ok(changed)
+}

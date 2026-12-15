@@ -1,29 +1,29 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/maint-primitives",
-    "crates/maint-core",
-    "crates/maint-data-core",
-    "crates/maint-data",
-    "crates/maint-governance-core",
-    "crates/maint-governance",
-    "crates/mcp-kernel-wire",
-    "crates/maint-rustos-abi",
-    "crates/maint-protocol",
-    "crates/maint-win32",
-    "crates/maint-posix",
-    "crates/maint-sessions",
-    "crates/maint-observe",
-    "crates/maint-bus",
-    "crates/maint-remediate",
-    "crates/maint-ops",
-    "crates/maint-cli",
-    "crates/maint-dev",
-    "crates/maint-testkit",
-    "crates/maint-prof",
-    "crates/maint-formal-proofs",
-    "crates/maintd-user",
-    "crates/maintd-sys",
+    "crates/core/maint-primitives",
+    "crates/core/maint-data-core",
+    "crates/core/maint-governance-core",
+    "crates/domain/maint-core",
+    "crates/domain/maint-data",
+    "crates/domain/maint-governance",
+    "crates/domain/maint-protocol",
+    "crates/domain/maint-sessions",
+    "crates/platform/maint-win32",
+    "crates/platform/maint-posix",
+    "crates/engine/maint-observe",
+    "crates/engine/maint-bus",
+    "crates/engine/maint-remediate",
+    "crates/engine/maint-ops",
+    "crates/apps/maint-cli",
+    "crates/apps/maintd-user",
+    "crates/apps/maintd-sys",
+    "crates/dev/maint-dev",
+    "crates/dev/maint-testkit",
+    "crates/dev/maint-prof",
+    "crates/dev/maint-formal-proofs",
+    "crates/experimental/maint-ring0-abi",
+    "crates/experimental/maint-ring0-wire",
 ]
 exclude = ["fuzz"]
 
@@ -84,24 +84,24 @@ large_stack_arrays = "deny"
 large_futures = "deny"
 
 [workspace.dependencies]
-maint-primitives = { path = "crates/maint-primitives" }
-maint-core = { path = "crates/maint-core", default-features = false }
-maint-data-core = { path = "crates/maint-data-core" }
-maint-data = { path = "crates/maint-data" }
-maint-governance-core = { path = "crates/maint-governance-core" }
-maint-governance = { path = "crates/maint-governance" }
-mcp-kernel-wire = { path = "crates/mcp-kernel-wire" }
-maint-rustos-abi = { path = "crates/maint-rustos-abi" }
-maint-protocol = { path = "crates/maint-protocol" }
-maint-win32 = { path = "crates/maint-win32", default-features = false }
-maint-posix = { path = "crates/maint-posix" }
-maint-sessions = { path = "crates/maint-sessions", default-features = false }
-maint-observe = { path = "crates/maint-observe", default-features = false }
-maint-bus = { path = "crates/maint-bus", default-features = false }
-maint-remediate = { path = "crates/maint-remediate", default-features = false }
-maint-ops = { path = "crates/maint-ops" }
-maint-cli = { path = "crates/maint-cli" }
-maint-testkit = { path = "crates/maint-testkit" }
+maint-primitives = { path = "crates/core/maint-primitives" }
+maint-data-core = { path = "crates/core/maint-data-core" }
+maint-governance-core = { path = "crates/core/maint-governance-core" }
+maint-core = { path = "crates/domain/maint-core", default-features = false }
+maint-data = { path = "crates/domain/maint-data" }
+maint-governance = { path = "crates/domain/maint-governance" }
+maint-protocol = { path = "crates/domain/maint-protocol" }
+maint-sessions = { path = "crates/domain/maint-sessions", default-features = false }
+maint-win32 = { path = "crates/platform/maint-win32", default-features = false }
+maint-posix = { path = "crates/platform/maint-posix" }
+maint-observe = { path = "crates/engine/maint-observe", default-features = false }
+maint-bus = { path = "crates/engine/maint-bus", default-features = false }
+maint-remediate = { path = "crates/engine/maint-remediate", default-features = false }
+maint-ops = { path = "crates/engine/maint-ops" }
+maint-cli = { path = "crates/apps/maint-cli" }
+maint-testkit = { path = "crates/dev/maint-testkit" }
+maint-ring0-abi = { path = "crates/experimental/maint-ring0-abi" }
+maint-ring0-wire = { path = "crates/experimental/maint-ring0-wire" }
 
 anyhow = "1.0"
 aho-corasick = "1.1"

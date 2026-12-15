@@ -4,9 +4,9 @@ severity: error
 message: "Hardcoded Maint binary filename literal detected; use `maint_core::config::catalog::BIN_MAINT*_EXE` or `HomePaths`."
 note: "Import `BIN_MAINT_EXE`, `BIN_MAINTD_USER_EXE`, `BIN_MAINTD_SYS_EXE` from `maint_core::config::catalog`."
 files:
-  - "crates/*/src/**/*.rs"
+  - "crates/*/*/src/**/*.rs"
 ignores:
-  - "crates/maint-core/src/config/catalog/**/*.rs"
+  - "crates/domain/maint-core/src/config/catalog/**/*.rs"
   - "**/tests.rs"
   - "**/tests/**/*.rs"
 rule:

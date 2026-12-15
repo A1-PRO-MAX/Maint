@@ -265,7 +265,7 @@ jobs:
             if (!nameSet.has('CHANGELOG.md') && nameSet.has('CHANGELOG.zh-CN.md')) {
               warnings.push('Updated `CHANGELOG.zh-CN.md` without matching `CHANGELOG.md` (`maint-dev changelog lint` enforces bilingual parity).');
             }
-            if (names.some(f => f.startsWith('crates/maint-win32/') || f.includes('uac_worker') || f.endsWith('rules.rs') || f.endsWith('prefix_trie.rs'))) {
+            if (names.some(f => f.startsWith('crates/platform/maint-win32/') || f.startsWith('crates/experimental/') || f.includes('uac_worker') || f.endsWith('rules.rs') || f.endsWith('prefix_trie.rs'))) {
               labelsToAdd.add('security-boundary');
             }
             if (names.some(f => f.startsWith('.github/') || f.startsWith('.githooks/') || f === 'justfile' || f === 'clippy.toml' || f === 'rustfmt.toml' || f === '.editorconfig')) {

@@ -4,9 +4,9 @@ severity: error
 message: "Hardcoded byte expression in `rotate_log_file` bypasses `LoggingPolicy` rotation settings."
 note: "Read rotation bytes & keep count from `LoggingPolicy`."
 files:
-  - "crates/*/src/**/*.rs"
+  - "crates/*/*/src/**/*.rs"
 ignores:
-  - "crates/maint-core/src/logging/**/*.rs"
+  - "crates/domain/maint-core/src/logging/**/*.rs"
   - "**/tests.rs"
   - "**/tests/**/*.rs"
 rule:

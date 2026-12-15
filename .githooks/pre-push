@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# Shift-left pre-push verification gate for pc-maintenance-rs (delegates SSOT checks to maint-dev).
+# Shift-left pre-push verification gate for Maint (delegates SSOT checks to maint-dev).
 # Options:
 #   PRE_PUSH_MODE=fast|full (default: full)
 #   SKIP_PRE_PUSH_TESTS=1   (skip cargo test/nextest while keeping 5-matrix clippy, doc & contracts)

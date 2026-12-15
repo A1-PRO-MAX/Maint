@@ -1,24 +1,23 @@
 # Scoped mutation-testing profile for `cargo mutants` (`cargo-mutants v27+`)
 # Run full high-risk gate: `just mutants-check` or `cargo mutants --in-diff <patch>`
 examine_globs = [
-  "crates/maint-dev/src/compat/*.rs",
-  "crates/maint-core/src/redaction.rs",
-  "crates/maint-core/src/rules.rs",
-  "crates/maint-core/src/config/prefix_trie.rs",
-  "crates/maint-core/src/config_plane/contract.rs",
-  "crates/maint-core/src/exec_ctx.rs",
-  "crates/maint-core/src/pool.rs",
-  "crates/maint-data/src/catalog.rs",
-  "crates/maint-governance/src/permit.rs",
-  "crates/maint-protocol/src/mcp_contract/*.rs",
-  "crates/maint-protocol/src/governance_ir.rs",
-  "crates/maint-observe/src/audit/rules.rs",
-  "crates/maint-remediate/src/plan_engine.rs",
+  "crates/dev/maint-dev/src/compat/*.rs",
+  "crates/domain/maint-core/src/redaction.rs",
+  "crates/domain/maint-core/src/rules.rs",
+  "crates/domain/maint-core/src/config/prefix_trie.rs",
+  "crates/domain/maint-core/src/config_plane/contract.rs",
+  "crates/domain/maint-core/src/exec_ctx.rs",
+  "crates/domain/maint-core/src/pool.rs",
+  "crates/domain/maint-data/src/catalog.rs",
+  "crates/domain/maint-governance/src/permit.rs",
+  "crates/domain/maint-protocol/src/mcp_contract/*.rs",
+  "crates/domain/maint-protocol/src/governance_ir.rs",
+  "crates/engine/maint-observe/src/audit/rules.rs",
+  "crates/engine/maint-remediate/src/plan_engine.rs",
 ]
 exclude_globs = [
   "**/tests.rs",
   "**/tests/**",
 ]
-additional_cargo_test_args = ["--features", "maint-core/testing"]
 timeout_multiplier = 2.0
 minimum_test_timeout = 30.0

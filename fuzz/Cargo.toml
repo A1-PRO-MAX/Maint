@@ -9,11 +9,11 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-maint-core = { path = "../crates/maint-core" }
-maint-data = { path = "../crates/maint-data" }
-maint-protocol = { path = "../crates/maint-protocol" }
-maint-remediate = { path = "../crates/maint-remediate", default-features = false, features = ["dedup"] }
-maint-sessions = { path = "../crates/maint-sessions", features = ["sqlite-sessions"] }
+maint-core = { path = "../crates/domain/maint-core" }
+maint-data = { path = "../crates/domain/maint-data" }
+maint-protocol = { path = "../crates/domain/maint-protocol" }
+maint-remediate = { path = "../crates/engine/maint-remediate", default-features = false, features = ["dedup"] }
+maint-sessions = { path = "../crates/domain/maint-sessions", features = ["sqlite-sessions"] }
 serde_json = "1.0"
 
 [[bin]]

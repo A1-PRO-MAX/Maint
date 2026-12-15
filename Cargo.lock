@@ -344,7 +344,7 @@ dependencies = [
 name = "maint-data-core"
 version = "3.20.0"
 dependencies = [
- "maint-rustos-abi",
+ "maint-ring0-abi",
  "serde",
  "serde_json",
 ]
@@ -380,9 +380,9 @@ dependencies = [
  "maint-primitives",
  "maint-protocol",
  "maint-remediate",
- "maint-rustos-abi",
+ "maint-ring0-abi",
+ "maint-ring0-wire",
  "maint-testkit",
- "mcp-kernel-wire",
  "serde",
  "tempfile",
 ]
@@ -479,7 +479,7 @@ name = "maint-protocol"
 version = "3.20.0"
 dependencies = [
  "maint-core",
- "mcp-kernel-wire",
+ "maint-ring0-wire",
  "serde",
  "serde_json",
 ]
@@ -503,8 +503,18 @@ dependencies = [
 ]
 
 [[package]]
-name = "maint-rustos-abi"
+name = "maint-ring0-abi"
 version = "3.20.0"
+
+[[package]]
+name = "maint-ring0-wire"
+version = "3.20.0"
+dependencies = [
+ "maint-governance-core",
+ "maint-ring0-abi",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "maint-sessions"
@@ -572,16 +582,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
-]
-
-[[package]]
-name = "mcp-kernel-wire"
-version = "3.20.0"
-dependencies = [
- "maint-governance-core",
- "maint-rustos-abi",
- "serde",
- "serde_json",
 ]
 
 [[package]]

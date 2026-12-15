@@ -2,19 +2,19 @@ id: no-os-cfg-in-portable-crates
 language: Rust
 severity: error
 message: "OS-specific conditional compilation (`#[cfg(windows|unix)]` / `cfg!(windows|unix)`) and `std::os::` imports are strictly forbidden in OS-agnostic core/kernel/data/governance/protocol/sessions/bus crates."
-note: "Route OS behavior through `PlatformPorts` / `PathStyle` / `HostPathsPort` / `FsVolumePort` and isolate OS FFI strictly inside `maint-win32`, `maint-posix`, or `maint-rustos-abi`."
+note: "Route OS behavior through `PlatformPorts` / `PathStyle` / `HostPathsPort` / `FsVolumePort` and isolate OS FFI strictly inside `maint-win32`, `maint-posix`, or `maint-ring0-abi`."
 files:
-  - "crates/maint-primitives/src/**/*.rs"
-  - "crates/maint-data-core/src/**/*.rs"
-  - "crates/maint-data/src/**/*.rs"
-  - "crates/maint-governance-core/src/**/*.rs"
-  - "crates/maint-governance/src/**/*.rs"
-  - "crates/mcp-kernel-wire/src/**/*.rs"
-  - "crates/maint-rustos-abi/src/**/*.rs"
-  - "crates/maint-protocol/src/**/*.rs"
-  - "crates/maint-core/src/**/*.rs"
-  - "crates/maint-sessions/src/**/*.rs"
-  - "crates/maint-bus/src/**/*.rs"
+  - "crates/core/maint-primitives/src/**/*.rs"
+  - "crates/core/maint-data-core/src/**/*.rs"
+  - "crates/domain/maint-data/src/**/*.rs"
+  - "crates/core/maint-governance-core/src/**/*.rs"
+  - "crates/domain/maint-governance/src/**/*.rs"
+  - "crates/experimental/maint-ring0-wire/src/**/*.rs"
+  - "crates/experimental/maint-ring0-abi/src/**/*.rs"
+  - "crates/domain/maint-protocol/src/**/*.rs"
+  - "crates/domain/maint-core/src/**/*.rs"
+  - "crates/domain/maint-sessions/src/**/*.rs"
+  - "crates/engine/maint-bus/src/**/*.rs"
 rule:
   any:
     - kind: attribute_item

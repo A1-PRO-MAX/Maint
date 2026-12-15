@@ -70,12 +70,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
-name = "const-oid"
-version = "0.10.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
-
-[[package]]
 name = "constant_time_eq"
 version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -134,7 +128,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f1dd6dbb5841937940781866fa1281a1ff7bd3bf827091440879f9994983d5c2"
 dependencies = [
  "block-buffer",
- "const-oid",
  "crypto-common",
 ]
 
@@ -283,7 +276,7 @@ dependencies = [
 
 [[package]]
 name = "maint-core"
-version = "3.12.0"
+version = "3.20.0"
 dependencies = [
  "aho-corasick",
  "flate2",
@@ -299,9 +292,18 @@ dependencies = [
 
 [[package]]
 name = "maint-data"
-version = "3.12.0"
+version = "3.20.0"
 dependencies = [
  "maint-core",
+ "maint-data-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "maint-data-core"
+version = "3.20.0"
+dependencies = [
  "serde",
  "serde_json",
 ]
@@ -321,18 +323,27 @@ dependencies = [
 
 [[package]]
 name = "maint-governance"
-version = "3.12.0"
+version = "3.20.0"
 dependencies = [
  "maint-core",
  "maint-data",
+ "maint-governance-core",
  "maint-primitives",
  "serde",
  "sha2",
 ]
 
 [[package]]
+name = "maint-governance-core"
+version = "3.20.0"
+dependencies = [
+ "serde",
+ "sha2",
+]
+
+[[package]]
 name = "maint-observe"
-version = "3.12.0"
+version = "3.20.0"
 dependencies = [
  "maint-core",
  "maint-data",
@@ -346,14 +357,14 @@ dependencies = [
 
 [[package]]
 name = "maint-primitives"
-version = "3.12.0"
+version = "3.20.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "maint-protocol"
-version = "3.12.0"
+version = "3.20.0"
 dependencies = [
  "maint-core",
  "serde",
@@ -362,7 +373,7 @@ dependencies = [
 
 [[package]]
 name = "maint-remediate"
-version = "3.12.0"
+version = "3.20.0"
 dependencies = [
  "blake3",
  "maint-core",
@@ -377,7 +388,7 @@ dependencies = [
 
 [[package]]
 name = "maint-sessions"
-version = "3.12.0"
+version = "3.20.0"
 dependencies = [
  "fastcdc",
  "flate2",
@@ -390,11 +401,12 @@ dependencies = [
 
 [[package]]
 name = "maint-win32"
-version = "3.12.0"
+version = "3.20.0"
 dependencies = [
  "crossbeam-deque",
  "libloading",
  "maint-core",
+ "maint-primitives",
  "serde",
  "serde_json",
  "windows-sys",

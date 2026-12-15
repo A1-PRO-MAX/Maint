@@ -98,7 +98,7 @@ pub fn emit(original_filename: &str, file_description: &str, require_admin_in_re
     println!("cargo:rerun-if-env-changed=PROFILE");
     println!("cargo:rerun-if-env-changed=CARGO_PKG_VERSION");
     println!("cargo:rerun-if-env-changed=MAINT_SKIP_WINRES");
-    println!("cargo:rerun-if-changed=../../build/winres_embed.rs");
+    println!("cargo:rerun-if-changed=../../../build/winres_embed.rs");
 
     if env::var("CARGO_CFG_TARGET_OS").ok().as_deref() != Some("windows") {
         return;

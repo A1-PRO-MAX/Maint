@@ -3,7 +3,7 @@ language: Rust
 severity: error
 message: "OS-agnostic `maint-protocol` must not hardcode Windows drive letters (`C:\\` or `R:\\`)."
 files:
-  - "crates/maint-protocol/src/**/*.rs"
+  - "crates/domain/maint-protocol/src/**/*.rs"
 rule:
   kind: string_literal
   regex: '"[CR]:\\\\'

@@ -1,0 +1,25 @@
+[package]
+name = "maint-ring0-wire"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Bare-metal #![no_std]+alloc, #![forbid(unsafe_code)] Global-MCP OS Kernel wire codec, CapHandle binary payloads, RingBufferKernelTransport, pluggable McpDomainProvider, and linear-permit KernelMcpRouter"
+
+[lib]
+bench = false
+
+[lints]
+workspace = true
+
+[features]
+default = []
+std = ["maint-governance-core/std", "serde/std", "serde_json/std"]
+
+[dependencies]
+maint-governance-core.workspace = true
+maint-ring0-abi.workspace = true
+serde = { workspace = true, default-features = false, features = ["derive", "alloc"] }
+serde_json = { workspace = true, default-features = false, features = ["alloc"] }

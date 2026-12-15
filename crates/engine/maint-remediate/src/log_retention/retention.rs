@@ -1,0 +1,481 @@
+use super::distill::invoke_maint_log_distill;
+use maint_core::error::Result;
+use maint_core::logging::{
+    compress_file_to_gz, for_each_any_log_line, get_line_utc, rotate_log_file,
+    utc_compact_iso_stamp,
+};
+use maint_core::math::round_n;
+use maint_core::sync::{named_mutex_key, write_atomic_utf8};
+use maint_core::with_named_lock;
+use maint_core::{CivilDate, TimeDelta, UtcTimestamp};
+use maint_data::{plan_stale_dataset_cleanup, save_boot_snapshot_entry};
+use maint_observe::logs::tail_reader::resolve_log_dirs;
+use maint_observe::logs::types::RetentionSummary;
+use serde_json::Value;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+#[doc(hidden)]
+pub fn trim_stream_older_than_days(path: &Path, days: i64, archive_sub_dir: &Path) -> Option<u64> {
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() < 4096 {
+        return None;
+    }
+    let fallback_utc = meta
+        .modified()
+        .map(UtcTimestamp::from)
+        .unwrap_or_else(|_| UtcTimestamp::now());
+    let cutoff = UtcTimestamp::now() - TimeDelta::days(days);
+    let mut old_lines = Vec::new();
+    let mut keep_lines = Vec::new();
+    let mut total_lines = 0usize;
+    for_each_any_log_line(path, |ln| {
+        total_lines += 1;
+        if get_line_utc(ln, fallback_utc) < cutoff {
+            old_lines.push(ln.to_owned());
+        } else {
+            keep_lines.push(ln.to_owned());
+        }
+    })
+    .ok()?;
+    if total_lines <= 40 || old_lines.len() < 20 {
+        return None;
+    }
+    let _ = std::fs::create_dir_all(archive_sub_dir);
+    let base = path.file_stem().and_then(|s| s.to_str()).unwrap_or("log");
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("log");
+    let stamp = utc_compact_iso_stamp();
+    let mut idx = 0usize;
+    let arch_txt = loop {
+        let cand_name = if idx == 0 {
+            format!("{base}-{stamp}.{ext}")
+        } else {
+            format!("{base}-{stamp}-{idx}.{ext}")
+        };
+        let cand_txt = archive_sub_dir.join(&cand_name);
+        let cand_gz = archive_sub_dir.join(format!("{cand_name}.gz"));
+        if !cand_txt.exists() && !cand_gz.exists() {
+            break cand_txt;
+        }
+        idx += 1;
+    };
+    let old_txt = format!("{}\n", old_lines.join("\n"));
+    write_atomic_utf8(&arch_txt, &old_txt).ok()?;
+    let saved = compress_file_to_gz(&arch_txt, true)
+        .ok()
+        .flatten()
+        .map(|(_, s)| s)
+        .unwrap_or(0);
+    let keep_txt = if keep_lines.is_empty() {
+        String::new()
+    } else {
+        format!("{}\n", keep_lines.join("\n"))
+    };
+    write_atomic_utf8(path, &keep_txt).ok()?;
+    Some(saved)
+}
+
+/// Lifecycle retention engine v3 (`Invoke-MaintLogRetention`).
+pub fn invoke_maint_log_retention(
+    out_dir: Option<&Path>,
+    main_dir: &Path,
+    skip_external: bool,
+) -> Result<RetentionSummary> {
+    let cfg = maint_core::cached_logging_policy(main_dir);
+    let (log_dir, rep_dir, inc_dir) = resolve_log_dirs(out_dir, &cfg);
+    let arch_sub_dir = log_dir.join(maint_core::config::catalog::DIR_ARCHIVE);
+
+    let distill_stat = invoke_maint_log_distill(out_dir, main_dir, skip_external)?;
+    let mut compressed = 0usize;
+    let mut reclaimed = 0usize;
+    let mut saved_bytes = 0u64;
+
+    let mtx_name = named_mutex_key(maint_core::config::catalog::IPC_MUTEX_RETENTION);
+    with_named_lock(&mtx_name, 2000, || {
+        compressed = compressed.saturating_add(
+            maint_core::logging::flush_pending_rotated_archives(&log_dir),
+        );
+        let lc = &cfg.lifecycle;
+        let comp_secs = lc.compress_after_days * 86_400;
+        let rec_gz_secs = lc.reclaim_compressed_after_days * 86_400;
+        let rec_plain_secs = lc.reclaim_stale_plain_logs_after_days * 86_400;
+        let large_bytes = lc.compress_large_closed_logs_bytes.max(1024);
+        let large_secs = lc.compress_large_closed_logs_after_hours * 3600;
+        let now_utc = UtcTimestamp::now();
+
+        let never_set: HashSet<String> = lc
+            .never_delete
+            .iter()
+            .map(|s| s.to_ascii_lowercase())
+            .collect();
+        let prot_rxs: Vec<maint_core::CompiledRegex> = lc
+            .protected_patterns
+            .iter()
+            .filter_map(|p| maint_core::global_regex_pool().get_or_compile(p).ok())
+            .collect();
+        let is_prot = |name: &str| -> bool {
+            never_set.contains(&name.to_ascii_lowercase())
+                || prot_rxs.iter().any(|rx| rx.is_match(name))
+        };
+
+        for main_stream in [
+            log_dir.join(&cfg.central_jsonl),
+            log_dir.join(&cfg.central_text),
+            log_dir.join(maint_core::config::catalog::FILE_AUDIT_LOG),
+        ] {
+            if main_stream.is_file() {
+                let _ = rotate_log_file(&main_stream, cfg.max_file_bytes, cfg.keep_archives, false);
+                if let Some(saved) =
+                    trim_stream_older_than_days(&main_stream, lc.compress_after_days, &arch_sub_dir)
+                {
+                    compressed += 1;
+                    saved_bytes += saved;
+                }
+            }
+        }
+
+        let rb_keep_secs = cfg.rollback_backup_keep_days * 86_400;
+        let hot_gz_secs = 86_400i64;
+        let mut loose_root_gzs: Vec<(PathBuf, String, u64, UtcTimestamp)> = Vec::new();
+        for (dir_idx, dir_path) in [&log_dir, &rep_dir].into_iter().enumerate() {
+            let is_root_log = dir_idx == 0;
+            let Ok(rd) = std::fs::read_dir(dir_path) else {
+                continue;
+            };
+            for ent in rd.flatten() {
+                let p = ent.path();
+                if !p.is_file() {
+                    continue;
+                }
+                let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
+                let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("");
+                let Ok(meta) = ent.metadata() else { continue };
+                let mt_utc = meta.modified().map(UtcTimestamp::from).unwrap_or(now_utc);
+                let age_secs = (now_utc - mt_utc).num_seconds();
+                let f_len = meta.len();
+
+                if is_root_log && name.starts_with("boot-opt-backup-") {
+                    if ext == "json" && age_secs > comp_secs {
+                        if let Ok(Some((_, sv))) = compress_file_to_gz(&p, true) {
+                            compressed += 1;
+                            saved_bytes += sv;
+                        }
+                    } else if ext == "gz"
+                        && age_secs > rb_keep_secs
+                        && std::fs::remove_file(&p).is_ok()
+                    {
+                        reclaimed += 1;
+                        saved_bytes += f_len;
+                    }
+                    continue;
+                }
+
+                if is_prot(name) {
+                    continue;
+                }
+
+                if is_root_log && ext == "gz" {
+                    if age_secs > hot_gz_secs {
+                        let name_owned = name.to_owned();
+                        loose_root_gzs.push((p, name_owned, f_len, mt_utc));
+                    }
+                    continue;
+                }
+
+                if !matches!(ext, "log" | "md" | "txt" | "json" | "jsonl") {
+                    continue;
+                }
+                if rec_plain_secs > 0 && age_secs > rec_plain_secs && ext == "txt" {
+                    if std::fs::remove_file(&p).is_ok() {
+                        reclaimed += 1;
+                        saved_bytes += f_len;
+                    }
+                    continue;
+                }
+                let is_large_closed =
+                    ext == "log" && f_len >= large_bytes && age_secs >= large_secs;
+                if (age_secs > comp_secs || is_large_closed)
+                    && let Ok(Some((_, sv))) = compress_file_to_gz(&p, true)
+                {
+                    compressed += 1;
+                    saved_bytes += sv;
+                }
+            }
+        }
+
+        // Bounded boot-snapshots.jsonl deduplication
+        let boot_snap_path = log_dir.join(maint_core::config::catalog::FILE_BOOT_SNAPSHOTS_JSONL);
+        if boot_snap_path.is_file()
+            && let Ok(bs_res) = save_boot_snapshot_entry(
+                &boot_snap_path,
+                None,
+                cfg.boot_snapshots_max_rows,
+                cfg.boot_snapshot_keep_days,
+            )
+            && bs_res.changed
+        {
+            reclaimed += 1;
+        }
+
+        // Consolidate loose rotated/compressed .gz shards from root logs/ (>1d old) into logs/archive/
+        if !loose_root_gzs.is_empty() {
+            let _ = std::fs::create_dir_all(&arch_sub_dir);
+            for (p, name, src_len, mt_utc) in loose_root_gzs {
+                let dest = arch_sub_dir.join(&name);
+                if dest.exists() {
+                    let dest_meta = std::fs::metadata(&dest).ok();
+                    let dest_mt = dest_meta
+                        .as_ref()
+                        .and_then(|m| m.modified().ok())
+                        .map(UtcTimestamp::from);
+                    let dest_nonempty = dest_meta.as_ref().is_some_and(|m| m.len() > 0);
+                    if dest_nonempty && dest_mt.is_none_or(|d| d >= mt_utc) {
+                        if std::fs::remove_file(&p).is_ok() {
+                            reclaimed += 1;
+                            saved_bytes += src_len;
+                        }
+                    } else if src_len > 0 && std::fs::rename(&p, &dest).is_ok() {
+                        reclaimed += 1;
+                    }
+                } else if std::fs::rename(&p, &dest).is_err() && std::fs::copy(&p, &dest).is_ok() {
+                    let _ = std::fs::remove_file(&p);
+                }
+            }
+        }
+
+        // Single-pass: reclaim expired .gz (7d normal eviction; preserve +-adjacent_days) + collect storage cap state
+        let seal_windows = collect_anomaly_seal_windows(&inc_dir, cfg.distill.adjacent_days);
+        let seal_ceil_secs = cfg
+            .rollback_backup_keep_days
+            .max(lc.reclaim_compressed_after_days)
+            * 86_400;
+        let max_cap_bytes = (lc.max_total_storage_mb * 1_048_576.0) as u64;
+        let mut all_stored: Vec<(bool, std::time::SystemTime, u64, PathBuf)> = Vec::new();
+        let mut expired_candidates: Vec<(PathBuf, u64)> = Vec::new();
+        let mut cur_sum = 0u64;
+        for d in [&log_dir, &arch_sub_dir, &rep_dir] {
+            let Ok(rd) = std::fs::read_dir(d) else {
+                continue;
+            };
+            for ent in rd.flatten() {
+                let p = ent.path();
+                if !p.is_file() {
+                    continue;
+                }
+                let Ok(meta) = ent.metadata() else { continue };
+                let len = meta.len();
+                let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
+                let is_gz = p.extension().and_then(|s| s.to_str()) == Some("gz");
+                if is_gz && !is_prot(name) {
+                    let mt = meta.modified().unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+                    let mt_utc = UtcTimestamp::from(mt);
+                    let file_day = parse_log_utc_date(&p, mt_utc);
+                    let sealed = is_date_sealed_by_anomaly(file_day, &seal_windows);
+                    if !name.starts_with("boot-opt-backup-") {
+                        let age_secs = (now_utc - mt_utc).num_seconds();
+                        let expired = if sealed {
+                            age_secs > seal_ceil_secs
+                        } else {
+                            age_secs > rec_gz_secs
+                        };
+                        if expired {
+                            expired_candidates.push((p, len));
+                            continue;
+                        }
+                    }
+                    cur_sum = cur_sum.saturating_add(len);
+                    all_stored.push((sealed, mt, len, p));
+                } else {
+                    cur_sum = cur_sum.saturating_add(len);
+                }
+            }
+        }
+        let mut delete_plan: Vec<(PathBuf, u64)> = expired_candidates;
+        if cur_sum > max_cap_bytes {
+            all_stored.sort_by_key(|a| (a.0, a.1));
+            for (_, _, len, p) in all_stored {
+                if cur_sum <= max_cap_bytes {
+                    break;
+                }
+                cur_sum = cur_sum.saturating_sub(len);
+                delete_plan.push((p, len));
+            }
+        }
+        if !delete_plan.is_empty() {
+            let pol = maint_core::global_policy_pool()
+                .snapshot_for(main_dir)
+                .map(|s| (*s.policy).clone())
+                .unwrap_or_default();
+            let op_id = maint_core::new_op_id("lret");
+            let targets: Vec<PathBuf> = delete_plan.iter().map(|(p, _)| p.clone()).collect();
+            let exec_ctx = maint_core::ExecutionContext::enter(
+                None,
+                None,
+                None,
+                maint_core::ExposurePolicy {
+                    tier: maint_core::ExposureTier::T1Reversible,
+                    dry_run: false,
+                    approve: true,
+                    ..Default::default()
+                },
+                None,
+            );
+            if maint_governance::GovernanceKernel::authorize_and_consume(
+                &exec_ctx,
+                &pol,
+                log_dir.parent(),
+                &maint_governance::GovernanceRequest {
+                    op_id: &op_id,
+                    action_name: "logs.retention_delete_archives",
+                    required_tier: maint_core::ExposureTier::T1Reversible,
+                    dry_run: false,
+                    approve: true,
+                    target_paths: &targets,
+                    requires_safelist: false,
+                    requires_delete_tree_guard: false,
+                },
+            )
+            .is_ok()
+            {
+                for (p, len) in delete_plan {
+                    if std::fs::remove_file(&p).is_ok() {
+                        reclaimed += 1;
+                        saved_bytes += len;
+                    }
+                }
+            }
+        }
+
+        // Execute read-only stale dataset cleanup plan produced by `maint-data` under consumed GovernancePermit
+        if let Some(base_out) = log_dir.parent() {
+            let plan = plan_stale_dataset_cleanup(base_out, now_utc);
+            if !plan.actions.is_empty() {
+                let pol = maint_core::global_policy_pool()
+                    .snapshot_for(main_dir)
+                    .map(|s| (*s.policy).clone())
+                    .unwrap_or_default();
+                let op_id = maint_core::new_op_id("lret");
+                let targets: Vec<PathBuf> = plan.actions.iter().map(|a| a.path.clone()).collect();
+                if maint_governance::GovernanceKernel::authorize_standalone_and_consume(
+                    &pol,
+                    Some(base_out),
+                    &maint_governance::GovernanceRequest {
+                        op_id: &op_id,
+                        action_name: "logs.retention_stale_datasets",
+                        required_tier: maint_core::ExposureTier::T1Reversible,
+                        dry_run: false,
+                        approve: true,
+                        target_paths: &targets,
+                        requires_safelist: false,
+                        requires_delete_tree_guard: false,
+                    },
+                )
+                .is_ok()
+                {
+                    for act in plan.actions {
+                        if std::fs::remove_file(&act.path).is_ok() {
+                            reclaimed += 1;
+                            saved_bytes += act.bytes;
+                        }
+                    }
+                }
+            }
+        }
+
+        Ok(())
+    })?;
+
+    Ok(RetentionSummary {
+        distilled_bundles: distill_stat.bundles_created,
+        compressed,
+        reclaimed,
+        saved_kb: round_n(saved_bytes as f64 / 1024.0, 1),
+    })
+}
+
+#[doc(hidden)]
+pub fn collect_anomaly_seal_windows(
+    inc_dir: &Path,
+    adjacent_days: i64,
+) -> Vec<(CivilDate, CivilDate)> {
+    let mut days: HashSet<CivilDate> = HashSet::new();
+    let idx_path = inc_dir.join(maint_core::config::catalog::FILE_INCIDENTS_INDEX_JSON);
+    if let Ok(val) = maint_core::sync::read_json_no_bom::<Value>(&idx_path)
+        && let Some(arr) = val.get("incidents").and_then(Value::as_array)
+    {
+        for item in arr {
+            if let Some(d_str) = item.get("day").and_then(Value::as_str)
+                && let Some(d) = CivilDate::parse_ymd(d_str)
+            {
+                days.insert(d);
+            }
+        }
+    }
+    if let Ok(rd) = std::fs::read_dir(inc_dir) {
+        for ent in rd.flatten() {
+            let p = ent.path();
+            if !p.is_file() {
+                continue;
+            }
+            let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
+            if name.starts_with("incident-")
+                && name.ends_with(".md")
+                && let Some(day_slice) = name.get(9..19)
+                && let Some(d) = CivilDate::parse_ymd(day_slice)
+            {
+                days.insert(d);
+            }
+        }
+    }
+    let adj = adjacent_days.max(0);
+    days.into_iter()
+        .map(|d| (d.sub_days(adj), d.add_days(adj)))
+        .collect()
+}
+
+#[doc(hidden)]
+pub fn parse_log_utc_date(path: &Path, mtime_utc: UtcTimestamp) -> CivilDate {
+    let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+    let bs = name.as_bytes();
+    for i in 0..bs.len().saturating_sub(7) {
+        if i > 0 && bs[i - 1].is_ascii_digit() {
+            continue;
+        }
+        if bs[i..i + 2] == *b"20" && bs[i + 2..i + 8].iter().all(u8::is_ascii_digit) {
+            let after_ok = match bs.get(i + 8) {
+                None => true,
+                Some(b'-' | b'T') => bs
+                    .get(i + 9..i + 15)
+                    .is_some_and(|t| t.iter().all(u8::is_ascii_digit)),
+                Some(b) => {
+                    !b.is_ascii_digit()
+                        || bs
+                            .get(i + 8..i + 14)
+                            .is_some_and(|t| t.iter().all(u8::is_ascii_digit))
+                }
+            };
+            if after_ok
+                && let (Ok(y), Ok(m), Ok(d)) = (
+                    name[i..i + 4].parse::<i32>(),
+                    name[i + 4..i + 6].parse::<u32>(),
+                    name[i + 6..i + 8].parse::<u32>(),
+                )
+                && let Some(nd) = CivilDate::from_ymd_opt(y, m, d)
+            {
+                return nd;
+            }
+        }
+    }
+    mtime_utc.date_utc()
+}
+
+#[doc(hidden)]
+pub fn is_date_sealed_by_anomaly(day: CivilDate, seal_windows: &[(CivilDate, CivilDate)]) -> bool {
+    seal_windows
+        .iter()
+        .any(|&(start, end)| day >= start && day <= end)
+}

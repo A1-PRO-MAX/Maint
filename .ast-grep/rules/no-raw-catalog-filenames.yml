@@ -4,10 +4,10 @@ severity: error
 message: "Hardcoded managed catalog filename passed to `.join(...)`; use `HomePaths`, `OutPaths`, or `maint_core::config::catalog::FILE_*`."
 note: "Import `HomePaths`/`OutPaths` or `FILE_*` from `maint_core::config::catalog`."
 files:
-  - "crates/*/src/**/*.rs"
+  - "crates/*/*/src/**/*.rs"
 ignores:
-  - "crates/maint-core/src/config/catalog/**/*.rs"
-  - "crates/maint-dev/**/*.rs"
+  - "crates/domain/maint-core/src/config/catalog/**/*.rs"
+  - "crates/dev/maint-dev/**/*.rs"
   - "**/tests.rs"
   - "**/tests/**/*.rs"
 rule:

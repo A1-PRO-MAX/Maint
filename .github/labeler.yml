@@ -4,37 +4,43 @@
 "area: core":
   - changed-files:
       - any-glob-to-any-file:
-          - "crates/maint-core/**"
+          - "crates/core/**"
+          - "crates/domain/maint-core/**"
+          - "crates/domain/maint-data/**"
+          - "crates/domain/maint-governance/**"
+          - "crates/domain/maint-protocol/**"
 
 "area: win32":
   - changed-files:
       - any-glob-to-any-file:
-          - "crates/maint-win32/**"
+          - "crates/platform/**"
 
 "area: analytics":
   - changed-files:
       - any-glob-to-any-file:
-          - "crates/maint-analytics/**"
-          - "crates/maint-sessions/**"
+          - "crates/engine/maint-observe/**"
+          - "crates/engine/maint-bus/**"
+          - "crates/engine/maint-remediate/**"
+          - "crates/domain/maint-sessions/**"
 
 "area: cli":
   - changed-files:
       - any-glob-to-any-file:
-          - "crates/maint-ops/**"
-          - "crates/maint-cli/**"
-          - "crates/maint-dev/**"
+          - "crates/engine/maint-ops/**"
+          - "crates/apps/maint-cli/**"
+          - "crates/dev/**"
 
 "area: daemons":
   - changed-files:
       - any-glob-to-any-file:
-          - "crates/maintd-sys/**"
-          - "crates/maintd-user/**"
+          - "crates/apps/maintd-sys/**"
+          - "crates/apps/maintd-user/**"
 
 "area: bench":
   - changed-files:
       - any-glob-to-any-file:
           - "benches/**"
-          - "crates/**/benches/**"
+          - "crates/*/*/benches/**"
 
 "area: docs":
   - changed-files:
@@ -66,52 +72,52 @@
 "domain: open-bus":
   - changed-files:
       - any-glob-to-any-file:
-          - "crates/maint-analytics/src/telemetry_digest/**"
-          - "crates/maint-win32/src/telemetry_bus.rs"
+          - "crates/engine/maint-observe/src/telemetry_digest/**"
+          - "crates/engine/maint-bus/src/**"
+          - "crates/platform/maint-win32/src/telemetry_bus.rs"
 
 "domain: logging":
   - changed-files:
       - any-glob-to-any-file:
-          - "crates/maint-analytics/src/logs/**"
-          - "crates/maint-core/src/logging/**"
-          - "crates/maint-core/src/config/logging_cfg.rs"
-          - "crates/maint-win32/src/win_event_log.rs"
+          - "crates/engine/maint-observe/src/logs/**"
+          - "crates/domain/maint-core/src/logging/**"
+          - "crates/domain/maint-core/src/config/logging_cfg.rs"
+          - "crates/platform/maint-win32/src/win_event_log.rs"
 
 "domain: mcp":
   - changed-files:
       - any-glob-to-any-file:
-          - "crates/maint-core/src/mcp_contract.rs"
-          - "crates/maint-ops/src/mcp/**"
-          - "crates/maint-cli/src/mcp_server.rs"
-          - "crates/maint-cli/src/mcp_server/**"
-          - "crates/maint-cli/src/protocol.rs"
+          - "crates/domain/maint-protocol/src/mcp_contract/**"
+          - "crates/engine/maint-ops/src/mcp/**"
+          - "crates/apps/maint-cli/src/mcp_server.rs"
+          - "crates/apps/maint-cli/src/protocol.rs"
 
 "domain: storage-gc":
   - changed-files:
       - any-glob-to-any-file:
-          - "crates/maint-analytics/src/autogc/**"
-          - "crates/maint-analytics/src/gc/**"
-          - "crates/maint-analytics/src/dedup.rs"
-          - "crates/maint-analytics/src/clean.rs"
-          - "crates/maint-win32/src/filesystem_ntfs/**"
-          - "crates/maint-win32/src/usn_journal.rs"
-          - "crates/maint-win32/src/wof.rs"
-          - "crates/maint-win32/src/refs_clone.rs"
+          - "crates/engine/maint-remediate/src/autogc/**"
+          - "crates/engine/maint-observe/src/gc/**"
+          - "crates/engine/maint-remediate/src/dedup.rs"
+          - "crates/engine/maint-remediate/src/clean.rs"
+          - "crates/platform/maint-win32/src/filesystem_ntfs/**"
+          - "crates/platform/maint-win32/src/usn_journal.rs"
+          - "crates/platform/maint-win32/src/wof.rs"
+          - "crates/platform/maint-win32/src/refs_clone.rs"
 
 "domain: network-tz":
   - changed-files:
       - any-glob-to-any-file:
-          - "crates/maint-win32/src/network_win/**"
-          - "crates/maint-win32/src/doh/**"
-          - "crates/maint-win32/src/tz_lookup.rs"
+          - "crates/platform/maint-win32/src/network_win/**"
+          - "crates/platform/maint-win32/src/doh/**"
+          - "crates/platform/maint-win32/src/tz_lookup.rs"
 
 "domain: governance":
   - changed-files:
       - any-glob-to-any-file:
-          - "crates/maint-dev/src/compat/**"
-          - "crates/maint-analytics/src/audit/rules.rs"
-          - "crates/maint-analytics/tests/ssot_drift.rs"
-          - "crates/maint-core/src/config/governance.rs"
+          - "crates/dev/maint-dev/src/compat/**"
+          - "crates/engine/maint-observe/src/audit/rules.rs"
+          - "crates/engine/maint-observe/tests/ssot_drift.rs"
+          - "crates/domain/maint-core/src/config/governance_cfg.rs"
           - "clippy.toml"
           - "osv-scanner.toml"
           - "deny.toml"
@@ -122,7 +128,7 @@
       - any-glob-to-any-file:
           - "Cargo.toml"
           - "Cargo.lock"
-          - "crates/*/Cargo.toml"
+          - "crates/*/*/Cargo.toml"
 
 "rust":
   - changed-files:
@@ -135,7 +141,7 @@
 "security-boundary":
   - changed-files:
       - any-glob-to-any-file:
-          - "crates/maint-win32/**"
+          - "crates/platform/maint-win32/**"
           - "**/uac_worker/**"
-          - "crates/maint-analytics/src/audit/rules.rs"
-          - "crates/maint-core/src/policy/prefix_trie.rs"
+          - "crates/engine/maint-observe/src/audit/rules.rs"
+          - "crates/domain/maint-core/src/config/prefix_trie.rs"

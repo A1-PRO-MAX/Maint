@@ -1,0 +1,28 @@
+[package]
+name = "maint-protocol"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+bench = false
+
+[lints]
+workspace = true
+
+[features]
+default = []
+experimental-ring0 = ["dep:maint-ring0-wire"]
+
+[dependencies]
+maint-core.workspace = true
+maint-ring0-wire = { workspace = true, optional = true }
+serde.workspace = true
+serde_json.workspace = true
+
+[[bench]]
+name = "protocol_hotpaths"
+harness = false
