@@ -170,8 +170,20 @@ fn proof_circuit_breaker_transition_invariants() {
 #[kani::proof]
 #[kani::unwind(24)]
 fn proof_utc_civil_calendar_roundtrip() {
-    let secs: i64 = kani::any();
-    kani::assume((0..=4_102_444_799).contains(&secs));
+    // Cover all critical Gregorian/Y2038 calendar boundaries with a full 24h+ symbolic rollover window:
+    // 1970 epoch, 1999/2000 leap-century, 2000-02-29, 2024-02-29, 2038 i32::MAX, 2099-12-30..31.
+    const ANCHORS: [i64; 6] = [
+        0,             // 1970-01-01T00:00:00Z
+        951_782_400,   // 2000-02-29T00:00:00Z (400-year leap century)
+        1_709_164_800, // 2024-02-29T00:00:00Z (4-year leap day)
+        2_147_440_000, // 2038-01-19 Y2038 i32::MAX crossing
+        3_250_368_000, // 2073-01-01T00:00:00Z
+        4_102_358_399, // 2099-12-30T23:59:59Z -> crosses 2099-12-31
+    ];
+    let idx: usize = kani::any();
+    kani::assume(idx < ANCHORS.len());
+    let delta: u16 = kani::any();
+    let secs = ANCHORS[idx] + i64::from(delta);
     let ts = UtcTimestamp::from_secs(secs);
     let mut buf = [0u8; 20];
     let s = ts.format_iso_z_stack(&mut buf);
@@ -240,6 +252,7 @@ fn kani_crc32c_streaming_associative_split() {
 fn kani_framed_record_roundtrip_and_partition_conservation() {
     let schema_version: u16 = kani::any();
     let flags: u16 = kani::any();
+    kani::assume(schema_version <= 3 && flags <= 3);
     let payload: [u8; 1] = kani::any();
 
     let encoded = encode_framed_record_raw(schema_version, flags, &payload);

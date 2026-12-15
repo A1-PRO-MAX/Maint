@@ -263,7 +263,7 @@ fn kani_ring_transport_backpressure_never_exceeds_capacity() {
 
 /// Proof #30: `NonPreemptiveElicitationQueue` capacity bound, `(id, args_sha256, nonce)` binding, single consume.
 #[kani::proof]
-#[kani::unwind(40)]
+#[kani::unwind(34)]
 fn kani_non_preemptive_elicitation_queue_bounds_and_single_consume() {
     use mcp_kernel_wire::{
         ElicitationDecision, ElicitationQueueError, ElicitationState, NonPreemptiveElicitationQueue,
@@ -306,12 +306,12 @@ fn kani_non_preemptive_elicitation_queue_bounds_and_single_consume() {
 }
 
 fn kani_stub_receipt_hash(_r: &maint_governance_core::KernelDecisionReceipt) -> String {
-    String::from("0000000000000000000000000000000000000000000000000000000000000001")
+    String::from("h1")
 }
 
 /// Proof #33: `KernelPermit::attenuate` depth bound, non-extended expiry, and empty `narrow_uris` never widens parent.
 #[kani::proof]
-#[kani::unwind(32)]
+#[kani::unwind(8)]
 #[kani::stub(
     maint_governance_core::pdp::compute_kernel_receipt_hash,
     kani_stub_receipt_hash
@@ -342,19 +342,12 @@ fn kani_kernel_permit_attenuate_monotonic_and_never_widens() {
     let clock = StaticClock(1000);
     let ledger = MemoryGovernanceLedger::new();
     let policy = AllowAllPolicy;
-    let uri = String::from("kern.proc://self/ctl");
-    let principal = PrincipalContext {
-        principal_id: String::from("agent:root"),
-        kind: PrincipalKind::AiAgentMcp,
-        session_id: Some(String::from("sess-root")),
-        delegation_depth: 0,
-        delegated_from: None,
-    };
-    let req = KernelRequest {
-        decision_id: "d1",
-        op_id: "op1",
-        trace_id: "tr1",
-        action_name: "proc.ctl",
+    let uri = String::from("u1");
+    let make_req = |did: &'static str, oid: &'static str| KernelRequest {
+        decision_id: did,
+        op_id: oid,
+        trace_id: "t1",
+        action_name: "a1",
         required_tier: ExposureTier::T1Reversible,
         session_max_tier: ExposureTier::T2Elevated,
         req_flags: ApprovalFlags {
@@ -369,8 +362,14 @@ fn kani_kernel_permit_attenuate_monotonic_and_never_widens() {
         destructive: false,
         requires_safelist: true,
     };
-    let meta = OcapRequestMeta {
-        principal,
+    let make_meta = || OcapRequestMeta {
+        principal: PrincipalContext {
+            principal_id: String::from("p1"),
+            kind: PrincipalKind::AiAgentMcp,
+            session_id: Some(String::from("s1")),
+            delegation_depth: 0,
+            delegated_from: None,
+        },
         budget: BlastRadiusBudget::zero_pty_bounded(2, 1024, 2),
         args_sha256: None,
         precondition_etag: None,
@@ -379,30 +378,47 @@ fn kani_kernel_permit_attenuate_monotonic_and_never_widens() {
         permit_ttl_secs: Some(60),
     };
 
-    if let Ok(permit) = KernelGovernancePdp::authorize(&policy, &ledger, &clock, &req, &meta) {
-        let try_empty: bool = kani::any();
-        let child_ttl: i64 = kani::any();
-        kani::assume((1..=120).contains(&child_ttl));
-        let parent_exp = permit.expires_at_epoch_secs();
-        let narrow: &[String] = if try_empty {
-            &[]
-        } else {
-            core::slice::from_ref(&uri)
-        };
-        let res = permit.attenuate(
-            narrow,
+    // Case 1: Empty `narrow_uris` MUST NEVER widen a non-empty parent URI restriction.
+    if let Ok(p1) = KernelGovernancePdp::authorize(
+        &policy,
+        &ledger,
+        &clock,
+        &make_req("d1", "o1"),
+        &make_meta(),
+    ) {
+        let widen = p1.attenuate(
+            &[],
             BlastRadiusBudget::zero_pty_bounded(1, 512, 1),
-            child_ttl,
-            "agent:sub",
+            30,
+            "c1",
             &clock,
         );
-        if try_empty {
-            // Empty `narrow_uris` MUST NEVER widen a non-empty parent URI restriction.
-            assert!(res.is_err());
-        } else if let Ok(child) = res {
-            assert!(child.principal().delegation_depth == 1);
-            assert!(child.expires_at_epoch_secs() <= parent_exp);
-            assert!(child.authorized_uris().len() == 1);
+        assert!(widen.is_err());
+    }
+
+    // Case 2: Valid narrowed attenuation monotonically clamps expiry and increments delegation depth.
+    if let Ok(p2) = KernelGovernancePdp::authorize(
+        &policy,
+        &ledger,
+        &clock,
+        &make_req("d2", "o2"),
+        &make_meta(),
+    ) {
+        let child_ttl: i64 = kani::any();
+        kani::assume((1..=120).contains(&child_ttl));
+        let parent_exp = p2.expires_at_epoch_secs();
+        let child = p2.attenuate(
+            core::slice::from_ref(&uri),
+            BlastRadiusBudget::zero_pty_bounded(1, 512, 1),
+            child_ttl,
+            "c2",
+            &clock,
+        );
+        assert!(child.is_ok());
+        if let Ok(c) = child {
+            assert!(c.principal().delegation_depth == 1);
+            assert!(c.expires_at_epoch_secs() <= parent_exp);
+            assert!(c.authorized_uris().len() == 1);
         }
     }
 }

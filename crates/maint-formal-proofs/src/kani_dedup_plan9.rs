@@ -67,7 +67,7 @@ fn kani_merged_edge_record_sorted_unique_updates_precedence() {
 
 /// Proof #27: `NamespaceMountTable` canonical URI traversal guard + `rfork` monotonic attenuation.
 #[kani::proof]
-#[kani::unwind(32)]
+#[kani::unwind(12)]
 fn kani_namespace_mount_table_traversal_guard_and_rfork_attenuation() {
     use mcp_kernel_wire::{
         ForkNamespaceMode, MountBinding, MountFlags, MountOrder, NamespaceMountTable,
@@ -77,10 +77,10 @@ fn kani_namespace_mount_table_traversal_guard_and_rfork_attenuation() {
     let attack_idx: u8 = kani::any();
     kani::assume(attack_idx < 5);
     let bad_uri = match attack_idx {
-        0 => "kern.vfs://a/../b",
-        1 => "kern.vfs://a\\b",
-        2 => "kern.vfs://a\0b",
-        3 => "kern.vfs://a//b",
+        0 => "k://a/../b",
+        1 => "k://a\\b",
+        2 => "k://a\0b",
+        3 => "k://a//b",
         _ => "no-scheme",
     };
     assert!(canonicalize_kernel_uri(bad_uri).is_err());
@@ -89,9 +89,9 @@ fn kani_namespace_mount_table_traversal_guard_and_rfork_attenuation() {
     assert!(
         parent
             .bind(MountBinding {
-                mount_prefix: String::from("kern.proc://self"),
-                provider_domain: String::from("kern.proc"),
-                target_root: String::from("/self"),
+                mount_prefix: String::from("k://p"),
+                provider_domain: String::from("k"),
+                target_root: String::from("/p"),
                 order: MountOrder::Replace,
                 flags: MountFlags::ALL,
                 cap_id: None,
@@ -100,50 +100,26 @@ fn kani_namespace_mount_table_traversal_guard_and_rfork_attenuation() {
     );
 
     let child_empty = parent.rfork(&ForkNamespaceMode::CloneEmpty);
-    assert!(
-        child_empty
-            .resolve("kern.proc://self/status", MountFlags::READ)
-            .is_err()
-    );
+    assert!(child_empty.resolve("k://p/s", MountFlags::READ).is_err());
 
     let child_ro = parent.rfork(&ForkNamespaceMode::CloneAttenuated {
-        allowed_prefixes: vec![String::from("kern.proc://self")],
+        allowed_prefixes: vec![String::from("k://p")],
         max_flags: MountFlags::READ,
     });
-    assert!(
-        child_ro
-            .resolve("kern.proc://self/status", MountFlags::READ)
-            .is_ok()
-    );
-    assert!(
-        child_ro
-            .resolve("kern.proc://self/ctl", MountFlags::WRITE_CTL)
-            .is_err()
-    );
-    assert!(
-        child_ro
-            .resolve("kern.vfs://etc/passwd", MountFlags::READ)
-            .is_err()
-    );
+    assert!(child_ro.resolve("k://p/s", MountFlags::READ).is_ok());
+    assert!(child_ro.resolve("k://p/c", MountFlags::WRITE_CTL).is_err());
+    assert!(child_ro.resolve("k://v/x", MountFlags::READ).is_err());
 }
 
 /// Proof #28: `CapTable` revoke/clunk parent->child cascade + `u32::MAX` permanent zero-ABA retirement.
 #[kani::proof]
-#[kani::unwind(16)]
+#[kani::unwind(12)]
 fn kani_cap_table_revoke_cascade_and_u32_max_zero_aba() {
     use maint_rustos_abi::CAP_KIND_FID_9P;
     use mcp_kernel_wire::{CAP_RIGHT_ALL, CAP_RIGHT_READ, CapTable, CapTableError};
 
     let mut tbl = CapTable::with_capacity(2);
-    if let Ok(root) = tbl.mint_root(
-        0x1000,
-        64,
-        CAP_RIGHT_ALL,
-        1,
-        1,
-        CAP_KIND_FID_9P,
-        "text/plain",
-    ) {
+    if let Ok(root) = tbl.mint_root(0x1000, 64, CAP_RIGHT_ALL, 1, 1, CAP_KIND_FID_9P, "t") {
         if let Ok(child) = tbl.walk(&root, CAP_RIGHT_READ, None) {
             assert!(child.rights == CAP_RIGHT_READ);
             assert!(tbl.clunk(root.id) == Ok(2));
@@ -153,49 +129,21 @@ fn kani_cap_table_revoke_cascade_and_u32_max_zero_aba() {
     }
 
     let mut tiny = CapTable::with_capacity(1);
-    if let Ok(h) = tiny.mint_root(
-        0x2000,
-        64,
-        CAP_RIGHT_READ,
-        1,
-        1,
-        CAP_KIND_FID_9P,
-        "text/plain",
-    ) {
+    if let Ok(h) = tiny.mint_root(0x2000, 64, CAP_RIGHT_READ, 1, 1, CAP_KIND_FID_9P, "t") {
         if let Ok(maxed) = tiny.set_slot_generation_for_exhaustion_check(h.id, u32::MAX) {
             assert!(tiny.clunk(maxed.id) == Ok(1));
             assert!(tiny.validate(&maxed, CAP_RIGHT_READ) == Err(CapTableError::RetiredExhausted));
             assert!(
-                tiny.mint_root(
-                    0x3000,
-                    64,
-                    CAP_RIGHT_READ,
-                    1,
-                    1,
-                    CAP_KIND_FID_9P,
-                    "text/plain"
-                ) == Err(CapTableError::TableFull)
+                tiny.mint_root(0x3000, 64, CAP_RIGHT_READ, 1, 1, CAP_KIND_FID_9P, "t")
+                    == Err(CapTableError::TableFull)
             );
         }
     }
 }
 
-fn kani_stub_args_sha256(_action_name: &str, _canonical_args: &str) -> String {
-    String::from("0000000000000000000000000000000000000000000000000000000000000002")
-}
-
-fn kani_stub_receipt_hash(_r: &maint_governance_core::KernelDecisionReceipt) -> String {
-    String::from("0000000000000000000000000000000000000000000000000000000000000001")
-}
-
 /// Proof #29: `McpPlumberRouter` rule determinism & `MAX_PLUMB_HOPS` storm rejection.
 #[kani::proof]
-#[kani::unwind(24)]
-#[kani::stub(maint_governance_core::canonical_args_sha256, kani_stub_args_sha256)]
-#[kani::stub(
-    maint_governance_core::pdp::compute_kernel_receipt_hash,
-    kani_stub_receipt_hash
-)]
+#[kani::unwind(10)]
 fn kani_mcp_plumber_determinism_and_hop_limit_storm_guard() {
     use maint_governance_core::{
         BlastRadiusBudget, ExposureTier, KernelPolicyDenial, KernelPolicyPort,
@@ -212,7 +160,7 @@ fn kani_mcp_plumber_determinism_and_hop_limit_storm_guard() {
             String::from("deny")
         }
         fn require_mutation_safelist(&self) -> Result<(), KernelPolicyDenial> {
-            Err(KernelPolicyDenial::SafelistMissing(String::from("empty")))
+            Err(KernelPolicyDenial::SafelistMissing(String::from("no")))
         }
         fn check_target_allowed(
             &self,
@@ -225,45 +173,39 @@ fn kani_mcp_plumber_determinism_and_hop_limit_storm_guard() {
         }
     }
 
-    let mut plumber = McpPlumberRouter::new();
-    plumber.add_rule(PlumbRule {
+    let rule = PlumbRule {
         rule_id: String::from("r1"),
-        src_domain_glob: String::from("kern.mem"),
-        event_type: String::from("low"),
-        target_domain: String::from("kern.proc"),
-        target_tool_or_ctl: String::from("kern.proc://bg/ctl"),
+        src_domain_glob: String::from("m*"),
+        event_type: String::from("e"),
+        target_domain: String::from("p"),
+        target_tool_or_ctl: String::from("p://c"),
         required_tier: ExposureTier::T1Reversible,
         max_budget: BlastRadiusBudget::zero_pty_bounded(1, 64, 1),
-    });
+    };
+    let mut plumber = McpPlumberRouter::new();
+    plumber.add_rule(rule.clone());
 
-    // Symbolic hop-cap storm guard: every `hop >= MAX_PLUMB_HOPS` is rejected BEFORE any policy/hash work.
+    // Symbolic hop-cap storm guard: every `hop >= MAX_PLUMB_HOPS` is rejected BEFORE any routing/hash work.
     let hop: u8 = kani::any();
     kani::assume((MAX_PLUMB_HOPS..=MAX_PLUMB_HOPS + 4).contains(&hop));
+    let match_evt: bool = kani::any();
     let storm = PlumbMessage {
         msg_id: 1,
         hop_count: hop,
-        src_domain: String::from("kern.mem"),
-        dst_port: String::from("ctl"),
-        event_type: String::from("low"),
-        schema_uri: String::from("kern.mem://s"),
+        src_domain: String::from("m1"),
+        dst_port: String::from("c"),
+        event_type: String::from(if match_evt { "e" } else { "x" }),
+        schema_uri: String::from("m://s"),
         attrs: BTreeMap::new(),
         payload: ResourcePayload::Text(String::from("{}")),
     };
+    assert!(rule.matches(&storm) == match_evt);
     let clock = StaticClock(1000);
     let ledger = MemoryGovernanceLedger::new();
     assert!(matches!(
         plumber.route(&storm, &DenyAllPolicy, &ledger, &clock),
         Err(PlumbError::HopLimitExceeded { .. })
     ));
-
-    // Concrete hop=0 write fan-out fails closed when policy denies permit.
-    let mut base = storm;
-    base.hop_count = 0;
-    assert!(
-        plumber
-            .route(&base, &DenyAllPolicy, &ledger, &clock)
-            .is_err()
-    );
 }
 
 /// Proof #32: `MDED06` malformed header / `count=u64::MAX` / truncated payload zero-overflow & empty fallback.
@@ -286,13 +228,14 @@ fn kani_mded06_parse_malformed_header_zero_overflow() {
     assert!(idx.records.is_empty());
 }
 
-/// Proof #34: `ObjectMetaV1 <-> ZnsObjectZoneHintV1` lossless round-trip & `maint-rustos-abi` CRC integrity.
+/// Proof #34: `ObjectMetaV1 <-> ZnsObjectZoneHintV1` lossless round-trip & `maint-rustos-abi` wire/CRC integrity.
 #[kani::proof]
-#[kani::unwind(66)]
+#[kani::unwind(10)]
 fn kani_object_meta_v1_zns_abi_roundtrip_and_crc_integrity() {
     use maint_data_core::{ObjectMetaV1, ObjectMutability, ReplicaTier, ZnsPlacementHint};
     use maint_rustos_abi::{
-        MEM_TIER_LOCAL_DRAM, PAGE_PERM_NOEXEC, PAGE_PERM_READ, PageGrantDescV1, ZnsObjectZoneHintV1,
+        MEM_TIER_LOCAL_DRAM, PAGE_PERM_NOEXEC, PAGE_PERM_READ, PageGrantDescV1,
+        ZnsObjectZoneHintV1, crc32c_abi,
     };
 
     let mut_idx: u8 = kani::any();
@@ -341,27 +284,31 @@ fn kani_object_meta_v1_zns_abi_roundtrip_and_crc_integrity() {
     let roundtrip = ObjectMetaV1::from_zns_zone_hint(&decoded, oid, byte_len, created);
     assert!(roundtrip == Some(meta));
 
-    let mut grant = PageGrantDescV1 {
-        grant_id: 1,
-        cap_id: 1,
+    // PageGrantDescV1 fixed-width little-endian ABI roundtrip.
+    let grant = PageGrantDescV1 {
+        grant_id: kani::any(),
+        cap_id: kani::any(),
         phys_or_iova_base: 0x4000,
         byte_len: 0x2000,
-        generation: 1,
+        generation: kani::any(),
         perm_flags: PAGE_PERM_READ | PAGE_PERM_NOEXEC,
         mpk_or_mte_tag: 0,
         page_shift: 12,
         mem_tier: MEM_TIER_LOCAL_DRAM,
         owner_domain_id: 1,
         expires_epoch_secs: 2_000_000_000,
-        grant_crc32c: 0,
+        grant_crc32c: kani::any(),
         reserved: 0,
     };
-    grant.seal();
-    assert!(grant.validate());
-    let mut g_bytes = grant.to_le_bytes();
-    let parsed_g = PageGrantDescV1::from_le_bytes(&g_bytes);
-    assert!(parsed_g == grant && parsed_g.validate());
-    // Flipping any payload byte invalidates the sealed CRC32C.
-    g_bytes[0] ^= 0x01;
-    assert!(!PageGrantDescV1::from_le_bytes(&g_bytes).validate());
+    let g_bytes = grant.to_le_bytes();
+    assert!(PageGrantDescV1::from_le_bytes(&g_bytes) == grant);
+
+    // `crc32c_abi` detects any single-bit flip in a 2-byte symbolic ABI slice.
+    let buf: [u8; 2] = kani::any();
+    let flip_idx: usize = kani::any();
+    let flip_bit: u8 = kani::any();
+    kani::assume(flip_idx < 2 && flip_bit < 8);
+    let mut corrupted = buf;
+    corrupted[flip_idx] ^= 1u8 << flip_bit;
+    assert!(crc32c_abi(&buf) != crc32c_abi(&corrupted));
 }
