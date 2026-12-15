@@ -7,7 +7,8 @@
 //! - [`boot_hw`]: `KernelBootInfoV1`, `HwTopologyDescV1`, and `FirmwareAttestDescV1` (each 128 B).
 //! - [`addressing`]: Non-POSIX `GlobalObjectRefV1` (64 B) and Zero-PTY `StructuredDiagFrameV1` (64 B).
 //! - [`shm_ring`]: Cache-line isolated `ShmRingHeaderV1` (128 B) and `ShmFrameSlotHeaderV1` (16 B).
-//! - [`cap_dma`]: `CapSlotDescV1`, `PageGrantDescV1`, `DmaSgEntryV1`, `ZnsObjectZoneHintV1`, `NvmeFdpZoneDescV1`.
+//! - [`cap_page`]: `CapSlotDescV1` (64 B) and `PageGrantDescV1` (64 B) capability/page descriptors.
+//! - [`dma_nvme`]: `ZnsObjectZoneHintV1` (32 B), `DmaSgEntryV1` (32 B), and `NvmeFdpZoneDescV1` (64 B).
 //! - [`gov_abi`]: Zero-JSON `BlastRadiusBudgetV1`, `GovRequestDescV1`, `GovVerdictDescV1`, `GovPolicyCommitDescV1`.
 
 #![no_std]

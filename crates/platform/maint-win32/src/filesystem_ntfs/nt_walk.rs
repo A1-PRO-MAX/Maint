@@ -632,7 +632,7 @@ impl Drop for DfsScratchGuard {
     }
 }
 
-/// Drop the calling thread's cached [`DfsScratchBufs`] during daemon idle periods,
+/// Drop the calling thread's cached `DfsScratchBufs` during daemon idle periods,
 /// returning up to 512 KiB/thread back to the allocator.
 pub fn drop_idle_dfs_scratch() -> bool {
     DFS_SCRATCH.with(|cell| {
