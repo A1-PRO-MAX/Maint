@@ -1,9 +1,12 @@
-//! External ABI layout, CRC32C tamper-detection, and serialization contract tests for `maint-ring0-abi`.
+//! External ABI layout, CRC32C tamper-detection, overflow rejection, and serialization contract tests for `maint-ring0-abi`.
 
 use maint_ring0_abi::{
-    ARCH_X86_64, CAP_FLAG_LIVE, CAP_FLAG_REVOKED, CAP_KIND_PAGE_GRANT, CapSlotDescV1, HW_CAP_CXL,
-    HW_CAP_IOMMU, HW_CAP_ZNS_FDP, KernelBootInfoV1, MEM_TIER_CXL_POOL, MUTABILITY_IMMUTABLE_CAS,
-    PAGE_PERM_CXL_COHERENT, PAGE_PERM_NOEXEC, PAGE_PERM_READ, PageGrantDescV1,
+    ARCH_X86_64, BlastRadiusBudgetV1, CAP_FLAG_LIVE, CAP_FLAG_REVOKED, CAP_KIND_PAGE_GRANT,
+    CapSlotDescV1, FRAME_KIND_GOV_REQ_V1, GOV_FLAG_APPROVE, GOV_FLAG_ENFORCE_ZERO_PTY,
+    GOV_POLICY_MAGIC, GOV_REQ_MAGIC, GOV_VERDICT_MAGIC, GovPolicyCommitDescV1, GovRequestDescV1,
+    GovVerdictDescV1, HW_CAP_CXL, HW_CAP_IOMMU, HW_CAP_ZNS_FDP, KernelBootInfoV1,
+    MEM_TIER_CXL_POOL, MUTABILITY_IMMUTABLE_CAS, PAGE_PERM_CXL_COHERENT, PAGE_PERM_NOEXEC,
+    PAGE_PERM_READ, POLICY_COMMIT_FAIL_CLOSED_LEDGER, POLICY_COMMIT_ZERO_PTY, PageGrantDescV1,
     QOS_LATENCY_CRITICAL, REPLICA_TIER_R2_DUAL, RUSTOS_ABI_MAGIC, RUSTOS_ABI_VERSION_V1,
     ShmFrameSlotHeaderV1, ShmRingConsumerLineV1, ShmRingHeaderV1, ShmRingProducerLineV1,
     WAIT_HINT_UMWAIT_TPAUSE, ZnsObjectZoneHintV1, crc32c_abi,
@@ -22,7 +25,10 @@ fn abi_sizes_and_cache_line_alignments_match_specification() {
     assert_eq!(core::mem::size_of::<CapSlotDescV1>(), 64);
     assert_eq!(core::mem::size_of::<PageGrantDescV1>(), 64);
     assert_eq!(core::mem::size_of::<ZnsObjectZoneHintV1>(), 32);
-    // Castagnoli standard check vector: CRC32C("123456789") == 0xE306_9283.
+    assert_eq!(core::mem::size_of::<BlastRadiusBudgetV1>(), 32);
+    assert_eq!(core::mem::size_of::<GovRequestDescV1>(), 192);
+    assert_eq!(core::mem::size_of::<GovVerdictDescV1>(), 64);
+    assert_eq!(core::mem::size_of::<GovPolicyCommitDescV1>(), 64);
     assert_eq!(crc32c_abi(b"123456789"), 0xE306_9283);
 }
 
@@ -60,6 +66,12 @@ fn boot_info_cap_slot_page_grant_and_zns_hint_roundtrip_and_detect_tampering() {
     tampered[64] ^= 0x01;
     assert!(!KernelBootInfoV1::from_le_bytes(&tampered).validate());
 
+    // BUG-7: non-zero reserved field must fail strict ABI validation.
+    let mut bad_res = boot;
+    bad_res.reserved_1 = 1;
+    bad_res.seal();
+    assert!(!bad_res.validate());
+
     let mut cap = CapSlotDescV1 {
         cap_id: 7,
         parent_cap_id: 1,
@@ -71,12 +83,12 @@ fn boot_info_cap_slot_page_grant_and_zns_hint_roundtrip_and_detect_tampering() {
         revocation_epoch: 1,
         cap_kind: CAP_KIND_PAGE_GRANT,
         flags: CAP_FLAG_LIVE,
-        reserved: 0,
+        parent_generation: 2,
         slot_crc32c: 0,
         pad: 0,
     };
     cap.seal();
-    assert!(cap.verify_crc());
+    assert!(cap.validate());
     assert!(cap.is_live());
     assert_eq!(CapSlotDescV1::from_le_bytes(&cap.to_le_bytes()), cap);
     cap.flags |= CAP_FLAG_REVOKED;
@@ -100,6 +112,14 @@ fn boot_info_cap_slot_page_grant_and_zns_hint_roundtrip_and_detect_tampering() {
     grant.seal();
     assert!(grant.validate());
     assert_eq!(PageGrantDescV1::from_le_bytes(&grant.to_le_bytes()), grant);
+
+    // BUG-7 regression: physical address wraparound overflow MUST be rejected!
+    let mut wrap_grant = grant;
+    wrap_grant.phys_or_iova_base = u64::MAX - 4095;
+    wrap_grant.byte_len = 8192;
+    wrap_grant.seal();
+    assert!(!wrap_grant.validate());
+
     grant.phys_or_iova_base += 1; // unaligned
     grant.seal();
     assert!(!grant.validate());
@@ -119,15 +139,11 @@ fn boot_info_cap_slot_page_grant_and_zns_hint_roundtrip_and_detect_tampering() {
         hint
     );
 
+    let mut prod =
+        ShmRingProducerLineV1::new(64, 4096, WAIT_HINT_UMWAIT_TPAUSE, QOS_LATENCY_CRITICAL);
+    prod.prod_seq = 10;
     let ring = ShmRingHeaderV1 {
-        producer: ShmRingProducerLineV1 {
-            prod_seq: 10,
-            capacity_pow2: 64,
-            slot_stride_bytes: 4096,
-            notify_wait_hint: WAIT_HINT_UMWAIT_TPAUSE,
-            qos_class: QOS_LATENCY_CRITICAL,
-            reserved: [0u8; 43],
-        },
+        producer: prod,
         consumer: ShmRingConsumerLineV1 {
             cons_seq: 6,
             overrun_count: 0,
@@ -138,4 +154,98 @@ fn boot_info_cap_slot_page_grant_and_zns_hint_roundtrip_and_detect_tampering() {
     };
     assert!(ring.producer.is_valid());
     assert_eq!(ring.occupied_slots(), 4);
+
+    let slot_hdr = ShmFrameSlotHeaderV1 {
+        seq: 1,
+        payload_len: 192,
+        flags: 0,
+        frame_kind: FRAME_KIND_GOV_REQ_V1,
+    };
+    assert!(slot_hdr.is_valid(256));
+    assert!(!slot_hdr.is_valid(192));
+    assert_eq!(
+        ShmFrameSlotHeaderV1::from_le_bytes(&slot_hdr.to_le_bytes()),
+        slot_hdr
+    );
+}
+
+#[test]
+fn ring0_governance_abi_descriptors_roundtrip_and_reject_tamper() {
+    let mut req = GovRequestDescV1 {
+        magic: GOV_REQ_MAGIC,
+        abi_version: RUSTOS_ABI_VERSION_V1,
+        op_code: 7,
+        domain_id: 2,
+        required_tier: 1,
+        session_max_tier: 1,
+        principal_kind: 1,
+        req_flags: GOV_FLAG_APPROVE | GOV_FLAG_ENFORCE_ZERO_PTY,
+        req_seq: 99,
+        session_id_hash: 0x1111,
+        principal_id_hash: 0x2222,
+        target_cap_id: 3,
+        target_cap_gen: 1,
+        estimated_targets: 1,
+        estimated_bytes: 4096,
+        estimated_deletes: 0,
+        requested_subprocesses: 0,
+        precondition_etag_hash: 0xAAAA,
+        actual_etag_hash: 0xAAAA,
+        args_sha256: [0x55; 32],
+        idempotency_key: [0x33; 16],
+        budget: BlastRadiusBudgetV1 {
+            max_targets: 8,
+            max_bytes: 65_536,
+            max_deletes: 2,
+            max_subprocesses: 0,
+            flags: 0,
+        },
+        target_uri_hash: 0x7777,
+        header_crc32c: 0,
+        reserved: 0,
+        pad_tail: 0,
+    };
+    req.seal();
+    assert!(req.validate());
+    let req_bytes = req.to_le_bytes();
+    assert_eq!(GovRequestDescV1::from_le_bytes(&req_bytes), req);
+    let mut bad_req = req_bytes;
+    bad_req[12] ^= 1;
+    assert!(!GovRequestDescV1::from_le_bytes(&bad_req).validate());
+
+    let mut verdict = GovVerdictDescV1 {
+        magic: GOV_VERDICT_MAGIC,
+        abi_version: RUSTOS_ABI_VERSION_V1,
+        error_code: 0,
+        policy_epoch: 5,
+        receipt_seq: 42,
+        permit_cap_id: 11,
+        permit_expires_tick: 1_800_000_000,
+        receipt_hash_head: [0xAB; 16],
+        verdict_crc32c: 0,
+        reserved: 0,
+    };
+    verdict.seal();
+    assert!(verdict.validate());
+    assert_eq!(
+        GovVerdictDescV1::from_le_bytes(&verdict.to_le_bytes()),
+        verdict
+    );
+
+    let mut commit = GovPolicyCommitDescV1 {
+        magic: GOV_POLICY_MAGIC,
+        abi_version: RUSTOS_ABI_VERSION_V1,
+        flags: POLICY_COMMIT_ZERO_PTY | POLICY_COMMIT_FAIL_CLOSED_LEDGER,
+        policy_epoch: 6,
+        activated_tick: 1_800_000_123,
+        policy_sha256: [0xCD; 32],
+        commit_crc32c: 0,
+        reserved: 0,
+    };
+    commit.seal();
+    assert!(commit.validate());
+    assert_eq!(
+        GovPolicyCommitDescV1::from_le_bytes(&commit.to_le_bytes()),
+        commit
+    );
 }

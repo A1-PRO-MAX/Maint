@@ -147,6 +147,11 @@ pub enum KernelWireFrame {
     },
 }
 
+/// Bounded maximum subscriptions per session preventing Ring 0/1 memory exhaustion.
+pub const MAX_SUBSCRIBED_URIS: usize = 128;
+/// Bounded maximum tracked cancelled request IDs per session preventing DoS.
+pub const MAX_CANCELLED_REQUEST_IDS: usize = 256;
+
 /// Scoped per-session capabilities replacing process-global statics for multi-tenant/kernel isolation.
 #[derive(Debug, Clone)]
 pub struct SessionCapabilities {
@@ -160,6 +165,7 @@ pub struct SessionCapabilities {
     pub supports_elicitation: bool,
     pub supports_tasks: bool,
     pub supports_cap_handles: bool,
+    pub enforce_zero_pty: bool,
     pub active_budget: BlastRadiusBudget,
     pub namespace: NamespaceMountTable,
     pub subscribed_uris: BTreeSet<String>,
@@ -168,20 +174,23 @@ pub struct SessionCapabilities {
 }
 
 impl Default for SessionCapabilities {
+    /// Fail-closed least-privilege default: `T0ReadOnly`, `session_approved = false`,
+    /// `enforce_zero_pty = true`, and empty restricted Plan 9 namespace (zero ambient authority).
     fn default() -> Self {
         Self {
             session_id: "kern-sess-0".to_owned(),
             protocol_version: MCP_PROTOCOL_VERSIONS[0].to_owned(),
             principal: PrincipalContext::default(),
-            max_tier: ExposureTier::T2Elevated,
+            max_tier: ExposureTier::T0ReadOnly,
             default_dry_run: true,
-            session_approved: true,
+            session_approved: false,
             log_level_rank: 1,
             supports_elicitation: true,
             supports_tasks: true,
             supports_cap_handles: true,
-            active_budget: BlastRadiusBudget::zero_pty_bounded(64, 64 * 1024 * 1024, 64),
-            namespace: NamespaceMountTable::unrestricted_default(),
+            enforce_zero_pty: true,
+            active_budget: BlastRadiusBudget::zero_pty_bounded(32, 32 * 1024 * 1024, 16),
+            namespace: NamespaceMountTable::new_restricted(),
             subscribed_uris: BTreeSet::new(),
             cancelled_request_ids: BTreeSet::new(),
             approved_elicitations: BTreeSet::new(),
@@ -190,7 +199,26 @@ impl Default for SessionCapabilities {
 }
 
 impl SessionCapabilities {
+    /// Explicit bootstrap profile for single-tenant trusted kernel bring-up & tests.
+    #[must_use]
+    pub fn privileged_bootstrap(session_id: &str) -> Self {
+        Self {
+            session_id: session_id.to_owned(),
+            max_tier: ExposureTier::T2Elevated,
+            session_approved: true,
+            active_budget: BlastRadiusBudget::zero_pty_bounded(64, 64 * 1024 * 1024, 64),
+            namespace: NamespaceMountTable::unrestricted_default(),
+            ..Self::default()
+        }
+    }
+
     pub fn cancel_request(&mut self, request_id: &str) {
+        if self.cancelled_request_ids.len() >= MAX_CANCELLED_REQUEST_IDS
+            && !self.cancelled_request_ids.contains(request_id)
+            && let Some(oldest) = self.cancelled_request_ids.iter().next().cloned()
+        {
+            self.cancelled_request_ids.remove(&oldest);
+        }
         self.cancelled_request_ids.insert(request_id.to_owned());
     }
 
@@ -199,7 +227,23 @@ impl SessionCapabilities {
         self.cancelled_request_ids.contains(request_id)
     }
 
+    pub fn subscribe_uri(&mut self, uri: String) -> bool {
+        if self.subscribed_uris.contains(&uri) {
+            return true;
+        }
+        if self.subscribed_uris.len() >= MAX_SUBSCRIBED_URIS {
+            return false;
+        }
+        self.subscribed_uris.insert(uri);
+        true
+    }
+
     pub fn approve_elicitation(&mut self, elicitation_id: &str) {
+        if self.approved_elicitations.len() >= MAX_CANCELLED_REQUEST_IDS
+            && let Some(oldest) = self.approved_elicitations.iter().next().cloned()
+        {
+            self.approved_elicitations.remove(&oldest);
+        }
         self.approved_elicitations.insert(elicitation_id.to_owned());
     }
 

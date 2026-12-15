@@ -16,7 +16,9 @@ pub mod frame;
 pub mod namespace;
 pub mod plumber;
 pub mod router;
+pub mod shm_ring;
 pub mod transport;
+pub mod typed_dispatch;
 
 pub use cap_table::{CapSlotEntry, CapTable, CapTableError, DEFAULT_CAP_TABLE_CAPACITY};
 pub use elicitation::{
@@ -25,17 +27,21 @@ pub use elicitation::{
 };
 pub use frame::{
     CAP_RIGHT_ALL, CAP_RIGHT_MAP, CAP_RIGHT_READ, CAP_RIGHT_TRANSFER, CAP_RIGHT_WRITE, CapHandle,
-    ElicitationDecision, JsonRpcError, KernelWireError, KernelWireFrame, MCP_PROTOCOL_VERSIONS,
-    ResourcePayload, SessionCapabilities, negotiate_protocol_version,
+    ElicitationDecision, JsonRpcError, KernelWireError, KernelWireFrame, MAX_CANCELLED_REQUEST_IDS,
+    MAX_SUBSCRIBED_URIS, MCP_PROTOCOL_VERSIONS, ResourcePayload, SessionCapabilities,
+    negotiate_protocol_version,
 };
 pub use namespace::{
     ForkNamespaceMode, MAX_NAMESPACE_MOUNTS, MountBinding, MountFlags, MountOrder, NamespaceError,
     NamespaceMountTable, canonicalize_kernel_uri,
 };
 pub use plumber::{
-    MAX_PLUMB_HOPS, McpPlumberRouter, PlumbDelivery, PlumbError, PlumbMessage, PlumbRule,
+    MAX_PLUMB_HOPS, MAX_PLUMB_RULES, McpPlumberRouter, PlumbDelivery, PlumbError, PlumbMessage,
+    PlumbRule,
 };
 pub use router::{
     KernelMcpRouter, McpDomainProvider, McpDomainToolOutput, McpResourceSpec, McpToolSpec,
 };
+pub use shm_ring::{ByteSliceShmRing, ShmRingError};
 pub use transport::{KernelMcpTransport, RingBufferKernelTransport};
+pub use typed_dispatch::{GovernanceControlDomainProvider, Ring0GovernanceGate};

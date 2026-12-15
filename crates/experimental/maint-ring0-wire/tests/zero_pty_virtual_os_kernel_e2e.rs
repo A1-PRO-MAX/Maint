@@ -356,7 +356,6 @@ fn zero_pty_virtual_rust_os_kernel_full_mcp_ocap_e2e() {
     }));
 
     let mut session = SessionCapabilities {
-        session_id: "ai-agent-session-01".to_owned(),
         principal: PrincipalContext {
             principal_id: "agent-orchestrator".to_owned(),
             kind: PrincipalKind::AiAgentMcp,
@@ -364,7 +363,7 @@ fn zero_pty_virtual_rust_os_kernel_full_mcp_ocap_e2e() {
             delegated_from: None,
             delegation_depth: 0,
         },
-        ..Default::default()
+        ..SessionCapabilities::privileged_bootstrap("ai-agent-session-01")
     };
     let mut ring = RingBufferKernelTransport::new(4);
 
@@ -515,21 +514,60 @@ fn zero_pty_virtual_rust_os_kernel_full_mcp_ocap_e2e() {
         router.poll_once(&mut ring, &mut session, &policy, &ledger, &clock),
         Ok(true)
     );
-    assert!(matches!(
-        ring.client_recv(),
-        Some(KernelWireFrame::ElicitationRequest { ref id, .. }) if id == "elic-kill-42"
-    ));
+    let elic_req = ring.client_recv();
+    let (args_sha_hex, nonce_hex) = match elic_req {
+        Some(KernelWireFrame::ElicitationRequest {
+            ref id,
+            ref requested_schema,
+            ..
+        }) if id == "elic-kill-42" => (
+            requested_schema
+                .pointer("/properties/argsSha256/const")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned(),
+            requested_schema
+                .pointer("/properties/confirmNonce/const")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned(),
+        ),
+        other => {
+            assert!(other.is_some(), "expected ElicitationRequest frame");
+            return;
+        }
+    };
+    assert_eq!(args_sha_hex.len(), 64);
+    assert_eq!(nonce_hex.len(), 32);
     assert!(matches!(
         ring.client_recv(),
         Some(KernelWireFrame::Response { error: Some(ref e), .. }) if e.code == -32003
     ));
 
-    // Client sends ElicitationResponse::Accept, then retries proc.kill
+    // BUG-1 regression: blind-Enter Accept without matching confirmNonce/argsSha256 MUST fail!
     assert!(
         ring.client_send(KernelWireFrame::ElicitationResponse {
             id: "elic-kill-42".to_owned(),
             decision: ElicitationDecision::Accept,
             content: Some(json!({ "confirm": true })),
+        })
+        .is_ok()
+    );
+    assert_eq!(
+        router.poll_once(&mut ring, &mut session, &policy, &ledger, &clock),
+        Ok(true)
+    );
+
+    // Proper cryptographically bound ElicitationResponse::Accept succeeds!
+    assert!(
+        ring.client_send(KernelWireFrame::ElicitationResponse {
+            id: "elic-kill-42".to_owned(),
+            decision: ElicitationDecision::Accept,
+            content: Some(json!({
+                "confirm": true,
+                "argsSha256": args_sha_hex,
+                "confirmNonce": nonce_hex
+            })),
         })
         .is_ok()
     );
@@ -563,6 +601,62 @@ fn zero_pty_virtual_rust_os_kernel_full_mcp_ocap_e2e() {
         Some(KernelWireFrame::Response { result: Some(ref r), error: None, .. })
         if r.pointer("/structuredContent/killed").and_then(Value::as_bool) == Some(true)
     ));
+
+    // BUG-1 replay regression: reusing consumed `elic-kill-42` MUST require fresh elicitation!
+    assert!(
+        ring.client_send(KernelWireFrame::Request {
+            id: "6b".to_owned(),
+            method: "tools/call".to_owned(),
+            params: json!({
+                "name": "proc.kill",
+                "arguments": {
+                    "pid": 42,
+                    "targetUri": "kern://proc/42",
+                    "dryRun": false,
+                    "approve": true,
+                    "elicitationId": "elic-kill-42"
+                }
+            }),
+        })
+        .is_ok()
+    );
+    assert_eq!(
+        router.poll_once(&mut ring, &mut session, &policy, &ledger, &clock),
+        Ok(true)
+    );
+    let _ = ring.client_recv(); // fresh ElicitationRequest
+    assert!(matches!(
+        ring.client_recv(),
+        Some(KernelWireFrame::Response { error: Some(ref e), .. }) if e.code == -32003
+    ));
+
+    // BUG-1 downgrade regression: supports_elicitation=false MUST fail closed on requires_elicitation tool!
+    session.supports_elicitation = false;
+    assert!(
+        ring.client_send(KernelWireFrame::Request {
+            id: "6c".to_owned(),
+            method: "tools/call".to_owned(),
+            params: json!({
+                "name": "proc.kill",
+                "arguments": {
+                    "pid": 42,
+                    "targetUri": "kern://proc/42",
+                    "dryRun": false,
+                    "approve": true
+                }
+            }),
+        })
+        .is_ok()
+    );
+    assert_eq!(
+        router.poll_once(&mut ring, &mut session, &policy, &ledger, &clock),
+        Ok(true)
+    );
+    assert!(matches!(
+        ring.client_recv(),
+        Some(KernelWireFrame::Response { error: Some(ref e), .. }) if e.code == -32001
+    ));
+    session.supports_elicitation = true;
 
     // 6. Zero-copy CapHandle allocation + monotonic rights attenuation (drop WRITE!)
     assert!(

@@ -18,6 +18,8 @@ use crate::frame::ResourcePayload;
 
 /// Maximum cross-domain routing hops permitted for a single event chain (prevents feedback storms).
 pub const MAX_PLUMB_HOPS: u8 = 4;
+/// Bounded maximum plumber routing rules preventing unbounded Ring 0/1 memory growth.
+pub const MAX_PLUMB_RULES: usize = 128;
 
 /// Typed inter-domain event message routed by [`McpPlumberRouter`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,6 +76,8 @@ pub struct PlumbRule {
     pub target_domain: String,
     pub target_tool_or_ctl: String,
     pub required_tier: ExposureTier,
+    #[serde(default)]
+    pub destructive: bool,
     pub max_budget: BlastRadiusBudget,
 }
 
@@ -86,8 +90,19 @@ impl PlumbRule {
         if self.src_domain_glob == "*" {
             return true;
         }
+        if let Some(prefix) = self.src_domain_glob.strip_suffix(".*") {
+            return msg.src_domain == prefix
+                || msg
+                    .src_domain
+                    .strip_prefix(prefix)
+                    .is_some_and(|rest| rest.starts_with('.'));
+        }
         if let Some(prefix) = self.src_domain_glob.strip_suffix('*') {
-            return msg.src_domain.starts_with(prefix);
+            return msg.src_domain == prefix
+                || msg
+                    .src_domain
+                    .strip_prefix(prefix)
+                    .is_some_and(|rest| rest.starts_with('.'));
         }
         self.src_domain_glob == msg.src_domain
     }
@@ -144,8 +159,13 @@ impl McpPlumberRouter {
         }
     }
 
-    pub fn add_rule(&mut self, rule: PlumbRule) {
+    /// Register a routing rule (bounded by `MAX_PLUMB_RULES`). Returns `false` if full.
+    pub fn add_rule(&mut self, rule: PlumbRule) -> bool {
+        if self.rules.len() >= MAX_PLUMB_RULES {
+            return false;
+        }
         self.rules.push(rule);
+        true
     }
 
     #[must_use]
@@ -159,11 +179,13 @@ impl McpPlumberRouter {
         self.rules.iter().filter(|r| r.matches(msg)).collect()
     }
 
-    /// Route `msg` against all matching rules, enforcing `hop_count < MAX_PLUMB_HOPS` and
-    /// minting a `KernelService` linear [`KernelPermit`] for every mutating target rule.
-    pub fn route(
+    /// Route `msg` against all matching rules with an explicit outer `max_allowed_tier` ceiling
+    /// (preventing plumber rules from self-escalating beyond caller/kernel tier limits) and
+    /// two-phase policy pre-validation (preventing leaked permits on partial failure).
+    pub fn route_with_ceiling(
         &mut self,
         msg: &PlumbMessage,
+        max_allowed_tier: ExposureTier,
         policy: &dyn KernelPolicyPort,
         ledger: &dyn GovernanceLedgerPort,
         clock: &dyn MonotonicClockPort,
@@ -181,6 +203,38 @@ impl McpPlumberRouter {
             .filter(|r| r.matches(msg))
             .cloned()
             .collect();
+
+        // Phase 1 pre-check: reject tier/policy violations BEFORE minting any linear permits
+        // so partial multi-rule failures never drop an already-minted ALLOW receipt.
+        for rule in &matched {
+            if rule.required_tier > max_allowed_tier {
+                return Err(PlumbError::GovernanceDenied {
+                    rule_id: rule.rule_id.clone(),
+                    reason: format!(
+                        "plumber rule requires tier {} exceeding ceiling {}",
+                        rule.required_tier.as_str(),
+                        max_allowed_tier.as_str()
+                    ),
+                });
+            }
+            if rule.required_tier != ExposureTier::T0ReadOnly {
+                if let Err(d) = policy.require_mutation_safelist() {
+                    return Err(PlumbError::GovernanceDenied {
+                        rule_id: rule.rule_id.clone(),
+                        reason: format!("{d}"),
+                    });
+                }
+                if let Err(d) =
+                    policy.check_target_allowed(&rule.target_tool_or_ctl, rule.destructive)
+                {
+                    return Err(PlumbError::GovernanceDenied {
+                        rule_id: rule.rule_id.clone(),
+                        reason: format!("{d}"),
+                    });
+                }
+            }
+        }
+
         let mut deliveries = Vec::with_capacity(matched.len());
         for rule in matched {
             let canonical = format!(
@@ -199,7 +253,7 @@ impl McpPlumberRouter {
                     trace_id: &msg.src_domain,
                     action_name: &rule.target_tool_or_ctl,
                     required_tier: rule.required_tier,
-                    session_max_tier: rule.required_tier,
+                    session_max_tier: max_allowed_tier,
                     req_flags: ApprovalFlags {
                         dry_run: false,
                         approve: true,
@@ -209,7 +263,7 @@ impl McpPlumberRouter {
                         approve: true,
                     },
                     target_uris: &target_uris,
-                    destructive: false,
+                    destructive: rule.destructive,
                     requires_safelist: true,
                 };
                 let meta = OcapRequestMeta {
@@ -225,6 +279,11 @@ impl McpPlumberRouter {
                     precondition_etag: None,
                     actual_etag: None,
                     estimated_bytes: 0,
+                    estimated_deletes: usize::from(rule.destructive),
+                    requested_subprocesses: 0,
+                    enforce_zero_pty: true,
+                    allow_empty_targets: false,
+                    cap_binding: None,
                     permit_ttl_secs: Some(30),
                 };
                 let p = KernelGovernancePdp::authorize(policy, ledger, clock, &gov_req, &meta)
@@ -246,5 +305,16 @@ impl McpPlumberRouter {
             });
         }
         Ok(deliveries)
+    }
+
+    /// Route `msg` bounded to at most `T1Reversible` (never auto-approves `T2Elevated` rules).
+    pub fn route(
+        &mut self,
+        msg: &PlumbMessage,
+        policy: &dyn KernelPolicyPort,
+        ledger: &dyn GovernanceLedgerPort,
+        clock: &dyn MonotonicClockPort,
+    ) -> Result<Vec<PlumbDelivery>, PlumbError> {
+        self.route_with_ceiling(msg, ExposureTier::T1Reversible, policy, ledger, clock)
     }
 }

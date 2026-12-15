@@ -325,6 +325,8 @@ fn plan9_namespace_rfork_synthetic_ctl_and_subscriptions_enforce_zero_ambient_au
     // 6. Parent writes synthetic `/ctl` with linear KernelPermit -> updates state + appends ledger!
     let mut parent_sess = SessionCapabilities {
         session_id: "parent-admin".to_owned(),
+        max_tier: ExposureTier::T2Elevated,
+        session_approved: true,
         principal: PrincipalContext {
             principal_id: "agent:kernel-admin".to_owned(),
             kind: PrincipalKind::AiAgentMcp,
@@ -412,8 +414,8 @@ fn cap_table_walk_cascading_clunk_and_u32_max_zero_aba_retirement() {
     );
 
     // Exhaustion boundary at u32::MAX permanently retires slot (zero ABA wrap!).
-    let mut tiny = CapTable::with_capacity(1);
-    let h = tiny
+    let mut tiny = CapTable::with_initial_generation(1, u32::MAX);
+    let maxed = tiny
         .mint_root(
             0x2000,
             64,
@@ -423,10 +425,6 @@ fn cap_table_walk_cascading_clunk_and_u32_max_zero_aba_retirement() {
             CAP_KIND_FID_9P,
             "application/json",
         )
-        .ok();
-    let Some(h) = h else { return };
-    let maxed = tiny
-        .set_slot_generation_for_exhaustion_check(h.id, u32::MAX)
         .ok();
     let Some(maxed) = maxed else { return };
     assert_eq!(tiny.clunk(maxed.id), Ok(1));
@@ -462,6 +460,7 @@ fn plumber_routes_with_kernel_service_permit_and_blocks_hop_storms() {
         target_domain: "kern.proc".to_owned(),
         target_tool_or_ctl: "kern.proc://bg/ctl".to_owned(),
         required_tier: ExposureTier::T1Reversible,
+        destructive: false,
         max_budget: BlastRadiusBudget::zero_pty_bounded(4, 1024, 4),
     });
 
