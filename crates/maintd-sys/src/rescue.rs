@@ -15,7 +15,7 @@ use maint_win32::{
 use std::path::Path;
 use std::time::Instant;
 
-pub(crate) fn maybe_handle_sys_tz_sync(main_dir: &Path, out_dir: &Path, svc_log: &Path) -> bool {
+pub fn maybe_handle_sys_tz_sync(main_dir: &Path, out_dir: &Path, svc_log: &Path) -> bool {
     let req_path = out_dir.join(maint_core::config::catalog::REL_TZ_SYNC_REQUEST);
     let Some(mut req) = read_tz_sync_request(&req_path) else {
         return false;
@@ -58,7 +58,7 @@ pub(crate) fn maybe_handle_sys_tz_sync(main_dir: &Path, out_dir: &Path, svc_log:
     true
 }
 
-pub(crate) fn maybe_handle_standby_rescue(
+pub fn maybe_handle_standby_rescue(
     policy: &Policy,
     main_dir: &Path,
     svc_log: &Path,
@@ -135,7 +135,7 @@ pub(crate) fn maybe_handle_standby_rescue(
     }
 }
 
-pub(crate) fn cleanup_wsl_portproxy_for_setup(
+pub fn cleanup_wsl_portproxy_for_setup(
     network: &maint_core::config::NetworkConfig,
     sup: &maint_core::config::SupervisorPolicyCfg,
     svc_log: &Path,
@@ -157,40 +157,5 @@ pub(crate) fn cleanup_wsl_portproxy_for_setup(
             "INFO",
             &format!("[PORTPROXY_CLEANUP] listenPort={wsl_port} ok={ok}"),
         );
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn sys_tz_sync_and_portproxy_cleanup_skip_when_absent_or_already_applied() {
-        let Ok(tmp) = tempfile::tempdir() else {
-            return;
-        };
-        let svc_log = tmp.path().join("service.log");
-        assert!(!maybe_handle_sys_tz_sync(tmp.path(), tmp.path(), &svc_log));
-
-        let req_p = tmp
-            .path()
-            .join(maint_core::config::catalog::REL_TZ_SYNC_REQUEST);
-        if let Some(parent) = req_p.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        let _ = std::fs::write(
-            &req_p,
-            r#"{"targetWinTz":"Tokyo Standard Time","targetIana":"Asia/Tokyo","reason":"test","appliedUtc":"2026-12-12T00:00:00Z"}"#,
-        );
-        assert!(!maybe_handle_sys_tz_sync(tmp.path(), tmp.path(), &svc_log));
-
-        let mut net = maint_core::config::NetworkConfig::default();
-        net.ports.bridges.wsl_port_proxy = None;
-        cleanup_wsl_portproxy_for_setup(
-            &net,
-            &maint_core::config::SupervisorPolicyCfg::default(),
-            &svc_log,
-        );
-        assert!(!svc_log.exists());
     }
 }

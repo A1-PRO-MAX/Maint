@@ -294,25 +294,3 @@ pub const OPEN_BUS_ROUTES: [OpenBusRouteSpec; 29] = [
         summary: "Compiled network stack rules and LKG shadow diagnostics",
     },
 ];
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::collections::BTreeSet;
-
-    #[test]
-    fn open_bus_routes_and_cloud_events_are_unique() {
-        let keys: BTreeSet<&str> = OPEN_BUS_ROUTES.iter().map(|r| r.key).collect();
-        let method_paths: BTreeSet<(&str, &str)> =
-            OPEN_BUS_ROUTES.iter().map(|r| (r.method, r.path)).collect();
-        assert_eq!(keys.len(), OPEN_BUS_ROUTES.len());
-        assert_eq!(method_paths.len(), OPEN_BUS_ROUTES.len());
-        assert!(OPEN_BUS_CLOUD_EVENT_TYPES.contains(&"dev.maint.telemetry.overrun.v1"));
-        assert!(OPEN_BUS_PROTOCOLS.contains(&"mcp/2025-11-25"));
-        assert!(OPEN_BUS_PROTOCOLS.contains(&"mcp/2026-07-28"));
-        assert_eq!(
-            OPEN_BUS_DISCOVERY_MCP_RESOURCES.as_slice(),
-            crate::canonical_open_bus_resource_uris().as_slice()
-        );
-    }
-}

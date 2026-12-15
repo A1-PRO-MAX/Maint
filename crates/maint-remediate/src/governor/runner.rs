@@ -1209,18 +1209,3 @@ pub fn run_runtime_governor(opts: &GovernorOpts<'_>) -> Result<GovernorTickRepor
 pub fn in_boot_spike_window(boot_spike_window_min: f64, uptime_min: f64) -> bool {
     boot_spike_window_min > 0.0 && uptime_min >= 0.0 && uptime_min <= boot_spike_window_min
 }
-
-#[cfg(test)]
-mod tests {
-    use super::in_boot_spike_window;
-
-    #[test]
-    fn boot_spike_window_respects_lower_upper_and_disabled_bounds() {
-        assert!(in_boot_spike_window(15.0, 0.0));
-        assert!(in_boot_spike_window(15.0, 14.99));
-        assert!(in_boot_spike_window(15.0, 15.0));
-        assert!(!in_boot_spike_window(15.0, 15.01));
-        assert!(!in_boot_spike_window(0.0, 5.0));
-        assert!(!in_boot_spike_window(15.0, -0.1));
-    }
-}

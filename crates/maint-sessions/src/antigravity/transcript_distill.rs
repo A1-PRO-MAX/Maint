@@ -112,7 +112,7 @@ struct AgTranscriptLine<'a> {
     tool_calls: Option<Vec<Option<AgToolCall<'a>>>>,
 }
 
-pub(super) struct TranscriptDistillInput<'a> {
+pub struct TranscriptDistillInput<'a> {
     pub agent_name: &'a str,
     pub uid: &'a str,
     pub is_sub: bool,
@@ -134,7 +134,7 @@ pub(super) struct TranscriptDistillInput<'a> {
     pub wire_map: Option<&'a maint_core::config::session_cfg::ProtobufWireMapSpec>,
 }
 
-pub(super) struct TranscriptDistillResult {
+pub struct TranscriptDistillResult {
     pub signal_score: u32,
     pub kind_hint: String,
     pub ws_canonical: String,
@@ -384,7 +384,7 @@ fn collect_pb_utf8_snippets(blob: &[u8], out: &mut Vec<String>, depth: usize) {
 }
 
 /// Fallback Dialogue-V3 distiller reading SQLite `steps` when `transcript.jsonl` / `transcript_full.jsonl` are absent.
-pub(super) fn distill_antigravity_db_fallback(
+pub fn distill_antigravity_db_fallback(
     db_path: &Path,
     inp: TranscriptDistillInput<'_>,
 ) -> Option<TranscriptDistillResult> {
@@ -579,7 +579,7 @@ fn strip_cli_wrapper_prefixes(cmd: &str, prefixes: &[&str]) -> String {
     t.to_owned()
 }
 
-fn extract_tool_call_artifacts(
+pub fn extract_tool_call_artifacts(
     name: &str,
     args_opt: Option<&Value>,
     paths_out: &mut Vec<String>,
@@ -672,121 +672,6 @@ fn extract_tool_call_artifacts(
                     }
                 }
             }
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn extract_tool_call_artifacts_unpacks_agy_fast_and_strips_rtk_prefix() {
-        let mut paths = Vec::new();
-        let mut cmds = Vec::new();
-
-        let apply_args = serde_json::json!({
-            "cwd": "R:/CODE/pc-maintenance-rs",
-            "edits": [
-                { "path": "crates/maint-core/src/lib.rs" },
-                { "path": "crates/maint-cli/src/main.rs" }
-            ],
-            "verify": "rtk err cargo test --workspace"
-        });
-        extract_tool_call_artifacts(
-            "mcp_agy-fast_fast_apply_edits",
-            Some(&apply_args),
-            &mut paths,
-            &mut cmds,
-        );
-
-        let check_args = serde_json::json!({
-            "commands": [
-                { "name": "clippy", "command": "rtk cargo clippy" },
-                { "name": "gate", "command": "npm run review:gate" }
-            ]
-        });
-        extract_tool_call_artifacts(
-            "mcp_agy-fast_fast_run_checks",
-            Some(&check_args),
-            &mut paths,
-            &mut cmds,
-        );
-
-        assert!(paths.iter().any(|p| p.contains("maint-core/src/lib.rs")));
-        assert!(paths.iter().any(|p| p.contains("maint-cli/src/main.rs")));
-        assert!(cmds.iter().any(|c| c == "cargo test --workspace"));
-        assert!(cmds.iter().any(|c| c == "cargo clippy"));
-        assert!(cmds.iter().any(|c| c == "npm run review:gate"));
-    }
-
-    #[test]
-    fn distill_antigravity_db_fallback_extracts_steps_without_transcript() {
-        let Ok(td) = tempfile::tempdir() else { return };
-        let db_path = td.path().join("db-only.db");
-        let distill_gz = td.path().join("distilled").join("db-only.json.gz");
-        let Ok(con) = rusqlite::Connection::open(&db_path) else {
-            return;
-        };
-        assert!(con
-            .execute_batch(
-                "CREATE TABLE steps(idx INTEGER, step_type INTEGER, status INTEGER, metadata BLOB, error_details BLOB, task_details BLOB, step_payload BLOB);"
-            )
-            .is_ok());
-        // Protobuf field 2 (len-delimited string): tag = (2 << 3) | 2 = 0x12
-        let msg = b"Fix WAL zero-byte lock blocking WOF in crates/maint-win32/src/wof.rs";
-        let mut pb = vec![0x12, msg.len() as u8];
-        pb.extend_from_slice(msg);
-        assert!(con
-            .execute(
-                "INSERT INTO steps(idx, step_type, status, metadata, error_details, task_details, step_payload) VALUES (1, 14, 1, NULL, NULL, NULL, ?1)",
-                rusqlite::params![pb],
-            )
-            .is_ok());
-        drop(con);
-
-        let db_m = AgyDbMetrics {
-            steps: 1,
-            ..Default::default()
-        };
-        let ws_norm = WorkspaceNormCfg::default();
-        let sub_meta = SubagentDescriptorMeta {
-            type_name: "research".to_owned(),
-            role_label: "DB Analyst".to_owned(),
-            state: "SUBAGENT_STATE_COMPLETED".to_owned(),
-            spawn_step_index: 12,
-        };
-        let res = distill_antigravity_db_fallback(
-            &db_path,
-            TranscriptDistillInput {
-                agent_name: "antigravity",
-                uid: "u-db-only",
-                is_sub: true,
-                eff_ts: 1_764_800_000.0,
-                tr_path: &td.path().join("missing-transcript.jsonl"),
-                distill_gz: &distill_gz,
-                db_m: &db_m,
-                sm_title: "Fix WAL zero-byte lock",
-                sm_parent_id: "root-parent-1",
-                sm_workspaces: &[r"R:\CODE\pc-maintenance-rs".to_owned()],
-                sm_step_count: 1,
-                eff_in_tok: 120,
-                eff_out_tok: 40,
-                eff_cache_tok: 800,
-                eff_reqs: 1,
-                noise_keywords: &[],
-                workspace_norm: &ws_norm,
-                subagent_meta: Some(&sub_meta),
-                wire_map: None,
-            },
-        );
-        assert!(res.is_some());
-        assert!(distill_gz.is_file());
-        if let Some(out) = res {
-            assert_eq!(out.digest.role, "subagent");
-            assert_eq!(out.digest.parent_id, "root-parent-1");
-            assert_eq!(out.digest.subagent_meta, Some(sub_meta));
-            assert!(!out.digest.dialogue.is_empty());
         }
     }
 }

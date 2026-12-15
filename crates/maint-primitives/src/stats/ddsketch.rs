@@ -4,8 +4,9 @@
 //! `BTreeMap<i32, u64>` positive/negative stores, exact zero bucket, observed `[min, max]` clamping,
 //! and lowest-magnitude bin collapsing to cap memory usage at `max_bins` while preserving tail accuracy.
 
+use super::no_std_math::{ceil_f64, floor_f64, ln_f64};
+use alloc::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 
 /// Default relative accuracy bound (1%).
 pub const DEFAULT_RELATIVE_ACCURACY: f64 = 0.01;
@@ -75,7 +76,7 @@ impl DdSketch {
             DEFAULT_RELATIVE_ACCURACY
         };
         let gamma = (1.0 + alpha) / (1.0 - alpha);
-        let inv_ln_gamma = 1.0 / gamma.ln();
+        let inv_ln_gamma = 1.0 / ln_f64(gamma);
         Self {
             relative_accuracy: alpha,
             gamma,
@@ -233,7 +234,7 @@ impl DdSketch {
             return self.max;
         }
 
-        let target_rank = (q * (self.count.saturating_sub(1) as f64)).floor() as u64;
+        let target_rank = floor_f64(q * (self.count.saturating_sub(1) as f64)) as u64;
         let mut cumulative: u64 = 0;
 
         // Negative values in ascending numerical order: larger magnitude index = more negative.
@@ -262,7 +263,7 @@ impl DdSketch {
 
     #[inline]
     fn key_for_positive(&self, positive: f64) -> i32 {
-        let raw = (positive.ln() * self.inv_ln_gamma).ceil();
+        let raw = ceil_f64(ln_f64(positive) * self.inv_ln_gamma);
         if !raw.is_finite() {
             return MAX_BIN_INDEX;
         }
@@ -302,96 +303,5 @@ fn collapse_lowest_bin(bins: &mut BTreeMap<i32, u64>) {
     if let Some(mut entry) = bins.first_entry() {
         let next_weight = entry.get_mut();
         *next_weight = next_weight.saturating_add(lowest_weight);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ddsketch_relative_error_stays_within_alpha_across_wide_dynamic_range() {
-        let alpha = 0.01;
-        let mut sketch = DdSketch::new(alpha);
-        let mut raw = Vec::with_capacity(10_000);
-        // Deterministic LCG spanning 6 orders of magnitude (log-like heavy tail).
-        let mut state: u64 = 0x5EED_CAFE_1234_5678;
-        for _ in 0..10_000 {
-            state = state
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
-            let u = ((state >> 11) as f64) / ((1u64 << 53) as f64);
-            let val = 10f64.powf(u * 6.0 - 1.0); // [0.1, 100_000.0]
-            sketch.add(val);
-            raw.push(val);
-        }
-        raw.sort_by(f64::total_cmp);
-
-        for q in [0.50, 0.90, 0.95, 0.99, 0.999] {
-            let idx = ((q * (raw.len() - 1) as f64).floor() as usize).min(raw.len() - 1);
-            let exact = raw[idx];
-            let est = sketch.quantile(q).unwrap_or(0.0);
-            let rel_err = (est - exact).abs() / exact.max(1e-12);
-            assert!(
-                rel_err <= alpha + 1e-6,
-                "q={q}: est={est}, exact={exact}, rel_err={rel_err} > alpha={alpha}"
-            );
-        }
-        assert_eq!(sketch.count(), 10_000);
-        assert_eq!(sketch.min(), raw.first().copied());
-        assert_eq!(sketch.max(), raw.last().copied());
-    }
-
-    #[test]
-    fn ddsketch_merge_is_exact_and_handles_negatives_zeros_and_non_finite() {
-        let mut combined = DdSketch::new(0.01);
-        let mut left = DdSketch::new(0.01);
-        let mut right = DdSketch::new(0.01);
-
-        for i in -200..=200 {
-            let v = f64::from(i) * 0.5;
-            combined.add(v);
-            if i % 2 == 0 {
-                left.add(v);
-            } else {
-                right.add(v);
-            }
-        }
-        // Non-finite samples must be silently ignored.
-        left.add(f64::NAN);
-        right.add(f64::INFINITY);
-        right.add(f64::NEG_INFINITY);
-
-        assert!(left.merge(&right).is_ok());
-        assert_eq!(left.count(), combined.count());
-        assert_eq!(left.min(), combined.min());
-        assert_eq!(left.max(), combined.max());
-        for q in [0.0, 0.1, 0.25, 0.5, 0.75, 0.9, 1.0] {
-            let lhs = left.quantile(q).unwrap_or(f64::NAN);
-            let rhs = combined.quantile(q).unwrap_or(f64::NAN);
-            assert!(
-                (lhs - rhs).abs() <= 1e-12,
-                "q={q}: left={lhs} vs combined={rhs}"
-            );
-        }
-
-        let mismatched = DdSketch::new(0.05);
-        assert!(left.merge(&mismatched).is_err());
-    }
-
-    #[test]
-    fn ddsketch_collapsing_respects_max_bins_and_preserves_upper_tail() {
-        let mut sketch = DdSketch::with_max_bins(0.01, 64);
-        let mut raw = Vec::new();
-        for i in 1..=2_000 {
-            let v = f64::from(i) * f64::from(i);
-            sketch.add(v);
-            raw.push(v);
-        }
-        assert!(sketch.bin_count() <= 64);
-        let exact_p99 = raw[1_979];
-        let est_p99 = sketch.quantile(0.99).unwrap_or(0.0);
-        let rel_err = (est_p99 - exact_p99).abs() / exact_p99;
-        assert!(rel_err <= 0.02, "collapsed p99 rel_err={rel_err}");
     }
 }

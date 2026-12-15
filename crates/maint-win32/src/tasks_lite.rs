@@ -449,20 +449,3 @@ pub fn run_scheduled_task(task_path: &str) -> Result<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn tasks_lite_batch_handles_empty_and_missing() {
-        let empty = query_tasks_batch(&[], false);
-        assert!(matches!(empty, Ok(ref v) if v.is_empty()));
-
-        let res = query_tasks_batch(&[r"\NonExistent-Maint-Lite-Test-99999"], false);
-        if let Ok(rows) = res {
-            assert_eq!(rows.len(), 1);
-            assert!(rows[0].is_none());
-        }
-    }
-}

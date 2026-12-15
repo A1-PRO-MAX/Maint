@@ -52,7 +52,8 @@ fn volume_drive_key(path: &Path) -> Option<String> {
     }
 }
 
-fn usn_covers_root_volume(root: &Path, dirty_prefixes: &[String]) -> bool {
+#[doc(hidden)]
+pub fn usn_covers_root_volume(root: &Path, dirty_prefixes: &[String]) -> bool {
     let Some(root_drv) = volume_drive_key(root) else {
         return false;
     };
@@ -61,7 +62,8 @@ fn usn_covers_root_volume(root: &Path, dirty_prefixes: &[String]) -> bool {
         .any(|raw| volume_drive_key(Path::new(raw.trim())).is_some_and(|drv| drv == root_drv))
 }
 
-fn can_reuse_clean_dev_bucket(
+#[doc(hidden)]
+pub fn can_reuse_clean_dev_bucket(
     bkt: &Path,
     cached_bytes: u64,
     soft_trim_cap_bytes: u64,
@@ -452,160 +454,4 @@ fn push_incremental_prune_candidate(
             "sidecarRef": format!("autogc-paths.json#{id}"),
         }),
     }));
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::autogc::scanners::{LiveCargoProject, resolve_bucket_workspace_hint};
-    use maint_core::FastHashSet;
-    use std::fs;
-
-    #[test]
-    fn resolve_bucket_prefers_enclosing_workspace_via_dep_info_and_majority_vote() {
-        let Ok(td) = tempfile::tempdir() else {
-            return;
-        };
-        let ws_root = td.path().join("pc-maintenance-rs");
-        let sub_root = ws_root.join("crates").join("maint-analytics");
-        let bucket = td.path().join("cargo-build").join("47").join("deadbeef");
-        let deps = bucket.join("debug").join("deps");
-        let fp = bucket.join("debug").join(".fingerprint");
-        if fs::create_dir_all(&ws_root).is_err()
-            || fs::create_dir_all(&sub_root).is_err()
-            || fs::create_dir_all(&deps).is_err()
-            || fs::create_dir_all(fp.join("maint_analytics-123")).is_err()
-            || fs::create_dir_all(fp.join("maint_core-456")).is_err()
-        {
-            return;
-        }
-        let dep_line = format!(
-            "{}: {} {}",
-            deps.join("maint.d").display(),
-            sub_root.join("src").join("lib.rs").display(),
-            ws_root.join("Cargo.toml").display()
-        );
-        if fs::write(deps.join("maint.d"), dep_line).is_err() {
-            return;
-        }
-        let projs = vec![
-            LiveCargoProject {
-                pkg_name: "maint-analytics".to_owned(),
-                root_dir: sub_root.clone(),
-                norm_root_lower: maint_core::config::normalize_win_path(&sub_root)
-                    .to_ascii_lowercase(),
-                is_workspace: false,
-                member_crates: FastHashSet::from_iter([
-                    "maint-analytics".to_owned(),
-                    "maint_analytics".to_owned(),
-                ]),
-                member_subpaths: Vec::new(),
-            },
-            LiveCargoProject {
-                pkg_name: "pc-maintenance-rs".to_owned(),
-                root_dir: ws_root.clone(),
-                norm_root_lower: maint_core::config::normalize_win_path(&ws_root)
-                    .to_ascii_lowercase(),
-                is_workspace: true,
-                member_crates: FastHashSet::from_iter([
-                    "maint-analytics".to_owned(),
-                    "maint_analytics".to_owned(),
-                    "maint_core".to_owned(),
-                ]),
-                member_subpaths: Vec::new(),
-            },
-        ];
-        let matched = resolve_bucket_workspace_hint(&bucket, &projs, None);
-        assert_eq!(
-            matched.as_ref().map(|(n, _)| n.as_str()),
-            Some("pc-maintenance-rs")
-        );
-    }
-
-    #[test]
-    fn discover_monorepo_nested_cargo_workspace_and_relative_dep_attribution() {
-        let Ok(td) = tempfile::tempdir() else {
-            return;
-        };
-        let code_root = td.path().join("CODE");
-        let monorepo = code_root.join("vscode-extensions");
-        let ws_root = monorepo.join("fractal-git");
-        let member = ws_root.join("crates").join("fg-algorithms");
-        if fs::create_dir_all(&member).is_err() {
-            return;
-        }
-        if fs::write(monorepo.join("package.json"), "{}").is_err()
-            || fs::write(
-                ws_root.join("Cargo.toml"),
-                "[workspace]\nmembers = [\"crates/fg-algorithms\"]\n",
-            )
-            .is_err()
-            || fs::write(
-                member.join("Cargo.toml"),
-                "[package]\nname = \"fg-algorithms\"\nversion = \"0.1.0\"\n",
-            )
-            .is_err()
-        {
-            return;
-        }
-        let pol = Policy {
-            code_roots: vec![code_root.display().to_string()],
-            ..Default::default()
-        };
-        let live = discover_live_cargo_projects(&pol, td.path());
-        assert!(
-            live.iter()
-                .any(|p| p.pkg_name == "fractal-git" && p.is_workspace),
-            "expected nested workspace inside package.json monorepo: {live:?}"
-        );
-
-        let bkt = td.path().join("cargo-build").join("ca").join("8801e1d4");
-        let deps = bkt.join("debug").join("deps");
-        if fs::create_dir_all(&deps).is_err() {
-            return;
-        }
-        // First 8 alphabetical build_script_*.d point to external registry; relative crate .d appears alongside.
-        for i in 0..8usize {
-            let _ = fs::write(
-                deps.join(format!("build_script_build-{i:02}.d")),
-                r"target\build.d: C:\Users\demo\.cargo\registry\src\a\build.rs",
-            );
-        }
-        let _ = fs::write(
-            deps.join("corrected_date_index.d"),
-            r"R:/cargo-build/deps/corrected_date_index.d: crates\fg-algorithms\tests\unit.rs",
-        );
-        let matched = resolve_bucket_workspace_hint(&bkt, &live, None);
-        assert_eq!(
-            matched.as_ref().map(|(n, _)| n.as_str()),
-            Some("fractal-git")
-        );
-    }
-
-    #[test]
-    fn cross_volume_usn_blindspot_never_skips_refs_dev_drive_buckets() {
-        let c_dirty = vec![r"C:\Users\demo\AppData\Local\Temp\pkg".to_owned()];
-        assert!(!usn_covers_root_volume(
-            Path::new(r"R:\cargo-build"),
-            &c_dirty
-        ));
-        assert!(usn_covers_root_volume(
-            Path::new(r"C:\cargo-build"),
-            &c_dirty
-        ));
-        let r_dirty = vec![r"R:\cargo-build\47\c1462c5cad47e9\debug".to_owned()];
-        assert!(usn_covers_root_volume(
-            Path::new(r"R:\cargo-build"),
-            &r_dirty
-        ));
-
-        let bkt = Path::new(r"R:\cargo-build\47\c1462c5cad47e9");
-        let empty_cache = maint_observe::scan_zones::ZoneAutoGcCacheEntry::default();
-        assert!(!can_reuse_clean_dev_bucket(
-            bkt,
-            79 * BYTES_PER_GIB_U64,
-            4096 * BYTES_PER_MIB_U64,
-            &empty_cache,
-        ));
-    }
 }

@@ -3,6 +3,8 @@
 //! Eliminates scattered ad-hoc `.clamp(min, max)` calls and duplicated default/validation magic
 //! numbers across configuration schemas, query APIs, and daemon schedulers.
 
+use alloc::borrow::ToOwned;
+use alloc::string::String;
 use serde::{Deserialize, Deserializer, Serialize};
 
 /// Compile-time bounded `u32` guaranteed to lie within `[MIN, MAX]`.
@@ -44,7 +46,7 @@ impl<const MIN: u32, const MAX: u32> BoundedU32<MIN, MAX> {
 }
 
 impl<'de, const MIN: u32, const MAX: u32> Deserialize<'de> for BoundedU32<MIN, MAX> {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> core::result::Result<Self, D::Error> {
         let raw = u32::deserialize(deserializer)?;
         Ok(Self::new_clamped(raw))
     }
@@ -89,7 +91,7 @@ impl<const MIN: u64, const MAX: u64> BoundedU64<MIN, MAX> {
 }
 
 impl<'de, const MIN: u64, const MAX: u64> Deserialize<'de> for BoundedU64<MIN, MAX> {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> core::result::Result<Self, D::Error> {
         let raw = u64::deserialize(deserializer)?;
         Ok(Self::new_clamped(raw))
     }
@@ -134,7 +136,7 @@ impl<const MIN: usize, const MAX: usize> BoundedUsize<MIN, MAX> {
 }
 
 impl<'de, const MIN: usize, const MAX: usize> Deserialize<'de> for BoundedUsize<MIN, MAX> {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> core::result::Result<Self, D::Error> {
         let raw = usize::deserialize(deserializer)?;
         Ok(Self::new_clamped(raw))
     }
@@ -179,7 +181,7 @@ impl<const MIN: i64, const MAX: i64> BoundedI64<MIN, MAX> {
 }
 
 impl<'de, const MIN: i64, const MAX: i64> Deserialize<'de> for BoundedI64<MIN, MAX> {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> core::result::Result<Self, D::Error> {
         let raw = i64::deserialize(deserializer)?;
         Ok(Self::new_clamped(raw))
     }
@@ -468,7 +470,7 @@ impl Serialize for OptF32 {
     fn serialize<S: serde::Serializer>(
         &self,
         serializer: S,
-    ) -> std::result::Result<S::Ok, S::Error> {
+    ) -> core::result::Result<S::Ok, S::Error> {
         match self.get() {
             Some(v) => serializer.serialize_some(&v),
             None => serializer.serialize_none(),
@@ -477,7 +479,7 @@ impl Serialize for OptF32 {
 }
 
 impl<'de> Deserialize<'de> for OptF32 {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> core::result::Result<Self, D::Error> {
         let raw = Option::<f64>::deserialize(deserializer)?;
         Ok(Self::from_opt(raw))
     }
@@ -499,51 +501,5 @@ impl NonEmptyTrimmed {
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn bounded_primitives_clamp_and_validate_deterministically() {
-        type Workers = BoundedUsize<1, 8>;
-        assert_eq!(Workers::new_clamped(0).get(), 1);
-        assert_eq!(Workers::new_clamped(64).get(), 8);
-        assert_eq!(Workers::try_new(4).map(Workers::get), Some(4));
-        assert!(Workers::try_new(9).is_none());
-
-        let parsed: Workers = serde_json::from_str("999").unwrap_or(Workers::new_clamped(1));
-        assert_eq!(parsed.get(), 8);
-
-        let r_u64 = BoundRangeU64::new(15, 3600, 120);
-        assert_eq!(r_u64.resolve(0), 120);
-        assert_eq!(r_u64.resolve(3), 15);
-        assert_eq!(r_u64.resolve(9999), 3600);
-
-        let r_f64 = BoundRangeF64::new(0.05, 3650.0, 7.0);
-        assert_eq!(r_f64.resolve(f64::NAN), 7.0);
-        assert_eq!(r_f64.resolve(0.0), 7.0);
-        assert_eq!(r_f64.resolve(0.01), 0.05);
-        assert_eq!(r_f64.resolve(99_999.0), 3650.0);
-
-        assert!(NonEmptyTrimmed::try_new("   ").is_none());
-        assert_eq!(
-            NonEmptyTrimmed::try_new("  abc ")
-                .as_ref()
-                .map(NonEmptyTrimmed::as_str),
-            Some("abc")
-        );
-
-        assert_eq!(std::mem::size_of::<OptF32>(), 4);
-        assert!(OptF32::NONE.is_none());
-        assert_eq!(OptF32::from_opt(Some(f64::NAN)), OptF32::NONE);
-        assert_eq!(OptF32::from_opt(Some(12.5)).get(), Some(12.5));
-        let ser_none = serde_json::to_string(&OptF32::NONE).unwrap_or_default();
-        assert_eq!(ser_none, "null");
-        let ser_val = serde_json::to_string(&OptF32::from_opt(Some(3.5))).unwrap_or_default();
-        let back: OptF32 = serde_json::from_str(&ser_val).unwrap_or_default();
-        assert_eq!(back.get(), Some(3.5));
     }
 }

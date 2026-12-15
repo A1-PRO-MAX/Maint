@@ -662,13 +662,11 @@ pub fn run_git_preflight(
                 ],
             ),
             (
-                "cargo-clippy-cli-profiling",
+                "cargo-clippy-prof",
                 vec![
                     "clippy",
                     "-p",
-                    "maint-cli",
-                    "--features",
-                    "dhat-heap,trace-chrome",
+                    "maint-prof",
                     "--all-targets",
                     "--",
                     "-D",
@@ -774,14 +772,7 @@ pub fn run_git_preflight(
             &root,
             "cargo-nextest",
             "cargo",
-            &[
-                "nextest",
-                "run",
-                "--workspace",
-                "--features",
-                "maint-core/testing,maint-cli/testing",
-                "--no-fail-fast",
-            ],
+            &["nextest", "run", "--workspace", "--no-fail-fast"],
             disable_inc,
         )?);
         checks.push(run_step_cmd_with_sccache(
@@ -868,13 +859,7 @@ pub fn run_git_preflight(
             &root,
             "cargo-test-workspace",
             "cargo",
-            &[
-                "test",
-                "--workspace",
-                "--features",
-                "maint-core/testing,maint-cli/testing",
-                "--no-fail-fast",
-            ],
+            &["test", "--workspace", "--no-fail-fast"],
             disable_inc,
         )?);
     }

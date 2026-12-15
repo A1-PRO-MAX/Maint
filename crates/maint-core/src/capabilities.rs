@@ -534,23 +534,3 @@ impl NetworkManagementDisclosure {
         self.discovered_listeners.clone()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parse_wslconfig_settings_extracts_reclaim_and_sparse_flags() {
-        let raw = "\
-# global WSL settings
-[wsl2]
-memory=12GB
-[experimental]
-autoMemoryReclaim=gradual # reclaim idle page cache
-sparseVhd = true
-";
-        let (reclaim, sparse) = parse_wslconfig_settings(raw);
-        assert_eq!(reclaim.as_deref(), Some("gradual"));
-        assert_eq!(sparse, Some(true));
-    }
-}

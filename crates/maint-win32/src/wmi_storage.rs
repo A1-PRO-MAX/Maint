@@ -904,30 +904,3 @@ pub fn query_mmagent_status() -> Option<MmAgentStatus> {
         max_operation_api_files: get_prop_i64(&inst, "MaxOperationAPIFiles", 0).max(0) as u64,
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn wmi_readonly_volume_and_mmagent_queries_execute_safely() {
-        let vols = query_volumes_devdrive_info();
-        assert!(!vols.is_empty());
-        let _mm = query_mmagent_status();
-    }
-
-    #[test]
-    fn mp_preference_exclusion_sentinel_returns_none_not_fake_zero_or_one() {
-        let masked = vec!["N/A: Must be an administrator to view exclusions".to_owned()];
-        assert_eq!(parse_mp_preference_exclusion_items(&masked), None);
-        assert_eq!(parse_mp_preference_exclusion_items(&[]), Some(0));
-        assert_eq!(
-            parse_mp_preference_exclusion_items(&[
-                r"C:\Maintenance".to_owned(),
-                "   ".to_owned(),
-                r"R:\cargo-build".to_owned()
-            ]),
-            Some(2)
-        );
-    }
-}

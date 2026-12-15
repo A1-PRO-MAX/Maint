@@ -453,7 +453,8 @@ impl LzxCompressSummary {
     }
 }
 
-fn compressed_file_size(path: &Path) -> u64 {
+#[doc(hidden)]
+pub fn compressed_file_size(path: &Path) -> u64 {
     crate::filesystem_ntfs::get_physical_file_size(path)
         .unwrap_or_else(|| std::fs::metadata(path).map_or(0, |m| m.len()))
 }
@@ -1083,126 +1084,4 @@ pub fn compress_tree_wof_with_skip_extensions(
         &sink,
     );
     sink.out.into_inner().unwrap_or_default()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::filesystem_ntfs::is_ntfs_or_wof_compressed;
-
-    #[test]
-    fn compress_file_wof_handles_compressible_file_and_missing_path() {
-        let dir = std::env::temp_dir().join(format!("maint_wof_test_{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&dir);
-        let target = dir.join("compressible.txt");
-        let payload = vec![b'A'; 64 * 1024];
-        assert!(std::fs::write(&target, payload).is_ok());
-
-        let res = compress_file_wof(&target, WofAlgorithm::Lzx, None);
-        assert!(res.is_ok(), "unexpected error: {res:?}");
-        if let Some((fs, _flags)) = query_volume_fs_flags_by_handle(&target)
-            && fs.eq_ignore_ascii_case("NTFS")
-        {
-            assert!(res.as_ref().is_ok_and(|o| o.compressed));
-            assert!(compressed_file_size(&target) < 64 * 1024);
-        }
-
-        let missing = dir.join("does_not_exist.bin");
-        assert!(compress_file_wof(&missing, WofAlgorithm::Lzx, None).is_err());
-        assert!(should_skip_lzx_file(
-            &dir.join("photo.png"),
-            128 * 1024,
-            0,
-            DEFAULT_LZX_MIN_BYTES
-        ));
-        assert!(should_skip_lzx_file(
-            &dir.join("tiny.txt"),
-            16 * 1024,
-            0,
-            DEFAULT_LZX_MIN_BYTES
-        ));
-        assert!(!should_skip_lzx_file(
-            &dir.join("transcript.jsonl"),
-            64 * 1024,
-            0,
-            DEFAULT_LZX_MIN_BYTES
-        ));
-
-        let high_ent = dir.join("random_high_entropy.dat");
-        let mut state = 0x9E37_79B9_7F4A_7C15_u64;
-        let mut noise = vec![0u8; 70 * 1024];
-        for b in &mut noise {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            *b = (state & 0xFF) as u8;
-        }
-        assert!(std::fs::write(&high_ent, noise).is_ok());
-        let ent_low = sample_shannon_entropy_windows(&target, 64 * 1024);
-        assert!(ent_low.is_some_and(|(h, _)| h < 0.1));
-        assert!(should_skip_wof_file_with_entropy(
-            &high_ent,
-            70 * 1024,
-            0,
-            DEFAULT_LZX_MIN_BYTES,
-            Some(DEFAULT_WOF_ENTROPY_SKIP_THRESHOLD)
-        ));
-        let _ = query_compact_os_status();
-
-        // Active WAL guard test (zero-byte unlocked WAL does not falsely block; non-empty WAL blocks)
-        let db_file = dir.join("active.db");
-        let wal_file = dir.join("active.db-wal");
-        let shm_file = dir.join("active.db-shm");
-        let _ = std::fs::write(&db_file, vec![b'B'; 64 * 1024]);
-        let _ = std::fs::write(&wal_file, []);
-        let _ = std::fs::write(&shm_file, vec![b'S'; 32]);
-        assert!(!sqlite_has_active_sidecar(&db_file));
-        let _ = std::fs::write(&wal_file, vec![b'W'; 128]);
-        assert!(sqlite_has_active_sidecar(&db_file));
-        assert_eq!(
-            compress_file_wof(&db_file, WofAlgorithm::Xpress4k, None)
-                .ok()
-                .map(|o| o.compressed),
-            Some(false)
-        );
-        let _ = std::fs::remove_file(&wal_file);
-        let _ = std::fs::remove_file(&shm_file);
-        assert!(!sqlite_has_active_sidecar(&db_file));
-
-        // Unachievable `99.9%` threshold triggers measured low-gain auto-reversion on NTFS.
-        let revert_f = dir.join("low_gain_revert.txt");
-        let _ = std::fs::write(&revert_f, vec![b'R'; 64 * 1024]);
-        if let Ok(outcome) = compress_file_wof(&revert_f, WofAlgorithm::Xpress4k, Some(99.9))
-            && let Some((fs, _)) = query_volume_fs_flags_by_handle(&revert_f)
-            && fs.eq_ignore_ascii_case("NTFS")
-        {
-            assert!(!outcome.compressed);
-            assert!(outcome.reverted_low_gain);
-        }
-
-        // Verify 20-byte `FSCTL_GET_EXTERNAL_BACKING` query parity on an LZX-compressed NTFS file.
-        if let Some((fs, _)) = query_volume_fs_flags_by_handle(&target)
-            && fs.eq_ignore_ascii_case("NTFS")
-            && let Ok(out) = compress_file_wof(&target, WofAlgorithm::Lzx, None)
-            && out.compressed
-        {
-            assert_eq!(
-                query_wof_backing_state(&target),
-                WofBackingState::WofBacked(WofAlgorithm::Lzx)
-            );
-            assert!(is_ntfs_or_wof_compressed(&target));
-        }
-
-        let summary = compress_tree_wof(
-            &dir,
-            &WofCompressOpts {
-                algo: WofAlgorithm::Xpress8k,
-                min_bytes: 16 * 1024,
-                ..Default::default()
-            },
-        );
-        let _ = summary.files_scanned;
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
 }

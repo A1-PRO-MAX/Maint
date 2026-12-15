@@ -12,7 +12,7 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 /// Validate scheduled task identifier to prevent command/path injection.
-pub(super) fn is_safe_task_name(s: &str) -> bool {
+pub fn is_safe_task_name(s: &str) -> bool {
     let trimmed = s.trim();
     !trimmed.is_empty()
         && trimmed.len() <= 200
@@ -22,7 +22,7 @@ pub(super) fn is_safe_task_name(s: &str) -> bool {
 }
 
 /// Record reclaimed disk space into aggregated GC summary buckets.
-pub(super) struct ReclaimAccumulator<'a> {
+pub struct ReclaimAccumulator<'a> {
     pub sys_key: &'a str,
     pub tot_mb: &'a mut f64,
     pub by_drive: &'a mut BTreeMap<String, f64>,
@@ -431,11 +431,7 @@ fn check_inner_remove_guards(
 }
 
 /// Verify removal target lies strictly inside `main_dir` without traversal, `.git` touch, protected prefixes, or junctions.
-pub(super) fn validate_scoped_remove_path(
-    main_dir: &Path,
-    policy: &Policy,
-    raw: &str,
-) -> Result<PathBuf> {
+pub fn validate_scoped_remove_path(main_dir: &Path, policy: &Policy, raw: &str) -> Result<PathBuf> {
     let expanded = expand_env_vars(raw);
     let trimmed = expanded.trim();
     if trimmed.is_empty() {
@@ -583,7 +579,7 @@ fn is_forbidden_remove_name(name: &std::ffi::OsStr) -> bool {
 }
 
 /// Recursively remove directory contents while refusing reparse points, symlinks, `.git`, and trailing dot/space names.
-pub(super) fn remove_dir_no_reparse(dir: &Path) -> std::io::Result<()> {
+pub fn remove_dir_no_reparse(dir: &Path) -> std::io::Result<()> {
     let meta = fs::symlink_metadata(dir)?;
     if is_reparse_or_symlink(&meta) {
         return Err(std::io::Error::new(
@@ -635,7 +631,7 @@ pub(super) fn remove_dir_no_reparse(dir: &Path) -> std::io::Result<()> {
 }
 
 /// Execute allowlisted scoped file and directory removals requested by the UAC plan.
-pub(super) fn execute_scoped_removals(
+pub fn execute_scoped_removals(
     main_dir: &Path,
     policy: &Policy,
     remove_files: &[String],
@@ -701,7 +697,7 @@ pub(super) fn execute_scoped_removals(
 }
 
 /// Strictly validate that `raw` is a direct `.msi`/`.msp` child inside `<win_dir>\Installer` without traversal.
-pub(super) fn validate_installer_msi_path(raw: &str, win_dir: &Path) -> Option<PathBuf> {
+pub fn validate_installer_msi_path(raw: &str, win_dir: &Path) -> Option<PathBuf> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.contains("..") {
         return None;

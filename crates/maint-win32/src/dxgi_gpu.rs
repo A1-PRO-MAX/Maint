@@ -121,20 +121,3 @@ pub fn query_video_adapters_fast() -> Vec<VideoAdapterStatus> {
     }
     out
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn query_video_adapters_fast_returns_sane_list_without_panicking() {
-        let adapters = query_video_adapters_fast();
-        for a in &adapters {
-            assert!(!a.name.trim().is_empty());
-            if let Some(budget) = a.vram_budget_mb {
-                assert!(budget > 0);
-                assert!(a.vram_used_mb.is_some());
-            }
-        }
-    }
-}

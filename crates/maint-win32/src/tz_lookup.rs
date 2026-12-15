@@ -78,7 +78,8 @@ fn enable_time_zone_privilege() -> bool {
     ok != 0 && unsafe { GetLastError() } == 0
 }
 
-fn find_dynamic_tz_by_key(
+#[doc(hidden)]
+pub fn find_dynamic_tz_by_key(
     target: &str,
 ) -> Option<windows_sys::Win32::System::Time::DYNAMIC_TIME_ZONE_INFORMATION> {
     use windows_sys::Win32::System::Time::{
@@ -821,7 +822,8 @@ pub fn read_hkcu_env_tz() -> Option<String> {
 
 /// Compute the next `WSLENV` string when adding (`TZ/u`) or removing (`TZ`/`TZ/u`),
 /// returning `Some(new_val)` (possibly empty if nothing remains) only if it changed.
-fn update_wslenv_tz_list(cur: &str, add_tz: bool) -> Option<String> {
+#[doc(hidden)]
+pub fn update_wslenv_tz_list(cur: &str, add_tz: bool) -> Option<String> {
     if add_tz {
         let mut parts: Vec<&str> = cur.split(':').filter(|s| !s.is_empty()).collect();
         if parts.iter().any(|p| p == &"TZ/u" || p == &"TZ") {
@@ -1361,110 +1363,4 @@ pub fn restore_env_tz_from_baseline(
     bl.updated_utc = maint_core::now_iso_utc();
     write_env_tz_baseline(baseline_path, &bl)?;
     Ok(changed)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn lookup_and_dynamic_tz_enum_behave_safely() {
-        assert_eq!(
-            iana_to_windows_tz("Asia/Shanghai"),
-            Some("China Standard Time")
-        );
-        assert_eq!(iana_to_windows_tz("UTC"), Some("UTC"));
-        assert_eq!(iana_to_windows_tz("Invalid/Zone_999"), None);
-        assert!(find_dynamic_tz_by_key("UTC").is_some());
-        assert!(!set_windows_tz(""));
-        assert!(!set_windows_tz("NonExistent/Zone_999"));
-        assert_eq!(
-            resolve_iana_to_windows_tz("America/New_York").as_deref(),
-            Some("Eastern Standard Time")
-        );
-        assert_eq!(
-            country_code_to_region_info("US").map(|r| r.geo_nation_id),
-            Some(244)
-        );
-        assert_eq!(
-            country_code_to_region_info("jp").map(|r| (r.geo_nation_id, r.locale_name)),
-            Some((122, "ja-JP"))
-        );
-    }
-
-    #[test]
-    fn evaluate_tz_conflicts_catches_us_exit_vs_cn_toolchain_probe() {
-        let issues = evaluate_tz_conflicts(
-            Some("America/New_York"),
-            Some("Eastern Standard Time"),
-            "China Standard Time",
-            Some("Asia/Shanghai"),
-            Some("Asia/Shanghai"),
-            Some("Asia/Shanghai"),
-            Some("Asia/Shanghai"),
-        );
-        assert!(issues.iter().any(|r| r.contains("os_win_tz_mismatch")));
-        assert!(issues.iter().any(|r| r.contains("hkcu_env_tz_conflict")));
-        assert!(issues.iter().any(|r| r.contains("process_env_tz_conflict")));
-        assert!(issues.iter().any(|r| r.contains("wsl_tz_conflict")));
-
-        let aligned = evaluate_tz_conflicts(
-            Some("America/New_York"),
-            Some("Eastern Standard Time"),
-            "Eastern Standard Time",
-            Some("America/New_York"),
-            Some("America/New_York"),
-            None,
-            Some("America/New_York"),
-        );
-        assert!(aligned.is_empty());
-
-        // Background mode: skip HKCU check when toolchain override disabled, and skip inherited process TZ.
-        let daemon_ok = evaluate_tz_conflicts_for_mode(&TzConflictInput {
-            expected_exit_iana: Some("America/New_York"),
-            expected_win_tz: Some("Eastern Standard Time"),
-            os_win_tz: "Eastern Standard Time",
-            os_inferred_iana: Some("America/New_York"),
-            hkcu_env_tz: None,
-            process_env_tz: Some("Asia/Shanghai"),
-            wsl_tz: Some("America/New_York"),
-            require_hkcu_tz: false,
-            include_process_env: false,
-        });
-        assert!(daemon_ok.is_empty());
-
-        // Neutral mode detects orphan HKCU TZ divergence against OS TZ.
-        let orphan = evaluate_tz_conflicts(
-            None,
-            None,
-            "China Standard Time",
-            Some("Asia/Shanghai"),
-            Some("America/New_York"),
-            None,
-            None,
-        );
-        assert!(orphan.iter().any(|r| r.contains("hkcu_env_tz_mismatch")));
-    }
-
-    #[test]
-    fn wslenv_list_and_icu_tz_boundaries() {
-        assert_eq!(update_wslenv_tz_list("", true), Some("TZ/u".to_owned()));
-        assert_eq!(
-            update_wslenv_tz_list("BASH_ENV", true),
-            Some("BASH_ENV:TZ/u".to_owned())
-        );
-        assert_eq!(update_wslenv_tz_list("BASH_ENV:TZ/u", true), None);
-        assert_eq!(
-            update_wslenv_tz_list("BASH_ENV:TZ/u", false),
-            Some("BASH_ENV".to_owned())
-        );
-        assert_eq!(update_wslenv_tz_list("TZ/u", false), Some(String::new()));
-        assert_eq!(update_wslenv_tz_list("BASH_ENV", false), None);
-
-        // Verify ICU DLL resolves non-CLDR-table zones cleanly on Windows.
-        assert_eq!(resolve_iana_to_windows_tz("").as_deref(), None);
-        assert!(resolve_iana_to_windows_tz("Europe/Berlin").is_some());
-        assert!(windows_tz_to_iana("China Standard Time").is_some());
-        assert_eq!(windows_tz_to_iana(""), None);
-    }
 }

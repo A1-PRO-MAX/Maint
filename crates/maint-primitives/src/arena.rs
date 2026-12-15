@@ -1,9 +1,21 @@
+use alloc::boxed::Box;
+#[cfg(not(feature = "std"))]
+use alloc::collections::BTreeMap;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+use core::borrow::Borrow;
+use core::cmp::Ordering;
+use core::fmt;
+use core::hash::{BuildHasherDefault, Hash, Hasher};
+use core::marker::PhantomData;
+use core::mem;
+use core::ops::Deref;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+#[cfg(feature = "std")]
 use std::collections::{HashMap, HashSet};
-use std::fmt;
-use std::hash::{BuildHasherDefault, Hash, Hasher};
-use std::marker::PhantomData;
-use std::ops::Deref;
+#[cfg(feature = "std")]
 use std::path::{Path, PathBuf};
 
 /// Stack-prioritized UTF-8 string storing up to `N` bytes inline without heap allocation (`N <= 255`).
@@ -50,7 +62,7 @@ impl<const N: usize> InlineText<N> {
         match &self.inner {
             InlineTextRepr::Inline { len, buf } => {
                 let n = (*len as usize).min(N);
-                std::str::from_utf8(&buf[..n]).unwrap_or("")
+                core::str::from_utf8(&buf[..n]).unwrap_or("")
             }
             InlineTextRepr::Heap(b) => b,
         }
@@ -85,7 +97,7 @@ impl<const N: usize> AsRef<str> for InlineText<N> {
     }
 }
 
-impl<const N: usize> std::borrow::Borrow<str> for InlineText<N> {
+impl<const N: usize> Borrow<str> for InlineText<N> {
     #[inline]
     fn borrow(&self) -> &str {
         self.as_str()
@@ -135,14 +147,14 @@ impl<const N: usize> Eq for InlineText<N> {}
 
 impl<const N: usize> PartialOrd for InlineText<N> {
     #[inline]
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
     }
 }
 
 impl<const N: usize> Ord for InlineText<N> {
     #[inline]
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+    fn cmp(&self, other: &Self) -> Ordering {
         self.as_str().cmp(other.as_str())
     }
 }
@@ -208,9 +220,11 @@ fn fast_hash_bytes(bytes: &[u8]) -> u64 {
 }
 
 /// Zero-overhead identity/mix hasher for pre-hashed `u64` keys and `(u32, u32)` node pairs.
+#[cfg(feature = "std")]
 #[derive(Default)]
 struct U64PassHasher(u64);
 
+#[cfg(feature = "std")]
 impl Hasher for U64PassHasher {
     #[inline]
     fn finish(&self) -> u64 {
@@ -233,6 +247,7 @@ impl Hasher for U64PassHasher {
     }
 }
 
+#[cfg(feature = "std")]
 type U64PassBuild = BuildHasherDefault<U64PassHasher>;
 
 /// Fast, zero-dependency non-cryptographic hasher tuned for PIDs, FileIds, and short keys in internal hash tables.
@@ -277,8 +292,20 @@ impl Hasher for FastHasher {
 }
 
 pub type FastBuildHasher = BuildHasherDefault<FastHasher>;
+#[cfg(feature = "std")]
 pub type FastHashMap<K, V> = HashMap<K, V, FastBuildHasher>;
+#[cfg(feature = "std")]
 pub type FastHashSet<K> = HashSet<K, FastBuildHasher>;
+
+#[cfg(feature = "std")]
+type InternerBuckets = HashMap<u64, u32, U64PassBuild>;
+#[cfg(not(feature = "std"))]
+type InternerBuckets = BTreeMap<u64, u32>;
+
+#[cfg(feature = "std")]
+type TrieChildrenMap = HashMap<(u32, u32), PathNodeId, U64PassBuild>;
+#[cfg(not(feature = "std"))]
+type TrieChildrenMap = BTreeMap<(u32, u32), PathNodeId>;
 
 /// Zero-unsafe contiguous arena string interner backed by a single backing `String` slab.
 #[derive(Debug, Default)]
@@ -286,17 +313,21 @@ pub struct StringInterner {
     buf: String,
     spans: Vec<(u32, u32)>,
     next_in_bucket: Vec<u32>,
-    buckets: HashMap<u64, u32, U64PassBuild>,
+    buckets: InternerBuckets,
 }
 
 impl StringInterner {
     #[must_use]
     pub fn with_capacity(bytes_hint: usize, symbols_hint: usize) -> Self {
+        #[cfg(feature = "std")]
+        let buckets = HashMap::with_capacity_and_hasher(symbols_hint, U64PassBuild::default());
+        #[cfg(not(feature = "std"))]
+        let buckets = BTreeMap::new();
         Self {
             buf: String::with_capacity(bytes_hint),
             spans: Vec::with_capacity(symbols_hint),
             next_in_bucket: Vec::with_capacity(symbols_hint),
-            buckets: HashMap::with_capacity_and_hasher(symbols_hint, U64PassBuild::default()),
+            buckets,
         }
     }
 
@@ -449,16 +480,20 @@ impl PathStyle {
 pub struct PathTrieArena {
     interner: StringInterner,
     nodes: Vec<PathNode>,
-    children: HashMap<(u32, u32), PathNodeId, U64PassBuild>,
+    children: TrieChildrenMap,
 }
 
 impl PathTrieArena {
     #[must_use]
     pub fn with_capacity(paths_hint: usize) -> Self {
+        #[cfg(feature = "std")]
+        let children = HashMap::with_capacity_and_hasher(paths_hint, U64PassBuild::default());
+        #[cfg(not(feature = "std"))]
+        let children = BTreeMap::new();
         Self {
             interner: StringInterner::with_capacity(paths_hint.saturating_mul(16), paths_hint),
             nodes: Vec::with_capacity(paths_hint),
-            children: HashMap::with_capacity_and_hasher(paths_hint, U64PassBuild::default()),
+            children,
         }
     }
 
@@ -478,6 +513,7 @@ impl PathTrieArena {
     }
 
     /// Insert a full or relative path under optional `base`, splitting cleanly on Windows/POSIX separators.
+    #[cfg(feature = "std")]
     pub fn push_path(&mut self, base: Option<PathNodeId>, path: &Path) -> PathNodeId {
         let raw = path.to_string_lossy();
         self.push_path_str(base, &raw)
@@ -575,6 +611,7 @@ impl PathTrieArena {
         self.materialize_into_with_style(id, PathStyle::native(), out, scratch);
     }
 
+    #[cfg(feature = "std")]
     #[must_use]
     pub fn materialize_pathbuf(&self, id: PathNodeId) -> PathBuf {
         let mut s = String::with_capacity(96);
@@ -636,7 +673,7 @@ pub fn group_sorted_collisions<T, K: Ord>(mut keyed: Vec<(K, T)>) -> Vec<(K, Vec
             cur_bucket.push(v);
         } else {
             if cur_bucket.len() >= 2 {
-                out.push((cur_key, std::mem::take(&mut cur_bucket)));
+                out.push((cur_key, mem::take(&mut cur_bucket)));
             } else {
                 cur_bucket.clear();
             }
@@ -695,102 +732,5 @@ impl<T> GuardedTarget<Validated, T> {
     #[must_use]
     pub fn as_inner(&self) -> &T {
         &self.payload
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn inline_text_keeps_short_strings_off_heap_and_spills_cleanly() {
-        let short = CompactName::from_str_slice("svchost");
-        assert!(short.is_inline());
-        assert_eq!(short.as_str(), "svchost");
-        assert_eq!(std::mem::size_of::<CompactName>(), 24);
-
-        let exact_22 = CompactName::from_str_slice("abcdefghijklmnopqrstuv");
-        assert!(exact_22.is_inline());
-        assert_eq!(exact_22.len(), 22);
-
-        let long = CompactName::from_str_slice("rust-analyzer-proc-macro-srv.exe");
-        assert!(!long.is_inline());
-        assert_eq!(long.as_str(), "rust-analyzer-proc-macro-srv.exe");
-        assert!(short != long);
-    }
-
-    #[test]
-    fn path_trie_arena_compresses_shared_prefixes_and_reconstructs_exact_paths() {
-        let mut arena = PathTrieArena::with_capacity(8);
-        let p1 = arena.push_path(None, Path::new(r"R:\CODE\pc-maintenance-rs\Cargo.toml"));
-        let p2 = arena.push_path(None, Path::new(r"R:\CODE\pc-maintenance-rs\Cargo.lock"));
-        let p3 = arena.push_path(None, Path::new(r"\\?\C:\Windows\System32\cmd.exe"));
-        let sym_before = arena.symbol_count();
-        let p4 = arena.push_path(None, Path::new(r"R:\CODE\pc-maintenance-rs\Cargo.toml"));
-        assert_eq!(p1, p4);
-        assert_eq!(arena.symbol_count(), sym_before);
-        assert_ne!(p1, p2);
-        assert_eq!(
-            arena.materialize_pathbuf(p1),
-            PathBuf::from(r"R:\CODE\pc-maintenance-rs\Cargo.toml")
-        );
-        assert_eq!(
-            arena.materialize_pathbuf(p2),
-            PathBuf::from(r"R:\CODE\pc-maintenance-rs\Cargo.lock")
-        );
-        assert_eq!(
-            arena.materialize_pathbuf(p3),
-            PathBuf::from(r"C:\Windows\System32\cmd.exe")
-        );
-    }
-
-    #[test]
-    fn partition_duplicates_drops_singletons_and_typestate_blocks_unchecked() {
-        let groups = partition_duplicates_by(vec![10u64, 20, 10, 30, 20, 10], |x| Some(*x));
-        assert_eq!(groups.len(), 2);
-        assert_eq!(groups[0], (10, vec![10, 10, 10]));
-        assert_eq!(groups[1], (20, vec![20, 20]));
-
-        let bad = GuardedTarget::new("C:\\Windows").validate_with(|_| Err("protected"));
-        assert!(bad.is_err());
-
-        let good = GuardedTarget::new("R:\\tmp\\cache").validate_with(|p| {
-            if p.starts_with("R:\\tmp") {
-                Ok(())
-            } else {
-                Err("blocked")
-            }
-        });
-        assert_eq!(good.map(|g| g.into_inner()), Ok("R:\\tmp\\cache"));
-    }
-
-    #[test]
-    fn path_trie_arena_preserves_posix_and_custom_rustos_scheme_paths() {
-        let mut arena = PathTrieArena::with_capacity(8);
-        let mut out = String::new();
-        let mut scratch = Vec::new();
-
-        let p_posix = arena.push_path_str(None, "/var/lib/maint/state.json");
-        arena.materialize_into_with_style(p_posix, PathStyle::POSIX, &mut out, &mut scratch);
-        assert_eq!(out, "/var/lib/maint/state.json");
-
-        let p_scheme = arena.push_path_str(None, "sys://maint/ledger/governance.jsonl");
-        arena.materialize_into_with_style(
-            p_scheme,
-            PathStyle::custom_scheme('/', true),
-            &mut out,
-            &mut scratch,
-        );
-        assert_eq!(out, "sys://maint/ledger/governance.jsonl");
-
-        let p_win = arena.push_path_str(None, r"C:\Maintenance\config\policy.json");
-        arena.materialize_into_with_style(p_win, PathStyle::POSIX, &mut out, &mut scratch);
-        assert_eq!(out, r"C:\Maintenance\config\policy.json");
-
-        let p_rel = arena.push_path_str(None, "nested/sub/item.json");
-        arena.materialize_into_with_style(p_rel, PathStyle::POSIX, &mut out, &mut scratch);
-        assert_eq!(out, "nested/sub/item.json");
-        arena.materialize_into_with_style(p_rel, PathStyle::WINDOWS, &mut out, &mut scratch);
-        assert_eq!(out, r"nested\sub\item.json");
     }
 }

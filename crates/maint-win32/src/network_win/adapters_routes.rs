@@ -264,7 +264,10 @@ fn parse_default_route_row(row: &MIB_IPFORWARD_ROW2) -> Option<DefaultRouteRow> 
 /// # Safety
 /// `table` must point to a valid `MIB_IPFORWARD_TABLE2` header followed by `NumEntries` initialized
 /// `MIB_IPFORWARD_ROW2` elements.
-unsafe fn extract_default_routes_from_table(
+/// # Safety
+/// Caller must pass a valid `MIB_IPFORWARD_TABLE2` pointer returned by `GetIpForwardTable2` (or null).
+#[doc(hidden)]
+pub unsafe fn extract_default_routes_from_table(
     table: std::ptr::NonNull<MIB_IPFORWARD_TABLE2>,
 ) -> Vec<DefaultRouteRow> {
     let base = table.as_ptr().cast_const().cast::<u8>();
@@ -308,70 +311,4 @@ pub fn query_default_routes() -> Vec<DefaultRouteRow> {
     let guard = MibIpForwardTableGuard(tbl_nn);
     // SAFETY: `guard.0` points to a valid OS-allocated `MIB_IPFORWARD_TABLE2` freed on drop.
     unsafe { extract_default_routes_from_table(guard.0) }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[repr(C)]
-    struct SyntheticRouteTable2 {
-        num_entries: u32,
-        table: [MIB_IPFORWARD_ROW2; 3],
-    }
-
-    #[test]
-    fn extract_default_routes_reads_multiple_rows_without_slice_ub() {
-        // SAFETY: zeroed C ABI structs are valid default states for test synthesis.
-        let mut table: SyntheticRouteTable2 = unsafe { std::mem::zeroed() };
-        table.num_entries = 3;
-
-        // Row 0: IPv4 default route (prefix_len = 0)
-        table.table[0].InterfaceIndex = 11;
-        table.table[0].Metric = 25;
-        table.table[0].DestinationPrefix.PrefixLength = 0;
-        table.table[0].DestinationPrefix.Prefix.si_family = AF_INET;
-        table.table[0].NextHop.Ipv4.sin_family = AF_INET;
-        table.table[0].NextHop.Ipv4.sin_addr.S_un.S_addr = u32::from_ne_bytes([192, 168, 1, 1]);
-
-        // Row 1: non-default IPv4 route (prefix_len = 24 -> skipped)
-        table.table[1].InterfaceIndex = 12;
-        table.table[1].Metric = 10;
-        table.table[1].DestinationPrefix.PrefixLength = 24;
-        table.table[1].DestinationPrefix.Prefix.si_family = AF_INET;
-
-        // Row 2: IPv6 default route beyond 1-element C array bound (index 2)
-        table.table[2].InterfaceIndex = 13;
-        table.table[2].Metric = 30;
-        table.table[2].DestinationPrefix.PrefixLength = 0;
-        table.table[2].DestinationPrefix.Prefix.si_family = AF_INET6;
-        table.table[2].NextHop.Ipv6.sin6_family = AF_INET6;
-        table.table[2].NextHop.Ipv6.sin6_addr.u.Byte =
-            [0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
-
-        assert_eq!(
-            std::mem::offset_of!(SyntheticRouteTable2, table),
-            std::mem::offset_of!(MIB_IPFORWARD_TABLE2, Table)
-        );
-        let nn = std::ptr::NonNull::from(&table).cast::<MIB_IPFORWARD_TABLE2>();
-        // SAFETY: `SyntheticRouteTable2` matches `MIB_IPFORWARD_TABLE2` header layout with 3 initialized rows.
-        let rows = unsafe { extract_default_routes_from_table(nn) };
-        assert_eq!(
-            rows,
-            vec![
-                DefaultRouteRow {
-                    family: "IPv4",
-                    if_index: 11,
-                    next_hop: "192.168.1.1".to_owned(),
-                    metric: 25,
-                },
-                DefaultRouteRow {
-                    family: "IPv6",
-                    if_index: 13,
-                    next_hop: "fe80::1".to_owned(),
-                    metric: 30,
-                },
-            ]
-        );
-    }
 }

@@ -73,8 +73,9 @@ fn utf16_is_ascii_swar(units: &[u16]) -> bool {
     true
 }
 
+#[doc(hidden)]
 #[inline]
-fn utf16_is_ascii_scalar(units: &[u16]) -> bool {
+pub fn utf16_is_ascii_scalar(units: &[u16]) -> bool {
     utf16_is_ascii_swar(units)
 }
 
@@ -116,7 +117,8 @@ fn utf16_push_lower_ascii_only_scalar(units: &[u16], dst: &mut String) {
 }
 
 #[cfg(target_arch = "x86_64")]
-mod x86 {
+#[doc(hidden)]
+pub mod x86 {
     use std::arch::x86_64::{
         __m128i, __m256i, _mm_add_epi16, _mm_and_si128, _mm_cmpeq_epi16, _mm_cmpgt_epi16,
         _mm_loadu_si128, _mm_movemask_epi8, _mm_packus_epi16, _mm_set1_epi16, _mm_storel_epi64,
@@ -125,8 +127,10 @@ mod x86 {
         _mm256_set1_epi16, _mm256_testz_si256,
     };
 
+    /// # Safety
+    /// Caller must verify `sse2` CPU feature is available.
     #[target_feature(enable = "sse2")]
-    pub(super) unsafe fn utf16_is_ascii_sse2(units: &[u16]) -> bool {
+    pub unsafe fn utf16_is_ascii_sse2(units: &[u16]) -> bool {
         let len = units.len();
         let mut i = 0usize;
         // SAFETY: SSE2 intrinsics operate only on bounds-checked slices.
@@ -145,8 +149,10 @@ mod x86 {
         super::utf16_is_ascii_scalar(&units[i..])
     }
 
+    /// # Safety
+    /// Caller must verify `avx2` CPU feature is available.
     #[target_feature(enable = "avx2")]
-    pub(super) unsafe fn utf16_is_ascii_avx2(units: &[u16]) -> bool {
+    pub unsafe fn utf16_is_ascii_avx2(units: &[u16]) -> bool {
         let len = units.len();
         let mut i = 0usize;
         // SAFETY: AVX2 intrinsics operate only on bounds-checked slices.
@@ -300,8 +306,10 @@ mod x86 {
         super::utf16_push_lower_ascii_only_scalar(&units[i..], lower_dst);
     }
 
+    /// # Safety
+    /// Caller must verify `sse2` CPU feature is available and `units` contains only ASCII `< 0x0080`.
     #[target_feature(enable = "sse2")]
-    pub(super) unsafe fn utf16_push_lower_ascii_sse2(units: &[u16], dst: &mut String) {
+    pub unsafe fn utf16_push_lower_ascii_sse2(units: &[u16], dst: &mut String) {
         let len = units.len();
         let mut i = 0usize;
         dst.reserve(len);
@@ -327,8 +335,10 @@ mod x86 {
         super::utf16_push_lower_ascii_only_scalar(&units[i..], dst);
     }
 
+    /// # Safety
+    /// Caller must verify `avx2` CPU feature is available and `units` contains only ASCII `< 0x0080`.
     #[target_feature(enable = "avx2")]
-    pub(super) unsafe fn utf16_push_lower_ascii_avx2(units: &[u16], dst: &mut String) {
+    pub unsafe fn utf16_push_lower_ascii_avx2(units: &[u16], dst: &mut String) {
         let len = units.len();
         let mut i = 0usize;
         dst.reserve(len);
@@ -360,11 +370,10 @@ mod x86 {
         super::utf16_push_lower_ascii_only_scalar(&units[i..], dst);
     }
 
+    /// # Safety
+    /// Caller must verify `sse2` CPU feature is available.
     #[target_feature(enable = "sse2")]
-    pub(super) unsafe fn utf16_eq_ignore_ascii_case_sse2(
-        units: &[u16],
-        ascii_lower: &[u8],
-    ) -> bool {
+    pub unsafe fn utf16_eq_ignore_ascii_case_sse2(units: &[u16], ascii_lower: &[u8]) -> bool {
         let len = units.len();
         if len != ascii_lower.len() {
             return false;
@@ -401,11 +410,10 @@ mod x86 {
         super::utf16_eq_ignore_ascii_case_scalar(&units[i..], &ascii_lower[i..])
     }
 
+    /// # Safety
+    /// Caller must verify `avx2` CPU feature is available.
     #[target_feature(enable = "avx2")]
-    pub(super) unsafe fn utf16_eq_ignore_ascii_case_avx2(
-        units: &[u16],
-        ascii_lower: &[u8],
-    ) -> bool {
+    pub unsafe fn utf16_eq_ignore_ascii_case_avx2(units: &[u16], ascii_lower: &[u8]) -> bool {
         let len = units.len();
         if len != ascii_lower.len() {
             return false;
@@ -672,107 +680,4 @@ pub fn utf16_ends_with_ascii_lower(units: &[u16], suffix_lower: &[u8]) -> bool {
         return false;
     }
     utf16_eq_ignore_ascii_case(&units[units.len() - n..], suffix_lower)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn simd_utf16_matches_scalar_across_all_lengths_and_boundaries() {
-        for len in 0..=129usize {
-            let mut ascii_units: Vec<u16> = (0..len)
-                .map(|i| {
-                    let b = match i % 5 {
-                        0 => b'A' + (i % 26) as u8,
-                        1 => b'a' + (i % 26) as u8,
-                        2 => b'0' + (i % 10) as u8,
-                        3 => b'_',
-                        _ => b'.',
-                    };
-                    u16::from(b)
-                })
-                .collect();
-            let expect_orig = String::from_utf16_lossy(&ascii_units);
-            let expect_lower = expect_orig.to_ascii_lowercase();
-            let expect_lower_bytes = expect_lower.as_bytes();
-
-            assert!(utf16_is_ascii(&ascii_units));
-            assert!(utf16_is_ascii_scalar(&ascii_units));
-            assert!(utf16_eq_ignore_ascii_case(&ascii_units, expect_lower_bytes));
-            #[cfg(target_arch = "x86_64")]
-            {
-                if std::arch::is_x86_feature_detected!("sse2") {
-                    // SAFETY: runtime checked sse2.
-                    assert!(unsafe { x86::utf16_is_ascii_sse2(&ascii_units) });
-                    // SAFETY: runtime checked sse2.
-                    assert!(unsafe {
-                        x86::utf16_eq_ignore_ascii_case_sse2(&ascii_units, expect_lower_bytes)
-                    });
-                    let mut s_sse2 = String::new();
-                    // SAFETY: runtime checked sse2 and pure ASCII.
-                    unsafe { x86::utf16_push_lower_ascii_sse2(&ascii_units, &mut s_sse2) };
-                    assert_eq!(s_sse2, expect_lower);
-                }
-                if std::arch::is_x86_feature_detected!("avx2") {
-                    // SAFETY: runtime checked avx2.
-                    assert!(unsafe { x86::utf16_is_ascii_avx2(&ascii_units) });
-                    // SAFETY: runtime checked avx2.
-                    assert!(unsafe {
-                        x86::utf16_eq_ignore_ascii_case_avx2(&ascii_units, expect_lower_bytes)
-                    });
-                    let mut s_avx2 = String::new();
-                    // SAFETY: runtime checked avx2 and pure ASCII.
-                    unsafe { x86::utf16_push_lower_ascii_avx2(&ascii_units, &mut s_avx2) };
-                    assert_eq!(s_avx2, expect_lower);
-                }
-            }
-
-            let (dec_o, dec_l) = utf16_decode_with_lower(&ascii_units);
-            assert_eq!(dec_o, expect_orig);
-            assert_eq!(dec_l, expect_lower);
-
-            if !ascii_units.is_empty() {
-                // Non-ASCII character at trailing position must reject pure-ASCII & CI match
-                let last_idx = ascii_units.len() - 1;
-                ascii_units[last_idx] = 0x4E2D; // '中'
-                assert!(!utf16_is_ascii(&ascii_units));
-                assert!(!utf16_eq_ignore_ascii_case(
-                    &ascii_units,
-                    expect_lower_bytes
-                ));
-                let mut mixed_out = String::new();
-                utf16_push_lower_lossy(&ascii_units, &mut mixed_out);
-                assert_eq!(
-                    mixed_out,
-                    String::from_utf16_lossy(&ascii_units).to_ascii_lowercase()
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn utf16_suffix_match_handles_exe_and_boundaries() {
-        let exe_upper: Vec<u16> = "MyDaemonService.EXE".encode_utf16().collect();
-        assert!(utf16_ends_with_ascii_lower(&exe_upper, b".exe"));
-        assert!(!utf16_ends_with_ascii_lower(&exe_upper, b".dll"));
-        let non_ascii_exe: Vec<u16> = "测试应用.ExE".encode_utf16().collect();
-        assert!(utf16_ends_with_ascii_lower(&non_ascii_exe, b".exe"));
-
-        let short_ok: Vec<u16> = "Cargo".encode_utf16().collect();
-        let mut r = [0u8; 16];
-        let mut l = [0u8; 16];
-        assert_eq!(
-            utf16_ascii_lower_to_stack(&short_ok, &mut r, &mut l),
-            Some(5)
-        );
-        assert_eq!(&r[..5], b"Cargo");
-        assert_eq!(&l[..5], b"cargo");
-
-        let short_non_ascii = [b'a' as u16, 0x4E2D, b'b' as u16];
-        assert_eq!(
-            utf16_ascii_lower_to_stack(&short_non_ascii, &mut r, &mut l),
-            None
-        );
-    }
 }

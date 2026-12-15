@@ -1,9 +1,9 @@
 #[cfg(all(windows, feature = "full-scanners"))]
 use maint_core::FastHashSet;
 use maint_core::config::AutoGcCfg;
-#[cfg(windows)]
 #[cfg(all(windows, not(feature = "zero-pty")))]
 use maint_core::config::expand_env_vars;
+#[cfg(windows)]
 use maint_core::config::{Policy, or_pos_f64};
 use maint_core::math::round_n;
 #[cfg(windows)]
@@ -193,9 +193,6 @@ pub fn discover_host_vhdx_and_largest_wsl(
     });
     (out.into_iter().map(|(_, v)| v).collect(), largest_wsl)
 }
-
-#[cfg(test)]
-static EMPTY_CUSTOM_FAMILIES: BTreeMap<String, String> = BTreeMap::new();
 
 /// Unified runtime process-family normalization shared across `audit` and `governor`,
 /// checking `custom` (`Policy.process_families`) before the built-in mapping.
@@ -725,83 +722,4 @@ pub fn evaluate_watched_data_drives(
         "GREEN"
     };
     (Some(round_n(min_gb, 2)), wm)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{EMPTY_CUSTOM_FAMILIES, classify_process_family_with};
-    use std::collections::BTreeMap;
-
-    fn classify_process_family(raw_name: &str) -> &str {
-        classify_process_family_with(raw_name, &EMPTY_CUSTOM_FAMILIES)
-    }
-
-    #[test]
-    fn classify_process_family_normalizes_general_dev_runtimes() {
-        assert_eq!(classify_process_family("Code.exe"), "Code");
-        assert_eq!(classify_process_family("vmmemWSL"), "WSL2");
-        assert_eq!(classify_process_family("com.docker.backend.exe"), "Docker");
-        assert_eq!(classify_process_family("Cursor.exe"), "Cursor");
-        assert_eq!(
-            classify_process_family("rust-analyzer.exe"),
-            "RustToolchain"
-        );
-        assert_eq!(classify_process_family("ollama.exe"), "LocalLLM");
-        assert_eq!(classify_process_family("chrome.exe"), "chrome");
-    }
-
-    #[test]
-    fn classify_process_family_with_honors_custom_map_case_insensitively() {
-        let mut custom = BTreeMap::new();
-        custom.insert("my-agent.exe".to_owned(), "CustomAgent".to_owned());
-        custom.insert("chrome".to_owned(), "BrowserPool".to_owned());
-        assert_eq!(
-            classify_process_family_with("MY-AGENT.exe", &custom),
-            "CustomAgent"
-        );
-        assert_eq!(
-            classify_process_family_with("chrome.exe", &custom),
-            "BrowserPool"
-        );
-        assert_eq!(
-            classify_process_family_with("ollama.exe", &custom),
-            "LocalLLM"
-        );
-    }
-
-    #[test]
-    fn audit_finding_soa_sum_matches_row_iteration() {
-        let rows = vec![
-            super::AuditFinding {
-                id: "A1".to_owned(),
-                name: "temp".to_owned(),
-                path: r"C:\Temp".to_owned(),
-                bytes: 1_000_000,
-                gb: 0.0,
-                mb: 1.0,
-                approval: "safe".to_owned(),
-                elevate: false,
-                cleanable: true,
-                running_lock: false,
-                note: String::new(),
-            },
-            super::AuditFinding {
-                id: "A2".to_owned(),
-                name: "locked".to_owned(),
-                path: r"C:\Busy".to_owned(),
-                bytes: 5_000_000,
-                gb: 0.0,
-                mb: 5.0,
-                approval: "locked".to_owned(),
-                elevate: true,
-                cleanable: false,
-                running_lock: true,
-                note: String::new(),
-            },
-        ];
-        let soa = super::AuditFindingTableSoA::from_findings(&rows);
-        assert_eq!(soa.len(), 2);
-        assert!(!soa.is_empty());
-        assert_eq!(soa.sum_cleanable_bytes(), 1_000_000);
-    }
 }

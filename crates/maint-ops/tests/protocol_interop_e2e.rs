@@ -5,7 +5,7 @@ use maint_core::capabilities::{ProbeSnapshot, build_capability_registry, init_ma
 use maint_core::config::TelemetryDigestCfg;
 use maint_core::{
     ExecutionContext, ExposurePolicy, ExposureTier, MaintError, Policy, StreamFrameKind,
-    VecStreamSink, current_trace_context, format_ndjson_frame_redacted,
+    current_trace_context, format_ndjson_frame_redacted,
 };
 use maint_observe::audit::{AuditOpts, AuditScope, run_audit_with_sink};
 use maint_observe::telemetry_digest::build_telemetry_asyncapi_3_0_with;
@@ -16,6 +16,7 @@ use maint_protocol::{
 };
 use maint_remediate::autogc::{AutoGcOpts, run_auto_gc_with_sink};
 use maint_remediate::dedup::{DedupOpts, run_dedup_with_sink};
+use maint_testkit::VecStreamSink;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::Path;

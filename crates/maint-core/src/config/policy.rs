@@ -14,10 +14,12 @@ use std::sync::{Arc, RwLock};
 
 mod autogc_cfg;
 mod companion_cfg;
-mod https_probe_cfg;
+#[doc(hidden)]
+pub mod https_probe_cfg;
 mod network_profile_cfg;
 mod runtime_cfg;
-mod task_catalog_cfg;
+#[doc(hidden)]
+pub mod task_catalog_cfg;
 
 pub use autogc_cfg::*;
 pub use companion_cfg::*;
@@ -1431,135 +1433,5 @@ impl crate::GovernancePolicyPort for Policy {
             .map_err(|_| crate::GovernancePolicyDenial::ProtectedPath {
                 path: path.display().to_string(),
             })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn default_policy_has_neutral_extension_defaults() {
-        let pol = Policy::default();
-        assert!(pol.validate().is_ok());
-        assert!(pol.agent_adapters.is_empty());
-        assert!(pol.custom_measures.is_empty());
-        assert!(pol.memory_bridge.script_path.is_empty());
-        assert_eq!(pol.memory_bridge.enabled, None);
-        assert!(!pol.wsl_clean.clean_opencode_events);
-        assert!(pol.context_governance.monitored_plugins.is_empty());
-        assert!(!pol.context_governance.rtk_audit_enabled);
-        assert_eq!(pol.mcp.extensions_exposure, "auto");
-    }
-
-    #[test]
-    fn custom_measure_rejects_shell_wrappers_and_metacharacters() {
-        let mut pol = Policy::default();
-        pol.custom_measures.push(CustomCommandMeasureSpec {
-            id: "bad_shell".to_owned(),
-            executable: "powershell.exe".to_owned(),
-            phase: "probe".to_owned(),
-            timeout_sec: 10,
-            ..Default::default()
-        });
-        assert!(pol.validate().is_err());
-
-        pol.custom_measures[0].executable = "tool.exe & whoami".to_owned();
-        assert!(pol.validate().is_err());
-
-        pol.custom_measures[0].executable = "cargo-cache.exe".to_owned();
-        pol.custom_measures[0].args = vec!["--list".to_owned()];
-        assert!(pol.validate().is_ok());
-    }
-
-    #[test]
-    fn autogc_presets_and_root_guards_work_cleanly() {
-        let base = AutoGcCfg::default();
-        let ro = AutoGcCfg::preset_read_only(&base);
-        assert_eq!(ro.detected_preset(), "read_only");
-        assert!(!ro.auto_safe_tier1);
-        assert!(!ro.governor_auto_trigger);
-
-        let sh = AutoGcCfg::preset_silent_hygiene(&base);
-        assert_eq!(sh.detected_preset(), "silent_hygiene");
-        assert!(sh.auto_safe_tier1);
-        assert!(sh.governor_auto_trigger);
-        assert!(sh.auto_dedup_refs_clone);
-        assert!(!sh.auto_clean_dormant_artifacts);
-
-        let ag = AutoGcCfg::preset_dev_aggressive(&base);
-        assert_eq!(ag.detected_preset(), "dev_aggressive");
-        assert!(ag.auto_clean_dormant_artifacts);
-
-        let mut pol = Policy::default();
-        pol.autogc.immutable_dedup_roots = vec![r"C:\Windows".to_owned()];
-        assert!(pol.validate().is_err());
-
-        pol.autogc.immutable_dedup_roots = vec![r"R:\packages".to_owned()];
-        pol.autogc.gc_protected_roots = vec![r"R:\active-workspace".to_owned()];
-        assert!(pol.validate().is_ok());
-
-        // `Policy::validate()` rejects shallow OS / protected origins even without an injected `HostPathEnv`.
-        let mut unsafe_rule_pol = Policy {
-            protected_prefixes: vec![r"C:\Windows\System32".to_owned()],
-            ..Default::default()
-        };
-        unsafe_rule_pol
-            .registered_autogc_paths
-            .push(crate::rules::AutoGcPathRuleSpec {
-                id: "bad_win_rule".to_owned(),
-                origin: crate::rules::PathOriginSpec::Absolute {
-                    path: r"C:\Windows\System32".to_owned(),
-                },
-                action_kind: "RemoveDir".to_owned(),
-                ..Default::default()
-            });
-        assert!(unsafe_rule_pol.validate().is_err());
-
-        let mut shallow_rule_pol = Policy::default();
-        shallow_rule_pol
-            .registered_autogc_paths
-            .push(crate::rules::AutoGcPathRuleSpec {
-                id: "bad_shallow_rule".to_owned(),
-                origin: crate::rules::PathOriginSpec::Absolute {
-                    path: r"C:\Windows".to_owned(),
-                },
-                action_kind: "RemoveDir".to_owned(),
-                ..Default::default()
-            });
-        assert!(shallow_rule_pol.validate().is_err());
-    }
-
-    #[test]
-    fn git_gc_defaults_validation_and_read_only_preset() {
-        let mut pol = Policy::default();
-        assert!(!pol.autogc.git_gc.enabled);
-        assert!(!pol.autogc.git_gc.safe_auto_clean_tmp_objects);
-        assert!(!pol.autogc.git_gc.safe_auto_prune_dead_worktrees);
-        assert!(!pol.autogc.git_gc.safe_auto_repack_loose);
-        assert!(!pol.autogc.dormant_subcache_independent_age);
-        assert!(!pol.autogc.dormant_include_nested_artifacts);
-        assert!(!pol.autogc.report_protected_dev_artifacts);
-        assert_eq!(
-            pol.autogc.git_gc.resolved_vcs_dirs(),
-            vec![".git".to_owned()]
-        );
-        assert!(pol.validate().is_ok());
-
-        pol.autogc.git_gc.safe_auto_repack_loose = true;
-        pol.autogc.git_gc.safe_auto_prune_dead_worktrees = true;
-        pol.autogc.git_gc.safe_auto_clean_tmp_objects = true;
-        let ro = AutoGcCfg::preset_read_only(&pol.autogc);
-        assert!(!ro.git_gc.safe_auto_repack_loose);
-        assert!(!ro.git_gc.safe_auto_prune_dead_worktrees);
-        assert!(!ro.git_gc.safe_auto_clean_tmp_objects);
-
-        pol.autogc.git_gc.extra_repo_roots = vec![r"C:\Windows".to_owned()];
-        assert!(pol.validate().is_err());
-        pol.autogc.git_gc.extra_repo_roots = vec![r"..\escape".to_owned()];
-        assert!(pol.validate().is_err());
-        pol.autogc.git_gc.extra_repo_roots.clear();
-        pol.autogc.git_gc.include_vcs_dirs = vec![r"foo/bar".to_owned()];
-        assert!(pol.validate().is_err());
     }
 }

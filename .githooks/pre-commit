@@ -189,5 +189,5 @@ SSOT_TOUCHED="$(printf '%s\n' "$STAGED" | grep -E '^(crates/maint-observe/src/au
 if [ -n "$SSOT_TOUCHED" ]; then
     cargo test -p maint-observe --test ssot_drift --quiet
     cargo test -p maint-remediate --test ssot_remediate_drift --quiet
-    cargo test -p maint-ops --lib config::tests --quiet
+    cargo test -p maint-ops --test migrated_unit_tests config:: --quiet
 fi

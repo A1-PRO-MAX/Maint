@@ -147,6 +147,8 @@ pub fn classify_repo_area(rel_path: &str) -> &'static str {
         "maint-primitives"
     } else if norm.starts_with("crates/maint-core/") {
         "maint-core"
+    } else if norm.starts_with("crates/maint-data-core/") {
+        "maint-data-core"
     } else if norm.starts_with("crates/maint-data/") {
         "maint-data"
     } else if norm.starts_with("crates/maint-governance-core/") {
@@ -175,6 +177,12 @@ pub fn classify_repo_area(rel_path: &str) -> &'static str {
         "maint-cli"
     } else if norm.starts_with("crates/maint-dev/") {
         "maint-dev"
+    } else if norm.starts_with("crates/maint-testkit/") {
+        "maint-testkit"
+    } else if norm.starts_with("crates/maint-prof/") {
+        "maint-prof"
+    } else if norm.starts_with("crates/maint-formal-proofs/") {
+        "maint-formal-proofs"
     } else if norm.starts_with("crates/maintd-sys/") {
         "maintd-sys"
     } else if norm.starts_with("crates/maintd-user/") {
@@ -576,7 +584,7 @@ test result: ok. 21 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; fin
             },
             gates: vec![VerificationGateEntry {
                 name: "cargo test".to_owned(),
-                command: "cargo test --workspace --features maint-core/testing".to_owned(),
+                command: "cargo test --workspace".to_owned(),
                 status: CheckStatus::NotRun,
                 summary: "skipped via --skip-checks".to_owned(),
                 duration_ms: None,

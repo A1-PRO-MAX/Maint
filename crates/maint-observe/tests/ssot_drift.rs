@@ -1,8 +1,8 @@
 use maint_core::UtcTimestamp;
 use maint_core::config::GovernanceMatrix;
-use maint_core::pal::testing::{FakeFileSystem, FakeRegistry, FixedClockPort};
 use maint_core::pal::{ClockPort, FileSystemPort};
 use maint_observe::audit::rules::{CONSTRAINT_SPECS, ConstraintRegistry};
+use maint_testkit::{FakeFileSystem, FakeRegistry, FixedClockPort};
 use std::collections::BTreeSet;
 use std::path::Path;
 

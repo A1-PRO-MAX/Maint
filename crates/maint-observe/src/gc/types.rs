@@ -79,20 +79,6 @@ impl Default for GcLedgerEvent {
     }
 }
 
-#[cfg(test)]
-mod layout_tests {
-    use super::GcLedgerEvent;
-
-    #[test]
-    fn gc_ledger_event_respects_compact_layout_budget() {
-        assert!(
-            std::mem::size_of::<GcLedgerEvent>() <= 328,
-            "GcLedgerEvent regressed to {} B",
-            std::mem::size_of::<GcLedgerEvent>()
-        );
-    }
-}
-
 #[derive(Debug, Clone, Serialize)]
 pub struct GcDriveTotals {
     #[serde(rename = "C_Gb")]

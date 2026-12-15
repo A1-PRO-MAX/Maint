@@ -179,22 +179,3 @@ pub fn sanitize_path_component(raw: &str) -> String {
         })
         .collect()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn loopback_checks_reject_spoofed_localhost_domains() {
-        assert!(is_loopback_url("http://127.0.0.1:8329/health", false));
-        assert!(is_loopback_url("HTTPS://localhost:443/api", false));
-        assert!(is_loopback_url("http://[::1]:34020/v1/health", false));
-        assert!(is_loopback_url("socks5://127.0.0.1:1080", true));
-        assert!(!is_loopback_url("http://localhost.evil.com:8080/", false));
-        assert!(!is_loopback_url("https://127.example.com/", false));
-        assert!(!is_loopback_url("socks5://127.0.0.1:1080", false));
-        assert_eq!(parse_loopback_http_port("http://[::1]"), Some(80));
-        assert_eq!(parse_loopback_http_port("https://127.0.0.2"), Some(443));
-        assert_eq!(sanitize_path_component("a/b:c?d.log"), "a_b_c_d.log");
-    }
-}

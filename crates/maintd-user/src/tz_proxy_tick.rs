@@ -18,7 +18,7 @@ use maint_win32::tasks::run_scheduled_task;
 use maint_win32::tz_lookup::{query_current_windows_tz, resolve_iana_to_windows_tz};
 use std::time::Instant;
 
-pub(crate) fn tick_proxy_and_tz(
+pub fn tick_proxy_and_tz(
     st: &mut DaemonRuntimeState,
     now_wall: UtcTimestamp,
     power_resumed: bool,
@@ -136,7 +136,7 @@ fn apply_cascade_state(st: &DaemonRuntimeState, enable: bool, upstream_port: u16
     );
 }
 
-fn handle_proxy_up_down_transition(
+pub fn handle_proxy_up_down_transition(
     st: &mut DaemonRuntimeState,
     now_wall: UtcTimestamp,
     up_now: bool,
@@ -434,36 +434,5 @@ fn handle_exit_geoip_observation(st: &mut DaemonRuntimeState, exit_info: maint_c
                 st.last_exit_ip = exit_info.ip;
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn tick_proxy_and_tz_returns_early_when_inactive_and_handles_dry_transition() {
-        let Ok(sb) = tempfile::tempdir() else {
-            return;
-        };
-        let mut st = crate::state::init_sandbox_state_for_test(sb.path());
-        let mut changed = false;
-        st.proxy_active = false;
-        assert!(!tick_proxy_and_tz(
-            &mut st,
-            UtcTimestamp::now(),
-            false,
-            false,
-            &mut changed
-        ));
-        assert!(!changed);
-
-        st.env_cascade_enabled = false;
-        let rt = ActiveProxyRuntime::default();
-        handle_proxy_up_down_transition(&mut st, UtcTimestamp::now(), true, &rt, &mut changed);
-        assert!(changed);
-        assert_eq!(st.last_proxy_state, Some(true));
-        handle_proxy_up_down_transition(&mut st, UtcTimestamp::now(), false, &rt, &mut changed);
-        assert_eq!(st.last_proxy_state, Some(false));
     }
 }

@@ -115,37 +115,3 @@ pub fn query_locking_processes(path: &Path, max_results: usize) -> Vec<LockingPr
         })
         .collect()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::fs::OpenOptions;
-    use std::os::windows::fs::OpenOptionsExt;
-
-    #[test]
-    fn restart_manager_identifies_live_file_handle_owner() {
-        let Ok(td) = tempfile::tempdir() else {
-            return;
-        };
-        let fp = td.path().join("locked_sample.dat");
-        {
-            let Ok(_locked) = OpenOptions::new()
-                .create(true)
-                .truncate(true)
-                .read(true)
-                .write(true)
-                .share_mode(0)
-                .open(&fp)
-            else {
-                return;
-            };
-            let owners = query_locking_processes(&fp, 8);
-            assert!(
-                owners.iter().any(|o| o.pid == std::process::id()),
-                "expected self PID in Restart Manager list, got: {owners:?}"
-            );
-        }
-        let after = query_locking_processes(&fp, 8);
-        assert!(after.is_empty());
-    }
-}

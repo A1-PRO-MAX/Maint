@@ -1043,7 +1043,8 @@ fn clean_a12_dumps_and_agy(ctx: &mut CleanRunCtx<'_>) {
     }
 }
 
-fn gc_drive_key_from_canonical(canon_before: Option<&Path>, fallback_str: &str) -> String {
+#[doc(hidden)]
+pub fn gc_drive_key_from_canonical(canon_before: Option<&Path>, fallback_str: &str) -> String {
     if let Some(cp) = canon_before {
         let norm = maint_core::config::normalize_win_path(cp);
         if !norm.is_empty() {
@@ -1501,101 +1502,4 @@ pub fn run_clean(opts: CleanOpts<'_>) -> Result<CleanReport> {
         log_path: log_file.display().to_string(),
         actions,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn decode_vscode_file_uri_handles_percent_encoding_and_ignores_remote() {
-        assert_eq!(
-            decode_vscode_file_uri("file:///c%3A/CODE_game-development/Small_WarThunder"),
-            Some(PathBuf::from(r"c:\CODE_game-development\Small_WarThunder"))
-        );
-        assert_eq!(
-            decode_vscode_file_uri("file:///d%3A/my%20docs/%E4%B8%AD%E6%96%87"),
-            Some(PathBuf::from("d:\\my docs\\中文"))
-        );
-        assert_eq!(
-            decode_vscode_file_uri("vscode-remote://wsl+Debian/home/devuser/dev"),
-            None
-        );
-        assert_eq!(decode_vscode_file_uri("untitled:workspace"), None);
-    }
-
-    #[test]
-    fn run_clean_fail_closes_when_protected_prefixes_empty() {
-        let Ok(td) = tempfile::tempdir() else {
-            return;
-        };
-        let home = td.path();
-        let cfg_dir = home.join("config");
-        assert!(fs::create_dir_all(&cfg_dir).is_ok());
-        assert!(
-            fs::write(
-                cfg_dir.join("policy.json"),
-                r#"{"protected_prefixes":[],"output_root":""}"#
-            )
-            .is_ok()
-        );
-
-        let dry = run_clean(CleanOpts {
-            main_dir: home,
-            out_dir_override: Some(home),
-            categories: vec![],
-            paths: vec![],
-            approve: false,
-            max_temp_days: 7,
-            include_wsl: false,
-        });
-        assert!(
-            dry.is_ok(),
-            "dry-run must succeed even without safelist: {dry:?}"
-        );
-
-        let approved = run_clean(CleanOpts {
-            main_dir: home,
-            out_dir_override: Some(home),
-            categories: vec!["A15".to_owned()],
-            paths: vec![],
-            approve: true,
-            max_temp_days: 7,
-            include_wsl: false,
-        });
-        assert!(
-            approved.is_err(),
-            "approve mutation must fail closed when safelist empty"
-        );
-    }
-
-    #[test]
-    fn discover_rustup_tmp_roots_honors_env_dev_root_and_dedups_canonical_targets() {
-        let Ok(td) = tempfile::tempdir() else {
-            return;
-        };
-        let home = td.path().join("home");
-        let dev = td.path().join("dev");
-        let custom_rustup = td.path().join("custom_rustup");
-        assert!(fs::create_dir_all(custom_rustup.join("tmp")).is_ok());
-        assert!(fs::create_dir_all(dev.join(r"rustup\tmp")).is_ok());
-        assert!(fs::create_dir_all(home.join(r".rustup\tmp")).is_ok());
-
-        let roots = discover_rustup_tmp_roots_with_env(&home, Some(&dev), Some(&custom_rustup));
-        assert_eq!(roots.len(), 3);
-        assert_eq!(roots[0], custom_rustup.join("tmp"));
-
-        // Passing home/.rustup as rustup_home must deduplicate cleanly with fallback
-        let dedup = discover_rustup_tmp_roots_with_env(&home, None, Some(&home.join(".rustup")));
-        assert_eq!(dedup.len(), 1);
-    }
-
-    #[test]
-    fn gc_drive_key_from_canonical_prefers_target_volume_over_junction_letter() {
-        let k = gc_drive_key_from_canonical(
-            Some(Path::new(r"\\?\R:\rustup\tmp")),
-            r"C:\Users\dev\.rustup\tmp",
-        );
-        assert_eq!(k, "R");
-    }
 }

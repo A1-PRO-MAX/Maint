@@ -494,34 +494,26 @@ pub fn run_release(opts: &ReleaseOpts) -> anyhow::Result<ReleaseReport> {
                 "clippy",
                 "--workspace",
                 "--all-targets",
-                "--features",
-                "maint-core/testing",
                 "--",
                 "-D",
                 "warnings",
             ],
-            "clippy testing",
+            "clippy workspace",
         )?;
         gates.push(VerificationGateEntry {
-            name: "cargo clippy (testing)".to_owned(),
-            command:
-                "cargo clippy --workspace --all-targets --features maint-core/testing -- -D warnings"
-                    .to_owned(),
+            name: "cargo clippy (workspace)".to_owned(),
+            command: "cargo clippy --workspace --all-targets -- -D warnings".to_owned(),
             status: CheckStatus::Pass,
-            summary: "0 warnings with testing feature enabled".to_owned(),
+            summary: "0 warnings across workspace".to_owned(),
             duration_ms: Some(clippy_tst_ms),
         });
         let (_, test_out, test_ms) = {
-            let (out, ms) = run_cargo_captured(
-                &repo_root,
-                &["test", "--workspace", "--features", "maint-core/testing"],
-                "cargo test",
-            )?;
+            let (out, ms) = run_cargo_captured(&repo_root, &["test", "--workspace"], "cargo test")?;
             ((), out, ms)
         };
         gates.push(VerificationGateEntry {
             name: "cargo test".to_owned(),
-            command: "cargo test --workspace --features maint-core/testing".to_owned(),
+            command: "cargo test --workspace".to_owned(),
             status: CheckStatus::Pass,
             summary: parse_cargo_test_summary(&test_out),
             duration_ms: Some(test_ms),

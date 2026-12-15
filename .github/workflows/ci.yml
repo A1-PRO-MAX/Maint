@@ -123,17 +123,17 @@ jobs:
               sys.exit(1)
           PY
 
-      - name: Verify 14 OS-agnostic, Bare-Metal no_std, POSIX, Open Bus, Remediation, Ops & CLI crates on Linux
+      - name: Verify 15 OS-agnostic, Bare-Metal no_std, POSIX, Open Bus, Remediation, Ops & CLI crates on Linux
         run: |
-          cargo check --locked --target x86_64-unknown-none -p maint-governance-core -p mcp-kernel-wire --no-default-features
+          cargo check --locked --target x86_64-unknown-none -p maint-primitives -p maint-data-core -p maint-governance-core -p mcp-kernel-wire --no-default-features
           cargo tree --locked -p maint-ops --edges normal | (! grep -E -q '(^| )(maint-win32|windows|windows-sys|winreg) ')
           cargo tree --locked -p maint-cli --edges normal | (! grep -E -q '(^| )(maint-win32|windows|windows-sys|winreg) ')
-          cargo clippy --locked -p maint-primitives -p maint-core -p maint-data -p maint-governance-core -p maint-governance -p mcp-kernel-wire -p maint-protocol -p maint-sessions -p maint-posix --all-features --all-targets -- -D warnings
+          cargo clippy --locked -p maint-primitives -p maint-core -p maint-data-core -p maint-data -p maint-governance-core -p maint-governance -p mcp-kernel-wire -p maint-protocol -p maint-sessions -p maint-posix --all-features --all-targets -- -D warnings
           cargo clippy --locked -p maint-observe --no-default-features --features telemetry-digest,memcache-report --all-targets -- -D warnings
           cargo clippy --locked -p maint-bus --all-targets -- -D warnings
           cargo clippy --locked -p maint-remediate --no-default-features --features dedup,telemetry-digest,memcache-report --all-targets -- -D warnings
           cargo clippy --locked -p maint-ops -p maint-cli --all-targets -- -D warnings
-          cargo test --locked -p maint-primitives -p maint-core -p maint-data -p maint-governance-core -p maint-governance -p mcp-kernel-wire -p maint-protocol -p maint-sessions -p maint-posix --all-features
+          cargo test --locked -p maint-primitives -p maint-core -p maint-data-core -p maint-data -p maint-governance-core -p maint-governance -p mcp-kernel-wire -p maint-protocol -p maint-sessions -p maint-posix --all-features
           cargo test --locked -p maint-observe --no-default-features --features telemetry-digest,memcache-report
           cargo test --locked -p maint-bus
           cargo test --locked -p maint-remediate --no-default-features --features dedup,telemetry-digest,memcache-report
@@ -256,9 +256,9 @@ jobs:
       - name: Run full multi-profile zero-panic Clippy gate
         run: |
           cargo clippy --workspace --all-targets -- -D warnings
+          cargo clippy -p maint-primitives --no-default-features --all-targets -- -D warnings
+          cargo clippy -p maint-data-core --no-default-features --all-targets -- -D warnings
           cargo clippy -p maint-core --no-default-features --all-targets -- -D warnings
-          cargo clippy -p maint-core --features testing --all-targets -- -D warnings
-          cargo clippy -p maint-core --features alloc-prof,trace-chrome --all-targets -- -D warnings
           cargo clippy -p maint-win32 --no-default-features --all-targets -- -D warnings
           cargo clippy -p maint-sessions --no-default-features --all-targets -- -D warnings
           cargo clippy -p maint-sessions --no-default-features --features sqlite-sessions --all-targets -- -D warnings
@@ -267,7 +267,7 @@ jobs:
           cargo clippy -p maint-bus --no-default-features --all-targets -- -D warnings
           cargo clippy -p maint-remediate --no-default-features --features telemetry-digest --all-targets -- -D warnings
           cargo clippy -p maint-cli --features mimalloc-alloc --all-targets -- -D warnings
-          cargo clippy -p maint-cli --features dhat-heap,trace-chrome --all-targets -- -D warnings
+          cargo clippy -p maint-prof --all-targets -- -D warnings
           cargo clippy -p maint-dev --features mimalloc-alloc --all-targets -- -D warnings
           cargo clippy -p maintd-user --features mimalloc-alloc --all-targets -- -D warnings
           cargo clippy -p maintd-sys --features mimalloc-alloc --all-targets -- -D warnings
@@ -312,19 +312,17 @@ jobs:
             }
             Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
           }
-          Invoke-CargoTest 'workspace (testing + mimalloc-alloc via nextest)' @('nextest', 'run', '--profile', 'ci', '--workspace', '--features', 'maint-core/testing,maint-cli/testing,maint-cli/mimalloc-alloc,maintd-user/mimalloc-alloc,maintd-sys/mimalloc-alloc')
+          Invoke-CargoTest 'workspace (mimalloc-alloc via nextest)' @('nextest', 'run', '--profile', 'ci', '--workspace', '--features', 'maint-cli/mimalloc-alloc,maintd-user/mimalloc-alloc,maintd-sys/mimalloc-alloc')
           Invoke-CargoTest 'workspace doc-tests' @('test', '--doc', '--workspace')
-          Invoke-CargoTest 'maint-observe (no-default-features)' @('nextest', 'run', '--profile', 'ci', '-p', 'maint-observe', '--no-default-features', '--lib')
-          Invoke-CargoTest 'maint-remediate (no-default-features)' @('nextest', 'run', '--profile', 'ci', '-p', 'maint-remediate', '--no-default-features', '--lib')
+          Invoke-CargoTest 'maint-observe (no-default-features)' @('check', '--locked', '-p', 'maint-observe', '--no-default-features')
+          Invoke-CargoTest 'maint-remediate (no-default-features)' @('check', '--locked', '-p', 'maint-remediate', '--no-default-features')
           Invoke-CargoTest 'maint-sessions (sqlite-sessions)' @('nextest', 'run', '--profile', 'ci', '-p', 'maint-sessions', '--features', 'sqlite-sessions')
-          Invoke-CargoTest 'maintd-user (testing)' @('nextest', 'run', '--profile', 'ci', '-p', 'maintd-user', '--features', 'testing')
-          Invoke-CargoTest 'maintd-sys (testing)' @('nextest', 'run', '--profile', 'ci', '-p', 'maintd-sys', '--features', 'testing')
 
       - name: Generate LLVM source coverage summary & enforce baseline floor
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          cargo llvm-cov nextest --profile ci --workspace --features maint-core/testing,maint-cli/testing --lcov --output-path lcov.info
+          cargo llvm-cov nextest --profile ci --workspace --lcov --output-path lcov.info
           $covTxt = cargo llvm-cov report --summary-only --fail-under-lines 52
           Write-Output $covTxt
           if (Test-Path env:GITHUB_STEP_SUMMARY) {

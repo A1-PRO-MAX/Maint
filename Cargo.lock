@@ -285,7 +285,7 @@ checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
 name = "maint-bus"
-version = "3.17.0"
+version = "3.18.0"
 dependencies = [
  "maint-core",
  "maint-observe",
@@ -297,7 +297,7 @@ dependencies = [
 
 [[package]]
 name = "maint-cli"
-version = "3.17.0"
+version = "3.18.0"
 dependencies = [
  "anyhow",
  "maint-core",
@@ -311,12 +311,13 @@ dependencies = [
 
 [[package]]
 name = "maint-core"
-version = "3.17.0"
+version = "3.18.0"
 dependencies = [
  "aho-corasick",
  "flate2",
  "hex",
  "maint-primitives",
+ "maint-testkit",
  "memchr",
  "regex-lite",
  "rusqlite",
@@ -329,17 +330,27 @@ dependencies = [
 
 [[package]]
 name = "maint-data"
-version = "3.17.0"
+version = "3.18.0"
 dependencies = [
  "maint-core",
+ "maint-data-core",
+ "maint-testkit",
  "serde",
  "serde_json",
  "tempfile",
 ]
 
 [[package]]
+name = "maint-data-core"
+version = "3.18.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "maint-dev"
-version = "3.17.0"
+version = "3.18.0"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -348,6 +359,7 @@ dependencies = [
  "maint-observe",
  "maint-ops",
  "maint-remediate",
+ "maint-testkit",
  "maint-win32",
  "mimalloc",
  "serde",
@@ -356,8 +368,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "maint-formal-proofs"
+version = "3.18.0"
+dependencies = [
+ "maint-core",
+ "maint-data",
+ "maint-data-core",
+ "maint-governance",
+ "maint-governance-core",
+ "maint-primitives",
+ "maint-remediate",
+ "maint-testkit",
+ "mcp-kernel-wire",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "maint-governance"
-version = "3.17.0"
+version = "3.18.0"
 dependencies = [
  "maint-core",
  "maint-data",
@@ -371,7 +401,7 @@ dependencies = [
 
 [[package]]
 name = "maint-governance-core"
-version = "3.17.0"
+version = "3.18.0"
 dependencies = [
  "serde",
  "sha2",
@@ -379,12 +409,13 @@ dependencies = [
 
 [[package]]
 name = "maint-observe"
-version = "3.17.0"
+version = "3.18.0"
 dependencies = [
  "maint-core",
  "maint-data",
  "maint-protocol",
  "maint-sessions",
+ "maint-testkit",
  "maint-win32",
  "memchr",
  "rayon",
@@ -396,7 +427,7 @@ dependencies = [
 
 [[package]]
 name = "maint-ops"
-version = "3.17.0"
+version = "3.18.0"
 dependencies = [
  "anyhow",
  "maint-bus",
@@ -408,6 +439,7 @@ dependencies = [
  "maint-protocol",
  "maint-remediate",
  "maint-sessions",
+ "maint-testkit",
  "maint-win32",
  "serde",
  "serde_json",
@@ -416,7 +448,7 @@ dependencies = [
 
 [[package]]
 name = "maint-posix"
-version = "3.17.0"
+version = "3.18.0"
 dependencies = [
  "maint-core",
  "serde_json",
@@ -425,15 +457,25 @@ dependencies = [
 
 [[package]]
 name = "maint-primitives"
-version = "3.17.0"
+version = "3.18.0"
 dependencies = [
  "serde",
  "serde_json",
 ]
 
 [[package]]
+name = "maint-prof"
+version = "3.18.0"
+dependencies = [
+ "maint-cli",
+ "maint-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "maint-protocol"
-version = "3.17.0"
+version = "3.18.0"
 dependencies = [
  "maint-core",
  "mcp-kernel-wire",
@@ -443,7 +485,7 @@ dependencies = [
 
 [[package]]
 name = "maint-remediate"
-version = "3.17.0"
+version = "3.18.0"
 dependencies = [
  "blake3",
  "maint-core",
@@ -451,6 +493,7 @@ dependencies = [
  "maint-governance",
  "maint-observe",
  "maint-sessions",
+ "maint-testkit",
  "maint-win32",
  "rayon",
  "serde",
@@ -460,7 +503,7 @@ dependencies = [
 
 [[package]]
 name = "maint-sessions"
-version = "3.17.0"
+version = "3.18.0"
 dependencies = [
  "fastcdc",
  "flate2",
@@ -474,12 +517,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "maint-testkit"
+version = "3.18.0"
+dependencies = [
+ "maint-core",
+ "maint-data",
+ "serde_json",
+]
+
+[[package]]
 name = "maint-win32"
-version = "3.17.0"
+version = "3.18.0"
 dependencies = [
  "crossbeam-deque",
  "libloading",
  "maint-core",
+ "maint-primitives",
  "serde",
  "serde_json",
  "tempfile",
@@ -490,7 +543,7 @@ dependencies = [
 
 [[package]]
 name = "maintd-sys"
-version = "3.17.0"
+version = "3.18.0"
 dependencies = [
  "maint-core",
  "maint-win32",
@@ -502,7 +555,7 @@ dependencies = [
 
 [[package]]
 name = "maintd-user"
-version = "3.17.0"
+version = "3.18.0"
 dependencies = [
  "maint-bus",
  "maint-core",
@@ -518,7 +571,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-kernel-wire"
-version = "3.17.0"
+version = "3.18.0"
 dependencies = [
  "maint-governance-core",
  "serde",

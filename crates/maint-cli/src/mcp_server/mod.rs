@@ -180,7 +180,7 @@ impl StreamSink for McpStdioProgressSink {
 }
 
 /// Read a UTF-8 newline-delimited JSON-RPC frame bounded by `max_bytes`.
-fn read_bounded_stdio_line<R: BufRead>(
+pub fn read_bounded_stdio_line<R: BufRead>(
     reader: &mut R,
     buf: &mut String,
     max_bytes: usize,
@@ -529,20 +529,4 @@ pub(crate) fn run_mcp_serve(
     });
     let _ = reader_handle.join();
     Ok(0)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::read_bounded_stdio_line;
-
-    #[test]
-    fn read_bounded_stdio_line_rejects_oversized_frame_without_truncation() {
-        let mut cur = std::io::Cursor::new(b"0123456789abcdef\n{\"ok\":true}\n".as_slice());
-        let mut line_buf = String::new();
-        let first = read_bounded_stdio_line(&mut cur, &mut line_buf, 8).unwrap_or(None);
-        assert_eq!(first, Some(false));
-        let second = read_bounded_stdio_line(&mut cur, &mut line_buf, 64).unwrap_or(None);
-        assert_eq!(second, Some(true));
-        assert_eq!(line_buf.trim(), "{\"ok\":true}");
-    }
 }

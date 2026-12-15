@@ -34,30 +34,30 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Instant;
 
-struct UserStateSnap<'a> {
-    uptime_sec: u64,
-    status: &'a str,
-    proxy_active: bool,
-    proxy_online: Option<bool>,
-    last_exit_ip: &'a str,
-    target_win_tz: Option<&'a str>,
-    boot_time_utc: &'a str,
-    clean_shutdown: bool,
-    last_clean_shutdown_utc: Option<&'a str>,
-    last_wake_utc: Option<&'a str>,
-    unclean_restart_detected: bool,
-    config_generation: u64,
-    ports_generation: u64,
-    aux_generation: u64,
-    hot_reload_lkg: bool,
-    last_reload_error: Option<&'a str>,
-    telemetry_digest_enabled: bool,
-    telemetry_push_seq: u64,
-    telemetry_push_endpoint: Option<&'a str>,
-    telemetry_pipe_name: Option<&'a str>,
-    https_probe: Option<&'a [HttpsProbeTargetState]>,
-    monitored_tasks: &'a [MonitoredTaskWatchSnap],
-    companions: &'a [CompanionWatchSnap],
+pub struct UserStateSnap<'a> {
+    pub uptime_sec: u64,
+    pub status: &'a str,
+    pub proxy_active: bool,
+    pub proxy_online: Option<bool>,
+    pub last_exit_ip: &'a str,
+    pub target_win_tz: Option<&'a str>,
+    pub boot_time_utc: &'a str,
+    pub clean_shutdown: bool,
+    pub last_clean_shutdown_utc: Option<&'a str>,
+    pub last_wake_utc: Option<&'a str>,
+    pub unclean_restart_detected: bool,
+    pub config_generation: u64,
+    pub ports_generation: u64,
+    pub aux_generation: u64,
+    pub hot_reload_lkg: bool,
+    pub last_reload_error: Option<&'a str>,
+    pub telemetry_digest_enabled: bool,
+    pub telemetry_push_seq: u64,
+    pub telemetry_push_endpoint: Option<&'a str>,
+    pub telemetry_pipe_name: Option<&'a str>,
+    pub https_probe: Option<&'a [HttpsProbeTargetState]>,
+    pub monitored_tasks: &'a [MonitoredTaskWatchSnap],
+    pub companions: &'a [CompanionWatchSnap],
 }
 
 fn slice_is_empty<T>(s: &[T]) -> bool {
@@ -96,7 +96,7 @@ struct UserStateRecord<'a> {
     companions: &'a [CompanionWatchSnap],
 }
 
-fn write_user_state_snapshot(path: &Path, snap: &UserStateSnap<'_>) {
+pub fn write_user_state_snapshot(path: &Path, snap: &UserStateSnap<'_>) {
     let rec = UserStateRecord {
         header: maint_win32::daemon_rt::DaemonStateHeader {
             schema: 2,
@@ -135,7 +135,7 @@ fn write_user_state_snapshot(path: &Path, snap: &UserStateSnap<'_>) {
     write_daemon_state_json(path, &rec);
 }
 
-pub(crate) struct DaemonBootstrapConfig {
+pub struct DaemonBootstrapConfig {
     pub policy: Arc<Policy>,
     pub network: Arc<NetworkConfig>,
     pub observability: Arc<LoggingPolicy>,
@@ -242,7 +242,7 @@ impl DaemonBootstrapConfig {
     }
 }
 
-pub(crate) struct DaemonRuntimeState {
+pub struct DaemonRuntimeState {
     pub main_dir: PathBuf,
     pub exe_p: Option<PathBuf>,
     pub dry_run: bool,
@@ -1126,95 +1126,5 @@ impl DaemonRuntimeState {
             self.observability.resolved_daemon_log_keep_files(),
         );
         let _ = Ordering::AcqRel;
-    }
-}
-
-#[cfg(test)]
-pub(crate) fn init_sandbox_state_for_test(root: &Path) -> DaemonRuntimeState {
-    let cfg_dir = root.join("config");
-    let out_dir = root.join("out");
-    let _ = std::fs::create_dir_all(&cfg_dir);
-    let _ = std::fs::create_dir_all(&out_dir);
-    let pol = Policy {
-        output_dir: out_dir.display().to_string(),
-        ..Default::default()
-    };
-    let _ = std::fs::write(
-        cfg_dir.join(maint_core::config::catalog::FILE_POLICY_JSON),
-        serde_json::to_string(&pol).unwrap_or_default(),
-    );
-    let mut net = NetworkConfig::default();
-    net.profile.enabled = false;
-    let _ = std::fs::write(
-        cfg_dir.join(maint_core::config::catalog::FILE_NETWORK_JSON),
-        serde_json::to_string(&net).unwrap_or_default(),
-    );
-    let mut lp = LoggingPolicy::default();
-    lp.telemetry_digest.enabled = false;
-    let _ = std::fs::write(
-        cfg_dir.join(maint_core::config::catalog::FILE_LOGGING_POLICY_JSON),
-        serde_json::to_string(&lp).unwrap_or_default(),
-    );
-    let args = Args {
-        once: true,
-        dry_run: true,
-        skip_governor: true,
-        main_dir: Some(root.to_path_buf()),
-        ..Default::default()
-    };
-    let boot = DaemonBootstrapConfig::load(&args, root);
-    DaemonRuntimeState::init(boot, &args, root.to_path_buf(), None)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn write_user_state_snapshot_and_bootstrap_load_work_in_sandbox() {
-        let Ok(sb) = tempfile::tempdir() else {
-            return;
-        };
-        let state_p = sb.path().join("daemon-user-state.json");
-        let snap = UserStateSnap {
-            uptime_sec: 12,
-            status: "running",
-            proxy_active: false,
-            proxy_online: Some(false),
-            last_exit_ip: "",
-            target_win_tz: None,
-            boot_time_utc: "2026-12-12T00:00:00Z",
-            clean_shutdown: false,
-            last_clean_shutdown_utc: None,
-            last_wake_utc: None,
-            unclean_restart_detected: false,
-            config_generation: 1,
-            ports_generation: 2,
-            aux_generation: 3,
-            hot_reload_lkg: true,
-            last_reload_error: None,
-            telemetry_digest_enabled: true,
-            telemetry_push_seq: 9,
-            telemetry_push_endpoint: Some("http://127.0.0.1:0"),
-            telemetry_pipe_name: None,
-            https_probe: None,
-            monitored_tasks: &[],
-            companions: &[],
-        };
-        write_user_state_snapshot(&state_p, &snap);
-        let raw = std::fs::read_to_string(&state_p).unwrap_or_default();
-        assert!(raw.contains("\"daemon\": \"maintd-user\""));
-        assert!(raw.contains("\"telemetryPushSeq\": 9"));
-
-        let args = Args::default();
-        let boot = DaemonBootstrapConfig::load(&args, sb.path());
-        assert!(!boot.sup_mutex_name.is_empty());
-        assert!(!boot.user_mutex_name.is_empty());
-        assert!(!boot.wake_ev_name.is_empty());
-
-        let mut rt = init_sandbox_state_for_test(sb.path());
-        rt.emit_snapshot("online", Some(false), false, None);
-        assert!(rt.state_path.is_file());
-        rt.shutdown();
     }
 }

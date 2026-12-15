@@ -22,10 +22,7 @@ workspace = true
 
 [features]
 default = []
-testing = ["maint-core/testing"]
 mimalloc-alloc = ["dep:mimalloc"]
-dhat-heap = ["maint-core/alloc-prof"]
-trace-chrome = ["maint-core/trace-chrome"]
 
 [dependencies]
 maint-core = { workspace = true, features = ["regex-rules", "gzip-logs"] }
@@ -41,5 +38,5 @@ serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
-maint-core = { workspace = true, features = ["testing"] }
+maint-testkit.workspace = true
 tempfile.workspace = true

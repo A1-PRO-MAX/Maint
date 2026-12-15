@@ -94,39 +94,3 @@ pub fn render_deployments_index_markdown(entries: &[DeploymentLedgerEntry]) -> S
     }
     out
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn deployment_ledger_jsonl_and_index_round_trip_without_dev_ops() {
-        let mut shas = BTreeMap::new();
-        shas.insert("maint.exe".to_owned(), "abc".to_owned());
-        let row = DeploymentLedgerEntry {
-            schema: 1,
-            deployed_at_utc: "2026-12-02T00:05:00Z".to_owned(),
-            op_id: "deploy-1".to_owned(),
-            previous_deployed_version: Some("0.9.0".to_owned()),
-            version: "0.10.0".to_owned(),
-            source_git_commit: "deadbee".to_owned(),
-            git_tag: "v0.10.0".to_owned(),
-            toolchain: "stable-x86_64-pc-windows-gnu".to_owned(),
-            target_home: r"C:\Maintenance".to_owned(),
-            restart_daemons: true,
-            artifact_sha256s: shas,
-            dossier_file: "v0.10.0.md".to_owned(),
-        };
-        let jl = append_deployment_ledger_jsonl("", &row);
-        assert!(jl.is_ok());
-        if let Ok(text) = jl {
-            let parsed = parse_deployment_ledger(&text);
-            assert!(parsed.is_ok());
-            if let Ok(list) = parsed {
-                assert_eq!(list.len(), 1);
-                let idx_md = render_deployments_index_markdown(&list);
-                assert!(idx_md.contains("[v0.10.0.md](v0.10.0.md)"));
-            }
-        }
-    }
-}

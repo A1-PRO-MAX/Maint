@@ -608,7 +608,11 @@ pub(super) fn build_unified_reports_and_summary(
     })
 }
 
-fn collect_gateway_memory_counts(home: &Path, policy: Option<&Policy>) -> (usize, usize, usize) {
+#[doc(hidden)]
+pub fn collect_gateway_memory_counts(
+    home: &Path,
+    policy: Option<&Policy>,
+) -> (usize, usize, usize) {
     let Some(mem_rel) = policy
         .and_then(|p| p.session_governance.active_gateway())
         .map(|g| g.memory_index_json.as_str())
@@ -647,37 +651,4 @@ fn collect_memory_index_file_counts(idx_p: &Path) -> (usize, usize, usize) {
         }
     }
     (tot, glob, proj)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn collect_gateway_memory_counts_aggregates_only_without_exposing_text() {
-        let Ok(td) = tempfile::tempdir() else { return };
-        let mdir = td.path().join(".config").join("gateway").join("memory");
-        assert!(std::fs::create_dir_all(&mdir).is_ok());
-        let idx = serde_json::json!({
-            "version": 1,
-            "files": {
-                "m1.md": { "memory": { "scope": "global", "text": "secret preference" } },
-                "m2.md": { "memory": { "scope": "project:github.com/a/b", "text": "repo fact" } }
-            }
-        });
-        assert!(std::fs::write(mdir.join("index.json"), idx.to_string()).is_ok());
-        let mut pol = Policy::default();
-        pol.session_governance.gateway_interop.push(
-            maint_core::config::session_cfg::GatewayInteropProfileCfg {
-                id: "gateway".to_owned(),
-                enabled: true,
-                memory_index_json: "~/.config/gateway/memory/index.json".to_owned(),
-                ..Default::default()
-            },
-        );
-        assert_eq!(
-            collect_gateway_memory_counts(td.path(), Some(&pol)),
-            (2, 1, 1)
-        );
-    }
 }

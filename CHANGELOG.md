@@ -7,6 +7,23 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [3.18.0] - 2026-12-15
+
+### 100% Production Source-Domain Purity, Bare-Metal `#![no_std]` `maint-primitives`/`maint-data-core` & Priority-0 CI/Ring Fixes
+- **Priority-0 Correctness & CI Reliability (`maint-primitives`, `maint-win32`, `maint-observe`, `.github/workflows/formal-and-dst.yml`)**:
+  - Fixed Linux unused-import regression in `crates/maint-observe/src/shared.rs`.
+  - Fixed `LockFreeRing::len()` atomic underflow bug by introducing pure `#![no_std]` `#![forbid(unsafe_code)]` `maint_primitives::ring_cursor::SpscRingCursor` (loads `tail` before `head` and clamps to `CAP`) and wiring `maint_win32::event_ring::LockFreeRing` onto it.
+  - Resolved remote Kani 30-minute hang on `kani_precondition_etag_cas_fail_closed` via bounded `[u8; 2]` slices + `#[kani::unwind(10)]`, and upgraded `.github/workflows/formal-and-dst.yml` to a **3-shard parallel Kani matrix** (`primitives-and-data`, `governance-and-wire`, `dedup-and-plan9`).
+- **Bare-Metal `#![no_std]` + `alloc` Foundation (`maint-primitives`, `crates/maint-data-core`)**:
+  - Upgraded `crates/maint-primitives` to `#![no_std]` + `alloc` (opt-in `std` feature) with pure safe `stats/no_std_math.rs` (`floor_f64`, `ceil_f64`, `sqrt_f64`, `ln_f64`).
+  - Extracted bare-metal `#![no_std]` `#![forbid(unsafe_code)]` `crates/maint-data-core` (`framing` `MFR1`+CRC32C, `upcast` `UpcasterChain`, and write-time `ObjectMetaV1` `R1Single`/`R2Dual` ZNS/FDP placement hints), verified with 4 bare-metal crates compiling cleanly on `x86_64-unknown-none`.
+- **100% Production Source-Domain Purity (Zero Test/Kani/Debug/Profiling Code in Production `src/`)**:
+  - Extracted all non-production test doubles, deterministic simulation harnesses, alloc/trace profilers, and Kani symbolic proofs into dedicated non-production crates: `crates/maint-testkit`, `crates/maint-prof`, and `crates/maint-formal-proofs`.
+  - Added `#![forbid(unsafe_code)]` to `crates/maint-core/src/lib.rs` (now 14/18 production crates compiler-enforced zero-unsafe).
+  - Stripped `testing`, `alloc-prof`, `dhat-heap`, and `trace-chrome` features from all production `Cargo.toml` manifests; removed `--self-test` / `self-test` / `doh selftest` routes; hardened `pe_audit.rs` `COMMON_MARKERS` across all 3 production binaries (`maint.exe`, `maintd-user.exe`, `maintd-sys.exe`).
+  - Migrated **100% of inline `#[cfg(test)]` modules** out of all 18 production crates' `src/` trees into external `crates/*/tests/` suites (519/519 tests passing, zero lost tests).
+  - Locked source purity permanently via `.ast-grep/rules/no-test-or-kani-in-prod-src.yml` and `maint-dev compat gate` (`ProdSourcePurity`).
+
 ## [3.17.0] - 2026-12-15
 
 ### Bare-Metal `#![no_std]` Global-MCP OS Kernel Foundation (`maint-governance-core` + `mcp-kernel-wire`) & 25 Kani Proofs

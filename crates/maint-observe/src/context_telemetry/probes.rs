@@ -221,10 +221,8 @@ pub struct GlobalContextAudit {
     pub plugin_drift: MonitoredPluginsDrift,
 }
 
-pub(super) fn check_monitored_plugins_drift(
-    home: &Path,
-    cg: &ContextGovCfg,
-) -> MonitoredPluginsDrift {
+#[doc(hidden)]
+pub fn check_monitored_plugins_drift(home: &Path, cg: &ContextGovCfg) -> MonitoredPluginsDrift {
     let read_eager = |mcp_path: &Path, server_key: &str| -> Vec<String> {
         let mut out = Vec::new();
         if let Ok(val) = maint_core::sync::read_json_no_bom::<Value>(mcp_path)
@@ -323,80 +321,6 @@ pub(super) fn check_monitored_plugins_drift(
     MonitoredPluginsDrift {
         plugins,
         drifted: any_drifted,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use maint_core::config::MonitoredPluginSpec;
-
-    #[test]
-    fn check_monitored_plugins_drift_honors_config_budgets() {
-        let Ok(td) = tempfile::tempdir() else { return };
-        let cfg = td.path();
-        let af = cfg.join("plugins").join("fast-plugin");
-        let af_rules = af.join("rules");
-        let dm = cfg.join("plugins").join("mem-plugin");
-        let dm_rules = dm.join("rules");
-        assert!(std::fs::create_dir_all(&af_rules).is_ok());
-        assert!(std::fs::create_dir_all(&dm_rules).is_ok());
-
-        let af_mcp = serde_json::json!({
-            "mcpServers": {
-                "fast": {
-                    "tools": {
-                        "batch_search": { "eager": true },
-                        "apply_edits": { "eager": true },
-                        "run_checks": { "eager": true }
-                    }
-                }
-            }
-        });
-        assert!(std::fs::write(af.join("mcp_config.json"), af_mcp.to_string()).is_ok());
-        assert!(std::fs::write(af.join("plugin.json"), r#"{"version":"0.3.3"}"#).is_ok());
-        assert!(std::fs::write(af_rules.join("AGENTS.md"), "x".repeat(6236)).is_ok());
-
-        let dm_mcp = serde_json::json!({
-            "mcpServers": {
-                "mem": {
-                    "tools": {
-                        "mem_recall": { "eager": true },
-                        "mem_stats": { "eager": false }
-                    }
-                }
-            }
-        });
-        assert!(std::fs::write(dm.join("mcp_config.json"), dm_mcp.to_string()).is_ok());
-        assert!(std::fs::write(dm_rules.join("AGENTS.md"), "y".repeat(1237)).is_ok());
-
-        let cg = ContextGovCfg {
-            enabled: Some(true),
-            config_dir: cfg.display().to_string(),
-            monitored_plugins: vec![
-                MonitoredPluginSpec {
-                    id: "fast-plugin".to_owned(),
-                    dir: af.display().to_string(),
-                    server_key: "fast".to_owned(),
-                    max_rule_bytes: 6500,
-                    ..Default::default()
-                },
-                MonitoredPluginSpec {
-                    id: "mem-plugin".to_owned(),
-                    dir: dm.display().to_string(),
-                    server_key: "mem".to_owned(),
-                    max_rule_bytes: 1600,
-                    forbidden_eager_tools: vec!["mem_stats".to_owned()],
-                    ..Default::default()
-                },
-            ],
-            ..Default::default()
-        };
-        let res = check_monitored_plugins_drift(cfg, &cg);
-        assert!(!res.drifted);
-        assert_eq!(res.plugins.len(), 2);
-        assert_eq!(res.plugins[0].version.as_deref(), Some("0.3.3"));
-        assert_eq!(res.plugins[0].rule_bytes, 6236);
     }
 }
 
@@ -1032,60 +956,5 @@ pub fn audit_workspace_context(ws_root: &Path) -> WorkspaceContextFull {
         subagent_md_bytes: agent_md_bytes,
         duplicate_runtime_plugins: dup_injections,
         mcp_servers: ws_mcp_set.into_iter().collect(),
-    }
-}
-
-#[cfg(test)]
-mod mcp_audit_tests {
-    use super::*;
-
-    #[test]
-    fn audit_gateway_and_mcp_allows_bundled_namespaces_and_flags_stale_dirs() {
-        let Ok(td) = tempfile::tempdir() else { return };
-        let home = td.path();
-        let main_dir = home.join("maint-home");
-        let cfg_sub = main_dir.join("config");
-        assert!(std::fs::create_dir_all(&cfg_sub).is_ok());
-        assert!(std::fs::write(
-            cfg_sub.join("catalog-overrides.local.json"),
-            r#"{"agentCatalog":{"gateways":[{"id":"gateway","executable":"gateway-bin","bundled_mcp_servers":["gateway-artifacts","gateway-memory","fetch","time"]}]}}"#,
-        )
-        .is_ok());
-        let mcp_root = home.join(".my-agy").join("mcp");
-        let cfg_dir = home.join(".my-cfg");
-        assert!(std::fs::create_dir_all(cfg_dir.join("plugins")).is_ok());
-        assert!(
-            std::fs::write(
-                cfg_dir.join("mcp_config.json"),
-                r#"{"mcpServers":{"gateway":{}}}"#,
-            )
-            .is_ok()
-        );
-        for d in [
-            "gateway",
-            "gateway-artifacts",
-            "gateway-memory",
-            "fetch",
-            "time",
-            "reverse-kit_rev",
-        ] {
-            assert!(std::fs::create_dir_all(mcp_root.join(d)).is_ok());
-        }
-        let cg = ContextGovCfg {
-            enabled: Some(true),
-            config_dir: cfg_dir.display().to_string(),
-            expected_mcp_servers: vec!["gateway".to_owned()],
-            ..Default::default()
-        };
-        let adapters = vec![AgentAdapterSpec {
-            id: "my-agy".to_owned(),
-            kind: "antigravity".to_owned(),
-            store_paths: vec![home.join(".my-agy").display().to_string()],
-            enabled: true,
-            ..Default::default()
-        }];
-        let res = audit_magpie_and_mcp_for_main_dir(home, Some(&main_dir), &cg, &adapters);
-        assert_eq!(res.mcp_schema_dir_count, 6);
-        assert_eq!(res.stale_mcp_dirs, vec!["reverse-kit_rev".to_owned()]);
     }
 }

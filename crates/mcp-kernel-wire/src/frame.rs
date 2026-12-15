@@ -263,26 +263,3 @@ impl fmt::Display for KernelWireError {
         }
     }
 }
-
-#[cfg(kani)]
-mod kani_proofs {
-    use super::*;
-
-    #[kani::proof]
-    fn kani_cap_handle_attenuation_never_amplifies_rights() {
-        let initial_rights: u32 = kani::any();
-        let keep_mask: u32 = kani::any();
-        let h = CapHandle {
-            id: 1,
-            generation: 1,
-            rights: initial_rights & CAP_RIGHT_ALL,
-            len: 4096,
-            mime_type: String::new(),
-        };
-        let child = h.attenuate_rights(keep_mask);
-        // Every right bit in child MUST be present in parent AND in keep_mask AND within CAP_RIGHT_ALL.
-        assert!((child.rights & !h.rights) == 0);
-        assert!((child.rights & !keep_mask) == 0);
-        assert!((child.rights & !CAP_RIGHT_ALL) == 0);
-    }
-}

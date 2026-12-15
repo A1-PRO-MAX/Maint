@@ -37,7 +37,7 @@ serde_json.workspace = true
 maint-win32 = { workspace = true, default-features = false }
 
 [dev-dependencies]
-maint-core = { workspace = true, features = ["testing"] }
+maint-testkit.workspace = true
 tempfile.workspace = true
 
 [[bench]]

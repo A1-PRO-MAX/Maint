@@ -9,10 +9,6 @@
 pub mod atomic_json;
 pub mod boot_snapshots;
 pub mod catalog;
-#[cfg(any(test, feature = "testing"))]
-pub mod dst;
-#[cfg(any(test, kani))]
-mod formal_proofs;
 pub mod framing;
 pub mod fs_port;
 pub mod lkg_ring;
@@ -29,12 +25,16 @@ pub use catalog::{
 pub use framing::{
     DecodedFrame, FRAME_HEADER_LEN, FRAME_MAGIC_V1, FRAME_TRAILER_LEN, FrameStopReason,
     FramedRecoveryResult, MAX_FRAMED_RECORD_BYTES, crc32c, crc32c_update,
-    decode_framed_records_recovering, encode_framed_record, encode_framed_record_with_flags,
+    decode_framed_records_recovering, encode_framed_record, encode_framed_record_raw,
+    encode_framed_record_with_flags,
 };
 pub use fs_port::{DataFsPort, StdDataFs};
 pub use lkg_ring::LkgRingStore;
 pub use maint_core::store::{
     AuditHistoryRecord, RollingStore, read_tail_lines, write_capped_lines,
+};
+pub use maint_data_core::{
+    DataCoreError, ObjectMetaV1, ObjectMutability, ReplicaTier, ZnsPlacementHint,
 };
 pub use retention_plan::{
     RetentionAction, RetentionActionKind, RetentionPlan, plan_stale_dataset_cleanup,

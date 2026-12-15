@@ -1,12 +1,15 @@
 #![forbid(unsafe_code)]
 
 mod agent_ops;
-mod cli_args;
+#[doc(hidden)]
+pub mod cli_args;
 mod cli_dispatch;
 mod cli_parser;
 mod dispatch_admin;
-mod mcp_server;
-mod protocol;
+#[doc(hidden)]
+pub mod mcp_server;
+#[doc(hidden)]
+pub mod protocol;
 
 use cli_args::{Cli, Cmd};
 use cli_dispatch::run_cli;
@@ -15,7 +18,6 @@ use protocol::{
 };
 
 pub fn run_cli_entrypoint() -> i32 {
-    maint_core::trace_chrome_scope!("cli.entrypoint", "cli");
     maint_ops::services::init_host_runtime();
     let raw_args: Vec<String> = std::env::args().collect();
     let pre_wants_json = args_want_json(&raw_args);
@@ -51,158 +53,5 @@ pub fn run_cli_entrypoint() -> i32 {
     match run_cli(cli) {
         Ok(c) => c,
         Err(e) => emit_cli_error_with_stream(&e, wants_json, wants_stream),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::cli_args::Cli;
-    #[cfg(windows)]
-    use maint_ops::services::decode_win_cli_bytes_with_codepages;
-
-    #[test]
-    fn cli_subcommand_parses_all_production_routes() {
-        let p1 = Cli::try_parse_from([
-            "maint",
-            "audit",
-            "--scope",
-            "Quick",
-            "--no-wsl",
-            "--agent-summary",
-        ]);
-        assert!(p1.is_ok());
-        let p1_lower = Cli::try_parse_from([
-            "maint", "audit", "--scope", "full", "--quiet", "--format", "json",
-        ]);
-        assert!(p1_lower.is_ok());
-        let p2 = Cli::try_parse_from(["maint", "doh", "nudge", "--quiet"]);
-        assert!(p2.is_ok());
-        let p3 = Cli::try_parse_from(["maint", "uac-worker", "--plan", "plan.json"]);
-        assert!(p3.is_ok());
-        let p4 = Cli::try_parse_from([
-            "maint",
-            "report",
-            "logs",
-            "--hours",
-            "12",
-            "--level",
-            "WARN,ERROR",
-            "--domain",
-            "MEM",
-            "--no-external",
-            "--agent-summary",
-        ]);
-        assert!(p4.is_ok());
-        let p5 = Cli::try_parse_from([
-            "maint",
-            "governor",
-            "--once",
-            "--wsl-only",
-            "--immediate-if-idle",
-            "--agent-summary",
-        ]);
-        assert!(p5.is_ok());
-        let p6 = Cli::try_parse_from([
-            "maint",
-            "autogc",
-            "--all-safe",
-            "--ids",
-            "GC-1,GC-2",
-            "--categories",
-            "CargoSweep",
-            "--compact-only",
-            "--include-soft-locked",
-            "--agent-summary",
-        ]);
-        assert!(p6.is_ok());
-        assert!(Cli::try_parse_from(["maint", "verify-prod", "--expect-daemons"]).is_ok());
-        assert!(
-            Cli::try_parse_from(["maint", "deploy", "--target", r"D:\Maint", "--dry-run"]).is_ok()
-        );
-        assert!(Cli::try_parse_from(["maint", "tasks", "install", "--dry-run"]).is_ok());
-        assert!(Cli::try_parse_from(["maint", "uac-batch", "--sys-temp", "--vss-check"]).is_ok());
-
-        assert!(Cli::try_parse_from(["maint", "--format", "jsonl", "capabilities"]).is_ok());
-        assert!(Cli::try_parse_from(["maint", "schema", "audit"]).is_ok());
-        assert!(Cli::try_parse_from(["maint", "plan", "--target", "clean"]).is_ok());
-        assert!(Cli::try_parse_from(["maint", "apply", "--plan", "p.json", "--dry-run"]).is_ok());
-        assert!(Cli::try_parse_from(["maint", "rollback", "--plan", "p.json"]).is_ok());
-        assert!(Cli::try_parse_from(["maint", "daemon", "status"]).is_ok());
-        assert!(Cli::try_parse_from(["maint", "mcp-serve"]).is_ok());
-        assert!(
-            Cli::try_parse_from([
-                "maint",
-                "dedup",
-                "--path",
-                r"R:\cargo-build",
-                "--min-kb",
-                "128"
-            ])
-            .is_ok()
-        );
-        assert!(Cli::try_parse_from(["maint", "changelog", "preview"]).is_err());
-        assert!(
-            Cli::try_parse_from(["maint", "release", "--follow-commits", "--dry-run"]).is_err()
-        );
-        assert!(Cli::try_parse_from(["maint", "bench", "--sandbox-only"]).is_err());
-        assert!(Cli::try_parse_from(["maint", "compat", "gate"]).is_err());
-        assert!(Cli::try_parse_from(["maint", "git", "preflight"]).is_err());
-        assert!(Cli::try_parse_from(["maint", "releases", "list"]).is_ok());
-        assert!(Cli::try_parse_from(["maint", "releases", "show", "--version", "0.2.4"]).is_ok());
-        assert!(Cli::try_parse_from(["maint", "clean", "--include-protected-exceptions"]).is_err());
-    }
-
-    #[test]
-    fn cli_parser_contract_gates_self_test_routes() {
-        let p_self = Cli::try_parse_from(["maint", "self-test"]);
-        let p_doh = Cli::try_parse_from(["maint", "doh", "selftest"]);
-        #[cfg(feature = "testing")]
-        {
-            assert!(p_self.is_ok());
-            assert!(p_doh.is_ok());
-        }
-        #[cfg(not(feature = "testing"))]
-        {
-            assert!(p_self.is_err());
-            assert!(p_doh.is_err());
-        }
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn manifested_cli_decodes_cp936_fsutil_bytes_losslessly() {
-        let gbk_fsutil = [
-            0xD5u8, 0xE2, 0xB2, 0xBB, 0xCA, 0xC7, 0xBF, 0xAA, 0xB7, 0xA2, 0xC8, 0xCB, 0xD4, 0xB1,
-            0xBE, 0xED,
-        ];
-        assert_eq!(
-            decode_win_cli_bytes_with_codepages(b"caf\xE9", 1252, 1252), // typos:ignore
-            "café"
-        );
-        if decode_win_cli_bytes_with_codepages(&[0xD5, 0xE2], 936, 936) == "这" {
-            assert_eq!(
-                decode_win_cli_bytes_with_codepages(&gbk_fsutil, 936, 936),
-                "这不是开发人员卷"
-            );
-        }
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn host_runtime_registers_native_win32_pal() {
-        maint_ops::services::init_host_runtime();
-        assert!(maint_core::is_native_pal_initialized());
-        assert_eq!(
-            maint_core::platform_ports().backend,
-            maint_core::PalBackendKind::Win32Native
-        );
-    }
-
-    #[cfg(all(unix, not(windows)))]
-    #[test]
-    fn host_runtime_registers_native_posix_pal() {
-        maint_ops::services::init_host_runtime();
-        assert!(maint_core::is_native_pal_initialized());
-        assert_eq!(maint_core::platform_ports().identity.family, "posix");
     }
 }

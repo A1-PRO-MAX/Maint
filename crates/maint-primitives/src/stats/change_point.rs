@@ -3,6 +3,8 @@
 //! Designed for OS-agnostic telemetry drift detection (memory commit creep, latency step shifts,
 //! disk burn rate jumps) without storing unbounded history buffers.
 
+use super::no_std_math::sqrt_f64;
+use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 
 /// Snapshot emitted by [`EwmaTracker::observe`].
@@ -63,7 +65,7 @@ impl EwmaTracker {
             });
         }
         let delta = value - self.mean;
-        let prev_std = self.variance.max(0.0).sqrt();
+        let prev_std = sqrt_f64(self.variance.max(0.0));
         let z_score = if prev_std > 1e-9 {
             delta / prev_std
         } else {
@@ -74,7 +76,7 @@ impl EwmaTracker {
         self.count = self.count.saturating_add(1);
         Some(EwmaState {
             mean: self.mean,
-            std_dev: self.variance.max(0.0).sqrt(),
+            std_dev: sqrt_f64(self.variance.max(0.0)),
             z_score,
             count: self.count,
         })
@@ -91,7 +93,7 @@ impl EwmaTracker {
     #[inline]
     #[must_use]
     pub fn std_dev(&self) -> f64 {
-        self.variance.max(0.0).sqrt()
+        sqrt_f64(self.variance.max(0.0))
     }
 
     /// Total finite observations processed.
@@ -231,7 +233,7 @@ impl CusumDetector {
             if self.observed >= self.warmup_samples {
                 self.baseline_mean = self.welford_mean;
                 let denom = (self.observed.saturating_sub(1)).max(1) as f64;
-                self.baseline_std = (self.welford_m2 / denom).max(0.0).sqrt();
+                self.baseline_std = sqrt_f64((self.welford_m2 / denom).max(0.0));
                 self.calibrated = true;
             }
             return None;
@@ -310,63 +312,4 @@ pub fn detect_series_change_points(
         }
     }
     alerts
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ewma_tracks_mean_and_ignores_non_finite() {
-        let mut ewma = EwmaTracker::new(0.25);
-        assert!(ewma.observe(f64::NAN).is_none());
-        let first = ewma.observe(10.0);
-        assert_eq!(first.map(|s| s.mean), Some(10.0));
-        for _ in 0..30 {
-            let _ = ewma.observe(20.0);
-        }
-        assert!((ewma.mean().unwrap_or(0.0) - 20.0).abs() < 0.05);
-        assert_eq!(ewma.count(), 31);
-    }
-
-    #[test]
-    fn cusum_has_zero_false_positives_on_stationary_series_and_detects_step_shifts() {
-        let stationary = [
-            50.0, 50.4, 49.7, 50.2, 49.9, 50.3, 49.8, 50.1, 50.0, 49.9, 50.2, 49.8,
-        ];
-        let no_alerts = detect_series_change_points(&stationary, 6, 0.5, 4.0);
-        assert!(no_alerts.is_empty());
-
-        let mut upward = vec![50.0, 50.5, 49.5, 50.2, 49.8, 50.1];
-        upward.extend([56.0, 57.0, 58.0, 59.0]);
-        let up_alerts = detect_series_change_points(&upward, 6, 0.5, 4.0);
-        assert!(
-            up_alerts
-                .iter()
-                .any(|a| a.direction == ChangePointDirection::Upward && a.index >= 6)
-        );
-
-        let mut downward = vec![80.0, 80.6, 79.4, 80.2, 79.8, 80.1];
-        downward.extend([70.0, 69.0, 68.5, 68.0]);
-        let down_alerts = detect_series_change_points(&downward, 6, 0.5, 4.0);
-        assert!(
-            down_alerts
-                .iter()
-                .any(|a| a.direction == ChangePointDirection::Downward && a.index >= 6)
-        );
-    }
-
-    #[test]
-    fn cusum_ignores_nan_and_inf_without_poisoning_state() {
-        let mut d = CusumDetector::with_baseline(10.0, 1.0, 0.5, 4.0);
-        assert!(d.observe(f64::NAN).is_none());
-        assert!(d.observe(f64::INFINITY).is_none());
-        assert_eq!(d.scores(), (0.0, 0.0));
-        assert!(d.observe(10.2).is_none());
-        let alert = d.observe(18.0);
-        assert_eq!(
-            alert.map(|a| a.direction),
-            Some(ChangePointDirection::Upward)
-        );
-    }
 }

@@ -33,30 +33,3 @@ pub fn validate_declarative_rule_bindings(rules: &[DeclarativeConstraintRule]) -
     }
     errors
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn declarative_rule_binding_validates_known_and_rejects_unknown_op_id() {
-        let good = DeclarativeConstraintRule {
-            id: "CON-CUSTOM-QUARANTINE".to_owned(),
-            metric_key: "quarantine.total_mb".to_owned(),
-            op: CompareOp::Lte,
-            warn_threshold: Some(1024.0),
-            fail_threshold: 2048.0,
-            severity: "S2_MEDIUM".to_owned(),
-            action_tier: "T1_USER_AUTO_SAFE".to_owned(),
-            remediation_op_id: Some("remediate.purge_quarantine".to_owned()),
-            description: "Keep quarantine footprint bounded".to_owned(),
-        };
-        assert!(validate_declarative_rule_bindings(std::slice::from_ref(&good)).is_empty());
-
-        let mut bad = good;
-        bad.remediation_op_id = Some("remediate.does_not_exist".to_owned());
-        let errs = validate_declarative_rule_bindings(&[bad]);
-        assert_eq!(errs.len(), 1);
-        assert!(errs[0].contains("does_not_exist"));
-    }
-}

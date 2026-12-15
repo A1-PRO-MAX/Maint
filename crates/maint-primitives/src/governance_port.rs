@@ -1,8 +1,11 @@
 //! Domain-agnostic governance policy port trait decoupling `maint-governance` from concrete host configs.
 
+use alloc::string::String;
+use core::fmt;
+#[cfg(feature = "std")]
 use std::path::Path;
 
-/// Structured denial emitted by a [`GovernancePolicyPort`] implementation.
+/// Structured denial emitted by a governance policy port implementation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GovernancePolicyDenial {
     SafelistMissing(String),
@@ -10,8 +13,8 @@ pub enum GovernancePolicyDenial {
     InvalidPolicy(String),
 }
 
-impl std::fmt::Display for GovernancePolicyDenial {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Display for GovernancePolicyDenial {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::SafelistMissing(msg) | Self::InvalidPolicy(msg) => f.write_str(msg),
             Self::ProtectedPath { path } => write!(f, "Protected path refused `{path}`"),
@@ -24,6 +27,7 @@ impl std::fmt::Display for GovernancePolicyDenial {
 /// Any host policy engine (including `maint_core::Policy` or custom third-party applications) can
 /// implement this trait to reuse `GovernanceKernel`, `GovernancePermit`, and the RFC 6962 ledger
 /// without coupling to Maint-specific configuration schemas.
+#[cfg(feature = "std")]
 pub trait GovernancePolicyPort {
     /// Deterministic SHA-256 hex fingerprint of active policy rules bound into audit receipts.
     fn policy_fingerprint(&self) -> String;

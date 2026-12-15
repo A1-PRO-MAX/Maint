@@ -153,13 +153,18 @@ pub struct DedupReport {
 
 const EDGE_WINDOW: usize = 4096;
 const TRIPLE_EDGE_LIMIT: u64 = (EDGE_WINDOW * 3) as u64;
-const EDGE_CACHE_FILE_BLAKE3: &str = maint_core::config::catalog::FILE_DEDUP_EDGE_CACHE_BLAKE3_BIN;
+#[doc(hidden)]
+pub const EDGE_CACHE_FILE_BLAKE3: &str =
+    maint_core::config::catalog::FILE_DEDUP_EDGE_CACHE_BLAKE3_BIN;
 const EDGE_CACHE_MAGIC_V6: &[u8; 6] = b"MDED06";
 const EDGE_CACHE_VERSION_V6: u16 = 6;
 const EDGE_CACHE_CRC_OFFSET: usize = 16;
-const EDGE_CACHE_HEADER_LEN: usize = 64;
-const EDGE_CACHE_RECORD_LEN: usize = 64;
-const EDGE_CACHE_MAX_ENTRIES: usize = 250_000;
+#[doc(hidden)]
+pub const EDGE_CACHE_HEADER_LEN: usize = 64;
+#[doc(hidden)]
+pub const EDGE_CACHE_RECORD_LEN: usize = 64;
+#[doc(hidden)]
+pub const EDGE_CACHE_MAX_ENTRIES: usize = 250_000;
 
 #[derive(Debug, Clone, Copy)]
 struct FileCandidate {
@@ -180,7 +185,8 @@ pub struct EdgeCacheRecord {
     pub edge_blake3: [u8; 32],
 }
 
-fn hash_path_lower128(path: &Path) -> [u8; 16] {
+#[doc(hidden)]
+pub fn hash_path_lower128(path: &Path) -> [u8; 16] {
     let raw = path.to_string_lossy();
     let mut hasher = blake3::Hasher::new();
     hasher.update(b"mded05.path\0");
@@ -211,7 +217,7 @@ fn hash32_to_hex(h: &[u8; 32]) -> String {
 #[doc(hidden)]
 #[derive(Debug)]
 pub struct EdgeCacheIndex {
-    records: Vec<EdgeCacheRecord>,
+    pub records: Vec<EdgeCacheRecord>,
     bucket_bounds: [u32; 257],
 }
 
@@ -224,7 +230,7 @@ impl Default for EdgeCacheIndex {
     }
 }
 
-fn build_edge_bucket_bounds(records: &[EdgeCacheRecord]) -> [u32; 257] {
+pub fn build_edge_bucket_bounds(records: &[EdgeCacheRecord]) -> [u32; 257] {
     let mut bounds = [0u32; 257];
     let mut counts = [0u32; 256];
     for r in records {
@@ -359,7 +365,8 @@ pub fn parse_mded06_edge_cache(raw: &[u8]) -> EdgeCacheIndex {
     EdgeCacheIndex::from_records(records)
 }
 
-fn load_edge_cache(dir: Option<&Path>) -> EdgeCacheIndex {
+#[doc(hidden)]
+pub fn load_edge_cache(dir: Option<&Path>) -> EdgeCacheIndex {
     let Some(d) = dir else {
         return EdgeCacheIndex::default();
     };
@@ -407,7 +414,8 @@ pub fn for_each_merged_edge_record<'a>(
     }
 }
 
-fn save_edge_cache(
+#[doc(hidden)]
+pub fn save_edge_cache(
     dir: Option<&Path>,
     existing: Vec<EdgeCacheRecord>,
     mut updates: Vec<EdgeCacheRecord>,
@@ -540,7 +548,12 @@ fn is_file_locked(_path: &Path) -> bool {
     false
 }
 
-fn hash_file_stream_blake3(path: &Path, len: u64, attributes: u32) -> std::io::Result<[u8; 32]> {
+#[doc(hidden)]
+pub fn hash_file_stream_blake3(
+    path: &Path,
+    len: u64,
+    attributes: u32,
+) -> std::io::Result<[u8; 32]> {
     #[cfg(windows)]
     {
         const UNBUFFERED_DEDUP_MIN_BYTES: u64 = 1_048_576;
@@ -662,7 +675,8 @@ fn read_chunk_full<R: Read>(reader: &mut R, dst: &mut [u8]) -> std::io::Result<u
     Ok(filled)
 }
 
-fn partial_hash_blake3(path: &Path, len: u64) -> std::io::Result<[u8; 32]> {
+#[doc(hidden)]
+pub fn partial_hash_blake3(path: &Path, len: u64) -> std::io::Result<[u8; 32]> {
     let mut f = open_file_sequential_read(path)?;
     if len <= TRIPLE_EDGE_LIMIT {
         let mut buf = [0u8; EDGE_WINDOW * 3];
@@ -1549,324 +1563,4 @@ pub fn run_dedup_with_sink(
         );
     }
     Ok(rep)
-}
-
-#[cfg(kani)]
-mod kani_proofs {
-    use super::{EdgeCacheRecord, build_edge_bucket_bounds, for_each_merged_edge_record};
-
-    #[kani::proof]
-    #[kani::unwind(260)]
-    fn kani_edge_bucket_bounds_monotonic_and_complete() {
-        let mut recs = [EdgeCacheRecord {
-            path_hash128: [0u8; 16],
-            len: 0,
-            mtime_ft: 0,
-            edge_blake3: [0u8; 32],
-        }; 2];
-        let b0: u8 = kani::any();
-        let b1: u8 = kani::any();
-        // Counting is permutation-invariant, so WLOG b0 <= b1 halves SAT search space without loss of generality.
-        kani::assume(b0 <= b1);
-        recs[0].path_hash128[0] = b0;
-        recs[1].path_hash128[0] = b1;
-
-        let bounds = build_edge_bucket_bounds(&recs);
-        assert!(bounds[0] == 0);
-        assert!(bounds[256] == 2);
-        let idx: usize = kani::any();
-        kani::assume(idx < 256);
-        assert!(bounds[idx] <= bounds[idx + 1]);
-    }
-
-    #[kani::proof]
-    #[kani::unwind(6)]
-    fn kani_merged_edge_record_sorted_unique_updates_precedence() {
-        let k_e0: u8 = kani::any();
-        let k_e1: u8 = kani::any();
-        let k_u0: u8 = kani::any();
-        let k_u1: u8 = kani::any();
-        kani::assume(k_e0 < k_e1 && k_u0 < k_u1);
-
-        let make = |k: u8, tag: u64| EdgeCacheRecord {
-            path_hash128: [k, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-            len: tag,
-            mtime_ft: 0,
-            edge_blake3: [0u8; 32],
-        };
-        let existing = [make(k_e0, 1), make(k_e1, 1)];
-        let updates = [make(k_u0, 2), make(k_u1, 2)];
-
-        let mut out_keys = [0u8; 4];
-        let mut out_tags = [0u64; 4];
-        let mut count = 0usize;
-        for_each_merged_edge_record(&existing, &updates, |r| {
-            out_keys[count] = r.path_hash128[0];
-            out_tags[count] = r.len;
-            count += 1;
-        });
-
-        assert!((2..=4).contains(&count));
-        for i in 1..count {
-            assert!(out_keys[i - 1] < out_keys[i]);
-        }
-        for i in 0..count {
-            if out_keys[i] == k_u0 || out_keys[i] == k_u1 {
-                assert!(out_tags[i] == 2);
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::fs;
-
-    #[test]
-    fn dedup_finds_exact_duplicates_ignores_unique_and_git_and_respects_dry_run() {
-        let Ok(td) = tempfile::tempdir() else {
-            return;
-        };
-        let root = td.path();
-        let sub = root.join("sub");
-        let git_dir = root.join(".git");
-        assert!(fs::create_dir_all(&sub).is_ok());
-        assert!(fs::create_dir_all(&git_dir).is_ok());
-
-        let mut payload_a = vec![b'A'; 70 * 1024];
-        payload_a[70 * 1024 - 7] = b'Z';
-        let mut payload_b = payload_a.clone();
-        payload_b[35_000] = b'X'; // Same size & same 4KB head+tail, differs only in middle!
-
-        let f1 = root.join("a1.bin");
-        let f2 = sub.join("a2.bin");
-        let f_mid_diff = sub.join("mid_diff.bin");
-        let f_small = root.join("small.bin");
-        let f_git = git_dir.join("pack.bin");
-
-        assert!(fs::write(&f1, &payload_a).is_ok());
-        assert!(fs::write(&f2, &payload_a).is_ok());
-        // Hardlink of f1 must NOT be double-counted as reclaimable duplicate bytes on NTFS/ReFS.
-        let f_hl = sub.join("a1_hardlink.bin");
-        let hl_created = fs::hard_link(&f1, &f_hl).is_ok();
-        assert!(fs::write(&f_mid_diff, &payload_b).is_ok());
-        assert!(fs::write(&f_small, b"tiny").is_ok());
-        assert!(fs::write(&f_git, &payload_a).is_ok());
-
-        let pol = Policy {
-            protected_prefixes: vec![r"C:\Windows".to_owned()],
-            ..Default::default()
-        };
-        let cache_dir = root.join("cache_state");
-        let rep = run_dedup(
-            &pol,
-            &DedupOpts {
-                root: root.to_path_buf(),
-                min_kb: 64,
-                refs_clone: true,
-                dry_run: true,
-                cache_dir: Some(cache_dir.clone()),
-                ..Default::default()
-            },
-        );
-        assert!(rep.is_ok(), "dedup failed: {rep:?}");
-        if let Ok(r) = rep {
-            assert_eq!(r.scanned_files, 3);
-            if hl_created {
-                assert_eq!(r.hardlinks_skipped, 1);
-            }
-            assert_eq!(r.duplicate_groups, 1);
-            assert_eq!(r.duplicate_files, 1);
-            assert_eq!(r.reclaimable_bytes, 70 * 1024);
-            assert_eq!(r.cloned_files, 0);
-            assert!(r.dry_run);
-            assert_eq!(r.groups[0].digest_algo, "blake3");
-            assert_eq!(r.groups[0].digest.len(), 64);
-        }
-        assert!(cache_dir.join(EDGE_CACHE_FILE_BLAKE3).is_file());
-        let rep2 = run_dedup(
-            &pol,
-            &DedupOpts {
-                root: root.to_path_buf(),
-                min_kb: 64,
-                refs_clone: false,
-                dry_run: true,
-                cache_dir: Some(cache_dir.clone()),
-                ..Default::default()
-            },
-        );
-        assert!(rep2.is_ok());
-        if let Ok(r2) = rep2 {
-            assert_eq!(r2.duplicate_files, 1);
-            assert_eq!(r2.digest_algo, "blake3");
-        }
-        assert!(cache_dir.join(EDGE_CACHE_FILE_BLAKE3).is_file());
-
-        // Verify MDED06 header magic, CRC32C integrity, and single-bit flip rejection.
-        let raw_cache = fs::read(cache_dir.join(EDGE_CACHE_FILE_BLAKE3)).unwrap_or_default();
-        assert!(raw_cache.len() >= EDGE_CACHE_HEADER_LEN + EDGE_CACHE_RECORD_LEN);
-        assert_eq!(&raw_cache[..6], b"MDED06");
-        assert_eq!(
-            (raw_cache.len() - EDGE_CACHE_HEADER_LEN) % EDGE_CACHE_RECORD_LEN,
-            0
-        );
-        let parsed_ok = parse_mded06_edge_cache(&raw_cache);
-        assert!(!parsed_ok.records.is_empty());
-        let mut flipped = raw_cache.clone();
-        flipped[EDGE_CACHE_HEADER_LEN + 5] ^= 0x01;
-        assert!(parse_mded06_edge_cache(&flipped).records.is_empty());
-        // Legacy MDED05 header returns empty cleanly to trigger gentle rebuild.
-        let mut legacy = raw_cache;
-        legacy[..6].copy_from_slice(b"MDED05");
-        assert!(parse_mded06_edge_cache(&legacy).records.is_empty());
-
-        #[cfg(windows)]
-        if !maint_win32::is_refs_volume_path(root) {
-            let link_rep = run_dedup(
-                &pol,
-                &DedupOpts {
-                    root: root.to_path_buf(),
-                    min_kb: 64,
-                    execution_mode: DedupExecutionMode::NtfsImmutableHardlink,
-                    dry_run: false,
-                    ..Default::default()
-                },
-            );
-            assert!(link_rep.is_ok(), "ntfs hardlink dedup failed: {link_rep:?}");
-            if let Ok(lr) = link_rep {
-                assert_eq!(lr.linked_files, 1);
-                assert_eq!(lr.linked_bytes, 70 * 1024);
-                assert_eq!(lr.execution_mode, "ntfs_immutable_hardlink");
-            }
-        }
-    }
-
-    #[test]
-    fn dedup_3point_partial_hash_catches_middle_diff_above_12kb() {
-        let Ok(td) = tempfile::tempdir() else {
-            return;
-        };
-        let p_a = td.path().join("a.bin");
-        let p_b = td.path().join("b.bin");
-        let p_small = td.path().join("small.bin");
-        let len = 24 * 1024usize;
-        let a = vec![0x55u8; len];
-        let mut b = a.clone();
-        b[len / 2] = 0xAA;
-        assert!(fs::write(&p_a, &a).is_ok());
-        assert!(fs::write(&p_b, &b).is_ok());
-        assert!(fs::write(&p_small, vec![0x33u8; 10 * 1024]).is_ok());
-
-        let h_a = partial_hash_blake3(&p_a, len as u64);
-        let h_b = partial_hash_blake3(&p_b, len as u64);
-        assert!(h_a.is_ok() && h_b.is_ok());
-        assert_ne!(
-            h_a.ok(),
-            h_b.ok(),
-            "3-point edge sample must differentiate mid block"
-        );
-
-        let ph_small = partial_hash_blake3(&p_small, 10 * 1024);
-        let full_small = hash_file_stream_blake3(&p_small, 10 * 1024, 0);
-        assert_eq!(
-            ph_small.ok(),
-            full_small.ok(),
-            "<=12KiB must match full stream hash"
-        );
-    }
-
-    #[test]
-    fn mded05_binary_search_roundtrip_overwrites_and_bounds_entries() {
-        let Ok(td) = tempfile::tempdir() else {
-            return;
-        };
-        let k1 = hash_path_lower128(Path::new(r"C:\Alpha\One.bin"));
-        let k2 = hash_path_lower128(Path::new(r"c:\alpha\one.bin"));
-        assert_eq!(k1, k2, "path key hash must normalize ASCII case");
-        let k3 = hash_path_lower128(Path::new(r"C:\Alpha\Two.bin"));
-        let mut live = FastHashSet::default();
-        live.insert(k1);
-        save_edge_cache(
-            Some(td.path()),
-            vec![EdgeCacheRecord {
-                path_hash128: k1,
-                len: 100,
-                mtime_ft: 10,
-                edge_blake3: [1u8; 32],
-            }],
-            vec![
-                EdgeCacheRecord {
-                    path_hash128: k1,
-                    len: 200,
-                    mtime_ft: 20,
-                    edge_blake3: [2u8; 32],
-                },
-                EdgeCacheRecord {
-                    path_hash128: k3,
-                    len: 300,
-                    mtime_ft: 30,
-                    edge_blake3: [3u8; 32],
-                },
-            ],
-            &live,
-        );
-        let idx = load_edge_cache(Some(td.path()));
-        assert_eq!(idx.lookup(k1), Some((200, 20, [2u8; 32])));
-        assert_eq!(idx.lookup(k3), Some((300, 30, [3u8; 32])));
-    }
-
-    #[test]
-    fn dedup_with_sink_streams_items_and_honors_cancel() {
-        let Ok(td) = tempfile::tempdir() else {
-            return;
-        };
-        let payload = vec![b'X'; 4096];
-        assert!(std::fs::write(td.path().join("dup_a.bin"), &payload).is_ok());
-        assert!(std::fs::write(td.path().join("dup_b.bin"), &payload).is_ok());
-        let pol = Policy {
-            protected_prefixes: Vec::new(),
-            ..Default::default()
-        };
-        let opts = DedupOpts {
-            root: td.path().to_path_buf(),
-            min_kb: 1,
-            scan_backend: VolumeScanBackend::WorkstealDirWalk,
-            ..Default::default()
-        };
-        let mut sink = maint_core::VecStreamSink::new("dedup-test");
-        assert_eq!(
-            run_dedup_with_sink(&pol, &opts, Some(&mut sink))
-                .map(|r| r.duplicate_groups)
-                .ok(),
-            Some(1)
-        );
-        assert!(sink.frames.iter().any(|f| f.frame == StreamFrameKind::Meta));
-        assert!(sink.frames.iter().any(|f| f.frame == StreamFrameKind::Item));
-        assert!(
-            sink.frames
-                .iter()
-                .any(|f| f.frame == StreamFrameKind::Summary)
-        );
-
-        let cancel_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
-        let mut cancelled_sink =
-            maint_core::VecStreamSink::new("dedup-cancel").with_cancel_flag(cancel_flag);
-        assert!(run_dedup_with_sink(&pol, &opts, Some(&mut cancelled_sink)).is_err());
-    }
-
-    #[test]
-    fn fuzz_seed_regression_smoke() {
-        let seeds: &[&[u8]] = &[
-            b"",
-            b"MDED05",
-            b"MDED06\x06\x00\xff\xff\xff\xff\xff\xff\xff\xff",
-            &[0u8; 64],
-            &[0xFFu8; 128],
-        ];
-        for seed in seeds {
-            let idx = parse_mded06_edge_cache(seed);
-            assert!(idx.records.len() <= EDGE_CACHE_MAX_ENTRIES);
-        }
-    }
 }

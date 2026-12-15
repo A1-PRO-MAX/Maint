@@ -39,7 +39,7 @@ jobs:
           languages: rust
 
       - name: Build Rust targets for analysis
-        run: cargo check --workspace --all-targets --locked --features "maint-core/testing"
+        run: cargo check --workspace --all-targets --locked
 
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4

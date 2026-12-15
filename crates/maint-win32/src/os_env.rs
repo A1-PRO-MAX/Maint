@@ -468,7 +468,8 @@ pub fn enable_utf8_console() {
     }
 }
 
-fn try_decode_mbcs(bytes: &[u8], codepage: u32, flags: u32) -> Option<String> {
+#[doc(hidden)]
+pub fn try_decode_mbcs(bytes: &[u8], codepage: u32, flags: u32) -> Option<String> {
     let Ok(in_len) = i32::try_from(bytes.len()) else {
         return None;
     };
@@ -734,47 +735,5 @@ pub fn fill_csprng_bytes(out: &mut [u8]) -> bool {
             len,
             BCRYPT_USE_SYSTEM_PREFERRED_RNG,
         ) == 0
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn win_cli_decoder_preserves_utf8_utf16_and_oem_bytes() {
-        assert_eq!(
-            decode_win_cli_bytes("受信任的开发人员驱动器".as_bytes()),
-            "受信任的开发人员驱动器"
-        );
-        // UTF-16LE "OK\n" without BOM
-        assert_eq!(decode_win_cli_bytes(&[b'O', 0, b'K', 0, b'\n', 0]), "OK\n");
-        // CP936 (GBK) bytes never produce U+FFFD replacement chars on Windows
-        let gbk_bytes = [0xD5u8, 0xE2, 0xB2, 0xBB, 0xCA, 0xC7];
-        let decoded = decode_win_cli_bytes(&gbk_bytes);
-        assert!(!decoded.is_empty());
-        assert!(
-            !decoded.contains('\u{FFFD}'),
-            "got replacement in {decoded}"
-        );
-        // Explicit code page decoding works identically on en-US and zh-CN Windows runners
-        assert_eq!(
-            decode_win_cli_bytes_with_codepages(b"caf\xE9", 1252, 1252), // typos:ignore
-            "café"
-        );
-        if try_decode_mbcs(&[0xD5, 0xE2], 936, MB_ERR_INVALID_CHARS).is_some() {
-            assert_eq!(
-                decode_win_cli_bytes_with_codepages(&gbk_bytes, 936, 936),
-                "这不是"
-            );
-        }
-    }
-
-    #[test]
-    fn known_folder_resolver_returns_valid_windows_and_profile_dirs() {
-        let win = resolve_known_folder_path(WinKnownFolder::Windows);
-        assert!(win.is_some_and(|p| p.is_dir()));
-        let prof = resolve_known_folder_path(WinKnownFolder::Profile);
-        assert!(prof.is_some_and(|p| p.is_dir()));
     }
 }

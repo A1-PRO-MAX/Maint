@@ -224,8 +224,8 @@ fn scan_aged_temp_snapshot(temp_dir: &Path, days: i64) -> (u64, usize, u64) {
     (tot, old_cnt, old_b)
 }
 
-#[cfg(test)]
-fn is_orphan_app_candidate(
+#[doc(hidden)]
+pub fn is_orphan_app_candidate(
     policy: &Policy,
     dir: &Path,
     leaf_lower: &str,
@@ -365,7 +365,8 @@ fn is_blindspot_atomic_leaf(rel_path: &str) -> bool {
     maint_core::config::catalog::is_safe_cache_leaf_segment(rel_path)
 }
 
-fn scan_blind_spot_dirs(
+#[doc(hidden)]
+pub fn scan_blind_spot_dirs(
     policy: &Policy,
     home: &Path,
     localapp: &str,
@@ -1090,7 +1091,8 @@ pub fn scan_audit_findings_by_zone_in(
     by_zone.into_btree()
 }
 
-fn parse_dism_component_store_recommendation(stdout: &str) -> (bool, Option<String>) {
+#[doc(hidden)]
+pub fn parse_dism_component_store_recommendation(stdout: &str) -> (bool, Option<String>) {
     let mut recommended = false;
     let mut size_str: Option<String> = None;
     let mut pkg_count: Option<String> = None;
@@ -1127,7 +1129,8 @@ fn parse_dism_component_store_recommendation(stdout: &str) -> (bool, Option<Stri
     (recommended, hint)
 }
 
-fn parse_human_size_bytes(raw: &str) -> u64 {
+#[doc(hidden)]
+pub fn parse_human_size_bytes(raw: &str) -> u64 {
     let tr = raw.trim();
     let num_end = tr
         .find(|c: char| !(c.is_ascii_digit() || c == '.'))
@@ -1342,7 +1345,8 @@ fn collect_a6_multi_version_dirs(policy: &Policy) -> Vec<AuditFinding> {
 }
 
 #[must_use]
-fn collect_dev_stale_venvs(policy: &Policy) -> Vec<AuditFinding> {
+#[doc(hidden)]
+pub fn collect_dev_stale_venvs(policy: &Policy) -> Vec<AuditFinding> {
     struct VenvWalkSink {
         out: std::sync::Mutex<Vec<PathBuf>>,
     }
@@ -1503,117 +1507,5 @@ pub fn summarize_audit_findings(policy: &Policy, items: Vec<AuditFinding>) -> Fi
     FindingsSummary {
         totals,
         findings: items,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn orphan_app_detector_respects_safelist_and_installed_names() {
-        let Ok(td) = tempfile::tempdir() else {
-            return;
-        };
-        let app = td.path().join("VendorFooBar");
-        let ms_dir = td.path().join("MicrosoftEdge");
-        assert!(fs::create_dir_all(&app).is_ok());
-        assert!(fs::create_dir_all(&ms_dir).is_ok());
-        let pol = Policy::default();
-        let installed = vec!["7-zip".to_owned(), "firefox".to_owned()];
-
-        assert!(!is_orphan_app_candidate(
-            &pol,
-            &ms_dir,
-            "microsoftedge",
-            &installed
-        ));
-        assert!(!is_orphan_app_candidate(
-            &pol,
-            &app,
-            "vendorfoobar",
-            &installed
-        ));
-        let installed_with = vec!["vendorfoobar".to_owned()];
-        assert!(!is_orphan_app_candidate(
-            &pol,
-            &app,
-            "vendorfoobar",
-            &installed_with
-        ));
-    }
-
-    #[test]
-    fn dism_parser_preserves_backup_size_and_ignores_package_count() {
-        let sample = "\
-Backups and Disabled Features : 1.24 GB
-Reclaimable Packages : 2
-Component Store Cleanup Recommended : Yes
-";
-        let (rec, hint) = parse_dism_component_store_recommendation(sample);
-        assert!(rec);
-        assert_eq!(hint.as_deref(), Some("1.24 GB"));
-        assert!(parse_human_size_bytes(hint.as_deref().unwrap_or("")) > 1_000_000_000);
-    }
-
-    #[test]
-    fn nested_stale_venv_is_discovered_at_multi_level_depth() {
-        let Ok(td) = tempfile::tempdir() else {
-            return;
-        };
-        let nested_venv = td
-            .path()
-            .join("group_a")
-            .join("sub_team")
-            .join("ml_app")
-            .join(".venv");
-        assert!(fs::create_dir_all(&nested_venv).is_ok());
-        assert!(fs::write(
-            nested_venv.join("pyvenv.cfg"),
-            "home = Z:\\__nonexistent_python_dir_for_test__\ninclude-system-site-packages = false\n"
-        )
-        .is_ok());
-        let pol = Policy {
-            code_roots: vec![td.path().display().to_string()],
-            ..Default::default()
-        };
-        let findings = collect_dev_stale_venvs(&pol);
-        assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0].id, "B5");
-        assert!(findings[0].path.ends_with(".venv"));
-    }
-
-    #[test]
-    fn blindspot_drilldown_pinpoints_multi_level_vendor_subdir() {
-        let Ok(td) = tempfile::tempdir() else {
-            return;
-        };
-        let localapp = td.path().join("Local");
-        let nested_cache = localapp
-            .join("Microsoft")
-            .join("Edge")
-            .join("User Data")
-            .join("Default")
-            .join("Cache");
-        assert!(fs::create_dir_all(&nested_cache).is_ok());
-        assert!(fs::write(nested_cache.join("data_0.bin"), vec![0x42u8; 2 * 1_048_576]).is_ok());
-
-        let mut pol = Policy::default();
-        pol.thresholds.rule_default_min_mb = 1;
-        let skip = FastHashSet::default();
-        let findings = scan_blind_spot_dirs(
-            &pol,
-            td.path(),
-            &localapp.display().to_string(),
-            &td.path().join("Roaming").display().to_string(),
-            &skip,
-            None,
-        );
-        assert!(
-            !findings.is_empty(),
-            "expected multi-level blindspot drilldown"
-        );
-        assert!(findings[0].name.contains("Edge"));
-        assert!(findings[0].name.contains("Cache"));
     }
 }

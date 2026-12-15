@@ -56,8 +56,8 @@ const WSL_AUDIT_SH: &str = include_str!("../wsl_audit.sh");
 
 pub(crate) use crate::shared::discover_host_vhdx_and_largest_wsl;
 
-#[cfg(test)]
-pub(super) fn discover_host_vhdx_footprints(localapp: &str) -> Vec<Value> {
+#[doc(hidden)]
+pub fn discover_host_vhdx_footprints(localapp: &str) -> Vec<Value> {
     discover_host_vhdx_and_largest_wsl(localapp).0
 }
 

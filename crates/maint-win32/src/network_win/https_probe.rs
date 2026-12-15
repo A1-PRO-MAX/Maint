@@ -13,14 +13,17 @@ use serde::Serialize;
 #[serde(rename_all = "camelCase")]
 pub struct HttpsProbeTargetState {
     id: String,
-    last_sample: Option<Sample>,
-    consecutive_failures: u32,
+    #[doc(hidden)]
+    pub last_sample: Option<Sample>,
+    #[doc(hidden)]
+    pub consecutive_failures: u32,
     consecutive_slow: u32,
     consecutive_reachable: u32,
     consecutive_fast: u32,
     failure_alert: bool,
     slow_alert: bool,
-    last_recovery_utc: Option<String>,
+    #[doc(hidden)]
+    pub last_recovery_utc: Option<String>,
     last_fast_recovery_utc: Option<String>,
 }
 
@@ -47,7 +50,8 @@ impl HttpsProbeTargetState {
         ))
     }
 
-    fn new(id: String) -> Self {
+    #[doc(hidden)]
+    pub fn new(id: String) -> Self {
         Self {
             id,
             last_sample: None,
@@ -62,7 +66,12 @@ impl HttpsProbeTargetState {
         }
     }
 
-    fn record(&mut self, sample: Sample, cfg: &HttpsProbeCfg) -> [Option<HttpsProbeTransition>; 2] {
+    #[doc(hidden)]
+    pub fn record(
+        &mut self,
+        sample: Sample,
+        cfg: &HttpsProbeCfg,
+    ) -> [Option<HttpsProbeTransition>; 2] {
         let mut failure_event = None;
         let mut slow_event = None;
         if sample.error.is_some() {
@@ -107,9 +116,10 @@ impl HttpsProbeTargetState {
     }
 }
 
+#[doc(hidden)]
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Sample {
+pub struct Sample {
     sampled_at_utc: String,
     proxy_path: &'static str,
     elapsed_ms: u128,
@@ -119,7 +129,8 @@ struct Sample {
 }
 
 impl Sample {
-    fn from_result(elapsed_ms: u128, result: maint_core::error::Result<u16>) -> Self {
+    #[doc(hidden)]
+    pub fn from_result(elapsed_ms: u128, result: maint_core::error::Result<u16>) -> Self {
         let (http_status, error, win_http_code) = match result {
             Ok(crate::constants::HTTP_STATUS_PROXY_AUTH_REQUIRED) => (
                 Some(crate::constants::HTTP_STATUS_PROXY_AUTH_REQUIRED),
@@ -185,18 +196,24 @@ impl HttpsProbeTransition {
     }
 }
 
-struct Batch {
-    cancelled: Arc<AtomicBool>,
-    handle: JoinHandle<Vec<Sample>>,
+#[doc(hidden)]
+pub struct Batch {
+    pub cancelled: Arc<AtomicBool>,
+    pub handle: JoinHandle<Vec<Sample>>,
 }
 
 #[derive(Default)]
 pub struct HttpsProbeRuntime {
-    cfg: Option<HttpsProbeCfg>,
-    generation: u64,
-    targets: Vec<HttpsProbeTargetState>,
-    next_sample: Option<Instant>,
-    batch: Option<Batch>,
+    #[doc(hidden)]
+    pub cfg: Option<HttpsProbeCfg>,
+    #[doc(hidden)]
+    pub generation: u64,
+    #[doc(hidden)]
+    pub targets: Vec<HttpsProbeTargetState>,
+    #[doc(hidden)]
+    pub next_sample: Option<Instant>,
+    #[doc(hidden)]
+    pub batch: Option<Batch>,
 }
 
 impl HttpsProbeRuntime {
@@ -344,114 +361,5 @@ impl HttpsProbeRuntime {
         if let Some(batch) = self.batch.take() {
             batch.cancelled.store(true, Ordering::Release);
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn failed() -> Sample {
-        Sample::from_result(200, Ok(407))
-    }
-
-    #[test]
-    fn consecutive_failures_and_recovery_emit_one_transition_per_target() {
-        let cfg = HttpsProbeCfg::default();
-        let mut target = HttpsProbeTargetState::new("first".into());
-        let mut other = HttpsProbeTargetState::new("other".into());
-        assert_eq!(target.record(failed(), &cfg), [None, None]);
-        assert_eq!(target.record(failed(), &cfg), [None, None]);
-        assert_eq!(
-            target.record(failed(), &cfg),
-            [Some(HttpsProbeTransition::Failed), None]
-        );
-        assert_eq!(target.record(failed(), &cfg), [None, None]);
-        assert_eq!(
-            other.record(Sample::from_result(20, Ok(404)), &cfg),
-            [None, None]
-        );
-        assert_eq!(other.consecutive_failures, 0);
-        assert_eq!(
-            target.record(Sample::from_result(20, Ok(404)), &cfg),
-            [None, None]
-        );
-        assert_eq!(target.record(failed(), &cfg), [None, None]);
-        assert_eq!(
-            target.record(Sample::from_result(20, Ok(429)), &cfg),
-            [None, None]
-        );
-        assert_eq!(
-            target.record(Sample::from_result(20, Ok(503)), &cfg),
-            [Some(HttpsProbeTransition::Recovered), None]
-        );
-        assert!(target.last_recovery_utc.is_some());
-    }
-
-    #[test]
-    fn latency_warning_has_its_own_recovery_streak() {
-        let cfg = HttpsProbeCfg {
-            slow_threshold_ms: Some(100),
-            ..HttpsProbeCfg::default()
-        };
-        let mut target = HttpsProbeTargetState::new("slow".into());
-        assert_eq!(
-            target.record(Sample::from_result(101, Ok(200)), &cfg),
-            [None, None]
-        );
-        assert_eq!(
-            target.record(Sample::from_result(101, Ok(200)), &cfg),
-            [None, None]
-        );
-        assert_eq!(
-            target.record(Sample::from_result(101, Ok(200)), &cfg),
-            [None, Some(HttpsProbeTransition::Slow)]
-        );
-        assert_eq!(
-            target.record(Sample::from_result(100, Ok(200)), &cfg),
-            [None, None]
-        );
-        assert_eq!(target.record(failed(), &cfg), [None, None]);
-        assert_eq!(
-            target.record(Sample::from_result(100, Ok(200)), &cfg),
-            [None, None]
-        );
-        assert_eq!(
-            target.record(Sample::from_result(100, Ok(200)), &cfg),
-            [None, Some(HttpsProbeTransition::FastAgain)]
-        );
-    }
-
-    #[test]
-    fn changed_generation_discards_completed_results_and_resume_delays_next_batch() {
-        let cfg = HttpsProbeCfg::default();
-        let mut runtime = HttpsProbeRuntime {
-            cfg: Some(cfg.clone()),
-            generation: 1,
-            targets: vec![HttpsProbeTargetState::new("old".into())],
-            batch: Some(Batch {
-                cancelled: Arc::new(AtomicBool::new(false)),
-                handle: thread::spawn(|| vec![failed()]),
-            }),
-            ..HttpsProbeRuntime::default()
-        };
-        let mut alarm_count = 0;
-        assert!(
-            !runtime.tick(Some(&cfg), 2, true, |transitions, _| alarm_count +=
-                transitions.into_iter().flatten().count())
-        );
-        assert_eq!(alarm_count, 0);
-        assert!(runtime.targets[0].last_sample.is_none());
-        assert!(
-            runtime
-                .next_sample
-                .is_some_and(|next| next > Instant::now())
-        );
-        assert!(runtime.tick(None, 3, false, |transitions, _| alarm_count +=
-            transitions.into_iter().flatten().count()));
-        assert!(runtime.snapshot().is_none());
-        assert!(runtime.next_sample.is_none());
-        assert_eq!(alarm_count, 0);
-        runtime.shutdown();
     }
 }

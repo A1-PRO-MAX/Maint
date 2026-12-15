@@ -25,7 +25,8 @@ fn is_rollback_skipped_rel(rel: &Path) -> bool {
         || s == catalog::FILE_ROLLBACK_META_JSON.to_ascii_lowercase()
 }
 
-pub(super) fn collect_backup_sync_pairs(
+#[doc(hidden)]
+pub fn collect_backup_sync_pairs(
     backup_root: &Path,
     cur_dir: &Path,
     target_home: &Path,

@@ -163,7 +163,8 @@ fn filter_effective_lists<'a>(
     (eff_agents, eff_inc)
 }
 
-pub(super) fn select_bounded_l4_seal_candidates<'a>(
+#[doc(hidden)]
+pub fn select_bounded_l4_seal_candidates<'a>(
     cands: &'a [ReclaimCandidateItem],
     policy: &Policy,
     target_agents: &[String],

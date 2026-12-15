@@ -43,7 +43,8 @@ pub struct CompanionLiveProbe {
     pub liveness: Vec<CompanionLivenessLive>,
 }
 
-fn check_pause_flag_active_at(path: &Path, now_unix: i64) -> bool {
+#[doc(hidden)]
+pub fn check_pause_flag_active_at(path: &Path, now_unix: i64) -> bool {
     if !path.is_file() {
         return false;
     }
@@ -85,7 +86,8 @@ fn check_pause_flag_active_at(path: &Path, now_unix: i64) -> bool {
     true
 }
 
-fn check_pause_flag_active(path: &Path) -> bool {
+#[doc(hidden)]
+pub fn check_pause_flag_active(path: &Path) -> bool {
     check_pause_flag_active_at(path, maint_core::UtcTimestamp::now().timestamp())
 }
 
@@ -834,102 +836,4 @@ pub fn exec_companion_command_with_env(
         .stderr(Stdio::null());
     let st = cmd.status()?;
     Ok(st.code().unwrap_or(1))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn split_cli_args_preserves_quoted_paths() {
-        let parsed = split_cli_args(
-            r#"-NoProfile -WindowStyle Hidden -File "R:\CODE\qq agent\start-stack.ps1" --fast"#,
-        );
-        assert_eq!(
-            parsed,
-            vec![
-                "-NoProfile",
-                "-WindowStyle",
-                "Hidden",
-                "-File",
-                r"R:\CODE\qq agent\start-stack.ps1",
-                "--fast",
-            ]
-        );
-    }
-
-    #[test]
-    fn check_pause_flag_supports_json_enabled_and_sentinel_files() {
-        let Ok(td) = tempfile::tempdir() else {
-            return;
-        };
-        let mj = td.path().join("maintenance.json");
-        let _ = std::fs::write(&mj, r#"{"enabled":false}"#);
-        assert!(!check_pause_flag_active(&mj));
-        let _ = std::fs::write(&mj, r#"{"enabled":true}"#);
-        assert!(check_pause_flag_active(&mj));
-        let _ = std::fs::write(&mj, r#"{"enabled":true,"expires_at":1700000000}"#);
-        assert!(!check_pause_flag_active_at(&mj, 1_700_000_010));
-        assert!(check_pause_flag_active_at(&mj, 1_699_999_990));
-
-        let sentinel = td.path().join("manual-stop.flag");
-        assert!(!check_pause_flag_active(&sentinel));
-        let _ = std::fs::write(&sentinel, "1");
-        assert!(check_pause_flag_active(&sentinel));
-    }
-
-    #[test]
-    fn evaluate_liveness_response_checks_status_and_json_pointers() {
-        let mut chk = CompanionLivenessProbeSpec {
-            id: "onebot".to_owned(),
-            url: "http://127.0.0.1:3000/get_status".to_owned(),
-            expected_status: 200,
-            ..Default::default()
-        };
-        chk.json_equals
-            .insert("/retcode".to_owned(), serde_json::json!(0));
-        chk.json_equals
-            .insert("/data/online".to_owned(), serde_json::json!(true));
-        chk.json_equals
-            .insert("/data/good".to_owned(), serde_json::json!(true));
-
-        let good = br#"{"status":"ok","retcode":0,"data":{"online":true,"good":true}}"#;
-        assert!(evaluate_liveness_response(&chk, 200, good).0);
-
-        let logged_out = br#"{"status":"ok","retcode":0,"data":{"online":false,"good":true}}"#;
-        let res_bad = evaluate_liveness_response(&chk, 200, logged_out);
-        assert!(!res_bad.0);
-        assert!(res_bad.1.contains("/data/online"));
-
-        assert!(!evaluate_liveness_response(&chk, 503, good).0);
-    }
-
-    #[test]
-    fn watch_tree_snapshot_and_json_validation_work_and_ignore_caches() {
-        let Ok(td) = tempfile::tempdir() else {
-            return;
-        };
-        let cache_dir = td.path().join("__pycache__");
-        let _ = std::fs::create_dir_all(&cache_dir);
-        let _ = std::fs::write(cache_dir.join("ignored.py"), "x = 1\n");
-        let plugin_py = td.path().join("plugin.py");
-        let cfg_json = td.path().join("config.json");
-        let _ = std::fs::write(&plugin_py, "def hello(): pass\n");
-        let _ = std::fs::write(&cfg_json, r#"{"enabled": true}"#);
-
-        let wr = CompanionWatchReloadCfg {
-            enabled: true,
-            watch_paths: vec![td.path().display().to_string()],
-            ..Default::default()
-        };
-        let snap1 = snapshot_watch_tree(&wr);
-        assert_eq!(snap1.file_count, 2);
-        assert_eq!(snap1.json_files.len(), 1);
-        assert!(validate_json_watch_files(&snap1.json_files).is_ok());
-
-        let _ = std::fs::write(&cfg_json, r#"{"enabled": invalid"#);
-        let snap2 = snapshot_watch_tree(&wr);
-        assert_ne!(snap1.fingerprint, snap2.fingerprint);
-        assert!(validate_json_watch_files(&snap2.json_files).is_err());
-    }
 }

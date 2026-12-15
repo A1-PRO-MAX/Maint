@@ -31,7 +31,8 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration as StdDuration;
 
-pub(crate) fn cargo_sweep_args(cap_mb: u64, days: u64, force_sweep: bool) -> Vec<String> {
+#[doc(hidden)]
+pub fn cargo_sweep_args(cap_mb: u64, days: u64, force_sweep: bool) -> Vec<String> {
     if !force_sweep && cap_mb > 0 {
         vec![
             "sweep".to_owned(),
@@ -43,7 +44,8 @@ pub(crate) fn cargo_sweep_args(cap_mb: u64, days: u64, force_sweep: bool) -> Vec
     }
 }
 
-pub(super) struct LzxPolicyMatcher<'a> {
+#[doc(hidden)]
+pub struct LzxPolicyMatcher<'a> {
     policy: &'a Policy,
     home_low: String,
     blocked_sub_ac: Option<maint_core::AcPatternMatcher<()>>,
@@ -110,7 +112,7 @@ impl<'a> LzxPolicyMatcher<'a> {
         )
     }
 
-    pub(crate) fn new_with_env(
+    pub fn new_with_env(
         policy: &'a Policy,
         main_dir: &Path,
         home: &Path,
@@ -206,7 +208,7 @@ impl<'a> LzxPolicyMatcher<'a> {
                 && norm_low.as_bytes()[dir_low.len()] == b'\\')
     }
 
-    pub(crate) fn is_blocked(&self, path: &Path) -> bool {
+    pub fn is_blocked(&self, path: &Path) -> bool {
         let norm = maint_core::config::normalize_win_path(path).to_ascii_lowercase();
         if norm.is_empty() {
             return true;
@@ -256,8 +258,8 @@ impl<'a> LzxPolicyMatcher<'a> {
     }
 }
 
-#[cfg(test)]
-pub(super) fn is_system_blocked_for_lzx(policy: &Policy, home: &Path, path: &Path) -> bool {
+#[doc(hidden)]
+pub fn is_system_blocked_for_lzx(policy: &Policy, home: &Path, path: &Path) -> bool {
     LzxPolicyMatcher::new(policy, home, home).is_blocked(path)
 }
 
@@ -283,8 +285,8 @@ pub(super) fn classify_lzx_source(raw: &str) -> &'static str {
     }
 }
 
-#[cfg(test)]
-pub(super) fn classify_lzx_source_with_policy(policy: &Policy, home: &Path, raw: &str) -> String {
+#[doc(hidden)]
+pub fn classify_lzx_source_with_policy(policy: &Policy, home: &Path, raw: &str) -> String {
     LzxPolicyMatcher::new(policy, home, home).classify_source(raw)
 }
 
@@ -565,7 +567,8 @@ pub(super) struct ExecOutcome {
     pub execute_ms: u64,
 }
 
-pub(super) fn can_execute_candidate(
+#[doc(hidden)]
+pub fn can_execute_candidate(
     opts: &AutoGcOpts<'_>,
     policy: &Policy,
     cand: &AutoGcCandidate,

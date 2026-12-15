@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/maint-primitives",
     "crates/maint-core",
+    "crates/maint-data-core",
     "crates/maint-data",
     "crates/maint-governance-core",
     "crates/maint-governance",
@@ -17,13 +18,16 @@ members = [
     "crates/maint-ops",
     "crates/maint-cli",
     "crates/maint-dev",
+    "crates/maint-testkit",
+    "crates/maint-prof",
+    "crates/maint-formal-proofs",
     "crates/maintd-user",
     "crates/maintd-sys",
 ]
 exclude = ["fuzz"]
 
 [workspace.package]
-version = "3.17.0"
+version = "3.18.0"
 edition = "2024"
 rust-version = "1.89"
 authors = ["guiling"]
@@ -81,6 +85,7 @@ large_futures = "deny"
 [workspace.dependencies]
 maint-primitives = { path = "crates/maint-primitives" }
 maint-core = { path = "crates/maint-core", default-features = false }
+maint-data-core = { path = "crates/maint-data-core" }
 maint-data = { path = "crates/maint-data" }
 maint-governance-core = { path = "crates/maint-governance-core" }
 maint-governance = { path = "crates/maint-governance" }
@@ -93,6 +98,8 @@ maint-observe = { path = "crates/maint-observe", default-features = false }
 maint-bus = { path = "crates/maint-bus", default-features = false }
 maint-remediate = { path = "crates/maint-remediate", default-features = false }
 maint-ops = { path = "crates/maint-ops" }
+maint-cli = { path = "crates/maint-cli" }
+maint-testkit = { path = "crates/maint-testkit" }
 
 anyhow = "1.0"
 aho-corasick = "1.1"

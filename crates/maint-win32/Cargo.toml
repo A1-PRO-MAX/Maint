@@ -37,6 +37,7 @@ win32-firewall = [
 ]
 
 [dependencies]
+maint-primitives.workspace = true
 maint-core.workspace = true
 crossbeam-deque.workspace = true
 libloading.workspace = true

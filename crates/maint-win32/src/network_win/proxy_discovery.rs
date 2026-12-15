@@ -190,7 +190,8 @@ fn read_live_wininet_or_env_proxy(
     None
 }
 
-fn collect_candidate_ports_from_processes(
+#[doc(hidden)]
+pub fn collect_candidate_ports_from_processes(
     procs: &ProcessTableSoA,
     tcp_rows: &[TcpRow],
     configured_names: &[String],
@@ -397,99 +398,5 @@ pub fn discover_active_proxy_runtime_with_overrides(
         source: "none".to_owned(),
         bridge_port: cfg_br,
         ..Default::default()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn tun_and_proxy_process_matchers_avoid_clash_lockin() {
-        assert!(classify_tun_adapter_name("Wintun Userspace Tunnel", 53));
-        assert!(classify_tun_adapter_name("sing-box tun0", 1));
-        assert!(!classify_tun_adapter_name("vEthernet (WSL)", 53));
-        assert!(!classify_tun_adapter_name(
-            "Realtek Gaming 2.5GbE Family Controller",
-            6
-        ));
-
-        assert_eq!(
-            is_known_proxy_process_lower("v2rayn.exe", &[]),
-            Some("v2rayn")
-        );
-        assert_eq!(
-            is_known_proxy_process_lower("sing-box.exe", &[]),
-            Some("sing-box")
-        );
-        assert_eq!(
-            is_known_proxy_process_lower("nekobox.exe", &[]),
-            Some("nekoray")
-        );
-        assert_eq!(
-            is_known_proxy_process_lower("custom-tun-proxy.exe", &["custom-tun".to_owned()]),
-            Some("configured")
-        );
-        assert_eq!(is_known_proxy_process_lower("explorer.exe", &[]), None);
-
-        let procs = ProcessTableSoA {
-            pids: vec![101, 202],
-            names: vec!["v2rayN.exe".into(), "unrelated.exe".into()],
-            names_lower: vec!["v2rayn.exe".into(), "unrelated.exe".into()],
-            ..Default::default()
-        };
-        let rows = vec![
-            TcpRow {
-                family: "IPv4",
-                state: 2,
-                local_addr: "192.168.1.10".to_owned(),
-                local_port: 10801,
-                remote_addr: String::new(),
-                remote_port: 0,
-                pid: 101,
-            },
-            TcpRow {
-                family: "IPv4",
-                state: 5,
-                local_addr: "127.0.0.1".to_owned(),
-                local_port: 10802,
-                remote_addr: String::new(),
-                remote_port: 0,
-                pid: 101,
-            },
-            TcpRow {
-                family: "IPv6",
-                state: 2,
-                local_addr: "::1".to_owned(),
-                local_port: 10809,
-                remote_addr: String::new(),
-                remote_port: 0,
-                pid: 101,
-            },
-            TcpRow {
-                family: "IPv6",
-                state: 2,
-                local_addr: "::".to_owned(),
-                local_port: 10808,
-                remote_addr: String::new(),
-                remote_port: 0,
-                pid: 101,
-            },
-            TcpRow {
-                family: "IPv4",
-                state: 2,
-                local_addr: "127.0.0.1".to_owned(),
-                local_port: 10808,
-                remote_addr: String::new(),
-                remote_port: 0,
-                pid: 101,
-            },
-        ];
-        let cands = collect_candidate_ports_from_processes(&procs, &rows, &[], None);
-        assert_eq!(cands.len(), 2);
-        assert_eq!(cands[0].0, 10808);
-        assert_eq!(cands[0].1, "127.0.0.1");
-        assert_eq!(cands[1].0, 10809);
-        assert_eq!(cands[1].1, "::1");
     }
 }

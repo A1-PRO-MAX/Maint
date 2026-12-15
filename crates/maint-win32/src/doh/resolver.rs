@@ -280,7 +280,8 @@ pub struct DohRestoreOpts {
 }
 
 #[must_use]
-fn collect_static_ipv6_restore_servers(baseline: Option<&DnsBaseline>) -> Vec<String> {
+#[doc(hidden)]
+pub fn collect_static_ipv6_restore_servers(baseline: Option<&DnsBaseline>) -> Vec<String> {
     let Some(b) = baseline else {
         return Vec::new();
     };
@@ -450,33 +451,4 @@ pub fn restore_dns_baseline_with(
     );
     let _ = opts.quiet;
     Ok(if ok { 0 } else { 1 })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn collect_static_ipv6_restore_servers_preserves_all_entries() {
-        let bl = DnsBaseline {
-            interface_index: 1,
-            interface_alias: "Ethernet".to_owned(),
-            ipv4_mode: "dhcp".to_owned(),
-            ipv6_mode: "static".to_owned(),
-            ipv6: vec![
-                "2001:4860:4860::8888".to_owned(),
-                "2001:4860:4860::8844".to_owned(),
-                " ".to_owned(),
-            ],
-            ..Default::default()
-        };
-        assert_eq!(
-            collect_static_ipv6_restore_servers(Some(&bl)),
-            vec![
-                "2001:4860:4860::8888".to_owned(),
-                "2001:4860:4860::8844".to_owned()
-            ]
-        );
-        assert!(collect_static_ipv6_restore_servers(None).is_empty());
-    }
 }

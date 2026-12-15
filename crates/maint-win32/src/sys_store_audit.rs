@@ -328,12 +328,13 @@ pub fn collect_active_class_inf_names() -> HashSet<String> {
     active
 }
 
+#[doc(hidden)]
 #[derive(Debug, Clone, Default)]
-struct ParsedPnpDriver {
-    published_name: String,
-    original_name: String,
-    provider: String,
-    version_str: String,
+pub struct ParsedPnpDriver {
+    pub published_name: String,
+    pub original_name: String,
+    pub provider: String,
+    pub version_str: String,
 }
 
 fn parse_version_tuple(raw: &str) -> (u64, u64, u64, u64, u64) {
@@ -374,7 +375,8 @@ fn parse_oem_num(pub_inf: &str) -> u32 {
         .unwrap_or(0)
 }
 
-fn parse_driver_db_original_inf(subkey_name: &str) -> Option<String> {
+#[doc(hidden)]
+pub fn parse_driver_db_original_inf(subkey_name: &str) -> Option<String> {
     let low = subkey_name.trim().to_ascii_lowercase();
     if let Some(pos) = low.find(".inf_") {
         return Some(subkey_name[..pos + 4].to_owned());
@@ -437,7 +439,8 @@ fn enum_driver_database_packages(sys_root: &Path) -> Vec<(ParsedPnpDriver, Optio
     out
 }
 
-fn find_stale_from_parsed_drivers(
+#[doc(hidden)]
+pub fn find_stale_from_parsed_drivers(
     all: Vec<ParsedPnpDriver>,
     active_infs_low: &HashSet<String>,
 ) -> Vec<StaleDriverPkg> {
@@ -701,69 +704,4 @@ pub fn scan_stale_driver_packages() -> DriverStoreAuditReport {
     stale.sort_by_key(|s| std::cmp::Reverse(s.estimated_bytes));
     rep.stale_packages = stale;
     rep
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn diff_orphaned_msi_files_excludes_registered_and_keeps_unreferenced() {
-        let mut reg = HashSet::new();
-        reg.insert(r"c:\windows\installer\11111.msi".to_owned());
-        reg.insert("22222.msp".to_owned());
-        let disk = vec![
-            (PathBuf::from(r"C:\Windows\Installer\11111.msi"), 1_000_000),
-            (PathBuf::from(r"C:\Windows\Installer\22222.msp"), 2_000_000),
-            (PathBuf::from(r"C:\Windows\Installer\dead9.msi"), 9_500_000),
-            (PathBuf::from(r"C:\Windows\Installer\notes.txt"), 500),
-        ];
-        let orphans = diff_orphaned_msi_files(&disk, &reg);
-        assert_eq!(orphans.len(), 1);
-        assert_eq!(
-            orphans[0].path,
-            PathBuf::from(r"C:\Windows\Installer\dead9.msi")
-        );
-        assert_eq!(orphans[0].kind, "msi");
-        assert_eq!(orphans[0].size_bytes, 9_500_000);
-    }
-
-    #[test]
-    fn driver_db_subkey_and_stale_filter_retains_newest_and_active_infs() {
-        assert_eq!(
-            parse_driver_db_original_inf("nv_dispig.inf_amd64_8b9f12a34c5d"),
-            Some("nv_dispig.inf".to_owned())
-        );
-        let sample = vec![
-            ParsedPnpDriver {
-                published_name: "oem57.inf".to_owned(),
-                original_name: "acpivpc.inf".to_owned(),
-                provider: "Lenovo".to_owned(),
-                version_str: "05/19/2026 15.11.30.14".to_owned(),
-            },
-            ParsedPnpDriver {
-                published_name: "oem54.inf".to_owned(),
-                original_name: "acpivpc.inf".to_owned(),
-                provider: "Lenovo".to_owned(),
-                version_str: "08/14/2025 15.11.30.11".to_owned(),
-            },
-            ParsedPnpDriver {
-                published_name: "oem12.inf".to_owned(),
-                original_name: "nv_dispig.inf".to_owned(),
-                provider: "NVIDIA".to_owned(),
-                version_str: "01/10/2025 32.0.15.6636".to_owned(),
-            },
-            ParsedPnpDriver {
-                published_name: "oem19.inf".to_owned(),
-                original_name: "nv_dispig.inf".to_owned(),
-                provider: "NVIDIA".to_owned(),
-                version_str: "03/01/2026 32.0.15.7216".to_owned(),
-            },
-        ];
-        let mut active = HashSet::new();
-        active.insert("oem12.inf".to_owned()); // Active bound older NV driver must NEVER be flagged.
-        let stale = find_stale_from_parsed_drivers(sample, &active);
-        assert_eq!(stale.len(), 1);
-        assert_eq!(stale[0].published_name, "oem54.inf");
-    }
 }

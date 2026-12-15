@@ -438,6 +438,7 @@ pub struct BumpClassificationReport {
 const CORE_RUNTIME_CRATES: &[&str] = &[
     "maint-primitives",
     "maint-core",
+    "maint-data-core",
     "maint-data",
     "maint-governance-core",
     "maint-governance",

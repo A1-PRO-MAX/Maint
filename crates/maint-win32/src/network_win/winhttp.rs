@@ -64,7 +64,6 @@ pub fn set_winhttp_session_pool_max_entries(max_entries: usize) {
 }
 
 /// Inspect `(hits, misses, active_sessions)` in the shared WinHTTP session pool.
-#[cfg(test)]
 #[must_use]
 pub fn winhttp_session_pool_stats() -> (u64, u64, usize) {
     session_pool().lock().map_or((0, 0, 0), |g| {
@@ -147,7 +146,8 @@ pub struct HttpResponse {
 }
 
 #[inline]
-fn split_http_url(url: &str) -> Result<maint_core::net_url::HttpUrlParts<'_>> {
+#[doc(hidden)]
+pub fn split_http_url(url: &str) -> Result<maint_core::net_url::HttpUrlParts<'_>> {
     maint_core::net_url::parse_http_url(url, true, true)
 }
 
@@ -559,38 +559,6 @@ pub fn broadcast_setting_change(area: &str) {
             SMTO_ABORTIFHUNG,
             crate::constants::DEFAULT_BROADCAST_SETTING_TIMEOUT_MS,
             &mut res,
-        );
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn winhttp_session_pool_caps_and_invalidates_cleanly() {
-        set_winhttp_session_pool_max_entries(4);
-        invalidate_winhttp_sessions();
-        let (_, _, active) = winhttp_session_pool_stats();
-        assert_eq!(active, 0);
-    }
-
-    #[test]
-    fn split_http_url_handles_ipv6_literals_and_ports() {
-        let p1 = split_http_url("https://[::1]:8443/v1/test").ok();
-        assert_eq!(
-            p1.map(|p| (p.https, p.host, p.port, p.path)),
-            Some((true, "::1", 8443, "/v1/test"))
-        );
-        let p2 = split_http_url("https://[2001:4860:4860::8888]/dns-query").ok();
-        assert_eq!(
-            p2.map(|p| (p.https, p.host, p.port, p.path)),
-            Some((true, "2001:4860:4860::8888", 443, "/dns-query"))
-        );
-        let p3 = split_http_url("http://127.0.0.1:8329/metrics").ok();
-        assert_eq!(
-            p3.map(|p| (p.https, p.host, p.port, p.path)),
-            Some((false, "127.0.0.1", 8329, "/metrics"))
         );
     }
 }

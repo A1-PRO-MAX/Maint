@@ -1,18 +1,13 @@
+use maint_primitives::SpscRingCursor;
 use std::cell::UnsafeCell;
 use std::mem::MaybeUninit;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use windows_sys::Win32::System::Performance::QueryPerformanceCounter;
-
-/// Cache-line padded wrapper preventing false sharing between producer/consumer atomic cursors.
-#[repr(align(64))]
-struct CachePadded<T>(T);
 
 /// Wait-free fixed-capacity SPSC lock-free ring buffer (`CAP` must be a non-zero power of two).
 ///
 /// Direct methods require `&mut self`; call [`Self::split`] to obtain disjoint producer/consumer halves for cross-thread SPSC.
 pub struct LockFreeRing<T: Copy, const CAP: usize> {
-    head: CachePadded<AtomicUsize>,
-    tail: CachePadded<AtomicUsize>,
+    cursor: SpscRingCursor<CAP>,
     slots: [UnsafeCell<MaybeUninit<T>>; CAP],
 }
 
@@ -43,8 +38,7 @@ impl<T: Copy, const CAP: usize> LockFreeRing<T, CAP> {
     pub const fn new() -> Self {
         let () = Self::ASSERT_POW2;
         Self {
-            head: CachePadded(AtomicUsize::new(0)),
-            tail: CachePadded(AtomicUsize::new(0)),
+            cursor: SpscRingCursor::new(),
             slots: [const { UnsafeCell::new(MaybeUninit::uninit()) }; CAP],
         }
     }
@@ -73,44 +67,34 @@ impl<T: Copy, const CAP: usize> LockFreeRing<T, CAP> {
     #[inline]
     #[must_use]
     pub fn len(&self) -> usize {
-        let h = self.head.0.load(Ordering::Acquire);
-        let t = self.tail.0.load(Ordering::Acquire);
-        h.wrapping_sub(t)
+        self.cursor.len()
     }
 
     #[inline]
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.len() == 0
+        self.cursor.is_empty()
     }
 
     #[inline]
     fn try_push_inner(&self, val: T) -> Result<(), T> {
-        let h = self.head.0.load(Ordering::Relaxed);
-        let t = self.tail.0.load(Ordering::Acquire);
-        if h.wrapping_sub(t) >= CAP {
+        let Some((h, idx)) = self.cursor.try_reserve_push() else {
             return Err(val);
-        }
-        let idx = h & (CAP - 1);
-        // SAFETY: `idx` is strictly below `CAP` and unowned by consumer until `head` Release store below.
+        };
+        // SAFETY: `idx` is strictly below `CAP` and unowned by consumer until `cursor.commit_push` Release store below.
         unsafe {
             (*self.slots[idx].get()).write(val);
         }
-        self.head.0.store(h.wrapping_add(1), Ordering::Release);
+        self.cursor.commit_push(h);
         Ok(())
     }
 
     #[inline]
     fn try_pop_inner(&self) -> Option<T> {
-        let t = self.tail.0.load(Ordering::Relaxed);
-        let h = self.head.0.load(Ordering::Acquire);
-        if t == h {
-            return None;
-        }
-        let idx = t & (CAP - 1);
-        // SAFETY: `head` Acquire guarantees producer completed write to slot `idx` prior to advance.
+        let (t, idx) = self.cursor.try_reserve_pop()?;
+        // SAFETY: `try_reserve_pop` Acquire load guarantees producer completed write to slot `idx` prior to advance.
         let val = unsafe { (*self.slots[idx].get()).assume_init_read() };
-        self.tail.0.store(t.wrapping_add(1), Ordering::Release);
+        self.cursor.commit_pop(t);
         Some(val)
     }
 
@@ -226,55 +210,4 @@ pub fn query_qpc_ticks() -> u64 {
     // SAFETY: stack-local `i64` out pointer for Win32 `QueryPerformanceCounter`.
     let ok = unsafe { QueryPerformanceCounter(&mut c) };
     if ok != 0 && c > 0 { c as u64 } else { 0 }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn lock_free_ring_preserves_fifo_order_under_spsc_concurrency() {
-        let mut ring: LockFreeRing<u64, 64> = LockFreeRing::new();
-        assert_eq!(ring.capacity(), 64);
-        assert!(ring.is_empty());
-
-        const TOTAL: u64 = 20_000;
-        {
-            let (prod_end, cons_end) = ring.split();
-            std::thread::scope(|s| {
-                let prod = s.spawn(move || {
-                    for i in 1..=TOTAL {
-                        let mut v = i;
-                        while let Err(back) = prod_end.try_push(v) {
-                            v = back;
-                            std::thread::yield_now();
-                        }
-                    }
-                });
-                let cons = s.spawn(move || {
-                    let mut sum = 0u64;
-                    let mut expected = 1u64;
-                    while expected <= TOTAL {
-                        if let Some(v) = cons_end.try_pop() {
-                            assert_eq!(v, expected);
-                            sum += v;
-                            expected += 1;
-                        } else {
-                            std::thread::yield_now();
-                        }
-                    }
-                    sum
-                });
-                assert!(prod.join().is_ok());
-                assert_eq!(cons.join().ok(), Some(TOTAL * (TOTAL + 1) / 2));
-            });
-        }
-        assert!(ring.is_empty());
-
-        let ev = KernelEventSample::now(KernelEventKind::UsnDirtyTick, 42);
-        assert!(ring.try_push(ev.count_or_pid as u64).is_ok());
-        let mut drained = Vec::new();
-        assert_eq!(ring.drain_batch(&mut drained, 8), 1);
-        assert_eq!(drained, vec![42]);
-    }
 }

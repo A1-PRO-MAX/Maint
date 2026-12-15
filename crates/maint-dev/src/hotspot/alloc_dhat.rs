@@ -162,11 +162,9 @@ pub fn run_hotspot_alloc(
                 "--profile",
                 "size-audit",
                 "-p",
-                "maint-cli",
+                "maint-prof",
                 "--bin",
-                "maint",
-                "--features",
-                "dhat-heap",
+                "maint-prof",
                 "--",
             ])
             .args(run_cli_args)

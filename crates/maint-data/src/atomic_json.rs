@@ -86,30 +86,3 @@ where
         sha256_hex_file(&self.path).map(|(h, _)| h)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde::{Deserialize, Serialize};
-
-    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-    struct SampleDoc {
-        version: u32,
-        label: String,
-    }
-
-    #[test]
-    fn atomic_json_store_roundtrips_and_hashes() {
-        let Ok(td) = tempfile::tempdir() else { return };
-        let store = AtomicJsonStore::<SampleDoc>::new(td.path().join("doc.json"));
-        assert!(store.load_optional().is_none());
-        let doc = SampleDoc {
-            version: 3,
-            label: "v3-clean".to_owned(),
-        };
-        assert!(store.save(&doc).is_ok());
-        assert_eq!(store.load().ok(), Some(doc));
-        let h = store.sha256_hex();
-        assert!(h.is_ok_and(|s| s.len() == 64));
-    }
-}

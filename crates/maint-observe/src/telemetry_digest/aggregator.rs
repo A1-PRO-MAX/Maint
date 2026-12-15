@@ -141,7 +141,8 @@ struct AuditBucketAcc {
 }
 
 /// O(1) arithmetic timestamp-to-bucket index eliminating per-sample `String` allocation and `HashMap` lookup.
-struct DenseBucketIndex {
+#[doc(hidden)]
+pub struct DenseBucketIndex {
     tz_secs: i64,
     step_secs: i64,
     first_unit: i64,
@@ -149,7 +150,7 @@ struct DenseBucketIndex {
 }
 
 impl DenseBucketIndex {
-    fn from_window(win: &ComputedWindowBounds) -> Self {
+    pub fn from_window(win: &ComputedWindowBounds) -> Self {
         let step_secs = if win.bucket_kind == "hour" {
             3600
         } else {
@@ -166,7 +167,7 @@ impl DenseBucketIndex {
     }
 
     #[inline]
-    fn index_of(&self, dt: UtcTimestamp) -> Option<usize> {
+    pub fn index_of(&self, dt: UtcTimestamp) -> Option<usize> {
         let unit = (dt.timestamp() + self.tz_secs).div_euclid(self.step_secs);
         let rel = unit - self.first_unit;
         if rel < 0 {
@@ -1436,48 +1437,4 @@ fn synthesize_insights(
         }
     }
     out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::super::window::bucket_key_for_dt;
-    use super::*;
-    use maint_core::{CivilDate, TimeDelta};
-
-    #[test]
-    fn dense_bucket_index_matches_bucket_key_for_dt() {
-        let cfg = maint_core::config::TelemetryDigestCfg {
-            timezone_mode: "offset".to_owned(),
-            ..Default::default()
-        };
-        for (preset, tz_min) in [
-            ("rolling_24h", 480i32),
-            ("rolling_7d", -300),
-            ("rolling_7d", 0),
-        ] {
-            let q = DigestWindowQuery {
-                preset: Some(preset.to_owned()),
-                tz_offset_minutes: Some(tz_min),
-                ..Default::default()
-            };
-            let now = CivilDate::from_ymd_opt(2026, 12, 10)
-                .and_then(|d| d.and_hms_utc(14, 30, 0, 0))
-                .unwrap_or_else(UtcTimestamp::now);
-            let Ok(win) = resolve_digest_window(&q, &cfg, now) else {
-                continue;
-            };
-            let idx = DenseBucketIndex::from_window(&win);
-            let mut probe = win.from_utc;
-            while probe <= win.to_utc {
-                let bk = bucket_key_for_dt(probe, win.tz_offset_minutes, &win.bucket_kind);
-                let expected = win.resolved.bucket_keys.iter().position(|k| k == &bk);
-                assert_eq!(
-                    idx.index_of(probe),
-                    expected,
-                    "mismatch for preset={preset} tz={tz_min} probe={probe} bk={bk}"
-                );
-                probe = probe + TimeDelta::minutes(35);
-            }
-        }
-    }
 }

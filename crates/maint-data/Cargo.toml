@@ -16,12 +16,13 @@ workspace = true
 
 [features]
 default = []
-testing = []
 
 [dependencies]
 maint-core.workspace = true
+maint-data-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+maint-testkit.workspace = true
 tempfile.workspace = true

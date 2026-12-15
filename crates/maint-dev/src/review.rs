@@ -494,8 +494,6 @@ pub fn run_review(opts: &ReviewOpts) -> anyhow::Result<ReviewReport> {
                 "llvm-cov",
                 "nextest",
                 "--workspace",
-                "--features",
-                "maint-core/testing",
                 "--summary-only",
                 "--json",
             ])

@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub(super) fn is_valid_msi_guid(s: &str) -> bool {
+pub fn is_valid_msi_guid(s: &str) -> bool {
     let b = s.trim().as_bytes();
     if b.len() != 38 || b[0] != b'{' || b[37] != b'}' {
         return false;
@@ -32,7 +32,7 @@ pub(super) fn is_valid_msi_guid(s: &str) -> bool {
 }
 
 /// Strictly validate published OEM INF identifier (`oem<digits>.inf`), rejecting flags or path separators.
-pub(super) fn is_valid_oem_inf(s: &str) -> bool {
+pub fn is_valid_oem_inf(s: &str) -> bool {
     let t = s.trim();
     if t.len() < 8 || t.len() > 16 {
         return false;
@@ -44,7 +44,7 @@ pub(super) fn is_valid_oem_inf(s: &str) -> bool {
     !mid.is_empty() && mid.bytes().all(|b| b.is_ascii_digit())
 }
 
-pub(super) fn is_safe_defender_exclusion(raw: &str) -> bool {
+pub fn is_safe_defender_exclusion(raw: &str) -> bool {
     let s = raw.trim();
     !s.is_empty()
         && s.len() >= 4
@@ -255,7 +255,7 @@ pub(super) fn apply_system_tuning(
     }
 }
 
-pub(super) fn compact_plan_vhdx(
+pub fn compact_plan_vhdx(
     plan: &UacPlan,
     policy: &Policy,
     out_dir: &Path,

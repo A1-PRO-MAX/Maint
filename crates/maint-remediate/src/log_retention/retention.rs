@@ -15,11 +15,8 @@ use serde_json::Value;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-pub(super) fn trim_stream_older_than_days(
-    path: &Path,
-    days: i64,
-    archive_sub_dir: &Path,
-) -> Option<u64> {
+#[doc(hidden)]
+pub fn trim_stream_older_than_days(path: &Path, days: i64, archive_sub_dir: &Path) -> Option<u64> {
     let meta = std::fs::metadata(path).ok()?;
     if !meta.is_file() || meta.len() < 4096 {
         return None;
@@ -400,7 +397,8 @@ pub fn invoke_maint_log_retention(
     })
 }
 
-pub(super) fn collect_anomaly_seal_windows(
+#[doc(hidden)]
+pub fn collect_anomaly_seal_windows(
     inc_dir: &Path,
     adjacent_days: i64,
 ) -> Vec<(CivilDate, CivilDate)> {
@@ -439,7 +437,8 @@ pub(super) fn collect_anomaly_seal_windows(
         .collect()
 }
 
-pub(super) fn parse_log_utc_date(path: &Path, mtime_utc: UtcTimestamp) -> CivilDate {
+#[doc(hidden)]
+pub fn parse_log_utc_date(path: &Path, mtime_utc: UtcTimestamp) -> CivilDate {
     let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
     let bs = name.as_bytes();
     for i in 0..bs.len().saturating_sub(7) {
@@ -474,216 +473,9 @@ pub(super) fn parse_log_utc_date(path: &Path, mtime_utc: UtcTimestamp) -> CivilD
     mtime_utc.date_utc()
 }
 
-pub(super) fn is_date_sealed_by_anomaly(
-    day: CivilDate,
-    seal_windows: &[(CivilDate, CivilDate)],
-) -> bool {
+#[doc(hidden)]
+pub fn is_date_sealed_by_anomaly(day: CivilDate, seal_windows: &[(CivilDate, CivilDate)]) -> bool {
     seal_windows
         .iter()
         .any(|&(start, end)| day >= start && day <= end)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn boot_snapshots_merge_backfills_fields_and_preserves_peak_envelopes() {
-        let Ok(td) = tempfile::tempdir() else { return };
-        let p = td.path().join("boot-snapshots.jsonl");
-        let early_sparse = json!({
-            "bootTimeUtc": "2026-12-01T01:02:46Z",
-            "capturedAt": "2026-12-01T01:04:00Z",
-            "uptimeHours": 0.02,
-            "coreBootPrivGb": 1.05,
-            "earlyAppPrivGb": 0.04,
-            "usedGb": 0.0
-        });
-        let spike_frame = json!({
-            "bootTimeUtc": "2026-12-01T01:02:45Z",
-            "capturedAt": "2026-12-01T01:08:00Z",
-            "uptimeHours": 0.09,
-            "usedGb": 11.8,
-            "commitPct": 34.5,
-            "standbyGb": 7.2,
-            "earlyAppPrivGb": 2.4,
-            "peakUsedGb": 11.8,
-            "peakCommitPct": 34.5,
-            "startupOffenders": ["MsMpEng#120(25s):850M", "Antigravity#99(110s):1200M"],
-            "coreTopFamilies": [{"family": "MsMpEng", "privMb": 510.0}],
-            "hiberbootEnabled": 0,
-            "sysMainState": "Running/Automatic"
-        });
-        assert!(save_boot_snapshot_entry(&p, Some(&early_sparse), 10, 30).is_ok());
-        let r2 = save_boot_snapshot_entry(&p, Some(&spike_frame), 10, 30);
-        assert!(r2.is_ok());
-        if let Ok(res) = r2 {
-            assert_eq!(res.rows, 1);
-        }
-
-        let raw = std::fs::read_to_string(&p).ok();
-        assert!(raw.is_some());
-        let rows: Vec<Value> = raw
-            .unwrap_or_default()
-            .lines()
-            .filter_map(|l| serde_json::from_str(l).ok())
-            .collect();
-        assert_eq!(rows.len(), 1);
-        let row = &rows[0];
-        assert_eq!(row["uptimeHours"], json!(0.02));
-        assert_eq!(row["coreBootPrivGb"], json!(1.05));
-        assert_eq!(row["earlyAppPrivGb"], json!(2.4));
-        assert_eq!(row["usedGb"], json!(11.8));
-        assert_eq!(row["peakUsedGb"], json!(11.8));
-        assert_eq!(row["peakCommitPct"], json!(34.5));
-        assert_eq!(row["sysMainState"], json!("Running/Automatic"));
-        assert_eq!(row["bootSamplesCount"], json!(2));
-    }
-
-    #[test]
-    fn anomaly_seal_windows_preserve_plus_minus_adjacent_days() {
-        let Ok(td) = tempfile::tempdir() else { return };
-        let inc_dir = td.path().join("incidents");
-        let _ = std::fs::create_dir_all(&inc_dir);
-        let idx = json!({
-            "incidents": [
-                {"day": "2026-12-10", "id": "2026-12-10|maint"}
-            ]
-        });
-        let _ = std::fs::write(inc_dir.join("incidents-index.json"), idx.to_string());
-        let windows = collect_anomaly_seal_windows(&inc_dir, 3);
-        let fallback = UtcTimestamp::now();
-
-        let inside_before =
-            parse_log_utc_date(Path::new("auto-gc-20261207T010203Z.log.gz"), fallback);
-        let inside_after =
-            parse_log_utc_date(Path::new("maintenance-20261213T000000Z.jsonl.gz"), fallback);
-        let outside_old = parse_log_utc_date(Path::new("auto-gc-20261206-235959.log.gz"), fallback);
-        let outside_future =
-            parse_log_utc_date(Path::new("clean-20261214T000000Z.log.gz"), fallback);
-
-        assert!(is_date_sealed_by_anomaly(inside_before, &windows));
-        assert!(is_date_sealed_by_anomaly(inside_after, &windows));
-        assert!(!is_date_sealed_by_anomaly(outside_old, &windows));
-        assert!(!is_date_sealed_by_anomaly(outside_future, &windows));
-    }
-
-    #[test]
-    fn trim_stream_preserves_jsonl_extension_with_compact_iso() {
-        let Ok(td) = tempfile::tempdir() else { return };
-        let stream = td.path().join("maintenance.jsonl");
-        let arch = td.path().join("archive");
-        let old_ts = (UtcTimestamp::now() - TimeDelta::days(10)).to_iso_z();
-        let new_ts = UtcTimestamp::now().to_iso_z();
-        let mut lines = Vec::new();
-        for i in 0..30 {
-            lines.push(format!(
-                r#"{{"ts":"{old_ts}","level":"INFO","message":"old payload padding line index {i} xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}}"#
-            ));
-        }
-        for i in 0..15 {
-            lines.push(format!(
-                r#"{{"ts":"{new_ts}","level":"INFO","message":"fresh payload padding line index {i} xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}}"#
-            ));
-        }
-        let _ = std::fs::write(&stream, format!("{}\n", lines.join("\n")));
-        let res = trim_stream_older_than_days(&stream, 3, &arch);
-        assert!(res.is_some());
-        let mut names = Vec::new();
-        if let Ok(rd) = std::fs::read_dir(&arch) {
-            for e in rd.flatten() {
-                if let Some(n) = e.file_name().to_str() {
-                    names.push(n.to_owned());
-                }
-            }
-        }
-        #[cfg(feature = "full-scanners")]
-        assert!(names.iter().any(|n| n.starts_with("maintenance-")
-            && n.ends_with(".jsonl.gz")
-            && n.contains('T')
-            && n.contains("Z.jsonl.gz")));
-        #[cfg(not(feature = "full-scanners"))]
-        assert!(names.iter().any(|n| n.starts_with("maintenance-")
-            && n.ends_with(".jsonl")
-            && n.contains('T')
-            && n.contains("Z.jsonl")));
-    }
-
-    #[test]
-    fn retention_consolidates_loose_gz_and_evicts_7d_unsealed_only() {
-        let Ok(td) = tempfile::tempdir() else { return };
-        let log_dir = td.path().join("logs");
-        let rep_dir = td.path().join("reports");
-        let inc_dir = log_dir.join("incidents");
-        let arch_dir = log_dir.join("archive");
-        let main_dir = td.path().join("main");
-        let _ = std::fs::create_dir_all(&log_dir);
-        let _ = std::fs::create_dir_all(&rep_dir);
-        let _ = std::fs::create_dir_all(&inc_dir);
-        let _ = std::fs::create_dir_all(&main_dir);
-
-        let now = UtcTimestamp::now();
-        let day_10_ago = now - TimeDelta::days(10);
-        let day_10_str = day_10_ago.to_compact_ymd();
-        let inc_day_str = (now - TimeDelta::days(10)).to_ymd();
-        // Record incident 10 days ago so logs around day_10_ago are sealed (+-3d)
-        let _ = std::fs::write(
-            inc_dir.join(format!("incident-{inc_day_str}-maint.md")),
-            "# incident bundle\n",
-        );
-        let _ = std::fs::write(
-            inc_dir.join("incidents-index.json"),
-            json!({"incidents": [{"day": inc_day_str}]}).to_string(),
-        );
-        // Loose 2d old gz in root -> should be consolidated to archive/ and kept
-        let loose_2d = log_dir.join(format!(
-            "auto-gc-{}T000000Z.log.gz",
-            (now - TimeDelta::days(2)).to_compact_ymd()
-        ));
-        let _ = std::fs::write(&loose_2d, b"gz-2d");
-        let ft_2d = std::time::SystemTime::from(now - TimeDelta::days(2));
-        if let Ok(f) = std::fs::File::options().write(true).open(&loose_2d) {
-            let _ = f.set_modified(ft_2d);
-        }
-        // Sealed 10d old gz matching incident day -> should survive 7d eviction and land in archive/
-        let sealed_10d = log_dir.join(format!("auto-gc-{day_10_str}T000000Z.log.gz"));
-        let _ = std::fs::write(&sealed_10d, b"gz-sealed");
-        let ft_10d = std::time::SystemTime::from(day_10_ago);
-        if let Ok(f) = std::fs::File::options().write(true).open(&sealed_10d) {
-            let _ = f.set_modified(ft_10d);
-        }
-        // Normal 10d old gz (different day far outside +-3d) -> should be evicted (>7d unsealed)
-        let normal_20d_ago = now - TimeDelta::days(20);
-        let unsealed_20d = log_dir.join(format!(
-            "clean-{}T000000Z.log.gz",
-            normal_20d_ago.to_compact_ymd()
-        ));
-        let _ = std::fs::write(&unsealed_20d, b"gz-old-normal");
-        let ft_20d = std::time::SystemTime::from(normal_20d_ago);
-        if let Ok(f) = std::fs::File::options().write(true).open(&unsealed_20d) {
-            let _ = f.set_modified(ft_20d);
-        }
-
-        let res = invoke_maint_log_retention(Some(td.path()), &main_dir, true);
-        assert!(res.is_ok());
-        assert!(!loose_2d.exists());
-        assert!(
-            arch_dir
-                .join(loose_2d.file_name().unwrap_or_default())
-                .is_file()
-        );
-        assert!(!sealed_10d.exists());
-        assert!(
-            arch_dir
-                .join(sealed_10d.file_name().unwrap_or_default())
-                .is_file()
-        );
-        assert!(!unsealed_20d.exists());
-        assert!(
-            !arch_dir
-                .join(unsealed_20d.file_name().unwrap_or_default())
-                .exists()
-        );
-    }
 }

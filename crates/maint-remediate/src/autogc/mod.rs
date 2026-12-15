@@ -13,6 +13,3 @@ pub use maint_observe::autogc_scan::{
 pub use runner::{
     AutoGcExecutedEntry, AutoGcOpts, AutoGcReport, run_auto_gc, run_auto_gc_with_sink,
 };
-
-#[cfg(test)]
-mod tests;

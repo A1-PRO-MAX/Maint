@@ -3,6 +3,12 @@
 //! - `DomainSuffixTrie` (reversed-label suffix trie for exact and `*.domain` / `.domain` rules)
 //! - `PortRangeSet` (merged port interval coverage).
 
+use alloc::borrow::ToOwned;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+use core::net::{Ipv4Addr, Ipv6Addr};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CidrPrefix {
     V4 { net: u32, prefix_len: u8 },
@@ -38,7 +44,7 @@ impl CidrPrefix {
         }
         if let Some((ip_s, len_s)) = t.split_once('/') {
             let plen = len_s.trim().parse::<u8>().ok()?;
-            if let Ok(v4) = ip_s.trim().parse::<std::net::Ipv4Addr>() {
+            if let Ok(v4) = ip_s.trim().parse::<Ipv4Addr>() {
                 if plen > 32 {
                     return None;
                 }
@@ -52,7 +58,7 @@ impl CidrPrefix {
                     prefix_len: plen,
                 });
             }
-            if let Ok(v6) = ip_s.trim().parse::<std::net::Ipv6Addr>() {
+            if let Ok(v6) = ip_s.trim().parse::<Ipv6Addr>() {
                 if plen > 128 {
                     return None;
                 }
@@ -68,13 +74,13 @@ impl CidrPrefix {
             }
             return None;
         }
-        if let Ok(v4) = t.parse::<std::net::Ipv4Addr>() {
+        if let Ok(v4) = t.parse::<Ipv4Addr>() {
             return Some(Self::V4 {
                 net: u32::from(v4),
                 prefix_len: 32,
             });
         }
-        if let Ok(v6) = t.parse::<std::net::Ipv6Addr>() {
+        if let Ok(v6) = t.parse::<Ipv6Addr>() {
             return Some(Self::V6 {
                 net: u128::from(v6),
                 prefix_len: 128,
@@ -354,30 +360,5 @@ impl PortRangeSet {
                     .iter()
                     .any(|&(slo, shi)| slo <= olo && shi >= ohi)
             })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cidr_domain_and_port_matchers_cover_subranges() {
-        let cidr_broad = CidrPrefix::parse_host_spec("10.0.0.0/8");
-        let cidr_narrow = CidrPrefix::parse_host_spec("10.10.1.5");
-        assert!(
-            cidr_broad
-                .zip(cidr_narrow)
-                .is_some_and(|(b, n)| b.contains(&n) && !n.contains(&b))
-        );
-
-        let dom_broad = DomainSuffixTrie::from_pb_list("*.example.com");
-        let dom_narrow = DomainSuffixTrie::from_pb_list("api.example.com");
-        assert!(dom_broad.covers(&dom_narrow));
-        assert!(!dom_narrow.covers(&dom_broad));
-
-        let port_broad = PortRangeSet::from_pb_list("8000-8500");
-        let port_narrow = PortRangeSet::from_pb_list("8329");
-        assert!(port_broad.covers(&port_narrow));
     }
 }

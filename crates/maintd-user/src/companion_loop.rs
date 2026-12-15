@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct CompanionWatchSnap {
+pub struct CompanionWatchSnap {
     pub id: String,
     pub running: bool,
     pub paused: bool,
@@ -48,7 +48,7 @@ pub(crate) struct CompanionWatchSnap {
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct CompanionLivenessSlot {
+pub struct CompanionLivenessSlot {
     pub last_probe_at: Option<Instant>,
     pub consecutive_unhealthy: u32,
     pub last_recovery_at: Option<Instant>,
@@ -56,7 +56,7 @@ pub(crate) struct CompanionLivenessSlot {
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct CompanionWatchSlot {
+pub struct CompanionWatchSlot {
     pub last_poll_at: Option<Instant>,
     pub baseline_fingerprint: Option<u64>,
     pub pending_dirty: bool,
@@ -69,14 +69,14 @@ pub(crate) struct CompanionWatchSlot {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) enum PendingCompanionOp {
+pub enum PendingCompanionOp {
     LifecycleStart,
     LifecycleStop,
     LivenessRecover { check_id: String },
     WatchReload,
 }
 
-pub(crate) struct CompanionSlot {
+pub struct CompanionSlot {
     pub managed: ManagedSlotState,
     pub startup_probe_done: bool,
     pub readiness_probes: ProbePipelineState,
@@ -108,7 +108,7 @@ impl Default for CompanionSlot {
     }
 }
 
-pub(crate) fn collect_companion_snaps(
+pub fn collect_companion_snaps(
     policy: &Policy,
     slots: &HashMap<String, CompanionSlot>,
 ) -> Vec<CompanionWatchSnap> {
@@ -147,7 +147,7 @@ pub(crate) fn collect_companion_snaps(
         .collect()
 }
 
-pub(crate) struct CompanionTickCtx<'a> {
+pub struct CompanionTickCtx<'a> {
     pub main_dir: &'a Path,
     pub out_dir: &'a Path,
     pub policy: &'a Policy,
@@ -225,14 +225,14 @@ fn emit_companion_log(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LivenessStepOutcome {
+pub enum LivenessStepOutcome {
     Healthy,
     Recovered,
     UnhealthyDegraded,
     TriggerRecovery,
 }
 
-pub(crate) fn evaluate_liveness_step(
+pub fn evaluate_liveness_step(
     slot: &mut CompanionLivenessSlot,
     healthy: bool,
     unhealthy_threshold: u32,
@@ -707,7 +707,7 @@ fn tick_watch_reload(
     *state_changed = true;
 }
 
-pub(crate) fn tick_companions(
+pub fn tick_companions(
     slots: &mut HashMap<String, CompanionSlot>,
     ctx: &CompanionTickCtx<'_>,
     state_changed: &mut bool,
@@ -1207,48 +1207,5 @@ pub(crate) fn tick_companions(
                 slot.pending_op = None;
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn liveness_evaluator_respects_threshold_cooldown_and_recovery() {
-        let t0 = Instant::now();
-        let mut slot = CompanionLivenessSlot::default();
-        assert_eq!(
-            evaluate_liveness_step(&mut slot, false, 2, 120, t0),
-            LivenessStepOutcome::UnhealthyDegraded
-        );
-        assert_eq!(slot.consecutive_unhealthy, 1);
-
-        assert_eq!(
-            evaluate_liveness_step(&mut slot, false, 2, 120, t0 + Duration::from_secs(30)),
-            LivenessStepOutcome::TriggerRecovery
-        );
-        slot.last_recovery_at = Some(t0 + Duration::from_secs(30));
-
-        // Within cooldown: does not re-trigger recovery even with high streak.
-        assert_eq!(
-            evaluate_liveness_step(&mut slot, false, 2, 120, t0 + Duration::from_secs(60)),
-            LivenessStepOutcome::UnhealthyDegraded
-        );
-        // Past cooldown: triggers recovery again.
-        assert_eq!(
-            evaluate_liveness_step(&mut slot, false, 2, 120, t0 + Duration::from_secs(160)),
-            LivenessStepOutcome::TriggerRecovery
-        );
-        // Healthy probe resets streak and reports Recovered.
-        assert_eq!(
-            evaluate_liveness_step(&mut slot, true, 2, 120, t0 + Duration::from_secs(180)),
-            LivenessStepOutcome::Recovered
-        );
-        assert_eq!(slot.consecutive_unhealthy, 0);
-        assert_eq!(
-            evaluate_liveness_step(&mut slot, true, 2, 120, t0 + Duration::from_secs(210)),
-            LivenessStepOutcome::Healthy
-        );
     }
 }

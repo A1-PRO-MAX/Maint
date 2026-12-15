@@ -164,36 +164,3 @@ impl<'a> ExecutionContext<'a> {
         Ok(())
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::logging::current_trace_context;
-    use crate::stream::VecStreamSink;
-
-    #[test]
-    fn execution_context_enters_trace_scope_and_propagates_cancel() {
-        let mut sink = VecStreamSink::new("op-ctx-1");
-        let cancel = Arc::new(AtomicBool::new(false));
-        let mut ctx = ExecutionContext::enter(
-            Some("trace-abc"),
-            Some("op-ctx-1"),
-            Some(Arc::clone(&cancel)),
-            ExposurePolicy::default(),
-            Some(&mut sink),
-        );
-        let tc = current_trace_context();
-        assert_eq!(tc.trace_id.as_deref(), Some("trace-abc"));
-        assert!(ctx.check_cancelled("pre-step").is_ok());
-        assert!(ctx.emit_progress(1, 4, "scanning").is_ok());
-        cancel.store(true, Ordering::Release);
-        let err = ctx.check_cancelled("mid-scan");
-        assert!(matches!(err, Err(MaintError::Cancelled { .. })));
-        if let Err(e) = &err {
-            assert_eq!(e.error_code(), "E_CANCELLED");
-            assert_eq!(e.exit_code(), 130);
-        }
-        drop(ctx);
-        assert_eq!(sink.frames.len(), 1);
-    }
-}

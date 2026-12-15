@@ -1,0 +1,20 @@
+[package]
+name = "maint-testkit"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Non-production deterministic test doubles, in-memory stream sinks, and TigerBeetle-style FaultInjectFs DST harness (dev-dependencies only)"
+
+[lib]
+bench = false
+
+[lints]
+workspace = true
+
+[dependencies]
+maint-core.workspace = true
+maint-data.workspace = true
+serde_json.workspace = true

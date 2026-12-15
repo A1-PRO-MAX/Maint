@@ -91,7 +91,8 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
-mod arg_extract;
+#[doc(hidden)]
+pub mod arg_extract;
 mod dispatch;
 mod handlers_config;
 mod handlers_ops;
@@ -461,7 +462,8 @@ fn map_error_envelope(err: anyhow::Error) -> MaintErrorEnvelope {
     )
 }
 
-struct ToolRpcErr(Box<MaintErrorEnvelope>);
+#[doc(hidden)]
+pub struct ToolRpcErr(Box<MaintErrorEnvelope>);
 
 impl ToolRpcErr {
     #[inline]
@@ -476,7 +478,8 @@ impl From<anyhow::Error> for ToolRpcErr {
     }
 }
 
-enum DispatchErr {
+#[doc(hidden)]
+pub enum DispatchErr {
     Protocol(i64, String),
     Tool(ToolRpcErr),
 }

@@ -135,13 +135,15 @@ pub fn probe_proxy_port_protocol(
 }
 
 /// Parse an unauthenticated plain `http://` URL into `(target_host, target_port, path)`, supporting bracketed IPv6 literals.
-fn parse_http_url_parts(url: &str) -> Option<(&str, u16, &str)> {
+#[doc(hidden)]
+pub fn parse_http_url_parts(url: &str) -> Option<(&str, u16, &str)> {
     let parts = maint_core::net_url::parse_http_url(url, true, false).ok()?;
     (parts.host.len() <= 250).then_some((parts.host, parts.port, parts.path))
 }
 
 /// Decode an HTTP `Transfer-Encoding: chunked` body cleanly.
-fn decode_chunked_http_body(raw: &[u8]) -> Option<Vec<u8>> {
+#[doc(hidden)]
+pub fn decode_chunked_http_body(raw: &[u8]) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     let mut pos = 0usize;
     while pos < raw.len() {
@@ -665,99 +667,4 @@ pub fn query_udp_v4_table() -> Vec<UdpEndpointRow> {
         });
     }
     out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::io::{Read, Write};
-    use std::net::TcpListener;
-
-    #[test]
-    fn http_url_and_chunked_body_parsers_handle_edge_cases() {
-        assert_eq!(
-            parse_http_url_parts("http://ip-api.com/json/?fields=timezone"),
-            Some(("ip-api.com", 80, "/json/?fields=timezone"))
-        );
-        assert_eq!(
-            parse_http_url_parts("http://[::1]:8080/status"),
-            Some(("::1", 8080, "/status"))
-        );
-        assert_eq!(parse_http_url_parts("http://[::1]"), Some(("::1", 80, "/")));
-        assert_eq!(parse_http_url_parts("https://ipwho.is/"), None);
-        assert_eq!(parse_http_url_parts("http://[::1]:0/x"), None);
-
-        let chunked = b"7;ext=1\r\n{\"ip\":\"\r\na\r\n1.2.3.4\"}\n\r\n0\r\n\r\n";
-        assert_eq!(
-            decode_chunked_http_body(chunked),
-            Some(b"{\"ip\":\"1.2.3.4\"}\n".to_vec())
-        );
-        assert_eq!(decode_chunked_http_body(b"zzzz\r\n"), None);
-    }
-
-    #[test]
-    fn loopback_socks5_mock_verifies_protocol_discovery_and_chunked_get() {
-        let Ok(listener) = TcpListener::bind("127.0.0.1:0") else {
-            return;
-        };
-        let Ok(addr) = listener.local_addr() else {
-            return;
-        };
-        let port = addr.port();
-        let jh = std::thread::spawn(move || {
-            for _ in 0..3 {
-                let Ok((mut s, _)) = listener.accept() else {
-                    break;
-                };
-                let mut hdr = [0u8; 3];
-                if s.read(&mut hdr).unwrap_or(0) < 2 {
-                    continue;
-                }
-                if hdr[0] == 0x05 {
-                    let _ = s.write_all(&[0x05, 0x00]);
-                    let mut req_head = [0u8; 4];
-                    if s.read_exact(&mut req_head).is_err() {
-                        continue;
-                    }
-                    let rest_len = match req_head[3] {
-                        0x01 => 6usize,
-                        0x04 => 18usize,
-                        0x03 => {
-                            let mut d = [0u8; 1];
-                            if s.read_exact(&mut d).is_err() {
-                                continue;
-                            }
-                            usize::from(d[0]) + 2
-                        }
-                        _ => continue,
-                    };
-                    let mut sink = vec![0u8; rest_len];
-                    if s.read_exact(&mut sink).is_err() {
-                        continue;
-                    }
-                    let _ = s.write_all(&[0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0, 80]);
-                    let mut http_buf = [0u8; 512];
-                    let _ = s.read(&mut http_buf);
-                    let resp = concat!(
-                        "HTTP/1.1 200 OK\r\n",
-                        "Transfer-Encoding: chunked\r\n\r\n",
-                        "13\r\n{\"query\":\"9.9.9.9\"}\r\n",
-                        "0\r\n\r\n"
-                    );
-                    let _ = s.write_all(resp.as_bytes());
-                } else {
-                    // Reject CONNECT so protocol prober sees pure SOCKS5, not Mixed.
-                    let _ = s.write_all(b"HTTP/1.1 405 Method Not Allowed\r\n\r\n");
-                }
-            }
-        });
-
-        assert_eq!(
-            probe_proxy_port_protocol("127.0.0.1", port, 600),
-            Some(maint_core::config::ProxyTransportKind::Socks5)
-        );
-        let res = socks5_http_get("127.0.0.1", port, "http://127.0.0.1:80/json", 1000);
-        assert_eq!(res, Some((200, br#"{"query":"9.9.9.9"}"#.to_vec())));
-        let _ = jh.join();
-    }
 }

@@ -1,0 +1,276 @@
+//! Shard 1 Kani symbolic proofs: `maint-primitives`, `maint-core`, `maint-data-core` (12 proofs).
+
+use maint_core::config::governance_cfg::CompareOp;
+use maint_core::lifecycle::{CircuitBreaker, CircuitBreakerPolicyCfg, CircuitStateKind};
+use maint_core::logging::storm_guard::LogStormGuard;
+use maint_core::math::BoundedRing;
+use maint_core::utc_time::{UtcTimestamp, parse_rfc3339};
+use maint_data_core::{
+    MAX_UPCAST_HOPS, crc32c, crc32c_update, decode_framed_records_recovering,
+    encode_framed_record_raw, validate_upcast_transition,
+};
+use maint_primitives::bounds::{
+    BoundRangeU32, BoundedI64, BoundedU32, BoundedU64, BoundedUsize, OptF32,
+};
+use maint_primitives::radix_rules::{CidrPrefix, PortRangeSet};
+
+#[kani::proof]
+fn kani_cidr_prefix_contains_no_shift_overflow_and_reflexive() {
+    let a_net: u32 = kani::any();
+    let b_net: u32 = kani::any();
+    let al: u8 = kani::any();
+    let bl: u8 = kani::any();
+    let p_a = CidrPrefix::V4 {
+        net: a_net,
+        prefix_len: al,
+    };
+    let p_b = CidrPrefix::V4 {
+        net: b_net,
+        prefix_len: bl,
+    };
+    let res = p_a.contains(&p_b);
+    if al > 32 || bl > 32 || al > bl {
+        assert!(!res);
+    }
+    if al <= 32 {
+        assert!(p_a.contains(&p_a));
+        let all_v4 = CidrPrefix::V4 {
+            net: 0,
+            prefix_len: 0,
+        };
+        assert!(all_v4.contains(&p_a));
+    }
+
+    let a6: u128 = kani::any();
+    let b6: u128 = kani::any();
+    let al6: u8 = kani::any();
+    let bl6: u8 = kani::any();
+    let v6_a = CidrPrefix::V6 {
+        net: a6,
+        prefix_len: al6,
+    };
+    let v6_b = CidrPrefix::V6 {
+        net: b6,
+        prefix_len: bl6,
+    };
+    let res6 = v6_a.contains(&v6_b);
+    if al6 > 128 || bl6 > 128 || al6 > bl6 {
+        assert!(!res6);
+    }
+    if al6 <= 128 {
+        assert!(v6_a.contains(&v6_a));
+        let all_v6 = CidrPrefix::V6 {
+            net: 0,
+            prefix_len: 0,
+        };
+        assert!(all_v6.contains(&v6_a));
+    }
+    assert!(!p_a.contains(&v6_a));
+}
+
+#[kani::proof]
+fn kani_bounded_primitives_clamp_and_try_new_iff() {
+    let v32: u32 = kani::any();
+    let c32 = BoundedU32::<10, 200>::new_clamped(v32).get();
+    assert!((10..=200).contains(&c32));
+    assert!(BoundedU32::<10, 200>::try_new(v32).is_some() == (10..=200).contains(&v32));
+
+    let v64: u64 = kani::any();
+    let c64 = BoundedU64::<5, 500>::new_clamped(v64).get();
+    assert!((5..=500).contains(&c64));
+    assert!(BoundedU64::<5, 500>::try_new(v64).is_some() == (5..=500).contains(&v64));
+
+    let vu: usize = kani::any();
+    let cu = BoundedUsize::<1, 64>::new_clamped(vu).get();
+    assert!((1..=64).contains(&cu));
+    assert!(BoundedUsize::<1, 64>::try_new(vu).is_some() == (1..=64).contains(&vu));
+
+    let vi: i64 = kani::any();
+    let ci = BoundedI64::<-100, 100>::new_clamped(vi).get();
+    assert!((-100..=100).contains(&ci));
+    assert!(BoundedI64::<-100, 100>::try_new(vi).is_some() == (-100..=100).contains(&vi));
+
+    let range = BoundRangeU32::new(10, 200, 50);
+    let r = range.resolve(v32);
+    assert!(range.contains(r));
+    if v32 == 0 {
+        assert!(r == 50);
+    }
+}
+
+#[kani::proof]
+fn kani_opt_f32_roundtrip_and_nan_sentinel() {
+    assert!(std::mem::size_of::<OptF32>() == 4);
+    assert!(OptF32::NONE.is_none());
+    assert!(!OptF32::NONE.is_some());
+
+    let bits: u32 = kani::any();
+    let raw = f32::from_bits(bits);
+    let opt = OptF32::from_f32(raw);
+    if raw.is_nan() {
+        assert!(opt.is_none());
+        assert!(opt.get_f32().is_none());
+        assert!(opt.get().is_none());
+    } else {
+        assert!(opt.is_some());
+        assert!(opt.get_f32() == Some(raw));
+        assert!(opt.get() == Some(f64::from(raw)));
+    }
+}
+
+#[kani::proof]
+fn kani_port_range_set_monotonic_and_covers_reflexive() {
+    let lo: u16 = kani::any();
+    let hi: u16 = kani::any();
+    kani::assume(lo >= 1 && lo <= hi);
+    let sub_lo: u16 = kani::any();
+    let sub_hi: u16 = kani::any();
+    kani::assume(sub_lo >= lo && sub_lo <= sub_hi && sub_hi <= hi);
+
+    let broad = PortRangeSet {
+        wildcard_all: false,
+        intervals: vec![(lo, hi)],
+        invalid_tokens: Vec::new(),
+    };
+    let narrow = PortRangeSet {
+        wildcard_all: false,
+        intervals: vec![(sub_lo, sub_hi)],
+        invalid_tokens: Vec::new(),
+    };
+    assert!(broad.covers(&broad));
+    assert!(broad.covers(&narrow));
+    if sub_lo > lo || sub_hi < hi {
+        assert!(!narrow.covers(&broad));
+    }
+}
+
+#[kani::proof]
+fn proof_circuit_breaker_transition_invariants() {
+    let policy = CircuitBreakerPolicyCfg {
+        enabled: true,
+        failure_threshold: 2,
+        cooldown_base_sec: 10,
+        cooldown_max_sec: 40,
+        backoff_factor: 2,
+        half_open_success_threshold: 1,
+        success_reset_sec: 60,
+        jitter_pct: 0,
+    };
+    let mut cb = CircuitBreaker::default();
+    let t1: u64 = kani::any();
+    kani::assume(t1 < 1_000_000);
+    let _ = cb.record_failure(&policy, t1, 0);
+    assert!(cb.state == CircuitStateKind::Closed);
+    let _ = cb.record_failure(&policy, t1 + 1, 0);
+    assert!(cb.state == CircuitStateKind::Open);
+    assert!(!cb.allow_attempt(&policy, t1 + 5));
+    assert!(cb.allow_attempt(&policy, t1 + 15));
+}
+
+#[kani::proof]
+#[kani::unwind(24)]
+fn proof_utc_civil_calendar_roundtrip() {
+    let secs: i64 = kani::any();
+    kani::assume((0..=4_102_444_799).contains(&secs));
+    let ts = UtcTimestamp::from_secs(secs);
+    let mut buf = [0u8; 20];
+    let s = ts.format_iso_z_stack(&mut buf);
+    let parsed = parse_rfc3339(s);
+    assert!(parsed.is_some());
+    if let Some(p) = parsed {
+        assert!(p.timestamp() == secs);
+    }
+}
+
+#[kani::proof]
+#[kani::unwind(4)]
+fn proof_log_storm_guard_bounded_slots() {
+    let mut guard = LogStormGuard::new();
+    let k1: u64 = kani::any();
+    let k2: u64 = kani::any();
+    let k3: u64 = kani::any();
+    let _ = guard.check_and_record(k1, 100, 60, 2);
+    let _ = guard.check_and_record(k2, 101, 60, 2);
+    let _ = guard.check_and_record(k3, 102, 60, 2);
+    assert!(guard.len() <= 2);
+}
+
+#[kani::proof]
+fn proof_declarative_compare_op_determinism() {
+    let a: i32 = kani::any();
+    let b: i32 = kani::any();
+    kani::assume((-10_000..=10_000).contains(&a) && (-10_000..=10_000).contains(&b));
+    let af = f64::from(a);
+    let bf = f64::from(b);
+    assert!(CompareOp::Lt.eval(af, bf) == (a < b));
+    assert!(CompareOp::Lte.eval(af, bf) == (a <= b));
+    assert!(CompareOp::Gt.eval(af, bf) == (a > b));
+    assert!(CompareOp::Gte.eval(af, bf) == (a >= b));
+}
+
+#[kani::proof]
+#[kani::unwind(10)]
+fn proof_bounded_ring_len_and_wraparound_invariants() {
+    let n: usize = kani::any();
+    kani::assume(n <= 8);
+    let mut ring = BoundedRing::<u32, 3>::new();
+    let mut last = 0u32;
+    for i in 0..n {
+        let v: u32 = kani::any();
+        ring.push(v);
+        last = v;
+        assert!(ring.len() == (i + 1).min(3));
+        assert!(ring.back() == Some(&last));
+    }
+    assert!(ring.len() == n.min(3));
+    assert!(ring.is_empty() == (n == 0));
+}
+
+#[kani::proof]
+#[kani::unwind(4)]
+fn kani_crc32c_streaming_associative_split() {
+    let buf: [u8; 2] = kani::any();
+    let split: usize = kani::any();
+    kani::assume(split <= buf.len());
+    let whole = crc32c(&buf);
+    let inc = crc32c_update(crc32c(&buf[..split]), &buf[split..]);
+    assert!(whole == inc);
+}
+
+#[kani::proof]
+#[kani::unwind(20)]
+fn kani_framed_record_roundtrip_and_partition_conservation() {
+    let schema_version: u16 = kani::any();
+    let flags: u16 = kani::any();
+    let payload: [u8; 1] = kani::any();
+
+    let encoded = encode_framed_record_raw(schema_version, flags, &payload);
+    assert!(encoded.is_some());
+    if let Some(bytes) = encoded {
+        let full = decode_framed_records_recovering(&bytes);
+        assert!(full.records.len() == 1);
+        assert!(full.valid_prefix_bytes == bytes.len());
+        assert!(full.truncated_tail_bytes == 0);
+        assert!(full.stop_reason.is_none());
+        assert!(full.records[0].schema_version == schema_version);
+        assert!(full.records[0].flags == flags);
+        assert!(full.records[0].payload.as_slice() == payload.as_slice());
+
+        let cut: usize = kani::any();
+        kani::assume(cut < bytes.len());
+        let trunc = decode_framed_records_recovering(&bytes[..cut]);
+        assert!(trunc.valid_prefix_bytes + trunc.truncated_tail_bytes == cut);
+        assert!(trunc.records.is_empty());
+    }
+}
+
+#[kani::proof]
+fn kani_upcaster_chain_strict_monotonic_and_bounded_hops() {
+    let cur: u32 = kani::any();
+    let next: u32 = kani::any();
+    let target: u32 = kani::any();
+    let hops: usize = kani::any();
+    let res = validate_upcast_transition(cur, next, target, hops);
+    let expected_ok = cur <= target && hops < MAX_UPCAST_HOPS && next > cur && next <= target;
+    assert!(res.is_ok() == expected_ok);
+}

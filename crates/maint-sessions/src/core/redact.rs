@@ -18,7 +18,7 @@ fn is_word_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
 
-fn redact_query_secrets(s: &str) -> Cow<'_, str> {
+pub fn redact_query_secrets(s: &str) -> Cow<'_, str> {
     const KEYS: &[&[u8]] = &[
         b"token=",
         b"key=",
@@ -379,7 +379,7 @@ fn collapse_blank_runs_trimmed(s: &str) -> String {
     out
 }
 
-pub(super) fn for_each_win_path(text: &str, mut f: impl FnMut(&str)) {
+pub fn for_each_win_path(text: &str, mut f: impl FnMut(&str)) {
     let bytes = text.as_bytes();
     let mut scan = 0usize;
     while let Some(rel) = memchr::memchr(b':', &bytes[scan..]) {
@@ -422,7 +422,7 @@ pub(super) fn for_each_win_path(text: &str, mut f: impl FnMut(&str)) {
     }
 }
 
-pub(super) fn for_each_md_heading(text: &str, mut f: impl FnMut(&str)) {
+pub fn for_each_md_heading(text: &str, mut f: impl FnMut(&str)) {
     for line in text.lines() {
         let line = line.strip_suffix('\r').unwrap_or(line);
         let hashes = line.bytes().take_while(|&b| b == b'#').count();
@@ -468,7 +468,7 @@ fn is_supported_rel_ext(ext: &str) -> bool {
     )
 }
 
-pub(super) fn for_each_rel_file(text: &str, mut f: impl FnMut(&str)) {
+pub fn for_each_rel_file(text: &str, mut f: impl FnMut(&str)) {
     let bytes = text.as_bytes();
     let mut scan = 0usize;
     while let Some(rel) = memchr::memchr(b'/', &bytes[scan..]) {
@@ -559,7 +559,7 @@ fn match_symbol_err_token(tok: &str) -> bool {
             .any(|sfx| tok.len() > sfx.len() && tok.ends_with(sfx))
 }
 
-pub(super) fn for_each_symbol_err(text: &str, mut f: impl FnMut(&str)) {
+pub fn for_each_symbol_err(text: &str, mut f: impl FnMut(&str)) {
     let bytes = text.as_bytes();
     let mut i = 0usize;
     while i < bytes.len() {
@@ -1116,84 +1116,4 @@ pub fn compact_dialogue_turns(
         });
     }
     kept
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn compact_dialogue_counts_unicode_chars_not_utf8_bytes() {
-        // 200 CJK chars = 600 UTF-8 bytes each; 10 distinct turns = 2,000 chars (< max_total_chars = 2500).
-        // Under the legacy byte counter, 10 * 600 = 6000 > 2500 would over-prune CJK turns.
-        let tail: String = std::iter::repeat_n('测', 199).collect();
-        let distinct_prefix = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
-        let raw: Vec<RawTurn> = (0..10)
-            .map(|i| RawTurn {
-                role: if i % 2 == 0 { "user" } else { "agent" }.to_owned(),
-                text: format!("{}{tail}", distinct_prefix[i]),
-                ..Default::default()
-            })
-            .collect();
-        let out = compact_dialogue_turns(&raw, 48, 2500);
-        assert_eq!(out.len(), 10);
-        assert!(
-            out.iter()
-                .all(|t| t.text.as_deref().map_or(0, |s| s.chars().count()) == 200)
-        );
-    }
-
-    #[test]
-    fn byte_scanners_preserve_redaction_media_and_artifact_extraction() {
-        assert_eq!(
-            redact_query_secrets("https://x.test/a?TOKEN=abc123&ok=1"),
-            "https://x.test/a?TOKEN=[REDACTED]&ok=1"
-        );
-        assert_eq!(
-            redact_secret_text("https://x.test/a?sig=abc123&ok=1   extra", 120, true),
-            "https://x.test/a?sig=[REDACTED]&ok=1 extra"
-        );
-        assert_eq!(
-            strip_media_bloat("pre ![shot](DATA:IMAGE/png;base64,AAAA) <IMG src=\"x\"/> post"),
-            "pre [image-omitted] [image-omitted] post"
-        );
-        let b64 = "A".repeat(40);
-        let uri = format!("prefix data:application/octet-stream/raw;base64,{b64} suffix");
-        assert_eq!(
-            strip_media_bloat(&uri),
-            "prefix [base64-media-omitted] suffix"
-        );
-        assert_eq!(
-            strip_boilerplate("<foo>skip</foo><USER_REQUEST>\n  hello\n</USER_REQUEST>"),
-            "hello"
-        );
-        assert_eq!(strip_boilerplate("a\n\n\n\nb <tag>mid</tag>"), "a\n\nb");
-
-        let mut wps = Vec::new();
-        for_each_win_path("file:///R:/CODE/repo/a.rs and C:\\Temp\\b.txt)", |p| {
-            wps.push(p.to_owned())
-        });
-        assert_eq!(wps, vec!["R:/CODE/repo/a.rs", "C:\\Temp\\b.txt"]);
-
-        let mut hdrs = Vec::new();
-        for_each_md_heading("## Architecture  \n#### Details\n# Ignore\n", |h| {
-            hdrs.push(h.to_owned())
-        });
-        assert_eq!(hdrs, vec!["Architecture", "Details"]);
-
-        let mut files = Vec::new();
-        for_each_rel_file("crates/maint-core/src/lib.rs and https://x/y.rs", |f| {
-            files.push(f.to_owned())
-        });
-        assert_eq!(files, vec!["crates/maint-core/src/lib.rs", "x/y.rs"]);
-
-        let mut syms = Vec::new();
-        for_each_symbol_err("CON-SEC-01 E0308 AuthService run-gate.ps1", |s| {
-            syms.push(s.to_owned())
-        });
-        assert_eq!(
-            syms,
-            vec!["CON-SEC-01", "E0308", "AuthService", "run-gate.ps1"]
-        );
-    }
 }

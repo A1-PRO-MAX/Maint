@@ -28,7 +28,6 @@ serde_json.workspace = true
 ruzstd = { workspace = true, optional = true }
 
 [dev-dependencies]
-maint-core = { workspace = true, features = ["testing"] }
 tempfile.workspace = true
 
 [[bench]]

@@ -84,7 +84,8 @@ pub(super) struct AuditEvalInput<'a> {
     pub log_an: &'a LogAnalyticsReport,
 }
 
-pub(super) fn evaluate_network_constraints<F>(nv_val: &Value, mut emit: F)
+#[doc(hidden)]
+pub fn evaluate_network_constraints<F>(nv_val: &Value, mut emit: F)
 where
     F: FnMut(&str, bool, Option<&str>, String),
 {
@@ -771,61 +772,4 @@ pub(super) fn evaluate_audit_constraints(input: &AuditEvalInput<'_>) -> Vec<Audi
     }
 
     constraints
-}
-
-#[cfg(test)]
-mod tests {
-    use super::evaluate_network_constraints;
-    use serde_json::json;
-
-    #[test]
-    fn con_port_04_avoids_proxybridge_false_positive_and_surfaces_tz_conflict() {
-        let eval_one = |nv: serde_json::Value| -> Vec<(String, bool, String)> {
-            let mut rows: Vec<(String, bool, String)> = Vec::new();
-            let mut emit = |id: &str, ok: bool, _t: Option<&str>, detail: String| {
-                rows.push((id.to_owned(), ok, detail));
-            };
-            evaluate_network_constraints(&nv, &mut emit);
-            rows
-        };
-
-        // Case 1: Generic proxy without ProxyBridge (`proxyBridgeExpected=false`) passes CON-PORT-04.
-        let r1 = eval_one(json!({
-            "proxyOnline": true,
-            "proxyBridgeExpected": false,
-            "supervisorMutexAlive": false,
-            "winDivertRunning": false,
-            "wildcardViolations": [],
-            "proxyHygiene": { "ok": true, "issues": [] },
-            "toolchainTzProbe": { "baselineOverrideActive": false, "conflictDetected": false }
-        }));
-        assert!(r1.iter().all(|(_, passed, _)| *passed));
-
-        // Case 2: ProxyBridge expected (`proxyBridgeExpected=true`) with WinDivert down fails CON-PORT-04.
-        let r2 = eval_one(json!({
-            "proxyOnline": true,
-            "proxyBridgeExpected": true,
-            "supervisorMutexAlive": false,
-            "winDivertRunning": false,
-            "wildcardViolations": [],
-            "proxyHygiene": { "ok": true, "issues": [] }
-        }));
-        assert!(
-            r2.iter()
-                .any(|(id, passed, _)| id == "CON-PORT-04" && !*passed)
-        );
-
-        // Case 3: Active TZ override conflict fails CON-PORT-04 even in Quick hygiene mode.
-        let r3 = eval_one(json!({
-            "quickHygieneOnly": true,
-            "proxyHygiene": { "ok": true, "issues": [] },
-            "toolchainTzProbe": {
-                "baselineOverrideActive": true,
-                "conflictDetected": true,
-                "conflictReasons": ["hkcu_env_tz_conflict(Asia/Shanghai != America/New_York)"]
-            }
-        }));
-        let c4 = r3.iter().find(|(id, _, _)| id == "CON-PORT-04");
-        assert!(c4.is_some_and(|(_, passed, detail)| !*passed && detail.contains("tzConflict=")));
-    }
 }

@@ -11,9 +11,9 @@ fmt:
 # Run full multi-profile zero-panic & documented-unsafe Clippy gate
 clippy:
     cargo clippy --workspace --all-targets -- -D warnings
+    cargo clippy -p maint-primitives --no-default-features --all-targets -- -D warnings
+    cargo clippy -p maint-data-core --no-default-features --all-targets -- -D warnings
     cargo clippy -p maint-core --no-default-features --all-targets -- -D warnings
-    cargo clippy -p maint-core --features testing --all-targets -- -D warnings
-    cargo clippy -p maint-core --features alloc-prof,trace-chrome --all-targets -- -D warnings
     cargo clippy -p maint-win32 --no-default-features --all-targets -- -D warnings
     cargo clippy -p maint-sessions --no-default-features --all-targets -- -D warnings
     cargo clippy -p maint-sessions --no-default-features --features sqlite-sessions --all-targets -- -D warnings
@@ -22,7 +22,7 @@ clippy:
     cargo clippy -p maint-bus --no-default-features --all-targets -- -D warnings
     cargo clippy -p maint-remediate --no-default-features --features telemetry-digest --all-targets -- -D warnings
     cargo clippy -p maint-cli --features mimalloc-alloc --all-targets -- -D warnings
-    cargo clippy -p maint-cli --features dhat-heap,trace-chrome --all-targets -- -D warnings
+    cargo clippy -p maint-prof --all-targets -- -D warnings
     cargo clippy -p maint-dev --features mimalloc-alloc --all-targets -- -D warnings
     cargo clippy -p maintd-user --features mimalloc-alloc --all-targets -- -D warnings
     cargo clippy -p maintd-sys --features mimalloc-alloc --all-targets -- -D warnings
@@ -33,11 +33,11 @@ doc:
 
 # Run full workspace + isolated feature tests (auto-prefers cargo-nextest when installed)
 test:
-    if (Get-Command cargo-nextest -ErrorAction SilentlyContinue) { cargo nextest run --workspace --features maint-core/testing,maint-cli/testing --no-fail-fast && cargo test --doc --workspace && cargo nextest run -p maint-observe --no-default-features --lib && cargo nextest run -p maint-remediate --no-default-features --lib && cargo nextest run -p maint-sessions --features sqlite-sessions && cargo nextest run -p maintd-user --features testing && cargo nextest run -p maintd-sys --features testing } else { cargo test --workspace --features maint-core/testing,maint-cli/testing --no-fail-fast && cargo test --doc --workspace && cargo test -p maint-observe --no-default-features --lib && cargo test -p maint-remediate --no-default-features --lib && cargo test -p maint-sessions --features sqlite-sessions --quiet && cargo test -p maintd-user --features testing --quiet && cargo test -p maintd-sys --features testing --quiet }
+    if (Get-Command cargo-nextest -ErrorAction SilentlyContinue) { cargo nextest run --workspace --no-fail-fast && cargo test --doc --workspace && cargo check -p maint-observe --no-default-features && cargo check -p maint-remediate --no-default-features && cargo nextest run -p maint-sessions --features sqlite-sessions } else { cargo test --workspace --no-fail-fast && cargo test --doc --workspace && cargo check -p maint-observe --no-default-features && cargo check -p maint-remediate --no-default-features && cargo test -p maint-sessions --features sqlite-sessions --quiet }
 
 # Run fast workspace unit/integration loop via cargo-nextest
 test-fast:
-    if (Get-Command cargo-nextest -ErrorAction SilentlyContinue) { cargo nextest run --workspace --features maint-core/testing,maint-cli/testing } else { cargo test --workspace --features maint-core/testing,maint-cli/testing }
+    if (Get-Command cargo-nextest -ErrorAction SilentlyContinue) { cargo nextest run --workspace } else { cargo test --workspace }
 
 # Enforce compatibility sunset gate, changelog, baseline-lock, SSOT drift, and docs contracts
 contracts:
@@ -45,10 +45,10 @@ contracts:
     cargo run -p maint-dev --bin maint-dev -- changelog lint --strict-version --format json
     cargo run -p maint-dev --bin maint-dev -- bench --check-baseline --format json
     cargo run -p maint-dev --bin maint-dev -- docs-verify --setup-dir . --format json
-    cargo test -p maint-core --lib config_plane:: --quiet
+    cargo test -p maint-core --test migrated_unit_tests config_plane:: --quiet
     cargo test -p maint-observe --test ssot_drift --quiet
     cargo test -p maint-remediate --test ssot_remediate_drift --quiet
-    cargo test -p maint-ops --lib config::tests --quiet
+    cargo test -p maint-ops --test migrated_unit_tests config:: --quiet
 
 # Validate benchmark gradient invariants and guard against SLA relaxation
 bench-check base="origin/main":
@@ -144,19 +144,17 @@ mutants-check base="origin/main":
 
 # Run Miri UB verification on OS-agnostic pure-Rust property suites (requires nightly + miri)
 miri-check:
-    cargo +nightly miri test -p maint-primitives --lib stats:: -- --nocapture
-    cargo +nightly miri test -p maint-primitives --lib bounds:: -- --nocapture
-    cargo +nightly miri test -p maint-core --lib formal_proofs::property_tests::prop_utc_time_civil_calendar_bijection -- --nocapture
-    cargo +nightly miri test -p maint-core --lib formal_proofs::property_tests::prop_prefix_trie_monotonic_and_zero_bypass -- --nocapture
-    cargo +nightly miri test -p maint-data --lib framing:: -- --nocapture
-    cargo +nightly miri test -p maint-data --lib upcast:: -- --nocapture
-    cargo +nightly miri test -p maint-data --lib dst:: -- --nocapture
-    cargo +nightly miri test -p maint-governance --lib formal_proofs::tests::prop_governance_never_mints_permit_when_dry_run_or_unapproved -- --nocapture
+    cargo +nightly miri test -p maint-primitives --test primitives_unit -- --nocapture
+    cargo +nightly miri test -p maint-data-core --test data_core_unit -- --nocapture
+    cargo +nightly miri test -p maint-testkit --test dst_harness_tests -- --nocapture
+    cargo +nightly miri test -p maint-formal-proofs --test formal_properties_dst prop_utc_time_civil_calendar_bijection -- --nocapture
+    cargo +nightly miri test -p maint-formal-proofs --test formal_properties_dst prop_prefix_trie_monotonic_and_zero_bypass -- --nocapture
+    cargo +nightly miri test -p maint-formal-proofs --test formal_properties_dst dst_lkg_ring_and_atomic_json_200_seeds -- --nocapture
+    cargo +nightly miri test -p maint-formal-proofs --test formal_properties_dst prop_governance_never_mints_permit_when_dry_run_or_unapproved -- --nocapture
 
 # Run Kani bounded model checking formal proofs on OS-agnostic kernels (requires kani-verifier on Linux/WSL)
 kani-check:
-    cargo kani -p maint-core --all-features
-    cargo kani -p maint-governance --all-features
+    cargo kani -p maint-formal-proofs
 
 # Generate workspace library LLVM source coverage summary
 cov-gate:

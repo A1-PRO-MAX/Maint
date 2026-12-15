@@ -486,14 +486,15 @@ impl CompiledOrphanRule {
     }
 }
 
-pub(super) struct GovRuntimeEnv<'a> {
-    pub(super) policy: &'a Policy,
-    pub(super) main_dir: &'a Path,
-    pub(super) procs: &'a ProcessTableSoA,
-    pub(super) proc_activity: &'a maint_core::FastHashMap<u32, ProcActivity>,
-    pub(super) foreground_pid: Option<u32>,
-    pub(super) visible_pids: &'a maint_core::FastHashSet<u32>,
-    pub(super) dry_run: bool,
+#[doc(hidden)]
+pub struct GovRuntimeEnv<'a> {
+    pub policy: &'a Policy,
+    pub main_dir: &'a Path,
+    pub procs: &'a ProcessTableSoA,
+    pub proc_activity: &'a maint_core::FastHashMap<u32, ProcActivity>,
+    pub foreground_pid: Option<u32>,
+    pub visible_pids: &'a maint_core::FastHashSet<u32>,
+    pub dry_run: bool,
 }
 
 pub(super) fn prune_orphans_and_idle_daemons(
@@ -646,14 +647,16 @@ pub(super) fn prune_orphans_and_idle_daemons(
 }
 
 #[derive(Debug, Clone)]
-pub(super) struct WsTrimCandidate {
+#[doc(hidden)]
+pub struct WsTrimCandidate {
     pub pid: u32,
     pub state_key: String,
     pub name: String,
     pub ws_mb: f64,
 }
 
-pub(super) fn select_ws_trim_candidates(
+#[doc(hidden)]
+pub fn select_ws_trim_candidates(
     policy: &Policy,
     main_dir: &Path,
     procs: &ProcessTableSoA,
@@ -827,10 +830,8 @@ fn parse_pid_key(k: &str) -> Option<(u32, u64)> {
 /// Bidirectionally govern external background PIDs with Windows EcoQoS + `MEMORY_PRIORITY_LOW`:
 /// restores any tracked PID that exited, resumed CPU/IO activity, became visible/foreground, or
 /// when `enable_idle_eco_qos` is disabled; only applies EcoQoS to conservative idle candidates.
-pub(super) fn govern_idle_eco_qos(
-    env: &GovRuntimeEnv<'_>,
-    state: &mut GovernorState,
-) -> (usize, usize) {
+#[doc(hidden)]
+pub fn govern_idle_eco_qos(env: &GovRuntimeEnv<'_>, state: &mut GovernorState) -> (usize, usize) {
     let GovRuntimeEnv {
         policy,
         main_dir,
@@ -1018,18 +1019,19 @@ pub(super) fn run_temp_micro_hygiene(
     round_n(freed_bytes as f64 / 1_048_576.0, 2)
 }
 
-pub(super) struct GovernorSpikeInput<'a> {
-    pub(super) now_iso: &'a str,
-    pub(super) triggers: &'a [String],
-    pub(super) os_mem: &'a OsMemoryQuick,
-    pub(super) delta: &'a MemCacheDelta,
-    pub(super) comp_mb: f64,
-    pub(super) pf_used_mb: u64,
-    pub(super) procs: &'a ProcessTableSoA,
-    pub(super) by_priv_desc_idx: &'a [usize],
-    pub(super) top_fam3: &'a [String],
-    pub(super) top_io3: &'a [String],
-    pub(super) spike_free_gb: f64,
+#[doc(hidden)]
+pub struct GovernorSpikeInput<'a> {
+    pub now_iso: &'a str,
+    pub triggers: &'a [String],
+    pub os_mem: &'a OsMemoryQuick,
+    pub delta: &'a MemCacheDelta,
+    pub comp_mb: f64,
+    pub pf_used_mb: u64,
+    pub procs: &'a ProcessTableSoA,
+    pub by_priv_desc_idx: &'a [usize],
+    pub top_fam3: &'a [String],
+    pub top_io3: &'a [String],
+    pub spike_free_gb: f64,
 }
 
 #[derive(Serialize)]
@@ -1095,7 +1097,8 @@ struct GovernorSpikeRecord<'a> {
     gpu: Option<()>,
 }
 
-pub(super) fn build_governor_spike_record(inp: &GovernorSpikeInput<'_>) -> Value {
+#[doc(hidden)]
+pub fn build_governor_spike_record(inp: &GovernorSpikeInput<'_>) -> Value {
     let top_runtime: Vec<GovernorSpikeRuntimeProc<'_>> = inp
         .by_priv_desc_idx
         .iter()
@@ -1225,7 +1228,7 @@ pub(super) fn update_pid_trackers(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(super) enum WslActivityKind {
+pub enum WslActivityKind {
     #[default]
     ActiveCompute,
     ActiveService,
@@ -1233,26 +1236,26 @@ pub(super) enum WslActivityKind {
 }
 
 #[derive(Debug, Clone, Default)]
-pub(super) struct WslTelemetrySample {
+pub struct WslTelemetrySample {
     pub linux_reclaimable_cache_mb: f64,
     pub activity: WslActivityKind,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
-pub(super) struct WslHostContext {
+pub struct WslHostContext {
     pub standby_pressured: bool,
     pub host_commit_pct: f64,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
-pub(super) struct WslTimingWindows {
+pub struct WslTimingWindows {
     pub last_active_m: Option<f64>,
     pub last_spike_m: Option<f64>,
     pub drop_cooldown_m: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum WslActionDecision {
+pub enum WslActionDecision {
     ActiveCompute,
     GentleDropCaches { service_alive: bool },
     ActiveService,
@@ -1278,7 +1281,8 @@ fn is_wsl_probe_or_kernel_noise(comm_lower: &str, args_lower: &str) -> bool {
             && args_lower.contains("2>/dev/null"))
 }
 
-pub(super) fn parse_wsl_telemetry_output(raw: &str, cfg: &WslGovCfg) -> Option<WslTelemetrySample> {
+#[doc(hidden)]
+pub fn parse_wsl_telemetry_output(raw: &str, cfg: &WslGovCfg) -> Option<WslTelemetrySample> {
     let mut load_1m: Option<f64> = None;
     let mut mem_kb = 0.0_f64;
     let mut docker_containers = 0u32;
@@ -1371,7 +1375,8 @@ pub(super) fn parse_wsl_telemetry_output(raw: &str, cfg: &WslGovCfg) -> Option<W
     })
 }
 
-pub(super) fn evaluate_wsl_action_plan(
+#[doc(hidden)]
+pub fn evaluate_wsl_action_plan(
     sample: Option<&WslTelemetrySample>,
     cfg: &WslGovCfg,
     vmmem_priv_mb: f64,

@@ -78,31 +78,3 @@ impl KernelMcpTransport for RingBufferKernelTransport {
         self.max_depth
     }
 }
-
-#[cfg(kani)]
-mod kani_proofs {
-    use super::*;
-
-    #[kani::proof]
-    #[kani::unwind(8)]
-    fn kani_ring_transport_backpressure_never_exceeds_capacity() {
-        let cap: usize = kani::any();
-        kani::assume((1..=4).contains(&cap));
-        let mut ring = RingBufferKernelTransport::new(cap);
-        for _ in 0..cap {
-            let ok = ring.client_send(KernelWireFrame::Notification {
-                method: alloc::string::String::new(),
-                params: serde_json::Value::Null,
-            });
-            assert!(ok.is_ok());
-        }
-        let overflow = ring.client_send(KernelWireFrame::Notification {
-            method: alloc::string::String::new(),
-            params: serde_json::Value::Null,
-        });
-        assert!(matches!(
-            overflow,
-            Err(KernelWireError::BackpressureFull { .. })
-        ));
-    }
-}

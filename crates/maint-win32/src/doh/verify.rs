@@ -89,7 +89,8 @@ fn extract_binding_port(path: &Path, binding: &ClientPortBinding) -> Option<u16>
     }
 }
 
-fn verify_client_binding(
+#[doc(hidden)]
+pub fn verify_client_binding(
     setup_dir: &Path,
     binding: &ClientPortBinding,
     roles: &BTreeMap<String, PortRole>,
@@ -291,53 +292,4 @@ pub fn verify_ports_contract_for_cfg_with_tcp(
         failed_count: failed,
         checks,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn verify_client_binding_parses_yaml_and_json_pointer() {
-        let Ok(td) = tempfile::tempdir() else { return };
-        let yaml_p = td.path().join("client.yaml");
-        let json_p = td.path().join("studio.json");
-        let _ = fs::write(&yaml_p, "mode: rule\nmixed-port: 7897\n");
-        let _ = fs::write(&json_p, r#"{"outbound_proxy":{"port":7897}}"#);
-
-        let mut roles = BTreeMap::new();
-        roles.insert(
-            "upstream".to_owned(),
-            PortRole {
-                port: 7897,
-                ..Default::default()
-            },
-        );
-        let c1 = verify_client_binding(
-            td.path(),
-            &ClientPortBinding {
-                label: "yaml check".to_owned(),
-                path: yaml_p.display().to_string(),
-                format: ClientBindingFormat::YamlPrefix,
-                query: "mixed-port:".to_owned(),
-                expected_role: "upstream".to_owned(),
-                alt_query: String::new(),
-            },
-            &roles,
-        );
-        let c2 = verify_client_binding(
-            td.path(),
-            &ClientPortBinding {
-                label: "json ptr check".to_owned(),
-                path: json_p.display().to_string(),
-                format: ClientBindingFormat::JsonPointer,
-                query: "/outbound_proxy/port".to_owned(),
-                expected_role: "upstream".to_owned(),
-                alt_query: String::new(),
-            },
-            &roles,
-        );
-        assert!(c1.is_some_and(|x| x.ok));
-        assert!(c2.is_some_and(|x| x.ok));
-    }
 }

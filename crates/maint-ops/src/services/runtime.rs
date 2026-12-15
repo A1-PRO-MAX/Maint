@@ -201,7 +201,6 @@ pub enum DohServiceAction {
     Status {
         setup_dir: Option<PathBuf>,
     },
-    Selftest,
 }
 
 /// Structured result returned by [`run_doh_service_action`].
@@ -408,22 +407,6 @@ pub fn run_doh_service_action(
                     "dnsHealth": st,
                 })),
                 compact_default: false,
-            })
-        }
-        DohServiceAction::Selftest => {
-            let ok = maint_win32::doh::doh_guard_decision(false, true, true) == "cooldown"
-                && maint_win32::doh::doh_guard_decision(true, false, false) == "failopen"
-                && maint_win32::doh::doh_guard_decision(false, false, false) == "skip"
-                && maint_win32::doh::doh_guard_decision(true, true, false) == "continue";
-            if !ok {
-                return Err(MaintError::InvalidConfig(
-                    "doh guard decision table check failed".to_owned(),
-                ));
-            }
-            Ok(DohServiceResult {
-                exit_code: 0,
-                payload: Some(json!({"selftest": "ok"})),
-                compact_default: true,
             })
         }
     }

@@ -1,7 +1,6 @@
-//! Pure-Rust Chrome Trace Event JSON recorder (gated behind `trace-chrome`).
-//! Never enabled in production binaries (`maint-win32::pe_audit` rejects `MAINT_TRACE_OUT` markers).
+//! Pure-Rust Chrome Trace Event JSON recorder (dev-only `maint-prof`).
 
-use crate::sync::write_atomic_utf8;
+use maint_core::sync::write_atomic_utf8;
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -62,7 +61,6 @@ fn current_tid_u64() -> u64 {
         .unwrap_or(1)
 }
 
-/// Record a completed duration span (`ph: "X"`) when `trace-chrome` is active.
 pub fn record_span(name: &str, cat: &str, start: Instant) {
     if !TRACE_ACTIVE.load(Ordering::Acquire) {
         return;
@@ -81,7 +79,6 @@ pub fn record_span(name: &str, cat: &str, start: Instant) {
     });
 }
 
-/// RAII duration span guard emitted on drop.
 pub struct ChromeSpan {
     name: &'static str,
     cat: &'static str,
@@ -112,7 +109,6 @@ struct ChromeTraceDoc<'a> {
     display_time_unit: &'static str,
 }
 
-/// RAII trace session guard writing `trace-chrome.json` (or `MAINT_TRACE_OUT`) on drop.
 pub struct ChromeTraceGuard {
     out_path: PathBuf,
 }
@@ -152,7 +148,7 @@ impl ChromeTraceGuard {
             trace_events: events,
             display_time_unit: "ms",
         };
-        if let Ok(json) = crate::to_pretty_json(&doc) {
+        if let Ok(json) = maint_core::to_pretty_json(&doc) {
             let _ = write_atomic_utf8(&self.out_path, &format!("{json}\n"));
         }
     }

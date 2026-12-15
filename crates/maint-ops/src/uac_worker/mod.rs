@@ -1,9 +1,9 @@
-mod fs_ops;
-mod git_ops;
-mod sys_ops;
-#[cfg(test)]
-mod tests;
-
+#[doc(hidden)]
+pub mod fs_ops;
+#[doc(hidden)]
+pub mod git_ops;
+#[doc(hidden)]
+pub mod sys_ops;
 pub use git_ops::GitCommitSpec;
 
 use fs_ops::{

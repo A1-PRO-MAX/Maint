@@ -485,6 +485,66 @@ pub(super) fn scan_file_contents(
                 }
             }
             let eff_trim = effective_line.trim();
+            let is_non_prod_crate = rel.starts_with("crates/maint-dev/")
+                || rel.starts_with("crates/maint-testkit/")
+                || rel.starts_with("crates/maint-prof/")
+                || rel.starts_with("crates/maint-formal-proofs/");
+            if rel.starts_with("crates/") && rel.contains("/src/") && !is_non_prod_crate {
+                let code_clean = strip_line_comment_outside_strings(effective_line);
+                if code_clean.contains("cfg(test)")
+                    || code_clean.contains("cfg(all(test,")
+                    || code_clean.contains("cfg(any(test,")
+                {
+                    acc.metrics.architecture_isolation_violations += 1;
+                    acc.violations.push(CompatViolation {
+                        code: "PROD_SRC_CFG_TEST",
+                        dimension: "ProdSourcePurity",
+                        file: rel.to_owned(),
+                        line: line_no,
+                        pattern: "cfg(test)".to_owned(),
+                        message: "Production crate `src/` must contain zero `#[cfg(test)]` code."
+                            .to_owned(),
+                        remediation:
+                            "Move tests to `crates/<crate>/tests/` or `crates/maint-testkit/`."
+                                .to_owned(),
+                    });
+                }
+                if code_clean.contains("cfg(kani)") || code_clean.contains("kani::proof") {
+                    acc.metrics.architecture_isolation_violations += 1;
+                    acc.violations.push(CompatViolation {
+                        code: "PROD_SRC_CFG_KANI",
+                        dimension: "ProdSourcePurity",
+                        file: rel.to_owned(),
+                        line: line_no,
+                        pattern: "cfg(kani)".to_owned(),
+                        message: "Production crate `src/` must contain zero `#[cfg(kani)]` or `#[kani::proof]` code."
+                            .to_owned(),
+                        remediation: "Move Kani proofs to `crates/maint-formal-proofs/`.".to_owned(),
+                    });
+                }
+                for feat_gate in [
+                    "feature = \"testing\"",
+                    "feature = \"alloc-prof\"",
+                    "feature = \"dhat-heap\"",
+                    "feature = \"trace-chrome\"",
+                ] {
+                    if code_clean.contains(feat_gate) {
+                        acc.metrics.architecture_isolation_violations += 1;
+                        acc.violations.push(CompatViolation {
+                            code: "PROD_SRC_NONPROD_FEATURE_GATE",
+                            dimension: "ProdSourcePurity",
+                            file: rel.to_owned(),
+                            line: line_no,
+                            pattern: feat_gate.to_owned(),
+                            message: format!(
+                                "Production crate `src/` must never gate code on non-production feature `{feat_gate}`."
+                            ),
+                            remediation: "Isolate test/profiling instrumentation inside `maint-testkit` or `maint-prof`."
+                                .to_owned(),
+                        });
+                    }
+                }
+            }
             // Never exempt #[cfg(any(test, ...))] since it can compile into production artifacts.
             if eff_trim.contains("#[cfg(test)]") || eff_trim.contains("#[cfg(all(test,") {
                 pending_cfg_test = true;
@@ -879,6 +939,9 @@ pub(super) fn scan_file_contents(
                 if !in_test_scope
                     && !is_ssot_constants_file
                     && !rel.starts_with("crates/maint-dev/")
+                    && !rel.starts_with("crates/maint-testkit/")
+                    && !rel.starts_with("crates/maint-prof/")
+                    && !rel.starts_with("crates/maint-formal-proofs/")
                 {
                     let raw_open_bus_bind = ["127.0.0.1", ":34020"].concat();
                     let raw_maint_env = ["std::env::var(\"", "MAINT_"].concat();
@@ -889,14 +952,9 @@ pub(super) fn scan_file_contents(
                     let raw_rolling_serde_val = ["RollingStore::<serde_json::", "Value>"].concat();
                     let raw_win_drive = ["r\"c:\\", "windows"].concat();
                     let raw_pf_drive = ["r\"c:\\", "program files"].concat();
-                    let is_profiling_shim = matches!(
-                        rel,
-                        "crates/maint-core/src/alloc_prof.rs"
-                            | "crates/maint-core/src/trace_chrome.rs"
-                    );
                     if code_only.contains(&raw_open_bus_bind)
                         || code_only.contains(&raw_maint_env)
-                        || (!is_profiling_shim && code_only.contains(&raw_maint_env_os))
+                        || code_only.contains(&raw_maint_env_os)
                         || code_only.contains(&raw_tcp_eq)
                         || code_only.contains(&raw_tcp_ne)
                         || code_only.contains(&raw_rolling_val)
@@ -1183,6 +1241,28 @@ fn audit_crate_manifest_isolation(rel: &str, lines: &[&str], acc: &mut ScanAccum
                     has_lints_ws = true;
                 }
                 "[features]" => {
+                    let is_non_prod_manifest = rel.starts_with("crates/maint-dev/")
+                        || rel.starts_with("crates/maint-testkit/")
+                        || rel.starts_with("crates/maint-prof/")
+                        || rel.starts_with("crates/maint-formal-proofs/");
+                    if !is_non_prod_manifest {
+                        let lhs = t.split('=').next().map(str::trim).unwrap_or("");
+                        if matches!(lhs, "testing" | "alloc-prof" | "dhat-heap" | "trace-chrome") {
+                            acc.metrics.architecture_isolation_violations += 1;
+                            acc.violations.push(CompatViolation {
+                                code: "PROD_MANIFEST_NONPROD_FEATURE",
+                                dimension: "ProdSourcePurity",
+                                file: rel.to_owned(),
+                                line: idx + 1,
+                                pattern: lhs.to_owned(),
+                                message: format!(
+                                    "Production crate manifest must never declare non-production feature `{lhs}`."
+                                ),
+                                remediation: "Keep test/profiling features exclusively inside `maint-testkit`/`maint-prof`."
+                                    .to_owned(),
+                            });
+                        }
+                    }
                     let check_default_line = if t.starts_with("default") && t.contains('=') {
                         in_default_array = t.contains('[') && !t.contains(']');
                         true

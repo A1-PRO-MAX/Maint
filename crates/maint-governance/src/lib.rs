@@ -8,7 +8,6 @@
 #![forbid(unsafe_code)]
 
 pub mod analyzer;
-pub mod formal_proofs;
 pub mod merkle;
 pub mod permit;
 

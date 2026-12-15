@@ -87,7 +87,7 @@ impl From<CliAuditScope> for AuditScope {
 }
 
 #[derive(Debug)]
-pub(crate) struct Cli {
+pub struct Cli {
     pub(crate) main_dir: Option<PathBuf>,
     pub(crate) out_dir: Option<PathBuf>,
     pub(crate) format: Option<CliOutputFormat>,
@@ -473,13 +473,6 @@ pub(crate) static ROOT_SUBCOMMANDS: &[CmdSpec] = &[
                 name: "status",
                 about: "Inspect current DoH status",
                 args: &[ArgSpec::val("setup-dir", "SETUP_DIR")],
-                subcommands: &[],
-            },
-            #[cfg(feature = "testing")]
-            CmdSpec {
-                name: "selftest",
-                about: "Run internal DoH guard self-test",
-                args: &[],
                 subcommands: &[],
             },
         ],
@@ -923,17 +916,10 @@ pub(crate) static ROOT_SUBCOMMANDS: &[CmdSpec] = &[
             },
         ],
     },
-    #[cfg(feature = "testing")]
-    CmdSpec {
-        name: "self-test",
-        about: "Run compiled-in end-to-end verification tests",
-        args: &[],
-        subcommands: &[],
-    },
 ];
 
 impl Cli {
-    pub(crate) fn try_parse_from<I, T>(args: I) -> Result<Self, CliParseError>
+    pub fn try_parse_from<I, T>(args: I) -> Result<Self, CliParseError>
     where
         I: IntoIterator<Item = T>,
         T: AsRef<str>,
@@ -1185,10 +1171,6 @@ fn build_cmd(root: &str, sub: Option<&str>, a: &ParsedArgs) -> Result<Cmd, CliPa
             action: DohCmd::Status {
                 setup_dir: a.opt_path("setup-dir"),
             },
-        }),
-        #[cfg(feature = "testing")]
-        ("doh", Some("selftest")) => Ok(Cmd::Doh {
-            action: DohCmd::Selftest,
         }),
         ("harden", None) => Ok(Cmd::Harden),
         ("token-ledger", None) => Ok(Cmd::TokenLedger {
@@ -1471,8 +1453,6 @@ fn build_cmd(root: &str, sub: Option<&str>, a: &ParsedArgs) -> Result<Cmd, CliPa
                 id: a.req_str("id")?,
             },
         }),
-        #[cfg(feature = "testing")]
-        ("self-test", None) => Ok(Cmd::SelfTest),
         _ => Err(CliParseError::error(format!(
             "unrecognized command path '{root}' {:?}",
             sub
@@ -1706,8 +1686,6 @@ pub(crate) enum Cmd {
     Companion {
         action: CompanionCmd,
     },
-    #[cfg(feature = "testing")]
-    SelfTest,
 }
 
 #[derive(Debug)]
@@ -1910,8 +1888,6 @@ pub(crate) enum DohCmd {
     Status {
         setup_dir: Option<PathBuf>,
     },
-    #[cfg(feature = "testing")]
-    Selftest,
 }
 
 #[derive(Debug)]

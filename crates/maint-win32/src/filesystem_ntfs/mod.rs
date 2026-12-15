@@ -138,7 +138,8 @@ fn append_child_extended_wide(dir_wide: &[u16], child_u16: &[u16], out: &mut Vec
 }
 
 /// Convert NUL-terminated UTF-16 `\\?\` or `\\?\UNC\` slice back into display `PathBuf`.
-pub(crate) fn wide_to_display_path(dir_wide_nul: &[u16], keep_ext_prefix: bool) -> PathBuf {
+#[doc(hidden)]
+pub fn wide_to_display_path(dir_wide_nul: &[u16], keep_ext_prefix: bool) -> PathBuf {
     let len = dir_wide_nul
         .iter()
         .position(|&c| c == 0)
@@ -646,12 +647,8 @@ impl CasLinkSample {
 
 mod nt_walk;
 mod ops;
-#[cfg(test)]
-mod tests;
 mod wof_sparse;
 
-#[cfg(test)]
-use nt_walk::resolve_kernel_entry_sizes;
 pub use nt_walk::*;
 pub use ops::*;
 use wof_sparse::get_physical_file_size_wide;

@@ -271,7 +271,8 @@ pub fn audit_rtk_leaks_with_cfg(rolling_days: i64, cg: &ContextGovCfg) -> RtkLea
     }
 }
 
-pub(super) fn check_rtk_filter_trust(flt_path: &Path, trust_path: &Path) -> (bool, usize) {
+#[doc(hidden)]
+pub fn check_rtk_filter_trust(flt_path: &Path, trust_path: &Path) -> (bool, usize) {
     let Ok(raw_trust) = std::fs::read_to_string(trust_path) else {
         return (false, 0);
     };
@@ -301,31 +302,4 @@ pub(super) fn check_rtk_filter_trust(flt_path: &Path, trust_path: &Path) -> (boo
                 .is_some_and(|s| s.eq_ignore_ascii_case(&actual_sha))
     });
     (matched, cnt)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn check_rtk_filter_trust_verifies_sha256_and_empty_store() {
-        let Ok(td) = tempfile::tempdir() else { return };
-        let flt = td.path().join("filters.toml");
-        let trust = td.path().join("trusted_filters.json");
-        assert!(std::fs::write(&flt, "schema_version = 1\n").is_ok());
-        assert!(std::fs::write(&trust, r#"{"version":1,"trusted":{}}"#).is_ok());
-        assert_eq!(check_rtk_filter_trust(&flt, &trust), (false, 0));
-
-        let sha = sha256_hex_bytes(b"schema_version = 1\n");
-        let canon = std::fs::canonicalize(&flt)
-            .unwrap_or_else(|_| flt.clone())
-            .to_string_lossy()
-            .into_owned();
-        let payload = serde_json::json!({
-            "version": 1,
-            "trusted": { canon: { "sha256": sha, "trusted_at": "2026-11-30T00:00:00Z" } }
-        });
-        assert!(std::fs::write(&trust, payload.to_string()).is_ok());
-        assert_eq!(check_rtk_filter_trust(&flt, &trust), (true, 1));
-    }
 }

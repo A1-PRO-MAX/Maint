@@ -9,7 +9,7 @@ struct StormSlot {
 }
 
 #[derive(Default)]
-pub(crate) struct LogStormGuard {
+pub struct LogStormGuard {
     /// Compact flat slot buffer with O(1) `swap_remove` eviction (zero `memmove`, Kani-friendly).
     slots: Vec<StormSlot>,
     seq: u64,
@@ -37,18 +37,27 @@ pub(super) fn storm_key_hash(parts: &[&str]) -> u64 {
 
 impl LogStormGuard {
     #[must_use]
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self::default()
     }
 
-    #[cfg(any(test, kani))]
     #[must_use]
-    pub(crate) fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.slots.len()
     }
 
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.slots.is_empty()
+    }
+
+    #[must_use]
+    pub fn contains_key(&self, key: u64) -> bool {
+        self.slots.iter().any(|s| s.key == key)
+    }
+
     /// Deterministic clock-injected storm deduplication & bounded LRU eviction.
-    pub(crate) fn check_and_record(
+    pub fn check_and_record(
         &mut self,
         key: u64,
         now_secs: u64,
@@ -105,12 +114,7 @@ impl LogStormGuard {
         (true, None)
     }
 
-    pub(super) fn check(
-        &mut self,
-        key: u64,
-        window_secs: u64,
-        max_slots: usize,
-    ) -> (bool, Option<u64>) {
+    pub fn check(&mut self, key: u64, window_secs: u64, max_slots: usize) -> (bool, Option<u64>) {
         self.check_and_record(key, monotonic_secs(), window_secs, max_slots.clamp(8, 1024))
     }
 }
@@ -127,34 +131,4 @@ pub(super) fn check_storm_dedup(
 ) -> (bool, Option<u64>) {
     let mut guard = storm_guard().lock().unwrap_or_else(|e| e.into_inner());
     guard.check(key, window_secs, max_slots)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn storm_guard_evicts_lru_without_wiping_active_slots() {
-        let mut g = LogStormGuard::new();
-        for i in 0..8u64 {
-            let (allow, _) = g.check(i + 1, 60, 8);
-            assert!(allow);
-        }
-        // Hit k-8 again so k-1 becomes LRU victim; burst must stay suppressed after k-9 inserts.
-        assert_eq!(g.check(8, 60, 8), (false, None));
-        let (allow_new, _) = g.check(9, 60, 8);
-        assert!(allow_new);
-        assert_eq!(g.len(), 8);
-        assert!(!g.slots.iter().any(|s| s.key == 1));
-        assert!(g.slots.iter().any(|s| s.key == 8));
-        assert_eq!(g.check(8, 60, 8), (false, None));
-
-        let mut det = LogStormGuard::new();
-        assert_eq!(det.check_and_record(10, 100, 60, 2), (true, None));
-        assert_eq!(det.check_and_record(10, 110, 60, 2), (false, None));
-        assert_eq!(det.check_and_record(20, 120, 60, 2), (true, None));
-        assert_eq!(det.check_and_record(30, 130, 60, 2), (true, None));
-        assert!(det.len() <= 2);
-        assert_eq!(det.check_and_record(30, 200, 60, 2), (true, None));
-    }
 }

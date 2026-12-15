@@ -272,7 +272,8 @@ pub(super) struct AuditReportInput<'a> {
 
 /// Build a compact `agentSessions` summary for `audit-latest.json`, omitting multi-MB per-file candidate arrays
 /// (those full arrays remain canonical in `analytics/sessions/sessions-analytics-latest.json`).
-fn summarize_agent_sessions_for_audit(sess_opt: Option<&Value>) -> Option<Value> {
+#[doc(hidden)]
+pub fn summarize_agent_sessions_for_audit(sess_opt: Option<&Value>) -> Option<Value> {
     let raw = sess_opt?;
     let Some(obj) = raw.as_object() else {
         return Some(raw.clone());
@@ -716,66 +717,11 @@ pub(super) fn finalize_and_write_audit_report(inp: AuditReportInput<'_>) -> Resu
 
 /// `audit_done` logs `INFO` when all constraints pass (`verdict == "HEALTHY"` and `exit_code < 20`),
 /// even when cleanable cache above threshold yields `exit_code == 10`.
-pub(super) fn audit_done_log_level(verdict: &str, exit_code: i32) -> LogLevel {
+#[doc(hidden)]
+pub fn audit_done_log_level(verdict: &str, exit_code: i32) -> LogLevel {
     if verdict == "HEALTHY" && exit_code < 20 {
         LogLevel::Info
     } else {
         LogLevel::Warn
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn summarize_agent_sessions_strips_bloated_arrays_and_keeps_rollups() {
-        let full = json!({
-            "schemaVersion": 3,
-            "generatedAt": "2026-12-08T00:00:00Z",
-            "mode": "audit",
-            "totals": { "physicalGb": 5.2, "safeReclaimMb": 120.0 },
-            "devMemory": { "activeTotal": 100 },
-            "tokenStats": { "allTime": { "requests": 500 } },
-            "reclaimCandidates": [{ "path": "a" }, { "path": "b" }],
-            "lzxPendingPaths": ["p1", "p2", "p3"],
-            "candidates": { "gemini": { "heavy": [1, 2, 3] } }
-        });
-        let compact = summarize_agent_sessions_for_audit(Some(&full));
-        assert!(compact.is_some());
-        if let Some(c) = compact {
-            assert!(c.get("totals").is_some());
-            assert!(c.get("devMemory").is_some());
-            assert!(c.get("tokenStats").is_some());
-            assert_eq!(
-                c.get("reclaimCandidatesCount").and_then(|v| v.as_u64()),
-                Some(2)
-            );
-            assert_eq!(c.get("lzxPendingCount").and_then(|v| v.as_u64()), Some(3));
-            assert!(c.get("reclaimCandidates").is_none());
-            assert!(c.get("lzxPendingPaths").is_none());
-            assert!(c.get("candidates").is_none());
-        }
-    }
-
-    #[test]
-    fn audit_done_log_level_treats_healthy_exit_10_as_info() {
-        assert!(matches!(audit_done_log_level("HEALTHY", 0), LogLevel::Info));
-        assert!(matches!(
-            audit_done_log_level("HEALTHY", 10),
-            LogLevel::Info
-        ));
-        assert!(matches!(
-            audit_done_log_level("HEALTHY", 20),
-            LogLevel::Warn
-        ));
-        assert!(matches!(
-            audit_done_log_level("ATTENTION", 10),
-            LogLevel::Warn
-        ));
-        assert!(matches!(
-            audit_done_log_level("ACTION_REQUIRED", 20),
-            LogLevel::Warn
-        ));
     }
 }

@@ -21,7 +21,7 @@ use std::time::Instant;
 
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct MonitoredTaskWatchSnap {
+pub struct MonitoredTaskWatchSnap {
     pub id: String,
     pub task_path: String,
     pub registered: bool,
@@ -43,7 +43,7 @@ pub(crate) struct MonitoredTaskWatchSnap {
 }
 
 #[derive(Debug)]
-pub(crate) struct MonitoredTaskSlot {
+pub struct MonitoredTaskSlot {
     pub last_seen_run_time: Option<String>,
     pub last_seen_result: Option<i32>,
     pub consecutive_failures: u32,
@@ -71,14 +71,14 @@ impl Default for MonitoredTaskSlot {
     }
 }
 
-pub(crate) struct MonitoredTaskDecision {
+pub struct MonitoredTaskDecision {
     pub event: Option<(&'static str, LogLevel, String)>,
     pub should_restart: bool,
     pub changed: bool,
 }
 
 #[allow(dead_code)] // ALLOW_REASON: Direct helper exercised by existing unit tests and default call path without dependencies.
-pub(crate) fn evaluate_monitored_task_slot(
+pub fn evaluate_monitored_task_slot(
     slot: &mut MonitoredTaskSlot,
     tpl: &ScheduledTaskTemplateSpec,
     live: Option<&ScheduledTaskInfo>,
@@ -88,7 +88,7 @@ pub(crate) fn evaluate_monitored_task_slot(
     evaluate_monitored_task_slot_with_deps(slot, tpl, live, now_utc, now_inst, &[])
 }
 
-pub(crate) fn evaluate_monitored_task_slot_with_deps(
+pub fn evaluate_monitored_task_slot_with_deps(
     slot: &mut MonitoredTaskSlot,
     tpl: &ScheduledTaskTemplateSpec,
     live: Option<&ScheduledTaskInfo>,
@@ -352,7 +352,7 @@ pub(crate) fn evaluate_monitored_task_slot_with_deps(
     decision
 }
 
-pub(crate) struct TaskWatchCtx<'a> {
+pub struct TaskWatchCtx<'a> {
     pub main_dir: &'a Path,
     pub out_dir: &'a Path,
     pub tz_log: &'a Path,
@@ -417,7 +417,7 @@ fn emit_task_watch_log(
     }
 }
 
-pub(crate) fn tick_monitored_tasks(
+pub fn tick_monitored_tasks(
     slots: &mut std::collections::HashMap<String, MonitoredTaskSlot>,
     snaps: &mut Vec<MonitoredTaskWatchSnap>,
     ctx: &TaskWatchCtx<'_>,
@@ -542,106 +542,4 @@ pub(crate) fn tick_monitored_tasks(
         next_snaps.push(slot.snap.clone());
     }
     *snaps = next_snaps;
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use maint_core::config::TaskHealthPolicyCfg;
-
-    #[test]
-    fn monitored_task_slot_tracks_failure_recovery_and_circuit_breaker() {
-        let now = maint_core::parse_rfc3339("2026-12-08T12:00:00Z")
-            .unwrap_or_else(maint_core::UtcTimestamp::now);
-        let t0 = Instant::now();
-        let tpl = ScheduledTaskTemplateSpec {
-            id: "demo_job".to_owned(),
-            task_path: r"\Maint-DemoJob".to_owned(),
-            health_check: TaskHealthPolicyCfg {
-                enabled: true,
-                restart_on_failure: true,
-                max_consecutive_failures: 1,
-                restart_cooldown_sec: 30,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let mut slot = MonitoredTaskSlot::default();
-        let fail1 = ScheduledTaskInfo {
-            uri: r"\Maint-DemoJob".to_owned(),
-            name: "Maint-DemoJob".to_owned(),
-            enabled: true,
-            highest_run_level: false,
-            state: TaskRunState::Ready,
-            last_run_time: Some("2026-12-08T11:50:00Z".to_owned()),
-            next_run_time: None,
-            last_task_result: Some(1),
-            missed_runs: Some(0),
-            exec_command: None,
-            exec_arguments: None,
-        };
-        let d1 = evaluate_monitored_task_slot(&mut slot, &tpl, Some(&fail1), now, t0);
-        assert!(d1.should_restart);
-        assert_eq!(slot.consecutive_failures, 1);
-        assert!(!slot.circuit_open);
-
-        let mut fail2 = fail1.clone();
-        fail2.last_run_time = Some("2026-12-08T11:51:00Z".to_owned());
-        let d2 = evaluate_monitored_task_slot(&mut slot, &tpl, Some(&fail2), now, t0);
-        assert!(!d2.should_restart);
-        assert_eq!(slot.consecutive_failures, 2);
-        assert!(slot.circuit_open);
-
-        let mut recovered = fail2;
-        recovered.last_run_time = Some("2026-12-08T11:55:00Z".to_owned());
-        recovered.last_task_result = Some(0);
-        let d3 = evaluate_monitored_task_slot(&mut slot, &tpl, Some(&recovered), now, t0);
-        assert_eq!(d3.event.map(|e| e.0), Some("task_recovered"));
-        assert_eq!(slot.consecutive_failures, 0);
-        assert!(!slot.circuit_open);
-    }
-
-    #[test]
-    fn optional_third_party_task_suppresses_missing_and_disabled_warnings_but_tracks_failures() {
-        let now = maint_core::UtcTimestamp::now();
-        let t0 = Instant::now();
-        let tpl = ScheduledTaskTemplateSpec {
-            id: "qq_liveness".to_owned(),
-            task_path: r"\QQBot-LivenessWatch".to_owned(),
-            optional: true,
-            owner: "qq-agent-stack".to_owned(),
-            health_check: TaskHealthPolicyCfg {
-                enabled: true,
-                restart_on_failure: true,
-                max_consecutive_failures: 1,
-                restart_cooldown_sec: 30,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        assert!(tpl.is_third_party_task());
-        assert_eq!(tpl.resolved_log_component(), "ext-task:qq_liveness");
-
-        let mut slot = MonitoredTaskSlot::default();
-        let d_missing = evaluate_monitored_task_slot(&mut slot, &tpl, None, now, t0);
-        assert!(d_missing.event.is_none());
-        assert_eq!(slot.snap.issue.as_deref(), Some("optional_not_registered"));
-
-        let disabled = ScheduledTaskInfo {
-            uri: r"\QQBot-LivenessWatch".to_owned(),
-            name: "QQBot-LivenessWatch".to_owned(),
-            enabled: false,
-            highest_run_level: false,
-            state: TaskRunState::Disabled,
-            last_run_time: None,
-            next_run_time: None,
-            last_task_result: None,
-            missed_runs: None,
-            exec_command: None,
-            exec_arguments: None,
-        };
-        let d_dis = evaluate_monitored_task_slot(&mut slot, &tpl, Some(&disabled), now, t0);
-        assert!(d_dis.event.is_none());
-        assert_eq!(slot.snap.issue.as_deref(), Some("optional_disabled"));
-    }
 }

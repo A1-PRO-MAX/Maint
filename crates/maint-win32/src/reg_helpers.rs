@@ -581,21 +581,3 @@ pub fn enable_win32_long_paths(bak_dir: &Path, op_id: &str) -> Result<String, St
         .map(|()| format!("EnableLongPaths:1(bak={})", bak_file.display()))
         .map_err(|e| format!("Set LongPathsEnabled: {e}"))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::extract_leading_exe_path;
-
-    #[test]
-    fn extract_leading_exe_strips_quotes_args_and_skips_msiexec() {
-        assert_eq!(
-            extract_leading_exe_path(r#""C:\Program Files\Demo\unins000.exe" /S"#),
-            Some(r"C:\Program Files\Demo\unins000.exe".to_owned())
-        );
-        assert_eq!(
-            extract_leading_exe_path(r"C:\Tools\svc.exe -k netsvcs"),
-            Some(r"C:\Tools\svc.exe".to_owned())
-        );
-        assert_eq!(extract_leading_exe_path("MsiExec.exe /X{1234}"), None);
-    }
-}

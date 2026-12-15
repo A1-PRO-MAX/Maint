@@ -952,37 +952,3 @@ pub fn read_kuser_interrupt_time_ms() -> u64 {
     // SAFETY: Win32 monotonic millisecond tick count fallback on non-x86 architectures.
     unsafe { GetTickCount64() }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn trim_working_set_guards_system_pids() {
-        assert!(!trim_process_working_set(0));
-        assert!(!trim_process_working_set(4));
-    }
-
-    #[test]
-    fn kuser_interrupt_time_is_monotonic_and_nonzero() {
-        let t1 = read_kuser_interrupt_time_ms();
-        let t2 = read_kuser_interrupt_time_ms();
-        assert!(t1 > 0);
-        assert!(t2 >= t1);
-        if let Some(lists) = query_system_memory_lists() {
-            assert!(lists.standby_total_gb >= 0.0);
-        }
-    }
-
-    #[test]
-    fn query_cpu_perf_nt_and_combine_memory_pages_behave_safely() {
-        let cpu = query_cpu_perf_nt();
-        assert!(cpu.is_some());
-        if let Some(c) = cpu {
-            assert!(c.cpu_count >= 1);
-            assert!(c.ts_100ns > 0);
-        }
-        let comb = combine_physical_memory_pages();
-        assert!(comb.is_ok());
-    }
-}

@@ -950,7 +950,8 @@ fn is_safe_cache_leaf_name(rel_path: &str) -> bool {
     maint_core::config::catalog::is_safe_cache_leaf_segment(rel_path)
 }
 
-fn find_safe_program_cache_subdir(root: &Path, policy: &Policy) -> Option<(PathBuf, u64)> {
+#[doc(hidden)]
+pub fn find_safe_program_cache_subdir(root: &Path, policy: &Policy) -> Option<(PathBuf, u64)> {
     const MIN_CACHE_BYTES: u64 = maint_core::config::catalog::DEFAULT_DORMANT_CACHE_MIN_BYTES;
     let mut best_cache: Option<(PathBuf, u64)> = None;
     for sub in maint_core::config::catalog::DEFAULT_SAFE_PROGRAM_CACHE_SUBDIRS {
@@ -1173,34 +1174,4 @@ pub fn discover_autogc_candidate_paths(
         }
     }
     out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{Policy, find_safe_program_cache_subdir};
-
-    #[test]
-    fn programs_binary_root_helper_emits_only_advisory_or_safe_cache_subdir() {
-        let Ok(td) = tempfile::tempdir() else {
-            return;
-        };
-        let app_root = td.path().join("DummyApp");
-        let cache_dir = app_root.join(r"Cache\Cache_Data");
-        assert!(std::fs::create_dir_all(&cache_dir).is_ok());
-        assert!(std::fs::write(app_root.join("DummyApp.exe"), vec![0u8; 64 * 1024]).is_ok());
-        let big_cache = cache_dir.join("data_1");
-        assert!(std::fs::write(&big_cache, vec![1u8; 34 * 1024 * 1024]).is_ok());
-
-        let pol = Policy::default();
-        let hit = find_safe_program_cache_subdir(&app_root, &pol);
-        assert!(hit.is_some());
-        if let Some((p, bytes)) = hit {
-            assert!(p.ends_with(r"Cache\Cache_Data"));
-            assert!(bytes >= 32 * 1024 * 1024);
-        }
-
-        let no_cache_root = td.path().join("PureApp");
-        assert!(std::fs::create_dir_all(&no_cache_root).is_ok());
-        assert!(find_safe_program_cache_subdir(&no_cache_root, &pol).is_none());
-    }
 }

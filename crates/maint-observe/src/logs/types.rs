@@ -287,35 +287,6 @@ pub struct OpTraceEntry {
     pub message: Box<str>,
 }
 
-#[cfg(test)]
-mod layout_tests {
-    use super::{CorrelatedSpikeSummary, LogCluster, OpTraceEntry, RecentWarnErr};
-
-    #[test]
-    fn logs_hot_types_respect_compact_layout_budgets() {
-        assert!(
-            std::mem::size_of::<CorrelatedSpikeSummary>() <= 64,
-            "CorrelatedSpikeSummary regressed to {} B",
-            std::mem::size_of::<CorrelatedSpikeSummary>()
-        );
-        assert!(
-            std::mem::size_of::<RecentWarnErr>() <= 144,
-            "RecentWarnErr regressed to {} B",
-            std::mem::size_of::<RecentWarnErr>()
-        );
-        assert!(
-            std::mem::size_of::<LogCluster>() <= 208,
-            "LogCluster regressed to {} B",
-            std::mem::size_of::<LogCluster>()
-        );
-        assert!(
-            std::mem::size_of::<OpTraceEntry>() <= 224,
-            "OpTraceEntry regressed to {} B",
-            std::mem::size_of::<OpTraceEntry>()
-        );
-    }
-}
-
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct LogHealthSnapshot {
     #[serde(rename = "totalStorageMb")]

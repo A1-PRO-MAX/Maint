@@ -731,7 +731,8 @@ pub fn build_domain_inventory(
     })
 }
 
-fn inventory_rows(
+#[doc(hidden)]
+pub fn inventory_rows(
     main_dir: &Path,
     out_dir: Option<&Path>,
     gens: DomainGenerationSet,
@@ -796,106 +797,4 @@ fn inventory_rows(
         });
     }
     rows
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn logging_policy_cache_keeps_valid_overlay_on_failure()
-    -> std::result::Result<(), Box<dyn std::error::Error>> {
-        let dir = tempfile::tempdir()?;
-        let root = dir.path();
-        let hp = crate::config::HomePaths::new(root);
-        std::fs::create_dir_all(root.join(crate::config::catalog::DIR_CONFIG))?;
-        let local = hp.logging_policy_local();
-        std::fs::write(&local, r#"{"lifecycle":{"uncompressedLogWarnDays":37}}"#)?;
-        let first = crate::pool::cached_logging_policy(root);
-        if first.resolved_uncompressed_log_warn_days() != 37 {
-            return Err("expected initial warn days 37".into());
-        }
-        std::fs::write(&local, "{")?;
-        let fallback = crate::pool::cached_logging_policy(root);
-        if !std::sync::Arc::ptr_eq(&first, &fallback) {
-            return Err("expected invalid overlay to keep cached policy".into());
-        }
-        std::fs::write(&local, r#"{"lifecycle":{"uncompressedLogWarnDays":101}}"#)?;
-        if crate::pool::cached_logging_policy(root).resolved_uncompressed_log_warn_days() != 101 {
-            return Err("expected updated warn days 101".into());
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn inventory_hashes_each_policy_layer_once()
-    -> std::result::Result<(), Box<dyn std::error::Error>> {
-        let dir = tempfile::tempdir()?;
-        let root = dir.path();
-        let hp = HomePaths::new(root);
-        let out = root.join("out");
-        std::fs::create_dir_all(root.join(crate::config::catalog::DIR_CONFIG))?;
-        let files = [
-            hp.policy(),
-            hp.policy_local(),
-            hp.network(),
-            hp.network_local(),
-            hp.logging_policy(),
-            hp.logging_policy_local(),
-            hp.catalog_overrides_local(),
-            crate::config::OutPaths::new(&out).third_party_extensions(),
-        ];
-        for file in &files {
-            std::fs::create_dir_all(file.parent().ok_or("missing parent")?)?;
-            std::fs::write(file, "{}")?;
-        }
-        let mut hashes = Vec::new();
-        let rows = inventory_rows(root, Some(&out), DomainGenerationSet::default(), |path| {
-            hashes.push(path.to_owned());
-            Some(path.display().to_string())
-        });
-        if hashes.len() != files.len() {
-            return Err("expected each policy layer file hashed once".into());
-        }
-        for file in files {
-            if !hashes.contains(&file) {
-                return Err(format!("missing {file:?}").into());
-            }
-        }
-        for row in rows {
-            if row.base_exists && row.base_sha256.as_deref() != Some(row.base_path.as_str()) {
-                return Err("base_sha256 mismatch".into());
-            }
-            if row.overlay_exists
-                && row.overlay_sha256.as_deref() != Some(row.overlay_path.as_str())
-            {
-                return Err("overlay_sha256 mismatch".into());
-            }
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn config_domain_specs_cover_all_ids_with_canonical_paths() {
-        assert_eq!(CONFIG_DOMAIN_SPECS.len(), ConfigDomainId::ALL.len());
-        for dom in ConfigDomainId::ALL {
-            let spec = domain_spec(dom);
-            assert_eq!(spec.id, dom.id());
-            assert_eq!(ConfigDomainId::parse(dom.id()).ok(), Some(dom));
-            assert!(
-                !spec.base_file.is_empty() || !spec.overlay_file.is_empty(),
-                "domain `{}` missing both base_file and overlay_file",
-                spec.id
-            );
-        }
-        let Ok(sb) = tempfile::tempdir() else {
-            return;
-        };
-        let rows = build_domain_inventory(sb.path(), Some(sb.path()));
-        assert_eq!(rows.len(), ConfigDomainId::ALL.len());
-        assert!(
-            rows.iter()
-                .any(|r| r.id == "governance_ssot" && r.base_path == "compiled-in://ssot")
-        );
-    }
 }

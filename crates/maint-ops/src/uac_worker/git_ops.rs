@@ -15,7 +15,7 @@ pub struct GitCommitSpec {
 }
 
 /// Allow committing only inside `main_dir` or configured `policy.code_roots`.
-pub(super) fn is_allowed_git_repo(repo_dir: &Path, main_dir: &Path, policy: &Policy) -> bool {
+pub fn is_allowed_git_repo(repo_dir: &Path, main_dir: &Path, policy: &Policy) -> bool {
     let norm_target = normalize_win_path(repo_dir).to_ascii_lowercase();
     if norm_target.is_empty() {
         return false;
@@ -46,7 +46,7 @@ fn git_output_indicates_clean(stdout: &str, stderr: &str) -> bool {
 }
 
 /// Execute allowlisted git staging and commit for a single repository inside `main_dir` or `code_roots`.
-pub(super) fn execute_git_commit(
+pub fn execute_git_commit(
     gc: &GitCommitSpec,
     main_dir: &Path,
     policy: &Policy,

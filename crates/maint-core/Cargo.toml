@@ -18,9 +18,6 @@ default = ["gzip-logs"]
 gzip-logs = ["dep:flate2"]
 sqlite = ["dep:rusqlite"]
 regex-rules = ["dep:regex"]
-testing = ["regex-rules"]
-alloc-prof = []
-trace-chrome = []
 zero-pty = []
 
 [dependencies]
@@ -37,6 +34,7 @@ sha2.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+maint-testkit.workspace = true
 tempfile.workspace = true
 
 [[bench]]

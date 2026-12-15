@@ -249,30 +249,8 @@ pub(super) fn load_gateway_tracking(
     (distill_ids, gob_stems)
 }
 
-#[cfg(test)]
-fn spec(
-    id: &str,
-    kind: &str,
-    stores: &[&str],
-    bins: &[&str],
-    db_rel: &str,
-    extra: &[&str],
-    rollout: &str,
-) -> AgentAdapterSpec {
-    AgentAdapterSpec {
-        id: id.to_owned(),
-        kind: kind.to_owned(),
-        store_paths: stores.iter().map(|s| (*s).to_owned()).collect(),
-        bin_paths: bins.iter().map(|s| (*s).to_owned()).collect(),
-        db_rel: db_rel.to_owned(),
-        extra_cache_dirs: extra.iter().map(|s| (*s).to_owned()).collect(),
-        rollout_rel: rollout.to_owned(),
-        enabled: true,
-        ..Default::default()
-    }
-}
-
-pub(super) struct AdapterCollectArgs<'a> {
+#[doc(hidden)]
+pub struct AdapterCollectArgs<'a> {
     pub home: &'a Path,
     pub roam_app: &'a Path,
     pub mode: &'a str,
@@ -289,7 +267,8 @@ pub(super) struct AdapterCollectArgs<'a> {
     pub workspace_norm: &'a WorkspaceNormCfg,
 }
 
-pub(super) fn collect_by_adapter_specs(
+#[doc(hidden)]
+pub fn collect_by_adapter_specs(
     adapters: &[AgentAdapterSpec],
     args: &mut AdapterCollectArgs<'_>,
 ) -> (Vec<SessionIndexRow>, Vec<AgentStats>) {
@@ -924,102 +903,4 @@ pub(super) fn collect_reclaim_candidates(
 
     let _ = BTreeMap::<String, u64>::new();
     out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn custom_agent_adapter_spec_overrides_defaults_and_discovers_light_store() {
-        let dir = tempfile::tempdir().ok();
-        assert!(dir.is_some());
-        let Some(td) = dir else { return };
-        let home = td.path();
-        let custom_store = home.join(".my-agent");
-        assert!(std::fs::create_dir_all(&custom_store).is_ok());
-        assert!(std::fs::write(custom_store.join("trace.jsonl"), "{}\n").is_ok());
-
-        let pol = Policy {
-            agent_adapters: vec![
-                spec("my-agent", "light", &["~/.my-agent"], &[], "", &[], ""),
-                AgentAdapterSpec {
-                    enabled: false,
-                    ..spec(
-                        "disabled-agent",
-                        "light",
-                        &["~/.disabled"],
-                        &[],
-                        "",
-                        &[],
-                        "",
-                    )
-                },
-            ],
-            ..Default::default()
-        };
-        let effective = maint_observe::discovery::resolve_effective_adapters(Some(&pol));
-        assert_eq!(effective.len(), 1);
-        assert_eq!(effective[0].id, "my-agent");
-
-        let mut db_cache = FastHashMap::default();
-        let gob_stems = HashSet::new();
-        let mp_ids = HashSet::new();
-        let ledger_map = FastHashMap::default();
-        let ws_norm = WorkspaceNormCfg::default();
-        let roam = home.join("Roaming");
-        let dist = td.path().join("dist");
-        let mut args = AdapterCollectArgs {
-            home,
-            roam_app: &roam,
-            mode: "audit",
-            hot_days: 3,
-            comp_days: 3,
-            policy_cfg: &pol.agent_storage_governance,
-            noise_keywords: &pol.memory_bridge.noise_keywords,
-            gob_stems: &gob_stems,
-            mp_distill_ids: &mp_ids,
-            distilled_root: &dist,
-            db_cache: &mut db_cache,
-            active_conv: "",
-            ledger_sess_map: &ledger_map,
-            workspace_norm: &ws_norm,
-        };
-        let (_rows, stats) = collect_by_adapter_specs(&effective, &mut args);
-        assert_eq!(stats.len(), 1);
-        assert_eq!(stats[0].agent, "my-agent");
-    }
-
-    #[test]
-    fn auto_present_readonly_discovers_present_store_and_explicit_only_skips() {
-        let Ok(td) = tempfile::tempdir() else { return };
-        let home = td.path();
-        let claude_proj = home.join(".claude").join("projects").join("demo");
-        assert!(std::fs::create_dir_all(&claude_proj).is_ok());
-        assert!(std::fs::write(
-            claude_proj.join("c1.jsonl"),
-            r#"{"type":"user","cwd":"R:/CODE/demo","message":{"role":"user","content":"Fix WAL sidecar WOF check"}}"#
-        )
-        .is_ok());
-
-        let roam = home.join("Roaming");
-        let pol_auto = Policy::default();
-        let discovered = maint_observe::discovery::resolve_effective_adapters_for_home(
-            Some(&pol_auto),
-            home,
-            &roam,
-            None,
-        );
-        assert!(discovered.iter().any(|a| a.id == "claude"));
-
-        let mut pol_explicit = Policy::default();
-        pol_explicit.session_governance.adapter_discovery_mode = "explicit_only".to_owned();
-        let skipped = maint_observe::discovery::resolve_effective_adapters_for_home(
-            Some(&pol_explicit),
-            home,
-            &roam,
-            None,
-        );
-        assert!(skipped.is_empty());
-    }
 }

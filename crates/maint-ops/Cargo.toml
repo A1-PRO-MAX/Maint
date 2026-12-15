@@ -39,7 +39,7 @@ maint-remediate = { workspace = true, default-features = false, features = ["ful
 maint-posix.workspace = true
 
 [dev-dependencies]
-maint-core = { workspace = true, features = ["testing"] }
+maint-testkit.workspace = true
 tempfile.workspace = true
 
 [[bench]]

@@ -281,17 +281,3 @@ pub fn build_candidate(spec: CandidateSpec<'_>) -> AutoGcCandidate {
         executed: false,
     }
 }
-
-#[cfg(test)]
-mod layout_tests {
-    use super::AutoGcAction;
-
-    #[test]
-    fn autogc_action_enum_stays_compact_at_16_bytes() {
-        assert!(
-            std::mem::size_of::<AutoGcAction>() <= 16,
-            "AutoGcAction regressed to {} B",
-            std::mem::size_of::<AutoGcAction>()
-        );
-    }
-}

@@ -147,7 +147,8 @@ impl Drop for ActiveLockFileGuard {
     }
 }
 
-pub(super) fn resolve_effective_mode_str(opts: &AutoGcOpts<'_>, policy: &Policy) -> &'static str {
+#[doc(hidden)]
+pub fn resolve_effective_mode_str(opts: &AutoGcOpts<'_>, policy: &Policy) -> &'static str {
     if opts.dry_run {
         "DRY_RUN"
     } else if opts.approve {

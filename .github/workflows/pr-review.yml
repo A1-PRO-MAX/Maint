@@ -82,7 +82,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $prev = $ErrorActionPreference
           $ErrorActionPreference = 'Continue'
-          cargo clippy --workspace --all-targets --features "maint-core/testing,maint-cli/testing,maint-cli/mimalloc-alloc,maint-dev/mimalloc-alloc,maintd-user/mimalloc-alloc,maintd-sys/mimalloc-alloc" --message-format=json > clippy.json
+          cargo clippy --workspace --all-targets --features "maint-cli/mimalloc-alloc,maint-dev/mimalloc-alloc,maintd-user/mimalloc-alloc,maintd-sys/mimalloc-alloc" --message-format=json > clippy.json
           $clippyRc = $LASTEXITCODE
           $ErrorActionPreference = $prev
           $py = @'

@@ -91,7 +91,8 @@ fn nt_query_dir_batch(
 }
 
 /// Input metadata for [`resolve_kernel_entry_sizes`].
-pub(super) struct KernelSizeQuery<'a> {
+#[doc(hidden)]
+pub struct KernelSizeQuery<'a> {
     pub attrs: u32,
     pub reparse_tag: u32,
     pub logical_eof: u64,
@@ -104,8 +105,9 @@ pub(super) struct KernelSizeQuery<'a> {
 }
 
 /// Compute logical and physical sizes for a file entry returned from kernel directory query.
+#[doc(hidden)]
 #[inline]
-pub(super) fn resolve_kernel_entry_sizes(
+pub fn resolve_kernel_entry_sizes(
     q: &KernelSizeQuery<'_>,
     child_wide: &mut Vec<u16>,
 ) -> (u64, u64) {

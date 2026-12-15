@@ -629,8 +629,7 @@ impl UtcTimestamp {
         out[17] = b'0' + (s / 10);
         out[18] = b'0' + (s % 10);
         out[19] = b'Z';
-        // SAFETY: `out` is populated exclusively with ASCII digits and `-`, `T`, `:`, `Z`.
-        unsafe { std::str::from_utf8_unchecked(out) }
+        std::str::from_utf8(out).unwrap_or("")
     }
 
     /// Format as `%Y-%m-%dT%H:%M:%SZ`.
@@ -986,61 +985,4 @@ pub fn format_local_rfc3339_from_civil(
         }
         .to_rfc3339(),
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn civil_days_round_trip_leap_century_and_negative_epochs() {
-        for (y, m, d, expected_days) in [
-            (1970, 1, 1, 0),
-            (1969, 12, 31, -1),
-            (1601, 1, 1, -134_774),
-            (2000, 2, 29, 11_016),
-            (2024, 2, 29, 19_782),
-            (2026, 12, 12, 20_799),
-        ] {
-            let days = days_from_civil(y, m, d);
-            assert_eq!(days, expected_days, "days mismatch for {y}-{m}-{d}");
-            assert_eq!(civil_from_days(days), (y, m as u8, d as u8));
-        }
-        assert!(CivilDate::from_ymd_opt(1900, 2, 29).is_none());
-        assert!(CivilDate::from_ymd_opt(2000, 2, 29).is_some());
-        assert!(CivilDate::from_ymd_opt(2025, 2, 29).is_none());
-        assert_eq!(
-            CivilDate::from_ymd_opt(1970, 1, 1).map(|d| d.weekday()),
-            Some(Weekday::Thu)
-        );
-    }
-
-    #[test]
-    fn rfc3339_offsets_formatters_and_system_time_round_trip() {
-        let ts = parse_rfc3339("2026-12-12T08:30:15.125+09:00");
-        assert!(ts.is_some());
-        if let Some(t) = ts {
-            assert_eq!(t.to_iso_z(), "2026-12-11T23:30:15Z");
-            assert_eq!(t.to_iso_millis_z(), "2026-12-11T23:30:15.125Z");
-            assert_eq!(t.to_compact_iso(), "20261211T233015Z");
-            assert_eq!(t.to_compact_14(), "20261211233015");
-            assert_eq!(t.to_ymd(), "2026-12-11");
-            assert_eq!(t.to_ym(), "2026-12");
-            assert_eq!(t.to_compact_ymd(), "20261211");
-            assert_eq!(t.to_hms(), "23:30:15");
-            assert_eq!(t.to_space_hms(), "2026-12-11 23:30:15");
-            assert_eq!(t.to_space_hm(), "2026-12-11 23:30");
-            assert_eq!(t.to_hour_key(), "2026-12-11T23");
-            let off = t.with_offset_minutes(540);
-            assert_eq!(
-                off.map(|o| o.to_rfc3339()).as_deref(),
-                Some("2026-12-12T08:30:15+09:00")
-            );
-            let st: SystemTime = t.into();
-            let back = UtcTimestamp::from(st);
-            assert_eq!(back, t);
-        }
-        assert!(parse_rfc3339("2026-02-29T00:00:00Z").is_none());
-        assert!(parse_rfc3339("2026-12-12T25:00:00Z").is_none());
-    }
 }

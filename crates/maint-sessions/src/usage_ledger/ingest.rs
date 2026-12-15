@@ -10,7 +10,8 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-const DDL_SQL: &str = r#"
+#[doc(hidden)]
+pub const DDL_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS api_calls (
     call_key TEXT PRIMARY KEY,
     ts TEXT NOT NULL,
@@ -892,90 +893,4 @@ pub fn ingest_usage_csv_with_sink(
         inserted_rows,
         window: None,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ingest_usage_csv_preserves_call_key_and_parses_fast_and_offset_ts() {
-        let Ok(con) = Connection::open_in_memory() else {
-            return;
-        };
-        assert!(con.execute_batch(DDL_SQL).is_ok());
-        let csv = "\u{FEFF}time,source,agent,model,provider,session,input_tokens,output_tokens,cache_write_tokens,cache_read_tokens,reasoning_tokens,cost_usd,credits,duration_ms,ttft_ms,status,error\n\
-2026-12-07T12:34:56.25Z,gateway,Codex,\"gpt-5.4\",openai,S1,100,20,0,50,5,0.01,0,320,80,200,false\n\
-2026-02-28T23:59:59+09:00,proxy,Gemini,gemini-2.5,\"google,vertex\",\"sess \"\"q\"\"\",10,20,1,2,3,0.0,0,100,10,ok,\n";
-        let stats = ingest_usage_csv(&con, csv).ok();
-        assert_eq!(stats.as_ref().map(|s| s.total_csv_rows), Some(2));
-        assert_eq!(stats.as_ref().map(|s| s.inserted_rows), Some(2));
-        let re = ingest_usage_csv(&con, csv).ok();
-        assert_eq!(re.as_ref().map(|s| s.inserted_rows), Some(0));
-
-        let expected_key = maint_core::sha256_hex_bytes(
-            b"gateway|2026-12-07T12:34:56.25Z|codex|gpt-5.4|s1|100|20|0|50|5|320|200",
-        );
-        let row1: std::result::Result<(String, String, String, f64, i64), _> = con.query_row(
-            "SELECT call_key, day, month, epoch, is_error FROM api_calls WHERE session='s1'",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
-        );
-        assert!(row1.is_ok());
-        if let Ok((ck, day, month, ep, err)) = row1 {
-            assert_eq!(ck, expected_key);
-            assert_eq!(day, "2026-12-07");
-            assert_eq!(month, "2026-12");
-            assert!((ep - 1796646896.25).abs() < 1e-4);
-            assert_eq!(err, 0);
-        }
-    }
-
-    #[test]
-    fn compact_api_calls_preserves_all_time_and_model_totals() {
-        let Ok(con) = Connection::open_in_memory() else {
-            return;
-        };
-        assert!(con.execute_batch(DDL_SQL).is_ok());
-        assert!(con
-            .execute(
-                "INSERT INTO api_calls(call_key,ts,epoch,day,month,source,agent,model,provider,session,input_tokens,output_tokens,cost_usd) VALUES ('old1','2026-01-01T00:00:00Z',1000.0,'2026-01-01','2026-01','magpie','codex','gpt-5','openai','s1',100,50,1.5)",
-                [],
-            )
-            .is_ok());
-        assert!(con
-            .execute(
-                "INSERT INTO api_calls(call_key,ts,epoch,day,month,source,agent,model,provider,session,input_tokens,output_tokens,cost_usd) VALUES ('new1','2026-12-08T00:00:00Z',1796688000.0,'2026-12-08','2026-12','magpie','codex','gpt-5','openai','s2',200,80,2.5)",
-                [],
-            )
-            .is_ok());
-        let deleted = compact_api_calls_before_days(&con, 30, Some(1796688000.0)).ok();
-        assert_eq!(deleted, Some(1));
-        let all_reqs: i64 = con
-            .query_row(
-                "SELECT (SELECT COUNT(*) FROM api_calls) + COALESCE((SELECT SUM(requests) FROM api_calls_rollups), 0)",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap_or(0);
-        assert_eq!(all_reqs, 2);
-
-        // STRICT, WITHOUT ROWID daily projection must match combined totals and enforce column types.
-        let strict_rows: i64 = con
-            .query_row(
-                "SELECT COALESCE(SUM(requests), 0) FROM ledger_daily_strict_rollups WHERE agent='codex'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap_or(0);
-        assert_eq!(strict_rows, 2);
-        let bad_type = con.execute(
-            "INSERT INTO ledger_daily_strict_rollups(day, agent, requests, error_requests, total_tokens, cost_usd) VALUES ('2026-12-09', 'codex', 'not-an-int', 0, 0, 0.0)",
-            [],
-        );
-        assert!(
-            bad_type.is_err(),
-            "STRICT table must reject non-INTEGER text in requests column"
-        );
-    }
 }

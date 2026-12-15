@@ -85,7 +85,7 @@ pub(crate) fn args_want_stream(args: &[String]) -> bool {
 
 /// Detect before full CLI parsing whether caller requested machine JSON output.
 #[must_use]
-pub(crate) fn args_want_json(args: &[String]) -> bool {
+pub fn args_want_json(args: &[String]) -> bool {
     let mut it = args.iter().peekable();
     while let Some(arg) = it.next() {
         if arg == "--agent-summary" || arg == "--stream" {
@@ -170,7 +170,7 @@ fn command_tier(name: &str) -> &'static str {
         .map_or("T2_UNKNOWN_VERIFY", |op| op.cli_tier_label)
 }
 
-pub(crate) fn subcommand_tier(parent: &str, sub: &str) -> &'static str {
+pub fn subcommand_tier(parent: &str, sub: &str) -> &'static str {
     if let Some(op) = maint_protocol::lookup_cli_operation(parent, Some(sub))
         && op.cli_subcommand.is_some()
     {
@@ -181,7 +181,7 @@ pub(crate) fn subcommand_tier(parent: &str, sub: &str) -> &'static str {
 
 /// Return machine-readable schema metadata derived directly from static `CmdSpec` tables (zero drift).
 #[must_use]
-pub(crate) fn build_cli_schema(cmd_filter: Option<&str>) -> Value {
+pub fn build_cli_schema(cmd_filter: Option<&str>) -> Value {
     let exit_codes = maint_protocol::canonical_exit_codes_json();
     let global_flags: Vec<String> = crate::cli_args::GLOBAL_ARGS
         .iter()
@@ -274,60 +274,4 @@ pub(crate) fn build_cli_schema(cmd_filter: Option<&str>) -> Value {
         "openBus": open_bus,
         "commands": all_commands,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn error_envelope_maps_semantic_exit_codes_cleanly() {
-        let admin = MaintError::RequiresAdmin { op: "harden" };
-        assert_eq!(admin.exit_code(), 20);
-        assert_eq!(admin.to_envelope().error_code, "E_REQUIRES_ADMIN");
-
-        let cfg = MaintError::InvalidConfig("bad threshold".to_owned());
-        assert_eq!(cfg.exit_code(), 30);
-        assert_eq!(cfg.to_envelope().error_code, "E_INVALID_CONFIG");
-
-        let prot = MaintError::ProtectedPath {
-            path: r"C:\Windows".to_owned(),
-        };
-        assert_eq!(prot.exit_code(), 20);
-    }
-
-    #[test]
-    fn args_want_json_detects_format_and_legacy_flags() {
-        assert!(args_want_json(&[
-            "maint".into(),
-            "--format".into(),
-            "jsonl".into()
-        ]));
-        assert!(args_want_json(&["maint".into(), "--format=json".into()]));
-        assert!(args_want_json(&[
-            "maint".into(),
-            "audit".into(),
-            "--agent-summary".into()
-        ]));
-        assert!(!args_want_json(&[
-            "maint".into(),
-            "--format".into(),
-            "md".into()
-        ]));
-    }
-
-    #[test]
-    fn protocol_build_cli_schema_and_tier_contract() {
-        let schema = build_cli_schema(Some("config"));
-        assert!(schema.get("openBus").is_some());
-        assert_eq!(
-            subcommand_tier("config", "split-local"),
-            "T2_USER_APPROVAL_GATED"
-        );
-        assert_eq!(
-            subcommand_tier("tasks", "register"),
-            "T2_USER_APPROVAL_GATED"
-        );
-        assert_eq!(subcommand_tier("tasks", "run"), "T1_USER_AUTO_SAFE");
-    }
 }

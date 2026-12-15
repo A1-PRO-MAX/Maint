@@ -5,7 +5,6 @@ use maint_core::{FastHashMap, StringInterner};
 use maint_sessions::usage_ledger::now_unix_secs;
 use serde::de::{self, IgnoredAny, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
-#[cfg(test)]
 use serde_json::Value;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -498,8 +497,8 @@ struct PlannerLine<'a> {
     tool_calls: ToolCallsField<'a>,
 }
 
-#[cfg(test)]
-fn count_agy_fast_logical_ops(tool_name: &str, args: &Value) -> usize {
+#[doc(hidden)]
+pub fn count_agy_fast_logical_ops(tool_name: &str, args: &Value) -> usize {
     let parsed: ArgumentsHint = maint_core::config::parse_json_value(args).unwrap_or_default();
     parsed.0.count_ops(tool_name)
 }
@@ -790,30 +789,4 @@ pub(super) fn collect_transcript_telemetry(
         let _ = write_atomic_utf8_no_sync(cache_path, &js);
     }
     (agg, parsed_fresh)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::count_agy_fast_logical_ops;
-    use serde_json::json;
-
-    #[test]
-    fn count_agy_fast_logical_ops_handles_both_object_and_stringified_arguments() {
-        assert_eq!(
-            count_agy_fast_logical_ops(
-                "batch_search",
-                &json!(
-                    "{\"queries\":[{\"type\":\"text\",\"pattern\":\"a\"},{\"type\":\"glob\",\"pattern\":\"*\"}]}"
-                )
-            ),
-            2
-        );
-        assert_eq!(
-            count_agy_fast_logical_ops(
-                "apply_edits",
-                &json!({"edits": "[{\"path\":\"a.rs\",\"hunks\":[]},{\"path\":\"b.rs\",\"hunks\":[]},{\"path\":\"c.rs\",\"hunks\":[]}]"})
-            ),
-            3
-        );
-    }
 }

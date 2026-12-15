@@ -753,7 +753,8 @@ fn collect_sum_array(ch: PDH_HCOUNTER, scratch: &mut Vec<u64>) -> i64 {
 }
 
 /// Group per-PID WDDM GPU engine instances by physical engine (`luid_..._phys_..._eng_..._engtype_...`).
-pub(crate) fn gpu_engine_bucket(instance_name: &str) -> &str {
+#[doc(hidden)]
+pub fn gpu_engine_bucket(instance_name: &str) -> &str {
     if let Some(after_pid) = instance_name.strip_prefix("pid_")
         && let Some((_, rest)) = after_pid.split_once('_')
     {
@@ -1198,32 +1199,4 @@ pub fn compute_mem_cache_delta(
 #[inline]
 fn nz(v: f64, fallback: f64) -> f64 {
     if v > 0.0 { v } else { fallback }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn gpu_engine_bucket_and_utilization_compute_cleanly() {
-        assert_eq!(
-            gpu_engine_bucket("pid_1234_luid_0x00000000_0x00010A4F_phys_0_eng_0_engtype_3D"),
-            "luid_0x00000000_0x00010A4F_phys_0_eng_0_engtype_3D"
-        );
-        let mut t0 = PerfSnapshot::default();
-        t0.gpu_engine_ticks.insert(
-            "luid_0_phys_0_eng_0_engtype_3D".to_owned(),
-            (1_000_000, 10_000_000),
-        );
-        let mut t1 = PerfSnapshot::default();
-        t1.gpu_engine_ticks.insert(
-            "luid_0_phys_0_eng_0_engtype_3D".to_owned(),
-            (3_500_000, 20_000_000),
-        );
-        assert_eq!(compute_gpu_engine_max_pct(&t0, &t1), Some(25.0));
-        assert_eq!(
-            compute_gpu_engine_max_pct(&PerfSnapshot::default(), &t1),
-            None
-        );
-    }
 }

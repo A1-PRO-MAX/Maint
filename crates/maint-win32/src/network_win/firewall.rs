@@ -49,15 +49,3 @@ pub fn set_firewall_rule_remote_addresses(rule_name: &str, remote_addrs: &str) -
         rule.SetRemoteAddresses(&b_addrs)
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn firewall_empty_rule_name_returns_false_safely() {
-        assert!(!delete_firewall_rule("   "));
-        assert!(!set_firewall_rule_remote_addresses("", "127.0.0.1"));
-        assert!(!set_firewall_rule_remote_addresses("SomeRule", ""));
-    }
-}

@@ -6,6 +6,7 @@ on:
     paths:
       - 'crates/maint-primitives/**'
       - 'crates/maint-core/**'
+      - 'crates/maint-data-core/**'
       - 'crates/maint-data/**'
       - 'crates/maint-governance-core/**'
       - 'crates/maint-governance/**'
@@ -16,6 +17,8 @@ on:
       - 'crates/maint-observe/**'
       - 'crates/maint-bus/**'
       - 'crates/maint-remediate/**'
+      - 'crates/maint-testkit/**'
+      - 'crates/maint-formal-proofs/**'
       - 'fuzz/**'
       - '.github/workflows/formal-and-dst.yml'
   pull_request:
@@ -23,6 +26,7 @@ on:
     paths:
       - 'crates/maint-primitives/**'
       - 'crates/maint-core/**'
+      - 'crates/maint-data-core/**'
       - 'crates/maint-data/**'
       - 'crates/maint-governance-core/**'
       - 'crates/maint-governance/**'
@@ -33,6 +37,8 @@ on:
       - 'crates/maint-observe/**'
       - 'crates/maint-bus/**'
       - 'crates/maint-remediate/**'
+      - 'crates/maint-testkit/**'
+      - 'crates/maint-formal-proofs/**'
       - 'fuzz/**'
       - '.github/workflows/formal-and-dst.yml'
   schedule:
@@ -77,27 +83,33 @@ jobs:
         env:
           MIRIFLAGS: "-Zmiri-disable-isolation"
         run: |
-          cargo +nightly miri test --locked -p maint-primitives --lib stats::
-          cargo +nightly miri test --locked -p maint-primitives --lib bounds::
-          cargo +nightly miri test --locked -p maint-primitives --lib arena::
-          cargo +nightly miri test --locked -p maint-primitives --lib formal_proofs::
-          cargo +nightly miri test --locked -p maint-core --lib logging::storm_guard::
-          cargo +nightly miri test --locked -p maint-core --lib formal_proofs::property_tests::prop_utc_time_civil_calendar_bijection
-          cargo +nightly miri test --locked -p maint-core --lib formal_proofs::property_tests::prop_prefix_trie_monotonic_and_zero_bypass
+          cargo +nightly miri test --locked -p maint-primitives --test primitives_unit
+          cargo +nightly miri test --locked -p maint-data-core --test data_core_unit
+          cargo +nightly miri test --locked -p maint-testkit --test dst_harness_tests
           cargo +nightly miri test --locked -p maint-governance-core --all-features
           cargo +nightly miri test --locked -p mcp-kernel-wire --all-features
-          cargo +nightly miri test --locked -p maint-governance --lib formal_proofs::tests::prop_governance_never_mints_permit_when_dry_run_or_unapproved
-          cargo +nightly miri test --locked -p maint-data --lib dst::
-          cargo +nightly miri test --locked -p maint-data --lib framing::
-          cargo +nightly miri test --locked -p maint-data --lib upcast::
-          cargo +nightly miri test --locked -p maint-data --lib formal_proofs::
-          cargo +nightly miri test --locked -p maint-protocol --lib mcp_contract::
-          cargo +nightly miri test --locked -p maint-remediate --no-default-features --features dedup --lib dedup::tests::fuzz_seed_regression_smoke
+          cargo +nightly miri test --locked -p maint-formal-proofs --test formal_properties_dst prop_ddsketch_quantile_monotonic_and_merge_count_conservation
+          cargo +nightly miri test --locked -p maint-formal-proofs --test formal_properties_dst prop_utc_time_civil_calendar_bijection
+          cargo +nightly miri test --locked -p maint-formal-proofs --test formal_properties_dst prop_prefix_trie_monotonic_and_zero_bypass
+          cargo +nightly miri test --locked -p maint-formal-proofs --test formal_properties_dst prop_governance_never_mints_permit_when_dry_run_or_unapproved
+          cargo +nightly miri test --locked -p maint-formal-proofs --test formal_properties_dst dst_lkg_ring_and_atomic_json_200_seeds
+          cargo +nightly miri test --locked -p maint-protocol --test migrated_unit_tests mcp_contract_
+          cargo +nightly miri test --locked -p maint-formal-proofs --test formal_properties_dst formal_kernel_wire_and_dedup_bounds_smoke
 
   kani-bounded-model-checking:
-    name: Kani Symbolic Proofs (25 Proofs across 7 Crates)
+    name: Kani Proofs (${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: primitives-and-data
+            filter: "kani_primitives_data::"
+          - shard: governance-and-wire
+            filter: "kani_gov_wire::"
+          - shard: dedup-and-plan9
+            filter: "kani_dedup_plan9::"
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -110,22 +122,16 @@ jobs:
       - name: Cache Cargo registry
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          key: kani-proofs
+          key: kani-proofs-${{ matrix.shard }}
 
       - name: Install kani-verifier
         run: |
           cargo install --locked kani-verifier
           cargo kani setup
 
-      - name: Verify symbolic proofs
+      - name: Verify symbolic proofs (${{ matrix.shard }})
         run: |
-          cargo kani -p maint-primitives --all-features
-          cargo kani -p maint-core --all-features
-          cargo kani -p maint-data --all-features
-          cargo kani -p maint-governance-core --no-default-features
-          cargo kani -p maint-governance --all-features
-          cargo kani -p mcp-kernel-wire --no-default-features
-          cargo kani -p maint-remediate --no-default-features --features dedup
+          cargo kani -p maint-formal-proofs --harness "${{ matrix.filter }}"
 
   fuzz-compile-and-regression:
     name: Fuzz Targets Build & Seed Smoke Check
@@ -148,5 +154,5 @@ jobs:
       - name: Check fuzz crate & run OS-agnostic seed smoke tests
         run: |
           cargo check --manifest-path fuzz/Cargo.toml --bins
-          cargo test --locked -p maint-primitives -p maint-core -p maint-data -p maint-governance -p maint-protocol --all-features -- fuzz_seed_regression_smoke
+          cargo test --locked -p maint-formal-proofs -- fuzz_seed_regression_smoke
           cargo test --locked -p maint-remediate --no-default-features --features dedup -- fuzz_seed_regression_smoke

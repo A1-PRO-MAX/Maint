@@ -101,32 +101,3 @@ impl FromStr for SemVer3 {
         Self::parse_strict(s)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn semver3_parses_strict_and_allows_unbounded_patch_increments() {
-        assert_eq!(
-            SemVer3::parse_strict("0.2.0").ok(),
-            Some(SemVer3::new(0, 2, 0))
-        );
-        assert_eq!(
-            SemVer3::parse_strict("0.1.5245").ok(),
-            Some(SemVer3::new(0, 1, 5245))
-        );
-        assert_eq!(
-            SemVer3::parse_cli("v1.2.100000").ok(),
-            Some(SemVer3::new(1, 2, 100_000))
-        );
-        assert!(SemVer3::parse_strict("01.2.3").is_err());
-        assert!(SemVer3::parse_strict("0.2.0-beta.1").is_err());
-        assert!(SemVer3::parse_strict("0.2").is_err());
-
-        assert_eq!(
-            SemVer3::new(0, 2, 70_000).to_win32_fixed_u16(),
-            [0, 2, 65535, 0]
-        );
-    }
-}

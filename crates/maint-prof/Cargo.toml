@@ -1,0 +1,23 @@
+[package]
+name = "maint-prof"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Non-production developer heap (DHAT-v2) and Chrome Trace profiling wrapper around maint-cli (never deployed to production)"
+
+[[bin]]
+name = "maint-prof"
+path = "src/main.rs"
+bench = false
+
+[lints]
+workspace = true
+
+[dependencies]
+maint-core = { workspace = true, features = ["regex-rules", "gzip-logs"] }
+maint-cli.workspace = true
+serde.workspace = true
+serde_json.workspace = true

@@ -7,9 +7,11 @@
 
 pub mod change_point;
 pub mod ddsketch;
+pub mod no_std_math;
 
 pub use change_point::{
     ChangePointAlert, ChangePointDirection, CusumDetector, EwmaState, EwmaTracker,
     detect_series_change_points,
 };
 pub use ddsketch::DdSketch;
+pub use no_std_math::{ceil_f64, floor_f64, ln_f64, sqrt_f64};

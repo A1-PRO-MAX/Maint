@@ -193,33 +193,3 @@ pub fn clone_file_extents_refs(src: &Path, dst: &Path) -> Result<RefsCloneOutcom
         cluster_bytes,
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn clone_file_extents_skips_cleanly_on_non_refs_or_mismatched_files() {
-        let Ok(td) = tempfile::tempdir() else {
-            return;
-        };
-        let a = td.path().join("a.bin");
-        let b = td.path().join("b.bin");
-        let payload = vec![0x5Au8; 128 * 1024];
-        assert!(std::fs::write(&a, &payload).is_ok());
-        assert!(std::fs::write(&b, &payload).is_ok());
-
-        let res = clone_file_extents_refs(&a, &b);
-        assert!(res.is_ok(), "unexpected error: {res:?}");
-        if let Ok(outcome) = res {
-            if is_refs_volume_path(td.path()) {
-                assert!(matches!(outcome, RefsCloneOutcome::Cloned { .. }));
-            } else {
-                assert!(matches!(
-                    outcome,
-                    RefsCloneOutcome::SkippedUnsupported("not_refs_volume")
-                ));
-            }
-        }
-    }
-}

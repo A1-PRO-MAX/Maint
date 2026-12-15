@@ -448,7 +448,11 @@ fn extract_semver_triple(raw: &str) -> Option<String> {
     None
 }
 
-fn rustc_info_matches_installed(info_raw: &str, installed: &BTreeSet<String>) -> (bool, String) {
+#[doc(hidden)]
+pub fn rustc_info_matches_installed(
+    info_raw: &str,
+    installed: &BTreeSet<String>,
+) -> (bool, String) {
     let low = info_raw.to_ascii_lowercase();
     let recorded_ver = extract_semver_triple(&low).unwrap_or_default();
     if installed.is_empty() || recorded_ver.is_empty() {
@@ -521,33 +525,4 @@ pub fn scan_dead_rust_toolchain_artifacts_with_projects(
     }
     hits.sort_by_key(|h| std::cmp::Reverse(h.bytes));
     hits
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn rustc_info_matcher_flags_uninstalled_compiler_version() {
-        let mut installed = BTreeSet::new();
-        installed.insert("1.91.0".to_owned());
-        installed.insert("stable-x86_64-pc-windows-gnu".to_owned());
-
-        let alive = r#"{"rustc_fingerprint":123,"outputs":{"1":{"stdout":"rustc 1.91.0 (f8297e351 2026-10-01)\n"}}}"#;
-        let dead = r#"{"rustc_fingerprint":999,"outputs":{"1":{"stdout":"rustc 1.72.1 (d5c2e9c34 2023-09-13)\n"}}}"#;
-
-        assert!(rustc_info_matches_installed(alive, &installed).0);
-        let (hit, ver) = rustc_info_matches_installed(dead, &installed);
-        assert!(!hit);
-        assert_eq!(ver, "1.72.1");
-    }
-
-    #[test]
-    fn gc_roots_index_protects_locked_project_and_explicit_roots() {
-        let mut pol = Policy::default();
-        pol.autogc.gc_protected_roots = vec![r"Z:\ActiveStudio".to_owned()];
-        let idx = GcRootsIndex::build(&pol, Path::new(r"Z:\Users\dev"), &[]);
-        assert!(idx.is_protected(Path::new(r"Z:\ActiveStudio\repo\target")));
-        assert!(!idx.is_protected(Path::new(r"Z:\Dormant\repo\target")));
-    }
 }

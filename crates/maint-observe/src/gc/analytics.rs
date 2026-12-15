@@ -860,13 +860,15 @@ pub fn get_maint_gc_analytics(
 
 /// Match canonical `*NtfsCompact` categories.
 #[must_use]
-pub(crate) fn is_lzx_category(cat: &str) -> bool {
+#[doc(hidden)]
+pub fn is_lzx_category(cat: &str) -> bool {
     cat.contains("NtfsCompact")
 }
 
 /// Resolve Dev Drive watermark dynamically from live free space instead of stale `autogc-latest.json`.
 #[must_use]
-pub(crate) fn resolve_live_watermark_with_size(
+#[doc(hidden)]
+pub fn resolve_live_watermark_with_size(
     live_r: Option<f64>,
     live_r_size: Option<f64>,
     cached_watermark: &str,
@@ -881,44 +883,5 @@ pub(crate) fn resolve_live_watermark_with_size(
         "UNKNOWN".to_owned()
     } else {
         cached_watermark.to_owned()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{is_lzx_category, resolve_live_watermark_with_size};
-    use maint_core::config::AutoGcCfg;
-
-    #[test]
-    fn is_lzx_category_matches_ntfs_compact_categories() {
-        assert!(is_lzx_category("AgentNtfsCompact"));
-        assert!(is_lzx_category("GeminiNtfsCompact"));
-        assert!(!is_lzx_category("LZX Compact"));
-        assert!(!is_lzx_category("CargoSweep"));
-    }
-
-    #[test]
-    fn resolve_live_watermark_overrides_stale_cached_value_when_live_probe_present() {
-        let cfg = AutoGcCfg {
-            watermark_yellow_gb: 35.0,
-            watermark_red_gb: 20.0,
-            ..Default::default()
-        };
-        assert_eq!(
-            resolve_live_watermark_with_size(Some(47.39), None, "YELLOW", Some(&cfg)),
-            "GREEN"
-        );
-        assert_eq!(
-            resolve_live_watermark_with_size(Some(28.5), None, "GREEN", Some(&cfg)),
-            "YELLOW"
-        );
-        assert_eq!(
-            resolve_live_watermark_with_size(Some(16.0), None, "GREEN", Some(&cfg)),
-            "RED"
-        );
-        assert_eq!(
-            resolve_live_watermark_with_size(None, None, "YELLOW", Some(&cfg)),
-            "YELLOW"
-        );
     }
 }

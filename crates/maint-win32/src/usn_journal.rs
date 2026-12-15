@@ -1383,7 +1383,8 @@ pub struct UsnDirtyTracker {
     vol_handles: FastHashMap<String, OwnedVolHandle>,
     frn_cache: FastHashMap<(u8, u64), String>,
     refs_watchers: Vec<(String, RefsDirWatcher)>,
-    sticky_dirty_prefixes: std::collections::VecDeque<(String, u8)>,
+    #[doc(hidden)]
+    pub sticky_dirty_prefixes: std::collections::VecDeque<(String, u8)>,
     sticky_dirty_set: FastHashSet<String>,
     noise_substrings: Vec<String>,
     ring: crate::event_ring::LockFreeRing<crate::event_ring::KernelEventSample, 64>,
@@ -1448,7 +1449,8 @@ impl UsnDirtyTracker {
             .any(|pat| !pat.is_empty() && lower_path.contains(pat.as_str()))
     }
 
-    fn push_dirty_prefix(&mut self, prefix: String) -> bool {
+    #[doc(hidden)]
+    pub fn push_dirty_prefix(&mut self, prefix: String) -> bool {
         let p_low = prefix.to_ascii_lowercase();
         if self.is_transient_noise_path(&p_low) {
             return false;
@@ -1634,180 +1636,5 @@ impl UsnDirtyTracker {
             last_event_qpc,
         };
         (batch, any_wrap_or_dirty)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn usn_head_rejects_invalid_drive_without_panic() {
-        assert!(query_ntfs_usn_head("").is_none());
-        assert!(query_ntfs_usn_head("invalid").is_none());
-        // On host C:, either returns valid head (when elevated) or None (Medium IL).
-        let _ = query_ntfs_usn_head("C:");
-    }
-
-    #[test]
-    fn refs_dir_watcher_reports_file_writes_and_drops_cleanly() {
-        let Ok(td) = tempfile::tempdir() else {
-            return;
-        };
-        let sub = td.path().join("pkg");
-        let _ = std::fs::create_dir_all(&sub);
-        let Some(mut watcher) = RefsDirWatcher::start(td.path()) else {
-            return;
-        };
-        let _ = std::fs::write(sub.join("hello.txt"), b"world");
-        let mut saw_sub = false;
-        for _ in 0..10 {
-            let dirty = watcher.poll_dirty_prefixes(16);
-            if dirty.iter().any(|p| p.to_ascii_lowercase().contains("pkg")) {
-                saw_sub = true;
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(15));
-        }
-        assert!(saw_sub);
-    }
-
-    #[test]
-    fn mft_arena_index_and_batch_dir_stat_work() {
-        let mut arena = maint_core::PathTrieArena::with_capacity(8);
-        let root_n = arena.push_child(None, "C:");
-        let dir_a = arena.push_path_str(Some(root_n), r"Users\dev\cache");
-        let dir_b = arena.push_path_str(Some(root_n), r"Windows\Temp");
-        let idx = MftArenaIndex {
-            drive_root: "C:\\".to_owned(),
-            arena,
-            entries: vec![
-                MftArenaEntry {
-                    parent_frn: 10,
-                    dir_node: dir_a,
-                    name: maint_core::CompactName::from_str_slice("blob.bin"),
-                    frn: 101,
-                    attributes: 0x20,
-                },
-                MftArenaEntry {
-                    parent_frn: 20,
-                    dir_node: dir_b,
-                    name: maint_core::CompactName::from_str_slice("tmp.log"),
-                    frn: 102,
-                    attributes: 0x20,
-                },
-            ],
-        };
-        assert_eq!(idx.len(), 2);
-        assert_eq!(
-            idx.materialize_entry_path(&idx.entries[0]),
-            std::path::PathBuf::from(r"C:\Users\dev\cache\blob.bin")
-        );
-        assert!(idx.dir_has_component(dir_a, |seg| seg.eq_ignore_ascii_case("cache")));
-        assert!(!idx.dir_has_component(dir_b, |seg| seg.eq_ignore_ascii_case("cache")));
-
-        assert!(
-            idx.matching_dir_nodes(std::path::Path::new(r"C:\"))
-                .is_none()
-        );
-        let sub_match = idx.matching_dir_nodes(std::path::Path::new(r"C:\users\dev"));
-        assert!(
-            sub_match
-                .as_ref()
-                .is_some_and(|s| s.contains(&dir_a) && !s.contains(&dir_b))
-        );
-        let deep_cache_dirs =
-            idx.find_paths_by_leaf_names(std::path::Path::new(r"C:\Users\dev"), &["cache"], true);
-        assert_eq!(
-            deep_cache_dirs,
-            vec![std::path::PathBuf::from(r"C:\Users\dev\cache")]
-        );
-        let deep_files = idx.find_paths_by_leaf_names(
-            std::path::Path::new(r"C:\Users\dev"),
-            &["blob.bin"],
-            false,
-        );
-        assert_eq!(
-            deep_files,
-            vec![std::path::PathBuf::from(r"C:\Users\dev\cache\blob.bin")]
-        );
-
-        let Ok(td) = tempfile::tempdir() else {
-            return;
-        };
-        let sub = td.path().join("batch_sub");
-        let _ = std::fs::create_dir_all(&sub);
-        let _ = std::fs::write(sub.join("sample.dat"), vec![0x7Au8; 4096]);
-        let children = query_dir_children_meta_batch(&sub);
-        let meta = children.get("sample.dat");
-        assert!(meta.is_some_and(|m| !m.is_dir && m.logical_eof == 4096));
-
-        let mut fs_arena = maint_core::PathTrieArena::with_capacity(4);
-        let fs_node = fs_arena.push_path(None, &sub);
-        let fs_idx = MftArenaIndex {
-            drive_root: "C:\\".to_owned(),
-            arena: fs_arena,
-            entries: vec![MftArenaEntry {
-                parent_frn: 1,
-                dir_node: fs_node,
-                name: maint_core::CompactName::from_str_slice("sample.dat"),
-                frn: 2,
-                attributes: 0x20,
-            }],
-        };
-        let batch = stat_mft_parent_dirs_batch(&fs_idx, &[fs_node, fs_node]);
-        assert_eq!(batch.len(), 1);
-        assert!(
-            batch
-                .get(&fs_node)
-                .and_then(|m| m.get("sample.dat"))
-                .is_some_and(|m| m.logical_eof == 4096)
-        );
-    }
-
-    #[test]
-    fn usn_tracker_filters_transient_noise_prefixes() {
-        let mut tracker = UsnDirtyTracker::new();
-        assert!(!tracker.push_dirty_prefix(
-            r"C:\Users\demo\AppData\Local\Microsoft\Edge\User Data\Default\GPUCache".to_owned(),
-        ));
-        assert!(
-            !tracker.push_dirty_prefix(r"C:\Users\demo\AppData\Local\Temp\cargo-tmp".to_owned())
-        );
-        assert!(tracker.push_dirty_prefix(r"R:\CODE\pc-maintenance-rs\target".to_owned()));
-        assert_eq!(tracker.sticky_dirty_prefixes.len(), 1);
-        tracker.set_noise_substrings(vec![r"\custom_noise".to_owned()]);
-        assert!(!tracker.push_dirty_prefix(r"D:\work\CUSTOM_NOISE\bin".to_owned()));
-        assert!(tracker.push_dirty_prefix(r"C:\Users\demo\AppData\Local\Temp\ok".to_owned()));
-    }
-
-    #[test]
-    fn refs_dir_watcher_extended_detects_new_file_dir() {
-        let Ok(td) = tempfile::tempdir() else {
-            return;
-        };
-        let sub = td.path().join("watched_sub");
-        assert!(std::fs::create_dir_all(&sub).is_ok());
-        let Some(mut watcher) = RefsDirWatcher::start(td.path()) else {
-            return;
-        };
-        let target = sub.join("hello.txt");
-        assert!(std::fs::write(&target, b"ping").is_ok());
-        let mut seen = Vec::new();
-        for _ in 0..20 {
-            let batch = watcher.poll_dirty_prefixes(16);
-            if !batch.is_empty() {
-                seen.extend(batch);
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(15));
-        }
-        assert!(
-            seen.iter()
-                .any(|p| p.eq_ignore_ascii_case(&sub.to_string_lossy())),
-            "expected dirty prefix {}, got {:?}",
-            sub.display(),
-            seen
-        );
     }
 }

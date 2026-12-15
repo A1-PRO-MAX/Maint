@@ -21,6 +21,3 @@ pub use rules::{CONSTRAINT_SPECS, ConstraintRegistry, ConstraintSpec};
 pub use runner::{
     AuditConstraintRow, AuditOpts, AuditRunResult, AuditScope, run_audit, run_audit_with_sink,
 };
-
-#[cfg(test)]
-mod tests;

@@ -57,7 +57,6 @@ pub(crate) fn dispatch_admin_cmd(cmd: Cmd, ctx: AdminDispatchCtx<'_>) -> anyhow:
         g_quiet,
     } = ctx;
     let out_fmt = effective_output_format(g_fmt, g_agent);
-    #[cfg(not(feature = "testing"))]
     let _ = home_res;
     let cfg_snap_opt = maint_core::config_plane::global_config_plane_pool()
         .snapshot_for(main_dir)
@@ -545,20 +544,6 @@ pub(crate) fn dispatch_admin_cmd(cmd: Cmd, ctx: AdminDispatchCtx<'_>) -> anyhow:
                 Ok(0)
             }
         },
-        #[cfg(feature = "testing")]
-        Cmd::SelfTest => {
-            let val = json!({
-                "ok": true,
-                "admin": maint_ops::services::is_current_process_admin(),
-                "maintHome": main_dir.display().to_string(),
-                "homeSource": home_res.source,
-                "initialized": home_res.initialized,
-                "mainDir": main_dir.display().to_string(),
-                "outDir": out_dir.display().to_string(),
-            });
-            print_value(&val, Some(g_fmt.unwrap_or(CliOutputFormat::Jsonl)))?;
-            Ok(0)
-        }
         Cmd::Manual { kind } => {
             dispatch_manual_cmd(kind, main_dir, &out_dir, out_fmt, g_dry, g_approve, g_quiet)
         }
@@ -668,8 +653,6 @@ fn dispatch_doh_cmd(
             setup_dir,
         },
         DohCmd::Status { setup_dir } => DohServiceAction::Status { setup_dir },
-        #[cfg(feature = "testing")]
-        DohCmd::Selftest => DohServiceAction::Selftest,
     };
     let res = run_doh_service_action(svc_act, main_dir, out_dir, net_opt)?;
     if let Some(payload) = res.payload {

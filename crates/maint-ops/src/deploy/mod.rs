@@ -1,5 +1,6 @@
 mod releases;
-mod rollback;
+#[doc(hidden)]
+pub mod rollback;
 mod stage;
 mod uac_exec;
 
@@ -185,7 +186,11 @@ pub(super) fn detect_resident_daemons(
     discover_resident_daemons(target_home, net_profile).any_alive()
 }
 
-fn binaries_differ_from_target(stage_shas: &BTreeMap<String, String>, target_home: &Path) -> bool {
+#[doc(hidden)]
+pub fn binaries_differ_from_target(
+    stage_shas: &BTreeMap<String, String>,
+    target_home: &Path,
+) -> bool {
     let bin_dir = target_home.join(catalog::REL_BIN_DIR);
     for b in catalog::CORE_BINARIES {
         let tb = bin_dir.join(b);
@@ -598,114 +603,4 @@ pub fn resolve_repo_root() -> anyhow::Result<PathBuf> {
         MaintError::InvalidConfig("cannot locate workspace Cargo.toml repository root".to_owned())
             .into(),
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use maint_core::sync::write_atomic_utf8;
-    use rollback::collect_backup_sync_pairs;
-
-    #[test]
-    fn binaries_differ_detects_matching_and_changed_files() -> anyhow::Result<()> {
-        let td = tempfile::tempdir()?;
-        let bin_dir = td.path().join(catalog::REL_BIN_DIR);
-        fs::create_dir_all(&bin_dir)?;
-        let mut shas = BTreeMap::new();
-        for b in catalog::CORE_BINARIES {
-            let fp = bin_dir.join(b);
-            write_atomic_utf8(&fp, &format!("payload-{b}"))?;
-            let (sha, _) = sha256_hex_file(&fp)?;
-            shas.insert((*b).to_owned(), sha);
-        }
-        anyhow::ensure!(!binaries_differ_from_target(&shas, td.path()));
-        write_atomic_utf8(&bin_dir.join("maintd-user.exe"), "changed-payload")?;
-        anyhow::ensure!(binaries_differ_from_target(&shas, td.path()));
-        Ok(())
-    }
-
-    #[test]
-    fn collect_backup_sync_pairs_maps_relative_files() -> anyhow::Result<()> {
-        let td = tempfile::tempdir()?;
-        let home = td.path().join("home");
-        let last_good = home.join(catalog::REL_LAST_GOOD_BACKUP);
-        fs::create_dir_all(last_good.join("bin"))?;
-        fs::create_dir_all(last_good.join("config"))?;
-        write_atomic_utf8(&last_good.join("bin").join("maint.exe"), "v1")?;
-        write_atomic_utf8(&last_good.join("config").join("policy.json"), "{}")?;
-        let mut pairs = Vec::new();
-        collect_backup_sync_pairs(&last_good, &last_good, &home, &mut pairs)?;
-        anyhow::ensure!(pairs.len() == 2);
-        anyhow::ensure!(
-            pairs
-                .iter()
-                .any(|p| p.dst == home.join("bin").join("maint.exe").display().to_string())
-        );
-        anyhow::ensure!(pairs.iter().any(|p| {
-            p.dst
-                == home
-                    .join("config")
-                    .join("policy.json")
-                    .display()
-                    .to_string()
-        }));
-        Ok(())
-    }
-
-    #[test]
-    fn check_no_pdbs_ignores_cargo_build_scratch_and_blocks_stage_pdbs() -> anyhow::Result<()> {
-        let td = tempfile::tempdir()?;
-        let cargo_rel = td.path().join("target_release");
-        fs::create_dir_all(cargo_rel.join("deps"))?;
-        fs::create_dir_all(cargo_rel.join(r"build\anyhow\out"))?;
-        write_atomic_utf8(
-            &cargo_rel.join(r"build\anyhow\out\build_script_build.pdb"),
-            "ok",
-        )?;
-        maint_win32::check_no_pdbs_in(&cargo_rel, true)?;
-
-        write_atomic_utf8(&cargo_rel.join("maint.pdb"), "bad")?;
-        anyhow::ensure!(maint_win32::check_no_pdbs_in(&cargo_rel, true).is_err());
-
-        let dist_bin = td.path().join("dist_bin");
-        fs::create_dir_all(dist_bin.join("build"))?;
-        write_atomic_utf8(&dist_bin.join(r"build\leak.pdb"), "bad")?;
-        anyhow::ensure!(maint_win32::check_no_pdbs_in(&dist_bin, true).is_err());
-        Ok(())
-    }
-
-    #[test]
-    fn canonical_daemon_bin_name_handles_hot_swap_old_sync_suffix() {
-        assert_eq!(
-            maint_win32::canonical_daemon_bin_name("maintd-sys.exe"),
-            Some("maintd-sys.exe")
-        );
-        assert_eq!(
-            maint_win32::canonical_daemon_bin_name("maintd-user.exe.38804.old-sync"),
-            Some("maintd-user.exe")
-        );
-        assert_eq!(
-            maint_win32::canonical_daemon_bin_name("maintd-sys.exe.38804.old-sync"),
-            Some("maintd-sys.exe")
-        );
-        assert_eq!(maint_win32::canonical_daemon_bin_name("maint.exe"), None);
-    }
-
-    #[test]
-    fn pending_reboot_guard_separates_advisory_warning_from_high_risk_block() {
-        let (w_clear, b_clear) = evaluate_pending_reboot_guard(false, true, false);
-        assert!(w_clear.is_empty() && b_clear.is_none());
-
-        let (w_routine, b_routine) = evaluate_pending_reboot_guard(true, false, false);
-        assert_eq!(w_routine.len(), 1);
-        assert!(b_routine.is_none());
-
-        let (w_high, b_high) = evaluate_pending_reboot_guard(true, true, false);
-        assert!(w_high.is_empty());
-        assert!(b_high.is_some());
-
-        let (w_ovr, b_ovr) = evaluate_pending_reboot_guard(true, true, true);
-        assert_eq!(w_ovr.len(), 1);
-        assert!(b_ovr.is_none());
-    }
 }

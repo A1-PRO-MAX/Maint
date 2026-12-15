@@ -98,20 +98,3 @@ pub fn compact_vhdx_native(vhdx_path: &Path) -> Result<VhdCompactResult> {
         method: "virtdisk_native",
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn compact_vhdx_native_rejects_non_vhdx_or_missing_safely() {
-        let Ok(td) = tempfile::tempdir() else {
-            return;
-        };
-        let txt = td.path().join("not_a_disk.txt");
-        let _ = std::fs::write(&txt, b"hello");
-        assert!(compact_vhdx_native(&txt).is_err());
-        let missing = td.path().join("missing.vhdx");
-        assert!(compact_vhdx_native(&missing).is_err());
-    }
-}

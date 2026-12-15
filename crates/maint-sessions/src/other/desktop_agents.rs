@@ -948,32 +948,3 @@ pub fn collect_misc_light_agent(
         },
     )
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::antigravity::sha256_hex_str;
-
-    #[test]
-    fn misc_light_agent_counts_magpie_gob_in_session_subdirs_ignoring_plugins() {
-        let Ok(td) = tempfile::tempdir() else { return };
-        let base = td.path().join(".claude");
-        let sess_dir = base.join("projects").join("demo");
-        let plug_dir = base.join("plugins").join("cache");
-        assert!(std::fs::create_dir_all(&sess_dir).is_ok());
-        assert!(std::fs::create_dir_all(&plug_dir).is_ok());
-
-        let sess_file = sess_dir.join("s1.jsonl");
-        let plug_file = plug_dir.join("manifest.jsonl");
-        assert!(std::fs::write(&sess_file, "{}\n").is_ok());
-        assert!(std::fs::write(&plug_file, "{}\n").is_ok());
-
-        let mut stems = HashSet::new();
-        stems.insert(sha256_hex_str(&sess_file.display().to_string()));
-        stems.insert(sha256_hex_str(&plug_file.display().to_string()));
-
-        let (rows, stats) = collect_misc_light_agent("claude", &base, 3, &stems);
-        assert_eq!(stats.magpie_gob_matched, 1);
-        assert!(rows.first().is_some_and(|r| r.magpie_gob));
-    }
-}

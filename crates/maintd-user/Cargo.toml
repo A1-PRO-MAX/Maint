@@ -17,7 +17,6 @@ workspace = true
 [features]
 default = ["telemetry-digest"]
 telemetry-digest = ["dep:maint-bus", "maint-observe/telemetry-digest", "maint-remediate/telemetry-digest"]
-testing = ["maint-core/testing"]
 mimalloc-alloc = ["dep:mimalloc"]
 
 [dependencies]

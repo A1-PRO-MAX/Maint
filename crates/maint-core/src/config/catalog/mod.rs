@@ -2,7 +2,8 @@
 
 mod constants;
 mod limits;
-mod paths;
+#[doc(hidden)]
+pub mod paths;
 mod specs;
 
 pub use constants::*;

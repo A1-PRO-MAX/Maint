@@ -1,7 +1,6 @@
-//! Pure-Rust, zero-dependency DHAT-v2-compatible heap allocation profiler (gated behind `alloc-prof`).
-//! Never enabled in production binaries (`maint-win32::pe_audit` rejects `MAINT_DHAT_OUT` / `dhat-heap.json` markers).
+//! Pure-Rust, zero-dependency DHAT-v2-compatible heap allocation profiler (dev-only `maint-prof`).
 
-use crate::sync::write_atomic_utf8;
+use maint_core::sync::write_atomic_utf8;
 use serde::Serialize;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::backtrace::Backtrace;
@@ -193,7 +192,6 @@ fn run_in_hook(f: impl FnOnce(&mut HeapProfState)) {
     IN_ALLOC_HOOK.with(|flag| flag.set(false));
 }
 
-/// Global allocator wrapper recording allocation stacks into a DHAT-v2 JSON session.
 pub struct DhatSystemAlloc;
 
 // SAFETY: Every allocator operation delegates directly to `std::alloc::System` with identical layout/pointer invariants,
@@ -307,13 +305,11 @@ struct DhatDocV2 {
     ftbl: Vec<String>,
 }
 
-/// RAII session guard activating heap recording and writing `dhat-heap.json` on drop.
 pub struct DhatSessionGuard {
     out_path: PathBuf,
 }
 
 impl DhatSessionGuard {
-    /// Activate heap profiling targeting `MAINT_DHAT_OUT` (default: `dhat-heap.json`).
     #[must_use]
     pub fn from_env() -> Self {
         let out_path = std::env::var_os("MAINT_DHAT_OUT")
@@ -327,7 +323,6 @@ impl DhatSessionGuard {
         Self { out_path }
     }
 
-    /// Flush the captured heap profile to disk immediately.
     pub fn flush(&self) {
         PROF_ACTIVE.store(false, Ordering::Release);
         let (doc_json, out_path) = IN_ALLOC_HOOK.with(|flag| {
@@ -367,7 +362,7 @@ impl DhatSessionGuard {
                 pps,
                 ftbl: st.frame_table.clone(),
             };
-            let serialized = crate::to_pretty_json(&doc).ok();
+            let serialized = maint_core::to_pretty_json(&doc).ok();
             drop(st);
             flag.set(false);
             (serialized, self.out_path.clone())

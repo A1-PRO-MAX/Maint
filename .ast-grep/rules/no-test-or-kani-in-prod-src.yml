@@ -1,0 +1,27 @@
+id: no-test-or-kani-in-prod-src
+language: Rust
+severity: error
+message: "Test (`#[cfg(test)]`), Kani (`#[cfg(kani)]` / `#[kani::proof]`), debug-only (`#[cfg(debug_assertions)]`), and non-production feature gates (`testing`/`alloc-prof`/`dhat-heap`/`trace-chrome`) are strictly forbidden inside production crate `src/` trees."
+note: "Move unit/integration tests to `crates/<crate>/tests/`, mocks/DST to `crates/maint-testkit/`, profilers to `crates/maint-prof/`, and Kani proofs to `crates/maint-formal-proofs/`."
+files:
+  - "crates/maint-primitives/src/**/*.rs"
+  - "crates/maint-data-core/src/**/*.rs"
+  - "crates/maint-governance-core/src/**/*.rs"
+  - "crates/mcp-kernel-wire/src/**/*.rs"
+  - "crates/maint-core/src/**/*.rs"
+  - "crates/maint-data/src/**/*.rs"
+  - "crates/maint-governance/src/**/*.rs"
+  - "crates/maint-protocol/src/**/*.rs"
+  - "crates/maint-posix/src/**/*.rs"
+  - "crates/maint-win32/src/**/*.rs"
+  - "crates/maint-sessions/src/**/*.rs"
+  - "crates/maint-observe/src/**/*.rs"
+  - "crates/maint-bus/src/**/*.rs"
+  - "crates/maint-remediate/src/**/*.rs"
+  - "crates/maint-ops/src/**/*.rs"
+  - "crates/maint-cli/src/**/*.rs"
+  - "crates/maintd-user/src/**/*.rs"
+  - "crates/maintd-sys/src/**/*.rs"
+rule:
+  kind: attribute_item
+  regex: 'cfg\(\s*(test|kani|debug_assertions|all\(\s*(test|kani)|any\(\s*(test|kani)|feature\s*=\s*"(testing|alloc-prof|dhat-heap|trace-chrome)")|kani::proof'

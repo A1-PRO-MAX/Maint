@@ -113,27 +113,3 @@ where
         None
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde::{Deserialize, Serialize};
-
-    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-    struct CfgSnap {
-        rev: u32,
-    }
-
-    #[test]
-    fn lkg_ring_rotates_and_recovers_previous_generation_on_corruption() {
-        let Ok(td) = tempfile::tempdir() else { return };
-        let ring = LkgRingStore::<CfgSnap>::for_out_dir(td.path(), "policy", 3);
-        assert!(ring.commit(&CfgSnap { rev: 1 }).is_ok());
-        assert!(ring.commit(&CfgSnap { rev: 2 }).is_ok());
-        assert_eq!(ring.load_latest_valid(), Some(CfgSnap { rev: 2 }));
-
-        // Corrupt primary generation -> seamlessly falls back to prev1 (rev 1)
-        assert!(std::fs::write(ring.latest_path(), b"{broken-json").is_ok());
-        assert_eq!(ring.load_latest_valid(), Some(CfgSnap { rev: 1 }));
-    }
-}

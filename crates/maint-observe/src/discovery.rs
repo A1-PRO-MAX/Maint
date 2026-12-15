@@ -36,7 +36,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// Parse `go env -w` key-value lines into `go_cache` / `go_mod_cache` entries when missing from process env.
-pub(crate) fn parse_go_env_text(raw: &str, out: &mut BTreeMap<String, String>) {
+#[doc(hidden)]
+pub fn parse_go_env_text(raw: &str, out: &mut BTreeMap<String, String>) {
     for line in raw.lines() {
         let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.starts_with('#') {
@@ -944,27 +945,4 @@ pub fn apply_discovered_extensions_to_local_overlay(
         )?;
     }
     Ok(changed)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parse_go_env_text_fills_missing_go_cache_without_overwriting_env() {
-        let mut map = BTreeMap::new();
-        map.insert("go_cache".to_owned(), r"D:\env-go-cache".to_owned());
-        parse_go_env_text(
-            "# comment\nGOCACHE=R:\\ignored\nGOMODCACHE=\"R:\\go-mod\"\nOTHER=1\n",
-            &mut map,
-        );
-        assert_eq!(
-            map.get("go_cache").map(String::as_str),
-            Some(r"D:\env-go-cache")
-        );
-        assert_eq!(
-            map.get("go_mod_cache").map(String::as_str),
-            Some(r"R:\go-mod")
-        );
-    }
 }

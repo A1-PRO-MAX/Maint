@@ -191,37 +191,3 @@ pub fn flush_dns_resolver_cache() -> Result<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parse_guid_handles_braced_unbraced_and_invalid() {
-        let g = parse_guid("{6BA7B810-9DAD-11D1-80B4-00C04FD430C8}");
-        assert_eq!(
-            g.map(|v| (v.data1, v.data2, v.data3, v.data4)),
-            Some((
-                0x6BA7_B810,
-                0x9DAD,
-                0x11D1,
-                [0x80, 0xB4, 0x00, 0xC0, 0x4F, 0xD4, 0x30, 0xC8]
-            ))
-        );
-        assert!(parse_guid("6ba7b810-9dad-11d1-80b4-00c04fd430c8").is_some());
-        assert!(parse_guid("not-a-guid").is_none());
-    }
-
-    #[test]
-    fn adapter_dns_by_family_partitions_v4_and_v6_with_zones() {
-        let raw = vec![
-            "223.5.5.5".to_owned(),
-            "fe80::1%12".to_owned(),
-            "invalid".to_owned(),
-            "1.1.1.1".to_owned(),
-        ];
-        let (v4, v6) = adapter_dns_by_family(&raw);
-        assert_eq!(v4, vec!["223.5.5.5", "1.1.1.1"]);
-        assert_eq!(v6, vec!["fe80::1"]);
-    }
-}

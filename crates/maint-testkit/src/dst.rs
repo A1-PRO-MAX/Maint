@@ -1,13 +1,9 @@
 //! Zero-dependency Deterministic Simulation Testing (DST) harness inspired by TigerBeetle & FoundationDB.
-//!
-//! Provides a seeded deterministic PRNG (`SimRng`), virtual clock (`VirtualClock`), and fault-injecting
-//! in-memory filesystem (`FaultInjectFs`) capable of simulating torn writes, single-bit storage corruption,
-//! transient I/O denial, and lock contention reproducibly from a single `u64` seed (100% safe Rust & Miri-ready).
 
-use crate::fs_port::DataFsPort;
 use maint_core::ClockPort;
 use maint_core::UtcTimestamp;
 use maint_core::error::{MaintError, Result};
+use maint_data::fs_port::DataFsPort;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Mutex;
@@ -149,7 +145,6 @@ impl FaultInjectFs {
             .to_ascii_lowercase()
     }
 
-    /// Write raw bytes directly (subject to scheduled I/O denial and torn-write truncation).
     pub fn write_raw(&self, path: &Path, data: &[u8]) -> Result<()> {
         self.ops.fetch_add(1, Ordering::Relaxed);
         let mut g = self
@@ -185,7 +180,6 @@ impl FaultInjectFs {
         Ok(())
     }
 
-    /// Crash-safe atomic temp+rename simulation: a torn temp write NEVER corrupts the committed target!
     pub fn write_atomic(&self, path: &Path, data: &[u8]) -> Result<()> {
         let tmp = path.with_extension("dst-tmp");
         self.write_raw(&tmp, data)?;
@@ -200,7 +194,6 @@ impl FaultInjectFs {
         Ok(())
     }
 
-    /// Read bytes back, optionally simulating silent single-bit storage rot when `bitflip_pct > 0`.
     pub fn read_bytes(&self, path: &Path) -> Result<Vec<u8>> {
         let mut g = self
             .inner
@@ -222,7 +215,6 @@ impl FaultInjectFs {
         Ok(data)
     }
 
-    /// Return `true` if `path` currently exists in the simulated filesystem.
     #[must_use]
     pub fn exists(&self, path: &Path) -> bool {
         let g = self
@@ -232,7 +224,6 @@ impl FaultInjectFs {
         g.files.contains_key(&Self::norm_key(path))
     }
 
-    /// Remove `path` from the simulated filesystem if present.
     pub fn remove_file(&self, path: &Path) -> Result<()> {
         let mut g = self
             .inner
@@ -266,59 +257,5 @@ impl DataFsPort for FaultInjectFs {
 
     fn remove_file(&self, path: &Path) -> Result<()> {
         Self::remove_file(self, path)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::path::PathBuf;
-
-    #[test]
-    fn dst_atomic_write_never_exposes_torn_prefix_across_200_hostile_seeds() {
-        let target = PathBuf::from("/sim/state/policy.lkg.json");
-        let valid_v1 = br#"{"schema":1,"version":"v1","ok":true}"#;
-        let valid_v2 = br#"{"schema":1,"version":"v2","ok":true}"#;
-
-        for seed in 1..=200_u64 {
-            let fs = FaultInjectFs::new(FaultSchedule {
-                seed,
-                torn_write_pct: 40,
-                bitflip_pct: 0,
-                io_denied_pct: 20,
-            });
-            // Commit clean v1 baseline first
-            let clean_fs = FaultInjectFs::new(FaultSchedule::clean(seed));
-            assert!(clean_fs.write_atomic(&target, valid_v1).is_ok());
-
-            // Seed v1 into hostile FS, then attempt repeated atomic v2 updates
-            let _ = fs.write_atomic(&target, valid_v1);
-            for _ in 0..8 {
-                let _ = fs.write_atomic(&target, valid_v2);
-                if let Ok(bytes) = fs.read_bytes(&target) {
-                    assert!(
-                        bytes == valid_v1 || bytes == valid_v2,
-                        "seed={seed}: atomic target observed partial/corrupt write!"
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn dst_virtual_clock_and_bitflip_schedule_are_100_percent_deterministic() {
-        let clk = VirtualClock::new(1_700_000_000);
-        assert_eq!(clk.now_utc().timestamp(), 1_700_000_000);
-        clk.advance_secs(3600);
-        assert_eq!(clk.now_utc().timestamp(), 1_700_003_600);
-
-        let p = PathBuf::from("/sim/ledger.bin");
-        let run_once = |seed: u64| {
-            let fs = FaultInjectFs::new(FaultSchedule::hostile(seed));
-            let _ = fs.write_raw(&p, b"deterministic-payload-bytes-0123456789");
-            let r = fs.read_bytes(&p).ok();
-            (r, fs.stats())
-        };
-        assert_eq!(run_once(0xDEAD_BEEF), run_once(0xDEAD_BEEF));
     }
 }

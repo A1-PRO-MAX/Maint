@@ -42,7 +42,8 @@ fn is_subagent_primary_rule(item: &ReclaimCandidateItem) -> bool {
     item.rule_id == RULE_SESSION_SUBAGENT_COLD || item.rule_id.ends_with(".subagent_cold")
 }
 
-pub(crate) fn select_bounded_subagent_gc_candidates<'a>(
+#[doc(hidden)]
+pub fn select_bounded_subagent_gc_candidates<'a>(
     cands: &'a [ReclaimCandidateItem],
     policy: &Policy,
     eff_mode: &str,
@@ -138,7 +139,8 @@ pub(crate) fn select_bounded_subagent_gc_candidates<'a>(
     picked
 }
 
-pub(super) fn execute_subagent_gc_items(
+#[doc(hidden)]
+pub fn execute_subagent_gc_items(
     out_dir: &Path,
     main_dir: Option<&Path>,
     policy: &Policy,

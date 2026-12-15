@@ -5,7 +5,7 @@ use std::str::FromStr;
 
 /// Error or display exit signal produced by zero-dep table-driven CLI parsing.
 #[derive(Debug, Clone)]
-pub(crate) struct CliParseError {
+pub struct CliParseError {
     message: String,
     exit_zero: bool,
 }

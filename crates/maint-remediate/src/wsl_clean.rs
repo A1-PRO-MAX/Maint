@@ -387,21 +387,3 @@ pub fn run_wsl_safe_clean(
     }
     Ok(agg)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parse_wsl_clean_stdout_collects_actions_and_freed_totals() {
-        let sample = "\
-ACT|B3|/home/u/.cache/pip|10485760|CLEANED|cache pruned
-ACT|A10|/home/u/.vscode-server/bin/old|20971520|DRYRUN|stale vscode-server
-";
-        let rep = parse_wsl_clean_stdout("Ubuntu", sample);
-        assert_eq!(rep.distro, "Ubuntu");
-        assert_eq!(rep.actions.len(), 2);
-        assert!((rep.total_freed_mb - 10.0).abs() < 0.01);
-        assert_eq!(rep.actions[1].status, "DRYRUN");
-    }
-}

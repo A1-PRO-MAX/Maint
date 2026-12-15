@@ -6,6 +6,23 @@
 
 ## [Unreleased]
 
+## [3.18.0] - 2026-12-15
+
+### 100% 生产源码域纯洁化、裸机 `#![no_std]` 数据原语底座与 P0 缺陷清零
+- **P0 正确性与 CI 稳定性修复（`maint-primitives`、`maint-win32`、`maint-observe`、`.github/workflows/formal-and-dst.yml`）**：
+  - 修复 `crates/maint-observe/src/shared.rs` 在 Linux 目标下的未使用导入告警。
+  - 修复 `LockFreeRing::len()` 原子读序下溢缺陷：在 `maint-primitives` 中新增纯 `#![no_std]`、`#![forbid(unsafe_code)]` 的 `SpscRingCursor`（先读 `tail` 再读 `head` 并钳制于 `CAP`），并接入 `maint_win32::event_ring::LockFreeRing`。
+  - 修复远端 Kani 30 分钟超时阻塞（有界化 `kani_precondition_etag_cas_fail_closed`），并将 `.github/workflows/formal-and-dst.yml` 升级为 **3 分片并行 Kani 矩阵**（`primitives-and-data` / `governance-and-wire` / `dedup-and-plan9`）。
+- **裸机 `#![no_std]` + `alloc` 基础扩展（`maint-primitives`、`crates/maint-data-core`）**：
+  - 将 `crates/maint-primitives` 升级为 `#![no_std]` + `alloc`（提供纯安全零外部依赖 `no_std_math.rs`）。
+  - 抽离裸机 `#![no_std]`、`#![forbid(unsafe_code)]` 数据核心 `crates/maint-data-core`（含 `MFR1`+CRC32C 帧编解码、`UpcasterChain` 与面向 ZNS/FDP 的 `ObjectMetaV1` / `ReplicaTier::{R1Single, R2Dual}` 写入提示），4 大裸机核心 Crate 通过 `x86_64-unknown-none` 编译验证。
+- **100% 生产源码域物理纯洁化（全部 18 个生产 Crate 的 `src/` 与 `Cargo.toml` 零测试/零 Kani/零调试/零剖析代码）**：
+  - 新建 3 个严格非生产验证/剖析 Crate：`crates/maint-testkit`（Mocks + `FaultInjectFs` DST）、`crates/maint-prof`（DHAT/Chrome 剖析入口）与 `crates/maint-formal-proofs`（全部 Kani 形式化证明）。
+  - 为 `crates/maint-core` 正式启用 `#![forbid(unsafe_code)]`。
+  - 从全部生产 Crate `Cargo.toml` 彻底移除 `testing`/`alloc-prof`/`dhat-heap`/`trace-chrome` 特性，移除 `--self-test` / `self-test` / `doh selftest` 路由，并强化 `pe_audit.rs` 跨三大生产制品（`maint.exe`/`maintd-user.exe`/`maintd-sys.exe`）二进制污染扫描。
+  - 将全部 18 个生产 Crate `src/` 中 100% 内联 `#[cfg(test)]` 迁移至外部 `crates/*/tests/`（519/519 测试全通过，零用例丢失）。
+  - 新增永久门禁 `.ast-grep/rules/no-test-or-kani-in-prod-src.yml` 与 `maint-dev compat gate`（`ProdSourcePurity` 维度），彻底杜绝回潮。
+
 ## [3.17.0] - 2026-12-15
 
 ### 裸机 `#![no_std]` 全域 MCP 原生 OS 内核底座（`maint-governance-core` + `mcp-kernel-wire`）与 25 项 Kani 证明

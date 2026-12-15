@@ -214,37 +214,3 @@ impl TzSwitchStabilizer {
         TzSwitchDecision::Commit(exit.clone())
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parse_geoip_and_stabilizer_circuit_breaker() {
-        let parsed = parse_geoip_json(
-            br#"{"status":"success","query":"1.2.3.4","timezone":"Asia/Tokyo","countryCode":"jp"}"#,
-        );
-        assert_eq!(
-            parsed,
-            Some(ExitInfo {
-                ip: "1.2.3.4".to_owned(),
-                iana: "Asia/Tokyo".to_owned(),
-                country_code: Some("JP".to_owned()),
-            })
-        );
-        assert_eq!(dedup_semicolon_list("a; b ;a;;c"), "a;b;c");
-
-        let mut stab = TzSwitchStabilizer::new(10, 2, 2, 120, 60);
-        let jp = ExitInfo {
-            ip: "1.1.1.1".to_owned(),
-            iana: "Asia/Tokyo".to_owned(),
-            country_code: Some("JP".to_owned()),
-        };
-        assert!(matches!(
-            stab.observe(100, &jp),
-            TzSwitchDecision::Stabilizing { hits: 1, .. }
-        ));
-        assert_eq!(stab.observe(115, &jp), TzSwitchDecision::Commit(jp.clone()));
-        assert_eq!(stab.observe(120, &jp), TzSwitchDecision::SameAsActive);
-    }
-}

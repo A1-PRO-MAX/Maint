@@ -81,22 +81,3 @@ fn emit_win_event_raw(source_name: &str, ev_type: u16, msg: &str) {
         record_win_event_write();
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use windows_sys::Win32::System::EventLog::{
-        EVENTLOG_ERROR_TYPE, EVENTLOG_INFORMATION_TYPE, EVENTLOG_WARNING_TYPE,
-    };
-
-    #[test]
-    fn disabled_win_event_log_noops_and_type_mapping_matches() {
-        let cfg = WinEventLogCfg::default();
-        assert!(!cfg.enabled);
-        maybe_emit_win_event(&cfg, "unit", "ev", LogLevel::Error, "op-1", "boom");
-        assert_eq!(event_log_type(LogLevel::Error), EVENTLOG_ERROR_TYPE);
-        assert_eq!(event_log_type(LogLevel::Fatal), EVENTLOG_ERROR_TYPE);
-        assert_eq!(event_log_type(LogLevel::Warn), EVENTLOG_WARNING_TYPE);
-        assert_eq!(event_log_type(LogLevel::Info), EVENTLOG_INFORMATION_TYPE);
-    }
-}

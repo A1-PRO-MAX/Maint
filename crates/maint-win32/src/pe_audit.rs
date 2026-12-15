@@ -17,9 +17,9 @@ pub struct PeAuditInfo {
 }
 
 impl PeAuditInfo {
-    #[cfg(test)]
+    #[doc(hidden)]
     #[must_use]
-    const fn is_clean_stripped(&self) -> bool {
+    pub const fn is_clean_stripped(&self) -> bool {
         self.is_pe32_plus
             && self.pointer_to_symbol_table == 0
             && self.number_of_symbols == 0
@@ -152,7 +152,8 @@ fn rva_to_file_offset(bytes: &[u8], pe: usize, rva: u32) -> Option<usize> {
     None
 }
 
-fn verify_debug_directory_clean(bytes: &[u8], info: PeAuditInfo, label: &str) -> Result<()> {
+#[doc(hidden)]
+pub fn verify_debug_directory_clean(bytes: &[u8], info: PeAuditInfo, label: &str) -> Result<()> {
     const ENTRY_LEN: usize = 28;
     if info.debug_rva == 0 && info.debug_size == 0 {
         return Ok(());
@@ -222,7 +223,8 @@ fn verify_debug_directory_clean(bytes: &[u8], info: PeAuditInfo, label: &str) ->
     Ok(())
 }
 
-fn verify_pe_sections_clean(bytes: &[u8], label: &str) -> Result<()> {
+#[doc(hidden)]
+pub fn verify_pe_sections_clean(bytes: &[u8], label: &str) -> Result<()> {
     let pe = i32::from_le_bytes([bytes[0x3C], bytes[0x3D], bytes[0x3E], bytes[0x3F]]) as usize;
     let num_sections = u16::from_le_bytes([bytes[pe + 6], bytes[pe + 7]]) as usize;
     let opt_hdr_size = u16::from_le_bytes([bytes[pe + 20], bytes[pe + 21]]) as usize;
@@ -347,11 +349,15 @@ const M_FAKE_FS: &[u8] = &xor_encode(b"FakeFileSystem");
 const M_FAKE_REG: &[u8] = &xor_encode(b"FakeRegistry");
 const M_FIXED_CLOCK: &[u8] = &xor_encode(b"FixedClockPort");
 const M_VEC_SINK: &[u8] = &xor_encode(b"VecStreamSink");
+const M_FAULT_INJECT_FS: &[u8] = &xor_encode(b"FaultInjectFs");
+const M_VIRTUAL_CLOCK: &[u8] = &xor_encode(b"VirtualClock");
+const M_SIM_RNG: &[u8] = &xor_encode(b"SimRng");
 const M_SELF_TEST: &[u8] = &xor_encode(b"--self-test");
 const M_MOCK_STATE: &[u8] = &xor_encode(b"mock_state");
 const M_DHAT_PROF: &[u8] = &xor_encode(b"MAINT_DHAT_OUT");
 const M_DHAT_JSON: &[u8] = &xor_encode(b"dhat-heap.json");
 const M_TRACE_CHROME: &[u8] = &xor_encode(b"MAINT_TRACE_OUT");
+const M_TRACE_CHROME_JSON: &[u8] = &xor_encode(b"trace-chrome.json");
 
 /// Inspect raw PE bytes and reject leaked `testing` harness/mock/self-test markers.
 /// Needles are XOR-encoded at compile time so LLVM/LLD literal pooling cannot emit contiguous marker bytes in `.rdata`.
@@ -362,11 +368,16 @@ pub fn inspect_prod_pe_markers(bytes: &[u8], label: &str, is_daemon: bool) -> Re
         M_FAKE_REG,
         M_FIXED_CLOCK,
         M_VEC_SINK,
+        M_FAULT_INJECT_FS,
+        M_VIRTUAL_CLOCK,
+        M_SIM_RNG,
+        M_SELF_TEST,
         M_DHAT_PROF,
         M_DHAT_JSON,
         M_TRACE_CHROME,
+        M_TRACE_CHROME_JSON,
     ];
-    const DAEMON_MARKERS: &[&[u8]] = &[M_SELF_TEST, M_MOCK_STATE];
+    const DAEMON_MARKERS: &[&[u8]] = &[M_MOCK_STATE];
 
     for &masked in COMMON_MARKERS {
         if contains_xor_marker(bytes, masked) {
@@ -466,107 +477,4 @@ pub fn read_pe_file_version(path: &Path) -> Option<String> {
 
     query_ver_string(&buf, r"\StringFileInfo\040904b0\FileVersion")
         .or_else(|| query_ver_string(&buf, r"\StringFileInfo\040904E4\FileVersion"))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn synthetic_clean_pe32_plus() -> Vec<u8> {
-        let mut buf = vec![0u8; 512];
-        buf[0] = b'M';
-        buf[1] = b'Z';
-        let pe = 0x80usize;
-        buf[0x3C..0x40].copy_from_slice(&(pe as u32).to_le_bytes());
-        buf[pe..pe + 4].copy_from_slice(b"PE\0\0");
-        buf[pe + 20..pe + 22].copy_from_slice(&240u16.to_le_bytes()); // SizeOfOptionalHeader
-        buf[pe + 24..pe + 26].copy_from_slice(&0x020Bu16.to_le_bytes());
-        buf[pe + 24 + 108..pe + 24 + 112].copy_from_slice(&16u32.to_le_bytes()); // NumberOfRvaAndSizes
-        buf
-    }
-
-    #[test]
-    fn pe_audit_accepts_clean_pe32_plus_and_rejects_debug_or_symbols() {
-        let clean = synthetic_clean_pe32_plus();
-        let info = inspect_pe_bytes(&clean, "clean.exe");
-        assert!(info.is_ok());
-        assert!(info.is_ok_and(|v| v.is_clean_stripped()));
-
-        let mut with_dbg = clean.clone();
-        let pe = 0x80usize;
-        with_dbg[pe + 24 + 164..pe + 24 + 168].copy_from_slice(&28u32.to_le_bytes());
-        let dbg_info = inspect_pe_bytes(&with_dbg, "dbg.exe");
-        assert!(dbg_info.is_ok());
-        assert!(!dbg_info.map_or(true, |v| v.is_clean_stripped()));
-
-        let mut with_sym = clean;
-        with_sym[pe + 16..pe + 20].copy_from_slice(&5u32.to_le_bytes());
-        let sym_info = inspect_pe_bytes(&with_sym, "sym.exe");
-        assert!(sym_info.is_ok());
-        assert!(!sym_info.map_or(true, |v| v.is_clean_stripped()));
-
-        // Structural MSVC DebugDirectory tags (REPRO=16, EX_DLLCHARACTERISTICS=20) are allowed,
-        // whereas CodeView (2) must always be rejected.
-        let mut pe_sec = synthetic_clean_pe32_plus();
-        pe_sec.resize(1024, 0);
-        pe_sec[pe + 6..pe + 8].copy_from_slice(&1u16.to_le_bytes()); // NumberOfSections = 1
-        pe_sec[pe + 20..pe + 22].copy_from_slice(&240u16.to_le_bytes()); // SizeOfOptionalHeader
-        let sec = pe + 24 + 240;
-        pe_sec[sec + 8..sec + 12].copy_from_slice(&0x200u32.to_le_bytes()); // VirtualSize
-        pe_sec[sec + 12..sec + 16].copy_from_slice(&0x1000u32.to_le_bytes()); // VirtualAddress
-        pe_sec[sec + 16..sec + 20].copy_from_slice(&0x200u32.to_le_bytes()); // SizeOfRawData
-        pe_sec[sec + 20..sec + 24].copy_from_slice(&0x200u32.to_le_bytes()); // PointerToRawData
-        pe_sec[pe + 24 + 160..pe + 24 + 164].copy_from_slice(&0x1000u32.to_le_bytes());
-        pe_sec[pe + 24 + 164..pe + 24 + 168].copy_from_slice(&56u32.to_le_bytes());
-        pe_sec[0x200 + 12..0x200 + 16].copy_from_slice(&16u32.to_le_bytes()); // REPRO
-        pe_sec[0x200 + 28 + 12..0x200 + 28 + 16].copy_from_slice(&20u32.to_le_bytes()); // EX_DLLCHARACTERISTICS
-        let sec_info = inspect_pe_bytes(&pe_sec, "msvc.exe");
-        assert!(
-            sec_info
-                .and_then(|v| verify_debug_directory_clean(&pe_sec, v, "msvc.exe"))
-                .is_ok()
-        );
-        pe_sec[0x200 + 28 + 12..0x200 + 28 + 16].copy_from_slice(&2u32.to_le_bytes()); // CODEVIEW
-        let cv_info = inspect_pe_bytes(&pe_sec, "cv.exe");
-        assert!(
-            cv_info
-                .and_then(|v| verify_debug_directory_clean(&pe_sec, v, "cv.exe"))
-                .is_err()
-        );
-
-        // DWARF `.debug_info` section must always be rejected even when DebugDirectory is empty.
-        let mut dwarf_pe = synthetic_clean_pe32_plus();
-        dwarf_pe.resize(1024, 0);
-        dwarf_pe[pe + 6..pe + 8].copy_from_slice(&1u16.to_le_bytes());
-        let d_sec = pe + 24 + 240;
-        dwarf_pe[d_sec..d_sec + 8].copy_from_slice(b".debug_i");
-        assert!(verify_pe_sections_clean(&dwarf_pe, "dwarf.exe").is_err());
-    }
-
-    #[test]
-    fn read_pe_file_version_reads_system_binary_without_executing() {
-        let cmd_exe = Path::new(r"C:\Windows\System32\cmd.exe");
-        if cmd_exe.is_file() {
-            let ver = read_pe_file_version(cmd_exe);
-            assert!(ver.is_some(), "expected FileVersion on cmd.exe");
-        }
-    }
-
-    #[test]
-    fn prod_pe_marker_scan_detects_leaked_testing_and_daemon_flags() {
-        let mut clean = synthetic_clean_pe32_plus();
-        assert!(inspect_prod_pe_markers(&clean, "maint.exe", false).is_ok());
-        assert!(inspect_prod_pe_markers(&clean, "maintd-sys.exe", true).is_ok());
-
-        clean.extend_from_slice(b"pal::");
-        clean.extend_from_slice(b"testing");
-        assert!(inspect_prod_pe_markers(&clean, "maint.exe", false).is_err());
-
-        let mut daemon_pe = synthetic_clean_pe32_plus();
-        daemon_pe.extend_from_slice(b"--self");
-        daemon_pe.extend_from_slice(b"-test");
-        // Allowed inside `maint.exe` (probe strings), strictly banned inside daemons.
-        assert!(inspect_prod_pe_markers(&daemon_pe, "maint.exe", false).is_ok());
-        assert!(inspect_prod_pe_markers(&daemon_pe, "maintd-sys.exe", true).is_err());
-    }
 }

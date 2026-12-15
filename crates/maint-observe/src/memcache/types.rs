@@ -128,7 +128,8 @@ impl IsoZ20 {
 // ALLOW_REASON: shared runtime-trend fields populated by trend_io even when memcache-report formatting is disabled in minimal daemons.
 #[cfg_attr(not(feature = "memcache-report"), allow(dead_code))]
 #[derive(Debug, Clone)]
-pub(crate) struct TrendPt {
+#[doc(hidden)]
+pub struct TrendPt {
     pub(crate) regime: std::borrow::Cow<'static, str>,
     pub(crate) ts: IsoZ20,
     pub(crate) top3: Box<[Box<str>]>,
@@ -147,25 +148,6 @@ pub(crate) struct TrendPt {
     pub(crate) soft_hit_pct: OptF32,
     pub(crate) soft_boot_pct: OptF32,
     pub(crate) flags: TrendFlags,
-}
-
-#[cfg(test)]
-mod layout_tests {
-    use super::{McSpikeRecord, TrendPt};
-
-    #[test]
-    fn trend_pt_and_spike_record_respect_compact_layout_budgets() {
-        assert!(
-            std::mem::size_of::<TrendPt>() <= 144,
-            "TrendPt regressed to {} bytes",
-            std::mem::size_of::<TrendPt>()
-        );
-        assert!(
-            std::mem::size_of::<McSpikeRecord>() <= 216,
-            "McSpikeRecord regressed to {} bytes",
-            std::mem::size_of::<McSpikeRecord>()
-        );
-    }
 }
 
 #[cfg(feature = "memcache-report")]
