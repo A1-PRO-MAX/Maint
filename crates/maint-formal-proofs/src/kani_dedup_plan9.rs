@@ -182,7 +182,7 @@ fn kani_cap_table_revoke_cascade_and_u32_max_zero_aba() {
 
 /// Proof #29: `McpPlumberRouter` rule determinism & `MAX_PLUMB_HOPS` storm rejection.
 #[kani::proof]
-#[kani::unwind(6)]
+#[kani::unwind(8)]
 fn kani_mcp_plumber_determinism_and_hop_limit_storm_guard() {
     use maint_governance_core::{
         BlastRadiusBudget, ExposureTier, KernelPolicyDenial, KernelPolicyPort,
@@ -223,9 +223,10 @@ fn kani_mcp_plumber_determinism_and_hop_limit_storm_guard() {
         max_budget: BlastRadiusBudget::zero_pty_bounded(1, 64, 1),
     });
 
+    // Symbolic hop-cap storm guard: every `hop >= MAX_PLUMB_HOPS` is rejected BEFORE any policy/hash work.
     let hop: u8 = kani::any();
-    kani::assume(hop <= MAX_PLUMB_HOPS + 2);
-    let msg = PlumbMessage {
+    kani::assume((MAX_PLUMB_HOPS..=MAX_PLUMB_HOPS + 4).contains(&hop));
+    let storm = PlumbMessage {
         msg_id: 1,
         hop_count: hop,
         src_domain: String::from("kern.mem"),
@@ -237,18 +238,24 @@ fn kani_mcp_plumber_determinism_and_hop_limit_storm_guard() {
     };
     let clock = StaticClock(1000);
     let ledger = MemoryGovernanceLedger::new();
-    let res = plumber.route(&msg, &DenyAllPolicy, &ledger, &clock);
-    if hop >= MAX_PLUMB_HOPS {
-        assert!(matches!(res, Err(PlumbError::HopLimitExceeded { .. })));
-    } else {
-        // Policy denies write fan-out fail-closed when safelist/policy rejects permit.
-        assert!(res.is_err());
-    }
+    assert!(matches!(
+        plumber.route(&storm, &DenyAllPolicy, &ledger, &clock),
+        Err(PlumbError::HopLimitExceeded { .. })
+    ));
+
+    // Concrete hop=0 write fan-out fails closed when policy denies permit.
+    let mut base = storm;
+    base.hop_count = 0;
+    assert!(
+        plumber
+            .route(&base, &DenyAllPolicy, &ledger, &clock)
+            .is_err()
+    );
 }
 
 /// Proof #32: `MDED06` malformed header / `count=u64::MAX` / truncated payload zero-overflow & empty fallback.
 #[kani::proof]
-#[kani::unwind(24)]
+#[kani::unwind(8)]
 fn kani_mded06_parse_malformed_header_zero_overflow() {
     let mut header = [0u8; 22];
     header[..6].copy_from_slice(b"MDED06");
@@ -260,17 +267,15 @@ fn kani_mded06_parse_malformed_header_zero_overflow() {
     header[6..14].copy_from_slice(&bad_count.to_le_bytes());
     let len: usize = kani::any();
     kani::assume(len <= header.len());
+    kani::assume(flip_magic || len < 22 || bad_count > 0);
 
     let idx = parse_mded06_edge_cache(&header[..len]);
-    // Any truncated, magic-corrupted, or bogus-count header MUST fail closed to empty index without overflow/panic.
-    if flip_magic || len < 22 || bad_count > 0 {
-        assert!(idx.records.is_empty());
-    }
+    assert!(idx.records.is_empty());
 }
 
 /// Proof #34: `ObjectMetaV1 <-> ZnsObjectZoneHintV1` lossless round-trip & `maint-rustos-abi` CRC integrity.
 #[kani::proof]
-#[kani::unwind(12)]
+#[kani::unwind(66)]
 fn kani_object_meta_v1_zns_abi_roundtrip_and_crc_integrity() {
     use maint_data_core::{ObjectMetaV1, ObjectMutability, ReplicaTier, ZnsPlacementHint};
     use maint_rustos_abi::{

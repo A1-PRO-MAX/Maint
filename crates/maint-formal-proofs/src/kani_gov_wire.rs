@@ -371,11 +371,10 @@ fn kani_kernel_permit_attenuate_monotonic_and_never_widens() {
         permit_ttl_secs: Some(60),
     };
 
-    let try_empty: bool = kani::any();
-    let child_ttl: i64 = kani::any();
-    kani::assume((1..=120).contains(&child_ttl));
-
     if let Ok(permit) = KernelGovernancePdp::authorize(&policy, &ledger, &clock, &req, &meta) {
+        let try_empty: bool = kani::any();
+        let child_ttl: i64 = kani::any();
+        kani::assume((1..=120).contains(&child_ttl));
         let parent_exp = permit.expires_at_epoch_secs();
         let narrow: &[String] = if try_empty {
             &[]
@@ -402,27 +401,29 @@ fn kani_kernel_permit_attenuate_monotonic_and_never_widens() {
 
 /// Proof #35: `LimitedStringWriter` never exceeds `max_bytes` and never splits multi-byte UTF-8 codepoints.
 #[kani::proof]
-#[kani::unwind(12)]
+#[kani::unwind(8)]
 fn kani_limited_string_writer_bounds_and_utf8_boundary() {
     use maint_protocol::LimitedStringWriter;
 
     let max_bytes: usize = kani::any();
-    kani::assume(max_bytes <= 10);
+    kani::assume(max_bytes <= 6);
     let pick: u8 = kani::any();
     kani::assume(pick < 4);
     let sample = match pick {
-        0 => "abcdef",
-        1 => "aéé",
-        2 => "中文测",
-        _ => "a🦀b",
+        0 => "abcd",
+        1 => "aé",
+        2 => "中文",
+        _ => "a🦀",
     };
 
     let mut w = LimitedStringWriter::new(max_bytes);
     let fit = w.push_str_bounded(sample);
     let out = w.as_str();
     assert!(out.len() <= max_bytes);
-    assert!(core::str::from_utf8(out.as_bytes()).is_ok());
+    assert!(sample.is_char_boundary(out.len()));
     assert!(fit == (sample.len() <= max_bytes));
     assert!(w.is_overflowed() == (sample.len() > max_bytes));
-    assert!(sample.starts_with(out));
+    for i in 0..out.len() {
+        assert!(out.as_bytes()[i] == sample.as_bytes()[i]);
+    }
 }

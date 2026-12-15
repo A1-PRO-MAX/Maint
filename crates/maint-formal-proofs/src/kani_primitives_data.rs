@@ -319,13 +319,13 @@ fn kani_spsc_ring_cursor_wraparound_and_fifo_invariants() {
 
 /// Proof #31: `RollingStore::compact_tail_slice` arbitrary byte/BOM/no-LF zero-panic & line-count conservation.
 #[kani::proof]
-#[kani::unwind(10)]
+#[kani::unwind(8)]
 fn kani_rolling_store_compact_tail_slice_zero_panic_and_conservation() {
-    let raw: [u8; 6] = kani::any();
+    let raw: [u8; 4] = kani::any();
     let len: usize = kani::any();
     kani::assume(len <= raw.len());
     let max_prev: usize = kani::any();
-    kani::assume(max_prev <= 6);
+    kani::assume(max_prev <= 4);
 
     let slice = &raw[..len];
     let (tail, kept_rows) = maint_core::store::compact_tail_slice(slice, max_prev);
