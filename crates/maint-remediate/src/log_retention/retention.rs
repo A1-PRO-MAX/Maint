@@ -258,6 +258,7 @@ pub fn invoke_maint_log_retention(
             * 86_400;
         let max_cap_bytes = (lc.max_total_storage_mb * 1_048_576.0) as u64;
         let mut all_stored: Vec<(bool, std::time::SystemTime, u64, PathBuf)> = Vec::new();
+        let mut expired_candidates: Vec<(PathBuf, u64)> = Vec::new();
         let mut cur_sum = 0u64;
         for d in [&log_dir, &arch_sub_dir, &rep_dir] {
             let Ok(rd) = std::fs::read_dir(d) else {
@@ -285,10 +286,7 @@ pub fn invoke_maint_log_retention(
                             age_secs > rec_gz_secs
                         };
                         if expired {
-                            if std::fs::remove_file(&p).is_ok() {
-                                reclaimed += 1;
-                                saved_bytes += len;
-                            }
+                            expired_candidates.push((p, len));
                             continue;
                         }
                     }
@@ -299,16 +297,58 @@ pub fn invoke_maint_log_retention(
                 }
             }
         }
+        let mut delete_plan: Vec<(PathBuf, u64)> = expired_candidates;
         if cur_sum > max_cap_bytes {
             all_stored.sort_by_key(|a| (a.0, a.1));
             for (_, _, len, p) in all_stored {
                 if cur_sum <= max_cap_bytes {
                     break;
                 }
-                if std::fs::remove_file(&p).is_ok() {
-                    cur_sum = cur_sum.saturating_sub(len);
-                    reclaimed += 1;
-                    saved_bytes += len;
+                cur_sum = cur_sum.saturating_sub(len);
+                delete_plan.push((p, len));
+            }
+        }
+        if !delete_plan.is_empty() {
+            let pol = maint_core::global_policy_pool()
+                .snapshot_for(main_dir)
+                .map(|s| (*s.policy).clone())
+                .unwrap_or_default();
+            let op_id = maint_core::new_op_id("lret");
+            let targets: Vec<PathBuf> = delete_plan.iter().map(|(p, _)| p.clone()).collect();
+            let exec_ctx = maint_core::ExecutionContext::enter(
+                None,
+                None,
+                None,
+                maint_core::ExposurePolicy {
+                    tier: maint_core::ExposureTier::T1Reversible,
+                    dry_run: false,
+                    approve: true,
+                    ..Default::default()
+                },
+                None,
+            );
+            if maint_governance::GovernanceKernel::authorize_and_consume(
+                &exec_ctx,
+                &pol,
+                log_dir.parent(),
+                &maint_governance::GovernanceRequest {
+                    op_id: &op_id,
+                    action_name: "logs.retention_delete_archives",
+                    required_tier: maint_core::ExposureTier::T1Reversible,
+                    dry_run: false,
+                    approve: true,
+                    target_paths: &targets,
+                    requires_safelist: false,
+                    requires_delete_tree_guard: false,
+                },
+            )
+            .is_ok()
+            {
+                for (p, len) in delete_plan {
+                    if std::fs::remove_file(&p).is_ok() {
+                        reclaimed += 1;
+                        saved_bytes += len;
+                    }
                 }
             }
         }

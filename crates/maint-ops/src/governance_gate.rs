@@ -56,19 +56,53 @@ pub fn authorize_ops_mutation_with_policy(
     requires_safelist: bool,
 ) -> Result<ConsumedPermitReceipt> {
     let op_id = maint_core::new_op_id("ops");
+    let target_uris: Vec<String> = target_paths
+        .iter()
+        .map(|p| format!("maint-path://{}", p.display()))
+        .collect();
+    let meta = maint_governance::OcapAuthorizationMeta {
+        principal: maint_governance::PrincipalContext {
+            principal_id: "maint-ops".to_owned(),
+            kind: maint_governance::PrincipalKind::AiAgentMcp,
+            ..Default::default()
+        },
+        target_uris: &target_uris,
+        ..Default::default()
+    };
     let req = GovernanceRequest {
         op_id: &op_id,
         action_name,
         required_tier,
         dry_run: false,
         approve,
-        target_paths,
+        target_paths: if requires_safelist { target_paths } else { &[] },
         requires_safelist,
         requires_delete_tree_guard: false,
     };
-    if let Some(ctx) = ctx_opt {
-        GovernanceKernel::authorize_and_consume(ctx, policy, out_dir, &req)
+    let ledger_path = out_dir.map(maint_governance::governance_decisions_path);
+    let permit = if let Some(ctx) = ctx_opt {
+        GovernanceKernel::authorize_ocap_port(ctx, policy, ledger_path.as_deref(), &req, &meta)?
     } else {
-        GovernanceKernel::authorize_standalone_and_consume(policy, out_dir, &req)
-    }
+        let trace_ctx = maint_core::current_trace_context();
+        let entered = ExecutionContext::enter(
+            trace_ctx.trace_id.as_deref(),
+            Some(op_id.as_str()),
+            None,
+            maint_core::ExposurePolicy {
+                tier: required_tier,
+                dry_run: false,
+                approve,
+                ..Default::default()
+            },
+            None,
+        );
+        GovernanceKernel::authorize_ocap_port(
+            &entered,
+            policy,
+            ledger_path.as_deref(),
+            &req,
+            &meta,
+        )?
+    };
+    permit.consume_once(action_name)
 }

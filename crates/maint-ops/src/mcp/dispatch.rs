@@ -832,7 +832,7 @@ fn dispatch_tool_call_inner(
                     let plan_path = a.plan_path.as_deref().ok_or_else(|| {
                         DispatchErr::Protocol(-32602, "missing planPath".to_owned())
                     })?;
-                    let dry_run = a.dry_run.unwrap_or(false);
+                    let dry_run = a.dry_run.unwrap_or(ctx.default_dry_run);
                     #[cfg(windows)]
                     {
                         Ok(rollback_plan_file(Path::new(plan_path), out_dir, dry_run)?)
@@ -921,7 +921,11 @@ fn dispatch_tool_call_inner(
         "maint_storage_policy" => handle_maint_storage_policy(args, main_dir, ctx.default_dry_run),
         "maint_control_plane" => {
             if let Some(sub) = action.strip_prefix("config.") {
-                if !ctx.expose_mutations && matches!(sub, "set" | "patch" | "reset_overlay") {
+                let doctor_fix =
+                    sub == "doctor" && args.get("fix").and_then(Value::as_bool).unwrap_or(false);
+                if !ctx.expose_mutations
+                    && (matches!(sub, "set" | "patch" | "reset_overlay") || doctor_fix)
+                {
                     return Err(DispatchErr::Protocol(
                         -32601,
                         "mutating `maint_control_plane(config.*)` actions are disabled (expose_mutation_tools=false)"

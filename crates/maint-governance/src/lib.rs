@@ -20,7 +20,10 @@ pub use merkle::{
     hash_leaf, hash_node, hash32_to_hex, merkle_root_from_leaves, verify_inclusion_proof,
 };
 pub use permit::{
-    ConsumedPermitReceipt, FILE_GOVERNANCE_DECISIONS_JSONL, GENESIS_HASH, GovernanceChainAudit,
-    GovernanceDecisionReceipt, GovernanceKernel, GovernancePermit, GovernanceRequest,
-    compute_governance_merkle_head, governance_decisions_path, verify_governance_ledger_chain,
+    BlastRadiusBudget, ConsumedPermitReceipt, FILE_GOVERNANCE_DECISIONS_JSONL, GENESIS_HASH,
+    GovernanceChainAudit, GovernanceDecisionReceipt, GovernanceKernel, GovernancePermit,
+    GovernanceRequest, IdempotencyLedger, IdempotencyLookup, MAX_DELEGATION_DEPTH,
+    OcapAuthorizationMeta, PrincipalContext, PrincipalKind, canonical_args_sha256,
+    check_precondition_etag_matches, compute_governance_merkle_head, governance_decisions_path,
+    verify_governance_ledger_chain,
 };

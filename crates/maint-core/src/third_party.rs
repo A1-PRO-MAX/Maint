@@ -101,7 +101,13 @@ fn binary_leaf_lower(raw_cmd: &str) -> String {
         .to_ascii_lowercase()
 }
 
-fn validate_no_shell_injection(context: &str, cmd: &str, args: &str, work_dir: &str) -> Result<()> {
+/// Fail-closed shell-injection & interpreter-trampoline guard shared across Admin and User scopes.
+pub fn validate_no_shell_injection(
+    context: &str,
+    cmd: &str,
+    args: &str,
+    work_dir: &str,
+) -> Result<()> {
     let clean_cmd = cmd.trim();
     if clean_cmd.is_empty() {
         return Err(MaintError::InvalidConfig(format!(

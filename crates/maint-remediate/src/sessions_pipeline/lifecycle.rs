@@ -426,7 +426,7 @@ pub fn run_session_lifecycle_tick(
     let eff_sg_mode = resolve_effective_subagent_gc_mode(sg, opts.subagent_gc_mode_override);
     let want_subagent_gc =
         eff_sg_mode != "off" && (sg.enabled || opts.subagent_gc_mode_override.is_some());
-    let effective_dry_run = opts.dry_run || !opts.approve;
+    let effective_dry_run = opts.dry_run || !opts.approve || eff_mode == "audit";
     if opts.lifecycle_auto
         && !lc.enabled
         && !sg.enabled

@@ -513,6 +513,19 @@ pub fn run_tasks_uninstall_with_opts(
         include_elevated,
         include_digest_task,
     );
+    if !dry_run {
+        let out_dir = resolve_out_dir_from_home(main_dir, None);
+        let _receipt = crate::governance_gate::authorize_ops_mutation_with_policy(
+            None,
+            policy,
+            Some(&out_dir),
+            "tasks.uninstall",
+            maint_core::ExposureTier::T2Elevated,
+            true,
+            &[],
+            false,
+        )?;
+    }
     let mut registered = Vec::new();
     let mut skipped = Vec::new();
     let mut errors = Vec::new();
@@ -659,6 +672,25 @@ pub fn run_task_register_scoped(
         });
     }
 
+    let target_cfg_path = if user_scope {
+        OutPaths::new(&out_dir).third_party_extensions()
+    } else {
+        maint_core::HomePaths::new(main_dir).policy_local()
+    };
+    let _receipt = crate::governance_gate::authorize_ops_mutation_with_policy(
+        None,
+        policy,
+        Some(&out_dir),
+        "tasks.register",
+        if user_scope {
+            maint_core::ExposureTier::T1Reversible
+        } else {
+            maint_core::ExposureTier::T2Elevated
+        },
+        true,
+        std::slice::from_ref(&target_cfg_path),
+        false,
+    )?;
     let xml = build_task_xml(&win_spec);
     register_task_xml(&win_spec.task_path, &xml)?;
     if !spec.enabled {
@@ -792,6 +824,25 @@ pub fn run_task_unregister_scoped(
         });
     }
 
+    let target_cfg_path = if user_scope {
+        OutPaths::new(&out_dir).third_party_extensions()
+    } else {
+        maint_core::HomePaths::new(main_dir).policy_local()
+    };
+    let _receipt = crate::governance_gate::authorize_ops_mutation_with_policy(
+        None,
+        policy,
+        Some(&out_dir),
+        "tasks.unregister",
+        if user_scope {
+            maint_core::ExposureTier::T1Reversible
+        } else {
+            maint_core::ExposureTier::T2Elevated
+        },
+        true,
+        std::slice::from_ref(&target_cfg_path),
+        false,
+    )?;
     let mut registered = Vec::new();
     let mut skipped = Vec::new();
     match delete_scheduled_task(&task_path) {
@@ -958,6 +1009,25 @@ pub fn run_task_control(
         });
     }
 
+    let _receipt = crate::governance_gate::authorize_ops_mutation_with_policy(
+        None,
+        policy,
+        Some(&_out_dir),
+        match op {
+            TaskControlOp::Run => "tasks.run",
+            TaskControlOp::Stop => "tasks.stop",
+            TaskControlOp::Enable => "tasks.enable",
+            TaskControlOp::Disable => "tasks.disable",
+        },
+        if requires_admin {
+            maint_core::ExposureTier::T2Elevated
+        } else {
+            maint_core::ExposureTier::T1Reversible
+        },
+        true,
+        &[],
+        false,
+    )?;
     match op {
         TaskControlOp::Run => run_scheduled_task(&task_path)?,
         TaskControlOp::Stop => stop_scheduled_task(&task_path)?,
@@ -1105,12 +1175,12 @@ mod tests {
             id: "ext_probe".to_owned(),
             task_path: r"\Ext-Probe".to_owned(),
             description: "Optional user probe".to_owned(),
-            target_binary: r"C:\Tools\python.exe".to_owned(),
-            arguments: r"probe.py".to_owned(),
+            target_binary: r"C:\Tools\ext-probe.exe".to_owned(),
+            arguments: "--check".to_owned(),
             trigger_kind: "interval".to_owned(),
             repetition_interval_iso: Some("PT10M".to_owned()),
             optional: true,
-            owner: "qq-agent-stack".to_owned(),
+            owner: "agent-stack".to_owned(),
             ..Default::default()
         };
         let user_rep = run_task_register_scoped(
@@ -1125,8 +1195,31 @@ mod tests {
         assert!(user_rep.is_ok());
         if let Ok(rep) = user_rep {
             assert!(rep.tasks[0].optional);
-            assert_eq!(rep.tasks[0].owner, "qq-agent-stack");
+            assert_eq!(rep.tasks[0].owner, "agent-stack");
         }
+
+        // Script interpreter trampolines (`python.exe`) must be rejected under hardened blocklist
+        let bad_interp = ScheduledTaskTemplateSpec {
+            id: "bad_interp".to_owned(),
+            task_path: r"\Ext-Interp".to_owned(),
+            target_binary: r"C:\Tools\python.exe".to_owned(),
+            arguments: "probe.py".to_owned(),
+            trigger_kind: "interval".to_owned(),
+            repetition_interval_iso: Some("PT10M".to_owned()),
+            ..Default::default()
+        };
+        assert!(
+            run_task_register_scoped(
+                Path::new(r"C:\MaintHome"),
+                None,
+                &pol,
+                bad_interp,
+                false,
+                true,
+                true,
+            )
+            .is_err()
+        );
 
         let unsafe_elev = ScheduledTaskTemplateSpec {
             id: "bad_elev".to_owned(),

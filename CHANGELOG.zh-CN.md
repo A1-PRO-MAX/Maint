@@ -6,6 +6,20 @@
 
 ## [Unreleased]
 
+## [3.16.0] - 2026-12-15
+
+### AI Agent 原生 OCap 治理内核 v2、写路径全量持证闭环与 Zero-PTY 纯净化
+- **OCap 治理内核 v2（`maint-governance`、`maint-ops`、`maint-remediate`）**：
+  - 升级 `GovernanceKernel::authorize_ocap_port`，引入 `PrincipalContext`（`HumanCli`/`AiAgentMcp`/`DaemonUser`/`DaemonSys`/`KernelService`）、定量爆炸半径预算 `BlastRadiusBudget`、单调衰减线性令牌 `GovernancePermit::attenuate`、防 TOCTOU 参数摘要绑定（`canonical_args_sha256` + `consume_for_execution`）、乐观并发 `precondition_etag`（CAS）及有界 `IdempotencyLedger`。
+  - 将 3 值 Kleene `PolicyEffect::combine_forbid_overrides` 正式接入 `authorize_ocap_port`，并将 `append_decision_receipt_at` 加固为**严格 Fail-Closed**：审计账本落盘失败即拒绝签发 `GovernancePermit`。
+  - 将 `plan_engine::purge_quarantine_dir_with_permit` 改为按值消耗不可伪造的线性 `GovernancePermit`，修复 `purge_expired_plan_quarantines` 改用宿主实时 `Policy`，并新增 2 项 Kani 符号证明（总计 **19 项 Kani 证明**）。
+- **全量封堵未持证写路径与 MCP 安全缺陷（`maint-ops`、`maint-remediate`）**：
+  - 为 `net`、`extensions`、`manual.{snapshot,archive}`、`companion`、`tasks`、`net_stacks`、`services/runtime`（DoH/TokenLedger/DaemonReload）、`governor/runner`、`log_retention` 及 `maint_telemetry(digest, refresh|push)` 全量接入 `GovernanceKernel` 持证门禁。
+  - 修复高危默认放行：`rollback_plan` 改为遵循 `ctx.default_dry_run`；`expose_mutation_tools=false` 时一并阻断 `config.doctor(fix=true)` 与 `maint_telemetry(digest, refresh=true)`；`sessions_pipeline` 在 `mode == "audit"` 时强制 `effective_dry_run = true`。
+- **Zero-PTY 纯净化与解释器跳板拦截加固（`maint-core`、`maint-observe`、`maint-remediate`、`maint-ops`、`.ast-grep/`）**：
+  - 彻底移除 `context_telemetry/rtk.rs` 的 `rtk gain` 子进程，改为直接只读查询已打开的 SQLite `history.db`。
+  - 扩展 `DISALLOWED_SHELL_EXECUTABLES` 拦截 `python*`/`node*`/`ruby*`/`perl*`/`zsh*`/`fish*`/`dash`/`ksh` 等解释器跳板，公开共享 `validate_no_shell_injection`，新增全仓 `zero-pty` 编译特性与 `.ast-grep/rules/no-spawn-in-zero-pty.yml` 静态门禁。
+
 ## [3.15.0] - 2026-12-15
 
 ### 深度 DOD 热路径优化、零 AST 会话缓存解析与 81 项微基准基线

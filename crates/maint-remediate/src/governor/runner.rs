@@ -56,6 +56,35 @@ pub fn run_runtime_governor(opts: &GovernorOpts<'_>) -> Result<GovernorTickRepor
     let run_inner = || -> Result<GovernorTickReport> {
         let op_id = new_op_id("gov");
         let state_path = outp.runtime_governor_state();
+        if !opts.dry_run {
+            let gov_ctx = maint_core::ExecutionContext::enter(
+                None,
+                None,
+                None,
+                maint_core::ExposurePolicy {
+                    tier: maint_core::ExposureTier::T1Reversible,
+                    dry_run: false,
+                    approve: true,
+                    ..Default::default()
+                },
+                None,
+            );
+            let _receipt = maint_governance::GovernanceKernel::authorize_and_consume(
+                &gov_ctx,
+                &policy,
+                Some(&out_dir),
+                &maint_governance::GovernanceRequest {
+                    op_id: &op_id,
+                    action_name: "governor.tick_apply",
+                    required_tier: maint_core::ExposureTier::T1Reversible,
+                    dry_run: false,
+                    approve: true,
+                    target_paths: &[],
+                    requires_safelist: false,
+                    requires_delete_tree_guard: false,
+                },
+            )?;
+        }
         let mut state = load_state(&state_path);
 
         if opts.wsl_only || opts.inference_only {

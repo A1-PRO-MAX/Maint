@@ -870,12 +870,29 @@ pub(super) fn handle_maint_reports(
                     parsed.tz_offset_minutes.and_then(|v| i32::try_from(v).ok());
                 let refresh = parsed.refresh.unwrap_or(false);
                 let push_requested = parsed.push.unwrap_or(false);
-                if push_requested && !ctx.expose_mutations {
+                if (push_requested || refresh) && !ctx.expose_mutations {
                     return Err(DispatchErr::Protocol(
                         -32601,
-                        "maint_telemetry(digest, push=true) is disabled when expose_mutation_tools=false"
+                        "maint_telemetry(digest, refresh/push=true) is disabled when expose_mutation_tools=false"
                             .to_owned(),
                     ));
+                }
+                if push_requested || refresh {
+                    let digest_out = OutPaths::new(out_dir).telemetry_digest_latest_json();
+                    let _receipt = crate::governance_gate::authorize_ops_mutation(
+                        None,
+                        main_dir,
+                        Some(out_dir),
+                        if push_requested {
+                            "telemetry.digest_push"
+                        } else {
+                            "telemetry.digest_refresh"
+                        },
+                        maint_core::ExposureTier::T1Reversible,
+                        true,
+                        std::slice::from_ref(&digest_out),
+                        false,
+                    )?;
                 }
                 let explicit_hours = parsed.hours;
                 let is_default_window = window.is_none()

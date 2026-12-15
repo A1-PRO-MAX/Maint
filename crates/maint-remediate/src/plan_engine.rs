@@ -1350,18 +1350,19 @@ fn clear_readonly_attrs_recursive(root: &Path, depth: u32) {
     }
 }
 
-/// Remove a single expired `plan-*` quarantine directory strictly under a consumed [`maint_governance::ConsumedPermitReceipt`].
+/// Remove a single expired `plan-*` quarantine directory strictly by consuming a linear [`maint_governance::GovernancePermit`].
 pub fn purge_quarantine_dir_with_permit(
     plan_dir: &Path,
-    _receipt: &maint_governance::ConsumedPermitReceipt,
-) -> std::io::Result<()> {
+    permit: maint_governance::GovernancePermit,
+) -> Result<()> {
+    let _receipt = permit.consume_for_execution("plan.purge_quarantine", None, Some(plan_dir))?;
     match fs::remove_dir_all(plan_dir) {
         Ok(()) => Ok(()),
         Err(first_err) if first_err.kind() == std::io::ErrorKind::PermissionDenied => {
             clear_readonly_attrs_recursive(plan_dir, 0);
-            fs::remove_dir_all(plan_dir)
+            fs::remove_dir_all(plan_dir).map_err(MaintError::from)
         }
-        Err(e) => Err(e),
+        Err(e) => Err(MaintError::from(e)),
     }
 }
 
@@ -1372,31 +1373,37 @@ pub fn purge_expired_plan_quarantines(
     ttl_days: u32,
     dry_run: bool,
 ) -> Result<QuarantinePurgeReport> {
+    let resolved_home = maint_core::resolve_maint_home(None, None).main_dir;
+    let host_policy = maint_core::pool::global_policy_pool()
+        .snapshot_for(&resolved_home)
+        .ok()
+        .map(|s| (*s.policy).clone())
+        .unwrap_or_default();
+    purge_expired_plan_quarantines_with_policy(out_dir, &host_policy, ttl_days, dry_run)
+}
+
+/// Inspect or purge expired `plan-*` quarantine directories against an explicit host [`Policy`].
+pub fn purge_expired_plan_quarantines_with_policy(
+    out_dir: &Path,
+    policy: &Policy,
+    ttl_days: u32,
+    dry_run: bool,
+) -> Result<QuarantinePurgeReport> {
     let eff_ttl_days = ttl_days.max(1);
     let keep_secs = u64::from(eff_ttl_days) * 86_400;
     let q_base = OutPaths::new(out_dir).quarantine_dir();
-    let receipt_opt = if dry_run {
-        None
-    } else {
-        let policy = Policy::default();
-        let op_id = maint_core::new_op_id("qpurge");
-        Some(
-            maint_governance::GovernanceKernel::authorize_standalone_and_consume(
-                &policy,
-                Some(out_dir),
-                &maint_governance::GovernanceRequest {
-                    op_id: &op_id,
-                    action_name: "plan.purge_quarantine",
-                    required_tier: maint_core::ExposureTier::T1Reversible,
-                    dry_run: false,
-                    approve: true,
-                    target_paths: std::slice::from_ref(&q_base),
-                    requires_safelist: false,
-                    requires_delete_tree_guard: false,
-                },
-            )?,
-        )
-    };
+    let exec_ctx = maint_core::ExecutionContext::enter(
+        None,
+        None,
+        None,
+        maint_core::ExposurePolicy {
+            tier: maint_core::ExposureTier::T1Reversible,
+            dry_run,
+            approve: !dry_run,
+            ..Default::default()
+        },
+        None,
+    );
     let mut scanned = 0usize;
     let mut eligible = 0usize;
     let mut purged = 0usize;
@@ -1440,8 +1447,24 @@ pub fn purge_expired_plan_quarantines(
                 continue;
             }
             eligible += 1;
-            let status = if let Some(ref receipt) = receipt_opt {
-                match purge_quarantine_dir_with_permit(&p, receipt) {
+            let status = if !dry_run {
+                let op_id = maint_core::new_op_id("qpurge");
+                let permit_res = maint_governance::GovernanceKernel::authorize(
+                    &exec_ctx,
+                    policy,
+                    Some(out_dir),
+                    &maint_governance::GovernanceRequest {
+                        op_id: &op_id,
+                        action_name: "plan.purge_quarantine",
+                        required_tier: maint_core::ExposureTier::T1Reversible,
+                        dry_run: false,
+                        approve: true,
+                        target_paths: std::slice::from_ref(&p),
+                        requires_safelist: false,
+                        requires_delete_tree_guard: true,
+                    },
+                );
+                match permit_res.and_then(|permit| purge_quarantine_dir_with_permit(&p, permit)) {
                     Ok(()) => {
                         purged += 1;
                         reclaimed_bytes = reclaimed_bytes.saturating_add(bytes);

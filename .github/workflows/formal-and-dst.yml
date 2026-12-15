@@ -89,7 +89,7 @@ jobs:
           cargo +nightly miri test --locked -p maint-remediate --no-default-features --features dedup --lib dedup::tests::fuzz_seed_regression_smoke
 
   kani-bounded-model-checking:
-    name: Kani Symbolic Proofs (17 Proofs across 5 Crates)
+    name: Kani Symbolic Proofs (19 Proofs across 5 Crates)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

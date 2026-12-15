@@ -694,6 +694,16 @@ pub fn pause_companion_spec(
         rep.storage_path = Some(flag_path.display().to_string());
         return Ok(rep);
     }
+    let _receipt = crate::governance_gate::authorize_ops_mutation_with_policy(
+        None,
+        policy,
+        Some(out_dir),
+        "companion.pause",
+        maint_core::ExposureTier::T1Reversible,
+        true,
+        std::slice::from_ref(&flag_path),
+        false,
+    )?;
     let (written_path, _st) = write_companion_pause_flag(out_dir, &spec.id, ttl_sec, reason)?;
     write_third_party_component_log_file_only(
         main_dir,
@@ -759,6 +769,16 @@ pub fn resume_companion_spec(
         rep.storage_path = Some(flag_path.display().to_string());
         return Ok(rep);
     }
+    let _receipt = crate::governance_gate::authorize_ops_mutation_with_policy(
+        None,
+        policy,
+        Some(out_dir),
+        "companion.resume",
+        maint_core::ExposureTier::T1Reversible,
+        true,
+        std::slice::from_ref(&flag_path),
+        false,
+    )?;
     let cleared = clear_companion_pause_flag(out_dir, &spec.id)?;
     if cleared {
         write_third_party_component_log_file_only(
@@ -851,6 +871,21 @@ pub fn upsert_companion_spec(
         return Ok(rep);
     }
 
+    let target_file = PathBuf::from(&storage_path);
+    let _receipt = crate::governance_gate::authorize_ops_mutation_with_policy(
+        None,
+        policy,
+        Some(out_dir),
+        "companion.register",
+        if user_scope {
+            maint_core::ExposureTier::T1Reversible
+        } else {
+            maint_core::ExposureTier::T2Elevated
+        },
+        true,
+        std::slice::from_ref(&target_file),
+        false,
+    )?;
     let final_path = if user_scope {
         save_third_party_extensions(out_dir, &doc)?;
         storage_path
@@ -924,6 +959,21 @@ pub fn remove_companion_spec(
         return Ok(rep);
     }
 
+    let target_file = PathBuf::from(&storage_path);
+    let _receipt = crate::governance_gate::authorize_ops_mutation_with_policy(
+        None,
+        policy,
+        Some(out_dir),
+        "companion.remove",
+        if user_scope {
+            maint_core::ExposureTier::T1Reversible
+        } else {
+            maint_core::ExposureTier::T2Elevated
+        },
+        true,
+        std::slice::from_ref(&target_file),
+        false,
+    )?;
     let mut persisted = false;
     let mut final_path = None;
     if in_ext {
@@ -1053,6 +1103,16 @@ pub fn reset_companion_circuit(
         return Ok(rep);
     }
 
+    let _receipt = crate::governance_gate::authorize_ops_mutation_with_policy(
+        None,
+        policy,
+        Some(out_dir),
+        "companion.circuit_reset",
+        maint_core::ExposureTier::T1Reversible,
+        true,
+        std::slice::from_ref(&flag_path),
+        false,
+    )?;
     let written = maint_core::third_party::write_circuit_reset_flag(out_dir, &matched_id)?;
     let reload = signal_companion_reload(main_dir, policy);
     let mut rep = CompanionReport::base(true, "circuit_reset", false, Vec::new());

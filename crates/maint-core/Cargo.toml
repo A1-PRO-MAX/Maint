@@ -21,6 +21,7 @@ regex-rules = ["dep:regex"]
 testing = ["regex-rules"]
 alloc-prof = []
 trace-chrome = []
+zero-pty = []
 
 [dependencies]
 maint-primitives.workspace = true

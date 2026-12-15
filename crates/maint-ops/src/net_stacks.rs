@@ -566,6 +566,16 @@ pub fn run_net_stacks_rollback_gen(
     let changed = active_sha != snap.profile_sha256;
     let mut hot_reload = None;
     if !effective_dry_run && changed {
+        let _receipt = crate::governance_gate::authorize_ops_mutation_with_policy(
+            None,
+            policy,
+            Some(out_dir),
+            "net_stacks.rollback_gen",
+            maint_core::ExposureTier::T1Reversible,
+            true,
+            std::slice::from_ref(&active_p),
+            false,
+        )?;
         write_atomic_utf8(&active_p, &snap.rendered_json)?;
         hot_reload = Some(signal_daemons_reload(main_dir, policy));
     }
@@ -616,6 +626,16 @@ pub fn upsert_network_stack_spec(
         ext.network_stacks.push(spec);
         let p = OutPaths::new(out_dir).third_party_extensions();
         if !dry_run {
+            let _receipt = crate::governance_gate::authorize_ops_mutation_with_policy(
+                None,
+                policy,
+                Some(out_dir),
+                "net_stacks.register",
+                maint_core::ExposureTier::T1Reversible,
+                true,
+                std::slice::from_ref(&p),
+                false,
+            )?;
             save_third_party_extensions(out_dir, &ext)?;
         }
         (p, !dry_run)
@@ -625,6 +645,16 @@ pub fn upsert_network_stack_spec(
         doc.stacks.push(spec);
         let p = maint_core::HomePaths::new(main_dir).network_local();
         if !dry_run {
+            let _receipt = crate::governance_gate::authorize_ops_mutation_with_policy(
+                None,
+                policy,
+                Some(out_dir),
+                "net_stacks.register",
+                maint_core::ExposureTier::T2Elevated,
+                true,
+                std::slice::from_ref(&p),
+                false,
+            )?;
             save_admin_network_stacks_local(main_dir, &doc)?;
         }
         (p, !dry_run)
@@ -657,6 +687,16 @@ pub fn remove_network_stack_spec(
         let changed = ext.network_stacks.len() != before;
         let p = OutPaths::new(out_dir).third_party_extensions();
         if changed && !dry_run {
+            let _receipt = crate::governance_gate::authorize_ops_mutation_with_policy(
+                None,
+                policy,
+                Some(out_dir),
+                "net_stacks.remove",
+                maint_core::ExposureTier::T1Reversible,
+                true,
+                std::slice::from_ref(&p),
+                false,
+            )?;
             save_third_party_extensions(out_dir, &ext)?;
         }
         (p, changed, changed && !dry_run)
@@ -667,6 +707,16 @@ pub fn remove_network_stack_spec(
         let changed = doc.stacks.len() != before;
         let p = maint_core::HomePaths::new(main_dir).network_local();
         if changed && !dry_run {
+            let _receipt = crate::governance_gate::authorize_ops_mutation_with_policy(
+                None,
+                policy,
+                Some(out_dir),
+                "net_stacks.remove",
+                maint_core::ExposureTier::T2Elevated,
+                true,
+                std::slice::from_ref(&p),
+                false,
+            )?;
             save_admin_network_stacks_local(main_dir, &doc)?;
         }
         (p, changed, changed && !dry_run)

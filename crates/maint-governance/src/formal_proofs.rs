@@ -82,6 +82,56 @@ mod kani_proofs {
         assert!(k < n);
         assert!(k >= n / 2);
     }
+
+    #[kani::proof]
+    fn kani_ocap_budget_attenuation_monotonic_and_transitive() {
+        use crate::permit::BlastRadiusBudget;
+        let a = BlastRadiusBudget {
+            max_targets: kani::any(),
+            max_bytes: kani::any(),
+            max_deletes: kani::any(),
+            max_subprocesses: kani::any(),
+        };
+        let b = BlastRadiusBudget {
+            max_targets: kani::any(),
+            max_bytes: kani::any(),
+            max_deletes: kani::any(),
+            max_subprocesses: kani::any(),
+        };
+        let c = BlastRadiusBudget {
+            max_targets: kani::any(),
+            max_bytes: kani::any(),
+            max_deletes: kani::any(),
+            max_subprocesses: kani::any(),
+        };
+        assert!(a.is_subsumed_by(&a));
+        if a.is_subsumed_by(&b) && b.is_subsumed_by(&c) {
+            assert!(a.is_subsumed_by(&c));
+        }
+        let tgt: usize = kani::any();
+        let bytes: u64 = kani::any();
+        if a.is_subsumed_by(&b) && a.allows_request(tgt, bytes) {
+            assert!(b.allows_request(tgt, bytes));
+        }
+    }
+
+    #[kani::proof]
+    fn kani_precondition_etag_cas_fail_closed() {
+        use crate::permit::check_precondition_etag_matches;
+        let exp_present: bool = kani::any();
+        let act_present: bool = kani::any();
+        let same: bool = kani::any();
+        let exp = exp_present.then_some("etag-a");
+        let act = if act_present {
+            Some(if same { "etag-a" } else { "etag-b" })
+        } else {
+            None
+        };
+        let ok = check_precondition_etag_matches(exp, act);
+        if exp_present && (!act_present || !same) {
+            assert!(!ok);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -305,6 +355,155 @@ mod tests {
             assert!(
                 !audit.ok,
                 "single-bit flip at offset {probe_idx} was not rejected by governance chain audit"
+            );
+        }
+    }
+
+    #[test]
+    fn ocap_attenuation_toctou_cas_idempotency_and_fail_closed_ledger() {
+        use crate::{
+            BlastRadiusBudget, IdempotencyLedger, IdempotencyLookup, OcapAuthorizationMeta,
+            PrincipalContext, PrincipalKind, canonical_args_sha256,
+        };
+        use maint_core::{ExecutionContext, ExposurePolicy};
+
+        let policy = Policy {
+            protected_prefixes: vec![r"C:\Windows".to_owned()],
+            ..Default::default()
+        };
+        let ctx = ExecutionContext::enter(
+            None,
+            None,
+            None,
+            ExposurePolicy {
+                tier: ExposureTier::T2Elevated,
+                dry_run: false,
+                approve: true,
+                ..Default::default()
+            },
+            None,
+        );
+        let t1 = PathBuf::from(r"R:\sandbox\a");
+        let t2 = PathBuf::from(r"R:\sandbox\b");
+        let t_out = PathBuf::from(r"R:\sandbox\outside");
+        let targets = [t1.clone(), t2];
+        let args_hash = canonical_args_sha256("clean.apply", r#"{"targets":["a","b"]}"#);
+        let req = GovernanceRequest {
+            op_id: "op-ocap-1",
+            action_name: "clean.apply",
+            required_tier: ExposureTier::T2Elevated,
+            dry_run: false,
+            approve: true,
+            target_paths: &targets,
+            requires_safelist: true,
+            requires_delete_tree_guard: true,
+        };
+
+        // 1. Precondition ETag mismatch must fail closed
+        let bad_cas = OcapAuthorizationMeta {
+            principal: PrincipalContext {
+                principal_id: "agent-main".to_owned(),
+                kind: PrincipalKind::AiAgentMcp,
+                ..Default::default()
+            },
+            budget: BlastRadiusBudget::zero_pty_bounded(4, 1024 * 1024, 4),
+            args_sha256: Some(&args_hash),
+            precondition_etag: Some("etag-v1"),
+            actual_etag: Some("etag-v2"),
+            ..Default::default()
+        };
+        assert!(
+            GovernanceKernel::authorize_ocap_port(&ctx, &policy, None, &req, &bad_cas).is_err()
+        );
+
+        // 2. Blast-radius ceiling exceeded must fail closed
+        let over_budget = OcapAuthorizationMeta {
+            budget: BlastRadiusBudget::zero_pty_bounded(1, 1024, 1),
+            ..bad_cas.clone()
+        };
+        assert!(
+            GovernanceKernel::authorize_ocap_port(&ctx, &policy, None, &req, &over_budget).is_err()
+        );
+
+        // 3. Valid authorization -> monotonic attenuation -> TOCTOU verification
+        let good_meta = OcapAuthorizationMeta {
+            precondition_etag: Some("etag-v1"),
+            actual_etag: Some("etag-v1"),
+            idempotency_key: Some("idem-1"),
+            ..bad_cas
+        };
+        let parent = GovernanceKernel::authorize_ocap_port(&ctx, &policy, None, &req, &good_meta);
+        assert!(parent.is_ok());
+        if let Ok(p) = parent {
+            // Attempting to widen budget fails closed
+            let widen = p.attenuate(
+                std::slice::from_ref(&t1),
+                BlastRadiusBudget::zero_pty_bounded(8, 1024 * 1024, 4),
+                30,
+                "subagent-1",
+            );
+            assert!(widen.is_err());
+        }
+
+        let parent2 = GovernanceKernel::authorize_ocap_port(&ctx, &policy, None, &req, &good_meta);
+        assert!(parent2.is_ok());
+        if let Ok(p) = parent2 {
+            // Attempting to include an unauthorized target fails closed
+            let escape = p.attenuate(
+                std::slice::from_ref(&t_out),
+                BlastRadiusBudget::zero_pty_bounded(1, 1024, 1),
+                30,
+                "subagent-1",
+            );
+            assert!(escape.is_err());
+        }
+
+        let parent3 = GovernanceKernel::authorize_ocap_port(&ctx, &policy, None, &req, &good_meta);
+        assert!(parent3.is_ok());
+        if let Ok(p) = parent3 {
+            let child = p.attenuate(
+                std::slice::from_ref(&t1),
+                BlastRadiusBudget::zero_pty_bounded(1, 512 * 1024, 1),
+                30,
+                "subagent-1",
+            );
+            assert!(child.is_ok());
+            if let Ok(c) = child {
+                assert_eq!(c.principal().delegation_depth, 1);
+                assert_eq!(c.principal().delegated_from.as_deref(), Some("agent-main"));
+                // Wrong TOCTOU target fails closed; matching hash & target succeeds
+                let receipt = c.consume_for_execution("clean.apply", Some(&args_hash), Some(&t1));
+                assert!(receipt.is_ok());
+                if let Ok(r) = receipt {
+                    let mut idem = IdempotencyLedger::with_capacity(32);
+                    assert_eq!(idem.lookup("idem-1", &args_hash), IdempotencyLookup::Fresh);
+                    idem.record("idem-1".to_owned(), args_hash.clone(), r.clone());
+                    assert_eq!(
+                        idem.lookup("idem-1", &args_hash),
+                        IdempotencyLookup::Replay(r)
+                    );
+                    assert!(matches!(
+                        idem.lookup("idem-1", "different-hash"),
+                        IdempotencyLookup::Conflict { .. }
+                    ));
+                }
+            }
+        }
+
+        // 4. Fail-closed audit ledger: pointing ledger_path to an existing directory MUST fail ALLOW
+        if let Ok(td) = tempfile::tempdir() {
+            let dir_as_file = td.path().join("cannot_write_dir_as_ledger");
+            assert!(std::fs::create_dir_all(&dir_as_file).is_ok());
+            let res = GovernanceKernel::authorize_ocap_port(
+                &ctx,
+                &policy,
+                Some(&dir_as_file),
+                &req,
+                &good_meta,
+            );
+            assert!(
+                res.is_err(),
+                "ALLOW must fail closed when ledger append cannot persist"
             );
         }
     }

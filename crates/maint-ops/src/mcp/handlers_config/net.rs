@@ -348,6 +348,20 @@ fn handle_mutate_net_config(
     simulated_pol.validate()?;
 
     if mutated {
+        let _receipt = crate::governance_gate::authorize_ops_mutation_with_policy(
+            None,
+            current_policy,
+            Some(out_dir),
+            if action == "apply_preset" {
+                "net.apply_preset"
+            } else {
+                "net.set_config"
+            },
+            maint_core::ExposureTier::T2Elevated,
+            true,
+            std::slice::from_ref(&net_local_p),
+            false,
+        )?;
         persist_network_mutation(NetworkMutationSave {
             action,
             parsed,

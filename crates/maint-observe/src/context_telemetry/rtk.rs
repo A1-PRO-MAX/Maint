@@ -1,4 +1,3 @@
-use crate::shared::{val_f64, val_i64};
 use maint_core::config::{ContextGovCfg, expand_env_vars};
 use maint_core::math::round_n;
 use maint_core::sha256_hex_bytes;
@@ -57,23 +56,6 @@ pub struct RtkLeaksAudit {
     pub leaks: Vec<RtkLeakItem>,
 }
 
-pub(super) fn run_rtk_gain_json() -> Option<Value> {
-    let timeout_ms = (maint_core::config::catalog::DEFAULT_RTK_SUBPROCESS_TIMEOUT_SEC * 1_000)
-        .min(u64::from(u32::MAX)) as u32;
-    let (ok, bytes) = maint_core::platform_ports()
-        .process_spawn
-        .run_capture_bounded(
-            maint_core::config::catalog::EXE_RTK,
-            &["gain", "-a", "-f", "json"],
-            timeout_ms,
-            4 * 1024 * 1024,
-        )?;
-    if !ok {
-        return None;
-    }
-    maint_core::from_json_bytes::<Value>(&bytes).ok()
-}
-
 #[must_use]
 pub fn audit_rtk_leaks_with_cfg(rolling_days: i64, cg: &ContextGovCfg) -> RtkLeaksAudit {
     if !cg.rtk_audit_enabled {
@@ -120,27 +102,6 @@ pub fn audit_rtk_leaks_with_cfg(rolling_days: i64, cg: &ContextGovCfg) -> RtkLea
     let trust_path = local_app.join("rtk").join("trusted_filters.json");
     let (filters_trusted, trusted_filters_count) = check_rtk_filter_trust(&flt_path, &trust_path);
 
-    let gain_json = run_rtk_gain_json();
-    let summary_val = gain_json.as_ref().and_then(|g| g.get("summary"));
-    let recent7d_pct = gain_json
-        .as_ref()
-        .and_then(|g| g.get("daily"))
-        .and_then(Value::as_array)
-        .and_then(|arr| {
-            let skip = arr.len().saturating_sub(7);
-            let mut in7 = 0i64;
-            let mut sav7 = 0i64;
-            for item in &arr[skip..] {
-                in7 += val_i64(item, "input_tokens").unwrap_or(0);
-                sav7 += val_i64(item, "saved_tokens").unwrap_or(0);
-            }
-            if in7 > 0 {
-                Some(round_n(sav7 as f64 * 100.0 / in7 as f64, 1))
-            } else {
-                None
-            }
-        });
-
     let (mut elisions_tot, mut recalls_tot) = (0i64, 0i64);
     if recall_path.is_file()
         && let Ok(rcon) = maint_sessions::core::open_readonly_sqlite(
@@ -180,14 +141,36 @@ pub fn audit_rtk_leaks_with_cfg(rolling_days: i64, cg: &ContextGovCfg) -> RtkLea
         };
     }
 
-    let cutoff = (UtcTimestamp::now() - TimeDelta::days(rolling_days)).to_iso_no_z();
+    let now_utc = UtcTimestamp::now();
+    let cutoff = (now_utc - TimeDelta::days(rolling_days)).to_iso_no_z();
+    let cutoff_7d = (now_utc - TimeDelta::days(7)).to_iso_no_z();
     let (mut tot_cmd, mut tot_in, mut tot_out, mut tot_sav, mut parse_fail_30d) =
         (0i64, 0i64, 0i64, 0i64, 0i64);
+    let (mut all_cmd, mut all_in, mut all_sav) = (0i64, 0i64, 0i64);
+    let mut recent7d_pct: Option<f64> = None;
     let mut leaks = Vec::new();
     if let Ok(con) = maint_sessions::core::open_readonly_sqlite(
         &db_path,
         maint_core::config::catalog::DEFAULT_RTK_SQLITE_TIMEOUT_MS,
     ) {
+        if let Ok((c, i, s)) = con.query_row(
+            "SELECT COUNT(*), COALESCE(SUM(input_tokens),0), COALESCE(SUM(saved_tokens),0) FROM commands",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        ) {
+            all_cmd = c;
+            all_in = i;
+            all_sav = s;
+        }
+        if let Ok((in7, sav7)) = con.query_row(
+            "SELECT COALESCE(SUM(input_tokens),0), COALESCE(SUM(saved_tokens),0) \
+             FROM commands WHERE timestamp >= ?1",
+            [cutoff_7d.as_str()],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+        ) && in7 > 0
+        {
+            recent7d_pct = Some(round_n(sav7 as f64 * 100.0 / in7 as f64, 1));
+        }
         if let Ok((c, i, o, s)) = con.query_row(
             "SELECT COUNT(*), COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0), COALESCE(SUM(saved_tokens),0) \
              FROM commands WHERE timestamp >= ?1",
@@ -260,6 +243,12 @@ pub fn audit_rtk_leaks_with_cfg(rolling_days: i64, cg: &ContextGovCfg) -> RtkLea
         0.0
     };
 
+    let all_sav_pct = if all_in > 0 {
+        round_n(all_sav as f64 * 100.0 / all_in as f64, 1)
+    } else {
+        0.0
+    };
+
     RtkLeaksAudit {
         exists: true,
         config_exists: cfg_exists,
@@ -270,21 +259,10 @@ pub fn audit_rtk_leaks_with_cfg(rolling_days: i64, cg: &ContextGovCfg) -> RtkLea
         output_tokens_30d: tot_out,
         saved_pct_30d: sav_pct,
         saved_pct_7d: recent7d_pct,
-        all_time_commands: summary_val
-            .and_then(|s| val_i64(s, "total_commands"))
-            .unwrap_or(0),
-        all_time_saved_tokens: summary_val
-            .and_then(|s| val_i64(s, "total_saved"))
-            .unwrap_or(0),
-        all_time_saved_pct: round_n(
-            summary_val
-                .and_then(|s| val_f64(s, "avg_savings_pct"))
-                .unwrap_or(0.0),
-            1,
-        ),
-        oversized_excluded: summary_val
-            .and_then(|s| val_i64(s, "oversized_excluded"))
-            .unwrap_or(0),
+        all_time_commands: all_cmd,
+        all_time_saved_tokens: all_sav,
+        all_time_saved_pct: all_sav_pct,
+        oversized_excluded: 0,
         parse_failures_30d: parse_fail_30d,
         recall_elisions: elisions_tot,
         recall_count: recalls_tot,

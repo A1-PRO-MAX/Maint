@@ -181,6 +181,16 @@ pub fn run_manual_snapshot(
     );
     let updated = update_manual_snapshot_line(doc, &snap_line)?;
     let used_uac = if approve {
+        let _receipt = crate::governance_gate::authorize_ops_mutation_with_policy(
+            None,
+            &pol,
+            Some(out_dir),
+            "manual.snapshot",
+            maint_core::ExposureTier::T1Reversible,
+            true,
+            std::slice::from_ref(&man_path),
+            false,
+        )?;
         write_or_uac_sync_pairs(main_dir, out_dir, vec![(man_path.clone(), updated.clone())])?
     } else {
         false
@@ -218,6 +228,17 @@ pub fn run_manual_archive(
     let (next_man, next_arch, moved) =
         archive_excess_history_entries(man_doc, arch_doc, keep_latest)?;
     let used_uac = if approve && moved > 0 {
+        let targets = [man_path.clone(), arch_path.clone()];
+        let _receipt = crate::governance_gate::authorize_ops_mutation_with_policy(
+            None,
+            &pol,
+            Some(out_dir),
+            "manual.archive",
+            maint_core::ExposureTier::T1Reversible,
+            true,
+            &targets,
+            false,
+        )?;
         write_or_uac_sync_pairs(
             main_dir,
             out_dir,

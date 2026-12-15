@@ -15,6 +15,7 @@ workspace = true
 [features]
 default = ["telemetry-digest"]
 telemetry-digest = ["dep:maint-bus", "maint-observe/telemetry-digest", "maint-remediate/telemetry-digest"]
+zero-pty = ["maint-core/zero-pty", "maint-observe/zero-pty", "maint-remediate/zero-pty"]
 
 [dependencies]
 maint-core = { workspace = true, features = ["regex-rules", "gzip-logs"] }

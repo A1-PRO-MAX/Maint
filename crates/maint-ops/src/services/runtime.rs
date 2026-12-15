@@ -235,6 +235,16 @@ pub fn run_doh_service_action(
             })
         }
         DohServiceAction::Ensure { setup_dir, quiet } => {
+            let _receipt = crate::governance_gate::authorize_ops_mutation(
+                None,
+                main_dir,
+                Some(out_dir),
+                "doh.ensure",
+                ExposureTier::T2Elevated,
+                true,
+                &[],
+                false,
+            )?;
             let sdir = resolve_setup_dir(setup_dir, net_opt, main_dir);
             let arch = maint_core::config::catalog::ProxySetupPaths::new(&sdir).archive_dir();
             let net_cfg = net_opt.cloned().unwrap_or_default();
@@ -253,6 +263,16 @@ pub fn run_doh_service_action(
             template,
             setup_dir,
         } => {
+            let _receipt = crate::governance_gate::authorize_ops_mutation(
+                None,
+                main_dir,
+                Some(out_dir),
+                "doh.apply",
+                ExposureTier::T2Elevated,
+                true,
+                &[],
+                false,
+            )?;
             let sdir = resolve_setup_dir(setup_dir, net_opt, main_dir);
             let arch = maint_core::config::catalog::ProxySetupPaths::new(&sdir).archive_dir();
             let net_cfg = net_opt.cloned().unwrap_or_default();
@@ -293,6 +313,16 @@ pub fn run_doh_service_action(
             quiet,
             setup_dir,
         } => {
+            let _receipt = crate::governance_gate::authorize_ops_mutation(
+                None,
+                main_dir,
+                Some(out_dir),
+                "doh.restore",
+                ExposureTier::T2Elevated,
+                true,
+                &[],
+                false,
+            )?;
             let sdir = resolve_setup_dir(setup_dir, net_opt, main_dir);
             let arch = maint_core::config::catalog::ProxySetupPaths::new(&sdir).archive_dir();
             let net_cfg = net_opt.cloned().unwrap_or_default();
@@ -331,6 +361,16 @@ pub fn run_doh_service_action(
             })
         }
         DohServiceAction::Nudge { quiet, setup_dir } => {
+            let _receipt = crate::governance_gate::authorize_ops_mutation(
+                None,
+                main_dir,
+                Some(out_dir),
+                "doh.nudge",
+                ExposureTier::T1Reversible,
+                true,
+                &[],
+                false,
+            )?;
             let admin = is_current_process_admin();
             let net_cfg = net_opt.cloned().unwrap_or_default();
             let signaled = NamedEvent::signal_existing(net_cfg.profile.resolved_sys_wake_event());
@@ -479,6 +519,18 @@ pub fn run_token_ledger_sync(
         c
     };
     if !csv_str.is_empty() {
+        if !dry_run && approve {
+            let _receipt = crate::governance_gate::authorize_ops_mutation(
+                None,
+                main_dir,
+                Some(out_dir),
+                "token_ledger.sync",
+                ExposureTier::T1Reversible,
+                true,
+                std::slice::from_ref(&ledger_p),
+                false,
+            )?;
+        }
         let mut exec_ctx = ExecutionContext::enter(
             None,
             None,
@@ -540,6 +592,16 @@ pub fn query_recent_system_events(lookback_hours: u32, max_samples: usize) -> Va
 
 /// Service-layer facade for resident daemon reload signaling & verification.
 pub fn trigger_daemon_reload_and_verify(main_dir: &Path, out_dir: &Path) -> Result<Value> {
+    let _receipt = crate::governance_gate::authorize_ops_mutation(
+        None,
+        main_dir,
+        Some(out_dir),
+        "daemon.reload",
+        ExposureTier::T1Reversible,
+        true,
+        &[],
+        false,
+    )?;
     #[cfg(windows)]
     {
         maint_win32::trigger_daemon_reload_and_verify(main_dir, out_dir)

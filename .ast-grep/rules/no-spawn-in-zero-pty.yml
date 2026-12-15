@@ -1,0 +1,25 @@
+id: no-spawn-in-zero-pty
+language: Rust
+severity: error
+message: "Direct OS process spawning (`Command::new`) is forbidden in OS-agnostic kernel/governance/protocol/data/primitives crates."
+note: "Keep OS-agnostic layers 100% Zero-PTY and route any host-specific process execution through PAL adapters only."
+files:
+  - "crates/maint-primitives/src/**/*.rs"
+  - "crates/maint-data/src/**/*.rs"
+  - "crates/maint-governance/src/**/*.rs"
+  - "crates/maint-protocol/src/**/*.rs"
+  - "crates/maint-bus/src/**/*.rs"
+ignores:
+  - "**/tests.rs"
+  - "**/tests/**/*.rs"
+rule:
+  any:
+    - pattern: Command::new($$$)
+    - pattern: std::process::Command::new($$$)
+  not:
+    inside:
+      kind: mod_item
+      has:
+        field: name
+        regex: "^tests$"
+      stopBy: end

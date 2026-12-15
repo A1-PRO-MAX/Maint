@@ -7,6 +7,20 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [3.16.0] - 2026-12-15
+
+### AI-Agent-Native OCap Governance Kernel v2, Zero Mutation Bypasses & Zero-PTY Purity
+- **OCap Governance Kernel v2 (`maint-governance`, `maint-ops`, `maint-remediate`)**:
+  - Upgraded `GovernanceKernel::authorize_ocap_port` with `PrincipalContext` (`PrincipalKind::{HumanCli, AiAgentMcp, DaemonUser, DaemonSys, KernelService}`), quantitative `BlastRadiusBudget` (`is_subsumed_by` / `allows_request`), monotonic linear permit attenuation (`GovernancePermit::attenuate`), cryptographic TOCTOU binding (`canonical_args_sha256` + `consume_for_execution`), optimistic-concurrency `check_precondition_etag_matches` (CAS), and bounded FIFO `IdempotencyLedger`.
+  - Wired Cedar-inspired 3-valued Kleene `PolicyEffect::combine_forbid_overrides` directly into `authorize_ocap_port` and hardened `append_decision_receipt_at` to **strict fail-closed**: if the SHA-256 hash-chained `governance-decisions.jsonl` receipt cannot persist, `GovernancePermit` is refused.
+  - Replaced forgeable `&ConsumedPermitReceipt` in `plan_engine::purge_quarantine_dir_with_permit` with linear by-value `GovernancePermit`, fixed `purge_expired_plan_quarantines` to evaluate the live host `Policy` instead of `Policy::default()`, and added 2 new Kani symbolic proofs (`kani_ocap_budget_attenuation_monotonic_and_transitive`, `kani_precondition_etag_cas_fail_closed` -> **19 Kani proofs**).
+- **Closed All Un-gated Mutating Bypass Paths & MCP Defects (`maint-ops`, `maint-remediate`)**:
+  - Wired `GovernanceKernel` authorization into every remaining mutating entrypoint across `mcp/handlers_config/{net,extensions}`, `manual.{snapshot,archive}`, `companion.{pause,resume,register,remove,circuit_reset}`, `tasks.{uninstall,register,unregister,control}`, `net_stacks.{rollback_gen,register,remove}`, `services/runtime.{doh,token_ledger_sync,daemon_reload}`, `governor/runner`, `log_retention/retention`, and `maint_telemetry(digest, refresh|push)`.
+  - Fixed fail-open defects: `maint_remediate(rollback_plan)` now honors `ctx.default_dry_run` instead of defaulting `dry_run=false`; `config.doctor(fix=true)` and `maint_telemetry(digest, refresh=true)` are blocked when `expose_mutation_tools=false`; `sessions_pipeline/lifecycle` enforces `effective_dry_run = true` whenever `mode == "audit"`.
+- **Zero-PTY Purity & Shell/Interpreter Blocklist Hardening (`maint-core`, `maint-observe`, `maint-remediate`, `maint-ops`, `.ast-grep/`)**:
+  - Eliminated the `rtk gain` subprocess in `maint-observe::context_telemetry::rtk` by querying the already-open read-only SQLite `history.db` directly.
+  - Expanded `DISALLOWED_SHELL_EXECUTABLES` to block scripting/shell trampolines (`python*`, `node*`, `ruby*`, `perl*`, `zsh*`, `fish*`, `dash`, `ksh`), exported `validate_no_shell_injection` across Admin and User scopes, added workspace `zero-pty` compile feature across `maint-core`/`maint-observe`/`maint-remediate`/`maint-ops`, and added `.ast-grep/rules/no-spawn-in-zero-pty.yml`.
+
 ## [3.15.0] - 2026-12-15
 
 ### Deep DOD Hot-Path Optimization, Zero-AST Session Cache & 81-Metric Benchmark Baseline

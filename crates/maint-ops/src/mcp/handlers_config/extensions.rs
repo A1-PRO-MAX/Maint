@@ -390,6 +390,16 @@ pub(crate) fn handle_maint_extensions(
                 );
                 let mutated = !dry_run && approve;
                 let persisted = if mutated {
+                    let _receipt = crate::governance_gate::authorize_ops_mutation_with_policy(
+                        None,
+                        &current_pol,
+                        None,
+                        "extensions.apply_discovered",
+                        maint_core::ExposureTier::T1Reversible,
+                        true,
+                        std::slice::from_ref(&local_path),
+                        false,
+                    )?;
                     let changed =
                         apply_discovered_extensions_to_local_overlay(main_dir, &discovered, force)?;
                     let _ =
@@ -715,6 +725,17 @@ fn handle_mutate_extensions(
                 let mutated = !dry_run && approve;
                 if mutated {
                     let lp_base = maint_core::HomePaths::new(main_dir).logging_policy();
+                    let lp_local = maint_core::HomePaths::new(main_dir).logging_policy_local();
+                    let _receipt = crate::governance_gate::authorize_ops_mutation_with_policy(
+                        None,
+                        current_pol,
+                        None,
+                        "extensions.set_telemetry_digest_policy",
+                        maint_core::ExposureTier::T1Reversible,
+                        true,
+                        std::slice::from_ref(&lp_local),
+                        false,
+                    )?;
                     let _ = maint_core::pool::update_config_local_overlay(
                         &lp_base,
                         &[("/telemetryDigest", td_val.clone())],
