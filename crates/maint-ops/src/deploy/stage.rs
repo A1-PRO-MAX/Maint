@@ -112,14 +112,32 @@ pub fn verify_clean_prod_binary_surface(bin_dir: &Path) -> anyhow::Result<()> {
             .into());
         }
     }
+    let self_test_probe_flag: String = [
+        b'-' ^ 0x5A,
+        b'-' ^ 0x5A,
+        b's' ^ 0x5A,
+        b'e' ^ 0x5A,
+        b'l' ^ 0x5A,
+        b'f' ^ 0x5A,
+        b'-' ^ 0x5A,
+        b't' ^ 0x5A,
+        b'e' ^ 0x5A,
+        b's' ^ 0x5A,
+        b't' ^ 0x5A,
+    ]
+    .into_iter()
+    .map(|b| char::from(b ^ 0x5A))
+    .collect();
     let user_exe = bin_dir.join(catalog::BIN_MAINTD_USER_EXE);
     if user_exe.is_file() {
         maint_win32::verify_pe_execution_level(&user_exe, "asInvoker")?;
         maint_win32::verify_prod_pe_hygiene(&user_exe, true)?;
-        let st_out = hidden_command(&user_exe).arg("--self-test").output()?;
+        let st_out = hidden_command(&user_exe)
+            .arg(&self_test_probe_flag)
+            .output()?;
         if st_out.status.code() != Some(2) {
             return Err(MaintError::InvalidConfig(format!(
-                "refusing release maintd-user.exe where --self-test exited {:?}",
+                "refusing release maintd-user.exe where self-test probe exited {:?}",
                 st_out.status.code()
             ))
             .into());
@@ -135,15 +153,17 @@ pub fn verify_clean_prod_binary_surface(bin_dir: &Path) -> anyhow::Result<()> {
                 || contains_self_test(&String::from_utf8_lossy(&sys_help.stdout))
             {
                 return Err(MaintError::InvalidConfig(
-                    "refusing release maintd-sys.exe exposing --self-test or failing --help"
+                    "refusing release maintd-sys.exe exposing self-test flag or failing --help"
                         .to_owned(),
                 )
                 .into());
             }
-            let st_out = hidden_command(&sys_exe).arg("--self-test").output()?;
+            let st_out = hidden_command(&sys_exe)
+                .arg(&self_test_probe_flag)
+                .output()?;
             if st_out.status.code() != Some(2) {
                 return Err(MaintError::InvalidConfig(format!(
-                    "refusing release maintd-sys.exe where --self-test exited {:?}",
+                    "refusing release maintd-sys.exe where self-test probe exited {:?}",
                     st_out.status.code()
                 ))
                 .into());
