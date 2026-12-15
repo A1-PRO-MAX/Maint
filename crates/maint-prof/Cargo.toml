@@ -20,4 +20,3 @@ workspace = true
 maint-core = { workspace = true, features = ["regex-rules", "gzip-logs"] }
 maint-cli.workspace = true
 serde.workspace = true
-serde_json.workspace = true

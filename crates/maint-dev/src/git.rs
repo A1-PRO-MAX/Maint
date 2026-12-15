@@ -576,13 +576,13 @@ pub fn run_git_preflight(
     if full {
         for (label, extra_args) in [
             (
-                "cargo-clippy-core-testing",
+                "cargo-clippy-testkit-formal",
                 vec![
                     "clippy",
                     "-p",
-                    "maint-core",
-                    "--features",
-                    "testing",
+                    "maint-testkit",
+                    "-p",
+                    "maint-formal-proofs",
                     "--all-targets",
                     "--",
                     "-D",

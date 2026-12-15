@@ -473,7 +473,6 @@ dependencies = [
  "maint-cli",
  "maint-core",
  "serde",
- "serde_json",
 ]
 
 [[package]]

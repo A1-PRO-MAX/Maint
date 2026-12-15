@@ -28,7 +28,7 @@
 
 ## [3.19.0] - 2026-12-15
 
-### Plan 9 零 PTY 原生 Rust OS 内核预占位（`maint-rustos-abi` + `mcp-kernel-wire` v2）与跨 OS 物理隔离
+### Plan 9 零 PTY 原生 Rust OS 内核对接底座（`maint-rustos-abi` + `mcp-kernel-wire` v2）与跨 OS 物理隔离
 - **零依赖裸机 Rust OS 内核对接 ABI（`crates/maint-rustos-abi`）**：
   - 新建 `#![no_std]`、`#![forbid(unsafe_code)]`、零默认依赖的 `#[repr(C)]` 结构体 ABI 契约 Crate，全量配齐编译期布局断言、显式填充字段（防内核栈信息泄漏）、Castagnoli CRC32C 校验与无损小端编解码：`KernelBootInfoV1`（128 B）、双缓存行隔离 `ShmRingProducerLineV1`/`ShmRingConsumerLineV1`（各 64 B，`align(64)` 消除 False Sharing）、`ShmFrameSlotHeaderV1`（16 B）、`CapSlotDescV1`（64 B）、`PageGrantDescV1`（64 B）与 `ZnsObjectZoneHintV1`（32 B）。
   - 在 `crates/maint-data-core` 接入 `ObjectMetaV1 <-> ZnsObjectZoneHintV1` 无损往返映射，并将 `x86_64-unknown-none --no-default-features` 裸机门禁扩展至全部 **5 个裸机核心 Crate**。
