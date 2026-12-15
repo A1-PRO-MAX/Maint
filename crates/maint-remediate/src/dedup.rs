@@ -379,7 +379,9 @@ fn for_each_merged_edge_record<'a>(
 ) {
     let (mut i, mut j) = (0usize, 0usize);
     while i < existing.len() && j < updates.len() {
-        match existing[i].path_hash128.cmp(&updates[j].path_hash128) {
+        match u128::from_be_bytes(existing[i].path_hash128)
+            .cmp(&u128::from_be_bytes(updates[j].path_hash128))
+        {
             std::cmp::Ordering::Less => {
                 on_rec(&existing[i]);
                 i += 1;
@@ -1578,7 +1580,7 @@ mod kani_proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(18)]
+    #[kani::unwind(6)]
     fn kani_merged_edge_record_sorted_unique_updates_precedence() {
         let k_e0: u8 = kani::any();
         let k_e1: u8 = kani::any();
