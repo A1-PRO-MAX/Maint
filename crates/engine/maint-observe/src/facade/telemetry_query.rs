@@ -1,7 +1,7 @@
 use maint_core::error::{MaintError, Result};
+use maint_core::open_bus::validate_reports_kind_section;
 use maint_core::sync::read_json_no_bom;
 use maint_core::{OutPaths, truncate_chars_ellipsis};
-use maint_protocol::validate_reports_kind_section;
 use serde::Serialize;
 use serde_json::{Value, json};
 

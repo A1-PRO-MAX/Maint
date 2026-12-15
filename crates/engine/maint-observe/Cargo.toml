@@ -31,7 +31,6 @@ zero-pty = ["maint-core/zero-pty"]
 [dependencies]
 maint-core = { workspace = true, default-features = false }
 maint-data.workspace = true
-maint-protocol.workspace = true
 maint-sessions = { workspace = true, optional = true }
 memchr.workspace = true
 rayon = { workspace = true, optional = true }
@@ -43,6 +42,7 @@ serde_json.workspace = true
 maint-win32 = { workspace = true, default-features = false }
 
 [dev-dependencies]
+maint-protocol.workspace = true
 maint-testkit.workspace = true
 tempfile.workspace = true
 

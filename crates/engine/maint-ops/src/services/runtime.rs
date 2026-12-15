@@ -67,6 +67,10 @@ pub fn init_host_runtime() {
     #[cfg(windows)]
     {
         maint_win32::init_win32_pal_ports();
+        let _ = maint_data::register_hw_crc32c_backend(
+            maint_win32::simd_crc32c::active_crc32c_hw_isa(),
+            maint_win32::simd_crc32c::crc32c_update_hw,
+        );
         maint_remediate::init_remediate_hooks();
         maint_win32::os_env::enable_utf8_console();
         maint_win32::sys_info::enable_ctrl_c_handler();

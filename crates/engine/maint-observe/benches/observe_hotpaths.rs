@@ -354,4 +354,34 @@ fn main() {
             maint_observe::json_extract::AuditFindingTableSoA::from_findings(&sample_findings);
         soa.sum_cleanable_bytes() as usize
     });
+
+    runner.run("audit_finding_arena_soa_2048", 5, 30, || {
+        let mut arena = maint_observe::json_extract::AuditFindingArena::with_capacity(2048);
+        for i in 0..2048usize {
+            let id = match i & 3 {
+                0 => "A1",
+                1 => "A2",
+                2 => "B1",
+                _ => "C1",
+            };
+            let name = match i & 3 {
+                0 => "OS Temp",
+                1 => "Browser Cache",
+                2 => "Build Artifacts",
+                _ => "Log Archive",
+            };
+            arena.push(
+                id,
+                name,
+                "vfs://workspace/cache/entry.bin",
+                (i as u64 + 1) * 4096,
+                "否",
+                i % 5 == 0,
+                i % 2 == 0,
+                i % 7 == 0,
+                "",
+            );
+        }
+        arena.sum_cleanable_bytes() as usize ^ arena.cleanable_count()
+    });
 }

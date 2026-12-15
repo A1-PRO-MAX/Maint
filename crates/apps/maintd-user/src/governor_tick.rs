@@ -123,6 +123,15 @@ pub fn tick_background_workers(
     }
 
     let wake_triggered = std::mem::take(&mut st.external_wake_requested) && !power_resumed;
+    if wake_triggered {
+        *state_changed = true;
+        #[cfg(feature = "telemetry-digest")]
+        st.push_bus.emit_lifecycle_event(
+            "dev.maint.peer.wake.v1",
+            "maintd-user",
+            vec!["source=named_event_wake".to_owned()],
+        );
+    }
     let now_tick = Instant::now();
     let now_gov_wall = UtcTimestamp::now();
     if !st.skip_governor
@@ -318,7 +327,7 @@ pub fn tick_probes_and_telemetry(
     if *state_changed || st.last_snap.elapsed().as_secs() >= st.snap_interval_sec {
         #[cfg(feature = "telemetry-digest")]
         st.push_bus
-            .maybe_refresh_digest_async(maint_protocol::CLOUD_EVENT_DIGEST_READY);
+            .maybe_refresh_digest_async(maint_core::open_bus::CLOUD_EVENT_DIGEST_READY);
         st.emit_snapshot("online", st.last_proxy_state, false, None);
         st.last_snap = Instant::now();
     }

@@ -1062,7 +1062,8 @@ pub fn run_daemon() {
         }
 
         if last_mem_trim.elapsed().as_secs() >= 600 {
-            let _ = maint_core::pool::shrink_idle_caches();
+            let _ = maint_core::pool::shrink_idle_caches_aggressive();
+            let _ = maint_win32::drop_idle_dfs_scratch();
             let _ = maint_win32::trim_current_process_idle_memory();
             last_mem_trim = Instant::now();
         }

@@ -103,8 +103,8 @@ use arg_extract::{FromJsonArgs, JsonArgs};
 
 use dispatch::dispatch_tool_call;
 use handlers_config::{
-    handle_config_control_action, handle_maint_extensions, handle_maint_storage_policy,
-    handle_net_control_action,
+    handle_config_control_action, handle_gov_control_action, handle_maint_extensions,
+    handle_maint_storage_policy, handle_net_control_action,
 };
 use handlers_ops::{handle_maint_reports, handle_remediate_action};
 use resources::{get_mcp_prompt, is_known_resource_uri, read_mcp_resource};
@@ -188,6 +188,7 @@ impl McpExposureProfile {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct McpExposureContext {
     pub profile: McpExposureProfile,
+    pub workspace_role: maint_core::WorkspaceRoleScope,
     pub expose_mutations: bool,
     pub default_dry_run: bool,
     pub summary_only_plans: bool,
@@ -298,6 +299,7 @@ pub fn compute_exposure_context(
     };
     McpExposureContext {
         profile,
+        workspace_role: pol.mcp.workspace_role,
         expose_mutations: pol.mcp.expose_mutation_tools,
         default_dry_run: pol.mcp.default_dry_run,
         summary_only_plans: pol.mcp.summary_only_plans,
@@ -314,6 +316,8 @@ pub fn compute_exposure_context(
 pub(crate) fn dynamic_inspect_targets(ctx: &McpExposureContext) -> Vec<&'static str> {
     let mut targets = vec![
         "capabilities",
+        "telemetry",
+        "peers",
         "daemons",
         "tasks",
         "context",
@@ -550,6 +554,7 @@ pub struct McpControlBackend<'a> {
     pub main_dir: &'a Path,
     pub out_dir: &'a Path,
     pub profile_override: Option<McpExposureProfile>,
+    pub role_override: Option<maint_core::WorkspaceRoleScope>,
     pub cli_schema_fn: Option<&'a CliSchemaFn>,
     lazy_ctx: std::cell::OnceCell<McpExposureContext>,
 }
@@ -562,18 +567,35 @@ impl<'a> McpControlBackend<'a> {
         profile_override: Option<McpExposureProfile>,
         cli_schema_fn: Option<&'a CliSchemaFn>,
     ) -> Self {
+        Self::new_with_role(main_dir, out_dir, profile_override, None, cli_schema_fn)
+    }
+
+    #[must_use]
+    pub fn new_with_role(
+        main_dir: &'a Path,
+        out_dir: &'a Path,
+        profile_override: Option<McpExposureProfile>,
+        role_override: Option<maint_core::WorkspaceRoleScope>,
+        cli_schema_fn: Option<&'a CliSchemaFn>,
+    ) -> Self {
         Self {
             main_dir,
             out_dir,
             profile_override,
+            role_override,
             cli_schema_fn,
             lazy_ctx: std::cell::OnceCell::new(),
         }
     }
 
     fn get_ctx(&self) -> &McpExposureContext {
-        self.lazy_ctx
-            .get_or_init(|| compute_exposure_context(self.main_dir, self.profile_override))
+        self.lazy_ctx.get_or_init(|| {
+            let mut ctx = compute_exposure_context(self.main_dir, self.profile_override);
+            if let Some(role) = self.role_override {
+                ctx.workspace_role = role;
+            }
+            ctx
+        })
     }
 
     fn cached_defs_arc(&self, need_tools: bool) -> std::sync::Arc<Value> {
@@ -1210,19 +1232,117 @@ pub fn collect_updated_resource_notifications(
         .collect()
 }
 
+/// Drain asynchronous push-stream updates while stdio MCP is idle, emitting `notifications/message`
+/// and `notifications/resources/updated` for subscribed telemetry URIs.
+#[must_use]
+pub fn drain_async_push_notifications(
+    out_dir: &Path,
+    subscribed_uris: &BTreeSet<String>,
+    last_push_seq: &mut u64,
+) -> Vec<Value> {
+    #[cfg(feature = "telemetry-digest")]
+    {
+        let cur_seq = crate::services::read_latest_push_seq(out_dir);
+        if cur_seq <= *last_push_seq {
+            return Vec::new();
+        }
+        let prev = *last_push_seq;
+        *last_push_seq = cur_seq;
+        let events = maint_observe::telemetry_digest::read_push_stream_since(out_dir, prev, 16);
+        let mut out = Vec::new();
+        for ev in events {
+            out.push(json!({
+                "jsonrpc": "2.0",
+                "method": "notifications/message",
+                "params": {
+                    "level": "info",
+                    "logger": "maint.async_wake",
+                    "data": {
+                        "eventType": ev.event_type,
+                        "seq": ev.maintseq,
+                        "subject": ev.subject,
+                        "time": ev.time,
+                        "highlights": ev.data.delta_highlights,
+                    }
+                }
+            }));
+        }
+        for uri in subscribed_uris {
+            if uri.starts_with("maint://telemetry/") {
+                out.push(json!({
+                    "jsonrpc": "2.0",
+                    "method": "notifications/resources/updated",
+                    "params": { "uri": uri }
+                }));
+            }
+        }
+        out
+    }
+    #[cfg(not(feature = "telemetry-digest"))]
+    {
+        let _ = (out_dir, subscribed_uris, last_push_seq);
+        Vec::new()
+    }
+}
+
+/// Derive conservative fail-closed [`maint_core::ExposurePolicy`] flags from JSON-RPC `tools/call` arguments.
+#[must_use]
+pub fn exposure_policy_from_rpc(
+    req: &Value,
+    tier: maint_core::ExposureTier,
+) -> maint_core::ExposurePolicy {
+    let is_call = req.get("method").and_then(Value::as_str) == Some("tools/call");
+    let dry_run = if is_call {
+        req.pointer("/params/arguments/dryRun")
+            .and_then(Value::as_bool)
+            .unwrap_or(true)
+    } else {
+        true
+    };
+    let approve = if is_call {
+        req.pointer("/params/arguments/approve")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    } else {
+        false
+    };
+    maint_core::ExposurePolicy {
+        tier,
+        dry_run,
+        approve,
+        ..Default::default()
+    }
+}
+
 /// Process one JSON-RPC request while updating resource subscriptions and generating change notifications.
 pub fn process_mcp_request_with_subscriptions_and_ctx(
     req: &Value,
     sess: &mut McpRequestSession<'_>,
     exec_ctx: &mut ExecutionContext<'_>,
 ) -> (Option<Value>, Vec<Value>) {
-    let resp = handle_jsonrpc_value_with_ctx(
-        req,
+    process_mcp_request_with_role_and_ctx(req, sess, None, exec_ctx)
+}
+
+/// Process one JSON-RPC request with optional per-server [`maint_core::WorkspaceRoleScope`] override.
+pub fn process_mcp_request_with_role_and_ctx(
+    req: &Value,
+    sess: &mut McpRequestSession<'_>,
+    role_override: Option<maint_core::WorkspaceRoleScope>,
+    exec_ctx: &mut ExecutionContext<'_>,
+) -> (Option<Value>, Vec<Value>) {
+    let mut backend = McpControlBackend::new_with_role(
         sess.main_dir,
         sess.out_dir,
         sess.profile_override,
+        role_override,
         sess.cli_schema_fn,
+    );
+    let mut ts_buf = [0u8; 20];
+    let resp = dispatch_mcp_jsonrpc_with_ctx(
+        req,
+        &mut backend,
         exec_ctx,
+        maint_core::now_iso_utc_stack(&mut ts_buf),
     );
     let rpc_succeeded = resp.as_ref().is_some_and(|r| r.get("result").is_some());
     if rpc_succeeded {
@@ -1246,4 +1366,207 @@ pub fn process_mcp_request_with_subscriptions_and_ctx(
         sess.last_push_seq,
     );
     (resp, notifs)
+}
+
+/// Shared CLI schema generator callback for decoupled HTTP `/mcp` bridge servers.
+pub type SharedCliSchemaFn = std::sync::Arc<dyn Fn(Option<&str>) -> Value + Send + Sync>;
+
+/// Full-featured `maint-ops` MCP handler bridged into `maint-bus` Streamable HTTP `/mcp`.
+#[cfg(feature = "telemetry-digest")]
+pub struct MaintOpsHttpBridge {
+    pub profile_override: Option<McpExposureProfile>,
+    pub role_override: Option<maint_core::WorkspaceRoleScope>,
+    pub cli_schema_fn: Option<SharedCliSchemaFn>,
+    sessions: Mutex<maint_core::FastHashMap<String, (BTreeSet<String>, u64)>>,
+}
+
+#[cfg(feature = "telemetry-digest")]
+impl MaintOpsHttpBridge {
+    #[must_use]
+    pub fn new(
+        profile_override: Option<McpExposureProfile>,
+        role_override: Option<maint_core::WorkspaceRoleScope>,
+        cli_schema_fn: Option<SharedCliSchemaFn>,
+    ) -> Self {
+        Self {
+            profile_override,
+            role_override,
+            cli_schema_fn,
+            sessions: Mutex::new(maint_core::FastHashMap::default()),
+        }
+    }
+}
+
+#[cfg(feature = "telemetry-digest")]
+impl maint_bus::McpOpsBridge for MaintOpsHttpBridge {
+    fn handle_mcp_request(
+        &self,
+        call: maint_bus::McpBridgeCall<'_>,
+        sink: Option<&mut dyn maint_core::StreamSink>,
+    ) -> maint_bus::McpBridgeReply {
+        let mut exec_ctx = ExecutionContext::enter(
+            call.trace_id,
+            Some(call.op_id),
+            Some(call.cancel),
+            exposure_policy_from_rpc(call.req, maint_core::ExposureTier::T2Elevated),
+            sink,
+        );
+        let (mut subs, mut last_seq) = self
+            .sessions
+            .lock()
+            .ok()
+            .and_then(|m| m.get(call.session_id).cloned())
+            .unwrap_or_else(|| (BTreeSet::new(), 0));
+        let mut sess = McpRequestSession {
+            main_dir: call.main_dir,
+            out_dir: call.out_dir,
+            profile_override: self.profile_override,
+            cli_schema_fn: self.cli_schema_fn.as_deref().map(|f| f as &CliSchemaFn),
+            subscribed_uris: &mut subs,
+            last_push_seq: &mut last_seq,
+        };
+        let (resp, _notifs) = process_mcp_request_with_role_and_ctx(
+            call.req,
+            &mut sess,
+            self.role_override,
+            &mut exec_ctx,
+        );
+        if let Ok(mut m) = self.sessions.lock() {
+            if m.len() >= 64 && !m.contains_key(call.session_id) {
+                m.clear();
+            }
+            m.insert(call.session_id.to_owned(), (subs, last_seq));
+        }
+        let negotiated_version = resp
+            .as_ref()
+            .and_then(|v| v.pointer("/result/protocolVersion"))
+            .and_then(Value::as_str)
+            .map_or(
+                maint_protocol::SUPPORTED_MCP_VERSIONS[0],
+                maint_protocol::negotiate_mcp_protocol_version,
+            );
+        maint_bus::McpBridgeReply {
+            response: resp,
+            negotiated_version,
+        }
+    }
+}
+
+/// Configuration for running an interactive Streamable HTTP `/mcp` server loop from `maint-cli`.
+pub struct HttpMcpServeOpts {
+    pub profile_override: Option<McpExposureProfile>,
+    pub role_override: Option<maint_core::WorkspaceRoleScope>,
+    pub bind_addr: String,
+    pub port: u16,
+    pub trusted_hosts: Vec<String>,
+    pub audience: Option<String>,
+    pub token_env: Option<String>,
+    pub cli_schema_fn: Option<SharedCliSchemaFn>,
+}
+
+/// Launch a blocking Streamable HTTP `/mcp` server backed by [`MaintOpsHttpBridge`] until Ctrl-C/stop.
+pub fn run_http_mcp_serve_loop(
+    main_dir: &Path,
+    out_dir: &Path,
+    opts: HttpMcpServeOpts,
+) -> maint_core::Result<i32> {
+    #[cfg(feature = "telemetry-digest")]
+    {
+        let base_obs = maint_core::config_plane::global_config_plane_pool()
+            .snapshot_for(main_dir)
+            .map(|s| (*s.observability).clone())
+            .unwrap_or_default();
+        let mut cfg = base_obs.telemetry_digest;
+        cfg.enabled = true;
+        cfg.push.enabled = true;
+        cfg.push.sse_enabled = true;
+        cfg.push.sse_bind_addr = opts.bind_addr;
+        cfg.push.sse_port = opts.port;
+        cfg.push.sse_require_bearer = true;
+        for h in opts.trusted_hosts {
+            if !h.trim().is_empty() && !cfg.push.trusted_hosts.iter().any(|x| x == h.trim()) {
+                cfg.push.trusted_hosts.push(h.trim().to_owned());
+            }
+        }
+        if let Some(aud) = opts.audience
+            && !aud.trim().is_empty()
+        {
+            cfg.push.require_audience = Some(aud.trim().to_owned());
+        }
+        cfg.validate()?;
+
+        let custom_token = match opts.token_env {
+            Some(ref var_name) if !var_name.trim().is_empty() => {
+                let raw = std::env::var(var_name.trim()).map_err(|_| {
+                    MaintError::InvalidConfig(format!(
+                        "token env var `{}` is not set",
+                        var_name.trim()
+                    ))
+                })?;
+                let tok = raw.trim().to_owned();
+                if tok.is_empty() {
+                    return Err(MaintError::InvalidConfig(format!(
+                        "token env var `{}` is empty",
+                        var_name.trim()
+                    )));
+                }
+                Some(tok)
+            }
+            _ => None,
+        };
+
+        let bridge = std::sync::Arc::new(MaintOpsHttpBridge::new(
+            opts.profile_override,
+            opts.role_override,
+            opts.cli_schema_fn,
+        ));
+        let rt = maint_bus::PushBusRuntime::start_with_bridge_and_token(
+            main_dir.to_path_buf(),
+            out_dir.to_path_buf(),
+            cfg.clone(),
+            Some(bridge),
+            custom_token,
+        );
+        let mut ep_opt = None;
+        for _ in 0..40 {
+            if let Some(ep) = rt.snapshot_meta().2 {
+                ep_opt = Some(ep);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let endpoint = ep_opt.ok_or_else(|| {
+            MaintError::InvalidConfig(format!(
+                "failed to bind Streamable HTTP /mcp listener at {}:{}",
+                cfg.push.resolved_bind_addr(),
+                cfg.push.sse_port
+            ))
+        })?;
+        let token_file = OutPaths::new(out_dir).telemetry_push_token_file();
+        let role = opts
+            .role_override
+            .unwrap_or_else(|| cached_policy_or_default(main_dir).mcp.workspace_role);
+        let ready = json!({
+            "ok": true,
+            "transport": "http",
+            "endpoint": endpoint,
+            "mcpEndpoint": format!("{endpoint}/mcp"),
+            "tokenFile": token_file.display().to_string(),
+            "trustedHosts": cfg.push.trusted_hosts,
+            "audience": cfg.push.require_audience,
+            "workspaceRole": role.as_str(),
+        });
+        println!("{ready}");
+        while !crate::services::stop_requested() {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+        Ok(0)
+    }
+    #[cfg(not(feature = "telemetry-digest"))]
+    {
+        let _ = (main_dir, out_dir, opts);
+        Err(MaintError::InvalidConfig(
+            "HTTP /mcp transport requires `telemetry-digest` feature".to_owned(),
+        ))
+    }
 }

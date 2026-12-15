@@ -6,9 +6,37 @@ use crate::discovery::probe_capabilities;
 use maint_core::sync::read_json_no_bom;
 use maint_core::{HomePaths, OutPaths};
 use serde_json::{Value, json};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 static REMEDIATION_RULE_COUNTS: std::sync::OnceLock<(usize, usize)> = std::sync::OnceLock::new();
+
+#[derive(PartialEq, Eq)]
+struct CapabilitiesCacheKey {
+    main_dir: PathBuf,
+    out_dir: PathBuf,
+    home_source: String,
+    initialized: bool,
+    include_open_bus: bool,
+    include_mcp_snippet: bool,
+    policy_fingerprint: String,
+}
+
+struct CachedCapabilitiesSnap {
+    key: CapabilitiesCacheKey,
+    built_at: Instant,
+    payload: Value,
+}
+
+static CAPABILITIES_CACHE: Mutex<Option<CachedCapabilitiesSnap>> = Mutex::new(None);
+
+/// Invalidate the short-lived host capabilities snapshot cache (e.g. after config mutations).
+pub fn invalidate_capabilities_cache() {
+    if let Ok(mut guard) = CAPABILITIES_CACHE.lock() {
+        *guard = None;
+    }
+}
 
 /// Register static `(autogc_rule_count, cleanup_rule_count)` from `maint-remediate` (idempotent).
 pub fn register_remediation_rule_counts(autogc_count: usize, cleanup_count: usize) {
@@ -49,6 +77,36 @@ pub fn read_live_telemetry_binding(out_dir: &Path) -> (Option<String>, Option<St
 pub fn build_capabilities_payload(input: &CapabilitiesInput<'_>) -> Value {
     let main_dir = input.main_dir;
     let out_dir = input.out_dir;
+    let cfg_snap = maint_core::config_plane::global_config_plane_pool()
+        .snapshot_for(main_dir)
+        .ok();
+    let policy_fp = cfg_snap.as_ref().map_or_else(String::new, |s| {
+        format!(
+            "{}:{}:{}:{}",
+            s.fingerprints.core,
+            s.fingerprints.network,
+            s.fingerprints.observability,
+            s.fingerprints.catalog_overrides
+        )
+    });
+    let cache_key = CapabilitiesCacheKey {
+        main_dir: main_dir.to_path_buf(),
+        out_dir: out_dir.to_path_buf(),
+        home_source: input.home_source.to_owned(),
+        initialized: input.initialized,
+        include_open_bus: input.include_open_bus,
+        include_mcp_snippet: input.include_mcp_snippet,
+        policy_fingerprint: policy_fp,
+    };
+    let ttl = Duration::from_secs(maint_core::limits::CAPABILITIES_CACHE_TTL_SECS);
+    if let Ok(guard) = CAPABILITIES_CACHE.lock()
+        && let Some(ref snap) = *guard
+        && snap.key == cache_key
+        && snap.built_at.elapsed() < ttl
+    {
+        return snap.payload.clone();
+    }
+
     #[cfg(all(windows, feature = "full-scanners"))]
     let mut cap = probe_capabilities(Some(main_dir), Some(out_dir));
     #[cfg(not(all(windows, feature = "full-scanners")))]
@@ -61,9 +119,6 @@ pub fn build_capabilities_payload(input: &CapabilitiesInput<'_>) -> Value {
         },
     );
     cap.home_source = input.home_source.to_owned();
-    let cfg_snap = maint_core::config_plane::global_config_plane_pool()
-        .snapshot_for(main_dir)
-        .ok();
     let policy_opt = cfg_snap.as_ref().map(|s| std::sync::Arc::clone(&s.policy));
     #[cfg(feature = "telemetry-digest")]
     let obs_opt = cfg_snap
@@ -210,6 +265,13 @@ pub fn build_capabilities_payload(input: &CapabilitiesInput<'_>) -> Value {
                 "args": ["--home", main_dir.display().to_string(), "mcp-serve"]
             }),
         );
+    }
+    if let Ok(mut guard) = CAPABILITIES_CACHE.lock() {
+        *guard = Some(CachedCapabilitiesSnap {
+            key: cache_key,
+            built_at: Instant::now(),
+            payload: payload.clone(),
+        });
     }
     payload
 }

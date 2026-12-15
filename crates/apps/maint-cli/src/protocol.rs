@@ -242,7 +242,7 @@ pub fn build_cli_schema(cmd_filter: Option<&str>) -> Value {
     let open_bus = json!({
         "schema": "maint.telemetry.open_bus.v1",
         "httpRoutes": open_bus_routes,
-        "namedPipe": maint_core::config::DEFAULT_DIGEST_PIPE_NAME,
+        "namedPipe": maint_core::config::catalog::default_digest_ipc_endpoint(),
         "cloudEventTypes": maint_protocol::OPEN_BUS_CLOUD_EVENT_TYPES,
     });
     if let Some(needle) = cmd_filter.map(str::trim).filter(|s| !s.is_empty()) {

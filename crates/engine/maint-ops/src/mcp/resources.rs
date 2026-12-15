@@ -633,7 +633,7 @@ fn read_telemetry_resource(
             });
             let eff_pipe = live_pipe
                 .as_deref()
-                .unwrap_or(maint_core::config::DEFAULT_DIGEST_PIPE_NAME);
+                .unwrap_or_else(|| maint_core::config::catalog::default_digest_ipc_endpoint());
             Ok((
                 "application/yaml".to_owned(),
                 build_telemetry_asyncapi_3_0_with(&eff_host, eff_pipe),

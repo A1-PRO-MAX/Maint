@@ -150,3 +150,46 @@ pub fn read_cached_token_analytics(out_dir: &Path) -> Option<Value> {
     let p = OutPaths::new(out_dir).token_analytics_latest();
     maint_core::sync::read_json_no_bom::<Value>(&p).ok()
 }
+
+/// Collect OS-neutral host hardware, memory, volume capacity, uptime, and listener telemetry
+/// through active [`maint_core::PlatformPorts`] (works uniformly on Windows, Linux, and custom Rust OSes).
+#[must_use]
+pub fn build_portable_host_hardware_payload(main_dir: &Path, out_dir: &Path) -> Value {
+    let ports = maint_core::platform_ports();
+    let memory = match ports.host_telemetry.query_os_memory_quick() {
+        maint_core::PortOutcome::Ok(m) => maint_core::to_json_value(m).ok(),
+        _ => None,
+    };
+    let hardware = match ports.host_telemetry.query_host_hardware_quick() {
+        maint_core::PortOutcome::Ok(hw) => maint_core::to_json_value(hw).ok(),
+        _ => None,
+    };
+    let uptime_secs = match ports.host_telemetry.query_uptime_secs() {
+        maint_core::PortOutcome::Ok(s) => Some(s),
+        _ => None,
+    };
+    let volumes = match ports.fs_volume.query_fixed_volumes() {
+        maint_core::PortOutcome::Ok(v) => v,
+        _ => Vec::new(),
+    };
+    let tcp_listeners = match ports.network_probe.query_tcp_listeners() {
+        maint_core::PortOutcome::Ok(rows) => rows,
+        _ => Vec::new(),
+    };
+    json!({
+        "ok": true,
+        "platform": ports.identity.id,
+        "family": ports.identity.family,
+        "isNative": ports.identity.is_native,
+        "mainDir": main_dir.display().to_string(),
+        "outDir": out_dir.display().to_string(),
+        "elevated": ports.privilege.is_elevated(),
+        "uptimeSecs": uptime_secs,
+        "memory": memory,
+        "hardware": hardware,
+        "volumes": volumes,
+        "tcpListenersCount": tcp_listeners.len(),
+        "tcpListeners": tcp_listeners,
+        "capabilities": ports.capability_summary(),
+    })
+}

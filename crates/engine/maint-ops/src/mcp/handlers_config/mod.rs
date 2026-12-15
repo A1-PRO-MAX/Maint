@@ -1,10 +1,12 @@
 use super::*;
 
 mod extensions;
+mod gov;
 mod net;
 mod zones;
 
 pub(crate) use extensions::handle_maint_extensions;
+pub(crate) use gov::handle_gov_control_action;
 pub(crate) use net::handle_net_control_action;
 pub(crate) use zones::{
     execute_autogc_paths_args, execute_probe_candidate_args, handle_maint_storage_policy,

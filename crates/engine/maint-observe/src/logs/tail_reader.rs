@@ -72,10 +72,9 @@ pub fn read_first_lines(path: &Path, count: usize) -> String {
     parts.join("\n")
 }
 
-pub fn noise_context_rx() -> &'static maint_core::AcPatternMatcher<()> {
-    static AC: std::sync::OnceLock<maint_core::AcPatternMatcher<()>> = std::sync::OnceLock::new();
-    // ALLOW_REASON: static `noise_context_rx` Aho-Corasick patterns built once in `OnceLock`.
-    #[allow(clippy::expect_used)]
+pub fn noise_context_rx() -> Option<&'static maint_core::AcPatternMatcher<()>> {
+    static AC: std::sync::OnceLock<Option<maint_core::AcPatternMatcher<()>>> =
+        std::sync::OnceLock::new();
     AC.get_or_init(|| {
         maint_core::AcPatternMatcher::build_exact(
             [
@@ -90,8 +89,8 @@ pub fn noise_context_rx() -> &'static maint_core::AcPatternMatcher<()> {
             .into_iter()
             .map(|p| (p, ())),
         )
-        .expect("static noise_context_ac")
     })
+    .as_ref()
 }
 
 pub fn resolve_log_dirs(
@@ -101,7 +100,7 @@ pub fn resolve_log_dirs(
     let base = out_dir.map_or_else(
         || {
             PathBuf::from(expand_env_vars(
-                maint_core::config::catalog::DEFAULT_OUT_DIR,
+                maint_core::config::catalog::default_out_dir_expr(),
             ))
         },
         Path::to_path_buf,

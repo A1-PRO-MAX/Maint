@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 fn is_rollback_skipped_rel(rel: &Path) -> bool {
     let s = rel
         .to_string_lossy()
-        .replace('/', "\\")
+        .replace('\\', "/")
         .to_ascii_lowercase();
     s == catalog::REL_DEPLOYMENT_LEDGER.to_ascii_lowercase()
         || s == catalog::REL_DEPLOYMENTS_README.to_ascii_lowercase()

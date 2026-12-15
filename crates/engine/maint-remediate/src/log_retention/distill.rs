@@ -512,7 +512,7 @@ pub fn invoke_maint_log_distill(
                     let mut ring = std::collections::VecDeque::with_capacity(tail_lines.min(1024));
                     let _ = maint_core::logging::for_each_any_log_line(&wf, |l| {
                         if !l.is_empty()
-                            && !noise_rx.is_match(l.as_bytes())
+                            && noise_rx.is_none_or(|rx| !rx.is_match(l.as_bytes()))
                             && ext_noise_rx.as_ref().is_none_or(|rx| !rx.is_match(l))
                         {
                             if tail_lines > 0 && ring.len() >= tail_lines {
@@ -527,7 +527,7 @@ pub fn invoke_maint_log_distill(
                         .into_iter()
                         .filter(|l| {
                             !l.is_empty()
-                                && !noise_rx.is_match(l.as_bytes())
+                                && noise_rx.is_none_or(|rx| !rx.is_match(l.as_bytes()))
                                 && ext_noise_rx.as_ref().is_none_or(|rx| !rx.is_match(l))
                         })
                         .collect()

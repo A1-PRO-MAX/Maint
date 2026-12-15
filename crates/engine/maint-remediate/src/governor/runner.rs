@@ -12,6 +12,7 @@ use maint_core::UtcTimestamp;
 use maint_core::config::{or_pos_f64, or_pos_u32, or_pos_u64};
 use maint_core::error::Result;
 use maint_core::logging::{LogLevel, MaintEvent, MaintEventMeta, new_op_id};
+use maint_core::logging::{write_maint_event, write_maint_event_meta};
 use maint_core::math::round_n;
 use maint_core::sync::{named_mutex_key, write_atomic_utf8};
 use maint_core::with_named_lock;
@@ -27,7 +28,6 @@ use maint_win32::memory_pdh::{
     evaluate_low_priority_standby_rescue, query_os_memory_quick, query_power_and_idle_status,
     query_system_memory_lists, snapshot_proc_perf_baseline, snapshot_processes_soa,
 };
-use maint_win32::os_env::{write_maint_event, write_maint_event_meta};
 use maint_win32::sync::NamedEvent;
 use maint_win32::sys_info::{
     query_hiberboot_enabled, query_os_boot_and_uptime, query_pagefile_usage, query_sysmain_state,

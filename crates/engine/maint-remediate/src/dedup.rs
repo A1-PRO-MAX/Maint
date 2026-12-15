@@ -175,6 +175,11 @@ struct FileCandidate {
     node: PathNodeId,
 }
 
+#[doc(hidden)]
+pub const FILE_CANDIDATE_SIZE_BYTES: usize = std::mem::size_of::<FileCandidate>();
+#[doc(hidden)]
+pub const FILE_CANDIDATE_ALIGN_BYTES: usize = std::mem::align_of::<FileCandidate>();
+
 /// Cache-line-aligned (64-byte) fixed-stride POD record for zero-String-allocation `MDED05` lookup.
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -185,9 +190,17 @@ pub struct EdgeCacheRecord {
     pub edge_blake3: [u8; 32],
 }
 
+/// Compact 48-byte cold value payload paired with `hot_keys` in [`EdgeCacheIndex`].
 #[doc(hidden)]
-pub fn hash_path_lower128(path: &Path) -> [u8; 16] {
-    let raw = path.to_string_lossy();
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EdgeCacheVal {
+    pub len: u64,
+    pub mtime_ft: i64,
+    pub edge_blake3: [u8; 32],
+}
+
+#[doc(hidden)]
+pub fn hash_path_lower128_str(raw: &str) -> [u8; 16] {
     let mut hasher = blake3::Hasher::new();
     hasher.update(b"mded05.path\0");
     let mut stack = [0u8; 256];
@@ -203,6 +216,24 @@ pub fn hash_path_lower128(path: &Path) -> [u8; 16] {
     out
 }
 
+#[doc(hidden)]
+pub fn hash_path_lower128(path: &Path) -> [u8; 16] {
+    let raw = path.to_string_lossy();
+    hash_path_lower128_str(&raw)
+}
+
+#[inline]
+const fn key128_to_u128(k: [u8; 16]) -> u128 {
+    u128::from_be_bytes(k)
+}
+
+#[inline]
+const fn key128_to_filter_u64(k: [u8; 16]) -> u64 {
+    let hi = u64::from_le_bytes([k[0], k[1], k[2], k[3], k[4], k[5], k[6], k[7]]);
+    let lo = u64::from_le_bytes([k[8], k[9], k[10], k[11], k[12], k[13], k[14], k[15]]);
+    hi ^ lo.rotate_left(29)
+}
+
 fn hash32_to_hex(h: &[u8; 32]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut out = vec![0u8; 64];
@@ -213,18 +244,23 @@ fn hash32_to_hex(h: &[u8; 32]) -> String {
     String::from_utf8(out).unwrap_or_default()
 }
 
-/// Sorted fixed-stride `MDED05` index with 256-bucket prefix directory supporting narrowed $O(\log N)$ lookup.
+/// Hot/cold separated SoA `MDED06` edge-cache index with `BinaryFuse8` O(1) negative short-circuit
+/// and 16-byte hot-key stride (4 keys per 64-byte cache line) narrowed by 256-bucket prefix bounds.
 #[doc(hidden)]
 #[derive(Debug)]
 pub struct EdgeCacheIndex {
-    pub records: Vec<EdgeCacheRecord>,
+    hot_keys: Vec<u128>,
+    cold_vals: Vec<EdgeCacheVal>,
+    filter: Option<maint_core::BinaryFuse8>,
     bucket_bounds: [u32; 257],
 }
 
 impl Default for EdgeCacheIndex {
     fn default() -> Self {
         Self {
-            records: Vec::new(),
+            hot_keys: Vec::new(),
+            cold_vals: Vec::new(),
+            filter: None,
             bucket_bounds: [0; 257],
         }
     }
@@ -249,26 +285,82 @@ impl EdgeCacheIndex {
     #[must_use]
     pub fn from_records(records: Vec<EdgeCacheRecord>) -> Self {
         let bucket_bounds = build_edge_bucket_bounds(&records);
+        let n = records.len();
+        let mut hot_keys = Vec::with_capacity(n);
+        let mut cold_vals = Vec::with_capacity(n);
+        let mut filter_keys = if n >= 32 {
+            Vec::with_capacity(n)
+        } else {
+            Vec::new()
+        };
+        for r in records {
+            if n >= 32 {
+                filter_keys.push(key128_to_filter_u64(r.path_hash128));
+            }
+            hot_keys.push(key128_to_u128(r.path_hash128));
+            cold_vals.push(EdgeCacheVal {
+                len: r.len,
+                mtime_ft: r.mtime_ft,
+                edge_blake3: r.edge_blake3,
+            });
+        }
+        let filter = if filter_keys.is_empty() {
+            None
+        } else {
+            maint_core::BinaryFuse8::build(&filter_keys)
+        };
         Self {
-            records,
+            hot_keys,
+            cold_vals,
+            filter,
             bucket_bounds,
         }
     }
 
     #[inline]
     #[must_use]
+    pub fn len(&self) -> usize {
+        self.hot_keys.len()
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.hot_keys.is_empty()
+    }
+
+    /// Reconstruct sorted [`EdgeCacheRecord`] vector only when flushing dirty updates to disk.
+    #[must_use]
+    pub fn into_records(self) -> Vec<EdgeCacheRecord> {
+        self.hot_keys
+            .into_iter()
+            .zip(self.cold_vals)
+            .map(|(k, v)| EdgeCacheRecord {
+                path_hash128: k.to_be_bytes(),
+                len: v.len,
+                mtime_ft: v.mtime_ft,
+                edge_blake3: v.edge_blake3,
+            })
+            .collect()
+    }
+
+    #[inline]
+    #[must_use]
     pub fn lookup(&self, key: [u8; 16]) -> Option<(u64, i64, [u8; 32])> {
+        if let Some(ref f) = self.filter
+            && !f.contains(key128_to_filter_u64(key))
+        {
+            return None;
+        }
         let b = usize::from(key[0]);
         let lo = self.bucket_bounds[b] as usize;
         let hi = self.bucket_bounds[b + 1] as usize;
-        let slice = self.records.get(lo..hi)?;
-        slice
-            .binary_search_by_key(&key, |r| r.path_hash128)
-            .ok()
-            .map(|rel| {
-                let r = &slice[rel];
-                (r.len, r.mtime_ft, r.edge_blake3)
-            })
+        let slice = self.hot_keys.get(lo..hi)?;
+        let needle = key128_to_u128(key);
+        slice.binary_search(&needle).ok().map(|rel| {
+            let v = &self.cold_vals[lo + rel];
+            (v.len, v.mtime_ft, v.edge_blake3)
+        })
     }
 }
 
@@ -1098,21 +1190,41 @@ pub fn run_dedup_with_sink(
         "portable_dir_walk"
     };
 
-    // Stage 1: Flat-sort duplicate size buckets (`partition_duplicates_by`).
+    // Stage 1: Flat-sort duplicate size buckets (`partition_duplicates_by`), retaining 4-byte `PathNodeId`
+    // in a contiguous SoA table (`DedupCandidateTable`) with zero per-candidate `PathBuf` allocations.
     let size_groups = partition_duplicates_by(candidates, |c| Some(c.len));
     let size_buckets = size_groups.len();
-    let mut size_candidates: Vec<(FileCandidate, PathBuf, [u8; 16])> = Vec::new();
-    let mut path_scratch = String::with_capacity(128);
+    const LCN_UNQUERIED: u64 = u64::MAX - 1;
+    struct DedupCandidateTable {
+        nodes: Vec<PathNodeId>,
+        lens: Vec<u64>,
+        alloc_bytes: Vec<u64>,
+        write_ft: Vec<u64>,
+        attributes: Vec<u32>,
+        lcn: Vec<u64>,
+        key_hashes: Vec<[u8; 16]>,
+    }
+    let est_cands: usize = size_groups.iter().map(|(_, g)| g.len()).sum();
+    let mut tbl = DedupCandidateTable {
+        nodes: Vec::with_capacity(est_cands),
+        lens: Vec::with_capacity(est_cands),
+        alloc_bytes: Vec::with_capacity(est_cands),
+        write_ft: Vec::with_capacity(est_cands),
+        attributes: Vec::with_capacity(est_cands),
+        lcn: Vec::with_capacity(est_cands),
+        key_hashes: Vec::with_capacity(est_cands),
+    };
+    let mut path_scratch = String::with_capacity(192);
     let mut sym_scratch: Vec<SymId> = Vec::with_capacity(16);
     for (_, grp) in size_groups {
         for cand in grp {
             #[cfg(windows)]
             let mut cand = cand;
             arena.materialize_into(cand.node, &mut path_scratch, &mut sym_scratch);
-            let pb = PathBuf::from(&path_scratch);
             #[cfg(windows)]
             if (cand.attributes & maint_win32::constants::FILE_ATTR_SPARSE_U32) != 0
-                && let Some(ranges) = query_file_allocated_ranges(&pb, cand.len)
+                && let Some(ranges) =
+                    query_file_allocated_ranges(Path::new(&path_scratch), cand.len)
             {
                 cand.alloc_bytes = ranges
                     .into_iter()
@@ -1120,101 +1232,54 @@ pub fn run_dedup_with_sink(
                     .sum::<u64>()
                     .min(cand.len);
             }
-            let key_hash = hash_path_lower128(&pb);
-            size_candidates.push((cand, pb, key_hash));
+            let key_hash = hash_path_lower128_str(&path_scratch);
+            tbl.nodes.push(cand.node);
+            tbl.lens.push(cand.len);
+            tbl.alloc_bytes.push(cand.alloc_bytes);
+            tbl.write_ft.push(cand.write_ft);
+            tbl.attributes.push(cand.attributes);
+            tbl.lcn.push(LCN_UNQUERIED);
+            tbl.key_hashes.push(key_hash);
         }
     }
 
-    const LCN_UNQUERIED: u64 = u64::MAX - 1;
-    #[derive(Clone)]
-    struct Stage2Entry {
-        len: u64,
-        alloc_bytes: u64,
-        write_ft: u64,
-        attributes: u32,
-        ph: [u8; 32],
-        path: PathBuf,
-        lcn: u64,
-    }
-    struct Stage2Job {
-        len: u64,
-        alloc_bytes: u64,
-        write_ft: u64,
-        attributes: u32,
-        path: PathBuf,
-        mtime_ft: i64,
-        key_hash: [u8; 16],
-        lcn: u64,
-    }
-    struct Stage2Hashed {
-        len: u64,
-        alloc_bytes: u64,
-        write_ft: u64,
-        attributes: u32,
-        ph: [u8; 32],
-        path: PathBuf,
-        mtime_ft: i64,
-        key_hash: [u8; 16],
-        lcn: u64,
-    }
-    struct PartialCandidate {
-        len: u64,
-        path: PathBuf,
-        lcn: u64,
-        alloc_bytes: u64,
-        write_ft: u64,
-        attributes: u32,
-        known_full: Option<[u8; 32]>,
-    }
-    // Stage 2: Parallel 4 KiB head+mid+tail partial hash + sorted fixed-stride `MDED05` binary search index.
+    // Stage 2: Parallel 4 KiB head+mid+tail partial hash + hot/cold SoA `MDED06` edge index + `BinaryFuse8`.
     let edge_cache = load_edge_cache(opts.cache_dir.as_deref());
-    let mut cached_hits: Vec<Stage2Entry> = Vec::with_capacity(size_candidates.len());
-    let mut to_hash: Vec<Stage2Job> = Vec::new();
-    let mut live_keys: FastHashSet<[u8; 16]> = FastHashSet::with_capacity_and_hasher(
-        size_candidates.len().min(65_536),
-        Default::default(),
-    );
-    for (cand, pb, key_hash) in size_candidates {
+    let mut stage2_hits: Vec<(u32, [u8; 32])> = Vec::with_capacity(tbl.nodes.len());
+    let mut to_hash_ids: Vec<u32> = Vec::new();
+    let mut live_keys: FastHashSet<[u8; 16]> =
+        FastHashSet::with_capacity_and_hasher(tbl.nodes.len().min(65_536), Default::default());
+    for idx in 0..tbl.nodes.len() {
+        let key_hash = tbl.key_hashes[idx];
         if opts.cache_dir.is_some() {
             live_keys.insert(key_hash);
         }
-        let mtime_ft = cand.write_ft.min(i64::MAX as u64) as i64;
+        let len = tbl.lens[idx];
+        let mtime_ft = tbl.write_ft[idx].min(i64::MAX as u64) as i64;
         if let Some((c_len, c_mt, c_hash)) = edge_cache.lookup(key_hash)
-            && c_len == cand.len
+            && c_len == len
             && c_mt == mtime_ft
         {
-            cached_hits.push(Stage2Entry {
-                len: cand.len,
-                alloc_bytes: cand.alloc_bytes,
-                write_ft: cand.write_ft,
-                attributes: cand.attributes,
-                ph: c_hash,
-                path: pb,
-                lcn: LCN_UNQUERIED,
-            });
+            stage2_hits.push((idx as u32, c_hash));
             continue;
         }
-        let lcn = if is_hdd {
-            query_file_first_lcn(&pb).unwrap_or(u64::MAX)
+        if is_hdd {
+            arena.materialize_into(tbl.nodes[idx], &mut path_scratch, &mut sym_scratch);
+            tbl.lcn[idx] = query_file_first_lcn(Path::new(&path_scratch)).unwrap_or(u64::MAX);
         } else {
-            0
-        };
-        to_hash.push(Stage2Job {
-            len: cand.len,
-            alloc_bytes: cand.alloc_bytes,
-            write_ft: cand.write_ft,
-            attributes: cand.attributes,
-            path: pb,
-            mtime_ft,
-            key_hash,
-            lcn,
-        });
+            tbl.lcn[idx] = 0;
+        }
+        to_hash_ids.push(idx as u32);
     }
-    if is_hdd && to_hash.len() > 1 {
-        to_hash.sort_unstable_by(|a, b| a.lcn.cmp(&b.lcn).then_with(|| a.path.cmp(&b.path)));
-    } else if to_hash.len() > 1 {
-        // Group SSD I/O by physical path/prefix order for page-cache locality.
-        to_hash.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+    if is_hdd && to_hash_ids.len() > 1 {
+        to_hash_ids.sort_unstable_by(|&a, &b| {
+            tbl.lcn[a as usize]
+                .cmp(&tbl.lcn[b as usize])
+                .then_with(|| tbl.nodes[a as usize].cmp(&tbl.nodes[b as usize]))
+        });
+    } else if to_hash_ids.len() > 1 {
+        // Group SSD I/O by PathTrieArena parent/node order for page-cache locality (zero String cmp).
+        to_hash_ids.sort_unstable_by_key(|&id| tbl.nodes[id as usize]);
     }
 
     let io_threads = if is_hdd {
@@ -1222,116 +1287,121 @@ pub fn run_dedup_with_sink(
     } else {
         hw_effective_threads
     };
-    let fresh_hits: Vec<Stage2Hashed> =
+    let arena_ref = &arena;
+    let tbl_ref = &tbl;
+    let fresh_hits: Vec<(u32, [u8; 32])> =
         maint_observe::pool::run_in_bounded_pool(io_threads, hw_bg_io, || {
-            to_hash
+            to_hash_ids
                 .into_par_iter()
-                .filter_map(|job| {
-                    let ph = partial_hash_blake3(&job.path, job.len).ok()?;
-                    Some(Stage2Hashed {
-                        len: job.len,
-                        alloc_bytes: job.alloc_bytes,
-                        write_ft: job.write_ft,
-                        attributes: job.attributes,
-                        ph,
-                        path: job.path,
-                        mtime_ft: job.mtime_ft,
-                        key_hash: job.key_hash,
-                        lcn: job.lcn,
-                    })
-                })
+                .map_init(
+                    || (String::with_capacity(192), Vec::<SymId>::with_capacity(16)),
+                    |(p_buf, s_buf), idx| {
+                        let i = idx as usize;
+                        arena_ref.materialize_into(tbl_ref.nodes[i], p_buf, s_buf);
+                        let ph =
+                            partial_hash_blake3(Path::new(p_buf.as_str()), tbl_ref.lens[i]).ok()?;
+                        Some((idx, ph))
+                    },
+                )
+                .flatten()
                 .collect()
         });
     let cache_dirty = !fresh_hits.is_empty() && opts.cache_dir.is_some();
     let mut cache_updates = Vec::with_capacity(fresh_hits.len());
-    for h in fresh_hits {
+    for (idx, ph) in fresh_hits {
+        let i = idx as usize;
         if opts.cache_dir.is_some() {
             cache_updates.push(EdgeCacheRecord {
-                path_hash128: h.key_hash,
-                len: h.len,
-                mtime_ft: h.mtime_ft,
-                edge_blake3: h.ph,
+                path_hash128: tbl.key_hashes[i],
+                len: tbl.lens[i],
+                mtime_ft: tbl.write_ft[i].min(i64::MAX as u64) as i64,
+                edge_blake3: ph,
             });
         }
-        cached_hits.push(Stage2Entry {
-            len: h.len,
-            alloc_bytes: h.alloc_bytes,
-            write_ft: h.write_ft,
-            attributes: h.attributes,
-            ph: h.ph,
-            path: h.path,
-            lcn: h.lcn,
-        });
+        stage2_hits.push((idx, ph));
     }
     if cache_dirty {
         save_edge_cache(
             opts.cache_dir.as_deref(),
-            edge_cache.records,
+            edge_cache.into_records(),
             cache_updates,
             &live_keys,
         );
     }
 
-    type PartialVal = (PathBuf, u64, u64, u64, u32);
-    type PartialBucketEntry = ((u64, [u8; 32]), PartialVal);
-    let partial_keyed: Vec<PartialBucketEntry> = cached_hits
+    let partial_keyed: Vec<((u64, [u8; 32]), u32)> = stage2_hits
         .into_iter()
-        .map(|s| {
-            (
-                (s.len, s.ph),
-                (s.path, s.lcn, s.alloc_bytes, s.write_ft, s.attributes),
-            )
-        })
+        .map(|(idx, ph)| ((tbl.lens[idx as usize], ph), idx))
         .collect();
     let partial_groups = group_sorted_collisions(partial_keyed);
     let partial_buckets = partial_groups.len();
-    let mut partial_candidates: Vec<PartialCandidate> = Vec::new();
+    let mut stage3_jobs: Vec<(u32, Option<[u8; 32]>)> = Vec::new();
     for ((sz, ph), grp) in partial_groups {
         let known_full = (sz <= TRIPLE_EDGE_LIMIT).then_some(ph);
-        for (p, known_lcn, alloc_b, wft, attrs) in grp {
-            let lcn = if is_hdd && known_full.is_none() {
-                if known_lcn == LCN_UNQUERIED {
-                    query_file_first_lcn(&p).unwrap_or(u64::MAX)
-                } else {
-                    known_lcn
-                }
-            } else {
-                0
-            };
-            partial_candidates.push(PartialCandidate {
-                len: sz,
-                path: p,
-                lcn,
-                alloc_bytes: alloc_b,
-                write_ft: wft,
-                attributes: attrs,
-                known_full,
-            });
+        for idx in grp {
+            let i = idx as usize;
+            if is_hdd && known_full.is_none() && tbl.lcn[i] == LCN_UNQUERIED {
+                arena.materialize_into(tbl.nodes[i], &mut path_scratch, &mut sym_scratch);
+                tbl.lcn[i] = query_file_first_lcn(Path::new(&path_scratch)).unwrap_or(u64::MAX);
+            }
+            stage3_jobs.push((idx, known_full));
         }
     }
-    if is_hdd && partial_candidates.len() > 1 {
-        partial_candidates.sort_unstable_by_key(|x| x.lcn);
-    } else if partial_candidates.len() > 1 {
-        partial_candidates.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+    if is_hdd && stage3_jobs.len() > 1 {
+        stage3_jobs.sort_unstable_by_key(|&(idx, _)| tbl.lcn[idx as usize]);
+    } else if stage3_jobs.len() > 1 {
+        stage3_jobs.sort_unstable_by_key(|&(idx, _)| tbl.nodes[idx as usize]);
     }
 
-    // Stage 3: Parallel full-file verification (`BLAKE3` / `SHA-256`) + flat collision grouping.
+    // Stage 3: Parallel full-file verification (`BLAKE3`) using thread-local materialized path scratch.
     // Files `<= TRIPLE_EDGE_LIMIT` (`12 KiB`) were completely read and hashed in Stage 2, skipping redundant open/read.
-    type FullGroupVal = (PathBuf, u64, u64);
-    let full_keyed: Vec<((u64, [u8; 32]), FullGroupVal)> =
+    let arena_ref = &arena;
+    let tbl_ref = &tbl;
+    let full_keyed: Vec<((u64, [u8; 32]), u32)> =
         maint_observe::pool::run_in_bounded_pool(io_threads, hw_bg_io, || {
-            partial_candidates
+            stage3_jobs
                 .into_par_iter()
-                .filter_map(|c| {
-                    let digest = match c.known_full {
-                        Some(d) => d,
-                        None => hash_file_stream_blake3(&c.path, c.len, c.attributes).ok()?,
-                    };
-                    Some(((c.len, digest), (c.path, c.alloc_bytes, c.write_ft)))
-                })
+                .map_init(
+                    || (String::with_capacity(192), Vec::<SymId>::with_capacity(16)),
+                    |(p_buf, s_buf), (idx, known_full)| {
+                        let i = idx as usize;
+                        let digest = match known_full {
+                            Some(d) => d,
+                            None => {
+                                arena_ref.materialize_into(tbl_ref.nodes[i], p_buf, s_buf);
+                                hash_file_stream_blake3(
+                                    Path::new(p_buf.as_str()),
+                                    tbl_ref.lens[i],
+                                    tbl_ref.attributes[i],
+                                )
+                                .ok()?
+                            }
+                        };
+                        Some(((tbl_ref.lens[i], digest), idx))
+                    },
+                )
+                .flatten()
                 .collect()
         });
-    let full_groups = group_sorted_collisions(full_keyed);
+    let full_groups_idx = group_sorted_collisions(full_keyed);
+    type FullDupEntry = (PathBuf, u64, u64);
+    type FullGroupBucket = ((u64, [u8; 32]), Vec<FullDupEntry>);
+    let full_groups: Vec<FullGroupBucket> = full_groups_idx
+        .into_iter()
+        .map(|(k, idxs)| {
+            let mut entries = Vec::with_capacity(idxs.len());
+            for idx in idxs {
+                let i = idx as usize;
+                arena.materialize_into(tbl.nodes[i], &mut path_scratch, &mut sym_scratch);
+                entries.push((
+                    PathBuf::from(&path_scratch),
+                    tbl.alloc_bytes[i],
+                    tbl.write_ft[i],
+                ));
+            }
+            (k, entries)
+        })
+        .collect();
 
     let mut groups: Vec<DedupGroup> = Vec::with_capacity(full_groups.len());
     let mut duplicate_files = 0usize;

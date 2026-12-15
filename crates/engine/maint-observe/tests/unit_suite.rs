@@ -2222,7 +2222,13 @@ mod telemetry_digest {
         assert!(schema.pointer("/$defs/TelemetryCloudEventDataV1").is_some());
         let asyncapi = build_telemetry_asyncapi_3_0();
         assert!(asyncapi.contains("asyncapi: '3.0.0'"));
-        assert!(asyncapi.contains("host: '\\\\.\\pipe\\MaintTelemetryV1'"));
+        let expected_default_ipc = format!(
+            "host: '{}'",
+            maint_core::config::catalog::default_digest_ipc_endpoint()
+        );
+        assert!(asyncapi.contains(&expected_default_ipc));
+        let asyncapi_win = build_telemetry_asyncapi_3_0_with("", r"\\.\pipe\MaintTelemetryV1");
+        assert!(asyncapi_win.contains("host: '\\\\.\\pipe\\MaintTelemetryV1'"));
         assert!(asyncapi.contains("/v1/telemetry/health"));
         assert!(asyncapi.contains("/v1/telemetry/snapshot"));
         assert!(asyncapi.contains("/v1/telemetry/series"));

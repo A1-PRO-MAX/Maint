@@ -7,6 +7,7 @@ use crate::autogc::scanners::{
 use maint_core::FastHashSet;
 use maint_core::UtcTimestamp;
 use maint_core::config::{AutoGcCfg, Policy, or_pos_f64};
+use maint_core::logging::write_maint_event;
 use maint_core::logging::{LogLevel, MaintEvent};
 use maint_core::math::round_n;
 use maint_observe::scan_zones::{
@@ -18,7 +19,6 @@ use maint_win32::filesystem_ntfs::{VolumeSpaceInfo, query_drive_free_gb, query_f
 use maint_win32::memory_pdh::{
     ProcessTableSoA, query_power_and_idle_status, snapshot_processes_soa,
 };
-use maint_win32::os_env::write_maint_event;
 use maint_win32::usn_journal::UsnJournalHead;
 use serde_json::json;
 use std::collections::BTreeMap;

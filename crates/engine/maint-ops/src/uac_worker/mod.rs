@@ -376,7 +376,7 @@ fn copy_dir_recursive_plain(src: &Path, dst: &Path) -> std::io::Result<()> {
 fn is_ledger_append_only_rel(rel: &Path) -> bool {
     let s = rel
         .to_string_lossy()
-        .replace('/', "\\")
+        .replace('\\', "/")
         .to_ascii_lowercase();
     s == maint_core::config::catalog::REL_DEPLOYMENT_LEDGER.to_ascii_lowercase()
         || s == maint_core::config::catalog::REL_DEPLOYMENTS_README.to_ascii_lowercase()

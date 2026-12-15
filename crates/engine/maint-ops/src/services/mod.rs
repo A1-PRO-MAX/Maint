@@ -2,10 +2,15 @@
 //! Keeps transport frontends (`maint-cli`) strictly decoupled from `maint-win32`, `maint-sessions`,
 //! `maint-observe`, and `maint-remediate`.
 
+pub mod peer_federation;
 pub mod runtime;
 
 pub use maint_observe as observe_api;
 pub use maint_remediate as remediate_api;
+pub use peer_federation::{
+    PeerDispatchReq, PeerWakeReq, dispatch_peer_mcp_call, emit_local_wake_event,
+    probe_all_peers_telemetry, run_peer_reverse_sse_listener, wake_peer_node,
+};
 pub use runtime::{
     DohServiceAction, DohServiceResult, HostOpsRuntime, cleanup_disabled_network_artifacts,
     decode_win_cli_bytes_with_codepages, init_host_runtime, is_current_process_admin,

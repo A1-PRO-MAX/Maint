@@ -1119,6 +1119,7 @@ mod governor_tests {
 
     #[test]
     fn ws_trim_candidates_respect_foreground_protected_and_cooldowns() {
+        maint_win32::init_win32_pal_ports();
         let mut pol = maint_core::Policy::default();
         pol.runtime_monitoring.enable_idle_ws_trim = true;
         pol.runtime_monitoring.ws_trim_min_priv_mb = 200.0;
@@ -1699,14 +1700,14 @@ mod dedup {
             0
         );
         let parsed_ok = parse_mded06_edge_cache(&raw_cache);
-        assert!(!parsed_ok.records.is_empty());
+        assert!(!parsed_ok.is_empty());
         let mut flipped = raw_cache.clone();
         flipped[EDGE_CACHE_HEADER_LEN + 5] ^= 0x01;
-        assert!(parse_mded06_edge_cache(&flipped).records.is_empty());
+        assert!(parse_mded06_edge_cache(&flipped).is_empty());
         // Legacy MDED05 header returns empty cleanly to trigger gentle rebuild.
         let mut legacy = raw_cache;
         legacy[..6].copy_from_slice(b"MDED05");
-        assert!(parse_mded06_edge_cache(&legacy).records.is_empty());
+        assert!(parse_mded06_edge_cache(&legacy).is_empty());
 
         #[cfg(windows)]
         if !maint_win32::is_refs_volume_path(root) {
@@ -1853,7 +1854,7 @@ mod dedup {
         ];
         for seed in seeds {
             let idx = parse_mded06_edge_cache(seed);
-            assert!(idx.records.len() <= EDGE_CACHE_MAX_ENTRIES);
+            assert!(idx.len() <= EDGE_CACHE_MAX_ENTRIES);
         }
     }
 }

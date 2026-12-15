@@ -1,7 +1,7 @@
-use crate::args::{Cli, CliNetworkInitMode, Cmd, DaemonCmd, ReportCmd};
+use crate::args::{Cli, CliMcpTransport, CliNetworkInitMode, Cmd, DaemonCmd, ReportCmd};
 use crate::dispatch_admin::{AdminDispatchCtx, dispatch_admin_cmd};
 use crate::dispatch_agent::{cmd_capabilities, cmd_daemon_reload, cmd_daemon_status, cmd_schema};
-use crate::mcp_server::{McpExposureProfile, run_mcp_serve};
+use crate::mcp_server::{McpExposureProfile, run_mcp_serve_with_role};
 use crate::protocol::{CliOutputFormat, effective_output_format, print_value};
 use maint_core::capabilities::{NetworkInitMode, init_maint_home_with_network};
 #[cfg(windows)]
@@ -341,15 +341,41 @@ pub(crate) fn run_cli(cli: Box<Cli>) -> anyhow::Result<i32> {
             crate::dispatch_agent::cmd_zones(action, main_dir, g_dry, g_approve, g_fmt, g_agent)
         }
         Cmd::Companion { action } => cmd_companion_dispatch(action, &run_ctx),
-        Cmd::McpServe { profile } => run_mcp_serve(
-            main_dir,
-            &out_dir,
-            profile.map(|p| match p {
+        Cmd::McpServe {
+            profile,
+            transport,
+            bind,
+            port,
+            trusted_hosts,
+            audience,
+            token_env,
+            role,
+        } => {
+            let prof_override = profile.map(|p| match p {
                 crate::args::CliMcpProfile::Core => McpExposureProfile::Core,
                 crate::args::CliMcpProfile::Standard => McpExposureProfile::Standard,
                 crate::args::CliMcpProfile::Full => McpExposureProfile::Full,
-            }),
-        ),
+            });
+            match transport {
+                CliMcpTransport::Stdio => {
+                    run_mcp_serve_with_role(main_dir, &out_dir, prof_override, role)
+                }
+                CliMcpTransport::Http => Ok(maint_ops::mcp::run_http_mcp_serve_loop(
+                    main_dir,
+                    &out_dir,
+                    maint_ops::mcp::HttpMcpServeOpts {
+                        profile_override: prof_override,
+                        role_override: role,
+                        bind_addr: bind,
+                        port,
+                        trusted_hosts,
+                        audience,
+                        token_env,
+                        cli_schema_fn: Some(std::sync::Arc::new(crate::protocol::build_cli_schema)),
+                    },
+                )?),
+            }
+        }
         Cmd::Audit {
             scope,
             no_wsl,
@@ -402,12 +428,17 @@ pub(crate) fn run_cli(cli: Box<Cli>) -> anyhow::Result<i32> {
             }
             #[cfg(not(windows))]
             {
-                let _ = (scope, no_wsl, include_context, all_zones);
+                let _ = (no_wsl, include_context, all_zones);
+                let hw =
+                    maint_ops::services::observe_api::facade::build_portable_host_hardware_payload(
+                        main_dir, &out_dir,
+                    );
                 let payload = json!({
                     "ok": true,
-                    "supported": false,
+                    "supported": true,
+                    "scope": maint_core::platform_dto::AuditScope::from(scope).as_str(),
                     "platform": maint_core::platform_ports().identity.id,
-                    "reason": "full 4-zone host audit requires full-scanners platform adapter",
+                    "hostTelemetry": hw,
                 });
                 if !g_quiet {
                     print_value(&payload, out_fmt)?;

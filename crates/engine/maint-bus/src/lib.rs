@@ -27,6 +27,77 @@ pub use maint_observe::telemetry_digest::{
     build_open_bus_discovery_payload, filter_curves_by_domain,
 };
 
+/// Request payload forwarded from `maint-bus` HTTP `/mcp` into an external `maint-ops` MCP handler.
+pub struct McpBridgeCall<'a> {
+    pub req: &'a serde_json::Value,
+    pub main_dir: &'a Path,
+    pub out_dir: &'a Path,
+    pub session_id: &'a str,
+    pub trace_id: Option<&'a str>,
+    pub op_id: &'a str,
+    pub cancel: Arc<AtomicBool>,
+}
+
+/// Reply returned by [`McpOpsBridge::handle_mcp_request`].
+pub struct McpBridgeReply {
+    pub response: Option<serde_json::Value>,
+    pub negotiated_version: &'static str,
+}
+
+/// Decoupled bridge allowing `maint-ops` / `maint-cli` to serve the full MCP toolset over
+/// `maint-bus` Streamable HTTP `/mcp` without introducing upward dependencies in `maint-bus`.
+pub trait McpOpsBridge: Send + Sync {
+    fn handle_mcp_request(
+        &self,
+        call: McpBridgeCall<'_>,
+        sink: Option<&mut dyn maint_core::StreamSink>,
+    ) -> McpBridgeReply;
+}
+
+pub(crate) const IDEMPOTENCY_CACHE_CAP: usize = 256;
+pub(crate) const IDEMPOTENCY_TTL_SECS: u64 = 300;
+
+#[derive(Clone)]
+pub(crate) struct IdempotencyEntry {
+    pub req_hash: String,
+    pub status: &'static str,
+    pub body: Vec<u8>,
+    pub created_at: Instant,
+}
+
+pub(crate) struct TokenBucketLimiter {
+    tokens_milli: u64,
+    last_refill: Instant,
+}
+
+impl TokenBucketLimiter {
+    pub(crate) fn new(rps: u32) -> Self {
+        let burst_milli = (u64::from(rps.max(1))).saturating_mul(2_000);
+        Self {
+            tokens_milli: burst_milli,
+            last_refill: Instant::now(),
+        }
+    }
+
+    pub(crate) fn try_consume(&mut self, rps: u32, now: Instant) -> bool {
+        let rate = u64::from(rps.max(1));
+        let burst_milli = rate.saturating_mul(2_000);
+        let elapsed_ms = u64::try_from(now.saturating_duration_since(self.last_refill).as_millis())
+            .unwrap_or(u64::MAX);
+        if elapsed_ms > 0 {
+            let refill = elapsed_ms.saturating_mul(rate);
+            self.tokens_milli = self.tokens_milli.saturating_add(refill).min(burst_milli);
+            self.last_refill = now;
+        }
+        if self.tokens_milli >= 1_000 {
+            self.tokens_milli -= 1_000;
+            true
+        } else {
+            false
+        }
+    }
+}
+
 /// Execute a single Open Bus HTTP `POST /mcp` JSON-RPC request in-process without binding sockets.
 pub fn dispatch_open_bus_mcp_in_dirs(
     main_dir: PathBuf,
@@ -34,6 +105,18 @@ pub fn dispatch_open_bus_mcp_in_dirs(
     cfg: &TelemetryDigestCfg,
     req: &serde_json::Value,
     cancel_flag: Arc<AtomicBool>,
+) -> (&'static str, serde_json::Value, Vec<String>) {
+    dispatch_open_bus_mcp_with_bridge(main_dir, out_dir, cfg, req, cancel_flag, None)
+}
+
+/// Execute a single HTTP `POST /mcp` JSON-RPC request in-process with an optional [`McpOpsBridge`].
+pub fn dispatch_open_bus_mcp_with_bridge(
+    main_dir: PathBuf,
+    out_dir: PathBuf,
+    cfg: &TelemetryDigestCfg,
+    req: &serde_json::Value,
+    cancel_flag: Arc<AtomicBool>,
+    ops_bridge: Option<Arc<dyn McpOpsBridge>>,
 ) -> (&'static str, serde_json::Value, Vec<String>) {
     let shared = PushRuntimeState {
         main_dir,
@@ -45,6 +128,7 @@ pub fn dispatch_open_bus_mcp_in_dirs(
         latest_seq: AtomicU64::new(0),
         active_sse_clients: AtomicUsize::new(0),
         active_http_conns: AtomicUsize::new(0),
+        active_mcp_requests: AtomicUsize::new(0),
         http_requests_total: AtomicU64::new(0),
         http_rejected_total: AtomicU64::new(0),
         digest_refresh_in_flight: AtomicBool::new(false),
@@ -54,6 +138,9 @@ pub fn dispatch_open_bus_mcp_in_dirs(
         mcp_inflight_cancels: Mutex::new(FastHashMap::default()),
         mcp_sse_replay: Mutex::new(VecDeque::new()),
         mcp_sse_seq: AtomicU64::new(0),
+        ops_bridge,
+        idempotency_cache: Mutex::new((VecDeque::new(), FastHashMap::default())),
+        rate_limiter: Mutex::new(TokenBucketLimiter::new(cfg.push.rate_limit_rps)),
     };
     let bytes = serde_json::to_vec(req).unwrap_or_default();
     let outcome = mcp_http::handle_mcp_http_post(
@@ -331,6 +418,7 @@ pub struct PushRuntimeState {
     pub latest_seq: AtomicU64,
     pub active_sse_clients: AtomicUsize,
     pub active_http_conns: AtomicUsize,
+    pub active_mcp_requests: AtomicUsize,
     pub http_requests_total: AtomicU64,
     pub http_rejected_total: AtomicU64,
     pub digest_refresh_in_flight: AtomicBool,
@@ -340,6 +428,9 @@ pub struct PushRuntimeState {
     pub(crate) mcp_inflight_cancels: Mutex<FastHashMap<String, Arc<AtomicBool>>>,
     pub(crate) mcp_sse_replay: Mutex<VecDeque<(u64, String)>>,
     pub(crate) mcp_sse_seq: AtomicU64,
+    pub(crate) ops_bridge: Option<Arc<dyn McpOpsBridge>>,
+    pub(crate) idempotency_cache: Mutex<(VecDeque<String>, FastHashMap<String, IdempotencyEntry>)>,
+    pub(crate) rate_limiter: Mutex<TokenBucketLimiter>,
 }
 
 pub(crate) fn read_stream_file_sig(out_dir: &Path) -> Option<(u64, u128)> {
@@ -385,6 +476,9 @@ fn ensure_token_persisted_if_needed(out_dir: &Path, cfg: &TelemetryDigestCfg, to
     if cfg.enabled && cfg.push.enabled && cfg.push.sse_enabled {
         let token_p = OutPaths::new(out_dir).telemetry_push_token_file();
         let _ = write_atomic_utf8(&token_p, &format!("{token}\n"));
+        let _ = maint_core::platform_ports()
+            .host_paths
+            .restrict_secret_permissions(&token_p);
     }
 }
 
@@ -398,7 +492,20 @@ pub struct PushBusRuntime {
 impl PushBusRuntime {
     #[must_use]
     pub fn start(main_dir: PathBuf, out_dir: PathBuf, cfg: TelemetryDigestCfg) -> Self {
-        let token = generate_boot_bearer_token();
+        Self::start_with_bridge_and_token(main_dir, out_dir, cfg, None, None)
+    }
+
+    #[must_use]
+    pub fn start_with_bridge_and_token(
+        main_dir: PathBuf,
+        out_dir: PathBuf,
+        cfg: TelemetryDigestCfg,
+        ops_bridge: Option<Arc<dyn McpOpsBridge>>,
+        custom_token: Option<String>,
+    ) -> Self {
+        let token = custom_token
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or_else(generate_boot_bearer_token);
         ensure_token_persisted_if_needed(&out_dir, &cfg, &token);
 
         let initial_seq = if cfg.enabled {
@@ -416,6 +523,7 @@ impl PushBusRuntime {
             latest_seq: AtomicU64::new(initial_seq),
             active_sse_clients: AtomicUsize::new(0),
             active_http_conns: AtomicUsize::new(0),
+            active_mcp_requests: AtomicUsize::new(0),
             http_requests_total: AtomicU64::new(0),
             http_rejected_total: AtomicU64::new(0),
             digest_refresh_in_flight: AtomicBool::new(false),
@@ -425,6 +533,9 @@ impl PushBusRuntime {
             mcp_inflight_cancels: Mutex::new(FastHashMap::default()),
             mcp_sse_replay: Mutex::new(VecDeque::new()),
             mcp_sse_seq: AtomicU64::new(0),
+            ops_bridge,
+            idempotency_cache: Mutex::new((VecDeque::new(), FastHashMap::default())),
+            rate_limiter: Mutex::new(TokenBucketLimiter::new(cfg.push.rate_limit_rps)),
         });
         let stop = Arc::new(AtomicBool::new(false));
 

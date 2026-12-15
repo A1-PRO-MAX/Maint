@@ -1,6 +1,10 @@
 use super::ct_eq_bytes;
 use super::sse::{serve_mcp_sse_stream, serve_sse_stream};
-use super::{CachedOpenBusDigest, McpSessionEntry, PushRuntimeState};
+use super::{
+    CachedOpenBusDigest, IDEMPOTENCY_CACHE_CAP, IDEMPOTENCY_TTL_SECS, IdempotencyEntry,
+    McpSessionEntry, PushRuntimeState,
+};
+use maint_core::config::DigestPushCfg;
 use maint_core::store::RollingStore;
 use maint_core::sync::read_json_no_bom;
 use maint_core::{
@@ -193,22 +197,73 @@ fn is_loopback_host_header(host: &str) -> bool {
         || low.starts_with("[::1]:")
 }
 
-pub(super) fn write_http_err_json(
+fn host_matches_trusted(host: &str, trusted: &str) -> bool {
+    let host_low = host.trim().to_ascii_lowercase();
+    let t_low = trusted.trim().to_ascii_lowercase();
+    if t_low.is_empty() {
+        return false;
+    }
+    if t_low.contains(':') {
+        return host_low == t_low;
+    }
+    if host_low == t_low {
+        return true;
+    }
+    let Some(rest) = host_low.strip_prefix(&t_low) else {
+        return false;
+    };
+    rest.starts_with(':') && !rest[1..].is_empty() && rest[1..].bytes().all(|b| b.is_ascii_digit())
+}
+
+fn is_allowed_host_header(host: &str, push: &DigestPushCfg) -> bool {
+    if is_loopback_host_header(host) {
+        return true;
+    }
+    push.sse_require_bearer
+        && push
+            .trusted_hosts
+            .iter()
+            .any(|t| host_matches_trusted(host, t))
+}
+
+fn is_allowed_origin(origin: &str, push: &DigestPushCfg) -> bool {
+    if is_loopback_origin(origin) {
+        return true;
+    }
+    if !push.sse_require_bearer || push.trusted_hosts.is_empty() {
+        return false;
+    }
+    let low = origin.trim().to_ascii_lowercase();
+    let Some(authority) = low.strip_prefix("https://") else {
+        return false;
+    };
+    if authority.contains('/') || authority.contains('@') {
+        return false;
+    }
+    push.trusted_hosts
+        .iter()
+        .any(|t| host_matches_trusted(authority, t))
+}
+
+fn write_http_err_json_with_headers(
     stream: &mut TcpStream,
     status: &str,
     error_code: &str,
     message: &str,
     cors_origin: Option<&str>,
+    extra_headers: &[(&str, &str)],
 ) {
     let clean = redact_text_cow(message);
-    let exit_code = if status.starts_with("400") || status.starts_with("404") {
-        30
-    } else if status.starts_with("401") || status.starts_with("403") {
-        20
-    } else {
-        1
-    };
-    let retryable = status.starts_with("503") || error_code == "E_CANCELLED";
+    let exit_code =
+        if status.starts_with("400") || status.starts_with("404") || status.starts_with("422") {
+            30
+        } else if status.starts_with("401") || status.starts_with("403") {
+            20
+        } else {
+            1
+        };
+    let retryable =
+        status.starts_with("503") || status.starts_with("429") || error_code == "E_CANCELLED";
     let hint =
         "Inspect Open Bus status via `/v1/telemetry/health` or `maint report logs --hours 24`";
     let payload = json!({
@@ -220,7 +275,25 @@ pub(super) fn write_http_err_json(
         "retryable": retryable,
         "hint": hint,
     });
-    write_json_response(stream, status, &payload, cors_origin);
+    let body = serde_json::to_string(&payload).unwrap_or_default();
+    write_http_response_with_extra(
+        stream,
+        status,
+        "application/json; charset=utf-8",
+        body.as_bytes(),
+        cors_origin,
+        extra_headers,
+    );
+}
+
+pub(super) fn write_http_err_json(
+    stream: &mut TcpStream,
+    status: &str,
+    error_code: &str,
+    message: &str,
+    cors_origin: Option<&str>,
+) {
+    write_http_err_json_with_headers(stream, status, error_code, message, cors_origin, &[]);
 }
 
 pub(super) fn get_or_build_cached_digest(
@@ -490,6 +563,8 @@ pub(super) fn handle_http_conn(
     let mut mcp_proto_ver_header: Option<String> = None;
     let mut trace_header: Option<String> = None;
     let mut op_header: Option<String> = None;
+    let mut audience_header: Option<String> = None;
+    let mut idempotency_key_header: Option<String> = None;
     for ln in lines {
         if ln.trim().is_empty() {
             break;
@@ -509,6 +584,10 @@ pub(super) fn handle_http_conn(
                 mcp_session_header = Some(v.trim().to_owned());
             } else if k.eq_ignore_ascii_case("mcp-protocol-version") {
                 mcp_proto_ver_header = Some(v.trim().to_owned());
+            } else if k.eq_ignore_ascii_case("x-maint-audience") {
+                audience_header = Some(v.trim().to_owned());
+            } else if k.eq_ignore_ascii_case("idempotency-key") {
+                idempotency_key_header = Some(v.trim().to_owned());
             } else if k.eq_ignore_ascii_case("x-trace-id") {
                 let s = v.trim();
                 if !s.is_empty() {
@@ -531,9 +610,10 @@ pub(super) fn handle_http_conn(
     let http_op_id = op_header.unwrap_or_else(|| new_op_id("http"));
     let http_trace_id = trace_header.unwrap_or_else(|| http_op_id.clone());
     let _trace_guard = TraceScope::enter(&http_trace_id, Some(&http_op_id));
+    let cfg_snap = shared.cfg.read().map(|c| c.clone()).unwrap_or_default();
     if let Some(ref host) = host_header
         && !host.is_empty()
-        && !is_loopback_host_header(host)
+        && !is_allowed_host_header(host, &cfg_snap.push)
     {
         shared.http_rejected_total.fetch_add(1, Ordering::Relaxed);
         write_http_err_json(
@@ -547,7 +627,7 @@ pub(super) fn handle_http_conn(
     }
     if let Some(ref org) = origin_header
         && !org.is_empty()
-        && !is_loopback_origin(org)
+        && !is_allowed_origin(org, &cfg_snap.push)
     {
         shared.http_rejected_total.fetch_add(1, Ordering::Relaxed);
         write_http_err_json(
@@ -559,7 +639,9 @@ pub(super) fn handle_http_conn(
         );
         return;
     }
-    let cors_origin = origin_header.as_deref().filter(|o| is_loopback_origin(o));
+    let cors_origin = origin_header
+        .as_deref()
+        .filter(|o| is_allowed_origin(o, &cfg_snap.push));
 
     if method == "OPTIONS" {
         write_http_response(
@@ -603,7 +685,6 @@ pub(super) fn handle_http_conn(
             parse_query_param(target, "lastEventId").and_then(|s| s.trim().parse::<u64>().ok());
     }
 
-    let cfg_snap = shared.cfg.read().map(|c| c.clone()).unwrap_or_default();
     if cfg_snap.push.sse_require_bearer {
         let expected = format!("Bearer {}", shared.bearer_token);
         let authorized = auth_header
@@ -611,11 +692,34 @@ pub(super) fn handle_http_conn(
             .is_some_and(|hdr| ct_eq_bytes(hdr.as_bytes(), expected.as_bytes()));
         if !authorized {
             shared.http_rejected_total.fetch_add(1, Ordering::Relaxed);
-            write_http_err_json(
+            let www_auth = if let Some(ref aud) = cfg_snap.push.require_audience {
+                format!("Bearer realm=\"maint-mcp\", resource=\"{}\"", aud.trim())
+            } else {
+                "Bearer realm=\"maint-mcp\"".to_owned()
+            };
+            write_http_err_json_with_headers(
                 &mut stream,
                 "401 Unauthorized",
                 "E_UNAUTHORIZED",
                 "unauthorized",
+                cors_origin,
+                &[("WWW-Authenticate", &www_auth)],
+            );
+            return;
+        }
+    }
+    if let Some(ref expected_aud) = cfg_snap.push.require_audience {
+        let expected_trimmed = expected_aud.trim();
+        let aud_ok = audience_header
+            .as_deref()
+            .is_some_and(|hdr| ct_eq_bytes(hdr.as_bytes(), expected_trimmed.as_bytes()));
+        if !aud_ok {
+            shared.http_rejected_total.fetch_add(1, Ordering::Relaxed);
+            write_http_err_json(
+                &mut stream,
+                "403 Forbidden",
+                "E_INVALID_AUDIENCE",
+                "invalid_or_missing_audience",
                 cors_origin,
             );
             return;
@@ -754,6 +858,101 @@ pub(super) fn handle_http_conn(
         } else {
             None
         };
+        let allowed_rate = shared.rate_limiter.lock().map_or(true, |mut rl| {
+            rl.try_consume(cfg_snap.push.rate_limit_rps, Instant::now())
+        });
+        if !allowed_rate {
+            shared.http_rejected_total.fetch_add(1, Ordering::Relaxed);
+            write_http_err_json_with_headers(
+                &mut stream,
+                "429 Too Many Requests",
+                "E_RATE_LIMITED",
+                "mcp_rate_limit_exceeded",
+                cors_origin,
+                &[("Retry-After", "1")],
+            );
+            return;
+        }
+        let max_mcp = cfg_snap.push.max_concurrent_mcp_requests.clamp(1, 64);
+        if !super::try_acquire_slot(&shared.active_mcp_requests, max_mcp) {
+            shared.http_rejected_total.fetch_add(1, Ordering::Relaxed);
+            write_http_err_json_with_headers(
+                &mut stream,
+                "503 Service Unavailable",
+                "E_OVERLOADED",
+                "mcp_concurrency_limit_reached",
+                cors_origin,
+                &[("Retry-After", "1")],
+            );
+            return;
+        }
+        struct McpSlotGuard(Arc<PushRuntimeState>);
+        impl Drop for McpSlotGuard {
+            fn drop(&mut self) {
+                self.0.active_mcp_requests.fetch_sub(1, Ordering::AcqRel);
+            }
+        }
+        let _mcp_slot_guard = McpSlotGuard(Arc::clone(&shared));
+
+        let idem_hash_opt = if let Some(ref key) = idempotency_key_header {
+            if key.is_empty() || key.len() > 128 || !key.bytes().all(|b| (0x21..=0x7E).contains(&b))
+            {
+                shared.http_rejected_total.fetch_add(1, Ordering::Relaxed);
+                write_http_err_json(
+                    &mut stream,
+                    "400 Bad Request",
+                    "E_INVALID_IDEMPOTENCY_KEY",
+                    "idempotency_key_invalid",
+                    cors_origin,
+                );
+                return;
+            }
+            let req_hash = maint_core::sha256_hex_bytes(&req_body);
+            let hit = shared.idempotency_cache.lock().ok().and_then(|mut g| {
+                let now = Instant::now();
+                let ttl = Duration::from_secs(IDEMPOTENCY_TTL_SECS);
+                let (order, map) = &mut *g;
+                map.retain(|_, v| now.saturating_duration_since(v.created_at) < ttl);
+                order.retain(|k| map.contains_key(k));
+                map.get(key).cloned()
+            });
+            if let Some(cached) = hit {
+                if cached.req_hash != req_hash {
+                    shared.http_rejected_total.fetch_add(1, Ordering::Relaxed);
+                    write_http_err_json(
+                        &mut stream,
+                        "422 Unprocessable Entity",
+                        "E_IDEMPOTENCY_CONFLICT",
+                        "idempotency_key_reused_with_different_payload",
+                        cors_origin,
+                    );
+                    return;
+                }
+                let ver_hdr = existing_session_ver.unwrap_or(SUPPORTED_MCP_VERSIONS[0]);
+                let mut hdr = format!(
+                    "HTTP/1.1 {}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nMcp-Protocol-Version: {}\r\nX-Idempotent-Replay: true\r\nX-Trace-Id: {http_trace_id}\r\nX-Op-Id: {http_op_id}\r\nConnection: close\r\n",
+                    cached.status,
+                    cached.body.len(),
+                    ver_hdr
+                );
+                if let Some(sid) = req_session_id {
+                    hdr.push_str(&format!("Mcp-Session-Id: {sid}\r\n"));
+                }
+                if let Some(org) = cors_origin {
+                    hdr.push_str(&format!(
+                        "Access-Control-Allow-Origin: {org}\r\nAccess-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\nAccess-Control-Allow-Headers: Authorization, Content-Type, Accept, Mcp-Session-Id, Mcp-Protocol-Version, Mcp-Method, Mcp-Name, Last-Event-ID, Idempotency-Key, X-Maint-Audience, X-Trace-Id, Traceparent\r\nVary: Origin\r\n"
+                    ));
+                }
+                hdr.push_str("\r\n");
+                let _ = stream.write_all(hdr.as_bytes());
+                let _ = stream.write_all(&cached.body);
+                let _ = stream.flush();
+                return;
+            }
+            Some((key.clone(), req_hash))
+        } else {
+            None
+        };
         let ep = shared.live_endpoint.read().ok().and_then(|g| g.clone());
         let pipe = shared.live_pipe.read().ok().and_then(|g| g.clone());
         let accept_low = accept_header
@@ -787,6 +986,7 @@ pub(super) fn handle_http_conn(
         } else {
             None
         };
+        let before_stream_sig = super::read_stream_file_sig(&shared.out_dir);
         let out = super::mcp_http::handle_mcp_http_post(
             &req_body,
             super::mcp_http::McpHttpPostCtx {
@@ -801,6 +1001,16 @@ pub(super) fn handle_http_conn(
                 force_sse,
             },
         );
+        if super::read_stream_file_sig(&shared.out_dir) != before_stream_sig {
+            shared.latest_seq.store(
+                super::read_latest_push_seq(&shared.out_dir),
+                Ordering::Release,
+            );
+            if let Ok(mut g) = shared.push_wake.0.lock() {
+                *g = g.wrapping_add(1);
+            }
+            shared.push_wake.1.notify_all();
+        }
         if out.is_initialize
             && let Ok(mut map) = shared.mcp_sessions.lock()
         {
@@ -826,6 +1036,29 @@ pub(super) fn handle_http_conn(
         }
         if out.streamed_sse {
             return;
+        }
+        if let Some((ref idem_key, ref req_hash)) = idem_hash_opt
+            && !out.is_notification
+            && out.status == "200 OK"
+            && let Ok(mut g) = shared.idempotency_cache.lock()
+        {
+            while g.0.len() >= IDEMPOTENCY_CACHE_CAP {
+                if let Some(old_k) = g.0.pop_front() {
+                    g.1.remove(&old_k);
+                }
+            }
+            if !g.1.contains_key(idem_key) {
+                g.0.push_back(idem_key.clone());
+            }
+            g.1.insert(
+                idem_key.clone(),
+                IdempotencyEntry {
+                    req_hash: req_hash.clone(),
+                    status: out.status,
+                    body: out.body.clone(),
+                    created_at: Instant::now(),
+                },
+            );
         }
         let mut hdr = format!(
             "HTTP/1.1 {}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nMcp-Protocol-Version: {}\r\nX-Trace-Id: {http_trace_id}\r\nX-Op-Id: {http_op_id}\r\nConnection: close\r\n",
@@ -1632,6 +1865,17 @@ pub(super) fn write_http_response(
     body: &[u8],
     cors_origin: Option<&str>,
 ) {
+    write_http_response_with_extra(stream, status, content_type, body, cors_origin, &[]);
+}
+
+fn write_http_response_with_extra(
+    stream: &mut TcpStream,
+    status: &str,
+    content_type: &str,
+    body: &[u8],
+    cors_origin: Option<&str>,
+    extra_headers: &[(&str, &str)],
+) {
     let tc = current_trace_context();
     let mut hdr = format!(
         "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n",
@@ -1643,9 +1887,12 @@ pub(super) fn write_http_response(
     if let Some(ref oid) = tc.parent_op_id {
         hdr.push_str(&format!("X-Op-Id: {oid}\r\n"));
     }
+    for &(k, v) in extra_headers {
+        hdr.push_str(&format!("{k}: {v}\r\n"));
+    }
     if let Some(org) = cors_origin {
         hdr.push_str(&format!(
-            "Access-Control-Allow-Origin: {org}\r\nAccess-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\nAccess-Control-Allow-Headers: Authorization, Content-Type, Accept, Mcp-Session-Id, Mcp-Protocol-Version, Last-Event-ID, X-Trace-Id, Traceparent\r\nVary: Origin\r\n"
+            "Access-Control-Allow-Origin: {org}\r\nAccess-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\nAccess-Control-Allow-Headers: Authorization, Content-Type, Accept, Mcp-Session-Id, Mcp-Protocol-Version, Last-Event-ID, Idempotency-Key, X-Maint-Audience, X-Trace-Id, Traceparent\r\nVary: Origin\r\n"
         ));
     }
     hdr.push_str("\r\n");

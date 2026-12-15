@@ -1692,4 +1692,393 @@ mod verify {
             );
         }
     }
+
+    #[test]
+    fn zero_ssh_http_bridge_peer_federation_and_role_scopes_work_end_to_end() {
+        let Ok(peer_td) = tempfile::tempdir() else {
+            return;
+        };
+        let Ok(local_td) = tempfile::tempdir() else {
+            return;
+        };
+        let peer_main = peer_td.path().join("main");
+        let peer_out = peer_td.path().join("out");
+        let local_main = local_td.path().join("main");
+        let local_out = local_td.path().join("out");
+        let _ = fs::create_dir_all(peer_main.join("config"));
+        let _ = fs::create_dir_all(&peer_out);
+        let _ = fs::create_dir_all(local_main.join("config"));
+        let _ = fs::create_dir_all(&local_out);
+
+        let mut peer_cfg = maint_core::config::TelemetryDigestCfg {
+            enabled: true,
+            ..Default::default()
+        };
+        peer_cfg.push.enabled = true;
+        peer_cfg.push.sse_enabled = true;
+        peer_cfg.push.sse_port = 0;
+        peer_cfg.push.sse_require_bearer = false;
+        peer_cfg.push.require_audience = Some("maint-peer-test".to_owned());
+
+        let bridge = std::sync::Arc::new(maint_ops::mcp::MaintOpsHttpBridge::new(
+            Some(maint_ops::mcp::McpExposureProfile::Full),
+            Some(maint_core::WorkspaceRoleScope::ProdSrcOnly),
+            None,
+        ));
+        let rt = maint_bus::PushBusRuntime::start_with_bridge_and_token(
+            peer_main,
+            peer_out,
+            peer_cfg,
+            Some(bridge),
+            None,
+        );
+        let mut ep_opt = None;
+        for _ in 0..40 {
+            if let Some(ep) = rt.snapshot_meta().2 {
+                ep_opt = Some(ep);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let Some(ep) = ep_opt else {
+            return;
+        };
+
+        let mut local_pol = maint_core::config::Policy {
+            output_dir: local_out.display().to_string(),
+            ..Default::default()
+        };
+        local_pol.mcp.peers.push(maint_core::config::PeerNodeSpec {
+            id: "cloud_mock".to_owned(),
+            endpoint_url: ep,
+            audience: "maint-peer-test".to_owned(),
+            bearer_env: String::new(),
+            timeout_ms: 4_000,
+            enabled: true,
+            async_wake_enabled: false,
+        });
+        assert!(
+            fs::write(
+                local_main.join("config").join("policy.json"),
+                serde_json::to_string_pretty(&local_pol).unwrap_or_default()
+            )
+            .is_ok()
+        );
+
+        // 1. Unified dual-node hardware telemetry probe (Zero-SSH)
+        let summary = maint_ops::services::probe_all_peers_telemetry(&local_main, &local_out);
+        assert_eq!(
+            summary.get("ok").and_then(serde_json::Value::as_bool),
+            Some(true)
+        );
+        assert_eq!(
+            summary
+                .get("reachablePeersCount")
+                .and_then(serde_json::Value::as_u64),
+            Some(1)
+        );
+        assert_eq!(
+            summary
+                .pointer("/peers/0/reachable")
+                .and_then(serde_json::Value::as_bool),
+            Some(true)
+        );
+
+        // 2. OCap federated peer dispatch + role-scoped path verification
+        let ctx = maint_core::ExecutionContext::batch_readonly(None, None);
+        let res = maint_ops::services::dispatch_peer_mcp_call(
+            &local_main,
+            &local_out,
+            &maint_ops::services::PeerDispatchReq {
+                peer_id: "cloud_mock",
+                tool: "maint_control_plane",
+                tool_args: serde_json::json!({
+                    "action": "scope.check",
+                    "path": "crates/domain/maint-core/tests/unit_suite.rs"
+                }),
+                dry_run: true,
+                approve: false,
+                idempotency_key: Some("fed-scope-check-1"),
+            },
+            &ctx,
+        );
+        assert!(res.is_ok(), "peer dispatch failed: {res:?}");
+        if let Ok(v) = res {
+            assert_eq!(
+                v.pointer("/remote/result/structuredContent/workspaceRole")
+                    .and_then(serde_json::Value::as_str),
+                Some("prod_src_only")
+            );
+            assert_eq!(
+                v.pointer("/remote/result/structuredContent/writeAllowed")
+                    .and_then(serde_json::Value::as_bool),
+                Some(false)
+            );
+        }
+        assert!(
+            maint_governance::governance_decisions_path(&local_out).is_file(),
+            "federated call must record SHA-256 governance receipt locally"
+        );
+
+        // 3. Mutating peer dispatch under T0ReadOnly context must fail closed
+        let denied = maint_ops::services::dispatch_peer_mcp_call(
+            &local_main,
+            &local_out,
+            &maint_ops::services::PeerDispatchReq {
+                peer_id: "cloud_mock",
+                tool: "maint_remediate",
+                tool_args: serde_json::json!({ "action": "clean" }),
+                dry_run: false,
+                approve: true,
+                idempotency_key: Some("fed-mut-denied"),
+            },
+            &ctx,
+        );
+        assert!(
+            denied.is_err(),
+            "T0ReadOnly context must fail closed on mutating peer calls"
+        );
+    }
+
+    #[test]
+    fn peer_transport_retries_once_on_transient_drop_with_same_idempotency_key() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let Ok(listener) = TcpListener::bind("127.0.0.1:0") else {
+            return;
+        };
+        let Ok(addr) = listener.local_addr() else {
+            return;
+        };
+        let keys: std::sync::Arc<std::sync::Mutex<Vec<String>>> =
+            std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let keys_srv = std::sync::Arc::clone(&keys);
+
+        let srv = std::thread::spawn(move || {
+            for attempt in 0..2 {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    break;
+                };
+                let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]);
+                if let Some(k) = head.lines().find_map(|ln| {
+                    let (name, val) = ln.split_once(':')?;
+                    name.trim()
+                        .eq_ignore_ascii_case("idempotency-key")
+                        .then(|| val.trim().to_owned())
+                }) && let Ok(mut g) = keys_srv.lock()
+                {
+                    g.push(k);
+                }
+                if attempt == 0 {
+                    // Simulate edge proxy / connection reset before sending response.
+                    drop(stream);
+                    continue;
+                }
+                let body = r#"{"jsonrpc":"2.0","id":"1","result":{"structuredContent":{"ok":true,"retried":true}}}"#;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(resp.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+
+        let Ok(td) = tempfile::tempdir() else {
+            return;
+        };
+        let main_dir = td.path().join("main");
+        let out_dir = td.path().join("out");
+        let _ = fs::create_dir_all(main_dir.join("config"));
+        let _ = fs::create_dir_all(&out_dir);
+        let mut pol = maint_core::config::Policy::default();
+        pol.mcp.peers.push(maint_core::config::PeerNodeSpec {
+            id: "retry_mock".to_owned(),
+            endpoint_url: format!("http://{addr}/mcp"),
+            audience: "retry-aud".to_owned(),
+            bearer_env: String::new(),
+            timeout_ms: 2_000,
+            enabled: true,
+            async_wake_enabled: false,
+        });
+        let _ = maint_core::sync::write_json_atomic(&main_dir.join("config/policy.json"), &pol);
+
+        let ctx = maint_core::ExecutionContext::batch_readonly(None, None);
+        let res = maint_ops::services::dispatch_peer_mcp_call(
+            &main_dir,
+            &out_dir,
+            &maint_ops::services::PeerDispatchReq {
+                peer_id: "retry_mock",
+                tool: "maint_observe",
+                tool_args: serde_json::json!({ "action": "inspect", "target": "telemetry" }),
+                dry_run: true,
+                approve: false,
+                idempotency_key: Some("idem-retry-123"),
+            },
+            &ctx,
+        );
+        let _ = srv.join();
+        assert!(
+            res.is_ok(),
+            "transient drop should retry once cleanly: {res:?}"
+        );
+        if let Ok(v) = res {
+            assert_eq!(
+                v.get("httpStatus").and_then(serde_json::Value::as_u64),
+                Some(200)
+            );
+            assert_eq!(
+                v.pointer("/remote/result/structuredContent/retried")
+                    .and_then(serde_json::Value::as_bool),
+                Some(true)
+            );
+        }
+        if let Ok(g) = keys.lock() {
+            assert_eq!(g.as_slice(), &["idem-retry-123", "idem-retry-123"]);
+        }
+    }
+
+    #[test]
+    fn bidirectional_peer_wake_and_reverse_sse_notify_within_subsecond() {
+        let Ok(peer_td) = tempfile::tempdir() else {
+            return;
+        };
+        let peer_main = peer_td.path().join("main");
+        let peer_out = peer_td.path().join("out");
+        let _ = fs::create_dir_all(peer_main.join("config"));
+        let _ = fs::create_dir_all(&peer_out);
+
+        let mut peer_cfg = maint_core::config::TelemetryDigestCfg {
+            enabled: true,
+            ..Default::default()
+        };
+        peer_cfg.push.enabled = true;
+        peer_cfg.push.sse_enabled = true;
+        peer_cfg.push.sse_port = 0;
+        peer_cfg.push.sse_require_bearer = false;
+        peer_cfg.push.require_audience = Some("maint-wake-aud".to_owned());
+
+        let bridge = std::sync::Arc::new(maint_ops::mcp::MaintOpsHttpBridge::new(
+            Some(maint_ops::mcp::McpExposureProfile::Full),
+            None,
+            None,
+        ));
+        let rt = maint_bus::PushBusRuntime::start_with_bridge_and_token(
+            peer_main,
+            peer_out,
+            peer_cfg,
+            Some(bridge),
+            None,
+        );
+        let mut ep_opt = None;
+        for _ in 0..40 {
+            if let Some(ep) = rt.snapshot_meta().2 {
+                ep_opt = Some(ep);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let Some(ep) = ep_opt else {
+            return;
+        };
+
+        let Ok(local_td) = tempfile::tempdir() else {
+            return;
+        };
+        let local_main = local_td.path().join("main");
+        let local_out = local_td.path().join("out");
+        let _ = fs::create_dir_all(local_main.join("config"));
+        let _ = fs::create_dir_all(&local_out);
+        let peer_spec = maint_core::config::PeerNodeSpec {
+            id: "wake_peer".to_owned(),
+            endpoint_url: format!("{ep}/mcp"),
+            audience: "maint-wake-aud".to_owned(),
+            bearer_env: String::new(),
+            timeout_ms: 4_000,
+            enabled: true,
+            async_wake_enabled: true,
+        };
+        let mut local_pol = maint_core::config::Policy {
+            output_dir: local_out.display().to_string(),
+            ..Default::default()
+        };
+        local_pol.mcp.peers.push(peer_spec.clone());
+        assert!(
+            maint_core::sync::write_json_atomic(&local_main.join("config/policy.json"), &local_pol)
+                .is_ok()
+        );
+
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let wake_hits = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let stop_bg = std::sync::Arc::clone(&stop);
+        let hits_bg = std::sync::Arc::clone(&wake_hits);
+        let bg_main = local_main.clone();
+        let bg_out = local_out.clone();
+        let bg = std::thread::spawn(move || {
+            maint_ops::services::run_peer_reverse_sse_listener(
+                &bg_main,
+                &bg_out,
+                &peer_spec,
+                &stop_bg,
+                &|| {
+                    hits_bg.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                },
+            );
+        });
+
+        // Give SSE stream a brief moment to connect before triggering peer.wake.
+        std::thread::sleep(std::time::Duration::from_millis(200));
+
+        let ctx = maint_core::ExecutionContext::enter(
+            None,
+            None,
+            None,
+            maint_core::ExposurePolicy {
+                tier: maint_core::ExposureTier::T2Elevated,
+                dry_run: false,
+                approve: true,
+                ..Default::default()
+            },
+            None,
+        );
+        let res = maint_ops::services::wake_peer_node(
+            &local_main,
+            &local_out,
+            &maint_ops::services::PeerWakeReq {
+                peer_id: "wake_peer",
+                topic: "urgent_gc",
+                reason: "verify_async_wake",
+                urgency: "high",
+                dry_run: false,
+                approve: true,
+                idempotency_key: Some("wake-e2e-1"),
+            },
+            &ctx,
+        );
+        assert!(res.is_ok(), "wake_peer_node failed: {res:?}");
+
+        for _ in 0..40 {
+            if wake_hits.load(std::sync::atomic::Ordering::Acquire) > 0 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        stop.store(true, std::sync::atomic::Ordering::Release);
+        drop(rt);
+        let _ = bg.join();
+
+        assert!(
+            wake_hits.load(std::sync::atomic::Ordering::Acquire) >= 1,
+            "reverse-SSE listener must wake within 2s on remote bus.wake"
+        );
+        assert!(
+            maint_ops::services::read_latest_push_seq(&local_out) >= 1,
+            "local push stream must persist dev.maint.peer.wake.v1"
+        );
+    }
 }

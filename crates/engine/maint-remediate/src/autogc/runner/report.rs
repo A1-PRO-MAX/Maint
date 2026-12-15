@@ -11,6 +11,7 @@ use maint_core::UtcTimestamp;
 use maint_core::config::catalog::FILE_AUTOGC_PATHS_JSON;
 use maint_core::config::{AutoGcCfg, Policy};
 use maint_core::error::Result;
+use maint_core::logging::write_maint_event_meta;
 use maint_core::logging::{LogLevel, MaintEvent, MaintEventMeta};
 use maint_core::math::round_n;
 use maint_core::sync::write_atomic_utf8;
@@ -20,7 +21,6 @@ use maint_observe::gc::{
     GcLedgerEvent, GcLedgerItem, build_maint_gc_trend_report, write_maint_gc_event,
 };
 use maint_win32::filesystem_ntfs::{query_drive_free_gb, query_fixed_volumes};
-use maint_win32::os_env::write_maint_event_meta;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;

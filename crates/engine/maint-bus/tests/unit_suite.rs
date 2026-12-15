@@ -559,4 +559,153 @@ mod tests {
         assert!(bad[0].contains(r#""op":"error""#));
         assert!(bad[0].contains("E_INVALID_JSON"));
     }
+
+    fn raw_http_roundtrip(host_port: &str, raw_req: &str) -> String {
+        let Ok(mut sock) = TcpStream::connect(host_port) else {
+            return String::new();
+        };
+        let _ = sock.set_read_timeout(Some(Duration::from_secs(3)));
+        let _ = sock.write_all(raw_req.as_bytes());
+        let mut resp = String::new();
+        let _ = sock.read_to_string(&mut resp);
+        resp
+    }
+
+    #[test]
+    fn trusted_hosts_audience_idempotency_and_ops_bridge_enforced_fail_closed() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct CountingBridge {
+            calls: AtomicUsize,
+        }
+        impl McpOpsBridge for CountingBridge {
+            fn handle_mcp_request(
+                &self,
+                call: McpBridgeCall<'_>,
+                _sink: Option<&mut dyn maint_core::StreamSink>,
+            ) -> McpBridgeReply {
+                let n = self.calls.fetch_add(1, Ordering::AcqRel) + 1;
+                let id = call
+                    .req
+                    .get("id")
+                    .cloned()
+                    .unwrap_or(serde_json::Value::Null);
+                McpBridgeReply {
+                    response: Some(serde_json::json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": { "bridgeCalls": n, "session": call.session_id }
+                    })),
+                    negotiated_version: maint_protocol::SUPPORTED_MCP_VERSIONS[0],
+                }
+            }
+        }
+
+        let Ok(main_dir) = tempfile::tempdir() else {
+            return;
+        };
+        let Ok(out_dir) = tempfile::tempdir() else {
+            return;
+        };
+        let cfg = TelemetryDigestCfg {
+            enabled: true,
+            push: maint_core::config::DigestPushCfg {
+                enabled: true,
+                sse_enabled: true,
+                sse_port: 0,
+                sse_require_bearer: true,
+                trusted_hosts: vec!["peer.example.test".to_owned()],
+                require_audience: Some("maint-cloud-debian".to_owned()),
+                rate_limit_rps: 50,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert!(cfg.validate().is_ok());
+
+        let bridge = Arc::new(CountingBridge {
+            calls: AtomicUsize::new(0),
+        });
+        let rt = PushBusRuntime::start_with_bridge_and_token(
+            main_dir.path().to_path_buf(),
+            out_dir.path().to_path_buf(),
+            cfg,
+            Some(Arc::clone(&bridge) as Arc<dyn McpOpsBridge>),
+            Some("test-secret-token".to_owned()),
+        );
+
+        let mut ep_opt = None;
+        for _ in 0..40 {
+            if let Some(ep) = rt.snapshot_meta().2 {
+                ep_opt = Some(ep);
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let Some(ep) = ep_opt else {
+            return;
+        };
+        let host_port = ep.trim_start_matches("http://");
+        let body = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}"#;
+
+        // 1. Untrusted Host -> 403 E_FORBIDDEN_HOST
+        let bad_host = raw_http_roundtrip(
+            host_port,
+            &format!(
+                "POST /mcp HTTP/1.1\r\nHost: evil.attacker.test\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            ),
+        );
+        assert!(bad_host.contains("403 Forbidden"));
+        assert!(bad_host.contains("E_FORBIDDEN_HOST"));
+
+        // 2. Trusted Host without Bearer -> 401 + WWW-Authenticate
+        let no_auth = raw_http_roundtrip(
+            host_port,
+            &format!(
+                "POST /mcp HTTP/1.1\r\nHost: peer.example.test:443\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            ),
+        );
+        assert!(no_auth.contains("401 Unauthorized"));
+        assert!(no_auth.contains("WWW-Authenticate: Bearer realm=\"maint-mcp\""));
+
+        // 3. Wrong audience -> 403 E_INVALID_AUDIENCE
+        let bad_aud = raw_http_roundtrip(
+            host_port,
+            &format!(
+                "POST /mcp HTTP/1.1\r\nHost: peer.example.test\r\nAuthorization: Bearer test-secret-token\r\nX-Maint-Audience: wrong-aud\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            ),
+        );
+        assert!(bad_aud.contains("403 Forbidden"));
+        assert!(bad_aud.contains("E_INVALID_AUDIENCE"));
+
+        // 4. Valid Host + Bearer + Audience + Idempotency-Key -> bridge invoked once on replay
+        let ok_req = format!(
+            "POST /mcp HTTP/1.1\r\nHost: peer.example.test:443\r\nAuthorization: Bearer test-secret-token\r\nX-Maint-Audience: maint-cloud-debian\r\nIdempotency-Key: idem-001\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        let first = raw_http_roundtrip(host_port, &ok_req);
+        assert!(first.contains("200 OK"));
+        assert!(first.contains(r#""bridgeCalls":1"#));
+        let replay = raw_http_roundtrip(host_port, &ok_req);
+        assert!(replay.contains("200 OK"));
+        assert!(replay.contains("X-Idempotent-Replay: true"));
+        assert!(replay.contains(r#""bridgeCalls":1"#));
+        assert_eq!(bridge.calls.load(Ordering::Acquire), 1);
+
+        // 5. Same Idempotency-Key with different payload -> 422 E_IDEMPOTENCY_CONFLICT
+        let body2 = r#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#;
+        let conflict = raw_http_roundtrip(
+            host_port,
+            &format!(
+                "POST /mcp HTTP/1.1\r\nHost: peer.example.test\r\nAuthorization: Bearer test-secret-token\r\nX-Maint-Audience: maint-cloud-debian\r\nIdempotency-Key: idem-001\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body2}",
+                body2.len()
+            ),
+        );
+        assert!(conflict.contains("422 Unprocessable Entity"));
+        assert!(conflict.contains("E_IDEMPOTENCY_CONFLICT"));
+    }
 }

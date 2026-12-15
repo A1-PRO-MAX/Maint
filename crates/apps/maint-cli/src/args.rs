@@ -34,6 +34,22 @@ impl CliNetworkInitMode {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CliMcpTransport {
+    Stdio,
+    Http,
+}
+
+impl CliMcpTransport {
+    fn parse_cli(s: &str) -> Option<Self> {
+        match s.to_ascii_lowercase().as_str() {
+            "stdio" => Some(Self::Stdio),
+            "http" => Some(Self::Http),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum CliMcpProfile {
     Core,
@@ -185,8 +201,17 @@ pub(crate) static ROOT_SUBCOMMANDS: &[CmdSpec] = &[
     },
     CmdSpec {
         name: "mcp-serve",
-        about: "Cold-start synchronous stdio JSON-RPC 2.0 MCP server",
-        args: &[ArgSpec::enum_val("profile", &["core", "standard", "full"])],
+        about: "Start synchronous stdio or hardened Streamable HTTP JSON-RPC 2.0 MCP server",
+        args: &[
+            ArgSpec::enum_val("profile", &["core", "standard", "full"]),
+            ArgSpec::enum_val("transport", &["stdio", "http"]),
+            ArgSpec::val("bind", "ADDR"),
+            ArgSpec::val("port", "PORT"),
+            ArgSpec::multi("trusted-host", "HOST"),
+            ArgSpec::val("audience", "AUD"),
+            ArgSpec::val("token-env", "VAR"),
+            ArgSpec::enum_val("role", &["full", "prod_src_only", "tests_verify_only"]),
+        ],
         subcommands: &[],
     },
     CmdSpec {
@@ -983,6 +1008,17 @@ fn build_cmd(root: &str, sub: Option<&str>, a: &ParsedArgs) -> Result<Cmd, CliPa
         }),
         ("mcp-serve", None) => Ok(Cmd::McpServe {
             profile: a.opt_enum("profile", CliMcpProfile::parse_cli)?,
+            transport: a.enum_or(
+                "transport",
+                CliMcpTransport::Stdio,
+                CliMcpTransport::parse_cli,
+            )?,
+            bind: a.str_or("bind", maint_core::config::DEFAULT_DIGEST_SSE_BIND),
+            port: a.parse_or("port", maint_core::config::DEFAULT_DIGEST_SSE_PORT)?,
+            trusted_hosts: a.vec("trusted-host"),
+            audience: a.opt_str("audience"),
+            token_env: a.opt_str("token-env"),
+            role: a.opt_enum("role", maint_core::WorkspaceRoleScope::parse_cli)?,
         }),
         ("audit", None) => Ok(Cmd::Audit {
             scope: a.enum_or("scope", CliAuditScope::Quick, CliAuditScope::parse_cli)?,
@@ -1563,6 +1599,13 @@ pub(crate) enum Cmd {
     },
     McpServe {
         profile: Option<CliMcpProfile>,
+        transport: CliMcpTransport,
+        bind: String,
+        port: u16,
+        trusted_hosts: Vec<String>,
+        audience: Option<String>,
+        token_env: Option<String>,
+        role: Option<maint_core::WorkspaceRoleScope>,
     },
     Audit {
         scope: CliAuditScope,

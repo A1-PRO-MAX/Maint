@@ -17,11 +17,10 @@ workspace = true
 [features]
 default = ["telemetry-digest"]
 telemetry-digest = ["dep:maint-bus", "maint-observe/telemetry-digest", "maint-remediate/telemetry-digest"]
-mimalloc-alloc = ["dep:mimalloc"]
+mimalloc-alloc = ["dep:mimalloc", "maint-win32/mimalloc-purge"]
 
 [dependencies]
 maint-core.workspace = true
-maint-protocol.workspace = true
 maint-win32 = { workspace = true, default-features = false }
 maint-observe.workspace = true
 maint-bus = { workspace = true, optional = true }

@@ -171,8 +171,9 @@ impl RuleEvaluatorPort for HostRuleEvaluator {
             let mut tot_bytes = 0u64;
             let mut tot_count = 0u64;
             let mut active_bins = Vec::new();
+            let sys_drv = env.system_drive_prefix();
             let roots: Vec<String> = if vols.is_empty() {
-                vec![env.sys_drive.clone()]
+                vec![sys_drv.clone()]
             } else {
                 vols.into_iter().map(|v| v.drive).collect()
             };
@@ -192,7 +193,7 @@ impl RuleEvaluatorPort for HostRuleEvaluator {
             }
             let mut ev = ProbeEvaluation {
                 resolved_path: Some(if active_bins.is_empty() {
-                    format!("{}\\$Recycle.Bin", env.sys_drive)
+                    format!("{sys_drv}\\$Recycle.Bin")
                 } else {
                     active_bins.join(", ")
                 }),
@@ -888,7 +889,7 @@ pub fn preview_mcp_probe(
             &AuditFindingProjCtx {
                 cleanable_eff: r.cleanable && eval.matched_physical_bytes > 0 && !eval.is_protected,
                 running_lock: false,
-                fallback_recycle_root: format!("{}\\$Recycle.Bin", env.sys_drive),
+                fallback_recycle_root: format!("{}\\$Recycle.Bin", env.system_drive_prefix()),
             },
         );
         return Ok(McpProbePreview {
@@ -1006,15 +1007,22 @@ pub fn discover_autogc_candidate_paths(
             registered_paths.insert(p.to_string_lossy().to_ascii_lowercase());
         }
     }
-    let localapp = env.local_app.to_string_lossy().into_owned();
-    let appdata = env.app_data.to_string_lossy().into_owned();
+    let home_dir = env.home().unwrap_or_else(|| Path::new(""));
+    let localapp = env
+        .user_data()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let appdata = env
+        .user_config()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
     let dormant_main_dir = maint_core::resolve_maint_home(None, None).main_dir;
     let dormant = scan_dormant_tools(
         &dormant_main_dir,
-        &env.home,
+        home_dir,
         &localapp,
         &appdata,
-        env.dev_root.as_deref(),
+        env.dev_workspace(),
         policy,
     );
     let mut out = Vec::new();
@@ -1114,7 +1122,7 @@ pub fn discover_autogc_candidate_paths(
         let min_days = policy.autogc.resolved_dormant_min_age_days();
         let min_bytes = policy.autogc.resolved_dormant_artifact_min_mb() * 1_048_576;
         let (eco_hits, _) = crate::autogc_scan::evaluate_ecosystem_artifacts(
-            policy, &env.home, min_days, min_bytes, true,
+            policy, home_dir, min_days, min_bytes, true,
         );
         for h in eco_hits {
             let low = h.path.to_string_lossy().to_ascii_lowercase();

@@ -842,7 +842,7 @@ pub fn scan_audit_findings_by_zone_in(
         collect_os_temp_zone(policy, &mut by_zone);
     }
 
-    let sys_drv = env.sys_drive.clone();
+    let sys_drv = env.system_drive_prefix();
     let fallback_recycle_root = format!("{sys_drv}\\$Recycle.Bin");
     let rule_default_min_bytes = policy.thresholds.resolved_rule_default_min_mb() * 1_048_576;
     let probed: Vec<(String, AuditFinding)> = crate::pool::run_in_default_bounded_pool(|| {
@@ -897,7 +897,7 @@ pub fn scan_audit_findings_by_zone_in(
     }
 
     if want_zone(ZONE_DEV_DRIVE) {
-        collect_dev_drive_cargo_zone(env.dev_root.as_deref(), &mut by_zone);
+        collect_dev_drive_cargo_zone(env.dev_workspace(), &mut by_zone);
         if full_scan {
             by_zone.extend(ZONE_DEV_DRIVE, collect_dev_stale_venvs(policy));
         }
@@ -907,15 +907,22 @@ pub fn scan_audit_findings_by_zone_in(
         by_zone.extend(ZONE_CACHES_BLINDSPOT, collect_a6_multi_version_dirs(policy));
 
         // Probe additional Edge/Chrome User Data `Profile *` & IDE Chromium surgical sub-caches cleanly.
+        let user_data_dir = env.user_data().unwrap_or_else(|| Path::new(""));
         let profile_roots = [
             (
                 "Edge",
-                env.local_app.join(r"Microsoft\Edge\User Data"),
+                user_data_dir
+                    .join("Microsoft")
+                    .join("Edge")
+                    .join("User Data"),
                 "msedge",
             ),
             (
                 "Chrome",
-                env.local_app.join(r"Google\Chrome\User Data"),
+                user_data_dir
+                    .join("Google")
+                    .join("Chrome")
+                    .join("User Data"),
                 "chrome",
             ),
         ];
@@ -953,10 +960,11 @@ pub fn scan_audit_findings_by_zone_in(
     }
 
     if want_zone(ZONE_AI_AGENTS) {
+        let home_dir = env.home().unwrap_or_else(|| Path::new(""));
         let roam_app = maint_core::host_user_dirs().config_dir;
         let effective_adapters = crate::discovery::resolve_effective_adapters_for_home(
             Some(policy),
-            &env.home,
+            home_dir,
             &roam_app,
             main_dir,
         );
@@ -965,7 +973,7 @@ pub fn scan_audit_findings_by_zone_in(
                 continue;
             }
             for raw_sp in &ad.store_paths {
-                let base = maint_core::expand_home_and_env(raw_sp, &env.home);
+                let base = maint_core::expand_home_and_env(raw_sp, home_dir);
                 for rel in ad.db_rel.split('|') {
                     let r = rel.trim();
                     if r.is_empty() {
@@ -996,20 +1004,23 @@ pub fn scan_audit_findings_by_zone_in(
     }
 
     if full_scan && want_zone(ZONE_CACHES_BLINDSPOT) {
+        let home_dir = env.home().unwrap_or_else(|| Path::new(""));
+        let user_data_dir = env.user_data().unwrap_or_else(|| Path::new(""));
+        let user_config_dir = env.user_config().unwrap_or_else(|| Path::new(""));
         let known_skip_dyn = collect_blindspot_skip_names(&zones, &rules, &env);
         let skip_refs: FastHashSet<&str> = known_skip_dyn.iter().map(String::as_str).collect();
         let blind = scan_blind_spot_dirs(
             policy,
-            &env.home,
-            &env.local_app.to_string_lossy(),
-            &env.app_data.to_string_lossy(),
+            home_dir,
+            &user_data_dir.to_string_lossy(),
+            &user_config_dir.to_string_lossy(),
             &skip_refs,
             main_dir,
         );
         by_zone.extend(ZONE_CACHES_BLINDSPOT, blind);
 
         let mut dangling_hits = Vec::new();
-        for probe_dir in [env.home.join("Desktop"), env.local_app.join("Programs")] {
+        for probe_dir in [home_dir.join("Desktop"), user_data_dir.join("Programs")] {
             for hit in maint_win32::find_dangling_reparse_points(&probe_dir, 2, 16) {
                 if !policy.is_protected_path(&hit) {
                     dangling_hits.push(hit);
@@ -1044,14 +1055,18 @@ pub fn scan_audit_findings_by_zone_in(
         }
     }
 
-    if full_scan && want_zone(ZONE_OS_TEMP) && maint_core::privilege_port().is_elevated() {
-        if let Some(f) = probe_winsxs_dism_reclaimable(&env.sys_root) {
+    if full_scan
+        && want_zone(ZONE_OS_TEMP)
+        && maint_core::privilege_port().is_elevated()
+        && let Some(sys_root) = env.system_root()
+    {
+        if let Some(f) = probe_winsxs_dism_reclaimable(sys_root) {
             by_zone.push(ZONE_OS_TEMP, f);
         }
-        if let Some(f) = probe_driver_store_stale(&env.sys_root) {
+        if let Some(f) = probe_driver_store_stale(sys_root) {
             by_zone.push(ZONE_OS_TEMP, f);
         }
-        if let Some(f) = probe_installer_orphans(&env.sys_root) {
+        if let Some(f) = probe_installer_orphans(sys_root) {
             by_zone.push(ZONE_OS_TEMP, f);
         }
     }
@@ -1077,7 +1092,7 @@ pub fn scan_audit_findings_by_zone_in(
             make_finding(FindingInput {
                 id: "CUSTOM",
                 name: &name,
-                path: &env.home,
+                path: env.home().unwrap_or_else(|| Path::new("")),
                 bytes: 0,
                 approval: "只报告",
                 elevate: false,

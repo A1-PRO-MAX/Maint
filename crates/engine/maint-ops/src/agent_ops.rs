@@ -69,7 +69,7 @@ pub fn resolve_setup_dir(
         net_cfg.map_or_else(
             || {
                 let root = PathBuf::from(maint_core::config::expand_env_vars(
-                    maint_core::config::catalog::DEFAULT_NETWORK_ROOT,
+                    maint_core::config::catalog::default_network_root_expr(),
                 ));
                 maint_core::ProxySetupPaths::new(&root).setup_dir()
             },

@@ -206,7 +206,7 @@ pub fn get_maint_gc_analytics(
         r_free: Option<f64>,
     }
     let mut vol_by_day: BTreeMap<String, VolDaySnap> = BTreeMap::new();
-    let mut vol_series: Vec<VolPt> = Vec::new();
+    let mut vol_series: Vec<VolPt> = Vec::with_capacity(64);
     let mut add_vol_snap = |ts_raw: &str, c_free: Option<f64>, r_free: Option<f64>| {
         let Some(dt) = parse_utc_flex(ts_raw) else {
             return;

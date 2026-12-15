@@ -18,3 +18,8 @@ pub use types::{
     BuiltMemCacheReport, DailyMcPoint, HourlyMcPoint, McBootBaseline, McDriver, McInsight,
     McNextAction, McSlopes, McSpikeRecord, McSummary, MemCacheAnalytics, TrendSaveResult,
 };
+
+#[doc(hidden)]
+pub const TREND_PT_SIZE_BYTES: usize = std::mem::size_of::<types::TrendPt>();
+#[doc(hidden)]
+pub const TREND_PT_ALIGN_BYTES: usize = std::mem::align_of::<types::TrendPt>();

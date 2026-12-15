@@ -500,7 +500,7 @@ fn stage_configs_and_overlays(
     let mut cap = probe_capabilities(Some(stage_dir), opts.out_dir_override.as_deref());
     cap.maint_home = opts.target_home.display().to_string();
     if cap.out_dir.trim().is_empty() {
-        cap.out_dir = maint_core::config::DEFAULT_OUT_DIR.to_owned();
+        cap.out_dir = maint_core::config::catalog::default_out_dir_expr().to_owned();
     }
     if !opts.target_home.join(catalog::REL_POLICY_JSON).is_file() {
         let _ = init_maint_home(stage_dir, &cap, true)?;

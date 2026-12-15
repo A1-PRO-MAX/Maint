@@ -77,7 +77,6 @@ pub struct MonitoredTaskDecision {
     pub changed: bool,
 }
 
-#[allow(dead_code)] // ALLOW_REASON: Direct helper exercised by existing unit tests and default call path without dependencies.
 pub fn evaluate_monitored_task_slot(
     slot: &mut MonitoredTaskSlot,
     tpl: &ScheduledTaskTemplateSpec,
@@ -511,14 +510,18 @@ pub fn tick_monitored_tasks(
                 healthy_nodes.contains(&nid.to_ascii_lowercase())
             })
         });
-        let dec = evaluate_monitored_task_slot_with_deps(
-            slot,
-            tpl,
-            live_opt.as_ref(),
-            now_utc,
-            now_inst,
-            &upstream_blockers,
-        );
+        let dec = if upstream_blockers.is_empty() {
+            evaluate_monitored_task_slot(slot, tpl, live_opt.as_ref(), now_utc, now_inst)
+        } else {
+            evaluate_monitored_task_slot_with_deps(
+                slot,
+                tpl,
+                live_opt.as_ref(),
+                now_utc,
+                now_inst,
+                &upstream_blockers,
+            )
+        };
         if let Some((ev_name, lvl, msg)) = dec.event {
             emit_task_watch_log(ctx, tpl, lvl, ev_name, &msg, rotate_bytes, keep_files);
         }

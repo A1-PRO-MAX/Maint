@@ -975,7 +975,7 @@ impl DaemonRuntimeState {
         *state_changed = true;
         #[cfg(feature = "telemetry-digest")]
         self.push_bus.emit_lifecycle_event(
-            maint_protocol::CLOUD_EVENT_CONFIG_RELOADED,
+            maint_core::open_bus::CLOUD_EVENT_CONFIG_RELOADED,
             "maintd-user",
             vec![
                 format!("configGeneration={}", self.cfg_generation),

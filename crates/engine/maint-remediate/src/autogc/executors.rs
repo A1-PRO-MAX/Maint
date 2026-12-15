@@ -141,7 +141,9 @@ impl<'a> LzxPolicyMatcher<'a> {
         let blocked_trie = maint_core::PathPrefixTrie::compile(&blocked_prefixes_raw);
 
         let blocked_sub_ac = maint_core::AcPatternMatcher::build_ascii_ci(
-            maint_core::config::catalog::DEFAULT_AUTOGC_LZX_BLOCKED_SUBSTRS
+            maint_core::platform_ports()
+                .profile
+                .compression_blocked_substrings()
                 .iter()
                 .copied()
                 .chain(

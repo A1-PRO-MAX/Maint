@@ -230,19 +230,24 @@ pub(super) fn serve_mcp_sse_stream(
 
     let mut cursor = shared.latest_seq.load(Ordering::Acquire);
     let mut last_hb = Instant::now();
+    let mut last_stream_sig = read_stream_file_sig(&shared.out_dir);
     let mut seen_wake_gen = shared.push_wake.0.lock().map(|g| *g).unwrap_or(0);
     while !stop.load(Ordering::Acquire) {
+        let cur_sig = read_stream_file_sig(&shared.out_dir);
         let cur_gen = shared
             .push_wake
             .0
             .lock()
             .map(|g| *g)
             .unwrap_or(seen_wake_gen);
-        if cur_gen != seen_wake_gen {
+        if cur_gen != seen_wake_gen || cur_sig != last_stream_sig {
             seen_wake_gen = cur_gen;
+            last_stream_sig = cur_sig;
             let frames = read_push_stream_since(&shared.out_dir, cursor, SSE_BATCH_LIMIT);
+            let mut emitted_any = false;
             for ev in frames {
                 cursor = cursor.max(ev.maintseq);
+                emitted_any = true;
                 let rpc_notif = json!({
                     "jsonrpc": "2.0",
                     "method": "notifications/message",
@@ -264,6 +269,21 @@ pub(super) fn serve_mcp_sse_stream(
                         }
                         q.push_back((seq, line.clone()));
                     }
+                    let frame = format!("id: {seq}\nevent: message\ndata: {line}\n\n");
+                    if stream.write_all(frame.as_bytes()).is_err() || stream.flush().is_err() {
+                        return;
+                    }
+                    last_hb = Instant::now();
+                }
+            }
+            if emitted_any {
+                let res_notif = json!({
+                    "jsonrpc": "2.0",
+                    "method": "notifications/resources/updated",
+                    "params": { "uri": "maint://telemetry/push-stream" }
+                });
+                let seq = shared.mcp_sse_seq.fetch_add(1, Ordering::AcqRel) + 1;
+                if let Ok(line) = serde_json::to_string(&res_notif) {
                     let frame = format!("id: {seq}\nevent: message\ndata: {line}\n\n");
                     if stream.write_all(frame.as_bytes()).is_err() || stream.flush().is_err() {
                         return;

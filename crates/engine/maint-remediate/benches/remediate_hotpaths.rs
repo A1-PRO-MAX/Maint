@@ -61,6 +61,18 @@ fn main() {
             hits
         });
 
+        runner.run_batched("dedup_soa_edge_index_miss_probe", 10, 40, 200, || {
+            let mut hits = 0usize;
+            for q in 0..queries {
+                let mut miss = [0u8; 16];
+                miss[..8].copy_from_slice(&(10_000_000u64 + (q as u64 * 17)).to_be_bytes());
+                if idx.lookup(miss).is_some() {
+                    hits += 1;
+                }
+            }
+            hits
+        });
+
         let mut base_50k = Vec::with_capacity(50_000);
         for i in 0..50_000u64 {
             let mut key = [0u8; 16];

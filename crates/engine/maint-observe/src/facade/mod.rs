@@ -19,8 +19,8 @@ pub use config_read::{
 };
 pub use net_compiled::build_network_compiled_payload;
 pub use probes::{
-    probe_doh_status, probe_net_verify, probe_tz_status, read_cached_token_analytics,
-    sample_live_memcache_value,
+    build_portable_host_hardware_payload, probe_doh_status, probe_net_verify, probe_tz_status,
+    read_cached_token_analytics, sample_live_memcache_value,
 };
 pub use telemetry_query::{
     CachedJsonSessionProvider, DigestCacheFn, SessionLedgerProvider, SessionSectionQuery,

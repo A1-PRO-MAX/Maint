@@ -613,13 +613,17 @@ fn dispatch_tool_call_inner(
                 {
                     let _ = (a.no_wsl, a.include_context, a.all_zones, scope);
                     let budgets = maint_data::audit_dataset_budgets_full(main_dir, out_dir);
+                    let hw = maint_observe::facade::build_portable_host_hardware_payload(
+                        main_dir, out_dir,
+                    );
                     let _ = exec_ctx.emit_progress(1, 1, "completed portable audit");
                     Ok(json!({
                         "ok": true,
-                        "supported": false,
+                        "supported": true,
+                        "scope": scope.as_str(),
                         "platform": maint_core::platform_ports().identity.id,
                         "datasetBudgetsCount": budgets.len(),
-                        "reason": "full 4-zone host audit requires full-scanners platform adapter",
+                        "hostTelemetry": hw,
                     }))
                 }
             }
@@ -903,6 +907,18 @@ fn dispatch_tool_call_inner(
                             ),
                         ));
                     }
+                    if ctx.workspace_role != maint_core::WorkspaceRoleScope::Full
+                        && let Some(p) = args.get("path").and_then(Value::as_str)
+                        && !ctx.workspace_role.allows_write_path(p)
+                    {
+                        return Err(DispatchErr::Tool(ToolRpcErr::new(map_error_envelope(
+                            MaintError::InvalidConfig(format!(
+                                "E_ROLE_SCOPE_FORBIDDEN: path `{p}` is read-only under workspace_role `{}`",
+                                ctx.workspace_role.as_str()
+                            ))
+                            .into(),
+                        ))));
+                    }
                     handle_remediate_action(
                         action,
                         args,
@@ -992,6 +1008,198 @@ fn dispatch_tool_call_inner(
                 }
                 return Ok(trigger_daemon_reload_and_verify(main_dir, out_dir)?);
             }
+            if action == "peer.status" {
+                return Ok(crate::services::probe_all_peers_telemetry(
+                    main_dir, out_dir,
+                ));
+            }
+            if action == "peer.dispatch" {
+                let peer_id = args
+                    .get("peerId")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| DispatchErr::Protocol(-32602, "missing peerId".to_owned()))?;
+                let tool = args
+                    .get("tool")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| DispatchErr::Protocol(-32602, "missing tool".to_owned()))?;
+                let tool_args = args.get("toolArgs").cloned().unwrap_or_else(|| json!({}));
+                let approve = args
+                    .get("approve")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let dry_run = args
+                    .get("dryRun")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(!approve || ctx.default_dry_run);
+                let is_ro = tool == "maint_observe"
+                    || (tool == "maint_telemetry"
+                        && !tool_args
+                            .get("refresh")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false)
+                        && !tool_args
+                            .get("push")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false))
+                    || (tool == "maint_remediate"
+                        && tool_args
+                            .get("action")
+                            .and_then(Value::as_str)
+                            .unwrap_or("plan")
+                            == "plan");
+                if !is_ro && !ctx.expose_mutations {
+                    return Err(DispatchErr::Protocol(
+                        -32601,
+                        "mutating `maint_control_plane(peer.dispatch)` is disabled (expose_mutation_tools=false)"
+                            .to_owned(),
+                    ));
+                }
+                let idem_key = args.get("idempotencyKey").and_then(Value::as_str);
+                let out = crate::services::dispatch_peer_mcp_call(
+                    main_dir,
+                    out_dir,
+                    &crate::services::PeerDispatchReq {
+                        peer_id,
+                        tool,
+                        tool_args,
+                        dry_run,
+                        approve,
+                        idempotency_key: idem_key,
+                    },
+                    exec_ctx,
+                )?;
+                return Ok(out);
+            }
+            if action == "peer.wake" {
+                if !ctx.expose_mutations {
+                    return Err(DispatchErr::Protocol(
+                        -32601,
+                        "mutating `maint_control_plane(peer.wake)` is disabled (expose_mutation_tools=false)"
+                            .to_owned(),
+                    ));
+                }
+                let peer_id = args
+                    .get("peerId")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| DispatchErr::Protocol(-32602, "missing peerId".to_owned()))?;
+                let topic = args.get("topic").and_then(Value::as_str).unwrap_or("wake");
+                let reason = args
+                    .get("reason")
+                    .and_then(Value::as_str)
+                    .unwrap_or("peer_async_wake");
+                let urgency = args
+                    .get("urgency")
+                    .and_then(Value::as_str)
+                    .unwrap_or("normal");
+                let approve = args
+                    .get("approve")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let dry_run = args
+                    .get("dryRun")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(!approve || ctx.default_dry_run);
+                let idem_key = args.get("idempotencyKey").and_then(Value::as_str);
+                let out = crate::services::wake_peer_node(
+                    main_dir,
+                    out_dir,
+                    &crate::services::PeerWakeReq {
+                        peer_id,
+                        topic,
+                        reason,
+                        urgency,
+                        dry_run,
+                        approve,
+                        idempotency_key: idem_key,
+                    },
+                    exec_ctx,
+                )?;
+                return Ok(out);
+            }
+            if action == "bus.wake" {
+                if !ctx.expose_mutations {
+                    return Err(DispatchErr::Protocol(
+                        -32601,
+                        "mutating `maint_control_plane(bus.wake)` is disabled (expose_mutation_tools=false)"
+                            .to_owned(),
+                    ));
+                }
+                let topic = args.get("topic").and_then(Value::as_str).unwrap_or("wake");
+                let reason = args
+                    .get("reason")
+                    .and_then(Value::as_str)
+                    .unwrap_or("on_demand");
+                let urgency = args
+                    .get("urgency")
+                    .and_then(Value::as_str)
+                    .unwrap_or("normal");
+                let approve = args
+                    .get("approve")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let dry_run = args
+                    .get("dryRun")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(!approve || ctx.default_dry_run);
+                if dry_run {
+                    return Ok(json!({
+                        "ok": true,
+                        "dryRun": true,
+                        "wouldWake": true,
+                        "topic": topic,
+                        "reason": reason,
+                        "urgency": urgency,
+                    }));
+                }
+                let out = crate::services::emit_local_wake_event(
+                    main_dir,
+                    out_dir,
+                    "mcp.bus.wake",
+                    topic,
+                    reason,
+                    urgency,
+                )?;
+                return Ok(out);
+            }
+            if action == "scope.check" {
+                let target_path = args
+                    .get("path")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| DispatchErr::Protocol(-32602, "missing path".to_owned()))?;
+                let allowed = ctx.workspace_role.allows_write_path(target_path);
+                return Ok(json!({
+                    "ok": true,
+                    "workspaceRole": ctx.workspace_role.as_str(),
+                    "path": target_path,
+                    "writeAllowed": allowed,
+                    "readAllowed": true,
+                }));
+            }
+            if let Some(sub) = action.strip_prefix("gov.") {
+                let is_ro = matches!(sub, "presets" | "inspect" | "plan_apply");
+                if !is_ro && !ctx.expose_mutations {
+                    return Err(DispatchErr::Protocol(
+                        -32601,
+                        "mutating `maint_control_plane(gov.*)` actions are disabled (expose_mutation_tools=false)"
+                            .to_owned(),
+                    ));
+                }
+                return handle_gov_control_action(
+                    sub,
+                    args,
+                    main_dir,
+                    out_dir,
+                    ctx.default_dry_run,
+                );
+            }
             if let Some(sub) = action.strip_prefix("tasks.") {
                 if !ctx.expose_mutations && sub != "status" {
                     return Err(DispatchErr::Protocol(
@@ -1050,6 +1258,12 @@ fn dispatch_inspect_target(
     exec_ctx.check_cancelled("maint_observe:inspect")?;
     match target {
         "capabilities" => Ok(build_capabilities_payload(main_dir, out_dir)),
+        "telemetry" => Ok(maint_observe::facade::build_portable_host_hardware_payload(
+            main_dir, out_dir,
+        )),
+        "peers" => Ok(crate::services::probe_all_peers_telemetry(
+            main_dir, out_dir,
+        )),
         "daemons" => {
             let mut val = build_daemon_status_payload(main_dir, out_dir);
             if let Some(obj) = val.as_object_mut() {

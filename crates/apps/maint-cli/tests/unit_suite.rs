@@ -77,6 +77,25 @@ mod tests {
         assert!(
             Cli::try_parse_from([
                 "maint",
+                "mcp-serve",
+                "--transport",
+                "http",
+                "--bind",
+                "127.0.0.1",
+                "--port",
+                "43119",
+                "--trusted-host",
+                "peer.example.test",
+                "--audience",
+                "maint-cloud-debian",
+                "--role",
+                "prod_src_only",
+            ])
+            .is_ok()
+        );
+        assert!(
+            Cli::try_parse_from([
+                "maint",
                 "dedup",
                 "--path",
                 r"R:\cargo-build",

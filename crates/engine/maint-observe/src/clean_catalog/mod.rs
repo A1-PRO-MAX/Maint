@@ -1,62 +1,18 @@
 use maint_core::config::{CleanCatalogOverrideCfg, Policy};
 use maint_core::rules::{
     HostPathEnv, PathOriginSpec, RecognitionZoneSpec, RegisteredRuleSpec, RuleMatcherSpec,
-    merge_rule_specs, merge_zone_specs, resolve_origin_path,
+    SemanticAnchor, merge_rule_specs, merge_zone_specs, resolve_origin_path,
 };
-use maint_win32::{WinKnownFolder, resolve_known_folder_path};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::path::PathBuf;
 
-/// Build [`HostPathEnv`] once per scan/clean pass using live env dirs, `SHGetKnownFolderPath` fallbacks, and SSOT toolchain cache overrides.
+/// Build [`HostPathEnv`] once per scan/clean pass using the active [`maint_core::HostPathsPort`] anchor table and SSOT toolchain cache overrides.
 #[must_use]
 pub fn build_host_path_env(policy: &Policy) -> HostPathEnv {
-    let resolve_env_or_known = |env_key: &str, kf: WinKnownFolder| -> PathBuf {
-        std::env::var(env_key)
-            .ok()
-            .map(|v| v.trim().to_owned())
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .or_else(|| resolve_known_folder_path(kf))
-            .unwrap_or_default()
-    };
-    let sys_drv = policy.resolved_system_drive();
-    let sys_root = std::env::var("SystemRoot")
-        .ok()
-        .map(|v| v.trim().to_owned())
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| resolve_known_folder_path(WinKnownFolder::Windows))
-        .unwrap_or_else(|| PathBuf::from(format!(r"{sys_drv}\Windows")));
-    let prog_data = std::env::var("ProgramData")
-        .ok()
-        .map(|v| v.trim().to_owned())
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| resolve_known_folder_path(WinKnownFolder::ProgramData))
-        .unwrap_or_else(|| PathBuf::from(format!(r"{sys_drv}\ProgramData")));
-    let home = resolve_env_or_known("USERPROFILE", WinKnownFolder::Profile);
-    let local_app_low = {
-        let env_or_kf = resolve_env_or_known("LOCALAPPDATALOW", WinKnownFolder::LocalAppDataLow);
-        if !env_or_kf.as_os_str().is_empty() {
-            env_or_kf
-        } else if !home.as_os_str().is_empty() {
-            home.join(r"AppData\LocalLow")
-        } else {
-            PathBuf::new()
-        }
-    };
-    let mut env = HostPathEnv {
-        home,
-        local_app: resolve_env_or_known("LOCALAPPDATA", WinKnownFolder::LocalAppData),
-        local_app_low,
-        app_data: resolve_env_or_known("APPDATA", WinKnownFolder::RoamingAppData),
-        program_data: prog_data,
-        sys_root,
-        sys_drive: sys_drv,
-        dev_root: policy.resolved_dev_drive(),
-        env_vars: BTreeMap::new(),
-        tool_cache_paths: crate::discovery::probe_tool_cache_paths(),
-    };
+    let mut env = HostPathEnv::from_platform_ports(policy.resolved_dev_drive());
+    for (k, v) in crate::discovery::probe_tool_cache_paths() {
+        env.tool_cache_paths.insert(k, v);
+    }
     env.populate_tool_cache_from_env();
     env
 }
@@ -98,25 +54,40 @@ impl StaticPathOrigin {
     #[inline(never)]
     fn to_spec(self) -> PathOriginSpec {
         match self {
-            Self::WindowsDir(rel) => PathOriginSpec::WindowsDir {
+            Self::WindowsDir(rel) => PathOriginSpec::Anchor {
+                anchor: SemanticAnchor::SystemRoot,
                 rel: rel.to_owned(),
             },
-            Self::LocalAppData(rel) => PathOriginSpec::LocalAppData {
+            Self::LocalAppData(rel) => PathOriginSpec::Anchor {
+                anchor: SemanticAnchor::UserData,
                 rel: rel.to_owned(),
             },
-            Self::LocalAppDataLow(rel) => PathOriginSpec::LocalAppDataLow {
+            Self::LocalAppDataLow(rel) => {
+                let trimmed = rel.trim_start_matches(['\\', '/']);
+                let combined = if trimmed.is_empty() {
+                    "AppData/LocalLow".to_owned()
+                } else {
+                    format!("AppData/LocalLow/{trimmed}")
+                };
+                PathOriginSpec::Anchor {
+                    anchor: SemanticAnchor::UserHome,
+                    rel: combined,
+                }
+            }
+            Self::AppData(rel) => PathOriginSpec::Anchor {
+                anchor: SemanticAnchor::UserConfig,
                 rel: rel.to_owned(),
             },
-            Self::AppData(rel) => PathOriginSpec::AppData {
+            Self::ProgramData(rel) => PathOriginSpec::Anchor {
+                anchor: SemanticAnchor::SystemData,
                 rel: rel.to_owned(),
             },
-            Self::ProgramData(rel) => PathOriginSpec::ProgramData {
+            Self::UserHome(rel) => PathOriginSpec::Anchor {
+                anchor: SemanticAnchor::UserHome,
                 rel: rel.to_owned(),
             },
-            Self::UserHome(rel) => PathOriginSpec::UserHome {
-                rel: rel.to_owned(),
-            },
-            Self::DevRoot(rel) => PathOriginSpec::DevRoot {
+            Self::DevRoot(rel) => PathOriginSpec::Anchor {
+                anchor: SemanticAnchor::DevWorkspace,
                 rel: rel.to_owned(),
             },
             Self::ToolCache { key, fallback, sub } => PathOriginSpec::ToolCache {
@@ -370,8 +341,14 @@ fn builtin_enabled_registered_rules_slice() -> &'static [RegisteredRuleSpec] {
 }
 
 /// Unified built-in declarative rule specs (`CleanerML`-inspired SSOT covering OS temp, Dev Drive, and blindspots).
+/// Prefers the active [`maint_core::PlatformRuleCatalogPort`] when supported (e.g. POSIX / custom OS),
+/// falling back cleanly to the static cross-anchor catalog.
 #[must_use]
 pub fn builtin_registered_rules() -> Vec<RegisteredRuleSpec> {
+    let catalog = maint_core::platform_ports().rule_catalog;
+    if catalog.is_supported() {
+        return catalog.builtin_clean_rules();
+    }
     builtin_registered_rules_slice().to_vec()
 }
 
@@ -393,6 +370,15 @@ pub fn effective_registered_rules_with_overrides(
     policy: &Policy,
     ov: Option<&CleanCatalogOverrideCfg>,
 ) -> Vec<RegisteredRuleSpec> {
+    let catalog = maint_core::platform_ports().rule_catalog;
+    if catalog.is_supported() {
+        let base = catalog.builtin_clean_rules_filtered(ov);
+        return if policy.registered_rules.is_empty() {
+            base
+        } else {
+            merge_rule_specs(base, &policy.registered_rules)
+        };
+    }
     let ov_active = ov.is_some_and(|c| {
         !c.disabled_packs.is_empty() || !c.disabled_rules.is_empty() || !c.enable_packs.is_empty()
     });
@@ -595,7 +581,10 @@ pub fn collect_blindspot_skip_names(
         if let Some(origin) = &r.origin
             && let Some(resolved) = resolve_origin_path(origin, env)
         {
-            for base in [&env.home, &env.local_app, &env.app_data] {
+            for base in [env.home(), env.user_data(), env.user_config()]
+                .into_iter()
+                .flatten()
+            {
                 if !base.as_os_str().is_empty()
                     && let Ok(rel) = resolved.strip_prefix(base)
                     && let Some(first) = rel.components().next()

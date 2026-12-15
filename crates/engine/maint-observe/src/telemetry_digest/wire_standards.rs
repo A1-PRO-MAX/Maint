@@ -652,12 +652,12 @@ pub fn build_telemetry_asyncapi_3_0_with(http_host: &str, pipe_name: &str) -> St
     };
     let clean_pipe = pipe_name.trim();
     let eff_pipe = if clean_pipe.is_empty() {
-        maint_core::config::DEFAULT_DIGEST_PIPE_NAME
+        maint_core::config::catalog::default_digest_ipc_endpoint()
     } else {
         clean_pipe
     };
     let mut channels_yaml = String::with_capacity(2048);
-    for route in &maint_protocol::OPEN_BUS_ROUTES {
+    for route in &maint_core::open_bus::OPEN_BUS_ROUTES {
         let msg_ref = match route.key {
             "snapshot" => {
                 "        $ref: '#/components/messages/MaintTelemetrySnapshotV1'".to_owned()
@@ -677,7 +677,7 @@ pub fn build_telemetry_asyncapi_3_0_with(http_host: &str, pipe_name: &str) -> St
         channels_yaml,
         "  namedPipeStream:\n    address: '{eff_pipe}'\n    servers:\n      - $ref: '#/servers/namedPipe'\n    messages:\n      cloudEventNdjson:\n        $ref: '#/components/messages/TelemetryCloudEventV1'\n      pipeControlV1:\n        $ref: '#/components/messages/NamedPipeControlV1'\n      telemetryOverrunV1:\n        $ref: '#/components/messages/TelemetryCloudEventV1'"
     );
-    let event_types_yaml: String = maint_protocol::OPEN_BUS_CLOUD_EVENT_TYPES
+    let event_types_yaml: String = maint_core::open_bus::OPEN_BUS_CLOUD_EVENT_TYPES
         .iter()
         .map(|ev| format!("        - {ev}"))
         .collect::<Vec<_>>()
@@ -951,5 +951,8 @@ pub fn build_telemetry_asyncapi_3_0() -> String {
         maint_core::config::DEFAULT_DIGEST_SSE_BIND,
         maint_core::config::DEFAULT_DIGEST_SSE_PORT
     );
-    build_telemetry_asyncapi_3_0_with(&default_host, maint_core::config::DEFAULT_DIGEST_PIPE_NAME)
+    build_telemetry_asyncapi_3_0_with(
+        &default_host,
+        maint_core::config::catalog::default_digest_ipc_endpoint(),
+    )
 }

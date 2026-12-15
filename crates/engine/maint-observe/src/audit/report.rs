@@ -6,6 +6,7 @@ use crate::memcache::BuiltMemCacheReport;
 use maint_core::UtcTimestamp;
 use maint_core::config::Policy;
 use maint_core::error::Result;
+use maint_core::logging::write_maint_event;
 use maint_core::logging::{
     AppendComponentLogOpts, LogLevel, MaintEvent, append_rotating_component_lines_with,
 };
@@ -14,7 +15,6 @@ use maint_core::sync::write_atomic_utf8_no_sync;
 use maint_win32::filesystem_ntfs::VolumeSpaceInfo;
 use maint_win32::memory_pdh::{CpuHwInfo, MemCacheDelta, OsMemoryQuick};
 use maint_win32::nvml::NvidiaTelemetry;
-use maint_win32::os_env::write_maint_event;
 use maint_win32::wmi_storage::{PhysicalDiskHealth, VideoAdapterStatus, VolumeDevDriveInfo};
 use serde::Serialize;
 use serde_json::{Value, json};

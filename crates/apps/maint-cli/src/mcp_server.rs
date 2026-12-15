@@ -3,17 +3,19 @@ pub(crate) use maint_ops::mcp::{
 };
 
 use maint_core::{
-    ExecutionContext, ExposurePolicy, ExposureTier, MaintError, StreamFrameKind, StreamSink,
-    rpc_err,
+    ExecutionContext, ExposureTier, MaintError, StreamFrameKind, StreamSink, rpc_err,
 };
-use maint_ops::mcp::{McpRequestSession, process_mcp_request_with_subscriptions_and_ctx};
+use maint_ops::mcp::{
+    McpRequestSession, drain_async_push_notifications, exposure_policy_from_rpc,
+    process_mcp_request_with_role_and_ctx,
+};
 use maint_protocol::MAX_MCP_STDIO_LINE_BYTES;
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::io::{self, BufRead, BufWriter, Stdout, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Condvar, Mutex, mpsc};
 
 fn exe_visibility_key(ctx: &McpExposureContext) -> (bool, bool, bool, bool) {
     (
@@ -270,11 +272,12 @@ impl CancelRegistry {
     }
 }
 
-/// Cold-start concurrent reader + worker stdio JSON-RPC 2.0 MCP loop supporting `notifications/cancelled`.
-pub(crate) fn run_mcp_serve(
+/// Cold-start concurrent reader + worker stdio JSON-RPC 2.0 MCP loop with explicit role scope override.
+pub(crate) fn run_mcp_serve_with_role(
     main_dir: &Path,
     out_dir: &Path,
     profile_override: Option<McpExposureProfile>,
+    role_override: Option<maint_core::WorkspaceRoleScope>,
 ) -> anyhow::Result<i32> {
     record_startup_exe_sig();
     let out = Arc::new(Mutex::new(BufWriter::new(io::stdout())));
@@ -352,15 +355,105 @@ pub(crate) fn run_mcp_serve(
         last_push_seq: maint_ops::services::read_latest_push_seq(out_dir),
     }));
     let shared_rx = Arc::new(Mutex::new(rx));
+    let stop_async = Arc::new(AtomicBool::new(false));
+    let async_wake: Arc<(Mutex<u64>, Condvar)> = Arc::new((Mutex::new(0), Condvar::new()));
     const STDIO_MCP_WORKERS: usize = 4;
 
+    let enabled_async_peers: Vec<maint_core::config::PeerNodeSpec> =
+        maint_core::config_plane::global_config_plane_pool()
+            .snapshot_for(main_dir)
+            .map(|s| {
+                s.policy
+                    .mcp
+                    .peers
+                    .iter()
+                    .filter(|p| p.enabled && p.async_wake_enabled)
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+
+    for peer in &enabled_async_peers {
+        let stop_p = Arc::clone(&stop_async);
+        let wake_p = Arc::clone(&async_wake);
+        let p_main = main_dir.to_path_buf();
+        let p_out = out_dir.to_path_buf();
+        let peer_cloned = peer.clone();
+        // Detach blocking Reverse-SSE socket threads cleanly so stdin EOF shuts down stdio MCP in <10ms
+        // even when a remote HTTPS peer holds an idle keep-alive SSE stream waiting for the next heartbeat.
+        let _ = std::thread::Builder::new()
+            .name(format!("mcp-peer-sse-{}", peer.id))
+            .stack_size(256 * 1024)
+            .spawn(move || {
+                maint_ops::services::run_peer_reverse_sse_listener(
+                    &p_main,
+                    &p_out,
+                    &peer_cloned,
+                    &stop_p,
+                    &|| {
+                        if let Ok(mut g) = wake_p.0.lock() {
+                            *g = g.wrapping_add(1);
+                        }
+                        wake_p.1.notify_all();
+                    },
+                );
+            });
+    }
+
     std::thread::scope(|scope| {
+        {
+            let stop_a = Arc::clone(&stop_async);
+            let wake_a = Arc::clone(&async_wake);
+            let out_a = Arc::clone(&out);
+            let sess_a = Arc::clone(&shared_session);
+            let a_out_dir = out_dir.to_path_buf();
+            let _ = std::thread::Builder::new()
+                .name("mcp-stdio-async-pump".to_owned())
+                .stack_size(256 * 1024)
+                .spawn_scoped(scope, move || {
+                    let mut seen_gen = wake_a.0.lock().map(|g| *g).unwrap_or(0);
+                    let wait_slice = std::time::Duration::from_millis(500);
+                    while !stop_a.load(Ordering::Acquire) {
+                        if let Ok(guard) = wake_a.0.lock()
+                            && *guard == seen_gen
+                            && !stop_a.load(Ordering::Acquire)
+                        {
+                            let _ = wake_a.1.wait_timeout(guard, wait_slice);
+                        }
+                        if let Ok(g) = wake_a.0.lock() {
+                            seen_gen = *g;
+                        }
+                        if stop_a.load(Ordering::Acquire) {
+                            break;
+                        }
+                        let (subs, mut last_seq) = sess_a
+                            .lock()
+                            .map(|g| (g.subscribed_uris.clone(), g.last_push_seq))
+                            .unwrap_or_else(|_| (BTreeSet::new(), 0));
+                        let async_notifs =
+                            drain_async_push_notifications(&a_out_dir, &subs, &mut last_seq);
+                        if !async_notifs.is_empty() {
+                            if let Ok(mut g) = sess_a.lock()
+                                && last_seq > g.last_push_seq
+                            {
+                                g.last_push_seq = last_seq;
+                            }
+                            for n in async_notifs {
+                                let _ = write_stdio_json_line(&out_a, &n);
+                            }
+                            let _ = flush_stdio(&out_a);
+                        }
+                    }
+                });
+        }
+
+        let mut worker_handles = Vec::with_capacity(STDIO_MCP_WORKERS);
         for _ in 0..STDIO_MCP_WORKERS {
             let rx_w = Arc::clone(&shared_rx);
             let out_w = Arc::clone(&out);
             let cancels_w = Arc::clone(&inflight_cancels);
             let sess_w = Arc::clone(&shared_session);
-            scope.spawn(move || {
+            worker_handles.push(scope.spawn(move || {
                 loop {
                     let frame = match rx_w.lock() {
                         Ok(guard) => match guard.recv() {
@@ -419,10 +512,7 @@ pub(crate) fn run_mcp_serve(
                                 Some(&trace_id),
                                 Some(&op_id),
                                 Some(Arc::clone(&cancel)),
-                                ExposurePolicy {
-                                    tier: ExposureTier::T2Elevated,
-                                    ..Default::default()
-                                },
+                                exposure_policy_from_rpc(&req, ExposureTier::T2Elevated),
                                 Some(&mut sink),
                             );
 
@@ -439,9 +529,10 @@ pub(crate) fn run_mcp_serve(
                                 last_push_seq: &mut local_seq,
                             };
                             let (resp, resource_notifs) =
-                                process_mcp_request_with_subscriptions_and_ctx(
+                                process_mcp_request_with_role_and_ctx(
                                     &req,
                                     &mut sess,
+                                    role_override,
                                     &mut exec_ctx,
                                 );
                             drop(exec_ctx);
@@ -524,8 +615,16 @@ pub(crate) fn run_mcp_serve(
                         }
                     }
                 }
-            });
+            }));
         }
+        for wh in worker_handles {
+            let _ = wh.join();
+        }
+        stop_async.store(true, Ordering::Release);
+        if let Ok(mut g) = async_wake.0.lock() {
+            *g = g.wrapping_add(1);
+        }
+        async_wake.1.notify_all();
     });
     let _ = reader_handle.join();
     Ok(0)

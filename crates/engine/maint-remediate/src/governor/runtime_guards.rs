@@ -1,4 +1,3 @@
-use maint_core::config::catalog::DEFAULT_WS_TRIM_PROTECTED_NAMES;
 use maint_core::config::{Policy, WslGovCfg, expand_env_vars};
 use maint_core::logging::parse_utc_datetime as parse_utc_flex;
 use maint_core::math::round_n;
@@ -371,7 +370,10 @@ struct ProtectedProcSet {
 impl ProtectedProcSet {
     fn new(policy: &Policy, main_dir: &Path) -> Self {
         let mut stems = maint_core::FastHashSet::default();
-        for &p in DEFAULT_WS_TRIM_PROTECTED_NAMES {
+        for &p in maint_core::platform_ports()
+            .profile
+            .protected_process_stems()
+        {
             Self::insert_raw(&mut stems, p);
         }
         let net_cfg = maint_core::global_config_plane_pool()

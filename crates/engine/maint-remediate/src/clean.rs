@@ -3,6 +3,7 @@ use maint_core::FastHashSet;
 use maint_core::config::catalog::FILE_CLEAN_ROTATING_LOG;
 use maint_core::config::{Policy, expand_env_vars};
 use maint_core::error::Result;
+use maint_core::logging::write_maint_event;
 use maint_core::logging::{LogLevel, MaintEvent, new_op_id, rotate_log_file};
 use maint_core::math::{percent_decode, round_n};
 use maint_core::pal::platform_ports;
@@ -24,7 +25,7 @@ use maint_win32::filesystem_ntfs::{
     walk_kernel_tree_with,
 };
 use maint_win32::memory_pdh::{ProcessTableSoA, snapshot_processes_soa};
-use maint_win32::os_env::{run_command_bounded, write_maint_event};
+use maint_win32::os_env::run_command_bounded;
 use maint_win32::query_locking_processes;
 use serde::Serialize;
 use serde_json::json;
@@ -1223,9 +1224,18 @@ pub fn run_clean(opts: CleanOpts<'_>) -> Result<CleanReport> {
     let is_cargo = running_lower.contains("cargo") || running_lower.contains("rustc");
 
     let env = build_host_path_env(&policy);
-    let home = env.home.to_string_lossy().into_owned();
-    let localapp = env.local_app.to_string_lossy().into_owned();
-    let appdata = env.app_data.to_string_lossy().into_owned();
+    let home = env
+        .home()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let localapp = env
+        .user_data()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let appdata = env
+        .user_config()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
     let temp_dir = std::env::temp_dir();
 
     let clean_ov = maint_core::config_plane::global_config_plane_pool()

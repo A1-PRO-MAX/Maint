@@ -3,7 +3,7 @@
 use super::{QuantitativeCurve, read_latest_push_seq};
 use maint_core::OutPaths;
 use maint_core::config::TelemetryDigestCfg;
-use maint_protocol::{
+use maint_core::open_bus::{
     OPEN_BUS_CLOUD_EVENT_TYPES, OPEN_BUS_DISCOVERY_MCP_RESOURCES,
     OPEN_BUS_DISCOVERY_SCHEMA_VERSION, OPEN_BUS_PROTOCOLS, OPEN_BUS_ROUTES,
 };
