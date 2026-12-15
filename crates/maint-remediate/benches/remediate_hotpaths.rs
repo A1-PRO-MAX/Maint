@@ -60,6 +60,38 @@ fn main() {
             }
             hits
         });
+
+        let mut base_50k = Vec::with_capacity(50_000);
+        for i in 0..50_000u64 {
+            let mut key = [0u8; 16];
+            key[..8].copy_from_slice(&(i * 2).to_be_bytes());
+            base_50k.push(EdgeCacheRecord {
+                path_hash128: key,
+                len: 4096 + i,
+                mtime_ft: 100,
+                edge_blake3: [0x11u8; 32],
+            });
+        }
+        let mut updates_5k = Vec::with_capacity(5_000);
+        for i in 0..5_000u64 {
+            let mut key = [0u8; 16];
+            key[..8].copy_from_slice(&(i * 20 + 1).to_be_bytes());
+            updates_5k.push(EdgeCacheRecord {
+                path_hash128: key,
+                len: 8192 + i,
+                mtime_ft: 200,
+                edge_blake3: [0x22u8; 32],
+            });
+        }
+        runner.run("mded06_merge_50k_records", 3, 20, || {
+            let mut merged_count = 0usize;
+            let mut running_crc = 0u32;
+            maint_remediate::dedup::for_each_merged_edge_record(&base_50k, &updates_5k, |r| {
+                merged_count += 1;
+                running_crc = maint_data::crc32c_update(running_crc, &r.path_hash128);
+            });
+            merged_count ^ (running_crc as usize)
+        });
     }
 
     if let Ok(td) = tempfile::tempdir() {

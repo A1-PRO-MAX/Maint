@@ -1,7 +1,7 @@
 use super::hw_probe::{HardwareSample, ProcessTelemetrySummary};
 use super::runner::{AuditConstraintRow, AuditOpts, AuditScope};
 use crate::audit_findings::{
-    AuditFinding, FindingsSummary, scan_audit_findings_dynamic_in, summarize_audit_findings,
+    AuditFinding, FindingsSummary, scan_audit_findings_by_zone_in, summarize_audit_findings,
 };
 use crate::clean_catalog::effective_recognition_zones;
 use crate::scan_zones::{
@@ -274,16 +274,10 @@ pub(super) fn resolve_findings_summary(input: &ResolveFindingsInput<'_>) -> Find
     );
     let active_set = sel.scan_id_set();
     let zone_sw = Instant::now();
-    let (_, scanned_map) = if active_set.is_empty() {
-        (
-            FindingsSummary {
-                totals: json!({}),
-                findings: Vec::new(),
-            },
-            BTreeMap::new(),
-        )
+    let mut scanned_map = if active_set.is_empty() {
+        BTreeMap::new()
     } else {
-        scan_audit_findings_dynamic_in(
+        scan_audit_findings_by_zone_in(
             policy,
             procs,
             opts.scope == AuditScope::Full,
@@ -293,7 +287,7 @@ pub(super) fn resolve_findings_summary(input: &ResolveFindingsInput<'_>) -> Find
     };
     let z_dur_ms = zone_sw.elapsed().as_millis() as u64;
     for zid in &sel.scan_zone_ids {
-        let z_items = scanned_map.get(zid).cloned().unwrap_or_default();
+        let z_items = scanned_map.remove(zid).unwrap_or_default();
         zone_store.audit.insert(
             zid.clone(),
             ZoneAuditCacheEntry {

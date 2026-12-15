@@ -17,7 +17,7 @@ use maint_observe::logs::types::{
 };
 use serde::Deserialize;
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
@@ -72,8 +72,9 @@ pub fn invoke_maint_log_distill(
 
     let mtx_name = named_mutex_key(maint_core::config::catalog::IPC_MUTEX_LOG_DISTILL);
     with_named_lock(&mtx_name, 1500, || {
-        let mut seen_keys: HashSet<String> = HashSet::new();
-        let mut seen_stats: HashMap<String, DistillStatsEntry> = HashMap::new();
+        let mut seen_keys: maint_core::FastHashSet<String> = maint_core::FastHashSet::default();
+        let mut seen_stats: maint_core::FastHashMap<String, DistillStatsEntry> =
+            maint_core::FastHashMap::default();
         let prev_idx = maint_core::sync::read_json_no_bom::<DistillIndex>(&idx_path).ok();
         if let Some(ref parsed) = prev_idx {
             for k in &parsed.extracted_days {
@@ -209,7 +210,7 @@ pub fn invoke_maint_log_distill(
                         day_utc,
                         day_str: day_str.clone(),
                         origin: origin.clone(),
-                        sig_map: HashMap::new(),
+                        sig_map: maint_core::FastHashMap::default(),
                         domains: BTreeSet::new(),
                         raw_hits: 0,
                     });
@@ -580,7 +581,8 @@ pub fn invoke_maint_log_distill(
         }
 
         // Enforce maxBundleCount cap (sort primarily by incident YYYY-MM-DD day descending, then mtime)
-        let mut live_bundle_names: HashSet<String> = HashSet::new();
+        let mut live_bundle_names: maint_core::FastHashSet<String> =
+            maint_core::FastHashSet::default();
         if let Ok(rd) = std::fs::read_dir(&inc_dir) {
             let mut bundles: Vec<(String, std::time::SystemTime, PathBuf, String)> = rd
                 .flatten()

@@ -34,7 +34,7 @@ pub struct FindingsSummary {
 #[derive(Default)]
 struct DirStatsSessionState {
     depth: usize,
-    entries: FastHashMap<(u64, bool), u64>,
+    entries: FastHashMap<(u64, bool), (PathBuf, u64)>,
 }
 
 #[inline]
@@ -48,7 +48,7 @@ fn path_hash_icase(p: &Path) -> u64 {
     h ^ ((bytes.len() as u64) << 40)
 }
 
-static DIR_STATS_SESSION_CACHE: std::sync::OnceLock<std::sync::Mutex<DirStatsSessionState>> =
+static DIR_STATS_SESSION_CACHE: std::sync::OnceLock<std::sync::RwLock<DirStatsSessionState>> =
     std::sync::OnceLock::new();
 
 struct DirStatsSessionGuard;
@@ -56,8 +56,8 @@ struct DirStatsSessionGuard;
 impl DirStatsSessionGuard {
     fn enter() -> Self {
         let lock = DIR_STATS_SESSION_CACHE
-            .get_or_init(|| std::sync::Mutex::new(DirStatsSessionState::default()));
-        if let Ok(mut g) = lock.lock() {
+            .get_or_init(|| std::sync::RwLock::new(DirStatsSessionState::default()));
+        if let Ok(mut g) = lock.write() {
             g.depth = g.depth.saturating_add(1);
         }
         Self
@@ -67,7 +67,7 @@ impl DirStatsSessionGuard {
 impl Drop for DirStatsSessionGuard {
     fn drop(&mut self) {
         if let Some(lock) = DIR_STATS_SESSION_CACHE.get()
-            && let Ok(mut g) = lock.lock()
+            && let Ok(mut g) = lock.write()
         {
             g.depth = g.depth.saturating_sub(1);
             if g.depth == 0 {
@@ -83,23 +83,29 @@ impl Drop for DirStatsSessionGuard {
 fn dir_stats_session_cached(p: &Path, use_phys: bool, compute: impl FnOnce() -> u64) -> u64 {
     if let Some(lock) = DIR_STATS_SESSION_CACHE.get() {
         let key = (path_hash_icase(p), use_phys);
+        let p_bytes = p.as_os_str().as_encoded_bytes();
         let mut cache_active = false;
-        if let Ok(g) = lock.lock()
+        if let Ok(g) = lock.read()
             && g.depth > 0
         {
             cache_active = true;
-            if let Some(&cached) = g.entries.get(&key) {
-                return cached;
+            if let Some((cached_path, cached_val)) = g.entries.get(&key)
+                && cached_path
+                    .as_os_str()
+                    .as_encoded_bytes()
+                    .eq_ignore_ascii_case(p_bytes)
+            {
+                return *cached_val;
             }
         }
         if !cache_active {
             return compute();
         }
         let val = compute();
-        if let Ok(mut g) = lock.lock()
+        if let Ok(mut g) = lock.write()
             && g.depth > 0
         {
-            g.entries.insert(key, val);
+            g.entries.insert(key, (p.to_path_buf(), val));
         }
         return val;
     }
@@ -225,15 +231,28 @@ fn is_orphan_app_candidate(
     leaf_lower: &str,
     installed_lower: &[String],
 ) -> bool {
-    is_orphan_app_candidate_with_ft(
-        policy,
-        &policy.agent_adapters,
-        dir,
-        leaf_lower,
-        installed_lower,
-        0,
-        0,
-    )
+    let extra = build_extra_vendor_safelist_lower(policy, &policy.agent_adapters);
+    is_orphan_app_candidate_with_ft(policy, &extra, dir, leaf_lower, installed_lower, 0, 0)
+}
+
+fn build_extra_vendor_safelist_lower(
+    policy: &Policy,
+    effective_adapters: &[maint_core::config::AgentAdapterSpec],
+) -> Vec<Box<str>> {
+    policy
+        .blindspot_vendor_safelist_extra
+        .iter()
+        .chain(
+            effective_adapters
+                .iter()
+                .filter(|a| a.enabled)
+                .flat_map(|a| a.vendor_safelist_names.iter()),
+        )
+        .filter_map(|s| {
+            let low = s.trim().to_ascii_lowercase();
+            (!low.is_empty()).then(|| low.into_boxed_str())
+        })
+        .collect()
 }
 
 const COMMON_CONTAINER_VENDORS: &[&str] = &[
@@ -284,7 +303,7 @@ fn is_common_vendor_or_safelist(leaf_lower: &str) -> bool {
 
 fn is_orphan_app_candidate_with_ft(
     policy: &Policy,
-    effective_adapters: &[maint_core::config::AgentAdapterSpec],
+    extra_vendor_safelist_lower: &[Box<str>],
     dir: &Path,
     leaf_lower: &str,
     installed_lower: &[String],
@@ -298,19 +317,9 @@ fn is_orphan_app_candidate_with_ft(
     {
         return false;
     }
-    if policy
-        .blindspot_vendor_safelist_extra
+    if extra_vendor_safelist_lower
         .iter()
-        .chain(
-            effective_adapters
-                .iter()
-                .filter(|a| a.enabled)
-                .flat_map(|a| a.vendor_safelist_names.iter()),
-        )
-        .any(|s| {
-            let low = s.trim().to_ascii_lowercase();
-            !low.is_empty() && leaf_lower.contains(&low)
-        })
+        .any(|low| leaf_lower.contains(low.as_ref()))
     {
         return false;
     }
@@ -440,6 +449,8 @@ fn scan_blind_spot_dirs(
         &roam_app,
         main_dir,
     );
+    let extra_vendor_safelist_lower =
+        build_extra_vendor_safelist_lower(policy, &effective_adapters);
     let list_all: Vec<AuditFinding> = crate::pool::run_in_bounded_pool(
         crate::compute_guard::evaluate_hardware_guard_with_mode(
             &policy.hardware_guard,
@@ -515,7 +526,7 @@ fn scan_blind_spot_dirs(
                         }
                         let orphan = is_orphan_app_candidate_with_ft(
                             policy,
-                            &effective_adapters,
+                            &extra_vendor_safelist_lower,
                             &hn.path,
                             &low,
                             get_installed(),
@@ -542,7 +553,7 @@ fn scan_blind_spot_dirs(
                     if findings.is_empty() && !is_blindspot_container_segment(&low) {
                         let orphan = is_orphan_app_candidate_with_ft(
                             policy,
-                            &effective_adapters,
+                            &extra_vendor_safelist_lower,
                             &p,
                             &low,
                             get_installed(),
@@ -629,44 +640,41 @@ impl ZoneBuckets {
     }
 }
 
-fn collect_os_temp_zone(policy: &Policy, by_zone: &mut ZoneBuckets, items: &mut Vec<AuditFinding>) {
+fn collect_os_temp_zone(policy: &Policy, by_zone: &mut ZoneBuckets) {
     let temp_dir = std::env::temp_dir();
     let a1_days = or_pos_u32(policy.thresholds.a1_days, 7);
     let (temp_tot, old_cnt, old_b) = scan_aged_temp_snapshot(&temp_dir, i64::from(a1_days));
     let temp_old_label = format!("Temp >{}天 ({old_cnt} 项)", a1_days);
-    let os_list = vec![
-        make_finding(FindingInput {
-            id: "A1",
-            name: "Temp 全量快照",
-            path: &temp_dir,
-            bytes: temp_tot,
-            approval: "按R1",
-            elevate: false,
-            cleanable: false,
-            running_lock: false,
-            note: "默认只清 >7 天且排除构建/AI会话目录",
-        }),
-        make_finding(FindingInput {
-            id: "A1",
-            name: &temp_old_label,
-            path: &temp_dir,
-            bytes: old_b,
-            approval: "否",
-            elevate: false,
-            cleanable: old_b > 0,
-            running_lock: false,
-            note: "",
-        }),
-    ];
-    items.extend(os_list.clone());
-    by_zone.extend(ZONE_OS_TEMP, os_list);
+    by_zone.extend(
+        ZONE_OS_TEMP,
+        [
+            make_finding(FindingInput {
+                id: "A1",
+                name: "Temp 全量快照",
+                path: &temp_dir,
+                bytes: temp_tot,
+                approval: "按R1",
+                elevate: false,
+                cleanable: false,
+                running_lock: false,
+                note: "默认只清 >7 天且排除构建/AI会话目录",
+            }),
+            make_finding(FindingInput {
+                id: "A1",
+                name: &temp_old_label,
+                path: &temp_dir,
+                bytes: old_b,
+                approval: "否",
+                elevate: false,
+                cleanable: old_b > 0,
+                running_lock: false,
+                note: "",
+            }),
+        ],
+    );
 }
 
-fn collect_dev_drive_cargo_zone(
-    dev_root_opt: Option<&Path>,
-    by_zone: &mut ZoneBuckets,
-    items: &mut Vec<AuditFinding>,
-) {
+fn collect_dev_drive_cargo_zone(dev_root_opt: Option<&Path>, by_zone: &mut ZoneBuckets) {
     // Cargo buckets B2 on configured DevDrive\cargo-build\*\* and optional CARGO_TARGET_DIR
     let dev_cargo_dir = dev_root_opt
         .map(|d| d.join("cargo-build"))
@@ -712,8 +720,7 @@ fn collect_dev_drive_cargo_zone(
                 })
                 .collect()
         });
-        by_zone.extend(ZONE_DEV_DRIVE, b2_items.clone());
-        items.extend(b2_items);
+        by_zone.extend(ZONE_DEV_DRIVE, b2_items);
     }
     if let Ok(ctd) = std::env::var("CARGO_TARGET_DIR") {
         let ctd_trim = ctd.trim();
@@ -739,8 +746,7 @@ fn collect_dev_drive_cargo_zone(
                         running_lock: locked,
                         note: "[CARGO_TARGET_DIR] 可用 cargo sweep 或 AutoGc 裁剪",
                     });
-                    by_zone.push(ZONE_DEV_DRIVE, f.clone());
-                    items.push(f);
+                    by_zone.push(ZONE_DEV_DRIVE, f);
                 }
             }
         }
@@ -775,6 +781,24 @@ pub fn scan_audit_findings_dynamic_in(
     active_zone_ids: Option<&HashSet<String>>,
     main_dir: Option<&Path>,
 ) -> (FindingsSummary, BTreeMap<String, Vec<AuditFinding>>) {
+    let by_zone =
+        scan_audit_findings_by_zone_in(policy, procs, full_scan, active_zone_ids, main_dir);
+    let total_len: usize = by_zone.values().map(Vec::len).sum();
+    let mut items = Vec::with_capacity(total_len);
+    for list in by_zone.values() {
+        items.extend(list.iter().cloned());
+    }
+    (summarize_audit_findings(policy, items), by_zone)
+}
+
+/// Zero-duplicate-clone zone scanner returning findings grouped solely by zone id.
+pub fn scan_audit_findings_by_zone_in(
+    policy: &Policy,
+    procs: &ProcessTableSoA,
+    full_scan: bool,
+    active_zone_ids: Option<&HashSet<String>>,
+    main_dir: Option<&Path>,
+) -> BTreeMap<String, Vec<AuditFinding>> {
     let _dir_cache_guard = DirStatsSessionGuard::enter();
     let want_zone = |zid: &str| active_zone_ids.is_none_or(|s| s.contains(zid));
     let env = build_host_path_env(policy);
@@ -812,10 +836,9 @@ pub fn scan_audit_findings_dynamic_in(
 
     let running = procs.collect_running_names_lower();
     let mut by_zone = ZoneBuckets::default();
-    let mut items: Vec<AuditFinding> = Vec::new();
 
     if want_zone(ZONE_OS_TEMP) {
-        collect_os_temp_zone(policy, &mut by_zone, &mut items);
+        collect_os_temp_zone(policy, &mut by_zone);
     }
 
     let sys_drv = env.sys_drive.clone();
@@ -869,23 +892,18 @@ pub fn scan_audit_findings_dynamic_in(
             .collect()
     });
     for (zid, f) in probed {
-        by_zone.push(&zid, f.clone());
-        items.push(f);
+        by_zone.push(&zid, f);
     }
 
     if want_zone(ZONE_DEV_DRIVE) {
-        collect_dev_drive_cargo_zone(env.dev_root.as_deref(), &mut by_zone, &mut items);
+        collect_dev_drive_cargo_zone(env.dev_root.as_deref(), &mut by_zone);
         if full_scan {
-            let venv_issues = collect_dev_stale_venvs(policy);
-            by_zone.extend(ZONE_DEV_DRIVE, venv_issues.clone());
-            items.extend(venv_issues);
+            by_zone.extend(ZONE_DEV_DRIVE, collect_dev_stale_venvs(policy));
         }
     }
 
     if full_scan && want_zone(ZONE_CACHES_BLINDSPOT) {
-        let a6 = collect_a6_multi_version_dirs(policy);
-        by_zone.extend(ZONE_CACHES_BLINDSPOT, a6.clone());
-        items.extend(a6);
+        by_zone.extend(ZONE_CACHES_BLINDSPOT, collect_a6_multi_version_dirs(policy));
 
         // Probe additional Edge/Chrome User Data `Profile *` & IDE Chromium surgical sub-caches cleanly.
         let profile_roots = [
@@ -914,19 +932,20 @@ pub fn scan_audit_findings_dynamic_in(
                     }
                 }
                 if total_b >= 32 * 1024 * 1024 {
-                    let f = make_finding(FindingInput {
-                        id: "A13",
-                        name: &format!("{browser} {} 精细缓存", ent.name),
-                        path: &pdir,
-                        bytes: total_b,
-                        approval: "是",
-                        elevate: false,
-                        cleanable: false,
-                        running_lock: running.contains(lock_stem),
-                        note: "多配置浏览器 Profile 磁盘与着色器缓存（T2 确认可清）",
-                    });
-                    by_zone.push(ZONE_CACHES_BLINDSPOT, f.clone());
-                    items.push(f);
+                    by_zone.push(
+                        ZONE_CACHES_BLINDSPOT,
+                        make_finding(FindingInput {
+                            id: "A13",
+                            name: &format!("{browser} {} 精细缓存", ent.name),
+                            path: &pdir,
+                            bytes: total_b,
+                            approval: "是",
+                            elevate: false,
+                            cleanable: false,
+                            running_lock: running.contains(lock_stem),
+                            note: "多配置浏览器 Profile 磁盘与着色器缓存（T2 确认可清）",
+                        }),
+                    );
                 }
             }
         }
@@ -955,19 +974,20 @@ pub fn scan_audit_findings_dynamic_in(
                     if db_p.is_file() {
                         let b = db_p.metadata().map(|m| m.len()).unwrap_or(0);
                         let label = format!("Win {} ({})", ad.id, r);
-                        let f = make_finding(FindingInput {
-                            id: "A5",
-                            name: &label,
-                            path: &db_p,
-                            bytes: b,
-                            approval: "只报告",
-                            elevate: false,
-                            cleanable: false,
-                            running_lock: false,
-                            note: "受保护聊天记录 (A5 仅清理 event 表)",
-                        });
-                        by_zone.push(ZONE_AI_AGENTS, f.clone());
-                        items.push(f);
+                        by_zone.push(
+                            ZONE_AI_AGENTS,
+                            make_finding(FindingInput {
+                                id: "A5",
+                                name: &label,
+                                path: &db_p,
+                                bytes: b,
+                                approval: "只报告",
+                                elevate: false,
+                                cleanable: false,
+                                running_lock: false,
+                                note: "受保护聊天记录 (A5 仅清理 event 表)",
+                            }),
+                        );
                     }
                 }
             }
@@ -985,8 +1005,7 @@ pub fn scan_audit_findings_dynamic_in(
             &skip_refs,
             main_dir,
         );
-        by_zone.extend(ZONE_CACHES_BLINDSPOT, blind.clone());
-        items.extend(blind);
+        by_zone.extend(ZONE_CACHES_BLINDSPOT, blind);
 
         let mut dangling_hits = Vec::new();
         for probe_dir in [env.home.join("Desktop"), env.local_app.join("Programs")] {
@@ -1007,34 +1026,32 @@ pub fn scan_audit_findings_dynamic_in(
                 dangling_hits.len(),
                 preview.join("; ")
             );
-            let f = make_finding(FindingInput {
-                id: "DanglingReparse",
-                name: "失效符号链接/联接点",
-                path: &dangling_hits[0],
-                bytes: 0,
-                approval: "只报告",
-                elevate: false,
-                cleanable: false,
-                running_lock: false,
-                note: &note,
-            });
-            by_zone.push(ZONE_CACHES_BLINDSPOT, f.clone());
-            items.push(f);
+            by_zone.push(
+                ZONE_CACHES_BLINDSPOT,
+                make_finding(FindingInput {
+                    id: "DanglingReparse",
+                    name: "失效符号链接/联接点",
+                    path: &dangling_hits[0],
+                    bytes: 0,
+                    approval: "只报告",
+                    elevate: false,
+                    cleanable: false,
+                    running_lock: false,
+                    note: &note,
+                }),
+            );
         }
     }
 
     if full_scan && want_zone(ZONE_OS_TEMP) && maint_core::privilege_port().is_elevated() {
         if let Some(f) = probe_winsxs_dism_reclaimable(&env.sys_root) {
-            by_zone.push(ZONE_OS_TEMP, f.clone());
-            items.push(f);
+            by_zone.push(ZONE_OS_TEMP, f);
         }
         if let Some(f) = probe_driver_store_stale(&env.sys_root) {
-            by_zone.push(ZONE_OS_TEMP, f.clone());
-            items.push(f);
+            by_zone.push(ZONE_OS_TEMP, f);
         }
         if let Some(f) = probe_installer_orphans(&env.sys_root) {
-            by_zone.push(ZONE_OS_TEMP, f.clone());
-            items.push(f);
+            by_zone.push(ZONE_OS_TEMP, f);
         }
     }
 
@@ -1049,30 +1066,28 @@ pub fn scan_audit_findings_dynamic_in(
         } else {
             format!("{}: {}", cm.status, cm.output_excerpt)
         };
-        let f = make_finding(FindingInput {
-            id: "CUSTOM",
-            name: &name,
-            path: &env.home,
-            bytes: 0,
-            approval: "只报告",
-            elevate: false,
-            cleanable: false,
-            running_lock: false,
-            note: &note,
-        });
         let zkey = if cm.zone_id.is_empty() {
             ZONE_CACHES_BLINDSPOT
         } else {
             cm.zone_id.as_str()
         };
-        by_zone.push(zkey, f.clone());
-        items.push(f);
+        by_zone.push(
+            zkey,
+            make_finding(FindingInput {
+                id: "CUSTOM",
+                name: &name,
+                path: &env.home,
+                bytes: 0,
+                approval: "只报告",
+                elevate: false,
+                cleanable: false,
+                running_lock: false,
+                note: &note,
+            }),
+        );
     }
 
-    (
-        summarize_audit_findings(policy, items),
-        by_zone.into_btree(),
-    )
+    by_zone.into_btree()
 }
 
 fn parse_dism_component_store_recommendation(stdout: &str) -> (bool, Option<String>) {

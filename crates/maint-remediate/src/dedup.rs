@@ -372,7 +372,7 @@ fn load_edge_cache(dir: Option<&Path>) -> EdgeCacheIndex {
 
 /// Two-pointer sorted merge over `existing` (already sorted by `load_edge_cache`) and `updates`
 /// (`updates` wins on equal `path_hash128`), streaming zero-copy references to `on_rec`.
-fn for_each_merged_edge_record<'a>(
+pub fn for_each_merged_edge_record<'a>(
     existing: &'a [EdgeCacheRecord],
     updates: &'a [EdgeCacheRecord],
     mut on_rec: impl FnMut(&'a EdgeCacheRecord),

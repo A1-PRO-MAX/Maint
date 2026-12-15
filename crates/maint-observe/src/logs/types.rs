@@ -1,6 +1,6 @@
-use maint_core::UtcTimestamp;
+use maint_core::{FastHashMap, SymId, UtcTimestamp};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DistillSummary {
@@ -93,7 +93,7 @@ pub struct DayOriginGroup {
     pub day_utc: UtcTimestamp,
     pub day_str: String,
     pub origin: String,
-    pub sig_map: HashMap<String, SigAgg>,
+    pub sig_map: FastHashMap<String, SigAgg>,
     pub domains: BTreeSet<String>,
     pub raw_hits: usize,
 }
@@ -145,20 +145,21 @@ pub struct SpikeRow {
 }
 
 pub(super) struct ClusterAccum {
-    pub(super) sig_id: String,
-    pub(super) domain: String,
-    pub(super) level: String,
-    pub(super) component: String,
-    pub(super) event: String,
+    pub(super) sig_id: Box<str>,
+    pub(super) domain: SymId,
+    pub(super) level: SymId,
+    pub(super) component: SymId,
+    pub(super) event: SymId,
+    pub(super) source_scope: SymId,
+    pub(super) level_rank: u8,
     pub(super) count: usize,
     pub(super) suppressed_total: u64,
-    pub(super) first_ts: String,
-    pub(super) last_ts: String,
+    pub(super) first_ts_ms: i64,
+    pub(super) last_ts_ms: i64,
     pub(super) latest_op_id: String,
     pub(super) op_ids: maint_core::FastHashSet<String>,
     pub(super) sample_msg: String,
     pub(super) hint_cmd: String,
-    pub(super) source_scope: String,
 }
 
 #[derive(Debug, Clone, Default)]

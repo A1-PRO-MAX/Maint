@@ -19,10 +19,10 @@ pub fn probe_tz_status(setup_dir: &Path, main_dir: &Path, out_dir: &Path, deep: 
         let plane_opt = maint_core::config_plane::global_config_plane_pool()
             .snapshot_for(main_dir)
             .ok();
+        let default_net = maint_core::config::NetworkConfig::default();
         let net_cfg = plane_opt
             .as_ref()
-            .map(|s| (*s.network).clone())
-            .unwrap_or_default();
+            .map_or(&default_net, |s| s.network.as_ref());
         let catalog_ov = plane_opt
             .as_ref()
             .map(|s| std::sync::Arc::clone(&s.catalog_overrides));
@@ -35,12 +35,10 @@ pub fn probe_tz_status(setup_dir: &Path, main_dir: &Path, out_dir: &Path, deep: 
         let wsl_file = setup_dir
             .join(catalog::DIR_ARCHIVE)
             .join(catalog::FILE_CURRENT_TZ_IANA);
-        let ports_cfg_opt = net_cfg
-            .is_ports_configured()
-            .then_some(net_cfg.ports.clone());
+        let ports_cfg_opt = net_cfg.is_ports_configured().then_some(&net_cfg.ports);
         let runtime = maint_win32::discover_active_proxy_runtime_with_overrides(
             &net_cfg.profile,
-            ports_cfg_opt.as_ref(),
+            ports_cfg_opt,
             catalog_ov.as_deref().and_then(|c| c.proxy_stacks.as_ref()),
         );
         let probe = maint_win32::tz_lookup::probe_toolchain_timezone_with_specs(
@@ -82,10 +80,13 @@ pub fn probe_tz_status(setup_dir: &Path, main_dir: &Path, out_dir: &Path, deep: 
 pub fn probe_net_verify(setup_dir: &Path, main_dir: &Path) -> Result<Value> {
     #[cfg(windows)]
     {
-        let net_cfg = maint_core::config_plane::global_config_plane_pool()
+        let plane_opt = maint_core::config_plane::global_config_plane_pool()
             .snapshot_for(main_dir)
-            .map(|s| (*s.network).clone())
-            .unwrap_or_default();
+            .ok();
+        let default_net = maint_core::config::NetworkConfig::default();
+        let net_cfg = plane_opt
+            .as_ref()
+            .map_or(&default_net, |s| s.network.as_ref());
         let tcp_rows = maint_win32::network_win::query_tcp_listener_rows();
         let rep = maint_win32::verify_ports_contract_for_cfg_with_tcp(
             setup_dir,
@@ -119,13 +120,16 @@ pub fn probe_doh_status(setup_dir: &Path, main_dir: &Path) -> Result<Value> {
     #[cfg(windows)]
     {
         let arch = setup_dir.join(catalog::DIR_ARCHIVE);
-        let net_cfg = maint_core::config_plane::global_config_plane_pool()
+        let plane_opt = maint_core::config_plane::global_config_plane_pool()
             .snapshot_for(main_dir)
-            .map(|s| (*s.network).clone())
-            .unwrap_or_default();
+            .ok();
+        let default_net = maint_core::config::NetworkConfig::default();
+        let net_cfg = plane_opt
+            .as_ref()
+            .map_or(&default_net, |s| s.network.as_ref());
         let net_p = HomePaths::new(main_dir).network();
         let paths = maint_win32::DohPaths::with_files(setup_dir, &arch, &net_p, &net_p);
-        let rep = maint_win32::ensure_doh_tick_for_network(&paths, &net_cfg, true, false)?;
+        let rep = maint_win32::ensure_doh_tick_for_network(&paths, net_cfg, true, false)?;
         Ok(maint_core::to_json_value(rep)?)
     }
     #[cfg(not(windows))]

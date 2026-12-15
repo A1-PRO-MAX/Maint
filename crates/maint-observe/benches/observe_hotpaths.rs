@@ -135,6 +135,80 @@ fn main() {
                 .unwrap_or(0)
         });
 
+        let mut logs_buf = String::with_capacity(1000 * 220);
+        for i in 0..1000usize {
+            let ts = (now - TimeDelta::seconds((i as i64) * 30)).to_iso_z();
+            let lvl = match i % 10 {
+                0 => "ERROR",
+                1..=3 => "WARN",
+                _ => "INFO",
+            };
+            let comp = match i % 4 {
+                0 => "audit",
+                1 => "governor",
+                2 => "autogc",
+                _ => "proxy",
+            };
+            let row = json!({
+                "ts": ts,
+                "level": lvl,
+                "component": comp,
+                "event": format!("{comp}_tick_{}", i % 12),
+                "message": format!("processed item={} bytes={} path=C:\\Temp\\job_{}.tmp", i, i * 4096, i % 16),
+                "opId": format!("op-{:04}", i % 40),
+                "traceId": format!("tr-{:04}", i % 20),
+            });
+            let _ = writeln!(logs_buf, "{row}");
+        }
+        let _ = std::fs::write(log_dir.join("maint-events.jsonl"), logs_buf);
+        let log_opts = maint_observe::logs::LogFilterOpts {
+            hours: 24,
+            include_external: false,
+            ..Default::default()
+        };
+        runner.run("log_analytics_1k_lines", 2, 15, || {
+            maint_observe::logs::get_maint_log_analytics(Some(&out_dir), &main_dir, &log_opts)
+                .map(|r| r.unique_clusters_count + r.warn_error_count)
+                .unwrap_or(0)
+        });
+
+        let mut gc_buf = String::with_capacity(512 * 240);
+        for i in 0..512usize {
+            let ts = (now - TimeDelta::hours((i as i64) / 8)).to_iso_z();
+            let drv = if i % 2 == 0 { "C:" } else { "R:" };
+            let cat = match i % 5 {
+                0 => "cargo_build",
+                1 => "browser_cache",
+                2 => "temp_aged",
+                3 => "sessions_wof",
+                _ => "pip_cache",
+            };
+            let row = json!({
+                "eventId": format!("gc-evt-{i:04}"),
+                "ts": ts,
+                "source": "autogc",
+                "opId": format!("gc-op-{i:04}"),
+                "mode": "apply",
+                "totalReclaimedMb": 48.5 + (i % 30) as f64,
+                "lzxSavedMb": 6.2,
+                "ramFreedMb": 120.0,
+                "vramFreedMb": 0.0,
+                "items": [{
+                    "category": cat,
+                    "drive": drv,
+                    "reclaimedMb": 48.5 + (i % 30) as f64,
+                    "path": format!("{drv}\\cache\\{cat}_{}", i % 8),
+                }]
+            });
+            let _ = writeln!(gc_buf, "{row}");
+        }
+        let _ = std::fs::write(maint_observe::gc::gc_ledger_path(&out_dir), gc_buf);
+        runner.run("gc_analytics_512_events", 2, 15, || {
+            maint_observe::gc::get_maint_gc_analytics(&out_dir, &main_dir, false, 20)
+                .map(|r| r.summary.total_events + r.by_category.len())
+                .unwrap_or(0)
+        });
+
         let boot_path = log_dir.join("boot-snapshots.jsonl");
         let mut seed_boots = String::new();
         for d in 0..20i64 {

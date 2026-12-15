@@ -56,6 +56,11 @@
       "maxUs": 36000.0,
       "warnUs": 9400.0
     },
+    "gc_analytics_512_events": {
+      "baselineUs": 2210.0,
+      "maxUs": 12000.0,
+      "warnUs": 3600.0
+    },
     "kernel_dir_stats_200_files_dedup": {
       "baselineUs": 435.0,
       "maxUs": 2500.0,
@@ -81,6 +86,16 @@
       "maxUs": 5.0,
       "warnUs": 0.0
     },
+    "log_analytics_1k_lines": {
+      "baselineUs": 235.0,
+      "maxUs": 2000.0,
+      "warnUs": 450.0
+    },
+    "mcp_bound_and_format_128kb": {
+      "baselineUs": 1370.0,
+      "maxUs": 8000.0,
+      "warnUs": 2400.0
+    },
     "mcp_contract_project_tools": {
       "baselineUs": 125.0,
       "maxUs": 800.0,
@@ -91,10 +106,20 @@
       "maxUs": 150.0,
       "warnUs": 30.0
     },
+    "mded06_merge_50k_records": {
+      "baselineUs": 1400.0,
+      "maxUs": 8000.0,
+      "warnUs": 2400.0
+    },
     "memcache_3072_report_build": {
       "baselineUs": 2850.0,
       "maxUs": 15000.0,
       "warnUs": 4400.0
+    },
+    "merkle_log_1024_append_and_proof": {
+      "baselineUs": 2470.0,
+      "maxUs": 12000.0,
+      "warnUs": 4200.0
     },
     "native_cargo_pruner_fingerprint_graph": {
       "baselineUs": 2067.9,
@@ -235,6 +260,11 @@
       "baselineUs": 1.74,
       "maxUs": 15.0,
       "warnUs": 4.0
+    },
+    "sessions_parse_cache_5k_load": {
+      "baselineUs": 5520.0,
+      "maxUs": 28000.0,
+      "warnUs": 9000.0
     },
     "sessions_strip_media_fast_vs_bloat": {
       "baselineUs": 0.35,

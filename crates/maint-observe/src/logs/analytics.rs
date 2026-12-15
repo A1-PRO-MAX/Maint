@@ -149,7 +149,7 @@ pub fn get_maint_log_analytics(
     let hours = if opts.hours <= 0 { 24 } else { opts.hours };
     let cutoff_utc = UtcTimestamp::now() - TimeDelta::hours(hours);
 
-    let mut arena = StringInterner::with_capacity(64, 4096);
+    let mut arena = StringInterner::with_capacity(4096, 64);
     let mut by_level_id: FastHashMap<SymId, usize> = FastHashMap::default();
     for init_lv in ["ERROR", "INFO", "WARN"] {
         by_level_id.insert(arena.intern(init_lv), 0);
@@ -176,7 +176,18 @@ pub fn get_maint_log_analytics(
         .map(str::trim)
         .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all"))
         .map(str::to_ascii_lowercase);
-    let mut warn_err: maint_core::BoundedRing<RecentWarnErr, 25> = maint_core::BoundedRing::new();
+    struct CompactWarnSlot {
+        ts_ms: i64,
+        level: SymId,
+        domain: SymId,
+        component: SymId,
+        event: SymId,
+        source_scope: SymId,
+        suppressed_count: Option<u64>,
+        op_id: Box<str>,
+        message: Box<str>,
+    }
+    let mut warn_err: maint_core::BoundedRing<CompactWarnSlot, 25> = maint_core::BoundedRing::new();
     let mut cluster_map: maint_core::FastHashMap<String, ClusterAccum> = Default::default();
     let mut op_trace_list: Vec<OpTraceEntry> = Vec::new();
     let mut matched_lines = 0usize;
@@ -349,13 +360,8 @@ pub fn get_maint_log_analytics(
                 );
             }
 
-            let lu_iso = if need_trace || need_warn {
-                lu.to_iso_millis_z()
-            } else {
-                String::new()
-            };
-
             if need_trace {
+                let lu_iso = lu.to_iso_millis_z();
                 op_trace_list.push(OpTraceEntry {
                     ts: lu_iso.as_str().into(),
                     source: src_name.as_str().into(),
@@ -377,16 +383,21 @@ pub fn get_maint_log_analytics(
             if need_warn {
                 let extra_sup = row.suppressed_count.unwrap_or(0);
                 dc.warn_error += 1;
+                let lv_rank = match lv {
+                    "FATAL" => 3u8,
+                    "ERROR" => 2u8,
+                    _ => 1u8,
+                };
                 let red_msg = red_msg_cow.into_owned();
-                warn_err.push(RecentWarnErr {
-                    ts: lu_iso.as_str().into(),
-                    level: lv.into(),
-                    domain: dom.as_ref().into(),
-                    component: cp.into(),
-                    event: ev.into(),
-                    op_id: oid.into(),
+                warn_err.push(CompactWarnSlot {
+                    ts_ms: lu_ms,
+                    level: lv_id,
+                    domain: dom_id,
+                    component: cp_id,
+                    event: ev_id,
+                    source_scope: sc_id,
                     suppressed_count: row.suppressed_count,
-                    source_scope: src_scope.into(),
+                    op_id: oid.into(),
                     message: red_msg.as_str().into(),
                 });
                 let pre_sig_id = row.sig_id.filter(|s| !s.is_empty());
@@ -397,21 +408,23 @@ pub fn get_maint_log_analytics(
                 let cl = if let Some(existing) = cluster_map.get_mut(&cluster_key) {
                     existing
                 } else {
-                    let computed_id = pre_sig_id
-                        .map(ToOwned::to_owned)
-                        .unwrap_or_else(|| format!("{dom}-{}", sha1_hex8(&cluster_key)));
+                    let computed_id = pre_sig_id.map(Into::into).unwrap_or_else(|| {
+                        format!("{dom}-{}", sha1_hex8(&cluster_key)).into_boxed_str()
+                    });
                     cluster_map
                         .entry(cluster_key)
                         .or_insert_with(|| ClusterAccum {
                             sig_id: computed_id,
-                            domain: dom.as_ref().to_owned(),
-                            level: lv.to_owned(),
-                            component: cp.to_owned(),
-                            event: ev.to_owned(),
+                            domain: dom_id,
+                            level: lv_id,
+                            component: cp_id,
+                            event: ev_id,
+                            source_scope: sc_id,
+                            level_rank: lv_rank,
                             count: 0,
                             suppressed_total: 0,
-                            first_ts: lu_iso.clone(),
-                            last_ts: lu_iso.clone(),
+                            first_ts_ms: lu_ms,
+                            last_ts_ms: lu_ms,
                             latest_op_id: oid.to_owned(),
                             op_ids: maint_core::FastHashSet::default(),
                             sample_msg: red_msg.clone(),
@@ -420,20 +433,19 @@ pub fn get_maint_log_analytics(
                                 .filter(|s| !s.is_empty())
                                 .map(ToOwned::to_owned)
                                 .unwrap_or_else(|| domain_hint_cmd(&dom)),
-                            source_scope: src_scope.to_owned(),
                         })
                 };
                 cl.count += 1;
                 cl.suppressed_total = cl.suppressed_total.saturating_add(extra_sup);
-                if matches!(lv, "ERROR" | "FATAL") {
-                    cl.level.clear();
-                    cl.level.push_str(lv);
+                if lv_rank >= cl.level_rank && matches!(lv, "ERROR" | "FATAL") {
+                    cl.level = lv_id;
+                    cl.level_rank = lv_rank;
                 }
-                if lu_iso < cl.first_ts {
-                    cl.first_ts = lu_iso.clone();
+                if lu_ms < cl.first_ts_ms {
+                    cl.first_ts_ms = lu_ms;
                 }
-                if lu_iso >= cl.last_ts {
-                    cl.last_ts = lu_iso;
+                if lu_ms >= cl.last_ts_ms {
+                    cl.last_ts_ms = lu_ms;
                     cl.latest_op_id.clear();
                     cl.latest_op_id.push_str(oid);
                     cl.sample_msg = red_msg;
@@ -482,37 +494,51 @@ pub fn get_maint_log_analytics(
         })
         .collect();
 
-    let latest_warn_errs: Vec<RecentWarnErr> = warn_err.into_vec_rev();
+    let fmt_ts_ms = |ms: i64| -> Box<str> {
+        UtcTimestamp::from_timestamp_millis(ms)
+            .map(|dt| dt.to_iso_millis_z().into_boxed_str())
+            .unwrap_or_default()
+    };
+    let latest_warn_errs: Vec<RecentWarnErr> = warn_err
+        .into_vec_rev()
+        .into_iter()
+        .map(|w| RecentWarnErr {
+            ts: fmt_ts_ms(w.ts_ms),
+            level: arena.resolve(w.level).into(),
+            domain: arena.resolve(w.domain).into(),
+            component: arena.resolve(w.component).into(),
+            event: arena.resolve(w.event).into(),
+            op_id: w.op_id,
+            suppressed_count: w.suppressed_count,
+            source_scope: arena.resolve(w.source_scope).into(),
+            message: w.message,
+        })
+        .collect();
 
     let uniq_clusters_count = cluster_map.len();
     let cluster_top =
         maint_core::select_top_k_unstable_by(cluster_map.into_values(), 15, |a, b| {
-            let rank = |lvl: &str| match lvl {
-                "FATAL" => 3u8,
-                "ERROR" => 2u8,
-                _ => 1u8,
-            };
-            rank(&b.level)
-                .cmp(&rank(&a.level))
-                .then_with(|| b.last_ts.cmp(&a.last_ts))
+            b.level_rank
+                .cmp(&a.level_rank)
+                .then_with(|| b.last_ts_ms.cmp(&a.last_ts_ms))
         });
     let clusters: Vec<LogCluster> = cluster_top
         .into_iter()
         .map(|c| LogCluster {
-            sig_id: c.sig_id.into_boxed_str(),
-            domain: c.domain.into_boxed_str(),
-            level: c.level.into_boxed_str(),
-            component: c.component.into_boxed_str(),
-            event: c.event.into_boxed_str(),
+            sig_id: c.sig_id,
+            domain: arena.resolve(c.domain).into(),
+            level: arena.resolve(c.level).into(),
+            component: arena.resolve(c.component).into(),
+            event: arena.resolve(c.event).into(),
             count: c.count,
             suppressed_total: c.suppressed_total,
-            first_ts: c.first_ts.into_boxed_str(),
-            last_ts: c.last_ts.into_boxed_str(),
+            first_ts: fmt_ts_ms(c.first_ts_ms),
+            last_ts: fmt_ts_ms(c.last_ts_ms),
             latest_op_id: c.latest_op_id.into_boxed_str(),
             op_count: c.op_ids.len(),
             sample_msg: c.sample_msg.into_boxed_str(),
             hint_cmd: c.hint_cmd.into_boxed_str(),
-            source_scope: c.source_scope.into_boxed_str(),
+            source_scope: arena.resolve(c.source_scope).into(),
         })
         .collect();
 

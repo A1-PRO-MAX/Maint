@@ -104,12 +104,33 @@ impl TrendFlags {
     }
 }
 
+/// Zero-heap 20-byte inline UTC ISO-8601 timestamp (`YYYY-MM-DDTHH:MM:SSZ`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct IsoZ20([u8; 20]);
+
+impl IsoZ20 {
+    #[inline]
+    pub(crate) fn from_iso_z(s: &str) -> Self {
+        let mut buf = *b"1970-01-01T00:00:00Z";
+        let bytes = s.as_bytes();
+        let n = bytes.len().min(20);
+        buf[..n].copy_from_slice(&bytes[..n]);
+        Self(buf)
+    }
+
+    #[cfg(feature = "memcache-report")]
+    #[inline]
+    pub(crate) fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.0).unwrap_or("1970-01-01T00:00:00Z")
+    }
+}
+
 // ALLOW_REASON: shared runtime-trend fields populated by trend_io even when memcache-report formatting is disabled in minimal daemons.
 #[cfg_attr(not(feature = "memcache-report"), allow(dead_code))]
 #[derive(Debug, Clone)]
 pub(crate) struct TrendPt {
     pub(crate) regime: std::borrow::Cow<'static, str>,
-    pub(crate) ts: Box<str>,
+    pub(crate) ts: IsoZ20,
     pub(crate) top3: Box<[Box<str>]>,
     pub(crate) top_fam3: Box<[Box<str>]>,
     pub(crate) dt: UtcTimestamp,
@@ -157,17 +178,19 @@ const HOUR_LABELS: [&str; 24] = [
 impl TrendPt {
     #[inline]
     pub(crate) fn day_slice(&self) -> &str {
-        self.ts.get(..10).unwrap_or(&self.ts)
+        let s = self.ts.as_str();
+        s.get(..10).unwrap_or(s)
     }
 
     #[inline]
     pub(crate) fn hour_key_slice(&self) -> &str {
-        self.ts.get(..13).unwrap_or(&self.ts)
+        let s = self.ts.as_str();
+        s.get(..13).unwrap_or(s)
     }
 
     #[inline]
     pub(crate) fn hour_label_str(&self) -> &'static str {
-        let b = self.ts.as_bytes();
+        let b = self.ts.as_str().as_bytes();
         if b.len() >= 13 {
             let hi = b[11].wrapping_sub(b'0');
             let lo = b[12].wrapping_sub(b'0');

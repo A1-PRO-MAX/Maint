@@ -6,6 +6,20 @@
 
 ## [Unreleased]
 
+## [3.15.0] - 2026-12-15
+
+### 深度 DOD 热路径优化、零 AST 会话缓存解析与 81 项微基准基线
+- **零分配序列化与热循环字符串驻留加固（`maint-primitives`、`maint-protocol`、`maint-bus`、`maint-cli`、`maint-observe`、`maint-sessions`、`maint-remediate`）**：
+  - 在 `maint-primitives::arena` 增补 `StringInterner::get`/`iter`，修复 `maint-observe::logs::analytics` 与 `maint-sessions::usage_ledger::ingest` 中写反的 `(bytes, strings)` 初始容量参数，并彻底移除 `ingest_usage_csv` 逐行无效驻留与临时分配。
+  - 在 `maint-protocol::mcp_contract::envelope` 以零分配 `CountingWriter` 替代 `serialized_json_len` 中的临时 `serde_json::to_vec`，并经 `bound_mcp_response_payload_with_text` 使非截断 MCP 响应仅序列化一次；消除 `maint-bus`（`/v1/reports/memcache`、`maint://telemetry/series`）与 `maint-cli` 的双次 JSON 序列化。
+  - 将 `maint-observe::logs` 中 `ClusterAccum` 与 `BoundedRing<CompactWarnSlot, 25>` 压缩为 `SymId` + `i64` 时间戳；`context_telemetry::transcript` 切换至共享 `maint_core::StringInterner` 并预小写 MCP 名称；将热路径剩余 SipHash `HashMap`/`HashSet` 统一替换为 `FastHashMap`/`FastHashSet`，可重建缓存视图切换至 `write_atomic_utf8_no_sync`。
+- **MemCache、巡检扫描与会话缓存 DOD 算法与布局优化（`maint-observe`、`maint-sessions`）**：
+  - 将 `TrendPt.ts` 由堆分配 `Box<str>` 替换为 20 字节内联零堆 `IsoZ20`（维持 `size_of::<TrendPt>() <= 144 B`），`all_trend`/`all_spikes` 改按内联 `dt` 排序，`recent_spikes` 改为先取尾部 Top-K 再克隆；`memcache::series` 24 小时聚合改为在有序切片上反向切段，彻底消灭 `BTreeMap` 与 `Vec<&TrendPt>` 桶分配。
+  - 移除 `maint-sessions::catalog::DbCacheEntry` 的 `#[serde(untagged)]` 反序列化 AST 缓冲，新增基于互斥前缀/键分派的零 AST 解析器 `DbCacheEntry::from_json_str`（100% 保持 SQLite 既有格式兼容）。
+  - 将 `audit_findings` 中 `DIR_STATS_SESSION_CACHE` 升级为带路径防碰撞校验的 `RwLock`，将 `vendor_safelist` 小写化外提至 Rayon 并行循环外，新增 `scan_audit_findings_by_zone_in` 消除重复 `AuditFinding` 深拷贝，并在 `facade::probes` 改为直接借用 `NetworkConfig`。
+- **81 项 3 层性能基线扩展（`benches/baseline.json`、5 个基准套件）**：
+  - 新增 6 项关键热路径微基准（`log_analytics_1k_lines`、`gc_analytics_512_events`、`mcp_bound_and_format_128kb`、`sessions_parse_cache_5k_load`、`mded06_merge_50k_records`、`merkle_log_1024_append_and_proof`），基线由 75 项扩展至 **81 项**（零放宽既有 SLA 红线）。
+
 ## [3.14.0] - 2026-12-14
 
 ### 12/16 Crate 全跨 OS 解耦（`maint-ops` + `maint-cli` 原生 Linux 实编运行）与确定性 `DdSketch`

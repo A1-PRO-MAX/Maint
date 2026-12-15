@@ -10,9 +10,9 @@ use maint_core::discovery::maint_exe_display;
 use maint_core::error::Result;
 use maint_core::logging::parse_utc_datetime as parse_utc_flex;
 use maint_core::math::round_n;
-use maint_core::{TimeDelta, UtcTimestamp};
+use maint_core::{FastHashMap, TimeDelta, UtcTimestamp};
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 fn pal_drive_free_gb(drive: &str) -> Option<f64> {
@@ -205,9 +205,9 @@ pub fn get_maint_gc_analytics(
     }
 
     let mut day_map: BTreeMap<String, DayAcc> = BTreeMap::new();
-    let mut drive_acc: HashMap<String, f64> = HashMap::new();
-    let mut cat_acc: HashMap<String, CatAcc> = HashMap::new();
-    let mut src_acc: HashMap<String, SrcAcc> = HashMap::new();
+    let mut drive_acc: FastHashMap<String, f64> = FastHashMap::default();
+    let mut cat_acc: FastHashMap<String, CatAcc> = FastHashMap::default();
+    let mut src_acc: FastHashMap<String, SrcAcc> = FastHashMap::default();
     let (mut tot_disk_mb, mut tot_lzx_mb, mut tot_mem_mb, mut tot_vram_mb) = (0.0, 0.0, 0.0, 0.0);
     let mut tot_orphans = 0i64;
     let sys_key = sys_drv.trim_end_matches(':');

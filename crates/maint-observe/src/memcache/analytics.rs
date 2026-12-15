@@ -65,15 +65,15 @@ pub fn get_maint_mem_cache_analytics(
         }
     }
 
-    if !all_trend.is_sorted_by_key(|p| p.ts.as_ref()) {
-        all_trend.sort_by(|a, b| a.ts.cmp(&b.ts));
+    if !all_trend.is_sorted_by_key(|p| p.dt) {
+        all_trend.sort_unstable_by_key(|p| p.dt);
     }
     let mut win_start = all_trend.partition_point(|p| p.dt < cutoff_utc);
     if win_start >= all_trend.len() && !all_trend.is_empty() {
         // Fallback when all recorded points predate `cutoff_utc`: re-read with full top3 vectors.
         all_trend = read_trend_pts_fast(&outp.runtime_trend(), &cfg);
-        if !all_trend.is_sorted_by_key(|p| p.ts.as_ref()) {
-            all_trend.sort_by(|a, b| a.ts.cmp(&b.ts));
+        if !all_trend.is_sorted_by_key(|p| p.dt) {
+            all_trend.sort_unstable_by_key(|p| p.dt);
         }
         win_start = 0;
     }
@@ -141,7 +141,9 @@ pub fn get_maint_mem_cache_analytics(
             top_raw: rt_list.into_boxed_slice(),
         });
     }
-    all_spikes.sort_by(|a, b| a.ts.cmp(&b.ts));
+    if !all_spikes.is_sorted_by_key(|s| s.dt) {
+        all_spikes.sort_unstable_by_key(|s| s.dt);
+    }
     let win_spikes: Vec<&McSpikeRecord> =
         all_spikes.iter().filter(|s| s.dt >= cutoff_utc).collect();
     let cache_miss_win: Vec<&McSpikeRecord> = win_spikes
@@ -417,9 +419,18 @@ pub fn get_maint_mem_cache_analytics(
     let min_standby_2h = ins_out.min_standby_2h;
     let recent_2h_cache_miss = ins_out.recent_2h_cache_miss;
     let thrash_in_2h = ins_out.thrash_in_2h;
-    let mut recent_spikes_out: Vec<McSpikeRecord> = win_spikes.into_iter().cloned().collect();
-    recent_spikes_out.sort_by(|a, b| b.ts.cmp(&a.ts));
-    recent_spikes_out.truncate(recent_spikes_limit);
+    let recent_spikes_out: Vec<McSpikeRecord> = if recent_spikes_limit == 0 || win_spikes.is_empty()
+    {
+        Vec::new()
+    } else {
+        // `win_spikes` is already ordered ascending by `dt`; take the tail in reverse without cloning all spikes.
+        win_spikes
+            .iter()
+            .rev()
+            .take(recent_spikes_limit)
+            .map(|&sp| sp.clone())
+            .collect()
+    };
 
     Ok(MemCacheAnalytics {
         schema_version: "1.0".to_owned(),

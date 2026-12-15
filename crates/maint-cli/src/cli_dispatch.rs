@@ -289,7 +289,7 @@ pub(crate) fn run_cli(cli: Box<Cli>) -> anyhow::Result<i32> {
                 };
                 let eff_dry = g_dry || !g_approve;
                 let rep = purge_expired_plan_quarantines(&out_dir, ttl_days, eff_dry)?;
-                print_value(&maint_core::to_json_value(rep)?, out_fmt)?;
+                print_value(&rep, out_fmt)?;
                 Ok(0)
             }
             #[cfg(not(windows))]

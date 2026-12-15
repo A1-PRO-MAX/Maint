@@ -535,14 +535,22 @@ fn read_resource(
             let d = read_digest_cached_or_err(shared, &q, uri)?;
             let dom = parsed.query.get("domain").map(String::as_str);
             let series = crate::filter_curves_by_domain(&d.curves, dom);
+            #[derive(serde::Serialize)]
+            struct TelemetrySeriesResource<'a, W: serde::Serialize, S: serde::Serialize> {
+                ok: bool,
+                #[serde(rename = "schemaVersion")]
+                schema_version: &'a str,
+                window: &'a W,
+                series: &'a S,
+            }
             Ok((
                 "application/json",
-                maint_core::to_pretty_json(&json!({
-                    "ok": true,
-                    "schemaVersion": d.schema_version,
-                    "window": d.window,
-                    "series": series,
-                }))
+                maint_core::to_pretty_json(&TelemetrySeriesResource {
+                    ok: true,
+                    schema_version: &d.schema_version,
+                    window: &d.window,
+                    series: &series,
+                })
                 .unwrap_or_default(),
             ))
         }

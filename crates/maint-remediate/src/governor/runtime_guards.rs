@@ -18,7 +18,7 @@ use maint_win32::network_win::winhttp_request;
 use maint_win32::os_env::decode_win_cli_bytes;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -742,7 +742,7 @@ pub(super) fn reclaim_idle_working_sets(
         return (0, 0.0, Vec::new());
     }
     if !state.ws_trim_cooldowns.is_empty() || !state.ws_trim_idle_streaks.is_empty() {
-        let live_keys: HashSet<String> = (0..procs.len())
+        let live_keys: maint_core::FastHashSet<String> = (0..procs.len())
             .map(|i| format!("{}|{}", procs.pids[i], procs.create_filetime_100ns[i]))
             .collect();
         if !state.ws_trim_cooldowns.is_empty() {
@@ -1193,7 +1193,7 @@ pub(super) fn update_pid_trackers(
     } else {
         250.0
     };
-    let mut alive_keys: HashSet<String> = HashSet::new();
+    let mut alive_keys: maint_core::FastHashSet<String> = maint_core::FastHashSet::default();
     let mut alerts = Vec::new();
     for i in 0..procs.len() {
         let private_mb = f64::from(procs.private_kb[i]) / 1024.0;

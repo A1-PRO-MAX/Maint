@@ -90,9 +90,26 @@ pub fn build_mcp_protocol_catalog_payload(exposure_profile: &str, expose_mutatio
     })
 }
 
+struct CountingWriter(usize);
+
+impl std::io::Write for CountingWriter {
+    #[inline]
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 = self.0.saturating_add(buf.len());
+        Ok(buf.len())
+    }
+
+    #[inline]
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Compute the exact compact JSON byte length of `val` with zero heap allocation.
 #[inline]
-fn serialized_json_len<T: Serialize + ?Sized>(val: &T) -> Option<usize> {
-    serde_json::to_vec(val).ok().map(|b| b.len())
+pub fn serialized_json_len<T: Serialize + ?Sized>(val: &T) -> Option<usize> {
+    let mut cw = CountingWriter(0);
+    serde_json::to_writer(&mut cw, val).ok().map(|()| cw.0)
 }
 
 /// Bound oversized MCP `structuredContent` responses cleanly without blowing stdout/HTTP buffers.
@@ -100,13 +117,27 @@ fn serialized_json_len<T: Serialize + ?Sized>(val: &T) -> Option<usize> {
 /// (or nested `"report"`/`"analytics"`/`"plan"` maps) and stamps `truncated = true` + `truncateReason`.
 #[must_use]
 pub fn bound_mcp_response_payload(
-    mut payload: Value,
+    payload: Value,
     max_bytes: usize,
     overflow_resource_uri: Option<&str>,
 ) -> (Value, bool) {
-    let cur_len = serialized_json_len(&payload).unwrap_or(0);
-    if cur_len <= max_bytes {
-        return (payload, false);
+    let (bounded, _text, truncated) =
+        bound_mcp_response_payload_with_text(payload, max_bytes, overflow_resource_uri);
+    (bounded, truncated)
+}
+
+/// Bound oversized MCP payloads while returning the serialized JSON text in a single pass on the
+/// common non-truncated path (eliminating duplicate serialization and throwaway `Vec<u8>` buffers).
+#[must_use]
+pub fn bound_mcp_response_payload_with_text(
+    mut payload: Value,
+    max_bytes: usize,
+    overflow_resource_uri: Option<&str>,
+) -> (Value, String, bool) {
+    if let Ok(compact) = serde_json::to_string(&payload)
+        && compact.len() <= max_bytes
+    {
+        return (payload, compact, false);
     }
 
     let mut truncated = false;
@@ -152,18 +183,21 @@ pub fn bound_mcp_response_payload(
         truncated = true;
     }
 
-    if serialized_json_len(&payload).unwrap_or(usize::MAX) > max_bytes {
-        let fallback = json!({
-            "ok": payload.get("ok").and_then(Value::as_bool).unwrap_or(true),
-            "truncated": true,
-            "truncateReason": "payload_ceiling_summary",
-            "maxResponseBytes": max_bytes,
-            "overflowResourceUri": overflow_resource_uri,
-        });
-        return (fallback, true);
+    if let Ok(compact) = serde_json::to_string(&payload)
+        && compact.len() <= max_bytes
+    {
+        return (payload, compact, truncated);
     }
 
-    (payload, truncated)
+    let fallback = json!({
+        "ok": payload.get("ok").and_then(Value::as_bool).unwrap_or(true),
+        "truncated": true,
+        "truncateReason": "payload_ceiling_summary",
+        "maxResponseBytes": max_bytes,
+        "overflowResourceUri": overflow_resource_uri,
+    });
+    let fallback_text = serde_json::to_string(&fallback).unwrap_or_else(|_| "{}".to_owned());
+    (fallback, fallback_text, true)
 }
 
 /// Negotiate the highest mutually supported MCP protocol version.
@@ -388,12 +422,11 @@ pub fn format_mcp_tool_call_ok(
     } else {
         raw_payload = json!({ "ok": true, "value": raw_payload });
     }
-    let (payload, _trunc) = bound_mcp_response_payload(
+    let (payload, text, _trunc) = bound_mcp_response_payload_with_text(
         raw_payload,
         MAX_MCP_RESPONSE_BYTES,
         link_info.map(|(u, _)| u),
     );
-    let text = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_owned());
     let mut content = vec![json!({ "type": "text", "text": text })];
     if let Some((uri, title)) = link_info {
         content.push(json!({

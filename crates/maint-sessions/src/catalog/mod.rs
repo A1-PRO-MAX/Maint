@@ -74,7 +74,7 @@ pub struct BrainWalkCacheEntry {
     pub st: crate::antigravity::brain::BrainWalkResult,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum DbCacheEntry {
     Distill(Box<DistillCacheEntry>),
@@ -86,6 +86,71 @@ pub enum DbCacheEntry {
 }
 
 impl DbCacheEntry {
+    /// Zero-AST typed parser for persisted `session_parse_cache` JSON rows.
+    /// Dispatches directly on disjoint field signatures before falling back to `Other(Value)`,
+    /// eliminating `#[serde(untagged)]`'s intermediate heap `Content` buffering on up to 100k rows.
+    pub fn from_json_str(raw: &str) -> std::result::Result<Self, serde_json::Error> {
+        let s = raw.trim_start();
+        if s.starts_with('{') {
+            if s.starts_with(r#"{"ver":"#) {
+                if let Ok(d) = serde_json::from_str::<DistillCacheEntry>(s) {
+                    return Ok(Self::Distill(Box::new(d)));
+                }
+            } else if s.starts_with(r#"{"size":"#) {
+                if let Ok(c) = serde_json::from_str::<CodexTokenCacheEntry>(s) {
+                    return Ok(Self::CodexTokens(c));
+                }
+            } else if s.starts_with(r#"{"sig":"#) {
+                if let Ok(b) = serde_json::from_str::<BrainWalkCacheEntry>(s) {
+                    return Ok(Self::BrainWalk(Box::new(b)));
+                }
+            } else if s.starts_with(r#"{"mtimeNs":"#) {
+                if s.contains(r#""stats":"#) {
+                    if let Ok(st) = serde_json::from_str::<StaticDirCacheEntry>(s) {
+                        return Ok(Self::StaticDir(st));
+                    }
+                } else if s.contains(r#""inTokens":"#)
+                    && let Ok(a) =
+                        serde_json::from_str::<crate::antigravity::protobuf_db::AgyDbMetrics>(s)
+                {
+                    return Ok(Self::AgyDb(Box::new(a)));
+                }
+            } else {
+                // Fallback for pretty-printed or key-reordered rows.
+                if s.contains(r#""ver""#)
+                    && let Ok(d) = serde_json::from_str::<DistillCacheEntry>(s)
+                {
+                    return Ok(Self::Distill(Box::new(d)));
+                }
+                if s.contains(r#""mtimeSec""#)
+                    && let Ok(c) = serde_json::from_str::<CodexTokenCacheEntry>(s)
+                {
+                    return Ok(Self::CodexTokens(c));
+                }
+                if s.contains(r#""sig""#)
+                    && s.contains(r#""st""#)
+                    && let Ok(b) = serde_json::from_str::<BrainWalkCacheEntry>(s)
+                {
+                    return Ok(Self::BrainWalk(Box::new(b)));
+                }
+                if s.contains(r#""mtimeNs""#) {
+                    if s.contains(r#""stats""#)
+                        && let Ok(st) = serde_json::from_str::<StaticDirCacheEntry>(s)
+                    {
+                        return Ok(Self::StaticDir(st));
+                    }
+                    if s.contains(r#""inTokens""#)
+                        && let Ok(a) =
+                            serde_json::from_str::<crate::antigravity::protobuf_db::AgyDbMetrics>(s)
+                    {
+                        return Ok(Self::AgyDb(Box::new(a)));
+                    }
+                }
+            }
+        }
+        serde_json::from_str::<Value>(s).map(Self::Other)
+    }
+
     #[inline]
     #[must_use]
     pub fn as_distill(&self) -> Option<&DistillCacheEntry> {
@@ -198,7 +263,7 @@ pub fn load_parse_cache_lru(
         Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
     })?;
     for row in rows.flatten() {
-        if let Ok(val) = serde_json::from_str::<DbCacheEntry>(&row.1) {
+        if let Ok(val) = DbCacheEntry::from_json_str(&row.1) {
             map.insert(row.0, val);
         }
     }
@@ -1124,5 +1189,58 @@ mod tests {
             "CompactTurn regressed to {} B",
             std::mem::size_of::<CompactTurn>()
         );
+    }
+
+    #[test]
+    fn db_cache_entry_from_json_str_roundtrips_all_variants_without_untagged_ast() {
+        let cases = [
+            DbCacheEntry::Distill(Box::new(DistillCacheEntry {
+                ver: 5,
+                eff_ts: 1_700_000_000.0,
+                signal_score: 42,
+                kind_hint: "code".to_owned(),
+                workspace: "r:/code".to_owned(),
+                is_sub: Some(false),
+                parent_id: None,
+                subagent_meta: None,
+                steps: Some(9),
+                title: Some("demo".to_owned()),
+            })),
+            DbCacheEntry::CodexTokens(CodexTokenCacheEntry {
+                size: 4096,
+                mtime_sec: 1_700_000_123.5,
+                in_tok: 100,
+                out: 50,
+                cache: 25,
+                reqs: 3,
+            }),
+            DbCacheEntry::StaticDir(StaticDirCacheEntry {
+                mtime_ns: 987_654_321,
+                ts: 1_700_000_200.0,
+                stats: crate::antigravity::CachedDirStats::default(),
+            }),
+            DbCacheEntry::BrainWalk(Box::new(BrainWalkCacheEntry {
+                sig: "sig-abc".to_owned(),
+                ts: 1_700_000_300.0,
+                st: crate::antigravity::brain::BrainWalkResult::default(),
+            })),
+            DbCacheEntry::AgyDb(Box::new(crate::antigravity::protobuf_db::AgyDbMetrics {
+                mtime_ns: 111_222_333,
+                size: 8192,
+                in_tokens: 500,
+                out_tokens: 200,
+                cache_tokens: 100,
+                steps: 7,
+                ..Default::default()
+            })),
+            DbCacheEntry::Other(serde_json::json!({"custom": true, "n": 7})),
+        ];
+        for expected in cases {
+            let Ok(raw) = serde_json::to_string(&expected) else {
+                continue;
+            };
+            let parsed = DbCacheEntry::from_json_str(&raw).ok();
+            assert_eq!(parsed, Some(expected), "failed on {raw}");
+        }
     }
 }

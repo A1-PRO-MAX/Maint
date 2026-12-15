@@ -1188,7 +1188,7 @@ pub(super) fn handle_http_conn(
             let include_live = parse_query_param(target, "includeLive")
                 .is_some_and(|v| matches!(v.trim(), "1" | "true" | "TRUE"));
             #[cfg(feature = "memcache-report")]
-            let mc_res = {
+            {
                 let live_val = if include_live {
                     maint_observe::memcache::sample_live_memcache_value(
                         &shared.main_dir,
@@ -1198,39 +1198,61 @@ pub(super) fn handle_http_conn(
                 } else {
                     None
                 };
-                maint_observe::memcache::build_maint_mem_cache_report(
+                #[derive(serde::Serialize)]
+                struct MemCacheHttpEnvelope<'a, T: serde::Serialize> {
+                    ok: bool,
+                    hours: i64,
+                    analytics: &'a T,
+                }
+                match maint_observe::memcache::build_maint_mem_cache_report(
                     &shared.out_dir,
                     &shared.main_dir,
                     hours,
                     live_val.as_ref(),
-                )
-                .and_then(|b| Ok(maint_core::to_json_value(b.analytics)?))
-            };
+                ) {
+                    Ok(built) => write_json_response(
+                        &mut stream,
+                        "200 OK",
+                        &MemCacheHttpEnvelope {
+                            ok: true,
+                            hours,
+                            analytics: &built.analytics,
+                        },
+                        cors_origin,
+                    ),
+                    Err(e) => write_http_err_json(
+                        &mut stream,
+                        "500 Internal Server Error",
+                        e.error_code(),
+                        &e.to_string(),
+                        cors_origin,
+                    ),
+                }
+            }
             #[cfg(not(feature = "memcache-report"))]
-            let mc_res: maint_core::error::Result<Value> = {
+            {
                 let _ = include_live;
-                maint_core::sync::read_json_no_bom(
+                match maint_core::sync::read_json_no_bom::<Value>(
                     &maint_core::OutPaths::new(&shared.out_dir).memcache_trend_latest(),
-                )
-            };
-            match mc_res {
-                Ok(analytics) => write_json_response(
-                    &mut stream,
-                    "200 OK",
-                    &json!({
-                        "ok": true,
-                        "hours": hours,
-                        "analytics": analytics,
-                    }),
-                    cors_origin,
-                ),
-                Err(e) => write_http_err_json(
-                    &mut stream,
-                    "500 Internal Server Error",
-                    e.error_code(),
-                    &e.to_string(),
-                    cors_origin,
-                ),
+                ) {
+                    Ok(analytics) => write_json_response(
+                        &mut stream,
+                        "200 OK",
+                        &json!({
+                            "ok": true,
+                            "hours": hours,
+                            "analytics": analytics,
+                        }),
+                        cors_origin,
+                    ),
+                    Err(e) => write_http_err_json(
+                        &mut stream,
+                        "500 Internal Server Error",
+                        e.error_code(),
+                        &e.to_string(),
+                        cors_origin,
+                    ),
+                }
             }
         }
         "/v1/reports/gc-trend" => {

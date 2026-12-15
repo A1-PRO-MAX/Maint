@@ -8,7 +8,7 @@ use super::transcript::collect_transcript_telemetry;
 use maint_core::config::Policy;
 use maint_core::error::Result;
 use maint_core::math::round_n;
-use maint_core::sync::write_atomic_utf8;
+use maint_core::sync::write_atomic_utf8_no_sync;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -498,7 +498,7 @@ pub fn build_context_analytics_for_main_dir(
         recommendations: recs,
     };
 
-    write_atomic_utf8(
+    write_atomic_utf8_no_sync(
         &op.context_analytics_latest(),
         &format!("{}\n", maint_core::to_pretty_json(&report)?),
     )?;

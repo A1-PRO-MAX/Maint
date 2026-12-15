@@ -7,6 +7,21 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [3.15.0] - 2026-12-15
+
+### Deep DOD Hot-Path Optimization, Zero-AST Session Cache & 81-Metric Benchmark Baseline
+- **Zero-Allocation Serialization & Interned Hot Loops (`maint-primitives`, `maint-protocol`, `maint-bus`, `maint-cli`, `maint-observe`, `maint-sessions`, `maint-remediate`)**:
+  - Added `StringInterner::get` and `StringInterner::iter` in `maint-primitives::arena`, and fixed swapped `(bytes, strings)` capacity arguments across `maint-observe::logs::analytics` and `maint-sessions::usage_ledger::ingest` (removing the no-op per-CSV-row `dim_interner` and binding borrowed slices directly).
+  - Replaced throwaway `serde_json::to_vec` allocation in `maint-protocol::mcp_contract::envelope::serialized_json_len` with a zero-alloc `CountingWriter`, and wired `bound_mcp_response_payload_with_text` into `format_mcp_tool_call_ok` so non-truncated MCP responses serialize only once.
+  - Replaced double-serialization `to_json_value` + `json!` envelopes in `maint-bus` (`/v1/reports/memcache`, `maint://telemetry/series`) and `maint-cli` (`cli_dispatch`) with borrowed `#[derive(Serialize)]` envelopes.
+  - Compacted `ClusterAccum` and `BoundedRing<CompactWarnSlot, 25>` in `maint-observe::logs` onto `SymId` + `i64` timestamps, switched `context_telemetry::transcript` onto shared `maint_core::StringInterner` with pre-lowercased MCP names, and replaced remaining hot SipHash `HashMap`/`HashSet` and redundant regenerable-cache `fsync` calls (`gc/{analytics,sync}`, `context_telemetry/{orchestrator,report}`, `log_retention/distill`, `governor/runtime_guards`).
+- **MemCache, Audit & Sessions DOD Layout/Algorithm Wins (`maint-observe`, `maint-sessions`)**:
+  - Replaced heap-allocated `TrendPt.ts: Box<str>` with zero-heap inline `IsoZ20([u8; 20])` (`size_of::<TrendPt>() <= 144 B`), switched `all_trend`/`all_spikes` sorting to inline `dt` keys, sliced top-K `recent_spikes` before cloning, and replaced `BTreeMap<&str, Vec<&TrendPt>>` hourly aggregation in `memcache::series` with a zero-allocation reverse tail-slice walk over sorted `win_trend`.
+  - Removed `#[serde(untagged)]` deserialization AST buffering on `DbCacheEntry` (`maint-sessions::catalog`) via disjoint key-prefix parser `DbCacheEntry::from_json_str` while preserving 100% SQLite wire parity.
+  - Upgraded `DIR_STATS_SESSION_CACHE` (`maint-observe::audit_findings`) to `RwLock` with collision-checked `(PathBuf, u64)`, hoisted vendor safelist lowercasing outside the Rayon parallel loop, eliminated duplicate `AuditFinding` clones via `scan_audit_findings_by_zone_in`, and borrowed `NetworkConfig` in `facade::probes`.
+- **81-Metric Benchmark Baseline (`benches/baseline.json`, 5 Benchmark Suites)**:
+  - Added 6 new hot-path microbenchmarks (`log_analytics_1k_lines`, `gc_analytics_512_events`, `mcp_bound_and_format_128kb`, `sessions_parse_cache_5k_load`, `mded06_merge_50k_records`, `merkle_log_1024_append_and_proof`), expanding the 3-layer baseline from 75 to **81 metrics** without relaxing any existing threshold.
+
 ## [3.14.0] - 2026-12-14
 
 ### 12/16 Cross-OS Linux-Verified Workspace (`maint-ops` & `maint-cli` Decoupled) & Deterministic `DdSketch`

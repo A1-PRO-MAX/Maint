@@ -136,18 +136,26 @@ pub(super) fn build_series_and_drivers(
         })
         .collect();
 
-    // Hourly 24h aggregation
+    // Hourly 24h aggregation: `win_trend` is sorted ascending by `dt`, so points sharing an hour
+    // are strictly contiguous. Walk from the tail to collect at most 24 slices with zero BTreeMap/Vec allocs.
     let mut spike_by_hour: FastHashMap<&str, usize> = FastHashMap::default();
     for sp in win_spikes {
         *spike_by_hour.entry(sp.hour_key.as_ref()).or_insert(0) += 1;
     }
-    let mut hourly_map: BTreeMap<&str, Vec<&TrendPt>> = BTreeMap::new();
-    for pt in win_trend {
-        hourly_map.entry(pt.hour_key_slice()).or_default().push(pt);
+    let mut hour_slices: Vec<(&str, &[TrendPt])> = Vec::with_capacity(24);
+    let mut end = win_trend.len();
+    while end > 0 && hour_slices.len() < 24 {
+        let hk = win_trend[end - 1].hour_key_slice();
+        let mut start = end - 1;
+        while start > 0 && win_trend[start - 1].hour_key_slice() == hk {
+            start -= 1;
+        }
+        hour_slices.push((hk, &win_trend[start..end]));
+        end = start;
     }
-    let skip_h = hourly_map.len().saturating_sub(24);
-    let mut hourly_series = Vec::new();
-    for (hk, grp) in hourly_map.into_iter().skip(skip_h) {
+    hour_slices.reverse();
+    let mut hourly_series = Vec::with_capacity(hour_slices.len());
+    for (hk, grp) in hour_slices {
         #[inline]
         fn stats_avg(st: &maint_core::RunningStats, d: i32) -> Option<f64> {
             (st.count > 0).then(|| round_n(st.mean(), d))
@@ -175,7 +183,7 @@ pub(super) fn build_series_and_drivers(
         let mut reg_cnts: FastHashMap<&str, usize> = FastHashMap::default();
         let mut drv_cnts: FastHashMap<&str, usize> = FastHashMap::default();
 
-        for p in &grp {
+        for p in grp {
             if let Some(ch) = p.copy_hit_pct.get() {
                 all_copy.record(ch);
                 if p.flags.high_ops_copy() {

@@ -328,6 +328,39 @@ impl StringInterner {
         SymId(id)
     }
 
+    /// Look up an already-interned string without mutating the arena.
+    #[inline]
+    #[must_use]
+    pub fn get(&self, s: &str) -> Option<SymId> {
+        let hash = fast_hash_bytes(s.as_bytes());
+        let mut cur = self.buckets.get(&hash).copied().unwrap_or(u32::MAX);
+        while cur != u32::MAX {
+            if let Some(&(start, len)) = self.spans.get(cur as usize) {
+                let st = start as usize;
+                let en = st + (len as usize);
+                if self.buf.as_bytes().get(st..en) == Some(s.as_bytes()) {
+                    return Some(SymId(cur));
+                }
+            }
+            cur = self
+                .next_in_bucket
+                .get(cur as usize)
+                .copied()
+                .unwrap_or(u32::MAX);
+        }
+        None
+    }
+
+    /// Iterate over all interned `(SymId, &str)` pairs in insertion order without allocation.
+    #[inline]
+    pub fn iter(&self) -> impl Iterator<Item = (SymId, &str)> {
+        self.spans.iter().enumerate().map(|(idx, &(start, len))| {
+            let st = start as usize;
+            let en = st.saturating_add(len as usize);
+            (SymId(idx as u32), self.buf.get(st..en).unwrap_or(""))
+        })
+    }
+
     #[inline]
     #[must_use]
     pub fn resolve(&self, id: SymId) -> &str {

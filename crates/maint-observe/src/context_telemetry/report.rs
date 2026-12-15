@@ -9,7 +9,7 @@ use maint_core::config::Policy;
 use maint_core::error::Result;
 use maint_core::logging::{LogLevel, MaintEvent, parse_utc_datetime as parse_utc_flex};
 use maint_core::math::round_n;
-use maint_core::sync::write_atomic_utf8;
+use maint_core::sync::write_atomic_utf8_no_sync;
 #[cfg(windows)]
 use maint_win32::os_env::write_maint_event;
 use serde::{Deserialize, Serialize};
@@ -242,7 +242,7 @@ pub fn invoke_context_audit(
     }
     let latest_json_path = op.context_audit_latest_json();
     let latest_md_path = op.context_audit_latest_md();
-    write_atomic_utf8(&latest_json_path, &serde_json::to_string(&compact)?)?;
+    write_atomic_utf8_no_sync(&latest_json_path, &serde_json::to_string(&compact)?)?;
 
     let ctx_hist_path = op.context_history();
     let hist_entry = ContextHistoryRow {
@@ -374,7 +374,7 @@ pub fn invoke_context_audit(
         ));
     }
     let md_text = format!("{}\n", md.join("\n"));
-    write_atomic_utf8(&latest_md_path, &md_text)?;
+    write_atomic_utf8_no_sync(&latest_md_path, &md_text)?;
 
     let evt_lvl = if !con01.pass || !con03.pass {
         LogLevel::Warn

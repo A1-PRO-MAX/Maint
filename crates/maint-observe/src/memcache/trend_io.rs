@@ -399,10 +399,10 @@ fn build_trend_pt_from_raw(
         cfg,
     );
 
-    let ts: Box<str> = if exact_iso_z {
-        ts_raw.as_ref().into()
+    let ts = if exact_iso_z {
+        super::types::IsoZ20::from_iso_z(ts_raw.as_ref())
     } else {
-        dt.to_iso_z().into_boxed_str()
+        super::types::IsoZ20::from_iso_z(&dt.to_iso_z())
     };
 
     let top3: Box<[Box<str>]> = if include_drivers {
@@ -615,7 +615,7 @@ pub(super) fn parse_trend_row(tr: &Value, cfg: &McThresholds) -> Option<TrendPt>
 
     Some(TrendPt {
         regime: cls.regime,
-        ts: dt.to_iso_z().into_boxed_str(),
+        ts: super::types::IsoZ20::from_iso_z(&dt.to_iso_z()),
         top3: val_str_arr(tr, "top3")
             .into_iter()
             .map(String::into_boxed_str)

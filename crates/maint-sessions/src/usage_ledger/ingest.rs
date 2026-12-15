@@ -2,9 +2,7 @@ use crate::core::open_wal_sqlite;
 use maint_core::config::catalog::DEFAULT_SQLITE_BUSY_TIMEOUT_MS;
 use maint_core::error::{MaintError, Result};
 use maint_core::logging::parse_utc_datetime as parse_utc_flex;
-use maint_core::{
-    ExecutionContext, StreamFrameKind, StreamSink, StringInterner, sha256_parts_hex_buf,
-};
+use maint_core::{ExecutionContext, StreamFrameKind, StreamSink, sha256_parts_hex_buf};
 use rusqlite::{Connection, OpenFlags, params};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -773,7 +771,6 @@ pub fn ingest_usage_csv_with_sink(
     let mut key_buf = String::with_capacity(256);
     let mut key_hex = [0u8; 64];
     let mut ymd_buf = [0u8; 10];
-    let mut dim_interner = StringInterner::with_capacity(64, 2048);
 
     let tx = con.unchecked_transaction()?;
     let mut cancelled_op: Option<String> = None;
@@ -799,21 +796,20 @@ pub fn ingest_usage_csv_with_sink(
                 continue;
             }
             total_rows += 1;
-            let src_raw = match col_slice(&row, cols.source) {
+            let src = match col_slice(&row, cols.source) {
                 "" => "gateway",
                 v => v,
             };
-            let src_id = dim_interner.intern(src_raw);
             let agent_raw = col_slice(&row, cols.agent);
-            let agent_id = if agent_raw.is_empty() {
-                dim_interner.intern("unknown")
+            let agent = if agent_raw.is_empty() {
+                "unknown"
             } else {
                 agent_buf.clear();
                 agent_buf.push_str(agent_raw);
                 agent_buf.make_ascii_lowercase();
-                dim_interner.intern(&agent_buf)
+                agent_buf.as_str()
             };
-            let model_raw = [
+            let model = [
                 col_slice(&row, cols.model),
                 col_slice(&row, cols.served_model),
                 col_slice(&row, cols.requested_model),
@@ -821,12 +817,7 @@ pub fn ingest_usage_csv_with_sink(
             .into_iter()
             .find(|s| !s.is_empty())
             .unwrap_or("unknown");
-            let model_id = dim_interner.intern(model_raw);
-            let prov_id = dim_interner.intern(col_slice(&row, cols.provider));
-            let src = dim_interner.resolve(src_id);
-            let agent = dim_interner.resolve(agent_id);
-            let model = dim_interner.resolve(model_id);
-            let provider = dim_interner.resolve(prov_id);
+            let provider = col_slice(&row, cols.provider);
             let session_raw = col_slice(&row, cols.session);
             session_buf.clear();
             session_buf.push_str(session_raw);

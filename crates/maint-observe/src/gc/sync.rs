@@ -1,13 +1,14 @@
 use super::ledger_io::read_maint_gc_ledger;
 use super::types::{GcLedgerEvent, GcLedgerItem};
 use crate::shared::{val_f64, val_i64, val_str};
+use maint_core::FastHashSet;
 use maint_core::error::Result;
 use maint_core::logging::{parse_utc_datetime as parse_utc_flex, read_any_log_lines};
 use maint_core::math::round_n;
-use maint_core::sync::{named_mutex_key, write_atomic_utf8};
+use maint_core::sync::{named_mutex_key, write_atomic_utf8_no_sync};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
@@ -93,8 +94,8 @@ pub fn sync_maint_gc_history(
     }
 
     struct SyncDedup {
-        seen_evt: HashSet<String>,
-        seen_op: HashSet<String>,
+        seen_evt: FastHashSet<String>,
+        seen_op: FastHashSet<String>,
         pending: Vec<GcLedgerEvent>,
     }
     impl SyncDedup {
@@ -117,8 +118,8 @@ pub fn sync_maint_gc_history(
     }
 
     let mut dedup = SyncDedup {
-        seen_evt: HashSet::new(),
-        seen_op: HashSet::new(),
+        seen_evt: FastHashSet::default(),
+        seen_op: FastHashSet::default(),
         pending: Vec::new(),
     };
     let current_rows = read_maint_gc_ledger(out_dir);
@@ -369,7 +370,7 @@ pub fn sync_maint_gc_history(
             live_offsets,
         };
         if let Ok(js) = serde_json::to_string(&ss) {
-            let _ = write_atomic_utf8(&sync_state_path, &format!("{js}\n"));
+            let _ = write_atomic_utf8_no_sync(&sync_state_path, &format!("{js}\n"));
         }
     }
 
@@ -383,7 +384,7 @@ pub fn sync_maint_gc_history(
         let mtx = named_mutex_key(maint_core::config::catalog::IPC_MUTEX_GC_LEDGER);
         maint_core::with_named_lock(&mtx, 1500, || {
             let mut all = read_maint_gc_ledger(out_dir);
-            let mut kset: HashSet<String> = all
+            let mut kset: FastHashSet<String> = all
                 .iter()
                 .map(|r| r.event_id.to_ascii_lowercase())
                 .collect();

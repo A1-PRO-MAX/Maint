@@ -1,7 +1,7 @@
 use super::probes::extract_ws_skill_name;
-use maint_core::FastHashMap;
 use maint_core::config::AgentAdapterSpec;
-use maint_core::sync::write_atomic_utf8;
+use maint_core::sync::write_atomic_utf8_no_sync;
+use maint_core::{FastHashMap, StringInterner};
 use maint_sessions::usage_ledger::now_unix_secs;
 use serde::de::{self, IgnoredAny, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -538,30 +538,6 @@ pub(super) fn parse_one_transcript(
     rec
 }
 
-#[derive(Default)]
-struct StringInterner {
-    map: FastHashMap<String, usize>,
-    names: Vec<String>,
-}
-
-impl StringInterner {
-    fn intern(&mut self, s: &str) -> usize {
-        if let Some(&id) = self.map.get(s) {
-            id
-        } else {
-            let id = self.names.len();
-            self.names.push(s.to_owned());
-            self.map.insert(s.to_owned(), id);
-            id
-        }
-    }
-
-    #[inline]
-    fn get_id(&self, s: &str) -> Option<usize> {
-        self.map.get(s).copied()
-    }
-}
-
 #[derive(Clone, Copy, Default)]
 pub(super) struct SkillAggRow {
     pub(super) all: usize,
@@ -611,11 +587,11 @@ impl TranscriptAgg {
             batch_tool_calls_30d: 0,
             batch_tool_ops_30d: 0,
             batch_tool_cli_30d: 0,
-            skill_interner: StringInterner::default(),
+            skill_interner: StringInterner::with_capacity(512, 32),
             skill_rows: Vec::new(),
-            sub_interner: StringInterner::default(),
+            sub_interner: StringInterner::with_capacity(256, 16),
             sub_rows: Vec::new(),
-            mcp_interner: StringInterner::default(),
+            mcp_interner: StringInterner::with_capacity(1024, 64),
             mcp_rows: Vec::new(),
         }
     }
@@ -623,24 +599,28 @@ impl TranscriptAgg {
     #[inline]
     pub(super) fn skill_stats(&self, name: &str) -> SkillAggRow {
         self.skill_interner
-            .get_id(name)
-            .map_or_else(SkillAggRow::default, |id| self.skill_rows[id])
+            .get(name)
+            .and_then(|id| self.skill_rows.get(id.0 as usize).copied())
+            .unwrap_or_default()
     }
 
     #[inline]
     pub(super) fn sub_stats(&self, preset: &str) -> SubAggRow {
         self.sub_interner
-            .get_id(preset)
-            .map_or_else(SubAggRow::default, |id| self.sub_rows[id])
+            .get(preset)
+            .and_then(|id| self.sub_rows.get(id.0 as usize).copied())
+            .unwrap_or_default()
     }
 
     pub(super) fn sum_mcp_matching(&self, needle_lower: &str) -> (usize, usize) {
         let mut c30 = 0usize;
         let mut call = 0usize;
-        for (idx, name) in self.mcp_interner.names.iter().enumerate() {
-            if name.to_ascii_lowercase().contains(needle_lower) {
-                c30 += self.mcp_rows[idx].r30d;
-                call += self.mcp_rows[idx].all;
+        for (id, name_lower) in self.mcp_interner.iter() {
+            if name_lower.contains(needle_lower)
+                && let Some(row) = self.mcp_rows.get(id.0 as usize)
+            {
+                c30 += row.r30d;
+                call += row.all;
             }
         }
         (c30, call)
@@ -756,7 +736,7 @@ pub(super) fn collect_transcript_telemetry(
             agg.batch_tool_cli_30d += rec.batch_tool_cli_calls;
         }
         for (sk, cnt) in &rec.skill_reads {
-            let id = agg.skill_interner.intern(sk);
+            let id = agg.skill_interner.intern(sk).0 as usize;
             if id >= agg.skill_rows.len() {
                 agg.skill_rows.resize_with(id + 1, SkillAggRow::default);
             }
@@ -771,7 +751,7 @@ pub(super) fn collect_transcript_telemetry(
             }
         }
         for (sb, cnt) in &rec.subagent_calls {
-            let id = agg.sub_interner.intern(sb);
+            let id = agg.sub_interner.intern(sb).0 as usize;
             if id >= agg.sub_rows.len() {
                 agg.sub_rows.resize_with(id + 1, SubAggRow::default);
             }
@@ -782,8 +762,17 @@ pub(super) fn collect_transcript_telemetry(
                 row.r30d += *cnt;
             }
         }
+        let mut mcp_lower = String::new();
         for (mc, cnt) in &rec.mcp_calls {
-            let id = agg.mcp_interner.intern(mc);
+            let key = if mc.bytes().any(|b| b.is_ascii_uppercase()) {
+                mcp_lower.clear();
+                mcp_lower.push_str(mc);
+                mcp_lower.make_ascii_lowercase();
+                mcp_lower.as_str()
+            } else {
+                mc.as_str()
+            };
+            let id = agg.mcp_interner.intern(key).0 as usize;
             if id >= agg.mcp_rows.len() {
                 agg.mcp_rows.resize_with(id + 1, McpAggRow::default);
             }
@@ -798,7 +787,7 @@ pub(super) fn collect_transcript_telemetry(
     if (parsed_fresh > 0 || !cache_exists || new_cache.len() != cache.len())
         && let Ok(js) = serde_json::to_string(&new_cache)
     {
-        let _ = write_atomic_utf8(cache_path, &js);
+        let _ = write_atomic_utf8_no_sync(cache_path, &js);
     }
     (agg, parsed_fresh)
 }

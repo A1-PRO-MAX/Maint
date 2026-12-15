@@ -168,6 +168,62 @@ fn main() {
                 .map(|rows| rows.len())
                 .unwrap_or(0)
             });
+
+            let mut parse_cache = maint_core::FastHashMap::default();
+            for i in 0..5000usize {
+                let entry = match i % 4 {
+                    0 => maint_sessions::catalog::DbCacheEntry::Distill(Box::new(
+                        maint_sessions::catalog::DistillCacheEntry {
+                            ver: 5,
+                            eff_ts: 1_765_320_000.0 + i as f64,
+                            signal_score: (i % 100) as u32,
+                            kind_hint: "code".to_owned(),
+                            workspace: "pc-maintenance-rs".to_owned(),
+                            is_sub: Some(false),
+                            parent_id: None,
+                            subagent_meta: None,
+                            steps: Some(12),
+                            title: Some(format!("Session {i}")),
+                        },
+                    )),
+                    1 => maint_sessions::catalog::DbCacheEntry::CodexTokens(
+                        maint_sessions::catalog::CodexTokenCacheEntry {
+                            size: 8192 + i as u64,
+                            mtime_sec: 1_765_320_000.0,
+                            in_tok: 4000,
+                            out: 800,
+                            cache: 2000,
+                            reqs: 5,
+                        },
+                    ),
+                    2 => maint_sessions::catalog::DbCacheEntry::StaticDir(
+                        maint_sessions::catalog::StaticDirCacheEntry {
+                            mtime_ns: 1_765_320_000_000_000 + i as u64,
+                            ts: 1_765_320_000.0,
+                            stats: maint_sessions::antigravity::CachedDirStats::default(),
+                        },
+                    ),
+                    _ => maint_sessions::catalog::DbCacheEntry::BrainWalk(Box::new(
+                        maint_sessions::catalog::BrainWalkCacheEntry {
+                            sig: format!("sig-{i:05}"),
+                            ts: 1_765_320_000.0,
+                            st: maint_sessions::antigravity::brain::BrainWalkResult::default(),
+                        },
+                    )),
+                };
+                parse_cache.insert(format!("k:{i:05}"), entry);
+            }
+            let _ = maint_sessions::catalog::save_parse_cache_diff_lru(
+                &mut con_mut,
+                None,
+                &parse_cache,
+                10_000,
+            );
+            runner.run("sessions_parse_cache_5k_load", 2, 10, || {
+                maint_sessions::catalog::load_parse_cache_lru(&con_mut, 10_000)
+                    .map(|m| m.len())
+                    .unwrap_or(0)
+            });
         }
     }
 }

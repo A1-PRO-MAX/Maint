@@ -1,6 +1,6 @@
 # AI Agent Repository Guide — `Maint` (`AGENTS.md`)
 
-[Docs Hub](docs/README.md) · [Agent Guide (EN)](docs/agent-guide.md) · [导读 (zh-CN)](docs/agent-guide.zh-CN.md) · [Interface Contract](docs/interface-contract-standard.md) · [Telemetry & MCP Contract](docs/agent-telemetry-contract.md) · Last Verified: 2026-12-14 (`v3.14.0`)
+[Docs Hub](docs/README.md) · [Agent Guide (EN)](docs/agent-guide.md) · [导读 (zh-CN)](docs/agent-guide.zh-CN.md) · [Interface Contract](docs/interface-contract-standard.md) · [Telemetry & MCP Contract](docs/agent-telemetry-contract.md) · Last Verified: 2026-12-15 (`v3.15.0`)
 
 `Maint` is a Windows 10/11 x64 Pure-Rust host maintenance, storage optimization, telemetry, network/timezone orchestration, and local governance suite with an AI-agent CLI and cold-start stdio MCP 2.0 server (`policy.json` / `network.json` / `logging-policy.json` default neutral; host overrides belong in `<MAINT_HOME>\config\*.local.json` including `catalog-overrides.local.json`, with `.bak` snapshots isolated in `<out_dir>\backups\config\`).
 
@@ -31,7 +31,7 @@
 - `crates/maint-cli`: Thin CLI frontend (`maint.exe` only, `autobins = false`, depends solely on `maint-core` + `maint-protocol` + `maint-ops`, zero-dep `cli_parser` + streaming + 4-worker concurrent stdio MCP 2.0 runtime).
 - `crates/maint-dev`: Non-production developer tooling crate (`maint-dev.exe`, `compat/`, `bench`, `review`, `audit_ledger`/`stats`, `changelog`/`changelog_core`, dev `docs-verify` jargon gate, `git`, `release`).
 - `crates/maintd-user` & `crates/maintd-sys`: Windowless Dual-IL background daemons (`maintd-user` split across `cli`/`state`/`governor_tick`/`tz_proxy_tick`/`task_watch`/`companion_loop`, `maintd-sys` split across `cli`/`state`/`rescue`/`main`/`tests`).
-- `benches/baseline.json` (75-metric 3-layer baseline) · `docs/` ([interface standard](docs/interface-contract-standard.md), [evolution](docs/evolution-and-architecture.md), [config](docs/config-driven-architecture.md), [win32](docs/win32-kernel-internals.md), [benchmarking](docs/benchmarking.md), `releases/`) · `.github/workflows/`.
+- `benches/baseline.json` (81-metric 3-layer baseline) · `docs/` ([interface standard](docs/interface-contract-standard.md), [evolution](docs/evolution-and-architecture.md), [config](docs/config-driven-architecture.md), [win32](docs/win32-kernel-internals.md), [benchmarking](docs/benchmarking.md), `releases/`) · `.github/workflows/`.
 
 ## 3. Non-Negotiable Engineering Invariants
 
