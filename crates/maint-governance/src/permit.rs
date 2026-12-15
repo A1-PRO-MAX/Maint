@@ -628,17 +628,19 @@ fn append_decision_receipt_at(
 }
 
 /// Compact approval flags pair (`dry_run`, `approve`) for fail-closed PDP gating.
+#[doc(hidden)]
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct ApprovalFlags {
+pub struct ApprovalFlags {
     pub dry_run: bool,
     pub approve: bool,
 }
 
 /// Pure fail-closed approval predicate enforced by [`GovernanceKernel::authorize_port`]
 /// (zero-syscall, zero-allocation so Kani symbolically proves all Boolean/tier combinations).
+#[doc(hidden)]
 #[inline]
 #[must_use]
-pub(crate) const fn check_mutation_approval_gate(
+pub const fn check_mutation_approval_gate(
     required_tier: ExposureTier,
     req: ApprovalFlags,
     ctx: ApprovalFlags,

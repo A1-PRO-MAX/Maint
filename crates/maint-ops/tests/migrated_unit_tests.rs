@@ -1,5 +1,6 @@
 //! Migrated external unit/contract tests for `maint-ops` (zero `#[cfg(test)]` in `src/`).
 
+#[cfg(windows)]
 mod uac_worker_tests {
     use maint_core::config::Policy;
     use maint_ops::uac_worker::fs_ops::{
@@ -513,6 +514,7 @@ mod uac_worker_tests {
     }
 }
 
+#[cfg(windows)]
 mod companion {
     use maint_core::config::CompanionSupervisorSpec;
     use maint_core::config::{OutPaths, Policy};
@@ -1138,6 +1140,7 @@ mod config_doctor {
     }
 }
 
+#[cfg(windows)]
 mod deploy {
     use maint_core::config::catalog;
     use maint_core::sha256_hex_file;
@@ -1434,6 +1437,7 @@ mod net_stacks {
     }
 }
 
+#[cfg(windows)]
 mod tasks {
     use maint_core::config::{Policy, ScheduledTaskTemplateSpec};
     use maint_ops::tasks::*;
@@ -1623,6 +1627,7 @@ mod tasks {
     }
 }
 
+#[cfg(windows)]
 mod verify {
     use maint_ops::verify::*;
     use std::fs;

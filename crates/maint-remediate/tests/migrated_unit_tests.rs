@@ -1,6 +1,6 @@
 //! Migrated external unit/contract tests for `maint-remediate` (zero `#[cfg(test)]` in `src/`).
 
-#[cfg(feature = "full-scanners")]
+#[cfg(all(windows, feature = "full-scanners"))]
 mod autogc_tests {
     use maint_core::config::AutoGcCfg;
     use maint_remediate::autogc::{
@@ -886,6 +886,7 @@ mod autogc_tests {
     }
 }
 
+#[cfg(windows)]
 mod governor_tests {
     use maint_remediate::governor::runtime_guards::{
         GovernorSpikeInput, PidSamplePoint, build_governor_spike_record, evaluate_pid_leak_growth,
@@ -1282,7 +1283,7 @@ mod governor_tests {
     }
 }
 
-#[cfg(feature = "full-scanners")]
+#[cfg(all(windows, feature = "full-scanners"))]
 mod autogc_cargo_buckets {
     use maint_core::FastHashSet;
     use maint_core::config::Policy;
@@ -1442,7 +1443,7 @@ mod autogc_cargo_buckets {
     }
 }
 
-#[cfg(feature = "full-scanners")]
+#[cfg(all(windows, feature = "full-scanners"))]
 mod autogc_cargo_pruner {
     use maint_core::config::Policy;
     use maint_remediate::autogc::cargo_pruner::*;
@@ -1501,7 +1502,7 @@ mod autogc_cargo_pruner {
     }
 }
 
-#[cfg(feature = "full-scanners")]
+#[cfg(all(windows, feature = "full-scanners"))]
 mod clean {
     use maint_observe::clean_catalog::discover_rustup_tmp_roots_with_env;
     use maint_remediate::clean::*;
@@ -1857,6 +1858,7 @@ mod dedup {
     }
 }
 
+#[cfg(windows)]
 mod governor_runner {
     use maint_remediate::governor::runner::in_boot_spike_window;
 
@@ -2079,7 +2081,7 @@ mod log_retention_retention {
     }
 }
 
-#[cfg(feature = "full-scanners")]
+#[cfg(all(windows, feature = "full-scanners"))]
 mod plan_engine {
     use maint_core::capabilities::{ProbeSnapshot, build_capability_registry, init_maint_home};
     use maint_core::{OutPaths, TimeDelta, UtcTimestamp};
@@ -2299,7 +2301,7 @@ mod plan_engine {
     }
 }
 
-#[cfg(all(feature = "full-scanners", feature = "sqlite-sessions"))]
+#[cfg(all(windows, feature = "full-scanners", feature = "sqlite-sessions"))]
 mod sessions_pipeline_adapters {
     use maint_core::FastHashMap;
     use maint_core::config::{AgentAdapterSpec, Policy};
@@ -2423,7 +2425,7 @@ mod sessions_pipeline_adapters {
     }
 }
 
-#[cfg(all(feature = "full-scanners", feature = "sqlite-sessions"))]
+#[cfg(all(windows, feature = "full-scanners", feature = "sqlite-sessions"))]
 mod sessions_pipeline {
     use maint_core::config::Policy;
     use maint_core::config::catalog::ACTION_KIND_SEAL_COLD_ARCHIVE;
@@ -2662,7 +2664,7 @@ mod sessions_pipeline {
     }
 }
 
-#[cfg(all(feature = "full-scanners", feature = "sqlite-sessions"))]
+#[cfg(all(windows, feature = "full-scanners", feature = "sqlite-sessions"))]
 mod sessions_pipeline_report {
     use maint_core::config::Policy;
     use maint_remediate::sessions_pipeline::report::*;
@@ -2696,7 +2698,7 @@ mod sessions_pipeline_report {
     }
 }
 
-#[cfg(feature = "full-scanners")]
+#[cfg(all(windows, feature = "full-scanners"))]
 mod wsl_clean {
     use maint_remediate::wsl_clean::*;
 

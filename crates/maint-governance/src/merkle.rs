@@ -49,7 +49,8 @@ pub fn hash32_to_hex(h: &Hash32) -> String {
 
 /// Largest power of two strictly less than `n` (for `n >= 2`).
 #[inline]
-pub(crate) const fn largest_pow2_lt(n: usize) -> usize {
+#[doc(hidden)]
+pub const fn largest_pow2_lt(n: usize) -> usize {
     let mut p = 1usize;
     while p < n {
         if let Some(next) = p.checked_shl(1) {

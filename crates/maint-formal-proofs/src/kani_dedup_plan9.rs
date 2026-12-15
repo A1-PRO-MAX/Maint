@@ -199,7 +199,7 @@ fn kani_mcp_plumber_determinism_and_hop_limit_storm_guard() {
             String::from("deny")
         }
         fn require_mutation_safelist(&self) -> Result<(), KernelPolicyDenial> {
-            Err(KernelPolicyDenial::SafelistEmpty)
+            Err(KernelPolicyDenial::SafelistMissing(String::from("empty")))
         }
         fn check_target_allowed(
             &self,
@@ -273,7 +273,9 @@ fn kani_mded06_parse_malformed_header_zero_overflow() {
 #[kani::unwind(12)]
 fn kani_object_meta_v1_zns_abi_roundtrip_and_crc_integrity() {
     use maint_data_core::{ObjectMetaV1, ObjectMutability, ReplicaTier, ZnsPlacementHint};
-    use maint_rustos_abi::{MEM_TIER_DRAM, PageGrantDescV1, ZnsObjectZoneHintV1};
+    use maint_rustos_abi::{
+        MEM_TIER_LOCAL_DRAM, PAGE_PERM_NOEXEC, PAGE_PERM_READ, PageGrantDescV1, ZnsObjectZoneHintV1,
+    };
 
     let mut_idx: u8 = kani::any();
     kani::assume(mut_idx < 3);
@@ -322,17 +324,19 @@ fn kani_object_meta_v1_zns_abi_roundtrip_and_crc_integrity() {
     assert!(roundtrip == Some(meta));
 
     let mut grant = PageGrantDescV1 {
+        grant_id: 1,
         cap_id: 1,
         phys_or_iova_base: 0x4000,
         byte_len: 0x2000,
-        owner_principal_hash: owner,
-        grantee_principal_hash: owner ^ 1,
-        epoch: 1,
-        rights: 0x3,
+        generation: 1,
+        perm_flags: PAGE_PERM_READ | PAGE_PERM_NOEXEC,
+        mpk_or_mte_tag: 0,
         page_shift: 12,
-        mem_tier: MEM_TIER_DRAM,
-        flags: 0,
+        mem_tier: MEM_TIER_LOCAL_DRAM,
+        owner_domain_id: 1,
+        expires_epoch_secs: 2_000_000_000,
         grant_crc32c: 0,
+        reserved: 0,
     };
     grant.seal();
     assert!(grant.validate());

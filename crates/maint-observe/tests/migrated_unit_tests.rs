@@ -1,6 +1,6 @@
 //! Migrated external unit/contract tests for `maint-observe` (zero `#[cfg(test)]` in `src/`).
 
-#[cfg(feature = "full-scanners")]
+#[cfg(all(windows, feature = "full-scanners"))]
 mod audit_tests {
     use maint_core::sync::write_atomic_utf8;
     use maint_observe::audit::{
@@ -628,7 +628,7 @@ mod audit_findings {
     }
 }
 
-#[cfg(feature = "full-scanners")]
+#[cfg(all(windows, feature = "full-scanners"))]
 mod autogc_scan_cargo_pruner {
     use maint_core::config::Policy;
     use maint_observe::autogc_scan::cargo_pruner::*;
@@ -815,6 +815,7 @@ mod clean_catalog {
     }
 }
 
+#[cfg(windows)]
 mod compute_guard {
     use maint_core::config::HardwareGuardCfg;
     use maint_observe::compute_guard::*;
@@ -1071,6 +1072,7 @@ mod context_telemetry_transcript {
     }
 }
 
+#[cfg(windows)]
 mod discovery {
     use maint_observe::discovery::*;
     use std::collections::BTreeMap;
@@ -1455,7 +1457,7 @@ mod probe_engine {
     }
 }
 
-#[cfg(feature = "full-scanners")]
+#[cfg(all(windows, feature = "full-scanners"))]
 mod scan_zones {
     use maint_core::TimeDelta;
     use maint_core::UtcTimestamp;

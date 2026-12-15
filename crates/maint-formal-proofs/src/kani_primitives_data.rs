@@ -214,13 +214,11 @@ fn proof_bounded_ring_len_and_wraparound_invariants() {
     let n: usize = kani::any();
     kani::assume(n <= 8);
     let mut ring = BoundedRing::<u32, 3>::new();
-    let mut last = 0u32;
     for i in 0..n {
         let v: u32 = kani::any();
         ring.push(v);
-        last = v;
         assert!(ring.len() == (i + 1).min(3));
-        assert!(ring.back() == Some(&last));
+        assert!(ring.back() == Some(&v));
     }
     assert!(ring.len() == n.min(3));
     assert!(ring.is_empty() == (n == 0));

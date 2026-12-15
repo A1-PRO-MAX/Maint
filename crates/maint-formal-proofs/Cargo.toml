@@ -23,7 +23,7 @@ maint-governance.workspace = true
 maint-protocol.workspace = true
 maint-rustos-abi.workspace = true
 mcp-kernel-wire.workspace = true
-maint-remediate = { workspace = true, features = ["dedup"] }
+maint-remediate = { workspace = true, default-features = false, features = ["dedup"] }
 serde_json.workspace = true
 
 [dev-dependencies]
