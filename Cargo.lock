@@ -384,7 +384,6 @@ dependencies = [
  "maint-testkit",
  "mcp-kernel-wire",
  "serde",
- "serde_json",
  "tempfile",
 ]
 

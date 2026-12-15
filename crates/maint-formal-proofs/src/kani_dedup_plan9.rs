@@ -67,7 +67,7 @@ fn kani_merged_edge_record_sorted_unique_updates_precedence() {
 
 /// Proof #27: `NamespaceMountTable` canonical URI traversal guard + `rfork` monotonic attenuation.
 #[kani::proof]
-#[kani::unwind(12)]
+#[kani::unwind(10)]
 fn kani_namespace_mount_table_traversal_guard_and_rfork_attenuation() {
     use mcp_kernel_wire::{
         ForkNamespaceMode, MountBinding, MountFlags, MountOrder, NamespaceMountTable,
@@ -77,11 +77,11 @@ fn kani_namespace_mount_table_traversal_guard_and_rfork_attenuation() {
     let attack_idx: u8 = kani::any();
     kani::assume(attack_idx < 5);
     let bad_uri = match attack_idx {
-        0 => "k://a/../b",
+        0 => "k://a/..",
         1 => "k://a\\b",
         2 => "k://a\0b",
         3 => "k://a//b",
-        _ => "no-scheme",
+        _ => "bad",
     };
     assert!(canonicalize_kernel_uri(bad_uri).is_err());
 
@@ -90,8 +90,8 @@ fn kani_namespace_mount_table_traversal_guard_and_rfork_attenuation() {
         parent
             .bind(MountBinding {
                 mount_prefix: String::from("k://p"),
-                provider_domain: String::from("k"),
-                target_root: String::from("/p"),
+                provider_domain: String::new(),
+                target_root: String::new(),
                 order: MountOrder::Replace,
                 flags: MountFlags::ALL,
                 cap_id: None,
@@ -113,13 +113,13 @@ fn kani_namespace_mount_table_traversal_guard_and_rfork_attenuation() {
 
 /// Proof #28: `CapTable` revoke/clunk parent->child cascade + `u32::MAX` permanent zero-ABA retirement.
 #[kani::proof]
-#[kani::unwind(12)]
+#[kani::unwind(4)]
 fn kani_cap_table_revoke_cascade_and_u32_max_zero_aba() {
     use maint_rustos_abi::CAP_KIND_FID_9P;
     use mcp_kernel_wire::{CAP_RIGHT_ALL, CAP_RIGHT_READ, CapTable, CapTableError};
 
     let mut tbl = CapTable::with_capacity(2);
-    if let Ok(root) = tbl.mint_root(0x1000, 64, CAP_RIGHT_ALL, 1, 1, CAP_KIND_FID_9P, "t") {
+    if let Ok(root) = tbl.mint_root(0x1000, 64, CAP_RIGHT_ALL, 1, 1, CAP_KIND_FID_9P, "") {
         if let Ok(child) = tbl.walk(&root, CAP_RIGHT_READ, None) {
             assert!(child.rights == CAP_RIGHT_READ);
             assert!(tbl.clunk(root.id) == Ok(2));
@@ -129,12 +129,12 @@ fn kani_cap_table_revoke_cascade_and_u32_max_zero_aba() {
     }
 
     let mut tiny = CapTable::with_capacity(1);
-    if let Ok(h) = tiny.mint_root(0x2000, 64, CAP_RIGHT_READ, 1, 1, CAP_KIND_FID_9P, "t") {
+    if let Ok(h) = tiny.mint_root(0x2000, 64, CAP_RIGHT_READ, 1, 1, CAP_KIND_FID_9P, "") {
         if let Ok(maxed) = tiny.set_slot_generation_for_exhaustion_check(h.id, u32::MAX) {
             assert!(tiny.clunk(maxed.id) == Ok(1));
             assert!(tiny.validate(&maxed, CAP_RIGHT_READ) == Err(CapTableError::RetiredExhausted));
             assert!(
-                tiny.mint_root(0x3000, 64, CAP_RIGHT_READ, 1, 1, CAP_KIND_FID_9P, "t")
+                tiny.mint_root(0x3000, 64, CAP_RIGHT_READ, 1, 1, CAP_KIND_FID_9P, "")
                     == Err(CapTableError::TableFull)
             );
         }

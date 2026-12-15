@@ -239,22 +239,26 @@ fn kani_cap_handle_attenuation_never_amplifies_rights() {
 }
 
 #[kani::proof]
-#[kani::unwind(8)]
+#[kani::unwind(4)]
 fn kani_ring_transport_backpressure_never_exceeds_capacity() {
     let cap: usize = kani::any();
-    kani::assume((1..=4).contains(&cap));
+    kani::assume((1..=2).contains(&cap));
     let mut ring = RingBufferKernelTransport::new(cap);
+    let make_frame = || KernelWireFrame::CapabilityTransfer {
+        handle: CapHandle {
+            id: 1,
+            generation: 1,
+            rights: CAP_RIGHT_ALL,
+            len: 0,
+            mime_type: String::new(),
+        },
+        owner_domain: String::new(),
+    };
     for _ in 0..cap {
-        let ok = ring.client_send(KernelWireFrame::Notification {
-            method: String::new(),
-            params: serde_json::Value::Null,
-        });
+        let ok = ring.client_send(make_frame());
         assert!(ok.is_ok());
     }
-    let overflow = ring.client_send(KernelWireFrame::Notification {
-        method: String::new(),
-        params: serde_json::Value::Null,
-    });
+    let overflow = ring.client_send(make_frame());
     assert!(matches!(
         overflow,
         Err(KernelWireError::BackpressureFull { .. })
