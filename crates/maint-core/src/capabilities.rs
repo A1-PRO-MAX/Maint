@@ -316,23 +316,18 @@ pub fn init_maint_home_with_network(
         output_dir: registry.out_dir.clone(),
         system_drive: registry.system_drive.clone(),
         dev_drive_root: String::new(),
-        protected_prefixes: {
-            #[cfg(windows)]
-            {
-                vec![
-                    home_ref.display().to_string(),
-                    r"%USERPROFILE%\Documents".to_owned(),
-                    r"%USERPROFILE%\Downloads".to_owned(),
-                ]
-            }
-            #[cfg(not(windows))]
-            {
-                vec![
-                    home_ref.display().to_string(),
-                    "~/Documents".to_owned(),
-                    "~/Downloads".to_owned(),
-                ]
-            }
+        protected_prefixes: if crate::pal::platform_ports().identity.path_style.sep == '\\' {
+            vec![
+                home_ref.display().to_string(),
+                r"%USERPROFILE%\Documents".to_owned(),
+                r"%USERPROFILE%\Downloads".to_owned(),
+            ]
+        } else {
+            vec![
+                home_ref.display().to_string(),
+                "~/Documents".to_owned(),
+                "~/Downloads".to_owned(),
+            ]
         },
         thresholds: ThresholdsCfg {
             m1_healthy_gb: crate::config::DEFAULT_M1_HEALTHY_GB,

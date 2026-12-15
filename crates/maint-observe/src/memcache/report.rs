@@ -168,16 +168,7 @@ pub fn build_maint_mem_cache_report(
             .query_os_memory_quick()
         {
             maint_core::PortOutcome::Ok(m) => Some(m),
-            _ => {
-                #[cfg(windows)]
-                {
-                    maint_win32::memory_pdh::query_os_memory_quick().ok()
-                }
-                #[cfg(not(windows))]
-                {
-                    None
-                }
-            }
+            _ => None,
         };
         if let Some(m) = live_mem.filter(|m| m.total_gb > 0.0) {
             let _ = writeln!(

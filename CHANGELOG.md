@@ -7,6 +7,23 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [3.19.0] - 2026-12-15
+
+### Plan 9 Zero-PTY Native Rust OS Kernel Docking (`maint-rustos-abi` + `mcp-kernel-wire` v2) & Strict Per-OS Isolation
+- **Zero-Dependency Bare-Metal Rust OS Kernel ABI (`crates/maint-rustos-abi`)**:
+  - Created `#![no_std]`, `#![forbid(unsafe_code)]`, zero-dependency `#[repr(C)]` kernel docking ABI crate with compile-time layout assertions, explicit zero-leak padding, Castagnoli CRC32C verification, and lossless little-endian codecs: `KernelBootInfoV1` (128 B), dual-cache-line `ShmRingProducerLineV1`/`ShmRingConsumerLineV1` (64 B each, `align(64)` zero false sharing), `ShmFrameSlotHeaderV1` (16 B), `CapSlotDescV1` (64 B), `PageGrantDescV1` (64 B), and `ZnsObjectZoneHintV1` (32 B).
+  - Wired lossless `ObjectMetaV1::to_zns_zone_hint` / `from_zns_zone_hint` round-trip bridge into `crates/maint-data-core` and expanded bare-metal `x86_64-unknown-none --no-default-features` CI matrix to all **5 bare-metal crates**.
+- **Plan 9 Four Primitives in `crates/mcp-kernel-wire` (Zero-PTY Strict Kernel Protocol)**:
+  - `namespace.rs`: Per-session private `NamespaceMountTable` (`MountOrder::{Before, After, Replace}` + `MountFlags`), canonical URI traversal guard rejecting `..`/`\0`/`\\`, monotonic `rfork(CloneEmpty | CloneAttenuated)`, and built-in `kern.ns` tools (`ns.stat`, `ns.bind`, `ns.mount`, `ns.unmount`, `ns.rfork`) eliminating ambient authority.
+  - `cap_table.rs`: Generational 9P Fid / OCap `CapTable` (`walk` attenuated derivation, `O(1)` `validate`, `clunk` recursive parent->child revocation, `u32::MAX` permanent slot retirement guaranteeing zero ABA, and 64 B `CapSlotDescV1` ABI export).
+  - `plumber.rs`: `McpPlumberRouter` typed cross-domain event fan-out with `MAX_PLUMB_HOPS = 4` storm prevention and automatic `PrincipalKind::KernelService` linear `KernelPermit` minting.
+  - `elicitation.rs`: Bounded `NonPreemptiveElicitationQueue` (`MAX_PENDING = 64`) cryptographically binding `elicitation_id + args_sha256 + confirm_nonce` to defeat Focus Stealing / Enter Key Trap attacks and prevent replay.
+  - Wired 9P synthetic `<domain>://<object>/{status,ctl,events}` channels (`resources/write_ctl` with mandatory linear `KernelPermit` + `resources/subscribe` `"subscribe": true` + `notifications/resources/updated`) and added full end-to-end suite (`crates/mcp-kernel-wire/tests/plan9_rustos_kernel_e2e.rs`).
+- **Strict Per-OS Code Isolation & Permanent `OsBoundaryPurity` Gates**:
+  - Eliminated all 23 remaining OS `#[cfg(windows|unix)]` / `cfg!(windows)` / `std::os::windows` leaks across `maint-primitives`, `maint-governance`, and `maint-core` via `PathStyle::for_separator`, `HostPathsPort::{user_dirs, default_system_root}`, and `FsVolumePort::is_reparse_or_symlink` — achieving **11/11 core OS-agnostic crates at zero OS `cfg`**.
+  - Removed all PAL bypass fallbacks (`PortOutcome::Unsupported -> maint_win32`) across `maint-observe` (`gc`, `memcache`, `telemetry_digest`, `session_lifecycle`, `context_telemetry`) and `maint-ops` (`manual`).
+  - Locked OS boundary purity permanently via `.ast-grep/rules/no-os-cfg-in-portable-crates.yml`, `maint-dev compat gate` (`OsBoundaryPurity`), and 16-crate Linux CI verification.
+
 ## [3.18.0] - 2026-12-15
 
 ### 100% Production Source-Domain Purity, Bare-Metal `#![no_std]` `maint-primitives`/`maint-data-core` & Priority-0 CI/Ring Fixes

@@ -1,0 +1,25 @@
+id: no-os-cfg-in-portable-crates
+language: Rust
+severity: error
+message: "OS-specific conditional compilation (`#[cfg(windows|unix)]` / `cfg!(windows|unix)`) and `std::os::` imports are strictly forbidden in OS-agnostic core/kernel/data/governance/protocol/sessions/bus crates."
+note: "Route OS behavior through `PlatformPorts` / `PathStyle` / `HostPathsPort` / `FsVolumePort` and isolate OS FFI strictly inside `maint-win32`, `maint-posix`, or `maint-rustos-abi`."
+files:
+  - "crates/maint-primitives/src/**/*.rs"
+  - "crates/maint-data-core/src/**/*.rs"
+  - "crates/maint-data/src/**/*.rs"
+  - "crates/maint-governance-core/src/**/*.rs"
+  - "crates/maint-governance/src/**/*.rs"
+  - "crates/mcp-kernel-wire/src/**/*.rs"
+  - "crates/maint-rustos-abi/src/**/*.rs"
+  - "crates/maint-protocol/src/**/*.rs"
+  - "crates/maint-core/src/**/*.rs"
+  - "crates/maint-sessions/src/**/*.rs"
+  - "crates/maint-bus/src/**/*.rs"
+rule:
+  any:
+    - kind: attribute_item
+      regex: 'cfg\([^)]*\b(windows|unix)\b'
+    - kind: macro_invocation
+      regex: 'cfg!\([^)]*\b(windows|unix)\b'
+    - kind: scoped_identifier
+      regex: '\bstd::os::'

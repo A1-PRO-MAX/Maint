@@ -239,7 +239,11 @@ impl IdempotencyLedger {
 fn paths_match_normalized(a: &Path, b: &Path) -> bool {
     let ab = a.as_os_str().as_encoded_bytes();
     let bb = b.as_os_str().as_encoded_bytes();
-    if cfg!(windows) {
+    if !maint_core::platform_ports()
+        .identity
+        .path_style
+        .case_sensitive
+    {
         ab.eq_ignore_ascii_case(bb)
     } else {
         ab == bb

@@ -123,17 +123,17 @@ jobs:
               sys.exit(1)
           PY
 
-      - name: Verify 15 OS-agnostic, Bare-Metal no_std, POSIX, Open Bus, Remediation, Ops & CLI crates on Linux
+      - name: Verify 16 OS-agnostic, Bare-Metal no_std, POSIX, Open Bus, Remediation, Ops & CLI crates on Linux
         run: |
-          cargo check --locked --target x86_64-unknown-none -p maint-primitives -p maint-data-core -p maint-governance-core -p mcp-kernel-wire --no-default-features
+          cargo check --locked --target x86_64-unknown-none -p maint-primitives -p maint-data-core -p maint-governance-core -p mcp-kernel-wire -p maint-rustos-abi --no-default-features
           cargo tree --locked -p maint-ops --edges normal | (! grep -E -q '(^| )(maint-win32|windows|windows-sys|winreg) ')
           cargo tree --locked -p maint-cli --edges normal | (! grep -E -q '(^| )(maint-win32|windows|windows-sys|winreg) ')
-          cargo clippy --locked -p maint-primitives -p maint-core -p maint-data-core -p maint-data -p maint-governance-core -p maint-governance -p mcp-kernel-wire -p maint-protocol -p maint-sessions -p maint-posix --all-features --all-targets -- -D warnings
+          cargo clippy --locked -p maint-primitives -p maint-core -p maint-data-core -p maint-data -p maint-governance-core -p maint-governance -p mcp-kernel-wire -p maint-rustos-abi -p maint-protocol -p maint-sessions -p maint-posix --all-features --all-targets -- -D warnings
           cargo clippy --locked -p maint-observe --no-default-features --features telemetry-digest,memcache-report --all-targets -- -D warnings
           cargo clippy --locked -p maint-bus --all-targets -- -D warnings
           cargo clippy --locked -p maint-remediate --no-default-features --features dedup,telemetry-digest,memcache-report --all-targets -- -D warnings
           cargo clippy --locked -p maint-ops -p maint-cli --all-targets -- -D warnings
-          cargo test --locked -p maint-primitives -p maint-core -p maint-data-core -p maint-data -p maint-governance-core -p maint-governance -p mcp-kernel-wire -p maint-protocol -p maint-sessions -p maint-posix --all-features
+          cargo test --locked -p maint-primitives -p maint-core -p maint-data-core -p maint-data -p maint-governance-core -p maint-governance -p mcp-kernel-wire -p maint-rustos-abi -p maint-protocol -p maint-sessions -p maint-posix --all-features
           cargo test --locked -p maint-observe --no-default-features --features telemetry-digest,memcache-report
           cargo test --locked -p maint-bus
           cargo test --locked -p maint-remediate --no-default-features --features dedup,telemetry-digest,memcache-report

@@ -666,16 +666,7 @@ pub fn sample_live_memcache_value(main_dir: &Path, reason: &str) -> Result<Value
     {
         maint_core::PortOutcome::Ok(m) => m,
         maint_core::PortOutcome::Err(e) => return Err(e),
-        maint_core::PortOutcome::Unsupported(_) => {
-            #[cfg(windows)]
-            {
-                maint_win32::memory_pdh::query_os_memory_quick()?
-            }
-            #[cfg(not(windows))]
-            {
-                maint_core::OsMemoryQuick::default()
-            }
-        }
+        maint_core::PortOutcome::Unsupported(_) => maint_core::OsMemoryQuick::default(),
     };
     let (standby_squeezed, cache_regime) = maint_core::platform_dto::quick_mem_cache_regime(
         os_m.available_gb,

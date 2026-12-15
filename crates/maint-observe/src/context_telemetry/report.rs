@@ -10,8 +10,6 @@ use maint_core::error::Result;
 use maint_core::logging::{LogLevel, MaintEvent, parse_utc_datetime as parse_utc_flex};
 use maint_core::math::round_n;
 use maint_core::sync::write_atomic_utf8_no_sync;
-#[cfg(windows)]
-use maint_win32::os_env::write_maint_event;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -399,9 +397,6 @@ pub fn invoke_context_audit(
         op_id,
         data: Some(&evt_data),
     };
-    #[cfg(windows)]
-    let _ = write_maint_event(evt);
-    #[cfg(not(windows))]
     let _ = maint_core::logging::write_maint_event_with(
         evt,
         maint_core::platform_ports().lock,

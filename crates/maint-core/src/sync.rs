@@ -331,16 +331,12 @@ pub fn sweep_stale_sync_artifacts_in(dir: &Path, max_age: Duration) -> usize {
         let Ok(meta) = std::fs::symlink_metadata(&path) else {
             continue;
         };
-        if !meta.file_type().is_file() {
-            continue;
-        }
-        #[cfg(windows)]
+        if !meta.file_type().is_file()
+            || crate::pal::platform_ports()
+                .fs_volume
+                .is_reparse_or_symlink(&path)
         {
-            use std::os::windows::fs::MetadataExt;
-            const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-            if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
-                continue;
-            }
+            continue;
         }
         if is_old_sync {
             if std::fs::remove_file(&path).is_ok() {

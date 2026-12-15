@@ -9,6 +9,7 @@ files:
   - "crates/maint-governance-core/src/**/*.rs"
   - "crates/maint-governance/src/**/*.rs"
   - "crates/mcp-kernel-wire/src/**/*.rs"
+  - "crates/maint-rustos-abi/src/**/*.rs"
   - "crates/maint-protocol/src/**/*.rs"
   - "crates/maint-bus/src/**/*.rs"
 ignores:

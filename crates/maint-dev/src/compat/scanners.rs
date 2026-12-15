@@ -545,6 +545,42 @@ pub(super) fn scan_file_contents(
                     }
                 }
             }
+            let is_os_agnostic_core = rel.starts_with("crates/maint-primitives/src/")
+                || rel.starts_with("crates/maint-data-core/src/")
+                || rel.starts_with("crates/maint-data/src/")
+                || rel.starts_with("crates/maint-governance-core/src/")
+                || rel.starts_with("crates/maint-governance/src/")
+                || rel.starts_with("crates/mcp-kernel-wire/src/")
+                || rel.starts_with("crates/maint-rustos-abi/src/")
+                || rel.starts_with("crates/maint-protocol/src/")
+                || rel.starts_with("crates/maint-core/src/")
+                || rel.starts_with("crates/maint-sessions/src/")
+                || rel.starts_with("crates/maint-bus/src/");
+            if is_os_agnostic_core {
+                let code_clean = strip_line_comment_outside_strings(effective_line);
+                if code_clean.contains("cfg(windows)")
+                    || code_clean.contains("cfg(not(windows))")
+                    || code_clean.contains("cfg(unix)")
+                    || code_clean.contains("cfg!(windows)")
+                    || code_clean.contains("cfg!(unix)")
+                    || code_clean.contains("std::os::")
+                    || code_clean.contains("maint_win32")
+                    || code_clean.contains("maint_posix")
+                {
+                    acc.metrics.architecture_isolation_violations += 1;
+                    acc.violations.push(CompatViolation {
+                        code: "OS_CFG_IN_PORTABLE_CRATE",
+                        dimension: "OsBoundaryPurity",
+                        file: rel.to_owned(),
+                        line: line_no,
+                        pattern: "cfg(windows|unix) / std::os::".to_owned(),
+                        message: "OS-agnostic core/kernel/data/governance/protocol/sessions/bus crate must contain zero OS `cfg`, `std::os::`, or OS adapter references."
+                            .to_owned(),
+                        remediation: "Route platform differences through `maint_core::PlatformPorts` and OS adapter crates."
+                            .to_owned(),
+                    });
+                }
+            }
             // Never exempt #[cfg(any(test, ...))] since it can compile into production artifacts.
             if eff_trim.contains("#[cfg(test)]") || eff_trim.contains("#[cfg(all(test,") {
                 pending_cfg_test = true;

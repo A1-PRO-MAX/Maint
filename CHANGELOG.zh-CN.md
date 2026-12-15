@@ -6,6 +6,22 @@
 
 ## [Unreleased]
 
+## [3.19.0] - 2026-12-15
+
+### Plan 9 零 PTY 原生 Rust OS 内核预占位（`maint-rustos-abi` + `mcp-kernel-wire` v2）与跨 OS 物理隔离
+- **零依赖裸机 Rust OS 内核对接 ABI（`crates/maint-rustos-abi`）**：
+  - 新建 `#![no_std]`、`#![forbid(unsafe_code)]`、零默认依赖的 `#[repr(C)]` 结构体 ABI 契约 Crate，全量配齐编译期布局断言、显式填充字段（防内核栈信息泄漏）、Castagnoli CRC32C 校验与无损小端编解码：`KernelBootInfoV1`（128 B）、双缓存行隔离 `ShmRingProducerLineV1`/`ShmRingConsumerLineV1`（各 64 B，`align(64)` 消除 False Sharing）、`ShmFrameSlotHeaderV1`（16 B）、`CapSlotDescV1`（64 B）、`PageGrantDescV1`（64 B）与 `ZnsObjectZoneHintV1`（32 B）。
+  - 在 `crates/maint-data-core` 接入 `ObjectMetaV1 <-> ZnsObjectZoneHintV1` 无损往返映射，并将 `x86_64-unknown-none --no-default-features` 裸机门禁扩展至全部 **5 个裸机核心 Crate**。
+- **Plan 9 四大原语沉入 `crates/mcp-kernel-wire`（严格替代 PTY）**：
+  - `namespace.rs`：Per-Session 私有 `NamespaceMountTable`（`MBEFORE`/`MAFTER`/`MREPL` 联合挂载）、强拒 `..`/`\0`/`\\` 的规范化 URI 校验器、单调衰减 `rfork(CloneEmpty | CloneAttenuated)` 与内置 `kern.ns` 域工具（`ns.stat`/`ns.bind`/`ns.mount`/`ns.unmount`/`ns.rfork`），彻底消灭 Ambient Authority。
+  - `cap_table.rs`：代数化 9P Fid / OCap `CapTable`（`walk` 权限衰减派生、`O(1)` `validate`、`clunk` 父→子递归级联吊销、`u32::MAX` 永久退役零 ABA、64 B `CapSlotDescV1` 导出）。
+  - `plumber.rs`：`McpPlumberRouter` 类型化跨域事件路由器，硬锁 `MAX_PLUMB_HOPS = 4` 防风暴环，写扇出自动以 `KernelService` 签发线性 `KernelPermit`。
+  - `elicitation.rs`：有界 `NonPreemptiveElicitationQueue`（容量 64），强制精确绑定 `elicitation_id + args_sha256 + confirm_nonce` 且单次消费，从协议层根绝焦点劫持与回车误授权陷阱。
+  - 贯通 9P 合成 `<domain>://<object>/{status,ctl,events}` 协议面（`resources/write_ctl` 强制消耗线性 `KernelPermit` + `resources/subscribe` 推送 `notifications/resources/updated`），并落地完整端到端集成测试（`crates/mcp-kernel-wire/tests/plan9_rustos_kernel_e2e.rs`）。
+- **严格跨 OS 源码物理隔离与 `OsBoundaryPurity` 永久门禁**：
+  - 彻底清除 `maint-primitives`、`maint-governance`、`maint-core` 中全部 23 处 `#[cfg(windows|unix)]` / `cfg!(windows)` / `std::os::windows`，实现全部 **11 个 OS 无关核心 Crate 零 OS 条件编译**。
+  - 清除 `maint-observe`（`gc`、`memcache`、`telemetry_digest`、`session_lifecycle`、`context_telemetry`）与 `maint-ops`（`manual`）全部 PAL 旁路回退，并新增 `.ast-grep/rules/no-os-cfg-in-portable-crates.yml` 与 `maint-dev compat gate`（`OsBoundaryPurity` 维度）及 16-Crate Linux CI 校验。
+
 ## [3.18.0] - 2026-12-15
 
 ### 100% 生产源码域纯洁化、裸机 `#![no_std]` 数据原语底座与 P0 缺陷清零

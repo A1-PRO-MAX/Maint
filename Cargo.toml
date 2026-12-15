@@ -8,6 +8,7 @@ members = [
     "crates/maint-governance-core",
     "crates/maint-governance",
     "crates/mcp-kernel-wire",
+    "crates/maint-rustos-abi",
     "crates/maint-protocol",
     "crates/maint-win32",
     "crates/maint-posix",
@@ -27,7 +28,7 @@ members = [
 exclude = ["fuzz"]
 
 [workspace.package]
-version = "3.18.0"
+version = "3.19.0"
 edition = "2024"
 rust-version = "1.89"
 authors = ["guiling"]
@@ -90,6 +91,7 @@ maint-data = { path = "crates/maint-data" }
 maint-governance-core = { path = "crates/maint-governance-core" }
 maint-governance = { path = "crates/maint-governance" }
 mcp-kernel-wire = { path = "crates/mcp-kernel-wire" }
+maint-rustos-abi = { path = "crates/maint-rustos-abi" }
 maint-protocol = { path = "crates/maint-protocol" }
 maint-win32 = { path = "crates/maint-win32", default-features = false }
 maint-posix = { path = "crates/maint-posix" }

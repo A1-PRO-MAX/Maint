@@ -20,5 +20,6 @@ std = ["maint-governance-core/std", "serde/std", "serde_json/std"]
 
 [dependencies]
 maint-governance-core.workspace = true
+maint-rustos-abi.workspace = true
 serde = { workspace = true, default-features = false, features = ["derive", "alloc"] }
 serde_json = { workspace = true, default-features = false, features = ["alloc"] }

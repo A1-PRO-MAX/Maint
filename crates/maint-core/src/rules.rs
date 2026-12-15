@@ -612,13 +612,7 @@ fn resolve_origin_for_validation(
                         (b.len() >= 2 && b[1] == b':')
                             .then(|| PathBuf::from(format!("{}\\", &s[..2])))
                     })
-                    .unwrap_or_else(|| {
-                        if cfg!(windows) {
-                            PathBuf::from(r"\")
-                        } else {
-                            PathBuf::from("/")
-                        }
-                    })
+                    .unwrap_or_else(|| PathBuf::from(std::path::MAIN_SEPARATOR.to_string()))
             } else {
                 PathBuf::from(format!("{}\\", sd.trim().trim_end_matches(['\\', '/'])))
             };

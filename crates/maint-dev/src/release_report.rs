@@ -157,6 +157,8 @@ pub fn classify_repo_area(rel_path: &str) -> &'static str {
         "maint-governance"
     } else if norm.starts_with("crates/mcp-kernel-wire/") {
         "mcp-kernel-wire"
+    } else if norm.starts_with("crates/maint-rustos-abi/") {
+        "maint-rustos-abi"
     } else if norm.starts_with("crates/maint-protocol/") {
         "maint-protocol"
     } else if norm.starts_with("crates/maint-posix/") {

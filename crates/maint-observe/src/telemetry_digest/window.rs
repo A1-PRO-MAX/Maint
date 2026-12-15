@@ -29,16 +29,7 @@ pub fn resolve_tz_offset_minutes(cfg: &TelemetryDigestCfg, query: &DigestWindowQ
             .current_tz_utc_bias_minutes()
         {
             maint_core::PortOutcome::Ok(mins) => mins,
-            _ => {
-                #[cfg(windows)]
-                {
-                    maint_win32::query_current_tz_utc_bias_minutes().unwrap_or(0)
-                }
-                #[cfg(not(windows))]
-                {
-                    0
-                }
-            }
+            _ => 0,
         },
     }
 }

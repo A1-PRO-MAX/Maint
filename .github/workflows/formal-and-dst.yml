@@ -85,6 +85,7 @@ jobs:
         run: |
           cargo +nightly miri test --locked -p maint-primitives --test primitives_unit
           cargo +nightly miri test --locked -p maint-data-core --test data_core_unit
+          cargo +nightly miri test --locked -p maint-rustos-abi --test abi_layout_contracts
           cargo +nightly miri test --locked -p maint-testkit --test dst_harness_tests
           cargo +nightly miri test --locked -p maint-governance-core --all-features
           cargo +nightly miri test --locked -p mcp-kernel-wire --all-features

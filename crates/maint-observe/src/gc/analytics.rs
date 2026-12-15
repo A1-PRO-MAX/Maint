@@ -21,34 +21,14 @@ fn pal_drive_free_gb(drive: &str) -> Option<f64> {
         .query_drive_free_gb(drive)
     {
         maint_core::PortOutcome::Ok(gb) => Some(gb),
-        maint_core::PortOutcome::Err(_) => None,
-        maint_core::PortOutcome::Unsupported(_) => {
-            #[cfg(windows)]
-            {
-                maint_win32::filesystem_ntfs::query_drive_free_gb(drive)
-            }
-            #[cfg(not(windows))]
-            {
-                None
-            }
-        }
+        maint_core::PortOutcome::Err(_) | maint_core::PortOutcome::Unsupported(_) => None,
     }
 }
 
 fn pal_fixed_volumes() -> Vec<maint_core::VolumeSpaceInfo> {
     match maint_core::platform_ports().fs_volume.query_fixed_volumes() {
         maint_core::PortOutcome::Ok(vols) => vols,
-        maint_core::PortOutcome::Err(_) => Vec::new(),
-        maint_core::PortOutcome::Unsupported(_) => {
-            #[cfg(windows)]
-            {
-                maint_win32::filesystem_ntfs::query_fixed_volumes()
-            }
-            #[cfg(not(windows))]
-            {
-                Vec::new()
-            }
-        }
+        maint_core::PortOutcome::Err(_) | maint_core::PortOutcome::Unsupported(_) => Vec::new(),
     }
 }
 

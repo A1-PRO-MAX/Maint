@@ -462,16 +462,21 @@ impl PathStyle {
         }
     }
 
+    /// Derive an OS-neutral [`PathStyle`] from the active host separator character without OS `#[cfg]` branches.
     #[must_use]
-    pub const fn native() -> Self {
-        #[cfg(windows)]
-        {
+    pub const fn for_separator(sep: char) -> Self {
+        if sep == '\\' {
             Self::WINDOWS
-        }
-        #[cfg(not(windows))]
-        {
+        } else {
             Self::POSIX
         }
+    }
+
+    /// Default bare-metal OS-neutral path style (`POSIX` `'/'` separator, case-sensitive).
+    /// Host `std` callers derive their runtime style via [`Self::for_separator`].
+    #[must_use]
+    pub const fn native() -> Self {
+        Self::POSIX
     }
 }
 
@@ -608,7 +613,11 @@ impl PathTrieArena {
 
     /// Materialize the reconstructed path string into caller-owned `out` (`out` cleared first).
     pub fn materialize_into(&self, id: PathNodeId, out: &mut String, scratch: &mut Vec<SymId>) {
-        self.materialize_into_with_style(id, PathStyle::native(), out, scratch);
+        #[cfg(feature = "std")]
+        let sep = std::path::MAIN_SEPARATOR;
+        #[cfg(not(feature = "std"))]
+        let sep = '/';
+        self.materialize_into_with_style(id, PathStyle::for_separator(sep), out, scratch);
     }
 
     #[cfg(feature = "std")]

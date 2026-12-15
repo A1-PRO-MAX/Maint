@@ -443,6 +443,7 @@ const CORE_RUNTIME_CRATES: &[&str] = &[
     "maint-governance-core",
     "maint-governance",
     "mcp-kernel-wire",
+    "maint-rustos-abi",
     "maint-protocol",
     "maint-win32",
     "maint-posix",

@@ -1,6 +1,7 @@
 //! Full-duplex `#![no_std]` + `alloc` kernel MCP wire frames, zero-copy [`CapHandle`]
 //! capability descriptors, and scoped [`SessionCapabilities`].
 
+use crate::namespace::NamespaceMountTable;
 use alloc::borrow::ToOwned;
 use alloc::collections::BTreeSet;
 use alloc::string::String;
@@ -160,6 +161,8 @@ pub struct SessionCapabilities {
     pub supports_tasks: bool,
     pub supports_cap_handles: bool,
     pub active_budget: BlastRadiusBudget,
+    pub namespace: NamespaceMountTable,
+    pub subscribed_uris: BTreeSet<String>,
     pub cancelled_request_ids: BTreeSet<String>,
     pub approved_elicitations: BTreeSet<String>,
 }
@@ -178,6 +181,8 @@ impl Default for SessionCapabilities {
             supports_tasks: true,
             supports_cap_handles: true,
             active_budget: BlastRadiusBudget::zero_pty_bounded(64, 64 * 1024 * 1024, 64),
+            namespace: NamespaceMountTable::unrestricted_default(),
+            subscribed_uris: BTreeSet::new(),
             cancelled_request_ids: BTreeSet::new(),
             approved_elicitations: BTreeSet::new(),
         }
@@ -220,6 +225,7 @@ pub enum KernelWireError {
         action: String,
     },
     GovernanceDenied(String),
+    NamespaceDenied(String),
     IdempotencyConflict(String),
     ProviderFailed(String),
 }
@@ -233,7 +239,9 @@ impl KernelWireError {
             Self::BackpressureFull { .. } => -32000,
             Self::Cancelled(_) => -32800,
             Self::ElicitationRequired { .. } => -32003,
-            Self::GovernanceDenied(_) | Self::IdempotencyConflict(_) => -32001,
+            Self::GovernanceDenied(_) | Self::NamespaceDenied(_) | Self::IdempotencyConflict(_) => {
+                -32001
+            }
             Self::ProviderFailed(_) => -32603,
         }
     }
@@ -251,6 +259,7 @@ impl fmt::Display for KernelWireError {
             Self::InvalidParams(msg)
             | Self::Cancelled(msg)
             | Self::GovernanceDenied(msg)
+            | Self::NamespaceDenied(msg)
             | Self::IdempotencyConflict(msg)
             | Self::ProviderFailed(msg) => f.write_str(msg),
             Self::ElicitationRequired {

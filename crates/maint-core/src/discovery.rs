@@ -115,46 +115,10 @@ pub struct HostUserDirs {
     pub cache_dir: PathBuf,
 }
 
-/// Resolve active platform user directories without hardcoding Windows env vars on non-Windows targets.
+/// Resolve active platform user directories via the registered [`crate::pal::HostPathsPort`].
 #[must_use]
 pub fn host_user_dirs() -> HostUserDirs {
-    #[cfg(windows)]
-    {
-        let home = std::env::var("USERPROFILE")
-            .map(PathBuf::from)
-            .unwrap_or_default();
-        let config_dir = std::env::var("APPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| home.join("AppData").join("Roaming"));
-        let data_dir = std::env::var("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| home.join("AppData").join("Local"));
-        HostUserDirs {
-            home,
-            config_dir,
-            cache_dir: data_dir.clone(),
-            data_dir,
-        }
-    }
-    #[cfg(not(windows))]
-    {
-        let home = std::env::var("HOME").map(PathBuf::from).unwrap_or_default();
-        let config_dir = std::env::var("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| home.join(".config"));
-        let data_dir = std::env::var("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| home.join(".local").join("share"));
-        let cache_dir = std::env::var("XDG_CACHE_HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| home.join(".cache"));
-        HostUserDirs {
-            home,
-            config_dir,
-            data_dir,
-            cache_dir,
-        }
-    }
+    crate::pal::platform_ports().host_paths.user_dirs()
 }
 
 /// Resolve output/data root cleanly from override, `policy.output_dir`, or active platform data dir / `<home>/data`.

@@ -104,28 +104,15 @@ impl FileSystemPort for StdFileSystemPort {
         })?;
         let mut out = Vec::new();
         for ent in rd.flatten() {
-            #[cfg(windows)]
-            let meta_res = ent.metadata();
-            #[cfg(not(windows))]
-            let meta_res = std::fs::symlink_metadata(ent.path());
-            let Ok(meta) = meta_res else {
+            let ent_path = ent.path();
+            let Ok(meta) = std::fs::symlink_metadata(&ent_path) else {
                 continue;
             };
-            if meta.file_type().is_symlink() {
+            if meta.file_type().is_symlink()
+                || platform_ports().fs_volume.is_reparse_or_symlink(&ent_path)
+            {
                 continue;
             }
-            #[cfg(windows)]
-            let file_attributes = {
-                use std::os::windows::fs::MetadataExt;
-                const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-                let attrs = meta.file_attributes();
-                // Skip NTFS Junctions & reparse points (`is_symlink()` alone returns false for Junctions on Windows).
-                if (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
-                    continue;
-                }
-                attrs
-            };
-            #[cfg(not(windows))]
             let file_attributes = 0_u32;
             let modified_utc = meta
                 .modified()
@@ -476,7 +463,7 @@ impl PlatformIdentity {
         id: "std-fallback",
         family: "portable",
         is_native: false,
-        path_style: maint_primitives::PathStyle::native(),
+        path_style: maint_primitives::PathStyle::for_separator(std::path::MAIN_SEPARATOR),
         exe_suffix: std::env::consts::EXE_SUFFIX,
     };
 
@@ -585,6 +572,49 @@ impl DaemonControlPort for StdDaemonControlPort {
 /// Platform-injected host path defaults, protected root declarations, and open IPC endpoint validation.
 pub trait HostPathsPort: Send + Sync {
     fn default_data_dir(&self) -> PathBuf;
+    fn default_system_root(&self) -> String {
+        if std::path::MAIN_SEPARATOR == '\\' {
+            std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_owned())
+        } else {
+            "/".to_owned()
+        }
+    }
+    fn user_dirs(&self) -> crate::discovery::HostUserDirs {
+        if std::path::MAIN_SEPARATOR == '\\' {
+            let home = std::env::var("USERPROFILE")
+                .map(PathBuf::from)
+                .unwrap_or_default();
+            let config_dir = std::env::var("APPDATA")
+                .map(PathBuf::from)
+                .unwrap_or_else(|_| home.join("AppData").join("Roaming"));
+            let data_dir = std::env::var("LOCALAPPDATA")
+                .map(PathBuf::from)
+                .unwrap_or_else(|_| home.join("AppData").join("Local"));
+            crate::discovery::HostUserDirs {
+                home,
+                config_dir,
+                cache_dir: data_dir.clone(),
+                data_dir,
+            }
+        } else {
+            let home = std::env::var("HOME").map(PathBuf::from).unwrap_or_default();
+            let config_dir = std::env::var("XDG_CONFIG_HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|_| home.join(".config"));
+            let data_dir = std::env::var("XDG_DATA_HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|_| home.join(".local").join("share"));
+            let cache_dir = std::env::var("XDG_CACHE_HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|_| home.join(".cache"));
+            crate::discovery::HostUserDirs {
+                home,
+                config_dir,
+                data_dir,
+                cache_dir,
+            }
+        }
+    }
     fn protected_system_roots(&self) -> &'static [&'static str] {
         &[]
     }

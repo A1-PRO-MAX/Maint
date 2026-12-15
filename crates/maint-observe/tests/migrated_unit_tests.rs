@@ -1,5 +1,6 @@
 //! Migrated external unit/contract tests for `maint-observe` (zero `#[cfg(test)]` in `src/`).
 
+#[cfg(feature = "full-scanners")]
 mod audit_tests {
     use maint_core::sync::write_atomic_utf8;
     use maint_observe::audit::{
@@ -397,6 +398,7 @@ mod audit_tests {
     }
 }
 
+#[cfg(feature = "full-scanners")]
 mod audit_evaluator {
     use maint_observe::audit::evaluator::evaluate_network_constraints;
     use serde_json::json;
@@ -453,6 +455,7 @@ mod audit_evaluator {
     }
 }
 
+#[cfg(feature = "full-scanners")]
 mod audit_report {
     use maint_core::logging::LogLevel;
     use maint_observe::audit::report::*;
@@ -510,6 +513,7 @@ mod audit_report {
     }
 }
 
+#[cfg(feature = "full-scanners")]
 mod audit_findings {
     use maint_core::FastHashSet;
     use maint_core::config::Policy;
@@ -624,6 +628,7 @@ mod audit_findings {
     }
 }
 
+#[cfg(feature = "full-scanners")]
 mod autogc_scan_cargo_pruner {
     use maint_core::config::Policy;
     use maint_observe::autogc_scan::cargo_pruner::*;
@@ -699,6 +704,7 @@ mod autogc_scan_cargo_pruner {
     }
 }
 
+#[cfg(feature = "full-scanners")]
 mod autogc_scan_ecosystem {
     use maint_core::config::Policy;
     use maint_observe::autogc_scan::ecosystem::*;
@@ -730,6 +736,7 @@ mod autogc_scan_ecosystem {
     }
 }
 
+#[cfg(feature = "full-scanners")]
 mod autogc_scan_rules_layout_tests {
     use maint_observe::autogc_scan::rules::AutoGcAction;
 
@@ -743,6 +750,7 @@ mod autogc_scan_rules_layout_tests {
     }
 }
 
+#[cfg(feature = "full-scanners")]
 mod clean_catalog {
     use maint_core::config::{CleanCatalogOverrideCfg, Policy};
     use maint_observe::clean_catalog::*;
@@ -878,6 +886,7 @@ mod compute_guard {
     }
 }
 
+#[cfg(feature = "full-scanners")]
 mod context_telemetry_probes {
     use maint_core::config::ContextGovCfg;
     use maint_core::config::MonitoredPluginSpec;
@@ -952,6 +961,7 @@ mod context_telemetry_probes {
     }
 }
 
+#[cfg(feature = "full-scanners")]
 mod context_telemetry_probes_mcp_audit_tests {
     use maint_core::config::{AgentAdapterSpec, ContextGovCfg};
     use maint_observe::context_telemetry::probes::*;
@@ -1007,6 +1017,7 @@ mod context_telemetry_probes_mcp_audit_tests {
     }
 }
 
+#[cfg(feature = "full-scanners")]
 mod context_telemetry_rtk {
     use maint_core::sha256_hex_bytes;
     use maint_observe::context_telemetry::rtk::*;
@@ -1034,6 +1045,7 @@ mod context_telemetry_rtk {
     }
 }
 
+#[cfg(feature = "full-scanners")]
 mod context_telemetry_transcript {
     use maint_observe::context_telemetry::transcript::count_agy_fast_logical_ops;
     use serde_json::json;
@@ -1412,6 +1424,7 @@ mod memcache_types_layout_tests {
     }
 }
 
+#[cfg(feature = "full-scanners")]
 mod probe_engine {
     use maint_core::config::Policy;
     use maint_observe::probe_engine::find_safe_program_cache_subdir;
@@ -1442,6 +1455,7 @@ mod probe_engine {
     }
 }
 
+#[cfg(feature = "full-scanners")]
 mod scan_zones {
     use maint_core::TimeDelta;
     use maint_core::UtcTimestamp;
@@ -2007,6 +2021,7 @@ mod shared {
     }
 }
 
+#[cfg(feature = "telemetry-digest")]
 mod telemetry_digest_aggregator {
     use maint_core::UtcTimestamp;
     use maint_core::{CivilDate, TimeDelta};
@@ -2052,6 +2067,7 @@ mod telemetry_digest_aggregator {
     }
 }
 
+#[cfg(feature = "telemetry-digest")]
 mod telemetry_digest {
     use maint_core::{CivilDate, OutPaths, UtcTimestamp};
     use maint_observe::gc::{GcLedgerEvent, write_maint_gc_event};
@@ -2568,6 +2584,7 @@ mod telemetry_digest {
     }
 }
 
+#[cfg(feature = "telemetry-digest")]
 mod telemetry_digest_push {
     use maint_core::OutPaths;
     use maint_observe::telemetry_digest::push::*;

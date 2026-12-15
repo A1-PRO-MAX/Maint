@@ -1,5 +1,6 @@
 //! Migrated external unit/contract tests for `maint-sessions` (zero `#[cfg(test)]` in `src/`).
 
+#[cfg(feature = "sqlite-sessions")]
 mod antigravity_protobuf_db {
     use maint_sessions::antigravity::protobuf_db::*;
     use std::collections::HashSet;
@@ -46,6 +47,7 @@ mod antigravity_protobuf_db {
     }
 }
 
+#[cfg(feature = "sqlite-sessions")]
 mod antigravity_transcript_distill {
     use maint_sessions::antigravity::protobuf_db::AgyDbMetrics;
     use maint_sessions::antigravity::transcript_distill::*;
@@ -162,6 +164,7 @@ mod antigravity_transcript_distill {
     }
 }
 
+#[cfg(feature = "sqlite-sessions")]
 mod archive {
     use maint_core::config::ArchiveVaultCfg;
     use maint_core::sync::sha256_bytes_raw;
@@ -236,6 +239,7 @@ mod archive {
     }
 }
 
+#[cfg(feature = "sqlite-sessions")]
 mod catalog {
     use maint_core::FastHashMap;
     use maint_sessions::catalog::*;
@@ -598,6 +602,7 @@ mod core_redact {
     }
 }
 
+#[cfg(feature = "sqlite-sessions")]
 mod other_desktop_agents {
     use maint_sessions::antigravity::sha256_hex_str;
     use maint_sessions::other::desktop_agents::*;
@@ -627,6 +632,7 @@ mod other_desktop_agents {
     }
 }
 
+#[cfg(feature = "sqlite-sessions")]
 mod other_sqlite_agents {
     use maint_core::FastHashMap;
     use maint_sessions::antigravity::sha256_hex_str;
@@ -690,6 +696,7 @@ mod other_sqlite_agents {
     }
 }
 
+#[cfg(feature = "sqlite-sessions")]
 mod sqlite_maint {
     use maint_sessions::sqlite_maint::*;
     use rusqlite::Connection;
@@ -806,6 +813,7 @@ mod sqlite_maint {
     }
 }
 
+#[cfg(feature = "sqlite-sessions")]
 mod usage_ledger_ingest {
     use maint_sessions::usage_ledger::ingest::*;
     use rusqlite::Connection;
@@ -892,6 +900,7 @@ mod usage_ledger_ingest {
     }
 }
 
+#[cfg(feature = "sqlite-sessions")]
 mod usage_ledger_queries {
     use maint_sessions::usage_ledger::ingest::open_ledger;
     use maint_sessions::usage_ledger::queries::query_all_window_stats;

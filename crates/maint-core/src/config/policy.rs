@@ -1053,18 +1053,11 @@ impl Policy {
     #[must_use]
     pub fn resolved_output_dir(&self) -> PathBuf {
         if self.output_dir.trim().is_empty() {
-            #[cfg(windows)]
-            {
-                return PathBuf::from(expand_env_vars(crate::config::DEFAULT_OUT_DIR));
+            let default_dir = crate::pal::platform_ports().host_paths.default_data_dir();
+            if !default_dir.as_os_str().is_empty() {
+                return default_dir;
             }
-            #[cfg(not(windows))]
-            {
-                let d = crate::discovery::host_user_dirs().data_dir;
-                if !d.as_os_str().is_empty() {
-                    return d.join("maint");
-                }
-                return std::env::temp_dir().join("maint");
-            }
+            return std::env::temp_dir().join("maint");
         }
         PathBuf::from(expand_env_vars(&self.output_dir))
     }
@@ -1072,17 +1065,15 @@ impl Policy {
     /// Resolve system root/drive prefix (`"C:"` on Windows, `"/"` on POSIX, or custom OS scheme).
     #[must_use]
     pub fn resolved_system_drive(&self) -> String {
+        let host_default_root = || {
+            crate::pal::platform_ports()
+                .host_paths
+                .default_system_root()
+        };
         let raw = if !self.system_drive.trim().is_empty() {
             expand_env_vars(self.system_drive.trim())
         } else {
-            #[cfg(windows)]
-            {
-                std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_owned())
-            }
-            #[cfg(not(windows))]
-            {
-                "/".to_owned()
-            }
+            host_default_root()
         };
         let t = raw.trim();
         if t == "/" {
@@ -1101,14 +1092,7 @@ impl Policy {
         } else if t.starts_with('/') {
             "/".to_owned()
         } else {
-            #[cfg(windows)]
-            {
-                "C:".to_owned()
-            }
-            #[cfg(not(windows))]
-            {
-                "/".to_owned()
-            }
+            host_default_root()
         }
     }
 

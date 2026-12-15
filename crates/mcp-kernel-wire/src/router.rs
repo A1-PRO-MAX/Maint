@@ -15,9 +15,13 @@ use maint_governance_core::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::elicitation::NonPreemptiveElicitationQueue;
 use crate::frame::{
     CapHandle, ElicitationDecision, JsonRpcError, KernelWireError, KernelWireFrame,
     MCP_PROTOCOL_VERSIONS, ResourcePayload, SessionCapabilities, negotiate_protocol_version,
+};
+use crate::namespace::{
+    ForkNamespaceMode, MountBinding, MountFlags, MountOrder, canonicalize_kernel_uri,
 };
 use crate::transport::KernelMcpTransport;
 
@@ -79,6 +83,18 @@ pub trait McpDomainProvider {
         uri: &str,
         session: &SessionCapabilities,
     ) -> Result<ResourcePayload, KernelWireError>;
+
+    /// Plan 9 synthetic `<domain>://<object>/ctl` typed control write channel.
+    /// [`KernelMcpRouter`] ALWAYS mints and passes a linear [`KernelPermit`] before invoking this method.
+    fn write_ctl(
+        &mut self,
+        uri: &str,
+        _payload: &Value,
+        _session: &SessionCapabilities,
+        _permit: KernelPermit,
+    ) -> Result<McpDomainToolOutput, KernelWireError> {
+        Err(KernelWireError::ResourceNotFound(uri.to_owned()))
+    }
 }
 
 struct DispatchEnv<'a> {
@@ -102,6 +118,7 @@ pub struct KernelMcpRouter {
     tool_index: BTreeMap<String, RegisteredTool>,
     resource_index: BTreeMap<String, usize>,
     idempotency: IdempotencyLedger,
+    elicitation_queue: NonPreemptiveElicitationQueue,
     decision_seq: u64,
 }
 
@@ -115,7 +132,35 @@ impl KernelMcpRouter {
             tool_index: BTreeMap::new(),
             resource_index: BTreeMap::new(),
             idempotency: IdempotencyLedger::default(),
+            elicitation_queue: NonPreemptiveElicitationQueue::default(),
             decision_seq: 0,
+        }
+    }
+
+    #[must_use]
+    pub fn elicitation_queue(&self) -> &NonPreemptiveElicitationQueue {
+        &self.elicitation_queue
+    }
+
+    pub fn elicitation_queue_mut(&mut self) -> &mut NonPreemptiveElicitationQueue {
+        &mut self.elicitation_queue
+    }
+
+    /// Emit a `notifications/resources/updated` frame if `session` is subscribed to `uri`.
+    #[must_use]
+    pub fn emit_resource_updated(
+        &self,
+        session: &SessionCapabilities,
+        uri: &str,
+        revision: u64,
+    ) -> Option<KernelWireFrame> {
+        if session.subscribed_uris.contains(uri) {
+            Some(KernelWireFrame::Notification {
+                method: "notifications/resources/updated".to_owned(),
+                params: json!({ "uri": uri, "revision": revision }),
+            })
+        } else {
+            None
         }
     }
 
@@ -295,9 +340,11 @@ impl KernelMcpRouter {
                         },
                         "capabilities": {
                             "tools": { "listChanged": true },
-                            "resources": { "subscribe": false, "listChanged": true },
+                            "resources": { "subscribe": true, "listChanged": true },
                             "logging": {},
                             "kernelZeroPty": true,
+                            "plan9Namespace": true,
+                            "syntheticCtl": true,
                             "capabilityHandles": env.session.supports_cap_handles,
                         },
                         "domains": self.registered_domains(),
@@ -331,6 +378,11 @@ impl KernelMcpRouter {
                 let tools: Vec<Value> = self
                     .tool_index
                     .values()
+                    .filter(|rt| {
+                        env.session
+                            .namespace
+                            .allows_domain(&rt.spec.domain, MountFlags::EXEC_TOOL)
+                    })
                     .map(|rt| {
                         json!({
                             "name": rt.spec.name,
@@ -354,6 +406,13 @@ impl KernelMcpRouter {
             "resources/list" => {
                 let mut resources = Vec::new();
                 for p in &self.providers {
+                    if !env
+                        .session
+                        .namespace
+                        .allows_domain(p.domain_id(), MountFlags::READ)
+                    {
+                        continue;
+                    }
                     for r in p.list_resources() {
                         resources.push(json!({
                             "uri": r.uri,
@@ -369,26 +428,64 @@ impl KernelMcpRouter {
                     error: None,
                 }])
             }
+            "resources/subscribe" => {
+                let uri = params
+                    .get("uri")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| KernelWireError::InvalidParams("missing `uri`".to_owned()))?;
+                let canon = canonicalize_kernel_uri(uri)
+                    .map_err(|e| KernelWireError::NamespaceDenied(format!("{e}")))?;
+                env.session
+                    .namespace
+                    .resolve(&canon, MountFlags::EVENT_WATCH)
+                    .map_err(|e| KernelWireError::NamespaceDenied(format!("{e}")))?;
+                env.session.subscribed_uris.insert(canon.clone());
+                Ok(alloc::vec![KernelWireFrame::Response {
+                    id: req_id.to_owned(),
+                    result: Some(json!({ "subscribed": true, "uri": canon })),
+                    error: None,
+                }])
+            }
+            "resources/unsubscribe" => {
+                let uri = params
+                    .get("uri")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| KernelWireError::InvalidParams("missing `uri`".to_owned()))?;
+                let removed = env.session.subscribed_uris.remove(uri);
+                Ok(alloc::vec![KernelWireFrame::Response {
+                    id: req_id.to_owned(),
+                    result: Some(json!({ "unsubscribed": removed, "uri": uri })),
+                    error: None,
+                }])
+            }
+            "resources/write_ctl" => self.dispatch_write_ctl(req_id, params, env),
             "resources/read" => {
                 let uri = params
                     .get("uri")
                     .and_then(Value::as_str)
                     .ok_or_else(|| KernelWireError::InvalidParams("missing `uri`".to_owned()))?;
+                let canon = canonicalize_kernel_uri(uri)
+                    .map_err(|e| KernelWireError::NamespaceDenied(format!("{e}")))?;
+                env.session
+                    .namespace
+                    .resolve(&canon, MountFlags::READ)
+                    .map_err(|e| KernelWireError::NamespaceDenied(format!("{e}")))?;
                 let provider_idx = self
                     .resource_index
-                    .get(uri)
+                    .get(&canon)
+                    .or_else(|| self.resource_index.get(uri))
                     .copied()
                     .or_else(|| {
                         // Prefix-match fallback for dynamic kernel resource URIs (`kern://vfs/...`)
                         self.providers.iter().position(|p| {
                             p.list_resources().iter().any(|r| {
                                 let base = r.uri.trim_end_matches('*');
-                                uri.starts_with(base)
+                                canon.starts_with(base) || uri.starts_with(base)
                             })
                         })
                     })
                     .ok_or_else(|| KernelWireError::ResourceNotFound(uri.to_owned()))?;
-                let payload = self.providers[provider_idx].read_resource(uri, env.session)?;
+                let payload = self.providers[provider_idx].read_resource(&canon, env.session)?;
                 let mut frames = Vec::new();
                 let content_json = match payload {
                     ResourcePayload::Text(text) => json!({ "uri": uri, "text": text }),
@@ -416,16 +513,339 @@ impl KernelMcpRouter {
         }
     }
 
-    fn dispatch_tool_call(
+    fn dispatch_write_ctl(
         &mut self,
         req_id: &str,
         params: &Value,
         env: &DispatchEnv<'_>,
     ) -> Result<Vec<KernelWireFrame>, KernelWireError> {
-        let session = &*env.session;
-        let policy = env.policy;
-        let ledger = env.ledger;
-        let clock = env.clock;
+        let uri = params
+            .get("uri")
+            .and_then(Value::as_str)
+            .ok_or_else(|| KernelWireError::InvalidParams("missing `uri`".to_owned()))?;
+        let canon = canonicalize_kernel_uri(uri)
+            .map_err(|e| KernelWireError::NamespaceDenied(format!("{e}")))?;
+        if !canon.ends_with("/ctl") {
+            return Err(KernelWireError::InvalidParams(format!(
+                "resources/write_ctl requires a synthetic `/ctl` URI, got `{canon}`"
+            )));
+        }
+        let mounted = env
+            .session
+            .namespace
+            .resolve(&canon, MountFlags::WRITE_CTL)
+            .map_err(|e| KernelWireError::NamespaceDenied(format!("{e}")))?;
+        let provider_idx = if let Some(b) = mounted {
+            self.providers
+                .iter()
+                .position(|p| p.domain_id() == b.provider_domain)
+        } else {
+            self.resource_index.get(&canon).copied().or_else(|| {
+                let scheme = canon.split_once("://").map(|(s, _)| s).unwrap_or("");
+                self.providers.iter().position(|p| {
+                    p.domain_id() == scheme
+                        || p.list_resources()
+                            .iter()
+                            .any(|r| canon.starts_with(r.uri.trim_end_matches('*')))
+                })
+            })
+        }
+        .ok_or_else(|| KernelWireError::ResourceNotFound(canon.clone()))?;
+
+        let payload = params.get("payload").cloned().unwrap_or_else(|| json!({}));
+        let dry_run = params
+            .get("dryRun")
+            .and_then(Value::as_bool)
+            .unwrap_or(env.session.default_dry_run);
+        let approve = params
+            .get("approve")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let canonical_payload = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_owned());
+        let args_sha = canonical_args_sha256(&canon, &canonical_payload);
+        self.decision_seq = self.decision_seq.saturating_add(1);
+        let decision_id = format!("kctl-{:06}", self.decision_seq);
+        let target_uris = alloc::vec![canon.clone()];
+        let gov_req = KernelRequest {
+            decision_id: &decision_id,
+            op_id: req_id,
+            trace_id: &env.session.session_id,
+            action_name: &canon,
+            required_tier: ExposureTier::T1Reversible,
+            session_max_tier: env.session.max_tier,
+            req_flags: ApprovalFlags { dry_run, approve },
+            session_flags: ApprovalFlags {
+                dry_run: false,
+                approve: env.session.session_approved,
+            },
+            target_uris: &target_uris,
+            destructive: false,
+            requires_safelist: true,
+        };
+        let meta = OcapRequestMeta {
+            principal: env.session.principal.clone(),
+            budget: env.session.active_budget,
+            args_sha256: Some(&args_sha),
+            precondition_etag: params.get("preconditionEtag").and_then(Value::as_str),
+            actual_etag: params.get("actualEtag").and_then(Value::as_str),
+            estimated_bytes: 0,
+            permit_ttl_secs: None,
+        };
+        let permit =
+            KernelGovernancePdp::authorize(env.policy, env.ledger, env.clock, &gov_req, &meta)
+                .map_err(|e| KernelWireError::GovernanceDenied(format!("{e}")))?;
+
+        let out = self.providers[provider_idx].write_ctl(&canon, &payload, env.session, permit)?;
+        Ok(alloc::vec![KernelWireFrame::Response {
+            id: req_id.to_owned(),
+            result: Some(json!({
+                "structuredContent": out.structured,
+                "capHandle": out.cap_handle,
+                "resourceUri": out.resource_uri.unwrap_or(canon),
+            })),
+            error: None,
+        }])
+    }
+
+    fn dispatch_builtin_kern_ns(
+        &mut self,
+        req_id: &str,
+        tool_name: &str,
+        args: &Value,
+        env: &mut DispatchEnv<'_>,
+    ) -> Result<Vec<KernelWireFrame>, KernelWireError> {
+        if !env
+            .session
+            .namespace
+            .allows_domain("kern.ns", MountFlags::EXEC_TOOL)
+        {
+            return Err(KernelWireError::NamespaceDenied(
+                "domain `kern.ns` is not mounted with EXEC_TOOL".to_owned(),
+            ));
+        }
+        match tool_name {
+            "ns.stat" => Ok(alloc::vec![KernelWireFrame::Response {
+                id: req_id.to_owned(),
+                result: Some(json!({
+                    "structuredContent": {
+                        "unrestricted": env.session.namespace.unrestricted,
+                        "bindings": env.session.namespace.bindings,
+                    }
+                })),
+                error: None,
+            }]),
+            "ns.rfork" => {
+                let mode = match args
+                    .get("mode")
+                    .and_then(Value::as_str)
+                    .unwrap_or("clone_empty")
+                {
+                    "clone_attenuated" => {
+                        let allowed_prefixes: Vec<String> = args
+                            .get("allowedPrefixes")
+                            .and_then(Value::as_array)
+                            .map(|arr| {
+                                arr.iter()
+                                    .filter_map(|v| v.as_str().map(ToOwned::to_owned))
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        let max_flags = MountFlags::from_bits_truncate(
+                            args.get("maxFlags")
+                                .and_then(Value::as_u64)
+                                .and_then(|v| u32::try_from(v).ok())
+                                .unwrap_or(MountFlags::READ.bits()),
+                        );
+                        ForkNamespaceMode::CloneAttenuated {
+                            allowed_prefixes,
+                            max_flags,
+                        }
+                    }
+                    "clone_empty" => ForkNamespaceMode::CloneEmpty,
+                    other => {
+                        return Err(KernelWireError::InvalidParams(format!(
+                            "invalid rfork mode `{other}`"
+                        )));
+                    }
+                };
+                let derived = env.session.namespace.rfork(&mode);
+                Ok(alloc::vec![KernelWireFrame::Response {
+                    id: req_id.to_owned(),
+                    result: Some(json!({
+                        "structuredContent": {
+                            "namespace": derived,
+                        }
+                    })),
+                    error: None,
+                }])
+            }
+            "ns.bind" | "ns.mount" => {
+                let prefix = args
+                    .get("mountPrefix")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| {
+                        KernelWireError::InvalidParams("missing `mountPrefix`".to_owned())
+                    })?;
+                let domain = args
+                    .get("providerDomain")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| {
+                        KernelWireError::InvalidParams("missing `providerDomain`".to_owned())
+                    })?;
+                let target_root = args
+                    .get("targetRoot")
+                    .and_then(Value::as_str)
+                    .unwrap_or("/");
+                let order = match args
+                    .get("order")
+                    .and_then(Value::as_str)
+                    .unwrap_or("replace")
+                {
+                    "before" => MountOrder::Before,
+                    "after" => MountOrder::After,
+                    _ => MountOrder::Replace,
+                };
+                let flags = MountFlags::from_bits_truncate(
+                    args.get("flags")
+                        .and_then(Value::as_u64)
+                        .and_then(|v| u32::try_from(v).ok())
+                        .unwrap_or(MountFlags::READ.bits()),
+                );
+                let dry_run = args
+                    .get("dryRun")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(env.session.default_dry_run);
+                let approve = args
+                    .get("approve")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                self.decision_seq = self.decision_seq.saturating_add(1);
+                let decision_id = format!("kns-{:06}", self.decision_seq);
+                let target_uris = alloc::vec![prefix.to_owned()];
+                let gov_req = KernelRequest {
+                    decision_id: &decision_id,
+                    op_id: req_id,
+                    trace_id: &env.session.session_id,
+                    action_name: tool_name,
+                    required_tier: ExposureTier::T1Reversible,
+                    session_max_tier: env.session.max_tier,
+                    req_flags: ApprovalFlags { dry_run, approve },
+                    session_flags: ApprovalFlags {
+                        dry_run: false,
+                        approve: env.session.session_approved,
+                    },
+                    target_uris: &target_uris,
+                    destructive: false,
+                    requires_safelist: true,
+                };
+                let meta = OcapRequestMeta {
+                    principal: env.session.principal.clone(),
+                    budget: env.session.active_budget,
+                    args_sha256: None,
+                    precondition_etag: None,
+                    actual_etag: None,
+                    estimated_bytes: 0,
+                    permit_ttl_secs: None,
+                };
+                let permit = KernelGovernancePdp::authorize(
+                    env.policy, env.ledger, env.clock, &gov_req, &meta,
+                )
+                .map_err(|e| KernelWireError::GovernanceDenied(format!("{e}")))?;
+                let _receipt = permit
+                    .consume_for_execution(tool_name, None, None, env.clock)
+                    .map_err(|e| KernelWireError::GovernanceDenied(format!("{e}")))?;
+                env.session
+                    .namespace
+                    .bind(MountBinding {
+                        mount_prefix: prefix.to_owned(),
+                        provider_domain: domain.to_owned(),
+                        target_root: target_root.to_owned(),
+                        order,
+                        flags,
+                        cap_id: args.get("capId").and_then(Value::as_u64),
+                    })
+                    .map_err(|e| KernelWireError::NamespaceDenied(format!("{e}")))?;
+                Ok(alloc::vec![KernelWireFrame::Response {
+                    id: req_id.to_owned(),
+                    result: Some(
+                        json!({ "structuredContent": { "bound": true, "mountPrefix": prefix } })
+                    ),
+                    error: None,
+                }])
+            }
+            "ns.unmount" => {
+                let prefix = args
+                    .get("mountPrefix")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| {
+                        KernelWireError::InvalidParams("missing `mountPrefix`".to_owned())
+                    })?;
+                let dry_run = args
+                    .get("dryRun")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(env.session.default_dry_run);
+                let approve = args
+                    .get("approve")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                self.decision_seq = self.decision_seq.saturating_add(1);
+                let decision_id = format!("kns-{:06}", self.decision_seq);
+                let target_uris = alloc::vec![prefix.to_owned()];
+                let gov_req = KernelRequest {
+                    decision_id: &decision_id,
+                    op_id: req_id,
+                    trace_id: &env.session.session_id,
+                    action_name: tool_name,
+                    required_tier: ExposureTier::T1Reversible,
+                    session_max_tier: env.session.max_tier,
+                    req_flags: ApprovalFlags { dry_run, approve },
+                    session_flags: ApprovalFlags {
+                        dry_run: false,
+                        approve: env.session.session_approved,
+                    },
+                    target_uris: &target_uris,
+                    destructive: false,
+                    requires_safelist: true,
+                };
+                let meta = OcapRequestMeta {
+                    principal: env.session.principal.clone(),
+                    budget: env.session.active_budget,
+                    args_sha256: None,
+                    precondition_etag: None,
+                    actual_etag: None,
+                    estimated_bytes: 0,
+                    permit_ttl_secs: None,
+                };
+                let permit = KernelGovernancePdp::authorize(
+                    env.policy, env.ledger, env.clock, &gov_req, &meta,
+                )
+                .map_err(|e| KernelWireError::GovernanceDenied(format!("{e}")))?;
+                let _receipt = permit
+                    .consume_for_execution(tool_name, None, None, env.clock)
+                    .map_err(|e| KernelWireError::GovernanceDenied(format!("{e}")))?;
+                let removed = env
+                    .session
+                    .namespace
+                    .unmount(prefix)
+                    .map_err(|e| KernelWireError::NamespaceDenied(format!("{e}")))?;
+                Ok(alloc::vec![KernelWireFrame::Response {
+                    id: req_id.to_owned(),
+                    result: Some(
+                        json!({ "structuredContent": { "unmounted": removed, "mountPrefix": prefix } })
+                    ),
+                    error: None,
+                }])
+            }
+            _ => Err(KernelWireError::ToolNotFound(tool_name.to_owned())),
+        }
+    }
+
+    fn dispatch_tool_call(
+        &mut self,
+        req_id: &str,
+        params: &Value,
+        env: &mut DispatchEnv<'_>,
+    ) -> Result<Vec<KernelWireFrame>, KernelWireError> {
         let tool_name = params
             .get("name")
             .and_then(Value::as_str)
@@ -435,11 +855,33 @@ impl KernelMcpRouter {
             .cloned()
             .unwrap_or_else(|| json!({}));
 
+        if matches!(
+            tool_name,
+            "ns.stat" | "ns.bind" | "ns.mount" | "ns.unmount" | "ns.rfork"
+        ) {
+            return self.dispatch_builtin_kern_ns(req_id, tool_name, &args, env);
+        }
+
+        let session = &*env.session;
+        let policy = env.policy;
+        let ledger = env.ledger;
+        let clock = env.clock;
+
         let (provider_idx, spec) = self
             .tool_index
             .get(tool_name)
             .map(|rt| (rt.provider_idx, rt.spec.clone()))
             .ok_or_else(|| KernelWireError::ToolNotFound(tool_name.to_owned()))?;
+
+        if !session
+            .namespace
+            .allows_domain(&spec.domain, MountFlags::EXEC_TOOL)
+        {
+            return Err(KernelWireError::NamespaceDenied(format!(
+                "domain `{}` is not mounted for tool `{tool_name}`",
+                spec.domain
+            )));
+        }
 
         let canonical_args = serde_json::to_string(&args).unwrap_or_else(|_| "{}".to_owned());
         let args_sha = canonical_args_sha256(tool_name, &canonical_args);

@@ -3,8 +3,6 @@ use maint_core::error::Result;
 use maint_core::logging::parse_utc_datetime as parse_utc_flex;
 use maint_core::math::round_n;
 use maint_core::sync::{read_json_no_bom, write_atomic_utf8};
-#[cfg(windows)]
-use maint_win32::os_env::decode_win_cli_bytes;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -272,15 +270,9 @@ pub fn run_devmem_sync_bridge(
         cmd.arg("--wake-gpu");
     }
     let out = cmd.output()?;
-    #[cfg(windows)]
     let (stdout_s, stderr_s) = (
-        decode_win_cli_bytes(&out.stdout),
-        decode_win_cli_bytes(&out.stderr),
-    );
-    #[cfg(not(windows))]
-    let (stdout_s, stderr_s) = (
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
+        maint_core::kernel_probe_port().decode_cli_bytes(&out.stdout),
+        maint_core::kernel_probe_port().decode_cli_bytes(&out.stderr),
     );
     let combined = if stderr_s.trim().is_empty() {
         stdout_s.clone()

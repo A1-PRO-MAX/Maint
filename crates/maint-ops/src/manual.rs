@@ -16,17 +16,7 @@ fn pal_drive_free_gb(drive: &str) -> Option<f64> {
         .query_drive_free_gb(drive)
     {
         maint_core::PortOutcome::Ok(gb) => Some(gb),
-        maint_core::PortOutcome::Err(_) => None,
-        maint_core::PortOutcome::Unsupported(_) => {
-            #[cfg(windows)]
-            {
-                maint_win32::filesystem_ntfs::query_drive_free_gb(drive)
-            }
-            #[cfg(not(windows))]
-            {
-                None
-            }
-        }
+        maint_core::PortOutcome::Err(_) | maint_core::PortOutcome::Unsupported(_) => None,
     }
 }
 

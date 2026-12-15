@@ -121,4 +121,51 @@ impl ObjectMetaV1 {
         let ttl_bit = if has_ttl { 1 } else { 0 };
         base | mut_off | ttl_bit
     }
+
+    /// Losslessly project into the zero-dependency `#![repr(C)]` kernel ABI zone hint (`32 B`).
+    #[inline]
+    #[must_use]
+    pub const fn to_zns_zone_hint(&self) -> maint_rustos_abi::ZnsObjectZoneHintV1 {
+        maint_rustos_abi::ZnsObjectZoneHintV1 {
+            owner_principal_hash: self.owner_principal_hash,
+            ttl_epoch_secs: self.ttl_epoch_secs,
+            gen_epoch: self.gen_epoch,
+            placement_handle: self.placement.placement_handle,
+            replica_tier: self.placement.replica_tier.as_u8(),
+            mutability: self.placement.mutability.as_u8(),
+            schema_id: self.schema_id,
+        }
+    }
+
+    /// Reconstruct placement and ownership metadata from a kernel ABI `ZnsObjectZoneHintV1`.
+    #[inline]
+    #[must_use]
+    pub const fn from_zns_zone_hint(
+        hint: &maint_rustos_abi::ZnsObjectZoneHintV1,
+        blake3_oid: [u8; 32],
+        byte_len: u64,
+        created_epoch_secs: u64,
+    ) -> Option<Self> {
+        let Some(replica_tier) = ReplicaTier::from_u8(hint.replica_tier) else {
+            return None;
+        };
+        let Some(mutability) = ObjectMutability::from_u8(hint.mutability) else {
+            return None;
+        };
+        let meta = Self {
+            blake3_oid,
+            owner_principal_hash: hint.owner_principal_hash,
+            schema_id: hint.schema_id,
+            byte_len,
+            created_epoch_secs,
+            ttl_epoch_secs: hint.ttl_epoch_secs,
+            gen_epoch: hint.gen_epoch,
+            placement: ZnsPlacementHint {
+                placement_handle: hint.placement_handle,
+                replica_tier,
+                mutability,
+            },
+        };
+        if meta.is_valid() { Some(meta) } else { None }
+    }
 }
