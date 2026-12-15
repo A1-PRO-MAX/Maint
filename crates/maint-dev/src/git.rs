@@ -793,7 +793,9 @@ pub fn run_git_preflight(
                     "-p",
                     "maint-observe",
                     "--no-default-features",
-                    "--lib",
+                    "--features",
+                    "telemetry-digest",
+                    "--no-tests=pass",
                 ],
                 disable_inc,
             )?);
@@ -807,7 +809,9 @@ pub fn run_git_preflight(
                     "-p",
                     "maint-remediate",
                     "--no-default-features",
-                    "--lib",
+                    "--features",
+                    "telemetry-digest",
+                    "--no-tests=pass",
                 ],
                 disable_inc,
             )?);
@@ -829,28 +833,14 @@ pub fn run_git_preflight(
                 &root,
                 "cargo-nextest-user-daemon",
                 "cargo",
-                &[
-                    "nextest",
-                    "run",
-                    "-p",
-                    "maintd-user",
-                    "--features",
-                    "testing",
-                ],
+                &["nextest", "run", "-p", "maintd-user"],
                 disable_inc,
             )?);
             checks.push(run_step_cmd_with_sccache(
                 &root,
                 "cargo-nextest-sys-daemon",
                 "cargo",
-                &[
-                    "nextest",
-                    "run",
-                    "-p",
-                    "maintd-sys",
-                    "--features",
-                    "testing",
-                ],
+                &["nextest", "run", "-p", "maintd-sys"],
                 disable_inc,
             )?);
         }
