@@ -301,22 +301,29 @@ impl CapTable {
         if root_idx >= self.slots.len() {
             return Err(CapTableError::InvalidCapId);
         }
-        let mut queue = Vec::new();
-        queue.push(cap_id);
-        let mut revoked_count = 0usize;
-        let mut head = 0usize;
-        while head < queue.len() {
-            let cur_id = queue[head];
-            head += 1;
-            if let Ok(idx) = usize::try_from(cur_id.saturating_sub(1))
-                && self.revoke_single_index(idx)
-            {
-                revoked_count += 1;
-            }
-            for slot in &self.slots {
-                if slot.is_live() && slot.parent_cap_id == cur_id {
-                    queue.push(slot.cap_id);
+        // Zero-allocation fixed-point cascade revocation (never OOMs in Ring 0 kernel mode).
+        let mut revoked_count = usize::from(self.revoke_single_index(root_idx));
+        if revoked_count == 0 {
+            return Ok(0);
+        }
+        loop {
+            let mut progressed = false;
+            for idx in 0..self.slots.len() {
+                if !self.slots[idx].is_live() {
+                    continue;
                 }
+                let parent_id = self.slots[idx].parent_cap_id;
+                if parent_id != 0
+                    && let Ok(p_idx) = usize::try_from(parent_id - 1)
+                    && self.slots.get(p_idx).is_some_and(|p| !p.is_live())
+                    && self.revoke_single_index(idx)
+                {
+                    revoked_count += 1;
+                    progressed = true;
+                }
+            }
+            if !progressed {
+                break;
             }
         }
         Ok(revoked_count)
