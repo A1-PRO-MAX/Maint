@@ -10,10 +10,13 @@
 #![forbid(unsafe_code)]
 
 extern crate alloc;
+#[cfg(feature = "std")]
+extern crate std;
 
 use alloc::string::String;
 use core::fmt;
 
+pub mod columnar;
 pub mod framing;
 pub mod object_meta;
 pub mod upcast;
@@ -36,10 +39,21 @@ impl fmt::Display for DataCoreError {
     }
 }
 
+pub use columnar::{
+    BitReader, BitWriter, COLUMNAR_MAGIC_V1, COLUMNAR_SCHEMA_V1, ColumnarTelemetryBatch,
+    FRAME_FLAG_COLUMNAR, decode_dict_rle_u16, decode_f32_gorilla, decode_f64_gorilla,
+    decode_telemetry_payload, decode_telemetry_stream_mfr1, decode_timestamps_dod,
+    encode_dict_rle_u16, encode_f32_gorilla, encode_f64_gorilla, encode_telemetry_block_mfr1,
+    encode_timestamps_dod,
+};
+#[cfg(feature = "std")]
+pub use framing::register_hw_crc32c_backend;
 pub use framing::{
-    DecodedFrame, FRAME_HEADER_LEN, FRAME_MAGIC_V1, FRAME_TRAILER_LEN, FrameStopReason,
-    FramedRecoveryResult, MAX_FRAMED_RECORD_BYTES, crc32c, crc32c_update,
-    decode_framed_records_recovering, encode_framed_record_core, encode_framed_record_raw,
+    Crc32cUpdateFn, DecodedFrame, DecodedFrameRef, FRAME_HEADER_LEN, FRAME_MAGIC_V1,
+    FRAME_TRAILER_LEN, FrameStopReason, FramedRecoveryResult, FramedScanSummary,
+    MAX_FRAMED_RECORD_BYTES, active_crc32c_backend_name, crc32c, crc32c_scalar_ref,
+    crc32c_slicing8, crc32c_update, decode_framed_records_recovering, encode_framed_record_core,
+    encode_framed_record_raw, for_each_framed_record_recovering,
 };
 pub use object_meta::{ObjectMetaV1, ObjectMutability, ReplicaTier, ZnsPlacementHint};
 pub use upcast::{

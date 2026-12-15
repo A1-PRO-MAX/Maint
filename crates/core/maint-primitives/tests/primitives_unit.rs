@@ -1,8 +1,9 @@
 use maint_primitives::{
-    BoundRangeF64, BoundRangeU64, BoundedUsize, ChangePointDirection, CidrPrefix, CompactName,
-    CusumDetector, DdSketch, DomainSuffixTrie, EwmaTracker, GuardedTarget, NonEmptyTrimmed, OptF32,
-    PathStyle, PathTrieArena, PortRangeSet, SpscCursorModel, SpscRingCursor, ceil_f64,
-    detect_series_change_points, floor_f64, ln_f64, partition_duplicates_by, sqrt_f64,
+    BinaryFuse8, BitSet64, BoundRangeF64, BoundRangeU64, BoundedUsize, ChangePointDirection,
+    CidrPrefix, CompactName, CusumDetector, DdSketch, DomainSuffixTrie, EwmaTracker,
+    EytzingerIndex, GuardedTarget, NonEmptyTrimmed, OptF32, PathStyle, PathTrieArena, PortRangeSet,
+    SpscCursorModel, SpscRingCursor, ceil_f64, detect_series_change_points, floor_f64, ln_f64,
+    partition_duplicates_by, sqrt_f64,
 };
 #[cfg(feature = "std")]
 use std::path::{Path, PathBuf};
@@ -356,4 +357,73 @@ fn spsc_ring_cursor_handles_wraparound_and_bounds() {
     assert_eq!((t, ridx), (0, 0));
     cursor.commit_pop(t);
     assert!(cursor.is_empty());
+}
+
+#[test]
+fn binary_fuse8_zero_false_negatives_low_fpp_and_binary_roundtrip() {
+    let empty = BinaryFuse8::build(&[]);
+    assert!(
+        empty
+            .as_ref()
+            .is_some_and(|f| !f.contains(42) && f.is_empty())
+    );
+
+    let keys: Vec<u64> = (0..10_000u64)
+        .map(|i| i.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0xA5A5_5A5A)
+        .collect();
+    let mut with_dups = keys.clone();
+    with_dups.extend_from_slice(&keys[..64]);
+    let built = BinaryFuse8::build(&with_dups);
+    assert!(built.is_some());
+    let Some(filter) = built else {
+        return;
+    };
+    for &k in &keys {
+        assert!(filter.contains(k), "false negative for key {k}");
+    }
+    let mut fps = 0usize;
+    for probe in 0..20_000u64 {
+        let missing = probe.wrapping_mul(0xbf58_476d_1ce4_e5b9).wrapping_add(13);
+        if filter.contains(missing) {
+            fps += 1;
+        }
+    }
+    assert!(fps < 160, "FPP too high: {fps}/20000");
+    assert!(
+        filter.heap_bytes() <= keys.len() * 2,
+        "unexpectedly large filter: {} bytes",
+        filter.heap_bytes()
+    );
+
+    let encoded = filter.to_bytes();
+    let decoded = BinaryFuse8::from_bytes(&encoded);
+    assert_eq!(decoded.as_ref(), Some(&filter));
+    assert!(BinaryFuse8::from_bytes(&encoded[..encoded.len() - 1]).is_none());
+}
+
+#[test]
+fn eytzinger_index_matches_binary_search_and_bitset64_iterates_sparse_ones() {
+    let sorted: Vec<u64> = (0..4097u64).map(|i| i * 3 + 7).collect();
+    let idx = EytzingerIndex::from_sorted(&sorted);
+    assert_eq!(idx.len(), sorted.len());
+    for (pos, &val) in sorted.iter().enumerate() {
+        assert_eq!(idx.find_orig_index(val), Some(pos));
+        assert_eq!(idx.lower_bound_orig_index(val), Some(pos));
+        assert_eq!(idx.lower_bound_orig_index(val - 1), Some(pos));
+        if pos + 1 < sorted.len() {
+            assert_eq!(idx.lower_bound_orig_index(val + 1), Some(pos + 1));
+        }
+    }
+    assert_eq!(idx.find_orig_index(0), None);
+    assert_eq!(idx.lower_bound_orig_index(0), Some(0));
+    assert_eq!(idx.lower_bound_orig_index(u64::MAX), None);
+
+    let mut bs = BitSet64::with_bits(200);
+    for bit in [0, 1, 63, 64, 65, 127, 128, 199] {
+        bs.set(bit);
+    }
+    bs.clear_bit(64);
+    let collected: Vec<usize> = bs.iter_ones().collect();
+    assert_eq!(collected, vec![0, 1, 63, 65, 127, 128, 199]);
+    assert_eq!(bs.count_ones(), 7);
 }

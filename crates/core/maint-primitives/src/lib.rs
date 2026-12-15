@@ -16,10 +16,16 @@ extern crate std;
 
 pub mod arena;
 pub mod bounds;
+pub mod cache_padded;
+pub mod eytzinger;
+pub mod fuse_filter;
+pub mod german_str;
 pub mod governance_port;
+pub mod limits;
 pub mod radix_rules;
 pub mod ring_cursor;
 pub mod stats;
+pub mod uri_radix;
 
 pub use arena::{
     CompactName, FastBuildHasher, GuardedTarget, InlineText, PathNodeId, PathStyle, PathTrieArena,
@@ -31,6 +37,10 @@ pub use bounds::{
     BoundRangeF64, BoundRangeI64, BoundRangeU32, BoundRangeU64, BoundRangeUsize, BoundedI64,
     BoundedU32, BoundedU64, BoundedUsize, NonEmptyTrimmed, OptF32,
 };
+pub use cache_padded::{CACHE_LINE_BYTES_ARM64_BIG, CACHE_LINE_BYTES_X86_RISCV, CachePadded};
+pub use eytzinger::{BitSet64, BitSetOnesIter, EytzingerIndex};
+pub use fuse_filter::BinaryFuse8;
+pub use german_str::{GERMAN_STR_INLINE_MAX, GermanString16, GermanStringArena};
 pub use governance_port::GovernancePolicyDenial;
 #[cfg(feature = "std")]
 pub use governance_port::GovernancePolicyPort;
@@ -39,4 +49,8 @@ pub use ring_cursor::{SpscCursorModel, SpscRingCursor};
 pub use stats::{
     ChangePointAlert, ChangePointDirection, CusumDetector, DdSketch, EwmaState, EwmaTracker,
     ceil_f64, detect_series_change_points, floor_f64, ln_f64, sqrt_f64,
+};
+pub use uri_radix::{
+    CompactUriRadixBuilder, CompactUriRadixTrie, KleenePrefixPolicy, KleeneVerdict,
+    cmp_path_style_str,
 };

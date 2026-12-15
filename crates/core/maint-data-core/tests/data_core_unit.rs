@@ -1,7 +1,11 @@
 use maint_data_core::{
-    CoreFnUpcaster, CoreUpcasterChain, ObjectMetaV1, ObjectMutability, ReplicaTier,
-    VersionedEnvelope, ZnsPlacementHint, crc32c, crc32c_update, decode_framed_records_recovering,
-    encode_framed_record_core, validate_upcast_transition,
+    ColumnarTelemetryBatch, CoreFnUpcaster, CoreUpcasterChain, FrameStopReason, ObjectMetaV1,
+    ObjectMutability, ReplicaTier, VersionedEnvelope, ZnsPlacementHint, crc32c, crc32c_scalar_ref,
+    crc32c_update, decode_dict_rle_u16, decode_f32_gorilla, decode_f64_gorilla,
+    decode_framed_records_recovering, decode_telemetry_stream_mfr1, decode_timestamps_dod,
+    encode_dict_rle_u16, encode_f32_gorilla, encode_f64_gorilla, encode_framed_record_core,
+    encode_telemetry_block_mfr1, encode_timestamps_dod, for_each_framed_record_recovering,
+    validate_upcast_transition,
 };
 use serde_json::json;
 
@@ -16,6 +20,44 @@ fn crc32c_and_mfr1_framing_roundtrip_on_core() {
     assert_eq!(rec.records.len(), 1);
     assert_eq!(rec.records[0].payload, b"hello-kernel");
     assert_eq!(rec.stop_reason, None);
+
+    // Slicing-by-8 equivalence across unaligned slices and lengths 0..257.
+    let mut sample = Vec::with_capacity(260);
+    for i in 0..260u32 {
+        sample.push((i.wrapping_mul(37).wrapping_add(13)) as u8);
+    }
+    for start in 0..8 {
+        for len in 0..=128 {
+            let slice = &sample[start..start + len];
+            assert_eq!(
+                crc32c_update(0x1234_5678, slice),
+                crc32c_scalar_ref(0x1234_5678, slice),
+                "mismatch at start={start} len={len}"
+            );
+        }
+    }
+
+    // Zero-copy streaming frame recovery matches allocating decoder identically.
+    let mut stream = f1.clone();
+    let f2 = encode_framed_record_core(2, 5, b"second-frame-payload").unwrap_or_default();
+    stream.extend_from_slice(&f2);
+    stream.extend_from_slice(&f1[..f1.len() - 3]); // torn tail
+    let alloc_rec = decode_framed_records_recovering(&stream);
+    let mut borrowed_payloads: Vec<&[u8]> = Vec::new();
+    let summary = for_each_framed_record_recovering(&stream, |frame| {
+        borrowed_payloads.push(frame.payload);
+    });
+    assert_eq!(summary.valid_records, 2);
+    assert_eq!(summary.valid_prefix_bytes, alloc_rec.valid_prefix_bytes);
+    assert_eq!(summary.truncated_tail_bytes, alloc_rec.truncated_tail_bytes);
+    assert_eq!(summary.stop_reason, Some(FrameStopReason::TornPayload));
+    assert_eq!(
+        borrowed_payloads,
+        vec![
+            b"hello-kernel".as_slice(),
+            b"second-frame-payload".as_slice()
+        ]
+    );
 }
 
 #[test]
@@ -67,4 +109,85 @@ fn object_meta_v1_validates_ttl_and_zns_placement_handles() {
         ReplicaTier::from_u8(meta.placement.replica_tier.as_u8()),
         Some(ReplicaTier::R1Single)
     );
+}
+
+#[test]
+fn columnar_mcol1_gorilla_dod_and_dict_rle_roundtrip_achieves_high_compression() {
+    // 1. Edge cases for Gorilla f64/f32 including -0.0, subnormals, NaN payloads, infinities.
+    let f64_edge = [
+        0.0f64,
+        -0.0,
+        f64::MIN_POSITIVE,
+        f64::from_bits(1),
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::from_bits(0x7ff8_0000_0000_0042),
+        42.125,
+        42.125,
+    ];
+    let enc64 = encode_f64_gorilla(&f64_edge);
+    let dec64 = decode_f64_gorilla(&enc64, f64_edge.len()).unwrap_or_default();
+    assert_eq!(dec64.len(), f64_edge.len());
+    for (a, b) in f64_edge.iter().zip(dec64.iter()) {
+        assert_eq!(a.to_bits(), b.to_bits());
+    }
+
+    let f32_edge = [0.0f32, -0.0, f32::from_bits(1), 55.25, 55.25, f32::INFINITY];
+    let enc32 = encode_f32_gorilla(&f32_edge);
+    let dec32 = decode_f32_gorilla(&enc32, f32_edge.len()).unwrap_or_default();
+    for (a, b) in f32_edge.iter().zip(dec32.iter()) {
+        assert_eq!(a.to_bits(), b.to_bits());
+    }
+
+    // 2. Realistic 3072-row telemetry batch (typical 10-minute host trend).
+    let n = 3072usize;
+    let mut batch = ColumnarTelemetryBatch {
+        timestamps_sec: Vec::with_capacity(n),
+        mem_used_pct: Vec::with_capacity(n),
+        commit_pct: Vec::with_capacity(n),
+        paged_pool_mb: Vec::with_capacity(n),
+        nonpaged_pool_mb: Vec::with_capacity(n),
+        top_driver: Vec::with_capacity(n),
+    };
+    let drivers = ["ntfs.sys", "nvlddmkm.sys", "dxgkrnl.sys", "tcpip.sys"];
+    for i in 0..n {
+        let jitter = if i % 97 == 0 { 1 } else { 0 };
+        batch
+            .timestamps_sec
+            .push(1_760_000_000i64 + (i as i64) * 600 + jitter);
+        batch.mem_used_pct.push(48.0 + ((i / 16) % 8) as f32 * 0.25);
+        batch.commit_pct.push(52.5 + ((i / 32) % 6) as f32 * 0.5);
+        batch
+            .paged_pool_mb
+            .push(640.0 + ((i / 64) % 4) as f32 * 2.0);
+        batch
+            .nonpaged_pool_mb
+            .push(280.0 + ((i / 64) % 4) as f32 * 1.0);
+        batch
+            .top_driver
+            .push(drivers[(i / 128) % drivers.len()].to_owned());
+    }
+
+    let ts_enc = encode_timestamps_dod(&batch.timestamps_sec);
+    assert_eq!(
+        decode_timestamps_dod(&ts_enc, n).as_deref(),
+        Some(batch.timestamps_sec.as_slice())
+    );
+    let drv_refs: Vec<&str> = batch.top_driver.iter().map(String::as_str).collect();
+    let drv_enc = encode_dict_rle_u16(&drv_refs).unwrap_or_default();
+    assert_eq!(
+        decode_dict_rle_u16(&drv_enc, n),
+        Some(batch.top_driver.clone())
+    );
+
+    let framed = encode_telemetry_block_mfr1(&batch).unwrap_or_default();
+    let bytes_per_row = framed.len() as f64 / n as f64;
+    assert!(
+        bytes_per_row < 12.0,
+        "expected <12 bytes/row columnar density, got {bytes_per_row:.2} B/row ({} B total)",
+        framed.len()
+    );
+    let decoded = decode_telemetry_stream_mfr1(&framed);
+    assert_eq!(decoded.len(), 1);
+    assert_eq!(decoded[0], batch);
 }

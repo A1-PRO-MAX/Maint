@@ -1,0 +1,191 @@
+//! Closed-set [`GovernanceErrorCode`], [`KernelPolicyDenial`], and typed [`KernelGovernanceError`].
+
+use alloc::string::String;
+use core::fmt;
+use serde::{Deserialize, Serialize};
+
+use super::types::ExposureTier;
+
+/// Closed-set deterministic verdict/error code emitted across Ring 0 ABI, Ring 1 PDP, and MCP envelopes.
+#[repr(u16)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum GovernanceErrorCode {
+    Ok = 0,
+    Cancelled = 1001,
+    TierDenied = 1002,
+    ApprovalRequired = 1003,
+    PreconditionMismatch = 1004,
+    BudgetExceeded = 1005,
+    SafelistMissing = 1006,
+    ProtectedTarget = 1007,
+    InvalidPolicy = 1008,
+    PermitActionMismatch = 1009,
+    PermitArgsToctouMismatch = 1010,
+    PermitTargetOutOfScope = 1011,
+    PermitExpired = 1012,
+    PermitDelegationDepthExceeded = 1013,
+    PermitCapRevoked = 1014,
+    IdempotencyConflict = 1015,
+    ZeroPtySubprocessDenied = 1016,
+    LedgerFailClosed = 1017,
+    ElicitationRequired = 1018,
+    EmptyTargetScope = 1019,
+}
+
+impl GovernanceErrorCode {
+    #[inline]
+    #[must_use]
+    pub const fn as_u16(self) -> u16 {
+        self as u16
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn from_u16(raw: u16) -> Option<Self> {
+        match raw {
+            0 => Some(Self::Ok),
+            1001 => Some(Self::Cancelled),
+            1002 => Some(Self::TierDenied),
+            1003 => Some(Self::ApprovalRequired),
+            1004 => Some(Self::PreconditionMismatch),
+            1005 => Some(Self::BudgetExceeded),
+            1006 => Some(Self::SafelistMissing),
+            1007 => Some(Self::ProtectedTarget),
+            1008 => Some(Self::InvalidPolicy),
+            1009 => Some(Self::PermitActionMismatch),
+            1010 => Some(Self::PermitArgsToctouMismatch),
+            1011 => Some(Self::PermitTargetOutOfScope),
+            1012 => Some(Self::PermitExpired),
+            1013 => Some(Self::PermitDelegationDepthExceeded),
+            1014 => Some(Self::PermitCapRevoked),
+            1015 => Some(Self::IdempotencyConflict),
+            1016 => Some(Self::ZeroPtySubprocessDenied),
+            1017 => Some(Self::LedgerFailClosed),
+            1018 => Some(Self::ElicitationRequired),
+            1019 => Some(Self::EmptyTargetScope),
+            _ => None,
+        }
+    }
+}
+
+/// Structured denial emitted by a [`super::KernelPolicyPort`] implementation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KernelPolicyDenial {
+    SafelistMissing(String),
+    ProtectedTarget { uri: String },
+    InvalidPolicy(String),
+}
+
+impl fmt::Display for KernelPolicyDenial {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::SafelistMissing(msg) | Self::InvalidPolicy(msg) => f.write_str(msg),
+            Self::ProtectedTarget { uri } => write!(f, "protected target refused `{uri}`"),
+        }
+    }
+}
+
+/// Typed error returned by `#![no_std]` [`super::KernelGovernancePdp`] & [`super::KernelPermit`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KernelGovernanceError {
+    ApprovalRequired {
+        action: String,
+    },
+    TierDenied {
+        action: String,
+        required: ExposureTier,
+        allowed: ExposureTier,
+    },
+    PolicyDenied(KernelPolicyDenial),
+    PreconditionFailed(String),
+    BudgetExceeded(String),
+    ZeroPtyDenied {
+        action: String,
+        requested_subprocesses: u32,
+        allowed_subprocesses: u32,
+    },
+    CapRevoked {
+        cap_id: u64,
+        generation: u32,
+    },
+    EmptyTargetScope {
+        action: String,
+    },
+    PermitInvalid(String),
+    LedgerWriteFailed(String),
+}
+
+impl KernelGovernanceError {
+    #[must_use]
+    pub const fn error_code(&self) -> GovernanceErrorCode {
+        match self {
+            Self::ApprovalRequired { .. } => GovernanceErrorCode::ApprovalRequired,
+            Self::TierDenied { .. } => GovernanceErrorCode::TierDenied,
+            Self::PolicyDenied(KernelPolicyDenial::SafelistMissing(_)) => {
+                GovernanceErrorCode::SafelistMissing
+            }
+            Self::PolicyDenied(KernelPolicyDenial::ProtectedTarget { .. }) => {
+                GovernanceErrorCode::ProtectedTarget
+            }
+            Self::PolicyDenied(KernelPolicyDenial::InvalidPolicy(_)) => {
+                GovernanceErrorCode::InvalidPolicy
+            }
+            Self::PreconditionFailed(_) => GovernanceErrorCode::PreconditionMismatch,
+            Self::BudgetExceeded(_) => GovernanceErrorCode::BudgetExceeded,
+            Self::ZeroPtyDenied { .. } => GovernanceErrorCode::ZeroPtySubprocessDenied,
+            Self::CapRevoked { .. } => GovernanceErrorCode::PermitCapRevoked,
+            Self::EmptyTargetScope { .. } => GovernanceErrorCode::EmptyTargetScope,
+            Self::PermitInvalid(_) => GovernanceErrorCode::PermitExpired,
+            Self::LedgerWriteFailed(_) => GovernanceErrorCode::LedgerFailClosed,
+        }
+    }
+}
+
+impl fmt::Display for KernelGovernanceError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ApprovalRequired { action } => {
+                write!(
+                    f,
+                    "explicit approval required for mutating action `{action}`"
+                )
+            }
+            Self::TierDenied {
+                action,
+                required,
+                allowed,
+            } => write!(
+                f,
+                "action `{action}` requires tier {} but session allows {}",
+                required.as_str(),
+                allowed.as_str()
+            ),
+            Self::PolicyDenied(d) => write!(f, "{d}"),
+            Self::ZeroPtyDenied {
+                action,
+                requested_subprocesses,
+                allowed_subprocesses,
+            } => write!(
+                f,
+                "zero-PTY policy denied `{action}` (requested_subprocesses={requested_subprocesses}, allowed={allowed_subprocesses})"
+            ),
+            Self::CapRevoked { cap_id, generation } => {
+                write!(
+                    f,
+                    "bound capability handle revoked (cap_id={cap_id}, gen={generation})"
+                )
+            }
+            Self::EmptyTargetScope { action } => {
+                write!(
+                    f,
+                    "destructive action `{action}` refused with empty target scope"
+                )
+            }
+            Self::PreconditionFailed(msg)
+            | Self::BudgetExceeded(msg)
+            | Self::PermitInvalid(msg)
+            | Self::LedgerWriteFailed(msg) => f.write_str(msg),
+        }
+    }
+}

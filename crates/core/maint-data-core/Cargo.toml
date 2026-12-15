@@ -16,6 +16,7 @@ workspace = true
 
 [features]
 default = []
+std = []
 experimental-ring0 = ["dep:maint-ring0-abi"]
 
 [dependencies]

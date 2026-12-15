@@ -377,13 +377,17 @@ dependencies = [
  "maint-data-core",
  "maint-governance",
  "maint-governance-core",
+ "maint-observe",
  "maint-primitives",
  "maint-protocol",
  "maint-remediate",
  "maint-ring0-abi",
  "maint-ring0-wire",
+ "maint-sessions",
  "maint-testkit",
+ "maint-win32",
  "serde",
+ "serde_json",
  "tempfile",
 ]
 
@@ -405,6 +409,7 @@ dependencies = [
 name = "maint-governance-core"
 version = "3.20.0"
 dependencies = [
+ "maint-primitives",
  "serde",
  "sha2",
 ]
@@ -453,6 +458,7 @@ name = "maint-posix"
 version = "3.20.0"
 dependencies = [
  "maint-core",
+ "rustix",
  "serde_json",
  "tempfile",
 ]
@@ -479,6 +485,7 @@ name = "maint-protocol"
 version = "3.20.0"
 dependencies = [
  "maint-core",
+ "maint-governance-core",
  "maint-ring0-wire",
  "serde",
  "serde_json",
@@ -511,6 +518,7 @@ name = "maint-ring0-wire"
 version = "3.20.0"
 dependencies = [
  "maint-governance-core",
+ "maint-primitives",
  "maint-ring0-abi",
  "serde",
  "serde_json",
@@ -523,6 +531,7 @@ dependencies = [
  "fastcdc",
  "flate2",
  "maint-core",
+ "maint-data-core",
  "memchr",
  "rusqlite",
  "ruzstd",
@@ -575,7 +584,6 @@ dependencies = [
  "maint-bus",
  "maint-core",
  "maint-observe",
- "maint-protocol",
  "maint-remediate",
  "maint-win32",
  "mimalloc",

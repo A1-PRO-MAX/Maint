@@ -308,7 +308,7 @@ type TrieChildrenMap = HashMap<(u32, u32), PathNodeId, U64PassBuild>;
 type TrieChildrenMap = BTreeMap<(u32, u32), PathNodeId>;
 
 /// Zero-unsafe contiguous arena string interner backed by a single backing `String` slab.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct StringInterner {
     buf: String,
     spans: Vec<(u32, u32)>,
@@ -349,9 +349,15 @@ impl StringInterner {
                 .unwrap_or(u32::MAX);
         }
 
-        let id = self.spans.len() as u32;
-        let start = self.buf.len() as u32;
-        let len = s.len() as u32;
+        let id = u32::try_from(self.spans.len())
+            .ok()
+            .filter(|&v| v < u32::MAX)
+            .unwrap_or(u32::MAX - 1);
+        let start = u32::try_from(self.buf.len()).unwrap_or(u32::MAX);
+        let len = u32::try_from(s.len()).unwrap_or(u32::MAX);
+        if id == u32::MAX - 1 || start == u32::MAX || start.checked_add(len).is_none() {
+            return SymId(id);
+        }
         self.buf.push_str(s);
         self.spans.push((start, len));
         let prev_head = self.buckets.insert(hash, id).unwrap_or(u32::MAX);
@@ -508,7 +514,13 @@ impl PathTrieArena {
         if let Some(&existing) = self.children.get(&(parent_raw, sym.0)) {
             return existing;
         }
-        let id = PathNodeId(self.nodes.len() as u32);
+        let Ok(raw_id) = u32::try_from(self.nodes.len()) else {
+            return PathNodeId(u32::MAX - 1);
+        };
+        if raw_id == u32::MAX {
+            return PathNodeId(u32::MAX - 1);
+        }
+        let id = PathNodeId(raw_id);
         self.nodes.push(PathNode {
             parent: parent_raw,
             seg: sym,
@@ -524,14 +536,26 @@ impl PathTrieArena {
         self.push_path_str(base, &raw)
     }
 
-    /// Zero-`PathBuf` string-slice path insertion under optional `base`, preserving Windows drives,
-    /// UNC roots (`\\server`), POSIX leading `/`, and custom OS scheme roots (`sys://`, `cap://`).
-    pub fn push_path_str(&mut self, base: Option<PathNodeId>, raw: &str) -> PathNodeId {
-        let trimmed = raw.strip_prefix(r"\\?\").unwrap_or(raw);
+    /// Zero-`PathBuf` string-slice path insertion honoring explicit [`PathStyle`] separators
+    /// (preserves POSIX/Ring 0 literal backslashes when `style.alt_sep` is `None`).
+    pub fn push_path_str_with_style(
+        &mut self,
+        base: Option<PathNodeId>,
+        raw: &str,
+        style: PathStyle,
+    ) -> PathNodeId {
+        let is_sep = |c: char| c == style.sep || style.alt_sep == Some(c);
+        let trimmed = if style.sep == '\\' {
+            raw.strip_prefix(r"\\?\").unwrap_or(raw)
+        } else {
+            raw
+        };
         let mut cur = base;
-        if let Some(unc) = trimmed.strip_prefix(r"\\") {
+        if style.sep == '\\'
+            && let Some(unc) = trimmed.strip_prefix(r"\\")
+        {
             let mut first = true;
-            for part in unc.split(['\\', '/']).filter(|p| !p.is_empty()) {
+            for part in unc.split(is_sep).filter(|p| !p.is_empty()) {
                 cur = if first {
                     first = false;
                     Some(self.push_child(cur, &format!(r"\\{part}")))
@@ -546,20 +570,31 @@ impl PathTrieArena {
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
         {
             cur = Some(self.push_child(cur, &format!("{scheme}://")));
-            for part in rest.split(['\\', '/']).filter(|p| !p.is_empty()) {
+            for part in rest.split(is_sep).filter(|p| !p.is_empty()) {
                 cur = Some(self.push_child(cur, part));
             }
         } else if let Some(posix_rest) = trimmed.strip_prefix('/') {
             cur = Some(self.push_child(cur, "/"));
-            for part in posix_rest.split(['\\', '/']).filter(|p| !p.is_empty()) {
+            for part in posix_rest.split(is_sep).filter(|p| !p.is_empty()) {
                 cur = Some(self.push_child(cur, part));
             }
         } else {
-            for part in trimmed.split(['\\', '/']).filter(|p| !p.is_empty()) {
+            for part in trimmed.split(is_sep).filter(|p| !p.is_empty()) {
                 cur = Some(self.push_child(cur, part));
             }
         }
         cur.unwrap_or_else(|| self.push_child(base, ""))
+    }
+
+    /// Zero-`PathBuf` string-slice path insertion under optional `base`, preserving Windows drives,
+    /// UNC roots (`\\server`), POSIX leading `/`, and custom OS scheme roots (`sys://`, `cap://`).
+    pub fn push_path_str(&mut self, base: Option<PathNodeId>, raw: &str) -> PathNodeId {
+        let style = if raw.starts_with('/') || raw.contains("://") {
+            PathStyle::POSIX
+        } else {
+            PathStyle::WINDOWS
+        };
+        self.push_path_str_with_style(base, raw, style)
     }
 
     /// Materialize the reconstructed path string using an explicit [`PathStyle`] (`out` cleared first).
