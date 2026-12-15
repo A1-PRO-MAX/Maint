@@ -11,6 +11,7 @@ on:
       - 'crates/maint-governance-core/**'
       - 'crates/maint-governance/**'
       - 'crates/mcp-kernel-wire/**'
+      - 'crates/maint-rustos-abi/**'
       - 'crates/maint-protocol/**'
       - 'crates/maint-sessions/**'
       - 'crates/maint-posix/**'
@@ -31,6 +32,7 @@ on:
       - 'crates/maint-governance-core/**'
       - 'crates/maint-governance/**'
       - 'crates/mcp-kernel-wire/**'
+      - 'crates/maint-rustos-abi/**'
       - 'crates/maint-protocol/**'
       - 'crates/maint-sessions/**'
       - 'crates/maint-posix/**'
@@ -96,6 +98,9 @@ jobs:
           cargo +nightly miri test --locked -p maint-formal-proofs --test formal_properties_dst dst_lkg_ring_and_atomic_json_200_seeds
           cargo +nightly miri test --locked -p maint-protocol --test migrated_unit_tests mcp_contract_
           cargo +nightly miri test --locked -p maint-formal-proofs --test formal_properties_dst formal_kernel_wire_and_dedup_bounds_smoke
+          MIRIFLAGS="-Zmiri-disable-isolation -Zmiri-tree-borrows" cargo +nightly miri test --locked -p maint-formal-proofs --test formal_properties_dst miri_spsc_ring_cursor_wraparound_and_limited_writer_invariants
+          MIRIFLAGS="-Zmiri-disable-isolation -Zmiri-tree-borrows" cargo +nightly miri test --locked -p maint-formal-proofs --test formal_properties_dst dst_rolling_store_compact_and_crash_recovery_200_seeds
+          MIRIFLAGS="-Zmiri-disable-isolation -Zmiri-tree-borrows" cargo +nightly miri test --locked -p maint-formal-proofs --test formal_properties_dst dst_plan9_kernel_router_cap_ns_idempotency_200_seeds
 
   kani-bounded-model-checking:
     name: Kani Proofs (${{ matrix.shard }})

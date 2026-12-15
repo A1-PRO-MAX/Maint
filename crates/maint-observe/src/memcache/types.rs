@@ -104,16 +104,17 @@ impl TrendFlags {
     }
 }
 
-/// Zero-heap 20-byte inline UTC ISO-8601 timestamp (`YYYY-MM-DDTHH:MM:SSZ`).
+/// Zero-heap 13-byte inline UTC hour key (`YYYY-MM-DDTHH`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct IsoZ20([u8; 20]);
+pub(crate) struct IsoHour13([u8; 13]);
 
-impl IsoZ20 {
+impl IsoHour13 {
+    #[cfg(any(feature = "telemetry-digest", feature = "memcache-report"))]
     #[inline]
     pub(crate) fn from_iso_z(s: &str) -> Self {
-        let mut buf = *b"1970-01-01T00:00:00Z";
+        let mut buf = *b"1970-01-01T00";
         let bytes = s.as_bytes();
-        let n = bytes.len().min(20);
+        let n = bytes.len().min(13);
         buf[..n].copy_from_slice(&bytes[..n]);
         Self(buf)
     }
@@ -121,7 +122,41 @@ impl IsoZ20 {
     #[cfg(feature = "memcache-report")]
     #[inline]
     pub(crate) fn as_str(&self) -> &str {
-        std::str::from_utf8(&self.0).unwrap_or("1970-01-01T00:00:00Z")
+        std::str::from_utf8(&self.0).unwrap_or("1970-01-01T00")
+    }
+}
+
+/// Compact interned string pool for recurring process/family driver names in `runtime-trend.jsonl`.
+#[cfg(any(feature = "telemetry-digest", feature = "memcache-report"))]
+// ALLOW_REASON: interner methods are exercised under memcache-report while telemetry-digest shares TrendPt.
+#[cfg_attr(not(feature = "memcache-report"), allow(dead_code))]
+#[derive(Debug, Default)]
+pub(crate) struct DriverNameInterner {
+    names: Vec<Box<str>>,
+    index: maint_core::FastHashMap<Box<str>, u16>,
+}
+
+#[cfg(any(feature = "telemetry-digest", feature = "memcache-report"))]
+// ALLOW_REASON: interner methods are exercised under memcache-report while telemetry-digest shares TrendPt.
+#[cfg_attr(not(feature = "memcache-report"), allow(dead_code))]
+impl DriverNameInterner {
+    pub(crate) fn intern(&mut self, name: &str) -> u16 {
+        if let Some(&id) = self.index.get(name) {
+            return id;
+        }
+        let id = u16::try_from(self.names.len()).unwrap_or(u16::MAX);
+        if id == u16::MAX {
+            return u16::MAX;
+        }
+        let owned: Box<str> = Box::from(name);
+        self.names.push(owned.clone());
+        self.index.insert(owned, id);
+        id
+    }
+
+    #[inline]
+    pub(crate) fn resolve(&self, id: u16) -> Option<&str> {
+        self.names.get(usize::from(id)).map(Box::as_ref)
     }
 }
 
@@ -131,9 +166,6 @@ impl IsoZ20 {
 #[doc(hidden)]
 pub struct TrendPt {
     pub(crate) regime: std::borrow::Cow<'static, str>,
-    pub(crate) ts: IsoZ20,
-    pub(crate) top3: Box<[Box<str>]>,
-    pub(crate) top_fam3: Box<[Box<str>]>,
     pub(crate) dt: UtcTimestamp,
     pub(crate) used_gb: f32,
     pub(crate) commit_pct: f32,
@@ -147,6 +179,13 @@ pub struct TrendPt {
     pub(crate) copy_boot_pct: OptF32,
     pub(crate) soft_hit_pct: OptF32,
     pub(crate) soft_boot_pct: OptF32,
+    pub(crate) top3_mb: [f32; 3],
+    pub(crate) top_fam3_mb: [f32; 3],
+    pub(crate) top3_ids: [u16; 3],
+    pub(crate) top_fam3_ids: [u16; 3],
+    pub(crate) ts: IsoHour13,
+    pub(crate) top3_len: u8,
+    pub(crate) top_fam3_len: u8,
     pub(crate) flags: TrendFlags,
 }
 

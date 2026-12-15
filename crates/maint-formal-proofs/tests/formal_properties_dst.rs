@@ -713,3 +713,283 @@ fn formal_kernel_wire_and_dedup_bounds_smoke() {
     assert_eq!(bounds[8], 1);
     assert_eq!(bounds[256], 1);
 }
+
+#[test]
+fn miri_spsc_ring_cursor_wraparound_and_limited_writer_invariants() {
+    use maint_primitives::ring_cursor::SpscCursorModel;
+    use maint_protocol::LimitedStringWriter;
+
+    let mut cursor = SpscCursorModel::<8>::from_raw(usize::MAX - 3, usize::MAX - 3);
+    let mut seq = Vec::new();
+    for i in 0..8usize {
+        assert_eq!(
+            cursor.try_push_slot(),
+            Some((usize::MAX - 3).wrapping_add(i) & 7)
+        );
+        seq.push(i);
+    }
+    assert_eq!(cursor.try_push_slot(), None);
+    for i in seq {
+        assert_eq!(
+            cursor.try_pop_slot(),
+            Some((usize::MAX - 3).wrapping_add(i) & 7)
+        );
+    }
+    assert!(cursor.is_empty());
+
+    for max_b in 0..=16usize {
+        let mut w = LimitedStringWriter::new(max_b);
+        let sample = "RustOS🦀中文ASCII";
+        let fit = w.push_str_bounded(sample);
+        assert!(w.as_str().len() <= max_b);
+        assert!(std::str::from_utf8(w.as_str().as_bytes()).is_ok());
+        assert_eq!(fit, sample.len() <= max_b);
+        assert!(sample.starts_with(w.as_str()));
+    }
+}
+
+#[test]
+fn dst_rolling_store_compact_and_crash_recovery_200_seeds() {
+    #[cfg(miri)]
+    const MAX_SEEDS: u64 = 8;
+    #[cfg(not(miri))]
+    const MAX_SEEDS: u64 = 200;
+
+    for seed in 0..MAX_SEEDS {
+        let mut rng = SplitMix64::new(0xD570_0001 ^ seed.wrapping_mul(0x9E37_79B9));
+        let max_prev = 1 + rng.gen_range(12);
+        let line_count = rng.gen_range(32);
+        let mut buf = Vec::new();
+        if rng.gen_range(3) == 0 {
+            buf.extend_from_slice(b"\xEF\xBB\xBF");
+        }
+        for i in 0..line_count {
+            let row = format!("{{\"seq\":{i},\"tag\":\"{}\"}}", rng.gen_alnum(6));
+            buf.extend_from_slice(row.as_bytes());
+            if i + 1 < line_count || rng.gen_range(2) == 0 {
+                buf.push(b'\n');
+            }
+        }
+        let (tail, kept) = maint_core::store::compact_tail_slice(&buf, max_prev);
+        let expected_kept = line_count.min(max_prev);
+        assert_eq!(kept, expected_kept, "seed={seed}");
+        assert!(tail.len() <= buf.len(), "seed={seed}");
+        if expected_kept > 0 {
+            let text = std::str::from_utf8(tail).unwrap_or("");
+            let last_expected = format!("\"seq\":{}", line_count - 1);
+            assert!(text.contains(&last_expected), "seed={seed} lost latest row");
+            assert_eq!(text.lines().count(), expected_kept, "seed={seed}");
+        }
+    }
+}
+
+#[test]
+fn dst_mded06_bitflip_and_truncation_200_seeds() {
+    use maint_remediate::dedup::{EdgeCacheRecord, parse_mded06_edge_cache, save_edge_cache};
+
+    #[cfg(miri)]
+    const MAX_SEEDS: u64 = 8;
+    #[cfg(not(miri))]
+    const MAX_SEEDS: u64 = 200;
+
+    let Ok(td) = tempfile::tempdir() else { return };
+    let recs: Vec<EdgeCacheRecord> = (0u8..8)
+        .map(|i| EdgeCacheRecord {
+            path_hash128: [i, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, i],
+            len: u64::from(i) * 4096 + 128,
+            mtime_ft: 1000 + i64::from(i),
+            edge_blake3: [i.wrapping_add(0x11); 32],
+        })
+        .collect();
+    let live_keys: maint_core::FastHashSet<[u8; 16]> =
+        recs.iter().map(|r| r.path_hash128).collect();
+    save_edge_cache(Some(td.path()), Vec::new(), recs.clone(), &live_keys);
+    let cache_path = td
+        .path()
+        .join(maint_core::config::catalog::FILE_DEDUP_EDGE_CACHE_BLAKE3_BIN);
+    let Ok(valid_bytes) = std::fs::read(&cache_path) else {
+        return;
+    };
+    let clean = parse_mded06_edge_cache(&valid_bytes);
+    assert_eq!(clean.records.len(), recs.len());
+
+    for seed in 0..MAX_SEEDS {
+        let mut rng = SplitMix64::new(0xD570_0002 ^ seed.wrapping_mul(0xBF58_476D));
+        let mut mutated = valid_bytes.clone();
+        if rng.gen_range(2) == 0 {
+            // Single-bit flip anywhere in header, payload, or CRC32C trailer.
+            let byte_idx = rng.gen_range(mutated.len());
+            let bit = 1u8 << (rng.gen_range(8) as u8);
+            mutated[byte_idx] ^= bit;
+        } else {
+            // Power-loss truncation at arbitrary byte offset.
+            let cut = rng.gen_range(mutated.len());
+            mutated.truncate(cut);
+        }
+        let recovered = parse_mded06_edge_cache(&mutated);
+        assert!(
+            recovered.records.is_empty(),
+            "seed={seed}: corrupted/truncated MDED06 MUST fail closed to empty index"
+        );
+    }
+}
+
+#[test]
+fn dst_plan9_kernel_router_cap_ns_idempotency_200_seeds() {
+    use maint_governance_core::{
+        ApprovalFlags, BlastRadiusBudget, ExposureTier, IdempotencyLedger, IdempotencyLookup,
+        KernelGovernancePdp, KernelPolicyDenial, KernelPolicyPort, KernelRequest,
+        MemoryGovernanceLedger, OcapRequestMeta, PrincipalContext, PrincipalKind, StaticClock,
+    };
+    use maint_rustos_abi::CAP_KIND_FID_9P;
+    use mcp_kernel_wire::{
+        CAP_RIGHT_ALL, CAP_RIGHT_READ, CapTable, ForkNamespaceMode, MountBinding, MountFlags,
+        MountOrder, NamespaceMountTable,
+    };
+
+    struct SimPolicy;
+    impl KernelPolicyPort for SimPolicy {
+        fn policy_fingerprint(&self) -> String {
+            "dst-plan9-policy".to_owned()
+        }
+        fn require_mutation_safelist(&self) -> Result<(), KernelPolicyDenial> {
+            Ok(())
+        }
+        fn check_target_allowed(
+            &self,
+            uri: &str,
+            _destructive: bool,
+        ) -> Result<(), KernelPolicyDenial> {
+            if uri.starts_with("kern.vfs://boot") {
+                Err(KernelPolicyDenial::ProtectedTarget {
+                    uri: uri.to_owned(),
+                })
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    #[cfg(miri)]
+    const MAX_SEEDS: u64 = 8;
+    #[cfg(not(miri))]
+    const MAX_SEEDS: u64 = 200;
+
+    for seed in 0..MAX_SEEDS {
+        let mut rng = SplitMix64::new(0xD570_0003 ^ seed.wrapping_mul(0x94D0_49BB));
+        let mut clock = StaticClock(1_796_800_000 + (seed as i64) * 60);
+        let ledger = MemoryGovernanceLedger::new();
+        let mut idem = IdempotencyLedger::with_capacity(16);
+        let mut caps = CapTable::with_capacity(8);
+        let mut ns = NamespaceMountTable::new_restricted();
+        let _ = ns.bind(MountBinding {
+            mount_prefix: "kern.proc://self".to_owned(),
+            provider_domain: "kern.proc".to_owned(),
+            target_root: "/self".to_owned(),
+            order: MountOrder::Replace,
+            flags: MountFlags::ALL,
+            cap_id: None,
+        });
+
+        let root_cap = caps
+            .mint_root(
+                0x1000,
+                64,
+                CAP_RIGHT_ALL,
+                1,
+                1,
+                CAP_KIND_FID_9P,
+                "application/json",
+            )
+            .ok();
+        let child_cap = root_cap
+            .as_ref()
+            .and_then(|r| caps.walk(r, CAP_RIGHT_READ, None).ok());
+
+        let child_ns = ns.rfork(&ForkNamespaceMode::CloneAttenuated {
+            allowed_prefixes: vec!["kern.proc://self".to_owned()],
+            max_flags: MountFlags::READ,
+        });
+        assert!(
+            child_ns
+                .resolve("kern.proc://self/ctl", MountFlags::WRITE_CTL)
+                .is_err()
+        );
+
+        let uri = if rng.gen_range(4) == 0 {
+            "kern.vfs://boot/kernel.elf".to_owned()
+        } else {
+            "kern.proc://self/ctl".to_owned()
+        };
+        let principal = PrincipalContext {
+            principal_id: format!("agent:dst-{seed}"),
+            kind: PrincipalKind::AiAgentMcp,
+            session_id: Some(format!("sess-{seed}")),
+            delegation_depth: 0,
+            delegated_from: None,
+        };
+        let op_id = format!("op-{seed}");
+        let req = KernelRequest {
+            decision_id: "dec",
+            op_id: &op_id,
+            trace_id: "tr",
+            action_name: "proc.ctl",
+            required_tier: ExposureTier::T1Reversible,
+            session_max_tier: ExposureTier::T2Elevated,
+            req_flags: ApprovalFlags {
+                dry_run: false,
+                approve: true,
+            },
+            session_flags: ApprovalFlags {
+                dry_run: false,
+                approve: true,
+            },
+            target_uris: std::slice::from_ref(&uri),
+            destructive: false,
+            requires_safelist: true,
+        };
+        let meta = OcapRequestMeta {
+            principal,
+            budget: BlastRadiusBudget::zero_pty_bounded(2, 4096, 2),
+            args_sha256: Some("sha-fixed"),
+            precondition_etag: None,
+            actual_etag: None,
+            estimated_bytes: 128,
+            permit_ttl_secs: Some(15),
+        };
+        let auth = KernelGovernancePdp::authorize(&SimPolicy, &ledger, &clock, &req, &meta);
+        if uri.starts_with("kern.vfs://boot") {
+            assert!(auth.is_err(), "seed={seed}: protected URI must deny");
+        } else if let Ok(permit) = auth {
+            // Simulate clock drift past expiry on half the seeds.
+            if rng.gen_range(2) == 0 {
+                clock.0 += 30;
+                assert!(
+                    permit
+                        .consume_for_execution("proc.ctl", Some("sha-fixed"), Some(&uri), &clock)
+                        .is_err(),
+                    "seed={seed}: expired permit must fail closed"
+                );
+            } else if let Ok(receipt) =
+                permit.consume_for_execution("proc.ctl", Some("sha-fixed"), Some(&uri), &clock)
+            {
+                idem.record(op_id.clone(), "sha-fixed".to_owned(), receipt.clone());
+                assert_eq!(
+                    idem.lookup(&op_id, "sha-fixed"),
+                    IdempotencyLookup::Replay(receipt)
+                );
+                assert!(matches!(
+                    idem.lookup(&op_id, "sha-tampered"),
+                    IdempotencyLookup::Conflict { .. }
+                ));
+            }
+        }
+
+        if let (Some(r), Some(c)) = (root_cap, child_cap) {
+            assert_eq!(caps.clunk(r.id), Ok(2));
+            assert!(caps.validate(&c, CAP_RIGHT_READ).is_err());
+        }
+        // Ledger SHA-256 chain MUST remain 100% intact across all interleaved operations.
+        assert!(ledger.verify_chain());
+    }
+}

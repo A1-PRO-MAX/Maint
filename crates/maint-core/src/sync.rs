@@ -222,7 +222,12 @@ static ATOMIC_WRITE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::Atomi
 
 /// Atomic binary file write via same-directory unique staging file (`pid + seq`) + flush + `sync_data` + rename.
 pub fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
-    write_atomic_bytes_impl(path, bytes, true)
+    write_atomic_slices_impl(path, &[bytes], true)
+}
+
+/// Atomic vectored binary file write from multiple slices without allocating an intermediate copy buffer.
+pub fn write_atomic_slices(path: &Path, slices: &[&[u8]]) -> Result<()> {
+    write_atomic_slices_impl(path, slices, true)
 }
 
 /// Atomic binary file write via temp-file + flush + rename without `sync_data` (`fsync`).
@@ -230,10 +235,10 @@ pub fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
 /// Use ONLY for derived/regenerable view artifacts whose source of truth is already persisted
 /// durably (e.g., SQLite-backed markdown/JSON summaries); crash-critical state must use [`write_atomic_bytes`].
 pub fn write_atomic_bytes_no_sync(path: &Path, bytes: &[u8]) -> Result<()> {
-    write_atomic_bytes_impl(path, bytes, false)
+    write_atomic_slices_impl(path, &[bytes], false)
 }
 
-fn write_atomic_bytes_impl(path: &Path, bytes: &[u8], durable_sync: bool) -> Result<()> {
+fn write_atomic_slices_impl(path: &Path, slices: &[&[u8]], durable_sync: bool) -> Result<()> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
         && !parent.exists()
@@ -257,7 +262,11 @@ fn write_atomic_bytes_impl(path: &Path, bytes: &[u8], durable_sync: bool) -> Res
             .write(true)
             .truncate(true)
             .open(&tmp_path)?;
-        f.write_all(bytes)?;
+        for slice in slices {
+            if !slice.is_empty() {
+                f.write_all(slice)?;
+            }
+        }
         f.flush()?;
         if durable_sync {
             f.sync_data()?;
@@ -356,7 +365,8 @@ pub fn sweep_stale_sync_artifacts_in(dir: &Path, max_age: Duration) -> usize {
     removed
 }
 
-/// Best-effort cleanup of stale `*.old-sync` (immediate) and `*.tmp-sync` (>= 60s) in `<exe_dir>`.
+/// Best-effort cleanup of stale `*.old-sync` (immediate) and `*.tmp-sync` (>= 60s) in `<exe_dir>`
+/// and `<main_dir>\.deploy-backup\purgatory` (when `<exe_dir>` lives under `<main_dir>\bin`).
 #[must_use]
 pub fn sweep_stale_sync_artifacts() -> usize {
     let Ok(exe) = std::env::current_exe() else {
@@ -365,7 +375,21 @@ pub fn sweep_stale_sync_artifacts() -> usize {
     let Some(dir) = exe.parent() else {
         return 0;
     };
-    sweep_stale_sync_artifacts_in(dir, Duration::from_secs(60))
+    let mut removed = sweep_stale_sync_artifacts_in(dir, Duration::from_secs(60));
+    if let Some(home) = dir.parent() {
+        removed += sweep_deploy_backup_purgatory(home);
+    }
+    removed
+}
+
+/// Best-effort cleanup of unlocked `*.old-sync` and stale `*.tmp-sync` files inside `<main_dir>\.deploy-backup\purgatory`.
+#[must_use]
+pub fn sweep_deploy_backup_purgatory(main_dir: &Path) -> usize {
+    let purgatory = main_dir.join(crate::config::catalog::REL_PURGATORY_BACKUP);
+    if !purgatory.is_dir() {
+        return 0;
+    }
+    sweep_stale_sync_artifacts_in(&purgatory, Duration::from_secs(60))
 }
 
 /// Convert an ASCII camelCase key into canonical `snake_case`.

@@ -459,7 +459,7 @@ impl Default for DeployPipelineCfg {
             uac_timeout_sec: crate::config::catalog::DEFAULT_UAC_BATCH_TIMEOUT_SEC as u32,
             use_shadow_uac_worker: true,
             auto_rollback_on_verify_fail: true,
-            rollback_keep_generations: 2,
+            rollback_keep_generations: 1,
             skip_daemon_restart_on_config_only: true,
             daemon_stop_wait_ms: 5000,
             daemon_stop_poll_ms: 150,

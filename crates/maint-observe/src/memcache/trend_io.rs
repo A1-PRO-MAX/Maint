@@ -1,6 +1,6 @@
 use super::types::TrendSaveResult;
 #[cfg(any(feature = "telemetry-digest", feature = "memcache-report"))]
-use super::types::{McThresholds, OptF32, TrendFlags, TrendPt};
+use super::types::{DriverNameInterner, McThresholds, OptF32, TrendFlags, TrendPt};
 #[cfg(any(feature = "telemetry-digest", feature = "memcache-report"))]
 use crate::shared::{val_bool, val_f64, val_str, val_str_arr};
 #[cfg(feature = "memcache-report")]
@@ -102,6 +102,56 @@ where
 }
 
 #[cfg(any(feature = "telemetry-digest", feature = "memcache-report"))]
+struct InlineStr3<'a> {
+    items: [std::borrow::Cow<'a, str>; 3],
+    len: usize,
+}
+
+#[cfg(any(feature = "telemetry-digest", feature = "memcache-report"))]
+impl Default for InlineStr3<'_> {
+    fn default() -> Self {
+        Self {
+            items: [
+                std::borrow::Cow::Borrowed(""),
+                std::borrow::Cow::Borrowed(""),
+                std::borrow::Cow::Borrowed(""),
+            ],
+            len: 0,
+        }
+    }
+}
+
+#[cfg(any(feature = "telemetry-digest", feature = "memcache-report"))]
+impl<'de: 'a, 'a> Deserialize<'de> for InlineStr3<'a> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        struct SeqVisitor;
+        impl<'de> serde::de::Visitor<'de> for SeqVisitor {
+            type Value = InlineStr3<'de>;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a sequence of up to 3 driver strings")
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> std::result::Result<Self::Value, A::Error> {
+                let mut out = InlineStr3::default();
+                while let Some(s) = seq.next_element::<std::borrow::Cow<'de, str>>()? {
+                    if out.len < 3 {
+                        out.items[out.len] = s;
+                        out.len += 1;
+                    }
+                }
+                Ok(out)
+            }
+            fn visit_unit<E: serde::de::Error>(self) -> std::result::Result<Self::Value, E> {
+                Ok(InlineStr3::default())
+            }
+        }
+        deserializer.deserialize_any(SeqVisitor)
+    }
+}
+
+#[cfg(any(feature = "telemetry-digest", feature = "memcache-report"))]
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RawTrendLine<'a> {
@@ -140,9 +190,9 @@ struct RawTrendLine<'a> {
     #[serde(borrow, default)]
     regime: Option<std::borrow::Cow<'a, str>>,
     #[serde(borrow, default)]
-    top3: Option<Vec<std::borrow::Cow<'a, str>>>,
+    top3: InlineStr3<'a>,
     #[serde(borrow, default)]
-    top_fam3: Option<Vec<std::borrow::Cow<'a, str>>>,
+    top_fam3: InlineStr3<'a>,
 }
 
 #[cfg(any(feature = "telemetry-digest", feature = "memcache-report"))]
@@ -208,6 +258,24 @@ pub(crate) fn for_each_trend_pt_windowed(
     include_drivers: bool,
     mut on_pt: impl FnMut(TrendPt),
 ) {
+    let mut dummy_interner = DriverNameInterner::default();
+    for_each_trend_pt_windowed_with_interner(
+        path,
+        cfg,
+        cutoff_utc,
+        include_drivers.then_some(&mut dummy_interner),
+        &mut on_pt,
+    );
+}
+
+#[cfg(any(feature = "telemetry-digest", feature = "memcache-report"))]
+fn for_each_trend_pt_windowed_with_interner(
+    path: &Path,
+    cfg: &McThresholds,
+    cutoff_utc: Option<UtcTimestamp>,
+    mut interner: Option<&mut DriverNameInterner>,
+    on_pt: &mut dyn FnMut(TrendPt),
+) {
     let Ok(f) = File::open(path) else {
         return;
     };
@@ -220,7 +288,7 @@ pub(crate) fn for_each_trend_pt_windowed(
             return;
         }
         if let Ok(parsed) = maint_core::from_json_bytes::<RawTrendLine<'_>>(raw) {
-            if let Some(pt) = build_trend_pt_from_raw(parsed, cfg, include_drivers)
+            if let Some(pt) = build_trend_pt_from_raw(parsed, cfg, interner.as_deref_mut())
                 && cutoff_utc.is_none_or(|c| pt.dt >= c)
             {
                 on_pt(pt);
@@ -228,7 +296,7 @@ pub(crate) fn for_each_trend_pt_windowed(
             return;
         }
         if let Ok(v) = maint_core::from_json_bytes::<Value>(raw)
-            && let Some(pt) = parse_trend_row(&v, cfg)
+            && let Some(pt) = parse_trend_row_with_interner(&v, cfg, interner.as_deref_mut())
             && cutoff_utc.is_none_or(|c| pt.dt >= c)
         {
             on_pt(pt);
@@ -236,26 +304,33 @@ pub(crate) fn for_each_trend_pt_windowed(
     });
 }
 
-/// Stream-read and parse `runtime-trend.jsonl` with optional UTC cutoff pre-filter before full JSON deserialization.
+/// Stream-read and parse `runtime-trend.jsonl` with interned driver names and optional UTC cutoff pre-filter.
 #[cfg(feature = "memcache-report")]
 #[must_use]
-pub(crate) fn read_trend_pts_windowed(
+pub(crate) fn read_trend_pts_windowed_interned(
     path: &Path,
     cfg: &McThresholds,
     cutoff_utc: Option<UtcTimestamp>,
+    interner: &mut DriverNameInterner,
 ) -> Vec<TrendPt> {
     let cap_hint =
         std::fs::metadata(path).map_or(256, |m| (m.len() / 220).clamp(16, 4096) as usize);
     let mut out = Vec::with_capacity(cap_hint);
-    for_each_trend_pt_windowed(path, cfg, cutoff_utc, true, |pt| out.push(pt));
+    for_each_trend_pt_windowed_with_interner(path, cfg, cutoff_utc, Some(interner), &mut |pt| {
+        out.push(pt)
+    });
     out
 }
 
-/// Stream-read and parse `runtime-trend.jsonl` directly into typed `TrendPt` rows, prefiltering non-trend lines with SIMD `memchr::memmem`.
+/// Stream-read and parse `runtime-trend.jsonl` directly into typed `TrendPt` rows with interned drivers.
 #[must_use]
 #[cfg(feature = "memcache-report")]
-pub(crate) fn read_trend_pts_fast(path: &Path, cfg: &McThresholds) -> Vec<TrendPt> {
-    read_trend_pts_windowed(path, cfg, None)
+pub(crate) fn read_trend_pts_fast_interned(
+    path: &Path,
+    cfg: &McThresholds,
+    interner: &mut DriverNameInterner,
+) -> Vec<TrendPt> {
+    read_trend_pts_windowed_interned(path, cfg, None, interner)
 }
 
 #[cfg(any(feature = "telemetry-digest", feature = "memcache-report"))]
@@ -363,10 +438,63 @@ fn classify_trend_pt(inp: &TrendClassInput<'_>, cfg: &McThresholds) -> TrendClas
 }
 
 #[cfg(any(feature = "telemetry-digest", feature = "memcache-report"))]
+fn intern_top3_tokens<'a, I>(
+    tokens: I,
+    interner: Option<&mut DriverNameInterner>,
+    is_family: bool,
+) -> ([u16; 3], [f32; 3], u8)
+where
+    I: IntoIterator<Item = &'a str>,
+{
+    let mut ids = [0u16; 3];
+    let mut mbs = [0.0f32; 3];
+    let mut len = 0u8;
+    let Some(pool) = interner else {
+        return (ids, mbs, 0);
+    };
+    for tok in tokens {
+        if len >= 3 {
+            break;
+        }
+        let parsed = if is_family {
+            tok.split_once(':').and_then(|(fam, mb_s)| {
+                (!fam.contains('#'))
+                    .then(|| {
+                        mb_s.trim_end_matches('M')
+                            .parse::<f32>()
+                            .ok()
+                            .map(|mv| (fam, mv))
+                    })
+                    .flatten()
+            })
+        } else {
+            tok.rsplit_once(':').and_then(|(head, mb_s)| {
+                head.split_once('#').and_then(|(fam, _)| {
+                    mb_s.trim_end_matches('M')
+                        .parse::<f32>()
+                        .ok()
+                        .map(|mv| (fam, mv))
+                })
+            })
+        };
+        if let Some((fam, mv)) = parsed {
+            let id = pool.intern(fam);
+            if id != u16::MAX {
+                let idx = usize::from(len);
+                ids[idx] = id;
+                mbs[idx] = mv;
+                len += 1;
+            }
+        }
+    }
+    (ids, mbs, len)
+}
+
+#[cfg(any(feature = "telemetry-digest", feature = "memcache-report"))]
 fn build_trend_pt_from_raw(
     raw: RawTrendLine<'_>,
     cfg: &McThresholds,
-    include_drivers: bool,
+    mut interner: Option<&mut DriverNameInterner>,
 ) -> Option<TrendPt> {
     let ts_raw = raw.ts?;
     let (dt, exact_iso_z) = parse_iso_utc_z_fast(ts_raw.as_ref())?;
@@ -400,35 +528,28 @@ fn build_trend_pt_from_raw(
     );
 
     let ts = if exact_iso_z {
-        super::types::IsoZ20::from_iso_z(ts_raw.as_ref())
+        super::types::IsoHour13::from_iso_z(ts_raw.as_ref())
     } else {
-        super::types::IsoZ20::from_iso_z(&dt.to_iso_z())
+        super::types::IsoHour13::from_iso_z(&dt.to_iso_z())
     };
 
-    let top3: Box<[Box<str>]> = if include_drivers {
-        raw.top3
-            .unwrap_or_default()
-            .into_iter()
-            .map(|c| c.as_ref().into())
-            .collect()
-    } else {
-        Box::new([])
-    };
-    let top_fam3: Box<[Box<str>]> = if include_drivers {
-        raw.top_fam3
-            .unwrap_or_default()
-            .into_iter()
-            .map(|c| c.as_ref().into())
-            .collect()
-    } else {
-        Box::new([])
-    };
+    let (top3_ids, top3_mb, top3_len) = intern_top3_tokens(
+        raw.top3.items[..raw.top3.len]
+            .iter()
+            .map(std::borrow::Cow::as_ref),
+        interner.as_deref_mut(),
+        false,
+    );
+    let (top_fam3_ids, top_fam3_mb, top_fam3_len) = intern_top3_tokens(
+        raw.top_fam3.items[..raw.top_fam3.len]
+            .iter()
+            .map(std::borrow::Cow::as_ref),
+        interner,
+        true,
+    );
 
     Some(TrendPt {
         regime: cls.regime,
-        ts,
-        top3,
-        top_fam3,
         dt,
         used_gb: row_used as f32,
         commit_pct: row_commit as f32,
@@ -442,6 +563,13 @@ fn build_trend_pt_from_raw(
         copy_boot_pct: OptF32::from_opt(raw.copy_boot_pct),
         soft_hit_pct: OptF32::from_opt(soft_h),
         soft_boot_pct: OptF32::from_opt(raw.soft_boot_pct),
+        top3_mb,
+        top_fam3_mb,
+        top3_ids,
+        top_fam3_ids,
+        ts,
+        top3_len,
+        top_fam3_len,
         flags: TrendFlags::from_standby(cls.is_cold_empty, cls.is_sb_squeezed, copy_act)
             .with_copy_heuristics(cls.likely_active_copy, cls.high_ops_copy),
     })
@@ -576,7 +704,11 @@ where
 }
 
 #[cfg(any(feature = "telemetry-digest", feature = "memcache-report"))]
-pub(super) fn parse_trend_row(tr: &Value, cfg: &McThresholds) -> Option<TrendPt> {
+pub(crate) fn parse_trend_row_with_interner(
+    tr: &Value,
+    cfg: &McThresholds,
+    mut interner: Option<&mut DriverNameInterner>,
+) -> Option<TrendPt> {
     let dt = val_str(tr, "ts").and_then(|s| parse_utc_flex(&s))?;
     let row_used = val_f64(tr, "usedGb")?;
     let has_copy_active = tr.get("copyActive").is_some_and(|v| !v.is_null());
@@ -613,17 +745,18 @@ pub(super) fn parse_trend_row(tr: &Value, cfg: &McThresholds) -> Option<TrendPt>
         cfg,
     );
 
+    let top3_vals = val_str_arr(tr, "top3");
+    let top_fam3_vals = val_str_arr(tr, "topFam3");
+    let (top3_ids, top3_mb, top3_len) = intern_top3_tokens(
+        top3_vals.iter().map(String::as_str),
+        interner.as_deref_mut(),
+        false,
+    );
+    let (top_fam3_ids, top_fam3_mb, top_fam3_len) =
+        intern_top3_tokens(top_fam3_vals.iter().map(String::as_str), interner, true);
+
     Some(TrendPt {
         regime: cls.regime,
-        ts: super::types::IsoZ20::from_iso_z(&dt.to_iso_z()),
-        top3: val_str_arr(tr, "top3")
-            .into_iter()
-            .map(String::into_boxed_str)
-            .collect(),
-        top_fam3: val_str_arr(tr, "topFam3")
-            .into_iter()
-            .map(String::into_boxed_str)
-            .collect(),
         dt,
         used_gb: row_used as f32,
         commit_pct: row_commit as f32,
@@ -637,6 +770,13 @@ pub(super) fn parse_trend_row(tr: &Value, cfg: &McThresholds) -> Option<TrendPt>
         copy_boot_pct: OptF32::from_opt(val_f64(tr, "copyBootPct")),
         soft_hit_pct: OptF32::from_opt(soft_h),
         soft_boot_pct: OptF32::from_opt(val_f64(tr, "softBootPct")),
+        top3_mb,
+        top_fam3_mb,
+        top3_ids,
+        top_fam3_ids,
+        ts: super::types::IsoHour13::from_iso_z(&dt.to_iso_z()),
+        top3_len,
+        top_fam3_len,
         flags: TrendFlags::from_standby(cls.is_cold_empty, cls.is_sb_squeezed, copy_act)
             .with_copy_heuristics(cls.likely_active_copy, cls.high_ops_copy),
     })

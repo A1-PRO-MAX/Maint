@@ -18,7 +18,8 @@ required-features = ["full-scanners"]
 workspace = true
 
 [features]
-default = ["sqlite-sessions", "telemetry-digest", "full-scanners", "regex-rules", "memcache-report"]
+default = ["sqlite-sessions", "telemetry-digest", "full-scanners", "regex-rules", "memcache-report", "md-reports"]
+md-reports = []
 rayon-pool = ["dep:rayon"]
 sqlite-sessions = ["maint-core/sqlite", "dep:maint-sessions", "maint-sessions/sqlite-sessions", "rayon-pool"]
 telemetry-digest = []

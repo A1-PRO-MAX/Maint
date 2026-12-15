@@ -1,4 +1,4 @@
-//! Shard 2 Kani symbolic proofs: `maint-governance-core`, `maint-governance`, `mcp-kernel-wire` (11 proofs).
+//! Shard 2 Kani symbolic proofs: `maint-governance-core`, `maint-governance`, `mcp-kernel-wire`, `maint-protocol` (14 proofs).
 
 use maint_core::ExposureTier as HostExposureTier;
 use maint_governance::analyzer::PolicyEffect as HostPolicyEffect;
@@ -259,4 +259,170 @@ fn kani_ring_transport_backpressure_never_exceeds_capacity() {
         overflow,
         Err(KernelWireError::BackpressureFull { .. })
     ));
+}
+
+/// Proof #30: `NonPreemptiveElicitationQueue` capacity bound, `(id, args_sha256, nonce)` binding, single consume.
+#[kani::proof]
+#[kani::unwind(6)]
+fn kani_non_preemptive_elicitation_queue_bounds_and_single_consume() {
+    use mcp_kernel_wire::{
+        ElicitationDecision, ElicitationQueueError, ElicitationState, NonPreemptiveElicitationQueue,
+    };
+
+    let mut q = NonPreemptiveElicitationQueue::with_capacity(1);
+    let sha_byte: u8 = kani::any();
+    let nonce_byte: u8 = kani::any();
+    let probe_sha_byte: u8 = kani::any();
+    let probe_nonce_byte: u8 = kani::any();
+    let sha = [sha_byte; 32];
+    let nonce = [nonce_byte; 16];
+
+    assert!(
+        q.enqueue("e1", "r1", "s1", "proc.ctl", sha, nonce, 100, 30)
+            .is_ok()
+    );
+    assert!(q.pending_count() == 1);
+    assert_eq!(
+        q.enqueue("e2", "r2", "s1", "proc.ctl", sha, nonce, 100, 30),
+        Err(ElicitationQueueError::QueueFull { capacity: 1 })
+    );
+
+    let resp = q.respond(
+        "e1",
+        ElicitationDecision::Accept,
+        [probe_sha_byte; 32],
+        [probe_nonce_byte; 16],
+        105,
+    );
+    if probe_sha_byte != sha_byte {
+        assert_eq!(resp, Err(ElicitationQueueError::ArgsHashMismatch));
+    } else if probe_nonce_byte != nonce_byte {
+        assert_eq!(resp, Err(ElicitationQueueError::NonceMismatch));
+    } else {
+        assert_eq!(resp, Ok(ElicitationState::Accepted));
+        assert!(q.consume_approved("e1", sha, 106).is_ok());
+        assert!(q.consume_approved("e1", sha, 107).is_err());
+    }
+}
+
+/// Proof #33: `KernelPermit::attenuate` depth bound, non-extended expiry, and empty `narrow_uris` never widens parent.
+#[kani::proof]
+#[kani::unwind(6)]
+fn kani_kernel_permit_attenuate_monotonic_and_never_widens() {
+    use maint_governance_core::{
+        KernelGovernancePdp, KernelPolicyDenial, KernelPolicyPort, KernelRequest,
+        MemoryGovernanceLedger, OcapRequestMeta, PrincipalContext, PrincipalKind, StaticClock,
+    };
+
+    struct AllowAllPolicy;
+    impl KernelPolicyPort for AllowAllPolicy {
+        fn policy_fingerprint(&self) -> String {
+            String::from("fp")
+        }
+        fn require_mutation_safelist(&self) -> Result<(), KernelPolicyDenial> {
+            Ok(())
+        }
+        fn check_target_allowed(
+            &self,
+            _uri: &str,
+            _destructive: bool,
+        ) -> Result<(), KernelPolicyDenial> {
+            Ok(())
+        }
+    }
+
+    let clock = StaticClock(1000);
+    let ledger = MemoryGovernanceLedger::new();
+    let policy = AllowAllPolicy;
+    let uri = String::from("kern.proc://self/ctl");
+    let principal = PrincipalContext {
+        principal_id: String::from("agent:root"),
+        kind: PrincipalKind::AiAgentMcp,
+        session_id: Some(String::from("sess-root")),
+        delegation_depth: 0,
+        delegated_from: None,
+    };
+    let req = KernelRequest {
+        decision_id: "d1",
+        op_id: "op1",
+        trace_id: "tr1",
+        action_name: "proc.ctl",
+        required_tier: ExposureTier::T1Reversible,
+        session_max_tier: ExposureTier::T2Elevated,
+        req_flags: ApprovalFlags {
+            dry_run: false,
+            approve: true,
+        },
+        session_flags: ApprovalFlags {
+            dry_run: false,
+            approve: true,
+        },
+        target_uris: core::slice::from_ref(&uri),
+        destructive: false,
+        requires_safelist: true,
+    };
+    let meta = OcapRequestMeta {
+        principal,
+        budget: BlastRadiusBudget::zero_pty_bounded(2, 1024, 2),
+        args_sha256: None,
+        precondition_etag: None,
+        actual_etag: None,
+        estimated_bytes: 64,
+        permit_ttl_secs: Some(60),
+    };
+
+    let try_empty: bool = kani::any();
+    let child_ttl: i64 = kani::any();
+    kani::assume((1..=120).contains(&child_ttl));
+
+    if let Ok(permit) = KernelGovernancePdp::authorize(&policy, &ledger, &clock, &req, &meta) {
+        let parent_exp = permit.expires_at_epoch_secs();
+        let narrow: &[String] = if try_empty {
+            &[]
+        } else {
+            core::slice::from_ref(&uri)
+        };
+        let res = permit.attenuate(
+            narrow,
+            BlastRadiusBudget::zero_pty_bounded(1, 512, 1),
+            child_ttl,
+            "agent:sub",
+            &clock,
+        );
+        if try_empty {
+            // Empty `narrow_uris` MUST NEVER widen a non-empty parent URI restriction.
+            assert!(res.is_err());
+        } else if let Ok(child) = res {
+            assert!(child.principal().delegation_depth == 1);
+            assert!(child.expires_at_epoch_secs() <= parent_exp);
+            assert!(child.authorized_uris().len() == 1);
+        }
+    }
+}
+
+/// Proof #35: `LimitedStringWriter` never exceeds `max_bytes` and never splits multi-byte UTF-8 codepoints.
+#[kani::proof]
+#[kani::unwind(12)]
+fn kani_limited_string_writer_bounds_and_utf8_boundary() {
+    use maint_protocol::LimitedStringWriter;
+
+    let max_bytes: usize = kani::any();
+    kani::assume(max_bytes <= 10);
+    let pick: u8 = kani::any();
+    kani::assume(pick < 4);
+    let sample = match pick {
+        0 => "abcdef",
+        1 => "aéé",
+        2 => "中文测",
+        _ => "a🦀b",
+    };
+
+    let mut w = LimitedStringWriter::new(max_bytes);
+    let fit = w.push_str_bounded(sample);
+    let out = w.as_str();
+    assert!(out.len() <= max_bytes);
+    assert!(core::str::from_utf8(out.as_bytes()).is_ok());
+    assert!(fit == (sample.len() <= max_bytes));
+    assert!(w.is_overflowed() == (sample.len() > max_bytes));
+    assert!(sample.starts_with(out));
 }

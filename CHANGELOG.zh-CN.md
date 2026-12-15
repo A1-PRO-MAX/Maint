@@ -6,6 +6,26 @@
 
 ## [Unreleased]
 
+## [3.20.0] - 2026-12-15
+
+### 8 大 DOD 堆分配探底优化、23 项磁盘全域治理与 35 项 Kani 形式化证明矩阵
+- **8 大 DOD 堆分配与零拷贝热路径重构**：
+  - `maint-observe/src/scan_zones.rs`：恢复 `select_interleaved_zones_with_dirty` 零分配 `[ScanZone; 4]` 快路径与 `eq_ignore_ascii_case` 查表，消除每次探针 ~65 次无效 `String`/`Vec` 分配并彻底清零 `scan_zone_select_interleaved` 基准告警。
+  - `maint-sessions/src/catalog/mod.rs`：`load_parse_cache_lru` 改用预分配 `FastHashMap::with_capacity_and_hasher` 与零拷贝 `row.get_ref(1)?.as_str()?` SQLite 列借用解码。
+  - `maint-protocol/src/mcp_contract/envelope.rs`：新增 UTF-8 字符边界安全的 `LimitedStringWriter` 与 `try_to_json_string_bounded`，MCP 载荷超限时即刻熔断序列化，并优化 `format_mcp_tool_call_ok` 为预分配 `Map::with_capacity` 直构。
+  - `maint-observe/src/gc/analytics.rs`：将全量 `Vec<GcLedgerEvent>` 物化重构为流式借用 `RawGcLedgerLine<'a>`、定长 4 槽 `TraceSlots4`、`get_mut` 热键优先查找与有界 `recent_limit` 跟踪。
+  - `maint-observe/src/memcache/{types,trend_io,analytics,series}.rs`：新增 `DriverNameInterner` 进程族名驻留池 + SoA `[u16; 3]`/`[f32; 3]` 驱动数组 + 13 字节 `IsoHour13`（严守 `size_of::<TrendPt>() <= 144 B` 且单行零堆分配），并将 24h 循环内 4 个临时容器外提复用。
+  - `maint-observe/src/telemetry_digest/{report,wire_standards}.rs`：`DIGEST_REPORT_CACHE` 升级为 `Arc<BuiltTelemetryDigest>`，非写盘跳过 Markdown 渲染并新增 `md-reports` 特性（`maintd-user.exe` 默认剥离），以单趟 `write_escaped_label` 与 `write_om_header` 替代 3 次 `.replace()` 及重复模板代码。
+  - `maint-sessions/src/core/redact.rs`：`compact_dialogue_turns` 改用 `prefix_chars_slice` UTF-8 原位切片、`Box::from(&str)` 与 `into_iter()` 按位移动保留项，消除整轮 `CompactTurn` 深拷贝。
+  - `maint-core/src/{store,sync}.rs` 与 `crates/maint-data/src/boot_snapshots.rs`：抽离纯函数 `compact_tail_slice` 与零拷贝向量化原子写 `write_atomic_slices`（消除 350 KB 压缩拷贝缓冲），冷路径换行计数超阈即停，并用零 DOM 自定义 `Deserialize`/`Serialize` 替代 `BootSnapshotRow` 的 `#[serde(flatten)]`。
+- **23 项 `DATASET_CATALOG` 全域磁盘治理与安全 FIFO 淘汰状态机（`maint-data`、`maint-remediate`、`maint-core`）**：
+  - 修正 `sqlite.usage_ledger` 与 `sqlite.sessions_catalog` 通配符为 `"*.sqlite*"`（将 `-wal`/`-shm` 计入预算审计），将 `DATASET_CATALOG` 由 14 项扩展至 **23 项**（完整纳管 `runtime-trend`、`gc-ledger`、`resource-spikes`、`digest-history`、`sessions/archives`、`sessions/distilled`、`backups`、`plans` 与 `.deploy-backup`）。
+  - 新增 `QUARANTINE_ROLLBACK_PROTECT_SECS = 1800`（无条件守护 30 分钟活跃回滚窗）与最老优先 FIFO 预算淘汰状态机（`plan_quarantine_fifo_eviction` + `purge_expired_plan_quarantines_with_policy` 强制经 `GovernancePermit` 执行，超预算时回落至 `<= 80%` 预算）。
+  - 增补 `analytics/sessions/` 目录 `.migrated.bak` 清理扫描、`sweep_stale_sync_artifacts` 自动清扫 `.deploy-backup/purgatory/*.old-sync`，并将默认 `rollback_keep_generations` 收紧为 `1`（`last-good` + 最近 1 代）。
+- **35 项 Kani 形式化符号证明 + Miri Tree Borrows + 200-Seed DST 矩阵扩展（`crates/maint-formal-proofs`）**：
+  - 在 3 分片并行 CI 矩阵下新增 **10 项 Kani 证明（`#26–#35`，全库累计 35 项）**，覆盖 `SpscCursorModel` 回绕、`NamespaceMountTable` 越界防护与 `rfork`、`CapTable` 级联吊销与 `u32::MAX` 零 ABA 退役、`McpPlumberRouter` 跳数上限、`NonPreemptiveElicitationQueue`、`RollingStore::compact_tail_slice`、`MDED06` 畸形头防溢出、`KernelPermit::attenuate` 不可放大、`ObjectMetaV1 <-> ZnsObjectZoneHintV1` + `PageGrantDescV1` CRC32C 与 `LimitedStringWriter` UTF-8 边界守恒。
+  - 新增 3 组 200-Seed DST 故障注入仿真套件（`RollingStore`、`MDED06` 单比特翻转/断电截断、`KernelGovernancePdp`+`CapTable`+`NamespaceMountTable`+`IdempotencyLedger`），并在 `.github/workflows/formal-and-dst.yml` 开启 `-Zmiri-tree-borrows` 校验。
+
 ## [3.19.0] - 2026-12-15
 
 ### Plan 9 零 PTY 原生 Rust OS 内核预占位（`maint-rustos-abi` + `mcp-kernel-wire` v2）与跨 OS 物理隔离

@@ -7,6 +7,26 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [3.20.0] - 2026-12-15
+
+### Deep DOD Heap-Allocation Optimization, 23-Dataset Live Disk Governance & 35-Proof Formal Verification Matrix
+- **8 DOD Heap-Allocation & Zero-Copy Hotpath Optimizations**:
+  - `maint-observe/src/scan_zones.rs`: Restored zero-allocation `[ScanZone; 4]` fast path in `select_interleaved_zones_with_dirty` + `eq_ignore_ascii_case` lookup, eliminating ~65 unused `String`/`Vec` allocations per probe and removing the `scan_zone_select_interleaved` benchmark warning.
+  - `maint-sessions/src/catalog/mod.rs`: Switched `load_parse_cache_lru` to pre-sized `FastHashMap::with_capacity_and_hasher` + zero-copy `row.get_ref(1)?.as_str()?` SQLite column borrows.
+  - `maint-protocol/src/mcp_contract/envelope.rs`: Introduced UTF-8-boundary-safe `LimitedStringWriter` and `try_to_json_string_bounded` to short-circuit oversized MCP payload serialization immediately on ceiling overflow, plus direct `serde_json::Map::with_capacity` assembly in `format_mcp_tool_call_ok`.
+  - `maint-observe/src/gc/analytics.rs`: Replaced full `Vec<GcLedgerEvent>` materialization with line-streaming borrowed `RawGcLedgerLine<'a>`, fixed 4-slot `TraceSlots4` rings, `get_mut` hot-key lookups, and bounded `recent_limit` tracking.
+  - `maint-observe/src/memcache/{types,trend_io,analytics,series}.rs`: Added `DriverNameInterner` + SoA `[u16; 3]`/`[f32; 3]` driver arrays + 13-byte `IsoHour13` (preserving `size_of::<TrendPt>() <= 144 B` with zero per-row heap allocations) and hoisted 4 per-hour scratch containers outside the 24h loop.
+  - `maint-observe/src/telemetry_digest/{report,wire_standards}.rs`: Upgraded `DIGEST_REPORT_CACHE` to `Arc<BuiltTelemetryDigest>`, skipped Markdown rendering on non-disk reads, added `md-reports` feature (disabled in `maintd-user.exe`), replaced 3x `.replace()` label escaping with single-pass `write_escaped_label`, and consolidated OpenMetrics headers via `write_om_header`.
+  - `maint-sessions/src/core/redact.rs`: Rewrote `compact_dialogue_turns` with direct UTF-8 slice boundaries (`prefix_chars_slice`), `Box::from(&str)`, and move-only `into_iter()` retention without cloning `CompactTurn`s.
+  - `maint-core/src/{store,sync}.rs` & `crates/maint-data/src/boot_snapshots.rs`: Extracted pure zero-allocation `compact_tail_slice` + vectored `write_atomic_slices` (eliminating 350 KB compaction copy buffers), added early-exit newline counting, and replaced `BootSnapshotRow`'s `#[serde(flatten)]` with a zero-DOM custom `Deserialize`/`Serialize` implementation.
+- **23-Dataset SSOT Catalog & Safe Live Disk Governance (`maint-data`, `maint-remediate`, `maint-core`)**:
+  - Updated `sqlite.usage_ledger` and `sqlite.sessions_catalog` patterns to `"*.sqlite*"` (accounting for `-wal`/`-shm`), expanded `DATASET_CATALOG` from 14 to **23 datasets** (covering `runtime-trend`, `gc-ledger`, `resource-spikes`, `digest-history`, `sessions/archives`, `sessions/distilled`, `backups`, `plans`, and `.deploy-backup`).
+  - Added `QUARANTINE_ROLLBACK_PROTECT_SECS = 1800` (unconditional 30-minute active rollback guard) and FIFO oldest-first budget eviction (`plan_quarantine_fifo_eviction` + `purge_expired_plan_quarantines_with_policy` under `GovernancePermit`) targeting `<= 80%` of `quarantine_max_total_mb`.
+  - Expanded `.migrated.bak` retention scanning to `analytics/sessions/`, wired `.deploy-backup/purgatory/*.old-sync` sweeping into `sweep_stale_sync_artifacts`, and tightened default `rollback_keep_generations` to `1` (`last-good` + 1 archived generation).
+- **35 Kani Symbolic Proofs + Miri Tree Borrows + 200-Seed DST Expansion (`crates/maint-formal-proofs`)**:
+  - Added **10 new Kani formal proofs (`#26–#35`, workspace total = 35)** across all 3 parallel CI shards covering `SpscCursorModel` wraparound, `NamespaceMountTable` traversal/`rfork`, `CapTable` cascade/`u32::MAX` zero-ABA, `McpPlumberRouter` hop cap, `NonPreemptiveElicitationQueue`, `RollingStore::compact_tail_slice`, `MDED06` malformed header overflow guard, `KernelPermit::attenuate` non-widening, `ObjectMetaV1 <-> ZnsObjectZoneHintV1` + `PageGrantDescV1` CRC32C, and `LimitedStringWriter` UTF-8 boundary invariants.
+  - Added 3 new 200-seed DST fault-injection suites (`RollingStore`, `MDED06` bit-flip/truncation, `KernelGovernancePdp`+`CapTable`+`NamespaceMountTable`+`IdempotencyLedger`) and enabled `-Zmiri-tree-borrows` verification in `.github/workflows/formal-and-dst.yml`.
+
 ## [3.19.0] - 2026-12-15
 
 ### Plan 9 Zero-PTY Native Rust OS Kernel Docking (`maint-rustos-abi` + `mcp-kernel-wire` v2) & Strict Per-OS Isolation

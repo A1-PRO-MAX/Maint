@@ -101,11 +101,11 @@ pub use catalog::{
 };
 pub use dispatch::{McpBackendEngine, dispatch_mcp_jsonrpc_with_ctx};
 pub use envelope::{
-    McpToolCallErr, McpToolCallResult, bound_mcp_response_payload,
+    LimitedStringWriter, McpToolCallErr, McpToolCallResult, bound_mcp_response_payload,
     build_mcp_protocol_catalog_payload, build_redacted_error_envelope, build_rpc_protocol_err,
     filter_mcp_tools, filter_mcp_tools_ref, format_mcp_resource_read_ok, format_mcp_tool_call_err,
     format_mcp_tool_call_ok, negotiate_mcp_protocol_version, paginate_mcp_array,
-    redact_error_envelope,
+    redact_error_envelope, try_to_json_string_bounded,
 };
 pub use schema::{
     build_output_schema, canonical_tool_output_schema, validate_clustered_action_args,

@@ -991,6 +991,14 @@ fn slice_is_empty<T>(s: &[T]) -> bool {
     s.is_empty()
 }
 
+#[inline]
+fn prefix_chars_slice(s: &str, max_chars: usize) -> &str {
+    match s.char_indices().nth(max_chars) {
+        Some((idx, _)) => &s[..idx],
+        None => s,
+    }
+}
+
 /// Deduplicate prompt preambles, keep head + mid errors + tail within bounds (`compact_dialogue_turns`).
 #[must_use]
 pub fn compact_dialogue_turns(
@@ -1001,56 +1009,55 @@ pub fn compact_dialogue_turns(
     if raw_turns.is_empty() {
         return Vec::new();
     }
-    let mut seen_hashes: FastHashSet<(u8, [u32; 5])> = FastHashSet::default();
-    let mut cleaned: Vec<CompactTurn> = Vec::new();
+    let mut seen_hashes: FastHashSet<(u8, [u32; 5])> =
+        FastHashSet::with_capacity_and_hasher(raw_turns.len().min(64), Default::default());
+    let mut cleaned: Vec<CompactTurn> = Vec::with_capacity(raw_turns.len());
     for t in raw_turns {
-        let role = if t.role.is_empty() {
-            "agent".to_owned()
+        let role_str = if t.role.is_empty() {
+            "agent"
         } else {
-            t.role.clone()
+            t.role.as_str()
         };
-        let mut txt = redact_secret_text(&strip_boilerplate(&t.text), 1400, false);
-        let tools: Vec<ToolCallSummary> = t.tools.iter().take(6).cloned().collect();
-        if txt.is_empty() && tools.is_empty() {
+        let stripped = strip_boilerplate(&t.text);
+        let mut txt = redact_secret_text(&stripped, 1400, false);
+        let tools_len = t.tools.len().min(6);
+        if txt.is_empty() && tools_len == 0 {
             continue;
         }
-        if txt.chars().count() > 120 {
-            let pfx_end = txt
-                .char_indices()
-                .nth(320)
-                .map_or(txt.len(), |(idx, _)| idx);
-            let role_tag = role.as_bytes().first().copied().unwrap_or(0);
-            let words = maint_core::redaction::sha1_words(&txt[..pfx_end]);
+        if txt.len() > 120 && txt.chars().count() > 120 {
+            let pfx = prefix_chars_slice(&txt, 320);
+            let role_tag = role_str.as_bytes().first().copied().unwrap_or(0);
+            let words = maint_core::redaction::sha1_words(pfx);
             if !seen_hashes.insert((role_tag, words)) {
-                let head: String = txt.chars().take(140).collect();
-                txt = format!("{head} [dedup-preamble]");
+                let head_end = prefix_chars_slice(&txt, 140).len();
+                txt.truncate(head_end);
+                txt.push_str(" [dedup-preamble]");
             }
         }
+        let tools: Box<[ToolCallSummary]> = if tools_len == 0 {
+            Box::new([])
+        } else {
+            t.tools[..tools_len].to_vec().into_boxed_slice()
+        };
         cleaned.push(CompactTurn {
             i: cleaned.len(),
-            role: role.into_boxed_str(),
+            role: Box::from(role_str),
             ts: if t.ts.is_empty() {
                 None
             } else {
-                Some(t.ts.chars().take(25).collect::<String>().into_boxed_str())
+                Some(Box::from(prefix_chars_slice(&t.ts, 25)))
             },
             model: if t.model.is_empty() {
                 None
             } else {
-                Some(
-                    t.model
-                        .chars()
-                        .take(48)
-                        .collect::<String>()
-                        .into_boxed_str(),
-                )
+                Some(Box::from(prefix_chars_slice(&t.model, 48)))
             },
             text: if txt.is_empty() {
                 None
             } else {
                 Some(txt.into_boxed_str())
             },
-            tools: tools.into_boxed_slice(),
+            tools,
             has_error: t.has_error,
         });
     }
@@ -1058,21 +1065,34 @@ pub fn compact_dialogue_turns(
     let mut kept = if cleaned.len() <= max_turns {
         cleaned
     } else {
-        let head_n = 10.min(cleaned.len());
+        let total_len = cleaned.len();
+        let head_n = 10.min(total_len);
         let tail_n = max_turns.saturating_sub(head_n);
-        let mid_end = cleaned.len().saturating_sub(tail_n);
-        let mid_errs: Vec<CompactTurn> = cleaned[head_n..mid_end]
-            .iter()
-            .filter(|c| c.has_error)
-            .take(6)
-            .cloned()
-            .collect();
-        let tail_budget = tail_n.saturating_sub(mid_errs.len()).max(8);
-        let tail_start = cleaned.len().saturating_sub(tail_budget).max(head_n);
-        let mut combined = Vec::with_capacity(max_turns);
-        combined.extend_from_slice(&cleaned[..head_n]);
-        combined.extend(mid_errs);
-        combined.extend_from_slice(&cleaned[tail_start..]);
+        let mid_end = total_len.saturating_sub(tail_n);
+        let mut mid_err_indices = [0usize; 6];
+        let mut mid_err_cnt = 0usize;
+        for (idx, item) in cleaned.iter().enumerate().take(mid_end).skip(head_n) {
+            if item.has_error {
+                mid_err_indices[mid_err_cnt] = idx;
+                mid_err_cnt += 1;
+                if mid_err_cnt == 6 {
+                    break;
+                }
+            }
+        }
+        let tail_budget = tail_n.saturating_sub(mid_err_cnt).max(8);
+        let tail_start = total_len.saturating_sub(tail_budget).max(head_n);
+        let mut combined =
+            Vec::with_capacity(head_n + mid_err_cnt + total_len.saturating_sub(tail_start));
+        let mut mid_pos = 0usize;
+        for (idx, item) in cleaned.into_iter().enumerate() {
+            if idx < head_n || idx >= tail_start {
+                combined.push(item);
+            } else if mid_pos < mid_err_cnt && idx == mid_err_indices[mid_pos] {
+                mid_pos += 1;
+                combined.push(item);
+            }
+        }
         combined
     };
 
@@ -1099,7 +1119,9 @@ pub fn compact_dialogue_turns(
             total_c = total_c.saturating_sub(old_chars);
             alive_cnt -= 1;
         } else if let Some(ref mut t) = kept[mid_idx].text {
-            let mut new_t: String = t.chars().take(157).collect();
+            let cut = prefix_chars_slice(t, 157);
+            let mut new_t = String::with_capacity(cut.len() + 3);
+            new_t.push_str(cut);
             new_t.push_str("...");
             let new_chars = 160;
             *t = new_t.into_boxed_str();

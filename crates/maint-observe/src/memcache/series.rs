@@ -1,8 +1,9 @@
 use super::trend_io::{RawHistMetricRow, avg_opt};
 use super::types::{
-    DailyMcPoint, HourlyMcPoint, McBootBaseline, McDriver, McSpikeRecord, McThresholds, TrendPt,
+    DailyMcPoint, DriverNameInterner, HourlyMcPoint, McBootBaseline, McDriver, McSpikeRecord,
+    McThresholds, TrendPt,
 };
-use crate::shared::{val_f64, val_str};
+use crate::shared::val_f64;
 use maint_core::FastHashMap;
 use maint_core::logging::parse_utc_datetime as parse_utc_flex;
 use maint_core::math::{quantile, round_n};
@@ -15,15 +16,28 @@ pub(super) struct SeriesOutput {
     pub boot_baseline: Vec<McBootBaseline>,
 }
 
-pub(super) fn build_series_and_drivers(
-    win_trend: &[TrendPt],
-    all_trend: &[TrendPt],
-    win_spikes: &[&McSpikeRecord],
-    raw_hist: &[RawHistMetricRow],
-    raw_boot: Vec<super::types::McBootRawRow>,
-    active_basis: &str,
-    cfg: &McThresholds,
-) -> SeriesOutput {
+pub(super) struct SeriesInput<'a> {
+    pub win_trend: &'a [TrendPt],
+    pub all_trend: &'a [TrendPt],
+    pub win_spikes: &'a [&'a McSpikeRecord],
+    pub raw_hist: &'a [RawHistMetricRow],
+    pub raw_boot: Vec<super::types::McBootRawRow>,
+    pub active_basis: &'a str,
+    pub cfg: &'a McThresholds,
+    pub interner: &'a DriverNameInterner,
+}
+
+pub(super) fn build_series_and_drivers(input: SeriesInput<'_>) -> SeriesOutput {
+    let SeriesInput {
+        win_trend,
+        all_trend,
+        win_spikes,
+        raw_hist,
+        raw_boot,
+        active_basis,
+        cfg,
+        interner,
+    } = input;
     // Top drivers
     struct DrvAcc {
         family: String,
@@ -34,32 +48,27 @@ pub(super) fn build_series_and_drivers(
         max_mb: f64,
     }
     let mut drv_acc: maint_core::FastHashMap<String, DrvAcc> = maint_core::FastHashMap::default();
-    let mut row_fam_sum: maint_core::FastHashMap<&str, f64> = maint_core::FastHashMap::default();
+    let mut row_fam_sum: maint_core::FastHashMap<u16, f64> =
+        maint_core::FastHashMap::with_capacity_and_hasher(8, Default::default());
     for pt in win_trend {
         row_fam_sum.clear();
-        for tok in &pt.top3 {
-            if let Some((head, mb_s)) = tok.rsplit_once(':')
-                && let Some((fam, _)) = head.split_once('#')
-                && let Ok(mv) = mb_s.trim_end_matches('M').parse::<f64>()
-            {
-                *row_fam_sum.entry(fam).or_insert(0.0) += mv;
-            }
+        for idx in 0..usize::from(pt.top3_len) {
+            *row_fam_sum.entry(pt.top3_ids[idx]).or_insert(0.0) += f64::from(pt.top3_mb[idx]);
         }
-        for ftok in &pt.top_fam3 {
-            if let Some((fam, mb_s)) = ftok.split_once(':')
-                && !fam.contains('#')
-                && let Ok(mv) = mb_s.trim_end_matches('M').parse::<f64>()
-            {
-                let e = row_fam_sum.entry(fam).or_insert(0.0);
-                if mv > *e {
-                    *e = mv;
-                }
+        for idx in 0..usize::from(pt.top_fam3_len) {
+            let e = row_fam_sum.entry(pt.top_fam3_ids[idx]).or_insert(0.0);
+            let mvd = f64::from(pt.top_fam3_mb[idx]);
+            if mvd > *e {
+                *e = mvd;
             }
         }
         let active_low = (pt.flags.high_ops_copy()
             || (pt.flags.copy_active().is_none() && pt.flags.likely_active_copy()))
             && pt.copy_hit_pct.get().is_some_and(|h| h < cfg.copy_warn_pct);
-        for (&fk, &val_mb) in &row_fam_sum {
+        for (&id, &val_mb) in &row_fam_sum {
+            let Some(fk) = interner.resolve(id) else {
+                continue;
+            };
             let da = if let Some(existing) = drv_acc.get_mut(fk) {
                 existing
             } else {
@@ -82,25 +91,33 @@ pub(super) fn build_series_and_drivers(
             }
         }
     }
+    let mut sp_fam: FastHashMap<&str, f64> =
+        FastHashMap::with_capacity_and_hasher(8, Default::default());
     for sp in win_spikes {
-        let mut sp_fam: FastHashMap<String, f64> = FastHashMap::default();
+        sp_fam.clear();
         for trp in &sp.top_raw {
-            let fnm = val_str(trp, "family").unwrap_or_default();
+            let Some(fnm) = trp.get("family").and_then(serde_json::Value::as_str) else {
+                continue;
+            };
             if fnm.is_empty() {
                 continue;
             }
             let pm = val_f64(trp, "privMb").unwrap_or(0.0);
             *sp_fam.entry(fnm).or_insert(0.0) += pm;
         }
-        for (fk, val_mb) in sp_fam {
-            let da = drv_acc.entry(fk.clone()).or_insert_with(|| DrvAcc {
-                family: fk,
-                trend_hits: 0,
-                spike_hits: 0,
-                low_hit_hits: 0,
-                sum_mb: 0.0,
-                max_mb: 0.0,
-            });
+        for (&fk, &val_mb) in &sp_fam {
+            let da = if let Some(existing) = drv_acc.get_mut(fk) {
+                existing
+            } else {
+                drv_acc.entry(fk.to_owned()).or_insert_with(|| DrvAcc {
+                    family: fk.to_owned(),
+                    trend_hits: 0,
+                    spike_hits: 0,
+                    low_hit_hits: 0,
+                    sum_mb: 0.0,
+                    max_mb: 0.0,
+                })
+            };
             da.spike_hits += 1;
             if val_mb > da.max_mb {
                 da.max_mb = val_mb;
@@ -155,6 +172,12 @@ pub(super) fn build_series_and_drivers(
     }
     hour_slices.reverse();
     let mut hourly_series = Vec::with_capacity(hour_slices.len());
+    let mut high_ops_h: Vec<f64> = Vec::with_capacity(128);
+    let mut exact_act_h: Vec<f64> = Vec::with_capacity(128);
+    let mut reg_cnts: FastHashMap<&str, usize> =
+        FastHashMap::with_capacity_and_hasher(8, Default::default());
+    let mut drv_cnts: FastHashMap<u16, usize> =
+        FastHashMap::with_capacity_and_hasher(16, Default::default());
     for (hk, grp) in hour_slices {
         #[inline]
         fn stats_avg(st: &maint_core::RunningStats, d: i32) -> Option<f64> {
@@ -169,8 +192,10 @@ pub(super) fn build_series_and_drivers(
             st.max.map(|v| round_n(v, d))
         }
 
-        let mut high_ops_h: Vec<f64> = Vec::with_capacity(grp.len());
-        let mut exact_act_h: Vec<f64> = Vec::with_capacity(grp.len());
+        high_ops_h.clear();
+        exact_act_h.clear();
+        reg_cnts.clear();
+        drv_cnts.clear();
         let mut all_copy = maint_core::RunningStats::default();
         let mut soft = maint_core::RunningStats::default();
         let mut sb = maint_core::RunningStats::default();
@@ -180,8 +205,6 @@ pub(super) fn build_series_and_drivers(
         let mut commit = maint_core::RunningStats::default();
         let mut pin = maint_core::RunningStats::default();
         let mut comp = maint_core::RunningStats::default();
-        let mut reg_cnts: FastHashMap<&str, usize> = FastHashMap::default();
-        let mut drv_cnts: FastHashMap<&str, usize> = FastHashMap::default();
 
         for p in grp {
             if let Some(ch) = p.copy_hit_pct.get() {
@@ -213,14 +236,10 @@ pub(super) fn build_series_and_drivers(
             comp.record(f64::from(p.comp_mb));
 
             *reg_cnts.entry(p.regime.as_ref()).or_insert(0) += 1;
-            if let Some(first_f) = p.top_fam3.first().and_then(|s| s.split(':').next())
-                && !first_f.contains('#')
-            {
-                *drv_cnts.entry(first_f).or_insert(0) += 1;
-                continue;
-            }
-            if let Some(first_p) = p.top3.first().and_then(|s| s.split('#').next()) {
-                *drv_cnts.entry(first_p).or_insert(0) += 1;
+            if p.top_fam3_len > 0 {
+                *drv_cnts.entry(p.top_fam3_ids[0]).or_insert(0) += 1;
+            } else if p.top3_len > 0 {
+                *drv_cnts.entry(p.top3_ids[0]).or_insert(0) += 1;
             }
         }
         let act_h = if !high_ops_h.is_empty() {
@@ -240,15 +259,15 @@ pub(super) fn build_series_and_drivers(
             h_copy_avg
         };
         let dom_reg = reg_cnts
-            .into_iter()
-            .max_by_key(|kv| kv.1)
-            .map(|(k, _)| k.to_owned())
+            .iter()
+            .max_by_key(|kv| *kv.1)
+            .map(|(&k, _)| k.to_owned())
             .unwrap_or_default();
         let top_drv = drv_cnts
-            .into_iter()
-            .max_by_key(|kv| kv.1)
-            .map(|(k, _)| k.to_owned())
-            .unwrap_or_else(|| "-".to_owned());
+            .iter()
+            .max_by_key(|kv| *kv.1)
+            .and_then(|(&id, _)| interner.resolve(id))
+            .map_or_else(|| "-".to_owned(), str::to_owned);
 
         hourly_series.push(HourlyMcPoint {
             hour: hk.to_owned(),

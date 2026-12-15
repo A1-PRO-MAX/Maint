@@ -17,62 +17,148 @@ pub struct BootSnapshotSaveResult {
     pub before: usize,
 }
 
-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
-#[serde(default, rename_all = "camelCase")]
+#[derive(Debug, Clone, Default)]
 struct BootSnapshotRow {
     boot_time_utc: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
     captured_at: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     uptime_hours: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     core_boot_priv_gb: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     early_app_priv_gb: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     used_gb: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     available_gb: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     free_zero_gb: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     standby_gb: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     compressed_mb: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     commit_pct: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     non_paged_gb: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     paged_gb: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pagefile_peak_mb: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     hiberboot_enabled: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     sys_main_state: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     core_top_families: Option<Vec<Value>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     early_top_families: Option<Vec<Value>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     peak_used_gb: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     peak_commit_pct: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     peak_compressed_mb: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     peak_boot_cpu_pct: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     peak_handle_count: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     handle_count: Option<u64>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     startup_offenders: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     boot_samples_count: Option<u64>,
-    #[serde(flatten)]
     extra: BTreeMap<String, Value>,
+}
+
+impl Serialize for BootSnapshotRow {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap as _;
+        let mut map = serializer.serialize_map(None)?;
+        map.serialize_entry("bootTimeUtc", &self.boot_time_utc)?;
+        macro_rules! ser_opt {
+            ($k:literal, $v:expr) => {
+                if let Some(ref val) = $v {
+                    map.serialize_entry($k, val)?;
+                }
+            };
+        }
+        ser_opt!("capturedAt", self.captured_at);
+        ser_opt!("uptimeHours", self.uptime_hours);
+        ser_opt!("coreBootPrivGb", self.core_boot_priv_gb);
+        ser_opt!("earlyAppPrivGb", self.early_app_priv_gb);
+        ser_opt!("usedGb", self.used_gb);
+        ser_opt!("availableGb", self.available_gb);
+        ser_opt!("freeZeroGb", self.free_zero_gb);
+        ser_opt!("standbyGb", self.standby_gb);
+        ser_opt!("compressedMb", self.compressed_mb);
+        ser_opt!("commitPct", self.commit_pct);
+        ser_opt!("nonPagedGb", self.non_paged_gb);
+        ser_opt!("pagedGb", self.paged_gb);
+        ser_opt!("pagefilePeakMb", self.pagefile_peak_mb);
+        ser_opt!("hiberbootEnabled", self.hiberboot_enabled);
+        ser_opt!("sysMainState", self.sys_main_state);
+        ser_opt!("coreTopFamilies", self.core_top_families);
+        ser_opt!("earlyTopFamilies", self.early_top_families);
+        ser_opt!("peakUsedGb", self.peak_used_gb);
+        ser_opt!("peakCommitPct", self.peak_commit_pct);
+        ser_opt!("peakCompressedMb", self.peak_compressed_mb);
+        ser_opt!("peakBootCpuPct", self.peak_boot_cpu_pct);
+        ser_opt!("peakHandleCount", self.peak_handle_count);
+        ser_opt!("handleCount", self.handle_count);
+        if !self.startup_offenders.is_empty() {
+            map.serialize_entry("startupOffenders", &self.startup_offenders)?;
+        }
+        ser_opt!("bootSamplesCount", self.boot_samples_count);
+        for (k, v) in &self.extra {
+            map.serialize_entry(k, v)?;
+        }
+        map.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for BootSnapshotRow {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        struct RowVisitor;
+        impl<'de> serde::de::Visitor<'de> for RowVisitor {
+            type Value = BootSnapshotRow;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a boot snapshot JSON object")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> std::result::Result<Self::Value, A::Error> {
+                let mut row = BootSnapshotRow::default();
+                while let Some(key) = map.next_key::<std::borrow::Cow<'de, str>>()? {
+                    match key.as_ref() {
+                        "bootTimeUtc" => {
+                            if let Some(v) = map.next_value::<Option<String>>()? {
+                                row.boot_time_utc = v;
+                            }
+                        }
+                        "capturedAt" => row.captured_at = map.next_value()?,
+                        "uptimeHours" => row.uptime_hours = map.next_value()?,
+                        "coreBootPrivGb" => row.core_boot_priv_gb = map.next_value()?,
+                        "earlyAppPrivGb" => row.early_app_priv_gb = map.next_value()?,
+                        "usedGb" => row.used_gb = map.next_value()?,
+                        "availableGb" => row.available_gb = map.next_value()?,
+                        "freeZeroGb" => row.free_zero_gb = map.next_value()?,
+                        "standbyGb" => row.standby_gb = map.next_value()?,
+                        "compressedMb" => row.compressed_mb = map.next_value()?,
+                        "commitPct" => row.commit_pct = map.next_value()?,
+                        "nonPagedGb" => row.non_paged_gb = map.next_value()?,
+                        "pagedGb" => row.paged_gb = map.next_value()?,
+                        "pagefilePeakMb" => row.pagefile_peak_mb = map.next_value()?,
+                        "hiberbootEnabled" => row.hiberboot_enabled = map.next_value()?,
+                        "sysMainState" => row.sys_main_state = map.next_value()?,
+                        "coreTopFamilies" => row.core_top_families = map.next_value()?,
+                        "earlyTopFamilies" => row.early_top_families = map.next_value()?,
+                        "peakUsedGb" => row.peak_used_gb = map.next_value()?,
+                        "peakCommitPct" => row.peak_commit_pct = map.next_value()?,
+                        "peakCompressedMb" => row.peak_compressed_mb = map.next_value()?,
+                        "peakBootCpuPct" => row.peak_boot_cpu_pct = map.next_value()?,
+                        "peakHandleCount" => row.peak_handle_count = map.next_value()?,
+                        "handleCount" => row.handle_count = map.next_value()?,
+                        "startupOffenders" => {
+                            if let Some(v) = map.next_value::<Option<Vec<String>>>()? {
+                                row.startup_offenders = v;
+                            }
+                        }
+                        "bootSamplesCount" => row.boot_samples_count = map.next_value()?,
+                        _ => {
+                            let val: Value = map.next_value()?;
+                            row.extra.insert(key.into_owned(), val);
+                        }
+                    }
+                }
+                Ok(row)
+            }
+        }
+        deserializer.deserialize_map(RowVisitor)
+    }
 }
 
 fn parse_boot_dt_iso(raw: &str) -> Option<(UtcTimestamp, String)> {
@@ -231,7 +317,9 @@ pub fn save_boot_snapshot_entry(
     maint_core::platform_ports()
         .lock
         .with_lock(&mtx_name, 1500, &mut || {
+            let track_raw = new_entry.is_none();
             let mut raw_lines: Vec<String> = Vec::new();
+            let mut raw_count = 0usize;
             let mut by_boot: BTreeMap<i64, (String, BootSnapshotRow)> = BTreeMap::new();
 
             let mut insert_row = |mut row: BootSnapshotRow| {
@@ -265,11 +353,12 @@ pub fn save_boot_snapshot_entry(
                 if bl.trim().is_empty() {
                     return;
                 }
+                raw_count += 1;
+                if track_raw {
+                    raw_lines.push(bl.to_owned());
+                }
                 if let Ok(bo) = serde_json::from_str::<BootSnapshotRow>(bl) {
-                    raw_lines.push(bl.to_owned());
                     insert_row(bo);
-                } else {
-                    raw_lines.push(bl.to_owned());
                 }
             });
             if let Some(ent) = new_entry
@@ -286,20 +375,39 @@ pub fn save_boot_snapshot_entry(
             if max_rows > 0 && ordered.len() > max_rows {
                 ordered = ordered.split_off(ordered.len() - max_rows);
             }
-            let out_lines: Vec<String> = ordered
-                .iter()
-                .filter_map(|(_, v)| serde_json::to_string(v).ok())
-                .collect();
-            let changed = new_entry.is_some() || out_lines != raw_lines;
-            let written_rows = if changed {
-                maint_core::write_capped_lines(boot_snap_path, &out_lines, max_rows)?
+            let written_rows = if track_raw {
+                let out_lines: Vec<String> = ordered
+                    .iter()
+                    .filter_map(|(_, v)| serde_json::to_string(v).ok())
+                    .collect();
+                let changed = out_lines != raw_lines;
+                let n = if changed {
+                    maint_core::write_capped_lines(boot_snap_path, &out_lines, max_rows)?
+                } else {
+                    ordered.len()
+                };
+                out = BootSnapshotSaveResult {
+                    changed,
+                    rows: n,
+                    before: raw_count,
+                };
+                return Ok(());
             } else {
-                ordered.len()
+                let mut buf = Vec::with_capacity(ordered.len().saturating_mul(256));
+                let mut rows_ok = 0usize;
+                for (_, v) in &ordered {
+                    if serde_json::to_writer(&mut buf, v).is_ok() {
+                        buf.push(b'\n');
+                        rows_ok += 1;
+                    }
+                }
+                maint_core::sync::write_atomic_bytes(boot_snap_path, &buf)?;
+                rows_ok
             };
             out = BootSnapshotSaveResult {
-                changed,
+                changed: true,
                 rows: written_rows,
-                before: raw_lines.len(),
+                before: raw_count,
             };
             Ok(())
         })?;

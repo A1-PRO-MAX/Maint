@@ -6,14 +6,32 @@ use serde_json::{Value, json};
 use std::fmt::Write as _;
 use std::path::Path;
 
-fn escape_label_value(raw: &str) -> String {
-    raw.replace('\\', "\\\\")
-        .replace('"', "\\\"")
-        .replace('\n', "\\n")
+fn write_escaped_label(out: &mut String, raw: &str) {
+    let bytes = raw.as_bytes();
+    let mut start = 0usize;
+    for (idx, &b) in bytes.iter().enumerate() {
+        let esc = match b {
+            b'\\' => "\\\\",
+            b'"' => "\\\"",
+            b'\n' => "\\n",
+            _ => continue,
+        };
+        if idx > start {
+            out.push_str(&raw[start..idx]);
+        }
+        out.push_str(esc);
+        start = idx + 1;
+    }
+    if start < raw.len() {
+        out.push_str(&raw[start..]);
+    }
 }
 
-fn sanitize_metric_id(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
+fn write_sanitized_metric_id(out: &mut String, raw: &str) {
+    if raw.is_empty() {
+        out.push_str("series");
+        return;
+    }
     for c in raw.chars() {
         if c.is_ascii_alphanumeric() || c == '_' {
             out.push(c.to_ascii_lowercase());
@@ -21,11 +39,26 @@ fn sanitize_metric_id(raw: &str) -> String {
             out.push('_');
         }
     }
-    if out.is_empty() {
-        "series".to_owned()
-    } else {
-        out
+}
+
+fn write_om_header(out: &mut String, name: &str, ty: &str, unit: Option<&str>, help: &str) {
+    out.push_str("# TYPE ");
+    out.push_str(name);
+    out.push(' ');
+    out.push_str(ty);
+    out.push('\n');
+    if let Some(u) = unit {
+        out.push_str("# UNIT ");
+        out.push_str(name);
+        out.push(' ');
+        out.push_str(u);
+        out.push('\n');
     }
+    out.push_str("# HELP ");
+    out.push_str(name);
+    out.push(' ');
+    out.push_str(help);
+    out.push('\n');
 }
 
 fn openmetrics_unit_suffix(unit: &str) -> (&'static str, f64) {
@@ -50,23 +83,23 @@ fn otlp_unit_str(unit: &str) -> &str {
 #[must_use]
 pub fn render_openmetrics_1_0(d: &MaintTelemetryDigestV1) -> String {
     let mut out = String::with_capacity(4096);
-    let wk = escape_label_value(&d.window.kind);
+    let mut wk = String::with_capacity(d.window.kind.len() + 4);
+    write_escaped_label(&mut wk, &d.window.kind);
 
-    let _ = writeln!(out, "# TYPE maint_disk_gc_reclaimed_bytes gauge");
-    let _ = writeln!(out, "# UNIT maint_disk_gc_reclaimed_bytes bytes");
-    let _ = writeln!(
-        out,
-        "# HELP maint_disk_gc_reclaimed_bytes Disk space reclaimed in rolling window (bytes)."
+    write_om_header(
+        &mut out,
+        "maint_disk_gc_reclaimed_bytes",
+        "gauge",
+        Some("bytes"),
+        "Disk space reclaimed in rolling window (bytes).",
     );
     for (vol, gb) in &d.domains.disk_gc.by_volume_gb {
         let bytes = (*gb * 1_073_741_824.0).round();
-        let _ = writeln!(
-            out,
-            "maint_disk_gc_reclaimed_bytes{{window=\"{}\",volume=\"{}\"}} {:.0}",
-            wk,
-            escape_label_value(vol),
-            bytes
-        );
+        out.push_str("maint_disk_gc_reclaimed_bytes{window=\"");
+        out.push_str(&wk);
+        out.push_str("\",volume=\"");
+        write_escaped_label(&mut out, vol);
+        let _ = writeln!(out, "\"}} {bytes:.0}");
     }
     if d.domains.disk_gc.by_volume_gb.is_empty() {
         let bytes = (d.kpis.disk_reclaimed_gb * 1_073_741_824.0).round();
@@ -76,11 +109,12 @@ pub fn render_openmetrics_1_0(d: &MaintTelemetryDigestV1) -> String {
         );
     }
 
-    let _ = writeln!(out, "# TYPE maint_disk_gc_lzx_saved_bytes gauge");
-    let _ = writeln!(out, "# UNIT maint_disk_gc_lzx_saved_bytes bytes");
-    let _ = writeln!(
-        out,
-        "# HELP maint_disk_gc_lzx_saved_bytes Net bytes saved via WOF LZX compression in rolling window."
+    write_om_header(
+        &mut out,
+        "maint_disk_gc_lzx_saved_bytes",
+        "gauge",
+        Some("bytes"),
+        "Net bytes saved via WOF LZX compression in rolling window.",
     );
     let _ = writeln!(
         out,
@@ -89,30 +123,31 @@ pub fn render_openmetrics_1_0(d: &MaintTelemetryDigestV1) -> String {
     );
 
     if !d.domains.disk_gc.volume_forecasts.is_empty() {
-        let _ = writeln!(out, "# TYPE maint_volume_free_bytes gauge");
-        let _ = writeln!(out, "# UNIT maint_volume_free_bytes bytes");
-        let _ = writeln!(
-            out,
-            "# HELP maint_volume_free_bytes Current free bytes on monitored fixed volumes."
+        write_om_header(
+            &mut out,
+            "maint_volume_free_bytes",
+            "gauge",
+            Some("bytes"),
+            "Current free bytes on monitored fixed volumes.",
         );
         for vf in &d.domains.disk_gc.volume_forecasts {
             let bytes = (vf.free_gb * 1_073_741_824.0).round();
-            let _ = writeln!(
-                out,
-                "maint_volume_free_bytes{{volume=\"{}\",role=\"{}\",watermark=\"{}\"}} {:.0}",
-                escape_label_value(&vf.drive),
-                escape_label_value(&vf.role),
-                escape_label_value(&vf.watermark),
-                bytes
-            );
+            out.push_str("maint_volume_free_bytes{volume=\"");
+            write_escaped_label(&mut out, &vf.drive);
+            out.push_str("\",role=\"");
+            write_escaped_label(&mut out, &vf.role);
+            out.push_str("\",watermark=\"");
+            write_escaped_label(&mut out, &vf.watermark);
+            let _ = writeln!(out, "\"}} {bytes:.0}");
         }
     }
 
-    let _ = writeln!(out, "# TYPE maint_memory_vram_reclaimed_bytes gauge");
-    let _ = writeln!(out, "# UNIT maint_memory_vram_reclaimed_bytes bytes");
-    let _ = writeln!(
-        out,
-        "# HELP maint_memory_vram_reclaimed_bytes RAM/VRAM reclaimed in rolling window (bytes)."
+    write_om_header(
+        &mut out,
+        "maint_memory_vram_reclaimed_bytes",
+        "gauge",
+        Some("bytes"),
+        "RAM/VRAM reclaimed in rolling window (bytes).",
     );
     let _ = writeln!(
         out,
@@ -121,11 +156,12 @@ pub fn render_openmetrics_1_0(d: &MaintTelemetryDigestV1) -> String {
     );
 
     if let Some(hit) = d.kpis.avg_copy_hit_pct {
-        let _ = writeln!(out, "# TYPE maint_memcache_copy_hit_ratio gauge");
-        let _ = writeln!(out, "# UNIT maint_memcache_copy_hit_ratio ratio");
-        let _ = writeln!(
-            out,
-            "# HELP maint_memcache_copy_hit_ratio Average Windows file-cache CopyRead hit ratio (0..1)."
+        write_om_header(
+            &mut out,
+            "maint_memcache_copy_hit_ratio",
+            "gauge",
+            Some("ratio"),
+            "Average Windows file-cache CopyRead hit ratio (0..1).",
         );
         let _ = writeln!(
             out,
@@ -135,11 +171,12 @@ pub fn render_openmetrics_1_0(d: &MaintTelemetryDigestV1) -> String {
     }
 
     if let Some(healthy) = d.kpis.audit_healthy_pct {
-        let _ = writeln!(out, "# TYPE maint_audit_healthy_ratio gauge");
-        let _ = writeln!(out, "# UNIT maint_audit_healthy_ratio ratio");
-        let _ = writeln!(
-            out,
-            "# HELP maint_audit_healthy_ratio Ratio of HEALTHY governance audits in window (0..1)."
+        write_om_header(
+            &mut out,
+            "maint_audit_healthy_ratio",
+            "gauge",
+            Some("ratio"),
+            "Ratio of HEALTHY governance audits in window (0..1).",
         );
         let _ = writeln!(
             out,
@@ -148,10 +185,12 @@ pub fn render_openmetrics_1_0(d: &MaintTelemetryDigestV1) -> String {
         );
     }
 
-    let _ = writeln!(out, "# TYPE maint_ai_requests gauge");
-    let _ = writeln!(
-        out,
-        "# HELP maint_ai_requests Tracked AI assistant API requests in rolling window."
+    write_om_header(
+        &mut out,
+        "maint_ai_requests",
+        "gauge",
+        None,
+        "Tracked AI assistant API requests in rolling window.",
     );
     let _ = writeln!(
         out,
@@ -159,11 +198,12 @@ pub fn render_openmetrics_1_0(d: &MaintTelemetryDigestV1) -> String {
         d.kpis.ai_requests
     );
 
-    let _ = writeln!(out, "# TYPE maint_ai_cost_usd gauge");
-    let _ = writeln!(out, "# UNIT maint_ai_cost_usd usd");
-    let _ = writeln!(
-        out,
-        "# HELP maint_ai_cost_usd Aggregated AI token cost in USD."
+    write_om_header(
+        &mut out,
+        "maint_ai_cost_usd",
+        "gauge",
+        Some("usd"),
+        "Aggregated AI token cost in USD.",
     );
     let _ = writeln!(
         out,
@@ -171,107 +211,87 @@ pub fn render_openmetrics_1_0(d: &MaintTelemetryDigestV1) -> String {
         d.kpis.ai_cost_usd
     );
 
+    let mut family_name = String::with_capacity(64);
     for s in &d.curves {
         if let Some(latest) = s.stats.latest {
-            let sid = sanitize_metric_id(&s.id);
             let (om_unit, scale) = openmetrics_unit_suffix(&s.unit);
-            let family_name = if om_unit == "1" {
-                format!("maint_series_{sid}")
-            } else {
-                format!("maint_series_{sid}_{om_unit}")
-            };
-            let is_counter = s.metric_kind == "cumulative";
-            let om_type = if is_counter { "counter" } else { "gauge" };
-            let sample_name = if is_counter {
-                format!("{family_name}_total")
-            } else {
-                family_name.clone()
-            };
-            let _ = writeln!(out, "# TYPE {family_name} {om_type}");
+            family_name.clear();
+            family_name.push_str("maint_series_");
+            write_sanitized_metric_id(&mut family_name, &s.id);
             if om_unit != "1" {
-                let _ = writeln!(out, "# UNIT {family_name} {om_unit}");
+                family_name.push('_');
+                family_name.push_str(om_unit);
             }
-            let _ = writeln!(out, "# HELP {family_name} {}", s.title);
-            let _ = writeln!(
-                out,
-                "{sample_name}{{window=\"{wk}\",domain=\"{}\"}} {:.4}",
-                escape_label_value(&s.domain),
-                latest * scale
+            let is_counter = s.metric_kind == "cumulative";
+            write_om_header(
+                &mut out,
+                &family_name,
+                if is_counter { "counter" } else { "gauge" },
+                (om_unit != "1").then_some(om_unit),
+                &s.title,
             );
+            out.push_str(&family_name);
+            if is_counter {
+                out.push_str("_total");
+            }
+            out.push_str("{window=\"");
+            out.push_str(&wk);
+            out.push_str("\",domain=\"");
+            write_escaped_label(&mut out, &s.domain);
+            let _ = writeln!(out, "\"}} {:.4}", latest * scale);
         }
     }
 
     let lm = log_metrics_snapshot();
-    let _ = writeln!(out, "# TYPE maint_log_events counter");
-    let _ = writeln!(
-        out,
-        "# HELP maint_log_events Structured central JSONL log events written in current process."
-    );
-    let _ = writeln!(out, "maint_log_events_total {}", lm.written);
-
-    let _ = writeln!(out, "# TYPE maint_log_component_writes counter");
-    let _ = writeln!(
-        out,
-        "# HELP maint_log_component_writes Redacted component log writes in current process."
-    );
-    let _ = writeln!(
-        out,
-        "maint_log_component_writes_total {}",
-        lm.component_writes
-    );
-
-    let _ = writeln!(out, "# TYPE maint_log_suppressed counter");
-    let _ = writeln!(
-        out,
-        "# HELP maint_log_suppressed Duplicate burst log events collapsed by storm guard."
-    );
-    let _ = writeln!(out, "maint_log_suppressed_total {}", lm.suppressed_storm);
-
-    let _ = writeln!(out, "# TYPE maint_log_dropped counter");
-    let _ = writeln!(
-        out,
-        "# HELP maint_log_dropped Log writes dropped due to cross-process lock timeout."
-    );
-    let _ = writeln!(out, "maint_log_dropped_total {}", lm.dropped_lock_timeout);
-
     let pm = super::push::push_telemetry_snapshot();
-    let _ = writeln!(out, "# TYPE maint_telemetry_push_delivered counter");
-    let _ = writeln!(
-        out,
-        "# HELP maint_telemetry_push_delivered Successfully delivered webhook/OTLP telemetry frames."
-    );
-    let _ = writeln!(
-        out,
-        "maint_telemetry_push_delivered_total {}",
-        pm.delivered_total
-    );
+    let static_counters: [(&str, &str, u64); 7] = [
+        (
+            "maint_log_events",
+            "Structured central JSONL log events written in current process.",
+            lm.written,
+        ),
+        (
+            "maint_log_component_writes",
+            "Redacted component log writes in current process.",
+            lm.component_writes,
+        ),
+        (
+            "maint_log_suppressed",
+            "Duplicate burst log events collapsed by storm guard.",
+            lm.suppressed_storm,
+        ),
+        (
+            "maint_log_dropped",
+            "Log writes dropped due to cross-process lock timeout.",
+            lm.dropped_lock_timeout,
+        ),
+        (
+            "maint_telemetry_push_delivered",
+            "Successfully delivered webhook/OTLP telemetry frames.",
+            pm.delivered_total,
+        ),
+        (
+            "maint_telemetry_push_dropped",
+            "Failed webhook/OTLP telemetry frames routed to DLQ.",
+            pm.dropped_total,
+        ),
+        (
+            "maint_telemetry_push_dlq_written",
+            "Telemetry frames persisted to bounded push-dlq.jsonl.",
+            pm.dlq_written_total,
+        ),
+    ];
+    for (name, help, val) in static_counters {
+        write_om_header(&mut out, name, "counter", None, help);
+        let _ = writeln!(out, "{name}_total {val}");
+    }
 
-    let _ = writeln!(out, "# TYPE maint_telemetry_push_dropped counter");
-    let _ = writeln!(
-        out,
-        "# HELP maint_telemetry_push_dropped Failed webhook/OTLP telemetry frames routed to DLQ."
-    );
-    let _ = writeln!(
-        out,
-        "maint_telemetry_push_dropped_total {}",
-        pm.dropped_total
-    );
-
-    let _ = writeln!(out, "# TYPE maint_telemetry_push_dlq_written counter");
-    let _ = writeln!(
-        out,
-        "# HELP maint_telemetry_push_dlq_written Telemetry frames persisted to bounded push-dlq.jsonl."
-    );
-    let _ = writeln!(
-        out,
-        "maint_telemetry_push_dlq_written_total {}",
-        pm.dlq_written_total
-    );
-
-    let _ = writeln!(out, "# TYPE maint_telemetry_push_last_latency_us gauge");
-    let _ = writeln!(
-        out,
-        "# HELP maint_telemetry_push_last_latency_us Last push sink delivery latency in microseconds."
+    write_om_header(
+        &mut out,
+        "maint_telemetry_push_last_latency_us",
+        "gauge",
+        None,
+        "Last push sink delivery latency in microseconds.",
     );
     let _ = writeln!(
         out,
@@ -279,7 +299,7 @@ pub fn render_openmetrics_1_0(d: &MaintTelemetryDigestV1) -> String {
         pm.last_latency_us
     );
 
-    let _ = writeln!(out, "# EOF");
+    out.push_str("# EOF\n");
     out
 }
 

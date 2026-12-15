@@ -28,7 +28,7 @@ members = [
 exclude = ["fuzz"]
 
 [workspace.package]
-version = "3.19.0"
+version = "3.20.0"
 edition = "2024"
 rust-version = "1.89"
 authors = ["guiling"]

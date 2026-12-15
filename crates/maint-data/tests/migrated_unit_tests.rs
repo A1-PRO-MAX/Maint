@@ -137,12 +137,41 @@ mod catalog {
         );
         assert_eq!(
             resolve_file("sqlite.sessions_catalog"),
-            Some(op.sessions_catalog_sqlite())
+            Some(op.analytics_sessions_dir().join("sessions-catalog.sqlite*"))
+        );
+        assert_eq!(
+            resolve_file("sqlite.usage_ledger"),
+            Some(op.analytics_sessions_dir().join("usage-ledger.sqlite*"))
         );
         assert_eq!(
             resolve_file("deployments.ledger"),
             Some(hp.root().join("releases").join("deployments.jsonl"))
         );
+        assert_eq!(DATASET_CATALOG.len(), 23);
+    }
+
+    #[test]
+    fn quarantine_fifo_eviction_protects_active_rollback_window() {
+        let Ok(td) = tempfile::tempdir() else { return };
+        let q_dir = OutPaths::new(td.path()).quarantine_dir();
+        let active_plan = q_dir.join("plan-active-recent");
+        assert!(std::fs::create_dir_all(&active_plan).is_ok());
+        assert!(std::fs::write(active_plan.join("payload.bin"), vec![0u8; 4096]).is_ok());
+
+        // Even with a tight budget, a freshly created plan (<30m rollback window) is never planned for eviction.
+        let plan = maint_data::plan_quarantine_fifo_eviction(
+            td.path(),
+            maint_core::UtcTimestamp::now(),
+            7,
+            128,
+        );
+        assert!(plan.actions.is_empty());
+
+        // When simulated time advances past the 7d TTL, the same plan becomes eligible for eviction.
+        let future = maint_core::UtcTimestamp::now() + maint_core::TimeDelta::days(10);
+        let plan_aged = maint_data::plan_quarantine_fifo_eviction(td.path(), future, 7, 128);
+        assert_eq!(plan_aged.actions.len(), 1);
+        assert_eq!(plan_aged.actions[0].dataset_id, "quarantine.plans");
     }
 }
 

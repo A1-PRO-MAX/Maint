@@ -21,6 +21,8 @@ pub const fn verified_surface_anchors() -> usize {
         + core::mem::size_of::<mcp_kernel_wire::CapHandle>()
         + core::mem::size_of::<maint_primitives::ring_cursor::SpscCursorModel<8>>()
         + core::mem::size_of::<maint_data_core::object_meta::ObjectMetaV1>()
+        + core::mem::size_of::<maint_rustos_abi::ZnsObjectZoneHintV1>()
+        + core::mem::size_of::<maint_protocol::LimitedStringWriter>()
         + core::mem::size_of::<maint_governance_core::BlastRadiusBudget>()
         + core::mem::size_of::<maint_governance::GovernanceKernel>()
         + core::mem::size_of::<maint_core::logging::storm_guard::LogStormGuard>()

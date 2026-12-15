@@ -15,7 +15,8 @@ pub use push::{
     push_telemetry_snapshot, read_latest_push_seq, read_push_stream_since,
 };
 pub use report::{
-    build_telemetry_digest_report, format_digest_agent_summary, render_digest_markdown,
+    build_telemetry_digest_report, build_telemetry_digest_report_arc, format_digest_agent_summary,
+    render_digest_markdown,
 };
 pub use types::{
     BuiltTelemetryDigest, CurvePoint, CurveSummaryStats, CurveThreshold, DigestAiAgentSlice,

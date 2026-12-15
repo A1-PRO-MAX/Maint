@@ -14,7 +14,7 @@ use std::time::Instant;
 struct CachedDigestEntry {
     stat_sig: u128,
     cached_at: Instant,
-    built: BuiltTelemetryDigest,
+    built: std::sync::Arc<BuiltTelemetryDigest>,
 }
 
 static DIGEST_REPORT_CACHE: OnceLock<Mutex<FastHashMap<String, CachedDigestEntry>>> =
@@ -84,6 +84,7 @@ struct DigestHistoryEntry {
 }
 
 /// Render a pure structured tabular Markdown summary for CLI `--format md` readability (zero charts/SVG).
+#[cfg(feature = "md-reports")]
 #[must_use]
 pub fn render_digest_markdown(d: &MaintTelemetryDigestV1) -> String {
     let mut md = Vec::new();
@@ -248,6 +249,16 @@ pub fn render_digest_markdown(d: &MaintTelemetryDigestV1) -> String {
     md.join("\n")
 }
 
+/// Minimal headless stub when `md-reports` feature is disabled (e.g. windowless `maintd-user`).
+#[cfg(not(feature = "md-reports"))]
+#[must_use]
+pub fn render_digest_markdown(d: &MaintTelemetryDigestV1) -> String {
+    format!(
+        "# Maint Telemetry Snapshot Summary (v{} · {})\n",
+        d.schema_version, d.window.label
+    )
+}
+
 /// Build and optionally persist canonical JSON snapshot, OpenMetrics, OTLP JSON, and history JSONL (zero UI/SVG rendering).
 pub fn build_telemetry_digest_report(
     out_dir: &Path,
@@ -256,6 +267,18 @@ pub fn build_telemetry_digest_report(
     now_override: Option<UtcTimestamp>,
     write_artifacts: bool,
 ) -> Result<BuiltTelemetryDigest> {
+    build_telemetry_digest_report_arc(out_dir, main_dir, query, now_override, write_artifacts)
+        .map(std::sync::Arc::unwrap_or_clone)
+}
+
+/// Shared `Arc`-cached variant of [`build_telemetry_digest_report`] avoiding deep clones on warm reads.
+pub fn build_telemetry_digest_report_arc(
+    out_dir: &Path,
+    main_dir: &Path,
+    query: &DigestWindowQuery,
+    now_override: Option<UtcTimestamp>,
+    write_artifacts: bool,
+) -> Result<std::sync::Arc<BuiltTelemetryDigest>> {
     let stat_sig = digest_inputs_stat_sig(out_dir, main_dir);
     let cache_key = digest_cache_key(out_dir, main_dir, query);
     if !write_artifacts && now_override.is_none() {
@@ -265,13 +288,17 @@ pub fn build_telemetry_digest_report(
             && hit.stat_sig == stat_sig
             && hit.cached_at.elapsed().as_secs() < 10
         {
-            return Ok(hit.built.clone());
+            return Ok(std::sync::Arc::clone(&hit.built));
         }
     }
 
     let obs = maint_core::cached_logging_policy(main_dir);
     let digest = compute_telemetry_digest(out_dir, main_dir, query, now_override)?;
-    let markdown = render_digest_markdown(&digest);
+    let markdown = if write_artifacts && obs.telemetry_digest.emit_snapshot_file {
+        render_digest_markdown(&digest)
+    } else {
+        String::new()
+    };
 
     let paths = OutPaths::new(out_dir);
     let json_path = paths.telemetry_digest_latest_json();
@@ -318,12 +345,12 @@ pub fn build_telemetry_digest_report(
         let _ = hist.append_serialized_capped(&entry);
     }
 
-    let built = BuiltTelemetryDigest {
+    let built = std::sync::Arc::new(BuiltTelemetryDigest {
         digest,
         markdown,
         json_path,
         md_path,
-    };
+    });
     if now_override.is_none() {
         let map = DIGEST_REPORT_CACHE.get_or_init(|| Mutex::new(FastHashMap::default()));
         if let Ok(mut guard) = map.lock() {
@@ -335,7 +362,7 @@ pub fn build_telemetry_digest_report(
                 CachedDigestEntry {
                     stat_sig,
                     cached_at: Instant::now(),
-                    built: built.clone(),
+                    built: std::sync::Arc::clone(&built),
                 },
             );
         }

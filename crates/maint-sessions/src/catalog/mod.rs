@@ -249,22 +249,27 @@ pub struct NormalizedSessionIrRow {
     pub gateway_distilled: bool,
 }
 
-/// Load parse cache entries directly from `sessions-catalog.sqlite`.
+/// Load parse cache entries directly from `sessions-catalog.sqlite` using zero-copy column borrows
+/// for JSON payload decoding and pre-sized hash storage.
 pub fn load_parse_cache_lru(
     con: &Connection,
     max_entries: usize,
 ) -> Result<FastHashMap<String, DbCacheEntry>> {
-    let mut map = FastHashMap::default();
-    let limit = max_entries.clamp(512, 100_000) as i64;
+    let cap = max_entries.clamp(512, 100_000);
+    let mut map = FastHashMap::with_capacity_and_hasher(cap.min(8192), Default::default());
+    let limit = cap as i64;
     let mut stmt = con.prepare(
         "SELECT cache_key, payload_json FROM session_parse_cache ORDER BY last_access_epoch DESC LIMIT ?1",
     )?;
-    let rows = stmt.query_map([limit], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-    })?;
-    for row in rows.flatten() {
-        if let Ok(val) = DbCacheEntry::from_json_str(&row.1) {
-            map.insert(row.0, val);
+    let mut rows = stmt.query([limit])?;
+    while let Some(row) = rows.next()? {
+        let Ok(payload_str) = row.get_ref(1)?.as_str() else {
+            continue;
+        };
+        if let Ok(val) = DbCacheEntry::from_json_str(payload_str)
+            && let Ok(key) = row.get::<_, String>(0)
+        {
+            map.insert(key, val);
         }
     }
     Ok(map)

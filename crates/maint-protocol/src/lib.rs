@@ -20,18 +20,19 @@ pub use governance_ir::{
 };
 
 pub use mcp_contract::{
-    ALL_MCP_CLUSTERS, MAX_MCP_RESPONSE_BYTES, MAX_MCP_STDIO_LINE_BYTES, MCP_CATALOG_TTL_MS,
-    MCP_TASKS_EXTENSION_ID, MCP_TOOL_CATALOG, McpBackendEngine, McpToolCallErr, McpToolCallResult,
-    McpToolCatalogEntry, McpToolCluster, McpToolProjection, ParsedMaintResourceUri,
-    SUPPORTED_MCP_LOG_LEVELS, SUPPORTED_MCP_VERSIONS, bound_mcp_response_payload,
-    build_mcp_protocol_catalog_payload, build_redacted_error_envelope, build_rpc_protocol_err,
-    canonical_open_bus_resource_templates, canonical_open_bus_resource_uris,
-    canonical_open_bus_resources, canonical_tool_output_schema, dispatch_mcp_jsonrpc_with_ctx,
-    filter_mcp_tools, filter_mcp_tools_ref, format_mcp_resource_read_ok, format_mcp_tool_call_err,
-    format_mcp_tool_call_ok, mcp_catalog_entry, mcp_tool_cluster, negotiate_mcp_protocol_version,
-    paginate_mcp_array, parse_maint_resource_uri, project_mcp_tools, project_open_bus_tools_arc,
-    project_open_bus_tools_cached, redact_error_envelope, validate_clustered_action_args,
-    validate_reports_kind_section,
+    ALL_MCP_CLUSTERS, LimitedStringWriter, MAX_MCP_RESPONSE_BYTES, MAX_MCP_STDIO_LINE_BYTES,
+    MCP_CATALOG_TTL_MS, MCP_TASKS_EXTENSION_ID, MCP_TOOL_CATALOG, McpBackendEngine, McpToolCallErr,
+    McpToolCallResult, McpToolCatalogEntry, McpToolCluster, McpToolProjection,
+    ParsedMaintResourceUri, SUPPORTED_MCP_LOG_LEVELS, SUPPORTED_MCP_VERSIONS,
+    bound_mcp_response_payload, build_mcp_protocol_catalog_payload, build_redacted_error_envelope,
+    build_rpc_protocol_err, canonical_open_bus_resource_templates,
+    canonical_open_bus_resource_uris, canonical_open_bus_resources, canonical_tool_output_schema,
+    dispatch_mcp_jsonrpc_with_ctx, filter_mcp_tools, filter_mcp_tools_ref,
+    format_mcp_resource_read_ok, format_mcp_tool_call_err, format_mcp_tool_call_ok,
+    mcp_catalog_entry, mcp_tool_cluster, negotiate_mcp_protocol_version, paginate_mcp_array,
+    parse_maint_resource_uri, project_mcp_tools, project_open_bus_tools_arc,
+    project_open_bus_tools_cached, redact_error_envelope, try_to_json_string_bounded,
+    validate_clustered_action_args, validate_reports_kind_section,
 };
 pub use open_bus_contract::{
     CLOUD_EVENT_AUDIT_COMPLETED, CLOUD_EVENT_CONFIG_RELOADED, CLOUD_EVENT_CONNECTED,

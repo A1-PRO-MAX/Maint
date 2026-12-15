@@ -1,10 +1,10 @@
 use super::trend_io::{
-    ols_slope_per_hour, parse_trend_row, read_hist_metrics_typed, read_trend_pts_fast,
-    read_trend_pts_windowed, resolve_boot_segment,
+    ols_slope_per_hour, parse_trend_row_with_interner, read_hist_metrics_typed,
+    read_trend_pts_fast_interned, read_trend_pts_windowed_interned, resolve_boot_segment,
 };
 use super::types::{
-    McBootRawRow, McSlopes, McSpikeRawRow, McSpikeRecord, McSummary, McThresholds,
-    MemCacheAnalytics, TrendPt,
+    DriverNameInterner, McBootRawRow, McSlopes, McSpikeRawRow, McSpikeRecord, McSummary,
+    McThresholds, MemCacheAnalytics, TrendPt,
 };
 use crate::shared::{val_f64, val_str};
 use maint_core::config::Policy;
@@ -34,8 +34,13 @@ pub fn get_maint_mem_cache_analytics(
     let eff_hours = if hours <= 0 { 168 } else { hours };
     let cutoff_utc = now_utc - TimeDelta::hours(eff_hours);
 
-    let mut all_trend: Vec<TrendPt> =
-        read_trend_pts_windowed(&outp.runtime_trend(), &cfg, Some(cutoff_utc));
+    let mut interner = DriverNameInterner::default();
+    let mut all_trend: Vec<TrendPt> = read_trend_pts_windowed_interned(
+        &outp.runtime_trend(),
+        &cfg,
+        Some(cutoff_utc),
+        &mut interner,
+    );
     let raw_hist = read_hist_metrics_typed(&outp.history_metrics());
     let raw_spike =
         maint_core::store::RollingStore::<McSpikeRawRow>::new(outp.resource_spikes(), 0)
@@ -52,7 +57,7 @@ pub fn get_maint_mem_cache_analytics(
         .and_then(|s| serde_json::from_str(maint_core::strip_utf8_bom(&s)).ok());
 
     if let Some(ls) = live_sample
-        && let Some(mut pt) = parse_trend_row(ls, &cfg)
+        && let Some(mut pt) = parse_trend_row_with_interner(ls, &cfg, Some(&mut interner))
     {
         let gap_ok = all_trend
             .last()
@@ -70,8 +75,8 @@ pub fn get_maint_mem_cache_analytics(
     }
     let mut win_start = all_trend.partition_point(|p| p.dt < cutoff_utc);
     if win_start >= all_trend.len() && !all_trend.is_empty() {
-        // Fallback when all recorded points predate `cutoff_utc`: re-read with full top3 vectors.
-        all_trend = read_trend_pts_fast(&outp.runtime_trend(), &cfg);
+        // Fallback when all recorded points predate `cutoff_utc`: re-read with full interned driver vectors.
+        all_trend = read_trend_pts_fast_interned(&outp.runtime_trend(), &cfg, &mut interner);
         if !all_trend.is_sorted_by_key(|p| p.dt) {
             all_trend.sort_unstable_by_key(|p| p.dt);
         }
@@ -374,15 +379,16 @@ pub fn get_maint_mem_cache_analytics(
         }
     });
 
-    let ser = super::series::build_series_and_drivers(
+    let ser = super::series::build_series_and_drivers(super::series::SeriesInput {
         win_trend,
-        &all_trend,
-        &win_spikes,
-        &raw_hist,
+        all_trend: &all_trend,
+        win_spikes: &win_spikes,
+        raw_hist: &raw_hist,
         raw_boot,
         active_basis,
-        &cfg,
-    );
+        cfg: &cfg,
+        interner: &interner,
+    });
     let top_drivers = ser.top_drivers;
     let hourly_series = ser.hourly_series;
     let daily_series = ser.daily_series;

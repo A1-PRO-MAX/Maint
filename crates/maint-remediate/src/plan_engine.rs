@@ -1391,6 +1391,11 @@ pub fn purge_expired_plan_quarantines_with_policy(
 ) -> Result<QuarantinePurgeReport> {
     let eff_ttl_days = ttl_days.max(1);
     let keep_secs = u64::from(eff_ttl_days) * 86_400;
+    let max_budget_bytes = policy
+        .clean_behavior
+        .resolved_quarantine_max_total_mb()
+        .saturating_mul(1_048_576);
+    let target_budget_bytes = max_budget_bytes.saturating_mul(80) / 100;
     let q_base = OutPaths::new(out_dir).quarantine_dir();
     let exec_ctx = maint_core::ExecutionContext::enter(
         None,
@@ -1412,10 +1417,18 @@ pub fn purge_expired_plan_quarantines_with_policy(
     let mut remaining_bytes = 0u64;
     let mut items = Vec::new();
 
+    struct ScannedQuarantinePlan {
+        name: String,
+        path: PathBuf,
+        bytes: u64,
+        age_secs: u64,
+        age_days: f64,
+    }
+
     if let Ok(rd) = fs::read_dir(&q_base) {
-        let mut entries: Vec<_> = rd.flatten().collect();
-        entries.sort_by_key(|e| e.file_name());
-        for ent in entries {
+        let mut plans = Vec::new();
+        let mut total_quarantine_bytes = 0u64;
+        for ent in rd.flatten() {
             let name = ent.file_name().to_string_lossy().into_owned();
             if !name.starts_with("plan-") {
                 continue;
@@ -1429,6 +1442,7 @@ pub fn purge_expired_plan_quarantines_with_policy(
             }
             scanned += 1;
             let bytes = dir_size_bytes_bounded(&p, 200_000);
+            total_quarantine_bytes = total_quarantine_bytes.saturating_add(bytes);
             let receipt_mt = p
                 .join(FILE_ROLLBACK_JSON)
                 .metadata()
@@ -1439,13 +1453,43 @@ pub fn purge_expired_plan_quarantines_with_policy(
                 .and_then(|t| t.elapsed().ok())
                 .map_or(0, |d| d.as_secs());
             let age_days = maint_core::math::round_n(age_secs as f64 / 86_400.0, 2);
+            plans.push(ScannedQuarantinePlan {
+                name,
+                path: p,
+                bytes,
+                age_secs,
+                age_days,
+            });
+        }
 
-            // Fail-closed guard: protect active 30m rollback window and anything younger than TTL.
-            if age_secs < keep_secs || age_secs < (DEFAULT_TTL_MINUTES as u64) * 60 {
+        // Oldest-first FIFO ordering so budget eviction always retires the stalest plans first.
+        plans.sort_by(|a, b| {
+            b.age_secs
+                .cmp(&a.age_secs)
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        let mut projected_bytes = total_quarantine_bytes;
+
+        for plan_item in plans {
+            let ScannedQuarantinePlan {
+                name,
+                path: p,
+                bytes,
+                age_secs,
+                age_days,
+            } = plan_item;
+            let rollback_protected = age_secs < (DEFAULT_TTL_MINUTES as u64) * 60;
+            let ttl_expired = age_secs >= keep_secs;
+            let fifo_budget_evict =
+                total_quarantine_bytes > max_budget_bytes && projected_bytes > target_budget_bytes;
+
+            // Fail-closed guard: unconditionally protect active 30m rollback window; otherwise evict on TTL or FIFO budget overrun.
+            if rollback_protected || (!ttl_expired && !fifo_budget_evict) {
                 skipped_active += 1;
                 remaining_bytes = remaining_bytes.saturating_add(bytes);
                 continue;
             }
+            projected_bytes = projected_bytes.saturating_sub(bytes);
             eligible += 1;
             let status = if !dry_run {
                 let op_id = maint_core::new_op_id("qpurge");

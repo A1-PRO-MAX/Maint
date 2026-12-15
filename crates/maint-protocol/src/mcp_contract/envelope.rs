@@ -112,6 +112,118 @@ pub fn serialized_json_len<T: Serialize + ?Sized>(val: &T) -> Option<usize> {
     serde_json::to_writer(&mut cw, val).ok().map(|()| cw.0)
 }
 
+/// Hard-bounded UTF-8 `String` writer that aborts serialization the instant `max_bytes` would be
+/// exceeded and never splits a multi-byte UTF-8 scalar boundary during bounded string appends.
+#[derive(Debug, Clone)]
+pub struct LimitedStringWriter {
+    buf: String,
+    max_bytes: usize,
+    overflowed: bool,
+}
+
+impl LimitedStringWriter {
+    /// Create a bounded string writer enforcing `len() <= max_bytes`.
+    #[must_use]
+    pub fn new(max_bytes: usize) -> Self {
+        Self::with_initial_capacity(max_bytes, max_bytes.min(4096))
+    }
+
+    /// Create a bounded string writer with an explicit initial reservation capped to `max_bytes`.
+    #[must_use]
+    pub fn with_initial_capacity(max_bytes: usize, initial_cap: usize) -> Self {
+        Self {
+            buf: String::with_capacity(initial_cap.min(max_bytes)),
+            max_bytes,
+            overflowed: false,
+        }
+    }
+
+    /// Append as many complete UTF-8 scalar values from `s` as fit within `max_bytes`.
+    /// Returns `true` if the entire slice fit without truncation, `false` if truncated/overflowed.
+    pub fn push_str_bounded(&mut self, s: &str) -> bool {
+        if self.overflowed {
+            return false;
+        }
+        let rem = self.max_bytes.saturating_sub(self.buf.len());
+        if s.len() <= rem {
+            self.buf.push_str(s);
+            return true;
+        }
+        let mut cut = rem;
+        while cut > 0 && !s.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        self.buf.push_str(&s[..cut]);
+        self.overflowed = true;
+        false
+    }
+
+    /// Whether a write or append hit `max_bytes`.
+    #[inline]
+    #[must_use]
+    pub const fn is_overflowed(&self) -> bool {
+        self.overflowed
+    }
+
+    /// Configured maximum byte budget.
+    #[inline]
+    #[must_use]
+    pub const fn max_bytes(&self) -> usize {
+        self.max_bytes
+    }
+
+    /// Borrow the accumulated valid UTF-8 text.
+    #[inline]
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.buf
+    }
+
+    /// Consume the writer and return the accumulated valid UTF-8 `String`.
+    #[inline]
+    #[must_use]
+    pub fn into_string(self) -> String {
+        self.buf
+    }
+}
+
+impl std::io::Write for LimitedStringWriter {
+    #[inline]
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        if self.overflowed || self.buf.len().saturating_add(data.len()) > self.max_bytes {
+            self.overflowed = true;
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::WriteZero,
+                "payload_ceiling",
+            ));
+        }
+        let s = std::str::from_utf8(data).map_err(|_| {
+            std::io::Error::new(std::io::ErrorKind::InvalidData, "non_utf8_json_chunk")
+        })?;
+        self.buf.push_str(s);
+        Ok(data.len())
+    }
+
+    #[inline]
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Serialize `val` to compact JSON, aborting immediately with `None` if output would exceed `max_bytes`.
+#[inline]
+pub fn try_to_json_string_bounded<T: Serialize + ?Sized>(
+    val: &T,
+    max_bytes: usize,
+) -> Option<String> {
+    let mut writer = LimitedStringWriter::with_initial_capacity(max_bytes, max_bytes.min(8192));
+    if serde_json::to_writer(&mut writer, val).is_ok() && !writer.is_overflowed() {
+        Some(writer.into_string())
+    } else {
+        None
+    }
+}
+
 /// Bound oversized MCP `structuredContent` responses cleanly without blowing stdout/HTTP buffers.
 /// When serialized length exceeds `max_bytes`, shrinks large array properties inside the top-level object
 /// (or nested `"report"`/`"analytics"`/`"plan"` maps) and stamps `truncated = true` + `truncateReason`.
@@ -127,16 +239,14 @@ pub fn bound_mcp_response_payload(
 }
 
 /// Bound oversized MCP payloads while returning the serialized JSON text in a single pass on the
-/// common non-truncated path (eliminating duplicate serialization and throwaway `Vec<u8>` buffers).
+/// common non-truncated path and short-circuiting immediately on overflow via [`LimitedStringWriter`].
 #[must_use]
 pub fn bound_mcp_response_payload_with_text(
     mut payload: Value,
     max_bytes: usize,
     overflow_resource_uri: Option<&str>,
 ) -> (Value, String, bool) {
-    if let Ok(compact) = serde_json::to_string(&payload)
-        && compact.len() <= max_bytes
-    {
+    if let Some(compact) = try_to_json_string_bounded(&payload, max_bytes) {
         return (payload, compact, false);
     }
 
@@ -161,10 +271,13 @@ pub fn bound_mcp_response_payload_with_text(
         }
     }
 
+    let meta_reserve = 112 + overflow_resource_uri.map_or(0, |u| u.len() + 28);
     if let Some(obj) = payload.as_object_mut() {
         for cap in [200usize, 50, 15, 3] {
             shrink_arrays(obj, cap, &mut truncated);
-            if serialized_json_len(&obj).unwrap_or(0) <= max_bytes {
+            if serialized_json_len(&obj).unwrap_or(usize::MAX)
+                <= max_bytes.saturating_sub(meta_reserve)
+            {
                 break;
             }
         }
@@ -183,9 +296,7 @@ pub fn bound_mcp_response_payload_with_text(
         truncated = true;
     }
 
-    if let Ok(compact) = serde_json::to_string(&payload)
-        && compact.len() <= max_bytes
-    {
+    if let Some(compact) = try_to_json_string_bounded(&payload, max_bytes) {
         return (payload, compact, truncated);
     }
 
@@ -418,34 +529,52 @@ pub fn format_mcp_tool_call_ok(
     timestamp_iso: &str,
 ) -> Value {
     if let Some(obj) = raw_payload.as_object_mut() {
-        obj.entry("ok".to_owned()).or_insert(Value::Bool(true));
+        if !obj.contains_key("ok") {
+            obj.insert("ok".to_owned(), Value::Bool(true));
+        }
     } else {
-        raw_payload = json!({ "ok": true, "value": raw_payload });
+        let mut wrap = serde_json::Map::with_capacity(2);
+        wrap.insert("ok".to_owned(), Value::Bool(true));
+        wrap.insert("value".to_owned(), raw_payload);
+        raw_payload = Value::Object(wrap);
     }
     let (payload, text, _trunc) = bound_mcp_response_payload_with_text(
         raw_payload,
         MAX_MCP_RESPONSE_BYTES,
         link_info.map(|(u, _)| u),
     );
-    let mut content = vec![json!({ "type": "text", "text": text })];
+    let mut content = Vec::with_capacity(if link_info.is_some() { 2 } else { 1 });
+    let mut text_item = serde_json::Map::with_capacity(2);
+    text_item.insert("type".to_owned(), Value::String("text".to_owned()));
+    text_item.insert("text".to_owned(), Value::String(text));
+    content.push(Value::Object(text_item));
     if let Some((uri, title)) = link_info {
-        content.push(json!({
-            "type": "resource_link",
-            "uri": uri,
-            "name": title,
-            "mimeType": "application/json",
-            "annotations": {
-                "audience": ["assistant"],
-                "priority": 0.7,
-                "lastModified": timestamp_iso
-            }
-        }));
+        let mut ann = serde_json::Map::with_capacity(3);
+        ann.insert(
+            "audience".to_owned(),
+            Value::Array(vec![Value::String("assistant".to_owned())]),
+        );
+        ann.insert("priority".to_owned(), Value::from(0.7));
+        ann.insert(
+            "lastModified".to_owned(),
+            Value::String(timestamp_iso.to_owned()),
+        );
+        let mut link = serde_json::Map::with_capacity(5);
+        link.insert("type".to_owned(), Value::String("resource_link".to_owned()));
+        link.insert("uri".to_owned(), Value::String(uri.to_owned()));
+        link.insert("name".to_owned(), Value::String(title.to_owned()));
+        link.insert(
+            "mimeType".to_owned(),
+            Value::String("application/json".to_owned()),
+        );
+        link.insert("annotations".to_owned(), Value::Object(ann));
+        content.push(Value::Object(link));
     }
-    json!({
-        "content": content,
-        "structuredContent": payload,
-        "isError": false
-    })
+    let mut root = serde_json::Map::with_capacity(3);
+    root.insert("content".to_owned(), Value::Array(content));
+    root.insert("structuredContent".to_owned(), payload);
+    root.insert("isError".to_owned(), Value::Bool(false));
+    Value::Object(root)
 }
 
 /// Format a secret-redacted MCP `tools/call` application error envelope (`isError: true`).

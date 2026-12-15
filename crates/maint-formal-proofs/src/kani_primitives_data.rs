@@ -1,4 +1,4 @@
-//! Shard 1 Kani symbolic proofs: `maint-primitives`, `maint-core`, `maint-data-core` (12 proofs).
+//! Shard 1 Kani symbolic proofs: `maint-primitives`, `maint-core`, `maint-data-core` (14 proofs).
 
 use maint_core::config::governance_cfg::CompareOp;
 use maint_core::lifecycle::{CircuitBreaker, CircuitBreakerPolicyCfg, CircuitStateKind};
@@ -273,4 +273,78 @@ fn kani_upcaster_chain_strict_monotonic_and_bounded_hops() {
     let res = validate_upcast_transition(cur, next, target, hops);
     let expected_ok = cur <= target && hops < MAX_UPCAST_HOPS && next > cur && next <= target;
     assert!(res.is_ok() == expected_ok);
+}
+
+/// Proof #26: `SpscCursorModel` usize::MAX -> 0 wraparound, `len() <= CAP`, zero underflow, FIFO slot safety.
+#[kani::proof]
+#[kani::unwind(10)]
+fn kani_spsc_ring_cursor_wraparound_and_fifo_invariants() {
+    use maint_primitives::ring_cursor::SpscCursorModel;
+
+    let start_offset: usize = kani::any();
+    kani::assume(start_offset <= 3);
+    let init = usize::MAX - start_offset;
+    let mut cursor = SpscCursorModel::<4>::from_raw(init, init);
+    let mut model_len: usize = 0;
+
+    for _ in 0..6 {
+        let do_push: bool = kani::any();
+        if do_push {
+            let slot = cursor.try_push_slot();
+            if model_len < 4 {
+                assert!(slot.is_some());
+                if let Some(idx) = slot {
+                    assert!(idx < 4);
+                }
+                model_len += 1;
+            } else {
+                assert!(slot.is_none());
+            }
+        } else {
+            let slot = cursor.try_pop_slot();
+            if model_len > 0 {
+                assert!(slot.is_some());
+                if let Some(idx) = slot {
+                    assert!(idx < 4);
+                }
+                model_len -= 1;
+            } else {
+                assert!(slot.is_none());
+            }
+        }
+        assert!(cursor.len() == model_len);
+        assert!(cursor.len() <= 4);
+        assert!(cursor.is_empty() == (model_len == 0));
+        assert!(cursor.is_full() == (model_len == 4));
+    }
+}
+
+/// Proof #31: `RollingStore::compact_tail_slice` arbitrary byte/BOM/no-LF zero-panic & line-count conservation.
+#[kani::proof]
+#[kani::unwind(10)]
+fn kani_rolling_store_compact_tail_slice_zero_panic_and_conservation() {
+    let raw: [u8; 6] = kani::any();
+    let len: usize = kani::any();
+    kani::assume(len <= raw.len());
+    let max_prev: usize = kani::any();
+    kani::assume(max_prev <= 6);
+
+    let slice = &raw[..len];
+    let (tail, kept_rows) = maint_core::store::compact_tail_slice(slice, max_prev);
+    assert!(tail.len() <= slice.len());
+    assert!(kept_rows <= max_prev);
+    if max_prev == 0 {
+        assert!(tail.is_empty() && kept_rows == 0);
+    }
+    if tail.is_empty() {
+        assert!(kept_rows == 0);
+    } else {
+        let mut internal_lf = 0usize;
+        for &b in tail {
+            if b == b'\n' {
+                internal_lf += 1;
+            }
+        }
+        assert!(kept_rows == internal_lf + 1);
+    }
 }

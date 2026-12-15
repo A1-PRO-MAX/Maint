@@ -31,13 +31,14 @@ pub use framing::{
 pub use fs_port::{DataFsPort, StdDataFs};
 pub use lkg_ring::LkgRingStore;
 pub use maint_core::store::{
-    AuditHistoryRecord, RollingStore, read_tail_lines, write_capped_lines,
+    AuditHistoryRecord, RollingStore, compact_tail_slice, read_tail_lines, write_capped_lines,
 };
 pub use maint_data_core::{
     DataCoreError, ObjectMetaV1, ObjectMutability, ReplicaTier, ZnsPlacementHint,
 };
 pub use retention_plan::{
-    RetentionAction, RetentionActionKind, RetentionPlan, plan_stale_dataset_cleanup,
+    QUARANTINE_ROLLBACK_PROTECT_SECS, RetentionAction, RetentionActionKind, RetentionPlan,
+    plan_quarantine_fifo_eviction, plan_stale_dataset_cleanup,
 };
 pub use upcast::{
     FnUpcaster, MAX_UPCAST_HOPS, SchemaUpcaster, UpcastOutcome, UpcasterChain, VersionedEnvelope,

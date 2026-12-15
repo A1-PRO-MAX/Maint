@@ -1,4 +1,4 @@
-use super::ledger_io::{gc_ledger_path, read_maint_gc_ledger};
+use super::ledger_io::gc_ledger_path;
 use super::sync::sync_maint_gc_history;
 use super::types::{
     GcAnalytics, GcCategorySummary, GcDailyPoint, GcDriveTotals, GcInsight, GcRecentRun,
@@ -11,9 +11,145 @@ use maint_core::error::Result;
 use maint_core::logging::parse_utc_datetime as parse_utc_flex;
 use maint_core::math::round_n;
 use maint_core::{FastHashMap, TimeDelta, UtcTimestamp};
+use serde::Deserialize;
 use serde_json::Value;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::path::Path;
+
+#[derive(Deserialize)]
+struct RawGcItem<'a> {
+    #[serde(borrow, default)]
+    cat: Cow<'a, str>,
+    #[serde(borrow, default)]
+    drive: Cow<'a, str>,
+    #[serde(default)]
+    mb: f64,
+    #[serde(borrow, default)]
+    target: Cow<'a, str>,
+}
+
+#[derive(Deserialize)]
+struct RawGcLedgerLine<'a> {
+    #[serde(borrow, default)]
+    ts: Cow<'a, str>,
+    #[serde(borrow, default)]
+    day: Cow<'a, str>,
+    #[serde(borrow, default)]
+    source: Cow<'a, str>,
+    #[serde(borrow, default)]
+    mode: Cow<'a, str>,
+    #[serde(rename = "opId", borrow, default)]
+    op_id: Cow<'a, str>,
+    #[serde(rename = "logRef", borrow, default)]
+    log_ref: Cow<'a, str>,
+    #[serde(borrow, default = "default_disk_realm")]
+    realm: Cow<'a, str>,
+    #[serde(rename = "diskReclaimedMb", default)]
+    disk_reclaimed_mb: f64,
+    #[serde(
+        rename = "byDriveMb",
+        borrow,
+        default,
+        deserialize_with = "borrowed_f64_map::deserialize"
+    )]
+    by_drive_mb: Vec<(Cow<'a, str>, f64)>,
+    #[serde(
+        rename = "byCategoryMb",
+        borrow,
+        default,
+        deserialize_with = "borrowed_f64_map::deserialize"
+    )]
+    by_category_mb: Vec<(Cow<'a, str>, f64)>,
+    #[serde(rename = "memReclaimedMb", default)]
+    mem_reclaimed_mb: f64,
+    #[serde(rename = "vramReclaimedMb", default)]
+    vram_reclaimed_mb: f64,
+    #[serde(rename = "orphansPruned", default)]
+    orphans_pruned: i64,
+    #[serde(rename = "systemFreeBeforeGb", default)]
+    system_free_before_gb: maint_core::OptF32,
+    #[serde(rename = "systemFreeAfterGb", default)]
+    system_free_after_gb: maint_core::OptF32,
+    #[serde(rename = "devFreeBeforeGb", default)]
+    dev_free_before_gb: maint_core::OptF32,
+    #[serde(rename = "devFreeAfterGb", default)]
+    dev_free_after_gb: maint_core::OptF32,
+    #[serde(borrow, default)]
+    items: Vec<RawGcItem<'a>>,
+}
+
+fn default_disk_realm<'a>() -> Cow<'a, str> {
+    Cow::Borrowed("DISK")
+}
+
+/// Deserialize a JSON object `{ "k": 1.2 }` directly into a `Vec<(Cow<'a, str>, f64)>` without BTreeMap node allocs.
+mod borrowed_f64_map {
+    use serde::de::{Deserializer, MapAccess, Visitor};
+    use std::borrow::Cow;
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Vec<(Cow<'de, str>, f64)>, D::Error> {
+        struct MapVecVisitor;
+        impl<'de> Visitor<'de> for MapVecVisitor {
+            type Value = Vec<(Cow<'de, str>, f64)>;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a map of string keys to f64 values")
+            }
+            fn visit_map<A: MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> std::result::Result<Self::Value, A::Error> {
+                let mut out = Vec::with_capacity(map.size_hint().unwrap_or(0).min(16));
+                while let Some((k, v)) = map.next_entry::<Cow<'de, str>, f64>()? {
+                    out.push((k, v));
+                }
+                Ok(out)
+            }
+        }
+        deserializer.deserialize_map(MapVecVisitor)
+    }
+}
+
+#[derive(Default)]
+struct TraceSlots4 {
+    slots: [Option<String>; 4],
+    len: usize,
+}
+
+impl TraceSlots4 {
+    fn insert(&mut self, val: &str) {
+        if val.is_empty() {
+            return;
+        }
+        for s in self.slots.iter().take(self.len).flatten() {
+            if s == val {
+                return;
+            }
+        }
+        if self.len < 4 {
+            self.slots[self.len] = Some(val.to_owned());
+            self.len += 1;
+            self.slots[..self.len].sort_unstable();
+        } else if let Some(last) = self.slots[3].as_deref()
+            && val < last
+        {
+            self.slots[3] = Some(val.to_owned());
+            self.slots.sort_unstable();
+        }
+    }
+
+    fn to_vec(&self) -> Vec<String> {
+        self.slots
+            .iter()
+            .take(self.len)
+            .flatten()
+            .cloned()
+            .collect()
+    }
+}
 
 fn pal_drive_free_gb(drive: &str) -> Option<f64> {
     match maint_core::platform_ports()
@@ -54,7 +190,6 @@ pub fn get_maint_gc_analytics(
         .as_deref()
         .and_then(Policy::resolved_dev_drive_prefix);
     let outp = maint_core::OutPaths::new(out_dir);
-    let rows = read_maint_gc_ledger(out_dir);
     let now_utc = UtcTimestamp::now();
     let cut_24h = now_utc - TimeDelta::hours(24);
     let cut_7d = now_utc - TimeDelta::days(7);
@@ -77,27 +212,34 @@ pub fn get_maint_gc_analytics(
             return;
         };
         let ts_iso = dt.to_iso_z();
-        let day = dt.to_ymd();
-        let cur = vol_by_day.entry(day).or_insert_with(|| VolDaySnap {
-            ts: ts_iso.clone(),
-            c: c_free,
-            r: r_free,
-        });
-        if ts_iso >= cur.ts {
-            cur.ts = ts_iso.clone();
-            if c_free.is_some() {
-                cur.c = c_free;
-            }
-            if r_free.is_some() {
-                cur.r = r_free;
+        let day_slice = ts_iso.get(..10).unwrap_or(ts_iso.as_str());
+        if let Some(cur) = vol_by_day.get_mut(day_slice) {
+            if ts_iso >= cur.ts {
+                cur.ts.clear();
+                cur.ts.push_str(&ts_iso);
+                if c_free.is_some() {
+                    cur.c = c_free;
+                }
+                if r_free.is_some() {
+                    cur.r = r_free;
+                }
+            } else {
+                if cur.c.is_none() && c_free.is_some() {
+                    cur.c = c_free;
+                }
+                if cur.r.is_none() && r_free.is_some() {
+                    cur.r = r_free;
+                }
             }
         } else {
-            if cur.c.is_none() && c_free.is_some() {
-                cur.c = c_free;
-            }
-            if cur.r.is_none() && r_free.is_some() {
-                cur.r = r_free;
-            }
+            vol_by_day.insert(
+                day_slice.to_owned(),
+                VolDaySnap {
+                    ts: ts_iso.clone(),
+                    c: c_free,
+                    r: r_free,
+                },
+            );
         }
         vol_series.push(VolPt {
             ts: ts_iso,
@@ -107,7 +249,93 @@ pub fn get_maint_gc_analytics(
         });
     };
 
-    for e in &rows {
+    #[derive(Default)]
+    struct DayAcc {
+        disk_runs: usize,
+        mem_runs: usize,
+        disk_mb: f64,
+        c_mb: f64,
+        r_mb: f64,
+        lzx_mb: f64,
+        mem_mb: f64,
+        vram_mb: f64,
+        orphans: i64,
+        traces: TraceSlots4,
+    }
+    #[derive(Default)]
+    struct SrcAcc {
+        source: String,
+        runs: usize,
+        disk_mb: f64,
+        c_mb: f64,
+        r_mb: f64,
+        mem_mb: f64,
+        vram_mb: f64,
+    }
+    struct CatAcc {
+        category: String,
+        realm: String,
+        mb: f64,
+        count: usize,
+        max_mb: f64,
+        last_ts: String,
+        drives: BTreeSet<String>,
+        samples: Vec<String>,
+    }
+
+    let mut day_map: BTreeMap<String, DayAcc> = BTreeMap::new();
+    let mut drive_acc: FastHashMap<String, f64> =
+        FastHashMap::with_capacity_and_hasher(8, Default::default());
+    let mut cat_acc: FastHashMap<String, CatAcc> =
+        FastHashMap::with_capacity_and_hasher(16, Default::default());
+    let mut src_acc: FastHashMap<String, SrcAcc> =
+        FastHashMap::with_capacity_and_hasher(8, Default::default());
+    let (mut tot_disk_mb, mut tot_lzx_mb, mut tot_mem_mb, mut tot_vram_mb) = (0.0, 0.0, 0.0, 0.0);
+    let mut tot_orphans = 0i64;
+    let sys_key = sys_drv.trim_end_matches(':');
+    let mut dev_key_owned = dev_drv_opt
+        .as_deref()
+        .map(|d| d.trim_end_matches(':').to_owned())
+        .unwrap_or_default();
+    let (mut last24_disk_mb, mut last7d_disk_mb, mut last24_mem_mb, mut last7d_mem_mb) =
+        (0.0, 0.0, 0.0, 0.0);
+    let (mut disk_runs, mut mem_runs, mut total_events) = (0usize, 0usize, 0usize);
+    let mut last_r_gc_ts: Option<UtcTimestamp> = None;
+
+    let mut recent_runs: Vec<GcRecentRun> = Vec::with_capacity(recent_limit.min(64) + 1);
+    let fmt_pair = |before: Option<f64>, after: Option<f64>| -> String {
+        match (before, after) {
+            (Some(b), Some(a)) => format!("{b}->{a}G"),
+            (None, Some(a)) => format!("->{a}G"),
+            (Some(b), None) => format!("{b}G"),
+            _ => "-".to_owned(),
+        }
+    };
+
+    let lp = gc_ledger_path(out_dir);
+    let _ = maint_core::logging::for_each_any_log_line(&lp, |raw_ln| {
+        let trimmed = raw_ln.trim_ascii();
+        if trimmed.is_empty() {
+            return;
+        }
+        let Ok(e) = serde_json::from_str::<RawGcLedgerLine<'_>>(trimmed) else {
+            return;
+        };
+        if e.ts.is_empty() {
+            return;
+        }
+        total_events += 1;
+
+        if dev_key_owned.is_empty() {
+            for (dk, _) in &e.by_drive_mb {
+                if !dk.eq_ignore_ascii_case(sys_key) && !dk.eq_ignore_ascii_case("OTHER") {
+                    dev_key_owned = dk.as_ref().to_owned();
+                    break;
+                }
+            }
+        }
+        let dev_key = dev_key_owned.as_str();
+
         let c_v = e
             .system_free_after_gb
             .get()
@@ -117,9 +345,248 @@ pub fn get_maint_gc_analytics(
             .get()
             .or_else(|| e.dev_free_before_gb.get());
         if c_v.is_some() || r_v.is_some() {
-            add_vol_snap(&e.ts, c_v, r_v);
+            add_vol_snap(e.ts.as_ref(), c_v, r_v);
         }
-    }
+
+        let dm = if let Some(existing) = day_map.get_mut(e.day.as_ref()) {
+            existing
+        } else {
+            day_map.entry(e.day.as_ref().to_owned()).or_default()
+        };
+        let trace_ref: &str = if !e.op_id.is_empty() {
+            e.op_id.as_ref()
+        } else if !e.log_ref.is_empty() {
+            Path::new(e.log_ref.as_ref())
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+        } else {
+            e.source.as_ref()
+        };
+        dm.traces.insert(trace_ref);
+
+        let sa = if let Some(existing) = src_acc.get_mut(e.source.as_ref()) {
+            existing
+        } else {
+            src_acc
+                .entry(e.source.as_ref().to_owned())
+                .or_insert_with(|| SrcAcc {
+                    source: e.source.as_ref().to_owned(),
+                    ..Default::default()
+                })
+        };
+        sa.runs += 1;
+
+        let dt = parse_utc_flex(e.ts.as_ref());
+        let ts_iso_cow: Cow<'_, str> = match dt {
+            Some(d) => {
+                let iso = d.to_iso_z();
+                if iso == e.ts.as_ref() {
+                    Cow::Borrowed(e.ts.as_ref())
+                } else {
+                    Cow::Owned(iso)
+                }
+            }
+            None => Cow::Borrowed(e.ts.as_ref()),
+        };
+        let ts_iso_ref = ts_iso_cow.as_ref();
+
+        if e.disk_reclaimed_mb > 0.0 || e.realm == "DISK" {
+            disk_runs += 1;
+            dm.disk_runs += 1;
+            tot_disk_mb += e.disk_reclaimed_mb;
+            dm.disk_mb += e.disk_reclaimed_mb;
+            sa.disk_mb += e.disk_reclaimed_mb;
+            if let Some(d_utc) = dt {
+                if d_utc >= cut_24h {
+                    last24_disk_mb += e.disk_reclaimed_mb;
+                }
+                if d_utc >= cut_7d {
+                    last7d_disk_mb += e.disk_reclaimed_mb;
+                }
+            }
+            for (dk, dv) in &e.by_drive_mb {
+                let dks = dk.as_ref();
+                if let Some(acc) = drive_acc.get_mut(dks) {
+                    *acc += *dv;
+                } else {
+                    drive_acc.insert(dks.to_owned(), *dv);
+                }
+                if dks == sys_key {
+                    dm.c_mb += *dv;
+                    sa.c_mb += *dv;
+                } else if !dev_key.is_empty() && dks == dev_key {
+                    dm.r_mb += *dv;
+                    sa.r_mb += *dv;
+                    if *dv >= 50.0
+                        && let Some(d_utc) = dt
+                    {
+                        last_r_gc_ts = Some(d_utc);
+                    }
+                }
+            }
+            for (ck, cv) in &e.by_category_mb {
+                let cks = ck.as_ref();
+                if is_lzx_category(cks) {
+                    tot_lzx_mb += *cv;
+                    dm.lzx_mb += *cv;
+                }
+                let ca = if let Some(existing) = cat_acc.get_mut(cks) {
+                    existing
+                } else {
+                    cat_acc.entry(cks.to_owned()).or_insert_with(|| CatAcc {
+                        category: cks.to_owned(),
+                        realm: "DISK".to_owned(),
+                        mb: 0.0,
+                        count: 0,
+                        max_mb: 0.0,
+                        last_ts: ts_iso_ref.to_owned(),
+                        drives: BTreeSet::new(),
+                        samples: Vec::new(),
+                    })
+                };
+                ca.mb += *cv;
+                ca.count += 1;
+                if *cv > ca.max_mb {
+                    ca.max_mb = *cv;
+                }
+                if ts_iso_ref > ca.last_ts.as_str() {
+                    ca.last_ts.clear();
+                    ca.last_ts.push_str(ts_iso_ref);
+                }
+            }
+            for it in &e.items {
+                let ck = if it.cat.is_empty() {
+                    "Other"
+                } else {
+                    it.cat.as_ref()
+                };
+                if let Some(ca) = cat_acc.get_mut(ck) {
+                    if !it.drive.is_empty() && !ca.drives.contains(it.drive.as_ref()) {
+                        ca.drives.insert(it.drive.as_ref().to_owned());
+                    }
+                    if !it.target.is_empty()
+                        && ca.samples.len() < 2
+                        && !ca.samples.iter().any(|s| s == it.target.as_ref())
+                    {
+                        ca.samples.push(it.target.as_ref().to_owned());
+                    }
+                }
+            }
+        }
+        if e.mem_reclaimed_mb > 0.0
+            || e.vram_reclaimed_mb > 0.0
+            || e.orphans_pruned > 0
+            || e.realm == "MEM"
+        {
+            mem_runs += 1;
+            dm.mem_runs += 1;
+            tot_mem_mb += e.mem_reclaimed_mb;
+            tot_vram_mb += e.vram_reclaimed_mb;
+            tot_orphans += e.orphans_pruned;
+            dm.mem_mb += e.mem_reclaimed_mb;
+            dm.vram_mb += e.vram_reclaimed_mb;
+            dm.orphans += e.orphans_pruned;
+            sa.mem_mb += e.mem_reclaimed_mb;
+            sa.vram_mb += e.vram_reclaimed_mb;
+            if let Some(d_utc) = dt {
+                if d_utc >= cut_24h {
+                    last24_mem_mb += e.mem_reclaimed_mb + e.vram_reclaimed_mb;
+                }
+                if d_utc >= cut_7d {
+                    last7d_mem_mb += e.mem_reclaimed_mb + e.vram_reclaimed_mb;
+                }
+            }
+            for (ck, cv) in &e.by_category_mb {
+                let cks = ck.as_ref();
+                let ca = if let Some(existing) = cat_acc.get_mut(cks) {
+                    existing
+                } else {
+                    cat_acc.entry(cks.to_owned()).or_insert_with(|| CatAcc {
+                        category: cks.to_owned(),
+                        realm: "MEM".to_owned(),
+                        mb: 0.0,
+                        count: 0,
+                        max_mb: 0.0,
+                        last_ts: ts_iso_ref.to_owned(),
+                        drives: BTreeSet::new(),
+                        samples: Vec::new(),
+                    })
+                };
+                ca.mb += *cv;
+                ca.count += 1;
+                if *cv > ca.max_mb {
+                    ca.max_mb = *cv;
+                }
+                if ts_iso_ref > ca.last_ts.as_str() {
+                    ca.last_ts.clear();
+                    ca.last_ts.push_str(ts_iso_ref);
+                }
+            }
+        }
+
+        // Maintain bounded top-`recent_limit` runs (most recent by `ts`) without materializing all rows.
+        if recent_limit > 0 {
+            let qualifies = recent_runs.len() < recent_limit
+                || recent_runs.iter().any(|r| e.ts.as_ref() > r.ts.as_str());
+            if qualifies {
+                let drv_txt = if !e.by_drive_mb.is_empty() {
+                    let mut s = String::with_capacity(e.by_drive_mb.len() * 10);
+                    for (idx, (k, v)) in e.by_drive_mb.iter().enumerate() {
+                        if idx > 0 {
+                            s.push(',');
+                        }
+                        let _ = write!(s, "{k}:{}M", round_n(*v, 1));
+                    }
+                    s
+                } else if e.realm == "MEM" {
+                    "MEM".to_owned()
+                } else {
+                    "-".to_owned()
+                };
+                let top_txt = if !e.items.is_empty() {
+                    let mut s = String::with_capacity(32);
+                    for (idx, it) in e.items.iter().take(2).enumerate() {
+                        if idx > 0 {
+                            s.push_str("; ");
+                        }
+                        let _ = write!(s, "{}:{}M", it.cat, round_n(it.mb, 1));
+                    }
+                    s
+                } else {
+                    "-".to_owned()
+                };
+                let run = GcRecentRun {
+                    ts: e.ts.into_owned(),
+                    source: e.source.into_owned(),
+                    mode: e.mode.into_owned(),
+                    realm: e.realm.into_owned(),
+                    drives: drv_txt,
+                    disk_mb: e.disk_reclaimed_mb,
+                    mem_mb: e.mem_reclaimed_mb,
+                    vram_mb: e.vram_reclaimed_mb,
+                    system_free: fmt_pair(
+                        e.system_free_before_gb.get(),
+                        e.system_free_after_gb.get(),
+                    ),
+                    dev_free: fmt_pair(e.dev_free_before_gb.get(), e.dev_free_after_gb.get()),
+                    top_items: top_txt,
+                    op_id: e.op_id.into_owned(),
+                    log_ref: e.log_ref.into_owned(),
+                };
+                if recent_runs.len() < recent_limit {
+                    recent_runs.push(run);
+                } else if let Some((min_idx, _)) = recent_runs
+                    .iter()
+                    .enumerate()
+                    .min_by(|(_, a), (_, b)| a.ts.cmp(&b.ts))
+                {
+                    recent_runs[min_idx] = run;
+                }
+            }
+        }
+    });
+
     #[derive(serde::Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct VolSnapLine<'a> {
@@ -150,211 +617,20 @@ pub fn get_maint_gc_analytics(
         add_vol_snap(&now_utc.to_iso_z(), live_c, live_r);
     }
 
-    #[derive(Default)]
-    struct DayAcc {
-        disk_runs: usize,
-        mem_runs: usize,
-        disk_mb: f64,
-        c_mb: f64,
-        r_mb: f64,
-        lzx_mb: f64,
-        mem_mb: f64,
-        vram_mb: f64,
-        orphans: i64,
-        traces: BTreeSet<String>,
-    }
-    #[derive(Default)]
-    struct SrcAcc {
-        source: String,
-        runs: usize,
-        disk_mb: f64,
-        c_mb: f64,
-        r_mb: f64,
-        mem_mb: f64,
-        vram_mb: f64,
-    }
-    struct CatAcc {
-        category: String,
-        realm: String,
-        mb: f64,
-        count: usize,
-        max_mb: f64,
-        last_ts: String,
-        drives: BTreeSet<String>,
-        samples: Vec<String>,
-    }
-
-    let mut day_map: BTreeMap<String, DayAcc> = BTreeMap::new();
-    let mut drive_acc: FastHashMap<String, f64> = FastHashMap::default();
-    let mut cat_acc: FastHashMap<String, CatAcc> = FastHashMap::default();
-    let mut src_acc: FastHashMap<String, SrcAcc> = FastHashMap::default();
-    let (mut tot_disk_mb, mut tot_lzx_mb, mut tot_mem_mb, mut tot_vram_mb) = (0.0, 0.0, 0.0, 0.0);
-    let mut tot_orphans = 0i64;
-    let sys_key = sys_drv.trim_end_matches(':');
-    let inferred_alt = rows
-        .iter()
-        .flat_map(|e| e.by_drive_mb.keys())
-        .find(|k| !k.eq_ignore_ascii_case(sys_key) && !k.eq_ignore_ascii_case("OTHER"))
-        .cloned();
-    let dev_key_owned = dev_drv_opt
-        .as_deref()
-        .map(|d| d.trim_end_matches(':').to_owned())
-        .or(inferred_alt)
-        .unwrap_or_default();
     let dev_key = dev_key_owned.as_str();
-    let (mut last24_disk_mb, mut last7d_disk_mb, mut last24_mem_mb, mut last7d_mem_mb) =
-        (0.0, 0.0, 0.0, 0.0);
-    let (mut disk_runs, mut mem_runs) = (0usize, 0usize);
-    let mut last_r_gc_ts: Option<UtcTimestamp> = None;
-
-    for e in &rows {
-        let dm = day_map.entry(e.day.clone()).or_default();
-        let trace_ref = if !e.op_id.is_empty() {
-            e.op_id.clone()
-        } else if !e.log_ref.is_empty() {
-            Path::new(&e.log_ref)
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or("")
-                .to_owned()
-        } else {
-            e.source.clone()
-        };
-        if !trace_ref.is_empty() {
-            dm.traces.insert(trace_ref);
-        }
-        let sa = src_acc.entry(e.source.clone()).or_insert_with(|| SrcAcc {
-            source: e.source.clone(),
-            ..Default::default()
-        });
-        sa.runs += 1;
-
-        let dt = parse_utc_flex(&e.ts);
-        let ts_iso = dt.map(|d| d.to_iso_z()).unwrap_or_else(|| e.ts.clone());
-
-        if e.disk_reclaimed_mb > 0.0 || e.realm == "DISK" {
-            disk_runs += 1;
-            dm.disk_runs += 1;
-            tot_disk_mb += e.disk_reclaimed_mb;
-            dm.disk_mb += e.disk_reclaimed_mb;
-            sa.disk_mb += e.disk_reclaimed_mb;
-            if let Some(d_utc) = dt {
-                if d_utc >= cut_24h {
-                    last24_disk_mb += e.disk_reclaimed_mb;
-                }
-                if d_utc >= cut_7d {
-                    last7d_disk_mb += e.disk_reclaimed_mb;
-                }
-            }
-            for (dk, &dv) in &e.by_drive_mb {
-                *drive_acc.entry(dk.clone()).or_insert(0.0) += dv;
-                if dk == sys_key {
-                    dm.c_mb += dv;
-                    sa.c_mb += dv;
-                } else if dk == dev_key {
-                    dm.r_mb += dv;
-                    sa.r_mb += dv;
-                    if dv >= 50.0
-                        && let Some(d_utc) = dt
-                    {
-                        last_r_gc_ts = Some(d_utc);
-                    }
-                }
-            }
-            for (ck, &cv) in &e.by_category_mb {
-                if is_lzx_category(ck) {
-                    tot_lzx_mb += cv;
-                    dm.lzx_mb += cv;
-                }
-                let ca = cat_acc.entry(ck.clone()).or_insert_with(|| CatAcc {
-                    category: ck.clone(),
-                    realm: "DISK".to_owned(),
-                    mb: 0.0,
-                    count: 0,
-                    max_mb: 0.0,
-                    last_ts: ts_iso.clone(),
-                    drives: BTreeSet::new(),
-                    samples: Vec::new(),
-                });
-                ca.mb += cv;
-                ca.count += 1;
-                if cv > ca.max_mb {
-                    ca.max_mb = cv;
-                }
-                if ts_iso > ca.last_ts {
-                    ca.last_ts = ts_iso.clone();
-                }
-            }
-            for it in &e.items {
-                let ck = if it.cat.is_empty() {
-                    "Other"
-                } else {
-                    it.cat.as_str()
-                };
-                if let Some(ca) = cat_acc.get_mut(ck) {
-                    if !it.drive.is_empty() {
-                        ca.drives.insert(it.drive.clone());
-                    }
-                    if !it.target.is_empty()
-                        && ca.samples.len() < 2
-                        && !ca.samples.contains(&it.target)
-                    {
-                        ca.samples.push(it.target.clone());
-                    }
-                }
-            }
-        }
-        if e.mem_reclaimed_mb > 0.0
-            || e.vram_reclaimed_mb > 0.0
-            || e.orphans_pruned > 0
-            || e.realm == "MEM"
-        {
-            mem_runs += 1;
-            dm.mem_runs += 1;
-            tot_mem_mb += e.mem_reclaimed_mb;
-            tot_vram_mb += e.vram_reclaimed_mb;
-            tot_orphans += e.orphans_pruned;
-            dm.mem_mb += e.mem_reclaimed_mb;
-            dm.vram_mb += e.vram_reclaimed_mb;
-            dm.orphans += e.orphans_pruned;
-            sa.mem_mb += e.mem_reclaimed_mb;
-            sa.vram_mb += e.vram_reclaimed_mb;
-            if let Some(d_utc) = dt {
-                if d_utc >= cut_24h {
-                    last24_mem_mb += e.mem_reclaimed_mb + e.vram_reclaimed_mb;
-                }
-                if d_utc >= cut_7d {
-                    last7d_mem_mb += e.mem_reclaimed_mb + e.vram_reclaimed_mb;
-                }
-            }
-            for (ck, &cv) in &e.by_category_mb {
-                let ca = cat_acc.entry(ck.clone()).or_insert_with(|| CatAcc {
-                    category: ck.clone(),
-                    realm: "MEM".to_owned(),
-                    mb: 0.0,
-                    count: 0,
-                    max_mb: 0.0,
-                    last_ts: ts_iso.clone(),
-                    drives: BTreeSet::new(),
-                    samples: Vec::new(),
-                });
-                ca.mb += cv;
-                ca.count += 1;
-                if cv > ca.max_mb {
-                    ca.max_mb = cv;
-                }
-                if ts_iso > ca.last_ts {
-                    ca.last_ts = ts_iso.clone();
-                }
-            }
-        }
-    }
 
     for vd in vol_by_day.keys() {
-        day_map.entry(vd.clone()).or_insert_with(|| DayAcc {
-            traces: BTreeSet::from(["audit/trend".to_owned()]),
-            ..Default::default()
-        });
+        if !day_map.contains_key(vd) {
+            let mut tr = TraceSlots4::default();
+            tr.insert("audit/trend");
+            day_map.insert(
+                vd.clone(),
+                DayAcc {
+                    traces: tr,
+                    ..Default::default()
+                },
+            );
+        }
     }
 
     let (mut cum_disk, mut cum_c, mut cum_r, mut cum_lzx, mut cum_mem, mut cum_vram) =
@@ -387,7 +663,7 @@ pub fn get_maint_gc_analytics(
             orphans: dm.orphans,
             system_free_end_gb: vs.and_then(|s| s.c),
             dev_free_end_gb: vs.and_then(|s| s.r),
-            traces: dm.traces.iter().take(4).cloned().collect(),
+            traces: dm.traces.to_vec(),
         });
     }
 
@@ -685,56 +961,6 @@ pub fn get_maint_gc_analytics(
         })
         .collect();
 
-    let skip_r = rows.len().saturating_sub(recent_limit);
-    let mut recent_runs: Vec<GcRecentRun> = rows[skip_r..]
-        .iter()
-        .map(|e| {
-            let drv_txt = if !e.by_drive_mb.is_empty() {
-                e.by_drive_mb
-                    .iter()
-                    .map(|(k, v)| format!("{k}:{}M", round_n(*v, 1)))
-                    .collect::<Vec<_>>()
-                    .join(",")
-            } else if e.realm == "MEM" {
-                "MEM".to_owned()
-            } else {
-                "-".to_owned()
-            };
-            let top_txt = if !e.items.is_empty() {
-                e.items
-                    .iter()
-                    .take(2)
-                    .map(|it| format!("{}:{}M", it.cat, round_n(it.mb, 1)))
-                    .collect::<Vec<_>>()
-                    .join("; ")
-            } else {
-                "-".to_owned()
-            };
-            let fmt_pair = |before: Option<f64>, after: Option<f64>| -> String {
-                match (before, after) {
-                    (Some(b), Some(a)) => format!("{b}->{a}G"),
-                    (None, Some(a)) => format!("->{a}G"),
-                    (Some(b), None) => format!("{b}G"),
-                    _ => "-".to_owned(),
-                }
-            };
-            GcRecentRun {
-                ts: e.ts.clone(),
-                source: e.source.clone(),
-                mode: e.mode.clone(),
-                realm: e.realm.clone(),
-                drives: drv_txt,
-                disk_mb: e.disk_reclaimed_mb,
-                mem_mb: e.mem_reclaimed_mb,
-                vram_mb: e.vram_reclaimed_mb,
-                system_free: fmt_pair(e.system_free_before_gb.get(), e.system_free_after_gb.get()),
-                dev_free: fmt_pair(e.dev_free_before_gb.get(), e.dev_free_after_gb.get()),
-                top_items: top_txt,
-                op_id: e.op_id.clone(),
-                log_ref: e.log_ref.clone(),
-            }
-        })
-        .collect();
     recent_runs.sort_by(|a, b| b.ts.cmp(&a.ts));
 
     let mut insights = Vec::new();
@@ -798,7 +1024,7 @@ pub fn get_maint_gc_analytics(
             days_observed: daily_series.len(),
             first_day: daily_series.first().map(|d| d.day.clone()),
             last_day: daily_series.last().map(|d| d.day.clone()),
-            total_events: rows.len(),
+            total_events,
             disk_runs,
             mem_runs,
             cum_disk_gb: round_n(tot_disk_mb / 1024.0, 2),
