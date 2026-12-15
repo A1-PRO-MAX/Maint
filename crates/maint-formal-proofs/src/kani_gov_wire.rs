@@ -313,7 +313,7 @@ fn kani_stub_receipt_hash(_r: &maint_governance_core::KernelDecisionReceipt) -> 
 #[kani::proof]
 #[kani::unwind(32)]
 #[kani::stub(
-    maint_governance_core::compute_kernel_receipt_hash,
+    maint_governance_core::pdp::compute_kernel_receipt_hash,
     kani_stub_receipt_hash
 )]
 fn kani_kernel_permit_attenuate_monotonic_and_never_widens() {

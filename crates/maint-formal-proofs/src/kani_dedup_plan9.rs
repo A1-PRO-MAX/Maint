@@ -193,7 +193,7 @@ fn kani_stub_receipt_hash(_r: &maint_governance_core::KernelDecisionReceipt) -> 
 #[kani::unwind(24)]
 #[kani::stub(maint_governance_core::canonical_args_sha256, kani_stub_args_sha256)]
 #[kani::stub(
-    maint_governance_core::compute_kernel_receipt_hash,
+    maint_governance_core::pdp::compute_kernel_receipt_hash,
     kani_stub_receipt_hash
 )]
 fn kani_mcp_plumber_determinism_and_hop_limit_storm_guard() {
