@@ -6,6 +6,18 @@
 
 ## [Unreleased]
 
+## [3.17.0] - 2026-12-15
+
+### 裸机 `#![no_std]` 全域 MCP 原生 OS 内核底座（`maint-governance-core` + `mcp-kernel-wire`）与 25 项 Kani 证明
+- **裸机 `#![no_std]` + `alloc` OCap 治理内核（`crates/maint-governance-core`）**：
+  - 抽离零 `std`、`#![forbid(unsafe_code)]` 且经 `x86_64-unknown-none` 裸机编译验证的 OCap 治理内核 Crate，导出 `KernelGovernancePdp`、密封线性令牌 `KernelPermit`（单调衰减 `attenuate()` + TOCTOU `consume_for_execution()`）、`BlastRadiusBudget`、`PrincipalContext`、3 值 Kleene `PolicyEffect`、`IdempotencyLedger`、`GovernanceLedgerPort`、`MemoryGovernanceLedger`、`MonotonicClockPort` 与 RFC 6962 `merkle` 包含证明，并经 `maint_governance::kernel_core` 统一重导出。
+- **裸机 `#![no_std]` + `alloc` 全域 MCP 协议帧与可插拔领域路由器（`crates/mcp-kernel-wire`）**：
+  - 抽离零 `std`、`#![forbid(unsafe_code)]`、Zero-PTY 全域 MCP OS 内核协议 Crate，提供全双工 `KernelWireFrame`（支持 `notifications/cancelled`、服务端主动 `elicitation/create` 与零拷贝 `CapabilityTransfer`）、单调权限衰减 `CapHandle`、`ResourcePayload::{Text, Blob, CapHandle}`、会话级 `SessionCapabilities`、有界背压 `RingBufferKernelTransport`、开放式 `McpDomainProvider` trait 与强制线性令牌前置中间件 `KernelMcpRouter`，并经 `maint_protocol::kernel_wire` 统一重导出。
+  - 新增纯内存 Zero-PTY 虚拟 Rust OS 内核端到端测试（`crates/mcp-kernel-wire/tests/zero_pty_virtual_os_kernel_e2e.rs`），完整验证 `kern.proc`、`kern.mem`、`kern.vfs`、`kern.cap` 四大内核子系统在零 PTY、零 Shell、零 Maint 耦合下的全链路闭环。
+- **裸机 `x86_64-unknown-none` 与 25 项形式化证明 CI（`.github/workflows/{ci,formal-and-dst}.yml`）**：
+  - 将 Linux CI 扩展至 **14/18 个验证 Crate** 并新增 `cargo check --target x86_64-unknown-none -p maint-governance-core -p mcp-kernel-wire --no-default-features` 裸机门禁。
+  - 新增 6 项 Kani 符号证明（`maint-governance-core` +4、`mcp-kernel-wire` +2），达到横跨 7 个 Crate 的 **25 项 Kani 符号证明**并纳入 Nightly Miri 验证。
+
 ## [3.16.0] - 2026-12-15
 
 ### AI Agent 原生 OCap 治理内核 v2、写路径全量持证闭环与 Zero-PTY 纯净化

@@ -30,10 +30,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Rust stable with rustfmt & clippy
+      - name: Install Rust stable with rustfmt, clippy & bare-metal no_std target
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: rustfmt, clippy
+          targets: x86_64-unknown-none
 
       - name: Install cargo-machete, typos & ast-grep
         uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2
@@ -64,6 +65,8 @@ jobs:
           cargo tree --locked -p maint-primitives --all-features --edges normal | (! grep -E -q '(^| )(windows|windows-sys|winreg|maint-core|maint-protocol|maint-data|maint-governance|maint-bus|maint-win32|rusqlite|rayon|parking_lot|tempfile|chrono) ')
           cargo tree --locked -p maint-core --all-features --edges normal | (! grep -E -q '(^| )(windows|windows-sys|winreg|maint-protocol|maint-data|maint-governance|maint-bus|parking_lot|tempfile|chrono) ')
           cargo tree --locked -p maint-data --all-features --edges normal | (! grep -E -q '(^| )(windows|windows-sys|winreg|maint-win32|maint-observe|maint-bus|maint-remediate|maint-ops|rusqlite|rayon|parking_lot|tempfile|chrono) ')
+          cargo tree --locked -p maint-governance-core --no-default-features --edges normal | (! grep -E -q '(^| )(windows|windows-sys|winreg|maint-core|maint-win32|maint-observe|maint-bus|maint-remediate|maint-ops|rusqlite|rayon|parking_lot|tempfile|chrono) ')
+          cargo tree --locked -p mcp-kernel-wire --no-default-features --edges normal | (! grep -E -q '(^| )(windows|windows-sys|winreg|maint-core|maint-win32|maint-sessions|maint-observe|maint-bus|maint-remediate|maint-ops|rusqlite|rayon|parking_lot|tempfile|chrono) ')
           cargo tree --locked -p maint-governance --all-features --edges normal | (! grep -E -q '(^| )(windows|windows-sys|winreg|maint-win32|maint-observe|maint-bus|maint-remediate|maint-ops|rusqlite|rayon|parking_lot|tempfile|chrono) ')
           cargo tree --locked -p maint-protocol --all-features --edges normal | (! grep -E -q '(^| )(windows|windows-sys|winreg|maint-win32|maint-sessions|maint-observe|maint-bus|maint-remediate|maint-ops|rusqlite|rayon|parking_lot|tempfile|chrono) ')
           cargo tree --locked -p maint-sessions --all-features --edges normal | (! grep -E -q '(^| )(windows|windows-sys|winreg|maint-win32|maint-observe|maint-bus|maint-remediate|maint-ops|parking_lot|tempfile|chrono) ')
@@ -120,16 +123,17 @@ jobs:
               sys.exit(1)
           PY
 
-      - name: Verify 12 OS-agnostic, POSIX, Open Bus, Remediation, Ops & CLI crates on Linux (Clippy + Tests + CLI/MCP Smoke)
+      - name: Verify 14 OS-agnostic, Bare-Metal no_std, POSIX, Open Bus, Remediation, Ops & CLI crates on Linux
         run: |
+          cargo check --locked --target x86_64-unknown-none -p maint-governance-core -p mcp-kernel-wire --no-default-features
           cargo tree --locked -p maint-ops --edges normal | (! grep -E -q '(^| )(maint-win32|windows|windows-sys|winreg) ')
           cargo tree --locked -p maint-cli --edges normal | (! grep -E -q '(^| )(maint-win32|windows|windows-sys|winreg) ')
-          cargo clippy --locked -p maint-primitives -p maint-core -p maint-data -p maint-governance -p maint-protocol -p maint-sessions -p maint-posix --all-features --all-targets -- -D warnings
+          cargo clippy --locked -p maint-primitives -p maint-core -p maint-data -p maint-governance-core -p maint-governance -p mcp-kernel-wire -p maint-protocol -p maint-sessions -p maint-posix --all-features --all-targets -- -D warnings
           cargo clippy --locked -p maint-observe --no-default-features --features telemetry-digest,memcache-report --all-targets -- -D warnings
           cargo clippy --locked -p maint-bus --all-targets -- -D warnings
           cargo clippy --locked -p maint-remediate --no-default-features --features dedup,telemetry-digest,memcache-report --all-targets -- -D warnings
           cargo clippy --locked -p maint-ops -p maint-cli --all-targets -- -D warnings
-          cargo test --locked -p maint-primitives -p maint-core -p maint-data -p maint-governance -p maint-protocol -p maint-sessions -p maint-posix --all-features
+          cargo test --locked -p maint-primitives -p maint-core -p maint-data -p maint-governance-core -p maint-governance -p mcp-kernel-wire -p maint-protocol -p maint-sessions -p maint-posix --all-features
           cargo test --locked -p maint-observe --no-default-features --features telemetry-digest,memcache-report
           cargo test --locked -p maint-bus
           cargo test --locked -p maint-remediate --no-default-features --features dedup,telemetry-digest,memcache-report
@@ -185,7 +189,7 @@ jobs:
 
       - name: Verify feature powerset permutations (cargo-hack)
         run: |
-          cargo hack check --locked -p maint-primitives -p maint-core -p maint-data -p maint-governance -p maint-protocol -p maint-posix -p maint-win32 -p maint-sessions -p maint-observe -p maint-bus -p maint-remediate -p maint-ops -p maint-dev -p maintd-user -p maintd-sys --feature-powerset --depth 2
+          cargo hack check --locked -p maint-primitives -p maint-core -p maint-data -p maint-governance-core -p maint-governance -p mcp-kernel-wire -p maint-protocol -p maint-posix -p maint-win32 -p maint-sessions -p maint-observe -p maint-bus -p maint-remediate -p maint-ops -p maint-dev -p maintd-user -p maintd-sys --feature-powerset --depth 2
           cargo hack check --locked -p maint-cli --each-feature
 
   lint-and-test:

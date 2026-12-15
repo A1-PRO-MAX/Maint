@@ -4,7 +4,9 @@ members = [
     "crates/maint-primitives",
     "crates/maint-core",
     "crates/maint-data",
+    "crates/maint-governance-core",
     "crates/maint-governance",
+    "crates/mcp-kernel-wire",
     "crates/maint-protocol",
     "crates/maint-win32",
     "crates/maint-posix",
@@ -21,7 +23,7 @@ members = [
 exclude = ["fuzz"]
 
 [workspace.package]
-version = "3.16.0"
+version = "3.17.0"
 edition = "2024"
 rust-version = "1.89"
 authors = ["guiling"]
@@ -80,7 +82,9 @@ large_futures = "deny"
 maint-primitives = { path = "crates/maint-primitives" }
 maint-core = { path = "crates/maint-core", default-features = false }
 maint-data = { path = "crates/maint-data" }
+maint-governance-core = { path = "crates/maint-governance-core" }
 maint-governance = { path = "crates/maint-governance" }
+mcp-kernel-wire = { path = "crates/mcp-kernel-wire" }
 maint-protocol = { path = "crates/maint-protocol" }
 maint-win32 = { path = "crates/maint-win32", default-features = false }
 maint-posix = { path = "crates/maint-posix" }
@@ -103,9 +107,9 @@ mimalloc = { version = "0.1", default-features = false }
 rayon = "1.12"
 regex = { package = "regex-lite", version = "0.1" }
 rusqlite = { version = "0.44", features = ["bundled"] }
-serde = { version = "1.0", features = ["derive"] }
-serde_json = { version = "1.0", features = ["raw_value"] }
-sha2 = "0.11"
+serde = { version = "1.0", default-features = false, features = ["derive", "alloc"] }
+serde_json = { version = "1.0", default-features = false, features = ["alloc", "raw_value"] }
+sha2 = { version = "0.11", default-features = false }
 tempfile = "3.27"
 thiserror = "2.0"
 windows = "0.62"

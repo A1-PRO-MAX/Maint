@@ -6,7 +6,9 @@ note: "Keep OS-agnostic layers 100% Zero-PTY and route any host-specific process
 files:
   - "crates/maint-primitives/src/**/*.rs"
   - "crates/maint-data/src/**/*.rs"
+  - "crates/maint-governance-core/src/**/*.rs"
   - "crates/maint-governance/src/**/*.rs"
+  - "crates/mcp-kernel-wire/src/**/*.rs"
   - "crates/maint-protocol/src/**/*.rs"
   - "crates/maint-bus/src/**/*.rs"
 ignores:

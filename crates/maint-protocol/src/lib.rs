@@ -11,6 +11,9 @@ pub mod operation_ir;
 pub mod stream_wire;
 pub mod transport;
 
+/// Re-export bare-metal `#![no_std]` + `alloc` Global-MCP OS Kernel wire & pluggable domain router.
+pub use mcp_kernel_wire as kernel_wire;
+
 pub use governance_ir::{
     AuditMetricBag, CompareOp, DeclarativeConstraintRule, evaluate_declarative_rule,
     validate_declarative_rule_bindings,

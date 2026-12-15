@@ -68,12 +68,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
-name = "const-oid"
-version = "0.10.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
-
-[[package]]
 name = "constant_time_eq"
 version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -132,7 +126,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f1dd6dbb5841937940781866fa1281a1ff7bd3bf827091440879f9994983d5c2"
 dependencies = [
  "block-buffer",
- "const-oid",
  "crypto-common",
 ]
 
@@ -292,7 +285,7 @@ checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
 name = "maint-bus"
-version = "3.16.0"
+version = "3.17.0"
 dependencies = [
  "maint-core",
  "maint-observe",
@@ -304,7 +297,7 @@ dependencies = [
 
 [[package]]
 name = "maint-cli"
-version = "3.16.0"
+version = "3.17.0"
 dependencies = [
  "anyhow",
  "maint-core",
@@ -318,7 +311,7 @@ dependencies = [
 
 [[package]]
 name = "maint-core"
-version = "3.16.0"
+version = "3.17.0"
 dependencies = [
  "aho-corasick",
  "flate2",
@@ -336,7 +329,7 @@ dependencies = [
 
 [[package]]
 name = "maint-data"
-version = "3.16.0"
+version = "3.17.0"
 dependencies = [
  "maint-core",
  "serde",
@@ -346,7 +339,7 @@ dependencies = [
 
 [[package]]
 name = "maint-dev"
-version = "3.16.0"
+version = "3.17.0"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -364,10 +357,11 @@ dependencies = [
 
 [[package]]
 name = "maint-governance"
-version = "3.16.0"
+version = "3.17.0"
 dependencies = [
  "maint-core",
  "maint-data",
+ "maint-governance-core",
  "maint-primitives",
  "serde",
  "serde_json",
@@ -376,8 +370,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "maint-governance-core"
+version = "3.17.0"
+dependencies = [
+ "serde",
+ "sha2",
+]
+
+[[package]]
 name = "maint-observe"
-version = "3.16.0"
+version = "3.17.0"
 dependencies = [
  "maint-core",
  "maint-data",
@@ -394,7 +396,7 @@ dependencies = [
 
 [[package]]
 name = "maint-ops"
-version = "3.16.0"
+version = "3.17.0"
 dependencies = [
  "anyhow",
  "maint-bus",
@@ -414,7 +416,7 @@ dependencies = [
 
 [[package]]
 name = "maint-posix"
-version = "3.16.0"
+version = "3.17.0"
 dependencies = [
  "maint-core",
  "serde_json",
@@ -423,7 +425,7 @@ dependencies = [
 
 [[package]]
 name = "maint-primitives"
-version = "3.16.0"
+version = "3.17.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -431,16 +433,17 @@ dependencies = [
 
 [[package]]
 name = "maint-protocol"
-version = "3.16.0"
+version = "3.17.0"
 dependencies = [
  "maint-core",
+ "mcp-kernel-wire",
  "serde",
  "serde_json",
 ]
 
 [[package]]
 name = "maint-remediate"
-version = "3.16.0"
+version = "3.17.0"
 dependencies = [
  "blake3",
  "maint-core",
@@ -457,7 +460,7 @@ dependencies = [
 
 [[package]]
 name = "maint-sessions"
-version = "3.16.0"
+version = "3.17.0"
 dependencies = [
  "fastcdc",
  "flate2",
@@ -472,7 +475,7 @@ dependencies = [
 
 [[package]]
 name = "maint-win32"
-version = "3.16.0"
+version = "3.17.0"
 dependencies = [
  "crossbeam-deque",
  "libloading",
@@ -487,7 +490,7 @@ dependencies = [
 
 [[package]]
 name = "maintd-sys"
-version = "3.16.0"
+version = "3.17.0"
 dependencies = [
  "maint-core",
  "maint-win32",
@@ -499,7 +502,7 @@ dependencies = [
 
 [[package]]
 name = "maintd-user"
-version = "3.16.0"
+version = "3.17.0"
 dependencies = [
  "maint-bus",
  "maint-core",
@@ -511,6 +514,15 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "mcp-kernel-wire"
+version = "3.17.0"
+dependencies = [
+ "maint-governance-core",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

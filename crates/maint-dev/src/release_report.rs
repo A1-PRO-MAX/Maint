@@ -149,8 +149,12 @@ pub fn classify_repo_area(rel_path: &str) -> &'static str {
         "maint-core"
     } else if norm.starts_with("crates/maint-data/") {
         "maint-data"
+    } else if norm.starts_with("crates/maint-governance-core/") {
+        "maint-governance-core"
     } else if norm.starts_with("crates/maint-governance/") {
         "maint-governance"
+    } else if norm.starts_with("crates/mcp-kernel-wire/") {
+        "mcp-kernel-wire"
     } else if norm.starts_with("crates/maint-protocol/") {
         "maint-protocol"
     } else if norm.starts_with("crates/maint-posix/") {

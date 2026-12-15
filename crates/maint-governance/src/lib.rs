@@ -12,6 +12,9 @@ pub mod formal_proofs;
 pub mod merkle;
 pub mod permit;
 
+/// Re-export bare-metal `#![no_std]` + `alloc` OCap Governance Kernel primitives for OS-level consumers.
+pub use maint_governance_core as kernel_core;
+
 pub use analyzer::{
     PolicyConflictFinding, PolicyConflictReport, PolicyEffect, analyze_policy_conflicts,
 };

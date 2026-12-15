@@ -1,0 +1,23 @@
+[package]
+name = "maint-governance-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Bare-metal #![no_std]+alloc, #![forbid(unsafe_code)] OCap Governance Kernel PDP, linear attenuated KernelPermit, Kleene 3-valued lattice, and RFC 6962 Merkle proofs"
+
+[lib]
+bench = false
+
+[lints]
+workspace = true
+
+[features]
+default = []
+std = ["serde/std"]
+
+[dependencies]
+serde = { workspace = true, default-features = false, features = ["derive", "alloc"] }
+sha2 = { workspace = true, default-features = false }

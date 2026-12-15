@@ -7,6 +7,18 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [3.17.0] - 2026-12-15
+
+### Bare-Metal `#![no_std]` Global-MCP OS Kernel Foundation (`maint-governance-core` + `mcp-kernel-wire`) & 25 Kani Proofs
+- **Bare-Metal `#![no_std]` + `alloc` OCap Governance Kernel (`crates/maint-governance-core`)**:
+  - Extracted a zero-`std`, `#![forbid(unsafe_code)]`, bare-metal-verified (`x86_64-unknown-none`) OCap Governance Kernel crate exporting `KernelGovernancePdp`, sealed linear `KernelPermit` (with monotonic `attenuate()` and TOCTOU `consume_for_execution()`), `BlastRadiusBudget`, `PrincipalContext`, 3-valued Kleene `PolicyEffect`, `IdempotencyLedger`, `GovernanceLedgerPort`, `MemoryGovernanceLedger`, `MonotonicClockPort`, and RFC 6962 `merkle` inclusion proofs, re-exported via `maint_governance::kernel_core`.
+- **Bare-Metal `#![no_std]` + `alloc` Global-MCP Wire & Pluggable Domain Router (`crates/mcp-kernel-wire`)**:
+  - Extracted a zero-`std`, `#![forbid(unsafe_code)]`, Zero-PTY Global-MCP OS Kernel protocol crate exporting `KernelWireFrame` (full-duplex requests, responses, `notifications/cancelled`, Server-Initiated `elicitation/create`, and zero-copy `CapabilityTransfer`), `CapHandle` (monotonic rights attenuation bitmask), `ResourcePayload::{Text, Blob, CapHandle}`, per-session `SessionCapabilities`, bounded backpressure `RingBufferKernelTransport`, open `McpDomainProvider` trait, and `KernelMcpRouter` with mandatory linear-permit PDP pre-dispatch middleware, re-exported via `maint_protocol::kernel_wire`.
+  - Added pure-memory Zero-PTY Virtual Rust OS Kernel end-to-end test (`crates/mcp-kernel-wire/tests/zero_pty_virtual_os_kernel_e2e.rs`) mounting `kern.proc`, `kern.mem`, `kern.vfs`, and `kern.cap` over `RingBufferKernelTransport` with zero PTY/shell and zero Maint coupling.
+- **Bare-Metal `x86_64-unknown-none` & 25-Proof Formal Verification CI (`.github/workflows/{ci,formal-and-dst}.yml`)**:
+  - Expanded Linux CI from 12 to **14/18 verified crates** plus bare-metal `cargo check --target x86_64-unknown-none -p maint-governance-core -p mcp-kernel-wire --no-default-features`.
+  - Added 6 new Kani symbolic proofs (`maint-governance-core` +4, `mcp-kernel-wire` +2) reaching **25 Kani symbolic proofs across 7 crates** plus Nightly Miri coverage on both new crates.
+
 ## [3.16.0] - 2026-12-15
 
 ### AI-Agent-Native OCap Governance Kernel v2, Zero Mutation Bypasses & Zero-PTY Purity
