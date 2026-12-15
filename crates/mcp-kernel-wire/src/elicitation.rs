@@ -207,10 +207,10 @@ impl NonPreemptiveElicitationQueue {
             return Err(ElicitationQueueError::Expired(elicitation_id.to_owned()));
         }
         if decision == ElicitationDecision::Accept {
-            if item.args_sha256 != args_sha256 {
+            if !ct_eq_32(&item.args_sha256, &args_sha256) {
                 return Err(ElicitationQueueError::ArgsHashMismatch);
             }
-            if item.confirm_nonce != confirm_nonce {
+            if !ct_eq_16(&item.confirm_nonce, &confirm_nonce) {
                 return Err(ElicitationQueueError::NonceMismatch);
             }
             item.state = ElicitationState::Accepted;
@@ -244,7 +244,7 @@ impl NonPreemptiveElicitationQueue {
                 elicitation_id.to_owned(),
             ));
         }
-        if item.args_sha256 != args_sha256 {
+        if !ct_eq_32(&item.args_sha256, &args_sha256) {
             return Err(ElicitationQueueError::ArgsHashMismatch);
         }
         item.state = ElicitationState::Consumed;
@@ -257,4 +257,29 @@ impl NonPreemptiveElicitationQueue {
             .iter()
             .find(|i| i.elicitation_id == elicitation_id)
     }
+}
+
+/// Constant-time 32-byte digest comparison (avoids early-exit timing side channels).
+#[inline]
+const fn ct_eq_32(a: &[u8; 32], b: &[u8; 32]) -> bool {
+    let mut diff = 0u64;
+    diff |= u64::from_le_bytes([a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]])
+        ^ u64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]);
+    diff |= u64::from_le_bytes([a[8], a[9], a[10], a[11], a[12], a[13], a[14], a[15]])
+        ^ u64::from_le_bytes([b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]]);
+    diff |= u64::from_le_bytes([a[16], a[17], a[18], a[19], a[20], a[21], a[22], a[23]])
+        ^ u64::from_le_bytes([b[16], b[17], b[18], b[19], b[20], b[21], b[22], b[23]]);
+    diff |= u64::from_le_bytes([a[24], a[25], a[26], a[27], a[28], a[29], a[30], a[31]])
+        ^ u64::from_le_bytes([b[24], b[25], b[26], b[27], b[28], b[29], b[30], b[31]]);
+    diff == 0
+}
+
+/// Constant-time 16-byte nonce comparison (avoids early-exit timing side channels).
+#[inline]
+const fn ct_eq_16(a: &[u8; 16], b: &[u8; 16]) -> bool {
+    let lo = u64::from_le_bytes([a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]])
+        ^ u64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]);
+    let hi = u64::from_le_bytes([a[8], a[9], a[10], a[11], a[12], a[13], a[14], a[15]])
+        ^ u64::from_le_bytes([b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]]);
+    (lo | hi) == 0
 }

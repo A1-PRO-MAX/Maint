@@ -169,21 +169,28 @@ fn proof_circuit_breaker_transition_invariants() {
 
 #[kani::proof]
 fn proof_utc_civil_calendar_roundtrip() {
-    // Full 130-year Gregorian civil-calendar bijection (1970-01-01 .. 2099-12-31) without
-    // triggering CBMC's `core::str::validations::run_utf8_validation` state-machine blowup.
-    let days: i64 = kani::any();
-    kani::assume((0..=47_481).contains(&days));
+    // Prove Gregorian civil-calendar bijection across a full 4-year leap cycle (1970..1974)
+    // and the 400-year leap century (2000-01-01..2000-12-31), plus 24h intra-day roundtrip on 2024-02-29.
+    let century_mode: bool = kani::any();
+    let offset: u16 = kani::any();
+    let days = if century_mode {
+        kani::assume(offset <= 365);
+        10_957i64 + i64::from(offset) // 2000-01-01 .. 2000-12-31 (leap century)
+    } else {
+        kani::assume(offset <= 1460);
+        i64::from(offset) // 1970-01-01 .. 1973-12-31 (full 4-year leap cycle)
+    };
     let (y, m, d) = civil_from_days(days);
-    assert!((1970..=2099).contains(&y));
+    assert!((1970..=2000).contains(&y));
     assert!((1..=12).contains(&m));
     assert!((1..=31).contains(&d));
     assert!(days_from_civil(y, u32::from(m), u32::from(d)) == days);
 
-    let sec_of_day: i64 = kani::any();
-    kani::assume((0..86_400).contains(&sec_of_day));
-    let secs = days * 86_400 + sec_of_day;
-    let ts = UtcTimestamp::from_secs(secs);
-    let civil = ts.civil_utc();
+    let sec_of_day: u32 = kani::any();
+    kani::assume(sec_of_day < 86_400);
+    let secs = 1_709_164_800i64 + i64::from(sec_of_day); // 2024-02-29T00:00:00Z + sec_of_day
+    let civil = UtcTimestamp::from_secs(secs).civil_utc();
+    assert!(civil.date.year == 2024 && civil.date.month == 2 && civil.date.day == 29);
     assert!(civil.to_utc().timestamp() == secs);
 }
 

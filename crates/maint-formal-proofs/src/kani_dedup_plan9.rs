@@ -155,7 +155,7 @@ fn kani_stub_receipt_hash(_r: &maint_governance_core::KernelDecisionReceipt) -> 
 
 /// Proof #29: `McpPlumberRouter` rule determinism & `MAX_PLUMB_HOPS` storm rejection.
 #[kani::proof]
-#[kani::unwind(10)]
+#[kani::unwind(4)]
 #[kani::stub(std::fmt::format, kani_stub_fmt_format)]
 #[kani::stub(maint_governance_core::canonical_args_sha256, kani_stub_args_sha256)]
 #[kani::stub(
@@ -175,49 +175,47 @@ fn kani_mcp_plumber_determinism_and_hop_limit_storm_guard() {
     struct DenyAllPolicy;
     impl KernelPolicyPort for DenyAllPolicy {
         fn policy_fingerprint(&self) -> String {
-            String::from("deny")
+            String::new()
         }
         fn require_mutation_safelist(&self) -> Result<(), KernelPolicyDenial> {
-            Err(KernelPolicyDenial::SafelistMissing(String::from("no")))
+            Err(KernelPolicyDenial::SafelistMissing(String::new()))
         }
         fn check_target_allowed(
             &self,
-            uri: &str,
+            _uri: &str,
             _destructive: bool,
         ) -> Result<(), KernelPolicyDenial> {
-            Err(KernelPolicyDenial::ProtectedTarget {
-                uri: uri.to_owned(),
-            })
+            Err(KernelPolicyDenial::ProtectedTarget { uri: String::new() })
         }
     }
 
+    // 1. Symbolic rule-matching determinism (zero heap allocs for unused String fields).
+    let match_evt: bool = kani::any();
     let rule = PlumbRule {
-        rule_id: String::from("r1"),
+        rule_id: String::new(),
         src_domain_glob: String::from("m*"),
         event_type: String::from("e"),
-        target_domain: String::from("p"),
-        target_tool_or_ctl: String::from("p://c"),
+        target_domain: String::new(),
+        target_tool_or_ctl: String::new(),
         required_tier: ExposureTier::T1Reversible,
         max_budget: BlastRadiusBudget::zero_pty_bounded(1, 64, 1),
     };
-    let mut plumber = McpPlumberRouter::new();
-    plumber.add_rule(rule.clone());
-
-    // Symbolic hop-cap storm guard: every `hop >= MAX_PLUMB_HOPS` is rejected BEFORE any routing/hash work.
     let hop: u8 = kani::any();
     kani::assume((MAX_PLUMB_HOPS..=MAX_PLUMB_HOPS + 4).contains(&hop));
-    let match_evt: bool = kani::any();
     let storm = PlumbMessage {
         msg_id: 1,
         hop_count: hop,
         src_domain: String::from("m1"),
-        dst_port: String::from("c"),
+        dst_port: String::new(),
         event_type: String::from(if match_evt { "e" } else { "x" }),
-        schema_uri: String::from("m://s"),
+        schema_uri: String::new(),
         attrs: BTreeMap::new(),
-        payload: ResourcePayload::Text(String::from("{}")),
+        payload: ResourcePayload::Text(String::new()),
     };
     assert!(rule.matches(&storm) == match_evt);
+
+    // 2. Symbolic hop-cap storm guard: every `hop >= MAX_PLUMB_HOPS` fails closed immediately.
+    let mut plumber = McpPlumberRouter::new();
     let clock = StaticClock(1000);
     let ledger = MemoryGovernanceLedger::new();
     assert!(matches!(

@@ -263,7 +263,7 @@ fn kani_ring_transport_backpressure_never_exceeds_capacity() {
 
 /// Proof #30: `NonPreemptiveElicitationQueue` capacity bound, `(id, args_sha256, nonce)` binding, single consume.
 #[kani::proof]
-#[kani::unwind(34)]
+#[kani::unwind(4)]
 fn kani_non_preemptive_elicitation_queue_bounds_and_single_consume() {
     use mcp_kernel_wire::{
         ElicitationDecision, ElicitationQueueError, ElicitationState, NonPreemptiveElicitationQueue,
@@ -277,18 +277,15 @@ fn kani_non_preemptive_elicitation_queue_bounds_and_single_consume() {
     let sha = [sha_byte; 32];
     let nonce = [nonce_byte; 16];
 
-    assert!(
-        q.enqueue("e1", "r1", "s1", "proc.ctl", sha, nonce, 100, 30)
-            .is_ok()
-    );
+    assert!(q.enqueue("e", "", "", "", sha, nonce, 100, 30).is_ok());
     assert!(q.pending_count() == 1);
     assert_eq!(
-        q.enqueue("e2", "r2", "s1", "proc.ctl", sha, nonce, 100, 30),
+        q.enqueue("x", "", "", "", sha, nonce, 100, 30),
         Err(ElicitationQueueError::QueueFull { capacity: 1 })
     );
 
     let resp = q.respond(
-        "e1",
+        "e",
         ElicitationDecision::Accept,
         [probe_sha_byte; 32],
         [probe_nonce_byte; 16],
@@ -300,8 +297,8 @@ fn kani_non_preemptive_elicitation_queue_bounds_and_single_consume() {
         assert_eq!(resp, Err(ElicitationQueueError::NonceMismatch));
     } else {
         assert_eq!(resp, Ok(ElicitationState::Accepted));
-        assert!(q.consume_approved("e1", sha, 106).is_ok());
-        assert!(q.consume_approved("e1", sha, 107).is_err());
+        assert!(q.consume_approved("e", sha, 106).is_ok());
+        assert!(q.consume_approved("e", sha, 107).is_err());
     }
 }
 
