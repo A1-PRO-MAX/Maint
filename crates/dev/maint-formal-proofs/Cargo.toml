@@ -27,6 +27,12 @@ maint-remediate = { workspace = true, default-features = false, features = ["ded
 
 [dev-dependencies]
 maint-data.workspace = true
+maint-observe = { workspace = true, default-features = false, features = ["memcache-report", "telemetry-digest"] }
+maint-sessions = { workspace = true, features = ["sqlite-sessions"] }
 maint-testkit.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 tempfile.workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+maint-win32.workspace = true

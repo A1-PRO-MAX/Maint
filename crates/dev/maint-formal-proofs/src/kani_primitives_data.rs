@@ -359,3 +359,172 @@ fn kani_rolling_store_compact_tail_slice_zero_panic_and_conservation() {
         assert!(kept_rows == internal_lf + 1);
     }
 }
+
+/// Proof #45: Slicing-by-8 `crc32c_update` is 100% bit-identical to `crc32c_scalar_ref` across arbitrary lengths/alignments.
+#[kani::proof]
+#[kani::unwind(12)]
+fn kani_crc32c_slicing8_matches_scalar_ref() {
+    let init: u32 = kani::any();
+    let buf: [u8; 10] = kani::any();
+    let start: usize = kani::any();
+    let len: usize = kani::any();
+    kani::assume(start <= 2 && len <= 8 && start + len <= buf.len());
+    let slice = &buf[start..start + len];
+    assert!(
+        maint_data_core::crc32c_update(init, slice)
+            == maint_data_core::crc32c_scalar_ref(init, slice)
+    );
+}
+
+/// Proof #46: `BinaryFuse8` guarantees zero false negatives for every inserted key.
+#[kani::proof]
+#[kani::unwind(16)]
+fn kani_binary_fuse8_zero_false_negatives() {
+    let k0: u64 = kani::any();
+    let k1: u64 = kani::any();
+    let k2: u64 = kani::any();
+    let keys = [k0, k1, k2];
+    if let Some(filter) = maint_primitives::BinaryFuse8::build(&keys) {
+        assert!(filter.contains(k0));
+        assert!(filter.contains(k1));
+        assert!(filter.contains(k2));
+    }
+}
+
+/// Proof #47: `EytzingerIndex::lower_bound_orig_index` matches exact linear lower_bound on any sorted 4-key array.
+#[kani::proof]
+#[kani::unwind(10)]
+fn kani_eytzinger_lower_bound_matches_sorted_scan() {
+    let a: u32 = kani::any();
+    let b: u32 = kani::any();
+    let c: u32 = kani::any();
+    let d: u32 = kani::any();
+    kani::assume(a <= b && b <= c && c <= d);
+    let sorted = [a, b, c, d];
+    let idx = maint_primitives::EytzingerIndex::from_sorted(&sorted);
+    let probe: u32 = kani::any();
+    let expected = sorted.iter().position(|&v| v >= probe);
+    assert!(idx.lower_bound_orig_index(probe) == expected);
+}
+
+/// Proof #48: `MAINT_COL1` Delta-of-Delta timestamps and Gorilla XOR f32 roundtrip bit-identically.
+#[kani::proof]
+#[kani::unwind(16)]
+fn kani_columnar_dod_and_gorilla_lossless_roundtrip() {
+    let t0: i64 = kani::any();
+    let d1: i16 = kani::any();
+    let d2: i16 = kani::any();
+    let t1 = t0.wrapping_add(i64::from(d1));
+    let t2 = t1.wrapping_add(i64::from(d2));
+    let ts = [t0, t1, t2];
+    let enc_ts = maint_data_core::encode_timestamps_dod(&ts);
+    let dec_ts = maint_data_core::decode_timestamps_dod(&enc_ts, 3);
+    assert!(dec_ts.as_deref() == Some(ts.as_slice()));
+
+    let b0: u32 = kani::any();
+    let b1: u32 = kani::any();
+    let vals = [f32::from_bits(b0), f32::from_bits(b1)];
+    let enc_f = maint_data_core::encode_f32_gorilla(&vals);
+    let dec_f = maint_data_core::decode_f32_gorilla(&enc_f, 2);
+    assert!(dec_f.is_some());
+    if let Some(out) = dec_f {
+        assert!(out[0].to_bits() == b0);
+        assert!(out[1].to_bits() == b1);
+    }
+}
+
+/// Proof #49: Zero-copy `for_each_framed_record_recovering` matches `decode_framed_records_recovering` prefix & stop reason.
+#[kani::proof]
+#[kani::unwind(20)]
+fn kani_zero_copy_framed_scan_matches_allocating_recovery() {
+    let payload: [u8; 1] = kani::any();
+    if let Some(bytes) = encode_framed_record_raw(1, 0, &payload) {
+        let cut: usize = kani::any();
+        kani::assume(cut <= bytes.len());
+        let slice = &bytes[..cut];
+        let alloc_res = decode_framed_records_recovering(slice);
+        let mut count = 0usize;
+        let scan = maint_data_core::for_each_framed_record_recovering(slice, |_| {
+            count += 1;
+        });
+        assert!(count == alloc_res.records.len());
+        assert!(scan.valid_records == alloc_res.records.len());
+        assert!(scan.valid_prefix_bytes == alloc_res.valid_prefix_bytes);
+        assert!(scan.truncated_tail_bytes == alloc_res.truncated_tail_bytes);
+        assert!(scan.stop_reason == alloc_res.stop_reason);
+    }
+}
+
+/// Proof #50: `GermanString16` 12-byte inline representation, prefix4 short-circuit, and arena equality/ordering.
+#[kani::proof]
+#[kani::unwind(16)]
+fn kani_german_string16_inline_and_prefix_eq() {
+    use maint_primitives::{GERMAN_STR_INLINE_MAX, GermanString16, GermanStringArena};
+
+    assert!(core::mem::size_of::<GermanString16>() == 16);
+    assert!(core::mem::align_of::<GermanString16>() == 8);
+
+    let len: usize = kani::any();
+    kani::assume(len <= GERMAN_STR_INLINE_MAX);
+    let mut raw = [b'a'; GERMAN_STR_INLINE_MAX];
+    let b0: u8 = kani::any();
+    kani::assume((0x20..=0x7E).contains(&b0));
+    raw[0] = b0;
+    if let Ok(s) = core::str::from_utf8(&raw[..len]) {
+        let g = GermanString16::try_from_inline(s);
+        assert!(g.is_some());
+        if let Some(gs) = g {
+            assert!(gs.is_inline());
+            assert!(gs.len() == len);
+            let (buf, n) = gs.copy_inline_bytes();
+            assert!(n == len);
+            assert!(&buf[..n] == s.as_bytes());
+            let arena = GermanStringArena::default();
+            assert!(arena.eq_str(gs, s));
+            assert!(arena.eq_pair(gs, gs));
+            assert!(arena.cmp_pair(gs, gs) == core::cmp::Ordering::Equal);
+        }
+    }
+    // Over-12-byte strings MUST reject inline storage and spill to arena.
+    assert!(GermanString16::try_from_inline("0123456789abc").is_none());
+}
+
+/// Proof #52: `CachePadded<u64>` and `ShmRingHeaderV1` enforce >= 64B cache-line isolation (zero false sharing).
+#[kani::proof]
+fn kani_cache_padded_alignment_no_false_sharing() {
+    use maint_primitives::{CACHE_LINE_BYTES_X86_RISCV, CachePadded};
+    use maint_ring0_abi::{ShmRingConsumerLineV1, ShmRingHeaderV1, ShmRingProducerLineV1};
+
+    assert!(CACHE_LINE_BYTES_X86_RISCV == 64);
+    assert!(core::mem::align_of::<CachePadded<u64>>() == 64);
+    assert!(core::mem::size_of::<CachePadded<u64>>() == 64);
+    assert!(core::mem::size_of::<ShmRingProducerLineV1>() == 64);
+    assert!(core::mem::size_of::<ShmRingConsumerLineV1>() == 64);
+    assert!(core::mem::size_of::<ShmRingHeaderV1>() == 128);
+    assert!(
+        core::mem::offset_of!(ShmRingHeaderV1, consumer)
+            - core::mem::offset_of!(ShmRingHeaderV1, producer)
+            >= 64
+    );
+
+    let v: u64 = kani::any();
+    let padded = CachePadded::new(v);
+    assert!(*padded == v);
+    assert!(padded.into_inner() == v);
+}
+
+/// Proof #57: Slicing-by-8 CRC32C (`maint-data-core` and `maint-ring0-abi`) matches bitwise reference bit-identically.
+#[kani::proof]
+#[kani::unwind(18)]
+fn kani_slicing8_crc32c_matches_bitwise_reference() {
+    let data: [u8; 16] = kani::any();
+    let len: usize = kani::any();
+    kani::assume(len <= data.len());
+    let init: u32 = kani::any();
+    let slice = &data[..len];
+    assert!(
+        maint_data_core::crc32c_slicing8(init, slice)
+            == maint_data_core::crc32c_scalar_ref(init, slice)
+    );
+    assert!(maint_ring0_abi::crc32c_abi(slice) == maint_ring0_abi::crc32c_abi_bitwise_ref(slice));
+}

@@ -124,28 +124,20 @@ fn kani_namespace_mount_table_traversal_guard_and_rfork_attenuation() {
     core::mem::forget(parent);
 }
 
-/// Proof #28: `CapTable` revoke/clunk parent->child cascade + `u32::MAX` permanent zero-ABA retirement.
+/// Proof #28: `CapTable` intrusive CDT revoke/clunk parent->child cascade + `u32::MAX` permanent zero-ABA retirement.
 #[kani::proof]
 #[kani::unwind(4)]
 fn kani_cap_table_revoke_cascade_and_u32_max_zero_aba() {
     use maint_ring0_abi::CAP_KIND_FID_9P;
     use maint_ring0_wire::{CAP_RIGHT_ALL, CAP_RIGHT_READ, CapTable, CapTableError};
 
-    let mut tbl = CapTable::with_capacity(2);
+    let mut tbl = CapTable::with_initial_generation(2, u32::MAX);
     if let Ok(root) = tbl.mint_root(0x1000, 64, CAP_RIGHT_ALL, 1, 1, CAP_KIND_FID_9P, "") {
         if let Ok(child) = tbl.walk(&root, CAP_RIGHT_READ, None) {
             assert!(child.rights == CAP_RIGHT_READ);
-            // Exhaust root generation at u32::MAX before clunking root: proves BOTH
-            // parent->child cascade revocation AND permanent zero-ABA retirement in one table.
-            if let Ok(maxed_root) = tbl.set_slot_generation_for_exhaustion_check(root.id, u32::MAX)
-            {
-                assert!(tbl.clunk(maxed_root.id) == Ok(2));
-                assert!(
-                    tbl.validate(&maxed_root, CAP_RIGHT_READ)
-                        == Err(CapTableError::RetiredExhausted)
-                );
-                assert!(tbl.validate(&child, CAP_RIGHT_READ) == Err(CapTableError::Revoked));
-            }
+            assert!(tbl.clunk(root.id) == Ok(2));
+            assert!(tbl.validate(&root, CAP_RIGHT_READ) == Err(CapTableError::RetiredExhausted));
+            assert!(tbl.validate(&child, CAP_RIGHT_READ) == Err(CapTableError::Revoked));
         }
     }
     core::mem::forget(tbl);
@@ -208,6 +200,7 @@ fn kani_mcp_plumber_determinism_and_hop_limit_storm_guard() {
         target_domain: String::new(),
         target_tool_or_ctl: String::new(),
         required_tier: ExposureTier::T1Reversible,
+        destructive: false,
         max_budget: BlastRadiusBudget::zero_pty_bounded(1, 64, 1),
     };
     let hop: u8 = kani::any();
@@ -251,7 +244,7 @@ fn kani_mded06_parse_malformed_header_zero_overflow() {
     kani::assume(flip_magic || len < 22 || bad_count > 0);
 
     let idx = parse_mded06_edge_cache(&header[..len]);
-    assert!(idx.records.is_empty());
+    assert!(idx.is_empty());
 }
 
 /// Proof #34: `ObjectMetaV1 <-> ZnsObjectZoneHintV1` lossless round-trip & `maint-ring0-abi` wire/CRC integrity.
@@ -352,4 +345,363 @@ fn kani_object_meta_v1_zns_abi_roundtrip_and_crc_integrity() {
     let mut corrupted = buf;
     corrupted[flip_idx] ^= 1u8 << flip_bit;
     assert!(crc32c_abi(&buf) != crc32c_abi(&corrupted));
+}
+
+/// Proof #36: `PageGrantDescV1::validate` rejects physical address wraparound, unknown perm bits, and non-zero reserved.
+#[kani::proof]
+fn kani_page_grant_rejects_phys_overflow_and_nonzero_reserved() {
+    use maint_ring0_abi::{MEM_TIER_LOCAL_DRAM, PAGE_PERM_ALL, PAGE_PERM_READ, PageGrantDescV1};
+
+    let base: u64 = kani::any();
+    let len: u64 = kani::any();
+    let perm: u32 = kani::any();
+    let reserved: u32 = kani::any();
+    let mut g = PageGrantDescV1 {
+        grant_id: 1,
+        cap_id: 1,
+        phys_or_iova_base: base,
+        byte_len: len,
+        generation: 1,
+        perm_flags: perm,
+        mpk_or_mte_tag: 0,
+        page_shift: 12,
+        mem_tier: MEM_TIER_LOCAL_DRAM,
+        owner_domain_id: 1,
+        expires_epoch_secs: 100,
+        grant_crc32c: 0,
+        reserved,
+    };
+    g.seal();
+    if base.checked_add(len).is_none()
+        || reserved != 0
+        || (perm & !PAGE_PERM_ALL) != 0
+        || (perm & PAGE_PERM_READ) == 0 && perm == 0
+    {
+        if base.checked_add(len).is_none() || reserved != 0 || (perm & !PAGE_PERM_ALL) != 0 {
+            assert!(!g.validate());
+        }
+    }
+}
+
+/// Proof #37: `GovRequestDescV1`, `GovVerdictDescV1`, and `GovPolicyCommitDescV1` wire round-trip & CRC seal.
+#[kani::proof]
+fn kani_gov_request_and_verdict_abi_roundtrip_and_crc_tamper() {
+    use maint_ring0_abi::{
+        BlastRadiusBudgetV1, GOV_POLICY_MAGIC, GOV_REQ_MAGIC, GOV_VERDICT_MAGIC,
+        GovPolicyCommitDescV1, GovRequestDescV1, GovVerdictDescV1, RUSTOS_ABI_VERSION_V1,
+    };
+
+    let mut req = GovRequestDescV1 {
+        magic: GOV_REQ_MAGIC,
+        abi_version: RUSTOS_ABI_VERSION_V1,
+        op_code: kani::any(),
+        domain_id: kani::any(),
+        required_tier: 1,
+        session_max_tier: 2,
+        principal_kind: 1,
+        req_flags: 0,
+        req_seq: kani::any(),
+        session_id_hash: kani::any(),
+        principal_id_hash: kani::any(),
+        target_cap_id: 0,
+        target_cap_gen: 0,
+        estimated_targets: 1,
+        estimated_bytes: 64,
+        estimated_deletes: 0,
+        requested_subprocesses: 0,
+        precondition_etag_hash: 0,
+        actual_etag_hash: 0,
+        args_sha256: [0u8; 32],
+        idempotency_key: [0u8; 16],
+        budget: BlastRadiusBudgetV1 {
+            max_targets: 4,
+            max_bytes: 4096,
+            max_deletes: 2,
+            max_subprocesses: 0,
+            flags: 0,
+        },
+        target_uri_hash: 1,
+        header_crc32c: 0,
+        reserved: 0,
+        pad_tail: 0,
+    };
+    req.seal();
+    assert!(req.validate());
+    let raw = req.to_le_bytes();
+    assert!(GovRequestDescV1::from_le_bytes(&raw) == req);
+
+    let mut verd = GovVerdictDescV1 {
+        magic: GOV_VERDICT_MAGIC,
+        abi_version: RUSTOS_ABI_VERSION_V1,
+        error_code: kani::any(),
+        policy_epoch: kani::any(),
+        receipt_seq: kani::any(),
+        permit_cap_id: kani::any(),
+        permit_expires_tick: kani::any(),
+        receipt_hash_head: [0u8; 16],
+        verdict_crc32c: 0,
+        reserved: 0,
+    };
+    verd.seal();
+    assert!(verd.validate());
+    assert!(GovVerdictDescV1::from_le_bytes(&verd.to_le_bytes()) == verd);
+
+    let mut commit = GovPolicyCommitDescV1 {
+        magic: GOV_POLICY_MAGIC,
+        abi_version: RUSTOS_ABI_VERSION_V1,
+        flags: 0,
+        policy_epoch: kani::any(),
+        committed_tick: kani::any(),
+        policy_sha256: [0x11; 32],
+        commit_crc32c: 0,
+        reserved: 0,
+    };
+    commit.seal();
+    assert!(commit.validate());
+    assert!(GovPolicyCommitDescV1::from_le_bytes(&commit.to_le_bytes()) == commit);
+}
+
+/// Proof #38: `CapTable::verify_cap_live` strictly returns `false` after `clunk` on parent or child.
+#[kani::proof]
+#[kani::unwind(4)]
+fn kani_cap_table_intrusive_cdt_liveness_check() {
+    use maint_governance_core::CapRevocationCheckPort;
+    use maint_ring0_abi::CAP_KIND_FID_9P;
+    use maint_ring0_wire::{CAP_RIGHT_ALL, CAP_RIGHT_READ, CapTable};
+
+    let mut tbl = CapTable::with_capacity(2);
+    if let Ok(root) = tbl.mint_root(0x2000, 64, CAP_RIGHT_ALL, 1, 1, CAP_KIND_FID_9P, "") {
+        if let Ok(child) = tbl.walk(&root, CAP_RIGHT_READ, None) {
+            assert!(tbl.verify_cap_live(child.id, child.generation, CAP_RIGHT_READ));
+            let _ = tbl.clunk(root.id);
+            assert!(!tbl.verify_cap_live(child.id, child.generation, CAP_RIGHT_READ));
+        }
+    }
+    core::mem::forget(tbl);
+}
+
+/// Proof #39: `ByteSliceShmRing` enforces strict slot stride bounds and rejects RingFull without overflow.
+#[kani::proof]
+#[kani::unwind(4)]
+fn kani_shm_ring_header_crc_and_bounds_never_panic() {
+    use maint_ring0_abi::FRAME_KIND_GOV_VERDICT_V1;
+    use maint_ring0_wire::{ByteSliceShmRing, ShmRingError};
+
+    let mut buf = [0u8; 2 * 64];
+    if let Ok(mut ring) = ByteSliceShmRing::init(&mut buf, 2, 64) {
+        let payload = [0x5Au8; 8];
+        assert!(
+            ring.try_push_frame(FRAME_KIND_GOV_VERDICT_V1, 0, &payload)
+                .is_ok()
+        );
+        assert!(
+            ring.try_push_frame(FRAME_KIND_GOV_VERDICT_V1, 0, &payload)
+                .is_ok()
+        );
+        assert!(
+            ring.try_push_frame(FRAME_KIND_GOV_VERDICT_V1, 0, &payload)
+                == Err(ShmRingError::RingFull)
+        );
+        let mut out = [0u8; 16];
+        let popped = ring.try_pop_frame_into(&mut out);
+        assert!(matches!(popped, Ok(Some((_, 8)))));
+        assert!(out[0] == 0x5A && out[7] == 0x5A);
+    }
+}
+
+/// Proof #43: `NamespaceMountTable::subsumes_binding` prevents flag amplification or prefix escape.
+#[kani::proof]
+#[kani::unwind(6)]
+fn kani_namespace_subsumes_binding_prevents_flag_or_prefix_escalation() {
+    use maint_ring0_wire::{MountBinding, MountFlags, MountOrder, NamespaceMountTable};
+
+    let mut ns = NamespaceMountTable::new_restricted();
+    assert!(
+        ns.bind(MountBinding {
+            mount_prefix: String::from("a://p"),
+            provider_domain: String::from("d1"),
+            target_root: String::from("/"),
+            order: MountOrder::Replace,
+            flags: MountFlags::READ,
+            cap_id: None,
+        })
+        .is_ok()
+    );
+    let escalate_flags: bool = kani::any();
+    let cand = MountBinding {
+        mount_prefix: String::from("a://p/sub"),
+        provider_domain: String::from("d1"),
+        target_root: String::from("/sub"),
+        order: MountOrder::Replace,
+        flags: if escalate_flags {
+            MountFlags::READ.union(MountFlags::WRITE_CTL)
+        } else {
+            MountFlags::READ
+        },
+        cap_id: None,
+    };
+    assert!(ns.subsumes_binding(&cand.mount_prefix, cand.flags) == !escalate_flags);
+    core::mem::forget(ns);
+}
+
+/// Proof #53: Non-POSIX `GlobalObjectRefV1`, `StructuredDiagFrameV1`, `HwTopologyDescV1`, and `FirmwareAttestDescV1` ABI seal/validate/roundtrip.
+#[kani::proof]
+#[kani::unwind(8)]
+fn kani_hw_topology_and_firmware_attest_abi_roundtrip() {
+    use maint_ring0_abi::{
+        ARCH_X86_64, BOOT_SEC_SECURE_BOOT, CLOCK_FLAG_INVARIANT_TSC, DIAG_SEV_INFO,
+        FW_ATTEST_MAGIC, FW_KIND_UEFI_2_10, FirmwareAttestDescV1, GLOBAL_OBJ_REF_MAGIC,
+        GlobalObjectRefV1, HW_TOPO_MAGIC, HwTopologyDescV1, IOMMU_MODE_INTEL_VTD, ISA_X86_SSE42,
+        MEM_ENC_NONE, OBJ_KIND_9P_CTL, OBJ_RIGHT_READ, RUSTOS_ABI_VERSION_V1, STRUCT_DIAG_MAGIC,
+        StructuredDiagFrameV1,
+    };
+
+    let mut obj = GlobalObjectRefV1 {
+        magic: GLOBAL_OBJ_REF_MAGIC,
+        abi_version: RUSTOS_ABI_VERSION_V1,
+        object_kind: OBJ_KIND_9P_CTL,
+        namespace_epoch: kani::any(),
+        domain_id: kani::any(),
+        cap_id: 1,
+        cap_generation: 1,
+        access_rights: OBJ_RIGHT_READ,
+        reserved_0: 0,
+        object_uri_hash: kani::any(),
+        byte_offset: 0,
+        byte_len: kani::any(),
+        ref_crc32c: 0,
+        reserved_1: 0,
+    };
+    obj.seal();
+    assert!(obj.validate());
+    assert!(GlobalObjectRefV1::from_le_bytes(&obj.to_le_bytes()) == obj);
+
+    let mut diag = StructuredDiagFrameV1 {
+        magic: STRUCT_DIAG_MAGIC,
+        abi_version: RUSTOS_ABI_VERSION_V1,
+        op_code: kani::any(),
+        error_code: kani::any(),
+        severity: DIAG_SEV_INFO,
+        reserved_0: 0,
+        domain_id: kani::any(),
+        monotonic_tick: kani::any(),
+        trace_id_hash: kani::any(),
+        payload_cap_id: kani::any(),
+        inline_kv_hash: kani::any(),
+        seq: kani::any(),
+        diag_crc32c: 0,
+        reserved_1: 0,
+    };
+    diag.seal();
+    assert!(diag.validate());
+    assert!(StructuredDiagFrameV1::from_le_bytes(&diag.to_le_bytes()) == diag);
+
+    let mut topo = HwTopologyDescV1 {
+        magic: HW_TOPO_MAGIC,
+        abi_version: RUSTOS_ABI_VERSION_V1,
+        arch_id: ARCH_X86_64,
+        numa_node_count: 1,
+        logical_cpu_count: 8,
+        l1d_line_bytes: 64,
+        l2_line_bytes: 64,
+        l3_line_bytes: 64,
+        iommu_mode: IOMMU_MODE_INTEL_VTD,
+        mem_enc_mode: MEM_ENC_NONE,
+        clock_flags: CLOCK_FLAG_INVARIANT_TSC,
+        isa_feature_mask: ISA_X86_SSE42,
+        tsc_or_cntvct_hz: kani::any(),
+        phys_ram_bytes: kani::any(),
+        cxl_pool_bytes: 0,
+        vendor_sig: *b"GenuineIntel\0\0\0\0",
+        reserved: [0u8; 48],
+        topo_crc32c: 0,
+        reserved_tail: 0,
+    };
+    topo.seal();
+    assert!(topo.validate());
+    assert!(HwTopologyDescV1::from_le_bytes(&topo.to_le_bytes()) == topo);
+
+    let mut fw = FirmwareAttestDescV1 {
+        magic: FW_ATTEST_MAGIC,
+        abi_version: RUSTOS_ABI_VERSION_V1,
+        firmware_kind: FW_KIND_UEFI_2_10,
+        boot_security_flags: BOOT_SEC_SECURE_BOOT,
+        acpi_or_dtb_len: 4096,
+        acpi_rsdp_or_dtb_phys: kani::any(),
+        smbios_board_hash: kani::any(),
+        tpm2_pcr_root: [0xA5; 32],
+        reserved: [0u8; 56],
+        attest_crc32c: 0,
+        reserved_tail: 0,
+    };
+    fw.seal();
+    assert!(fw.validate());
+    assert!(FirmwareAttestDescV1::from_le_bytes(&fw.to_le_bytes()) == fw);
+}
+
+/// Proof #54: `DmaSgEntryV1` IOMMU page alignment & non-overflow + `NvmeFdpZoneDescV1` seal/validate invariants.
+#[kani::proof]
+fn kani_dma_sg_and_nvme_fdp_alignment_no_overflow() {
+    use maint_ring0_abi::{
+        DMA_DIR_TO_DEVICE, DmaSgEntryV1, MUTABILITY_APPEND_ONLY_LOG, NvmeFdpZoneDescV1,
+        REPLICA_TIER_R2_DUAL, ZnsObjectZoneHintV1,
+    };
+
+    let aligned_pages: u64 = kani::any();
+    kani::assume(aligned_pages < 0x000F_FFFF);
+    let len_pages: u32 = kani::any();
+    kani::assume((1..=16).contains(&len_pages));
+    let mut dma = DmaSgEntryV1 {
+        iova_addr: aligned_pages << 12,
+        cap_id: 1,
+        byte_len: len_pages << 12,
+        iommu_domain_id: kani::any(),
+        pcie_bdf: kani::any(),
+        page_shift: 12,
+        dma_dir_flags: DMA_DIR_TO_DEVICE,
+        entry_crc32c: 0,
+    };
+    dma.seal();
+    assert!(dma.validate());
+    assert!(DmaSgEntryV1::from_le_bytes(&dma.to_le_bytes()) == dma);
+    // Unaligned address MUST fail closed.
+    dma.iova_addr |= 1;
+    dma.seal();
+    assert!(!dma.validate());
+
+    let hint = ZnsObjectZoneHintV1 {
+        owner_principal_hash: 1,
+        ttl_epoch_secs: kani::any(),
+        gen_epoch: 1,
+        placement_handle: kani::any(),
+        replica_tier: REPLICA_TIER_R2_DUAL,
+        mutability: MUTABILITY_APPEND_ONLY_LOG,
+        schema_id: 1,
+    };
+    let slba: u64 = kani::any();
+    let cap: u64 = kani::any();
+    kani::assume(cap > 0 && slba.checked_add(cap).is_some());
+    let fdp = NvmeFdpZoneDescV1::from_zone_hint(hint, 0, slba, cap);
+    assert!(fdp.validate());
+    assert!(NvmeFdpZoneDescV1::from_le_bytes(&fdp.to_le_bytes()) == fdp);
+}
+
+/// Proof #58: Non-POSIX `TypedIoSqe` / `TypedIoCqe` layout bounds and `MFR1` frame truncation safety.
+#[kani::proof]
+#[kani::unwind(16)]
+fn kani_compact_frame_tlv_bounds_and_truncation_safety() {
+    use maint_core::{TypedIoCqe, TypedIoSqe};
+    use maint_data_core::{decode_framed_records_recovering, encode_framed_record_raw};
+
+    assert!(core::mem::size_of::<TypedIoSqe>() == 48);
+    assert!(core::mem::size_of::<TypedIoCqe>() == 24);
+
+    let payload: [u8; 4] = kani::any();
+    if let Some(raw) = encode_framed_record_raw(2, 0, &payload) {
+        let cut: usize = kani::any();
+        kani::assume(cut < raw.len());
+        let res = decode_framed_records_recovering(&raw[..cut]);
+        assert!(res.records.is_empty());
+        assert!(res.valid_prefix_bytes == 0);
+    }
 }

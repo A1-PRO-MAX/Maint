@@ -383,6 +383,11 @@ fn kani_kernel_permit_attenuate_monotonic_and_never_widens() {
         precondition_etag: None,
         actual_etag: None,
         estimated_bytes: 64,
+        estimated_deletes: 0,
+        requested_subprocesses: 0,
+        enforce_zero_pty: true,
+        allow_empty_targets: false,
+        cap_binding: None,
         permit_ttl_secs: Some(60),
     };
 
@@ -458,4 +463,260 @@ fn kani_limited_string_writer_bounds_and_utf8_boundary() {
     for i in 0..out.len() {
         assert!(out.as_bytes()[i] == sample.as_bytes()[i]);
     }
+}
+
+/// Proof #40: RFC 6962 positional bit-path parity check rejects forged `leaf_index` in `verify_inclusion_proof`.
+#[kani::proof]
+#[kani::unwind(8)]
+fn kani_merkle_positional_parity_rejects_forged_leaf_index() {
+    use maint_governance_core::merkle::{
+        MerkleInclusionProof, MerkleProofStep, hash_leaf, hash_node, hash32_to_hex,
+        verify_inclusion_proof,
+    };
+
+    let l0 = hash_leaf(b"a");
+    let l1 = hash_leaf(b"b");
+    let root = hash_node(&l0, &l1);
+    let forged_idx: usize = kani::any();
+    kani::assume(forged_idx < 2);
+    // Genuine proof for index 0 has sibling on the RIGHT (`sibling_is_left = false`).
+    let proof = MerkleInclusionProof {
+        tree_size: 2,
+        leaf_index: forged_idx,
+        leaf_hash_hex: hash32_to_hex(&l0),
+        root_hex: hash32_to_hex(&root),
+        steps: alloc::vec![MerkleProofStep {
+            sibling_hex: hash32_to_hex(&l1),
+            sibling_is_left: false,
+        }],
+    };
+    let ok = verify_inclusion_proof(b"a", &proof);
+    assert!(ok == (forged_idx == 0));
+}
+
+/// Proof #41: 4-dimension `BlastRadiusBudget::allows_detailed` is strictly monotonic under `is_subsumed_by`.
+#[kani::proof]
+fn kani_four_dim_blast_radius_budget_monotonic() {
+    let a = BlastRadiusBudget {
+        max_targets: kani::any(),
+        max_bytes: kani::any(),
+        max_deletes: kani::any(),
+        max_subprocesses: kani::any(),
+    };
+    let b = BlastRadiusBudget {
+        max_targets: kani::any(),
+        max_bytes: kani::any(),
+        max_deletes: kani::any(),
+        max_subprocesses: kani::any(),
+    };
+    let t: usize = kani::any();
+    let by: u64 = kani::any();
+    let del: usize = kani::any();
+    let sub: u32 = kani::any();
+    if a.is_subsumed_by(&b) && a.allows_detailed(t, by, del, sub) {
+        assert!(b.allows_detailed(t, by, del, sub));
+    }
+}
+
+/// Proof #42: `KleenePrefixPolicy` Deny strictly dominates Allow (Forbid-Overrides-Permit) on overlapping prefixes.
+#[kani::proof]
+#[kani::unwind(8)]
+fn kani_kleene_prefix_policy_deny_strictly_dominates_allow() {
+    use maint_primitives::{KleenePrefixPolicy, KleeneVerdict, PathStyle};
+
+    let policy = KleenePrefixPolicy::compile(
+        &["vfs://sys/boot", "vfs://sys"],
+        &["vfs://sys/boot", "vfs://work"],
+        PathStyle::URI,
+    );
+    let pick: u8 = kani::any();
+    kani::assume(pick < 3);
+    match pick {
+        0 => assert!(policy.evaluate("vfs://sys/boot/k") == KleeneVerdict::Deny),
+        1 => assert!(policy.evaluate("vfs://work/a") == KleeneVerdict::Allow),
+        _ => assert!(policy.evaluate("vfs://other/x") == KleeneVerdict::Unmatched),
+    }
+}
+
+/// Proof #44: Closed-set `GovernanceErrorCode` `as_u16` <-> `from_u16` round-trip bijection.
+#[kani::proof]
+fn kani_governance_error_code_u16_roundtrip_bijection() {
+    use maint_governance_core::GovernanceErrorCode;
+
+    let raw: u16 = kani::any();
+    if let Some(code) = GovernanceErrorCode::from_u16(raw) {
+        assert!(code.as_u16() == raw);
+    }
+}
+
+/// Proof #51: Compile-time `OperationId` table bijection and O(1)/O(log N) lookup consistency.
+#[kani::proof]
+#[kani::unwind(8)]
+fn kani_const_operation_id_bijection_and_o1_lookup() {
+    use maint_protocol::operation_ir::{
+        OPERATION_REGISTRY, OperationId, lookup_operation_by_id, lookup_operation_by_name,
+    };
+
+    let idx: usize = kani::any();
+    kani::assume(idx < OPERATION_REGISTRY.len());
+    let desc = &OPERATION_REGISTRY[idx];
+    let raw = desc.op_code.as_u16();
+    assert!(raw != 0);
+    assert!(OperationId(raw) == desc.op_code);
+    let by_id = lookup_operation_by_id(desc.op_code);
+    assert!(by_id.is_some());
+    if let Some(found) = by_id {
+        assert!(found.op_code == desc.op_code);
+    }
+    let by_name = lookup_operation_by_name(desc.id);
+    assert!(by_name.is_some());
+    if let Some(found) = by_name {
+        assert!(found.op_code == desc.op_code);
+    }
+}
+
+/// Proof #55: Zero-allocation `KernelGovernancePdp::authorize_numeric` matches allocating `authorize` across Tier/Flags/Zero-PTY/Budget.
+#[kani::proof]
+#[kani::unwind(6)]
+fn kani_zero_alloc_ring0_pdp_equivalence() {
+    use maint_governance_core::{
+        ApprovalFlags, FixedRingNumericLedger, MemoryGovernanceLedger, NumericKernelRequest,
+        NumericOcapMeta, OcapRequestMeta, PrincipalContext, PrincipalKind, StaticClock,
+    };
+
+    let policy = AlwaysAllowPolicy;
+    let clock = StaticClock(1_796_800_000);
+    let alloc_ledger = MemoryGovernanceLedger::new();
+    let num_ledger = FixedRingNumericLedger::<4>::new();
+
+    let req_tier = match kani::any::<u8>() % 3 {
+        0 => ExposureTier::T0ReadOnly,
+        1 => ExposureTier::T1Reversible,
+        _ => ExposureTier::T2Elevated,
+    };
+    let max_tier = match kani::any::<u8>() % 3 {
+        0 => ExposureTier::T0ReadOnly,
+        1 => ExposureTier::T1Reversible,
+        _ => ExposureTier::T2Elevated,
+    };
+    let req_flags = ApprovalFlags {
+        dry_run: kani::any(),
+        approve: kani::any(),
+    };
+    let session_flags = ApprovalFlags {
+        dry_run: kani::any(),
+        approve: kani::any(),
+    };
+    let requested_subprocesses: u32 = if kani::any() { 0 } else { 1 };
+    let enforce_zero_pty: bool = kani::any();
+    let uri = String::from("kern.vfs://work/a");
+    let budget = BlastRadiusBudget::zero_pty_bounded(2, 4096, 1);
+
+    let alloc_req = KernelRequest {
+        decision_id: "d1",
+        op_id: "o1",
+        trace_id: "t1",
+        action_name: "vfs.write",
+        required_tier: req_tier,
+        session_max_tier: max_tier,
+        req_flags,
+        session_flags,
+        target_uris: core::slice::from_ref(&uri),
+        destructive: false,
+        requires_safelist: true,
+    };
+    let alloc_meta = OcapRequestMeta {
+        principal: PrincipalContext {
+            principal_id: String::from("a"),
+            kind: PrincipalKind::AiAgentMcp,
+            session_id: None,
+            delegation_depth: 0,
+            delegated_from: None,
+        },
+        budget,
+        args_sha256: None,
+        precondition_etag: None,
+        actual_etag: None,
+        estimated_bytes: 128,
+        estimated_deletes: 0,
+        requested_subprocesses,
+        enforce_zero_pty,
+        allow_empty_targets: false,
+        cap_binding: None,
+        permit_ttl_secs: Some(30),
+    };
+    let num_req = NumericKernelRequest {
+        seq: 1,
+        domain_id: 1,
+        op_code: 0x0301,
+        required_tier: req_tier,
+        session_max_tier: max_tier,
+        req_flags,
+        session_flags,
+        target_uri: Some(&uri),
+        target_uri_hash: 0x1234,
+        target_count: 1,
+        destructive: false,
+        requires_safelist: true,
+    };
+    let num_meta = NumericOcapMeta {
+        principal_id_hash: 0x5678,
+        principal_kind: PrincipalKind::AiAgentMcp,
+        budget,
+        args_sha256: [0u8; 32],
+        precondition_etag_hash: 0,
+        actual_etag_hash: 0,
+        estimated_bytes: 128,
+        estimated_deletes: 0,
+        requested_subprocesses,
+        enforce_zero_pty,
+        allow_empty_targets: false,
+        cap_binding: None,
+        permit_ttl_secs: Some(30),
+        policy_epoch: 1,
+    };
+
+    let r_alloc =
+        KernelGovernancePdp::authorize(&policy, &alloc_ledger, &clock, &alloc_req, &alloc_meta);
+    let r_num =
+        KernelGovernancePdp::authorize_numeric(&policy, &num_ledger, &clock, &num_req, &num_meta);
+    assert!(r_alloc.is_ok() == r_num.is_ok());
+    if let (Err(ea), Err(en)) = (r_alloc, r_num) {
+        assert!(ea.error_code() == en);
+    }
+    core::mem::forget(alloc_ledger);
+}
+
+/// Proof #56: Single-pass `FlatMerkleTree` matches `IncrementalMerkleAcc` root and validates inclusion proofs.
+#[kani::proof]
+#[kani::unwind(8)]
+fn kani_flat_merkle_tree_proof_matches_rfc6962() {
+    use maint_governance_core::merkle::{
+        FlatMerkleTree, IncrementalMerkleAcc, hash_leaf, verify_inclusion_proof,
+    };
+
+    let b0: [u8; 1] = kani::any();
+    let b1: [u8; 1] = kani::any();
+    let b2: [u8; 1] = kani::any();
+    let leaves = [hash_leaf(&b0), hash_leaf(&b1), hash_leaf(&b2)];
+    let mut acc = IncrementalMerkleAcc::new();
+    for l in leaves {
+        acc.push_leaf_hash(l);
+    }
+    let flat = FlatMerkleTree::from_leaves(&leaves);
+    assert!(flat.root() == acc.root());
+
+    let idx: usize = kani::any();
+    kani::assume(idx < 3);
+    let proof = flat.generate_inclusion_proof(idx);
+    assert!(proof.is_some());
+    if let Some(p) = proof {
+        let payload: &[u8] = match idx {
+            0 => &b0,
+            1 => &b1,
+            _ => &b2,
+        };
+        assert!(verify_inclusion_proof(payload, &p));
+    }
+    core::mem::forget(flat);
 }

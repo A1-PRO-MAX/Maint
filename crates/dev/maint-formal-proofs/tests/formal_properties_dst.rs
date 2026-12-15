@@ -811,7 +811,7 @@ fn dst_mded06_bitflip_and_truncation_200_seeds() {
         return;
     };
     let clean = parse_mded06_edge_cache(&valid_bytes);
-    assert_eq!(clean.records.len(), recs.len());
+    assert_eq!(clean.len(), recs.len());
 
     for seed in 0..MAX_SEEDS {
         let mut rng = SplitMix64::new(0xD570_0002 ^ seed.wrapping_mul(0xBF58_476D));
@@ -828,7 +828,7 @@ fn dst_mded06_bitflip_and_truncation_200_seeds() {
         }
         let recovered = parse_mded06_edge_cache(&mutated);
         assert!(
-            recovered.records.is_empty(),
+            recovered.is_empty(),
             "seed={seed}: corrupted/truncated MDED06 MUST fail closed to empty index"
         );
     }
@@ -955,6 +955,11 @@ fn dst_plan9_kernel_router_cap_ns_idempotency_200_seeds() {
             precondition_etag: None,
             actual_etag: None,
             estimated_bytes: 128,
+            estimated_deletes: 0,
+            requested_subprocesses: 0,
+            enforce_zero_pty: true,
+            allow_empty_targets: false,
+            cap_binding: None,
             permit_ttl_secs: Some(15),
         };
         let auth = KernelGovernancePdp::authorize(&SimPolicy, &ledger, &clock, &req, &meta);
@@ -991,5 +996,429 @@ fn dst_plan9_kernel_router_cap_ns_idempotency_200_seeds() {
         }
         // Ledger SHA-256 chain MUST remain 100% intact across all interleaved operations.
         assert!(ledger.verify_chain());
+    }
+}
+
+#[test]
+fn series3_extreme_perf_and_ring0_formal_invariants_suite() {
+    use maint_core::pal::PortOutcome;
+    use maint_core::{TypedIoCqe, TypedIoSqe, TypedSubmissionRingPort};
+    use maint_data_core::{crc32c_scalar_ref, crc32c_slicing8};
+    use maint_governance_core::merkle::{
+        FlatMerkleTree, IncrementalMerkleAcc, hash_leaf, verify_inclusion_proof,
+    };
+    use maint_governance_core::{
+        ApprovalFlags, BlastRadiusBudget, ExposureTier, FixedRingNumericLedger,
+        KernelGovernancePdp, KernelPolicyDenial, KernelPolicyPort, KernelRequest,
+        MemoryGovernanceLedger, NumericKernelRequest, NumericOcapMeta, OcapRequestMeta,
+        PrincipalContext, PrincipalKind, StaticClock,
+    };
+    use maint_primitives::{CACHE_LINE_BYTES_X86_RISCV, CachePadded, GermanStringArena};
+    use maint_protocol::operation_ir::{
+        OPERATION_REGISTRY, OperationId, lookup_operation_by_id, lookup_operation_by_name,
+    };
+    use maint_ring0_abi::{
+        ARCH_X86_64, BOOT_SEC_SECURE_BOOT, CLOCK_FLAG_INVARIANT_TSC, DIAG_SEV_WARN,
+        DMA_DIR_FROM_DEVICE, DMA_DIR_TO_DEVICE, DmaSgEntryV1, FW_ATTEST_MAGIC, FW_KIND_UEFI_2_10,
+        FirmwareAttestDescV1, GLOBAL_OBJ_REF_MAGIC, GlobalObjectRefV1, HW_TOPO_MAGIC,
+        HwTopologyDescV1, IOMMU_MODE_AMD_VI, ISA_X86_SSE42, MEM_ENC_AMD_SEV_SNP,
+        MUTABILITY_APPEND_ONLY_LOG, NvmeFdpZoneDescV1, OBJ_KIND_9P_CTL, OBJ_RIGHT_ALL,
+        REPLICA_TIER_R2_DUAL, RUSTOS_ABI_VERSION_V1, STRUCT_DIAG_MAGIC, ShmRingHeaderV1,
+        StructuredDiagFrameV1, ZnsObjectZoneHintV1, crc32c_abi, crc32c_abi_bitwise_ref,
+    };
+    use maint_testkit::{FakeTypedSubmissionRingPort, PortableFixtureMode};
+
+    // #50 GermanString16 inline + arena ordering & prefix short-circuit
+    let mut arena = GermanStringArena::with_capacity(256);
+    let s_inline = arena.push("audit.quick");
+    let s_long = arena.push("kern.gov://policy/status/live");
+    assert!(s_inline.is_inline());
+    assert!(!s_long.is_inline());
+    assert!(arena.eq_str(s_inline, "audit.quick"));
+    assert!(arena.eq_str(s_long, "kern.gov://policy/status/live"));
+    assert_eq!(
+        arena.cmp_pair(s_inline, s_long),
+        "audit.quick".cmp("kern.gov://policy/status/live")
+    );
+
+    // #51 Const OperationId bijection & O(log N) lookup
+    for desc in OPERATION_REGISTRY {
+        assert_eq!(OperationId(desc.op_code.as_u16()), desc.op_code);
+        assert_eq!(
+            lookup_operation_by_id(desc.op_code).map(|d| d.op_code),
+            Some(desc.op_code)
+        );
+        assert_eq!(
+            lookup_operation_by_name(desc.id).map(|d| d.op_code),
+            Some(desc.op_code)
+        );
+    }
+
+    // #52 CachePadded & ShmRingHeaderV1 cacheline isolation
+    assert_eq!(CACHE_LINE_BYTES_X86_RISCV, 64);
+    assert_eq!(std::mem::align_of::<CachePadded<u64>>(), 64);
+    assert!(
+        std::mem::offset_of!(ShmRingHeaderV1, consumer)
+            - std::mem::offset_of!(ShmRingHeaderV1, producer)
+            >= 64
+    );
+
+    // #53 & #54 Non-POSIX GlobalObjectRefV1, StructuredDiagFrameV1, HwTopologyDescV1, FirmwareAttestDescV1, DmaSgEntryV1, NvmeFdpZoneDescV1
+    let mut obj = GlobalObjectRefV1 {
+        magic: GLOBAL_OBJ_REF_MAGIC,
+        abi_version: RUSTOS_ABI_VERSION_V1,
+        object_kind: OBJ_KIND_9P_CTL,
+        namespace_epoch: 7,
+        domain_id: 2,
+        cap_id: 9,
+        cap_generation: 3,
+        access_rights: OBJ_RIGHT_ALL,
+        reserved_0: 0,
+        object_uri_hash: 0xDEAD_BEEF_CAFE_0001,
+        byte_offset: 0,
+        byte_len: 4096,
+        ref_crc32c: 0,
+        reserved_1: 0,
+    };
+    obj.seal();
+    assert!(obj.validate());
+    assert_eq!(GlobalObjectRefV1::from_le_bytes(&obj.to_le_bytes()), obj);
+
+    let mut diag = StructuredDiagFrameV1 {
+        magic: STRUCT_DIAG_MAGIC,
+        abi_version: RUSTOS_ABI_VERSION_V1,
+        op_code: 0x0501,
+        error_code: 0,
+        severity: DIAG_SEV_WARN,
+        reserved_0: 0,
+        domain_id: 1,
+        monotonic_tick: 123_456,
+        trace_id_hash: 0x1122_3344,
+        payload_cap_id: 42,
+        inline_kv_hash: 0x9988_7766,
+        seq: 1,
+        diag_crc32c: 0,
+        reserved_1: 0,
+    };
+    diag.seal();
+    assert!(diag.validate());
+
+    let mut topo = HwTopologyDescV1 {
+        magic: HW_TOPO_MAGIC,
+        abi_version: RUSTOS_ABI_VERSION_V1,
+        arch_id: ARCH_X86_64,
+        numa_node_count: 1,
+        logical_cpu_count: 16,
+        l1d_line_bytes: 64,
+        l2_line_bytes: 64,
+        l3_line_bytes: 64,
+        iommu_mode: IOMMU_MODE_AMD_VI,
+        mem_enc_mode: MEM_ENC_AMD_SEV_SNP,
+        clock_flags: CLOCK_FLAG_INVARIANT_TSC,
+        isa_feature_mask: ISA_X86_SSE42,
+        tsc_or_cntvct_hz: 3_600_000_000,
+        phys_ram_bytes: 32 * 1024 * 1024 * 1024,
+        cxl_pool_bytes: 0,
+        vendor_sig: *b"AuthenticAMD\0\0\0\0",
+        reserved: [0u8; 48],
+        topo_crc32c: 0,
+        reserved_tail: 0,
+    };
+    topo.seal();
+    assert!(topo.validate());
+
+    let mut fw = FirmwareAttestDescV1 {
+        magic: FW_ATTEST_MAGIC,
+        abi_version: RUSTOS_ABI_VERSION_V1,
+        firmware_kind: FW_KIND_UEFI_2_10,
+        boot_security_flags: BOOT_SEC_SECURE_BOOT,
+        acpi_or_dtb_len: 8192,
+        acpi_rsdp_or_dtb_phys: 0x000E_0000,
+        smbios_board_hash: 0x55AA_1234,
+        tpm2_pcr_root: [0x3C; 32],
+        reserved: [0u8; 56],
+        attest_crc32c: 0,
+        reserved_tail: 0,
+    };
+    fw.seal();
+    assert!(fw.validate());
+
+    let mut dma = DmaSgEntryV1 {
+        iova_addr: 0x0010_0000,
+        cap_id: 7,
+        byte_len: 8192,
+        iommu_domain_id: 2,
+        pcie_bdf: 0x0100,
+        page_shift: 12,
+        dma_dir_flags: DMA_DIR_TO_DEVICE | DMA_DIR_FROM_DEVICE,
+        entry_crc32c: 0,
+    };
+    dma.seal();
+    assert!(dma.validate());
+
+    let fdp = NvmeFdpZoneDescV1::from_zone_hint(
+        ZnsObjectZoneHintV1 {
+            owner_principal_hash: 77,
+            ttl_epoch_secs: 3600,
+            gen_epoch: 1,
+            placement_handle: 2,
+            replica_tier: REPLICA_TIER_R2_DUAL,
+            mutability: MUTABILITY_APPEND_ONLY_LOG,
+            schema_id: 4,
+        },
+        0,
+        4096,
+        65_536,
+    );
+    assert!(fdp.validate());
+
+    // #55 Zero-alloc PDP equivalence vs allocating PDP across full state grid
+    struct AllowAll;
+    impl KernelPolicyPort for AllowAll {
+        fn policy_fingerprint(&self) -> String {
+            "p".to_owned()
+        }
+        fn require_mutation_safelist(&self) -> Result<(), KernelPolicyDenial> {
+            Ok(())
+        }
+        fn check_target_allowed(&self, _: &str, _: bool) -> Result<(), KernelPolicyDenial> {
+            Ok(())
+        }
+    }
+    let clock = StaticClock(1_796_800_000);
+    let uri = "kern.vfs://work/item".to_owned();
+    let budget = BlastRadiusBudget::zero_pty_bounded(2, 4096, 1);
+    for req_tier in [
+        ExposureTier::T0ReadOnly,
+        ExposureTier::T1Reversible,
+        ExposureTier::T2Elevated,
+    ] {
+        for max_tier in [ExposureTier::T0ReadOnly, ExposureTier::T2Elevated] {
+            for approve in [false, true] {
+                for subs in [0u32, 1u32] {
+                    let al = MemoryGovernanceLedger::new();
+                    let nl = FixedRingNumericLedger::<8>::new();
+                    let rf = ApprovalFlags {
+                        dry_run: false,
+                        approve,
+                    };
+                    let ra = KernelGovernancePdp::authorize(
+                        &AllowAll,
+                        &al,
+                        &clock,
+                        &KernelRequest {
+                            decision_id: "d",
+                            op_id: "o",
+                            trace_id: "t",
+                            action_name: "a",
+                            required_tier: req_tier,
+                            session_max_tier: max_tier,
+                            req_flags: rf,
+                            session_flags: rf,
+                            target_uris: std::slice::from_ref(&uri),
+                            destructive: false,
+                            requires_safelist: true,
+                        },
+                        &OcapRequestMeta {
+                            principal: PrincipalContext {
+                                principal_id: "agent".to_owned(),
+                                kind: PrincipalKind::AiAgentMcp,
+                                session_id: None,
+                                delegation_depth: 0,
+                                delegated_from: None,
+                            },
+                            budget,
+                            args_sha256: None,
+                            precondition_etag: None,
+                            actual_etag: None,
+                            estimated_bytes: 64,
+                            estimated_deletes: 0,
+                            requested_subprocesses: subs,
+                            enforce_zero_pty: true,
+                            allow_empty_targets: false,
+                            cap_binding: None,
+                            permit_ttl_secs: Some(30),
+                        },
+                    );
+                    let rn = KernelGovernancePdp::authorize_numeric(
+                        &AllowAll,
+                        &nl,
+                        &clock,
+                        &NumericKernelRequest {
+                            seq: 1,
+                            domain_id: 1,
+                            op_code: 0x0301,
+                            required_tier: req_tier,
+                            session_max_tier: max_tier,
+                            req_flags: rf,
+                            session_flags: rf,
+                            target_uri: Some(&uri),
+                            target_uri_hash: 1,
+                            target_count: 1,
+                            destructive: false,
+                            requires_safelist: true,
+                        },
+                        &NumericOcapMeta {
+                            principal_id_hash: 1,
+                            principal_kind: PrincipalKind::AiAgentMcp,
+                            budget,
+                            args_sha256: [0u8; 32],
+                            precondition_etag_hash: 0,
+                            actual_etag_hash: 0,
+                            estimated_bytes: 64,
+                            estimated_deletes: 0,
+                            requested_subprocesses: subs,
+                            enforce_zero_pty: true,
+                            allow_empty_targets: false,
+                            cap_binding: None,
+                            permit_ttl_secs: Some(30),
+                            policy_epoch: 1,
+                        },
+                    );
+                    assert_eq!(ra.is_ok(), rn.is_ok());
+                    if let (Err(ea), Err(en)) = (ra, rn) {
+                        assert_eq!(ea.error_code(), en);
+                    }
+                }
+            }
+        }
+    }
+
+    // #56 FlatMerkleTree root & inclusion proof equivalence for N=1..33
+    for n in [1usize, 2, 3, 4, 5, 7, 8, 9, 17, 33] {
+        let payloads: Vec<Vec<u8>> = (0..n).map(|i| format!("leaf-{i}").into_bytes()).collect();
+        let leaves: Vec<[u8; 32]> = payloads.iter().map(|p| hash_leaf(p)).collect();
+        let mut acc = IncrementalMerkleAcc::new();
+        for &l in &leaves {
+            acc.push_leaf_hash(l);
+        }
+        let flat = FlatMerkleTree::from_leaves(&leaves);
+        assert_eq!(flat.root(), acc.root(), "n={n}");
+        for (idx, p) in payloads.iter().enumerate() {
+            let proof = flat.generate_inclusion_proof(idx);
+            assert!(proof.is_some());
+            if let Some(pr) = proof {
+                assert!(verify_inclusion_proof(p, &pr), "n={n} idx={idx}");
+            }
+        }
+    }
+
+    // #57 CRC32C Slicing-by-8 & Win32 SSE4.2 equivalence across lengths 0..=4096
+    let mut big = vec![0u8; 4096];
+    for (i, b) in big.iter_mut().enumerate() {
+        *b = ((i.wrapping_mul(131)) ^ (i >> 3)) as u8;
+    }
+    for len in [0usize, 1, 3, 7, 8, 15, 16, 31, 63, 64, 127, 513, 4096] {
+        let sl = &big[..len];
+        let sref = crc32c_scalar_ref(0x1234_5678, sl);
+        let s8 = crc32c_slicing8(0x1234_5678, sl);
+        assert_eq!(s8, sref, "len={len}");
+        assert_eq!(crc32c_abi(sl), crc32c_abi_bitwise_ref(sl), "abi len={len}");
+        #[cfg(windows)]
+        {
+            assert_eq!(
+                maint_win32::simd_crc32c::crc32c_update_hw(0x1234_5678, sl),
+                sref,
+                "hw len={len}"
+            );
+        }
+    }
+
+    // PortableFixtureMode tri-mode & FakeTypedSubmissionRingPort
+    for mode in PortableFixtureMode::ALL {
+        let root = mode.synthetic_root("tenant-a", "logs/today");
+        assert!(root.contains("tenant-a"));
+        assert!(root.contains(mode.separator()));
+    }
+    let fake_ring = FakeTypedSubmissionRingPort::new(8);
+    let sqes = [
+        TypedIoSqe {
+            op_code: 0x0101,
+            flags: 0,
+            byte_len: 512,
+            target_cap_id: 1,
+            object_uri_hash: 0xAA,
+            byte_offset: 0,
+            user_data: 10,
+            domain_id: 1,
+            reserved: 0,
+        },
+        TypedIoSqe {
+            op_code: 0x0301,
+            flags: 0,
+            byte_len: 512,
+            target_cap_id: 0,
+            object_uri_hash: 0xBB,
+            byte_offset: 0,
+            user_data: 20,
+            domain_id: 1,
+            reserved: 0,
+        },
+    ];
+    let mut cqes: Vec<TypedIoCqe> = Vec::new();
+    let res = fake_ring.submit_batch(&sqes, &mut cqes);
+    assert!(matches!(res, PortOutcome::Ok(2)));
+    assert_eq!(cqes.len(), 2);
+    assert_eq!(cqes[0].status_code, 0);
+    assert_eq!(cqes[1].status_code, 403);
+    assert_eq!(fake_ring.recorded_sqes().len(), 2);
+}
+
+#[test]
+fn dst_mcb1_parse_cache_tlv_bitflip_and_truncation_200_seeds() {
+    use maint_sessions::catalog::{CodexTokenCacheEntry, DbCacheEntry, DistillCacheEntry};
+
+    #[cfg(miri)]
+    const MAX_SEEDS: u64 = 8;
+    #[cfg(not(miri))]
+    const MAX_SEEDS: u64 = 200;
+
+    let samples = [
+        DbCacheEntry::Distill(Box::new(DistillCacheEntry {
+            ver: 3,
+            eff_ts: 1_796_800_000.5,
+            signal_score: 91,
+            kind_hint: "architecture".to_owned(),
+            workspace: "workspace/alpha".to_owned(),
+            is_sub: Some(false),
+            parent_id: None,
+            subagent_meta: None,
+            steps: Some(14),
+            title: Some("Extreme perf audit".to_owned()),
+        })),
+        DbCacheEntry::CodexTokens(CodexTokenCacheEntry {
+            size: 8192,
+            mtime_sec: 1_796_800_123.0,
+            in_tok: 4096,
+            out: 1024,
+            cache: 2048,
+            reqs: 5,
+        }),
+    ];
+
+    let mut enc = Vec::new();
+    for sample in &samples {
+        sample.encode_bin_v1(&mut enc);
+        assert_eq!(DbCacheEntry::decode_bin_v1(&enc).as_ref(), Some(sample));
+        for seed in 0..MAX_SEEDS {
+            let mut rng = SplitMix64::new(0xD570_0058 ^ seed.wrapping_mul(0x9E37_79B9));
+            let mut mutated = enc.clone();
+            if rng.gen_range(2) == 0 {
+                let cut = rng.gen_range(mutated.len());
+                mutated.truncate(cut);
+                assert!(
+                    DbCacheEntry::decode_bin_v1(&mutated).is_none(),
+                    "seed={seed}: truncated MCB1 MUST fail closed"
+                );
+            } else {
+                // Corrupt header magic or tag deterministically.
+                let idx = rng.gen_range(5.min(mutated.len()));
+                mutated[idx] ^= 0xFF;
+                assert!(
+                    DbCacheEntry::decode_bin_v1(&mutated).is_none(),
+                    "seed={seed}: corrupted MCB1 header/tag MUST fail closed"
+                );
+            }
+        }
     }
 }
