@@ -151,9 +151,11 @@ pub fn canonicalize_kernel_uri(raw: &str) -> Result<String, NamespaceError> {
     {
         return Err(NamespaceError::InvalidUri(raw.to_owned()));
     }
-    let Some((scheme, rest)) = raw.split_once("://") else {
+    let Some(delim_idx) = find_scheme_delim(raw.as_bytes()) else {
         return Err(NamespaceError::InvalidUri(raw.to_owned()));
     };
+    let scheme = &raw[..delim_idx];
+    let rest = &raw[delim_idx + 3..];
     if scheme.is_empty()
         || !scheme.as_bytes()[0].is_ascii_lowercase()
         || !scheme.bytes().all(|b| {
@@ -162,7 +164,7 @@ pub fn canonicalize_kernel_uri(raw: &str) -> Result<String, NamespaceError> {
     {
         return Err(NamespaceError::InvalidUri(raw.to_owned()));
     }
-    if rest.contains("://") {
+    if find_scheme_delim(rest.as_bytes()).is_some() {
         return Err(NamespaceError::InvalidUri(raw.to_owned()));
     }
     let trimmed_rest = rest.trim_end_matches('/');
@@ -184,6 +186,22 @@ pub fn canonicalize_kernel_uri(raw: &str) -> Result<String, NamespaceError> {
         first = false;
     }
     Ok(out)
+}
+
+#[inline]
+const fn find_scheme_delim(bytes: &[u8]) -> Option<usize> {
+    if bytes.len() < 3 {
+        return None;
+    }
+    let mut i = 0usize;
+    let limit = bytes.len() - 2;
+    while i < limit {
+        if bytes[i] == b':' && bytes[i + 1] == b'/' && bytes[i + 2] == b'/' {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
 }
 
 #[inline]
