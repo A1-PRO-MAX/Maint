@@ -263,6 +263,8 @@ fn kani_ring_transport_backpressure_never_exceeds_capacity() {
         overflow,
         Err(KernelWireError::BackpressureFull { .. })
     ));
+    // Skip recursive `BTreeMap<String, serde_json::Value>` drop_glue inside `KernelWireFrame`.
+    core::mem::forget(ring);
 }
 
 /// Proof #30: `NonPreemptiveElicitationQueue` capacity bound, `(id, args_sha256, nonce)` binding, single consume.

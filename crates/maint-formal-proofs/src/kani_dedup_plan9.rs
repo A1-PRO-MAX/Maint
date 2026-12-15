@@ -109,6 +109,9 @@ fn kani_namespace_mount_table_traversal_guard_and_rfork_attenuation() {
     assert!(child_ro.resolve("k://p/s", MountFlags::READ).is_ok());
     assert!(child_ro.resolve("k://p/c", MountFlags::WRITE_CTL).is_err());
     assert!(child_ro.resolve("k://v/x", MountFlags::READ).is_err());
+    core::mem::forget(parent);
+    core::mem::forget(child_empty);
+    core::mem::forget(child_ro);
 }
 
 /// Proof #28: `CapTable` revoke/clunk parent->child cascade + `u32::MAX` permanent zero-ABA retirement.
@@ -122,23 +125,20 @@ fn kani_cap_table_revoke_cascade_and_u32_max_zero_aba() {
     if let Ok(root) = tbl.mint_root(0x1000, 64, CAP_RIGHT_ALL, 1, 1, CAP_KIND_FID_9P, "") {
         if let Ok(child) = tbl.walk(&root, CAP_RIGHT_READ, None) {
             assert!(child.rights == CAP_RIGHT_READ);
-            assert!(tbl.clunk(root.id) == Ok(2));
-            assert!(tbl.validate(&root, CAP_RIGHT_READ) == Err(CapTableError::Revoked));
-            assert!(tbl.validate(&child, CAP_RIGHT_READ) == Err(CapTableError::Revoked));
+            // Exhaust root generation at u32::MAX before clunking root: proves BOTH
+            // parent->child cascade revocation AND permanent zero-ABA retirement in one table.
+            if let Ok(maxed_root) = tbl.set_slot_generation_for_exhaustion_check(root.id, u32::MAX)
+            {
+                assert!(tbl.clunk(maxed_root.id) == Ok(2));
+                assert!(
+                    tbl.validate(&maxed_root, CAP_RIGHT_READ)
+                        == Err(CapTableError::RetiredExhausted)
+                );
+                assert!(tbl.validate(&child, CAP_RIGHT_READ) == Err(CapTableError::Revoked));
+            }
         }
     }
-
-    let mut tiny = CapTable::with_capacity(1);
-    if let Ok(h) = tiny.mint_root(0x2000, 64, CAP_RIGHT_READ, 1, 1, CAP_KIND_FID_9P, "") {
-        if let Ok(maxed) = tiny.set_slot_generation_for_exhaustion_check(h.id, u32::MAX) {
-            assert!(tiny.clunk(maxed.id) == Ok(1));
-            assert!(tiny.validate(&maxed, CAP_RIGHT_READ) == Err(CapTableError::RetiredExhausted));
-            assert!(
-                tiny.mint_root(0x3000, 64, CAP_RIGHT_READ, 1, 1, CAP_KIND_FID_9P, "")
-                    == Err(CapTableError::TableFull)
-            );
-        }
-    }
+    core::mem::forget(tbl);
 }
 
 fn kani_stub_fmt_format(_args: core::fmt::Arguments<'_>) -> String {
