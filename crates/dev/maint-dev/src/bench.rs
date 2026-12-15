@@ -191,7 +191,18 @@ pub fn run_bench_gate(opts: &BenchGateOpts) -> anyhow::Result<BenchGateReport> {
             );
         }
         let stdout_s = String::from_utf8_lossy(&out.stdout);
-        let mut micro_stats: HashMap<String, (f64, Option<f64>)> = HashMap::new();
+        struct MicroSample {
+            p50: f64,
+            p95: Option<f64>,
+            allocs: Option<f64>,
+            alloc_bytes: Option<f64>,
+            peak_live: Option<f64>,
+            net_live: Option<f64>,
+            throughput_mb: Option<f64>,
+            bytes_per_rec: Option<f64>,
+            comp_ratio: Option<f64>,
+        }
+        let mut micro_stats: HashMap<String, MicroSample> = HashMap::new();
         for line in stdout_s.lines() {
             let t = line.trim();
             if t.starts_with('{')
@@ -202,8 +213,20 @@ pub fn run_bench_gate(opts: &BenchGateOpts) -> anyhow::Result<BenchGateReport> {
                     v.get("p50Us").and_then(Value::as_f64),
                 )
             {
-                let p95 = v.get("p95Us").and_then(Value::as_f64);
-                micro_stats.insert(nm.to_owned(), (p50, p95));
+                micro_stats.insert(
+                    nm.to_owned(),
+                    MicroSample {
+                        p50,
+                        p95: v.get("p95Us").and_then(Value::as_f64),
+                        allocs: v.get("allocsPerIter").and_then(Value::as_f64),
+                        alloc_bytes: v.get("allocBytesPerIter").and_then(Value::as_f64),
+                        peak_live: v.get("peakLiveBytes").and_then(Value::as_f64),
+                        net_live: v.get("netLiveBytes").and_then(Value::as_f64),
+                        throughput_mb: v.get("throughputMbSec").and_then(Value::as_f64),
+                        bytes_per_rec: v.get("bytesPerRecord").and_then(Value::as_f64),
+                        comp_ratio: v.get("compressionRatio").and_then(Value::as_f64),
+                    },
+                );
             }
         }
         let mut unregistered: Vec<String> = micro_stats
@@ -220,9 +243,11 @@ pub fn run_bench_gate(opts: &BenchGateOpts) -> anyhow::Result<BenchGateReport> {
         }
         let m_keys: Vec<String> = base.microbenchmarks.keys().cloned().collect();
         for m_name in m_keys {
-            let Some(&(cur, cur_p95)) = micro_stats.get(&m_name) else {
+            let Some(sample) = micro_stats.get(&m_name) else {
                 anyhow::bail!("microbenchmark missing from cargo bench output: {m_name}");
             };
+            let cur = sample.p50;
+            let cur_p95 = sample.p95;
             let Some(spec) = base
                 .microbenchmarks
                 .get_mut(&m_name)
@@ -252,6 +277,61 @@ pub fn run_bench_gate(opts: &BenchGateOpts) -> anyhow::Result<BenchGateReport> {
                 min_delta: base.tolerance.micro_min_delta_us,
                 p95: cur_p95,
             });
+            // Schema v3 Dimension 2 & 1B: First-Pass Hard FAIL Allocation, Peak-Live, Net-Leak & Throughput Gates.
+            if let (Some(cur_a), Some(max_a)) = (
+                sample.allocs,
+                spec.get("maxAllocsPerIter").and_then(Value::as_f64),
+            ) {
+                acc.record_hard_upper_bound(
+                    "Alloc",
+                    &format!("{m_name}.allocs"),
+                    "op",
+                    cur_a,
+                    max_a,
+                );
+            }
+            if let (Some(cur_b), Some(max_b)) = (
+                sample.alloc_bytes,
+                spec.get("maxAllocBytesPerIter").and_then(Value::as_f64),
+            ) {
+                acc.record_hard_upper_bound("Alloc", &format!("{m_name}.bytes"), "B", cur_b, max_b);
+            }
+            if let (Some(cur_pk), Some(max_pk)) = (
+                sample.peak_live,
+                spec.get("maxPeakLiveBytes").and_then(Value::as_f64),
+            ) {
+                acc.record_hard_upper_bound(
+                    "HeapPeak",
+                    &format!("{m_name}.peak"),
+                    "B",
+                    cur_pk,
+                    max_pk,
+                );
+            }
+            if let (Some(cur_net), Some(max_net)) = (
+                sample.net_live,
+                spec.get("maxNetLiveBytes").and_then(Value::as_f64),
+            ) {
+                acc.record_hard_upper_bound(
+                    "HeapLeak",
+                    &format!("{m_name}.net"),
+                    "B",
+                    cur_net,
+                    max_net,
+                );
+            }
+            if let (Some(cur_tp), Some(min_tp)) = (
+                sample.throughput_mb,
+                spec.get("minThroughputMbSec").and_then(Value::as_f64),
+            ) {
+                acc.record_hard_lower_bound(
+                    "Thruput",
+                    &format!("{m_name}.mb_s"),
+                    "MB/s",
+                    cur_tp,
+                    min_tp,
+                );
+            }
             if apply_record_or_ratchet(
                 spec,
                 &MetricUpdate {
@@ -267,6 +347,108 @@ pub fn run_bench_gate(opts: &BenchGateOpts) -> anyhow::Result<BenchGateReport> {
                 },
             ) {
                 mutated_baseline = true;
+            }
+        }
+
+        // Schema v3 Dimension 4: First-Pass Hard FAIL Disk Footprint & Compression Ratio Gates.
+        let disk_keys: Vec<String> = base.disk_footprint.keys().cloned().collect();
+        for d_name in disk_keys {
+            let Some(sample) = micro_stats.get(&d_name) else {
+                continue;
+            };
+            let Some(spec) = base.disk_footprint.get(&d_name).and_then(Value::as_object) else {
+                continue;
+            };
+            if let (Some(cur_bpr), Some(max_bpr)) = (
+                sample.bytes_per_rec,
+                spec.get("maxBytesPerRecord").and_then(Value::as_f64),
+            ) {
+                acc.record_hard_upper_bound(
+                    "Disk",
+                    &format!("{d_name}.bpr"),
+                    "B/r",
+                    cur_bpr,
+                    max_bpr,
+                );
+            }
+            if let (Some(cur_cr), Some(min_cr)) = (
+                sample.comp_ratio,
+                spec.get("minCompressionRatio").and_then(Value::as_f64),
+            ) {
+                acc.record_hard_lower_bound(
+                    "Disk",
+                    &format!("{d_name}.ratio"),
+                    "x",
+                    cur_cr,
+                    min_cr,
+                );
+            }
+            if let (Some(cur_pk), Some(max_pk)) = (
+                sample.peak_live,
+                spec.get("maxSealPeakLiveBytes").and_then(Value::as_f64),
+            ) {
+                acc.record_hard_upper_bound(
+                    "DiskHeap",
+                    &format!("{d_name}.peak"),
+                    "B",
+                    cur_pk,
+                    max_pk,
+                );
+            }
+        }
+
+        // Schema v3 Dimension 3: Self-process steady-state Private Bytes & Handle Delta == 0 soak gate.
+        if let Some(soak_spec) = base
+            .process_resources
+            .get("self_steady_idle_soak")
+            .and_then(Value::as_object)
+        {
+            let _ = maint_core::pool::shrink_idle_caches_aggressive();
+            let _ = maint_win32::drop_idle_dfs_scratch();
+            let _ = maint_win32::trim_current_process_idle_memory();
+            let before = maint_win32::query_self_process_resources();
+            for _ in 0..8 {
+                let _ = maint_win32::query_self_process_resources();
+                let _ = maint_core::pool::shrink_idle_caches_aggressive();
+                let _ = maint_win32::trim_current_process_idle_memory();
+            }
+            let after = maint_win32::query_self_process_resources();
+            let handle_delta = after.handle_count.saturating_sub(before.handle_count);
+            if let Some(max_priv) = soak_spec.get("maxPrivateBytes").and_then(Value::as_f64) {
+                acc.record_hard_upper_bound(
+                    "ProcRes",
+                    "self_steady_idle_soak.private",
+                    "B",
+                    after.private_bytes as f64,
+                    max_priv,
+                );
+            }
+            if let Some(max_ws) = soak_spec.get("maxPeakWsBytes").and_then(Value::as_f64) {
+                acc.record_hard_upper_bound(
+                    "ProcRes",
+                    "self_steady_idle_soak.peakWs",
+                    "B",
+                    after.peak_working_set_bytes as f64,
+                    max_ws,
+                );
+            }
+            if let Some(max_h) = soak_spec.get("maxHandleCount").and_then(Value::as_f64) {
+                acc.record_hard_upper_bound(
+                    "ProcRes",
+                    "self_steady_idle_soak.handles",
+                    "cnt",
+                    f64::from(after.handle_count),
+                    max_h,
+                );
+            }
+            if let Some(max_d) = soak_spec.get("maxHandleDelta").and_then(Value::as_f64) {
+                acc.record_hard_upper_bound(
+                    "ProcRes",
+                    "self_steady_idle_soak.handleDelta",
+                    "cnt",
+                    f64::from(handle_delta),
+                    max_d,
+                );
             }
         }
     }

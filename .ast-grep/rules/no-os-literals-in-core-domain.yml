@@ -1,0 +1,12 @@
+id: no-os-literals-in-core-domain
+language: Rust
+severity: error
+message: "OS-specific path/env/registry/driver literals are forbidden in OS-agnostic `core`, `domain`, and `experimental` crates."
+note: "Route OS defaults through `PlatformProfilePort` / `HostPathsPort` / `SemanticAnchor` and isolate OS literals inside `maint-win32` or `maint-posix`."
+files:
+  - "crates/core/**/src/**/*.rs"
+  - "crates/domain/**/src/**/*.rs"
+  - "crates/experimental/**/src/**/*.rs"
+rule:
+  kind: string_literal
+  regex: '(%LOCALAPPDATA%|%APPDATA%|%SystemRoot%|%ProgramFiles%|%ProgramData%|%USERPROFILE%|%SystemDrive%|AppData\\LocalLow|\\\\\.\\pipe\\MaintTelemetryV1|SOFTWARE\\Policies\\|ProxyBridge_CLI\.exe|WinDivert64\.sys)'

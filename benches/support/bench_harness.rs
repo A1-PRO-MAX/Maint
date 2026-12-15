@@ -1,10 +1,13 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 static BENCH_ALLOC_OPS: AtomicU64 = AtomicU64::new(0);
+static BENCH_DEALLOC_OPS: AtomicU64 = AtomicU64::new(0);
 static BENCH_ALLOC_BYTES: AtomicU64 = AtomicU64::new(0);
+static BENCH_WINDOW_LIVE: AtomicI64 = AtomicI64::new(0);
+static BENCH_WINDOW_PEAK: AtomicI64 = AtomicI64::new(0);
 
 struct BenchCountingAlloc;
 
@@ -14,13 +17,18 @@ unsafe impl GlobalAlloc for BenchCountingAlloc {
         // SAFETY: Caller provides a valid non-zero layout for `System::alloc`.
         let ptr = unsafe { System.alloc(layout) };
         if !ptr.is_null() {
+            let sz = layout.size() as i64;
             BENCH_ALLOC_OPS.fetch_add(1, Ordering::Relaxed);
             BENCH_ALLOC_BYTES.fetch_add(layout.size() as u64, Ordering::Relaxed);
+            let cur = BENCH_WINDOW_LIVE.fetch_add(sz, Ordering::Relaxed) + sz;
+            BENCH_WINDOW_PEAK.fetch_max(cur, Ordering::Relaxed);
         }
         ptr
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        BENCH_DEALLOC_OPS.fetch_add(1, Ordering::Relaxed);
+        BENCH_WINDOW_LIVE.fetch_sub(layout.size() as i64, Ordering::Relaxed);
         // SAFETY: Caller guarantees `ptr` was allocated by `System` with `layout`.
         unsafe { System.dealloc(ptr, layout) };
     }
@@ -29,8 +37,11 @@ unsafe impl GlobalAlloc for BenchCountingAlloc {
         // SAFETY: Caller provides a valid layout for `System::alloc_zeroed`.
         let ptr = unsafe { System.alloc_zeroed(layout) };
         if !ptr.is_null() {
+            let sz = layout.size() as i64;
             BENCH_ALLOC_OPS.fetch_add(1, Ordering::Relaxed);
             BENCH_ALLOC_BYTES.fetch_add(layout.size() as u64, Ordering::Relaxed);
+            let cur = BENCH_WINDOW_LIVE.fetch_add(sz, Ordering::Relaxed) + sz;
+            BENCH_WINDOW_PEAK.fetch_max(cur, Ordering::Relaxed);
         }
         ptr
     }
@@ -40,8 +51,13 @@ unsafe impl GlobalAlloc for BenchCountingAlloc {
         let out = unsafe { System.realloc(ptr, layout, new_size) };
         if !out.is_null() {
             BENCH_ALLOC_OPS.fetch_add(1, Ordering::Relaxed);
+            let delta = (new_size as i64) - (layout.size() as i64);
             if new_size > layout.size() {
                 BENCH_ALLOC_BYTES.fetch_add((new_size - layout.size()) as u64, Ordering::Relaxed);
+            }
+            let cur = BENCH_WINDOW_LIVE.fetch_add(delta, Ordering::Relaxed) + delta;
+            if delta > 0 {
+                BENCH_WINDOW_PEAK.fetch_max(cur, Ordering::Relaxed);
             }
         }
         out
@@ -103,6 +119,13 @@ impl BenchConfig {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+pub struct BenchExtraMetrics {
+    pub payload_bytes: Option<u64>,
+    pub bytes_per_record: Option<f64>,
+    pub compression_ratio: Option<f64>,
+}
+
 #[derive(Debug, Clone)]
 pub struct BenchResult {
     pub suite: &'static str,
@@ -113,10 +136,17 @@ pub struct BenchResult {
     pub p50_us: f64,
     pub mean_us: f64,
     pub p95_us: f64,
+    pub p99_us: f64,
     pub max_us: f64,
     pub ops_per_sec: f64,
     pub allocs_per_iter: f64,
+    pub deallocs_per_iter: f64,
     pub alloc_bytes_per_iter: f64,
+    pub peak_live_bytes: u64,
+    pub net_live_bytes: u64,
+    pub throughput_mb_sec: Option<f64>,
+    pub bytes_per_record: Option<f64>,
+    pub compression_ratio: Option<f64>,
 }
 
 pub struct BenchRunner {
@@ -165,6 +195,27 @@ impl BenchRunner {
         warmup: usize,
         samples: usize,
         batch_size: usize,
+        f: F,
+    ) where
+        F: FnMut() -> R,
+    {
+        self.run_batched_with_metrics(
+            name,
+            warmup,
+            samples,
+            batch_size,
+            BenchExtraMetrics::default(),
+            f,
+        );
+    }
+
+    pub fn run_batched_with_metrics<F, R>(
+        &mut self,
+        name: &'static str,
+        warmup: usize,
+        samples: usize,
+        batch_size: usize,
+        extra: BenchExtraMetrics,
         mut f: F,
     ) where
         F: FnMut() -> R,
@@ -191,7 +242,10 @@ impl BenchRunner {
         }
 
         let mut timings_us = Vec::with_capacity(eff_samples);
+        BENCH_WINDOW_LIVE.store(0, Ordering::SeqCst);
+        BENCH_WINDOW_PEAK.store(0, Ordering::SeqCst);
         let ops_before = BENCH_ALLOC_OPS.load(Ordering::Relaxed);
+        let dealloc_before = BENCH_DEALLOC_OPS.load(Ordering::Relaxed);
         let bytes_before = BENCH_ALLOC_BYTES.load(Ordering::Relaxed);
         for _ in 0..eff_samples {
             let start = Instant::now();
@@ -203,9 +257,13 @@ impl BenchRunner {
             timings_us.push(per_op_us);
         }
         let ops_after = BENCH_ALLOC_OPS.load(Ordering::Relaxed);
+        let dealloc_after = BENCH_DEALLOC_OPS.load(Ordering::Relaxed);
         let bytes_after = BENCH_ALLOC_BYTES.load(Ordering::Relaxed);
+        let peak_live_bytes = BENCH_WINDOW_PEAK.load(Ordering::Relaxed).max(0) as u64;
+        let net_live_bytes = BENCH_WINDOW_LIVE.load(Ordering::Relaxed).max(0) as u64;
         let total_iters = (eff_samples * eff_batch) as f64;
         let allocs_per_iter = (ops_after.saturating_sub(ops_before) as f64) / total_iters;
+        let deallocs_per_iter = (dealloc_after.saturating_sub(dealloc_before) as f64) / total_iters;
         let alloc_bytes_per_iter = (bytes_after.saturating_sub(bytes_before) as f64) / total_iters;
 
         timings_us.sort_by(f64::total_cmp);
@@ -216,11 +274,19 @@ impl BenchRunner {
         let mean_us = sum / (n as f64);
         let p50_us = percentile_sorted(&timings_us, 0.50);
         let p95_us = percentile_sorted(&timings_us, 0.95);
+        let p99_us = percentile_sorted(&timings_us, 0.99);
         let ops_per_sec = if p50_us > 0.0 {
             1_000_000.0 / p50_us
         } else {
             0.0
         };
+        let throughput_mb_sec = extra.payload_bytes.and_then(|b| {
+            if p50_us > 0.0 {
+                Some(((b as f64) / 1_048_576.0) / (p50_us / 1_000_000.0))
+            } else {
+                None
+            }
+        });
 
         let res = BenchResult {
             suite: self.suite,
@@ -231,10 +297,17 @@ impl BenchRunner {
             p50_us,
             mean_us,
             p95_us,
+            p99_us,
             max_us,
             ops_per_sec,
             allocs_per_iter,
+            deallocs_per_iter,
             alloc_bytes_per_iter,
+            peak_live_bytes,
+            net_live_bytes,
+            throughput_mb_sec,
+            bytes_per_record: extra.bytes_per_record,
+            compression_ratio: extra.compression_ratio,
         };
         self.emit(&res);
         self.results.push(res);
@@ -242,7 +315,7 @@ impl BenchRunner {
 
     fn emit(&self, r: &BenchResult) {
         if self.cfg.json {
-            let obj = serde_json::json!({
+            let mut obj = serde_json::json!({
                 "v": 1,
                 "suite": r.suite,
                 "name": r.name,
@@ -252,11 +325,26 @@ impl BenchRunner {
                 "p50Us": round2(r.p50_us),
                 "meanUs": round2(r.mean_us),
                 "p95Us": round2(r.p95_us),
+                "p99Us": round2(r.p99_us),
                 "maxUs": round2(r.max_us),
                 "opsPerSec": round2(r.ops_per_sec),
                 "allocsPerIter": round2(r.allocs_per_iter),
+                "deallocsPerIter": round2(r.deallocs_per_iter),
                 "allocBytesPerIter": round2(r.alloc_bytes_per_iter),
+                "peakLiveBytes": r.peak_live_bytes,
+                "netLiveBytes": r.net_live_bytes,
             });
+            if let Some(map) = obj.as_object_mut() {
+                if let Some(tp) = r.throughput_mb_sec {
+                    map.insert("throughputMbSec".to_owned(), serde_json::json!(round2(tp)));
+                }
+                if let Some(bpr) = r.bytes_per_record {
+                    map.insert("bytesPerRecord".to_owned(), serde_json::json!(round2(bpr)));
+                }
+                if let Some(cr) = r.compression_ratio {
+                    map.insert("compressionRatio".to_owned(), serde_json::json!(round2(cr)));
+                }
+            }
             println!("{obj}");
         } else {
             println!(

@@ -7,6 +7,7 @@
 //! 2. Monotonic zero-compat budget ceilings (`CURRENT_COMPAT_BUDGET`) that fail closed when exceeded.
 //! 3. Verified non-evasive `INTEROP_EXTERNAL:` and `ALLOW_REASON:` audit manifests plus SARIF 2.1.0 / Markdown reporting.
 
+mod module_size_gate;
 mod repo_hygiene;
 mod scanners;
 

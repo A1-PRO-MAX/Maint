@@ -1,0 +1,20 @@
+id: no-raw-win32-handle-close
+language: Rust
+severity: error
+message: "Do not call raw Win32 handle close APIs (`CloseHandle`/`FindClose`/`FindCloseChangeNotification`/`PdhCloseQuery`/`CloseServiceHandle`) directly outside `maint-win32/src/handles.rs`."
+note: "Use `crate::handles::{OwnedWinHandle, OwnedFindHandle, OwnedFindChangeHandle, OwnedPdhQuery, OwnedScHandle}` or `crate::handles::close_*` helpers."
+files:
+  - "crates/platform/maint-win32/src/**/*.rs"
+ignores:
+  - "crates/platform/maint-win32/src/handles.rs"
+  - "**/tests.rs"
+  - "**/tests/**/*.rs"
+rule:
+  any:
+    - pattern: CloseHandle($H)
+    - pattern: windows_sys::Win32::Foundation::CloseHandle($H)
+    - pattern: FindClose($H)
+    - pattern: FindCloseChangeNotification($H)
+    - pattern: PdhCloseQuery($H)
+    - pattern: CloseServiceHandle($H)
+    - pattern: windows_sys::Win32::System::Services::CloseServiceHandle($H)

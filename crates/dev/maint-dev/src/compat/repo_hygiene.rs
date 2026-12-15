@@ -39,7 +39,7 @@ const RING0_EXPOSURE_NEEDLES: &[&str] = &[
     "Plan 9",
 ];
 
-struct HygieneSink<'a> {
+pub(super) struct HygieneSink<'a> {
     metrics: &'a mut CompatDimensionMetrics,
     violations: &'a mut Vec<CompatViolation>,
 }
@@ -47,7 +47,7 @@ struct HygieneSink<'a> {
 impl HygieneSink<'_> {
     // ALLOW_REASON: internal violation builder binds explicit CompatViolation fields cleanly.
     #[allow(clippy::too_many_arguments)]
-    fn push(
+    pub(super) fn push(
         &mut self,
         code: &'static str,
         dimension: &'static str,
@@ -83,6 +83,7 @@ pub(super) fn run_whole_repo_hygiene_gates(
     check_ring0_isolation(repo_root, &mut sink);
     check_repo_structure_hygiene(repo_root, &mut sink);
     check_glob_self_checks(repo_root, &mut sink);
+    super::module_size_gate::check_module_size_and_dead_code_gates(repo_root, &mut sink);
 }
 
 fn parse_workspace_members(cargo_toml: &str) -> Vec<String> {
@@ -130,10 +131,15 @@ fn is_layer_dep_allowed(from_tier: &str, from_pkg: &str, to_tier: &str, to_pkg: 
     match from_tier {
         "core" => to_tier == "core",
         "experimental" => to_tier == "core" || to_tier == "experimental",
-        "domain" => to_tier == "core" || to_tier == "domain",
+        "domain" => {
+            to_tier == "core"
+                || (to_tier == "domain"
+                    && (to_pkg != "maint-protocol" || from_pkg == "maint-protocol"))
+        }
         "platform" => to_tier == "core" || to_tier == "domain" || to_tier == "platform",
         "engine" => match to_tier {
-            "core" | "domain" | "engine" => true,
+            "core" | "engine" => true,
+            "domain" => !(from_pkg == "maint-observe" && to_pkg == "maint-protocol"),
             "platform" => from_pkg != "maint-bus" || to_pkg == "maint-posix",
             _ => false,
         },

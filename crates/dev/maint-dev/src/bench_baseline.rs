@@ -19,18 +19,39 @@ pub struct BaselineDoc {
     pub sandbox_cli: serde_json::Map<String, Value>,
     #[serde(rename = "liveHostReadOnly")]
     pub live_host_read_only: serde_json::Map<String, Value>,
+    #[serde(
+        rename = "processResources",
+        default,
+        skip_serializing_if = "serde_json::Map::is_empty"
+    )]
+    pub process_resources: serde_json::Map<String, Value>,
+    #[serde(
+        rename = "diskFootprint",
+        default,
+        skip_serializing_if = "serde_json::Map::is_empty"
+    )]
+    pub disk_footprint: serde_json::Map<String, Value>,
+    #[serde(
+        rename = "layoutBudgets",
+        default,
+        skip_serializing_if = "serde_json::Map::is_empty"
+    )]
+    pub layout_budgets: serde_json::Map<String, Value>,
 }
 
 impl Default for BaselineDoc {
     fn default() -> Self {
         Self {
-            schema: 2,
+            schema: 3,
             updated_at_utc: String::new(),
             tolerance: ToleranceSpec::default(),
             binaries: serde_json::Map::new(),
             microbenchmarks: serde_json::Map::new(),
             sandbox_cli: serde_json::Map::new(),
             live_host_read_only: serde_json::Map::new(),
+            process_resources: serde_json::Map::new(),
+            disk_footprint: serde_json::Map::new(),
+            layout_budgets: serde_json::Map::new(),
         }
     }
 }
@@ -422,6 +443,80 @@ impl BenchAccumulator {
             status: status.to_owned(),
         });
     }
+
+    /// Record a strict Hard FAIL upper-bound check (`current <= max_sla`, e.g. zero-alloc or zero handle delta).
+    pub fn record_hard_upper_bound(
+        &mut self,
+        layer: &str,
+        metric: &str,
+        unit: &str,
+        current: f64,
+        max_sla: f64,
+    ) {
+        let ok = current <= max_sla + 1e-9;
+        let (tier, status) = if ok {
+            ("NOMINAL", "PASS")
+        } else {
+            self.fail_count += 1;
+            ("FAIL", "FAIL")
+        };
+        self.rows.push(BenchMetricRow {
+            layer: layer.to_owned(),
+            metric: metric.to_owned(),
+            unit: unit.to_owned(),
+            baseline: round2(max_sla),
+            current: round2(current),
+            warn_sla: round2(max_sla),
+            max_sla: round2(max_sla),
+            delta_pct: 0.0,
+            headroom_pct: if max_sla > 0.0 {
+                round1(((max_sla - current) / max_sla) * 100.0)
+            } else if ok {
+                0.0
+            } else {
+                -100.0
+            },
+            p95: None,
+            tier: tier.to_owned(),
+            status: status.to_owned(),
+        });
+    }
+
+    /// Record a strict Hard FAIL lower-bound check (`current >= min_sla`, e.g. throughput or compression ratio).
+    pub fn record_hard_lower_bound(
+        &mut self,
+        layer: &str,
+        metric: &str,
+        unit: &str,
+        current: f64,
+        min_sla: f64,
+    ) {
+        let ok = current + 1e-9 >= min_sla;
+        let (tier, status) = if ok {
+            ("NOMINAL", "PASS")
+        } else {
+            self.fail_count += 1;
+            ("FAIL", "FAIL")
+        };
+        self.rows.push(BenchMetricRow {
+            layer: layer.to_owned(),
+            metric: metric.to_owned(),
+            unit: unit.to_owned(),
+            baseline: round2(min_sla),
+            current: round2(current),
+            warn_sla: round2(min_sla),
+            max_sla: round2(min_sla),
+            delta_pct: 0.0,
+            headroom_pct: if min_sla > 0.0 {
+                round1(((current - min_sla) / min_sla) * 100.0)
+            } else {
+                0.0
+            },
+            p95: None,
+            tier: tier.to_owned(),
+            status: status.to_owned(),
+        });
+    }
 }
 
 #[must_use]
@@ -576,6 +671,86 @@ fn validate_local_baseline(doc: &BaselineDoc, violations: &mut Vec<String>) -> u
                     lk.name, metric, lk.warn_key, lk.base_key, lk.max_key
                 ));
             }
+            if lk.name == "microbenchmarks" {
+                for opt_key in [
+                    "maxAllocsPerIter",
+                    "maxAllocBytesPerIter",
+                    "maxPeakLiveBytes",
+                    "maxNetLiveBytes",
+                    "minThroughputMbSec",
+                ] {
+                    if let Some(v) = obj.get(opt_key).and_then(Value::as_f64)
+                        && (!v.is_finite() || v < 0.0)
+                    {
+                        violations.push(format!(
+                            "microbenchmarks.{metric}.{opt_key}: invalid negative/non-finite value {v}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    if doc.schema >= 3 {
+        for (name, val) in &doc.process_resources {
+            total += 1;
+            let Some(obj) = val.as_object() else {
+                violations.push(format!("processResources.{name}: expected JSON object"));
+                continue;
+            };
+            for key in ["maxPrivateBytes", "maxPeakWsBytes", "maxHandleCount"] {
+                match obj.get(key).and_then(Value::as_f64) {
+                    Some(v) if v.is_finite() && v > 0.0 => {}
+                    _ => violations.push(format!(
+                        "processResources.{name}.{key}: missing or non-positive hard ceiling"
+                    )),
+                }
+            }
+            if let Some(delta) = obj.get("maxHandleDelta").and_then(Value::as_f64)
+                && (!delta.is_finite() || delta < 0.0)
+            {
+                violations.push(format!(
+                    "processResources.{name}.maxHandleDelta: invalid negative value {delta}"
+                ));
+            }
+        }
+
+        for (name, val) in &doc.disk_footprint {
+            total += 1;
+            let Some(obj) = val.as_object() else {
+                violations.push(format!("diskFootprint.{name}: expected JSON object"));
+                continue;
+            };
+            let bpr_b = obj.get("baselineBytesPerRecord").and_then(Value::as_f64);
+            let bpr_m = obj.get("maxBytesPerRecord").and_then(Value::as_f64);
+            match (bpr_b, bpr_m) {
+                (Some(b), Some(m))
+                    if b.is_finite() && m.is_finite() && b >= 0.0 && m > 0.0 && b <= m => {}
+                _ => violations.push(format!(
+                    "diskFootprint.{name}: invalid baselineBytesPerRecord/maxBytesPerRecord bounds"
+                )),
+            }
+            if let Some(min_cr) = obj.get("minCompressionRatio").and_then(Value::as_f64)
+                && (!min_cr.is_finite() || min_cr < 1.0)
+            {
+                violations.push(format!(
+                    "diskFootprint.{name}.minCompressionRatio ({min_cr}) must be >= 1.0"
+                ));
+            }
+        }
+
+        for (name, val) in &doc.layout_budgets {
+            total += 1;
+            let Some(obj) = val.as_object() else {
+                violations.push(format!("layoutBudgets.{name}: expected JSON object"));
+                continue;
+            };
+            let max_b = obj.get("maxBytes").and_then(Value::as_u64);
+            let max_a = obj.get("maxAlign").and_then(Value::as_u64);
+            if max_b.is_none_or(|v| v == 0) || max_a.is_none_or(|v| v == 0 || !v.is_power_of_two())
+            {
+                violations.push(format!("layoutBudgets.{name}: invalid maxBytes/maxAlign"));
+            }
         }
     }
     total
@@ -714,9 +889,120 @@ pub fn check_baseline_contract(
                         tightened_count += 1;
                     }
                 }
+                if lk.name == "microbenchmarks" {
+                    for upper_k in [
+                        "maxAllocsPerIter",
+                        "maxAllocBytesPerIter",
+                        "maxPeakLiveBytes",
+                        "maxNetLiveBytes",
+                    ] {
+                        if let (Some(old_u), Some(new_u)) = (
+                            prev_val.get(upper_k).and_then(Value::as_f64),
+                            cur_val.get(upper_k).and_then(Value::as_f64),
+                        ) {
+                            if new_u > old_u + 1e-9 {
+                                violations.push(format!(
+                                    "microbenchmarks.{metric}.{upper_k}: hard alloc ceiling relaxed ({old_u} -> {new_u}) vs `{ref_name}`"
+                                ));
+                            } else if new_u + 1e-9 < old_u {
+                                tightened_count += 1;
+                            }
+                        }
+                    }
+                    if let (Some(old_tp), Some(new_tp)) = (
+                        prev_val.get("minThroughputMbSec").and_then(Value::as_f64),
+                        cur_val.get("minThroughputMbSec").and_then(Value::as_f64),
+                    ) {
+                        if new_tp + 1e-9 < old_tp {
+                            violations.push(format!(
+                                "microbenchmarks.{metric}.minThroughputMbSec: hard throughput floor relaxed ({old_tp} -> {new_tp}) vs `{ref_name}`"
+                            ));
+                        } else if new_tp > old_tp + 1e-9 {
+                            tightened_count += 1;
+                        }
+                    }
+                }
             }
             for metric in cur_map.keys() {
                 if !prev_map.contains_key(metric) {
+                    added_count += 1;
+                }
+            }
+        }
+
+        // Schema v3 extra dimensions anti-relaxation (zero-breakage when `base_ref` is schema v2).
+        for (sec_name, prev_sec, cur_sec, upper_keys, lower_keys) in [
+            (
+                "processResources",
+                &prev.process_resources,
+                &cur.process_resources,
+                [
+                    "maxPrivateBytes",
+                    "maxPeakWsBytes",
+                    "maxHandleCount",
+                    "maxHandleDelta",
+                ]
+                .as_slice(),
+                [].as_slice(),
+            ),
+            (
+                "diskFootprint",
+                &prev.disk_footprint,
+                &cur.disk_footprint,
+                [
+                    "maxBytesPerRecord",
+                    "warnBytesPerRecord",
+                    "maxSealPeakLiveBytes",
+                ]
+                .as_slice(),
+                ["minCompressionRatio"].as_slice(),
+            ),
+            (
+                "layoutBudgets",
+                &prev.layout_budgets,
+                &cur.layout_budgets,
+                ["maxBytes", "maxAlign"].as_slice(),
+                [].as_slice(),
+            ),
+        ] {
+            for (metric, prev_val) in prev_sec {
+                let Some(cur_val) = cur_sec.get(metric) else {
+                    violations.push(format!(
+                        "{sec_name}.{metric}: metric was removed vs `{ref_name}`"
+                    ));
+                    continue;
+                };
+                for &uk in upper_keys {
+                    if let (Some(old_u), Some(new_u)) = (
+                        prev_val.get(uk).and_then(Value::as_f64),
+                        cur_val.get(uk).and_then(Value::as_f64),
+                    ) {
+                        if new_u > old_u + 1e-9 {
+                            violations.push(format!(
+                                "{sec_name}.{metric}.{uk}: hard ceiling relaxed ({old_u} -> {new_u}) vs `{ref_name}`"
+                            ));
+                        } else if new_u + 1e-9 < old_u {
+                            tightened_count += 1;
+                        }
+                    }
+                }
+                for &lk in lower_keys {
+                    if let (Some(old_l), Some(new_l)) = (
+                        prev_val.get(lk).and_then(Value::as_f64),
+                        cur_val.get(lk).and_then(Value::as_f64),
+                    ) {
+                        if new_l + 1e-9 < old_l {
+                            violations.push(format!(
+                                "{sec_name}.{metric}.{lk}: hard floor relaxed ({old_l} -> {new_l}) vs `{ref_name}`"
+                            ));
+                        } else if new_l > old_l + 1e-9 {
+                            tightened_count += 1;
+                        }
+                    }
+                }
+            }
+            for metric in cur_sec.keys() {
+                if !prev_sec.contains_key(metric) {
                     added_count += 1;
                 }
             }

@@ -41,7 +41,7 @@
 - **4+1 统一配置契约（`config\*.local.json`）**：全部配置统一收口至 4 个管理员核心文件（`policy(.local).json`、`network(.local).json`、`logging-policy(.local).json`、`catalog-overrides.local.json`）与用户态 `third-party-extensions.json`，彻底退役旧 v1.3 迁移兼容层（`CURRENT_COMPAT_BUDGET = 0`）。
 - **升级零覆盖**：`maint deploy` 更新二进制时绝不覆写已有的 `policy.json`、`policy.local.json`、`network.local.json`、`logging-policy.local.json` 与 `catalog-overrides.local.json`，并在 `config_plane::contract` 前置校验与 LKG 快照外保留 30 分钟回滚保护隔离窗（`QUARANTINE_ROLLBACK_PROTECT_SECS = 1800`）。
 - **23 项数据集 SSOT 与防误删路径守卫（`DATASET_CATALOG` + `PathPrefixTrie`）**：`maint-data` 统一纳管 23 项持久化数据集（覆盖 `*.sqlite*` WAL/SHM、滚存日志、缓存、`plans/`、`backups/`、`.deploy-backup/` 与 `.maintpack` 金库），使用 CRC32C `MFR1` 帧、`AtomicJsonStore` 与最老优先 FIFO 预算淘汰（`<= 80%` `quarantine_max_total_mb`）；一切写/删动作均要求 `protected_prefixes` 非空、通过 `PathPrefixTrie` 前缀拦截并消耗线性 `GovernancePermit`。
-- **统一路径展开与纯净契约**：统一经 `expand_home_and_env`、`PathOriginSpec::LocalAppDataLow` 与 `TOOLCHAIN_PROBES` 解析路径，并由 `maint-dev compat gate` 强制保持零 serde/CLI 兼容别名与零回退读取。
+- **统一路径展开与纯净契约**：统一经 `expand_home_and_env`、`PathOriginSpec::Anchor`（`SemanticAnchor` + `HostAnchorTable` + `AnchorGroupedWalkPlanner`）与 `TOOLCHAIN_PROBES` 解析路径，并由 `maint-dev compat gate` 强制保持零 serde/CLI 兼容别名与零回退读取。
 
 ---
 

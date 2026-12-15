@@ -4,17 +4,20 @@
 >
 > Last Verified: 2026-12-15 (`v3.20.0`)
 >
-> **`Maint`** enforces an **81-metric**, 3-layer benchmark and gradient SLA suite anchored in [`benches/baseline.json`](../benches/baseline.json). All verification gates run via standalone **`maint-dev.exe`** (`crates/dev/maint-dev`) against stripped production `maint.exe`.
+> **`Maint`** enforces a **112-metric**, 6-dimensional benchmark and gradient SLA suite anchored in [`benches/baseline.json`](../benches/baseline.json) (Schema `3`). All verification gates run via standalone **`maint-dev.exe`** (`crates/dev/maint-dev`) against stripped production `maint.exe`.
 
 ---
 
-## 1. The Three Benchmark Layers & 5-Tier Gradient Model
+## 1. The Six-Dimensional Benchmark & 5-Tier Gradient Model
 
-| Layer | Command | What It Verifies |
+| Dimension / Layer | Command | What It Verifies |
 | :--- | :--- | :--- |
-| **Layer 1 · Microbenchmarks (57 metrics)** | `cargo bench --workspace` | Zero-framework `harness = false` suites in `maint-core`, `maint-data`, `maint-governance`, `maint-protocol`, `maint-win32`, `maint-sessions`, `maint-observe`, `maint-remediate`, and `maint-ops`: redaction, Aho-Corasick trie/masking, `RollingStore<T>`, RFC 6962 `MerkleLog`, `MDED06` edge merges, `log_analytics` / `gc_analytics`, MCP bounded serialization, `ConfigPlanePool`, policy merge, SIMD UTF-16 folding, NT memory/process SoA, NTFS kernel walk/dedup, PDH sampling, `memcache`, and SQLite WAL/FTS5. |
-| **Layer 2 · Stripped PE & Sandbox CLI (17 metrics)** | `maint-dev.exe bench --sandbox-only` | Native PE32+ verification (`DebugDirectory == 0`, zero DWARF/RSDS), release byte caps (`maint.exe`, `maintd-user.exe`, `maintd-sys.exe`: 3 metrics), cold-start protocol latency (`--help`, `capabilities`, `schema audit`, `mcp-serve`), and isolated temp-sandbox CLI/NDJSON runs (14 metrics). |
-| **Layer 3 · Gradient SLA & LiveHost (7 metrics)** | `maint-dev.exe bench --include-live-host-readonly` | Enforces monotonic gradient ceilings across 5 tiers (`OPTIMIZED`, `NOMINAL`, `DRIFT`, `WARN`, `FAIL`) with scale-aware noise floors (`microDriftPct = 20% / microRegressionPct = 35%`, `cliDriftPct = 18% / cliRegressionPct = 30%`, `binaryDriftPct = 8% / binaryRegressionPct = 12%`) and `p95` tail-jitter checks. |
+| **Layer 1 · Microbenchmarks & Throughput (73 metrics)** | `cargo bench --workspace` | Zero-framework `harness = false` suites across `maint-primitives`, `maint-core`, `maint-data`, `maint-governance`, `maint-protocol`, `maint-win32`, `maint-sessions`, `maint-observe`, `maint-remediate`, and `maint-ops`: `BinaryFuse8`, `EytzingerIndex`, `BitSet64`, `GermanString16`, `CachePadded`, `OperationId` numeric dispatch, Slicing-by-8 & SSE4.2 hardware CRC32C, zero-copy `MFR1` scan, `MAINT_COL1` columnar compression, `AuditFindingArena`, hot/cold `MDED06` edge index, `MAINTPK3` streaming archive, `MCB1` pure-BLOB parse cache, `RollingStore<T>`, `FlatMerkleTree`, zero-alloc numeric PDP, NT SoA, PDH, `memcache`, and SQLite WAL/FTS5. |
+| **Dimension 2 · Heap Allocation & Peak-Live Gate** | `maint-dev.exe bench --sandbox-only` | Enforces first-pass Hard `FAIL` ceilings on `maxAllocsPerIter`, `maxAllocBytesPerIter`, `maxPeakLiveBytes`, and `maxNetLiveBytes` (`0` on zero-alloc & zero-leak hot paths) via `BenchCountingAlloc` v2. |
+| **Dimension 3 · Process Private Bytes & Handle Delta** | `maint-dev.exe bench --sandbox-only` | Enforces `processResources` (`maxPrivateBytes`, `maxPeakWsBytes`, `maxHandleCount`, `maxHandleDelta == 0`) using `SelfProcessResourceSnapshot` + `mimalloc` `mi_collect(true)` / `HeapCompact` idle trim soak. |
+| **Dimension 4 · Disk Footprint & Compression Ratio** | `maint-dev.exe bench --sandbox-only` | Enforces `diskFootprint` (`maxBytesPerRecord`, `minCompressionRatio`, `maxSealPeakLiveBytes <= 2 MiB`) for `MAINT_COL1` columnar telemetry and `MAINTPK3` streaming archives. |
+| **Dimension 5 · Static Layout Budgets (12 structs)** | `cargo test -p maint-formal-proofs --test layout_budget_contracts` | Bidirectional 1:1 `size_of::<T>()` / `align_of::<T>()` verification against `baseline.json` `layoutBudgets` (`GermanString16 == 16 B`, `CachePaddedU64 == 64 B`, `TypedIoSqe == 48 B`, `TypedIoCqe == 24 B`, `TrendPt <= 144 B`, `EdgeCacheRecord == 64 B`, `EdgeCacheVal <= 48 B`, `FileCandidate <= 32 B`, `AuditFindingSpan <= 24 B`, `SelfProcessResourceSnapshot <= 40 B`). |
+| **Layer 2 & 3 · Stripped PE, Sandbox CLI & LiveHost (24 metrics)** | `maint-dev.exe bench --include-live-host-readonly` | Native PE32+ verification (`DebugDirectory == 0`), 3 binary size caps, 14 sandbox CLI/MCP metrics, and 7 read-only LiveHost probes with monotonic 5-tier gradient SLA & `p95` tail-jitter checks. |
 
 ### 5-Tier Gradient Status Semantics
 

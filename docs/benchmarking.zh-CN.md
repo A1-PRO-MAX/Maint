@@ -4,17 +4,20 @@
 >
 > 最后验证：2026-12-15（`v3.20.0`）
 >
-> **`Maint`** 通过锚定于 [`benches/baseline.json`](../benches/baseline.json) 的 **81 项指标三层五级梯度基准体系**守护性能与体积不退化。全部基准校验由独立开发端 **`maint-dev.exe`**（`crates/dev/maint-dev`）驱动，直接检验剥离态生产 `maint.exe`。
+> **`Maint`** 通过锚定于 [`benches/baseline.json`](../benches/baseline.json)（Schema `3`）的 **112 项指标六维五级梯度基准体系**守护延迟、堆分配、私有内存、句柄增量、磁盘压缩率、结构体布局与产物体积不退化。全部基准校验由独立开发端 **`maint-dev.exe`**（`crates/dev/maint-dev`）驱动，直接检验剥离态生产 `maint.exe`。
 
 ---
 
-## 1. 三层基准防御与五级梯度模型
+## 1. 六维基准防御与五级梯度模型
 
-| 层级 | 执行命令 | 核验内容 |
+| 维度 / 层级 | 执行命令 | 核验内容 |
 | :--- | :--- | :--- |
-| **Layer 1 · 微基准热路径（57 项）** | `cargo bench --workspace` | 覆盖 `maint-core`、`maint-data`、`maint-governance`、`maint-protocol`、`maint-win32`、`maint-sessions`、`maint-observe`、`maint-remediate` 与 `maint-ops` 零框架 `harness = false` 套件：脱敏正则、前缀树与 Aho-Corasick 掩码、`RollingStore<T>`、RFC 6962 `MerkleLog`、`MDED06` 边缘合并、`log_analytics`/`gc_analytics`、MCP 有界序列化、`ConfigPlanePool`、SIMD UTF-16、NTFS 遍历与硬链去重、NT 进程 SoA、PDH、`memcache` 及 SQLite WAL/FTS5。 |
-| **Layer 2 · 剥离 PE 与沙箱 CLI（17 项）** | `maint-dev.exe bench --sandbox-only` | 原生检查 PE32+ 头（`DebugDirectory == 0`、无 DWARF/RSDS）、三件套产物体积梯度（3 项）、协议冷启动（`--help`、`capabilities`、`schema audit`、`mcp-serve`）以及纯隔离临时沙箱 CLI/NDJSON 流式耗时（14 项）。 |
-| **Layer 3 · 梯度 SLA 与 LiveHost（7 项）** | `maint-dev.exe bench --include-live-host-readonly` | 基于缩放噪声地板强制执行五级梯度状态机（`OPTIMIZED` / `NOMINAL` / `DRIFT` / `WARN` / `FAIL`）与 `p95` 尾部毛刺检测（`microDriftPct = 20% / microRegressionPct = 35%`、`cliDriftPct = 18% / cliRegressionPct = 30%`、`binaryDriftPct = 8% / binaryRegressionPct = 12%`）。 |
+| **Layer 1 · 微基准与吞吐（73 项）** | `cargo bench --workspace` | 覆盖 `maint-primitives`、`maint-core`、`maint-data`、`maint-governance`、`maint-protocol`、`maint-win32`、`maint-sessions`、`maint-observe`、`maint-remediate` 与 `maint-ops` 零框架 `harness = false` 套件：`BinaryFuse8`、`EytzingerIndex`、`BitSet64`、`GermanString16`、`CachePadded`、`OperationId` 数值操作码分发、Slicing-by-8 与 SSE4.2 硬件 CRC32C、零拷贝 `MFR1` 扫描、`MAINT_COL1` 列式时序压缩、`AuditFindingArena`、热冷分离 `MDED06`、`MAINTPK3` 流式归档、`MCB1` 纯 BLOB 解析缓存、`RollingStore<T>`、`FlatMerkleTree`、零分配数值 PDP、NT 进程 SoA、PDH、`memcache` 及 SQLite WAL/FTS5。 |
+| **维度 2 · 堆分配与峰值存活堆门禁** | `maint-dev.exe bench --sandbox-only` | 基于 `BenchCountingAlloc` v2 强制执行首轮 Hard `FAIL` 门禁：`maxAllocsPerIter`、`maxAllocBytesPerIter`、`maxPeakLiveBytes` 与 `maxNetLiveBytes`（零分配/零泄漏路径硬锁 `0`）。 |
+| **维度 3 · 进程私有内存与句柄增量门禁** | `maint-dev.exe bench --sandbox-only` | 校验 `processResources`（`maxPrivateBytes`、`maxPeakWsBytes`、`maxHandleCount`、`maxHandleDelta == 0`），验证 `SelfProcessResourceSnapshot` + `mi_collect(true)`/`HeapCompact` 空闲回收闭环。 |
+| **维度 4 · 磁盘占用与压缩率门禁** | `maint-dev.exe bench --sandbox-only` | 校验 `diskFootprint`（`maxBytesPerRecord`、`minCompressionRatio`、`maxSealPeakLiveBytes <= 2 MiB`），锁定 `MAINT_COL1` 列式时序与 `MAINTPK3` 流式归档密度。 |
+| **维度 5 · 静态结构体布局契约（12 项）** | `cargo test -p maint-formal-proofs --test layout_budget_contracts` | 与 `baseline.json` `layoutBudgets` 双向 1:1 断言 `size_of::<T>()`/`align_of::<T>()`（`GermanString16 == 16 B`、`CachePaddedU64 == 64 B`、`TypedIoSqe == 48 B`、`TypedIoCqe == 24 B`、`TrendPt <= 144 B`、`EdgeCacheRecord == 64 B`、`EdgeCacheVal <= 48 B`、`FileCandidate <= 32 B`、`AuditFindingSpan <= 24 B`、`SelfProcessResourceSnapshot <= 40 B`）。 |
+| **Layer 2 & 3 · 剥离 PE、沙箱 CLI 与 LiveHost（24 项）** | `maint-dev.exe bench --include-live-host-readonly` | 原生 PE32+ 头检查、三件套产物体积（3 项）、14 项隔离沙箱 CLI/MCP 指标及 7 项只读 LiveHost 指标，强制五级梯度与 `p95` 尾部毛刺校验。 |
 
 ### 五级梯度语义与门禁行为
 

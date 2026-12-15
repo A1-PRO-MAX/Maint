@@ -1,6 +1,6 @@
 {
-  "schema": 2,
-  "updatedAtUtc": "2026-12-13T07:55:00Z",
+  "schema": 3,
+  "updatedAtUtc": "2026-12-15T16:05:00Z",
   "tolerance": {
     "microDriftPct": 20.0,
     "microRegressionPct": 35.0,
@@ -36,30 +36,135 @@
       "maxUs": 12000.0,
       "warnUs": 2206.17
     },
+    "audit_finding_arena_soa_2048": {
+      "baselineUs": 122.7,
+      "maxAllocBytesPerIter": 327680.0,
+      "maxAllocsPerIter": 24.0,
+      "maxNetLiveBytes": 0,
+      "maxPeakLiveBytes": 327680,
+      "maxUs": 1000.0,
+      "warnUs": 250.0
+    },
     "audit_finding_soa_projection_512": {
       "baselineUs": 0.94,
       "maxUs": 25.0,
       "warnUs": 5.0
+    },
+    "binary_fuse8_10k_probes_zero_alloc": {
+      "baselineUs": 24.84,
+      "maxAllocBytesPerIter": 0.0,
+      "maxAllocsPerIter": 0.0,
+      "maxNetLiveBytes": 0,
+      "maxPeakLiveBytes": 0,
+      "maxUs": 250.0,
+      "warnUs": 75.0
+    },
+    "binary_fuse8_build_10k": {
+      "baselineUs": 752.8,
+      "maxAllocsPerIter": 12.0,
+      "maxNetLiveBytes": 0,
+      "maxPeakLiveBytes": 1048576,
+      "maxUs": 4000.0,
+      "warnUs": 1200.0
+    },
+    "bitset64_filter_64k_zero_alloc": {
+      "baselineUs": 4.84,
+      "maxAllocBytesPerIter": 0.0,
+      "maxAllocsPerIter": 0.0,
+      "maxNetLiveBytes": 0,
+      "maxPeakLiveBytes": 0,
+      "maxUs": 60.0,
+      "warnUs": 16.0
     },
     "boot_snapshot_envelope_merge": {
       "baselineUs": 4684.6,
       "maxUs": 18000.0,
       "warnUs": 6324.21
     },
+    "cache_padded_counter_64k_zero_alloc": {
+      "baselineUs": 27.22,
+      "maxAllocBytesPerIter": 0.0,
+      "maxAllocsPerIter": 0.0,
+      "maxNetLiveBytes": 0,
+      "maxPeakLiveBytes": 0,
+      "maxUs": 180.0,
+      "warnUs": 65.0
+    },
+    "columnar_telemetry_3072_encode_decode": {
+      "baselineUs": 300.55,
+      "maxNetLiveBytes": 0,
+      "maxPeakLiveBytes": 524288,
+      "maxUs": 2400.0,
+      "warnUs": 600.0
+    },
     "config_plane_pool_hot_hit": {
       "baselineUs": 84.92,
       "maxUs": 450.0,
       "warnUs": 130.0
+    },
+    "crc32c_hw_sse42_1mb_throughput": {
+      "baselineUs": 92.41,
+      "maxAllocBytesPerIter": 0.0,
+      "maxAllocsPerIter": 0.0,
+      "maxNetLiveBytes": 0,
+      "maxPeakLiveBytes": 0,
+      "maxUs": 450.0,
+      "minThroughputMbSec": 4000.0,
+      "warnUs": 200.0
+    },
+    "crc32c_slicing8_1mb_throughput": {
+      "baselineUs": 394.6,
+      "maxAllocBytesPerIter": 0.0,
+      "maxAllocsPerIter": 0.0,
+      "maxNetLiveBytes": 0,
+      "maxPeakLiveBytes": 0,
+      "maxUs": 2000.0,
+      "minThroughputMbSec": 500.0,
+      "warnUs": 700.0
     },
     "dedup_120_files_blake3": {
       "baselineUs": 6946.5,
       "maxUs": 36000.0,
       "warnUs": 9400.0
     },
+    "dedup_soa_edge_index_miss_probe": {
+      "baselineUs": 0.45,
+      "maxAllocBytesPerIter": 0.0,
+      "maxAllocsPerIter": 0.0,
+      "maxNetLiveBytes": 0,
+      "maxPeakLiveBytes": 0,
+      "maxUs": 15.0,
+      "warnUs": 3.0
+    },
+    "eytzinger_search_64k_zero_alloc": {
+      "baselineUs": 27.92,
+      "maxAllocBytesPerIter": 0.0,
+      "maxAllocsPerIter": 0.0,
+      "maxNetLiveBytes": 0,
+      "maxPeakLiveBytes": 0,
+      "maxUs": 250.0,
+      "warnUs": 75.0
+    },
+    "flat_merkle_1024_batch_6_proofs": {
+      "baselineUs": 244.9,
+      "maxNetLiveBytes": 0,
+      "maxPeakLiveBytes": 131072,
+      "maxUs": 1500.0,
+      "warnUs": 500.0
+    },
     "gc_analytics_512_events": {
-      "baselineUs": 2210.0,
+      "baselineUs": 1952.0,
       "maxUs": 12000.0,
       "warnUs": 3600.0
+    },
+    "german_string16_10k_eq_and_sort": {
+      "baselineUs": 2292.8,
+      "maxAllocBytesPerIter": 0.0,
+      "maxAllocsPerIter": 0.0,
+      "maxNetLiveBytes": 0,
+      "maxPeakLiveBytes": 0,
+      "maxUs": 10000.0,
+      "warnUs": 3800.0
     },
     "kernel_dir_stats_200_files_dedup": {
       "baselineUs": 435.0,
@@ -91,6 +196,13 @@
       "maxUs": 2000.0,
       "warnUs": 450.0
     },
+    "maintpack_v3_streaming_seal_verify": {
+      "baselineUs": 5209.1,
+      "maxNetLiveBytes": 0,
+      "maxPeakLiveBytes": 2097152,
+      "maxUs": 24000.0,
+      "warnUs": 8500.0
+    },
     "mcp_bound_and_format_128kb": {
       "baselineUs": 1370.0,
       "maxUs": 8000.0,
@@ -102,14 +214,20 @@
       "warnUs": 260.0
     },
     "mded05_edge_cache_lookup": {
-      "baselineUs": 10.0,
-      "maxUs": 150.0,
-      "warnUs": 30.0
+      "baselineUs": 2.35,
+      "maxAllocBytesPerIter": 0.0,
+      "maxAllocsPerIter": 0.0,
+      "maxNetLiveBytes": 0,
+      "maxUs": 60.0,
+      "warnUs": 12.0
     },
     "mded06_merge_50k_records": {
-      "baselineUs": 1400.0,
-      "maxUs": 8000.0,
-      "warnUs": 2400.0
+      "baselineUs": 395.15,
+      "maxAllocBytesPerIter": 0.0,
+      "maxAllocsPerIter": 0.0,
+      "maxNetLiveBytes": 0,
+      "maxUs": 3500.0,
+      "warnUs": 1000.0
     },
     "memcache_3072_report_build": {
       "baselineUs": 2850.0,
@@ -117,9 +235,21 @@
       "warnUs": 4400.0
     },
     "merkle_log_1024_append_and_proof": {
-      "baselineUs": 2470.0,
-      "maxUs": 12000.0,
-      "warnUs": 4200.0
+      "baselineUs": 434.05,
+      "maxNetLiveBytes": 0,
+      "maxPeakLiveBytes": 196608,
+      "maxUs": 2500.0,
+      "warnUs": 900.0
+    },
+    "mfr1_zero_copy_scan_4k_frames": {
+      "baselineUs": 118.5,
+      "maxAllocBytesPerIter": 0.0,
+      "maxAllocsPerIter": 0.0,
+      "maxNetLiveBytes": 0,
+      "maxPeakLiveBytes": 0,
+      "maxUs": 900.0,
+      "minThroughputMbSec": 400.0,
+      "warnUs": 250.0
     },
     "native_cargo_pruner_fingerprint_graph": {
       "baselineUs": 2067.9,
@@ -141,15 +271,33 @@
       "maxUs": 25.0,
       "warnUs": 5.0
     },
+    "numeric_pdp_zero_alloc_1k": {
+      "baselineUs": 25.9,
+      "maxAllocBytesPerIter": 0.0,
+      "maxAllocsPerIter": 0.0,
+      "maxNetLiveBytes": 0,
+      "maxPeakLiveBytes": 0,
+      "maxUs": 200.0,
+      "warnUs": 65.0
+    },
     "object_pool_path_vec_acquire_drop": {
       "baselineUs": 0.05,
       "maxUs": 5.0,
       "warnUs": 1.5
     },
     "open_bus_discovery_and_mcp_ro": {
-      "baselineUs": 480.0,
-      "maxUs": 2500.0,
-      "warnUs": 750.0
+      "baselineUs": 92.55,
+      "maxUs": 600.0,
+      "warnUs": 240.0
+    },
+    "operation_id_o1_dispatch_10k": {
+      "baselineUs": 386.31,
+      "maxAllocBytesPerIter": 0.0,
+      "maxAllocsPerIter": 0.0,
+      "maxNetLiveBytes": 0,
+      "maxPeakLiveBytes": 0,
+      "maxUs": 2000.0,
+      "warnUs": 850.0
     },
     "ops_config_doctor_sandbox": {
       "baselineUs": 454.7,
@@ -162,9 +310,9 @@
       "warnUs": 1150.0
     },
     "ops_mcp_observe_inspect_caps": {
-      "baselineUs": 46018.45,
-      "maxUs": 150000.0,
-      "warnUs": 70000.0
+      "baselineUs": 419.6,
+      "maxUs": 2500.0,
+      "warnUs": 950.0
     },
     "ops_mcp_resource_catalog_read": {
       "baselineUs": 139.55,
@@ -262,9 +410,9 @@
       "warnUs": 4.0
     },
     "sessions_parse_cache_5k_load": {
-      "baselineUs": 5520.0,
-      "maxUs": 28000.0,
-      "warnUs": 9000.0
+      "baselineUs": 3264.1,
+      "maxUs": 14000.0,
+      "warnUs": 6000.0
     },
     "sessions_strip_media_fast_vs_bloat": {
       "baselineUs": 0.35,
@@ -424,6 +572,79 @@
       "baselineMs": 801.96,
       "maxMs": 2200.0,
       "warnMs": 1200.0
+    }
+  },
+  "processResources": {
+    "self_steady_idle_soak": {
+      "maxHandleCount": 256,
+      "maxHandleDelta": 0,
+      "maxPeakWsBytes": 134217728,
+      "maxPrivateBytes": 67108864
+    }
+  },
+  "diskFootprint": {
+    "columnar_telemetry_3072_encode_decode": {
+      "baselineBytesPerRecord": 0.79,
+      "maxBytesPerRecord": 12.0,
+      "minCompressionRatio": 10.0,
+      "warnBytesPerRecord": 4.0
+    },
+    "maintpack_v3_streaming_seal_verify": {
+      "baselineBytesPerRecord": 1.23,
+      "maxBytesPerRecord": 16.0,
+      "maxSealPeakLiveBytes": 2097152,
+      "minCompressionRatio": 8.0,
+      "warnBytesPerRecord": 4.0
+    }
+  },
+  "layoutBudgets": {
+    "AuditFindingSpan": {
+      "maxAlign": 4,
+      "maxBytes": 24
+    },
+    "CachePaddedU64": {
+      "maxAlign": 64,
+      "maxBytes": 64
+    },
+    "EdgeCacheRecord": {
+      "maxAlign": 8,
+      "maxBytes": 64
+    },
+    "EdgeCacheVal": {
+      "maxAlign": 8,
+      "maxBytes": 48
+    },
+    "FileCandidate": {
+      "maxAlign": 8,
+      "maxBytes": 32
+    },
+    "GermanString16": {
+      "maxAlign": 8,
+      "maxBytes": 16
+    },
+    "PathNodeId": {
+      "maxAlign": 4,
+      "maxBytes": 4
+    },
+    "SelfProcessResourceSnapshot": {
+      "maxAlign": 8,
+      "maxBytes": 40
+    },
+    "SymId": {
+      "maxAlign": 4,
+      "maxBytes": 4
+    },
+    "TrendPt": {
+      "maxAlign": 8,
+      "maxBytes": 144
+    },
+    "TypedIoCqe": {
+      "maxAlign": 8,
+      "maxBytes": 24
+    },
+    "TypedIoSqe": {
+      "maxAlign": 8,
+      "maxBytes": 48
     }
   }
 }

@@ -1,12 +1,11 @@
 id: no-raw-windows-user-env
 language: Rust
 severity: error
-message: "Do not hardcode Windows user-dir environment variables (`USERPROFILE`/`APPDATA`/`LOCALAPPDATA`) outside `maint-core`/`maint-win32`."
-note: "Use `maint_core::host_user_dirs()` instead."
+message: "Do not hardcode Windows user-dir environment variables (`USERPROFILE`/`APPDATA`/`LOCALAPPDATA`) outside `maint-win32`."
+note: "Use `maint_core::host_user_dirs()` or `maint_core::SemanticAnchor` instead."
 files:
   - "crates/*/*/src/**/*.rs"
 ignores:
-  - "crates/domain/maint-core/src/**/*.rs"
   - "crates/platform/maint-win32/src/**/*.rs"
   - "crates/dev/maint-dev/src/**/*.rs"
   - "**/tests.rs"
