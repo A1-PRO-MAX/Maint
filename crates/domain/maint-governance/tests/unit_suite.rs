@@ -179,4 +179,72 @@ mod permit_port_tests {
         };
         assert!(GovernanceKernel::authorize_port(&ctx, &pol, None, &blocked_req).is_err());
     }
+
+    #[test]
+    fn governance_profile_store_inspect_plan_apply_cas_and_rollback() {
+        let Ok(tmp) = tempfile::tempdir() else {
+            return;
+        };
+        let out_dir = tmp.path();
+        let v0 = maint_governance::GovernanceProfileStore::inspect(out_dir);
+        assert!(v0.ok);
+        assert_eq!(v0.policy_epoch, 0);
+        assert!(!v0.materialized);
+
+        let strict = maint_governance::GovernanceKernelProfileV1::from_preset(
+            maint_governance::GovernancePresetId::ZeroPtyStrict,
+        );
+        // CAS mismatch rejected deterministically
+        let bad_plan = maint_governance::GovernanceProfileStore::plan_apply(
+            out_dir,
+            &strict,
+            Some("wrong-etag"),
+        );
+        assert!(!bad_plan.ok);
+        assert_eq!(
+            bad_plan.error_code,
+            maint_governance::GovernanceErrorCode::PreconditionMismatch
+        );
+
+        // Apply strict profile atomically (epoch 1)
+        let Ok(applied1) = maint_governance::GovernanceProfileStore::apply(
+            out_dir,
+            &strict,
+            Some(&v0.precondition_etag),
+            false,
+            true,
+        ) else {
+            return;
+        };
+        assert!(applied1.ok);
+        assert!(applied1.mutated);
+        assert_eq!(applied1.epoch_after, 1);
+
+        // Apply Ring0Microkernel profile (epoch 2)
+        let micro = maint_governance::GovernanceKernelProfileV1::from_preset(
+            maint_governance::GovernancePresetId::Ring0Microkernel,
+        );
+        let Ok(applied2) = maint_governance::GovernanceProfileStore::apply(
+            out_dir,
+            &micro,
+            Some(&applied1.precondition_etag),
+            false,
+            true,
+        ) else {
+            return;
+        };
+        assert!(applied2.ok);
+        assert_eq!(applied2.epoch_after, 2);
+
+        // Rollback to LKG generation 1 restores ZeroPtyStrict at epoch 3
+        let Ok(rolled) =
+            maint_governance::GovernanceProfileStore::rollback(out_dir, Some(1), false, true)
+        else {
+            return;
+        };
+        assert!(rolled.ok);
+        assert!(rolled.mutated);
+        assert_eq!(rolled.epoch_after, 3);
+        assert_eq!(rolled.policy_sha256_after, applied1.policy_sha256_after);
+    }
 }

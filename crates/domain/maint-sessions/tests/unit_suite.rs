@@ -470,7 +470,7 @@ mod catalog {
     }
 
     #[test]
-    fn db_cache_entry_from_json_str_roundtrips_all_variants_without_untagged_ast() {
+    fn db_cache_entry_bin_tlv_roundtrips_all_variants_and_rejects_truncation() {
         let cases = [
             DbCacheEntry::Distill(Box::new(DistillCacheEntry {
                 ver: 5,
@@ -515,12 +515,15 @@ mod catalog {
             )),
             DbCacheEntry::Other(serde_json::json!({"custom": true, "n": 7})),
         ];
+        let mut buf = Vec::new();
         for expected in cases {
-            let Ok(raw) = serde_json::to_string(&expected) else {
-                continue;
-            };
-            let parsed = DbCacheEntry::from_json_str(&raw).ok();
-            assert_eq!(parsed, Some(expected), "failed on {raw}");
+            expected.encode_bin_v1(&mut buf);
+            let parsed = DbCacheEntry::decode_bin_v1(&buf);
+            assert_eq!(parsed, Some(expected));
+            // Every strict prefix truncation must fail closed with `None` and zero panic.
+            for cut in 0..buf.len() {
+                assert!(DbCacheEntry::decode_bin_v1(&buf[..cut]).is_none());
+            }
         }
     }
 }

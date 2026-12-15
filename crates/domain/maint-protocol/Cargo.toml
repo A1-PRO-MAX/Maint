@@ -19,6 +19,7 @@ experimental-ring0 = ["dep:maint-ring0-wire"]
 
 [dependencies]
 maint-core.workspace = true
+maint-governance-core.workspace = true
 maint-ring0-wire = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true

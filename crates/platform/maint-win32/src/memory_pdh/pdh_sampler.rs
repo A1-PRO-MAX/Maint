@@ -5,8 +5,8 @@ use maint_core::error::{MaintError, Result};
 use maint_core::math::round_n;
 use windows_sys::Win32::System::Performance::{
     PDH_CSTATUS_NEW_DATA, PDH_CSTATUS_VALID_DATA, PDH_HCOUNTER, PDH_HQUERY, PDH_MORE_DATA,
-    PDH_RAW_COUNTER, PDH_RAW_COUNTER_ITEM_W, PdhAddEnglishCounterW, PdhCloseQuery,
-    PdhCollectQueryData, PdhGetRawCounterArrayW, PdhGetRawCounterValue, PdhOpenQueryW,
+    PDH_RAW_COUNTER, PDH_RAW_COUNTER_ITEM_W, PdhAddEnglishCounterW, PdhCollectQueryData,
+    PdhGetRawCounterArrayW, PdhGetRawCounterValue, PdhOpenQueryW,
 };
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -234,7 +234,7 @@ pub fn discover_physical_drive_indices() -> Vec<u32> {
                     &mut ret,
                     std::ptr::null_mut(),
                 );
-                let _ = windows_sys::Win32::Foundation::CloseHandle(h);
+                crate::handles::close_raw_handle(h);
                 if got != 0 && !out.contains(&dev_num.DeviceNumber) {
                     out.push(dev_num.DeviceNumber);
                 }
@@ -294,10 +294,7 @@ fn open_physical_drive_handles(indices: &[u32]) -> Vec<(u32, crate::os_env::Owne
             if ok != 0 && ret as usize >= std::mem::size_of::<DISK_PERFORMANCE>() {
                 Some(crate::os_env::OwnedWinHandle(h))
             } else {
-                // SAFETY: closes handle when `IOCTL_DISK_PERFORMANCE` is unsupported.
-                unsafe {
-                    let _ = windows_sys::Win32::Foundation::CloseHandle(h);
-                }
+                crate::handles::close_raw_handle(h);
                 None
             }
         });
@@ -855,12 +852,7 @@ pub fn compute_gpu_engine_max_pct(t0: &PerfSnapshot, t1: &PerfSnapshot) -> Optio
 
 impl Drop for PdhSampler {
     fn drop(&mut self) {
-        if !self.query.is_null() {
-            // SAFETY: closes valid PDH query handle opened in `open_system_monitor`.
-            unsafe {
-                let _ = PdhCloseQuery(self.query);
-            }
-        }
+        crate::handles::close_pdh_query(self.query);
     }
 }
 

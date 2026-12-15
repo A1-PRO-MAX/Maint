@@ -159,6 +159,7 @@ pub const REG_DEFENDER_RTP_SUBKEY: &str =
 pub const REG_DEFENDER_POLICIES_RTP_SUBKEY: &str =
     r"SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection";
 pub const REG_CPU_0_SUBKEY: &str = r"HARDWARE\DESCRIPTION\System\CentralProcessor\0";
+pub const REG_SYSTEM_BIOS_SUBKEY: &str = r"HARDWARE\DESCRIPTION\System\BIOS";
 pub const REG_MEMORY_MGMT_SUBKEY: &str =
     r"SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management";
 pub const REG_SETUP_COMPACT_SUBKEY: &str = r"SYSTEM\Setup";
@@ -233,3 +234,95 @@ pub const WINHTTP_ERROR_LOGIN_FAILURE_U32: u32 = 12015;
 pub const WINHTTP_ERROR_CANNOT_CONNECT_U32: u32 = 12029;
 pub const WINHTTP_ERROR_CONNECTION_RESET_U32: u32 = 12031;
 pub const WINHTTP_ERROR_INVALID_SERVER_RESPONSE_U32: u32 = 12152;
+
+/// Win32-specific platform profile defaults migrated out of OS-agnostic `maint-core`.
+pub const WIN32_DEFAULT_OUT_DIR: &str = r"%LOCALAPPDATA%\Maint";
+pub const WIN32_DEFAULT_NETWORK_ROOT: &str = r"%LOCALAPPDATA%\Maint\network";
+pub const WIN32_DEFAULT_DIGEST_PIPE_NAME: &str = r"\\.\pipe\MaintTelemetryV1";
+pub const WIN32_REG_POLICY_CHROME: &str = r"SOFTWARE\Policies\Google\Chrome";
+pub const WIN32_REG_POLICY_EDGE: &str = r"SOFTWARE\Policies\Microsoft\Edge";
+pub const WIN32_BROWSER_POLICY_KEYS: &[&str] = &[WIN32_REG_POLICY_CHROME, WIN32_REG_POLICY_EDGE];
+pub const WIN32_DEFAULT_PROTECTED_USER_PREFIXES: &[&str] =
+    &[r"%USERPROFILE%\Documents", r"%USERPROFILE%\Downloads"];
+pub const WIN32_SHALLOW_SYSTEM_ROOTS: &[&str] = &[
+    r"\windows",
+    r"\program files",
+    r"\program files (x86)",
+    r"\programdata",
+    r"\users",
+];
+pub const WIN32_WS_TRIM_PROTECTED_NAMES: &[&str] = &[
+    "system",
+    "idle",
+    "registry",
+    "smss",
+    "csrss",
+    "wininit",
+    "winlogon",
+    "services",
+    "lsass",
+    "svchost",
+    "dwm",
+    "memory compression",
+    "msmpeng",
+    "nissrv",
+    "securityhealthservice",
+    "audiodg",
+    "vmmem",
+    "vmmemwsl",
+    "maint",
+    "maint-dev",
+    "maintd-user",
+    "maintd-sys",
+];
+pub const WIN32_AUTOGC_LZX_BLOCKED_SUBSTRS: &[&str] = &[
+    r":\windows\",
+    r":\programdata\package cache",
+    r":\program files",
+    r"\appdata\local\packages\",
+    r"\node_modules\",
+    r"\.git\",
+    r"\.cargo\bin\",
+    r"\cargo\bin\",
+    r"\.rustup\toolchains\",
+    r"\rustup\toolchains\",
+];
+pub const WIN32_USN_NOISE_SUBSTRINGS: &[&str] = &[
+    r"\appdata\local\temp",
+    r"\windows\temp",
+    r"\windows\prefetch",
+    r"\cache_data",
+    r"\gpucache",
+    r"\dawngraphitecache",
+    r"\dawnwebgpucache",
+    r"\shadercache",
+    r"\code cache",
+];
+pub const WIN32_ELEVATED_TEMP_PATHS: &[&str] = &[
+    r"%SystemRoot%\Temp",
+    r"%SystemRoot%\Minidump",
+    r"%SystemRoot%\LiveKernelReports",
+];
+pub const WIN32_ELEVATED_UPDATE_PATHS: &[&str] = &[
+    r"%SystemRoot%\SoftwareDistribution\Download",
+    r"%SystemRoot%\ServiceProfiles\NetworkService\AppData\Local\Microsoft\Windows\DeliveryOptimization\Cache",
+];
+pub const WIN32_ELEVATED_NVIDIA_PATHS: &[&str] = &[
+    r"%LOCALAPPDATA%\NVIDIA\DXCache",
+    r"%APPDATA%\NVIDIA\ComputeCache",
+    r"%LOCALAPPDATA%\NVIDIA Corporation\NV_Cache",
+];
+pub const WIN32_BLINDSPOT_SKIP_NAMES: &[&str] = &[
+    "windows",
+    "microsoft",
+    "packages",
+    "programs",
+    "nvidia",
+    "nvidia corporation",
+    "d3dscache",
+    "maint",
+    "wsl",
+    "code",
+    ".cargo",
+    ".rustup",
+];

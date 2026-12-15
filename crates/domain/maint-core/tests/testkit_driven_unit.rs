@@ -4,9 +4,9 @@ use maint_core::exec_ctx::{ExecutionContext, ExposurePolicy};
 use maint_core::logging::current_trace_context;
 use maint_core::probe_ir::evaluate_rule_matcher_pure;
 use maint_core::rules::{
-    HostPathEnv, PathOriginSpec, RecognitionZoneSpec, RegisteredRuleSpec, RuleMatcherSpec,
-    eval_aged_entries, eval_zombie_empty_dirs, glob_match_ci, merge_zone_specs,
-    resolve_origin_path, should_activate_rule_detect, validate_zones_and_rules,
+    AnchorGroupedWalkPlanner, HostPathEnv, PathOriginSpec, RecognitionZoneSpec, RegisteredRuleSpec,
+    RuleMatcherSpec, SemanticAnchor, eval_aged_entries, eval_zombie_empty_dirs, glob_match_ci,
+    merge_zone_specs, resolve_origin_path, should_activate_rule_detect, validate_zones_and_rules,
 };
 use maint_core::stream::{
     NdjsonWriterSink, OwnedNdjsonFrameV1, STREAM_SCHEMA_V1, StreamFrameKind, StreamSink,
@@ -144,15 +144,14 @@ fn zone_and_rule_merge_and_origin_resolution_are_pure() {
     assert_eq!(merged.len(), 5);
     assert!(merged.iter().any(|z| z.id == "unity_assets"));
 
-    let mut env = HostPathEnv {
-        local_app: PathBuf::from(r"Z:\LocalApp"),
-        ..Default::default()
-    };
+    let mut env = HostPathEnv::default();
+    env.set_anchor(SemanticAnchor::UserData, PathBuf::from(r"Z:\LocalApp"));
     env.tool_cache_paths
         .insert("playwright_browsers".to_owned(), r"D:\pw-cache".to_owned());
     let origin = PathOriginSpec::ToolCache {
         key: "playwright_browsers".to_owned(),
-        fallback: Some(Box::new(PathOriginSpec::LocalAppData {
+        fallback: Some(Box::new(PathOriginSpec::Anchor {
+            anchor: SemanticAnchor::UserData,
             rel: "ms-playwright".to_owned(),
         })),
         sub: String::new(),
@@ -167,20 +166,47 @@ fn zone_and_rule_merge_and_origin_resolution_are_pure() {
         resolve_origin_path(&origin, &env),
         Some(PathBuf::from(r"Z:\LocalApp").join("ms-playwright"))
     );
+
+    // LogicalUri `anchor://` resolution & AnchorGroupedWalkPlanner prefix folding + pruning.
+    let uri_origin = PathOriginSpec::LogicalUri {
+        uri: "anchor://user_data/ms-playwright/chromium".to_owned(),
+    };
+    assert_eq!(
+        resolve_origin_path(&uri_origin, &env),
+        Some(
+            PathBuf::from(r"Z:\LocalApp")
+                .join("ms-playwright")
+                .join("chromium")
+        )
+    );
+    let sibling = PathOriginSpec::Anchor {
+        anchor: SemanticAnchor::UserData,
+        rel: "other-cache".to_owned(),
+    };
+    let planner = AnchorGroupedWalkPlanner::compile_with_style(
+        &[(0, &origin), (1, &uri_origin), (2, &sibling)],
+        &env,
+        maint_core::PathStyle::WINDOWS,
+    );
+    assert_eq!(planner.total_resolved_rules(), 3);
+    // Child rule 1 is folded into ancestor rule 0 (`Z:\LocalApp\ms-playwright`), leaving 2 walk roots.
+    assert_eq!(planner.deduped_walk_count(), 2);
+    assert!(planner.should_descend(Path::new(r"Z:\LocalApp")));
+    assert!(planner.should_descend(Path::new(r"Z:\LocalApp\ms-playwright\chromium\bin")));
+    assert!(!planner.should_descend(Path::new(r"Z:\Unrelated")));
 }
 
 #[test]
 fn validate_zones_and_rules_refuses_cleanable_protected_target() {
-    let env = HostPathEnv {
-        home: PathBuf::from(r"Z:\Users\dev"),
-        ..Default::default()
-    };
+    let mut env = HostPathEnv::default();
+    env.set_anchor(SemanticAnchor::UserHome, PathBuf::from(r"Z:\Users\dev"));
     let rule = RegisteredRuleSpec {
         id: "BAD_CUSTOM".to_owned(),
         zone_id: "ai_agents".to_owned(),
         name: "touch protected".to_owned(),
-        origin: Some(PathOriginSpec::UserHome {
-            rel: r".codex\sessions".to_owned(),
+        origin: Some(PathOriginSpec::Anchor {
+            anchor: SemanticAnchor::UserHome,
+            rel: ".codex/sessions".to_owned(),
         }),
         action_tier: "T1_USER_AUTO_SAFE".to_owned(),
         cleanable: true,
@@ -246,15 +272,14 @@ fn offline_pal_matchers_evaluate_aged_newest_and_versioned_dirs() {
 
     let gated_rule = RegisteredRuleSpec {
         id: "DETECT_TEST".to_owned(),
-        detect_paths: vec![PathOriginSpec::UserHome {
-            rel: r".tool_missing\cfg.json".to_owned(),
+        detect_paths: vec![PathOriginSpec::Anchor {
+            anchor: SemanticAnchor::UserHome,
+            rel: ".tool_missing/cfg.json".to_owned(),
         }],
         ..Default::default()
     };
-    let env = HostPathEnv {
-        home: PathBuf::from(r"Z:\Users\dev"),
-        ..Default::default()
-    };
+    let mut env = HostPathEnv::default();
+    env.set_anchor(SemanticAnchor::UserHome, PathBuf::from(r"Z:\Users\dev"));
     assert!(!should_activate_rule_detect(&gated_rule, &env, &|_| false));
     assert!(should_activate_rule_detect(&gated_rule, &env, &|p| {
         p.ends_with("cfg.json")

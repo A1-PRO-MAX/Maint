@@ -127,10 +127,12 @@ impl DohGuardPolicyCfg {
     #[must_use]
     pub fn preset_relay_doh() -> Self {
         Self {
-            browser_registry_keys: vec![
-                crate::config::catalog::REG_POLICY_CHROME.to_owned(),
-                crate::config::catalog::REG_POLICY_EDGE.to_owned(),
-            ],
+            browser_registry_keys: crate::pal::platform_ports()
+                .profile
+                .browser_policy_registry_keys()
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect(),
             browser_doh_templates: Vec::new(),
             browser_preferred_languages: "en-US,en".to_owned(),
             disable_quic: true,
@@ -266,26 +268,20 @@ impl SupervisorPolicyCfg {
         }
         "bridge"
     }
+    /// Neutral opt-in relay supervisor template (host-specific binaries/drivers belong in `network.local.json`).
     #[must_use]
     pub fn preset_relay_doh() -> Self {
         Self {
-            bridge_exe_candidates: vec![
-                r"%ProgramFiles%\ProxyBridge\ProxyBridge_CLI.exe".to_owned(),
-                r"%PROXY_SETUP%\ProxyBridge_CLI.exe".to_owned(),
-                r"%PROXY_ROOT%\ProxyBridge_CLI.exe".to_owned(),
-            ],
-            bridge_profile_candidates: vec![
-                r"%LOCALAPPDATA%\ProxyBridge\default.pbprofile".to_owned(),
-                r"%PROXY_SETUP%\default.pbprofile".to_owned(),
-            ],
+            bridge_exe_candidates: Vec::new(),
+            bridge_profile_candidates: Vec::new(),
             bridge_cli_args: vec![
                 "--config".to_owned(),
                 "{profile}".to_owned(),
                 "--silent".to_owned(),
             ],
-            bridge_hash_rel_path: r"archive\bridge-cli.sha256".to_owned(),
-            packet_driver_service: "WinDivert".to_owned(),
-            packet_driver_sys_file: "WinDivert64.sys".to_owned(),
+            bridge_hash_rel_path: "archive/bridge-cli.sha256".to_owned(),
+            packet_driver_service: String::new(),
+            packet_driver_sys_file: String::new(),
             conflict_av_processes: Vec::new(),
             portproxy_fw_rule_prefix: crate::config::catalog::DEFAULT_PORTPROXY_FW_RULE_PREFIX
                 .to_owned(),
@@ -506,7 +502,7 @@ impl NetworkProfileCfg {
             timezone_cascade: true,
             toolchain_tz_override: true,
             dynamic_locale_from_exit: true,
-            proxy_root: crate::config::catalog::DEFAULT_NETWORK_ROOT.to_owned(),
+            proxy_root: crate::config::catalog::default_network_root_expr().to_owned(),
             wsl_proxy_script: DEFAULT_WSL_PROXY_SCRIPT.to_owned(),
             geoip_endpoints: crate::config::catalog::DEFAULT_GEOIP_ENDPOINTS
                 .iter()
@@ -525,7 +521,7 @@ impl NetworkProfileCfg {
             managed_by_user: Some(true),
             doh_guard_standalone: false,
             auto_detect_proxy: true,
-            proxy_root: crate::config::catalog::DEFAULT_NETWORK_ROOT.to_owned(),
+            proxy_root: crate::config::catalog::default_network_root_expr().to_owned(),
             ..Self::default()
         }
     }
@@ -543,11 +539,11 @@ impl NetworkProfileCfg {
             timezone_cascade: true,
             toolchain_tz_override: true,
             dynamic_locale_from_exit: false,
-            proxy_root: crate::config::catalog::DEFAULT_NETWORK_ROOT.to_owned(),
+            proxy_root: crate::config::catalog::default_network_root_expr().to_owned(),
             upstream_role: "upstream".to_owned(),
             bridge_role: "bridge".to_owned(),
             upstream_process_names: Vec::new(),
-            bridge_process_names: vec!["proxybridge_cli".to_owned()],
+            bridge_process_names: Vec::new(),
             supervisor_mutex: crate::config::catalog::DEFAULT_SUPERVISOR_MUTEX.to_owned(),
             user_daemon_mutex: crate::config::catalog::DEFAULT_USER_DAEMON_MUTEX.to_owned(),
             tz_mutex: crate::config::catalog::DEFAULT_TZ_MUTEX.to_owned(),

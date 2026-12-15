@@ -155,6 +155,7 @@ pub fn inspect_and_vacuum_sqlite(opts: &SqliteMaintOpts) -> Result<SqliteMaintRe
         con.execute_batch(&sql)?;
     }
     let (after_bytes, after_wal_bytes, after_pct) = read_db_metrics(&con, &opts.db_path)?;
+    let _ = con.execute_batch("PRAGMA optimize(0x10002); PRAGMA shrink_memory;");
     let reclaimed_bytes = before_bytes
         .saturating_add(wal_bytes)
         .saturating_sub(after_bytes.saturating_add(after_wal_bytes));

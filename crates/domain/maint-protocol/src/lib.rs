@@ -4,6 +4,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod governance_config;
 pub mod governance_ir;
 pub mod mcp_contract;
 pub mod open_bus_contract;
@@ -16,6 +17,10 @@ pub mod transport;
 #[doc(hidden)]
 pub use maint_ring0_wire as kernel_wire;
 
+pub use governance_config::{
+    GovernancePresetDescriptor, MAX_MCP_RESOURCE_BYTES, OPEN_BUS_SERVER_NAME,
+    build_governance_presets_payload, governance_profile_json_schema,
+};
 pub use governance_ir::{
     AuditMetricBag, CompareOp, DeclarativeConstraintRule, evaluate_declarative_rule,
     validate_declarative_rule_bindings,
@@ -44,9 +49,11 @@ pub use open_bus_contract::{
     WELL_KNOWN_AGENT_CARD_PATH, WELL_KNOWN_MCP_PATH,
 };
 pub use operation_ir::{
-    OPERATION_REGISTRY, OperationDescriptor, ServiceEnvelope, lookup_cli_operation,
+    OP_DOMAIN_ADMIN, OP_DOMAIN_CONTROL, OP_DOMAIN_GOVERNANCE, OP_DOMAIN_OBSERVE,
+    OP_DOMAIN_REMEDIATE, OP_DOMAIN_TELEMETRY, OPERATION_REGISTRY, OperationDescriptor, OperationId,
+    ServiceEnvelope, StructuredBusRequestMeta, fnv1a64_bytes, fnv1a64_str, lookup_cli_operation,
     lookup_http_operation, lookup_mcp_operation, lookup_mcp_operation_with_target,
-    operation_tier_label,
+    lookup_operation_by_id, lookup_operation_by_name, operation_tier_label,
 };
 pub use stream_wire::{
     build_parse_error_envelope, canonical_error_envelope_schema_json, canonical_exit_codes_json,

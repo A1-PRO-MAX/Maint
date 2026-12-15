@@ -2,18 +2,17 @@ use crate::os_env::{to_wide_nul as to_wide_null, with_wide_nul};
 use maint_core::error::{MaintError, Result};
 use maint_core::pal::LockPort;
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_ALREADY_EXISTS, ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_NO_DATA,
-    ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, ERROR_PIPE_LISTENING, GetLastError, HANDLE,
-    INVALID_HANDLE_VALUE, LocalFree, WAIT_ABANDONED, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    ERROR_ALREADY_EXISTS, ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_NO_DATA, ERROR_PIPE_BUSY,
+    ERROR_PIPE_CONNECTED, ERROR_PIPE_LISTENING, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
+    LocalFree, WAIT_ABANDONED, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
 };
 use windows_sys::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
 use windows_sys::Win32::Storage::FileSystem::{
-    FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE, FindCloseChangeNotification,
-    FindFirstChangeNotificationW, FindNextChangeNotification, PIPE_ACCESS_DUPLEX, ReadFile,
-    WriteFile,
+    FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE, FindFirstChangeNotificationW,
+    FindNextChangeNotification, PIPE_ACCESS_DUPLEX, ReadFile, WriteFile,
 };
 use windows_sys::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_NOWAIT, PIPE_READMODE_BYTE,
@@ -117,10 +116,7 @@ impl NamedMutex {
         } else {
             0
         };
-        // SAFETY: we are not taking ownership so close handle before returning None/Err.
-        unsafe {
-            CloseHandle(h);
-        }
+        crate::handles::close_raw_handle(h);
         if wait_rc == WAIT_TIMEOUT {
             return Ok(None);
         }
@@ -149,10 +145,7 @@ impl NamedMutex {
         // SAFETY: `wide` is NUL-terminated UTF-16; handle is closed immediately on success.
         let h = unsafe { OpenMutexW(MUTEX_SYNCHRONIZE, 0, wide.as_ptr()) };
         if !h.is_null() && h != INVALID_HANDLE_VALUE {
-            // SAFETY: valid handle returned from OpenMutexW.
-            unsafe {
-                CloseHandle(h);
-            }
+            crate::handles::close_raw_handle(h);
             return true;
         }
         // ERROR_ACCESS_DENIED (5) means elevated process owns Global mutex and medium-IL opened probe -> exists!
@@ -169,13 +162,13 @@ impl NamedMutex {
 impl Drop for NamedMutex {
     fn drop(&mut self) {
         if !self.handle.is_null() && self.handle != INVALID_HANDLE_VALUE {
-            // SAFETY: only release if acquired; always close valid mutex handle.
-            unsafe {
-                if self.acquired {
+            if self.acquired {
+                // SAFETY: only release if acquired; always close valid mutex handle via RAII helper.
+                unsafe {
                     let _ = ReleaseMutex(self.handle);
                 }
-                let _ = CloseHandle(self.handle);
             }
+            crate::handles::close_raw_handle(self.handle);
         }
     }
 }
@@ -245,11 +238,9 @@ impl NamedEvent {
             return false;
         }
         // SAFETY: valid handle returned by OpenEventW; close immediately afterwards.
-        unsafe {
-            let r = SetEvent(h) != 0;
-            let _ = CloseHandle(h);
-            r
-        }
+        let r = unsafe { SetEvent(h) != 0 };
+        crate::handles::close_raw_handle(h);
+        r
     }
 
     /// Wait up to `timeout_ms`; returns `true` if event was signaled, `false` on timeout.
@@ -317,12 +308,7 @@ impl NamedEvent {
 
 impl Drop for NamedEvent {
     fn drop(&mut self) {
-        if !self.handle.is_null() && self.handle != INVALID_HANDLE_VALUE {
-            // SAFETY: valid handle created by CreateEventW.
-            unsafe {
-                let _ = CloseHandle(self.handle);
-            }
-        }
+        crate::handles::close_raw_handle(self.handle);
     }
 }
 
@@ -387,12 +373,7 @@ impl DirChangeWatcher {
 
 impl Drop for DirChangeWatcher {
     fn drop(&mut self) {
-        if !self.handle.is_null() && self.handle != INVALID_HANDLE_VALUE {
-            // SAFETY: closes notification handle allocated by `FindFirstChangeNotificationW`.
-            unsafe {
-                let _ = FindCloseChangeNotification(self.handle);
-            }
-        }
+        crate::handles::close_find_change_handle(self.handle);
     }
 }
 
@@ -426,8 +407,8 @@ impl PipeClientSlot {
             // SAFETY: valid named pipe handle exclusively owned by this slot.
             unsafe {
                 let _ = DisconnectNamedPipe(self.handle);
-                let _ = CloseHandle(self.handle);
             }
+            crate::handles::close_raw_handle(self.handle);
             self.handle = INVALID_HANDLE_VALUE;
         }
         self.connected = false;

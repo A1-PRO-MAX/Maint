@@ -9,7 +9,7 @@ use maint_core::error::Result;
 use rusqlite::Connection;
 use std::path::Path;
 
-pub const SESSIONS_CATALOG_SCHEMA_VERSION: u32 = 1;
+pub const SESSIONS_CATALOG_SCHEMA_VERSION: u32 = 2;
 
 const DDL_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS catalog_meta (
@@ -89,10 +89,7 @@ FROM agent_sessions;
 
 CREATE TABLE IF NOT EXISTS session_parse_cache (
     cache_key TEXT PRIMARY KEY,
-    mtime_ns INTEGER NOT NULL DEFAULT 0,
-    size_bytes INTEGER NOT NULL DEFAULT 0,
-    byte_offset INTEGER NOT NULL DEFAULT 0,
-    payload_json TEXT NOT NULL,
+    payload_bin BLOB NOT NULL,
     last_access_epoch REAL NOT NULL DEFAULT 0.0
 );
 
@@ -166,15 +163,26 @@ pub fn open_sessions_catalog(out_dir: &Path) -> Result<Connection> {
     let con = open_wal_sqlite(&db_path, DEFAULT_SQLITE_BUSY_TIMEOUT_MS)?;
     con.execute_batch(DDL_SQL)?;
     let _ = con.execute_batch(FTS5_DDL_SQL);
-    let schema_ver: Option<String> = con
+    let schema_ver: Option<u32> = con
         .query_row(
             "SELECT v FROM catalog_meta WHERE k = 'schema_version'",
             [],
-            |r| r.get(0),
+            |r| r.get::<_, String>(0),
         )
-        .ok();
-    let expected = SESSIONS_CATALOG_SCHEMA_VERSION.to_string();
-    if schema_ver.as_deref() != Some(expected.as_str()) {
+        .ok()
+        .and_then(|s| s.trim().parse::<u32>().ok());
+    if schema_ver.unwrap_or(0) < SESSIONS_CATALOG_SCHEMA_VERSION {
+        // Pure-BLOB parse cache rebuild (regenerable cache): drop legacy v1 JSON table cleanly.
+        let _ = con.execute_batch(
+            "DROP TABLE IF EXISTS session_parse_cache;
+             CREATE TABLE session_parse_cache (
+                 cache_key TEXT PRIMARY KEY,
+                 payload_bin BLOB NOT NULL,
+                 last_access_epoch REAL NOT NULL DEFAULT 0.0
+             );
+             CREATE INDEX IF NOT EXISTS idx_parse_cache_lru ON session_parse_cache(last_access_epoch ASC);",
+        );
+        let expected = SESSIONS_CATALOG_SCHEMA_VERSION.to_string();
         let _ = con.execute(
             "INSERT OR REPLACE INTO catalog_meta(k, v) VALUES ('schema_version', ?1)",
             [expected],

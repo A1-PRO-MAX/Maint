@@ -1,64 +1,5 @@
+pub use maint_core::open_bus::validate_reports_kind_section;
 use serde_json::{Value, json};
-
-/// Canonical SSOT validation for `maint_telemetry(kind, section)` across stdio MCP and Open Bus HTTP.
-pub fn validate_reports_kind_section(kind: &str, section: &str) -> std::result::Result<(), String> {
-    let valid: &[&str] = match kind {
-        "logs" => &[
-            "summary",
-            "agent",
-            "trace",
-            "categories",
-            "recent",
-            "insights",
-            "health",
-            "all",
-        ],
-        "memcache" => &["summary", "kpis", "curves", "recent", "insights", "all"],
-        "gc" => &[
-            "summary",
-            "categories",
-            "daily",
-            "recent",
-            "insights",
-            "all",
-        ],
-        "sessions" => &[
-            "summary",
-            "agent",
-            "tiers",
-            "reclaim",
-            "subagents",
-            "search",
-            "archives",
-            "gateway",
-            "all",
-        ],
-        "digest" => &[
-            "summary",
-            "kpis",
-            "curves",
-            "domains",
-            "insights",
-            "openmetrics",
-            "otlp",
-            "schema",
-            "all",
-        ],
-        other => {
-            return Err(format!(
-                "unknown report kind `{other}`; expected one of: logs, memcache, gc, sessions, digest"
-            ));
-        }
-    };
-    if valid.contains(&section) {
-        Ok(())
-    } else {
-        Err(format!(
-            "section `{section}` is invalid for kind `{kind}`; valid sections: {}",
-            valid.join(", ")
-        ))
-    }
-}
 
 fn has_non_empty_str(args: &Value, key: &str) -> bool {
     args.get(key)
@@ -262,6 +203,27 @@ const ACTION_REQ_RULES: &[ActionReqRule] = &[
         actions: &["set_subagent_gc"],
         req_strs: &[],
         req_objs: &["subagentGcPolicy"],
+        req_value: false,
+    },
+    ActionReqRule {
+        tool: "maint_control_plane",
+        actions: &["peer.dispatch"],
+        req_strs: &["peerId", "tool"],
+        req_objs: &[],
+        req_value: false,
+    },
+    ActionReqRule {
+        tool: "maint_control_plane",
+        actions: &["peer.wake"],
+        req_strs: &["peerId"],
+        req_objs: &[],
+        req_value: false,
+    },
+    ActionReqRule {
+        tool: "maint_control_plane",
+        actions: &["scope.check"],
+        req_strs: &["path"],
+        req_objs: &[],
         req_value: false,
     },
 ];

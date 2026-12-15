@@ -194,7 +194,10 @@ fn mask_prefixed_secrets(s: &str, mask: u32) -> Cow<'_, str> {
     let bs = s.as_bytes();
     let mut out: Option<String> = None;
     let mut last = 0usize;
-    for mat in prefixed_secret_ac().find_iter(bs) {
+    let Some(ac) = prefixed_secret_ac() else {
+        return Cow::Borrowed(s);
+    };
+    for mat in ac.find_iter(bs) {
         let idx = mat.start();
         if idx < last || !left_wb(bs, idx) {
             continue;
@@ -273,10 +276,8 @@ fn mask_prefixed_secrets(s: &str, mask: u32) -> Cow<'_, str> {
     }
 }
 
-fn auth_header_ac() -> &'static AhoCorasick {
-    static AC: OnceLock<AhoCorasick> = OnceLock::new();
-    // ALLOW_REASON: static `auth_header_ac` Aho-Corasick automaton initialized once in `OnceLock`.
-    #[allow(clippy::expect_used)]
+fn auth_header_ac() -> Option<&'static AhoCorasick> {
+    static AC: OnceLock<Option<AhoCorasick>> = OnceLock::new();
     AC.get_or_init(|| {
         AhoCorasick::builder()
             .ascii_case_insensitive(true)
@@ -288,14 +289,13 @@ fn auth_header_ac() -> &'static AhoCorasick {
                 "cookie",
                 "x-api-key",
             ])
-            .expect("static auth headers")
+            .ok()
     })
+    .as_ref()
 }
 
-fn kv_secret_ac() -> &'static AhoCorasick {
-    static AC: OnceLock<AhoCorasick> = OnceLock::new();
-    // ALLOW_REASON: static `kv_secret_ac` Aho-Corasick automaton initialized once in `OnceLock`.
-    #[allow(clippy::expect_used)]
+fn kv_secret_ac() -> Option<&'static AhoCorasick> {
+    static AC: OnceLock<Option<AhoCorasick>> = OnceLock::new();
     AC.get_or_init(|| {
         AhoCorasick::builder()
             .ascii_case_insensitive(true)
@@ -303,18 +303,17 @@ fn kv_secret_ac() -> &'static AhoCorasick {
             .build([
                 "api_key", "api-key", "apikey", "token", "secret", "password",
             ])
-            .expect("static kv secrets")
+            .ok()
     })
+    .as_ref()
 }
 
-fn prefixed_secret_ac() -> &'static AhoCorasick {
-    static AC: OnceLock<AhoCorasick> = OnceLock::new();
-    // ALLOW_REASON: static `prefixed_secret_ac` Aho-Corasick automaton initialized once in `OnceLock`.
-    #[allow(clippy::expect_used)]
+fn prefixed_secret_ac() -> Option<&'static AhoCorasick> {
+    static AC: OnceLock<Option<AhoCorasick>> = OnceLock::new();
     AC.get_or_init(|| {
-        AhoCorasick::new(["sk-", "AIza", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "eyJ"])
-            .expect("static secret prefixes")
+        AhoCorasick::new(["sk-", "AIza", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "eyJ"]).ok()
     })
+    .as_ref()
 }
 
 const METRIC_KEYS: &[&str] = &[
@@ -371,16 +370,15 @@ const METRIC_KEYS: &[&str] = &[
     "score",
 ];
 
-fn metric_kv_ac() -> &'static AhoCorasick {
-    static AC: OnceLock<AhoCorasick> = OnceLock::new();
-    // ALLOW_REASON: static `metric_kv_ac` Aho-Corasick automaton initialized once in `OnceLock`.
-    #[allow(clippy::expect_used)]
+fn metric_kv_ac() -> Option<&'static AhoCorasick> {
+    static AC: OnceLock<Option<AhoCorasick>> = OnceLock::new();
     AC.get_or_init(|| {
         AhoCorasick::builder()
             .match_kind(aho_corasick::MatchKind::LeftmostLongest)
             .build(METRIC_KEYS)
-            .expect("static metric keys")
+            .ok()
     })
+    .as_ref()
 }
 
 const REDACT_CUES: &[&str] = &[
@@ -416,23 +414,20 @@ const SIG_CUES: &[&str] = &[
     "target=",  // 9: target_kv
 ];
 
-fn redact_ac() -> &'static AhoCorasick {
-    static AC: OnceLock<AhoCorasick> = OnceLock::new();
-    // ALLOW_REASON: static `REDACT_CUES` automaton built once in `OnceLock`.
-    #[allow(clippy::expect_used)]
+fn redact_ac() -> Option<&'static AhoCorasick> {
+    static AC: OnceLock<Option<AhoCorasick>> = OnceLock::new();
     AC.get_or_init(|| {
         AhoCorasick::builder()
             .ascii_case_insensitive(true)
             .build(REDACT_CUES)
-            .expect("static redaction cues")
+            .ok()
     })
+    .as_ref()
 }
 
-fn sig_ac() -> &'static AhoCorasick {
-    static AC: OnceLock<AhoCorasick> = OnceLock::new();
-    // ALLOW_REASON: static `SIG_CUES` automaton built once in `OnceLock`.
-    #[allow(clippy::expect_used)]
-    AC.get_or_init(|| AhoCorasick::new(SIG_CUES).expect("static signature cues"))
+fn sig_ac() -> Option<&'static AhoCorasick> {
+    static AC: OnceLock<Option<AhoCorasick>> = OnceLock::new();
+    AC.get_or_init(|| AhoCorasick::new(SIG_CUES).ok()).as_ref()
 }
 
 #[inline]
@@ -462,8 +457,11 @@ pub fn redact_text_cow(input: &str) -> Cow<'_, str> {
     if input.is_empty() {
         return Cow::Borrowed(input);
     }
+    let Some(ac) = redact_ac() else {
+        return Cow::Borrowed(input);
+    };
     let mut mask = 0u32;
-    for mat in redact_ac().find_iter(input.as_bytes()) {
+    for mat in ac.find_iter(input.as_bytes()) {
         let bit = match mat.pattern().as_usize() {
             0 => 1 << 0,
             1 => 1 << 1,
@@ -501,12 +499,14 @@ pub fn redact_text_cow(input: &str) -> Cow<'_, str> {
         cur = Cow::Owned(next);
     }
     if (mask & ((1 << 2) | (1 << 7))) != 0
-        && let Cow::Owned(next) = mask_kv_or_header(&cur, auth_header_ac(), true)
+        && let Some(ac) = auth_header_ac()
+        && let Cow::Owned(next) = mask_kv_or_header(&cur, ac, true)
     {
         cur = Cow::Owned(next);
     }
     if (mask & (1 << 2)) != 0
-        && let Cow::Owned(next) = mask_kv_or_header(&cur, kv_secret_ac(), true)
+        && let Some(ac) = kv_secret_ac()
+        && let Cow::Owned(next) = mask_kv_or_header(&cur, ac, true)
     {
         cur = Cow::Owned(next);
     }
@@ -647,7 +647,7 @@ pub(crate) fn is_sensitive_json_key(key: &str) -> bool {
 /// Fast zero-allocation precheck on serialized JSON bytes: returns `true` only if secret patterns or sensitive keys may exist.
 #[must_use]
 pub fn json_bytes_need_dom_redaction(raw_json: &[u8]) -> bool {
-    if redact_ac().find(raw_json).is_some() {
+    if redact_ac().is_some_and(|ac| ac.find(raw_json).is_some()) {
         return true;
     }
     let Ok(text) = std::str::from_utf8(raw_json) else {
@@ -662,7 +662,9 @@ pub fn json_bytes_need_dom_redaction(raw_json: &[u8]) -> bool {
 #[must_use]
 pub fn value_needs_dom_redaction(v: &Value) -> bool {
     match v {
-        Value::String(s) => !s.is_empty() && redact_ac().find(s.as_bytes()).is_some(),
+        Value::String(s) => {
+            !s.is_empty() && redact_ac().is_some_and(|ac| ac.find(s.as_bytes()).is_some())
+        }
         Value::Array(arr) => arr.iter().any(value_needs_dom_redaction),
         Value::Object(map) => map.iter().any(|(k, val)| {
             (is_sensitive_json_key(k) && matches!(val, Value::String(s) if !s.is_empty()))
@@ -1141,7 +1143,10 @@ fn replace_metric_kv(s: &str) -> Cow<'_, str> {
     let bs = s.as_bytes();
     let mut out: Option<String> = None;
     let mut last = 0usize;
-    for mat in metric_kv_ac().find_iter(bs) {
+    let Some(ac) = metric_kv_ac() else {
+        return Cow::Borrowed(s);
+    };
+    for mat in ac.find_iter(bs) {
         let idx = mat.start();
         if idx < last || !left_wb(bs, idx) || bs.get(mat.end()) != Some(&b'=') {
             continue;
@@ -1460,8 +1465,10 @@ fn normalize_signature_core(core: &str, allow_pid_ft_pair: bool) -> String {
         has_digit && memchr::memchr(b'-', sb).is_some() && memchr::memchr(b':', sb).is_some();
 
     let mut ac_mask = 0u16;
-    for mat in sig_ac().find_iter(sb) {
-        ac_mask |= 1u16 << mat.pattern().as_usize();
+    if let Some(ac) = sig_ac() {
+        for mat in ac.find_iter(sb) {
+            ac_mask |= 1u16 << mat.pattern().as_usize();
+        }
     }
 
     if has_ts_sep && let Cow::Owned(next) = replace_ts_iso(&cur) {

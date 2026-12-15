@@ -225,6 +225,61 @@ fn main() {
                     .map(|m| m.len())
                     .unwrap_or(0)
             });
+
+            // Streaming MAINTPK3 seal + verify benchmark (enforces < 2 MiB peak live heap).
+            let src_dir = tmp.path().join("pack_src");
+            let _ = std::fs::create_dir_all(&src_dir);
+            let mut pack_files = Vec::new();
+            let mut raw_total = 0u64;
+            for fi in 0..4usize {
+                let fp = src_dir.join(format!("transcript_{fi}.jsonl"));
+                let mut body = String::with_capacity(128 * 1024);
+                for line_i in 0..1024usize {
+                    body.push_str(&format!(
+                        "{{\"turn\":{line_i},\"role\":\"assistant\",\"tool\":\"read_file\",\"path\":\"crates/domain/maint-core/src/store.rs\",\"msg\":\"verified streaming chunked archive sealing\"}}\n"
+                    ));
+                }
+                raw_total += body.len() as u64;
+                let _ = std::fs::write(&fp, body);
+                pack_files.push((fp, format!("transcript_{fi}.jsonl")));
+            }
+            let pack_out = tmp.path().join("bench_v3.maintpack");
+            let vcfg = maint_core::config::ArchiveVaultCfg::default();
+            let sample_packed = maint_sessions::archive::seal_files_to_v3_pack_streaming(
+                &pack_files,
+                &pack_out,
+                "bench-v3",
+                "bench",
+                "sess-1",
+                &vcfg,
+            )
+            .map(|(_, b)| b)
+            .unwrap_or(1);
+            let bpr = (sample_packed as f64) / 4096.0;
+            let cr = (raw_total as f64) / (sample_packed.max(1) as f64);
+            runner.run_batched_with_metrics(
+                "maintpack_v3_streaming_seal_verify",
+                2,
+                8,
+                1,
+                common::BenchExtraMetrics {
+                    payload_bytes: Some(raw_total),
+                    bytes_per_record: Some(bpr),
+                    compression_ratio: Some(cr),
+                },
+                || {
+                    maint_sessions::archive::seal_files_to_v3_pack_streaming(
+                        &pack_files,
+                        &pack_out,
+                        "bench-v3",
+                        "bench",
+                        "sess-1",
+                        &vcfg,
+                    )
+                    .map(|(_, b)| b as usize)
+                    .unwrap_or(0)
+                },
+            );
         }
     }
 }

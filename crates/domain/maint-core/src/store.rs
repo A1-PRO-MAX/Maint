@@ -418,7 +418,39 @@ pub fn append_raw_line_capped_inner(
             }
 
             // Cold start or external file modification: single-read count + populate cache.
-            if len <= 4 * 1024 * 1024 {
+            if len <= 64 * 1024 {
+                let mut pooled = crate::pool::global_io_buffer_pool().acquire();
+                pooled.clear();
+                if f.read_to_end(&mut pooled).is_ok() {
+                    let ends_lf = pooled.last().copied() == Some(b'\n');
+                    if ends_lf {
+                        let mut lf_count = 0usize;
+                        let mut exceeded = false;
+                        for _ in memchr::memchr_iter(b'\n', &pooled) {
+                            lf_count += 1;
+                            if append_cap > 0 && lf_count >= append_cap {
+                                exceeded = true;
+                                break;
+                            }
+                        }
+                        if lf_count > 0 && !exceeded {
+                            f.seek(SeekFrom::End(0))?;
+                            write_line_single_syscall(&mut f, line)?;
+                            let new_rows = lf_count + 1;
+                            if let Ok(after_meta) = f.metadata() {
+                                store_row_count(
+                                    cache_key,
+                                    after_meta.len(),
+                                    meta_mtime_ns(&after_meta),
+                                    new_rows,
+                                );
+                            }
+                            return Ok(new_rows);
+                        }
+                    }
+                    raw_bytes = Some(pooled.to_vec());
+                }
+            } else if len <= 4 * 1024 * 1024 {
                 let mut content = Vec::with_capacity(len as usize + 1);
                 if f.read_to_end(&mut content).is_ok() {
                     let ends_lf = content.last().copied() == Some(b'\n');

@@ -73,33 +73,7 @@ pub fn resolve_known_folder_path(folder: WinKnownFolder) -> Option<PathBuf> {
     }
 }
 
-/// Owned Win32 `HANDLE` RAII guard calling `CloseHandle` when non-null and not `INVALID_HANDLE_VALUE`.
-pub(crate) struct OwnedWinHandle(pub(crate) windows_sys::Win32::Foundation::HANDLE);
-
-impl Drop for OwnedWinHandle {
-    fn drop(&mut self) {
-        if self.0 != windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE && !self.0.is_null() {
-            // SAFETY: owns valid Win32 handle.
-            unsafe {
-                let _ = windows_sys::Win32::Foundation::CloseHandle(self.0);
-            }
-        }
-    }
-}
-
-/// Owned Service Control Manager (`SC_HANDLE`) RAII guard calling `CloseServiceHandle` on drop.
-pub(crate) struct ScHandleGuard(pub(crate) windows_sys::Win32::System::Services::SC_HANDLE);
-
-impl Drop for ScHandleGuard {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            // SAFETY: owns valid Service Control Manager or service handle.
-            unsafe {
-                let _ = windows_sys::Win32::System::Services::CloseServiceHandle(self.0);
-            }
-        }
-    }
-}
+pub(crate) use crate::handles::{OwnedScHandle as ScHandleGuard, OwnedWinHandle};
 
 /// Multithreaded COM apartment RAII guard calling `CoUninitialize` only when initialized by this guard.
 #[cfg(any(

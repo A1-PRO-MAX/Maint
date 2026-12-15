@@ -333,16 +333,20 @@ fn send_winhttp_get_and_receive(
     Ok((status_code, conn, req))
 }
 
-fn read_winhttp_body_into(
+fn read_winhttp_body_into_until(
     req: &WinHttpHandle,
     url: &str,
-    max_bytes: usize,
-    mut sink: impl FnMut(&[u8]) -> std::io::Result<()>,
+    max_bytes: Option<usize>,
+    stop: Option<&std::sync::atomic::AtomicBool>,
+    mut sink: impl FnMut(&[u8]) -> std::io::Result<bool>,
 ) -> Result<usize> {
     let mut scratch = global_io_buffer_pool().acquire();
     let scratch_cap = scratch.len().max(1);
     let mut total = 0usize;
     loop {
+        if stop.is_some_and(|s| s.load(std::sync::atomic::Ordering::Acquire)) {
+            break;
+        }
         let mut avail = 0u32;
         // SAFETY: queries chunk byte size ready to read.
         if unsafe { WinHttpQueryDataAvailable(req.0, &mut avail) } == 0 {
@@ -357,10 +361,14 @@ fn read_winhttp_body_into(
         if avail == 0 {
             break;
         }
-        let remaining = max_bytes.saturating_sub(total);
+        if stop.is_some_and(|s| s.load(std::sync::atomic::Ordering::Acquire)) {
+            break;
+        }
+        let remaining = max_bytes.map_or(usize::MAX, |lim| lim.saturating_sub(total));
         if remaining == 0 {
             return Err(MaintError::InvalidConfig(format!(
-                "WinHTTP response from {url} exceeded max size limit ({max_bytes} bytes)"
+                "WinHTTP response from {url} exceeded max size limit ({} bytes)",
+                max_bytes.unwrap_or(0)
             )));
         }
         let to_read = (avail as usize).min(scratch_cap).min(remaining);
@@ -388,9 +396,48 @@ fn read_winhttp_body_into(
             break;
         }
         total = total.saturating_add(n);
-        sink(&scratch[..n])?;
+        if !sink(&scratch[..n])? {
+            break;
+        }
     }
     Ok(total)
+}
+
+fn read_winhttp_body_into(
+    req: &WinHttpHandle,
+    url: &str,
+    max_bytes: usize,
+    mut sink: impl FnMut(&[u8]) -> std::io::Result<()>,
+) -> Result<usize> {
+    read_winhttp_body_into_until(req, url, Some(max_bytes), None, |chunk| {
+        sink(chunk)?;
+        Ok(true)
+    })
+}
+
+/// Stream an HTTP(S) GET response incrementally chunk-by-chunk (for zero-polling reverse-SSE wakeups).
+pub fn winhttp_stream_get(
+    url: &str,
+    proxy_host_port: Option<&str>,
+    extra_headers: Option<&str>,
+    timeout_ms: i32,
+    policy: &HttpClientPolicyCfg,
+    stop: &std::sync::atomic::AtomicBool,
+    mut on_chunk: impl FnMut(&[u8]) -> std::io::Result<bool>,
+) -> Result<u32> {
+    let (status_code, _conn, req) = send_winhttp_get_and_receive(
+        url,
+        "GET",
+        proxy_host_port,
+        extra_headers,
+        None,
+        timeout_ms,
+        policy,
+    )?;
+    if (200..300).contains(&status_code) {
+        let _ = read_winhttp_body_into_until(&req, url, None, Some(stop), |chunk| on_chunk(chunk))?;
+    }
+    Ok(status_code)
 }
 
 fn winhttp_request_with_policy_and_body(

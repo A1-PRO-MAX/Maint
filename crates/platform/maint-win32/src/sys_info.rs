@@ -17,7 +17,7 @@ use std::sync::{Arc, OnceLock};
 use windows_sys::Wdk::System::SystemInformation::{
     NtQuerySystemInformation, SYSTEM_INFORMATION_CLASS,
 };
-use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, HWND, LPARAM, LRESULT, WPARAM};
+use windows_sys::Win32::Foundation::{GetLastError, HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;
 use windows_sys::Win32::System::EventLog::{
     EvtClose, EvtNext, EvtQuery, EvtQueryChannelPath, EvtQueryReverseDirection, EvtRender,
@@ -661,10 +661,7 @@ pub fn shell_execute_elevated(exe: &Path, args: &str, timeout_ms: u32) -> Result
     } else {
         exit_code = 124;
     }
-    // SAFETY: balances `SEE_MASK_NOCLOSEPROCESS`.
-    unsafe {
-        let _ = CloseHandle(sei.hProcess);
-    }
+    crate::handles::close_raw_handle(sei.hProcess);
     Ok(exit_code as i32)
 }
 
@@ -1105,9 +1102,21 @@ pub fn resolve_wsl_distro(configured: &str) -> Option<String> {
     }
 }
 
-/// Compact the default process heap and gently trim the current daemon's idle working set.
+/// Compact the process allocator (invoking `mi_collect(true)` when `mimalloc-purge` is linked,
+/// plus NT `HeapCompact`) and gently trim the current daemon's idle working set.
 /// Returns `true` if the OS accepted the working-set trim request.
 pub fn trim_current_process_idle_memory() -> bool {
+    #[cfg(feature = "mimalloc-purge")]
+    {
+        unsafe extern "C" {
+            fn mi_collect(force: bool);
+        }
+        // SAFETY: `mi_collect(true)` is thread-safe in mimalloc and eagerly purges unused OS commit
+        // segments back to the Windows kernel, lowering Private Bytes during daemon idle periods.
+        unsafe {
+            mi_collect(true);
+        }
+    }
     // SAFETY: `GetProcessHeap` returns the default process heap handle (or null);
     // `HeapCompact` with `flags = 0` safely coalesces free blocks and decommits unused pages.
     unsafe {
@@ -1119,4 +1128,71 @@ pub fn trim_current_process_idle_memory() -> bool {
         // working set cleanly without setting a hard working-set ceiling.
         SetProcessWorkingSetSizeEx(GetCurrentProcess(), usize::MAX, usize::MAX, 0) != 0
     }
+}
+
+/// Query current process Private Bytes, Working Set, Peak Working Set, page faults, and open handle count.
+#[must_use]
+pub fn query_self_process_resources() -> maint_core::platform_dto::SelfProcessResourceSnapshot {
+    use windows_sys::Win32::System::ProcessStatus::{
+        GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX,
+    };
+    use windows_sys::Win32::System::Threading::GetProcessHandleCount;
+
+    let mut snap = maint_core::platform_dto::SelfProcessResourceSnapshot::default();
+    // SAFETY: `GetCurrentProcess()` returns a valid pseudo-handle requiring no close;
+    // both output structs are zero-initialized with exact `cb` byte size.
+    unsafe {
+        let proc_h = GetCurrentProcess();
+        let mut pmc: PROCESS_MEMORY_COUNTERS_EX = std::mem::zeroed();
+        pmc.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+        if GetProcessMemoryInfo(proc_h, (&raw mut pmc).cast(), pmc.cb) != 0 {
+            snap.private_bytes = pmc.PrivateUsage as u64;
+            snap.working_set_bytes = pmc.WorkingSetSize as u64;
+            snap.peak_working_set_bytes = pmc.PeakWorkingSetSize as u64;
+            snap.page_fault_count = u64::from(pmc.PageFaultCount);
+        }
+        let mut handles: u32 = 0;
+        if GetProcessHandleCount(proc_h, &raw mut handles) != 0 {
+            snap.handle_count = handles;
+        }
+    }
+    snap
+}
+
+/// Query peak memory (`PrivateUsage`, `PeakWorkingSetSize`) and handle count for a live process by PID.
+#[must_use]
+pub fn query_process_resources_by_pid(
+    pid: u32,
+) -> Option<maint_core::platform_dto::SelfProcessResourceSnapshot> {
+    use windows_sys::Win32::System::ProcessStatus::{
+        GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX,
+    };
+    use windows_sys::Win32::System::Threading::{
+        GetProcessHandleCount, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    if pid == 0 {
+        return None;
+    }
+    // SAFETY: `OpenProcess` with `PROCESS_QUERY_LIMITED_INFORMATION` is read-only and wrapped in `OwnedWinHandle`.
+    let owned = crate::handles::OwnedWinHandle::from_raw(unsafe {
+        OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid)
+    })?;
+    let mut snap = maint_core::platform_dto::SelfProcessResourceSnapshot::default();
+    // SAFETY: `owned.as_raw()` is a live process handle with `PROCESS_QUERY_LIMITED_INFORMATION`.
+    unsafe {
+        let mut pmc: PROCESS_MEMORY_COUNTERS_EX = std::mem::zeroed();
+        pmc.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+        if GetProcessMemoryInfo(owned.as_raw(), (&raw mut pmc).cast(), pmc.cb) != 0 {
+            snap.private_bytes = pmc.PrivateUsage as u64;
+            snap.working_set_bytes = pmc.WorkingSetSize as u64;
+            snap.peak_working_set_bytes = pmc.PeakWorkingSetSize as u64;
+            snap.page_fault_count = u64::from(pmc.PageFaultCount);
+        }
+        let mut handles: u32 = 0;
+        if GetProcessHandleCount(owned.as_raw(), &raw mut handles) != 0 {
+            snap.handle_count = handles;
+        }
+    }
+    Some(snap)
 }

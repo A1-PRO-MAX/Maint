@@ -2,7 +2,7 @@
 #[path = "../../../../benches/support/bench_harness.rs"]
 mod common;
 
-use common::BenchRunner;
+use common::{BenchExtraMetrics, BenchRunner};
 use maint_win32::filesystem_ntfs::{
     DirVisitSink, KernelDirScanOpts, KernelEntryRef, get_dir_stats_kernel,
     get_dir_stats_kernel_simple, get_dir_stats_parallel, walk_kernel_tree_dyn,
@@ -201,4 +201,19 @@ fn main() {
     runner.run("query_tcp_listening_ports", 3, 20, || {
         maint_win32::query_listening_port_set().len()
     });
+
+    let payload_1mb: Vec<u8> = (0..1_048_576u32)
+        .map(|i| (i.wrapping_mul(31).wrapping_add(7)) as u8)
+        .collect();
+    runner.run_batched_with_metrics(
+        "crc32c_hw_sse42_1mb_throughput",
+        5,
+        30,
+        4,
+        BenchExtraMetrics {
+            payload_bytes: Some(payload_1mb.len() as u64),
+            ..Default::default()
+        },
+        || maint_win32::simd_crc32c::crc32c_hw(&payload_1mb),
+    );
 }

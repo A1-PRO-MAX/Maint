@@ -19,10 +19,14 @@ default = []
 
 [dependencies]
 maint-core.workspace = true
-maint-data-core.workspace = true
+maint-data-core = { workspace = true, features = ["std"] }
 serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
 maint-testkit.workspace = true
 tempfile.workspace = true
+
+[[bench]]
+name = "data_hotpaths"
+harness = false

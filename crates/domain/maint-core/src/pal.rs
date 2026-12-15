@@ -196,6 +196,9 @@ pub trait KernelPathProbePort: Send + Sync {
     fn get_dir_stats(&self, root: &Path, compute_physical: bool) -> KernelDirStats;
     fn filetime_to_utc(&self, filetime: u64) -> Option<UtcTimestamp>;
     fn decode_cli_bytes(&self, bytes: &[u8]) -> String;
+    fn query_self_process_resources(&self) -> crate::platform_dto::SelfProcessResourceSnapshot {
+        crate::platform_dto::SelfProcessResourceSnapshot::default()
+    }
     fn run_command_capture_bounded(
         &self,
         program: &str,
@@ -303,6 +306,10 @@ impl KernelPathProbePort for StdKernelPathProbePort {
         String::from_utf8_lossy(bytes).into_owned()
     }
 
+    fn query_self_process_resources(&self) -> crate::platform_dto::SelfProcessResourceSnapshot {
+        crate::platform_dto::SelfProcessResourceSnapshot::default()
+    }
+
     fn run_command_capture_bounded(
         &self,
         _program: &str,
@@ -394,6 +401,22 @@ pub trait HttpClientPort: Send + Sync {
         timeout_ms: i32,
         policy: &crate::config::HttpClientPolicyCfg,
     ) -> Result<HttpPortResponse>;
+
+    /// Stream an HTTP(S) GET response incrementally (used for zero-polling reverse-SSE wakeups).
+    fn stream_get(
+        &self,
+        _url: &str,
+        _extra_headers: Option<&str>,
+        _timeout_ms: i32,
+        _policy: &crate::config::HttpClientPolicyCfg,
+        _stop: &std::sync::atomic::AtomicBool,
+        _on_chunk: &mut dyn FnMut(&[u8]) -> std::io::Result<bool>,
+    ) -> Result<u32> {
+        Err(crate::error::MaintError::Io(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "streaming HTTP GET not implemented by active HttpClientPort",
+        )))
+    }
 }
 
 /// Portable std-only fallback [`HttpClientPort`] (returns `Unsupported` when no OS HTTP adapter is bound).
@@ -465,14 +488,6 @@ impl PlatformIdentity {
         is_native: false,
         path_style: maint_primitives::PathStyle::for_separator(std::path::MAIN_SEPARATOR),
         exe_suffix: std::env::consts::EXE_SUFFIX,
-    };
-
-    pub const WIN32_NATIVE: Self = Self {
-        id: "win32-native",
-        family: "windows",
-        is_native: true,
-        path_style: maint_primitives::PathStyle::WINDOWS,
-        exe_suffix: ".exe",
     };
 }
 
@@ -549,6 +564,14 @@ pub trait DaemonControlPort: Send + Sync {
             reason: "daemon reload signaling not implemented by active platform port".to_owned(),
         })
     }
+    /// Signal the resident daemon wake handle (`NamedEvent` / IPC) for immediate out-of-sleep wakeup.
+    fn signal_wake(&self, _wake_target: &str) -> PortOutcome<bool> {
+        PortOutcome::Unsupported(CapabilityUnavailable {
+            capability: "daemon_wake",
+            platform_id: platform_ports().identity.id,
+            reason: "daemon wake signaling not implemented by active platform port".to_owned(),
+        })
+    }
 }
 
 /// Portable fallback [`DaemonControlPort`] returning minimal structured status without OS FFI.
@@ -569,57 +592,83 @@ impl DaemonControlPort for StdDaemonControlPort {
     }
 }
 
-/// Platform-injected host path defaults, protected root declarations, and open IPC endpoint validation.
+/// Platform-injected host path defaults, semantic anchor table, protected root declarations, and open IPC endpoint validation.
 pub trait HostPathsPort: Send + Sync {
     fn default_data_dir(&self) -> PathBuf;
     fn default_system_root(&self) -> String {
-        if std::path::MAIN_SEPARATOR == '\\' {
-            std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_owned())
-        } else {
-            "/".to_owned()
-        }
+        "/".to_owned()
     }
     fn user_dirs(&self) -> crate::discovery::HostUserDirs {
-        if std::path::MAIN_SEPARATOR == '\\' {
-            let home = std::env::var("USERPROFILE")
-                .map(PathBuf::from)
-                .unwrap_or_default();
-            let config_dir = std::env::var("APPDATA")
-                .map(PathBuf::from)
-                .unwrap_or_else(|_| home.join("AppData").join("Roaming"));
-            let data_dir = std::env::var("LOCALAPPDATA")
-                .map(PathBuf::from)
-                .unwrap_or_else(|_| home.join("AppData").join("Local"));
-            crate::discovery::HostUserDirs {
-                home,
-                config_dir,
-                cache_dir: data_dir.clone(),
-                data_dir,
-            }
-        } else {
-            let home = std::env::var("HOME").map(PathBuf::from).unwrap_or_default();
-            let config_dir = std::env::var("XDG_CONFIG_HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|_| home.join(".config"));
-            let data_dir = std::env::var("XDG_DATA_HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|_| home.join(".local").join("share"));
-            let cache_dir = std::env::var("XDG_CACHE_HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|_| home.join(".cache"));
-            crate::discovery::HostUserDirs {
-                home,
-                config_dir,
-                data_dir,
-                cache_dir,
-            }
+        let home = std::env::var("HOME")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_default();
+        let config_dir = std::env::var("XDG_CONFIG_HOME")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                if home.as_os_str().is_empty() {
+                    PathBuf::new()
+                } else {
+                    home.join(".config")
+                }
+            });
+        let data_dir = std::env::var("XDG_DATA_HOME")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                if home.as_os_str().is_empty() {
+                    PathBuf::new()
+                } else {
+                    home.join(".local").join("share")
+                }
+            });
+        let cache_dir = std::env::var("XDG_CACHE_HOME")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                if home.as_os_str().is_empty() {
+                    PathBuf::new()
+                } else {
+                    home.join(".cache")
+                }
+            });
+        crate::discovery::HostUserDirs {
+            home,
+            config_dir,
+            data_dir,
+            cache_dir,
         }
+    }
+    fn resolve_anchor_table(&self) -> crate::rules::HostAnchorTable {
+        let u = self.user_dirs();
+        let mut table = crate::rules::HostAnchorTable::new();
+        table.set(
+            crate::rules::SemanticAnchor::SystemRoot,
+            PathBuf::from(self.default_system_root()),
+        );
+        table.set(
+            crate::rules::SemanticAnchor::SystemTemp,
+            std::env::temp_dir(),
+        );
+        table.set(crate::rules::SemanticAnchor::UserHome, u.home);
+        table.set(crate::rules::SemanticAnchor::UserConfig, u.config_dir);
+        table.set(crate::rules::SemanticAnchor::UserData, u.data_dir);
+        table.set(crate::rules::SemanticAnchor::UserCache, u.cache_dir);
+        table
     }
     fn protected_system_roots(&self) -> &'static [&'static str] {
         &[]
     }
     fn validate_ipc_endpoint(&self, endpoint: &str) -> Result<()> {
         validate_open_ipc_endpoint(endpoint)
+    }
+    fn restrict_secret_permissions(&self, _path: &Path) -> Result<()> {
+        Ok(())
     }
 }
 
@@ -648,17 +697,12 @@ pub fn validate_open_ipc_endpoint(endpoint: &str) -> Result<()> {
     )))
 }
 
-/// Portable std-only [`HostPathsPort`] resolving XDG / HOME / LOCALAPPDATA cleanly.
+/// Portable std-only [`HostPathsPort`] resolving XDG / HOME cleanly without OS-specific env literals.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct StdHostPathsPort;
 
 impl HostPathsPort for StdHostPathsPort {
     fn default_data_dir(&self) -> PathBuf {
-        if let Ok(local) = std::env::var("LOCALAPPDATA")
-            && !local.trim().is_empty()
-        {
-            return PathBuf::from(local).join("Maint");
-        }
         if let Ok(xdg) = std::env::var("XDG_DATA_HOME")
             && !xdg.trim().is_empty()
         {
@@ -672,9 +716,105 @@ impl HostPathsPort for StdHostPathsPort {
                 .join("share")
                 .join("maint");
         }
-        PathBuf::from(".").join("maint")
+        std::env::temp_dir().join("maint")
     }
 }
+
+/// Platform profile metadata port supplying OS-specific path templates, protected lists, and release triple
+/// so `maint-core` remains 100% free of hardcoded OS defaults.
+pub trait PlatformProfilePort: Send + Sync {
+    fn default_out_dir_expr(&self) -> &'static str {
+        "$HOME/.local/share/maint"
+    }
+    fn default_network_root_expr(&self) -> &'static str {
+        "$HOME/.local/share/maint/network"
+    }
+    fn default_ipc_endpoint(&self) -> &'static str {
+        "unix:///tmp/maint-telemetry-v1.sock"
+    }
+    fn target_bundle_triple(&self) -> &'static str {
+        "portable"
+    }
+    fn default_protected_user_prefixes(&self) -> &'static [&'static str] {
+        &["~/Documents", "~/Downloads"]
+    }
+    fn shallow_system_roots(&self) -> &'static [&'static str] {
+        &[]
+    }
+    fn protected_process_stems(&self) -> &'static [&'static str] {
+        &["maint", "maint-dev", "maintd-user", "maintd-sys"]
+    }
+    fn compression_blocked_substrings(&self) -> &'static [&'static str] {
+        &[
+            "/node_modules/",
+            "/.git/",
+            "/.cargo/bin/",
+            "/cargo/bin/",
+            "/.rustup/toolchains/",
+            "/rustup/toolchains/",
+        ]
+    }
+    fn usn_noise_substrings(&self) -> &'static [&'static str] {
+        &[
+            "/cache_data",
+            "/gpucache",
+            "/dawngraphitecache",
+            "/dawnwebgpucache",
+            "/shadercache",
+            "/code cache",
+        ]
+    }
+    fn elevated_temp_paths(&self) -> &'static [&'static str] {
+        &[]
+    }
+    fn elevated_update_paths(&self) -> &'static [&'static str] {
+        &[]
+    }
+    fn elevated_gpu_cache_paths(&self) -> &'static [&'static str] {
+        &[]
+    }
+    fn browser_policy_registry_keys(&self) -> &'static [&'static str] {
+        &[]
+    }
+    fn default_blindspot_skip_names(&self) -> &'static [&'static str] {
+        &["maint", ".cargo", ".rustup"]
+    }
+    /// Optional platform-native OS event log mirror (e.g. Win32 Event Log) invoked by [`crate::logging::write_maint_event_meta`].
+    fn mirror_os_event_log(
+        &self,
+        _cfg: &crate::config::WinEventLogCfg,
+        _ev: &crate::logging::MaintEvent<'_>,
+    ) {
+    }
+}
+
+/// Portable std-only fallback [`PlatformProfilePort`].
+#[derive(Debug, Default, Clone, Copy)]
+pub struct StdPlatformProfilePort;
+
+impl PlatformProfilePort for StdPlatformProfilePort {}
+
+/// Platform-injected built-in cleanup & probe rule catalog decoupling `maint-observe` from OS-specific rule tables.
+pub trait PlatformRuleCatalogPort: Send + Sync {
+    fn is_supported(&self) -> bool {
+        false
+    }
+    fn builtin_clean_rules(&self) -> Vec<crate::rules::RegisteredRuleSpec> {
+        Vec::new()
+    }
+    fn builtin_clean_rules_filtered(
+        &self,
+        _ov: Option<&crate::config::CleanCatalogOverrideCfg>,
+    ) -> Vec<crate::rules::RegisteredRuleSpec> {
+        self.builtin_clean_rules()
+    }
+}
+
+/// Portable std-only fallback [`PlatformRuleCatalogPort`].
+#[derive(Debug, Default, Clone, Copy)]
+pub struct StdPlatformRuleCatalogPort;
+
+impl PlatformRuleCatalogPort for StdPlatformRuleCatalogPort {}
 
 /// Platform-injected subprocess spawning port (decouples hidden console / `CREATE_NO_WINDOW` from callers).
 pub trait ProcessSpawnPort: Send + Sync {
@@ -781,6 +921,15 @@ pub trait HostTelemetryPort: Send + Sync {
             reason: "OS uptime probe not implemented by active platform port".to_owned(),
         })
     }
+    fn query_host_hardware_quick(&self) -> PortOutcome<crate::platform_dto::HostHardwareQuick> {
+        PortOutcome::Unsupported(CapabilityUnavailable {
+            capability: "host_telemetry.hardware",
+            platform_id: platform_ports().identity.id,
+            reason:
+                "OS CPU/load/network hardware telemetry not implemented by active platform port"
+                    .to_owned(),
+        })
+    }
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -882,6 +1031,8 @@ pub struct PlatformPorts {
     pub ipc_bus: &'static dyn IpcBusListenerPort,
     pub daemon_control: &'static dyn DaemonControlPort,
     pub host_paths: &'static dyn HostPathsPort,
+    pub profile: &'static dyn PlatformProfilePort,
+    pub rule_catalog: &'static dyn PlatformRuleCatalogPort,
     pub process_spawn: &'static dyn ProcessSpawnPort,
     pub fs_volume: &'static dyn FsVolumePort,
     pub fs_optimization: &'static dyn FsOptimizationPort,
@@ -889,6 +1040,7 @@ pub struct PlatformPorts {
     pub process_control: &'static dyn ProcessControlPort,
     pub network_probe: &'static dyn NetworkProbeAndConfigPort,
     pub task_elevation: &'static dyn TaskAndElevationPort,
+    pub submission_ring: &'static dyn crate::submission_ring::TypedSubmissionRingPort,
 }
 
 impl PlatformPorts {
@@ -911,6 +1063,8 @@ impl PlatformPorts {
                 "processControl": self.process_control.is_supported(),
                 "networkProbe": self.network_probe.is_supported(),
                 "taskAndElevation": self.task_elevation.is_supported(),
+                "ruleCatalog": self.rule_catalog.is_supported(),
+                "typedSubmissionRing": self.submission_ring.is_supported(),
             }
         })
     }
@@ -929,6 +1083,8 @@ static STD_ENTROPY_PORT: StdEntropyPort = StdEntropyPort;
 static STD_IPC_BUS_PORT: StdIpcBusListenerPort = StdIpcBusListenerPort;
 static STD_DAEMON_CONTROL_PORT: StdDaemonControlPort = StdDaemonControlPort;
 static STD_HOST_PATHS_PORT: StdHostPathsPort = StdHostPathsPort;
+static STD_PROFILE_PORT: StdPlatformProfilePort = StdPlatformProfilePort;
+static STD_RULE_CATALOG_PORT: StdPlatformRuleCatalogPort = StdPlatformRuleCatalogPort;
 static STD_PROCESS_SPAWN_PORT: StdProcessSpawnPort = StdProcessSpawnPort;
 static STD_FS_VOLUME_PORT: StdFsVolumePort = StdFsVolumePort;
 static STD_FS_OPT_PORT: StdFsOptimizationPort = StdFsOptimizationPort;
@@ -936,6 +1092,8 @@ static STD_HOST_TELEMETRY_PORT: StdHostTelemetryPort = StdHostTelemetryPort;
 static STD_PROCESS_CONTROL_PORT: StdProcessControlPort = StdProcessControlPort;
 static STD_NETWORK_PROBE_PORT: StdNetworkProbeAndConfigPort = StdNetworkProbeAndConfigPort;
 static STD_TASK_ELEVATION_PORT: StdTaskAndElevationPort = StdTaskAndElevationPort;
+static STD_SUBMISSION_RING_PORT: crate::submission_ring::StdTypedSubmissionRingPort =
+    crate::submission_ring::StdTypedSubmissionRingPort;
 static STD_PLATFORM_PORTS: PlatformPorts = PlatformPorts {
     backend: PalBackendKind::StdFallback,
     identity: PlatformIdentity::STD_FALLBACK,
@@ -949,6 +1107,8 @@ static STD_PLATFORM_PORTS: PlatformPorts = PlatformPorts {
     ipc_bus: &STD_IPC_BUS_PORT,
     daemon_control: &STD_DAEMON_CONTROL_PORT,
     host_paths: &STD_HOST_PATHS_PORT,
+    profile: &STD_PROFILE_PORT,
+    rule_catalog: &STD_RULE_CATALOG_PORT,
     process_spawn: &STD_PROCESS_SPAWN_PORT,
     fs_volume: &STD_FS_VOLUME_PORT,
     fs_optimization: &STD_FS_OPT_PORT,
@@ -956,6 +1116,7 @@ static STD_PLATFORM_PORTS: PlatformPorts = PlatformPorts {
     process_control: &STD_PROCESS_CONTROL_PORT,
     network_probe: &STD_NETWORK_PROBE_PORT,
     task_elevation: &STD_TASK_ELEVATION_PORT,
+    submission_ring: &STD_SUBMISSION_RING_PORT,
 };
 
 /// Construct a [`PlatformPorts`] bundle populated with portable std defaults for any unoverridden ports.

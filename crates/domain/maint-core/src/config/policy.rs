@@ -778,6 +778,7 @@ impl Policy {
         self.autogc.validate()?;
         self.hardware_guard.validate()?;
         self.session_governance.validate()?;
+        self.mcp.validate()?;
         for (name, v) in [
             ("thresholds.m1_healthy_gb", t.m1_healthy_gb),
             ("thresholds.m1_full_gb", t.m1_full_gb),

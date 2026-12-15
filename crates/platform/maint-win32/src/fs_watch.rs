@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use windows_sys::Win32::Foundation::{CloseHandle, ERROR_IO_PENDING, HANDLE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Foundation::{ERROR_IO_PENDING, HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, FILE_ACTION_ADDED, FILE_ACTION_MODIFIED, FILE_ACTION_REMOVED,
     FILE_ACTION_RENAMED_NEW_NAME, FILE_ACTION_RENAMED_OLD_NAME, FILE_FLAG_BACKUP_SEMANTICS,
@@ -214,8 +214,7 @@ fn watch_dir_thread(
     if let Ok(mut list) = shared.active_handles.lock() {
         list.retain(|&raw| raw != h_dir as usize);
     }
-    // SAFETY: Close directory handle owned solely by this watcher thread.
-    unsafe { CloseHandle(h_dir) };
+    crate::handles::close_raw_handle(h_dir);
 }
 
 impl NativeDirWatcher {

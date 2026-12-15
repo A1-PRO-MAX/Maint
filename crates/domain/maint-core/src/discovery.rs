@@ -17,7 +17,7 @@ fn has_policy_cfg(dir: &Path) -> bool {
 /// 1. Explicit non-default CLI `--home`
 /// 2. `MAINT_HOME` environment variable
 /// 3. Executable directory (`<exe_dir>/config/policy.json`) or its parent (`<exe_dir>/../config/policy.json`, e.g., `<home>/bin/maint.exe`)
-/// 4. Standalone default (`%LOCALAPPDATA%\Maint` or `$HOME/.local/share/maint`)
+/// 4. Standalone default resolved through the active [`crate::pal::HostPathsPort`].
 #[must_use]
 pub fn resolve_maint_home(
     explicit_home: Option<&Path>,
@@ -89,19 +89,9 @@ pub fn resolve_maint_home(
 /// Platform-neutral fallback directory when no `MAINT_HOME` or exe-adjacent profile exists.
 #[must_use]
 pub fn default_user_maint_home() -> PathBuf {
-    if let Ok(localapp) = std::env::var("LOCALAPPDATA")
-        && !localapp.trim().is_empty()
-    {
-        return PathBuf::from(localapp).join("Maint");
-    }
-    // INTEROP_EXTERNAL: cross-OS sandbox runners populate POSIX HOME when Windows USERPROFILE is absent.
-    if let Ok(home) = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME"))
-        && !home.trim().is_empty()
-    {
-        return PathBuf::from(home)
-            .join(".local")
-            .join("share")
-            .join("maint");
+    let default_dir = crate::pal::platform_ports().host_paths.default_data_dir();
+    if !default_dir.as_os_str().is_empty() {
+        return default_dir;
     }
     std::env::temp_dir().join("maint")
 }

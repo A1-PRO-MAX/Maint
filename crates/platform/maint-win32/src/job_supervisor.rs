@@ -12,7 +12,7 @@ use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 use windows_sys::Win32::System::IO::{CreateIoCompletionPort, GetQueuedCompletionStatus};
 use windows_sys::Win32::System::JobObjects::{
@@ -137,8 +137,7 @@ impl Win32JobGuard {
             };
             if ok == 0 {
                 let err = std::io::Error::last_os_error();
-                // SAFETY: clean up newly opened handle on setup error.
-                unsafe { CloseHandle(h_job) };
+                crate::handles::close_raw_handle(h_job);
                 return Err(err);
             }
         }
@@ -183,8 +182,7 @@ impl Win32JobGuard {
             if assoc_ok != 0 {
                 Some(SendHandle::from_raw(h_iocp))
             } else {
-                // SAFETY: Close unused IOCP handle when association fails.
-                unsafe { CloseHandle(h_iocp) };
+                crate::handles::close_raw_handle(h_iocp);
                 None
             }
         } else {
@@ -300,12 +298,10 @@ impl Drop for Win32JobGuard {
         if let Some(ref iocp) = self.iocp
             && iocp.is_valid()
         {
-            // SAFETY: Close IOCP handle owned solely by this `Win32JobGuard`.
-            unsafe { CloseHandle(iocp.as_raw()) };
+            crate::handles::close_raw_handle(iocp.as_raw());
         }
         if self.job.is_valid() {
-            // SAFETY: Close Job Object handle owned solely by this `Win32JobGuard`.
-            unsafe { CloseHandle(self.job.as_raw()) };
+            crate::handles::close_raw_handle(self.job.as_raw());
         }
     }
 }

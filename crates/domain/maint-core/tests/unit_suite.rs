@@ -783,7 +783,7 @@ mod config_telemetry_cfg {
         });
         assert!(bad_wh.validate().is_err());
 
-        let mut good_wh = def;
+        let mut good_wh = def.clone();
         good_wh.push.webhooks.push(DigestWebhookSpec {
             id: "local-ui".to_owned(),
             url: "http://127.0.0.1:4100/hook".to_owned(),
@@ -791,6 +791,45 @@ mod config_telemetry_cfg {
             ..Default::default()
         });
         assert!(good_wh.validate().is_ok());
+
+        let mut wildcard_host = def.clone();
+        wildcard_host
+            .push
+            .trusted_hosts
+            .push("*.example.com".to_owned());
+        assert!(wildcard_host.validate().is_err());
+
+        let mut no_bearer_trusted = def;
+        no_bearer_trusted
+            .push
+            .trusted_hosts
+            .push("peer.example.test:443".to_owned());
+        no_bearer_trusted.push.sse_require_bearer = false;
+        assert!(no_bearer_trusted.validate().is_err());
+    }
+
+    #[test]
+    fn peer_node_spec_and_workspace_role_scope_enforce_boundaries() {
+        let mut peer = maint_core::config::PeerNodeSpec {
+            id: "cloud_debian".to_owned(),
+            endpoint_url: "http://example.com/mcp".to_owned(),
+            enabled: true,
+            ..Default::default()
+        };
+        assert!(peer.validate().is_err());
+        peer.endpoint_url = "https://maint-cloud.example.test".to_owned();
+        assert!(peer.validate().is_ok());
+
+        let src_role = maint_core::WorkspaceRoleScope::ProdSrcOnly;
+        assert!(src_role.allows_write_path("crates/domain/maint-core/src/lib.rs"));
+        assert!(!src_role.allows_write_path("crates/domain/maint-core/tests/unit_suite.rs"));
+        assert!(!src_role.allows_write_path("crates/dev/maint-formal-proofs/src/kani_gov_wire.rs"));
+        assert!(!src_role.allows_write_path("crates/../tests/cheat.rs"));
+
+        let test_role = maint_core::WorkspaceRoleScope::TestsVerifyOnly;
+        assert!(test_role.allows_write_path("crates/domain/maint-core/tests/unit_suite.rs"));
+        assert!(test_role.allows_write_path("crates/dev/maint-formal-proofs/src/kani_gov_wire.rs"));
+        assert!(!test_role.allows_write_path("crates/domain/maint-core/src/lib.rs"));
     }
 }
 

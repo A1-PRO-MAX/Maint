@@ -624,6 +624,26 @@ pub fn shrink_idle_caches() -> usize {
     freed
 }
 
+/// Aggressive zero-retention pool drain intended for long-running daemons during idle windows,
+/// releasing 100% of retained 2 MiB aligned slabs and 64 KiB I/O scratch buffers back to the allocator.
+pub fn shrink_idle_caches_aggressive() -> usize {
+    let mut freed = 0usize;
+    if let Some(pool) = GLOBAL_IO_BUFFER_POOL.get() {
+        freed = freed.saturating_add(pool.shrink_to_max(0));
+    }
+    if let Some(pool) = GLOBAL_PATH_VEC_POOL.get() {
+        freed = freed.saturating_add(pool.shrink_to_max(0));
+    }
+    if let Some(pool) = GLOBAL_ALIGNED_U64_POOL.get() {
+        freed = freed.saturating_add(pool.shrink_to_max(0));
+    }
+    if let Some(pool) = GLOBAL_U16_SCRATCH_POOL.get() {
+        freed = freed.saturating_add(pool.shrink_to_max(0));
+    }
+    freed = freed.saturating_add(crate::store::shrink_row_count_cache());
+    freed
+}
+
 #[derive(Debug)]
 pub struct CachedSnapshot<T> {
     pub value: Arc<T>,

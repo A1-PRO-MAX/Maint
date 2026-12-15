@@ -55,32 +55,125 @@ impl Default for RecognitionZoneSpec {
     }
 }
 
-/// Declarative path anchor resolved against a pure [`HostPathEnv`] snapshot.
+/// Fixed-cardinality OS-neutral semantic directory anchor (`#[repr(u8)]`, 8 slots).
+///
+/// Mapped in O(1) via [`HostAnchorTable`] by the active platform's [`crate::pal::HostPathsPort`].
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SemanticAnchor {
+    SystemRoot = 0,
+    SystemData = 1,
+    SystemTemp = 2,
+    UserHome = 3,
+    UserConfig = 4,
+    UserData = 5,
+    UserCache = 6,
+    DevWorkspace = 7,
+}
+
+impl SemanticAnchor {
+    pub const COUNT: usize = 8;
+
+    pub const ALL: [Self; Self::COUNT] = [
+        Self::SystemRoot,
+        Self::SystemData,
+        Self::SystemTemp,
+        Self::UserHome,
+        Self::UserConfig,
+        Self::UserData,
+        Self::UserCache,
+        Self::DevWorkspace,
+    ];
+
+    #[inline]
+    #[must_use]
+    pub const fn as_index(self) -> usize {
+        self as usize
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::SystemRoot => "system_root",
+            Self::SystemData => "system_data",
+            Self::SystemTemp => "system_temp",
+            Self::UserHome => "user_home",
+            Self::UserConfig => "user_config",
+            Self::UserData => "user_data",
+            Self::UserCache => "user_cache",
+            Self::DevWorkspace => "dev_workspace",
+        }
+    }
+
+    #[must_use]
+    pub fn from_uri_segment(seg: &str) -> Option<Self> {
+        match seg.trim().to_ascii_lowercase().as_str() {
+            "system_root" | "sysroot" => Some(Self::SystemRoot),
+            "system_data" | "sysdata" => Some(Self::SystemData),
+            "system_temp" | "systemp" => Some(Self::SystemTemp),
+            "user_home" | "home" => Some(Self::UserHome),
+            "user_config" | "config" => Some(Self::UserConfig),
+            "user_data" | "data" => Some(Self::UserData),
+            "user_cache" | "cache" => Some(Self::UserCache),
+            "dev_workspace" | "dev" => Some(Self::DevWorkspace),
+            _ => None,
+        }
+    }
+}
+
+/// O(1) flat-array semantic anchor table resolved once per run by [`crate::pal::HostPathsPort`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HostAnchorTable {
+    slots: [Option<PathBuf>; SemanticAnchor::COUNT],
+}
+
+impl HostAnchorTable {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            slots: [const { None }; SemanticAnchor::COUNT],
+        }
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn get(&self, anchor: SemanticAnchor) -> Option<&Path> {
+        self.slots[anchor.as_index()]
+            .as_deref()
+            .filter(|p| !p.as_os_str().is_empty())
+    }
+
+    #[inline]
+    pub fn set(&mut self, anchor: SemanticAnchor, path: impl Into<PathBuf>) {
+        let p = path.into();
+        self.slots[anchor.as_index()] = (!p.as_os_str().is_empty()).then_some(p);
+    }
+
+    #[must_use]
+    pub fn from_pairs(pairs: impl IntoIterator<Item = (SemanticAnchor, PathBuf)>) -> Self {
+        let mut table = Self::new();
+        for (anchor, path) in pairs {
+            table.set(anchor, path);
+        }
+        table
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (SemanticAnchor, &Path)> {
+        SemanticAnchor::ALL
+            .into_iter()
+            .filter_map(|anchor| self.get(anchor).map(|p| (anchor, p)))
+    }
+}
+
+/// Declarative OS-neutral path anchor resolved against a pure [`HostPathEnv`] snapshot.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PathOriginSpec {
-    WindowsDir {
-        rel: String,
-    },
-    LocalAppData {
-        rel: String,
-    },
-    LocalAppDataLow {
-        rel: String,
-    },
-    AppData {
-        rel: String,
-    },
-    ProgramData {
-        rel: String,
-    },
-    UserHome {
-        rel: String,
-    },
-    DevRoot {
-        rel: String,
-    },
-    SystemDrive {
+    Anchor {
+        anchor: SemanticAnchor,
+        #[serde(default)]
         rel: String,
     },
     ToolCache {
@@ -96,6 +189,9 @@ pub enum PathOriginSpec {
         sub: String,
         #[serde(default)]
         fallback: Option<Box<PathOriginSpec>>,
+    },
+    LogicalUri {
+        uri: String,
     },
     Absolute {
         path: String,
@@ -215,7 +311,10 @@ impl Default for AutoGcPathRuleSpec {
             zone_id: ZONE_CACHES_BLINDSPOT.to_owned(),
             category: "CustomAutoGc".to_owned(),
             title: String::new(),
-            origin: PathOriginSpec::LocalAppData { rel: String::new() },
+            origin: PathOriginSpec::Anchor {
+                anchor: SemanticAnchor::UserCache,
+                rel: String::new(),
+            },
             matcher: RuleMatcherSpec::DirSize,
             action_tier: "T2_CONFIRM".to_owned(),
             action_kind: crate::config::catalog::ACTION_KIND_NONE.to_owned(),
@@ -290,7 +389,7 @@ pub fn is_shallow_system_root(path: &Path) -> bool {
     {
         return true;
     }
-    // Windows drive / shallow root guard.
+    // Drive-letter & platform-declared shallow root safety guard (fail-closed even in offline validation).
     let s = trimmed_raw.replace('/', "\\");
     let stripped = s
         .strip_prefix(r"\\?\")
@@ -302,7 +401,18 @@ pub fn is_shallow_system_root(path: &Path) -> bool {
     }
     if stripped.len() >= 2 && stripped.as_bytes()[1] == b':' {
         let rest = &stripped[2..];
-        return crate::config::catalog::SHALLOW_SYSTEM_ROOTS.contains(&rest);
+        let seg = rest.trim_start_matches('\\');
+        if matches!(
+            seg,
+            "windows" | "program files" | "program files (x86)" | "programdata" | "users"
+        ) {
+            return true;
+        }
+        let profile_roots = crate::pal::platform_ports().profile.shallow_system_roots();
+        return profile_roots.iter().any(|r| {
+            r.eq_ignore_ascii_case(rest)
+                || r.trim_start_matches(['\\', '/']).eq_ignore_ascii_case(seg)
+        });
     }
     false
 }
@@ -370,19 +480,109 @@ impl Default for RegisteredRuleSpec {
 /// Injected host directory roots and discovered toolchain cache paths for pure origin resolution.
 #[derive(Debug, Clone, Default)]
 pub struct HostPathEnv {
-    pub home: PathBuf,
-    pub local_app: PathBuf,
-    pub local_app_low: PathBuf,
-    pub app_data: PathBuf,
-    pub program_data: PathBuf,
-    pub sys_root: PathBuf,
-    pub sys_drive: String,
-    pub dev_root: Option<PathBuf>,
+    pub anchors: HostAnchorTable,
     pub env_vars: BTreeMap<String, String>,
     pub tool_cache_paths: BTreeMap<String, String>,
 }
 
 impl HostPathEnv {
+    /// Build a [`HostPathEnv`] from the active platform's [`crate::pal::HostPathsPort`] anchor table.
+    #[must_use]
+    pub fn from_platform_ports(dev_workspace: Option<PathBuf>) -> Self {
+        let mut anchors = crate::pal::platform_ports()
+            .host_paths
+            .resolve_anchor_table();
+        if let Some(dev) = dev_workspace
+            && !dev.as_os_str().is_empty()
+        {
+            anchors.set(SemanticAnchor::DevWorkspace, dev);
+        }
+        let mut env = Self {
+            anchors,
+            env_vars: BTreeMap::new(),
+            tool_cache_paths: BTreeMap::new(),
+        };
+        env.populate_tool_cache_from_env();
+        env
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn anchor(&self, anchor: SemanticAnchor) -> Option<&Path> {
+        self.anchors.get(anchor)
+    }
+
+    #[inline]
+    pub fn set_anchor(&mut self, anchor: SemanticAnchor, path: impl Into<PathBuf>) {
+        self.anchors.set(anchor, path);
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn home(&self) -> Option<&Path> {
+        self.anchor(SemanticAnchor::UserHome)
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn user_config(&self) -> Option<&Path> {
+        self.anchor(SemanticAnchor::UserConfig)
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn user_data(&self) -> Option<&Path> {
+        self.anchor(SemanticAnchor::UserData)
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn user_cache(&self) -> Option<&Path> {
+        self.anchor(SemanticAnchor::UserCache)
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn system_root(&self) -> Option<&Path> {
+        self.anchor(SemanticAnchor::SystemRoot)
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn system_data(&self) -> Option<&Path> {
+        self.anchor(SemanticAnchor::SystemData)
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn system_temp(&self) -> Option<&Path> {
+        self.anchor(SemanticAnchor::SystemTemp)
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn dev_workspace(&self) -> Option<&Path> {
+        self.anchor(SemanticAnchor::DevWorkspace)
+    }
+
+    /// Derive the volume/root prefix (`"C:"` on drive-letter systems, `"/"` on POSIX) from `SystemRoot` or PAL.
+    #[must_use]
+    pub fn system_drive_prefix(&self) -> String {
+        if let Some(sr) = self.system_root() {
+            let s = sr.to_string_lossy();
+            let b = s.as_bytes();
+            if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' {
+                return s[..2].to_ascii_uppercase();
+            }
+            if s.starts_with('/') {
+                return "/".to_owned();
+            }
+        }
+        crate::pal::platform_ports()
+            .host_paths
+            .default_system_root()
+    }
+
     /// Populate `env_vars` and `tool_cache_paths` from canonical [`crate::config::catalog::TOOLCHAIN_CACHE_ENV_KEYS`].
     pub fn populate_tool_cache_from_env(&mut self) {
         for spec in crate::config::catalog::TOOLCHAIN_CACHE_ENV_KEYS {
@@ -491,46 +691,8 @@ fn join_rel_segments(base: &Path, rel: &str) -> PathBuf {
 #[must_use]
 pub fn resolve_origin_path(spec: &PathOriginSpec, env: &HostPathEnv) -> Option<PathBuf> {
     match spec {
-        PathOriginSpec::WindowsDir { rel } => {
-            (!env.sys_root.as_os_str().is_empty()).then(|| join_rel_segments(&env.sys_root, rel))
-        }
-        PathOriginSpec::LocalAppData { rel } => {
-            (!env.local_app.as_os_str().is_empty()).then(|| join_rel_segments(&env.local_app, rel))
-        }
-        PathOriginSpec::LocalAppDataLow { rel } => {
-            if !env.local_app_low.as_os_str().is_empty() {
-                Some(join_rel_segments(&env.local_app_low, rel))
-            } else if !env.home.as_os_str().is_empty() {
-                Some(join_rel_segments(&env.home.join(r"AppData\LocalLow"), rel))
-            } else {
-                None
-            }
-        }
-        PathOriginSpec::AppData { rel } => {
-            (!env.app_data.as_os_str().is_empty()).then(|| join_rel_segments(&env.app_data, rel))
-        }
-        PathOriginSpec::ProgramData { rel } => (!env.program_data.as_os_str().is_empty())
-            .then(|| join_rel_segments(&env.program_data, rel)),
-        PathOriginSpec::UserHome { rel } => {
-            (!env.home.as_os_str().is_empty()).then(|| join_rel_segments(&env.home, rel))
-        }
-        PathOriginSpec::DevRoot { rel } => env
-            .dev_root
-            .as_deref()
-            .filter(|p| !p.as_os_str().is_empty())
-            .map(|dr| join_rel_segments(dr, rel)),
-        PathOriginSpec::SystemDrive { rel } => {
-            let trimmed = env.sys_drive.trim();
-            if trimmed.is_empty() {
-                None
-            } else {
-                let root = format!(
-                    "{}{}",
-                    trimmed.trim_end_matches(['\\', '/']),
-                    std::path::MAIN_SEPARATOR
-                );
-                Some(join_rel_segments(Path::new(&root), rel))
-            }
+        PathOriginSpec::Anchor { anchor, rel } => {
+            env.anchor(*anchor).map(|base| join_rel_segments(base, rel))
         }
         PathOriginSpec::ToolCache { key, fallback, sub } => {
             if let Some(hit) = env
@@ -579,6 +741,21 @@ pub fn resolve_origin_path(spec: &PathOriginSpec, env: &HostPathEnv) -> Option<P
                     }
                 })
         }
+        PathOriginSpec::LogicalUri { uri } => {
+            let trimmed = uri.trim();
+            if trimmed.is_empty() {
+                return None;
+            }
+            if let Some(rest) = trimmed.strip_prefix("anchor://") {
+                let (seg, rel) = rest.split_once('/').unwrap_or((rest, ""));
+                let anchor = SemanticAnchor::from_uri_segment(seg)?;
+                return env.anchor(anchor).map(|base| join_rel_segments(base, rel));
+            }
+            if trimmed.contains("://") {
+                return Some(PathBuf::from(trimmed));
+            }
+            None
+        }
         PathOriginSpec::Absolute { path } => {
             let t = path.trim();
             (!t.is_empty()).then(|| PathBuf::from(t))
@@ -593,64 +770,11 @@ fn resolve_origin_for_validation(
     if let Some(env_ref) = env {
         return resolve_origin_path(spec, env_ref);
     }
+    let fallback_env = HostPathEnv::from_platform_ports(None);
     match spec {
         PathOriginSpec::Absolute { path } => {
             let t = path.trim();
             (!t.is_empty()).then(|| PathBuf::from(crate::config::expand_env_vars(t)))
-        }
-        PathOriginSpec::WindowsDir { rel } => {
-            let root = PathBuf::from(crate::config::expand_env_vars("%SystemRoot%"));
-            Some(join_rel_segments(&root, rel))
-        }
-        PathOriginSpec::SystemDrive { rel } => {
-            let sd = crate::config::expand_env_vars("%SystemDrive%");
-            let base = if sd.contains('%') || sd.trim().is_empty() {
-                std::env::var_os("SystemRoot")
-                    .and_then(|v| {
-                        let s = v.to_string_lossy();
-                        let b = s.as_bytes();
-                        (b.len() >= 2 && b[1] == b':')
-                            .then(|| PathBuf::from(format!("{}\\", &s[..2])))
-                    })
-                    .unwrap_or_else(|| PathBuf::from(std::path::MAIN_SEPARATOR.to_string()))
-            } else {
-                PathBuf::from(format!("{}\\", sd.trim().trim_end_matches(['\\', '/'])))
-            };
-            Some(join_rel_segments(&base, rel))
-        }
-        PathOriginSpec::LocalAppData { rel } => std::env::var_os("LOCALAPPDATA")
-            .filter(|s| !s.is_empty())
-            .map(|v| join_rel_segments(&PathBuf::from(v), rel)),
-        PathOriginSpec::LocalAppDataLow { rel } => std::env::var_os("USERPROFILE")
-            .filter(|s| !s.is_empty())
-            .map(|v| join_rel_segments(&PathBuf::from(v).join(r"AppData\LocalLow"), rel)),
-        PathOriginSpec::AppData { rel } => std::env::var_os("APPDATA")
-            .filter(|s| !s.is_empty())
-            .map(|v| join_rel_segments(&PathBuf::from(v), rel)),
-        PathOriginSpec::ProgramData { rel } => std::env::var_os("ProgramData")
-            .filter(|s| !s.is_empty())
-            .map(|v| join_rel_segments(&PathBuf::from(v), rel)),
-        PathOriginSpec::UserHome { rel } => std::env::var_os("USERPROFILE")
-            .filter(|s| !s.is_empty())
-            .map(|v| join_rel_segments(&PathBuf::from(v), rel)),
-        PathOriginSpec::DevRoot { .. } => None,
-        PathOriginSpec::ToolCache { key, fallback, sub } => {
-            let from_env = crate::config::catalog::TOOLCHAIN_CACHE_ENV_KEYS
-                .iter()
-                .find(|s| s.cache_key == key)
-                .and_then(|s| std::env::var_os(s.env_var))
-                .filter(|v| !v.is_empty())
-                .map(PathBuf::from);
-            let base = from_env.or_else(|| {
-                fallback
-                    .as_deref()
-                    .and_then(|fb| resolve_origin_for_validation(fb, None))
-            })?;
-            Some(if sub.trim().is_empty() {
-                base
-            } else {
-                join_rel_segments(&base, sub)
-            })
         }
         PathOriginSpec::EnvVar { key, sub, fallback } => {
             let from_env = std::env::var_os(key)
@@ -667,31 +791,210 @@ fn resolve_origin_for_validation(
                 join_rel_segments(&base, sub)
             })
         }
+        _ => resolve_origin_path(spec, &fallback_env),
     }
 }
 
 fn origin_has_parent_dir(spec: &PathOriginSpec) -> bool {
     let check_str = |s: &str| {
-        Path::new(s)
-            .components()
-            .any(|c| matches!(c, std::path::Component::ParentDir))
+        s.split(['/', '\\']).any(|seg| seg.trim() == "..")
+            || Path::new(s)
+                .components()
+                .any(|c| matches!(c, std::path::Component::ParentDir))
     };
     match spec {
-        PathOriginSpec::WindowsDir { rel }
-        | PathOriginSpec::LocalAppData { rel }
-        | PathOriginSpec::LocalAppDataLow { rel }
-        | PathOriginSpec::AppData { rel }
-        | PathOriginSpec::ProgramData { rel }
-        | PathOriginSpec::UserHome { rel }
-        | PathOriginSpec::DevRoot { rel }
-        | PathOriginSpec::SystemDrive { rel } => check_str(rel),
+        PathOriginSpec::Anchor { rel, .. } => check_str(rel),
         PathOriginSpec::ToolCache { fallback, sub, .. }
         | PathOriginSpec::EnvVar { fallback, sub, .. } => {
             check_str(sub) || fallback.as_deref().is_some_and(origin_has_parent_dir)
         }
+        PathOriginSpec::LogicalUri { uri } => check_str(uri),
         PathOriginSpec::Absolute { path } => {
             check_str(path) || check_str(&crate::config::expand_env_vars(path))
         }
+    }
+}
+
+/// One deduplicated walk root produced by [`AnchorGroupedWalkPlanner`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlannedWalkRoot {
+    pub anchor: Option<SemanticAnchor>,
+    pub root_path: PathBuf,
+    pub rule_indices: Vec<usize>,
+}
+
+/// Single-pass Prefix Containment Forest & ART-inspired branch-and-bound directory walk planner.
+///
+/// Groups rules by [`SemanticAnchor`] and folds overlapping paths so nested rule targets share
+/// one filesystem traversal instead of repeating directory walks, while exposing O(L)
+/// [`Self::should_descend`] pruning via [`maint_primitives::CompactUriRadixTrie`].
+#[derive(Debug, Clone)]
+pub struct AnchorGroupedWalkPlanner {
+    style: maint_primitives::PathStyle,
+    roots: Vec<PlannedWalkRoot>,
+    root_trie: maint_primitives::CompactUriRadixTrie<usize>,
+    target_trie: maint_primitives::CompactUriRadixTrie<()>,
+    total_resolved_rules: usize,
+}
+
+impl AnchorGroupedWalkPlanner {
+    fn normalize_key(path: &Path, style: maint_primitives::PathStyle) -> String {
+        let raw = path.to_string_lossy();
+        let trimmed = raw.trim();
+        let replaced = if style.sep == '\\' {
+            trimmed.replace('/', "\\")
+        } else {
+            trimmed.replace('\\', "/")
+        };
+        let stripped = if style.sep == '\\' {
+            replaced.strip_prefix(r"\\?\").unwrap_or(&replaced)
+        } else {
+            &replaced
+        };
+        let norm = if stripped.len() > 1 {
+            stripped.trim_end_matches(style.sep)
+        } else {
+            stripped
+        };
+        if style.case_sensitive {
+            norm.to_owned()
+        } else {
+            norm.to_ascii_lowercase()
+        }
+    }
+
+    fn extract_anchor(spec: &PathOriginSpec) -> Option<SemanticAnchor> {
+        match spec {
+            PathOriginSpec::Anchor { anchor, .. } => Some(*anchor),
+            PathOriginSpec::LogicalUri { uri } => {
+                uri.trim().strip_prefix("anchor://").and_then(|rest| {
+                    SemanticAnchor::from_uri_segment(rest.split('/').next().unwrap_or(""))
+                })
+            }
+            PathOriginSpec::ToolCache { fallback, .. }
+            | PathOriginSpec::EnvVar { fallback, .. } => {
+                fallback.as_deref().and_then(Self::extract_anchor)
+            }
+            PathOriginSpec::Absolute { .. } => None,
+        }
+    }
+
+    /// Compile a slice of `(rule_index, &PathOriginSpec)` entries into a deduplicated walk plan.
+    #[must_use]
+    pub fn compile(specs: &[(usize, &PathOriginSpec)], env: &HostPathEnv) -> Self {
+        Self::compile_with_style(specs, env, crate::pal::platform_ports().identity.path_style)
+    }
+
+    /// Compile a walk plan using an explicit [`maint_primitives::PathStyle`] (deterministic in tests).
+    #[must_use]
+    pub fn compile_with_style(
+        specs: &[(usize, &PathOriginSpec)],
+        env: &HostPathEnv,
+        style: maint_primitives::PathStyle,
+    ) -> Self {
+        let mut resolved: Vec<(usize, Option<SemanticAnchor>, PathBuf, String)> =
+            Vec::with_capacity(specs.len());
+        for &(rule_idx, spec) in specs {
+            if let Some(path) = resolve_origin_path(spec, env) {
+                let key = Self::normalize_key(&path, style);
+                if !key.is_empty() {
+                    resolved.push((rule_idx, Self::extract_anchor(spec), path, key));
+                }
+            }
+        }
+        let total_resolved_rules = resolved.len();
+        // Sort shortest-first so ancestor roots are inserted into the containment forest before descendants.
+        resolved.sort_by(|a, b| {
+            a.3.len()
+                .cmp(&b.3.len())
+                .then_with(|| a.3.cmp(&b.3))
+                .then_with(|| a.0.cmp(&b.0))
+        });
+
+        let mut roots: Vec<PlannedWalkRoot> = Vec::new();
+        let mut root_keys: Vec<(String, usize)> = Vec::new();
+        let mut target_builder = maint_primitives::CompactUriRadixBuilder::new(style);
+
+        for (rule_idx, anchor, path, key) in resolved {
+            target_builder.insert(&key, ());
+            // Check if any already-selected shorter root covers `key` at a segment boundary.
+            let mut covered_by: Option<usize> = None;
+            for (rk, r_slot) in &root_keys {
+                if rk == &key {
+                    covered_by = Some(*r_slot);
+                    break;
+                }
+                if key.len() > rk.len()
+                    && key.starts_with(rk.as_str())
+                    && (rk.ends_with(style.sep)
+                        || key.as_bytes().get(rk.len()) == Some(&(style.sep as u8)))
+                {
+                    covered_by = Some(*r_slot);
+                    break;
+                }
+            }
+            if let Some(slot) = covered_by {
+                if !roots[slot].rule_indices.contains(&rule_idx) {
+                    roots[slot].rule_indices.push(rule_idx);
+                }
+            } else {
+                let slot = roots.len();
+                roots.push(PlannedWalkRoot {
+                    anchor,
+                    root_path: path,
+                    rule_indices: vec![rule_idx],
+                });
+                root_keys.push((key, slot));
+            }
+        }
+
+        let mut root_builder = maint_primitives::CompactUriRadixBuilder::new(style);
+        for (rk, slot) in root_keys {
+            root_builder.insert(&rk, slot);
+        }
+
+        Self {
+            style,
+            roots,
+            root_trie: root_builder.build(),
+            target_trie: target_builder.build(),
+            total_resolved_rules,
+        }
+    }
+
+    #[must_use]
+    pub fn roots(&self) -> &[PlannedWalkRoot] {
+        &self.roots
+    }
+
+    #[must_use]
+    pub fn deduped_walk_count(&self) -> usize {
+        self.roots.len()
+    }
+
+    #[must_use]
+    pub fn total_resolved_rules(&self) -> usize {
+        self.total_resolved_rules
+    }
+
+    /// Return the owning [`PlannedWalkRoot`] index if `path` falls under a planned root (`O(L)`).
+    #[must_use]
+    pub fn matching_root_index(&self, path: &Path) -> Option<usize> {
+        let key = Self::normalize_key(path, self.style);
+        self.root_trie
+            .longest_prefix_match(&key, self.style)
+            .copied()
+    }
+
+    /// O(L) branch-and-bound pruning test: `true` iff `dir` is either an ancestor of a target rule
+    /// or inside a planned rule target subtree.
+    #[must_use]
+    pub fn should_descend(&self, dir: &Path) -> bool {
+        let key = Self::normalize_key(dir, self.style);
+        self.target_trie
+            .longest_prefix_match(&key, self.style)
+            .is_some()
+            || self.target_trie.subtree_may_contain_match(&key, self.style)
     }
 }
 
@@ -809,20 +1112,12 @@ pub fn builtin_recognition_zones_with_catalog(
             heavy: true,
             uses_dev_drive: false,
             requires_capabilities: Vec::new(),
-            blindspot_skip_names: vec![
-                "windows".to_owned(),
-                "microsoft".to_owned(),
-                "packages".to_owned(),
-                "programs".to_owned(),
-                "nvidia".to_owned(),
-                "nvidia corporation".to_owned(),
-                "d3dscache".to_owned(),
-                "maint".to_owned(),
-                "wsl".to_owned(),
-                "code".to_owned(),
-                ".cargo".to_owned(),
-                ".rustup".to_owned(),
-            ],
+            blindspot_skip_names: crate::pal::platform_ports()
+                .profile
+                .default_blindspot_skip_names()
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect(),
             replace_blindspot_skip_names: false,
             usn_watch_prefixes: Vec::new(),
             enabled: true,

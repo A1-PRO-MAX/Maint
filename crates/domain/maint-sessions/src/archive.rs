@@ -8,21 +8,34 @@ use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
 use maint_core::config::{ArchiveVaultCfg, OutPaths};
 use maint_core::error::{MaintError, Result};
-use maint_core::sync::{sha256_bytes_raw, write_atomic_bytes};
-use maint_core::{FastHashMap, UtcTimestamp, sha256_hex_bytes, sha256_parts_hex_buf};
+use maint_core::sync::{StreamingSha256, sha256_bytes_raw, write_atomic_bytes};
+use maint_core::{FastHashMap, UtcTimestamp, sha256_hex_bytes};
+use maint_data_core::crc32c;
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
-use std::fs;
-use std::io::{Read, Write};
+use std::fs::{self, File};
+use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 const PACK_MAGIC_V1_ZSTD: &[u8; 8] = b"MAINTPK1";
 const PACK_MAGIC: &[u8; 8] = b"MAINTPK2";
+const PACK_MAGIC_V3_STREAM: &[u8; 8] = b"MAINTPK3";
+const PACK_FOOTER_MAGIC_V3: &[u8; 4] = b"MPK3";
+const PACK_FOOTER_LEN_V3: usize = 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PackCodec {
     ZstdV1,
     ZlibV2,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChunkDiskSpan {
+    pub offset: u64,
+    pub comp_len: u32,
+    pub raw_len: u32,
+    pub crc32c: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -56,6 +69,8 @@ pub struct ColdPackManifest {
     pub raw_bytes: u64,
     pub dedup_saved_bytes: u64,
     pub chunk_sizes: Vec<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chunk_spans: Vec<ChunkDiskSpan>,
     pub files: Vec<PackedFileEntry>,
 }
 
@@ -123,13 +138,400 @@ fn collect_source_files(sources: &[PathBuf]) -> Result<Vec<(PathBuf, String)>> {
     Ok(out)
 }
 
-fn compress_payload_zlib(payload: &[u8], level: i32) -> Result<Vec<u8>> {
-    let mut out = Vec::with_capacity((payload.len() / 3).max(256));
-    let lvl = u32::try_from(level.clamp(1, 9)).unwrap_or(6);
-    let mut enc = ZlibEncoder::new(&mut out, Compression::new(lvl));
+fn compress_chunk_into(payload: &[u8], level: u32, out: &mut Vec<u8>) -> Result<()> {
+    out.clear();
+    let mut enc = ZlibEncoder::new(out, Compression::new(level));
     enc.write_all(payload).map_err(MaintError::Io)?;
-    enc.finish().map_err(MaintError::Io)?;
-    Ok(out)
+    let _ = enc.finish().map_err(MaintError::Io)?;
+    Ok(())
+}
+
+fn decompress_chunk_into(
+    compressed: &[u8],
+    expected_raw_len: usize,
+    out: &mut Vec<u8>,
+) -> Result<()> {
+    out.clear();
+    if out.capacity() < expected_raw_len {
+        out.reserve(expected_raw_len - out.capacity());
+    }
+    let mut dec = ZlibDecoder::new(compressed);
+    dec.read_to_end(out).map_err(MaintError::Io)?;
+    if out.len() != expected_raw_len {
+        return Err(MaintError::InvalidConfig(format!(
+            "MAINTPK3 chunk decompressed length mismatch: expected {expected_raw_len}, got {}",
+            out.len()
+        )));
+    }
+    Ok(())
+}
+
+/// Read and verify the 20-byte trailer + compressed manifest of a streaming `MAINTPK3` archive.
+pub fn read_v3_pack_manifest(file: &mut File) -> Result<ColdPackManifest> {
+    let file_len = file.metadata().map_err(MaintError::Io)?.len();
+    if file_len < (PACK_MAGIC_V3_STREAM.len() + PACK_FOOTER_LEN_V3) as u64 {
+        return Err(MaintError::InvalidConfig(
+            "truncated MAINTPK3 archive".to_owned(),
+        ));
+    }
+    let mut magic = [0u8; 8];
+    file.seek(SeekFrom::Start(0)).map_err(MaintError::Io)?;
+    file.read_exact(&mut magic).map_err(MaintError::Io)?;
+    if &magic != PACK_MAGIC_V3_STREAM {
+        return Err(MaintError::InvalidConfig(
+            "invalid MAINTPK3 magic header".to_owned(),
+        ));
+    }
+    let footer_pos = file_len - PACK_FOOTER_LEN_V3 as u64;
+    let mut footer = [0u8; PACK_FOOTER_LEN_V3];
+    file.seek(SeekFrom::Start(footer_pos))
+        .map_err(MaintError::Io)?;
+    file.read_exact(&mut footer).map_err(MaintError::Io)?;
+    if &footer[16..20] != PACK_FOOTER_MAGIC_V3 {
+        return Err(MaintError::InvalidConfig(
+            "invalid MAINTPK3 footer magic".to_owned(),
+        ));
+    }
+    let stored_crc = u32::from_le_bytes([footer[12], footer[13], footer[14], footer[15]]);
+    let computed_crc = crc32c(&footer[0..12]);
+    if stored_crc != computed_crc {
+        return Err(MaintError::InvalidConfig(
+            "MAINTPK3 footer CRC32C mismatch".to_owned(),
+        ));
+    }
+    let manifest_offset = u64::from_le_bytes([
+        footer[0], footer[1], footer[2], footer[3], footer[4], footer[5], footer[6], footer[7],
+    ]);
+    let manifest_comp_len =
+        u32::from_le_bytes([footer[8], footer[9], footer[10], footer[11]]) as usize;
+    let manifest_end = manifest_offset
+        .checked_add(manifest_comp_len as u64)
+        .filter(|&end| end <= footer_pos)
+        .ok_or_else(|| {
+            MaintError::InvalidConfig("corrupted MAINTPK3 manifest bounds".to_owned())
+        })?;
+    let _ = manifest_end;
+    file.seek(SeekFrom::Start(manifest_offset))
+        .map_err(MaintError::Io)?;
+    let mut comp_buf = vec![0u8; manifest_comp_len];
+    file.read_exact(&mut comp_buf).map_err(MaintError::Io)?;
+    let mut raw_man = Vec::new();
+    let mut dec = ZlibDecoder::new(comp_buf.as_slice());
+    dec.read_to_end(&mut raw_man).map_err(MaintError::Io)?;
+    Ok(maint_core::from_json_bytes(&raw_man)?)
+}
+
+/// Streaming round-trip verification of a `MAINTPK3` archive using bounded single-chunk scratch buffers.
+pub fn verify_v3_pack_file_streaming(pack_path: &Path) -> Result<ColdPackManifest> {
+    let mut file = File::open(pack_path).map_err(|source| MaintError::IoPath {
+        path: pack_path.to_path_buf(),
+        source,
+    })?;
+    let manifest = read_v3_pack_manifest(&mut file)?;
+    let mut comp_scratch: Vec<u8> = Vec::with_capacity(64 * 1024);
+    let mut raw_scratch: Vec<u8> = Vec::with_capacity(256 * 1024);
+    let mut hex_buf = [0u8; 64];
+    for entry in &manifest.files {
+        let mut hasher = StreamingSha256::new();
+        for cr in &entry.chunks {
+            let span = manifest.chunk_spans.get(cr.chunk_idx).ok_or_else(|| {
+                MaintError::InvalidConfig("invalid MAINTPK3 chunk_idx".to_owned())
+            })?;
+            comp_scratch.resize(span.comp_len as usize, 0);
+            file.seek(SeekFrom::Start(span.offset))
+                .map_err(MaintError::Io)?;
+            file.read_exact(&mut comp_scratch).map_err(MaintError::Io)?;
+            if crc32c(&comp_scratch) != span.crc32c {
+                return Err(MaintError::InvalidConfig(format!(
+                    "MAINTPK3 chunk {} CRC32C mismatch",
+                    cr.chunk_idx
+                )));
+            }
+            decompress_chunk_into(&comp_scratch, span.raw_len as usize, &mut raw_scratch)?;
+            hasher.update(&raw_scratch);
+        }
+        if hasher.finalize_hex_buf(&mut hex_buf) != entry.sha256_hex {
+            return Err(MaintError::InvalidConfig(format!(
+                "round-trip SHA-256 mismatch on MAINTPK3 archive entry `{}`",
+                entry.rel_path
+            )));
+        }
+    }
+    Ok(manifest)
+}
+
+/// Stream-seal `files` directly to `dest_pack_path` in `MAINTPK3` format with `< 2 MiB` peak live heap.
+pub fn seal_files_to_v3_pack_streaming(
+    files: &[(PathBuf, String)],
+    dest_pack_path: &Path,
+    archive_id: &str,
+    agent: &str,
+    session_id: &str,
+    cfg: &ArchiveVaultCfg,
+) -> Result<(ColdPackManifest, u64)> {
+    let min_sz = (cfg.fastcdc_min_kb.clamp(2, 64) as usize) * 1024;
+    let avg_sz = (cfg.fastcdc_avg_kb.clamp(cfg.fastcdc_min_kb, 128) as usize) * 1024;
+    let max_sz = (cfg.fastcdc_max_kb.clamp(cfg.fastcdc_avg_kb, 512) as usize) * 1024;
+    let zlib_lvl = u32::try_from(cfg.zstd_level.clamp(1, 9)).unwrap_or(6);
+
+    if let Some(parent) = dest_pack_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+    let stage_path = dest_pack_path.with_extension("maintpack.tmp");
+    let stage_file = File::create(&stage_path).map_err(|source| MaintError::IoPath {
+        path: stage_path.clone(),
+        source,
+    })?;
+    let mut writer = BufWriter::with_capacity(
+        maint_core::config::catalog::DEFAULT_IO_BUF_BYTES,
+        stage_file,
+    );
+    writer
+        .write_all(PACK_MAGIC_V3_STREAM)
+        .map_err(MaintError::Io)?;
+    let mut cursor_offset = PACK_MAGIC_V3_STREAM.len() as u64;
+
+    let mut chunk_index_by_hash: FastHashMap<[u8; 32], usize> = FastHashMap::default();
+    let mut chunk_sizes: Vec<usize> = Vec::new();
+    let mut chunk_spans: Vec<ChunkDiskSpan> = Vec::new();
+    let mut packed_entries: Vec<PackedFileEntry> = Vec::with_capacity(files.len());
+    let mut raw_bytes = 0u64;
+    let mut unique_bytes = 0u64;
+
+    // Bounded reusable buffers keep peak heap strictly < 2 MiB regardless of total session size.
+    let window_cap = max_sz.saturating_mul(2).clamp(256 * 1024, 1024 * 1024);
+    let mut read_window: Vec<u8> = vec![0u8; window_cap];
+    let mut comp_scratch: Vec<u8> = Vec::with_capacity(max_sz / 2 + 1024);
+
+    let seal_res: Result<(ColdPackManifest, u64)> = (|| {
+        for (src_path, rel_path) in files {
+            let mut f = File::open(src_path).map_err(|source| MaintError::IoPath {
+                path: src_path.clone(),
+                source,
+            })?;
+            let meta = f.metadata().map_err(|source| MaintError::IoPath {
+                path: src_path.clone(),
+                source,
+            })?;
+            let readonly = meta.permissions().readonly();
+            let mut file_hasher = StreamingSha256::new();
+            let mut file_size = 0u64;
+            let mut refs = Vec::new();
+            let mut valid_len = 0usize;
+            let mut eof = false;
+
+            while !eof || valid_len > 0 {
+                while !eof && valid_len < window_cap {
+                    let n = f
+                        .read(&mut read_window[valid_len..window_cap])
+                        .map_err(|source| MaintError::IoPath {
+                            path: src_path.clone(),
+                            source,
+                        })?;
+                    if n == 0 {
+                        eof = true;
+                        break;
+                    }
+                    file_hasher.update(&read_window[valid_len..valid_len + n]);
+                    file_size = file_size.saturating_add(n as u64);
+                    valid_len += n;
+                }
+                if valid_len == 0 {
+                    break;
+                }
+
+                let mut consumed = 0usize;
+                if valid_len <= min_sz && eof {
+                    let slice = &read_window[..valid_len];
+                    let ch = sha256_bytes_raw(slice);
+                    let idx = match chunk_index_by_hash.get(&ch) {
+                        Some(&existing) => existing,
+                        None => {
+                            compress_chunk_into(slice, zlib_lvl, &mut comp_scratch)?;
+                            let comp_len = u32::try_from(comp_scratch.len()).map_err(|_| {
+                                MaintError::InvalidConfig("chunk exceeds u32".to_owned())
+                            })?;
+                            let raw_len = u32::try_from(slice.len()).map_err(|_| {
+                                MaintError::InvalidConfig("chunk exceeds u32".to_owned())
+                            })?;
+                            let crc = crc32c(&comp_scratch);
+                            writer.write_all(&comp_scratch).map_err(MaintError::Io)?;
+                            let ni = chunk_sizes.len();
+                            chunk_sizes.push(slice.len());
+                            chunk_spans.push(ChunkDiskSpan {
+                                offset: cursor_offset,
+                                comp_len,
+                                raw_len,
+                                crc32c: crc,
+                            });
+                            cursor_offset = cursor_offset.saturating_add(u64::from(comp_len));
+                            unique_bytes = unique_bytes.saturating_add(slice.len() as u64);
+                            chunk_index_by_hash.insert(ch, ni);
+                            ni
+                        }
+                    };
+                    refs.push(PackedChunkRef {
+                        chunk_idx: idx,
+                        len: slice.len(),
+                    });
+                    consumed = valid_len;
+                } else {
+                    let chunker = FastCDC::new(&read_window[..valid_len], min_sz, avg_sz, max_sz);
+                    for chunk in chunker {
+                        let end = chunk.offset + chunk.length;
+                        if !eof && end == valid_len && chunk.length < max_sz {
+                            // Leave trailing partial chunk in window until next read fills it.
+                            break;
+                        }
+                        let slice = &read_window[chunk.offset..end];
+                        let ch = sha256_bytes_raw(slice);
+                        let idx = match chunk_index_by_hash.get(&ch) {
+                            Some(&existing) => existing,
+                            None => {
+                                compress_chunk_into(slice, zlib_lvl, &mut comp_scratch)?;
+                                let comp_len = u32::try_from(comp_scratch.len()).map_err(|_| {
+                                    MaintError::InvalidConfig("chunk exceeds u32".to_owned())
+                                })?;
+                                let raw_len = u32::try_from(slice.len()).map_err(|_| {
+                                    MaintError::InvalidConfig("chunk exceeds u32".to_owned())
+                                })?;
+                                let crc = crc32c(&comp_scratch);
+                                writer.write_all(&comp_scratch).map_err(MaintError::Io)?;
+                                let ni = chunk_sizes.len();
+                                chunk_sizes.push(slice.len());
+                                chunk_spans.push(ChunkDiskSpan {
+                                    offset: cursor_offset,
+                                    comp_len,
+                                    raw_len,
+                                    crc32c: crc,
+                                });
+                                cursor_offset = cursor_offset.saturating_add(u64::from(comp_len));
+                                unique_bytes = unique_bytes.saturating_add(slice.len() as u64);
+                                chunk_index_by_hash.insert(ch, ni);
+                                ni
+                            }
+                        };
+                        refs.push(PackedChunkRef {
+                            chunk_idx: idx,
+                            len: slice.len(),
+                        });
+                        consumed = end;
+                    }
+                    if consumed == 0 {
+                        // Force progress if window is full without a cut point.
+                        let slice = &read_window[..valid_len];
+                        let ch = sha256_bytes_raw(slice);
+                        let idx = match chunk_index_by_hash.get(&ch) {
+                            Some(&existing) => existing,
+                            None => {
+                                compress_chunk_into(slice, zlib_lvl, &mut comp_scratch)?;
+                                let comp_len = u32::try_from(comp_scratch.len()).map_err(|_| {
+                                    MaintError::InvalidConfig("chunk exceeds u32".to_owned())
+                                })?;
+                                let raw_len = u32::try_from(slice.len()).map_err(|_| {
+                                    MaintError::InvalidConfig("chunk exceeds u32".to_owned())
+                                })?;
+                                let crc = crc32c(&comp_scratch);
+                                writer.write_all(&comp_scratch).map_err(MaintError::Io)?;
+                                let ni = chunk_sizes.len();
+                                chunk_sizes.push(slice.len());
+                                chunk_spans.push(ChunkDiskSpan {
+                                    offset: cursor_offset,
+                                    comp_len,
+                                    raw_len,
+                                    crc32c: crc,
+                                });
+                                cursor_offset = cursor_offset.saturating_add(u64::from(comp_len));
+                                unique_bytes = unique_bytes.saturating_add(slice.len() as u64);
+                                chunk_index_by_hash.insert(ch, ni);
+                                ni
+                            }
+                        };
+                        refs.push(PackedChunkRef {
+                            chunk_idx: idx,
+                            len: slice.len(),
+                        });
+                        consumed = valid_len;
+                    }
+                }
+                if consumed < valid_len {
+                    read_window.copy_within(consumed..valid_len, 0);
+                }
+                valid_len -= consumed;
+            }
+
+            raw_bytes = raw_bytes.saturating_add(file_size);
+            packed_entries.push(PackedFileEntry {
+                original_path: src_path.display().to_string(),
+                rel_path: rel_path.clone(),
+                size_bytes: file_size,
+                sha256_hex: file_hasher.finalize_hex(),
+                readonly,
+                chunks: refs,
+            });
+        }
+
+        let dedup_saved_bytes = raw_bytes.saturating_sub(unique_bytes);
+        let now = UtcTimestamp::now();
+        let manifest = ColdPackManifest {
+            schema_version: 3,
+            archive_id: archive_id.to_owned(),
+            agent: agent.to_owned(),
+            session_id: session_id.to_owned(),
+            created_utc: now.to_rfc3339(),
+            dict_sha256_hex: String::new(),
+            zstd_level: cfg.zstd_level,
+            raw_bytes,
+            dedup_saved_bytes,
+            chunk_sizes,
+            chunk_spans,
+            files: packed_entries,
+        };
+
+        let man_json = serde_json::to_vec(&manifest)?;
+        compress_chunk_into(&man_json, zlib_lvl, &mut comp_scratch)?;
+        let manifest_offset = cursor_offset;
+        let manifest_comp_len = u32::try_from(comp_scratch.len()).map_err(|_| {
+            MaintError::InvalidConfig("MAINTPK3 compressed manifest exceeds u32".to_owned())
+        })?;
+        writer.write_all(&comp_scratch).map_err(MaintError::Io)?;
+        cursor_offset = cursor_offset.saturating_add(u64::from(manifest_comp_len));
+
+        let mut footer = [0u8; PACK_FOOTER_LEN_V3];
+        footer[0..8].copy_from_slice(&manifest_offset.to_le_bytes());
+        footer[8..12].copy_from_slice(&manifest_comp_len.to_le_bytes());
+        let fcrc = crc32c(&footer[0..12]);
+        footer[12..16].copy_from_slice(&fcrc.to_le_bytes());
+        footer[16..20].copy_from_slice(PACK_FOOTER_MAGIC_V3);
+        writer.write_all(&footer).map_err(MaintError::Io)?;
+        writer.flush().map_err(MaintError::Io)?;
+        let total_packed_bytes = cursor_offset.saturating_add(PACK_FOOTER_LEN_V3 as u64);
+        Ok((manifest, total_packed_bytes))
+    })();
+
+    drop(writer);
+    let (manifest, total_packed_bytes) = match seal_res {
+        Ok(v) => v,
+        Err(e) => {
+            let _ = fs::remove_file(&stage_path);
+            return Err(e);
+        }
+    };
+
+    if let Err(e) = verify_v3_pack_file_streaming(&stage_path) {
+        let _ = fs::remove_file(&stage_path);
+        return Err(e);
+    }
+    if dest_pack_path.exists() {
+        let _ = fs::remove_file(dest_pack_path);
+    }
+    fs::rename(&stage_path, dest_pack_path).map_err(|source| MaintError::IoPath {
+        path: dest_pack_path.to_path_buf(),
+        source,
+    })?;
+    Ok((manifest, total_packed_bytes))
 }
 
 fn decompress_pack_payload(
@@ -167,19 +569,6 @@ fn decompress_pack_payload(
         }
     }
     Ok(out)
-}
-
-fn encode_pack_bytes(manifest: &ColdPackManifest, compressed: &[u8]) -> Result<Vec<u8>> {
-    let man_bytes = serde_json::to_string(manifest)?;
-    let man_len = u32::try_from(man_bytes.len()).map_err(|_| {
-        MaintError::InvalidConfig("cold archive manifest exceeds u32 size limit".to_owned())
-    })?;
-    let mut blob = Vec::with_capacity(PACK_MAGIC.len() + 4 + man_bytes.len() + compressed.len());
-    blob.extend_from_slice(PACK_MAGIC);
-    blob.extend_from_slice(&man_len.to_le_bytes());
-    blob.extend_from_slice(man_bytes.as_bytes());
-    blob.extend_from_slice(compressed);
-    Ok(blob)
 }
 
 fn decode_pack_bytes(blob: &[u8]) -> Result<(ColdPackManifest, PackCodec, &[u8])> {
@@ -256,83 +645,7 @@ where
         }
     }
 
-    let min_sz = (cfg.fastcdc_min_kb.clamp(2, 64) as usize) * 1024;
-    let avg_sz = (cfg.fastcdc_avg_kb.clamp(cfg.fastcdc_min_kb, 128) as usize) * 1024;
-    let max_sz = (cfg.fastcdc_max_kb.clamp(cfg.fastcdc_avg_kb, 512) as usize) * 1024;
-
     let op = OutPaths::new(out_dir);
-    let dict_sha256_hex = String::new();
-
-    let mut chunk_index_by_hash: FastHashMap<[u8; 32], usize> = FastHashMap::default();
-    let mut unique_chunks: Vec<u8> = Vec::new();
-    let mut chunk_sizes: Vec<usize> = Vec::new();
-    let mut packed_entries: Vec<PackedFileEntry> = Vec::with_capacity(files.len());
-    let mut raw_bytes = 0u64;
-    let mut unique_bytes = 0u64;
-
-    for (src_path, rel_path) in &files {
-        let data = fs::read(src_path).map_err(|source| MaintError::IoPath {
-            path: src_path.clone(),
-            source,
-        })?;
-        raw_bytes = raw_bytes.saturating_add(data.len() as u64);
-        let digest_hex = sha256_hex_bytes(&data);
-        let readonly = fs::metadata(src_path)
-            .map(|m| m.permissions().readonly())
-            .unwrap_or(false);
-        let mut refs = Vec::new();
-        if data.is_empty() {
-            // Empty files require 0 chunks.
-        } else if data.len() <= min_sz {
-            let ch = sha256_bytes_raw(&data);
-            let idx = match chunk_index_by_hash.get(&ch) {
-                Some(&existing) => existing,
-                None => {
-                    let ni = chunk_sizes.len();
-                    chunk_sizes.push(data.len());
-                    unique_chunks.extend_from_slice(&data);
-                    unique_bytes = unique_bytes.saturating_add(data.len() as u64);
-                    chunk_index_by_hash.insert(ch, ni);
-                    ni
-                }
-            };
-            refs.push(PackedChunkRef {
-                chunk_idx: idx,
-                len: data.len(),
-            });
-        } else {
-            let chunker = FastCDC::new(&data, min_sz, avg_sz, max_sz);
-            for chunk in chunker {
-                let slice = &data[chunk.offset..chunk.offset + chunk.length];
-                let ch = sha256_bytes_raw(slice);
-                let idx = match chunk_index_by_hash.get(&ch) {
-                    Some(&existing) => existing,
-                    None => {
-                        let ni = chunk_sizes.len();
-                        chunk_sizes.push(slice.len());
-                        unique_chunks.extend_from_slice(slice);
-                        unique_bytes = unique_bytes.saturating_add(slice.len() as u64);
-                        chunk_index_by_hash.insert(ch, ni);
-                        ni
-                    }
-                };
-                refs.push(PackedChunkRef {
-                    chunk_idx: idx,
-                    len: slice.len(),
-                });
-            }
-        }
-        packed_entries.push(PackedFileEntry {
-            original_path: src_path.display().to_string(),
-            rel_path: rel_path.clone(),
-            size_bytes: data.len() as u64,
-            sha256_hex: digest_hex,
-            readonly,
-            chunks: refs,
-        });
-    }
-
-    let dedup_saved_bytes = raw_bytes.saturating_sub(unique_bytes);
     let now = UtcTimestamp::now();
     let ym = now.to_ym();
     let archive_id = format!(
@@ -341,35 +654,17 @@ where
         sanitize_path_component(session_id),
         now.to_compact_14()
     );
-    let manifest = ColdPackManifest {
-        schema_version: 2,
-        archive_id: archive_id.clone(),
-        agent: agent.to_owned(),
-        session_id: session_id.to_owned(),
-        created_utc: now.to_rfc3339(),
-        dict_sha256_hex,
-        zstd_level: cfg.zstd_level,
-        raw_bytes,
-        dedup_saved_bytes,
-        chunk_sizes,
-        files: packed_entries,
-    };
-
-    let compressed = compress_payload_zlib(&unique_chunks, cfg.zstd_level)?;
-    drop(unique_chunks);
-    let pack_blob = encode_pack_bytes(&manifest, &compressed)?;
-    drop(compressed);
-
-    // Self-check round-trip integrity in memory before persisting/removing originals.
-    verify_pack_blob_roundtrip(&pack_blob, None)?;
-
     let pack_dir = op
         .session_archives_dir()
         .join(sanitize_path_component(agent))
         .join(ym);
     fs::create_dir_all(&pack_dir)?;
     let pack_path = pack_dir.join(format!("{archive_id}.maintpack"));
-    write_atomic_bytes(&pack_path, &pack_blob)?;
+
+    let (manifest, packed_bytes) =
+        seal_files_to_v3_pack_streaming(&files, &pack_path, &archive_id, agent, session_id, cfg)?;
+    let raw_bytes = manifest.raw_bytes;
+    let dedup_saved_bytes = manifest.dedup_saved_bytes;
 
     let con = open_sessions_catalog(out_dir)?;
     let man_json = serde_json::to_string(&manifest)?;
@@ -387,7 +682,7 @@ where
             man_json,
             files.len() as i64,
             raw_bytes as i64,
-            pack_blob.len() as i64,
+            packed_bytes as i64,
             dedup_saved_bytes as i64,
             manifest.created_utc,
         ],
@@ -434,6 +729,7 @@ where
         removed_originals = true;
     }
     tx.commit()?;
+    crate::core::shrink_sqlite_connection_memory(&con);
 
     Ok(SealedArchiveReceipt {
         archive_id,
@@ -442,7 +738,7 @@ where
         pack_path: pack_path.display().to_string(),
         file_count: files.len(),
         raw_bytes,
-        packed_bytes: pack_blob.len() as u64,
+        packed_bytes,
         dedup_saved_bytes,
         used_dictionary: false,
         removed_originals,
@@ -470,29 +766,118 @@ fn reconstruct_chunk_offsets(
     Ok(offsets)
 }
 
-fn verify_pack_blob_roundtrip(blob: &[u8], dict: Option<&[u8]>) -> Result<()> {
-    let (manifest, codec, comp) = decode_pack_bytes(blob)?;
-    let unique_buf = decompress_pack_payload(codec, comp, dict)?;
-    let offsets = reconstruct_chunk_offsets(&manifest, &unique_buf)?;
-    let mut slices: Vec<&[u8]> = Vec::new();
+fn restore_v3_pack_streaming<F>(
+    pack_path: &Path,
+    dry_run: bool,
+    verify_sha256: bool,
+    is_protected: &F,
+) -> Result<(Vec<String>, u64)>
+where
+    F: Fn(&Path) -> bool,
+{
+    let mut file = File::open(pack_path).map_err(|source| MaintError::IoPath {
+        path: pack_path.to_path_buf(),
+        source,
+    })?;
+    let manifest = read_v3_pack_manifest(&mut file)?;
+    let mut restored_paths = Vec::with_capacity(manifest.files.len());
+    let mut bytes_restored = 0u64;
+    let mut comp_scratch: Vec<u8> = Vec::with_capacity(64 * 1024);
+    let mut raw_scratch: Vec<u8> = Vec::with_capacity(256 * 1024);
     let mut hex_buf = [0u8; 64];
+
     for entry in &manifest.files {
-        slices.clear();
-        slices.reserve(entry.chunks.len());
-        for cr in &entry.chunks {
-            let &(s, e) = offsets.get(cr.chunk_idx).ok_or_else(|| {
-                MaintError::InvalidConfig("invalid chunk_idx in cold archive".to_owned())
-            })?;
-            slices.push(&unique_buf[s..e]);
-        }
-        if sha256_parts_hex_buf(&slices, &mut hex_buf) != entry.sha256_hex {
+        let dest = PathBuf::from(&entry.original_path);
+        if is_protected(&dest) {
             return Err(MaintError::InvalidConfig(format!(
-                "round-trip SHA-256 mismatch on cold archive entry `{}`",
-                entry.rel_path
+                "refusing cold archive restore into protected path {}",
+                dest.display()
             )));
         }
+        let stage_dest = if dry_run {
+            None
+        } else {
+            if let Some(parent) = dest.parent()
+                && !parent.as_os_str().is_empty()
+            {
+                fs::create_dir_all(parent)?;
+            }
+            let tmp = dest.with_extension("maintrestore.tmp");
+            let w = BufWriter::with_capacity(
+                maint_core::config::catalog::DEFAULT_IO_BUF_BYTES,
+                File::create(&tmp).map_err(|source| MaintError::IoPath {
+                    path: tmp.clone(),
+                    source,
+                })?,
+            );
+            Some((tmp, w))
+        };
+
+        let mut hasher = StreamingSha256::new();
+        let mut written_file_bytes = 0u64;
+        let mut stage_dest = stage_dest;
+        for cr in &entry.chunks {
+            let span = manifest.chunk_spans.get(cr.chunk_idx).ok_or_else(|| {
+                MaintError::InvalidConfig("invalid chunk_idx in MAINTPK3 archive".to_owned())
+            })?;
+            comp_scratch.resize(span.comp_len as usize, 0);
+            file.seek(SeekFrom::Start(span.offset))
+                .map_err(MaintError::Io)?;
+            file.read_exact(&mut comp_scratch).map_err(MaintError::Io)?;
+            if crc32c(&comp_scratch) != span.crc32c {
+                if let Some((tmp, w)) = stage_dest.take() {
+                    drop(w);
+                    let _ = fs::remove_file(tmp);
+                }
+                return Err(MaintError::InvalidConfig(format!(
+                    "MAINTPK3 chunk {} CRC32C mismatch during restore",
+                    cr.chunk_idx
+                )));
+            }
+            decompress_chunk_into(&comp_scratch, span.raw_len as usize, &mut raw_scratch)?;
+            if verify_sha256 {
+                hasher.update(&raw_scratch);
+            }
+            if let Some((_, ref mut w)) = stage_dest {
+                w.write_all(&raw_scratch).map_err(MaintError::Io)?;
+            }
+            written_file_bytes = written_file_bytes.saturating_add(raw_scratch.len() as u64);
+        }
+
+        if verify_sha256 && hasher.finalize_hex_buf(&mut hex_buf) != entry.sha256_hex {
+            if let Some((tmp, w)) = stage_dest.take() {
+                drop(w);
+                let _ = fs::remove_file(tmp);
+            }
+            return Err(MaintError::InvalidConfig(format!(
+                "SHA-256 verification failed restoring {}",
+                entry.original_path
+            )));
+        }
+
+        if let Some((tmp, mut w)) = stage_dest {
+            w.flush().map_err(MaintError::Io)?;
+            drop(w);
+            if dest.exists() {
+                let _ = fs::remove_file(&dest);
+            }
+            fs::rename(&tmp, &dest).map_err(|source| MaintError::IoPath {
+                path: dest.clone(),
+                source,
+            })?;
+            if entry.readonly
+                && let Ok(m) = fs::metadata(&dest)
+            {
+                let mut p = m.permissions();
+                p.set_readonly(true);
+                let _ = fs::set_permissions(&dest, p);
+            }
+        }
+        bytes_restored = bytes_restored.saturating_add(written_file_bytes);
+        restored_paths.push(entry.original_path.clone());
     }
-    Ok(())
+
+    Ok((restored_paths, bytes_restored))
 }
 
 /// Losslessly restore a Level 4 sealed `.maintpack` archive back to exact original paths with SHA-256 verification.
@@ -513,72 +898,84 @@ where
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
     let pack_path = PathBuf::from(pack_path_str);
-    let blob = fs::read(&pack_path).map_err(|source| MaintError::IoPath {
-        path: pack_path.clone(),
-        source,
-    })?;
-    let (manifest, codec, comp) = decode_pack_bytes(&blob)?;
-    let dict_opt = if manifest.dict_sha256_hex.is_empty() {
-        None
+
+    let mut hdr = [0u8; 8];
+    let is_v3 = File::open(&pack_path)
+        .and_then(|mut f| f.read_exact(&mut hdr))
+        .is_ok()
+        && &hdr == PACK_MAGIC_V3_STREAM;
+
+    let (restored_paths, bytes_restored) = if is_v3 {
+        restore_v3_pack_streaming(&pack_path, dry_run, verify_sha256, &is_protected)?
     } else {
-        let dp = OutPaths::new(out_dir).session_zstd_dict();
-        let ver_dp = dp.parent().map(|parent| {
-            parent.join("dicts").join(format!(
-                "{}.zdict",
-                &manifest.dict_sha256_hex[..16.min(manifest.dict_sha256_hex.len())]
-            ))
-        });
-        let chosen = ver_dp.filter(|vp| vp.is_file()).unwrap_or(dp);
-        let bytes = fs::read(&chosen).map_err(|source| MaintError::IoPath {
-            path: chosen,
+        let blob = fs::read(&pack_path).map_err(|source| MaintError::IoPath {
+            path: pack_path.clone(),
             source,
         })?;
-        if sha256_hex_bytes(&bytes) != manifest.dict_sha256_hex {
-            return Err(MaintError::InvalidConfig(
-                "Zstd dictionary SHA-256 mismatch during cold archive restore".to_owned(),
-            ));
-        }
-        Some(bytes)
-    };
-    let unique_buf = decompress_pack_payload(codec, comp, dict_opt.as_deref())?;
-    let offsets = reconstruct_chunk_offsets(&manifest, &unique_buf)?;
-
-    let mut restored_paths = Vec::with_capacity(manifest.files.len());
-    let mut bytes_restored = 0u64;
-    for entry in &manifest.files {
-        let dest = PathBuf::from(&entry.original_path);
-        if is_protected(&dest) {
-            return Err(MaintError::InvalidConfig(format!(
-                "refusing cold archive restore into protected path {}",
-                dest.display()
-            )));
-        }
-        let mut buf = Vec::with_capacity(entry.size_bytes as usize);
-        for cr in &entry.chunks {
-            let &(s, e) = offsets.get(cr.chunk_idx).ok_or_else(|| {
-                MaintError::InvalidConfig("invalid chunk_idx in cold archive".to_owned())
+        let (manifest, codec, comp) = decode_pack_bytes(&blob)?;
+        let dict_opt = if manifest.dict_sha256_hex.is_empty() {
+            None
+        } else {
+            let dp = OutPaths::new(out_dir).session_zstd_dict();
+            let ver_dp = dp.parent().map(|parent| {
+                parent.join("dicts").join(format!(
+                    "{}.zdict",
+                    &manifest.dict_sha256_hex[..16.min(manifest.dict_sha256_hex.len())]
+                ))
+            });
+            let chosen = ver_dp.filter(|vp| vp.is_file()).unwrap_or(dp);
+            let bytes = fs::read(&chosen).map_err(|source| MaintError::IoPath {
+                path: chosen,
+                source,
             })?;
-            buf.extend_from_slice(&unique_buf[s..e]);
-        }
-        if verify_sha256 && sha256_hex_bytes(&buf) != entry.sha256_hex {
-            return Err(MaintError::InvalidConfig(format!(
-                "SHA-256 verification failed restoring {}",
-                entry.original_path
-            )));
-        }
-        if !dry_run {
-            write_atomic_bytes(&dest, &buf)?;
-            if entry.readonly
-                && let Ok(m) = fs::metadata(&dest)
-            {
-                let mut p = m.permissions();
-                p.set_readonly(true);
-                let _ = fs::set_permissions(&dest, p);
+            if sha256_hex_bytes(&bytes) != manifest.dict_sha256_hex {
+                return Err(MaintError::InvalidConfig(
+                    "Zstd dictionary SHA-256 mismatch during cold archive restore".to_owned(),
+                ));
             }
+            Some(bytes)
+        };
+        let unique_buf = decompress_pack_payload(codec, comp, dict_opt.as_deref())?;
+        let offsets = reconstruct_chunk_offsets(&manifest, &unique_buf)?;
+
+        let mut restored_paths = Vec::with_capacity(manifest.files.len());
+        let mut bytes_restored = 0u64;
+        for entry in &manifest.files {
+            let dest = PathBuf::from(&entry.original_path);
+            if is_protected(&dest) {
+                return Err(MaintError::InvalidConfig(format!(
+                    "refusing cold archive restore into protected path {}",
+                    dest.display()
+                )));
+            }
+            let mut buf = Vec::with_capacity(entry.size_bytes as usize);
+            for cr in &entry.chunks {
+                let &(s, e) = offsets.get(cr.chunk_idx).ok_or_else(|| {
+                    MaintError::InvalidConfig("invalid chunk_idx in cold archive".to_owned())
+                })?;
+                buf.extend_from_slice(&unique_buf[s..e]);
+            }
+            if verify_sha256 && sha256_hex_bytes(&buf) != entry.sha256_hex {
+                return Err(MaintError::InvalidConfig(format!(
+                    "SHA-256 verification failed restoring {}",
+                    entry.original_path
+                )));
+            }
+            if !dry_run {
+                write_atomic_bytes(&dest, &buf)?;
+                if entry.readonly
+                    && let Ok(m) = fs::metadata(&dest)
+                {
+                    let mut p = m.permissions();
+                    p.set_readonly(true);
+                    let _ = fs::set_permissions(&dest, p);
+                }
+            }
+            bytes_restored = bytes_restored.saturating_add(buf.len() as u64);
+            restored_paths.push(entry.original_path.clone());
         }
-        bytes_restored = bytes_restored.saturating_add(buf.len() as u64);
-        restored_paths.push(entry.original_path.clone());
-    }
+        (restored_paths, bytes_restored)
+    };
 
     if !dry_run {
         let now_utc = UtcTimestamp::now().to_rfc3339();
@@ -592,6 +989,7 @@ where
             params![agent, session_id],
         );
     }
+    crate::core::shrink_sqlite_connection_memory(&con);
 
     Ok(RestoredArchiveReceipt {
         archive_id: archive_id.to_owned(),

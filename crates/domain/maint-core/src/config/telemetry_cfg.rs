@@ -69,6 +69,14 @@ pub struct DigestPushCfg {
     pub sse_bind_addr: String,
     pub sse_port: u16,
     pub sse_require_bearer: bool,
+    /// Exact `host` or `host:port` authorities permitted for non-loopback ingress (e.g. TLS reverse proxy).
+    pub trusted_hosts: Vec<String>,
+    /// Optional RFC 8707 audience identifier enforced on `X-Maint-Audience` when set.
+    pub require_audience: Option<String>,
+    /// Bounded concurrent HTTP `/mcp` request slots (protects low-memory nodes from saturation).
+    pub max_concurrent_mcp_requests: usize,
+    /// Integer Token Bucket rate limit (requests/sec) for `/mcp` ingress.
+    pub rate_limit_rps: u32,
     pub named_pipe_enabled: bool,
     pub pipe_name: String,
     pub webhooks: Vec<DigestWebhookSpec>,
@@ -86,8 +94,12 @@ impl Default for DigestPushCfg {
             sse_bind_addr: DEFAULT_DIGEST_SSE_BIND.to_owned(),
             sse_port: DEFAULT_DIGEST_SSE_PORT,
             sse_require_bearer: true,
+            trusted_hosts: Vec::new(),
+            require_audience: None,
+            max_concurrent_mcp_requests: 4,
+            rate_limit_rps: 20,
             named_pipe_enabled: false,
-            pipe_name: DEFAULT_DIGEST_PIPE_NAME.to_owned(),
+            pipe_name: crate::config::catalog::default_digest_ipc_endpoint().to_owned(),
             webhooks: Vec::new(),
             otlp_export_endpoints: Vec::new(),
         }
@@ -109,7 +121,7 @@ impl DigestPushCfg {
     pub fn resolved_pipe_name(&self) -> &str {
         let s = self.pipe_name.trim();
         if s.is_empty() {
-            DEFAULT_DIGEST_PIPE_NAME
+            crate::config::catalog::default_digest_ipc_endpoint()
         } else {
             s
         }
@@ -127,6 +139,46 @@ impl DigestPushCfg {
             return Err(MaintError::InvalidConfig(format!(
                 "telemetry_digest.push.sse_bind_addr must be loopback (`127.0.0.1`, `::1`, or `localhost`; got `{bind}`)"
             )));
+        }
+        if self.max_concurrent_mcp_requests == 0 || self.max_concurrent_mcp_requests > 64 {
+            return Err(MaintError::InvalidConfig(format!(
+                "telemetry_digest.push.max_concurrent_mcp_requests must be 1..=64 (got {})",
+                self.max_concurrent_mcp_requests
+            )));
+        }
+        if self.rate_limit_rps == 0 || self.rate_limit_rps > 1_000 {
+            return Err(MaintError::InvalidConfig(format!(
+                "telemetry_digest.push.rate_limit_rps must be 1..=1000 (got {})",
+                self.rate_limit_rps
+            )));
+        }
+        for host in &self.trusted_hosts {
+            let trimmed = host.trim();
+            if trimmed.is_empty()
+                || trimmed.contains('*')
+                || trimmed.contains('/')
+                || trimmed.contains('@')
+                || trimmed.contains(char::is_whitespace)
+                || trimmed.contains("://")
+            {
+                return Err(MaintError::InvalidConfig(format!(
+                    "telemetry_digest.push.trusted_hosts entry must be a normalized `host` or `host:port` without wildcards or schemes (got `{host}`)"
+                )));
+            }
+        }
+        if !self.trusted_hosts.is_empty() && !self.sse_require_bearer {
+            return Err(MaintError::InvalidConfig(
+                "telemetry_digest.push.sse_require_bearer must be true when `trusted_hosts` is non-empty"
+                    .to_owned(),
+            ));
+        }
+        if let Some(ref aud) = self.require_audience
+            && (aud.trim().is_empty() || aud.len() > 256 || aud.chars().any(char::is_control))
+        {
+            return Err(MaintError::InvalidConfig(
+                "telemetry_digest.push.require_audience must be 1..=256 non-control characters"
+                    .to_owned(),
+            ));
         }
         let pipe = self.resolved_pipe_name();
         crate::pal::platform_ports()

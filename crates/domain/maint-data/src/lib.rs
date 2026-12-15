@@ -9,6 +9,7 @@
 pub mod atomic_json;
 pub mod boot_snapshots;
 pub mod catalog;
+pub mod columnar_store;
 pub mod framing;
 pub mod fs_port;
 pub mod lkg_ring;
@@ -22,6 +23,7 @@ pub use catalog::{
     audit_dataset_budgets, audit_dataset_budgets_full, audit_dataset_budgets_with,
     datasets_for_layer, find_dataset,
 };
+pub use columnar_store::ColumnarSegmentStore;
 pub use framing::{
     DecodedFrame, FRAME_HEADER_LEN, FRAME_MAGIC_V1, FRAME_TRAILER_LEN, FrameStopReason,
     FramedRecoveryResult, MAX_FRAMED_RECORD_BYTES, crc32c, crc32c_update,
@@ -34,7 +36,11 @@ pub use maint_core::store::{
     AuditHistoryRecord, RollingStore, compact_tail_slice, read_tail_lines, write_capped_lines,
 };
 pub use maint_data_core::{
-    DataCoreError, ObjectMetaV1, ObjectMutability, ReplicaTier, ZnsPlacementHint,
+    COLUMNAR_MAGIC_V1, COLUMNAR_SCHEMA_V1, ColumnarTelemetryBatch, Crc32cUpdateFn, DataCoreError,
+    DecodedFrameRef, FRAME_FLAG_COLUMNAR, FramedScanSummary, ObjectMetaV1, ObjectMutability,
+    ReplicaTier, ZnsPlacementHint, active_crc32c_backend_name, crc32c_scalar_ref, crc32c_slicing8,
+    decode_telemetry_payload, decode_telemetry_stream_mfr1, encode_telemetry_block_mfr1,
+    for_each_framed_record_recovering, register_hw_crc32c_backend,
 };
 pub use retention_plan::{
     QUARANTINE_ROLLBACK_PROTECT_SECS, RetentionAction, RetentionActionKind, RetentionPlan,

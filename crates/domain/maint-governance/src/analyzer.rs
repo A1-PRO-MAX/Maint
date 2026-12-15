@@ -4,35 +4,9 @@
 //! semantics and detects policy contradictions or shadowed prefixes before configuration activation.
 
 use maint_core::config::{DeclarativeConstraintRule, Policy};
-use serde::{Deserialize, Serialize};
+pub use maint_governance_core::PolicyEffect;
+use serde::Serialize;
 use std::collections::BTreeSet;
-
-/// 3-valued Kleene authorization algebra (`Deny` strictly dominates `Allow` and `Indeterminate`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum PolicyEffect {
-    Allow,
-    Deny,
-    Indeterminate,
-}
-
-impl PolicyEffect {
-    /// Compose two policy verdicts under Forbid-Overrides-Permit (monotonic fail-closed lattice).
-    #[must_use]
-    pub const fn combine_forbid_overrides(self, other: Self) -> Self {
-        match (self, other) {
-            (Self::Deny, _) | (_, Self::Deny) => Self::Deny,
-            (Self::Indeterminate, _) | (_, Self::Indeterminate) => Self::Indeterminate,
-            (Self::Allow, Self::Allow) => Self::Allow,
-        }
-    }
-
-    /// True ONLY when explicitly allowed (fail-closed: `Indeterminate` evaluates to deny).
-    #[must_use]
-    pub const fn is_explicit_allow(self) -> bool {
-        matches!(self, Self::Allow)
-    }
-}
 
 /// Static conflict or shadowing diagnostic discovered prior to policy activation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

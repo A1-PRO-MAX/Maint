@@ -16,6 +16,7 @@ pub enum DatasetFormat {
     LkgSnapshotRing,
     ArchiveVault,
     BackupDir,
+    ColumnarFramed,
 }
 
 /// Root directory anchor for a governed dataset (`<out_dir>` vs `<main_dir>`).

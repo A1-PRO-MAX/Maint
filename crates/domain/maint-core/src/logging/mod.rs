@@ -1006,6 +1006,23 @@ pub fn append_rotating_component_lines<'a, I>(
     drop(guard);
 }
 
+/// Append a redacted JSONL + aligned text event guarded by the active platform's [`LockPort`].
+pub fn write_maint_event(ev: MaintEvent<'_>) -> Result<()> {
+    write_maint_event_meta(ev, MaintEventMeta::default())
+}
+
+/// Append a causal-enriched structured JSONL + aligned text event and opt-in OS event log mirror
+/// routed purely through [`crate::pal::platform_ports()`].
+pub fn write_maint_event_meta(ev: MaintEvent<'_>, meta: MaintEventMeta<'_>) -> Result<()> {
+    let cfg = crate::cached_logging_policy(ev.main_dir);
+    let ports = crate::pal::platform_ports();
+    write_maint_event_meta_with_cfg(ev, meta, &cfg, ports.lock, ports.privilege.is_elevated())?;
+    if cfg.win_event_log.enabled {
+        ports.profile.mirror_os_event_log(&cfg.win_event_log, &ev);
+    }
+    Ok(())
+}
+
 pub fn append_raw(path: &Path, bytes: &[u8]) -> Result<()> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()

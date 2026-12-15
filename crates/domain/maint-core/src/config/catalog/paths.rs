@@ -655,7 +655,8 @@ impl<'a> RepoPaths<'a> {
 
     #[must_use]
     pub fn dist_bundle_dir(self, ver: SemVer3) -> PathBuf {
-        self.dist_dir().join(format!("maint-v{ver}-win64"))
+        let triple = crate::pal::platform_ports().profile.target_bundle_triple();
+        self.dist_dir().join(format!("maint-v{ver}-{triple}"))
     }
 
     #[must_use]

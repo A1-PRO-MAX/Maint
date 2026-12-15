@@ -1192,7 +1192,8 @@ impl NetworkConfig {
             return std::path::PathBuf::from(super::expand_env_vars(root_raw))
                 .join(super::catalog::DIR_SETUP);
         }
-        std::path::PathBuf::from(super::expand_env_vars(super::catalog::DEFAULT_NETWORK_ROOT))
+        let default_root = super::catalog::default_network_root_expr();
+        std::path::PathBuf::from(super::expand_env_vars(default_root))
             .join(super::catalog::DIR_SETUP)
     }
 

@@ -13,6 +13,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
+/// Open [`maint_core::PlatformIdentity`] for native Win32 hosts.
+pub const WIN32_PLATFORM_IDENTITY: maint_core::PlatformIdentity = maint_core::PlatformIdentity {
+    id: "win32-native",
+    family: "windows",
+    is_native: true,
+    path_style: maint_core::PathStyle::WINDOWS,
+    exe_suffix: ".exe",
+};
+
 /// Concrete Win32 kernel filesystem & subprocess port registered at daemon/CLI startup.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Win32KernelProbePort;
@@ -94,6 +103,21 @@ impl maint_core::DaemonControlPort for Win32DaemonControlPort {
         let _ = crate::daemon_rt::signal_daemons_reload(&maint_core::Policy::default());
         maint_core::PortOutcome::Ok(())
     }
+
+    fn signal_wake(&self, wake_target: &str) -> maint_core::PortOutcome<bool> {
+        let primary = if wake_target.trim().is_empty() {
+            maint_core::config::NetworkProfileCfg::default()
+                .resolved_user_wake_event()
+                .to_owned()
+        } else {
+            wake_target.trim().to_owned()
+        };
+        let ok = crate::sync::NamedEvent::signal_existing(&primary)
+            || crate::sync::NamedEvent::signal_existing(
+                maint_core::config::catalog::EVENT_USER_WAKE_FALLBACK,
+            );
+        maint_core::PortOutcome::Ok(ok)
+    }
 }
 
 impl maint_core::HostPathsPort for Win32HostPathsPort {
@@ -104,6 +128,141 @@ impl maint_core::HostPathsPort for Win32HostPathsPort {
             return PathBuf::from(local).join("Maint");
         }
         PathBuf::from(crate::cached_system_root()).join("Maintenance")
+    }
+
+    fn default_system_root(&self) -> String {
+        std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_owned())
+    }
+
+    fn user_dirs(&self) -> maint_core::HostUserDirs {
+        let home = std::env::var("USERPROFILE")
+            .ok()
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| crate::resolve_known_folder_path(crate::WinKnownFolder::Profile))
+            .unwrap_or_default();
+        let config_dir = std::env::var("APPDATA")
+            .ok()
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| crate::resolve_known_folder_path(crate::WinKnownFolder::RoamingAppData))
+            .unwrap_or_else(|| home.join("AppData").join("Roaming"));
+        let data_dir = std::env::var("LOCALAPPDATA")
+            .ok()
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| crate::resolve_known_folder_path(crate::WinKnownFolder::LocalAppData))
+            .unwrap_or_else(|| home.join("AppData").join("Local"));
+        maint_core::HostUserDirs {
+            home,
+            config_dir,
+            cache_dir: data_dir.clone(),
+            data_dir,
+        }
+    }
+
+    fn resolve_anchor_table(&self) -> maint_core::HostAnchorTable {
+        let u = self.user_dirs();
+        let sys_drv = self.default_system_root();
+        let sys_root = std::env::var("SystemRoot")
+            .ok()
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| crate::resolve_known_folder_path(crate::WinKnownFolder::Windows))
+            .unwrap_or_else(|| PathBuf::from(format!(r"{sys_drv}\Windows")));
+        let sys_data = std::env::var("ProgramData")
+            .ok()
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| crate::resolve_known_folder_path(crate::WinKnownFolder::ProgramData))
+            .unwrap_or_else(|| PathBuf::from(format!(r"{sys_drv}\ProgramData")));
+        let mut table = maint_core::HostAnchorTable::new();
+        table.set(maint_core::SemanticAnchor::SystemRoot, sys_root);
+        table.set(maint_core::SemanticAnchor::SystemData, sys_data);
+        table.set(maint_core::SemanticAnchor::SystemTemp, std::env::temp_dir());
+        table.set(maint_core::SemanticAnchor::UserHome, u.home);
+        table.set(maint_core::SemanticAnchor::UserConfig, u.config_dir);
+        table.set(maint_core::SemanticAnchor::UserData, u.data_dir);
+        table.set(maint_core::SemanticAnchor::UserCache, u.cache_dir);
+        table
+    }
+}
+
+/// Concrete Win32 platform profile metadata port supplying OS-specific path templates & guards.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Win32PlatformProfilePort;
+
+impl maint_core::PlatformProfilePort for Win32PlatformProfilePort {
+    fn default_out_dir_expr(&self) -> &'static str {
+        crate::constants::WIN32_DEFAULT_OUT_DIR
+    }
+    fn default_network_root_expr(&self) -> &'static str {
+        crate::constants::WIN32_DEFAULT_NETWORK_ROOT
+    }
+    fn default_ipc_endpoint(&self) -> &'static str {
+        crate::constants::WIN32_DEFAULT_DIGEST_PIPE_NAME
+    }
+    fn target_bundle_triple(&self) -> &'static str {
+        "win64"
+    }
+    fn default_protected_user_prefixes(&self) -> &'static [&'static str] {
+        crate::constants::WIN32_DEFAULT_PROTECTED_USER_PREFIXES
+    }
+    fn shallow_system_roots(&self) -> &'static [&'static str] {
+        crate::constants::WIN32_SHALLOW_SYSTEM_ROOTS
+    }
+    fn protected_process_stems(&self) -> &'static [&'static str] {
+        crate::constants::WIN32_WS_TRIM_PROTECTED_NAMES
+    }
+    fn compression_blocked_substrings(&self) -> &'static [&'static str] {
+        crate::constants::WIN32_AUTOGC_LZX_BLOCKED_SUBSTRS
+    }
+    fn usn_noise_substrings(&self) -> &'static [&'static str] {
+        crate::constants::WIN32_USN_NOISE_SUBSTRINGS
+    }
+    fn elevated_temp_paths(&self) -> &'static [&'static str] {
+        crate::constants::WIN32_ELEVATED_TEMP_PATHS
+    }
+    fn elevated_update_paths(&self) -> &'static [&'static str] {
+        crate::constants::WIN32_ELEVATED_UPDATE_PATHS
+    }
+    fn elevated_gpu_cache_paths(&self) -> &'static [&'static str] {
+        crate::constants::WIN32_ELEVATED_NVIDIA_PATHS
+    }
+    fn browser_policy_registry_keys(&self) -> &'static [&'static str] {
+        crate::constants::WIN32_BROWSER_POLICY_KEYS
+    }
+    fn default_blindspot_skip_names(&self) -> &'static [&'static str] {
+        crate::constants::WIN32_BLINDSPOT_SKIP_NAMES
+    }
+    fn mirror_os_event_log(
+        &self,
+        cfg: &maint_core::config::WinEventLogCfg,
+        ev: &maint_core::logging::MaintEvent<'_>,
+    ) {
+        crate::win_event_log::maybe_emit_win_event(
+            cfg,
+            ev.component,
+            ev.event,
+            ev.level,
+            ev.op_id,
+            ev.message,
+        );
+    }
+}
+
+/// Concrete Win32 built-in rule catalog port (populated in Phase 5 when clean_catalog rules move into maint-win32).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Win32RuleCatalogPort;
+
+impl maint_core::PlatformRuleCatalogPort for Win32RuleCatalogPort {
+    fn is_supported(&self) -> bool {
+        false
     }
 }
 
@@ -204,6 +363,152 @@ impl maint_core::HostTelemetryPort for Win32HostTelemetryPort {
         let (_, up_sec, _) = crate::query_os_boot_and_uptime();
         maint_core::PortOutcome::Ok(up_sec.max(0.0) as u64)
     }
+
+    fn query_host_hardware_quick(&self) -> maint_core::PortOutcome<maint_core::HostHardwareQuick> {
+        let cpu = crate::query_cpu_hardware_info();
+        let cpu_busy_pct = crate::query_cpu_perf_nt().map_or(0.0, |cur| {
+            static LAST_NT_CPU: std::sync::OnceLock<std::sync::Mutex<Option<(u64, i64)>>> =
+                std::sync::OnceLock::new();
+            let cell = LAST_NT_CPU.get_or_init(|| std::sync::Mutex::new(None));
+            let mut guard = cell.lock().ok();
+            let prev = guard.as_ref().and_then(|g| **g);
+            if let Some(ref mut slot) = guard {
+                **slot = Some((cur.ts_100ns, cur.idle_100ns));
+            }
+            match prev {
+                Some((pts, pidle)) if cur.ts_100ns > pts && cur.idle_100ns >= pidle => {
+                    let dt = (cur.ts_100ns - pts) as f64;
+                    let didle = (cur.idle_100ns - pidle) as f64;
+                    ((dt - didle) * 100.0 / dt).clamp(0.0, 100.0)
+                }
+                _ => 0.0,
+            }
+        });
+        let (_, up_sec, _) = crate::query_os_boot_and_uptime();
+        let temp_celsius = crate::query_max_nvme_temp_c_cached(60.0).map(|t| t as f64);
+        let system = read_win32_system_identity();
+        let network_interfaces = crate::query_active_adapters()
+            .into_iter()
+            .take(32)
+            .map(|a| maint_core::NetworkInterfaceSummary {
+                name: a.name,
+                state: "up".to_owned(),
+                mac: None,
+                speed_mbps: (a.speed_mbps > 0).then_some(a.speed_mbps),
+                rx_bytes: None,
+                tx_bytes: None,
+                is_virtual: None,
+            })
+            .collect();
+        let accelerators = read_win32_accelerators();
+        maint_core::PortOutcome::Ok(maint_core::HostHardwareQuick {
+            cpu_model: cpu.name,
+            logical_cores: cpu.logical_procs,
+            physical_cores: cpu.cores,
+            cpu_arch: Some(std::env::consts::ARCH.to_owned()),
+            cpu_mhz: (cpu.max_mhz > 0).then(|| f64::from(cpu.max_mhz)),
+            numa_nodes: None,
+            load_avg_1m: 0.0,
+            load_avg_5m: 0.0,
+            load_avg_15m: 0.0,
+            cpu_busy_pct,
+            temp_celsius,
+            net_rx_bytes: 0,
+            net_tx_bytes: 0,
+            uptime_secs: up_sec.max(0.0) as u64,
+            system,
+            block_devices: Vec::new(),
+            network_interfaces,
+            accelerators,
+        })
+    }
+}
+
+fn read_win32_reg_opt(key: &winreg::RegKey, val_name: &str) -> Option<String> {
+    key.get_value::<String, _>(val_name)
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+}
+
+fn read_win32_system_identity() -> Option<maint_core::SystemBoardIdentity> {
+    let hklm = winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE);
+    let key = hklm
+        .open_subkey_with_flags(
+            crate::constants::REG_SYSTEM_BIOS_SUBKEY,
+            winreg::enums::KEY_READ,
+        )
+        .ok()?;
+    let vendor = read_win32_reg_opt(&key, "SystemManufacturer");
+    let product_name = read_win32_reg_opt(&key, "SystemProductName");
+    let bios_version = read_win32_reg_opt(&key, "BIOSVersion");
+    if vendor.is_none() && product_name.is_none() && bios_version.is_none() {
+        return None;
+    }
+    Some(maint_core::SystemBoardIdentity {
+        vendor,
+        product_name,
+        bios_version,
+        arch: Some(std::env::consts::ARCH.to_owned()),
+    })
+}
+
+fn read_win32_accelerators() -> Vec<maint_core::AcceleratorOrPciSummary> {
+    #[cfg(feature = "win32-admin-com")]
+    {
+        crate::dxgi_gpu::query_video_adapters_fast()
+            .into_iter()
+            .take(16)
+            .enumerate()
+            .map(|(idx, gpu)| maint_core::AcceleratorOrPciSummary {
+                slot: format!("dxgi:{idx}"),
+                class_code: None,
+                vendor_id: None,
+                device_id: None,
+                driver: (!gpu.driver.trim().is_empty()).then(|| gpu.driver.trim().to_owned()),
+                name: (!gpu.name.trim().is_empty()).then(|| gpu.name.trim().to_owned()),
+                memory_mb: (gpu.vram_mb > 0).then_some(gpu.vram_mb),
+            })
+            .collect()
+    }
+    #[cfg(not(feature = "win32-admin-com"))]
+    {
+        let mut out = Vec::new();
+        let hklm = winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE);
+        let Ok(cls) = hklm.open_subkey_with_flags(
+            crate::constants::REG_DISPLAY_CLASS_SUBKEY,
+            winreg::enums::KEY_READ,
+        ) else {
+            return out;
+        };
+        for sub in cls.enum_keys().flatten().take(16) {
+            if !sub.chars().all(|c| c.is_ascii_digit()) {
+                continue;
+            }
+            let Ok(k) = cls.open_subkey_with_flags(&sub, winreg::enums::KEY_READ) else {
+                continue;
+            };
+            let Some(name) = read_win32_reg_opt(&k, "DriverDesc") else {
+                continue;
+            };
+            let driver = read_win32_reg_opt(&k, "DriverVersion");
+            let memory_mb = k
+                .get_value::<u64, _>("HardwareInformation.qwMemorySize")
+                .ok()
+                .filter(|&b| b > 0)
+                .map(|b| b / (1024 * 1024));
+            out.push(maint_core::AcceleratorOrPciSummary {
+                slot: format!("display:{sub}"),
+                class_code: None,
+                vendor_id: None,
+                device_id: None,
+                driver,
+                name: Some(name),
+                memory_mb,
+            });
+        }
+        out
+    }
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -249,7 +554,7 @@ impl maint_core::NetworkProbeAndConfigPort for Win32NetworkProbePort {
             Some(m) => maint_core::PortOutcome::Ok(m),
             None => maint_core::PortOutcome::Unsupported(maint_core::CapabilityUnavailable {
                 capability: "network.timezone_bias",
-                platform_id: maint_core::PlatformIdentity::WIN32_NATIVE.id,
+                platform_id: WIN32_PLATFORM_IDENTITY.id,
                 reason: "Win32 timezone bias query returned unavailable".to_owned(),
             }),
         }
@@ -318,6 +623,26 @@ impl maint_core::HttpClientPort for Win32HttpClientPort {
             body: resp.body,
         })
     }
+
+    fn stream_get(
+        &self,
+        url: &str,
+        extra_headers: Option<&str>,
+        timeout_ms: i32,
+        policy: &maint_core::config::HttpClientPolicyCfg,
+        stop: &std::sync::atomic::AtomicBool,
+        on_chunk: &mut dyn FnMut(&[u8]) -> std::io::Result<bool>,
+    ) -> maint_core::Result<u32> {
+        crate::network_win::winhttp_stream_get(
+            url,
+            None,
+            extra_headers,
+            timeout_ms,
+            policy,
+            stop,
+            on_chunk,
+        )
+    }
 }
 
 impl maint_core::PrivilegePort for Win32PrivilegePort {
@@ -338,6 +663,8 @@ static WIN32_ENTROPY_PORT: Win32EntropyPort = Win32EntropyPort;
 static WIN32_IPC_BUS_PORT: Win32IpcBusListenerPort = Win32IpcBusListenerPort;
 static WIN32_DAEMON_CONTROL_PORT: Win32DaemonControlPort = Win32DaemonControlPort;
 static WIN32_HOST_PATHS_PORT: Win32HostPathsPort = Win32HostPathsPort;
+static WIN32_PROFILE_PORT: Win32PlatformProfilePort = Win32PlatformProfilePort;
+static WIN32_RULE_CATALOG_PORT: Win32RuleCatalogPort = Win32RuleCatalogPort;
 static WIN32_PROCESS_SPAWN_PORT: Win32ProcessSpawnPort = Win32ProcessSpawnPort;
 static WIN32_FS_VOLUME_PORT: Win32FsVolumePort = Win32FsVolumePort;
 static WIN32_FS_OPT_PORT: Win32FsOptimizationPort = Win32FsOptimizationPort;
@@ -350,7 +677,7 @@ static WIN32_TASK_ELEVATION_PORT: Win32TaskAndElevationPort = Win32TaskAndElevat
 pub fn init_win32_pal_ports() {
     maint_core::register_platform_ports(maint_core::PlatformPorts {
         backend: maint_core::PalBackendKind::Win32Native,
-        identity: maint_core::PlatformIdentity::WIN32_NATIVE,
+        identity: WIN32_PLATFORM_IDENTITY,
         clock: &SYSTEM_CLOCK_PORT,
         fs: &WIN32_KERNEL_FS_PORT,
         kernel: &WIN32_KERNEL_PROBE_PORT,
@@ -361,6 +688,8 @@ pub fn init_win32_pal_ports() {
         ipc_bus: &WIN32_IPC_BUS_PORT,
         daemon_control: &WIN32_DAEMON_CONTROL_PORT,
         host_paths: &WIN32_HOST_PATHS_PORT,
+        profile: &WIN32_PROFILE_PORT,
+        rule_catalog: &WIN32_RULE_CATALOG_PORT,
         process_spawn: &WIN32_PROCESS_SPAWN_PORT,
         fs_volume: &WIN32_FS_VOLUME_PORT,
         fs_optimization: &WIN32_FS_OPT_PORT,
@@ -368,6 +697,7 @@ pub fn init_win32_pal_ports() {
         process_control: &WIN32_PROCESS_CONTROL_PORT,
         network_probe: &WIN32_NETWORK_PROBE_PORT,
         task_elevation: &WIN32_TASK_ELEVATION_PORT,
+        ..maint_core::default_std_platform_ports()
     });
 }
 
@@ -469,6 +799,12 @@ impl KernelPathProbePort for Win32KernelProbePort {
 
     fn decode_cli_bytes(&self, bytes: &[u8]) -> String {
         decode_win_cli_bytes(bytes)
+    }
+
+    fn query_self_process_resources(
+        &self,
+    ) -> maint_core::platform_dto::SelfProcessResourceSnapshot {
+        crate::query_self_process_resources()
     }
 
     fn run_command_capture_bounded(

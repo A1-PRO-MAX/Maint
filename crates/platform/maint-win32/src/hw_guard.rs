@@ -7,7 +7,7 @@ use std::os::windows::io::AsRawHandle;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{OnceLock, RwLock};
 use std::time::{Duration, Instant};
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_IO_PRIORITY_HINT_INFO, FILE_SHARE_READ,
     FILE_SHARE_WRITE, FileIoPriorityHintInfo, IoPriorityHintVeryLow, OPEN_EXISTING,
@@ -188,18 +188,7 @@ pub fn apply_file_very_low_io_priority(file: &std::fs::File) -> bool {
     apply_handle_very_low_io_priority(file.as_raw_handle() as HANDLE)
 }
 
-struct OwnedProcHandle(HANDLE);
-
-impl Drop for OwnedProcHandle {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            // SAFETY: closes handle opened via `OpenProcess`.
-            unsafe {
-                let _ = CloseHandle(self.0);
-            }
-        }
-    }
-}
+use crate::handles::OwnedWinHandle as OwnedProcHandle;
 
 /// Toggle Windows 11 Efficiency Mode (EcoQoS + `MEMORY_PRIORITY_LOW`) for an external background PID.
 /// Returns `false` cleanly on protected/elevated processes without requesting elevated privileges.
@@ -380,10 +369,7 @@ pub fn probe_nvme_smart_ioctl_by_drive(drive_idx: u32) -> Option<NvmeSmartHealth
             std::ptr::null_mut(),
         ) != 0
     };
-    // SAFETY: closes handle opened above.
-    unsafe {
-        let _ = CloseHandle(h);
-    }
+    crate::handles::close_raw_handle(h);
     if !ok {
         return None;
     }
@@ -462,10 +448,7 @@ pub fn probe_nvme_temp_ioctl() -> Option<i64> {
                 std::ptr::null_mut(),
             )
         };
-        // SAFETY: closes valid handle opened above.
-        unsafe {
-            let _ = CloseHandle(h);
-        }
+        crate::handles::close_raw_handle(h);
         if ok == 0 || (ret as usize) < 40 {
             continue;
         }

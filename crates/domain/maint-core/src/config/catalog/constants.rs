@@ -185,31 +185,31 @@ pub const REL_DOCS_DIR: &str = DIR_DOCS;
 pub const REL_LIB_DIR: &str = DIR_LIB;
 pub const REL_RELEASES_DIR: &str = DIR_RELEASES;
 pub const REL_BACKUP_ROOT: &str = DIR_BACKUP;
-pub const REL_LAST_GOOD_BACKUP: &str = r".deploy-backup\last-good";
-pub const REL_PURGATORY_BACKUP: &str = r".deploy-backup\purgatory";
-pub const REL_DEPLOY_GENERATIONS_DIR: &str = r".deploy-backup\generations";
+pub const REL_LAST_GOOD_BACKUP: &str = ".deploy-backup/last-good";
+pub const REL_PURGATORY_BACKUP: &str = ".deploy-backup/purgatory";
+pub const REL_DEPLOY_GENERATIONS_DIR: &str = ".deploy-backup/generations";
 pub const FILE_ROLLBACK_META_JSON: &str = "snapshot-meta.json";
 pub const FILE_AGENT_CATALOG_DEF_EXT: &str = ".sha256";
 
-pub const REL_BUILD_MANIFEST: &str = r"bin\maint-build-manifest.json";
-pub const REL_POLICY_JSON: &str = r"config\policy.json";
-pub const REL_POLICY_LOCAL_JSON: &str = r"config\policy.local.json";
-pub const REL_NETWORK_JSON: &str = r"config\network.json";
-pub const REL_NETWORK_LOCAL_JSON: &str = r"config\network.local.json";
-pub const REL_CATALOG_OVERRIDES_LOCAL_JSON: &str = r"config\catalog-overrides.local.json";
-pub const REL_LOGGING_POLICY_JSON: &str = r"config\logging-policy.json";
-pub const REL_LOGGING_POLICY_LOCAL_JSON: &str = r"config\logging-policy.local.json";
-pub const REL_GOVERNANCE_MATRIX_JSON: &str = r"config\governance-matrix.json";
-pub const REL_ELEVATION_REGISTRY_JSON: &str = r"config\elevation-registry.json";
-pub const REL_NETWORK_STACKS_JSON: &str = r"config\network-stacks.json";
-pub const REL_NETWORK_STACKS_LOCAL_JSON: &str = r"config\network-stacks.local.json";
-pub const REL_CONTRACT_DOC: &str = r"docs\agent-telemetry-contract.md";
-pub const REL_BRIDGE_SYNC_LAST_LOG: &str = r"logs\memory-bridge-sync-last.log";
-pub const REL_BRIDGE_SYNC_LATEST_JSON: &str = r"analytics\sessions\memory-bridge-sync-latest.json";
-pub const REL_PORTS_JSON: &str = r"config\ports.json";
-pub const REL_ARCHIVE_DNS_DOH_CONFIG: &str = r"archive\dns-doh-config.json";
-pub const REL_ARCHIVE_DNS_HEALTH: &str = r"archive\dns-health.json";
-pub const REL_MAINT_EVENTS_JSONL: &str = r"logs\maintenance.jsonl";
+pub const REL_BUILD_MANIFEST: &str = "bin/maint-build-manifest.json";
+pub const REL_POLICY_JSON: &str = "config/policy.json";
+pub const REL_POLICY_LOCAL_JSON: &str = "config/policy.local.json";
+pub const REL_NETWORK_JSON: &str = "config/network.json";
+pub const REL_NETWORK_LOCAL_JSON: &str = "config/network.local.json";
+pub const REL_CATALOG_OVERRIDES_LOCAL_JSON: &str = "config/catalog-overrides.local.json";
+pub const REL_LOGGING_POLICY_JSON: &str = "config/logging-policy.json";
+pub const REL_LOGGING_POLICY_LOCAL_JSON: &str = "config/logging-policy.local.json";
+pub const REL_GOVERNANCE_MATRIX_JSON: &str = "config/governance-matrix.json";
+pub const REL_ELEVATION_REGISTRY_JSON: &str = "config/elevation-registry.json";
+pub const REL_NETWORK_STACKS_JSON: &str = "config/network-stacks.json";
+pub const REL_NETWORK_STACKS_LOCAL_JSON: &str = "config/network-stacks.local.json";
+pub const REL_CONTRACT_DOC: &str = "docs/agent-telemetry-contract.md";
+pub const REL_BRIDGE_SYNC_LAST_LOG: &str = "logs/memory-bridge-sync-last.log";
+pub const REL_BRIDGE_SYNC_LATEST_JSON: &str = "analytics/sessions/memory-bridge-sync-latest.json";
+pub const REL_PORTS_JSON: &str = "config/ports.json";
+pub const REL_ARCHIVE_DNS_DOH_CONFIG: &str = "archive/dns-doh-config.json";
+pub const REL_ARCHIVE_DNS_HEALTH: &str = "archive/dns-health.json";
+pub const REL_MAINT_EVENTS_JSONL: &str = "logs/maintenance.jsonl";
 pub const EXE_GIT: &str = "git.exe";
 pub const EXE_GIT_LFS: &str = "git-lfs.exe";
 pub const EXE_GIT_REMOTE_HTTPS: &str = "git-remote-https.exe";
@@ -234,7 +234,7 @@ pub const STEM_MAINTD_SYS: &str = "maintd-sys";
 pub const ENV_MAINT_HOME: &str = "MAINT_HOME";
 pub const ENV_MAINT_ACTIVE_CONVERSATION_ID: &str = "MAINT_ACTIVE_CONVERSATION_ID";
 pub const ENV_MEMORY_BRIDGE_PROJECTS_DIR: &str = "MAINT_MEMORY_BRIDGE_PROJECTS_DIR";
-pub const REL_CATALOG_OVERRIDES_JSON: &str = r"config\catalog-overrides.json";
+pub const REL_CATALOG_OVERRIDES_JSON: &str = "config/catalog-overrides.json";
 pub const DEFAULT_GITHUB_API_BASE: &str = "https://api.github.com/repos";
 pub const DEFAULT_GITHUB_WEB_BASE: &str = "https://github.com/";
 pub const OPEN_BUS_SERVER_NAME: &str = "Maint-OpenBus";
@@ -271,18 +271,14 @@ pub const DEFAULT_USN_SYSTEM_CHURN_BYTES: i64 = 32 * 1024 * 1024;
 pub const DEFAULT_USN_DEV_CHURN_BYTES: i64 = 64 * 1024 * 1024;
 pub const DEFAULT_ZONE_TTL_HOURS: f64 = 12.0;
 pub const DEFAULT_EMERGENCY_CACHE_FLOOR_H: f64 = 120.0 / 3600.0;
-/// Generic cross-ecosystem path substrings never targeted by WOF LZX bulk compression.
+/// Generic cross-ecosystem path substrings never targeted by transparent bulk compression.
 pub const DEFAULT_AUTOGC_LZX_BLOCKED_SUBSTRS: &[&str] = &[
-    r":\windows\",
-    r":\programdata\package cache",
-    r":\program files",
-    r"\appdata\local\packages\",
-    r"\node_modules\",
-    r"\.git\",
-    r"\.cargo\bin\",
-    r"\cargo\bin\",
-    r"\.rustup\toolchains\",
-    r"\rustup\toolchains\",
+    "/node_modules/",
+    "/.git/",
+    "/.cargo/bin/",
+    "/cargo/bin/",
+    "/.rustup/toolchains/",
+    "/rustup/toolchains/",
 ];
 /// Disallowed shell/scripting hosts blocked in custom measure specs & third-party task/companion registrations (SSOT).
 pub const DISALLOWED_SHELL_EXECUTABLES: &[&str] = &[
@@ -357,15 +353,32 @@ pub const TASK_PATH_DOH_GUARD: &str = r"\Maint-DohGuard";
 pub const TASK_PATH_PROXY_SUPERVISOR: &str = r"\Maint-NetworkSupervisor";
 pub const TASK_PATH_WEEKLY_DIGEST: &str = r"\Maint-WeeklyDigest";
 
-pub const DEFAULT_OUT_DIR: &str = r"%LOCALAPPDATA%\Maint";
-pub const DEFAULT_NETWORK_ROOT: &str = r"%LOCALAPPDATA%\Maint\network";
-pub const DEFAULT_DIGEST_PIPE_NAME: &str = r"\\.\pipe\MaintTelemetryV1";
+pub const DEFAULT_OUT_DIR: &str = "$HOME/.local/share/maint";
+pub const DEFAULT_NETWORK_ROOT: &str = "$HOME/.local/share/maint/network";
+pub const DEFAULT_DIGEST_PIPE_NAME: &str = "unix:///tmp/maint-telemetry-v1.sock";
 pub const DEFAULT_DIGEST_SSE_BIND: &str = "127.0.0.1";
 pub const DEFAULT_DIGEST_SSE_PORT: u16 = 34020;
 pub const DEFAULT_OTLP_ENDPOINT: &str = "http://127.0.0.1:4318/v1/metrics";
 
-pub const REG_POLICY_CHROME: &str = r"SOFTWARE\Policies\Google\Chrome";
-pub const REG_POLICY_EDGE: &str = r"SOFTWARE\Policies\Microsoft\Edge";
+/// Resolve the active platform's default output directory expression via [`crate::pal::PlatformProfilePort`].
+#[must_use]
+pub fn default_out_dir_expr() -> &'static str {
+    crate::pal::platform_ports().profile.default_out_dir_expr()
+}
+
+/// Resolve the active platform's default network root expression via [`crate::pal::PlatformProfilePort`].
+#[must_use]
+pub fn default_network_root_expr() -> &'static str {
+    crate::pal::platform_ports()
+        .profile
+        .default_network_root_expr()
+}
+
+/// Resolve the active platform's default telemetry IPC endpoint via [`crate::pal::PlatformProfilePort`].
+#[must_use]
+pub fn default_digest_ipc_endpoint() -> &'static str {
+    crate::pal::platform_ports().profile.default_ipc_endpoint()
+}
 pub const DEFAULT_UNCOMPRESSED_LOG_WARN_DAYS: i64 = 3;
 pub const DEFAULT_HTTP_PROBE_TIMEOUT_MS: i32 = 2_000;
 pub const DEFAULT_HTTP_UNLOAD_TIMEOUT_MS: i32 = 2_500;
@@ -432,16 +445,16 @@ pub const RULE_SESSION_BRAIN_SCRATCH: &str = "session.brain_scratch";
 pub const RULE_SESSION_ORPHAN_WAL: &str = "session.orphan_wal";
 pub const RULE_SESSION_SUBAGENT_COLD: &str = "session.subagent_cold";
 pub const RULE_GATEWAY_REQUEST_ARCHIVE_PRUNE: &str = "gateway.request_archive_prune";
-pub const REL_DEPLOYMENT_LEDGER: &str = r"releases\deployments.jsonl";
-pub const REL_DEPLOYMENTS_README: &str = r"releases\README.md";
+pub const REL_DEPLOYMENT_LEDGER: &str = "releases/deployments.jsonl";
+pub const REL_DEPLOYMENTS_README: &str = "releases/README.md";
 
-pub const REL_DEPLOY_AUDIT_LOG: &str = r"logs\deploy-audit.jsonl";
-pub const REL_AUTOGC_ACTIVE_LOCK: &str = r"logs\autogc-active.json";
-pub const REL_DAEMON_SYS_STATE: &str = r"state\daemon-sys-state.json";
-pub const REL_DAEMON_USER_STATE: &str = r"state\daemon-user-state.json";
-pub const REL_CASCADE_PROXY_STATE: &str = r"state\cascade-proxy-state.json";
-pub const REL_ENV_TZ_BASELINE: &str = r"state\env-tz-baseline.json";
-pub const REL_TZ_SYNC_REQUEST: &str = r"state\tz-sync-request.json";
+pub const REL_DEPLOY_AUDIT_LOG: &str = "logs/deploy-audit.jsonl";
+pub const REL_AUTOGC_ACTIVE_LOCK: &str = "logs/autogc-active.json";
+pub const REL_DAEMON_SYS_STATE: &str = "state/daemon-sys-state.json";
+pub const REL_DAEMON_USER_STATE: &str = "state/daemon-user-state.json";
+pub const REL_CASCADE_PROXY_STATE: &str = "state/cascade-proxy-state.json";
+pub const REL_ENV_TZ_BASELINE: &str = "state/env-tz-baseline.json";
+pub const REL_TZ_SYNC_REQUEST: &str = "state/tz-sync-request.json";
 
 pub const TEMP_STAGE_PREFIX: &str = "maint_prod_stage";
 pub const TEMP_UAC_SHADOW_PREFIX: &str = "maint_uac_shadow";
@@ -509,31 +522,9 @@ pub const TUN_ADAPTER_KEYWORDS: &[&str] = &[
     "accelerator",
 ];
 
-/// Base OS, virtualization, and maintenance processes never targeted by idle working-set trimming.
-pub const DEFAULT_WS_TRIM_PROTECTED_NAMES: &[&str] = &[
-    "system",
-    "idle",
-    "registry",
-    "smss",
-    "csrss",
-    "wininit",
-    "winlogon",
-    "services",
-    "lsass",
-    "svchost",
-    "dwm",
-    "memory compression",
-    "msmpeng",
-    "nissrv",
-    "securityhealthservice",
-    "audiodg",
-    "vmmem",
-    "vmmemwsl",
-    "maint",
-    "maint-dev",
-    "maintd-user",
-    "maintd-sys",
-];
+/// Base maintenance process stems never targeted by idle working-set trimming (OS-specific entries supplied by [`crate::pal::PlatformProfilePort`]).
+pub const DEFAULT_WS_TRIM_PROTECTED_NAMES: &[&str] =
+    &["maint", "maint-dev", "maintd-user", "maintd-sys"];
 
 /// Canonical Windows compiler, linker, and bundler process stems treated as active build workloads.
 pub const DEFAULT_BUILD_TOOL_NAMES: &[&str] = &[
@@ -573,14 +564,14 @@ pub const DEFAULT_LZX_EST_SAVINGS_RATIO: f64 = 0.65;
 
 /// Canonical cache-leaf relative subdirectories probed inside dormant application trees.
 pub const DEFAULT_SAFE_PROGRAM_CACHE_SUBDIRS: &[&str] = &[
-    r"Cache\Cache_Data",
+    "Cache/Cache_Data",
     "Code Cache",
     "GPUCache",
     "DawnGraphiteCache",
     "CachedData",
     "cache",
     "logs",
-    r"Crashpad\reports",
+    "Crashpad/reports",
 ];
 
 /// Return `true` when the leaf directory segment is a known safe/regenerable cache or derived artifact leaf.
@@ -615,21 +606,6 @@ pub fn is_safe_cache_leaf_segment(rel_path: &str) -> bool {
     SAFE_LEAVES.iter().any(|s| leaf.eq_ignore_ascii_case(s))
 }
 
-pub const DEFAULT_ELEVATED_TEMP_PATHS: &[&str] = &[
-    r"%SystemRoot%\Temp",
-    r"%SystemRoot%\Minidump",
-    r"%SystemRoot%\LiveKernelReports",
-];
-pub const DEFAULT_ELEVATED_UPDATE_PATHS: &[&str] = &[
-    r"%SystemRoot%\SoftwareDistribution\Download",
-    r"%SystemRoot%\ServiceProfiles\NetworkService\AppData\Local\Microsoft\Windows\DeliveryOptimization\Cache",
-];
-pub const DEFAULT_ELEVATED_NVIDIA_PATHS: &[&str] = &[
-    r"%LOCALAPPDATA%\NVIDIA\DXCache",
-    r"%APPDATA%\NVIDIA\ComputeCache",
-    r"%LOCALAPPDATA%\NVIDIA Corporation\NV_Cache",
-];
-
 pub const DEFAULT_COMPANION_SYNC_MUTEX_PREFIX: &str = r"Local\MaintCompanionSync_";
 pub const DEFAULT_COMPANION_SYNC_MUTEX_WAIT_MS: u32 = 15_000;
 pub const DEFAULT_COMPANION_PROBE_TIMEOUT_MS: u64 = 3_000;
@@ -647,14 +623,6 @@ pub const DEFAULT_DAEMON_MIN_WAIT_MS: u32 = 500;
 pub const DEFAULT_DAEMON_COMPANION_DOWN_WAIT_MS: u32 = 2_500;
 pub const DEFAULT_DAEMON_BOOT_SPIKE_IV_SEC: u64 = 60;
 pub const DEFAULT_DAEMON_GOV_INTERVAL_SEC: u64 = 300;
-
-pub const SHALLOW_SYSTEM_ROOTS: &[&str] = &[
-    r"\windows",
-    r"\program files",
-    r"\program files (x86)",
-    r"\programdata",
-    r"\users",
-];
 
 pub const DEFAULT_DAEMON_BACKOFF_SEC: &[u64] = &[3, 6, 12, 24, 48, 60];
 pub const DEFAULT_SPARSE_PUNCH_MIN_MB: u64 = 64;

@@ -48,4 +48,19 @@ fn main() {
             .and_then(|c| c.as_array())
             .map_or(0, Vec::len)
     });
+
+    let ops = maint_protocol::OPERATION_REGISTRY;
+    runner.run_batched("operation_id_o1_dispatch_10k", 5, 30, 5, || {
+        let mut hits = 0usize;
+        for i in 0..10_000usize {
+            let desc = &ops[i % ops.len()];
+            if let Some(by_id) = maint_protocol::lookup_operation_by_id(desc.op_code) {
+                hits = hits.wrapping_add(by_id.op_code.as_u16() as usize);
+            }
+            if let Some(by_name) = maint_protocol::lookup_operation_by_name(desc.id) {
+                hits = hits.wrapping_add(by_name.op_code.as_u16() as usize);
+            }
+        }
+        hits
+    });
 }

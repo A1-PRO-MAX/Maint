@@ -50,6 +50,17 @@ pub struct OsMemoryQuick {
     pub pagefile_used_mb: u64,
 }
 
+/// OS-neutral self-process memory and kernel handle snapshot for steady-state leak & Private Bytes telemetry.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SelfProcessResourceSnapshot {
+    pub private_bytes: u64,
+    pub working_set_bytes: u64,
+    pub peak_working_set_bytes: u64,
+    pub page_fault_count: u64,
+    pub handle_count: u32,
+}
+
 /// OS-neutral listening TCP socket entry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -121,6 +132,190 @@ pub struct ProcessAliasSyncItem {
     pub source_exe: String,
     pub alias_exe: String,
     pub action: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// OS-neutral host firmware / board identity (populated from DMI/DT on POSIX or Registry on Win32).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SystemBoardIdentity {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vendor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub product_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bios_version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub arch: Option<String>,
+}
+
+/// OS-neutral block storage device descriptor (de-coupled from OS drive letters or `/dev/` paths).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct BlockDeviceSummary {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bus: Option<String>,
+    pub size_gb: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rotational: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub removable: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub temp_celsius: Option<f64>,
+}
+
+/// OS-neutral network interface descriptor with link state, MAC/speed, and traffic counters.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct NetworkInterfaceSummary {
+    pub name: String,
+    pub state: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mac: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub speed_mbps: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rx_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tx_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_virtual: Option<bool>,
+}
+
+/// OS-neutral PCI / GPU / accelerator descriptor.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AcceleratorOrPciSummary {
+    pub slot: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub class_code: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vendor_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub driver: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory_mb: Option<u64>,
+}
+
+/// OS-neutral fast CPU, load, thermal, network interface, and generalized hardware inventory snapshot.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct HostHardwareQuick {
+    pub cpu_model: String,
+    pub logical_cores: u32,
+    pub physical_cores: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu_arch: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu_mhz: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub numa_nodes: Option<u32>,
+    pub load_avg_1m: f64,
+    pub load_avg_5m: f64,
+    pub load_avg_15m: f64,
+    pub cpu_busy_pct: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub temp_celsius: Option<f64>,
+    pub net_rx_bytes: u64,
+    pub net_tx_bytes: u64,
+    pub uptime_secs: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub system: Option<SystemBoardIdentity>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub block_devices: Vec<BlockDeviceSummary>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub network_interfaces: Vec<NetworkInterfaceSummary>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub accelerators: Vec<AcceleratorOrPciSummary>,
+}
+
+/// Role-scoped workspace capability profile enforcing non-bypassable separation between
+/// production source authoring sessions and adversarial test/verification sessions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkspaceRoleScope {
+    #[default]
+    Full,
+    /// Production implementation session: `src/` writes allowed, test/formal-proof paths read-only.
+    ProdSrcOnly,
+    /// Independent test & verification session: test/formal-proof writes allowed, `src/` read-only.
+    TestsVerifyOnly,
+}
+
+impl WorkspaceRoleScope {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Full => "full",
+            Self::ProdSrcOnly => "prod_src_only",
+            Self::TestsVerifyOnly => "tests_verify_only",
+        }
+    }
+
+    #[must_use]
+    pub fn parse_cli(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "full" => Some(Self::Full),
+            "prod_src_only" | "prod-src-only" | "src" => Some(Self::ProdSrcOnly),
+            "tests_verify_only" | "tests-verify-only" | "tests" => Some(Self::TestsVerifyOnly),
+            _ => None,
+        }
+    }
+
+    /// Evaluate whether a normalized workspace-relative path may be mutated under this role.
+    /// Rejects path traversal (`..`), NUL/control bytes, and out-of-role targets fail-closed.
+    #[must_use]
+    pub fn allows_write_path(self, rel_or_abs_path: &str) -> bool {
+        if self == Self::Full {
+            return true;
+        }
+        let norm = rel_or_abs_path.replace('\\', "/");
+        if norm.is_empty() || norm.contains('\0') || norm.split('/').any(|seg| seg == "..") {
+            return false;
+        }
+        let lower = norm.to_ascii_lowercase();
+        let is_test_or_proof = lower.contains("/tests/")
+            || lower.starts_with("tests/")
+            || lower.ends_with("_test.rs")
+            || lower.contains("/benches/")
+            || lower.starts_with("benches/")
+            || lower.contains("/fuzz/")
+            || lower.starts_with("fuzz/")
+            || lower.contains("maint-formal-proofs")
+            || lower.contains("maint-testkit");
+        let is_prod_src = !is_test_or_proof
+            && (lower.contains("/src/") || lower.starts_with("src/") || lower.ends_with(".rs"));
+        match self {
+            Self::Full => true,
+            Self::ProdSrcOnly => is_prod_src && !is_test_or_proof,
+            Self::TestsVerifyOnly => is_test_or_proof,
+        }
+    }
+}
+
+/// Federated remote Maint peer node hardware telemetry snapshot returned via zero-SSH `/mcp`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct PeerNodeTelemetrySnapshot {
+    pub peer_id: String,
+    pub endpoint_url: String,
+    pub reachable: bool,
+    pub platform_id: String,
+    pub rtt_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory: Option<OsMemoryQuick>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hardware: Option<HostHardwareQuick>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub volumes: Vec<VolumeSpaceInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }

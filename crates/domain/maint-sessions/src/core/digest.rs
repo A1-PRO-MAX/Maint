@@ -17,8 +17,8 @@ use std::fs::File;
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 
-fn kind_header_ac() -> &'static maint_core::AcPatternMatcher<u8> {
-    static AC: OnceLock<maint_core::AcPatternMatcher<u8>> = OnceLock::new();
+fn kind_header_ac() -> Option<&'static maint_core::AcPatternMatcher<u8>> {
+    static AC: OnceLock<Option<maint_core::AcPatternMatcher<u8>>> = OnceLock::new();
     AC.get_or_init(|| {
         let items: &[(&str, u8)] = &[
             ("重构", 1 << 0),
@@ -63,15 +63,13 @@ fn kind_header_ac() -> &'static maint_core::AcPatternMatcher<u8> {
             ("decision", 1 << 4),
             ("strategy", 1 << 4),
         ];
-        // ALLOW_REASON: static `kind_header_ac` Aho-Corasick patterns built once in `OnceLock`.
-        #[allow(clippy::expect_used)]
         maint_core::AcPatternMatcher::build_ascii_ci(items.iter().copied())
-            .expect("static kind_header_ac")
     })
+    .as_ref()
 }
 
-fn kind_body_ac() -> &'static maint_core::AcPatternMatcher<u8> {
-    static AC: OnceLock<maint_core::AcPatternMatcher<u8>> = OnceLock::new();
+fn kind_body_ac() -> Option<&'static maint_core::AcPatternMatcher<u8>> {
+    static AC: OnceLock<Option<maint_core::AcPatternMatcher<u8>>> = OnceLock::new();
     AC.get_or_init(|| {
         let items: &[(&str, u8)] = &[
             ("build", 1 << 0),
@@ -82,11 +80,9 @@ fn kind_body_ac() -> &'static maint_core::AcPatternMatcher<u8> {
             ("修复", 1 << 1),
             ("resolved", 1 << 1),
         ];
-        // ALLOW_REASON: static `kind_body_ac` Aho-Corasick patterns built once in `OnceLock`.
-        #[allow(clippy::expect_used)]
         maint_core::AcPatternMatcher::build_ascii_ci(items.iter().copied())
-            .expect("static kind_body_ac")
     })
+    .as_ref()
 }
 
 #[derive(Debug, Clone)]
@@ -625,13 +621,15 @@ pub fn extract_engineering_artifacts(inp: &ExtractArtifactsInput<'_>) -> Enginee
     .collect();
 
     // Kind classification (single-pass ASCII-CI Aho-Corasick without allocating joined blobs)
-    let hdr_ac = kind_header_ac();
-    let mut kind_mask = hdr_ac.fold_overlapping(title.as_bytes(), 0u8, |acc, bit| acc | bit);
-    for h in headings.iter().take(6) {
-        kind_mask = hdr_ac.fold_overlapping(h.as_bytes(), kind_mask, |acc, bit| acc | bit);
-    }
-    for u in user_msgs.iter().take(2) {
-        kind_mask = hdr_ac.fold_overlapping(u.as_bytes(), kind_mask, |acc, bit| acc | bit);
+    let mut kind_mask = 0u8;
+    if let Some(hdr_ac) = kind_header_ac() {
+        kind_mask = hdr_ac.fold_overlapping(title.as_bytes(), kind_mask, |acc, bit| acc | bit);
+        for h in headings.iter().take(6) {
+            kind_mask = hdr_ac.fold_overlapping(h.as_bytes(), kind_mask, |acc, bit| acc | bit);
+        }
+        for u in user_msgs.iter().take(2) {
+            kind_mask = hdr_ac.fold_overlapping(u.as_bytes(), kind_mask, |acc, bit| acc | bit);
+        }
     }
     let kind_hint = if (kind_mask & (1 << 0)) != 0 {
         "architecture"
@@ -644,9 +642,10 @@ pub fn extract_engineering_artifacts(inp: &ExtractArtifactsInput<'_>) -> Enginee
     } else if (kind_mask & (1 << 4)) != 0 {
         "decision"
     } else {
-        let b_ac = kind_body_ac();
-        let body_mask = all_parts.iter().fold(0u8, |acc, part| {
-            b_ac.fold_overlapping(part.as_bytes(), acc, |m, bit| m | bit)
+        let body_mask = kind_body_ac().map_or(0u8, |b_ac| {
+            all_parts.iter().fold(0u8, |acc, part| {
+                b_ac.fold_overlapping(part.as_bytes(), acc, |m, bit| m | bit)
+            })
         });
         if (body_mask & 0b11) == 0b11 {
             "build_fix"

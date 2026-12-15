@@ -7,7 +7,7 @@ use windows_sys::Wdk::System::Threading::{
     NtQueryInformationProcess, ProcessCommandLineInformation,
 };
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_ACCESS_DENIED, GetLastError, HANDLE, STILL_ACTIVE, UNICODE_STRING,
+    ERROR_ACCESS_DENIED, GetLastError, HANDLE, STILL_ACTIVE, UNICODE_STRING,
 };
 use windows_sys::Win32::System::Threading::{
     GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
@@ -228,10 +228,7 @@ pub fn query_pid_exe_path(pid: u32) -> Option<String> {
     }
     let mut path_buf = [0u16; 1024];
     let res = query_exe_path_from_handle(h, &mut path_buf);
-    // SAFETY: handle opened above is always closed before return.
-    unsafe {
-        let _ = CloseHandle(h);
-    }
+    crate::handles::close_raw_handle(h);
     res
 }
 
@@ -415,10 +412,7 @@ pub fn is_pid_alive_fast(target_pid: u32) -> bool {
     let mut exit_code = 0u32;
     // SAFETY: `h` valid process handle; `exit_code` stack-allocated `u32`.
     let ok = unsafe { GetExitCodeProcess(h, &mut exit_code) };
-    // SAFETY: closes handle opened above.
-    unsafe {
-        let _ = CloseHandle(h);
-    }
+    crate::handles::close_raw_handle(h);
     ok != 0 && exit_code == STILL_ACTIVE as u32
 }
 
@@ -639,10 +633,7 @@ pub fn query_process_command_line(pid: u32) -> Option<String> {
             )
         };
     }
-    // SAFETY: always close handle after final query.
-    unsafe {
-        let _ = CloseHandle(h);
-    }
+    crate::handles::close_raw_handle(h);
     let min_hdr = std::mem::size_of::<UNICODE_STRING>() as u32;
     if status != 0 || ret_len < min_hdr {
         return None;
@@ -673,11 +664,9 @@ pub fn terminate_process_pid(pid: u32) -> bool {
         return false;
     }
     // SAFETY: `h` valid `PROCESS_TERMINATE` handle.
-    unsafe {
-        let ok = TerminateProcess(h, 1) != 0;
-        let _ = CloseHandle(h);
-        ok
-    }
+    let ok = unsafe { TerminateProcess(h, 1) != 0 };
+    crate::handles::close_raw_handle(h);
+    ok
 }
 
 /// Single-syscall NT kernel snapshot of cumulative per-PID I/O transfer bytes (`ReadTransferCount + WriteTransferCount`).

@@ -1,13 +1,24 @@
 //! OS-agnostic deduplicated boot snapshot store (`boot-snapshots.jsonl`) synchronized via PAL [`maint_core::LockPort`].
 
 use maint_core::error::Result;
+use maint_core::limits::{
+    BOOT_SNAPSHOT_CLUSTER_WINDOW_SECS, BOOT_SNAPSHOT_LOCK_TIMEOUT_MS, BOOT_SNAPSHOT_MAX_OFFENDERS,
+    BOOT_SNAPSHOT_MAX_SAMPLES,
+};
 use maint_core::logging::{for_each_any_log_line, parse_utc_datetime as parse_utc_flex};
 use maint_core::sync::named_mutex_key;
 use maint_core::{TimeDelta, UtcTimestamp};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::Path;
+
+thread_local! {
+    // ALLOW_REASON: clippy false-positive on `thread_local!` `const { ... }` initializer.
+    #[allow(clippy::missing_const_for_thread_local)]
+    static BOOT_SNAP_SER_SCRATCH: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -294,10 +305,10 @@ fn merge_boot_snapshot_rows(
         base.early_app_priv_gb = Some(e);
     }
     if !offenders.is_empty() {
-        offenders.truncate(8);
+        offenders.truncate(BOOT_SNAPSHOT_MAX_OFFENDERS);
         base.startup_offenders = offenders;
     }
-    base.boot_samples_count = Some(c1.saturating_add(c2).min(30));
+    base.boot_samples_count = Some(c1.saturating_add(c2).min(BOOT_SNAPSHOT_MAX_SAMPLES));
     base
 }
 
@@ -314,9 +325,10 @@ pub fn save_boot_snapshot_entry(
         rows: 0,
         before: 0,
     };
-    maint_core::platform_ports()
-        .lock
-        .with_lock(&mtx_name, 1500, &mut || {
+    maint_core::platform_ports().lock.with_lock(
+        &mtx_name,
+        BOOT_SNAPSHOT_LOCK_TIMEOUT_MS,
+        &mut || {
             let track_raw = new_entry.is_none();
             let mut raw_lines: Vec<String> = Vec::new();
             let mut raw_count = 0usize;
@@ -327,25 +339,26 @@ pub fn save_boot_snapshot_entry(
                     return;
                 };
                 let ts = b_dt.timestamp();
-                let existing_ts = by_boot.range((ts - 60)..=(ts + 60)).next().map(|(&k, _)| k);
-                let cluster_ts = existing_ts.unwrap_or(ts);
-                let target_iso = existing_ts
-                    .and_then(|k| by_boot.get(&k).map(|(iso, _)| iso.clone()))
-                    .unwrap_or(b_iso);
-                row.boot_time_utc = target_iso.clone();
+                let win = BOOT_SNAPSHOT_CLUSTER_WINDOW_SECS;
+                let existing_ts = by_boot
+                    .range((ts - win)..=(ts + win))
+                    .next()
+                    .map(|(&k, _)| k);
                 if let Some(ref mut cap) = row.captured_at {
                     let cap_iso = format_boot_iso(cap);
                     if !cap_iso.is_empty() {
                         *cap = cap_iso;
                     }
                 }
-                match by_boot.remove(&cluster_ts) {
-                    Some((iso, cur)) => {
-                        by_boot.insert(cluster_ts, (iso, merge_boot_snapshot_rows(cur, row)));
-                    }
-                    None => {
-                        by_boot.insert(cluster_ts, (target_iso, row));
-                    }
+                if let Some(cluster_ts) = existing_ts
+                    && let Some((iso, cur)) = by_boot.get_mut(&cluster_ts)
+                {
+                    row.boot_time_utc.clone_from(iso);
+                    let prev = std::mem::take(cur);
+                    *cur = merge_boot_snapshot_rows(prev, row);
+                } else {
+                    row.boot_time_utc.clone_from(&b_iso);
+                    by_boot.insert(ts, (b_iso, row));
                 }
             };
 
@@ -393,16 +406,27 @@ pub fn save_boot_snapshot_entry(
                 };
                 return Ok(());
             } else {
-                let mut buf = Vec::with_capacity(ordered.len().saturating_mul(256));
-                let mut rows_ok = 0usize;
-                for (_, v) in &ordered {
-                    if serde_json::to_writer(&mut buf, v).is_ok() {
-                        buf.push(b'\n');
-                        rows_ok += 1;
+                BOOT_SNAP_SER_SCRATCH.with(|cell| -> Result<usize> {
+                    let mut buf = cell.borrow_mut();
+                    buf.clear();
+                    let need = ordered.len().saturating_mul(256);
+                    let cur_len = buf.len();
+                    if buf.capacity() < need {
+                        buf.reserve(need.saturating_sub(cur_len));
                     }
-                }
-                maint_core::sync::write_atomic_bytes(boot_snap_path, &buf)?;
-                rows_ok
+                    let mut rows_ok = 0usize;
+                    for (_, v) in &ordered {
+                        if serde_json::to_writer(&mut *buf, v).is_ok() {
+                            buf.push(b'\n');
+                            rows_ok += 1;
+                        }
+                    }
+                    maint_core::sync::write_atomic_bytes(boot_snap_path, &buf)?;
+                    if buf.capacity() > 64 * 1024 {
+                        buf.shrink_to(16 * 1024);
+                    }
+                    Ok(rows_ok)
+                })?
             };
             out = BootSnapshotSaveResult {
                 changed: true,
@@ -410,6 +434,7 @@ pub fn save_boot_snapshot_entry(
                 before: raw_count,
             };
             Ok(())
-        })?;
+        },
+    )?;
     Ok(out)
 }

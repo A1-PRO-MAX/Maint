@@ -1,6 +1,9 @@
 #![forbid(unsafe_code)]
 
-pub use maint_primitives::{arena, bounds, governance_port, radix_rules, stats};
+pub use maint_primitives::{
+    arena, bounds, cache_padded, eytzinger, fuse_filter, german_str, governance_port, limits,
+    radix_rules, stats,
+};
 #[cfg(feature = "regex-rules")]
 #[doc(hidden)]
 pub mod __macro_support {
@@ -37,6 +40,7 @@ pub mod manual;
 pub mod math;
 pub mod net_url;
 pub mod network_stacks;
+pub mod open_bus;
 pub mod pal;
 pub mod platform_dto;
 pub mod pool;
@@ -46,6 +50,7 @@ pub mod release_report;
 pub mod rules;
 pub mod store;
 pub mod stream;
+pub mod submission_ring;
 pub mod sync;
 pub mod third_party;
 pub mod tz_state;
@@ -61,6 +66,7 @@ pub use bounds::{
     BoundRangeF64, BoundRangeI64, BoundRangeU32, BoundRangeU64, BoundRangeUsize, BoundedI64,
     BoundedU32, BoundedU64, BoundedUsize, NonEmptyTrimmed, OptF32,
 };
+pub use cache_padded::{CACHE_LINE_BYTES_ARM64_BIG, CACHE_LINE_BYTES_X86_RISCV, CachePadded};
 pub use capabilities::{
     CapabilityRegistry, InitReport, NetworkInitMode, NetworkManagementDisclosure, ProbeSnapshot,
     UpgradeSsotPlan, build_capability_registry, build_upgrade_ssot_files, init_maint_home,
@@ -97,6 +103,9 @@ pub use discovery::{
 };
 pub use error::{MaintError, MaintErrorEnvelope, Result};
 pub use exec_ctx::{ExecutionContext, ExposurePolicy, ExposureTier};
+pub use eytzinger::{BitSet64, BitSetOnesIter, EytzingerIndex};
+pub use fuse_filter::BinaryFuse8;
+pub use german_str::{GERMAN_STR_INLINE_MAX, GermanString16, GermanStringArena};
 pub use governance_port::{GovernancePolicyDenial, GovernancePolicyPort};
 pub use json_val::{
     from_json_bytes, mcp_ro_annotations, rpc_err, rpc_ok, to_json_value, to_pretty_json, val_bool,
@@ -119,8 +128,8 @@ pub use logging::{
     for_each_any_log_line, for_each_line_memchr, for_each_matching_line_memchr,
     format_utc_compact_iso, get_line_utc, is_third_party_component, log_metrics_snapshot,
     new_op_id, parse_utc_datetime, read_any_log_lines, rotate_log_file, shutdown_async_log_sink,
-    utc_compact_iso_stamp, write_maint_event_meta_with, write_maint_event_meta_with_cfg,
-    write_maint_event_with,
+    utc_compact_iso_stamp, write_maint_event, write_maint_event_meta, write_maint_event_meta_with,
+    write_maint_event_meta_with_cfg, write_maint_event_with,
 };
 pub use manual::{
     append_manual_history_line, archive_excess_history_entries,
@@ -151,10 +160,11 @@ pub use pal::{
     FsOptimizationPort, FsVolumePort, HostPathsPort, HostTelemetryPort, HttpClientPort,
     HttpPortResponse, IpcBusListener, IpcBusListenerPort, KernelDirStats, KernelEntryInfo,
     KernelFileStat, KernelPathProbePort, LockPort, NetworkProbeAndConfigPort, NoopLockPort,
-    PalBackendKind, PlatformIdentity, PlatformPorts, PortOutcome, PrivilegePort,
-    ProcessControlPort, ProcessSpawnPort, StdDaemonControlPort, StdEntropyPort, StdFileSystemPort,
-    StdFsOptimizationPort, StdFsVolumePort, StdHostPathsPort, StdHostTelemetryPort,
-    StdHttpClientPort, StdIpcBusListenerPort, StdKernelPathProbePort, StdNetworkProbeAndConfigPort,
+    PalBackendKind, PlatformIdentity, PlatformPorts, PlatformProfilePort, PlatformRuleCatalogPort,
+    PortOutcome, PrivilegePort, ProcessControlPort, ProcessSpawnPort, StdDaemonControlPort,
+    StdEntropyPort, StdFileSystemPort, StdFsOptimizationPort, StdFsVolumePort, StdHostPathsPort,
+    StdHostTelemetryPort, StdHttpClientPort, StdIpcBusListenerPort, StdKernelPathProbePort,
+    StdNetworkProbeAndConfigPort, StdPlatformProfilePort, StdPlatformRuleCatalogPort,
     StdPrivilegePort, StdProcessControlPort, StdProcessSpawnPort, StdTaskAndElevationPort,
     SystemClockPort, TaskAndElevationPort, default_std_platform_ports, http_client_port,
     is_native_pal_initialized, kernel_probe_port, platform_ports, privilege_port,
@@ -162,7 +172,9 @@ pub use pal::{
     with_named_lock,
 };
 pub use platform_dto::{
-    FileCompressionState, OsMemoryQuick, TcpListenerRow, VolumeScanBackend, VolumeSpaceInfo,
+    AcceleratorOrPciSummary, BlockDeviceSummary, FileCompressionState, HostHardwareQuick,
+    NetworkInterfaceSummary, OsMemoryQuick, PeerNodeTelemetrySnapshot, SystemBoardIdentity,
+    TcpListenerRow, VolumeScanBackend, VolumeSpaceInfo, WorkspaceRoleScope,
 };
 pub use pool::{
     AlignedU64Pool, BoundedLruCache, ByteBufferPool, CachedSnapshot, CompiledRegex,
@@ -190,14 +202,14 @@ pub use release_report::{
     render_deployments_index_markdown,
 };
 pub use rules::{
-    AcPatternMatcher, AutoGcPathRuleSpec, HostPathEnv, PathOriginSpec, RecognitionZoneSpec,
-    RegisteredRuleSpec, RuleMatcherSpec, SCHED_NON_FAILURE_CODES, ZONE_AI_AGENTS,
-    ZONE_CACHES_BLINDSPOT, ZONE_DEV_DRIVE, ZONE_OS_TEMP, builtin_recognition_zones,
-    capability_satisfied, eval_aged_entries, eval_keep_newest_subdirs, eval_versioned_subdirs,
-    eval_zombie_empty_dirs, glob_match_ci, glob_match_relpath_ci, is_shallow_system_root,
-    is_valid_registry_id, merge_rule_specs, merge_zone_specs, resolve_origin_path,
-    should_activate_rule_detect, validate_matcher_spec, validate_zones_and_rules,
-    validate_zones_rules_and_autogc,
+    AcPatternMatcher, AnchorGroupedWalkPlanner, AutoGcPathRuleSpec, HostAnchorTable, HostPathEnv,
+    PathOriginSpec, PlannedWalkRoot, RecognitionZoneSpec, RegisteredRuleSpec, RuleMatcherSpec,
+    SCHED_NON_FAILURE_CODES, SemanticAnchor, ZONE_AI_AGENTS, ZONE_CACHES_BLINDSPOT, ZONE_DEV_DRIVE,
+    ZONE_OS_TEMP, builtin_recognition_zones, capability_satisfied, eval_aged_entries,
+    eval_keep_newest_subdirs, eval_versioned_subdirs, eval_zombie_empty_dirs, glob_match_ci,
+    glob_match_relpath_ci, is_shallow_system_root, is_valid_registry_id, merge_rule_specs,
+    merge_zone_specs, resolve_origin_path, should_activate_rule_detect, validate_matcher_spec,
+    validate_zones_and_rules, validate_zones_rules_and_autogc,
 };
 pub use stats::{
     ChangePointAlert, ChangePointDirection, CusumDetector, DdSketch, EwmaState, EwmaTracker,
@@ -208,6 +220,9 @@ pub use stream::{
     NdjsonFrameV1, NdjsonWriterSink, OwnedNdjsonFrameV1, STREAM_SCHEMA_V1, StreamFrameKind,
     StreamSink, emit_stream_envelope, emit_stream_error, emit_typed_frame,
     format_ndjson_frame_redacted,
+};
+pub use submission_ring::{
+    StdTypedSubmissionRingPort, TypedIoCqe, TypedIoSqe, TypedSubmissionRingPort,
 };
 pub use sync::{
     TempStageDir, ZipExtractLimits, camel_to_snake_key, contains_ignore_ascii_case,

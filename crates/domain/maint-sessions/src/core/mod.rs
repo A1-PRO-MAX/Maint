@@ -14,7 +14,17 @@ pub use redact::{
 };
 
 #[cfg(feature = "sqlite-sessions")]
-pub const SQLITE_WAL_PRAGMAS: &str = "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY; PRAGMA cache_size=-16384; PRAGMA auto_vacuum=INCREMENTAL;";
+pub const SQLITE_WAL_PRAGMAS: &str = "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY; PRAGMA cache_size=-8192; PRAGMA auto_vacuum=INCREMENTAL; PRAGMA journal_size_limit=8388608; PRAGMA wal_autocheckpoint=512;";
+
+#[cfg(feature = "sqlite-sessions")]
+pub const SQLITE_READONLY_PRAGMAS: &str =
+    "PRAGMA query_only=ON; PRAGMA temp_store=MEMORY; PRAGMA cache_size=-2048;";
+
+#[cfg(feature = "sqlite-sessions")]
+/// Release unused SQLite page-cache memory back to the process allocator.
+pub fn shrink_sqlite_connection_memory(con: &rusqlite::Connection) {
+    let _ = con.execute_batch("PRAGMA shrink_memory;");
+}
 
 #[cfg(feature = "sqlite-sessions")]
 /// Open an existing SQLite database in read-only, no-mutex mode with a bounded busy timeout and read cache pragmas.
@@ -26,8 +36,7 @@ pub fn open_readonly_sqlite(
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let con = rusqlite::Connection::open_with_flags(path, flags)?;
     let _ = con.busy_timeout(std::time::Duration::from_millis(busy_timeout_ms));
-    let _ = con
-        .execute_batch("PRAGMA query_only=ON; PRAGMA temp_store=MEMORY; PRAGMA cache_size=-16384;");
+    let _ = con.execute_batch(SQLITE_READONLY_PRAGMAS);
     Ok(con)
 }
 

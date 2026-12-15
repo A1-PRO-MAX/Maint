@@ -58,6 +58,56 @@ pub fn read_utf8_no_bom(path: &Path) -> Result<String> {
     }
 }
 
+/// Streaming SHA-256 hasher avoiding full-file allocations on large files or chunked archives.
+pub struct StreamingSha256(Sha256);
+
+impl Default for StreamingSha256 {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl StreamingSha256 {
+    #[must_use]
+    pub fn new() -> Self {
+        Self(Sha256::new())
+    }
+
+    #[inline]
+    pub fn update(&mut self, data: &[u8]) {
+        self.0.update(data);
+    }
+
+    #[must_use]
+    pub fn finalize_raw(self) -> [u8; 32] {
+        self.0.finalize().into()
+    }
+
+    #[must_use]
+    pub fn finalize_hex(self) -> String {
+        hex::encode(self.finalize_raw())
+    }
+
+    #[must_use]
+    pub fn finalize_hex_buf(self, hex_out: &mut [u8; 64]) -> &str {
+        const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
+        let raw = self.finalize_raw();
+        for (idx, byte) in raw.iter().enumerate() {
+            let hi = usize::from(byte >> 4);
+            let lo = usize::from(byte & 0x0f);
+            if let (Some(&h), Some(&l), Some([dh, dl])) = (
+                HEX_DIGITS.get(hi),
+                HEX_DIGITS.get(lo),
+                hex_out.get_mut(idx * 2..idx * 2 + 2),
+            ) {
+                *dh = h;
+                *dl = l;
+            }
+        }
+        std::str::from_utf8(hex_out).unwrap_or("")
+    }
+}
+
 /// Compute raw 32-byte SHA-256 digest of an in-memory byte slice.
 #[must_use]
 pub fn sha256_bytes_raw(bytes: &[u8]) -> [u8; 32] {

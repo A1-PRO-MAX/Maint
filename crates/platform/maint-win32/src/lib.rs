@@ -8,6 +8,7 @@ pub mod event_ring;
 pub mod filesystem_ntfs;
 pub mod fs_watch;
 pub mod git_probe;
+pub mod handles;
 pub mod hw_guard;
 pub mod job_supervisor;
 pub mod lock_probe;
@@ -20,6 +21,7 @@ pub mod pal_ports;
 pub mod pe_audit;
 pub mod refs_clone;
 pub mod reg_helpers;
+pub mod simd_crc32c;
 pub mod simd_utf16;
 pub mod sync;
 pub mod sys_info;
@@ -67,16 +69,16 @@ pub use filesystem_ntfs::{
     HotspotScanOpts, KernelDirScanOpts, KernelEntryRef, PhysicalFileStat, QuarantineLockedItem,
     QuarantineTransferReport, UnbufferedSequentialReader, VolumeSpaceInfo, WalkFileMeta,
     Win32KernelFsPort, align_up_cluster, check_no_pdbs_in, collect_pdb_files_in,
-    delete_path_posix_or_clear_readonly, empty_recycle_bin_safe, files_share_same_extents,
-    filetime_to_datetime_utc, find_dangling_reparse_points, get_dir_stats_kernel,
-    get_dir_stats_kernel_simple, get_dir_stats_parallel, get_physical_file_size, is_file_locked,
-    is_ntfs_or_wof_compressed, is_ntfs_or_wof_compressed_with_attrs, is_refs_volume_path,
-    is_rotational_disk, move_cross_volume_safe, move_to_quarantine_resilient,
-    normalized_drive_prefix_upper, normalized_drive_root_upper, open_file_sequential_read,
-    open_unbuffered_sequential_reader, probe_binary_version, probe_cli_version,
-    probe_dir_hotspot_tree, punch_zero_ranges_sparse, query_drive_free_gb,
-    query_file_allocated_ranges, query_file_extents_lcns, query_file_first_lcn,
-    query_file_sparse_flag, query_fixed_volumes, query_recycle_bin_bytes,
+    delete_path_posix_or_clear_readonly, drop_idle_dfs_scratch, empty_recycle_bin_safe,
+    files_share_same_extents, filetime_to_datetime_utc, find_dangling_reparse_points,
+    get_dir_stats_kernel, get_dir_stats_kernel_simple, get_dir_stats_parallel,
+    get_physical_file_size, is_file_locked, is_ntfs_or_wof_compressed,
+    is_ntfs_or_wof_compressed_with_attrs, is_refs_volume_path, is_rotational_disk,
+    move_cross_volume_safe, move_to_quarantine_resilient, normalized_drive_prefix_upper,
+    normalized_drive_root_upper, open_file_sequential_read, open_unbuffered_sequential_reader,
+    probe_binary_version, probe_cli_version, probe_dir_hotspot_tree, punch_zero_ranges_sparse,
+    query_drive_free_gb, query_file_allocated_ranges, query_file_extents_lcns,
+    query_file_first_lcn, query_file_sparse_flag, query_fixed_volumes, query_recycle_bin_bytes,
     query_volume_cluster_bytes, query_volume_serial, remove_tree_safe, rename_posix_or_std,
     sample_dir_hardlink_sharing, schedule_delete_on_reboot, select_adaptive_hotspot_nodes,
     stat_file_physical, trim_file_allocated_ranges, walk_files_worksteal, walk_kernel_tree_dyn,
@@ -173,10 +175,11 @@ pub use sys_info::{
     discover_wsl_distros, enable_ctrl_c_handler, find_path_executables, install_shutdown_event,
     list_wsl_distro_vhdx_paths, parse_wsl_distro_list, query_active_power_scheme_name,
     query_defender_telemetry, query_hiberboot_enabled, query_os_boot_and_uptime,
-    query_os_readiness_telemetry, query_pagefile_usage, query_recent_system_events,
-    query_sysmain_state, query_system_events_with, request_stop, resolve_wsl_distro,
-    scan_path_executable_collisions, scan_path_executable_collisions_with, shell_execute_elevated,
-    stop_requested, trim_current_process_idle_memory,
+    query_os_readiness_telemetry, query_pagefile_usage, query_process_resources_by_pid,
+    query_recent_system_events, query_self_process_resources, query_sysmain_state,
+    query_system_events_with, request_stop, resolve_wsl_distro, scan_path_executable_collisions,
+    scan_path_executable_collisions_with, shell_execute_elevated, stop_requested,
+    trim_current_process_idle_memory,
 };
 pub use sys_store_audit::{
     DriverStoreAuditReport, MsiAuditReport, OrphanedMsiItem, StaleDriverPkg,

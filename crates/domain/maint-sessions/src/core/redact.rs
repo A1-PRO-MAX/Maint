@@ -716,25 +716,25 @@ fn find_ascii_ci(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     None
 }
 
-fn boilerplate_open_ac() -> &'static maint_core::AcPatternMatcher<usize> {
-    static AC: OnceLock<maint_core::AcPatternMatcher<usize>> = OnceLock::new();
+fn boilerplate_open_ac() -> Option<&'static maint_core::AcPatternMatcher<usize>> {
+    static AC: OnceLock<Option<maint_core::AcPatternMatcher<usize>>> = OnceLock::new();
     AC.get_or_init(|| {
         let mut needles: Vec<(String, usize)> = Vec::with_capacity(BOILERPLATE_TAGS.len());
         for (idx, tag) in BOILERPLATE_TAGS.iter().enumerate() {
             needles.push((format!("<{tag}"), idx));
         }
-        // ALLOW_REASON: static boilerplate HTML/XML tag automaton initialized once in `OnceLock`.
-        #[allow(clippy::expect_used)]
         maint_core::AcPatternMatcher::build_ascii_ci(needles.iter().map(|(s, i)| (s.as_str(), *i)))
-            .expect("static boilerplate tag AC")
     })
+    .as_ref()
 }
 
 fn strip_boilerplate_tags(input: &str) -> String {
     if memchr::memchr(b'<', input.as_bytes()).is_none() {
         return input.to_owned();
     }
-    let ac = boilerplate_open_ac();
+    let Some(ac) = boilerplate_open_ac() else {
+        return input.to_owned();
+    };
     let bytes = input.as_bytes();
     let mut out = String::with_capacity(input.len());
     let mut copy_from = 0usize;

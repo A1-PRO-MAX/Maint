@@ -185,15 +185,12 @@ impl DaemonScheduleCfg {
 }
 
 pub const DEFAULT_USN_NOISE_SUBSTRINGS: &[&str] = &[
-    r"\appdata\local\temp",
-    r"\windows\temp",
-    r"\windows\prefetch",
-    r"\cache_data",
-    r"\gpucache",
-    r"\dawngraphitecache",
-    r"\dawnwebgpucache",
-    r"\shadercache",
-    r"\code cache",
+    "/cache_data",
+    "/gpucache",
+    "/dawngraphitecache",
+    "/dawnwebgpucache",
+    "/shadercache",
+    "/code cache",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -223,7 +220,9 @@ impl Default for ScanZoneCfg {
             volume_delta_reprobe_gb: 0.5,
             defer_on_battery: true,
             defer_on_active_fullscreen: true,
-            usn_noise_substrings: DEFAULT_USN_NOISE_SUBSTRINGS
+            usn_noise_substrings: crate::pal::platform_ports()
+                .profile
+                .usn_noise_substrings()
                 .iter()
                 .map(|s| (*s).to_owned())
                 .collect(),
@@ -356,6 +355,68 @@ pub struct CustomProjectMarkerSpec {
     pub protect_if_present: Vec<String>,
 }
 
+/// Federated remote Maint peer MCP node descriptor (stored in local overlays, never hardcoded globally).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct PeerNodeSpec {
+    pub id: String,
+    pub endpoint_url: String,
+    pub audience: String,
+    pub bearer_env: String,
+    pub timeout_ms: u64,
+    pub enabled: bool,
+    pub async_wake_enabled: bool,
+}
+
+impl Default for PeerNodeSpec {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            endpoint_url: String::new(),
+            audience: String::new(),
+            bearer_env: String::new(),
+            timeout_ms: 5_000,
+            enabled: false,
+            async_wake_enabled: false,
+        }
+    }
+}
+
+impl PeerNodeSpec {
+    pub fn validate(&self) -> Result<()> {
+        let id = self.id.trim();
+        if id.is_empty()
+            || id.len() > 64
+            || id
+                .chars()
+                .any(|c| !c.is_ascii_alphanumeric() && c != '-' && c != '_')
+        {
+            return Err(MaintError::InvalidConfig(format!(
+                "mcp.peers[].id must be 1..=64 ASCII `[a-zA-Z0-9_-]` chars (got `{}`)",
+                self.id
+            )));
+        }
+        let url = self.endpoint_url.trim();
+        let low = url.to_ascii_lowercase();
+        let valid_scheme = low.starts_with("https://")
+            || low.starts_with("http://127.0.0.1")
+            || low.starts_with("http://localhost")
+            || low.starts_with("http://[::1]");
+        if self.enabled && !valid_scheme {
+            return Err(MaintError::InvalidConfig(format!(
+                "mcp.peers[`{id}`].endpointUrl must use `https://` or loopback `http://127.0.0.1|localhost|[::1]` (got `{url}`)"
+            )));
+        }
+        if self.timeout_ms < 100 || self.timeout_ms > 30_000 {
+            return Err(MaintError::InvalidConfig(format!(
+                "mcp.peers[`{id}`].timeoutMs must be 100..=30000 (got {})",
+                self.timeout_ms
+            )));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct McpProfileCfg {
@@ -364,6 +425,10 @@ pub struct McpProfileCfg {
     pub default_dry_run: bool,
     pub summary_only_plans: bool,
     pub extensions_exposure: String,
+    /// Optional workspace write-scope enforcement (`full`, `prod_src_only`, `tests_verify_only`).
+    pub workspace_role: crate::platform_dto::WorkspaceRoleScope,
+    /// Optional Zero-SSH peer Maint HTTP `/mcp` nodes configured in `policy.local.json`.
+    pub peers: Vec<PeerNodeSpec>,
 }
 
 impl Default for McpProfileCfg {
@@ -374,7 +439,18 @@ impl Default for McpProfileCfg {
             default_dry_run: true,
             summary_only_plans: true,
             extensions_exposure: "auto".to_owned(),
+            workspace_role: crate::platform_dto::WorkspaceRoleScope::Full,
+            peers: Vec::new(),
         }
+    }
+}
+
+impl McpProfileCfg {
+    pub fn validate(&self) -> Result<()> {
+        for peer in &self.peers {
+            peer.validate()?;
+        }
+        Ok(())
     }
 }
 
@@ -547,7 +623,9 @@ impl DeployPipelineCfg {
     #[must_use]
     pub fn resolved_elevated_temp_paths(&self) -> Vec<String> {
         if self.elevated_temp_paths.is_empty() {
-            crate::config::catalog::DEFAULT_ELEVATED_TEMP_PATHS
+            crate::pal::platform_ports()
+                .profile
+                .elevated_temp_paths()
                 .iter()
                 .map(|s| (*s).to_owned())
                 .collect()
@@ -559,7 +637,9 @@ impl DeployPipelineCfg {
     #[must_use]
     pub fn resolved_elevated_update_paths(&self) -> Vec<String> {
         if self.elevated_update_paths.is_empty() {
-            crate::config::catalog::DEFAULT_ELEVATED_UPDATE_PATHS
+            crate::pal::platform_ports()
+                .profile
+                .elevated_update_paths()
                 .iter()
                 .map(|s| (*s).to_owned())
                 .collect()
@@ -571,7 +651,9 @@ impl DeployPipelineCfg {
     #[must_use]
     pub fn resolved_elevated_nvidia_paths(&self) -> Vec<String> {
         if self.elevated_nvidia_paths.is_empty() {
-            crate::config::catalog::DEFAULT_ELEVATED_NVIDIA_PATHS
+            crate::pal::platform_ports()
+                .profile
+                .elevated_gpu_cache_paths()
                 .iter()
                 .map(|s| (*s).to_owned())
                 .collect()

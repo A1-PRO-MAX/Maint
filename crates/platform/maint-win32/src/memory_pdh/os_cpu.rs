@@ -2,7 +2,7 @@ use maint_core::error::{MaintError, Result};
 use maint_core::math::round_n;
 use std::sync::OnceLock;
 use windows_sys::Wdk::System::SystemInformation::NtQuerySystemInformation;
-use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, HANDLE, LUID, RECT};
+use windows_sys::Win32::Foundation::{GetLastError, HANDLE, LUID, RECT};
 use windows_sys::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
 };
@@ -408,10 +408,7 @@ pub fn trim_process_working_set_measured(pid: u32) -> Option<f64> {
     // SAFETY: valid process handle with `PROCESS_SET_QUOTA`.
     let ok = unsafe { EmptyWorkingSet(h) != 0 };
     let after_ws = if ok { read_ws_bytes(h) } else { None };
-    // SAFETY: closes handle returned by `OpenProcess`.
-    unsafe {
-        let _ = CloseHandle(h);
-    }
+    crate::handles::close_raw_handle(h);
     if !ok {
         return None;
     }
@@ -474,10 +471,7 @@ fn enable_profile_single_process_privilege() -> bool {
                 }
             }
         }
-        // SAFETY: closes token handle.
-        unsafe {
-            let _ = CloseHandle(tok);
-        }
+        crate::handles::close_raw_handle(tok);
         ok_lookup && ok_adjust
     })
 }

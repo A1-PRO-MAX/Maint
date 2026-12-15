@@ -220,10 +220,7 @@ pub fn list_top_level_entries_win32(dir: &Path) -> Vec<Win32TopLevelEntry> {
             break;
         }
     }
-    // SAFETY: `h` valid non-null handle returned by `FindFirstFileExW`.
-    unsafe {
-        let _ = FindClose(h);
-    }
+    crate::handles::close_find_handle(h);
     out
 }
 
@@ -543,10 +540,7 @@ fn fallback_findfirst_into_sink<S: DirVisitSink>(
             break;
         }
     }
-    // SAFETY: valid handle returned by `FindFirstFileExW`.
-    unsafe {
-        let _ = FindClose(h);
-    }
+    crate::handles::close_find_handle(h);
 }
 
 const MAX_OPEN_PARENT_HANDLES: usize = 512;
@@ -564,14 +558,7 @@ unsafe impl Sync for SharedDirHandle {}
 
 impl Drop for SharedDirHandle {
     fn drop(&mut self) {
-        if !self.handle.is_null()
-            && self.handle != windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE
-        {
-            // SAFETY: valid directory handle owned by this `SharedDirHandle`.
-            unsafe {
-                let _ = CloseHandle(self.handle);
-            }
-        }
+        crate::handles::close_raw_handle(self.handle);
         if !self.active_counter.is_null() {
             // SAFETY: `active_counter` points to stack-scoped `AtomicUsize` outliving all worker threads.
             unsafe {
@@ -643,6 +630,17 @@ impl Drop for DfsScratchGuard {
             });
         }
     }
+}
+
+/// Drop the calling thread's cached [`DfsScratchBufs`] during daemon idle periods,
+/// returning up to 512 KiB/thread back to the allocator.
+pub fn drop_idle_dfs_scratch() -> bool {
+    DFS_SCRATCH.with(|cell| {
+        cell.try_borrow_mut()
+            .ok()
+            .and_then(|mut s| s.take())
+            .is_some()
+    })
 }
 
 type WalkWorkItem = (
@@ -829,10 +827,7 @@ fn visit_dir_into_sink<S: DirVisitSink>(
         }
     });
     if shared_self.is_none() {
-        // SAFETY: `handle` was not transferred to `SharedDirHandle`; close it here.
-        unsafe {
-            let _ = CloseHandle(handle);
-        }
+        crate::handles::close_raw_handle(handle);
     }
     if !ok_nt {
         fallback_findfirst_into_sink(
@@ -1570,10 +1565,7 @@ pub fn find_dangling_reparse_points(
                 break;
             }
         }
-        // SAFETY: closes handle opened by `FindFirstFileExW`.
-        unsafe {
-            let _ = FindClose(h);
-        }
+        crate::handles::close_find_handle(h);
     }
     hits
 }

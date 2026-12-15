@@ -98,7 +98,7 @@ pub struct WindowsOptimizationCapability {
     pub active_power_scheme: Option<String>,
 }
 
-/// Parse `%USERPROFILE%\.wslconfig` INI settings for generalized WSL2 memory/VHD optimization telemetry.
+/// Parse `.wslconfig` INI settings under the user home directory for generalized WSL2 memory/VHD telemetry.
 #[must_use]
 pub fn parse_wslconfig_settings(raw: &str) -> (Option<String>, Option<bool>) {
     let mut reclaim = None;
@@ -316,18 +316,16 @@ pub fn init_maint_home_with_network(
         output_dir: registry.out_dir.clone(),
         system_drive: registry.system_drive.clone(),
         dev_drive_root: String::new(),
-        protected_prefixes: if crate::pal::platform_ports().identity.path_style.sep == '\\' {
-            vec![
-                home_ref.display().to_string(),
-                r"%USERPROFILE%\Documents".to_owned(),
-                r"%USERPROFILE%\Downloads".to_owned(),
-            ]
-        } else {
-            vec![
-                home_ref.display().to_string(),
-                "~/Documents".to_owned(),
-                "~/Downloads".to_owned(),
-            ]
+        protected_prefixes: {
+            let mut prefixes = vec![home_ref.display().to_string()];
+            prefixes.extend(
+                crate::pal::platform_ports()
+                    .profile
+                    .default_protected_user_prefixes()
+                    .iter()
+                    .map(|s| (*s).to_owned()),
+            );
+            prefixes
         },
         thresholds: ThresholdsCfg {
             m1_healthy_gb: crate::config::DEFAULT_M1_HEALTHY_GB,

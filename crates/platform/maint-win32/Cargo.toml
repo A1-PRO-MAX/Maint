@@ -14,6 +14,7 @@ workspace = true
 
 [features]
 default = ["win32-admin-com", "win32-tasks", "win32-firewall"]
+mimalloc-purge = []
 win32-admin-com = [
     "dep:windows",
     "windows/Win32_Graphics_Dxgi",

@@ -19,6 +19,7 @@ legacy-v1-zstd = ["sqlite-sessions", "dep:ruzstd"]
 
 [dependencies]
 maint-core.workspace = true
+maint-data-core.workspace = true
 fastcdc = { workspace = true, optional = true }
 flate2.workspace = true
 memchr.workspace = true

@@ -68,7 +68,7 @@ pub use policy::{
     DohGuardPolicyCfg, HardwareGuardCfg, HotReloadCfg, HttpClientPolicyCfg, HttpsProbeCfg,
     HttpsProbeTarget, InferenceGovCfg, LedgerCategoryRuleSpec, LocaleTriplet, McpProfileCfg,
     MemoryBridgeCfg, MonitoredPluginSpec, NetworkLogRotationCfg, NetworkProfileCfg,
-    OrphanPruneRuleSpec, PluginProbeSpec, Policy, ProcessIsolationCfg, RuntimeMonCfg,
+    OrphanPruneRuleSpec, PeerNodeSpec, PluginProbeSpec, Policy, ProcessIsolationCfg, RuntimeMonCfg,
     RuntimePoolsCfg, ScanZoneCfg, ScheduledTaskTemplateSpec, SupervisorPolicyCfg, SystemTuningCfg,
     TaskEventTriggerSpec, TaskHealthPolicyCfg, TasksCatalogCfg, ThresholdsCfg, WorkspaceAliasCfg,
     WslCleanCfg, WslCleanRuleSpec, WslGovCfg, parse_https_probe_target,

@@ -180,10 +180,7 @@ pub fn is_rotational_disk(path: &Path) -> Option<bool> {
             std::ptr::null_mut(),
         )
     };
-    // SAFETY: closes valid handle opened above.
-    unsafe {
-        let _ = CloseHandle(h);
-    }
+    crate::handles::close_raw_handle(h);
     let res = (ok != 0 && ret >= 9).then_some(desc.incurs_seek_penalty != 0);
     let encoded = match res {
         Some(false) => 1,
@@ -247,10 +244,7 @@ pub fn query_file_first_lcn(path: &Path) -> Option<u64> {
             std::ptr::null_mut(),
         )
     };
-    // SAFETY: closes valid handle opened above.
-    unsafe {
-        let _ = CloseHandle(h);
-    }
+    crate::handles::close_raw_handle(h);
     if ok == 0 && out.extent_count == 0 {
         return None;
     }

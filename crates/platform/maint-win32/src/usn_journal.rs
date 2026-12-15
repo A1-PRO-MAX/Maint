@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::sync::{Arc, OnceLock, RwLock};
 use std::time::{Duration, Instant};
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_ID_DESCRIPTOR, FILE_ID_DESCRIPTOR_0,
     FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
@@ -63,10 +63,7 @@ fn query_ntfs_usn_head_with_handle(h: HANDLE) -> Option<UsnJournalHead> {
 pub fn query_ntfs_usn_head(drive: &str) -> Option<UsnJournalHead> {
     let h = open_volume_handle(drive)?;
     let head = query_ntfs_usn_head_with_handle(h);
-    // SAFETY: closes valid handle opened above.
-    unsafe {
-        let _ = CloseHandle(h);
-    }
+    crate::handles::close_raw_handle(h);
     head
 }
 
@@ -142,10 +139,7 @@ fn resolve_dir_frn_path(
     let n =
         unsafe { GetFinalPathNameByHandleW(fh, wide_buf.as_mut_ptr(), wide_buf.len() as u32, 0) }
             as usize;
-    // SAFETY: closes handle opened above.
-    unsafe {
-        let _ = CloseHandle(fh);
-    }
+    crate::handles::close_raw_handle(fh);
     if n == 0 || n >= wide_buf.len() {
         return None;
     }
@@ -629,10 +623,7 @@ fn enum_ntfs_mft_drive_arena(drv_letter: char, opts: MftEnumOptions) -> Option<M
         };
         if ok == 0 || (ret as usize) <= 8 {
             if seen_records == 0 && ok == 0 {
-                // SAFETY: closes volume handle when FSCTL fails on first read.
-                unsafe {
-                    let _ = CloseHandle(h);
-                }
+                crate::handles::close_raw_handle(h);
                 return None;
             }
             break;
@@ -723,10 +714,7 @@ fn enum_ntfs_mft_drive_arena(drv_letter: char, opts: MftEnumOptions) -> Option<M
         med.StartFileReferenceNumber = next_start;
     }
 
-    // SAFETY: closes valid volume handle.
-    unsafe {
-        let _ = CloseHandle(h);
-    }
+    crate::handles::close_raw_handle(h);
 
     if hit_rec_cap {
         return None;
@@ -1052,10 +1040,7 @@ impl RefsDirWatcher {
         // SAFETY: unnamed manual-reset event (`bManualReset = 1`) for `OVERLAPPED` completion polling.
         let event_handle = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
         if event_handle.is_null() {
-            // SAFETY: rollback `dir_handle` on event allocation failure.
-            unsafe {
-                let _ = CloseHandle(dir_handle);
-            }
+            crate::handles::close_raw_handle(dir_handle);
             return None;
         }
         let mut overlapped = Box::pin(windows_sys::Win32::System::IO::OVERLAPPED::default());
@@ -1343,11 +1328,8 @@ impl Drop for RefsDirWatcher {
                 );
             }
         }
-        // SAFETY: close handles opened in `start`.
-        unsafe {
-            let _ = CloseHandle(self.event_handle);
-            let _ = CloseHandle(self.dir_handle);
-        }
+        crate::handles::close_raw_handle(self.event_handle);
+        crate::handles::close_raw_handle(self.dir_handle);
     }
 }
 
@@ -1361,21 +1343,7 @@ pub struct UsnTelemetryBatch {
     pub last_event_qpc: u64,
 }
 
-struct OwnedVolHandle(HANDLE);
-
-// SAFETY: Volume read-only handles in `UsnDirtyTracker` are owned exclusively (`&mut self`) and closed on drop.
-unsafe impl Send for OwnedVolHandle {}
-
-impl Drop for OwnedVolHandle {
-    fn drop(&mut self) {
-        if self.0 != INVALID_HANDLE_VALUE && !self.0.is_null() {
-            // SAFETY: closes valid volume handle owned by this wrapper.
-            unsafe {
-                let _ = CloseHandle(self.0);
-            }
-        }
-    }
-}
+use crate::handles::OwnedWinHandle as OwnedVolHandle;
 
 /// Stateful NTFS USN + ReFS `ReadDirectoryChangesW` sticky dirty-prefix tracker for system daemons and scans.
 pub struct UsnDirtyTracker {
@@ -1406,7 +1374,7 @@ impl UsnDirtyTracker {
             refs_watchers: Vec::new(),
             sticky_dirty_prefixes: std::collections::VecDeque::with_capacity(64),
             sticky_dirty_set: Default::default(),
-            noise_substrings: maint_core::config::DEFAULT_USN_NOISE_SUBSTRINGS
+            noise_substrings: crate::constants::WIN32_USN_NOISE_SUBSTRINGS
                 .iter()
                 .map(|s| (*s).to_owned())
                 .collect(),

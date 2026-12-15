@@ -40,10 +40,7 @@ pub fn is_file_locked(path: &Path) -> bool {
         )
     };
     if !h.is_null() && h != INVALID_HANDLE_VALUE {
-        // SAFETY: valid handle opened above.
-        unsafe {
-            let _ = CloseHandle(h);
-        }
+        crate::handles::close_raw_handle(h);
         return false;
     }
     // SAFETY: immediate error check after failed `CreateFileW`.
