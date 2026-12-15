@@ -42,10 +42,14 @@ fn portable_cli_help_capabilities_config_and_mcp_stdio_roundtrip() {
         assert!(parsed.is_ok());
         if let Ok(v) = parsed {
             assert_eq!(v.get("ok").and_then(Value::as_bool), Some(true));
+            #[cfg(windows)]
+            assert_eq!(
+                v.pointer("/platform/family").and_then(Value::as_str),
+                Some("windows")
+            );
             #[cfg(all(unix, not(windows)))]
             assert_eq!(
-                v.pointer("/capabilities/platform/family")
-                    .and_then(Value::as_str),
+                v.pointer("/platform/family").and_then(Value::as_str),
                 Some("posix")
             );
         }

@@ -169,6 +169,7 @@ pub fn build_capabilities_payload(input: &CapabilitiesInput<'_>) -> Value {
         "outDir": out_dir.display().to_string(),
         "homeSource": input.home_source,
         "initialized": input.initialized,
+        "platform": maint_core::platform_ports().capability_summary(),
         "capabilities": cap,
         "configsPresent": {
             "policy": hp.policy().is_file(),

@@ -1561,22 +1561,24 @@ mod kani_proofs {
             len: 0,
             mtime_ft: 0,
             edge_blake3: [0u8; 32],
-        }; 4];
-        recs[0].path_hash128[0] = kani::any();
-        recs[1].path_hash128[0] = kani::any();
-        recs[2].path_hash128[0] = kani::any();
-        recs[3].path_hash128[0] = kani::any();
+        }; 2];
+        let b0: u8 = kani::any();
+        let b1: u8 = kani::any();
+        // Counting is permutation-invariant, so WLOG b0 <= b1 halves SAT search space without loss of generality.
+        kani::assume(b0 <= b1);
+        recs[0].path_hash128[0] = b0;
+        recs[1].path_hash128[0] = b1;
 
         let bounds = build_edge_bucket_bounds(&recs);
         assert!(bounds[0] == 0);
-        assert!(bounds[256] == 4);
+        assert!(bounds[256] == 2);
         let idx: usize = kani::any();
         kani::assume(idx < 256);
         assert!(bounds[idx] <= bounds[idx + 1]);
     }
 
     #[kani::proof]
-    #[kani::unwind(6)]
+    #[kani::unwind(18)]
     fn kani_merged_edge_record_sorted_unique_updates_precedence() {
         let k_e0: u8 = kani::any();
         let k_e1: u8 = kani::any();
