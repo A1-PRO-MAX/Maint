@@ -1,0 +1,101 @@
+{
+  "schema": 1,
+  "version": "3.1.0",
+  "previousVersion": "3.0.0",
+  "releaseDate": "2026-12-14",
+  "generatedAtUtc": "2026-12-15T11:28:38Z",
+  "sourceRange": "v3.0.0..v3.1.0",
+  "toolchain": "stable-x86_64-pc-windows-gnu",
+  "zeroTest": true,
+  "curatedSummary": "### Added\n- **Compiler-Enforced Zero-Unsafe Firewall & Zero-Blindspot Quality Gates (`Cargo.toml`, `deny.toml`, `maint-dev`, `.github/workflows/formal-and-dst.yml`)**:\n  - Added `#![forbid(unsafe_code)]` across all 10 zero-unsafe crates (`maint-data`, `maint-governance`, `maint-protocol`, `maint-sessions`, `maint-observe`, `maint-bus`, `maint-remediate`, `maint-ops`, `maint-cli`, `maint-dev`), physically restricting `unsafe` to `maint-win32` and 2 audited low-level primitives in `maint-core`.\n  - Upgraded workspace dependency resolution to Rust 2024 MSRV-aware `resolver = \"3\"`, expanded `deny.toml` `[graph].targets` to include `x86_64-unknown-linux-gnu`, and synchronized `maint-dev git preflight` & `.githooks/pre-commit` to the full 14-crate isolation matrix.\n  - Added dedicated Linux workflow `.github/workflows/formal-and-dst.yml` executing `cargo +nightly miri test`, `cargo kani` symbolic proofs (`maint-core` & `maint-governance`), and `fuzz/` seed smoke regressions without slowing main Windows CI.\n- **Deterministic Simulation Testing (DST) Harness (`maint-data::dst`)**:\n  - Implemented zero-dependency TigerBeetle/FoundationDB-inspired `SimRng`, `VirtualClock`, `FaultSchedule`, and `FaultInjectFs` injecting reproducible torn writes, single-bit storage corruption, and permission denials across 200+ hostile seeds.\n- **Linear Anti-Replay `GovernancePermit`, RFC 6962 `MerkleLog` & 3-Valued Kleene Policy Analyzer (`maint-governance`, `maint-ops::config_doctor`)**:\n  - Removed `Clone` from `GovernancePermit` and added TTL expiration + affine `consume_once(expected_action)` preventing permit replay across unrelated actions.\n  - Implemented RFC 6962 domain-separated SHA-256 `MerkleLog` (`0x00 || leaf`, `0x01 || left || right`), O(log N) `MerkleInclusionProof` verification, and `compute_governance_merkle_head`.\n  - Added Cedar-inspired 3-valued Kleene policy algebra (`PolicyEffect::combine_forbid_overrides`) and static policy conflict/shadowing analysis (`analyze_policy_conflicts`), wired directly into `maint config doctor` alongside `governanceLedger` integrity & Merkle head reporting.",
+  "commits": [
+    {
+      "shortHash": "c12dea3",
+      "kind": "feat",
+      "scope": "governance,data,ci",
+      "description": "v3.1.0 forbid(unsafe_code) across 10 crates, resolver=3, DST simulator, RFC 6962 MerkleLog, linear GovernancePermit, and Kleene policy analyzer",
+      "breaking": false,
+      "section": "### Added"
+    }
+  ],
+  "changes": {
+    "sinceTag": "v3.0.0",
+    "toRef": "v3.1.0",
+    "commitCount": 1,
+    "filesChanged": 26,
+    "insertions": 1236,
+    "deletions": 25,
+    "areas": [
+      {
+        "area": "ci-and-config",
+        "files": 24,
+        "insertions": 1208,
+        "deletions": 25,
+        "samplePaths": [
+          ".githooks/pre-commit",
+          ".github/workflows/formal-and-dst.yml",
+          "Cargo.lock",
+          "Cargo.toml",
+          "crates/maint-bus/src/lib.rs",
+          "crates/maint-cli/src/lib.rs"
+        ],
+        "allPaths": [
+          ".githooks/pre-commit",
+          ".github/workflows/formal-and-dst.yml",
+          "Cargo.lock",
+          "Cargo.toml",
+          "crates/maint-bus/src/lib.rs",
+          "crates/maint-cli/src/lib.rs",
+          "crates/maint-cli/src/main.rs",
+          "crates/maint-data/Cargo.toml",
+          "crates/maint-data/src/dst.rs",
+          "crates/maint-data/src/lib.rs",
+          "crates/maint-dev/src/git.rs",
+          "crates/maint-dev/src/lib.rs",
+          "crates/maint-governance/src/analyzer.rs",
+          "crates/maint-governance/src/formal_proofs.rs",
+          "crates/maint-governance/src/lib.rs",
+          "crates/maint-governance/src/merkle.rs",
+          "crates/maint-governance/src/permit.rs",
+          "crates/maint-observe/src/lib.rs",
+          "crates/maint-ops/src/config_doctor.rs",
+          "crates/maint-ops/src/lib.rs",
+          "crates/maint-protocol/src/lib.rs",
+          "crates/maint-remediate/src/lib.rs",
+          "crates/maint-sessions/src/lib.rs",
+          "deny.toml"
+        ]
+      },
+      {
+        "area": "docs",
+        "files": 2,
+        "insertions": 28,
+        "deletions": 0,
+        "samplePaths": [
+          "CHANGELOG.md",
+          "CHANGELOG.zh-CN.md"
+        ],
+        "allPaths": [
+          "CHANGELOG.md",
+          "CHANGELOG.zh-CN.md"
+        ]
+      }
+    ]
+  },
+  "artifacts": [],
+  "benchmarks": {
+    "executed": false,
+    "failCount": 0,
+    "warnCount": 0,
+    "note": "generated from git/manifest metadata without live `maint bench` invocation",
+    "highlights": []
+  },
+  "gates": [
+    {
+      "name": "retroactive check capture",
+      "command": "maint changelog report",
+      "status": "NOT_RUN",
+      "summary": "retroactive dossier synthesis from git history and archived manifest; live fmt/clippy/test logs are captured during `maint release`"
+    }
+  ]
+}

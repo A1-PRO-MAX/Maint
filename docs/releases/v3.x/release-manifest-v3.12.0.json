@@ -1,0 +1,125 @@
+{
+  "schema": 1,
+  "version": "3.12.0",
+  "previousVersion": "3.11.0",
+  "releaseDate": "2026-12-14",
+  "generatedAtUtc": "2026-12-15T11:28:40Z",
+  "sourceRange": "v3.11.0..v3.12.0",
+  "toolchain": "stable-x86_64-pc-windows-gnu",
+  "zeroTest": true,
+  "curatedSummary": "### Compact Memory Layouts, Single-Backend `serde_json` & Zero-Blindspot Gates\n- **Layer 0 `OptF32` & Compact Struct/Enum Packing (`maint-primitives`, `maint-core`, `maint-sessions`, `maint-observe`, `maint-remediate`, `maint-ops`)**:\n  - Promoted 4-byte NaN-sentinel `OptF32` (with transparent JSON `number | null` serde support) to `maint-primitives::bounds` and re-exported in `maint-core`.\n  - Boxed oversized enum variants: `DbCacheEntry` (`320 B -> <= 64 B`, `-80%`, saving up to ~25.6 MB at 100k LRU rows) and `AutoGcAction` (`64 B -> <= 16 B`, `-75%`).\n  - Compacted hot structs with `OptF32`, `Box<str>`, `Box<[_]>`, and boxed optional metadata while preserving 100% wire JSON parity: `McSpikeRecord` (`368 -> <= 216 B`), `CorrelatedSpikeSummary` (`152 -> <= 64 B`), `RecentWarnErr` (`208 -> <= 144 B`), `LogCluster` (`288 -> <= 208 B`), `OpTraceEntry` (`296 -> <= 224 B`), `GcLedgerEvent` (`368 -> <= 328 B`), `SessionIndexRow` (`360 -> <= 296 B`, boxing `SubagentDescriptorMeta`), `NormalizedSessionIrRow` (`368 -> <= 280 B`), `ToolCallSummary` (`96 -> <= 64 B`), and `CompactTurn` (`136 -> <= 96 B`), locked by **15 `size_of` layout regression unit tests**.\n- **Final `serde_json` Serializer/Reader Unification (`maint-core`, `maint-protocol`, `maint-sessions`, `maint-win32`, `maint-cli`)**:\n  - Eliminated the last 6 duplicate `serde_json` backends (`from_reader` `IoRead`, `GzEncoder`, `BufWriter<File>`, `BufWriter<Stdout>`, `BufWriter<StdoutLock>`, `JsonByteCounter`), unifying the entire workspace onto a single `Serializer<&mut Vec<u8>>` and `StrRead`.\n  - Replaced three 32–64 KiB stack array allocations (`wof_sparse.rs`, `usn_journal.rs`, `autogc_scan/scanners.rs`) with pooled I/O buffers / direct heap `Pin<Box<[u32]>>`.\n- **Zero-Blindspot Engineering Gates (`Cargo.toml`, `clippy.toml`, `.ast-grep/rules/`, `maint-dev`, CI)**:\n  - Enabled `large_enum_variant = \"deny\"`, `large_stack_arrays = \"deny\"`, `large_futures = \"deny\"` (`enum-variant-size-threshold = 128`) and added them to `MONITORED_SUPPRESSION_KEYS`.\n  - Added 3 new `ast-grep` rules (`no-raw-windows-user-env`, `no-serde-json-bloat-apis`, `no-raw-fs-write-in-prod`) and expanded `no-bypass-pal-ports` (migrating `probe_helpers.rs` to `with_named_lock` and `wsl_clean.rs` to `write_atomic_utf8`).\n  - Enabled `cargo clippy --locked ... -- -D warnings` on Linux CI across all 10 portable crates (including `maint-posix`) and added `-p maint-posix` to the `cargo-hack` powerset matrix.",
+  "commits": [
+    {
+      "shortHash": "38fd0b3",
+      "kind": "perf",
+      "scope": "layout,gates",
+      "description": "v3.12.0 — compact struct/enum layouts (DbCacheEntry -80%, 15 size_of guards), single-backend serde_json & zero-blindspot gates",
+      "breaking": false,
+      "section": "### Performance"
+    }
+  ],
+  "changes": {
+    "sinceTag": "v3.11.0",
+    "toRef": "v3.12.0",
+    "commitCount": 1,
+    "filesChanged": 49,
+    "insertions": 727,
+    "deletions": 376,
+    "areas": [
+      {
+        "area": "ci-and-config",
+        "files": 46,
+        "insertions": 696,
+        "deletions": 375,
+        "samplePaths": [
+          ".ast-grep/rules/no-bypass-pal-ports.yml",
+          ".ast-grep/rules/no-raw-fs-write-in-prod.yml",
+          ".ast-grep/rules/no-raw-windows-user-env.yml",
+          ".ast-grep/rules/no-serde-json-bloat-apis.yml",
+          ".github/workflows/ci.yml",
+          "Cargo.lock"
+        ],
+        "allPaths": [
+          ".ast-grep/rules/no-bypass-pal-ports.yml",
+          ".ast-grep/rules/no-raw-fs-write-in-prod.yml",
+          ".ast-grep/rules/no-raw-windows-user-env.yml",
+          ".ast-grep/rules/no-serde-json-bloat-apis.yml",
+          ".github/workflows/ci.yml",
+          "Cargo.lock",
+          "Cargo.toml",
+          "clippy.toml",
+          "crates/maint-cli/src/mcp_server/mod.rs",
+          "crates/maint-core/src/lib.rs",
+          "crates/maint-core/src/stream.rs",
+          "crates/maint-dev/src/compat/scanners.rs",
+          "crates/maint-observe/src/audit/probe_helpers.rs",
+          "crates/maint-observe/src/autogc_scan/rules.rs",
+          "crates/maint-observe/src/autogc_scan/scanners.rs",
+          "crates/maint-observe/src/gc/analytics.rs",
+          "crates/maint-observe/src/gc/types.rs",
+          "crates/maint-observe/src/logs/analytics.rs",
+          "crates/maint-observe/src/logs/format.rs",
+          "crates/maint-observe/src/logs/types.rs",
+          "crates/maint-observe/src/memcache/analytics.rs",
+          "crates/maint-observe/src/memcache/report.rs",
+          "crates/maint-observe/src/memcache/series.rs",
+          "crates/maint-observe/src/memcache/types.rs",
+          "crates/maint-observe/src/telemetry_digest/aggregator.rs",
+          "crates/maint-ops/src/uac_worker/mod.rs",
+          "crates/maint-posix/src/lib.rs",
+          "crates/maint-primitives/src/bounds.rs",
+          "crates/maint-primitives/src/lib.rs",
+          "crates/maint-protocol/src/mcp_contract/envelope.rs",
+          "crates/maint-remediate/src/autogc/executors.rs",
+          "crates/maint-remediate/src/autogc/runner/report.rs",
+          "crates/maint-remediate/src/clean.rs",
+          "crates/maint-remediate/src/wsl_clean.rs",
+          "crates/maint-sessions/benches/sessions_hotpaths.rs",
+          "crates/maint-sessions/src/antigravity/collector.rs",
+          "crates/maint-sessions/src/antigravity/protobuf_db.rs",
+          "crates/maint-sessions/src/catalog/mod.rs",
+          "crates/maint-sessions/src/core/digest.rs",
+          "crates/maint-sessions/src/core/redact.rs",
+          "crates/maint-sessions/src/other/codex.rs",
+          "crates/maint-sessions/src/other/desktop_agents.rs",
+          "crates/maint-sessions/src/other/sqlite_agents.rs",
+          "crates/maint-win32/src/companion.rs",
+          "crates/maint-win32/src/filesystem_ntfs/wof_sparse.rs",
+          "crates/maint-win32/src/usn_journal.rs"
+        ]
+      },
+      {
+        "area": "docs",
+        "files": 3,
+        "insertions": 31,
+        "deletions": 1,
+        "samplePaths": [
+          "AGENTS.md",
+          "CHANGELOG.md",
+          "CHANGELOG.zh-CN.md"
+        ],
+        "allPaths": [
+          "AGENTS.md",
+          "CHANGELOG.md",
+          "CHANGELOG.zh-CN.md"
+        ]
+      }
+    ]
+  },
+  "artifacts": [],
+  "benchmarks": {
+    "executed": false,
+    "failCount": 0,
+    "warnCount": 0,
+    "note": "generated from git/manifest metadata without live `maint bench` invocation",
+    "highlights": []
+  },
+  "gates": [
+    {
+      "name": "retroactive check capture",
+      "command": "maint changelog report",
+      "status": "NOT_RUN",
+      "summary": "retroactive dossier synthesis from git history and archived manifest; live fmt/clippy/test logs are captured during `maint release`"
+    }
+  ]
+}

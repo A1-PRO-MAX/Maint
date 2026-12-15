@@ -1,0 +1,139 @@
+{
+  "schema": 1,
+  "version": "3.20.0",
+  "previousVersion": "3.19.0",
+  "releaseDate": "2026-12-15",
+  "generatedAtUtc": "2026-12-15T11:28:42Z",
+  "sourceRange": "v3.19.0..v3.20.0",
+  "toolchain": "stable-x86_64-pc-windows-gnu",
+  "zeroTest": true,
+  "curatedSummary": "### Deep DOD Heap-Allocation Optimization, 23-Dataset Live Disk Governance & 35-Proof Formal Verification Matrix\n- **8 DOD Heap-Allocation & Zero-Copy Hotpath Optimizations**:\n  - `maint-observe/src/scan_zones.rs`: Restored zero-allocation `[ScanZone; 4]` fast path in `select_interleaved_zones_with_dirty` + `eq_ignore_ascii_case` lookup, eliminating ~65 unused `String`/`Vec` allocations per probe and removing the `scan_zone_select_interleaved` benchmark warning.\n  - `maint-sessions/src/catalog/mod.rs`: Switched `load_parse_cache_lru` to pre-sized `FastHashMap::with_capacity_and_hasher` + zero-copy `row.get_ref(1)?.as_str()?` SQLite column borrows.\n  - `maint-protocol/src/mcp_contract/envelope.rs`: Introduced UTF-8-boundary-safe `LimitedStringWriter` and `try_to_json_string_bounded` to short-circuit oversized MCP payload serialization immediately on ceiling overflow, plus direct `serde_json::Map::with_capacity` assembly in `format_mcp_tool_call_ok`.\n  - `maint-observe/src/gc/analytics.rs`: Replaced full `Vec<GcLedgerEvent>` materialization with line-streaming borrowed `RawGcLedgerLine<'a>`, fixed 4-slot `TraceSlots4` rings, `get_mut` hot-key lookups, and bounded `recent_limit` tracking.\n  - `maint-observe/src/memcache/{types,trend_io,analytics,series}.rs`: Added `DriverNameInterner` + SoA `[u16; 3]`/`[f32; 3]` driver arrays + 13-byte `IsoHour13` (preserving `size_of::<TrendPt>() <= 144 B` with zero per-row heap allocations) and hoisted 4 per-hour scratch containers outside the 24h loop.\n  - `maint-observe/src/telemetry_digest/{report,wire_standards}.rs`: Upgraded `DIGEST_REPORT_CACHE` to `Arc<BuiltTelemetryDigest>`, skipped Markdown rendering on non-disk reads, added `md-reports` feature (disabled in `maintd-user.exe`), replaced 3x `.replace()` label escaping with single-pass `write_escaped_label`, and consolidated OpenMetrics headers via `write_om_header`.\n  - `maint-sessions/src/core/redact.rs`: Rewrote `compact_dialogue_turns` with direct UTF-8 slice boundaries (`prefix_chars_slice`), `Box::from(&str)`, and move-only `into_iter()` retention without cloning `CompactTurn`s.\n  - `maint-core/src/{store,sync}.rs` & `crates/maint-data/src/boot_snapshots.rs`: Extracted pure zero-allocation `compact_tail_slice` + vectored `write_atomic_slices` (eliminating 350 KB compaction copy buffers), added early-exit newline counting, and replaced `BootSnapshotRow`'s `#[serde(flatten)]` with a zero-DOM custom `Deserialize`/`Serialize` implementation.\n- **23-Dataset SSOT Catalog & Safe Live Disk Governance (`maint-data`, `maint-remediate`, `maint-core`)**:\n  - Updated `sqlite.usage_ledger` and `sqlite.sessions_catalog` patterns to `\"*.sqlite*\"` (accounting for `-wal`/`-shm`), expanded `DATASET_CATALOG` from 14 to **23 datasets** (covering `runtime-trend`, `gc-ledger`, `resource-spikes`, `digest-history`, `sessions/archives`, `sessions/distilled`, `backups`, `plans`, and `.deploy-backup`).\n  - Added `QUARANTINE_ROLLBACK_PROTECT_SECS = 1800` (unconditional 30-minute active rollback guard) and FIFO oldest-first budget eviction (`plan_quarantine_fifo_eviction` + `purge_expired_plan_quarantines_with_policy` under `GovernancePermit`) targeting `<= 80%` of `quarantine_max_total_mb`.\n  - Expanded `.migrated.bak` retention scanning to `analytics/sessions/`, wired `.deploy-backup/purgatory/*.old-sync` sweeping into `sweep_stale_sync_artifacts`, and tightened default `rollback_keep_generations` to `1` (`last-good` + 1 archived generation).\n- **35 Kani Symbolic Proofs + Miri Tree Borrows + 200-Seed DST Expansion (`crates/maint-formal-proofs`)**:\n  - Added **10 new Kani formal proofs (`#26–#35`, workspace total = 35)** across all 3 parallel CI shards covering `SpscCursorModel` wraparound, `NamespaceMountTable` traversal/`rfork`, `CapTable` cascade/`u32::MAX` zero-ABA, `McpPlumberRouter` hop cap, `NonPreemptiveElicitationQueue`, `RollingStore::compact_tail_slice`, `MDED06` malformed header overflow guard, `KernelPermit::attenuate` non-widening, `ObjectMetaV1 <-> ZnsObjectZoneHintV1` + `PageGrantDescV1` CRC32C, and `LimitedStringWriter` UTF-8 boundary invariants.\n  - Added 3 new 200-seed DST fault-injection suites (`RollingStore`, `MDED06` bit-flip/truncation, `KernelGovernancePdp`+`CapTable`+`NamespaceMountTable`+`IdempotencyLedger`) and enabled `-Zmiri-tree-borrows` verification in `.github/workflows/formal-and-dst.yml`.",
+  "commits": [
+    {
+      "shortHash": "b0688d9",
+      "kind": "chore",
+      "scope": "preflight",
+      "description": "drop retired --features testing and --lib filters in git preflight",
+      "breaking": false,
+      "section": "### Changed"
+    },
+    {
+      "shortHash": "c4fdc8a",
+      "kind": "chore",
+      "scope": "preflight",
+      "description": "align git preflight with maint-testkit, drop unused serde_json in maint-prof, and fix zh-CN changelog wording",
+      "breaking": false,
+      "section": "### Changed"
+    },
+    {
+      "shortHash": "0524128",
+      "kind": "fix",
+      "scope": "deploy",
+      "description": "XOR-mask daemon self-test probe flag to keep maint.exe PE rdata marker-free",
+      "breaking": false,
+      "section": "### Fixed"
+    },
+    {
+      "shortHash": "22fea69",
+      "kind": "feat",
+      "scope": "dod-formal",
+      "description": "optimize 8 heap hotspots, expand 23-dataset disk governance, and verify 35 Kani proofs (v3.20.0)",
+      "breaking": false,
+      "section": "### Added"
+    }
+  ],
+  "changes": {
+    "sinceTag": "v3.19.0",
+    "toRef": "v3.20.0",
+    "commitCount": 4,
+    "filesChanged": 39,
+    "insertions": 2856,
+    "deletions": 780,
+    "areas": [
+      {
+        "area": "ci-and-config",
+        "files": 36,
+        "insertions": 2802,
+        "deletions": 766,
+        "samplePaths": [
+          ".github/workflows/formal-and-dst.yml",
+          "Cargo.lock",
+          "Cargo.toml",
+          "crates/maint-core/src/config/policy/runtime_cfg.rs",
+          "crates/maint-core/src/store.rs",
+          "crates/maint-core/src/sync.rs"
+        ],
+        "allPaths": [
+          ".github/workflows/formal-and-dst.yml",
+          "Cargo.lock",
+          "Cargo.toml",
+          "crates/maint-core/src/config/policy/runtime_cfg.rs",
+          "crates/maint-core/src/store.rs",
+          "crates/maint-core/src/sync.rs",
+          "crates/maint-data/src/boot_snapshots.rs",
+          "crates/maint-data/src/catalog.rs",
+          "crates/maint-data/src/lib.rs",
+          "crates/maint-data/src/retention_plan.rs",
+          "crates/maint-data/tests/migrated_unit_tests.rs",
+          "crates/maint-dev/src/git.rs",
+          "crates/maint-formal-proofs/Cargo.toml",
+          "crates/maint-formal-proofs/src/kani_dedup_plan9.rs",
+          "crates/maint-formal-proofs/src/kani_gov_wire.rs",
+          "crates/maint-formal-proofs/src/kani_primitives_data.rs",
+          "crates/maint-formal-proofs/src/lib.rs",
+          "crates/maint-formal-proofs/tests/formal_properties_dst.rs",
+          "crates/maint-observe/Cargo.toml",
+          "crates/maint-observe/src/gc/analytics.rs",
+          "crates/maint-observe/src/memcache/analytics.rs",
+          "crates/maint-observe/src/memcache/series.rs",
+          "crates/maint-observe/src/memcache/trend_io.rs",
+          "crates/maint-observe/src/memcache/types.rs",
+          "crates/maint-observe/src/scan_zones.rs",
+          "crates/maint-observe/src/telemetry_digest/mod.rs",
+          "crates/maint-observe/src/telemetry_digest/report.rs",
+          "crates/maint-observe/src/telemetry_digest/wire_standards.rs",
+          "crates/maint-ops/src/deploy/stage.rs",
+          "crates/maint-prof/Cargo.toml",
+          "crates/maint-protocol/src/lib.rs",
+          "crates/maint-protocol/src/mcp_contract/envelope.rs",
+          "crates/maint-protocol/src/mcp_contract/mod.rs",
+          "crates/maint-remediate/src/plan_engine.rs",
+          "crates/maint-sessions/src/catalog/mod.rs",
+          "crates/maint-sessions/src/core/redact.rs"
+        ]
+      },
+      {
+        "area": "docs",
+        "files": 3,
+        "insertions": 54,
+        "deletions": 14,
+        "samplePaths": [
+          "AGENTS.md",
+          "CHANGELOG.md",
+          "CHANGELOG.zh-CN.md"
+        ],
+        "allPaths": [
+          "AGENTS.md",
+          "CHANGELOG.md",
+          "CHANGELOG.zh-CN.md"
+        ]
+      }
+    ]
+  },
+  "artifacts": [],
+  "benchmarks": {
+    "executed": false,
+    "failCount": 0,
+    "warnCount": 0,
+    "note": "generated from git/manifest metadata without live `maint bench` invocation",
+    "highlights": []
+  },
+  "gates": [
+    {
+      "name": "retroactive check capture",
+      "command": "maint changelog report",
+      "status": "NOT_RUN",
+      "summary": "retroactive dossier synthesis from git history and archived manifest; live fmt/clippy/test logs are captured during `maint release`"
+    }
+  ]
+}

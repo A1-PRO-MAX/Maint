@@ -1,0 +1,101 @@
+{
+  "schema": 1,
+  "version": "3.17.0",
+  "previousVersion": "3.16.0",
+  "releaseDate": "2026-12-15",
+  "generatedAtUtc": "2026-12-15T11:28:41Z",
+  "sourceRange": "v3.16.0..v3.17.0",
+  "toolchain": "stable-x86_64-pc-windows-gnu",
+  "zeroTest": true,
+  "curatedSummary": "### Bare-Metal `#![no_std]` Global-MCP OS Kernel Foundation (`maint-governance-core` + `mcp-kernel-wire`) & 25 Kani Proofs\n- **Bare-Metal `#![no_std]` + `alloc` OCap Governance Kernel (`crates/maint-governance-core`)**:\n  - Extracted a zero-`std`, `#![forbid(unsafe_code)]`, bare-metal-verified (`x86_64-unknown-none`) OCap Governance Kernel crate exporting `KernelGovernancePdp`, sealed linear `KernelPermit` (with monotonic `attenuate()` and TOCTOU `consume_for_execution()`), `BlastRadiusBudget`, `PrincipalContext`, 3-valued Kleene `PolicyEffect`, `IdempotencyLedger`, `GovernanceLedgerPort`, `MemoryGovernanceLedger`, `MonotonicClockPort`, and RFC 6962 `merkle` inclusion proofs, re-exported via `maint_governance::kernel_core`.\n- **Bare-Metal `#![no_std]` + `alloc` Global-MCP Wire & Pluggable Domain Router (`crates/mcp-kernel-wire`)**:\n  - Extracted a zero-`std`, `#![forbid(unsafe_code)]`, Zero-PTY Global-MCP OS Kernel protocol crate exporting `KernelWireFrame` (full-duplex requests, responses, `notifications/cancelled`, Server-Initiated `elicitation/create`, and zero-copy `CapabilityTransfer`), `CapHandle` (monotonic rights attenuation bitmask), `ResourcePayload::{Text, Blob, CapHandle}`, per-session `SessionCapabilities`, bounded backpressure `RingBufferKernelTransport`, open `McpDomainProvider` trait, and `KernelMcpRouter` with mandatory linear-permit PDP pre-dispatch middleware, re-exported via `maint_protocol::kernel_wire`.\n  - Added pure-memory Zero-PTY Virtual Rust OS Kernel end-to-end test (`crates/mcp-kernel-wire/tests/zero_pty_virtual_os_kernel_e2e.rs`) mounting `kern.proc`, `kern.mem`, `kern.vfs`, and `kern.cap` over `RingBufferKernelTransport` with zero PTY/shell and zero Maint coupling.\n- **Bare-Metal `x86_64-unknown-none` & 25-Proof Formal Verification CI (`.github/workflows/{ci,formal-and-dst}.yml`)**:\n  - Expanded Linux CI from 12 to **14/18 verified crates** plus bare-metal `cargo check --target x86_64-unknown-none -p maint-governance-core -p mcp-kernel-wire --no-default-features`.\n  - Added 6 new Kani symbolic proofs (`maint-governance-core` +4, `mcp-kernel-wire` +2) reaching **25 Kani symbolic proofs across 7 crates** plus Nightly Miri coverage on both new crates.",
+  "commits": [
+    {
+      "shortHash": "748ff67",
+      "kind": "feat",
+      "scope": "kernel-mcp",
+      "description": "extract bare-metal no_std maint-governance-core and mcp-kernel-wire with Zero-PTY OS E2E and 25 Kani proofs (v3.17.0)",
+      "breaking": false,
+      "section": "### Added"
+    }
+  ],
+  "changes": {
+    "sinceTag": "v3.16.0",
+    "toRef": "v3.17.0",
+    "commitCount": 1,
+    "filesChanged": 25,
+    "insertions": 3065,
+    "deletions": 39,
+    "areas": [
+      {
+        "area": "ci-and-config",
+        "files": 22,
+        "insertions": 3037,
+        "deletions": 35,
+        "samplePaths": [
+          ".ast-grep/rules/no-spawn-in-zero-pty.yml",
+          ".github/workflows/ci.yml",
+          ".github/workflows/formal-and-dst.yml",
+          "Cargo.lock",
+          "Cargo.toml",
+          "crates/maint-core/Cargo.toml"
+        ],
+        "allPaths": [
+          ".ast-grep/rules/no-spawn-in-zero-pty.yml",
+          ".github/workflows/ci.yml",
+          ".github/workflows/formal-and-dst.yml",
+          "Cargo.lock",
+          "Cargo.toml",
+          "crates/maint-core/Cargo.toml",
+          "crates/maint-dev/src/changelog_gen.rs",
+          "crates/maint-dev/src/release_report.rs",
+          "crates/maint-governance-core/Cargo.toml",
+          "crates/maint-governance-core/src/lib.rs",
+          "crates/maint-governance-core/src/merkle.rs",
+          "crates/maint-governance-core/src/pdp.rs",
+          "crates/maint-governance/Cargo.toml",
+          "crates/maint-governance/src/lib.rs",
+          "crates/maint-protocol/Cargo.toml",
+          "crates/maint-protocol/src/lib.rs",
+          "crates/mcp-kernel-wire/Cargo.toml",
+          "crates/mcp-kernel-wire/src/frame.rs",
+          "crates/mcp-kernel-wire/src/lib.rs",
+          "crates/mcp-kernel-wire/src/router.rs",
+          "crates/mcp-kernel-wire/src/transport.rs",
+          "crates/mcp-kernel-wire/tests/zero_pty_virtual_os_kernel_e2e.rs"
+        ]
+      },
+      {
+        "area": "docs",
+        "files": 3,
+        "insertions": 28,
+        "deletions": 4,
+        "samplePaths": [
+          "AGENTS.md",
+          "CHANGELOG.md",
+          "CHANGELOG.zh-CN.md"
+        ],
+        "allPaths": [
+          "AGENTS.md",
+          "CHANGELOG.md",
+          "CHANGELOG.zh-CN.md"
+        ]
+      }
+    ]
+  },
+  "artifacts": [],
+  "benchmarks": {
+    "executed": false,
+    "failCount": 0,
+    "warnCount": 0,
+    "note": "generated from git/manifest metadata without live `maint bench` invocation",
+    "highlights": []
+  },
+  "gates": [
+    {
+      "name": "retroactive check capture",
+      "command": "maint changelog report",
+      "status": "NOT_RUN",
+      "summary": "retroactive dossier synthesis from git history and archived manifest; live fmt/clippy/test logs are captured during `maint release`"
+    }
+  ]
+}

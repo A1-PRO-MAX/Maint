@@ -2,9 +2,9 @@
 
 > [English](compat-policy.md) · [简体中文](compat-policy.zh-CN.md) · [Docs Hub](README.md) · [Contributing](../CONTRIBUTING.md)
 >
-> Last Verified: 2026-12-12 (`v2.4.0`)
+> Last Verified: 2026-12-15 (`v3.20.0`)
 >
-> Legacy aliases, dual-read fallbacks, undocumented lint suppressions, eager hot-path regexes, and crate boundary leaks accumulate asymmetric complexity over time. **`Maint`** enforces a fail-closed, monotonically ratcheted **`v1.2.0-strict-governance`** gate via `crates/maint-dev/src/compat/mod.rs` (`scanners.rs`), `.ast-grep/rules/`, `maint-dev compat`, `maint-dev review`, `cargo test`, `.githooks`, and CI.
+> Legacy aliases, dual-read fallbacks, undocumented lint suppressions, eager hot-path regexes, test/profiling leaks in production code, and crate boundary leaks accumulate asymmetric complexity over time. **`Maint`** enforces a fail-closed, monotonically ratcheted **`v1.2.0-strict-governance`** gate via `crates/dev/maint-dev/src/compat/mod.rs` (`scanners.rs`, `repo_hygiene.rs`), `.ast-grep/rules/`, `maint-dev compat`, `maint-dev review`, `cargo test`, `.githooks`, and CI.
 
 ---
 
@@ -12,8 +12,8 @@
 
 1. **Zero Unregistered Drift**: No change may introduce unregistered `#[serde(alias)]`, `cfg_attr(..., serde(alias))`, Clap CLI aliases, env var `.or_else()` fallbacks, `#[deprecated]` shims, retired brand refs, or host/proxy-coupled keys outside `COMPAT_REGISTRY` (maximum TTL `<= 3` minor releases).
 2. **Audited Vendor Exceptions (`// INTEROP_EXTERNAL:` & `// ALLOW_REASON:`)**: Legitimate parsing of third-party external payloads must carry a non-evasive `// INTEROP_EXTERNAL: <reason>` (`>= 12` chars; `todo`/`temp`/`hack`/`workaround` rejected). Any monitored `#[allow(...)]` outside tests/benches requires `// ALLOW_REASON: <reason>` (`>= 10` chars).
-3. **Architecture & Hot-Path Discipline**: Production Rust code must compile literal `Regex::new(...)` only inside `OnceLock` / `LazyLock` / `static_regex!`. `maint-core` and `maint-protocol` must stay free of Win32 crates, `maintd-user` free of `sqlite-sessions` / `rusqlite` / `zstd` / `blake3` / `fastcdc`, `maintd-sys` free of `maint-protocol` / `maint-observe` / `maint-remediate` / `maint-sessions` / `rayon`, and `maint-cli` depends solely on `maint-core` / `maint-protocol` / `maint-ops`.
-4. **Fail-Closed Gate Triggers**: `maint-dev compat gate` (and `compat diff --base <ref> --sarif <path>`) scans 300+ files across crates, scripts, fuzz targets, workflows, hooks, root configs, and catalogs, failing immediately whenever any ceiling is exceeded or any registry entry reaches `sunset_ver` / references a dangling file.
+3. **Architecture, Purity & Hot-Path Discipline**: Production Rust code must compile literal `Regex::new(...)` only inside `OnceLock` / `LazyLock` / `static_regex!`. Production `src/` trees must contain **0** `#[cfg(test)]`, `#[cfg(kani)]`, or non-prod feature gates (`ProdSourcePurity` via `no-test-or-kani-in-prod-src.yml`). `maint-core`, `maint-data`, `maint-governance`, `maint-protocol`, and `maint-bus` must stay free of Win32 crates; `maintd-user` excludes `sqlite-sessions` / `rusqlite` / `zstd` / `blake3` / `fastcdc` / `md-reports`; `maintd-sys` excludes `maint-protocol` / `maint-observe` / `maint-remediate` / `maint-sessions` / `rayon`; `maint-cli` depends solely on `maint-core` / `maint-protocol` / `maint-ops`; and `no-spawn-in-zero-pty.yml` blocks shell/interpreter spawns across hot paths.
+4. **Fail-Closed Gate Triggers**: `maint-dev compat gate` (and `compat diff --base <ref> --sarif <path>`) scans 480+ files across crates, fuzz targets, workflows, hooks, root configs, and catalogs, failing immediately whenever any ceiling is exceeded or any registry entry reaches `sunset_ver` / references a dangling file. Legacy pre-`v3.0.0` MCP revisions (`2024-11-05` / `2025-03-26`) and migrated aliases were permanently purged under `PROTOCOL_SUNSET_SCHEDULE` in `v3.0.0`.
 
 ---
 
@@ -23,7 +23,7 @@
 | :--- | :--- | :---: | :--- |
 | **`serde_aliases`** | Single/multi-line `#[serde(..., alias = ...)]` and `cfg_attr` variants | **`0`** | Fail `compat gate`, `git preflight`, SARIF PR review, and CI |
 | **`cli_aliases`** | Clap `alias=`, `visible_alias=`, `short_alias=` in CLI args | **`0`** | Fail gate; keep canonical flags only |
-| **`unregistered_brand_refs`** | Retired `PC-Maintenance` / `PCMaint` refs outside repo slugs | **`0`** | Fail gate; use canonical `Maint` namespace |
+| **`unregistered_brand_refs`** | Retired legacy app/brand identifiers (`UNREGISTERED_BRAND_PATTERNS`) | **`0`** | Fail gate; use canonical `Maint` namespace |
 | **`unregistered_drive_proxy_keys`** | `cFreeGb`, `rFreeGb`, `clashOnline`, `clash_detected`, `clash=` | **`0`** | Fail gate; use vendor-neutral `proxy_*` / volume schemas |
 | **`unregistered_storage_shims`** | Retired `dev_memory_sync`, `REL_MEMORY_BRIDGE`, `--json-only`, `--main-dir`, `audit-only` | **`0`** | Fail gate; use `memory_bridge`, `--format`, `--home`, `audit` |
 | **`dual_read_fallbacks`** | Unannotated JSON `.or_else()` dual-read fallback chains (`T6`) | **`0`** | Fail gate unless explicitly justified with valid `// INTEROP_EXTERNAL:` |
@@ -32,7 +32,7 @@
 | **`undocumented_lint_suppressions`** | High-risk `#[allow(...)]` (`unwrap_used`, `expect_used`, `panic`, `dead_code`, `deprecated`, safety lints) without `// ALLOW_REASON:` | **`0`** | Fail gate; eliminate or document concrete invariant |
 | **`eager_regex_compilations`** | Literal `Regex::new("...")` outside `OnceLock` / `static_regex!` | **`0`** | Fail gate; hoist literal regex into `static_regex!` / `OnceLock` |
 | **`invalid_interop_annotations`** | `// INTEROP_EXTERNAL:` comments shorter than 12 chars or using `temp`/`todo`/`hack` | **`0`** | Fail gate; require concrete upstream contract reason |
-| **`architecture_isolation_violations`** | Crate dependency/feature leaks across `maint-core` / `maintd-user` / `maintd-sys` or raw `Command::new` spawns | **`0`** | Fail `cargo test`, `compat gate`, and CI |
+| **`architecture_isolation_violations`** | Crate dependency/feature leaks (`ProdSourcePurity`, `maint-core`/`maint-data`/`maint-governance`/`maintd-user`/`maintd-sys`), unconsumed `GovernancePermit`, or shell/interpreter spawns | **`0`** | Fail `cargo test`, `compat gate`, and CI |
 | **`registered_migrator_hits` & `expired_entries`** | Active migration bridges, `TTL > 3`, dangling paths, or expired/stale entries | **`0`** | Block release until physically deleted |
 
 ---
@@ -40,7 +40,7 @@
 ## 3. Mandatory 4-Step Cleanup Protocol
 
 1. **Remove Runtime Shims**: Avoid dual-read JSON/SQLite fallbacks in internal schemas; update canonical structs and overlays directly.
-2. **Adopt Canonical Contracts**: Align CLI flags, `.mcp.json*` server names (`"maint"`), catalog IDs (`session.*`, `gateway.*`), and binary profiles (`maint` / `maintd-user` / `maintd-sys`) directly to canonical `v2.x` schemas.
+2. **Adopt Canonical Contracts**: Align CLI flags, `.mcp.json*` server names (`"maint"`), catalog IDs (`session.*`, `gateway.*`), and binary profiles (`maint` / `maintd-user` / `maintd-sys`) directly to canonical `v3.x` schemas.
 3. **Verify Parity Across Layers**: Run `ssot_drift`, `cargo test --workspace`, `maint-dev bench --sandbox-only`, and `maint docs-verify`.
 4. **Delete & Ratchet**: Remove retired bridges physically and confirm `maint-dev compat gate --format json` reports `ok: true` with zero violations.
 

@@ -1,0 +1,105 @@
+{
+  "schema": 1,
+  "version": "3.5.0",
+  "previousVersion": "3.4.0",
+  "releaseDate": "2026-12-14",
+  "generatedAtUtc": "2026-12-15T11:28:39Z",
+  "sourceRange": "v3.4.0..v3.5.0",
+  "toolchain": "stable-x86_64-pc-windows-gnu",
+  "zeroTest": true,
+  "curatedSummary": "### Added & Hardened\n- **100% Zero-Bypass Strict Governance Kernel Enforcement (`maint-governance`, `maint-remediate`, `maint-ops`, `.ast-grep/rules/no-unconsumed-governance-permit.yml`)**:\n  - Annotated [`GovernancePermit`] with `#[must_use]` and introduced atomic PDP+PEP consumption helpers [`GovernanceKernel::authorize_and_consume`] and [`GovernanceKernel::authorize_standalone_and_consume`] returning [`ConsumedPermitReceipt`], eliminating all unconsumed `_gov_permit` bindings across the workspace.\n  - Made `maint-governance` a non-optional dependency of `maint-remediate` and wired permit consumption across `plan_engine::{apply, rollback, purge, seal, restore}`, `clean`, `autogc`, `dedup`, `wsl_clean`, `log_retention` (closing the `maint-data::RetentionPlan` contract), and `sessions_pipeline`.\n  - Added centralized [`maint_ops::governance_gate`] middleware covering `config::{patch_or_set, split_local, reset_overlay}`, `config_doctor` auto-fix, `agent_ops`, `deploy` / `deploy_rollback`, High-IL `uac_worker`, `tasks`, `companion`, `net_stacks`, `manual`, and MCP `commit_overlay_with_reload`.\n  - Added `ast-grep` rule `.ast-grep/rules/no-unconsumed-governance-permit.yml` statically blocking discarded governance permits in CI and pre-commit hooks, and slimmed `maint-primitives` to a single production dependency (`serde`).",
+  "commits": [
+    {
+      "shortHash": "25dfcc6",
+      "kind": "feat",
+      "scope": "governance,remediate,ops",
+      "description": "v3.5.0 zero-bypass GovernancePermit::consume_once, GovernanceGate & ast-grep anti-bypass rule",
+      "breaking": false,
+      "section": "### Added"
+    }
+  ],
+  "changes": {
+    "sinceTag": "v3.4.0",
+    "toRef": "v3.5.0",
+    "commitCount": 1,
+    "filesChanged": 29,
+    "insertions": 479,
+    "deletions": 77,
+    "areas": [
+      {
+        "area": "ci-and-config",
+        "files": 26,
+        "insertions": 454,
+        "deletions": 71,
+        "samplePaths": [
+          ".ast-grep/rules/no-unconsumed-governance-permit.yml",
+          "Cargo.lock",
+          "Cargo.toml",
+          "crates/maint-governance/src/permit.rs",
+          "crates/maint-ops/src/agent_ops.rs",
+          "crates/maint-ops/src/companion.rs"
+        ],
+        "allPaths": [
+          ".ast-grep/rules/no-unconsumed-governance-permit.yml",
+          "Cargo.lock",
+          "Cargo.toml",
+          "crates/maint-governance/src/permit.rs",
+          "crates/maint-ops/src/agent_ops.rs",
+          "crates/maint-ops/src/companion.rs",
+          "crates/maint-ops/src/config.rs",
+          "crates/maint-ops/src/config_doctor.rs",
+          "crates/maint-ops/src/deploy/mod.rs",
+          "crates/maint-ops/src/deploy/rollback.rs",
+          "crates/maint-ops/src/governance_gate.rs",
+          "crates/maint-ops/src/lib.rs",
+          "crates/maint-ops/src/manual.rs",
+          "crates/maint-ops/src/mcp/handlers_config/mod.rs",
+          "crates/maint-ops/src/net_stacks.rs",
+          "crates/maint-ops/src/tasks.rs",
+          "crates/maint-ops/src/uac_worker/mod.rs",
+          "crates/maint-primitives/Cargo.toml",
+          "crates/maint-remediate/Cargo.toml",
+          "crates/maint-remediate/src/autogc/runner/mod.rs",
+          "crates/maint-remediate/src/clean.rs",
+          "crates/maint-remediate/src/dedup.rs",
+          "crates/maint-remediate/src/log_retention/retention.rs",
+          "crates/maint-remediate/src/plan_engine.rs",
+          "crates/maint-remediate/src/sessions_pipeline/mod.rs",
+          "crates/maint-remediate/src/wsl_clean.rs"
+        ]
+      },
+      {
+        "area": "docs",
+        "files": 3,
+        "insertions": 25,
+        "deletions": 6,
+        "samplePaths": [
+          "AGENTS.md",
+          "CHANGELOG.md",
+          "CHANGELOG.zh-CN.md"
+        ],
+        "allPaths": [
+          "AGENTS.md",
+          "CHANGELOG.md",
+          "CHANGELOG.zh-CN.md"
+        ]
+      }
+    ]
+  },
+  "artifacts": [],
+  "benchmarks": {
+    "executed": false,
+    "failCount": 0,
+    "warnCount": 0,
+    "note": "generated from git/manifest metadata without live `maint bench` invocation",
+    "highlights": []
+  },
+  "gates": [
+    {
+      "name": "retroactive check capture",
+      "command": "maint changelog report",
+      "status": "NOT_RUN",
+      "summary": "retroactive dossier synthesis from git history and archived manifest; live fmt/clippy/test logs are captured during `maint release`"
+    }
+  ]
+}

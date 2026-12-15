@@ -1,0 +1,119 @@
+{
+  "schema": 1,
+  "version": "3.11.0",
+  "previousVersion": "3.10.0",
+  "releaseDate": "2026-12-14",
+  "generatedAtUtc": "2026-12-15T11:28:40Z",
+  "sourceRange": "v3.10.0..v3.11.0",
+  "toolchain": "stable-x86_64-pc-windows-gnu",
+  "zeroTest": true,
+  "curatedSummary": "### Zero-Deserializer MCP `JsonArgs`, Compact `TrendPt` Layout & 10-Crate Linux CI (`maint-remediate`)\n- **Zero-Deserializer MCP Argument Extraction (`maint-ops`)**:\n  - Replaced `#[derive(Deserialize)]` on all 22 MCP `*Args` structs (`dispatch.rs`, `handlers_ops.rs`, `handlers_config/{mod,extensions,net,zones}.rs`) with a single non-generic `JsonArgs<'a>` direct Map extractor (`FromJsonArgs`), eliminating per-struct `serde::de::Visitor` monomorphization, removing 2 unread argument fields (`TasksManageArgs::action`, `MaintainArgs::action`), and avoiding full `Value` re-deserialization on every MCP tool call.\n- **Compact Struct Packing & Zero-Vec Trend Streaming (`maint-observe`)**:\n  - Packed `TrendPt` from ~304 B down to <=144 B (-52%+) using 4-byte NaN-sentinel `OptF32`, 1-byte `TrendFlags` bitfield, and `Box<str>` / `Box<[Box<str>]>` (enforced by a layout regression unit test).\n  - Added streaming `for_each_trend_pt_windowed` and switched `telemetry_digest::aggregator` to zero-`Vec` trend folding with `include_drivers = false` (skipping unused `top3`/`topFam3` allocations).\n- **10/16 Linux-Verified Crates & Workspace-Wide Zero-Hardcode User Dirs (`maint-observe`, `maint-remediate`, `maint-ops`, CI)**:\n  - Eliminated all 27 remaining direct `USERPROFILE` / `APPDATA` / `LOCALAPPDATA` environment reads across `maint-observe`, `maint-ops`, and `maint-remediate`, routing uniformly through `maint_core::host_user_dirs()`.\n  - Moved `maint-win32` in `crates/maint-remediate/Cargo.toml` under `[target.'cfg(windows)'.dependencies]`, switched `log_retention`, `sessions_pipeline::lifecycle`, and `governor::runner` locks to `maint_core::with_named_lock`, added a portable directory walker with Unix `dev`/`ino` hardlink deduplication & `MDED05` edge cache support in `dedup.rs`, and expanded Linux CI (`ubuntu-latest`) from 9 to **10 verified crates**.",
+  "commits": [
+    {
+      "shortHash": "647217d",
+      "kind": "perf",
+      "scope": "ops,observe,remediate",
+      "description": "v3.11.0 — zero-deserializer MCP JsonArgs, compact TrendPt layout & 10-crate Linux CI",
+      "breaking": false,
+      "section": "### Performance"
+    }
+  ],
+  "changes": {
+    "sinceTag": "v3.10.0",
+    "toRef": "v3.11.0",
+    "commitCount": 1,
+    "filesChanged": 43,
+    "insertions": 1439,
+    "deletions": 594,
+    "areas": [
+      {
+        "area": "ci-and-config",
+        "files": 40,
+        "insertions": 1413,
+        "deletions": 592,
+        "samplePaths": [
+          ".github/workflows/ci.yml",
+          "Cargo.lock",
+          "Cargo.toml",
+          "crates/maint-observe/src/audit/net_sec.rs",
+          "crates/maint-observe/src/audit/probe_helpers.rs",
+          "crates/maint-observe/src/audit/runner.rs"
+        ],
+        "allPaths": [
+          ".github/workflows/ci.yml",
+          "Cargo.lock",
+          "Cargo.toml",
+          "crates/maint-observe/src/audit/net_sec.rs",
+          "crates/maint-observe/src/audit/probe_helpers.rs",
+          "crates/maint-observe/src/audit/runner.rs",
+          "crates/maint-observe/src/audit_findings.rs",
+          "crates/maint-observe/src/autogc_scan/scanners.rs",
+          "crates/maint-observe/src/context_telemetry/orchestrator.rs",
+          "crates/maint-observe/src/context_telemetry/rtk.rs",
+          "crates/maint-observe/src/context_telemetry/transcript.rs",
+          "crates/maint-observe/src/discovery.rs",
+          "crates/maint-observe/src/memcache/analytics.rs",
+          "crates/maint-observe/src/memcache/insights.rs",
+          "crates/maint-observe/src/memcache/series.rs",
+          "crates/maint-observe/src/memcache/trend_io.rs",
+          "crates/maint-observe/src/memcache/types.rs",
+          "crates/maint-observe/src/pool.rs",
+          "crates/maint-observe/src/telemetry_digest/aggregator.rs",
+          "crates/maint-ops/src/mcp/arg_extract.rs",
+          "crates/maint-ops/src/mcp/dispatch.rs",
+          "crates/maint-ops/src/mcp/handlers_config/extensions.rs",
+          "crates/maint-ops/src/mcp/handlers_config/mod.rs",
+          "crates/maint-ops/src/mcp/handlers_config/net.rs",
+          "crates/maint-ops/src/mcp/handlers_config/zones.rs",
+          "crates/maint-ops/src/mcp/handlers_ops.rs",
+          "crates/maint-ops/src/mcp/mod.rs",
+          "crates/maint-ops/src/mcp/resources.rs",
+          "crates/maint-remediate/Cargo.toml",
+          "crates/maint-remediate/src/autogc/executors.rs",
+          "crates/maint-remediate/src/autogc/runner/collectors.rs",
+          "crates/maint-remediate/src/autogc/runner/preflight.rs",
+          "crates/maint-remediate/src/dedup.rs",
+          "crates/maint-remediate/src/governor/runner.rs",
+          "crates/maint-remediate/src/lib.rs",
+          "crates/maint-remediate/src/log_retention/distill.rs",
+          "crates/maint-remediate/src/log_retention/retention.rs",
+          "crates/maint-remediate/src/plan_engine.rs",
+          "crates/maint-remediate/src/sessions_pipeline/lifecycle.rs",
+          "crates/maint-remediate/src/sessions_pipeline/mod.rs"
+        ]
+      },
+      {
+        "area": "docs",
+        "files": 3,
+        "insertions": 26,
+        "deletions": 2,
+        "samplePaths": [
+          "AGENTS.md",
+          "CHANGELOG.md",
+          "CHANGELOG.zh-CN.md"
+        ],
+        "allPaths": [
+          "AGENTS.md",
+          "CHANGELOG.md",
+          "CHANGELOG.zh-CN.md"
+        ]
+      }
+    ]
+  },
+  "artifacts": [],
+  "benchmarks": {
+    "executed": false,
+    "failCount": 0,
+    "warnCount": 0,
+    "note": "generated from git/manifest metadata without live `maint bench` invocation",
+    "highlights": []
+  },
+  "gates": [
+    {
+      "name": "retroactive check capture",
+      "command": "maint changelog report",
+      "status": "NOT_RUN",
+      "summary": "retroactive dossier synthesis from git history and archived manifest; live fmt/clippy/test logs are captured during `maint release`"
+    }
+  ]
+}

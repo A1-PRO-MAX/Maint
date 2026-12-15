@@ -1,0 +1,122 @@
+{
+  "schema": 1,
+  "version": "3.7.0",
+  "previousVersion": "3.6.0",
+  "releaseDate": "2026-12-14",
+  "generatedAtUtc": "2026-12-15T11:28:39Z",
+  "sourceRange": "v3.6.0..v3.7.0",
+  "toolchain": "stable-x86_64-pc-windows-gnu",
+  "zeroTest": true,
+  "curatedSummary": "### Cross-OS Neutrality, Open PAL & Future Custom Rust-OS Foundation\n- **Open `PlatformIdentity`, `PathStyle`, `PortOutcome<T>` & Core PAL Expansion (`maint-primitives`, `maint-core`, `maint-win32`, `maint-posix`)**:\n  - Added open [`PathStyle`] (`WINDOWS`, `POSIX`, `custom_scheme`) to `maint-primitives` and upgraded `PathTrieArena` to losslessly preserve Windows drive/UNC roots, POSIX leading `/`, and custom Rust-OS URI scheme paths (`sys://...`, `cap://...`).\n  - Upgraded `maint-core` `expand_home_and_env`, `is_shallow_system_root` (protecting Windows, POSIX/macOS roots, scheme roots, and dynamic `HostPathsPort::protected_system_roots()`), and `DigestPushCfg::validate` (via `validate_open_ipc_endpoint` accepting `\\\\.\\pipe\\Maint*`, `*.sock`, and open URI schemes `pipe://`, `unix://`, `ipc://`, `chan://`, `ring://`).\n  - Introduced open [`PlatformIdentity`] (removing closed-OS enum assumptions), [`PortOutcome<T>`] (`Ok`/`Unsupported`/`Err`), and 5 core infrastructure ports on `PlatformPorts`: `EntropyPort`, `IpcBusListenerPort` + `IpcBusListener`, `DaemonControlPort`, `HostPathsPort`, and `ProcessSpawnPort`.\n  - **Completely decoupled `maint-bus` from `maint-win32`** (`crates/maint-bus/Cargo.toml` now has zero direct `maint-win32` dependency), routed `maint-observe`/`maint-remediate`/`maint-dev` PAL bypasses through `PlatformPorts`, and added `.ast-grep/rules/no-bypass-pal-ports.yml`.\n  - Added `#![forbid(unsafe_code)]` POSIX reference adapter **`crates/maint-posix`** (UDS `0600`, `/dev/urandom`, XDG/HOME host paths, `/proc/self/status` euid check) to the 16-crate workspace & Linux CI matrix, plus `crates/maint-protocol/tests/custom_rustos_e2e.rs` verifying a virtual non-Windows/non-POSIX custom Rust OS running the full MCP 2.0 stack over zero-socket `chan://mcp`.",
+  "commits": [
+    {
+      "shortHash": "ba55566",
+      "kind": "feat",
+      "scope": "primitives,core,bus,posix",
+      "description": "v3.7.0 open PlatformIdentity/PathStyle, 5 core PAL ports, maint-bus Win32 decoupling & custom Rust-OS E2E",
+      "breaking": false,
+      "section": "### Added"
+    }
+  ],
+  "changes": {
+    "sinceTag": "v3.6.0",
+    "toRef": "v3.7.0",
+    "commitCount": 1,
+    "filesChanged": 47,
+    "insertions": 1222,
+    "deletions": 91,
+    "areas": [
+      {
+        "area": "ci-and-config",
+        "files": 45,
+        "insertions": 1202,
+        "deletions": 91,
+        "samplePaths": [
+          ".ast-grep/rules/no-bypass-pal-ports.yml",
+          ".ast-grep/rules/no-direct-command-new.yml",
+          ".github/workflows/ci.yml",
+          "Cargo.lock",
+          "Cargo.toml",
+          "crates/maint-bus/Cargo.toml"
+        ],
+        "allPaths": [
+          ".ast-grep/rules/no-bypass-pal-ports.yml",
+          ".ast-grep/rules/no-direct-command-new.yml",
+          ".github/workflows/ci.yml",
+          "Cargo.lock",
+          "Cargo.toml",
+          "crates/maint-bus/Cargo.toml",
+          "crates/maint-bus/src/http_router.rs",
+          "crates/maint-bus/src/lib.rs",
+          "crates/maint-bus/src/mcp_http.rs",
+          "crates/maint-core/src/config/mod.rs",
+          "crates/maint-core/src/config/telemetry_cfg.rs",
+          "crates/maint-core/src/lib.rs",
+          "crates/maint-core/src/pal.rs",
+          "crates/maint-core/src/rules.rs",
+          "crates/maint-dev/src/audit_ledger.rs",
+          "crates/maint-dev/src/bench.rs",
+          "crates/maint-dev/src/bench_baseline.rs",
+          "crates/maint-dev/src/changelog.rs",
+          "crates/maint-dev/src/changelog_gen.rs",
+          "crates/maint-dev/src/compat/scanners.rs",
+          "crates/maint-dev/src/compat_ops.rs",
+          "crates/maint-dev/src/git.rs",
+          "crates/maint-dev/src/git_util.rs",
+          "crates/maint-dev/src/hotspot/alloc_dhat.rs",
+          "crates/maint-dev/src/hotspot/deps_audit.rs",
+          "crates/maint-dev/src/hotspot/size_map.rs",
+          "crates/maint-dev/src/hotspot/timings.rs",
+          "crates/maint-dev/src/lib.rs",
+          "crates/maint-dev/src/release.rs",
+          "crates/maint-dev/src/release_report.rs",
+          "crates/maint-dev/src/review.rs",
+          "crates/maint-observe/src/audit/report.rs",
+          "crates/maint-observe/src/audit_findings.rs",
+          "crates/maint-observe/src/facade/capabilities.rs",
+          "crates/maint-observe/src/shared.rs",
+          "crates/maint-observe/src/telemetry_digest/push.rs",
+          "crates/maint-posix/Cargo.toml",
+          "crates/maint-posix/src/lib.rs",
+          "crates/maint-primitives/src/arena.rs",
+          "crates/maint-primitives/src/lib.rs",
+          "crates/maint-protocol/tests/custom_rustos_e2e.rs",
+          "crates/maint-remediate/src/dedup.rs",
+          "crates/maint-remediate/src/governor/runner.rs",
+          "crates/maint-win32/src/pal_ports.rs",
+          "justfile"
+        ]
+      },
+      {
+        "area": "docs",
+        "files": 2,
+        "insertions": 20,
+        "deletions": 0,
+        "samplePaths": [
+          "CHANGELOG.md",
+          "CHANGELOG.zh-CN.md"
+        ],
+        "allPaths": [
+          "CHANGELOG.md",
+          "CHANGELOG.zh-CN.md"
+        ]
+      }
+    ]
+  },
+  "artifacts": [],
+  "benchmarks": {
+    "executed": false,
+    "failCount": 0,
+    "warnCount": 0,
+    "note": "generated from git/manifest metadata without live `maint bench` invocation",
+    "highlights": []
+  },
+  "gates": [
+    {
+      "name": "retroactive check capture",
+      "command": "maint changelog report",
+      "status": "NOT_RUN",
+      "summary": "retroactive dossier synthesis from git history and archived manifest; live fmt/clippy/test logs are captured during `maint release`"
+    }
+  ]
+}

@@ -2,16 +2,16 @@
 
 > [English](agent-guide.md) · [简体中文](agent-guide.zh-CN.md) · [文档中心](README.zh-CN.md) · [根目录 `AGENTS.md`](../AGENTS.md) · [遥测与 MCP 契约](agent-telemetry-contract.zh-CN.md)
 >
-> 最后验证：2026-12-12（`v2.4.0`）
+> 最后验证：2026-12-15（`v3.20.0`）
 >
-> 帮助首次接入 **`Maint`** *(前身标识 `pc-maintenance-rs`)* 的 AI Coding Agent 与 MCP 客户端快速摸清：**产品定位、二进制与 Crate 边界、安全只读探测路径，以及必须遵循的工程红线**。
+> 帮助首次接入 **`Maint`** 的 AI Coding Agent 与 MCP 客户端快速摸清：**产品定位、二进制与 Crate 边界、安全只读探测路径，以及必须遵循的工程红线**。
 
 ---
 
 ## 1. Maint 为 Agent 解决了什么？
 
 - **低开销确定性宿主观测**：用纯 Rust Win32/NT 探测替代冷启动缓慢的 PowerShell/WMI 脚本，亚秒级掌握内存池、GPU 显存、Dev Drive、4-Zone 磁盘水位、孤立驱动/MSI、伴生服务与网络栈状态。
-- **可控可回滚的自动化边界**：全线接口输出标准 JSON/JSONL 与语义退出码（`0|1|10|20|30`），默认只读 Dry-Run，任何破坏性写入都必须走 30 分钟 SHA-256 隔离箱与显式授权。
+- **OCap 持证与可回滚自动化边界**：全线 CLI 与 MCP（`2026-07-28` / `2025-11-25`）接口输出标准 JSON/JSONL 与语义退出码（`0|1|10|20|30`），默认干跑，任何写入都必须显式 `--approve`、消耗线性 `GovernancePermit`（`consume_once`）、通过 3 值 Kleene 策略校验，并受 30 分钟回滚保护隔离箱与 23 项 `DATASET_CATALOG` 预算约束。
 
 ---
 
@@ -22,32 +22,37 @@
 | 二进制产物 | 适用场景 | 核心命令与边界 |
 | :--- | :--- | :--- |
 | **`maint.exe`** | 生产主 CLI、配置覆盖、可逆清理、伴生服务、网络栈与 MCP | `init`、`capabilities`、`schema`、`audit`、`config`、`digest`、`plan`、`apply`、`rollback`、`autogc`、`clean`、`dedup`、`distill`、`zones`、`daemon`、`tasks`、`companion`、`net-stacks`、`tz-probe`、`report`、`mcp-serve`、`deploy`、`verify-prod`、`docs-verify`、`releases` |
-| **`maint-dev.exe`** | 独立非生产开发工具 Crate（`crates/maint-dev`，`maint-dev.exe`） | `compat`、`bench`、`review`、`stats`、`docs-verify`、`release [--reuse-prebuilt-bins]`、`changelog <preview\|sync\|lint\|lint-commit\|notes\|report>`、`git <install-hooks\|preflight [--verify-stamp]\|push>` |
-| **`maintd-user.exe`** | 无窗口 Medium-IL 守护进程（`default-features = false`） | 常驻巡检、`RuntimeGovernor`（`EcoQoS`）、ReFS `RefsDirWatcher`、`companion_loop`、`EXT` 日志、开放遥测总线、`--bg-exec` |
+| **`maint-dev.exe`** | 独立非生产开发工具与验证 Crate（`maint-dev`、`maint-testkit`、`maint-prof`、`maint-formal-proofs`） | `compat`、`bench`、`review`、`stats`、`hotspot`、`docs-verify`、`release [--reuse-prebuilt-bins]`、`changelog`、`git`、DST 仿真与 35 项 Kani 证明 |
+| **`maintd-user.exe`** | 无窗口 Medium-IL 守护进程（`default-features = false`，不含 `md-reports`） | 常驻巡检、`RuntimeGovernor`（`EcoQoS`、原生 LFH 内存调优）、ReFS `RefsDirWatcher`、`companion_loop`、`EXT` 日志、开放遥测总线（`maint-bus`）、`--bg-exec` |
 | **`maintd-sys.exe`** | 无窗口 High-IL 守护进程（拆分自 `cli`/`state`/`rescue`/`main`） | 可选代理/DoH 守卫、已验证 `.pbprofile` SHA-256 热感知、低优 Standby 救援、`--bg-doh-nudge` |
 
 ### Crate 依赖拓扑
 
 ```text
-maint-core <── maint-protocol
-    ▲                 ▲
-    ├── maint-win32 <── maint-sessions（唯一 rusqlite）
-    │        ▲                 ▲
-    │        └── maint-observe（纯只读）<── maint-remediate（变更）
-    │                 ▲                        ▲
-    └── maintd-sys    ├── maintd-user          ├── maint-ops <── maint-cli (maint.exe)
-                      └────────────────────────┴── maint-dev (maint-dev.exe，非生产)
+maint-primitives <── maint-core <──┬── maint-protocol
+                                   ├── maint-data（23 项数据集 SSOT）
+                                   ├── maint-governance（OCap PDP + Merkle）
+                                   ├── maint-win32 <── maint-sessions（唯一 rusqlite）
+                                   │        ▲                 ▲
+                                   │        └── maint-observe（纯只读）──> maint-bus（HTTP/SSE）
+                                   │                 ▲                        ▲
+                                   │                 └── maint-remediate（持证变更）
+                                   │                          ▲
+                                   └── maintd-sys             └── maint-ops <── maint-cli (maint.exe)
 ```
 
-- **改 OS 无关策略、缓存池、`ProbeIR`、`network_stacks`、`third_party`、PAL**：看 `crates/maint-core/src/`。
-- **改跨协议契约（`mcp_contract`、`open_bus_contract`、`operation_ir`、`ServiceEnvelope`）**：看 `crates/maint-protocol/src/`。
-- **改 Win32/NT FFI、MFT/USN、WOF、VHDX、Restart Manager、PDH、DXGI、`companion`、`daemon_rt`**：看 `crates/maint-win32/src/`。
-- **改 AI 会话脱敏/蒸馏、`usage-ledger` SQLite FTS5、适配器或 `.maintpack` 金库**：看 `crates/maint-sessions/src/`。
-- **改纯只读审计（`22` 条 `CON-*`）、能力探测、AutoGC 扫描、`logs` 或开放总线**：看 `crates/maint-observe/src/`。
-- **改可逆变更执行器（`autogc`、`clean`、`dedup`、`governor`、`plan_engine`、`wsl_clean`）**：看 `crates/maint-remediate/src/`。
-- **改强类型服务门面（`services/`）、`net_stacks`、`uac_worker`、`deploy`/`verify-prod` 或 `mcp/` 引擎**：看 `crates/maint-ops/src/`。
-- **改瘦 CLI 前端（`maint.exe`，仅依赖 `maint-core`/`maint-protocol`/`maint-ops`）**：看 `crates/maint-cli/src/`。
-- **改独立开发工具（`compat/`、`bench`、`review`、`stats`、`changelog_core`、`git`、`release`）**：看 `crates/maint-dev/src/`。
+- **改有界池、流式统计（`DdSketch`/`CUSUM`）、`PathPrefixTrie`、策略覆盖层、PAL**：看 `crates/core/maint-primitives/src/`、`crates/domain/maint-core/src/`。
+- **改 23 项受管数据集（`DATASET_CATALOG`）、`AtomicJsonStore`、`LkgRingStore`、CRC32C 帧**：看 `crates/domain/maint-data/src/`。
+- **改线性 `GovernancePermit`、Kleene PDP、CAS/预算/幂等账本与 SHA-256 哈希链 `governance-decisions.jsonl`**：看 `crates/domain/maint-governance/src/`。
+- **改跨协议契约（`mcp_contract`、`open_bus_contract`、`operation_ir`、`ServiceEnvelope`、`LimitedStringWriter`）**：看 `crates/domain/maint-protocol/src/`。
+- **改 Win32/NT FFI、MFT/USN、WOF、VHDX、Restart Manager、PDH、DXGI、`companion`、`daemon_rt`**：看 `crates/platform/maint-win32/src/`。
+- **改 AI 会话脱敏/蒸馏、`usage-ledger` SQLite FTS5、适配器或 `.maintpack` 金库**：看 `crates/domain/maint-sessions/src/`。
+- **改纯只读审计（`22` 条 `CON-*`）、`[ScanZone; 4]`、`TrendPt <= 144 B`、能力探测**：看 `crates/engine/maint-observe/src/`。
+- **改解耦开放总线回环 HTTP/1.1、WHATWG SSE、命名管道与 Streamable `/mcp`**：看 `crates/engine/maint-bus/src/`。
+- **改持证可逆变更执行器（`autogc`、`clean`、`dedup`、`governor`、`plan_engine`、`wsl_clean`）**：看 `crates/engine/maint-remediate/src/`。
+- **改强类型服务门面（`services/`）、`net_stacks`、`uac_worker`、`deploy`/`verify-prod` 或 `mcp/` 引擎**：看 `crates/engine/maint-ops/src/`。
+- **改瘦 CLI 前端（`maint.exe`，仅依赖 `maint-core`/`maint-protocol`/`maint-ops`）**：看 `crates/apps/maint-cli/src/`。
+- **改非生产验证与开发工具**：看 `crates/dev/{maint-dev,maint-testkit,maint-prof,maint-formal-proofs}/`。
 
 ---
 
@@ -76,10 +81,10 @@ maint-core <── maint-protocol
 
 ## 4. 修改源码常见踩坑
 
-- **把开发命令跑到 `maint.exe` 上**：`bench` / `release` / `changelog` / `compat` / `review` / `stats` 属于独立非生产二进制 `maint-dev.exe`（`crates/maint-dev`）。
-- **继续通过 `maint_analytics` 间接重导出引用 `maint_sessions`**：禁止通配重导出，消费方请直接在 `Cargo.toml` 显式依赖 `maint-sessions`。
+- **把开发/测试代码写进生产 `src/` 或在 `maint.exe` 找开发命令**：开发工具独占于 `maint-dev.exe`，测试替身/DST/剖析与 35 项 Kani 证明严格隔离于 `crates/*/*/tests/`、`maint-testkit`、`maint-prof` 与 `maint-formal-proofs`（生产 `src/` 零 `#[cfg(test)]`/`#[cfg(kani)]`）。
+- **拉起脚本解释器跳板或绕过 `GovernancePermit`**：`DISALLOWED_SHELL_EXECUTABLES` 静态拦截脚本解释器（`cmd`/`powershell`/`pwsh`/`python*`/`node*` 等），全部写路径须经线性 `GovernancePermit` 验权并落盘 `governance-decisions.jsonl`。
 - **新增兼容别名、双读回退或遗留品牌/代理词**：`v1.2.0-strict-governance` 已把 `max_serde_aliases`、`max_cli_aliases` 与 `max_dual_read_fallbacks` 全锁为 `0`，请跑 `maint-dev compat gate` 核验。
-- **使用 `.unwrap()` / `.expect()` / `panic!()`**：全工作区编译红线直接 `deny`，必须返回 `MaintError` 或显式安全回退。
+- **使用 `.unwrap()` / `.expect()` / `panic!()`**：全工作区编译红线直接 `deny`，且非 FFI Crate 强制启用 `#![forbid(unsafe_code)]`。
 - **硬编码个人路径或放宽基线 SLA**：本机特定配置写进 `*.local.json`；遇到慢路径必须优化代码而不是调大 `benches/baseline.json` 阈值；修改 `CON-*` 规则时务必同步内建 `GovernanceMatrix::default_baseline()`（由 `ssot_drift` 把关）。
 
 ---
@@ -92,4 +97,4 @@ maint-core <── maint-protocol
 | Dual-IL 守护、MFT FRN、USN、WOF、VHDX 与 SIMD 实现细节？ | [`win32-kernel-internals.zh-CN.md`](win32-kernel-internals.zh-CN.md) |
 | CLI 全参数、退出码、开放总线、MCP 2.0 与 `22` 条 `CON-*` 清单？ | [`agent-telemetry-contract.zh-CN.md`](agent-telemetry-contract.zh-CN.md) |
 | `v1.2.0-strict-governance` 兼容与隔离门禁规则？ | [`compat-policy.zh-CN.md`](compat-policy.zh-CN.md) |
-| 三层基准门禁与 `v0.1.0 -> v2.4.0` 架构演进历程？ | [`benchmarking.zh-CN.md`](benchmarking.zh-CN.md) · [`evolution-and-architecture.zh-CN.md`](evolution-and-architecture.zh-CN.md) |
+| 81 项三层基准门禁与 `v0.1.0 -> v3.20.0` 架构演进历程？ | [`benchmarking.zh-CN.md`](benchmarking.zh-CN.md) · [`evolution-and-architecture.zh-CN.md`](evolution-and-architecture.zh-CN.md) |

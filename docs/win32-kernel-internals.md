@@ -2,9 +2,9 @@
 
 > [English](win32-kernel-internals.md) · [简体中文](win32-kernel-internals.zh-CN.md) · [Docs Hub](README.md) · [README](../README.md) · [Evolution Chronicle](evolution-and-architecture.md)
 >
-> Last Verified: 2026-12-12 (`v2.4.0`)
+> Last Verified: 2026-12-15 (`v3.20.0`)
 >
-> All Windows-specific syscalls in **`Maint`** *(formerly `pc-maintenance-rs`)* live inside `crates/maint-win32`, keeping `crates/maint-core` OS-agnostic while binding directly to NT Native APIs, PDH, DXGI, COM, NVML, WOF, Restart Manager, VirtDisk, `icu.dll`, IP Helper, and AVX2/SSE2 intrinsics.
+> All Windows-specific syscalls in **`Maint`** live inside `crates/platform/maint-win32`, keeping core business, data, and governance crates cleanly decoupled while binding directly to NT Native APIs, PDH, DXGI, COM, NVML, WOF, Restart Manager, VirtDisk, `icu.dll`, IP Helper, and AVX2/SSE2 intrinsics.
 
 ---
 
@@ -18,7 +18,7 @@
 
 - **Zero console flashes**: Background processes spawn strictly through `maint_win32::os_env::hidden_command()` (`CREATE_NO_WINDOW = 0x0800_0000`) with `<Hidden>true</Hidden>` COM XML tasks.
 - **Throttled idle & instant signal wakeups**: `maintd-sys` throttles routine auxiliary config checks (`aux_configs_sig`) to `30s` and sleeps `>= 60s` when inactive, while `daemon_rt::signal_daemons_reload` wakes both daemons immediately via `NamedEvent` on explicit reload/config mutations.
-- **Power & session persistence**: Hidden Win32 window loops capture `WM_QUERYENDSESSION`, `WM_ENDSESSION`, and `PBT_APMSUSPEND`/`PBT_APMRESUMEAUTOMATIC` so sleep/shutdown flushes `daemon-{user,sys}-state.json` cleanly.
+- **Windows native LFH & zero-copy persistence**: `maintd-user` and `maintd-sys` run on Windows Low Fragmentation Heap with periodic `HeapCompact` / `SetProcessWorkingSetSizeEx` shrinking and reusable worker threads; `RollingStore` and `boot-snapshots.jsonl` compact atomically via `compact_tail_slice` + vectored `write_atomic_slices` (eliminating 350 KB copy buffers), while hidden Win32 window loops capture `WM_QUERYENDSESSION`, `WM_ENDSESSION`, and `PBT_APMSUSPEND`/`PBT_APMRESUMEAUTOMATIC`.
 
 ---
 
@@ -64,7 +64,7 @@
 ## 5. SIMD Dispatch, `LockFreeRing` & `ComputeGuard`
 
 - **Capped SIMD (`simd_utf16.rs`)**: Dispatches 256-bit `AVX2` (deliberately capping below `AVX-512` to prevent all-core turbo throttling) or `SSE2` for ASCII checks and UTF-16 case folding.
-- **SPSC event ring (`event_ring.rs`) & thread affinity**: `LockFreeRing::split()` pairs `!Sync` `(RingProducer, RingConsumer)` with QPC timestamps; `NamedMutex` and `BackgroundThreadPriorityGuard` enforce `!Send + !Sync`.
+- **SPSC event ring (`event_ring.rs`) & thread affinity**: `LockFreeRing::split()` pairs `!Sync` `(RingProducer, RingConsumer)` backed by underflow-safe `maint_primitives::ring_cursor::SpscRingCursor` (`tail` read before `head`, clamped to `CAP`) with QPC timestamps; `NamedMutex` and `BackgroundThreadPriorityGuard` enforce `!Send + !Sync`.
 - **Hardware-aware yielding (`compute_guard.rs`, `hw_guard.rs`)**: `ComputeGuard` checks AC/battery power, foreground fullscreen, `user_idle_sec`, active compilers (`cargo`/`rustc`/`msbuild`), and NVMe SMART temperatures before sizing Rayon pools and `EcoQoS` / `MEMORY_PRIORITY_VERY_LOW` / `IoPriorityHintVeryLow`.
 
 ---

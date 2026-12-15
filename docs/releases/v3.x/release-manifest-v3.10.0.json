@@ -1,0 +1,170 @@
+{
+  "schema": 1,
+  "version": "3.10.0",
+  "previousVersion": "3.9.0",
+  "releaseDate": "2026-12-14",
+  "generatedAtUtc": "2026-12-15T11:28:40Z",
+  "sourceRange": "v3.9.0..v3.10.0",
+  "toolchain": "stable-x86_64-pc-windows-gnu",
+  "zeroTest": true,
+  "curatedSummary": "### Binary-Size De-Monomorphization, Wave-State Peak-RAM Reduction & Cross-OS Zero-Hardcode Core\n- **Unified `serde_json` Reader/Writer Architecture (`maint-core`, `maint-data`, `maint-bus`, `maint-observe`, `maint-remediate`, `maint-ops`, `maint-sessions`, `maint-cli`, `maint-win32`, `maintd-user`)**:\n  - Added canonical `maint_core::from_json_bytes<'a, T>` (`StrRead`-unified zero-copy UTF-8 deserializer) and `maint_core::to_json_value<T>` (compact text roundtrip), eliminating duplicate `serde_json::de::SliceRead` visitors, `serde_json::value::de` (`from_value`), and `serde_json::value::ser` (`to_value`) monomorphizations across all production binaries.\n- **Wave-State Peak-RAM & Daemon Steady-State Optimizations (`maint-core`, `maint-observe`, `maint-remediate`, `maintd-user`)**:\n  - Rewrote `dedup::save_edge_cache` into a two-pointer streaming merge directly into a 64 KiB `BufWriter` temp file, cutting transient peak RAM at 250k entries from ~84 MB to ~64 KiB.\n  - Converted `RollingStore::for_each_nonempty_jsonl_line` to 64 KiB streaming `BufReader` (halving `read_all` peak RAM), added zero-Vec reverse fold `RollingStore::for_each_tail_until`, and switched `prune_by_age` to in-place `retain`.\n  - Eliminated full-file `Vec<String>` and DOM slurping in `telemetry_digest::aggregator`, `gc::ledger_io`, `gc::analytics`, `logs::helpers::load_spike_rows`, and `log_retention::distill` (bounded `VecDeque` ring for `.gz` tails); added zero-clone `BoundedRing::into_vec_rev()`, zero-alloc ASCII log filter matching, `select_top_k_unstable_by` partial selection, and hoisted loop lowercase normalizations.\n  - Cached `catalog_overrides: Arc<CatalogOverridesDoc>` on `maintd-user` `DaemonRuntimeState` (eliminating 7 `fs::metadata` syscalls & deep clones per proxy poll tick) and switched `CachedSnapshot` / `ConfigDomainFingerprints` fingerprints to zero-clone `Arc<str>`.\n- **Zero-Hardcode Cross-OS Foundation (`maint-core`, `maint-observe`, `maint-ops`, `maint-cli`)**:\n  - Added portable `maint_core::host_user_dirs()` (`HostUserDirs`), made `Policy::{resolved_output_dir, resolved_system_drive}`, `maint_exe_display()`, `init` protected prefixes, and `adapters::expand_adapter_path` (`%LOCALAPPDATA%`) fully platform-aware, replaced backslash `REL_POLICY_*` joins in `pool.rs` with `HomePaths`, and hardened `companion::is_safe_prunable_app_log` against POSIX system roots (`/etc/`, `/usr/`, `/var/log/`, `/bin/`, `/sbin/`, `/lib/`, `/system/`, `/boot/`).",
+  "commits": [
+    {
+      "shortHash": "f2385fb",
+      "kind": "perf",
+      "scope": "core,observe,remediate,daemon",
+      "description": "v3.10.0 — serde_json de-monomorphization, streaming peak-RAM cuts & cross-OS zero-hardcode defaults",
+      "breaking": false,
+      "section": "### Performance"
+    },
+    {
+      "shortHash": "d0fa64f",
+      "kind": "fix",
+      "scope": "cross-os",
+      "description": "replace Windows-backslash REL_* joins with portable OutPaths in maint-observe",
+      "breaking": false,
+      "section": "### Fixed"
+    },
+    {
+      "shortHash": "6db77b4",
+      "kind": "fix",
+      "scope": "test",
+      "description": "assert platform-aware exe_suffix in HomePaths::maint_exe unit test",
+      "breaking": false,
+      "section": "### Fixed"
+    }
+  ],
+  "changes": {
+    "sinceTag": "v3.9.0",
+    "toRef": "v3.10.0",
+    "commitCount": 3,
+    "filesChanged": 78,
+    "insertions": 757,
+    "deletions": 427,
+    "areas": [
+      {
+        "area": "ci-and-config",
+        "files": 75,
+        "insertions": 730,
+        "deletions": 426,
+        "samplePaths": [
+          "Cargo.lock",
+          "Cargo.toml",
+          "crates/maint-bus/src/http_router.rs",
+          "crates/maint-bus/src/lib.rs",
+          "crates/maint-bus/src/mcp_http.rs",
+          "crates/maint-cli/src/cli_dispatch.rs"
+        ],
+        "allPaths": [
+          "Cargo.lock",
+          "Cargo.toml",
+          "crates/maint-bus/src/http_router.rs",
+          "crates/maint-bus/src/lib.rs",
+          "crates/maint-bus/src/mcp_http.rs",
+          "crates/maint-cli/src/cli_dispatch.rs",
+          "crates/maint-core/src/capabilities.rs",
+          "crates/maint-core/src/config/catalog/paths.rs",
+          "crates/maint-core/src/config/catalog_overrides.rs",
+          "crates/maint-core/src/config/logging_cfg.rs",
+          "crates/maint-core/src/config/network_cfg.rs",
+          "crates/maint-core/src/config/policy.rs",
+          "crates/maint-core/src/config_plane/mod.rs",
+          "crates/maint-core/src/discovery.rs",
+          "crates/maint-core/src/json_val.rs",
+          "crates/maint-core/src/lib.rs",
+          "crates/maint-core/src/math.rs",
+          "crates/maint-core/src/network_stacks/mod.rs",
+          "crates/maint-core/src/pool.rs",
+          "crates/maint-core/src/store.rs",
+          "crates/maint-core/src/stream.rs",
+          "crates/maint-core/src/tz_state.rs",
+          "crates/maint-data/src/boot_snapshots.rs",
+          "crates/maint-observe/src/adapters.rs",
+          "crates/maint-observe/src/audit/hw_probe.rs",
+          "crates/maint-observe/src/audit/net_sec.rs",
+          "crates/maint-observe/src/audit/probe_helpers.rs",
+          "crates/maint-observe/src/context_telemetry/rtk.rs",
+          "crates/maint-observe/src/context_telemetry/transcript.rs",
+          "crates/maint-observe/src/discovery.rs",
+          "crates/maint-observe/src/facade/config_read.rs",
+          "crates/maint-observe/src/facade/probes.rs",
+          "crates/maint-observe/src/facade/telemetry_query.rs",
+          "crates/maint-observe/src/gc/analytics.rs",
+          "crates/maint-observe/src/gc/ledger_io.rs",
+          "crates/maint-observe/src/logs/analytics.rs",
+          "crates/maint-observe/src/logs/helpers.rs",
+          "crates/maint-observe/src/memcache/series.rs",
+          "crates/maint-observe/src/memcache/trend_io.rs",
+          "crates/maint-observe/src/session_lifecycle.rs",
+          "crates/maint-observe/src/shared.rs",
+          "crates/maint-observe/src/telemetry_digest/aggregator.rs",
+          "crates/maint-observe/src/telemetry_digest/discovery.rs",
+          "crates/maint-observe/src/telemetry_digest/mod.rs",
+          "crates/maint-ops/src/agent_ops.rs",
+          "crates/maint-ops/src/companion.rs",
+          "crates/maint-ops/src/config.rs",
+          "crates/maint-ops/src/config_doctor.rs",
+          "crates/maint-ops/src/deploy/mod.rs",
+          "crates/maint-ops/src/deploy/releases.rs",
+          "crates/maint-ops/src/deploy/uac_exec.rs",
+          "crates/maint-ops/src/mcp/dispatch.rs",
+          "crates/maint-ops/src/mcp/handlers_config/extensions.rs",
+          "crates/maint-ops/src/mcp/handlers_config/mod.rs",
+          "crates/maint-ops/src/mcp/handlers_config/net.rs",
+          "crates/maint-ops/src/mcp/handlers_config/zones.rs",
+          "crates/maint-ops/src/mcp/handlers_ops.rs",
+          "crates/maint-ops/src/mcp/mod.rs",
+          "crates/maint-ops/src/services/runtime.rs",
+          "crates/maint-ops/src/tasks.rs",
+          "crates/maint-remediate/src/dedup.rs",
+          "crates/maint-remediate/src/governor/runner.rs",
+          "crates/maint-remediate/src/governor/runtime_guards.rs",
+          "crates/maint-remediate/src/log_retention/distill.rs",
+          "crates/maint-remediate/src/plan_engine.rs",
+          "crates/maint-sessions/src/antigravity/brain.rs",
+          "crates/maint-sessions/src/antigravity/protobuf_db.rs",
+          "crates/maint-sessions/src/archive.rs",
+          "crates/maint-sessions/src/core/digest.rs",
+          "crates/maint-sessions/src/other/desktop_agents.rs",
+          "crates/maint-win32/src/companion.rs",
+          "crates/maint-win32/src/doh/resolver.rs",
+          "crates/maintd-user/src/governor_tick.rs",
+          "crates/maintd-user/src/state.rs",
+          "crates/maintd-user/src/tz_proxy_tick.rs"
+        ]
+      },
+      {
+        "area": "docs",
+        "files": 3,
+        "insertions": 27,
+        "deletions": 1,
+        "samplePaths": [
+          "AGENTS.md",
+          "CHANGELOG.md",
+          "CHANGELOG.zh-CN.md"
+        ],
+        "allPaths": [
+          "AGENTS.md",
+          "CHANGELOG.md",
+          "CHANGELOG.zh-CN.md"
+        ]
+      }
+    ]
+  },
+  "artifacts": [],
+  "benchmarks": {
+    "executed": false,
+    "failCount": 0,
+    "warnCount": 0,
+    "note": "generated from git/manifest metadata without live `maint bench` invocation",
+    "highlights": []
+  },
+  "gates": [
+    {
+      "name": "retroactive check capture",
+      "command": "maint changelog report",
+      "status": "NOT_RUN",
+      "summary": "retroactive dossier synthesis from git history and archived manifest; live fmt/clippy/test logs are captured during `maint release`"
+    }
+  ]
+}

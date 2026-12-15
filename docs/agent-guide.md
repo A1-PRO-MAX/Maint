@@ -2,16 +2,16 @@
 
 > [English](agent-guide.md) · [简体中文](agent-guide.zh-CN.md) · [Docs Hub](README.md) · [Root `AGENTS.md`](../AGENTS.md) · [Telemetry & MCP Contract](agent-telemetry-contract.md)
 >
-> Last Verified: 2026-12-12 (`v2.4.0`)
+> Last Verified: 2026-12-15 (`v3.20.0`)
 >
-> Practical playbook for coding agents and MCP clients working inside **`Maint`** *(repository `pc-maintenance-rs`)*: binary boundaries, crate DAG, safe read-only discovery, and guarded remediation.
+> Practical playbook for coding agents and MCP clients working inside **`Maint`**: binary boundaries, crate DAG, safe read-only discovery, and OCap-guarded remediation.
 
 ---
 
 ## 1. What Maint Gives an Agent
 
 - **Deterministic host telemetry**: Replaces slow PowerShell/WMI loops with sub-second Rust Win32/NT probes across memory pools, GPU VRAM, Dev Drives, zoned disk pressure, orphaned drivers/MSIs, companions, and network stacks.
-- **Reversible, permission-checked execution**: Every CLI and MCP 2.0 command outputs typed JSON/JSONL, semantic exit codes (`0|1|10|20|30`), and defaults to read-only dry-runs with 30-minute quarantine manifests.
+- **OCap-governed, reversible execution**: Every CLI and MCP (`2026-07-28` / `2025-11-25`) command outputs typed JSON/JSONL, semantic exit codes (`0|1|10|20|30`), defaults to dry-run, requires `--approve` + linear `GovernancePermit` (`consume_once`) + 3-valued Kleene policy check, and enforces 30-minute rollback-protected quarantine manifests (`DATASET_CATALOG` 23 governed datasets).
 
 ---
 
@@ -22,32 +22,37 @@
 | Binary | When You Use It | Core Scope |
 | :--- | :--- | :--- |
 | **`maint.exe`** | Daily inspection, overlays, quarantine cleanup, tasks, companions, network stacks, MCP | `init`, `capabilities`, `schema`, `audit`, `config`, `digest`, `plan`, `apply`, `rollback`, `autogc`, `clean`, `dedup`, `distill`, `zones`, `daemon`, `tasks`, `companion`, `net-stacks`, `tz-probe`, `report`, `mcp-serve`, `deploy`, `verify-prod`, `docs-verify`, `releases` |
-| **`maint-dev.exe`** | Standalone non-prod dev tooling (`crates/maint-dev`, `maint-dev.exe`) | `compat`, `bench`, `review`, `stats`, `docs-verify`, `release [--reuse-prebuilt-bins]`, `changelog <preview\|sync\|lint\|lint-commit\|notes\|report>`, `git <install-hooks\|preflight [--verify-stamp]\|push>` |
-| **`maintd-user.exe`** | Windowless Medium-IL daemon (`windows` subsystem, `default-features = false`) | Guardian loop, `RuntimeGovernor` (`EcoQoS`), ReFS `RefsDirWatcher`, `companion_loop`, isolated `EXT` logs, Open Telemetry Bus, `--bg-exec` |
+| **`maint-dev.exe`** | Standalone non-prod dev tooling & verification crates (`maint-dev`, `maint-testkit`, `maint-prof`, `maint-formal-proofs`) | `compat`, `bench`, `review`, `stats`, `hotspot`, `docs-verify`, `release [--reuse-prebuilt-bins]`, `changelog`, `git`, DST harnesses & 35 Kani formal proofs |
+| **`maintd-user.exe`** | Windowless Medium-IL daemon (`windows` subsystem, `default-features = false`, no `md-reports`) | Guardian loop, `RuntimeGovernor` (`EcoQoS`, native LFH tuning), ReFS `RefsDirWatcher`, `companion_loop`, isolated `EXT` logs, Open Telemetry Bus (`maint-bus`), `--bg-exec` |
 | **`maintd-sys.exe`** | Windowless High-IL supervisor (`cli`/`state`/`rescue`/`main`) | Opt-in network/DoH guard, validated `.pbprofile` SHA-256 reload, Low-Prio Standby rescue, `--bg-doh-nudge` |
 
 ### Crate Dependency DAG
 
 ```text
-maint-core <── maint-protocol
-    ▲                 ▲
-    ├── maint-win32 <── maint-sessions (sole rusqlite)
-    │        ▲                 ▲
-    │        └── maint-observe (R/O) <── maint-remediate (R/W)
-    │                 ▲                        ▲
-    └── maintd-sys    ├── maintd-user          ├── maint-ops <── maint-cli (maint.exe)
-                      └────────────────────────┴── maint-dev (maint-dev.exe, non-prod)
+maint-primitives <── maint-core <──┬── maint-protocol
+                                   ├── maint-data (23 datasets)
+                                   ├── maint-governance (OCap PDP + Merkle)
+                                   ├── maint-win32 <── maint-sessions (sole rusqlite)
+                                   │        ▲                 ▲
+                                   │        └── maint-observe (R/O) ──> maint-bus (HTTP/SSE)
+                                   │                 ▲                        ▲
+                                   │                 └── maint-remediate (permit-gated R/W)
+                                   │                          ▲
+                                   └── maintd-sys             └── maint-ops <── maint-cli (maint.exe)
 ```
 
-- **OS-agnostic policy overlays, pools, `ProbeIR`, `network_stacks`, `third_party`, PAL**: `crates/maint-core/src/`.
-- **Wire contracts (`mcp_contract`, `open_bus_contract`, `operation_ir`, `ServiceEnvelope`)**: `crates/maint-protocol/src/`.
-- **Win32/NT APIs, MFT/USN, WOF, VHDX, Restart Manager, PDH, DXGI, `companion`, `daemon_rt`**: `crates/maint-win32/src/`.
-- **AI session redaction/distillation, `usage-ledger` SQLite FTS5, adapters, `.maintpack` vault**: `crates/maint-sessions/src/`.
-- **Pure read-only audits (`22` `CON-*`), capabilities, AutoGC scanners, `logs`, Open Bus**: `crates/maint-observe/src/`.
-- **Reversible remediation (`autogc`, `clean`, `dedup`, `governor`, `plan_engine`, `wsl_clean`)**: `crates/maint-remediate/src/`.
-- **Typed service facade (`services/`), `net_stacks`, `uac_worker`, `deploy`, `verify-prod`, `mcp/` engine**: `crates/maint-ops/src/`.
-- **Thin CLI frontend (`maint.exe`, `cli_parser`, depends only on `maint-core`/`maint-protocol`/`maint-ops`)**: `crates/maint-cli/src/`.
-- **Standalone dev tooling (`compat/`, `bench`, `review`, `stats`, `changelog_core`, `git`, `release`)**: `crates/maint-dev/src/`.
+- **Bounded pools, stats (`DdSketch`/`CUSUM`), `PathPrefixTrie`, overlays, PAL**: `crates/core/maint-primitives/src/`, `crates/domain/maint-core/src/`.
+- **Governed datasets (`DATASET_CATALOG`), `AtomicJsonStore`, `LkgRingStore`, CRC32C framing**: `crates/domain/maint-data/src/`.
+- **Linear `GovernancePermit`, Kleene PDP, CAS/budget/idempotency & SHA-256 `governance-decisions.jsonl`**: `crates/domain/maint-governance/src/`.
+- **Wire contracts (`mcp_contract`, `open_bus_contract`, `operation_ir`, `ServiceEnvelope`, `LimitedStringWriter`)**: `crates/domain/maint-protocol/src/`.
+- **Win32/NT APIs, MFT/USN, WOF, VHDX, Restart Manager, PDH, DXGI, `companion`, `daemon_rt`**: `crates/platform/maint-win32/src/`.
+- **AI session redaction/distillation, `usage-ledger` SQLite FTS5, adapters, `.maintpack` vault**: `crates/domain/maint-sessions/src/`.
+- **Pure read-only audits (`22` `CON-*`), `[ScanZone; 4]`, `TrendPt <= 144 B`, capabilities**: `crates/engine/maint-observe/src/`.
+- **Decoupled loopback Open Bus HTTP/1.1, WHATWG SSE, Named Pipe & Streamable `/mcp`**: `crates/engine/maint-bus/src/`.
+- **Permit-gated reversible remediation (`autogc`, `clean`, `dedup`, `governor`, `plan_engine`, `wsl_clean`)**: `crates/engine/maint-remediate/src/`.
+- **Typed service facade (`services/`), `net_stacks`, `uac_worker`, `deploy`, `verify-prod`, `mcp/` engine**: `crates/engine/maint-ops/src/`.
+- **Thin CLI frontend (`maint.exe`, `parser`, depends only on `maint-core`/`maint-protocol`/`maint-ops`)**: `crates/apps/maint-cli/src/`.
+- **Non-prod verification & dev tooling**: `crates/dev/{maint-dev,maint-testkit,maint-prof,maint-formal-proofs}/`.
 
 ---
 
@@ -76,10 +81,10 @@ maint-core <── maint-protocol
 
 ## 4. Common Pitfalls When Editing Code
 
-- **Running `maint.exe bench|release|changelog|compat|review|stats`**: Those live strictly in the standalone non-prod binary `maint-dev.exe` (`crates/maint-dev`).
-- **Importing `maint_sessions` through `maint_analytics`**: Wildcard re-exports stay banned; declare explicit dependencies on `maint-sessions`.
+- **Running `maint.exe bench|release|changelog|compat|review|stats` or adding tests/Kani proofs in prod `src/`**: Dev tools live in `maint-dev.exe`, while mocks/DST harnesses, profiling, and 35 Kani proofs belong strictly in `crates/*/*/tests/`, `maint-testkit`, `maint-prof`, and `maint-formal-proofs` (0 `#[cfg(test)]`/`#[cfg(kani)]` in prod `src/`).
+- **Spawning shell interpreters or bypassing `GovernancePermit`**: `DISALLOWED_SHELL_EXECUTABLES` blocks shells/scripting trampolines (`cmd`, `powershell`, `pwsh`, `python*`, `node*`, etc.) and every mutating path consumes a linear `GovernancePermit` logged to `governance-decisions.jsonl`.
 - **Adding aliases, fallback reads, or legacy names**: `v1.2.0-strict-governance` sets `max_serde_aliases = 0`, `max_cli_aliases = 0`, and `max_dual_read_fallbacks = 0`. Run `maint-dev compat gate` to verify.
-- **Using `.unwrap()`, `.expect()`, or `panic!()`**: Denied workspace-wide by Clippy/Rust lints; return typed `MaintError` or explicit fallbacks.
+- **Using `.unwrap()`, `.expect()`, or `panic!()`**: Denied workspace-wide by Clippy/Rust lints; non-FFI crates also enforce `#![forbid(unsafe_code)]`.
 - **Hardcoding personal paths or weakening SLAs**: Put host specifics in `*.local.json`; optimize hot paths rather than raising `benches/baseline.json` limits; keep `CONSTRAINT_SPECS` 1:1 with `GovernanceMatrix::default_baseline()` (`ssot_drift`).
 
 ---
@@ -92,4 +97,4 @@ maint-core <── maint-protocol
 | How do Dual-IL daemons, MFT FRN, USN, WOF, VHDX, and SIMD work? | [`win32-kernel-internals.md`](win32-kernel-internals.md) |
 | What are exact CLI flags, exit codes, MCP schemas, and `CON-*` constraints? | [`agent-telemetry-contract.md`](agent-telemetry-contract.md) |
 | What does `v1.2.0-strict-governance` enforce in `CompatGate`? | [`compat-policy.md`](compat-policy.md) |
-| How are 3-layer benchmarks and `v0.1.0 -> v2.4.0` milestones verified? | [`benchmarking.md`](benchmarking.md) · [`evolution-and-architecture.md`](evolution-and-architecture.md) |
+| How are 81-metric 3-layer benchmarks and `v0.1.0 -> v3.20.0` milestones verified? | [`benchmarking.md`](benchmarking.md) · [`evolution-and-architecture.md`](evolution-and-architecture.md) |

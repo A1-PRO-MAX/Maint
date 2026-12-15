@@ -2,10 +2,15 @@
 
 > [English](CHANGELOG.md) · [简体中文更新日志](CHANGELOG.zh-CN.md) · [README](README.md) · [简体中文简介](README.zh-CN.md)
 
-All notable user-facing improvements and engineering milestones in `Maint` *(formerly `pc-maintenance-rs`)* are documented in this file.
+All notable user-facing improvements and engineering milestones in `Maint` are documented in this file.
 Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
+
+### Changed
+- Reorganized workspace crates into a clear layered directory structure (`crates/{core,domain,platform,engine,apps,dev}/`) with shared benchmark harness (`benches/support/bench_harness.rs`), static crate `assets/`, and standardized `tests/unit_suite.rs` integration layout.
+- Unified repository branding under `Maint`, neutralized domain/CLI/preset identifiers (`sync-memory-bridge`, `relay_doh`, `cli-filter`, `gateway`), and moved internal experimental modules strictly behind opt-in internal boundaries.
+- Backfilled immutable `docs/releases/v3.x/` dossiers and manifests (`v3.0.0 .. v3.20.0`) and tightened compat, DAG, AST, workflow, and glob self-check gates.
 
 ## [3.20.0] - 2026-12-15
 

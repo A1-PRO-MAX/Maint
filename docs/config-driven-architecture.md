@@ -2,9 +2,9 @@
 
 > [English](config-driven-architecture.md) · [简体中文](config-driven-architecture.zh-CN.md) · [Docs Hub](README.md) · [README](../README.md) · [Telemetry & MCP Contract](agent-telemetry-contract.md)
 >
-> Last Verified: 2026-12-13 (`v2.13.0`)
+> Last Verified: 2026-12-15 (`v3.20.0`)
 >
-> `Maint` *(formerly `pc-maintenance-rs`)* runs identically across laptops, CI runners, single-drive VMs, and ReFS Dev Drive workstations without recompiling. This guide covers overlays, neutral defaults, declarative network stacks, and generic kernel pools.
+> `Maint` runs identically across laptops, CI runners, single-drive VMs, and ReFS Dev Drive workstations without recompiling. This guide covers overlays, neutral defaults, declarative network stacks, the 23-dataset data domain, and reusable kernel primitives.
 
 ---
 
@@ -39,8 +39,8 @@ Subsystems resolve slices from `ConfigPlanePool` (`DomainGenerationSet`); CLI, M
 
 - **Machine-agnostic core (`Policy::default()` & `NetworkConfig::default()`)**: Ships with empty host-specific paths (`dev_drive_root: ""`, `manual_path: ""`) and `network.profile.enabled = false`.
 - **4+1 Config Consolidation (`config\*.local.json`)**: All host overrides live cleanly inside the 4 admin config files (`policy(.local).json`, `network(.local).json`, `logging-policy(.local).json`, `catalog-overrides.local.json`) plus Medium-IL `third-party-extensions.json`, with legacy migration shims retired (`CURRENT_COMPAT_BUDGET = 0`).
-- **Upgrades preserve user state**: `maint deploy` never overwrites existing `policy.json`, `policy.local.json`, `network.local.json`, `logging-policy.local.json`, or `catalog-overrides.local.json`.
-- **Fail-closed path guard (`PathPrefixTrie`)**: Mutations require non-empty `protected_prefixes` and pass $O(\text{depth})$ case-insensitive prefix matching in `PathPrefixTrie` before any delete or clone.
+- **Upgrades preserve user state**: `maint deploy` never overwrites existing `policy.json`, `policy.local.json`, `network.local.json`, `logging-policy.local.json`, or `catalog-overrides.local.json`, and retains 30-minute rollback-protected quarantine manifests (`QUARANTINE_ROLLBACK_PROTECT_SECS = 1800`) alongside `config_plane::contract` pre-activation validation and LKG snapshots.
+- **23-Dataset SSOT & Fail-Closed Path Guard (`DATASET_CATALOG` + `PathPrefixTrie`)**: `maint-data` governs 23 persisted datasets (`*.sqlite*` WAL/SHM accounting, rolling logs, caches, `plans/`, `backups/`, `.deploy-backup/`, and `.maintpack` vaults) with CRC32C `MFR1` framing, `AtomicJsonStore`, and FIFO eviction targeting `<= 80%` of `quarantine_max_total_mb`. Every mutation requires non-empty `protected_prefixes`, passes $O(\text{depth})$ matching in `PathPrefixTrie`, and consumes a linear `GovernancePermit`.
 - **Unified expansion & clean contracts**: Paths resolve through `expand_home_and_env`, `PathOriginSpec::LocalAppDataLow`, and `TOOLCHAIN_PROBES`, with zero serde/CLI fallback aliases enforced by `maint-dev compat gate`.
 
 ---
@@ -56,12 +56,12 @@ flowchart LR
     Disclose -->|"Default / --network-mode ask\|skip"| Neutral["neutral preset<br/>network.profile.enabled = false"]
     Disclose -->|"--network-mode managed / local_ports"| LocalPorts["local_ports preset<br/>Generic loopbacks + DoH policy"]
     Disclose -->|"--network-preset auto_proxy"| AutoProxy["auto_proxy preset<br/>Vendor-agnostic proxy/TUN + ICU TZ"]
-    Disclose -->|"--network-preset proxypair_doh"| ProxyPair["proxypair_doh preset<br/>Bridge + Upstream + WinDivert + DoH"]
+    Disclose -->|"--network-preset relay_doh"| RelayDoh["relay_doh preset<br/>Relay + Upstream + WinDivert + DoH"]
     Neutral -.->|"Runtime Stacks & Aliases"| NetStacks["maint net-stacks / maint_control_plane<br/>Compiles .pbprofile + CompanionSpawnEnv"]
 ```
 
 - **First-install port disclosure & `auto_proxy`**: `init --discover` maps listening TCP sockets into a `65,536`-slot O(1) `NormalizedPortMap`. Opting into `auto_proxy` enables dynamic HTTP, SOCKS5 (RFC 1928), Mixed, WinINET/PAC, and TUN detection paired with Windows `icu.dll` timezone cascade (`TzSwitchStabilizer`) and lossless `state\env-tz-baseline.json` exit restoration.
-- **Declarative `network_stacks` & process aliases (`crates/maint-core/src/network_stacks/`)**:
+- **Declarative `network_stacks` & process aliases (`crates/domain/maint-core/src/network_stacks/`)**:
   - `NetworkStackSpec` lets hosts declare per-tool `NetworkRouteMode` (`DirectFirst`, `ProxyFirst`, `DirectOnly`, `Custom`), `NetworkNoProxyMode` (`Auto`, `Preserve`, `Wildcard`, `List`), `NetworkEnvCaseMode` (`DualCase`, `UppercaseOnly`, `Preserve`), `NetworkRuleSpec`, `NetworkProcessAliasSpec` (`source_exe`, `alias_exe`), and `NetworkEnvPolicySpec` (`unset_vars`, `set_vars`).
   - `maint net-stacks sync --approve` compiles rules via CIDR/domain/port shadow analysis (`CidrRadixSet`, `DomainSuffixTrie`, `PortRangeSet`), records bounded `LkgCompileRing` snapshots (`state\network-lkg-ring\`) alongside `.base`/`.lkg` backups, supports `maint net-stacks diff` / `rollback --gen <N>`, and syncs SHA-256-verified executable aliases via NTFS hardlinks (`ensure_process_aliases`).
   - **Strict IL trust wall**: High-IL `maintd-sys.exe` **never reads** user-writable `third-party-extensions.json`; it only reloads validated admin-approved `.pbprofile` artifacts when their SHA-256 changes.
@@ -81,18 +81,18 @@ flowchart LR
 
 ---
 
-## 3. Generic Kernel Primitives (`maint-core`)
+## 3. Generic Core & Data/Governance Primitives (`maint-primitives` / `maint-core` / `maint-data` / `maint-governance`)
 
-`maint-core` stays 100% OS-agnostic while providing bounded, low-allocation primitives reused across Windows and unit tests (`pal::testing`):
+Pure-Rust core modules keep invariants decoupled from Win32 FFI (`maint-win32`), enabling offline DST tests (`maint-testkit`) and 35 Kani formal proofs (`maint-formal-proofs`):
 
-| Primitive | File | What It Guarantees |
+| Primitive | Crate / Module | What It Guarantees |
 | :--- | :--- | :--- |
-| **`ConfigPlanePool` & `ConfigSnapshotCache<T>`** | `config_plane/`, `pool.rs` | Unified per-home `ConfigPlaneSnapshot` (`policy`, `network`, `observability`, `catalog_overrides`) verified by `mtime`/size/content with per-domain `DomainGenerationSet` tracking and atomic overlay invalidation. |
-| **`AlignedU64Pool` & `U16ScratchPool`** | `pool.rs` | 8-byte aligned `Vec<u64>` slabs for NT system queries and stack-fast UTF-16 `\\?\` path scratch buffers (`with_wide_nul`). |
-| **`RollingStore<T>`** | `store.rs` | Single-handle `SeekFrom::End(0)` appends paired with `memchr` reverse compaction and atomic byte writes (`write_atomic_bytes`). |
-| **`BoundedRing` / `BoundedTopK` / `BoundedLruCache` / `RunningStats`** | `math.rs`, `pool.rs` | Constant-memory PID rings, $O(N)$ top-K ranking, amortized-$O(1)$ LRU caches, and sentinel-free streaming OLS stats. |
-| **`GuardedTarget<S>` & `InlineText<N>`** | `arena.rs` | Typestate boundary forcing `PathPrefixTrie` checks before disk mutations, plus stack strings and `FastHashMap` to avoid heap/SipHash churn. |
-| **`ProbeIR` & `ProbeProjection<Ctx>`** | `probe_ir.rs` | Pure filesystem matcher IR (`DirSize`, `AgedEntries`, `KeepNewestSubdirs`, `GlobFiles`, `SqliteTablePrune`, `SqliteHealth`) tested purely offline against `pal::testing`. |
+| **`ConfigPlanePool` & `ConfigSnapshotCache<T>`** | `maint-core` (`config_plane/`, `pool.rs`) | Unified per-home `ConfigPlaneSnapshot` (`policy`, `network`, `observability`, `catalog_overrides`) verified by `mtime`/size/content, LKG contract validation, RFC 6902 `config.diff`, and `DomainGenerationSet` invalidation. |
+| **`AlignedU64Pool`, `U16ScratchPool` & `SpscRingCursor`** | `maint-core`, `maint-primitives` | 8-byte aligned `Vec<u64>` slabs, UTF-16 `\\?\` path scratch buffers (`with_wide_nul`), and underflow-safe SPSC ring cursor bounds. |
+| **`RollingStore<T>`, `AtomicJsonStore` & `LkgRingStore`** | `maint-core`, `maint-data` | Zero-copy `compact_tail_slice` + vectored `write_atomic_slices`, `f.sync_data()` durability (`write_atomic_bytes_no_sync` for regenerable caches), CRC32C `MFR1` framing, and `UpcasterChain` schema migration. |
+| **`BoundedRing` / `DdSketch` / `EwmaTracker` / `CusumDetector`** | `maint-primitives`, `maint-core` | Constant-memory PID rings, deterministic IEEE-754 `DdSketch` quantile estimation, change-point drift detection (`CUSUM`), and streaming OLS stats. |
+| **`GovernanceKernel`, `GovernancePermit` & `MerkleLog`** | `maint-governance` | Sealed linear `#[must_use]` permits (`attenuate`, `consume_once`), 3-valued Kleene policy algebra, `BlastRadiusBudget`, `IdempotencyLedger`, CAS `precondition_etag`, and SHA-256 `governance-decisions.jsonl` + RFC 6962 `MerkleLog`. |
+| **`ProbeIR` & `ProbeProjection<Ctx>`** | `maint-core` (`probe_ir.rs`) | Pure filesystem matcher IR (`DirSize`, `AgedEntries`, `KeepNewestSubdirs`, `GlobFiles`, `SqliteTablePrune`, `SqliteHealth`) verified offline against `maint-testkit` (`FaultInjectFs`). |
 
 ---
 
@@ -104,4 +104,4 @@ Hosts and coding agents extend Maint cleanly via overlays—no Rust rebuild requ
 - **`4+1`-target / 8-domain Config Plane (`maint config` / `maint_control_plane`)**: RFC 6901 JSON Pointer reads/patches (`domains`, `inventory`, `get`, `schema`, `doctor`, `set`, `patch`, `reset_overlay`, `split-local`) targeting either physical targets (`policy`, `network`, `logging_policy`, `catalog_overrides`, `third_party_extensions`) or logical `--domain` IDs (`core_host`..`user_extensions`), with `<out_dir>\backups\config` isolated backups, immutable `protected_prefixes`, `reload-trace.json` correlation, and `signal_daemons_reload`.
 - **Opt-in Git, deep probes & WSL reclamation overlays**: `autogc.git_gc.enabled` (`false` by default) runs non-blocking `NtQueryDirectoryFileEx` `.git` hygiene (never running `--prune=now` or touching LFS objects), while configurable depth bounds (`autogc.project_discovery_max_depth`, `autogc.git_gc.max_discovery_depth`, `autogc.git_gc.scan_nested_repos`, `autogc.cold_asset_max_depth`, `autogc.hotspot_drilldown_depth`) govern deep recursive project/Git/cold-asset/blindspot drill-down alongside kernel-accelerated `HostRuleEvaluator` matching (`AgedLogsAndBackups`, `GlobFiles`). `wsl_governor` / `runtime_monitoring` flags stay neutral unless opted in.
 - **Scheduled task & companion supervision (`lifecycle` + Win32 Job runtime)**: `ManagedResourceSpec` unifies `ScheduledTaskTemplateSpec` (`logon|daily|weekly|interval|boot|idle`, protecting `\Microsoft\*`) and `CompanionSupervisorSpec` (`depends_on` DAG checked via `maint companion topology`, `startup_probe`/`readiness_probes`/`liveness_checks`, unified `CircuitBreaker` + `maint companion circuit-reset`, event-driven `NativeDirWatcher`, TTL `pause_flags`, `ProcessIsolationCfg` Win32 Job Object execution timeout without killing decoupled `qq-agent-stack` across `maint deploy`, `network_stack_id` `CompanionSpawnEnv` cache, and `EXT` companion logs).
-- **4-tier AI session vault & Open Telemetry Bus**: `agent_catalog.default.json` governs L1 WAL-safe WOF, L2 `QuarantineClean`, L3 `sessions-catalog.sqlite` FTS5 + `sessions-ir.jsonl`, and L4 FastCDC + `flate2`/`zlib-rs` `.maintpack` cold archives (`ruzstd` read-compatible with v1 Zstd packs); `telemetry_digest` (`--with-statistics`) and `LoggingPolicy` v4 power strictly headless CloudEvents, OpenMetrics, OTLP, SSE, and Named Pipe streams.
+- **4-tier AI session vault & headless Open Bus**: `agent_catalog.default.json` governs L1 WAL-safe WOF, L2 `QuarantineClean`, L3 `sessions-catalog.sqlite*` FTS5 + `sessions-ir.jsonl` + `STRICT, WITHOUT ROWID` `ledger_daily_strict_rollups`, and L4 FastCDC + `flate2`/`zlib-rs` `.maintpack` cold archives (`ruzstd` read-compatible with v1 Zstd packs); `telemetry_digest` (`md-reports` stripped in `maintd-user.exe`) and `LoggingPolicy` v4 power strictly headless CloudEvents, OpenMetrics, OTLP, SSE, and Named Pipe streams via `maint-bus`.

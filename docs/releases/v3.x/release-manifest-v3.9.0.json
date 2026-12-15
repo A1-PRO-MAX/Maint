@@ -1,0 +1,109 @@
+{
+  "schema": 1,
+  "version": "3.9.0",
+  "previousVersion": "3.8.1",
+  "releaseDate": "2026-12-14",
+  "generatedAtUtc": "2026-12-15T11:28:40Z",
+  "sourceRange": "v3.8.1..v3.9.0",
+  "toolchain": "stable-x86_64-pc-windows-gnu",
+  "zeroTest": true,
+  "curatedSummary": "### Portable `maint-observe` & `maint-bus` Linux CI Unlock (9/16 Linux-Verified Crates) + Zero-Hardcode Core\n- **Portable `maint-observe` & Full `maint-bus` Open Bus / MCP 2.0 on Linux (`maint-core`, `maint-win32`, `maint-observe`, `maint-bus`, CI)**:\n  - Moved `maint-win32` in `crates/maint-observe/Cargo.toml` under `[target.'cfg(windows)'.dependencies]`, extracted OS-agnostic agent adapter resolution into `maint_observe::adapters`, and routed `telemetry_digest`, `memcache`, `gc`, `facade`, `session_lifecycle`, `shared`, and `pool` through `maint_core::platform_ports()` (`with_named_lock`, `FsVolumePort::query_drive_free_gb`, `HostTelemetryPort`, `NetworkProbeAndConfigPort`, `DaemonControlPort`, `ProcessSpawnPort`) with graceful `PortOutcome::Unsupported` responses on non-Windows targets.\n  - Promoted `quick_mem_cache_regime` to `maint_core::platform_dto` and added generic `maint_core::with_named_lock` wrapping `LockPort::with_lock`.\n  - Expanded Linux CI (`ubuntu-latest`) from 7 to **9 verified crates**, running the full `maint-bus` HTTP/1.1 + Streamable SSE `/mcp` + `/.well-known/mcp.json` + OpenAPI 3.1 test suite and portable `maint-observe` natively on Linux with zero Win32 crates in the dependency graph.\n- **Zero-Hardcode Core & Final Ungated Win32 Leak Cleanup (`maint-core`, `maint-remediate`)**:\n  - Generalized `TasksCatalogCfg` `task_path` validation to accept Windows (`\\Task`), POSIX (`/task/name`), custom Rust-OS scheme (`sys://tasks/gc`), and portable scheduler unit IDs (`maint-governor.timer`) while keeping traversal/metacharacter/protected-namespace defenses strict.\n  - Made `HomePaths::{maint_exe, user_daemon_exe, sys_daemon_exe}` honor `platform_ports().identity.exe_suffix` via `HomePaths::platform_bin` (`\".exe\"` on Windows, `\"\"` on POSIX / custom Rust OSes).\n  - Gated the final Windows-only `OpenOptionsExt::share_mode(0)` lock test in `maint-remediate::plan_engine` under `#[cfg(windows)]`.",
+  "commits": [
+    {
+      "shortHash": "8f57c3f",
+      "kind": "feat",
+      "scope": "cross-os",
+      "description": "v3.9.0 — portable maint-observe & maint-bus Linux CI (9 crates) + zero-hardcode core",
+      "breaking": false,
+      "section": "### Added"
+    }
+  ],
+  "changes": {
+    "sinceTag": "v3.8.1",
+    "toRef": "v3.9.0",
+    "commitCount": 1,
+    "filesChanged": 33,
+    "insertions": 716,
+    "deletions": 338,
+    "areas": [
+      {
+        "area": "ci-and-config",
+        "files": 30,
+        "insertions": 690,
+        "deletions": 336,
+        "samplePaths": [
+          ".ast-grep/rules/no-unscoped-adapter-none.yml",
+          ".github/workflows/ci.yml",
+          ".github/workflows/formal-and-dst.yml",
+          "Cargo.lock",
+          "Cargo.toml",
+          "crates/maint-core/src/config/catalog/paths.rs"
+        ],
+        "allPaths": [
+          ".ast-grep/rules/no-unscoped-adapter-none.yml",
+          ".github/workflows/ci.yml",
+          ".github/workflows/formal-and-dst.yml",
+          "Cargo.lock",
+          "Cargo.toml",
+          "crates/maint-core/src/config/catalog/paths.rs",
+          "crates/maint-core/src/config/policy/task_catalog_cfg.rs",
+          "crates/maint-core/src/lib.rs",
+          "crates/maint-core/src/pal.rs",
+          "crates/maint-core/src/platform_dto.rs",
+          "crates/maint-observe/Cargo.toml",
+          "crates/maint-observe/src/adapters.rs",
+          "crates/maint-observe/src/discovery.rs",
+          "crates/maint-observe/src/facade/capabilities.rs",
+          "crates/maint-observe/src/facade/config_read.rs",
+          "crates/maint-observe/src/facade/probes.rs",
+          "crates/maint-observe/src/gc/analytics.rs",
+          "crates/maint-observe/src/gc/ledger_io.rs",
+          "crates/maint-observe/src/gc/sync.rs",
+          "crates/maint-observe/src/lib.rs",
+          "crates/maint-observe/src/memcache/report.rs",
+          "crates/maint-observe/src/memcache/trend_io.rs",
+          "crates/maint-observe/src/pool.rs",
+          "crates/maint-observe/src/session_lifecycle.rs",
+          "crates/maint-observe/src/shared.rs",
+          "crates/maint-observe/src/telemetry_digest/push.rs",
+          "crates/maint-observe/src/telemetry_digest/window.rs",
+          "crates/maint-ops/src/config_doctor.rs",
+          "crates/maint-remediate/src/plan_engine.rs",
+          "crates/maint-win32/src/pal_ports.rs"
+        ]
+      },
+      {
+        "area": "docs",
+        "files": 3,
+        "insertions": 26,
+        "deletions": 2,
+        "samplePaths": [
+          "AGENTS.md",
+          "CHANGELOG.md",
+          "CHANGELOG.zh-CN.md"
+        ],
+        "allPaths": [
+          "AGENTS.md",
+          "CHANGELOG.md",
+          "CHANGELOG.zh-CN.md"
+        ]
+      }
+    ]
+  },
+  "artifacts": [],
+  "benchmarks": {
+    "executed": false,
+    "failCount": 0,
+    "warnCount": 0,
+    "note": "generated from git/manifest metadata without live `maint bench` invocation",
+    "highlights": []
+  },
+  "gates": [
+    {
+      "name": "retroactive check capture",
+      "command": "maint changelog report",
+      "status": "NOT_RUN",
+      "summary": "retroactive dossier synthesis from git history and archived manifest; live fmt/clippy/test logs are captured during `maint release`"
+    }
+  ]
+}

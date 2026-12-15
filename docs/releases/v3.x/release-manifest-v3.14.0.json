@@ -1,0 +1,115 @@
+{
+  "schema": 1,
+  "version": "3.14.0",
+  "previousVersion": "3.13.0",
+  "releaseDate": "2026-12-14",
+  "generatedAtUtc": "2026-12-15T11:28:41Z",
+  "sourceRange": "v3.13.0..v3.14.0",
+  "toolchain": "stable-x86_64-pc-windows-gnu",
+  "zeroTest": true,
+  "curatedSummary": "### 12/16 Cross-OS Linux-Verified Workspace (`maint-ops` & `maint-cli` Decoupled) & Deterministic `DdSketch`\n- **Cross-OS `maint-ops` & `maint-cli` Decoupling (`maint-core`, `maint-observe`, `maint-remediate`, `maint-win32`, `maint-ops`, `maint-cli`, CI)**:\n  - Promoted shared OS-agnostic DTOs (`AuditScope`, `PlanTarget`, `ProcessAliasSyncItem`) into `maint-core::platform_dto` while keeping zero-breakage re-exports in `maint-observe`, `maint-remediate`, and `maint-win32`.\n  - Moved `maint-win32` and Windows `full-scanners` dependencies in `crates/maint-ops/Cargo.toml` under `[target.'cfg(windows)'.dependencies]`, and added `[target.'cfg(unix)'.dependencies] maint-posix` so Unix/Linux builds automatically bootstrap native `PosixPlatformPorts` (`/dev/urandom`, `/proc/meminfo`, `/proc/uptime`, XDG paths, `0600` UDS IPC).\n  - Decoupled `manual.rs`, `config.rs`, `agent_ops.rs`, `net_stacks.rs`, `deploy/uac_exec.rs`, `services/{mod,runtime}.rs`, `mcp/{mod,dispatch,handlers_ops,resources,handlers_config/*}.rs`, and `maint-cli` (`cli_args.rs`, `cli_dispatch.rs`, `dispatch_admin.rs`, `lib.rs`) to route through `PlatformPorts` (`FsVolumePort`, `NetworkProbeAndConfigPort`, `PrivilegePort`, `DaemonControlPort`, `ProcessSpawnPort`, `LockPort`) with structured `portable_stubs` for Windows-only admin/COM/PE32+ surfaces (`deploy`, `tasks`, `uac_worker`, `verify`, `companion`).\n  - Added cross-OS integration test `crates/maint-cli/tests/portable_cli_and_mcp.rs` verifying `maint --help`, `maint capabilities --format json` (asserting `posix` family on Unix), and `maint mcp-serve` stdio JSON-RPC `initialize` + `tools/list`, and expanded Linux CI (`ubuntu-latest`) from 10 to **12 verified crates** (`maint-primitives` .. `maint-remediate` + `maint-ops` + `maint-cli`) with `cargo tree` zero-`maint-win32` isolation checks and `-D warnings` Clippy.\n- **Deterministic Pure-Rust `DdSketch`, Derived-View Atomic I/O & Fast Kani Framing Proof (`maint-primitives`, `maint-core`, `maint-sessions`, `maint-data`)**:\n  - Replaced libm `f64::powi` in `DdSketch::value_for_key` with pure IEEE-754 exponentiation by squaring (`powi_exact`), eliminating libm ULP jitter across CPUs, OSes, and Nightly Miri verification.\n  - Added `maint-core::sync::write_atomic_bytes_no_sync` / `write_atomic_utf8_no_sync` for regenerable derived view artifacts (`token-analytics-latest.{json,md}` backed by durable SQLite), preserving `sync_data()` by default for crash-critical state while keeping `usage_ledger_query_analytics_1k` well below CI SLA.\n  - Extracted zero-formatting `maint-data::framing::encode_framed_record_raw` for `kani_framed_record_roundtrip_and_partition_conservation`, preventing CBMC symbolic blowup in `core::fmt::rt`.",
+  "commits": [
+    {
+      "shortHash": "21e9fd6",
+      "kind": "feat",
+      "scope": "cross-os,formal",
+      "description": "v3.14.0 — decouple maint-ops & maint-cli to 12/16 Linux crates, POSIX bootstrap & deterministic proofs",
+      "breaking": false,
+      "section": "### Added"
+    }
+  ],
+  "changes": {
+    "sinceTag": "v3.13.0",
+    "toRef": "v3.14.0",
+    "commitCount": 1,
+    "filesChanged": 39,
+    "insertions": 2151,
+    "deletions": 664,
+    "areas": [
+      {
+        "area": "ci-and-config",
+        "files": 36,
+        "insertions": 2123,
+        "deletions": 662,
+        "samplePaths": [
+          ".github/workflows/ci.yml",
+          "Cargo.lock",
+          "Cargo.toml",
+          "crates/maint-cli/src/cli_args.rs",
+          "crates/maint-cli/src/cli_dispatch.rs",
+          "crates/maint-cli/src/dispatch_admin.rs"
+        ],
+        "allPaths": [
+          ".github/workflows/ci.yml",
+          "Cargo.lock",
+          "Cargo.toml",
+          "crates/maint-cli/src/cli_args.rs",
+          "crates/maint-cli/src/cli_dispatch.rs",
+          "crates/maint-cli/src/dispatch_admin.rs",
+          "crates/maint-cli/src/lib.rs",
+          "crates/maint-cli/tests/mcp_server_tests.rs",
+          "crates/maint-cli/tests/portable_cli_and_mcp.rs",
+          "crates/maint-cli/tests/standalone_init.rs",
+          "crates/maint-core/src/platform_dto.rs",
+          "crates/maint-core/src/sync.rs",
+          "crates/maint-data/src/formal_proofs.rs",
+          "crates/maint-data/src/framing.rs",
+          "crates/maint-observe/src/audit/runner.rs",
+          "crates/maint-ops/Cargo.toml",
+          "crates/maint-ops/src/agent_ops.rs",
+          "crates/maint-ops/src/config.rs",
+          "crates/maint-ops/src/deploy/uac_exec.rs",
+          "crates/maint-ops/src/lib.rs",
+          "crates/maint-ops/src/manual.rs",
+          "crates/maint-ops/src/mcp/dispatch.rs",
+          "crates/maint-ops/src/mcp/handlers_config/extensions.rs",
+          "crates/maint-ops/src/mcp/handlers_config/net.rs",
+          "crates/maint-ops/src/mcp/handlers_config/zones.rs",
+          "crates/maint-ops/src/mcp/handlers_ops.rs",
+          "crates/maint-ops/src/mcp/mod.rs",
+          "crates/maint-ops/src/mcp/resources.rs",
+          "crates/maint-ops/src/net_stacks.rs",
+          "crates/maint-ops/src/portable_stubs.rs",
+          "crates/maint-ops/src/services/mod.rs",
+          "crates/maint-ops/src/services/runtime.rs",
+          "crates/maint-primitives/src/stats/ddsketch.rs",
+          "crates/maint-remediate/src/plan_engine.rs",
+          "crates/maint-sessions/src/usage_ledger/report.rs",
+          "crates/maint-win32/src/companion.rs"
+        ]
+      },
+      {
+        "area": "docs",
+        "files": 3,
+        "insertions": 28,
+        "deletions": 2,
+        "samplePaths": [
+          "AGENTS.md",
+          "CHANGELOG.md",
+          "CHANGELOG.zh-CN.md"
+        ],
+        "allPaths": [
+          "AGENTS.md",
+          "CHANGELOG.md",
+          "CHANGELOG.zh-CN.md"
+        ]
+      }
+    ]
+  },
+  "artifacts": [],
+  "benchmarks": {
+    "executed": false,
+    "failCount": 0,
+    "warnCount": 0,
+    "note": "generated from git/manifest metadata without live `maint bench` invocation",
+    "highlights": []
+  },
+  "gates": [
+    {
+      "name": "retroactive check capture",
+      "command": "maint changelog report",
+      "status": "NOT_RUN",
+      "summary": "retroactive dossier synthesis from git history and archived manifest; live fmt/clippy/test logs are captured during `maint release`"
+    }
+  ]
+}

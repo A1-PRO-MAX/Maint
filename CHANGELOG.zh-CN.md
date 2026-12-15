@@ -2,9 +2,14 @@
 
 > [English Changelog](CHANGELOG.md) · [简体中文更新日志](CHANGELOG.zh-CN.md) · [项目主页 (中文)](README.zh-CN.md) · [README (EN)](README.md)
 
-本文件以面向终端用户与开发者的清晰可读结构，完整记录 **Maint** *(前身 `pc-maintenance-rs`)* 自 `v0.1.0` 起全部版本的**新增能力（Added）、安全与协议加固（Security）、问题修复（Fixed）、性能优化（Performance）、架构与变更（Changed）以及文档完善（Documentation）**。完整 Git Diff 与基准指标档案另见 [`docs/releases/`](docs/releases/)。
+本文件以面向终端用户与开发者的清晰可读结构，完整记录 **Maint** 自 `v0.1.0` 起全部版本的**新增能力（Added）、安全与协议加固（Security）、问题修复（Fixed）、性能优化（Performance）、架构与变更（Changed）以及文档完善（Documentation）**。完整 Git Diff 与基准指标档案另见 [`docs/releases/`](docs/releases/)。
 
 ## [Unreleased]
+
+### Changed
+- 将工作区 Crate 重构为清晰的层次化目录布局（`crates/{core,domain,platform,engine,apps,dev}/`），并统一收敛基准公共框架（`benches/support/bench_harness.rs`）、Crate 静态资源（`assets/`）与规范化集成测试入口（`tests/unit_suite.rs`）。
+- 全仓统一 `Maint` 品牌与命名，彻底中性化领域、CLI 与预设标识（`sync-memory-bridge`、`relay_doh`、`cli-filter`、`gateway`），并将内部实验性模块严格收口至默认关闭的可选隔离边界。
+- 补齐 `docs/releases/v3.x/` 全部发行版不可变档案与清单（`v3.0.0 .. v3.20.0`），并进一步收紧兼容性、分层 DAG、AST、Workflow 与配置 Glob 自检门禁。
 
 ## [3.20.0] - 2026-12-15
 

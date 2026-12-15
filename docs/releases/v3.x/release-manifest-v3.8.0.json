@@ -1,0 +1,97 @@
+{
+  "schema": 1,
+  "version": "3.8.0",
+  "previousVersion": "3.7.0",
+  "releaseDate": "2026-12-14",
+  "generatedAtUtc": "2026-12-15T11:28:39Z",
+  "sourceRange": "v3.7.0..v3.8.0",
+  "toolchain": "stable-x86_64-pc-windows-gnu",
+  "zeroTest": true,
+  "curatedSummary": "### Shared Platform DTOs, Full Optional Domain PAL Ports & Pure DI Composition Root\n- **Promoted Cross-OS `maint_core::platform_dto` & 6 Optional Capability Domain Ports (`maint-core`, `maint-protocol`, `maint-win32`, `maint-posix`, `maint-observe`, `maint-remediate`, `maint-ops`)**:\n  - Created [`maint_core::platform_dto`] owning `VolumeSpaceInfo`, `VolumeScanBackend`, `OsMemoryQuick`, `TcpListenerRow`, and `FileCompressionState` (re-exported cleanly from `maint-win32` with zero duplicate struct definitions).\n  - Completed the progressive capability PAL architecture on `PlatformPorts` with 6 optional domain ports returning typed [`PortOutcome<T>`] (`FsVolumePort`, `FsOptimizationPort`, `HostTelemetryPort`, `ProcessControlPort`, `NetworkProbeAndConfigPort`, `TaskAndElevationPort`) plus self-describing [`PlatformPorts::capability_summary()`], automatically published inside MCP `2026-07-28` `server/discover`.\n  - Implemented all 6 domain ports in `maint-win32` and core POSIX ports (`/proc/meminfo`, `/proc/uptime`, owner-write `0o200` `clear_readonly_attr`) in `maint-posix`.\n  - Eliminated all 8 ungated production `std::os::windows` imports in `maint-observe` and `maint-remediate` via `KernelEntryRef::full_path()` and `FsVolumePort::clear_readonly_attr`.\n  - Added pure dependency-inversion composition root [`HostOpsRuntime::bootstrap_with_ports(PlatformPorts)`] in `maint-ops`, allowing any future Windows, POSIX, or custom Rust-OS adapter crate to integrate cleanly without modifying OS-agnostic layers.",
+  "commits": [
+    {
+      "shortHash": "36fb0d7",
+      "kind": "feat",
+      "scope": "core,protocol,win32,posix,ops",
+      "description": "v3.8.0 platform_dto promotion, 6 optional domain PAL ports, zero ungated std::os::windows & bootstrap_with_ports",
+      "breaking": false,
+      "section": "### Added"
+    }
+  ],
+  "changes": {
+    "sinceTag": "v3.7.0",
+    "toRef": "v3.8.0",
+    "commitCount": 1,
+    "filesChanged": 21,
+    "insertions": 680,
+    "deletions": 114,
+    "areas": [
+      {
+        "area": "ci-and-config",
+        "files": 18,
+        "insertions": 650,
+        "deletions": 103,
+        "samplePaths": [
+          "Cargo.lock",
+          "Cargo.toml",
+          "crates/maint-core/src/lib.rs",
+          "crates/maint-core/src/pal.rs",
+          "crates/maint-core/src/platform_dto.rs",
+          "crates/maint-observe/src/audit/docs.rs"
+        ],
+        "allPaths": [
+          "Cargo.lock",
+          "Cargo.toml",
+          "crates/maint-core/src/lib.rs",
+          "crates/maint-core/src/pal.rs",
+          "crates/maint-core/src/platform_dto.rs",
+          "crates/maint-observe/src/audit/docs.rs",
+          "crates/maint-observe/src/autogc_scan/scanners.rs",
+          "crates/maint-observe/src/shared.rs",
+          "crates/maint-ops/src/services/runtime.rs",
+          "crates/maint-posix/src/lib.rs",
+          "crates/maint-protocol/src/mcp_contract/dispatch.rs",
+          "crates/maint-protocol/tests/custom_rustos_e2e.rs",
+          "crates/maint-remediate/src/plan_engine.rs",
+          "crates/maint-remediate/src/sessions_pipeline/adapters.rs",
+          "crates/maint-win32/src/filesystem_ntfs/mod.rs",
+          "crates/maint-win32/src/memory_pdh/os_cpu.rs",
+          "crates/maint-win32/src/pal_ports.rs",
+          "crates/maint-win32/src/usn_journal.rs"
+        ]
+      },
+      {
+        "area": "docs",
+        "files": 3,
+        "insertions": 30,
+        "deletions": 11,
+        "samplePaths": [
+          "AGENTS.md",
+          "CHANGELOG.md",
+          "CHANGELOG.zh-CN.md"
+        ],
+        "allPaths": [
+          "AGENTS.md",
+          "CHANGELOG.md",
+          "CHANGELOG.zh-CN.md"
+        ]
+      }
+    ]
+  },
+  "artifacts": [],
+  "benchmarks": {
+    "executed": false,
+    "failCount": 0,
+    "warnCount": 0,
+    "note": "generated from git/manifest metadata without live `maint bench` invocation",
+    "highlights": []
+  },
+  "gates": [
+    {
+      "name": "retroactive check capture",
+      "command": "maint changelog report",
+      "status": "NOT_RUN",
+      "summary": "retroactive dossier synthesis from git history and archived manifest; live fmt/clippy/test logs are captured during `maint release`"
+    }
+  ]
+}

@@ -1,0 +1,104 @@
+{
+  "schema": 1,
+  "version": "3.4.0",
+  "previousVersion": "3.3.0",
+  "releaseDate": "2026-12-14",
+  "generatedAtUtc": "2026-12-15T11:28:39Z",
+  "sourceRange": "v3.3.0..v3.4.0",
+  "toolchain": "stable-x86_64-pc-windows-gnu",
+  "zeroTest": true,
+  "curatedSummary": "### Added & Changed\n- **15-Crate Layered Foundation — Extracted Layer 0 `crates/maint-primitives` (`#![forbid(unsafe_code)]`)**:\n  - Extracted pure zero-unsafe, zero-domain-knowledge foundation library **`crates/maint-primitives`** (depending solely on `serde`/`serde_json`): `bounds` (`BoundedU32/U64/Usize/I64`, `BoundRange*`, `NonEmptyTrimmed`), `stats` (`DdSketch`, `EwmaTracker`, `CusumDetector`), `arena` (`PathTrieArena`, `StringInterner`, `GuardedTarget`, `FastHashMap`), `radix_rules` (`CidrPrefix`, `CidrRadixSet`, `DomainSuffixTrie`, `PortRangeSet`), and `governance_port` (`GovernancePolicyPort`, `GovernancePolicyDenial`).\n  - Re-exported seamlessly from `maint-core` with zero breaking downstream imports, bringing `#![forbid(unsafe_code)]` coverage to **11 of 15 workspace crates**.\n- **Trait-Decoupled Reusable Data & Governance Libraries (`maint-data`, `maint-governance`)**:\n  - Added domain-agnostic [`GovernanceKernel::authorize_port`] accepting any `&dyn GovernancePolicyPort` and explicit ledger path (`maint_core::Policy` implements `GovernancePolicyPort`), verified with standalone mock-policy unit tests.\n  - Added domain-agnostic [`maint_data::audit_dataset_budgets_with`] accepting arbitrary root paths and dataset catalogs alongside `LkgRingStore::in_dir`.\n  - Synchronized `just isolation-audit`, `just miri-check`, `maint-dev` (`compat`, `git`, `release_report`, `changelog_gen`), `.githooks/pre-commit`, `.github/workflows/ci.yml` (6-crate Linux OS-agnostic matrix), and `.github/workflows/formal-and-dst.yml` to the full 15-crate workspace.",
+  "commits": [
+    {
+      "shortHash": "518b08a",
+      "kind": "feat",
+      "scope": "primitives,data,governance",
+      "description": "v3.4.0 extract Layer 0 maint-primitives (15-crate) & trait-decouple data/governance",
+      "breaking": false,
+      "section": "### Added"
+    }
+  ],
+  "changes": {
+    "sinceTag": "v3.3.0",
+    "toRef": "v3.4.0",
+    "commitCount": 1,
+    "filesChanged": 29,
+    "insertions": 795,
+    "deletions": 441,
+    "areas": [
+      {
+        "area": "ci-and-config",
+        "files": 27,
+        "insertions": 773,
+        "deletions": 441,
+        "samplePaths": [
+          ".githooks/pre-commit",
+          ".github/workflows/ci.yml",
+          ".github/workflows/formal-and-dst.yml",
+          "Cargo.lock",
+          "Cargo.toml",
+          "crates/maint-core/Cargo.toml"
+        ],
+        "allPaths": [
+          ".githooks/pre-commit",
+          ".github/workflows/ci.yml",
+          ".github/workflows/formal-and-dst.yml",
+          "Cargo.lock",
+          "Cargo.toml",
+          "crates/maint-core/Cargo.toml",
+          "crates/maint-core/src/config/policy.rs",
+          "crates/maint-core/src/lib.rs",
+          "crates/maint-core/src/network_stacks/radix_rules.rs",
+          "crates/maint-data/src/catalog.rs",
+          "crates/maint-data/src/lib.rs",
+          "crates/maint-dev/src/changelog_gen.rs",
+          "crates/maint-dev/src/compat/scanners.rs",
+          "crates/maint-dev/src/git.rs",
+          "crates/maint-dev/src/release_report.rs",
+          "crates/maint-governance/Cargo.toml",
+          "crates/maint-governance/src/permit.rs",
+          "crates/maint-primitives/Cargo.toml",
+          "crates/maint-primitives/src/governance_port.rs",
+          "crates/maint-primitives/src/lib.rs",
+          "crates/maint-primitives/src/radix_rules.rs",
+          "crates/{maint-core => maint-primitives}/src/arena.rs",
+          "crates/{maint-core => maint-primitives}/src/bounds.rs",
+          "crates/{maint-core => maint-primitives}/src/stats/change_point.rs",
+          "crates/{maint-core => maint-primitives}/src/stats/ddsketch.rs",
+          "crates/{maint-core => maint-primitives}/src/stats/mod.rs",
+          "justfile"
+        ]
+      },
+      {
+        "area": "docs",
+        "files": 2,
+        "insertions": 22,
+        "deletions": 0,
+        "samplePaths": [
+          "CHANGELOG.md",
+          "CHANGELOG.zh-CN.md"
+        ],
+        "allPaths": [
+          "CHANGELOG.md",
+          "CHANGELOG.zh-CN.md"
+        ]
+      }
+    ]
+  },
+  "artifacts": [],
+  "benchmarks": {
+    "executed": false,
+    "failCount": 0,
+    "warnCount": 0,
+    "note": "generated from git/manifest metadata without live `maint bench` invocation",
+    "highlights": []
+  },
+  "gates": [
+    {
+      "name": "retroactive check capture",
+      "command": "maint changelog report",
+      "status": "NOT_RUN",
+      "summary": "retroactive dossier synthesis from git history and archived manifest; live fmt/clippy/test logs are captured during `maint release`"
+    }
+  ]
+}

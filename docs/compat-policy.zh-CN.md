@@ -2,9 +2,9 @@
 
 > [English](compat-policy.md) · [简体中文](compat-policy.zh-CN.md) · [文档中心](README.zh-CN.md) · [参与贡献](../CONTRIBUTING.zh-CN.md)
 >
-> 最后验证：2026-12-12（`v2.4.0`）
+> 最后验证：2026-12-15（`v3.20.0`）
 >
-> 历史别名、双读兼容壳、无理由 lint 抑制、热路径重复编译正则与 Crate 依赖越界会持续制造架构熵增。**`Maint`** 通过 `crates/maint-dev/src/compat/mod.rs`（`scanners.rs`）、`.ast-grep/rules/`、`maint-dev compat`、`maint-dev review`、`cargo test`、`.githooks` 与 CI 强制实施只降不升的 **`v1.2.0-strict-governance`** 门禁。
+> 历史别名、双读兼容壳、无理由 lint 抑制、热路径重复编译正则、生产源码测试/剖析残留与 Crate 依赖越界会持续制造架构熵增。**`Maint`** 通过 `crates/dev/maint-dev/src/compat/mod.rs`（`scanners.rs`、`repo_hygiene.rs`）、`.ast-grep/rules/`、`maint-dev compat`、`maint-dev review`、`cargo test`、`.githooks` 与 CI 强制实施只降不升的 **`v1.2.0-strict-governance`** 门禁。
 
 ---
 
@@ -12,8 +12,8 @@
 
 1. **零野生兼容漂移**：严禁私自新增 `#[serde(alias)]`、`cfg_attr` 变体别名、Clap CLI 参数别名、环境变量 `.or_else()` 回退、`#[deprecated]` 残留、遗留品牌引用或盘符/特定代理耦合键（临时注册条目 TTL 封顶 `<= 3` 个次版本）。
 2. **互操作与抑制双审（`// INTEROP_EXTERNAL:` 与 `// ALLOW_REASON:`）**：第三方外部格式解析必须附带 `>= 12` 字符的非敷衍 `// INTEROP_EXTERNAL: <reason>`（禁止 `todo`/`temp`/`hack`/`workaround`）；测试与基准之外的高风险 `#[allow(...)]` 抑制须附 `>= 10` 字符的 `// ALLOW_REASON:` 不变式说明。
-3. **热路径与 Crate 隔离硬边界**：生产 Rust 代码仅允许在 `OnceLock` / `LazyLock` / `static_regex!` 内编译字面量 `Regex::new(...)`；强制校验 `maint-core`/`maint-protocol` 零 Win32 Crate、`maintd-user` 零 `sqlite-sessions` / `rusqlite` / `zstd` / `blake3` / `fastcdc`、`maintd-sys` 零 `maint-protocol` / `maint-observe` / `maint-remediate` / `maint-sessions` / `rayon`，且 `maint-cli` 仅依赖 `maint-core` / `maint-protocol` / `maint-ops`。
-4. **Fail-Closed 多端触发**：`maint-dev compat gate`（及 `compat diff --base <ref> --sarif <path>`）覆盖全部 Crate、脚本、Fuzz、Workflows、Hooks、根目录工具配置与编目，任一指标超限、条目到期或路径悬空立即阻断合并与发版。
+3. **热路径、源码纯洁度与隔离硬边界**：生产 Rust 代码仅允许在 `OnceLock` / `LazyLock` / `static_regex!` 内编译字面量 `Regex::new(...)`；生产 `src/` 严禁残留任何 `#[cfg(test)]`、`#[cfg(kani)]` 或非生产特性门控（`ProdSourcePurity` 与 `no-test-or-kani-in-prod-src.yml`）；强制校验 `maint-core`/`maint-data`/`maint-governance`/`maint-protocol`/`maint-bus` 零 Win32 Crate、`maintd-user` 零 `sqlite-sessions`/`rusqlite`/`zstd`/`blake3`/`fastcdc`/`md-reports`、`maintd-sys` 零 `maint-protocol`/`maint-observe`/`maint-remediate`/`maint-sessions`/`rayon`，`maint-cli` 仅依赖 `maint-core`/`maint-protocol`/`maint-ops`，并由 `no-spawn-in-zero-pty.yml` 阻断解释器跳板。
+4. **Fail-Closed 多端触发**：`maint-dev compat gate`（及 `compat diff --base <ref> --sarif <path>`）全量扫描 480+ 个 Crate、Fuzz、Workflows、Hooks、根目录配置与编目，任一指标超限、条目到期或路径悬空立即阻断合入与发版；历史 MCP `2024-11-05`/`2025-03-26` 及过渡桥接已于 `v3.0.0` 按 `PROTOCOL_SUNSET_SCHEDULE` 物理清零。
 
 ---
 
@@ -23,7 +23,7 @@
 | :--- | :--- | :---: | :--- |
 | **`serde_aliases`** | 单行/跨行 `#[serde(..., alias = ...)]` 与 `cfg_attr` 变体 | **`0`** | 阻断 `compat gate`、`git preflight`、SARIF PR 审查与 CI |
 | **`cli_aliases`** | CLI 参数中的 `alias=`、`visible_alias=`、`short_alias=` | **`0`** | 阻断合入；仅保留唯一规范参数 |
-| **`unregistered_brand_refs`** | 非仓库 Slug 位置的遗留 `PC-Maintenance` / `PCMaint` | **`0`** | 阻断构建；统一使用 `Maint` 命名空间 |
+| **`unregistered_brand_refs`** | 遗留旧品牌标识符（`UNREGISTERED_BRAND_PATTERNS`） | **`0`** | 阻断构建；统一使用 `Maint` 命名空间 |
 | **`unregistered_drive_proxy_keys`** | `cFreeGb`、`rFreeGb`、`clashOnline`、`clash_detected`、`clash=` | **`0`** | 阻断合入；统一泛化为 `proxy_*` 与卷结构 |
 | **`unregistered_storage_shims`** | `dev_memory_sync`、`REL_MEMORY_BRIDGE`、`--json-only`、`--main-dir`、`audit-only` | **`0`** | 阻断合入；统一使用 `memory_bridge`、`--format`、`--home`、`audit` |
 | **`dual_read_fallbacks`** | 无实证 JSON `.or_else()` 双读降级链（`T6` 门禁） | **`0`** | 除非标注有效 `// INTEROP_EXTERNAL:`，否则阻断 |
@@ -32,7 +32,7 @@
 | **`undocumented_lint_suppressions`** | 高风险 `#[allow(...)]`（`unwrap_used`/`expect_used`/`panic`/`dead_code`/`deprecated`/安全 Lint）缺少 `// ALLOW_REASON:` | **`0`** | 阻断合入；消除抑制或补充不变式说明 |
 | **`eager_regex_compilations`** | 生产代码脱离 `OnceLock` / `static_regex!` 编译字面量 `Regex::new("...")` | **`0`** | 阻断合入；提取至静态惰性正则缓存 |
 | **`invalid_interop_annotations`** | `// INTEROP_EXTERNAL:` 理由不足 12 字符或使用 `temp`/`todo`/`hack` 敷衍 | **`0`** | 阻断合入；补充明确上游厂商格式说明 |
-| **`architecture_isolation_violations`** | `maint-core` / `maintd-user` / `maintd-sys` 依赖特性泄漏或非边界 `Command::new` 调用 | **`0`** | 阻断 `cargo test`、`compat gate` 与 CI |
+| **`architecture_isolation_violations`** | Crate 依赖/纯洁度越界（`ProdSourcePurity`、`maint-core`/`maint-data`/`maint-governance`/`maintd-user`/`maintd-sys`）、未消耗 `GovernancePermit` 或壳进程拉起 | **`0`** | 阻断 `cargo test`、`compat gate` 与 CI |
 | **`registered_migrator_hits` & `expired_entries`** | 活跃迁移桥接、`TTL > 3`、悬空路径或到期/空壳条目 | **`0`** | 禁止发版，强制物理移除 |
 
 ---
@@ -40,7 +40,7 @@
 ## 3. 四步强制迁删流程
 
 1. **剥离内部兼容壳**：内部契约不再保留 JSON/SQLite 双读退化，直接更新规范结构体与 `.local.json` 覆盖层。
-2. **统一切换规范命名**：对齐 CLI 标志、根目录 `.mcp.json*` 服务名（`"maint"`）、规则 ID（`session.*` / `gateway.*`）与分包构建档案至现行 `v2.x` 契约。
+2. **统一切换规范命名**：对齐 CLI 标志、根目录 `.mcp.json*` 服务名（`"maint"`）、规则 ID（`session.*` / `gateway.*`）与分包构建档案至现行 `v3.x` 契约。
 3. **跨层等价校验**：运行 `ssot_drift`、`cargo test --workspace`、`maint-dev bench --sandbox-only` 与 `maint docs-verify`。
 4. **物理清理与锁死**：删除过时路径，并确认 `maint-dev compat gate --format json` 返回 `ok: true` 且违例数为 `0`。
 

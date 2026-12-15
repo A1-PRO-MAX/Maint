@@ -2,37 +2,38 @@
 
 > [English](interface-contract-standard.md) · [简体中文](interface-contract-standard.zh-CN.md) · [文档中心](README.zh-CN.md) · [遥测与 MCP 契约](agent-telemetry-contract.zh-CN.md)
 >
-> 最后验证：2026-12-13（`v2.13.0` / Rust Edition 2024）
+> 最后验证：2026-12-15（`v3.20.0` / Rust Edition 2024）
 
-本规范定义 `Maint` 11-Crate 工作区的严格分层依赖 DAG、原生 PAL 启动契约、强类型服务门面、`Operation IR` 单一事实源与跨协议错误信封标准。
+本规范定义 `Maint` 工作区的严格分层依赖 DAG、原生 PAL 启动契约、OCap 线性持证门禁、强类型服务门面、`Operation IR` 单一事实源与跨协议错误信封标准。
 
 ---
 
-## 1. 严格 11-Crate 分层 DAG 与隔离矩阵
+## 1. 严格分层 DAG 与隔离矩阵
 
 | 层级 | Crate 集合 | 核心职责 | 禁止依赖红线 |
 | :--- | :--- | :--- | :--- |
-| **L0 · 核心与协议层** | `maint-core`、`maint-protocol` | 平台无关配置/SSOT、PAL Trait、`MaintError`、`ExecutionContext`；协议契约（`mcp_contract`、`open_bus_contract`、`operation_ir`） | 禁止 Win32/FFI Crate（`windows`、`windows-sys`、`winreg`）、`rusqlite`、`maint-dev` |
+| **L0 · 原语、核心、数据、治理与协议层** | `maint-primitives`、`maint-core`、`maint-data`、`maint-governance`、`maint-protocol` | 有界池/统计/`PathPrefixTrie`、配置 SSOT、PAL Trait、`MaintError`；23 项 `DATASET_CATALOG` + CRC32C/LKG；线性 `GovernancePermit` PDP + RFC 6962 `MerkleLog`；协议契约（`mcp_contract`、`open_bus_contract`、`operation_ir`、`LimitedStringWriter`） | 禁止 Win32/FFI Crate（`windows`、`windows-sys`、`winreg`）、`rusqlite`、`maint-dev`、`maint-testkit` |
 | **L1 · 平台与存储层** | `maint-win32`、`maint-sessions` | 原生 Win32/NT/MFT/USN/PDH/WOF/VHDX/NVML/ICU/SOCKS5 适配；全仓唯一 SQLite（`rusqlite`）与会话仓库持有者 | 禁止反向依赖 `maint-observe`、`maint-remediate`、`maint-ops`、`maint-cli` |
-| **L2 · 读写分离引擎层** | `maint-observe`（纯只读）、`maint-remediate`（变更） | 纯只读审计（`22` 条 `CON-*`）、能力探测、开放遥测总线；可逆处置（`clean`、`autogc`、`dedup`、`governor`、`plan_engine`） | 禁止直接引入 `rusqlite`（经由 `maint-sessions`）；`maint-observe` 严禁依赖 `maint-remediate` |
+| **L2 · 读写分离引擎与开放总线层** | `maint-observe`（纯只读）、`maint-bus`（IPC/HTTP）、`maint-remediate`（持证变更） | 纯只读审计（`22` 条 `CON-*`）、能力探测、流式分析（`TrendPt <= 144 B`）；独立回环 HTTP/1.1 + SSE + `/mcp` + 命名管道；持证可逆处置（`clean`、`autogc`、`dedup`、`governor`、`plan_engine`） | 禁止直接引入 `rusqlite`（经由 `maint-sessions`）；`maint-observe` 与 `maint-bus` 严禁依赖 `maint-remediate` |
 | **L3 · 服务与控制面层** | `maint-ops` | 强类型 `services::{ObserveService, RemediateService, ControlPlaneService}`、`HostOpsRuntime`、MCP 后端、`uac_worker`、`deploy`、`verify-prod` | 禁止反向依赖 `maint-cli`、`maint-dev` |
-| **L4 · 瘦前端与守护层** | `maint-cli`、`maintd-user`、`maintd-sys` | 瘦 CLI + stdio MCP 2.0（`maint.exe`）、Medium-IL / High-IL 双权限守护进程 | `maint-cli` 仅依赖 `maint-core` + `maint-protocol` + `maint-ops`；`maintd-sys` 排除 `maint-protocol`、`maint-observe`、`maint-remediate`、`maint-sessions`、`rayon` |
-| **Dev 隔离工具域** | `maint-dev` | `maint-dev.exe`：`compat`、`bench`、`review`、`stats`、`changelog`（`changelog_core`）、`docs-verify`（行话扫描）、`git`、`release` | 严禁链接进入任何生产二进制（`maint`、`maintd-user`、`maintd-sys`） |
+| **L4 · 瘦前端与守护层** | `maint-cli`、`maintd-user`、`maintd-sys` | 瘦 CLI + 并发 stdio MCP（`maint.exe`）、Medium-IL / High-IL 双权限守护进程 | `maint-cli` 仅依赖 `maint-core` + `maint-protocol` + `maint-ops`；`maintd-user` 剥离 `maint-sessions`/`rusqlite`/`dedup`/`md-reports`；`maintd-sys` 排除 `maint-protocol`、`maint-observe`、`maint-remediate`、`maint-sessions`、`rayon` |
+| **Dev 与形式化验证隔离域（非生产）** | `maint-dev`、`maint-testkit`、`maint-prof`、`maint-formal-proofs` | `maint-dev.exe`（`compat`、`bench`、`review`、`stats`、`hotspot`、`changelog`、`docs-verify`、`git`、`release`）、DST 仿真（`FaultInjectFs`/`VirtualClock`）、DHAT/Chrome 剖析与 35 项 Kani 证明 | 严禁链接进入生产 `src/` 或发布产物（`ProdSourcePurity`：生产 `src/` 零 `#[cfg(test)]`/`#[cfg(kani)]`） |
 
 ```text
-maint-core ──▶ maint-protocol
-    │               │
-    ├──▶ maint-win32 ──▶ maint-sessions（唯一 rusqlite 持有者）
-    │         │               │
-    │         ▼               ▼
-    │    maint-observe（纯只读）──▶ maint-remediate（变更执行器）
-    │         │                             │
-    └─────────┴──────────────┬──────────────┘
-                             ▼
-                         maint-ops（服务门面 + MCP 引擎 + UAC）
-                             │
-                             ▼
-                     maint-cli（瘦前端）
+maint-primitives ──▶ maint-core ──┬──▶ maint-protocol
+                                  ├──▶ maint-data 与 maint-governance
+                                  └──▶ maint-win32 ──▶ maint-sessions（唯一 rusqlite 持有者）
+                                            │                 │
+                                            ▼                 ▼
+                                       maint-observe（纯只读）──▶ maint-bus（HTTP/SSE/Pipe）
+                                            │                           │
+                                            └──▶ maint-remediate（持证变更）─┘
+                                                       │
+                                                       ▼
+                                                   maint-ops（服务门面 + MCP 引擎 + UAC）
+                                                       │
+                                                       ▼
+                                               maint-cli（瘦前端）
 ```
 
 ---
@@ -41,7 +42,7 @@ maint-core ──▶ maint-protocol
 
 - 所有 Windows 二进制入口（`maint.exe`、`maintd-user.exe`、`maintd-sys.exe`、`maint-dev.exe`）在执行探测、互斥锁或文件系统遍历前，必须完成原生 Win32 PAL 注册。
 - `maint-cli` 在启动阶段统一调用 `maint_ops::services::init_host_runtime()`，一次性注册 `maint_win32::init_win32_pal_ports()` 与 `maint_remediate::init_remediate_hooks()`。
-- 验证不变量：在 Windows 生产运行态中，`maint_core::is_native_pal_initialized()` 必须返回 `true`，且 `maint_core::platform_ports().backend == PalBackendKind::Win32Native`（`StdFallback` 仅允许用于平台无关单元测试或非 Windows 构建）。
+- 验证不变量：在 Windows 生产运行态中，`maint_core::is_native_pal_initialized()` 必须返回 `true`，且 `maint_core::platform_ports().backend == PalBackendKind::Win32Native`（离线确定性测试替身隔离存放于 `maint-testkit` 与外部 `crates/*/*/tests/`）。
 
 | PAL Trait（`maint-core::pal`） | 原生实现（`maint-win32`） | 典型消费方 |
 | :--- | :--- | :--- |
@@ -54,7 +55,7 @@ maint-core ──▶ maint-protocol
 
 ## 3. 强类型服务门面与 `ServiceEnvelope<T>`
 
-`maint-ops::services` 在 `crates/maint-ops/src/services/mod.rs` 定义三类域服务 Trait，并由 `HostOpsRuntime` 统一承载，确保 `maint-cli` 永不绕过业务边界直连底层 Crate：
+`maint-ops::services` 在 `crates/engine/maint-ops/src/services/mod.rs` 定义三类域服务 Trait，并由 `HostOpsRuntime` 统一承载，确保 `maint-cli` 永不绕过业务边界直连底层 Crate：
 
 | 服务 Trait | 权限边界 | 代表接口 |
 | :--- | :--- | :--- |
@@ -79,7 +80,8 @@ maint-core ──▶ maint-protocol
 
 ## 4. 统一 Operation IR 与跨协议错误对齐
 
-- **Operation IR 单一事实源**：`maint_protocol::operation_ir::OPERATION_REGISTRY` 将逻辑操作 `id` 绑定到 CLI 命令/子命令、MCP 工具/动作、开放总线 HTTP 路由（强制校验与 `OPEN_BUS_ROUTES` 对齐）、`ExposureTier`、审批标记、流式能力与 Schema 标识。
+- **Operation IR 单一事实源**：`maint_protocol::operation_ir::OPERATION_REGISTRY` 将逻辑操作 `id` 绑定到 CLI 命令/子命令、MCP（`2026-07-28` / `2025-11-25`）工具/动作、开放总线 HTTP 路由（强制校验与 `OPEN_BUS_ROUTES` 对齐）、`ExposureTier`、审批标记、流式能力与 Schema 标识。
+- **OCap 线性授权与哈希链账本**：所有写入变更统一路由经 `GovernanceKernel::authorize_ocap_port`（`maint-governance`），强制校验 `PrincipalContext`、`BlastRadiusBudget`、Kleene 三值格 `PolicyEffect::combine_forbid_overrides`、CAS 先决校验、`IdempotencyLedger`、线性单次 `GovernancePermit::consume_once` 及 Fail-Closed SHA-256 `governance-decisions.jsonl`（附 RFC 6962 `MerkleLog` 包含证明）。
 - **因果链路透传**：每次 CLI、MCP 与 Open Bus 请求均绑定 `ExecutionContext` / `TraceContext`（`trace_id`、`parent_op_id`），并将 `traceId` 与 `opId` 自动透传至 `MaintErrorEnvelope` 与结构化日志。
 - **标准错误分类矩阵**：`MaintError`（`maint-core::error`）确定性映射至退出码、错误码与 MCP JSON-RPC 错误：
 
@@ -100,7 +102,6 @@ maint-core ──▶ maint-protocol
 | 门禁项 | 执行命令 | 强制守护的不变量 |
 | :--- | :--- | :--- |
 | **AST 边界扫描** | `ast-grep scan --error` | 禁止 `maint-cli` 跨层导入、禁止 `maint-sessions` 外直用 `rusqlite`、禁止 `maint-core` 混入 Win32 FFI 或壳进程调用 |
-| **兼容与隔离门禁** | `just isolation-audit` | 全仓 Crate 依赖树隔离、`cargo machete`、零未登记别名、`maint-cli` 零残留 `maint_dev` 目标 |
-| **跨协议对齐测试** | `cargo test -p maint-ops --test protocol_interop_e2e` | `OPERATION_REGISTRY` 路由/工具对齐与 `MaintErrorEnvelope` 一致性 |
-| **SSOT 治理防漂移** | `just contracts` | `22` 条 `CON-*` 双向一致（`ssot_drift`、`ssot_remediate_drift`）、Dev 侧 `docs-verify` 与 `changelog lint` |
+| **兼容、纯洁度与隔离门禁** | `just isolation-audit` | 全仓 Crate 依赖树隔离、`cargo machete`、零未登记别名、生产 `src/` 零测试/Kani、`maint-cli` 零残留 `maint_dev` |
+| **跨协议对齐与形式化验证** | `just contracts` · `just kani-check` | `OPERATION_REGISTRY` 路由/工具对齐、`22` 条 `CON-*` 一致（`ssot_drift`）、`docs-verify`、`changelog lint`、Miri Tree Borrows 与 35 项 Kani 证明 |
 | **体积与性能 SLA 门禁** | `just size-gate` | 分包隔离构建（`maint`、`maintd-user`、`maintd-sys`）、PE32+ 校验与 `benches/baseline.json` 体积红线 |

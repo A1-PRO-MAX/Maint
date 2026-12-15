@@ -2,9 +2,9 @@
 
 > [English](CONTRIBUTING.md) · [简体中文](CONTRIBUTING.zh-CN.md) · [AI Agent Guide](AGENTS.md) · [Docs Hub](docs/README.md) · [Security](SECURITY.md)
 >
-> Last Verified: 2026-12-12 (`v2.4.0`)
+> Last Verified: 2026-12-15 (`v3.20.0`)
 
-Thank you for contributing to **`Maint`** *(formerly `pc-maintenance-rs`)*. Because this project operates as a dual-privilege Windows maintenance kernel, storage governor, and AI agent telemetry backend, every change is held to strict reliability, safety, and zero-regression standards.
+Thank you for contributing to **`Maint`**. Because this project operates as a dual-privilege Windows maintenance kernel, storage governor, and AI agent telemetry backend, every change is held to strict reliability, safety, and zero-regression standards.
 
 ---
 
@@ -12,21 +12,20 @@ Thank you for contributing to **`Maint`** *(formerly `pc-maintenance-rs`)*. Beca
 
 1. **Zero-Panic & Documented-Unsafe Workspace Lints**:
    Every crate inherits `[workspace.lints]` with `unwrap_used`, `expect_used`, `panic`, `panic_in_result_fn`, `todo`, `unimplemented`, `dbg_macro`, `missing_safety_doc`, `undocumented_unsafe_blocks`, and `unsafe_op_in_unsafe_fn` set to **`deny`**, paired with `clippy.toml` (`msrv = "1.89"`, banning `std::env::set_var` / `remove_var`) and `rustfmt.toml` (`max_width = 100`, LF). Return typed `maint_core::MaintError` errors or explicit fallbacks; every `unsafe` block/impl requires a compiler-checked `// SAFETY:` justification, and any high-risk `#[allow(...)]` requires a concrete `// ALLOW_REASON:` justification.
-2. **Bidirectional SSOT Parity**:
-   Governance rules (`CON-*`) declared in `crates/maint-analytics/src/audit/rules.rs` (`CONSTRAINT_SPECS`) must remain bidirectionally synchronized with `GovernanceMatrix::default_baseline()` / `governance-matrix.json`. Verify with `ssot_drift` unit tests.
+2. **Bidirectional SSOT Parity & OCap Authorization**:
+   Governance rules (`CON-*`) declared in `crates/engine/maint-observe/src/audit/rules.rs` (`CONSTRAINT_SPECS`) must remain bidirectionally synchronized with `GovernanceMatrix::default_baseline()` / `governance-matrix.json` (`ssot_drift`), and mutating paths must consume linear `GovernancePermit` tokens verified by `GovernanceKernel`.
 3. **Neutral Core, Overlays at the Edge**:
    Never hardcode machine-specific paths, drive letters, third-party tool names, or active network/proxy rules into `maint-*` core defaults (`Policy::default()` / `policy.json`). Express host specifics via `maint init --discover`, `*.local.json` overlays, `ports.json`, `network-stacks.local.json`, or `NetworkPreset`s.
 4. **Native Win32 / NT / COM & Crate Layering**:
-   Keep `crates/maint-core` OS-agnostic (`pal::testing` mocks). Keep all `windows` / `windows-sys` / `winreg` FFI and `CREATE_NO_WINDOW` helpers isolated inside `crates/maint-win32`. Never spawn interactive `powershell.exe` or `cmd.exe` wrappers on hot paths. Callers requiring session analytics must depend explicitly on `maint-sessions` (no wildcard facade re-exports).
-5. **Production vs. Developer Domain Separation & SemVer Discipline**:
-   - Production `maint.exe` builds strictly without dev tooling or `testing`; `release`, `bench`, `compat`, `changelog`, `review`, `stats`, `docs-verify`, and `git` live in the standalone non-prod crate **`crates/maint-dev`** (`maint-dev.exe`).
-   - Test helpers and `self-test` routes must stay gated behind `#[cfg(feature = "testing")]` so production PE32+ binaries remain stripped (`DebugDirectory == 0`, zero `.pdb`).
+   Keep core business, data, governance, protocol, and bus crates cleanly decoupled from Windows FFI (`maint-win32`). Keep all `windows` / `windows-sys` / `winreg` FFI and `CREATE_NO_WINDOW` helpers isolated inside `crates/platform/maint-win32`. Never spawn interactive `powershell.exe`, `cmd.exe`, or scripting interpreter trampolines on hot paths (`no-spawn-in-zero-pty.yml`). Callers requiring session analytics must depend explicitly on `maint-sessions` (no wildcard facade re-exports).
+5. **100% Production Source Purity & SemVer Discipline**:
+   - Production `maint.exe`, `maintd-user.exe`, and `maintd-sys.exe` builds exclude dev tooling, tests, profiling, and Kani markers (`ProdSourcePurity`: **0** `#[cfg(test)]`/`#[cfg(kani)]` or dev features in prod `src/`, `DebugDirectory == 0`, zero `.pdb`); `release`, `bench`, `compat`, `changelog`, `review`, `stats`, `hotspot`, `docs-verify`, and `git` live in **`crates/dev/maint-dev`** (`maint-dev.exe`), while DST doubles, profiling, and 35 Kani formal proofs live in **`crates/dev/maint-testkit`**, **`crates/dev/maint-prof`**, and **`crates/dev/maint-formal-proofs`** (plus external `crates/*/*/tests/`).
    - Always build `maint`, `maintd-user`, and `maintd-sys` per package so `maintd-user.exe` stays isolated from `dedup` / `sqlite-sessions` features.
    - Follow conservative SemVer (`PATCH` by default; `MINOR` via `--follow-commits` / `--bump-minor` for multi-crate `feat` contracts; `MAJOR` strictly via `--bump-major --confirm-major`).
 6. **Documentation Contract Compliance**:
    Keep all Markdown files UTF-8 without BOM, free of `TODO`/`TBD`/`FIXME` placeholders, internal phase jargon, and `file:///` URIs, and update matching `*.md` / `*.zh-CN.md` pairs when changing public behavior, CLI flags, or MCP tools.
 7. **`v1.2.0-strict-governance` Compatibility & Isolation Gate**:
-   Never add unregistered `#[serde(alias)]`, `cfg_attr(..., serde(alias))`, Clap CLI aliases, env var `.or_else()` fallbacks, `#[deprecated]` shims, undocumented `#[allow(...)]` suppressions (`// ALLOW_REASON:` required), eager production `Regex::new(...)` calls outside `OnceLock`/`static_regex!`, unannotated JSON dual-read fallbacks (`// INTEROP_EXTERNAL:` >= 12 chars with concrete vendor rationale only), crate feature isolation leaks, retired `PC-Maintenance`/`PCMaint` refs, or drive/proxy-coupled keys (`cFreeGb`/`rFreeGb`/`clashOnline`) outside `COMPAT_REGISTRY` (`crates/maint-dev/src/compat/mod.rs`). Breaching ceilings fails `cargo test`, `maint-dev compat gate`, `maint-dev compat diff`, `maint-dev git preflight`, and CI. See [`docs/compat-policy.md`](docs/compat-policy.md).
+   Never add unregistered `#[serde(alias)]`, `cfg_attr(..., serde(alias))`, Clap CLI aliases, env var `.or_else()` fallbacks, `#[deprecated]` shims, undocumented `#[allow(...)]` suppressions (`// ALLOW_REASON:` required), eager production `Regex::new(...)` calls outside `OnceLock`/`static_regex!`, unannotated JSON dual-read fallbacks (`// INTEROP_EXTERNAL:` >= 12 chars with concrete vendor rationale only), crate feature isolation leaks, retired legacy brand refs, or drive/proxy-coupled keys (`cFreeGb`/`rFreeGb`/`clashOnline`) outside `COMPAT_REGISTRY` (`crates/dev/maint-dev/src/compat/mod.rs`). Breaching ceilings fails `cargo test`, `maint-dev compat gate`, `maint-dev compat diff`, `maint-dev git preflight`, and CI. See [`docs/compat-policy.md`](docs/compat-policy.md).
 
 ---
 
@@ -40,11 +39,12 @@ just install-hooks
 # Or directly via git:
 git config core.hooksPath .githooks
 
-# 1. Formatting, 6-matrix Clippy, strict Rustdoc, contracts, and workspace nextest suites
+# 1. Formatting, 16-profile Clippy, strict Rustdoc, contracts, isolation, and workspace nextest suites
 just fmt
 just clippy
 just doc
 just contracts
+just isolation-audit
 just test
 
 # 2. Supply-chain, AST, and workflow hygiene gates

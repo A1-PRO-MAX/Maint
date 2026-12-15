@@ -1,0 +1,192 @@
+{
+  "schema": 1,
+  "version": "3.15.0",
+  "previousVersion": "3.14.0",
+  "releaseDate": "2026-12-15",
+  "generatedAtUtc": "2026-12-15T11:28:41Z",
+  "sourceRange": "v3.14.0..v3.15.0",
+  "toolchain": "stable-x86_64-pc-windows-gnu",
+  "zeroTest": true,
+  "curatedSummary": "### Deep DOD Hot-Path Optimization, Zero-AST Session Cache & 81-Metric Benchmark Baseline\n- **Zero-Allocation Serialization & Interned Hot Loops (`maint-primitives`, `maint-protocol`, `maint-bus`, `maint-cli`, `maint-observe`, `maint-sessions`, `maint-remediate`)**:\n  - Added `StringInterner::get` and `StringInterner::iter` in `maint-primitives::arena`, and fixed swapped `(bytes, strings)` capacity arguments across `maint-observe::logs::analytics` and `maint-sessions::usage_ledger::ingest` (removing the no-op per-CSV-row `dim_interner` and binding borrowed slices directly).\n  - Replaced throwaway `serde_json::to_vec` allocation in `maint-protocol::mcp_contract::envelope::serialized_json_len` with a zero-alloc `CountingWriter`, and wired `bound_mcp_response_payload_with_text` into `format_mcp_tool_call_ok` so non-truncated MCP responses serialize only once.\n  - Replaced double-serialization `to_json_value` + `json!` envelopes in `maint-bus` (`/v1/reports/memcache`, `maint://telemetry/series`) and `maint-cli` (`cli_dispatch`) with borrowed `#[derive(Serialize)]` envelopes.\n  - Compacted `ClusterAccum` and `BoundedRing<CompactWarnSlot, 25>` in `maint-observe::logs` onto `SymId` + `i64` timestamps, switched `context_telemetry::transcript` onto shared `maint_core::StringInterner` with pre-lowercased MCP names, and replaced remaining hot SipHash `HashMap`/`HashSet` and redundant regenerable-cache `fsync` calls (`gc/{analytics,sync}`, `context_telemetry/{orchestrator,report}`, `log_retention/distill`, `governor/runtime_guards`).\n- **MemCache, Audit & Sessions DOD Layout/Algorithm Wins (`maint-observe`, `maint-sessions`)**:\n  - Replaced heap-allocated `TrendPt.ts: Box<str>` with zero-heap inline `IsoZ20([u8; 20])` (`size_of::<TrendPt>() <= 144 B`), switched `all_trend`/`all_spikes` sorting to inline `dt` keys, sliced top-K `recent_spikes` before cloning, and replaced `BTreeMap<&str, Vec<&TrendPt>>` hourly aggregation in `memcache::series` with a zero-allocation reverse tail-slice walk over sorted `win_trend`.\n  - Removed `#[serde(untagged)]` deserialization AST buffering on `DbCacheEntry` (`maint-sessions::catalog`) via disjoint key-prefix parser `DbCacheEntry::from_json_str` while preserving 100% SQLite wire parity.\n  - Upgraded `DIR_STATS_SESSION_CACHE` (`maint-observe::audit_findings`) to `RwLock` with collision-checked `(PathBuf, u64)`, hoisted vendor safelist lowercasing outside the Rayon parallel loop, eliminated duplicate `AuditFinding` clones via `scan_audit_findings_by_zone_in`, and borrowed `NetworkConfig` in `facade::probes`.\n- **81-Metric Benchmark Baseline (`benches/baseline.json`, 5 Benchmark Suites)**:\n  - Added 6 new hot-path microbenchmarks (`log_analytics_1k_lines`, `gc_analytics_512_events`, `mcp_bound_and_format_128kb`, `sessions_parse_cache_5k_load`, `mded06_merge_50k_records`, `merkle_log_1024_append_and_proof`), expanding the 3-layer baseline from 75 to **81 metrics** without relaxing any existing threshold.",
+  "commits": [
+    {
+      "shortHash": "596b9e9",
+      "kind": "perf",
+      "scope": "dod",
+      "description": "optimize hot-path serialization, MemCache/audit layouts, session cache parser, and add 6 microbenchmarks (v3.15.0)",
+      "breaking": false,
+      "section": "### Performance"
+    },
+    {
+      "shortHash": "3d39312",
+      "kind": "perf",
+      "scope": "dedup,formal",
+      "description": "compare 16-byte edge keys via u128::from_be_bytes for branchless speed and CBMC memcmp soundness",
+      "breaking": false,
+      "section": "### Performance"
+    },
+    {
+      "shortHash": "32ee47d",
+      "kind": "fix",
+      "scope": "cross-os,formal",
+      "description": "expose platform capability summary in capabilities JSON and fix Kani dedup unwind bounds",
+      "breaking": false,
+      "section": "### Fixed"
+    },
+    {
+      "shortHash": "2988973",
+      "kind": "fix",
+      "scope": "cross-os",
+      "description": "gate Windows full-scanner interop test and clear CmdRunCtx dead_code on Linux",
+      "breaking": false,
+      "section": "### Fixed"
+    },
+    {
+      "shortHash": "1b9e8a7",
+      "kind": "fix",
+      "scope": "cross-os",
+      "description": "destructure Windows-only MCP/CLI arg fields on non-Windows for zero-allow dead_code cleanliness",
+      "breaking": false,
+      "section": "### Fixed"
+    },
+    {
+      "shortHash": "719488f",
+      "kind": "fix",
+      "scope": "cross-os,formal",
+      "description": "resolve final maint-ops Linux lints and bound Kani CRC32C proof width",
+      "breaking": false,
+      "section": "### Fixed"
+    },
+    {
+      "shortHash": "f415e86",
+      "kind": "fix",
+      "scope": "cross-os,perf,formal",
+      "description": "complete 12-crate Linux maint-ops build, no-sync derived reports & Miri DST seed cap",
+      "breaking": false,
+      "section": "### Fixed"
+    },
+    {
+      "shortHash": "f125410",
+      "kind": "fix",
+      "scope": "cross-os",
+      "description": "route non-Windows event logging through PlatformPorts.lock and privilege",
+      "breaking": false,
+      "section": "### Fixed"
+    },
+    {
+      "shortHash": "53e73fb",
+      "kind": "fix",
+      "scope": "cross-os",
+      "description": "decouple context_telemetry onto PAL and gate Linux-only unused mcp imports",
+      "breaking": false,
+      "section": "### Fixed"
+    }
+  ],
+  "changes": {
+    "sinceTag": "v3.14.0",
+    "toRef": "v3.15.0",
+    "commitCount": 9,
+    "filesChanged": 52,
+    "insertions": 1319,
+    "deletions": 493,
+    "areas": [
+      {
+        "area": "ci-and-config",
+        "files": 49,
+        "insertions": 1288,
+        "deletions": 491,
+        "samplePaths": [
+          "Cargo.lock",
+          "Cargo.toml",
+          "benches/baseline.json",
+          "crates/maint-bus/src/http_router.rs",
+          "crates/maint-bus/src/mcp_http.rs",
+          "crates/maint-cli/src/cli_dispatch.rs"
+        ],
+        "allPaths": [
+          "Cargo.lock",
+          "Cargo.toml",
+          "benches/baseline.json",
+          "crates/maint-bus/src/http_router.rs",
+          "crates/maint-bus/src/mcp_http.rs",
+          "crates/maint-cli/src/cli_dispatch.rs",
+          "crates/maint-cli/tests/portable_cli_and_mcp.rs",
+          "crates/maint-data/src/formal_proofs.rs",
+          "crates/maint-governance/Cargo.toml",
+          "crates/maint-governance/benches/governance_hotpaths.rs",
+          "crates/maint-observe/benches/observe_hotpaths.rs",
+          "crates/maint-observe/src/audit/probe_helpers.rs",
+          "crates/maint-observe/src/audit/report.rs",
+          "crates/maint-observe/src/audit_findings.rs",
+          "crates/maint-observe/src/context_telemetry/orchestrator.rs",
+          "crates/maint-observe/src/context_telemetry/probes.rs",
+          "crates/maint-observe/src/context_telemetry/report.rs",
+          "crates/maint-observe/src/context_telemetry/rtk.rs",
+          "crates/maint-observe/src/context_telemetry/transcript.rs",
+          "crates/maint-observe/src/facade/capabilities.rs",
+          "crates/maint-observe/src/facade/probes.rs",
+          "crates/maint-observe/src/gc/analytics.rs",
+          "crates/maint-observe/src/gc/report.rs",
+          "crates/maint-observe/src/gc/sync.rs",
+          "crates/maint-observe/src/logs/analytics.rs",
+          "crates/maint-observe/src/logs/types.rs",
+          "crates/maint-observe/src/memcache/analytics.rs",
+          "crates/maint-observe/src/memcache/report.rs",
+          "crates/maint-observe/src/memcache/series.rs",
+          "crates/maint-observe/src/memcache/trend_io.rs",
+          "crates/maint-observe/src/memcache/types.rs",
+          "crates/maint-ops/src/config.rs",
+          "crates/maint-ops/src/mcp/dispatch.rs",
+          "crates/maint-ops/src/mcp/handlers_config/extensions.rs",
+          "crates/maint-ops/src/mcp/handlers_config/zones.rs",
+          "crates/maint-ops/src/mcp/handlers_ops.rs",
+          "crates/maint-ops/src/mcp/mod.rs",
+          "crates/maint-ops/src/services/runtime.rs",
+          "crates/maint-ops/tests/protocol_interop_e2e.rs",
+          "crates/maint-primitives/src/arena.rs",
+          "crates/maint-protocol/benches/protocol_hotpaths.rs",
+          "crates/maint-protocol/src/mcp_contract/envelope.rs",
+          "crates/maint-remediate/benches/remediate_hotpaths.rs",
+          "crates/maint-remediate/src/dedup.rs",
+          "crates/maint-remediate/src/governor/runtime_guards.rs",
+          "crates/maint-remediate/src/log_retention/distill.rs",
+          "crates/maint-sessions/benches/sessions_hotpaths.rs",
+          "crates/maint-sessions/src/catalog/mod.rs",
+          "crates/maint-sessions/src/usage_ledger/ingest.rs"
+        ]
+      },
+      {
+        "area": "docs",
+        "files": 3,
+        "insertions": 31,
+        "deletions": 2,
+        "samplePaths": [
+          "AGENTS.md",
+          "CHANGELOG.md",
+          "CHANGELOG.zh-CN.md"
+        ],
+        "allPaths": [
+          "AGENTS.md",
+          "CHANGELOG.md",
+          "CHANGELOG.zh-CN.md"
+        ]
+      }
+    ]
+  },
+  "artifacts": [],
+  "benchmarks": {
+    "executed": false,
+    "failCount": 0,
+    "warnCount": 0,
+    "note": "generated from git/manifest metadata without live `maint bench` invocation",
+    "highlights": []
+  },
+  "gates": [
+    {
+      "name": "retroactive check capture",
+      "command": "maint changelog report",
+      "status": "NOT_RUN",
+      "summary": "retroactive dossier synthesis from git history and archived manifest; live fmt/clippy/test logs are captured during `maint release`"
+    }
+  ]
+}

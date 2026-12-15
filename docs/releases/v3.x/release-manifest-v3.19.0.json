@@ -1,0 +1,120 @@
+{
+  "schema": 1,
+  "version": "3.19.0",
+  "previousVersion": "3.18.0",
+  "releaseDate": "2026-12-15",
+  "generatedAtUtc": "2026-12-15T11:28:42Z",
+  "sourceRange": "v3.18.0..v3.19.0",
+  "toolchain": "stable-x86_64-pc-windows-gnu",
+  "zeroTest": true,
+  "curatedSummary": "### Plan 9 Zero-PTY Native Rust OS Kernel Docking (`maint-rustos-abi` + `mcp-kernel-wire` v2) & Strict Per-OS Isolation\n- **Zero-Dependency Bare-Metal Rust OS Kernel ABI (`crates/maint-rustos-abi`)**:\n  - Created `#![no_std]`, `#![forbid(unsafe_code)]`, zero-dependency `#[repr(C)]` kernel docking ABI crate with compile-time layout assertions, explicit zero-leak padding, Castagnoli CRC32C verification, and lossless little-endian codecs: `KernelBootInfoV1` (128 B), dual-cache-line `ShmRingProducerLineV1`/`ShmRingConsumerLineV1` (64 B each, `align(64)` zero false sharing), `ShmFrameSlotHeaderV1` (16 B), `CapSlotDescV1` (64 B), `PageGrantDescV1` (64 B), and `ZnsObjectZoneHintV1` (32 B).\n  - Wired lossless `ObjectMetaV1::to_zns_zone_hint` / `from_zns_zone_hint` round-trip bridge into `crates/maint-data-core` and expanded bare-metal `x86_64-unknown-none --no-default-features` CI matrix to all **5 bare-metal crates**.\n- **Plan 9 Four Primitives in `crates/mcp-kernel-wire` (Zero-PTY Strict Kernel Protocol)**:\n  - `namespace.rs`: Per-session private `NamespaceMountTable` (`MountOrder::{Before, After, Replace}` + `MountFlags`), canonical URI traversal guard rejecting `..`/`\\0`/`\\\\`, monotonic `rfork(CloneEmpty | CloneAttenuated)`, and built-in `kern.ns` tools (`ns.stat`, `ns.bind`, `ns.mount`, `ns.unmount`, `ns.rfork`) eliminating ambient authority.\n  - `cap_table.rs`: Generational 9P Fid / OCap `CapTable` (`walk` attenuated derivation, `O(1)` `validate`, `clunk` recursive parent->child revocation, `u32::MAX` permanent slot retirement guaranteeing zero ABA, and 64 B `CapSlotDescV1` ABI export).\n  - `plumber.rs`: `McpPlumberRouter` typed cross-domain event fan-out with `MAX_PLUMB_HOPS = 4` storm prevention and automatic `PrincipalKind::KernelService` linear `KernelPermit` minting.\n  - `elicitation.rs`: Bounded `NonPreemptiveElicitationQueue` (`MAX_PENDING = 64`) cryptographically binding `elicitation_id + args_sha256 + confirm_nonce` to defeat Focus Stealing / Enter Key Trap attacks and prevent replay.\n  - Wired 9P synthetic `<domain>://<object>/{status,ctl,events}` channels (`resources/write_ctl` with mandatory linear `KernelPermit` + `resources/subscribe` `\"subscribe\": true` + `notifications/resources/updated`) and added full end-to-end suite (`crates/mcp-kernel-wire/tests/plan9_rustos_kernel_e2e.rs`).\n- **Strict Per-OS Code Isolation & Permanent `OsBoundaryPurity` Gates**:\n  - Eliminated all 23 remaining OS `#[cfg(windows|unix)]` / `cfg!(windows)` / `std::os::windows` leaks across `maint-primitives`, `maint-governance`, and `maint-core` via `PathStyle::for_separator`, `HostPathsPort::{user_dirs, default_system_root}`, and `FsVolumePort::is_reparse_or_symlink` — achieving **11/11 core OS-agnostic crates at zero OS `cfg`**.\n  - Removed all PAL bypass fallbacks (`PortOutcome::Unsupported -> maint_win32`) across `maint-observe` (`gc`, `memcache`, `telemetry_digest`, `session_lifecycle`, `context_telemetry`) and `maint-ops` (`manual`).\n  - Locked OS boundary purity permanently via `.ast-grep/rules/no-os-cfg-in-portable-crates.yml`, `maint-dev compat gate` (`OsBoundaryPurity`), and 16-crate Linux CI verification.",
+  "commits": [
+    {
+      "shortHash": "1cdfb08",
+      "kind": "feat",
+      "scope": "rustos-plan9",
+      "description": "add maint-rustos-abi, Plan 9 zero-PTY kernel primitives, and strict OS isolation (v3.19.0)",
+      "breaking": false,
+      "section": "### Added"
+    }
+  ],
+  "changes": {
+    "sinceTag": "v3.18.0",
+    "toRef": "v3.19.0",
+    "commitCount": 1,
+    "filesChanged": 45,
+    "insertions": 3343,
+    "deletions": 251,
+    "areas": [
+      {
+        "area": "ci-and-config",
+        "files": 43,
+        "insertions": 3310,
+        "deletions": 251,
+        "samplePaths": [
+          ".ast-grep/rules/no-os-cfg-in-portable-crates.yml",
+          ".ast-grep/rules/no-spawn-in-zero-pty.yml",
+          ".ast-grep/rules/no-test-or-kani-in-prod-src.yml",
+          ".github/workflows/ci.yml",
+          ".github/workflows/formal-and-dst.yml",
+          "Cargo.lock"
+        ],
+        "allPaths": [
+          ".ast-grep/rules/no-os-cfg-in-portable-crates.yml",
+          ".ast-grep/rules/no-spawn-in-zero-pty.yml",
+          ".ast-grep/rules/no-test-or-kani-in-prod-src.yml",
+          ".github/workflows/ci.yml",
+          ".github/workflows/formal-and-dst.yml",
+          "Cargo.lock",
+          "Cargo.toml",
+          "crates/maint-core/src/capabilities.rs",
+          "crates/maint-core/src/config/mod.rs",
+          "crates/maint-core/src/config/policy.rs",
+          "crates/maint-core/src/discovery.rs",
+          "crates/maint-core/src/pal.rs",
+          "crates/maint-core/src/rules.rs",
+          "crates/maint-core/src/sync.rs",
+          "crates/maint-data-core/Cargo.toml",
+          "crates/maint-data-core/src/object_meta.rs",
+          "crates/maint-dev/src/changelog_gen.rs",
+          "crates/maint-dev/src/compat/scanners.rs",
+          "crates/maint-dev/src/release_report.rs",
+          "crates/maint-governance/src/permit.rs",
+          "crates/maint-observe/src/context_telemetry/report.rs",
+          "crates/maint-observe/src/gc/analytics.rs",
+          "crates/maint-observe/src/memcache/report.rs",
+          "crates/maint-observe/src/memcache/trend_io.rs",
+          "crates/maint-observe/src/session_lifecycle.rs",
+          "crates/maint-observe/src/telemetry_digest/window.rs",
+          "crates/maint-observe/tests/migrated_unit_tests.rs",
+          "crates/maint-ops/src/manual.rs",
+          "crates/maint-primitives/src/arena.rs",
+          "crates/maint-remediate/tests/migrated_unit_tests.rs",
+          "crates/maint-rustos-abi/Cargo.toml",
+          "crates/maint-rustos-abi/src/lib.rs",
+          "crates/maint-rustos-abi/tests/abi_layout_contracts.rs",
+          "crates/maint-sessions/tests/migrated_unit_tests.rs",
+          "crates/mcp-kernel-wire/Cargo.toml",
+          "crates/mcp-kernel-wire/src/cap_table.rs",
+          "crates/mcp-kernel-wire/src/elicitation.rs",
+          "crates/mcp-kernel-wire/src/frame.rs",
+          "crates/mcp-kernel-wire/src/lib.rs",
+          "crates/mcp-kernel-wire/src/namespace.rs",
+          "crates/mcp-kernel-wire/src/plumber.rs",
+          "crates/mcp-kernel-wire/src/router.rs",
+          "crates/mcp-kernel-wire/tests/plan9_rustos_kernel_e2e.rs"
+        ]
+      },
+      {
+        "area": "docs",
+        "files": 2,
+        "insertions": 33,
+        "deletions": 0,
+        "samplePaths": [
+          "CHANGELOG.md",
+          "CHANGELOG.zh-CN.md"
+        ],
+        "allPaths": [
+          "CHANGELOG.md",
+          "CHANGELOG.zh-CN.md"
+        ]
+      }
+    ]
+  },
+  "artifacts": [],
+  "benchmarks": {
+    "executed": false,
+    "failCount": 0,
+    "warnCount": 0,
+    "note": "generated from git/manifest metadata without live `maint bench` invocation",
+    "highlights": []
+  },
+  "gates": [
+    {
+      "name": "retroactive check capture",
+      "command": "maint changelog report",
+      "status": "NOT_RUN",
+      "summary": "retroactive dossier synthesis from git history and archived manifest; live fmt/clippy/test logs are captured during `maint release`"
+    }
+  ]
+}

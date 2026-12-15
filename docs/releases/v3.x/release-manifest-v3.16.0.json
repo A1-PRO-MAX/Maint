@@ -1,0 +1,108 @@
+{
+  "schema": 1,
+  "version": "3.16.0",
+  "previousVersion": "3.15.0",
+  "releaseDate": "2026-12-15",
+  "generatedAtUtc": "2026-12-15T11:28:41Z",
+  "sourceRange": "v3.15.0..v3.16.0",
+  "toolchain": "stable-x86_64-pc-windows-gnu",
+  "zeroTest": true,
+  "curatedSummary": "### AI-Agent-Native OCap Governance Kernel v2, Zero Mutation Bypasses & Zero-PTY Purity\n- **OCap Governance Kernel v2 (`maint-governance`, `maint-ops`, `maint-remediate`)**:\n  - Upgraded `GovernanceKernel::authorize_ocap_port` with `PrincipalContext` (`PrincipalKind::{HumanCli, AiAgentMcp, DaemonUser, DaemonSys, KernelService}`), quantitative `BlastRadiusBudget` (`is_subsumed_by` / `allows_request`), monotonic linear permit attenuation (`GovernancePermit::attenuate`), cryptographic TOCTOU binding (`canonical_args_sha256` + `consume_for_execution`), optimistic-concurrency `check_precondition_etag_matches` (CAS), and bounded FIFO `IdempotencyLedger`.\n  - Wired Cedar-inspired 3-valued Kleene `PolicyEffect::combine_forbid_overrides` directly into `authorize_ocap_port` and hardened `append_decision_receipt_at` to **strict fail-closed**: if the SHA-256 hash-chained `governance-decisions.jsonl` receipt cannot persist, `GovernancePermit` is refused.\n  - Replaced forgeable `&ConsumedPermitReceipt` in `plan_engine::purge_quarantine_dir_with_permit` with linear by-value `GovernancePermit`, fixed `purge_expired_plan_quarantines` to evaluate the live host `Policy` instead of `Policy::default()`, and added 2 new Kani symbolic proofs (`kani_ocap_budget_attenuation_monotonic_and_transitive`, `kani_precondition_etag_cas_fail_closed` -> **19 Kani proofs**).\n- **Closed All Un-gated Mutating Bypass Paths & MCP Defects (`maint-ops`, `maint-remediate`)**:\n  - Wired `GovernanceKernel` authorization into every remaining mutating entrypoint across `mcp/handlers_config/{net,extensions}`, `manual.{snapshot,archive}`, `companion.{pause,resume,register,remove,circuit_reset}`, `tasks.{uninstall,register,unregister,control}`, `net_stacks.{rollback_gen,register,remove}`, `services/runtime.{doh,token_ledger_sync,daemon_reload}`, `governor/runner`, `log_retention/retention`, and `maint_telemetry(digest, refresh|push)`.\n  - Fixed fail-open defects: `maint_remediate(rollback_plan)` now honors `ctx.default_dry_run` instead of defaulting `dry_run=false`; `config.doctor(fix=true)` and `maint_telemetry(digest, refresh=true)` are blocked when `expose_mutation_tools=false`; `sessions_pipeline/lifecycle` enforces `effective_dry_run = true` whenever `mode == \"audit\"`.\n- **Zero-PTY Purity & Shell/Interpreter Blocklist Hardening (`maint-core`, `maint-observe`, `maint-remediate`, `maint-ops`, `.ast-grep/`)**:\n  - Eliminated the `rtk gain` subprocess in `maint-observe::context_telemetry::rtk` by querying the already-open read-only SQLite `history.db` directly.\n  - Expanded `DISALLOWED_SHELL_EXECUTABLES` to block scripting/shell trampolines (`python*`, `node*`, `ruby*`, `perl*`, `zsh*`, `fish*`, `dash`, `ksh`), exported `validate_no_shell_injection` across Admin and User scopes, added workspace `zero-pty` compile feature across `maint-core`/`maint-observe`/`maint-remediate`/`maint-ops`, and added `.ast-grep/rules/no-spawn-in-zero-pty.yml`.",
+  "commits": [
+    {
+      "shortHash": "3282b2e",
+      "kind": "feat",
+      "scope": "governance",
+      "description": "OCap Governance Kernel v2, close all write bypasses, and harden Zero-PTY purity (v3.16.0)",
+      "breaking": false,
+      "section": "### Added"
+    }
+  ],
+  "changes": {
+    "sinceTag": "v3.15.0",
+    "toRef": "v3.16.0",
+    "commitCount": 1,
+    "filesChanged": 32,
+    "insertions": 1395,
+    "deletions": 211,
+    "areas": [
+      {
+        "area": "ci-and-config",
+        "files": 29,
+        "insertions": 1366,
+        "deletions": 210,
+        "samplePaths": [
+          ".ast-grep/rules/no-spawn-in-zero-pty.yml",
+          ".github/workflows/formal-and-dst.yml",
+          "Cargo.lock",
+          "Cargo.toml",
+          "crates/maint-core/Cargo.toml",
+          "crates/maint-core/src/config/catalog/constants.rs"
+        ],
+        "allPaths": [
+          ".ast-grep/rules/no-spawn-in-zero-pty.yml",
+          ".github/workflows/formal-and-dst.yml",
+          "Cargo.lock",
+          "Cargo.toml",
+          "crates/maint-core/Cargo.toml",
+          "crates/maint-core/src/config/catalog/constants.rs",
+          "crates/maint-core/src/third_party.rs",
+          "crates/maint-governance/src/formal_proofs.rs",
+          "crates/maint-governance/src/lib.rs",
+          "crates/maint-governance/src/permit.rs",
+          "crates/maint-observe/Cargo.toml",
+          "crates/maint-observe/src/context_telemetry/rtk.rs",
+          "crates/maint-observe/src/shared.rs",
+          "crates/maint-ops/Cargo.toml",
+          "crates/maint-ops/src/companion.rs",
+          "crates/maint-ops/src/governance_gate.rs",
+          "crates/maint-ops/src/manual.rs",
+          "crates/maint-ops/src/mcp/dispatch.rs",
+          "crates/maint-ops/src/mcp/handlers_config/extensions.rs",
+          "crates/maint-ops/src/mcp/handlers_config/net.rs",
+          "crates/maint-ops/src/mcp/handlers_ops.rs",
+          "crates/maint-ops/src/net_stacks.rs",
+          "crates/maint-ops/src/services/runtime.rs",
+          "crates/maint-ops/src/tasks.rs",
+          "crates/maint-remediate/Cargo.toml",
+          "crates/maint-remediate/src/governor/runner.rs",
+          "crates/maint-remediate/src/log_retention/retention.rs",
+          "crates/maint-remediate/src/plan_engine.rs",
+          "crates/maint-remediate/src/sessions_pipeline/lifecycle.rs"
+        ]
+      },
+      {
+        "area": "docs",
+        "files": 3,
+        "insertions": 29,
+        "deletions": 1,
+        "samplePaths": [
+          "AGENTS.md",
+          "CHANGELOG.md",
+          "CHANGELOG.zh-CN.md"
+        ],
+        "allPaths": [
+          "AGENTS.md",
+          "CHANGELOG.md",
+          "CHANGELOG.zh-CN.md"
+        ]
+      }
+    ]
+  },
+  "artifacts": [],
+  "benchmarks": {
+    "executed": false,
+    "failCount": 0,
+    "warnCount": 0,
+    "note": "generated from git/manifest metadata without live `maint bench` invocation",
+    "highlights": []
+  },
+  "gates": [
+    {
+      "name": "retroactive check capture",
+      "command": "maint changelog report",
+      "status": "NOT_RUN",
+      "summary": "retroactive dossier synthesis from git history and archived manifest; live fmt/clippy/test logs are captured during `maint release`"
+    }
+  ]
+}

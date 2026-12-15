@@ -2,37 +2,38 @@
 
 > [English](interface-contract-standard.md) · [简体中文](interface-contract-standard.zh-CN.md) · [Docs Hub](README.md) · [Telemetry & MCP Contract](agent-telemetry-contract.md)
 >
-> Last Verified: 2026-12-13 (`v2.13.0` / Rust Edition 2024)
+> Last Verified: 2026-12-15 (`v3.20.0` / Rust Edition 2024)
 
-This specification defines the canonical architectural layers, service trait boundaries, protocol IR, PAL initialization contract, and error envelope parity rules enforced across the 11-crate `Maint` workspace.
+This specification defines the canonical architectural layers, service trait boundaries, protocol IR, PAL initialization contract, and error envelope parity rules enforced across the `Maint` workspace.
 
 ---
 
-## 1. Strict 11-Crate Layer DAG & Isolation Matrix
+## 1. Strict Layered Crate DAG & Isolation Matrix
 
 | Layer | Crate(s) | Responsibility | Forbidden Dependencies |
 | :--- | :--- | :--- | :--- |
-| **L0 · Core & Protocol** | `maint-core`, `maint-protocol` | OS-agnostic config/SSOT, PAL traits, `MaintError`, `ExecutionContext`; wire contracts (`mcp_contract`, `open_bus_contract`, `operation_ir`) | Any Win32/FFI crate (`windows`, `windows-sys`, `winreg`), `rusqlite`, `maint-dev` |
+| **L0 · Primitives, Core, Data, Gov & Protocol** | `maint-primitives`, `maint-core`, `maint-data`, `maint-governance`, `maint-protocol` | Bounded pools/stats/trie, config/SSOT, PAL traits, `MaintError`; 23-dataset `DATASET_CATALOG` + CRC32C/LKG; linear `GovernancePermit` PDP + RFC 6962 `MerkleLog`; wire contracts (`mcp_contract`, `open_bus_contract`, `operation_ir`, `LimitedStringWriter`) | Any Win32/FFI crate (`windows`, `windows-sys`, `winreg`), `rusqlite`, `maint-dev`, `maint-testkit` |
 | **L1 · Platform & Storage** | `maint-win32`, `maint-sessions` | Native Win32/NT/MFT/USN/PDH/WOF/VHDX/NVML/ICU/SOCKS5 adapters; exclusive SQLite (`rusqlite`) + session vault owner | `maint-observe`, `maint-remediate`, `maint-ops`, `maint-cli` |
-| **L2 · Read / Write Engines** | `maint-observe` (R/O), `maint-remediate` (R/W) | Pure read-only audits (`22` `CON-*`), capabilities, Open Bus telemetry; reversible remediation (`clean`, `autogc`, `dedup`, `governor`, `plan_engine`) | Direct `rusqlite` (must route via `maint-sessions`); `maint-observe` never depends on `maint-remediate` |
+| **L2 · Read / Write Engines & Bus** | `maint-observe` (R/O), `maint-bus` (IPC/HTTP), `maint-remediate` (R/W) | Pure read-only audits (`22` `CON-*`), capabilities, streaming analytics (`TrendPt <= 144 B`); decoupled loopback HTTP/1.1 + SSE + Streamable `/mcp` + Named Pipe; permit-gated reversible remediation (`clean`, `autogc`, `dedup`, `governor`, `plan_engine`) | Direct `rusqlite` (must route via `maint-sessions`); `maint-observe` and `maint-bus` never depend on `maint-remediate` |
 | **L3 · Service & Control Plane** | `maint-ops` | Typed `services::{ObserveService, RemediateService, ControlPlaneService}`, `HostOpsRuntime`, MCP backend, `uac_worker`, `deploy`, `verify-prod` | `maint-cli`, `maint-dev` |
-| **L4 · Thin Frontends & Daemons** | `maint-cli`, `maintd-user`, `maintd-sys` | Thin CLI + stdio MCP 2.0 (`maint.exe`), Medium-IL & High-IL daemons | `maint-cli` depends ONLY on `maint-core` + `maint-protocol` + `maint-ops`; `maintd-sys` excludes `maint-protocol`, `maint-observe`, `maint-remediate`, `maint-sessions`, `rayon` |
-| **Dev-Only Tooling** | `maint-dev` | `maint-dev.exe`: `compat`, `bench`, `review`, `stats`, `changelog` (`changelog_core`), `docs-verify` (jargon), `git`, `release` | Never linked into production binaries (`maint`, `maintd-user`, `maintd-sys`) |
+| **L4 · Thin Frontends & Daemons** | `maint-cli`, `maintd-user`, `maintd-sys` | Thin CLI + concurrent stdio MCP (`maint.exe`), Medium-IL & High-IL daemons | `maint-cli` depends ONLY on `maint-core` + `maint-protocol` + `maint-ops`; `maintd-user` excludes `maint-sessions`/`rusqlite`/`dedup`/`md-reports`; `maintd-sys` excludes `maint-protocol`, `maint-observe`, `maint-remediate`, `maint-sessions`, `rayon` |
+| **Dev & Verification Crates (Non-Prod)** | `maint-dev`, `maint-testkit`, `maint-prof`, `maint-formal-proofs` | `maint-dev.exe` (`compat`, `bench`, `review`, `stats`, `hotspot`, `changelog`, `docs-verify`, `git`, `release`), DST mocks (`FaultInjectFs`/`VirtualClock`), DHAT/Chrome profiling & 35 Kani formal proofs | Zero links into production `src/` or deployed binaries (`ProdSourcePurity`: 0 `#[cfg(test)]`/`#[cfg(kani)]` in prod `src/`) |
 
 ```text
-maint-core ──▶ maint-protocol
-    │               │
-    ├──▶ maint-win32 ──▶ maint-sessions (sole rusqlite owner)
-    │         │               │
-    │         ▼               ▼
-    │    maint-observe (pure R/O) ──▶ maint-remediate (mutating)
-    │         │                             │
-    └─────────┴──────────────┬──────────────┘
-                             ▼
-                         maint-ops (services + MCP engine + UAC)
-                             │
-                             ▼
-                     maint-cli (thin frontend)
+maint-primitives ──▶ maint-core ──┬──▶ maint-protocol
+                                  ├──▶ maint-data & maint-governance
+                                  └──▶ maint-win32 ──▶ maint-sessions (sole rusqlite owner)
+                                            │                 │
+                                            ▼                 ▼
+                                       maint-observe (pure R/O) ──▶ maint-bus (HTTP/SSE/Pipe)
+                                            │                           │
+                                            └──▶ maint-remediate (R/W) ─┘
+                                                       │
+                                                       ▼
+                                                   maint-ops (services + MCP engine + UAC)
+                                                       │
+                                                       ▼
+                                               maint-cli (thin frontend)
 ```
 
 ---
@@ -41,7 +42,7 @@ maint-core ──▶ maint-protocol
 
 - All Windows binaries (`maint.exe`, `maintd-user.exe`, `maintd-sys.exe`, `maint-dev.exe`) MUST register native Win32 platform ports during startup before running probes, locks, or filesystem scans.
 - `maint-cli` initializes the host runtime once via `maint_ops::services::init_host_runtime()`, which wires `maint_win32::init_win32_pal_ports()` and registers remediation hooks (`maint_remediate::init_remediate_hooks()`).
-- Verification invariant: `maint_core::is_native_pal_initialized()` returns `true` and `maint_core::platform_ports().backend` equals `PalBackendKind::Win32Native` in live Windows runtimes (`StdFallback` is permitted only in OS-agnostic unit tests or non-Windows builds).
+- Verification invariant: `maint_core::is_native_pal_initialized()` returns `true` and `maint_core::platform_ports().backend` equals `PalBackendKind::Win32Native` in live Windows runtimes (deterministic `maint-testkit` doubles run inside external `crates/*/*/tests/`).
 
 | Port Trait (`maint-core::pal`) | Native Implementation (`maint-win32`) | Consumer Usage |
 | :--- | :--- | :--- |
@@ -54,7 +55,7 @@ maint-core ──▶ maint-protocol
 
 ## 3. Typed Service Facade & `ServiceEnvelope<T>`
 
-`maint-ops::services` defines three domain service traits implemented by `HostOpsRuntime` (`crates/maint-ops/src/services/mod.rs`) so `maint-cli` never invokes lower-layer crates directly:
+`maint-ops::services` defines three domain service traits implemented by `HostOpsRuntime` (`crates/engine/maint-ops/src/services/mod.rs`) so `maint-cli` never invokes lower-layer crates directly:
 
 | Service Trait | Scope | Representative Methods |
 | :--- | :--- | :--- |
@@ -79,7 +80,8 @@ All structured service envelopes conform to `maint_protocol::ServiceEnvelope<T>`
 
 ## 4. Unified Operation IR & Cross-Protocol Error Parity
 
-- **Operation IR SSOT**: `maint_protocol::operation_ir::OPERATION_REGISTRY` binds every logical operation (`id`) to its CLI command/subcommand, MCP tool/action, live Open Bus HTTP route (verified against `OPEN_BUS_ROUTES`), `ExposureTier`, approval requirement, streaming support, and schema ID.
+- **Operation IR SSOT**: `maint_protocol::operation_ir::OPERATION_REGISTRY` binds every logical operation (`id`) to its CLI command/subcommand, MCP (`2026-07-28` / `2025-11-25`) tool/action, live Open Bus HTTP route (verified against `OPEN_BUS_ROUTES`), `ExposureTier`, approval requirement, streaming support, and schema ID.
+- **OCap Authorization & Hash-Chained Ledger**: Every mutating execution routes through `GovernanceKernel::authorize_ocap_port` (`maint-governance`), enforcing `PrincipalContext`, `BlastRadiusBudget`, Kleene 3-valued `PolicyEffect::combine_forbid_overrides`, CAS precondition checks, `IdempotencyLedger`, linear single-use `GovernancePermit::consume_once`, and fail-closed SHA-256 `governance-decisions.jsonl` persistence backed by RFC 6962 `MerkleLog`.
 - **Causal Propagation**: Every CLI, MCP, and Open Bus request binds `ExecutionContext` / `TraceContext` (`trace_id`, `parent_op_id`), propagating `traceId` and `opId` into every `MaintErrorEnvelope` and structured log record.
 - **Canonical Error Taxonomy**: `MaintError` (`maint-core::error`) maps deterministically to exit codes, error codes, and MCP JSON-RPC codes:
 
@@ -100,7 +102,6 @@ All structured service envelopes conform to `maint_protocol::ServiceEnvelope<T>`
 | Gate | Command | Enforced Invariant |
 | :--- | :--- | :--- |
 | **AST Boundary Scan** | `ast-grep scan --error` | Blocks `maint-cli` bypass imports, raw `rusqlite` outside `maint-sessions`, Win32 FFI in `maint-core`, shell-outs |
-| **Compat & Isolation Gate** | `just isolation-audit` | Crate tree isolation, `cargo machete`, zero unregistered aliases, zero `maint_dev` binary in `maint-cli` |
-| **Cross-Protocol Parity** | `cargo test -p maint-ops --test protocol_interop_e2e` | `OPERATION_REGISTRY` routes/tools parity & `MaintErrorEnvelope` parity |
-| **SSOT Governance Drift** | `just contracts` | `22` `CON-*` parity (`ssot_drift`, `ssot_remediate_drift`), dev-only `docs-verify` & `changelog lint` |
+| **Compat, Purity & Isolation Gate** | `just isolation-audit` | Crate tree isolation, `cargo machete`, zero unregistered aliases, zero `#[cfg(test)]`/`#[cfg(kani)]` in prod `src/`, zero `maint_dev` binary in `maint-cli` |
+| **Cross-Protocol Parity & Formal Proofs** | `just contracts` · `just kani-check` | `OPERATION_REGISTRY` routes/tools parity, `22` `CON-*` parity (`ssot_drift`), `docs-verify`, `changelog lint`, Miri Tree Borrows & 35 Kani proofs |
 | **Release Size & SLA Gate** | `just size-gate` | Per-package release builds (`maint`, `maintd-user`, `maintd-sys`), PE32+ check, `benches/baseline.json` SLA |

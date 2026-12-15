@@ -2,9 +2,9 @@
 
 > [English](README.md) · [简体中文](README.zh-CN.md) · [项目主页 README](../README.zh-CN.md) · [更新日志](../CHANGELOG.zh-CN.md)
 >
-> 最后验证：2026-12-13（`v2.13.0`）
+> 最后验证：2026-12-15（`v3.20.0`）
 >
-> **Maint**（前身仓库标识 `pc-maintenance-rs`）全量技术文档导航：涵盖产品定位、Dual-IL 权限隔离、配置驱动中立设计、Win32/NT 内核原语、Agent MCP 2.0 协议契约与历代版本档案。
+> **Maint** 全量技术文档导航：涵盖 Windows 10/11 x64 产品定位、OCap 线性持证治理、23 项磁盘数据集管控、Dual-IL 权限隔离、配置驱动中立设计、Win32/NT 内核原语、Agent MCP（`2026-07-28` / `2025-11-25`）协议契约与历代版本档案。
 
 ---
 
@@ -13,8 +13,8 @@
 | 维度 | 含义解读 | 工程映射 |
 | :--- | :--- | :--- |
 | **直觉简写** | **Maintenance**（系统维护）的标准 Unix 工程缩写 | 主 CLI `maint.exe` · GitHub 仓库 `guilingzhouyi-creator/Maint` |
-| **架构缩写** | **M**achine-agnostic **A**I-native **I**nfrastructure & **N**etwork **T**elemetry | `maint-core` · `maint-protocol` · `maint-win32` · `maint-sessions` · `maint-observe` · `maint-remediate` · `maint-ops` · `maint-cli` · `maint-dev` |
-| **运行家族** | 核心 CLI + 守护进程（`d`）+ 开发隔离域 | `maint.exe`、`maintd-user.exe`（Medium IL）、`maintd-sys.exe`（High IL）、`maint-dev.exe` |
+| **架构缩写** | **M**odular **A**I-native **I**nfrastructure & **N**etwork **T**elemetry | `maint-primitives` · `maint-core` · `maint-data` · `maint-governance` · `maint-protocol` · `maint-win32` · `maint-sessions` · `maint-observe` · `maint-bus` · `maint-remediate` · `maint-ops` · `maint-cli` · `maint-dev` |
+| **运行与验证家族** | 核心 CLI + 守护进程（`d`）+ 独立开发与形式化验证隔离域 | `maint.exe`、`maintd-user.exe`（Medium IL）、`maintd-sys.exe`（High IL）、`maint-dev.exe`（`maint-testkit` / `maint-prof` / `maint-formal-proofs`） |
 
 ---
 
@@ -25,7 +25,7 @@
 | **桌面用户与系统管理员** | [`../README.zh-CN.md`](../README.zh-CN.md) | [`../CHANGELOG.zh-CN.md`](../CHANGELOG.zh-CN.md) · [`../SUPPORT.zh-CN.md`](../SUPPORT.zh-CN.md) · [`../SECURITY.zh-CN.md`](../SECURITY.zh-CN.md) |
 | **AI Coding Agent 与 MCP 客户端** | [`../AGENTS.md`](../AGENTS.md) · [`agent-guide.zh-CN.md`](agent-guide.zh-CN.md) | [`interface-contract-standard.zh-CN.md`](interface-contract-standard.zh-CN.md) · [`agent-telemetry-contract.zh-CN.md`](agent-telemetry-contract.zh-CN.md) |
 | **核心贡献者与 Win32 研发** | [`config-driven-architecture.zh-CN.md`](config-driven-architecture.zh-CN.md) | [`win32-kernel-internals.zh-CN.md`](win32-kernel-internals.zh-CN.md) · [`../CONTRIBUTING.zh-CN.md`](../CONTRIBUTING.zh-CN.md) |
-| **性能、兼容性与发版维护者** | [`benchmarking.zh-CN.md`](benchmarking.zh-CN.md) · [`compat-policy.zh-CN.md`](compat-policy.zh-CN.md) | [`evolution-and-architecture.zh-CN.md`](evolution-and-architecture.zh-CN.md) · [`releases/v1.x/v1.0.0.md`](releases/v1.x/v1.0.0.md) |
+| **性能、兼容性与发版维护者** | [`benchmarking.zh-CN.md`](benchmarking.zh-CN.md) · [`compat-policy.zh-CN.md`](compat-policy.zh-CN.md) | [`evolution-and-architecture.zh-CN.md`](evolution-and-architecture.zh-CN.md) · [`releases/v3.x/v3.20.0.md`](releases/v3.x/v3.20.0.md) |
 
 ---
 
@@ -33,24 +33,24 @@
 
 ```text
 Maint/
-├── README.{md,zh-CN.md}                       # 项目概览、快速开始、同类对比与 v2.13.0 基准
-├── AGENTS.md                                  # AI Agent 根目录总纲、11 Crate 分域与工程红线
-├── CHANGELOG.{md,zh-CN.md}                    # 中英双语完整发版日志（v0.1.0 .. v2.13.0）
+├── README.{md,zh-CN.md}                       # 项目概览、快速开始、同类对比与 v3.20.0 基准
+├── AGENTS.md                                  # AI Agent 根目录总纲、Crate 分域与工程红线
+├── CHANGELOG.{md,zh-CN.md}                    # 中英双语完整发版日志（v0.1.0 .. v3.20.0）
 ├── CONTRIBUTING.{md,zh-CN.md}                 # 零 Panic、Rustdoc、架构隔离与 SemVer 规范
-├── justfile · clippy.toml · rustfmt.toml      # 统一任务入口与超 Magpie 严格工具链门禁
+├── justfile · clippy.toml · rustfmt.toml      # 统一任务入口与严格工具链门禁
 ├── deny.toml · cliff.toml · .editorconfig     # 供应链置信度、变更日志与换行卫生配置
-├── SECURITY.{md,zh-CN.md}                     # Dual-IL 信任边界、PathPrefixTrie 与漏洞上报
+├── SECURITY.{md,zh-CN.md}                     # Dual-IL 信任边界、OCap 治理与漏洞上报
 ├── SUPPORT.{md,zh-CN.md}                      # 问题分诊与只读自检命令
 ├── CODE_OF_CONDUCT.{md,zh-CN.md}              # 社区行为准则（Contributor Covenant v2.1）
 └── docs/
     ├── README.{md,zh-CN.md}                   # 本双语文档中心总索引
-    ├── agent-guide.{md,zh-CN.md}              # Agent 安全操作手册（T0 只读 -> T1/T3 可逆流）
-    ├── interface-contract-standard.{md,zh-CN.md} # 11-Crate DAG、PAL 启动契约、ServiceEnvelope 与 Operation IR
-    ├── agent-telemetry-contract.{md,zh-CN.md} # 退出码、CLI/MCP 2.0 六聚类契约与 22 条 CON-* 规则
-    ├── config-driven-architecture.{md,zh-CN.md} # 中立默认、4+1 覆盖层、网络栈与泛型池
-    ├── evolution-and-architecture.{md,zh-CN.md} # 架构演进编年史（v0.1.0 -> v2.13.0）
+    ├── agent-guide.{md,zh-CN.md}              # Agent 安全操作手册（T0 只读 -> OCap 持证可逆流）
+    ├── interface-contract-standard.{md,zh-CN.md} # 分层 DAG、PAL 启动契约、ServiceEnvelope 与 Operation IR
+    ├── agent-telemetry-contract.{md,zh-CN.md} # 退出码、CLI / MCP (2026-07-28) 六聚类契约与 22 条 CON-* 规则
+    ├── config-driven-architecture.{md,zh-CN.md} # 中立默认、4+1 覆盖层、23 项数据集与泛型池
+    ├── evolution-and-architecture.{md,zh-CN.md} # 架构演进编年史（v0.1.0 -> v3.20.0）
     ├── win32-kernel-internals.{md,zh-CN.md}   # Dual-IL、NT/MFT/USN、WOF、VHDX、icu.dll 与 SIMD
-    ├── compat-policy.{md,zh-CN.md}            # v1.2.0-strict-governance 14 维兼容与架构隔离门禁
-    ├── benchmarking.{md,zh-CN.md}             # 三层防退化基准门禁与 SLA 基线
-    └── releases/                              # 各版本不可变发版清单与基准档案
+    ├── compat-policy.{md,zh-CN.md}            # v1.2.0-strict-governance 兼容、纯洁度与隔离门禁
+    ├── benchmarking.{md,zh-CN.md}             # 81 项三层防退化基准门禁与 SLA 基线
+    └── releases/                              # 各版本不可变发版清单与基准档案（v0.x .. v3.x）
 ```

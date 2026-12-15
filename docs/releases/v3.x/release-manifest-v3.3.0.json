@@ -1,0 +1,116 @@
+{
+  "schema": 1,
+  "version": "3.3.0",
+  "previousVersion": "3.2.0",
+  "releaseDate": "2026-12-14",
+  "generatedAtUtc": "2026-12-15T11:28:38Z",
+  "sourceRange": "v3.2.0..v3.3.0",
+  "toolchain": "stable-x86_64-pc-windows-gnu",
+  "zeroTest": true,
+  "curatedSummary": "### Fixed\n- **Linux Miri Floating-Point Determinism (`maint-core::stats::ddsketch`)**:\n  - Updated `ddsketch_merge_is_exact_and_handles_negatives_zeros_and_non_finite` to compare merged quantiles within `1e-12` tolerance, eliminating false failures under Miri's intentional transcendental ULP perturbation.\n- **Open Custom Port Classification (`maint-core::config::network_cfg`)**:\n  - Upgraded `PortClassification` to `Cow<'static, str>` for `category_label`, `band_id`, and `protocol`, fixing silent truncation of custom `port_app_rules` defined in `catalog-overrides.local.json`.\n\n### Added & Changed\n- **Compile-Time Bounded Numeric Primitives & SSOT Limits Catalog (`maint-core::bounds`, `maint-core::config::catalog::limits`)**:\n  - Added zero-dependency `BoundedU32<MIN, MAX>`, `BoundedU64`, `BoundedUsize`, `BoundedI64`, `BoundRange*` SSOT descriptors, and `NonEmptyTrimmed`, alongside unified operational bounds (`LIMIT_API_ROWS`, `LIMIT_LOOKBACK_HOURS_*`, `LIMIT_DIGEST_DAYS`, `LIMIT_LKG_GENERATIONS`, `LIMIT_DEFENDER_CPU_PCT`, `BUS_MAX_*`) and canonical `TIER_*` / `SEVERITY_*` / `EXIT_CODE_*` / `ERROR_CODE_*` registries.\n  - Added `LkgRingStore::in_dir`, `OutPaths::{governance_decisions_jsonl, config_lkg_dir, dedup_edge_cache, telemetry_dir}`, and native `maint_win32::{cached_system_root, cached_program_files_dir, cached_program_files_x86_dir}` (`SHGetKnownFolderPath`) eliminating hardcoded `C:\\` fallbacks.\n- **Host-Neutral De-Privatization & Declarative Extensibility**:\n  - Removed personal/vendor-specific literals and defaults (`devtools` from global toolchain probes, `bili_stats_rel`/`BiliSavedStats` -> neutral `saved_stats_rel`/`GatewaySavedStats`, `dev-memory\\.venv` hardcoded path, `CCSwitch`/`antigravity.pbprofile`/`restart-mihomo.flag`/`www.baidu.com`/`zh-CN`/`verge-mihomo` from `preset_proxypair`, hardcoded `\"ProxyBridge\"` logs in `maintd-sys`, vendor-named `clash_exit_grace_ms` -> `upstream_exit_grace_ms`, `magpie_request_archive_*` -> `gateway_request_archive_*`, vendor category strings in `session_reclaim_category_for`, and hardcoded worktree path prefixes in `maint-sessions`).\n  - Added declarative `hint_cmd` on `DomainClassifierRuleSpec` (`domain_hint_cmd_with_rules`) and configurable `active_session_env_vars` on `AgentStorageGovCfg`.",
+  "commits": [
+    {
+      "shortHash": "d7016ad",
+      "kind": "feat",
+      "scope": "bounds,config,network",
+      "description": "v3.3.0 Miri ddsketch fix, typed bounds/SSOT limits, de-privatization & open PortClassification",
+      "breaking": false,
+      "section": "### Added"
+    }
+  ],
+  "changes": {
+    "sinceTag": "v3.2.0",
+    "toRef": "v3.3.0",
+    "commitCount": 1,
+    "filesChanged": 41,
+    "insertions": 937,
+    "deletions": 244,
+    "areas": [
+      {
+        "area": "ci-and-config",
+        "files": 39,
+        "insertions": 907,
+        "deletions": 244,
+        "samplePaths": [
+          "Cargo.lock",
+          "Cargo.toml",
+          "crates/maint-bus/src/http_router.rs",
+          "crates/maint-core/src/bounds.rs",
+          "crates/maint-core/src/config/agent_catalog.default.json",
+          "crates/maint-core/src/config/catalog/limits.rs"
+        ],
+        "allPaths": [
+          "Cargo.lock",
+          "Cargo.toml",
+          "crates/maint-bus/src/http_router.rs",
+          "crates/maint-core/src/bounds.rs",
+          "crates/maint-core/src/config/agent_catalog.default.json",
+          "crates/maint-core/src/config/catalog/limits.rs",
+          "crates/maint-core/src/config/catalog/mod.rs",
+          "crates/maint-core/src/config/catalog/paths.rs",
+          "crates/maint-core/src/config/catalog/specs.rs",
+          "crates/maint-core/src/config/logging_cfg.rs",
+          "crates/maint-core/src/config/network_cfg.rs",
+          "crates/maint-core/src/config/policy.rs",
+          "crates/maint-core/src/config/policy/network_profile_cfg.rs",
+          "crates/maint-core/src/config/policy/runtime_cfg.rs",
+          "crates/maint-core/src/config/session_cfg.rs",
+          "crates/maint-core/src/lib.rs",
+          "crates/maint-core/src/network_stacks/lkg_ring.rs",
+          "crates/maint-core/src/redaction.rs",
+          "crates/maint-core/src/rules.rs",
+          "crates/maint-core/src/stats/ddsketch.rs",
+          "crates/maint-data/src/lkg_ring.rs",
+          "crates/maint-governance/src/permit.rs",
+          "crates/maint-observe/src/audit/hw_probe.rs",
+          "crates/maint-observe/src/audit_findings.rs",
+          "crates/maint-observe/src/context_telemetry/mod.rs",
+          "crates/maint-observe/src/context_telemetry/probes.rs",
+          "crates/maint-observe/src/context_telemetry/report.rs",
+          "crates/maint-observe/src/session_lifecycle.rs",
+          "crates/maint-observe/src/telemetry_digest/window.rs",
+          "crates/maint-ops/src/uac_worker/fs_ops.rs",
+          "crates/maint-ops/src/uac_worker/sys_ops.rs",
+          "crates/maint-remediate/src/autogc/executors.rs",
+          "crates/maint-remediate/src/plan_engine.rs",
+          "crates/maint-remediate/src/sessions_pipeline/mod.rs",
+          "crates/maint-sessions/src/core/digest.rs",
+          "crates/maint-win32/src/lib.rs",
+          "crates/maint-win32/src/os_env.rs",
+          "crates/maint-win32/src/wmi_storage.rs",
+          "crates/maintd-sys/src/main.rs"
+        ]
+      },
+      {
+        "area": "docs",
+        "files": 2,
+        "insertions": 30,
+        "deletions": 0,
+        "samplePaths": [
+          "CHANGELOG.md",
+          "CHANGELOG.zh-CN.md"
+        ],
+        "allPaths": [
+          "CHANGELOG.md",
+          "CHANGELOG.zh-CN.md"
+        ]
+      }
+    ]
+  },
+  "artifacts": [],
+  "benchmarks": {
+    "executed": false,
+    "failCount": 0,
+    "warnCount": 0,
+    "note": "generated from git/manifest metadata without live `maint bench` invocation",
+    "highlights": []
+  },
+  "gates": [
+    {
+      "name": "retroactive check capture",
+      "command": "maint changelog report",
+      "status": "NOT_RUN",
+      "summary": "retroactive dossier synthesis from git history and archived manifest; live fmt/clippy/test logs are captured during `maint release`"
+    }
+  ]
+}
