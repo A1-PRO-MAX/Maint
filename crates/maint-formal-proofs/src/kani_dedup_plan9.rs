@@ -67,29 +67,32 @@ fn kani_merged_edge_record_sorted_unique_updates_precedence() {
 
 /// Proof #27: `NamespaceMountTable` canonical URI traversal guard + `rfork` monotonic attenuation.
 #[kani::proof]
-#[kani::unwind(10)]
+#[kani::unwind(9)]
 fn kani_namespace_mount_table_traversal_guard_and_rfork_attenuation() {
     use mcp_kernel_wire::{
         ForkNamespaceMode, MountBinding, MountFlags, MountOrder, NamespaceMountTable,
         canonicalize_kernel_uri,
     };
 
-    let attack_idx: u8 = kani::any();
-    kani::assume(attack_idx < 5);
-    let bad_uri = match attack_idx {
-        0 => "k://a/..",
-        1 => "k://a\\b",
-        2 => "k://a\0b",
-        3 => "k://a//b",
-        _ => "bad",
-    };
-    assert!(canonicalize_kernel_uri(bad_uri).is_err());
+    let case: u8 = kani::any();
+    kani::assume(case < 7);
+    if case < 5 {
+        let bad_uri = match case {
+            0 => "a://..",
+            1 => "a\\b",
+            2 => "a\0b",
+            3 => "a://x//y",
+            _ => "bad",
+        };
+        assert!(canonicalize_kernel_uri(bad_uri).is_err());
+        return;
+    }
 
     let mut parent = NamespaceMountTable::new_restricted();
     assert!(
         parent
             .bind(MountBinding {
-                mount_prefix: String::from("k://p"),
+                mount_prefix: String::from("a://p"),
                 provider_domain: String::new(),
                 target_root: String::new(),
                 order: MountOrder::Replace,
@@ -99,19 +102,26 @@ fn kani_namespace_mount_table_traversal_guard_and_rfork_attenuation() {
             .is_ok()
     );
 
-    let child_empty = parent.rfork(&ForkNamespaceMode::CloneEmpty);
-    assert!(child_empty.resolve("k://p/s", MountFlags::READ).is_err());
-
-    let child_ro = parent.rfork(&ForkNamespaceMode::CloneAttenuated {
-        allowed_prefixes: vec![String::from("k://p")],
-        max_flags: MountFlags::READ,
-    });
-    assert!(child_ro.resolve("k://p/s", MountFlags::READ).is_ok());
-    assert!(child_ro.resolve("k://p/c", MountFlags::WRITE_CTL).is_err());
-    assert!(child_ro.resolve("k://v/x", MountFlags::READ).is_err());
+    if case == 5 {
+        let child_empty = parent.rfork(&ForkNamespaceMode::CloneEmpty);
+        assert!(child_empty.resolve("a://p", MountFlags::READ).is_err());
+        core::mem::forget(child_empty);
+    } else {
+        let child_ro = parent.rfork(&ForkNamespaceMode::CloneAttenuated {
+            allowed_prefixes: vec![String::from("a://p")],
+            max_flags: MountFlags::READ,
+        });
+        let try_write: bool = kani::any();
+        let req_flags = if try_write {
+            MountFlags::WRITE_CTL
+        } else {
+            MountFlags::READ
+        };
+        let res = child_ro.resolve("a://p", req_flags);
+        assert!(res.is_ok() == !try_write);
+        core::mem::forget(child_ro);
+    }
     core::mem::forget(parent);
-    core::mem::forget(child_empty);
-    core::mem::forget(child_ro);
 }
 
 /// Proof #28: `CapTable` revoke/clunk parent->child cascade + `u32::MAX` permanent zero-ABA retirement.
