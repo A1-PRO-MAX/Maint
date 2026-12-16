@@ -21,24 +21,65 @@ pub struct PolicyState {
     ceiling_lut: [u8; 8],
 }
 
-/// Canonical hierarchical byte-prefix containment (no allocation).
+/// Word-at-a-time byte slice equality (zero `memcmp`; O(len/8) loop iterations).
+#[inline]
+#[must_use]
+pub(crate) fn bytes_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0usize;
+    while i + 8 <= a.len() {
+        let wa = u64::from_ne_bytes([
+            a[i],
+            a[i + 1],
+            a[i + 2],
+            a[i + 3],
+            a[i + 4],
+            a[i + 5],
+            a[i + 6],
+            a[i + 7],
+        ]);
+        let wb = u64::from_ne_bytes([
+            b[i],
+            b[i + 1],
+            b[i + 2],
+            b[i + 3],
+            b[i + 4],
+            b[i + 5],
+            b[i + 6],
+            b[i + 7],
+        ]);
+        if wa != wb {
+            return false;
+        }
+        i += 8;
+    }
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Canonical hierarchical byte-prefix containment (no allocation, no `memcmp`).
 #[inline]
 #[must_use]
 pub fn prefix_contains(parent: &[u8], child: &[u8]) -> bool {
-    if parent.is_empty() || child.len() < parent.len() {
+    let plen = parent.len();
+    if plen == 0 || child.len() < plen {
         return false;
     }
-    if parent.len() == child.len() {
-        return parent == child;
-    }
-    let Some(rest) = child.strip_prefix(parent) else {
+    if !bytes_eq(parent, &child[..plen]) {
         return false;
-    };
-    if parent.last() == Some(&b'/') || parent.last() == Some(&b':') {
-        !rest.is_empty()
-    } else {
-        rest.starts_with(b"/")
     }
+    if plen == child.len() {
+        return true;
+    }
+    let last = parent[plen - 1];
+    last == b'/' || last == b':' || child[plen] == b'/'
 }
 
 impl PolicyState {
@@ -236,7 +277,10 @@ pub fn check_anti_downgrade(
         }
         let covered = a.bindings.iter().take(active_bindings).any(|parent| {
             parent.read_only == 0
-                && parent.provider_scheme.as_bytes() == child.provider_scheme.as_bytes()
+                && bytes_eq(
+                    parent.provider_scheme.as_bytes(),
+                    child.provider_scheme.as_bytes(),
+                )
                 && prefix_fits(&child.mount_prefix, &parent.mount_prefix)
         });
         if !covered {

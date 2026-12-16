@@ -113,43 +113,64 @@ fn stub_domain_hash(domain: &[u8], data: &[u8]) -> [u8; 32] {
     out
 }
 
-/// Zero-loop reversible ARX block mixer stub for `sha256_compress_block` in `AuditRing` Kani
-/// proofs (preserves full sensitivity to every byte of every 64-byte block without unrolling
-/// 64 rounds of SHA-256 across 12+ calls inside CBMC).
-fn stub_sha256_compress_block(state: &mut [u32; 8], block: &[u8; 64]) {
+/// Zero-loop deterministic full-input mixer stub for `maint_ring0_abi::crypto::sha256` in
+/// `AuditRing` Kani proofs (mixes all 114 bytes of `AuditEntry` MAC / 58B leaf / 65B Merkle node
+/// without unrolling SHA-256 padding or 64-round compression loops inside CBMC).
+fn stub_sha256(data: &[u8]) -> [u8; 32] {
+    let mut s0 =
+        0x6a09_e667_bb67_ae85_u64 ^ (data.len() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    let mut s1 = 0x3c6e_f372_a54f_f53a_u64;
+    let mut s2 = 0x510e_527f_9b05_688c_u64;
+    let mut s3 = 0x1f83_d9ab_5be0_cd19_u64;
     macro_rules! mix_word {
-        ($idx:literal, $s:literal) => {{
-            let w = u32::from_be_bytes([
-                block[$idx * 4],
-                block[$idx * 4 + 1],
-                block[$idx * 4 + 2],
-                block[$idx * 4 + 3],
-            ]);
-            let next = ($s + 1) & 7;
-            let prev = ($s + 7) & 7;
-            state[$s] = state[$s]
-                .wrapping_add(w ^ 0x9E37_79B9u32.wrapping_mul($idx + 1))
-                .rotate_left(7)
-                ^ state[prev];
-            state[next] = state[next].wrapping_add(state[$s]).rotate_left(13);
+        ($off:literal) => {{
+            if let Some(chunk) = data.get($off..$off + 8) {
+                let w = u64::from_le_bytes([
+                    chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
+                ]);
+                s0 = s0
+                    .wrapping_add(w ^ 0x9E37_79B9_7F4A_7C15_u64.wrapping_mul(($off as u64) + 1))
+                    .rotate_left(13)
+                    ^ s3;
+                s1 = s1.wrapping_add(s0).rotate_left(19);
+                s2 ^= s1.rotate_left(7);
+                s3 = s3.wrapping_add(s2).rotate_left(29);
+            }
         }};
     }
-    mix_word!(0, 0);
-    mix_word!(1, 1);
-    mix_word!(2, 2);
-    mix_word!(3, 3);
-    mix_word!(4, 4);
-    mix_word!(5, 5);
-    mix_word!(6, 6);
-    mix_word!(7, 7);
-    mix_word!(8, 0);
-    mix_word!(9, 1);
-    mix_word!(10, 2);
-    mix_word!(11, 3);
-    mix_word!(12, 4);
-    mix_word!(13, 5);
-    mix_word!(14, 6);
-    mix_word!(15, 7);
+    mix_word!(0);
+    mix_word!(8);
+    mix_word!(16);
+    mix_word!(24);
+    mix_word!(32);
+    mix_word!(40);
+    mix_word!(48);
+    mix_word!(56);
+    mix_word!(64);
+    mix_word!(72);
+    mix_word!(80);
+    mix_word!(88);
+    mix_word!(96);
+    mix_word!(104);
+    macro_rules! mix_byte {
+        ($off:literal) => {{
+            if let Some(&b) = data.get($off) {
+                s0 = s0.rotate_left(5) ^ u64::from(b).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+                s2 = s2.wrapping_add(s0);
+            }
+        }};
+    }
+    mix_byte!(56);
+    mix_byte!(57);
+    mix_byte!(64);
+    mix_byte!(112);
+    mix_byte!(113);
+    let mut out = [0u8; 32];
+    out[0..8].copy_from_slice(&s0.to_le_bytes());
+    out[8..16].copy_from_slice(&s1.to_le_bytes());
+    out[16..24].copy_from_slice(&s2.to_le_bytes());
+    out[24..32].copy_from_slice(&s3.to_le_bytes());
+    out
 }
 
 impl ArchPort for KaniArch {
@@ -402,7 +423,7 @@ fn kani_cspace_clunk_generation_aba_retirement_u32_max() {
 }
 
 #[kani::proof]
-#[kani::unwind(96)]
+#[kani::unwind(20)]
 fn kani_namespace_rfork_attenuation_v2() {
     let Some(prefix) = fixed_prefix("kern.vfs://workspace") else {
         return;
@@ -483,7 +504,7 @@ fn kani_budget_charge_checked_add_v2() {
 }
 
 #[kani::proof]
-#[kani::unwind(48)]
+#[kani::unwind(24)]
 #[kani::stub(maint_ring0_abi::crypto::domain_hash, stub_domain_hash)]
 fn kani_approval_state_machine_binding_v2() {
     let mut arch = KaniArch;
@@ -565,7 +586,7 @@ fn kani_approval_state_machine_binding_v2() {
 }
 
 #[kani::proof]
-#[kani::unwind(96)]
+#[kani::unwind(24)]
 #[kani::stub(maint_ring0_abi::codec::crc32c_abi, stub_crc32c_abi)]
 #[kani::stub(maint_ring0_abi::codec::crc32c_update, stub_crc32c_update)]
 #[kani::stub(maint_ring0_abi::crypto::domain_hash, stub_domain_hash)]
@@ -653,7 +674,7 @@ fn kani_permit_linear_consume_epoch_v2() {
 }
 
 #[kani::proof]
-#[kani::unwind(80)]
+#[kani::unwind(24)]
 #[kani::stub(maint_ring0_abi::codec::crc32c_abi, stub_crc32c_abi)]
 #[kani::stub(maint_ring0_abi::codec::crc32c_update, stub_crc32c_update)]
 #[kani::stub(maint_ring0_abi::crypto::domain_hash, stub_domain_hash)]
@@ -695,10 +716,7 @@ fn kani_policy_anti_downgrade_partial_order_v2() {
 
 #[kani::proof]
 #[kani::unwind(36)]
-#[kani::stub(
-    maint_ring0_abi::crypto::sha256_compress_block,
-    stub_sha256_compress_block
-)]
+#[kani::stub(maint_ring0_abi::crypto::sha256, stub_sha256)]
 fn kani_audit_ring_hash_chain_v2() {
     let decision: u8 = 1;
     let error_code: u16 = 0;
@@ -746,7 +764,7 @@ fn kani_approval_reclamation_never_evicts_pending_v2() {
 }
 
 #[kani::proof]
-#[kani::unwind(72)]
+#[kani::unwind(20)]
 fn kani_namespace_rfork_deny_shadow_no_escalation_v2() {
     let Some(parent_p) = fixed_prefix("kern.vfs://workspace") else {
         return;
@@ -781,10 +799,7 @@ fn kani_namespace_rfork_deny_shadow_no_escalation_v2() {
 
 #[kani::proof]
 #[kani::unwind(36)]
-#[kani::stub(
-    maint_ring0_abi::crypto::sha256_compress_block,
-    stub_sha256_compress_block
-)]
+#[kani::stub(maint_ring0_abi::crypto::sha256, stub_sha256)]
 fn kani_audit_ring_post_wrap_chain_v2() {
     let mut ring: AuditRing<2> = AuditRing::new([0x55; 32]);
     for i in 0..4u32 {

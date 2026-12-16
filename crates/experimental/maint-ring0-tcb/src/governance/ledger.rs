@@ -3,7 +3,7 @@
 
 use core::fmt;
 
-use maint_ring0_abi::crypto::{Sha256, ct_eq};
+use maint_ring0_abi::crypto::{ct_eq, sha256};
 use maint_ring0_abi::error::KernelErrorCode;
 
 /// One tamper-evident audit record.
@@ -40,9 +40,7 @@ fn merkle_node(left: &[u8; 32], right: &[u8; 32]) -> [u8; 32] {
     buf[0] = 0x01;
     buf[1..33].copy_from_slice(left);
     buf[33..65].copy_from_slice(right);
-    let mut h = Sha256::new();
-    h.update(&buf);
-    h.finalize()
+    sha256(&buf)
 }
 
 impl MerkleFrontier {
@@ -219,9 +217,7 @@ impl<const N: usize> AuditRing<N> {
         buf[74..82].copy_from_slice(&entry.policy_epoch.to_le_bytes());
         buf[82..98].copy_from_slice(&entry.args_sha256_prefix);
         buf[98..114].copy_from_slice(&entry.uri_sha256_prefix);
-        let mut h = Sha256::new();
-        h.update(&buf);
-        let digest = h.finalize();
+        let digest = sha256(&buf);
         let mut mac = [0u8; 16];
         mac.copy_from_slice(&digest[..16]);
         mac
@@ -238,9 +234,7 @@ impl<const N: usize> AuditRing<N> {
         buf[18..26].copy_from_slice(&entry.policy_epoch.to_le_bytes());
         buf[26..42].copy_from_slice(&entry.prev_mac);
         buf[42..58].copy_from_slice(&entry.mac);
-        let mut h = Sha256::new();
-        h.update(&buf);
-        h.finalize()
+        sha256(&buf)
     }
 
     /// Append an audited decision; uses checked arithmetic and fails closed on overflow.

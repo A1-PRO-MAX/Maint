@@ -5,7 +5,7 @@ use maint_ring0_abi::error::KernelErrorCode;
 use maint_ring0_abi::policy::StaticUriPrefixV2;
 use maint_ring0_abi::uri::CanonicalUriV2;
 
-use crate::governance::static_policy::prefix_contains;
+use crate::governance::static_policy::{bytes_eq, prefix_contains};
 
 /// Namespace permission bits (closed set; unknown bits rejected).
 pub const NS_PERM_READ: u8 = 1 << 0;
@@ -120,7 +120,7 @@ impl<const N: usize> NamespaceTable<N> {
         }
         if let Some(existing) = self.mounts[..self.live_len]
             .iter_mut()
-            .find(|m| m.mount_prefix.as_bytes() == prefix_bytes)
+            .find(|m| bytes_eq(m.mount_prefix.as_bytes(), prefix_bytes))
         {
             if (existing.is_deny_shadow() || existing.owner_domain_id != caller_domain_id)
                 && !has_revoke
@@ -178,7 +178,7 @@ impl<const N: usize> NamespaceTable<N> {
         let mut found = None;
         let mut i = 0usize;
         while i < self.live_len {
-            if self.mounts[i].mount_prefix.as_bytes() == prefix_bytes {
+            if bytes_eq(self.mounts[i].mount_prefix.as_bytes(), prefix_bytes) {
                 found = Some(i);
                 break;
             }

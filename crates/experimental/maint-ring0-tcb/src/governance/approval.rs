@@ -182,9 +182,9 @@ impl<const N: usize> ApprovalQueue<N> {
             let same_bindings = existing.session_badge == session_badge
                 && existing.domain_id == domain_id
                 && existing.manifest_id == manifest_id
-                && existing.principal_id_hash == principal_id_hash
-                && existing.args_sha256 == args_sha256
-                && existing.uri_sha256 == uri_sha256
+                && ct_eq(&existing.principal_id_hash, &principal_id_hash)
+                && ct_eq(&existing.args_sha256, &args_sha256)
+                && ct_eq(&existing.uri_sha256, &uri_sha256)
                 && existing.policy_epoch == policy_epoch
                 && existing.budget_ctx_id == budget_ctx_id
                 && existing.budget_ctx_gen == budget_ctx_gen;

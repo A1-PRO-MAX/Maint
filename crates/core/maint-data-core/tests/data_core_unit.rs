@@ -191,3 +191,33 @@ fn columnar_mcol1_gorilla_dod_and_dict_rle_roundtrip_achieves_high_compression()
     assert_eq!(decoded.len(), 1);
     assert_eq!(decoded[0], batch);
 }
+
+#[test]
+fn columnar_dod_timestamps_roundtrip_all_signed_bucket_boundaries() {
+    // Regression test for 7/9/12-bit two's-complement boundaries caught by Kani:
+    // +64, +256, and +2048 must spill to the wider bucket instead of sign-extending negative.
+    let boundary_dods = [
+        -2049i64, -2048, -2047, -257, -256, -255, -65, -64, -63, -1, 0, 1, 63, 64, 65, 255, 256,
+        257, 2047, 2048, 2049, 100_000, -100_000,
+    ];
+    for &dod in &boundary_dods {
+        let t0 = 1_700_000_000i64;
+        let t1 = t0.wrapping_add(10);
+        let t2 = t1.wrapping_add(10i64.wrapping_add(dod));
+        let ts = [t0, t1, t2];
+        let enc = encode_timestamps_dod(&ts);
+        let dec = decode_timestamps_dod(&enc, 3);
+        assert_eq!(
+            dec.as_deref(),
+            Some(ts.as_slice()),
+            "DoD boundary mismatch for dod={dod}"
+        );
+    }
+    // Extreme wrapping deltas covering full i64 range.
+    let extreme = [i64::MIN, i64::MAX, i64::MIN + 64, 0, i64::MAX - 64];
+    let enc = encode_timestamps_dod(&extreme);
+    assert_eq!(
+        decode_timestamps_dod(&enc, extreme.len()).as_deref(),
+        Some(extreme.as_slice())
+    );
+}

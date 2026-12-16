@@ -97,15 +97,8 @@ impl BinaryFuse8 {
     /// or `None` only if peeling fails after `MAX_SEED_RETRIES` or dimensions overflow `u32`.
     #[must_use]
     pub fn build(keys: &[u64]) -> Option<Self> {
-        if keys.is_empty() {
-            return Some(Self {
-                seed: 0,
-                segment_length: 0,
-                segment_length_mask: 0,
-                segment_count: 0,
-                segment_count_length: 0,
-                fingerprints: Vec::new(),
-            });
+        if keys.len() <= 1 {
+            return Self::build_from_unique(keys);
         }
         let mut uniq = keys.to_vec();
         uniq.sort_unstable();
@@ -125,6 +118,28 @@ impl BinaryFuse8 {
                 segment_count: 0,
                 segment_count_length: 0,
                 fingerprints: Vec::new(),
+            });
+        }
+        if size == 1 {
+            // Single key maps into 3 strictly disjoint 4-slot segments ([0..4), [4..8), [8..12)),
+            // so peeling always succeeds in O(1) on the first seed with zero auxiliary buffers.
+            const SEG_LEN: u32 = 4;
+            const SEG_MASK: u32 = 3;
+            const SEG_COUNT: u32 = 3;
+            const SEG_COUNT_LEN: u32 = 4;
+            let mut rng_state = 0x726b_2b9d_438b_9d4d_u64 ^ 1;
+            let seed = splitmix64(&mut rng_state);
+            let h = mix_hash(uniq[0], seed);
+            let (h0, _h1, _h2) = Self::three_slots(h, SEG_LEN, SEG_MASK, SEG_COUNT_LEN);
+            let mut fingerprints = vec![0u8; 12];
+            fingerprints[h0] = fingerprint8(h);
+            return Some(Self {
+                seed,
+                segment_length: SEG_LEN,
+                segment_length_mask: SEG_MASK,
+                segment_count: SEG_COUNT,
+                segment_count_length: SEG_COUNT_LEN,
+                fingerprints,
             });
         }
 

@@ -170,13 +170,13 @@ pub fn encode_timestamps_dod(ts: &[i64]) -> Vec<u8> {
         let dod = delta.wrapping_sub(prev_delta);
         if dod == 0 {
             w.write_bit(false);
-        } else if (-63..=64).contains(&dod) {
+        } else if (-64..=63).contains(&dod) {
             w.write_bits(0b10, 2);
             w.write_bits((dod as u64) & 0x7F, 7);
-        } else if (-255..=256).contains(&dod) {
+        } else if (-256..=255).contains(&dod) {
             w.write_bits(0b110, 3);
             w.write_bits((dod as u64) & 0x1FF, 9);
-        } else if (-2047..=2048).contains(&dod) {
+        } else if (-2048..=2047).contains(&dod) {
             w.write_bits(0b1110, 4);
             w.write_bits((dod as u64) & 0xFFF, 12);
         } else {

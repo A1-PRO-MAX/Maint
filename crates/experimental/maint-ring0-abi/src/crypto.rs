@@ -314,14 +314,42 @@ pub fn domain_hash(domain: &[u8], data: &[u8]) -> [u8; 32] {
 }
 
 /// Constant-time equality for secrets (nonces, MAC comparisons).
+/// Uses branch-free 8-byte word accumulation followed by tail byte accumulation.
 #[must_use]
 pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
     }
-    let mut diff = 0u8;
-    for (x, y) in a.iter().zip(b.iter()) {
-        diff |= x ^ y;
+    let mut diff64 = 0u64;
+    let mut i = 0usize;
+    while i + 8 <= a.len() {
+        let wa = u64::from_ne_bytes([
+            a[i],
+            a[i + 1],
+            a[i + 2],
+            a[i + 3],
+            a[i + 4],
+            a[i + 5],
+            a[i + 6],
+            a[i + 7],
+        ]);
+        let wb = u64::from_ne_bytes([
+            b[i],
+            b[i + 1],
+            b[i + 2],
+            b[i + 3],
+            b[i + 4],
+            b[i + 5],
+            b[i + 6],
+            b[i + 7],
+        ]);
+        diff64 |= wa ^ wb;
+        i += 8;
     }
-    diff == 0
+    let mut diff8 = 0u8;
+    while i < a.len() {
+        diff8 |= a[i] ^ b[i];
+        i += 1;
+    }
+    (diff64 == 0) & (diff8 == 0)
 }

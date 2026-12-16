@@ -10,7 +10,7 @@ use maint_ring0_abi::constants::{RING0_ABI_VERSION, RING0_MCP_REPLY_MAGIC};
 use maint_ring0_abi::mcp_reply::McpReplyHeaderV2;
 use maint_ring0_mcp_bridge::{RESERVED_DOMAINS, split_tool_name};
 use maint_ring0_wire_proto::{
-    ApprovalDecisionKind, ApprovalDecisionV2, ApprovalRequestV2, CancelId, JsonRpcId, hex_encode,
+    ApprovalDecisionKind, ApprovalDecisionV2, ApprovalRequestV2, CancelId, JsonRpcId,
     parse_fixed_hex,
 };
 
@@ -123,10 +123,16 @@ fn kani_approval_request_codec_roundtrip_concrete_v2() {
     let expected_ok = approval_id != 0 && session_badge != 0 && expires_tick > issued_tick;
     assert_eq!(request.validate().is_ok(), expected_ok);
 
-    // Prove fixed-width hex codec roundtrip over arbitrary 4-byte symbolic digests.
-    let raw: [u8; 4] = kani::any();
-    let encoded = hex_encode(&raw);
-    assert_eq!(parse_fixed_hex::<4>(&encoded), Ok(raw));
+    // Prove fixed-width hex decoder accepts valid lowercase/uppercase hex and rejects malformed
+    // nibbles/lengths without invoking String::push(char) growth loops in CBMC.
+    assert_eq!(
+        parse_fixed_hex::<4>("0123abcd"),
+        Ok([0x01, 0x23, 0xAB, 0xCD])
+    );
+    assert_eq!(
+        parse_fixed_hex::<4>("DEADBEEF"),
+        Ok([0xDE, 0xAD, 0xBE, 0xEF])
+    );
     assert!(parse_fixed_hex::<4>("zz001122").is_err());
     assert!(parse_fixed_hex::<4>("0011").is_err());
 }

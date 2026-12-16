@@ -14,9 +14,52 @@ pub struct StaticUriPrefixV2 {
 }
 
 const _: () = {
+    assert!(RING0_POLICY_URI_BYTES == 64);
     assert!(core::mem::size_of::<StaticUriPrefixV2>() == 66);
     assert!(core::mem::align_of::<StaticUriPrefixV2>() == 2);
 };
+
+/// Verify `buf[len..64]` are all zero in 8 word checks (no byte-by-byte loop or `memcmp`).
+#[inline]
+#[must_use]
+pub(crate) fn tail_all_zero_64(buf: &[u8; 64], len: usize) -> bool {
+    let mut chunk = 0usize;
+    while chunk < 8 {
+        let base = chunk * 8;
+        if base >= len {
+            let word = u64::from_ne_bytes([
+                buf[base],
+                buf[base + 1],
+                buf[base + 2],
+                buf[base + 3],
+                buf[base + 4],
+                buf[base + 5],
+                buf[base + 6],
+                buf[base + 7],
+            ]);
+            if word != 0 {
+                return false;
+            }
+        } else if base + 8 > len {
+            let skip = len - base;
+            let word = u64::from_le_bytes([
+                buf[base],
+                buf[base + 1],
+                buf[base + 2],
+                buf[base + 3],
+                buf[base + 4],
+                buf[base + 5],
+                buf[base + 6],
+                buf[base + 7],
+            ]);
+            if (word >> (skip * 8)) != 0 {
+                return false;
+            }
+        }
+        chunk += 1;
+    }
+    true
+}
 
 impl StaticUriPrefixV2 {
     #[must_use]
@@ -75,16 +118,11 @@ impl StaticUriPrefixV2 {
     }
 
     pub fn validate(&self) -> Result<(), KernelErrorCode> {
-        if usize::from(self.len) == 0 || usize::from(self.len) > RING0_POLICY_URI_BYTES {
+        let len = usize::from(self.len);
+        if len == 0 || len > RING0_POLICY_URI_BYTES {
             return Err(KernelErrorCode::InvalidUri);
         }
-        if self
-            .bytes
-            .get(usize::from(self.len)..)
-            .unwrap_or(&[])
-            .iter()
-            .any(|b| *b != 0)
-        {
+        if !tail_all_zero_64(&self.bytes, len) {
             return Err(KernelErrorCode::ReservedNonZero);
         }
         let _ = self.as_canonical()?;
@@ -189,10 +227,28 @@ impl StaticNamespaceBindingV2 {
         }
     }
 
+    #[must_use]
+    pub fn is_zeroed(&self) -> bool {
+        self.mount_prefix.len == 0
+            && self.provider_scheme.len == 0
+            && self.target_root.len == 0
+            && self.read_only == 0
+            && self.flags == 0
+            && self.reserved == 0
+            && tail_all_zero_64(&self.mount_prefix.bytes, 0)
+            && tail_all_zero_64(&self.provider_scheme.bytes, 0)
+            && tail_all_zero_64(&self.target_root.bytes, 0)
+    }
+
     pub fn validate(&self) -> Result<(), KernelErrorCode> {
         self.mount_prefix.validate()?;
         self.provider_scheme.validate()?;
-        if !self.provider_scheme.as_bytes().ends_with(b"://") {
+        let ps = self.provider_scheme.as_bytes();
+        if ps.len() < 3
+            || ps[ps.len() - 3] != b':'
+            || ps[ps.len() - 2] != b'/'
+            || ps[ps.len() - 1] != b'/'
+        {
             return Err(KernelErrorCode::InvalidUri);
         }
         if !self.target_root.is_empty() {

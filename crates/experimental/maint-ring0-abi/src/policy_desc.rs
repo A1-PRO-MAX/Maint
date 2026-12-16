@@ -8,7 +8,9 @@ use crate::constants::{
 };
 use crate::crypto::domain_hash;
 use crate::error::KernelErrorCode;
-use crate::policy::{PrincipalCeilingV2, StaticNamespaceBindingV2, StaticUriPrefixV2};
+use crate::policy::{
+    PrincipalCeilingV2, StaticNamespaceBindingV2, StaticUriPrefixV2, tail_all_zero_64,
+};
 
 /// Serialized size of [`StaticPolicyDescV2`].
 pub const RING0_POLICY_DESC_BYTES: usize = 2720;
@@ -296,13 +298,7 @@ impl StaticPolicyDescV2 {
         {
             return Err(KernelErrorCode::InvalidPolicy);
         }
-        if self
-            .profile_id
-            .get(pid_len..)
-            .unwrap_or(&[])
-            .iter()
-            .any(|b| *b != 0)
-        {
+        if !tail_all_zero_64(&self.profile_id, pid_len) {
             return Err(KernelErrorCode::ReservedNonZero);
         }
         if self.reserved0 != 0 || self.reserved1 != 0 {
@@ -337,7 +333,7 @@ impl StaticPolicyDescV2 {
         for (i, b) in self.bindings.iter().enumerate() {
             if i < usize::from(self.binding_count) {
                 b.validate()?;
-            } else if *b != StaticNamespaceBindingV2::zeroed() {
+            } else if !b.is_zeroed() {
                 return Err(KernelErrorCode::ReservedNonZero);
             }
         }
