@@ -255,23 +255,25 @@ fn build_kernel() -> KernelState<TestArch, 32, 32, 8> {
     };
     let raw = boot.to_le_bytes();
     boot.header_crc32c = crc32c_abi(&raw[..184]);
-    let manifests: &'static [McpToolManifestV2] = Box::leak(
-        vec![
-            make_manifest(
-                RING0_DOMAIN_STORAGE,
-                RING0_OP_STORAGE_LIST,
-                RING0_TIER_T0_READ_ONLY,
-                RING0_MANIFEST_READ_ONLY,
-            ),
-            make_manifest(
-                RING0_DOMAIN_STORAGE,
-                RING0_OP_STORAGE_WRITE_NEW_VERSION,
-                RING0_TIER_T2_ELEVATED,
-                RING0_MANIFEST_DESTRUCTIVE | RING0_MANIFEST_REQUIRES_ELICITATION,
-            ),
-        ]
-        .into_boxed_slice(),
-    );
+    static MANIFESTS: std::sync::OnceLock<[McpToolManifestV2; 2]> = std::sync::OnceLock::new();
+    let manifests: &'static [McpToolManifestV2] = MANIFESTS
+        .get_or_init(|| {
+            [
+                make_manifest(
+                    RING0_DOMAIN_STORAGE,
+                    RING0_OP_STORAGE_LIST,
+                    RING0_TIER_T0_READ_ONLY,
+                    RING0_MANIFEST_READ_ONLY,
+                ),
+                make_manifest(
+                    RING0_DOMAIN_STORAGE,
+                    RING0_OP_STORAGE_WRITE_NEW_VERSION,
+                    RING0_TIER_T2_ELEVATED,
+                    RING0_MANIFEST_DESTRUCTIVE | RING0_MANIFEST_REQUIRES_ELICITATION,
+                ),
+            ]
+        })
+        .as_slice();
     match KernelState::from_boot_info(&boot, desc, manifests, TestArch, 9001) {
         Ok(s) => s,
         Err(e) => {

@@ -21,8 +21,10 @@ pub struct TypedIoSqe {
     pub reserved: u32,
 }
 
-const _: () = assert!(core::mem::size_of::<TypedIoSqe>() == 48);
-const _: () = assert!(core::mem::align_of::<TypedIoSqe>() == 8);
+const _: () = {
+    assert!(core::mem::size_of::<TypedIoSqe>() == 48);
+    assert!(core::mem::align_of::<TypedIoSqe>() == 8);
+};
 
 /// Fixed-width typed completion queue entry (exact 24 bytes).
 #[repr(C)]
@@ -35,8 +37,10 @@ pub struct TypedIoCqe {
     pub completion_tick: u64,
 }
 
-const _: () = assert!(core::mem::size_of::<TypedIoCqe>() == 24);
-const _: () = assert!(core::mem::align_of::<TypedIoCqe>() == 8);
+const _: () = {
+    assert!(core::mem::size_of::<TypedIoCqe>() == 24);
+    assert!(core::mem::align_of::<TypedIoCqe>() == 8);
+};
 
 /// Optional Domain Port 7: Non-POSIX batch typed submission/completion ring port.
 pub trait TypedSubmissionRingPort: Send + Sync {

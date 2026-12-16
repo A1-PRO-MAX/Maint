@@ -1,7 +1,7 @@
 //! Shard 3 Kani symbolic proofs: `maint-remediate/dedup`, Plan 9 wire, and `maint-ring0-abi` (7 proofs).
 
 use maint_remediate::dedup::{
-    EdgeCacheRecord, build_edge_bucket_bounds, for_each_merged_edge_record, parse_mded06_edge_cache,
+    EdgeCacheRecord, build_edge_bucket_bounds, for_each_merged_edge_record,
 };
 
 #[kani::proof]

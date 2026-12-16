@@ -270,7 +270,8 @@ fn build_state() -> Box<KernelState<NullArch, 32, 32, 8>> {
     };
     let mraw = manifest.to_le_bytes();
     manifest.manifest_crc32c = crc32c_abi(&mraw[..60]);
-    let manifests: &'static [McpToolManifestV2] = Box::leak(vec![manifest].into_boxed_slice());
+    static MANIFESTS: std::sync::OnceLock<[McpToolManifestV2; 1]> = std::sync::OnceLock::new();
+    let manifests: &'static [McpToolManifestV2] = MANIFESTS.get_or_init(|| [manifest]).as_slice();
     match KernelState::from_boot_info(&boot, desc, manifests, NullArch, 777) {
         Ok(state) => Box::new(state),
         Err(_) => Box::new(

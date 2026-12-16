@@ -15,7 +15,7 @@ bench = false
 workspace = true
 
 [dependencies]
-maint-primitives.workspace = true
+maint-primitives = { workspace = true, features = ["std"] }
 maint-core = { workspace = true, features = ["regex-rules", "gzip-logs"] }
 maint-data-core = { workspace = true, features = ["experimental-ring0"] }
 maint-governance-core.workspace = true

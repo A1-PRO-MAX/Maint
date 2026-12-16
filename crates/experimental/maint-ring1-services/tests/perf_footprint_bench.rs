@@ -240,14 +240,19 @@ fn build_bench_kernel() -> KernelState<BenchArch, 64, 32, 16> {
     };
     let raw = boot.to_le_bytes();
     boot.header_crc32c = crc32c_abi(&raw[..184]);
-    let mut list = Vec::with_capacity(8);
-    for i in 0..8u32 {
-        list.push(make_manifest(
-            RING0_DOMAIN_STORAGE,
-            RING0_OP_STORAGE_LIST + i,
-        ));
-    }
-    let manifests: &'static [McpToolManifestV2] = Box::leak(list.into_boxed_slice());
+    static MANIFESTS: std::sync::OnceLock<Vec<McpToolManifestV2>> = std::sync::OnceLock::new();
+    let manifests: &'static [McpToolManifestV2] = MANIFESTS
+        .get_or_init(|| {
+            let mut list = Vec::with_capacity(8);
+            for i in 0..8u32 {
+                list.push(make_manifest(
+                    RING0_DOMAIN_STORAGE,
+                    RING0_OP_STORAGE_LIST + i,
+                ));
+            }
+            list
+        })
+        .as_slice();
     match KernelState::from_boot_info(&boot, desc, manifests, BenchArch, 9001) {
         Ok(s) => s,
         Err(e) => {

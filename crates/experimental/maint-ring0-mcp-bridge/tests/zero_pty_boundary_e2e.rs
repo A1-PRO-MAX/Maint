@@ -236,26 +236,28 @@ fn make_manifest(tool_id: u32, tier: u8, flags: u16) -> McpToolManifestV2 {
 }
 
 fn all_manifests() -> &'static [McpToolManifestV2] {
-    Box::leak(
-        vec![
-            make_manifest(
-                RING0_OP_VFS_STAT,
-                RING0_TIER_T0_READ_ONLY,
-                RING0_MANIFEST_READ_ONLY,
-            ),
-            make_manifest(
-                RING0_OP_VFS_READ,
-                RING0_TIER_T0_READ_ONLY,
-                RING0_MANIFEST_READ_ONLY,
-            ),
-            make_manifest(
-                RING0_OP_VFS_DELETE,
-                RING0_TIER_T2_ELEVATED,
-                RING0_MANIFEST_DESTRUCTIVE | RING0_MANIFEST_REQUIRES_ELICITATION,
-            ),
-        ]
-        .into_boxed_slice(),
-    )
+    static MANIFESTS: std::sync::OnceLock<[McpToolManifestV2; 3]> = std::sync::OnceLock::new();
+    MANIFESTS
+        .get_or_init(|| {
+            [
+                make_manifest(
+                    RING0_OP_VFS_STAT,
+                    RING0_TIER_T0_READ_ONLY,
+                    RING0_MANIFEST_READ_ONLY,
+                ),
+                make_manifest(
+                    RING0_OP_VFS_READ,
+                    RING0_TIER_T0_READ_ONLY,
+                    RING0_MANIFEST_READ_ONLY,
+                ),
+                make_manifest(
+                    RING0_OP_VFS_DELETE,
+                    RING0_TIER_T2_ELEVATED,
+                    RING0_MANIFEST_DESTRUCTIVE | RING0_MANIFEST_REQUIRES_ELICITATION,
+                ),
+            ]
+        })
+        .as_slice()
 }
 
 /// Thin adapter exposing `KernelState` as a `Ring0ClientPort` (moves state into port).

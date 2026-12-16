@@ -497,22 +497,22 @@ fn kani_german_string16_inline_and_prefix_eq() {
     assert!(GermanString16::try_from_inline("0123456789abc").is_none());
 }
 
-/// Proof #52: `CachePadded<u64>` and `ShmRingHeaderV1` enforce >= 64B cache-line isolation (zero false sharing).
+/// Proof #52: `CachePadded<u64>` and `ShmRingHeaderV2` enforce >= 64B cache-line isolation (zero false sharing).
 #[kani::proof]
 #[kani::unwind(8)]
 fn kani_cache_padded_alignment_no_false_sharing() {
     use maint_primitives::{CACHE_LINE_BYTES_X86_RISCV, CachePadded};
-    use maint_ring0_abi::{ShmRingConsumerLineV1, ShmRingHeaderV1, ShmRingProducerLineV1};
+    use maint_ring0_abi::shm_ring::{ConsumerLineV2, ProducerLineV2, ShmRingHeaderV2};
 
     assert!(CACHE_LINE_BYTES_X86_RISCV == 64);
     assert!(core::mem::align_of::<CachePadded<u64>>() == 64);
     assert!(core::mem::size_of::<CachePadded<u64>>() == 64);
-    assert!(core::mem::size_of::<ShmRingProducerLineV1>() == 64);
-    assert!(core::mem::size_of::<ShmRingConsumerLineV1>() == 64);
-    assert!(core::mem::size_of::<ShmRingHeaderV1>() == 128);
+    assert!(core::mem::size_of::<ProducerLineV2>() == 64);
+    assert!(core::mem::size_of::<ConsumerLineV2>() == 64);
+    assert!(core::mem::size_of::<ShmRingHeaderV2>() == 192);
     assert!(
-        core::mem::offset_of!(ShmRingHeaderV1, consumer)
-            - core::mem::offset_of!(ShmRingHeaderV1, producer)
+        core::mem::offset_of!(ShmRingHeaderV2, consumer)
+            - core::mem::offset_of!(ShmRingHeaderV2, producer)
             >= 64
     );
 
@@ -535,5 +535,5 @@ fn kani_slicing8_crc32c_matches_bitwise_reference() {
         maint_data_core::crc32c_slicing8(init, slice)
             == maint_data_core::crc32c_scalar_ref(init, slice)
     );
-    assert!(maint_ring0_abi::crc32c_abi(slice) == maint_ring0_abi::crc32c_abi_bitwise_ref(slice));
+    assert!(maint_ring0_abi::crc32c_abi(slice) == maint_data_core::crc32c_scalar_ref(0, slice));
 }

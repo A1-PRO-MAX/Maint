@@ -759,7 +759,7 @@ fn kani_endpoint_registry_zero_aba_and_approver_isolation() {
         role: EndpointRole::Caller,
         principal_role: NativePrincipalRole::AiAgent,
         frontend: FrontendKind::AgentRuntime,
-        approval_authority: ApprovalAuthority::HumanConsole,
+        approval_authority: ApprovalAuthority::HumanSupervisor,
     };
     assert_eq!(
         reg.register(bad_caller),
@@ -772,7 +772,7 @@ fn kani_endpoint_registry_zero_aba_and_approver_isolation() {
         owner_domain_id: 1,
         role: EndpointRole::Approver,
         principal_role: NativePrincipalRole::Human,
-        frontend: FrontendKind::NativeConsole,
+        frontend: FrontendKind::TypedConsole,
         approval_authority: ApprovalAuthority::None,
     };
     assert_eq!(
@@ -792,7 +792,7 @@ fn kani_endpoint_registry_zero_aba_and_approver_isolation() {
     assert_eq!(reg.revoke(h1), Ok(()));
     let approver = RegisteredEndpoint {
         session_badge: badge2,
-        approval_authority: ApprovalAuthority::HumanConsole,
+        approval_authority: ApprovalAuthority::HumanSupervisor,
         ..bad_approver
     };
     let Ok(h2) = reg.register(approver) else {

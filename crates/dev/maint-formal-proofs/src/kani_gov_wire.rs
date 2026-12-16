@@ -118,7 +118,9 @@ fn kani_approval_request_codec_roundtrip_concrete_v2() {
     };
     match request.to_json_string() {
         Ok(text) => assert_eq!(ApprovalRequestV2::from_json_str(&text), Ok(request)),
-        Err(_) => assert!(request.validate().is_err()),
+        Err(_) => {
+            assert!(request.validate().is_err());
+        }
     }
 }
 
@@ -140,7 +142,9 @@ fn kani_approval_decision_codec_v2() {
         assert!(decision.validate().is_ok());
         match decision.to_json_string() {
             Ok(text) => assert_eq!(ApprovalDecisionV2::from_json_str(&text), Ok(decision)),
-            Err(_) => assert!(decision.validate().is_err()),
+            Err(_) => {
+                assert!(decision.validate().is_err());
+            }
         }
     }
     let invalid_id = ApprovalDecisionV2 {

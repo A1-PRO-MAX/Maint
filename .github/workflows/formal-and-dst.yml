@@ -182,5 +182,11 @@ jobs:
           cargo check --locked --target x86_64-unknown-none --no-default-features \
             -p maint-primitives -p maint-data-core -p maint-governance-core \
             -p maint-ring0-abi -p maint-ring0-tcb -p maint-ring1-services -p maint-ring0-arch-x86_64
-          ! cargo tree --locked -p maint-ring1-services -e normal | grep -E "maint-ring0-wire-proto|maint-ring0-mcp-bridge|serde"
-          ! cargo tree --locked -p maint-ring0-tcb -e normal | grep -E "alloc|std|serde"
+          if cargo tree --locked -p maint-ring1-services -e normal | grep -E "maint-ring0-wire-proto|maint-ring0-mcp-bridge|serde"; then
+            echo "maint-ring1-services leaked forbidden dependency" >&2
+            exit 1
+          fi
+          if cargo tree --locked -p maint-ring0-tcb -e normal | grep -E "alloc|std|serde"; then
+            echo "maint-ring0-tcb leaked forbidden dependency" >&2
+            exit 1
+          fi

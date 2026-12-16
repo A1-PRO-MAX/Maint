@@ -15,7 +15,7 @@ bench = false
 workspace = true
 
 [dependencies]
-maint-primitives.workspace = true
+maint-primitives = { workspace = true, features = ["std"] }
 maint-core.workspace = true
 maint-data.workspace = true
 maint-governance-core.workspace = true

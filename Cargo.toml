@@ -88,7 +88,7 @@ large_stack_arrays = "deny"
 large_futures = "deny"
 
 [workspace.dependencies]
-maint-primitives = { path = "crates/core/maint-primitives" }
+maint-primitives = { path = "crates/core/maint-primitives", default-features = false }
 maint-data-core = { path = "crates/core/maint-data-core" }
 maint-governance-core = { path = "crates/core/maint-governance-core" }
 maint-core = { path = "crates/domain/maint-core", default-features = false }

@@ -19,6 +19,6 @@ default = []
 std = ["serde/std", "maint-primitives/std"]
 
 [dependencies]
-maint-primitives = { workspace = true, default-features = false }
+maint-primitives.workspace = true
 serde = { workspace = true, default-features = false, features = ["derive", "alloc"] }
 sha2 = { workspace = true, default-features = false }

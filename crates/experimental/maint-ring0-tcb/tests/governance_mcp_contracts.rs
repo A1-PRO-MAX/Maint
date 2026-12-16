@@ -594,15 +594,17 @@ fn mcp_invoke_end_to_end_audits_and_rejects_tamper_and_cancel() {
     let Ok(desc) = policy_desc() else {
         fail_msg("policy invalid");
     };
-    let manifests: &'static [McpToolManifestV2] = Box::leak(
-        vec![manifest(
-            RING0_MCP_OP_TOOLS_CALL,
-            1,
-            RING0_TIER_T0_READ_ONLY,
-            MF_READ_ONLY,
-        )]
-        .into_boxed_slice(),
-    );
+    static MANIFESTS: std::sync::OnceLock<[McpToolManifestV2; 1]> = std::sync::OnceLock::new();
+    let manifests: &'static [McpToolManifestV2] = MANIFESTS
+        .get_or_init(|| {
+            [manifest(
+                RING0_MCP_OP_TOOLS_CALL,
+                1,
+                RING0_TIER_T0_READ_ONLY,
+                MF_READ_ONLY,
+            )]
+        })
+        .as_slice();
     let mut state: KernelState<MockArch, 32, 32, 8> =
         KernelState::from_boot_info(&boot, desc, manifests, MockArch::default(), 777)
             .unwrap_or_else(|e| fail(e));
@@ -825,7 +827,9 @@ fn approval_reclamation_cycles_2_slot_queue_and_verifies_184b_payload() {
     };
     let mb = t2_manifest.to_le_bytes();
     t2_manifest.manifest_crc32c = crc32c_abi(&mb[..60]);
-    let manifests: &'static [McpToolManifestV2] = Box::leak(vec![t2_manifest].into_boxed_slice());
+    static MANIFESTS: std::sync::OnceLock<[McpToolManifestV2; 1]> = std::sync::OnceLock::new();
+    let manifests: &'static [McpToolManifestV2] =
+        MANIFESTS.get_or_init(|| [t2_manifest]).as_slice();
     let mut state: KernelState<MockArch, 32, 32, 8> =
         KernelState::from_boot_info(&boot, desc, manifests, MockArch::default(), 777)
             .unwrap_or_else(|e| fail(e));
