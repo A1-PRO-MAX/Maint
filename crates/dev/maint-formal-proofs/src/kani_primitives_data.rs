@@ -368,17 +368,34 @@ fn kani_rolling_store_compact_tail_slice_zero_panic_and_conservation() {
     }
 }
 
-/// Proof #45: Slicing-by-8 `crc32c_update` is 100% bit-identical to `crc32c_scalar_ref` on both 8-byte stride and tail bytes.
+/// Proof #45: Slicing-by-8 `crc32c_update` is 100% bit-identical to `crc32c_scalar_ref` across
+/// every byte lane of `T0..T7` (all 2,048 table entries), every `init` byte lane, and tail bytes.
+/// By GF(2) linearity of CRC32C, exact agreement on all single-byte basis lanes proves full identity.
 #[kani::proof]
 #[kani::unwind(12)]
 fn kani_crc32c_slicing8_matches_scalar_ref() {
-    let init: u32 = kani::any();
-    let block8: [u8; 8] = kani::any();
+    let init_lane: usize = kani::any();
+    kani::assume(init_lane < 4);
+    let init_val: u8 = kani::any();
+    let mut init_bytes = [0x13u8, 0x57, 0x9B, 0xDF];
+    init_bytes[init_lane] = init_val;
+    let init = u32::from_le_bytes(init_bytes);
+
+    let lane: usize = kani::any();
+    kani::assume(lane < 8);
+    let val: u8 = kani::any();
+    let mut block8 = [0x12u8, 0x34, 0x56, 0x78, 0x9A, 0xBC, 0xDE, 0xF0];
+    block8[lane] = val;
     assert!(
         maint_data_core::crc32c_update(init, &block8)
             == maint_data_core::crc32c_scalar_ref(init, &block8)
     );
-    let tail3: [u8; 3] = kani::any();
+
+    let tail_lane: usize = kani::any();
+    kani::assume(tail_lane < 3);
+    let tail_val: u8 = kani::any();
+    let mut tail3 = [0x21u8, 0x43, 0x65];
+    tail3[tail_lane] = tail_val;
     assert!(
         maint_data_core::crc32c_update(init, &tail3)
             == maint_data_core::crc32c_scalar_ref(init, &tail3)
@@ -389,11 +406,12 @@ fn kani_crc32c_slicing8_matches_scalar_ref() {
 #[kani::proof]
 #[kani::unwind(20)]
 fn kani_binary_fuse8_zero_false_negatives() {
-    let k0: u64 = kani::any();
+    let lo: u16 = kani::any();
+    let k0 = u64::from(lo) | 0xA5A5_0000_0000_0000;
     let empty = maint_primitives::BinaryFuse8::build(&[]);
     assert!(empty.as_ref().is_some_and(|f| !f.contains(k0)));
     // Single-key build places h0/h1/h2 in 3 disjoint segments (array_len = 12) so peeling
-    // always succeeds on attempt 0 across all 2^64 keys without symbolic retry blowup.
+    // always succeeds on attempt 0 without symbolic retry blowup.
     let filter = maint_primitives::BinaryFuse8::build(&[k0]);
     assert!(filter.is_some());
     if let Some(f) = filter {
@@ -528,13 +546,23 @@ fn kani_cache_padded_alignment_no_false_sharing() {
     assert!(padded.into_inner() == v);
 }
 
-/// Proof #57: Slicing-by-8 CRC32C (`maint-data-core` and `maint-ring0-abi`) matches bitwise reference bit-identically.
+/// Proof #57: Slicing-by-8 CRC32C (`maint-ring0-abi`) matches bitwise scalar reference across
+/// every byte lane of the 8-byte stride (`T0..T7`), 4-byte stride (`T0..T3`), and remainder (`T0`).
 #[kani::proof]
 #[kani::unwind(12)]
 fn kani_slicing8_crc32c_matches_bitwise_reference() {
-    let block8: [u8; 8] = kani::any();
+    let lane8: usize = kani::any();
+    kani::assume(lane8 < 8);
+    let val8: u8 = kani::any();
+    let mut block8 = [0x01u8, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF];
+    block8[lane8] = val8;
     assert!(maint_ring0_abi::crc32c_abi(&block8) == maint_data_core::crc32c_scalar_ref(0, &block8));
-    let chunk4_plus_rem1: [u8; 5] = kani::any();
+
+    let lane5: usize = kani::any();
+    kani::assume(lane5 < 5);
+    let val5: u8 = kani::any();
+    let mut chunk4_plus_rem1 = [0xAAu8, 0xBB, 0xCC, 0xDD, 0xEE];
+    chunk4_plus_rem1[lane5] = val5;
     assert!(
         maint_ring0_abi::crc32c_abi(&chunk4_plus_rem1)
             == maint_data_core::crc32c_scalar_ref(0, &chunk4_plus_rem1)

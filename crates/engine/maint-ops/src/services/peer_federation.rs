@@ -136,8 +136,8 @@ fn post_loopback_http_fallback(
         req.push_str("\r\n");
     }
     req.push_str("\r\n");
+    req.push_str(json_body);
     stream.write_all(req.as_bytes())?;
-    stream.write_all(json_body.as_bytes())?;
     stream.flush()?;
 
     let mut raw = Vec::new();

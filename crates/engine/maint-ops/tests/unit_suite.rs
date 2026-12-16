@@ -1861,9 +1861,44 @@ mod verify {
                     break;
                 };
                 let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
-                let mut buf = [0u8; 4096];
-                let n = stream.read(&mut buf).unwrap_or(0);
-                let head = String::from_utf8_lossy(&buf[..n]);
+                // Drain full HTTP headers + Content-Length body before responding/closing so
+                // Windows Winsock does not emit TCP RST over unread RX bytes and truncate the reply.
+                let mut req_bytes = Vec::new();
+                let mut chunk = [0u8; 4096];
+                let mut header_end = None;
+                let mut expected_total = None;
+                while req_bytes.len() < 65_536 {
+                    let n = stream.read(&mut chunk).unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    req_bytes.extend_from_slice(&chunk[..n]);
+                    if header_end.is_none()
+                        && let Some(pos) = req_bytes.windows(4).position(|w| w == b"\r\n\r\n")
+                    {
+                        let end = pos + 4;
+                        header_end = Some(end);
+                        let head_str = String::from_utf8_lossy(&req_bytes[..end]);
+                        let content_len = head_str
+                            .lines()
+                            .find_map(|ln| {
+                                let (name, val) = ln.split_once(':')?;
+                                name.trim()
+                                    .eq_ignore_ascii_case("content-length")
+                                    .then(|| val.trim().parse::<usize>().ok())
+                                    .flatten()
+                            })
+                            .unwrap_or(0);
+                        expected_total = Some(end.saturating_add(content_len));
+                    }
+                    if let Some(total) = expected_total
+                        && req_bytes.len() >= total
+                    {
+                        break;
+                    }
+                }
+                let head =
+                    String::from_utf8_lossy(&req_bytes[..header_end.unwrap_or(req_bytes.len())]);
                 if let Some(k) = head.lines().find_map(|ln| {
                     let (name, val) = ln.split_once(':')?;
                     name.trim()
@@ -1886,6 +1921,10 @@ mod verify {
                 );
                 let _ = stream.write_all(resp.as_bytes());
                 let _ = stream.flush();
+                let _ = stream.shutdown(std::net::Shutdown::Write);
+                let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(500)));
+                let mut eof_buf = [0u8; 64];
+                while matches!(stream.read(&mut eof_buf), Ok(n) if n > 0) {}
             }
         });
 

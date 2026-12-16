@@ -124,13 +124,13 @@ impl Sha256 {
             };
             dst.copy_from_slice(head);
             let block = self.buf;
-            compress(&mut self.state, &block);
+            sha256_compress_block(&mut self.state, &block);
             self.buf_len = 0;
             data = rest;
         }
         let (blocks, rem) = data.as_chunks::<64>();
         for block in blocks {
-            compress(&mut self.state, block);
+            sha256_compress_block(&mut self.state, block);
         }
         if !rem.is_empty() {
             let Some(dst) = self.buf.get_mut(..rem.len()) else {
@@ -155,7 +155,7 @@ impl Sha256 {
                 *b = 0;
             }
             let block = self.buf;
-            compress(&mut self.state, &block);
+            sha256_compress_block(&mut self.state, &block);
             self.buf_len = 0;
         }
         for b in &mut self.buf[self.buf_len..56] {
@@ -163,7 +163,7 @@ impl Sha256 {
         }
         self.buf[56..64].copy_from_slice(&bit_len.to_be_bytes());
         let block = self.buf;
-        compress(&mut self.state, &block);
+        sha256_compress_block(&mut self.state, &block);
         let mut out = [0u8; 32];
         let (chunks, _) = out.as_chunks_mut::<4>();
         for (chunk, word) in chunks.iter_mut().zip(self.state) {
@@ -173,7 +173,8 @@ impl Sha256 {
     }
 }
 
-fn compress(state: &mut [u32; 8], block: &[u8; 64]) {
+/// Single 64-byte FIPS 180-4 SHA-256 block compression function (`#![no_std]`, zero `unsafe`).
+pub fn sha256_compress_block(state: &mut [u32; 8], block: &[u8; 64]) {
     macro_rules! r {
         ($a:expr, $b:expr, $c:expr, $d:expr, $e:expr, $f:expr, $g:expr, $h:expr, $wk:expr) => {{
             let s1 = $e.rotate_right(6) ^ $e.rotate_right(11) ^ $e.rotate_right(25);
@@ -301,7 +302,7 @@ pub fn domain_hash(domain: &[u8], data: &[u8]) -> [u8; 32] {
         block[total] = 0x80;
         block[56..64].copy_from_slice(&((total as u64) * 8).to_be_bytes());
         let mut state = H0;
-        compress(&mut state, &block);
+        sha256_compress_block(&mut state, &block);
         let mut out = [0u8; 32];
         let (chunks, _) = out.as_chunks_mut::<4>();
         for (chunk, word) in chunks.iter_mut().zip(state) {

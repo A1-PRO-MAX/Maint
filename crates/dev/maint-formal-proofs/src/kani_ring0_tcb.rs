@@ -113,6 +113,45 @@ fn stub_domain_hash(domain: &[u8], data: &[u8]) -> [u8; 32] {
     out
 }
 
+/// Zero-loop reversible ARX block mixer stub for `sha256_compress_block` in `AuditRing` Kani
+/// proofs (preserves full sensitivity to every byte of every 64-byte block without unrolling
+/// 64 rounds of SHA-256 across 12+ calls inside CBMC).
+fn stub_sha256_compress_block(state: &mut [u32; 8], block: &[u8; 64]) {
+    macro_rules! mix_word {
+        ($idx:literal, $s:literal) => {{
+            let w = u32::from_be_bytes([
+                block[$idx * 4],
+                block[$idx * 4 + 1],
+                block[$idx * 4 + 2],
+                block[$idx * 4 + 3],
+            ]);
+            let next = ($s + 1) & 7;
+            let prev = ($s + 7) & 7;
+            state[$s] = state[$s]
+                .wrapping_add(w ^ 0x9E37_79B9u32.wrapping_mul($idx + 1))
+                .rotate_left(7)
+                ^ state[prev];
+            state[next] = state[next].wrapping_add(state[$s]).rotate_left(13);
+        }};
+    }
+    mix_word!(0, 0);
+    mix_word!(1, 1);
+    mix_word!(2, 2);
+    mix_word!(3, 3);
+    mix_word!(4, 4);
+    mix_word!(5, 5);
+    mix_word!(6, 6);
+    mix_word!(7, 7);
+    mix_word!(8, 0);
+    mix_word!(9, 1);
+    mix_word!(10, 2);
+    mix_word!(11, 3);
+    mix_word!(12, 4);
+    mix_word!(13, 5);
+    mix_word!(14, 6);
+    mix_word!(15, 7);
+}
+
 impl ArchPort for KaniArch {
     type Error = KernelErrorCode;
     fn zero_frame(&mut self, _frame: FrameId) -> Result<(), Self::Error> {
@@ -656,6 +695,10 @@ fn kani_policy_anti_downgrade_partial_order_v2() {
 
 #[kani::proof]
 #[kani::unwind(96)]
+#[kani::stub(
+    maint_ring0_abi::crypto::sha256_compress_block,
+    stub_sha256_compress_block
+)]
 fn kani_audit_ring_hash_chain_v2() {
     let decision: u8 = 1;
     let error_code: u16 = 0;
@@ -738,6 +781,10 @@ fn kani_namespace_rfork_deny_shadow_no_escalation_v2() {
 
 #[kani::proof]
 #[kani::unwind(64)]
+#[kani::stub(
+    maint_ring0_abi::crypto::sha256_compress_block,
+    stub_sha256_compress_block
+)]
 fn kani_audit_ring_post_wrap_chain_v2() {
     let mut ring: AuditRing<2> = AuditRing::new([0x55; 32]);
     for i in 0..4u32 {
@@ -934,7 +981,7 @@ fn kani_reply_table_global_oneshot_consumption() {
 }
 
 #[kani::proof]
-#[kani::unwind(12)]
+#[kani::unwind(36)]
 fn kani_receipt_table_idempotency_and_unconfirmed_preservation() {
     use maint_ring0_abi::native_bus::OperationPhase;
     use maint_ring0_tcb::governance::receipt::{

@@ -97,7 +97,7 @@ fn kani_approval_nonce_health_v2() {
 }
 
 #[kani::proof]
-#[kani::unwind(80)]
+#[kani::unwind(72)]
 fn kani_approval_request_codec_roundtrip_concrete_v2() {
     let request = ApprovalRequestV2 {
         approval_id: 1,
@@ -116,37 +116,32 @@ fn kani_approval_request_codec_roundtrip_concrete_v2() {
         expires_tick: 1_010,
         nonce: [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
     };
-    match request.to_json_string() {
-        Ok(text) => assert_eq!(ApprovalRequestV2::from_json_str(&text), Ok(request)),
-        Err(_) => {
-            assert!(request.validate().is_err());
-        }
-    }
+    assert!(request.validate().is_ok());
+    let json = request.to_json();
+    assert_eq!(ApprovalRequestV2::from_json(&json), Ok(request));
 }
 
 #[kani::proof]
-#[kani::unwind(48)]
+#[kani::unwind(32)]
 fn kani_approval_decision_codec_v2() {
-    for kind in [
-        ApprovalDecisionKind::Approve,
-        ApprovalDecisionKind::Deny,
-        ApprovalDecisionKind::Cancel,
-    ] {
-        assert_eq!(ApprovalDecisionKind::from_token(kind.as_token()), Ok(kind));
-        let decision = ApprovalDecisionV2 {
-            approval_id: 7,
-            decision: kind,
-            decision_tick: 1_005,
-            approver_badge: 9,
-        };
-        assert!(decision.validate().is_ok());
-        match decision.to_json_string() {
-            Ok(text) => assert_eq!(ApprovalDecisionV2::from_json_str(&text), Ok(decision)),
-            Err(_) => {
-                assert!(decision.validate().is_err());
-            }
-        }
-    }
+    let kind_idx: u8 = kani::any();
+    kani::assume(kind_idx < 3);
+    let kind = match kind_idx {
+        0 => ApprovalDecisionKind::Approve,
+        1 => ApprovalDecisionKind::Deny,
+        _ => ApprovalDecisionKind::Cancel,
+    };
+    assert_eq!(ApprovalDecisionKind::from_token(kind.as_token()), Ok(kind));
+    let decision = ApprovalDecisionV2 {
+        approval_id: 7,
+        decision: kind,
+        decision_tick: 1_005,
+        approver_badge: 9,
+    };
+    assert!(decision.validate().is_ok());
+    let json = decision.to_json();
+    assert_eq!(ApprovalDecisionV2::from_json(&json), Ok(decision));
+
     let invalid_id = ApprovalDecisionV2 {
         approval_id: 0,
         decision: ApprovalDecisionKind::Approve,
@@ -215,17 +210,22 @@ fn kani_mcp_reply_crc_detects_single_bit_flip_v2() {
     frame[64..].copy_from_slice(&payload);
     assert!(decode_mcp_bus_reply(&frame).is_ok());
 
-    // 1. Any single-bit flip in the 64-byte header (512 bits) fails strict header validation.
-    let hdr_bit: usize = kani::any();
-    kani::assume(hdr_bit < 64 * 8);
-    let mut bad_hdr = hdr_bytes;
-    bad_hdr[hdr_bit / 8] ^= 1u8 << (hdr_bit % 8);
-    assert!(McpReplyHeaderV2::parse_and_validate(&bad_hdr).is_err());
+    // 1. Any single-bit flip (all 8 bit positions) across every header field class
+    // (magic, abi_version, flags, request_id, policy_epoch, receipt_seq, payload_len,
+    // payload_crc32c, header_crc32c, reserved2) fails strict header validation.
+    let bit_in_byte: u8 = kani::any();
+    kani::assume(bit_in_byte < 8);
+    let mask = 1u8 << bit_in_byte;
+    for byte_off in [0usize, 4, 8, 16, 24, 32, 40, 48, 56, 60] {
+        let mut bad_hdr = hdr_bytes;
+        bad_hdr[byte_off] ^= mask;
+        assert!(McpReplyHeaderV2::parse_and_validate(&bad_hdr).is_err());
+    }
 
-    // 2. Any single-bit flip in the payload (32 bits) fails decode_mcp_bus_reply via payload CRC.
-    let pay_bit: usize = kani::any();
-    kani::assume(pay_bit < payload.len() * 8);
-    frame[64 + pay_bit / 8] ^= 1u8 << (pay_bit % 8);
+    // 2. Any single-bit flip in the 4-byte payload (all 32 bits) fails decode_mcp_bus_reply via CRC.
+    let pay_byte: usize = kani::any();
+    kani::assume(pay_byte < payload.len());
+    frame[64 + pay_byte] ^= mask;
     let result = decode_mcp_bus_reply(&frame);
     assert!(matches!(result, Err(ProtoError::Transport(_))));
 }

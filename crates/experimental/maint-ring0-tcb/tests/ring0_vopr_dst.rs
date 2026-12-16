@@ -147,7 +147,10 @@ fn ring0_tcb_vopr_interleaved_state_machine_200_seeds() {
     };
     let ro = PagePerms(RING0_PAGE_PERM_READ);
 
-    for seed in 1u64..=200 {
+    // Native runs execute the full 200-seed VOPR suite; Miri interpreter runs 16 seeds
+    // (1,024 interleaved transitions) to stay well within CI memory/time budgets.
+    const VOPR_SEEDS: u64 = if cfg!(miri) { 16 } else { 200 };
+    for seed in 1u64..=VOPR_SEEDS {
         let mut rng = XorShift64::new(seed);
         let mut cs: CapSpace<16, 16> = CapSpace::new();
         let mut ns: NamespaceTable<8> = NamespaceTable::new(1, 1);

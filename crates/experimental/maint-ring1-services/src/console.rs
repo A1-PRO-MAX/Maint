@@ -196,16 +196,30 @@ fn parse_err(kind: ConsoleParseErrorKind, offset: usize, len: usize) -> ConsoleP
     ConsoleParseError { kind, offset, len }
 }
 
+fn next_ascii_token<'a>(input: &'a str, pos: &mut usize) -> Option<(usize, &'a str)> {
+    let bytes = input.as_bytes();
+    while *pos < bytes.len() && bytes[*pos].is_ascii_whitespace() {
+        *pos += 1;
+    }
+    if *pos >= bytes.len() {
+        return None;
+    }
+    let start = *pos;
+    while *pos < bytes.len() && !bytes[*pos].is_ascii_whitespace() {
+        *pos += 1;
+    }
+    let tok = input.get(start..*pos)?;
+    Some((start, tok))
+}
+
 fn next_flag_val<'a>(
-    tokens: &mut core::str::SplitAsciiWhitespace<'a>,
-    base_ptr: usize,
+    input: &'a str,
+    pos: &mut usize,
     flag: &str,
     f_off: usize,
 ) -> Result<(&'a str, usize), ConsoleParseError> {
-    let val = tokens
-        .next()
+    let (v_off, val) = next_ascii_token(input, pos)
         .ok_or_else(|| parse_err(ConsoleParseErrorKind::MissingFlagValue, f_off, flag.len()))?;
-    let v_off = (val.as_ptr() as usize).saturating_sub(base_ptr);
     if val.len() > MAX_FLAG_VALUE_BYTES {
         return Err(parse_err(
             ConsoleParseErrorKind::LineTooLong,
@@ -226,16 +240,9 @@ pub fn parse_typed_command(input: &str) -> Result<ParsedConsoleCommand, ConsoleP
         ));
     }
     scan_forbidden_chars(input)?;
-    let trimmed = input.trim();
-    if trimmed.is_empty() {
-        return Err(parse_err(ConsoleParseErrorKind::EmptyInput, 0, 0));
-    }
-    let base_ptr = input.as_ptr() as usize;
-    let mut tokens = trimmed.split_ascii_whitespace();
-    let head = tokens
-        .next()
+    let mut pos = 0usize;
+    let (head_offset, head) = next_ascii_token(input, &mut pos)
         .ok_or_else(|| parse_err(ConsoleParseErrorKind::EmptyInput, 0, 0))?;
-    let head_offset = (head.as_ptr() as usize).saturating_sub(base_ptr);
     let &(_, domain_id, operation_id, op_kind) = COMMAND_TABLE
         .iter()
         .find(|&&(name, _, _, _)| name == head)
@@ -255,12 +262,11 @@ pub fn parse_typed_command(input: &str) -> Result<ParsedConsoleCommand, ConsoleP
         device_id: None,
         approval_id: None,
     };
-    while let Some(flag) = tokens.next() {
-        let f_off = (flag.as_ptr() as usize).saturating_sub(base_ptr);
+    while let Some((f_off, flag)) = next_ascii_token(input, &mut pos) {
         match flag {
             "--older-than" => {
                 reject_dup(cmd.older_than_secs.is_some(), f_off, flag.len())?;
-                let (val, v_off) = next_flag_val(&mut tokens, base_ptr, flag, f_off)?;
+                let (val, v_off) = next_flag_val(input, &mut pos, flag, f_off)?;
                 let secs = parse_duration_secs(val).ok_or_else(|| {
                     parse_err(ConsoleParseErrorKind::InvalidDuration, v_off, val.len())
                 })?;
@@ -268,7 +274,7 @@ pub fn parse_typed_command(input: &str) -> Result<ParsedConsoleCommand, ConsoleP
             }
             "--limit" => {
                 reject_dup(cmd.limit_bytes.is_some(), f_off, flag.len())?;
-                let (val, v_off) = next_flag_val(&mut tokens, base_ptr, flag, f_off)?;
+                let (val, v_off) = next_flag_val(input, &mut pos, flag, f_off)?;
                 let bytes = parse_byte_size(val).ok_or_else(|| {
                     parse_err(ConsoleParseErrorKind::InvalidByteSize, v_off, val.len())
                 })?;
@@ -276,7 +282,7 @@ pub fn parse_typed_command(input: &str) -> Result<ParsedConsoleCommand, ConsoleP
             }
             "--device" => {
                 reject_dup(cmd.device_id.is_some(), f_off, flag.len())?;
-                let (val, v_off) = next_flag_val(&mut tokens, base_ptr, flag, f_off)?;
+                let (val, v_off) = next_flag_val(input, &mut pos, flag, f_off)?;
                 let parsed = parse_u64_ascii(val)
                     .and_then(|v| u16::try_from(v).ok())
                     .ok_or_else(|| {
@@ -286,7 +292,7 @@ pub fn parse_typed_command(input: &str) -> Result<ParsedConsoleCommand, ConsoleP
             }
             "--approval-id" => {
                 reject_dup(cmd.approval_id.is_some(), f_off, flag.len())?;
-                let (val, v_off) = next_flag_val(&mut tokens, base_ptr, flag, f_off)?;
+                let (val, v_off) = next_flag_val(input, &mut pos, flag, f_off)?;
                 let parsed = parse_u64_ascii(val).ok_or_else(|| {
                     parse_err(ConsoleParseErrorKind::InvalidInteger, v_off, val.len())
                 })?;
