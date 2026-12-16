@@ -149,15 +149,13 @@ impl StaticPolicyDescV2 {
         out
     }
 
-    /// Seal canonical digest and CRC fields after mutating policy fields.
+    /// Seal canonical digest and CRC fields after mutating policy fields (single pass).
     pub fn seal(&mut self) {
-        let digest = self.compute_policy_sha256();
+        let mut fields = self.encode_fields();
+        let digest = domain_hash(b"RING0_POLICY_V2", &fields[..POLICY_FIELDS_BYTES]);
         self.policy_sha256 = digest;
-        let fields = self.encode_fields();
-        let mut tmp = fields;
-        let _ = write_bytes(&mut tmp, POLICY_FIELDS_BYTES, &digest);
-        let crc = crc32c_abi(&tmp[..POLICY_CRC_OFFSET]);
-        self.crc32c = crc;
+        let _ = write_bytes(&mut fields, POLICY_FIELDS_BYTES, &digest);
+        self.crc32c = crc32c_abi(&fields[..POLICY_CRC_OFFSET]);
     }
 
     /// Canonical policy SHA-256 digest computed over deterministic serialized fields.
@@ -343,6 +341,11 @@ impl StaticPolicyDescV2 {
         if self.ceiling_count == 0 {
             return Err(KernelErrorCode::InvalidPolicy);
         }
+        self.verify_seal()
+    }
+
+    /// Verify canonical SHA-256 digest and CRC32C seal over all serialized policy fields.
+    pub fn verify_seal(&self) -> Result<(), KernelErrorCode> {
         let encoded = self.to_le_bytes();
         if !crate::crypto::ct_eq(
             &encoded[POLICY_FIELDS_BYTES..POLICY_CRC_OFFSET],

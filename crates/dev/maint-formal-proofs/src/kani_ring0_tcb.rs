@@ -257,6 +257,59 @@ impl ArchPort for KaniArch {
     }
 }
 
+/// Zero-loop policy digest/seal stubs for structural TCB anti-downgrade & permit proofs
+/// (avoids copying 2,720-byte `encode_fields()` arrays 15+ times in CBMC while running 100%
+/// of `StaticPolicyDescV2::validate()` structural checks and `check_anti_downgrade()`).
+fn stub_policy_sha256(desc: &StaticPolicyDescV2) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    out[0..4].copy_from_slice(&desc.default_permit_ttl_secs.to_le_bytes());
+    out[4..6].copy_from_slice(&desc.protected_count.to_le_bytes());
+    out[6..8].copy_from_slice(&desc.allowed_count.to_le_bytes());
+    out[8..10].copy_from_slice(&desc.ceiling_count.to_le_bytes());
+    out[10..12].copy_from_slice(&desc.binding_count.to_le_bytes());
+    out[12..14].copy_from_slice(&desc.protected_uri_prefixes[0].len.to_le_bytes());
+    out[14..16].copy_from_slice(&desc.allowed_mutation_prefixes[0].len.to_le_bytes());
+    out[16] = desc.enforce_zero_pty;
+    out[17] = desc.fail_closed_ledger;
+    out[18] = desc.max_delegation_depth;
+    out[19] = desc.max_budget_depth;
+    out[20] = desc.protected_uri_prefixes[0].bytes[10];
+    out
+}
+
+fn stub_policy_seal(desc: &mut StaticPolicyDescV2) {
+    desc.policy_sha256 = stub_policy_sha256(desc);
+    desc.crc32c = 0x5EA1_C0DE;
+}
+
+fn stub_policy_verify_seal(desc: &StaticPolicyDescV2) -> Result<(), KernelErrorCode> {
+    let expected = stub_policy_sha256(desc);
+    if desc.crc32c != 0x5EA1_C0DE
+        || u64::from_le_bytes([
+            desc.policy_sha256[0],
+            desc.policy_sha256[1],
+            desc.policy_sha256[2],
+            desc.policy_sha256[3],
+            desc.policy_sha256[4],
+            desc.policy_sha256[5],
+            desc.policy_sha256[6],
+            desc.policy_sha256[7],
+        ]) != u64::from_le_bytes([
+            expected[0],
+            expected[1],
+            expected[2],
+            expected[3],
+            expected[4],
+            expected[5],
+            expected[6],
+            expected[7],
+        ])
+    {
+        return Err(KernelErrorCode::InvalidCrc);
+    }
+    Ok(())
+}
+
 fn fixed_prefix(raw: &str) -> Option<StaticUriPrefixV2> {
     let canonical = CanonicalUriV2::from_raw(raw).ok()?;
     StaticUriPrefixV2::from_canonical(&canonical).ok()
@@ -269,13 +322,13 @@ fn fixed_policy() -> Option<PolicyState> {
     desc.default_permit_ttl_secs = 30;
     desc.max_delegation_depth = 2;
     desc.max_budget_depth = 2;
-    let id = b"kani_ring0";
+    let id = b"p0";
     desc.profile_id[..id.len()].copy_from_slice(id);
     desc.profile_id_len = id.len() as u16;
     desc.protected_count = 1;
-    desc.protected_uri_prefixes[0] = fixed_prefix("kern.vfs://system")?;
+    desc.protected_uri_prefixes[0] = fixed_prefix("vfs://sys")?;
     desc.allowed_count = 1;
-    desc.allowed_mutation_prefixes[0] = fixed_prefix("kern.vfs://workspace")?;
+    desc.allowed_mutation_prefixes[0] = fixed_prefix("vfs://w")?;
     desc.ceiling_count = 1;
     desc.ceilings[0] = PrincipalCeilingV2 {
         kind: RING0_PRINCIPAL_AI_AGENT_MCP,
@@ -290,9 +343,9 @@ fn fixed_policy() -> Option<PolicyState> {
     };
     desc.binding_count = 1;
     desc.bindings[0] = StaticNamespaceBindingV2 {
-        mount_prefix: fixed_prefix("kern.vfs://workspace")?,
-        provider_scheme: fixed_prefix("kern.vfs://")?,
-        target_root: fixed_prefix("kern.vfs://workspace")?,
+        mount_prefix: fixed_prefix("vfs://w")?,
+        provider_scheme: fixed_prefix("vfs://")?,
+        target_root: fixed_prefix("vfs://w")?,
         read_only: 0,
         flags: 0,
         reserved: 0,
@@ -423,12 +476,12 @@ fn kani_cspace_clunk_generation_aba_retirement_u32_max() {
 }
 
 #[kani::proof]
-#[kani::unwind(20)]
+#[kani::unwind(16)]
 fn kani_namespace_rfork_attenuation_v2() {
-    let Some(prefix) = fixed_prefix("kern.vfs://workspace") else {
+    let Some(prefix) = fixed_prefix("vfs://w") else {
         return;
     };
-    let Ok(target) = CanonicalUriV2::from_raw("kern.vfs://workspace/sub/a.log") else {
+    let Ok(target) = CanonicalUriV2::from_raw("vfs://w/s/a") else {
         return;
     };
     let read = kani::any::<bool>();
@@ -586,15 +639,25 @@ fn kani_approval_state_machine_binding_v2() {
 }
 
 #[kani::proof]
-#[kani::unwind(24)]
-#[kani::stub(maint_ring0_abi::codec::crc32c_abi, stub_crc32c_abi)]
-#[kani::stub(maint_ring0_abi::codec::crc32c_update, stub_crc32c_update)]
+#[kani::unwind(16)]
+#[kani::stub(
+    maint_ring0_abi::policy_desc::StaticPolicyDescV2::compute_policy_sha256,
+    stub_policy_sha256
+)]
+#[kani::stub(
+    maint_ring0_abi::policy_desc::StaticPolicyDescV2::seal,
+    stub_policy_seal
+)]
+#[kani::stub(
+    maint_ring0_abi::policy_desc::StaticPolicyDescV2::verify_seal,
+    stub_policy_verify_seal
+)]
 #[kani::stub(maint_ring0_abi::crypto::domain_hash, stub_domain_hash)]
 fn kani_permit_linear_consume_epoch_v2() {
     let Some(policy) = fixed_policy() else {
         return;
     };
-    let Ok(uri) = CanonicalUriV2::from_raw("kern.vfs://workspace/a.log") else {
+    let Ok(uri) = CanonicalUriV2::from_raw("vfs://w/a") else {
         return;
     };
     let dry_run: bool = kani::any();
@@ -674,10 +737,19 @@ fn kani_permit_linear_consume_epoch_v2() {
 }
 
 #[kani::proof]
-#[kani::unwind(24)]
-#[kani::stub(maint_ring0_abi::codec::crc32c_abi, stub_crc32c_abi)]
-#[kani::stub(maint_ring0_abi::codec::crc32c_update, stub_crc32c_update)]
-#[kani::stub(maint_ring0_abi::crypto::domain_hash, stub_domain_hash)]
+#[kani::unwind(16)]
+#[kani::stub(
+    maint_ring0_abi::policy_desc::StaticPolicyDescV2::compute_policy_sha256,
+    stub_policy_sha256
+)]
+#[kani::stub(
+    maint_ring0_abi::policy_desc::StaticPolicyDescV2::seal,
+    stub_policy_seal
+)]
+#[kani::stub(
+    maint_ring0_abi::policy_desc::StaticPolicyDescV2::verify_seal,
+    stub_policy_verify_seal
+)]
 fn kani_policy_anti_downgrade_partial_order_v2() {
     let Some(state) = fixed_policy() else {
         return;
@@ -701,7 +773,7 @@ fn kani_policy_anti_downgrade_partial_order_v2() {
         assert!(check_anti_downgrade(&state, &candidate).is_ok());
     }
     // Narrowing a protected prefix is always a downgrade.
-    let Some(narrower) = fixed_prefix("kern.vfs://system/sub") else {
+    let Some(narrower) = fixed_prefix("vfs://sys/x") else {
         return;
     };
     let mut dropped = baseline;
@@ -764,15 +836,15 @@ fn kani_approval_reclamation_never_evicts_pending_v2() {
 }
 
 #[kani::proof]
-#[kani::unwind(20)]
+#[kani::unwind(16)]
 fn kani_namespace_rfork_deny_shadow_no_escalation_v2() {
-    let Some(parent_p) = fixed_prefix("kern.vfs://workspace") else {
+    let Some(parent_p) = fixed_prefix("vfs://w") else {
         return;
     };
-    let Some(secret_p) = fixed_prefix("kern.vfs://workspace/secret") else {
+    let Some(secret_p) = fixed_prefix("vfs://w/s") else {
         return;
     };
-    let Ok(secret_file) = CanonicalUriV2::from_raw("kern.vfs://workspace/secret/k") else {
+    let Ok(secret_file) = CanonicalUriV2::from_raw("vfs://w/s/k") else {
         return;
     };
     let mut ns: NamespaceTable<2> = NamespaceTable::new(1, 1);

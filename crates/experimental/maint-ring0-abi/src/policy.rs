@@ -19,45 +19,53 @@ const _: () = {
     assert!(core::mem::align_of::<StaticUriPrefixV2>() == 2);
 };
 
-/// Verify `buf[len..64]` are all zero in 8 word checks (no byte-by-byte loop or `memcmp`).
+/// Verify `buf[len..64]` are all zero via 8 unrolled constant-offset word checks
+/// (zero loops, zero `memcmp`, zero dynamic array indexing).
 #[inline]
 #[must_use]
 pub(crate) fn tail_all_zero_64(buf: &[u8; 64], len: usize) -> bool {
-    let mut chunk = 0usize;
-    while chunk < 8 {
-        let base = chunk * 8;
-        if base >= len {
-            let word = u64::from_ne_bytes([
-                buf[base],
-                buf[base + 1],
-                buf[base + 2],
-                buf[base + 3],
-                buf[base + 4],
-                buf[base + 5],
-                buf[base + 6],
-                buf[base + 7],
-            ]);
-            if word != 0 {
-                return false;
+    macro_rules! check_word {
+        ($base:literal) => {{
+            if $base >= len {
+                let word = u64::from_ne_bytes([
+                    buf[$base],
+                    buf[$base + 1],
+                    buf[$base + 2],
+                    buf[$base + 3],
+                    buf[$base + 4],
+                    buf[$base + 5],
+                    buf[$base + 6],
+                    buf[$base + 7],
+                ]);
+                if word != 0 {
+                    return false;
+                }
+            } else if $base + 8 > len {
+                let skip = len - $base;
+                let word = u64::from_le_bytes([
+                    buf[$base],
+                    buf[$base + 1],
+                    buf[$base + 2],
+                    buf[$base + 3],
+                    buf[$base + 4],
+                    buf[$base + 5],
+                    buf[$base + 6],
+                    buf[$base + 7],
+                ]);
+                if (word >> (skip * 8)) != 0 {
+                    return false;
+                }
             }
-        } else if base + 8 > len {
-            let skip = len - base;
-            let word = u64::from_le_bytes([
-                buf[base],
-                buf[base + 1],
-                buf[base + 2],
-                buf[base + 3],
-                buf[base + 4],
-                buf[base + 5],
-                buf[base + 6],
-                buf[base + 7],
-            ]);
-            if (word >> (skip * 8)) != 0 {
-                return false;
-            }
-        }
-        chunk += 1;
+        }};
     }
+    check_word!(0);
+    check_word!(8);
+    check_word!(16);
+    check_word!(24);
+    check_word!(32);
+    check_word!(40);
+    check_word!(48);
+    check_word!(56);
     true
 }
 
