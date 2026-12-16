@@ -1,0 +1,15 @@
+id: no-std-serdes-in-ring0-wire-proto
+language: Rust
+severity: error
+message: "`maint-ring0-wire-proto` must stay `no_std` + `alloc` with its own strict JSON codec and no serde/std dependencies."
+files:
+  - "crates/experimental/maint-ring0-wire-proto/src/**/*.rs"
+rule:
+  any:
+    - pattern: use std::$$$
+    - pattern: extern crate std;
+    - pattern: std::$$$::$$$
+    - pattern: use serde::$$$
+    - pattern: use serde_json::$$$
+    - pattern: serde_json::$$$
+    - pattern: use serde_derive::$$$

@@ -1,0 +1,383 @@
+//! Single-source canonical URI grammar, validation, hashing, and segment-boundary prefix match.
+//!
+//! Accepted grammar: `scheme://authority[/path]` where `scheme` is 1..=32 chars of
+//! `[a-z0-9._-]`, `authority` is 0..=64 chars of `[a-z0-9._-]`, and `path` uses `/` segments
+//! of `[A-Za-z0-9._-]`. `%`, `\`, `?`, `#`, `@`, control chars, whitespace, and `.`/`..`
+//! segments are rejected. Duplicate slashes and trailing slashes are collapsed canonically.
+
+use crate::codec::write_bytes;
+use crate::constants::{RING0_MAX_AUTHORITY_BYTES, RING0_MAX_SCHEME_BYTES, RING0_MAX_URI_BYTES};
+use crate::crypto::domain_hash;
+use crate::error::KernelErrorCode;
+
+/// Maximum canonical URI length in bytes.
+pub const MAX_CANONICAL_URI_BYTES: usize = RING0_MAX_URI_BYTES;
+
+/// Fixed-capacity canonical URI (ASCII, lower-case scheme).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CanonicalUriV2 {
+    len: u16,
+    bytes: [u8; MAX_CANONICAL_URI_BYTES],
+}
+
+impl CanonicalUriV2 {
+    /// Canonicalize raw URI bytes (must be valid UTF-8 input supplied as `&str`).
+    pub fn from_raw(raw: &str) -> Result<Self, KernelErrorCode> {
+        let raw = raw.trim();
+        if raw.is_empty() {
+            return Err(KernelErrorCode::InvalidUri);
+        }
+        if raw.len() > MAX_CANONICAL_URI_BYTES {
+            return Err(KernelErrorCode::UriTooLong);
+        }
+        if !raw.is_ascii() {
+            return Err(KernelErrorCode::InvalidUri);
+        }
+        let Some(sep) = raw.find("://") else {
+            return Err(KernelErrorCode::InvalidUri);
+        };
+        let scheme_raw = &raw[..sep];
+        if scheme_raw.is_empty() || scheme_raw.len() > RING0_MAX_SCHEME_BYTES {
+            return Err(KernelErrorCode::InvalidUri);
+        }
+        let mut out = [0u8; MAX_CANONICAL_URI_BYTES];
+        let mut pos = 0usize;
+        for b in scheme_raw.bytes() {
+            if !is_scheme_char(b) {
+                return Err(KernelErrorCode::InvalidUri);
+            }
+            out[pos] = b.to_ascii_lowercase();
+            pos += 1;
+        }
+        for b in b"://" {
+            out[pos] = *b;
+            pos += 1;
+        }
+        let rest = &raw[sep + 3..];
+        // Split authority from path at first '/'.
+        let (authority, path_part) = match rest.find('/') {
+            Some(i) => (&rest[..i], &rest[i..]),
+            None => (rest, ""),
+        };
+        if authority.len() > RING0_MAX_AUTHORITY_BYTES {
+            return Err(KernelErrorCode::InvalidUri);
+        }
+        for b in authority.bytes() {
+            if !is_authority_char(b) {
+                return Err(KernelErrorCode::InvalidUri);
+            }
+            if pos >= MAX_CANONICAL_URI_BYTES {
+                return Err(KernelErrorCode::UriTooLong);
+            }
+            out[pos] = b;
+            pos += 1;
+        }
+        // Single-pass path canonicalization: collapses repeated '/', rejects '.'/'..'/bad chars,
+        // strips trailing '/', and writes directly into `out` with zero segment-offset array
+        // (-512 B Ring 0 stack vs 2-pass buffer).
+        let path_bytes = path_part.as_bytes();
+        let mut seg_count = 0usize;
+        let mut i = 0usize;
+        while i < path_bytes.len() {
+            while i < path_bytes.len() && path_bytes[i] == b'/' {
+                i += 1;
+            }
+            if i >= path_bytes.len() {
+                break;
+            }
+            let seg_start = i;
+            while i < path_bytes.len() && path_bytes[i] != b'/' {
+                if !is_uri_ident_char(path_bytes[i]) {
+                    return Err(KernelErrorCode::InvalidUri);
+                }
+                i += 1;
+            }
+            let seg = &path_bytes[seg_start..i];
+            if seg == b"." || seg == b".." {
+                return Err(KernelErrorCode::InvalidUri);
+            }
+            if seg_count >= 64 {
+                return Err(KernelErrorCode::UriTooLong);
+            }
+            seg_count += 1;
+            let need = 1usize.saturating_add(seg.len());
+            if pos.saturating_add(need) > MAX_CANONICAL_URI_BYTES {
+                return Err(KernelErrorCode::UriTooLong);
+            }
+            out[pos] = b'/';
+            pos += 1;
+            out[pos..pos + seg.len()].copy_from_slice(seg);
+            pos += seg.len();
+        }
+        if pos == 0 || pos > MAX_CANONICAL_URI_BYTES {
+            return Err(KernelErrorCode::UriTooLong);
+        }
+        let Ok(len) = u16::try_from(pos) else {
+            return Err(KernelErrorCode::UriTooLong);
+        };
+        Ok(Self { len, bytes: out })
+    }
+
+    /// Construct from raw canonical bytes already produced by `from_raw` (strict single-pass
+    /// validation without double-copying or temporary segment tables).
+    pub fn from_canonical_bytes(raw: &[u8]) -> Result<Self, KernelErrorCode> {
+        if raw.is_empty() {
+            return Err(KernelErrorCode::InvalidUri);
+        }
+        if raw.len() > MAX_CANONICAL_URI_BYTES {
+            return Err(KernelErrorCode::UriTooLong);
+        }
+        // Locate "://" while validating lowercase canonical scheme bytes in one pass.
+        let mut pos = 0usize;
+        while pos < raw.len() && raw[pos] != b':' {
+            let b = raw[pos];
+            if !is_lower_uri_char(b) {
+                return Err(KernelErrorCode::InvalidUri);
+            }
+            pos += 1;
+            if pos > RING0_MAX_SCHEME_BYTES {
+                return Err(KernelErrorCode::InvalidUri);
+            }
+        }
+        if pos == 0
+            || pos + 3 > raw.len()
+            || raw[pos] != b':'
+            || raw[pos + 1] != b'/'
+            || raw[pos + 2] != b'/'
+        {
+            return Err(KernelErrorCode::InvalidUri);
+        }
+        pos += 3;
+        // Validate authority up to first '/' or end.
+        let auth_start = pos;
+        while pos < raw.len() && raw[pos] != b'/' {
+            if !is_uri_ident_char(raw[pos]) {
+                return Err(KernelErrorCode::InvalidUri);
+            }
+            pos += 1;
+            if pos - auth_start > RING0_MAX_AUTHORITY_BYTES {
+                return Err(KernelErrorCode::InvalidUri);
+            }
+        }
+        // Validate canonical path segments: each '/' must start a non-empty valid non-dot segment.
+        let mut seg_count = 0usize;
+        while pos < raw.len() {
+            if raw[pos] != b'/' {
+                return Err(KernelErrorCode::InvalidUri);
+            }
+            pos += 1;
+            let seg_start = pos;
+            while pos < raw.len() && raw[pos] != b'/' {
+                if !is_uri_ident_char(raw[pos]) {
+                    return Err(KernelErrorCode::InvalidUri);
+                }
+                pos += 1;
+            }
+            let seg = &raw[seg_start..pos];
+            if seg.is_empty() || seg == b"." || seg == b".." {
+                return Err(KernelErrorCode::InvalidUri);
+            }
+            if seg_count >= 64 {
+                return Err(KernelErrorCode::UriTooLong);
+            }
+            seg_count += 1;
+        }
+        let mut bytes = [0u8; MAX_CANONICAL_URI_BYTES];
+        bytes[..raw.len()].copy_from_slice(raw);
+        let Ok(len) = u16::try_from(raw.len()) else {
+            return Err(KernelErrorCode::UriTooLong);
+        };
+        Ok(Self { len, bytes })
+    }
+
+    /// Borrow canonical bytes.
+    #[must_use]
+    pub fn as_bytes(&self) -> &[u8] {
+        let len = usize::from(self.len).min(self.bytes.len());
+        match self.bytes.get(..len) {
+            Some(s) => s,
+            None => &[],
+        }
+    }
+
+    /// Borrow canonical URI string.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        core::str::from_utf8(self.as_bytes()).unwrap_or("")
+    }
+
+    /// Canonical byte length.
+    #[must_use]
+    pub const fn len(&self) -> usize {
+        self.len as usize
+    }
+
+    /// True if empty (never true for validated values).
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// Domain-separated SHA-256 of the canonical URI.
+    #[must_use]
+    pub fn sha256(&self) -> [u8; 32] {
+        domain_hash(b"RING0_URI_V2", self.as_bytes())
+    }
+
+    /// Copy canonical bytes into a fixed buffer; returns `BufferTooSmall` if too short.
+    pub fn copy_to(&self, dst: &mut [u8]) -> Result<usize, KernelErrorCode> {
+        let bytes = self.as_bytes();
+        if dst.len() < bytes.len() {
+            return Err(KernelErrorCode::BufferTooSmall);
+        }
+        if !write_bytes(dst, 0, bytes) {
+            return Err(KernelErrorCode::BufferTooSmall);
+        }
+        Ok(bytes.len())
+    }
+}
+
+/// Segment-boundary prefix match: `uri == prefix`, or `prefix` is scheme-only (`scheme://`),
+/// or the byte immediately after `prefix` in `uri` is `/`.
+#[must_use]
+pub fn uri_matches_prefix(uri: &CanonicalUriV2, prefix: &CanonicalUriV2) -> bool {
+    let u = uri.as_bytes();
+    let p = prefix.as_bytes();
+    if p.len() > u.len() {
+        return false;
+    }
+    let Some(u_head) = u.get(..p.len()) else {
+        return false;
+    };
+    if u_head != p {
+        return false;
+    }
+    if p.len() == u.len() {
+        return true;
+    }
+    if p.ends_with(b"://") {
+        return true;
+    }
+    matches!(u.get(p.len()), Some(b'/'))
+}
+
+/// Check whether `prefix` covers `candidate` (equal or ancestor segment prefix).
+#[must_use]
+pub fn prefix_covers(prefix: &CanonicalUriV2, candidate: &CanonicalUriV2) -> bool {
+    uri_matches_prefix(candidate, prefix)
+}
+
+/// Rewrite a canonical URI mapped under a mount binding to the provider domain scheme.
+///
+/// `provider_scheme` is a canonical scheme-only URI (`"kern.vfs://"`), `target_root` is
+/// either an empty prefix or canonical URI (`"root"` under provider scheme); the tail of
+/// `uri` after `mount_prefix` is appended segment-wise.
+pub fn rewrite_uri_for_binding(
+    uri: &CanonicalUriV2,
+    mount_prefix: &CanonicalUriV2,
+    provider_scheme: &CanonicalUriV2,
+    target_root: &CanonicalUriV2,
+) -> Result<CanonicalUriV2, KernelErrorCode> {
+    if !uri_matches_prefix(uri, mount_prefix) {
+        return Err(KernelErrorCode::InvalidUri);
+    }
+    let prov = provider_scheme.as_str();
+    if !prov.ends_with("://") {
+        return Err(KernelErrorCode::InvalidUri);
+    }
+    let mount = mount_prefix.as_str();
+    let uri_str = uri.as_str();
+    let tail = uri_str.strip_prefix(mount).unwrap_or("");
+    let tail_disp = if tail.is_empty() {
+        ""
+    } else if let Some(t) = tail.strip_prefix('/') {
+        t
+    } else {
+        // scheme-only mount prefix: tail starts directly with authority/path
+        tail
+    };
+    let mut composed = [0u8; 512];
+    let mut len = 0usize;
+    for b in prov.bytes() {
+        if len >= composed.len() {
+            return Err(KernelErrorCode::UriTooLong);
+        }
+        composed[len] = b;
+        len += 1;
+    }
+    // If target_root is supplied and not just the scheme, append its non-scheme part.
+    let root_str = target_root.as_str();
+    if !root_str.is_empty() {
+        let root_rest = root_str
+            .strip_prefix(prov)
+            .map_or(root_str, |r| r)
+            .trim_matches('/');
+        if !root_rest.is_empty() {
+            for b in root_rest.bytes() {
+                if len >= composed.len() {
+                    return Err(KernelErrorCode::UriTooLong);
+                }
+                composed[len] = b;
+                len += 1;
+            }
+        }
+    }
+    if !tail_disp.is_empty() {
+        let ends_with_delim = composed
+            .get(..len)
+            .is_some_and(|s| s.ends_with(b"://") || s.ends_with(b"/"));
+        if !tail_disp.starts_with('/') && !ends_with_delim && len > 0 {
+            if len >= composed.len() {
+                return Err(KernelErrorCode::UriTooLong);
+            }
+            composed[len] = b'/';
+            len += 1;
+        }
+        for b in tail_disp.bytes() {
+            if len >= composed.len() {
+                return Err(KernelErrorCode::UriTooLong);
+            }
+            composed[len] = b;
+            len += 1;
+        }
+    }
+    let composed_str =
+        core::str::from_utf8(&composed[..len]).map_err(|_| KernelErrorCode::InvalidUri)?;
+    CanonicalUriV2::from_raw(composed_str)
+}
+
+const fn build_uri_lut() -> [u8; 128] {
+    let mut lut = [0u8; 128];
+    let mut i = 0usize;
+    while i < 128 {
+        let b = i as u8;
+        let lower_ident =
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-');
+        let any_ident = lower_ident || b.is_ascii_uppercase();
+        lut[i] = (any_ident as u8) | ((lower_ident as u8) << 1);
+        i += 1;
+    }
+    lut
+}
+
+const URI_CHAR_LUT: [u8; 128] = build_uri_lut();
+
+#[inline(always)]
+fn is_uri_ident_char(b: u8) -> bool {
+    b < 128 && (URI_CHAR_LUT[b as usize] & 1) != 0
+}
+
+#[inline(always)]
+fn is_lower_uri_char(b: u8) -> bool {
+    b < 128 && (URI_CHAR_LUT[b as usize] & 2) != 0
+}
+
+#[inline(always)]
+fn is_scheme_char(b: u8) -> bool {
+    is_uri_ident_char(b)
+}
+
+#[inline(always)]
+fn is_authority_char(b: u8) -> bool {
+    is_uri_ident_char(b)
+}

@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
-description = "Zero-dependency bare-metal #![no_std], #![forbid(unsafe_code)] #[repr(C)] kernel docking ABI for future native Rust OS kernels (boot info, dual-cache-line SHM ring, OCap capability table slots, zero-copy page grants, and NVMe ZNS/FDP zone hints)"
+description = "Zero-dependency bare-metal #![no_std], #![forbid(unsafe_code)] strict ABI v2 for future native Rust kernels (canonical descriptors, CRC32C, SHA-256, canonical URI, ArchPort, Ring0ClientPort, MCP Bus v2, SHM Ring v2)"
 
 [lib]
 bench = false

@@ -1,0 +1,362 @@
+//! Zero-allocation static policy descriptor (StaticPolicyDescV2).
+
+use crate::codec::{crc32c_abi, read_u16_le, read_u32_le, read_u64_le, write_bytes};
+use crate::constants::{
+    RING0_ABI_VERSION, RING0_MAX_BUDGET_DEPTH, RING0_MAX_DELEGATION_DEPTH,
+    RING0_MAX_POLICY_BINDINGS, RING0_MAX_POLICY_CEILINGS, RING0_MAX_POLICY_PREFIXES,
+    RING0_POLICY_DESC_MAGIC, RING0_POLICY_ID_BYTES, RING0_POLICY_SCHEMA_VERSION,
+};
+use crate::crypto::domain_hash;
+use crate::error::KernelErrorCode;
+use crate::policy::{PrincipalCeilingV2, StaticNamespaceBindingV2, StaticUriPrefixV2};
+
+/// Serialized size of [`StaticPolicyDescV2`].
+pub const RING0_POLICY_DESC_BYTES: usize = 2720;
+const POLICY_FIELDS_BYTES: usize = 2684;
+const POLICY_CRC_OFFSET: usize = 2716;
+/// Complete zero-allocation static governance policy descriptor.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StaticPolicyDescV2 {
+    pub magic: u32,
+    pub abi_version: u16,
+    pub enforce_zero_pty: u8,
+    pub fail_closed_ledger: u8,
+    pub schema_version: u32,
+    pub default_permit_ttl_secs: u32,
+    pub max_delegation_depth: u8,
+    pub max_budget_depth: u8,
+    pub reserved0: u16,
+    pub protected_count: u16,
+    pub allowed_count: u16,
+    pub binding_count: u16,
+    pub ceiling_count: u16,
+    pub profile_id_len: u16,
+    pub reserved1: u16,
+    pub profile_id: [u8; RING0_POLICY_ID_BYTES],
+    pub protected_uri_prefixes: [StaticUriPrefixV2; RING0_MAX_POLICY_PREFIXES],
+    pub allowed_mutation_prefixes: [StaticUriPrefixV2; RING0_MAX_POLICY_PREFIXES],
+    pub ceilings: [PrincipalCeilingV2; RING0_MAX_POLICY_CEILINGS],
+    pub bindings: [StaticNamespaceBindingV2; RING0_MAX_POLICY_BINDINGS],
+    pub policy_sha256: [u8; 32],
+    pub crc32c: u32,
+}
+
+const _: () = {
+    assert!(core::mem::size_of::<StaticPolicyDescV2>() == RING0_POLICY_DESC_BYTES);
+    assert!(core::mem::align_of::<StaticPolicyDescV2>() == 8);
+    assert!(core::mem::offset_of!(StaticPolicyDescV2, protected_uri_prefixes) == 96);
+    assert!(core::mem::offset_of!(StaticPolicyDescV2, ceilings) == 1152);
+    assert!(core::mem::offset_of!(StaticPolicyDescV2, bindings) == 1472);
+    assert!(core::mem::offset_of!(StaticPolicyDescV2, policy_sha256) == POLICY_FIELDS_BYTES);
+    assert!(core::mem::offset_of!(StaticPolicyDescV2, crc32c) == POLICY_CRC_OFFSET);
+};
+
+impl StaticPolicyDescV2 {
+    #[must_use]
+    pub const fn zeroed() -> Self {
+        Self {
+            magic: RING0_POLICY_DESC_MAGIC,
+            abi_version: RING0_ABI_VERSION,
+            enforce_zero_pty: 1,
+            fail_closed_ledger: 1,
+            schema_version: RING0_POLICY_SCHEMA_VERSION,
+            default_permit_ttl_secs: 60,
+            max_delegation_depth: RING0_MAX_DELEGATION_DEPTH,
+            max_budget_depth: RING0_MAX_BUDGET_DEPTH,
+            reserved0: 0,
+            protected_count: 0,
+            allowed_count: 0,
+            binding_count: 0,
+            ceiling_count: 0,
+            profile_id_len: 0,
+            reserved1: 0,
+            profile_id: [0u8; RING0_POLICY_ID_BYTES],
+            protected_uri_prefixes: [StaticUriPrefixV2::empty(); RING0_MAX_POLICY_PREFIXES],
+            allowed_mutation_prefixes: [StaticUriPrefixV2::empty(); RING0_MAX_POLICY_PREFIXES],
+            ceilings: [PrincipalCeilingV2::zeroed(); RING0_MAX_POLICY_CEILINGS],
+            bindings: [StaticNamespaceBindingV2::zeroed(); RING0_MAX_POLICY_BINDINGS],
+            policy_sha256: [0u8; 32],
+            crc32c: 0,
+        }
+    }
+
+    fn encode_fields(&self) -> [u8; RING0_POLICY_DESC_BYTES] {
+        let mut out = [0u8; RING0_POLICY_DESC_BYTES];
+        let _ = write_bytes(&mut out, 0, &self.magic.to_le_bytes());
+        let _ = write_bytes(&mut out, 4, &self.abi_version.to_le_bytes());
+        let _ = write_bytes(
+            &mut out,
+            6,
+            &[self.enforce_zero_pty, self.fail_closed_ledger],
+        );
+        let _ = write_bytes(&mut out, 8, &self.schema_version.to_le_bytes());
+        let _ = write_bytes(&mut out, 12, &self.default_permit_ttl_secs.to_le_bytes());
+        let _ = write_bytes(
+            &mut out,
+            16,
+            &[self.max_delegation_depth, self.max_budget_depth],
+        );
+        let _ = write_bytes(&mut out, 18, &self.reserved0.to_le_bytes());
+        let _ = write_bytes(&mut out, 20, &self.protected_count.to_le_bytes());
+        let _ = write_bytes(&mut out, 22, &self.allowed_count.to_le_bytes());
+        let _ = write_bytes(&mut out, 24, &self.binding_count.to_le_bytes());
+        let _ = write_bytes(&mut out, 26, &self.ceiling_count.to_le_bytes());
+        let _ = write_bytes(&mut out, 28, &self.profile_id_len.to_le_bytes());
+        let _ = write_bytes(&mut out, 30, &self.reserved1.to_le_bytes());
+        let _ = write_bytes(&mut out, 32, &self.profile_id);
+        let mut pos = 96usize;
+        for p in &self.protected_uri_prefixes {
+            let _ = write_bytes(&mut out, pos, &p.len.to_le_bytes());
+            let _ = write_bytes(&mut out, pos + 2, &p.bytes);
+            pos += 66;
+        }
+        for p in &self.allowed_mutation_prefixes {
+            let _ = write_bytes(&mut out, pos, &p.len.to_le_bytes());
+            let _ = write_bytes(&mut out, pos + 2, &p.bytes);
+            pos += 66;
+        }
+        for c in &self.ceilings {
+            let _ = write_bytes(
+                &mut out,
+                pos,
+                &[
+                    c.kind,
+                    c.max_tier,
+                    c.require_elicitation_for_t2,
+                    c.allow_subprocesses,
+                ],
+            );
+            let _ = write_bytes(&mut out, pos + 8, &c.max_targets.to_le_bytes());
+            let _ = write_bytes(&mut out, pos + 16, &c.max_bytes.to_le_bytes());
+            let _ = write_bytes(&mut out, pos + 24, &c.max_deletes.to_le_bytes());
+            let _ = write_bytes(&mut out, pos + 32, &c.max_subprocesses.to_le_bytes());
+            let _ = write_bytes(&mut out, pos + 36, &c.reserved.to_le_bytes());
+            pos += 40;
+        }
+        for b in &self.bindings {
+            for p in [&b.mount_prefix, &b.provider_scheme, &b.target_root] {
+                let _ = write_bytes(&mut out, pos, &p.len.to_le_bytes());
+                let _ = write_bytes(&mut out, pos + 2, &p.bytes);
+                pos += 66;
+            }
+            let _ = write_bytes(&mut out, pos, &[b.read_only, b.flags]);
+            let _ = write_bytes(&mut out, pos + 2, &b.reserved.to_le_bytes());
+            pos += 4;
+        }
+        out
+    }
+
+    /// Seal canonical digest and CRC fields after mutating policy fields.
+    pub fn seal(&mut self) {
+        let digest = self.compute_policy_sha256();
+        self.policy_sha256 = digest;
+        let fields = self.encode_fields();
+        let mut tmp = fields;
+        let _ = write_bytes(&mut tmp, POLICY_FIELDS_BYTES, &digest);
+        let crc = crc32c_abi(&tmp[..POLICY_CRC_OFFSET]);
+        self.crc32c = crc;
+    }
+
+    /// Canonical policy SHA-256 digest computed over deterministic serialized fields.
+    #[must_use]
+    pub fn compute_policy_sha256(&self) -> [u8; 32] {
+        let fields = self.encode_fields();
+        domain_hash(b"RING0_POLICY_V2", &fields[..POLICY_FIELDS_BYTES])
+    }
+
+    /// Encode to little-endian bytes (fields + canonical digest + CRC32C).
+    #[must_use]
+    pub fn to_le_bytes(&self) -> [u8; RING0_POLICY_DESC_BYTES] {
+        let mut out = self.encode_fields();
+        let digest = domain_hash(b"RING0_POLICY_V2", &out[..POLICY_FIELDS_BYTES]);
+        let _ = write_bytes(&mut out, POLICY_FIELDS_BYTES, &digest);
+        let crc = crc32c_abi(&out[..POLICY_CRC_OFFSET]);
+        let _ = write_bytes(&mut out, POLICY_CRC_OFFSET, &crc.to_le_bytes());
+        out
+    }
+
+    /// Decode from bytes without trusting stored digest/CRC until [`Self::validate`].
+    #[must_use]
+    pub fn from_le_bytes(buf: &[u8]) -> Self {
+        let mut profile_id = [0u8; RING0_POLICY_ID_BYTES];
+        let _ = write_bytes(&mut profile_id, 0, &buf[32..96]);
+        let mut protected = [StaticUriPrefixV2::empty(); RING0_MAX_POLICY_PREFIXES];
+        let mut allowed = [StaticUriPrefixV2::empty(); RING0_MAX_POLICY_PREFIXES];
+        let mut ceilings = [PrincipalCeilingV2::zeroed(); RING0_MAX_POLICY_CEILINGS];
+        let mut bindings = [StaticNamespaceBindingV2::zeroed(); RING0_MAX_POLICY_BINDINGS];
+        let mut pos = 96usize;
+        for slot in &mut protected {
+            slot.len = read_u16_le(buf, pos);
+            let _ = write_bytes(&mut slot.bytes, 0, &buf[pos + 2..pos + 66]);
+            pos += 66;
+        }
+        for slot in &mut allowed {
+            slot.len = read_u16_le(buf, pos);
+            let _ = write_bytes(&mut slot.bytes, 0, &buf[pos + 2..pos + 66]);
+            pos += 66;
+        }
+        for slot in &mut ceilings {
+            slot.kind = *buf.get(pos).unwrap_or(&0);
+            slot.max_tier = *buf.get(pos + 1).unwrap_or(&0);
+            slot.require_elicitation_for_t2 = *buf.get(pos + 2).unwrap_or(&0);
+            slot.allow_subprocesses = *buf.get(pos + 3).unwrap_or(&0);
+            slot.max_targets = read_u64_le(buf, pos + 8);
+            slot.max_bytes = read_u64_le(buf, pos + 16);
+            slot.max_deletes = read_u64_le(buf, pos + 24);
+            slot.max_subprocesses = read_u32_le(buf, pos + 32);
+            slot.reserved = read_u32_le(buf, pos + 36);
+            pos += 40;
+        }
+        for slot in &mut bindings {
+            for target in [
+                &mut slot.mount_prefix,
+                &mut slot.provider_scheme,
+                &mut slot.target_root,
+            ] {
+                target.len = read_u16_le(buf, pos);
+                let _ = write_bytes(&mut target.bytes, 0, &buf[pos + 2..pos + 66]);
+                pos += 66;
+            }
+            slot.read_only = *buf.get(pos).unwrap_or(&0);
+            slot.flags = *buf.get(pos + 1).unwrap_or(&0);
+            slot.reserved = read_u16_le(buf, pos + 2);
+            pos += 4;
+        }
+        let mut policy_sha256 = [0u8; 32];
+        let _ = write_bytes(
+            &mut policy_sha256,
+            0,
+            &buf[POLICY_FIELDS_BYTES..POLICY_CRC_OFFSET],
+        );
+        Self {
+            magic: read_u32_le(buf, 0),
+            abi_version: read_u16_le(buf, 4),
+            enforce_zero_pty: *buf.get(6).unwrap_or(&0),
+            fail_closed_ledger: *buf.get(7).unwrap_or(&0),
+            schema_version: read_u32_le(buf, 8),
+            default_permit_ttl_secs: read_u32_le(buf, 12),
+            max_delegation_depth: *buf.get(16).unwrap_or(&0),
+            max_budget_depth: *buf.get(17).unwrap_or(&0),
+            reserved0: read_u16_le(buf, 18),
+            protected_count: read_u16_le(buf, 20),
+            allowed_count: read_u16_le(buf, 22),
+            binding_count: read_u16_le(buf, 24),
+            ceiling_count: read_u16_le(buf, 26),
+            profile_id_len: read_u16_le(buf, 28),
+            reserved1: read_u16_le(buf, 30),
+            profile_id,
+            protected_uri_prefixes: protected,
+            allowed_mutation_prefixes: allowed,
+            ceilings,
+            bindings,
+            policy_sha256,
+            crc32c: read_u32_le(buf, POLICY_CRC_OFFSET),
+        }
+    }
+
+    /// Validate structural invariants, digest, and CRC.
+    pub fn validate(&self) -> Result<(), KernelErrorCode> {
+        if self.magic != RING0_POLICY_DESC_MAGIC {
+            return Err(KernelErrorCode::InvalidMagic);
+        }
+        if self.abi_version != RING0_ABI_VERSION {
+            return Err(KernelErrorCode::UnsupportedVersion);
+        }
+        if self.enforce_zero_pty != 1 || self.fail_closed_ledger != 1 {
+            return Err(KernelErrorCode::InvalidPolicy);
+        }
+        if self.schema_version != RING0_POLICY_SCHEMA_VERSION {
+            return Err(KernelErrorCode::InvalidPolicy);
+        }
+        if self.default_permit_ttl_secs == 0
+            || self.max_delegation_depth > RING0_MAX_DELEGATION_DEPTH
+            || self.max_budget_depth > RING0_MAX_BUDGET_DEPTH
+        {
+            return Err(KernelErrorCode::InvalidPolicy);
+        }
+        if usize::from(self.protected_count) > RING0_MAX_POLICY_PREFIXES
+            || usize::from(self.allowed_count) > RING0_MAX_POLICY_PREFIXES
+            || usize::from(self.ceiling_count) > RING0_MAX_POLICY_CEILINGS
+            || usize::from(self.binding_count) > RING0_MAX_POLICY_BINDINGS
+        {
+            return Err(KernelErrorCode::InvalidPolicy);
+        }
+        let pid_len = usize::from(self.profile_id_len);
+        if pid_len == 0 || pid_len > RING0_POLICY_ID_BYTES {
+            return Err(KernelErrorCode::InvalidPolicy);
+        }
+        let pid = self
+            .profile_id
+            .get(..pid_len)
+            .ok_or(KernelErrorCode::InvalidPolicy)?;
+        if !pid
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+        {
+            return Err(KernelErrorCode::InvalidPolicy);
+        }
+        if self
+            .profile_id
+            .get(pid_len..)
+            .unwrap_or(&[])
+            .iter()
+            .any(|b| *b != 0)
+        {
+            return Err(KernelErrorCode::ReservedNonZero);
+        }
+        if self.reserved0 != 0 || self.reserved1 != 0 {
+            return Err(KernelErrorCode::ReservedNonZero);
+        }
+        for (i, p) in self.protected_uri_prefixes.iter().enumerate() {
+            if i < usize::from(self.protected_count) {
+                p.validate()?;
+            } else if !p.is_empty() {
+                return Err(KernelErrorCode::ReservedNonZero);
+            }
+        }
+        for (i, p) in self.allowed_mutation_prefixes.iter().enumerate() {
+            if i < usize::from(self.allowed_count) {
+                p.validate()?;
+            } else if !p.is_empty() {
+                return Err(KernelErrorCode::ReservedNonZero);
+            }
+        }
+        for (i, c) in self.ceilings.iter().enumerate() {
+            if i < usize::from(self.ceiling_count) {
+                c.validate()?;
+                for prev in self.ceilings.iter().take(i) {
+                    if prev.kind == c.kind {
+                        return Err(KernelErrorCode::InvalidPolicy);
+                    }
+                }
+            } else if *c != PrincipalCeilingV2::zeroed() {
+                return Err(KernelErrorCode::ReservedNonZero);
+            }
+        }
+        for (i, b) in self.bindings.iter().enumerate() {
+            if i < usize::from(self.binding_count) {
+                b.validate()?;
+            } else if *b != StaticNamespaceBindingV2::zeroed() {
+                return Err(KernelErrorCode::ReservedNonZero);
+            }
+        }
+        if self.protected_count == 0 {
+            return Err(KernelErrorCode::InvalidPolicy);
+        }
+        if self.ceiling_count == 0 {
+            return Err(KernelErrorCode::InvalidPolicy);
+        }
+        let encoded = self.to_le_bytes();
+        if !crate::crypto::ct_eq(
+            &encoded[POLICY_FIELDS_BYTES..POLICY_CRC_OFFSET],
+            &self.policy_sha256,
+        ) {
+            return Err(KernelErrorCode::InvalidCrc);
+        }
+        if read_u32_le(&encoded, POLICY_CRC_OFFSET) != self.crc32c {
+            return Err(KernelErrorCode::InvalidCrc);
+        }
+        Ok(())
+    }
+}

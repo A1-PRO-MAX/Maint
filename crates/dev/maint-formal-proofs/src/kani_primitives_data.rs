@@ -15,6 +15,7 @@ use maint_primitives::bounds::{
 use maint_primitives::radix_rules::{CidrPrefix, PortRangeSet};
 
 #[kani::proof]
+#[kani::unwind(8)]
 fn kani_cidr_prefix_contains_no_shift_overflow_and_reflexive() {
     let a_net: u32 = kani::any();
     let b_net: u32 = kani::any();
@@ -69,6 +70,7 @@ fn kani_cidr_prefix_contains_no_shift_overflow_and_reflexive() {
 }
 
 #[kani::proof]
+#[kani::unwind(8)]
 fn kani_bounded_primitives_clamp_and_try_new_iff() {
     let v32: u32 = kani::any();
     let c32 = BoundedU32::<10, 200>::new_clamped(v32).get();
@@ -99,6 +101,7 @@ fn kani_bounded_primitives_clamp_and_try_new_iff() {
 }
 
 #[kani::proof]
+#[kani::unwind(8)]
 fn kani_opt_f32_roundtrip_and_nan_sentinel() {
     assert!(std::mem::size_of::<OptF32>() == 4);
     assert!(OptF32::NONE.is_none());
@@ -119,6 +122,7 @@ fn kani_opt_f32_roundtrip_and_nan_sentinel() {
 }
 
 #[kani::proof]
+#[kani::unwind(16)]
 fn kani_port_range_set_monotonic_and_covers_reflexive() {
     let lo: u16 = kani::any();
     let hi: u16 = kani::any();
@@ -145,6 +149,7 @@ fn kani_port_range_set_monotonic_and_covers_reflexive() {
 }
 
 #[kani::proof]
+#[kani::unwind(8)]
 fn proof_circuit_breaker_transition_invariants() {
     let policy = CircuitBreakerPolicyCfg {
         enabled: true,
@@ -168,6 +173,7 @@ fn proof_circuit_breaker_transition_invariants() {
 }
 
 #[kani::proof]
+#[kani::unwind(8)]
 fn proof_utc_civil_calendar_roundtrip() {
     // Prove Gregorian civil-calendar bijection across a full 4-year leap cycle (1970..1974)
     // and the 400-year leap century (2000-01-01..2000-12-31), plus 24h intra-day roundtrip on 2024-02-29.
@@ -208,6 +214,7 @@ fn proof_log_storm_guard_bounded_slots() {
 }
 
 #[kani::proof]
+#[kani::unwind(8)]
 fn proof_declarative_compare_op_determinism() {
     let a: i32 = kani::any();
     let b: i32 = kani::any();
@@ -276,6 +283,7 @@ fn kani_framed_record_roundtrip_and_partition_conservation() {
 }
 
 #[kani::proof]
+#[kani::unwind(16)]
 fn kani_upcaster_chain_strict_monotonic_and_bounded_hops() {
     let cur: u32 = kani::any();
     let next: u32 = kani::any();
@@ -491,6 +499,7 @@ fn kani_german_string16_inline_and_prefix_eq() {
 
 /// Proof #52: `CachePadded<u64>` and `ShmRingHeaderV1` enforce >= 64B cache-line isolation (zero false sharing).
 #[kani::proof]
+#[kani::unwind(8)]
 fn kani_cache_padded_alignment_no_false_sharing() {
     use maint_primitives::{CACHE_LINE_BYTES_X86_RISCV, CachePadded};
     use maint_ring0_abi::{ShmRingConsumerLineV1, ShmRingHeaderV1, ShmRingProducerLineV1};

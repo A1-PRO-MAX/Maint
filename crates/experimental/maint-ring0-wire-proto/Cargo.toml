@@ -1,0 +1,18 @@
+[package]
+name = "maint-ring0-wire-proto"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Bare-metal #![no_std]+alloc Ring0 wire protocol: strict bounded JSON, JSON-RPC 2.0, MCP 2026-07-28/2025-11-25 frames, canonical payload/policy/approval conversion (zero std/serde_json/unsafe)"
+
+[lib]
+bench = false
+
+[lints]
+workspace = true
+
+[dependencies]
+maint-ring0-abi = { workspace = true }

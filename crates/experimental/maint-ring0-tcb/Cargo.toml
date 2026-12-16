@@ -1,0 +1,18 @@
+[package]
+name = "maint-ring0-tcb"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Bare-metal #![no_std], #![forbid(unsafe_code)], zero-allocation Ring0 TCB trust kernel (capability space, IPC, objects, Plan 9 namespace, plumber, approval-gated governance, MCP bus dispatch)"
+
+[lib]
+bench = false
+
+[lints]
+workspace = true
+
+[dependencies]
+maint-ring0-abi = { workspace = true }

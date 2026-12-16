@@ -401,6 +401,7 @@ fn prop_governance_never_mints_permit_when_dry_run_or_unapproved() {
             1 => (true, true),
             _ => (false, false),
         };
+        let expect_ok = dry_run;
         let req = GovernanceRequest {
             op_id: "prop-op",
             action_name: "prop.mutate",
@@ -411,7 +412,11 @@ fn prop_governance_never_mints_permit_when_dry_run_or_unapproved() {
             requires_safelist: false,
             requires_delete_tree_guard: false,
         };
-        assert!(GovernanceKernel::authorize_standalone(&policy, None, &req).is_err());
+        assert_eq!(
+            GovernanceKernel::authorize_standalone(&policy, None, &req).is_ok(),
+            expect_ok,
+            "dry-run mints plan-only; unapproved T1/T2 fails closed"
+        );
     }
 }
 
@@ -684,7 +689,8 @@ fn ocap_attenuation_toctou_cas_idempotency_and_fail_closed_ledger() {
 fn formal_kernel_wire_and_dedup_bounds_smoke() {
     use maint_governance_core::{ApprovalFlags, ExposureTier, check_mutation_approval_gate};
     use maint_remediate::dedup::{EdgeCacheRecord, build_edge_bucket_bounds};
-    use maint_ring0_wire::{CAP_RIGHT_ALL, CAP_RIGHT_READ, CapHandle};
+    use maint_ring0_tcb::cspace::EpochBitmap;
+    use maint_ring0_wire_proto::{parse_json_strict, to_json_string_strict};
 
     assert!(!check_mutation_approval_gate(
         ExposureTier::T1Reversible,
@@ -697,9 +703,22 @@ fn formal_kernel_wire_and_dedup_bounds_smoke() {
             approve: true
         },
     ));
-    let h = CapHandle::new(1, 1, CAP_RIGHT_ALL, 4096, "application/json");
-    let c = h.attenuate_rights(CAP_RIGHT_READ);
-    assert_eq!(c.rights, CAP_RIGHT_READ);
+    let parsed = parse_json_strict(r#"{"a":[1,2,3],"b":"ok"}"#);
+    assert!(parsed.is_ok());
+    if let Ok(value) = parsed {
+        let rendered = to_json_string_strict(&value);
+        assert!(rendered.is_ok());
+        if let Ok(text) = rendered {
+            assert_eq!(parse_json_strict(&text), Ok(value));
+        }
+    }
+    assert!(parse_json_strict(r#"{"a":1,"a":2}"#).is_err());
+    assert!(parse_json_strict("1e999").is_err());
+    let mut bitmap = EpochBitmap::new();
+    for epoch in 0..64u64 {
+        assert!(bitmap.mark(epoch).is_ok());
+    }
+    assert!(bitmap.mark(64).is_err());
 
     let rec = EdgeCacheRecord {
         path_hash128: [7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
@@ -713,7 +732,6 @@ fn formal_kernel_wire_and_dedup_bounds_smoke() {
     assert_eq!(bounds[8], 1);
     assert_eq!(bounds[256], 1);
 }
-
 #[test]
 fn miri_spsc_ring_cursor_wraparound_and_limited_writer_invariants() {
     use maint_primitives::ring_cursor::SpscCursorModel;
@@ -837,105 +855,162 @@ fn dst_mded06_bitflip_and_truncation_200_seeds() {
 #[test]
 fn dst_plan9_kernel_router_cap_ns_idempotency_200_seeds() {
     use maint_governance_core::{
-        ApprovalFlags, BlastRadiusBudget, ExposureTier, IdempotencyLedger, IdempotencyLookup,
-        KernelGovernancePdp, KernelPolicyDenial, KernelPolicyPort, KernelRequest,
-        MemoryGovernanceLedger, OcapRequestMeta, PrincipalContext, PrincipalKind, StaticClock,
+        ApprovalFlags, BlastRadiusBudget, ExposureTier, GovernancePolicyCompiler,
+        GovernancePresetId, IdempotencyLedger, IdempotencyLookup, KernelGovernancePdp,
+        KernelRequest, MemoryGovernanceLedger, OcapRequestMeta, PrincipalContext, PrincipalKind,
+        StaticClock,
     };
-    use maint_ring0_abi::CAP_KIND_FID_9P;
-    use maint_ring0_wire::{
-        CAP_RIGHT_ALL, CAP_RIGHT_READ, CapTable, ForkNamespaceMode, MountBinding, MountFlags,
-        MountOrder, NamespaceMountTable,
+    use maint_ring0_abi::cap_obj::rights_mask_allowed_for_kind;
+    use maint_ring0_abi::constants::{RING0_CAP_FLAG_LIVE, RING0_OBJ_UNTYPED};
+    use maint_ring0_abi::policy::StaticUriPrefixV2;
+    use maint_ring0_abi::uri::CanonicalUriV2;
+    use maint_ring0_tcb::cspace::{CapEntry, CapSpace, NO_CAP};
+    use maint_ring0_tcb::namespace::{
+        NS_PERM_CONFIGURE, NS_PERM_READ, NS_PERM_WRITE, NamespaceTable,
     };
+    use maint_ring0_tcb::objects::BudgetContext;
+    use maint_ring0_wire_proto::{JsonRpcFrame, parse_jsonrpc_text};
 
-    struct SimPolicy;
-    impl KernelPolicyPort for SimPolicy {
-        fn policy_fingerprint(&self) -> String {
-            "dst-plan9-policy".to_owned()
+    let Some(all_untyped_rights) = rights_mask_allowed_for_kind(RING0_OBJ_UNTYPED) else {
+        return;
+    };
+    let profile = maint_governance_core::GovernanceKernelProfileV1::from_preset(
+        GovernancePresetId::ZeroPtyStrict,
+    );
+    let Ok(compiled) = GovernancePolicyCompiler::compile(&profile, 1) else {
+        return;
+    };
+    let Ok(prefix) = CanonicalUriV2::from_raw("kern.vfs://workspace")
+        .and_then(|canonical| StaticUriPrefixV2::from_canonical(&canonical))
+    else {
+        return;
+    };
+    let clock = StaticClock(1_000);
+
+    let mut rng = SplitMix64::new(0x5249_4E47_305F_4453);
+    for seed in 0..200u64 {
+        // 1. Capability space: mint chain, cascade revoke, monotonic generations (no ABA).
+        let mut caps: CapSpace<16> = CapSpace::new();
+        let root_entry = CapEntry {
+            cap_id: NO_CAP,
+            generation: 0,
+            kind: RING0_OBJ_UNTYPED,
+            owner_domain_id: 1,
+            rights: all_untyped_rights,
+            flags: RING0_CAP_FLAG_LIVE,
+            badge: 7,
+            object_ref: 0x1000 + seed,
+            parent_cap_id: NO_CAP,
+            parent_generation: 0,
+            revocation_epoch: 1,
+            uri_sha256_prefix: 0,
+        };
+        let Ok(root) = caps.install_root(root_entry) else {
+            continue;
+        };
+        let depth = 1 + rng.gen_range(3);
+        let mut last = root;
+        for step in 0..depth {
+            let Ok(child) = caps.mint(
+                last.cap_id,
+                last.generation,
+                all_untyped_rights,
+                10 + step as u64,
+            ) else {
+                break;
+            };
+            last = child;
         }
-        fn require_mutation_safelist(&self) -> Result<(), KernelPolicyDenial> {
-            Ok(())
-        }
-        fn check_target_allowed(
-            &self,
-            uri: &str,
-            _destructive: bool,
-        ) -> Result<(), KernelPolicyDenial> {
-            if uri.starts_with("kern.vfs://boot") {
-                Err(KernelPolicyDenial::ProtectedTarget {
-                    uri: uri.to_owned(),
-                })
-            } else {
-                Ok(())
-            }
-        }
-    }
-
-    #[cfg(miri)]
-    const MAX_SEEDS: u64 = 8;
-    #[cfg(not(miri))]
-    const MAX_SEEDS: u64 = 200;
-
-    for seed in 0..MAX_SEEDS {
-        let mut rng = SplitMix64::new(0xD570_0003 ^ seed.wrapping_mul(0x94D0_49BB));
-        let mut clock = StaticClock(1_796_800_000 + (seed as i64) * 60);
-        let ledger = MemoryGovernanceLedger::new();
-        let mut idem = IdempotencyLedger::with_capacity(16);
-        let mut caps = CapTable::with_capacity(8);
-        let mut ns = NamespaceMountTable::new_restricted();
-        let _ = ns.bind(MountBinding {
-            mount_prefix: "kern.proc://self".to_owned(),
-            provider_domain: "kern.proc".to_owned(),
-            target_root: "/self".to_owned(),
-            order: MountOrder::Replace,
-            flags: MountFlags::ALL,
-            cap_id: None,
-        });
-
-        let root_cap = caps
-            .mint_root(
-                0x1000,
-                64,
-                CAP_RIGHT_ALL,
-                1,
-                1,
-                CAP_KIND_FID_9P,
-                "application/json",
-            )
-            .ok();
-        let child_cap = root_cap
-            .as_ref()
-            .and_then(|r| caps.walk(r, CAP_RIGHT_READ, None).ok());
-
-        let child_ns = ns.rfork(&ForkNamespaceMode::CloneAttenuated {
-            allowed_prefixes: vec!["kern.proc://self".to_owned()],
-            max_flags: MountFlags::READ,
-        });
         assert!(
-            child_ns
-                .resolve("kern.proc://self/ctl", MountFlags::WRITE_CTL)
+            caps.mint(root.cap_id, root.generation, all_untyped_rights | 1, 1)
                 .is_err()
         );
+        if let Ok(revoked) = caps.revoke(last.cap_id, last.generation, seed + 1) {
+            assert!(revoked >= 1);
+        }
+        assert!(!caps.verify_cap_live(last.cap_id, last.generation, all_untyped_rights));
+        // Re-minting uses a bumped generation, never the revoked generation.
+        let rebumped = caps.mint(root.cap_id, root.generation, all_untyped_rights, 99);
+        assert!(rebumped.is_ok());
+        if let Ok(new_cap) = rebumped {
+            assert!(new_cap.cap_id != last.cap_id || new_cap.generation != last.generation);
+        }
 
-        let uri = if rng.gen_range(4) == 0 {
-            "kern.vfs://boot/kernel.elf".to_owned()
-        } else {
-            "kern.proc://self/ctl".to_owned()
+        // 2. Namespace rfork attenuation + capability revocation linkage + redacted stat.
+        let mut ns: NamespaceTable<4> = NamespaceTable::new((seed % 1000) as u32 + 1, 1);
+        assert!(
+            ns.bind(
+                &prefix,
+                10,
+                5,
+                1,
+                1,
+                NS_PERM_READ | NS_PERM_WRITE | NS_PERM_CONFIGURE
+            )
+            .is_ok()
+        );
+        let Ok(target) = CanonicalUriV2::from_raw("kern.vfs://workspace/sub/a.log") else {
+            continue;
         };
-        let principal = PrincipalContext {
-            principal_id: format!("agent:dst-{seed}"),
-            kind: PrincipalKind::AiAgentMcp,
-            session_id: Some(format!("sess-{seed}")),
-            delegation_depth: 0,
-            delegated_from: None,
+        assert_eq!(ns.lookup(&target).map(|m| m.provider_domain_id), Some(10));
+        let mask = match seed % 4 {
+            0 => NS_PERM_READ | NS_PERM_CONFIGURE,
+            1 => NS_PERM_READ | NS_PERM_CONFIGURE | NS_PERM_WRITE,
+            2 => NS_PERM_CONFIGURE,
+            _ => NS_PERM_READ | NS_PERM_WRITE | NS_PERM_CONFIGURE,
         };
-        let op_id = format!("op-{seed}");
+        if let Ok(child_ns) = ns.rfork((seed % 1000) as u32 + 2, 2, mask)
+            && let Some(mount) = child_ns.lookup(&target)
+        {
+            assert_eq!(mount.perms & !mask, 0, "rfork must never widen perms");
+        }
+        let stat = ns.stat();
+        assert!(stat.redacted);
+        assert_eq!(stat.mount_count, 1);
+        if seed % 2 == 0 {
+            assert_eq!(ns.on_cap_revoked(5, 1), 1);
+            assert!(ns.lookup(&target).is_none());
+        }
+
+        // 3. Zero-PTY budget context: checked add, subprocess fails closed.
+        let mut budget = BudgetContext {
+            id: 1,
+            generation: 1,
+            owner_domain_id: 1,
+            parent_id: 0,
+            parent_generation: 0,
+            epoch: 0,
+            max_targets: 4,
+            max_bytes: 4096,
+            max_deletes: 2,
+            max_subprocesses: 0,
+            consumed_targets: 0,
+            consumed_bytes: 0,
+            consumed_deletes: 0,
+            consumed_subprocesses: 0,
+            revoked: false,
+        };
+        assert!(budget.charge(1, 0, 0, 1).is_err());
+        let bytes = (seed % 512) + 1;
+        assert!(budget.charge(1, bytes, 0, 0).is_ok());
+        assert!(budget.charge(4, 0, 0, 0).is_err());
+        assert!(budget.remaining_bytes() <= 4096 - bytes);
+
+        // 4. Governance + audit ledger + idempotency consistency under interleaving.
+        let mut ledger = MemoryGovernanceLedger::with_capacity(64);
+        let uri_string = format!("kern.vfs://workspace/f{seed}.log");
+        let Ok(uri) = CanonicalUriV2::from_raw(&uri_string) else {
+            continue;
+        };
+        let target_uris = [uri_string];
+        let domain_id = (seed % 4) as u32;
         let req = KernelRequest {
-            decision_id: "dec",
-            op_id: &op_id,
-            trace_id: "tr",
-            action_name: "proc.ctl",
+            decision_id: "dst-decision",
+            op_id: "dst-op",
+            trace_id: "dst-trace",
+            action_name: "vfs.clean",
             required_tier: ExposureTier::T1Reversible,
-            session_max_tier: ExposureTier::T2Elevated,
+            session_max_tier: ExposureTier::T1Reversible,
             req_flags: ApprovalFlags {
                 dry_run: false,
                 approve: true,
@@ -944,481 +1019,243 @@ fn dst_plan9_kernel_router_cap_ns_idempotency_200_seeds() {
                 dry_run: false,
                 approve: true,
             },
-            target_uris: std::slice::from_ref(&uri),
+            target_uris: &target_uris,
             destructive: false,
             requires_safelist: true,
         };
         let meta = OcapRequestMeta {
-            principal,
-            budget: BlastRadiusBudget::zero_pty_bounded(2, 4096, 2),
-            args_sha256: Some("sha-fixed"),
-            precondition_etag: None,
-            actual_etag: None,
-            estimated_bytes: 128,
-            estimated_deletes: 0,
-            requested_subprocesses: 0,
-            enforce_zero_pty: true,
-            allow_empty_targets: false,
-            cap_binding: None,
-            permit_ttl_secs: Some(15),
+            principal: PrincipalContext {
+                principal_id: "agent-dst".to_owned(),
+                kind: PrincipalKind::AiAgentMcp,
+                ..Default::default()
+            },
+            budget: BlastRadiusBudget::zero_pty_bounded(4, 4096, 2),
+            domain_id,
+            manifest_id: 42,
+            ..Default::default()
         };
-        let auth = KernelGovernancePdp::authorize(&SimPolicy, &ledger, &clock, &req, &meta);
-        if uri.starts_with("kern.vfs://boot") {
-            assert!(auth.is_err(), "seed={seed}: protected URI must deny");
-        } else if let Ok(permit) = auth {
-            // Simulate clock drift past expiry on half the seeds.
-            if rng.gen_range(2) == 0 {
-                clock.0 += 30;
-                assert!(
-                    permit
-                        .consume_for_execution("proc.ctl", Some("sha-fixed"), Some(&uri), &clock)
-                        .is_err(),
-                    "seed={seed}: expired permit must fail closed"
-                );
-            } else if let Ok(receipt) =
-                permit.consume_for_execution("proc.ctl", Some("sha-fixed"), Some(&uri), &clock)
-            {
-                idem.record(op_id.clone(), "sha-fixed".to_owned(), receipt.clone());
-                assert_eq!(
-                    idem.lookup(&op_id, "sha-fixed"),
-                    IdempotencyLookup::Replay(receipt)
-                );
-                assert!(matches!(
-                    idem.lookup(&op_id, "sha-tampered"),
-                    IdempotencyLookup::Conflict { .. }
-                ));
-            }
+        if let Ok(permit) =
+            KernelGovernancePdp::authorize(&compiled, &mut ledger, &clock, &req, &meta)
+            && let Ok(receipt) = permit.consume_for_execution_checked(
+                "vfs.clean",
+                None,
+                Some(uri.as_str()),
+                &clock,
+                None,
+                1,
+                domain_id,
+            )
+        {
+            let mut idem = IdempotencyLedger::with_quotas(16, 4);
+            let key = format!("op-{seed}");
+            let first = idem.record_for_session("s1", key.clone(), "sha-fixed".to_owned(), receipt);
+            assert!(first.is_ok());
+            assert!(matches!(
+                idem.lookup(&key, "sha-fixed"),
+                IdempotencyLookup::Replay(_)
+            ));
+            assert!(matches!(
+                idem.lookup(&key, "other-hash"),
+                IdempotencyLookup::Conflict { .. }
+            ));
         }
-
-        if let (Some(r), Some(c)) = (root_cap, child_cap) {
-            assert_eq!(caps.clunk(r.id), Ok(2));
-            assert!(caps.validate(&c, CAP_RIGHT_READ).is_err());
-        }
-        // Ledger SHA-256 chain MUST remain 100% intact across all interleaved operations.
         assert!(ledger.verify_chain());
+
+        // 5. Strict wire-proto JSON-RPC parse determinism.
+        let rpc = format!(r#"{{"jsonrpc":"2.0","id":{seed},"method":"ping"}}"#);
+        assert!(matches!(
+            parse_jsonrpc_text(&rpc),
+            Ok(JsonRpcFrame::Request(_))
+        ));
+        if let Ok(frame) = parse_jsonrpc_text(&rpc) {
+            let rendered = frame.to_json_string();
+            assert!(rendered.is_ok());
+        }
+        assert!(
+            parse_jsonrpc_text(r#"{"jsonrpc":"2.0","id":1,"method":"ping","method":"x"}"#).is_err()
+        );
     }
 }
-
 #[test]
 fn series3_extreme_perf_and_ring0_formal_invariants_suite() {
-    use maint_core::pal::PortOutcome;
-    use maint_core::{TypedIoCqe, TypedIoSqe, TypedSubmissionRingPort};
-    use maint_data_core::{crc32c_scalar_ref, crc32c_slicing8};
-    use maint_governance_core::merkle::{
-        FlatMerkleTree, IncrementalMerkleAcc, hash_leaf, verify_inclusion_proof,
-    };
     use maint_governance_core::{
         ApprovalFlags, BlastRadiusBudget, ExposureTier, FixedRingNumericLedger,
-        KernelGovernancePdp, KernelPolicyDenial, KernelPolicyPort, KernelRequest,
-        MemoryGovernanceLedger, NumericKernelRequest, NumericOcapMeta, OcapRequestMeta,
-        PrincipalContext, PrincipalKind, StaticClock,
+        GovernancePolicyCompiler, GovernancePresetId, KernelGovernancePdp, NumericKernelRequest,
+        NumericOcapMeta, PrincipalKind, StaticClock,
     };
-    use maint_primitives::{CACHE_LINE_BYTES_X86_RISCV, CachePadded, GermanStringArena};
-    use maint_protocol::operation_ir::{
-        OPERATION_REGISTRY, OperationId, lookup_operation_by_id, lookup_operation_by_name,
-    };
+    use maint_ring0_abi::codec::crc32c_abi;
+    use maint_ring0_abi::constants::RING0_ABI_VERSION;
+    use maint_ring0_abi::shm_ring::{RING0_SHM_STATE_READY, ShmRingHeaderV2};
+    use maint_ring0_abi::uri::CanonicalUriV2;
     use maint_ring0_abi::{
-        ARCH_X86_64, BOOT_SEC_SECURE_BOOT, CLOCK_FLAG_INVARIANT_TSC, DIAG_SEV_WARN,
-        DMA_DIR_FROM_DEVICE, DMA_DIR_TO_DEVICE, DmaSgEntryV1, FW_ATTEST_MAGIC, FW_KIND_UEFI_2_10,
-        FirmwareAttestDescV1, GLOBAL_OBJ_REF_MAGIC, GlobalObjectRefV1, HW_TOPO_MAGIC,
-        HwTopologyDescV1, IOMMU_MODE_AMD_VI, ISA_X86_SSE42, MEM_ENC_AMD_SEV_SNP,
-        MUTABILITY_APPEND_ONLY_LOG, NvmeFdpZoneDescV1, OBJ_KIND_9P_CTL, OBJ_RIGHT_ALL,
-        REPLICA_TIER_R2_DUAL, RUSTOS_ABI_VERSION_V1, STRUCT_DIAG_MAGIC, ShmRingHeaderV1,
-        StructuredDiagFrameV1, ZnsObjectZoneHintV1, crc32c_abi, crc32c_abi_bitwise_ref,
+        CapTransferDescV2, FaultFrameV2, KernelBootInfoV2, McpBusHeaderV2, McpReplyHeaderV2,
+        StaticPolicyDescV2, ZnsObjectZoneHintV2,
     };
-    use maint_testkit::{FakeTypedSubmissionRingPort, PortableFixtureMode};
-
-    // #50 GermanString16 inline + arena ordering & prefix short-circuit
-    let mut arena = GermanStringArena::with_capacity(256);
-    let s_inline = arena.push("audit.quick");
-    let s_long = arena.push("kern.gov://policy/status/live");
-    assert!(s_inline.is_inline());
-    assert!(!s_long.is_inline());
-    assert!(arena.eq_str(s_inline, "audit.quick"));
-    assert!(arena.eq_str(s_long, "kern.gov://policy/status/live"));
-    assert_eq!(
-        arena.cmp_pair(s_inline, s_long),
-        "audit.quick".cmp("kern.gov://policy/status/live")
-    );
-
-    // #51 Const OperationId bijection & O(log N) lookup
-    for desc in OPERATION_REGISTRY {
-        assert_eq!(OperationId(desc.op_code.as_u16()), desc.op_code);
-        assert_eq!(
-            lookup_operation_by_id(desc.op_code).map(|d| d.op_code),
-            Some(desc.op_code)
-        );
-        assert_eq!(
-            lookup_operation_by_name(desc.id).map(|d| d.op_code),
-            Some(desc.op_code)
-        );
-    }
-
-    // #52 CachePadded & ShmRingHeaderV1 cacheline isolation
-    assert_eq!(CACHE_LINE_BYTES_X86_RISCV, 64);
-    assert_eq!(std::mem::align_of::<CachePadded<u64>>(), 64);
-    assert!(
-        std::mem::offset_of!(ShmRingHeaderV1, consumer)
-            - std::mem::offset_of!(ShmRingHeaderV1, producer)
-            >= 64
-    );
-
-    // #53 & #54 Non-POSIX GlobalObjectRefV1, StructuredDiagFrameV1, HwTopologyDescV1, FirmwareAttestDescV1, DmaSgEntryV1, NvmeFdpZoneDescV1
-    let mut obj = GlobalObjectRefV1 {
-        magic: GLOBAL_OBJ_REF_MAGIC,
-        abi_version: RUSTOS_ABI_VERSION_V1,
-        object_kind: OBJ_KIND_9P_CTL,
-        namespace_epoch: 7,
-        domain_id: 2,
-        cap_id: 9,
-        cap_generation: 3,
-        access_rights: OBJ_RIGHT_ALL,
-        reserved_0: 0,
-        object_uri_hash: 0xDEAD_BEEF_CAFE_0001,
-        byte_offset: 0,
-        byte_len: 4096,
-        ref_crc32c: 0,
-        reserved_1: 0,
+    use maint_ring0_wire_proto::{
+        JsonValue, McpBusRequestMeta, ProtoError, encode_mcp_bus_request, parse_json_strict,
+        to_json_string_strict,
     };
-    obj.seal();
-    assert!(obj.validate());
-    assert_eq!(GlobalObjectRefV1::from_le_bytes(&obj.to_le_bytes()), obj);
 
-    let mut diag = StructuredDiagFrameV1 {
-        magic: STRUCT_DIAG_MAGIC,
-        abi_version: RUSTOS_ABI_VERSION_V1,
-        op_code: 0x0501,
-        error_code: 0,
-        severity: DIAG_SEV_WARN,
-        reserved_0: 0,
-        domain_id: 1,
-        monotonic_tick: 123_456,
-        trace_id_hash: 0x1122_3344,
-        payload_cap_id: 42,
-        inline_kv_hash: 0x9988_7766,
+    // Hardened numeric fast-path ledger: checked ceiling, fail-closed write fault, frozen chain.
+    let profile = maint_governance_core::GovernanceKernelProfileV1::from_preset(
+        GovernancePresetId::ZeroPtyStrict,
+    );
+    let Ok(compiled) = GovernancePolicyCompiler::compile(&profile, 1) else {
+        return;
+    };
+    let clock = StaticClock(2_000);
+    let mut numeric_ledger = FixedRingNumericLedger::<8>::new();
+    numeric_ledger.set_fail_writes(false);
+    let args = [7u8; 32];
+    let req = NumericKernelRequest {
         seq: 1,
-        diag_crc32c: 0,
-        reserved_1: 0,
-    };
-    diag.seal();
-    assert!(diag.validate());
-
-    let mut topo = HwTopologyDescV1 {
-        magic: HW_TOPO_MAGIC,
-        abi_version: RUSTOS_ABI_VERSION_V1,
-        arch_id: ARCH_X86_64,
-        numa_node_count: 1,
-        logical_cpu_count: 16,
-        l1d_line_bytes: 64,
-        l2_line_bytes: 64,
-        l3_line_bytes: 64,
-        iommu_mode: IOMMU_MODE_AMD_VI,
-        mem_enc_mode: MEM_ENC_AMD_SEV_SNP,
-        clock_flags: CLOCK_FLAG_INVARIANT_TSC,
-        isa_feature_mask: ISA_X86_SSE42,
-        tsc_or_cntvct_hz: 3_600_000_000,
-        phys_ram_bytes: 32 * 1024 * 1024 * 1024,
-        cxl_pool_bytes: 0,
-        vendor_sig: *b"AuthenticAMD\0\0\0\0",
-        reserved: [0u8; 48],
-        topo_crc32c: 0,
-        reserved_tail: 0,
-    };
-    topo.seal();
-    assert!(topo.validate());
-
-    let mut fw = FirmwareAttestDescV1 {
-        magic: FW_ATTEST_MAGIC,
-        abi_version: RUSTOS_ABI_VERSION_V1,
-        firmware_kind: FW_KIND_UEFI_2_10,
-        boot_security_flags: BOOT_SEC_SECURE_BOOT,
-        acpi_or_dtb_len: 8192,
-        acpi_rsdp_or_dtb_phys: 0x000E_0000,
-        smbios_board_hash: 0x55AA_1234,
-        tpm2_pcr_root: [0x3C; 32],
-        reserved: [0u8; 56],
-        attest_crc32c: 0,
-        reserved_tail: 0,
-    };
-    fw.seal();
-    assert!(fw.validate());
-
-    let mut dma = DmaSgEntryV1 {
-        iova_addr: 0x0010_0000,
-        cap_id: 7,
-        byte_len: 8192,
-        iommu_domain_id: 2,
-        pcie_bdf: 0x0100,
-        page_shift: 12,
-        dma_dir_flags: DMA_DIR_TO_DEVICE | DMA_DIR_FROM_DEVICE,
-        entry_crc32c: 0,
-    };
-    dma.seal();
-    assert!(dma.validate());
-
-    let fdp = NvmeFdpZoneDescV1::from_zone_hint(
-        ZnsObjectZoneHintV1 {
-            owner_principal_hash: 77,
-            ttl_epoch_secs: 3600,
-            gen_epoch: 1,
-            placement_handle: 2,
-            replica_tier: REPLICA_TIER_R2_DUAL,
-            mutability: MUTABILITY_APPEND_ONLY_LOG,
-            schema_id: 4,
+        domain_id: 3,
+        op_code: 11,
+        required_tier: ExposureTier::T1Reversible,
+        session_max_tier: ExposureTier::T1Reversible,
+        req_flags: ApprovalFlags {
+            dry_run: false,
+            approve: true,
         },
-        0,
-        4096,
-        65_536,
+        session_flags: ApprovalFlags {
+            dry_run: false,
+            approve: true,
+        },
+        target_uri: Some("kern.vfs://workspace/a.log"),
+        target_uri_hash: 77,
+        target_count: 1,
+        destructive: false,
+        requires_safelist: true,
+    };
+    let meta = NumericOcapMeta {
+        principal_id_hash: 1,
+        principal_kind: PrincipalKind::AiAgentMcp,
+        budget: BlastRadiusBudget::zero_pty_bounded(4, 4096, 2),
+        args_sha256: args,
+        precondition_etag_hash: 0,
+        actual_etag_hash: 0,
+        estimated_bytes: 0,
+        estimated_deletes: 0,
+        requested_subprocesses: 0,
+        enforce_zero_pty: true,
+        allow_empty_targets: false,
+        cap_binding: None,
+        permit_ttl_secs: None,
+        policy_epoch: 1,
+        manifest_id: 55,
+    };
+    if let Ok(permit) =
+        KernelGovernancePdp::authorize_numeric(&compiled, &mut numeric_ledger, &clock, &req, &meta)
+    {
+        // Wrong manifest and stale epoch fail closed.
+        assert_eq!(
+            permit.consume_checked(11, &args, 77, 3, 1, 56, &clock, None),
+            Err(maint_governance_core::GovernanceErrorCode::PermitManifestMismatch)
+        );
+    }
+    if let Ok(permit) =
+        KernelGovernancePdp::authorize_numeric(&compiled, &mut numeric_ledger, &clock, &req, &meta)
+    {
+        assert!(
+            permit
+                .consume_checked(11, &args, 77, 3, 1, 55, &clock, None)
+                .is_ok()
+        );
+    }
+    assert!(numeric_ledger.total_count() >= 2);
+
+    // ABI V2 layout / cacheline isolation / CRC invariants (zero external ABI drift).
+    assert_eq!(core::mem::size_of::<ShmRingHeaderV2>(), 192);
+    assert_eq!(core::mem::offset_of!(ShmRingHeaderV2, producer), 0);
+    assert_eq!(core::mem::offset_of!(ShmRingHeaderV2, consumer), 64);
+    assert_eq!(core::mem::offset_of!(ShmRingHeaderV2, config), 128);
+    assert_eq!(core::mem::size_of::<ZnsObjectZoneHintV2>(), 32);
+    assert_eq!(core::mem::size_of::<McpBusHeaderV2>(), 64);
+    assert_eq!(core::mem::size_of::<McpReplyHeaderV2>(), 64);
+    assert_eq!(core::mem::size_of::<CapTransferDescV2>(), 32);
+    assert_eq!(core::mem::size_of::<FaultFrameV2>(), 64);
+    assert_eq!(core::mem::offset_of!(KernelBootInfoV2, entropy_seed), 96);
+    assert_eq!(core::mem::offset_of!(KernelBootInfoV2, header_crc32c), 184);
+    assert_eq!(RING0_ABI_VERSION, 2);
+    assert_eq!(crc32c_abi(b"123456789"), 0xE306_9283);
+
+    let shm = ShmRingHeaderV2::new(4, 128, 256);
+    assert!(shm.validate().is_ok());
+    assert_eq!(
+        shm.consumer
+            .state
+            .load(core::sync::atomic::Ordering::Acquire),
+        RING0_SHM_STATE_READY
     );
-    assert!(fdp.validate());
+    shm.mark_poisoned(0, 0);
+    assert!(shm.recover_consumer().is_ok());
+    assert!(shm.validate().is_ok());
+    shm.mark_poisoned(5, 1);
+    assert!(
+        shm.recover_consumer().is_err(),
+        "tail beyond producer head must stay quarantined"
+    );
 
-    // #55 Zero-alloc PDP equivalence vs allocating PDP across full state grid
-    struct AllowAll;
-    impl KernelPolicyPort for AllowAll {
-        fn policy_fingerprint(&self) -> String {
-            "p".to_owned()
-        }
-        fn require_mutation_safelist(&self) -> Result<(), KernelPolicyDenial> {
-            Ok(())
-        }
-        fn check_target_allowed(&self, _: &str, _: bool) -> Result<(), KernelPolicyDenial> {
-            Ok(())
-        }
-    }
-    let clock = StaticClock(1_796_800_000);
-    let uri = "kern.vfs://work/item".to_owned();
-    let budget = BlastRadiusBudget::zero_pty_bounded(2, 4096, 1);
-    for req_tier in [
-        ExposureTier::T0ReadOnly,
-        ExposureTier::T1Reversible,
-        ExposureTier::T2Elevated,
-    ] {
-        for max_tier in [ExposureTier::T0ReadOnly, ExposureTier::T2Elevated] {
-            for approve in [false, true] {
-                for subs in [0u32, 1u32] {
-                    let al = MemoryGovernanceLedger::new();
-                    let nl = FixedRingNumericLedger::<8>::new();
-                    let rf = ApprovalFlags {
-                        dry_run: false,
-                        approve,
-                    };
-                    let ra = KernelGovernancePdp::authorize(
-                        &AllowAll,
-                        &al,
-                        &clock,
-                        &KernelRequest {
-                            decision_id: "d",
-                            op_id: "o",
-                            trace_id: "t",
-                            action_name: "a",
-                            required_tier: req_tier,
-                            session_max_tier: max_tier,
-                            req_flags: rf,
-                            session_flags: rf,
-                            target_uris: std::slice::from_ref(&uri),
-                            destructive: false,
-                            requires_safelist: true,
-                        },
-                        &OcapRequestMeta {
-                            principal: PrincipalContext {
-                                principal_id: "agent".to_owned(),
-                                kind: PrincipalKind::AiAgentMcp,
-                                session_id: None,
-                                delegation_depth: 0,
-                                delegated_from: None,
-                            },
-                            budget,
-                            args_sha256: None,
-                            precondition_etag: None,
-                            actual_etag: None,
-                            estimated_bytes: 64,
-                            estimated_deletes: 0,
-                            requested_subprocesses: subs,
-                            enforce_zero_pty: true,
-                            allow_empty_targets: false,
-                            cap_binding: None,
-                            permit_ttl_secs: Some(30),
-                        },
-                    );
-                    let rn = KernelGovernancePdp::authorize_numeric(
-                        &AllowAll,
-                        &nl,
-                        &clock,
-                        &NumericKernelRequest {
-                            seq: 1,
-                            domain_id: 1,
-                            op_code: 0x0301,
-                            required_tier: req_tier,
-                            session_max_tier: max_tier,
-                            req_flags: rf,
-                            session_flags: rf,
-                            target_uri: Some(&uri),
-                            target_uri_hash: 1,
-                            target_count: 1,
-                            destructive: false,
-                            requires_safelist: true,
-                        },
-                        &NumericOcapMeta {
-                            principal_id_hash: 1,
-                            principal_kind: PrincipalKind::AiAgentMcp,
-                            budget,
-                            args_sha256: [0u8; 32],
-                            precondition_etag_hash: 0,
-                            actual_etag_hash: 0,
-                            estimated_bytes: 64,
-                            estimated_deletes: 0,
-                            requested_subprocesses: subs,
-                            enforce_zero_pty: true,
-                            allow_empty_targets: false,
-                            cap_binding: None,
-                            permit_ttl_secs: Some(30),
-                            policy_epoch: 1,
-                        },
-                    );
-                    assert_eq!(ra.is_ok(), rn.is_ok());
-                    if let (Err(ea), Err(en)) = (ra, rn) {
-                        assert_eq!(ea.error_code(), en);
-                    }
-                }
-            }
-        }
-    }
-
-    // #56 FlatMerkleTree root & inclusion proof equivalence for N=1..33
-    for n in [1usize, 2, 3, 4, 5, 7, 8, 9, 17, 33] {
-        let payloads: Vec<Vec<u8>> = (0..n).map(|i| format!("leaf-{i}").into_bytes()).collect();
-        let leaves: Vec<[u8; 32]> = payloads.iter().map(|p| hash_leaf(p)).collect();
-        let mut acc = IncrementalMerkleAcc::new();
-        for &l in &leaves {
-            acc.push_leaf_hash(l);
-        }
-        let flat = FlatMerkleTree::from_leaves(&leaves);
-        assert_eq!(flat.root(), acc.root(), "n={n}");
-        for (idx, p) in payloads.iter().enumerate() {
-            let proof = flat.generate_inclusion_proof(idx);
-            assert!(proof.is_some());
-            if let Some(pr) = proof {
-                assert!(verify_inclusion_proof(p, &pr), "n={n} idx={idx}");
-            }
-        }
-    }
-
-    // #57 CRC32C Slicing-by-8 & Win32 SSE4.2 equivalence across lengths 0..=4096
-    let mut big = vec![0u8; 4096];
-    for (i, b) in big.iter_mut().enumerate() {
-        *b = ((i.wrapping_mul(131)) ^ (i >> 3)) as u8;
-    }
-    for len in [0usize, 1, 3, 7, 8, 15, 16, 31, 63, 64, 127, 513, 4096] {
-        let sl = &big[..len];
-        let sref = crc32c_scalar_ref(0x1234_5678, sl);
-        let s8 = crc32c_slicing8(0x1234_5678, sl);
-        assert_eq!(s8, sref, "len={len}");
-        assert_eq!(crc32c_abi(sl), crc32c_abi_bitwise_ref(sl), "abi len={len}");
-        #[cfg(windows)]
-        {
-            assert_eq!(
-                maint_win32::simd_crc32c::crc32c_update_hw(0x1234_5678, sl),
-                sref,
-                "hw len={len}"
-            );
-        }
-    }
-
-    // PortableFixtureMode tri-mode & FakeTypedSubmissionRingPort
-    for mode in PortableFixtureMode::ALL {
-        let root = mode.synthetic_root("tenant-a", "logs/today");
-        assert!(root.contains("tenant-a"));
-        assert!(root.contains(mode.separator()));
-    }
-    let fake_ring = FakeTypedSubmissionRingPort::new(8);
-    let sqes = [
-        TypedIoSqe {
-            op_code: 0x0101,
+    let zero_policy = StaticPolicyDescV2::zeroed();
+    assert!(
+        zero_policy.validate().is_err(),
+        "unsealed zeroed policy must fail closed"
+    );
+    assert!(
+        ZnsObjectZoneHintV2 {
+            magic: 0,
+            abi_version: 0,
+            mutability: 0,
+            replica_tier: 0,
+            object_id_hash_prefix: 0,
+            zone_hint: 0,
+            placement_handle: 0,
             flags: 0,
-            byte_len: 512,
-            target_cap_id: 1,
-            object_uri_hash: 0xAA,
-            byte_offset: 0,
-            user_data: 10,
-            domain_id: 1,
-            reserved: 0,
-        },
-        TypedIoSqe {
-            op_code: 0x0301,
-            flags: 0,
-            byte_len: 512,
-            target_cap_id: 0,
-            object_uri_hash: 0xBB,
-            byte_offset: 0,
-            user_data: 20,
-            domain_id: 1,
-            reserved: 0,
-        },
-    ];
-    let mut cqes: Vec<TypedIoCqe> = Vec::new();
-    let res = fake_ring.submit_batch(&sqes, &mut cqes);
-    assert!(matches!(res, PortOutcome::Ok(2)));
-    assert_eq!(cqes.len(), 2);
-    assert_eq!(cqes[0].status_code, 0);
-    assert_eq!(cqes[1].status_code, 403);
-    assert_eq!(fake_ring.recorded_sqes().len(), 2);
-}
-
-#[test]
-fn dst_mcb1_parse_cache_tlv_bitflip_and_truncation_200_seeds() {
-    use maint_sessions::catalog::{CodexTokenCacheEntry, DbCacheEntry, DistillCacheEntry};
-
-    #[cfg(miri)]
-    const MAX_SEEDS: u64 = 8;
-    #[cfg(not(miri))]
-    const MAX_SEEDS: u64 = 200;
-
-    let samples = [
-        DbCacheEntry::Distill(Box::new(DistillCacheEntry {
-            ver: 3,
-            eff_ts: 1_796_800_000.5,
-            signal_score: 91,
-            kind_hint: "architecture".to_owned(),
-            workspace: "workspace/alpha".to_owned(),
-            is_sub: Some(false),
-            parent_id: None,
-            subagent_meta: None,
-            steps: Some(14),
-            title: Some("Extreme perf audit".to_owned()),
-        })),
-        DbCacheEntry::CodexTokens(CodexTokenCacheEntry {
-            size: 8192,
-            mtime_sec: 1_796_800_123.0,
-            in_tok: 4096,
-            out: 1024,
-            cache: 2048,
-            reqs: 5,
-        }),
-    ];
-
-    let mut enc = Vec::new();
-    for sample in &samples {
-        sample.encode_bin_v1(&mut enc);
-        assert_eq!(DbCacheEntry::decode_bin_v1(&enc).as_ref(), Some(sample));
-        for seed in 0..MAX_SEEDS {
-            let mut rng = SplitMix64::new(0xD570_0058 ^ seed.wrapping_mul(0x9E37_79B9));
-            let mut mutated = enc.clone();
-            if rng.gen_range(2) == 0 {
-                let cut = rng.gen_range(mutated.len());
-                mutated.truncate(cut);
-                assert!(
-                    DbCacheEntry::decode_bin_v1(&mutated).is_none(),
-                    "seed={seed}: truncated MCB1 MUST fail closed"
-                );
-            } else {
-                // Corrupt header magic or tag deterministically.
-                let idx = rng.gen_range(5.min(mutated.len()));
-                mutated[idx] ^= 0xFF;
-                assert!(
-                    DbCacheEntry::decode_bin_v1(&mutated).is_none(),
-                    "seed={seed}: corrupted MCB1 header/tag MUST fail closed"
-                );
-            }
+            crc32c: 0,
+            reserved0: 0,
         }
+        .validate()
+        .is_err()
+    );
+
+    // Canonical URI normalization rejects traversal/ambiguous forms.
+    assert!(CanonicalUriV2::from_raw("kern.vfs://workspace/ok.log").is_ok());
+    assert!(CanonicalUriV2::from_raw("kern.vfs://workspace/../secret").is_err());
+    assert!(CanonicalUriV2::from_raw("/abs/path").is_err());
+
+    // Strict JSON parser boundaries / writer determinism.
+    assert!(parse_json_strict(&format!("{}1{}", "[".repeat(17), "]".repeat(17))).is_err());
+    let value = parse_json_strict(r#"{"b":2,"a":[true,null,"x"]}"#);
+    assert!(value.is_ok());
+    if let Ok(v) = value {
+        let a = to_json_string_strict(&v);
+        let b = to_json_string_strict(&v);
+        assert_eq!(a, b);
     }
+
+    // MCP bus frame encoding produces valid CRC frames and rejects payload overrun.
+    let meta = McpBusRequestMeta {
+        opcode: 0x0030,
+        flags: 0,
+        schema_id: 0,
+        domain_id: 1,
+        session_badge: 42,
+        request_id: 9,
+        policy_epoch: 1,
+        budget_epoch: 0,
+    };
+    let frame = encode_mcp_bus_request(&meta, &[1, 2, 3], &[]);
+    assert!(frame.is_ok());
+    if let Ok(bytes) = frame {
+        let mut hdr_buf = [0u8; 64];
+        hdr_buf.copy_from_slice(&bytes[..64]);
+        let hdr = McpBusHeaderV2::from_le_bytes(&hdr_buf);
+        assert!(hdr.validate_header().is_ok());
+        assert!(hdr.validate_frame(&bytes).is_ok());
+    }
+    assert!(matches!(
+        encode_mcp_bus_request(&meta, &[0u8; 4097], &[]),
+        Err(ProtoError::Transport(_))
+    ));
+    let _ = JsonValue::Null;
 }

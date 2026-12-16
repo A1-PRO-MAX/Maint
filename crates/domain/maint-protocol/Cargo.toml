@@ -15,12 +15,13 @@ workspace = true
 
 [features]
 default = []
-experimental-ring0 = ["dep:maint-ring0-wire"]
+experimental-ring0 = ["dep:maint-ring0-wire-proto", "dep:maint-ring0-mcp-bridge"]
 
 [dependencies]
 maint-core.workspace = true
 maint-governance-core.workspace = true
-maint-ring0-wire = { workspace = true, optional = true }
+maint-ring0-mcp-bridge = { workspace = true, optional = true }
+maint-ring0-wire-proto = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 

@@ -1,0 +1,18 @@
+id: no-alloc-in-ring0-core
+language: Rust
+severity: error
+message: "Ring0 ABI and zero-allocation TCB must not link `alloc` or use heap collections."
+files:
+  - "crates/experimental/maint-ring0-abi/src/**/*.rs"
+  - "crates/experimental/maint-ring0-tcb/src/**/*.rs"
+rule:
+  any:
+    - pattern: extern crate alloc;
+    - pattern: use alloc::$$$
+    - pattern: alloc::$$$::$$$
+    - pattern: vec![$$$]
+    - pattern: format!($$$)
+    - pattern: Box::new($$$)
+    - pattern: $X.to_owned()
+    - pattern: $X.to_string()
+    - pattern: String::from($$$)

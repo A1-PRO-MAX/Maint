@@ -1,0 +1,14 @@
+id: no-ring0-wire-in-prod
+language: Rust
+severity: error
+message: "Retired legacy `maint-ring0-wire` / `kernel_wire` references are forbidden; use `maint-ring0-wire-proto` + `maint-ring0-mcp-bridge`."
+files:
+  - "crates/**/src/**/*.rs"
+  - "crates/**/tests/**/*.rs"
+  - "crates/**/benches/**/*.rs"
+rule:
+  any:
+    - pattern: use maint_ring0_wire::$$$
+    - pattern: maint_ring0_wire::$$$
+    - pattern: use kernel_wire::$$$
+    - pattern: kernel_wire::$$$

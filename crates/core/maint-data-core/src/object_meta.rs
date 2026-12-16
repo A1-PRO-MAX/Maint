@@ -122,48 +122,63 @@ impl ObjectMetaV1 {
         base | mut_off | ttl_bit
     }
 
-    /// Losslessly project into the zero-dependency `#![repr(C)]` kernel ABI zone hint (`32 B`).
+    /// Project placement metadata into the zero-dependency `#![repr(C)]` kernel ABI v2 zone hint (`32 B`).
     #[cfg(feature = "experimental-ring0")]
     #[doc(hidden)]
     #[inline]
     #[must_use]
-    pub const fn to_zns_zone_hint(&self) -> maint_ring0_abi::ZnsObjectZoneHintV1 {
-        maint_ring0_abi::ZnsObjectZoneHintV1 {
-            owner_principal_hash: self.owner_principal_hash,
-            ttl_epoch_secs: self.ttl_epoch_secs,
-            gen_epoch: self.gen_epoch,
-            placement_handle: self.placement.placement_handle,
-            replica_tier: self.placement.replica_tier.as_u8(),
+    pub fn to_zns_zone_hint(&self) -> maint_ring0_abi::ZnsObjectZoneHintV2 {
+        let object_id_hash_prefix = u64::from_le_bytes([
+            self.blake3_oid[0],
+            self.blake3_oid[1],
+            self.blake3_oid[2],
+            self.blake3_oid[3],
+            self.blake3_oid[4],
+            self.blake3_oid[5],
+            self.blake3_oid[6],
+            self.blake3_oid[7],
+        ]);
+        let mut hint = maint_ring0_abi::ZnsObjectZoneHintV2 {
+            magic: maint_ring0_abi::RING0_NVME_FDP_MAGIC,
+            abi_version: maint_ring0_abi::RING0_ABI_VERSION,
             mutability: self.placement.mutability.as_u8(),
-            schema_id: self.schema_id,
-        }
+            replica_tier: self.placement.replica_tier.as_u8(),
+            object_id_hash_prefix,
+            zone_hint: self.schema_id,
+            placement_handle: self.placement.placement_handle,
+            flags: 0,
+            crc32c: 0,
+            reserved0: 0,
+        };
+        let bytes = hint.to_le_bytes();
+        hint.crc32c = u32::from_le_bytes([bytes[24], bytes[25], bytes[26], bytes[27]]);
+        hint
     }
 
-    /// Reconstruct placement and ownership metadata from a kernel ABI `ZnsObjectZoneHintV1`.
+    /// Reconstruct placement metadata from a validated kernel ABI v2 `ZnsObjectZoneHintV2`.
     #[cfg(feature = "experimental-ring0")]
     #[doc(hidden)]
     #[inline]
     #[must_use]
-    pub const fn from_zns_zone_hint(
-        hint: &maint_ring0_abi::ZnsObjectZoneHintV1,
+    pub fn from_zns_zone_hint(
+        hint: &maint_ring0_abi::ZnsObjectZoneHintV2,
         blake3_oid: [u8; 32],
         byte_len: u64,
         created_epoch_secs: u64,
     ) -> Option<Self> {
-        let Some(replica_tier) = ReplicaTier::from_u8(hint.replica_tier) else {
+        if hint.validate().is_err() {
             return None;
-        };
-        let Some(mutability) = ObjectMutability::from_u8(hint.mutability) else {
-            return None;
-        };
+        }
+        let replica_tier = ReplicaTier::from_u8(hint.replica_tier)?;
+        let mutability = ObjectMutability::from_u8(hint.mutability)?;
         let meta = Self {
             blake3_oid,
-            owner_principal_hash: hint.owner_principal_hash,
-            schema_id: hint.schema_id,
+            owner_principal_hash: hint.object_id_hash_prefix,
+            schema_id: hint.zone_hint,
             byte_len,
             created_epoch_secs,
-            ttl_epoch_secs: hint.ttl_epoch_secs,
-            gen_epoch: hint.gen_epoch,
+            ttl_epoch_secs: 0,
+            gen_epoch: 0,
             placement: ZnsPlacementHint {
                 placement_handle: hint.placement_handle,
                 replica_tier,

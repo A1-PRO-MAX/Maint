@@ -11,7 +11,11 @@ pub const MAX_GOVERNED_MODULE_LINES: usize = 450;
 /// Modularized production & experimental source trees governed by `MAX_GOVERNED_MODULE_LINES`.
 const GOVERNED_MODULAR_PREFIXES: &[&str] = &[
     "crates/experimental/maint-ring0-abi/src/",
-    "crates/experimental/maint-ring0-wire/src/",
+    "crates/experimental/maint-ring0-tcb/src/",
+    "crates/experimental/maint-ring0-wire-proto/src/",
+    "crates/experimental/maint-ring0-mcp-bridge/src/",
+    "crates/experimental/maint-ring1-services/src/",
+    "crates/platform/maint-ring0-arch-x86_64/src/",
     "crates/core/maint-governance-core/src/pdp/",
     "crates/core/maint-governance-core/src/merkle/",
     "crates/domain/maint-protocol/src/operation_ir/",

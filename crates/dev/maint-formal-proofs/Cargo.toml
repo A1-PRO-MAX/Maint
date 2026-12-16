@@ -22,7 +22,10 @@ maint-governance-core.workspace = true
 maint-governance.workspace = true
 maint-protocol = { workspace = true, features = ["experimental-ring0"] }
 maint-ring0-abi.workspace = true
-maint-ring0-wire.workspace = true
+maint-ring0-tcb.workspace = true
+maint-ring0-wire-proto.workspace = true
+maint-ring0-mcp-bridge.workspace = true
+maint-ring1-services.workspace = true
 maint-remediate = { workspace = true, default-features = false, features = ["dedup"] }
 
 [dev-dependencies]

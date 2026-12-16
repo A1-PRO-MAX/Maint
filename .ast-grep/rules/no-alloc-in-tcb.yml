@@ -1,0 +1,14 @@
+id: no-alloc-in-tcb
+language: Rust
+severity: error
+message: "Ring0 TCB must remain zero-allocation: no `alloc` linkage or heap collection usage."
+files:
+  - "crates/experimental/maint-ring0-tcb/src/**/*.rs"
+rule:
+  any:
+    - pattern: extern crate alloc;
+    - pattern: use alloc::$$$
+    - pattern: alloc::$$$::$$$
+    - pattern: alloc::vec::Vec
+    - pattern: alloc::string::String
+    - pattern: alloc::boxed::Box

@@ -1,8 +1,8 @@
 id: no-unsafe-outside-win32
 language: Rust
 severity: error
-message: "Raw `unsafe` code is strictly isolated to `crates/platform/maint-win32/src/` (all other crates enforce `#![forbid(unsafe_code)]`)."
-note: "Keep OS FFI strictly inside `maint-win32` with explicit `// SAFETY:` proofs."
+message: "Raw `unsafe` code is strictly isolated to audited platform adapters `crates/platform/maint-win32/src/` and `crates/platform/maint-ring0-arch-x86_64/src/` (all other crates enforce `#![forbid(unsafe_code)]`)."
+note: "Keep OS/hardware FFI strictly inside audited platform crates with explicit `// SAFETY:` proofs."
 files:
   - "crates/core/**/src/**/*.rs"
   - "crates/domain/**/src/**/*.rs"
@@ -13,6 +13,7 @@ files:
   - "crates/dev/**/src/**/*.rs"
 ignores:
   - "crates/dev/maint-prof/src/alloc_prof.rs"
+  - "crates/platform/maint-ring0-arch-x86_64/src/**/*.rs"
 rule:
   any:
     - kind: unsafe_block

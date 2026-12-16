@@ -1,0 +1,11 @@
+id: no-std-time-in-tcb
+language: Rust
+severity: error
+message: "Ring0 TCB must use monotonic tick inputs only; `std::time`/`SystemTime`/`Instant` are forbidden."
+files:
+  - "crates/experimental/maint-ring0-tcb/src/**/*.rs"
+rule:
+  any:
+    - pattern: std::time::$$$
+    - pattern: SystemTime::$$$
+    - pattern: Instant::$$$

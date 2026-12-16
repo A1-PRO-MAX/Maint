@@ -317,6 +317,9 @@ dependencies = [
  "maint-data",
  "maint-protocol",
  "maint-remediate",
+ "maint-ring0-abi",
+ "maint-ring0-wire-proto",
+ "maint-ring1-services",
  "maint-sessions",
  "serde_json",
 ]
@@ -337,6 +340,7 @@ dependencies = [
 name = "maint-governance-core"
 version = "3.20.0"
 dependencies = [
+ "maint-primitives",
  "serde",
  "sha2",
 ]
@@ -347,7 +351,6 @@ version = "3.20.0"
 dependencies = [
  "maint-core",
  "maint-data",
- "maint-protocol",
  "maint-win32",
  "memchr",
  "rayon",
@@ -367,6 +370,7 @@ name = "maint-protocol"
 version = "3.20.0"
 dependencies = [
  "maint-core",
+ "maint-governance-core",
  "serde",
  "serde_json",
 ]
@@ -387,12 +391,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "maint-ring0-abi"
+version = "3.20.0"
+
+[[package]]
+name = "maint-ring0-wire-proto"
+version = "3.20.0"
+dependencies = [
+ "maint-ring0-abi",
+]
+
+[[package]]
+name = "maint-ring1-services"
+version = "3.20.0"
+dependencies = [
+ "maint-ring0-abi",
+]
+
+[[package]]
 name = "maint-sessions"
 version = "3.20.0"
 dependencies = [
  "fastcdc",
  "flate2",
  "maint-core",
+ "maint-data-core",
  "memchr",
  "rusqlite",
  "serde",

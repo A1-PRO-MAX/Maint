@@ -1,16 +1,18 @@
-//! Zero-JSON cross-ring governance descriptors (`BlastRadiusBudgetV1`, `GovRequestDescV1`,
-//! `GovVerdictDescV1`, `GovPolicyCommitDescV1`) with deterministic CRC32C sealing.
+//! Strict V2 cross-ring governance request/verdict descriptors (CRC32C sealed, no JSON).
 
 use crate::codec::{crc32c_abi, read_u16_le, read_u32_le, read_u64_le, write_bytes};
 use crate::constants::{
-    GOV_FLAG_ALL, GOV_POLICY_MAGIC, GOV_REQ_MAGIC, GOV_VERDICT_MAGIC, POLICY_COMMIT_ALL,
-    RUSTOS_ABI_VERSION_V1,
+    RING0_ABI_VERSION, RING0_DECISION_ALLOW, RING0_DECISION_APPROVAL_REQUIRED, RING0_DECISION_DENY,
+    RING0_GOV_REQ_FLAG_ALLOWED_MASK, RING0_GOV_REQ_MAGIC, RING0_GOV_VERDICT_MAGIC,
+    RING0_PRINCIPAL_MAX, RING0_TIER_MAX,
 };
+use crate::error::KernelErrorCode;
+use crate::mcp_bus::valid_mcp_opcode;
 
-/// 6. Fixed-width quantitative blast-radius budget embedded in cross-ring governance requests (exact 32 bytes).
+/// 32 B quantitative blast-radius budget.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BlastRadiusBudgetV1 {
+pub struct BlastRadiusBudgetV2 {
     pub max_targets: u64,
     pub max_bytes: u64,
     pub max_deletes: u64,
@@ -18,23 +20,25 @@ pub struct BlastRadiusBudgetV1 {
     pub flags: u32,
 }
 
-const _: () = assert!(core::mem::size_of::<BlastRadiusBudgetV1>() == 32);
-const _: () = assert!(core::mem::align_of::<BlastRadiusBudgetV1>() == 8);
+const _: () = {
+    assert!(core::mem::size_of::<BlastRadiusBudgetV2>() == 32);
+    assert!(core::mem::align_of::<BlastRadiusBudgetV2>() == 8);
+};
 
-impl BlastRadiusBudgetV1 {
+impl BlastRadiusBudgetV2 {
     #[must_use]
     pub fn to_le_bytes(&self) -> [u8; 32] {
         let mut out = [0u8; 32];
-        write_bytes(&mut out, 0, &self.max_targets.to_le_bytes());
-        write_bytes(&mut out, 8, &self.max_bytes.to_le_bytes());
-        write_bytes(&mut out, 16, &self.max_deletes.to_le_bytes());
-        write_bytes(&mut out, 24, &self.max_subprocesses.to_le_bytes());
-        write_bytes(&mut out, 28, &self.flags.to_le_bytes());
+        let _ = write_bytes(&mut out, 0, &self.max_targets.to_le_bytes());
+        let _ = write_bytes(&mut out, 8, &self.max_bytes.to_le_bytes());
+        let _ = write_bytes(&mut out, 16, &self.max_deletes.to_le_bytes());
+        let _ = write_bytes(&mut out, 24, &self.max_subprocesses.to_le_bytes());
+        let _ = write_bytes(&mut out, 28, &self.flags.to_le_bytes());
         out
     }
 
     #[must_use]
-    pub const fn from_le_bytes(buf: &[u8; 32]) -> Self {
+    pub fn from_le_bytes(buf: &[u8; 32]) -> Self {
         Self {
             max_targets: read_u64_le(buf, 0),
             max_bytes: read_u64_le(buf, 8),
@@ -43,276 +47,284 @@ impl BlastRadiusBudgetV1 {
             flags: read_u32_le(buf, 28),
         }
     }
+
+    pub fn validate(&self) -> Result<(), KernelErrorCode> {
+        if self.flags != 0 {
+            return Err(KernelErrorCode::ReservedNonZero);
+        }
+        Ok(())
+    }
 }
 
-/// 7. Zero-JSON strictly-typed Ring 0 -> Ring 1 governance authorization request (exact 192 bytes, 3 cache lines).
+/// 256 B governance request descriptor (no client-asserted security flags).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct GovRequestDescV1 {
+pub struct GovRequestDescV2 {
     pub magic: u32,
     pub abi_version: u16,
     pub op_code: u16,
-    pub domain_id: u32,
-    pub required_tier: u8,
-    pub session_max_tier: u8,
     pub principal_kind: u8,
-    pub req_flags: u8,
-    pub req_seq: u64,
-    pub session_id_hash: u64,
-    pub principal_id_hash: u64,
-    pub target_cap_id: u64,
-    pub target_cap_gen: u32,
-    pub estimated_targets: u32,
-    pub estimated_bytes: u64,
-    pub estimated_deletes: u32,
-    pub requested_subprocesses: u32,
-    pub precondition_etag_hash: u64,
-    pub actual_etag_hash: u64,
+    pub required_tier: u8,
+    pub req_flags: u16,
+    pub domain_id: u16,
+    pub manifest_id: u16,
+    pub endpoint_badge: u64,
+    pub session_id_hash: [u8; 32],
+    pub principal_id_hash: [u8; 32],
+    pub target_uri_sha256: [u8; 32],
     pub args_sha256: [u8; 32],
-    pub idempotency_key: [u8; 16],
-    pub budget: BlastRadiusBudgetV1,
-    pub target_uri_hash: u64,
-    pub header_crc32c: u32,
-    pub reserved: u32,
-    pub pad_tail: u64,
+    pub target_cap_id: u32,
+    pub target_cap_gen: u32,
+    pub budget_ctx_id: u32,
+    pub budget_ctx_gen: u32,
+    pub policy_epoch: u64,
+    pub pre_etag_hash: u64,
+    pub reserved0: u64,
+    pub reserved1: [u8; 32],
+    pub reserved2: [u8; 28],
+    pub crc32c: u32,
 }
 
-const _: () = assert!(core::mem::size_of::<GovRequestDescV1>() == 192);
-const _: () = assert!(core::mem::align_of::<GovRequestDescV1>() == 8);
+const _: () = {
+    assert!(core::mem::size_of::<GovRequestDescV2>() == 256);
+    assert!(core::mem::align_of::<GovRequestDescV2>() == 8);
+    assert!(core::mem::offset_of!(GovRequestDescV2, endpoint_badge) == 16);
+    assert!(core::mem::offset_of!(GovRequestDescV2, reserved2) == 224);
+    assert!(core::mem::offset_of!(GovRequestDescV2, crc32c) == 252);
+};
 
-impl GovRequestDescV1 {
+impl GovRequestDescV2 {
     #[must_use]
-    pub fn to_le_bytes(&self) -> [u8; 192] {
-        let mut out = [0u8; 192];
-        write_bytes(&mut out, 0, &self.magic.to_le_bytes());
-        write_bytes(&mut out, 4, &self.abi_version.to_le_bytes());
-        write_bytes(&mut out, 6, &self.op_code.to_le_bytes());
-        write_bytes(&mut out, 8, &self.domain_id.to_le_bytes());
-        out[12] = self.required_tier;
-        out[13] = self.session_max_tier;
-        out[14] = self.principal_kind;
-        out[15] = self.req_flags;
-        write_bytes(&mut out, 16, &self.req_seq.to_le_bytes());
-        write_bytes(&mut out, 24, &self.session_id_hash.to_le_bytes());
-        write_bytes(&mut out, 32, &self.principal_id_hash.to_le_bytes());
-        write_bytes(&mut out, 40, &self.target_cap_id.to_le_bytes());
-        write_bytes(&mut out, 48, &self.target_cap_gen.to_le_bytes());
-        write_bytes(&mut out, 52, &self.estimated_targets.to_le_bytes());
-        write_bytes(&mut out, 56, &self.estimated_bytes.to_le_bytes());
-        write_bytes(&mut out, 64, &self.estimated_deletes.to_le_bytes());
-        write_bytes(&mut out, 68, &self.requested_subprocesses.to_le_bytes());
-        write_bytes(&mut out, 72, &self.precondition_etag_hash.to_le_bytes());
-        write_bytes(&mut out, 80, &self.actual_etag_hash.to_le_bytes());
-        write_bytes(&mut out, 88, &self.args_sha256);
-        write_bytes(&mut out, 120, &self.idempotency_key);
-        write_bytes(&mut out, 136, &self.budget.to_le_bytes());
-        write_bytes(&mut out, 168, &self.target_uri_hash.to_le_bytes());
-        write_bytes(&mut out, 176, &self.header_crc32c.to_le_bytes());
-        write_bytes(&mut out, 180, &self.reserved.to_le_bytes());
-        write_bytes(&mut out, 184, &self.pad_tail.to_le_bytes());
+    pub fn to_le_bytes(&self) -> [u8; 256] {
+        let mut out = [0u8; 256];
+        let _ = write_bytes(&mut out, 0, &self.magic.to_le_bytes());
+        let _ = write_bytes(&mut out, 4, &self.abi_version.to_le_bytes());
+        let _ = write_bytes(&mut out, 6, &self.op_code.to_le_bytes());
+        let _ = write_bytes(&mut out, 8, &[self.principal_kind, self.required_tier]);
+        let _ = write_bytes(&mut out, 10, &self.req_flags.to_le_bytes());
+        let _ = write_bytes(&mut out, 12, &self.domain_id.to_le_bytes());
+        let _ = write_bytes(&mut out, 14, &self.manifest_id.to_le_bytes());
+        let _ = write_bytes(&mut out, 16, &self.endpoint_badge.to_le_bytes());
+        let _ = write_bytes(&mut out, 24, &self.session_id_hash);
+        let _ = write_bytes(&mut out, 56, &self.principal_id_hash);
+        let _ = write_bytes(&mut out, 88, &self.target_uri_sha256);
+        let _ = write_bytes(&mut out, 120, &self.args_sha256);
+        let _ = write_bytes(&mut out, 152, &self.target_cap_id.to_le_bytes());
+        let _ = write_bytes(&mut out, 156, &self.target_cap_gen.to_le_bytes());
+        let _ = write_bytes(&mut out, 160, &self.budget_ctx_id.to_le_bytes());
+        let _ = write_bytes(&mut out, 164, &self.budget_ctx_gen.to_le_bytes());
+        let _ = write_bytes(&mut out, 168, &self.policy_epoch.to_le_bytes());
+        let _ = write_bytes(&mut out, 176, &self.pre_etag_hash.to_le_bytes());
+        let _ = write_bytes(&mut out, 184, &self.reserved0.to_le_bytes());
+        let _ = write_bytes(&mut out, 192, &self.reserved1);
+        let _ = write_bytes(&mut out, 224, &self.reserved2);
+        let crc = crc32c_abi(&out[..252]);
+        let _ = write_bytes(&mut out, 252, &crc.to_le_bytes());
         out
     }
 
     #[must_use]
-    pub fn from_le_bytes(buf: &[u8; 192]) -> Self {
+    pub fn from_le_bytes(buf: &[u8; 256]) -> Self {
+        let mut session_id_hash = [0u8; 32];
+        let mut principal_id_hash = [0u8; 32];
+        let mut target_uri_sha256 = [0u8; 32];
         let mut args_sha256 = [0u8; 32];
-        args_sha256.copy_from_slice(&buf[88..120]);
-        let mut idempotency_key = [0u8; 16];
-        idempotency_key.copy_from_slice(&buf[120..136]);
-        let mut budget_bytes = [0u8; 32];
-        budget_bytes.copy_from_slice(&buf[136..168]);
+        let mut reserved1 = [0u8; 32];
+        let mut reserved2 = [0u8; 28];
+        let _ = write_bytes(&mut session_id_hash, 0, &buf[24..56]);
+        let _ = write_bytes(&mut principal_id_hash, 0, &buf[56..88]);
+        let _ = write_bytes(&mut target_uri_sha256, 0, &buf[88..120]);
+        let _ = write_bytes(&mut args_sha256, 0, &buf[120..152]);
+        let _ = write_bytes(&mut reserved1, 0, &buf[192..224]);
+        let _ = write_bytes(&mut reserved2, 0, &buf[224..252]);
         Self {
             magic: read_u32_le(buf, 0),
             abi_version: read_u16_le(buf, 4),
             op_code: read_u16_le(buf, 6),
-            domain_id: read_u32_le(buf, 8),
-            required_tier: buf[12],
-            session_max_tier: buf[13],
-            principal_kind: buf[14],
-            req_flags: buf[15],
-            req_seq: read_u64_le(buf, 16),
-            session_id_hash: read_u64_le(buf, 24),
-            principal_id_hash: read_u64_le(buf, 32),
-            target_cap_id: read_u64_le(buf, 40),
-            target_cap_gen: read_u32_le(buf, 48),
-            estimated_targets: read_u32_le(buf, 52),
-            estimated_bytes: read_u64_le(buf, 56),
-            estimated_deletes: read_u32_le(buf, 64),
-            requested_subprocesses: read_u32_le(buf, 68),
-            precondition_etag_hash: read_u64_le(buf, 72),
-            actual_etag_hash: read_u64_le(buf, 80),
+            principal_kind: *buf.get(8).unwrap_or(&0),
+            required_tier: *buf.get(9).unwrap_or(&0),
+            req_flags: read_u16_le(buf, 10),
+            domain_id: read_u16_le(buf, 12),
+            manifest_id: read_u16_le(buf, 14),
+            endpoint_badge: read_u64_le(buf, 16),
+            session_id_hash,
+            principal_id_hash,
+            target_uri_sha256,
             args_sha256,
-            idempotency_key,
-            budget: BlastRadiusBudgetV1::from_le_bytes(&budget_bytes),
-            target_uri_hash: read_u64_le(buf, 168),
-            header_crc32c: read_u32_le(buf, 176),
-            reserved: read_u32_le(buf, 180),
-            pad_tail: read_u64_le(buf, 184),
+            target_cap_id: read_u32_le(buf, 152),
+            target_cap_gen: read_u32_le(buf, 156),
+            budget_ctx_id: read_u32_le(buf, 160),
+            budget_ctx_gen: read_u32_le(buf, 164),
+            policy_epoch: read_u64_le(buf, 168),
+            pre_etag_hash: read_u64_le(buf, 176),
+            reserved0: read_u64_le(buf, 184),
+            reserved1,
+            reserved2,
+            crc32c: read_u32_le(buf, 252),
         }
     }
 
-    #[must_use]
-    pub fn compute_crc32c(&self) -> u32 {
+    pub fn validate(&self) -> Result<(), KernelErrorCode> {
+        if self.magic != RING0_GOV_REQ_MAGIC {
+            return Err(KernelErrorCode::InvalidMagic);
+        }
+        if self.abi_version != RING0_ABI_VERSION {
+            return Err(KernelErrorCode::UnsupportedVersion);
+        }
+        if !valid_mcp_opcode(self.op_code) {
+            return Err(KernelErrorCode::UnknownOpcode);
+        }
+        if self.principal_kind > RING0_PRINCIPAL_MAX || self.required_tier > RING0_TIER_MAX {
+            return Err(KernelErrorCode::InvalidField);
+        }
+        if (self.req_flags & !RING0_GOV_REQ_FLAG_ALLOWED_MASK) != 0 {
+            return Err(KernelErrorCode::UnknownFlag);
+        }
+        if self.endpoint_badge == 0 {
+            return Err(KernelErrorCode::InvalidField);
+        }
+        if is_all_zero(&self.target_uri_sha256) || is_all_zero(&self.args_sha256) {
+            return Err(KernelErrorCode::InvalidField);
+        }
+        if self.reserved0 != 0
+            || self.reserved1.iter().any(|b| *b != 0)
+            || self.reserved2.iter().any(|b| *b != 0)
+        {
+            return Err(KernelErrorCode::ReservedNonZero);
+        }
         let bytes = self.to_le_bytes();
-        crc32c_abi(&bytes[..176])
-    }
-
-    pub fn seal(&mut self) {
-        self.header_crc32c = self.compute_crc32c();
-    }
-
-    #[must_use]
-    pub fn validate(&self) -> bool {
-        self.magic == GOV_REQ_MAGIC
-            && self.abi_version == RUSTOS_ABI_VERSION_V1
-            && self.required_tier <= 2
-            && self.session_max_tier <= 2
-            && self.principal_kind <= 4
-            && (self.req_flags & !GOV_FLAG_ALL) == 0
-            && self.budget.flags == 0
-            && self.reserved == 0
-            && self.pad_tail == 0
-            && self.header_crc32c == self.compute_crc32c()
+        if crc32c_abi(&bytes[..252]) != self.crc32c {
+            return Err(KernelErrorCode::InvalidCrc);
+        }
+        Ok(())
     }
 }
 
-/// 8. Deterministic Ring 1 -> Ring 0 governance verdict descriptor (exact 64 bytes, 1 cache line).
+/// 128 B governance verdict descriptor (contains `permit_cap_gen`, nonce, binding fields).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct GovVerdictDescV1 {
+pub struct GovVerdictDescV2 {
     pub magic: u32,
     pub abi_version: u16,
     pub error_code: u16,
-    pub policy_epoch: u64,
+    pub decision: u8,
+    pub reserved0: u8,
+    pub flags: u16,
+    pub domain_id: u16,
+    pub manifest_id: u16,
     pub receipt_seq: u64,
-    pub permit_cap_id: u64,
-    pub permit_expires_tick: u64,
-    pub receipt_hash_head: [u8; 16],
-    pub verdict_crc32c: u32,
-    pub reserved: u32,
+    pub policy_epoch: u64,
+    pub session_badge: u64,
+    pub permit_cap_id: u32,
+    pub permit_cap_gen: u32,
+    pub ttl_ticks: u64,
+    pub permit_token_nonce: [u8; 16],
+    pub policy_sha256_prefix: [u8; 16],
+    pub args_sha256_prefix: [u8; 16],
+    pub uri_sha256_prefix: [u8; 16],
+    pub crc32c: u32,
+    pub reserved1: u32,
 }
 
-const _: () = assert!(core::mem::size_of::<GovVerdictDescV1>() == 64);
-const _: () = assert!(core::mem::align_of::<GovVerdictDescV1>() == 8);
+const _: () = {
+    assert!(core::mem::size_of::<GovVerdictDescV2>() == 128);
+    assert!(core::mem::align_of::<GovVerdictDescV2>() == 8);
+    assert!(core::mem::offset_of!(GovVerdictDescV2, permit_cap_id) == 40);
+    assert!(core::mem::offset_of!(GovVerdictDescV2, crc32c) == 120);
+};
 
-impl GovVerdictDescV1 {
+impl GovVerdictDescV2 {
     #[must_use]
-    pub fn to_le_bytes(&self) -> [u8; 64] {
-        let mut out = [0u8; 64];
-        write_bytes(&mut out, 0, &self.magic.to_le_bytes());
-        write_bytes(&mut out, 4, &self.abi_version.to_le_bytes());
-        write_bytes(&mut out, 6, &self.error_code.to_le_bytes());
-        write_bytes(&mut out, 8, &self.policy_epoch.to_le_bytes());
-        write_bytes(&mut out, 16, &self.receipt_seq.to_le_bytes());
-        write_bytes(&mut out, 24, &self.permit_cap_id.to_le_bytes());
-        write_bytes(&mut out, 32, &self.permit_expires_tick.to_le_bytes());
-        write_bytes(&mut out, 40, &self.receipt_hash_head);
-        write_bytes(&mut out, 56, &self.verdict_crc32c.to_le_bytes());
-        write_bytes(&mut out, 60, &self.reserved.to_le_bytes());
+    pub fn to_le_bytes(&self) -> [u8; 128] {
+        let mut out = [0u8; 128];
+        let _ = write_bytes(&mut out, 0, &self.magic.to_le_bytes());
+        let _ = write_bytes(&mut out, 4, &self.abi_version.to_le_bytes());
+        let _ = write_bytes(&mut out, 6, &self.error_code.to_le_bytes());
+        let _ = write_bytes(&mut out, 8, &[self.decision, self.reserved0]);
+        let _ = write_bytes(&mut out, 10, &self.flags.to_le_bytes());
+        let _ = write_bytes(&mut out, 12, &self.domain_id.to_le_bytes());
+        let _ = write_bytes(&mut out, 14, &self.manifest_id.to_le_bytes());
+        let _ = write_bytes(&mut out, 16, &self.receipt_seq.to_le_bytes());
+        let _ = write_bytes(&mut out, 24, &self.policy_epoch.to_le_bytes());
+        let _ = write_bytes(&mut out, 32, &self.session_badge.to_le_bytes());
+        let _ = write_bytes(&mut out, 40, &self.permit_cap_id.to_le_bytes());
+        let _ = write_bytes(&mut out, 44, &self.permit_cap_gen.to_le_bytes());
+        let _ = write_bytes(&mut out, 48, &self.ttl_ticks.to_le_bytes());
+        let _ = write_bytes(&mut out, 56, &self.permit_token_nonce);
+        let _ = write_bytes(&mut out, 72, &self.policy_sha256_prefix);
+        let _ = write_bytes(&mut out, 88, &self.args_sha256_prefix);
+        let _ = write_bytes(&mut out, 104, &self.uri_sha256_prefix);
+        let _ = write_bytes(&mut out, 124, &self.reserved1.to_le_bytes());
+        let crc = crc32c_abi(&out[..120]);
+        let _ = write_bytes(&mut out, 120, &crc.to_le_bytes());
         out
     }
 
     #[must_use]
-    pub fn from_le_bytes(buf: &[u8; 64]) -> Self {
-        let mut receipt_hash_head = [0u8; 16];
-        receipt_hash_head.copy_from_slice(&buf[40..56]);
+    pub fn from_le_bytes(buf: &[u8; 128]) -> Self {
+        let mut permit_token_nonce = [0u8; 16];
+        let mut policy_sha256_prefix = [0u8; 16];
+        let mut args_sha256_prefix = [0u8; 16];
+        let mut uri_sha256_prefix = [0u8; 16];
+        let _ = write_bytes(&mut permit_token_nonce, 0, &buf[56..72]);
+        let _ = write_bytes(&mut policy_sha256_prefix, 0, &buf[72..88]);
+        let _ = write_bytes(&mut args_sha256_prefix, 0, &buf[88..104]);
+        let _ = write_bytes(&mut uri_sha256_prefix, 0, &buf[104..120]);
         Self {
             magic: read_u32_le(buf, 0),
             abi_version: read_u16_le(buf, 4),
             error_code: read_u16_le(buf, 6),
-            policy_epoch: read_u64_le(buf, 8),
+            decision: *buf.get(8).unwrap_or(&0),
+            reserved0: *buf.get(9).unwrap_or(&0),
+            flags: read_u16_le(buf, 10),
+            domain_id: read_u16_le(buf, 12),
+            manifest_id: read_u16_le(buf, 14),
             receipt_seq: read_u64_le(buf, 16),
-            permit_cap_id: read_u64_le(buf, 24),
-            permit_expires_tick: read_u64_le(buf, 32),
-            receipt_hash_head,
-            verdict_crc32c: read_u32_le(buf, 56),
-            reserved: read_u32_le(buf, 60),
+            policy_epoch: read_u64_le(buf, 24),
+            session_badge: read_u64_le(buf, 32),
+            permit_cap_id: read_u32_le(buf, 40),
+            permit_cap_gen: read_u32_le(buf, 44),
+            ttl_ticks: read_u64_le(buf, 48),
+            permit_token_nonce,
+            policy_sha256_prefix,
+            args_sha256_prefix,
+            uri_sha256_prefix,
+            crc32c: read_u32_le(buf, 120),
+            reserved1: read_u32_le(buf, 124),
         }
     }
 
-    #[must_use]
-    pub fn compute_crc32c(&self) -> u32 {
-        let bytes = self.to_le_bytes();
-        crc32c_abi(&bytes[..56])
-    }
-
-    pub fn seal(&mut self) {
-        self.verdict_crc32c = self.compute_crc32c();
-    }
-
-    #[must_use]
-    pub fn validate(&self) -> bool {
-        self.magic == GOV_VERDICT_MAGIC
-            && self.abi_version == RUSTOS_ABI_VERSION_V1
-            && self.reserved == 0
-            && self.verdict_crc32c == self.compute_crc32c()
-    }
-}
-
-/// 9. Atomic Ring 1 governance policy activation / rollback descriptor (exact 64 bytes, 1 cache line).
-#[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct GovPolicyCommitDescV1 {
-    pub magic: u32,
-    pub abi_version: u16,
-    pub flags: u16,
-    pub policy_epoch: u64,
-    pub activated_tick: u64,
-    pub policy_sha256: [u8; 32],
-    pub commit_crc32c: u32,
-    pub reserved: u32,
-}
-
-const _: () = assert!(core::mem::size_of::<GovPolicyCommitDescV1>() == 64);
-const _: () = assert!(core::mem::align_of::<GovPolicyCommitDescV1>() == 8);
-
-impl GovPolicyCommitDescV1 {
-    #[must_use]
-    pub fn to_le_bytes(&self) -> [u8; 64] {
-        let mut out = [0u8; 64];
-        write_bytes(&mut out, 0, &self.magic.to_le_bytes());
-        write_bytes(&mut out, 4, &self.abi_version.to_le_bytes());
-        write_bytes(&mut out, 6, &self.flags.to_le_bytes());
-        write_bytes(&mut out, 8, &self.policy_epoch.to_le_bytes());
-        write_bytes(&mut out, 16, &self.activated_tick.to_le_bytes());
-        write_bytes(&mut out, 24, &self.policy_sha256);
-        write_bytes(&mut out, 56, &self.commit_crc32c.to_le_bytes());
-        write_bytes(&mut out, 60, &self.reserved.to_le_bytes());
-        out
-    }
-
-    #[must_use]
-    pub fn from_le_bytes(buf: &[u8; 64]) -> Self {
-        let mut policy_sha256 = [0u8; 32];
-        policy_sha256.copy_from_slice(&buf[24..56]);
-        Self {
-            magic: read_u32_le(buf, 0),
-            abi_version: read_u16_le(buf, 4),
-            flags: read_u16_le(buf, 6),
-            policy_epoch: read_u64_le(buf, 8),
-            activated_tick: read_u64_le(buf, 16),
-            policy_sha256,
-            commit_crc32c: read_u32_le(buf, 56),
-            reserved: read_u32_le(buf, 60),
+    pub fn validate(&self) -> Result<(), KernelErrorCode> {
+        if self.magic != RING0_GOV_VERDICT_MAGIC {
+            return Err(KernelErrorCode::InvalidMagic);
         }
-    }
-
-    #[must_use]
-    pub fn compute_crc32c(&self) -> u32 {
+        if self.abi_version != RING0_ABI_VERSION {
+            return Err(KernelErrorCode::UnsupportedVersion);
+        }
+        if !matches!(
+            self.decision,
+            RING0_DECISION_DENY | RING0_DECISION_ALLOW | RING0_DECISION_APPROVAL_REQUIRED
+        ) {
+            return Err(KernelErrorCode::InvalidField);
+        }
+        if self.reserved0 != 0 || self.reserved1 != 0 || self.flags != 0 {
+            return Err(KernelErrorCode::ReservedNonZero);
+        }
+        if self.decision == RING0_DECISION_ALLOW
+            && (self.permit_cap_id == 0 || self.permit_cap_gen == 0)
+        {
+            return Err(KernelErrorCode::InvalidField);
+        }
         let bytes = self.to_le_bytes();
-        crc32c_abi(&bytes[..56])
+        if crc32c_abi(&bytes[..120]) != self.crc32c {
+            return Err(KernelErrorCode::InvalidCrc);
+        }
+        Ok(())
     }
+}
 
-    pub fn seal(&mut self) {
-        self.commit_crc32c = self.compute_crc32c();
-    }
-
-    #[must_use]
-    pub fn validate(&self) -> bool {
-        self.magic == GOV_POLICY_MAGIC
-            && self.abi_version == RUSTOS_ABI_VERSION_V1
-            && (self.flags & !POLICY_COMMIT_ALL) == 0
-            && self.reserved == 0
-            && self.commit_crc32c == self.compute_crc32c()
-    }
+#[inline]
+#[must_use]
+fn is_all_zero(bytes: &[u8]) -> bool {
+    bytes.iter().all(|b| *b == 0)
 }

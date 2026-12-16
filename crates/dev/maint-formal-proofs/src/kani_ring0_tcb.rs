@@ -1,0 +1,1165 @@
+//! Ring0 TCB Kani proof shard (v4.0): untyped retype conservation, cspace rights/owner
+//! monotonicity, zero-ABA generations, namespace rfork attenuation, budget checked adds,
+//! approval state-machine bindings, linear permit consume, anti-downgrade partial order,
+//! and audit ring hash chain.
+
+use maint_ring0_abi::arch_port::{
+    ArchPort, AsidPoolId, FrameId, IommuDomainId, PagePerms, VSpaceId,
+};
+use maint_ring0_abi::cap_obj::rights_mask_allowed_for_kind;
+use maint_ring0_abi::constants::{
+    RING0_CAP_FLAG_LIVE, RING0_MAX_APPROVAL_TTL_TICKS, RING0_OBJ_UNTYPED,
+    RING0_PRINCIPAL_AI_AGENT_MCP, RING0_TIER_MAX, RING0_TIER_T0_READ_ONLY,
+};
+use maint_ring0_abi::error::KernelErrorCode;
+use maint_ring0_abi::policy::{PrincipalCeilingV2, StaticNamespaceBindingV2, StaticUriPrefixV2};
+use maint_ring0_abi::policy_desc::StaticPolicyDescV2;
+use maint_ring0_abi::uri::CanonicalUriV2;
+use maint_ring0_tcb::cspace::{CapEntry, CapSpace, EpochBitmap, NO_CAP};
+use maint_ring0_tcb::governance::approval::ApprovalQueue;
+use maint_ring0_tcb::governance::gate::{ChargeVector, GateRequest, evaluate_and_mint};
+use maint_ring0_tcb::governance::ledger::AuditRing;
+use maint_ring0_tcb::governance::static_policy::{PolicyDelta, PolicyState, check_anti_downgrade};
+use maint_ring0_tcb::namespace::{NS_PERM_CONFIGURE, NS_PERM_READ, NS_PERM_WRITE, NamespaceTable};
+use maint_ring0_tcb::objects::BudgetContext;
+use maint_ring0_tcb::untyped::UntypedRegion;
+
+struct KaniArch;
+
+impl ArchPort for KaniArch {
+    type Error = KernelErrorCode;
+    fn zero_frame(&mut self, _frame: FrameId) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    fn map_frame(
+        &mut self,
+        _vspace: VSpaceId,
+        _vaddr: u64,
+        _frame: FrameId,
+        _page_shift: u8,
+        _perms: PagePerms,
+    ) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    fn unmap_range(
+        &mut self,
+        _vspace: VSpaceId,
+        _vaddr: u64,
+        _len: u64,
+    ) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    fn tlb_invalidate_range(
+        &mut self,
+        _vspace: VSpaceId,
+        _asid: u16,
+        _vaddr: u64,
+        _len: u64,
+    ) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    fn asid_assign(&mut self, _vspace: VSpaceId, _pool: AsidPoolId) -> Result<u16, Self::Error> {
+        Ok(1)
+    }
+    fn iommu_map(
+        &mut self,
+        _domain: IommuDomainId,
+        _iova: u64,
+        _frame: FrameId,
+        _len: u64,
+        _perms: PagePerms,
+    ) -> Result<(), Self::Error> {
+        Err(KernelErrorCode::Unsupported)
+    }
+    fn iommu_unmap(
+        &mut self,
+        _domain: IommuDomainId,
+        _iova: u64,
+        _len: u64,
+    ) -> Result<(), Self::Error> {
+        Err(KernelErrorCode::Unsupported)
+    }
+    fn iommu_invalidate(&mut self, _domain: IommuDomainId) -> Result<(), Self::Error> {
+        Err(KernelErrorCode::Unsupported)
+    }
+    fn irq_mask(&mut self, _irq: u16) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    fn irq_ack(&mut self, _irq: u16) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    fn smp_fence_acquire(&mut self) {}
+    fn smp_fence_release(&mut self) {}
+    fn ipi_send(&mut self, _target_cpu: u16) {}
+    fn fill_random(&mut self, out: &mut [u8]) -> Result<(), Self::Error> {
+        for (i, b) in out.iter_mut().enumerate() {
+            *b = (i as u8).wrapping_mul(37).wrapping_add(11);
+        }
+        if let Some(first) = out.first_mut() {
+            *first |= 1;
+        }
+        Ok(())
+    }
+    fn zeroize_secret(&mut self, bytes: &mut [u8]) {
+        for b in bytes {
+            *b = 0;
+        }
+    }
+    fn monotonic_ticks(&mut self) -> u64 {
+        1
+    }
+}
+
+fn fixed_prefix(raw: &str) -> Option<StaticUriPrefixV2> {
+    let canonical = CanonicalUriV2::from_raw(raw).ok()?;
+    StaticUriPrefixV2::from_canonical(&canonical).ok()
+}
+
+fn fixed_policy() -> Option<PolicyState> {
+    let mut desc = StaticPolicyDescV2::zeroed();
+    desc.enforce_zero_pty = 1;
+    desc.fail_closed_ledger = 1;
+    desc.default_permit_ttl_secs = 30;
+    desc.max_delegation_depth = 2;
+    desc.max_budget_depth = 2;
+    let id = b"kani_ring0";
+    desc.profile_id[..id.len()].copy_from_slice(id);
+    desc.profile_id_len = id.len() as u16;
+    desc.protected_count = 1;
+    desc.protected_uri_prefixes[0] = fixed_prefix("kern.vfs://system")?;
+    desc.allowed_count = 1;
+    desc.allowed_mutation_prefixes[0] = fixed_prefix("kern.vfs://workspace")?;
+    desc.ceiling_count = 1;
+    desc.ceilings[0] = PrincipalCeilingV2 {
+        kind: RING0_PRINCIPAL_AI_AGENT_MCP,
+        max_tier: RING0_TIER_MAX,
+        require_elicitation_for_t2: 1,
+        allow_subprocesses: 0,
+        max_targets: 8,
+        max_bytes: 4096,
+        max_deletes: 4,
+        max_subprocesses: 0,
+        reserved: 0,
+    };
+    desc.binding_count = 1;
+    desc.bindings[0] = StaticNamespaceBindingV2 {
+        mount_prefix: fixed_prefix("kern.vfs://workspace")?,
+        provider_scheme: fixed_prefix("kern.vfs://")?,
+        target_root: fixed_prefix("kern.vfs://workspace")?,
+        read_only: 0,
+        flags: 0,
+        reserved: 0,
+    };
+    PolicyState::from_desc(desc, 1).ok()
+}
+
+#[kani::proof]
+#[kani::unwind(4)]
+fn kani_untyped_retype_conservation_v2() {
+    let pages: u8 = kani::any();
+    kani::assume(pages >= 1 && pages <= 8);
+    let req_pages: u8 = kani::any();
+    kani::assume(req_pages >= 1 && req_pages <= 8);
+    let mut region = UntypedRegion {
+        region_id: 1,
+        owner_domain_id: 1,
+        base_offset: 0,
+        size_bytes: u64::from(pages) * 4096,
+        free_offset: 0,
+        revocation_epoch: 1,
+        cap_id: 1,
+        cap_generation: 1,
+    };
+    let result = region.retype(u64::from(req_pages) * 4096, 4096);
+    assert!(region.is_conserved());
+    if let Ok((offset, len)) = result {
+        assert!(offset % 4096 == 0);
+        assert!(len == u64::from(req_pages) * 4096);
+        assert!(offset + len <= region.size_bytes);
+        assert!(region.free_offset == offset + len);
+    } else {
+        assert!(u64::from(req_pages) > u64::from(pages));
+    }
+}
+
+#[kani::proof]
+#[kani::unwind(6)]
+fn kani_cspace_rights_monotonic_owner_isolation_v2() {
+    let Some(all) = rights_mask_allowed_for_kind(RING0_OBJ_UNTYPED) else {
+        return;
+    };
+    let requested: u32 = kani::any();
+    let mut space: CapSpace<4, 4> = CapSpace::new();
+    let Ok(root) = space.install_root(CapEntry {
+        cap_id: NO_CAP,
+        generation: 0,
+        kind: RING0_OBJ_UNTYPED,
+        owner_domain_id: 7,
+        rights: all,
+        flags: RING0_CAP_FLAG_LIVE,
+        badge: 1,
+        object_ref: 0x1000,
+        parent_cap_id: NO_CAP,
+        parent_generation: 0,
+        revocation_epoch: 1,
+        uri_sha256_prefix: 0,
+    }) else {
+        return;
+    };
+    match space.mint(root.cap_id, root.generation, requested, 2) {
+        Ok(child) => {
+            assert!((requested & !all) == 0);
+            assert!(requested != 0);
+            assert!(child.rights == requested);
+            assert!(child.kind == root.kind);
+            assert!(child.object_ref == root.object_ref);
+            assert!(child.owner_domain_id == 7);
+            assert!(child.parent_cap_id == root.cap_id);
+        }
+        Err(KernelErrorCode::InvalidRights) => {
+            assert!(requested == 0 || (requested & !all) != 0);
+        }
+        Err(_) => {}
+    }
+}
+
+#[kani::proof]
+#[kani::unwind(24)]
+fn kani_cspace_clunk_generation_aba_retirement_u32_max() {
+    // 64-epoch window fails closed beyond boundary; in-window epochs are tracked exactly.
+    let epoch: u64 = kani::any();
+    let mut bitmap = EpochBitmap::new();
+    let _ = bitmap.mark(0);
+    match bitmap.mark(epoch) {
+        Ok(()) => {
+            assert!(epoch < 64);
+            assert!(bitmap.contains(epoch));
+        }
+        Err(KernelErrorCode::EpochBitmapFull) => {
+            assert!(epoch >= 64);
+            assert!(!bitmap.contains(epoch));
+        }
+        Err(_) => {}
+    }
+
+    // Slot reuse bumps generation monotonically; stale generation never resolves (zero ABA).
+    let Some(all) = rights_mask_allowed_for_kind(RING0_OBJ_UNTYPED) else {
+        return;
+    };
+    let mut space: CapSpace<4, 4> = CapSpace::new();
+    let Ok(root) = space.install_root(CapEntry {
+        cap_id: NO_CAP,
+        generation: 0,
+        kind: RING0_OBJ_UNTYPED,
+        owner_domain_id: 1,
+        rights: all,
+        flags: RING0_CAP_FLAG_LIVE,
+        badge: 1,
+        object_ref: 2,
+        parent_cap_id: NO_CAP,
+        parent_generation: 0,
+        revocation_epoch: 1,
+        uri_sha256_prefix: 0,
+    }) else {
+        return;
+    };
+    if let Ok(child) = space.mint(root.cap_id, root.generation, all, 3) {
+        let old_id = child.cap_id;
+        let old_gen = child.generation;
+        let _ = space.revoke(child.cap_id, child.generation, 1);
+        assert!(!space.verify_cap_live(old_id, old_gen, all));
+        if let Ok(reused) = space.mint(root.cap_id, root.generation, all, 4) {
+            assert!(reused.generation > old_gen);
+            assert!(!space.verify_cap_live(reused.cap_id, old_gen, all));
+        }
+    }
+}
+
+#[kani::proof]
+#[kani::unwind(96)]
+fn kani_namespace_rfork_attenuation_v2() {
+    let Some(prefix) = fixed_prefix("kern.vfs://workspace") else {
+        return;
+    };
+    let Ok(target) = CanonicalUriV2::from_raw("kern.vfs://workspace/sub/a.log") else {
+        return;
+    };
+    let read = kani::any::<bool>();
+    let write = kani::any::<bool>();
+    let mut root_perms = NS_PERM_CONFIGURE;
+    if read {
+        root_perms |= NS_PERM_READ;
+    }
+    if write {
+        root_perms |= NS_PERM_WRITE;
+    }
+    let mut ns: NamespaceTable<2> = NamespaceTable::new(1, 1);
+    if ns.bind(&prefix, 10, 5, 1, 1, root_perms).is_err() {
+        return;
+    }
+    let mask_read = kani::any::<bool>();
+    let mask_write = kani::any::<bool>();
+    let mut mask = NS_PERM_CONFIGURE;
+    if mask_read {
+        mask |= NS_PERM_READ;
+    }
+    if mask_write {
+        mask |= NS_PERM_WRITE;
+    }
+    if let Ok(child) = ns.rfork(2, 2, mask)
+        && let Some(mount) = child.lookup(&target)
+    {
+        assert!(mount.perms & !root_perms == 0);
+        assert!(mount.perms & !mask == 0);
+        assert!(mount.perms & NS_PERM_CONFIGURE != 0);
+    }
+}
+
+#[kani::proof]
+#[kani::unwind(8)]
+fn kani_budget_charge_checked_add_v2() {
+    let max_bytes: u64 = kani::any();
+    let bytes: u64 = kani::any();
+    let mut budget = BudgetContext {
+        id: 1,
+        generation: 1,
+        owner_domain_id: 1,
+        parent_id: 0,
+        parent_generation: 0,
+        epoch: 0,
+        max_targets: 4,
+        max_bytes,
+        max_deletes: 2,
+        max_subprocesses: 0,
+        consumed_targets: 0,
+        consumed_bytes: 0,
+        consumed_deletes: 0,
+        consumed_subprocesses: 0,
+        revoked: false,
+    };
+    assert_eq!(
+        budget.charge(1, 0, 0, 1),
+        Err(KernelErrorCode::PermissionDenied)
+    );
+    let result = budget.charge(1, bytes, 0, 0);
+    if result.is_ok() {
+        assert!(budget.consumed_bytes == bytes);
+        assert!(budget.consumed_bytes <= max_bytes);
+    } else {
+        assert_eq!(result, Err(KernelErrorCode::BudgetExhausted));
+    }
+    let expected_second = if bytes == 0 && max_bytes == u64::MAX {
+        Ok(())
+    } else {
+        Err(KernelErrorCode::BudgetExhausted)
+    };
+    assert_eq!(budget.charge(1, u64::MAX, 0, 0), expected_second);
+}
+
+#[kani::proof]
+#[kani::unwind(48)]
+fn kani_approval_state_machine_binding_v2() {
+    let mut arch = KaniArch;
+    let mut queue: ApprovalQueue<2> = ApprovalQueue::new(9);
+    let ttl: u64 = kani::any();
+    let result = queue.request(
+        &mut arch, 100, ttl, 42, 1, 48, [7; 32], [5; 32], [6; 32], 1, 1, 1,
+    );
+    match result {
+        Ok(record) => {
+            assert!(ttl >= 1 && ttl <= RING0_MAX_APPROVAL_TTL_TICKS);
+            assert!(record.expires_tick == 100 + ttl);
+            assert!(record.is_pending());
+            // Idempotent identical request returns the same approval id without TTL reset.
+            let again = queue.request_with_id(
+                &mut arch,
+                record.approval_id,
+                200,
+                ttl,
+                42,
+                1,
+                48,
+                [7; 32],
+                [5; 32],
+                [6; 32],
+                1,
+                1,
+                1,
+            );
+            if let Ok(existing) = again {
+                assert!(existing.expires_tick == record.expires_tick);
+            }
+            // Any binding mismatch conflicts.
+            let mismatch = queue.request_with_id(
+                &mut arch,
+                record.approval_id,
+                100,
+                ttl,
+                42,
+                1,
+                49,
+                [7; 32],
+                [5; 32],
+                [6; 32],
+                1,
+                1,
+                1,
+            );
+            assert_eq!(mismatch, Err(KernelErrorCode::ApprovalConflict));
+            // Pending record cannot be verified/consumed as approved.
+            assert_eq!(
+                queue.verify_binding(
+                    record.approval_id,
+                    42,
+                    1,
+                    48,
+                    &[5; 32],
+                    &[6; 32],
+                    1,
+                    1,
+                    1,
+                    100
+                ),
+                Err(KernelErrorCode::ApprovalRequired)
+            );
+            assert_eq!(
+                queue.consume_verified(record.approval_id, 100),
+                Err(KernelErrorCode::ApprovalRequired)
+            );
+        }
+        Err(err) => {
+            assert!(
+                ttl == 0
+                    || ttl > RING0_MAX_APPROVAL_TTL_TICKS
+                    || err == KernelErrorCode::InvalidField
+            );
+        }
+    }
+}
+
+#[kani::proof]
+#[kani::unwind(96)]
+fn kani_permit_linear_consume_epoch_v2() {
+    let Some(policy) = fixed_policy() else {
+        return;
+    };
+    let Ok(uri) = CanonicalUriV2::from_raw("kern.vfs://workspace/a.log") else {
+        return;
+    };
+    let dry_run: bool = kani::any();
+    let cap_live: bool = kani::any();
+    let expected_domain: u16 = kani::any();
+    let expected_epoch: u64 = kani::any();
+    let args = [3u8; 32];
+    let mut approvals: ApprovalQueue<1> = ApprovalQueue::new(9);
+    let mut budget = BudgetContext {
+        id: 1,
+        generation: 1,
+        owner_domain_id: 1,
+        parent_id: 0,
+        parent_generation: 0,
+        epoch: 0,
+        max_targets: 4,
+        max_bytes: 4096,
+        max_deletes: 2,
+        max_subprocesses: 0,
+        consumed_targets: 0,
+        consumed_bytes: 0,
+        consumed_deletes: 0,
+        consumed_subprocesses: 0,
+        revoked: false,
+    };
+    let mut next_id = 1u64;
+    let req = GateRequest {
+        session_badge: 42,
+        domain_id: 1,
+        manifest_id: 48,
+        principal_kind: RING0_PRINCIPAL_AI_AGENT_MCP,
+        required_tier: RING0_TIER_T0_READ_ONLY,
+        destructive: false,
+        requires_elicitation: false,
+        target_uri: &uri,
+        args_sha256: args,
+        charge: ChargeVector {
+            targets: 1,
+            bytes: 8,
+            deletes: 0,
+            subprocesses: 0,
+        },
+        cap_live,
+        dry_run,
+        approval_id: None,
+    };
+    if let Ok(permit) = evaluate_and_mint(
+        &policy,
+        &mut approvals,
+        &mut budget,
+        1_000,
+        &mut next_id,
+        &req,
+    ) {
+        assert!(permit.is_dry_run() == dry_run);
+        let consume = permit.consume_for_execution_checked(
+            expected_domain,
+            48,
+            &args,
+            &uri,
+            expected_epoch,
+            1_000,
+            cap_live,
+        );
+        if dry_run {
+            assert_eq!(consume.err(), Some(KernelErrorCode::PermissionDenied));
+        } else if expected_domain != 1 {
+            assert_eq!(consume.err(), Some(KernelErrorCode::IdentityMismatch));
+        } else if expected_epoch != 1 {
+            assert_eq!(consume.err(), Some(KernelErrorCode::StalePolicyEpoch));
+        } else if !cap_live {
+            assert_eq!(consume.err(), Some(KernelErrorCode::PermissionDenied));
+        } else {
+            assert!(consume.is_ok());
+        }
+    }
+}
+
+#[kani::proof]
+#[kani::unwind(80)]
+fn kani_policy_anti_downgrade_partial_order_v2() {
+    let Some(state) = fixed_policy() else {
+        return;
+    };
+    let baseline = *state.desc();
+    let mut candidate = baseline;
+    let ttl: u32 = kani::any();
+    candidate.default_permit_ttl_secs = ttl;
+    candidate.seal();
+    if ttl == 0 {
+        assert_eq!(
+            check_anti_downgrade(&state, &candidate),
+            Err(KernelErrorCode::InvalidPolicy)
+        );
+    } else if ttl > baseline.default_permit_ttl_secs {
+        assert_eq!(
+            check_anti_downgrade(&state, &candidate),
+            Err(KernelErrorCode::PolicyDowngradeDenied)
+        );
+    } else {
+        assert!(check_anti_downgrade(&state, &candidate).is_ok());
+    }
+    // Narrowing a protected prefix is always a downgrade.
+    let Some(narrower) = fixed_prefix("kern.vfs://system/sub") else {
+        return;
+    };
+    let mut dropped = baseline;
+    dropped.protected_uri_prefixes[0] = narrower;
+    dropped.seal();
+    assert_eq!(
+        check_anti_downgrade(&state, &dropped),
+        Err(KernelErrorCode::PolicyDowngradeDenied)
+    );
+    let _ = PolicyDelta::Equal;
+}
+
+#[kani::proof]
+#[kani::unwind(96)]
+fn kani_audit_ring_hash_chain_v2() {
+    let decision: u8 = 1;
+    let error_code: u16 = 0;
+    let mut ring: AuditRing<4> = AuditRing::new([0xAB; 32]);
+    let Ok(first) = ring.append(1, 48, decision, error_code, 1, [1; 16], [2; 16]) else {
+        return;
+    };
+    let Ok(second) = ring.append(2, 49, decision ^ 1, error_code, 2, [3; 16], [4; 16]) else {
+        return;
+    };
+    assert!(second.0 == first.0 + 1);
+    assert!(ring.verify_chain());
+    assert!(ring.merkle_size() == 2);
+    assert_ne!(ring.merkle_root(), [0u8; 32]);
+    if let Some(entry) = ring.get(0).copied() {
+        assert!(ring.verify(&entry));
+        let mut tampered = entry;
+        tampered.decision ^= 0xFF;
+        assert!(!ring.verify(&tampered));
+    }
+}
+
+#[kani::proof]
+#[kani::unwind(16)]
+fn kani_approval_reclamation_never_evicts_pending_v2() {
+    let mut arch = KaniArch;
+    let mut queue: ApprovalQueue<2> = ApprovalQueue::with_retention_ticks(9, 4);
+    let Ok(r1) = queue.request(
+        &mut arch, 100, 50, 42, 1, 101, [1; 32], [2; 32], [3; 32], 1, 1, 1,
+    ) else {
+        return;
+    };
+    let Ok(r2) = queue.request(
+        &mut arch, 101, 50, 42, 1, 102, [1; 32], [4; 32], [3; 32], 1, 1, 1,
+    ) else {
+        return;
+    };
+    let _ = queue.cancel(42, r1.approval_id, 102);
+    // Reclaiming at tick 110 frees terminal r1 while preserving pending r2.
+    let reclaimed = queue.reclaim_terminal(110);
+    assert_eq!(reclaimed, 1);
+    assert!(queue.find(r1.approval_id).is_none());
+    assert!(queue.find(r2.approval_id).is_some_and(|r| r.is_pending()));
+}
+
+#[kani::proof]
+#[kani::unwind(32)]
+fn kani_namespace_rfork_deny_shadow_no_escalation_v2() {
+    let Some(parent_p) = fixed_prefix("kern.vfs://workspace") else {
+        return;
+    };
+    let Some(secret_p) = fixed_prefix("kern.vfs://workspace/secret") else {
+        return;
+    };
+    let Ok(secret_file) = CanonicalUriV2::from_raw("kern.vfs://workspace/secret/k") else {
+        return;
+    };
+    let mut ns: NamespaceTable<2> = NamespaceTable::new(1, 1);
+    if ns
+        .bind(
+            &parent_p,
+            10,
+            5,
+            1,
+            1,
+            NS_PERM_READ | NS_PERM_WRITE | NS_PERM_CONFIGURE,
+        )
+        .is_err()
+        || ns
+            .bind(&secret_p, 10, 6, 1, 1, NS_PERM_READ | NS_PERM_CONFIGURE)
+            .is_err()
+    {
+        return;
+    }
+    if let Ok(child) = ns.rfork(2, 2, NS_PERM_WRITE) {
+        assert!(child.lookup(&secret_file).is_none());
+    }
+}
+
+#[kani::proof]
+#[kani::unwind(24)]
+fn kani_audit_ring_post_wrap_chain_v2() {
+    let mut ring: AuditRing<2> = AuditRing::new([0x55; 32]);
+    for i in 0..4u32 {
+        if ring
+            .append(1, 100 + i, 1, 0, 1, [i as u8; 16], [7; 16])
+            .is_err()
+        {
+            return;
+        }
+    }
+    assert!(ring.verify_chain());
+    assert_eq!(ring.merkle_size(), 4);
+}
+
+#[kani::proof]
+#[kani::unwind(16)]
+fn kani_vspace_pending_flush_blocks_remap_v2() {
+    struct FailTlbArch {
+        fail_tlb: bool,
+    }
+    impl ArchPort for FailTlbArch {
+        type Error = KernelErrorCode;
+        fn zero_frame(&mut self, _: FrameId) -> Result<(), Self::Error> {
+            Ok(())
+        }
+        fn map_frame(
+            &mut self,
+            _: VSpaceId,
+            _: u64,
+            _: FrameId,
+            _: u8,
+            _: PagePerms,
+        ) -> Result<(), Self::Error> {
+            Ok(())
+        }
+        fn unmap_range(&mut self, _: VSpaceId, _: u64, _: u64) -> Result<(), Self::Error> {
+            Ok(())
+        }
+        fn tlb_invalidate_range(
+            &mut self,
+            _: VSpaceId,
+            _: u16,
+            _: u64,
+            _: u64,
+        ) -> Result<(), Self::Error> {
+            if self.fail_tlb {
+                Err(KernelErrorCode::InternalCorruption)
+            } else {
+                Ok(())
+            }
+        }
+        fn asid_assign(&mut self, _: VSpaceId, _: AsidPoolId) -> Result<u16, Self::Error> {
+            Ok(1)
+        }
+        fn iommu_map(
+            &mut self,
+            _: IommuDomainId,
+            _: u64,
+            _: FrameId,
+            _: u64,
+            _: PagePerms,
+        ) -> Result<(), Self::Error> {
+            Err(KernelErrorCode::Unsupported)
+        }
+        fn iommu_unmap(&mut self, _: IommuDomainId, _: u64, _: u64) -> Result<(), Self::Error> {
+            Err(KernelErrorCode::Unsupported)
+        }
+        fn iommu_invalidate(&mut self, _: IommuDomainId) -> Result<(), Self::Error> {
+            Err(KernelErrorCode::Unsupported)
+        }
+        fn irq_mask(&mut self, _: u16) -> Result<(), Self::Error> {
+            Ok(())
+        }
+        fn irq_ack(&mut self, _: u16) -> Result<(), Self::Error> {
+            Ok(())
+        }
+        fn smp_fence_acquire(&mut self) {}
+        fn smp_fence_release(&mut self) {}
+        fn ipi_send(&mut self, _: u16) {}
+        fn fill_random(&mut self, _: &mut [u8]) -> Result<(), Self::Error> {
+            Ok(())
+        }
+        fn zeroize_secret(&mut self, _: &mut [u8]) {}
+        fn monotonic_ticks(&mut self) -> u64 {
+            1
+        }
+    }
+    let mut vs: maint_ring0_tcb::objects::VSpace<FailTlbArch, 2> =
+        maint_ring0_tcb::objects::VSpace::new(VSpaceId(1), FailTlbArch { fail_tlb: true });
+    let ro = PagePerms(maint_ring0_abi::constants::RING0_PAGE_PERM_READ);
+    if vs.map_page(0x1000, FrameId(1), 12, ro, 1, 1).is_ok() {
+        assert!(vs.unmap_page(0x1000).is_err());
+        assert_eq!(vs.live_mappings(), 0);
+        assert_eq!(vs.pending_flush_mappings(), 1);
+        assert!(vs.map_page(0x1000, FrameId(2), 12, ro, 2, 1).is_err());
+    }
+}
+
+#[kani::proof]
+#[kani::unwind(8)]
+fn kani_endpoint_registry_zero_aba_and_approver_isolation() {
+    use maint_ring0_abi::native_bus::{ApprovalAuthority, FrontendKind, NativePrincipalRole};
+    use maint_ring0_tcb::endpoint_ctx::{EndpointRegistry, EndpointRole, RegisteredEndpoint};
+
+    let mut reg: EndpointRegistry<2> = EndpointRegistry::new();
+    let badge1: u64 = kani::any();
+    let badge2: u64 = kani::any();
+    kani::assume(badge1 != 0 && badge2 != 0 && badge1 != badge2);
+
+    // Caller endpoint can NEVER carry approval authority.
+    let bad_caller = RegisteredEndpoint {
+        session_badge: badge1,
+        owner_domain_id: 1,
+        role: EndpointRole::Caller,
+        principal_role: NativePrincipalRole::AiAgent,
+        frontend: FrontendKind::AgentRuntime,
+        approval_authority: ApprovalAuthority::HumanConsole,
+    };
+    assert_eq!(
+        reg.register(bad_caller),
+        Err(KernelErrorCode::PermissionDenied)
+    );
+
+    // Approver endpoint can NEVER carry ApprovalAuthority::None.
+    let bad_approver = RegisteredEndpoint {
+        session_badge: badge1,
+        owner_domain_id: 1,
+        role: EndpointRole::Approver,
+        principal_role: NativePrincipalRole::Human,
+        frontend: FrontendKind::NativeConsole,
+        approval_authority: ApprovalAuthority::None,
+    };
+    assert_eq!(
+        reg.register(bad_approver),
+        Err(KernelErrorCode::PermissionDenied)
+    );
+
+    let caller = RegisteredEndpoint {
+        approval_authority: ApprovalAuthority::None,
+        ..bad_caller
+    };
+    let Ok(h1) = reg.register(caller) else {
+        return;
+    };
+    // Duplicate live badge fails closed.
+    assert_eq!(reg.register(caller), Err(KernelErrorCode::ProviderConflict));
+    assert_eq!(reg.revoke(h1), Ok(()));
+    let approver = RegisteredEndpoint {
+        session_badge: badge2,
+        approval_authority: ApprovalAuthority::HumanConsole,
+        ..bad_approver
+    };
+    let Ok(h2) = reg.register(approver) else {
+        return;
+    };
+    assert_eq!(h1.slot, h2.slot);
+    assert!(h2.generation > h1.generation);
+    // Stale handle from earlier generation MUST fail authentication (zero ABA).
+    assert_eq!(
+        reg.authenticate(h1),
+        Err(KernelErrorCode::InvalidGeneration)
+    );
+    assert!(reg.authenticate(h2).is_ok());
+}
+
+#[kani::proof]
+#[kani::unwind(8)]
+fn kani_reply_table_global_oneshot_consumption() {
+    use maint_ring0_tcb::ipc::ReplyTable;
+
+    let mut table: ReplyTable<2> = ReplyTable::new();
+    let owner: u32 = kani::any();
+    let other: u32 = kani::any();
+    let badge: u64 = kani::any();
+    kani::assume(owner != 0 && other != 0 && owner != other);
+
+    let Ok(h) = table.mint(owner, badge, 100) else {
+        return;
+    };
+    let h_copy = h;
+    // Wrong owner cannot steal or consume the reply.
+    assert_eq!(
+        table.reply_once(h, other, 50),
+        Err(KernelErrorCode::OwnerMismatch)
+    );
+    assert_eq!(table.live_count(), 1);
+    // Authorized owner succeeds exactly once; copied handle fails closed.
+    assert_eq!(table.reply_once(h, owner, 50), Ok(badge));
+    assert_eq!(table.live_count(), 0);
+    assert_eq!(
+        table.reply_once(h_copy, owner, 50),
+        Err(KernelErrorCode::ReplyConsumed)
+    );
+}
+
+#[kani::proof]
+#[kani::unwind(12)]
+fn kani_receipt_table_idempotency_and_unconfirmed_preservation() {
+    use maint_ring0_abi::native_bus::OperationPhase;
+    use maint_ring0_tcb::governance::receipt::{
+        IdempotencyCheck, ReceiptEntry, ReceiptKey, ReceiptTable,
+    };
+
+    let mut table: ReceiptTable<2> = ReceiptTable::new();
+    let k1 = ReceiptKey {
+        boot_generation: 1,
+        session_badge: 10,
+        domain_id: 1,
+        tool_id: 0x0103,
+        uri_sha256: [1; 32],
+        idempotency_key: 11,
+    };
+    let k2 = ReceiptKey {
+        idempotency_key: 22,
+        ..k1
+    };
+    let k3 = ReceiptKey {
+        idempotency_key: 33,
+        ..k1
+    };
+    let intent_a: [u8; 32] = [0xAA; 32];
+    let intent_b: [u8; 32] = [0xBB; 32];
+    let e1 = ReceiptEntry {
+        key: k1,
+        intent_sha256: intent_a,
+        phase: OperationPhase::Applied,
+        status: KernelErrorCode::Ok,
+        receipt_seq: 1,
+        audit_chain_prefix: 1,
+        approval_id: 0,
+        permit_id: 1,
+        rev_before: 0,
+        rev_after: 1,
+        delivery_confirmed: false,
+        updated_tick: 10,
+    };
+    let e2 = ReceiptEntry {
+        key: k2,
+        updated_tick: 20,
+        ..e1
+    };
+    let e3 = ReceiptEntry {
+        key: k3,
+        updated_tick: 30,
+        ..e1
+    };
+    assert_eq!(table.record(e1), Ok(()));
+    assert_eq!(table.record(e2), Ok(()));
+    assert!(matches!(
+        table.check_idempotency(&k1, &intent_a),
+        IdempotencyCheck::Replay(_)
+    ));
+    assert_eq!(
+        table.check_idempotency(&k1, &intent_b),
+        IdempotencyCheck::Conflict
+    );
+    // Unconfirmed receipts MUST NEVER be evicted when table is full.
+    assert!(!table.can_record(&k3));
+    assert_eq!(table.record(e3), Err(KernelErrorCode::QuotaExceeded));
+    // Once k1 delivery is confirmed, k3 evicts k1 while preserving unconfirmed k2.
+    assert_eq!(table.confirm_delivery(&k1), Ok(()));
+    assert!(table.can_record(&k3));
+    assert_eq!(table.record(e3), Ok(()));
+    assert!(table.lookup(&k2).is_some());
+    assert!(table.lookup(&k3).is_some());
+}
+
+#[kani::proof]
+#[kani::unwind(12)]
+fn kani_iommu_thunderclap_subpage_acs_and_pending_flush() {
+    use maint_ring0_abi::constants::{
+        RING0_ABI_VERSION, RING0_IOMMU_MAP_MAGIC, RING0_PAGE_PERM_READ,
+    };
+    use maint_ring0_abi::dma_nvme::IommuMapDescV2;
+    use maint_ring0_tcb::objects::IommuDomain;
+
+    struct IommuArch {
+        fail_inv: bool,
+    }
+    impl ArchPort for IommuArch {
+        type Error = KernelErrorCode;
+        fn zero_frame(&mut self, _: FrameId) -> Result<(), Self::Error> {
+            Ok(())
+        }
+        fn map_frame(
+            &mut self,
+            _: VSpaceId,
+            _: u64,
+            _: FrameId,
+            _: u8,
+            _: PagePerms,
+        ) -> Result<(), Self::Error> {
+            Ok(())
+        }
+        fn unmap_range(&mut self, _: VSpaceId, _: u64, _: u64) -> Result<(), Self::Error> {
+            Ok(())
+        }
+        fn tlb_invalidate_range(
+            &mut self,
+            _: VSpaceId,
+            _: u16,
+            _: u64,
+            _: u64,
+        ) -> Result<(), Self::Error> {
+            Ok(())
+        }
+        fn asid_assign(&mut self, _: VSpaceId, _: AsidPoolId) -> Result<u16, Self::Error> {
+            Ok(1)
+        }
+        fn iommu_map(
+            &mut self,
+            _: IommuDomainId,
+            _: u64,
+            _: FrameId,
+            _: u64,
+            _: PagePerms,
+        ) -> Result<(), Self::Error> {
+            Ok(())
+        }
+        fn iommu_unmap(&mut self, _: IommuDomainId, _: u64, _: u64) -> Result<(), Self::Error> {
+            Ok(())
+        }
+        fn iommu_invalidate(&mut self, _: IommuDomainId) -> Result<(), Self::Error> {
+            if self.fail_inv {
+                Err(KernelErrorCode::InternalCorruption)
+            } else {
+                Ok(())
+            }
+        }
+        fn irq_mask(&mut self, _: u16) -> Result<(), Self::Error> {
+            Ok(())
+        }
+        fn irq_ack(&mut self, _: u16) -> Result<(), Self::Error> {
+            Ok(())
+        }
+        fn smp_fence_acquire(&mut self) {}
+        fn smp_fence_release(&mut self) {}
+        fn ipi_send(&mut self, _: u16) {}
+        fn fill_random(&mut self, _: &mut [u8]) -> Result<(), Self::Error> {
+            Ok(())
+        }
+        fn zeroize_secret(&mut self, _: &mut [u8]) {}
+        fn monotonic_ticks(&mut self) -> u64 {
+            1
+        }
+    }
+
+    let mut dom: IommuDomain<IommuArch, 2> =
+        IommuDomain::new(IommuDomainId(1), 1, IommuArch { fail_inv: true });
+    let subpage_offset: u64 = kani::any();
+    kani::assume(subpage_offset > 0 && subpage_offset < 4096);
+    let mut bad = IommuMapDescV2 {
+        magic: RING0_IOMMU_MAP_MAGIC,
+        abi_version: RING0_ABI_VERSION,
+        flags: 0,
+        domain_cap_id: 1,
+        domain_cap_generation: 1,
+        frame_cap_id: 2,
+        frame_cap_generation: 1,
+        iova: 0x1000 + subpage_offset,
+        len: 4096,
+        pcie_bdf: 1,
+        reserved0: 0,
+        perms: RING0_PAGE_PERM_READ,
+        reserved1: [0; 3],
+        reserved2: 0,
+        crc32c: 0,
+        reserved3: 0,
+    };
+    bad = IommuMapDescV2::from_le_bytes(&bad.to_le_bytes());
+    assert_eq!(dom.map(&bad), Err(KernelErrorCode::InvalidField));
+
+    let mut good = IommuMapDescV2 {
+        iova: 0x2000,
+        ..bad
+    };
+    good = IommuMapDescV2::from_le_bytes(&good.to_le_bytes());
+    assert_eq!(dom.map_with_acs_group(&good, 7), Ok(()));
+    let other_group: u16 = kani::any();
+    kani::assume(other_group != 0 && other_group != 7);
+    assert_eq!(
+        dom.map_with_acs_group(&good, other_group),
+        Err(KernelErrorCode::PermissionDenied)
+    );
+    let _ = dom.quarantine_report();
+    assert_eq!(dom.pending_flush_mappings(), 1);
+    assert_eq!(
+        dom.map_with_acs_group(&good, 7),
+        Err(KernelErrorCode::PermissionDenied)
+    );
+}
+
+#[kani::proof]
+#[kani::unwind(12)]
+fn kani_vspace_smp_shootdown_quorum_blocks_reuse() {
+    let mut vs: maint_ring0_tcb::objects::VSpace<KaniArch, 2> =
+        maint_ring0_tcb::objects::VSpace::new(VSpaceId(1), KaniArch);
+    let ro = PagePerms(maint_ring0_abi::constants::RING0_PAGE_PERM_READ);
+    assert_eq!(vs.set_active_cpu_mask(0b111), Ok(()));
+    assert_eq!(vs.map_page(0x2000, FrameId(1), 12, ro, 1, 1), Ok(()));
+    assert_eq!(vs.unmap_page(0x2000), Ok(4096));
+    assert_eq!(vs.pending_flush_mappings(), 1);
+    // Reuse MUST be rejected until BOTH remote CPUs 1 and 2 ack.
+    assert!(vs.map_page(0x2000, FrameId(2), 12, ro, 2, 1).is_err());
+    assert_eq!(vs.ack_tlb_flush(0x2000, 1), Ok(false));
+    assert!(vs.map_page(0x2000, FrameId(2), 12, ro, 2, 1).is_err());
+    assert_eq!(vs.ack_tlb_flush(0x2000, 2), Ok(true));
+    assert_eq!(vs.pending_flush_mappings(), 0);
+    assert_eq!(vs.map_page(0x2000, FrameId(2), 12, ro, 2, 1), Ok(()));
+}
+
+#[kani::proof]
+#[kani::unwind(16)]
+fn kani_intrusive_cdt_acyclic_and_complete_revocation() {
+    use maint_ring0_tcb::cspace::Cdt;
+
+    // 1. Intrusive CDT rejects self-loops, duplicate parents, and ancestor cycles.
+    let mut cdt: Cdt<4> = Cdt::new();
+    assert_eq!(
+        cdt.add_child(1, 1, 1, 1),
+        Err(KernelErrorCode::InvalidCdtParent)
+    );
+    assert_eq!(cdt.add_child(1, 1, 2, 1), Ok(()));
+    assert_eq!(cdt.add_child(2, 1, 3, 1), Ok(()));
+    // Adding 3 -> 1 would create cycle 1 -> 2 -> 3 -> 1; must fail closed.
+    assert_eq!(
+        cdt.add_child(3, 1, 1, 1),
+        Err(KernelErrorCode::InvalidCdtParent)
+    );
+    assert_eq!(
+        cdt.add_child(4, 1, 2, 1),
+        Err(KernelErrorCode::InvalidCdtParent)
+    );
+
+    // 2. CapSpace revocation leaves zero live descendants.
+    let mut cs: CapSpace<4, 4> = CapSpace::new();
+    let Some(allowed) = rights_mask_allowed_for_kind(RING0_OBJ_UNTYPED) else {
+        return;
+    };
+    let root_entry = CapEntry {
+        cap_id: NO_CAP,
+        generation: 0,
+        kind: RING0_OBJ_UNTYPED,
+        owner_domain_id: 1,
+        rights: allowed,
+        flags: RING0_CAP_FLAG_LIVE,
+        badge: 1,
+        object_ref: 1,
+        parent_cap_id: NO_CAP,
+        parent_generation: 0,
+        revocation_epoch: 1,
+        uri_sha256_prefix: 0,
+    };
+    let Ok(r) = cs.install_root(root_entry) else {
+        return;
+    };
+    let Ok(c1) = cs.mint(r.cap_id, r.generation, allowed, 2) else {
+        return;
+    };
+    let Ok(c2) = cs.mint(c1.cap_id, c1.generation, allowed, 3) else {
+        return;
+    };
+    assert_eq!(cs.live_count(), 3);
+    assert_eq!(cs.revoke(r.cap_id, r.generation, 2), Ok(3));
+    assert_eq!(cs.live_count(), 0);
+    assert!(cs.lookup(c1.cap_id, c1.generation).is_none());
+    assert!(cs.lookup(c2.cap_id, c2.generation).is_none());
+}
+
+#[kani::proof]
+#[kani::unwind(16)]
+fn kani_boot_handoff_page0_clip_and_elf_wx() {
+    use maint_ring0_abi::boot::MemoryMapEntryV2;
+    use maint_ring0_abi::boot_handoff::{
+        BOOT_NULL_PAGE_BYTES, ELF_PF_R, ELF_PF_W, ELF_PF_X, ElfSegmentDesc, normalize_memory_map,
+        validate_elf_wx_segments,
+    };
+    use maint_ring0_abi::constants::RING0_MEM_TYPE_USABLE;
+
+    let raw_len: u64 = kani::any();
+    kani::assume(raw_len >= 0x2000 && raw_len <= 0x10_0000 && raw_len.is_multiple_of(4096));
+    let mut e0 = MemoryMapEntryV2 {
+        base_phys: 0,
+        len_bytes: raw_len,
+        mem_type: RING0_MEM_TYPE_USABLE,
+        flags: 0,
+        reserved0: 0,
+        entry_crc32c: 0,
+        reserved1: [0; 24],
+    };
+    e0 = MemoryMapEntryV2::from_le_bytes(&e0.to_le_bytes());
+    let mut out = [e0; 2];
+    if let Ok(n) = normalize_memory_map(&[e0], &mut out) {
+        assert_eq!(n, 1);
+        assert!(out[0].base_phys >= BOOT_NULL_PAGE_BYTES);
+        assert_eq!(out[0].len_bytes, raw_len - BOOT_NULL_PAGE_BYTES);
+    }
+
+    // W+X ELF segment MUST always be rejected with PermissionDenied.
+    let wx = [ElfSegmentDesc {
+        vaddr: 0xFFFF_8000_0010_0000,
+        mem_len: 4096,
+        file_len: 4096,
+        flags: ELF_PF_R | ELF_PF_W | ELF_PF_X,
+    }];
+    assert_eq!(
+        validate_elf_wx_segments(&wx, 4096),
+        Err(KernelErrorCode::PermissionDenied)
+    );
+    let ro = [ElfSegmentDesc {
+        vaddr: 0xFFFF_8000_0010_0000,
+        mem_len: 4096,
+        file_len: 4096,
+        flags: ELF_PF_R | ELF_PF_X,
+    }];
+    assert_eq!(
+        validate_elf_wx_segments(&ro, 0),
+        Err(KernelErrorCode::InvalidField)
+    );
+}

@@ -1,251 +1,300 @@
-//! External ABI layout, CRC32C tamper-detection, overflow rejection, and serialization contract tests for `maint-ring0-abi`.
+//! Strict ABI v2 layout, round-trip, and CRC/tamper contract tests.
 
-use maint_ring0_abi::{
-    ARCH_X86_64, BlastRadiusBudgetV1, CAP_FLAG_LIVE, CAP_FLAG_REVOKED, CAP_KIND_PAGE_GRANT,
-    CapSlotDescV1, FRAME_KIND_GOV_REQ_V1, GOV_FLAG_APPROVE, GOV_FLAG_ENFORCE_ZERO_PTY,
-    GOV_POLICY_MAGIC, GOV_REQ_MAGIC, GOV_VERDICT_MAGIC, GovPolicyCommitDescV1, GovRequestDescV1,
-    GovVerdictDescV1, HW_CAP_CXL, HW_CAP_IOMMU, HW_CAP_ZNS_FDP, KernelBootInfoV1,
-    MEM_TIER_CXL_POOL, MUTABILITY_IMMUTABLE_CAS, PAGE_PERM_CXL_COHERENT, PAGE_PERM_NOEXEC,
-    PAGE_PERM_READ, POLICY_COMMIT_FAIL_CLOSED_LEDGER, POLICY_COMMIT_ZERO_PTY, PageGrantDescV1,
-    QOS_LATENCY_CRITICAL, REPLICA_TIER_R2_DUAL, RUSTOS_ABI_MAGIC, RUSTOS_ABI_VERSION_V1,
-    ShmFrameSlotHeaderV1, ShmRingConsumerLineV1, ShmRingHeaderV1, ShmRingProducerLineV1,
-    WAIT_HINT_UMWAIT_TPAUSE, ZnsObjectZoneHintV1, crc32c_abi,
-};
+use maint_ring0_abi::*;
 
-#[test]
-fn abi_sizes_and_cache_line_alignments_match_specification() {
-    assert_eq!(core::mem::size_of::<KernelBootInfoV1>(), 128);
-    assert_eq!(core::mem::size_of::<ShmRingProducerLineV1>(), 64);
-    assert_eq!(core::mem::align_of::<ShmRingProducerLineV1>(), 64);
-    assert_eq!(core::mem::size_of::<ShmRingConsumerLineV1>(), 64);
-    assert_eq!(core::mem::align_of::<ShmRingConsumerLineV1>(), 64);
-    assert_eq!(core::mem::size_of::<ShmRingHeaderV1>(), 128);
-    assert_eq!(core::mem::align_of::<ShmRingHeaderV1>(), 64);
-    assert_eq!(core::mem::size_of::<ShmFrameSlotHeaderV1>(), 16);
-    assert_eq!(core::mem::size_of::<CapSlotDescV1>(), 64);
-    assert_eq!(core::mem::size_of::<PageGrantDescV1>(), 64);
-    assert_eq!(core::mem::size_of::<ZnsObjectZoneHintV1>(), 32);
-    assert_eq!(core::mem::size_of::<BlastRadiusBudgetV1>(), 32);
-    assert_eq!(core::mem::size_of::<GovRequestDescV1>(), 192);
-    assert_eq!(core::mem::size_of::<GovVerdictDescV1>(), 64);
-    assert_eq!(core::mem::size_of::<GovPolicyCommitDescV1>(), 64);
-    assert_eq!(crc32c_abi(b"123456789"), 0xE306_9283);
-}
-
-#[test]
-fn boot_info_cap_slot_page_grant_and_zns_hint_roundtrip_and_detect_tampering() {
-    let mut boot = KernelBootInfoV1 {
-        magic: RUSTOS_ABI_MAGIC,
-        abi_version: RUSTOS_ABI_VERSION_V1,
-        arch_id: ARCH_X86_64,
-        page_shift: 12,
-        hw_caps_flags: HW_CAP_IOMMU | HW_CAP_ZNS_FDP | HW_CAP_CXL,
-        reserved_0: 0,
-        mem_map_entries: 16,
-        mem_map_phys_addr: 0x1000_0000,
-        hhdm_offset: 0xFFFF_8000_0000_0000,
-        acpi_or_dtb_phys: 0x000E_0000,
-        root_cap_table_phys: 0x2000_0000,
-        root_cap_slot_count: 1024,
-        boot_ring_count: 4,
-        boot_epoch_secs: 1_796_800_000,
-        entropy_seed: [0xA5; 32],
-        kernel_cmd_ring_phys: 0x2100_0000,
-        kernel_cmd_ring_len: 65_536,
-        reserved_1: 0,
-        boot_flags: 1,
-        header_crc32c: 0,
-        reserved_2: 0,
-    };
-    boot.seal();
-    assert!(boot.validate());
-    let encoded = boot.to_le_bytes();
-    assert_eq!(KernelBootInfoV1::from_le_bytes(&encoded), boot);
-
-    let mut tampered = encoded;
-    tampered[64] ^= 0x01;
-    assert!(!KernelBootInfoV1::from_le_bytes(&tampered).validate());
-
-    // BUG-7: non-zero reserved field must fail strict ABI validation.
-    let mut bad_res = boot;
-    bad_res.reserved_1 = 1;
-    bad_res.seal();
-    assert!(!bad_res.validate());
-
-    let mut cap = CapSlotDescV1 {
-        cap_id: 7,
-        parent_cap_id: 1,
-        object_ref: 0xDEAD_BEEF_0000,
-        len_bytes: 4096,
-        generation: 3,
-        rights_mask: 0x0F,
-        owner_domain_id: 2,
-        revocation_epoch: 1,
-        cap_kind: CAP_KIND_PAGE_GRANT,
-        flags: CAP_FLAG_LIVE,
-        parent_generation: 2,
-        slot_crc32c: 0,
-        pad: 0,
-    };
-    cap.seal();
-    assert!(cap.validate());
-    assert!(cap.is_live());
-    assert_eq!(CapSlotDescV1::from_le_bytes(&cap.to_le_bytes()), cap);
-    cap.flags |= CAP_FLAG_REVOKED;
-    assert!(!cap.is_live());
-
-    let mut grant = PageGrantDescV1 {
-        grant_id: 42,
-        cap_id: 7,
-        phys_or_iova_base: 0x4000_0000,
-        byte_len: 8192,
-        generation: 3,
-        perm_flags: PAGE_PERM_READ | PAGE_PERM_NOEXEC | PAGE_PERM_CXL_COHERENT,
-        mpk_or_mte_tag: 5,
-        page_shift: 12,
-        mem_tier: MEM_TIER_CXL_POOL,
-        owner_domain_id: 2,
-        expires_epoch_secs: 1_796_900_000,
-        grant_crc32c: 0,
+fn sample_policy() -> Option<StaticPolicyDescV2> {
+    let mut p = StaticPolicyDescV2::zeroed();
+    p.profile_id_len = 12;
+    p.profile_id[..12].copy_from_slice(b"strict-ring0");
+    p.protected_count = 1;
+    let uri = CanonicalUriV2::from_raw("kern.gov://policy").ok()?;
+    p.protected_uri_prefixes[0] = StaticUriPrefixV2::from_canonical(&uri).ok()?;
+    p.allowed_count = 1;
+    let ctl = CanonicalUriV2::from_raw("kern.gov://policy/ctl").ok()?;
+    p.allowed_mutation_prefixes[0] = StaticUriPrefixV2::from_canonical(&ctl).ok()?;
+    p.ceiling_count = 1;
+    p.ceilings[0] = PrincipalCeilingV2 {
+        kind: RING0_PRINCIPAL_AI_AGENT_MCP,
+        max_tier: RING0_TIER_T2_ELEVATED,
+        require_elicitation_for_t2: 1,
+        allow_subprocesses: 0,
+        max_targets: 4,
+        max_bytes: 4096,
+        max_deletes: 1,
+        max_subprocesses: 0,
         reserved: 0,
     };
-    grant.seal();
-    assert!(grant.validate());
-    assert_eq!(PageGrantDescV1::from_le_bytes(&grant.to_le_bytes()), grant);
-
-    // BUG-7 regression: physical address wraparound overflow MUST be rejected!
-    let mut wrap_grant = grant;
-    wrap_grant.phys_or_iova_base = u64::MAX - 4095;
-    wrap_grant.byte_len = 8192;
-    wrap_grant.seal();
-    assert!(!wrap_grant.validate());
-
-    grant.phys_or_iova_base += 1; // unaligned
-    grant.seal();
-    assert!(!grant.validate());
-
-    let hint = ZnsObjectZoneHintV1 {
-        owner_principal_hash: 0x1122_3344_5566_7788,
-        ttl_epoch_secs: 0,
-        gen_epoch: 9,
-        placement_handle: 0x0200,
-        replica_tier: REPLICA_TIER_R2_DUAL,
-        mutability: MUTABILITY_IMMUTABLE_CAS,
-        schema_id: 1,
-    };
-    assert!(hint.is_valid());
-    assert_eq!(
-        ZnsObjectZoneHintV1::from_le_bytes(&hint.to_le_bytes()),
-        hint
-    );
-
-    let mut prod =
-        ShmRingProducerLineV1::new(64, 4096, WAIT_HINT_UMWAIT_TPAUSE, QOS_LATENCY_CRITICAL);
-    prod.prod_seq = 10;
-    let ring = ShmRingHeaderV1 {
-        producer: prod,
-        consumer: ShmRingConsumerLineV1 {
-            cons_seq: 6,
-            overrun_count: 0,
-            crc_error_count: 0,
-            last_heartbeat_tick: 1234,
-            reserved: [0u8; 32],
-        },
-    };
-    assert!(ring.producer.is_valid());
-    assert_eq!(ring.occupied_slots(), 4);
-
-    let slot_hdr = ShmFrameSlotHeaderV1 {
-        seq: 1,
-        payload_len: 192,
+    p.binding_count = 1;
+    let prov = CanonicalUriV2::from_raw("kern.gov://").ok()?;
+    p.bindings[0] = StaticNamespaceBindingV2 {
+        mount_prefix: StaticUriPrefixV2::from_canonical(&uri).ok()?,
+        provider_scheme: StaticUriPrefixV2::from_canonical(&prov).ok()?,
+        target_root: StaticUriPrefixV2::empty(),
+        read_only: 0,
         flags: 0,
-        frame_kind: FRAME_KIND_GOV_REQ_V1,
+        reserved: 0,
     };
-    assert!(slot_hdr.is_valid(256));
-    assert!(!slot_hdr.is_valid(192));
+    p.seal();
+    Some(p)
+}
+
+#[test]
+fn v2_descriptor_sizes_and_alignments_are_locked() {
+    assert_eq!(core::mem::size_of::<MemoryMapEntryV2>(), 48);
+    assert_eq!(core::mem::size_of::<BootRingTableV2>(), 32);
+    assert_eq!(core::mem::size_of::<BootCNodeDescV2>(), 32);
+    assert_eq!(core::mem::size_of::<FirmwareAttestV2>(), 128);
+    assert_eq!(core::mem::size_of::<HwTopologyDescV2>(), 64);
+    assert_eq!(core::mem::size_of::<KernelBootInfoV2>(), 192);
+    assert_eq!(core::mem::align_of::<KernelBootInfoV2>(), 8);
+
+    assert_eq!(core::mem::size_of::<CapSlotDescV2>(), 128);
+    assert_eq!(core::mem::size_of::<UntypedDescV2>(), 64);
+    assert_eq!(core::mem::size_of::<PageGrantDescV2>(), 128);
+    assert_eq!(core::mem::size_of::<DmaSgEntryV2>(), 64);
+    assert_eq!(core::mem::size_of::<IommuMapDescV2>(), 64);
+    assert_eq!(core::mem::size_of::<NvmeFdpZoneDescV2>(), 64);
+    assert_eq!(core::mem::size_of::<NvmeQueueCapDescV2>(), 64);
+    assert_eq!(core::mem::size_of::<ZnsObjectZoneHintV2>(), 32);
+
+    assert_eq!(core::mem::size_of::<GovRequestDescV2>(), 256);
+    assert_eq!(core::mem::size_of::<GovVerdictDescV2>(), 128);
+    assert_eq!(core::mem::size_of::<GovPolicyCommitDescV2>(), 224);
+    assert_eq!(core::mem::size_of::<BudgetContextDescV2>(), 128);
+    assert_eq!(core::mem::size_of::<BlastRadiusBudgetV2>(), 32);
+
+    assert_eq!(core::mem::size_of::<McpBusHeaderV2>(), 64);
+    assert_eq!(core::mem::size_of::<McpToolManifestV2>(), 64);
+    assert_eq!(core::mem::align_of::<McpToolManifestV2>(), 8);
+    assert_eq!(core::mem::size_of::<CapTransferDescV2>(), 32);
+    assert_eq!(core::mem::size_of::<McpReplyHeaderV2>(), 64);
+    assert_eq!(core::mem::size_of::<ElicitationRespondPayloadV2>(), 184);
+
+    assert_eq!(core::mem::size_of::<ShmRingHeaderV2>(), 192);
+    assert_eq!(core::mem::align_of::<ShmRingHeaderV2>(), 64);
+    assert_eq!(core::mem::size_of::<ShmFrameSlotHeaderV2>(), 32);
+
+    assert_eq!(core::mem::size_of::<GlobalObjectRefV2>(), 64);
+    assert_eq!(core::mem::size_of::<DiagFrameV2>(), 64);
+    assert_eq!(core::mem::size_of::<EndpointDescV2>(), 64);
+    assert_eq!(core::mem::size_of::<NotificationDescV2>(), 64);
+    assert_eq!(core::mem::size_of::<ReplyDescV2>(), 64);
+    assert_eq!(core::mem::size_of::<IpcBufferDescV2>(), 64);
+    assert_eq!(core::mem::size_of::<FaultFrameV2>(), 64);
+
+    assert_eq!(core::mem::size_of::<StaticUriPrefixV2>(), 66);
+    assert_eq!(core::mem::size_of::<PrincipalCeilingV2>(), 40);
+    assert_eq!(core::mem::size_of::<StaticNamespaceBindingV2>(), 202);
     assert_eq!(
-        ShmFrameSlotHeaderV1::from_le_bytes(&slot_hdr.to_le_bytes()),
-        slot_hdr
+        core::mem::size_of::<StaticPolicyDescV2>(),
+        RING0_POLICY_DESC_BYTES
     );
 }
 
 #[test]
-fn ring0_governance_abi_descriptors_roundtrip_and_reject_tamper() {
-    let mut req = GovRequestDescV1 {
-        magic: GOV_REQ_MAGIC,
-        abi_version: RUSTOS_ABI_VERSION_V1,
-        op_code: 7,
-        domain_id: 2,
-        required_tier: 1,
-        session_max_tier: 1,
-        principal_kind: 1,
-        req_flags: GOV_FLAG_APPROVE | GOV_FLAG_ENFORCE_ZERO_PTY,
-        req_seq: 99,
-        session_id_hash: 0x1111,
-        principal_id_hash: 0x2222,
-        target_cap_id: 3,
-        target_cap_gen: 1,
-        estimated_targets: 1,
-        estimated_bytes: 4096,
-        estimated_deletes: 0,
-        requested_subprocesses: 0,
-        precondition_etag_hash: 0xAAAA,
-        actual_etag_hash: 0xAAAA,
-        args_sha256: [0x55; 32],
-        idempotency_key: [0x33; 16],
-        budget: BlastRadiusBudgetV1 {
-            max_targets: 8,
-            max_bytes: 65_536,
-            max_deletes: 2,
-            max_subprocesses: 0,
-            flags: 0,
-        },
-        target_uri_hash: 0x7777,
+fn static_policy_roundtrip_and_validation() {
+    let p_opt = sample_policy();
+    assert!(p_opt.is_some());
+    let Some(policy) = p_opt else {
+        return;
+    };
+    assert_eq!(policy.validate(), Ok(()));
+    let bytes = policy.to_le_bytes();
+    let decoded = StaticPolicyDescV2::from_le_bytes(&bytes);
+    assert_eq!(decoded, policy);
+    assert_eq!(decoded.validate(), Ok(()));
+    assert_eq!(policy.compute_policy_sha256(), policy.policy_sha256);
+}
+
+#[test]
+fn mcp_bus_header_crc_tamper_is_rejected() {
+    let hdr = McpBusHeaderV2 {
+        magic: RING0_MCP_BUS_MAGIC,
+        abi_version: RING0_ABI_VERSION,
+        opcode: RING0_MCP_OP_PING,
+        flags: 0,
+        schema_id: RING0_SCHEMA_ID_NONE,
+        domain_id: 1,
+        reserved0: 0,
+        session_badge: 7,
+        request_id: 9,
+        policy_epoch: 1,
+        budget_epoch: 1,
+        payload_len: 4,
+        cap_slots_count: 0,
+        reserved1: 0,
+        payload_crc32c: crc32c_abi(b"ping"),
         header_crc32c: 0,
-        reserved: 0,
-        pad_tail: 0,
     };
-    req.seal();
-    assert!(req.validate());
-    let req_bytes = req.to_le_bytes();
-    assert_eq!(GovRequestDescV1::from_le_bytes(&req_bytes), req);
-    let mut bad_req = req_bytes;
-    bad_req[12] ^= 1;
-    assert!(!GovRequestDescV1::from_le_bytes(&bad_req).validate());
+    assert_eq!(hdr.validate_header(), Err(KernelErrorCode::InvalidCrc));
+    let mut bytes = hdr.to_le_bytes();
+    let parsed = McpBusHeaderV2::from_le_bytes(&bytes);
+    assert_eq!(parsed.validate_header(), Ok(()));
+    bytes[16] ^= 0x01;
+    let tampered = McpBusHeaderV2::from_le_bytes(&bytes);
+    assert_eq!(tampered.validate_header(), Err(KernelErrorCode::InvalidCrc));
+}
 
-    let mut verdict = GovVerdictDescV1 {
-        magic: GOV_VERDICT_MAGIC,
-        abi_version: RUSTOS_ABI_VERSION_V1,
+#[test]
+fn capability_and_dma_roundtrip() {
+    let cap = CapSlotDescV2 {
+        magic: RING0_CAP_SLOT_MAGIC,
+        abi_version: RING0_ABI_VERSION,
+        cap_kind: RING0_OBJ_FRAME,
+        cap_id: 1,
+        generation: 1,
+        owner_domain_id: 1,
+        rights_mask: RING0_CAP_RIGHT_READ | RING0_CAP_RIGHT_MAP,
+        flags: RING0_CAP_FLAG_LIVE,
+        reserved0: 0,
+        parent_cap_id: 0,
+        parent_generation: 0,
+        reserved1: 0,
+        revocation_epoch: 1,
+        object_ref: 42,
+        len_bytes: 4096,
+        badge: 5,
+        uri_sha256_prefix: 0,
+        reserved2: [0u8; 44],
+        slot_crc32c: 0,
+    };
+    let bytes = cap.to_le_bytes();
+    let decoded = CapSlotDescV2::from_le_bytes(&bytes);
+    assert_eq!(decoded.validate(), Ok(()));
+    assert!(decoded.is_live());
+
+    let dma = DmaSgEntryV2 {
+        magic: RING0_DMA_SG_MAGIC,
+        abi_version: RING0_ABI_VERSION,
+        flags: 0,
+        iommu_domain_cap_id: 1,
+        iommu_domain_cap_generation: 1,
+        frame_cap_id: 2,
+        frame_cap_generation: 1,
+        iova: 0x1000,
+        byte_len: 4096,
+        pcie_bdf: 0x0100,
+        reserved0: 0,
+        perms: RING0_PAGE_PERM_READ,
+        direction: 0,
+        reserved1: [0; 2],
+        reserved2: 0,
+        crc32c: 0,
+        reserved3: 0,
+    };
+    let bytes = dma.to_le_bytes();
+    let decoded = DmaSgEntryV2::from_le_bytes(&bytes);
+    assert_eq!(decoded.validate(), Ok(()));
+}
+
+#[test]
+fn gov_verdict_and_policy_commit_roundtrip() {
+    let verdict = GovVerdictDescV2 {
+        magic: RING0_GOV_VERDICT_MAGIC,
+        abi_version: RING0_ABI_VERSION,
         error_code: 0,
-        policy_epoch: 5,
-        receipt_seq: 42,
-        permit_cap_id: 11,
-        permit_expires_tick: 1_800_000_000,
-        receipt_hash_head: [0xAB; 16],
-        verdict_crc32c: 0,
-        reserved: 0,
+        decision: RING0_DECISION_ALLOW,
+        reserved0: 0,
+        flags: 0,
+        domain_id: 1,
+        manifest_id: 1,
+        receipt_seq: 1,
+        policy_epoch: 1,
+        session_badge: 1,
+        permit_cap_id: 10,
+        permit_cap_gen: 1,
+        ttl_ticks: 60,
+        permit_token_nonce: [1u8; 16],
+        policy_sha256_prefix: [2u8; 16],
+        args_sha256_prefix: [3u8; 16],
+        uri_sha256_prefix: [4u8; 16],
+        crc32c: 0,
+        reserved1: 0,
     };
-    verdict.seal();
-    assert!(verdict.validate());
-    assert_eq!(
-        GovVerdictDescV1::from_le_bytes(&verdict.to_le_bytes()),
-        verdict
-    );
+    let bytes = verdict.to_le_bytes();
+    let decoded = GovVerdictDescV2::from_le_bytes(&bytes);
+    assert_eq!(decoded.validate(), Ok(()));
 
-    let mut commit = GovPolicyCommitDescV1 {
-        magic: GOV_POLICY_MAGIC,
-        abi_version: RUSTOS_ABI_VERSION_V1,
-        flags: POLICY_COMMIT_ZERO_PTY | POLICY_COMMIT_FAIL_CLOSED_LEDGER,
-        policy_epoch: 6,
-        activated_tick: 1_800_000_123,
-        policy_sha256: [0xCD; 32],
-        commit_crc32c: 0,
-        reserved: 0,
+    let commit = GovPolicyCommitDescV2 {
+        magic: RING0_GOV_POLICY_MAGIC,
+        abi_version: RING0_ABI_VERSION,
+        commit_kind: RING0_POLICY_COMMIT_APPLY,
+        enforce_zero_pty: 1,
+        fail_closed_ledger: 1,
+        reserved0: [0; 3],
+        reserved_pad0: 0,
+        policy_epoch: 2,
+        prev_epoch: 1,
+        actor_badge: 1,
+        admin_cap_id: 1,
+        admin_cap_generation: 1,
+        approval_id: 3,
+        profile_sha256: [1u8; 32],
+        prev_policy_sha256: [2u8; 32],
+        args_sha256: [3u8; 32],
+        issued_tick: 10,
+        expires_tick: 100,
+        receipt_seq: 2,
+        reserved1: 0,
+        reserved2: [0; 36],
+        crc32c: 0,
     };
-    commit.seal();
-    assert!(commit.validate());
-    assert_eq!(
-        GovPolicyCommitDescV1::from_le_bytes(&commit.to_le_bytes()),
-        commit
-    );
+    let bytes = commit.to_le_bytes();
+    let decoded = GovPolicyCommitDescV2::from_le_bytes(&bytes);
+    assert_eq!(decoded.validate(), Ok(()));
+}
+
+#[test]
+fn boot_and_shm_header_validate() {
+    let mmap0 = MemoryMapEntryV2 {
+        base_phys: 0x1000,
+        len_bytes: 0x10000,
+        mem_type: RING0_MEM_TYPE_USABLE,
+        flags: 0,
+        reserved0: 0,
+        entry_crc32c: 0,
+        reserved1: [0; 24],
+    };
+    let mmap = MemoryMapEntryV2::from_le_bytes(&mmap0.to_le_bytes());
+    assert_eq!(mmap.validate(), Ok(()));
+
+    let ring0 = BootRingTableV2 {
+        ring_table_phys: 0x2000,
+        ring_count: 2,
+        slot_bytes: 64,
+        flags: 0,
+        reserved0: 0,
+        crc32c: 0,
+        reserved_pad0: 0,
+        reserved1: 0,
+    };
+    let ring = BootRingTableV2::from_le_bytes(&ring0.to_le_bytes());
+    assert_eq!(ring.validate(), Ok(()));
+
+    let cnode0 = BootCNodeDescV2 {
+        root_cnode_phys: 0x3000,
+        radix_bits: 5,
+        guard_bits: 0,
+        reserved0: 0,
+        slot_count: 32,
+        flags: 0,
+        reserved1: 0,
+        crc32c: 0,
+        reserved2: 0,
+    };
+    let cnode = BootCNodeDescV2::from_le_bytes(&cnode0.to_le_bytes());
+    assert_eq!(cnode.validate(), Ok(()));
+
+    let shm = ShmRingHeaderV2::new(4, 256, 1024);
+    assert_eq!(shm.validate(), Ok(()));
+    let slot = ShmFrameSlotHeaderV2 {
+        seq: 1,
+        payload_len: 64,
+        payload_crc32c: crc32c_abi(b"payload"),
+        flags: RING0_SHM_SLOT_FLAG_MCP_BUS,
+        frame_kind: RING0_FRAME_KIND_MCP_BUS_V2,
+        reserved0: 0,
+        reserved1: 0,
+    };
+    assert_eq!(slot.validate(256), Ok(()));
 }

@@ -12,6 +12,9 @@ libfuzzer-sys = "0.4"
 maint-core = { path = "../crates/domain/maint-core" }
 maint-data = { path = "../crates/domain/maint-data" }
 maint-protocol = { path = "../crates/domain/maint-protocol" }
+maint-ring0-abi = { path = "../crates/experimental/maint-ring0-abi" }
+maint-ring0-wire-proto = { path = "../crates/experimental/maint-ring0-wire-proto" }
+maint-ring1-services = { path = "../crates/experimental/maint-ring1-services" }
 maint-remediate = { path = "../crates/engine/maint-remediate", default-features = false, features = ["dedup"] }
 maint-sessions = { path = "../crates/domain/maint-sessions", features = ["sqlite-sessions"] }
 serde_json = "1.0"
@@ -68,6 +71,27 @@ bench = false
 [[bin]]
 name = "fuzz_mcp_jsonrpc"
 path = "fuzz_targets/fuzz_mcp_jsonrpc.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ring0_wire_json"
+path = "fuzz_targets/ring0_wire_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_ring0_abi_frame"
+path = "fuzz_targets/fuzz_ring0_abi_frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_ring1_console_and_fat"
+path = "fuzz_targets/fuzz_ring1_console_and_fat.rs"
 test = false
 doc = false
 bench = false
