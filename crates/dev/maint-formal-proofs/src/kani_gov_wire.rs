@@ -10,8 +10,32 @@ use maint_ring0_abi::constants::{RING0_ABI_VERSION, RING0_MCP_REPLY_MAGIC};
 use maint_ring0_abi::mcp_reply::McpReplyHeaderV2;
 use maint_ring0_mcp_bridge::{RESERVED_DOMAINS, split_tool_name};
 use maint_ring0_wire_proto::{
-    ApprovalDecisionKind, ApprovalDecisionV2, ApprovalRequestV2, CancelId, JsonRpcId,
+    ApprovalDecisionKind, ApprovalDecisionV2, ApprovalRequestV2, CancelId, JsonRpcId, JsonValue,
 };
+
+/// Assert that a `JsonValue::Object` contains only flat scalar leaves (`Null`/`Bool`/`Number`/`String`)
+/// and drop them directly so CBMC does not recursively unwind `drop_glue::<[JsonValue]>`.
+fn drop_flat_json_object(val: JsonValue) {
+    match val {
+        JsonValue::Object(pairs) => {
+            for (k, v) in pairs {
+                drop(k);
+                match v {
+                    JsonValue::Null | JsonValue::Bool(_) | JsonValue::Number(_) => {}
+                    JsonValue::String(s) => drop(s),
+                    JsonValue::Array(_) | JsonValue::Object(_) => {
+                        assert!(false, "expected flat approval JSON object");
+                        kani::assume(false);
+                    }
+                }
+            }
+        }
+        _ => {
+            assert!(false, "expected JSON object");
+            kani::assume(false);
+        }
+    }
+}
 
 #[kani::proof]
 #[kani::unwind(16)]
@@ -118,10 +142,11 @@ fn kani_approval_request_codec_roundtrip_concrete_v2() {
     assert!(request.validate().is_ok());
     let json = request.to_json();
     assert_eq!(ApprovalRequestV2::from_json(&json), Ok(request));
+    drop_flat_json_object(json);
 }
 
 #[kani::proof]
-#[kani::unwind(32)]
+#[kani::unwind(16)]
 fn kani_approval_decision_codec_v2() {
     let kind_idx: u8 = kani::any();
     kani::assume(kind_idx < 3);
@@ -140,6 +165,7 @@ fn kani_approval_decision_codec_v2() {
     assert!(decision.validate().is_ok());
     let json = decision.to_json();
     assert_eq!(ApprovalDecisionV2::from_json(&json), Ok(decision));
+    drop_flat_json_object(json);
 
     let invalid_id = ApprovalDecisionV2 {
         approval_id: 0,

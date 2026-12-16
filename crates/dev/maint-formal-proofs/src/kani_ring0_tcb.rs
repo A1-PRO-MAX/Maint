@@ -694,7 +694,7 @@ fn kani_policy_anti_downgrade_partial_order_v2() {
 }
 
 #[kani::proof]
-#[kani::unwind(96)]
+#[kani::unwind(36)]
 #[kani::stub(
     maint_ring0_abi::crypto::sha256_compress_block,
     stub_sha256_compress_block
@@ -780,7 +780,7 @@ fn kani_namespace_rfork_deny_shadow_no_escalation_v2() {
 }
 
 #[kani::proof]
-#[kani::unwind(64)]
+#[kani::unwind(36)]
 #[kani::stub(
     maint_ring0_abi::crypto::sha256_compress_block,
     stub_sha256_compress_block

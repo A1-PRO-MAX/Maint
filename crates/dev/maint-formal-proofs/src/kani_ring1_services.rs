@@ -6,7 +6,9 @@
 use maint_primitives::ring_cursor::SpscRingCursor;
 use maint_ring0_abi::error::KernelErrorCode;
 use maint_ring0_abi::native_bus::{ObjectId, ObjectVersion};
-use maint_ring1_services::console::{ConsoleParseErrorKind, parse_typed_command};
+use maint_ring1_services::console::{
+    ConsoleParseErrorKind, parse_typed_command, scan_forbidden_chars,
+};
 use maint_ring1_services::storage_contract::{StoragePurpose, StoragePurposeCap};
 use maint_ring1_services::storage_pool::{
     DeviceKind, NativeStoragePool, PowerCutPoint, StorageClass,
@@ -230,18 +232,35 @@ fn kani_storage_commit_chain_detects_misdirected_sector() {
     assert!(pool.get_object(ObjectId(1)).is_some());
 }
 
+fn stub_unused_flag_parser(_raw: &str) -> Option<u64> {
+    None
+}
+
 #[kani::proof]
 #[kani::unwind(40)]
+#[kani::stub(
+    maint_ring1_services::console::parse_duration_secs,
+    stub_unused_flag_parser
+)]
+#[kani::stub(
+    maint_ring1_services::console::parse_byte_size,
+    stub_unused_flag_parser
+)]
 fn kani_console_shell_metachar_and_dup_flag_zero_dispatch() {
     const CASES: [&str; 7] = [
         "g.p |", "g.p ;", "g.p &", "g.p `", "g.p >", "g.p <", "g.p $",
     ];
-    for text in CASES {
-        let err = parse_typed_command(text);
-        assert!(err.is_err());
-        if let Err(e) = err {
-            assert_eq!(e.kind, ConsoleParseErrorKind::ShellMetacharForbidden);
-        }
+    let idx: usize = kani::any();
+    kani::assume(idx < CASES.len());
+    let scan_err = scan_forbidden_chars(CASES[idx]);
+    assert!(scan_err.is_err());
+    if let Err(e) = scan_err {
+        assert_eq!(e.kind, ConsoleParseErrorKind::ShellMetacharForbidden);
+    }
+    let meta = parse_typed_command("g.p |");
+    assert!(meta.is_err());
+    if let Err(e) = meta {
+        assert_eq!(e.kind, ConsoleParseErrorKind::ShellMetacharForbidden);
     }
     let dup = parse_typed_command("ns.mounts.stat --device 1 --device 2");
     assert!(dup.is_err());

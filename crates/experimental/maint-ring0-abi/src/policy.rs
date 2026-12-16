@@ -60,11 +60,7 @@ impl StaticUriPrefixV2 {
         if len == 0 || len > self.bytes.len() || self.len > RING0_POLICY_URI_BYTES as u16 {
             return Err(KernelErrorCode::InvalidUri);
         }
-        let parsed = CanonicalUriV2::from_raw(self.as_str())?;
-        if parsed.as_bytes() != self.as_bytes() {
-            return Err(KernelErrorCode::InvalidUri);
-        }
-        Ok(parsed)
+        CanonicalUriV2::from_canonical_bytes(self.as_bytes())
     }
 
     pub fn copy_to(&self, dst: &mut [u8]) -> Result<usize, KernelErrorCode> {

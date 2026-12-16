@@ -51,6 +51,16 @@ impl BitWriter {
     #[inline]
     pub fn write_bits(&mut self, value: u64, count: u8) {
         let n = count.min(64);
+        if self.bits_in_acc == 0 {
+            if n == 64 {
+                self.buf.extend_from_slice(&value.to_be_bytes());
+                return;
+            }
+            if n == 32 {
+                self.buf.extend_from_slice(&(value as u32).to_be_bytes());
+                return;
+            }
+        }
         for shift in (0..n).rev() {
             self.write_bit(((value >> shift) & 1) != 0);
         }
@@ -103,6 +113,23 @@ impl<'a> BitReader<'a> {
         if self.bit_pos.saturating_add(usize::from(n)) > self.total_bits {
             return None;
         }
+        if (self.bit_pos & 7) == 0 {
+            let byte_pos = self.bit_pos >> 3;
+            if n == 64 {
+                let slice = self.data.get(byte_pos..byte_pos + 8)?;
+                let mut arr = [0u8; 8];
+                arr.copy_from_slice(slice);
+                self.bit_pos += 64;
+                return Some(u64::from_be_bytes(arr));
+            }
+            if n == 32 {
+                let slice = self.data.get(byte_pos..byte_pos + 4)?;
+                let mut arr = [0u8; 4];
+                arr.copy_from_slice(slice);
+                self.bit_pos += 32;
+                return Some(u64::from(u32::from_be_bytes(arr)));
+            }
+        }
         let mut out = 0u64;
         for _ in 0..n {
             let b = self.read_bit()?;
@@ -129,7 +156,7 @@ pub fn encode_timestamps_dod(ts: &[i64]) -> Vec<u8> {
     if ts.is_empty() {
         return Vec::new();
     }
-    let mut w = BitWriter::with_capacity(ts.len() / 2 + 16);
+    let mut w = BitWriter::with_capacity(ts.len().saturating_mul(2).saturating_add(24));
     w.write_bits(ts[0] as u64, 64);
     if ts.len() == 1 {
         return w.finish();

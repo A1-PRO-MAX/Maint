@@ -440,7 +440,7 @@ fn kani_eytzinger_lower_bound_matches_sorted_scan() {
 
 /// Proof #48: `MAINT_COL1` Delta-of-Delta timestamps and Gorilla XOR f32 roundtrip bit-identically.
 #[kani::proof]
-#[kani::unwind(68)]
+#[kani::unwind(16)]
 fn kani_columnar_dod_and_gorilla_lossless_roundtrip() {
     let t0: i64 = kani::any();
     let d1: i8 = kani::any();

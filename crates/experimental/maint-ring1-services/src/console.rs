@@ -95,7 +95,8 @@ const COMMAND_TABLE: &[(&str, u16, u32, NativeOpKind)] = &[
     ),
 ];
 
-fn scan_forbidden_chars(input: &str) -> Result<(), ConsoleParseError> {
+/// Reject control characters and forbidden shell metacharacters with exact byte offsets.
+pub fn scan_forbidden_chars(input: &str) -> Result<(), ConsoleParseError> {
     let bytes = input.as_bytes();
     for (i, &b) in bytes.iter().enumerate() {
         if b < 0x20 || b == 0x7F {
