@@ -92,14 +92,26 @@ pub trait NumericLedgerPort {
     ) -> Result<[u8; 16], GovernanceErrorCode>;
 }
 
+/// Domain-separated SHA-256 IV (`H256_256` XOR `"MGNR1"` tag) for single-block Davies-Meyer chaining.
+const NUMERIC_LEDGER_IV: [u32; 8] = [
+    0x6a09_e667 ^ 0x4d47_4e52,
+    0xbb67_ae85 ^ 0x3100_0001,
+    0x3c6e_f372,
+    0xa54f_f53a,
+    0x510e_527f,
+    0x9b05_688c,
+    0x1f83_d9ab,
+    0x5be0_cd19,
+];
+
 /// Fixed-stack zero-allocation bounded ring sink implementing [`NumericLedgerPort`]
-/// with a SHA-256 chained 16-byte head (no interior mutability; `&mut` only).
+/// with a full 256-bit SHA-256 single-block Davies-Meyer chain (no interior mutability; `&mut` only).
 #[derive(Debug)]
 pub struct FixedRingNumericLedger<const N: usize> {
     ring: [NumericReceiptRecord; N],
     head: usize,
     total_count: u64,
-    chain_hash: [u8; 16],
+    chain_state: [u32; 8],
     fail_writes: bool,
 }
 
@@ -126,7 +138,7 @@ impl<const N: usize> FixedRingNumericLedger<N> {
             ring: [blank; N],
             head: 0,
             total_count: 0,
-            chain_hash: [0u8; 16],
+            chain_state: NUMERIC_LEDGER_IV,
             fail_writes: false,
         }
     }
@@ -142,6 +154,7 @@ impl<const N: usize> FixedRingNumericLedger<N> {
 }
 
 impl<const N: usize> NumericLedgerPort for FixedRingNumericLedger<N> {
+    #[inline]
     fn append_numeric_receipt(
         &mut self,
         record: NumericReceiptRecord,
@@ -149,25 +162,30 @@ impl<const N: usize> NumericLedgerPort for FixedRingNumericLedger<N> {
         if self.fail_writes {
             return Err(GovernanceErrorCode::LedgerFailClosed);
         }
-        let mut hasher = Sha256::new();
-        hasher.update(b"MGNR1");
-        hasher.update(self.chain_hash);
-        hasher.update(record.seq.to_le_bytes());
-        hasher.update(record.epoch_secs.to_le_bytes());
-        hasher.update(record.domain_id.to_le_bytes());
-        hasher.update(record.op_code.to_le_bytes());
-        hasher.update(record.error_code.as_u16().to_le_bytes());
-        hasher.update(record.principal_id_hash.to_le_bytes());
-        hasher.update(record.target_uri_hash.to_le_bytes());
-        hasher.update(record.policy_epoch.to_le_bytes());
-        let digest = hasher.finalize();
+        // Pack all record fields + domain tag + monotonic counter into one exact 64-byte
+        // SHA-256 block so each receipt runs a single full-strength 256-bit compression.
+        let mut block = [0u8; 64];
+        block[0..8].copy_from_slice(b"MGNR1\0\0\0");
+        block[8..16].copy_from_slice(&self.total_count.to_le_bytes());
+        block[16..24].copy_from_slice(&record.seq.to_le_bytes());
+        block[24..32].copy_from_slice(&record.epoch_secs.to_le_bytes());
+        block[32..36].copy_from_slice(&record.domain_id.to_le_bytes());
+        block[36..38].copy_from_slice(&record.op_code.to_le_bytes());
+        block[38..40].copy_from_slice(&record.error_code.as_u16().to_le_bytes());
+        block[40..48].copy_from_slice(&record.principal_id_hash.to_le_bytes());
+        block[48..56].copy_from_slice(&record.target_uri_hash.to_le_bytes());
+        block[56..64].copy_from_slice(&record.policy_epoch.to_le_bytes());
+        sha2::block_api::compress256(&mut self.chain_state, &[block]);
         let mut next = [0u8; 16];
-        next.copy_from_slice(&digest[..16]);
-        self.chain_hash = next;
+        next[0..4].copy_from_slice(&self.chain_state[0].to_be_bytes());
+        next[4..8].copy_from_slice(&self.chain_state[1].to_be_bytes());
+        next[8..12].copy_from_slice(&self.chain_state[2].to_be_bytes());
+        next[12..16].copy_from_slice(&self.chain_state[3].to_be_bytes());
         if N > 0 {
-            let idx = self.head % N;
+            let idx = self.head;
             self.ring[idx] = record;
-            self.head = (idx + 1) % N;
+            let next_head = idx + 1;
+            self.head = if next_head == N { 0 } else { next_head };
         }
         self.total_count = self.total_count.saturating_add(1);
         Ok(next)
