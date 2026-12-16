@@ -21,17 +21,20 @@ pub struct PolicyState {
     ceiling_lut: [u8; 8],
 }
 
-/// Single-loop byte slice equality (zero `memcmp`, zero multi-byte bounds-check fan-out).
+/// Index-based byte slice equality (zero `memcmp`, zero `slice::Iter`/`Zip` pointer checks).
 #[inline]
 #[must_use]
 pub(crate) fn bytes_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
+    let len = a.len();
+    if len != b.len() {
         return false;
     }
-    for (&x, &y) in a.iter().zip(b.iter()) {
-        if x != y {
+    let mut i = 0usize;
+    while i < len {
+        if a[i] != b[i] {
             return false;
         }
+        i += 1;
     }
     true
 }
@@ -133,22 +136,34 @@ impl PolicyState {
     pub fn is_protected(&self, uri: &CanonicalUriV2) -> bool {
         let count = usize::from(self.desc.protected_count.min(8));
         let bytes = uri.as_bytes();
-        self.desc
-            .protected_uri_prefixes
-            .iter()
-            .take(count)
-            .any(|p| prefix_contains(p.as_bytes(), bytes))
+        let mut i = 0usize;
+        while i < 8 {
+            if i >= count {
+                break;
+            }
+            if prefix_contains(self.desc.protected_uri_prefixes[i].as_bytes(), bytes) {
+                return true;
+            }
+            i += 1;
+        }
+        false
     }
 
     #[must_use]
     pub fn mutation_allowed(&self, uri: &CanonicalUriV2) -> bool {
         let count = usize::from(self.desc.allowed_count.min(8));
         let bytes = uri.as_bytes();
-        self.desc
-            .allowed_mutation_prefixes
-            .iter()
-            .take(count)
-            .any(|p| prefix_contains(p.as_bytes(), bytes))
+        let mut i = 0usize;
+        while i < 8 {
+            if i >= count {
+                break;
+            }
+            if prefix_contains(self.desc.allowed_mutation_prefixes[i].as_bytes(), bytes) {
+                return true;
+            }
+            i += 1;
+        }
+        false
     }
 
     /// Find the tightest namespace binding covering `uri` (longest matching prefix).
@@ -157,11 +172,17 @@ impl PolicyState {
         let count = usize::from(self.desc.binding_count.min(6));
         let bytes = uri.as_bytes();
         let mut best: Option<(usize, &StaticNamespaceBindingV2)> = None;
-        for binding in self.desc.bindings.iter().take(count) {
+        let mut i = 0usize;
+        while i < 6 {
+            if i >= count {
+                break;
+            }
+            let binding = &self.desc.bindings[i];
             let prefix = binding.mount_prefix.as_bytes();
             if prefix_contains(prefix, bytes) && best.is_none_or(|(len, _)| prefix.len() > len) {
                 best = Some((prefix.len(), binding));
             }
+            i += 1;
         }
         best.map(|(_, b)| b)
     }
@@ -197,67 +218,120 @@ pub fn check_anti_downgrade(
     // Protected prefixes: every active protected prefix must remain covered.
     let active_protected = usize::from(a.protected_count.min(8));
     let candidate_protected = usize::from(sealed.protected_count.min(8));
-    for active_prefix in a.protected_uri_prefixes.iter().take(active_protected) {
-        let covered = sealed
-            .protected_uri_prefixes
-            .iter()
-            .take(candidate_protected)
-            .any(|candidate_prefix| prefix_fits(active_prefix, candidate_prefix));
+    let mut i = 0usize;
+    while i < 8 {
+        if i >= active_protected {
+            break;
+        }
+        let active_prefix = &a.protected_uri_prefixes[i];
+        let mut covered = false;
+        let mut j = 0usize;
+        while j < 8 {
+            if j >= candidate_protected {
+                break;
+            }
+            if prefix_fits(active_prefix, &sealed.protected_uri_prefixes[j]) {
+                covered = true;
+                break;
+            }
+            j += 1;
+        }
         if !covered {
             return Err(KernelErrorCode::PolicyDowngradeDenied);
         }
+        i += 1;
     }
     // Allowed mutation prefixes: candidate can only narrow.
     let active_allowed = usize::from(a.allowed_count.min(8));
     let candidate_allowed = usize::from(sealed.allowed_count.min(8));
-    for candidate_prefix in sealed
-        .allowed_mutation_prefixes
-        .iter()
-        .take(candidate_allowed)
-    {
-        let covered = a
-            .allowed_mutation_prefixes
-            .iter()
-            .take(active_allowed)
-            .any(|active_prefix| prefix_fits(candidate_prefix, active_prefix));
+    let mut i = 0usize;
+    while i < 8 {
+        if i >= candidate_allowed {
+            break;
+        }
+        let candidate_prefix = &sealed.allowed_mutation_prefixes[i];
+        let mut covered = false;
+        let mut j = 0usize;
+        while j < 8 {
+            if j >= active_allowed {
+                break;
+            }
+            if prefix_fits(candidate_prefix, &a.allowed_mutation_prefixes[j]) {
+                covered = true;
+                break;
+            }
+            j += 1;
+        }
         if !covered {
             return Err(KernelErrorCode::PolicyDowngradeDenied);
         }
+        i += 1;
     }
     // Principal ceilings: existing ceiling kinds cannot be dropped or widened.
     let active_ceilings = usize::from(a.ceiling_count.min(8));
     let candidate_ceilings = usize::from(sealed.ceiling_count.min(8));
-    for parent in a.ceilings.iter().take(active_ceilings) {
-        let Some(child) = sealed
-            .ceilings
-            .iter()
-            .take(candidate_ceilings)
-            .find(|c| c.kind == parent.kind)
-        else {
+    let mut i = 0usize;
+    while i < 8 {
+        if i >= active_ceilings {
+            break;
+        }
+        let parent = &a.ceilings[i];
+        let mut matched: Option<&PrincipalCeilingV2> = None;
+        let mut j = 0usize;
+        while j < 8 {
+            if j >= candidate_ceilings {
+                break;
+            }
+            if sealed.ceilings[j].kind == parent.kind {
+                matched = Some(&sealed.ceilings[j]);
+                break;
+            }
+            j += 1;
+        }
+        let Some(child) = matched else {
             return Err(KernelErrorCode::PolicyDowngradeDenied);
         };
         if !child.is_fit_for_parent(parent) {
             return Err(KernelErrorCode::PolicyDowngradeDenied);
         }
+        i += 1;
     }
     // Writable namespace bindings must remain inside an active writable binding.
     let active_bindings = usize::from(a.binding_count.min(6));
     let candidate_bindings = usize::from(sealed.binding_count.min(6));
-    for child in sealed.bindings.iter().take(candidate_bindings) {
+    let mut i = 0usize;
+    while i < 6 {
+        if i >= candidate_bindings {
+            break;
+        }
+        let child = &sealed.bindings[i];
         if child.read_only != 0 {
+            i += 1;
             continue;
         }
-        let covered = a.bindings.iter().take(active_bindings).any(|parent| {
-            parent.read_only == 0
+        let mut covered = false;
+        let mut j = 0usize;
+        while j < 6 {
+            if j >= active_bindings {
+                break;
+            }
+            let parent = &a.bindings[j];
+            if parent.read_only == 0
                 && bytes_eq(
                     parent.provider_scheme.as_bytes(),
                     child.provider_scheme.as_bytes(),
                 )
                 && prefix_fits(&child.mount_prefix, &parent.mount_prefix)
-        });
+            {
+                covered = true;
+                break;
+            }
+            j += 1;
+        }
         if !covered {
             return Err(KernelErrorCode::PolicyDowngradeDenied);
         }
+        i += 1;
     }
     if sealed.compute_policy_sha256() == active.policy_sha256 {
         Ok(PolicyDelta::Equal)

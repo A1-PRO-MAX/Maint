@@ -109,52 +109,69 @@ impl<const N: usize> NamespaceTable<N> {
         }
         let has_revoke = (perms & NS_PERM_REVOKE) != 0;
         let prefix_bytes = prefix.as_bytes();
+        let limit = self.live_len.min(N);
         // Reject authority-domain hijacking via a broader prefix subsuming another owner.
-        for existing in &self.mounts[..self.live_len] {
+        let mut idx = 0usize;
+        while idx < N {
+            if idx >= limit {
+                break;
+            }
+            let existing = &self.mounts[idx];
             if existing.provider_domain_id != provider_domain_id
                 && prefix_contains(prefix_bytes, existing.mount_prefix.as_bytes())
                 && !has_revoke
             {
                 return Err(KernelErrorCode::PermissionDenied);
             }
+            idx += 1;
         }
-        if let Some(existing) = self.mounts[..self.live_len]
-            .iter_mut()
-            .find(|m| bytes_eq(m.mount_prefix.as_bytes(), prefix_bytes))
-        {
-            if (existing.is_deny_shadow() || existing.owner_domain_id != caller_domain_id)
-                && !has_revoke
-            {
-                return Err(KernelErrorCode::PermissionDenied);
+        let mut idx = 0usize;
+        while idx < N {
+            if idx >= limit {
+                break;
             }
-            *existing = MountEntryV2 {
-                mount_prefix: *prefix,
-                provider_domain_id,
-                cap_id,
-                cap_generation,
-                owner_domain_id: caller_domain_id,
-                perms,
-                live: true,
-            };
-            return Ok(());
+            if bytes_eq(self.mounts[idx].mount_prefix.as_bytes(), prefix_bytes) {
+                let existing = &mut self.mounts[idx];
+                if (existing.is_deny_shadow() || existing.owner_domain_id != caller_domain_id)
+                    && !has_revoke
+                {
+                    return Err(KernelErrorCode::PermissionDenied);
+                }
+                *existing = MountEntryV2 {
+                    mount_prefix: *prefix,
+                    provider_domain_id,
+                    cap_id,
+                    cap_generation,
+                    owner_domain_id: caller_domain_id,
+                    perms,
+                    live: true,
+                };
+                return Ok(());
+            }
+            idx += 1;
         }
-        if self.live_len >= N {
+        if limit >= N {
             return Err(KernelErrorCode::QuotaExceeded);
         }
         let new_len = prefix_bytes.len();
-        let mut insert_at = self.live_len;
+        let mut insert_at = limit;
         let mut i = 0usize;
-        while i < self.live_len {
+        while i < N {
+            if i >= limit {
+                break;
+            }
             if self.mounts[i].mount_prefix.as_bytes().len() < new_len {
                 insert_at = i;
                 break;
             }
             i += 1;
         }
-        let mut shift = self.live_len;
-        while shift > insert_at {
+        let mut shift = limit;
+        let mut steps = 0usize;
+        while shift > insert_at && steps < N {
             self.mounts[shift] = self.mounts[shift - 1];
             shift -= 1;
+            steps += 1;
         }
         self.mounts[insert_at] = MountEntryV2 {
             mount_prefix: *prefix,
@@ -165,7 +182,7 @@ impl<const N: usize> NamespaceTable<N> {
             perms,
             live: true,
         };
-        self.live_len += 1;
+        self.live_len = limit + 1;
         Ok(())
     }
 
@@ -175,9 +192,13 @@ impl<const N: usize> NamespaceTable<N> {
         caller_domain_id: u32,
     ) -> Result<(), KernelErrorCode> {
         let prefix_bytes = prefix.as_bytes();
+        let limit = self.live_len.min(N);
         let mut found = None;
         let mut i = 0usize;
-        while i < self.live_len {
+        while i < N {
+            if i >= limit {
+                break;
+            }
             if bytes_eq(self.mounts[i].mount_prefix.as_bytes(), prefix_bytes) {
                 found = Some(i);
                 break;
@@ -193,11 +214,14 @@ impl<const N: usize> NamespaceTable<N> {
             return Err(KernelErrorCode::PermissionDenied);
         }
         let mut shift = pos;
-        while shift + 1 < self.live_len {
+        while shift + 1 < N {
+            if shift + 1 >= limit {
+                break;
+            }
             self.mounts[shift] = self.mounts[shift + 1];
             shift += 1;
         }
-        self.live_len -= 1;
+        self.live_len = limit - 1;
         self.mounts[self.live_len] = Self::empty_entry();
         Ok(())
     }
@@ -208,11 +232,18 @@ impl<const N: usize> NamespaceTable<N> {
     #[must_use]
     pub fn lookup_raw(&self, uri: &CanonicalUriV2) -> Option<&MountEntryV2> {
         let bytes = uri.as_bytes();
-        for entry in &self.mounts[..self.live_len] {
+        let limit = self.live_len.min(N);
+        let mut idx = 0usize;
+        while idx < N {
+            if idx >= limit {
+                break;
+            }
+            let entry = &self.mounts[idx];
             let prefix = entry.mount_prefix.as_bytes();
             if bytes.len() >= prefix.len() && prefix_contains(prefix, bytes) {
                 return Some(entry);
             }
+            idx += 1;
         }
         None
     }
@@ -247,9 +278,13 @@ impl<const N: usize> NamespaceTable<N> {
         {
             return Err(KernelErrorCode::InvalidField);
         }
+        let limit = self.live_len.min(N);
         let mut child = NamespaceTable::new(child_ns_id, child_owner_domain_id);
         let mut i = 0usize;
-        while i < self.live_len {
+        while i < N {
+            if i >= limit {
+                break;
+            }
             let entry = self.mounts[i];
             child.mounts[i] = MountEntryV2 {
                 mount_prefix: entry.mount_prefix,
@@ -262,7 +297,7 @@ impl<const N: usize> NamespaceTable<N> {
             };
             i += 1;
         }
-        child.live_len = self.live_len;
+        child.live_len = limit;
         Ok(child)
     }
 
@@ -329,7 +364,13 @@ impl<const N: usize> NamespaceTable<N> {
             writable_count: 0,
             redacted: true,
         };
-        for entry in &self.mounts[..self.live_len] {
+        let limit = self.live_len.min(N);
+        let mut idx = 0usize;
+        while idx < N {
+            if idx >= limit {
+                break;
+            }
+            let entry = &self.mounts[idx];
             stat.mount_count = stat.mount_count.saturating_add(1);
             if (entry.perms & NS_PERM_READ) != 0 {
                 stat.readable_count = stat.readable_count.saturating_add(1);
@@ -337,6 +378,7 @@ impl<const N: usize> NamespaceTable<N> {
             if (entry.perms & NS_PERM_WRITE) != 0 {
                 stat.writable_count = stat.writable_count.saturating_add(1);
             }
+            idx += 1;
         }
         stat
     }

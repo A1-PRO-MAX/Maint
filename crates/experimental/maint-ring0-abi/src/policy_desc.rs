@@ -286,15 +286,13 @@ impl StaticPolicyDescV2 {
         if pid_len == 0 || pid_len > RING0_POLICY_ID_BYTES {
             return Err(KernelErrorCode::InvalidPolicy);
         }
-        let pid = self
-            .profile_id
-            .get(..pid_len)
-            .ok_or(KernelErrorCode::InvalidPolicy)?;
-        if !pid
-            .iter()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
-        {
-            return Err(KernelErrorCode::InvalidPolicy);
+        let mut pid_i = 0usize;
+        while pid_i < pid_len {
+            let b = self.profile_id[pid_i];
+            if !(b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.')) {
+                return Err(KernelErrorCode::InvalidPolicy);
+            }
+            pid_i += 1;
         }
         if !tail_all_zero_64(&self.profile_id, pid_len) {
             return Err(KernelErrorCode::ReservedNonZero);
