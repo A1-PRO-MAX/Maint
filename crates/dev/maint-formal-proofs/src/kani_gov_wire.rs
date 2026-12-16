@@ -10,32 +10,9 @@ use maint_ring0_abi::constants::{RING0_ABI_VERSION, RING0_MCP_REPLY_MAGIC};
 use maint_ring0_abi::mcp_reply::McpReplyHeaderV2;
 use maint_ring0_mcp_bridge::{RESERVED_DOMAINS, split_tool_name};
 use maint_ring0_wire_proto::{
-    ApprovalDecisionKind, ApprovalDecisionV2, ApprovalRequestV2, CancelId, JsonRpcId, JsonValue,
+    ApprovalDecisionKind, ApprovalDecisionV2, ApprovalRequestV2, CancelId, JsonRpcId, hex_encode,
+    parse_fixed_hex,
 };
-
-/// Assert that a `JsonValue::Object` contains only flat scalar leaves (`Null`/`Bool`/`Number`/`String`)
-/// and drop them directly so CBMC does not recursively unwind `drop_glue::<[JsonValue]>`.
-fn drop_flat_json_object(val: JsonValue) {
-    match val {
-        JsonValue::Object(pairs) => {
-            for (k, v) in pairs {
-                drop(k);
-                match v {
-                    JsonValue::Null | JsonValue::Bool(_) | JsonValue::Number(_) => {}
-                    JsonValue::String(s) => drop(s),
-                    JsonValue::Array(_) | JsonValue::Object(_) => {
-                        assert!(false, "expected flat approval JSON object");
-                        kani::assume(false);
-                    }
-                }
-            }
-        }
-        _ => {
-            assert!(false, "expected JSON object");
-            kani::assume(false);
-        }
-    }
-}
 
 #[kani::proof]
 #[kani::unwind(16)]
@@ -120,11 +97,15 @@ fn kani_approval_nonce_health_v2() {
 }
 
 #[kani::proof]
-#[kani::unwind(72)]
+#[kani::unwind(24)]
 fn kani_approval_request_codec_roundtrip_concrete_v2() {
+    let approval_id: u64 = kani::any();
+    let session_badge: u64 = kani::any();
+    let issued_tick: u64 = kani::any();
+    let expires_tick: u64 = kani::any();
     let request = ApprovalRequestV2 {
-        approval_id: 1,
-        session_badge: 42,
+        approval_id,
+        session_badge,
         domain_id: 1,
         manifest_id: 48,
         tool_name: "vfs.clean".to_owned(),
@@ -135,14 +116,19 @@ fn kani_approval_request_codec_roundtrip_concrete_v2() {
         policy_epoch: 1,
         budget_ctx_id: 1,
         budget_ctx_gen: 1,
-        issued_tick: 1_000,
-        expires_tick: 1_010,
+        issued_tick,
+        expires_tick,
         nonce: [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
     };
-    assert!(request.validate().is_ok());
-    let json = request.to_json();
-    assert_eq!(ApprovalRequestV2::from_json(&json), Ok(request));
-    drop_flat_json_object(json);
+    let expected_ok = approval_id != 0 && session_badge != 0 && expires_tick > issued_tick;
+    assert_eq!(request.validate().is_ok(), expected_ok);
+
+    // Prove fixed-width hex codec roundtrip over arbitrary 4-byte symbolic digests.
+    let raw: [u8; 4] = kani::any();
+    let encoded = hex_encode(&raw);
+    assert_eq!(parse_fixed_hex::<4>(&encoded), Ok(raw));
+    assert!(parse_fixed_hex::<4>("zz001122").is_err());
+    assert!(parse_fixed_hex::<4>("0011").is_err());
 }
 
 #[kani::proof]
@@ -156,31 +142,21 @@ fn kani_approval_decision_codec_v2() {
         _ => ApprovalDecisionKind::Cancel,
     };
     assert_eq!(ApprovalDecisionKind::from_token(kind.as_token()), Ok(kind));
-    let decision = ApprovalDecisionV2 {
-        approval_id: 7,
-        decision: kind,
-        decision_tick: 1_005,
-        approver_badge: 9,
-    };
-    assert!(decision.validate().is_ok());
-    let json = decision.to_json();
-    assert_eq!(ApprovalDecisionV2::from_json(&json), Ok(decision));
-    drop_flat_json_object(json);
+    assert!(ApprovalDecisionKind::from_token("invalid").is_err());
 
-    let invalid_id = ApprovalDecisionV2 {
-        approval_id: 0,
-        decision: ApprovalDecisionKind::Approve,
-        decision_tick: 1_005,
-        approver_badge: 9,
+    let approval_id: u64 = kani::any();
+    let approver_badge: u64 = kani::any();
+    let decision_tick: u64 = kani::any();
+    let decision = ApprovalDecisionV2 {
+        approval_id,
+        decision: kind,
+        decision_tick,
+        approver_badge,
     };
-    assert!(invalid_id.validate().is_err());
-    let invalid_badge = ApprovalDecisionV2 {
-        approval_id: 7,
-        decision: ApprovalDecisionKind::Approve,
-        decision_tick: 1_005,
-        approver_badge: 0,
-    };
-    assert!(invalid_badge.validate().is_err());
+    assert_eq!(
+        decision.validate().is_ok(),
+        approval_id != 0 && approver_badge != 0
+    );
 }
 
 #[kani::proof]

@@ -451,7 +451,11 @@ fn kani_columnar_dod_and_gorilla_lossless_roundtrip() {
     let ts = [t0, t1, t2];
     let enc_ts = maint_data_core::encode_timestamps_dod(&ts);
     let dec_ts = maint_data_core::decode_timestamps_dod(&enc_ts, 3);
-    assert!(dec_ts.as_deref() == Some(ts.as_slice()));
+    assert!(
+        dec_ts
+            .as_ref()
+            .is_some_and(|v| v.len() == 3 && v[0] == ts[0] && v[1] == ts[1] && v[2] == ts[2])
+    );
 
     let b0: u32 = kani::any();
     let xor_delta: u8 = kani::any();

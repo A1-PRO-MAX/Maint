@@ -34,19 +34,27 @@ impl<K: Ord + Copy + Default> EytzingerIndex<K> {
         }
         let mut tree = vec![K::default(); n + 1];
         let mut orig = vec![0u32; n + 1];
-        // Iterative in-order traversal over the complete binary tree `1..=n`.
-        let mut stack: Vec<(usize, bool)> = Vec::with_capacity(64);
-        stack.push((1usize, false));
+        // Iterative in-order traversal over the complete binary tree `1..=n` using a fixed
+        // stack (height <= 32 for `n < u32::MAX`, so max live frames <= 64 with zero heap alloc).
+        let mut stack = [(0usize, false); 64];
+        let mut sp = 1usize;
+        stack[0] = (1usize, false);
         let mut cursor = 0usize;
-        while let Some((node, visited_left)) = stack.pop() {
+        while sp > 0 {
+            sp -= 1;
+            let (node, visited_left) = stack[sp];
             if node > n {
                 continue;
             }
             if !visited_left {
-                stack.push((node, true));
+                if sp < stack.len() {
+                    stack[sp] = (node, true);
+                    sp += 1;
+                }
                 let left = node << 1;
-                if left <= n {
-                    stack.push((left, false));
+                if left <= n && sp < stack.len() {
+                    stack[sp] = (left, false);
+                    sp += 1;
                 }
             } else {
                 if let Some(&val) = sorted.get(cursor) {
@@ -55,8 +63,9 @@ impl<K: Ord + Copy + Default> EytzingerIndex<K> {
                     cursor += 1;
                 }
                 let right = (node << 1) | 1;
-                if right <= n {
-                    stack.push((right, false));
+                if right <= n && sp < stack.len() {
+                    stack[sp] = (right, false);
+                    sp += 1;
                 }
             }
         }

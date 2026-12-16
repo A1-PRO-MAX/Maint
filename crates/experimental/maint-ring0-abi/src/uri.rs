@@ -93,42 +93,49 @@ impl CanonicalUriV2 {
             out[pos] = b;
             pos += 1;
         }
-        // Single-pass path canonicalization: collapses repeated '/', rejects '.'/'..'/bad chars,
-        // strips trailing '/', and writes directly into `out` with zero segment-offset array
-        // (-512 B Ring 0 stack vs 2-pass buffer).
+        // True single-pass flat path canonicalization (zero nested loops): collapses repeated '/',
+        // rejects '.'/'..'/bad chars, strips trailing '/', and writes directly into `out`.
         let path_bytes = path_part.as_bytes();
         let mut seg_count = 0usize;
-        let mut i = 0usize;
-        while i < path_bytes.len() {
-            while i < path_bytes.len() && path_bytes[i] == b'/' {
-                i += 1;
-            }
-            if i >= path_bytes.len() {
-                break;
-            }
-            let seg_start = i;
-            while i < path_bytes.len() && path_bytes[i] != b'/' {
-                if !is_uri_ident_char(path_bytes[i]) {
+        let mut seg_len = 0usize;
+        let mut seg_dots = 0usize;
+        for &b in path_bytes {
+            if b == b'/' {
+                if seg_len > 0 {
+                    if seg_dots == seg_len && seg_len <= 2 {
+                        return Err(KernelErrorCode::InvalidUri);
+                    }
+                    seg_len = 0;
+                    seg_dots = 0;
+                }
+            } else {
+                if !is_uri_ident_char(b) {
                     return Err(KernelErrorCode::InvalidUri);
                 }
-                i += 1;
+                if seg_len == 0 {
+                    if seg_count >= 64 {
+                        return Err(KernelErrorCode::UriTooLong);
+                    }
+                    seg_count += 1;
+                    if pos >= MAX_CANONICAL_URI_BYTES {
+                        return Err(KernelErrorCode::UriTooLong);
+                    }
+                    out[pos] = b'/';
+                    pos += 1;
+                }
+                if pos >= MAX_CANONICAL_URI_BYTES {
+                    return Err(KernelErrorCode::UriTooLong);
+                }
+                out[pos] = b;
+                pos += 1;
+                seg_len += 1;
+                if b == b'.' {
+                    seg_dots += 1;
+                }
             }
-            let seg = &path_bytes[seg_start..i];
-            if seg == b"." || seg == b".." {
-                return Err(KernelErrorCode::InvalidUri);
-            }
-            if seg_count >= 64 {
-                return Err(KernelErrorCode::UriTooLong);
-            }
-            seg_count += 1;
-            let need = 1usize.saturating_add(seg.len());
-            if pos.saturating_add(need) > MAX_CANONICAL_URI_BYTES {
-                return Err(KernelErrorCode::UriTooLong);
-            }
-            out[pos] = b'/';
-            pos += 1;
-            out[pos..pos + seg.len()].copy_from_slice(seg);
-            pos += seg.len();
+        }
+        if seg_len > 0 && seg_dots == seg_len && seg_len <= 2 {
+            return Err(KernelErrorCode::InvalidUri);
         }
         if pos == 0 || pos > MAX_CANONICAL_URI_BYTES {
             return Err(KernelErrorCode::UriTooLong);
@@ -180,28 +187,38 @@ impl CanonicalUriV2 {
                 return Err(KernelErrorCode::InvalidUri);
             }
         }
-        // Validate canonical path segments: each '/' must start a non-empty valid non-dot segment.
+        // Validate canonical path segments in a single flat pass (zero nested loops):
+        // each '/' must start a non-empty valid non-dot segment, and trailing '/' is rejected.
         let mut seg_count = 0usize;
+        let mut seg_len = 0usize;
+        let mut seg_dots = 0usize;
+        let mut in_path = false;
         while pos < raw.len() {
-            if raw[pos] != b'/' {
-                return Err(KernelErrorCode::InvalidUri);
-            }
+            let b = raw[pos];
             pos += 1;
-            let seg_start = pos;
-            while pos < raw.len() && raw[pos] != b'/' {
-                if !is_uri_ident_char(raw[pos]) {
+            if b == b'/' {
+                if in_path && (seg_len == 0 || (seg_dots == seg_len && seg_len <= 2)) {
                     return Err(KernelErrorCode::InvalidUri);
                 }
-                pos += 1;
+                in_path = true;
+                if seg_count >= 64 {
+                    return Err(KernelErrorCode::UriTooLong);
+                }
+                seg_count += 1;
+                seg_len = 0;
+                seg_dots = 0;
+            } else {
+                if !in_path || !is_uri_ident_char(b) {
+                    return Err(KernelErrorCode::InvalidUri);
+                }
+                seg_len += 1;
+                if b == b'.' {
+                    seg_dots += 1;
+                }
             }
-            let seg = &raw[seg_start..pos];
-            if seg.is_empty() || seg == b"." || seg == b".." {
-                return Err(KernelErrorCode::InvalidUri);
-            }
-            if seg_count >= 64 {
-                return Err(KernelErrorCode::UriTooLong);
-            }
-            seg_count += 1;
+        }
+        if in_path && (seg_len == 0 || (seg_dots == seg_len && seg_len <= 2)) {
+            return Err(KernelErrorCode::InvalidUri);
         }
         let mut bytes = [0u8; MAX_CANONICAL_URI_BYTES];
         bytes[..raw.len()].copy_from_slice(raw);
