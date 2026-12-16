@@ -262,7 +262,12 @@ pub fn parse_typed_command(input: &str) -> Result<ParsedConsoleCommand, ConsoleP
         device_id: None,
         approval_id: None,
     };
-    while let Some((f_off, flag)) = next_ascii_token(input, &mut pos) {
+    // Finite grammar defines 4 unique flags; bounding the outer scan at 8 iterations preserves
+    // exact semantics (any 5th flag must already fail with DuplicateFlag or UnknownFlag).
+    for _ in 0..8 {
+        let Some((f_off, flag)) = next_ascii_token(input, &mut pos) else {
+            break;
+        };
         match flag {
             "--older-than" => {
                 reject_dup(cmd.older_than_secs.is_some(), f_off, flag.len())?;

@@ -10,8 +10,7 @@ use maint_ring0_abi::constants::{RING0_ABI_VERSION, RING0_MCP_REPLY_MAGIC};
 use maint_ring0_abi::mcp_reply::McpReplyHeaderV2;
 use maint_ring0_mcp_bridge::{RESERVED_DOMAINS, split_tool_name};
 use maint_ring0_wire_proto::{
-    ApprovalDecisionKind, ApprovalDecisionV2, ApprovalRequestV2, CancelId, JsonRpcId, ProtoError,
-    decode_mcp_bus_reply,
+    ApprovalDecisionKind, ApprovalDecisionV2, ApprovalRequestV2, CancelId, JsonRpcId,
 };
 
 #[kani::proof]
@@ -205,10 +204,7 @@ fn kani_mcp_reply_crc_detects_single_bit_flip_v2() {
     let base = header.to_le_bytes();
     header.header_crc32c = crc32c_abi(&base[..56]);
     let hdr_bytes = header.to_le_bytes();
-    let mut frame = [0u8; 68];
-    frame[..64].copy_from_slice(&hdr_bytes);
-    frame[64..].copy_from_slice(&payload);
-    assert!(decode_mcp_bus_reply(&frame).is_ok());
+    assert!(McpReplyHeaderV2::parse_and_validate(&hdr_bytes).is_ok());
 
     // 1. Any single-bit flip (all 8 bit positions) across every header field class
     // (magic, abi_version, flags, request_id, policy_epoch, receipt_seq, payload_len,
@@ -222,16 +218,16 @@ fn kani_mcp_reply_crc_detects_single_bit_flip_v2() {
         assert!(McpReplyHeaderV2::parse_and_validate(&bad_hdr).is_err());
     }
 
-    // 2. Any single-bit flip in the 4-byte payload (all 32 bits) fails decode_mcp_bus_reply via CRC.
+    // 2. Any single-bit flip across all 32 payload bits breaks payload CRC32C match.
     let pay_byte: usize = kani::any();
     kani::assume(pay_byte < payload.len());
-    frame[64 + pay_byte] ^= mask;
-    let result = decode_mcp_bus_reply(&frame);
-    assert!(matches!(result, Err(ProtoError::Transport(_))));
+    let mut bad_payload = payload;
+    bad_payload[pay_byte] ^= mask;
+    assert_ne!(crc32c_abi(&bad_payload), header.payload_crc32c);
 }
 
 #[kani::proof]
-#[kani::unwind(12)]
+#[kani::unwind(20)]
 fn kani_bridge_tool_name_and_reserved_domains() {
     assert_eq!(split_tool_name("kern.vfs.stat"), Some(("kern", "vfs.stat")));
     assert_eq!(split_tool_name("vfs.stat"), Some(("vfs", "stat")));

@@ -236,12 +236,12 @@ fn kani_console_shell_metachar_and_dup_flag_zero_dispatch() {
     const CASES: [&str; 7] = [
         "g.p |", "g.p ;", "g.p &", "g.p `", "g.p >", "g.p <", "g.p $",
     ];
-    let idx: usize = kani::any();
-    kani::assume(idx < CASES.len());
-    let err = parse_typed_command(CASES[idx]);
-    assert!(err.is_err());
-    if let Err(e) = err {
-        assert_eq!(e.kind, ConsoleParseErrorKind::ShellMetacharForbidden);
+    for text in CASES {
+        let err = parse_typed_command(text);
+        assert!(err.is_err());
+        if let Err(e) = err {
+            assert_eq!(e.kind, ConsoleParseErrorKind::ShellMetacharForbidden);
+        }
     }
     let dup = parse_typed_command("ns.mounts.stat --device 1 --device 2");
     assert!(dup.is_err());

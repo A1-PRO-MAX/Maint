@@ -23,17 +23,28 @@ pub struct CanonicalUriV2 {
 impl CanonicalUriV2 {
     /// Canonicalize raw URI bytes (must be valid UTF-8 input supplied as `&str`).
     pub fn from_raw(raw: &str) -> Result<Self, KernelErrorCode> {
-        let raw = raw.trim();
+        if !raw.is_ascii() {
+            return Err(KernelErrorCode::InvalidUri);
+        }
+        let raw = raw.trim_ascii();
         if raw.is_empty() {
             return Err(KernelErrorCode::InvalidUri);
         }
         if raw.len() > MAX_CANONICAL_URI_BYTES {
             return Err(KernelErrorCode::UriTooLong);
         }
-        if !raw.is_ascii() {
-            return Err(KernelErrorCode::InvalidUri);
+        let raw_bytes = raw.as_bytes();
+        let mut sep = None;
+        let mut scan = 0usize;
+        while scan + 3 <= raw_bytes.len() {
+            if raw_bytes[scan] == b':' && raw_bytes[scan + 1] == b'/' && raw_bytes[scan + 2] == b'/'
+            {
+                sep = Some(scan);
+                break;
+            }
+            scan += 1;
         }
-        let Some(sep) = raw.find("://") else {
+        let Some(sep) = sep else {
             return Err(KernelErrorCode::InvalidUri);
         };
         let scheme_raw = &raw[..sep];
@@ -49,13 +60,23 @@ impl CanonicalUriV2 {
             out[pos] = b.to_ascii_lowercase();
             pos += 1;
         }
-        for b in b"://" {
-            out[pos] = *b;
-            pos += 1;
-        }
+        out[pos] = b':';
+        out[pos + 1] = b'/';
+        out[pos + 2] = b'/';
+        pos += 3;
         let rest = &raw[sep + 3..];
-        // Split authority from path at first '/'.
-        let (authority, path_part) = match rest.find('/') {
+        let rest_bytes = rest.as_bytes();
+        // Split authority from path at first '/' without invoking stdlib memchr loops.
+        let mut slash_pos = None;
+        let mut r_idx = 0usize;
+        while r_idx < rest_bytes.len() {
+            if rest_bytes[r_idx] == b'/' {
+                slash_pos = Some(r_idx);
+                break;
+            }
+            r_idx += 1;
+        }
+        let (authority, path_part) = match slash_pos {
             Some(i) => (&rest[..i], &rest[i..]),
             None => (rest, ""),
         };
