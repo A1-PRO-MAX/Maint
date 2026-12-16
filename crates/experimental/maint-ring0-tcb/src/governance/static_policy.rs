@@ -333,7 +333,7 @@ pub fn check_anti_downgrade(
         }
         i += 1;
     }
-    if sealed.compute_policy_sha256() == active.policy_sha256 {
+    if maint_ring0_abi::crypto::ct_eq(&sealed.compute_policy_sha256(), &active.policy_sha256) {
         Ok(PolicyDelta::Equal)
     } else {
         Ok(PolicyDelta::Tightened)
