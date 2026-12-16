@@ -2,7 +2,7 @@
 
 > [English](interface-contract-standard.md) · [简体中文](interface-contract-standard.zh-CN.md) · [Docs Hub](README.md) · [Telemetry & MCP Contract](agent-telemetry-contract.md)
 >
-> Last Verified: 2026-12-15 (`v3.20.0` / Rust Edition 2024)
+> Last Verified: 2026-12-16 (`v3.20.0` / Rust Edition 2024)
 
 This specification defines the canonical architectural layers, service trait boundaries, protocol IR, PAL initialization contract, and error envelope parity rules enforced across the `Maint` workspace.
 
@@ -12,12 +12,12 @@ This specification defines the canonical architectural layers, service trait bou
 
 | Layer | Crate(s) | Responsibility | Forbidden Dependencies |
 | :--- | :--- | :--- | :--- |
-| **L0 · Primitives, Core, Data, Gov & Protocol** | `maint-primitives`, `maint-core`, `maint-data`, `maint-governance`, `maint-protocol` | Bounded pools/stats/trie, config/SSOT, PAL traits, `MaintError`; 23-dataset `DATASET_CATALOG` + CRC32C/LKG; linear `GovernancePermit` PDP + RFC 6962 `MerkleLog`; wire contracts (`mcp_contract`, `open_bus_contract`, `operation_ir`, `LimitedStringWriter`) | Any Win32/FFI crate (`windows`, `windows-sys`, `winreg`), `rusqlite`, `maint-dev`, `maint-testkit` |
-| **L1 · Platform & Storage** | `maint-win32`, `maint-sessions` | Native Win32/NT/MFT/USN/PDH/WOF/VHDX/NVML/ICU/SOCKS5 adapters; exclusive SQLite (`rusqlite`) + session vault owner | `maint-observe`, `maint-remediate`, `maint-ops`, `maint-cli` |
+| **L0 · Bare-Metal Core & Portable Domain** | `maint-primitives`, `maint-data-core`, `maint-governance-core`, `maint-core`, `maint-data`, `maint-governance`, `maint-protocol` | Bare-metal `#![no_std]` primitives (`SpscRingCursor`, `BinaryFuse8`, `EytzingerIndex`, `GermanString16`, `DdSketch`), `MFR1`/CRC32C/`MAINT_COL1` & `KernelGovernancePdp`/`authorize_numeric`/`FlatMerkleTree`; SSOT overlays & PAL traits; 23-dataset `DATASET_CATALOG`; wire contracts (`mcp_contract`, `open_bus_contract`, `operation_ir`, `LimitedStringWriter`) | Any Win32/FFI crate (`windows`, `windows-sys`, `winreg`), `rusqlite`, `maint-dev`, `maint-testkit` |
+| **L1 · Platform & Storage** | `maint-win32`, `maint-posix`, `maint-sessions` | Native Win32/NT/MFT/USN/PDH/WOF/VHDX/NVML/ICU/SOCKS5/SSE4.2 adapters; `#![forbid(unsafe_code)]` POSIX reference PAL; exclusive SQLite (`rusqlite`) + `.maintpack` vault owner | `maint-observe`, `maint-remediate`, `maint-ops`, `maint-cli` |
 | **L2 · Read / Write Engines & Bus** | `maint-observe` (R/O), `maint-bus` (IPC/HTTP), `maint-remediate` (R/W) | Pure read-only audits (`22` `CON-*`), capabilities, streaming analytics (`TrendPt <= 144 B`); decoupled loopback HTTP/1.1 + SSE + Streamable `/mcp` + Named Pipe; permit-gated reversible remediation (`clean`, `autogc`, `dedup`, `governor`, `plan_engine`) | Direct `rusqlite` (must route via `maint-sessions`); `maint-observe` and `maint-bus` never depend on `maint-remediate` |
 | **L3 · Service & Control Plane** | `maint-ops` | Typed `services::{ObserveService, RemediateService, ControlPlaneService}`, `HostOpsRuntime`, MCP backend, `uac_worker`, `deploy`, `verify-prod` | `maint-cli`, `maint-dev` |
 | **L4 · Thin Frontends & Daemons** | `maint-cli`, `maintd-user`, `maintd-sys` | Thin CLI + concurrent stdio MCP (`maint.exe`), Medium-IL & High-IL daemons | `maint-cli` depends ONLY on `maint-core` + `maint-protocol` + `maint-ops`; `maintd-user` excludes `maint-sessions`/`rusqlite`/`dedup`/`md-reports`; `maintd-sys` excludes `maint-protocol`, `maint-observe`, `maint-remediate`, `maint-sessions`, `rayon` |
-| **Dev & Verification Crates (Non-Prod)** | `maint-dev`, `maint-testkit`, `maint-prof`, `maint-formal-proofs` | `maint-dev.exe` (`compat`, `bench`, `review`, `stats`, `hotspot`, `changelog`, `docs-verify`, `git`, `release`), DST mocks (`FaultInjectFs`/`VirtualClock`), DHAT/Chrome profiling & 35 Kani formal proofs | Zero links into production `src/` or deployed binaries (`ProdSourcePurity`: 0 `#[cfg(test)]`/`#[cfg(kani)]` in prod `src/`) |
+| **Dev & Verification Crates (Non-Prod)** | `maint-dev`, `maint-testkit`, `maint-prof`, `maint-formal-proofs` | `maint-dev.exe` (`compat`, `bench`, `review`, `stats`, `hotspot`, `changelog`, `docs-verify`, `git`, `release`), DST mocks (`FaultInjectFs`/`VirtualClock`), DHAT/Chrome profiling & 61 bounded Kani proofs (5 CI shards) | Zero links into production `src/` or deployed binaries (`ProdSourcePurity`: 0 `#[cfg(test)]`/`#[cfg(kani)]` in prod `src/`) |
 
 ```text
 maint-primitives ──▶ maint-core ──┬──▶ maint-protocol
@@ -102,6 +102,6 @@ All structured service envelopes conform to `maint_protocol::ServiceEnvelope<T>`
 | Gate | Command | Enforced Invariant |
 | :--- | :--- | :--- |
 | **AST Boundary Scan** | `ast-grep scan --error` | Blocks `maint-cli` bypass imports, raw `rusqlite` outside `maint-sessions`, Win32 FFI in `maint-core`, shell-outs |
-| **Compat, Purity & Isolation Gate** | `just isolation-audit` | Crate tree isolation, `cargo machete`, zero unregistered aliases, zero `#[cfg(test)]`/`#[cfg(kani)]` in prod `src/`, zero `maint_dev` binary in `maint-cli` |
-| **Cross-Protocol Parity & Formal Proofs** | `just contracts` · `just kani-check` | `OPERATION_REGISTRY` routes/tools parity, `22` `CON-*` parity (`ssot_drift`), `docs-verify`, `changelog lint`, Miri Tree Borrows & 35 Kani proofs |
-| **Release Size & SLA Gate** | `just size-gate` | Per-package release builds (`maint`, `maintd-user`, `maintd-sys`), PE32+ check, `benches/baseline.json` SLA |
+| **Compat, ModuleSize & Isolation Gate** | `just isolation-audit` | Crate tree isolation across `655+` files, `ModuleSizeGate` (`<= 450` lines/file, zero unconditional `#[allow(dead_code)]`), `cargo machete`, zero unregistered aliases, zero `#[cfg(test)]`/`#[cfg(kani)]` in prod `src/`, zero `maint_dev` binary in `maint-cli` |
+| **Cross-Protocol Parity & Formal Proofs** | `just contracts` · `just kani-check` | `OPERATION_REGISTRY` routes/tools parity, `22` `CON-*` parity (`ssot_drift`), `docs-verify`, `changelog lint`, Miri Tree Borrows & 61 bounded Kani proofs (5 shards, 100% explicit `#[kani::unwind]`) |
+| **Release Size & 6D SLA Gate** | `just size-gate` | Per-package release builds (`maint`, `maintd-user`, `maintd-sys`), PE32+ check, 112-metric Schema v3 `benches/baseline.json` SLA |

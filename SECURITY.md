@@ -2,7 +2,7 @@
 
 > [English](SECURITY.md) · [简体中文](SECURITY.zh-CN.md) · [Docs Hub](docs/README.md) · [Contributing](CONTRIBUTING.md)
 >
-> Last Verified: 2026-12-15 (`v3.20.0`)
+> Last Verified: 2026-12-16 (`v3.20.0`)
 
 ## Architectural Trust Boundaries
 
@@ -13,7 +13,7 @@
    - `maintd-sys.exe` and elevated `maint.exe uac-batch` operate at **High Integrity Level** solely for whitelisted administrative actions (opt-in network/DoH guards, validated admin `.pbprofile` reload, DISM `/StartComponentCleanup`, verified unused OEM driver cleanup, reversible MSI quarantine, Defender Dev Drive tuning, and atomic binary replacement).
    - `maintd-sys.exe` **never reads user-writable files** (`third-party-extensions.json`), preventing unprivileged configs from injecting shell commands or privilege escalation paths into High-IL supervisors.
 2. **OCap Governance Kernel, Dry-Run Default & Reversible Quarantine**:
-   - Every mutating command (`clean`, `apply`, `autogc`, `dedup`, `config`, `net-stacks`, `companion`, `tasks`, `daemon reload`) requires `--approve` / `approve: true`, routes through `GovernanceKernel::authorize_ocap_port` (`maint-governance`), enforces 3-valued Kleene `PolicyEffect::combine_forbid_overrides` (`Deny` dominates, fail-closed), `BlastRadiusBudget`, CAS precondition checks, `IdempotencyLedger`, linear non-`Clone` `GovernancePermit::consume_once`, and fail-closed SHA-256 `governance-decisions.jsonl` persistence backed by RFC 6962 `MerkleLog`.
+   - Every mutating command (`clean`, `apply`, `autogc`, `dedup`, `config`, `net-stacks`, `companion`, `tasks`, `daemon reload`) requires `--approve` / `approve: true`, routes through `GovernanceKernel::authorize_ocap_port` (`maint-governance`), enforces 3-valued Kleene `PolicyEffect::combine_forbid_overrides` (`Deny` dominates, fail-closed), static policy anti-downgrade ordering (`check_anti_downgrade`), `BlastRadiusBudget`, CAS precondition checks, `IdempotencyLedger`, linear non-`Clone` `GovernancePermit::consume_once` / `KernelPermit::consume_for_execution_checked` (with drop leak accounting), and fail-closed SHA-256 `governance-decisions.jsonl` persistence backed by RFC 6962 `MerkleLog` / `FlatMerkleTree`.
    - `plan` / `apply` creates 30-minute TTL SHA-256 fingerprinted plans, enforces `QUARANTINE_ROLLBACK_PROTECT_SECS = 1800` against premature deletion, and caps FIFO quarantine eviction at `<= 80%` of `quarantine_max_total_mb`.
    - Elevated `UacPlan` operations enforce strict static validators (`dism_component_cleanup` forbids `/ResetBase`; `remove_stale_drivers` accepts strictly `oem\d+\.inf` verified unused by active devices; `quarantine_orphan_msi` moves orphaned installers into `quarantine\<opId>\msi` with a rollback receipt).
 3. **`PathPrefixTrie` Safelist, Zero-PTY Blocklist & Neutral Network Defaults**:

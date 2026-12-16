@@ -2,7 +2,7 @@
 
 > [English](evolution-and-architecture.md) · [简体中文](evolution-and-architecture.zh-CN.md) · [Docs Hub](README.md) · [README](../README.md) · [Config-Driven Architecture](config-driven-architecture.md) · [Win32 Kernel Internals](win32-kernel-internals.md)
 >
-> Last Verified: 2026-12-15 (`v3.20.0`)
+> Last Verified: 2026-12-16 (`v3.20.0`)
 >
 > How `Maint` evolved from fragmented `PowerShell` host scripts into a zero-shim, Dual-IL, OCap-governed Windows maintenance kernel, silent AutoGC engine, hosted companion & network stack orchestrator, and MCP (`2026-07-28`) control plane.
 
@@ -29,18 +29,19 @@ flowchart TB
     P53["14 · Clean Governance, Data Domain & Open Bus Split (v2.10.0 – v3.2.0)<br/>+maint-data / +maint-governance / +maint-bus + Legacy Protocol Sunset<br/>forbid(unsafe_code) + DST + RFC 6962 Merkle + DdSketch/CUSUM + CRC32C/Upcaster"]
     P54["15 · OCap Governance v2, Zero-PTY & DOD 81-Metric Baseline (v3.3.0 – v3.16.0)<br/>MCP 2026-07-28 Stateless + Linear KernelPermit + Kleene + CAS ETag<br/>Zero-AST DbCacheEntry + IsoZ20/TrendPt<=144B + Shell/Interpreter Blocklist"]
     P55["16 · 100% Prod Source Purity, 23 Datasets & 35 Kani Proofs (v3.18.0 – v3.20.0)<br/>+maint-testkit / +maint-prof / +maint-formal-proofs + 8 DOD Zero-Copy Cuts<br/>SpscRingCursor + 30m FIFO Quarantine Eviction + Miri Tree Borrows + Sub-Minute CBMC"]
+    P56["17 · Layered Workspace, 112-Metric 6D SLA & 61 Kani Proofs (Unreleased)<br/>crates/{core,domain,platform,engine,apps,dev} + BinaryFuse8/Eytzinger/Shadow SPSC<br/>SSE4.2 CRC32C + MAINT_COL1 + Hardened PDP + ModuleSizeGate + 5-Shard Kani"]
 
-    P0 --> P3 --> P14 --> P20 --> P26 --> P36 --> P40 --> P43 --> P48 --> P49 --> P50 --> P51 --> P52 --> P53 --> P54 --> P55
+    P0 --> P3 --> P14 --> P20 --> P26 --> P36 --> P40 --> P43 --> P48 --> P49 --> P50 --> P51 --> P52 --> P53 --> P54 --> P55 --> P56
 ```
 
 ### Layered Workspace Boundary (`v3.20.0`)
 
 | Crate | Layer Role | Dependencies |
 | :--- | :--- | :--- |
-| `maint-primitives` | Reusable `#![forbid(unsafe_code)]` bounded containers, `SpscRingCursor`, `DdSketch`/`EwmaTracker`/`CusumDetector`, `PathPrefixTrie` primitives | `serde` |
+| `maint-primitives` | Reusable `#![no_std]` `#![forbid(unsafe_code)]` bounded containers, Rigtorp shadow-cached `SpscRingCursor`, `BinaryFuse8`, `EytzingerIndex`, `GermanString16`, `BitSet64`, `CachePadded`, `CompactUriRadixTrie`, `DdSketch`/`EwmaTracker`/`CusumDetector` | `serde` |
 | `maint-core` | Decoupled SSOT config overlays, `Policy`, `PathPrefixTrie`, `ObjectPool`, `compact_tail_slice`, `write_atomic_slices`, PAL traits | `maint-primitives` |
-| `maint-data` | `#![forbid(unsafe_code)]` Data Domain (`DATASET_CATALOG` 23 datasets, `AtomicJsonStore`, `LkgRingStore`, CRC32C `MFR1` framing, `UpcasterChain`, `boot_snapshots`) | `maint-core` |
-| `maint-governance` | `#![forbid(unsafe_code)]` OCap Governance Kernel (`GovernanceKernel`, linear `GovernancePermit`/`KernelPermit`, Kleene `PolicyEffect`, `BlastRadiusBudget`, `IdempotencyLedger`, `governance-decisions.jsonl`, RFC 6962 `MerkleLog`) | `maint-core` |
+| `maint-data-core` & `maint-data` | `#![forbid(unsafe_code)]` bare-metal data core (`MFR1`+CRC32C w/ SSE4.2 hook, `MAINT_COL1`, `UpcasterChain`) + Data Domain (`DATASET_CATALOG` 23 datasets, `AtomicJsonStore`, `LkgRingStore`, `boot_snapshots`) | `maint-primitives`, `maint-core` |
+| `maint-governance-core` & `maint-governance` | `#![forbid(unsafe_code)]` bare-metal OCap PDP (`authorize_numeric`, linear `KernelPermit::consume_for_execution_checked`, `check_anti_downgrade`, `&mut` ledger, `FlatMerkleTree`) + host `GovernanceKernel` (`governance-decisions.jsonl`, RFC 6962 `MerkleLog`) | `maint-primitives`, `maint-core` |
 | `maint-protocol` | `#![forbid(unsafe_code)]` wire contracts (`mcp_contract` supporting `2026-07-28`/`2025-11-25`/`2025-06-18`, `LimitedStringWriter`, `stream_wire`, `open_bus_contract`, `operation_ir`) | `maint-core` |
 | `maint-win32` | Native Win32/NT/DXGI/IOCTL/WOF/USN/MFT/PDH/SIMD FFI, native PAL ports, `companion`, `daemon_rt`, `LockFreeRing` | `maint-core`, `maint-primitives` |
 | `maint-sessions` | `#![forbid(unsafe_code)]` zero-copy LRU session cache, redaction, `usage-ledger` (`STRICT, WITHOUT ROWID` rollup), multi-agent adapters, `.maintpack` (sole `rusqlite` owner) | `maint-core` |
@@ -49,7 +50,7 @@ flowchart TB
 | `maint-remediate` | Permit-gated `#![forbid(unsafe_code)]` remediation executors (`autogc`, `clean`, `dedup`, `governor`, `log_retention`, `plan_engine` w/ 30m FIFO quarantine eviction, `wsl_clean`) | `maint-core`, `maint-data`, `maint-governance`, `maint-win32`, `maint-sessions`, `maint-observe` |
 | `maint-ops` | Typed `#![forbid(unsafe_code)]` `services/` facade, `config_doctor` (policy conflicts + Merkle head), `net_stacks`, `uac_worker`, `deploy`, `verify-prod`, `mcp/` engine | `maint-core`, `maint-data`, `maint-governance`, `maint-protocol`, `maint-win32`, `maint-sessions`, `maint-observe`, `maint-bus`, `maint-remediate` |
 | `maint-cli` | Thin `#![forbid(unsafe_code)]` `maint.exe` CLI (`cli_parser`), NDJSON streaming & concurrent stdio MCP (`2026-07-28` / `2025-11-25`) | `maint-core`, `maint-protocol`, `maint-ops` |
-| `maint-dev`, `maint-testkit`, `maint-prof`, `maint-formal-proofs` | Non-production dev CLI (`maint-dev.exe`: `compat`, `bench`, `review`, `stats`, `hotspot`, `docs-verify`, `git`, `release`), DST mocks (`FaultInjectFs`/`VirtualClock`), DHAT/Chrome profiling & 35 Kani formal proofs | Never linked or deployed into production binaries |
+| `maint-dev`, `maint-testkit`, `maint-prof`, `maint-formal-proofs` | Non-production dev CLI (`maint-dev.exe`: `compat`, `bench`, `review`, `stats`, `hotspot`, `docs-verify`, `git`, `release`), DST mocks (`FaultInjectFs`/`VirtualClock`), DHAT/Chrome profiling & 61 bounded Kani proofs (5 CI shards) | Never linked or deployed into production binaries |
 
 ---
 
@@ -225,6 +226,7 @@ flowchart TB
 | 21 · MCP `2026-07-28`, Zero-AST DOD & 81-Metric Baseline | `v3.3.0–v3.15.0` | Added stateless MCP `2026-07-28` (`server/discover`, inline `_meta`, `tools/list` TTL, modular Tasks); extracted `maint-primitives` (`DdSketch::powi_exact` pure IEEE-754, `StringInterner::get/iter`, `AtomicJsonStore` + `LkgRingStore` DST `FaultInjectFs`); eliminated double JSON serialization (`CountingWriter`) and `#[serde(untagged)]` AST overhead in `DbCacheEntry::from_json_str`; packed `TrendPt.ts` into 20B `IsoZ20` (`<= 144 B`); upgraded `DIR_STATS_SESSION_CACHE`; expanded `benches/baseline.json` to **81** metrics (+6 microbenchmarks) | Zero AST deserialization overhead on `sessions-catalog.sqlite`; single-pass MCP payload bounding; `81` 3-layer metrics with zero relaxed thresholds |
 | 22 · OCap Governance v2 & Zero-PTY Purity | `v3.16.0` | Upgraded `GovernanceKernel::authorize_ocap_port` with `PrincipalContext`, quantitative `BlastRadiusBudget`, linear `GovernancePermit::attenuate`/`consume_for_execution` (`canonical_args_sha256`), optimistic CAS `precondition_etag`, bounded `IdempotencyLedger`, Kleene `PolicyEffect::combine_forbid_overrides`, and fail-closed ledger persistence; gated all remaining config/companion/task/daemon/telemetry mutations behind `GovernanceKernel`; replaced `rtk gain` subprocess with read-only SQLite `history.db` queries and added `DISALLOWED_SHELL_EXECUTABLES` + `.ast-grep/rules/no-spawn-in-zero-pty.yml` | Zero un-gated mutating entrypoints across CLI & MCP; deterministic fail-closed OCap audit trail; shell/interpreter spawn surfaces statically blocked |
 | 23 · 100% Prod Source Purity, 23-Dataset Governance & 35 Kani Proofs | `v3.18.0–v3.20.0` | Isolated all test doubles, DST harnesses, profiling (`alloc-prof`/`dhat-heap`/`trace-chrome`), and symbolic proofs into non-prod `maint-testkit`, `maint-prof`, and `maint-formal-proofs`, migrating 100% of `#[cfg(test)]` out of prod `src/` (`519/519` tests passing, enforced by `ProdSourcePurity`); fixed `LockFreeRing::len()` underflow via `SpscRingCursor`; executed 8 DOD cuts (`[ScanZone; 4]`, `LimitedStringWriter`, `RawGcLedgerLine<'a>`, `DriverNameInterner`/`IsoHour13`, `Arc<BuiltTelemetryDigest>` + `md-reports` stripped in `maintd-user.exe`, `compact_tail_slice` + `write_atomic_slices`, zero-DOM `BootSnapshotRow`); expanded `DATASET_CATALOG` to **23 datasets** (`*.sqlite*` WAL/SHM) + 30m `QUARANTINE_ROLLBACK_PROTECT_SECS = 1800` FIFO eviction; scaled `maint-formal-proofs` to **35** sub-minute Kani proofs across 3 parallel shards + Miri Tree Borrows + `200`-seed DST suites; XOR-masked daemon self-test flag (`pe_audit` marker-free) | `0` test/Kani/profiling markers in prod `src/` & PE32+ `.rdata`; eliminated ~65 allocs/probe & 350 KB compaction buffers; `23`-dataset disk governance + `35` sub-minute Kani proofs green |
+| 24 · Layered Workspace, 112-Metric 6D Schema v3 & 61-Proof Formal Matrix | `Unreleased` | Reorganized workspace crates into `crates/{core,domain,platform,engine,apps,dev}/`; added DOD zero-alloc primitives (`BinaryFuse8`, `EytzingerIndex`, `GermanString16`, `BitSet64`, `CachePadded`, `CompactUriRadixTrie`, Rigtorp shadow-cached `SpscRingCursor`), SSE4.2 HW CRC32C (`92.41 us/MiB`), `MAINT_COL1` columnar telemetry (`0.79 B/rec`), `MAINTPK3` streaming archives (`1.23 B/rec`), `MCB1` parse cache, `OperationId` O(1) dispatch, `FlatMerkleTree`, zero-alloc `authorize_numeric`, hardened `KernelPermit::consume_for_execution_checked` + `check_anti_downgrade` + `&mut` ledger; expanded `benches/baseline.json` to **112** 6-dimensional Schema v3 metrics; added `ModuleSizeGate` (`<= 450` lines/file across `655+` scanned files) and scaled `maint-formal-proofs` to **61** bounded Kani proofs across **5** parallel shards (100% explicit `#[kani::unwind]`) | `mded05_edge_cache_lookup` `2.35 us`; `open_bus_discovery_and_mcp_ro` `92.55 us`; `crc32c_hw_sse42_1mb_throughput` `> 10 GB/s`; `112`-metric 6D baseline + `61` bounded Kani proofs & `655+`-file `CompatGate` green |
 
 ## Core Design Invariants (Do Not Regress)
 

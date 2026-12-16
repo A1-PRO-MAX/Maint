@@ -2,9 +2,9 @@
 
 > [English](win32-kernel-internals.md) · [简体中文](win32-kernel-internals.zh-CN.md) · [文档中心](README.zh-CN.md) · [README](../README.zh-CN.md) · [演进编年史](evolution-and-architecture.zh-CN.md)
 >
-> 最后验证：2026-12-15（`v3.20.0`）
+> 最后验证：2026-12-16（`v3.20.0`）
 >
-> **`Maint`** 的全部平台相关系统调用严格收敛于 `crates/platform/maint-win32`，保持核心业务、数据与治理模块纯净解耦，并直连 NT Native API、PDH、DXGI、COM、NVML、WOF、Restart Manager、VirtDisk、`icu.dll`、IP Helper 与 AVX2/SSE2 内联指令。
+> **`Maint`** 的全部平台相关系统调用严格收敛于 `crates/platform/maint-win32`，保持核心业务、数据与治理模块纯净解耦，并直连 NT Native API、PDH、DXGI、COM、NVML、WOF、Restart Manager、VirtDisk、`icu.dll`、IP Helper 与 AVX2/SSE4.2/SSE2 内联指令。
 
 ---
 
@@ -63,8 +63,8 @@
 
 ## 5. SIMD 分发、`LockFreeRing` 与 `ComputeGuard`
 
-- **稳健 AVX2 / SSE2 调度（`simd_utf16.rs`）**：运行时探测 CPU 特性后在 256-bit `AVX2`（封顶避免 `AVX-512` 降频）与 `SSE2` 间选择，加速 ASCII 校验与 UTF-16 大小写折算。
-- **SPSC 无锁环（`event_ring.rs`）与线程亲和**：`LockFreeRing::split()` 提供 `!Sync` `(RingProducer, RingConsumer)`，底层由防原子下溢的 `maint_primitives::ring_cursor::SpscRingCursor`（先读 `tail` 后读 `head` 并钳制于 `CAP`）与 QPC 时间戳支撑；`NamedMutex` 与 `BackgroundThreadPriorityGuard` 强制 `!Send + !Sync`。
+- **稳健 AVX2 / SSE2 调度与 SSE4.2 硬件 CRC32C（`simd_utf16.rs`、`simd_crc32c.rs`）**：运行时探测 CPU 特性后在 256-bit `AVX2`（封顶避免 `AVX-512` 降频）与 `SSE2` 间选择以加速 ASCII 校验与 UTF-16 折算，并通过 `register_hw_crc32c_backend` 向 `maint-data-core` 注册 `SSE4.2` 硬件 CRC32C（`_mm_crc32_u64`，`92.41 us/MiB`、`> 10 GB/s`）。
+- **SPSC 无锁环（`event_ring.rs`）与线程亲和**：`LockFreeRing::split()` 提供 `!Sync` `(RingProducer, RingConsumer)`，底层由防原子下溢的 `maint_primitives::ring_cursor::SpscRingCursor`（支持 Rigtorp 影子头尾缓存与批量提交，长度钳制于 `CAP`）与 QPC 时间戳支撑；`NamedMutex` 与 `BackgroundThreadPriorityGuard` 强制 `!Send + !Sync`。
 - **硬件感知礼让（`compute_guard.rs`、`hw_guard.rs`）**：`ComputeGuard` 综合供电、全屏前台、`user_idle_sec`、活跃构建进程（`cargo`/`rustc`/`msbuild`）与 NVMe 温度实时收缩 Rayon 线程池，并叠加 `EcoQoS`、`MEMORY_PRIORITY_VERY_LOW` 与 `IoPriorityHintVeryLow`。
 
 ---
@@ -73,7 +73,7 @@
 
 | 模块 | 核心 Win32 / NT / IOCTL 接口 | 用途 | 安全与性能保障 |
 | :--- | :--- | :--- | :--- |
-| `memory_pdh.rs` | `NtQuerySystemInformation`、`PdhAddEnglishCounterW` | 列式 `ProcessTableSoA` + 自适应 `NT_PROC_HIGH_WATER_U64S` | 单遍对齐扫描（`~2.47 ms`） |
+| `memory_pdh.rs` | `NtQuerySystemInformation`、`PdhAddEnglishCounterW` | 列式 `ProcessTableSoA` + 自适应 `NT_PROC_HIGH_WATER_U64S` | 单遍对齐扫描（`~1.29 ms`） |
 | `dxgi_gpu.rs` | `CreateDXGIFactory1`、`EnumAdapters1`、`DriverVersion` | 免 WMI 枚举显卡与显存 | `< 2 ms`，精确 64-bit 独立显存 |
 | `hw_guard.rs` | `IOCTL_STORAGE_QUERY_PROPERTY` (`id = 49`)、`ProcessPowerThrottling` | NVMe 温度读取与 EcoQoS | 亚毫秒 IOCTL 优先于 WMI 回退 |
 | `filesystem_ntfs/` | `NtQueryDirectoryFileEx`、`GetVolumeInformationW` | 零分配遍历、`VOLUME_SERIAL_CACHE`、`NEEDS_PARENT_DIR` 跳过 | `FILE_FLAG_SEQUENTIAL_SCAN` + 云盘防回源 |
@@ -86,6 +86,7 @@
 | `companion.rs` | `CreateProcessW`（`CREATE_NO_WINDOW`）、`CreateHardLinkW` | `CompanionSpawnEnv` + SHA-256 `ensure_process_aliases` | 硬链接优先 + 跨卷原子复制 |
 | `win_tasks.rs` | Task Scheduler COM（`ITaskService`、`ITaskFolder`） | `query_user_and_custom_tasks`、生命周期与健康 | 早期裁剪 `\Microsoft\*` 系统子树 |
 | `simd_utf16.rs` | `AVX2`（`ymm`）/ `SSE2`（`xmm`）内联指令 | 高速 ASCII 校验与 UTF-16 折算 | 封顶 `AVX2` |
+| `simd_crc32c.rs` | `SSE4.2`（`_mm_crc32_u64` / `_mm_crc32_u8`） | 运行时分发 `MFR1` 硬件 CRC32C 加速后端 | `92.41 us/MiB`（`>= 4 GB/s` SLA） |
 | `tz_lookup.rs` | `icu.dll`（`ucal_getWindowsTimeZoneID`）、`SetDynamicTimeZoneInformation` | IANA↔Windows 时区解析与 High-IL 同步 | 覆盖 `400+` 时区 + `Global\MaintSysTzSync` |
 | `network_win/` | `GetExtendedTcpTable`、`GetIpForwardTable2`、`NotifyIpInterfaceChange` | 单趟 `TCP_TABLE_OWNER_PID_LISTENER`、代理/TUN、路由 | `MaybeUninit` + `NonNull` + `offset_of!` RAII |
 | `telemetry_bus.rs` | `CreateNamedPipeW`、SDDL ACL、`ReadDirectoryChangesW` | `\\.\pipe\MaintTelemetryV1` 与 `RefsDirWatcher` | 当前用户 SDDL 隔离 + `CancelIoEx` |

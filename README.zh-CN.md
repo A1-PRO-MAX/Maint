@@ -13,7 +13,7 @@
 
 **[文档中心](docs/README.zh-CN.md)** &nbsp;·&nbsp; **[快速开始](#快速开始)** &nbsp;·&nbsp; **[更新日志](CHANGELOG.zh-CN.md)** &nbsp;·&nbsp; **[Agent 导读](docs/agent-guide.zh-CN.md)** &nbsp;·&nbsp; **[安全策略](SECURITY.zh-CN.md)** &nbsp;·&nbsp; [English](README.md) · **简体中文**
 
-<sub>最后验证：2026-12-15（`v3.20.0`）· 最新发布：[`v3.20.0`](https://github.com/guilingzhouyi-creator/Maint/releases/tag/v3.20.0) · [下载 `maint-v3.20.0-win64.zip`](https://github.com/guilingzhouyi-creator/Maint/releases/download/v3.20.0/maint-v3.20.0-win64.zip) · [SHA256 校验](https://github.com/guilingzhouyi-creator/Maint/releases/download/v3.20.0/SHA256SUMS-v3.20.0.txt) · [CycloneDX SBOM](https://github.com/guilingzhouyi-creator/Maint/releases/download/v3.20.0/maint-v3.20.0-sbom.cdx.json)</sub>
+<sub>最后验证：2026-12-16（`v3.20.0`）· 最新发布：[`v3.20.0`](https://github.com/guilingzhouyi-creator/Maint/releases/tag/v3.20.0) · [下载 `maint-v3.20.0-win64.zip`](https://github.com/guilingzhouyi-creator/Maint/releases/download/v3.20.0/maint-v3.20.0-win64.zip) · [SHA256 校验](https://github.com/guilingzhouyi-creator/Maint/releases/download/v3.20.0/SHA256SUMS-v3.20.0.txt) · [CycloneDX SBOM](https://github.com/guilingzhouyi-creator/Maint/releases/download/v3.20.0/maint-v3.20.0-sbom.cdx.json)</sub>
 
 </div>
 
@@ -103,7 +103,7 @@ cargo build --profile release-dev --locked -p maint-dev --bin maint-dev --featur
 
 ## 整体结构
 
-Maint 在代码边界上强制实施 **Dual-IL 权限隔离**、全非 FFI Crate `#![forbid(unsafe_code)]`，并将 Windows 原生 FFI 收口于 `maint-win32`，使其与纯 Rust 治理、数据、协议和观测层严格隔离。全部生产 Crate 的 `src/` 保持零 `#[cfg(test)]`/`#[cfg(kani)]`（`DebugDirectory == 0`、零 `.pdb`），将 DST 仿真、剖析与 35 项 Kani 形式化证明彻底隔离至独立非生产 Crate（`maint-dev`、`maint-testkit`、`maint-prof`、`maint-formal-proofs`）。
+Maint 在代码边界上强制实施 **Dual-IL 权限隔离**、全非 FFI Crate `#![forbid(unsafe_code)]`，并将 Windows 原生 FFI 收口于 `maint-win32`，使其与纯 Rust 治理、数据、协议和观测层严格隔离。全部生产 Crate 的 `src/` 保持零 `#[cfg(test)]`/`#[cfg(kani)]`（`DebugDirectory == 0`、零 `.pdb`），将 DST 仿真、剖析与 **61** 项有界 Kani 形式化证明（5 分片并行 CI）彻底隔离至独立非生产 Crate（`maint-dev`、`maint-testkit`、`maint-prof`、`maint-formal-proofs`）。
 
 ```mermaid
 flowchart LR
@@ -127,7 +127,7 @@ flowchart LR
         Remediate --> Win32
         Sessions --> Win32
         Ops --> Win32
-        Proto --> Core["maint-core & maint-primitives<br/>SSOT 覆盖层 · ProbeIR · PrefixTrie · DdSketch · CUSUM"]
+        Proto --> Core["maint-core & maint-primitives<br/>SSOT 覆盖层 · BinaryFuse8 · Eytzinger · 影子 SPSC · DdSketch"]
         Win32 --> Core
         Data --> Core
         Gov --> Core
@@ -147,7 +147,7 @@ flowchart LR
 | **`maint.exe`** | 默认（`sqlite-sessions`） | Medium（或受控提权 `uac-batch`） | 日常命令行、`mcp-serve`、`deploy`、`verify-prod`、`tasks`、`companion`、`net-stacks` |
 | **`maintd-user.exe`** | 最小集（`default-features = false`，不含 `md-reports`） | **Medium IL**（无窗口） | 常驻看护、`RuntimeGovernor`、用户态伴生托管、`EXT` 日志、开放总线 |
 | **`maintd-sys.exe`** | 最小 Win32 + Core | **High IL**（无窗口） | 可选代理/DoH 守卫、`.pbprofile` SHA-256 热感知、低优 Standby 救援 |
-| **`maint-dev.exe` 与验证 Crate** | `maint-dev`、`maint-testkit`、`maint-prof`、`maint-formal-proofs` | 仅开发环境与 CI | `compat`、`bench`、`review`、`stats`、`hotspot`、`docs-verify`、`release`、`git`、DST、35 项 Kani 证明（严禁进驻生产主目录） |
+| **`maint-dev.exe` 与验证 Crate** | `maint-dev`、`maint-testkit`、`maint-prof`、`maint-formal-proofs` | 仅开发环境与 CI | `compat`、`bench`、`review`、`stats`、`hotspot`、`docs-verify`、`release`、`git`、DST、61 项 Kani 证明（严禁进驻生产主目录） |
 
 ---
 
@@ -210,24 +210,25 @@ Maint 默认严守中立（`network_profile.enabled = false`），绝不擅自�
 
 ---
 
-## 严格治理契约与三层回归基准
+## 严格治理契约与六维回归基准
 
-`CURRENT_COMPAT_BUDGET`（`v1.2.0-strict-governance`）通过 `maint-dev compat gate` 强制锁定 **`0`** Serde 别名、**`0`** CLI 别名、**`0`** 无注解 JSON 双读回退与 **`0`** 主机/代理耦合，配合自动差分审查（`maint-dev review`）、累计量化统计（`maint-dev stats`）以及 **35** 项 Kani 符号证明 + Miri Tree Borrows + `200`-Seed DST（`maint-formal-proofs`）持续守门。[`benches/baseline.json`](benches/baseline.json)（`2026-12-13T07:55:00Z`，`LTO = fat`、`opt-level = "z"`、剥离态 PE32+）锚定全量 **81** 项三层回归基准：
+`CURRENT_COMPAT_BUDGET`（`v1.2.0-strict-governance`）通过 `maint-dev compat gate` 跨 `655+` 扫描文件强制锁定 **`0`** Serde 别名、**`0`** CLI 别名、**`0`** 无注解 JSON 双读回退、**`0`** 主机/代理耦合及 `ModuleSizeGate`（受管模块 `<= 450` 行/文件、零无条件 `#[allow(dead_code)]`），配合自动差分审查（`maint-dev review`）、累计量化统计（`maint-dev stats`）以及 **61** 项有界 Kani 符号证明（5 分片并行 CI、100% 显式 `#[kani::unwind]` 上界）+ Miri Tree Borrows + `200`-Seed DST（`maint-formal-proofs`）持续守门。[`benches/baseline.json`](benches/baseline.json)（`2026-12-15T16:05:00Z`，Schema `3`，`LTO = fat`、`opt-level = "z"`、剥离态 PE32+）锚定全量 **112** 项六维基准（`3` 制品体积 + `73` 微基准 + `14` 沙箱 CLI + `7` 只读现网 + `1` 进程资源浸泡 + `2` 磁盘压缩足迹 + `12` 静态结构布局预算）：
 
 | 层级 | 制品 / 指标 | 基线中位数 | 硬性 SLA 上限 | 保护关键路径 |
 | :--- | :--- | ---: | ---: | :--- |
 | Binary | `maint.exe` / `maintd-user.exe` / `maintd-sys.exe` | **9.22 / 4.14 / 2.29 MB** | 10.30 / 5.20 / 3.48 MB | 独立分包剥离 PE32+（`9,215,488` / `4,140,032` / `2,294,784` B） |
 | Micro | `query_power_and_idle_status` | **0.62 us** | 25 us | 电源/全屏判定与 `KUSER_SHARED_DATA` 时钟 |
 | Micro | `scan_zone_select_interleaved` | **2.10 us** | 15 us | 4-Zone TTL 与缓存 `Aho-Corasick` USN 脏掩码 |
-| Micro | `query_os_memory_quick` | **24.45 us** | 150 us | 系统句柄、线程、提交峰值与内存缓存 |
-| Micro | `mded05_edge_cache_lookup` | **10.00 us** | 150 us | 64B 缓存行对齐有序 BLAKE3 `EdgeCacheIndex` $O(\log N)$ 二分 |
+| Micro | `mded05_edge_cache_lookup` | **2.35 us** | 60 us | 64B 缓存行对齐有序 BLAKE3 `EdgeCacheIndex` 零分配查找 |
+| Micro | `binary_fuse8_10k_probes_zero_alloc` | **24.84 us** | 250 us | 零堆分配 `BinaryFuse8` 过滤器（`10k` 探针） |
+| Micro | `numeric_pdp_zero_alloc_1k` | **25.90 us** | 200 us | 零堆分配数值化 OCap PDP 仲裁（`1k` 判定） |
+| Micro | `crc32c_hw_sse42_1mb_throughput` | **92.41 us** | 450 us（`>= 4 GB/s`） | SSE4.2 硬件 CRC32C 1 MiB 零分配吞吐 |
+| Micro | `columnar_telemetry_3072_encode_decode` | **300.55 us**（`0.79 B/条`） | 2,400 us（`>= 10x`） | `MAINT_COL1` 位压缩列式遥测编解码闭环 |
 | Micro | `snapshot_processes_soa` | **1.29 ms** | 18 ms | 池化单遍 `NtQuerySystemInformation` 纯列式 `ProcessTableSoA` |
-| Micro | `memcache_3072_report_build` | **2.85 ms** | 15 ms | 零分配 `FlexOptF64Visitor` + `memchr` SoA OLS |
-| Micro | `usage_ledger_idempotent_reingest_1k` | **170.20 us** | 2,500 us | SQLite WAL `prepare_cached` 幂等会话入库 |
 | CLI / MCP | `--help` / `schema audit` / `mcp-serve` | **23.00 / 22.00 / 28.67 ms** | 150 / 150 / 200 ms | 冷启动 CLI 与 JSON-RPC 2.0 `initialize` + `tools/list` |
 | Sandbox / Live | `plan --target clean` / `governor --once --dry-run` / `audit --scope Quick` | **270.94 / 801.96 / 855.31 ms** | 1,200 / 2,200 / 2,000 ms | 原生 UTF-16 `NtQueryDirectoryFileEx` + 500 ms PDH 并发 |
 
-完整 81 项基准、累计棘轮台账（`maint-dev stats`）与统计抗抖动规则见 [`docs/benchmarking.zh-CN.md`](docs/benchmarking.zh-CN.md)。
+完整 112 项 Schema v3 基准、累计棘轮台账（`maint-dev stats`）与统计抗抖动规则见 [`docs/benchmarking.zh-CN.md`](docs/benchmarking.zh-CN.md)。
 
 ---
 
@@ -252,7 +253,7 @@ Maint 默认严守中立（`network_profile.enabled = false`），绝不擅自�
 | [`docs/win32-kernel-internals.zh-CN.md`](docs/win32-kernel-internals.zh-CN.md) | **Dual-IL、NT/MFT/USN、WOF、VHDX、`icu.dll` 与 SIMD 内核细节**（[English](docs/win32-kernel-internals.md)） |
 | [`docs/interface-contract-standard.zh-CN.md`](docs/interface-contract-standard.zh-CN.md) | **模块化分层边界、PAL 启动契约、强类型服务门面与 Operation IR**（[English](docs/interface-contract-standard.md)） |
 | [`docs/agent-telemetry-contract.zh-CN.md`](docs/agent-telemetry-contract.zh-CN.md) | **CLI 全表、开放总线、MCP (`2026-07-28`) 与 22 条 `CON-*` 治理规则**（[English](docs/agent-telemetry-contract.md)） |
-| [`docs/compat-policy.zh-CN.md`](docs/compat-policy.zh-CN.md) · [`docs/benchmarking.zh-CN.md`](docs/benchmarking.zh-CN.md) | **严格兼容门禁、差分审查与 81 项三层基准**（[Compat](docs/compat-policy.md) · [Benchmark](docs/benchmarking.md)） |
+| [`docs/compat-policy.zh-CN.md`](docs/compat-policy.zh-CN.md) · [`docs/benchmarking.zh-CN.md`](docs/benchmarking.zh-CN.md) | **严格兼容门禁、ModuleSizeGate 与 112 项六维基准**（[Compat](docs/compat-policy.md) · [Benchmark](docs/benchmarking.md)） |
 | [`docs/evolution-and-architecture.zh-CN.md`](docs/evolution-and-architecture.zh-CN.md) | **完整架构演进编年史（`v0.1.0 – v3.20.0`）**（[English](docs/evolution-and-architecture.md)） |
 | [`CHANGELOG.zh-CN.md`](CHANGELOG.zh-CN.md) · [`CHANGELOG.md`](CHANGELOG.md) | **中英双语发版日志与变更记录** |
 | [`CONTRIBUTING.zh-CN.md`](CONTRIBUTING.zh-CN.md) · [`SECURITY.zh-CN.md`](SECURITY.zh-CN.md) · [`SUPPORT.zh-CN.md`](SUPPORT.zh-CN.md) · [`CODE_OF_CONDUCT.zh-CN.md`](CODE_OF_CONDUCT.zh-CN.md) | **贡献红线、安全边界、社区支持与行为准则**（[Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Support](SUPPORT.md)） |

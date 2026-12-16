@@ -2,7 +2,7 @@
 
 > [English](SUPPORT.md) · [简体中文](SUPPORT.zh-CN.md) · [贡献指南](CONTRIBUTING.zh-CN.md) · [安全策略](SECURITY.zh-CN.md)
 >
-> 最后验证：2026-12-15（`v3.20.0`）
+> 最后验证：2026-12-16（`v3.20.0`）
 
 请按问题类型选择下方对应渠道，以便维护者与社区更快定位并跟进：
 
@@ -10,7 +10,7 @@
 | :--- | :--- | :--- |
 | **使用咨询、架构原理与性能调优** | **GitHub Discussions**（`Architecture & Win32 Q&A` / `Benchmarks & Ideas`） | `maint.exe --version`、脱敏后的 `capabilities` 摘要或 `policy.local.json` 片段 |
 | **功能异常与 Win32 探针失败** | **GitHub Issues**（`Bug Report` 模板） | 复现命令、退出码、`MaintErrorEnvelope` JSON、Windows 版本与完整性级别（`Medium`/`High`） |
-| **性能回退或体积膨胀告警** | **GitHub Issues**（`Performance Regression` 模板） | `maint-dev.exe bench --sandbox-only` 相对 `benches/baseline.json` 的对比输出 |
+| **性能回退或体积膨胀告警** | **GitHub Issues**（`Performance Regression` 模板） | `maint-dev.exe bench --sandbox-only` 相对 `benches/baseline.json`（112 项 Schema v3）的对比输出 |
 | **新能力 / 新规则 / 适配器提案** | **GitHub Issues**（`Feature Request` 模板） | 目标 Crate、对 22 条 `CON-*` 契约影响、中立默认设计及 Dry-Run/可逆保障 |
 | **权限越权、路径逃逸或安全漏洞** | **GitHub Security Advisories**（私密上报，切勿发公开 Issue） | 请遵循 [`SECURITY.zh-CN.md`](SECURITY.zh-CN.md) 规范提交 |
 

@@ -2,7 +2,7 @@
 
 > [English](README.md) · [简体中文](README.zh-CN.md) · [Project Root](../README.md) · [Changelog](../CHANGELOG.md)
 >
-> Last Verified: 2026-12-15 (`v3.20.0`)
+> Last Verified: 2026-12-16 (`v3.20.0`)
 >
 > Unified map for **Maint**: a Pure-Rust Windows 10/11 x64 workstation governance kernel, OCap-verified remediation & data engine, silent Dual-IL daemon suite, hosted companion & network stack orchestrator, and AI-native MCP (`2026-07-28` / `2025-11-25`) control plane.
 
@@ -50,7 +50,7 @@ Maint/
     ├── config-driven-architecture.{md,zh-CN.md} # Neutral defaults, 4+1 overlays, 23 datasets & pools
     ├── evolution-and-architecture.{md,zh-CN.md} # Architecture chronicle (v0.1.0 -> v3.20.0)
     ├── win32-kernel-internals.{md,zh-CN.md} # Dual-IL, NT/MFT/USN, WOF, VHDX, icu.dll & SIMD internals
-    ├── compat-policy.{md,zh-CN.md}          # v1.2.0-strict-governance Compat, Purity & Isolation Gate
-    ├── benchmarking.{md,zh-CN.md}           # 81-metric 3-layer zero-regression SLA suite
+    ├── compat-policy.{md,zh-CN.md}          # v1.2.0-strict-governance Compat, ModuleSize & Isolation Gate
+    ├── benchmarking.{md,zh-CN.md}           # 112-metric 6D Schema v3 zero-regression SLA suite
     └── releases/                            # Immutable SemVer release manifests & dossiers (v0.x .. v3.x)
 ```

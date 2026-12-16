@@ -2,7 +2,7 @@
 
 > [English](CONTRIBUTING.md) · [简体中文](CONTRIBUTING.zh-CN.md) · [AI Agent Guide](AGENTS.md) · [Docs Hub](docs/README.md) · [Security](SECURITY.md)
 >
-> Last Verified: 2026-12-15 (`v3.20.0`)
+> Last Verified: 2026-12-16 (`v3.20.0`)
 
 Thank you for contributing to **`Maint`**. Because this project operates as a dual-privilege Windows maintenance kernel, storage governor, and AI agent telemetry backend, every change is held to strict reliability, safety, and zero-regression standards.
 
@@ -19,13 +19,13 @@ Thank you for contributing to **`Maint`**. Because this project operates as a du
 4. **Native Win32 / NT / COM & Crate Layering**:
    Keep core business, data, governance, protocol, and bus crates cleanly decoupled from Windows FFI (`maint-win32`). Keep all `windows` / `windows-sys` / `winreg` FFI and `CREATE_NO_WINDOW` helpers isolated inside `crates/platform/maint-win32`. Never spawn interactive `powershell.exe`, `cmd.exe`, or scripting interpreter trampolines on hot paths (`no-spawn-in-zero-pty.yml`). Callers requiring session analytics must depend explicitly on `maint-sessions` (no wildcard facade re-exports).
 5. **100% Production Source Purity & SemVer Discipline**:
-   - Production `maint.exe`, `maintd-user.exe`, and `maintd-sys.exe` builds exclude dev tooling, tests, profiling, and Kani markers (`ProdSourcePurity`: **0** `#[cfg(test)]`/`#[cfg(kani)]` or dev features in prod `src/`, `DebugDirectory == 0`, zero `.pdb`); `release`, `bench`, `compat`, `changelog`, `review`, `stats`, `hotspot`, `docs-verify`, and `git` live in **`crates/dev/maint-dev`** (`maint-dev.exe`), while DST doubles, profiling, and 35 Kani formal proofs live in **`crates/dev/maint-testkit`**, **`crates/dev/maint-prof`**, and **`crates/dev/maint-formal-proofs`** (plus external `crates/*/*/tests/`).
+   - Production `maint.exe`, `maintd-user.exe`, and `maintd-sys.exe` builds exclude dev tooling, tests, profiling, and Kani markers (`ProdSourcePurity`: **0** `#[cfg(test)]`/`#[cfg(kani)]` or dev features in prod `src/`, `DebugDirectory == 0`, zero `.pdb`); `release`, `bench`, `compat`, `changelog`, `review`, `stats`, `hotspot`, `docs-verify`, and `git` live in **`crates/dev/maint-dev`** (`maint-dev.exe`), while DST doubles, profiling, and **61** bounded Kani formal proofs (5 parallel CI shards, 100% explicit `#[kani::unwind]` bounds) live in **`crates/dev/maint-testkit`**, **`crates/dev/maint-prof`**, and **`crates/dev/maint-formal-proofs`** (plus external `crates/*/*/tests/`).
    - Always build `maint`, `maintd-user`, and `maintd-sys` per package so `maintd-user.exe` stays isolated from `dedup` / `sqlite-sessions` features.
    - Follow conservative SemVer (`PATCH` by default; `MINOR` via `--follow-commits` / `--bump-minor` for multi-crate `feat` contracts; `MAJOR` strictly via `--bump-major --confirm-major`).
 6. **Documentation Contract Compliance**:
    Keep all Markdown files UTF-8 without BOM, free of `TODO`/`TBD`/`FIXME` placeholders, internal phase jargon, and `file:///` URIs, and update matching `*.md` / `*.zh-CN.md` pairs when changing public behavior, CLI flags, or MCP tools.
-7. **`v1.2.0-strict-governance` Compatibility & Isolation Gate**:
-   Never add unregistered `#[serde(alias)]`, `cfg_attr(..., serde(alias))`, Clap CLI aliases, env var `.or_else()` fallbacks, `#[deprecated]` shims, undocumented `#[allow(...)]` suppressions (`// ALLOW_REASON:` required), eager production `Regex::new(...)` calls outside `OnceLock`/`static_regex!`, unannotated JSON dual-read fallbacks (`// INTEROP_EXTERNAL:` >= 12 chars with concrete vendor rationale only), crate feature isolation leaks, retired legacy brand refs, or drive/proxy-coupled keys (`cFreeGb`/`rFreeGb`/`clashOnline`) outside `COMPAT_REGISTRY` (`crates/dev/maint-dev/src/compat/mod.rs`). Breaching ceilings fails `cargo test`, `maint-dev compat gate`, `maint-dev compat diff`, `maint-dev git preflight`, and CI. See [`docs/compat-policy.md`](docs/compat-policy.md).
+7. **`v1.2.0-strict-governance` Compatibility, Module Size & Isolation Gate**:
+   Never add unregistered `#[serde(alias)]`, `cfg_attr(..., serde(alias))`, Clap CLI aliases, env var `.or_else()` fallbacks, `#[deprecated]` shims, undocumented `#[allow(...)]` suppressions (`// ALLOW_REASON:` required), unconditional `#[allow(dead_code)]` or `> 450`-line source files inside `ModuleSizeGate`-governed modular trees, un-bounded `#[kani::proof]` harnesses missing `#[kani::unwind(...)]` or CI shard registration, eager production `Regex::new(...)` calls outside `OnceLock`/`static_regex!`, unannotated JSON dual-read fallbacks (`// INTEROP_EXTERNAL:` >= 12 chars with concrete vendor rationale only), crate feature isolation leaks, retired legacy brand refs, or drive/proxy-coupled keys (`cFreeGb`/`rFreeGb`/`clashOnline`) outside `COMPAT_REGISTRY` (`crates/dev/maint-dev/src/compat/mod.rs`). Breaching ceilings fails `cargo test`, `maint-dev compat gate`, `maint-dev compat diff`, `maint-dev git preflight`, and CI. See [`docs/compat-policy.md`](docs/compat-policy.md).
 
 ---
 

@@ -2,7 +2,7 @@
 
 > [English](interface-contract-standard.md) · [简体中文](interface-contract-standard.zh-CN.md) · [文档中心](README.zh-CN.md) · [遥测与 MCP 契约](agent-telemetry-contract.zh-CN.md)
 >
-> 最后验证：2026-12-15（`v3.20.0` / Rust Edition 2024）
+> 最后验证：2026-12-16（`v3.20.0` / Rust Edition 2024）
 
 本规范定义 `Maint` 工作区的严格分层依赖 DAG、原生 PAL 启动契约、OCap 线性持证门禁、强类型服务门面、`Operation IR` 单一事实源与跨协议错误信封标准。
 
@@ -12,12 +12,12 @@
 
 | 层级 | Crate 集合 | 核心职责 | 禁止依赖红线 |
 | :--- | :--- | :--- | :--- |
-| **L0 · 原语、核心、数据、治理与协议层** | `maint-primitives`、`maint-core`、`maint-data`、`maint-governance`、`maint-protocol` | 有界池/统计/`PathPrefixTrie`、配置 SSOT、PAL Trait、`MaintError`；23 项 `DATASET_CATALOG` + CRC32C/LKG；线性 `GovernancePermit` PDP + RFC 6962 `MerkleLog`；协议契约（`mcp_contract`、`open_bus_contract`、`operation_ir`、`LimitedStringWriter`） | 禁止 Win32/FFI Crate（`windows`、`windows-sys`、`winreg`）、`rusqlite`、`maint-dev`、`maint-testkit` |
-| **L1 · 平台与存储层** | `maint-win32`、`maint-sessions` | 原生 Win32/NT/MFT/USN/PDH/WOF/VHDX/NVML/ICU/SOCKS5 适配；全仓唯一 SQLite（`rusqlite`）与会话仓库持有者 | 禁止反向依赖 `maint-observe`、`maint-remediate`、`maint-ops`、`maint-cli` |
+| **L0 · 裸机核心与可移植领域层** | `maint-primitives`、`maint-data-core`、`maint-governance-core`、`maint-core`、`maint-data`、`maint-governance`、`maint-protocol` | 裸机 `#![no_std]` 原语（`SpscRingCursor`、`BinaryFuse8`、`EytzingerIndex`、`GermanString16`、`DdSketch`）、`MFR1`/CRC32C/`MAINT_COL1` 与 `KernelGovernancePdp`/`authorize_numeric`/`FlatMerkleTree`；SSOT 覆盖层与 PAL Trait；23 项 `DATASET_CATALOG`；协议契约（`mcp_contract`、`open_bus_contract`、`operation_ir`、`LimitedStringWriter`） | 禁止 Win32/FFI Crate（`windows`、`windows-sys`、`winreg`）、`rusqlite`、`maint-dev`、`maint-testkit` |
+| **L1 · 平台与存储层** | `maint-win32`、`maint-posix`、`maint-sessions` | 原生 Win32/NT/MFT/USN/PDH/WOF/VHDX/NVML/ICU/SOCKS5/SSE4.2 适配；`#![forbid(unsafe_code)]` POSIX 参考 PAL；全仓唯一 SQLite（`rusqlite`）与 `.maintpack` 金库持有者 | 禁止反向依赖 `maint-observe`、`maint-remediate`、`maint-ops`、`maint-cli` |
 | **L2 · 读写分离引擎与开放总线层** | `maint-observe`（纯只读）、`maint-bus`（IPC/HTTP）、`maint-remediate`（持证变更） | 纯只读审计（`22` 条 `CON-*`）、能力探测、流式分析（`TrendPt <= 144 B`）；独立回环 HTTP/1.1 + SSE + `/mcp` + 命名管道；持证可逆处置（`clean`、`autogc`、`dedup`、`governor`、`plan_engine`） | 禁止直接引入 `rusqlite`（经由 `maint-sessions`）；`maint-observe` 与 `maint-bus` 严禁依赖 `maint-remediate` |
 | **L3 · 服务与控制面层** | `maint-ops` | 强类型 `services::{ObserveService, RemediateService, ControlPlaneService}`、`HostOpsRuntime`、MCP 后端、`uac_worker`、`deploy`、`verify-prod` | 禁止反向依赖 `maint-cli`、`maint-dev` |
 | **L4 · 瘦前端与守护层** | `maint-cli`、`maintd-user`、`maintd-sys` | 瘦 CLI + 并发 stdio MCP（`maint.exe`）、Medium-IL / High-IL 双权限守护进程 | `maint-cli` 仅依赖 `maint-core` + `maint-protocol` + `maint-ops`；`maintd-user` 剥离 `maint-sessions`/`rusqlite`/`dedup`/`md-reports`；`maintd-sys` 排除 `maint-protocol`、`maint-observe`、`maint-remediate`、`maint-sessions`、`rayon` |
-| **Dev 与形式化验证隔离域（非生产）** | `maint-dev`、`maint-testkit`、`maint-prof`、`maint-formal-proofs` | `maint-dev.exe`（`compat`、`bench`、`review`、`stats`、`hotspot`、`changelog`、`docs-verify`、`git`、`release`）、DST 仿真（`FaultInjectFs`/`VirtualClock`）、DHAT/Chrome 剖析与 35 项 Kani 证明 | 严禁链接进入生产 `src/` 或发布产物（`ProdSourcePurity`：生产 `src/` 零 `#[cfg(test)]`/`#[cfg(kani)]`） |
+| **Dev 与形式化验证隔离域（非生产）** | `maint-dev`、`maint-testkit`、`maint-prof`、`maint-formal-proofs` | `maint-dev.exe`（`compat`、`bench`、`review`、`stats`、`hotspot`、`changelog`、`docs-verify`、`git`、`release`）、DST 仿真（`FaultInjectFs`/`VirtualClock`）、DHAT/Chrome 剖析与 61 项有界 Kani 证明（5 个 CI 分片） | 严禁链接进入生产 `src/` 或发布产物（`ProdSourcePurity`：生产 `src/` 零 `#[cfg(test)]`/`#[cfg(kani)]`） |
 
 ```text
 maint-primitives ──▶ maint-core ──┬──▶ maint-protocol
@@ -102,6 +102,6 @@ maint-primitives ──▶ maint-core ──┬──▶ maint-protocol
 | 门禁项 | 执行命令 | 强制守护的不变量 |
 | :--- | :--- | :--- |
 | **AST 边界扫描** | `ast-grep scan --error` | 禁止 `maint-cli` 跨层导入、禁止 `maint-sessions` 外直用 `rusqlite`、禁止 `maint-core` 混入 Win32 FFI 或壳进程调用 |
-| **兼容、纯洁度与隔离门禁** | `just isolation-audit` | 全仓 Crate 依赖树隔离、`cargo machete`、零未登记别名、生产 `src/` 零测试/Kani、`maint-cli` 零残留 `maint_dev` |
-| **跨协议对齐与形式化验证** | `just contracts` · `just kani-check` | `OPERATION_REGISTRY` 路由/工具对齐、`22` 条 `CON-*` 一致（`ssot_drift`）、`docs-verify`、`changelog lint`、Miri Tree Borrows 与 35 项 Kani 证明 |
-| **体积与性能 SLA 门禁** | `just size-gate` | 分包隔离构建（`maint`、`maintd-user`、`maintd-sys`）、PE32+ 校验与 `benches/baseline.json` 体积红线 |
+| **兼容、模块体积与隔离门禁** | `just isolation-audit` | 跨 `655+` 文件 Crate 依赖树隔离、`ModuleSizeGate`（单文件 `<= 450` 行、零无条件 `#[allow(dead_code)]`）、`cargo machete`、零未登记别名、生产 `src/` 零测试/Kani、`maint-cli` 零残留 `maint_dev` |
+| **跨协议对齐与形式化验证** | `just contracts` · `just kani-check` | `OPERATION_REGISTRY` 路由/工具对齐、`22` 条 `CON-*` 一致（`ssot_drift`）、`docs-verify`、`changelog lint`、Miri Tree Borrows 与 61 项有界 Kani 证明（5 分片、100% 显式 `#[kani::unwind]`） |
+| **体积与六维 SLA 门禁** | `just size-gate` | 分包隔离构建（`maint`、`maintd-user`、`maintd-sys`）、PE32+ 校验与 112 项 Schema v3 `benches/baseline.json` SLA |

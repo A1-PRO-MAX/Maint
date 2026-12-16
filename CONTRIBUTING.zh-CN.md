@@ -2,7 +2,7 @@
 
 > [English](CONTRIBUTING.md) · [简体中文](CONTRIBUTING.zh-CN.md) · [AI Agent 总纲](AGENTS.md) · [文档中心](docs/README.zh-CN.md) · [安全策略](SECURITY.zh-CN.md)
 >
-> 最后验证：2026-12-15（`v3.20.0`）
+> 最后验证：2026-12-16（`v3.20.0`）
 
 感谢关注并参与 **`Maint`**。由于本项目作为 Windows 双完整性级别系统维护内核、存储调优器与 Agent 遥测后端运行，所有改动均须遵循以下工程红线与零退化门禁。
 
@@ -19,13 +19,13 @@
 4. **核心解耦、Win32 FFI 与显式 Crate 边界**：
    保持核心配置、数据、治理、协议与总线层与 Windows FFI（`crates/platform/maint-win32`）物理隔离；所有 `windows` / `windows-sys` / `winreg` 与 `CREATE_NO_WINDOW` 原语集中在 `crates/platform/maint-win32`；禁止在热路径拉起交互式 `powershell.exe`、`cmd.exe` 或脚本解释器跳板（`no-spawn-in-zero-pty.yml`）；需要会话能力的上游 Crate 须显式依赖 `maint-sessions`。
 5. **100% 生产源码纯洁度、隔离验证域与分包构建规范**：
-   - 生产 `maint.exe`、`maintd-user.exe` 与 `maintd-sys.exe` 绝不携带开发工具路由、测试或剖析插桩（`ProdSourcePurity`：生产 `src/` 零 `#[cfg(test)]`/`#[cfg(kani)]` 与非生产特性，`DebugDirectory == 0` 且零 `.pdb`）；`release`、`bench`、`compat`、`changelog`、`review`、`stats`、`hotspot`、`docs-verify` 与 `git` 独占于 **`crates/dev/maint-dev`**（**`maint-dev.exe`**），DST 仿真替身、剖析入口与 35 项 Kani 证明独立存放于 **`crates/dev/maint-testkit`**、**`crates/dev/maint-prof`**、**`crates/dev/maint-formal-proofs`** 及外部 `crates/*/*/tests/`。
+   - 生产 `maint.exe`、`maintd-user.exe` 与 `maintd-sys.exe` 绝不携带开发工具路由、测试或剖析插桩（`ProdSourcePurity`：生产 `src/` 零 `#[cfg(test)]`/`#[cfg(kani)]` 与非生产特性，`DebugDirectory == 0` 且零 `.pdb`）；`release`、`bench`、`compat`、`changelog`、`review`、`stats`、`hotspot`、`docs-verify` 与 `git` 独占于 **`crates/dev/maint-dev`**（**`maint-dev.exe`**），DST 仿真替身、剖析入口与 **61** 项有界 Kani 证明（5 分片并行 CI、100% 显式 `#[kani::unwind]` 上界）独立存放于 **`crates/dev/maint-testkit`**、**`crates/dev/maint-prof`**、**`crates/dev/maint-formal-proofs`** 及外部 `crates/*/*/tests/`。
    - 务必按包分别构建 `maint`、`maintd-user` 与 `maintd-sys`，防止特性合并把 `dedup`/`sqlite-sessions` 带入 `maintd-user.exe`。
    - 严格保持保守 SemVer（默认 `PATCH`；跨 Crate 公共契约 `feat` 可通过 `--follow-commits`/`--bump-minor` 升 `MINOR`；破坏性移除必须显式 `--bump-major --confirm-major`）。
 6. **文档卫生与双语同步**：
    全部 Markdown 须保持无 BOM UTF-8、零占位词（禁止 `TODO`/`TBD`/`FIXME`/`待补`）、零内部开发阶段措辞与零 `file:///` URI；改动 CLI/MCP/规则契约时请同步更新对应 `*.md` 与 `*.zh-CN.md`。
-7. **`v1.2.0-strict-governance` 兼容性与架构隔离清理门禁**：
-   严禁在 `COMPAT_REGISTRY`（`crates/dev/maint-dev/src/compat/mod.rs`）之外引入未登记的 `#[serde(alias)]`、`cfg_attr(..., serde(alias))`、Clap CLI 别名、环境变量 `.or_else()` 回退、`#[deprecated]` 残留、无 `// ALLOW_REASON:` 的危险 `#[allow(...)]`、热路径裸字面量 `Regex::new(...)`、敷衍/无注解 JSON 双读回退（外部解析仅限 `>=12` 字符实证 `// INTEROP_EXTERNAL:`）、Crate 特性隔离泄漏、遗留品牌引用或盘符/代理强耦合字段（`cFreeGb`/`rFreeGb`/`clashOnline`）。超限立即阻断 `cargo test`、`maint-dev compat gate`、`maint-dev compat diff`、`maint-dev git preflight` 与 CI。详见 [`docs/compat-policy.zh-CN.md`](docs/compat-policy.zh-CN.md)。
+7. **`v1.2.0-strict-governance` 兼容性、模块体积与架构隔离清理门禁**：
+   严禁在 `COMPAT_REGISTRY`（`crates/dev/maint-dev/src/compat/mod.rs`）之外引入未登记的 `#[serde(alias)]`、`cfg_attr(..., serde(alias))`、Clap CLI 别名、环境变量 `.or_else()` 回退、`#[deprecated]` 残留、无 `// ALLOW_REASON:` 的危险 `#[allow(...)]`、`ModuleSizeGate` 受管目录中超 `450` 行文件或无条件 `#[allow(dead_code)]`、缺失 `#[kani::unwind(...)]` 或未登记 CI 分片的 `#[kani::proof]`、热路径裸字面量 `Regex::new(...)`、敷衍/无注解 JSON 双读回退（外部解析仅限 `>=12` 字符实证 `// INTEROP_EXTERNAL:`）、Crate 特性隔离泄漏、遗留品牌引用或盘符/代理强耦合字段（`cFreeGb`/`rFreeGb`/`clashOnline`）。超限立即阻断 `cargo test`、`maint-dev compat gate`、`maint-dev compat diff`、`maint-dev git preflight` 与 CI。详见 [`docs/compat-policy.zh-CN.md`](docs/compat-policy.zh-CN.md)。
 
 ---
 

@@ -6,10 +6,21 @@
 
 ## [Unreleased]
 
+### Added
+- `maint-primitives`：为 `SpscRingCursor<CAP>` 新增 Rigtorp 风格影子头尾缓存与批量预留/提交接口（`from_raw`、`try_reserve_push_cached`、`try_reserve_pop_cached`、`try_reserve_push_batch_cached`、`try_reserve_pop_batch_cached`、`commit_push_n`、`commit_pop_n`）及跨回绕边界回归测试。
+- `maint-formal-proofs` 与 CI：将形式化证明矩阵扩容至 **61 项有界 Kani 符号证明**（**5 个并行 CI 分片**，100% 强制显式 `#[kani::unwind(...)]` 上界），并同步扩展 Nightly Miri Tree Borrows 与 `200`-Seed DST 覆盖面。
+- `maint-dev`：跨 `655+` 扫描文件落地 `ModuleSizeGate`（受管模块化目录单文件 `<= 450` 行、零无条件 `#[allow(dead_code)]`）、形式化证明上界与分片登记门禁（`KANI_HARNESS_UNWIND_MISSING`、`KANI_SHARD_UNREGISTERED`）及配置 Glob 自检（`DEAD_CONFIG_GLOB`）。
+
+### Security
+- `maint-governance-core` 与 `maint-governance`：加固线性 `KernelPermit` 校验消费（`consume_for_execution_checked` 强绑定策略纪元、域、清单与前缀包含并追踪未消费泄漏），落地策略防降级偏序（`check_anti_downgrade`）、数值快路径 `dry_run` 仅计划约束，并以显式 `&mut` 所有权替代 `MemoryGovernanceLedger` 内部 `RefCell`。
+
 ### Changed
 - 将工作区 Crate 重构为清晰的层次化目录布局（`crates/{core,domain,platform,engine,apps,dev}/`），并统一收敛基准公共框架（`benches/support/bench_harness.rs`）、Crate 静态资源（`assets/`）与规范化集成测试入口（`tests/unit_suite.rs`）。
 - 全仓统一 `Maint` 品牌与命名，彻底中性化领域、CLI 与预设标识（`sync-memory-bridge`、`relay_doh`、`cli-filter`、`gateway`），并将内部实验性模块严格收口至默认关闭的可选隔离边界。
 - 补齐 `docs/releases/v3.x/` 全部发行版不可变档案与清单（`v3.0.0 .. v3.20.0`），并进一步收紧兼容性、分层 DAG、AST、Workflow 与配置 Glob 自检门禁。
+
+### Documentation
+- 全面规范重写并统一中英双语文档库（`README*`、`AGENTS.md`、`CONTRIBUTING*`、`SECURITY*`、`SUPPORT*` 与全部 `docs/*.{md,zh-CN.md}`），精准对齐 `112` 项六维 Schema v3 基准基线（`2026-12-15T16:05:00Z`）、`61` 项 5 分片 Kani 形式化矩阵与 `ModuleSizeGate` / `655+` 文件 `CompatGate` 规范。
 
 ## [3.20.0] - 2026-12-15
 

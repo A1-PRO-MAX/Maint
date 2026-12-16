@@ -2,7 +2,7 @@
 
 > [English](config-driven-architecture.md) · [简体中文](config-driven-architecture.zh-CN.md) · [文档中心](README.zh-CN.md) · [README](../README.zh-CN.md) · [遥测与 MCP 契约](agent-telemetry-contract.zh-CN.md)
 >
-> 最后验证：2026-12-15（`v3.20.0`）
+> 最后验证：2026-12-16（`v3.20.0`）
 >
 > **Maint** 无需重编译即可在便携笔记本、CI Runner、单盘虚拟机与 ReFS Dev Drive 工作站之间迁移运行。本文说明其分层覆盖配置、网络中立默认、声明式网络栈、23 项数据集管控与可复用纯 Rust 原语。
 
@@ -82,15 +82,16 @@ flowchart LR
 
 ## 3. 纯 Rust 核心、数据与治理原语（`maint-primitives` / `maint-core` / `maint-data` / `maint-governance`）
 
-核心模块将业务不变量与 Win32 FFI（`maint-win32`）解耦，支持完全离线的 DST 故障注入测试（`maint-testkit` `FaultInjectFs` + `VirtualClock`）与 35 项 Kani 形式化证明（`maint-formal-proofs`）：
+核心模块将业务不变量与 Win32 FFI（`maint-win32`）解耦，支持完全离线的 DST 故障注入测试（`maint-testkit` `FaultInjectFs` + `VirtualClock`）与 61 项 5 分片有界 Kani 形式化证明（`maint-formal-proofs`）：
 
 | 原语组件 | 所属 Crate / 模块 | 核心作用与保障 |
 | :--- | :--- | :--- |
 | **`ConfigPlanePool` & `ConfigSnapshotCache<T>`** | `maint-core`（`config_plane/`、`pool.rs`） | 按主目录聚合 `policy`、`network`、`observability` 与 `catalog_overrides` 快照，支持激活前 LKG 契约校验、RFC 6902 `config.diff` 与 `DomainGenerationSet` 域代际局部刷新。 |
-| **`AlignedU64Pool`、`U16ScratchPool` 与 `SpscRingCursor`** | `maint-core`、`maint-primitives` | 为 NT 系统查询提供 8 字节对齐 `Vec<u64>` 缓冲、UTF-16 `\\?\` 栈快速路径（`with_wide_nul`）及防下溢 SPSC 无锁游标。 |
-| **`RollingStore<T>`、`AtomicJsonStore` 与 `LkgRingStore`** | `maint-core`、`maint-data` | 零拷贝 `compact_tail_slice` + 向量化原子写 `write_atomic_slices`、`sync_data()` 断电保证（派生缓存可选 `no_sync`）、CRC32C `MFR1` 帧与 `UpcasterChain` 升版链。 |
+| **`SpscRingCursor`、`BinaryFuse8`、`EytzingerIndex` 与 `GermanString16`** | `maint-primitives` | 防下溢 SPSC 无锁游标（含 Rigtorp 影子头尾缓存与批量提交）、零分配 `BinaryFuse8` 过滤器、无分支 `EytzingerIndex` 检索、16B `GermanString16`、`BitSet64`、`CachePadded` 与 `CompactUriRadixTrie`。 |
+| **`AlignedU64Pool` 与 `U16ScratchPool`** | `maint-core` | 为 NT 系统查询提供 8 字节对齐 `Vec<u64>` 缓冲与 UTF-16 `\\?\` 栈快速路径（`with_wide_nul`）。 |
+| **`RollingStore<T>`、`AtomicJsonStore`、`MAINT_COL1` 与 `LkgRingStore`** | `maint-core`、`maint-data-core`、`maint-data` | 零拷贝 `compact_tail_slice` + 向量化原子写 `write_atomic_slices`、`sync_data()` 断电保证、CRC32C `MFR1` 帧（含 SSE4.2 硬件钩子）、`MAINT_COL1` 列式遥测（`0.79 B/条`）与 `UpcasterChain` 升版链。 |
 | **`BoundedRing` / `DdSketch` / `EwmaTracker` / `CusumDetector`** | `maint-primitives`、`maint-core` | 定长防泄漏环、确定性 IEEE-754 `DdSketch` 分位估算、CUSUM 变点漂移探测与流式最小二乘统计。 |
-| **`GovernanceKernel`、`GovernancePermit` 与 `MerkleLog`** | `maint-governance` | 不可克隆线性令牌（`attenuate`、`consume_once`）、三值 Kleene 策略格、`BlastRadiusBudget`、`IdempotencyLedger`、CAS `precondition_etag` 与 SHA-256 `governance-decisions.jsonl`（含 RFC 6962 `MerkleLog`）。 |
+| **`GovernanceKernel`、`KernelPermit`、`authorize_numeric` 与 `FlatMerkleTree`** | `maint-governance-core`、`maint-governance` | 不可克隆线性令牌（`attenuate`、`consume_for_execution_checked` + 泄漏计数）、零分配数值 PDP、静态 `check_anti_downgrade`、`&mut` `MemoryGovernanceLedger`、三值 Kleene 策略格、`BlastRadiusBudget`、`IdempotencyLedger`、CAS `precondition_etag` 与 SHA-256 `governance-decisions.jsonl`（含 RFC 6962 `MerkleLog` / `FlatMerkleTree`）。 |
 | **`ProbeIR` & `ProbeProjection<Ctx>`** | `maint-core`（`probe_ir.rs`） | 声明式文件系统规则 IR（`DirSize`、`AgedEntries`、`KeepNewestSubdirs`、`GlobFiles`、`SqliteTablePrune`、`SqliteHealth`），脱离宿主磁盘即可经 `maint-testkit`（`FaultInjectFs`）完备验证。 |
 
 ---

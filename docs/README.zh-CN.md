@@ -2,7 +2,7 @@
 
 > [English](README.md) · [简体中文](README.zh-CN.md) · [项目主页 README](../README.zh-CN.md) · [更新日志](../CHANGELOG.zh-CN.md)
 >
-> 最后验证：2026-12-15（`v3.20.0`）
+> 最后验证：2026-12-16（`v3.20.0`）
 >
 > **Maint** 全量技术文档导航：涵盖 Windows 10/11 x64 产品定位、OCap 线性持证治理、23 项磁盘数据集管控、Dual-IL 权限隔离、配置驱动中立设计、Win32/NT 内核原语、Agent MCP（`2026-07-28` / `2025-11-25`）协议契约与历代版本档案。
 
@@ -50,7 +50,7 @@ Maint/
     ├── config-driven-architecture.{md,zh-CN.md} # 中立默认、4+1 覆盖层、23 项数据集与泛型池
     ├── evolution-and-architecture.{md,zh-CN.md} # 架构演进编年史（v0.1.0 -> v3.20.0）
     ├── win32-kernel-internals.{md,zh-CN.md}   # Dual-IL、NT/MFT/USN、WOF、VHDX、icu.dll 与 SIMD
-    ├── compat-policy.{md,zh-CN.md}            # v1.2.0-strict-governance 兼容、纯洁度与隔离门禁
-    ├── benchmarking.{md,zh-CN.md}             # 81 项三层防退化基准门禁与 SLA 基线
+    ├── compat-policy.{md,zh-CN.md}            # v1.2.0-strict-governance 兼容、模块体积与隔离门禁
+    ├── benchmarking.{md,zh-CN.md}             # 112 项六维 Schema v3 防退化基准门禁与 SLA 基线
     └── releases/                              # 各版本不可变发版清单与基准档案（v0.x .. v3.x）
 ```

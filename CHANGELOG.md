@@ -7,10 +7,21 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- `maint-primitives`: Added Rigtorp-style shadow head/tail caching and batch reserve/commit APIs (`from_raw`, `try_reserve_push_cached`, `try_reserve_pop_cached`, `try_reserve_push_batch_cached`, `try_reserve_pop_batch_cached`, `commit_push_n`, `commit_pop_n`) to `SpscRingCursor<CAP>` with wraparound boundary regression tests.
+- `maint-formal-proofs` & CI: Expanded formal verification coverage to **61 bounded Kani symbolic proofs** across **5 parallel CI shards** with mandatory explicit `#[kani::unwind(...)]` bounds and extended Nightly Miri Tree Borrows + `200`-seed DST verification.
+- `maint-dev`: Enforced `ModuleSizeGate` (`<= 450` lines/file across governed modular trees, zero unconditional `#[allow(dead_code)]`), formal-verification unwind/shard registration checks (`KANI_HARNESS_UNWIND_MISSING`, `KANI_SHARD_UNREGISTERED`), and `DEAD_CONFIG_GLOB` self-checks across `655+` scanned workspace files.
+
+### Security
+- `maint-governance-core` & `maint-governance`: Hardened linear `KernelPermit` consumption (`consume_for_execution_checked` binding policy epoch, domain, manifest, and prefix containment plus drop leak accounting), enforced static policy anti-downgrade partial order (`check_anti_downgrade`), hardened numeric fast-path `dry_run` plan-only enforcement, and replaced `RefCell` in `MemoryGovernanceLedger` with explicit `&mut` ownership.
+
 ### Changed
 - Reorganized workspace crates into a clear layered directory structure (`crates/{core,domain,platform,engine,apps,dev}/`) with shared benchmark harness (`benches/support/bench_harness.rs`), static crate `assets/`, and standardized `tests/unit_suite.rs` integration layout.
 - Unified repository branding under `Maint`, neutralized domain/CLI/preset identifiers (`sync-memory-bridge`, `relay_doh`, `cli-filter`, `gateway`), and moved internal experimental modules strictly behind opt-in internal boundaries.
 - Backfilled immutable `docs/releases/v3.x/` dossiers and manifests (`v3.0.0 .. v3.20.0`) and tightened compat, DAG, AST, workflow, and glob self-check gates.
+
+### Documentation
+- Normalized the full bilingual documentation suite (`README*`, `AGENTS.md`, `CONTRIBUTING*`, `SECURITY*`, `SUPPORT*`, and `docs/*.{md,zh-CN.md}`) to align with the `112`-metric 6-dimensional Schema v3 benchmark baseline (`2026-12-15T16:05:00Z`), `61`-proof 5-shard Kani formal matrix, and `ModuleSizeGate` / `655+`-file `CompatGate` standards.
 
 ## [3.20.0] - 2026-12-15
 

@@ -4,7 +4,7 @@
 
 本契约定义 **`Maint`**（`v3.20.0`）的命令行、MCP 接口、错误口径、OCap 治理规则与落盘格式。
 
-> 最后验证：2026-12-15（`v3.20.0`）
+> 最后验证：2026-12-16（`v3.20.0`）
 
 ---
 
@@ -50,13 +50,14 @@
 | **网络、运维与 MCP** | `net-verify`、`net-stacks <status\|register\|remove\|sync\|diff\|rollback\|env>`、`tz-probe [--deep]`、`docs-verify`、`doh <check\|ensure\|apply\|restore\|nudge\|status>`、`harden`、`uac-batch <--plan <FILE> \| flags>`、`deploy [--with-statistics \| --without-statistics]`、`verify-prod`、`releases <list\|show>`、`distill`、`token-ledger`、`manual`、`sync-memory-bridge`、`mcp-serve [--profile core\|standard\|full]` | 泛化代理/时区冲突探针、声明式网络栈与 `.pbprofile` / `LkgCompileRing` / SHA-256 进程别名同步、可选 DoH 守卫、白名单提权批处理、现网原子部署台账、并发读写分离 stdio MCP 2.0 |
 
 ### 开发与发版域 CLI（`maint-dev.exe`，独立 Crate `crates/dev/maint-dev`）
-- `compat <inventory | audit | diff | gate>`（在工作区、目录清单与根目录配置中强制执行 `COMPAT_REGISTRY` 到期与 `v1.2.0-strict-governance` 全零清理门禁）
+- `compat <inventory | audit | diff | gate>`（跨 `655+` 扫描文件强制执行 `COMPAT_REGISTRY` 到期、`ModuleSizeGate` 单文件 `<= 450` 行、形式化证明上界/分片登记与 `v1.2.0-strict-governance` 全零清理门禁）
 - `bench [--record] [--ratchet] [--check-baseline] [--exe-path <BIN>] [--sandbox-only | --include-live-host-readonly] [--skip-micro] [--iterations N]`
 - `review [--base <REF>] [--staged] [--with-mutants] [--with-coverage] [--sarif <FILE>] [--md <FILE>]`（自动 Diff 风险分级、`unsafe`/`#[allow]`/`.unwrap()` 审查、`ast-grep`、`compat diff`、可选变异/覆盖率门禁与 SARIF 2.1.0 / Markdown 输出）
 - `stats [--limit <N>] [--since-ver <X.Y.Z>] [--out-md <FILE>]`（聚合全量发版档案与 `audit-ledger.jsonl` 累计统计、`sccache` 命中率与待收紧指标追踪）
 - `docs-verify [--setup-dir <DIR>]`（校验全库 Markdown 无 BOM UTF-8、相对链接、零 `file:///` URI、双语一致性及表格/散文比例）
 - `release [--bump-patch | --bump-minor | --bump-major --confirm-major | --set-version X.Y.Z | --keep-version] [--reuse-prebuilt-bins] [--follow-commits] [--run-bench] [--git-commit] [--git-tag]`（默认保守递进 **`PATCH`** `0.x.Y -> 0.x.Y+1`；基于 Diff 文件集输出 `bumpClassification` 区分 `small` / `medium` / `large` 改动层级）
 - `changelog <preview | sync | lint | lint-commit | notes | report>`（自动识别 `Added`/`Security`/`Fixed`/`Performance`/`Changed`/`Documentation`/`CI & Build` 分类、生成 `Scope & Changed Modules` Diff 摘要、合并去重小节，并校验 `CHANGELOG.md` 与 `CHANGELOG.zh-CN.md` 双语一致性）
+- `hotspot <size | deps | alloc | cpu | timings>`（零生产侵入的体积、依赖、DHAT 堆分配、CPU 追踪与编译耗时诊断，对齐 `112` 项 Schema v3 基准）
 - `git <install-hooks | preflight [--full] [--verify-stamp] | push [--full] [--tag vX.Y.Z] [--approve]>`（校验 Annotated Tag 与 `Cargo.toml` 版本一致性、读写 `.git/maint-preflight-stamp.json` 并确保 Webhook 安全的单标签推送）
 
 ### 保守 SemVer 大小改分级判定矩阵（`release` 与 `changelog preview`）

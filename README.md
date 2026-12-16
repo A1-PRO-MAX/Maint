@@ -13,7 +13,7 @@ Read-only by default, reversible on disk, and native to any MCP 2.0 coding agent
 
 **[Docs](docs/README.md)** &nbsp;·&nbsp; **[Quick start](#quick-start)** &nbsp;·&nbsp; **[Changelog](CHANGELOG.md)** &nbsp;·&nbsp; **[For AI Agents](AGENTS.md)** &nbsp;·&nbsp; **[Security](SECURITY.md)** &nbsp;·&nbsp; **English** · [简体中文](README.zh-CN.md)
 
-<sub>Last Verified: 2026-12-15 (`v3.20.0`) · Release: [`v3.20.0`](https://github.com/guilingzhouyi-creator/Maint/releases/tag/v3.20.0) · [Download `maint-v3.20.0-win64.zip`](https://github.com/guilingzhouyi-creator/Maint/releases/download/v3.20.0/maint-v3.20.0-win64.zip) · [SHA256SUMS](https://github.com/guilingzhouyi-creator/Maint/releases/download/v3.20.0/SHA256SUMS-v3.20.0.txt) · [CycloneDX SBOM](https://github.com/guilingzhouyi-creator/Maint/releases/download/v3.20.0/maint-v3.20.0-sbom.cdx.json)</sub>
+<sub>Last Verified: 2026-12-16 (`v3.20.0`) · Release: [`v3.20.0`](https://github.com/guilingzhouyi-creator/Maint/releases/tag/v3.20.0) · [Download `maint-v3.20.0-win64.zip`](https://github.com/guilingzhouyi-creator/Maint/releases/download/v3.20.0/maint-v3.20.0-win64.zip) · [SHA256SUMS](https://github.com/guilingzhouyi-creator/Maint/releases/download/v3.20.0/SHA256SUMS-v3.20.0.txt) · [CycloneDX SBOM](https://github.com/guilingzhouyi-creator/Maint/releases/download/v3.20.0/maint-v3.20.0-sbom.cdx.json)</sub>
 
 </div>
 
@@ -103,7 +103,7 @@ cargo build --profile release-dev --locked -p maint-dev --bin maint-dev --featur
 
 ## How it fits together
 
-Maint enforces a strict **Dual-IL privilege wall**, `#![forbid(unsafe_code)]` across all non-FFI crates, and clean separation of Windows FFI (`maint-win32`) from pure-Rust governance, data, protocol, and analytics layers. Production `src/` directories contain **0** `#[cfg(test)]`/`#[cfg(kani)]` blocks (`DebugDirectory == 0`, zero `.pdb` files), with DST mocks, profiling harnesses, and 35 Kani formal proofs isolated inside dedicated verification crates (`maint-dev`, `maint-testkit`, `maint-prof`, `maint-formal-proofs`).
+Maint enforces a strict **Dual-IL privilege wall**, `#![forbid(unsafe_code)]` across all non-FFI crates, and clean separation of Windows FFI (`maint-win32`) from pure-Rust governance, data, protocol, and analytics layers. Production `src/` directories contain **0** `#[cfg(test)]`/`#[cfg(kani)]` blocks (`DebugDirectory == 0`, zero `.pdb` files), with DST mocks, profiling harnesses, and **61** bounded Kani formal proofs (5 parallel CI shards) isolated inside dedicated verification crates (`maint-dev`, `maint-testkit`, `maint-prof`, `maint-formal-proofs`).
 
 ```mermaid
 flowchart LR
@@ -127,7 +127,7 @@ flowchart LR
         Remediate --> Win32
         Sessions --> Win32
         Ops --> Win32
-        Proto --> Core["maint-core & maint-primitives<br/>SSOT Overlays · ProbeIR · PrefixTrie · DdSketch · CUSUM"]
+        Proto --> Core["maint-core & maint-primitives<br/>SSOT Overlays · BinaryFuse8 · Eytzinger · Shadow SPSC · DdSketch"]
         Win32 --> Core
         Data --> Core
         Gov --> Core
@@ -147,7 +147,7 @@ flowchart LR
 | **`maint.exe`** | Default (`sqlite-sessions`) | Medium (or elevated `uac-batch`) | Primary CLI, `mcp-serve`, `deploy`, `verify-prod`, `tasks`, `companion`, `net-stacks` |
 | **`maintd-user.exe`** | Minimal (`default-features = false`, no `md-reports`) | **Medium IL** (windowless) | Resident guardian, `RuntimeGovernor`, user-scope companions, `EXT` logs, Open Bus |
 | **`maintd-sys.exe`** | Minimal Win32 + Core | **High IL** (windowless) | Optional network/DoH guard, `.pbprofile` SHA-256 watcher, Low-Prio Standby rescue |
-| **`maint-dev.exe` & Dev Crates** | `maint-dev`, `maint-testkit`, `maint-prof`, `maint-formal-proofs` | Developer workstation / CI | `compat`, `bench`, `review`, `stats`, `hotspot`, `docs-verify`, `release`, `git`, DST, 35 Kani proofs (never deployed) |
+| **`maint-dev.exe` & Dev Crates** | `maint-dev`, `maint-testkit`, `maint-prof`, `maint-formal-proofs` | Developer workstation / CI | `compat`, `bench`, `review`, `stats`, `hotspot`, `docs-verify`, `release`, `git`, DST, 61 Kani proofs (never deployed) |
 
 ---
 
@@ -210,24 +210,25 @@ Every capability is exposed with strict JSON schemas, token-compact reporting, a
 
 ---
 
-## Strict governance contract & 3-layer benchmarks
+## Strict governance contract & 6-dimensional benchmarks
 
-`CURRENT_COMPAT_BUDGET` (`v1.2.0-strict-governance`) enforces **`0`** Serde aliases, **`0`** CLI aliases, **`0`** unannotated dual-read fallbacks, and **`0`** machine/proxy coupling via `maint-dev compat gate`, backed by automated diff review (`maint-dev review`), cumulative quantitative tracking (`maint-dev stats`), and **35** Kani symbolic proofs + Miri Tree Borrows + `200`-seed DST suites (`maint-formal-proofs`). [`benches/baseline.json`](benches/baseline.json) (`2026-12-13T07:55:00Z`, `LTO = fat`, `opt-level = "z"`, stripped PE32+) anchors **81** 3-layer metrics:
+`CURRENT_COMPAT_BUDGET` (`v1.2.0-strict-governance`) enforces **`0`** Serde aliases, **`0`** CLI aliases, **`0`** unannotated dual-read fallbacks, **`0`** machine/proxy coupling, and `ModuleSizeGate` (`<= 450` lines/file on governed modular trees, zero unconditional `#[allow(dead_code)]`) across `655+` scanned files via `maint-dev compat gate`, backed by automated diff review (`maint-dev review`), cumulative quantitative tracking (`maint-dev stats`), and **61** bounded Kani symbolic proofs (5 parallel CI shards, 100% explicit `#[kani::unwind]` bounds) + Miri Tree Borrows + `200`-seed DST suites (`maint-formal-proofs`). [`benches/baseline.json`](benches/baseline.json) (`2026-12-15T16:05:00Z`, Schema `3`, `LTO = fat`, `opt-level = "z"`, stripped PE32+) anchors **112** metrics across 6 dimensions (`3` binaries + `73` micro + `14` sandbox CLI + `7` live read-only + `1` process soak + `2` disk footprint + `12` static layout budgets):
 
 | Layer | Target / Metric | Baseline | Hard SLA Ceiling | Protected Critical Path |
 | :--- | :--- | ---: | ---: | :--- |
 | Binary | `maint.exe` / `maintd-user.exe` / `maintd-sys.exe` | **9.22 / 4.14 / 2.29 MB** | 10.30 / 5.20 / 3.48 MB | Isolated stripped PE32+ (`9,215,488` / `4,140,032` / `2,294,784` B) |
 | Micro | `query_power_and_idle_status` | **0.62 us** | 25 us | AC/battery, fullscreen & `KUSER_SHARED_DATA` clock |
 | Micro | `scan_zone_select_interleaved` | **2.10 us** | 15 us | 4-zone TTL + cached `Aho-Corasick` USN dirty mask |
-| Micro | `query_os_memory_quick` | **24.45 us** | 150 us | Handles, threads, commit peak & system cache |
-| Micro | `mded05_edge_cache_lookup` | **10.00 us** | 150 us | Sorted 64B cache-line BLAKE3 `EdgeCacheIndex` $O(\log N)$ lookup |
+| Micro | `mded05_edge_cache_lookup` | **2.35 us** | 60 us | Sorted 64B cache-line BLAKE3 `EdgeCacheIndex` zero-alloc lookup |
+| Micro | `binary_fuse8_10k_probes_zero_alloc` | **24.84 us** | 250 us | 0-alloc `BinaryFuse8` filter (`10k` probes) |
+| Micro | `numeric_pdp_zero_alloc_1k` | **25.90 us** | 200 us | 0-alloc numeric OCap PDP evaluation (`1k` checks) |
+| Micro | `crc32c_hw_sse42_1mb_throughput` | **92.41 us** | 450 us (`>= 4 GB/s`) | SSE4.2 hardware CRC32C 1 MiB zero-alloc throughput |
+| Micro | `columnar_telemetry_3072_encode_decode` | **300.55 us** (`0.79 B/rec`) | 2,400 us (`>= 10x`) | `MAINT_COL1` bit-packed columnar telemetry round-trip |
 | Micro | `snapshot_processes_soa` | **1.29 ms** | 18 ms | Pooled single-pass `NtQuerySystemInformation` pure `ProcessTableSoA` |
-| Micro | `memcache_3072_report_build` | **2.85 ms** | 15 ms | Zero-alloc `FlexOptF64Visitor` + `memchr` SoA OLS |
-| Micro | `usage_ledger_idempotent_reingest_1k` | **170.20 us** | 2,500 us | SQLite WAL `prepare_cached` idempotent session ingestion |
 | CLI / MCP | `--help` / `schema audit` / `mcp-serve` | **23.00 / 22.00 / 28.67 ms** | 150 / 150 / 200 ms | Cold-start CLI & JSON-RPC 2.0 `initialize` + `tools/list` |
 | Sandbox / Live | `plan --target clean` / `governor --once --dry-run` / `audit --scope Quick` | **270.94 / 801.96 / 855.31 ms** | 1,200 / 2,200 / 2,000 ms | Native UTF-16 `NtQueryDirectoryFileEx` + 500 ms PDH overlap |
 
-See [`docs/benchmarking.md`](docs/benchmarking.md) for all 81 metrics, cumulative ratchet ledgers (`maint-dev stats`), and anti-flake tolerances.
+See [`docs/benchmarking.md`](docs/benchmarking.md) for all 112 Schema v3 metrics, cumulative ratchet ledgers (`maint-dev stats`), and anti-flake tolerances.
 
 ---
 
@@ -252,7 +253,7 @@ See [`docs/benchmarking.md`](docs/benchmarking.md) for all 81 metrics, cumulativ
 | [`docs/win32-kernel-internals.md`](docs/win32-kernel-internals.md) | **Dual-IL, NT/MFT/USN, WOF, VHDX, `icu.dll` & SIMD Internals** ([中文版](docs/win32-kernel-internals.zh-CN.md)) |
 | [`docs/interface-contract-standard.md`](docs/interface-contract-standard.md) | **Modular Layer Boundary, PAL Bootstrap, Service Traits & Operation IR** ([中文版](docs/interface-contract-standard.zh-CN.md)) |
 | [`docs/agent-telemetry-contract.md`](docs/agent-telemetry-contract.md) | **CLI, Open Bus, MCP (`2026-07-28`) Schemas & 22 `CON-*` Constraints** ([中文版](docs/agent-telemetry-contract.zh-CN.md)) |
-| [`docs/compat-policy.md`](docs/compat-policy.md) · [`docs/benchmarking.md`](docs/benchmarking.md) | **Strict CompatGate Ratchet, Diff Review & 81-Metric Benchmarking** ([兼容性](docs/compat-policy.zh-CN.md) · [基准指南](docs/benchmarking.zh-CN.md)) |
+| [`docs/compat-policy.md`](docs/compat-policy.md) · [`docs/benchmarking.md`](docs/benchmarking.md) | **Strict CompatGate Ratchet, ModuleSizeGate & 112-Metric 6D Benchmarking** ([兼容性](docs/compat-policy.zh-CN.md) · [基准指南](docs/benchmarking.zh-CN.md)) |
 | [`docs/evolution-and-architecture.md`](docs/evolution-and-architecture.md) | **Architecture Evolution Chronicle (`v0.1.0 – v3.20.0`)** ([中文版](docs/evolution-and-architecture.zh-CN.md)) |
 | [`CHANGELOG.md`](CHANGELOG.md) · [`CHANGELOG.zh-CN.md`](CHANGELOG.zh-CN.md) | **Bilingual Release Notes & History** |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) · [`SECURITY.md`](SECURITY.md) · [`SUPPORT.md`](SUPPORT.md) · [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) | **Contributor Gates, Security Boundaries & Community Support** ([贡献指南](CONTRIBUTING.zh-CN.md) · [安全策略](SECURITY.zh-CN.md) · [支持与交流](SUPPORT.zh-CN.md)) |

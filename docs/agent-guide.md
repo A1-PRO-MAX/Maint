@@ -2,7 +2,7 @@
 
 > [English](agent-guide.md) · [简体中文](agent-guide.zh-CN.md) · [Docs Hub](README.md) · [Root `AGENTS.md`](../AGENTS.md) · [Telemetry & MCP Contract](agent-telemetry-contract.md)
 >
-> Last Verified: 2026-12-15 (`v3.20.0`)
+> Last Verified: 2026-12-16 (`v3.20.0`)
 >
 > Practical playbook for coding agents and MCP clients working inside **`Maint`**: binary boundaries, crate DAG, safe read-only discovery, and OCap-guarded remediation.
 
@@ -22,7 +22,7 @@
 | Binary | When You Use It | Core Scope |
 | :--- | :--- | :--- |
 | **`maint.exe`** | Daily inspection, overlays, quarantine cleanup, tasks, companions, network stacks, MCP | `init`, `capabilities`, `schema`, `audit`, `config`, `digest`, `plan`, `apply`, `rollback`, `autogc`, `clean`, `dedup`, `distill`, `zones`, `daemon`, `tasks`, `companion`, `net-stacks`, `tz-probe`, `report`, `mcp-serve`, `deploy`, `verify-prod`, `docs-verify`, `releases` |
-| **`maint-dev.exe`** | Standalone non-prod dev tooling & verification crates (`maint-dev`, `maint-testkit`, `maint-prof`, `maint-formal-proofs`) | `compat`, `bench`, `review`, `stats`, `hotspot`, `docs-verify`, `release [--reuse-prebuilt-bins]`, `changelog`, `git`, DST harnesses & 35 Kani formal proofs |
+| **`maint-dev.exe`** | Standalone non-prod dev tooling & verification crates (`maint-dev`, `maint-testkit`, `maint-prof`, `maint-formal-proofs`) | `compat`, `bench`, `review`, `stats`, `hotspot`, `docs-verify`, `release [--reuse-prebuilt-bins]`, `changelog`, `git`, DST harnesses & 61 bounded Kani proofs (5 CI shards) |
 | **`maintd-user.exe`** | Windowless Medium-IL daemon (`windows` subsystem, `default-features = false`, no `md-reports`) | Guardian loop, `RuntimeGovernor` (`EcoQoS`, native LFH tuning), ReFS `RefsDirWatcher`, `companion_loop`, isolated `EXT` logs, Open Telemetry Bus (`maint-bus`), `--bg-exec` |
 | **`maintd-sys.exe`** | Windowless High-IL supervisor (`cli`/`state`/`rescue`/`main`) | Opt-in network/DoH guard, validated `.pbprofile` SHA-256 reload, Low-Prio Standby rescue, `--bg-doh-nudge` |
 
@@ -81,7 +81,8 @@ maint-primitives <── maint-core <──┬── maint-protocol
 
 ## 4. Common Pitfalls When Editing Code
 
-- **Running `maint.exe bench|release|changelog|compat|review|stats` or adding tests/Kani proofs in prod `src/`**: Dev tools live in `maint-dev.exe`, while mocks/DST harnesses, profiling, and 35 Kani proofs belong strictly in `crates/*/*/tests/`, `maint-testkit`, `maint-prof`, and `maint-formal-proofs` (0 `#[cfg(test)]`/`#[cfg(kani)]` in prod `src/`).
+- **Running `maint.exe bench|release|changelog|compat|review|stats` or adding tests/Kani proofs in prod `src/`**: Dev tools live in `maint-dev.exe`, while mocks/DST harnesses, profiling, and 61 bounded Kani proofs belong strictly in `crates/*/*/tests/`, `maint-testkit`, `maint-prof`, and `maint-formal-proofs` (0 `#[cfg(test)]`/`#[cfg(kani)]` in prod `src/`; every `#[kani::proof]` requires `#[kani::unwind(...)]` and CI shard registration).
+- **Exceeding `ModuleSizeGate` or suppressing lints without rationale**: Governed modular trees enforce `<= 450` lines/file and zero unconditional `#[allow(dead_code)]`; any allowed suppression requires `// ALLOW_REASON:`.
 - **Spawning shell interpreters or bypassing `GovernancePermit`**: `DISALLOWED_SHELL_EXECUTABLES` blocks shells/scripting trampolines (`cmd`, `powershell`, `pwsh`, `python*`, `node*`, etc.) and every mutating path consumes a linear `GovernancePermit` logged to `governance-decisions.jsonl`.
 - **Adding aliases, fallback reads, or legacy names**: `v1.2.0-strict-governance` sets `max_serde_aliases = 0`, `max_cli_aliases = 0`, and `max_dual_read_fallbacks = 0`. Run `maint-dev compat gate` to verify.
 - **Using `.unwrap()`, `.expect()`, or `panic!()`**: Denied workspace-wide by Clippy/Rust lints; non-FFI crates also enforce `#![forbid(unsafe_code)]`.
@@ -97,4 +98,4 @@ maint-primitives <── maint-core <──┬── maint-protocol
 | How do Dual-IL daemons, MFT FRN, USN, WOF, VHDX, and SIMD work? | [`win32-kernel-internals.md`](win32-kernel-internals.md) |
 | What are exact CLI flags, exit codes, MCP schemas, and `CON-*` constraints? | [`agent-telemetry-contract.md`](agent-telemetry-contract.md) |
 | What does `v1.2.0-strict-governance` enforce in `CompatGate`? | [`compat-policy.md`](compat-policy.md) |
-| How are 81-metric 3-layer benchmarks and `v0.1.0 -> v3.20.0` milestones verified? | [`benchmarking.md`](benchmarking.md) · [`evolution-and-architecture.md`](evolution-and-architecture.md) |
+| How are 112-metric 6D Schema v3 benchmarks and `v0.1.0 -> v3.20.0` milestones verified? | [`benchmarking.md`](benchmarking.md) · [`evolution-and-architecture.md`](evolution-and-architecture.md) |

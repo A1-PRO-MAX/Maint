@@ -2,9 +2,9 @@
 
 > [English](compat-policy.md) · [简体中文](compat-policy.zh-CN.md) · [Docs Hub](README.md) · [Contributing](../CONTRIBUTING.md)
 >
-> Last Verified: 2026-12-15 (`v3.20.0`)
+> Last Verified: 2026-12-16 (`v3.20.0`)
 >
-> Legacy aliases, dual-read fallbacks, undocumented lint suppressions, eager hot-path regexes, test/profiling leaks in production code, and crate boundary leaks accumulate asymmetric complexity over time. **`Maint`** enforces a fail-closed, monotonically ratcheted **`v1.2.0-strict-governance`** gate via `crates/dev/maint-dev/src/compat/mod.rs` (`scanners.rs`, `repo_hygiene.rs`), `.ast-grep/rules/`, `maint-dev compat`, `maint-dev review`, `cargo test`, `.githooks`, and CI.
+> Legacy aliases, dual-read fallbacks, undocumented lint suppressions, eager hot-path regexes, test/profiling leaks in production code, oversized modules, and crate boundary leaks accumulate asymmetric complexity over time. **`Maint`** enforces a fail-closed, monotonically ratcheted **`v1.2.0-strict-governance`** gate via `crates/dev/maint-dev/src/compat/mod.rs` (`scanners.rs`, `repo_hygiene.rs`, `module_size_gate.rs`), `.ast-grep/rules/`, `maint-dev compat`, `maint-dev review`, `cargo test`, `.githooks`, and CI.
 
 ---
 
@@ -13,7 +13,7 @@
 1. **Zero Unregistered Drift**: No change may introduce unregistered `#[serde(alias)]`, `cfg_attr(..., serde(alias))`, Clap CLI aliases, env var `.or_else()` fallbacks, `#[deprecated]` shims, retired brand refs, or host/proxy-coupled keys outside `COMPAT_REGISTRY` (maximum TTL `<= 3` minor releases).
 2. **Audited Vendor Exceptions (`// INTEROP_EXTERNAL:` & `// ALLOW_REASON:`)**: Legitimate parsing of third-party external payloads must carry a non-evasive `// INTEROP_EXTERNAL: <reason>` (`>= 12` chars; `todo`/`temp`/`hack`/`workaround` rejected). Any monitored `#[allow(...)]` outside tests/benches requires `// ALLOW_REASON: <reason>` (`>= 10` chars).
 3. **Architecture, Purity & Hot-Path Discipline**: Production Rust code must compile literal `Regex::new(...)` only inside `OnceLock` / `LazyLock` / `static_regex!`. Production `src/` trees must contain **0** `#[cfg(test)]`, `#[cfg(kani)]`, or non-prod feature gates (`ProdSourcePurity` via `no-test-or-kani-in-prod-src.yml`). `maint-core`, `maint-data`, `maint-governance`, `maint-protocol`, and `maint-bus` must stay free of Win32 crates; `maintd-user` excludes `sqlite-sessions` / `rusqlite` / `zstd` / `blake3` / `fastcdc` / `md-reports`; `maintd-sys` excludes `maint-protocol` / `maint-observe` / `maint-remediate` / `maint-sessions` / `rayon`; `maint-cli` depends solely on `maint-core` / `maint-protocol` / `maint-ops`; and `no-spawn-in-zero-pty.yml` blocks shell/interpreter spawns across hot paths.
-4. **Fail-Closed Gate Triggers**: `maint-dev compat gate` (and `compat diff --base <ref> --sarif <path>`) scans 480+ files across crates, fuzz targets, workflows, hooks, root configs, and catalogs, failing immediately whenever any ceiling is exceeded or any registry entry reaches `sunset_ver` / references a dangling file. Legacy pre-`v3.0.0` MCP revisions (`2024-11-05` / `2025-03-26`) and migrated aliases were permanently purged under `PROTOCOL_SUNSET_SCHEDULE` in `v3.0.0`.
+4. **Fail-Closed Gate Triggers**: `maint-dev compat gate` (and `compat diff --base <ref> --sarif <path>`) scans `655+` files across layered crates (`crates/{core,domain,platform,engine,apps,dev}/`), fuzz targets, workflows, hooks, root configs, and catalogs, failing immediately whenever any ceiling is exceeded, any `ModuleSizeGate` file exceeds `450` lines, any `#[kani::proof]` omits `#[kani::unwind(...)]` or CI shard registration, or any registry entry reaches `sunset_ver` / references a dangling file. Legacy pre-`v3.0.0` MCP revisions (`2024-11-05` / `2025-03-26`) and migrated aliases were permanently purged under `PROTOCOL_SUNSET_SCHEDULE` in `v3.0.0`.
 
 ---
 
@@ -32,7 +32,8 @@
 | **`undocumented_lint_suppressions`** | High-risk `#[allow(...)]` (`unwrap_used`, `expect_used`, `panic`, `dead_code`, `deprecated`, safety lints) without `// ALLOW_REASON:` | **`0`** | Fail gate; eliminate or document concrete invariant |
 | **`eager_regex_compilations`** | Literal `Regex::new("...")` outside `OnceLock` / `static_regex!` | **`0`** | Fail gate; hoist literal regex into `static_regex!` / `OnceLock` |
 | **`invalid_interop_annotations`** | `// INTEROP_EXTERNAL:` comments shorter than 12 chars or using `temp`/`todo`/`hack` | **`0`** | Fail gate; require concrete upstream contract reason |
-| **`architecture_isolation_violations`** | Crate dependency/feature leaks (`ProdSourcePurity`, `maint-core`/`maint-data`/`maint-governance`/`maintd-user`/`maintd-sys`), unconsumed `GovernancePermit`, or shell/interpreter spawns | **`0`** | Fail `cargo test`, `compat gate`, and CI |
+| **`architecture_isolation_violations`** | Crate dependency/feature leaks (`ProdSourcePurity`, `OsBoundaryPurity`, layered crate DAG, `maintd-user`/`maintd-sys` profiles), unconsumed `GovernancePermit`, or shell/interpreter spawns | **`0`** | Fail `cargo test`, `compat gate`, and CI |
+| **`module_size_and_repo_hygiene`** | `ModuleSizeGate` (`<= 450` lines/file on governed modular trees, zero unconditional `#[allow(dead_code)]`), `KANI_HARNESS_UNWIND_MISSING`, `KANI_SHARD_UNREGISTERED`, `DEAD_CONFIG_GLOB`, `VAGUE_MODULE_OR_FILE`, `NON_RUST_ASSET_IN_SRC` | **`0`** | Fail `compat gate`, `compat diff`, and CI |
 | **`registered_migrator_hits` & `expired_entries`** | Active migration bridges, `TTL > 3`, dangling paths, or expired/stale entries | **`0`** | Block release until physically deleted |
 
 ---

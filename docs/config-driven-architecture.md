@@ -2,7 +2,7 @@
 
 > [English](config-driven-architecture.md) · [简体中文](config-driven-architecture.zh-CN.md) · [Docs Hub](README.md) · [README](../README.md) · [Telemetry & MCP Contract](agent-telemetry-contract.md)
 >
-> Last Verified: 2026-12-15 (`v3.20.0`)
+> Last Verified: 2026-12-16 (`v3.20.0`)
 >
 > `Maint` runs identically across laptops, CI runners, single-drive VMs, and ReFS Dev Drive workstations without recompiling. This guide covers overlays, neutral defaults, declarative network stacks, the 23-dataset data domain, and reusable kernel primitives.
 
@@ -83,15 +83,16 @@ flowchart LR
 
 ## 3. Generic Core & Data/Governance Primitives (`maint-primitives` / `maint-core` / `maint-data` / `maint-governance`)
 
-Pure-Rust core modules keep invariants decoupled from Win32 FFI (`maint-win32`), enabling offline DST tests (`maint-testkit`) and 35 Kani formal proofs (`maint-formal-proofs`):
+Pure-Rust core modules keep invariants decoupled from Win32 FFI (`maint-win32`), enabling offline DST tests (`maint-testkit`) and 61 bounded Kani formal proofs across 5 CI shards (`maint-formal-proofs`):
 
 | Primitive | Crate / Module | What It Guarantees |
 | :--- | :--- | :--- |
 | **`ConfigPlanePool` & `ConfigSnapshotCache<T>`** | `maint-core` (`config_plane/`, `pool.rs`) | Unified per-home `ConfigPlaneSnapshot` (`policy`, `network`, `observability`, `catalog_overrides`) verified by `mtime`/size/content, LKG contract validation, RFC 6902 `config.diff`, and `DomainGenerationSet` invalidation. |
-| **`AlignedU64Pool`, `U16ScratchPool` & `SpscRingCursor`** | `maint-core`, `maint-primitives` | 8-byte aligned `Vec<u64>` slabs, UTF-16 `\\?\` path scratch buffers (`with_wide_nul`), and underflow-safe SPSC ring cursor bounds. |
-| **`RollingStore<T>`, `AtomicJsonStore` & `LkgRingStore`** | `maint-core`, `maint-data` | Zero-copy `compact_tail_slice` + vectored `write_atomic_slices`, `f.sync_data()` durability (`write_atomic_bytes_no_sync` for regenerable caches), CRC32C `MFR1` framing, and `UpcasterChain` schema migration. |
+| **`SpscRingCursor`, `BinaryFuse8`, `EytzingerIndex` & `GermanString16`** | `maint-primitives` | Underflow-safe SPSC ring cursor with Rigtorp shadow head/tail caching & batch commits, zero-alloc `BinaryFuse8` filters, branchless `EytzingerIndex` search, 16B `GermanString16`, `BitSet64`, `CachePadded`, and `CompactUriRadixTrie`. |
+| **`AlignedU64Pool` & `U16ScratchPool`** | `maint-core` | 8-byte aligned `Vec<u64>` slabs and UTF-16 `\\?\` path scratch buffers (`with_wide_nul`). |
+| **`RollingStore<T>`, `AtomicJsonStore`, `MAINT_COL1` & `LkgRingStore`** | `maint-core`, `maint-data-core`, `maint-data` | Zero-copy `compact_tail_slice` + vectored `write_atomic_slices`, `f.sync_data()` durability, CRC32C `MFR1` framing (with SSE4.2 HW backend hook), `MAINT_COL1` columnar telemetry (`0.79 B/rec`), and `UpcasterChain` schema migration. |
 | **`BoundedRing` / `DdSketch` / `EwmaTracker` / `CusumDetector`** | `maint-primitives`, `maint-core` | Constant-memory PID rings, deterministic IEEE-754 `DdSketch` quantile estimation, change-point drift detection (`CUSUM`), and streaming OLS stats. |
-| **`GovernanceKernel`, `GovernancePermit` & `MerkleLog`** | `maint-governance` | Sealed linear `#[must_use]` permits (`attenuate`, `consume_once`), 3-valued Kleene policy algebra, `BlastRadiusBudget`, `IdempotencyLedger`, CAS `precondition_etag`, and SHA-256 `governance-decisions.jsonl` + RFC 6962 `MerkleLog`. |
+| **`GovernanceKernel`, `KernelPermit`, `authorize_numeric` & `FlatMerkleTree`** | `maint-governance-core`, `maint-governance` | Sealed linear `#[must_use]` permits (`attenuate`, `consume_for_execution_checked` + drop leak counter), zero-alloc numeric PDP, static `check_anti_downgrade`, `&mut` `MemoryGovernanceLedger`, 3-valued Kleene policy algebra, `BlastRadiusBudget`, `IdempotencyLedger`, CAS `precondition_etag`, and SHA-256 `governance-decisions.jsonl` + RFC 6962 `MerkleLog` / `FlatMerkleTree`. |
 | **`ProbeIR` & `ProbeProjection<Ctx>`** | `maint-core` (`probe_ir.rs`) | Pure filesystem matcher IR (`DirSize`, `AgedEntries`, `KeepNewestSubdirs`, `GlobFiles`, `SqliteTablePrune`, `SqliteHealth`) verified offline against `maint-testkit` (`FaultInjectFs`). |
 
 ---

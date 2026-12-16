@@ -2,7 +2,7 @@
 
 > [English](SECURITY.md) · [简体中文](SECURITY.zh-CN.md) · [文档中心](docs/README.zh-CN.md) · [参与贡献](CONTRIBUTING.zh-CN.md)
 >
-> 最后验证：2026-12-15（`v3.20.0`）
+> 最后验证：2026-12-16（`v3.20.0`）
 
 ## 架构安全信任边界
 
@@ -13,7 +13,7 @@
    - `maintd-sys.exe` 与提权后的 `maint.exe uac-batch` 仅以 **High IL（管理员权限）** 执行严格白名单化的系统维护操作（显式启用的网络/DoH 守卫、管理员授权 `.pbprofile` 重载、DISM `/StartComponentCleanup`、经活跃设备二次校验的废弃 OEM 驱动包清理、可回滚 MSI 隔离、Defender/内存调优及原子二进制同步）。
    - `maintd-sys.exe` **绝不读取用户可写文件**（`third-party-extensions.json`），从根源上阻断低权限配置向高权限守护进程注入命令或诱导提权的通路。
 2. **OCap 线性持证内核、默认 Dry-Run 与可逆隔离机制**：
-   - 一切变更操作（`clean`、`apply`、`autogc`、`dedup`、`config`、`net-stacks`、`companion`、`tasks`、`daemon reload`）默认干跑（`--dry-run` 优先级永远高于 `--approve`），真实写盘统一经过 `GovernanceKernel::authorize_ocap_port`（`maint-governance`），强制校验 Kleene 三值 Fail-Closed 策略（`Deny` 绝对优先）、`BlastRadiusBudget`、CAS 先决校验、`IdempotencyLedger`、一次性不可克隆 `GovernancePermit::consume_once` 与 Fail-Closed SHA-256 哈希链 `governance-decisions.jsonl`（附 RFC 6962 `MerkleLog`）。
+   - 一切变更操作（`clean`、`apply`、`autogc`、`dedup`、`config`、`net-stacks`、`companion`、`tasks`、`daemon reload`）默认干跑（`--dry-run` 优先级永远高于 `--approve`），真实写盘统一经过 `GovernanceKernel::authorize_ocap_port`（`maint-governance`），强制校验 Kleene 三值 Fail-Closed 策略（`Deny` 绝对优先）、策略防降级偏序（`check_anti_downgrade`）、`BlastRadiusBudget`、CAS 先决校验、`IdempotencyLedger`、一次性不可克隆 `GovernancePermit::consume_once` / `KernelPermit::consume_for_execution_checked`（含未消费泄漏计数）与 Fail-Closed SHA-256 哈希链 `governance-decisions.jsonl`（附 RFC 6962 `MerkleLog` / `FlatMerkleTree`）。
    - `plan` / `apply` 生成带 30 分钟有效期与 SHA-256 摘要校验的计划文件，强制守护 `QUARANTINE_ROLLBACK_PROTECT_SECS = 1800` 回滚窗，并将 FIFO 超限淘汰水线控制在预算 `<= 80%` 以内。
    - `UacPlan` 提权动作内置严格白名单验证：`dism_component_cleanup` 禁用 `/ResetBase` 不可逆操作；`remove_stale_drivers` 仅接受正则匹配 `oem\d+\.inf` 且未被任何活跃硬件引用的驱动；`quarantine_orphan_msi` 迁入隔离归档并记录回执而非直接物理删除。
 3. **`PathPrefixTrie` 保护前缀、Zero-PTY 拦截与网络中立原则**：

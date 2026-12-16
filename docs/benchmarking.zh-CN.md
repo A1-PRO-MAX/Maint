@@ -1,8 +1,8 @@
-# 三层基准测试与五级梯度防退化门禁指南
+# 六维基准测试与五级梯度防退化门禁指南
 
 > [English](benchmarking.md) · [简体中文](benchmarking.zh-CN.md) · [文档中心](README.zh-CN.md) · [README](../README.zh-CN.md) · [遥测与 MCP 契约](agent-telemetry-contract.zh-CN.md)
 >
-> 最后验证：2026-12-15（`v3.20.0`）
+> 最后验证：2026-12-16（`v3.20.0`）
 >
 > **`Maint`** 通过锚定于 [`benches/baseline.json`](../benches/baseline.json)（Schema `3`）的 **112 项指标六维五级梯度基准体系**守护延迟、堆分配、私有内存、句柄增量、磁盘压缩率、结构体布局与产物体积不退化。全部基准校验由独立开发端 **`maint-dev.exe`**（`crates/dev/maint-dev`）驱动，直接检验剥离态生产 `maint.exe`。
 
@@ -33,7 +33,7 @@
 
 ## 2. 当前 `v3.20.0` 梯度基线总览（`benches/baseline.json`）
 
-记录于 `2026-12-13T07:55:00Z`（剥离态 PE32+、`LTO = fat`、`opt-level = "z"`，schema `2`，全量 `81` 项）：
+记录于 `2026-12-15T16:05:00Z`（剥离态 PE32+、`LTO = fat`、`opt-level = "z"`，Schema `3`，六维全量 `112` 项）：
 
 | 类别 | 代表指标名称 | 基线中位数 | 梯度 `WarnSLA` | 硬性 `MaxSLA` |
 | :--- | :--- | ---: | ---: | ---: |
@@ -41,13 +41,17 @@
 | **Layer 1** | `query_power_and_idle_status` / `scan_zone_select_interleaved` | `0.62` / `2.10` us | `3.0` / `4.5` us | `25` / `15` us |
 | **Layer 1** | `sessions_strip_media_fast_vs_bloat` / `sessions_infer_ws_text_slices` | `0.35` / `4.94` us | `4.0` / `16.0` us | `25` / `65` us |
 | **Layer 1** | `redact_text_mixed_4_lines` / `usn_dirty_zone_mask_ac_100` | `2.32` / `10.04` us | `3.13` / `16.0` us | `30` / `60` us |
-| **Layer 1** | `prefix_trie_1k_probes` / `mded05_edge_cache_lookup` | `204.45` / `10.00` us | `300.0` / `30.0` us | `1,000` / `150` us |
-| **Layer 1** | `ndjson_stream_sink_256_frames` / `open_bus_discovery_and_mcp_ro` | `250.0` / `480.0` us | `450.0` / `750.0` us | `1,500` / `2,500` us |
+| **Layer 1** | `prefix_trie_1k_probes` / `mded05_edge_cache_lookup` | `204.45` / `2.35` us | `300.0` / `12.0` us | `1,000` / `60` us |
+| **Layer 1** | `binary_fuse8_10k_probes_zero_alloc` / `eytzinger_search_64k_zero_alloc` | `24.84` / `27.92` us | `75.0` / `75.0` us | `250` / `250` us |
+| **Layer 1** | `numeric_pdp_zero_alloc_1k` / `crc32c_hw_sse42_1mb_throughput` | `25.90` / `92.41` us | `65.0` / `200.0` us | `200` / `450` us |
+| **Layer 1** | `ndjson_stream_sink_256_frames` / `open_bus_discovery_and_mcp_ro` | `250.0` / `92.55` us | `450.0` / `240.0` us | `1,500` / `600` us |
+| **Layer 1** | `columnar_telemetry_3072_encode_decode` / `maintpack_v3_streaming_seal_verify` | `300.55` us / `5.21` ms | `600.0` us / `8.50` ms | `2,400` us / `24` ms |
 | **Layer 1** | `snapshot_processes_soa` / `memcache_3072_report_build` | `1.29` / `2.85` ms | `2.00` / `4.40` ms | `18` / `15` ms |
 | **Layer 1** | `log_analytics_1k_lines` / `mcp_bound_and_format_128kb` | `235.0` / `1,370.0` us | `450.0` / `2,400.0` us | `2,000` / `8,000` us |
-| **Layer 1** | `gc_analytics_512_events` / `merkle_log_1024_append_and_proof` | `2,210.0` / `2,470.0` us | `3,600.0` / `4,200.0` us | `12,000` / `12,000` us |
-| **Layer 1** | `mded06_merge_50k_records` / `sessions_parse_cache_5k_load` | `1,400.0` / `5,520.0` us | `2,400.0` / `9,000.0` us | `8,000` / `28,000` us |
+| **Layer 1** | `gc_analytics_512_events` / `merkle_log_1024_append_and_proof` | `1,952.0` / `434.05` us | `3,600.0` / `900.0` us | `12,000` / `2,500` us |
+| **Layer 1** | `mded06_merge_50k_records` / `sessions_parse_cache_5k_load` | `395.15` / `3,264.1` us | `1,000.0` / `6,000.0` us | `3,500` / `14,000` us |
 | **Layer 1** | `rolling_store_3072_append_capped` / `dedup_120_files_blake3` | `6.81` / `6.95` ms | `9.19` / `9.40` ms | `25` / `36` ms |
+| **磁盘密度** | `columnar_telemetry` / `maintpack_v3` 单条字节占用 | `0.79` / `1.23` B/条 | `4.0` / `4.0` B/条 | `12.0` / `16.0` B/条 |
 | **CLI / MCP** | `cli_help` / `cli_schema_audit` / `mcp_serve_init_list` | `23.0` / `22.0` / `28.67` ms | `45.0` / `45.0` / `50.0` ms | `150` / `150` / `200` ms |
 | **沙箱 CLI** | `sandbox_memcache_3072_report` / `sandbox_plan_clean` / `sandbox_audit_quick` | `26.0` / `270.94` / `855.31` ms | `50.0` / `420.0` / `1,200` ms | `250` / `1,200` / `2,000` ms |
 | **LiveHost** | `live_audit_context` / `security` / `governor_dry` | `65.53` / `194.56` / `801.96` ms | `120.0` / `320.0` / `1,200` ms | `400` / `800` / `2,200` ms |

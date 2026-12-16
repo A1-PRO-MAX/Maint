@@ -2,9 +2,9 @@
 
 > [English](win32-kernel-internals.md) · [简体中文](win32-kernel-internals.zh-CN.md) · [Docs Hub](README.md) · [README](../README.md) · [Evolution Chronicle](evolution-and-architecture.md)
 >
-> Last Verified: 2026-12-15 (`v3.20.0`)
+> Last Verified: 2026-12-16 (`v3.20.0`)
 >
-> All Windows-specific syscalls in **`Maint`** live inside `crates/platform/maint-win32`, keeping core business, data, and governance crates cleanly decoupled while binding directly to NT Native APIs, PDH, DXGI, COM, NVML, WOF, Restart Manager, VirtDisk, `icu.dll`, IP Helper, and AVX2/SSE2 intrinsics.
+> All Windows-specific syscalls in **`Maint`** live inside `crates/platform/maint-win32`, keeping core business, data, and governance crates cleanly decoupled while binding directly to NT Native APIs, PDH, DXGI, COM, NVML, WOF, Restart Manager, VirtDisk, `icu.dll`, IP Helper, and AVX2/SSE4.2/SSE2 intrinsics.
 
 ---
 
@@ -63,8 +63,8 @@
 
 ## 5. SIMD Dispatch, `LockFreeRing` & `ComputeGuard`
 
-- **Capped SIMD (`simd_utf16.rs`)**: Dispatches 256-bit `AVX2` (deliberately capping below `AVX-512` to prevent all-core turbo throttling) or `SSE2` for ASCII checks and UTF-16 case folding.
-- **SPSC event ring (`event_ring.rs`) & thread affinity**: `LockFreeRing::split()` pairs `!Sync` `(RingProducer, RingConsumer)` backed by underflow-safe `maint_primitives::ring_cursor::SpscRingCursor` (`tail` read before `head`, clamped to `CAP`) with QPC timestamps; `NamedMutex` and `BackgroundThreadPriorityGuard` enforce `!Send + !Sync`.
+- **Capped SIMD & SSE4.2 Hardware CRC32C (`simd_utf16.rs`, `simd_crc32c.rs`)**: Dispatches 256-bit `AVX2` (deliberately capping below `AVX-512` to prevent all-core turbo throttling) or `SSE2` for ASCII checks and UTF-16 case folding, and registers runtime-detected x86_64 `SSE4.2` hardware CRC32C (`_mm_crc32_u64`, `92.41 us/MiB`, `> 10 GB/s`) into `maint-data-core` (`MFR1` framing) via `register_hw_crc32c_backend`.
+- **SPSC event ring (`event_ring.rs`) & thread affinity**: `LockFreeRing::split()` pairs `!Sync` `(RingProducer, RingConsumer)` backed by underflow-safe `maint_primitives::ring_cursor::SpscRingCursor` (supporting Rigtorp shadow head/tail caching and batch commits, clamping `len` to `CAP`) with QPC timestamps; `NamedMutex` and `BackgroundThreadPriorityGuard` enforce `!Send + !Sync`.
 - **Hardware-aware yielding (`compute_guard.rs`, `hw_guard.rs`)**: `ComputeGuard` checks AC/battery power, foreground fullscreen, `user_idle_sec`, active compilers (`cargo`/`rustc`/`msbuild`), and NVMe SMART temperatures before sizing Rayon pools and `EcoQoS` / `MEMORY_PRIORITY_VERY_LOW` / `IoPriorityHintVeryLow`.
 
 ---
@@ -73,7 +73,7 @@
 
 | Module | Primary Win32 / NT / IOCTL APIs | Purpose | Safety / Performance Guarantee |
 | :--- | :--- | :--- | :--- |
-| `memory_pdh.rs` | `NtQuerySystemInformation`, `PdhAddEnglishCounterW` | Columnar `ProcessTableSoA` + adaptive `NT_PROC_HIGH_WATER_U64S` slabs | Single-pass aligned scan (`~2.47 ms`) |
+| `memory_pdh.rs` | `NtQuerySystemInformation`, `PdhAddEnglishCounterW` | Columnar `ProcessTableSoA` + adaptive `NT_PROC_HIGH_WATER_U64S` slabs | Single-pass aligned scan (`~1.29 ms`) |
 | `dxgi_gpu.rs` | `CreateDXGIFactory1`, `EnumAdapters1`, Registry `DriverVersion` | Fast GPU enumeration without WMI | `< 2 ms`, accurate 64-bit dedicated VRAM |
 | `hw_guard.rs` | `IOCTL_STORAGE_QUERY_PROPERTY` (`id = 49`), `ProcessPowerThrottling` | NVMe thermal read & EcoQoS | Sub-ms SMART read before WMI fallback |
 | `filesystem_ntfs/` | `NtQueryDirectoryFileEx`, `GetVolumeInformationW` | Zero-alloc NT walk, `VOLUME_SERIAL_CACHE`, `NEEDS_PARENT_DIR` skip | `FILE_FLAG_SEQUENTIAL_SCAN` + non-hydration |
@@ -86,6 +86,7 @@
 | `companion.rs` | `CreateProcessW` (`CREATE_NO_WINDOW`), `CreateHardLinkW` | `CompanionSpawnEnv` + SHA-256 `ensure_process_aliases` | Hardlink first + atomic cross-volume copy |
 | `win_tasks.rs` | Task Scheduler COM (`ITaskService`, `ITaskFolder`) | `query_user_and_custom_tasks`, lifecycle & health | Early `\Microsoft\*` subtree pruning |
 | `simd_utf16.rs` | `AVX2` (`ymm`) / `SSE2` (`xmm`) intrinsics | Fast ASCII check & UTF-16 case folding | Capped at `AVX2` |
+| `simd_crc32c.rs` | `SSE4.2` (`_mm_crc32_u64` / `_mm_crc32_u8`) | Runtime-dispatched HW CRC32C backend for `MFR1` | `92.41 us/MiB` (`>= 4 GB/s` SLA) |
 | `tz_lookup.rs` | `icu.dll` (`ucal_getWindowsTimeZoneID`), `SetDynamicTimeZoneInformation` | IANA↔Windows TZ resolution & High-IL sync | `400+` zones + `Global\MaintSysTzSync` |
 | `network_win/` | `GetExtendedTcpTable`, `GetIpForwardTable2`, `NotifyIpInterfaceChange` | Single-pass `TCP_TABLE_OWNER_PID_LISTENER`, proxy/TUN, routes | `MaybeUninit` + `NonNull` + `offset_of!` RAII |
 | `telemetry_bus.rs` | `CreateNamedPipeW`, SDDL ACL, `ReadDirectoryChangesW` | `\\.\pipe\MaintTelemetryV1` & `RefsDirWatcher` | Current-user SDDL + `CancelIoEx` overlap |

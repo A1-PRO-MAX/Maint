@@ -4,7 +4,7 @@
 
 Canonical protocol specification for **`Maint`** (`v3.20.0`).
 
-> Last Verified: 2026-12-15 (`v3.20.0`)
+> Last Verified: 2026-12-16 (`v3.20.0`)
 
 ---
 
@@ -50,13 +50,14 @@ Emitted when `--format json|jsonl` or `--agent-summary` encounters an error:
 | **Network, Ops & MCP** | `net-verify`, `net-stacks <status\|register\|remove\|sync\|diff\|rollback\|env>`, `tz-probe [--deep]`, `docs-verify`, `doh <check\|ensure\|apply\|restore\|nudge\|status>`, `harden`, `uac-batch <--plan <FILE> \| flags>`, `deploy [--with-statistics \| --without-statistics]`, `verify-prod`, `releases <list\|show>`, `distill`, `token-ledger`, `manual <log\|snapshot\|archive>`, `sync-memory-bridge`, `mcp-serve [--profile core\|standard\|full]` | Generic proxy/timezone probe, declarative network stacks & `.pbprofile` / `LkgCompileRing` / SHA-256 process-alias sync, optional DoH guard, allowlisted T3 elevation, atomic prod rollout ledger, concurrent stdio MCP 2.0 |
 
 ### Developer & Release CLI (`maint-dev.exe`, standalone `crates/dev/maint-dev`)
-- `compat <inventory | audit | diff | gate>` (enforces `COMPAT_REGISTRY` TTL limits and fail-closed `v1.2.0-strict-governance` `0`-alias / `0`-dual-read ceilings across crates, catalogs, and root configs)
+- `compat <inventory | audit | diff | gate>` (enforces `COMPAT_REGISTRY` TTL limits, `ModuleSizeGate` `<= 450` lines/file, formal-verification unwind/shard registration, and fail-closed `v1.2.0-strict-governance` `0`-alias / `0`-dual-read ceilings across `655+` scanned files)
 - `bench [--record] [--ratchet] [--check-baseline] [--exe-path <BIN>] [--sandbox-only | --include-live-host-readonly] [--skip-micro] [--iterations N]`
 - `review [--base <REF>] [--staged] [--with-mutants] [--with-coverage] [--sarif <FILE>] [--md <FILE>]` (automated diff risk scoring, `unsafe`/`#[allow]`/`.unwrap()` audit, `ast-grep`, `compat diff`, optional mutants/coverage & SARIF 2.1.0 output)
 - `stats [--limit <N>] [--since-ver <X.Y.Z>] [--out-md <FILE>]` (cumulative quantitative audit ledger across archived release dossiers + `audit-ledger.jsonl` + `sccache` stats + ratchet candidates)
 - `docs-verify [--setup-dir <DIR>]` (checks UTF-8 no BOM, relative links, zero `file:///` URIs, bilingual parity & prose/table ratios across repo docs)
 - `release [--bump-patch | --bump-minor | --bump-major --confirm-major | --set-version X.Y.Z | --keep-version] [--reuse-prebuilt-bins] [--follow-commits] [--run-bench] [--git-commit] [--git-tag]` (defaults conservatively to **`PATCH`** `0.x.Y -> 0.x.Y+1`; outputs `bumpClassification` distinguishing `small` / `medium` / `large` file-impact tiers)
 - `changelog <preview | sync | lint | lint-commit | notes | report>` (classifies `Added`/`Security`/`Fixed`/`Performance`/`Changed`/`Documentation`/`CI & Build`, synthesizes diff module scopes, merges deduplicated sections, and enforces EN + `CHANGELOG.zh-CN.md` parity)
+- `hotspot <size | deps | alloc | cpu | timings>` (zero-bloat binary, dependency, DHAT allocation, CPU trace, and compile-timing diagnostics against the `112`-metric Schema v3 baseline)
 - `git <install-hooks | preflight [--full] [--verify-stamp] | push [--full] [--tag vX.Y.Z] [--approve]>` (validates annotated tag parity with `Cargo.toml`, writes/verifies `.git/maint-preflight-stamp.json`, and enforces webhook-safe single-tag pushes)
 
 ### Conservative SemVer Impact Matrix (`release` & `changelog preview`)

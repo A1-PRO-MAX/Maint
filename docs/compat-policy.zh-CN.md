@@ -2,9 +2,9 @@
 
 > [English](compat-policy.md) · [简体中文](compat-policy.zh-CN.md) · [文档中心](README.zh-CN.md) · [参与贡献](../CONTRIBUTING.zh-CN.md)
 >
-> 最后验证：2026-12-15（`v3.20.0`）
+> 最后验证：2026-12-16（`v3.20.0`）
 >
-> 历史别名、双读兼容壳、无理由 lint 抑制、热路径重复编译正则、生产源码测试/剖析残留与 Crate 依赖越界会持续制造架构熵增。**`Maint`** 通过 `crates/dev/maint-dev/src/compat/mod.rs`（`scanners.rs`、`repo_hygiene.rs`）、`.ast-grep/rules/`、`maint-dev compat`、`maint-dev review`、`cargo test`、`.githooks` 与 CI 强制实施只降不升的 **`v1.2.0-strict-governance`** 门禁。
+> 历史别名、双读兼容壳、无理由 lint 抑制、热路径重复编译正则、生产源码测试/剖析残留、模块膨胀与 Crate 依赖越界会持续制造架构熵增。**`Maint`** 通过 `crates/dev/maint-dev/src/compat/mod.rs`（`scanners.rs`、`repo_hygiene.rs`、`module_size_gate.rs`）、`.ast-grep/rules/`、`maint-dev compat`、`maint-dev review`、`cargo test`、`.githooks` 与 CI 强制实施只降不升的 **`v1.2.0-strict-governance`** 门禁。
 
 ---
 
@@ -13,7 +13,7 @@
 1. **零野生兼容漂移**：严禁私自新增 `#[serde(alias)]`、`cfg_attr` 变体别名、Clap CLI 参数别名、环境变量 `.or_else()` 回退、`#[deprecated]` 残留、遗留品牌引用或盘符/特定代理耦合键（临时注册条目 TTL 封顶 `<= 3` 个次版本）。
 2. **互操作与抑制双审（`// INTEROP_EXTERNAL:` 与 `// ALLOW_REASON:`）**：第三方外部格式解析必须附带 `>= 12` 字符的非敷衍 `// INTEROP_EXTERNAL: <reason>`（禁止 `todo`/`temp`/`hack`/`workaround`）；测试与基准之外的高风险 `#[allow(...)]` 抑制须附 `>= 10` 字符的 `// ALLOW_REASON:` 不变式说明。
 3. **热路径、源码纯洁度与隔离硬边界**：生产 Rust 代码仅允许在 `OnceLock` / `LazyLock` / `static_regex!` 内编译字面量 `Regex::new(...)`；生产 `src/` 严禁残留任何 `#[cfg(test)]`、`#[cfg(kani)]` 或非生产特性门控（`ProdSourcePurity` 与 `no-test-or-kani-in-prod-src.yml`）；强制校验 `maint-core`/`maint-data`/`maint-governance`/`maint-protocol`/`maint-bus` 零 Win32 Crate、`maintd-user` 零 `sqlite-sessions`/`rusqlite`/`zstd`/`blake3`/`fastcdc`/`md-reports`、`maintd-sys` 零 `maint-protocol`/`maint-observe`/`maint-remediate`/`maint-sessions`/`rayon`，`maint-cli` 仅依赖 `maint-core`/`maint-protocol`/`maint-ops`，并由 `no-spawn-in-zero-pty.yml` 阻断解释器跳板。
-4. **Fail-Closed 多端触发**：`maint-dev compat gate`（及 `compat diff --base <ref> --sarif <path>`）全量扫描 480+ 个 Crate、Fuzz、Workflows、Hooks、根目录配置与编目，任一指标超限、条目到期或路径悬空立即阻断合入与发版；历史 MCP `2024-11-05`/`2025-03-26` 及过渡桥接已于 `v3.0.0` 按 `PROTOCOL_SUNSET_SCHEDULE` 物理清零。
+4. **Fail-Closed 多端触发**：`maint-dev compat gate`（及 `compat diff --base <ref> --sarif <path>`）全量扫描 `655+` 个分层 Crate（`crates/{core,domain,platform,engine,apps,dev}/`）、Fuzz、Workflows、Hooks、根目录配置与编目；任一指标超限、`ModuleSizeGate` 受管源码超 `450` 行、`#[kani::proof]` 缺失 `#[kani::unwind(...)]` 或未登记 CI 分片、条目到期或路径悬空均立即阻断合入与发版；历史 MCP `2024-11-05`/`2025-03-26` 及过渡桥接已于 `v3.0.0` 按 `PROTOCOL_SUNSET_SCHEDULE` 物理清零。
 
 ---
 
@@ -32,7 +32,8 @@
 | **`undocumented_lint_suppressions`** | 高风险 `#[allow(...)]`（`unwrap_used`/`expect_used`/`panic`/`dead_code`/`deprecated`/安全 Lint）缺少 `// ALLOW_REASON:` | **`0`** | 阻断合入；消除抑制或补充不变式说明 |
 | **`eager_regex_compilations`** | 生产代码脱离 `OnceLock` / `static_regex!` 编译字面量 `Regex::new("...")` | **`0`** | 阻断合入；提取至静态惰性正则缓存 |
 | **`invalid_interop_annotations`** | `// INTEROP_EXTERNAL:` 理由不足 12 字符或使用 `temp`/`todo`/`hack` 敷衍 | **`0`** | 阻断合入；补充明确上游厂商格式说明 |
-| **`architecture_isolation_violations`** | Crate 依赖/纯洁度越界（`ProdSourcePurity`、`maint-core`/`maint-data`/`maint-governance`/`maintd-user`/`maintd-sys`）、未消耗 `GovernancePermit` 或壳进程拉起 | **`0`** | 阻断 `cargo test`、`compat gate` 与 CI |
+| **`architecture_isolation_violations`** | Crate 依赖/纯洁度越界（`ProdSourcePurity`、`OsBoundaryPurity`、分层 Crate DAG、`maintd-user`/`maintd-sys` 特性隔离）、未消耗 `GovernancePermit` 或壳进程拉起 | **`0`** | 阻断 `cargo test`、`compat gate` 与 CI |
+| **`module_size_and_repo_hygiene`** | `ModuleSizeGate`（受管目录单文件 `<= 450` 行、零无条件 `#[allow(dead_code)]`）、`KANI_HARNESS_UNWIND_MISSING`、`KANI_SHARD_UNREGISTERED`、`DEAD_CONFIG_GLOB`、`VAGUE_MODULE_OR_FILE`、`NON_RUST_ASSET_IN_SRC` | **`0`** | 阻断 `compat gate`、`compat diff` 与 CI |
 | **`registered_migrator_hits` & `expired_entries`** | 活跃迁移桥接、`TTL > 3`、悬空路径或到期/空壳条目 | **`0`** | 禁止发版，强制物理移除 |
 
 ---
