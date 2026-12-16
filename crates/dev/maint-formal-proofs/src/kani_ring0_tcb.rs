@@ -310,25 +310,47 @@ fn stub_policy_verify_seal(desc: &StaticPolicyDescV2) -> Result<(), KernelErrorC
     Ok(())
 }
 
-fn fixed_prefix(raw: &str) -> Option<StaticUriPrefixV2> {
-    let canonical = CanonicalUriV2::from_raw(raw).ok()?;
-    StaticUriPrefixV2::from_canonical(&canonical).ok()
+fn stub_prefix_validate(p: &StaticUriPrefixV2) -> Result<(), KernelErrorCode> {
+    let len = usize::from(p.len);
+    if len == 0 || len > 64 {
+        return Err(KernelErrorCode::InvalidUri);
+    }
+    Ok(())
 }
 
-fn fixed_policy() -> Option<PolicyState> {
+const fn const_prefix(raw: &[u8]) -> StaticUriPrefixV2 {
+    let mut bytes = [0u8; 64];
+    let mut i = 0;
+    while i < raw.len() {
+        bytes[i] = raw[i];
+        i += 1;
+    }
+    StaticUriPrefixV2 {
+        len: raw.len() as u16,
+        bytes,
+    }
+}
+
+const P_SYS: StaticUriPrefixV2 = const_prefix(b"vfs://sys");
+const P_SYS_SUB: StaticUriPrefixV2 = const_prefix(b"vfs://sys/x");
+const P_W: StaticUriPrefixV2 = const_prefix(b"vfs://w");
+const P_W_S: StaticUriPrefixV2 = const_prefix(b"vfs://w/s");
+const P_SCHEME: StaticUriPrefixV2 = const_prefix(b"vfs://");
+
+const fn fixed_policy_desc() -> StaticPolicyDescV2 {
     let mut desc = StaticPolicyDescV2::zeroed();
     desc.enforce_zero_pty = 1;
     desc.fail_closed_ledger = 1;
     desc.default_permit_ttl_secs = 30;
     desc.max_delegation_depth = 2;
     desc.max_budget_depth = 2;
-    let id = b"p0";
-    desc.profile_id[..id.len()].copy_from_slice(id);
-    desc.profile_id_len = id.len() as u16;
+    desc.profile_id[0] = b'p';
+    desc.profile_id[1] = b'0';
+    desc.profile_id_len = 2;
     desc.protected_count = 1;
-    desc.protected_uri_prefixes[0] = fixed_prefix("vfs://sys")?;
+    desc.protected_uri_prefixes[0] = P_SYS;
     desc.allowed_count = 1;
-    desc.allowed_mutation_prefixes[0] = fixed_prefix("vfs://w")?;
+    desc.allowed_mutation_prefixes[0] = P_W;
     desc.ceiling_count = 1;
     desc.ceilings[0] = PrincipalCeilingV2 {
         kind: RING0_PRINCIPAL_AI_AGENT_MCP,
@@ -343,15 +365,17 @@ fn fixed_policy() -> Option<PolicyState> {
     };
     desc.binding_count = 1;
     desc.bindings[0] = StaticNamespaceBindingV2 {
-        mount_prefix: fixed_prefix("vfs://w")?,
-        provider_scheme: fixed_prefix("vfs://")?,
-        target_root: fixed_prefix("vfs://w")?,
+        mount_prefix: P_W,
+        provider_scheme: P_SCHEME,
+        target_root: P_W,
         read_only: 0,
         flags: 0,
         reserved: 0,
     };
-    PolicyState::from_desc(desc, 1).ok()
+    desc
 }
+
+const FIXED_POLICY_DESC: StaticPolicyDescV2 = fixed_policy_desc();
 
 #[kani::proof]
 #[kani::unwind(4)]
@@ -477,11 +501,12 @@ fn kani_cspace_clunk_generation_aba_retirement_u32_max() {
 
 #[kani::proof]
 #[kani::unwind(16)]
+#[kani::stub(
+    maint_ring0_abi::policy::StaticUriPrefixV2::validate,
+    stub_prefix_validate
+)]
 fn kani_namespace_rfork_attenuation_v2() {
-    let Some(prefix) = fixed_prefix("vfs://w") else {
-        return;
-    };
-    let Ok(target) = CanonicalUriV2::from_raw("vfs://w/s/a") else {
+    let Ok(target) = CanonicalUriV2::from_canonical_bytes(b"vfs://w/s/a") else {
         return;
     };
     let read = kani::any::<bool>();
@@ -494,7 +519,7 @@ fn kani_namespace_rfork_attenuation_v2() {
         root_perms |= NS_PERM_WRITE;
     }
     let mut ns: NamespaceTable<2> = NamespaceTable::new(1, 1);
-    if ns.bind(&prefix, 10, 5, 1, 1, root_perms).is_err() {
+    if ns.bind(&P_W, 10, 5, 1, 1, root_perms).is_err() {
         return;
     }
     let mask_read = kani::any::<bool>();
@@ -641,6 +666,10 @@ fn kani_approval_state_machine_binding_v2() {
 #[kani::proof]
 #[kani::unwind(16)]
 #[kani::stub(
+    maint_ring0_abi::policy::StaticUriPrefixV2::validate,
+    stub_prefix_validate
+)]
+#[kani::stub(
     maint_ring0_abi::policy_desc::StaticPolicyDescV2::compute_policy_sha256,
     stub_policy_sha256
 )]
@@ -654,10 +683,10 @@ fn kani_approval_state_machine_binding_v2() {
 )]
 #[kani::stub(maint_ring0_abi::crypto::domain_hash, stub_domain_hash)]
 fn kani_permit_linear_consume_epoch_v2() {
-    let Some(policy) = fixed_policy() else {
+    let Ok(policy) = PolicyState::from_desc(FIXED_POLICY_DESC, 1) else {
         return;
     };
-    let Ok(uri) = CanonicalUriV2::from_raw("vfs://w/a") else {
+    let Ok(uri) = CanonicalUriV2::from_canonical_bytes(b"vfs://w/a") else {
         return;
     };
     let dry_run: bool = kani::any();
@@ -739,6 +768,10 @@ fn kani_permit_linear_consume_epoch_v2() {
 #[kani::proof]
 #[kani::unwind(16)]
 #[kani::stub(
+    maint_ring0_abi::policy::StaticUriPrefixV2::validate,
+    stub_prefix_validate
+)]
+#[kani::stub(
     maint_ring0_abi::policy_desc::StaticPolicyDescV2::compute_policy_sha256,
     stub_policy_sha256
 )]
@@ -751,11 +784,10 @@ fn kani_permit_linear_consume_epoch_v2() {
     stub_policy_verify_seal
 )]
 fn kani_policy_anti_downgrade_partial_order_v2() {
-    let Some(state) = fixed_policy() else {
+    let Ok(state) = PolicyState::from_desc(FIXED_POLICY_DESC, 1) else {
         return;
     };
-    let baseline = *state.desc();
-    let mut candidate = baseline;
+    let mut candidate = FIXED_POLICY_DESC;
     let ttl: u32 = kani::any();
     candidate.default_permit_ttl_secs = ttl;
     candidate.seal();
@@ -764,7 +796,7 @@ fn kani_policy_anti_downgrade_partial_order_v2() {
             check_anti_downgrade(&state, &candidate),
             Err(KernelErrorCode::InvalidPolicy)
         );
-    } else if ttl > baseline.default_permit_ttl_secs {
+    } else if ttl > FIXED_POLICY_DESC.default_permit_ttl_secs {
         assert_eq!(
             check_anti_downgrade(&state, &candidate),
             Err(KernelErrorCode::PolicyDowngradeDenied)
@@ -773,11 +805,8 @@ fn kani_policy_anti_downgrade_partial_order_v2() {
         assert!(check_anti_downgrade(&state, &candidate).is_ok());
     }
     // Narrowing a protected prefix is always a downgrade.
-    let Some(narrower) = fixed_prefix("vfs://sys/x") else {
-        return;
-    };
-    let mut dropped = baseline;
-    dropped.protected_uri_prefixes[0] = narrower;
+    let mut dropped = FIXED_POLICY_DESC;
+    dropped.protected_uri_prefixes[0] = P_SYS_SUB;
     dropped.seal();
     assert_eq!(
         check_anti_downgrade(&state, &dropped),
@@ -837,20 +866,18 @@ fn kani_approval_reclamation_never_evicts_pending_v2() {
 
 #[kani::proof]
 #[kani::unwind(16)]
+#[kani::stub(
+    maint_ring0_abi::policy::StaticUriPrefixV2::validate,
+    stub_prefix_validate
+)]
 fn kani_namespace_rfork_deny_shadow_no_escalation_v2() {
-    let Some(parent_p) = fixed_prefix("vfs://w") else {
-        return;
-    };
-    let Some(secret_p) = fixed_prefix("vfs://w/s") else {
-        return;
-    };
-    let Ok(secret_file) = CanonicalUriV2::from_raw("vfs://w/s/k") else {
+    let Ok(secret_file) = CanonicalUriV2::from_canonical_bytes(b"vfs://w/s/k") else {
         return;
     };
     let mut ns: NamespaceTable<2> = NamespaceTable::new(1, 1);
     if ns
         .bind(
-            &parent_p,
+            &P_W,
             10,
             5,
             1,
@@ -859,7 +886,7 @@ fn kani_namespace_rfork_deny_shadow_no_escalation_v2() {
         )
         .is_err()
         || ns
-            .bind(&secret_p, 10, 6, 1, 1, NS_PERM_READ | NS_PERM_CONFIGURE)
+            .bind(&P_W_S, 10, 6, 1, 1, NS_PERM_READ | NS_PERM_CONFIGURE)
             .is_err()
     {
         return;
