@@ -124,15 +124,15 @@ impl GovernanceKernelProfileV1 {
                     },
                 ],
                 protected_uri_prefixes: vec![
-                    "kern://boot".to_owned(),
-                    "kern://cap".to_owned(),
-                    "vfs://system".to_owned(),
-                    "vfs://credentials".to_owned(),
+                    "kern.vfs://boot".to_owned(),
+                    "kern.gov://cap".to_owned(),
+                    "kern.vfs://system".to_owned(),
+                    "kern.vfs://credentials".to_owned(),
                     "maint://home/config".to_owned(),
                 ],
                 allowed_mutation_uri_prefixes: vec![
-                    "vfs://workspace".to_owned(),
-                    "vfs://cache".to_owned(),
+                    "kern.vfs://workspace".to_owned(),
+                    "kern.vfs://cache".to_owned(),
                     "maint://quarantine".to_owned(),
                 ],
                 namespace_bindings: vec![
@@ -142,7 +142,7 @@ impl GovernanceKernelProfileV1 {
                         read_only: true,
                     },
                     NamespacePolicyRuleV1 {
-                        mount_prefix: "vfs://workspace".to_owned(),
+                        mount_prefix: "kern.vfs://workspace".to_owned(),
                         provider_domain: "kern.vfs".to_owned(),
                         read_only: false,
                     },
@@ -163,16 +163,16 @@ impl GovernanceKernelProfileV1 {
                     allow_subprocesses: false,
                 }],
                 protected_uri_prefixes: vec![
-                    "kern://".to_owned(),
-                    "vfs://system".to_owned(),
-                    "vfs://credentials".to_owned(),
+                    "kern.gov://".to_owned(),
+                    "kern.vfs://system".to_owned(),
+                    "kern.vfs://credentials".to_owned(),
                 ],
                 allowed_mutation_uri_prefixes: vec![
-                    "vfs://workspace".to_owned(),
-                    "vfs://tmp".to_owned(),
+                    "kern.vfs://workspace".to_owned(),
+                    "kern.vfs://tmp".to_owned(),
                 ],
                 namespace_bindings: vec![NamespacePolicyRuleV1 {
-                    mount_prefix: "vfs://workspace".to_owned(),
+                    mount_prefix: "kern.vfs://workspace".to_owned(),
                     provider_domain: "kern.vfs".to_owned(),
                     read_only: false,
                 }],
@@ -205,14 +205,14 @@ impl GovernanceKernelProfileV1 {
                     },
                 ],
                 protected_uri_prefixes: vec![
-                    "kern://boot".to_owned(),
-                    "vfs://system".to_owned(),
-                    "vfs://etc".to_owned(),
-                    "vfs://credentials".to_owned(),
+                    "kern.vfs://boot".to_owned(),
+                    "kern.vfs://system".to_owned(),
+                    "kern.vfs://etc".to_owned(),
+                    "kern.vfs://credentials".to_owned(),
                 ],
                 allowed_mutation_uri_prefixes: vec![
-                    "vfs://cache".to_owned(),
-                    "vfs://var/tmp".to_owned(),
+                    "kern.vfs://cache".to_owned(),
+                    "kern.vfs://var/tmp".to_owned(),
                     "maint://quarantine".to_owned(),
                 ],
                 namespace_bindings: Vec::new(),
@@ -241,8 +241,8 @@ impl GovernanceKernelProfileV1 {
                     },
                 ],
                 protected_uri_prefixes: vec![
-                    "kern://boot".to_owned(),
-                    "kern://cap".to_owned(),
+                    "kern.vfs://boot".to_owned(),
+                    "kern.gov://cap".to_owned(),
                     "kern://mm".to_owned(),
                     "kern://iommu".to_owned(),
                 ],
@@ -251,6 +251,11 @@ impl GovernanceKernelProfileV1 {
                     "kern.gov://policy/ctl".to_owned(),
                 ],
                 namespace_bindings: vec![
+                    NamespacePolicyRuleV1 {
+                        mount_prefix: "kern.gov://policy/ctl".to_owned(),
+                        provider_domain: "kern.gov".to_owned(),
+                        read_only: false,
+                    },
                     NamespacePolicyRuleV1 {
                         mount_prefix: "kern.gov://policy".to_owned(),
                         provider_domain: "kern.gov".to_owned(),
@@ -335,6 +340,10 @@ impl CompiledGovernancePolicy {
 impl KernelPolicyPort for CompiledGovernancePolicy {
     fn policy_fingerprint(&self) -> String {
         self.policy_sha256.clone()
+    }
+
+    fn policy_epoch(&self) -> u64 {
+        self.policy_epoch
     }
 
     fn require_mutation_safelist(&self) -> Result<(), KernelPolicyDenial> {
@@ -444,13 +453,48 @@ impl GovernancePolicyCompiler {
             });
         }
 
+        if !profile.enforce_zero_pty {
+            errors.push(GovernanceCompileViolation {
+                error_code: GovernanceErrorCode::ZeroPtySubprocessDenied,
+                severity: "ERROR".to_owned(),
+                pointer: "/enforceZeroPty".to_owned(),
+                message: "governance kernel forbids disabling enforceZeroPty".to_owned(),
+                remediation: "Set `enforceZeroPty` to `true`.".to_owned(),
+            });
+        }
+
+        if profile.principal_ceilings.is_empty() {
+            errors.push(GovernanceCompileViolation {
+                error_code: GovernanceErrorCode::TierDenied,
+                severity: "ERROR".to_owned(),
+                pointer: "/principalCeilings".to_owned(),
+                message: "principalCeilings must declare at least the AiAgentMcp ceiling"
+                    .to_owned(),
+                remediation: "Provide explicit per-principal ceilings; missing kinds fail closed."
+                    .to_owned(),
+            });
+        } else if !profile
+            .principal_ceilings
+            .iter()
+            .any(|rule| rule.kind == PrincipalKind::AiAgentMcp)
+        {
+            errors.push(GovernanceCompileViolation {
+                error_code: GovernanceErrorCode::TierDenied,
+                severity: "ERROR".to_owned(),
+                pointer: "/principalCeilings".to_owned(),
+                message: "principalCeilings must include an explicit AiAgentMcp ceiling".to_owned(),
+                remediation: "Add an `ai_agent_mcp` PrincipalCeilingRuleV1 (never fall back to self-reported values)."
+                    .to_owned(),
+            });
+        }
+
         if profile.protected_uri_prefixes.is_empty() {
             errors.push(GovernanceCompileViolation {
                 error_code: GovernanceErrorCode::SafelistMissing,
                 severity: "ERROR".to_owned(),
                 pointer: "/protectedUriPrefixes".to_owned(),
                 message: "protectedUriPrefixes must contain at least one protected root".to_owned(),
-                remediation: "Declare protected URI prefixes (e.g. `kern://boot`, `vfs://system`)."
+                remediation: "Declare protected URI prefixes (e.g. `kern.vfs://boot`, `kern.gov://cap`, `kern.ns://`)."
                     .to_owned(),
             });
         }
@@ -647,4 +691,187 @@ pub fn compute_profile_fingerprint(profile: &GovernanceKernelProfileV1) -> Strin
         let _ = write!(out, "{b:02x}");
     }
     out
+}
+
+/// Result of the pure strict-monotonic anti-downgrade check for policy submissions (D4=B).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PolicyChangeVerdict {
+    /// Candidate is tighter on at least one security-relevant dimension and never looser.
+    Tightened,
+    /// Candidate is semantically identical to the active profile.
+    Equal,
+}
+
+fn downgrade_violation(pointer: &str, message: String) -> GovernanceCompileViolation {
+    GovernanceCompileViolation {
+        error_code: GovernanceErrorCode::PolicyDowngradeDenied,
+        severity: "ERROR".to_owned(),
+        pointer: pointer.to_owned(),
+        message,
+        remediation: "Only monotonically tightening policy changes are accepted from AI agents."
+            .to_owned(),
+    }
+}
+
+fn prefix_covers(parent: &str, child: &str) -> bool {
+    if parent.is_empty() || child.is_empty() {
+        return false;
+    }
+    if parent == child {
+        return true;
+    }
+    let Some(rest) = child.strip_prefix(parent) else {
+        return false;
+    };
+    if parent.ends_with('/') || parent.ends_with(':') {
+        !rest.is_empty()
+    } else {
+        rest.starts_with('/')
+    }
+}
+
+/// Pure anti-downgrade partial-order check: `candidate` must never relax any
+/// security-relevant field of `active` (Zero-PTY, ledger, TTL, delegation depth,
+/// protected/mutation URI sets, principal ceilings, writable namespace bindings).
+pub fn check_anti_downgrade(
+    active: &CompiledGovernancePolicy,
+    candidate: &GovernanceKernelProfileV1,
+) -> Result<PolicyChangeVerdict, Vec<GovernanceCompileViolation>> {
+    let mut violations: Vec<GovernanceCompileViolation> = Vec::new();
+    if let Err(mut compile_errors) =
+        GovernancePolicyCompiler::compile(candidate, active.policy_epoch.saturating_add(1))
+    {
+        violations.append(&mut compile_errors);
+    }
+    if candidate.default_permit_ttl_secs > active.profile.default_permit_ttl_secs {
+        violations.push(downgrade_violation(
+            "/defaultPermitTtlSecs",
+            format!(
+                "candidate TTL {} exceeds active TTL {}",
+                candidate.default_permit_ttl_secs, active.profile.default_permit_ttl_secs
+            ),
+        ));
+    }
+    if candidate.max_delegation_depth > active.profile.max_delegation_depth {
+        violations.push(downgrade_violation(
+            "/maxDelegationDepth",
+            format!(
+                "candidate delegation depth {} exceeds active {}",
+                candidate.max_delegation_depth, active.profile.max_delegation_depth
+            ),
+        ));
+    }
+    for active_prefix in &active.profile.protected_uri_prefixes {
+        if !candidate
+            .protected_uri_prefixes
+            .iter()
+            .any(|c| prefix_covers(c, active_prefix))
+        {
+            violations.push(downgrade_violation(
+                "/protectedUriPrefixes",
+                format!("candidate removed or narrowed protected prefix `{active_prefix}`"),
+            ));
+        }
+    }
+    for candidate_prefix in &candidate.allowed_mutation_uri_prefixes {
+        if !active
+            .profile
+            .allowed_mutation_uri_prefixes
+            .iter()
+            .any(|a| prefix_covers(a, candidate_prefix))
+        {
+            violations.push(downgrade_violation(
+                "/allowedMutationUriPrefixes",
+                format!("candidate widens mutation prefix `{candidate_prefix}`"),
+            ));
+        }
+    }
+    for active_rule in &active.profile.principal_ceilings {
+        let Some(candidate_rule) = candidate
+            .principal_ceilings
+            .iter()
+            .find(|rule| rule.kind == active_rule.kind)
+        else {
+            violations.push(downgrade_violation(
+                "/principalCeilings",
+                format!(
+                    "candidate dropped ceiling for `{}` (missing kinds fail closed)",
+                    principal_kind_tag(active_rule.kind)
+                ),
+            ));
+            continue;
+        };
+        let pointer = format!(
+            "/principalCeilings/{}",
+            principal_kind_tag(active_rule.kind)
+        );
+        if candidate_rule.max_tier > active_rule.max_tier {
+            violations.push(downgrade_violation(
+                &pointer,
+                format!(
+                    "candidate maxTier {:?} exceeds active {:?}",
+                    candidate_rule.max_tier, active_rule.max_tier
+                ),
+            ));
+        }
+        if !candidate_rule
+            .max_budget
+            .is_subsumed_by(&active_rule.max_budget)
+        {
+            violations.push(downgrade_violation(
+                &format!("{pointer}/maxBudget"),
+                "candidate budget ceiling exceeds active ceiling".to_owned(),
+            ));
+        }
+        if active_rule.require_elicitation_for_t2 && !candidate_rule.require_elicitation_for_t2 {
+            violations.push(downgrade_violation(
+                &format!("{pointer}/requireElicitationForT2"),
+                "candidate disables required T2 elicitation".to_owned(),
+            ));
+        }
+        if candidate_rule.allow_subprocesses && !active_rule.allow_subprocesses {
+            violations.push(downgrade_violation(
+                &format!("{pointer}/allowSubprocesses"),
+                "candidate enables subprocesses for a zero-PTY ceiling".to_owned(),
+            ));
+        }
+    }
+    for candidate_binding in &candidate.namespace_bindings {
+        if candidate_binding.read_only {
+            continue;
+        }
+        let covered = active
+            .profile
+            .namespace_bindings
+            .iter()
+            .any(|active_binding| {
+                !active_binding.read_only
+                    && active_binding.provider_domain == candidate_binding.provider_domain
+                    && prefix_covers(
+                        &active_binding.mount_prefix,
+                        &candidate_binding.mount_prefix,
+                    )
+            });
+        if !covered {
+            violations.push(downgrade_violation(
+                "/namespaceBindings",
+                format!(
+                    "candidate makes `{}` writable outside active writable mounts",
+                    candidate_binding.mount_prefix
+                ),
+            ));
+        }
+    }
+    if !violations.is_empty() {
+        return Err(violations);
+    }
+    let mut active_projection = active.profile.clone();
+    active_projection.profile_id.clear();
+    let mut candidate_projection = candidate.clone();
+    candidate_projection.profile_id.clear();
+    if active_projection == candidate_projection {
+        Ok(PolicyChangeVerdict::Equal)
+    } else {
+        Ok(PolicyChangeVerdict::Tightened)
+    }
 }

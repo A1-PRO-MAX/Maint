@@ -542,7 +542,7 @@ struct HostRollingLedgerAdapter<'a> {
 
 impl maint_governance_core::GovernanceLedgerPort for HostRollingLedgerAdapter<'_> {
     fn append_receipt(
-        &self,
+        &mut self,
         mut receipt: maint_governance_core::KernelDecisionReceipt,
     ) -> std::result::Result<
         maint_governance_core::KernelDecisionReceipt,
@@ -688,7 +688,7 @@ impl GovernanceKernel {
             .map(|p| p.to_string_lossy().into_owned())
             .collect();
         let core_policy = HostPolicyKernelAdapter { inner: policy };
-        let core_ledger = HostRollingLedgerAdapter {
+        let mut core_ledger = HostRollingLedgerAdapter {
             ledger_path,
             ts_utc: &ts_utc,
         };
@@ -729,17 +729,19 @@ impl GovernanceKernel {
             allow_empty_targets: !req.requires_delete_tree_guard || req.target_paths.is_empty(),
             cap_binding: None,
             permit_ttl_secs: Some(maint_core::config::catalog::DEFAULT_GOVERNANCE_PERMIT_TTL_SEC),
+            domain_id: 0,
+            manifest_id: 0,
         };
         let kernel_permit = maint_governance_core::KernelGovernancePdp::authorize(
             &core_policy,
-            &core_ledger,
+            &mut core_ledger,
             &core_clock,
             &core_req,
             &core_meta,
         )
         .map_err(kernel_error_to_maint_error)?;
 
-        Ok(GovernancePermit {
+        let host_permit = GovernancePermit {
             decision_id: kernel_permit.decision_id().to_owned(),
             op_id: kernel_permit.op_id().to_owned(),
             trace_id,
@@ -757,7 +759,9 @@ impl GovernanceKernel {
             precondition_etag: meta.precondition_etag.map(str::to_owned),
             idempotency_key: meta.idempotency_key.map(str::to_owned),
             _sealed: (),
-        })
+        };
+        kernel_permit.hand_off_to_host_adapter();
+        Ok(host_permit)
     }
 
     /// Authorize a mutating operation under an active [`ExecutionContext`], appending a

@@ -25,12 +25,13 @@ pub use pdp::{
     KernelRequest, MAX_DELEGATION_DEPTH, MemoryGovernanceLedger, MonotonicClockPort,
     NumericKernelPermit, NumericKernelRequest, NumericLedgerPort, NumericOcapMeta,
     NumericReceiptRecord, OcapRequestMeta, PolicyEffect, PrincipalContext, PrincipalKind,
-    StaticClock, canonical_args_sha256, check_mutation_approval_gate,
+    StaticClock, canonical_args_sha256, check_dry_run_plan_gate, check_mutation_approval_gate,
     check_precondition_etag_hash_matches, check_precondition_etag_matches,
-    compute_kernel_receipt_hash, scoped_idempotency_key,
+    compute_kernel_receipt_hash, permit::unconsumed_dropped_count, scoped_idempotency_key,
+    uri_within_prefix,
 };
 pub use profile::{
     CompiledGovernancePolicy, GovernanceCompileViolation, GovernanceKernelProfileV1,
-    GovernancePolicyCompiler, GovernancePresetId, NamespacePolicyRuleV1, PrincipalCeilingRuleV1,
-    compute_profile_fingerprint,
+    GovernancePolicyCompiler, GovernancePresetId, NamespacePolicyRuleV1, PolicyChangeVerdict,
+    PrincipalCeilingRuleV1, check_anti_downgrade, compute_profile_fingerprint,
 };

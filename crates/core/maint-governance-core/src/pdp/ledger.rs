@@ -5,7 +5,6 @@ use alloc::borrow::ToOwned;
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::cell::RefCell;
 use core::fmt::Write as _;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -67,7 +66,7 @@ pub fn compute_kernel_receipt_hash(r: &KernelDecisionReceipt) -> String {
 /// Pluggable fail-closed audit ledger sink (`MemoryGovernanceLedger` in kernels, file-backed in hosts).
 pub trait GovernanceLedgerPort {
     fn append_receipt(
-        &self,
+        &mut self,
         receipt: KernelDecisionReceipt,
     ) -> Result<KernelDecisionReceipt, KernelGovernanceError>;
 }
@@ -88,19 +87,15 @@ pub struct NumericReceiptRecord {
 /// Zero-allocation fail-closed audit sink for binary Ring 0/1 governance decisions.
 pub trait NumericLedgerPort {
     fn append_numeric_receipt(
-        &self,
+        &mut self,
         record: NumericReceiptRecord,
     ) -> Result<[u8; 16], GovernanceErrorCode>;
 }
 
-/// Fixed-stack zero-allocation bounded ring sink implementing [`NumericLedgerPort`].
+/// Fixed-stack zero-allocation bounded ring sink implementing [`NumericLedgerPort`]
+/// with a SHA-256 chained 16-byte head (no interior mutability; `&mut` only).
 #[derive(Debug)]
 pub struct FixedRingNumericLedger<const N: usize> {
-    inner: RefCell<FixedRingNumericInner<N>>,
-}
-
-#[derive(Debug)]
-struct FixedRingNumericInner<const N: usize> {
     ring: [NumericReceiptRecord; N],
     head: usize,
     total_count: u64,
@@ -128,98 +123,69 @@ impl<const N: usize> FixedRingNumericLedger<N> {
             policy_epoch: 0,
         };
         Self {
-            inner: RefCell::new(FixedRingNumericInner {
-                ring: [blank; N],
-                head: 0,
-                total_count: 0,
-                chain_hash: [0u8; 16],
-                fail_writes: false,
-            }),
+            ring: [blank; N],
+            head: 0,
+            total_count: 0,
+            chain_hash: [0u8; 16],
+            fail_writes: false,
         }
     }
 
-    pub fn set_fail_writes(&self, fail: bool) {
-        self.inner.borrow_mut().fail_writes = fail;
+    pub fn set_fail_writes(&mut self, fail: bool) {
+        self.fail_writes = fail;
     }
 
     #[must_use]
-    pub fn total_count(&self) -> u64 {
-        self.inner.borrow().total_count
+    pub const fn total_count(&self) -> u64 {
+        self.total_count
     }
 }
 
 impl<const N: usize> NumericLedgerPort for FixedRingNumericLedger<N> {
     fn append_numeric_receipt(
-        &self,
+        &mut self,
         record: NumericReceiptRecord,
     ) -> Result<[u8; 16], GovernanceErrorCode> {
-        let mut st = self.inner.borrow_mut();
-        if st.fail_writes {
+        if self.fail_writes {
             return Err(GovernanceErrorCode::LedgerFailClosed);
         }
-        // Lightweight non-allocating FNV-1a/mix chain over previous 16-byte head + record fields.
-        let mut h0 = u64::from_le_bytes([
-            st.chain_hash[0],
-            st.chain_hash[1],
-            st.chain_hash[2],
-            st.chain_hash[3],
-            st.chain_hash[4],
-            st.chain_hash[5],
-            st.chain_hash[6],
-            st.chain_hash[7],
-        ]) ^ record.seq
-            ^ record.policy_epoch;
-        let mut h1 = u64::from_le_bytes([
-            st.chain_hash[8],
-            st.chain_hash[9],
-            st.chain_hash[10],
-            st.chain_hash[11],
-            st.chain_hash[12],
-            st.chain_hash[13],
-            st.chain_hash[14],
-            st.chain_hash[15],
-        ]) ^ record.principal_id_hash
-            ^ record.target_uri_hash;
-        h0 = h0
-            .wrapping_mul(0x9E37_79B9_7F4A_7C15)
-            .wrapping_add(u64::from(record.op_code));
-        h1 = h1
-            .wrapping_mul(0xBF58_476D_1CE4_E5B9)
-            .wrapping_add(u64::from(record.error_code.as_u16()));
-        let b0 = h0.to_le_bytes();
-        let b1 = h1.to_le_bytes();
+        let mut hasher = Sha256::new();
+        hasher.update(b"MGNR1");
+        hasher.update(self.chain_hash);
+        hasher.update(record.seq.to_le_bytes());
+        hasher.update(record.epoch_secs.to_le_bytes());
+        hasher.update(record.domain_id.to_le_bytes());
+        hasher.update(record.op_code.to_le_bytes());
+        hasher.update(record.error_code.as_u16().to_le_bytes());
+        hasher.update(record.principal_id_hash.to_le_bytes());
+        hasher.update(record.target_uri_hash.to_le_bytes());
+        hasher.update(record.policy_epoch.to_le_bytes());
+        let digest = hasher.finalize();
         let mut next = [0u8; 16];
-        next[..8].copy_from_slice(&b0);
-        next[8..16].copy_from_slice(&b1);
-        st.chain_hash = next;
+        next.copy_from_slice(&digest[..16]);
+        self.chain_hash = next;
         if N > 0 {
-            let idx = st.head;
-            st.ring[idx] = record;
-            st.head = (idx + 1) % N;
+            let idx = self.head % N;
+            self.ring[idx] = record;
+            self.head = (idx + 1) % N;
         }
-        st.total_count = st.total_count.saturating_add(1);
+        self.total_count = self.total_count.saturating_add(1);
         Ok(next)
     }
 }
-
 /// Default bounded ring capacity for [`MemoryGovernanceLedger`] preventing Ring 0/1 OOM.
 pub const DEFAULT_MEMORY_LEDGER_CAPACITY: usize = 1024;
 
+/// Pure-memory `#![no_std]` + `alloc` bounded hash-chained governance ledger with constant-memory
+/// incremental RFC 6962 Merkle roots (owned state; `&mut` on append, no `RefCell`).
 #[derive(Debug)]
-struct MemoryLedgerInner {
+pub struct MemoryGovernanceLedger {
     rows: VecDeque<KernelDecisionReceipt>,
     max_rows: usize,
     head_hash: String,
     merkle_acc: IncrementalMerkleAcc,
     total_appended: usize,
     fail_writes: bool,
-}
-
-/// Pure-memory `#![no_std]` + `alloc` bounded hash-chained governance ledger with constant-memory
-/// incremental RFC 6962 Merkle roots.
-#[derive(Debug)]
-pub struct MemoryGovernanceLedger {
-    inner: RefCell<MemoryLedgerInner>,
 }
 
 impl Default for MemoryGovernanceLedger {
@@ -238,40 +204,37 @@ impl MemoryGovernanceLedger {
     pub const fn with_capacity(max_rows: usize) -> Self {
         let cap = if max_rows == 0 { 1 } else { max_rows };
         Self {
-            inner: RefCell::new(MemoryLedgerInner {
-                rows: VecDeque::new(),
-                max_rows: cap,
-                head_hash: String::new(),
-                merkle_acc: IncrementalMerkleAcc::new(),
-                total_appended: 0,
-                fail_writes: false,
-            }),
+            rows: VecDeque::new(),
+            max_rows: cap,
+            head_hash: String::new(),
+            merkle_acc: IncrementalMerkleAcc::new(),
+            total_appended: 0,
+            fail_writes: false,
         }
     }
 
-    pub fn set_fail_writes(&self, fail: bool) {
-        self.inner.borrow_mut().fail_writes = fail;
+    pub fn set_fail_writes(&mut self, fail: bool) {
+        self.fail_writes = fail;
     }
 
     #[must_use]
-    pub fn total_appended(&self) -> usize {
-        self.inner.borrow().total_appended
+    pub const fn total_appended(&self) -> usize {
+        self.total_appended
     }
 
     #[must_use]
     pub fn snapshot(&self) -> Vec<KernelDecisionReceipt> {
-        self.inner.borrow().rows.iter().cloned().collect()
+        self.rows.iter().cloned().collect()
     }
 
     #[must_use]
     pub fn verify_chain(&self) -> bool {
-        let inner = self.inner.borrow();
-        let mut expected_prev: Option<&str> = if inner.total_appended == inner.rows.len() {
+        let mut expected_prev: Option<&str> = if self.total_appended == self.rows.len() {
             Some(GENESIS_HASH)
         } else {
             None
         };
-        for r in &inner.rows {
+        for r in &self.rows {
             if let Some(exp) = expected_prev
                 && r.prev_hash != exp
             {
@@ -287,9 +250,7 @@ impl MemoryGovernanceLedger {
 
     #[must_use]
     pub fn leaf_hashes(&self) -> Vec<Hash32> {
-        self.inner
-            .borrow()
-            .rows
+        self.rows
             .iter()
             .map(|r| hash_leaf(r.receipt_hash.as_bytes()))
             .collect()
@@ -297,11 +258,10 @@ impl MemoryGovernanceLedger {
 
     #[must_use]
     pub fn merkle_head(&self, ts_utc: &str) -> MerkleTreeHead {
-        let inner = self.inner.borrow();
-        let root = inner.merkle_acc.root();
+        let root = self.merkle_acc.root();
         MerkleTreeHead {
             schema: 1,
-            tree_size: inner.total_appended,
+            tree_size: self.total_appended,
             root_hex: hash32_to_hex(&root),
             ts_utc: ts_utc.to_owned(),
         }
@@ -310,34 +270,31 @@ impl MemoryGovernanceLedger {
 
 impl GovernanceLedgerPort for MemoryGovernanceLedger {
     fn append_receipt(
-        &self,
+        &mut self,
         mut receipt: KernelDecisionReceipt,
     ) -> Result<KernelDecisionReceipt, KernelGovernanceError> {
-        let mut inner = self.inner.borrow_mut();
-        if inner.fail_writes {
+        if self.fail_writes {
             return Err(KernelGovernanceError::LedgerWriteFailed(
                 "memory governance ledger fault injected".to_owned(),
             ));
         }
-        receipt.prev_hash = if inner.head_hash.is_empty() {
+        receipt.prev_hash = if self.head_hash.is_empty() {
             GENESIS_HASH.to_owned()
         } else {
-            inner.head_hash.clone()
+            self.head_hash.clone()
         };
         receipt.receipt_hash = compute_kernel_receipt_hash(&receipt);
-        inner.head_hash.clone_from(&receipt.receipt_hash);
-        inner
-            .merkle_acc
+        self.head_hash.clone_from(&receipt.receipt_hash);
+        self.merkle_acc
             .push_leaf_hash(hash_leaf(receipt.receipt_hash.as_bytes()));
-        inner.total_appended = inner.total_appended.saturating_add(1);
-        while inner.rows.len() >= inner.max_rows {
-            let _ = inner.rows.pop_front();
+        self.total_appended = self.total_appended.saturating_add(1);
+        while self.rows.len() >= self.max_rows {
+            let _ = self.rows.pop_front();
         }
-        inner.rows.push_back(receipt.clone());
+        self.rows.push_back(receipt.clone());
         Ok(receipt)
     }
 }
-
 /// Receipt proving a linear [`super::KernelPermit`] was consumed once for its authorized action.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -364,7 +321,10 @@ pub enum IdempotencyLookup {
 #[derive(Debug, Clone)]
 pub struct IdempotencyLedger {
     max_entries: usize,
+    max_per_session: usize,
     order: VecDeque<String>,
+    session_of_key: BTreeMap<String, String>,
+    session_counts: BTreeMap<String, usize>,
     entries: BTreeMap<String, (String, KernelConsumedReceipt)>,
 }
 
@@ -378,11 +338,27 @@ impl IdempotencyLedger {
     #[must_use]
     pub fn with_capacity(max_entries: usize) -> Self {
         let cap = max_entries.clamp(16, 65_536);
+        let max_per_session = (cap / 4).clamp(16, 4096);
+        Self::with_quotas(cap, max_per_session)
+    }
+
+    #[must_use]
+    pub fn with_quotas(max_entries: usize, max_per_session: usize) -> Self {
+        let cap = max_entries.clamp(16, 65_536);
+        let per_session = max_per_session.clamp(1, cap);
         Self {
             max_entries: cap,
+            max_per_session: per_session,
             order: VecDeque::with_capacity(cap.min(1024)),
+            session_of_key: BTreeMap::new(),
+            session_counts: BTreeMap::new(),
             entries: BTreeMap::new(),
         }
+    }
+
+    #[must_use]
+    pub const fn max_per_session(&self) -> usize {
+        self.max_per_session
     }
 
     #[must_use]
@@ -399,15 +375,50 @@ impl IdempotencyLedger {
         }
     }
 
-    pub fn record(&mut self, key: String, args_sha256: String, receipt: KernelConsumedReceipt) {
+    /// Record an idempotency entry enforcing both the global FIFO bound and the
+    /// per-session quota (fail-closed QuotaExceeded; no cross-session eviction pressure).
+    pub fn record_for_session(
+        &mut self,
+        session_id: &str,
+        key: String,
+        args_sha256: String,
+        receipt: KernelConsumedReceipt,
+    ) -> Result<(), GovernanceErrorCode> {
         if !self.entries.contains_key(&key) {
+            let used = self.session_counts.get(session_id).copied().unwrap_or(0);
+            if used >= self.max_per_session {
+                return Err(GovernanceErrorCode::QuotaExceeded);
+            }
             while self.order.len() >= self.max_entries {
                 if let Some(evicted) = self.order.pop_front() {
                     self.entries.remove(&evicted);
+                    if let Some(owner) = self.session_of_key.remove(&evicted)
+                        && let Some(count) = self.session_counts.get_mut(&owner)
+                    {
+                        *count = count.saturating_sub(1);
+                    }
                 }
             }
             self.order.push_back(key.clone());
+            self.session_of_key
+                .insert(key.clone(), session_id.to_owned());
+            *self
+                .session_counts
+                .entry(session_id.to_owned())
+                .or_insert(0) += 1;
         }
         self.entries.insert(key, (args_sha256, receipt));
+        Ok(())
+    }
+
+    /// Record keyed by the receipt's principal_id, enforcing the per-session quota.
+    pub fn record(
+        &mut self,
+        key: String,
+        args_sha256: String,
+        receipt: KernelConsumedReceipt,
+    ) -> Result<(), GovernanceErrorCode> {
+        let session_id = receipt.principal_id.clone();
+        self.record_for_session(&session_id, key, args_sha256, receipt)
     }
 }

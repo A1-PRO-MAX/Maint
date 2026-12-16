@@ -9,7 +9,8 @@ use super::permit::KernelPermit;
 use super::types::{
     ApprovalFlags, BlastRadiusBudget, CapBinding, DEFAULT_KERNEL_PERMIT_TTL_SEC, ExposureTier,
     KernelGovernanceError, KernelPolicyPort, MonotonicClockPort, PolicyEffect, PrincipalContext,
-    PrincipalKind, check_mutation_approval_gate, check_precondition_etag_matches,
+    PrincipalKind, check_dry_run_plan_gate, check_mutation_approval_gate,
+    check_precondition_etag_matches,
 };
 
 /// Authorization request submitted to [`KernelGovernancePdp::authorize`].
@@ -43,6 +44,8 @@ pub struct OcapRequestMeta<'a> {
     pub allow_empty_targets: bool,
     pub cap_binding: Option<CapBinding>,
     pub permit_ttl_secs: Option<i64>,
+    pub domain_id: u32,
+    pub manifest_id: u64,
 }
 
 impl Default for OcapRequestMeta<'_> {
@@ -60,6 +63,8 @@ impl Default for OcapRequestMeta<'_> {
             allow_empty_targets: false,
             cap_binding: None,
             permit_ttl_secs: None,
+            domain_id: 0,
+            manifest_id: 0,
         }
     }
 }
@@ -70,7 +75,7 @@ pub struct KernelGovernancePdp;
 impl KernelGovernancePdp {
     pub fn authorize(
         policy: &dyn KernelPolicyPort,
-        ledger: &dyn GovernanceLedgerPort,
+        ledger: &mut dyn GovernanceLedgerPort,
         clock: &dyn MonotonicClockPort,
         req: &KernelRequest<'_>,
         meta: &OcapRequestMeta<'_>,
@@ -111,7 +116,10 @@ impl KernelGovernancePdp {
             });
         }
 
-        if !check_mutation_approval_gate(req.required_tier, req.req_flags, req.session_flags) {
+        let dry_run = check_dry_run_plan_gate(req.required_tier, req.req_flags, req.session_flags);
+        if !dry_run
+            && !check_mutation_approval_gate(req.required_tier, req.req_flags, req.session_flags)
+        {
             deny(KernelGovernanceError::ApprovalRequired {
                 action: req.action_name.to_owned(),
             });
@@ -180,7 +188,14 @@ impl KernelGovernancePdp {
             return Err(err);
         }
 
-        let _ = ledger.append_receipt(make_receipt("ALLOW", "pdp_authorized".to_owned()))?;
+        let _ = ledger.append_receipt(make_receipt(
+            "ALLOW",
+            if dry_run {
+                "pdp_authorized_plan_only".to_owned()
+            } else {
+                "pdp_authorized".to_owned()
+            },
+        ))?;
 
         let ttl = meta
             .permit_ttl_secs
@@ -193,6 +208,9 @@ impl KernelGovernancePdp {
             action_name: req.action_name.to_owned(),
             tier: req.required_tier,
             policy_sha256,
+            policy_epoch: policy.policy_epoch(),
+            domain_id: meta.domain_id,
+            manifest_id: meta.manifest_id,
             issued_epoch_secs: now,
             expires_at_epoch_secs: now.saturating_add(ttl),
             authorized_uris: req.target_uris.to_vec(),
@@ -201,6 +219,8 @@ impl KernelGovernancePdp {
             args_sha256: meta.args_sha256.map(str::to_owned),
             cap_binding: meta.cap_binding,
             allow_empty_targets: meta.allow_empty_targets,
+            dry_run,
+            consumed: false,
             _sealed: (),
         })
     }

@@ -99,6 +99,16 @@ impl<const CAP: usize> SpscRingCursor<CAP> {
         }
     }
 
+    /// Construct a cursor at explicit raw sequence counters (for wraparound verification).
+    #[must_use]
+    pub const fn from_raw(head: usize, tail: usize) -> Self {
+        let () = Self::ASSERT_POW2;
+        Self {
+            head: CachePadded(AtomicUsize::new(head)),
+            tail: CachePadded(AtomicUsize::new(tail)),
+        }
+    }
+
     #[inline]
     #[must_use]
     pub const fn capacity(&self) -> usize {
@@ -145,6 +155,55 @@ impl<const CAP: usize> SpscRingCursor<CAP> {
             .store(reserved_head.wrapping_add(1), Ordering::Release);
     }
 
+    /// Producer side (Rigtorp shadow tail): checks caller-local `cached_tail` first and
+    /// issues a cross-core `Acquire` load of `tail` only when the cached view appears full.
+    #[inline]
+    #[must_use]
+    pub fn try_reserve_push_cached(&self, cached_tail: &mut usize) -> Option<(usize, usize)> {
+        let h = self.head.0.load(Ordering::Relaxed);
+        if h.wrapping_sub(*cached_tail) >= CAP {
+            let fresh_tail = self.tail.0.load(Ordering::Acquire);
+            *cached_tail = fresh_tail;
+            if h.wrapping_sub(fresh_tail) >= CAP {
+                return None;
+            }
+        }
+        Some((h, h & (CAP - 1)))
+    }
+
+    /// Producer side: reserve up to `max_count` writable slots using shadow tail caching,
+    /// returning `(start_head_seq, granted_count)`.
+    #[inline]
+    #[must_use]
+    pub fn try_reserve_push_batch_cached(
+        &self,
+        cached_tail: &mut usize,
+        max_count: usize,
+    ) -> Option<(usize, usize)> {
+        if max_count == 0 {
+            return None;
+        }
+        let h = self.head.0.load(Ordering::Relaxed);
+        let mut used = h.wrapping_sub(*cached_tail);
+        if used >= CAP {
+            let fresh_tail = self.tail.0.load(Ordering::Acquire);
+            *cached_tail = fresh_tail;
+            used = h.wrapping_sub(fresh_tail);
+            if used >= CAP {
+                return None;
+            }
+        }
+        Some((h, (CAP - used).min(max_count)))
+    }
+
+    /// Producer side: publish `count` completed writes starting at `reserved_head`.
+    #[inline]
+    pub fn commit_push_n(&self, reserved_head: usize, count: usize) {
+        self.head
+            .0
+            .store(reserved_head.wrapping_add(count), Ordering::Release);
+    }
+
     /// Consumer side: reserve the next readable slot `(tail_seq, slot_idx)` or `None` if empty.
     #[inline]
     #[must_use]
@@ -163,6 +222,55 @@ impl<const CAP: usize> SpscRingCursor<CAP> {
         self.tail
             .0
             .store(reserved_tail.wrapping_add(1), Ordering::Release);
+    }
+
+    /// Consumer side (Rigtorp shadow head): checks caller-local `cached_head` first and
+    /// issues a cross-core `Acquire` load of `head` only when the cached view appears empty.
+    #[inline]
+    #[must_use]
+    pub fn try_reserve_pop_cached(&self, cached_head: &mut usize) -> Option<(usize, usize)> {
+        let t = self.tail.0.load(Ordering::Relaxed);
+        if t == *cached_head {
+            let fresh_head = self.head.0.load(Ordering::Acquire);
+            *cached_head = fresh_head;
+            if t == fresh_head {
+                return None;
+            }
+        }
+        Some((t, t & (CAP - 1)))
+    }
+
+    /// Consumer side: reserve up to `max_count` readable slots using shadow head caching,
+    /// returning `(start_tail_seq, granted_count)`.
+    #[inline]
+    #[must_use]
+    pub fn try_reserve_pop_batch_cached(
+        &self,
+        cached_head: &mut usize,
+        max_count: usize,
+    ) -> Option<(usize, usize)> {
+        if max_count == 0 {
+            return None;
+        }
+        let t = self.tail.0.load(Ordering::Relaxed);
+        let mut avail = cached_head.wrapping_sub(t);
+        if avail == 0 {
+            let fresh_head = self.head.0.load(Ordering::Acquire);
+            *cached_head = fresh_head;
+            avail = fresh_head.wrapping_sub(t);
+            if avail == 0 {
+                return None;
+            }
+        }
+        Some((t, avail.min(max_count)))
+    }
+
+    /// Consumer side: release `count` consumed slots starting at `reserved_tail`.
+    #[inline]
+    pub fn commit_pop_n(&self, reserved_tail: usize, count: usize) {
+        self.tail
+            .0
+            .store(reserved_tail.wrapping_add(count), Ordering::Release);
     }
 }
 

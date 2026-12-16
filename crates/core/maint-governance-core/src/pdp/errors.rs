@@ -31,6 +31,21 @@ pub enum GovernanceErrorCode {
     LedgerFailClosed = 1017,
     ElicitationRequired = 1018,
     EmptyTargetScope = 1019,
+    StalePolicyEpoch = 1020,
+    PolicyDowngradeDenied = 1021,
+    PolicyNoOp = 1022,
+    PolicyEpochOverflow = 1023,
+    ApprovalConflict = 1024,
+    ApprovalExpired = 1025,
+    ApprovalConsumed = 1026,
+    ApprovalQueueFull = 1027,
+    QuotaExceeded = 1028,
+    PermitCapCheckRequired = 1029,
+    PermitDomainMismatch = 1030,
+    PermitUriRequired = 1031,
+    PermitManifestMismatch = 1032,
+    DryRunNotExecutable = 1033,
+    PermitAlreadyConsumed = 1034,
 }
 
 impl GovernanceErrorCode {
@@ -64,6 +79,21 @@ impl GovernanceErrorCode {
             1017 => Some(Self::LedgerFailClosed),
             1018 => Some(Self::ElicitationRequired),
             1019 => Some(Self::EmptyTargetScope),
+            1020 => Some(Self::StalePolicyEpoch),
+            1021 => Some(Self::PolicyDowngradeDenied),
+            1022 => Some(Self::PolicyNoOp),
+            1023 => Some(Self::PolicyEpochOverflow),
+            1024 => Some(Self::ApprovalConflict),
+            1025 => Some(Self::ApprovalExpired),
+            1026 => Some(Self::ApprovalConsumed),
+            1027 => Some(Self::ApprovalQueueFull),
+            1028 => Some(Self::QuotaExceeded),
+            1029 => Some(Self::PermitCapCheckRequired),
+            1030 => Some(Self::PermitDomainMismatch),
+            1031 => Some(Self::PermitUriRequired),
+            1032 => Some(Self::PermitManifestMismatch),
+            1033 => Some(Self::DryRunNotExecutable),
+            1034 => Some(Self::PermitAlreadyConsumed),
             _ => None,
         }
     }
@@ -113,7 +143,20 @@ pub enum KernelGovernanceError {
         action: String,
     },
     PermitInvalid(String),
+    PermitRejected {
+        code: GovernanceErrorCode,
+        detail: String,
+    },
     LedgerWriteFailed(String),
+    StalePolicyEpoch {
+        expected: u64,
+        actual: u64,
+    },
+    PolicyDowngradeDenied(String),
+    QuotaExceeded(String),
+    DryRunNotExecutable {
+        action: String,
+    },
 }
 
 impl KernelGovernanceError {
@@ -136,6 +179,11 @@ impl KernelGovernanceError {
             Self::ZeroPtyDenied { .. } => GovernanceErrorCode::ZeroPtySubprocessDenied,
             Self::CapRevoked { .. } => GovernanceErrorCode::PermitCapRevoked,
             Self::EmptyTargetScope { .. } => GovernanceErrorCode::EmptyTargetScope,
+            Self::StalePolicyEpoch { .. } => GovernanceErrorCode::StalePolicyEpoch,
+            Self::PolicyDowngradeDenied(_) => GovernanceErrorCode::PolicyDowngradeDenied,
+            Self::QuotaExceeded(_) => GovernanceErrorCode::QuotaExceeded,
+            Self::DryRunNotExecutable { .. } => GovernanceErrorCode::DryRunNotExecutable,
+            Self::PermitRejected { code, .. } => *code,
             Self::PermitInvalid(_) => GovernanceErrorCode::PermitExpired,
             Self::LedgerWriteFailed(_) => GovernanceErrorCode::LedgerFailClosed,
         }
@@ -182,10 +230,21 @@ impl fmt::Display for KernelGovernanceError {
                     "destructive action `{action}` refused with empty target scope"
                 )
             }
+            Self::StalePolicyEpoch { expected, actual } => write!(
+                f,
+                "stale policy epoch: expected {expected}, permit/active epoch {actual}"
+            ),
+            Self::DryRunNotExecutable { action } => write!(
+                f,
+                "dry-run plan permit for `{action}` cannot be consumed for execution"
+            ),
             Self::PreconditionFailed(msg)
             | Self::BudgetExceeded(msg)
             | Self::PermitInvalid(msg)
-            | Self::LedgerWriteFailed(msg) => f.write_str(msg),
+            | Self::LedgerWriteFailed(msg)
+            | Self::PolicyDowngradeDenied(msg)
+            | Self::QuotaExceeded(msg) => f.write_str(msg),
+            Self::PermitRejected { detail, .. } => f.write_str(detail),
         }
     }
 }

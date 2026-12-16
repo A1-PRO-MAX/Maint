@@ -6,8 +6,8 @@ use super::ledger::{NumericLedgerPort, NumericReceiptRecord};
 use super::types::{
     ApprovalFlags, BlastRadiusBudget, CapBinding, CapRevocationCheckPort,
     DEFAULT_KERNEL_PERMIT_TTL_SEC, ExposureTier, GovernanceErrorCode, KernelPolicyPort,
-    MonotonicClockPort, PolicyEffect, PrincipalKind, check_mutation_approval_gate,
-    check_precondition_etag_hash_matches,
+    MonotonicClockPort, PolicyEffect, PrincipalKind, check_dry_run_plan_gate,
+    check_mutation_approval_gate, check_precondition_etag_hash_matches,
 };
 
 /// Stack-only zero-allocation request mirror of [`super::KernelRequest`] for Ring 0/1 binary gates.
@@ -44,6 +44,7 @@ pub struct NumericOcapMeta {
     pub cap_binding: Option<CapBinding>,
     pub permit_ttl_secs: Option<i64>,
     pub policy_epoch: u64,
+    pub manifest_id: u64,
 }
 
 /// Zero-allocation linear (non-`Clone`) capability permit minted by [`KernelGovernancePdp::authorize_numeric`].
@@ -61,6 +62,9 @@ pub struct NumericKernelPermit {
     cap_binding: Option<CapBinding>,
     receipt_hash_head: [u8; 16],
     allow_empty_targets: bool,
+    policy_epoch: u64,
+    manifest_id: u64,
+    dry_run: bool,
     _sealed: (),
 }
 
@@ -103,40 +107,80 @@ impl NumericKernelPermit {
 
     #[inline]
     #[must_use]
+    pub const fn policy_epoch(&self) -> u64 {
+        self.policy_epoch
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn manifest_id(&self) -> u64 {
+        self.manifest_id
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn is_dry_run(&self) -> bool {
+        self.dry_run
+    }
+
+    #[inline]
+    #[must_use]
     pub const fn is_expired_at(&self, now_epoch_secs: i64) -> bool {
         now_epoch_secs < self.issued_epoch_secs || now_epoch_secs > self.expires_at_epoch_secs
     }
 
     /// Consume this linear permit by value with zero heap allocations, checking op_code,
-    /// TOCTOU `args_sha256`, target URI hash, Ring 0 capability liveness, and expiry.
+    /// TOCTOU `args_sha256`, domain/policy-epoch/manifest binding, target URI hash,
+    /// Ring 0 capability liveness, dry-run non-executability, and expiry.
+    // ALLOW_REASON: explicit kernel binding fields without wrapping structs
+    #[allow(clippy::too_many_arguments)]
     pub fn consume_checked(
         self,
         expected_op_code: u16,
         expected_args_sha256: &[u8; 32],
         expected_uri_hash: u64,
+        expected_domain_id: u32,
+        expected_policy_epoch: u64,
+        expected_manifest_id: u64,
         clock: &dyn MonotonicClockPort,
         cap_check: Option<&dyn CapRevocationCheckPort>,
     ) -> Result<[u8; 16], GovernanceErrorCode> {
+        if self.dry_run {
+            return Err(GovernanceErrorCode::DryRunNotExecutable);
+        }
         if self.op_code != expected_op_code {
             return Err(GovernanceErrorCode::PermitActionMismatch);
         }
         if &self.args_sha256 != expected_args_sha256 {
             return Err(GovernanceErrorCode::PermitArgsToctouMismatch);
         }
-        if expected_uri_hash != 0 {
-            if self.target_uri_hash == 0 {
-                if !self.allow_empty_targets {
-                    return Err(GovernanceErrorCode::EmptyTargetScope);
-                }
-            } else if self.target_uri_hash != expected_uri_hash {
-                return Err(GovernanceErrorCode::PermitTargetOutOfScope);
+        if self.domain_id != expected_domain_id {
+            return Err(GovernanceErrorCode::PermitDomainMismatch);
+        }
+        if self.policy_epoch != expected_policy_epoch {
+            return Err(GovernanceErrorCode::StalePolicyEpoch);
+        }
+        if self.manifest_id != expected_manifest_id {
+            return Err(GovernanceErrorCode::PermitManifestMismatch);
+        }
+        if let Some(binding) = self.cap_binding {
+            let Some(checker) = cap_check else {
+                return Err(GovernanceErrorCode::PermitCapCheckRequired);
+            };
+            if !checker.verify_cap_live(binding.cap_id, binding.generation, binding.rights_mask) {
+                return Err(GovernanceErrorCode::PermitCapRevoked);
             }
         }
-        if let Some(binding) = self.cap_binding
-            && let Some(checker) = cap_check
-            && !checker.verify_cap_live(binding.cap_id, binding.generation, binding.rights_mask)
-        {
-            return Err(GovernanceErrorCode::PermitCapRevoked);
+        if expected_uri_hash == 0 {
+            if self.target_uri_hash != 0 || !self.allow_empty_targets {
+                return Err(GovernanceErrorCode::PermitUriRequired);
+            }
+        } else if self.target_uri_hash == 0 {
+            if !self.allow_empty_targets {
+                return Err(GovernanceErrorCode::EmptyTargetScope);
+            }
+        } else if self.target_uri_hash != expected_uri_hash {
+            return Err(GovernanceErrorCode::PermitTargetOutOfScope);
         }
         if self.is_expired_at(clock.now_epoch_secs()) {
             return Err(GovernanceErrorCode::PermitExpired);
@@ -151,7 +195,7 @@ impl KernelGovernancePdp {
     /// and fail-closed numeric audit ledger as [`Self::authorize`].
     pub fn authorize_numeric(
         policy: &dyn KernelPolicyPort,
-        ledger: &dyn NumericLedgerPort,
+        ledger: &mut dyn NumericLedgerPort,
         clock: &dyn MonotonicClockPort,
         req: &NumericKernelRequest<'_>,
         meta: &NumericOcapMeta,
@@ -169,7 +213,10 @@ impl KernelGovernancePdp {
         if req.required_tier > req.session_max_tier {
             deny(GovernanceErrorCode::TierDenied);
         }
-        if !check_mutation_approval_gate(req.required_tier, req.req_flags, req.session_flags) {
+        let dry_run = check_dry_run_plan_gate(req.required_tier, req.req_flags, req.session_flags);
+        if !dry_run
+            && !check_mutation_approval_gate(req.required_tier, req.req_flags, req.session_flags)
+        {
             deny(GovernanceErrorCode::ApprovalRequired);
         }
         if !check_precondition_etag_hash_matches(meta.precondition_etag_hash, meta.actual_etag_hash)
@@ -250,6 +297,9 @@ impl KernelGovernancePdp {
             cap_binding: meta.cap_binding,
             receipt_hash_head,
             allow_empty_targets: meta.allow_empty_targets,
+            policy_epoch: meta.policy_epoch,
+            manifest_id: meta.manifest_id,
+            dry_run,
             _sealed: (),
         })
     }

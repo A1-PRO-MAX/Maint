@@ -357,6 +357,43 @@ fn spsc_ring_cursor_handles_wraparound_and_bounds() {
     assert_eq!((t, ridx), (0, 0));
     cursor.commit_pop(t);
     assert!(cursor.is_empty());
+
+    // Rigtorp shadow head/tail caching + wraparound across usize::MAX -> 0 + batch commits.
+    let start = usize::MAX.wrapping_sub(2);
+    let wrap = SpscRingCursor::<4>::from_raw(start, start);
+    let mut cached_tail = start;
+    let mut cached_head = start;
+    assert_eq!(wrap.try_reserve_pop_cached(&mut cached_head), None);
+    let (h0, n0) = wrap
+        .try_reserve_push_batch_cached(&mut cached_tail, 6)
+        .unwrap_or((0, 0));
+    assert_eq!((h0, n0), (start, 4));
+    wrap.commit_push_n(h0, n0);
+    assert_eq!(wrap.try_reserve_push_cached(&mut cached_tail), None);
+    // Consumer reloads head once, then drains all 4 wrapped slots without further Acquire loads.
+    for step in 0..4usize {
+        let (seq, slot) = wrap
+            .try_reserve_pop_cached(&mut cached_head)
+            .unwrap_or((0, 99));
+        assert_eq!(seq, start.wrapping_add(step));
+        assert_eq!(slot, seq & 3);
+        wrap.commit_pop(seq);
+    }
+    assert_eq!(wrap.try_reserve_pop_cached(&mut cached_head), None);
+    // Producer reloads fresh tail once and gets another full batch after wraparound.
+    let (h1, s1) = wrap
+        .try_reserve_push_cached(&mut cached_tail)
+        .unwrap_or((0, 99));
+    assert_eq!(h1, start.wrapping_add(4));
+    assert_eq!(s1, h1 & 3);
+    assert_eq!(cached_tail, start.wrapping_add(4));
+    wrap.commit_push(h1);
+    let (t1, popped) = wrap
+        .try_reserve_pop_batch_cached(&mut cached_head, 4)
+        .unwrap_or((0, 0));
+    assert_eq!((t1, popped), (start.wrapping_add(4), 1));
+    wrap.commit_pop_n(t1, popped);
+    assert!(wrap.is_empty());
 }
 
 #[test]

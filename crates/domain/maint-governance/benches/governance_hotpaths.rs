@@ -69,7 +69,7 @@ fn main() {
 
     let policy = BenchAllowPolicy;
     let clock = StaticClock(1_796_800_000);
-    let ledger = FixedRingNumericLedger::<64>::new();
+    let mut ledger = FixedRingNumericLedger::<64>::new();
     let budget = BlastRadiusBudget::zero_pty_bounded(4, 65_536, 2);
     let args_sha = [0x42u8; 32];
     let target_uri = "kern.vfs://workspace/target";
@@ -111,11 +111,12 @@ fn main() {
                 cap_binding: None,
                 permit_ttl_secs: Some(30),
                 policy_epoch: 1,
+                manifest_id: 1,
             };
             if let Ok(permit) =
-                KernelGovernancePdp::authorize_numeric(&policy, &ledger, &clock, &req, &meta)
+                KernelGovernancePdp::authorize_numeric(&policy, &mut ledger, &clock, &req, &meta)
                 && permit
-                    .consume_checked(0x0301, &args_sha, 0xDEAD_BEEF, &clock, None)
+                    .consume_checked(0x0301, &args_sha, 0xDEAD_BEEF, 1, 1, 1, &clock, None)
                     .is_ok()
             {
                 granted += 1;

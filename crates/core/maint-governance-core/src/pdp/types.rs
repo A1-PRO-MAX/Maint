@@ -203,6 +203,38 @@ pub const fn check_mutation_approval_gate(
         || (!req.dry_run && req.approve && !session.dry_run && session.approve)
 }
 
+/// Dry-run plan predicate: a mutating-tier request with `dry_run` on either the request
+/// or the session is authorized only as a read-only plan permit (never executable).
+#[inline]
+#[must_use]
+pub const fn check_dry_run_plan_gate(
+    required_tier: ExposureTier,
+    req: ApprovalFlags,
+    session: ApprovalFlags,
+) -> bool {
+    !matches!(required_tier, ExposureTier::T0ReadOnly) && (req.dry_run || session.dry_run)
+}
+
+/// Canonical hierarchical URI scope containment: `child` must equal `parent` or be a
+/// strict path descendant (`parent` ending in `/` or `:` covers its whole subtree).
+#[must_use]
+pub fn uri_within_prefix(parent: &str, child: &str) -> bool {
+    if parent.is_empty() || child.is_empty() {
+        return false;
+    }
+    if child == parent {
+        return true;
+    }
+    let Some(rest) = child.strip_prefix(parent) else {
+        return false;
+    };
+    if parent.ends_with('/') || parent.ends_with(':') {
+        !rest.is_empty()
+    } else {
+        rest.starts_with('/')
+    }
+}
+
 /// Pure fail-closed optimistic-concurrency precondition ETag validator (CAS).
 #[inline]
 #[must_use]
@@ -278,4 +310,8 @@ pub trait KernelPolicyPort {
     fn policy_fingerprint(&self) -> String;
     fn require_mutation_safelist(&self) -> Result<(), KernelPolicyDenial>;
     fn check_target_allowed(&self, uri: &str, destructive: bool) -> Result<(), KernelPolicyDenial>;
+    /// Monotonic policy epoch bound into every minted permit for stale-policy rejection.
+    fn policy_epoch(&self) -> u64 {
+        0
+    }
 }

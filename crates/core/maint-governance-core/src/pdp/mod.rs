@@ -21,6 +21,7 @@ pub use types::{
     ApprovalFlags, BlastRadiusBudget, CapBinding, CapRevocationCheckPort,
     DEFAULT_KERNEL_PERMIT_TTL_SEC, ExposureTier, GENESIS_HASH, KernelPolicyPort,
     MAX_DELEGATION_DEPTH, MonotonicClockPort, PolicyEffect, PrincipalContext, PrincipalKind,
-    StaticClock, canonical_args_sha256, check_mutation_approval_gate,
+    StaticClock, canonical_args_sha256, check_dry_run_plan_gate, check_mutation_approval_gate,
     check_precondition_etag_hash_matches, check_precondition_etag_matches, scoped_idempotency_key,
+    uri_within_prefix,
 };
