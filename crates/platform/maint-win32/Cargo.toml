@@ -14,7 +14,7 @@ workspace = true
 
 [features]
 default = ["win32-admin-com", "win32-tasks", "win32-firewall"]
-mimalloc-purge = []
+mimalloc-purge = ["dep:mimalloc"]
 win32-admin-com = [
     "dep:windows",
     "windows/Win32_Graphics_Dxgi",
@@ -42,6 +42,7 @@ maint-primitives = { workspace = true, features = ["std"] }
 maint-core.workspace = true
 crossbeam-deque.workspace = true
 libloading.workspace = true
+mimalloc = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 winreg.workspace = true

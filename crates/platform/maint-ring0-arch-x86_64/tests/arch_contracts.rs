@@ -150,26 +150,39 @@ fn asid_allocation_is_monotonic_and_validated() {
 #[test]
 fn random_health_zeroize_and_monotonic_ticks() {
     let mut arch = configured();
-    let mut buf = [0xAAu8; 32];
-    match arch.fill_random(&mut buf) {
-        Ok(()) => {
-            assert!(buf.iter().any(|b| *b != 0));
-            assert!(buf.iter().any(|b| *b != buf[0]));
-        }
-        Err(err) => {
-            assert_eq!(err, KernelErrorCode::EntropyUnavailable);
-            assert!(
-                buf.iter().all(|b| *b == 0),
-                "failed entropy must scrub buffer"
-            );
+    assert_eq!(
+        arch.fill_random(&mut []),
+        Err(KernelErrorCode::InvalidLength)
+    );
+    // Miri cannot execute x86_64 CPUID/RDRAND/RDTSC inline-assembly intrinsics;
+    // keep hardware probes enabled on native test runs while verifying volatile zeroize
+    // and acquire/release fences under Miri.
+    #[cfg(not(miri))]
+    {
+        let mut buf = [0xAAu8; 32];
+        match arch.fill_random(&mut buf) {
+            Ok(()) => {
+                assert!(buf.iter().any(|b| *b != 0));
+                assert!(buf.iter().any(|b| *b != buf[0]));
+            }
+            Err(err) => {
+                assert_eq!(err, KernelErrorCode::EntropyUnavailable);
+                assert!(
+                    buf.iter().all(|b| *b == 0),
+                    "failed entropy must scrub buffer"
+                );
+            }
         }
     }
     let mut secret = [0xFFu8; 32];
     arch.zeroize_secret(&mut secret);
     assert!(secret.iter().all(|b| *b == 0));
-    let t1 = arch.monotonic_ticks();
-    let t2 = arch.monotonic_ticks();
-    assert!(t2 >= t1);
+    #[cfg(not(miri))]
+    {
+        let t1 = arch.monotonic_ticks();
+        let t2 = arch.monotonic_ticks();
+        assert!(t2 >= t1);
+    }
     arch.smp_fence_acquire();
     arch.smp_fence_release();
 }

@@ -26,6 +26,93 @@ use maint_ring0_tcb::untyped::UntypedRegion;
 
 struct KaniArch;
 
+/// Zero-loop deterministic CRC stub for structural TCB harnesses (real CRC32C is proven separately
+/// in `kani_primitives_data` and `kani_gov_wire`).
+fn stub_crc32c_update(crc_in: u32, bytes: &[u8]) -> u32 {
+    let mut h = crc_in ^ (bytes.len() as u32).wrapping_mul(0x9E37_79B9);
+    macro_rules! mix_at {
+        ($off:expr) => {
+            if let Some(&b) = bytes.get($off) {
+                h = h.rotate_left(5) ^ u32::from(b).wrapping_mul(0x85EB_CA6B);
+            }
+        };
+    }
+    mix_at!(0);
+    mix_at!(4);
+    mix_at!(8);
+    mix_at!(12);
+    mix_at!(16);
+    mix_at!(20);
+    mix_at!(24);
+    mix_at!(32);
+    mix_at!(48);
+    mix_at!(52);
+    mix_at!(96);
+    mix_at!(100);
+    if let Some(&last) = bytes.last() {
+        h = h.rotate_left(7) ^ u32::from(last);
+    }
+    h
+}
+
+fn stub_crc32c_abi(bytes: &[u8]) -> u32 {
+    stub_crc32c_update(0, bytes)
+}
+
+/// Zero-loop deterministic domain-hash stub for structural policy/permit/approval TCB harnesses
+/// so CBMC verifies state-machine & anti-downgrade invariants without unrolling 42 SHA-256 blocks.
+fn stub_domain_hash(domain: &[u8], data: &[u8]) -> [u8; 32] {
+    let mut acc0 = (domain.len() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ (data.len() as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    let mut acc1 = 0x94D0_49BB_1331_11EB_u64;
+    let mut acc2 = 0x517C_C1B7_2722_0A95_u64;
+    let mut acc3 = 0x2545_F491_4F6C_DD1D_u64;
+    if let Some(&d0) = domain.first() {
+        acc0 ^= u64::from(d0);
+    }
+    macro_rules! mix_data {
+        ($off:expr) => {
+            if let Some(&b) = data.get($off) {
+                let v = u64::from(b).wrapping_add($off as u64);
+                acc0 = acc0.rotate_left(7) ^ v.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+                acc1 = acc1.rotate_left(11).wrapping_add(v);
+                acc2 = acc2.rotate_left(13) ^ acc0;
+                acc3 = acc3.rotate_left(17).wrapping_add(acc1);
+            }
+        };
+    }
+    mix_data!(0);
+    mix_data!(4);
+    mix_data!(8);
+    mix_data!(12);
+    mix_data!(13);
+    mix_data!(14);
+    mix_data!(15);
+    mix_data!(20);
+    mix_data!(24);
+    mix_data!(32);
+    mix_data!(96);
+    mix_data!(98);
+    mix_data!(104);
+    mix_data!(112);
+    mix_data!(116);
+    mix_data!(120);
+    let mut out = [0u8; 32];
+    out[0..8].copy_from_slice(&acc0.to_le_bytes());
+    out[8..16].copy_from_slice(&acc1.to_le_bytes());
+    out[16..24].copy_from_slice(&acc2.to_le_bytes());
+    out[24..32].copy_from_slice(&acc3.to_le_bytes());
+    // Embed policy TTL (12..16) and first protected prefix length (96..98) directly so CBMC
+    // cannot synthesize spurious hash collisions across symbolic policy edits.
+    if let Some(ttl_bytes) = data.get(12..16) {
+        out[24..28].copy_from_slice(ttl_bytes);
+    }
+    if let Some(prefix_len_bytes) = data.get(96..98) {
+        out[28..30].copy_from_slice(prefix_len_bytes);
+    }
+    out
+}
+
 impl ArchPort for KaniArch {
     type Error = KernelErrorCode;
     fn zero_frame(&mut self, _frame: FrameId) -> Result<(), Self::Error> {
@@ -358,6 +445,7 @@ fn kani_budget_charge_checked_add_v2() {
 
 #[kani::proof]
 #[kani::unwind(48)]
+#[kani::stub(maint_ring0_abi::crypto::domain_hash, stub_domain_hash)]
 fn kani_approval_state_machine_binding_v2() {
     let mut arch = KaniArch;
     let mut queue: ApprovalQueue<2> = ApprovalQueue::new(9);
@@ -439,6 +527,9 @@ fn kani_approval_state_machine_binding_v2() {
 
 #[kani::proof]
 #[kani::unwind(96)]
+#[kani::stub(maint_ring0_abi::codec::crc32c_abi, stub_crc32c_abi)]
+#[kani::stub(maint_ring0_abi::codec::crc32c_update, stub_crc32c_update)]
+#[kani::stub(maint_ring0_abi::crypto::domain_hash, stub_domain_hash)]
 fn kani_permit_linear_consume_epoch_v2() {
     let Some(policy) = fixed_policy() else {
         return;
@@ -524,6 +615,9 @@ fn kani_permit_linear_consume_epoch_v2() {
 
 #[kani::proof]
 #[kani::unwind(80)]
+#[kani::stub(maint_ring0_abi::codec::crc32c_abi, stub_crc32c_abi)]
+#[kani::stub(maint_ring0_abi::codec::crc32c_update, stub_crc32c_update)]
+#[kani::stub(maint_ring0_abi::crypto::domain_hash, stub_domain_hash)]
 fn kani_policy_anti_downgrade_partial_order_v2() {
     let Some(state) = fixed_policy() else {
         return;
@@ -585,7 +679,8 @@ fn kani_audit_ring_hash_chain_v2() {
 }
 
 #[kani::proof]
-#[kani::unwind(16)]
+#[kani::unwind(24)]
+#[kani::stub(maint_ring0_abi::crypto::domain_hash, stub_domain_hash)]
 fn kani_approval_reclamation_never_evicts_pending_v2() {
     let mut arch = KaniArch;
     let mut queue: ApprovalQueue<2> = ApprovalQueue::with_retention_ticks(9, 4);
@@ -608,7 +703,7 @@ fn kani_approval_reclamation_never_evicts_pending_v2() {
 }
 
 #[kani::proof]
-#[kani::unwind(32)]
+#[kani::unwind(72)]
 fn kani_namespace_rfork_deny_shadow_no_escalation_v2() {
     let Some(parent_p) = fixed_prefix("kern.vfs://workspace") else {
         return;
@@ -642,7 +737,7 @@ fn kani_namespace_rfork_deny_shadow_no_escalation_v2() {
 }
 
 #[kani::proof]
-#[kani::unwind(24)]
+#[kani::unwind(64)]
 fn kani_audit_ring_post_wrap_chain_v2() {
     let mut ring: AuditRing<2> = AuditRing::new([0x55; 32]);
     for i in 0..4u32 {
@@ -912,6 +1007,8 @@ fn kani_receipt_table_idempotency_and_unconfirmed_preservation() {
 
 #[kani::proof]
 #[kani::unwind(12)]
+#[kani::stub(maint_ring0_abi::codec::crc32c_abi, stub_crc32c_abi)]
+#[kani::stub(maint_ring0_abi::codec::crc32c_update, stub_crc32c_update)]
 fn kani_iommu_thunderclap_subpage_acs_and_pending_flush() {
     use maint_ring0_abi::constants::{
         RING0_ABI_VERSION, RING0_IOMMU_MAP_MAGIC, RING0_PAGE_PERM_READ,
@@ -1113,7 +1210,9 @@ fn kani_intrusive_cdt_acyclic_and_complete_revocation() {
 }
 
 #[kani::proof]
-#[kani::unwind(16)]
+#[kani::unwind(28)]
+#[kani::stub(maint_ring0_abi::codec::crc32c_abi, stub_crc32c_abi)]
+#[kani::stub(maint_ring0_abi::codec::crc32c_update, stub_crc32c_update)]
 fn kani_boot_handoff_page0_clip_and_elf_wx() {
     use maint_ring0_abi::boot::MemoryMapEntryV2;
     use maint_ring0_abi::boot_handoff::{

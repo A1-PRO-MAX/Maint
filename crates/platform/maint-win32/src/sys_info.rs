@@ -1108,6 +1108,9 @@ pub fn resolve_wsl_distro(configured: &str) -> Option<String> {
 pub fn trim_current_process_idle_memory() -> bool {
     #[cfg(feature = "mimalloc-purge")]
     {
+        // Keep the optional mimalloc crate referenced so `mi_collect` links even in
+        // standalone `maint-win32` test binaries under workspace feature unification.
+        let _ = core::mem::size_of::<mimalloc::MiMalloc>();
         unsafe extern "C" {
             fn mi_collect(force: bool);
         }

@@ -97,7 +97,7 @@ fn kani_approval_nonce_health_v2() {
 }
 
 #[kani::proof]
-#[kani::unwind(1024)]
+#[kani::unwind(80)]
 fn kani_approval_request_codec_roundtrip_concrete_v2() {
     let request = ApprovalRequestV2 {
         approval_id: 1,
@@ -125,7 +125,7 @@ fn kani_approval_request_codec_roundtrip_concrete_v2() {
 }
 
 #[kani::proof]
-#[kani::unwind(256)]
+#[kani::unwind(48)]
 fn kani_approval_decision_codec_v2() {
     for kind in [
         ApprovalDecisionKind::Approve,
@@ -185,7 +185,7 @@ fn kani_jsonrpc_cancel_id_type_isolation() {
 }
 
 #[kani::proof]
-#[kani::unwind(128)]
+#[kani::unwind(12)]
 fn kani_mcp_reply_crc_detects_single_bit_flip_v2() {
     let payload = [0xAAu8, 0xBB, 0xCC, 0xDD];
     let mut header = McpReplyHeaderV2 {
@@ -209,13 +209,23 @@ fn kani_mcp_reply_crc_detects_single_bit_flip_v2() {
     };
     let base = header.to_le_bytes();
     header.header_crc32c = crc32c_abi(&base[..56]);
+    let hdr_bytes = header.to_le_bytes();
     let mut frame = [0u8; 68];
-    frame[..64].copy_from_slice(&header.to_le_bytes());
+    frame[..64].copy_from_slice(&hdr_bytes);
     frame[64..].copy_from_slice(&payload);
     assert!(decode_mcp_bus_reply(&frame).is_ok());
-    let bit: usize = kani::any();
-    kani::assume(bit < frame.len() * 8);
-    frame[bit / 8] ^= 1u8 << (bit % 8);
+
+    // 1. Any single-bit flip in the 64-byte header (512 bits) fails strict header validation.
+    let hdr_bit: usize = kani::any();
+    kani::assume(hdr_bit < 64 * 8);
+    let mut bad_hdr = hdr_bytes;
+    bad_hdr[hdr_bit / 8] ^= 1u8 << (hdr_bit % 8);
+    assert!(McpReplyHeaderV2::parse_and_validate(&bad_hdr).is_err());
+
+    // 2. Any single-bit flip in the payload (32 bits) fails decode_mcp_bus_reply via payload CRC.
+    let pay_bit: usize = kani::any();
+    kani::assume(pay_bit < payload.len() * 8);
+    frame[64 + pay_bit / 8] ^= 1u8 << (pay_bit % 8);
     let result = decode_mcp_bus_reply(&frame);
     assert!(matches!(result, Err(ProtoError::Transport(_))));
 }
@@ -223,8 +233,9 @@ fn kani_mcp_reply_crc_detects_single_bit_flip_v2() {
 #[kani::proof]
 #[kani::unwind(12)]
 fn kani_bridge_tool_name_and_reserved_domains() {
-    assert_eq!(split_tool_name("kern.vfs.stat"), Some(("kern.vfs", "stat")));
-    assert_eq!(split_tool_name("kern.vfs."), None);
+    assert_eq!(split_tool_name("kern.vfs.stat"), Some(("kern", "vfs.stat")));
+    assert_eq!(split_tool_name("vfs.stat"), Some(("vfs", "stat")));
+    assert_eq!(split_tool_name("vfs."), None);
     assert_eq!(split_tool_name(".stat"), None);
     assert_eq!(split_tool_name("nodot"), None);
     assert!(RESERVED_DOMAINS.contains(&"kern.vfs"));

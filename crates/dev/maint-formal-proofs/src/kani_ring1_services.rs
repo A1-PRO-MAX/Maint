@@ -44,7 +44,7 @@ fn kani_spsc_shadow_cursor_wraparound_monotonicity() {
 }
 
 #[kani::proof]
-#[kani::unwind(16)]
+#[kani::unwind(20)]
 fn kani_storage_r2_distinct_fault_domains_and_capacity_conservation() {
     let c1: u64 = kani::any();
     let c2: u64 = kani::any();
@@ -144,7 +144,7 @@ fn kani_storage_purpose_cap_anti_misclassification() {
 }
 
 #[kani::proof]
-#[kani::unwind(16)]
+#[kani::unwind(20)]
 fn kani_storage_commit_chain_detects_misdirected_sector() {
     let fault_kind: u8 = kani::any();
     kani::assume(fault_kind < 3);
@@ -197,17 +197,21 @@ fn kani_storage_commit_chain_detects_misdirected_sector() {
 #[kani::proof]
 #[kani::unwind(48)]
 fn kani_console_shell_metachar_and_dup_flag_zero_dispatch() {
+    const CASES: [&str; 7] = [
+        "gov.policy.inspect |",
+        "gov.policy.inspect ;",
+        "gov.policy.inspect &",
+        "gov.policy.inspect `",
+        "gov.policy.inspect >",
+        "gov.policy.inspect <",
+        "gov.policy.inspect $",
+    ];
     let idx: usize = kani::any();
-    kani::assume(idx < 7);
-    let meta_bytes = [b'|', b';', b'&', b'`', b'>', b'<', b'$'];
-    let mut cmd = *b"gov.policy.inspect  ";
-    cmd[19] = meta_bytes[idx];
-    if let Ok(text) = core::str::from_utf8(&cmd) {
-        let err = parse_typed_command(text);
-        assert!(err.is_err());
-        if let Err(e) = err {
-            assert_eq!(e.kind, ConsoleParseErrorKind::ShellMetacharForbidden);
-        }
+    kani::assume(idx < CASES.len());
+    let err = parse_typed_command(CASES[idx]);
+    assert!(err.is_err());
+    if let Err(e) = err {
+        assert_eq!(e.kind, ConsoleParseErrorKind::ShellMetacharForbidden);
     }
     let dup = parse_typed_command("storage.disk.format --device 1 --device 2");
     assert!(dup.is_err());
