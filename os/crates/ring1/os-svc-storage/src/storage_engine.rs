@@ -1,8 +1,8 @@
-//! Phase 3 S0/G2/B3 crash-durable CoW object storage engine (`#![no_std]` + `alloc`).
+//! S0/G2/B3 crash-durable CoW object storage engine (`#![no_std]` + `alloc`).
 //!
 //! Implements:
 //! - S0 dual-slot CRC32C-sealed ping-pong superblock (`S0SuperblockV2`) for power-loss recovery
-//! - Trusted-endpoint `StoragePurposeCap` (prevents untrusted apps from forging Owner/Purpose)
+//! - Trusted-endpoint `ObjectWriteCap` (prevents untrusted apps from forging Owner/Purpose)
 //! - Copy-on-Write extent refcount table & Dirty Extent Range Log
 //! - G2 physical exclusive vs shared net GC accounting (`GcReclaimReport`)
 //! - B3 crash-durable idempotent receipt & outbox journal
@@ -20,7 +20,7 @@ pub const S0_FORMAT_VERSION: u32 = 2;
 /// Trusted-endpoint storage purpose classification (bound by Ring 1 capability, never app-forged).
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StoragePurposeKind {
+pub enum ObjectPurposeClass {
     UserData = 1,
     SystemImmutable = 2,
     BuildCacheEphemeral = 3,
@@ -29,10 +29,10 @@ pub enum StoragePurposeKind {
 
 /// Kernel/Supervisor-minted capability binding immutable `owner_principal_hash` & `purpose`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct StoragePurposeCap {
+pub struct ObjectWriteCap {
     pub cap_id: u32,
     pub owner_principal_hash: u64,
-    pub purpose: StoragePurposeKind,
+    pub purpose: ObjectPurposeClass,
     pub quota_bytes: u64,
     pub allow_delete: bool,
 }
@@ -194,7 +194,7 @@ impl StorageEngine {
     /// Write a new object or CoW clone sharing `shared_extent_ids`, strictly bound to `cap`.
     pub fn put_object(
         &mut self,
-        cap: &StoragePurposeCap,
+        cap: &ObjectWriteCap,
         req: &PutObjectReq<'_>,
     ) -> Result<OutboxEntry, KernelErrorCode> {
         let object_id = req.object_id;
@@ -263,13 +263,13 @@ impl StorageEngine {
         }
 
         let (tier, mutability) = match cap.purpose {
-            StoragePurposeKind::BuildCacheEphemeral => {
+            ObjectPurposeClass::BuildCacheEphemeral => {
                 (ReplicaTier::R1Single, ObjectMutability::EphemeralScratch)
             }
-            StoragePurposeKind::AuditLedger => {
+            ObjectPurposeClass::AuditLedger => {
                 (ReplicaTier::R2Dual, ObjectMutability::AppendOnlyLog)
             }
-            StoragePurposeKind::UserData | StoragePurposeKind::SystemImmutable => {
+            ObjectPurposeClass::UserData | ObjectPurposeClass::SystemImmutable => {
                 (ReplicaTier::R2Dual, ObjectMutability::ImmutableCas)
             }
         };
@@ -311,7 +311,7 @@ impl StorageEngine {
     /// G2 deletion & net physical reclamation: ONLY frees extents whose refcount drops to 0.
     pub fn delete_object(
         &mut self,
-        cap: &StoragePurposeCap,
+        cap: &ObjectWriteCap,
         object_id: u64,
     ) -> Result<GcReclaimReport, KernelErrorCode> {
         if !cap.allow_delete {

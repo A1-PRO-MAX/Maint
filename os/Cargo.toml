@@ -9,6 +9,7 @@ members = [
     "crates/ring1/os-svc-bus",
     "crates/ring1/os-svc-procmgr",
     "crates/ring1/os-svc-governance",
+    "crates/ring1/os-svc-devmgr",
     "crates/ring1/os-svc-storage",
     "crates/ring1/os-rescue-core",
     "crates/ring2/os-console",

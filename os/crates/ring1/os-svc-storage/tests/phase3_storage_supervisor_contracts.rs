@@ -4,14 +4,15 @@
 use os_abi::arch_port::IommuDomainId;
 use os_abi::codec::crc32c_abi;
 use os_abi::constants::{RING0_ABI_VERSION, RING0_FAULT_MAGIC, RING0_SERVICE_CHANNEL_MAGIC};
+use os_abi::device_abi::DriverClassId;
 use os_abi::error::KernelErrorCode;
 use os_abi::ipc::FaultFrameV2;
 use os_abi::service_channel::{ServiceChannelDescV2, ServiceStateV2};
 use os_abi::thread_abi::TaskPlacementClass;
 use os_svc_bus::ServiceSupervisor;
 use os_svc_storage::{
-    DriverBlockIoReq, DriverDomainKind, IsolatedDriverDomain, OutboxState, PutObjectReq,
-    S0SuperblockV2, StorageEngine, StoragePurposeCap, StoragePurposeKind,
+    DriverBlockIoReq, IsolatedDriverDomain, ObjectPurposeClass, ObjectWriteCap, OutboxState,
+    PutObjectReq, S0SuperblockV2, StorageEngine,
 };
 
 fn make_fault(code: u16) -> FaultFrameV2 {
@@ -86,7 +87,7 @@ fn supervisor_el_jefe_gen_bump_and_crash_loop_quarantine() {
 #[test]
 fn cpl3_iommu_driver_domains_reject_unmapped_dma_and_revoked_windows() {
     let Ok(mut drv) =
-        IsolatedDriverDomain::new(DriverDomainKind::Nvme, IommuDomainId(3), 4096, 1024)
+        IsolatedDriverDomain::new(DriverClassId::BLOCK, 1, IommuDomainId(3), 4096, 1024)
     else {
         std::process::exit(101);
     };
@@ -122,14 +123,14 @@ fn cpl3_iommu_driver_domains_reject_unmapped_dma_and_revoked_windows() {
 #[test]
 fn s0_superblock_power_loss_g2_shared_extent_gc_and_b3_outbox_idempotency() {
     let mut eng = StorageEngine::new();
-    let user_cap = StoragePurposeCap {
+    let user_cap = ObjectWriteCap {
         cap_id: 1,
         owner_principal_hash: 0x1111,
-        purpose: StoragePurposeKind::UserData,
+        purpose: ObjectPurposeClass::UserData,
         quota_bytes: 1_000_000,
         allow_delete: true,
     };
-    let other_cap = StoragePurposeCap {
+    let other_cap = ObjectWriteCap {
         owner_principal_hash: 0x2222,
         ..user_cap
     };

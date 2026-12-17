@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Phase 4 strictly arch-neutral offline rescue core, challenge-response auth, immutable pkg txn, and 72h L0 growth attribution"
+description = "Strictly arch-neutral offline rescue core, challenge-response auth, immutable pkg txn, and 72h L0 growth attribution"
 
 [lints]
 workspace = true

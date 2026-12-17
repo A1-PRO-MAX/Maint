@@ -9,7 +9,7 @@ use os_abi::native_bus::{ObjectId, ObjectVersion};
 use os_console::console::{ConsoleParseErrorKind, parse_typed_command, scan_forbidden_chars};
 use os_svc_storage::storage_contract::{StoragePurpose, StoragePurposeCap};
 use os_svc_storage::storage_pool::{
-    DeviceKind, NativeStoragePool, PowerCutPoint, StorageClass, StorageCommitSpec,
+    BlockMediaProfile, NativeStoragePool, PowerCutPoint, StorageClass, StorageCommitSpec,
 };
 
 #[kani::proof]
@@ -89,15 +89,15 @@ fn kani_storage_r2_distinct_fault_domains_and_capacity_conservation() {
 
     let mut pool: NativeStoragePool<3, 4, 4> = NativeStoragePool::new();
     assert_eq!(
-        pool.attach_device(1, 10, DeviceKind::ConventionalNvme, c1),
+        pool.attach_device(1, 10, BlockMediaProfile::Conventional, c1),
         Ok(())
     );
     assert_eq!(
-        pool.attach_device(2, 20, DeviceKind::ConventionalNvme, c2),
+        pool.attach_device(2, 20, BlockMediaProfile::Conventional, c2),
         Ok(())
     );
     assert_eq!(
-        pool.attach_device(3, 30, DeviceKind::ConventionalNvme, c3),
+        pool.attach_device(3, 30, BlockMediaProfile::Conventional, c3),
         Ok(())
     );
     let sum = pool.capacity_summary();
@@ -191,7 +191,7 @@ fn kani_storage_commit_chain_detects_misdirected_sector() {
 
     let mut pool: NativeStoragePool<2, 4, 4> = NativeStoragePool::new();
     assert_eq!(
-        pool.attach_device(1, 10, DeviceKind::ConventionalNvme, 100),
+        pool.attach_device(1, 10, BlockMediaProfile::Conventional, 100),
         Ok(())
     );
     assert_eq!(

@@ -19,11 +19,11 @@ pub enum StorageClass {
     R2Dual = 2,
 }
 
-/// Hardware device capability profile (ZNS and FDP are probed & enforced independently).
+/// Hardware block media geometry profile (ZNS and FDP are probed & enforced independently).
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DeviceKind {
-    ConventionalNvme = 0,
+pub enum BlockMediaProfile {
+    Conventional = 0,
     ZnsZone = 1,
     FdpHinted = 2,
 }
@@ -59,7 +59,7 @@ pub struct StorageCommitSpec {
 pub struct PhysicalDevice {
     pub device_id: u16,
     pub fault_domain_id: u16,
-    pub kind: DeviceKind,
+    pub kind: BlockMediaProfile,
     pub capacity_blocks: u64,
     pub used_blocks: u64,
     pub online: bool,
@@ -76,7 +76,7 @@ impl PhysicalDevice {
         Self {
             device_id: 0,
             fault_domain_id: 0,
-            kind: DeviceKind::ConventionalNvme,
+            kind: BlockMediaProfile::Conventional,
             capacity_blocks: 0,
             used_blocks: 0,
             online: false,

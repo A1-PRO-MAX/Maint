@@ -5,9 +5,9 @@ use os_abi::error::KernelErrorCode;
 use os_abi::native_bus::{ObjectId, ObjectVersion};
 
 pub use crate::storage_types::{
-    CommitLogEntry, DEFAULT_POOL_UUID, DEFAULT_ZNS_MAX_OPEN_ZONES, DeviceKind, LogicalObjectRecord,
-    PhysicalDevice, PoolCapacitySummary, PowerCutPoint, ReconnectReport, StorageClass,
-    StorageCommitSpec,
+    BlockMediaProfile, CommitLogEntry, DEFAULT_POOL_UUID, DEFAULT_ZNS_MAX_OPEN_ZONES,
+    LogicalObjectRecord, PhysicalDevice, PoolCapacitySummary, PowerCutPoint, ReconnectReport,
+    StorageClass, StorageCommitSpec,
 };
 
 /// Fixed-capacity native object storage pool (`#![no_std]`, zero heap).
@@ -92,7 +92,7 @@ impl<const DEVS: usize, const OBJS: usize, const LOG: usize> NativeStoragePool<D
         &mut self,
         device_id: u16,
         fault_domain_id: u16,
-        kind: DeviceKind,
+        kind: BlockMediaProfile,
         capacity_blocks: u64,
     ) -> Result<(), KernelErrorCode> {
         if device_id == 0 || fault_domain_id == 0 || capacity_blocks == 0 {
@@ -118,7 +118,7 @@ impl<const DEVS: usize, const OBJS: usize, const LOG: usize> NativeStoragePool<D
             dirty_bitmap: 0,
             zns_write_pointer: 0,
             zns_open_zones: 0,
-            zns_max_open_zones: if matches!(kind, DeviceKind::ZnsZone) {
+            zns_max_open_zones: if matches!(kind, BlockMediaProfile::ZnsZone) {
                 DEFAULT_ZNS_MAX_OPEN_ZONES
             } else {
                 0
@@ -203,7 +203,7 @@ impl<const DEVS: usize, const OBJS: usize, const LOG: usize> NativeStoragePool<D
             return Err(KernelErrorCode::QuotaExceeded);
         }
         match dev.kind {
-            DeviceKind::ZnsZone => {
+            BlockMediaProfile::ZnsZone => {
                 // ZNS zones forbid random in-place overwrite; only append at write pointer.
                 if offset_blocks != dev.zns_write_pointer {
                     return Err(KernelErrorCode::InvalidRequest);
@@ -216,12 +216,12 @@ impl<const DEVS: usize, const OBJS: usize, const LOG: usize> NativeStoragePool<D
                 }
                 dev.zns_write_pointer = end;
             }
-            DeviceKind::FdpHinted => {
+            BlockMediaProfile::FdpHinted => {
                 if let Some(hint) = fdp_hint {
                     dev.fdp_placement_hint = hint;
                 }
             }
-            DeviceKind::ConventionalNvme => {
+            BlockMediaProfile::Conventional => {
                 if fdp_hint.is_some() {
                     return Err(KernelErrorCode::Unsupported);
                 }

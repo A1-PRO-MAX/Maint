@@ -6,7 +6,7 @@ use os_abi::error::KernelErrorCode;
 use os_abi::native_bus::{ObjectId, ObjectVersion};
 use os_svc_storage::storage_contract::{StoragePurpose, StoragePurposeCap};
 use os_svc_storage::storage_pool::{
-    DeviceKind, NativeStoragePool, PowerCutPoint, StorageClass, StorageCommitSpec,
+    BlockMediaProfile, NativeStoragePool, PowerCutPoint, StorageClass, StorageCommitSpec,
 };
 use os_svc_storage::storage_views::{
     STORAGE_CAP_CONTENT_WRITE, StorageControlBus, StorageWriteSpec,
@@ -67,14 +67,17 @@ fn storage_crashmonkey_vopr_200_seeds() {
         let mut pool: NativeStoragePool<4, 16, 48> =
             NativeStoragePool::with_pool_uuid(0xABCD_0000_0000_0000 | seed);
         assert_eq!(
-            pool.attach_device(1, 10, DeviceKind::FdpHinted, 1000),
+            pool.attach_device(1, 10, BlockMediaProfile::FdpHinted, 1000),
             Ok(())
         );
         assert_eq!(
-            pool.attach_device(2, 20, DeviceKind::ConventionalNvme, 1000),
+            pool.attach_device(2, 20, BlockMediaProfile::Conventional, 1000),
             Ok(())
         );
-        assert_eq!(pool.attach_device(3, 30, DeviceKind::ZnsZone, 256), Ok(()));
+        assert_eq!(
+            pool.attach_device(3, 30, BlockMediaProfile::ZnsZone, 256),
+            Ok(())
+        );
 
         // Misclassified write via StorageControlBus MUST fail closed.
         assert_eq!(

@@ -6,8 +6,8 @@ use os_abi::native_bus::{ObjectId, ObjectVersion};
 
 use crate::storage_contract::StoragePurposeCap;
 use crate::storage_pool::{
-    DeviceKind, LogicalObjectRecord, NativeStoragePool, PoolCapacitySummary, ReconnectReport,
-    StorageClass, StorageCommitSpec,
+    BlockMediaProfile, LogicalObjectRecord, NativeStoragePool, PoolCapacitySummary,
+    ReconnectReport, StorageClass, StorageCommitSpec,
 };
 
 /// Distinct capability bits separating File Manager content rights from Disk Manager pool
@@ -128,7 +128,7 @@ impl StorageControlBus {
         held_caps: u32,
         device_id: u16,
         fault_domain_id: u16,
-        kind: DeviceKind,
+        kind: BlockMediaProfile,
         capacity_blocks: u64,
     ) -> Result<(), KernelErrorCode> {
         if (held_caps & STORAGE_CAP_POOL_ADMIN) == 0 {
