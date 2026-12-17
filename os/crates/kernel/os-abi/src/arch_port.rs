@@ -2,9 +2,11 @@
 //! depend ONLY on `os-abi`; TCB is generic over `P: ArchPort`).
 
 use crate::constants::{
-    RING0_PAGE_PERM_ALL, RING0_PAGE_PERM_DEVICE, RING0_PAGE_PERM_EXEC, RING0_PAGE_PERM_READ,
-    RING0_PAGE_PERM_UNCACHED, RING0_PAGE_PERM_WRITE,
+    RING0_APPROVAL_NONCE_BYTES, RING0_PAGE_PERM_ALL, RING0_PAGE_PERM_DEVICE, RING0_PAGE_PERM_EXEC,
+    RING0_PAGE_PERM_READ, RING0_PAGE_PERM_UNCACHED, RING0_PAGE_PERM_WRITE,
+    RING0_PAGE_PERM_WRITE_COMBINE,
 };
+use crate::crypto::is_entropy_healthy;
 use crate::error::KernelErrorCode;
 
 /// Physical frame identifier (opaque; never exposed to Ring 1).
@@ -34,6 +36,12 @@ impl PagePerms {
     pub const EXEC: Self = Self(RING0_PAGE_PERM_EXEC);
     pub const DEVICE: Self = Self(RING0_PAGE_PERM_DEVICE);
     pub const UNCACHED: Self = Self(RING0_PAGE_PERM_UNCACHED);
+    pub const WRITE_COMBINE: Self = Self(RING0_PAGE_PERM_WRITE_COMBINE);
+
+    #[must_use]
+    pub const fn is_write_combine(self) -> bool {
+        (self.0 & RING0_PAGE_PERM_WRITE_COMBINE) != 0
+    }
 
     #[must_use]
     pub const fn bits(self) -> u8 {
@@ -109,6 +117,17 @@ pub trait ArchPort {
     fn ipi_send(&mut self, target_cpu: u16);
     fn fill_random(&mut self, out: &mut [u8]) -> Result<(), Self::Error>;
     fn zeroize_secret(&mut self, bytes: &mut [u8]);
+    /// Draw a 16-byte approval nonce validated against `is_entropy_healthy`, zeroizing on error.
+    fn draw_healthy_nonce_16(
+        &mut self,
+    ) -> Result<[u8; RING0_APPROVAL_NONCE_BYTES], KernelErrorCode> {
+        let mut entropy = [0u8; RING0_APPROVAL_NONCE_BYTES];
+        if self.fill_random(&mut entropy).is_err() || !is_entropy_healthy(&entropy) {
+            self.zeroize_secret(&mut entropy);
+            return Err(KernelErrorCode::EntropyUnavailable);
+        }
+        Ok(entropy)
+    }
     fn monotonic_ticks(&mut self) -> u64;
     /// Read the requested monotonic clock domain (`ActiveOnly` vs `IncludeSleep`).
     fn monotonic_ticks_kind(&mut self, _kind: MonotonicClockKind) -> u64 {

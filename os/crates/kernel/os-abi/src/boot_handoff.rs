@@ -158,6 +158,21 @@ pub fn validate_boot_info_with_memmap(
     {
         return Err(KernelErrorCode::InvalidField);
     }
+    if boot.framebuffer_desc_phys != 0
+        && !phys_range_covered(normalized_map, boot.framebuffer_desc_phys, 64)
+    {
+        return Err(KernelErrorCode::InvalidField);
+    }
+    if boot.init_bundle_phys != 0
+        && (boot.init_bundle_len == 0
+            || !phys_range_covered(
+                normalized_map,
+                boot.init_bundle_phys,
+                u64::from(boot.init_bundle_len),
+            ))
+    {
+        return Err(KernelErrorCode::InvalidField);
+    }
     Ok(())
 }
 

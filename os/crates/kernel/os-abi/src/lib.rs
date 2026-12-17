@@ -25,6 +25,7 @@ pub mod codec;
 pub mod constants;
 pub mod crypto;
 pub mod device_abi;
+pub mod display_abi;
 pub mod dma_nvme;
 pub mod driver_grant;
 pub mod driver_loop;
@@ -32,6 +33,8 @@ pub mod driver_ports;
 pub mod error;
 pub mod fast_ipc;
 pub mod firmware_abi;
+pub mod idl;
+pub mod input_abi;
 pub mod ipc;
 pub mod lease;
 pub mod lockfree;
@@ -92,6 +95,9 @@ pub use device_abi::{
     BusEnumeratorPort, BusKind, DeviceAdmissionPort, DeviceDescV2, DeviceLifecycleState,
     DriverBindPlanV2, DriverClassId, DriverClassManagerPort, DriverMatchRuleV2,
 };
+pub use display_abi::{
+    BootFramebufferDescV2, DirtyRectV2, DisplaySurfaceGrantV2, SurfaceCommitReqV2,
+};
 pub use dma_nvme::{DmaSgEntryV2, IommuMapDescV2};
 pub use driver_grant::DriverGrantBundleV2;
 pub use driver_loop::{
@@ -102,6 +108,12 @@ pub use driver_ports::{BoundDeviceTable, FixedDriverRing};
 pub use error::KernelErrorCode;
 pub use fast_ipc::{FastIpcCapCallV2, FastIpcReplyV2};
 pub use firmware_abi::{FirmwareNodeDescV2, FirmwareNodeKind, FirmwareTablePort};
+pub use idl::{
+    IdlCellV2, IdlColumnDescV2, IdlDecodedField, IdlEffectMask, IdlFieldValue, IdlMessageHeaderV2,
+    IdlOpContractV2, IdlParamSpecV2, IdlPrimitiveType, IdlResultTableV2, IdlWireReader,
+    IdlWireWriter, copy_fixed_ascii,
+};
+pub use input_abi::{InputQueueGrantV2, KeyActionV2, KeyCodeV2, KeyEventV2, KeyModifiersV2};
 pub use ipc::{
     EndpointDescV2, FaultFrameV2, IpcBufferDescV2, MsgTagV2, NotificationDescV2, ReplyDescV2,
 };

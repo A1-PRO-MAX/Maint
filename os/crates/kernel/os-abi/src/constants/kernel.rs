@@ -27,7 +27,9 @@ pub const RING0_OBJ_DEVICE: u16 = 19;
 pub const RING0_OBJ_PLUMBER: u16 = 20;
 pub const RING0_OBJ_AUDIT_RING: u16 = 21;
 pub const RING0_OBJ_SHM_RING: u16 = 22;
-pub const RING0_OBJ_KIND_MAX: u16 = 22;
+pub const RING0_OBJ_DISPLAY_SURFACE: u16 = 23;
+pub const RING0_OBJ_INPUT_QUEUE: u16 = 24;
+pub const RING0_OBJ_KIND_MAX: u16 = 24;
 
 /// Capability rights bits (`u32`).
 pub const RING0_CAP_RIGHT_READ: u32 = 1 << 0;
@@ -58,7 +60,8 @@ pub const RING0_PAGE_PERM_WRITE: u8 = 1 << 1;
 pub const RING0_PAGE_PERM_EXEC: u8 = 1 << 2;
 pub const RING0_PAGE_PERM_DEVICE: u8 = 1 << 3;
 pub const RING0_PAGE_PERM_UNCACHED: u8 = 1 << 4;
-pub const RING0_PAGE_PERM_ALL: u8 = 0x1F;
+pub const RING0_PAGE_PERM_WRITE_COMBINE: u8 = 1 << 5;
+pub const RING0_PAGE_PERM_ALL: u8 = 0x3F;
 
 /// Exposure tiers (u8 wire encoding).
 pub const RING0_TIER_T0_READ_ONLY: u8 = 0;
@@ -144,6 +147,10 @@ pub const RING0_MAX_APPROVALS: usize = 64;
 pub const RING0_MAX_APPROVALS_PER_SESSION: usize = 4;
 pub const RING0_MAX_APPROVAL_TTL_TICKS: u64 = 600;
 pub const RING0_DEFAULT_APPROVAL_TTL_TICKS: u64 = 120;
+pub const RING0_DEFAULT_APPROVAL_RETENTION_TICKS: u64 = 16;
+pub const RING0_MIN_PERMIT_TTL_SECS: u64 = 1;
+pub const RING0_APPROVAL_NONCE_BYTES: usize = 16;
+pub const RING0_RESCUE_NONCE_BYTES: usize = 32;
 pub const RING0_MAX_AUDIT_ENTRIES: usize = 256;
 pub const RING0_MAX_LKG_SNAPSHOTS: usize = 8;
 pub const RING0_MAX_PLUMB_HOPS: u8 = 8;

@@ -166,73 +166,8 @@ impl Sha256 {
 }
 
 /// Single 64-byte FIPS 180-4 SHA-256 block compression function (`#![no_std]`, zero `unsafe`).
+/// Uses a compact 16-word rolling schedule (zero heap, ~350 B `.text` for UEFI/Ring 0 footprint).
 pub fn sha256_compress_block(state: &mut [u32; 8], block: &[u8; 64]) {
-    macro_rules! r {
-        ($a:expr, $b:expr, $c:expr, $d:expr, $e:expr, $f:expr, $g:expr, $h:expr, $wk:expr) => {{
-            let s1 = $e.rotate_right(6) ^ $e.rotate_right(11) ^ $e.rotate_right(25);
-            let ch = ($e & $f) ^ ((!$e) & $g);
-            let t1 = $h.wrapping_add(s1).wrapping_add(ch).wrapping_add($wk);
-            let s0 = $a.rotate_right(2) ^ $a.rotate_right(13) ^ $a.rotate_right(22);
-            let maj = ($a & $b) ^ ($a & $c) ^ ($b & $c);
-            $d = $d.wrapping_add(t1);
-            $h = t1.wrapping_add(s0.wrapping_add(maj));
-        }};
-    }
-    macro_rules! sw_ro {
-        ($w:expr, $i:literal) => {{
-            let w15 = $w[($i + 1) & 15];
-            let w2 = $w[($i + 14) & 15];
-            let s0 = w15.rotate_right(7) ^ w15.rotate_right(18) ^ (w15 >> 3);
-            let s1 = w2.rotate_right(17) ^ w2.rotate_right(19) ^ (w2 >> 10);
-            $w[$i]
-                .wrapping_add(s0)
-                .wrapping_add($w[($i + 9) & 15])
-                .wrapping_add(s1)
-        }};
-    }
-    macro_rules! sw {
-        ($w:expr, $i:literal) => {{
-            let n = sw_ro!($w, $i);
-            $w[$i] = n;
-            n
-        }};
-    }
-    macro_rules! r16 {
-        ($w:expr, $k:expr, $a:ident, $b:ident, $c:ident, $d:ident, $e:ident, $f:ident, $g:ident, $h:ident, $last:tt) => {{
-            let x = sw!($w, 0);
-            r!($a, $b, $c, $d, $e, $f, $g, $h, $k[0].wrapping_add(x));
-            let x = sw!($w, 1);
-            r!($h, $a, $b, $c, $d, $e, $f, $g, $k[1].wrapping_add(x));
-            let x = sw!($w, 2);
-            r!($g, $h, $a, $b, $c, $d, $e, $f, $k[2].wrapping_add(x));
-            let x = sw!($w, 3);
-            r!($f, $g, $h, $a, $b, $c, $d, $e, $k[3].wrapping_add(x));
-            let x = sw!($w, 4);
-            r!($e, $f, $g, $h, $a, $b, $c, $d, $k[4].wrapping_add(x));
-            let x = sw!($w, 5);
-            r!($d, $e, $f, $g, $h, $a, $b, $c, $k[5].wrapping_add(x));
-            let x = sw!($w, 6);
-            r!($c, $d, $e, $f, $g, $h, $a, $b, $k[6].wrapping_add(x));
-            let x = sw!($w, 7);
-            r!($b, $c, $d, $e, $f, $g, $h, $a, $k[7].wrapping_add(x));
-            let x = sw!($w, 8);
-            r!($a, $b, $c, $d, $e, $f, $g, $h, $k[8].wrapping_add(x));
-            let x = sw!($w, 9);
-            r!($h, $a, $b, $c, $d, $e, $f, $g, $k[9].wrapping_add(x));
-            let x = sw!($w, 10);
-            r!($g, $h, $a, $b, $c, $d, $e, $f, $k[10].wrapping_add(x));
-            let x = sw!($w, 11);
-            r!($f, $g, $h, $a, $b, $c, $d, $e, $k[11].wrapping_add(x));
-            let x = sw!($w, 12);
-            r!($e, $f, $g, $h, $a, $b, $c, $d, $k[12].wrapping_add(x));
-            let x = sw!($w, 13);
-            r!($d, $e, $f, $g, $h, $a, $b, $c, $k[13].wrapping_add(x));
-            let x = $last!($w, 14);
-            r!($c, $d, $e, $f, $g, $h, $a, $b, $k[14].wrapping_add(x));
-            let x = $last!($w, 15);
-            r!($b, $c, $d, $e, $f, $g, $h, $a, $k[15].wrapping_add(x));
-        }};
-    }
     let mut w = [0u32; 16];
     let (chunks, _) = block.as_chunks::<4>();
     for i in 0..16 {
@@ -240,28 +175,44 @@ pub fn sha256_compress_block(state: &mut [u32; 8], block: &[u8; 64]) {
     }
     let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = *state;
 
-    // Rounds 0..16 (compile-time constant indices -> zero bounds checks).
-    r!(a, b, c, d, e, f, g, h, K[0].wrapping_add(w[0]));
-    r!(h, a, b, c, d, e, f, g, K[1].wrapping_add(w[1]));
-    r!(g, h, a, b, c, d, e, f, K[2].wrapping_add(w[2]));
-    r!(f, g, h, a, b, c, d, e, K[3].wrapping_add(w[3]));
-    r!(e, f, g, h, a, b, c, d, K[4].wrapping_add(w[4]));
-    r!(d, e, f, g, h, a, b, c, K[5].wrapping_add(w[5]));
-    r!(c, d, e, f, g, h, a, b, K[6].wrapping_add(w[6]));
-    r!(b, c, d, e, f, g, h, a, K[7].wrapping_add(w[7]));
-    r!(a, b, c, d, e, f, g, h, K[8].wrapping_add(w[8]));
-    r!(h, a, b, c, d, e, f, g, K[9].wrapping_add(w[9]));
-    r!(g, h, a, b, c, d, e, f, K[10].wrapping_add(w[10]));
-    r!(f, g, h, a, b, c, d, e, K[11].wrapping_add(w[11]));
-    r!(e, f, g, h, a, b, c, d, K[12].wrapping_add(w[12]));
-    r!(d, e, f, g, h, a, b, c, K[13].wrapping_add(w[13]));
-    r!(c, d, e, f, g, h, a, b, K[14].wrapping_add(w[14]));
-    r!(b, c, d, e, f, g, h, a, K[15].wrapping_add(w[15]));
+    let mut i = 0usize;
+    while i < 64 {
+        let wi = if i < 16 {
+            w[i]
+        } else {
+            let idx = i & 15;
+            let w15 = w[(idx + 1) & 15];
+            let w2 = w[(idx + 14) & 15];
+            let s0 = w15.rotate_right(7) ^ w15.rotate_right(18) ^ (w15 >> 3);
+            let s1 = w2.rotate_right(17) ^ w2.rotate_right(19) ^ (w2 >> 10);
+            let next = w[idx]
+                .wrapping_add(s0)
+                .wrapping_add(w[(idx + 9) & 15])
+                .wrapping_add(s1);
+            w[idx] = next;
+            next
+        };
+        let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+        let ch = (e & f) ^ ((!e) & g);
+        let t1 = h
+            .wrapping_add(s1)
+            .wrapping_add(ch)
+            .wrapping_add(K[i])
+            .wrapping_add(wi);
+        let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+        let maj = (a & b) ^ (a & c) ^ (b & c);
+        let t2 = s0.wrapping_add(maj);
 
-    // Rounds 16..64 (rolling 16-word schedule: -192 B stack, compile-time indices, 0 checks).
-    r16!(w, &K[16..32], a, b, c, d, e, f, g, h, sw);
-    r16!(w, &K[32..48], a, b, c, d, e, f, g, h, sw);
-    r16!(w, &K[48..64], a, b, c, d, e, f, g, h, sw_ro);
+        h = g;
+        g = f;
+        f = e;
+        e = d.wrapping_add(t1);
+        d = c;
+        c = b;
+        b = a;
+        a = t1.wrapping_add(t2);
+        i += 1;
+    }
 
     state[0] = state[0].wrapping_add(a);
     state[1] = state[1].wrapping_add(b);

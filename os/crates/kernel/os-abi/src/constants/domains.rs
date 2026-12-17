@@ -11,6 +11,10 @@ pub const RING0_DOMAIN_DEVMGR: u16 = 7;
 pub const RING0_DOMAIN_ACCEL: u16 = 8;
 pub const RING0_DOMAIN_RESCUE: u16 = 9;
 pub const RING0_DOMAIN_FIRMWARE: u16 = 10;
+pub const RING0_DOMAIN_DISPLAY: u16 = 11;
+pub const RING0_DOMAIN_INPUT: u16 = 12;
+pub const RING0_DOMAIN_CONSOLE: u16 = 13;
+pub const RING0_DOMAIN_IDL_REGISTRY: u16 = 14;
 
 /// Canonical typed native operation IDs (`u32`, clustered by domain high byte).
 pub const RING0_OP_VFS_READ: u32 = 0x0101;
@@ -52,6 +56,19 @@ pub const RING0_OP_ACCEL_SUBMIT: u32 = 0x0801;
 pub const RING0_OP_ACCEL_FENCE_WAIT: u32 = 0x0802;
 pub const RING0_OP_FW_TELEMETRY_READ: u32 = 0x0A01;
 pub const RING0_OP_FW_ATTEST_PROXY: u32 = 0x0A02;
+pub const RING0_OP_DISPLAY_SURFACE_INFO: u32 = 0x0B01;
+pub const RING0_OP_DISPLAY_COMMIT_RECTS: u32 = 0x0B02;
+pub const RING0_OP_DISPLAY_VSYNC_WAIT: u32 = 0x0B03;
+pub const RING0_OP_INPUT_POLL_EVENTS: u32 = 0x0C01;
+pub const RING0_OP_INPUT_FOCUS_ROUTE: u32 = 0x0C02;
+pub const RING0_OP_INPUT_DEVICE_STAT: u32 = 0x0C03;
+pub const RING0_OP_CONSOLE_HELP: u32 = 0x0D01;
+pub const RING0_OP_CONSOLE_CLEAR: u32 = 0x0D02;
+pub const RING0_OP_CONSOLE_STATUS: u32 = 0x0D03;
+pub const RING0_OP_CONSOLE_APPROVAL_LIST: u32 = 0x0D04;
+pub const RING0_OP_CONSOLE_POWER_HALT: u32 = 0x0D05;
+pub const RING0_OP_IDL_SCHEMA_LIST: u32 = 0x0E01;
+pub const RING0_OP_IDL_SCHEMA_INSPECT: u32 = 0x0E02;
 
 /// Native control bus opcodes (`u16`, stable; grouped by subsystem).
 pub const RING0_BUS_OP_PING: u16 = 0x0001;

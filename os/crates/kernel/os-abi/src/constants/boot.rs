@@ -25,7 +25,11 @@ pub const RING0_BOOT_FLAG_STRICT_ABI: u64 = 1 << 1;
 pub const RING0_BOOT_FLAG_ZERO_ON_ALLOC: u64 = 1 << 2;
 /// Execute deterministic multi-tick closed-loop self-check and exit cleanly (headless CI).
 pub const RING0_BOOT_FLAG_SELFCHECK_EXIT: u64 = 1 << 3;
-pub const RING0_BOOT_FLAG_ALL: u64 = 0x000F;
+/// Enter live dual-channel interactive console (COM1 + UEFI GOP graphical terminal).
+pub const RING0_BOOT_FLAG_INTERACTIVE_CONSOLE: u64 = 1 << 4;
+/// Indicates a verified `BootFramebufferDescV2` is attached at `framebuffer_desc_phys`.
+pub const RING0_BOOT_FLAG_HAS_FRAMEBUFFER: u64 = 1 << 5;
+pub const RING0_BOOT_FLAG_ALL: u64 = 0x003F;
 
 pub const RING0_FW_ATTEST_FLAG_ALL: u32 = 0x7;
 pub const RING0_HW_CAP_IOMMU: u32 = 1 << 0;
@@ -39,7 +43,11 @@ pub const RING0_HW_CAP_ALL: u32 = 0x1F;
 pub const RING0_HHDM_OFFSET: u64 = 0xFFFF_8000_0000_0000;
 pub const RING0_KERNEL_STACK_GUARD_VA: u64 = 0xFFFF_FFFF_8020_0000;
 pub const RING0_KERNEL_STACK_BASE_VA: u64 = 0xFFFF_FFFF_8020_1000;
-pub const RING0_KERNEL_STACK_PAGES: usize = 4;
+pub const RING0_KERNEL_STACK_PAGES: usize = 8;
+/// Lower-half user-accessible W^X pages (PML4E[1], disjoint from low trampoline) for boot CPL3 probe.
+pub const RING0_CPL3_SELFTEST_CODE_VA: u64 = 0x0000_0080_0000_0000;
+pub const RING0_CPL3_SELFTEST_STACK_VA: u64 = 0x0000_0080_0000_2000;
+pub const RING0_CPL3_SELFTEST_STACK_TOP_VA: u64 = 0x0000_0080_0000_2FF0;
 
 /// QEMU `isa-debug-exit` I/O port (`iobase=0xf4,iosize=0x04`) and deterministic exit codes.
 /// Note: QEMU computes process exit code as `(value << 1) | 1` (`0x10` -> `33`).
@@ -61,6 +69,7 @@ pub const RING0_EXIT_CODE_KERNEL_INVALID_INFO: u32 = 0x23;
 pub const RING0_EXIT_CODE_KERNEL_HW_CAPS_FAIL: u32 = 0x24;
 pub const RING0_EXIT_CODE_KERNEL_TSC_FAIL: u32 = 0x25;
 pub const RING0_EXIT_CODE_KERNEL_LOOP_FAIL: u32 = 0x26;
+pub const RING0_EXIT_CODE_KERNEL_CPL3_FAIL: u32 = 0x27;
 pub const RING0_EXIT_CODE_KERNEL_PANIC: u32 = 0x2F;
 
 /// Canonical boot attestation policy label and self-test frame tag (zero scattered literals).

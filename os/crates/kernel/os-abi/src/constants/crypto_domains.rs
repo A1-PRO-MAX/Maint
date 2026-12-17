@@ -16,4 +16,6 @@ pub const RING0_DOM_FAULT_DETAIL: &[u8; 8] = b"R0FAULT!";
 pub const RING0_DOM_AUDIT_KEY1: &[u8] = b"R0AUDIT-KEY1";
 pub const RING0_DOM_BOOT_GEN1: &[u8] = b"R0BOOT-GEN1";
 pub const RING0_DOM_RESCUE_AUTH1: &[u8] = b"R0RESCUE-AUTH1";
+pub const RING0_DOM_IDL_CONTRACT_V2: &[u8] = b"R0IDL-CONTRACT-V2";
 pub const RING0_TAG_RESCUE_AUTH_OK: &[u8] = b"AUTH_OK";
+pub const RING0_REDACTED_DEBUG_LABEL: &str = "<redacted>";

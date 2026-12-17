@@ -158,7 +158,10 @@ pub struct KernelBootInfoV2 {
     pub kernel_cmd_ring_phys: u64,
     pub kernel_cmd_ring_len: u32,
     pub reserved2: u32,
-    pub reserved3: [u8; 32],
+    pub framebuffer_desc_phys: u64,
+    pub init_bundle_phys: u64,
+    pub init_bundle_len: u32,
+    pub reserved3_tail: [u8; 12],
     pub header_crc32c: u32,
     pub reserved4: u32,
 }
@@ -167,6 +170,7 @@ const _: () = {
     assert!(core::mem::size_of::<KernelBootInfoV2>() == 192);
     assert!(core::mem::align_of::<KernelBootInfoV2>() == 8);
     assert!(core::mem::offset_of!(KernelBootInfoV2, entropy_seed) == 96);
+    assert!(core::mem::offset_of!(KernelBootInfoV2, framebuffer_desc_phys) == 152);
     assert!(core::mem::offset_of!(KernelBootInfoV2, header_crc32c) == 184);
 };
 
@@ -203,7 +207,10 @@ impl KernelBootInfoV2 {
         let _ = write_bytes(&mut body, 136, &self.kernel_cmd_ring_phys.to_le_bytes());
         let _ = write_bytes(&mut body, 144, &self.kernel_cmd_ring_len.to_le_bytes());
         let _ = write_bytes(&mut body, 148, &self.reserved2.to_le_bytes());
-        let _ = write_bytes(&mut body, 152, &self.reserved3);
+        let _ = write_bytes(&mut body, 152, &self.framebuffer_desc_phys.to_le_bytes());
+        let _ = write_bytes(&mut body, 160, &self.init_bundle_phys.to_le_bytes());
+        let _ = write_bytes(&mut body, 168, &self.init_bundle_len.to_le_bytes());
+        let _ = write_bytes(&mut body, 172, &self.reserved3_tail);
         body
     }
 
@@ -239,9 +246,9 @@ impl KernelBootInfoV2 {
     #[must_use]
     pub fn from_le_bytes(buf: &[u8; 192]) -> Self {
         let mut entropy_seed = [0u8; 32];
-        let mut reserved3 = [0u8; 32];
+        let mut reserved3_tail = [0u8; 12];
         let _ = write_bytes(&mut entropy_seed, 0, &buf[96..128]);
-        let _ = write_bytes(&mut reserved3, 0, &buf[152..184]);
+        let _ = write_bytes(&mut reserved3_tail, 0, &buf[172..184]);
         Self {
             magic: read_u32_le(buf, 0),
             abi_version: read_u16_le(buf, 4),
@@ -270,7 +277,10 @@ impl KernelBootInfoV2 {
             kernel_cmd_ring_phys: read_u64_le(buf, 136),
             kernel_cmd_ring_len: read_u32_le(buf, 144),
             reserved2: read_u32_le(buf, 148),
-            reserved3,
+            framebuffer_desc_phys: read_u64_le(buf, 152),
+            init_bundle_phys: read_u64_le(buf, 160),
+            init_bundle_len: read_u32_le(buf, 168),
+            reserved3_tail,
             header_crc32c: read_u32_le(buf, 184),
             reserved4: read_u32_le(buf, 188),
         }
@@ -309,10 +319,18 @@ impl KernelBootInfoV2 {
         if self.reserved0 != 0
             || self.reserved1 != 0
             || self.reserved2 != 0
-            || self.reserved3.iter().any(|b| *b != 0)
+            || self.reserved3_tail.iter().any(|b| *b != 0)
             || self.reserved4 != 0
         {
             return Err(KernelErrorCode::ReservedNonZero);
+        }
+        if (self.boot_flags & crate::constants::RING0_BOOT_FLAG_HAS_FRAMEBUFFER) != 0
+            && self.framebuffer_desc_phys == 0
+        {
+            return Err(KernelErrorCode::InvalidField);
+        }
+        if self.init_bundle_phys == 0 && self.init_bundle_len != 0 {
+            return Err(KernelErrorCode::InvalidField);
         }
         if is_all_zero(&self.entropy_seed) {
             return Err(KernelErrorCode::EntropyUnavailable);
