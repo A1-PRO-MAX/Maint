@@ -1,0 +1,19 @@
+id: no-simd-or-float-in-ring0
+language: Rust
+severity: error
+message: "Floating-point types (`f32`/`f64`), arch SIMD intrinsics (`core::arch`/`std::arch`), and SIMD-lowering string searches (`split_once`/`memchr`) are forbidden in bare-metal soft-float Ring 0/Ring 1 crates."
+note: "Bare-metal Ring 0/Ring 1 code runs without kernel FPU/SSE/AVX context save and must keep Kani CBMC graphs free of `simd_contains`."
+files:
+  - "crates/kernel/os-abi/src/**/*.rs"
+  - "crates/kernel/os-tcb/src/**/*.rs"
+  - "crates/ring1/os-ring1-services/src/**/*.rs"
+rule:
+  any:
+    - kind: primitive_type
+      regex: '^(f32|f64)$'
+    - kind: scoped_identifier
+      regex: '\b(core|std)::arch::'
+    - kind: field_identifier
+      regex: '^split_once$'
+    - kind: identifier
+      regex: '^memchr$'

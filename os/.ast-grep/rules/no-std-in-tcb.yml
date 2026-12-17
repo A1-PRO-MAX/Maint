@@ -1,0 +1,14 @@
+id: no-std-in-tcb
+language: Rust
+severity: error
+message: "Zero-allocation Ring0 TCB must stay `#![no_std]` without `std::` imports."
+files:
+  - "crates/kernel/os-tcb/src/**/*.rs"
+rule:
+  any:
+    - pattern: use std::$$$
+    - pattern: extern crate std;
+    - pattern: std::$$$::$$$
+  not:
+    any:
+      - pattern: extern crate std as $ALIAS;

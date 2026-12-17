@@ -1,0 +1,12 @@
+[package]
+name = "os-gates"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Mechanical architecture isolation, zero-host-pollution, module size, arch-neutrality, and submodule unsafe budget gates for the independent os/ workspace"
+
+[lints]
+workspace = true

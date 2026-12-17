@@ -1,0 +1,21 @@
+//! Kernel object models: VSpace/ArchPort, IOMMU, IRQ, MCS budget/scheduling contexts,
+//! caller grant regions, affine hardware tokens, and SHM rings.
+
+pub mod affine_tokens;
+pub mod budget;
+pub mod caller_grant;
+pub mod iommu;
+pub mod irq;
+pub mod shm;
+pub mod vspace;
+
+pub use affine_tokens::{
+    DmaGrantToken, IrqToken, ReplyToken, unacked_irq_drops, unconsumed_reply_drops,
+    unreleased_dma_drops,
+};
+pub use budget::{BudgetContext, MAX_IPC_DONATION_DEPTH, SchedulingContext};
+pub use caller_grant::{CallerGrantEntry, CallerGrantRegion};
+pub use iommu::IommuDomain;
+pub use irq::IrqCapability;
+pub use shm::ShmRingBinding;
+pub use vspace::{BatchUnmapReport, MapEntry, MapState, VSpace};

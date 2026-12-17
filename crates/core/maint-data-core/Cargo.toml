@@ -17,9 +17,7 @@ workspace = true
 [features]
 default = []
 std = []
-experimental-ring0 = ["dep:maint-ring0-abi"]
 
 [dependencies]
-maint-ring0-abi = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true

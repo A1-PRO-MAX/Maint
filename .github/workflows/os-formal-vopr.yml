@@ -1,0 +1,81 @@
+name: Native OS Formal Proofs & Miri (Linux)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'os/**'
+      - '.github/workflows/os-formal-vopr.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'os/**'
+      - '.github/workflows/os-formal-vopr.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  miri-os-vopr:
+    name: Miri UB & VOPR DST (os/)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install Rust nightly with Miri
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: nightly
+          components: miri
+
+      - name: Run Miri across os/ bare-metal crates
+        env:
+          MIRIFLAGS: "-Zmiri-disable-isolation -Zmiri-tree-borrows"
+        run: |
+          cargo +nightly miri test --manifest-path os/Cargo.toml -p os-abi --test abi_layout_contracts
+          cargo +nightly miri test --manifest-path os/Cargo.toml -p os-abi --test abi_validation_contracts
+          cargo +nightly miri test --manifest-path os/Cargo.toml -p os-ring1-services --all-targets
+          cargo +nightly miri test --manifest-path os/Cargo.toml -p os-arch-x86_64 --test arch_contracts
+          cargo +nightly miri test --manifest-path os/Cargo.toml -p os-tcb -p os-wire-proto -p os-mcp-bridge
+
+  kani-os-proofs:
+    name: OS Kani Proofs (${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: ring0-tcb
+            filter: "kani_ring0_tcb::"
+          - shard: ring1-services
+            filter: "kani_ring1_services::"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+
+      - name: Install kani-verifier
+        run: |
+          cargo install --locked kani-verifier
+          cargo kani setup
+
+      - name: Verify OS symbolic proofs (${{ matrix.shard }})
+        env:
+          RUSTFLAGS: '--cfg sha2_backend="soft"'
+        run: |
+          cargo kani --manifest-path os/Cargo.toml -Z stubbing -p os-formal-proofs --harness "${{ matrix.filter }}"

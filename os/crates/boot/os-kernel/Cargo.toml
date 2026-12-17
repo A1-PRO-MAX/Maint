@@ -1,0 +1,24 @@
+[package]
+name = "os-kernel"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Higher-half bare-metal ELF64 Ring 0 kernel combining os-abi, os-tcb, and os-arch-x86_64"
+
+[lib]
+bench = false
+
+[[bin]]
+name = "os-kernel"
+path = "src/main.rs"
+test = false
+bench = false
+
+[lints]
+workspace = true
+
+[dependencies]
+os-abi.workspace = true
+os-tcb.workspace = true
+os-arch-x86_64.workspace = true

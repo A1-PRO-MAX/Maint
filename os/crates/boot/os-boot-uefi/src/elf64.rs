@@ -1,0 +1,102 @@
+//! Pure-Rust `#![no_std]` zero-unsafe ELF64 header & `PT_LOAD` parser with strict W^X enforcement.
+
+use os_abi::boot_handoff::{ElfSegmentDesc, validate_elf_wx_segments};
+use os_abi::codec::{read_u16_le, read_u32_le, read_u64_le};
+use os_abi::error::KernelErrorCode;
+
+const ELF_MAGIC: [u8; 4] = [0x7F, b'E', b'L', b'F'];
+const ELFCLASS64: u8 = 2;
+const ELFDATA2LSB: u8 = 1;
+const EM_X86_64: u16 = 62;
+const PT_LOAD: u32 = 1;
+const HIGHER_HALF_MIN: u64 = 0xFFFF_8000_0000_0000;
+
+/// Validated higher-half ELF64 kernel image summary ready for UEFI loader mapping.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Elf64ParsedImage {
+    pub entry_vaddr: u64,
+    pub load_segments: [ElfSegmentDesc; 8],
+    pub load_count: usize,
+}
+
+/// Parse raw ELF64 bytes and verify x86_64 magic, higher-half entry, bounds, and strict W^X PHDRs.
+pub fn parse_and_validate_elf64(raw: &[u8]) -> Result<Elf64ParsedImage, KernelErrorCode> {
+    if raw.len() < 64 {
+        return Err(KernelErrorCode::InvalidLength);
+    }
+    if raw[0..4] != ELF_MAGIC {
+        return Err(KernelErrorCode::InvalidMagic);
+    }
+    if raw[4] != ELFCLASS64 || raw[5] != ELFDATA2LSB {
+        return Err(KernelErrorCode::UnsupportedArch);
+    }
+    let machine = read_u16_le(raw, 18);
+    if machine != EM_X86_64 {
+        return Err(KernelErrorCode::UnsupportedArch);
+    }
+    let entry_vaddr = read_u64_le(raw, 24);
+    let phoff = read_u64_le(raw, 32);
+    let phentsize = read_u16_le(raw, 54);
+    let phnum = read_u16_le(raw, 56);
+    if entry_vaddr < HIGHER_HALF_MIN || phentsize < 56 || phnum == 0 {
+        return Err(KernelErrorCode::InvalidField);
+    }
+    let mut load_segments = [ElfSegmentDesc {
+        vaddr: 0,
+        mem_len: 0,
+        file_len: 0,
+        flags: 0,
+    }; 8];
+    let mut load_count = 0usize;
+
+    for idx in 0..usize::from(phnum) {
+        let Some(off_u64) = phoff.checked_add((idx as u64).saturating_mul(u64::from(phentsize)))
+        else {
+            return Err(KernelErrorCode::InvalidLength);
+        };
+        let Ok(off) = usize::try_from(off_u64) else {
+            return Err(KernelErrorCode::InvalidLength);
+        };
+        if off.saturating_add(56) > raw.len() {
+            return Err(KernelErrorCode::InvalidLength);
+        }
+        let p_type = read_u32_le(raw, off);
+        if p_type != PT_LOAD {
+            continue;
+        }
+        if load_count >= load_segments.len() {
+            return Err(KernelErrorCode::QuotaExceeded);
+        }
+        let flags = read_u32_le(raw, off + 4);
+        let p_offset = read_u64_le(raw, off + 8);
+        let vaddr = read_u64_le(raw, off + 16);
+        let file_len = read_u64_le(raw, off + 32);
+        let mem_len = read_u64_le(raw, off + 40);
+        if vaddr < HIGHER_HALF_MIN {
+            return Err(KernelErrorCode::PermissionDenied);
+        }
+        let Some(file_end) = p_offset.checked_add(file_len) else {
+            return Err(KernelErrorCode::InvalidLength);
+        };
+        if file_end > raw.len() as u64 {
+            return Err(KernelErrorCode::InvalidLength);
+        }
+        load_segments[load_count] = ElfSegmentDesc {
+            vaddr,
+            mem_len,
+            file_len,
+            flags,
+        };
+        load_count += 1;
+    }
+
+    if load_count == 0 {
+        return Err(KernelErrorCode::InvalidField);
+    }
+    validate_elf_wx_segments(&load_segments[..load_count], 4096)?;
+    Ok(Elf64ParsedImage {
+        entry_vaddr,
+        load_segments,
+        load_count,
+    })
+}

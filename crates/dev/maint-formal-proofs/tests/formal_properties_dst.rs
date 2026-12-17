@@ -689,8 +689,6 @@ fn ocap_attenuation_toctou_cas_idempotency_and_fail_closed_ledger() {
 fn formal_kernel_wire_and_dedup_bounds_smoke() {
     use maint_governance_core::{ApprovalFlags, ExposureTier, check_mutation_approval_gate};
     use maint_remediate::dedup::{EdgeCacheRecord, build_edge_bucket_bounds};
-    use maint_ring0_tcb::cspace::EpochBitmap;
-    use maint_ring0_wire_proto::{parse_json_strict, to_json_string_strict};
 
     assert!(!check_mutation_approval_gate(
         ExposureTier::T1Reversible,
@@ -703,22 +701,6 @@ fn formal_kernel_wire_and_dedup_bounds_smoke() {
             approve: true
         },
     ));
-    let parsed = parse_json_strict(r#"{"a":[1,2,3],"b":"ok"}"#);
-    assert!(parsed.is_ok());
-    if let Ok(value) = parsed {
-        let rendered = to_json_string_strict(&value);
-        assert!(rendered.is_ok());
-        if let Ok(text) = rendered {
-            assert_eq!(parse_json_strict(&text), Ok(value));
-        }
-    }
-    assert!(parse_json_strict(r#"{"a":1,"a":2}"#).is_err());
-    assert!(parse_json_strict("1e999").is_err());
-    let mut bitmap = EpochBitmap::new();
-    for epoch in 0..64u64 {
-        assert!(bitmap.mark(epoch).is_ok());
-    }
-    assert!(bitmap.mark(64).is_err());
 
     let rec = EdgeCacheRecord {
         path_hash128: [7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
@@ -860,149 +842,19 @@ fn dst_plan9_kernel_router_cap_ns_idempotency_200_seeds() {
         KernelRequest, MemoryGovernanceLedger, OcapRequestMeta, PrincipalContext, PrincipalKind,
         StaticClock,
     };
-    use maint_ring0_abi::cap_obj::rights_mask_allowed_for_kind;
-    use maint_ring0_abi::constants::{RING0_CAP_FLAG_LIVE, RING0_OBJ_UNTYPED};
-    use maint_ring0_abi::policy::StaticUriPrefixV2;
-    use maint_ring0_abi::uri::CanonicalUriV2;
-    use maint_ring0_tcb::cspace::{CapEntry, CapSpace, NO_CAP};
-    use maint_ring0_tcb::namespace::{
-        NS_PERM_CONFIGURE, NS_PERM_READ, NS_PERM_WRITE, NamespaceTable,
-    };
-    use maint_ring0_tcb::objects::BudgetContext;
-    use maint_ring0_wire_proto::{JsonRpcFrame, parse_jsonrpc_text};
 
-    let Some(all_untyped_rights) = rights_mask_allowed_for_kind(RING0_OBJ_UNTYPED) else {
-        return;
-    };
     let profile = maint_governance_core::GovernanceKernelProfileV1::from_preset(
         GovernancePresetId::ZeroPtyStrict,
     );
     let Ok(compiled) = GovernancePolicyCompiler::compile(&profile, 1) else {
         return;
     };
-    let Ok(prefix) = CanonicalUriV2::from_raw("kern.vfs://workspace")
-        .and_then(|canonical| StaticUriPrefixV2::from_canonical(&canonical))
-    else {
-        return;
-    };
     let clock = StaticClock(1_000);
 
-    let mut rng = SplitMix64::new(0x5249_4E47_305F_4453);
     for seed in 0..200u64 {
-        // 1. Capability space: mint chain, cascade revoke, monotonic generations (no ABA).
-        let mut caps: CapSpace<16> = CapSpace::new();
-        let root_entry = CapEntry {
-            cap_id: NO_CAP,
-            generation: 0,
-            kind: RING0_OBJ_UNTYPED,
-            owner_domain_id: 1,
-            rights: all_untyped_rights,
-            flags: RING0_CAP_FLAG_LIVE,
-            badge: 7,
-            object_ref: 0x1000 + seed,
-            parent_cap_id: NO_CAP,
-            parent_generation: 0,
-            revocation_epoch: 1,
-            uri_sha256_prefix: 0,
-        };
-        let Ok(root) = caps.install_root(root_entry) else {
-            continue;
-        };
-        let depth = 1 + rng.gen_range(3);
-        let mut last = root;
-        for step in 0..depth {
-            let Ok(child) = caps.mint(
-                last.cap_id,
-                last.generation,
-                all_untyped_rights,
-                10 + step as u64,
-            ) else {
-                break;
-            };
-            last = child;
-        }
-        assert!(
-            caps.mint(root.cap_id, root.generation, all_untyped_rights | 1, 1)
-                .is_err()
-        );
-        if let Ok(revoked) = caps.revoke(last.cap_id, last.generation, seed + 1) {
-            assert!(revoked >= 1);
-        }
-        assert!(!caps.verify_cap_live(last.cap_id, last.generation, all_untyped_rights));
-        // Re-minting uses a bumped generation, never the revoked generation.
-        let rebumped = caps.mint(root.cap_id, root.generation, all_untyped_rights, 99);
-        assert!(rebumped.is_ok());
-        if let Ok(new_cap) = rebumped {
-            assert!(new_cap.cap_id != last.cap_id || new_cap.generation != last.generation);
-        }
-
-        // 2. Namespace rfork attenuation + capability revocation linkage + redacted stat.
-        let mut ns: NamespaceTable<4> = NamespaceTable::new((seed % 1000) as u32 + 1, 1);
-        assert!(
-            ns.bind(
-                &prefix,
-                10,
-                5,
-                1,
-                1,
-                NS_PERM_READ | NS_PERM_WRITE | NS_PERM_CONFIGURE
-            )
-            .is_ok()
-        );
-        let Ok(target) = CanonicalUriV2::from_raw("kern.vfs://workspace/sub/a.log") else {
-            continue;
-        };
-        assert_eq!(ns.lookup(&target).map(|m| m.provider_domain_id), Some(10));
-        let mask = match seed % 4 {
-            0 => NS_PERM_READ | NS_PERM_CONFIGURE,
-            1 => NS_PERM_READ | NS_PERM_CONFIGURE | NS_PERM_WRITE,
-            2 => NS_PERM_CONFIGURE,
-            _ => NS_PERM_READ | NS_PERM_WRITE | NS_PERM_CONFIGURE,
-        };
-        if let Ok(child_ns) = ns.rfork((seed % 1000) as u32 + 2, 2, mask)
-            && let Some(mount) = child_ns.lookup(&target)
-        {
-            assert_eq!(mount.perms & !mask, 0, "rfork must never widen perms");
-        }
-        let stat = ns.stat();
-        assert!(stat.redacted);
-        assert_eq!(stat.mount_count, 1);
-        if seed % 2 == 0 {
-            assert_eq!(ns.on_cap_revoked(5, 1), 1);
-            assert!(ns.lookup(&target).is_none());
-        }
-
-        // 3. Zero-PTY budget context: checked add, subprocess fails closed.
-        let mut budget = BudgetContext {
-            id: 1,
-            generation: 1,
-            owner_domain_id: 1,
-            parent_id: 0,
-            parent_generation: 0,
-            epoch: 0,
-            max_targets: 4,
-            max_bytes: 4096,
-            max_deletes: 2,
-            max_subprocesses: 0,
-            consumed_targets: 0,
-            consumed_bytes: 0,
-            consumed_deletes: 0,
-            consumed_subprocesses: 0,
-            revoked: false,
-        };
-        assert!(budget.charge(1, 0, 0, 1).is_err());
-        let bytes = (seed % 512) + 1;
-        assert!(budget.charge(1, bytes, 0, 0).is_ok());
-        assert!(budget.charge(4, 0, 0, 0).is_err());
-        assert!(budget.remaining_bytes() <= 4096 - bytes);
-
-        // 4. Governance + audit ledger + idempotency consistency under interleaving.
         let mut ledger = MemoryGovernanceLedger::with_capacity(64);
         let uri_string = format!("kern.vfs://workspace/f{seed}.log");
-        let Ok(uri) = CanonicalUriV2::from_raw(&uri_string) else {
-            continue;
-        };
-        let target_uris = [uri_string];
+        let target_uris = [uri_string.clone()];
         let domain_id = (seed % 4) as u32;
         let req = KernelRequest {
             decision_id: "dst-decision",
@@ -1039,7 +891,7 @@ fn dst_plan9_kernel_router_cap_ns_idempotency_200_seeds() {
             && let Ok(receipt) = permit.consume_for_execution_checked(
                 "vfs.clean",
                 None,
-                Some(uri.as_str()),
+                Some(uri_string.as_str()),
                 &clock,
                 None,
                 1,
@@ -1060,22 +912,9 @@ fn dst_plan9_kernel_router_cap_ns_idempotency_200_seeds() {
             ));
         }
         assert!(ledger.verify_chain());
-
-        // 5. Strict wire-proto JSON-RPC parse determinism.
-        let rpc = format!(r#"{{"jsonrpc":"2.0","id":{seed},"method":"ping"}}"#);
-        assert!(matches!(
-            parse_jsonrpc_text(&rpc),
-            Ok(JsonRpcFrame::Request(_))
-        ));
-        if let Ok(frame) = parse_jsonrpc_text(&rpc) {
-            let rendered = frame.to_json_string();
-            assert!(rendered.is_ok());
-        }
-        assert!(
-            parse_jsonrpc_text(r#"{"jsonrpc":"2.0","id":1,"method":"ping","method":"x"}"#).is_err()
-        );
     }
 }
+
 #[test]
 fn series3_extreme_perf_and_ring0_formal_invariants_suite() {
     use maint_governance_core::{
@@ -1083,20 +922,7 @@ fn series3_extreme_perf_and_ring0_formal_invariants_suite() {
         GovernancePolicyCompiler, GovernancePresetId, KernelGovernancePdp, NumericKernelRequest,
         NumericOcapMeta, PrincipalKind, StaticClock,
     };
-    use maint_ring0_abi::codec::crc32c_abi;
-    use maint_ring0_abi::constants::RING0_ABI_VERSION;
-    use maint_ring0_abi::shm_ring::{RING0_SHM_STATE_READY, ShmRingHeaderV2};
-    use maint_ring0_abi::uri::CanonicalUriV2;
-    use maint_ring0_abi::{
-        CapTransferDescV2, FaultFrameV2, KernelBootInfoV2, McpBusHeaderV2, McpReplyHeaderV2,
-        StaticPolicyDescV2, ZnsObjectZoneHintV2,
-    };
-    use maint_ring0_wire_proto::{
-        JsonValue, McpBusRequestMeta, ProtoError, encode_mcp_bus_request, parse_json_strict,
-        to_json_string_strict,
-    };
 
-    // Hardened numeric fast-path ledger: checked ceiling, fail-closed write fault, frozen chain.
     let profile = maint_governance_core::GovernanceKernelProfileV1::from_preset(
         GovernancePresetId::ZeroPtyStrict,
     );
@@ -1147,7 +973,6 @@ fn series3_extreme_perf_and_ring0_formal_invariants_suite() {
     if let Ok(permit) =
         KernelGovernancePdp::authorize_numeric(&compiled, &mut numeric_ledger, &clock, &req, &meta)
     {
-        // Wrong manifest and stale epoch fail closed.
         assert_eq!(
             permit.consume_checked(11, &args, 77, 3, 1, 56, &clock, None),
             Err(maint_governance_core::GovernanceErrorCode::PermitManifestMismatch)
@@ -1163,99 +988,4 @@ fn series3_extreme_perf_and_ring0_formal_invariants_suite() {
         );
     }
     assert!(numeric_ledger.total_count() >= 2);
-
-    // ABI V2 layout / cacheline isolation / CRC invariants (zero external ABI drift).
-    assert_eq!(core::mem::size_of::<ShmRingHeaderV2>(), 192);
-    assert_eq!(core::mem::offset_of!(ShmRingHeaderV2, producer), 0);
-    assert_eq!(core::mem::offset_of!(ShmRingHeaderV2, consumer), 64);
-    assert_eq!(core::mem::offset_of!(ShmRingHeaderV2, config), 128);
-    assert_eq!(core::mem::size_of::<ZnsObjectZoneHintV2>(), 32);
-    assert_eq!(core::mem::size_of::<McpBusHeaderV2>(), 64);
-    assert_eq!(core::mem::size_of::<McpReplyHeaderV2>(), 64);
-    assert_eq!(core::mem::size_of::<CapTransferDescV2>(), 32);
-    assert_eq!(core::mem::size_of::<FaultFrameV2>(), 64);
-    assert_eq!(core::mem::offset_of!(KernelBootInfoV2, entropy_seed), 96);
-    assert_eq!(core::mem::offset_of!(KernelBootInfoV2, header_crc32c), 184);
-    assert_eq!(RING0_ABI_VERSION, 2);
-    assert_eq!(crc32c_abi(b"123456789"), 0xE306_9283);
-
-    let shm = ShmRingHeaderV2::new(4, 128, 256);
-    assert!(shm.validate().is_ok());
-    assert_eq!(
-        shm.consumer
-            .state
-            .load(core::sync::atomic::Ordering::Acquire),
-        RING0_SHM_STATE_READY
-    );
-    shm.mark_poisoned(0, 0);
-    assert!(shm.recover_consumer().is_ok());
-    assert!(shm.validate().is_ok());
-    shm.mark_poisoned(5, 1);
-    assert!(
-        shm.recover_consumer().is_err(),
-        "tail beyond producer head must stay quarantined"
-    );
-
-    let zero_policy = StaticPolicyDescV2::zeroed();
-    assert!(
-        zero_policy.validate().is_err(),
-        "unsealed zeroed policy must fail closed"
-    );
-    assert!(
-        ZnsObjectZoneHintV2 {
-            magic: 0,
-            abi_version: 0,
-            mutability: 0,
-            replica_tier: 0,
-            object_id_hash_prefix: 0,
-            zone_hint: 0,
-            placement_handle: 0,
-            flags: 0,
-            crc32c: 0,
-            reserved0: 0,
-        }
-        .validate()
-        .is_err()
-    );
-
-    // Canonical URI normalization rejects traversal/ambiguous forms.
-    assert!(CanonicalUriV2::from_raw("kern.vfs://workspace/ok.log").is_ok());
-    assert!(CanonicalUriV2::from_raw("kern.vfs://workspace/../secret").is_err());
-    assert!(CanonicalUriV2::from_raw("/abs/path").is_err());
-
-    // Strict JSON parser boundaries / writer determinism.
-    assert!(parse_json_strict(&format!("{}1{}", "[".repeat(17), "]".repeat(17))).is_err());
-    let value = parse_json_strict(r#"{"b":2,"a":[true,null,"x"]}"#);
-    assert!(value.is_ok());
-    if let Ok(v) = value {
-        let a = to_json_string_strict(&v);
-        let b = to_json_string_strict(&v);
-        assert_eq!(a, b);
-    }
-
-    // MCP bus frame encoding produces valid CRC frames and rejects payload overrun.
-    let meta = McpBusRequestMeta {
-        opcode: 0x0030,
-        flags: 0,
-        schema_id: 0,
-        domain_id: 1,
-        session_badge: 42,
-        request_id: 9,
-        policy_epoch: 1,
-        budget_epoch: 0,
-    };
-    let frame = encode_mcp_bus_request(&meta, &[1, 2, 3], &[]);
-    assert!(frame.is_ok());
-    if let Ok(bytes) = frame {
-        let mut hdr_buf = [0u8; 64];
-        hdr_buf.copy_from_slice(&bytes[..64]);
-        let hdr = McpBusHeaderV2::from_le_bytes(&hdr_buf);
-        assert!(hdr.validate_header().is_ok());
-        assert!(hdr.validate_frame(&bytes).is_ok());
-    }
-    assert!(matches!(
-        encode_mcp_bus_request(&meta, &[0u8; 4097], &[]),
-        Err(ProtoError::Transport(_))
-    ));
-    let _ = JsonValue::Null;
 }

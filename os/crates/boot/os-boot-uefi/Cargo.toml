@@ -1,0 +1,23 @@
+[package]
+name = "os-boot-uefi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Self-hosted minimal pure-Rust UEFI PE32+ loader with A/B anti-rollback and W^X ELF64 validator"
+
+[lib]
+bench = false
+
+[[bin]]
+name = "os-boot-uefi"
+path = "src/main.rs"
+test = false
+bench = false
+
+[lints]
+workspace = true
+
+[dependencies]
+os-abi.workspace = true
+os-arch-x86_64.workspace = true

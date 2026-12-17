@@ -1,0 +1,19 @@
+id: no-host-arch-import-in-abi
+language: Rust
+severity: error
+message: "`os-abi` must stay OS/host independent: no `std`, `windows`, `windows_sys`, `winreg`, or platform arch imports."
+files:
+  - "crates/kernel/os-abi/src/**/*.rs"
+rule:
+  any:
+    - pattern: use std::$$$
+    - pattern: extern crate std;
+    - pattern: std::$$$::$$$
+    - pattern: use windows::$$$
+    - pattern: windows::$$$::$$$
+    - pattern: use windows_sys::$$$
+    - pattern: windows_sys::$$$::$$$
+    - pattern: use winreg::$$$
+    - pattern: winreg::$$$::$$$
+    - pattern: use maint_ring0_arch_$$$::$$$
+    - pattern: maint_ring0_arch_$$$::$$$::$$$

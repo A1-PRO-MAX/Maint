@@ -1,0 +1,175 @@
+//! Policy compilation and monotonic anti-downgrade lowering from `maint-governance-core`
+//! (`GovernanceKernelProfileV1`) to fixed-width sealed Ring 0 `StaticPolicyDescV2`.
+
+use alloc::format;
+use alloc::vec::Vec;
+
+use maint_governance_core::{
+    CompiledGovernancePolicy, ExposureTier, GovernanceCompileViolation, GovernanceKernelProfileV1,
+    GovernancePolicyCompiler, PolicyChangeVerdict, PrincipalKind, check_anti_downgrade,
+};
+use os_abi::constants::{
+    RING0_MAX_BUDGET_DEPTH, RING0_MAX_POLICY_BINDINGS, RING0_MAX_POLICY_CEILINGS,
+    RING0_MAX_POLICY_PREFIXES, RING0_POLICY_ID_BYTES, RING0_PRINCIPAL_AI_AGENT_MCP,
+    RING0_PRINCIPAL_DAEMON_SYS, RING0_PRINCIPAL_DAEMON_USER, RING0_PRINCIPAL_HUMAN_CLI,
+    RING0_PRINCIPAL_KERNEL_SERVICE, RING0_TIER_T0_READ_ONLY, RING0_TIER_T1_REVERSIBLE,
+    RING0_TIER_T2_ELEVATED,
+};
+use os_abi::error::KernelErrorCode;
+use os_abi::policy::{PrincipalCeilingV2, StaticNamespaceBindingV2, StaticUriPrefixV2};
+use os_abi::policy_desc::StaticPolicyDescV2;
+use os_abi::uri::CanonicalUriV2;
+
+/// Typed errors emitted when lowering a Ring 1 governance profile into a Ring 0 descriptor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GovernanceBridgeError {
+    CompileViolations(Vec<GovernanceCompileViolation>),
+    CapacityExceeded(&'static str),
+    InvalidField(KernelErrorCode),
+}
+
+const fn map_principal_kind(kind: PrincipalKind) -> u8 {
+    match kind {
+        PrincipalKind::HumanCli => RING0_PRINCIPAL_HUMAN_CLI,
+        PrincipalKind::AiAgentMcp => RING0_PRINCIPAL_AI_AGENT_MCP,
+        PrincipalKind::DaemonUser => RING0_PRINCIPAL_DAEMON_USER,
+        PrincipalKind::DaemonSys => RING0_PRINCIPAL_DAEMON_SYS,
+        PrincipalKind::KernelService => RING0_PRINCIPAL_KERNEL_SERVICE,
+    }
+}
+
+const fn map_exposure_tier(tier: ExposureTier) -> u8 {
+    match tier {
+        ExposureTier::T0ReadOnly => RING0_TIER_T0_READ_ONLY,
+        ExposureTier::T1Reversible => RING0_TIER_T1_REVERSIBLE,
+        ExposureTier::T2Elevated => RING0_TIER_T2_ELEVATED,
+    }
+}
+
+fn to_static_prefix(raw: &str) -> Result<StaticUriPrefixV2, GovernanceBridgeError> {
+    let canonical = CanonicalUriV2::from_raw(raw).map_err(GovernanceBridgeError::InvalidField)?;
+    StaticUriPrefixV2::from_canonical(&canonical).map_err(GovernanceBridgeError::InvalidField)
+}
+
+fn to_provider_scheme(raw_domain: &str) -> Result<StaticUriPrefixV2, GovernanceBridgeError> {
+    let trimmed = raw_domain.trim();
+    if trimmed.ends_with("://") {
+        to_static_prefix(trimmed)
+    } else {
+        let formatted = format!("{trimmed}://");
+        to_static_prefix(&formatted)
+    }
+}
+
+fn lower_profile_to_desc(
+    profile: &GovernanceKernelProfileV1,
+) -> Result<StaticPolicyDescV2, GovernanceBridgeError> {
+    if profile.protected_uri_prefixes.len() > RING0_MAX_POLICY_PREFIXES {
+        return Err(GovernanceBridgeError::CapacityExceeded(
+            "protected_uri_prefixes",
+        ));
+    }
+    if profile.allowed_mutation_uri_prefixes.len() > RING0_MAX_POLICY_PREFIXES {
+        return Err(GovernanceBridgeError::CapacityExceeded(
+            "allowed_mutation_uri_prefixes",
+        ));
+    }
+    if profile.principal_ceilings.len() > RING0_MAX_POLICY_CEILINGS {
+        return Err(GovernanceBridgeError::CapacityExceeded(
+            "principal_ceilings",
+        ));
+    }
+    if profile.namespace_bindings.len() > RING0_MAX_POLICY_BINDINGS {
+        return Err(GovernanceBridgeError::CapacityExceeded(
+            "namespace_bindings",
+        ));
+    }
+    let pid_bytes = profile.profile_id.as_bytes();
+    if pid_bytes.is_empty() || pid_bytes.len() > RING0_POLICY_ID_BYTES {
+        return Err(GovernanceBridgeError::InvalidField(
+            KernelErrorCode::InvalidPolicy,
+        ));
+    }
+    let Ok(ttl_u32) = u32::try_from(profile.default_permit_ttl_secs) else {
+        return Err(GovernanceBridgeError::InvalidField(
+            KernelErrorCode::InvalidPolicy,
+        ));
+    };
+
+    let mut desc = StaticPolicyDescV2::zeroed();
+    desc.enforce_zero_pty = u8::from(profile.enforce_zero_pty);
+    desc.fail_closed_ledger = u8::from(profile.fail_closed_ledger);
+    desc.default_permit_ttl_secs = ttl_u32;
+    desc.max_delegation_depth = profile.max_delegation_depth;
+    desc.max_budget_depth = profile.max_delegation_depth.min(RING0_MAX_BUDGET_DEPTH);
+    desc.profile_id_len = pid_bytes.len() as u16;
+    desc.profile_id[..pid_bytes.len()].copy_from_slice(pid_bytes);
+
+    for (idx, p) in profile.protected_uri_prefixes.iter().enumerate() {
+        desc.protected_uri_prefixes[idx] = to_static_prefix(p)?;
+    }
+    desc.protected_count = profile.protected_uri_prefixes.len() as u16;
+
+    for (idx, a) in profile.allowed_mutation_uri_prefixes.iter().enumerate() {
+        desc.allowed_mutation_prefixes[idx] = to_static_prefix(a)?;
+    }
+    desc.allowed_count = profile.allowed_mutation_uri_prefixes.len() as u16;
+
+    for (idx, c) in profile.principal_ceilings.iter().enumerate() {
+        desc.ceilings[idx] = PrincipalCeilingV2 {
+            kind: map_principal_kind(c.kind),
+            max_tier: map_exposure_tier(c.max_tier),
+            require_elicitation_for_t2: u8::from(c.require_elicitation_for_t2),
+            allow_subprocesses: u8::from(c.allow_subprocesses),
+            max_targets: c.max_budget.max_targets as u64,
+            max_bytes: c.max_budget.max_bytes,
+            max_deletes: c.max_budget.max_deletes as u64,
+            max_subprocesses: c.max_budget.max_subprocesses,
+            reserved: 0,
+        };
+    }
+    desc.ceiling_count = profile.principal_ceilings.len() as u16;
+
+    for (idx, b) in profile.namespace_bindings.iter().enumerate() {
+        let mount_prefix = to_static_prefix(&b.mount_prefix)?;
+        let provider_scheme = to_provider_scheme(&b.provider_domain)?;
+        desc.bindings[idx] = StaticNamespaceBindingV2 {
+            mount_prefix,
+            provider_scheme,
+            target_root: mount_prefix,
+            read_only: u8::from(b.read_only),
+            flags: 0,
+            reserved: 0,
+        };
+    }
+    desc.binding_count = profile.namespace_bindings.len() as u16;
+
+    desc.seal();
+    desc.validate()
+        .map_err(GovernanceBridgeError::InvalidField)?;
+    Ok(desc)
+}
+
+/// Compile a Ring 1 `GovernanceKernelProfileV1` via `maint-governance-core` and lower it into
+/// a cryptographically sealed fixed-width Ring 0 `StaticPolicyDescV2`.
+pub fn compile_profile_to_ring0(
+    profile: &GovernanceKernelProfileV1,
+    next_epoch: u64,
+) -> Result<(CompiledGovernancePolicy, StaticPolicyDescV2), GovernanceBridgeError> {
+    let compiled = GovernancePolicyCompiler::compile(profile, next_epoch)
+        .map_err(GovernanceBridgeError::CompileViolations)?;
+    let desc = lower_profile_to_desc(&compiled.profile)?;
+    Ok((compiled, desc))
+}
+
+/// Verify monotonic tightening in `maint-governance-core` BEFORE lowering to a sealed Ring 0
+/// `StaticPolicyDescV2`, ensuring Ring 1 and Ring 0 enforce the exact same anti-downgrade order.
+pub fn verify_anti_downgrade_dual(
+    active: &CompiledGovernancePolicy,
+    candidate: &GovernanceKernelProfileV1,
+) -> Result<(PolicyChangeVerdict, StaticPolicyDescV2), GovernanceBridgeError> {
+    let verdict = check_anti_downgrade(active, candidate)
+        .map_err(GovernanceBridgeError::CompileViolations)?;
+    let desc = lower_profile_to_desc(candidate)?;
+    Ok((verdict, desc))
+}

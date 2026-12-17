@@ -1,0 +1,13 @@
+//! `os-kernel`: Higher-half bare-metal ELF64 Ring 0 kernel library (`#![no_std]`, zero alloc,
+//! zero POSIX syscalls, zero dependency on host `crates/core/*`).
+
+#![no_std]
+#![forbid(unsafe_code)]
+#![doc(hidden)]
+
+pub mod syscall_dispatch;
+
+pub use os_arch_x86_64::X86_64Arch;
+pub use syscall_dispatch::{
+    ClosedSyscallOp, KernelSyscallArgs, KernelSyscallResult, dispatch_closed_syscall,
+};

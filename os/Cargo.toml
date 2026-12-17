@@ -1,0 +1,94 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/kernel/os-abi",
+    "crates/kernel/os-tcb",
+    "crates/arch/os-arch-x86_64",
+    "crates/boot/os-boot-uefi",
+    "crates/boot/os-kernel",
+    "crates/ring1/os-ring1-services",
+    "crates/ring1/os-svc-governance",
+    "crates/ring1/os-svc-storage",
+    "crates/ring1/os-rescue-core",
+    "crates/ring2/os-wire-proto",
+    "crates/ring2/os-mcp-bridge",
+    "crates/ring2/os-native-runtime",
+    "crates/dev/os-gates",
+    "crates/dev/os-formal-proofs",
+]
+exclude = ["fuzz"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MIT"
+repository = "https://github.com/guilingzhouyi-creator/Maint"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_import_braces = "deny"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+panic_in_result_fn = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+missing_safety_doc = "deny"
+undocumented_unsafe_blocks = "deny"
+await_holding_lock = "deny"
+inefficient_to_string = "deny"
+large_types_passed_by_value = "deny"
+manual_let_else = "deny"
+match_same_arms = "deny"
+mem_forget = "deny"
+rc_mutex = "deny"
+redundant_clone = "deny"
+zero_sized_map_values = "deny"
+needless_continue = "deny"
+empty_structs_with_brackets = "deny"
+rest_pat_in_fully_bound_structs = "deny"
+rc_buffer = "deny"
+flat_map_option = "deny"
+cloned_instead_of_copied = "deny"
+manual_assert = "deny"
+unused_async = "deny"
+unnecessary_safety_comment = "deny"
+implicit_clone = "deny"
+lossy_float_literal = "deny"
+str_to_string = "deny"
+fn_params_excessive_bools = "deny"
+needless_pass_by_ref_mut = "deny"
+unnecessary_self_imports = "deny"
+mutex_atomic = "deny"
+large_enum_variant = "deny"
+large_stack_arrays = "deny"
+large_futures = "deny"
+
+[workspace.dependencies]
+os-abi = { path = "crates/kernel/os-abi" }
+os-tcb = { path = "crates/kernel/os-tcb" }
+os-arch-x86_64 = { path = "crates/arch/os-arch-x86_64" }
+os-ring1-services = { path = "crates/ring1/os-ring1-services" }
+os-wire-proto = { path = "crates/ring2/os-wire-proto" }
+os-mcp-bridge = { path = "crates/ring2/os-mcp-bridge" }
+
+# Strict read-only one-way reuse of host OS-agnostic governance core (Ring 1 whitelist ONLY;
+# forbidden in os-boot-*, os-arch-*, os-abi, and os-tcb by `os-gates::OS_RING0_NO_CORE_OR_ALLOC`).
+maint-primitives = { path = "../crates/core/maint-primitives", default-features = false }
+maint-data-core = { path = "../crates/core/maint-data-core", default-features = false }
+maint-governance-core = { path = "../crates/core/maint-governance-core", default-features = false }
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+debug = 0
+debug-assertions = false
+overflow-checks = false
+strip = "symbols"
+panic = "abort"

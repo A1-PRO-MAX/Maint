@@ -438,15 +438,24 @@ fn kani_eytzinger_lower_bound_matches_sorted_scan() {
     assert!(idx.lower_bound_orig_index(probe) == expected);
 }
 
-/// Proof #48: `MAINT_COL1` Delta-of-Delta timestamps and Gorilla XOR f32 roundtrip bit-identically.
+/// Proof #48: `MAINT_COL1` Delta-of-Delta timestamps (all 4 DoD buckets) roundtrip bit-identically.
 #[kani::proof]
-#[kani::unwind(16)]
+#[kani::unwind(66)]
 fn kani_columnar_dod_and_gorilla_lossless_roundtrip() {
     let t0: i64 = kani::any();
-    let d1: i8 = kani::any();
-    let d2: i8 = kani::any();
-    kani::assume((-63..=63).contains(&d1) && (-63..=63).contains(&d2));
-    let t1 = t0.wrapping_add(i64::from(d1));
+    let bucket: u8 = kani::any();
+    kani::assume(bucket < 4);
+    let raw1: i64 = kani::any();
+    match bucket {
+        0 => kani::assume((-64..=63).contains(&raw1)),
+        1 => kani::assume((-256..=-65).contains(&raw1) || (64..=255).contains(&raw1)),
+        2 => kani::assume((-2048..=-257).contains(&raw1) || (256..=2047).contains(&raw1)),
+        _ => {
+            kani::assume((-1_000_000..=-2049).contains(&raw1) || (2048..=1_000_000).contains(&raw1))
+        }
+    }
+    let d2: i32 = kani::any();
+    let t1 = t0.wrapping_add(raw1);
     let t2 = t1.wrapping_add(i64::from(d2));
     let ts = [t0, t1, t2];
     let enc_ts = maint_data_core::encode_timestamps_dod(&ts);
@@ -458,15 +467,43 @@ fn kani_columnar_dod_and_gorilla_lossless_roundtrip() {
     );
 
     let b0: u32 = kani::any();
-    let xor_delta: u8 = kani::any();
-    let b1 = b0 ^ u32::from(xor_delta);
+    let b1: u32 = kani::any();
     let vals = [f32::from_bits(b0), f32::from_bits(b1)];
     let enc_f = maint_data_core::encode_f32_gorilla(&vals);
     let dec_f = maint_data_core::decode_f32_gorilla(&enc_f, 2);
     assert!(dec_f.is_some());
     if let Some(out) = dec_f {
+        assert!(out.len() == 2);
         assert!(out[0].to_bits() == b0);
         assert!(out[1].to_bits() == b1);
+    }
+}
+
+/// Proof #48b: Gorilla XOR `f32` multi-step window state transitions (zero-XOR, narrow reuse, widening jump).
+#[kani::proof]
+#[kani::unwind(36)]
+fn kani_columnar_gorilla_f32_exponent_jumps() {
+    let reuse_same_window: bool = kani::any();
+    let base = 0x3F80_0000u32; // 1.0f32
+    let widen = 0x4040_0001u32; // widens leading/trailing window
+    let third = if reuse_same_window {
+        0x4040_0003u32 // fits strictly inside [prev_leading, prev_trailing]
+    } else {
+        0xC2C8_0000u32 // sign + exponent jump forces new window header
+    };
+    let vals = [
+        f32::from_bits(base),
+        f32::from_bits(widen),
+        f32::from_bits(third),
+    ];
+    let enc = maint_data_core::encode_f32_gorilla(&vals);
+    let dec = maint_data_core::decode_f32_gorilla(&enc, 3);
+    assert!(dec.is_some());
+    if let Some(out) = dec {
+        assert!(out.len() == 3);
+        assert!(out[0].to_bits() == base);
+        assert!(out[1].to_bits() == widen);
+        assert!(out[2].to_bits() == third);
     }
 }
 
@@ -492,24 +529,28 @@ fn kani_zero_copy_framed_scan_matches_allocating_recovery() {
     }
 }
 
-/// Proof #50: `GermanString16` 12-byte inline representation, prefix4 short-circuit, and arena equality/ordering.
+/// Proof #50: `GermanString16` 12-byte inline representation across all 12 byte positions.
 #[kani::proof]
 #[kani::unwind(16)]
 fn kani_german_string16_inline_and_prefix_eq() {
-    use maint_primitives::{GERMAN_STR_INLINE_MAX, GermanString16, GermanStringArena};
+    use maint_primitives::{GERMAN_STR_INLINE_MAX, GermanString16};
 
     assert!(core::mem::size_of::<GermanString16>() == 16);
     assert!(core::mem::align_of::<GermanString16>() == 8);
 
     let len: usize = kani::any();
     kani::assume(len <= GERMAN_STR_INLINE_MAX);
-    let pick_b: bool = kani::any();
-    let source = if pick_b {
-        "bbcdefghijkl"
-    } else {
-        "abcdefghijkl"
+    let pos: usize = kani::any();
+    kani::assume(len == 0 || pos < len);
+    let sym_byte: u8 = kani::any();
+    let mut ascii = *b"abcdefghijkl";
+    if len > 0 {
+        ascii[pos] = (sym_byte & 0x3F) + 0x20;
+    }
+    let Ok(s) = core::str::from_utf8(&ascii[..len]) else {
+        assert!(false, "masked ASCII bytes are always valid UTF-8");
+        return;
     };
-    let s = &source[..len];
     let g = GermanString16::try_from_inline(s);
     assert!(g.is_some());
     if let Some(gs) = g {
@@ -517,71 +558,56 @@ fn kani_german_string16_inline_and_prefix_eq() {
         assert!(gs.len() == len);
         let (buf, n) = gs.copy_inline_bytes();
         assert!(n == len);
-        if len > 0 {
-            assert!(buf[0] == s.as_bytes()[0]);
-            assert!(buf[len - 1] == s.as_bytes()[len - 1]);
+        for idx in 0..GERMAN_STR_INLINE_MAX {
+            if idx < len {
+                assert!(buf[idx] == s.as_bytes()[idx]);
+            }
         }
     }
-    // Verify prefix4 fast-path equality and ordering on concrete inline strings without symbolic memcmp blowup.
-    let arena = GermanStringArena::default();
-    if let (Some(a), Some(b)) = (
-        GermanString16::try_from_inline("alpha"),
-        GermanString16::try_from_inline("bravo"),
-    ) {
-        assert!(arena.eq_str(a, "alpha"));
-        assert!(arena.eq_pair(a, a));
-        assert!(!arena.eq_pair(a, b));
-        assert!(arena.cmp_pair(a, a) == core::cmp::Ordering::Equal);
-        assert!(arena.cmp_pair(a, b) == core::cmp::Ordering::Less);
-    }
-    // Over-12-byte strings MUST reject inline storage and spill to arena.
+    // Over-12-byte strings MUST reject inline storage.
     assert!(GermanString16::try_from_inline("0123456789abc").is_none());
 }
 
-/// Proof #52: `CachePadded<u64>` and `ShmRingHeaderV2` enforce >= 64B cache-line isolation (zero false sharing).
+/// Proof #50b: `GermanStringArena` shared 4B prefix tie-break and out-of-line `>12B` dereference.
+#[kani::proof]
+#[kani::unwind(20)]
+fn kani_german_string16_arena_prefix_eq() {
+    use maint_primitives::{GermanString16, GermanStringArena};
+
+    let mut arena = GermanStringArena::with_capacity(64);
+    if let (Some(p1), Some(p2), Some(short_eq)) = (
+        GermanString16::try_from_inline("abcd1234"),
+        GermanString16::try_from_inline("abcd1235"),
+        GermanString16::try_from_inline("abcd"),
+    ) {
+        assert!(arena.eq_str(p1, "abcd1234"));
+        assert!(arena.eq_pair(p1, p1));
+        assert!(!arena.eq_pair(p1, p2));
+        assert!(arena.cmp_pair(p1, p1) == core::cmp::Ordering::Equal);
+        assert!(arena.cmp_pair(p1, p2) == core::cmp::Ordering::Less);
+        assert!(arena.cmp_pair(short_eq, p1) == core::cmp::Ordering::Less);
+    }
+    let long_a = arena.push("pref_0123456a");
+    let long_b = arena.push("pref_0123456b");
+    assert!(!long_a.is_inline() && !long_b.is_inline());
+    assert!(arena.eq_str(long_a, "pref_0123456a"));
+    assert!(arena.eq_pair(long_a, long_a));
+    assert!(!arena.eq_pair(long_a, long_b));
+    assert!(arena.cmp_pair(long_a, long_b) == core::cmp::Ordering::Less);
+}
+
+/// Proof #52: `CachePadded<u64>` enforces >= 64B cache-line isolation (zero false sharing).
 #[kani::proof]
 #[kani::unwind(8)]
 fn kani_cache_padded_alignment_no_false_sharing() {
     use maint_primitives::{CACHE_LINE_BYTES_X86_RISCV, CachePadded};
-    use maint_ring0_abi::shm_ring::{ConsumerLineV2, ProducerLineV2, ShmRingHeaderV2};
 
     assert!(CACHE_LINE_BYTES_X86_RISCV == 64);
     assert!(core::mem::align_of::<CachePadded<u64>>() == 64);
     assert!(core::mem::size_of::<CachePadded<u64>>() == 64);
-    assert!(core::mem::size_of::<ProducerLineV2>() == 64);
-    assert!(core::mem::size_of::<ConsumerLineV2>() == 64);
-    assert!(core::mem::size_of::<ShmRingHeaderV2>() == 192);
-    assert!(
-        core::mem::offset_of!(ShmRingHeaderV2, consumer)
-            - core::mem::offset_of!(ShmRingHeaderV2, producer)
-            >= 64
-    );
 
     let v: u64 = kani::any();
     let padded = CachePadded::new(v);
     assert!(*padded == v);
     assert!(padded.into_inner() == v);
-}
-
-/// Proof #57: Slicing-by-8 CRC32C (`maint-ring0-abi`) matches bitwise scalar reference across
-/// every byte lane of the 8-byte stride (`T0..T7`), 4-byte stride (`T0..T3`), and remainder (`T0`).
-#[kani::proof]
-#[kani::unwind(12)]
-fn kani_slicing8_crc32c_matches_bitwise_reference() {
-    let lane8: usize = kani::any();
-    kani::assume(lane8 < 8);
-    let val8: u8 = kani::any();
-    let mut block8 = [0x01u8, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF];
-    block8[lane8] = val8;
-    assert!(maint_ring0_abi::crc32c_abi(&block8) == maint_data_core::crc32c_scalar_ref(0, &block8));
-
-    let lane5: usize = kani::any();
-    kani::assume(lane5 < 5);
-    let val5: u8 = kani::any();
-    let mut chunk4_plus_rem1 = [0xAAu8, 0xBB, 0xCC, 0xDD, 0xEE];
-    chunk4_plus_rem1[lane5] = val5;
-    assert!(
-        maint_ring0_abi::crc32c_abi(&chunk4_plus_rem1)
-            == maint_data_core::crc32c_scalar_ref(0, &chunk4_plus_rem1)
-    );
 }

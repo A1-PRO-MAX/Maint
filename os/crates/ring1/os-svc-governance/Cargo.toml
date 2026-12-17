@@ -1,0 +1,19 @@
+[package]
+name = "os-svc-governance"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "CPL3 Ring 1 Governance Kernel service reusing crates/core/* strictly read-only"
+
+[lints]
+workspace = true
+
+[dependencies]
+os-abi.workspace = true
+maint-primitives.workspace = true
+maint-data-core.workspace = true
+maint-governance-core.workspace = true
+
+[dev-dependencies]
+os-tcb.workspace = true

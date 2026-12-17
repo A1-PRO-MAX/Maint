@@ -1,0 +1,22 @@
+[package]
+name = "os-formal-proofs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Dedicated non-production Kani symbolic proofs & VOPR invariants for the Dual-Subject Native OS"
+
+[lib]
+bench = false
+
+[lints]
+workspace = true
+
+[dependencies]
+os-abi.workspace = true
+os-tcb.workspace = true
+os-ring1-services.workspace = true
+os-wire-proto.workspace = true
+os-mcp-bridge.workspace = true

@@ -1,0 +1,21 @@
+[package]
+name = "os-ring1-services"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Bare-metal #![no_std], #![forbid(unsafe_code)], zero-allocation Ring 1 native services, Ring 2 user interface, typed command console, and native object storage (zero MCP/JSON dependency)"
+
+[lib]
+bench = false
+
+[lints]
+workspace = true
+
+[dependencies]
+os-abi = { workspace = true }
+
+[dev-dependencies]
+os-tcb = { workspace = true }

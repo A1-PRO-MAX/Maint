@@ -6,7 +6,6 @@ note: "Route OS defaults through `PlatformProfilePort` / `HostPathsPort` / `Sema
 files:
   - "crates/core/**/src/**/*.rs"
   - "crates/domain/**/src/**/*.rs"
-  - "crates/experimental/**/src/**/*.rs"
 rule:
   kind: string_literal
   regex: '(%LOCALAPPDATA%|%APPDATA%|%SystemRoot%|%ProgramFiles%|%ProgramData%|%USERPROFILE%|%SystemDrive%|AppData\\LocalLow|\\\\\.\\pipe\\MaintTelemetryV1|SOFTWARE\\Policies\\|ProxyBridge_CLI\.exe|WinDivert64\.sys)'

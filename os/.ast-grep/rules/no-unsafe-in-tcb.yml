@@ -1,0 +1,16 @@
+id: no-unsafe-in-tcb
+language: Rust
+severity: error
+message: "Ring0 ABI/TCB/wire-proto/bridge crates must never contain raw `unsafe` (use audited `maint-ring0-arch-*` ArchPort instead)."
+files:
+  - "crates/kernel/os-abi/src/**/*.rs"
+  - "crates/kernel/os-tcb/src/**/*.rs"
+  - "crates/ring2/os-wire-proto/src/**/*.rs"
+  - "crates/ring2/os-mcp-bridge/src/**/*.rs"
+rule:
+  any:
+    - kind: unsafe_block
+    - kind: function_modifiers
+      regex: '\bunsafe\b'
+    - kind: impl_item
+      regex: '^\s*unsafe\s+impl\b'

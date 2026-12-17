@@ -1,0 +1,26 @@
+//! `os-native-runtime`: Phase 5 Dual-Subject Native OS Runtime (`#![forbid(unsafe_code)]`,
+//! strictly independent from optional `os-mcp-bridge` and host `crates/core/*`).
+//!
+//! Modules:
+//! - `idl_sdk`: Native OS IDL & declarative `AppManifestV2` (Photo Album reference app)
+//! - `task_ir`: 8-dim `TaskSystemView`, 6-layer bounded Operation IR, `StateByReference` & `TestReportDiff`
+//! - `compositor`: Trusted Path anti-enter-trap approval dialog, Focus-Free parallel edit locks, GOP rescue adapter
+//! - `agent_runtime`: `L3..L0` orthogonal degradation, provenance memory cascade revocation, H1–H12 hygiene reconciler
+
+#![forbid(unsafe_code)]
+#![doc(hidden)]
+
+pub mod agent_runtime;
+pub mod compositor;
+pub mod idl_sdk;
+pub mod task_ir;
+
+pub use agent_runtime::{
+    DegradationLevel, DegradationSignals, HygieneCheckId, HygieneReconciler, HygieneReport,
+    MemoryEntry, ProvenanceMemoryStore,
+};
+pub use compositor::{
+    ApprovalGesture, FocusFreeWorkspace, GopRescueTransport, TrustedApprovalDialog,
+};
+pub use idl_sdk::{AppCapabilityDecl, AppManifestV2, photo_album_reference_manifest};
+pub use task_ir::{OperationIrLayer, StateObjectRef, TaskStatus, TaskSystemView, TestReportDiff};

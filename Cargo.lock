@@ -344,7 +344,6 @@ dependencies = [
 name = "maint-data-core"
 version = "3.20.0"
 dependencies = [
- "maint-ring0-abi",
  "serde",
  "serde_json",
 ]
@@ -381,11 +380,6 @@ dependencies = [
  "maint-primitives",
  "maint-protocol",
  "maint-remediate",
- "maint-ring0-abi",
- "maint-ring0-mcp-bridge",
- "maint-ring0-tcb",
- "maint-ring0-wire-proto",
- "maint-ring1-services",
  "maint-sessions",
  "maint-testkit",
  "maint-win32",
@@ -489,8 +483,6 @@ version = "3.20.0"
 dependencies = [
  "maint-core",
  "maint-governance-core",
- "maint-ring0-mcp-bridge",
- "maint-ring0-wire-proto",
  "serde",
  "serde_json",
 ]
@@ -511,49 +503,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
-]
-
-[[package]]
-name = "maint-ring0-abi"
-version = "3.20.0"
-
-[[package]]
-name = "maint-ring0-arch-x86_64"
-version = "3.20.0"
-dependencies = [
- "maint-ring0-abi",
-]
-
-[[package]]
-name = "maint-ring0-mcp-bridge"
-version = "3.20.0"
-dependencies = [
- "maint-ring0-abi",
- "maint-ring0-tcb",
- "maint-ring0-wire-proto",
- "maint-ring1-services",
-]
-
-[[package]]
-name = "maint-ring0-tcb"
-version = "3.20.0"
-dependencies = [
- "maint-ring0-abi",
-]
-
-[[package]]
-name = "maint-ring0-wire-proto"
-version = "3.20.0"
-dependencies = [
- "maint-ring0-abi",
-]
-
-[[package]]
-name = "maint-ring1-services"
-version = "3.20.0"
-dependencies = [
- "maint-ring0-abi",
- "maint-ring0-tcb",
 ]
 
 [[package]]

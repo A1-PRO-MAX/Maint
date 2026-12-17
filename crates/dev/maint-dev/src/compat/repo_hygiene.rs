@@ -30,9 +30,14 @@ const NON_RUST_ASSET_EXTS: &[&str] = &["sh", "ps1", "py", "json", "yml", "yaml",
 
 const RING0_EXPOSURE_NEEDLES: &[&str] = &[
     "maint-ring0-",
+    "maint-ring1-",
     "maint-rustos-abi",
     "mcp-kernel-wire",
     "experimental-ring0",
+    "os-abi",
+    "os-tcb",
+    "os-arch-x86_64",
+    "os-boot-uefi",
     "Ring0",
     "Ring 0",
     "Rust OS",
@@ -327,24 +332,43 @@ fn check_workspace_hierarchy_and_layer_dag(repo_root: &Path, sink: &mut HygieneS
                     | "maint-ring0-wire-proto"
                     | "maint-ring0-mcp-bridge"
                     | "maint-ring0-arch-x86_64"
+                    | "maint-ring1-services"
+                    | "os-abi"
+                    | "os-tcb"
+                    | "os-arch-x86_64"
+                    | "os-boot-uefi"
+                    | "os-kernel"
+                    | "os-ring1-services"
+                    | "os-svc-governance"
+                    | "os-wire-proto"
+                    | "os-mcp-bridge"
             );
+            let touches_os_workspace = t.contains("os/crates/") || t.contains("../os/");
+            if touches_os_workspace {
+                sink.push(
+                    "GOVERNANCE_CORE_ZERO_OS_CONTAMINATION",
+                    "ArchitectureIsolation",
+                    manifest_rel.clone(),
+                    idx + 1,
+                    dep_key.to_owned(),
+                    format!(
+                        "Host Maint crate `{from_pkg}` must NEVER reference the isolated `os/` workspace."
+                    ),
+                    "Remove all references to `os/` from host Maint crates; only `os/crates/ring1/*` may read-only reuse `crates/core/*`.",
+                );
+            }
             if is_ring0_dep && !matches!(from_tier, "experimental" | "dev") {
-                let allowed_opt = (matches!(from_pkg, "maint-data-core" | "maint-protocol")
-                    && is_optional)
-                    || (from_pkg == "maint-ring0-arch-x86_64" && dep_key == "maint-ring0-abi");
-                if !allowed_opt {
-                    sink.push(
-                        "EXPERIMENTAL_RING0_EXPOSED",
-                        "ArchitectureIsolation",
-                        manifest_rel.clone(),
-                        idx + 1,
-                        dep_key.to_owned(),
-                        format!(
-                            "Crate `{from_pkg}` declares forbidden or non-optional Ring0 dependency `{dep_key}`."
-                        ),
-                        "Keep Ring0 crates strictly isolated to `crates/experimental/` or optional `experimental-ring0` bridges.",
-                    );
-                }
+                sink.push(
+                    "EXPERIMENTAL_RING0_EXPOSED",
+                    "ArchitectureIsolation",
+                    manifest_rel.clone(),
+                    idx + 1,
+                    dep_key.to_owned(),
+                    format!(
+                        "Host Maint crate `{from_pkg}` declares forbidden experimental/OS dependency `{dep_key}`."
+                    ),
+                    "Remove experimental/OS crate dependencies from host Maint workspace; keep `os/` strictly separated.",
+                );
             }
             if !is_optional
                 && let Some(to_tier) = pkg_to_tier.get(dep_key)
@@ -1262,7 +1286,7 @@ fn collect_all_repo_rel_files(repo_root: &Path) -> Vec<String> {
             let p = ent.path();
             let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
             if p.is_dir() {
-                if !crate::should_skip_repo_scan_dir(name) && name != "fuzz" {
+                if !crate::should_skip_repo_scan_dir(name) && name != "fuzz" && name != "os" {
                     stack.push(p);
                 }
             } else if let Ok(rel) = p.strip_prefix(repo_root) {

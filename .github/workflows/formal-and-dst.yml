@@ -6,9 +6,7 @@ on:
     paths:
       - 'crates/core/**'
       - 'crates/domain/**'
-      - 'crates/experimental/**'
       - 'crates/platform/maint-posix/**'
-      - 'crates/platform/maint-ring0-arch-x86_64/**'
       - 'crates/engine/**'
       - 'crates/dev/maint-testkit/**'
       - 'crates/dev/maint-formal-proofs/**'
@@ -19,9 +17,7 @@ on:
     paths:
       - 'crates/core/**'
       - 'crates/domain/**'
-      - 'crates/experimental/**'
       - 'crates/platform/maint-posix/**'
-      - 'crates/platform/maint-ring0-arch-x86_64/**'
       - 'crates/engine/**'
       - 'crates/dev/maint-testkit/**'
       - 'crates/dev/maint-formal-proofs/**'
@@ -84,37 +80,6 @@ jobs:
           MIRIFLAGS="-Zmiri-disable-isolation -Zmiri-tree-borrows" cargo +nightly miri test --locked -p maint-formal-proofs --test formal_properties_dst dst_rolling_store_compact_and_crash_recovery_200_seeds
           MIRIFLAGS="-Zmiri-disable-isolation -Zmiri-tree-borrows" cargo +nightly miri test --locked -p maint-formal-proofs --test formal_properties_dst dst_plan9_kernel_router_cap_ns_idempotency_200_seeds
 
-  miri-experimental-vopr:
-    name: Miri UB & VOPR DST (Kernel & Native Bus)
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-
-      - name: Install Rust nightly with Miri
-        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: nightly
-          components: miri
-
-      - name: Cache Cargo registry & Miri build
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          key: miri-experimental-vopr
-
-      - name: Run Miri on bare-metal ABI, TCB, native bus & storage VOPR suites
-        env:
-          MIRIFLAGS: "-Zmiri-disable-isolation"
-        run: |
-          cargo +nightly miri test --locked -p maint-ring0-abi --test abi_layout_contracts
-          cargo +nightly miri test --locked -p maint-ring0-abi --test abi_validation_contracts
-          cargo +nightly miri test --locked -p maint-ring1-services --all-targets
-          cargo +nightly miri test --locked -p maint-ring0-arch-x86_64 --test arch_contracts
-          cargo +nightly miri test --locked -p maint-ring0-tcb -p maint-ring0-wire-proto -p maint-ring0-mcp-bridge --all-features
-
   kani-bounded-model-checking:
     name: Kani Proofs (${{ matrix.shard }})
     runs-on: ubuntu-latest
@@ -129,10 +94,6 @@ jobs:
             filter: "kani_gov_wire::"
           - shard: dedup-and-plan9
             filter: "kani_dedup_plan9::"
-          - shard: ring0-tcb
-            filter: "kani_ring0_tcb::"
-          - shard: ring1-services
-            filter: "kani_ring1_services::"
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -202,16 +163,7 @@ jobs:
         with:
           key: bare-metal-ring0
 
-      - name: Verify zero-std bare-metal compilation & Ring 1 dependency isolation
+      - name: Verify zero-std bare-metal compilation of host core crates
         run: |
           cargo check --locked --target x86_64-unknown-none --no-default-features \
-            -p maint-primitives -p maint-data-core -p maint-governance-core \
-            -p maint-ring0-abi -p maint-ring0-tcb -p maint-ring1-services -p maint-ring0-arch-x86_64
-          if cargo tree --locked -p maint-ring1-services -e normal | grep -E "maint-ring0-wire-proto|maint-ring0-mcp-bridge|serde"; then
-            echo "maint-ring1-services leaked forbidden dependency" >&2
-            exit 1
-          fi
-          if cargo tree --locked -p maint-ring0-tcb -e normal | grep -E "alloc|std|serde"; then
-            echo "maint-ring0-tcb leaked forbidden dependency" >&2
-            exit 1
-          fi
+            -p maint-primitives -p maint-data-core -p maint-governance-core

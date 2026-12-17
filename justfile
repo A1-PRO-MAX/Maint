@@ -157,6 +157,35 @@ miri-check:
 kani-check:
     cargo kani -p maint-formal-proofs
 
+# Run independent Dual-Subject Native OS workspace checks & gates (`os/`)
+os-gates:
+    cargo run --manifest-path os/Cargo.toml -p os-gates -- check-all
+
+os-check:
+    cargo check --manifest-path os/Cargo.toml --target x86_64-unknown-none --no-default-features -p os-abi -p os-tcb -p os-arch-x86_64 -p os-ring1-services
+    cargo test --manifest-path os/Cargo.toml --workspace --exclude os-kernel --exclude os-boot-uefi
+
+# Build and headless-boot the x86_64 UEFI stage-0 QEMU smoke binary (requires qemu-system-x86_64 + OVMF on Linux/WSL)
+qemu-smoke ovmf="/usr/share/OVMF/OVMF_CODE_4M.fd":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cargo build --manifest-path os/Cargo.toml -p os-arch-x86_64 --example stage0_qemu_smoke --target x86_64-unknown-uefi
+    target_dir="$(cargo metadata --manifest-path os/Cargo.toml --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
+    efi="${target_dir}/x86_64-unknown-uefi/debug/examples/stage0_qemu_smoke.efi"
+    cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}"
+    mkdir -p "$cache_dir"
+    stage="$(mktemp -d "${cache_dir}/qemu-stage0.XXXXXX")"
+    trap 'rm -rf "$stage"' EXIT
+    mkdir -p "$stage/EFI/BOOT"
+    cp -f "$efi" "$stage/EFI/BOOT/BOOTX64.EFI"
+    set +e
+    timeout 20 qemu-system-x86_64 -machine q35 -cpu qemu64 -m 256M -nographic -no-reboot \
+      -drive "if=pflash,format=raw,readonly=on,file={{ovmf}}" \
+      -drive "format=raw,file=fat:rw:${stage}" \
+      -device isa-debug-exit,iobase=0xf4,iosize=0x04 -net none
+    rc=$?
+    test "$rc" -eq 33
+
 # Generate workspace library LLVM source coverage summary
 cov-gate:
     cargo llvm-cov --workspace --lib --summary-only

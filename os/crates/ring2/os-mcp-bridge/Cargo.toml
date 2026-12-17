@@ -1,0 +1,23 @@
+[package]
+name = "os-mcp-bridge"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Hosted Ring1 MCP bridge: strict session/capability negotiation, cancel/cursor/URI logging guards, provider registry, isolated supervisor approval channel, and kernel-port adapters (zero authoritative policy state, zero unsafe)"
+
+[lib]
+bench = false
+
+[lints]
+workspace = true
+
+[dependencies]
+os-abi = { workspace = true }
+os-wire-proto = { workspace = true }
+
+[dev-dependencies]
+os-tcb = { workspace = true }
+os-ring1-services = { workspace = true }

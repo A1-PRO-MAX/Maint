@@ -155,18 +155,6 @@ pub fn classify_repo_area(rel_path: &str) -> &'static str {
         "maint-governance-core"
     } else if norm.starts_with("crates/domain/maint-governance/") {
         "maint-governance"
-    } else if norm.starts_with("crates/experimental/maint-ring0-tcb/") {
-        "maint-ring0-tcb"
-    } else if norm.starts_with("crates/experimental/maint-ring0-wire-proto/") {
-        "maint-ring0-wire-proto"
-    } else if norm.starts_with("crates/experimental/maint-ring0-mcp-bridge/") {
-        "maint-ring0-mcp-bridge"
-    } else if norm.starts_with("crates/experimental/maint-ring0-abi/") {
-        "maint-ring0-abi"
-    } else if norm.starts_with("crates/experimental/maint-ring1-services/") {
-        "maint-ring1-services"
-    } else if norm.starts_with("crates/platform/maint-ring0-arch-x86_64/") {
-        "maint-ring0-arch-x86_64"
     } else if norm.starts_with("crates/domain/maint-protocol/") {
         "maint-protocol"
     } else if norm.starts_with("crates/platform/maint-posix/") {

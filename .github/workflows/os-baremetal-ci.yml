@@ -1,0 +1,58 @@
+name: Native OS Bare-Metal & Gates CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'os/**'
+      - '.github/workflows/os-baremetal-ci.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'os/**'
+      - '.github/workflows/os-baremetal-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  baremetal-and-gates:
+    name: Bare-Metal Targets, Clippy, Tests & os-gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install Rust stable with bare-metal & UEFI targets
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: x86_64-unknown-none,x86_64-unknown-uefi
+
+      - name: Run os-gates mechanical boundary checks
+        run: cargo run --manifest-path os/Cargo.toml -p os-gates -- check-all
+
+      - name: Check bare-metal x86_64-unknown-none compilation and ELF64 W^X link
+        run: |
+          cargo check --manifest-path os/Cargo.toml --target x86_64-unknown-none --no-default-features \
+            -p os-abi -p os-tcb -p os-arch-x86_64 -p os-ring1-services -p os-svc-governance -p os-svc-storage -p os-rescue-core -p os-boot-uefi -p os-kernel --lib
+          cargo rustc --manifest-path os/Cargo.toml --release --target x86_64-unknown-none \
+            -p os-kernel --bin os-kernel -- -C link-arg=-Tos/targets/x86_64-kernel.ld -C code-model=kernel -C relocation-model=static
+
+      - name: Build UEFI x86_64-unknown-uefi PE32+ loader and stage0 smoke
+        run: |
+          cargo build --manifest-path os/Cargo.toml --release -p os-boot-uefi --bin os-boot-uefi --target x86_64-unknown-uefi
+          cargo build --manifest-path os/Cargo.toml -p os-arch-x86_64 --example stage0_qemu_smoke --target x86_64-unknown-uefi
+
+      - name: Clippy and host test suite across os/ workspace
+        run: |
+          cargo clippy --manifest-path os/Cargo.toml --workspace --all-targets -- -D warnings
+          cargo test --manifest-path os/Cargo.toml --workspace

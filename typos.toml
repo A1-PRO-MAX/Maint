@@ -17,6 +17,8 @@ extend-exclude = [
     ".vs/",
     "target/",
     "target-*/",
+    "os/target/",
+    "os/benches/baseline.json",
     "dist/",
     "fuzz/target/",
     "fuzz/corpus/",
@@ -80,6 +82,8 @@ gpuDedMb = "gpuDedMb"
 GpuDed = "GpuDed"
 hklm = "hklm"
 HKLM = "HKLM"
+ist = "ist"
+IST = "IST"
 maint = "maint"
 Maint = "Maint"
 maintd = "maintd"
@@ -128,6 +132,8 @@ clen = "clen"
 Ded = "Ded"
 flate = "flate"
 fo = "fo"
+ist = "ist"
+IST = "IST"
 nd = "nd"
 ontop = "ontop"
 ot = "ot"

@@ -12,15 +12,6 @@ pub mod operation_ir;
 pub mod stream_wire;
 pub mod transport;
 
-/// Re-export bare-metal `#![no_std]` + `alloc` Ring 0 wire protocol (V2) and the hosted
-/// Ring 1 MCP bridge for opt-in experimental boundary tests.
-#[cfg(feature = "experimental-ring0")]
-#[doc(hidden)]
-pub use maint_ring0_mcp_bridge as kernel_mcp_bridge;
-#[cfg(feature = "experimental-ring0")]
-#[doc(hidden)]
-pub use maint_ring0_wire_proto as kernel_wire_proto;
-
 pub use governance_config::{
     GovernancePresetDescriptor, MAX_MCP_RESOURCE_BYTES, OPEN_BUS_SERVER_NAME,
     build_governance_presets_payload, governance_profile_json_schema,

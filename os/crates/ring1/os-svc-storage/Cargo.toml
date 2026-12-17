@@ -1,0 +1,14 @@
+[package]
+name = "os-svc-storage"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Phase 3 CPL3 Ring 1 supervisor, IOMMU driver domains, and S0/G2/B3 crash-durable storage engine"
+
+[lints]
+workspace = true
+
+[dependencies]
+os-abi.workspace = true
+maint-data-core.workspace = true

@@ -9,7 +9,6 @@ members = [
     "crates/domain/maint-governance",
     "crates/domain/maint-protocol",
     "crates/domain/maint-sessions",
-    "crates/platform/maint-ring0-arch-x86_64",
     "crates/platform/maint-win32",
     "crates/platform/maint-posix",
     "crates/engine/maint-observe",
@@ -23,13 +22,8 @@ members = [
     "crates/dev/maint-testkit",
     "crates/dev/maint-prof",
     "crates/dev/maint-formal-proofs",
-    "crates/experimental/maint-ring0-abi",
-    "crates/experimental/maint-ring0-mcp-bridge",
-    "crates/experimental/maint-ring0-tcb",
-    "crates/experimental/maint-ring0-wire-proto",
-    "crates/experimental/maint-ring1-services",
 ]
-exclude = ["fuzz"]
+exclude = ["fuzz", "os"]
 
 [workspace.package]
 version = "3.20.0"
@@ -104,11 +98,6 @@ maint-remediate = { path = "crates/engine/maint-remediate", default-features = f
 maint-ops = { path = "crates/engine/maint-ops" }
 maint-cli = { path = "crates/apps/maint-cli" }
 maint-testkit = { path = "crates/dev/maint-testkit" }
-maint-ring0-abi = { path = "crates/experimental/maint-ring0-abi" }
-maint-ring0-mcp-bridge = { path = "crates/experimental/maint-ring0-mcp-bridge" }
-maint-ring0-tcb = { path = "crates/experimental/maint-ring0-tcb" }
-maint-ring0-wire-proto = { path = "crates/experimental/maint-ring0-wire-proto" }
-maint-ring1-services = { path = "crates/experimental/maint-ring1-services" }
 
 anyhow = "1.0"
 aho-corasick = "1.1"
