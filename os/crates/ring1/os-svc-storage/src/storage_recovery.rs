@@ -5,9 +5,77 @@ use os_abi::error::KernelErrorCode;
 use os_abi::native_bus::ObjectId;
 
 use crate::storage_pool::NativeStoragePool;
-use crate::storage_types::{CommitLogEntry, DeviceKind, ReconnectReport, StorageClass};
+use crate::storage_types::{
+    CommitLogEntry, DeviceKind, LogicalObjectRecord, ReconnectReport, StorageClass,
+};
 
 impl<const DEVS: usize, const OBJS: usize, const LOG: usize> NativeStoragePool<DEVS, OBJS, LOG> {
+    #[inline]
+    pub(crate) fn write_object_and_devices(
+        &mut self,
+        target_idx: usize,
+        entry: &CommitLogEntry,
+        dev_indices: Option<(usize, Option<usize>)>,
+    ) {
+        self.live_obj_mask |= 1u64 << target_idx;
+        self.object_ids[target_idx] = entry.object_id.0;
+        self.objects[target_idx] = LogicalObjectRecord {
+            live: true,
+            object_id: entry.object_id,
+            version: entry.new_version,
+            storage_class: entry.storage_class,
+            content_hash: entry.content_hash,
+            size_blocks: entry.size_blocks,
+            primary_device: entry.primary_device,
+            replica_device: entry.replica_device,
+            extent_slot: entry.extent_slot,
+            snapshot_count: self.objects[target_idx].snapshot_count,
+            ttl_expires_tick: entry.ttl_expires_tick,
+            reclaimable: entry.reclaimable,
+            fdp_ruh_id: entry.fdp_ruh_id,
+        };
+        if let Some((p_idx, r_idx)) = dev_indices {
+            let p = &mut self.devices[p_idx];
+            p.used_blocks = p.used_blocks.saturating_add(entry.size_blocks);
+            if matches!(p.kind, DeviceKind::FdpHinted) && entry.fdp_ruh_id != 0 {
+                p.fdp_placement_hint = entry.fdp_ruh_id;
+            }
+            if let Some(ri) = r_idx {
+                let r = &mut self.devices[ri];
+                r.used_blocks = r.used_blocks.saturating_add(entry.size_blocks);
+                if matches!(r.kind, DeviceKind::FdpHinted) && entry.fdp_ruh_id != 0 {
+                    r.fdp_placement_hint = entry.fdp_ruh_id;
+                }
+            }
+            return;
+        }
+        for dev in &mut self.devices[..self.device_count] {
+            if dev.device_id == entry.primary_device || dev.device_id == entry.replica_device {
+                dev.used_blocks = dev.used_blocks.saturating_add(entry.size_blocks);
+                if matches!(dev.kind, DeviceKind::FdpHinted) && entry.fdp_ruh_id != 0 {
+                    dev.fdp_placement_hint = entry.fdp_ruh_id;
+                }
+            }
+        }
+    }
+
+    pub(crate) fn apply_log_entry(
+        &mut self,
+        entry: &CommitLogEntry,
+    ) -> Result<(), KernelErrorCode> {
+        let target_idx = if let Some(idx) = self.find_object_idx(entry.object_id) {
+            if self.objects[idx].version >= entry.new_version {
+                return Ok(());
+            }
+            idx
+        } else {
+            self.alloc_free_obj_slot()
+                .ok_or(KernelErrorCode::QuotaExceeded)?
+        };
+        self.write_object_and_devices(target_idx, entry, None);
+        Ok(())
+    }
+
     /// Deterministic crash recovery: replays CRC32C-valid, pool-UUID-matched, slot-indexed,
     /// hash-chained committed CoW entries and truncates any torn/misdirected/swapped tail.
     pub fn recover_after_power_loss(&mut self) -> Result<usize, KernelErrorCode> {
@@ -114,13 +182,10 @@ impl<const DEVS: usize, const OBJS: usize, const LOG: usize> NativeStoragePool<D
 
     /// Create a snapshot reference counter on a live logical object.
     pub fn snapshot_object(&mut self, object_id: ObjectId) -> Result<u16, KernelErrorCode> {
-        let Some(obj) = self
-            .objects
-            .iter_mut()
-            .find(|o| o.live && o.object_id == object_id)
-        else {
+        let Some(idx) = self.find_object_idx(object_id) else {
             return Err(KernelErrorCode::ResourceNotFound);
         };
+        let obj = &mut self.objects[idx];
         obj.snapshot_count = obj
             .snapshot_count
             .checked_add(1)
@@ -130,14 +195,12 @@ impl<const DEVS: usize, const OBJS: usize, const LOG: usize> NativeStoragePool<D
 
     /// Delete a live logical object.
     pub fn delete_object(&mut self, object_id: ObjectId) -> Result<(), KernelErrorCode> {
-        let Some(obj) = self
-            .objects
-            .iter_mut()
-            .find(|o| o.live && o.object_id == object_id)
-        else {
+        let Some(idx) = self.find_object_idx(object_id) else {
             return Err(KernelErrorCode::ResourceNotFound);
         };
-        obj.live = false;
+        self.objects[idx].live = false;
+        self.live_obj_mask &= !(1u64 << idx);
+        self.object_ids[idx] = 0;
         Ok(())
     }
 
@@ -177,7 +240,11 @@ impl<const DEVS: usize, const OBJS: usize, const LOG: usize> NativeStoragePool<D
             return Ok(0);
         };
         let mut reclaimed_blocks = 0u64;
-        for obj in &mut self.objects {
+        let mut mask = self.live_obj_mask;
+        while mask != 0 {
+            let idx = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            let obj = &mut self.objects[idx];
             if !obj.live
                 || obj.storage_class != StorageClass::R1Single
                 || !obj.reclaimable
@@ -190,6 +257,8 @@ impl<const DEVS: usize, const OBJS: usize, const LOG: usize> NativeStoragePool<D
             let size = obj.size_blocks;
             let primary = obj.primary_device;
             obj.live = false;
+            self.live_obj_mask &= !(1u64 << idx);
+            self.object_ids[idx] = 0;
             reclaimed_blocks = reclaimed_blocks.saturating_add(size);
             for dev in &mut self.devices[..self.device_count] {
                 if dev.device_id == primary {

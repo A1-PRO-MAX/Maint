@@ -1,6 +1,9 @@
-//! VSpace: W^X page mappings driven through `ArchPort` with an explicit 3-state release
-//! machine (`Empty -> Mapped -> UnmappedPendingFlush -> Empty`) so TLB shootdown failures
-//! never drop unconfirmed mappings or allow stale-TLB address reuse.
+//! VSpace: DOD SoA bitmask-indexed W^X page mappings driven through `ArchPort` with an
+//! explicit 3-state release machine (`Empty -> Mapped -> UnmappedPendingFlush -> Empty`).
+//!
+//! Hot `occupied_mask` / `live_mask` / `pending_mask` (`u64`) and parallel `vaddrs` / `lens`
+//! keep overlap checks, lookups, counts (`count_ones`), and slot allocation (`trailing_zeros`)
+//! strictly off cold `MapEntry` metadata lines.
 
 use os_abi::arch_port::{ArchPort, FrameId, PagePerms, VSpaceId};
 use os_abi::error::KernelErrorCode;
@@ -71,6 +74,11 @@ impl MapEntry {
 pub struct VSpace<P: ArchPort, const MAX_MAPS: usize> {
     pub id: VSpaceId,
     pub asid: u16,
+    occupied_mask: u64,
+    live_mask: u64,
+    pending_mask: u64,
+    vaddrs: [u64; MAX_MAPS],
+    lens: [u64; MAX_MAPS],
     entries: [MapEntry; MAX_MAPS],
     arch: P,
     tlb_epoch: u64,
@@ -81,9 +89,15 @@ pub struct VSpace<P: ArchPort, const MAX_MAPS: usize> {
 impl<P: ArchPort, const MAX_MAPS: usize> VSpace<P, MAX_MAPS> {
     #[must_use]
     pub const fn new(id: VSpaceId, arch: P) -> Self {
+        assert!(MAX_MAPS <= 64);
         Self {
             id,
             asid: 0,
+            occupied_mask: 0,
+            live_mask: 0,
+            pending_mask: 0,
+            vaddrs: [0u64; MAX_MAPS],
+            lens: [0u64; MAX_MAPS],
             entries: [const { MapEntry::empty() }; MAX_MAPS],
             arch,
             tlb_epoch: 0,
@@ -115,22 +129,49 @@ impl<P: ArchPort, const MAX_MAPS: usize> VSpace<P, MAX_MAPS> {
         Ok(())
     }
 
+    #[inline(always)]
+    fn clear_slot(&mut self, idx: usize) {
+        let bit = 1u64 << idx;
+        self.occupied_mask &= !bit;
+        self.live_mask &= !bit;
+        self.pending_mask &= !bit;
+        self.vaddrs[idx] = 0;
+        self.lens[idx] = 0;
+        self.entries[idx] = MapEntry::empty();
+    }
+
+    #[inline(always)]
+    fn mark_pending_flush(&mut self, idx: usize) {
+        let bit = 1u64 << idx;
+        self.live_mask &= !bit;
+        self.pending_mask |= bit;
+        self.entries[idx].state = MapState::UnmappedPendingFlush;
+        self.entries[idx].perms = PagePerms::NONE;
+        self.entries[idx].pending_tlb_cpus = self.active_cpu_mask;
+    }
+
     /// Record a remote CPU's SMP TLB shootdown acknowledgement for a pending unmap.
     /// Returns `Ok(true)` once the last pending CPU acks and the slot is safely released.
     pub fn ack_tlb_flush(&mut self, vaddr: u64, cpu_id: u8) -> Result<bool, KernelErrorCode> {
         if cpu_id >= 64 {
             return Err(KernelErrorCode::InvalidField);
         }
-        let Some(idx) = self
-            .entries
-            .iter()
-            .position(|e| e.state == MapState::UnmappedPendingFlush && e.vaddr == vaddr)
-        else {
+        let mut mask = self.pending_mask;
+        let mut found = None;
+        while mask != 0 {
+            let idx = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            if self.vaddrs[idx] == vaddr {
+                found = Some(idx);
+                break;
+            }
+        }
+        let Some(idx) = found else {
             return Err(KernelErrorCode::ResourceNotFound);
         };
         self.entries[idx].pending_tlb_cpus &= !(1u64 << cpu_id);
         if self.entries[idx].pending_tlb_cpus == 0 {
-            self.entries[idx] = MapEntry::empty();
+            self.clear_slot(idx);
             self.tlb_epoch = self.tlb_epoch.saturating_add(1);
             Ok(true)
         } else {
@@ -152,40 +193,55 @@ impl<P: ArchPort, const MAX_MAPS: usize> VSpace<P, MAX_MAPS> {
         self.tlb_epoch
     }
 
-    /// Count of active queryable (`MapState::Mapped`) mappings.
+    /// Count of active queryable (`MapState::Mapped`) mappings in `O(1)`.
+    #[inline(always)]
     #[must_use]
-    pub fn live_mappings(&self) -> usize {
-        self.entries
-            .iter()
-            .filter(|e| e.state == MapState::Mapped)
-            .count()
+    pub const fn live_mappings(&self) -> usize {
+        self.live_mask.count_ones() as usize
     }
 
-    /// Count of mappings unmapped in page tables but still awaiting hardware TLB shootdown.
+    /// Count of mappings unmapped in page tables but still awaiting TLB shootdown in `O(1)`.
+    #[inline(always)]
     #[must_use]
-    pub fn pending_flush_mappings(&self) -> usize {
-        self.entries
-            .iter()
-            .filter(|e| e.state == MapState::UnmappedPendingFlush)
-            .count()
+    pub const fn pending_flush_mappings(&self) -> usize {
+        self.pending_mask.count_ones() as usize
     }
 
+    #[inline]
     fn overlaps(&self, vaddr: u64, len: u64) -> bool {
         let Some(end) = vaddr.checked_add(len) else {
             return true;
         };
-        for entry in &self.entries {
-            if !entry.is_occupied() {
-                continue;
-            }
-            let Some(e_end) = entry.vaddr.checked_add(entry.len) else {
+        let mut mask = self.occupied_mask;
+        while mask != 0 {
+            let idx = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            let ev = self.vaddrs[idx];
+            let Some(e_end) = ev.checked_add(self.lens[idx]) else {
                 return true;
             };
-            if vaddr < e_end && entry.vaddr < end {
+            if vaddr < e_end && ev < end {
                 return true;
             }
         }
         false
+    }
+
+    #[inline(always)]
+    fn alloc_free_slot(&self) -> Option<usize> {
+        let full = if MAX_MAPS == 64 {
+            u64::MAX
+        } else if MAX_MAPS == 0 {
+            0
+        } else {
+            (1u64 << MAX_MAPS) - 1
+        };
+        let free = (!self.occupied_mask) & full;
+        if free == 0 {
+            None
+        } else {
+            Some(free.trailing_zeros() as usize)
+        }
     }
 
     /// Map a single page (`1 << page_shift` bytes) with W^X enforcement.
@@ -214,7 +270,7 @@ impl<P: ArchPort, const MAX_MAPS: usize> VSpace<P, MAX_MAPS> {
         if self.overlaps(vaddr, len) {
             return Err(KernelErrorCode::InvalidField);
         }
-        let Some(slot) = self.entries.iter_mut().find(|e| e.state == MapState::Empty) else {
+        let Some(idx) = self.alloc_free_slot() else {
             return Err(KernelErrorCode::QuotaExceeded);
         };
         if self
@@ -224,7 +280,12 @@ impl<P: ArchPort, const MAX_MAPS: usize> VSpace<P, MAX_MAPS> {
         {
             return Err(KernelErrorCode::InternalCorruption);
         }
-        *slot = MapEntry {
+        let bit = 1u64 << idx;
+        self.occupied_mask |= bit;
+        self.live_mask |= bit;
+        self.vaddrs[idx] = vaddr;
+        self.lens[idx] = len;
+        self.entries[idx] = MapEntry {
             vaddr,
             frame,
             page_shift,
@@ -251,11 +312,17 @@ impl<P: ArchPort, const MAX_MAPS: usize> VSpace<P, MAX_MAPS> {
     /// re-invoking `arch.unmap_range`). Only releases the slot after local TLB flush AND
     /// every remote CPU in `active_cpu_mask` acknowledges via `ack_tlb_flush`.
     pub fn unmap_page(&mut self, vaddr: u64) -> Result<u64, KernelErrorCode> {
-        let Some(idx) = self
-            .entries
-            .iter()
-            .position(|e| e.is_occupied() && e.vaddr == vaddr)
-        else {
+        let mut mask = self.occupied_mask;
+        let mut found = None;
+        while mask != 0 {
+            let idx = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            if self.vaddrs[idx] == vaddr {
+                found = Some(idx);
+                break;
+            }
+        }
+        let Some(idx) = found else {
             return Err(KernelErrorCode::ResourceNotFound);
         };
         let entry = self.entries[idx];
@@ -267,9 +334,7 @@ impl<P: ArchPort, const MAX_MAPS: usize> VSpace<P, MAX_MAPS> {
             {
                 return Err(KernelErrorCode::InternalCorruption);
             }
-            self.entries[idx].state = MapState::UnmappedPendingFlush;
-            self.entries[idx].perms = PagePerms::NONE;
-            self.entries[idx].pending_tlb_cpus = self.active_cpu_mask;
+            self.mark_pending_flush(idx);
         }
         let local_bit = 1u64 << self.local_cpu_id;
         if (self.entries[idx].pending_tlb_cpus & local_bit) != 0 {
@@ -284,7 +349,7 @@ impl<P: ArchPort, const MAX_MAPS: usize> VSpace<P, MAX_MAPS> {
         }
         let remaining = self.entries[idx].pending_tlb_cpus;
         if remaining == 0 {
-            self.entries[idx] = MapEntry::empty();
+            self.clear_slot(idx);
             self.tlb_epoch = self.tlb_epoch.saturating_add(1);
         } else {
             self.send_remote_shootdown_ipis(remaining);
@@ -292,22 +357,30 @@ impl<P: ArchPort, const MAX_MAPS: usize> VSpace<P, MAX_MAPS> {
         Ok(entry.len)
     }
 
+    #[inline]
     #[must_use]
     pub fn lookup(&self, vaddr: u64) -> Option<&MapEntry> {
-        self.entries.iter().find(|e| {
-            e.state == MapState::Mapped && vaddr >= e.vaddr && vaddr < e.vaddr.saturating_add(e.len)
-        })
+        let mut mask = self.live_mask;
+        while mask != 0 {
+            let idx = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            let base = self.vaddrs[idx];
+            if vaddr >= base && vaddr < base.saturating_add(self.lens[idx]) {
+                return Some(&self.entries[idx]);
+            }
+        }
+        None
     }
 
     /// Unmap and shoot down every occupied mapping with exact per-entry accounting.
     pub fn unmap_all_report(&mut self) -> BatchUnmapReport {
         let mut report = BatchUnmapReport::default();
         let local_bit = 1u64 << self.local_cpu_id;
-        for idx in 0..MAX_MAPS {
+        let mut mask = self.occupied_mask;
+        while mask != 0 {
+            let idx = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
             let entry = self.entries[idx];
-            if !entry.is_occupied() {
-                continue;
-            }
             if entry.state == MapState::Mapped {
                 if self
                     .arch
@@ -317,9 +390,7 @@ impl<P: ArchPort, const MAX_MAPS: usize> VSpace<P, MAX_MAPS> {
                     report.failed_unmap += 1;
                     continue;
                 }
-                self.entries[idx].state = MapState::UnmappedPendingFlush;
-                self.entries[idx].perms = PagePerms::NONE;
-                self.entries[idx].pending_tlb_cpus = self.active_cpu_mask;
+                self.mark_pending_flush(idx);
             }
             if (self.entries[idx].pending_tlb_cpus & local_bit) != 0 {
                 if self
@@ -335,7 +406,7 @@ impl<P: ArchPort, const MAX_MAPS: usize> VSpace<P, MAX_MAPS> {
             }
             let remaining = self.entries[idx].pending_tlb_cpus;
             if remaining == 0 {
-                self.entries[idx] = MapEntry::empty();
+                self.clear_slot(idx);
                 report.completed += 1;
             } else {
                 self.send_remote_shootdown_ipis(remaining);

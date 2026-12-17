@@ -15,6 +15,8 @@ pub use crate::storage_types::{
 pub struct NativeStoragePool<const DEVS: usize = 8, const OBJS: usize = 32, const LOG: usize = 32> {
     pub(crate) devices: [PhysicalDevice; DEVS],
     pub(crate) device_count: usize,
+    pub(crate) live_obj_mask: u64,
+    pub(crate) object_ids: [u128; OBJS],
     pub(crate) objects: [LogicalObjectRecord; OBJS],
     pub(crate) commit_log: [CommitLogEntry; LOG],
     pub(crate) log_len: usize,
@@ -42,9 +44,12 @@ impl<const DEVS: usize, const OBJS: usize, const LOG: usize> NativeStoragePool<D
 
     #[must_use]
     pub const fn with_pool_uuid(pool_uuid: u64) -> Self {
+        assert!(OBJS <= 64);
         Self {
             devices: [const { PhysicalDevice::empty() }; DEVS],
             device_count: 0,
+            live_obj_mask: 0,
+            object_ids: [0u128; OBJS],
             objects: [const { LogicalObjectRecord::empty() }; OBJS],
             commit_log: [const { CommitLogEntry::empty() }; LOG],
             log_len: 0,
@@ -226,36 +231,69 @@ impl<const DEVS: usize, const OBJS: usize, const LOG: usize> NativeStoragePool<D
         Ok(())
     }
 
+    #[inline]
+    pub(crate) fn find_object_idx(&self, object_id: ObjectId) -> Option<usize> {
+        let mut mask = self.live_obj_mask;
+        while mask != 0 {
+            let idx = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            if self.object_ids[idx] == object_id.0 {
+                return Some(idx);
+            }
+        }
+        None
+    }
+
+    #[inline(always)]
+    pub(crate) fn alloc_free_obj_slot(&self) -> Option<usize> {
+        let full = if OBJS == 64 {
+            u64::MAX
+        } else if OBJS == 0 {
+            0
+        } else {
+            (1u64 << OBJS) - 1
+        };
+        let free = (!self.live_obj_mask) & full;
+        if free == 0 {
+            None
+        } else {
+            Some(free.trailing_zeros() as usize)
+        }
+    }
+
     #[must_use]
     pub fn get_object(&self, object_id: ObjectId) -> Option<&LogicalObjectRecord> {
-        self.objects
-            .iter()
-            .find(|o| o.live && o.object_id == object_id)
+        self.find_object_idx(object_id).map(|i| &self.objects[i])
     }
 
     fn select_devices(
         &self,
         class: StorageClass,
         size_blocks: u64,
-    ) -> Result<(u16, u16), KernelErrorCode> {
-        let primary = self.devices[..self.device_count]
-            .iter()
-            .find(|d| d.online && d.capacity_blocks.saturating_sub(d.used_blocks) >= size_blocks)
-            .ok_or(KernelErrorCode::QuotaExceeded)?;
+    ) -> Result<(usize, u16, Option<usize>, u16), KernelErrorCode> {
+        let mut primary_pos = None;
+        for (i, d) in self.devices[..self.device_count].iter().enumerate() {
+            if d.online && d.capacity_blocks.saturating_sub(d.used_blocks) >= size_blocks {
+                primary_pos = Some(i);
+                break;
+            }
+        }
+        let p_idx = primary_pos.ok_or(KernelErrorCode::QuotaExceeded)?;
+        let primary = &self.devices[p_idx];
         if class == StorageClass::R1Single {
-            return Ok((primary.device_id, 0));
+            return Ok((p_idx, primary.device_id, None, 0));
         }
         // R2Dual MUST place replica on a second online device in a DISTINCT fault domain.
-        let replica = self.devices[..self.device_count]
-            .iter()
-            .find(|d| {
-                d.online
-                    && d.device_id != primary.device_id
-                    && d.fault_domain_id != primary.fault_domain_id
-                    && d.capacity_blocks.saturating_sub(d.used_blocks) >= size_blocks
-            })
-            .ok_or(KernelErrorCode::Unsupported)?;
-        Ok((primary.device_id, replica.device_id))
+        for (i, d) in self.devices[..self.device_count].iter().enumerate() {
+            if d.online
+                && d.device_id != primary.device_id
+                && d.fault_domain_id != primary.fault_domain_id
+                && d.capacity_blocks.saturating_sub(d.used_blocks) >= size_blocks
+            {
+                return Ok((p_idx, primary.device_id, Some(i), d.device_id));
+            }
+        }
+        Err(KernelErrorCode::Unsupported)
     }
 
     /// Optimistic CAS CoW commit (production path; zero simulated power-cut injection).
@@ -302,17 +340,20 @@ impl<const DEVS: usize, const OBJS: usize, const LOG: usize> NativeStoragePool<D
         if spec.object_id.0 == 0 || spec.size_blocks == 0 {
             return Err(KernelErrorCode::InvalidField);
         }
-        let existing_idx = self
-            .objects
-            .iter()
-            .position(|o| o.live && o.object_id == spec.object_id);
+        let existing_idx = self.find_object_idx(spec.object_id);
         let cur_ver = existing_idx
             .map(|i| self.objects[i].version)
             .unwrap_or(ObjectVersion(0));
         if cur_ver != spec.expected_version {
             return Err(KernelErrorCode::ApprovalConflict);
         }
-        let (primary_dev, replica_dev) =
+        let target_idx = match existing_idx {
+            Some(i) => i,
+            None => self
+                .alloc_free_obj_slot()
+                .ok_or(KernelErrorCode::QuotaExceeded)?,
+        };
+        let (primary_idx, primary_dev, replica_idx, replica_dev) =
             self.select_devices(spec.storage_class, spec.size_blocks)?;
         let new_ver = ObjectVersion(
             cur_ver
@@ -391,52 +432,7 @@ impl<const DEVS: usize, const OBJS: usize, const LOG: usize> NativeStoragePool<D
         if matches!(cut_point, Some(PowerCutPoint::AfterCommitLogBeforeMetadata)) {
             return Err(KernelErrorCode::Suspended);
         }
-        self.apply_log_entry(&entry)?;
+        self.write_object_and_devices(target_idx, &entry, Some((primary_idx, replica_idx)));
         Ok((cur_ver, new_ver))
-    }
-
-    pub(crate) fn apply_log_entry(
-        &mut self,
-        entry: &CommitLogEntry,
-    ) -> Result<(), KernelErrorCode> {
-        let target_idx = if let Some(idx) = self
-            .objects
-            .iter()
-            .position(|o| o.live && o.object_id == entry.object_id)
-        {
-            if self.objects[idx].version >= entry.new_version {
-                return Ok(());
-            }
-            idx
-        } else {
-            self.objects
-                .iter()
-                .position(|o| !o.live)
-                .ok_or(KernelErrorCode::QuotaExceeded)?
-        };
-        self.objects[target_idx] = LogicalObjectRecord {
-            live: true,
-            object_id: entry.object_id,
-            version: entry.new_version,
-            storage_class: entry.storage_class,
-            content_hash: entry.content_hash,
-            size_blocks: entry.size_blocks,
-            primary_device: entry.primary_device,
-            replica_device: entry.replica_device,
-            extent_slot: entry.extent_slot,
-            snapshot_count: self.objects[target_idx].snapshot_count,
-            ttl_expires_tick: entry.ttl_expires_tick,
-            reclaimable: entry.reclaimable,
-            fdp_ruh_id: entry.fdp_ruh_id,
-        };
-        for dev in &mut self.devices[..self.device_count] {
-            if dev.device_id == entry.primary_device || dev.device_id == entry.replica_device {
-                dev.used_blocks = dev.used_blocks.saturating_add(entry.size_blocks);
-                if matches!(dev.kind, DeviceKind::FdpHinted) && entry.fdp_ruh_id != 0 {
-                    dev.fdp_placement_hint = entry.fdp_ruh_id;
-                }
-            }
-        }
-        Ok(())
     }
 }

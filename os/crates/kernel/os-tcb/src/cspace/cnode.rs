@@ -297,6 +297,7 @@ impl<const N: usize> CNode<N> {
     }
 
     /// Fast internal slot retirement used by bulk subtree revocation (zero `CapEntry` copy).
+    #[inline(always)]
     pub(crate) fn retire_slot_with_min_epoch(
         &mut self,
         slot_cap_id: u32,

@@ -84,28 +84,28 @@ impl CapEntry {
     }
 }
 
-/// Fixed 64-epoch revocation bitmap: marks up to 64 distinct epochs, then fails closed
-/// with [`KernelErrorCode::EpochBitmapFull`] (no silent wraparound / ABA).
+/// Fixed 64-epoch revocation bitmap (exact 16 B): `bits == 0` encodes uninitialized state;
+/// marks up to 64 distinct epochs, then fails closed with [`KernelErrorCode::EpochBitmapFull`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct EpochBitmap {
     base: u64,
     bits: u64,
-    initialized: bool,
 }
+
+const _: () = {
+    assert!(core::mem::size_of::<EpochBitmap>() == 16);
+};
 
 impl EpochBitmap {
     #[must_use]
     pub const fn new() -> Self {
-        Self {
-            base: 0,
-            bits: 0,
-            initialized: false,
-        }
+        Self { base: 0, bits: 0 }
     }
 
+    #[inline(always)]
     #[must_use]
     pub const fn saturated(&self) -> bool {
-        self.initialized && self.bits == u64::MAX
+        self.bits == u64::MAX
     }
 
     #[must_use]
@@ -114,11 +114,11 @@ impl EpochBitmap {
     }
 
     /// Record `epoch` in the bitmap. Epochs outside the 64-wide window fail closed.
+    #[inline(always)]
     pub fn mark(&mut self, epoch: u64) -> Result<(), KernelErrorCode> {
-        if !self.initialized {
+        if self.bits == 0 {
             self.base = epoch;
             self.bits = 1;
-            self.initialized = true;
             return Ok(());
         }
         if epoch < self.base {
@@ -132,9 +132,10 @@ impl EpochBitmap {
         Ok(())
     }
 
+    #[inline(always)]
     #[must_use]
     pub const fn contains(&self, epoch: u64) -> bool {
-        if !self.initialized || epoch < self.base {
+        if self.bits == 0 || epoch < self.base {
             return false;
         }
         let delta = epoch - self.base;

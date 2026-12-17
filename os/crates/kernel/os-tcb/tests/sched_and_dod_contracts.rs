@@ -401,4 +401,91 @@ fn stage_w4_o1_mcs_runqueue_direct_ipc_and_coalesced_tlb_shootdown() {
     assert!(r_remote.full_asid_flush);
     assert_eq!(r_remote.remote_ipis_sent, 2);
     assert_eq!(&arch.ipis[..2], &[3, 5]);
+
+    // 5. FlatSlabArena O(1) alloc/free and generation ABA poisoning.
+    let mut slab: os_tcb::slab::FlatSlabArena<u64, 8> = os_tcb::slab::FlatSlabArena::new(0);
+    let Ok(h1) = slab.alloc(0xAA) else {
+        std::process::exit(101);
+    };
+    let Ok(h2) = slab.alloc(0xBB) else {
+        std::process::exit(101);
+    };
+    assert_eq!(slab.live_count(), 2);
+    assert_eq!(slab.get(h1), Some(&0xAA));
+    assert_eq!(slab.free(h1, 0), Ok(0xAA));
+    assert_eq!(slab.get(h1), None);
+    let Ok(h1_reused) = slab.alloc(0xCC) else {
+        std::process::exit(101);
+    };
+    assert_eq!(h1_reused.slot, h1.slot);
+    assert_ne!(h1_reused.generation, h1.generation);
+    assert_eq!(slab.get(h1), None);
+    assert_eq!(slab.get(h1_reused), Some(&0xCC));
+    let mut sum = 0u64;
+    slab.for_each_live(|_, &v| sum += v);
+    assert_eq!(sum, 0xBB + 0xCC);
+    assert!(slab.free(h2, 0).is_ok());
+
+    // 6. Lock-free SmpScheduler wakeup coalescing, idle CPU placement, and affinity work-stealing.
+    let smp: os_tcb::sched::SmpScheduler<4> = os_tcb::sched::SmpScheduler::new(4);
+    assert_eq!(smp.select_target_cpu(2, 0b1111), Some(2));
+    assert!(smp.set_cpu_idle(2, false).is_ok());
+    assert_eq!(smp.select_target_cpu(2, 0b1111), Some(0)); // lowest idle allowed
+    assert_eq!(smp.wake_remote(1, 5), Ok(true)); // empty -> need IPI
+    assert_eq!(smp.wake_remote(1, 9), Ok(false)); // coalesced -> no extra IPI
+    assert_eq!(smp.drain_inbox(1), Ok((1u64 << 5) | (1u64 << 9)));
+    assert_eq!(smp.drain_inbox(1), Ok(0));
+
+    let mut rqs = [PerCpuRunQueue::<32>::new(0), PerCpuRunQueue::<32>::new(1)];
+    assert!(rqs[0].enqueue(1, 10, 0b0001, 0).is_ok()); // pinned to CPU 0
+    assert!(rqs[0].enqueue(2, 10, 0b0011, 1).is_ok()); // stealable by CPU 1
+    assert!(rqs[0].enqueue(3, 10, 0b0001, 2).is_ok()); // pinned to CPU 0
+    let stolen = os_tcb::sched::SmpScheduler::<2>::try_steal_work(1, &mut rqs);
+    assert_eq!(stolen, Some((2, 10, 0b0011, 1)));
+    assert_eq!(rqs[0].runnable_count(), 2);
+
+    // 7. DOD SoA ProcessArena O(1) spawn, same-VSpace switch detection, and ABA termination.
+    let mut procs: os_tcb::sched::ProcessArena<16> = os_tcb::sched::ProcessArena::new();
+    let spec_a = os_tcb::sched::ProcSpawnSpec {
+        vspace_id: 1,
+        page_table_root_phys: 0x20_0000,
+        domain_id: 10,
+        asid: 1,
+        active_sc_idx: 0,
+        home_cpu: 0,
+        prio: 20,
+        parent: None,
+        cspace_root_cap: 1,
+        ipc_buffer_vaddr: 0x1000_0000,
+        affinity_mask: 0b1111,
+    };
+    let mut spec_b = spec_a;
+    spec_b.vspace_id = 2;
+    spec_b.page_table_root_phys = 0x30_0000;
+    spec_b.asid = 2;
+    let Ok(pa) = procs.spawn(&spec_a) else {
+        std::process::exit(101);
+    };
+    let Ok(pa_sibling) = procs.spawn(&spec_a) else {
+        std::process::exit(101);
+    };
+    let Ok(pb) = procs.spawn(&spec_b) else {
+        std::process::exit(101);
+    };
+    let Ok(sw_same) = procs.prepare_switch(Some(pa), pa_sibling) else {
+        std::process::exit(101);
+    };
+    assert!(sw_same.same_address_space);
+    let Ok(sw_cross) = procs.prepare_switch(Some(pa_sibling), pb) else {
+        std::process::exit(101);
+    };
+    assert!(!sw_cross.same_address_space && sw_cross.to_asid == 2);
+    assert!(procs.terminate(pa, 0).is_ok());
+    assert!(procs.hot(pa).is_none());
+    let Ok(pa2) = procs.spawn(&spec_a) else {
+        std::process::exit(101);
+    };
+    assert_eq!(pa2.pid, pa.pid);
+    assert_ne!(pa2.generation, pa.generation);
+    assert!(procs.hot(pa).is_none());
 }

@@ -1,5 +1,8 @@
-//! Per-CPU O(1) 64-priority runqueue (`BitSet64` `leading_zeros` pick, 64 B aligned) and
-//! ordered MCS `RefillQueue` driven strictly by the `ActiveOnly` monotonic clock.
+//! Per-CPU O(1) 64-priority DOD SoA runqueue (`BitSet64` `leading_zeros` pick, 64 B aligned)
+//! and ordered MCS `RefillQueue` driven strictly by the `ActiveOnly` monotonic clock.
+//!
+//! Hot links (`links: [u32; MAX_TCBS]` packing `(prev << 16) | next`) and `prio_queued: [u8; MAX_TCBS]`
+//! are split from cold `sc_indices` and `affinity_masks` so `pick_next()` never touches cold lines.
 
 use os_abi::arch_port::{ArchPort, MonotonicClockKind};
 use os_abi::error::KernelErrorCode;
@@ -11,30 +14,26 @@ pub const MAX_PRIORITY: u8 = 63;
 /// Sentinel indicating an empty intrusive list link or no TCB.
 pub const NO_TCB: u16 = u16::MAX;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct RunSlot {
-    next: u16,
-    prev: u16,
-    prio: u8,
-    queued: bool,
-    sc_idx: u16,
-    affinity_mask: u64,
+const LINK_EMPTY: u32 = ((NO_TCB as u32) << 16) | (NO_TCB as u32);
+const PRIO_QUEUED_FLAG: u8 = 0x80;
+const PRIO_VALUE_MASK: u8 = 0x3F;
+
+#[inline(always)]
+const fn pack_links(prev: u16, next: u16) -> u32 {
+    ((prev as u32) << 16) | (next as u32)
 }
 
-impl RunSlot {
-    const fn empty() -> Self {
-        Self {
-            next: NO_TCB,
-            prev: NO_TCB,
-            prio: 0,
-            queued: false,
-            sc_idx: NO_TCB,
-            affinity_mask: 0,
-        }
-    }
+#[inline(always)]
+const fn link_prev(packed: u32) -> u16 {
+    (packed >> 16) as u16
 }
 
-/// Cache-line aligned per-CPU O(1) priority runqueue (zero heap, SMP false-sharing free).
+#[inline(always)]
+const fn link_next(packed: u32) -> u16 {
+    (packed & 0xFFFF) as u16
+}
+
+/// Cache-line aligned per-CPU O(1) priority SoA runqueue (zero heap, SMP false-sharing free).
 #[repr(C, align(64))]
 #[derive(Debug, Clone)]
 pub struct PerCpuRunQueue<const MAX_TCBS: usize = 64> {
@@ -45,11 +44,17 @@ pub struct PerCpuRunQueue<const MAX_TCBS: usize = 64> {
     _pad0: u16,
     heads: [u16; 64],
     tails: [u16; 64],
-    slots: [RunSlot; MAX_TCBS],
+    // Hot SoA intrusive links & state (never pulls cold affinity_masks into L1 on pick_next).
+    links: [u32; MAX_TCBS],
+    prio_queued: [u8; MAX_TCBS],
+    // Cold metadata used on enqueue, steal, and refill accounting.
+    sc_indices: [u16; MAX_TCBS],
+    affinity_masks: [u64; MAX_TCBS],
 }
 
 const _: () = {
     assert!(core::mem::align_of::<PerCpuRunQueue<64>>() == 64);
+    assert!(core::mem::size_of::<PerCpuRunQueue<64>>() <= 1280);
 };
 
 impl<const MAX_TCBS: usize> PerCpuRunQueue<MAX_TCBS> {
@@ -65,29 +70,32 @@ impl<const MAX_TCBS: usize> PerCpuRunQueue<MAX_TCBS> {
             _pad0: 0,
             heads: [NO_TCB; 64],
             tails: [NO_TCB; 64],
-            slots: [const { RunSlot::empty() }; MAX_TCBS],
+            links: [LINK_EMPTY; MAX_TCBS],
+            prio_queued: [0u8; MAX_TCBS],
+            sc_indices: [NO_TCB; MAX_TCBS],
+            affinity_masks: [0u64; MAX_TCBS],
         }
     }
 
-    #[inline]
+    #[inline(always)]
     #[must_use]
     pub const fn cpu_id(&self) -> u16 {
         self.cpu_id
     }
 
-    #[inline]
+    #[inline(always)]
     #[must_use]
     pub const fn ready_mask(&self) -> u64 {
         self.ready_mask
     }
 
-    #[inline]
+    #[inline(always)]
     #[must_use]
     pub const fn runnable_count(&self) -> usize {
         self.runnable_count as usize
     }
 
-    #[inline]
+    #[inline(always)]
     #[must_use]
     pub const fn current_tcb(&self) -> Option<u16> {
         if self.current_tcb == NO_TCB {
@@ -97,7 +105,7 @@ impl<const MAX_TCBS: usize> PerCpuRunQueue<MAX_TCBS> {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     #[must_use]
     pub const fn highest_ready_priority(&self) -> Option<u8> {
         if self.ready_mask == 0 {
@@ -109,6 +117,7 @@ impl<const MAX_TCBS: usize> PerCpuRunQueue<MAX_TCBS> {
 
     /// Enqueue `tcb_idx` at priority `prio` (`0..=63`) in O(1) time.
     /// Enforces CPU affinity mask membership and rejects double-enqueue.
+    #[inline]
     pub fn enqueue(
         &mut self,
         tcb_idx: u16,
@@ -123,25 +132,23 @@ impl<const MAX_TCBS: usize> PerCpuRunQueue<MAX_TCBS> {
         if (affinity_mask & (1u64 << self.cpu_id)) == 0 {
             return Err(KernelErrorCode::PermissionDenied);
         }
-        if self.slots[idx].queued {
+        if (self.prio_queued[idx] & PRIO_QUEUED_FLAG) != 0 {
             return Err(KernelErrorCode::InvalidRequest);
         }
         let p = usize::from(prio);
         let old_tail = self.tails[p];
-        self.slots[idx] = RunSlot {
-            next: NO_TCB,
-            prev: old_tail,
-            prio,
-            queued: true,
-            sc_idx,
-            affinity_mask,
-        };
+        self.links[idx] = pack_links(old_tail, NO_TCB);
+        self.prio_queued[idx] = PRIO_QUEUED_FLAG | prio;
+        self.sc_indices[idx] = sc_idx;
+        self.affinity_masks[idx] = affinity_mask;
         if old_tail == NO_TCB {
             self.heads[p] = tcb_idx;
             self.tails[p] = tcb_idx;
             self.ready_mask |= 1u64 << p;
         } else {
-            self.slots[usize::from(old_tail)].next = tcb_idx;
+            let prev_idx = usize::from(old_tail);
+            let prev_prev = link_prev(self.links[prev_idx]);
+            self.links[prev_idx] = pack_links(prev_prev, tcb_idx);
             self.tails[p] = tcb_idx;
         }
         self.runnable_count = self.runnable_count.saturating_add(1);
@@ -149,7 +156,7 @@ impl<const MAX_TCBS: usize> PerCpuRunQueue<MAX_TCBS> {
     }
 
     /// O(1) pick and dequeue of the highest-priority runnable TCB (`leading_zeros` single op).
-    #[inline]
+    #[inline(always)]
     pub fn pick_next(&mut self) -> Option<(u16, u8)> {
         if self.ready_mask == 0 {
             self.current_tcb = NO_TCB;
@@ -163,17 +170,18 @@ impl<const MAX_TCBS: usize> PerCpuRunQueue<MAX_TCBS> {
             return None;
         }
         let h_idx = usize::from(head);
-        let next = self.slots[h_idx].next;
+        let next = link_next(self.links[h_idx]);
         self.heads[prio] = next;
         if next == NO_TCB {
             self.tails[prio] = NO_TCB;
             self.ready_mask &= !(1u64 << prio);
         } else {
-            self.slots[usize::from(next)].prev = NO_TCB;
+            let n_idx = usize::from(next);
+            let next_next = link_next(self.links[n_idx]);
+            self.links[n_idx] = pack_links(NO_TCB, next_next);
         }
-        self.slots[h_idx].next = NO_TCB;
-        self.slots[h_idx].prev = NO_TCB;
-        self.slots[h_idx].queued = false;
+        self.links[h_idx] = LINK_EMPTY;
+        self.prio_queued[h_idx] = 0;
         self.runnable_count = self.runnable_count.saturating_sub(1);
         self.current_tcb = head;
         Some((head, prio as u8))
@@ -182,30 +190,62 @@ impl<const MAX_TCBS: usize> PerCpuRunQueue<MAX_TCBS> {
     /// O(1) removal of a queued TCB (e.g., on block, suspend, or migration).
     pub fn remove(&mut self, tcb_idx: u16) -> Result<(), KernelErrorCode> {
         let idx = usize::from(tcb_idx);
-        if idx >= MAX_TCBS || !self.slots[idx].queued {
+        if idx >= MAX_TCBS || (self.prio_queued[idx] & PRIO_QUEUED_FLAG) == 0 {
             return Err(KernelErrorCode::ResourceNotFound);
         }
-        let prio = usize::from(self.slots[idx].prio);
-        let prev = self.slots[idx].prev;
-        let next = self.slots[idx].next;
+        let prio = usize::from(self.prio_queued[idx] & PRIO_VALUE_MASK);
+        let packed = self.links[idx];
+        let prev = link_prev(packed);
+        let next = link_next(packed);
         if prev == NO_TCB {
             self.heads[prio] = next;
         } else {
-            self.slots[usize::from(prev)].next = next;
+            let p_idx = usize::from(prev);
+            self.links[p_idx] = pack_links(link_prev(self.links[p_idx]), next);
         }
         if next == NO_TCB {
             self.tails[prio] = prev;
         } else {
-            self.slots[usize::from(next)].prev = prev;
+            let n_idx = usize::from(next);
+            self.links[n_idx] = pack_links(prev, link_next(self.links[n_idx]));
         }
         if self.heads[prio] == NO_TCB {
             self.ready_mask &= !(1u64 << prio);
         }
-        self.slots[idx].next = NO_TCB;
-        self.slots[idx].prev = NO_TCB;
-        self.slots[idx].queued = false;
+        self.links[idx] = LINK_EMPTY;
+        self.prio_queued[idx] = 0;
         self.runnable_count = self.runnable_count.saturating_sub(1);
         Ok(())
+    }
+
+    /// Steal one cache-cold tail TCB permitted to run on `target_cpu` (work-stealing donor).
+    /// Leaves at least one runnable task on the donor (`runnable_count >= 2`) to prevent ping-pong.
+    pub fn steal_tail(&mut self, target_cpu: u16) -> Option<(u16, u8, u64, u16)> {
+        if target_cpu >= 64 || target_cpu == self.cpu_id || self.runnable_count < 2 {
+            return None;
+        }
+        let target_bit = 1u64 << target_cpu;
+        let mut mask = self.ready_mask;
+        // Scan highest-priority non-empty buckets via bit-scan.
+        while mask != 0 {
+            let prio = 63 - (mask.leading_zeros() as usize);
+            mask &= !(1u64 << prio);
+            let mut cursor = self.tails[prio];
+            while cursor != NO_TCB {
+                let idx = usize::from(cursor);
+                let prev = link_prev(self.links[idx]);
+                if cursor != self.current_tcb && (self.affinity_masks[idx] & target_bit) != 0 {
+                    let affinity = self.affinity_masks[idx];
+                    let sc_idx = self.sc_indices[idx];
+                    if self.remove(cursor).is_ok() {
+                        return Some((cursor, prio as u8, affinity, sc_idx));
+                    }
+                    return None;
+                }
+                cursor = prev;
+            }
+        }
+        None
     }
 
     /// Re-enqueue `tcb_idx` at the tail of its priority bucket (round-robin timeslice yield).

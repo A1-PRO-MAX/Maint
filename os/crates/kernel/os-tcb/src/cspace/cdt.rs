@@ -1,32 +1,41 @@
 //! Capability Derivation Tree (CDT) stored as an O(1) intrusive index-linked tree
-//! (seL4-style `first_child`/`prev_sibling`/`next_sibling`/`parent` links, zero heap).
+//! with exact 16-byte cache-aligned `CdtNode` (4 nodes per 64 B cache line, zero heap).
 
 use os_abi::error::KernelErrorCode;
 
 const NONE: u16 = u16::MAX;
 
+#[repr(C, align(16))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct CdtNode {
-    parent: u16,
     parent_gen: u32,
     child_gen: u32,
+    parent: u16,
     first_child: u16,
     prev_sibling: u16,
     next_sibling: u16,
-    has_parent: bool,
 }
+
+const _: () = {
+    assert!(core::mem::size_of::<CdtNode>() == 16);
+    assert!(core::mem::align_of::<CdtNode>() == 16);
+};
 
 impl CdtNode {
     const fn empty() -> Self {
         Self {
-            parent: NONE,
             parent_gen: 0,
             child_gen: 0,
+            parent: NONE,
             first_child: NONE,
             prev_sibling: NONE,
             next_sibling: NONE,
-            has_parent: false,
         }
+    }
+
+    #[inline(always)]
+    const fn has_parent(self) -> bool {
+        self.parent != NONE
     }
 }
 
@@ -63,7 +72,7 @@ impl<const MAX_EDGES: usize> Cdt<MAX_EDGES> {
         MAX_EDGES
     }
 
-    #[inline]
+    #[inline(always)]
     fn slot_index(cap_id: u32) -> Option<usize> {
         if cap_id == 0 {
             return None;
@@ -94,14 +103,14 @@ impl<const MAX_EDGES: usize> Cdt<MAX_EDGES> {
         let Some(c_idx) = Self::slot_index(child_cap_id) else {
             return Err(KernelErrorCode::CdtQueueFull);
         };
-        if self.nodes[c_idx].has_parent {
+        if self.nodes[c_idx].has_parent() {
             return Err(KernelErrorCode::InvalidCdtParent);
         }
         // O(1) fast-path: a child with no subtree cannot be an ancestor of `parent`.
         if self.nodes[c_idx].first_child != NONE {
             let mut cur = p_idx;
             let mut steps = 0usize;
-            while steps < MAX_EDGES && self.nodes[cur].has_parent {
+            while steps < MAX_EDGES && self.nodes[cur].has_parent() {
                 let next = usize::from(self.nodes[cur].parent);
                 if next == c_idx {
                     return Err(KernelErrorCode::InvalidCdtParent);
@@ -122,7 +131,6 @@ impl<const MAX_EDGES: usize> Cdt<MAX_EDGES> {
         child.child_gen = child_generation;
         child.prev_sibling = NONE;
         child.next_sibling = old_head;
-        child.has_parent = true;
         if old_head != NONE {
             let head_idx = usize::from(old_head);
             if head_idx < MAX_EDGES {
@@ -155,7 +163,7 @@ impl<const MAX_EDGES: usize> Cdt<MAX_EDGES> {
                 return Err(KernelErrorCode::CorruptCdt);
             }
             let node = &self.nodes[c_idx];
-            if node.has_parent && node.parent == p_u16 && node.parent_gen == parent_generation {
+            if node.parent == p_u16 && node.parent_gen == parent_generation {
                 if count >= out.len() {
                     return Err(KernelErrorCode::CdtQueueFull);
                 }
@@ -169,7 +177,7 @@ impl<const MAX_EDGES: usize> Cdt<MAX_EDGES> {
     }
 
     fn unlink_from_parent(&mut self, c_idx: usize) -> bool {
-        if !self.nodes[c_idx].has_parent {
+        if !self.nodes[c_idx].has_parent() {
             return false;
         }
         let p_idx = usize::from(self.nodes[c_idx].parent);
@@ -195,7 +203,6 @@ impl<const MAX_EDGES: usize> Cdt<MAX_EDGES> {
         node.child_gen = 0;
         node.prev_sibling = NONE;
         node.next_sibling = NONE;
-        node.has_parent = false;
         self.live_edges = self.live_edges.saturating_sub(1);
         true
     }
@@ -243,8 +250,8 @@ impl<const MAX_EDGES: usize> Cdt<MAX_EDGES> {
     }
 
     /// Bulk O(K) subtree teardown after `collect_descendants`: unlinks `root_cap_id` from its
-    /// parent once, then linearly zeroes `root` and every collected descendant without redundant
-    /// per-node sibling pointer rewrites.
+    /// parent once, then linearly resets `root` and every collected 16-byte descendant node.
+    #[inline]
     pub fn detach_collected_subtree(&mut self, root_cap_id: u32, descendants: &[u32]) -> usize {
         let mut removed = 0usize;
         if let Some(r_idx) = Self::slot_index(root_cap_id) {
@@ -256,7 +263,7 @@ impl<const MAX_EDGES: usize> Cdt<MAX_EDGES> {
         let mut edge_drops = 0usize;
         for &cid in descendants {
             if let Some(c_idx) = Self::slot_index(cid) {
-                if self.nodes[c_idx].has_parent {
+                if self.nodes[c_idx].has_parent() {
                     edge_drops += 1;
                 }
                 self.nodes[c_idx] = CdtNode::empty();
@@ -292,8 +299,8 @@ impl<const MAX_EDGES: usize> Cdt<MAX_EDGES> {
             if c_idx >= MAX_EDGES {
                 return Err(KernelErrorCode::CorruptCdt);
             }
-            let node = &self.nodes[c_idx];
-            if node.has_parent && node.parent == root_u16 && node.parent_gen == root_generation {
+            let node = self.nodes[c_idx];
+            if node.parent == root_u16 && node.parent_gen == root_generation {
                 if found >= limit {
                     return Err(KernelErrorCode::CdtQueueFull);
                 }
@@ -321,8 +328,8 @@ impl<const MAX_EDGES: usize> Cdt<MAX_EDGES> {
                 if c_idx >= MAX_EDGES {
                     return Err(KernelErrorCode::CorruptCdt);
                 }
-                let node = &self.nodes[c_idx];
-                if node.has_parent && node.parent == p_u16 && node.parent_gen == p_gen {
+                let node = self.nodes[c_idx];
+                if node.parent == p_u16 && node.parent_gen == p_gen {
                     if found >= limit {
                         return Err(KernelErrorCode::CdtQueueFull);
                     }

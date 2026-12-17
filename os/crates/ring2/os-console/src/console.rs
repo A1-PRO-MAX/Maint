@@ -1,6 +1,6 @@
 //! Ring 2 Typed Command Console (`#![no_std]`, zero alloc):
 //! parses finite-grammar commands locally into strongly-typed native operations using a
-//! compile-time Eytzinger binary-search index and single-source `ParamSchema` bitmasks.
+//! compile-time Eytzinger binary-search index, 256-byte ASCII class LUT, and branchless decimal parser.
 //!
 //! Raw command strings NEVER cross into Ring 1 or Ring 0. Shell metacharacters are rejected
 //! at parse time with exact byte spans and zero kernel dispatch.
@@ -60,6 +60,27 @@ const FLAG_BIT_OLDER_THAN: u8 = 1 << 0;
 const FLAG_BIT_LIMIT: u8 = 1 << 1;
 const FLAG_BIT_DEVICE: u8 = 1 << 2;
 const FLAG_BIT_APPROVAL_ID: u8 = 1 << 3;
+
+const CHAR_OK: u8 = 0;
+const CHAR_SHELL_META: u8 = 1;
+const CHAR_CONTROL: u8 = 2;
+
+const fn build_char_class_lut() -> [u8; 256] {
+    let mut lut = [CHAR_OK; 256];
+    let mut b = 0usize;
+    while b < 256 {
+        let ch = b as u8;
+        if matches!(ch, b'|' | b';' | b'&' | b'$' | b'`' | b'>' | b'<') {
+            lut[b] = CHAR_SHELL_META;
+        } else if ch < 0x20 || ch == 0x7F {
+            lut[b] = CHAR_CONTROL;
+        }
+        b += 1;
+    }
+    lut
+}
+
+static CHAR_CLASS_LUT: [u8; 256] = build_char_class_lut();
 
 #[derive(Debug, Clone, Copy)]
 struct CmdHotSpec {
@@ -149,14 +170,14 @@ const _: () = {
     }
 };
 
-#[inline]
-fn lookup_command_eytzinger(verb: &str) -> Option<&'static CmdHotSpec> {
+#[inline(always)]
+fn lookup_command_eytzinger(verb: &[u8]) -> Option<&'static CmdHotSpec> {
     let n = EYTZINGER_CMD_ORDER.len();
     let mut k = 1usize;
     while k <= n {
         let idx = EYTZINGER_CMD_ORDER[k - 1];
         let spec = &COMMAND_SPECS[idx];
-        match verb.as_bytes().cmp(spec.name.as_bytes()) {
+        match verb.cmp(spec.name.as_bytes()) {
             core::cmp::Ordering::Equal => return Some(spec),
             core::cmp::Ordering::Less => k *= 2,
             core::cmp::Ordering::Greater => k = k * 2 + 1,
@@ -165,118 +186,117 @@ fn lookup_command_eytzinger(verb: &str) -> Option<&'static CmdHotSpec> {
     None
 }
 
-#[derive(Debug, Clone, Copy)]
-enum ParamValueKind {
-    DurationSecs,
-    ByteSize,
-    DeviceU16,
-    ApprovalU64,
+#[inline(always)]
+fn parse_ascii_u64(bytes: &[u8]) -> Option<u64> {
+    if bytes.is_empty() || bytes.len() > 20 {
+        return None;
+    }
+    let mut acc = 0u64;
+    for &b in bytes {
+        let d = b.wrapping_sub(b'0');
+        if d > 9 {
+            return None;
+        }
+        acc = acc.checked_mul(10)?.checked_add(u64::from(d))?;
+    }
+    Some(acc)
 }
 
-#[derive(Debug, Clone, Copy)]
-struct ParamSchemaEntry {
-    flag: &'static str,
-    bit: u8,
-    kind: ParamValueKind,
+#[inline(always)]
+fn parse_ascii_u16(bytes: &[u8]) -> Option<u16> {
+    let v = parse_ascii_u64(bytes)?;
+    u16::try_from(v).ok()
 }
 
-const PARAM_SCHEMA: [ParamSchemaEntry; 4] = [
-    ParamSchemaEntry {
-        flag: "--older-than",
-        bit: FLAG_BIT_OLDER_THAN,
-        kind: ParamValueKind::DurationSecs,
-    },
-    ParamSchemaEntry {
-        flag: "--limit",
-        bit: FLAG_BIT_LIMIT,
-        kind: ParamValueKind::ByteSize,
-    },
-    ParamSchemaEntry {
-        flag: "--device",
-        bit: FLAG_BIT_DEVICE,
-        kind: ParamValueKind::DeviceU16,
-    },
-    ParamSchemaEntry {
-        flag: "--approval-id",
-        bit: FLAG_BIT_APPROVAL_ID,
-        kind: ParamValueKind::ApprovalU64,
-    },
-];
-
-/// Scan raw input for forbidden shell metacharacters or terminal/ANSI control characters.
+/// Scan raw input for forbidden shell metacharacters or terminal/ANSI control characters (LUT).
+#[inline]
 pub fn scan_forbidden_chars(input: &str) -> Result<(), ConsoleParseError> {
-    for (idx, b) in input.bytes().enumerate() {
-        if matches!(b, b'|' | b';' | b'&' | b'$' | b'`' | b'>' | b'<') {
+    let bytes = input.as_bytes();
+    let mut idx = 0usize;
+    while idx < bytes.len() {
+        let cls = CHAR_CLASS_LUT[usize::from(bytes[idx])];
+        if cls != CHAR_OK {
             return Err(ConsoleParseError {
-                kind: ConsoleParseErrorKind::ShellMetacharForbidden,
+                kind: if cls == CHAR_SHELL_META {
+                    ConsoleParseErrorKind::ShellMetacharForbidden
+                } else {
+                    ConsoleParseErrorKind::ControlCharForbidden
+                },
                 offset: idx,
                 len: 1,
             });
         }
-        if b < 0x20 || b == 0x7F {
-            return Err(ConsoleParseError {
-                kind: ConsoleParseErrorKind::ControlCharForbidden,
-                offset: idx,
-                len: 1,
-            });
-        }
+        idx += 1;
     }
     Ok(())
 }
 
 /// Parse bounded duration strings like `30d`, `12h`, `45m`, `60s`.
+#[inline]
 #[must_use]
 pub fn parse_duration_secs(raw: &str) -> Option<u64> {
-    if raw.len() < 2 || raw.len() > MAX_FLAG_VALUE_BYTES {
+    let bytes = raw.as_bytes();
+    if bytes.len() < 2 || bytes.len() > MAX_FLAG_VALUE_BYTES {
         return None;
     }
-    let (num_s, unit) = raw.split_at(raw.len() - 1);
-    let num: u64 = num_s.parse().ok()?;
-    let mult = match unit {
-        "s" => 1u64,
-        "m" => 60,
-        "h" => 3_600,
-        "d" => 86_400,
+    let mult = match bytes[bytes.len() - 1] {
+        b's' => 1u64,
+        b'm' => 60,
+        b'h' => 3_600,
+        b'd' => 86_400,
         _ => return None,
     };
-    num.checked_mul(mult)
+    parse_ascii_u64(&bytes[..bytes.len() - 1])?.checked_mul(mult)
 }
 
 /// Parse bounded byte sizes like `10GiB`, `256MiB`, `4KiB`, `512B`.
+#[inline]
 #[must_use]
 pub fn parse_byte_size(raw: &str) -> Option<u64> {
-    if raw.is_empty() || raw.len() > MAX_FLAG_VALUE_BYTES {
+    let bytes = raw.as_bytes();
+    let len = bytes.len();
+    if len == 0 || len > MAX_FLAG_VALUE_BYTES {
         return None;
     }
-    let suffixes: [(&str, u64); 5] = [
-        ("GiB", 1_073_741_824),
-        ("MiB", 1_048_576),
-        ("KiB", 1_024),
-        ("GB", 1_000_000_000),
-        ("B", 1),
-    ];
-    for (sfx, mult) in suffixes {
-        if let Some(num_s) = raw.strip_suffix(sfx) {
-            let num: u64 = num_s.parse().ok()?;
-            return num.checked_mul(mult);
-        }
+    let last = bytes[len - 1];
+    if last.is_ascii_digit() {
+        return parse_ascii_u64(bytes);
     }
-    raw.parse().ok()
+    if last != b'B' {
+        return None;
+    }
+    if len >= 4 && bytes[len - 2] == b'i' {
+        let mult = match bytes[len - 3] {
+            b'G' => 1_073_741_824u64,
+            b'M' => 1_048_576,
+            b'K' => 1_024,
+            _ => return None,
+        };
+        return parse_ascii_u64(&bytes[..len - 3])?.checked_mul(mult);
+    }
+    if len >= 3 && bytes[len - 2] == b'G' {
+        return parse_ascii_u64(&bytes[..len - 2])?.checked_mul(1_000_000_000);
+    }
+    parse_ascii_u64(&bytes[..len - 1])
 }
 
-fn next_token_span<'a>(input: &'a str, cursor: &mut usize) -> Option<(usize, &'a str)> {
-    let bytes = input.as_bytes();
-    while *cursor < bytes.len() && bytes[*cursor] == b' ' {
-        *cursor += 1;
+#[inline(always)]
+fn next_token_span<'a>(bytes: &'a [u8], cursor: &mut usize) -> Option<(usize, &'a [u8])> {
+    let len = bytes.len();
+    let mut pos = *cursor;
+    while pos < len && bytes[pos] == b' ' {
+        pos += 1;
     }
-    if *cursor >= bytes.len() {
+    if pos >= len {
+        *cursor = pos;
         return None;
     }
-    let start = *cursor;
-    while *cursor < bytes.len() && bytes[*cursor] != b' ' {
-        *cursor += 1;
+    let start = pos;
+    while pos < len && bytes[pos] != b' ' {
+        pos += 1;
     }
-    Some((start, &input[start..*cursor]))
+    *cursor = pos;
+    Some((start, &bytes[start..pos]))
 }
 
 /// Parse one finite-grammar Ring 2 command without allocation or shell execution.
@@ -289,8 +309,9 @@ pub fn parse_typed_command(input: &str) -> Result<ParsedConsoleCommand, ConsoleP
         });
     }
     scan_forbidden_chars(input)?;
+    let bytes = input.as_bytes();
     let mut cursor = 0usize;
-    let Some((cmd_off, cmd_verb)) = next_token_span(input, &mut cursor) else {
+    let Some((cmd_off, cmd_verb)) = next_token_span(bytes, &mut cursor) else {
         return Err(ConsoleParseError {
             kind: ConsoleParseErrorKind::EmptyInput,
             offset: 0,
@@ -316,64 +337,71 @@ pub fn parse_typed_command(input: &str) -> Result<ParsedConsoleCommand, ConsoleP
     };
     let mut seen_flags = 0u8;
 
-    while let Some((flag_off, flag)) = next_token_span(input, &mut cursor) {
-        if !flag.starts_with("--") {
+    while let Some((flag_off, flag)) = next_token_span(bytes, &mut cursor) {
+        if flag.len() < 2 || flag[0] != b'-' || flag[1] != b'-' {
             return Err(ConsoleParseError {
                 kind: ConsoleParseErrorKind::TrailingArgs,
                 offset: flag_off,
                 len: flag.len(),
             });
         }
-        let Some(param) = PARAM_SCHEMA.iter().find(|p| p.flag == flag) else {
-            return Err(ConsoleParseError {
-                kind: ConsoleParseErrorKind::UnknownFlag,
-                offset: flag_off,
-                len: flag.len(),
-            });
+        let bit = match flag {
+            b"--older-than" => FLAG_BIT_OLDER_THAN,
+            b"--limit" => FLAG_BIT_LIMIT,
+            b"--device" => FLAG_BIT_DEVICE,
+            b"--approval-id" => FLAG_BIT_APPROVAL_ID,
+            _ => {
+                return Err(ConsoleParseError {
+                    kind: ConsoleParseErrorKind::UnknownFlag,
+                    offset: flag_off,
+                    len: flag.len(),
+                });
+            }
         };
-        if (seen_flags & param.bit) != 0 {
+        if (seen_flags & bit) != 0 {
             return Err(ConsoleParseError {
                 kind: ConsoleParseErrorKind::DuplicateFlag,
                 offset: flag_off,
                 len: flag.len(),
             });
         }
-        seen_flags |= param.bit;
+        seen_flags |= bit;
 
-        let Some((val_off, val)) = next_token_span(input, &mut cursor) else {
+        let Some((val_off, val_bytes)) = next_token_span(bytes, &mut cursor) else {
             return Err(ConsoleParseError {
                 kind: ConsoleParseErrorKind::MissingFlagValue,
                 offset: flag_off,
                 len: flag.len(),
             });
         };
-        match param.kind {
-            ParamValueKind::DurationSecs => {
+        let val = &input[val_off..val_off + val_bytes.len()];
+        match bit {
+            FLAG_BIT_OLDER_THAN => {
                 out.older_than_secs = Some(parse_duration_secs(val).ok_or(ConsoleParseError {
                     kind: ConsoleParseErrorKind::InvalidDuration,
                     offset: val_off,
-                    len: val.len(),
+                    len: val_bytes.len(),
                 })?);
             }
-            ParamValueKind::ByteSize => {
+            FLAG_BIT_LIMIT => {
                 out.limit_bytes = Some(parse_byte_size(val).ok_or(ConsoleParseError {
                     kind: ConsoleParseErrorKind::InvalidByteSize,
                     offset: val_off,
-                    len: val.len(),
+                    len: val_bytes.len(),
                 })?);
             }
-            ParamValueKind::DeviceU16 => {
-                out.device_id = Some(val.parse::<u16>().map_err(|_| ConsoleParseError {
+            FLAG_BIT_DEVICE => {
+                out.device_id = Some(parse_ascii_u16(val_bytes).ok_or(ConsoleParseError {
                     kind: ConsoleParseErrorKind::InvalidInteger,
                     offset: val_off,
-                    len: val.len(),
+                    len: val_bytes.len(),
                 })?);
             }
-            ParamValueKind::ApprovalU64 => {
-                out.approval_id = Some(val.parse::<u64>().map_err(|_| ConsoleParseError {
+            _ => {
+                out.approval_id = Some(parse_ascii_u64(val_bytes).ok_or(ConsoleParseError {
                     kind: ConsoleParseErrorKind::InvalidInteger,
                     offset: val_off,
-                    len: val.len(),
+                    len: val_bytes.len(),
                 })?);
             }
         }

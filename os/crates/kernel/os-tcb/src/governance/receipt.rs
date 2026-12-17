@@ -129,15 +129,26 @@ impl<const N: usize> ReceiptTable<N> {
 
     #[inline]
     fn find_index(&self, key: &ReceiptKey) -> Option<usize> {
-        let mut mask = self.occupied_mask;
-        if mask == 0 || key.idempotency_key == 0 || key.session_badge == 0 {
+        if self.occupied_mask == 0 || key.idempotency_key == 0 || key.session_badge == 0 {
             return None;
         }
         let target = key.idempotency_key;
-        while mask != 0 {
-            let idx = mask.trailing_zeros() as usize;
-            mask &= mask - 1;
-            if self.idemp_keys[idx] == target && self.entries[idx].key == *key {
+        // Flat branchless-friendly scan over contiguous `idemp_keys`: empty slots hold `0`
+        // (never equal to `target != 0`), enabling auto-vectorized miss scans without a serial
+        // `mask &= mask - 1` dependency chain.
+        let mut hit_mask = 0u64;
+        let mut i = 0usize;
+        while i < N {
+            if self.idemp_keys[i] == target {
+                hit_mask |= 1u64 << i;
+            }
+            i += 1;
+        }
+        let mut candidates = hit_mask & self.occupied_mask;
+        while candidates != 0 {
+            let idx = candidates.trailing_zeros() as usize;
+            candidates &= candidates - 1;
+            if self.entries[idx].key == *key {
                 return Some(idx);
             }
         }
