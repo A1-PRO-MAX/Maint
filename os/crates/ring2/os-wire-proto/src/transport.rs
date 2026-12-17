@@ -3,14 +3,14 @@
 use alloc::vec::Vec;
 
 use os_abi::Ring0ClientPort;
+use os_abi::bus_frame::BusFrameHeaderV2;
+use os_abi::bus_reply::{BusReplyHeaderV2, CapTransferDescV2};
 use os_abi::codec::{crc32c_abi, crc32c_update, read_u16_le, read_u64_le};
 use os_abi::constants::{
-    RING0_ABI_VERSION, RING0_MAX_CAP_TRANSFER_SLOTS, RING0_MAX_MCP_PAYLOAD_BYTES,
-    RING0_MCP_BUS_MAGIC,
+    RING0_ABI_VERSION, RING0_BUS_FRAME_MAGIC, RING0_MAX_BUS_PAYLOAD_BYTES,
+    RING0_MAX_CAP_TRANSFER_SLOTS,
 };
 use os_abi::error::KernelErrorCode;
-use os_abi::mcp_bus::McpBusHeaderV2;
-use os_abi::mcp_reply::{CapTransferDescV2, McpReplyHeaderV2};
 
 use crate::error::ProtoError;
 
@@ -33,7 +33,7 @@ pub fn encode_mcp_bus_request(
     payload: &[u8],
     caps: &[CapTransferDescV2],
 ) -> Result<Vec<u8>, ProtoError> {
-    if payload.len() > RING0_MAX_MCP_PAYLOAD_BYTES
+    if payload.len() > RING0_MAX_BUS_PAYLOAD_BYTES
         || caps.len() > usize::from(RING0_MAX_CAP_TRANSFER_SLOTS)
     {
         return Err(ProtoError::Transport(KernelErrorCode::InvalidLength));
@@ -48,10 +48,10 @@ pub fn encode_mcp_bus_request(
     for cap in caps {
         out.extend_from_slice(&cap.to_le_bytes());
     }
-    // Match `McpBusHeaderV2::validate_frame`: `payload_crc32c` covers `payload || caps`.
+    // Match `BusFrameHeaderV2::validate_frame`: `payload_crc32c` covers `payload || caps`.
     let payload_crc32c = crc32c_update(crc32c_abi(payload), &out[caps_start..]);
-    let header = McpBusHeaderV2 {
-        magic: RING0_MCP_BUS_MAGIC,
+    let header = BusFrameHeaderV2 {
+        magic: RING0_BUS_FRAME_MAGIC,
         abi_version: RING0_ABI_VERSION,
         opcode: meta.opcode,
         flags: meta.flags,
@@ -111,10 +111,10 @@ pub fn decode_mcp_bus_reply(bytes: &[u8]) -> Result<DecodedMcpReply, ProtoError>
     let mut header_buf = [0u8; 64];
     header_buf.copy_from_slice(header_slice);
     let header =
-        McpReplyHeaderV2::parse_and_validate(&header_buf).map_err(ProtoError::Transport)?;
+        BusReplyHeaderV2::parse_and_validate(&header_buf).map_err(ProtoError::Transport)?;
     let payload_len = usize::try_from(header.payload_len)
         .map_err(|_| ProtoError::Transport(KernelErrorCode::InvalidLength))?;
-    if payload_len > RING0_MAX_MCP_PAYLOAD_BYTES {
+    if payload_len > RING0_MAX_BUS_PAYLOAD_BYTES {
         return Err(ProtoError::Transport(KernelErrorCode::InvalidLength));
     }
     let caps_count = usize::from(header.cap_slots_count);
@@ -177,7 +177,7 @@ pub fn invoke_mcp_bus(
     let expected_domain_id = read_u16_le(request, 12);
     let expected_request_id = read_u64_le(request, 24);
     let max_reply_len =
-        64 + RING0_MAX_MCP_PAYLOAD_BYTES + usize::from(RING0_MAX_CAP_TRANSFER_SLOTS) * 32;
+        64 + RING0_MAX_BUS_PAYLOAD_BYTES + usize::from(RING0_MAX_CAP_TRANSFER_SLOTS) * 32;
     let mut reply_buf = alloc::vec![0u8; max_reply_len];
     let written = port
         .invoke(request, &mut reply_buf)

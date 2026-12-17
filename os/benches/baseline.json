@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "metrics": [
+    {"name": "ring0_path0_zero_hash_fastpath", "baselineNs": 7.44, "warnNs": 13.44, "maxNs": 25.44, "p95RatioWarn": 3.00, "maxAllocs": 0},
+    {"name": "ring0_path1_siphash_mutation", "baselineNs": 169.50, "warnNs": 245.78, "maxNs": 423.75, "p95RatioWarn": 3.00, "maxAllocs": 0},
+    {"name": "ring0_audit_ring_append", "baselineNs": 155.31, "warnNs": 190.00, "maxNs": 388.27, "p95RatioWarn": 3.00, "maxAllocs": 0},
+    {"name": "ring0_cspace_revoke_32_descendants", "baselineNs": 216.80, "warnNs": 314.36, "maxNs": 600.00, "p95RatioWarn": 3.00, "maxAllocs": 0},
+    {"name": "ring0_local_spsc_1t_64msg_batch", "baselineNs": 5.08, "warnNs": 11.08, "maxNs": 80.00, "p95RatioWarn": 3.00, "maxAllocs": 0},
+    {"name": "ring0_local_spsc_2t_cross_core_msg", "baselineNs": 1.20, "warnNs": 6.00, "maxNs": 19.20, "p95RatioWarn": 3.00, "maxAllocs": 0},
+    {"name": "ring0_sched_per_cpu_pick_next", "baselineNs": 5.55, "warnNs": 11.55, "maxNs": 23.55, "p95RatioWarn": 3.00, "maxAllocs": 0},
+    {"name": "ring0_sched_direct_ipc_donate_reply", "baselineNs": 7.96, "warnNs": 13.96, "maxNs": 35.00, "p95RatioWarn": 3.00, "maxAllocs": 0},
+    {"name": "ring0_driver_on_hardware_irq_o1", "baselineNs": 7.00, "warnNs": 13.00, "maxNs": 30.00, "p95RatioWarn": 3.00, "maxAllocs": 0},
+    {"name": "ring0_const_manifest_eytzinger_lookup", "baselineNs": 3.94, "warnNs": 9.94, "maxNs": 21.94, "p95RatioWarn": 3.00, "maxAllocs": 0},
+    {"name": "ring0_receipt_table_32_miss_lookup", "baselineNs": 13.74, "warnNs": 19.92, "maxNs": 34.34, "p95RatioWarn": 3.00, "maxAllocs": 0},
+    {"name": "ring0_namespace_table_lookup", "baselineNs": 16.16, "warnNs": 23.44, "maxNs": 45.00, "p95RatioWarn": 3.00, "maxAllocs": 0},
+    {"name": "ring0_policy_ceiling_lut", "baselineNs": 2.62, "warnNs": 8.62, "maxNs": 20.62, "p95RatioWarn": 3.00, "maxAllocs": 0},
+    {"name": "arch_crc32c_gpr_4096b", "baselineNs": 285.04, "warnNs": 400.00, "maxNs": 712.59, "p95RatioWarn": 3.00, "maxAllocs": 0},
+    {"name": "ring1_storage_pool_commit_version", "baselineNs": 94.24, "warnNs": 136.65, "maxNs": 400.00, "p95RatioWarn": 3.00, "maxAllocs": 0},
+    {"name": "ring2_console_parse_typed_command", "baselineNs": 85.91, "warnNs": 124.57, "maxNs": 400.00, "p95RatioWarn": 3.00, "maxAllocs": 0}
+  ],
+  "footprints": [
+    {"name": "HotCapSlot", "actualBytes": 32, "actualAlign": 32, "exactBytes": 32, "maxBytes": 0, "exactAlign": 32},
+    {"name": "FastIpcCapCallV2", "actualBytes": 64, "actualAlign": 8, "exactBytes": 64, "maxBytes": 0, "exactAlign": 8},
+    {"name": "DriverGrantBundleV2", "actualBytes": 96, "actualAlign": 8, "exactBytes": 96, "maxBytes": 0, "exactAlign": 8},
+    {"name": "ShmRingHeaderV2", "actualBytes": 192, "actualAlign": 64, "exactBytes": 192, "maxBytes": 0, "exactAlign": 64},
+    {"name": "PerCpuRunQueue64", "actualBytes": 1344, "actualAlign": 64, "exactBytes": 0, "maxBytes": 0, "exactAlign": 64},
+    {"name": "KernelState64_32_16", "actualBytes": 23904, "actualAlign": 32, "exactBytes": 0, "maxBytes": 24576, "exactAlign": 0}
+  ],
+  "binaries": [
+    {"name": "os-boot-uefi.efi", "relPath": "target/x86_64-unknown-uefi/release/os-boot-uefi.efi", "maxBytes": 32768, "recordedBytes": 30720},
+    {"name": "os-kernel", "relPath": "target/x86_64-unknown-none/release/os-kernel", "maxBytes": 49152, "recordedBytes": 16808}
+  ]
+}

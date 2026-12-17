@@ -6,7 +6,7 @@
 
 use core::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering};
 
-use crate::codec::{crc32c_abi, write_bytes};
+use crate::codec::{crc32c_const, write_bytes};
 use crate::constants::{
     RING0_ABI_VERSION, RING0_MAX_SHM_PAYLOAD_BYTES, RING0_MAX_SHM_SLOTS,
     RING0_SHM_CACHE_LINE_BYTES, RING0_SHM_CONFIG_MAGIC, RING0_SHM_CONSUMER_MAGIC,
@@ -15,6 +15,7 @@ use crate::constants::{
 use crate::error::KernelErrorCode;
 
 pub use crate::shm_slot::{ShmFrameSlotHeaderV2, shm_payload_crc32c};
+pub use crate::shm_spsc::{LocalSpscConsumer, LocalSpscProducer};
 
 /// Consumer line state.
 pub const RING0_SHM_STATE_READY: u8 = 0;
@@ -103,9 +104,13 @@ const _: () = {
 };
 
 impl ShmRingHeaderV2 {
-    /// Initialize a fresh SPSC ring configuration (deterministic config digest).
+    /// Initialize a fresh SPSC ring configuration at compile time or runtime.
     #[must_use]
-    pub fn new(max_frame_count: u32, max_payload_bytes: u32, max_inflight_bytes: u32) -> Self {
+    pub const fn new(
+        max_frame_count: u32,
+        max_payload_bytes: u32,
+        max_inflight_bytes: u32,
+    ) -> Self {
         let stride = align_up_u32(
             (RING0_SHM_SLOT_HEADER_BYTES as u32).saturating_add(max_payload_bytes),
             RING0_SHM_CACHE_LINE_BYTES as u32,
@@ -278,7 +283,7 @@ impl ShmRingHeaderV2 {
         Some((head, (cap - used).min(max_count)))
     }
 
-    #[cold]
+    #[inline(never)]
     fn try_acquire_produce_batch_slow(
         &self,
         head: u64,
@@ -316,11 +321,7 @@ impl ShmRingHeaderV2 {
     #[must_use]
     pub fn try_acquire_consume_batch(&self, max_count: u64) -> Option<(u64, u64)> {
         let cap = u64::from(self.config.max_frame_count);
-        if max_count == 0
-            || cap == 0
-            || !cap.is_power_of_two()
-            || self.consumer.state.load(Ordering::Relaxed) != RING0_SHM_STATE_READY
-        {
+        if max_count == 0 || cap == 0 || !cap.is_power_of_two() {
             return None;
         }
         let tail = self.consumer.tail_seq.load(Ordering::Relaxed);
@@ -332,13 +333,16 @@ impl ShmRingHeaderV2 {
         Some((tail, avail.min(max_count)))
     }
 
-    #[cold]
+    #[inline(never)]
     fn try_acquire_consume_batch_slow(
         &self,
         tail: u64,
         cap: u64,
         max_count: u64,
     ) -> Option<(u64, u64)> {
+        if self.consumer.state.load(Ordering::Acquire) != RING0_SHM_STATE_READY {
+            return None;
+        }
         let fresh_head = self.producer.head_seq.load(Ordering::Acquire);
         self.consumer
             .cached_producer_seq
@@ -386,7 +390,7 @@ impl ShmRingHeaderV2 {
     }
 }
 
-fn align_up_u32(v: u32, align: u32) -> u32 {
+const fn align_up_u32(v: u32, align: u32) -> u32 {
     if align == 0 {
         return v;
     }
@@ -398,7 +402,7 @@ fn align_up_u32(v: u32, align: u32) -> u32 {
     }
 }
 
-fn config_digest(c: &ConfigLineV2) -> u32 {
+const fn config_digest(c: &ConfigLineV2) -> u32 {
     let mut buf = [0u8; 32];
     let _ = write_bytes(&mut buf, 0, &c.slot_capacity_bytes.to_le_bytes());
     let _ = write_bytes(&mut buf, 4, &c.max_payload_bytes.to_le_bytes());
@@ -410,5 +414,5 @@ fn config_digest(c: &ConfigLineV2) -> u32 {
     let _ = write_bytes(&mut buf, 24, &c.magic.to_le_bytes());
     let _ = write_bytes(&mut buf, 28, &c.version.to_le_bytes());
     let _ = write_bytes(&mut buf, 30, &c.reserved0.to_le_bytes());
-    crc32c_abi(&buf)
+    crc32c_const(&buf)
 }

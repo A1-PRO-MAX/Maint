@@ -1,86 +1,108 @@
 //! Strict V2 MCP Bus headers, opcode white-list, tool manifest, capability transfer, and reply.
 
-use crate::codec::{crc32c_abi, crc32c_update, read_u16_le, read_u32_le, read_u64_le, write_bytes};
+use crate::codec::{
+    crc32c_abi, crc32c_const, crc32c_update, read_u16_le, read_u32_le, read_u64_le, write_bytes,
+};
 use crate::constants::{
-    RING0_ABI_VERSION, RING0_MANIFEST_FLAG_ALL, RING0_MAX_CANONICAL_ARGS_BYTES,
-    RING0_MAX_CAP_TRANSFER_SLOTS, RING0_MAX_MCP_PAYLOAD_BYTES, RING0_MCP_BUS_FLAG_ALL,
-    RING0_MCP_BUS_MAGIC, RING0_MCP_OP_ASID_ASSIGN, RING0_MCP_OP_BUDGET_CHARGE,
-    RING0_MCP_OP_CANCEL_NOTIFY, RING0_MCP_OP_CAP_ATTENUATE, RING0_MCP_OP_CAP_CLUNK,
-    RING0_MCP_OP_CAP_DELETE, RING0_MCP_OP_CAP_REVOKE, RING0_MCP_OP_CAP_TRANSFER,
-    RING0_MCP_OP_CAPABILITIES_QUERY, RING0_MCP_OP_DIAG_EMIT,
-    RING0_MCP_OP_ELICITATION_CREATE_REQUEST, RING0_MCP_OP_ELICITATION_RESPOND,
-    RING0_MCP_OP_FAULT_REPORT, RING0_MCP_OP_INITIALIZE, RING0_MCP_OP_IOMMU_INVALIDATE,
-    RING0_MCP_OP_IOMMU_MAP, RING0_MCP_OP_IOMMU_UNMAP, RING0_MCP_OP_IRQ_ACK, RING0_MCP_OP_IRQ_GET,
-    RING0_MCP_OP_LIST_CHANGED_NOTIFY, RING0_MCP_OP_NS_BIND, RING0_MCP_OP_NS_MOUNT,
-    RING0_MCP_OP_NS_RFORK, RING0_MCP_OP_NS_STAT, RING0_MCP_OP_NS_UNMOUNT, RING0_MCP_OP_PING,
-    RING0_MCP_OP_PLUMB_PUBLISH, RING0_MCP_OP_PLUMB_SUBSCRIBE,
-    RING0_MCP_OP_POLICY_ADMIN_BREAK_GLASS, RING0_MCP_OP_POLICY_APPLY, RING0_MCP_OP_POLICY_INSPECT,
-    RING0_MCP_OP_POLICY_ROLLBACK, RING0_MCP_OP_PROGRESS_NOTIFY, RING0_MCP_OP_RESOURCES_LIST,
-    RING0_MCP_OP_RESOURCES_READ, RING0_MCP_OP_RESOURCES_SUBSCRIBE,
-    RING0_MCP_OP_RESOURCES_UNSUBSCRIBE, RING0_MCP_OP_RESOURCES_WRITE_CTL, RING0_MCP_OP_SHM_ALLOC,
-    RING0_MCP_OP_TOOLS_CALL, RING0_MCP_OP_TOOLS_LIST, RING0_MCP_OP_UNTYPED_RETYPE,
-    RING0_MCP_OP_UNTYPED_REVOKE, RING0_MCP_OP_VSPACE_MAP, RING0_MCP_OP_VSPACE_UNMAP,
-    RING0_SCHEMA_ID_NONE, RING0_TIER_MAX,
+    RING0_ABI_VERSION, RING0_BUS_FLAG_ALL, RING0_BUS_FRAME_MAGIC, RING0_BUS_OP_ASID_ASSIGN,
+    RING0_BUS_OP_BUDGET_CHARGE, RING0_BUS_OP_CANCEL_NOTIFY, RING0_BUS_OP_CAP_ATTENUATE,
+    RING0_BUS_OP_CAP_CLUNK, RING0_BUS_OP_CAP_DELETE, RING0_BUS_OP_CAP_REVOKE,
+    RING0_BUS_OP_CAP_TRANSFER, RING0_BUS_OP_CAPABILITIES_QUERY, RING0_BUS_OP_DIAG_EMIT,
+    RING0_BUS_OP_ELICITATION_CREATE_REQUEST, RING0_BUS_OP_ELICITATION_RESPOND,
+    RING0_BUS_OP_FAULT_REPORT, RING0_BUS_OP_INITIALIZE, RING0_BUS_OP_IOMMU_INVALIDATE,
+    RING0_BUS_OP_IOMMU_MAP, RING0_BUS_OP_IOMMU_UNMAP, RING0_BUS_OP_IRQ_ACK, RING0_BUS_OP_IRQ_GET,
+    RING0_BUS_OP_LIST_CHANGED_NOTIFY, RING0_BUS_OP_NS_BIND, RING0_BUS_OP_NS_MOUNT,
+    RING0_BUS_OP_NS_RFORK, RING0_BUS_OP_NS_STAT, RING0_BUS_OP_NS_UNMOUNT, RING0_BUS_OP_PING,
+    RING0_BUS_OP_PLUMB_PUBLISH, RING0_BUS_OP_PLUMB_SUBSCRIBE,
+    RING0_BUS_OP_POLICY_ADMIN_BREAK_GLASS, RING0_BUS_OP_POLICY_APPLY, RING0_BUS_OP_POLICY_INSPECT,
+    RING0_BUS_OP_POLICY_ROLLBACK, RING0_BUS_OP_PROGRESS_NOTIFY, RING0_BUS_OP_RESOURCES_LIST,
+    RING0_BUS_OP_RESOURCES_READ, RING0_BUS_OP_RESOURCES_SUBSCRIBE,
+    RING0_BUS_OP_RESOURCES_UNSUBSCRIBE, RING0_BUS_OP_RESOURCES_WRITE_CTL, RING0_BUS_OP_SHM_ALLOC,
+    RING0_BUS_OP_TOOLS_CALL, RING0_BUS_OP_TOOLS_LIST, RING0_BUS_OP_UNTYPED_RETYPE,
+    RING0_BUS_OP_UNTYPED_REVOKE, RING0_BUS_OP_VSPACE_MAP, RING0_BUS_OP_VSPACE_UNMAP,
+    RING0_MANIFEST_FLAG_ALL, RING0_MAX_BUS_PAYLOAD_BYTES, RING0_MAX_CANONICAL_ARGS_BYTES,
+    RING0_MAX_CAP_TRANSFER_SLOTS, RING0_SCHEMA_ID_NONE, RING0_TIER_MAX,
 };
 use crate::error::KernelErrorCode;
 
-/// Returns true iff `op` is a defined v2 MCP Bus opcode.
+const DEFINED_BUS_OPCODES: [u16; 45] = [
+    RING0_BUS_OP_PING,
+    RING0_BUS_OP_INITIALIZE,
+    RING0_BUS_OP_CAPABILITIES_QUERY,
+    RING0_BUS_OP_TOOLS_LIST,
+    RING0_BUS_OP_RESOURCES_LIST,
+    RING0_BUS_OP_CAP_TRANSFER,
+    RING0_BUS_OP_CAP_ATTENUATE,
+    RING0_BUS_OP_CAP_REVOKE,
+    RING0_BUS_OP_CAP_DELETE,
+    RING0_BUS_OP_CAP_CLUNK,
+    RING0_BUS_OP_UNTYPED_RETYPE,
+    RING0_BUS_OP_UNTYPED_REVOKE,
+    RING0_BUS_OP_VSPACE_MAP,
+    RING0_BUS_OP_VSPACE_UNMAP,
+    RING0_BUS_OP_ASID_ASSIGN,
+    RING0_BUS_OP_IOMMU_MAP,
+    RING0_BUS_OP_IOMMU_UNMAP,
+    RING0_BUS_OP_IOMMU_INVALIDATE,
+    RING0_BUS_OP_IRQ_GET,
+    RING0_BUS_OP_IRQ_ACK,
+    RING0_BUS_OP_SHM_ALLOC,
+    RING0_BUS_OP_TOOLS_CALL,
+    RING0_BUS_OP_RESOURCES_READ,
+    RING0_BUS_OP_RESOURCES_WRITE_CTL,
+    RING0_BUS_OP_RESOURCES_SUBSCRIBE,
+    RING0_BUS_OP_RESOURCES_UNSUBSCRIBE,
+    RING0_BUS_OP_PROGRESS_NOTIFY,
+    RING0_BUS_OP_LIST_CHANGED_NOTIFY,
+    RING0_BUS_OP_ELICITATION_CREATE_REQUEST,
+    RING0_BUS_OP_ELICITATION_RESPOND,
+    RING0_BUS_OP_POLICY_INSPECT,
+    RING0_BUS_OP_POLICY_APPLY,
+    RING0_BUS_OP_POLICY_ROLLBACK,
+    RING0_BUS_OP_POLICY_ADMIN_BREAK_GLASS,
+    RING0_BUS_OP_BUDGET_CHARGE,
+    RING0_BUS_OP_NS_STAT,
+    RING0_BUS_OP_NS_RFORK,
+    RING0_BUS_OP_NS_BIND,
+    RING0_BUS_OP_NS_MOUNT,
+    RING0_BUS_OP_NS_UNMOUNT,
+    RING0_BUS_OP_PLUMB_PUBLISH,
+    RING0_BUS_OP_PLUMB_SUBSCRIBE,
+    RING0_BUS_OP_DIAG_EMIT,
+    RING0_BUS_OP_CANCEL_NOTIFY,
+    RING0_BUS_OP_FAULT_REPORT,
+];
+
+const fn build_bus_opcode_bitmap() -> [u64; 2] {
+    let mut bm = [0u64; 2];
+    let mut i = 0usize;
+    while i < DEFINED_BUS_OPCODES.len() {
+        let op = DEFINED_BUS_OPCODES[i] as usize;
+        assert!(op < 128);
+        bm[op >> 6] |= 1u64 << (op & 63);
+        i += 1;
+    }
+    bm
+}
+
+/// 16-byte compile-time bitset covering all defined Ring 0 v2 bus opcodes (`0..128`).
+pub const BUS_OPCODE_BITMAP: [u64; 2] = build_bus_opcode_bitmap();
+
+/// Returns true iff `op` is a defined v2 Bus opcode (single bit-test, zero jump table).
+#[inline]
 #[must_use]
-pub const fn valid_mcp_opcode(op: u16) -> bool {
-    matches!(
-        op,
-        RING0_MCP_OP_PING
-            | RING0_MCP_OP_INITIALIZE
-            | RING0_MCP_OP_CAPABILITIES_QUERY
-            | RING0_MCP_OP_TOOLS_LIST
-            | RING0_MCP_OP_RESOURCES_LIST
-            | RING0_MCP_OP_CAP_TRANSFER
-            | RING0_MCP_OP_CAP_ATTENUATE
-            | RING0_MCP_OP_CAP_REVOKE
-            | RING0_MCP_OP_CAP_DELETE
-            | RING0_MCP_OP_CAP_CLUNK
-            | RING0_MCP_OP_UNTYPED_RETYPE
-            | RING0_MCP_OP_UNTYPED_REVOKE
-            | RING0_MCP_OP_VSPACE_MAP
-            | RING0_MCP_OP_VSPACE_UNMAP
-            | RING0_MCP_OP_ASID_ASSIGN
-            | RING0_MCP_OP_IOMMU_MAP
-            | RING0_MCP_OP_IOMMU_UNMAP
-            | RING0_MCP_OP_IOMMU_INVALIDATE
-            | RING0_MCP_OP_IRQ_GET
-            | RING0_MCP_OP_IRQ_ACK
-            | RING0_MCP_OP_SHM_ALLOC
-            | RING0_MCP_OP_TOOLS_CALL
-            | RING0_MCP_OP_RESOURCES_READ
-            | RING0_MCP_OP_RESOURCES_WRITE_CTL
-            | RING0_MCP_OP_RESOURCES_SUBSCRIBE
-            | RING0_MCP_OP_RESOURCES_UNSUBSCRIBE
-            | RING0_MCP_OP_PROGRESS_NOTIFY
-            | RING0_MCP_OP_LIST_CHANGED_NOTIFY
-            | RING0_MCP_OP_ELICITATION_CREATE_REQUEST
-            | RING0_MCP_OP_ELICITATION_RESPOND
-            | RING0_MCP_OP_POLICY_INSPECT
-            | RING0_MCP_OP_POLICY_APPLY
-            | RING0_MCP_OP_POLICY_ROLLBACK
-            | RING0_MCP_OP_POLICY_ADMIN_BREAK_GLASS
-            | RING0_MCP_OP_BUDGET_CHARGE
-            | RING0_MCP_OP_NS_STAT
-            | RING0_MCP_OP_NS_RFORK
-            | RING0_MCP_OP_NS_BIND
-            | RING0_MCP_OP_NS_MOUNT
-            | RING0_MCP_OP_NS_UNMOUNT
-            | RING0_MCP_OP_PLUMB_PUBLISH
-            | RING0_MCP_OP_PLUMB_SUBSCRIBE
-            | RING0_MCP_OP_DIAG_EMIT
-            | RING0_MCP_OP_CANCEL_NOTIFY
-            | RING0_MCP_OP_FAULT_REPORT
-    )
+pub const fn valid_bus_opcode(op: u16) -> bool {
+    if op >= 128 {
+        return false;
+    }
+    let word = BUS_OPCODE_BITMAP[(op >> 6) as usize];
+    ((word >> (op & 63)) & 1) != 0
 }
 
 /// 64 B MCP Bus v2 header (CRC32C header seal over bytes[0..60]).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct McpBusHeaderV2 {
+pub struct BusFrameHeaderV2 {
     pub magic: u32,
     pub abi_version: u16,
     pub opcode: u16,
@@ -100,14 +122,14 @@ pub struct McpBusHeaderV2 {
 }
 
 const _: () = {
-    assert!(core::mem::size_of::<McpBusHeaderV2>() == 64);
-    assert!(core::mem::align_of::<McpBusHeaderV2>() == 8);
-    assert!(core::mem::offset_of!(McpBusHeaderV2, session_badge) == 16);
-    assert!(core::mem::offset_of!(McpBusHeaderV2, payload_crc32c) == 56);
-    assert!(core::mem::offset_of!(McpBusHeaderV2, header_crc32c) == 60);
+    assert!(core::mem::size_of::<BusFrameHeaderV2>() == 64);
+    assert!(core::mem::align_of::<BusFrameHeaderV2>() == 8);
+    assert!(core::mem::offset_of!(BusFrameHeaderV2, session_badge) == 16);
+    assert!(core::mem::offset_of!(BusFrameHeaderV2, payload_crc32c) == 56);
+    assert!(core::mem::offset_of!(BusFrameHeaderV2, header_crc32c) == 60);
 };
 
-impl McpBusHeaderV2 {
+impl BusFrameHeaderV2 {
     #[must_use]
     pub fn to_le_bytes(&self) -> [u8; 64] {
         let mut out = [0u8; 64];
@@ -155,16 +177,16 @@ impl McpBusHeaderV2 {
 
     /// Validate header fields without CRC computation.
     pub fn validate_header_fields(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_MCP_BUS_MAGIC {
+        if self.magic != RING0_BUS_FRAME_MAGIC {
             return Err(KernelErrorCode::InvalidMagic);
         }
         if self.abi_version != RING0_ABI_VERSION {
             return Err(KernelErrorCode::UnsupportedVersion);
         }
-        if !valid_mcp_opcode(self.opcode) {
+        if !valid_bus_opcode(self.opcode) {
             return Err(KernelErrorCode::UnknownOpcode);
         }
-        if (self.flags & !RING0_MCP_BUS_FLAG_ALL) != 0 {
+        if (self.flags & !RING0_BUS_FLAG_ALL) != 0 {
             return Err(KernelErrorCode::UnknownFlag);
         }
         if self.reserved0 != 0 || self.reserved1 != 0 {
@@ -173,7 +195,7 @@ impl McpBusHeaderV2 {
         if self.session_badge == 0 || self.domain_id == 0 {
             return Err(KernelErrorCode::InvalidField);
         }
-        if self.payload_len as usize > RING0_MAX_MCP_PAYLOAD_BYTES {
+        if self.payload_len as usize > RING0_MAX_BUS_PAYLOAD_BYTES {
             return Err(KernelErrorCode::InvalidLength);
         }
         if self.cap_slots_count > RING0_MAX_CAP_TRANSFER_SLOTS {
@@ -211,7 +233,7 @@ impl McpBusHeaderV2 {
             return Err(KernelErrorCode::InvalidLength);
         };
         let caps_len = usize::from(header.cap_slots_count)
-            .checked_mul(core::mem::size_of::<crate::mcp_reply::CapTransferDescV2>())
+            .checked_mul(core::mem::size_of::<crate::bus_reply::CapTransferDescV2>())
             .ok_or(KernelErrorCode::InvalidLength)?;
         let Some(total) = payload_end.checked_add(caps_len) else {
             return Err(KernelErrorCode::InvalidLength);
@@ -239,7 +261,7 @@ impl McpBusHeaderV2 {
             return Err(KernelErrorCode::InvalidLength);
         };
         let caps_len = usize::from(self.cap_slots_count)
-            .checked_mul(core::mem::size_of::<crate::mcp_reply::CapTransferDescV2>())
+            .checked_mul(core::mem::size_of::<crate::bus_reply::CapTransferDescV2>())
             .ok_or(KernelErrorCode::InvalidLength)?;
         let Some(total) = payload_end.checked_add(caps_len) else {
             return Err(KernelErrorCode::InvalidLength);
@@ -264,7 +286,7 @@ impl McpBusHeaderV2 {
 /// 64 B static tool manifest (defined only in kernel static tables).
 #[repr(C, align(8))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct McpToolManifestV2 {
+pub struct OperationManifestV2 {
     pub tool_id: u32,
     pub domain_id: u16,
     pub required_tier: u8,
@@ -280,16 +302,16 @@ pub struct McpToolManifestV2 {
 }
 
 const _: () = {
-    assert!(core::mem::size_of::<McpToolManifestV2>() == 64);
-    assert!(core::mem::align_of::<McpToolManifestV2>() == 8);
-    assert!(core::mem::offset_of!(McpToolManifestV2, schema_sha256) == 16);
-    assert!(core::mem::offset_of!(McpToolManifestV2, manifest_crc32c) == 60);
+    assert!(core::mem::size_of::<OperationManifestV2>() == 64);
+    assert!(core::mem::align_of::<OperationManifestV2>() == 8);
+    assert!(core::mem::offset_of!(OperationManifestV2, schema_sha256) == 16);
+    assert!(core::mem::offset_of!(OperationManifestV2, manifest_crc32c) == 60);
 };
 
-impl McpToolManifestV2 {
+impl OperationManifestV2 {
     #[must_use]
-    pub fn to_le_bytes(&self) -> [u8; 64] {
-        let mut out = [0u8; 64];
+    pub const fn to_le_bytes_unsealed(&self) -> [u8; 60] {
+        let mut out = [0u8; 60];
         let _ = write_bytes(&mut out, 0, &self.tool_id.to_le_bytes());
         let _ = write_bytes(&mut out, 4, &self.domain_id.to_le_bytes());
         let _ = write_bytes(&mut out, 6, &[self.required_tier, self.reserved0]);
@@ -300,7 +322,58 @@ impl McpToolManifestV2 {
         let _ = write_bytes(&mut out, 16, &self.schema_sha256);
         let _ = write_bytes(&mut out, 48, &self.name_sha256_prefix);
         let _ = write_bytes(&mut out, 56, &self.reserved2.to_le_bytes());
-        let crc = crc32c_abi(&out[..60]);
+        out
+    }
+
+    /// Seal this manifest at compile time using `crc32c_const` for `.rodata` storage.
+    #[must_use]
+    pub const fn seal_const(mut self) -> Self {
+        let body = self.to_le_bytes_unsealed();
+        self.manifest_crc32c = crc32c_const(&body);
+        self
+    }
+
+    /// Construct and CRC32C-seal a static manifest entirely at compile time.
+    #[must_use]
+    pub const fn new_sealed(
+        domain_id: u16,
+        tool_id: u32,
+        required_tier: u8,
+        manifest_flags: u16,
+        max_args_bytes: u16,
+        max_cap_slots: u8,
+        schema_sha256: [u8; 32],
+    ) -> Self {
+        Self {
+            tool_id,
+            domain_id,
+            required_tier,
+            reserved0: 0,
+            manifest_flags,
+            max_args_bytes,
+            max_cap_slots,
+            reserved1: [0; 3],
+            schema_sha256,
+            name_sha256_prefix: [0; 8],
+            reserved2: 0,
+            manifest_crc32c: 0,
+        }
+        .seal_const()
+    }
+
+    /// Attach a `name_sha256_prefix` and re-seal at compile time.
+    #[must_use]
+    pub const fn with_name_prefix_sealed(mut self, name_sha256_prefix: [u8; 8]) -> Self {
+        self.name_sha256_prefix = name_sha256_prefix;
+        self.seal_const()
+    }
+
+    #[must_use]
+    pub fn to_le_bytes(&self) -> [u8; 64] {
+        let body = self.to_le_bytes_unsealed();
+        let mut out = [0u8; 64];
+        let _ = write_bytes(&mut out, 0, &body);
+        let crc = crc32c_abi(&body);
         let _ = write_bytes(&mut out, 60, &crc.to_le_bytes());
         out
     }

@@ -1,9 +1,8 @@
-//! Bounded idempotency and commit-receipt table for crash/reply-drop recovery.
+//! Bounded SoA idempotency and commit-receipt table for crash/reply-drop recovery.
 //!
-//! Receipts are scoped by `(boot_generation, session_badge, domain_id, tool_id, uri_sha256,
-//! idempotency_key)`. `phase` tracks authoritative commit state separately from
-//! `delivery_confirmed`, so a caller whose reply was dropped can query the receipt without
-//! re-executing a committed side effect.
+//! Hot lookup metadata (`idemp_keys: [u64; N]`, `occupied_mask: u64`,
+//! `confirmed_terminal_mask: u64`) is packed separately from the cold 152 B `ReceiptEntry`
+//! array so a 32-slot miss scan touches at most 4 cache lines (<= 25 ns).
 
 use os_abi::crypto::ct_eq;
 use os_abi::error::KernelErrorCode;
@@ -61,6 +60,11 @@ impl ReceiptEntry {
             updated_tick: 0,
         }
     }
+
+    #[inline]
+    const fn is_confirmed_terminal(&self) -> bool {
+        self.delivery_confirmed && self.phase.is_terminal()
+    }
 }
 
 /// Result of checking a scoped idempotency key against existing kernel receipts.
@@ -71,12 +75,25 @@ pub enum IdempotencyCheck<'a> {
     Conflict,
 }
 
-/// Bounded zero-alloc kernel receipt table.
+const fn valid_slot_mask<const N: usize>() -> u64 {
+    assert!(N <= 64);
+    if N == 64 {
+        u64::MAX
+    } else if N == 0 {
+        0
+    } else {
+        (1u64 << N) - 1
+    }
+}
+
+/// Bounded zero-alloc SoA kernel receipt table (`N <= 64`).
 #[derive(Debug, Clone)]
 pub struct ReceiptTable<const N: usize> {
-    entries: [ReceiptEntry; N],
-    occupied: [bool; N],
+    idemp_keys: [u64; N],
+    occupied_mask: u64,
+    confirmed_terminal_mask: u64,
     active_count: usize,
+    entries: [ReceiptEntry; N],
 }
 
 impl<const N: usize> Default for ReceiptTable<N> {
@@ -86,12 +103,17 @@ impl<const N: usize> Default for ReceiptTable<N> {
 }
 
 impl<const N: usize> ReceiptTable<N> {
+    const VALID_MASK: u64 = valid_slot_mask::<N>();
+
     #[must_use]
     pub const fn new() -> Self {
+        let _ = Self::VALID_MASK;
         Self {
-            entries: [const { ReceiptEntry::empty() }; N],
-            occupied: [false; N],
+            idemp_keys: [0u64; N],
+            occupied_mask: 0,
+            confirmed_terminal_mask: 0,
             active_count: 0,
+            entries: [const { ReceiptEntry::empty() }; N],
         }
     }
 
@@ -105,18 +127,24 @@ impl<const N: usize> ReceiptTable<N> {
         self.active_count == 0
     }
 
+    #[inline]
     fn find_index(&self, key: &ReceiptKey) -> Option<usize> {
-        if self.active_count == 0 || key.idempotency_key == 0 || key.session_badge == 0 {
+        let mut mask = self.occupied_mask;
+        if mask == 0 || key.idempotency_key == 0 || key.session_badge == 0 {
             return None;
         }
-        // Entropy-first comparison short-circuits mismatches on `idempotency_key` before 32B hash.
-        (0..N).find(|&idx| {
-            self.occupied[idx]
-                && self.entries[idx].key.idempotency_key == key.idempotency_key
-                && self.entries[idx].key == *key
-        })
+        let target = key.idempotency_key;
+        while mask != 0 {
+            let idx = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            if self.idemp_keys[idx] == target && self.entries[idx].key == *key {
+                return Some(idx);
+            }
+        }
+        None
     }
 
+    #[inline]
     #[must_use]
     pub fn lookup(&self, key: &ReceiptKey) -> Option<&ReceiptEntry> {
         let idx = self.find_index(key)?;
@@ -147,17 +175,23 @@ impl<const N: usize> ReceiptTable<N> {
         if key.idempotency_key == 0 {
             return true;
         }
-        if self.find_index(key).is_some() {
+        if self.active_count < N || self.confirmed_terminal_mask != 0 {
             return true;
         }
-        if self.active_count < N {
-            return true;
+        self.find_index(key).is_some()
+    }
+
+    #[inline]
+    fn sync_slot(&mut self, idx: usize, entry: ReceiptEntry) {
+        let bit = 1u64 << idx;
+        self.idemp_keys[idx] = entry.key.idempotency_key;
+        self.occupied_mask |= bit;
+        if entry.is_confirmed_terminal() {
+            self.confirmed_terminal_mask |= bit;
+        } else {
+            self.confirmed_terminal_mask &= !bit;
         }
-        (0..N).any(|idx| {
-            self.occupied[idx]
-                && self.entries[idx].delivery_confirmed
-                && self.entries[idx].phase.is_terminal()
-        })
+        self.entries[idx] = entry;
     }
 
     /// Record or update a receipt; if full, evicts only the oldest confirmed terminal receipt.
@@ -166,33 +200,30 @@ impl<const N: usize> ReceiptTable<N> {
             return Err(KernelErrorCode::InvalidField);
         }
         if let Some(idx) = self.find_index(&entry.key) {
-            self.entries[idx] = entry;
+            self.sync_slot(idx, entry);
             return Ok(());
         }
-        if self.active_count < N
-            && let Some(idx) = (0..N).find(|&i| !self.occupied[i])
-        {
-            self.entries[idx] = entry;
-            self.occupied[idx] = true;
+        let free = (!self.occupied_mask) & Self::VALID_MASK;
+        if free != 0 {
+            let idx = free.trailing_zeros() as usize;
+            self.sync_slot(idx, entry);
             self.active_count += 1;
             return Ok(());
         }
-        // Evict only the oldest confirmed terminal slot; never evict unconfirmed/in-flight work.
+        let mut mask = self.confirmed_terminal_mask;
         let mut evict: Option<(usize, u64)> = None;
-        for idx in 0..N {
-            if self.occupied[idx]
-                && self.entries[idx].delivery_confirmed
-                && self.entries[idx].phase.is_terminal()
-                && evict.is_none_or(|(_, tick)| self.entries[idx].updated_tick < tick)
-            {
-                evict = Some((idx, self.entries[idx].updated_tick));
+        while mask != 0 {
+            let idx = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            let tick = self.entries[idx].updated_tick;
+            if evict.is_none_or(|(_, best)| tick < best) {
+                evict = Some((idx, tick));
             }
         }
         let Some((idx, _)) = evict else {
             return Err(KernelErrorCode::QuotaExceeded);
         };
-        self.entries[idx] = entry;
-        self.occupied[idx] = true;
+        self.sync_slot(idx, entry);
         Ok(())
     }
 
@@ -202,6 +233,9 @@ impl<const N: usize> ReceiptTable<N> {
             return Err(KernelErrorCode::ResourceNotFound);
         };
         self.entries[idx].delivery_confirmed = true;
+        if self.entries[idx].phase.is_terminal() {
+            self.confirmed_terminal_mask |= 1u64 << idx;
+        }
         Ok(())
     }
 }

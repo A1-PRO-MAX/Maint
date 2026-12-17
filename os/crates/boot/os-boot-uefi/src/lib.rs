@@ -10,8 +10,15 @@
 #![forbid(unsafe_code)]
 #![doc(hidden)]
 
+pub mod chain_verify;
 pub mod elf64;
+pub mod page_table_builder;
 pub mod slot_select;
 
+pub use chain_verify::{BootChainInput, BootChainVerifier, VerifiedBootArtifacts};
 pub use elf64::{Elf64ParsedImage, parse_and_validate_elf64};
+pub use page_table_builder::{
+    PageFrameSink, PageTableAuditSummary, PageTableBuilder, audit_page_tables_strict,
+    lookup_leaf_pte,
+};
 pub use slot_select::{BootSlotId, BootSlotMeta, SlotSelection, select_boot_slot};

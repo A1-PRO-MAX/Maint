@@ -6,8 +6,8 @@
 use os_abi::arch_port::{ArchPort, AsidPoolId, FrameId, IommuDomainId, PagePerms, VSpaceId};
 use os_abi::cap_obj::rights_mask_allowed_for_kind;
 use os_abi::constants::{
-    RING0_CAP_FLAG_LIVE, RING0_MAX_APPROVAL_TTL_TICKS, RING0_OBJ_UNTYPED,
-    RING0_PRINCIPAL_AI_AGENT_MCP, RING0_TIER_MAX, RING0_TIER_T0_READ_ONLY,
+    RING0_CAP_FLAG_LIVE, RING0_MAX_APPROVAL_TTL_TICKS, RING0_OBJ_UNTYPED, RING0_PRINCIPAL_AI_AGENT,
+    RING0_TIER_MAX, RING0_TIER_T0_READ_ONLY,
 };
 use os_abi::error::KernelErrorCode;
 use os_abi::policy::{PrincipalCeilingV2, StaticNamespaceBindingV2, StaticUriPrefixV2};
@@ -355,7 +355,7 @@ const fn fixed_policy_desc() -> StaticPolicyDescV2 {
     desc.allowed_mutation_prefixes[0] = P_W;
     desc.ceiling_count = 1;
     desc.ceilings[0] = PrincipalCeilingV2 {
-        kind: RING0_PRINCIPAL_AI_AGENT_MCP,
+        kind: RING0_PRINCIPAL_AI_AGENT,
         max_tier: RING0_TIER_MAX,
         require_elicitation_for_t2: 1,
         allow_subprocesses: 0,
@@ -718,7 +718,7 @@ fn kani_permit_linear_consume_epoch_v2() {
         session_badge: 42,
         domain_id: 1,
         manifest_id: 48,
-        principal_kind: RING0_PRINCIPAL_AI_AGENT_MCP,
+        principal_kind: RING0_PRINCIPAL_AI_AGENT,
         required_tier: RING0_TIER_T0_READ_ONLY,
         destructive: false,
         requires_elicitation: false,
@@ -1499,4 +1499,210 @@ fn kani_caller_grant_quota_and_zero_leak() {
     let freed = region.revoke_domain(7);
     assert_eq!(freed, 1);
     assert_eq!(region.active_count(), 0);
+}
+
+#[kani::proof]
+#[kani::unwind(12)]
+fn kani_cnode_soa_bitset_zero_aba() {
+    use os_tcb::cspace::{CNode, HotCapSlot};
+
+    assert_eq!(core::mem::size_of::<HotCapSlot>(), 32);
+    assert_eq!(core::mem::align_of::<HotCapSlot>(), 32);
+    let mut cn: CNode<4> = CNode::new();
+    let Some(allowed) = rights_mask_allowed_for_kind(RING0_OBJ_ENDPOINT) else {
+        return;
+    };
+    let entry = CapEntry {
+        cap_id: NO_CAP,
+        generation: 0,
+        kind: RING0_OBJ_ENDPOINT,
+        owner_domain_id: 1,
+        rights: allowed,
+        flags: RING0_CAP_FLAG_LIVE,
+        badge: 1,
+        object_ref: 0x1000,
+        parent_cap_id: NO_CAP,
+        parent_generation: 0,
+        revocation_epoch: 1,
+        uri_sha256_prefix: 0,
+    };
+    let Ok(a) = cn.allocate(entry) else {
+        return;
+    };
+    assert!(cn.lookup_hot(a.cap_id, a.generation).is_some());
+    assert!(cn.retire_slot(a.cap_id, 1).is_ok());
+    // Stale generation lookup fails closed immediately.
+    assert!(cn.lookup_hot(a.cap_id, a.generation).is_none());
+    let Ok(b) = cn.allocate(entry) else {
+        return;
+    };
+    assert!(b.generation > a.generation);
+    assert!(cn.lookup_hot(a.cap_id, a.generation).is_none());
+}
+
+#[kani::proof]
+#[kani::unwind(12)]
+fn kani_local_spsc_bounds_and_commit() {
+    use os_abi::shm_ring::{LocalSpscConsumer, LocalSpscProducer, ShmRingHeaderV2};
+
+    let ring = ShmRingHeaderV2::new(4, 64, 512);
+    let Ok(mut prod) = LocalSpscProducer::<4>::new(&ring) else {
+        return;
+    };
+    let Ok(mut cons) = LocalSpscConsumer::<4>::new(&ring) else {
+        return;
+    };
+    let count: usize = kani::any();
+    kani::assume(count >= 1 && count <= 4);
+    let Some((s0, granted)) = prod.try_reserve_batch(count) else {
+        return;
+    };
+    assert_eq!(s0, 0);
+    assert_eq!(granted, count);
+    prod.commit();
+    let Some((c0, c_granted)) = cons.try_reserve_batch(count) else {
+        return;
+    };
+    assert_eq!(c0, 0);
+    assert_eq!(c_granted, count);
+    cons.commit();
+    assert_eq!(cons.try_reserve(), None);
+}
+
+#[kani::proof]
+#[kani::unwind(12)]
+fn kani_per_cpu_runqueue_bitset64_monotonicity() {
+    use os_tcb::sched::PerCpuRunQueue;
+
+    let mut rq: PerCpuRunQueue<8> = PerCpuRunQueue::new(0);
+    let p1: u8 = kani::any();
+    let p2: u8 = kani::any();
+    kani::assume(p1 <= 63 && p2 <= 63 && p1 < p2);
+    assert!(rq.enqueue(1, p1, 1, 0).is_ok());
+    assert!(rq.enqueue(2, p2, 1, 1).is_ok());
+    // Strict priority monotonicity: higher priority `p2` is ALWAYS picked before `p1`.
+    assert_eq!(rq.pick_next(), Some((2, p2)));
+    assert_eq!(rq.pick_next(), Some((1, p1)));
+    assert_eq!(rq.pick_next(), None);
+    assert_eq!(rq.ready_mask(), 0);
+}
+
+#[kani::proof]
+#[kani::unwind(12)]
+#[kani::stub(os_abi::codec::crc32c_abi, stub_crc32c_abi)]
+#[kani::stub(os_abi::codec::crc32c_update, stub_crc32c_update)]
+fn kani_driver_authority_acs_exclusivity() {
+    use os_abi::constants::{
+        RING0_CAP_RIGHT_CONFIGURE, RING0_CAP_RIGHT_INVOKE, RING0_CAP_RIGHT_MAP,
+        RING0_CAP_RIGHT_READ, RING0_CAP_RIGHT_WRITE, RING0_OBJ_DEVICE, RING0_OBJ_IOMMU_DOMAIN,
+        RING0_OBJ_IRQ_HANDLER, RING0_OBJ_NOTIFICATION, RING0_OBJ_SHM_RING,
+    };
+    use os_abi::driver_grant::DriverGrantBundleV2;
+    use os_tcb::objects::DriverAuthorityTable;
+
+    let mut cs: CapSpace<12, 12> = CapSpace::new();
+    let mut mk = |owner: u32, kind: u16, rights: u32| -> Option<CapEntry> {
+        cs.install_root(CapEntry {
+            cap_id: NO_CAP,
+            generation: 0,
+            kind,
+            owner_domain_id: owner,
+            rights,
+            flags: RING0_CAP_FLAG_LIVE,
+            badge: 1,
+            object_ref: 0x1000,
+            parent_cap_id: NO_CAP,
+            parent_generation: 0,
+            revocation_epoch: 1,
+            uri_sha256_prefix: 0,
+        })
+        .ok()
+    };
+    let (Some(b1), Some(i1), Some(m1), Some(s1), Some(n1)) = (
+        mk(
+            10,
+            RING0_OBJ_DEVICE,
+            RING0_CAP_RIGHT_READ | RING0_CAP_RIGHT_WRITE,
+        ),
+        mk(10, RING0_OBJ_IRQ_HANDLER, RING0_CAP_RIGHT_INVOKE),
+        mk(
+            10,
+            RING0_OBJ_IOMMU_DOMAIN,
+            RING0_CAP_RIGHT_MAP | RING0_CAP_RIGHT_CONFIGURE,
+        ),
+        mk(10, RING0_OBJ_SHM_RING, RING0_CAP_RIGHT_READ),
+        mk(10, RING0_OBJ_NOTIFICATION, RING0_CAP_RIGHT_READ),
+    ) else {
+        return;
+    };
+    let (Some(b2), Some(i2), Some(m2), Some(s2), Some(n2)) = (
+        mk(
+            20,
+            RING0_OBJ_DEVICE,
+            RING0_CAP_RIGHT_READ | RING0_CAP_RIGHT_WRITE,
+        ),
+        mk(20, RING0_OBJ_IRQ_HANDLER, RING0_CAP_RIGHT_INVOKE),
+        mk(
+            20,
+            RING0_OBJ_IOMMU_DOMAIN,
+            RING0_CAP_RIGHT_MAP | RING0_CAP_RIGHT_CONFIGURE,
+        ),
+        mk(20, RING0_OBJ_SHM_RING, RING0_CAP_RIGHT_READ),
+        mk(20, RING0_OBJ_NOTIFICATION, RING0_CAP_RIGHT_READ),
+    ) else {
+        return;
+    };
+    let shared_acs: u16 = kani::any();
+    kani::assume(shared_acs >= 1);
+    let mut d1 = DriverGrantBundleV2 {
+        magic: os_abi::RING0_DRIVER_GRANT_MAGIC,
+        abi_version: os_abi::RING0_ABI_VERSION,
+        pcie_bdf: 0x0100,
+        driver_domain_id: 10,
+        driver_generation: 1,
+        acs_group_id: shared_acs,
+        irq_line: 32,
+        irq_signal_bit: 0,
+        reserved0: [0; 3],
+        mmio_bar_phys: 0xFE00_0000,
+        mmio_bar_len: 0x1000,
+        iommu_domain_id: 1,
+        dma_budget_bytes: 4096,
+        bar_cap_slot: b1.cap_id,
+        bar_cap_gen: b1.generation,
+        irq_cap_slot: i1.cap_id,
+        irq_cap_gen: i1.generation,
+        iommu_cap_slot: m1.cap_id,
+        iommu_cap_gen: m1.generation,
+        shm_cap_slot: s1.cap_id,
+        notif_cap_slot: n1.cap_id,
+        reserved1: 0,
+        bundle_crc32c: 0,
+    };
+    d1.bundle_crc32c = stub_crc32c_abi(&d1.to_le_bytes_unsealed());
+    let mut d2 = DriverGrantBundleV2 {
+        pcie_bdf: 0x0200,
+        driver_domain_id: 20,
+        irq_line: 33,
+        mmio_bar_phys: 0xFE01_0000,
+        iommu_domain_id: 2,
+        bar_cap_slot: b2.cap_id,
+        bar_cap_gen: b2.generation,
+        irq_cap_slot: i2.cap_id,
+        irq_cap_gen: i2.generation,
+        iommu_cap_slot: m2.cap_id,
+        iommu_cap_gen: m2.generation,
+        shm_cap_slot: s2.cap_id,
+        notif_cap_slot: n2.cap_id,
+        bundle_crc32c: 0,
+        ..d1
+    };
+    d2.bundle_crc32c = stub_crc32c_abi(&d2.to_le_bytes_unsealed());
+    let mut tbl: DriverAuthorityTable<4> = DriverAuthorityTable::new();
+    assert!(tbl.register_driver(&d1, 0, &cs, &[]).is_ok());
+    // Distinct driver domain sharing the same PCIe ACS group MUST fail closed.
+    assert_eq!(
+        tbl.register_driver(&d2, 0, &cs, &[]),
+        Err(KernelErrorCode::PermissionDenied)
+    );
 }

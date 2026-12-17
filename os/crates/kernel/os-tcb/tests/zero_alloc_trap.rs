@@ -10,16 +10,16 @@ use std::cell::Cell;
 use os_abi::Ring0ClientPort;
 use os_abi::arch_port::{ArchPort, AsidPoolId, FrameId, IommuDomainId, PagePerms, VSpaceId};
 use os_abi::boot_info::KernelBootInfoV2;
+use os_abi::bus_frame::{BusFrameHeaderV2, OperationManifestV2};
+use os_abi::bus_payload::ActionPayloadViewV2;
 use os_abi::codec::crc32c_abi;
 use os_abi::constants::{
     RING0_ABI_VERSION, RING0_ARCH_X86_64, RING0_BOOT_FLAG_STRICT_ABI, RING0_BOOT_FLAG_ZERO_PTY,
-    RING0_BOOT_MAGIC, RING0_CAP_FLAG_LIVE, RING0_MANIFEST_READ_ONLY, RING0_MCP_BUS_MAGIC,
-    RING0_MCP_OP_TOOLS_CALL, RING0_OBJ_UNTYPED, RING0_PAGE_SHIFT_4K, RING0_PRINCIPAL_AI_AGENT_MCP,
+    RING0_BOOT_MAGIC, RING0_BUS_FRAME_MAGIC, RING0_BUS_OP_TOOLS_CALL, RING0_CAP_FLAG_LIVE,
+    RING0_MANIFEST_READ_ONLY, RING0_OBJ_UNTYPED, RING0_PAGE_SHIFT_4K, RING0_PRINCIPAL_AI_AGENT,
     RING0_TIER_MAX, RING0_TIER_T0_READ_ONLY,
 };
 use os_abi::error::KernelErrorCode;
-use os_abi::mcp_bus::{McpBusHeaderV2, McpToolManifestV2};
-use os_abi::mcp_payload::ActionPayloadViewV2;
 use os_abi::policy::{PrincipalCeilingV2, StaticNamespaceBindingV2, StaticUriPrefixV2};
 use os_abi::policy_desc::StaticPolicyDescV2;
 use os_abi::uri::CanonicalUriV2;
@@ -203,7 +203,7 @@ fn build_state() -> Box<KernelState<NullArch, 32, 32, 8>> {
     desc.allowed_mutation_prefixes[0] = prefix("kern.vfs://workspace");
     desc.ceiling_count = 1;
     desc.ceilings[0] = PrincipalCeilingV2 {
-        kind: RING0_PRINCIPAL_AI_AGENT_MCP,
+        kind: RING0_PRINCIPAL_AI_AGENT,
         max_tier: RING0_TIER_MAX,
         require_elicitation_for_t2: 1,
         allow_subprocesses: 0,
@@ -256,8 +256,8 @@ fn build_state() -> Box<KernelState<NullArch, 32, 32, 8>> {
     };
     let raw = boot.to_le_bytes();
     boot.header_crc32c = crc32c_abi(&raw[..184]);
-    let mut manifest = McpToolManifestV2 {
-        tool_id: u32::from(RING0_MCP_OP_TOOLS_CALL),
+    let mut manifest = OperationManifestV2 {
+        tool_id: u32::from(RING0_BUS_OP_TOOLS_CALL),
         domain_id: 1,
         required_tier: RING0_TIER_T0_READ_ONLY,
         reserved0: 0,
@@ -272,8 +272,8 @@ fn build_state() -> Box<KernelState<NullArch, 32, 32, 8>> {
     };
     let mraw = manifest.to_le_bytes();
     manifest.manifest_crc32c = crc32c_abi(&mraw[..60]);
-    static MANIFESTS: std::sync::OnceLock<[McpToolManifestV2; 1]> = std::sync::OnceLock::new();
-    let manifests: &'static [McpToolManifestV2] = MANIFESTS.get_or_init(|| [manifest]).as_slice();
+    static MANIFESTS: std::sync::OnceLock<[OperationManifestV2; 1]> = std::sync::OnceLock::new();
+    let manifests: &'static [OperationManifestV2] = MANIFESTS.get_or_init(|| [manifest]).as_slice();
     match KernelState::from_boot_info(&boot, desc, manifests, NullArch, 777) {
         Ok(state) => Box::new(state),
         Err(_) => Box::new(
@@ -318,10 +318,10 @@ fn build_bus_frame() -> ([u8; 512], usize) {
     };
     let mut payload = [0u8; 256];
     let _ = view.encode_into(&mut payload);
-    let mut header = McpBusHeaderV2 {
-        magic: RING0_MCP_BUS_MAGIC,
+    let mut header = BusFrameHeaderV2 {
+        magic: RING0_BUS_FRAME_MAGIC,
         abi_version: RING0_ABI_VERSION,
-        opcode: RING0_MCP_OP_TOOLS_CALL,
+        opcode: RING0_BUS_OP_TOOLS_CALL,
         flags: 0,
         schema_id: 0,
         domain_id: 1,
@@ -447,7 +447,7 @@ fn tcb_hot_paths_allocate_zero_heap() {
             10,
             42,
             1,
-            u32::from(RING0_MCP_OP_TOOLS_CALL),
+            u32::from(RING0_BUS_OP_TOOLS_CALL),
             [7; 32],
             [5; 32],
             [6; 32],
@@ -475,7 +475,7 @@ fn tcb_hot_paths_allocate_zero_heap() {
             session_badge: 42,
             domain_id: 1,
             manifest_id: 48,
-            principal_kind: RING0_PRINCIPAL_AI_AGENT_MCP,
+            principal_kind: RING0_PRINCIPAL_AI_AGENT,
             required_tier: RING0_TIER_T0_READ_ONLY,
             destructive: false,
             requires_elicitation: false,

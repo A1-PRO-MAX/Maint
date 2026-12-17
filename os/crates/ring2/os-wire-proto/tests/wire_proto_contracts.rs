@@ -1,10 +1,10 @@
 //! Strict wire-proto contract tests: bounded JSON, JSON-RPC/MCP frames, canonical
 //! payload/policy/approval codecs, and bus frame encoding/decoding.
 
+use os_abi::bus_reply::BusReplyHeaderV2;
 use os_abi::codec::crc32c_abi;
-use os_abi::constants::{RING0_ABI_VERSION, RING0_MCP_REPLY_MAGIC, RING0_PRINCIPAL_AI_AGENT_MCP};
+use os_abi::constants::{RING0_ABI_VERSION, RING0_BUS_REPLY_MAGIC, RING0_PRINCIPAL_AI_AGENT};
 use os_abi::error::KernelErrorCode;
-use os_abi::mcp_reply::McpReplyHeaderV2;
 use os_wire_proto::*;
 
 fn expect_ok<T, E: core::fmt::Debug>(result: Result<T, E>, what: &str) -> T {
@@ -323,7 +323,7 @@ fn policy_json_strict_conversion_rejects_unsafe_configs() {
     );
     let desc = expect_ok(static_policy_from_json(&good), "policy convert");
     assert_eq!(desc.enforce_zero_pty, 1);
-    assert_eq!(desc.ceilings[0].kind, RING0_PRINCIPAL_AI_AGENT_MCP);
+    assert_eq!(desc.ceilings[0].kind, RING0_PRINCIPAL_AI_AGENT);
     let roundtrip = expect_ok(static_policy_to_json(&desc), "policy to json");
     let reparsed = expect_ok(static_policy_from_json(&roundtrip), "policy reparsed");
     assert_eq!(desc.policy_sha256, reparsed.policy_sha256);
@@ -416,14 +416,14 @@ fn bus_frame_roundtrip_and_crc_tamper_detection() {
     assert_eq!(frame.len(), 64 + 3);
     let mut hdr_buf = [0u8; 64];
     hdr_buf.copy_from_slice(&frame[..64]);
-    let hdr = os_abi::mcp_bus::McpBusHeaderV2::from_le_bytes(&hdr_buf);
+    let hdr = os_abi::bus_frame::BusFrameHeaderV2::from_le_bytes(&hdr_buf);
     assert!(hdr.validate_header().is_ok());
     assert!(hdr.validate_frame(&frame).is_ok());
 
     // Construct a valid reply frame and verify decode + payload CRC tamper rejection.
     let payload = [9u8, 8, 7, 6];
-    let mut rh = McpReplyHeaderV2 {
-        magic: RING0_MCP_REPLY_MAGIC,
+    let mut rh = BusReplyHeaderV2 {
+        magic: RING0_BUS_REPLY_MAGIC,
         abi_version: RING0_ABI_VERSION,
         status_code: 0,
         flags: 0,
@@ -460,9 +460,9 @@ fn bus_frame_roundtrip_and_crc_tamper_detection() {
 #[test]
 fn bus_request_with_caps_crc_and_reply_correlation_and_512b_bounds() {
     use os_abi::Ring0ClientPort;
+    use os_abi::bus_frame::BusFrameHeaderV2;
+    use os_abi::bus_reply::CapTransferDescV2;
     use os_abi::constants::{RING0_CAP_FLAG_LIVE, RING0_CAP_RIGHT_READ, RING0_OBJ_DEVICE};
-    use os_abi::mcp_bus::McpBusHeaderV2;
-    use os_abi::mcp_reply::CapTransferDescV2;
     use os_wire_proto::invoke_mcp_bus;
 
     // 1. encode_mcp_bus_request with non-empty caps MUST hash `payload || caps` so Ring 0 passes!
@@ -492,7 +492,7 @@ fn bus_request_with_caps_crc_and_reply_correlation_and_512b_bounds() {
         "encode with cap",
     );
     assert_eq!(frame.len(), 64 + 4 + 32);
-    assert!(McpBusHeaderV2::parse_and_validate_frame(&frame).is_ok());
+    assert!(BusFrameHeaderV2::parse_and_validate_frame(&frame).is_ok());
 
     struct ScriptedPort {
         reply_domain_id: u16,
@@ -506,8 +506,8 @@ fn bus_request_with_caps_crc_and_reply_correlation_and_512b_bounds() {
                 return Err(KernelErrorCode::BufferTooSmall);
             }
             let payload = vec![0x5Au8; self.reply_payload_len];
-            let rh = McpReplyHeaderV2 {
-                magic: RING0_MCP_REPLY_MAGIC,
+            let rh = BusReplyHeaderV2 {
+                magic: RING0_BUS_REPLY_MAGIC,
                 abi_version: RING0_ABI_VERSION,
                 status_code: 0,
                 flags: 0,
@@ -534,8 +534,8 @@ fn bus_request_with_caps_crc_and_reply_correlation_and_512b_bounds() {
         }
     }
 
-    // 2. Reply buffers support full ABI payload upper bound (up to RING0_MAX_MCP_PAYLOAD_BYTES).
-    let max_payload = os_abi::constants::RING0_MAX_MCP_PAYLOAD_BYTES;
+    // 2. Reply buffers support full ABI payload upper bound (up to RING0_MAX_BUS_PAYLOAD_BYTES).
+    let max_payload = os_abi::constants::RING0_MAX_BUS_PAYLOAD_BYTES;
     let mut exact_max = ScriptedPort {
         reply_domain_id: 2,
         reply_request_id: 777,
@@ -547,7 +547,7 @@ fn bus_request_with_caps_crc_and_reply_correlation_and_512b_bounds() {
     );
     assert_eq!(ok.payload.len(), max_payload);
 
-    // 3. Exceeding RING0_MAX_MCP_PAYLOAD_BYTES fails closed with InvalidLength.
+    // 3. Exceeding RING0_MAX_BUS_PAYLOAD_BYTES fails closed with InvalidLength.
     let mut over_max = ScriptedPort {
         reply_domain_id: 2,
         reply_request_id: 777,

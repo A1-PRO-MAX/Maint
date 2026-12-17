@@ -2,9 +2,9 @@
 
 use os_abi::arch_port::ArchPort;
 use os_abi::boot_info::KernelBootInfoV2;
+use os_abi::bus_frame::OperationManifestV2;
 use os_abi::crypto::{domain_hash, is_entropy_healthy};
 use os_abi::error::KernelErrorCode;
-use os_abi::mcp_bus::McpToolManifestV2;
 use os_abi::native_bus::{ApprovalAuthority, FrontendKind, NativePrincipalRole};
 use os_abi::policy_desc::StaticPolicyDescV2;
 
@@ -15,7 +15,7 @@ use crate::governance::approval::ApprovalQueue;
 use crate::governance::receipt::ReceiptTable;
 use crate::governance::static_policy::PolicyState;
 use crate::ipc::ReplyTable;
-use crate::mcp_bus::ManifestTable;
+use crate::manifest::ManifestTable;
 use crate::objects::budget::BudgetContext;
 use crate::state::KernelState;
 
@@ -51,7 +51,7 @@ impl<P: ArchPort, const CAPS: usize, const AUDIT: usize, const APPROVALS: usize>
     pub fn from_boot_info(
         boot: &KernelBootInfoV2,
         policy_desc: StaticPolicyDescV2,
-        manifests: &'static [McpToolManifestV2],
+        manifests: &'static [OperationManifestV2],
         mut arch: P,
         approval_endpoint_badge: u64,
     ) -> Result<Self, KernelErrorCode> {

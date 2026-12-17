@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
-description = "Bare-metal #![no_std], #![forbid(unsafe_code)], zero-allocation Ring0 TCB trust kernel (capability space, IPC, objects, Plan 9 namespace, plumber, approval-gated governance, MCP bus dispatch)"
+description = "Bare-metal #![no_std], #![forbid(unsafe_code)], zero-allocation Ring0 TCB trust kernel (capability space, IPC, objects, Plan 9 namespace, approval-gated governance, protocol-neutral bus dispatch)"
 
 [lib]
 bench = false

@@ -5,10 +5,10 @@
 
 use os_abi::arch_port::ArchPort;
 use os_abi::audit::fast_summary16;
+use os_abi::bus_frame::OperationManifestV2;
 use os_abi::constants::RING0_TIER_T0_READ_ONLY;
 use os_abi::crypto::{Sha256, domain_hash};
 use os_abi::error::KernelErrorCode;
-use os_abi::mcp_bus::McpToolManifestV2;
 use os_abi::native_bus::{
     NativeCapRef, NativeOpKind, NativeReplyV2, NativeRequestV2, OperationPhase,
 };
@@ -19,7 +19,7 @@ use crate::governance::gate::{
     ChargeVector, GateRequest, PermitReceipt, evaluate_and_mint_with_uri_hash,
 };
 use crate::governance::receipt::{IdempotencyCheck, ReceiptEntry, ReceiptKey};
-use crate::mcp_bus::{
+use crate::manifest::{
     manifest_is_destructive, manifest_is_public_discovery, manifest_is_read_only,
     manifest_required_cap_rights, manifest_requires_elicitation,
 };
@@ -66,7 +66,7 @@ pub(crate) fn validate_all_cap_slots<const CAPS: usize>(
     cspace: &CapSpace<CAPS, CAPS>,
     caps: &[NativeCapRef],
     expected_owner_domain: Option<u32>,
-    manifest: &McpToolManifestV2,
+    manifest: &OperationManifestV2,
 ) -> Result<bool, KernelErrorCode> {
     if caps.len() > usize::from(manifest.max_cap_slots) {
         return Err(KernelErrorCode::InvalidTransfer);
@@ -81,7 +81,7 @@ pub(crate) fn validate_all_cap_slots<const CAPS: usize>(
     let required_primary = manifest_required_cap_rights(manifest);
     for (idx, cap) in caps.iter().enumerate() {
         cap.validate()?;
-        let Some(entry) = cspace.lookup(cap.slot, cap.generation) else {
+        let Some(entry) = cspace.lookup_hot(cap.slot, cap.generation) else {
             return Err(KernelErrorCode::InvalidGeneration);
         };
         if entry.kind != cap.object_kind {

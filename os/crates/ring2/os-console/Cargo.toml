@@ -1,12 +1,12 @@
 [package]
-name = "os-ring1-services"
+name = "os-console"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
-description = "Bare-metal #![no_std], #![forbid(unsafe_code)], zero-allocation Ring 1 native services, Ring 2 user interface, typed command console, and native object storage (zero MCP/JSON dependency)"
+description = "Ring 2 #![no_std], #![forbid(unsafe_code)] Zero-PTY typed command console, approval proxy, and session handle bindings (zero external protocol dependency)"
 
 [lib]
 bench = false
@@ -16,6 +16,8 @@ workspace = true
 
 [dependencies]
 os-abi = { workspace = true }
+os-svc-bus = { workspace = true }
 
 [dev-dependencies]
 os-tcb = { workspace = true }
+os-svc-governance = { workspace = true }

@@ -1,0 +1,404 @@
+//! Contract tests for Stage W2 (const lifting + Eytzinger), Stage W3 (DOD SoA + LocalSpsc),
+//! and Stage W4 (O(1) PerCpuRunQueue, MCS RefillQueue, Direct IPC, Coalesced TLB Shootdown).
+
+use os_abi::arch_port::{
+    ArchPort, AsidPoolId, FrameId, IommuDomainId, MonotonicClockKind, PagePerms, VSpaceId,
+};
+use os_abi::bus_frame::{OperationManifestV2, valid_bus_opcode};
+use os_abi::cap_obj::rights_mask_allowed_for_kind;
+use os_abi::codec::{crc32c_abi, crc32c_const};
+use os_abi::constants::{
+    RING0_BUS_OP_PING, RING0_BUS_OP_TOOLS_CALL, RING0_CAP_FLAG_LIVE, RING0_CAP_RIGHT_READ,
+    RING0_CAP_RIGHT_WRITE, RING0_DOMAIN_GOV, RING0_DOMAIN_NS, RING0_DOMAIN_STORAGE,
+    RING0_MANIFEST_READ_ONLY, RING0_OBJ_ENDPOINT, RING0_OBJ_KIND_MAX, RING0_TIER_T0_READ_ONLY,
+};
+use os_abi::error::KernelErrorCode;
+use os_abi::shm_ring::{LocalSpscConsumer, LocalSpscProducer, ShmRingHeaderV2};
+use os_tcb::cspace::{CapEntry, CapSpace, HotCapSlot, NO_CAP};
+use os_tcb::manifest::ConstManifestIndex;
+use os_tcb::objects::SchedulingContext;
+use os_tcb::sched::{
+    DirectIpcScheduler, IpcTcbMeta, PerCpuRunQueue, RefillEntry, RefillQueue, SwitchDecision,
+    TcbSchedState, TlbShootdownBatcher, VSpaceActiveMask,
+};
+
+const fn build_static_manifest_index() -> Result<ConstManifestIndex<4>, KernelErrorCode> {
+    let entries = [
+        OperationManifestV2::new_sealed(
+            RING0_DOMAIN_STORAGE,
+            0x0502,
+            RING0_TIER_T0_READ_ONLY,
+            RING0_MANIFEST_READ_ONLY,
+            256,
+            2,
+            [0x22; 32],
+        ),
+        OperationManifestV2::new_sealed(
+            RING0_DOMAIN_GOV,
+            0x0301,
+            RING0_TIER_T0_READ_ONLY,
+            RING0_MANIFEST_READ_ONLY,
+            256,
+            2,
+            [0x11; 32],
+        ),
+        OperationManifestV2::new_sealed(
+            RING0_DOMAIN_STORAGE,
+            0x0501,
+            RING0_TIER_T0_READ_ONLY,
+            RING0_MANIFEST_READ_ONLY,
+            256,
+            2,
+            [0x33; 32],
+        ),
+        OperationManifestV2::new_sealed(
+            RING0_DOMAIN_NS,
+            0x0201,
+            RING0_TIER_T0_READ_ONLY,
+            RING0_MANIFEST_READ_ONLY,
+            256,
+            2,
+            [0x44; 32],
+        ),
+    ];
+    ConstManifestIndex::from_entries(entries)
+}
+
+static STATIC_MANIFESTS: Result<ConstManifestIndex<4>, KernelErrorCode> =
+    build_static_manifest_index();
+
+#[test]
+fn stage_w2_const_crc_lut_bitmap_and_eytzinger_manifest_index() {
+    let sample = b"dual-subject-native-os-const-crc32c-verification-vector-0123456789";
+    assert_eq!(crc32c_const(sample), crc32c_abi(sample));
+    assert_eq!(crc32c_const(b""), crc32c_abi(b""));
+    assert!(valid_bus_opcode(RING0_BUS_OP_PING));
+    assert!(valid_bus_opcode(RING0_BUS_OP_TOOLS_CALL));
+    assert!(!valid_bus_opcode(0));
+    assert!(!valid_bus_opcode(0x000F));
+    assert!(!valid_bus_opcode(0x00FF));
+
+    for kind in 1..=RING0_OBJ_KIND_MAX {
+        assert!(rights_mask_allowed_for_kind(kind).is_some());
+    }
+    assert!(rights_mask_allowed_for_kind(0).is_none());
+    assert!(rights_mask_allowed_for_kind(RING0_OBJ_KIND_MAX + 1).is_none());
+
+    // Static .rodata Eytzinger manifest index resolves all entries and rejects missing keys.
+    let Ok(idx) = &STATIC_MANIFESTS else {
+        std::process::exit(101);
+    };
+    assert_eq!(idx.len(), 4);
+    assert_eq!(
+        idx.lookup(RING0_DOMAIN_GOV, 0x0301)
+            .map(|m| m.schema_sha256[0]),
+        Ok(0x11)
+    );
+    assert_eq!(
+        idx.lookup(RING0_DOMAIN_STORAGE, 0x0502)
+            .map(|m| m.schema_sha256[0]),
+        Ok(0x22)
+    );
+    assert_eq!(
+        idx.lookup(RING0_DOMAIN_STORAGE, 0x0501)
+            .map(|m| m.schema_sha256[0]),
+        Ok(0x33)
+    );
+    assert_eq!(
+        idx.lookup(RING0_DOMAIN_NS, 0x0201)
+            .map(|m| m.schema_sha256[0]),
+        Ok(0x44)
+    );
+    assert_eq!(
+        idx.lookup(RING0_DOMAIN_NS, 0x9999),
+        Err(KernelErrorCode::UnknownOpcode)
+    );
+}
+
+#[test]
+fn stage_w3_local_spsc_and_soa_cnode_bulk_subtree_revoke() {
+    assert_eq!(core::mem::size_of::<HotCapSlot>(), 32);
+    assert_eq!(core::mem::align_of::<HotCapSlot>(), 32);
+
+    // LocalSpsc batch reserve + commit + wraparound + quarantine fail-closed.
+    let ring = ShmRingHeaderV2::new(64, 256, 16384);
+    assert!(ring.validate().is_ok());
+    let Ok(mut prod) = LocalSpscProducer::<64>::new(&ring) else {
+        std::process::exit(101);
+    };
+    let Ok(mut cons) = LocalSpscConsumer::<64>::new(&ring) else {
+        std::process::exit(101);
+    };
+    for round in 0..4u64 {
+        let Some((s0, n)) = prod.try_reserve_batch(64) else {
+            std::process::exit(101);
+        };
+        assert_eq!(s0, round * 64);
+        assert_eq!(n, 64);
+        assert_eq!(prod.try_reserve(), None);
+        prod.commit();
+        let Some((c0, cn)) = cons.try_reserve_batch(64) else {
+            std::process::exit(101);
+        };
+        assert_eq!(c0, round * 64);
+        assert_eq!(cn, 64);
+        assert_eq!(cons.try_reserve(), None);
+        cons.commit();
+    }
+    ring.mark_poisoned(256, 257);
+    assert_eq!(cons.try_reserve(), None);
+
+    // 32-descendant subtree bulk revoke via Cdt::detach_collected_subtree & O(1) free_mask reuse.
+    let mut cs: CapSpace<64, 64> = CapSpace::new();
+    let Ok(root) = cs.install_root(CapEntry {
+        cap_id: NO_CAP,
+        generation: 0,
+        kind: RING0_OBJ_ENDPOINT,
+        owner_domain_id: 1,
+        rights: RING0_CAP_RIGHT_READ | RING0_CAP_RIGHT_WRITE,
+        flags: RING0_CAP_FLAG_LIVE,
+        badge: 100,
+        object_ref: 0xDEAD_BEEF,
+        parent_cap_id: NO_CAP,
+        parent_generation: 0,
+        revocation_epoch: 1,
+        uri_sha256_prefix: 0,
+    }) else {
+        std::process::exit(101);
+    };
+    let mut children = [CapEntry::zeroed(); 32];
+    for i in 0..children.len() {
+        let parent = if i == 0 { root } else { children[i / 2] };
+        let Ok(c) = cs.mint(
+            parent.cap_id,
+            parent.generation,
+            RING0_CAP_RIGHT_READ,
+            i as u64,
+        ) else {
+            std::process::exit(101);
+        };
+        children[i] = c;
+    }
+    assert_eq!(cs.live_count(), 33);
+    assert!(cs.lookup_hot(root.cap_id, root.generation).is_some());
+    assert_eq!(cs.revoke(root.cap_id, root.generation, 2), Ok(33));
+    assert_eq!(cs.live_count(), 0);
+    for c in children {
+        assert!(cs.lookup_hot(c.cap_id, c.generation).is_none());
+    }
+}
+
+struct MockSchedArch {
+    active_ticks: u64,
+    sleep_ticks: u64,
+    tlb_calls: u32,
+    ipis: [u16; 16],
+    ipi_count: usize,
+}
+
+impl MockSchedArch {
+    fn new(active_ticks: u64, sleep_ticks: u64) -> Self {
+        Self {
+            active_ticks,
+            sleep_ticks,
+            tlb_calls: 0,
+            ipis: [0; 16],
+            ipi_count: 0,
+        }
+    }
+}
+
+impl ArchPort for MockSchedArch {
+    type Error = KernelErrorCode;
+    fn zero_frame(&mut self, _: FrameId) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    fn map_frame(
+        &mut self,
+        _: VSpaceId,
+        _: u64,
+        _: FrameId,
+        _: u8,
+        _: PagePerms,
+    ) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    fn unmap_range(&mut self, _: VSpaceId, _: u64, _: u64) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    fn tlb_invalidate_range(
+        &mut self,
+        _: VSpaceId,
+        _: u16,
+        _: u64,
+        _: u64,
+    ) -> Result<(), Self::Error> {
+        self.tlb_calls += 1;
+        Ok(())
+    }
+    fn asid_assign(&mut self, _: VSpaceId, _: AsidPoolId) -> Result<u16, Self::Error> {
+        Ok(1)
+    }
+    fn iommu_map(
+        &mut self,
+        _: IommuDomainId,
+        _: u64,
+        _: FrameId,
+        _: u64,
+        _: PagePerms,
+    ) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    fn iommu_unmap(&mut self, _: IommuDomainId, _: u64, _: u64) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    fn iommu_invalidate(&mut self, _: IommuDomainId) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    fn irq_mask(&mut self, _: u16) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    fn irq_ack(&mut self, _: u16) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    fn smp_fence_acquire(&mut self) {}
+    fn smp_fence_release(&mut self) {}
+    fn ipi_send(&mut self, target_cpu: u16) {
+        if self.ipi_count < self.ipis.len() {
+            self.ipis[self.ipi_count] = target_cpu;
+            self.ipi_count += 1;
+        }
+    }
+    fn fill_random(&mut self, out: &mut [u8]) -> Result<(), Self::Error> {
+        for (i, b) in out.iter_mut().enumerate() {
+            *b = (i as u8).wrapping_mul(17).wrapping_add(3);
+        }
+        Ok(())
+    }
+    fn zeroize_secret(&mut self, bytes: &mut [u8]) {
+        bytes.fill(0);
+    }
+    fn monotonic_ticks(&mut self) -> u64 {
+        self.sleep_ticks
+    }
+    fn monotonic_ticks_kind(&mut self, kind: MonotonicClockKind) -> u64 {
+        match kind {
+            MonotonicClockKind::ActiveOnly => self.active_ticks,
+            MonotonicClockKind::IncludeSleep => self.sleep_ticks,
+        }
+    }
+    fn audit_root_extend(&mut self, _: &[u8; 32]) -> Result<(), Self::Error> {
+        Ok(())
+    }
+}
+
+#[test]
+fn stage_w4_o1_mcs_runqueue_direct_ipc_and_coalesced_tlb_shootdown() {
+    // 1. PerCpuRunQueue O(1) priority order & affinity check.
+    assert_eq!(core::mem::align_of::<PerCpuRunQueue<64>>(), 64);
+    let mut rq: PerCpuRunQueue<64> = PerCpuRunQueue::new(2);
+    assert_eq!(
+        rq.enqueue(1, 10, 0b0001, 0),
+        Err(KernelErrorCode::PermissionDenied)
+    );
+    assert!(rq.enqueue(1, 10, 1 << 2, 0).is_ok());
+    assert!(rq.enqueue(2, 60, 1 << 2, 1).is_ok());
+    assert!(rq.enqueue(3, 60, 1 << 2, 2).is_ok());
+    assert_eq!(rq.highest_ready_priority(), Some(60));
+    assert_eq!(rq.pick_next(), Some((2, 60)));
+    assert_eq!(rq.pick_next(), Some((3, 60)));
+    assert_eq!(rq.pick_next(), Some((1, 10)));
+    assert_eq!(rq.pick_next(), None);
+
+    // 2. MCS RefillQueue driven strictly by ActiveOnly clock (sleep time does NOT trigger refill).
+    let Ok(mut sc0) = SchedulingContext::new(1, 1, 10, 100, 0, 50) else {
+        std::process::exit(101);
+    };
+    assert_eq!(sc0.charge_ticks(5, 10), Ok(0));
+    let mut scs = [sc0];
+    let mut refills: RefillQueue<8> = RefillQueue::new();
+    assert!(
+        refills
+            .schedule_refill(RefillEntry {
+                tcb_idx: 7,
+                prio: 40,
+                sc_idx: 0,
+                affinity_mask: 1 << 2,
+                next_refill_tick: 100,
+            })
+            .is_ok()
+    );
+    let mut arch = MockSchedArch::new(50, 5000);
+    assert_eq!(refills.tick_active_only(&mut arch, &mut rq, &mut scs), 0);
+    assert_eq!(rq.runnable_count(), 0);
+    arch.active_ticks = 100;
+    assert_eq!(refills.tick_active_only(&mut arch, &mut rq, &mut scs), 1);
+    assert_eq!(rq.pick_next(), Some((7, 40)));
+
+    // 3. DirectIpcScheduler donation, priority ceiling inheritance, reply, and server-fault unwind.
+    let Ok(sc_caller) = SchedulingContext::new(2, 1, 20, 100, 0, 48) else {
+        std::process::exit(101);
+    };
+    let Ok(sc_srv) = SchedulingContext::new(3, 1, 5, 100, 0, 20) else {
+        std::process::exit(101);
+    };
+    let mut sc_tbl = [sc_caller, sc_srv];
+    let Ok(mut caller) = IpcTcbMeta::new(10, 55, 0, TcbSchedState::Running) else {
+        std::process::exit(101);
+    };
+    let Ok(mut server) = IpcTcbMeta::new(20, 15, 1, TcbSchedState::BlockedOnRecv) else {
+        std::process::exit(101);
+    };
+    assert_eq!(
+        DirectIpcScheduler::call_and_donate(&mut caller, &mut server, &mut sc_tbl),
+        Ok(SwitchDecision::DirectSwitch {
+            from_tcb: 10,
+            to_tcb: 20,
+            donated_sc_idx: 0,
+            effective_prio: 48, // clamped to caller SC ceiling 48!
+        })
+    );
+    assert_eq!(sc_tbl[0].donation_depth, 1);
+    assert_eq!(
+        DirectIpcScheduler::reply_and_return(&mut server, &mut caller, &mut sc_tbl),
+        Ok(SwitchDecision::DirectSwitch {
+            from_tcb: 20,
+            to_tcb: 10,
+            donated_sc_idx: 0,
+            effective_prio: 55,
+        })
+    );
+    assert_eq!(sc_tbl[0].donation_depth, 0);
+    // Fault unwind restores donation_depth == 0 and wakes caller.
+    assert!(DirectIpcScheduler::call_and_donate(&mut caller, &mut server, &mut sc_tbl).is_ok());
+    assert_eq!(
+        DirectIpcScheduler::on_server_fault(&mut server, Some(&mut caller), &mut sc_tbl),
+        Ok(1)
+    );
+    assert_eq!(sc_tbl[0].donation_depth, 0);
+    assert_eq!(caller.state, TcbSchedState::Ready);
+    assert_eq!(server.state, TcbSchedState::Faulted);
+
+    // 4. Coalesced TLB shootdown: 0 IPIs for local-only, 1 coalesced range, targeted remote IPIs.
+    let mut batcher: TlbShootdownBatcher<8> = TlbShootdownBatcher::new();
+    assert!(batcher.queue_range(0x1000, 0x1000).is_ok());
+    assert!(batcher.queue_range(0x2000, 0x1000).is_ok());
+    assert_eq!(batcher.queued_ranges(), 1); // coalesced into [0x1000..0x3000)!
+    let mut vmask = VSpaceActiveMask::new(VSpaceId(1), 7);
+    assert!(vmask.mark_cpu_active(0).is_ok());
+    let Ok(r_local) = batcher.flush_batch(0, vmask, &mut arch) else {
+        std::process::exit(101);
+    };
+    assert_eq!(r_local.ranges_flushed, 1);
+    assert_eq!(r_local.remote_ipis_sent, 0);
+
+    assert!(vmask.mark_cpu_active(3).is_ok());
+    assert!(vmask.mark_cpu_active(5).is_ok());
+    assert!(batcher.queue_range(0x10_0000, 600 * 4096).is_ok()); // > 512 pages -> full ASID flush
+    let Ok(r_remote) = batcher.flush_batch(0, vmask, &mut arch) else {
+        std::process::exit(101);
+    };
+    assert!(r_remote.full_asid_flush);
+    assert_eq!(r_remote.remote_ipis_sent, 2);
+    assert_eq!(&arch.ipis[..2], &[3, 5]);
+}

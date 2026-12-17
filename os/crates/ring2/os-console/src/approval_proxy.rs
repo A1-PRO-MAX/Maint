@@ -3,9 +3,9 @@
 
 use core::fmt;
 
+use os_abi::bus_payload::ElicitationRespondPayloadV2;
 use os_abi::constants::{RING0_APPROVAL_DECISION_APPROVE, RING0_APPROVAL_DECISION_DENY};
 use os_abi::error::KernelErrorCode;
-use os_abi::mcp_payload::ElicitationRespondPayloadV2;
 use os_abi::native_bus::{ApprovalAuthority, approval_action_sha256};
 
 /// Redacted structured prompt delivered exclusively to a trusted supervisor approval UI.

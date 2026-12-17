@@ -3,18 +3,18 @@
 use os_abi::Ring0ClientPort;
 use os_abi::arch_port::{ArchPort, AsidPoolId, FrameId, IommuDomainId, PagePerms, VSpaceId};
 use os_abi::boot_info::KernelBootInfoV2;
+use os_abi::bus_frame::{BusFrameHeaderV2, OperationManifestV2};
+use os_abi::bus_payload::ActionPayloadViewV2;
 use os_abi::codec::crc32c_abi;
 use os_abi::constants::{
     RING0_ABI_VERSION, RING0_ARCH_X86_64, RING0_BOOT_FLAG_STRICT_ABI, RING0_BOOT_FLAG_ZERO_PTY,
-    RING0_BOOT_MAGIC, RING0_MANIFEST_PUBLIC_DISCOVERY, RING0_MANIFEST_READ_ONLY,
-    RING0_MANIFEST_REQUIRES_ELICITATION, RING0_MCP_BUS_FLAG_CANCEL, RING0_MCP_BUS_MAGIC,
-    RING0_MCP_OP_ELICITATION_RESPOND, RING0_MCP_OP_TOOLS_CALL, RING0_PAGE_SHIFT_4K,
-    RING0_PRINCIPAL_AI_AGENT_MCP, RING0_PRINCIPAL_HUMAN_CLI, RING0_TIER_MAX,
-    RING0_TIER_T0_READ_ONLY, RING0_TIER_T1_REVERSIBLE, RING0_TIER_T2_ELEVATED,
+    RING0_BOOT_MAGIC, RING0_BUS_FLAG_CANCEL, RING0_BUS_FRAME_MAGIC,
+    RING0_BUS_OP_ELICITATION_RESPOND, RING0_BUS_OP_TOOLS_CALL, RING0_MANIFEST_PUBLIC_DISCOVERY,
+    RING0_MANIFEST_READ_ONLY, RING0_MANIFEST_REQUIRES_ELICITATION, RING0_PAGE_SHIFT_4K,
+    RING0_PRINCIPAL_AI_AGENT, RING0_PRINCIPAL_HUMAN_CLI, RING0_TIER_MAX, RING0_TIER_T0_READ_ONLY,
+    RING0_TIER_T1_REVERSIBLE, RING0_TIER_T2_ELEVATED,
 };
 use os_abi::error::KernelErrorCode;
-use os_abi::mcp_bus::{McpBusHeaderV2, McpToolManifestV2};
-use os_abi::mcp_payload::ActionPayloadViewV2;
 use os_abi::policy::{PrincipalCeilingV2, StaticNamespaceBindingV2, StaticUriPrefixV2};
 use os_abi::policy_desc::StaticPolicyDescV2;
 use os_abi::uri::CanonicalUriV2;
@@ -171,7 +171,7 @@ fn policy_desc() -> Result<StaticPolicyDescV2, KernelErrorCode> {
     desc.allowed_mutation_prefixes[0] = prefix("kern.vfs://workspace").unwrap_or_else(|e| fail(e));
     desc.ceiling_count = 1;
     desc.ceilings[0] = PrincipalCeilingV2 {
-        kind: RING0_PRINCIPAL_AI_AGENT_MCP,
+        kind: RING0_PRINCIPAL_AI_AGENT,
         max_tier: RING0_TIER_MAX,
         require_elicitation_for_t2: 1,
         allow_subprocesses: 0,
@@ -231,8 +231,8 @@ fn boot_info() -> Result<KernelBootInfoV2, KernelErrorCode> {
     Ok(boot)
 }
 
-fn manifest(opcode: u16, domain_id: u16, tier: u8, flags: u16) -> McpToolManifestV2 {
-    let mut m = McpToolManifestV2 {
+fn manifest(opcode: u16, domain_id: u16, tier: u8, flags: u16) -> OperationManifestV2 {
+    let mut m = OperationManifestV2 {
         tool_id: u32::from(opcode),
         domain_id,
         required_tier: tier,
@@ -259,7 +259,7 @@ fn policy_state_enforces_zero_pty_and_anti_downgrade_partial_order() {
     assert!(!active.is_protected(&target));
     assert!(active.mutation_allowed(&target));
     assert!(active.binding_for(&target).is_some());
-    assert!(active.ceiling_for(RING0_PRINCIPAL_AI_AGENT_MCP).is_ok());
+    assert!(active.ceiling_for(RING0_PRINCIPAL_AI_AGENT).is_ok());
     assert_eq!(
         active.ceiling_for(RING0_PRINCIPAL_HUMAN_CLI).err(),
         Some(KernelErrorCode::PrincipalDenied)
@@ -336,7 +336,7 @@ fn approval_queue_csprng_quota_ttl_and_endpoint_proof() {
             10,
             42,
             1,
-            u32::from(RING0_MCP_OP_TOOLS_CALL),
+            u32::from(RING0_BUS_OP_TOOLS_CALL),
             [7u8; 32],
             args,
             uri_hash,
@@ -352,7 +352,7 @@ fn approval_queue_csprng_quota_ttl_and_endpoint_proof() {
                 approval_id,
                 42,
                 1,
-                u32::from(RING0_MCP_OP_TOOLS_CALL),
+                u32::from(RING0_BUS_OP_TOOLS_CALL),
                 &args,
                 &uri_hash,
                 state.policy().epoch(),
@@ -411,7 +411,7 @@ fn approval_queue_csprng_quota_ttl_and_endpoint_proof() {
             10,
             42,
             1,
-            u32::from(RING0_MCP_OP_TOOLS_CALL),
+            u32::from(RING0_BUS_OP_TOOLS_CALL),
             [7u8; 32],
             args,
             uri_hash,
@@ -421,7 +421,7 @@ fn approval_queue_csprng_quota_ttl_and_endpoint_proof() {
         ),
         Err(KernelErrorCode::EntropyUnavailable)
     );
-    let _ = RING0_MCP_OP_ELICITATION_RESPOND;
+    let _ = RING0_BUS_OP_ELICITATION_RESPOND;
 }
 
 #[test]
@@ -440,8 +440,8 @@ fn gate_mints_linear_permit_and_rejects_stale_replay_and_dry_run_execution() {
     let base_req = GateRequest {
         session_badge: 42,
         domain_id: 1,
-        manifest_id: u32::from(RING0_MCP_OP_TOOLS_CALL),
-        principal_kind: RING0_PRINCIPAL_AI_AGENT_MCP,
+        manifest_id: u32::from(RING0_BUS_OP_TOOLS_CALL),
+        principal_kind: RING0_PRINCIPAL_AI_AGENT,
         required_tier: RING0_TIER_T1_REVERSIBLE,
         destructive: false,
         requires_elicitation: false,
@@ -465,7 +465,7 @@ fn gate_mints_linear_permit_and_rejects_stale_replay_and_dry_run_execution() {
     let tick = state.tick();
     let receipt = permit.consume_for_execution_checked(
         1,
-        u32::from(RING0_MCP_OP_TOOLS_CALL),
+        u32::from(RING0_BUS_OP_TOOLS_CALL),
         &args,
         &target,
         1,
@@ -482,7 +482,7 @@ fn gate_mints_linear_permit_and_rejects_stale_replay_and_dry_run_execution() {
         permit
             .consume_for_execution_checked(
                 1,
-                u32::from(RING0_MCP_OP_TOOLS_CALL),
+                u32::from(RING0_BUS_OP_TOOLS_CALL),
                 &args,
                 &target,
                 2,
@@ -505,7 +505,7 @@ fn gate_mints_linear_permit_and_rejects_stale_replay_and_dry_run_execution() {
     assert_eq!(
         plan.consume_for_execution_checked(
             1,
-            u32::from(RING0_MCP_OP_TOOLS_CALL),
+            u32::from(RING0_BUS_OP_TOOLS_CALL),
             &args,
             &target,
             1,
@@ -523,7 +523,7 @@ fn gate_mints_linear_permit_and_rejects_stale_replay_and_dry_run_execution() {
             10,
             42,
             1,
-            u32::from(RING0_MCP_OP_TOOLS_CALL),
+            u32::from(RING0_BUS_OP_TOOLS_CALL),
             [7u8; 32],
             args,
             uri_hash,
@@ -573,8 +573,8 @@ fn build_mcp_frame(
     };
     let mut payload = [0u8; 256];
     let payload_len = view.encode_into(&mut payload).unwrap_or_else(|e| fail(e));
-    let mut header = McpBusHeaderV2 {
-        magic: RING0_MCP_BUS_MAGIC,
+    let mut header = BusFrameHeaderV2 {
+        magic: RING0_BUS_FRAME_MAGIC,
         abi_version: RING0_ABI_VERSION,
         opcode,
         flags,
@@ -607,11 +607,11 @@ fn mcp_invoke_end_to_end_audits_and_rejects_tamper_and_cancel() {
     let Ok(desc) = policy_desc() else {
         fail_msg("policy invalid");
     };
-    static MANIFESTS: std::sync::OnceLock<[McpToolManifestV2; 1]> = std::sync::OnceLock::new();
-    let manifests: &'static [McpToolManifestV2] = MANIFESTS
+    static MANIFESTS: std::sync::OnceLock<[OperationManifestV2; 1]> = std::sync::OnceLock::new();
+    let manifests: &'static [OperationManifestV2] = MANIFESTS
         .get_or_init(|| {
             [manifest(
-                RING0_MCP_OP_TOOLS_CALL,
+                RING0_BUS_OP_TOOLS_CALL,
                 1,
                 RING0_TIER_T0_READ_ONLY,
                 RING0_MANIFEST_READ_ONLY | RING0_MANIFEST_PUBLIC_DISCOVERY,
@@ -622,7 +622,7 @@ fn mcp_invoke_end_to_end_audits_and_rejects_tamper_and_cancel() {
         KernelState::from_boot_info(&boot, desc, manifests, MockArch::default(), 777)
             .unwrap_or_else(|e| fail(e));
     let (mut frame, len) =
-        build_mcp_frame(RING0_MCP_OP_TOOLS_CALL, 0, 100).unwrap_or_else(|e| fail(e));
+        build_mcp_frame(RING0_BUS_OP_TOOLS_CALL, 0, 100).unwrap_or_else(|e| fail(e));
     let mut reply = [0u8; 256];
     let written = match state.invoke(&frame[..len], &mut reply) {
         Ok(w) => w,
@@ -644,7 +644,7 @@ fn mcp_invoke_end_to_end_audits_and_rejects_tamper_and_cancel() {
 
     // Cancellation frame terminates with no side effects and is audited.
     let (cancel_frame, cancel_len) =
-        build_mcp_frame(RING0_MCP_OP_TOOLS_CALL, RING0_MCP_BUS_FLAG_CANCEL, 101)
+        build_mcp_frame(RING0_BUS_OP_TOOLS_CALL, RING0_BUS_FLAG_CANCEL, 101)
             .unwrap_or_else(|e| fail(e));
     assert_eq!(
         state.invoke(&cancel_frame[..cancel_len], &mut reply),
@@ -748,20 +748,20 @@ fn audit_ring_verifies_post_wrap_chain_and_backpressure() {
 
 #[test]
 fn approval_reclamation_cycles_2_slot_queue_and_verifies_184b_payload() {
+    use os_abi::bus_payload::{ElicitationRespondPayloadV2, encode_args_tlv_v2};
+    use os_abi::bus_reply::CapTransferDescV2;
     use os_abi::constants::{
-        RING0_APPROVAL_DECISION_APPROVE, RING0_CAP_FLAG_LIVE, RING0_CAP_RIGHT_CONFIGURE,
-        RING0_CAP_RIGHT_DELETE, RING0_CAP_RIGHT_READ, RING0_CAP_RIGHT_WRITE, RING0_DOMAIN_VFS,
-        RING0_MANIFEST_ALLOW_SUBPROCESSES, RING0_MANIFEST_DESTRUCTIVE,
-        RING0_MANIFEST_REQUIRES_ELICITATION, RING0_MCP_BUS_FLAG_APPROVAL_CHANNEL, RING0_OBJ_DEVICE,
+        RING0_APPROVAL_DECISION_APPROVE, RING0_BUS_FLAG_APPROVAL_CHANNEL, RING0_CAP_FLAG_LIVE,
+        RING0_CAP_RIGHT_CONFIGURE, RING0_CAP_RIGHT_DELETE, RING0_CAP_RIGHT_READ,
+        RING0_CAP_RIGHT_WRITE, RING0_DOMAIN_VFS, RING0_MANIFEST_ALLOW_SUBPROCESSES,
+        RING0_MANIFEST_DESTRUCTIVE, RING0_MANIFEST_REQUIRES_ELICITATION, RING0_OBJ_DEVICE,
         RING0_OP_MODE_PREVIEW, RING0_OP_VFS_DELETE, RING0_TLV_TAG_APPROVAL_ID,
         RING0_TLV_TAG_OP_MODE, RING0_TLV_TAG_TOOL_ID,
     };
-    use os_abi::mcp_payload::{ElicitationRespondPayloadV2, encode_args_tlv_v2};
-    use os_abi::mcp_reply::CapTransferDescV2;
     use os_abi::native_bus::approval_action_sha256;
     use os_tcb::cspace::{CapEntry, NO_CAP};
     use os_tcb::governance::ApprovalQueue;
-    use os_tcb::mcp_bus::ManifestTable;
+    use os_tcb::manifest::ManifestTable;
 
     // 1. Subprocess manifest flag & duplicate (domain, tool_id) rejected at boot.
     let sub_manifest = manifest(
@@ -819,7 +819,7 @@ fn approval_reclamation_cycles_2_slot_queue_and_verifies_184b_payload() {
     // 3. Full 184B ElicitationRespondPayloadV2 + multi-slot cap check + pre-check BufferTooSmall + Preview.
     let boot = boot_info().unwrap_or_else(|e| fail(e));
     let desc = policy_desc().unwrap_or_else(|e| fail(e));
-    let mut t2_manifest = McpToolManifestV2 {
+    let mut t2_manifest = OperationManifestV2 {
         tool_id: RING0_OP_VFS_DELETE,
         domain_id: RING0_DOMAIN_VFS,
         required_tier: RING0_TIER_T2_ELEVATED,
@@ -835,8 +835,8 @@ fn approval_reclamation_cycles_2_slot_queue_and_verifies_184b_payload() {
     };
     let mb = t2_manifest.to_le_bytes();
     t2_manifest.manifest_crc32c = crc32c_abi(&mb[..60]);
-    static MANIFESTS: std::sync::OnceLock<[McpToolManifestV2; 1]> = std::sync::OnceLock::new();
-    let manifests: &'static [McpToolManifestV2] =
+    static MANIFESTS: std::sync::OnceLock<[OperationManifestV2; 1]> = std::sync::OnceLock::new();
+    let manifests: &'static [OperationManifestV2] =
         MANIFESTS.get_or_init(|| [t2_manifest]).as_slice();
     let mut state: KernelState<MockArch, 32, 32, 8> =
         KernelState::from_boot_info(&boot, desc, manifests, MockArch::default(), 777)
@@ -898,10 +898,10 @@ fn approval_reclamation_cycles_2_slot_queue_and_verifies_184b_payload() {
     let mut frame_preview = vec![0u8; 64 + pp_len + 32];
     frame_preview[64..64 + pp_len].copy_from_slice(&p_payload[..pp_len]);
     frame_preview[64 + pp_len..].copy_from_slice(&cap_desc0.to_le_bytes());
-    let mut hdr = McpBusHeaderV2 {
-        magic: RING0_MCP_BUS_MAGIC,
+    let mut hdr = BusFrameHeaderV2 {
+        magic: RING0_BUS_FRAME_MAGIC,
         abi_version: RING0_ABI_VERSION,
-        opcode: RING0_MCP_OP_TOOLS_CALL,
+        opcode: RING0_BUS_OP_TOOLS_CALL,
         flags: 0,
         schema_id: 0,
         domain_id: RING0_DOMAIN_VFS,
@@ -991,11 +991,11 @@ fn approval_reclamation_cycles_2_slot_queue_and_verifies_184b_payload() {
     let mut bad_elicit = elicit;
     bad_elicit.nonce[0] ^= 0xFF;
     let bad_eb = bad_elicit.to_le_bytes();
-    let mut e_hdr = McpBusHeaderV2 {
-        magic: RING0_MCP_BUS_MAGIC,
+    let mut e_hdr = BusFrameHeaderV2 {
+        magic: RING0_BUS_FRAME_MAGIC,
         abi_version: RING0_ABI_VERSION,
-        opcode: RING0_MCP_OP_ELICITATION_RESPOND,
-        flags: RING0_MCP_BUS_FLAG_APPROVAL_CHANNEL,
+        opcode: RING0_BUS_OP_ELICITATION_RESPOND,
+        flags: RING0_BUS_FLAG_APPROVAL_CHANNEL,
         schema_id: 0,
         domain_id: RING0_DOMAIN_VFS,
         reserved0: 0,
@@ -1040,10 +1040,10 @@ fn approval_reclamation_cycles_2_slot_queue_and_verifies_184b_payload() {
     let mut exec_frame = vec![0u8; 64 + ep_len + 32];
     exec_frame[64..64 + ep_len].copy_from_slice(&exec_payload[..ep_len]);
     exec_frame[64 + ep_len..].copy_from_slice(&cap_desc0.to_le_bytes());
-    let mut x_hdr = McpBusHeaderV2 {
-        magic: RING0_MCP_BUS_MAGIC,
+    let mut x_hdr = BusFrameHeaderV2 {
+        magic: RING0_BUS_FRAME_MAGIC,
         abi_version: RING0_ABI_VERSION,
-        opcode: RING0_MCP_OP_TOOLS_CALL,
+        opcode: RING0_BUS_OP_TOOLS_CALL,
         flags: 0,
         schema_id: 0,
         domain_id: RING0_DOMAIN_VFS,
@@ -1106,7 +1106,7 @@ fn approval_reclamation_cycles_2_slot_queue_and_verifies_184b_payload() {
             b_aid,
             42,
             RING0_DOMAIN_VFS,
-            u32::from(RING0_MCP_OP_TOOLS_CALL),
+            u32::from(RING0_BUS_OP_TOOLS_CALL),
             &b_hash,
             &target.sha256(),
             state.policy().epoch(),

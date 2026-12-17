@@ -2,15 +2,15 @@
 //! bounded terminal-slot reclamation, and unforgeable `ApprovalEndpoint` proof enforcement.
 
 use os_abi::arch_port::ArchPort;
+use os_abi::bus_payload::ElicitationRespondPayloadV2;
 use os_abi::constants::{
     RING0_APPROVAL_DECISION_APPROVE, RING0_APPROVAL_DECISION_DENY, RING0_MAX_APPROVAL_TTL_TICKS,
     RING0_MAX_APPROVALS_PER_SESSION,
 };
 use os_abi::crypto::{ct_eq, is_entropy_healthy};
 use os_abi::error::KernelErrorCode;
-use os_abi::mcp_payload::ElicitationRespondPayloadV2;
-use os_abi::native_bus::approval_action_sha256;
 
+use super::approval_record::valid_approval_mask;
 pub use super::approval_record::{
     APPROVAL_APPROVED, APPROVAL_CANCELLED, APPROVAL_CONSUMED, APPROVAL_DENIED, APPROVAL_EXPIRED,
     APPROVAL_PENDING, ApprovalEndpointProof, ApprovalRecord, DEFAULT_APPROVAL_RETENTION_TICKS,
@@ -18,15 +18,19 @@ pub use super::approval_record::{
 
 #[derive(Debug, Clone)]
 pub struct ApprovalQueue<const N: usize> {
-    records: [ApprovalRecord; N],
-    occupied: [bool; N],
+    approval_ids: [u64; N],
+    states: [u8; N],
+    occupied_mask: u64,
     active_count: usize,
     next_id: u64,
     approval_endpoint_badge: u64,
     retention_ticks: u64,
+    records: [ApprovalRecord; N],
 }
 
 impl<const N: usize> ApprovalQueue<N> {
+    const VALID_MASK: u64 = valid_approval_mask::<N>();
+
     #[must_use]
     pub const fn new(approval_endpoint_badge: u64) -> Self {
         Self::with_retention_ticks(approval_endpoint_badge, DEFAULT_APPROVAL_RETENTION_TICKS)
@@ -34,13 +38,16 @@ impl<const N: usize> ApprovalQueue<N> {
 
     #[must_use]
     pub const fn with_retention_ticks(approval_endpoint_badge: u64, retention_ticks: u64) -> Self {
+        let _ = Self::VALID_MASK;
         Self {
-            records: [const { ApprovalRecord::empty() }; N],
-            occupied: [false; N],
+            approval_ids: [0u64; N],
+            states: [0u8; N],
+            occupied_mask: 0,
             active_count: 0,
             next_id: 1,
             approval_endpoint_badge,
             retention_ticks,
+            records: [const { ApprovalRecord::empty() }; N],
         }
     }
 
@@ -60,22 +67,30 @@ impl<const N: usize> ApprovalQueue<N> {
         Some(&self.records[idx])
     }
 
+    #[inline]
     fn find_index(&self, approval_id: u64) -> Option<usize> {
-        if self.active_count == 0 || approval_id == 0 {
+        let mut mask = self.occupied_mask;
+        if mask == 0 || approval_id == 0 {
             return None;
         }
-        (0..N).find(|&idx| self.occupied[idx] && self.records[idx].approval_id == approval_id)
+        while mask != 0 {
+            let idx = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            if self.approval_ids[idx] == approval_id {
+                return Some(idx);
+            }
+        }
+        None
     }
 
     fn pending_for_session(&self, session_badge: u64) -> usize {
-        if self.active_count == 0 {
-            return 0;
-        }
+        let mut mask = self.occupied_mask;
         let mut count = 0usize;
-        for idx in 0..N {
-            if self.occupied[idx]
+        while mask != 0 {
+            let idx = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            if matches!(self.states[idx], APPROVAL_PENDING | APPROVAL_APPROVED)
                 && self.records[idx].session_badge == session_badge
-                && !self.records[idx].is_terminal()
             {
                 count += 1;
             }
@@ -86,17 +101,18 @@ impl<const N: usize> ApprovalQueue<N> {
     /// Reclaim terminal slots (`DENIED`/`EXPIRED`/`CANCELLED`/`CONSUMED`) whose retention
     /// window has elapsed. Never evicts `PENDING` or `APPROVED` slots.
     pub fn reclaim_terminal(&mut self, now_tick: u64) -> usize {
-        if self.active_count == 0 {
-            return 0;
-        }
+        let mut mask = self.occupied_mask;
         let mut reclaimed = 0usize;
-        for idx in 0..N {
-            if self.occupied[idx]
-                && self.records[idx].is_terminal()
+        while mask != 0 {
+            let idx = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            if !matches!(self.states[idx], APPROVAL_PENDING | APPROVAL_APPROVED)
                 && now_tick.saturating_sub(self.records[idx].terminal_tick) >= self.retention_ticks
             {
                 self.records[idx] = ApprovalRecord::empty();
-                self.occupied[idx] = false;
+                self.approval_ids[idx] = 0;
+                self.states[idx] = 0;
+                self.occupied_mask &= !(1u64 << idx);
                 self.active_count -= 1;
                 reclaimed += 1;
             }
@@ -197,16 +213,15 @@ impl<const N: usize> ApprovalQueue<N> {
         if self.pending_for_session(session_badge) >= RING0_MAX_APPROVALS_PER_SESSION {
             return Err(KernelErrorCode::ApprovalQueueFull);
         }
-        let slot = match (0..N).find(|idx| !self.occupied[*idx]) {
-            Some(s) => s,
-            None => {
-                let _ = self.reclaim_terminal(now_tick);
-                let Some(s) = (0..N).find(|idx| !self.occupied[*idx]) else {
-                    return Err(KernelErrorCode::ApprovalQueueFull);
-                };
-                s
+        let mut free = (!self.occupied_mask) & Self::VALID_MASK;
+        if free == 0 {
+            let _ = self.reclaim_terminal(now_tick);
+            free = (!self.occupied_mask) & Self::VALID_MASK;
+            if free == 0 {
+                return Err(KernelErrorCode::ApprovalQueueFull);
             }
-        };
+        }
+        let slot = free.trailing_zeros() as usize;
         let mut nonce = [0u8; 16];
         if arch.fill_random(&mut nonce).is_err() || !is_entropy_healthy(&nonce) {
             nonce.fill(0);
@@ -229,20 +244,25 @@ impl<const N: usize> ApprovalQueue<N> {
             state: APPROVAL_PENDING,
             nonce,
         };
+        self.approval_ids[slot] = approval_id;
+        self.states[slot] = APPROVAL_PENDING;
+        self.occupied_mask |= 1u64 << slot;
         self.records[slot] = record;
-        self.occupied[slot] = true;
         self.active_count += 1;
         Ok(record)
     }
 
-    fn mark_terminal(record: &mut ApprovalRecord, state: u8, now_tick: u64) {
+    fn mark_terminal_at(&mut self, idx: usize, state: u8, now_tick: u64) {
+        self.states[idx] = state;
+        let record = &mut self.records[idx];
         record.state = state;
         record.terminal_tick = now_tick;
         record.nonce.fill(0);
     }
 
-    fn apply_decision(
-        record: &mut ApprovalRecord,
+    fn apply_decision_at(
+        &mut self,
+        idx: usize,
         approve: bool,
         now_tick: u64,
     ) -> Result<(), KernelErrorCode> {
@@ -251,16 +271,17 @@ impl<const N: usize> ApprovalQueue<N> {
         } else {
             APPROVAL_DENIED
         };
-        if record.state == target_state {
+        if self.states[idx] == target_state {
             return Ok(());
         }
-        if record.state != APPROVAL_PENDING {
+        if self.states[idx] != APPROVAL_PENDING {
             return Err(KernelErrorCode::ApprovalConflict);
         }
         if target_state == APPROVAL_DENIED {
-            Self::mark_terminal(record, APPROVAL_DENIED, now_tick);
+            self.mark_terminal_at(idx, APPROVAL_DENIED, now_tick);
         } else {
-            record.state = APPROVAL_APPROVED;
+            self.states[idx] = APPROVAL_APPROVED;
+            self.records[idx].state = APPROVAL_APPROVED;
         }
         Ok(())
     }
@@ -280,12 +301,11 @@ impl<const N: usize> ApprovalQueue<N> {
         let Some(idx) = self.find_index(approval_id) else {
             return Err(KernelErrorCode::ResourceNotFound);
         };
-        let record = &mut self.records[idx];
-        if now_tick > record.expires_tick {
-            Self::mark_terminal(record, APPROVAL_EXPIRED, now_tick);
+        if now_tick > self.records[idx].expires_tick {
+            self.mark_terminal_at(idx, APPROVAL_EXPIRED, now_tick);
             return Err(KernelErrorCode::ApprovalExpired);
         }
-        Self::apply_decision(record, approve, now_tick)
+        self.apply_decision_at(idx, approve, now_tick)
     }
 
     /// Full 184-byte `ElicitationRespondPayloadV2` verification in constant time (`ct_eq`
@@ -309,23 +329,14 @@ impl<const N: usize> ApprovalQueue<N> {
         let Some(idx) = self.find_index(payload.approval_id) else {
             return Err(KernelErrorCode::ResourceNotFound);
         };
-        let record = &mut self.records[idx];
-        if now_tick > record.expires_tick {
-            Self::mark_terminal(record, APPROVAL_EXPIRED, now_tick);
+        if now_tick > self.records[idx].expires_tick {
+            self.mark_terminal_at(idx, APPROVAL_EXPIRED, now_tick);
             return Err(KernelErrorCode::ApprovalExpired);
         }
-        let expected_action = approval_action_sha256(record.domain_id, record.manifest_id);
-        let bound_ok = record.session_badge == payload.session_badge
-            && record.policy_epoch == payload.policy_epoch
-            && ct_eq(&record.nonce, &payload.nonce)
-            && ct_eq(&expected_action, &payload.bound_action_sha256)
-            && ct_eq(&record.uri_sha256, &payload.bound_uri_sha256)
-            && ct_eq(&record.args_sha256, &payload.bound_args_sha256)
-            && ct_eq(expected_profile_sha256, &payload.bound_profile_sha256);
-        if !bound_ok {
+        if !self.records[idx].matches_response_payload(payload, expected_profile_sha256) {
             return Err(KernelErrorCode::ApprovalConflict);
         }
-        Self::apply_decision(record, approve, now_tick)
+        self.apply_decision_at(idx, approve, now_tick)
     }
 
     /// Cancel a pending approval owned by `session_badge`.
@@ -338,17 +349,16 @@ impl<const N: usize> ApprovalQueue<N> {
         let Some(idx) = self.find_index(approval_id) else {
             return Err(KernelErrorCode::ResourceNotFound);
         };
-        let record = &mut self.records[idx];
-        if record.session_badge != session_badge {
+        if self.records[idx].session_badge != session_badge {
             return Err(KernelErrorCode::OwnerMismatch);
         }
-        if record.state == APPROVAL_CANCELLED {
+        if self.states[idx] == APPROVAL_CANCELLED {
             return Ok(());
         }
-        if record.state != APPROVAL_PENDING {
+        if self.states[idx] != APPROVAL_PENDING {
             return Err(KernelErrorCode::ApprovalConflict);
         }
-        Self::mark_terminal(record, APPROVAL_CANCELLED, now_tick);
+        self.mark_terminal_at(idx, APPROVAL_CANCELLED, now_tick);
         Ok(())
     }
 
@@ -399,36 +409,31 @@ impl<const N: usize> ApprovalQueue<N> {
         let Some(idx) = self.find_index(approval_id) else {
             return Err(KernelErrorCode::ApprovalRequired);
         };
-        let record = &mut self.records[idx];
-        if now_tick > record.expires_tick {
-            Self::mark_terminal(record, APPROVAL_EXPIRED, now_tick);
+        if now_tick > self.records[idx].expires_tick {
+            self.mark_terminal_at(idx, APPROVAL_EXPIRED, now_tick);
             return Err(KernelErrorCode::ApprovalExpired);
         }
-        if record.state == APPROVAL_CONSUMED {
+        if self.states[idx] == APPROVAL_CONSUMED {
             return Err(KernelErrorCode::ApprovalConsumed);
         }
-        if record.state != APPROVAL_APPROVED {
+        if self.states[idx] != APPROVAL_APPROVED {
             return Err(KernelErrorCode::ApprovalRequired);
         }
-        Self::mark_terminal(record, APPROVAL_CONSUMED, now_tick);
+        self.mark_terminal_at(idx, APPROVAL_CONSUMED, now_tick);
         Ok(())
     }
 
     /// Expire all pending/approved records whose TTL elapsed.
     pub fn expire(&mut self, now_tick: u64) -> usize {
-        if self.active_count == 0 {
-            return 0;
-        }
+        let mut mask = self.occupied_mask;
         let mut expired = 0usize;
-        for idx in 0..N {
-            if self.occupied[idx]
-                && matches!(
-                    self.records[idx].state,
-                    APPROVAL_PENDING | APPROVAL_APPROVED
-                )
+        while mask != 0 {
+            let idx = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            if matches!(self.states[idx], APPROVAL_PENDING | APPROVAL_APPROVED)
                 && now_tick > self.records[idx].expires_tick
             {
-                Self::mark_terminal(&mut self.records[idx], APPROVAL_EXPIRED, now_tick);
+                self.mark_terminal_at(idx, APPROVAL_EXPIRED, now_tick);
                 expired += 1;
             }
         }

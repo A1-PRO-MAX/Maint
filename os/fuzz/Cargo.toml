@@ -11,7 +11,8 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 os-abi = { path = "../crates/kernel/os-abi" }
 os-wire-proto = { path = "../crates/ring2/os-wire-proto" }
-os-ring1-services = { path = "../crates/ring1/os-ring1-services" }
+os-console = { path = "../crates/ring2/os-console" }
+os-svc-storage = { path = "../crates/ring1/os-svc-storage" }
 
 [[bin]]
 name = "ring0_wire_json"

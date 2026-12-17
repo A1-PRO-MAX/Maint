@@ -14,18 +14,19 @@ pub mod audit;
 pub mod boot;
 pub mod boot_handoff;
 pub mod boot_info;
+pub mod bus_frame;
+pub mod bus_payload;
+pub mod bus_reply;
 pub mod cap_obj;
 pub mod codec;
 pub mod constants;
 pub mod crypto;
 pub mod dma_nvme;
+pub mod driver_grant;
 pub mod error;
 pub mod fast_ipc;
 pub mod ipc;
 pub mod lease;
-pub mod mcp_bus;
-pub mod mcp_payload;
-pub mod mcp_reply;
 pub mod native_bus;
 pub mod nvme;
 pub mod page_grant;
@@ -34,6 +35,7 @@ pub mod policy_desc;
 pub mod rescue_port;
 pub mod shm_ring;
 pub mod shm_slot;
+pub mod shm_spsc;
 pub mod tlv;
 pub mod uri;
 
@@ -49,23 +51,24 @@ pub use boot_handoff::{
     validate_acpi_sdt_table, validate_boot_info_with_memmap, validate_elf_wx_segments,
 };
 pub use boot_info::{FirmwareAttestV2, HwTopologyDescV2, KernelBootInfoV2};
+pub use bus_frame::{BusFrameHeaderV2, OperationManifestV2, Ring0ClientPort};
+pub use bus_payload::{
+    ActionPayloadViewV2, ElicitationRespondPayloadV2, PayloadCursorV2, encode_args_tlv_v2,
+    find_tlv_value, read_tlv_u8, read_tlv_u32, read_tlv_u64, validate_args_tlv_v2,
+};
+pub use bus_reply::{BusReplyHeaderV2, CapTransferDescV2};
 pub use cap_obj::{CapSlotDescV2, rights_mask_allowed_for_kind};
-pub use codec::{crc32c_abi, crc32c_update, is_all_zero};
+pub use codec::{crc32c_abi, crc32c_const, crc32c_update, crc32c_update_const, is_all_zero};
 pub use constants::*;
 pub use crypto::{Sha256, ct_eq, domain_hash, hex_nibble, is_entropy_healthy, sha256};
 pub use dma_nvme::{DmaSgEntryV2, IommuMapDescV2};
+pub use driver_grant::DriverGrantBundleV2;
 pub use error::KernelErrorCode;
 pub use fast_ipc::{FastIpcCapCallV2, FastIpcReplyV2};
 pub use ipc::{
     EndpointDescV2, FaultFrameV2, IpcBufferDescV2, MsgTagV2, NotificationDescV2, ReplyDescV2,
 };
 pub use lease::{CallScopedLeaseV2, LEASE_FLAG_ALL, LEASE_FLAG_READ, LEASE_FLAG_WRITE};
-pub use mcp_bus::{McpBusHeaderV2, McpToolManifestV2, Ring0ClientPort};
-pub use mcp_payload::{
-    ActionPayloadViewV2, ElicitationRespondPayloadV2, PayloadCursorV2, encode_args_tlv_v2,
-    find_tlv_value, read_tlv_u8, read_tlv_u32, read_tlv_u64, validate_args_tlv_v2,
-};
-pub use mcp_reply::{CapTransferDescV2, McpReplyHeaderV2};
 pub use native_bus::{
     ApprovalAuthority, FrontendKind, LocalHandle, NativeCapRef, NativeOpKind, NativeOperationSpec,
     NativePrincipalRole, NativeReplyV2, NativeRequestV2, ObjectId, ObjectVersion, OperationPhase,
@@ -81,7 +84,9 @@ pub use rescue_port::{
     RESCUE_FRAME_HEADER_BYTES, RESCUE_FRAME_TRAILER_BYTES, RESCUE_MAX_FRAME_BYTES,
     RESCUE_MAX_PAYLOAD_BYTES, RescueFrameV2, RescueOpcode, RescueTransportPort,
 };
-pub use shm_ring::{ShmFrameSlotHeaderV2, ShmRingHeaderV2, shm_payload_crc32c};
+pub use shm_ring::{
+    LocalSpscConsumer, LocalSpscProducer, ShmFrameSlotHeaderV2, ShmRingHeaderV2, shm_payload_crc32c,
+};
 pub use uri::{
     CanonicalUriV2, MAX_CANONICAL_URI_BYTES, bytes_eq, prefix_bytes_match, prefix_covers,
     rewrite_uri_for_binding, uri_matches_prefix,

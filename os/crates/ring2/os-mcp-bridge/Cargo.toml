@@ -20,4 +20,4 @@ os-wire-proto = { workspace = true }
 
 [dev-dependencies]
 os-tcb = { workspace = true }
-os-ring1-services = { workspace = true }
+os-console = { workspace = true }

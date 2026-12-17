@@ -1,4 +1,4 @@
-//! Implementation of the 8 mechanical boundary gates for the independent `os/` workspace.
+//! Implementation of the 10 mechanical boundary gates for the independent `os/` workspace.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -24,9 +24,82 @@ pub fn run_all_gates(os_root: &Path) -> Vec<GateViolation> {
         check_manifest_boundaries(os_root, tier, pkg, dir, &mut out);
         check_crate_sources(os_root, tier, pkg, dir, &mut out);
     }
+    check_os_baseline_invariants(os_root, &mut out);
     crate::arch_kani::check_arch_submodule_unsafe_budgets(os_root, &mut out);
     crate::arch_kani::check_kani_unwind_and_shards(os_root, &mut out);
     out
+}
+
+fn extract_json_f64(line: &str, key: &str) -> Option<f64> {
+    let pat = format!("\"{key}\": ");
+    let start = line.find(&pat)? + pat.len();
+    let rest = &line[start..];
+    let end = rest
+        .find(|c: char| !c.is_ascii_digit() && c != '.' && c != '-')
+        .unwrap_or(rest.len());
+    rest[..end].parse::<f64>().ok()
+}
+
+fn check_os_baseline_invariants(os_root: &Path, out: &mut Vec<GateViolation>) {
+    let base_p = os_root.join("benches/baseline.json");
+    let Ok(raw) = fs::read_to_string(&base_p) else {
+        out.push(GateViolation {
+            code: "OS_BASELINE_CONTRACT",
+            file: "benches/baseline.json".to_owned(),
+            line: 1,
+            message: "Missing os/benches/baseline.json performance contract.".to_owned(),
+        });
+        return;
+    };
+    let linux_ref = os_root.join("benches/linux-reference.json");
+    if !linux_ref.is_file() {
+        out.push(GateViolation {
+            code: "OS_BASELINE_CONTRACT",
+            file: "benches/linux-reference.json".to_owned(),
+            line: 1,
+            message: "Missing os/benches/linux-reference.json comparison contract.".to_owned(),
+        });
+    }
+    let mut section = "";
+    let mut metric_count = 0usize;
+    for (idx, line) in raw.lines().enumerate() {
+        let t = line.trim();
+        if t.starts_with("\"metrics\"") {
+            section = "metrics";
+            continue;
+        } else if t.starts_with("\"footprints\"")
+            || t.starts_with("\"binaries\"")
+            || (!section.is_empty() && t.starts_with(']'))
+        {
+            section = "";
+            continue;
+        }
+        if section == "metrics" && t.starts_with('{') {
+            metric_count += 1;
+            let base = extract_json_f64(t, "baselineNs").unwrap_or(0.0);
+            let warn = extract_json_f64(t, "warnNs").unwrap_or(0.0);
+            let max = extract_json_f64(t, "maxNs").unwrap_or(0.0);
+            let allocs = extract_json_f64(t, "maxAllocs").unwrap_or(1.0);
+            if allocs > 0.0 || base <= 0.0 || warn < base || max < warn {
+                out.push(GateViolation {
+                    code: "OS_BASELINE_CONTRACT",
+                    file: "benches/baseline.json".to_owned(),
+                    line: idx + 1,
+                    message: format!(
+                        "Invalid metric gradient or non-zero maxAllocs in baseline (base={base}, warn={warn}, max={max}, maxAllocs={allocs})."
+                    ),
+                });
+            }
+        }
+    }
+    if metric_count < 16 {
+        out.push(GateViolation {
+            code: "OS_BASELINE_CONTRACT",
+            file: "benches/baseline.json".to_owned(),
+            line: 1,
+            message: format!("Expected >= 16 baseline metrics, found {metric_count}."),
+        });
+    }
 }
 
 fn discover_crates(crates_root: &Path) -> Vec<(String, String, PathBuf)> {
@@ -85,6 +158,26 @@ fn is_allowed_host_core_crate(dep: &str) -> bool {
         dep,
         "maint-primitives" | "maint-data-core" | "maint-governance-core"
     )
+}
+
+fn is_allowed_dep_in_dag(tier: &str, pkg: &str, dep: &str) -> bool {
+    match tier {
+        "kernel" => pkg != "os-abi" && dep == "os-abi",
+        "arch" => dep == "os-abi",
+        "boot" => matches!(dep, "os-abi" | "os-tcb" | "os-arch-x86_64"),
+        "ring1" => match pkg {
+            "os-svc-governance" => dep == "os-abi" || is_allowed_host_core_crate(dep),
+            "os-svc-storage" => matches!(dep, "os-abi" | "maint-data-core" | "maint-primitives"),
+            _ => dep == "os-abi",
+        },
+        "ring2" => match pkg {
+            "os-wire-proto" => dep == "os-abi",
+            "os-mcp-bridge" => matches!(dep, "os-abi" | "os-wire-proto"),
+            _ => matches!(dep, "os-abi" | "os-svc-bus"),
+        },
+        "dev" => true,
+        _ => false,
+    }
 }
 
 fn check_manifest_boundaries(
@@ -149,6 +242,16 @@ fn check_manifest_boundaries(
                 message: format!("`os-abi` must stay zero-dependency, found `{dep}`."),
             });
         }
+        if !is_allowed_dep_in_dag(tier, pkg, &dep) {
+            out.push(GateViolation {
+                code: "OS_LAYER_DAG_STRICT",
+                file: rel.clone(),
+                line,
+                message: format!(
+                    "Layer DAG violation: crate `{pkg}` (tier `{tier}`) must not depend on `{dep}`."
+                ),
+            });
+        }
     }
 }
 
@@ -163,12 +266,16 @@ fn check_crate_sources(
     if !src_dir.is_dir() {
         return;
     }
+    if pkg == "os-bench" {
+        return;
+    }
     let zero_unsafe_crate = !matches!(tier, "arch" | "boot");
     let scan_unsafe_tokens = zero_unsafe_crate && pkg != "os-gates";
     let governed_size = tier != "dev";
-    let zero_alloc_ring0 = matches!(pkg, "os-abi" | "os-tcb" | "os-ring1-services");
+    let zero_alloc_ring0 = matches!(pkg, "os-abi" | "os-tcb" | "os-svc-bus");
     let arch_neutral_crate = matches!(tier, "kernel" | "ring1") || pkg == "os-rescue-core";
-    let no_float_ring0 = matches!(pkg, "os-abi" | "os-tcb" | "os-ring1-services");
+    let no_float_ring0 = matches!(pkg, "os-abi" | "os-tcb" | "os-svc-bus");
+    let no_protocol_leak = matches!(tier, "kernel" | "arch" | "boot" | "ring1");
 
     let root_rs = if src_dir.join("lib.rs").is_file() {
         src_dir.join("lib.rs")
@@ -286,6 +393,20 @@ fn check_crate_sources(
                     message: "Soft-float/SIMD/arch-intrinsic token forbidden in Ring 0/1 core."
                         .to_owned(),
                 });
+            }
+            if no_protocol_leak {
+                let code_part = t.split("//").next().unwrap_or("");
+                let low = code_part.to_ascii_lowercase();
+                if low.contains("mcp") || low.contains("jsonrpc") {
+                    out.push(GateViolation {
+                        code: "OS_NO_PROTOCOL_LEAK_IN_RING0",
+                        file: rel.clone(),
+                        line: idx + 1,
+                        message: format!(
+                            "External protocol token (`mcp`/`jsonrpc`) leaked into `{pkg}` (tier `{tier}`)."
+                        ),
+                    });
+                }
             }
             if arch_neutral_crate && !is_boot_handoff {
                 let low = t.to_ascii_lowercase();

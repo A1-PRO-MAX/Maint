@@ -1,0 +1,25 @@
+[package]
+name = "os-bench"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "6D performance baseline envelope recorder and verifier for the Dual-Subject Native OS (zero-alloc CountingAlloc, 7-sample p50/p95/p99, struct footprints, bare-metal binary ceilings)"
+
+[[bin]]
+name = "os-bench"
+path = "src/main.rs"
+test = false
+bench = false
+
+[lints]
+workspace = true
+
+[dependencies]
+os-abi.workspace = true
+os-tcb.workspace = true
+os-arch-x86_64.workspace = true
+os-svc-storage.workspace = true
+os-console.workspace = true

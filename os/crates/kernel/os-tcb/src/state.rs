@@ -3,8 +3,8 @@
 
 use os_abi::Ring0ClientPort;
 use os_abi::arch_port::ArchPort;
+use os_abi::bus_payload::ElicitationRespondPayloadV2;
 use os_abi::error::KernelErrorCode;
-use os_abi::mcp_payload::ElicitationRespondPayloadV2;
 
 use crate::cspace::{CapEntry, CapSpace};
 use crate::endpoint_ctx::{
@@ -16,7 +16,7 @@ use crate::governance::gate::{GateRequest, KernelPermitV2};
 use crate::governance::receipt::{ReceiptKey, ReceiptTable};
 use crate::governance::static_policy::PolicyState;
 use crate::ipc::ReplyTable;
-use crate::mcp_bus::ManifestTable;
+use crate::manifest::ManifestTable;
 use crate::objects::budget::BudgetContext;
 
 /// Fixed-capacity kernel event queue size for `poll_event` and `poll_approval_event`.
@@ -24,7 +24,7 @@ pub const KERNEL_EVENT_SLOTS: usize = 8;
 /// Maximum encoded event frame bytes.
 pub const KERNEL_EVENT_FRAME_BYTES: usize = crate::endpoint_ctx::KERNEL_EVENT_FRAME_BYTES;
 
-/// Root kernel state holding all TCB tables (no heap allocation, no interior mutability).
+/// Root kernel state holding all TCB tables (hot-first / cold-last layout, zero heap).
 #[derive(Debug)]
 pub struct KernelState<
     P: ArchPort,
@@ -32,24 +32,30 @@ pub struct KernelState<
     const AUDIT: usize = 32,
     const APPROVALS: usize = 16,
 > {
-    pub(crate) arch: P,
+    // Hot Path 0 / Path 1 execution metadata (top cache lines).
     pub(crate) tick: u64,
     pub(crate) boot_generation: u64,
-    pub(crate) policy: PolicyState,
-    pub(crate) approvals: ApprovalQueue<APPROVALS>,
-    pub(crate) audit: AuditRing<AUDIT>,
-    pub(crate) budget: BudgetContext,
-    pub(crate) cspace: CapSpace<CAPS, CAPS>,
-    pub(crate) manifests: ManifestTable<'static>,
     pub(crate) next_permit_id: u64,
     pub(crate) approval_endpoint_badge_value: u64,
     pub(crate) approver_handle_value: Option<TrustedEndpointHandle>,
+    pub(crate) manifests: ManifestTable<'static>,
+    pub(crate) budget: BudgetContext,
     pub(crate) endpoints: EndpointRegistry<16>,
+    pub(crate) cspace: CapSpace<CAPS, CAPS>,
+    pub(crate) policy: PolicyState,
+    // Medium/cold state (audit ring, receipts, approvals, replies, isolated event queues).
+    pub(crate) audit: AuditRing<AUDIT>,
+    pub(crate) receipts: ReceiptTable<32>,
+    pub(crate) approvals: ApprovalQueue<APPROVALS>,
+    pub(crate) replies: ReplyTable<16>,
     pub(crate) caller_events: IsolatedEventQueue<KERNEL_EVENT_SLOTS>,
     pub(crate) approval_events: IsolatedEventQueue<KERNEL_EVENT_SLOTS>,
-    pub(crate) receipts: ReceiptTable<32>,
-    pub(crate) replies: ReplyTable<16>,
+    pub(crate) arch: P,
 }
+
+const _: () = {
+    assert!(core::mem::size_of::<KernelState<os_abi::arch_port::ArchStub, 64, 32, 16>>() <= 24_576);
+};
 
 /// Canonical audit log entry input passed into [`KernelState::record_audit`].
 #[derive(Debug, Clone, Copy)]

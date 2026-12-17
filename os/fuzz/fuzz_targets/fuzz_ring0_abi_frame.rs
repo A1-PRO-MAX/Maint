@@ -2,12 +2,12 @@
 
 use libfuzzer_sys::fuzz_target;
 use os_abi::boot_handoff::{validate_acpi_rsdp_v2, validate_acpi_sdt_table};
-use os_abi::mcp_bus::McpBusHeaderV2;
-use os_abi::mcp_payload::{
+use os_abi::bus_frame::BusFrameHeaderV2;
+use os_abi::bus_payload::{
     ActionPayloadViewV2, ElicitationRespondPayloadV2, ResourceReadPayloadViewV2,
     parse_dispatch_tlv_meta, validate_args_tlv_v2,
 };
-use os_abi::mcp_reply::McpReplyHeaderV2;
+use os_abi::bus_reply::BusReplyHeaderV2;
 use os_abi::uri::CanonicalUriV2;
 
 fuzz_target!(|data: &[u8]| {
@@ -27,11 +27,11 @@ fuzz_target!(|data: &[u8]| {
 
     // 4. Fixed-width ABI frame headers (64 B bus request, 64 B reply).
     if let Ok(req_arr) = <[u8; 64]>::try_from(data.get(..64).unwrap_or(&[])) {
-        let hdr = McpBusHeaderV2::from_le_bytes(&req_arr);
+        let hdr = BusFrameHeaderV2::from_le_bytes(&req_arr);
         let _ = hdr.validate_frame(data);
     }
     if let Ok(rep_arr) = <[u8; 64]>::try_from(data.get(..64).unwrap_or(&[])) {
-        let hdr = McpReplyHeaderV2::from_le_bytes(&rep_arr);
+        let hdr = BusReplyHeaderV2::from_le_bytes(&rep_arr);
         let _ = hdr.validate();
     }
 

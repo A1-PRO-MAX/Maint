@@ -42,14 +42,32 @@ pub struct NamespaceStat {
     pub redacted: bool,
 }
 
-/// Fixed-capacity namespace mount table kept compacted in descending prefix-length order
-/// so `lookup_raw` returns on the first match and `on_cap_revoked` scans only shorter mounts.
+#[inline]
+fn pack_head8_and_mask(bytes: &[u8]) -> (u64, u64) {
+    let mut head = [0u8; 8];
+    let n = bytes.len().min(8);
+    head[..n].copy_from_slice(&bytes[..n]);
+    let mask = if n == 8 {
+        u64::MAX
+    } else if n == 0 {
+        0
+    } else {
+        (1u64 << (n * 8)) - 1
+    };
+    (u64::from_le_bytes(head), mask)
+}
+
+/// Fixed-capacity SoA namespace mount table kept compacted in descending prefix-length order
+/// with an 8-byte branchless pre-filter (`prefix_lens`/`prefix_head8`/`prefix_mask8`).
 #[derive(Debug, Clone)]
 pub struct NamespaceTable<const N: usize> {
     pub ns_id: u32,
     pub owner_domain_id: u32,
-    mounts: [MountEntryV2; N],
+    prefix_lens: [u8; N],
+    prefix_head8: [u64; N],
+    prefix_mask8: [u64; N],
     live_len: usize,
+    mounts: [MountEntryV2; N],
 }
 
 impl<const N: usize> NamespaceTable<N> {
@@ -70,9 +88,38 @@ impl<const N: usize> NamespaceTable<N> {
         Self {
             ns_id,
             owner_domain_id,
-            mounts: [const { Self::empty_entry() }; N],
+            prefix_lens: [0u8; N],
+            prefix_head8: [0u64; N],
+            prefix_mask8: [0u64; N],
             live_len: 0,
+            mounts: [const { Self::empty_entry() }; N],
         }
+    }
+
+    #[inline]
+    fn set_slot(&mut self, idx: usize, entry: MountEntryV2) {
+        let p = entry.mount_prefix.as_bytes();
+        let (head8, mask8) = pack_head8_and_mask(p);
+        self.prefix_lens[idx] = p.len() as u8;
+        self.prefix_head8[idx] = head8;
+        self.prefix_mask8[idx] = mask8;
+        self.mounts[idx] = entry;
+    }
+
+    #[inline]
+    fn copy_slot(&mut self, dst: usize, src: usize) {
+        self.prefix_lens[dst] = self.prefix_lens[src];
+        self.prefix_head8[dst] = self.prefix_head8[src];
+        self.prefix_mask8[dst] = self.prefix_mask8[src];
+        self.mounts[dst] = self.mounts[src];
+    }
+
+    #[inline]
+    fn clear_slot(&mut self, idx: usize) {
+        self.prefix_lens[idx] = 0;
+        self.prefix_head8[idx] = 0;
+        self.prefix_mask8[idx] = 0;
+        self.mounts[idx] = Self::empty_entry();
     }
 
     #[must_use]
@@ -135,15 +182,18 @@ impl<const N: usize> NamespaceTable<N> {
                 {
                     return Err(KernelErrorCode::PermissionDenied);
                 }
-                *existing = MountEntryV2 {
-                    mount_prefix: *prefix,
-                    provider_domain_id,
-                    cap_id,
-                    cap_generation,
-                    owner_domain_id: caller_domain_id,
-                    perms,
-                    live: true,
-                };
+                self.set_slot(
+                    idx,
+                    MountEntryV2 {
+                        mount_prefix: *prefix,
+                        provider_domain_id,
+                        cap_id,
+                        cap_generation,
+                        owner_domain_id: caller_domain_id,
+                        perms,
+                        live: true,
+                    },
+                );
                 return Ok(());
             }
             idx += 1;
@@ -167,19 +217,22 @@ impl<const N: usize> NamespaceTable<N> {
         let mut shift = limit;
         let mut steps = 0usize;
         while shift > insert_at && steps < N {
-            self.mounts[shift] = self.mounts[shift - 1];
+            self.copy_slot(shift, shift - 1);
             shift -= 1;
             steps += 1;
         }
-        self.mounts[insert_at] = MountEntryV2 {
-            mount_prefix: *prefix,
-            provider_domain_id,
-            cap_id,
-            cap_generation,
-            owner_domain_id: caller_domain_id,
-            perms,
-            live: true,
-        };
+        self.set_slot(
+            insert_at,
+            MountEntryV2 {
+                mount_prefix: *prefix,
+                provider_domain_id,
+                cap_id,
+                cap_generation,
+                owner_domain_id: caller_domain_id,
+                perms,
+                live: true,
+            },
+        );
         self.live_len = limit + 1;
         Ok(())
     }
@@ -216,30 +269,35 @@ impl<const N: usize> NamespaceTable<N> {
             if shift + 1 >= limit {
                 break;
             }
-            self.mounts[shift] = self.mounts[shift + 1];
+            self.copy_slot(shift, shift + 1);
             shift += 1;
         }
         self.live_len = limit - 1;
-        self.mounts[self.live_len] = Self::empty_entry();
+        self.clear_slot(self.live_len);
         Ok(())
     }
 
     /// Longest-prefix mount lookup including `perms == 0` deny-shadow sentinels.
-    /// Because `mounts[..live_len]` is sorted by descending prefix length, the first
-    /// matching entry is guaranteed to be the unique longest prefix.
+    /// Uses compact 8-byte head/mask pre-filter to skip non-matching cold `MountEntryV2` records.
+    #[inline]
     #[must_use]
     pub fn lookup_raw(&self, uri: &CanonicalUriV2) -> Option<&MountEntryV2> {
         let bytes = uri.as_bytes();
+        let (uri_head8, _) = pack_head8_and_mask(bytes);
+        let uri_len = bytes.len();
         let limit = self.live_len.min(N);
         let mut idx = 0usize;
         while idx < N {
             if idx >= limit {
                 break;
             }
-            let entry = &self.mounts[idx];
-            let prefix = entry.mount_prefix.as_bytes();
-            if bytes.len() >= prefix.len() && prefix_contains(prefix, bytes) {
-                return Some(entry);
+            if uri_len >= usize::from(self.prefix_lens[idx])
+                && (uri_head8 & self.prefix_mask8[idx]) == self.prefix_head8[idx]
+            {
+                let entry = &self.mounts[idx];
+                if prefix_contains(entry.mount_prefix.as_bytes(), bytes) {
+                    return Some(entry);
+                }
             }
             idx += 1;
         }
@@ -284,6 +342,9 @@ impl<const N: usize> NamespaceTable<N> {
                 break;
             }
             let entry = self.mounts[i];
+            child.prefix_lens[i] = self.prefix_lens[i];
+            child.prefix_head8[i] = self.prefix_head8[i];
+            child.prefix_mask8[i] = self.prefix_mask8[i];
             child.mounts[i] = MountEntryV2 {
                 mount_prefix: entry.mount_prefix,
                 provider_domain_id: entry.provider_domain_id,
@@ -337,7 +398,7 @@ impl<const N: usize> NamespaceTable<N> {
             while read < len {
                 if self.mounts[read].live {
                     if write != read {
-                        self.mounts[write] = self.mounts[read];
+                        self.copy_slot(write, read);
                     }
                     write += 1;
                 }
@@ -345,7 +406,7 @@ impl<const N: usize> NamespaceTable<N> {
             }
             let mut clear = write;
             while clear < len {
-                self.mounts[clear] = Self::empty_entry();
+                self.clear_slot(clear);
                 clear += 1;
             }
             self.live_len = write;

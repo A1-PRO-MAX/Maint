@@ -14,7 +14,7 @@ fn sample_policy() -> Option<StaticPolicyDescV2> {
     p.allowed_mutation_prefixes[0] = StaticUriPrefixV2::from_canonical(&ctl).ok()?;
     p.ceiling_count = 1;
     p.ceilings[0] = PrincipalCeilingV2 {
-        kind: RING0_PRINCIPAL_AI_AGENT_MCP,
+        kind: RING0_PRINCIPAL_AI_AGENT,
         max_tier: RING0_TIER_T2_ELEVATED,
         require_elicitation_for_t2: 1,
         allow_subprocesses: 0,
@@ -61,11 +61,11 @@ fn v2_descriptor_sizes_and_alignments_are_locked() {
     assert_eq!(core::mem::size_of::<NativeRequestV2>(), 896);
     assert_eq!(core::mem::size_of::<NativeReplyV2>(), 576);
 
-    assert_eq!(core::mem::size_of::<McpBusHeaderV2>(), 64);
-    assert_eq!(core::mem::size_of::<McpToolManifestV2>(), 64);
-    assert_eq!(core::mem::align_of::<McpToolManifestV2>(), 8);
+    assert_eq!(core::mem::size_of::<BusFrameHeaderV2>(), 64);
+    assert_eq!(core::mem::size_of::<OperationManifestV2>(), 64);
+    assert_eq!(core::mem::align_of::<OperationManifestV2>(), 8);
     assert_eq!(core::mem::size_of::<CapTransferDescV2>(), 32);
-    assert_eq!(core::mem::size_of::<McpReplyHeaderV2>(), 64);
+    assert_eq!(core::mem::size_of::<BusReplyHeaderV2>(), 64);
     assert_eq!(core::mem::size_of::<ElicitationRespondPayloadV2>(), 184);
 
     assert_eq!(core::mem::size_of::<ShmRingHeaderV2>(), 192);
@@ -106,10 +106,10 @@ fn static_policy_roundtrip_and_validation() {
 
 #[test]
 fn mcp_bus_header_crc_tamper_is_rejected() {
-    let hdr = McpBusHeaderV2 {
-        magic: RING0_MCP_BUS_MAGIC,
+    let hdr = BusFrameHeaderV2 {
+        magic: RING0_BUS_FRAME_MAGIC,
         abi_version: RING0_ABI_VERSION,
-        opcode: RING0_MCP_OP_PING,
+        opcode: RING0_BUS_OP_PING,
         flags: 0,
         schema_id: RING0_SCHEMA_ID_NONE,
         domain_id: 1,
@@ -126,10 +126,10 @@ fn mcp_bus_header_crc_tamper_is_rejected() {
     };
     assert_eq!(hdr.validate_header(), Err(KernelErrorCode::InvalidCrc));
     let mut bytes = hdr.to_le_bytes();
-    let parsed = McpBusHeaderV2::from_le_bytes(&bytes);
+    let parsed = BusFrameHeaderV2::from_le_bytes(&bytes);
     assert_eq!(parsed.validate_header(), Ok(()));
     bytes[16] ^= 0x01;
-    let tampered = McpBusHeaderV2::from_le_bytes(&bytes);
+    let tampered = BusFrameHeaderV2::from_le_bytes(&bytes);
     assert_eq!(tampered.validate_header(), Err(KernelErrorCode::InvalidCrc));
 }
 
@@ -285,8 +285,8 @@ fn boot_and_shm_header_validate() {
         seq: 1,
         payload_len: 64,
         payload_crc32c: crc32c_abi(b"payload"),
-        flags: RING0_SHM_SLOT_FLAG_MCP_BUS,
-        frame_kind: RING0_FRAME_KIND_MCP_BUS_V2,
+        flags: RING0_SHM_SLOT_FLAG_BUS,
+        frame_kind: RING0_FRAME_KIND_BUS_V2,
         reserved0: 0,
         reserved1: 0,
     };

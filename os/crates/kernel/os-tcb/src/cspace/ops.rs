@@ -5,7 +5,7 @@ use os_abi::constants::RING0_CAP_FLAG_LIVE;
 use os_abi::error::KernelErrorCode;
 
 use super::cdt::Cdt;
-use super::cnode::CNode;
+use super::cnode::{CNode, HotCapSlot};
 use super::types::{CapEntry, NO_CAP};
 
 /// Fixed-capacity capability space combining a CNode and its capability derivation tree.
@@ -43,8 +43,15 @@ impl<const N: usize, const E: usize> CapSpace<N, E> {
     }
 
     #[must_use]
-    pub fn lookup(&self, cap_id: u32, generation: u32) -> Option<&CapEntry> {
+    pub fn lookup(&self, cap_id: u32, generation: u32) -> Option<CapEntry> {
         self.cnode.lookup_generation(cap_id, generation)
+    }
+
+    /// Zero-copy Path 0/1 fast capability lookup touching only one 32 B `HotCapSlot`.
+    #[inline]
+    #[must_use]
+    pub fn lookup_hot(&self, cap_id: u32, generation: u32) -> Option<&HotCapSlot> {
+        self.cnode.lookup_hot(cap_id, generation)
     }
 
     /// Install a root (non-derived) capability (kernel retype / initial CSpace setup).
@@ -67,7 +74,7 @@ impl<const N: usize, const E: usize> CapSpace<N, E> {
         requested_rights: u32,
         badge: u64,
     ) -> Result<CapEntry, KernelErrorCode> {
-        let parent = *self
+        let parent = self
             .cnode
             .lookup_generation(parent_cap_id, parent_generation)
             .ok_or(KernelErrorCode::SlotNotFound)?;
@@ -116,15 +123,15 @@ impl<const N: usize, const E: usize> CapSpace<N, E> {
         generation: u32,
         epoch: u64,
     ) -> Result<usize, KernelErrorCode> {
-        let target = *self
+        let target_hot = *self
             .cnode
-            .lookup_generation(cap_id, generation)
+            .lookup_hot(cap_id, generation)
             .ok_or(KernelErrorCode::SlotNotFound)?;
         let mut descendants = [0u32; 64];
         let count = if N > 1 {
             self.cdt.collect_descendants(
-                target.cap_id,
-                target.generation,
+                cap_id,
+                target_hot.generation,
                 descendants.len().min(N - 1),
                 &mut descendants,
             )?
@@ -132,23 +139,19 @@ impl<const N: usize, const E: usize> CapSpace<N, E> {
             0
         };
         let mut revoked = 0usize;
-        for child_id in &descendants[..count] {
-            let Some(child) = self.cnode.lookup(*child_id).copied() else {
-                continue;
-            };
+        for &child_id in &descendants[..count] {
             if self
                 .cnode
-                .retire_slot(child.cap_id, epoch.max(child.revocation_epoch))
+                .retire_slot_with_min_epoch(child_id, epoch)
                 .is_ok()
             {
-                let _ = self.cdt.remove_edges_for(NO_CAP, *child_id);
                 revoked += 1;
             }
         }
+        self.cnode.retire_slot_with_min_epoch(cap_id, epoch)?;
         let _ = self
-            .cnode
-            .retire_slot(target.cap_id, epoch.max(target.revocation_epoch))?;
-        self.cdt.remove_edges_for(target.cap_id, target.cap_id);
+            .cdt
+            .detach_collected_subtree(cap_id, &descendants[..count]);
         self.revocation_epoch = self.revocation_epoch.saturating_add(1);
         Ok(revoked.saturating_add(1))
     }
@@ -159,11 +162,27 @@ impl<const N: usize, const E: usize> CapSpace<N, E> {
         self.revoke(cap_id, generation, epoch)
     }
 
-    /// Kernel permit check: O(1) generation + liveness + minimum-rights verification.
+    /// Verify a slot is live and owned by `expected_owner` using only the 32 B hot array.
+    #[inline]
+    #[must_use]
+    pub fn has_live_owned_slot(
+        &self,
+        cap_id: u32,
+        expected_owner: u32,
+        expected_kind: u16,
+    ) -> bool {
+        let Some(entry) = self.cnode.lookup(cap_id) else {
+            return false;
+        };
+        entry.owner_domain_id == expected_owner && entry.kind == expected_kind
+    }
+
+    /// Kernel permit check: O(1) generation + liveness + minimum-rights verification (32 B hot).
+    #[inline]
     #[must_use]
     pub fn verify_cap_live(&self, cap_id: u32, generation: u32, min_rights: u32) -> bool {
-        match self.cnode.lookup_generation(cap_id, generation) {
-            Some(entry) => (entry.rights & min_rights) == min_rights,
+        match self.cnode.lookup_hot(cap_id, generation) {
+            Some(slot) => (slot.rights & min_rights) == min_rights,
             None => false,
         }
     }

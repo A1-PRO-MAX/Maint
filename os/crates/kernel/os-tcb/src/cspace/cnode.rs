@@ -1,37 +1,140 @@
-//! Fixed-capacity CNode with monotonic generations, zero-ABA `u32::MAX` slot retirement,
-//! and a 64-epoch revocation bitmap per slot.
+//! Fixed-capacity Hot/Cold SoA CNode with 32-byte `HotCapSlot` (2 slots / 64 B cache line),
+//! O(1) bitset slot allocation (`trailing_zeros`), zero-ABA `u32::MAX` retirement, and cold
+//! 64-epoch revocation bitmaps kept completely off the Path 0/1 hot cache lines.
 
 use os_abi::error::KernelErrorCode;
 
 use super::types::{CAP_ID_RETIRED, CapEntry, EpochBitmap, NO_CAP, SlotState};
 
+const STATE_EMPTY: u16 = 0;
+const STATE_LIVE: u16 = 1;
+const STATE_RETIRED: u16 = 2;
+
+/// 32-byte hot capability slot (exact half cache line; 2 slots per 64 B L1d line).
+#[repr(C, align(32))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CapSlot {
-    pub cap_id: u32,
+pub struct HotCapSlot {
     pub generation: u32,
-    pub state: SlotState,
-    pub entry: CapEntry,
+    pub owner_domain_id: u32,
+    pub rights: u32,
+    pub kind: u16,
+    pub flags_state: u16,
+    pub badge: u64,
+    pub object_ref: u64,
+}
+
+const _: () = {
+    assert!(core::mem::size_of::<HotCapSlot>() == 32);
+    assert!(core::mem::align_of::<HotCapSlot>() == 32);
+};
+
+impl HotCapSlot {
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self {
+            generation: 0,
+            owner_domain_id: 0,
+            rights: 0,
+            kind: 0,
+            flags_state: STATE_EMPTY << 8,
+            badge: 0,
+            object_ref: 0,
+        }
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn flags(self) -> u16 {
+        self.flags_state & 0x00FF
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn state(self) -> SlotState {
+        match self.flags_state >> 8 {
+            STATE_LIVE => SlotState::Live,
+            STATE_RETIRED => SlotState::Retired,
+            _ => SlotState::Empty,
+        }
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn is_live(self) -> bool {
+        (self.flags_state >> 8) == STATE_LIVE
+    }
+
+    #[inline]
+    const fn pack_flags_state(flags: u16, state: u16) -> u16 {
+        (flags & 0x00FF) | (state << 8)
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn to_fast_cap_entry(self, cap_id: u32) -> CapEntry {
+        CapEntry {
+            cap_id,
+            generation: self.generation,
+            kind: self.kind,
+            owner_domain_id: self.owner_domain_id,
+            rights: self.rights,
+            flags: self.flags(),
+            badge: self.badge,
+            object_ref: self.object_ref,
+            parent_cap_id: NO_CAP,
+            parent_generation: 0,
+            revocation_epoch: 0,
+            uri_sha256_prefix: 0,
+        }
+    }
+}
+
+/// Cold capability derivation & revocation metadata (untouched on Path 0/1 lookups).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ColdCapMeta {
+    pub parent_cap_id: u32,
+    pub parent_generation: u32,
+    pub revocation_epoch: u64,
+    pub uri_sha256_prefix: u64,
     pub epochs: EpochBitmap,
 }
 
-impl Default for CapSlot {
-    fn default() -> Self {
+impl ColdCapMeta {
+    #[must_use]
+    pub const fn empty() -> Self {
         Self {
-            cap_id: NO_CAP,
-            generation: 0,
-            state: SlotState::Empty,
-            entry: CapEntry::zeroed(),
+            parent_cap_id: NO_CAP,
+            parent_generation: 0,
+            revocation_epoch: 0,
+            uri_sha256_prefix: 0,
             epochs: EpochBitmap::new(),
         }
     }
 }
 
-/// Fixed-capacity capability node (no heap; slot id encodes `cap_id = index + 1`).
+const fn init_free_mask<const N: usize>() -> [u64; 8] {
+    assert!(N <= 512);
+    let mut mask = [0u64; 8];
+    let mut w = 0usize;
+    while w < 8 {
+        let base = w * 64;
+        if N >= base + 64 {
+            mask[w] = u64::MAX;
+        } else if N > base {
+            mask[w] = (1u64 << (N - base)) - 1;
+        }
+        w += 1;
+    }
+    mask
+}
+
+/// Fixed-capacity Hot/Cold SoA capability node (`cap_id = index + 1`, `N <= 512`, zero heap).
 #[derive(Debug, Clone)]
 pub struct CNode<const N: usize> {
-    slots: [CapSlot; N],
+    hot: [HotCapSlot; N],
+    free_mask: [u64; 8],
     live_count: usize,
-    free_hint: usize,
+    cold: [ColdCapMeta; N],
 }
 
 impl<const N: usize> Default for CNode<N> {
@@ -44,17 +147,10 @@ impl<const N: usize> CNode<N> {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            slots: [const {
-                CapSlot {
-                    cap_id: NO_CAP,
-                    generation: 0,
-                    state: SlotState::Empty,
-                    entry: CapEntry::zeroed(),
-                    epochs: EpochBitmap::new(),
-                }
-            }; N],
+            hot: [const { HotCapSlot::empty() }; N],
+            free_mask: init_free_mask::<N>(),
             live_count: 0,
-            free_hint: 0,
+            cold: [const { ColdCapMeta::empty() }; N],
         }
     }
 
@@ -73,6 +169,7 @@ impl<const N: usize> CNode<N> {
         self.live_count
     }
 
+    #[inline]
     fn index_of(cap_id: u32) -> Result<usize, KernelErrorCode> {
         if cap_id == NO_CAP || cap_id == CAP_ID_RETIRED {
             return Err(KernelErrorCode::SlotNotFound);
@@ -84,22 +181,57 @@ impl<const N: usize> CNode<N> {
         Ok(idx)
     }
 
+    #[inline]
+    fn reconstruct_entry(&self, idx: usize, cap_id: u32) -> CapEntry {
+        let h = &self.hot[idx];
+        let c = &self.cold[idx];
+        CapEntry {
+            cap_id,
+            generation: h.generation,
+            kind: h.kind,
+            owner_domain_id: h.owner_domain_id,
+            rights: h.rights,
+            flags: h.flags(),
+            badge: h.badge,
+            object_ref: h.object_ref,
+            parent_cap_id: c.parent_cap_id,
+            parent_generation: c.parent_generation,
+            revocation_epoch: c.revocation_epoch,
+            uri_sha256_prefix: c.uri_sha256_prefix,
+        }
+    }
+
+    /// Zero-copy Path 0/1 fast lookup touching ONLY one 32-byte `HotCapSlot` half-cacheline.
+    #[inline]
     #[must_use]
-    pub fn lookup(&self, cap_id: u32) -> Option<&CapEntry> {
+    pub fn lookup_hot(&self, cap_id: u32, generation: u32) -> Option<&HotCapSlot> {
         let idx = Self::index_of(cap_id).ok()?;
-        let slot = &self.slots[idx];
-        if matches!(slot.state, SlotState::Live) && slot.entry.cap_id == cap_id {
-            Some(&slot.entry)
+        let slot = &self.hot[idx];
+        if slot.is_live() && slot.generation == generation {
+            Some(slot)
         } else {
             None
         }
     }
 
+    /// Full capability view reconstructing both hot and cold metadata.
     #[must_use]
-    pub fn lookup_generation(&self, cap_id: u32, generation: u32) -> Option<&CapEntry> {
-        let entry = self.lookup(cap_id)?;
-        if entry.generation == generation {
-            Some(entry)
+    pub fn lookup(&self, cap_id: u32) -> Option<CapEntry> {
+        let idx = Self::index_of(cap_id).ok()?;
+        if self.hot[idx].is_live() {
+            Some(self.reconstruct_entry(idx, cap_id))
+        } else {
+            None
+        }
+    }
+
+    /// Full capability view guarded by exact generation match.
+    #[must_use]
+    pub fn lookup_generation(&self, cap_id: u32, generation: u32) -> Option<CapEntry> {
+        let idx = Self::index_of(cap_id).ok()?;
+        let slot = &self.hot[idx];
+        if slot.is_live() && slot.generation == generation {
+            Some(self.reconstruct_entry(idx, cap_id))
         } else {
             None
         }
@@ -108,84 +240,140 @@ impl<const N: usize> CNode<N> {
     #[must_use]
     pub fn slot_state(&self, cap_id: u32) -> Option<SlotState> {
         let idx = Self::index_of(cap_id).ok()?;
-        Some(self.slots[idx].state)
+        Some(self.hot[idx].state())
     }
 
-    /// Allocate the first reusable slot starting at `free_hint`, bumping its monotonic
-    /// generation. Slots whose generation reaches `u32::MAX` are permanently retired (`CapRetired`).
+    #[inline]
+    fn find_free_slot(&self) -> Option<usize> {
+        let words = N.div_ceil(64);
+        let mut w = 0usize;
+        while w < words {
+            let bits = self.free_mask[w];
+            if bits != 0 {
+                let idx = (w << 6) | (bits.trailing_zeros() as usize);
+                if idx < N {
+                    return Some(idx);
+                }
+            }
+            w += 1;
+        }
+        None
+    }
+
+    /// O(1) bitset slot allocation (`trailing_zeros`), bumping monotonic generation.
     pub fn allocate(&mut self, mut entry: CapEntry) -> Result<CapEntry, KernelErrorCode> {
         entry.cap_id = 0;
-        let start = self.free_hint.min(N);
-        let mut found = None;
-        let mut i = start;
-        while i < N {
-            if matches!(self.slots[i].state, SlotState::Empty) {
-                found = Some(i);
-                break;
-            }
-            i += 1;
-        }
-        if found.is_none() {
-            let mut j = 0usize;
-            while j < start {
-                if matches!(self.slots[j].state, SlotState::Empty) {
-                    found = Some(j);
-                    break;
-                }
-                j += 1;
-            }
-        }
-        let Some(idx) = found else {
+        let Some(idx) = self.find_free_slot() else {
             return Err(KernelErrorCode::CapTableFull);
         };
         let Ok(slot_id) = u32::try_from(idx.saturating_add(1)) else {
             return Err(KernelErrorCode::CapTableFull);
         };
-        let next_generation = self.slots[idx]
+        let next_generation = self.hot[idx]
             .generation
             .checked_add(1)
             .ok_or(KernelErrorCode::CapRetired)?;
         entry.cap_id = slot_id;
         entry.generation = next_generation;
         entry.validate()?;
-        let slot = &mut self.slots[idx];
-        slot.cap_id = slot_id;
-        slot.generation = next_generation;
-        slot.entry = entry;
-        slot.state = SlotState::Live;
+
+        self.free_mask[idx >> 6] &= !(1u64 << (idx & 63));
+        self.hot[idx] = HotCapSlot {
+            generation: next_generation,
+            owner_domain_id: entry.owner_domain_id,
+            rights: entry.rights,
+            kind: entry.kind,
+            flags_state: HotCapSlot::pack_flags_state(entry.flags, STATE_LIVE),
+            badge: entry.badge,
+            object_ref: entry.object_ref,
+        };
+        let cold = &mut self.cold[idx];
+        cold.parent_cap_id = entry.parent_cap_id;
+        cold.parent_generation = entry.parent_generation;
+        cold.revocation_epoch = entry.revocation_epoch;
+        cold.uri_sha256_prefix = entry.uri_sha256_prefix;
         self.live_count = self.live_count.saturating_add(1);
-        self.free_hint = if idx + 1 < N { idx + 1 } else { 0 };
         Ok(entry)
     }
 
+    /// Fast internal slot retirement used by bulk subtree revocation (zero `CapEntry` copy).
+    pub(crate) fn retire_slot_with_min_epoch(
+        &mut self,
+        slot_cap_id: u32,
+        epoch: u64,
+    ) -> Result<(), KernelErrorCode> {
+        let idx = Self::index_of(slot_cap_id)?;
+        if !self.hot[idx].is_live() {
+            return Err(KernelErrorCode::SlotNotFound);
+        }
+        let eff_epoch = epoch.max(self.cold[idx].revocation_epoch);
+        self.cold[idx].epochs.mark(eff_epoch)?;
+        let next_gen = self.hot[idx]
+            .generation
+            .checked_add(1)
+            .ok_or(KernelErrorCode::CapRetired)?;
+        let permanently_retired = next_gen == CAP_ID_RETIRED || self.cold[idx].epochs.saturated();
+        let next_state = if permanently_retired {
+            STATE_RETIRED
+        } else {
+            self.free_mask[idx >> 6] |= 1u64 << (idx & 63);
+            STATE_EMPTY
+        };
+        self.hot[idx] = HotCapSlot {
+            generation: next_gen,
+            owner_domain_id: 0,
+            rights: 0,
+            kind: 0,
+            flags_state: HotCapSlot::pack_flags_state(0, next_state),
+            badge: 0,
+            object_ref: 0,
+        };
+        let cold = &mut self.cold[idx];
+        cold.parent_cap_id = NO_CAP;
+        cold.parent_generation = 0;
+        cold.revocation_epoch = 0;
+        cold.uri_sha256_prefix = 0;
+        self.live_count = self.live_count.saturating_sub(1);
+        Ok(())
+    }
+
     /// Mark `slot_cap_id` revoked/empty, bump its generation, and record `epoch`.
-    /// Returns the previous entry for CDT cleanup.
     pub fn retire_slot(
         &mut self,
         slot_cap_id: u32,
         epoch: u64,
     ) -> Result<CapEntry, KernelErrorCode> {
         let idx = Self::index_of(slot_cap_id)?;
-        let slot = &mut self.slots[idx];
-        if !matches!(slot.state, SlotState::Live) {
+        if !self.hot[idx].is_live() {
             return Err(KernelErrorCode::SlotNotFound);
         }
-        slot.epochs.mark(epoch)?;
-        let previous = slot.entry;
-        slot.entry = CapEntry::zeroed();
-        slot.generation = slot
+        let previous = self.reconstruct_entry(idx, slot_cap_id);
+        self.cold[idx].epochs.mark(epoch)?;
+        let next_gen = self.hot[idx]
             .generation
             .checked_add(1)
             .ok_or(KernelErrorCode::CapRetired)?;
-        // After 64 epoch-stamps the slot is retired permanently (zero ABA).
-        if slot.generation == CAP_ID_RETIRED || slot.epochs.saturated() {
-            slot.state = SlotState::Retired;
+        let permanently_retired = next_gen == CAP_ID_RETIRED || self.cold[idx].epochs.saturated();
+        let next_state = if permanently_retired {
+            STATE_RETIRED
         } else {
-            slot.state = SlotState::Empty;
-            if idx < self.free_hint {
-                self.free_hint = idx;
-            }
-        }
+            self.free_mask[idx >> 6] |= 1u64 << (idx & 63);
+            STATE_EMPTY
+        };
+        self.hot[idx] = HotCapSlot {
+            generation: next_gen,
+            owner_domain_id: 0,
+            rights: 0,
+            kind: 0,
+            flags_state: HotCapSlot::pack_flags_state(0, next_state),
+            badge: 0,
+            object_ref: 0,
+        };
+        let cold = &mut self.cold[idx];
+        cold.parent_cap_id = NO_CAP;
+        cold.parent_generation = 0;
+        cold.revocation_epoch = 0;
+        cold.uri_sha256_prefix = 0;
         self.live_count = self.live_count.saturating_sub(1);
         Ok(previous)
     }

@@ -17,6 +17,10 @@ workspace = true
 [dependencies]
 os-abi.workspace = true
 os-tcb.workspace = true
-os-ring1-services.workspace = true
+os-svc-bus.workspace = true
+os-svc-governance.workspace = true
+os-svc-storage.workspace = true
+os-console.workspace = true
 os-wire-proto.workspace = true
 os-mcp-bridge.workspace = true
+maint-primitives.workspace = true

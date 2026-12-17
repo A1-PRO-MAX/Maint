@@ -108,6 +108,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "os-bench"
+version = "0.1.0"
+dependencies = [
+ "os-abi",
+ "os-arch-x86_64",
+ "os-console",
+ "os-svc-storage",
+ "os-tcb",
+]
+
+[[package]]
 name = "os-boot-uefi"
 version = "0.1.0"
 dependencies = [
@@ -116,12 +127,26 @@ dependencies = [
 ]
 
 [[package]]
-name = "os-formal-proofs"
+name = "os-console"
 version = "0.1.0"
 dependencies = [
  "os-abi",
+ "os-svc-bus",
+ "os-svc-governance",
+ "os-tcb",
+]
+
+[[package]]
+name = "os-formal-proofs"
+version = "0.1.0"
+dependencies = [
+ "maint-primitives",
+ "os-abi",
+ "os-console",
  "os-mcp-bridge",
- "os-ring1-services",
+ "os-svc-bus",
+ "os-svc-governance",
+ "os-svc-storage",
  "os-tcb",
  "os-wire-proto",
 ]
@@ -144,7 +169,7 @@ name = "os-mcp-bridge"
 version = "0.1.0"
 dependencies = [
  "os-abi",
- "os-ring1-services",
+ "os-console",
  "os-tcb",
  "os-wire-proto",
 ]
@@ -164,11 +189,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "os-ring1-services"
+name = "os-svc-bus"
 version = "0.1.0"
 dependencies = [
  "os-abi",
- "os-tcb",
 ]
 
 [[package]]

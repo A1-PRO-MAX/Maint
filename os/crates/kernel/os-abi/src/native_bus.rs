@@ -4,17 +4,17 @@
 //! External protocol adapters (such as an optional MCP bridge) project into and out of this
 //! native model without owning execution authority, identity, or governance semantics.
 
+use crate::bus_payload::validate_args_tlv_v2;
 use crate::constants::{
     RING0_CAP_RIGHT_ALL, RING0_MANIFEST_ALLOW_SUBPROCESSES, RING0_MANIFEST_DESTRUCTIVE,
     RING0_MANIFEST_FLAG_ALL, RING0_MANIFEST_READ_ONLY, RING0_MAX_CANONICAL_ARGS_BYTES,
     RING0_MAX_CAP_TRANSFER_SLOTS, RING0_NATIVE_INLINE_PAYLOAD_MAX, RING0_OBJ_KIND_MAX,
-    RING0_PRINCIPAL_AI_AGENT_MCP, RING0_PRINCIPAL_AUTOMATION, RING0_PRINCIPAL_HUMAN_CLI,
+    RING0_PRINCIPAL_AI_AGENT, RING0_PRINCIPAL_AUTOMATION, RING0_PRINCIPAL_HUMAN_CLI,
     RING0_PRINCIPAL_KERNEL_SERVICE, RING0_PRINCIPAL_USER_APP, RING0_TIER_MAX,
     RING0_TIER_T0_READ_ONLY,
 };
 use crate::crypto::domain_hash;
 use crate::error::KernelErrorCode;
-use crate::mcp_payload::validate_args_tlv_v2;
 use crate::uri::CanonicalUriV2;
 
 /// Principal identity class (independent from frontend and approval authority).
@@ -39,7 +39,7 @@ impl NativePrincipalRole {
         match self {
             Self::Human => Some(RING0_PRINCIPAL_HUMAN_CLI),
             Self::UserApp => Some(RING0_PRINCIPAL_USER_APP),
-            Self::AiAgent => Some(RING0_PRINCIPAL_AI_AGENT_MCP),
+            Self::AiAgent => Some(RING0_PRINCIPAL_AI_AGENT),
             Self::Automation => Some(RING0_PRINCIPAL_AUTOMATION),
             Self::SystemService => Some(RING0_PRINCIPAL_KERNEL_SERVICE),
         }
@@ -50,7 +50,7 @@ impl NativePrincipalRole {
         match kind {
             RING0_PRINCIPAL_HUMAN_CLI => Some(Self::Human),
             RING0_PRINCIPAL_USER_APP => Some(Self::UserApp),
-            RING0_PRINCIPAL_AI_AGENT_MCP => Some(Self::AiAgent),
+            RING0_PRINCIPAL_AI_AGENT => Some(Self::AiAgent),
             RING0_PRINCIPAL_AUTOMATION => Some(Self::Automation),
             RING0_PRINCIPAL_KERNEL_SERVICE => Some(Self::SystemService),
             _ => None,
@@ -66,7 +66,7 @@ pub enum FrontendKind {
     TypedConsole = 1,
     AppRuntime = 2,
     AgentRuntime = 3,
-    McpAdapter = 4,
+    ProtocolAdapter = 4,
     SystemDaemon = 5,
 }
 
@@ -358,7 +358,7 @@ impl NativeOperationSpec {
 }
 
 /// Canonical domain-separated action hash used to bind `(domain_id, operation_id)` inside
-/// [`crate::mcp_payload::ElicitationRespondPayloadV2::bound_action_sha256`].
+/// [`crate::bus_payload::ElicitationRespondPayloadV2::bound_action_sha256`].
 #[must_use]
 pub fn approval_action_sha256(domain_id: u16, operation_id: u32) -> [u8; 32] {
     let mut raw = [0u8; 6];

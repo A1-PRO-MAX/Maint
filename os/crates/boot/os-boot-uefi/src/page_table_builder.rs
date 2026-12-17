@@ -1,0 +1,323 @@
+//! Zero-unsafe x86_64 4-level page-table builder & independent strict W^X/security auditor.
+//!
+//! Abstracted over [`PageFrameSink`] so both bare-metal UEFI physical frames and host unit tests
+//! execute the exact same 4-level PML4 -> PDPT -> PD -> PT construction and audit logic.
+
+use os_abi::arch_port::{FrameId, PagePerms};
+use os_abi::constants::{RING0_PAGE_PERM_EXEC, RING0_PAGE_PERM_READ};
+use os_abi::error::KernelErrorCode;
+use os_arch_x86_64::paging::{
+    PAGE_BYTES, PTE_NX, PTE_PRESENT, PTE_USER, PTE_WRITE, is_canonical_vaddr, leaf_pte,
+    leaf_pte_for_vaddr,
+};
+
+const PTE_ADDR_MASK: u64 = 0x000F_FFFF_FFFF_F000;
+const PTE_HUGE: u64 = 1 << 7;
+const HIGHER_HALF_MIN: u64 = 0xFFFF_8000_0000_0000;
+
+/// Abstract physical 4 KiB page-table backing store (zero unsafe in builder/auditor).
+pub trait PageFrameSink {
+    /// Allocate and zero a fresh 4 KiB-aligned page-table frame, returning its physical address.
+    fn alloc_zeroed_table(&mut self) -> Result<u64, KernelErrorCode>;
+    /// Read entry `index` (`0..512`) from table at physical address `table_phys`.
+    fn read_entry(&self, table_phys: u64, index: usize) -> Result<u64, KernelErrorCode>;
+    /// Write entry `index` (`0..512`) into table at physical address `table_phys`.
+    fn write_entry(
+        &mut self,
+        table_phys: u64,
+        index: usize,
+        value: u64,
+    ) -> Result<(), KernelErrorCode>;
+}
+
+/// Summary produced by [`audit_page_tables_strict`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PageTableAuditSummary {
+    pub leaf_pages: usize,
+    pub exec_pages: usize,
+    pub writable_pages: usize,
+    pub readonly_nx_pages: usize,
+    pub tables_walked: usize,
+}
+
+#[inline]
+const fn pml4_idx(va: u64) -> usize {
+    ((va >> 39) & 0x1FF) as usize
+}
+
+#[inline]
+const fn pdpt_idx(va: u64) -> usize {
+    ((va >> 30) & 0x1FF) as usize
+}
+
+#[inline]
+const fn pd_idx(va: u64) -> usize {
+    ((va >> 21) & 0x1FF) as usize
+}
+
+#[inline]
+const fn pt_idx(va: u64) -> usize {
+    ((va >> 12) & 0x1FF) as usize
+}
+
+/// Zero-unsafe 4-level x86_64 page-table builder enforcing W^X and unmapped null page `0x0`.
+pub struct PageTableBuilder<'a, S: PageFrameSink> {
+    sink: &'a mut S,
+    pml4_phys: u64,
+    mapped_pages: usize,
+}
+
+impl<'a, S: PageFrameSink> PageTableBuilder<'a, S> {
+    pub fn new(sink: &'a mut S) -> Result<Self, KernelErrorCode> {
+        let pml4_phys = sink.alloc_zeroed_table()?;
+        if pml4_phys == 0 || !pml4_phys.is_multiple_of(PAGE_BYTES) {
+            return Err(KernelErrorCode::InvalidField);
+        }
+        Ok(Self {
+            sink,
+            pml4_phys,
+            mapped_pages: 0,
+        })
+    }
+
+    #[must_use]
+    pub const fn pml4_phys(&self) -> u64 {
+        self.pml4_phys
+    }
+
+    #[must_use]
+    pub const fn mapped_pages(&self) -> usize {
+        self.mapped_pages
+    }
+
+    fn ensure_next_table(
+        &mut self,
+        table_phys: u64,
+        index: usize,
+        allow_user: bool,
+    ) -> Result<u64, KernelErrorCode> {
+        let existing = self.sink.read_entry(table_phys, index)?;
+        if (existing & PTE_PRESENT) != 0 {
+            if (existing & PTE_HUGE) != 0 {
+                return Err(KernelErrorCode::Unsupported);
+            }
+            return Ok(existing & PTE_ADDR_MASK);
+        }
+        let child_phys = self.sink.alloc_zeroed_table()?;
+        let mut flags = PTE_PRESENT | PTE_WRITE;
+        if allow_user {
+            flags |= PTE_USER;
+        }
+        self.sink
+            .write_entry(table_phys, index, (child_phys & PTE_ADDR_MASK) | flags)?;
+        Ok(child_phys)
+    }
+
+    /// Map a single 4 KiB page at `vaddr -> phys` with strict W^X, non-null guard, and no overwrite.
+    pub fn map_page_4k(
+        &mut self,
+        vaddr: u64,
+        phys: u64,
+        perms: PagePerms,
+    ) -> Result<(), KernelErrorCode> {
+        if vaddr == 0
+            || !vaddr.is_multiple_of(PAGE_BYTES)
+            || !is_canonical_vaddr(vaddr)
+            || phys == 0
+            || !phys.is_multiple_of(PAGE_BYTES)
+        {
+            return Err(KernelErrorCode::InvalidField);
+        }
+        let leaf = leaf_pte_for_vaddr(vaddr, perms, FrameId(phys))?;
+        let is_user = (leaf & PTE_USER) != 0;
+        let pdpt = self.ensure_next_table(self.pml4_phys, pml4_idx(vaddr), is_user)?;
+        let pd = self.ensure_next_table(pdpt, pdpt_idx(vaddr), is_user)?;
+        let pt = self.ensure_next_table(pd, pd_idx(vaddr), is_user)?;
+        let idx = pt_idx(vaddr);
+        if (self.sink.read_entry(pt, idx)? & PTE_PRESENT) != 0 {
+            return Err(KernelErrorCode::InvalidRequest);
+        }
+        self.sink.write_entry(pt, idx, leaf)?;
+        self.mapped_pages = self.mapped_pages.saturating_add(1);
+        Ok(())
+    }
+
+    /// Identity-map a single 4 KiB CPL0 transition trampoline page as strict `R|X` with
+    /// `PTE_USER == 0` so `CR4.SMEP` permits supervisor execution across the `CR3` switch.
+    pub fn map_kernel_trampoline_4k(&mut self, phys: u64) -> Result<(), KernelErrorCode> {
+        if phys == 0 || !phys.is_multiple_of(PAGE_BYTES) || !is_canonical_vaddr(phys) {
+            return Err(KernelErrorCode::InvalidField);
+        }
+        let perms = PagePerms(RING0_PAGE_PERM_READ | RING0_PAGE_PERM_EXEC);
+        let leaf = leaf_pte(perms, FrameId(phys))?;
+        let pdpt = self.ensure_next_table(self.pml4_phys, pml4_idx(phys), false)?;
+        let pd = self.ensure_next_table(pdpt, pdpt_idx(phys), false)?;
+        let pt = self.ensure_next_table(pd, pd_idx(phys), false)?;
+        let idx = pt_idx(phys);
+        if (self.sink.read_entry(pt, idx)? & PTE_PRESENT) != 0 {
+            return Err(KernelErrorCode::InvalidRequest);
+        }
+        self.sink.write_entry(pt, idx, leaf)?;
+        self.mapped_pages = self.mapped_pages.saturating_add(1);
+        Ok(())
+    }
+
+    /// Map a contiguous `len_bytes` (4 KiB multiple) range with strict W^X permissions.
+    pub fn map_range_4k(
+        &mut self,
+        vaddr_start: u64,
+        phys_start: u64,
+        len_bytes: u64,
+        perms: PagePerms,
+    ) -> Result<usize, KernelErrorCode> {
+        if len_bytes == 0 || !len_bytes.is_multiple_of(PAGE_BYTES) {
+            return Err(KernelErrorCode::InvalidField);
+        }
+        let pages = len_bytes / PAGE_BYTES;
+        for i in 0..pages {
+            let off = i
+                .checked_mul(PAGE_BYTES)
+                .ok_or(KernelErrorCode::InvalidField)?;
+            let va = vaddr_start
+                .checked_add(off)
+                .ok_or(KernelErrorCode::InvalidField)?;
+            let pa = phys_start
+                .checked_add(off)
+                .ok_or(KernelErrorCode::InvalidField)?;
+            self.map_page_4k(va, pa, perms)?;
+        }
+        Ok(pages as usize)
+    }
+}
+
+/// Resolve a virtual address in `pml4_phys`, returning `Ok(Some(leaf_pte))` if mapped or `Ok(None)`.
+pub fn lookup_leaf_pte<S: PageFrameSink>(
+    sink: &S,
+    pml4_phys: u64,
+    vaddr: u64,
+) -> Result<Option<u64>, KernelErrorCode> {
+    if !is_canonical_vaddr(vaddr) {
+        return Err(KernelErrorCode::InvalidField);
+    }
+    let e4 = sink.read_entry(pml4_phys, pml4_idx(vaddr))?;
+    if (e4 & PTE_PRESENT) == 0 {
+        return Ok(None);
+    }
+    let e3 = sink.read_entry(e4 & PTE_ADDR_MASK, pdpt_idx(vaddr))?;
+    if (e3 & PTE_PRESENT) == 0 {
+        return Ok(None);
+    }
+    if (e3 & PTE_HUGE) != 0 {
+        return Ok(Some(e3));
+    }
+    let e2 = sink.read_entry(e3 & PTE_ADDR_MASK, pd_idx(vaddr))?;
+    if (e2 & PTE_PRESENT) == 0 {
+        return Ok(None);
+    }
+    if (e2 & PTE_HUGE) != 0 {
+        return Ok(Some(e2));
+    }
+    let e1 = sink.read_entry(e2 & PTE_ADDR_MASK, pt_idx(vaddr))?;
+    if (e1 & PTE_PRESENT) == 0 {
+        return Ok(None);
+    }
+    Ok(Some(e1))
+}
+
+/// Independent strict page-table auditor run BEFORE `ExitBootServices` / `CR3` switch.
+///
+/// Fails closed if:
+/// - Null page `0x0` is mapped
+/// - `stack_guard_vaddr` is mapped
+/// - `kernel_entry_vaddr` is NOT mapped `R|X` (non-writable, executable, CPL0)
+/// - ANY mapped leaf violates W^X (`PTE_WRITE && !PTE_NX`)
+/// - ANY higher-half leaf (`vaddr >= 0xFFFF_8000_0000_0000`) has `PTE_USER` set
+pub fn audit_page_tables_strict<S: PageFrameSink>(
+    sink: &S,
+    pml4_phys: u64,
+    kernel_entry_vaddr: u64,
+    stack_guard_vaddr: u64,
+) -> Result<PageTableAuditSummary, KernelErrorCode> {
+    if lookup_leaf_pte(sink, pml4_phys, 0)?.is_some() {
+        return Err(KernelErrorCode::PermissionDenied);
+    }
+    if stack_guard_vaddr != 0 && lookup_leaf_pte(sink, pml4_phys, stack_guard_vaddr)?.is_some() {
+        return Err(KernelErrorCode::PermissionDenied);
+    }
+    let Some(entry_pte) = lookup_leaf_pte(sink, pml4_phys, kernel_entry_vaddr)? else {
+        return Err(KernelErrorCode::ResourceNotFound);
+    };
+    if (entry_pte & PTE_WRITE) != 0 || (entry_pte & PTE_NX) != 0 || (entry_pte & PTE_USER) != 0 {
+        return Err(KernelErrorCode::PermissionDenied);
+    }
+
+    let mut summary = PageTableAuditSummary {
+        tables_walked: 1,
+        ..PageTableAuditSummary::default()
+    };
+    for i4 in 0..512usize {
+        let e4 = sink.read_entry(pml4_phys, i4)?;
+        if (e4 & PTE_PRESENT) == 0 {
+            continue;
+        }
+        let pdpt_phys = e4 & PTE_ADDR_MASK;
+        summary.tables_walked += 1;
+        for i3 in 0..512usize {
+            let e3 = sink.read_entry(pdpt_phys, i3)?;
+            if (e3 & PTE_PRESENT) == 0 {
+                continue;
+            }
+            if (e3 & PTE_HUGE) != 0 {
+                return Err(KernelErrorCode::Unsupported);
+            }
+            let pd_phys = e3 & PTE_ADDR_MASK;
+            summary.tables_walked += 1;
+            for i2 in 0..512usize {
+                let e2 = sink.read_entry(pd_phys, i2)?;
+                if (e2 & PTE_PRESENT) == 0 {
+                    continue;
+                }
+                if (e2 & PTE_HUGE) != 0 {
+                    return Err(KernelErrorCode::Unsupported);
+                }
+                let pt_phys = e2 & PTE_ADDR_MASK;
+                summary.tables_walked += 1;
+                for i1 in 0..512usize {
+                    let e1 = sink.read_entry(pt_phys, i1)?;
+                    if (e1 & PTE_PRESENT) == 0 {
+                        continue;
+                    }
+                    let raw_va = ((i4 as u64) << 39)
+                        | ((i3 as u64) << 30)
+                        | ((i2 as u64) << 21)
+                        | ((i1 as u64) << 12);
+                    let va = if i4 >= 256 {
+                        raw_va | 0xFFFF_0000_0000_0000
+                    } else {
+                        raw_va
+                    };
+                    if va == 0 {
+                        return Err(KernelErrorCode::PermissionDenied);
+                    }
+                    let writable = (e1 & PTE_WRITE) != 0;
+                    let nx = (e1 & PTE_NX) != 0;
+                    if writable && !nx {
+                        return Err(KernelErrorCode::PermissionDenied);
+                    }
+                    if va >= HIGHER_HALF_MIN && (e1 & PTE_USER) != 0 {
+                        return Err(KernelErrorCode::PermissionDenied);
+                    }
+                    summary.leaf_pages += 1;
+                    if !nx {
+                        summary.exec_pages += 1;
+                    } else if writable {
+                        summary.writable_pages += 1;
+                    } else {
+                        summary.readonly_nx_pages += 1;
+                    }
+                }
+            }
+        }
+    }
+    Ok(summary)
+}

@@ -6,14 +6,16 @@ members = [
     "crates/arch/os-arch-x86_64",
     "crates/boot/os-boot-uefi",
     "crates/boot/os-kernel",
-    "crates/ring1/os-ring1-services",
+    "crates/ring1/os-svc-bus",
     "crates/ring1/os-svc-governance",
     "crates/ring1/os-svc-storage",
     "crates/ring1/os-rescue-core",
+    "crates/ring2/os-console",
     "crates/ring2/os-wire-proto",
     "crates/ring2/os-mcp-bridge",
     "crates/ring2/os-native-runtime",
     "crates/dev/os-gates",
+    "crates/dev/os-bench",
     "crates/dev/os-formal-proofs",
 ]
 exclude = ["fuzz"]
@@ -73,7 +75,10 @@ large_futures = "deny"
 os-abi = { path = "crates/kernel/os-abi" }
 os-tcb = { path = "crates/kernel/os-tcb" }
 os-arch-x86_64 = { path = "crates/arch/os-arch-x86_64" }
-os-ring1-services = { path = "crates/ring1/os-ring1-services" }
+os-svc-bus = { path = "crates/ring1/os-svc-bus" }
+os-svc-governance = { path = "crates/ring1/os-svc-governance" }
+os-svc-storage = { path = "crates/ring1/os-svc-storage" }
+os-console = { path = "crates/ring2/os-console" }
 os-wire-proto = { path = "crates/ring2/os-wire-proto" }
 os-mcp-bridge = { path = "crates/ring2/os-mcp-bridge" }
 

@@ -75,36 +75,36 @@ impl RegisteredEndpoint {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct EndpointSlot {
-    live: bool,
-    retired: bool,
-    generation: u32,
-    endpoint: RegisteredEndpoint,
-}
-
-impl EndpointSlot {
-    const fn empty() -> Self {
-        Self {
-            live: false,
-            retired: false,
-            generation: 0,
-            endpoint: RegisteredEndpoint {
-                session_badge: 0,
-                owner_domain_id: 0,
-                role: EndpointRole::Caller,
-                principal_role: NativePrincipalRole::AiAgent,
-                frontend: FrontendKind::AgentRuntime,
-                approval_authority: ApprovalAuthority::None,
-            },
-        }
+const fn valid_endpoint_mask<const N: usize>() -> u64 {
+    assert!(N <= 64);
+    if N == 64 {
+        u64::MAX
+    } else if N == 0 {
+        0
+    } else {
+        (1u64 << N) - 1
     }
 }
 
-/// Fixed-capacity kernel endpoint registry (zero heap, monotonic generations).
+const fn empty_endpoint() -> RegisteredEndpoint {
+    RegisteredEndpoint {
+        session_badge: 0,
+        owner_domain_id: 0,
+        role: EndpointRole::Caller,
+        principal_role: NativePrincipalRole::AiAgent,
+        frontend: FrontendKind::AgentRuntime,
+        approval_authority: ApprovalAuthority::None,
+    }
+}
+
+/// Fixed-capacity SoA kernel endpoint registry (`N <= 64`, zero heap, O(1) bitset alloc).
 #[derive(Debug, Clone)]
 pub struct EndpointRegistry<const N: usize> {
-    slots: [EndpointSlot; N],
+    badges: [u64; N],
+    generations: [u32; N],
+    live_mask: u64,
+    retired_mask: u64,
+    endpoints: [RegisteredEndpoint; N],
 }
 
 impl<const N: usize> Default for EndpointRegistry<N> {
@@ -114,16 +114,23 @@ impl<const N: usize> Default for EndpointRegistry<N> {
 }
 
 impl<const N: usize> EndpointRegistry<N> {
+    const VALID_MASK: u64 = valid_endpoint_mask::<N>();
+
     #[must_use]
     pub const fn new() -> Self {
+        let _ = Self::VALID_MASK;
         Self {
-            slots: [const { EndpointSlot::empty() }; N],
+            badges: [0u64; N],
+            generations: [0u32; N],
+            live_mask: 0,
+            retired_mask: 0,
+            endpoints: [const { empty_endpoint() }; N],
         }
     }
 
     #[must_use]
-    pub fn live_count(&self) -> usize {
-        self.slots.iter().filter(|s| s.live).count()
+    pub const fn live_count(&self) -> usize {
+        self.live_mask.count_ones() as usize
     }
 
     /// Register a new trusted endpoint; rejects duplicate badges across live endpoints so
@@ -133,36 +140,36 @@ impl<const N: usize> EndpointRegistry<N> {
         endpoint: RegisteredEndpoint,
     ) -> Result<TrustedEndpointHandle, KernelErrorCode> {
         endpoint.validate()?;
-        if self
-            .slots
-            .iter()
-            .any(|s| s.live && s.endpoint.session_badge == endpoint.session_badge)
-        {
+        if self.find_by_badge(endpoint.session_badge).is_some() {
             return Err(KernelErrorCode::ProviderConflict);
         }
-        for (idx, slot) in self.slots.iter_mut().enumerate() {
-            if slot.live || slot.retired {
-                continue;
+        loop {
+            let free = (!(self.live_mask | self.retired_mask)) & Self::VALID_MASK;
+            if free == 0 {
+                return Err(KernelErrorCode::QuotaExceeded);
             }
-            let Some(next_gen) = slot.generation.checked_add(1) else {
-                slot.retired = true;
+            let idx = free.trailing_zeros() as usize;
+            let bit = 1u64 << idx;
+            let Some(next_gen) = self.generations[idx].checked_add(1) else {
+                self.retired_mask |= bit;
                 continue;
             };
             let Ok(slot_u16) = u16::try_from(idx + 1) else {
                 return Err(KernelErrorCode::QuotaExceeded);
             };
-            slot.live = true;
-            slot.generation = next_gen;
-            slot.endpoint = endpoint;
+            self.badges[idx] = endpoint.session_badge;
+            self.generations[idx] = next_gen;
+            self.endpoints[idx] = endpoint;
+            self.live_mask |= bit;
             return Ok(TrustedEndpointHandle {
                 slot: slot_u16,
                 generation: next_gen,
             });
         }
-        Err(KernelErrorCode::QuotaExceeded)
     }
 
     /// Authenticate an invocation by kernel-issued endpoint handle.
+    #[inline]
     pub fn authenticate(
         &self,
         handle: TrustedEndpointHandle,
@@ -171,28 +178,35 @@ impl<const N: usize> EndpointRegistry<N> {
             return Err(KernelErrorCode::InvalidField);
         }
         let idx = usize::from(handle.slot - 1);
-        let Some(slot) = self.slots.get(idx) else {
+        if idx >= N {
             return Err(KernelErrorCode::SlotNotFound);
-        };
-        if slot.retired {
+        }
+        let bit = 1u64 << idx;
+        if (self.retired_mask & bit) != 0 {
             return Err(KernelErrorCode::CapRetired);
         }
-        if !slot.live || slot.generation != handle.generation {
+        if (self.live_mask & bit) == 0 || self.generations[idx] != handle.generation {
             return Err(KernelErrorCode::InvalidGeneration);
         }
-        Ok(&slot.endpoint)
+        Ok(&self.endpoints[idx])
     }
 
-    /// Lookup a live registered endpoint strictly by its kernel-bound badge.
+    /// Lookup a live registered endpoint strictly by its kernel-bound badge (hot SoA scan).
+    #[inline]
     #[must_use]
     pub fn find_by_badge(&self, session_badge: u64) -> Option<&RegisteredEndpoint> {
         if session_badge == 0 {
             return None;
         }
-        self.slots
-            .iter()
-            .find(|s| s.live && s.endpoint.session_badge == session_badge)
-            .map(|s| &s.endpoint)
+        let mut mask = self.live_mask;
+        while mask != 0 {
+            let idx = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            if self.badges[idx] == session_badge {
+                return Some(&self.endpoints[idx]);
+            }
+        }
+        None
     }
 
     /// Revoke an endpoint handle; slot generation advances on next reuse (zero ABA).
@@ -201,15 +215,17 @@ impl<const N: usize> EndpointRegistry<N> {
             return Err(KernelErrorCode::InvalidField);
         }
         let idx = usize::from(handle.slot - 1);
-        let Some(slot) = self.slots.get_mut(idx) else {
+        if idx >= N {
             return Err(KernelErrorCode::SlotNotFound);
-        };
-        if !slot.live || slot.generation != handle.generation {
+        }
+        let bit = 1u64 << idx;
+        if (self.live_mask & bit) == 0 || self.generations[idx] != handle.generation {
             return Err(KernelErrorCode::InvalidGeneration);
         }
-        slot.live = false;
-        if slot.generation == u32::MAX {
-            slot.retired = true;
+        self.live_mask &= !bit;
+        self.badges[idx] = 0;
+        if self.generations[idx] == u32::MAX {
+            self.retired_mask |= bit;
         }
         Ok(())
     }

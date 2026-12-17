@@ -1,16 +1,16 @@
 //! Bus frame codec helpers and `Ring0ClientPort` framed dispatcher delegating to `dispatch_native`.
 
 use os_abi::arch_port::ArchPort;
+use os_abi::bus_frame::BusFrameHeaderV2;
+use os_abi::bus_payload::{ActionPayloadViewV2, ElicitationRespondPayloadV2};
+use os_abi::bus_reply::{BusReplyHeaderV2, CapTransferDescV2};
 use os_abi::constants::{
-    RING0_ABI_VERSION, RING0_MAX_CAP_TRANSFER_SLOTS, RING0_MAX_MCP_PAYLOAD_BYTES,
-    RING0_MCP_BUS_FLAG_APPROVAL_CHANNEL, RING0_MCP_BUS_FLAG_CANCEL, RING0_MCP_OP_CANCEL_NOTIFY,
-    RING0_MCP_OP_ELICITATION_RESPOND, RING0_MCP_REPLY_MAGIC, RING0_NATIVE_INLINE_PAYLOAD_MAX,
+    RING0_ABI_VERSION, RING0_BUS_FLAG_APPROVAL_CHANNEL, RING0_BUS_FLAG_CANCEL,
+    RING0_BUS_OP_CANCEL_NOTIFY, RING0_BUS_OP_ELICITATION_RESPOND, RING0_BUS_REPLY_MAGIC,
+    RING0_MAX_BUS_PAYLOAD_BYTES, RING0_MAX_CAP_TRANSFER_SLOTS, RING0_NATIVE_INLINE_PAYLOAD_MAX,
     RING0_OP_MODE_EXECUTE, RING0_OP_MODE_PREVIEW, RING0_OP_MODE_QUERY_RECEIPT,
 };
 use os_abi::error::KernelErrorCode;
-use os_abi::mcp_bus::McpBusHeaderV2;
-use os_abi::mcp_payload::{ActionPayloadViewV2, ElicitationRespondPayloadV2};
-use os_abi::mcp_reply::{CapTransferDescV2, McpReplyHeaderV2};
 use os_abi::native_bus::{
     ApprovalAuthority, FrontendKind, NativeCapRef, NativeOpKind, NativePrincipalRole,
     NativeRequestV2, OperationPhase,
@@ -36,8 +36,8 @@ pub struct ReplyFrameMeta {
 }
 
 /// Parse the 64-byte bus header and full frame directly (single header CRC + payload||caps CRC).
-pub fn parse_frame(request: &[u8]) -> Result<(McpBusHeaderV2, &[u8], usize), KernelErrorCode> {
-    McpBusHeaderV2::parse_and_validate_frame(request)
+pub fn parse_frame(request: &[u8]) -> Result<(BusFrameHeaderV2, &[u8], usize), KernelErrorCode> {
+    BusFrameHeaderV2::parse_and_validate_frame(request)
 }
 
 /// Decode one out-of-band `CapTransferDescV2` at `caps_offset + index * 32` without re-serializing.
@@ -64,14 +64,14 @@ pub fn parse_cap_transfer(
     CapTransferDescV2::parse_and_validate(&buf)
 }
 
-/// Encode an `McpReplyHeaderV2` (with payload CRC) + payload + optional cap descriptors.
+/// Encode an `BusReplyHeaderV2` (with payload CRC) + payload + optional cap descriptors.
 pub fn encode_reply(
     meta: &ReplyFrameMeta,
     payload: &[u8],
     caps: &[CapTransferDescV2],
     out: &mut [u8],
 ) -> Result<usize, KernelErrorCode> {
-    if payload.len() > RING0_MAX_MCP_PAYLOAD_BYTES
+    if payload.len() > RING0_MAX_BUS_PAYLOAD_BYTES
         || caps.len() > usize::from(RING0_MAX_CAP_TRANSFER_SLOTS)
     {
         return Err(KernelErrorCode::InvalidLength);
@@ -84,8 +84,8 @@ pub fn encode_reply(
         return Err(KernelErrorCode::BufferTooSmall);
     }
     let payload_crc32c = os_abi::codec::crc32c_abi(payload);
-    let hdr = McpReplyHeaderV2 {
-        magic: RING0_MCP_REPLY_MAGIC,
+    let hdr = BusReplyHeaderV2 {
+        magic: RING0_BUS_REPLY_MAGIC,
         abi_version: RING0_ABI_VERSION,
         status_code: meta.status_code,
         flags: meta.flags,
@@ -135,7 +135,7 @@ pub(crate) fn dispatch_elicitation_respond<
     const APPROVALS: usize,
 >(
     state: &mut KernelState<P, CAPS, AUDIT, APPROVALS>,
-    header: &McpBusHeaderV2,
+    header: &BusFrameHeaderV2,
     payload_bytes: &[u8],
     out_reply: &mut [u8],
 ) -> Result<usize, KernelErrorCode> {
@@ -143,7 +143,7 @@ pub(crate) fn dispatch_elicitation_respond<
         return Err(KernelErrorCode::PermissionDenied);
     };
     if !ep.can_approve()
-        || (header.flags & RING0_MCP_BUS_FLAG_APPROVAL_CHANNEL) == 0
+        || (header.flags & RING0_BUS_FLAG_APPROVAL_CHANNEL) == 0
         || header.session_badge != state.approval_endpoint_badge()
     {
         return Err(KernelErrorCode::PermissionDenied);
@@ -190,7 +190,7 @@ pub(crate) fn dispatch_elicitation_respond<
     encode_reply(
         &ReplyFrameMeta {
             status_code: KernelErrorCode::Ok as u16,
-            flags: RING0_MCP_BUS_FLAG_APPROVAL_CHANNEL,
+            flags: RING0_BUS_FLAG_APPROVAL_CHANNEL,
             domain_id: header.domain_id,
             schema_id: header.schema_id,
             request_id: header.request_id,
@@ -214,7 +214,7 @@ impl<P: ArchPort, const CAPS: usize, const AUDIT: usize, const APPROVALS: usize>
         out_reply: &mut [u8],
     ) -> Result<usize, KernelErrorCode> {
         let (header, payload_bytes, caps_offset) = parse_frame(request)?;
-        if header.opcode == RING0_MCP_OP_ELICITATION_RESPOND {
+        if header.opcode == RING0_BUS_OP_ELICITATION_RESPOND {
             return dispatch_elicitation_respond(self, &header, payload_bytes, out_reply);
         }
         let payload = ActionPayloadViewV2::parse_parts(payload_bytes)?;
@@ -264,7 +264,7 @@ impl<P: ArchPort, const CAPS: usize, const AUDIT: usize, const APPROVALS: usize>
                     (ep, Some(ep.owner_domain_id))
                 }
                 None => {
-                    if (header.flags & RING0_MCP_BUS_FLAG_APPROVAL_CHANNEL) != 0
+                    if (header.flags & RING0_BUS_FLAG_APPROVAL_CHANNEL) != 0
                         || (self.approval_endpoint_badge() != 0
                             && header.session_badge == self.approval_endpoint_badge())
                     {
@@ -276,15 +276,15 @@ impl<P: ArchPort, const CAPS: usize, const AUDIT: usize, const APPROVALS: usize>
                             owner_domain_id: 0,
                             role: EndpointRole::Caller,
                             principal_role: NativePrincipalRole::AiAgent,
-                            frontend: FrontendKind::McpAdapter,
+                            frontend: FrontendKind::ProtocolAdapter,
                             approval_authority: ApprovalAuthority::None,
                         },
                         None,
                     )
                 }
             };
-        if (header.flags & RING0_MCP_BUS_FLAG_CANCEL) != 0
-            || header.opcode == RING0_MCP_OP_CANCEL_NOTIFY
+        if (header.flags & RING0_BUS_FLAG_CANCEL) != 0
+            || header.opcode == RING0_BUS_OP_CANCEL_NOTIFY
         {
             return Err(self.audit_reject_raw(
                 header.domain_id,

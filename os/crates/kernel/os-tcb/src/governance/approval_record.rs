@@ -1,10 +1,13 @@
 //! Approval state constants, redacted `ApprovalRecord`, and unforgeable endpoint proof.
 
 use core::fmt;
+use os_abi::bus_payload::ElicitationRespondPayloadV2;
 use os_abi::constants::{
     RING0_APPROVAL_APPROVED, RING0_APPROVAL_CANCELLED, RING0_APPROVAL_CONSUMED,
     RING0_APPROVAL_DENIED, RING0_APPROVAL_EXPIRED, RING0_APPROVAL_PENDING,
 };
+use os_abi::crypto::ct_eq;
+use os_abi::native_bus::approval_action_sha256;
 
 pub const APPROVAL_PENDING: u8 = RING0_APPROVAL_PENDING;
 pub const APPROVAL_APPROVED: u8 = RING0_APPROVAL_APPROVED;
@@ -112,5 +115,33 @@ impl ApprovalRecord {
 impl Default for ApprovalRecord {
     fn default() -> Self {
         Self::empty()
+    }
+}
+
+pub(crate) const fn valid_approval_mask<const N: usize>() -> u64 {
+    assert!(N <= 64);
+    if N == 64 {
+        u64::MAX
+    } else if N == 0 {
+        0
+    } else {
+        (1u64 << N) - 1
+    }
+}
+
+impl ApprovalRecord {
+    pub(crate) fn matches_response_payload(
+        &self,
+        payload: &ElicitationRespondPayloadV2,
+        expected_profile_sha256: &[u8; 32],
+    ) -> bool {
+        let expected_action = approval_action_sha256(self.domain_id, self.manifest_id);
+        self.session_badge == payload.session_badge
+            && self.policy_epoch == payload.policy_epoch
+            && ct_eq(&self.nonce, &payload.nonce)
+            && ct_eq(&expected_action, &payload.bound_action_sha256)
+            && ct_eq(&self.uri_sha256, &payload.bound_uri_sha256)
+            && ct_eq(&self.args_sha256, &payload.bound_args_sha256)
+            && ct_eq(expected_profile_sha256, &payload.bound_profile_sha256)
     }
 }

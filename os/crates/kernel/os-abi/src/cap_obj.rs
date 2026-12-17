@@ -9,113 +9,112 @@ use crate::constants::{
     RING0_OBJ_APPROVAL_EP, RING0_OBJ_ASID_POOL, RING0_OBJ_AUDIT_RING, RING0_OBJ_BUDGET_CONTEXT,
     RING0_OBJ_CNODE, RING0_OBJ_DEVICE, RING0_OBJ_ENDPOINT, RING0_OBJ_FRAME, RING0_OBJ_GOV_ADMIN,
     RING0_OBJ_IO_PAGE_TABLE, RING0_OBJ_IOMMU_DOMAIN, RING0_OBJ_IRQ_CONTROL, RING0_OBJ_IRQ_HANDLER,
-    RING0_OBJ_NAMESPACE, RING0_OBJ_NOTIFICATION, RING0_OBJ_PAGE_TABLE, RING0_OBJ_PLUMBER,
-    RING0_OBJ_REPLY, RING0_OBJ_SHM_RING, RING0_OBJ_TCB, RING0_OBJ_UNTYPED, RING0_OBJ_VSPACE,
+    RING0_OBJ_KIND_MAX, RING0_OBJ_NAMESPACE, RING0_OBJ_NOTIFICATION, RING0_OBJ_PAGE_TABLE,
+    RING0_OBJ_PLUMBER, RING0_OBJ_REPLY, RING0_OBJ_SHM_RING, RING0_OBJ_TCB, RING0_OBJ_UNTYPED,
+    RING0_OBJ_VSPACE,
 };
 use crate::error::KernelErrorCode;
 
-/// Return the legal rights bitmask for an object kind (white-list per seL4-style model).
+const fn build_cap_rights_lut() -> [u32; (RING0_OBJ_KIND_MAX as usize) + 1] {
+    let mut lut = [0u32; (RING0_OBJ_KIND_MAX as usize) + 1];
+    let common_obj = RING0_CAP_RIGHT_READ
+        | RING0_CAP_RIGHT_WRITE
+        | RING0_CAP_RIGHT_CONFIGURE
+        | RING0_CAP_RIGHT_MAP
+        | RING0_CAP_RIGHT_INVOKE
+        | RING0_CAP_RIGHT_REVOKE
+        | RING0_CAP_RIGHT_DELETE
+        | RING0_CAP_RIGHT_COPY;
+    lut[RING0_OBJ_UNTYPED as usize] = RING0_CAP_RIGHT_INVOKE
+        | RING0_CAP_RIGHT_REVOKE
+        | RING0_CAP_RIGHT_DELETE
+        | RING0_CAP_RIGHT_COPY;
+    lut[RING0_OBJ_CNODE as usize] = RING0_CAP_RIGHT_READ
+        | RING0_CAP_RIGHT_WRITE
+        | RING0_CAP_RIGHT_INVOKE
+        | RING0_CAP_RIGHT_REVOKE
+        | RING0_CAP_RIGHT_DELETE
+        | RING0_CAP_RIGHT_COPY;
+    lut[RING0_OBJ_ENDPOINT as usize] = RING0_CAP_RIGHT_READ
+        | RING0_CAP_RIGHT_WRITE
+        | RING0_CAP_RIGHT_GRANT
+        | RING0_CAP_RIGHT_GRANT_REPLY
+        | RING0_CAP_RIGHT_REVOKE
+        | RING0_CAP_RIGHT_DELETE
+        | RING0_CAP_RIGHT_COPY
+        | RING0_CAP_RIGHT_SET_BADGE;
+    lut[RING0_OBJ_NOTIFICATION as usize] = RING0_CAP_RIGHT_READ
+        | RING0_CAP_RIGHT_WRITE
+        | RING0_CAP_RIGHT_REVOKE
+        | RING0_CAP_RIGHT_DELETE
+        | RING0_CAP_RIGHT_COPY;
+    lut[RING0_OBJ_REPLY as usize] = RING0_CAP_RIGHT_WRITE | RING0_CAP_RIGHT_DELETE;
+    lut[RING0_OBJ_TCB as usize] = common_obj;
+    lut[RING0_OBJ_BUDGET_CONTEXT as usize] = common_obj;
+    lut[RING0_OBJ_NAMESPACE as usize] = common_obj;
+    lut[RING0_OBJ_VSPACE as usize] = common_obj;
+    lut[RING0_OBJ_PAGE_TABLE as usize] = common_obj;
+    lut[RING0_OBJ_IOMMU_DOMAIN as usize] = common_obj;
+    lut[RING0_OBJ_IO_PAGE_TABLE as usize] = common_obj;
+    lut[RING0_OBJ_DEVICE as usize] = common_obj;
+    lut[RING0_OBJ_FRAME as usize] = RING0_CAP_RIGHT_READ
+        | RING0_CAP_RIGHT_WRITE
+        | RING0_CAP_RIGHT_MAP
+        | RING0_CAP_RIGHT_GRANT
+        | RING0_CAP_RIGHT_REVOKE
+        | RING0_CAP_RIGHT_DELETE
+        | RING0_CAP_RIGHT_COPY;
+    lut[RING0_OBJ_ASID_POOL as usize] = RING0_CAP_RIGHT_CONFIGURE
+        | RING0_CAP_RIGHT_INVOKE
+        | RING0_CAP_RIGHT_REVOKE
+        | RING0_CAP_RIGHT_DELETE
+        | RING0_CAP_RIGHT_COPY;
+    lut[RING0_OBJ_GOV_ADMIN as usize] =
+        RING0_CAP_RIGHT_CONFIGURE | RING0_CAP_RIGHT_INVOKE | RING0_CAP_RIGHT_COPY;
+    lut[RING0_OBJ_APPROVAL_EP as usize] = RING0_CAP_RIGHT_READ
+        | RING0_CAP_RIGHT_WRITE
+        | RING0_CAP_RIGHT_INVOKE
+        | RING0_CAP_RIGHT_COPY;
+    let irq_rights = RING0_CAP_RIGHT_CONFIGURE
+        | RING0_CAP_RIGHT_INVOKE
+        | RING0_CAP_RIGHT_WRITE
+        | RING0_CAP_RIGHT_READ
+        | RING0_CAP_RIGHT_DELETE;
+    lut[RING0_OBJ_IRQ_CONTROL as usize] = irq_rights;
+    lut[RING0_OBJ_IRQ_HANDLER as usize] = irq_rights;
+    lut[RING0_OBJ_PLUMBER as usize] = RING0_CAP_RIGHT_READ
+        | RING0_CAP_RIGHT_WRITE
+        | RING0_CAP_RIGHT_INVOKE
+        | RING0_CAP_RIGHT_CONFIGURE
+        | RING0_CAP_RIGHT_DELETE;
+    let ring_rights = RING0_CAP_RIGHT_READ
+        | RING0_CAP_RIGHT_WRITE
+        | RING0_CAP_RIGHT_MAP
+        | RING0_CAP_RIGHT_INVOKE
+        | RING0_CAP_RIGHT_DELETE;
+    lut[RING0_OBJ_AUDIT_RING as usize] = ring_rights;
+    lut[RING0_OBJ_SHM_RING as usize] = ring_rights;
+    let mut idx = 0usize;
+    while idx < lut.len() {
+        lut[idx] &= RING0_CAP_RIGHT_ALL;
+        idx += 1;
+    }
+    lut
+}
+
+/// Compile-time O(1) capability rights whitelist indexed by `RING0_OBJ_*` kind.
+pub const CAP_RIGHTS_LUT: [u32; (RING0_OBJ_KIND_MAX as usize) + 1] = build_cap_rights_lut();
+
+/// Return the legal rights bitmask for an object kind (branchless O(1) `.rodata` LUT).
+#[inline]
 #[must_use]
 pub const fn rights_mask_allowed_for_kind(kind: u16) -> Option<u32> {
-    let mask = match kind {
-        RING0_OBJ_UNTYPED => {
-            RING0_CAP_RIGHT_INVOKE
-                | RING0_CAP_RIGHT_REVOKE
-                | RING0_CAP_RIGHT_DELETE
-                | RING0_CAP_RIGHT_COPY
-        }
-        RING0_OBJ_CNODE => {
-            RING0_CAP_RIGHT_READ
-                | RING0_CAP_RIGHT_WRITE
-                | RING0_CAP_RIGHT_INVOKE
-                | RING0_CAP_RIGHT_REVOKE
-                | RING0_CAP_RIGHT_DELETE
-                | RING0_CAP_RIGHT_COPY
-        }
-        RING0_OBJ_ENDPOINT => {
-            RING0_CAP_RIGHT_READ
-                | RING0_CAP_RIGHT_WRITE
-                | RING0_CAP_RIGHT_GRANT
-                | RING0_CAP_RIGHT_GRANT_REPLY
-                | RING0_CAP_RIGHT_REVOKE
-                | RING0_CAP_RIGHT_DELETE
-                | RING0_CAP_RIGHT_COPY
-                | RING0_CAP_RIGHT_SET_BADGE
-        }
-        RING0_OBJ_NOTIFICATION => {
-            RING0_CAP_RIGHT_READ
-                | RING0_CAP_RIGHT_WRITE
-                | RING0_CAP_RIGHT_REVOKE
-                | RING0_CAP_RIGHT_DELETE
-                | RING0_CAP_RIGHT_COPY
-        }
-        RING0_OBJ_REPLY => RING0_CAP_RIGHT_WRITE | RING0_CAP_RIGHT_DELETE,
-        RING0_OBJ_TCB
-        | RING0_OBJ_BUDGET_CONTEXT
-        | RING0_OBJ_NAMESPACE
-        | RING0_OBJ_VSPACE
-        | RING0_OBJ_PAGE_TABLE
-        | RING0_OBJ_IOMMU_DOMAIN
-        | RING0_OBJ_IO_PAGE_TABLE
-        | RING0_OBJ_DEVICE => {
-            RING0_CAP_RIGHT_READ
-                | RING0_CAP_RIGHT_WRITE
-                | RING0_CAP_RIGHT_CONFIGURE
-                | RING0_CAP_RIGHT_MAP
-                | RING0_CAP_RIGHT_INVOKE
-                | RING0_CAP_RIGHT_REVOKE
-                | RING0_CAP_RIGHT_DELETE
-                | RING0_CAP_RIGHT_COPY
-        }
-        RING0_OBJ_FRAME => {
-            RING0_CAP_RIGHT_READ
-                | RING0_CAP_RIGHT_WRITE
-                | RING0_CAP_RIGHT_MAP
-                | RING0_CAP_RIGHT_GRANT
-                | RING0_CAP_RIGHT_REVOKE
-                | RING0_CAP_RIGHT_DELETE
-                | RING0_CAP_RIGHT_COPY
-        }
-        RING0_OBJ_ASID_POOL => {
-            RING0_CAP_RIGHT_CONFIGURE
-                | RING0_CAP_RIGHT_INVOKE
-                | RING0_CAP_RIGHT_REVOKE
-                | RING0_CAP_RIGHT_DELETE
-                | RING0_CAP_RIGHT_COPY
-        }
-        RING0_OBJ_GOV_ADMIN => {
-            RING0_CAP_RIGHT_CONFIGURE | RING0_CAP_RIGHT_INVOKE | RING0_CAP_RIGHT_COPY
-        }
-        RING0_OBJ_APPROVAL_EP => {
-            RING0_CAP_RIGHT_READ
-                | RING0_CAP_RIGHT_WRITE
-                | RING0_CAP_RIGHT_INVOKE
-                | RING0_CAP_RIGHT_COPY
-        }
-        RING0_OBJ_IRQ_CONTROL | RING0_OBJ_IRQ_HANDLER => {
-            RING0_CAP_RIGHT_CONFIGURE
-                | RING0_CAP_RIGHT_INVOKE
-                | RING0_CAP_RIGHT_WRITE
-                | RING0_CAP_RIGHT_READ
-                | RING0_CAP_RIGHT_DELETE
-        }
-        RING0_OBJ_PLUMBER => {
-            RING0_CAP_RIGHT_READ
-                | RING0_CAP_RIGHT_WRITE
-                | RING0_CAP_RIGHT_INVOKE
-                | RING0_CAP_RIGHT_CONFIGURE
-                | RING0_CAP_RIGHT_DELETE
-        }
-        RING0_OBJ_AUDIT_RING | RING0_OBJ_SHM_RING => {
-            RING0_CAP_RIGHT_READ
-                | RING0_CAP_RIGHT_WRITE
-                | RING0_CAP_RIGHT_MAP
-                | RING0_CAP_RIGHT_INVOKE
-                | RING0_CAP_RIGHT_DELETE
-        }
-        _ => return None,
-    };
-    Some(mask & RING0_CAP_RIGHT_ALL)
+    let idx = kind as usize;
+    if idx == 0 || idx >= CAP_RIGHTS_LUT.len() {
+        return None;
+    }
+    let mask = CAP_RIGHTS_LUT[idx];
+    if mask == 0 { None } else { Some(mask) }
 }
 
 /// 128 B capability slot descriptor.

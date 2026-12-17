@@ -13,7 +13,7 @@ use os_abi::constants::{
 use os_abi::error::KernelErrorCode;
 use os_abi::native_bus::{NativeOpKind, NativeOperationSpec};
 
-use crate::catalog::ServiceCatalog;
+use os_svc_bus::catalog::ServiceCatalog;
 
 /// Maximum accepted input line length for Ring 2 finite-grammar console parsing.
 pub const MAX_CONSOLE_LINE_BYTES: usize = 256;

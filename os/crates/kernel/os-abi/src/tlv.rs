@@ -1,9 +1,9 @@
 //! Canonical ascending-tag TLV argument codec and single-pass dispatch metadata extraction
 //! (`#![no_std]`, zero-alloc, panic-free).
 
+use crate::bus_payload::PayloadCursorV2;
 use crate::constants::{RING0_TLV_TAG_APPROVAL_ID, RING0_TLV_TAG_OP_MODE, RING0_TLV_TAG_TOOL_ID};
 use crate::error::KernelErrorCode;
-use crate::mcp_payload::PayloadCursorV2;
 
 /// Maximum number of TLV items accepted in canonical args.
 pub const RING0_MAX_ARGS_TLV_ITEMS: usize = 32;

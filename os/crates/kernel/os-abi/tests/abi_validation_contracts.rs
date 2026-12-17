@@ -217,7 +217,7 @@ fn static_policy_rejects_zero_pty_off_and_tampering() {
     p.protected_uri_prefixes[0] = prot_prefix;
     p.ceiling_count = 1;
     p.ceilings[0] = PrincipalCeilingV2 {
-        kind: RING0_PRINCIPAL_AI_AGENT_MCP,
+        kind: RING0_PRINCIPAL_AI_AGENT,
         max_tier: RING0_TIER_T1_REVERSIBLE,
         require_elicitation_for_t2: 1,
         allow_subprocesses: 0,
@@ -265,7 +265,7 @@ fn golden_little_endian_manifest_elicitation_and_native_bus_vectors() {
         raw[12] = 1;
         let crc = crc32c_abi(&raw[..60]);
         raw[60..64].copy_from_slice(&crc.to_le_bytes());
-        let decoded = McpToolManifestV2::from_le_bytes(&raw);
+        let decoded = OperationManifestV2::from_le_bytes(&raw);
         assert_eq!(decoded.validate(), Ok(()));
         assert_eq!(decoded.manifest_flags, flag);
     }
@@ -340,7 +340,7 @@ fn golden_little_endian_manifest_elicitation_and_native_bus_vectors() {
     );
     assert_eq!(
         NativePrincipalRole::AiAgent.policy_principal_kind(),
-        Some(RING0_PRINCIPAL_AI_AGENT_MCP)
+        Some(RING0_PRINCIPAL_AI_AGENT)
     );
     // UserApp & Automation carry dedicated distinct principal kinds (5, 6), NEVER silently
     // aliasing DAEMON_USER (2) or KERNEL_SERVICE (4), and still fail closed unless configured.
@@ -414,10 +414,10 @@ fn golden_little_endian_manifest_elicitation_and_native_bus_vectors() {
     assert_eq!(os_abi::codec::crc32c_abi(b"123456789"), 0xE306_9283);
     // Single-pass dispatch TLV metadata parser matches individual readers.
     if let Ok(n) = encoded_len {
-        let meta = os_abi::mcp_payload::parse_dispatch_tlv_meta(&tlv[..n]);
+        let meta = os_abi::bus_payload::parse_dispatch_tlv_meta(&tlv[..n]);
         assert_eq!(
             meta,
-            Ok(os_abi::mcp_payload::DispatchTlvMeta {
+            Ok(os_abi::bus_payload::DispatchTlvMeta {
                 tool_id: Some(RING0_OP_STORAGE_WRITE_NEW_VERSION),
                 op_mode: Some(RING0_OP_MODE_PREVIEW),
                 approval_id: Some(99),

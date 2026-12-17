@@ -18,6 +18,7 @@
 extern crate alloc;
 
 pub mod audit_merkle;
+pub mod audit_seal;
 pub mod meta_bridge;
 pub mod policy_bridge;
 

@@ -6,7 +6,7 @@ use os_abi::arch_port::{ArchPort, AsidPoolId, FrameId, IommuDomainId, PagePerms,
 use os_abi::cap_obj::rights_mask_allowed_for_kind;
 use os_abi::constants::{
     RING0_CAP_FLAG_LIVE, RING0_OBJ_UNTYPED, RING0_PAGE_PERM_EXEC, RING0_PAGE_PERM_READ,
-    RING0_PAGE_PERM_WRITE, RING0_PRINCIPAL_AI_AGENT_MCP, RING0_TIER_MAX, RING0_TIER_T0_READ_ONLY,
+    RING0_PAGE_PERM_WRITE, RING0_PRINCIPAL_AI_AGENT, RING0_TIER_MAX, RING0_TIER_T0_READ_ONLY,
     RING0_TIER_T2_ELEVATED,
 };
 use os_abi::error::KernelErrorCode;
@@ -139,7 +139,7 @@ fn policy() -> Option<PolicyState> {
     desc.allowed_mutation_prefixes[0] = prefix("kern.vfs://workspace")?;
     desc.ceiling_count = 1;
     desc.ceilings[0] = PrincipalCeilingV2 {
-        kind: RING0_PRINCIPAL_AI_AGENT_MCP,
+        kind: RING0_PRINCIPAL_AI_AGENT,
         max_tier: RING0_TIER_MAX,
         require_elicitation_for_t2: 1,
         allow_subprocesses: 0,
@@ -456,7 +456,7 @@ fn revoke_in_flight_cap_check_and_dry_run_permit_are_fail_closed() {
         session_badge: 42,
         domain_id: 1,
         manifest_id: 48,
-        principal_kind: RING0_PRINCIPAL_AI_AGENT_MCP,
+        principal_kind: RING0_PRINCIPAL_AI_AGENT,
         required_tier: RING0_TIER_T0_READ_ONLY,
         destructive: false,
         requires_elicitation: false,

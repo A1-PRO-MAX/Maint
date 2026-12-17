@@ -1,10 +1,10 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use os_ring1_services::console::{
+use os_console::console::{
     ConsoleParseErrorKind, parse_byte_size, parse_duration_secs, parse_typed_command,
 };
-use os_ring1_services::storage_views::LegacyFatVolume;
+use os_svc_storage::storage_views::LegacyFatVolume;
 
 fuzz_target!(|data: &[u8]| {
     // 1. Untrusted removable FAT BPB boot-sector parser (strictly fail-closed, read-only).

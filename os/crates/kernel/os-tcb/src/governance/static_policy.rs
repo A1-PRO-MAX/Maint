@@ -41,7 +41,7 @@ impl PolicyState {
         let mut idx = 0usize;
         while idx < ceiling_count {
             let kind = desc.ceilings[idx].kind;
-            if kind == os_abi::constants::RING0_PRINCIPAL_AI_AGENT_MCP {
+            if kind == os_abi::constants::RING0_PRINCIPAL_AI_AGENT {
                 has_agent = true;
             }
             let kind_idx = usize::from(kind);

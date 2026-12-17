@@ -2,8 +2,8 @@
 
 const CRC32C_POLY_REFLECTED: u32 = 0x82F6_3B78;
 
-const fn build_crc32c_tables() -> [[u32; 256]; 8] {
-    let mut tables = [[0u32; 256]; 8];
+const fn build_crc32c_tables() -> [[u32; 256]; 4] {
+    let mut tables = [[0u32; 256]; 4];
     let mut i = 0usize;
     while i < 256 {
         let mut crc = i as u32;
@@ -20,7 +20,7 @@ const fn build_crc32c_tables() -> [[u32; 256]; 8] {
         i += 1;
     }
     let mut t = 1usize;
-    while t < 8 {
+    while t < 4 {
         let mut j = 0usize;
         while j < 256 {
             let prev = tables[t - 1][j];
@@ -32,9 +32,10 @@ const fn build_crc32c_tables() -> [[u32; 256]; 8] {
     tables
 }
 
-const CRC32C_TABLES: [[u32; 256]; 8] = build_crc32c_tables();
+/// 4 KiB Slice-by-4 Castagnoli CRC32C LUT (halves L1d pressure vs 8 KiB Slice-by-8).
+const CRC32C_TABLES: [[u32; 256]; 4] = build_crc32c_tables();
 
-/// Incremental Slice-by-8 Castagnoli CRC32C update over a byte slice (zero `unsafe`, zero SIMD).
+/// Incremental Slice-by-4 Castagnoli CRC32C update over a byte slice (zero `unsafe`, zero SIMD).
 #[inline]
 #[must_use]
 pub fn crc32c_update(crc_in: u32, bytes: &[u8]) -> u32 {
@@ -43,24 +44,7 @@ pub fn crc32c_update(crc_in: u32, bytes: &[u8]) -> u32 {
     let t1 = &CRC32C_TABLES[1];
     let t2 = &CRC32C_TABLES[2];
     let t3 = &CRC32C_TABLES[3];
-    let t4 = &CRC32C_TABLES[4];
-    let t5 = &CRC32C_TABLES[5];
-    let t6 = &CRC32C_TABLES[6];
-    let t7 = &CRC32C_TABLES[7];
-    let (chunks8, rem8) = bytes.as_chunks::<8>();
-    for chunk in chunks8 {
-        let lo = crc ^ u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
-        let hi = u32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]);
-        crc = t7[(lo & 0xFF) as usize]
-            ^ t6[((lo >> 8) & 0xFF) as usize]
-            ^ t5[((lo >> 16) & 0xFF) as usize]
-            ^ t4[(lo >> 24) as usize]
-            ^ t3[(hi & 0xFF) as usize]
-            ^ t2[((hi >> 8) & 0xFF) as usize]
-            ^ t1[((hi >> 16) & 0xFF) as usize]
-            ^ t0[(hi >> 24) as usize];
-    }
-    let (chunks4, rem) = rem8.as_chunks::<4>();
+    let (chunks4, rem) = bytes.as_chunks::<4>();
     for chunk in chunks4 {
         crc ^= u32::from_le_bytes(*chunk);
         crc = t3[(crc & 0xFF) as usize]
@@ -80,6 +64,28 @@ pub fn crc32c_update(crc_in: u32, bytes: &[u8]) -> u32 {
 #[must_use]
 pub fn crc32c_abi(bytes: &[u8]) -> u32 {
     crc32c_update(0, bytes)
+}
+
+/// Compile-time Castagnoli CRC32C update using only the 1 KiB base table (`CRC32C_TABLES[0]`).
+#[inline]
+#[must_use]
+pub const fn crc32c_update_const(crc_in: u32, bytes: &[u8]) -> u32 {
+    let mut crc = !crc_in;
+    let t0 = &CRC32C_TABLES[0];
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let idx = ((crc ^ (bytes[i] as u32)) & 0xFF) as usize;
+        crc = (crc >> 8) ^ t0[idx];
+        i += 1;
+    }
+    !crc
+}
+
+/// Compile-time Castagnoli CRC32C (`const fn`, bit-identical to [`crc32c_abi`]).
+#[inline]
+#[must_use]
+pub const fn crc32c_const(bytes: &[u8]) -> u32 {
+    crc32c_update_const(0, bytes)
 }
 
 /// Panic-free little-endian `u16` reader (returns 0 if out of bounds).
@@ -125,20 +131,31 @@ pub const fn read_u64_le(buf: &[u8], off: usize) -> u64 {
 
 /// Copy `src` into `dst[off..off + src.len()]` if it fits; returns `true` on success.
 #[inline]
-pub fn write_bytes(dst: &mut [u8], off: usize, src: &[u8]) -> bool {
+pub const fn write_bytes(dst: &mut [u8], off: usize, src: &[u8]) -> bool {
     let Some(end) = off.checked_add(src.len()) else {
         return false;
     };
-    let Some(target) = dst.get_mut(off..end) else {
+    if end > dst.len() {
         return false;
-    };
-    target.copy_from_slice(src);
+    }
+    let mut i = 0usize;
+    while i < src.len() {
+        dst[off + i] = src[i];
+        i += 1;
+    }
     true
 }
 
 /// True iff every byte in `bytes` is zero.
 #[inline]
 #[must_use]
-pub fn is_all_zero(bytes: &[u8]) -> bool {
-    bytes.iter().all(|b| *b == 0)
+pub const fn is_all_zero(bytes: &[u8]) -> bool {
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] != 0 {
+            return false;
+        }
+        i += 1;
+    }
+    true
 }

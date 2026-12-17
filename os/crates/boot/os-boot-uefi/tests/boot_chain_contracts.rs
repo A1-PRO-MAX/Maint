@@ -1,0 +1,240 @@
+//! Host unit tests for Stage W6: zero-unsafe 4-level `PageTableBuilder`, independent
+//! `audit_page_tables_strict` security verifier, and `BootChainVerifier`.
+
+use os_abi::arch_port::PagePerms;
+use os_abi::boot::MemoryMapEntryV2;
+use os_abi::boot_handoff::{ELF_PF_R, ELF_PF_W, ELF_PF_X};
+use os_abi::constants::{
+    RING0_MEM_TYPE_USABLE, RING0_PAGE_PERM_EXEC, RING0_PAGE_PERM_READ, RING0_PAGE_PERM_WRITE,
+};
+use os_abi::crypto::sha256;
+use os_abi::error::KernelErrorCode;
+use os_arch_x86_64::paging::{PTE_NX, PTE_PRESENT, PTE_USER, PTE_WRITE};
+use os_boot_uefi::{
+    BootChainInput, BootChainVerifier, BootSlotId, BootSlotMeta, PageFrameSink, PageTableBuilder,
+    audit_page_tables_strict, lookup_leaf_pte,
+};
+
+struct MockPageSink {
+    frames: Vec<[u64; 512]>,
+    used: usize,
+}
+
+impl MockPageSink {
+    fn new() -> Self {
+        Self {
+            frames: vec![[0u64; 512]; 32],
+            used: 0,
+        }
+    }
+
+    fn frame_index(&self, table_phys: u64) -> Result<usize, KernelErrorCode> {
+        if table_phys < 0x10000 || !table_phys.is_multiple_of(4096) {
+            return Err(KernelErrorCode::InvalidField);
+        }
+        let idx = ((table_phys - 0x10000) / 4096) as usize;
+        if idx >= self.used {
+            return Err(KernelErrorCode::InvalidField);
+        }
+        Ok(idx)
+    }
+}
+
+impl PageFrameSink for MockPageSink {
+    fn alloc_zeroed_table(&mut self) -> Result<u64, KernelErrorCode> {
+        if self.used >= self.frames.len() {
+            return Err(KernelErrorCode::QuotaExceeded);
+        }
+        let idx = self.used;
+        self.used += 1;
+        self.frames[idx].fill(0);
+        Ok(0x10000 + (idx as u64) * 4096)
+    }
+
+    fn read_entry(&self, table_phys: u64, index: usize) -> Result<u64, KernelErrorCode> {
+        let f = self.frame_index(table_phys)?;
+        Ok(self.frames[f][index])
+    }
+
+    fn write_entry(
+        &mut self,
+        table_phys: u64,
+        index: usize,
+        value: u64,
+    ) -> Result<(), KernelErrorCode> {
+        let f = self.frame_index(table_phys)?;
+        self.frames[f][index] = value;
+        Ok(())
+    }
+}
+
+fn synthetic_wx_elf64() -> [u8; 512] {
+    let mut raw = [0u8; 512];
+    raw[0..4].copy_from_slice(&[0x7F, b'E', b'L', b'F']);
+    raw[4] = 2; // ELF64
+    raw[5] = 1; // LE
+    raw[18..20].copy_from_slice(&62u16.to_le_bytes()); // EM_X86_64
+    raw[24..32].copy_from_slice(&0xFFFF_FFFF_8000_0000u64.to_le_bytes()); // entry
+    raw[32..40].copy_from_slice(&64u64.to_le_bytes()); // phoff
+    raw[54..56].copy_from_slice(&56u16.to_le_bytes()); // phentsize
+    raw[56..58].copy_from_slice(&2u16.to_le_bytes()); // phnum = 2 (.text + .rodata)
+
+    // PHDR 0: .text R|X at 0xFFFFFFFF80000000
+    let p0 = 64;
+    raw[p0..p0 + 4].copy_from_slice(&1u32.to_le_bytes()); // PT_LOAD
+    raw[p0 + 4..p0 + 8].copy_from_slice(&(ELF_PF_R | ELF_PF_X).to_le_bytes());
+    raw[p0 + 8..p0 + 16].copy_from_slice(&256u64.to_le_bytes()); // p_offset
+    raw[p0 + 16..p0 + 24].copy_from_slice(&0xFFFF_FFFF_8000_0000u64.to_le_bytes());
+    raw[p0 + 32..p0 + 40].copy_from_slice(&64u64.to_le_bytes()); // file_len
+    raw[p0 + 40..p0 + 48].copy_from_slice(&4096u64.to_le_bytes()); // mem_len
+
+    // PHDR 1: .data R|W at 0xFFFFFFFF80001000
+    let p1 = 120;
+    raw[p1..p1 + 4].copy_from_slice(&1u32.to_le_bytes());
+    raw[p1 + 4..p1 + 8].copy_from_slice(&(ELF_PF_R | ELF_PF_W).to_le_bytes());
+    raw[p1 + 8..p1 + 16].copy_from_slice(&320u64.to_le_bytes());
+    raw[p1 + 16..p1 + 24].copy_from_slice(&0xFFFF_FFFF_8000_1000u64.to_le_bytes());
+    raw[p1 + 32..p1 + 40].copy_from_slice(&64u64.to_le_bytes());
+    raw[p1 + 40..p1 + 48].copy_from_slice(&4096u64.to_le_bytes());
+    raw
+}
+
+#[test]
+fn page_table_builder_and_strict_auditor_enforce_wx_guard_null_and_smep() {
+    let mut sink = MockPageSink::new();
+    let Ok(mut ptb) = PageTableBuilder::new(&mut sink) else {
+        std::process::exit(101);
+    };
+    let rx = PagePerms(RING0_PAGE_PERM_READ | RING0_PAGE_PERM_EXEC);
+    let ro = PagePerms(RING0_PAGE_PERM_READ);
+    let rw = PagePerms(RING0_PAGE_PERM_READ | RING0_PAGE_PERM_WRITE);
+    let wx = PagePerms(RING0_PAGE_PERM_READ | RING0_PAGE_PERM_WRITE | RING0_PAGE_PERM_EXEC);
+
+    // Null page & W+X mappings fail closed immediately.
+    assert_eq!(
+        ptb.map_page_4k(0, 0x2000, rw),
+        Err(KernelErrorCode::InvalidField)
+    );
+    assert_eq!(
+        ptb.map_page_4k(0xFFFF_FFFF_8000_0000, 0x200000, wx),
+        Err(KernelErrorCode::PermissionDenied)
+    );
+
+    assert!(ptb.map_page_4k(0xFFFF_FFFF_8000_0000, 0x200000, rx).is_ok());
+    assert!(ptb.map_page_4k(0xFFFF_FFFF_8000_1000, 0x201000, ro).is_ok());
+    assert!(ptb.map_page_4k(0xFFFF_FFFF_8000_2000, 0x202000, rw).is_ok());
+    // Stack mapped above guard page 0xFFFF_FFFF_8020_0000.
+    assert!(
+        ptb.map_range_4k(0xFFFF_FFFF_8020_1000, 0x300000, 4 * 4096, rw)
+            .is_ok()
+    );
+    // SMEP-safe CPL0 identity trampoline (`PTE_USER == 0`).
+    assert!(ptb.map_kernel_trampoline_4k(0x40_0000).is_ok());
+
+    let pml4 = ptb.pml4_phys();
+    let Ok(Some(tramp_pte)) = lookup_leaf_pte(&sink, pml4, 0x40_0000) else {
+        std::process::exit(101);
+    };
+    assert_eq!(tramp_pte & PTE_USER, 0);
+    assert_eq!(tramp_pte & PTE_NX, 0);
+    assert_eq!(tramp_pte & PTE_WRITE, 0);
+
+    let Ok(summary) =
+        audit_page_tables_strict(&sink, pml4, 0xFFFF_FFFF_8000_0000, 0xFFFF_FFFF_8020_0000)
+    else {
+        std::process::exit(101);
+    };
+    assert_eq!(summary.leaf_pages, 8);
+    assert_eq!(summary.exec_pages, 2); // .text + trampoline
+    assert_eq!(summary.readonly_nx_pages, 1); // .rodata
+    assert_eq!(summary.writable_pages, 5); // .data + 4 stack pages
+
+    // Tampering a higher-half leaf with PTE_USER or W+X is caught by `audit_page_tables_strict`.
+    let mut pt_phys_of_text = 0u64;
+    for f in 1..sink.used {
+        if (sink.frames[f][0] & PTE_PRESENT) != 0 && (sink.frames[f][0] & !0xFFF) == 0x200000 {
+            pt_phys_of_text = 0x10000 + (f as u64) * 4096;
+            sink.frames[f][0] |= PTE_WRITE;
+            break;
+        }
+    }
+    assert_ne!(pt_phys_of_text, 0);
+    assert_eq!(
+        audit_page_tables_strict(&sink, pml4, 0xFFFF_FFFF_8000_0000, 0xFFFF_FFFF_8020_0000),
+        Err(KernelErrorCode::PermissionDenied)
+    );
+}
+
+#[test]
+fn boot_chain_verifier_validates_sha256_anti_rollback_and_seals_descriptors() {
+    let elf = synthetic_wx_elf64();
+    let digest = sha256(&elf);
+    let slot_a = BootSlotMeta {
+        slot: BootSlotId::SlotA,
+        security_version: 3,
+        kernel_sha256: digest,
+        expected_sha256: digest,
+        verified_signature: true,
+        boot_attempts_left: 2,
+        marked_good: true,
+    };
+    let slot_b = BootSlotMeta {
+        slot: BootSlotId::SlotB,
+        security_version: 2,
+        kernel_sha256: digest,
+        expected_sha256: digest,
+        verified_signature: true,
+        boot_attempts_left: 2,
+        marked_good: true,
+    };
+    let mut e0 = MemoryMapEntryV2 {
+        base_phys: 0x0010_0000,
+        len_bytes: 0x0400_0000,
+        mem_type: RING0_MEM_TYPE_USABLE,
+        flags: 0,
+        reserved0: 0,
+        entry_crc32c: 0,
+        reserved1: [0; 24],
+    };
+    let e0_raw = e0.to_le_bytes();
+    e0.entry_crc32c = os_abi::codec::read_u32_le(&e0_raw, 20);
+    let raw_mm = [e0];
+    let mut norm = raw_mm;
+    let input = BootChainInput {
+        preferred_slot: BootSlotId::SlotB,
+        slot_a,
+        slot_b,
+        rescue: slot_a,
+        min_security_version: 3,
+        kernel_elf_bytes: &elf,
+        expected_kernel_sha256: Some(digest),
+        raw_memmap: &raw_mm,
+        hhdm_offset: 0xFFFF_8000_0000_0000,
+        boot_epoch_secs: 42,
+        entropy_seed: core::array::from_fn(|i| (i as u8).wrapping_mul(37).wrapping_add(11)),
+        boot_policy_sha256: [0x73; 32],
+        mem_map_phys_addr: 0x10000,
+        boot_ring_table_phys: 0x20000,
+        root_cnode_phys: 0x30000,
+        acpi_or_dtb_phys: 0x40000,
+        firmware_attest_phys: 0x50000,
+        hw_topology_phys: 0x60000,
+        kernel_cmd_ring_phys: 0x70000,
+    };
+    let Ok(arts) = BootChainVerifier::verify_and_seal(&input, &mut norm) else {
+        std::process::exit(101);
+    };
+    assert_eq!(arts.slot_selection.chosen, BootSlotId::SlotA);
+    assert!(arts.slot_selection.fell_back);
+    assert_eq!(arts.kernel_sha256, digest);
+    assert!(arts.attest.validate().is_ok());
+    assert!(arts.boot_info.validate().is_ok());
+
+    // Tampered expected SHA-256 fails closed.
+    let mut bad = input;
+    bad.expected_kernel_sha256 = Some([0xFF; 32]);
+    assert_eq!(
+        BootChainVerifier::verify_and_seal(&bad, &mut norm),
+        Err(KernelErrorCode::InvalidCrc)
+    );
+}

@@ -1,6 +1,6 @@
 //! Entry point for `os-gates`: independent mechanical boundary verification for `os/`.
 //!
-//! Enforces all 8 locked gates (LD-1 through LD-7):
+//! Enforces all 11 locked gates (LD-1 through LD-7 + LD-W1/LD-W2 + Baseline):
 //! 1. `OS_RING0_NO_CORE_OR_ALLOC`
 //! 2. `OS_RING1_CORE_WHITELIST`
 //! 3. `OS_MODULE_SIZE` (<= 450 lines/file, 0 unconditional dead_code, mandatory ALLOW_REASON)
@@ -9,6 +9,9 @@
 //! 6. `OS_NO_FLOAT_OR_SIMD_IN_RING0`
 //! 7. `OS_ARCH_NEUTRALITY`
 //! 8. `OS_KANI_UNWIND_AND_SHARD`
+//! 9. `OS_NO_PROTOCOL_LEAK_IN_RING0`
+//! 10. `OS_LAYER_DAG_STRICT`
+//! 11. `OS_BASELINE_CONTRACT` (`os/benches/baseline.json` + `linux-reference.json` + 0-alloc invariant)
 
 #![forbid(unsafe_code)]
 
@@ -43,7 +46,7 @@ fn main() -> ExitCode {
     };
     let violations = checks::run_all_gates(&os_root);
     if violations.is_empty() {
-        println!("os-gates: PASS (0 violations across all 8 boundary gates)");
+        println!("os-gates: PASS (0 violations across all 11 boundary gates)");
         ExitCode::SUCCESS
     } else {
         for v in &violations {

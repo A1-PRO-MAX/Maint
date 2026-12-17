@@ -1,7 +1,9 @@
 //! Firmware attestation, hardware topology, and strict KernelBootInfoV2 descriptors.
 
 use crate::boot::{BootRingTableV2, MemoryMapEntryV2};
-use crate::codec::{crc32c_abi, is_all_zero, read_u16_le, read_u32_le, read_u64_le, write_bytes};
+use crate::codec::{
+    crc32c_abi, crc32c_const, is_all_zero, read_u16_le, read_u32_le, read_u64_le, write_bytes,
+};
 use crate::constants::{
     RING0_ABI_VERSION, RING0_ARCH_AARCH64, RING0_ARCH_RISCV64, RING0_ARCH_X86_64,
     RING0_BOOT_FLAG_ALL, RING0_BOOT_FLAG_STRICT_ABI, RING0_BOOT_FLAG_ZERO_PTY, RING0_BOOT_MAGIC,
@@ -33,7 +35,7 @@ const _: () = {
 
 impl FirmwareAttestV2 {
     #[must_use]
-    pub fn to_le_bytes(&self) -> [u8; 128] {
+    pub const fn to_le_bytes_const(&self) -> [u8; 128] {
         let mut out = [0u8; 128];
         let _ = write_bytes(&mut out, 0, &self.magic.to_le_bytes());
         let _ = write_bytes(&mut out, 4, &self.abi_version.to_le_bytes());
@@ -44,9 +46,27 @@ impl FirmwareAttestV2 {
         let _ = write_bytes(&mut out, 104, &self.reserved0.to_le_bytes());
         let _ = write_bytes(&mut out, 112, &self.attested_tick.to_le_bytes());
         let _ = write_bytes(&mut out, 124, &self.reserved1.to_le_bytes());
-        let crc = crc32c_abi(&out[..120]);
+        let mut body = [0u8; 120];
+        let mut i = 0usize;
+        while i < 120 {
+            body[i] = out[i];
+            i += 1;
+        }
+        let crc = crc32c_const(&body);
         let _ = write_bytes(&mut out, 120, &crc.to_le_bytes());
         out
+    }
+
+    #[must_use]
+    pub const fn seal_const(mut self) -> Self {
+        let bytes = self.to_le_bytes_const();
+        self.crc32c = read_u32_le(&bytes, 120);
+        self
+    }
+
+    #[must_use]
+    pub fn to_le_bytes(&self) -> [u8; 128] {
+        self.to_le_bytes_const()
     }
 
     #[must_use]
@@ -248,7 +268,7 @@ const _: () = {
 
 impl KernelBootInfoV2 {
     #[must_use]
-    pub fn to_le_bytes(&self) -> [u8; 192] {
+    pub const fn to_le_bytes_const(&self) -> [u8; 192] {
         let mut out = [0u8; 192];
         let _ = write_bytes(&mut out, 0, &self.magic.to_le_bytes());
         let _ = write_bytes(&mut out, 4, &self.abi_version.to_le_bytes());
@@ -281,9 +301,27 @@ impl KernelBootInfoV2 {
         let _ = write_bytes(&mut out, 148, &self.reserved2.to_le_bytes());
         let _ = write_bytes(&mut out, 152, &self.reserved3);
         let _ = write_bytes(&mut out, 188, &self.reserved4.to_le_bytes());
-        let crc = crc32c_abi(&out[..184]);
+        let mut body = [0u8; 184];
+        let mut i = 0usize;
+        while i < 184 {
+            body[i] = out[i];
+            i += 1;
+        }
+        let crc = crc32c_const(&body);
         let _ = write_bytes(&mut out, 184, &crc.to_le_bytes());
         out
+    }
+
+    #[must_use]
+    pub const fn seal_const(mut self) -> Self {
+        let bytes = self.to_le_bytes_const();
+        self.header_crc32c = read_u32_le(&bytes, 184);
+        self
+    }
+
+    #[must_use]
+    pub fn to_le_bytes(&self) -> [u8; 192] {
+        self.to_le_bytes_const()
     }
 
     #[must_use]

@@ -7,21 +7,13 @@ use os_abi::constants::{
     RING0_TIER_T2_ELEVATED,
 };
 use os_abi::error::KernelErrorCode;
-use os_abi::native_bus::{NativeOpKind, NativeOperationSpec, ObjectId, ObjectVersion};
-use os_ring1_services::catalog::{ServiceCatalog, ServiceState};
-use os_ring1_services::console::{
+use os_abi::native_bus::{NativeOpKind, NativeOperationSpec};
+use os_console::console::{
     ConsoleHistory, ConsoleParseErrorKind, complete_command_prefix, escape_control_chars,
     parse_typed_command,
 };
-use os_ring1_services::graph::{TypedGraphEdge, TypedGraphNode, TypedOpGraph};
-use os_ring1_services::storage_pool::{
-    DeviceKind, NativeStoragePool, PowerCutPoint, StorageClass, StorageCommitSpec,
-};
-use os_ring1_services::storage_views::{
-    LegacyFatVolume, STORAGE_CAP_CONTENT_READ, STORAGE_CAP_CONTENT_WRITE,
-    STORAGE_CAP_DESTRUCTIVE_FORMAT, STORAGE_CAP_POOL_ADMIN, STORAGE_CAP_POOL_INSPECT,
-    STORAGE_CAP_SNAPSHOT, StorageControlBus,
-};
+use os_svc_bus::catalog::{ServiceCatalog, ServiceState};
+use os_svc_bus::graph::{TypedGraphEdge, TypedGraphNode, TypedOpGraph};
 
 #[test]
 fn trace3_and_4_typed_console_grammar_completion_redaction_and_dag() {
@@ -203,211 +195,7 @@ fn trace3_and_4_typed_console_grammar_completion_redaction_and_dag() {
 }
 
 #[test]
-fn trace8_and_9_asymmetric_pool_power_loss_reconnect_zns_fdp_views_and_fat() {
-    let mut pool: NativeStoragePool<4, 8, 16> = NativeStoragePool::new();
-    // 1. Single fault domain: R2Dual MUST fail closed (never downgrade to single copy).
-    assert!(
-        pool.attach_device(1, 10, DeviceKind::ConventionalNvme, 1000)
-            .is_ok()
-    );
-    let cap1 = pool.capacity_summary();
-    assert_eq!(cap1.r2_dual_capacity_blocks, 0);
-    assert_eq!(cap1.r1_single_capacity_blocks, 1000);
-    assert_eq!(
-        pool.commit_object_version(
-            1,
-            ObjectId(1),
-            ObjectVersion(0),
-            StorageClass::R2Dual,
-            [1; 32],
-            10,
-        ),
-        Err(KernelErrorCode::Unsupported)
-    );
-
-    // 2. Asymmetric 2 fault domains (1000 + 512): exact 512 R2Dual + 488 R1Single!
-    assert!(pool.attach_device(2, 20, DeviceKind::ZnsZone, 512).is_ok());
-    let cap2 = pool.capacity_summary();
-    assert_eq!(cap2.online_fault_domains, 2);
-    assert_eq!(cap2.r2_dual_capacity_blocks, 512);
-    assert_eq!(cap2.r1_single_capacity_blocks, 488);
-
-    // 3. ZNS vs FDP separation: ZNS rejects random overwrite; FDP accepts placement hint.
-    assert!(pool.write_device_extent(2, 0, 8, None).is_ok());
-    assert_eq!(
-        pool.write_device_extent(2, 0, 4, None),
-        Err(KernelErrorCode::InvalidRequest)
-    );
-    assert!(
-        pool.attach_device(3, 30, DeviceKind::FdpHinted, 256)
-            .is_ok()
-    );
-    assert!(pool.write_device_extent(3, 16, 4, Some(7)).is_ok());
-
-    // 4. CoW commit + all power-loss cut-points + writer-epoch fencing.
-    assert_eq!(
-        pool.commit_object_version(
-            1,
-            ObjectId(7),
-            ObjectVersion(0),
-            StorageClass::R2Dual,
-            [0xAA; 32],
-            8,
-        ),
-        Ok((ObjectVersion(0), ObjectVersion(1)))
-    );
-    // Cut before commit log: object stays at v1.
-    assert_eq!(
-        pool.commit_object_with_fault(
-            StorageCommitSpec {
-                writer_epoch: 1,
-                object_id: ObjectId(7),
-                expected_version: ObjectVersion(1),
-                storage_class: StorageClass::R2Dual,
-                content_hash: [0xBB; 32],
-                size_blocks: 8,
-                ttl_expires_tick: 0,
-                reclaimable: false,
-                fdp_ruh_id: 0,
-            },
-            Some(PowerCutPoint::AfterDataBeforeCommitLog)
-        ),
-        Err(KernelErrorCode::Suspended)
-    );
-    assert_eq!(
-        pool.get_object(ObjectId(7)).map(|o| o.version),
-        Some(ObjectVersion(1))
-    );
-    // Torn commit log tail: discarded cleanly by recovery.
-    assert_eq!(
-        pool.commit_object_with_fault(
-            StorageCommitSpec {
-                writer_epoch: 1,
-                object_id: ObjectId(7),
-                expected_version: ObjectVersion(1),
-                storage_class: StorageClass::R2Dual,
-                content_hash: [0xCC; 32],
-                size_blocks: 8,
-                ttl_expires_tick: 0,
-                reclaimable: false,
-                fdp_ruh_id: 0,
-            },
-            Some(PowerCutPoint::TornCommitLogTail)
-        ),
-        Err(KernelErrorCode::Suspended)
-    );
-    assert_eq!(pool.recover_after_power_loss(), Ok(1));
-    assert_eq!(
-        pool.get_object(ObjectId(7)).map(|o| o.version),
-        Some(ObjectVersion(1))
-    );
-    // Cut after commit log before metadata: recovery replays committed v2!
-    assert_eq!(
-        pool.commit_object_with_fault(
-            StorageCommitSpec {
-                writer_epoch: 1,
-                object_id: ObjectId(7),
-                expected_version: ObjectVersion(1),
-                storage_class: StorageClass::R2Dual,
-                content_hash: [0xDD; 32],
-                size_blocks: 8,
-                ttl_expires_tick: 0,
-                reclaimable: false,
-                fdp_ruh_id: 0,
-            },
-            Some(PowerCutPoint::AfterCommitLogBeforeMetadata)
-        ),
-        Err(KernelErrorCode::Suspended)
-    );
-    assert_eq!(
-        pool.get_object(ObjectId(7)).map(|o| o.version),
-        Some(ObjectVersion(1))
-    );
-    assert_eq!(pool.recover_after_power_loss(), Ok(2));
-    assert_eq!(
-        pool.get_object(ObjectId(7)).map(|o| o.version),
-        Some(ObjectVersion(2))
-    );
-    // Writer-epoch fencing rejects stale epoch!
-    assert_eq!(pool.fence_writer_epoch(), Ok(2));
-    assert_eq!(
-        pool.commit_object_version(
-            1,
-            ObjectId(7),
-            ObjectVersion(2),
-            StorageClass::R2Dual,
-            [0xEE; 32],
-            8,
-        ),
-        Err(KernelErrorCode::StalePolicyEpoch)
-    );
-
-    // 5. Disconnect & reconnect: gen_epoch bump + dirty-bitmap delta resync!
-    assert!(pool.offline_device(2).is_ok());
-    assert!(pool.capacity_summary().degraded);
-    assert!(pool.mark_offline_dirty_extent(2, 9).is_ok());
-    let Ok(report) = pool.reconnect_device(2, 1) else {
-        std::process::exit(101);
-    };
-    assert!(report.stale_detected);
-    assert_eq!(report.new_gen_epoch, 2);
-    assert!(report.resynced_extents >= 2);
-    assert!(!pool.capacity_summary().degraded);
-
-    // 6. File Manager vs Disk Manager capability separation over unified Ring 1 bus.
-    let file_caps = STORAGE_CAP_CONTENT_READ | STORAGE_CAP_CONTENT_WRITE | STORAGE_CAP_SNAPSHOT;
-    assert!(StorageControlBus::file_read_meta(&pool, file_caps, ObjectId(7)).is_ok());
-    assert_eq!(
-        StorageControlBus::file_snapshot(&mut pool, file_caps, ObjectId(7)),
-        Ok(1)
-    );
-    assert_eq!(
-        StorageControlBus::disk_pool_inspect(&pool, file_caps),
-        Err(KernelErrorCode::PermissionDenied)
-    );
-    assert_eq!(
-        StorageControlBus::disk_format(&mut pool, file_caps, Some(1), 2),
-        Err(KernelErrorCode::PermissionDenied)
-    );
-    let admin_caps =
-        STORAGE_CAP_POOL_INSPECT | STORAGE_CAP_POOL_ADMIN | STORAGE_CAP_DESTRUCTIVE_FORMAT;
-    assert!(StorageControlBus::disk_pool_inspect(&pool, admin_caps).is_ok());
-    assert_eq!(
-        StorageControlBus::disk_format(&mut pool, admin_caps, None, 2),
-        Err(KernelErrorCode::ApprovalRequired)
-    );
-    assert!(StorageControlBus::disk_format(&mut pool, admin_caps, Some(55), 2).is_ok());
-
-    // 7. Read-only Legacy FAT projection: honest caps, traversal/write denied, malformed isolated.
-    let bad_bpb = [0u8; 512];
-    assert_eq!(
-        LegacyFatVolume::mount_readonly(&bad_bpb),
-        Err(KernelErrorCode::InvalidMagic)
-    );
-    let mut bpb = [0u8; 512];
-    bpb[11..13].copy_from_slice(&512u16.to_le_bytes());
-    bpb[13] = 8;
-    bpb[16] = 2;
-    bpb[19..21].copy_from_slice(&2048u16.to_le_bytes());
-    bpb[43..54].copy_from_slice(b"BACKUP_FAT ");
-    bpb[510] = 0x55;
-    bpb[511] = 0xAA;
-    let Ok(fat) = LegacyFatVolume::mount_readonly(&bpb) else {
-        std::process::exit(101);
-    };
-    let caps = fat.capabilities();
-    assert!(caps.read_only && !caps.supports_cas_versions && !caps.supports_snapshots);
-    assert!(fat.validate_projected_path("docs/readme.txt").is_ok());
-    assert_eq!(
-        fat.validate_projected_path("../secret.txt"),
-        Err(KernelErrorCode::InvalidUri)
-    );
-    assert_eq!(
-        fat.write_denied("docs/readme.txt"),
-        Err(KernelErrorCode::PermissionDenied)
-    );
-
-    // 8. Plan E.1 console hardening: duplicate flag, oversized line, and history session/epoch clear.
+fn console_duplicate_flag_oversized_line_and_history_context_reset() {
     let dup = parse_typed_command("storage.cache.plan --limit 1GiB --limit 2GiB");
     assert_eq!(
         dup.err().map(|e| e.kind),
@@ -424,11 +212,9 @@ fn trace8_and_9_asymmetric_pool_power_loss_reconnect_zns_fdp_views_and_fat() {
     assert_eq!(hist.len(), 1);
     assert!(!hist.sync_context(101, 1));
     assert_eq!(hist.len(), 1);
-    // Principal switch clears history immediately.
     assert!(hist.sync_context(202, 1));
     assert!(hist.is_empty());
     hist.record_redacted_head("gov.policy.inspect");
-    // Catalog epoch change clears history immediately.
     assert!(hist.sync_context(202, 2));
     assert!(hist.is_empty());
 }
@@ -444,8 +230,8 @@ fn dod_hot_cold_soa_sizes_eytzinger_lookup_and_bitsets() {
     };
     use os_abi::native_bus::{FrontendKind, NativePrincipalRole, ObjectId, ObjectVersion};
     use os_abi::uri::CanonicalUriV2;
-    use os_ring1_services::catalog::{OpHotEntry, ServiceHotEntry};
-    use os_ring1_services::user_iface::{HandleBinding, HandleHotSlot, Ring2Session};
+    use os_console::user_iface::{HandleBinding, HandleHotSlot, Ring2Session};
+    use os_svc_bus::catalog::{OpHotEntry, ServiceHotEntry};
 
     assert!(size_of::<ServiceHotEntry>() <= 16);
     assert!(size_of::<OpHotEntry>() <= 16);
@@ -522,7 +308,7 @@ fn dod_hot_cold_soa_sizes_eytzinger_lookup_and_bitsets() {
 
 #[test]
 fn plumber_badge_hop_limit_tlv_and_no_auto_approval() {
-    use os_ring1_services::plumber::{PlumberDispatch, PlumberRouter, validate_attrs};
+    use os_svc_bus::plumber::{PlumberDispatch, PlumberRouter, validate_attrs};
     let attrs = [0x01, 0x00, 0x02, 0x00, 0xAA, 0xBB];
     assert_eq!(validate_attrs(&attrs), Ok(1));
     assert_eq!(

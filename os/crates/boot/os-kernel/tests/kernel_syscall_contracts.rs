@@ -3,26 +3,34 @@
 use os_abi::arch_port::{ArchPort, AsidPoolId, FrameId, IommuDomainId, PagePerms, VSpaceId};
 use os_abi::boot::{BootRingTableV2, MemoryMapEntryV2};
 use os_abi::boot_info::KernelBootInfoV2;
+use os_abi::bus_frame::OperationManifestV2;
 use os_abi::codec::crc32c_abi;
 use os_abi::constants::{
     RING0_ABI_VERSION, RING0_ARCH_X86_64, RING0_BOOT_FLAG_STRICT_ABI, RING0_BOOT_FLAG_ZERO_PTY,
-    RING0_BOOT_MAGIC, RING0_CAP_FLAG_LIVE, RING0_CAP_RIGHT_READ, RING0_DOMAIN_STORAGE,
-    RING0_FAST_IPC_MAGIC, RING0_MANIFEST_READ_ONLY, RING0_OBJ_DEVICE, RING0_OP_STORAGE_READ,
-    RING0_PAGE_SHIFT_4K, RING0_PRINCIPAL_AI_AGENT_MCP, RING0_PRINCIPAL_HUMAN_CLI, RING0_TIER_MAX,
+    RING0_BOOT_MAGIC, RING0_CAP_FLAG_LIVE, RING0_CAP_RIGHT_CONFIGURE, RING0_CAP_RIGHT_INVOKE,
+    RING0_CAP_RIGHT_MAP, RING0_CAP_RIGHT_READ, RING0_CAP_RIGHT_WRITE, RING0_DOMAIN_STORAGE,
+    RING0_FAST_IPC_MAGIC, RING0_MANIFEST_READ_ONLY, RING0_OBJ_DEVICE, RING0_OBJ_IOMMU_DOMAIN,
+    RING0_OBJ_IRQ_HANDLER, RING0_OBJ_NOTIFICATION, RING0_OBJ_SHM_RING, RING0_OP_STORAGE_READ,
+    RING0_PAGE_SHIFT_4K, RING0_PRINCIPAL_AI_AGENT, RING0_PRINCIPAL_HUMAN_CLI, RING0_TIER_MAX,
     RING0_TIER_T0_READ_ONLY,
 };
+use os_abi::driver_grant::DriverGrantBundleV2;
 use os_abi::error::KernelErrorCode;
 use os_abi::fast_ipc::FastIpcCapCallV2;
-use os_abi::mcp_bus::McpToolManifestV2;
 use os_abi::native_bus::{ApprovalAuthority, FrontendKind, NativePrincipalRole};
 use os_abi::policy::{PrincipalCeilingV2, StaticNamespaceBindingV2, StaticUriPrefixV2};
 use os_abi::policy_desc::StaticPolicyDescV2;
 use os_abi::rescue_port::{RescueFrameV2, RescueOpcode};
 use os_abi::uri::CanonicalUriV2;
-use os_kernel::{ClosedSyscallOp, KernelSyscallArgs, KernelSyscallResult, dispatch_closed_syscall};
+use os_kernel::{
+    ClosedSyscallOp, KernelSyscallArgs, KernelSyscallResult, dispatch_closed_syscall,
+    dispatch_driver_syscall,
+};
 use os_tcb::KernelState;
 use os_tcb::cspace::{CapEntry, NO_CAP};
 use os_tcb::endpoint_ctx::{EndpointRole, RegisteredEndpoint};
+use os_tcb::ipc::Notification;
+use os_tcb::objects::{DriverAuthorityTable, IommuDomain};
 
 #[derive(Debug, Default)]
 struct KernelTestArch;
@@ -116,7 +124,15 @@ fn closed_8_primitive_syscall_dispatch_end_to_end() {
         Some(ClosedSyscallOp::RescueProbe)
     );
     assert_eq!(ClosedSyscallOp::from_u64(0), None);
-    assert_eq!(ClosedSyscallOp::from_u64(9), None);
+    assert_eq!(
+        ClosedSyscallOp::from_u64(9),
+        Some(ClosedSyscallOp::DriverDmaControl)
+    );
+    assert_eq!(
+        ClosedSyscallOp::from_u64(10),
+        Some(ClosedSyscallOp::IrqAckWait)
+    );
+    assert_eq!(ClosedSyscallOp::from_u64(11), None);
 
     let mut desc = StaticPolicyDescV2::zeroed();
     desc.profile_id[..6].copy_from_slice(b"kernel");
@@ -135,7 +151,7 @@ fn closed_8_primitive_syscall_dispatch_end_to_end() {
         reserved: 0,
     };
     desc.ceiling_count = 2;
-    for (idx, kind) in [RING0_PRINCIPAL_AI_AGENT_MCP, RING0_PRINCIPAL_HUMAN_CLI]
+    for (idx, kind) in [RING0_PRINCIPAL_AI_AGENT, RING0_PRINCIPAL_HUMAN_CLI]
         .into_iter()
         .enumerate()
     {
@@ -185,9 +201,9 @@ fn closed_8_primitive_syscall_dispatch_end_to_end() {
     };
     let raw = boot.to_le_bytes();
     boot.header_crc32c = crc32c_abi(&raw[..184]);
-    static MANIFESTS: std::sync::OnceLock<[McpToolManifestV2; 1]> = std::sync::OnceLock::new();
+    static MANIFESTS: std::sync::OnceLock<[OperationManifestV2; 1]> = std::sync::OnceLock::new();
     let manifests = MANIFESTS.get_or_init(|| {
-        let mut m = McpToolManifestV2 {
+        let mut m = OperationManifestV2 {
             tool_id: RING0_OP_STORAGE_READ,
             domain_id: RING0_DOMAIN_STORAGE,
             required_tier: RING0_TIER_T0_READ_ONLY,
@@ -281,5 +297,157 @@ fn closed_8_primitive_syscall_dispatch_end_to_end() {
             }
         ),
         Ok(KernelSyscallResult::Count(1))
+    );
+
+    // Stage W5: DriverAuthorityTable + DriverGrantBundleV2 + closed syscalls 9 & 10 + quarantine.
+    let mut mint_cap = |kind: u16, rights: u32, owner: u32| -> CapEntry {
+        state
+            .install_root_cap(CapEntry {
+                cap_id: NO_CAP,
+                generation: 0,
+                kind,
+                owner_domain_id: owner,
+                rights,
+                flags: RING0_CAP_FLAG_LIVE,
+                badge: 100 + u64::from(kind),
+                object_ref: u64::from(kind) << 12,
+                parent_cap_id: NO_CAP,
+                parent_generation: 0,
+                revocation_epoch: 1,
+                uri_sha256_prefix: 0,
+            })
+            .unwrap_or_else(|_| std::process::exit(101))
+    };
+    let bar_c = mint_cap(
+        RING0_OBJ_DEVICE,
+        RING0_CAP_RIGHT_READ | RING0_CAP_RIGHT_WRITE,
+        77,
+    );
+    let irq_c = mint_cap(
+        RING0_OBJ_IRQ_HANDLER,
+        RING0_CAP_RIGHT_INVOKE | RING0_CAP_RIGHT_CONFIGURE,
+        77,
+    );
+    let iommu_c = mint_cap(
+        RING0_OBJ_IOMMU_DOMAIN,
+        RING0_CAP_RIGHT_MAP | RING0_CAP_RIGHT_CONFIGURE,
+        77,
+    );
+    let shm_c = mint_cap(
+        RING0_OBJ_SHM_RING,
+        RING0_CAP_RIGHT_READ | RING0_CAP_RIGHT_WRITE,
+        77,
+    );
+    let notif_c = mint_cap(
+        RING0_OBJ_NOTIFICATION,
+        RING0_CAP_RIGHT_READ | RING0_CAP_RIGHT_WRITE,
+        77,
+    );
+
+    let bundle = DriverGrantBundleV2 {
+        magic: 0,
+        abi_version: 0,
+        pcie_bdf: 0x0100,
+        driver_domain_id: 77,
+        driver_generation: 1,
+        acs_group_id: 4,
+        irq_line: 42,
+        irq_signal_bit: 3,
+        reserved0: [0; 3],
+        mmio_bar_phys: 0xFE00_0000,
+        mmio_bar_len: 0x4000,
+        iommu_domain_id: 9,
+        dma_budget_bytes: 16 * 4096,
+        bar_cap_slot: bar_c.cap_id,
+        bar_cap_gen: bar_c.generation,
+        irq_cap_slot: irq_c.cap_id,
+        irq_cap_gen: irq_c.generation,
+        iommu_cap_slot: iommu_c.cap_id,
+        iommu_cap_gen: iommu_c.generation,
+        shm_cap_slot: shm_c.cap_id,
+        notif_cap_slot: notif_c.cap_id,
+        reserved1: 0,
+        bundle_crc32c: 0,
+    }
+    .new_sealed();
+    assert!(bundle.validate().is_ok());
+
+    let mut drivers: DriverAuthorityTable<8> = DriverAuthorityTable::new();
+    // Kernel RAM overlap fails closed.
+    assert_eq!(
+        drivers.register_driver(&bundle, 0, state.cspace(), &[(0xFE00_0000, 0x1000)]),
+        Err(KernelErrorCode::PermissionDenied)
+    );
+    assert_eq!(
+        drivers.register_driver(&bundle, 0, state.cspace(), &[(0x0010_0000, 0x0020_0000)]),
+        Ok(0)
+    );
+
+    // O(1) IRQ capture -> Notification signal -> syscall #10 IrqAckWait -> syscall #9 DMA control.
+    let Ok(notif0) = Notification::new(notif_c.cap_id, notif_c.generation, 77, 1, 0xFFFF) else {
+        std::process::exit(101);
+    };
+    let mut notifs = [notif0];
+    let mut arch = KernelTestArch;
+    let Ok(fwd) = drivers.on_hardware_irq(42, &mut arch, &mut notifs) else {
+        std::process::exit(101);
+    };
+    assert_eq!(fwd.driver_domain_id, 77);
+    assert_eq!(fwd.pending_signals, 1u64 << 3);
+    assert_eq!(
+        dispatch_driver_syscall(
+            &state,
+            &mut drivers,
+            &mut arch,
+            KernelSyscallArgs::IrqAckWait {
+                driver_domain_id: 77,
+                irq_cap_slot: irq_c.cap_id,
+                irq_cap_gen: irq_c.generation,
+                irq_line: 42,
+            }
+        ),
+        Ok(KernelSyscallResult::IrqAcked(42))
+    );
+    assert_eq!(
+        dispatch_driver_syscall(
+            &state,
+            &mut drivers,
+            &mut arch,
+            KernelSyscallArgs::DriverDmaControl {
+                driver_domain_id: 77,
+                iommu_cap_slot: iommu_c.cap_id,
+                iommu_cap_gen: iommu_c.generation,
+                len_bytes: 8 * 4096,
+            }
+        ),
+        Ok(KernelSyscallResult::DriverDmaDomain(9))
+    );
+
+    // Atomic single-call quarantine: masks IRQ, flushes IOMMU, revokes BAR/IRQ/IOMMU caps.
+    let mut iommu: IommuDomain<KernelTestArch, 4> =
+        IommuDomain::new(IommuDomainId(9), 77, KernelTestArch);
+    let Ok(q_rep) = drivers.quarantine_driver(77, state.cspace_mut(), &mut iommu, &mut arch) else {
+        std::process::exit(101);
+    };
+    assert!(q_rep.irq_masked);
+    assert_eq!(q_rep.caps_revoked, 3);
+    assert_eq!(q_rep.new_generation, 2);
+    assert!(
+        state
+            .cspace()
+            .lookup_hot(bar_c.cap_id, bar_c.generation)
+            .is_none()
+    );
+    assert!(
+        state
+            .cspace()
+            .lookup_hot(irq_c.cap_id, irq_c.generation)
+            .is_none()
+    );
+    assert!(
+        state
+            .cspace()
+            .lookup_hot(iommu_c.cap_id, iommu_c.generation)
+            .is_none()
     );
 }

@@ -3,8 +3,9 @@
 use crate::cap_obj::rights_mask_allowed_for_kind;
 use crate::codec::{crc32c_abi, read_u16_le, read_u32_le, read_u64_le, write_bytes};
 use crate::constants::{
-    RING0_ABI_VERSION, RING0_CAP_FLAG_ALL, RING0_CAP_RIGHT_ALL, RING0_MAX_CAP_TRANSFER_SLOTS,
-    RING0_MAX_MCP_PAYLOAD_BYTES, RING0_MCP_BUS_FLAG_ALL, RING0_MCP_REPLY_MAGIC, RING0_OBJ_KIND_MAX,
+    RING0_ABI_VERSION, RING0_BUS_FLAG_ALL, RING0_BUS_REPLY_MAGIC, RING0_CAP_FLAG_ALL,
+    RING0_CAP_RIGHT_ALL, RING0_MAX_BUS_PAYLOAD_BYTES, RING0_MAX_CAP_TRANSFER_SLOTS,
+    RING0_OBJ_KIND_MAX,
 };
 use crate::error::KernelErrorCode;
 /// 32 B out-of-band capability transfer descriptor.
@@ -102,7 +103,7 @@ impl CapTransferDescV2 {
 /// 64 B MCP Bus v2 reply header.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct McpReplyHeaderV2 {
+pub struct BusReplyHeaderV2 {
     pub magic: u32,
     pub abi_version: u16,
     pub status_code: u16,
@@ -123,13 +124,13 @@ pub struct McpReplyHeaderV2 {
 }
 
 const _: () = {
-    assert!(core::mem::size_of::<McpReplyHeaderV2>() == 64);
-    assert!(core::mem::align_of::<McpReplyHeaderV2>() == 8);
-    assert!(core::mem::offset_of!(McpReplyHeaderV2, payload_crc32c) == 48);
-    assert!(core::mem::offset_of!(McpReplyHeaderV2, header_crc32c) == 56);
+    assert!(core::mem::size_of::<BusReplyHeaderV2>() == 64);
+    assert!(core::mem::align_of::<BusReplyHeaderV2>() == 8);
+    assert!(core::mem::offset_of!(BusReplyHeaderV2, payload_crc32c) == 48);
+    assert!(core::mem::offset_of!(BusReplyHeaderV2, header_crc32c) == 56);
 };
 
-impl McpReplyHeaderV2 {
+impl BusReplyHeaderV2 {
     #[must_use]
     pub fn to_le_bytes(&self) -> [u8; 64] {
         let mut out = [0u8; 64];
@@ -178,19 +179,19 @@ impl McpReplyHeaderV2 {
     }
 
     fn validate_fields(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_MCP_REPLY_MAGIC {
+        if self.magic != RING0_BUS_REPLY_MAGIC {
             return Err(KernelErrorCode::InvalidMagic);
         }
         if self.abi_version != RING0_ABI_VERSION {
             return Err(KernelErrorCode::UnsupportedVersion);
         }
-        if (self.flags & !RING0_MCP_BUS_FLAG_ALL) != 0 {
+        if (self.flags & !RING0_BUS_FLAG_ALL) != 0 {
             return Err(KernelErrorCode::UnknownFlag);
         }
         if self.reserved0 != 0 || self.reserved1 != 0 || self.reserved2 != 0 {
             return Err(KernelErrorCode::ReservedNonZero);
         }
-        if self.payload_len as usize > RING0_MAX_MCP_PAYLOAD_BYTES {
+        if self.payload_len as usize > RING0_MAX_BUS_PAYLOAD_BYTES {
             return Err(KernelErrorCode::InvalidLength);
         }
         if self.cap_slots_count > RING0_MAX_CAP_TRANSFER_SLOTS {

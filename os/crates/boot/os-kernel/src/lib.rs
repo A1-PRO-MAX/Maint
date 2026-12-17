@@ -10,4 +10,5 @@ pub mod syscall_dispatch;
 pub use os_arch_x86_64::X86_64Arch;
 pub use syscall_dispatch::{
     ClosedSyscallOp, KernelSyscallArgs, KernelSyscallResult, dispatch_closed_syscall,
+    dispatch_driver_syscall,
 };

@@ -4,11 +4,11 @@
 
 use os_abi::error::KernelErrorCode;
 use os_abi::native_bus::{ObjectId, ObjectVersion};
-use os_ring1_services::storage_contract::{StoragePurpose, StoragePurposeCap};
-use os_ring1_services::storage_pool::{
+use os_svc_storage::storage_contract::{StoragePurpose, StoragePurposeCap};
+use os_svc_storage::storage_pool::{
     DeviceKind, NativeStoragePool, PowerCutPoint, StorageClass, StorageCommitSpec,
 };
-use os_ring1_services::storage_views::{
+use os_svc_storage::storage_views::{
     STORAGE_CAP_CONTENT_WRITE, StorageControlBus, StorageWriteSpec,
 };
 

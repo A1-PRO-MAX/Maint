@@ -10,7 +10,12 @@
 extern crate alloc;
 
 pub mod driver_domain;
+pub mod storage_contract;
 pub mod storage_engine;
+pub mod storage_pool;
+pub mod storage_recovery;
+pub mod storage_types;
+pub mod storage_views;
 pub mod supervisor;
 
 pub use driver_domain::{DriverBlockIoReq, DriverDomainKind, IsolatedDriverDomain};

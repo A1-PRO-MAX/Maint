@@ -1,6 +1,6 @@
 //! Pure-Rust `#![no_std]` zero-unsafe ELF64 header & `PT_LOAD` parser with strict W^X enforcement.
 
-use os_abi::boot_handoff::{ElfSegmentDesc, validate_elf_wx_segments};
+use os_abi::boot_handoff::{ELF_PF_W, ELF_PF_X, ElfSegmentDesc, validate_elf_wx_segments};
 use os_abi::codec::{read_u16_le, read_u32_le, read_u64_le};
 use os_abi::error::KernelErrorCode;
 
@@ -16,6 +16,7 @@ const HIGHER_HALF_MIN: u64 = 0xFFFF_8000_0000_0000;
 pub struct Elf64ParsedImage {
     pub entry_vaddr: u64,
     pub load_segments: [ElfSegmentDesc; 8],
+    pub file_offsets: [u64; 8],
     pub load_count: usize,
 }
 
@@ -47,6 +48,7 @@ pub fn parse_and_validate_elf64(raw: &[u8]) -> Result<Elf64ParsedImage, KernelEr
         file_len: 0,
         flags: 0,
     }; 8];
+    let mut file_offsets = [0u64; 8];
     let mut load_count = 0usize;
 
     for idx in 0..usize::from(phnum) {
@@ -87,6 +89,7 @@ pub fn parse_and_validate_elf64(raw: &[u8]) -> Result<Elf64ParsedImage, KernelEr
             file_len,
             flags,
         };
+        file_offsets[load_count] = p_offset;
         load_count += 1;
     }
 
@@ -94,9 +97,20 @@ pub fn parse_and_validate_elf64(raw: &[u8]) -> Result<Elf64ParsedImage, KernelEr
         return Err(KernelErrorCode::InvalidField);
     }
     validate_elf_wx_segments(&load_segments[..load_count], 4096)?;
+    let entry_in_exec_segment = load_segments[..load_count].iter().any(|seg| {
+        let is_exec_only = (seg.flags & ELF_PF_X) != 0 && (seg.flags & ELF_PF_W) == 0;
+        let Some(end) = seg.vaddr.checked_add(seg.mem_len) else {
+            return false;
+        };
+        is_exec_only && entry_vaddr >= seg.vaddr && entry_vaddr < end
+    });
+    if !entry_in_exec_segment {
+        return Err(KernelErrorCode::PermissionDenied);
+    }
     Ok(Elf64ParsedImage {
         entry_vaddr,
         load_segments,
+        file_offsets,
         load_count,
     })
 }

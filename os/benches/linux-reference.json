@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "description": "Enterprise stripped-Linux (Firecracker microVM / Alpine / io_uring / seL4) reference envelope paired with same-CPU host Linux 6.18.58 measurements.",
+  "systemEnvelopes": [
+    {"name": "firecracker_stripped_vmlinux_bytes", "source": "published_reference", "target": 5242880, "ceiling": 15728640, "unit": "bytes", "note": "Firecracker stripped guest vmlinux (5-15 MiB) vs os-kernel (16.8 KB ELF) + os-boot-uefi (30.7 KB EFI)"},
+    {"name": "firecracker_vmm_to_init_boot_ms", "source": "published_reference", "target": 125.0, "ceiling": 125.0, "unit": "ms", "note": "Firecracker InstanceStart to /sbin/init boot SLA (<125 ms); os H0 QEMU smoke excludes full rootfs"},
+    {"name": "firecracker_vmm_rss_bytes", "source": "published_reference", "target": 5242880, "ceiling": 5242880, "unit": "bytes", "note": "Firecracker VMM memory overhead (<5 MiB) + stripped Linux idle guest RAM (15-30 MiB)"}
+  ],
+  "metricRefs": [
+    {"metric": "ring0_path0_zero_hash_fastpath", "refName": "same_cpu_linux_getpid_syscall", "refNs": 248.07, "source": "same_cpu_host_linux", "comparability": "os_bench measures TCB lookup state machine (excludes x86_64 CR3/syscall-sysret hardware trap tax)"},
+    {"metric": "ring0_sched_direct_ipc_donate_reply", "refName": "sel4_fastpath_ipc_est", "refNs": 150.00, "source": "published_reference", "comparability": "seL4 cross-space fastpath (300-1000 cycles ~100-300 ns); os_bench measures budget donation state machine only"},
+    {"metric": "ring0_sched_per_cpu_pick_next", "refName": "linux_eevdf_context_switch_min", "refNs": 1500.00, "source": "published_reference", "comparability": "Linux process context switch (1500-5000+ ns w/ CR3+TLB); os_bench measures PerCpuRunQueue O(1) pick only"},
+    {"metric": "ring0_local_spsc_1t_64msg_batch", "refName": "linux_io_uring_batched_op_est", "refNs": 25.00, "source": "published_reference", "comparability": "Apples-to-apples lock-free shared-ring batching (io_uring tens of ns/op vs SPSC 64-msg batch)"},
+    {"metric": "ring0_local_spsc_2t_cross_core_msg", "refName": "linux_eventfd_roundtrip_same_cpu", "refNs": 771.50, "source": "same_cpu_host_linux", "comparability": "Same-CPU Linux eventfd kernel signaling (771.50 ns) vs lock-free shared-memory SPSC cursor (zero syscall when polled)"},
+    {"metric": "ring1_storage_pool_commit_version", "refName": "linux_pipe_1b_roundtrip_same_cpu", "refNs": 996.18, "source": "same_cpu_host_linux", "comparability": "Same-CPU Linux pipe IPC roundtrip (996.18 ns) vs Ring 1 storage pool version commit fastpath"}
+  ]
+}

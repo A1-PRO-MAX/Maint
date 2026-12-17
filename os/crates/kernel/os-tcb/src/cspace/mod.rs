@@ -6,6 +6,6 @@ pub mod ops;
 pub mod types;
 
 pub use cdt::Cdt;
-pub use cnode::CNode;
+pub use cnode::{CNode, ColdCapMeta, HotCapSlot};
 pub use ops::CapSpace;
 pub use types::{CAP_ID_RETIRED, CapEntry, EpochBitmap, MAX_EPOCH_WINDOW, NO_CAP, SlotState};

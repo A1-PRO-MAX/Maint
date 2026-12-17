@@ -4,6 +4,7 @@
 use os_abi::Ring0ClientPort;
 use os_abi::arch_port::{ArchPort, AsidPoolId, FrameId, IommuDomainId, PagePerms, VSpaceId};
 use os_abi::boot_info::KernelBootInfoV2;
+use os_abi::bus_frame::OperationManifestV2;
 use os_abi::codec::crc32c_abi;
 use os_abi::constants::{
     RING0_ABI_VERSION, RING0_ARCH_X86_64, RING0_BOOT_FLAG_STRICT_ABI, RING0_BOOT_FLAG_ZERO_PTY,
@@ -11,11 +12,10 @@ use os_abi::constants::{
     RING0_CAP_RIGHT_READ, RING0_CAP_RIGHT_WRITE, RING0_DOMAIN_VFS, RING0_MANIFEST_DESTRUCTIVE,
     RING0_MANIFEST_PUBLIC_DISCOVERY, RING0_MANIFEST_READ_ONLY, RING0_MANIFEST_REQUIRES_ELICITATION,
     RING0_NATIVE_INLINE_PAYLOAD_MAX, RING0_OBJ_DEVICE, RING0_OP_VFS_DELETE, RING0_OP_VFS_READ,
-    RING0_OP_VFS_STAT, RING0_PAGE_SHIFT_4K, RING0_PRINCIPAL_AI_AGENT_MCP, RING0_TIER_MAX,
+    RING0_OP_VFS_STAT, RING0_PAGE_SHIFT_4K, RING0_PRINCIPAL_AI_AGENT, RING0_TIER_MAX,
     RING0_TIER_T0_READ_ONLY, RING0_TIER_T2_ELEVATED,
 };
 use os_abi::error::KernelErrorCode;
-use os_abi::mcp_bus::McpToolManifestV2;
 use os_abi::policy::{PrincipalCeilingV2, StaticNamespaceBindingV2, StaticUriPrefixV2};
 use os_abi::policy_desc::StaticPolicyDescV2;
 use os_abi::uri::CanonicalUriV2;
@@ -159,7 +159,7 @@ fn policy_desc() -> Result<StaticPolicyDescV2, KernelErrorCode> {
     desc.allowed_mutation_prefixes[0] = prefix("kern.vfs://workspace")?;
     desc.ceiling_count = 1;
     desc.ceilings[0] = PrincipalCeilingV2 {
-        kind: RING0_PRINCIPAL_AI_AGENT_MCP,
+        kind: RING0_PRINCIPAL_AI_AGENT,
         max_tier: RING0_TIER_MAX,
         require_elicitation_for_t2: 1,
         allow_subprocesses: 0,
@@ -219,8 +219,8 @@ fn boot_info() -> KernelBootInfoV2 {
     boot
 }
 
-fn make_manifest(tool_id: u32, tier: u8, flags: u16) -> McpToolManifestV2 {
-    let mut m = McpToolManifestV2 {
+fn make_manifest(tool_id: u32, tier: u8, flags: u16) -> OperationManifestV2 {
+    let mut m = OperationManifestV2 {
         tool_id,
         domain_id: RING0_DOMAIN_VFS,
         required_tier: tier,
@@ -239,8 +239,8 @@ fn make_manifest(tool_id: u32, tier: u8, flags: u16) -> McpToolManifestV2 {
     m
 }
 
-fn all_manifests() -> &'static [McpToolManifestV2] {
-    static MANIFESTS: std::sync::OnceLock<[McpToolManifestV2; 3]> = std::sync::OnceLock::new();
+fn all_manifests() -> &'static [OperationManifestV2] {
+    static MANIFESTS: std::sync::OnceLock<[OperationManifestV2; 3]> = std::sync::OnceLock::new();
     MANIFESTS
         .get_or_init(|| {
             [
@@ -378,7 +378,7 @@ fn bridge_to_tcb_end_to_end_t0_audit_cancel_and_approval_isolation() {
         session_badge: 42,
         domain_id: 1,
         manifest_id: 48,
-        principal_kind: RING0_PRINCIPAL_AI_AGENT_MCP,
+        principal_kind: RING0_PRINCIPAL_AI_AGENT,
         required_tier: RING0_TIER_T0_READ_ONLY,
         destructive: false,
         requires_elicitation: false,
@@ -413,13 +413,13 @@ fn bridge_to_tcb_end_to_end_t0_audit_cancel_and_approval_isolation() {
 
 #[test]
 fn trace5_differential_equivalence_native_ring1_vs_mcp_bridge_and_real_approval() {
-    use os_abi::mcp_payload::encode_args_tlv_v2;
+    use os_abi::bus_payload::encode_args_tlv_v2;
     use os_abi::native_bus::{
         ApprovalAuthority, FrontendKind, NativeCapRef, NativeOpKind, NativePrincipalRole,
         NativeRequestV2, OperationPhase,
     };
+    use os_console::user_iface::Ring2Session;
     use os_mcp_bridge::{ApprovalTemplate, KernelApprovalSink, PortApprovalSink};
-    use os_ring1_services::user_iface::Ring2Session;
     use os_tcb::cspace::{CapEntry, NO_CAP};
     use os_tcb::dispatch_native::args_sha256;
     use os_tcb::endpoint_ctx::{EndpointRole, RegisteredEndpoint};

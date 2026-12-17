@@ -13,7 +13,11 @@ pub mod kani_ring1_services;
 pub const fn verified_os_surface_anchors() -> usize {
     core::mem::size_of::<os_abi::ZnsObjectZoneHintV2>()
         + core::mem::size_of::<os_tcb::cspace::CapEntry>()
-        + core::mem::size_of::<os_ring1_services::storage_contract::StoragePurposeCap>()
+        + core::mem::size_of::<os_svc_bus::catalog::ServiceHotEntry>()
+        + core::mem::size_of::<os_svc_governance::audit_seal::AuditBatchSealer>()
+        + core::mem::size_of::<os_svc_storage::storage_contract::StoragePurposeCap>()
+        + core::mem::size_of::<os_console::console::ConsoleParseErrorKind>()
         + core::mem::size_of::<os_wire_proto::JsonValue>()
         + core::mem::size_of::<os_mcp_bridge::McpSession>()
+        + core::mem::size_of::<maint_primitives::ring_cursor::SpscRingCursor<4>>()
 }

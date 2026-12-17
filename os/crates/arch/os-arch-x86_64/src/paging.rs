@@ -19,11 +19,14 @@ const PTE_ADDR_MASK: u64 = 0x000F_FFFF_FFFF_F000;
 pub const PTE_NX: u64 = 1 << 63;
 
 /// Validate that `hhdm_offset`/`pml4_phys` form a usable 4-level paging configuration.
-pub fn validate_paging_config(hhdm_offset: u64, pml4_phys: u64) -> Result<(), KernelErrorCode> {
+pub const fn validate_paging_config(
+    hhdm_offset: u64,
+    pml4_phys: u64,
+) -> Result<(), KernelErrorCode> {
     if hhdm_offset == 0
-        || !hhdm_offset.is_multiple_of(PAGE_BYTES)
+        || (hhdm_offset & (PAGE_BYTES - 1)) != 0
         || pml4_phys == 0
-        || !pml4_phys.is_multiple_of(PAGE_BYTES)
+        || (pml4_phys & (PAGE_BYTES - 1)) != 0
     {
         return Err(KernelErrorCode::UnsupportedArch);
     }
@@ -57,13 +60,14 @@ pub const fn is_canonical_range(vaddr: u64, len: u64) -> bool {
 }
 
 /// Translate a physical address to its HHDM virtual address without wrapping.
-pub fn phys_to_hhdm(hhdm_offset: u64, phys: u64) -> Result<u64, KernelErrorCode> {
+pub const fn phys_to_hhdm(hhdm_offset: u64, phys: u64) -> Result<u64, KernelErrorCode> {
     if phys & !PTE_ADDR_MASK != 0 {
         return Err(KernelErrorCode::InvalidField);
     }
-    hhdm_offset
-        .checked_add(phys)
-        .ok_or(KernelErrorCode::InternalCorruption)
+    match hhdm_offset.checked_add(phys) {
+        Some(v) => Ok(v),
+        None => Err(KernelErrorCode::InternalCorruption),
+    }
 }
 
 /// Validate map input common to map/unmap operations.
@@ -90,7 +94,7 @@ pub fn validate_page_args(
 
 /// Compute leaf PTE bits from validated page permissions (W^X, non-exec device MMIO, and
 /// strong uncached `PTE_PCD | PTE_PWT` attributes for `DEVICE`/`UNCACHED` fail closed).
-pub fn leaf_pte(perms: PagePerms, frame: FrameId) -> Result<u64, KernelErrorCode> {
+pub const fn leaf_pte(perms: PagePerms, frame: FrameId) -> Result<u64, KernelErrorCode> {
     if !perms.is_valid() || perms.has_write_exec() {
         return Err(KernelErrorCode::PermissionDenied);
     }
@@ -114,7 +118,7 @@ pub fn leaf_pte(perms: PagePerms, frame: FrameId) -> Result<u64, KernelErrorCode
 
 /// Compute leaf PTE bits enforcing CPL3 vs CPL0 `PTE_USER` separation: lower-half non-device
 /// mappings receive `PTE_USER`, while upper-half kernel and device MMIO mappings NEVER do.
-pub fn leaf_pte_for_vaddr(
+pub const fn leaf_pte_for_vaddr(
     vaddr: u64,
     perms: PagePerms,
     frame: FrameId,
@@ -122,7 +126,10 @@ pub fn leaf_pte_for_vaddr(
     if !is_canonical_vaddr(vaddr) {
         return Err(KernelErrorCode::InvalidField);
     }
-    let mut pte = leaf_pte(perms, frame)?;
+    let mut pte = match leaf_pte(perms, frame) {
+        Ok(v) => v,
+        Err(e) => return Err(e),
+    };
     if is_user_canonical_vaddr(vaddr) && (perms.bits() & RING0_PAGE_PERM_DEVICE) == 0 {
         pte |= PTE_USER;
     }

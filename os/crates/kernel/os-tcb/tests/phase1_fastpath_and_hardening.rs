@@ -10,6 +10,7 @@ use os_abi::arch_port::{ArchPort, AsidPoolId, FrameId, IommuDomainId, PagePerms,
 use os_abi::audit::MacAuditEntry;
 use os_abi::boot::{BootRingTableV2, MemoryMapEntryV2};
 use os_abi::boot_info::KernelBootInfoV2;
+use os_abi::bus_frame::OperationManifestV2;
 use os_abi::codec::crc32c_abi;
 use os_abi::constants::{
     RING0_ABI_VERSION, RING0_ARCH_X86_64, RING0_BOOT_FLAG_STRICT_ABI, RING0_BOOT_FLAG_ZERO_PTY,
@@ -17,12 +18,11 @@ use os_abi::constants::{
     RING0_DOMAIN_STORAGE, RING0_FAST_IPC_FLAG_MUTATING, RING0_FAST_IPC_MAGIC,
     RING0_MANIFEST_PUBLIC_DISCOVERY, RING0_MANIFEST_READ_ONLY, RING0_NATIVE_INLINE_PAYLOAD_MAX,
     RING0_OBJ_DEVICE, RING0_OP_STORAGE_LIST, RING0_OP_STORAGE_READ, RING0_PAGE_SHIFT_4K,
-    RING0_PRINCIPAL_AI_AGENT_MCP, RING0_PRINCIPAL_AUTOMATION, RING0_PRINCIPAL_HUMAN_CLI,
+    RING0_PRINCIPAL_AI_AGENT, RING0_PRINCIPAL_AUTOMATION, RING0_PRINCIPAL_HUMAN_CLI,
     RING0_PRINCIPAL_USER_APP, RING0_TIER_MAX, RING0_TIER_T0_READ_ONLY, RING0_TIER_T1_REVERSIBLE,
 };
 use os_abi::error::KernelErrorCode;
 use os_abi::fast_ipc::FastIpcCapCallV2;
-use os_abi::mcp_bus::McpToolManifestV2;
 use os_abi::native_bus::{
     ApprovalAuthority, FrontendKind, NativeCapRef, NativeOpKind, NativePrincipalRole,
     NativeRequestV2,
@@ -120,8 +120,8 @@ fn prefix(raw: &str) -> StaticUriPrefixV2 {
         .unwrap_or_else(|_| StaticUriPrefixV2::empty())
 }
 
-fn make_manifest(tool_id: u32, flags: u16) -> McpToolManifestV2 {
-    let mut m = McpToolManifestV2 {
+fn make_manifest(tool_id: u32, flags: u16) -> OperationManifestV2 {
+    let mut m = OperationManifestV2 {
         tool_id,
         domain_id: RING0_DOMAIN_STORAGE,
         required_tier: RING0_TIER_T0_READ_ONLY,
@@ -168,7 +168,7 @@ fn build_kernel(grant_user_app: bool) -> KernelState<TestArch, 32, 16, 8> {
         max_subprocesses: 0,
         reserved: 0,
     };
-    desc.ceilings[0] = base_ceiling(RING0_PRINCIPAL_AI_AGENT_MCP, RING0_TIER_T1_REVERSIBLE);
+    desc.ceilings[0] = base_ceiling(RING0_PRINCIPAL_AI_AGENT, RING0_TIER_T1_REVERSIBLE);
     desc.ceilings[1] = base_ceiling(RING0_PRINCIPAL_HUMAN_CLI, RING0_TIER_MAX);
     desc.ceiling_count = 2;
     if grant_user_app {
@@ -210,7 +210,7 @@ fn build_kernel(grant_user_app: bool) -> KernelState<TestArch, 32, 16, 8> {
     };
     let raw = boot.to_le_bytes();
     boot.header_crc32c = crc32c_abi(&raw[..184]);
-    static MANIFESTS: std::sync::OnceLock<[McpToolManifestV2; 2]> = std::sync::OnceLock::new();
+    static MANIFESTS: std::sync::OnceLock<[OperationManifestV2; 2]> = std::sync::OnceLock::new();
     let manifests = MANIFESTS.get_or_init(|| {
         [
             make_manifest(

@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use os_abi::constants::{
     RING0_MAX_BUDGET_DEPTH, RING0_MAX_DELEGATION_DEPTH, RING0_MAX_POLICY_BINDINGS,
     RING0_MAX_POLICY_CEILINGS, RING0_MAX_POLICY_PREFIXES, RING0_POLICY_ID_BYTES,
-    RING0_PRINCIPAL_AI_AGENT_MCP, RING0_PRINCIPAL_DAEMON_SYS, RING0_PRINCIPAL_DAEMON_USER,
+    RING0_PRINCIPAL_AI_AGENT, RING0_PRINCIPAL_DAEMON_SYS, RING0_PRINCIPAL_DAEMON_USER,
     RING0_PRINCIPAL_HUMAN_CLI, RING0_PRINCIPAL_KERNEL_SERVICE, RING0_TIER_MAX,
 };
 use os_abi::error::KernelErrorCode;
@@ -21,7 +21,7 @@ use crate::json::JsonValue;
 pub fn principal_kind_from_token(token: &str) -> Result<u8, ProtoError> {
     match token {
         "human_cli" => Ok(RING0_PRINCIPAL_HUMAN_CLI),
-        "ai_agent_mcp" => Ok(RING0_PRINCIPAL_AI_AGENT_MCP),
+        "ai_agent_mcp" => Ok(RING0_PRINCIPAL_AI_AGENT),
         "daemon_user" => Ok(RING0_PRINCIPAL_DAEMON_USER),
         "daemon_sys" => Ok(RING0_PRINCIPAL_DAEMON_SYS),
         "kernel_service" => Ok(RING0_PRINCIPAL_KERNEL_SERVICE),
@@ -34,7 +34,7 @@ pub fn principal_kind_from_token(token: &str) -> Result<u8, ProtoError> {
 pub const fn principal_kind_to_token(kind: u8) -> &'static str {
     match kind {
         RING0_PRINCIPAL_HUMAN_CLI => "human_cli",
-        RING0_PRINCIPAL_AI_AGENT_MCP => "ai_agent_mcp",
+        RING0_PRINCIPAL_AI_AGENT => "ai_agent_mcp",
         RING0_PRINCIPAL_DAEMON_USER => "daemon_user",
         RING0_PRINCIPAL_DAEMON_SYS => "daemon_sys",
         RING0_PRINCIPAL_KERNEL_SERVICE => "kernel_service",
@@ -312,7 +312,7 @@ pub fn static_policy_from_json(value: &JsonValue) -> Result<StaticPolicyDescV2, 
         .take(usize::from(
             desc.ceiling_count.min(RING0_MAX_POLICY_CEILINGS as u16),
         ))
-        .any(|c| c.kind == RING0_PRINCIPAL_AI_AGENT_MCP);
+        .any(|c| c.kind == RING0_PRINCIPAL_AI_AGENT);
     if !has_agent {
         return Err(ProtoError::PolicyReject(KernelErrorCode::PrincipalDenied));
     }

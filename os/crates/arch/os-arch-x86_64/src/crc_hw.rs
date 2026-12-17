@@ -1,9 +1,14 @@
 //! GPR-only x86_64 hardware CRC32C acceleration (`crc32q`/`crc32b`, ZERO XMM/YMM/FPU touch).
 //!
 //! Preserves lazy `XSAVEOPT` by operating strictly on integer GPRs (`rax`/`rdx`/`rcx`).
-//! Automatically checks `CPUID leaf 1 ECX bit 20` (SSE4.2) and falls back to `os_abi::crc32c_abi`.
+//! Caches `CPUID leaf 1 ECX bit 20` (SSE4.2) in a single atomic so hot calls never serialize
+//! the CPU pipeline with `cpuid`.
+
+use core::sync::atomic::{AtomicU8, Ordering};
 
 use os_abi::codec::crc32c_abi;
+
+static HW_CRC32C_STATE: AtomicU8 = AtomicU8::new(0); // 0 = unknown, 1 = absent, 2 = present
 
 /// True iff the CPU advertises hardware Castagnoli `crc32` instructions (`CPUID.01H:ECX[20]`).
 #[inline]
@@ -11,7 +16,15 @@ use os_abi::codec::crc32c_abi;
 pub fn has_hw_crc32c() -> bool {
     #[cfg(all(target_arch = "x86_64", not(miri)))]
     {
-        (core::arch::x86_64::__cpuid(1).ecx & (1 << 20)) != 0
+        match HW_CRC32C_STATE.load(Ordering::Relaxed) {
+            2 => true,
+            1 => false,
+            _ => {
+                let supported = (core::arch::x86_64::__cpuid(1).ecx & (1 << 20)) != 0;
+                HW_CRC32C_STATE.store(if supported { 2 } else { 1 }, Ordering::Relaxed);
+                supported
+            }
+        }
     }
     #[cfg(not(all(target_arch = "x86_64", not(miri))))]
     {
@@ -26,22 +39,34 @@ pub fn crc32c_gpr(bytes: &[u8]) -> u32 {
     {
         if has_hw_crc32c() {
             let mut crc: u64 = 0xFFFF_FFFF;
-            let chunks = bytes.len() / 8;
-            let mut i = 0usize;
-            while i < chunks {
-                let off = i * 8;
-                let word = u64::from_le_bytes([
-                    bytes[off],
-                    bytes[off + 1],
-                    bytes[off + 2],
-                    bytes[off + 3],
-                    bytes[off + 4],
-                    bytes[off + 5],
-                    bytes[off + 6],
-                    bytes[off + 7],
-                ]);
-                // SAFETY: CPUID leaf 1 ECX bit 20 confirmed hardware `crc32` support; instruction
-                // uses strictly integer GPRs with zero memory accesses and zero FPU/SIMD state.
+            let (chunks, rem) = bytes.as_chunks::<8>();
+            let mut idx = 0usize;
+            while idx + 4 <= chunks.len() {
+                let w0 = u64::from_le_bytes(chunks[idx]);
+                let w1 = u64::from_le_bytes(chunks[idx + 1]);
+                let w2 = u64::from_le_bytes(chunks[idx + 2]);
+                let w3 = u64::from_le_bytes(chunks[idx + 3]);
+                // SAFETY: `has_hw_crc32c()` confirmed SSE4.2 `crc32` support; GPR-only instruction
+                // touches zero memory and zero FPU/SIMD registers.
+                unsafe {
+                    core::arch::asm!(
+                        "crc32 {crc}, {w0}",
+                        "crc32 {crc}, {w1}",
+                        "crc32 {crc}, {w2}",
+                        "crc32 {crc}, {w3}",
+                        crc = inout(reg) crc,
+                        w0 = in(reg) w0,
+                        w1 = in(reg) w1,
+                        w2 = in(reg) w2,
+                        w3 = in(reg) w3,
+                        options(pure, nomem, nostack, preserves_flags)
+                    );
+                }
+                idx += 4;
+            }
+            while idx < chunks.len() {
+                let word = u64::from_le_bytes(chunks[idx]);
+                // SAFETY: `has_hw_crc32c()` confirmed SSE4.2 `crc32` support; GPR-only instruction.
                 unsafe {
                     core::arch::asm!(
                         "crc32 {crc}, {word}",
@@ -50,14 +75,11 @@ pub fn crc32c_gpr(bytes: &[u8]) -> u32 {
                         options(pure, nomem, nostack, preserves_flags)
                     );
                 }
-                i += 1;
+                idx += 1;
             }
-            let mut tail_idx = chunks * 8;
-            while tail_idx < bytes.len() {
-                let b = bytes[tail_idx];
+            for &b in rem {
                 let mut crc32 = crc as u32;
-                // SAFETY: CPUID leaf 1 ECX bit 20 confirmed hardware `crc32` support; 8-bit GPR form
-                // uses strictly integer registers with zero memory or FPU/SIMD state.
+                // SAFETY: `has_hw_crc32c()` confirmed SSE4.2 `crc32` support; 8-bit GPR-only.
                 unsafe {
                     core::arch::asm!(
                         "crc32 {crc:e}, {b}",
@@ -67,7 +89,6 @@ pub fn crc32c_gpr(bytes: &[u8]) -> u32 {
                     );
                 }
                 crc = u64::from(crc32);
-                tail_idx += 1;
             }
             return !(crc as u32);
         }

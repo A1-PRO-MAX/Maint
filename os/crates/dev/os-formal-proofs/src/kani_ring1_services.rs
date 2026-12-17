@@ -6,11 +6,9 @@
 use maint_primitives::ring_cursor::SpscRingCursor;
 use os_abi::error::KernelErrorCode;
 use os_abi::native_bus::{ObjectId, ObjectVersion};
-use os_ring1_services::console::{
-    ConsoleParseErrorKind, parse_typed_command, scan_forbidden_chars,
-};
-use os_ring1_services::storage_contract::{StoragePurpose, StoragePurposeCap};
-use os_ring1_services::storage_pool::{
+use os_console::console::{ConsoleParseErrorKind, parse_typed_command, scan_forbidden_chars};
+use os_svc_storage::storage_contract::{StoragePurpose, StoragePurposeCap};
+use os_svc_storage::storage_pool::{
     DeviceKind, NativeStoragePool, PowerCutPoint, StorageClass, StorageCommitSpec,
 };
 
@@ -241,11 +239,8 @@ fn stub_unused_flag_parser(_raw: &str) -> Option<u64> {
 
 #[kani::proof]
 #[kani::unwind(40)]
-#[kani::stub(
-    os_ring1_services::console::parse_duration_secs,
-    stub_unused_flag_parser
-)]
-#[kani::stub(os_ring1_services::console::parse_byte_size, stub_unused_flag_parser)]
+#[kani::stub(os_console::console::parse_duration_secs, stub_unused_flag_parser)]
+#[kani::stub(os_console::console::parse_byte_size, stub_unused_flag_parser)]
 fn kani_console_shell_metachar_and_dup_flag_zero_dispatch() {
     const CASES: [&str; 7] = [
         "g.p |", "g.p ;", "g.p &", "g.p `", "g.p >", "g.p <", "g.p $",
@@ -292,7 +287,7 @@ fn stub_ring1_sha256(bytes: &[u8]) -> [u8; 32] {
 fn kani_ring1_audit_sealer_rfc6962_monotonic_v2() {
     use os_abi::arch_port::ArchStub;
     use os_abi::audit::MacAuditEntry;
-    use os_ring1_services::audit_seal::AuditBatchSealer;
+    use os_svc_governance::audit_seal::AuditBatchSealer;
 
     let mut sealer = AuditBatchSealer::new();
     let mut e1 = MacAuditEntry::default();

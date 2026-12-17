@@ -3,7 +3,7 @@
 //!
 //! Each adapter uses a distinct `RING0_DOMAIN_*` and stable `u32` `RING0_OP_*` encoded in
 //! canonical TLV metadata tags (`RING0_TLV_TAG_TOOL_ID`, `RING0_TLV_TAG_OP_MODE`,
-//! `RING0_TLV_TAG_APPROVAL_ID`), never colliding preview with `RING0_MCP_BUS_FLAG_CANCEL`.
+//! `RING0_TLV_TAG_APPROVAL_ID`), never colliding preview with `RING0_BUS_FLAG_CANCEL`.
 
 pub mod gov_domain;
 pub mod kern_ns;
@@ -11,11 +11,11 @@ pub mod plumber;
 pub mod vfs;
 
 use os_abi::Ring0ClientPort;
+use os_abi::bus_payload::{ActionPayloadViewV2, PayloadCursorV2, validate_args_tlv_v2};
 use os_abi::constants::{
-    RING0_MAX_MCP_PAYLOAD_BYTES, RING0_MCP_OP_TOOLS_CALL, RING0_OP_MODE_PREVIEW,
+    RING0_BUS_OP_TOOLS_CALL, RING0_MAX_BUS_PAYLOAD_BYTES, RING0_OP_MODE_PREVIEW,
     RING0_TLV_TAG_APPROVAL_ID, RING0_TLV_TAG_OP_MODE, RING0_TLV_TAG_TOOL_ID,
 };
-use os_abi::mcp_payload::{ActionPayloadViewV2, PayloadCursorV2, validate_args_tlv_v2};
 use os_abi::native_bus::OperationPhase;
 use os_abi::uri::CanonicalUriV2;
 use os_wire_proto::{
@@ -235,13 +235,13 @@ fn invoke_kernel_tool_binary<P: Ring0ClientPort>(
         idempotency_key: call.idempotency_key,
         args_tlv: &args_tlv,
     };
-    let mut payload_buf = [0u8; RING0_MAX_MCP_PAYLOAD_BYTES];
+    let mut payload_buf = [0u8; RING0_MAX_BUS_PAYLOAD_BYTES];
     let payload_len = view
         .encode_into(&mut payload_buf)
         .map_err(ProtoError::PayloadEncode)?;
-    // Never set RING0_MCP_BUS_FLAG_CANCEL (bit 0) for preview; preview travels via TLV tag!
+    // Never set RING0_BUS_FLAG_CANCEL (bit 0) for preview; preview travels via TLV tag!
     let meta = McpBusRequestMeta {
-        opcode: RING0_MCP_OP_TOOLS_CALL,
+        opcode: RING0_BUS_OP_TOOLS_CALL,
         flags: 0,
         schema_id: 0,
         domain_id: ctx.domain_id,

@@ -50,9 +50,9 @@ impl<P: ArchPort, const CAPS: usize, const AUDIT: usize, const APPROVALS: usize>
                 return Err(self.audit_fast_reject(call, err, policy_epoch));
             }
         };
-        let Some(entry) = self
+        let Some(hot) = self
             .cspace
-            .lookup(call.cap_slot, call.cap_generation)
+            .lookup_hot(call.cap_slot, call.cap_generation)
             .copied()
         else {
             return Err(self.audit_fast_reject(
@@ -61,19 +61,20 @@ impl<P: ArchPort, const CAPS: usize, const AUDIT: usize, const APPROVALS: usize>
                 policy_epoch,
             ));
         };
-        if entry.kind != call.object_kind {
+        if hot.kind != call.object_kind {
             return Err(self.audit_fast_reject(
                 call,
                 KernelErrorCode::InvalidObjectKind,
                 policy_epoch,
             ));
         }
-        if entry.owner_domain_id != endpoint.owner_domain_id {
+        if hot.owner_domain_id != endpoint.owner_domain_id {
             return Err(self.audit_fast_reject(call, KernelErrorCode::OwnerMismatch, policy_epoch));
         }
-        if (entry.rights & call.required_rights) != call.required_rights {
+        if (hot.rights & call.required_rights) != call.required_rights {
             return Err(self.audit_fast_reject(call, KernelErrorCode::InvalidRights, policy_epoch));
         }
+        let entry = hot.to_fast_cap_entry(call.cap_slot);
 
         if !call.is_mutating() {
             // Path 0: zero SHA-256, zero SipHash, zero CRC32C, zero permanent audit append on Ok.

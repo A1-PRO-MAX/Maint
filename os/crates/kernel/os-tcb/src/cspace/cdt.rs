@@ -242,6 +242,30 @@ impl<const MAX_EDGES: usize> Cdt<MAX_EDGES> {
         removed
     }
 
+    /// Bulk O(K) subtree teardown after `collect_descendants`: unlinks `root_cap_id` from its
+    /// parent once, then linearly zeroes `root` and every collected descendant without redundant
+    /// per-node sibling pointer rewrites.
+    pub fn detach_collected_subtree(&mut self, root_cap_id: u32, descendants: &[u32]) -> usize {
+        let mut removed = 0usize;
+        if let Some(r_idx) = Self::slot_index(root_cap_id) {
+            if self.unlink_from_parent(r_idx) {
+                removed += 1;
+            }
+            self.nodes[r_idx] = CdtNode::empty();
+        }
+        let mut edge_drops = 0usize;
+        for &cid in descendants {
+            if let Some(c_idx) = Self::slot_index(cid) {
+                if self.nodes[c_idx].has_parent {
+                    edge_drops += 1;
+                }
+                self.nodes[c_idx] = CdtNode::empty();
+            }
+        }
+        self.live_edges = self.live_edges.saturating_sub(edge_drops);
+        removed.saturating_add(edge_drops)
+    }
+
     /// Zero-allocation O(K) BFS revocation traversal using `out` itself as the frontier
     /// (zero extra stack queues, no recursion); exceeds-capacity trees fail closed.
     pub fn collect_descendants(

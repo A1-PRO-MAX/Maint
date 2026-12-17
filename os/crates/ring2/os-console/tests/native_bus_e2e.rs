@@ -8,6 +8,8 @@ use os_abi::Ring0ClientPort;
 use os_abi::arch_port::{ArchPort, AsidPoolId, FrameId, IommuDomainId, PagePerms, VSpaceId};
 use os_abi::boot::{BootRingTableV2, MemoryMapEntryV2};
 use os_abi::boot_info::KernelBootInfoV2;
+use os_abi::bus_frame::OperationManifestV2;
+use os_abi::bus_payload::encode_args_tlv_v2;
 use os_abi::codec::crc32c_abi;
 use os_abi::constants::{
     RING0_ABI_VERSION, RING0_ARCH_X86_64, RING0_BOOT_FLAG_STRICT_ABI, RING0_BOOT_FLAG_ZERO_PTY,
@@ -15,12 +17,10 @@ use os_abi::constants::{
     RING0_CAP_RIGHT_READ, RING0_CAP_RIGHT_WRITE, RING0_DOMAIN_STORAGE, RING0_MANIFEST_DESTRUCTIVE,
     RING0_MANIFEST_READ_ONLY, RING0_MANIFEST_REQUIRES_ELICITATION, RING0_NATIVE_INLINE_PAYLOAD_MAX,
     RING0_OBJ_DEVICE, RING0_OP_STORAGE_LIST, RING0_OP_STORAGE_WRITE_NEW_VERSION,
-    RING0_PAGE_SHIFT_4K, RING0_PRINCIPAL_AI_AGENT_MCP, RING0_PRINCIPAL_DAEMON_USER,
+    RING0_PAGE_SHIFT_4K, RING0_PRINCIPAL_AI_AGENT, RING0_PRINCIPAL_DAEMON_USER,
     RING0_PRINCIPAL_HUMAN_CLI, RING0_TIER_MAX, RING0_TIER_T0_READ_ONLY, RING0_TIER_T2_ELEVATED,
 };
 use os_abi::error::KernelErrorCode;
-use os_abi::mcp_bus::McpToolManifestV2;
-use os_abi::mcp_payload::encode_args_tlv_v2;
 use os_abi::native_bus::{
     ApprovalAuthority, FrontendKind, NativeCapRef, NativeOpKind, NativeOperationSpec,
     NativePrincipalRole, NativeRequestV2, ObjectId, ObjectVersion, OperationPhase,
@@ -28,11 +28,9 @@ use os_abi::native_bus::{
 use os_abi::policy::{PrincipalCeilingV2, StaticNamespaceBindingV2, StaticUriPrefixV2};
 use os_abi::policy_desc::StaticPolicyDescV2;
 use os_abi::uri::CanonicalUriV2;
-use os_ring1_services::approval_proxy::{
-    ApprovalPromptSpec, ApprovalPromptView, ApprovalProxyQueue,
-};
-use os_ring1_services::catalog::{ServiceCatalog, ServiceState};
-use os_ring1_services::user_iface::{HandleBinding, Ring2Session};
+use os_console::approval_proxy::{ApprovalPromptSpec, ApprovalPromptView, ApprovalProxyQueue};
+use os_console::user_iface::{HandleBinding, Ring2Session};
+use os_svc_bus::catalog::{ServiceCatalog, ServiceState};
 use os_tcb::KernelState;
 use os_tcb::cspace::{CapEntry, NO_CAP};
 use os_tcb::dispatch_native::args_sha256;
@@ -134,8 +132,8 @@ fn prefix(raw: &str) -> StaticUriPrefixV2 {
     }
 }
 
-fn make_manifest(domain_id: u16, tool_id: u32, tier: u8, flags: u16) -> McpToolManifestV2 {
-    let mut m = McpToolManifestV2 {
+fn make_manifest(domain_id: u16, tool_id: u32, tier: u8, flags: u16) -> OperationManifestV2 {
+    let mut m = OperationManifestV2 {
         tool_id,
         domain_id,
         required_tier: tier,
@@ -197,7 +195,7 @@ fn build_kernel() -> KernelState<TestArch, 32, 32, 8> {
     desc.allowed_mutation_prefixes[0] = prefix("kern.storage://pool");
     desc.ceiling_count = 3;
     for (idx, kind) in [
-        RING0_PRINCIPAL_AI_AGENT_MCP,
+        RING0_PRINCIPAL_AI_AGENT,
         RING0_PRINCIPAL_HUMAN_CLI,
         RING0_PRINCIPAL_DAEMON_USER,
     ]
@@ -259,8 +257,8 @@ fn build_kernel() -> KernelState<TestArch, 32, 32, 8> {
     };
     let raw = boot.to_le_bytes();
     boot.header_crc32c = crc32c_abi(&raw[..184]);
-    static MANIFESTS: std::sync::OnceLock<[McpToolManifestV2; 2]> = std::sync::OnceLock::new();
-    let manifests: &'static [McpToolManifestV2] = MANIFESTS
+    static MANIFESTS: std::sync::OnceLock<[OperationManifestV2; 2]> = std::sync::OnceLock::new();
+    let manifests: &'static [OperationManifestV2] = MANIFESTS
         .get_or_init(|| {
             [
                 make_manifest(
@@ -1036,7 +1034,7 @@ fn plan_d1_unmapped_principals_and_c1_mutating_idempotency_and_unknown_phase() {
 #[test]
 fn option_b_ring0_mac_drain_to_ring1_rfc6962_merkle_and_arch_extend() {
     use os_abi::audit::MacAuditEntry;
-    use os_ring1_services::audit_seal::{AuditBatchSealer, MerkleFrontier};
+    use os_svc_governance::audit_seal::{AuditBatchSealer, MerkleFrontier};
     use os_tcb::governance::SeqMacAuditRing;
 
     fn rfc6962_mth(leaves: &[[u8; 32]]) -> [u8; 32] {

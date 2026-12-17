@@ -92,11 +92,16 @@ struct DescriptorTablePointer {
     base: u64,
 }
 
+/// Static 64-bit GDT descriptor constants matching `SYSRET` selector ordering.
+pub const GDT_DESC_KERNEL_CS: u64 = 0x00AF_9A00_0000_FFFF;
+pub const GDT_DESC_KERNEL_DS: u64 = 0x00CF_9200_0000_FFFF;
+pub const GDT_DESC_USER_DS: u64 = 0x00CF_F200_0000_FFFF;
+pub const GDT_DESC_USER_CS: u64 = 0x00AF_FA00_0000_FFFF;
+
 impl GdtTable {
-    /// Build a canonical 64-bit GDT embedding the linear address of `tss`.
+    /// Build a canonical 64-bit GDT embedding a known TSS linear address at compile time.
     #[must_use]
-    pub fn build_for_tss(tss: &Tss64) -> Self {
-        let tss_addr = core::ptr::from_ref(tss) as u64;
+    pub const fn build_for_tss_addr(tss_addr: u64) -> Self {
         let tss_limit = (core::mem::size_of::<Tss64>() - 1) as u64;
         let tss_lo = (tss_limit & 0xFFFF)
             | ((tss_addr & 0x00FF_FFFF) << 16)
@@ -108,14 +113,20 @@ impl GdtTable {
         Self {
             entries: [
                 0,
-                0x00AF_9A00_0000_FFFF, // 0x08: 64-bit Kernel Code (CPL0, L=1, RX)
-                0x00CF_9200_0000_FFFF, // 0x10: Kernel Data (CPL0, RW)
-                0x00CF_F200_0000_FFFF, // 0x18: User Data (CPL3, RW) — SYSRET order
-                0x00AF_FA00_0000_FFFF, // 0x20: 64-bit User Code (CPL3, L=1, RX)
-                tss_lo,                // 0x28: TSS low
-                tss_hi,                // 0x30: TSS high
+                GDT_DESC_KERNEL_CS,
+                GDT_DESC_KERNEL_DS,
+                GDT_DESC_USER_DS,
+                GDT_DESC_USER_CS,
+                tss_lo,
+                tss_hi,
             ],
         }
+    }
+
+    /// Build a canonical 64-bit GDT embedding the linear address of `tss`.
+    #[must_use]
+    pub fn build_for_tss(tss: &Tss64) -> Self {
+        Self::build_for_tss_addr(core::ptr::from_ref(tss) as u64)
     }
 
     #[must_use]
