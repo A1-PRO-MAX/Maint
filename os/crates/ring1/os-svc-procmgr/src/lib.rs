@@ -6,11 +6,13 @@
 #![forbid(unsafe_code)]
 #![doc(hidden)]
 
+pub mod async_sched;
 pub mod circuit;
 pub mod dag;
 pub mod loop_engine;
 pub mod manager;
 
+pub use async_sched::{AsyncSchedStats, AsyncTaskScheduler, AsyncTaskSpec};
 pub use circuit::{CircuitBreakerPolicy, CircuitState, ZeroAllocCircuitBreaker};
 pub use dag::BitDependencyDag;
 pub use loop_engine::{ProcMgrLoop, ProcMgrLoopStats, ProcMgrTickInput};

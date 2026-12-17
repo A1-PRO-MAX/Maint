@@ -10,6 +10,7 @@
 
 extern crate alloc;
 
+pub mod query_service;
 pub mod storage_contract;
 pub mod storage_engine;
 pub mod storage_pool;
@@ -17,6 +18,7 @@ pub mod storage_recovery;
 pub mod storage_types;
 pub mod storage_views;
 
+pub use query_service::{DiskStorageQueryService, StorageGrowthAttributionEntry};
 pub use storage_engine::{
     GcReclaimReport, ObjectPurposeClass, ObjectWriteCap, OutboxEntry, OutboxState, PutObjectReq,
     S0SuperblockV2, StorageEngine,

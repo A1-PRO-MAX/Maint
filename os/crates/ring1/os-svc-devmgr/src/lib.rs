@@ -16,8 +16,13 @@ pub mod loop_engine;
 pub mod matcher;
 pub mod orchestrator;
 pub mod prober;
+pub mod tree_query;
 
 pub use loop_engine::{DevMgrLoop, DevMgrTickReport};
 pub use matcher::{DriverMatchTable, MatchedRule};
 pub use orchestrator::{DeviceSlotRecord, DriverOrchestrator};
 pub use prober::{DeviceProber, PlatformBusEnumerator, ProbeDeltaReport, SliceBusEnumerator};
+pub use tree_query::{
+    bus_kind_label, driver_class_label, export_device_tree_table, lifecycle_state_label,
+    register_class_rules_batch,
+};

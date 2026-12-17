@@ -1,9 +1,10 @@
 //! Trusted Path anti-enter-trap approval dialog, Focus-Free parallel edit locks, and GOP rescue frontend.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 
 use os_abi::error::KernelErrorCode;
 use os_abi::rescue_port::{RESCUE_MAX_FRAME_BYTES, RescueTransportPort};
+use os_svc_compositor::FocusFreeLeaseTable;
 
 /// Minimum human deliberation window (600 ms) rejecting accidental Enter/Space keystrokes.
 pub const ANTI_ENTER_TRAP_COOLDOWN_MS: u64 = 600;
@@ -67,12 +68,10 @@ impl TrustedApprovalDialog {
     }
 }
 
-/// Focus-Free compositor workspace: background AI agents edit target objects through explicit
-/// non-focus-stealing surface leases while human window focus remains strictly untouched.
+/// Focus-Free compositor workspace delegating to zero-alloc Ring 1 `FocusFreeLeaseTable`.
 #[derive(Debug, Clone, Default)]
 pub struct FocusFreeWorkspace {
-    human_focused_window: Option<u32>,
-    agent_active_objects: BTreeMap<u64, u32>,
+    leases: FocusFreeLeaseTable<32>,
 }
 
 impl FocusFreeWorkspace {
@@ -82,12 +81,12 @@ impl FocusFreeWorkspace {
     }
 
     pub fn set_human_focus(&mut self, window_id: u32) {
-        self.human_focused_window = Some(window_id);
+        self.leases.set_human_focus(window_id);
     }
 
     #[must_use]
     pub const fn human_focused_window(&self) -> Option<u32> {
-        self.human_focused_window
+        self.leases.human_focused_window()
     }
 
     /// Acquire a background agent edit lease on `object_id` WITHOUT touching `human_focused_window`.
@@ -96,22 +95,13 @@ impl FocusFreeWorkspace {
         agent_id: u32,
         object_id: u64,
     ) -> Result<(), KernelErrorCode> {
-        if agent_id == 0 || object_id == 0 {
-            return Err(KernelErrorCode::InvalidField);
-        }
-        if let Some(&holder) = self.agent_active_objects.get(&object_id)
-            && holder != agent_id
-        {
-            return Err(KernelErrorCode::ProviderConflict);
-        }
-        self.agent_active_objects.insert(object_id, agent_id);
-        Ok(())
+        self.leases
+            .acquire_background_agent_edit(agent_id, object_id)
     }
 
     pub fn release_background_agent_edit(&mut self, agent_id: u32, object_id: u64) {
-        if self.agent_active_objects.get(&object_id) == Some(&agent_id) {
-            self.agent_active_objects.remove(&object_id);
-        }
+        self.leases
+            .release_background_agent_edit(agent_id, object_id);
     }
 }
 
