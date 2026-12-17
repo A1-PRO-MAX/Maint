@@ -58,7 +58,7 @@ pub struct EevdfRunQueue<const MAX_TCBS: usize = 64> {
     min_vruntime: u64,
     avg_vruntime: u64,
     total_weight: u64,
-    weighted_vdiff_sum: i128,
+    weighted_vdiff_sum: i64,
     current_tcb: u16,
     _pad: [u16; 3],
     // Hot SoA parallel arrays scanned contiguously during `pick_next()`.
@@ -147,8 +147,10 @@ impl<const MAX_TCBS: usize> EevdfRunQueue<MAX_TCBS> {
             }
         }
         if has_any && (new_min as i64).wrapping_sub(self.min_vruntime as i64) > 0 {
-            let shift = (new_min as i64).wrapping_sub(self.min_vruntime as i64) as i128;
-            self.weighted_vdiff_sum -= shift * (self.total_weight as i128);
+            let shift = (new_min as i64).wrapping_sub(self.min_vruntime as i64);
+            self.weighted_vdiff_sum = self
+                .weighted_vdiff_sum
+                .saturating_sub(shift.saturating_mul(self.total_weight as i64));
             self.min_vruntime = new_min;
         }
     }
@@ -160,8 +162,8 @@ impl<const MAX_TCBS: usize> EevdfRunQueue<MAX_TCBS> {
             self.weighted_vdiff_sum = 0;
             return;
         }
-        let delta = self.weighted_vdiff_sum / (self.total_weight as i128);
-        self.avg_vruntime = self.min_vruntime.wrapping_add(delta as i64 as u64);
+        let delta = self.weighted_vdiff_sum / (self.total_weight as i64);
+        self.avg_vruntime = self.min_vruntime.wrapping_add(delta as u64);
     }
 
     /// Clear `current_tcb` when the active task blocks or exits, allowing `min_vruntime` to advance.
@@ -190,7 +192,8 @@ impl<const MAX_TCBS: usize> EevdfRunQueue<MAX_TCBS> {
         if (self.queued_mask & bit) != 0 {
             return Err(KernelErrorCode::InvalidRequest);
         }
-        if self.current_tcb == tcb_idx {
+        let was_current = self.current_tcb == tcb_idx;
+        if was_current {
             self.current_tcb = NO_TCB;
         }
         let base_v = initial_vruntime.unwrap_or(self.avg_vruntime);
@@ -202,7 +205,7 @@ impl<const MAX_TCBS: usize> EevdfRunQueue<MAX_TCBS> {
         let vslice = scale_vruntime_delta(u64::from(slice_ticks), nice_idx);
         let vdl = vr.wrapping_add(vslice);
         let w = u64::from(NICE_WEIGHT_LUT[usize::from(nice_idx)]);
-        let vdiff = (vr as i64).wrapping_sub(self.min_vruntime as i64) as i128;
+        let vdiff = (vr as i64).wrapping_sub(self.min_vruntime as i64);
 
         self.queued_mask |= bit;
         self.vruntimes[idx] = vr;
@@ -210,8 +213,12 @@ impl<const MAX_TCBS: usize> EevdfRunQueue<MAX_TCBS> {
         self.slice_ticks[idx] = slice_ticks;
         self.nice_indices[idx] = nice_idx;
         self.total_weight = self.total_weight.saturating_add(w);
-        self.weighted_vdiff_sum += vdiff * (w as i128);
-        self.advance_min_vruntime();
+        self.weighted_vdiff_sum = self
+            .weighted_vdiff_sum
+            .saturating_add(vdiff.saturating_mul(w as i64));
+        if was_current {
+            self.advance_min_vruntime();
+        }
         self.recompute_avg();
         Ok(())
     }
@@ -235,8 +242,10 @@ impl<const MAX_TCBS: usize> EevdfRunQueue<MAX_TCBS> {
         self.vruntimes[idx] = new_vr;
         self.vdeadlines[idx] = new_vr.wrapping_add(vslice);
         if (self.queued_mask & (1u64 << idx)) != 0 {
-            let w = u64::from(NICE_WEIGHT_LUT[usize::from(nice)]) as i128;
-            self.weighted_vdiff_sum += (dv as i128) * w;
+            let w = u64::from(NICE_WEIGHT_LUT[usize::from(nice)]) as i64;
+            self.weighted_vdiff_sum = self
+                .weighted_vdiff_sum
+                .saturating_add((dv as i64).saturating_mul(w));
             self.recompute_avg();
         }
         Ok(new_vr)
@@ -299,11 +308,16 @@ impl<const MAX_TCBS: usize> EevdfRunQueue<MAX_TCBS> {
             return Err(KernelErrorCode::ResourceNotFound);
         }
         let w = u64::from(NICE_WEIGHT_LUT[usize::from(self.nice_indices[idx])]);
-        let vdiff = (self.vruntimes[idx] as i64).wrapping_sub(self.min_vruntime as i64) as i128;
+        let removed_vr = self.vruntimes[idx];
+        let vdiff = (removed_vr as i64).wrapping_sub(self.min_vruntime as i64);
         self.queued_mask &= !bit;
         self.total_weight = self.total_weight.saturating_sub(w);
-        self.weighted_vdiff_sum -= vdiff * (w as i128);
-        self.advance_min_vruntime();
+        self.weighted_vdiff_sum = self
+            .weighted_vdiff_sum
+            .saturating_sub(vdiff.saturating_mul(w as i64));
+        if removed_vr == self.min_vruntime && self.current_tcb != tcb_idx {
+            self.advance_min_vruntime();
+        }
         self.recompute_avg();
         Ok(())
     }

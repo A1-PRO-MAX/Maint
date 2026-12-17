@@ -1706,3 +1706,166 @@ fn kani_driver_authority_acs_exclusivity() {
         Err(KernelErrorCode::PermissionDenied)
     );
 }
+
+#[kani::proof]
+#[kani::unwind(8)]
+fn kani_preauth_epoch_killswitch_and_fixedbuf_bounds_v2() {
+    use os_abi::batch_ipc::{
+        FIXED_BUF_FLAG_PINNED, FIXED_BUF_FLAG_READ, FIXED_BUF_FLAG_WRITE, FixedBufDescV2,
+    };
+    use os_abi::constants::{RING0_CAP_RIGHT_READ, RING0_CAP_RIGHT_WRITE, RING0_OBJ_FRAME};
+    use os_tcb::objects::FixedBufTable;
+    use os_tcb::preauth::{PreAuthHandle, PreAuthLaneTable};
+
+    // 1. PreAuthLaneTable global_seal_epoch kill-switch advances monotonically & stale handles fail closed.
+    let mut lanes: PreAuthLaneTable<4> = PreAuthLaneTable::new();
+    let e0 = lanes.seal_epoch();
+    let e1 = lanes.invalidate_all_lanes();
+    assert!(e1 == e0.wrapping_add(1));
+    let sym_lane: u16 = kani::any();
+    let sym_gen: u32 = kani::any();
+    let stale = PreAuthHandle {
+        lane_id: sym_lane,
+        generation: sym_gen,
+        seal_epoch: e0,
+    };
+    assert_eq!(
+        lanes.refill_lane_quota(stale, 1, 64),
+        Err(KernelErrorCode::InvalidGeneration)
+    );
+
+    // 2. FixedBufTable O(1) slice resolver enforces owner, write rights, and overflow-safe bounds.
+    let mut cs: CapSpace<4, 4> = CapSpace::new();
+    let Ok(cap) = cs.install_root(CapEntry {
+        cap_id: NO_CAP,
+        generation: 0,
+        kind: RING0_OBJ_FRAME,
+        owner_domain_id: 7,
+        rights: RING0_CAP_RIGHT_READ | RING0_CAP_RIGHT_WRITE,
+        flags: RING0_CAP_FLAG_LIVE,
+        badge: 1,
+        object_ref: 0x10_0000,
+        parent_cap_id: NO_CAP,
+        parent_generation: 0,
+        revocation_epoch: 1,
+        uri_sha256_prefix: 0,
+    }) else {
+        return;
+    };
+    let mut fbs: FixedBufTable<4> = FixedBufTable::new();
+    let desc = FixedBufDescV2 {
+        base_vaddr: 0x1000_0000,
+        len_bytes: 8192,
+        owner_domain_id: 7,
+        cap_slot: cap.cap_id,
+        cap_gen: cap.generation,
+        flags: FIXED_BUF_FLAG_READ | FIXED_BUF_FLAG_PINNED,
+        page_shift: 12,
+        active: 1,
+    };
+    let Ok(slot) = fbs.register(&desc, &cs) else {
+        return;
+    };
+    let off: u32 = kani::any();
+    let len: u32 = kani::any();
+    let want_write: bool = kani::any();
+    let caller_dom: u32 = kani::any();
+    match fbs.resolve_slice_fast(slot, caller_dom, off, len, want_write) {
+        Ok(va) => {
+            assert!(caller_dom == 7);
+            assert!(!want_write);
+            assert!(u64::from(off) + u64::from(len) <= 8192);
+            assert!(va == 0x1000_0000 + u64::from(off));
+        }
+        Err(_) => {
+            assert!(
+                caller_dom != 7
+                    || want_write
+                    || u64::from(off)
+                        .checked_add(u64::from(len))
+                        .is_none_or(|end| end > 8192)
+            );
+        }
+    }
+    let _ = FIXED_BUF_FLAG_WRITE;
+}
+
+#[kani::proof]
+#[kani::unwind(10)]
+fn kani_mm_commit_strict_zero_overcommit_v2() {
+    use os_abi::constants::{RING0_PAGE_PERM_READ, RING0_PAGE_PERM_WRITE};
+    use os_tcb::mm::{CommitPolicy, MemoryClass, MemoryCommitController};
+
+    let total_phys: u64 = kani::any();
+    kani::assume(total_phys >= 1 && total_phys <= 32);
+    let max_priv: u64 = kani::any();
+    kani::assume(max_priv >= 1 && max_priv <= 32);
+    let req_priv: u64 = kani::any();
+    kani::assume(req_priv >= 1 && req_priv <= 32);
+    let req_cow: u64 = kani::any();
+    kani::assume(req_cow >= 1 && req_cow <= 32);
+
+    let Ok(mut ctrl) =
+        MemoryCommitController::<2, 4, 2>::new(total_phys, CommitPolicy::StrictNoOvercommit)
+    else {
+        return;
+    };
+    if ctrl.register_domain(1, max_priv, 8, 8).is_err() {
+        return;
+    }
+    let rw = PagePerms(RING0_PAGE_PERM_READ | RING0_PAGE_PERM_WRITE);
+    let Ok(v1) = ctrl.reserve_vma(1, 0x10_0000, 32, MemoryClass::Private, rw) else {
+        return;
+    };
+    let Ok(v2) = ctrl.reserve_vma(1, 0x40_0000, 32, MemoryClass::PrivateCow, rw) else {
+        return;
+    };
+    // Phase 1 Reserve MUST consume 0 physical pages.
+    assert!(ctrl.snapshot_accounting().total_committed_pages() == 0);
+    let _ = ctrl.commit_pages(v1, req_priv);
+    let s1 = ctrl.snapshot_accounting();
+    assert!(s1.is_conserved());
+    assert!(s1.total_committed_pages() <= total_phys);
+    let _ = ctrl.cow_break_page(v2, req_cow);
+    let s2 = ctrl.snapshot_accounting();
+    assert!(s2.is_conserved());
+    assert!(s2.total_committed_pages() <= total_phys);
+    assert!(ctrl.release_domain_all(1).is_ok());
+    let s3 = ctrl.snapshot_accounting();
+    assert!(s3.is_conserved());
+    assert!(s3.free_physical_pages == total_phys);
+    assert!(s3.total_committed_pages() == 0);
+}
+
+#[kani::proof]
+#[kani::unwind(10)]
+fn kani_eevdf_pick_bounds_and_monotonic_min_vruntime_v2() {
+    use os_tcb::sched::EevdfRunQueue;
+
+    let nice_a: u8 = kani::any();
+    let nice_b: u8 = kani::any();
+    let slice_a: u32 = kani::any();
+    let slice_b: u32 = kani::any();
+    let exec_ticks: u64 = kani::any();
+    kani::assume(nice_a < 40 && nice_b < 40);
+    kani::assume(slice_a >= 1 && slice_a <= 200);
+    kani::assume(slice_b >= 1 && slice_b <= 200);
+    kani::assume(exec_ticks >= 1 && exec_ticks <= 200);
+
+    let mut rq: EevdfRunQueue<4> = EevdfRunQueue::new();
+    assert!(rq.enqueue(0, nice_a, slice_a, Some(0)).is_ok());
+    assert!(rq.enqueue(1, nice_b, slice_b, Some(0)).is_ok());
+    let min0 = rq.min_vruntime();
+    let Some((t0, _)) = rq.pick_next() else {
+        return;
+    };
+    assert!(t0 < 4);
+    let min1 = rq.min_vruntime();
+    assert!(min1 >= min0);
+    if let Ok(next_vr) = rq.charge_execution(t0, exec_ticks) {
+        let nice = if t0 == 0 { nice_a } else { nice_b };
+        let slice = if t0 == 0 { slice_a } else { slice_b };
+        assert!(rq.enqueue(t0, nice, slice, Some(next_vr)).is_ok());
+        assert!(rq.min_vruntime() >= min1);
+    }
+}

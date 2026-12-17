@@ -6,9 +6,11 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Instant;
 
+use os_abi::accel_grant::AccelQueueGrantV2;
 use os_abi::arch_port::{
     ArchPort, ArchStub, AsidPoolId, FrameId, IommuDomainId, PagePerms, VSpaceId,
 };
+use os_abi::batch_ipc::BatchSqeV2;
 use os_abi::boot::{BootRingTableV2, MemoryMapEntryV2};
 use os_abi::boot_info::KernelBootInfoV2;
 use os_abi::bus_frame::OperationManifestV2;
@@ -45,6 +47,7 @@ use os_tcb::ipc::Notification;
 use os_tcb::manifest::ConstManifestIndex;
 use os_tcb::namespace::{NS_PERM_CONFIGURE, NS_PERM_READ, NamespaceTable};
 use os_tcb::objects::{DriverAuthorityTable, SchedulingContext};
+use os_tcb::preauth::HotPreAuthLane;
 use os_tcb::sched::{
     DirectIpcScheduler, HotProcState, IpcTcbMeta, PerCpuRunQueue, PerCpuWakeupInbox, ProcSpawnSpec,
     ProcessArena, SmpScheduler, TcbSchedState,
@@ -128,7 +131,7 @@ impl ArchPort for BenchArch {
     }
 }
 
-fn measure_7_rounds<F>(
+pub(crate) fn measure_7_rounds<F>(
     name: &'static str,
     iters: u64,
     target_max_ns: f64,
@@ -366,6 +369,30 @@ pub fn collect_footprints() -> Vec<FootprintCheck> {
             max_bytes: Some(320),
             exact_align: Some(64),
         },
+        FootprintCheck {
+            name: "HotPreAuthLane",
+            actual_bytes: size_of::<HotPreAuthLane>(),
+            actual_align: align_of::<HotPreAuthLane>(),
+            exact_bytes: Some(64),
+            max_bytes: None,
+            exact_align: Some(64),
+        },
+        FootprintCheck {
+            name: "BatchSqeV2",
+            actual_bytes: size_of::<BatchSqeV2>(),
+            actual_align: align_of::<BatchSqeV2>(),
+            exact_bytes: Some(64),
+            max_bytes: None,
+            exact_align: Some(64),
+        },
+        FootprintCheck {
+            name: "AccelQueueGrantV2",
+            actual_bytes: size_of::<AccelQueueGrantV2>(),
+            actual_align: align_of::<AccelQueueGrantV2>(),
+            exact_bytes: Some(96),
+            max_bytes: None,
+            exact_align: Some(8),
+        },
     ]
 }
 
@@ -398,7 +425,7 @@ pub fn collect_binaries(os_root: &Path) -> Vec<BinaryCheck> {
 }
 
 pub fn run_all_benchmarks() -> Result<Vec<MetricSample>, String> {
-    let mut out = Vec::with_capacity(22);
+    let mut out = Vec::with_capacity(32);
 
     // 1 & 2. Path 0 Zero-Hash Fastpath & Path 1 Single-Pass SipHash Mutation
     let boot = make_boot_info();
@@ -1245,6 +1272,8 @@ pub fn run_all_benchmarks() -> Result<Vec<MetricSample>, String> {
             (ok, err)
         },
     ));
+
+    crate::suites_nextgen::append_nextgen_benchmarks(&mut out, &mut kstate, ep, cap)?;
 
     Ok(out)
 }
