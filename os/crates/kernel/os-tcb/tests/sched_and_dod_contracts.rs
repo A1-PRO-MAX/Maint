@@ -18,9 +18,9 @@ use os_tcb::cspace::{CapEntry, CapSpace, HotCapSlot, NO_CAP};
 use os_tcb::manifest::ConstManifestIndex;
 use os_tcb::objects::SchedulingContext;
 use os_tcb::sched::{
-    DirectIpcScheduler, DualBandPick, DualBandScheduler, EevdfRunQueue, IpcTcbMeta, NICE_ZERO_IDX,
-    PerCpuRunQueue, RefillEntry, RefillQueue, SwitchDecision, TcbSchedState, TlbShootdownBatcher,
-    VSpaceActiveMask,
+    DirectIpcScheduler, DualBandPick, DualBandScheduler, EevdfRunQueue, EevdfTaskSpec,
+    EevdfTaskState, IpcTcbMeta, NICE_ZERO_IDX, PerCpuRunQueue, RefillEntry, RefillQueue,
+    SwitchDecision, TcbSchedState, TlbShootdownBatcher, VSpaceActiveMask,
 };
 
 const fn build_static_manifest_index() -> Result<ConstManifestIndex<4>, KernelErrorCode> {
@@ -547,14 +547,23 @@ fn dual_band_mcs_and_eevdf_lite_scheduler_contracts() {
     assert!(picks_low >= 2);
     assert!(fair.vruntime_of(1).is_some());
 
-    // 3. DualBandScheduler: Band 0 MCS unconditionally preempts Band 1 EEVDF.
+    // 3. DualBandScheduler: Band 0 MCS unconditionally preempts Band 1 EEVDF, plus explicit
+    //    3-state EEVDF lifecycle (`Dormant -> Queued -> Running -> Queued -> Dormant`).
     let mut dual: DualBandScheduler<64> = DualBandScheduler::new(0);
+    assert_eq!(dual.fair_band.task_state(20), EevdfTaskState::Dormant);
     assert!(
         dual.fair_band
-            .enqueue(20, NICE_ZERO_IDX, 1, Some(0))
+            .enqueue_task(EevdfTaskSpec {
+                tcb_idx: 20,
+                nice_idx: NICE_ZERO_IDX,
+                slice_ticks: 4,
+            })
             .is_ok()
     );
+    assert_eq!(dual.fair_band.task_state(20), EevdfTaskState::Queued);
+    assert!(!dual.should_preempt_fair());
     assert!(dual.rt_band.enqueue(5, 32, 0b0001, 0).is_ok());
+    assert!(dual.should_preempt_fair());
     assert_eq!(
         dual.pick_next(),
         Some(DualBandPick::RtMcs {
@@ -566,5 +575,15 @@ fn dual_band_mcs_and_eevdf_lite_scheduler_contracts() {
         dual.pick_next(),
         Some(DualBandPick::FairEevdf { tcb_idx: 20, .. })
     ));
+    assert_eq!(dual.fair_band.task_state(20), EevdfTaskState::Running);
+    assert!(dual.fair_band.inspect_task(20).is_some());
+    assert!(dual.fair_band.finish_quantum_and_requeue(4).is_ok());
+    assert_eq!(dual.fair_band.task_state(20), EevdfTaskState::Queued);
+    assert!(matches!(
+        dual.pick_next(),
+        Some(DualBandPick::FairEevdf { tcb_idx: 20, .. })
+    ));
+    assert_eq!(dual.fair_band.block_current(), Some(20));
+    assert_eq!(dual.fair_band.task_state(20), EevdfTaskState::Dormant);
     assert_eq!(dual.pick_next(), None);
 }

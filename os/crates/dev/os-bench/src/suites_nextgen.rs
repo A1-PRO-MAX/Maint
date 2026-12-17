@@ -27,7 +27,7 @@ use os_tcb::endpoint_ctx::TrustedEndpointHandle;
 use os_tcb::mm::{CommitPolicy, MemoryClass, MemoryCommitController};
 use os_tcb::objects::FixedBufTable;
 use os_tcb::preauth::{PreAuthLaneTable, PreAuthOpenSpec};
-use os_tcb::sched::{EevdfRunQueue, NICE_ZERO_IDX};
+use os_tcb::sched::EevdfRunQueue;
 
 use crate::alloc_counter::{begin_zero_alloc_window, end_zero_alloc_window};
 use crate::envelope::MetricSample;
@@ -369,8 +369,7 @@ pub fn append_nextgen_benchmarks<P: ArchPort>(
             let (mut ok, mut err) = (0u64, 0u64);
             for _ in 0..iters {
                 if let Some((tcb, _)) = eevdf.pick_next()
-                    && let Ok(vr) = eevdf.charge_execution(tcb, 10)
-                    && eevdf.enqueue(tcb, NICE_ZERO_IDX, 20, Some(vr)).is_ok()
+                    && let Ok(vr) = eevdf.finish_quantum_and_requeue(10)
                 {
                     black_box((tcb, vr));
                     ok += 1;

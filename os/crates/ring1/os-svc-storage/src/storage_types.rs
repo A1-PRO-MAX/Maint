@@ -1,6 +1,6 @@
 //! Core data types for the Ring 1 native object storage pool (`#![no_std]`, zero alloc).
 
-use os_abi::codec::crc32c_abi;
+use os_abi::codec::crc32c_update;
 use os_abi::native_bus::{ObjectId, ObjectVersion};
 
 /// Default pool identity UUID embedded into every chained CoW commit-log sector.
@@ -192,28 +192,34 @@ impl CommitLogEntry {
         }
     }
 
+    #[inline]
     #[must_use]
     pub fn compute_crc(&self) -> u32 {
-        let mut buf = [0u8; 128];
-        buf[0..8].copy_from_slice(&self.tx_id.to_le_bytes());
-        buf[8..16].copy_from_slice(&self.writer_epoch.to_le_bytes());
-        buf[16..32].copy_from_slice(&self.object_id.0.to_le_bytes());
-        buf[32..40].copy_from_slice(&self.old_version.0.to_le_bytes());
-        buf[40..48].copy_from_slice(&self.new_version.0.to_le_bytes());
-        buf[48..80].copy_from_slice(&self.content_hash);
-        buf[80..88].copy_from_slice(&self.size_blocks.to_le_bytes());
-        buf[88..90].copy_from_slice(&self.primary_device.to_le_bytes());
-        buf[90..92].copy_from_slice(&self.replica_device.to_le_bytes());
-        buf[92] = self.storage_class as u8;
-        buf[93] = self.extent_slot;
-        buf[94] = u8::from(self.committed);
-        buf[95] = u8::from(self.reclaimable);
-        buf[96..104].copy_from_slice(&self.pool_uuid.to_le_bytes());
-        buf[104..108].copy_from_slice(&self.log_slot.to_le_bytes());
-        buf[108..112].copy_from_slice(&self.prev_entry_crc32c.to_le_bytes());
-        buf[112..120].copy_from_slice(&self.ttl_expires_tick.to_le_bytes());
-        buf[120..122].copy_from_slice(&self.fdp_ruh_id.to_le_bytes());
-        crc32c_abi(&buf)
+        let mut crc = 0u32;
+        crc = crc32c_update(crc, &self.tx_id.to_le_bytes());
+        crc = crc32c_update(crc, &self.writer_epoch.to_le_bytes());
+        crc = crc32c_update(crc, &self.object_id.0.to_le_bytes());
+        crc = crc32c_update(crc, &self.old_version.0.to_le_bytes());
+        crc = crc32c_update(crc, &self.new_version.0.to_le_bytes());
+        crc = crc32c_update(crc, &self.content_hash);
+        crc = crc32c_update(crc, &self.size_blocks.to_le_bytes());
+        crc = crc32c_update(crc, &self.primary_device.to_le_bytes());
+        crc = crc32c_update(crc, &self.replica_device.to_le_bytes());
+        crc = crc32c_update(
+            crc,
+            &[
+                self.storage_class as u8,
+                self.extent_slot,
+                u8::from(self.committed),
+                u8::from(self.reclaimable),
+            ],
+        );
+        crc = crc32c_update(crc, &self.pool_uuid.to_le_bytes());
+        crc = crc32c_update(crc, &self.log_slot.to_le_bytes());
+        crc = crc32c_update(crc, &self.prev_entry_crc32c.to_le_bytes());
+        crc = crc32c_update(crc, &self.ttl_expires_tick.to_le_bytes());
+        let tail = self.fdp_ruh_id.to_le_bytes();
+        crc32c_update(crc, &[tail[0], tail[1], 0, 0, 0, 0, 0, 0])
     }
 }
 

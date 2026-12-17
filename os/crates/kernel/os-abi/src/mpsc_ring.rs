@@ -196,7 +196,8 @@ impl<const CAP: usize> MpscBatchRingV2<CAP> {
         Ok(self.check_doorbell_needed())
     }
 
-    /// Lock-free multi-producer batch enqueue: pushes as many entries from `sqes` as fit
+    /// Lock-free multi-producer batch enqueue: claims up to `sqes.len()` contiguous ring slots
+    /// with ONE atomic ticket CAS (amortizing multi-producer cache-line contention by up to 16x)
     /// and emits at most ONE doorbell hint across the entire batch.
     pub fn try_enqueue_batch(
         &self,
@@ -205,19 +206,71 @@ impl<const CAP: usize> MpscBatchRingV2<CAP> {
         if self.is_closed() {
             return Err(KernelErrorCode::CapRetired);
         }
-        let mut enqueued = 0usize;
-        for sqe in sqes {
-            if self.try_claim_and_write_one(sqe).is_err() {
-                break;
-            }
-            enqueued += 1;
+        let want = sqes.len();
+        if want == 0 {
+            return Err(KernelErrorCode::InvalidLength);
         }
-        if enqueued == 0 {
-            return Err(KernelErrorCode::BackpressureFull);
+        // Fast path: claim contiguous batch range `[pos, pos + avail)` via ONE ticket CAS.
+        let mut pos = self.producer.enqueue_ticket.load(Ordering::Relaxed);
+        let mut spins = 0usize;
+        let max_spins = CAP.saturating_mul(2);
+        let (base_pos, claimed) = loop {
+            let mut avail = 0usize;
+            while avail < want {
+                let p = pos.wrapping_add(avail as u64);
+                let slot = &self.slots[(p as usize) & Self::MASK];
+                let seq = slot.seq.load(Ordering::Acquire);
+                let diff = seq.wrapping_sub(p) as i64;
+                if diff == 0 {
+                    avail += 1;
+                } else {
+                    break;
+                }
+            }
+            if avail > 0 {
+                match self.producer.enqueue_ticket.compare_exchange_weak(
+                    pos,
+                    pos.wrapping_add(avail as u64),
+                    Ordering::Relaxed,
+                    Ordering::Relaxed,
+                ) {
+                    Ok(_) => break (pos, avail),
+                    Err(observed) => pos = observed,
+                }
+            } else {
+                let head_slot = &self.slots[(pos as usize) & Self::MASK];
+                let seq = head_slot.seq.load(Ordering::Acquire);
+                let diff = seq.wrapping_sub(pos) as i64;
+                if diff < 0 {
+                    return Err(KernelErrorCode::BackpressureFull);
+                }
+                pos = self.producer.enqueue_ticket.load(Ordering::Relaxed);
+            }
+            spins += 1;
+            if spins > max_spins {
+                return Err(KernelErrorCode::BackpressureFull);
+            }
+            core::hint::spin_loop();
+        };
+
+        let mut i = 0usize;
+        while i < claimed {
+            let p = base_pos.wrapping_add(i as u64);
+            let slot = &self.slots[(p as usize) & Self::MASK];
+            let words = sqes[i].pack_words7();
+            slot.data[0].store(words[0], Ordering::Relaxed);
+            slot.data[1].store(words[1], Ordering::Relaxed);
+            slot.data[2].store(words[2], Ordering::Relaxed);
+            slot.data[3].store(words[3], Ordering::Relaxed);
+            slot.data[4].store(words[4], Ordering::Relaxed);
+            slot.data[5].store(words[5], Ordering::Relaxed);
+            slot.data[6].store(words[6], Ordering::Relaxed);
+            slot.seq.store(p.wrapping_add(1), Ordering::Release);
+            i += 1;
         }
         let need_doorbell = self.check_doorbell_needed();
         Ok(MpscEnqueueOutcome {
-            enqueued,
+            enqueued: claimed,
             need_doorbell,
         })
     }
@@ -277,15 +330,16 @@ impl<const CAP: usize> MpscBatchRingV2<CAP> {
         taken
     }
 
-    /// StoreLoad-safe adaptive doorbell arm: marks consumer sleeping iff the head slot is still
-    /// empty after a full `SeqCst` fence. Returns `true` when safe to sleep (`UMWAIT`/`HLT`),
-    /// or `false` if a producer raced and published a ready item (auto-disarms sleep).
+    /// Check whether a single-line `arm_sleep_if_empty()` race can happen with an in-flight ticket:
+    /// checks both the head slot publication AND whether any producer has already claimed `pos`.
     pub fn arm_sleep_if_empty(&self) -> bool {
         self.consumer.consumer_sleeping.store(1, Ordering::Release);
         fence(Ordering::SeqCst);
         let pos = self.consumer.dequeue_pos.load(Ordering::Relaxed);
         let slot = &self.slots[(pos as usize) & Self::MASK];
-        if slot.seq.load(Ordering::Acquire) == pos.wrapping_add(1) {
+        if slot.seq.load(Ordering::Acquire) == pos.wrapping_add(1)
+            || self.producer.enqueue_ticket.load(Ordering::Acquire) != pos
+        {
             self.consumer.consumer_sleeping.store(0, Ordering::Release);
             return false;
         }
