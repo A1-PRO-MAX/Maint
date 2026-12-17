@@ -95,8 +95,10 @@ mod uefi_runtime {
         RING0_PAGE_PERM_WRITE, RING0_PAGE_SHIFT_4K,
     };
     use os_abi::crypto::sha256;
-    use os_arch_x86_64::Uart16550;
-    use os_boot_uefi::{PageTableBuilder, audit_page_tables_strict, parse_and_validate_elf64};
+    use os_arch_x86_64::{CpuFeatures, Uart16550};
+    use os_boot_uefi::{
+        HUGE_PAGE_2M_BYTES, PageTableBuilder, audit_page_tables_strict, parse_and_validate_elf64,
+    };
 
     use super::run_boot_loader_selftest;
     use super::uefi_fs::{
@@ -223,6 +225,7 @@ mod uefi_runtime {
             }
         }
         let rw_nx = PagePerms(RING0_PAGE_PERM_READ | RING0_PAGE_PERM_WRITE);
+        let hhdm_2m_phys = boot_info_phys & !(HUGE_PAGE_2M_BYTES - 1);
         if ptb
             .map_range_4k(
                 KERNEL_STACK_BASE_VA,
@@ -232,7 +235,7 @@ mod uefi_runtime {
             )
             .is_err()
             || ptb
-                .map_page_4k(HHDM_OFFSET + boot_info_phys, boot_info_phys, rw_nx)
+                .map_huge_2m_nx(HHDM_OFFSET + hhdm_2m_phys, hhdm_2m_phys, true)
                 .is_err()
             || ptb.map_kernel_trampoline_4k(tramp_phys).is_err()
         {
@@ -295,7 +298,7 @@ mod uefi_runtime {
             abi_version: RING0_ABI_VERSION,
             arch_id: RING0_ARCH_X86_64,
             page_shift: RING0_PAGE_SHIFT_4K,
-            hw_caps_flags: 0,
+            hw_caps_flags: (CpuFeatures::detect().bits() & 0xFF) as u8,
             reserved0: 0,
             mem_map_entries: norm_count.max(1) as u32,
             mem_map_phys_addr: mm_scratch_phys,

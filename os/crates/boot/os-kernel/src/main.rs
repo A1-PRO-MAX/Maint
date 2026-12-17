@@ -8,7 +8,8 @@ mod baremetal_entry {
     use core::arch::asm;
 
     use os_abi::boot_info::KernelBootInfoV2;
-    use os_arch_x86_64::Uart16550;
+    use os_arch_x86_64::time::DualMonotonicClock;
+    use os_arch_x86_64::{CpuFeatures, Uart16550};
 
     // SAFETY: Linker symbols exported by `targets/x86_64-kernel.ld` marking strict 4 KiB W^X boundaries.
     unsafe extern "C" {
@@ -90,6 +91,23 @@ mod baremetal_entry {
             serial.write_str("OS_KERNEL_BOOT_INVALID_INFO\r\n");
             qemu_debug_exit(0x24);
         }
+        let cpu_caps = (CpuFeatures::detect().bits() & 0xFF) as u8;
+        if cpu_caps != boot_info.hw_caps_flags {
+            serial.write_str("OS_KERNEL_HW_CAPS_MISMATCH\r\n");
+            qemu_debug_exit(0x26);
+        }
+        let mut clock = DualMonotonicClock::new();
+        // SAFETY: RDTSC is architecturally available on x86_64 and has no memory side effects.
+        let r0 = unsafe { core::arch::x86_64::_rdtsc() };
+        let t0 = clock.sample_active(r0);
+        // SAFETY: Second RDTSC sample verifies monotonic hardware clock progression.
+        let r1 = unsafe { core::arch::x86_64::_rdtsc() };
+        let t1 = clock.sample_active(r1);
+        if t1 < t0 {
+            serial.write_str("OS_KERNEL_TSC_NONMONOTONIC\r\n");
+            qemu_debug_exit(0x27);
+        }
+        serial.write_str("OS_KERNEL_HW_SELFCHECK_OK\r\n");
         serial.write_str("OS_KERNEL_HIGHER_HALF_OK\r\n");
         qemu_debug_exit(0x10);
     }

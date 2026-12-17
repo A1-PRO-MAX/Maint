@@ -163,6 +163,46 @@ fn page_table_builder_and_strict_auditor_enforce_wx_guard_null_and_smep() {
         audit_page_tables_strict(&sink, pml4, 0xFFFF_FFFF_8000_0000, 0xFFFF_FFFF_8020_0000),
         Err(KernelErrorCode::PermissionDenied)
     );
+
+    // 2 MiB higher-half NX huge page passes strict audit and rejects lower-half / executable tamper.
+    let mut sink2 = MockPageSink::new();
+    let Ok(mut ptb2) = PageTableBuilder::new(&mut sink2) else {
+        std::process::exit(101);
+    };
+    assert_eq!(
+        ptb2.map_huge_2m_nx(0x0020_0000, 0x0020_0000, true),
+        Err(KernelErrorCode::InvalidField)
+    );
+    assert!(
+        ptb2.map_page_4k(0xFFFF_FFFF_8000_0000, 0x200000, rx)
+            .is_ok()
+    );
+    assert!(
+        ptb2.map_huge_2m_nx(0xFFFF_8000_0000_0000, 0x0000_0000, true)
+            .is_ok()
+    );
+    let pml4_2 = ptb2.pml4_phys();
+    let Ok(sum2) =
+        audit_page_tables_strict(&sink2, pml4_2, 0xFFFF_FFFF_8000_0000, 0xFFFF_FFFF_8020_0000)
+    else {
+        std::process::exit(101);
+    };
+    assert_eq!(sum2.huge_2m_pages, 1);
+    assert_eq!(sum2.leaf_pages, 1);
+    // Clearing PTE_NX on the 2 MiB huge PDE must fail closed immediately.
+    let mut cleared = false;
+    for f in 1..sink2.used {
+        if (sink2.frames[f][0] & (PTE_PRESENT | (1 << 7))) == (PTE_PRESENT | (1 << 7)) {
+            sink2.frames[f][0] &= !PTE_NX;
+            cleared = true;
+            break;
+        }
+    }
+    assert!(cleared);
+    assert_eq!(
+        audit_page_tables_strict(&sink2, pml4_2, 0xFFFF_FFFF_8000_0000, 0xFFFF_FFFF_8020_0000),
+        Err(KernelErrorCode::PermissionDenied)
+    );
 }
 
 #[test]
