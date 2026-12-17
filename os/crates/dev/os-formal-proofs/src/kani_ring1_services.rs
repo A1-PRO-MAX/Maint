@@ -331,3 +331,148 @@ fn kani_ring1_audit_sealer_rfc6962_monotonic_v2() {
     assert_eq!(sealer.last_sealed_seq(), 2);
     assert_eq!(sealer.merkle_root(), pre_root);
 }
+
+#[kani::proof]
+#[kani::unwind(8)]
+fn kani_procmgr_dag_acyclic_and_circuit_fsm() {
+    use os_abi::constants::{RING0_CIRCUIT_CLOSED, RING0_CIRCUIT_HALF_OPEN, RING0_CIRCUIT_OPEN};
+    use os_abi::state_machine::CIRCUIT_FSM;
+    use os_svc_procmgr::BitDependencyDag;
+
+    let mut dag = BitDependencyDag::<4>::new();
+    assert!(dag.set_node(0, 0).is_ok());
+    assert!(dag.set_node(1, 1 << 0).is_ok());
+    assert!(dag.set_node(2, 1 << 1).is_ok());
+    // Closing a cycle 0 -> 2 -> 1 -> 0 MUST fail closed and preserve acyclicity.
+    assert!(dag.set_node(0, 1 << 2).is_err());
+    assert!(!dag.has_cycle());
+
+    let from: u8 = kani::any();
+    let to: u8 = kani::any();
+    kani::assume(from < 3 && to < 3);
+    if from == RING0_CIRCUIT_CLOSED && to == RING0_CIRCUIT_HALF_OPEN {
+        assert!(!CIRCUIT_FSM.can_transition(from, to));
+    }
+    if from == RING0_CIRCUIT_OPEN && to == RING0_CIRCUIT_CLOSED {
+        assert!(!CIRCUIT_FSM.can_transition(from, to));
+    }
+}
+
+#[kani::proof]
+#[kani::unwind(8)]
+fn kani_devmgr_match_specificity_and_device_fsm() {
+    use os_abi::constants::{
+        PCI_SPEC_CLASS_MASS_STORAGE, RING0_BUS_KIND_PCIE_ECAM, RING0_DEV_STATE_DISCOVERED,
+        RING0_DEV_STATE_ONLINE, RING0_DRIVER_CLASS_BLOCK, RING0_MATCH_BUS, RING0_MATCH_CLASS,
+        RING0_MATCH_DEVICE, RING0_MATCH_VENDOR,
+    };
+    use os_abi::device_abi::{DeviceDescV2, DriverMatchRuleV2};
+    use os_abi::state_machine::DEVICE_FSM;
+    use os_svc_devmgr::DriverMatchTable;
+
+    // Discovered -> Online bypass MUST be rejected by DEVICE_FSM.
+    assert!(!DEVICE_FSM.can_transition(RING0_DEV_STATE_DISCOVERED, RING0_DEV_STATE_ONLINE));
+
+    let vid: u16 = kani::any();
+    let did: u16 = kani::any();
+    kani::assume(vid != 0 && did != 0);
+
+    let dev = DeviceDescV2 {
+        device_uid: 1,
+        bus_kind: RING0_BUS_KIND_PCIE_ECAM,
+        vendor_id: vid,
+        device_id: did,
+        class_code: PCI_SPEC_CLASS_MASS_STORAGE,
+        ..DeviceDescV2::default()
+    }
+    .seal();
+    let r_class = DriverMatchRuleV2 {
+        rule_id: 1,
+        class_id: RING0_DRIVER_CLASS_BLOCK,
+        bus_kind: RING0_BUS_KIND_PCIE_ECAM,
+        match_mask: RING0_MATCH_BUS | RING0_MATCH_CLASS,
+        class_code: PCI_SPEC_CLASS_MASS_STORAGE,
+        driver_image_hash_prefix: 1,
+        priority: 200,
+        ..DriverMatchRuleV2::default()
+    }
+    .seal();
+    let r_exact = DriverMatchRuleV2 {
+        rule_id: 2,
+        class_id: RING0_DRIVER_CLASS_BLOCK,
+        bus_kind: RING0_BUS_KIND_PCIE_ECAM,
+        match_mask: RING0_MATCH_BUS | RING0_MATCH_VENDOR | RING0_MATCH_DEVICE,
+        vendor_id: vid,
+        device_id: did,
+        driver_image_hash_prefix: 2,
+        priority: 10,
+        ..DriverMatchRuleV2::default()
+    }
+    .seal();
+
+    let mut t1 = DriverMatchTable::<4>::new();
+    assert!(t1.register_rule(r_class).is_ok());
+    assert!(t1.register_rule(r_exact).is_ok());
+    let mut t2 = DriverMatchTable::<4>::new();
+    assert!(t2.register_rule(r_exact).is_ok());
+    assert!(t2.register_rule(r_class).is_ok());
+
+    let m1 = t1.match_device(&dev);
+    let m2 = t2.match_device(&dev);
+    assert!(m1.is_some() && m1 == m2);
+    assert_eq!(m1.map(|m| m.rule.rule_id), Some(2));
+}
+
+#[kani::proof]
+#[kani::unwind(6)]
+fn kani_driver_loop_fsm_quiesce_and_revocation_fail_closed() {
+    use os_abi::device_abi::DriverClassId;
+    use os_abi::driver_loop::{
+        DriverControlCmd, DriverDomainLoop, DriverLoopHostPort, DriverLoopState, DriverTickBudget,
+    };
+    use os_abi::procmgr_abi::HeartbeatFrameV2;
+
+    struct DummyHost {
+        cmd: DriverControlCmd,
+        submitted: usize,
+        in_flight: u16,
+    }
+    impl DriverLoopHostPort for DummyHost {
+        fn class_id(&self) -> DriverClassId {
+            DriverClassId::BLOCK
+        }
+        fn poll_control(&mut self) -> DriverControlCmd {
+            let c = self.cmd;
+            self.cmd = DriverControlCmd::None;
+            c
+        }
+        fn intake_and_submit(&mut self, max_sqes: usize, _: u32) -> Result<usize, KernelErrorCode> {
+            self.submitted += max_sqes;
+            Ok(max_sqes)
+        }
+        fn harvest_completions(&mut self, _: u64) -> Result<usize, KernelErrorCode> {
+            self.in_flight = 0;
+            Ok(0)
+        }
+        fn in_flight_count(&self) -> u16 {
+            self.in_flight
+        }
+        fn abort_and_quarantine(&mut self, _: u16) {
+            self.in_flight = 0;
+        }
+        fn emit_heartbeat(&mut self, _: HeartbeatFrameV2) {}
+    }
+
+    let mut lp = DriverDomainLoop::new(5, 1, DriverTickBudget::default());
+    assert!(lp.arm_and_start().is_ok());
+    let mut host = DummyHost {
+        cmd: DriverControlCmd::EpochRevoke { new_epoch: 2 },
+        submitted: 0,
+        in_flight: 1,
+    };
+    let r = lp.step_tick(&mut host, 1);
+    assert!(r.is_ok());
+    // Once EpochRevoke triggers Quiescing, ZERO new SQEs may ever be submitted!
+    assert_eq!(host.submitted, 0);
+    assert_eq!(lp.state(), DriverLoopState::Stopped);
+}

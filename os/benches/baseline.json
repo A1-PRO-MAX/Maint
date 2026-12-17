@@ -40,7 +40,15 @@
     {"name": "ring0_const_fsm_thread_transition", "baselineNs": 1.11, "warnNs": 7.11, "maxNs": 19.11, "p95RatioWarn": 3.00, "maxAllocs": 0},
     {"name": "ring0_mpsc_active_poll_enqueue_drain", "baselineNs": 5.39, "warnNs": 11.39, "maxNs": 45.00, "p95RatioWarn": 3.00, "maxAllocs": 0},
     {"name": "ring1_service_supervisor_fsm_transition", "baselineNs": 2.26, "warnNs": 8.26, "maxNs": 35.00, "p95RatioWarn": 3.00, "maxAllocs": 0},
-    {"name": "ring1_audit_sealer_shani_batch8", "baselineNs": 1076.44, "warnNs": 1560.84, "maxNs": 4500.00, "p95RatioWarn": 3.00, "maxAllocs": 0}
+    {"name": "ring1_audit_sealer_shani_batch8", "baselineNs": 1076.44, "warnNs": 1560.84, "maxNs": 4500.00, "p95RatioWarn": 3.00, "maxAllocs": 0},
+    {"name": "ring0_kernel_loop_tick_idle", "baselineNs": 12.25, "warnNs": 22.00, "maxNs": 40.00, "p95RatioWarn": 3.00, "maxAllocs": 0},
+    {"name": "ring0_kernel_loop_tick_batch16", "baselineNs": 10.30, "warnNs": 20.00, "maxNs": 60.00, "p95RatioWarn": 3.00, "maxAllocs": 0},
+    {"name": "ring0_device_inventory_lookup", "baselineNs": 3.98, "warnNs": 10.00, "maxNs": 25.00, "p95RatioWarn": 3.00, "maxAllocs": 0},
+    {"name": "ring1_procmgr_dag_dispatch", "baselineNs": 7.06, "warnNs": 14.00, "maxNs": 25.00, "p95RatioWarn": 3.00, "maxAllocs": 0},
+    {"name": "ring1_devmgr_match_rule_64", "baselineNs": 95.05, "warnNs": 135.00, "maxNs": 200.00, "p95RatioWarn": 3.00, "maxAllocs": 0},
+    {"name": "ring1_devmgr_fault_quarantine_rebind", "baselineNs": 259.81, "warnNs": 380.00, "maxNs": 600.00, "p95RatioWarn": 3.00, "maxAllocs": 0},
+    {"name": "ring1_driver_loop_block_batch16", "baselineNs": 162.26, "warnNs": 235.00, "maxNs": 350.00, "p95RatioWarn": 3.00, "maxAllocs": 0},
+    {"name": "ring1_driver_loop_accel_fence_tick", "baselineNs": 20.00, "warnNs": 40.00, "maxNs": 90.00, "p95RatioWarn": 3.00, "maxAllocs": 0}
   ],
   "footprints": [
     {"name": "HotCapSlot", "actualBytes": 32, "actualAlign": 32, "exactBytes": 32, "maxBytes": 0, "exactAlign": 32},

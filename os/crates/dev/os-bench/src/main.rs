@@ -4,6 +4,7 @@ mod alloc_counter;
 mod diff;
 mod envelope;
 mod suites;
+mod suites_closed_loop;
 mod suites_hybrid;
 mod suites_nextgen;
 

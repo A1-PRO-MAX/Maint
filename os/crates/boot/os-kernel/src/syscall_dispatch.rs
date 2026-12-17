@@ -1,4 +1,4 @@
-//! Closed 16-primitive capability microkernel syscall ABI & dispatchers
+//! Closed 18-primitive capability microkernel syscall ABI & dispatchers
 //! (zero POSIX fork/exec/open/ioctl, `#![no_std]`, `#![forbid(unsafe_code)]`).
 
 use os_abi::arch_port::{ArchPort, PagePerms};
@@ -9,8 +9,10 @@ use os_abi::constants::{
     RING0_CAP_RIGHT_CONFIGURE, RING0_CAP_RIGHT_INVOKE, RING0_CAP_RIGHT_MAP, RING0_OBJ_IOMMU_DOMAIN,
     RING0_OBJ_IRQ_HANDLER,
 };
+use os_abi::device_abi::{BusKind, DeviceDescV2};
 use os_abi::error::KernelErrorCode;
 use os_abi::fast_ipc::{FastIpcCapCallV2, FastIpcReplyV2};
+use os_abi::procmgr_abi::{ProcExitNotifyV2, ProcSpawnRequestV2};
 use os_abi::rescue_port::{RescueFrameV2, RescueOpcode};
 use os_abi::service_channel::ServiceChannelDescV2;
 use os_abi::thread_abi::ThreadSpawnDescV2;
@@ -21,7 +23,7 @@ use os_tcb::mm::{MemoryClass, VmaHandle};
 use os_tcb::objects::{DriverAuthorityTable, FixedBufTable};
 use os_tcb::preauth::{PreAuthBatchSummary, PreAuthHandle, PreAuthLaneTable};
 
-/// Closed 16-primitive native microkernel syscall numbers (strictly non-POSIX).
+/// Closed 18-primitive native microkernel syscall numbers (strictly non-POSIX).
 #[repr(u64)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClosedSyscallOp {
@@ -41,6 +43,8 @@ pub enum ClosedSyscallOp {
     MemCommitOp = 14,
     ThreadSchedOp = 15,
     TopologyQuery = 16,
+    ProcLifecycleOp = 17,
+    DeviceInventoryQuery = 18,
 }
 
 impl ClosedSyscallOp {
@@ -64,9 +68,38 @@ impl ClosedSyscallOp {
             14 => Some(Self::MemCommitOp),
             15 => Some(Self::ThreadSchedOp),
             16 => Some(Self::TopologyQuery),
+            17 => Some(Self::ProcLifecycleOp),
+            18 => Some(Self::DeviceInventoryQuery),
             _ => None,
         }
     }
+}
+
+/// Process lifecycle sub-operations for `ClosedSyscallOp::ProcLifecycleOp` (17).
+#[derive(Debug, Clone, Copy)]
+pub enum ProcLifecycleAction<'a> {
+    Spawn(&'a ProcSpawnRequestV2),
+    TeardownCascade {
+        handle: GenHandle,
+        retire_epoch: u64,
+        exit_code: i32,
+    },
+    Reap {
+        handle: GenHandle,
+    },
+}
+
+/// Read-only hardware inventory sub-operations for `ClosedSyscallOp::DeviceInventoryQuery` (18).
+#[derive(Debug)]
+pub enum DeviceInventoryAction<'a> {
+    Snapshot {
+        bus_filter: Option<BusKind>,
+        out: &'a mut [DeviceDescV2],
+    },
+    LookupUid {
+        device_uid: u32,
+        out: &'a mut DeviceDescV2,
+    },
 }
 
 /// Memory commit sub-operations for `ClosedSyscallOp::MemCommitOp` (14).
@@ -156,6 +189,8 @@ pub enum KernelSyscallArgs<'a> {
     MemCommitOp(MemCommitAction),
     ThreadSchedOp(ThreadSchedAction<'a>),
     TopologyQuery,
+    ProcLifecycleOp(ProcLifecycleAction<'a>),
+    DeviceInventoryQuery(DeviceInventoryAction<'a>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -188,6 +223,12 @@ pub enum KernelSyscallResult {
         p_cores: u16,
         e_cores: u16,
         lpe_cores: u16,
+    },
+    ProcSpawned(GenHandle),
+    ProcCascadeExited(ProcExitNotifyV2),
+    InventoryRead {
+        count: usize,
+        inventory_epoch: u64,
     },
 }
 

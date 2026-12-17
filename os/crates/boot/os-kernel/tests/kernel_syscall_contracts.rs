@@ -156,7 +156,15 @@ fn closed_8_primitive_syscall_dispatch_end_to_end() {
         ClosedSyscallOp::from_u64(16),
         Some(ClosedSyscallOp::TopologyQuery)
     );
-    assert_eq!(ClosedSyscallOp::from_u64(17), None);
+    assert_eq!(
+        ClosedSyscallOp::from_u64(17),
+        Some(ClosedSyscallOp::ProcLifecycleOp)
+    );
+    assert_eq!(
+        ClosedSyscallOp::from_u64(18),
+        Some(ClosedSyscallOp::DeviceInventoryQuery)
+    );
+    assert_eq!(ClosedSyscallOp::from_u64(19), None);
 
     let mut desc = StaticPolicyDescV2::zeroed();
     desc.profile_id[..6].copy_from_slice(b"kernel");
@@ -591,24 +599,41 @@ fn unified_16op_kernel_runtime_end_to_end() {
     };
 
     let mut lanes: PreAuthLaneTable<4> = PreAuthLaneTable::new();
-    let fbufs: FixedBufTable<4> = FixedBufTable::new();
+    let mut fbufs: FixedBufTable<4> = FixedBufTable::new();
     let mut drivers: DriverAuthorityTable<4> = DriverAuthorityTable::new();
+    let mut accel: os_tcb::objects::AccelAuthorityTable<4> =
+        os_tcb::objects::AccelAuthorityTable::new();
+    let mut inventory: os_tcb::objects::DeviceInventoryTable<8> =
+        os_tcb::objects::DeviceInventoryTable::new();
+    let sample_dev = os_abi::device_abi::DeviceDescV2 {
+        device_uid: 77,
+        bus_kind: os_abi::constants::RING0_BUS_KIND_PCIE_ECAM,
+        bus_addr_bdf: 0x0010,
+        ..os_abi::device_abi::DeviceDescV2::default()
+    }
+    .seal();
+    assert!(inventory.register_boot_device(sample_dev).is_ok());
+    inventory.seal_boot_inventory();
     let mut d_arch = KernelTestArch;
     let Ok(mut mem) = MemoryCommitController::<4, 8, 4>::new(64, CommitPolicy::StrictNoOvercommit)
     else {
         std::process::exit(101);
     };
     assert!(mem.register_domain(1, 16, 4, 4).is_ok());
+    let mut procs: os_tcb::sched::ProcessArena<8> = os_tcb::sched::ProcessArena::new();
     let mut threads: ThreadArena<8> = ThreadArena::new();
     let topo: CoreTopologyTable<8> = CoreTopologyTable::new_symmetric(4);
 
     let mut rt = KernelRuntime {
         state: &mut state,
         lanes: &mut lanes,
-        fixed_bufs: &fbufs,
+        fixed_bufs: &mut fbufs,
         drivers: &mut drivers,
+        accel: &mut accel,
+        inventory: &inventory,
         driver_arch: &mut d_arch,
         mem: &mut mem,
+        procs: &mut procs,
         threads: &mut threads,
         topology: &topo,
     };
@@ -774,4 +799,75 @@ fn unified_16op_kernel_runtime_end_to_end() {
             lpe_cores: 0,
         })
     );
+
+    // Op 17: ProcLifecycleOp (Spawn -> TeardownCascade -> Reap)
+    let spawn_req = os_abi::procmgr_abi::ProcSpawnRequestV2 {
+        unit_kind: os_abi::constants::RING0_UNIT_KIND_DRIVER,
+        unit_id: 77,
+        domain_id: 1,
+        service_id: 500,
+        cspace_root_cap: 1,
+        vspace_id: 10,
+        page_table_root_phys: 0x0020_0000,
+        affinity_mask: 0xF,
+        asid: 2,
+        home_cpu: 0,
+        prio: 4,
+        placement_class: TaskPlacementClass::RtLatencyPinned as u8,
+        policy_epoch: 1,
+        ..os_abi::procmgr_abi::ProcSpawnRequestV2::default()
+    }
+    .seal();
+    let Ok(KernelSyscallResult::ProcSpawned(ph)) = rt.dispatch_syscall(
+        caller,
+        KernelSyscallArgs::ProcLifecycleOp(os_kernel::ProcLifecycleAction::Spawn(&spawn_req)),
+    ) else {
+        std::process::exit(101);
+    };
+    assert!(matches!(
+        rt.dispatch_syscall(
+            caller,
+            KernelSyscallArgs::ProcLifecycleOp(os_kernel::ProcLifecycleAction::TeardownCascade {
+                handle: ph,
+                retire_epoch: 2,
+                exit_code: -9,
+            })
+        ),
+        Ok(KernelSyscallResult::ProcCascadeExited(n)) if n.domain_id == 1
+    ));
+    assert_eq!(
+        rt.dispatch_syscall(
+            caller,
+            KernelSyscallArgs::ProcLifecycleOp(os_kernel::ProcLifecycleAction::Reap { handle: ph })
+        ),
+        Ok(KernelSyscallResult::Count(1))
+    );
+
+    // Op 18: DeviceInventoryQuery (Snapshot + LookupUid)
+    let mut snap = [os_abi::device_abi::DeviceDescV2::default(); 4];
+    assert!(matches!(
+        rt.dispatch_syscall(
+            caller,
+            KernelSyscallArgs::DeviceInventoryQuery(os_kernel::DeviceInventoryAction::Snapshot {
+                bus_filter: Some(os_abi::device_abi::BusKind::PCIE_ECAM),
+                out: &mut snap,
+            })
+        ),
+        Ok(KernelSyscallResult::InventoryRead { count: 1, .. })
+    ));
+    assert_eq!(snap[0].device_uid, 77);
+
+    // Standardized KernelMainLoop self-check loop verification
+    let mut kloop: os_kernel::KernelMainLoop<8, 8, 4, 8, 4> =
+        os_kernel::KernelMainLoop::from_boot_info(&boot, 2);
+    assert!(kloop.bootstrap_control_plane(&[sample_dev]).is_ok());
+    let mut notifs: [Notification; 0] = [];
+    let mut arch_loop = KernelTestArch;
+    let tel = kloop.run_selfcheck_ticks(false, 8, &mut notifs, &mut arch_loop, |_| {});
+    assert!(tel.is_ok());
+    if let Ok(t) = tel {
+        assert_eq!(t.ticks_executed, 8);
+        assert_eq!(t.active_procs, 3);
+        assert_eq!(t.inventory_devs, 1);
+    }
 }

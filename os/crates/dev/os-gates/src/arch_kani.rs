@@ -9,6 +9,8 @@ use crate::checks::{GateViolation, collect_rs_files, rel_path};
 fn arch_bucket_for_rel(rel: &str) -> (&'static str, usize) {
     if rel.contains("/sync/") {
         ("sync", 2)
+    } else if rel.contains("/pci/") {
+        ("pci", 2)
     } else if rel.contains("/cpu/") {
         ("cpu", 18)
     } else if rel.contains("/mm/") || rel.ends_with("/paging.rs") {

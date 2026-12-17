@@ -92,12 +92,12 @@ fn check_os_baseline_invariants(os_root: &Path, out: &mut Vec<GateViolation>) {
             }
         }
     }
-    if metric_count < 38 {
+    if metric_count < 46 {
         out.push(GateViolation {
             code: "OS_BASELINE_CONTRACT",
             file: "benches/baseline.json".to_owned(),
             line: 1,
-            message: format!("Expected >= 38 baseline metrics, found {metric_count}."),
+            message: format!("Expected >= 46 baseline metrics, found {metric_count}."),
         });
     }
 }
@@ -452,6 +452,38 @@ fn check_crate_sources(
                         line: idx + 1,
                         message:
                             "Retired legacy compat fallback symbol forbidden in Ring 0/1/arch/boot."
+                                .to_owned(),
+                    });
+                }
+            }
+            if (pkg == "os-svc-devmgr" || rel.ends_with("os-svc-storage/src/driver_domain.rs"))
+                && t.contains("enum DriverDomainKind")
+            {
+                out.push(GateViolation {
+                    code: "OS_NO_HARDCODED_DRIVER_ENUM",
+                    file: rel.clone(),
+                    line: idx + 1,
+                    message:
+                        "Hardcoded `enum DriverDomainKind` forbidden; use open `DriverClassId` + declarative `DriverMatchRuleV2`."
+                            .to_owned(),
+                });
+            }
+            if tier == "boot"
+                && (rel.ends_with("os-boot-uefi/src/main.rs")
+                    || rel.ends_with("os-kernel/src/main.rs")
+                    || rel.ends_with("os-kernel/src/main_loop.rs"))
+            {
+                let code_part = t.split("//").next().unwrap_or("");
+                if code_part.contains("\"OS_BOOT_")
+                    || code_part.contains("\"OS_KERNEL_")
+                    || code_part.contains("0x00F4")
+                {
+                    out.push(GateViolation {
+                        code: "OS_NO_SCATTERED_TELEMETRY_STRINGS",
+                        file: rel.clone(),
+                        line: idx + 1,
+                        message:
+                            "Scattered boot/kernel telemetry string or raw QEMU port literal forbidden; use `os_abi::constants::{boot, telemetry}`."
                                 .to_owned(),
                     });
                 }

@@ -1299,6 +1299,7 @@ pub fn run_all_benchmarks() -> Result<Vec<MetricSample>, String> {
 
     crate::suites_nextgen::append_nextgen_benchmarks(&mut out, &mut kstate, ep, cap)?;
     crate::suites_hybrid::append_hybrid_benchmarks(&mut out)?;
+    crate::suites_closed_loop::append_closed_loop_benchmarks(&mut out)?;
 
     Ok(out)
 }

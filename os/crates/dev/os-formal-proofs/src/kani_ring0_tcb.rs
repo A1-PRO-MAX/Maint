@@ -2000,3 +2000,222 @@ fn kani_eevdf_capacity_scaling_monotonic_zero_div() {
     assert!(dv_lo >= 1);
     assert!(dv_hi >= dv_lo);
 }
+
+#[kani::proof]
+#[kani::unwind(6)]
+fn kani_teardown_cascade_quarantines_drivers_and_accel() {
+    use os_abi::accel_grant::AccelQueueGrantV2;
+    use os_abi::arch_port::ArchStub;
+    use os_abi::constants::{
+        RING0_ABI_VERSION, RING0_ACCEL_GRANT_MAGIC, RING0_CAP_FLAG_LIVE, RING0_DRIVER_GRANT_MAGIC,
+        RING0_OBJ_DEVICE, RING0_OBJ_FRAME, RING0_OBJ_IOMMU_DOMAIN, RING0_OBJ_IRQ_HANDLER,
+        RING0_OBJ_NOTIFICATION, RING0_OBJ_SHM_RING,
+    };
+    use os_abi::driver_grant::DriverGrantBundleV2;
+    use os_tcb::cspace::{CapEntry, CapSpace};
+    use os_tcb::mm::{CommitPolicy, MemoryCommitController};
+    use os_tcb::objects::{AccelAuthorityTable, DriverAuthorityTable, FixedBufTable};
+    use os_tcb::preauth::PreAuthLaneTable;
+    use os_tcb::sched::{
+        DomainHwTeardownCtx, ProcSpawnSpec, ProcessArena, ThreadArena, teardown_domain_cascade,
+    };
+
+    let dom: u32 = kani::any();
+    kani::assume(dom >= 1 && dom <= 16);
+
+    let mut cspace = CapSpace::<16, 16>::new();
+    let mk = |id: u32, kind: u16, obj: u64| CapEntry {
+        cap_id: id,
+        generation: 1,
+        kind,
+        owner_domain_id: dom,
+        rights: os_abi::cap_obj::rights_mask_allowed_for_kind(kind).unwrap_or(0),
+        flags: RING0_CAP_FLAG_LIVE,
+        badge: u64::from(id),
+        object_ref: obj,
+        parent_cap_id: 0,
+        parent_generation: 0,
+        revocation_epoch: 0,
+        uri_sha256_prefix: 0,
+    };
+    assert!(
+        cspace
+            .install_root(mk(1, RING0_OBJ_DEVICE, 0xFEB0_0000))
+            .is_ok()
+    );
+    assert!(
+        cspace
+            .install_root(mk(2, RING0_OBJ_IRQ_HANDLER, 32))
+            .is_ok()
+    );
+    assert!(
+        cspace
+            .install_root(mk(3, RING0_OBJ_IOMMU_DOMAIN, 1))
+            .is_ok()
+    );
+    assert!(
+        cspace
+            .install_root(mk(4, RING0_OBJ_SHM_RING, 0x10_0000))
+            .is_ok()
+    );
+    assert!(
+        cspace
+            .install_root(mk(5, RING0_OBJ_NOTIFICATION, 1))
+            .is_ok()
+    );
+    assert!(
+        cspace
+            .install_root(mk(6, RING0_OBJ_DEVICE, 0xFEC0_0000))
+            .is_ok()
+    );
+    assert!(
+        cspace
+            .install_root(mk(7, RING0_OBJ_FRAME, 0x20_0000))
+            .is_ok()
+    );
+
+    let mut drivers = DriverAuthorityTable::<4>::new();
+    let mut accel = AccelAuthorityTable::<4>::new();
+    let mut arch = ArchStub;
+
+    let dgrant = DriverGrantBundleV2 {
+        magic: RING0_DRIVER_GRANT_MAGIC,
+        abi_version: RING0_ABI_VERSION,
+        pcie_bdf: 0x0010,
+        driver_domain_id: dom,
+        driver_generation: 1,
+        acs_group_id: 1,
+        irq_line: 32,
+        irq_signal_bit: 1,
+        reserved0: [0; 3],
+        mmio_bar_phys: 0xFEB0_0000,
+        mmio_bar_len: 4096,
+        iommu_domain_id: 1,
+        dma_budget_bytes: 8192,
+        bar_cap_slot: 1,
+        bar_cap_gen: 1,
+        irq_cap_slot: 2,
+        irq_cap_gen: 1,
+        iommu_cap_slot: 3,
+        iommu_cap_gen: 1,
+        shm_cap_slot: 4,
+        notif_cap_slot: 5,
+        reserved1: 0,
+        bundle_crc32c: 0,
+    }
+    .new_sealed();
+    assert!(drivers.register_driver(&dgrant, 0, &cspace, &[]).is_ok());
+
+    let agrant = AccelQueueGrantV2 {
+        magic: RING0_ACCEL_GRANT_MAGIC,
+        abi_version: RING0_ABI_VERSION,
+        pcie_bdf: 0x0020,
+        owner_domain_id: dom,
+        queue_generation: 1,
+        pasid: 3,
+        accel_domain_id: 1,
+        doorbell_bar_phys: 0xFEC0_0000,
+        fence_page_phys: 0x20_0000,
+        cmd_ring_iova: 0x1000_0000,
+        cmd_ring_len: 4096,
+        vram_dma_budget_bytes: 8192,
+        doorbell_cap_slot: 6,
+        doorbell_cap_gen: 1,
+        iommu_cap_slot: 3,
+        iommu_cap_gen: 1,
+        fence_cap_slot: 7,
+        fence_cap_gen: 1,
+        reserved0: 0,
+        grant_crc32c: 0,
+    }
+    .new_sealed();
+    assert!(accel.register_accel_queue(&agrant, &cspace, &[]).is_ok());
+
+    let mut procs = ProcessArena::<4>::new();
+    let mut threads = ThreadArena::<4>::new();
+    let mut preauth = PreAuthLaneTable::<4>::new();
+    let mut fbufs = FixedBufTable::<4>::new();
+    let Ok(mut mem) = MemoryCommitController::<4, 4, 4>::new(64, CommitPolicy::StrictNoOvercommit)
+    else {
+        return;
+    };
+    let Ok(ph) = procs.spawn(&ProcSpawnSpec {
+        vspace_id: 1,
+        page_table_root_phys: 0x10_0000,
+        domain_id: dom,
+        asid: 1,
+        active_sc_idx: 0,
+        home_cpu: 0,
+        prio: 4,
+        parent: None,
+        cspace_root_cap: 1,
+        ipc_buffer_vaddr: 0,
+        affinity_mask: 1,
+    }) else {
+        return;
+    };
+    let mut hw = DomainHwTeardownCtx {
+        drivers: &mut drivers,
+        accel: &mut accel,
+        cspace: &mut cspace,
+        arch: &mut arch,
+    };
+    let rep = teardown_domain_cascade(
+        &mut procs,
+        &mut threads,
+        &mut preauth,
+        &mut fbufs,
+        &mut mem,
+        Some(&mut hw),
+        ph,
+        1,
+        -9,
+    );
+    assert!(rep.is_ok());
+    assert_eq!(drivers.live_count(), 0);
+    assert_eq!(accel.live_count(), 0);
+}
+
+#[kani::proof]
+#[kani::unwind(6)]
+fn kani_device_inventory_bdf_uniqueness_and_seal() {
+    use os_abi::constants::RING0_BUS_KIND_PCIE_ECAM;
+    use os_abi::device_abi::DeviceDescV2;
+    use os_abi::error::KernelErrorCode;
+    use os_tcb::objects::DeviceInventoryTable;
+
+    let bdf: u32 = kani::any();
+    kani::assume(bdf <= 0xFFFF);
+    let mut inv = DeviceInventoryTable::<4>::new();
+    let d1 = DeviceDescV2 {
+        device_uid: 1,
+        bus_kind: RING0_BUS_KIND_PCIE_ECAM,
+        bus_addr_bdf: bdf,
+        ..DeviceDescV2::default()
+    }
+    .seal();
+    assert!(inv.register_boot_device(d1).is_ok());
+    let dup = DeviceDescV2 {
+        device_uid: 2,
+        bus_kind: RING0_BUS_KIND_PCIE_ECAM,
+        bus_addr_bdf: bdf,
+        ..DeviceDescV2::default()
+    }
+    .seal();
+    assert_eq!(
+        inv.register_boot_device(dup),
+        Err(KernelErrorCode::ProviderConflict)
+    );
+    inv.seal_boot_inventory();
+    let d3 = DeviceDescV2 {
+        device_uid: 3,
+        bus_kind: RING0_BUS_KIND_PCIE_ECAM,
+        bus_addr_bdf: bdf ^ 1,
+        ..DeviceDescV2::default()
+    }
+    .seal();
+    assert_eq!(
+        inv.register_boot_device(d3),
+        Err(KernelErrorCode::PermissionDenied)
+    );
+}

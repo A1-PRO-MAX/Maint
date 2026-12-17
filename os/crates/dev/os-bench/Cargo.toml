@@ -22,6 +22,8 @@ os-abi.workspace = true
 os-tcb.workspace = true
 os-arch-x86_64.workspace = true
 os-svc-bus.workspace = true
+os-svc-procmgr = { path = "../../ring1/os-svc-procmgr" }
 os-svc-governance.workspace = true
+os-svc-devmgr = { path = "../../ring1/os-svc-devmgr" }
 os-svc-storage.workspace = true
 os-console.workspace = true

@@ -115,7 +115,9 @@ dependencies = [
  "os-arch-x86_64",
  "os-console",
  "os-svc-bus",
+ "os-svc-devmgr",
  "os-svc-governance",
+ "os-svc-procmgr",
  "os-svc-storage",
  "os-tcb",
 ]
@@ -147,7 +149,9 @@ dependencies = [
  "os-console",
  "os-mcp-bridge",
  "os-svc-bus",
+ "os-svc-devmgr",
  "os-svc-governance",
+ "os-svc-procmgr",
  "os-svc-storage",
  "os-tcb",
  "os-wire-proto",
@@ -198,6 +202,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "os-svc-devmgr"
+version = "0.1.0"
+dependencies = [
+ "os-abi",
+]
+
+[[package]]
 name = "os-svc-governance"
 version = "0.1.0"
 dependencies = [
@@ -209,12 +220,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "os-svc-procmgr"
+version = "0.1.0"
+dependencies = [
+ "os-abi",
+ "os-svc-bus",
+]
+
+[[package]]
 name = "os-svc-storage"
 version = "0.1.0"
 dependencies = [
  "maint-data-core",
  "os-abi",
  "os-svc-bus",
+ "os-svc-devmgr",
+ "os-svc-governance",
+ "os-svc-procmgr",
 ]
 
 [[package]]
