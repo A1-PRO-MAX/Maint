@@ -62,6 +62,7 @@ impl<const SLOTS: usize> FixedBufTable<SLOTS> {
     }
 
     /// Register a pre-validated capability-bound buffer into the first free slot (`O(1)`).
+    /// Enforces `desc.flags` (read/write) against live CNode capability rights (no privilege escalation).
     pub fn register<const N: usize, const E: usize>(
         &mut self,
         desc: &FixedBufDescV2,
@@ -73,6 +74,16 @@ impl<const SLOTS: usize> FixedBufTable<SLOTS> {
         };
         if cap.owner_domain_id != desc.owner_domain_id {
             return Err(KernelErrorCode::OwnerMismatch);
+        }
+        let mut req_cap_rights = 0u32;
+        if (desc.flags & FIXED_BUF_FLAG_READ) != 0 {
+            req_cap_rights |= os_abi::constants::RING0_CAP_RIGHT_READ;
+        }
+        if (desc.flags & FIXED_BUF_FLAG_WRITE) != 0 {
+            req_cap_rights |= os_abi::constants::RING0_CAP_RIGHT_WRITE;
+        }
+        if (cap.rights & req_cap_rights) != req_cap_rights {
+            return Err(KernelErrorCode::InvalidRights);
         }
         let free = (!self.live_mask) & Self::VALID_MASK;
         if free == 0 {

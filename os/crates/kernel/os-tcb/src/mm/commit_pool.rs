@@ -29,6 +29,10 @@ pub struct MemoryCommitController<
     pub(super) total_reclaimable_pages: u64,
     pub(super) total_reserved_virtual_pages: u64,
     pub(super) total_reclaimed_events: u64,
+    pub(super) active_vma_mask: u64,
+    pub(super) retired_vma_mask: u64,
+    pub(super) active_shared_mask: u64,
+    pub(super) retired_shared_mask: u64,
     pub(super) domains: [DomainMemoryLedger; DOMAINS],
     pub(super) vmas: [VmaEntry; VMAS],
     pub(super) shared: [SharedRegionEntry; SHARED],
@@ -37,10 +41,28 @@ pub struct MemoryCommitController<
 impl<const DOMAINS: usize, const VMAS: usize, const SHARED: usize>
     MemoryCommitController<DOMAINS, VMAS, SHARED>
 {
+    pub(super) const VMA_VALID_MASK: u64 = {
+        assert!(VMAS > 0 && VMAS <= 64);
+        if VMAS == 64 {
+            u64::MAX
+        } else {
+            (1u64 << VMAS) - 1
+        }
+    };
+    pub(super) const SHARED_VALID_MASK: u64 = {
+        assert!(SHARED > 0 && SHARED <= 64);
+        if SHARED == 64 {
+            u64::MAX
+        } else {
+            (1u64 << SHARED) - 1
+        }
+    };
+
     pub const fn new(
         total_physical_pages: u64,
         policy: CommitPolicy,
     ) -> Result<Self, KernelErrorCode> {
+        let _ = (Self::VMA_VALID_MASK, Self::SHARED_VALID_MASK);
         if total_physical_pages == 0 {
             return Err(KernelErrorCode::InvalidField);
         }
@@ -53,20 +75,11 @@ impl<const DOMAINS: usize, const VMAS: usize, const SHARED: usize>
             total_reclaimable_pages: 0,
             total_reserved_virtual_pages: 0,
             total_reclaimed_events: 0,
-            domains: [const {
-                DomainMemoryLedger {
-                    active: false,
-                    domain_id: 0,
-                    max_private_pages: 0,
-                    max_pinned_pages: 0,
-                    max_shared_pages: 0,
-                    reserved_virtual_pages: 0,
-                    private_committed_pages: 0,
-                    pinned_committed_pages: 0,
-                    shared_mapped_pages: 0,
-                    reclaimable_committed_pages: 0,
-                }
-            }; DOMAINS],
+            active_vma_mask: 0,
+            retired_vma_mask: 0,
+            active_shared_mask: 0,
+            retired_shared_mask: 0,
+            domains: [const { DomainMemoryLedger::empty() }; DOMAINS],
             vmas: [const { VmaEntry::empty() }; VMAS],
             shared: [const { SharedRegionEntry::empty() }; SHARED],
         })
@@ -151,6 +164,7 @@ impl<const DOMAINS: usize, const VMAS: usize, const SHARED: usize>
                     reserved_virtual_pages: 0,
                     private_committed_pages: 0,
                     pinned_committed_pages: 0,
+                    shared_owned_pages: 0,
                     shared_mapped_pages: 0,
                     reclaimable_committed_pages: 0,
                 };
@@ -173,10 +187,11 @@ impl<const DOMAINS: usize, const VMAS: usize, const SHARED: usize>
             return Err(KernelErrorCode::BudgetExhausted);
         }
         let mut remaining = deficit;
-        let mut i = 0usize;
-        while i < VMAS && remaining > 0 {
-            if self.vmas[i].active
-                && self.vmas[i].class == MemoryClass::ReclaimableCache
+        let mut scan = self.active_vma_mask;
+        while scan != 0 && remaining > 0 {
+            let i = scan.trailing_zeros() as usize;
+            scan &= scan - 1;
+            if self.vmas[i].class == MemoryClass::ReclaimableCache
                 && self.vmas[i].committed_pages > 0
             {
                 let take = self.vmas[i].committed_pages.min(remaining);
@@ -188,7 +203,6 @@ impl<const DOMAINS: usize, const VMAS: usize, const SHARED: usize>
                 remaining -= take;
                 self.total_reclaimed_events = self.total_reclaimed_events.saturating_add(1);
             }
-            i += 1;
         }
         if self.free_physical_pages() >= needed {
             Ok(())
@@ -219,26 +233,26 @@ impl<const DOMAINS: usize, const VMAS: usize, const SHARED: usize>
         {
             return Err(KernelErrorCode::InvalidLength);
         }
-        let mut free_slot = None;
-        let mut i = 0usize;
-        while i < VMAS {
-            if self.vmas[i].active {
-                if self.vmas[i].domain_id == domain_id
-                    && va_ranges_overlap(
-                        base_vaddr,
-                        page_count,
-                        self.vmas[i].base_vaddr,
-                        self.vmas[i].reserved_pages,
-                    )
-                {
-                    return Err(KernelErrorCode::ProviderConflict);
-                }
-            } else if free_slot.is_none() {
-                free_slot = Some(i);
-            }
-            i += 1;
+        let free_mask = (!self.active_vma_mask) & (!self.retired_vma_mask) & Self::VMA_VALID_MASK;
+        if free_mask == 0 {
+            return Err(KernelErrorCode::QuotaExceeded);
         }
-        free_slot.ok_or(KernelErrorCode::QuotaExceeded)
+        let mut scan = self.active_vma_mask;
+        while scan != 0 {
+            let i = scan.trailing_zeros() as usize;
+            scan &= scan - 1;
+            if self.vmas[i].domain_id == domain_id
+                && va_ranges_overlap(
+                    base_vaddr,
+                    page_count,
+                    self.vmas[i].base_vaddr,
+                    self.vmas[i].reserved_pages,
+                )
+            {
+                return Err(KernelErrorCode::ProviderConflict);
+            }
+        }
+        Ok(free_mask.trailing_zeros() as usize)
     }
 
     pub(super) fn validate_vma(&self, handle: VmaHandle) -> Result<usize, KernelErrorCode> {
@@ -269,7 +283,11 @@ impl<const DOMAINS: usize, const VMAS: usize, const SHARED: usize>
             .find_domain_idx(domain_id)
             .ok_or(KernelErrorCode::ResourceNotFound)?;
         let slot = self.check_va_non_overlap(domain_id, base_vaddr, page_count, perms)?;
-        let next_gen = self.vmas[slot].generation.wrapping_add(1).max(1);
+        let next_gen = self.vmas[slot]
+            .generation
+            .checked_add(1)
+            .ok_or(KernelErrorCode::CapRetired)?;
+        self.active_vma_mask |= 1u64 << slot;
         self.vmas[slot] = VmaEntry {
             active: true,
             generation: next_gen,

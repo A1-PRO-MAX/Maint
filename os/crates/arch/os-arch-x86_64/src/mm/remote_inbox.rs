@@ -75,6 +75,8 @@ impl<const CAP: usize> RemoteFreeInbox<CAP> {
             return Err(KernelErrorCode::InvalidField);
         }
         let mut pos = self.tail.0.load(Ordering::Relaxed);
+        let mut spins = 0usize;
+        let max_spins = CAP.saturating_mul(4);
         loop {
             let slot = &self.slots[pos & Self::MASK];
             let seq = slot.seq.load(Ordering::Acquire);
@@ -97,8 +99,12 @@ impl<const CAP: usize> RemoteFreeInbox<CAP> {
                 return Err(KernelErrorCode::BackpressureFull);
             } else {
                 pos = self.tail.0.load(Ordering::Relaxed);
-                core::hint::spin_loop();
             }
+            spins += 1;
+            if spins > max_spins {
+                return Err(KernelErrorCode::BackpressureFull);
+            }
+            core::hint::spin_loop();
         }
     }
 

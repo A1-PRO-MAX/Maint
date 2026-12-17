@@ -31,7 +31,7 @@ impl Uart16550 {
     }
 
     #[inline]
-    fn inb(&self, offset: u16) -> u8 {
+    fn inb(self, offset: u16) -> u8 {
         #[cfg(any(target_os = "none", target_os = "uefi"))]
         {
             let val: u8;
@@ -50,7 +50,7 @@ impl Uart16550 {
     }
 
     #[inline]
-    fn outb(&self, offset: u16, value: u8) {
+    fn outb(self, offset: u16, value: u8) {
         #[cfg(any(target_os = "none", target_os = "uefi"))]
         {
             let port = self.base_port.wrapping_add(offset);

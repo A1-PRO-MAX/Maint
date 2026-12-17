@@ -22,21 +22,25 @@ impl<const DOMAINS: usize, const VMAS: usize, const SHARED: usize>
         let d_idx = self
             .find_domain_idx(owner_domain_id)
             .ok_or(KernelErrorCode::ResourceNotFound)?;
-        if pages > self.domains[d_idx].max_shared_pages {
+        let next_owned = self.domains[d_idx]
+            .shared_owned_pages
+            .checked_add(pages)
+            .ok_or(KernelErrorCode::BudgetExhausted)?;
+        if next_owned > self.domains[d_idx].max_shared_pages {
             return Err(KernelErrorCode::BudgetExhausted);
         }
-        let mut free_slot = None;
-        let mut i = 0usize;
-        while i < SHARED {
-            if !self.shared[i].active {
-                free_slot = Some(i);
-                break;
-            }
-            i += 1;
+        let free_mask =
+            (!self.active_shared_mask) & (!self.retired_shared_mask) & Self::SHARED_VALID_MASK;
+        if free_mask == 0 {
+            return Err(KernelErrorCode::QuotaExceeded);
         }
-        let slot = free_slot.ok_or(KernelErrorCode::QuotaExceeded)?;
+        let slot = free_mask.trailing_zeros() as usize;
+        let next_gen = self.shared[slot]
+            .generation
+            .checked_add(1)
+            .ok_or(KernelErrorCode::CapRetired)?;
         self.ensure_physical_capacity(pages)?;
-        let next_gen = self.shared[slot].generation.wrapping_add(1).max(1);
+        self.active_shared_mask |= 1u64 << slot;
         self.shared[slot] = SharedRegionEntry {
             active: true,
             generation: next_gen,
@@ -45,6 +49,7 @@ impl<const DOMAINS: usize, const VMAS: usize, const SHARED: usize>
             pages,
             refcount: 1,
         };
+        self.domains[d_idx].shared_owned_pages = next_owned;
         self.total_shared_pages += pages;
         Ok(SharedRegionHandle {
             slot: slot as u16,
@@ -90,7 +95,11 @@ impl<const DOMAINS: usize, const VMAS: usize, const SHARED: usize>
             .reserved_virtual_pages
             .saturating_add(pages);
         self.total_reserved_virtual_pages = self.total_reserved_virtual_pages.saturating_add(pages);
-        let v_gen = self.vmas[v_slot].generation.wrapping_add(1).max(1);
+        let v_gen = self.vmas[v_slot]
+            .generation
+            .checked_add(1)
+            .ok_or(KernelErrorCode::CapRetired)?;
+        self.active_vma_mask |= 1u64 << v_slot;
         self.vmas[v_slot] = VmaEntry {
             active: true,
             generation: v_gen,
@@ -120,7 +129,16 @@ impl<const DOMAINS: usize, const VMAS: usize, const SHARED: usize>
         self.shared[s_idx].refcount = self.shared[s_idx].refcount.saturating_sub(1);
         if self.shared[s_idx].refcount == 0 {
             let pages = self.shared[s_idx].pages;
+            let owner = self.shared[s_idx].owner_domain_id;
+            if let Some(o_idx) = self.find_domain_idx(owner) {
+                self.domains[o_idx].shared_owned_pages =
+                    self.domains[o_idx].shared_owned_pages.saturating_sub(pages);
+            }
             self.total_shared_pages -= pages;
+            self.active_shared_mask &= !(1u64 << s_idx);
+            if self.shared[s_idx].generation == u32::MAX {
+                self.retired_shared_mask |= 1u64 << s_idx;
+            }
             self.shared[s_idx].active = false;
             self.shared[s_idx].owner_held = false;
             self.shared[s_idx].pages = 0;
@@ -159,6 +177,10 @@ impl<const DOMAINS: usize, const VMAS: usize, const SHARED: usize>
         };
         self.domains[d_idx].reserved_virtual_pages -= v.reserved_pages;
         self.total_reserved_virtual_pages -= v.reserved_pages;
+        self.active_vma_mask &= !(1u64 << idx);
+        if self.vmas[idx].generation == u32::MAX {
+            self.retired_vma_mask |= 1u64 << idx;
+        }
         self.vmas[idx].active = false;
         self.vmas[idx].committed_pages = 0;
         self.vmas[idx].reserved_pages = 0;
@@ -172,9 +194,11 @@ impl<const DOMAINS: usize, const VMAS: usize, const SHARED: usize>
             .find_domain_idx(domain_id)
             .ok_or(KernelErrorCode::ResourceNotFound)?;
         let mut freed = 0u64;
-        let mut i = 0usize;
-        while i < VMAS {
-            if self.vmas[i].active && self.vmas[i].domain_id == domain_id {
+        let mut scan_v = self.active_vma_mask;
+        while scan_v != 0 {
+            let i = scan_v.trailing_zeros() as usize;
+            scan_v &= scan_v - 1;
+            if self.vmas[i].domain_id == domain_id {
                 let h = VmaHandle {
                     slot: i as u16,
                     generation: self.vmas[i].generation,
@@ -182,19 +206,16 @@ impl<const DOMAINS: usize, const VMAS: usize, const SHARED: usize>
                 };
                 freed += self.release_vma(h)?;
             }
-            i += 1;
         }
-        let mut s = 0usize;
-        while s < SHARED {
-            if self.shared[s].active
-                && self.shared[s].owner_domain_id == domain_id
-                && self.shared[s].owner_held
-            {
+        let mut scan_s = self.active_shared_mask;
+        while scan_s != 0 {
+            let s = scan_s.trailing_zeros() as usize;
+            scan_s &= scan_s - 1;
+            if self.shared[s].owner_domain_id == domain_id && self.shared[s].owner_held {
                 self.shared[s].owner_held = false;
                 let g = self.shared[s].generation;
                 freed += self.dec_shared_ref(s, g);
             }
-            s += 1;
         }
         self.domains[d_idx].active = false;
         Ok(freed)

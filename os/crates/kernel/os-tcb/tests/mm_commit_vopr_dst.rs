@@ -57,9 +57,14 @@ fn two_phase_reserve_commit_cow_shared_and_reclaim_contracts() {
     );
 
     // Shared backing region: charged ONCE globally, 0 private charge on attaching domains.
+    // Regression: cumulative shared regions created by one domain MUST respect max_shared_pages (32).
     let Ok(sh) = ctrl.create_shared_region(10, 16) else {
         std::process::exit(101);
     };
+    assert_eq!(
+        ctrl.create_shared_region(10, 20),
+        Err(KernelErrorCode::BudgetExhausted)
+    );
     assert_eq!(ctrl.snapshot_accounting().total_shared_pages, 16);
     let Ok(sh_v1) = ctrl.attach_shared_vma(sh, 10, 0x30_0000, ro) else {
         std::process::exit(101);

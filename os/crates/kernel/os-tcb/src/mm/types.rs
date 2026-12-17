@@ -132,8 +132,27 @@ pub struct DomainMemoryLedger {
     pub reserved_virtual_pages: u64,
     pub private_committed_pages: u64,
     pub pinned_committed_pages: u64,
+    pub shared_owned_pages: u64,
     pub shared_mapped_pages: u64,
     pub reclaimable_committed_pages: u64,
+}
+
+impl DomainMemoryLedger {
+    pub(super) const fn empty() -> Self {
+        Self {
+            active: false,
+            domain_id: 0,
+            max_private_pages: 0,
+            max_pinned_pages: 0,
+            max_shared_pages: 0,
+            reserved_virtual_pages: 0,
+            private_committed_pages: 0,
+            pinned_committed_pages: 0,
+            shared_owned_pages: 0,
+            shared_mapped_pages: 0,
+            reclaimable_committed_pages: 0,
+        }
+    }
 }
 
 /// Snapshot of global physical & virtual memory accounting satisfying exact conservation.

@@ -341,4 +341,89 @@ fn preauth_lane_batch_folded_audit_fixed_buf_and_instant_epoch_kill_switch() {
         ),
         Err(KernelErrorCode::InvalidGeneration)
     );
+
+    // Regression: FixedBufTable::register MUST fail closed if desc requests WRITE on a READ-only cap.
+    let Ok(ro_cap) = kstate.install_root_cap(CapEntry {
+        cap_id: NO_CAP,
+        generation: 0,
+        kind: RING0_OBJ_DEVICE,
+        owner_domain_id: 7,
+        rights: RING0_CAP_RIGHT_READ,
+        flags: RING0_CAP_FLAG_LIVE,
+        badge: 42,
+        object_ref: 0x1234,
+        parent_cap_id: NO_CAP,
+        parent_generation: 0,
+        revocation_epoch: 1,
+        uri_sha256_prefix: 0,
+    }) else {
+        std::process::exit(101);
+    };
+    let escalated_fb = FixedBufDescV2 {
+        cap_slot: ro_cap.cap_id,
+        cap_gen: ro_cap.generation,
+        flags: FIXED_BUF_FLAG_READ | FIXED_BUF_FLAG_WRITE | FIXED_BUF_FLAG_PINNED,
+        ..fb_desc
+    };
+    assert_eq!(
+        fixed_bufs.register(&escalated_fb, kstate.cspace()),
+        Err(KernelErrorCode::InvalidRights)
+    );
+
+    // Regression: PreAuth batch MUST reject mismatched SQE lane_handle/lane_gen AND auto-revoke
+    // on underlying CNode capability revocation (zero TOCTOU).
+    let Ok(h2) = lanes.open_lane(
+        &mut kstate,
+        ep,
+        &PreAuthOpenSpec {
+            cap_slot: ro_cap.cap_id,
+            cap_generation: ro_cap.generation,
+            domain_id: RING0_DOMAIN_STORAGE,
+            object_kind: RING0_OBJ_DEVICE,
+            required_rights: RING0_CAP_RIGHT_READ,
+            allow_mutating: false,
+            allow_fixed_buf: false,
+            quota_ops: 8,
+            quota_bytes: 0,
+        },
+    ) else {
+        std::process::exit(101);
+    };
+    let mut bad_sqe = read_sqes[0];
+    bad_sqe.op_flags = 0;
+    bad_sqe.lane_handle = u32::from(h2.lane_id) + 1;
+    bad_sqe.lane_gen = h2.generation;
+    let no_fb: Option<&FixedBufTable<16>> = None;
+    assert_eq!(
+        lanes.execute_preauth_batch(
+            &mut kstate,
+            h2,
+            &[bad_sqe],
+            no_fb,
+            &mut cqes[..1],
+            |_, _, _| { Ok([0, 0]) }
+        ),
+        Err(KernelErrorCode::InvalidGeneration)
+    );
+    // Revoking the backing capability in CSpace MUST fail closed on next batch submit!
+    let epoch = kstate.policy().epoch();
+    assert!(
+        kstate
+            .cspace_mut()
+            .revoke(ro_cap.cap_id, ro_cap.generation, epoch)
+            .is_ok()
+    );
+    let mut good_sqe = bad_sqe;
+    good_sqe.lane_handle = u32::from(h2.lane_id);
+    assert_eq!(
+        lanes.execute_preauth_batch(
+            &mut kstate,
+            h2,
+            &[good_sqe],
+            no_fb,
+            &mut cqes[..1],
+            |_, _, _| Ok([0, 0])
+        ),
+        Err(KernelErrorCode::InvalidGeneration)
+    );
 }

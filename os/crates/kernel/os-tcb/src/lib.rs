@@ -19,6 +19,7 @@ pub mod mm;
 pub mod namespace;
 pub mod objects;
 pub mod preauth;
+mod preauth_ctrl;
 pub mod preauth_types;
 pub mod sched;
 pub mod slab;
