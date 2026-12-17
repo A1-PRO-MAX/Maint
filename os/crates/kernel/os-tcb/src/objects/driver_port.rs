@@ -432,9 +432,11 @@ impl<const MAX_DRIVERS: usize> DriverAuthorityTable<MAX_DRIVERS> {
         cspace: &mut CapSpace<N, E>,
         arch: &mut P,
     ) -> usize {
-        let mut mask = self.live_mask;
+        let mut mask = self.live_mask & Self::VALID_MASK;
         let mut count = 0usize;
-        while mask != 0 {
+        let mut steps = 0usize;
+        while mask != 0 && steps < MAX_DRIVERS {
+            steps += 1;
             let slot = mask.trailing_zeros() as usize;
             mask &= mask - 1;
             if self.records[slot].driver_domain_id == owner_domain_id {

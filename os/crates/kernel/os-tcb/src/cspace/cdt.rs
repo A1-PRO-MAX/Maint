@@ -253,6 +253,9 @@ impl<const MAX_EDGES: usize> Cdt<MAX_EDGES> {
     /// parent once, then linearly resets `root` and every collected 16-byte descendant node.
     #[inline]
     pub fn detach_collected_subtree(&mut self, root_cap_id: u32, descendants: &[u32]) -> usize {
+        if self.live_edges == 0 {
+            return 0;
+        }
         let mut removed = 0usize;
         if let Some(r_idx) = Self::slot_index(root_cap_id) {
             if self.unlink_from_parent(r_idx) {
@@ -282,6 +285,9 @@ impl<const MAX_EDGES: usize> Cdt<MAX_EDGES> {
         capacity: usize,
         out: &mut [u32],
     ) -> Result<usize, KernelErrorCode> {
+        if self.live_edges == 0 {
+            return Ok(0);
+        }
         let Some(root_idx) = Self::slot_index(root_cap_id) else {
             return Ok(0);
         };

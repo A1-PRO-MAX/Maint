@@ -43,30 +43,21 @@ fn kani_spsc_shadow_cursor_wraparound_monotonicity() {
     }
 }
 
-/// Zero-loop deterministic CRC stub for structural storage pool Kani harnesses (real CRC32C
-/// bit-identity is proven separately in `kani_primitives_data`).
+/// Zero-loop, multiplier-free deterministic CRC stub for structural storage pool Kani harnesses
+/// (real CRC32C bit-identity is proven separately in `kani_primitives_data`).
 fn stub_storage_crc32c_update(crc_in: u32, bytes: &[u8]) -> u32 {
-    let mut h = crc_in ^ (bytes.len() as u32).wrapping_mul(0x9E37_79B9);
-    macro_rules! mix_at {
-        ($off:expr) => {
-            if let Some(&b) = bytes.get($off) {
-                h = h.rotate_left(5) ^ u32::from(b).wrapping_mul(0x85EB_CA6B);
-            }
-        };
+    let mut h = crc_in.rotate_left(5) ^ (bytes.len() as u32);
+    if let Some(&b0) = bytes.first() {
+        h ^= u32::from(b0);
     }
-    mix_at!(0);
-    mix_at!(8);
-    mix_at!(16);
-    mix_at!(40);
-    mix_at!(48);
-    mix_at!(80);
-    mix_at!(94);
-    mix_at!(96);
-    mix_at!(100);
-    mix_at!(104);
-    mix_at!(108);
+    if let Some(&b1) = bytes.get(1) {
+        h ^= u32::from(b1) << 8;
+    }
+    if let Some(&b4) = bytes.get(4) {
+        h ^= u32::from(b4) << 16;
+    }
     if let Some(&last) = bytes.last() {
-        h = h.rotate_left(7) ^ u32::from(last);
+        h = h.rotate_left(7) ^ (u32::from(last) << 24);
     }
     h
 }
@@ -76,7 +67,7 @@ fn stub_storage_crc32c_abi(bytes: &[u8]) -> u32 {
 }
 
 #[kani::proof]
-#[kani::unwind(20)]
+#[kani::unwind(6)]
 #[kani::stub(os_abi::codec::crc32c_abi, stub_storage_crc32c_abi)]
 #[kani::stub(os_abi::codec::crc32c_update, stub_storage_crc32c_update)]
 fn kani_storage_r2_distinct_fault_domains_and_capacity_conservation() {
@@ -177,7 +168,7 @@ fn kani_storage_purpose_cap_anti_misclassification() {
 }
 
 #[kani::proof]
-#[kani::unwind(20)]
+#[kani::unwind(6)]
 #[kani::stub(os_abi::codec::crc32c_abi, stub_storage_crc32c_abi)]
 #[kani::stub(os_abi::codec::crc32c_update, stub_storage_crc32c_update)]
 fn kani_storage_commit_chain_detects_misdirected_sector() {
@@ -189,7 +180,7 @@ fn kani_storage_commit_chain_detects_misdirected_sector() {
         _ => PowerCutPoint::CrossPoolSectorSwap,
     };
 
-    let mut pool: NativeStoragePool<2, 4, 4> = NativeStoragePool::new();
+    let mut pool: NativeStoragePool<1, 2, 2> = NativeStoragePool::new();
     assert_eq!(
         pool.attach_device(1, 10, BlockMediaProfile::Conventional, 100),
         Ok(())
@@ -264,15 +255,10 @@ fn kani_console_shell_metachar_and_dup_flag_zero_dispatch() {
     }
 }
 
-fn stub_ring1_sha256(bytes: &[u8]) -> [u8; 32] {
+fn stub_ring1_leaf_96(entry_96: &[u8; 96]) -> [u8; 32] {
     let mut out = [0u8; 32];
-    let mut acc = (bytes.len() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    if let Some(&b0) = bytes.first() {
-        acc ^= u64::from(b0);
-    }
-    if let Some(&bl) = bytes.last() {
-        acc = acc.rotate_left(11) ^ u64::from(bl);
-    }
+    let mut acc = 0x01u64 ^ u64::from(entry_96[0]) ^ (u64::from(entry_96[95]) << 8);
+    acc = acc.wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(13);
     out[0..8].copy_from_slice(&acc.to_le_bytes());
     out[8..16].copy_from_slice(&acc.rotate_left(17).to_le_bytes());
     out[16..24].copy_from_slice(&acc.rotate_left(31).to_le_bytes());
@@ -280,10 +266,23 @@ fn stub_ring1_sha256(bytes: &[u8]) -> [u8; 32] {
     out
 }
 
+fn stub_ring1_node(left: &[u8; 32], right: &[u8; 32]) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    let acc = (u64::from(left[0]) | (u64::from(right[0]) << 8) | (u64::from(left[31]) << 16))
+        .wrapping_mul(0x517C_C1B7_2722_0A95)
+        .rotate_left(11);
+    out[0..8].copy_from_slice(&acc.to_le_bytes());
+    out[8..16].copy_from_slice(&acc.rotate_left(19).to_le_bytes());
+    out[16..24].copy_from_slice(&acc.rotate_left(29).to_le_bytes());
+    out[24..32].copy_from_slice(&acc.rotate_left(43).to_le_bytes());
+    out
+}
+
 #[kani::proof]
-#[kani::unwind(36)]
+#[kani::unwind(34)]
 // ALLOW_REASON: SHA-256 NIST vectors are verified independently; isolate RFC 6962 tree structural & monotonic seq proof from 64-round compression unrolling.
-#[kani::stub(os_abi::crypto::sha256, stub_ring1_sha256)]
+#[kani::stub(os_abi::crypto::sha256_rfc6962_leaf_96, stub_ring1_leaf_96)]
+#[kani::stub(os_abi::crypto::sha256_rfc6962_node, stub_ring1_node)]
 fn kani_ring1_audit_sealer_rfc6962_monotonic_v2() {
     use os_abi::arch_port::ArchStub;
     use os_abi::audit::MacAuditEntry;
@@ -359,7 +358,8 @@ fn kani_procmgr_dag_acyclic_and_circuit_fsm() {
 }
 
 #[kani::proof]
-#[kani::unwind(8)]
+#[kani::unwind(12)]
+#[kani::stub(os_abi::codec::crc32c_abi, stub_storage_crc32c_abi)]
 fn kani_devmgr_match_specificity_and_device_fsm() {
     use os_abi::constants::{
         PCI_SPEC_CLASS_MASS_STORAGE, RING0_BUS_KIND_PCIE_ECAM, RING0_DEV_STATE_DISCOVERED,

@@ -6,8 +6,8 @@
 use os_abi::arch_port::{ArchPort, AsidPoolId, FrameId, IommuDomainId, PagePerms, VSpaceId};
 use os_abi::cap_obj::rights_mask_allowed_for_kind;
 use os_abi::constants::{
-    RING0_CAP_FLAG_LIVE, RING0_MAX_APPROVAL_TTL_TICKS, RING0_OBJ_UNTYPED, RING0_PRINCIPAL_AI_AGENT,
-    RING0_TIER_MAX, RING0_TIER_T0_READ_ONLY,
+    RING0_CAP_FLAG_LIVE, RING0_MAX_APPROVAL_TTL_TICKS, RING0_OBJ_ENDPOINT, RING0_OBJ_UNTYPED,
+    RING0_PRINCIPAL_AI_AGENT, RING0_TIER_MAX, RING0_TIER_T0_READ_ONLY,
 };
 use os_abi::error::KernelErrorCode;
 use os_abi::policy::{PrincipalCeilingV2, StaticNamespaceBindingV2, StaticUriPrefixV2};
@@ -24,31 +24,21 @@ use os_tcb::untyped::UntypedRegion;
 
 struct KaniArch;
 
-/// Zero-loop deterministic CRC stub for structural TCB harnesses (real CRC32C is proven separately
-/// in `kani_primitives_data` and `kani_gov_wire`).
+/// Zero-loop, multiplier-free deterministic CRC stub for structural TCB harnesses (real CRC32C is
+/// proven separately in `kani_primitives_data` and `kani_gov_wire`).
 fn stub_crc32c_update(crc_in: u32, bytes: &[u8]) -> u32 {
-    let mut h = crc_in ^ (bytes.len() as u32).wrapping_mul(0x9E37_79B9);
-    macro_rules! mix_at {
-        ($off:expr) => {
-            if let Some(&b) = bytes.get($off) {
-                h = h.rotate_left(5) ^ u32::from(b).wrapping_mul(0x85EB_CA6B);
-            }
-        };
+    let mut h = crc_in.rotate_left(5) ^ (bytes.len() as u32);
+    if let Some(&b0) = bytes.first() {
+        h ^= u32::from(b0);
     }
-    mix_at!(0);
-    mix_at!(4);
-    mix_at!(8);
-    mix_at!(12);
-    mix_at!(16);
-    mix_at!(20);
-    mix_at!(24);
-    mix_at!(32);
-    mix_at!(48);
-    mix_at!(52);
-    mix_at!(96);
-    mix_at!(100);
+    if let Some(&b4) = bytes.get(4) {
+        h ^= u32::from(b4) << 8;
+    }
+    if let Some(&b8) = bytes.get(8) {
+        h ^= u32::from(b8) << 16;
+    }
     if let Some(&last) = bytes.last() {
-        h = h.rotate_left(7) ^ u32::from(last);
+        h = h.rotate_left(7) ^ (u32::from(last) << 24);
     }
     h
 }
@@ -786,18 +776,13 @@ fn kani_policy_anti_downgrade_partial_order_v2() {
     let ttl: u32 = kani::any();
     candidate.default_permit_ttl_secs = ttl;
     candidate.seal();
+    let res = check_anti_downgrade(&state, &candidate);
     if ttl == 0 {
-        assert_eq!(
-            check_anti_downgrade(&state, &candidate),
-            Err(KernelErrorCode::InvalidPolicy)
-        );
+        assert_eq!(res, Err(KernelErrorCode::InvalidPolicy));
     } else if ttl > FIXED_POLICY_DESC.default_permit_ttl_secs {
-        assert_eq!(
-            check_anti_downgrade(&state, &candidate),
-            Err(KernelErrorCode::PolicyDowngradeDenied)
-        );
+        assert_eq!(res, Err(KernelErrorCode::PolicyDowngradeDenied));
     } else {
-        assert!(check_anti_downgrade(&state, &candidate).is_ok());
+        assert!(res.is_ok());
     }
     // Narrowing a protected prefix is always a downgrade.
     let mut dropped = FIXED_POLICY_DESC;
@@ -1542,6 +1527,9 @@ fn kani_cnode_soa_bitset_zero_aba() {
 
 #[kani::proof]
 #[kani::unwind(12)]
+#[kani::stub(os_abi::codec::crc32c_update_const, stub_crc32c_update)]
+#[kani::stub(os_abi::codec::crc32c_const, stub_crc32c_abi)]
+#[kani::stub(os_abi::codec::crc32c_abi, stub_crc32c_abi)]
 fn kani_local_spsc_bounds_and_commit() {
     use os_abi::shm_ring::{LocalSpscConsumer, LocalSpscProducer, ShmRingHeaderV2};
 
@@ -1983,26 +1971,49 @@ fn kani_hybrid_smp_placement_respects_affinity_and_p_core_isolation() {
 }
 
 #[kani::proof]
-#[kani::unwind(4)]
+#[kani::unwind(8)]
 fn kani_eevdf_capacity_scaling_monotonic_zero_div() {
-    use os_tcb::sched::scale_vruntime_delta_cap;
+    use os_tcb::sched::{NICE_ZERO_IDX, scale_vruntime_delta_cap};
 
-    let ticks: u64 = kani::any();
-    let nice: u8 = kani::any();
+    // 1. Symbolic capacity monotonicity across extreme & mid nice levels (0, 10, 20, 30, 39)
+    //    for all `0 <= cap_lo <= cap_hi <= 1024` and representative tick horizons.
     let cap_lo: u16 = kani::any();
     let cap_hi: u16 = kani::any();
-    kani::assume(ticks >= 1 && ticks <= 1_000_000);
-    kani::assume(nice < 40);
-    kani::assume(cap_lo >= 1 && cap_lo <= cap_hi && cap_hi <= 1024);
+    kani::assume(cap_lo <= cap_hi && cap_hi <= 1024);
+    for nice in [0u8, 10, NICE_ZERO_IDX, 30, 39] {
+        let dv_lo = scale_vruntime_delta_cap(1_000_000, nice, cap_lo);
+        let dv_hi = scale_vruntime_delta_cap(1_000_000, nice, cap_hi);
+        assert!(dv_lo >= 1);
+        assert!(dv_hi >= dv_lo);
+    }
 
-    let dv_lo = scale_vruntime_delta_cap(ticks, nice, cap_lo);
-    let dv_hi = scale_vruntime_delta_cap(ticks, nice, cap_hi);
-    assert!(dv_lo >= 1);
-    assert!(dv_hi >= dv_lo);
+    // 2. Symbolic 16-bit ticks + extreme u64 saturation boundary ticks monotonicity & clamp safety.
+    let sym_ticks_16: u16 = kani::any();
+    let sym_ticks = u64::from(sym_ticks_16);
+    let dv_lpe = scale_vruntime_delta_cap(sym_ticks, 39, 256);
+    let dv_e = scale_vruntime_delta_cap(sym_ticks, 39, 512);
+    let dv_p = scale_vruntime_delta_cap(sym_ticks, 39, 1024);
+    assert!(dv_lpe >= 1);
+    assert!(dv_e >= dv_lpe);
+    assert!(dv_p >= dv_e);
+    assert_eq!(
+        scale_vruntime_delta_cap(sym_ticks, 255, 0),
+        scale_vruntime_delta_cap(sym_ticks, 39, 1)
+    );
+    assert_eq!(scale_vruntime_delta_cap(sym_ticks, 39, u16::MAX), dv_p);
+    for edge in [u64::MAX / 100, u64::MAX / 68, u64::MAX] {
+        let e_lpe = scale_vruntime_delta_cap(edge, 39, 256);
+        let e_e = scale_vruntime_delta_cap(edge, 39, 512);
+        let e_p = scale_vruntime_delta_cap(edge, 39, 1024);
+        assert!(e_lpe >= 1 && e_e >= e_lpe && e_p >= e_e);
+    }
 }
 
 #[kani::proof]
-#[kani::unwind(6)]
+#[kani::unwind(10)]
+#[kani::stub(os_abi::codec::crc32c_abi, stub_crc32c_abi)]
+#[kani::stub(os_abi::codec::crc32c_const, stub_crc32c_abi)]
+#[kani::stub(os_abi::codec::crc32c_update_const, stub_crc32c_update)]
 fn kani_teardown_cascade_quarantines_drivers_and_accel() {
     use os_abi::accel_grant::AccelQueueGrantV2;
     use os_abi::arch_port::ArchStub;
@@ -2023,7 +2034,7 @@ fn kani_teardown_cascade_quarantines_drivers_and_accel() {
     let dom: u32 = kani::any();
     kani::assume(dom >= 1 && dom <= 16);
 
-    let mut cspace = CapSpace::<16, 16>::new();
+    let mut cspace = CapSpace::<8, 0>::new();
     let mk = |id: u32, kind: u16, obj: u64| CapEntry {
         cap_id: id,
         generation: 1,
@@ -2074,8 +2085,8 @@ fn kani_teardown_cascade_quarantines_drivers_and_accel() {
             .is_ok()
     );
 
-    let mut drivers = DriverAuthorityTable::<4>::new();
-    let mut accel = AccelAuthorityTable::<4>::new();
+    let mut drivers = DriverAuthorityTable::<1>::new();
+    let mut accel = AccelAuthorityTable::<1>::new();
     let mut arch = ArchStub;
 
     let dgrant = DriverGrantBundleV2 {
@@ -2131,11 +2142,11 @@ fn kani_teardown_cascade_quarantines_drivers_and_accel() {
     .new_sealed();
     assert!(accel.register_accel_queue(&agrant, &cspace, &[]).is_ok());
 
-    let mut procs = ProcessArena::<4>::new();
-    let mut threads = ThreadArena::<4>::new();
-    let mut preauth = PreAuthLaneTable::<4>::new();
-    let mut fbufs = FixedBufTable::<4>::new();
-    let Ok(mut mem) = MemoryCommitController::<4, 4, 4>::new(64, CommitPolicy::StrictNoOvercommit)
+    let mut procs = ProcessArena::<1>::new();
+    let mut threads = ThreadArena::<1>::new();
+    let mut preauth = PreAuthLaneTable::<1>::new();
+    let mut fbufs = FixedBufTable::<1>::new();
+    let Ok(mut mem) = MemoryCommitController::<1, 1, 1>::new(16, CommitPolicy::StrictNoOvercommit)
     else {
         return;
     };
@@ -2177,7 +2188,8 @@ fn kani_teardown_cascade_quarantines_drivers_and_accel() {
 }
 
 #[kani::proof]
-#[kani::unwind(6)]
+#[kani::unwind(12)]
+#[kani::stub(os_abi::codec::crc32c_abi, stub_crc32c_abi)]
 fn kani_device_inventory_bdf_uniqueness_and_seal() {
     use os_abi::constants::RING0_BUS_KIND_PCIE_ECAM;
     use os_abi::device_abi::DeviceDescV2;

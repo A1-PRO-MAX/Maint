@@ -153,31 +153,31 @@ impl<const N: usize, const E: usize> CapSpace<N, E> {
             .cnode
             .lookup_hot(cap_id, generation)
             .ok_or(KernelErrorCode::SlotNotFound)?;
-        let mut descendants = [0u32; 64];
-        let count = if N > 1 {
-            self.cdt.collect_descendants(
+        let mut revoked = 0usize;
+        if N > 1 && E > 0 && self.cdt.live_edges() > 0 {
+            let mut descendants = [0u32; 64];
+            let count = self.cdt.collect_descendants(
                 cap_id,
                 target_hot.generation,
                 descendants.len().min(N - 1),
                 &mut descendants,
-            )?
-        } else {
-            0
-        };
-        let mut revoked = 0usize;
-        for &child_id in &descendants[..count] {
-            if self
-                .cnode
-                .retire_slot_with_min_epoch(child_id, epoch)
-                .is_ok()
-            {
-                revoked += 1;
+            )?;
+            for &child_id in &descendants[..count] {
+                if self
+                    .cnode
+                    .retire_slot_with_min_epoch(child_id, epoch)
+                    .is_ok()
+                {
+                    revoked += 1;
+                }
             }
+            self.cnode.retire_slot_with_min_epoch(cap_id, epoch)?;
+            let _ = self
+                .cdt
+                .detach_collected_subtree(cap_id, &descendants[..count]);
+        } else {
+            self.cnode.retire_slot_with_min_epoch(cap_id, epoch)?;
         }
-        self.cnode.retire_slot_with_min_epoch(cap_id, epoch)?;
-        let _ = self
-            .cdt
-            .detach_collected_subtree(cap_id, &descendants[..count]);
         self.revocation_epoch = self.revocation_epoch.saturating_add(1);
         Ok(revoked.saturating_add(1))
     }

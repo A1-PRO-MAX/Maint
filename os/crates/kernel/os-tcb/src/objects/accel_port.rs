@@ -305,10 +305,12 @@ impl<const MAX_QUEUES: usize> AccelAuthorityTable<MAX_QUEUES> {
         owner_domain_id: u32,
         cspace: &mut CapSpace<N, E>,
     ) -> usize {
-        let mut mask = self.live_mask;
+        let mut mask = self.live_mask & Self::VALID_MASK;
         let mut count = 0usize;
+        let mut steps = 0usize;
         let epoch = cspace.revocation_epoch();
-        while mask != 0 {
+        while mask != 0 && steps < MAX_QUEUES {
+            steps += 1;
             let slot = mask.trailing_zeros() as usize;
             mask &= mask - 1;
             let rec = self.records[slot];

@@ -36,7 +36,7 @@ pub(super) const fn vtime_diff(a: u64, b: u64) -> i64 {
 pub fn scale_vruntime_delta(real_ticks: u64, nice_idx: u8) -> u64 {
     let idx = (nice_idx as usize).min(NICE_LEVELS - 1);
     let scaled = ((real_ticks as u128) * (INV_WEIGHT_MUL_LUT[idx] as u128)) >> VTIME_SHIFT;
-    (scaled as u64).max(1)
+    (scaled.min(u128::from(u64::MAX)) as u64).max(1)
 }
 
 /// Capacity-invariant virtual-time scaling for heterogeneous P/E/LP-E cores (`0` division).
@@ -48,10 +48,12 @@ pub fn scale_vruntime_delta(real_ticks: u64, nice_idx: u8) -> u64 {
 #[must_use]
 pub fn scale_vruntime_delta_cap(real_ticks: u64, nice_idx: u8, core_cap_1024: u16) -> u64 {
     let idx = (nice_idx as usize).min(NICE_LEVELS - 1);
-    let cap = u128::from(core_cap_1024.clamp(1, 1024));
-    let scaled = ((u128::from(real_ticks) * cap) * u128::from(INV_WEIGHT_MUL_LUT[idx]))
-        >> (VTIME_SHIFT + 10);
-    (scaled as u64).max(1)
+    let cap = u64::from(core_cap_1024.clamp(1, 1024));
+    // `cap <= 1024` (11b) * `INV_WEIGHT_MUL_LUT[idx] <= 286_331_153` (29b) <= 2^40 < u64::MAX:
+    // single 64-bit mul + single 64x64->128 widening mul (0 overflow, 0 division).
+    let weight_cap = cap * INV_WEIGHT_MUL_LUT[idx];
+    let scaled = (u128::from(real_ticks) * u128::from(weight_cap)) >> (VTIME_SHIFT + 10);
+    (scaled.min(u128::from(u64::MAX)) as u64).max(1)
 }
 
 /// Explicit per-task Band-1 scheduling profile.

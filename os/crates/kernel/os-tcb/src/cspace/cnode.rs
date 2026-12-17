@@ -144,11 +144,13 @@ impl<const N: usize> Default for CNode<N> {
 }
 
 impl<const N: usize> CNode<N> {
+    const FREE_MASK_INIT: [u64; 8] = init_free_mask::<N>();
+
     #[must_use]
     pub const fn new() -> Self {
         Self {
             hot: [const { HotCapSlot::empty() }; N],
-            free_mask: init_free_mask::<N>(),
+            free_mask: Self::FREE_MASK_INIT,
             live_count: 0,
             cold: [const { ColdCapMeta::empty() }; N],
         }
