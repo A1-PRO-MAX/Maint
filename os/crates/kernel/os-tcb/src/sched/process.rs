@@ -5,12 +5,14 @@
 //! with hot 32-byte context-switch state (`HotProcState`, 2 entries/cacheline) split from cold
 //! lifecycle metadata (`ColdProcMeta`) and deterministic domain cascade teardown.
 
+use os_abi::arch_port::ArchPort;
 use os_abi::bitset_pool::{GenHandle, GenSlotPool64};
 use os_abi::error::KernelErrorCode;
 use os_abi::state_machine::PROCESS_FSM;
 
+use crate::cspace::CapSpace;
 use crate::mm::MemoryCommitController;
-use crate::objects::FixedBufTable;
+use crate::objects::{AccelAuthorityTable, DriverAuthorityTable, FixedBufTable};
 use crate::preauth::PreAuthLaneTable;
 
 use super::runqueue::MAX_PRIORITY;
@@ -136,6 +138,23 @@ pub struct DomainTeardownReport {
     pub preauth_lanes_revoked: usize,
     pub fixed_bufs_revoked: usize,
     pub memory_pages_freed: u64,
+    pub drivers_quarantined: usize,
+    pub accel_queues_quarantined: usize,
+}
+
+/// Optional hardware authority tables atomically quarantined during [`teardown_domain_cascade`].
+pub struct DomainHwTeardownCtx<
+    'a,
+    P: ArchPort,
+    const CAPS: usize,
+    const EDGES: usize,
+    const DRIVERS: usize,
+    const ACCEL: usize,
+> {
+    pub drivers: &'a mut DriverAuthorityTable<DRIVERS>,
+    pub accel: &'a mut AccelAuthorityTable<ACCEL>,
+    pub cspace: &'a mut CapSpace<CAPS, EDGES>,
+    pub arch: &'a mut P,
 }
 
 /// Flat zero-heap SoA process table (`1 <= MAX_PROCS <= 64`, `GenSlotPool64` + `PROCESS_FSM`).
@@ -350,10 +369,12 @@ impl<const MAX_PROCS: usize> ProcessArena<MAX_PROCS> {
 
 /// Deterministic zero-leak domain teardown pipeline:
 /// `ProcessArena::begin_drain` -> `ThreadArena::drain_by_owner` -> `PreAuthLaneTable::revoke_domain_lanes`
-/// -> `FixedBufTable::revoke_domain` -> `MemoryCommitController::release_domain_all`.
-// ALLOW_REASON: coordinates 5 distinct kernel resource tables atomically without heap wrapper allocation.
+/// -> `FixedBufTable::revoke_domain` -> `MemoryCommitController::release_domain_all`
+/// -> `DriverAuthorityTable::quarantine_by_owner` -> `AccelAuthorityTable::quarantine_by_owner`.
+// ALLOW_REASON: coordinates all kernel domain resource tables atomically without heap wrapper allocation.
 #[allow(clippy::too_many_arguments)]
 pub fn teardown_domain_cascade<
+    P: ArchPort,
     const MAX_PROCS: usize,
     const MAX_THREADS: usize,
     const LANES: usize,
@@ -361,12 +382,17 @@ pub fn teardown_domain_cascade<
     const DOMAINS: usize,
     const VMAS: usize,
     const SHARED: usize,
+    const CAPS: usize,
+    const EDGES: usize,
+    const DRIVERS: usize,
+    const ACCEL: usize,
 >(
     procs: &mut ProcessArena<MAX_PROCS>,
     threads: &mut ThreadArena<MAX_THREADS>,
     preauth: &mut PreAuthLaneTable<LANES>,
     fixed_bufs: &mut FixedBufTable<BUFS>,
     mem: &mut MemoryCommitController<DOMAINS, VMAS, SHARED>,
+    hw: Option<&mut DomainHwTeardownCtx<'_, P, CAPS, EDGES, DRIVERS, ACCEL>>,
     handle: ProcessHandle,
     retire_epoch: u64,
     exit_code: i32,
@@ -377,6 +403,14 @@ pub fn teardown_domain_cascade<
     let preauth_lanes_revoked = preauth.revoke_domain_lanes(domain_id);
     let fixed_bufs_revoked = fixed_bufs.revoke_domain(domain_id);
     let memory_pages_freed = mem.release_domain_all(domain_id).unwrap_or(0);
+    let (drivers_quarantined, accel_queues_quarantined) = match hw {
+        Some(ctx) => (
+            ctx.drivers
+                .quarantine_by_owner(domain_id, ctx.cspace, ctx.arch),
+            ctx.accel.quarantine_by_owner(domain_id, ctx.cspace),
+        ),
+        None => (0, 0),
+    };
     procs.mark_zombie(handle)?;
     Ok(DomainTeardownReport {
         domain_id,
@@ -384,6 +418,8 @@ pub fn teardown_domain_cascade<
         preauth_lanes_revoked,
         fixed_bufs_revoked,
         memory_pages_freed,
+        drivers_quarantined,
+        accel_queues_quarantined,
     })
 }
 

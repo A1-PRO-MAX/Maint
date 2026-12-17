@@ -366,24 +366,17 @@ impl<const MAX_DRIVERS: usize> DriverAuthorityTable<MAX_DRIVERS> {
         Ok(self.records[slot].iommu_domain_id)
     }
 
-    /// Single-call atomic driver quarantine: masks IRQ, consumes in-flight token, flushes IOMMU
-    /// IOTLB, revokes BAR/IRQ/IOMMU capabilities in `cspace`, clears routing, and bumps generation.
-    pub fn quarantine_driver<P: ArchPort, const N: usize, const E: usize, const M: usize>(
+    fn clear_slot_atomic<P: ArchPort, const N: usize, const E: usize>(
         &mut self,
-        driver_domain_id: u32,
+        slot: usize,
         cspace: &mut CapSpace<N, E>,
-        iommu: &mut IommuDomain<P, M>,
         arch: &mut P,
-    ) -> Result<DriverQuarantineReport, KernelErrorCode> {
-        let Some(slot) = self.slot_for_domain(driver_domain_id) else {
-            return Err(KernelErrorCode::ResourceNotFound);
-        };
+    ) -> (bool, usize, u32) {
         let rec = self.records[slot];
         let irq_masked = arch.irq_mask(rec.irq_line).is_ok();
         if let Some(tok) = self.in_flight_irq[slot].take() {
             let _ = tok.ack();
         }
-        let iommu_report = iommu.quarantine_report();
         let epoch = cspace.revocation_epoch();
         let mut caps_revoked = 0usize;
         for (c_slot, c_gen) in [
@@ -405,6 +398,23 @@ impl<const MAX_DRIVERS: usize> DriverAuthorityTable<MAX_DRIVERS> {
         let new_generation = self.driver_generations[slot].saturating_add(1);
         self.driver_generations[slot] = new_generation;
         self.records[slot] = DriverRecord::empty();
+        (irq_masked, caps_revoked, new_generation)
+    }
+
+    /// Single-call atomic driver quarantine: masks IRQ, consumes in-flight token, flushes IOMMU
+    /// IOTLB, revokes BAR/IRQ/IOMMU capabilities in `cspace`, clears routing, and bumps generation.
+    pub fn quarantine_driver<P: ArchPort, const N: usize, const E: usize, const M: usize>(
+        &mut self,
+        driver_domain_id: u32,
+        cspace: &mut CapSpace<N, E>,
+        iommu: &mut IommuDomain<P, M>,
+        arch: &mut P,
+    ) -> Result<DriverQuarantineReport, KernelErrorCode> {
+        let Some(slot) = self.slot_for_domain(driver_domain_id) else {
+            return Err(KernelErrorCode::ResourceNotFound);
+        };
+        let iommu_report = iommu.quarantine_report();
+        let (irq_masked, caps_revoked, new_generation) = self.clear_slot_atomic(slot, cspace, arch);
         Ok(DriverQuarantineReport {
             driver_domain_id,
             new_generation,
@@ -412,5 +422,26 @@ impl<const MAX_DRIVERS: usize> DriverAuthorityTable<MAX_DRIVERS> {
             caps_revoked,
             iommu_report,
         })
+    }
+
+    /// Atomic owner-wide teardown used by `teardown_domain_cascade`: masks IRQs, consumes tokens,
+    /// revokes BAR/IRQ/IOMMU capabilities, clears IRQ routing, and bumps generations for `owner_domain_id`.
+    pub fn quarantine_by_owner<P: ArchPort, const N: usize, const E: usize>(
+        &mut self,
+        owner_domain_id: u32,
+        cspace: &mut CapSpace<N, E>,
+        arch: &mut P,
+    ) -> usize {
+        let mut mask = self.live_mask;
+        let mut count = 0usize;
+        while mask != 0 {
+            let slot = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            if self.records[slot].driver_domain_id == owner_domain_id {
+                let _ = self.clear_slot_atomic(slot, cspace, arch);
+                count += 1;
+            }
+        }
+        count
     }
 }

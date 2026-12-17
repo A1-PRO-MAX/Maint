@@ -4,6 +4,7 @@ pub mod fast_hw;
 pub mod features;
 pub mod gdt_tss;
 pub mod idt;
+pub mod msr;
 pub mod syscall;
 pub mod topology;
 
@@ -17,6 +18,10 @@ pub use gdt_tss::{
     Tss64, USER_CS_SEL, USER_DS_SEL,
 };
 pub use idt::{IdtEntry64, IdtTable256, fault_vector_to_error_code};
+pub use msr::{
+    X86_CR0_WP, X86_EFER_NXE, X86_EFER_SCE, X86_MSR_IA32_EFER, X86_MSR_IA32_FMASK,
+    X86_MSR_IA32_GS_BASE, X86_MSR_IA32_KERNEL_GS_BASE, X86_MSR_IA32_LSTAR, X86_MSR_IA32_STAR,
+};
 pub use syscall::{
     IA32_EFER, IA32_FMASK, IA32_KERNEL_GS_BASE, IA32_LSTAR, IA32_STAR, PerCpuArea, SyscallMsrConfig,
 };

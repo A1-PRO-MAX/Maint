@@ -14,6 +14,7 @@ pub mod crc_hw;
 pub mod iommu;
 pub mod mm;
 pub mod paging;
+pub mod pci;
 pub mod serial;
 pub mod sha256_hw;
 pub mod simd;

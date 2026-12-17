@@ -6,6 +6,7 @@ pub mod dual_band;
 pub mod eevdf;
 pub mod eevdf_types;
 pub mod hybrid_smp;
+pub mod kernel_tick;
 pub mod process;
 pub mod qsbr;
 pub mod runqueue;
@@ -20,9 +21,11 @@ pub use eevdf::{
     scale_vruntime_delta_cap,
 };
 pub use hybrid_smp::HybridSmpCoordinator;
+pub use kernel_tick::{IdleAction, KernelTickCoordinator, KernelTickInput, KernelTickOutcome};
 pub use process::{
-    ColdProcMeta, DomainTeardownReport, HotProcState, PROC_FLAG_RUNNING, ProcLifecycleState,
-    ProcSpawnSpec, ProcSwitchPlan, ProcessArena, ProcessHandle, teardown_domain_cascade,
+    ColdProcMeta, DomainHwTeardownCtx, DomainTeardownReport, HotProcState, PROC_FLAG_RUNNING,
+    ProcLifecycleState, ProcSpawnSpec, ProcSwitchPlan, ProcessArena, ProcessHandle,
+    teardown_domain_cascade,
 };
 pub use qsbr::SharedEpochTracker;
 pub use runqueue::{MAX_PRIORITY, NO_TCB, PerCpuRunQueue, RefillEntry, RefillQueue};

@@ -297,4 +297,39 @@ impl<const MAX_QUEUES: usize> AccelAuthorityTable<MAX_QUEUES> {
             caps_revoked,
         })
     }
+
+    /// Atomic owner-wide teardown used by `teardown_domain_cascade`: revokes all doorbell, IOMMU,
+    /// and fence capabilities and clears PASID registrations owned by `owner_domain_id`.
+    pub fn quarantine_by_owner<const N: usize, const E: usize>(
+        &mut self,
+        owner_domain_id: u32,
+        cspace: &mut CapSpace<N, E>,
+    ) -> usize {
+        let mut mask = self.live_mask;
+        let mut count = 0usize;
+        let epoch = cspace.revocation_epoch();
+        while mask != 0 {
+            let slot = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            let rec = self.records[slot];
+            if rec.owner_domain_id != owner_domain_id {
+                continue;
+            }
+            for (c_slot, c_gen) in [
+                (rec.doorbell_cap_slot, rec.doorbell_cap_gen),
+                (rec.iommu_cap_slot, rec.iommu_cap_gen),
+                (rec.fence_cap_slot, rec.fence_cap_gen),
+            ] {
+                let _ = cspace.revoke(c_slot, c_gen, epoch);
+            }
+            self.live_mask &= !(1u32 << slot);
+            self.pasids[slot] = 0;
+            self.doorbell_pages[slot] = 0;
+            self.fence_pages[slot] = 0;
+            self.generations[slot] = self.generations[slot].saturating_add(1);
+            self.records[slot] = AccelQueueRecord::empty();
+            count += 1;
+        }
+        count
+    }
 }
