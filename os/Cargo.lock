@@ -212,6 +212,7 @@ version = "0.1.0"
 dependencies = [
  "maint-data-core",
  "os-abi",
+ "os-svc-bus",
 ]
 
 [[package]]

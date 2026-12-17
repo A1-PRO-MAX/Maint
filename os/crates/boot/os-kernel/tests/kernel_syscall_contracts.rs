@@ -140,7 +140,23 @@ fn closed_8_primitive_syscall_dispatch_end_to_end() {
         ClosedSyscallOp::from_u64(12),
         Some(ClosedSyscallOp::PreAuthBatchSubmit)
     );
-    assert_eq!(ClosedSyscallOp::from_u64(13), None);
+    assert_eq!(
+        ClosedSyscallOp::from_u64(13),
+        Some(ClosedSyscallOp::ServiceBindChannel)
+    );
+    assert_eq!(
+        ClosedSyscallOp::from_u64(14),
+        Some(ClosedSyscallOp::MemCommitOp)
+    );
+    assert_eq!(
+        ClosedSyscallOp::from_u64(15),
+        Some(ClosedSyscallOp::ThreadSchedOp)
+    );
+    assert_eq!(
+        ClosedSyscallOp::from_u64(16),
+        Some(ClosedSyscallOp::TopologyQuery)
+    );
+    assert_eq!(ClosedSyscallOp::from_u64(17), None);
 
     let mut desc = StaticPolicyDescV2::zeroed();
     desc.profile_id[..6].copy_from_slice(b"kernel");
@@ -457,5 +473,305 @@ fn closed_8_primitive_syscall_dispatch_end_to_end() {
             .cspace()
             .lookup_hot(iommu_c.cap_id, iommu_c.generation)
             .is_none()
+    );
+}
+
+#[test]
+fn unified_16op_kernel_runtime_end_to_end() {
+    use os_abi::audit::MacAuditEntry;
+    use os_abi::constants::{
+        RING0_CAP_RIGHT_READ, RING0_PAGE_PERM_READ, RING0_PAGE_PERM_WRITE,
+        RING0_SERVICE_CHANNEL_MAGIC,
+    };
+    use os_abi::service_channel::{ServiceChannelDescV2, ServiceStateV2};
+    use os_abi::thread_abi::{SchedBandV2, TaskPlacementClass, ThreadSpawnDescV2};
+    use os_abi::topology::CoreTopologyTable;
+    use os_kernel::{KernelRuntime, MemCommitAction, ThreadSchedAction};
+    use os_tcb::mm::{CommitPolicy, MemoryClass, MemoryCommitController};
+    use os_tcb::objects::{DriverAuthorityTable, FixedBufTable};
+    use os_tcb::preauth::PreAuthLaneTable;
+    use os_tcb::sched::ThreadArena;
+
+    let mut desc = StaticPolicyDescV2::zeroed();
+    desc.profile_id[..6].copy_from_slice(b"kernel");
+    desc.profile_id_len = 6;
+    desc.protected_count = 1;
+    desc.protected_uri_prefixes[0] = prefix("kern.storage://system");
+    desc.allowed_count = 1;
+    desc.allowed_mutation_prefixes[0] = prefix("kern.storage://pool");
+    desc.binding_count = 1;
+    desc.bindings[0] = StaticNamespaceBindingV2 {
+        mount_prefix: prefix("kern.storage://pool"),
+        provider_scheme: prefix("kern.storage://"),
+        target_root: prefix("kern.storage://pool"),
+        read_only: 0,
+        flags: 0,
+        reserved: 0,
+    };
+    desc.ceiling_count = 1;
+    desc.ceilings[0] = PrincipalCeilingV2 {
+        kind: RING0_PRINCIPAL_AI_AGENT,
+        max_tier: RING0_TIER_MAX,
+        require_elicitation_for_t2: 1,
+        allow_subprocesses: 0,
+        max_targets: 100,
+        max_bytes: 65536,
+        max_deletes: 10,
+        max_subprocesses: 0,
+        reserved: 0,
+    };
+    desc.enforce_zero_pty = 1;
+    desc.fail_closed_ledger = 1;
+    desc.seal();
+
+    let mut boot = KernelBootInfoV2 {
+        magic: RING0_BOOT_MAGIC,
+        abi_version: RING0_ABI_VERSION,
+        arch_id: RING0_ARCH_X86_64,
+        page_shift: RING0_PAGE_SHIFT_4K,
+        hw_caps_flags: 0,
+        reserved0: 0,
+        mem_map_entries: 1,
+        mem_map_phys_addr: 0x1000,
+        boot_ring_table_phys: 0x2000,
+        root_cnode_phys: 0x3000,
+        hhdm_offset: 0xFFFF_8000_0000_0000,
+        acpi_or_dtb_phys: 0x4000,
+        boot_epoch_secs: 555,
+        boot_flags: RING0_BOOT_FLAG_ZERO_PTY | RING0_BOOT_FLAG_STRICT_ABI,
+        firmware_attest_phys: 0x5000,
+        hw_topology_phys: 0x6000,
+        root_cnode_slot_count: 16,
+        root_cnode_radix_bits: 4,
+        root_cnode_guard_bits: 0,
+        boot_ring_count: 1,
+        entropy_seed: [0x29; 32],
+        mem_map_entry_size: core::mem::size_of::<MemoryMapEntryV2>() as u16,
+        boot_ring_entry_size: core::mem::size_of::<BootRingTableV2>() as u16,
+        reserved1: 0,
+        kernel_cmd_ring_phys: 0x7000,
+        kernel_cmd_ring_len: 64,
+        reserved2: 0,
+        reserved3: [0; 32],
+        header_crc32c: 0,
+        reserved4: 0,
+    };
+    let raw = boot.to_le_bytes();
+    boot.header_crc32c = crc32c_abi(&raw[..184]);
+    let mut state: KernelState<KernelTestArch, 16, 16, 4> =
+        match KernelState::from_boot_info(&boot, desc, &[], KernelTestArch, 777) {
+            Ok(s) => s,
+            Err(_) => std::process::exit(101),
+        };
+    let Ok(caller) = state.register_endpoint(RegisteredEndpoint {
+        session_badge: 42,
+        owner_domain_id: 1,
+        role: EndpointRole::Caller,
+        principal_role: NativePrincipalRole::AiAgent,
+        frontend: FrontendKind::AgentRuntime,
+        approval_authority: ApprovalAuthority::None,
+    }) else {
+        std::process::exit(101);
+    };
+    let Ok(root_cap) = state.install_root_cap(CapEntry {
+        cap_id: NO_CAP,
+        generation: 0,
+        kind: RING0_OBJ_DEVICE,
+        owner_domain_id: 1,
+        rights: RING0_CAP_RIGHT_READ | RING0_CAP_RIGHT_INVOKE,
+        flags: RING0_CAP_FLAG_LIVE,
+        badge: 42,
+        object_ref: 0xCAFE,
+        parent_cap_id: NO_CAP,
+        parent_generation: 0,
+        revocation_epoch: 1,
+        uri_sha256_prefix: 0,
+    }) else {
+        std::process::exit(101);
+    };
+
+    let mut lanes: PreAuthLaneTable<4> = PreAuthLaneTable::new();
+    let fbufs: FixedBufTable<4> = FixedBufTable::new();
+    let mut drivers: DriverAuthorityTable<4> = DriverAuthorityTable::new();
+    let mut d_arch = KernelTestArch;
+    let Ok(mut mem) = MemoryCommitController::<4, 8, 4>::new(64, CommitPolicy::StrictNoOvercommit)
+    else {
+        std::process::exit(101);
+    };
+    assert!(mem.register_domain(1, 16, 4, 4).is_ok());
+    let mut threads: ThreadArena<8> = ThreadArena::new();
+    let topo: CoreTopologyTable<8> = CoreTopologyTable::new_symmetric(4);
+
+    let mut rt = KernelRuntime {
+        state: &mut state,
+        lanes: &mut lanes,
+        fixed_bufs: &fbufs,
+        drivers: &mut drivers,
+        driver_arch: &mut d_arch,
+        mem: &mut mem,
+        threads: &mut threads,
+        topology: &topo,
+    };
+
+    // Op 2: CapAttenuate
+    assert!(matches!(
+        rt.dispatch_syscall(
+            caller,
+            KernelSyscallArgs::CapAttenuate {
+                parent_cap_id: root_cap.cap_id,
+                parent_generation: root_cap.generation,
+                requested_rights: RING0_CAP_RIGHT_READ,
+                badge: 42,
+            }
+        ),
+        Ok(KernelSyscallResult::CapMinted { .. })
+    ));
+
+    // Op 4: BudgetDerive
+    assert_eq!(
+        rt.dispatch_syscall(
+            caller,
+            KernelSyscallArgs::BudgetDerive {
+                child_id: 2,
+                child_generation: 1,
+                child_targets: 10,
+                child_bytes: 4096,
+                child_deletes: 2,
+            }
+        ),
+        Ok(KernelSyscallResult::BudgetDerived {
+            id: 2,
+            generation: 1,
+            max_targets: 10,
+        })
+    );
+
+    // Op 5: AuditDrain
+    let mut drained = [MacAuditEntry::default(); 4];
+    assert_eq!(
+        rt.dispatch_syscall(
+            caller,
+            KernelSyscallArgs::AuditDrain {
+                out_entries: &mut drained,
+            }
+        ),
+        Ok(KernelSyscallResult::AuditDrained(None))
+    );
+
+    // Op 13: ServiceBindChannel
+    let chan = ServiceChannelDescV2 {
+        magic: RING0_SERVICE_CHANNEL_MAGIC,
+        abi_version: RING0_ABI_VERSION,
+        flags: 0,
+        service_id: 7,
+        domain_id: 1,
+        generation: 1,
+        endpoint_gen: 1,
+        preauth_lane_gen: 1,
+        sq_shm_region_id: 1,
+        cq_shm_region_id: 2,
+        endpoint_slot: 1,
+        preauth_lane_id: 0,
+        fixed_buf_base_slot: 0,
+        fixed_buf_count: 1,
+        placement_class: TaskPlacementClass::ThroughputCompute as u8,
+        state: ServiceStateV2::Running as u8,
+        reserved0: 0,
+        reserved1: [0; 3],
+        crc32c: 0,
+    }
+    .seal();
+    assert_eq!(
+        rt.dispatch_syscall(caller, KernelSyscallArgs::ServiceBindChannel(&chan)),
+        Ok(KernelSyscallResult::ServiceChannelBound {
+            service_id: 7,
+            generation: 1,
+        })
+    );
+
+    // Op 14: MemCommitOp (Reserve -> Commit -> Release)
+    let Ok(KernelSyscallResult::VmaReserved(vma)) = rt.dispatch_syscall(
+        caller,
+        KernelSyscallArgs::MemCommitOp(MemCommitAction::Reserve {
+            domain_id: 1,
+            base_vaddr: 0x10_0000,
+            pages: 4,
+            class: MemoryClass::Private,
+            perms: PagePerms(RING0_PAGE_PERM_READ | RING0_PAGE_PERM_WRITE),
+        }),
+    ) else {
+        std::process::exit(101);
+    };
+    assert_eq!(
+        rt.dispatch_syscall(
+            caller,
+            KernelSyscallArgs::MemCommitOp(MemCommitAction::Commit { vma, pages: 4 })
+        ),
+        Ok(KernelSyscallResult::Count(4))
+    );
+    assert_eq!(
+        rt.dispatch_syscall(
+            caller,
+            KernelSyscallArgs::MemCommitOp(MemCommitAction::Release { vma })
+        ),
+        Ok(KernelSyscallResult::Count(4))
+    );
+
+    // Op 15: ThreadSchedOp (Spawn -> BeginDrain -> ReapReady)
+    let tdesc = ThreadSpawnDescV2 {
+        entry_rip: 0x40_1000,
+        stack_top: 0x7FFF_0000,
+        tls_fs_base: 0,
+        affinity_mask: 0xF,
+        ipc_buffer_vaddr: 0x1000_0000,
+        owner_gen: 1,
+        slice_ticks: 4,
+        owner_pid: 0,
+        home_sc_idx: 0,
+        prio: 10,
+        nice_idx: 20,
+        placement_class: TaskPlacementClass::ThroughputCompute as u8,
+        sched_band: SchedBandV2::FairEevdf as u8,
+        home_cpu: 0,
+        flags: 0,
+        reserved0: 0,
+        reserved1: 0,
+    };
+    let Ok(KernelSyscallResult::ThreadSpawned(th)) = rt.dispatch_syscall(
+        caller,
+        KernelSyscallArgs::ThreadSchedOp(ThreadSchedAction::Spawn(&tdesc)),
+    ) else {
+        std::process::exit(101);
+    };
+    assert_eq!(
+        rt.dispatch_syscall(
+            caller,
+            KernelSyscallArgs::ThreadSchedOp(ThreadSchedAction::BeginDrain {
+                handle: th,
+                retire_epoch: 1,
+                exit_code: 0,
+            })
+        ),
+        Ok(KernelSyscallResult::Count(1))
+    );
+    assert_eq!(
+        rt.dispatch_syscall(
+            caller,
+            KernelSyscallArgs::ThreadSchedOp(ThreadSchedAction::ReapReady {
+                min_active_epoch: 1,
+            })
+        ),
+        Ok(KernelSyscallResult::Count(1))
+    );
+
+    // Op 16: TopologyQuery
+    assert_eq!(
+        rt.dispatch_syscall(caller, KernelSyscallArgs::TopologyQuery),
+        Ok(KernelSyscallResult::TopologySummary {
+            online_cpus: 4,
+            p_cores: 4,
+            e_cores: 0,
+            lpe_cores: 0,
+        })
     );
 }

@@ -666,7 +666,7 @@ fn trace1_native_ring0_ring1_ring2_closed_loop_with_reply_drop_recovery() {
         ..req
     };
     let mut audit_drain = [os_abi::audit::MacAuditEntry::default(); 32];
-    for idx in 1..=32u64 {
+    for idx in 1..=(os_tcb::state::KERNEL_RECEIPT_SLOTS as u64) {
         if !full_kernel.audit().can_append()
             && let Some(lease) = full_kernel.borrow_audit_batch(&mut audit_drain)
         {

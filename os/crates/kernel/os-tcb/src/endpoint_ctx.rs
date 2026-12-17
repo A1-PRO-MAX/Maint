@@ -221,30 +221,70 @@ impl<const N: usize> EndpointRegistry<N> {
     }
 }
 
-/// Maximum encoded event frame bytes in an isolated kernel event queue.
-pub const KERNEL_EVENT_FRAME_BYTES: usize = 128;
+/// Fixed encoded event frame size (`16 B`, matching `KernelEventV2` wire layout).
+pub const KERNEL_EVENT_FRAME_BYTES: usize = 16;
 
-#[derive(Debug, Clone, Copy)]
-struct EventSlot {
-    buf: [u8; KERNEL_EVENT_FRAME_BYTES],
-    len: u16,
+/// Exact 16-byte typed kernel event (4 events / 64 B cache line; replaces 128 B raw byte buffers).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct KernelEventV2 {
+    pub kind: u16,
+    pub flags: u16,
+    pub detail: u32,
+    pub subject_id: u64,
 }
 
-impl EventSlot {
-    const fn empty() -> Self {
+const _: () = {
+    assert!(core::mem::size_of::<KernelEventV2>() == KERNEL_EVENT_FRAME_BYTES);
+    assert!(core::mem::align_of::<KernelEventV2>() == 8);
+};
+
+impl KernelEventV2 {
+    #[inline(always)]
+    #[must_use]
+    pub const fn new(kind: u16, flags: u16, detail: u32, subject_id: u64) -> Self {
         Self {
-            buf: [0; KERNEL_EVENT_FRAME_BYTES],
-            len: 0,
+            kind,
+            flags,
+            detail,
+            subject_id,
+        }
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub const fn to_le_bytes(self) -> [u8; KERNEL_EVENT_FRAME_BYTES] {
+        let k = self.kind.to_le_bytes();
+        let f = self.flags.to_le_bytes();
+        let d = self.detail.to_le_bytes();
+        let s = self.subject_id.to_le_bytes();
+        [
+            k[0], k[1], f[0], f[1], d[0], d[1], d[2], d[3], s[0], s[1], s[2], s[3], s[4], s[5],
+            s[6], s[7],
+        ]
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub const fn from_le_bytes(raw: &[u8; KERNEL_EVENT_FRAME_BYTES]) -> Self {
+        Self {
+            kind: u16::from_le_bytes([raw[0], raw[1]]),
+            flags: u16::from_le_bytes([raw[2], raw[3]]),
+            detail: u32::from_le_bytes([raw[4], raw[5], raw[6], raw[7]]),
+            subject_id: u64::from_le_bytes([
+                raw[8], raw[9], raw[10], raw[11], raw[12], raw[13], raw[14], raw[15],
+            ]),
         }
     }
 }
 
-/// Bounded zero-alloc FIFO event queue; short output buffers fail closed without dropping items.
+/// Bounded zero-alloc FIFO typed event queue (`16 B/slot`, power-of-two mask wrap).
+/// Short output buffers fail closed with `BufferTooSmall` without dropping items.
 #[derive(Debug, Clone)]
 pub struct IsolatedEventQueue<const N: usize> {
-    slots: [EventSlot; N],
-    head: usize,
-    len: usize,
+    slots: [KernelEventV2; N],
+    head: u16,
+    len: u16,
 }
 
 impl<const N: usize> Default for IsolatedEventQueue<N> {
@@ -257,15 +297,24 @@ impl<const N: usize> IsolatedEventQueue<N> {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            slots: [const { EventSlot::empty() }; N],
+            slots: [const { KernelEventV2::new(0, 0, 0, 0) }; N],
             head: 0,
             len: 0,
         }
     }
 
+    #[inline(always)]
+    const fn wrap_idx(idx: usize) -> usize {
+        if N.is_power_of_two() {
+            idx & (N - 1)
+        } else {
+            idx % N
+        }
+    }
+
     #[must_use]
     pub const fn len(&self) -> usize {
-        self.len
+        self.len as usize
     }
 
     #[must_use]
@@ -273,39 +322,41 @@ impl<const N: usize> IsolatedEventQueue<N> {
         self.len == 0
     }
 
-    pub fn push_bytes(&mut self, frame: &[u8]) -> Result<(), KernelErrorCode> {
-        if frame.is_empty() || frame.len() > KERNEL_EVENT_FRAME_BYTES {
-            return Err(KernelErrorCode::InvalidLength);
-        }
-        if N == 0 || self.len >= N {
+    #[inline]
+    pub fn push_event(&mut self, event: KernelEventV2) -> Result<(), KernelErrorCode> {
+        if N == 0 || usize::from(self.len) >= N {
             return Err(KernelErrorCode::BackpressureFull);
         }
-        let idx = (self.head + self.len) % N;
-        let Ok(len_u16) = u16::try_from(frame.len()) else {
-            return Err(KernelErrorCode::InvalidLength);
-        };
-        self.slots[idx].buf[..frame.len()].copy_from_slice(frame);
-        self.slots[idx].len = len_u16;
+        let idx = Self::wrap_idx(usize::from(self.head) + usize::from(self.len));
+        self.slots[idx] = event;
         self.len += 1;
         Ok(())
     }
 
-    /// Pop the next frame into `out_frame`; if `out_frame` is too small, returns
-    /// `BufferTooSmall` WITHOUT popping or discarding the frame.
+    pub fn push_bytes(&mut self, frame: &[u8]) -> Result<(), KernelErrorCode> {
+        if frame.len() != KERNEL_EVENT_FRAME_BYTES {
+            return Err(KernelErrorCode::InvalidLength);
+        }
+        let mut raw = [0u8; KERNEL_EVENT_FRAME_BYTES];
+        raw.copy_from_slice(frame);
+        self.push_event(KernelEventV2::from_le_bytes(&raw))
+    }
+
+    /// Pop the next 16 B event into `out_frame`; if `out_frame.len() < 16`, returns
+    /// `BufferTooSmall` WITHOUT popping or discarding the event.
     pub fn pop_into(&mut self, out_frame: &mut [u8]) -> Result<Option<usize>, KernelErrorCode> {
         if self.len == 0 || N == 0 {
             return Ok(None);
         }
-        let idx = self.head;
-        let len = usize::from(self.slots[idx].len);
-        if out_frame.len() < len {
+        if out_frame.len() < KERNEL_EVENT_FRAME_BYTES {
             return Err(KernelErrorCode::BufferTooSmall);
         }
-        out_frame[..len].copy_from_slice(&self.slots[idx].buf[..len]);
-        self.slots[idx].buf[..len].fill(0);
-        self.slots[idx].len = 0;
-        self.head = (self.head + 1) % N;
+        let idx = usize::from(self.head);
+        let bytes = self.slots[idx].to_le_bytes();
+        out_frame[..KERNEL_EVENT_FRAME_BYTES].copy_from_slice(&bytes);
+        self.slots[idx] = KernelEventV2::default();
+        self.head = Self::wrap_idx(idx + 1) as u16;
         self.len -= 1;
-        Ok(Some(len))
+        Ok(Some(KERNEL_EVENT_FRAME_BYTES))
     }
 }

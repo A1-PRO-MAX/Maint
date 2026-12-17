@@ -17,13 +17,14 @@ enum ReplySlotState {
     Retired,
 }
 
+#[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ReplySlot {
-    state: ReplySlotState,
-    generation: u32,
-    owner_domain_id: u32,
     badge: u64,
     expires_tick: u64,
+    generation: u32,
+    owner_domain_id: u32,
+    state: ReplySlotState,
 }
 
 impl ReplySlot {

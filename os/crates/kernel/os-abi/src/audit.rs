@@ -93,6 +93,13 @@ const fn sip_round(v: &mut [u64; 4]) {
     v[2] = v[2].rotate_left(32);
 }
 
+/// Single-pass standard SipHash-2-4-128 keyed directly by derived `(k0, k1)` (no raw key kept in RAM).
+#[inline]
+#[must_use]
+pub fn siphash24_128_keyed(k0: u64, k1: u64, bytes: &[u8]) -> [u8; 16] {
+    siphash24_128_k(k0, k1, bytes)
+}
+
 /// Single-pass standard SipHash-2-4-128 (`v1 ^= 0xee`, `v2 ^= 0xee`, `v1 ^= 0xdd`).
 #[inline]
 fn siphash24_128_k(k0: u64, k1: u64, bytes: &[u8]) -> [u8; 16] {

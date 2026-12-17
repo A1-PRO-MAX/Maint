@@ -828,4 +828,36 @@ fn hybrid_topology_capacity_eevdf_thread_arena_qsbr_and_domain_teardown_contract
     );
     assert!(procs.reap(ph).is_ok());
     assert_eq!(procs.live_count(), 0);
+
+    // 6. TieredSlabPool<u64, 128> zero-ABA retirement + MpscBatchRingV2 active-poll fastpath.
+    use os_abi::batch_ipc::BatchSqeV2;
+    use os_abi::mpsc_ring::MpscBatchRingV2;
+    use os_tcb::slab::TieredSlabPool;
+    let mut tiered: TieredSlabPool<u64, 128> = TieredSlabPool::new(0);
+    let Ok(sh) = tiered.alloc(0xDEAD_BEEF) else {
+        std::process::exit(101);
+    };
+    assert_eq!(tiered.get(sh), Some(&0xDEAD_BEEF));
+    assert!(
+        tiered
+            .set_generation_for_audit(usize::from(sh.slot), u32::MAX)
+            .is_ok()
+    );
+    let mut h_max = sh;
+    h_max.generation = u32::MAX;
+    assert_eq!(tiered.free(h_max, 0), Ok(0xDEAD_BEEF));
+    assert_eq!(tiered.retired_count(), 1);
+    assert_eq!(tiered.get(h_max), None);
+
+    let ring: MpscBatchRingV2<16> = MpscBatchRingV2::new();
+    ring.enter_active_poll();
+    assert!(ring.is_active_poll());
+    let sqe = BatchSqeV2::default();
+    assert_eq!(ring.try_enqueue(&sqe), Ok(false));
+    assert_eq!(ring.wakeups_suppressed(), 1);
+    let mut out_sqes = [BatchSqeV2::default(); 4];
+    assert_eq!(ring.drain_batch(&mut out_sqes), 1);
+    ring.leave_active_poll();
+    assert!(!ring.is_active_poll());
+    assert!(ring.arm_sleep_if_empty());
 }

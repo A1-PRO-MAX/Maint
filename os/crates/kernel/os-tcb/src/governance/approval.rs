@@ -10,6 +10,7 @@ use os_abi::constants::{
 };
 use os_abi::crypto::{ct_eq, is_entropy_healthy};
 use os_abi::error::KernelErrorCode;
+use os_abi::state_machine::APPROVAL_FSM;
 
 pub use super::approval_record::{
     APPROVAL_APPROVED, APPROVAL_CANCELLED, APPROVAL_CONSUMED, APPROVAL_DENIED, APPROVAL_EXPIRED,
@@ -274,7 +275,7 @@ impl<const N: usize> ApprovalQueue<N> {
         if self.states[idx] == target_state {
             return Ok(());
         }
-        if self.states[idx] != APPROVAL_PENDING {
+        if !APPROVAL_FSM.can_transition(self.states[idx], target_state) {
             return Err(KernelErrorCode::ApprovalConflict);
         }
         if target_state == APPROVAL_DENIED {
@@ -355,7 +356,7 @@ impl<const N: usize> ApprovalQueue<N> {
         if self.states[idx] == APPROVAL_CANCELLED {
             return Ok(());
         }
-        if self.states[idx] != APPROVAL_PENDING {
+        if !APPROVAL_FSM.can_transition(self.states[idx], APPROVAL_CANCELLED) {
             return Err(KernelErrorCode::ApprovalConflict);
         }
         self.mark_terminal_at(idx, APPROVAL_CANCELLED, now_tick);
@@ -416,7 +417,7 @@ impl<const N: usize> ApprovalQueue<N> {
         if self.states[idx] == APPROVAL_CONSUMED {
             return Err(KernelErrorCode::ApprovalConsumed);
         }
-        if self.states[idx] != APPROVAL_APPROVED {
+        if !APPROVAL_FSM.can_transition(self.states[idx], APPROVAL_CONSUMED) {
             return Err(KernelErrorCode::ApprovalRequired);
         }
         self.mark_terminal_at(idx, APPROVAL_CONSUMED, now_tick);
@@ -430,7 +431,7 @@ impl<const N: usize> ApprovalQueue<N> {
         while mask != 0 {
             let idx = mask.trailing_zeros() as usize;
             mask &= mask - 1;
-            if matches!(self.states[idx], APPROVAL_PENDING | APPROVAL_APPROVED)
+            if APPROVAL_FSM.can_transition(self.states[idx], APPROVAL_EXPIRED)
                 && now_tick > self.records[idx].expires_tick
             {
                 self.mark_terminal_at(idx, APPROVAL_EXPIRED, now_tick);

@@ -41,9 +41,9 @@ pub struct AuditBatchLease {
 }
 
 impl AuditBatchLease {
-    /// Deterministic keyed SipHash-2-4-128 batch MAC over lease metadata and terminal entry MAC.
+    /// Deterministic keyed SipHash-2-4-128 batch MAC using pre-derived `(k0, k1)` subkeys.
     #[must_use]
-    pub fn compute_mac(&self, key: &[u8; 32], tail_entry_mac: &[u8; 16]) -> [u8; 16] {
+    pub fn compute_mac_keyed(&self, k0: u64, k1: u64, tail_entry_mac: &[u8; 16]) -> [u8; 16] {
         let mut buf = [0u8; 68];
         buf[0..8].copy_from_slice(&self.boot_generation.to_le_bytes());
         buf[8..12].copy_from_slice(&self.stream_id.to_le_bytes());
@@ -52,6 +52,13 @@ impl AuditBatchLease {
         buf[28..36].copy_from_slice(&self.last_seq.to_le_bytes());
         buf[36..52].copy_from_slice(&self.anchor_prev_mac);
         buf[52..68].copy_from_slice(tail_entry_mac);
-        os_abi::audit::siphash24_128(key, &buf)
+        os_abi::audit::siphash24_128_keyed(k0, k1, &buf)
+    }
+
+    /// Deterministic keyed SipHash-2-4-128 batch MAC over lease metadata and terminal entry MAC.
+    #[must_use]
+    pub fn compute_mac(&self, key: &[u8; 32], tail_entry_mac: &[u8; 16]) -> [u8; 16] {
+        let (k0, k1) = os_abi::audit::siphash_derive_keys(key);
+        self.compute_mac_keyed(k0, k1, tail_entry_mac)
     }
 }

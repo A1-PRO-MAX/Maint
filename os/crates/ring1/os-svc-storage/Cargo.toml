@@ -12,3 +12,6 @@ workspace = true
 [dependencies]
 os-abi.workspace = true
 maint-data-core.workspace = true
+
+[dev-dependencies]
+os-svc-bus.workspace = true

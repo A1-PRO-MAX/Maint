@@ -65,7 +65,7 @@ impl<P: ArchPort, const CAPS: usize, const AUDIT: usize, const APPROVALS: usize>
         let mut key_input = [0u8; 64];
         key_input[..32].copy_from_slice(&boot.entropy_seed);
         key_input[32..].copy_from_slice(&random);
-        let audit_key = domain_hash(b"R0AUDIT-KEY1", &key_input);
+        let mut audit_key = domain_hash(b"R0AUDIT-KEY1", &key_input);
         let gen_hash = domain_hash(b"R0BOOT-GEN1", &key_input);
         let raw_gen = u64::from_le_bytes([
             gen_hash[0],
@@ -78,6 +78,13 @@ impl<P: ArchPort, const CAPS: usize, const AUDIT: usize, const APPROVALS: usize>
             gen_hash[7],
         ]);
         let boot_generation = raw_gen.max(1);
+        let audit = AuditRing::new_configured(
+            audit_key,
+            boot_generation,
+            1,
+            if AUDIT >= 8 { 2 } else { 0 },
+        );
+        audit_key.fill(0);
         random.fill(0);
         key_input.fill(0);
         let mut endpoints = EndpointRegistry::new();
@@ -99,12 +106,7 @@ impl<P: ArchPort, const CAPS: usize, const AUDIT: usize, const APPROVALS: usize>
             boot_generation,
             policy,
             approvals: ApprovalQueue::new(approval_endpoint_badge),
-            audit: AuditRing::new_configured(
-                audit_key,
-                boot_generation,
-                1,
-                if AUDIT >= 8 { 2 } else { 0 },
-            ),
+            audit,
             budget: default_boot_budget(),
             cspace: CapSpace::new(),
             manifests: manifest_table,

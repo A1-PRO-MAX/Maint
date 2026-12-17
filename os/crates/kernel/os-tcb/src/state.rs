@@ -8,7 +8,7 @@ use os_abi::error::KernelErrorCode;
 
 use crate::cspace::{CapEntry, CapSpace};
 use crate::endpoint_ctx::{
-    EndpointRegistry, IsolatedEventQueue, RegisteredEndpoint, TrustedEndpointHandle,
+    EndpointRegistry, IsolatedEventQueue, KernelEventV2, RegisteredEndpoint, TrustedEndpointHandle,
 };
 use crate::governance::AuditRing;
 use crate::governance::approval::{ApprovalEndpointProof, ApprovalQueue, ApprovalRecord};
@@ -21,6 +21,8 @@ use crate::objects::budget::BudgetContext;
 
 /// Fixed-capacity kernel event queue size for `poll_event` and `poll_approval_event`.
 pub const KERNEL_EVENT_SLOTS: usize = 8;
+/// Fixed-capacity kernel receipt table size (matches 16 registered endpoint capacity).
+pub const KERNEL_RECEIPT_SLOTS: usize = 16;
 /// Maximum encoded event frame bytes.
 pub const KERNEL_EVENT_FRAME_BYTES: usize = crate::endpoint_ctx::KERNEL_EVENT_FRAME_BYTES;
 
@@ -45,7 +47,7 @@ pub struct KernelState<
     pub(crate) policy: PolicyState,
     // Medium/cold state (audit ring, receipts, approvals, replies, isolated event queues).
     pub(crate) audit: AuditRing<AUDIT>,
-    pub(crate) receipts: ReceiptTable<32>,
+    pub(crate) receipts: ReceiptTable<KERNEL_RECEIPT_SLOTS>,
     pub(crate) approvals: ApprovalQueue<APPROVALS>,
     pub(crate) replies: ReplyTable<16>,
     pub(crate) caller_events: IsolatedEventQueue<KERNEL_EVENT_SLOTS>,
@@ -54,7 +56,7 @@ pub struct KernelState<
 }
 
 const _: () = {
-    assert!(core::mem::size_of::<KernelState<os_abi::arch_port::ArchStub, 64, 32, 16>>() <= 24_576);
+    assert!(core::mem::size_of::<KernelState<os_abi::arch_port::ArchStub, 64, 32, 16>>() <= 19_456);
 };
 
 /// Canonical audit log entry input passed into [`KernelState::record_audit`].
@@ -148,7 +150,7 @@ impl<P: ArchPort, const CAPS: usize, const AUDIT: usize, const APPROVALS: usize>
     }
 
     #[must_use]
-    pub const fn receipts(&self) -> &ReceiptTable<32> {
+    pub const fn receipts(&self) -> &ReceiptTable<KERNEL_RECEIPT_SLOTS> {
         &self.receipts
     }
 
@@ -261,12 +263,8 @@ impl<P: ArchPort, const CAPS: usize, const AUDIT: usize, const APPROVALS: usize>
             self.budget.id,
             self.budget.generation,
         )?;
-        let mut frame = [0u8; 16];
-        frame[0..2].copy_from_slice(&1u16.to_le_bytes());
-        frame[2..4].copy_from_slice(&0u16.to_le_bytes());
-        frame[4..8].copy_from_slice(&0u32.to_le_bytes());
-        frame[8..16].copy_from_slice(&record.approval_id.to_le_bytes());
-        self.approval_events.push_bytes(&frame)?;
+        self.approval_events
+            .push_event(KernelEventV2::new(1, 0, 0, record.approval_id))?;
         Ok(record.approval_id)
     }
 
@@ -343,12 +341,8 @@ impl<P: ArchPort, const CAPS: usize, const AUDIT: usize, const APPROVALS: usize>
         subject_id: u64,
         detail: u32,
     ) -> Result<(), KernelErrorCode> {
-        let mut frame = [0u8; 16];
-        frame[0..2].copy_from_slice(&kind.to_le_bytes());
-        frame[2..4].copy_from_slice(&0u16.to_le_bytes());
-        frame[4..8].copy_from_slice(&detail.to_le_bytes());
-        frame[8..16].copy_from_slice(&subject_id.to_le_bytes());
-        self.caller_events.push_bytes(&frame)
+        self.caller_events
+            .push_event(KernelEventV2::new(kind, 0, detail, subject_id))
     }
 }
 

@@ -708,4 +708,49 @@ fn hybrid_cpuid_topology_x2apic_madt_and_srat_contracts() {
     assert_eq!(parsed_srat.cpu_count, 1);
     assert_eq!(parsed_srat.cpus[0].hw_apic_id, 0x104);
     assert_eq!(parsed_srat.cpus[0].proximity_domain, 1);
+
+    // 5. PerClusterFramePool (4 KiB pre-zeroed + 2 MiB order-9 hugepage magazine + E-core scrubbing).
+    use os_arch_x86_64::mm::{BuddyFrameAllocator, PerClusterFramePool};
+    let Ok(mut buddy) = BuddyFrameAllocator::new_zone(0x20_0000, 512) else {
+        std::process::exit(101);
+    };
+    let Ok(mut cpool) = PerClusterFramePool::<16, 4>::new(0, 0) else {
+        std::process::exit(101);
+    };
+    // 2 MiB huge-page alloc + magazine cache round-trip
+    let Ok(huge) = cpool.alloc_2m(&mut buddy) else {
+        std::process::exit(101);
+    };
+    assert_eq!(huge, FrameId(0x20_0000));
+    assert_eq!(cpool.free_2m(huge, &mut buddy), Ok(()));
+    assert_eq!(cpool.huge_2m_count(), 1);
+    assert_eq!(cpool.alloc_2m(&mut buddy), Ok(FrameId(0x20_0000)));
+    assert_eq!(cpool.free_2m(huge, &mut buddy), Ok(()));
+    assert!(cpool.drain_all(&mut buddy).is_ok());
+    assert_eq!(buddy.free_pages(), 512);
+
+    // 4 KiB dirty frame scrub restricted strictly to Efficiency / LowPowerEfficiency cores.
+    let mut zeros = 0usize;
+    let Ok((f4k, prezeroed)) = cpool.alloc_4k_clean(&mut buddy, |_| {
+        zeros += 1;
+        Ok(())
+    }) else {
+        std::process::exit(101);
+    };
+    assert!(!prezeroed && zeros == 1);
+    assert_eq!(cpool.free_4k_dirty(f4k, &mut buddy), Ok(()));
+    assert_eq!(
+        cpool.scrub_on_efficiency_core(CpuCoreClass::Performance, true, 4, |_| Ok(())),
+        Err(KernelErrorCode::PermissionDenied)
+    );
+    let Ok(item) = cpool.scrub_on_efficiency_core(CpuCoreClass::Efficiency, true, 4, |_| {
+        zeros += 1;
+        Ok(())
+    }) else {
+        std::process::exit(101);
+    };
+    assert_eq!(item.pages_scrubbed, 1);
+    assert_eq!(cpool.clean_4k_count(), 1);
+    assert!(cpool.drain_all(&mut buddy).is_ok());
+    assert_eq!(buddy.free_pages(), 512);
 }

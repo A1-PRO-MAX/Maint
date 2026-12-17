@@ -3,13 +3,15 @@
 
 use os_abi::arch_port::IommuDomainId;
 use os_abi::codec::crc32c_abi;
-use os_abi::constants::{RING0_ABI_VERSION, RING0_FAULT_MAGIC};
+use os_abi::constants::{RING0_ABI_VERSION, RING0_FAULT_MAGIC, RING0_SERVICE_CHANNEL_MAGIC};
 use os_abi::error::KernelErrorCode;
 use os_abi::ipc::FaultFrameV2;
+use os_abi::service_channel::{ServiceChannelDescV2, ServiceStateV2};
+use os_abi::thread_abi::TaskPlacementClass;
+use os_svc_bus::ServiceSupervisor;
 use os_svc_storage::{
     DriverBlockIoReq, DriverDomainKind, IsolatedDriverDomain, OutboxState, PutObjectReq,
-    S0SuperblockV2, ServiceLifecycleState, StorageEngine, StoragePurposeCap, StoragePurposeKind,
-    SupervisorTable,
+    S0SuperblockV2, StorageEngine, StoragePurposeCap, StoragePurposeKind,
 };
 
 fn make_fault(code: u16) -> FaultFrameV2 {
@@ -33,18 +35,42 @@ fn make_fault(code: u16) -> FaultFrameV2 {
 
 #[test]
 fn supervisor_el_jefe_gen_bump_and_crash_loop_quarantine() {
-    let mut sup: SupervisorTable<8> = SupervisorTable::new();
+    let mut sup: ServiceSupervisor<8> = ServiceSupervisor::new();
     let Ok(r1) = sup.register_service(10, 100) else {
         std::process::exit(101);
     };
-    assert_eq!(r1.generation, 1);
+    assert_eq!(r1.restart_generation, 1);
     assert!(sup.is_live(10, 1));
+
+    let chan = ServiceChannelDescV2 {
+        magic: RING0_SERVICE_CHANNEL_MAGIC,
+        abi_version: RING0_ABI_VERSION,
+        flags: 0,
+        service_id: 10,
+        domain_id: 100,
+        generation: 1,
+        endpoint_gen: 1,
+        preauth_lane_gen: 1,
+        sq_shm_region_id: 1,
+        cq_shm_region_id: 2,
+        endpoint_slot: 1,
+        preauth_lane_id: 0,
+        fixed_buf_base_slot: 0,
+        fixed_buf_count: 2,
+        placement_class: TaskPlacementClass::BackgroundMaintenance as u8,
+        state: ServiceStateV2::Running as u8,
+        reserved0: 0,
+        reserved1: [0; 3],
+        crc32c: 0,
+    }
+    .seal();
+    assert_eq!(sup.bind_channel(r1.handle, chan), Ok(()));
 
     let fault = make_fault(14);
     let Ok(r2) = sup.handle_fault(10, &fault) else {
         std::process::exit(101);
     };
-    assert_eq!(r2.generation, 2);
+    assert_eq!(r2.restart_generation, 2);
     assert!(!sup.is_live(10, 1));
     assert!(sup.is_live(10, 2));
     assert_eq!(sup.revocation_epoch(), 2);
@@ -53,8 +79,8 @@ fn supervisor_el_jefe_gen_bump_and_crash_loop_quarantine() {
     let Ok(r4) = sup.handle_fault(10, &fault) else {
         std::process::exit(101);
     };
-    assert_eq!(r4.state, ServiceLifecycleState::Quarantined);
-    assert!(!sup.is_live(10, r4.generation));
+    assert_eq!(r4.state, ServiceStateV2::Quarantined);
+    assert!(!sup.is_live(10, r4.restart_generation));
 }
 
 #[test]

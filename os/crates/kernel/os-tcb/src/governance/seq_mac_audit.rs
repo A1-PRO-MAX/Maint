@@ -9,22 +9,21 @@ use os_abi::audit::{siphash_derive_keys, siphash24_128_words10};
 use os_abi::crypto::ct_eq;
 use os_abi::error::KernelErrorCode;
 
-/// Bounded Ring 0 audit ring keyed by boot CSPRNG (`key` redacted in `Debug`).
+/// Bounded Ring 0 audit ring keyed by derived SipHash subkeys (raw key dropped after KDF).
 #[derive(Clone)]
 pub struct SeqMacAuditRing<const N: usize> {
     entries: [MacAuditEntry; N],
-    head: usize,
-    len: usize,
-    unsealed: usize,
-    reserved_urgent: usize,
     boot_generation: u64,
-    stream_id: u32,
     next_seq: u64,
-    prev_mac: [u8; 16],
-    window_anchor_prev_mac: [u8; 16],
-    key: [u8; 32],
     key_k0: u64,
     key_k1: u64,
+    prev_mac: [u8; 16],
+    window_anchor_prev_mac: [u8; 16],
+    stream_id: u32,
+    head: u32,
+    len: u32,
+    unsealed: u32,
+    reserved_urgent: u32,
 }
 
 impl<const N: usize> fmt::Debug for SeqMacAuditRing<N> {
@@ -81,7 +80,7 @@ impl<const N: usize> SeqMacAuditRing<N> {
             head: 0,
             len: 0,
             unsealed: 0,
-            reserved_urgent: clamped_reserved,
+            reserved_urgent: clamped_reserved as u32,
             boot_generation: if boot_generation == 0 {
                 1
             } else {
@@ -91,7 +90,6 @@ impl<const N: usize> SeqMacAuditRing<N> {
             next_seq: 1,
             prev_mac: [0u8; 16],
             window_anchor_prev_mac: [0u8; 16],
-            key,
             key_k0,
             key_k1,
         }
@@ -107,15 +105,15 @@ impl<const N: usize> SeqMacAuditRing<N> {
     }
     #[must_use]
     pub const fn reserved_urgent_slots(&self) -> usize {
-        self.reserved_urgent
+        self.reserved_urgent as usize
     }
     #[must_use]
     pub const fn len(&self) -> usize {
-        self.len
+        self.len as usize
     }
     #[must_use]
     pub const fn unsealed_len(&self) -> usize {
-        self.unsealed
+        self.unsealed as usize
     }
     #[must_use]
     pub const fn is_empty(&self) -> bool {
@@ -138,13 +136,13 @@ impl<const N: usize> SeqMacAuditRing<N> {
     /// for revocation/rescue events) and `next_seq` will not overflow.
     #[must_use]
     pub const fn can_append(&self) -> bool {
-        N > 0 && (self.unsealed + self.reserved_urgent) < N && self.next_seq != u64::MAX
+        N > 0 && ((self.unsealed + self.reserved_urgent) as usize) < N && self.next_seq != u64::MAX
     }
 
     /// True iff at least one slot remains including the urgent revocation/rescue tail reserve.
     #[must_use]
     pub const fn can_append_urgent(&self) -> bool {
-        N > 0 && self.unsealed < N && self.next_seq != u64::MAX
+        N > 0 && (self.unsealed as usize) < N && self.next_seq != u64::MAX
     }
 
     #[inline(always)]
@@ -247,11 +245,11 @@ impl<const N: usize> SeqMacAuditRing<N> {
         };
         let mac = self.compute_mac(&entry);
         entry.mac = mac;
-        let slot = Self::wrap_idx(self.head + self.len);
+        let slot = Self::wrap_idx((self.head as usize) + (self.len as usize));
         self.entries[slot] = entry;
-        if self.len == N {
-            self.head = Self::wrap_idx(self.head + 1);
-            self.window_anchor_prev_mac = self.entries[self.head].prev_mac;
+        if (self.len as usize) == N {
+            self.head = Self::wrap_idx((self.head as usize) + 1) as u32;
+            self.window_anchor_prev_mac = self.entries[self.head as usize].prev_mac;
         } else {
             self.len += 1;
         }
@@ -268,11 +266,11 @@ impl<const N: usize> SeqMacAuditRing<N> {
         if self.unsealed == 0 || out.is_empty() || N == 0 {
             return None;
         }
-        let take = out.len().min(self.unsealed);
-        let start_offset = self.len.saturating_sub(self.unsealed);
+        let take = out.len().min(self.unsealed as usize);
+        let start_offset = (self.len as usize).saturating_sub(self.unsealed as usize);
         let mut idx = 0usize;
         while idx < take {
-            out[idx] = self.entries[Self::wrap_idx(self.head + start_offset + idx)];
+            out[idx] = self.entries[Self::wrap_idx((self.head as usize) + start_offset + idx)];
             idx += 1;
         }
         let first_seq = out[0].seq;
@@ -288,7 +286,7 @@ impl<const N: usize> SeqMacAuditRing<N> {
             anchor_prev_mac,
             batch_mac: [0u8; 16],
         };
-        lease.batch_mac = lease.compute_mac(&self.key, &out[take - 1].mac);
+        lease.batch_mac = lease.compute_mac_keyed(self.key_k0, self.key_k1, &out[take - 1].mac);
         Some(lease)
     }
 
@@ -309,7 +307,8 @@ impl<const N: usize> SeqMacAuditRing<N> {
         {
             return false;
         }
-        let expected_mac = lease.compute_mac(&self.key, &entries[entries.len() - 1].mac);
+        let expected_mac =
+            lease.compute_mac_keyed(self.key_k0, self.key_k1, &entries[entries.len() - 1].mac);
         if !ct_eq(&expected_mac, &lease.batch_mac) {
             return false;
         }
@@ -358,24 +357,24 @@ impl<const N: usize> SeqMacAuditRing<N> {
         }
         let acked = usize::try_from(last_seq_inclusive - oldest_unacked_seq + 1)
             .map_err(|_| KernelErrorCode::InvalidRequest)?;
-        if acked > self.unsealed {
+        if acked > (self.unsealed as usize) {
             return Err(KernelErrorCode::InvalidRequest);
         }
-        self.unsealed -= acked;
+        self.unsealed -= acked as u32;
         Ok(acked)
     }
 
     #[must_use]
     pub fn get(&self, index: usize) -> Option<&MacAuditEntry> {
-        if index >= self.len || N == 0 {
+        if index >= (self.len as usize) || N == 0 {
             return None;
         }
-        Some(&self.entries[Self::wrap_idx(self.head + index)])
+        Some(&self.entries[Self::wrap_idx((self.head as usize) + index)])
     }
 
     /// Snapshot the retained window in chronological order (`oldest -> newest`).
     pub fn snapshot_window(&self, out: &mut [MacAuditEntry]) -> usize {
-        let count = self.len.min(out.len());
+        let count = (self.len as usize).min(out.len());
         let mut idx = 0usize;
         while idx < count {
             if let Some(entry) = self.get(idx) {
@@ -429,7 +428,7 @@ impl<const N: usize> SeqMacAuditRing<N> {
     pub fn verify_chain(&self) -> bool {
         let mut window = [MacAuditEntry::default(); N];
         let count = self.snapshot_window(&mut window);
-        if count != self.len {
+        if count != (self.len as usize) {
             return false;
         }
         self.verify_window(

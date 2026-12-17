@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 #![doc(hidden)]
 
+pub mod batch_pump;
 pub mod bus_frame;
 pub mod cspace;
 pub mod dispatch_fastpath;
