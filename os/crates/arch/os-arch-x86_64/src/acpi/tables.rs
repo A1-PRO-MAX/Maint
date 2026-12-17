@@ -1,4 +1,4 @@
-//! Static zero-alloc ACPI `MADT`, `MCFG`, and `DMAR` table parsers (zero unsafe).
+//! Static zero-alloc ACPI `MADT` (incl. x2APIC Type 9), `MCFG`, `DMAR`, and `SRAT` table parsers (zero unsafe).
 
 use os_abi::boot_handoff::validate_acpi_sdt_table;
 use os_abi::codec::{read_u16_le, read_u32_le, read_u64_le};
@@ -6,14 +6,15 @@ use os_abi::error::KernelErrorCode;
 
 const ACPI_SDT_HEADER_BYTES: usize = 36;
 
-/// Parsed ACPI `APIC` (MADT) interrupt controller topology.
+/// Parsed ACPI `APIC` (MADT) interrupt controller topology (supports both xAPIC Type 0 and x2APIC Type 9).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MadtInfo {
     pub lapic_phys_base: u64,
     pub ioapic_phys_base: Option<u64>,
     pub ioapic_gsi_base: u32,
-    pub lapic_ids: [u8; 32],
+    pub lapic_ids: [u32; 64],
     pub lapic_count: usize,
+    pub x2apic_present: bool,
 }
 
 /// Parse an ACPI `MADT` (`"APIC"`) table after strict SDT checksum & signature verification.
@@ -26,8 +27,9 @@ pub fn parse_madt(raw: &[u8]) -> Result<MadtInfo, KernelErrorCode> {
         lapic_phys_base: u64::from(read_u32_le(raw, ACPI_SDT_HEADER_BYTES)),
         ioapic_phys_base: None,
         ioapic_gsi_base: 0,
-        lapic_ids: [0; 32],
+        lapic_ids: [0; 64],
         lapic_count: 0,
+        x2apic_present: false,
     };
     let mut off = ACPI_SDT_HEADER_BYTES + 8;
     while off + 2 <= raw.len() {
@@ -38,7 +40,7 @@ pub fn parse_madt(raw: &[u8]) -> Result<MadtInfo, KernelErrorCode> {
         }
         match rec_type {
             0 if rec_len >= 8 => {
-                let apic_id = raw[off + 3];
+                let apic_id = u32::from(raw[off + 3]);
                 let flags = read_u32_le(raw, off + 4);
                 if (flags & 1) != 0 && info.lapic_count < info.lapic_ids.len() {
                     info.lapic_ids[info.lapic_count] = apic_id;
@@ -51,6 +53,15 @@ pub fn parse_madt(raw: &[u8]) -> Result<MadtInfo, KernelErrorCode> {
             }
             5 if rec_len >= 12 => {
                 info.lapic_phys_base = read_u64_le(raw, off + 4);
+            }
+            9 if rec_len >= 16 => {
+                let x2apic_id = read_u32_le(raw, off + 4);
+                let flags = read_u32_le(raw, off + 8);
+                if (flags & 1) != 0 && info.lapic_count < info.lapic_ids.len() {
+                    info.lapic_ids[info.lapic_count] = x2apic_id;
+                    info.lapic_count += 1;
+                    info.x2apic_present = true;
+                }
             }
             _ => {}
         }
@@ -144,6 +155,102 @@ pub fn parse_dmar(raw: &[u8]) -> Result<DmarInfo, KernelErrorCode> {
             info.unit_count += 1;
         }
         off += remapping_len;
+    }
+    Ok(info)
+}
+
+/// CPU-to-NUMA proximity domain entry parsed from ACPI `SRAT` (Type 0 LAPIC or Type 2 x2APIC).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SratCpuAffinity {
+    pub hw_apic_id: u32,
+    pub proximity_domain: u32,
+}
+
+/// Physical RAM range-to-NUMA proximity domain entry parsed from ACPI `SRAT` (Type 1 Memory).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SratMemAffinity {
+    pub base_phys: u64,
+    pub len_bytes: u64,
+    pub proximity_domain: u32,
+}
+
+/// Bounded zero-alloc ACPI `SRAT` NUMA topology summary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SratInfo {
+    pub cpus: [SratCpuAffinity; 64],
+    pub cpu_count: usize,
+    pub mem_ranges: [SratMemAffinity; 16],
+    pub mem_count: usize,
+}
+
+/// Parse ACPI `SRAT` (`"SRAT"`) NUMA CPU/Memory proximity domains after SDT checksum verification.
+pub fn parse_srat(raw: &[u8]) -> Result<SratInfo, KernelErrorCode> {
+    validate_acpi_sdt_table(raw, b"SRAT")?;
+    // ACPI SRAT header: 36 B SDT + 12 B reserved = 48 B.
+    if raw.len() < ACPI_SDT_HEADER_BYTES + 12 {
+        return Err(KernelErrorCode::InvalidLength);
+    }
+    let mut info = SratInfo {
+        cpus: [SratCpuAffinity::default(); 64],
+        cpu_count: 0,
+        mem_ranges: [SratMemAffinity::default(); 16],
+        mem_count: 0,
+    };
+    let mut off = ACPI_SDT_HEADER_BYTES + 12;
+    while off + 2 <= raw.len() {
+        let rec_type = raw[off];
+        let rec_len = usize::from(raw[off + 1]);
+        if rec_len < 2 || off + rec_len > raw.len() {
+            return Err(KernelErrorCode::InvalidLength);
+        }
+        match rec_type {
+            // Type 0: Processor Local APIC/SAPIC Affinity (len 16)
+            0 if rec_len >= 16 => {
+                let flags = read_u32_le(raw, off + 4);
+                if (flags & 1) != 0 && info.cpu_count < info.cpus.len() {
+                    let dom = u32::from(raw[off + 2])
+                        | (u32::from(raw[off + 9]) << 8)
+                        | (u32::from(raw[off + 10]) << 16)
+                        | (u32::from(raw[off + 11]) << 24);
+                    info.cpus[info.cpu_count] = SratCpuAffinity {
+                        hw_apic_id: u32::from(raw[off + 3]),
+                        proximity_domain: dom,
+                    };
+                    info.cpu_count += 1;
+                }
+            }
+            // Type 1: Memory Affinity (len 40)
+            1 if rec_len >= 40 => {
+                let flags = read_u32_le(raw, off + 28);
+                if (flags & 1) != 0 && info.mem_count < info.mem_ranges.len() {
+                    let dom = read_u32_le(raw, off + 2);
+                    let base = read_u64_le(raw, off + 8);
+                    let len = read_u64_le(raw, off + 16);
+                    if len == 0 {
+                        return Err(KernelErrorCode::InvalidField);
+                    }
+                    info.mem_ranges[info.mem_count] = SratMemAffinity {
+                        base_phys: base,
+                        len_bytes: len,
+                        proximity_domain: dom,
+                    };
+                    info.mem_count += 1;
+                }
+            }
+            // Type 2: Processor Local x2APIC Affinity (len 24)
+            2 if rec_len >= 24 => {
+                let flags = read_u32_le(raw, off + 12);
+                if (flags & 1) != 0 && info.cpu_count < info.cpus.len() {
+                    info.cpus[info.cpu_count] = SratCpuAffinity {
+                        hw_apic_id: read_u32_le(raw, off + 8),
+                        proximity_domain: read_u32_le(raw, off + 4),
+                    };
+                    info.cpu_count += 1;
+                }
+            }
+            _ => {}
+        }
+        off += rec_len;
     }
     Ok(info)
 }

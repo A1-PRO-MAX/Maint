@@ -1,44 +1,55 @@
 //! One-shot cached x86_64 `CPUID` feature discovery (`#![no_std]`, ZERO `unsafe`).
 //!
-//! Queries `CPUID` leaves `0`, `1`, `7.0`, `0xD.1`, and `0x8000_0007` at most once and caches
-//! the packed bitmask in an `AtomicU32` so hot paths (`crc32c_gpr`, `rdrand64`, `invpcid`,
-//! `sha256_accel`) never serialize the CPU pipeline with repeated `cpuid` instructions.
+//! Queries `CPUID` leaves `0`, `1`, `6`, `7.0`, `0xD.1`, and `0x8000_0007` at most once and caches
+//! the packed 64-bit capability mask in an `AtomicU64` so hot paths (`crc32c_gpr`, `rdrand64`,
+//! `invpcid`, `sha256_accel`, `rdpid`, `clwb`, hybrid topology) never serialize the CPU pipeline.
 
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{AtomicU64, Ordering};
 
-const FLAG_INITIALIZED: u32 = 1 << 31;
+const FLAG_INITIALIZED: u64 = 1u64 << 63;
 
-/// Hardware capability bitmask detected via `CPUID`.
+/// 64-bit hardware capability bitmask detected via `CPUID` (0 `unsafe`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CpuFeatures(u32);
+pub struct CpuFeatures(u64);
 
 impl CpuFeatures {
-    pub const SSE42_CRC32C: u32 = 1 << 0;
-    pub const PCID: u32 = 1 << 1;
-    pub const INVPCID: u32 = 1 << 2;
-    pub const RDRAND: u32 = 1 << 3;
-    pub const RDSEED: u32 = 1 << 4;
-    pub const SHANI: u32 = 1 << 5;
-    pub const XSAVE: u32 = 1 << 6;
-    pub const XSAVEOPT: u32 = 1 << 7;
-    pub const FSGSBASE: u32 = 1 << 8;
-    pub const SMEP: u32 = 1 << 9;
-    pub const SMAP: u32 = 1 << 10;
-    pub const INVARIANT_TSC: u32 = 1 << 11;
-    pub const PCLMULQDQ: u32 = 1 << 12;
-    pub const AVX2: u32 = 1 << 13;
-    pub const WAITPKG: u32 = 1 << 14;
-    pub const SSE41: u32 = 1 << 15;
+    pub const SSE42_CRC32C: u64 = 1 << 0;
+    pub const PCID: u64 = 1 << 1;
+    pub const INVPCID: u64 = 1 << 2;
+    pub const RDRAND: u64 = 1 << 3;
+    pub const RDSEED: u64 = 1 << 4;
+    pub const SHANI: u64 = 1 << 5;
+    pub const XSAVE: u64 = 1 << 6;
+    pub const XSAVEOPT: u64 = 1 << 7;
+    pub const FSGSBASE: u64 = 1 << 8;
+    pub const SMEP: u64 = 1 << 9;
+    pub const SMAP: u64 = 1 << 10;
+    pub const INVARIANT_TSC: u64 = 1 << 11;
+    pub const PCLMULQDQ: u64 = 1 << 12;
+    pub const AVX2: u64 = 1 << 13;
+    pub const WAITPKG: u64 = 1 << 14;
+    pub const SSE41: u64 = 1 << 15;
+    pub const BMI1: u64 = 1 << 16;
+    pub const BMI2: u64 = 1 << 17;
+    pub const POPCNT: u64 = 1 << 18;
+    pub const MOVBE: u64 = 1 << 19;
+    pub const CLFLUSHOPT: u64 = 1 << 20;
+    pub const CLWB: u64 = 1 << 21;
+    pub const RDPID: u64 = 1 << 22;
+    pub const HYBRID: u64 = 1 << 23;
+    pub const HFI: u64 = 1 << 24;
+    pub const ITD: u64 = 1 << 25;
+    pub const XSAVEC: u64 = 1 << 26;
 
     /// Construct from raw capability bits (deterministic helper for tests / bare-metal handoff).
     #[must_use]
-    pub const fn from_bits(bits: u32) -> Self {
+    pub const fn from_bits(bits: u64) -> Self {
         Self(bits & !FLAG_INITIALIZED)
     }
 
     /// Raw capability bitmask (excluding internal init sentinel).
     #[must_use]
-    pub const fn bits(self) -> u32 {
+    pub const fn bits(self) -> u64 {
         self.0 & !FLAG_INITIALIZED
     }
 
@@ -46,7 +57,7 @@ impl CpuFeatures {
     #[inline]
     #[must_use]
     pub fn detect() -> Self {
-        static CACHED: AtomicU32 = AtomicU32::new(0);
+        static CACHED: AtomicU64 = AtomicU64::new(0);
         let raw = CACHED.load(Ordering::Relaxed);
         if (raw & FLAG_INITIALIZED) != 0 {
             return Self(raw & !FLAG_INITIALIZED);
@@ -60,7 +71,7 @@ impl CpuFeatures {
     fn detect_uncached() -> Self {
         #[cfg(all(target_arch = "x86_64", not(miri)))]
         {
-            let mut bits = 0u32;
+            let mut bits = 0u64;
             let leaf0 = core::arch::x86_64::__cpuid(0);
             let max_leaf = leaf0.eax;
             let mut osxsave = false;
@@ -69,14 +80,20 @@ impl CpuFeatures {
                 if (leaf1.ecx & (1 << 1)) != 0 {
                     bits |= Self::PCLMULQDQ;
                 }
+                if (leaf1.ecx & (1 << 17)) != 0 {
+                    bits |= Self::PCID;
+                }
                 if (leaf1.ecx & (1 << 19)) != 0 {
                     bits |= Self::SSE41;
                 }
                 if (leaf1.ecx & (1 << 20)) != 0 {
                     bits |= Self::SSE42_CRC32C;
                 }
-                if (leaf1.ecx & (1 << 17)) != 0 {
-                    bits |= Self::PCID;
+                if (leaf1.ecx & (1 << 22)) != 0 {
+                    bits |= Self::MOVBE;
+                }
+                if (leaf1.ecx & (1 << 23)) != 0 {
+                    bits |= Self::POPCNT;
                 }
                 if (leaf1.ecx & (1 << 26)) != 0 {
                     bits |= Self::XSAVE;
@@ -86,16 +103,31 @@ impl CpuFeatures {
                     bits |= Self::RDRAND;
                 }
             }
+            if max_leaf >= 6 {
+                let leaf6 = core::arch::x86_64::__cpuid(6);
+                if (leaf6.eax & (1 << 19)) != 0 {
+                    bits |= Self::HFI;
+                }
+                if (leaf6.eax & (1 << 23)) != 0 {
+                    bits |= Self::ITD;
+                }
+            }
             if max_leaf >= 7 {
                 let leaf7 = core::arch::x86_64::__cpuid_count(7, 0);
                 if (leaf7.ebx & (1 << 0)) != 0 {
                     bits |= Self::FSGSBASE;
+                }
+                if (leaf7.ebx & (1 << 3)) != 0 {
+                    bits |= Self::BMI1;
                 }
                 if osxsave && (leaf7.ebx & (1 << 5)) != 0 {
                     bits |= Self::AVX2;
                 }
                 if (leaf7.ebx & (1 << 7)) != 0 {
                     bits |= Self::SMEP;
+                }
+                if (leaf7.ebx & (1 << 8)) != 0 {
+                    bits |= Self::BMI2;
                 }
                 if (leaf7.ebx & (1 << 10)) != 0 {
                     bits |= Self::INVPCID;
@@ -106,17 +138,32 @@ impl CpuFeatures {
                 if (leaf7.ebx & (1 << 20)) != 0 {
                     bits |= Self::SMAP;
                 }
+                if (leaf7.ebx & (1 << 23)) != 0 {
+                    bits |= Self::CLFLUSHOPT;
+                }
+                if (leaf7.ebx & (1 << 24)) != 0 {
+                    bits |= Self::CLWB;
+                }
                 if (leaf7.ebx & (1 << 29)) != 0 {
                     bits |= Self::SHANI;
                 }
                 if (leaf7.ecx & (1 << 5)) != 0 {
                     bits |= Self::WAITPKG;
                 }
+                if (leaf7.ecx & (1 << 22)) != 0 {
+                    bits |= Self::RDPID;
+                }
+                if (leaf7.edx & (1 << 15)) != 0 {
+                    bits |= Self::HYBRID;
+                }
             }
             if max_leaf >= 0x0D && (bits & Self::XSAVE) != 0 {
                 let leaf_d1 = core::arch::x86_64::__cpuid_count(0x0D, 1);
                 if (leaf_d1.eax & (1 << 0)) != 0 {
                     bits |= Self::XSAVEOPT;
+                }
+                if (leaf_d1.eax & (1 << 1)) != 0 {
+                    bits |= Self::XSAVEC;
                 }
             }
             let max_ext = core::arch::x86_64::__cpuid(0x8000_0000).eax;
@@ -178,6 +225,12 @@ impl CpuFeatures {
 
     #[inline(always)]
     #[must_use]
+    pub const fn has_xsavec(self) -> bool {
+        (self.0 & Self::XSAVEC) != 0
+    }
+
+    #[inline(always)]
+    #[must_use]
     pub const fn has_fsgsbase(self) -> bool {
         (self.0 & Self::FSGSBASE) != 0
     }
@@ -222,5 +275,65 @@ impl CpuFeatures {
     #[must_use]
     pub const fn has_sse41(self) -> bool {
         (self.0 & Self::SSE41) != 0
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub const fn has_bmi1(self) -> bool {
+        (self.0 & Self::BMI1) != 0
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub const fn has_bmi2(self) -> bool {
+        (self.0 & Self::BMI2) != 0
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub const fn has_popcnt(self) -> bool {
+        (self.0 & Self::POPCNT) != 0
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub const fn has_movbe(self) -> bool {
+        (self.0 & Self::MOVBE) != 0
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub const fn has_clflushopt(self) -> bool {
+        (self.0 & Self::CLFLUSHOPT) != 0
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub const fn has_clwb(self) -> bool {
+        (self.0 & Self::CLWB) != 0
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub const fn has_rdpid(self) -> bool {
+        (self.0 & Self::RDPID) != 0
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub const fn has_hybrid(self) -> bool {
+        (self.0 & Self::HYBRID) != 0
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub const fn has_hfi(self) -> bool {
+        (self.0 & Self::HFI) != 0
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub const fn has_itd(self) -> bool {
+        (self.0 & Self::ITD) != 0
     }
 }

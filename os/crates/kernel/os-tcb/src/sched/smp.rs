@@ -187,10 +187,11 @@ impl<const CPUS: usize> SmpScheduler<CPUS> {
     }
 
     /// Affinity-checked work-stealing: find the busiest online donor with `runnable_count >= 2`
-    /// and steal one cache-cold tail task permitted to execute on `thief_cpu`.
+    /// and steal one cache-cold tail task permitted by `affinity_masks` to execute on `thief_cpu`.
     pub fn try_steal_work<const MAX_TCBS: usize>(
         thief_cpu: u16,
         queues: &mut [PerCpuRunQueue<MAX_TCBS>],
+        affinity_masks: &[u64],
     ) -> Option<(u16, u8, u64, u16)> {
         let thief_idx = usize::from(thief_cpu);
         if thief_idx >= queues.len() || thief_cpu >= 64 {
@@ -210,7 +211,7 @@ impl<const CPUS: usize> SmpScheduler<CPUS> {
             i += 1;
         }
         let donor = best_donor?;
-        queues[donor].steal_tail(thief_cpu)
+        queues[donor].steal_tail(thief_cpu, affinity_masks)
     }
 }
 

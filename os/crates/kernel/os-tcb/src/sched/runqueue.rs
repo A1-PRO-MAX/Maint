@@ -2,7 +2,8 @@
 //! and ordered MCS `RefillQueue` driven strictly by the `ActiveOnly` monotonic clock.
 //!
 //! Hot links (`links: [u32; MAX_TCBS]` packing `(prev << 16) | next`) and `prio_queued: [u8; MAX_TCBS]`
-//! are split from cold `sc_indices` and `affinity_masks` so `pick_next()` never touches cold lines.
+//! live in compact cache-aligned arrays (`<= 768 B` for 64 TCBs) while affinity masks reside in
+//! `ThreadArena` / `ColdTcbMeta` to eliminate 512 B/CPU duplication.
 
 use os_abi::arch_port::{ArchPort, MonotonicClockKind};
 use os_abi::error::KernelErrorCode;
@@ -47,14 +48,13 @@ pub struct PerCpuRunQueue<const MAX_TCBS: usize = 64> {
     // Hot SoA intrusive links & state (never pulls cold affinity_masks into L1 on pick_next).
     links: [u32; MAX_TCBS],
     prio_queued: [u8; MAX_TCBS],
-    // Cold metadata used on enqueue, steal, and refill accounting.
+    // Cold metadata used on enqueue, steal, and refill accounting (affinity masks owned by ThreadArena).
     sc_indices: [u16; MAX_TCBS],
-    affinity_masks: [u64; MAX_TCBS],
 }
 
 const _: () = {
     assert!(core::mem::align_of::<PerCpuRunQueue<64>>() == 64);
-    assert!(core::mem::size_of::<PerCpuRunQueue<64>>() <= 1280);
+    assert!(core::mem::size_of::<PerCpuRunQueue<64>>() <= 768);
 };
 
 impl<const MAX_TCBS: usize> PerCpuRunQueue<MAX_TCBS> {
@@ -73,7 +73,6 @@ impl<const MAX_TCBS: usize> PerCpuRunQueue<MAX_TCBS> {
             links: [LINK_EMPTY; MAX_TCBS],
             prio_queued: [0u8; MAX_TCBS],
             sc_indices: [NO_TCB; MAX_TCBS],
-            affinity_masks: [0u64; MAX_TCBS],
         }
     }
 
@@ -140,7 +139,6 @@ impl<const MAX_TCBS: usize> PerCpuRunQueue<MAX_TCBS> {
         self.links[idx] = pack_links(old_tail, NO_TCB);
         self.prio_queued[idx] = PRIO_QUEUED_FLAG | prio;
         self.sc_indices[idx] = sc_idx;
-        self.affinity_masks[idx] = affinity_mask;
         if old_tail == NO_TCB {
             self.heads[p] = tcb_idx;
             self.tails[p] = tcb_idx;
@@ -218,9 +216,23 @@ impl<const MAX_TCBS: usize> PerCpuRunQueue<MAX_TCBS> {
         Ok(())
     }
 
-    /// Steal one cache-cold tail TCB permitted to run on `target_cpu` (work-stealing donor).
+    /// Steal one cache-cold tail TCB permitted by `affinity_masks` to run on `target_cpu`.
     /// Leaves at least one runnable task on the donor (`runnable_count >= 2`) to prevent ping-pong.
-    pub fn steal_tail(&mut self, target_cpu: u16) -> Option<(u16, u8, u64, u16)> {
+    pub fn steal_tail(
+        &mut self,
+        target_cpu: u16,
+        affinity_masks: &[u64],
+    ) -> Option<(u16, u8, u64, u16)> {
+        self.steal_tail_filtered(target_cpu, affinity_masks, |_| true)
+    }
+
+    /// Steal one cache-cold tail TCB satisfying both CPU affinity and caller placement predicate.
+    pub fn steal_tail_filtered(
+        &mut self,
+        target_cpu: u16,
+        affinity_masks: &[u64],
+        allow_tcb: impl Fn(usize) -> bool,
+    ) -> Option<(u16, u8, u64, u16)> {
         if target_cpu >= 64 || target_cpu == self.cpu_id || self.runnable_count < 2 {
             return None;
         }
@@ -234,8 +246,8 @@ impl<const MAX_TCBS: usize> PerCpuRunQueue<MAX_TCBS> {
             while cursor != NO_TCB {
                 let idx = usize::from(cursor);
                 let prev = link_prev(self.links[idx]);
-                if cursor != self.current_tcb && (self.affinity_masks[idx] & target_bit) != 0 {
-                    let affinity = self.affinity_masks[idx];
+                let affinity = affinity_masks.get(idx).copied().unwrap_or(0);
+                if cursor != self.current_tcb && (affinity & target_bit) != 0 && allow_tcb(idx) {
                     let sc_idx = self.sc_indices[idx];
                     if self.remove(cursor).is_ok() {
                         return Some((cursor, prio as u8, affinity, sc_idx));

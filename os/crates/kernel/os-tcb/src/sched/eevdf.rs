@@ -17,7 +17,7 @@ pub use super::dual_band::DualBandScheduler;
 use super::eevdf_types::vtime_diff;
 pub use super::eevdf_types::{
     DualBandPick, EevdfTaskSnapshot, EevdfTaskSpec, EevdfTaskState, MIN_SLICE_TICKS, NICE_LEVELS,
-    NICE_WEIGHT_LUT, NICE_ZERO_IDX, scale_vruntime_delta,
+    NICE_WEIGHT_LUT, NICE_ZERO_IDX, scale_vruntime_delta, scale_vruntime_delta_cap,
 };
 use super::runqueue::NO_TCB;
 
@@ -25,17 +25,17 @@ use super::runqueue::NO_TCB;
 #[repr(C, align(64))]
 #[derive(Debug, Clone)]
 pub struct EevdfRunQueue<const MAX_TCBS: usize = 64> {
-    queued_mask: u64,
-    min_vruntime: u64,
-    total_weight: u64,
-    weighted_vdiff_sum: i64,
-    current_tcb: u16,
+    pub(super) queued_mask: u64,
+    pub(super) min_vruntime: u64,
+    pub(super) total_weight: u64,
+    pub(super) weighted_vdiff_sum: i64,
+    pub(super) current_tcb: u16,
     _pad: [u16; 3],
-    vruntimes: [u64; MAX_TCBS],
-    vdeadlines: [u64; MAX_TCBS],
-    vslices: [u64; MAX_TCBS],
-    slice_ticks: [u32; MAX_TCBS],
-    nice_indices: [u8; MAX_TCBS],
+    pub(super) vruntimes: [u64; MAX_TCBS],
+    pub(super) vdeadlines: [u64; MAX_TCBS],
+    pub(super) vslices: [u64; MAX_TCBS],
+    pub(super) slice_ticks: [u32; MAX_TCBS],
+    pub(super) nice_indices: [u8; MAX_TCBS],
 }
 
 const _: () = {
@@ -154,39 +154,13 @@ impl<const MAX_TCBS: usize> EevdfRunQueue<MAX_TCBS> {
     }
 
     #[inline(always)]
-    fn shift_min_vruntime(&mut self, candidate_min: u64) {
+    pub(super) fn shift_min_vruntime(&mut self, candidate_min: u64) {
         let shift = vtime_diff(candidate_min, self.min_vruntime);
         if shift > 0 {
             self.weighted_vdiff_sum = self
                 .weighted_vdiff_sum
                 .saturating_sub(shift.saturating_mul(self.total_weight as i64));
             self.min_vruntime = candidate_min;
-        }
-    }
-
-    #[cold]
-    fn recompute_min_vruntime_full(&mut self) {
-        let mut has_any = false;
-        let mut new_min = 0u64;
-        if self.current_tcb != NO_TCB {
-            let cur = usize::from(self.current_tcb);
-            if cur < MAX_TCBS {
-                new_min = self.vruntimes[cur];
-                has_any = true;
-            }
-        }
-        let mut scan = self.queued_mask;
-        while scan != 0 {
-            let i = scan.trailing_zeros() as usize;
-            scan &= scan - 1;
-            let vr = self.vruntimes[i];
-            if !has_any || vtime_diff(vr, new_min) < 0 {
-                new_min = vr;
-                has_any = true;
-            }
-        }
-        if has_any {
-            self.shift_min_vruntime(new_min);
         }
     }
 
@@ -251,12 +225,23 @@ impl<const MAX_TCBS: usize> EevdfRunQueue<MAX_TCBS> {
         tcb_idx: u16,
         exec_ticks: u64,
     ) -> Result<u64, KernelErrorCode> {
+        self.charge_execution_on_core(tcb_idx, exec_ticks, 1024)
+    }
+
+    /// Capacity-invariant execution charging for heterogeneous P/E/LP-E cores (`0` div).
+    #[inline]
+    pub fn charge_execution_on_core(
+        &mut self,
+        tcb_idx: u16,
+        exec_ticks: u64,
+        core_cap_1024: u16,
+    ) -> Result<u64, KernelErrorCode> {
         let idx = usize::from(tcb_idx);
         if idx >= MAX_TCBS || exec_ticks == 0 {
             return Err(KernelErrorCode::InvalidField);
         }
         let nice = self.nice_indices[idx];
-        let dv = scale_vruntime_delta(exec_ticks, nice);
+        let dv = scale_vruntime_delta_cap(exec_ticks, nice, core_cap_1024);
         let new_vr = self.vruntimes[idx].wrapping_add(dv);
         let vslice = self.vslices[idx].max(1);
         self.vruntimes[idx] = new_vr;
@@ -273,6 +258,16 @@ impl<const MAX_TCBS: usize> EevdfRunQueue<MAX_TCBS> {
     /// One-step hot path: charge `exec_ticks` to the running task and re-enqueue it (0 div, O(1)).
     #[inline]
     pub fn finish_quantum_and_requeue(&mut self, exec_ticks: u64) -> Result<u64, KernelErrorCode> {
+        self.finish_quantum_on_core(exec_ticks, 1024)
+    }
+
+    /// Capacity-invariant quantum completion and requeue for heterogeneous cores (`0` div, `O(1)`).
+    #[inline]
+    pub fn finish_quantum_on_core(
+        &mut self,
+        exec_ticks: u64,
+        core_cap_1024: u16,
+    ) -> Result<u64, KernelErrorCode> {
         if exec_ticks == 0 || self.current_tcb == NO_TCB {
             return Err(KernelErrorCode::InvalidField);
         }
@@ -282,7 +277,7 @@ impl<const MAX_TCBS: usize> EevdfRunQueue<MAX_TCBS> {
             return Err(KernelErrorCode::InvalidRequest);
         }
         let nice = self.nice_indices[idx];
-        let dv = scale_vruntime_delta(exec_ticks, nice);
+        let dv = scale_vruntime_delta_cap(exec_ticks, nice, core_cap_1024);
         let new_vr = self.vruntimes[idx].wrapping_add(dv);
         let vslice = self.vslices[idx].max(1);
         let w = u64::from(NICE_WEIGHT_LUT[usize::from(nice)]);
@@ -374,22 +369,6 @@ impl<const MAX_TCBS: usize> EevdfRunQueue<MAX_TCBS> {
             self.fallback_earliest_vdl(mask, min_vr)
         };
         Some((picked_idx, picked_vdl, observed_min))
-    }
-
-    #[cold]
-    fn fallback_earliest_vdl(&self, mut scan: u64, min_vr: u64) -> (u16, u64) {
-        let mut best_idx = scan.trailing_zeros() as u16;
-        let mut best_rel = i64::MAX;
-        while scan != 0 {
-            let i = scan.trailing_zeros() as usize;
-            scan &= scan - 1;
-            let vd = vtime_diff(self.vdeadlines[i], min_vr);
-            if vd <= best_rel {
-                best_rel = vd;
-                best_idx = i as u16;
-            }
-        }
-        (best_idx, min_vr.wrapping_add(best_rel as u64))
     }
 
     #[inline(always)]

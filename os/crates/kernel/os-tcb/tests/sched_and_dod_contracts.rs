@@ -438,10 +438,14 @@ fn stage_w4_o1_mcs_runqueue_direct_ipc_and_coalesced_tlb_shootdown() {
     assert_eq!(smp.drain_inbox(1), Ok(0));
 
     let mut rqs = [PerCpuRunQueue::<32>::new(0), PerCpuRunQueue::<32>::new(1)];
-    assert!(rqs[0].enqueue(1, 10, 0b0001, 0).is_ok()); // pinned to CPU 0
-    assert!(rqs[0].enqueue(2, 10, 0b0011, 1).is_ok()); // stealable by CPU 1
-    assert!(rqs[0].enqueue(3, 10, 0b0001, 2).is_ok()); // pinned to CPU 0
-    let stolen = os_tcb::sched::SmpScheduler::<2>::try_steal_work(1, &mut rqs);
+    let mut affinities = [0u64; 32];
+    affinities[1] = 0b0001;
+    affinities[2] = 0b0011;
+    affinities[3] = 0b0001;
+    assert!(rqs[0].enqueue(1, 10, affinities[1], 0).is_ok()); // pinned to CPU 0
+    assert!(rqs[0].enqueue(2, 10, affinities[2], 1).is_ok()); // stealable by CPU 1
+    assert!(rqs[0].enqueue(3, 10, affinities[3], 2).is_ok()); // pinned to CPU 0
+    let stolen = os_tcb::sched::SmpScheduler::<2>::try_steal_work(1, &mut rqs, &affinities);
     assert_eq!(stolen, Some((2, 10, 0b0011, 1)));
     assert_eq!(rqs[0].runnable_count(), 2);
 
@@ -586,4 +590,242 @@ fn dual_band_mcs_and_eevdf_lite_scheduler_contracts() {
     assert_eq!(dual.fair_band.block_current(), Some(20));
     assert_eq!(dual.fair_band.task_state(20), EevdfTaskState::Dormant);
     assert_eq!(dual.pick_next(), None);
+}
+
+#[test]
+fn hybrid_topology_capacity_eevdf_thread_arena_qsbr_and_domain_teardown_contracts() {
+    use os_abi::arch_port::PagePerms;
+    use os_abi::constants::{RING0_PAGE_PERM_READ, RING0_PAGE_PERM_WRITE};
+    use os_abi::thread_abi::{SchedBandV2, TaskPlacementClass, ThreadSpawnDescV2, ThreadStateV2};
+    use os_abi::topology::{
+        CPU_CORE_FLAG_ONLINE, CoreTopologyTable, CpuCoreClass, CpuCoreDescV2,
+        FULL_CORE_CAPACITY_1024,
+    };
+    use os_tcb::mm::{CommitPolicy, MemoryClass, MemoryCommitController};
+    use os_tcb::objects::FixedBufTable;
+    use os_tcb::preauth::PreAuthLaneTable;
+    use os_tcb::sched::{
+        HotTcbState, HybridSmpCoordinator, ProcLifecycleState, ProcSpawnSpec, ProcessArena,
+        SharedEpochTracker, ThreadArena, scale_vruntime_delta_cap, teardown_domain_cascade,
+    };
+
+    // 1. Shrunk PerCpuRunQueue <= 768 B (-40% vs 1,280 B) and HotTcbState == 32 B.
+    assert!(core::mem::size_of::<PerCpuRunQueue<64>>() <= 768);
+    assert_eq!(core::mem::size_of::<HotTcbState>(), 32);
+
+    // 2. Capacity-invariant EEVDF: E-core (cap=512) charges half vruntime of P-core (cap=1024).
+    let dv_p = scale_vruntime_delta_cap(100, NICE_ZERO_IDX, 1024);
+    let dv_e = scale_vruntime_delta_cap(100, NICE_ZERO_IDX, 512);
+    let dv_lpe = scale_vruntime_delta_cap(100, NICE_ZERO_IDX, 256);
+    assert_eq!(dv_p, 100);
+    assert_eq!(dv_e, 50);
+    assert_eq!(dv_lpe, 25);
+
+    // 3. Build heterogeneous 8-CPU topology:
+    //    CPU 0,1 = P-core SMT siblings (LLC 0), CPU 2 = P-core primary (LLC 0),
+    //    CPU 3 = P-core primary (LLC 1), CPU 4,5 = E-cores (LLC 0/1), CPU 6,7 = LP-E (LLC 1).
+    let mut topo: CoreTopologyTable<8> = CoreTopologyTable::new();
+    let specs = [
+        (0u16, CpuCoreClass::Performance, 0u8, 0u8, 1024u16),
+        (1, CpuCoreClass::Performance, 1, 0, 1024),
+        (2, CpuCoreClass::Performance, 0, 0, 1024),
+        (3, CpuCoreClass::Performance, 0, 1, 1024),
+        (4, CpuCoreClass::Efficiency, 0, 0, 576),
+        (5, CpuCoreClass::Efficiency, 0, 1, 576),
+        (6, CpuCoreClass::LowPowerEfficiency, 0, 1, 384),
+        (7, CpuCoreClass::LowPowerEfficiency, 0, 1, 384),
+    ];
+    for (id, cls, smt, llc, cap) in specs {
+        assert!(
+            topo.register_core(CpuCoreDescV2 {
+                logical_id: id,
+                flags: CPU_CORE_FLAG_ONLINE,
+                hw_cpu_id: u32::from(id),
+                core_class: cls as u8,
+                smt_rank: smt,
+                llc_cluster_id: llc,
+                numa_node_id: 0,
+                capacity_1024: cap,
+                efficiency_1024: FULL_CORE_CAPACITY_1024,
+            })
+            .is_ok()
+        );
+    }
+    let coord = HybridSmpCoordinator::new(topo);
+    // Mark CPU 0 busy -> RT pinned preferring CPU 0 picks primary P-core CPU 2 (same LLC, avoids SMT CPU 1!).
+    assert!(coord.set_cpu_idle(0, false).is_ok());
+    assert_eq!(
+        coord.select_target_cpu_hybrid(0, 0xFF, TaskPlacementClass::RtLatencyPinned),
+        Some(2)
+    );
+    // BackgroundMaintenance prefers LP-E (6), then E-core (4), NEVER P-core while E/LP-E allowed!
+    assert_eq!(
+        coord.select_target_cpu_hybrid(0, 0xFF, TaskPlacementClass::BackgroundMaintenance),
+        Some(6)
+    );
+    assert!(coord.set_cpu_idle(6, false).is_ok());
+    assert!(coord.set_cpu_idle(7, false).is_ok());
+    assert_eq!(
+        coord.select_target_cpu_hybrid(0, 0xFF, TaskPlacementClass::BackgroundMaintenance),
+        Some(4)
+    );
+    // Even if all E/LP-E are busy, BackgroundMaintenance stays on least-loaded E/LP-E (never disturbs P-cores!).
+    assert!(coord.set_cpu_idle(4, false).is_ok());
+    assert!(coord.set_cpu_idle(5, false).is_ok());
+    assert!(coord.update_run_load(4, 3).is_ok());
+    assert!(coord.update_run_load(5, 1).is_ok());
+    assert!(coord.update_run_load(6, 5).is_ok());
+    assert!(coord.update_run_load(7, 5).is_ok());
+    assert_eq!(
+        coord.select_target_cpu_hybrid(0, 0xFF, TaskPlacementClass::BackgroundMaintenance),
+        Some(5)
+    );
+
+    // Work-stealing rules: E-core (CPU 4) MUST NOT steal RtLatencyPinned; P-core (CPU 2) rescues E-core (CPU 4)!
+    let mut rqs: [PerCpuRunQueue<16>; 8] = core::array::from_fn(|i| PerCpuRunQueue::new(i as u16));
+    let mut aff = [0xFFu64; 16];
+    let mut classes = [TaskPlacementClass::ThroughputCompute; 16];
+    classes[1] = TaskPlacementClass::RtLatencyPinned;
+    classes[2] = TaskPlacementClass::RtLatencyPinned;
+    assert!(rqs[0].enqueue(1, 20, aff[1], 0).is_ok());
+    assert!(rqs[0].enqueue(2, 20, aff[2], 1).is_ok());
+    assert_eq!(
+        coord.try_steal_work_hybrid(4, &mut rqs, &aff, &classes),
+        None
+    );
+    // Overloaded E-core CPU 4 has 2 throughput tasks -> idle P-core CPU 2 performs Big-Core Rescue!
+    aff[5] = 0xFF;
+    aff[6] = 0xFF;
+    assert!(rqs[4].enqueue(5, 10, aff[5], 2).is_ok());
+    assert!(rqs[4].enqueue(6, 10, aff[6], 3).is_ok());
+    let rescued = coord.try_steal_work_hybrid(2, &mut rqs, &aff, &classes);
+    assert_eq!(rescued.map(|(t, _, _, _)| t), Some(6));
+
+    // 4. ThreadArena + SharedEpochTracker QSBR + zero-ABA retirement.
+    let mut threads: ThreadArena<16> = ThreadArena::new();
+    let qsbr = SharedEpochTracker::new();
+    let desc = ThreadSpawnDescV2 {
+        entry_rip: 0x40_1000,
+        stack_top: 0x7FFF_0000,
+        tls_fs_base: 0x8000_0000,
+        affinity_mask: 0xFF,
+        ipc_buffer_vaddr: 0x1000_0000,
+        owner_gen: 1,
+        slice_ticks: 4,
+        owner_pid: 0,
+        home_sc_idx: 0,
+        prio: 20,
+        nice_idx: NICE_ZERO_IDX,
+        placement_class: TaskPlacementClass::InteractiveForeground as u8,
+        sched_band: SchedBandV2::FairEevdf as u8,
+        home_cpu: 0,
+        flags: 0,
+        reserved0: 0,
+        reserved1: 0,
+    };
+    let Ok(th) = threads.spawn(&desc) else {
+        std::process::exit(101);
+    };
+    // Ready -> Running -> BlockedIpc allowed; Ready -> Zombie forbidden directly!
+    assert_eq!(
+        threads.transition(th, ThreadStateV2::Zombie),
+        Err(KernelErrorCode::InvalidRequest)
+    );
+    assert!(threads.transition(th, ThreadStateV2::Running).is_ok());
+    assert!(threads.transition(th, ThreadStateV2::BlockedIpc).is_ok());
+
+    let retire_ep = qsbr.advance_global_epoch(); // epoch 2
+    assert!(threads.begin_drain(th, retire_ep, 0).is_ok());
+    assert!(qsbr.enter_quiescent(0).is_ok());
+    // CPU 1 still at epoch 0 -> min_active_epoch == 0 < 2 -> MUST NOT reap yet!
+    assert_eq!(threads.reap_ready(qsbr.min_active_epoch(0b11)), 0);
+    assert_eq!(threads.live_count(), 1);
+    assert!(qsbr.enter_quiescent(1).is_ok());
+    // Now both online CPUs passed quiescent state >= 2 -> safe to reap!
+    assert_eq!(threads.reap_ready(qsbr.min_active_epoch(0b11)), 1);
+    assert_eq!(threads.live_count(), 0);
+    assert!(threads.hot(th).is_none());
+
+    // Zero-ABA permanent retirement when generation == u32::MAX.
+    assert!(threads.set_generation_for_audit(0, u32::MAX).is_ok());
+    let Ok(th_max) = threads.spawn(&desc) else {
+        std::process::exit(101);
+    };
+    assert_eq!(th_max.slot, 0);
+    assert_eq!(th_max.generation, u32::MAX);
+    assert!(threads.begin_drain(th_max, retire_ep, 0).is_ok());
+    assert_eq!(threads.reap_ready(retire_ep), 1);
+    assert_eq!(threads.retired_count(), 1);
+    let mut other_desc = desc;
+    other_desc.owner_pid = 99;
+    let Ok(th_next) = threads.spawn(&other_desc) else {
+        std::process::exit(101);
+    };
+    assert_ne!(th_next.slot, 0); // retired slot 0 can NEVER be reused!
+
+    // 5. ProcessArena PROCESS_FSM + deterministic teardown_domain_cascade (0 leaks).
+    let mut procs: ProcessArena<8> = ProcessArena::new();
+    let mut preauth: PreAuthLaneTable<8> = PreAuthLaneTable::new();
+    let mut fbufs: FixedBufTable<8> = FixedBufTable::new();
+    let Ok(mut mem) = MemoryCommitController::<8, 16, 8>::new(64, CommitPolicy::StrictNoOvercommit)
+    else {
+        std::process::exit(101);
+    };
+    assert!(mem.register_domain(77, 16, 4, 4).is_ok());
+    let Ok(vma) = mem.reserve_vma(
+        77,
+        0x10_0000,
+        4,
+        MemoryClass::Private,
+        PagePerms(RING0_PAGE_PERM_READ | RING0_PAGE_PERM_WRITE),
+    ) else {
+        std::process::exit(101);
+    };
+    assert!(mem.commit_pages(vma, 4).is_ok());
+
+    let pspec = ProcSpawnSpec {
+        vspace_id: 77,
+        page_table_root_phys: 0x40_0000,
+        domain_id: 77,
+        asid: 7,
+        active_sc_idx: 0,
+        home_cpu: 0,
+        prio: 10,
+        parent: None,
+        cspace_root_cap: 1,
+        ipc_buffer_vaddr: 0x2000_0000,
+        affinity_mask: 0xFF,
+    };
+    let Ok(ph) = procs.spawn(&pspec) else {
+        std::process::exit(101);
+    };
+    let mut tdesc = desc;
+    tdesc.owner_pid = ph.pid;
+    tdesc.owner_gen = ph.generation;
+    assert!(threads.spawn(&tdesc).is_ok());
+    let Ok(report) = teardown_domain_cascade(
+        &mut procs,
+        &mut threads,
+        &mut preauth,
+        &mut fbufs,
+        &mut mem,
+        ph,
+        retire_ep,
+        -9,
+    ) else {
+        std::process::exit(101);
+    };
+    assert_eq!(report.domain_id, 77);
+    assert_eq!(report.threads_draining, 1);
+    assert_eq!(
+        threads.hot(th_next).map(|h| h.state),
+        Some(ThreadStateV2::Ready as u8)
+    );
+    assert_eq!(report.memory_pages_freed, 4);
+    assert_eq!(
+        procs.hot(ph).map(|h| h.state),
+        Some(ProcLifecycleState::Zombie as u8)
+    );
+    assert!(procs.reap(ph).is_ok());
+    assert_eq!(procs.live_count(), 0);
 }

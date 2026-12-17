@@ -5,6 +5,7 @@ pub mod features;
 pub mod gdt_tss;
 pub mod idt;
 pub mod syscall;
+pub mod topology;
 
 pub use fast_hw::{
     adaptive_spin_wait, is_valid_fsgs_base, read_fs_base_hw, read_gs_base_hw, write_fs_base_hw,
@@ -18,4 +19,9 @@ pub use gdt_tss::{
 pub use idt::{IdtEntry64, IdtTable256, fault_vector_to_error_code};
 pub use syscall::{
     IA32_EFER, IA32_FMASK, IA32_KERNEL_GS_BASE, IA32_LSTAR, IA32_STAR, PerCpuArea, SyscallMsrConfig,
+};
+pub use topology::{
+    CPUID_CORE_TYPE_E_CORE, CPUID_CORE_TYPE_LPE_CORE, CPUID_CORE_TYPE_P_CORE, CpuLeafSample,
+    build_hybrid_topology_from_samples, classify_core_type, detect_current_topology_single_cpu,
+    probe_current_cpu_leaf, summarize_hw_topology,
 };

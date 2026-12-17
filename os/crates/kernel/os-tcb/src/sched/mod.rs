@@ -5,20 +5,27 @@ pub mod direct_ipc;
 pub mod dual_band;
 pub mod eevdf;
 pub mod eevdf_types;
+pub mod hybrid_smp;
 pub mod process;
+pub mod qsbr;
 pub mod runqueue;
 pub mod smp;
+pub mod thread_arena;
 pub mod tlb_shootdown;
 
 pub use direct_ipc::{DirectIpcScheduler, IpcTcbMeta, SwitchDecision, TcbSchedState};
 pub use eevdf::{
     DualBandPick, DualBandScheduler, EevdfRunQueue, EevdfTaskSnapshot, EevdfTaskSpec,
     EevdfTaskState, NICE_LEVELS, NICE_WEIGHT_LUT, NICE_ZERO_IDX, scale_vruntime_delta,
+    scale_vruntime_delta_cap,
 };
+pub use hybrid_smp::HybridSmpCoordinator;
 pub use process::{
-    ColdProcMeta, HotProcState, ProcLifecycleState, ProcSpawnSpec, ProcSwitchPlan, ProcessArena,
-    ProcessHandle,
+    ColdProcMeta, DomainTeardownReport, HotProcState, PROC_FLAG_RUNNING, ProcLifecycleState,
+    ProcSpawnSpec, ProcSwitchPlan, ProcessArena, ProcessHandle, teardown_domain_cascade,
 };
+pub use qsbr::SharedEpochTracker;
 pub use runqueue::{MAX_PRIORITY, NO_TCB, PerCpuRunQueue, RefillEntry, RefillQueue};
 pub use smp::{PerCpuWakeupInbox, SmpScheduler};
+pub use thread_arena::{ColdTcbMeta, HotTcbState, ThreadArena};
 pub use tlb_shootdown::{TlbFlushReport, TlbShootdownBatcher, VSpaceActiveMask};

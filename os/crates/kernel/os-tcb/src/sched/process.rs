@@ -1,25 +1,36 @@
 //! Data-Oriented SoA Process Arena (`ProcessArena<64>`, `#![forbid(unsafe_code)]`, arch-neutral).
 //!
-//! Splits hot 32-byte context-switch descriptors (`HotProcState`, 2 entries/cacheline) from
-//! cold lifecycle metadata (`ColdProcMeta`) and manages PID allocation in `O(1)` via a 64-bit
-//! `free_mask` with monotonic per-slot generation counters to prevent ABA reuse.
+//! Backed by `os_abi::GenSlotPool64` (zero-ABA permanent retirement on `u32::MAX`) and
+//! `os_abi::PROCESS_FSM` (`Free -> Active -> Draining -> Zombie -> Reaped -> Free|Retired`),
+//! with hot 32-byte context-switch state (`HotProcState`, 2 entries/cacheline) split from cold
+//! lifecycle metadata (`ColdProcMeta`) and deterministic domain cascade teardown.
 
+use os_abi::bitset_pool::{GenHandle, GenSlotPool64};
 use os_abi::error::KernelErrorCode;
+use os_abi::state_machine::PROCESS_FSM;
+
+use crate::mm::MemoryCommitController;
+use crate::objects::FixedBufTable;
+use crate::preauth::PreAuthLaneTable;
 
 use super::runqueue::MAX_PRIORITY;
+use super::thread_arena::ThreadArena;
 
-/// Page alignment constant (4 KiB, arch-neutral).
 const PAGE_ALIGN_BYTES: u64 = 4096;
 
-/// Lifecycle state stored compactly inside `HotProcState::state`.
+/// Flag inside `HotProcState::flags` marking a process as currently running on a CPU.
+pub const PROC_FLAG_RUNNING: u8 = 1 << 0;
+
+/// Lifecycle state stored inside `HotProcState::state`, aligned 1:1 with `os_abi::PROCESS_FSM`.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProcLifecycleState {
     Free = 0,
-    Ready = 1,
-    Running = 2,
-    Blocked = 3,
-    Zombie = 4,
+    Active = 1,
+    Draining = 2,
+    Zombie = 3,
+    Reaped = 4,
+    Retired = 5,
 }
 
 /// Generation-checked zero-ABA process handle.
@@ -27,6 +38,23 @@ pub enum ProcLifecycleState {
 pub struct ProcessHandle {
     pub pid: u16,
     pub generation: u32,
+}
+
+impl ProcessHandle {
+    #[inline(always)]
+    #[must_use]
+    pub const fn to_gen_handle(self) -> GenHandle {
+        GenHandle::new(self.pid, self.generation)
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub const fn from_gen_handle(h: GenHandle) -> Self {
+        Self {
+            pid: h.slot,
+            generation: h.generation,
+        }
+    }
 }
 
 /// Hot 32-byte process scheduling & address-space header (`2` per 64-byte cache line).
@@ -100,12 +128,21 @@ pub struct ProcSwitchPlan {
     pub same_address_space: bool,
 }
 
-/// Flat zero-heap SoA process table (`1 <= MAX_PROCS <= 64`, `O(1)` spawn/switch/terminate).
+/// Audit summary emitted by [`teardown_domain_cascade`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct DomainTeardownReport {
+    pub domain_id: u32,
+    pub threads_draining: usize,
+    pub preauth_lanes_revoked: usize,
+    pub fixed_bufs_revoked: usize,
+    pub memory_pages_freed: u64,
+}
+
+/// Flat zero-heap SoA process table (`1 <= MAX_PROCS <= 64`, `GenSlotPool64` + `PROCESS_FSM`).
 #[repr(C, align(64))]
 #[derive(Debug, Clone)]
 pub struct ProcessArena<const MAX_PROCS: usize = 64> {
-    free_mask: u64,
-    live_mask: u64,
+    pool: GenSlotPool64<MAX_PROCS>,
     hot: [HotProcState; MAX_PROCS],
     cold: [ColdProcMeta; MAX_PROCS],
 }
@@ -119,17 +156,8 @@ impl<const MAX_PROCS: usize> Default for ProcessArena<MAX_PROCS> {
 impl<const MAX_PROCS: usize> ProcessArena<MAX_PROCS> {
     #[must_use]
     pub const fn new() -> Self {
-        let cap = if MAX_PROCS > 64 { 64 } else { MAX_PROCS };
-        let free_mask = if cap == 64 {
-            u64::MAX
-        } else if cap == 0 {
-            0
-        } else {
-            (1u64 << cap) - 1
-        };
         Self {
-            free_mask,
-            live_mask: 0,
+            pool: GenSlotPool64::new(),
             hot: [const { HotProcState::empty() }; MAX_PROCS],
             cold: [const {
                 ColdProcMeta {
@@ -148,10 +176,16 @@ impl<const MAX_PROCS: usize> ProcessArena<MAX_PROCS> {
     #[inline(always)]
     #[must_use]
     pub const fn live_count(&self) -> usize {
-        self.live_mask.count_ones() as usize
+        self.pool.live_count()
     }
 
-    /// Spawn a process in `O(1)` via `trailing_zeros` without touching heap memory.
+    #[inline(always)]
+    #[must_use]
+    pub const fn retired_mask(&self) -> u64 {
+        self.pool.retired_mask()
+    }
+
+    /// Spawn a process in `O(1)` (`Free -> Active` via `PROCESS_FSM` + `GenSlotPool64`).
     #[inline]
     pub fn spawn(&mut self, spec: &ProcSpawnSpec) -> Result<ProcessHandle, KernelErrorCode> {
         if spec.vspace_id == 0
@@ -164,27 +198,22 @@ impl<const MAX_PROCS: usize> ProcessArena<MAX_PROCS> {
         {
             return Err(KernelErrorCode::InvalidField);
         }
-        if self.free_mask == 0 {
-            return Err(KernelErrorCode::QuotaExceeded);
-        }
-        let idx = self.free_mask.trailing_zeros() as usize;
-        if idx >= MAX_PROCS {
-            return Err(KernelErrorCode::QuotaExceeded);
-        }
-        let bit = 1u64 << idx;
-        self.free_mask &= !bit;
-        self.live_mask |= bit;
-        let slot_gen = self.hot[idx].generation;
+        let gh = self.pool.alloc()?;
+        let idx = usize::from(gh.slot);
+        let active_state = PROCESS_FSM.transition(
+            ProcLifecycleState::Free as u8,
+            ProcLifecycleState::Active as u8,
+        )?;
         self.hot[idx] = HotProcState {
             vspace_id: spec.vspace_id,
             page_table_root_phys: spec.page_table_root_phys,
-            generation: slot_gen,
+            generation: gh.generation,
             domain_id: spec.domain_id,
             asid: spec.asid,
             active_sc_idx: spec.active_sc_idx,
             home_cpu: spec.home_cpu,
             prio: spec.prio,
-            state: ProcLifecycleState::Ready as u8,
+            state: active_state,
             flags: 0,
         };
         let (parent_pid, parent_generation) = match spec.parent {
@@ -200,77 +229,45 @@ impl<const MAX_PROCS: usize> ProcessArena<MAX_PROCS> {
             ipc_buffer_vaddr: spec.ipc_buffer_vaddr,
             affinity_mask: spec.affinity_mask,
         };
-        Ok(ProcessHandle {
-            pid: idx as u16,
-            generation: slot_gen,
-        })
+        Ok(ProcessHandle::from_gen_handle(gh))
     }
 
     #[inline(always)]
     #[must_use]
     pub fn hot(&self, handle: ProcessHandle) -> Option<&HotProcState> {
-        let idx = usize::from(handle.pid);
-        if idx >= MAX_PROCS || idx >= 64 {
-            return None;
-        }
-        if (self.live_mask & (1u64 << idx)) == 0 || self.hot[idx].generation != handle.generation {
-            return None;
-        }
+        let idx = self.pool.resolve(handle.to_gen_handle()).ok()?;
         Some(&self.hot[idx])
     }
 
     #[inline(always)]
     #[must_use]
     pub fn cold(&self, handle: ProcessHandle) -> Option<&ColdProcMeta> {
-        let idx = usize::from(handle.pid);
-        if idx >= MAX_PROCS || idx >= 64 {
-            return None;
-        }
-        if (self.live_mask & (1u64 << idx)) == 0 || self.hot[idx].generation != handle.generation {
-            return None;
-        }
+        let idx = self.pool.resolve(handle.to_gen_handle()).ok()?;
         Some(&self.cold[idx])
     }
 
-    /// Hot-path process switch preparation: touches ONLY the 32-byte `hot` array (never `cold`).
-    /// Detects `same_address_space` so intra-process thread switches skip page-table reloads.
+    /// Hot-path process switch preparation: touches ONLY `pool` + 32 B `hot` array (never `cold`).
     #[inline]
     pub fn prepare_switch(
         &mut self,
         from: Option<ProcessHandle>,
         to: ProcessHandle,
     ) -> Result<ProcSwitchPlan, KernelErrorCode> {
-        let to_idx = usize::from(to.pid);
-        if to_idx >= MAX_PROCS
-            || to_idx >= 64
-            || (self.live_mask & (1u64 << to_idx)) == 0
-            || self.hot[to_idx].generation != to.generation
-        {
-            return Err(KernelErrorCode::InvalidGeneration);
-        }
-        let to_state = self.hot[to_idx].state;
-        if to_state != ProcLifecycleState::Ready as u8
-            && to_state != ProcLifecycleState::Running as u8
-        {
+        let to_idx = self.pool.resolve(to.to_gen_handle())?;
+        if self.hot[to_idx].state != ProcLifecycleState::Active as u8 {
             return Err(KernelErrorCode::InvalidRequest);
         }
         let mut same_address_space = false;
-        if let Some(prev) = from {
-            let f_idx = usize::from(prev.pid);
-            if f_idx < MAX_PROCS
-                && f_idx < 64
-                && (self.live_mask & (1u64 << f_idx)) != 0
-                && self.hot[f_idx].generation == prev.generation
-            {
-                same_address_space = self.hot[f_idx].vspace_id == self.hot[to_idx].vspace_id
-                    && self.hot[f_idx].page_table_root_phys
-                        == self.hot[to_idx].page_table_root_phys;
-                if f_idx != to_idx && self.hot[f_idx].state == ProcLifecycleState::Running as u8 {
-                    self.hot[f_idx].state = ProcLifecycleState::Ready as u8;
-                }
+        if let Some(prev) = from
+            && let Ok(f_idx) = self.pool.resolve(prev.to_gen_handle())
+        {
+            same_address_space = self.hot[f_idx].vspace_id == self.hot[to_idx].vspace_id
+                && self.hot[f_idx].page_table_root_phys == self.hot[to_idx].page_table_root_phys;
+            if f_idx != to_idx {
+                self.hot[f_idx].flags &= !PROC_FLAG_RUNNING;
             }
         }
-        self.hot[to_idx].state = ProcLifecycleState::Running as u8;
+        self.hot[to_idx].flags |= PROC_FLAG_RUNNING;
         let h = &self.hot[to_idx];
         Ok(ProcSwitchPlan {
             to_pid: to.pid,
@@ -281,31 +278,113 @@ impl<const MAX_PROCS: usize> ProcessArena<MAX_PROCS> {
         })
     }
 
-    /// Terminate a process in `O(1)`, incrementing its generation to invalidate stale handles.
+    /// Step 1 of graceful teardown: `Active -> Draining`, returns `domain_id` for resource cascade.
+    pub fn begin_drain(
+        &mut self,
+        handle: ProcessHandle,
+        exit_code: i32,
+    ) -> Result<u32, KernelErrorCode> {
+        let idx = self.pool.resolve(handle.to_gen_handle())?;
+        let next =
+            PROCESS_FSM.transition(self.hot[idx].state, ProcLifecycleState::Draining as u8)?;
+        self.hot[idx].state = next;
+        self.hot[idx].flags &= !PROC_FLAG_RUNNING;
+        self.cold[idx].exit_code = exit_code;
+        Ok(self.hot[idx].domain_id)
+    }
+
+    /// Step 2 of graceful teardown: `Draining -> Zombie` once all child threads are draining/reaped.
+    pub fn mark_zombie(&mut self, handle: ProcessHandle) -> Result<(), KernelErrorCode> {
+        let idx = self.pool.resolve(handle.to_gen_handle())?;
+        let next = PROCESS_FSM.transition(self.hot[idx].state, ProcLifecycleState::Zombie as u8)?;
+        self.hot[idx].state = next;
+        self.cold[idx].live_threads = 0;
+        Ok(())
+    }
+
+    /// Step 3 of graceful teardown: `Zombie -> Reaped -> Free|Retired` via `GenSlotPool64` (0 ABA).
+    pub fn reap(&mut self, handle: ProcessHandle) -> Result<ColdProcMeta, KernelErrorCode> {
+        let idx = self.pool.resolve(handle.to_gen_handle())?;
+        let reaped =
+            PROCESS_FSM.transition(self.hot[idx].state, ProcLifecycleState::Reaped as u8)?;
+        self.hot[idx].state = reaped;
+        let snapshot = self.cold[idx];
+        let _ = self.pool.free(handle.to_gen_handle())?;
+        let retired = (self.pool.retired_mask() & (1u64 << idx)) != 0;
+        let final_state = if retired {
+            PROCESS_FSM.transition(reaped, ProcLifecycleState::Retired as u8)?
+        } else {
+            PROCESS_FSM.transition(reaped, ProcLifecycleState::Free as u8)?
+        };
+        self.hot[idx] = HotProcState::empty();
+        self.hot[idx].state = final_state;
+        self.hot[idx].generation = self.pool.generation_of(idx).unwrap_or(u32::MAX);
+        Ok(snapshot)
+    }
+
+    /// Immediate single-step termination running the complete `PROCESS_FSM` chain (`Active -> ... -> Free|Retired`).
     #[inline]
     pub fn terminate(
         &mut self,
         handle: ProcessHandle,
         exit_code: i32,
     ) -> Result<ColdProcMeta, KernelErrorCode> {
-        let idx = usize::from(handle.pid);
-        if idx >= MAX_PROCS || idx >= 64 {
-            return Err(KernelErrorCode::InvalidField);
-        }
-        let bit = 1u64 << idx;
-        if (self.live_mask & bit) == 0 || self.hot[idx].generation != handle.generation {
-            return Err(KernelErrorCode::InvalidGeneration);
-        }
-        self.cold[idx].exit_code = exit_code;
-        self.cold[idx].live_threads = 0;
-        let snapshot = self.cold[idx];
-        let next_gen = self.hot[idx].generation.wrapping_add(1);
-        self.hot[idx] = HotProcState::empty();
-        self.hot[idx].generation = if next_gen == 0 { 1 } else { next_gen };
-        self.live_mask &= !bit;
-        self.free_mask |= bit;
-        Ok(snapshot)
+        let _ = self.begin_drain(handle, exit_code)?;
+        self.mark_zombie(handle)?;
+        self.reap(handle)
     }
+
+    /// Audit hook to advance a slot's generation to test zero-ABA permanent retirement.
+    pub fn set_generation_for_audit(
+        &mut self,
+        idx: usize,
+        generation: u32,
+    ) -> Result<(), KernelErrorCode> {
+        self.pool.set_generation_for_audit(idx, generation)?;
+        if idx < MAX_PROCS {
+            self.hot[idx].generation = generation;
+        }
+        Ok(())
+    }
+}
+
+/// Deterministic zero-leak domain teardown pipeline:
+/// `ProcessArena::begin_drain` -> `ThreadArena::drain_by_owner` -> `PreAuthLaneTable::revoke_domain_lanes`
+/// -> `FixedBufTable::revoke_domain` -> `MemoryCommitController::release_domain_all`.
+// ALLOW_REASON: coordinates 5 distinct kernel resource tables atomically without heap wrapper allocation.
+#[allow(clippy::too_many_arguments)]
+pub fn teardown_domain_cascade<
+    const MAX_PROCS: usize,
+    const MAX_THREADS: usize,
+    const LANES: usize,
+    const BUFS: usize,
+    const DOMAINS: usize,
+    const VMAS: usize,
+    const SHARED: usize,
+>(
+    procs: &mut ProcessArena<MAX_PROCS>,
+    threads: &mut ThreadArena<MAX_THREADS>,
+    preauth: &mut PreAuthLaneTable<LANES>,
+    fixed_bufs: &mut FixedBufTable<BUFS>,
+    mem: &mut MemoryCommitController<DOMAINS, VMAS, SHARED>,
+    handle: ProcessHandle,
+    retire_epoch: u64,
+    exit_code: i32,
+) -> Result<DomainTeardownReport, KernelErrorCode> {
+    let domain_id = procs.begin_drain(handle, exit_code)?;
+    let threads_draining =
+        threads.drain_by_owner(handle.pid, handle.generation, retire_epoch, exit_code);
+    let preauth_lanes_revoked = preauth.revoke_domain_lanes(domain_id);
+    let fixed_bufs_revoked = fixed_bufs.revoke_domain(domain_id);
+    let memory_pages_freed = mem.release_domain_all(domain_id).unwrap_or(0);
+    procs.mark_zombie(handle)?;
+    Ok(DomainTeardownReport {
+        domain_id,
+        threads_draining,
+        preauth_lanes_revoked,
+        fixed_bufs_revoked,
+        memory_pages_freed,
+    })
 }
 
 const _: () = {

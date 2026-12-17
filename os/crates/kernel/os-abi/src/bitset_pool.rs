@@ -302,6 +302,34 @@ impl BitSet4096 {
         Some(idx)
     }
 
+    /// Find the lowest set bit at or above `start` (`O(1)` amortized bit-scan, 0 stack copy).
+    #[inline]
+    #[must_use]
+    pub const fn next_set_from(&self, start: usize) -> Option<usize> {
+        if start >= 4096 || self.summary == 0 {
+            return None;
+        }
+        let w0 = start >> 6;
+        let b0 = start & 63;
+        let first_word = self.leaves[w0] & (!0u64 << b0);
+        if first_word != 0 {
+            return Some((w0 << 6) | (first_word.trailing_zeros() as usize));
+        }
+        if w0 + 1 >= 64 {
+            return None;
+        }
+        let rem_summary = self.summary & (!0u64 << (w0 + 1));
+        if rem_summary == 0 {
+            return None;
+        }
+        let w = rem_summary.trailing_zeros() as usize;
+        let leaf = self.leaves[w];
+        if leaf == 0 {
+            return None;
+        }
+        Some((w << 6) | (leaf.trailing_zeros() as usize))
+    }
+
     #[must_use]
     pub const fn count_ones(&self) -> usize {
         let mut s = self.summary;

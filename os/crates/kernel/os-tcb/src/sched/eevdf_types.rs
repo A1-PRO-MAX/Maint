@@ -39,6 +39,21 @@ pub fn scale_vruntime_delta(real_ticks: u64, nice_idx: u8) -> u64 {
     (scaled as u64).max(1)
 }
 
+/// Capacity-invariant virtual-time scaling for heterogeneous P/E/LP-E cores (`0` division).
+///
+/// Normalizes execution ticks by `core_cap_1024 / 1024` (`1024` = full P-core, e.g. `576` = E-core,
+/// `384` = LP-E core) so a task running on a slower efficiency core accumulates proportionally less
+/// virtual time and is never penalized for E-core placement.
+#[inline(always)]
+#[must_use]
+pub fn scale_vruntime_delta_cap(real_ticks: u64, nice_idx: u8, core_cap_1024: u16) -> u64 {
+    let idx = (nice_idx as usize).min(NICE_LEVELS - 1);
+    let cap = u128::from(core_cap_1024.clamp(1, 1024));
+    let scaled = ((u128::from(real_ticks) * cap) * u128::from(INV_WEIGHT_MUL_LUT[idx]))
+        >> (VTIME_SHIFT + 10);
+    (scaled as u64).max(1)
+}
+
 /// Explicit per-task Band-1 scheduling profile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EevdfTaskSpec {
@@ -71,4 +86,48 @@ pub struct EevdfTaskSnapshot {
 pub enum DualBandPick {
     RtMcs { tcb_idx: u16, prio: u8 },
     FairEevdf { tcb_idx: u16, vdeadline: u64 },
+}
+
+impl<const MAX_TCBS: usize> super::eevdf::EevdfRunQueue<MAX_TCBS> {
+    #[cold]
+    pub(super) fn recompute_min_vruntime_full(&mut self) {
+        let mut has_any = false;
+        let mut new_min = 0u64;
+        if self.current_tcb != super::runqueue::NO_TCB {
+            let cur = usize::from(self.current_tcb);
+            if cur < MAX_TCBS {
+                new_min = self.vruntimes[cur];
+                has_any = true;
+            }
+        }
+        let mut scan = self.queued_mask;
+        while scan != 0 {
+            let i = scan.trailing_zeros() as usize;
+            scan &= scan - 1;
+            let vr = self.vruntimes[i];
+            if !has_any || vtime_diff(vr, new_min) < 0 {
+                new_min = vr;
+                has_any = true;
+            }
+        }
+        if has_any {
+            self.shift_min_vruntime(new_min);
+        }
+    }
+
+    #[cold]
+    pub(super) fn fallback_earliest_vdl(&self, mut scan: u64, min_vr: u64) -> (u16, u64) {
+        let mut best_idx = scan.trailing_zeros() as u16;
+        let mut best_rel = i64::MAX;
+        while scan != 0 {
+            let i = scan.trailing_zeros() as usize;
+            scan &= scan - 1;
+            let vd = vtime_diff(self.vdeadlines[i], min_vr);
+            if vd <= best_rel {
+                best_rel = vd;
+                best_idx = i as u16;
+            }
+        }
+        (best_idx, min_vr.wrapping_add(best_rel as u64))
+    }
 }

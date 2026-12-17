@@ -574,3 +574,138 @@ fn jitter_free_remote_inbox_hysteresis_and_prezero_pool_contracts() {
     assert!(zpool.drain_all(&mut buddy).is_ok());
     assert_eq!(buddy.free_pages(), 512);
 }
+
+#[test]
+fn hybrid_cpuid_topology_x2apic_madt_and_srat_contracts() {
+    use os_abi::topology::CpuCoreClass;
+    use os_arch_x86_64::acpi::parse_srat;
+    use os_arch_x86_64::cpu::{
+        CPUID_CORE_TYPE_E_CORE, CPUID_CORE_TYPE_LPE_CORE, CPUID_CORE_TYPE_P_CORE, CpuFeatures,
+        CpuLeafSample, build_hybrid_topology_from_samples, detect_current_topology_single_cpu,
+        summarize_hw_topology,
+    };
+
+    // 1. 64-bit CpuFeatures bitmasks cover hybrid/HFI/RDPID/CLWB/BMI1/BMI2.
+    let synth = CpuFeatures::from_bits(
+        CpuFeatures::BMI1
+            | CpuFeatures::BMI2
+            | CpuFeatures::CLWB
+            | CpuFeatures::RDPID
+            | CpuFeatures::HYBRID
+            | CpuFeatures::HFI,
+    );
+    assert!(synth.has_bmi1() && synth.has_bmi2() && synth.has_clwb());
+    assert!(synth.has_rdpid() && synth.has_hybrid() && synth.has_hfi());
+
+    // 2. Hybrid P/E/LP-E topology builder + sealed HwTopologyDescV2 summary.
+    let samples = [
+        CpuLeafSample {
+            logical_id: 0,
+            x2apic_id: 0,
+            core_type_byte: CPUID_CORE_TYPE_P_CORE,
+            smt_shift: 1,
+            core_shift: 4,
+            llc_shift: 4,
+            numa_node_id: 0,
+            has_hfi: true,
+            ..CpuLeafSample::default()
+        },
+        CpuLeafSample {
+            logical_id: 1,
+            x2apic_id: 1,
+            core_type_byte: CPUID_CORE_TYPE_P_CORE,
+            smt_shift: 1,
+            core_shift: 4,
+            llc_shift: 4,
+            numa_node_id: 0,
+            has_hfi: true,
+            ..CpuLeafSample::default()
+        },
+        CpuLeafSample {
+            logical_id: 2,
+            x2apic_id: 16,
+            core_type_byte: CPUID_CORE_TYPE_E_CORE,
+            smt_shift: 0,
+            core_shift: 4,
+            llc_shift: 4,
+            numa_node_id: 0,
+            ..CpuLeafSample::default()
+        },
+        CpuLeafSample {
+            logical_id: 3,
+            x2apic_id: 32,
+            core_type_byte: CPUID_CORE_TYPE_LPE_CORE,
+            smt_shift: 0,
+            core_shift: 4,
+            llc_shift: 4,
+            numa_node_id: 1,
+            low_power_island: true,
+            ..CpuLeafSample::default()
+        },
+    ];
+    let Ok(topo) = build_hybrid_topology_from_samples(&samples) else {
+        std::process::exit(101);
+    };
+    assert!(topo.is_heterogeneous());
+    assert_eq!(topo.p_core_mask(), 0b0011);
+    assert_eq!(topo.e_core_mask(), 0b0100);
+    assert_eq!(topo.lpe_core_mask(), 0b1000);
+    assert_eq!(topo.primary_smt_mask(), 0b1101); // CPU 1 is SMT rank 1
+    assert_eq!(
+        topo.core(3).map(|c| c.class()),
+        Some(CpuCoreClass::LowPowerEfficiency)
+    );
+    let summary = summarize_hw_topology(&topo, 3_600_000, 16 << 30, 1, 0, 0x20_0000);
+    assert!(summary.validate().is_ok());
+    assert_eq!(summary.p_core_count, 2);
+    assert_eq!(summary.e_core_count, 1);
+    assert_eq!(summary.lpe_core_count, 1);
+    assert_eq!(summary.llc_cluster_count, 3);
+    assert_eq!(summary.numa_node_count, 2);
+    assert!(detect_current_topology_single_cpu().online_mask() != 0);
+
+    // 3. ACPI MADT Type 9 x2APIC (ID > 255).
+    let mut madt = [0u8; 60];
+    madt[0..4].copy_from_slice(b"APIC");
+    madt[4..8].copy_from_slice(&(60u32).to_le_bytes());
+    madt[36..40].copy_from_slice(&0xFEE0_0000u32.to_le_bytes());
+    madt[44] = 9; // x2APIC
+    madt[45] = 16;
+    madt[48..52].copy_from_slice(&0x104u32.to_le_bytes());
+    madt[52..56].copy_from_slice(&1u32.to_le_bytes());
+    finalize_acpi_checksum(&mut madt);
+    let Ok(parsed_madt) = parse_madt(&madt) else {
+        std::process::exit(101);
+    };
+    assert!(parsed_madt.x2apic_present);
+    assert_eq!(parsed_madt.lapic_count, 1);
+    assert_eq!(parsed_madt.lapic_ids[0], 0x104);
+
+    // 4. ACPI SRAT (Type 1 Memory + Type 2 x2APIC NUMA proximity domains).
+    let mut srat = [0u8; 48 + 40 + 24];
+    let srat_len = srat.len() as u32;
+    srat[0..4].copy_from_slice(b"SRAT");
+    srat[4..8].copy_from_slice(&srat_len.to_le_bytes());
+    // Type 1 Memory Affinity at offset 48 (len 40)
+    srat[48] = 1;
+    srat[49] = 40;
+    srat[50..54].copy_from_slice(&1u32.to_le_bytes()); // domain 1
+    srat[56..64].copy_from_slice(&0x1_0000_0000u64.to_le_bytes());
+    srat[64..72].copy_from_slice(&0x4000_0000u64.to_le_bytes());
+    srat[76..80].copy_from_slice(&1u32.to_le_bytes()); // enabled
+    // Type 2 x2APIC Affinity at offset 88 (len 24)
+    srat[88] = 2;
+    srat[89] = 24;
+    srat[92..96].copy_from_slice(&1u32.to_le_bytes()); // domain 1
+    srat[96..100].copy_from_slice(&0x104u32.to_le_bytes()); // x2apic_id
+    srat[100..104].copy_from_slice(&1u32.to_le_bytes()); // enabled
+    finalize_acpi_checksum(&mut srat);
+    let Ok(parsed_srat) = parse_srat(&srat) else {
+        std::process::exit(101);
+    };
+    assert_eq!(parsed_srat.mem_count, 1);
+    assert_eq!(parsed_srat.mem_ranges[0].proximity_domain, 1);
+    assert_eq!(parsed_srat.cpu_count, 1);
+    assert_eq!(parsed_srat.cpus[0].hw_apic_id, 0x104);
+    assert_eq!(parsed_srat.cpus[0].proximity_domain, 1);
+}
