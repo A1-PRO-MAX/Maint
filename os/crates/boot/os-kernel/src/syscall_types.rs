@@ -1,4 +1,4 @@
-//! Closed 20-primitive capability microkernel syscall ABI types (strictly non-POSIX,
+//! Closed 24-primitive capability microkernel syscall ABI types (strictly non-POSIX,
 //! `#![no_std]`, `#![forbid(unsafe_code)]`, zero heap).
 
 use os_abi::accel_grant::AccelQueueGrantV2;
@@ -7,10 +7,14 @@ use os_abi::audit::MacAuditEntry;
 use os_abi::batch_ipc::{BatchCqeV2, BatchSqeV2};
 use os_abi::bitset_pool::GenHandle;
 use os_abi::device_abi::{BusKind, DeviceDescV2, DriverClassId};
+use os_abi::display_abi::{DisplaySurfaceGrantV2, SurfaceCommitReqV2};
 use os_abi::driver_grant::DriverGrantBundleV2;
 use os_abi::driver_ports::DeviceAdmissionVerdictV2;
 use os_abi::fast_ipc::{FastIpcCapCallV2, FastIpcReplyV2};
 use os_abi::firmware_abi::{FirmwareNodeDescV2, FirmwareNodeKind};
+use os_abi::idl::IdlMessageHeaderV2;
+use os_abi::input_abi::{InputQueueGrantV2, KeyEventV2};
+use os_abi::native_bus::NativeCapRef;
 use os_abi::passthrough_abi::{DriverPassthroughGrantV2, PassthroughMode};
 use os_abi::procmgr_abi::{ProcExitNotifyV2, ProcSpawnRequestV2};
 use os_abi::rescue_port::{RescueFrameV2, RescueOpcode};
@@ -20,7 +24,7 @@ use os_tcb::governance::AuditBatchLease;
 use os_tcb::mm::{MemoryClass, VmaHandle};
 use os_tcb::preauth::{PreAuthBatchSummary, PreAuthHandle};
 
-/// Closed 20-primitive native microkernel syscall numbers (strictly non-POSIX).
+/// Closed 24-primitive native microkernel syscall numbers (strictly non-POSIX).
 #[repr(u64)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClosedSyscallOp {
@@ -44,6 +48,10 @@ pub enum ClosedSyscallOp {
     DeviceInventoryQuery = 18,
     DriverGrantBind = 19,
     FirmwareQuery = 20,
+    SurfaceCommitOp = 21,
+    InputQueueOp = 22,
+    IdlChannelCall = 23,
+    UserWaitNotify = 24,
 }
 
 impl ClosedSyscallOp {
@@ -71,6 +79,10 @@ impl ClosedSyscallOp {
             18 => Some(Self::DeviceInventoryQuery),
             19 => Some(Self::DriverGrantBind),
             20 => Some(Self::FirmwareQuery),
+            21 => Some(Self::SurfaceCommitOp),
+            22 => Some(Self::InputQueueOp),
+            23 => Some(Self::IdlChannelCall),
+            24 => Some(Self::UserWaitNotify),
             _ => None,
         }
     }
@@ -182,6 +194,35 @@ pub enum ThreadSchedAction<'a> {
     },
 }
 
+/// Display surface sub-operations for `ClosedSyscallOp::SurfaceCommitOp` (21).
+#[derive(Debug, Clone, Copy)]
+pub enum SurfaceCommitAction<'a> {
+    BindSurface(&'a DisplaySurfaceGrantV2),
+    CommitRects {
+        caller_domain_id: u32,
+        req: &'a SurfaceCommitReqV2,
+    },
+}
+
+/// Input queue & focus-routing sub-operations for `ClosedSyscallOp::InputQueueOp` (22).
+#[derive(Debug)]
+pub enum InputQueueAction<'a> {
+    BindQueue {
+        grant: &'a InputQueueGrantV2,
+        initial_focus_domain: u32,
+    },
+    SwitchFocus {
+        new_domain_id: u32,
+        is_approval_modal: bool,
+    },
+    PollEvents {
+        caller_domain_id: u32,
+        queue_cap_slot: u32,
+        queue_cap_gen: u32,
+        out: &'a mut [KeyEventV2],
+    },
+}
+
 #[derive(Debug)]
 pub enum KernelSyscallArgs<'a> {
     CapInvokeFast(&'a FastIpcCapCallV2),
@@ -240,6 +281,18 @@ pub enum KernelSyscallArgs<'a> {
     DeviceInventoryQuery(DeviceInventoryAction<'a>),
     DriverGrantBind(DriverGrantBindAction<'a>),
     FirmwareQuery(FirmwareQueryAction<'a>),
+    SurfaceCommitOp(SurfaceCommitAction<'a>),
+    InputQueueOp(InputQueueAction<'a>),
+    IdlChannelCall {
+        header: &'a IdlMessageHeaderV2,
+        payload: &'a [u8],
+        handles: &'a [NativeCapRef],
+    },
+    UserWaitNotify {
+        notif_cap_slot: u32,
+        notif_cap_gen: u32,
+        deadline_ticks: u64,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -283,5 +336,23 @@ pub enum KernelSyscallResult {
     FirmwareRead {
         count: usize,
         firmware_epoch: u64,
+    },
+    SurfaceCommitted {
+        valid_rects: usize,
+        fb_virt_base: u64,
+    },
+    InputPolled {
+        events_drained: usize,
+        focus_generation: u64,
+    },
+    IdlValidated {
+        domain_id: u16,
+        operation_id: u32,
+        field_count: usize,
+        handle_count: u8,
+    },
+    NotifyReady {
+        badge_bits: u64,
+        timed_out: bool,
     },
 }

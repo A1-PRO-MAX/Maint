@@ -253,7 +253,10 @@ fn build_state() -> Box<KernelState<NullArch, 32, 32, 8>> {
         kernel_cmd_ring_phys: 0x7000,
         kernel_cmd_ring_len: 64,
         reserved2: 0,
-        reserved3: [0; 32],
+        framebuffer_desc_phys: 0,
+        init_bundle_phys: 0,
+        init_bundle_len: 0,
+        reserved3_tail: [0; 12],
         header_crc32c: 0,
         reserved4: 0,
     };
@@ -479,7 +482,7 @@ fn tcb_hot_paths_allocate_zero_heap() {
                     bound_uri_sha256: rec.uri_sha256,
                     bound_args_sha256: rec.args_sha256,
                     bound_profile_sha256: state.policy().sha256(),
-                    nonce: rec.nonce(),
+                    nonce: rec.nonce().unwrap_or([0x5Au8; 16]),
                     crc32c: 0,
                     reserved1: 0,
                 };

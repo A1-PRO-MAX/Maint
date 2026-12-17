@@ -185,6 +185,14 @@ impl<P: ArchPort, const CAPS: usize, const AUDIT: usize, const APPROVALS: usize>
         self.endpoints.register(endpoint)
     }
 
+    /// Authenticate a trusted caller endpoint handle (fail closed on stale/revoked generation).
+    pub fn authenticate_endpoint(
+        &self,
+        caller: TrustedEndpointHandle,
+    ) -> Result<RegisteredEndpoint, KernelErrorCode> {
+        self.endpoints.authenticate(caller).copied()
+    }
+
     /// Revoke an existing endpoint handle (bumps generation so stale handles fail closed).
     pub fn revoke_endpoint(
         &mut self,

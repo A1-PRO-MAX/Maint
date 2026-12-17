@@ -253,7 +253,10 @@ fn build_kernel() -> KernelState<TestArch, 32, 32, 8> {
         kernel_cmd_ring_phys: 0x7000,
         kernel_cmd_ring_len: 64,
         reserved2: 0,
-        reserved3: [0; 32],
+        framebuffer_desc_phys: 0,
+        init_bundle_phys: 0,
+        init_bundle_len: 0,
+        reserved3_tail: [0; 12],
         header_crc32c: 0,
         reserved4: 0,
     };
@@ -477,6 +480,9 @@ fn trace1_native_ring0_ring1_ring2_closed_loop_with_reply_drop_recovery() {
     let Ok(rec) = kernel.approval_record(approver, aid).copied() else {
         std::process::exit(101);
     };
+    let Some(nonce) = rec.nonce() else {
+        std::process::exit(101);
+    };
     let mut proxy: ApprovalProxyQueue<4> = ApprovalProxyQueue::new();
     assert_eq!(
         proxy.enqueue(ApprovalPromptView::from_spec(ApprovalPromptSpec {
@@ -488,7 +494,7 @@ fn trace1_native_ring0_ring1_ring2_closed_loop_with_reply_drop_recovery() {
             bound_uri_sha256: uri_hash,
             bound_args_sha256: args_hash,
             bound_profile_sha256: kernel.policy().sha256(),
-            nonce: rec.nonce(),
+            nonce,
         })),
         Ok(())
     );
@@ -818,6 +824,9 @@ fn trace2_post_approval_cap_revoke_and_service_restart_invalidation() {
     let Ok(rec) = kernel.approval_record(approver, aid).copied() else {
         std::process::exit(101);
     };
+    let Some(nonce) = rec.nonce() else {
+        std::process::exit(101);
+    };
     let approve_payload = ElicitationRespondPayloadV2 {
         approval_id: aid,
         policy_epoch: rec.policy_epoch,
@@ -828,7 +837,7 @@ fn trace2_post_approval_cap_revoke_and_service_restart_invalidation() {
         bound_uri_sha256: rec.uri_sha256,
         bound_args_sha256: rec.args_sha256,
         bound_profile_sha256: kernel.policy().sha256(),
-        nonce: rec.nonce(),
+        nonce,
         crc32c: 0,
         reserved1: 0,
     };
@@ -1016,6 +1025,9 @@ fn plan_d1_unmapped_principals_and_c1_mutating_idempotency_and_unknown_phase() {
     let Ok(rec) = kernel.approval_record(approver, aid).copied() else {
         std::process::exit(101);
     };
+    let Some(nonce) = rec.nonce() else {
+        std::process::exit(101);
+    };
     let approve_payload = ElicitationRespondPayloadV2 {
         approval_id: aid,
         policy_epoch: rec.policy_epoch,
@@ -1026,7 +1038,7 @@ fn plan_d1_unmapped_principals_and_c1_mutating_idempotency_and_unknown_phase() {
         bound_uri_sha256: rec.uri_sha256,
         bound_args_sha256: rec.args_sha256,
         bound_profile_sha256: kernel.policy().sha256(),
-        nonce: rec.nonce(),
+        nonce,
         crc32c: 0,
         reserved1: 0,
     };

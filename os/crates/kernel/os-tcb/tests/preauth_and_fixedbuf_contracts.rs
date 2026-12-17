@@ -183,7 +183,10 @@ fn boot_kernel_state() -> KernelState<TestArch, 64, 64, 16> {
         kernel_cmd_ring_phys: 0x7000,
         kernel_cmd_ring_len: 64,
         reserved2: 0,
-        reserved3: [0; 32],
+        framebuffer_desc_phys: 0,
+        init_bundle_phys: 0,
+        init_bundle_len: 0,
+        reserved3_tail: [0; 12],
         header_crc32c: 0,
         reserved4: 0,
     }

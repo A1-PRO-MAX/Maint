@@ -172,7 +172,23 @@ fn closed_8_primitive_syscall_dispatch_end_to_end() {
         ClosedSyscallOp::from_u64(20),
         Some(ClosedSyscallOp::FirmwareQuery)
     );
-    assert_eq!(ClosedSyscallOp::from_u64(21), None);
+    assert_eq!(
+        ClosedSyscallOp::from_u64(21),
+        Some(ClosedSyscallOp::SurfaceCommitOp)
+    );
+    assert_eq!(
+        ClosedSyscallOp::from_u64(22),
+        Some(ClosedSyscallOp::InputQueueOp)
+    );
+    assert_eq!(
+        ClosedSyscallOp::from_u64(23),
+        Some(ClosedSyscallOp::IdlChannelCall)
+    );
+    assert_eq!(
+        ClosedSyscallOp::from_u64(24),
+        Some(ClosedSyscallOp::UserWaitNotify)
+    );
+    assert_eq!(ClosedSyscallOp::from_u64(25), None);
 
     let mut desc = StaticPolicyDescV2::zeroed();
     desc.profile_id[..6].copy_from_slice(b"kernel");
@@ -235,7 +251,10 @@ fn closed_8_primitive_syscall_dispatch_end_to_end() {
         kernel_cmd_ring_phys: 0x7000,
         kernel_cmd_ring_len: 64,
         reserved2: 0,
-        reserved3: [0; 32],
+        framebuffer_desc_phys: 0,
+        init_bundle_phys: 0,
+        init_bundle_len: 0,
+        reserved3_tail: [0; 12],
         header_crc32c: 0,
         reserved4: 0,
     };
@@ -568,7 +587,10 @@ fn unified_16op_kernel_runtime_end_to_end() {
         kernel_cmd_ring_phys: 0x7000,
         kernel_cmd_ring_len: 64,
         reserved2: 0,
-        reserved3: [0; 32],
+        framebuffer_desc_phys: 0,
+        init_bundle_phys: 0,
+        init_bundle_len: 0,
+        reserved3_tail: [0; 12],
         header_crc32c: 0,
         reserved4: 0,
     };

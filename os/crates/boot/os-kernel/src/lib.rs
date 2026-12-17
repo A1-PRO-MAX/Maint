@@ -15,7 +15,7 @@ pub use os_arch_x86_64::X86_64Arch;
 pub use runtime::KernelRuntime;
 pub use syscall_dispatch::{
     ClosedSyscallOp, DeviceInventoryAction, DriverGrantBindAction, FirmwareQueryAction,
-    KernelSyscallArgs, KernelSyscallResult, MemCommitAction, ProcLifecycleAction,
-    ThreadSchedAction, dispatch_cap_invoke_batch, dispatch_closed_syscall, dispatch_driver_syscall,
-    dispatch_preauth_batch_syscall,
+    InputQueueAction, KernelSyscallArgs, KernelSyscallResult, MemCommitAction, ProcLifecycleAction,
+    SurfaceCommitAction, ThreadSchedAction, dispatch_cap_invoke_batch, dispatch_closed_syscall,
+    dispatch_driver_syscall, dispatch_preauth_batch_syscall, dispatch_surface_input_syscall,
 };

@@ -6,6 +6,7 @@ pub mod affine_tokens;
 pub mod budget;
 pub mod caller_grant;
 pub mod device_inventory;
+pub mod display_input;
 pub mod driver_port;
 pub mod firmware_inventory;
 pub mod fixed_buf;
@@ -23,6 +24,7 @@ pub use affine_tokens::{
 pub use budget::{BudgetContext, MAX_IPC_DONATION_DEPTH, SchedulingContext};
 pub use caller_grant::{CallerGrantEntry, CallerGrantRegion};
 pub use device_inventory::DeviceInventoryTable;
+pub use display_input::{DisplaySurfaceTable, InputFocusRouter};
 pub use driver_port::{DriverAuthorityTable, DriverQuarantineReport, IrqForwardOutcome};
 pub use firmware_inventory::FirmwareInventoryTable;
 pub use fixed_buf::FixedBufTable;

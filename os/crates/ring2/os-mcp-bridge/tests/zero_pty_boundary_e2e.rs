@@ -212,7 +212,10 @@ fn boot_info() -> KernelBootInfoV2 {
         kernel_cmd_ring_phys: 0x7000,
         kernel_cmd_ring_len: 64,
         reserved2: 0,
-        reserved3: [0; 32],
+        framebuffer_desc_phys: 0,
+        init_bundle_phys: 0,
+        init_bundle_len: 0,
+        reserved3_tail: [0; 12],
         header_crc32c: 0,
         reserved4: 0,
     };
@@ -643,7 +646,7 @@ fn trace5_differential_equivalence_native_ring1_vs_mcp_bridge_and_real_approval(
         budget_ctx_gen: 1,
         issued_tick: rec.issued_tick,
         expires_tick: rec.expires_tick,
-        nonce: rec.nonce(),
+        nonce: expect_some(rec.nonce(), "active approval nonce"),
     };
     // Move the SAME KernelState into PortApprovalSink to prove real 184B approval acceptance!
     struct BorrowPort<'a>(&'a mut KernelState<TestArch, 32, 32, 8>);
