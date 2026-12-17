@@ -168,6 +168,7 @@ fn is_allowed_dep_in_dag(tier: &str, pkg: &str, dep: &str) -> bool {
         "ring1" => match pkg {
             "os-svc-governance" => dep == "os-abi" || is_allowed_host_core_crate(dep),
             "os-svc-storage" => matches!(dep, "os-abi" | "maint-data-core" | "maint-primitives"),
+            "os-svc-procmgr" | "os-svc-devmgr" => matches!(dep, "os-abi" | "os-svc-bus"),
             _ => dep == "os-abi",
         },
         "ring2" => match pkg {

@@ -7,6 +7,7 @@ members = [
     "crates/boot/os-boot-uefi",
     "crates/boot/os-kernel",
     "crates/ring1/os-svc-bus",
+    "crates/ring1/os-svc-procmgr",
     "crates/ring1/os-svc-governance",
     "crates/ring1/os-svc-storage",
     "crates/ring1/os-rescue-core",

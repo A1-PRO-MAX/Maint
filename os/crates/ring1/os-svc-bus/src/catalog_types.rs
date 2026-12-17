@@ -5,7 +5,7 @@ use os_abi::native_bus::NativeOperationSpec;
 /// Lifecycle state of a registered Ring 1 native service domain.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ServiceState {
+pub enum CatalogRouteState {
     Starting = 0,
     Ready = 1,
     Draining = 2,
@@ -31,7 +31,7 @@ pub struct ServiceHotEntry {
     pub generation: u64,
     pub domain_id: u16,
     pub op_count: u8,
-    pub state: ServiceState,
+    pub state: CatalogRouteState,
     pub occupied: bool,
     pub reserved: [u8; 3],
 }
@@ -61,7 +61,7 @@ impl ServiceHotEntry {
             generation: 0,
             domain_id: 0,
             op_count: 0,
-            state: ServiceState::Stopped,
+            state: CatalogRouteState::Stopped,
             occupied: false,
             reserved: [0u8; 3],
         }

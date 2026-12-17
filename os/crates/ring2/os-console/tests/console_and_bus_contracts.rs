@@ -12,7 +12,7 @@ use os_console::console::{
     ConsoleHistory, ConsoleParseErrorKind, complete_command_prefix, escape_control_chars,
     parse_typed_command,
 };
-use os_svc_bus::catalog::{ServiceCatalog, ServiceState};
+use os_svc_bus::catalog::{CatalogRouteState, ServiceCatalog};
 use os_svc_bus::graph::{TypedGraphEdge, TypedGraphNode, TypedOpGraph};
 
 #[test]
@@ -108,7 +108,7 @@ fn trace3_and_4_typed_console_grammar_completion_redaction_and_dag() {
     );
     assert!(
         catalog
-            .set_state(RING0_DOMAIN_STORAGE, 1, ServiceState::Ready)
+            .set_state(RING0_DOMAIN_STORAGE, 1, CatalogRouteState::Ready)
             .is_ok()
     );
     let mut out = [specs[0]; 4];

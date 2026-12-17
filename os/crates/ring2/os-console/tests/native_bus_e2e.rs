@@ -32,7 +32,7 @@ use os_abi::policy_desc::StaticPolicyDescV2;
 use os_abi::uri::CanonicalUriV2;
 use os_console::approval_proxy::{ApprovalPromptSpec, ApprovalPromptView, ApprovalProxyQueue};
 use os_console::user_iface::{HandleBinding, Ring2Session};
-use os_svc_bus::catalog::{ServiceCatalog, ServiceState};
+use os_svc_bus::catalog::{CatalogRouteState, ServiceCatalog};
 use os_tcb::KernelState;
 use os_tcb::cspace::{CapEntry, NO_CAP};
 use os_tcb::dispatch_native::args_sha256;
@@ -322,7 +322,7 @@ fn trace1_native_ring0_ring1_ring2_closed_loop_with_reply_drop_recovery() {
     };
     assert!(
         catalog
-            .set_state(RING0_DOMAIN_STORAGE, 1, ServiceState::Ready)
+            .set_state(RING0_DOMAIN_STORAGE, 1, CatalogRouteState::Ready)
             .is_ok()
     );
 
@@ -726,7 +726,7 @@ fn trace2_post_approval_cap_revoke_and_service_restart_invalidation() {
     };
     assert!(
         catalog
-            .set_state(RING0_DOMAIN_STORAGE, 1, ServiceState::Ready)
+            .set_state(RING0_DOMAIN_STORAGE, 1, CatalogRouteState::Ready)
             .is_ok()
     );
 

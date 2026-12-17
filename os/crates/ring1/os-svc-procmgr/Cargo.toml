@@ -1,0 +1,19 @@
+[package]
+name = "os-svc-procmgr"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Bare-metal #![no_std], #![forbid(unsafe_code)], zero-allocation Ring 1 process and service manager with bitset DAG, circuit breaker, and level-triggered reconciliation loop"
+
+[lib]
+bench = false
+
+[lints]
+workspace = true
+
+[dependencies]
+os-abi = { workspace = true }
+os-svc-bus = { workspace = true }

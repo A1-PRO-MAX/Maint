@@ -9,7 +9,7 @@ use os_abi::error::KernelErrorCode;
 use os_abi::native_bus::NativeOperationSpec;
 
 pub use crate::catalog_types::{
-    DiscoveryCursor, MAX_OPS_PER_SERVICE, OpHotEntry, ServiceHotEntry, ServiceState,
+    CatalogRouteState, DiscoveryCursor, MAX_OPS_PER_SERVICE, OpHotEntry, ServiceHotEntry,
 };
 use crate::catalog_types::{ServiceColdSlot, blank_op};
 
@@ -60,7 +60,7 @@ impl<const S: usize> ServiceCatalog<S> {
         if idx < 64 {
             let bit = 1u64 << idx;
             let svc = &self.hot_services[idx];
-            if svc.occupied && svc.state == ServiceState::Ready {
+            if svc.occupied && svc.state == CatalogRouteState::Ready {
                 self.ready_mask_lo |= bit;
             } else {
                 self.ready_mask_lo &= !bit;
@@ -110,7 +110,7 @@ impl<const S: usize> ServiceCatalog<S> {
             if self.cold_slots[existing].owner_domain_id != owner_domain_id {
                 return Err(KernelErrorCode::OwnerMismatch);
             }
-            if self.hot_services[existing].state == ServiceState::Revoked {
+            if self.hot_services[existing].state == CatalogRouteState::Revoked {
                 return Err(KernelErrorCode::CapRetired);
             }
             existing
@@ -129,7 +129,7 @@ impl<const S: usize> ServiceCatalog<S> {
         svc.occupied = true;
         svc.domain_id = domain_id;
         svc.generation = next_gen;
-        svc.state = ServiceState::Starting;
+        svc.state = CatalogRouteState::Starting;
         svc.op_count = ops.len() as u8;
         self.cold_slots[target_idx].owner_domain_id = owner_domain_id;
         self.hot_ops[target_idx] = [const { OpHotEntry::empty() }; MAX_OPS_PER_SERVICE];
@@ -147,7 +147,7 @@ impl<const S: usize> ServiceCatalog<S> {
         &mut self,
         domain_id: u16,
         owner_domain_id: u32,
-        new_state: ServiceState,
+        new_state: CatalogRouteState,
     ) -> Result<u64, KernelErrorCode> {
         let Some(idx) = self.find_domain(domain_id) else {
             return Err(KernelErrorCode::ResourceNotFound);
@@ -155,7 +155,7 @@ impl<const S: usize> ServiceCatalog<S> {
         if self.cold_slots[idx].owner_domain_id != owner_domain_id {
             return Err(KernelErrorCode::OwnerMismatch);
         }
-        if self.hot_services[idx].state == ServiceState::Revoked {
+        if self.hot_services[idx].state == CatalogRouteState::Revoked {
             return Err(KernelErrorCode::CapRetired);
         }
         self.hot_services[idx].state = new_state;
@@ -175,7 +175,7 @@ impl<const S: usize> ServiceCatalog<S> {
         if self.cold_slots[idx].owner_domain_id != owner_domain_id {
             return Err(KernelErrorCode::OwnerMismatch);
         }
-        if self.hot_services[idx].state == ServiceState::Revoked {
+        if self.hot_services[idx].state == CatalogRouteState::Revoked {
             return Err(KernelErrorCode::CapRetired);
         }
         let next_gen = self.hot_services[idx]
@@ -183,7 +183,7 @@ impl<const S: usize> ServiceCatalog<S> {
             .checked_add(1)
             .ok_or(KernelErrorCode::PolicyEpochOverflow)?;
         self.hot_services[idx].generation = next_gen;
-        self.hot_services[idx].state = ServiceState::Ready;
+        self.hot_services[idx].state = CatalogRouteState::Ready;
         self.sync_ready_bit(idx);
         let epoch = self.bump_epoch()?;
         Ok((next_gen, epoch))
@@ -196,7 +196,7 @@ impl<const S: usize> ServiceCatalog<S> {
     }
 
     #[must_use]
-    pub fn service_state(&self, domain_id: u16) -> Option<ServiceState> {
+    pub fn service_state(&self, domain_id: u16) -> Option<CatalogRouteState> {
         let idx = self.find_domain(domain_id)?;
         Some(self.hot_services[idx].state)
     }
@@ -211,7 +211,7 @@ impl<const S: usize> ServiceCatalog<S> {
             return Err(KernelErrorCode::ResourceNotFound);
         };
         let hot = &self.hot_services[idx];
-        if hot.state != ServiceState::Ready {
+        if hot.state != CatalogRouteState::Ready {
             return Err(KernelErrorCode::Suspended);
         }
         let count = usize::from(hot.op_count).min(MAX_OPS_PER_SERVICE);
@@ -228,7 +228,7 @@ impl<const S: usize> ServiceCatalog<S> {
             ((self.ready_mask_lo >> idx) & 1) == 1
         } else {
             let hot = &self.hot_services[idx];
-            hot.occupied && hot.state == ServiceState::Ready
+            hot.occupied && hot.state == CatalogRouteState::Ready
         }
     }
 
