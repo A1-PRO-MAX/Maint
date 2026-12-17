@@ -4,22 +4,26 @@ use os_abi::Ring0ClientPort;
 use os_abi::arch_port::{ArchPort, AsidPoolId, FrameId, IommuDomainId, PagePerms, VSpaceId};
 use os_abi::boot_info::KernelBootInfoV2;
 use os_abi::bus_frame::{BusFrameHeaderV2, OperationManifestV2};
-use os_abi::bus_payload::ActionPayloadViewV2;
+use os_abi::bus_payload::{ActionPayloadViewV2, ElicitationRespondPayloadV2};
 use os_abi::codec::crc32c_abi;
 use os_abi::constants::{
-    RING0_ABI_VERSION, RING0_ARCH_X86_64, RING0_BOOT_FLAG_STRICT_ABI, RING0_BOOT_FLAG_ZERO_PTY,
-    RING0_BOOT_MAGIC, RING0_BUS_FLAG_CANCEL, RING0_BUS_FRAME_MAGIC,
-    RING0_BUS_OP_ELICITATION_RESPOND, RING0_BUS_OP_TOOLS_CALL, RING0_MANIFEST_PUBLIC_DISCOVERY,
-    RING0_MANIFEST_READ_ONLY, RING0_MANIFEST_REQUIRES_ELICITATION, RING0_PAGE_SHIFT_4K,
-    RING0_PRINCIPAL_AI_AGENT, RING0_PRINCIPAL_HUMAN_CLI, RING0_TIER_MAX, RING0_TIER_T0_READ_ONLY,
-    RING0_TIER_T1_REVERSIBLE, RING0_TIER_T2_ELEVATED,
+    RING0_ABI_VERSION, RING0_APPROVAL_DECISION_APPROVE, RING0_APPROVAL_DECISION_DENY,
+    RING0_ARCH_X86_64, RING0_BOOT_FLAG_STRICT_ABI, RING0_BOOT_FLAG_ZERO_PTY, RING0_BOOT_MAGIC,
+    RING0_BUS_FLAG_CANCEL, RING0_BUS_FRAME_MAGIC, RING0_BUS_OP_ELICITATION_RESPOND,
+    RING0_BUS_OP_TOOLS_CALL, RING0_MANIFEST_PUBLIC_DISCOVERY, RING0_MANIFEST_READ_ONLY,
+    RING0_MANIFEST_REQUIRES_ELICITATION, RING0_PAGE_SHIFT_4K, RING0_PRINCIPAL_AI_AGENT,
+    RING0_PRINCIPAL_HUMAN_CLI, RING0_TIER_MAX, RING0_TIER_T0_READ_ONLY, RING0_TIER_T1_REVERSIBLE,
+    RING0_TIER_T2_ELEVATED,
 };
 use os_abi::error::KernelErrorCode;
+use os_abi::native_bus::approval_action_sha256;
+use os_abi::native_bus::{ApprovalAuthority, FrontendKind, NativePrincipalRole};
 use os_abi::policy::{PrincipalCeilingV2, StaticNamespaceBindingV2, StaticUriPrefixV2};
 use os_abi::policy_desc::StaticPolicyDescV2;
 use os_abi::uri::CanonicalUriV2;
 use os_abi::{BootRingTableV2, MemoryMapEntryV2};
 use os_tcb::KernelState;
+use os_tcb::endpoint_ctx::{EndpointRole, RegisteredEndpoint, TrustedEndpointHandle};
 use os_tcb::governance::AuditRing;
 use os_tcb::governance::gate::{ChargeVector, GateRequest};
 use os_tcb::governance::static_policy::{PolicyDelta, PolicyState, check_anti_downgrade};
@@ -32,6 +36,52 @@ fn fail<E: core::fmt::Debug>(e: E) -> ! {
 fn fail_msg(msg: &str) -> ! {
     eprintln!("{msg}");
     std::process::exit(101);
+}
+
+fn register_caller_42<const C: usize, const A: usize, const AP: usize>(
+    state: &mut KernelState<MockArch, C, A, AP>,
+) -> TrustedEndpointHandle {
+    state
+        .register_endpoint(RegisteredEndpoint {
+            session_badge: 42,
+            owner_domain_id: 1,
+            role: EndpointRole::Caller,
+            principal_role: NativePrincipalRole::AiAgent,
+            frontend: FrontendKind::ProtocolAdapter,
+            approval_authority: ApprovalAuthority::None,
+        })
+        .unwrap_or_else(|e| fail(e))
+}
+
+fn build_elicit_payload<const C: usize, const A: usize, const AP: usize>(
+    state: &KernelState<MockArch, C, A, AP>,
+    approver: TrustedEndpointHandle,
+    approval_id: u64,
+    approve: bool,
+) -> ElicitationRespondPayloadV2 {
+    let rec = *state
+        .approval_record(approver, approval_id)
+        .unwrap_or_else(|e| fail(e));
+    let raw = ElicitationRespondPayloadV2 {
+        approval_id,
+        policy_epoch: rec.policy_epoch,
+        session_badge: rec.session_badge,
+        decision: if approve {
+            RING0_APPROVAL_DECISION_APPROVE
+        } else {
+            RING0_APPROVAL_DECISION_DENY
+        },
+        reserved0: [0; 7],
+        bound_action_sha256: approval_action_sha256(rec.domain_id, rec.manifest_id),
+        bound_uri_sha256: rec.uri_sha256,
+        bound_args_sha256: rec.args_sha256,
+        bound_profile_sha256: state.policy().sha256(),
+        nonce: rec.nonce(),
+        crc32c: 0,
+        reserved1: 0,
+    };
+    let bytes = raw.to_le_bytes();
+    ElicitationRespondPayloadV2::parse(&bytes).unwrap_or_else(|e| fail(e))
 }
 
 #[derive(Debug, Default)]
@@ -363,34 +413,40 @@ fn approval_queue_csprng_quota_ttl_and_endpoint_proof() {
             .err(),
         Some(KernelErrorCode::ApprovalRequired)
     );
-    // Agent endpoint cannot respond (not the dedicated approval channel).
+    let Some(approver) = state.approver_handle() else {
+        fail_msg("approver handle missing");
+    };
+    let caller_ep = register_caller_42(&mut state);
+    let approve_payload = build_elicit_payload(&state, approver, approval_id, true);
+    let deny_payload = build_elicit_payload(&state, approver, approval_id, false);
+    // Agent caller endpoint cannot respond (not the dedicated approval channel).
     assert_eq!(
-        state.approval_respond_via_endpoint(777, false, approval_id, true),
+        state.approval_respond_payload(caller_ep, &approve_payload),
         Err(KernelErrorCode::PermissionDenied)
     );
+    // Tampered nonce on approver channel fails closed with ApprovalConflict.
+    let mut bad_nonce = approve_payload;
+    bad_nonce.nonce[0] ^= 0xFF;
     assert_eq!(
-        state.approval_respond_via_endpoint(778, true, approval_id, true),
-        Err(KernelErrorCode::PermissionDenied)
+        state.approval_respond_payload(approver, &bad_nonce),
+        Err(KernelErrorCode::ApprovalConflict)
     );
     assert_eq!(
-        state.approval_respond_via_endpoint(777, true, approval_id, true),
+        state.approval_respond_payload(approver, &approve_payload),
         Ok(())
     );
     // Idempotent same decision is accepted; conflicting decision is rejected.
     assert_eq!(
-        state.approval_respond_via_endpoint(777, true, approval_id, true),
+        state.approval_respond_payload(approver, &approve_payload),
         Ok(())
     );
     assert_eq!(
-        state.approval_respond_via_endpoint(777, true, approval_id, false),
+        state.approval_respond_payload(approver, &deny_payload),
         Err(KernelErrorCode::ApprovalConflict)
     );
     // Approval event is isolated from ordinary poll_event; only Approver may read it.
     let mut frame = [0u8; 64];
     assert_eq!(state.poll_event(&mut frame), Ok(None));
-    let Some(approver) = state.approver_handle() else {
-        fail_msg("approver handle missing");
-    };
     let mut short_buf = [0u8; 4];
     assert_eq!(
         state.poll_approval_event(approver, &mut short_buf),
@@ -538,8 +594,12 @@ fn gate_mints_linear_permit_and_rejects_stale_replay_and_dry_run_execution() {
         state.evaluate_gate(&t2_unapproved).err(),
         Some(KernelErrorCode::ApprovalRequired)
     );
+    let Some(approver) = state.approver_handle() else {
+        fail_msg("approver handle missing");
+    };
+    let approve_payload = build_elicit_payload(&state, approver, approval_id, true);
     state
-        .approval_respond_via_endpoint(777, true, approval_id, true)
+        .approval_respond_payload(approver, &approve_payload)
         .unwrap_or_else(|e| fail(e));
     let t2_approved = GateRequest {
         required_tier: RING0_TIER_T2_ELEVATED,
@@ -621,9 +681,15 @@ fn mcp_invoke_end_to_end_audits_and_rejects_tamper_and_cancel() {
     let mut state: KernelState<MockArch, 32, 32, 8> =
         KernelState::from_boot_info(&boot, desc, manifests, MockArch::default(), 777)
             .unwrap_or_else(|e| fail(e));
+    // Unregistered session_badge MUST fail closed with PermissionDenied (no anonymous compat fallback).
     let (mut frame, len) =
         build_mcp_frame(RING0_BUS_OP_TOOLS_CALL, 0, 100).unwrap_or_else(|e| fail(e));
     let mut reply = [0u8; 256];
+    assert_eq!(
+        state.invoke(&frame[..len], &mut reply),
+        Err(KernelErrorCode::PermissionDenied)
+    );
+    let _caller_ep = register_caller_42(&mut state);
     let written = match state.invoke(&frame[..len], &mut reply) {
         Ok(w) => w,
         Err(e) => fail(e),
@@ -841,6 +907,7 @@ fn approval_reclamation_cycles_2_slot_queue_and_verifies_184b_payload() {
     let mut state: KernelState<MockArch, 32, 32, 8> =
         KernelState::from_boot_info(&boot, desc, manifests, MockArch::default(), 777)
             .unwrap_or_else(|e| fail(e));
+    let _caller_ep = register_caller_42(&mut state);
     let rights = RING0_CAP_RIGHT_READ
         | RING0_CAP_RIGHT_WRITE
         | RING0_CAP_RIGHT_DELETE
@@ -1095,11 +1162,8 @@ fn approval_reclamation_cycles_2_slot_queue_and_verifies_184b_payload() {
             1,
         )
         .unwrap_or_else(|e| fail(e));
-    assert!(
-        state
-            .approval_respond_via_endpoint(777, true, b_aid, true)
-            .is_ok()
-    );
+    let b_payload = build_elicit_payload(&state, approver, b_aid, true);
+    assert!(state.approval_respond_payload(approver, &b_payload).is_ok());
     state.budget_mut().generation = state.budget().generation.saturating_add(1);
     assert_eq!(
         state.approvals().verify_binding(

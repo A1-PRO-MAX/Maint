@@ -118,17 +118,6 @@ impl Default for ApprovalRecord {
     }
 }
 
-pub(crate) const fn valid_approval_mask<const N: usize>() -> u64 {
-    assert!(N <= 64);
-    if N == 64 {
-        u64::MAX
-    } else if N == 0 {
-        0
-    } else {
-        (1u64 << N) - 1
-    }
-}
-
 impl ApprovalRecord {
     pub(crate) fn matches_response_payload(
         &self,

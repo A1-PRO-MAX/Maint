@@ -8,6 +8,7 @@
 //!   SipHash-128 over fixed 80-byte integer metadata into `SeqMacAuditRing`.
 
 use os_abi::arch_port::ArchPort;
+use os_abi::codec::pack_u64_pair;
 use os_abi::constants::RING0_TIER_T1_REVERSIBLE;
 use os_abi::error::KernelErrorCode;
 use os_abi::fast_ipc::{FastIpcCapCallV2, FastIpcReplyV2};
@@ -15,16 +16,6 @@ use os_abi::fast_ipc::{FastIpcCapCallV2, FastIpcReplyV2};
 use crate::cspace::CapEntry;
 use crate::endpoint_ctx::TrustedEndpointHandle;
 use crate::state::{AuditRecordInput, KernelState};
-
-#[inline]
-const fn fast_integer_summary16(a: u64, b: u64) -> [u8; 16] {
-    let lo = a.to_le_bytes();
-    let hi = b.to_le_bytes();
-    [
-        lo[0], lo[1], lo[2], lo[3], lo[4], lo[5], lo[6], lo[7], hi[0], hi[1], hi[2], hi[3], hi[4],
-        hi[5], hi[6], hi[7],
-    ]
-}
 
 impl<P: ArchPort, const CAPS: usize, const AUDIT: usize, const APPROVALS: usize>
     KernelState<P, CAPS, AUDIT, APPROVALS>
@@ -50,30 +41,16 @@ impl<P: ArchPort, const CAPS: usize, const AUDIT: usize, const APPROVALS: usize>
                 return Err(self.audit_fast_reject(call, err, policy_epoch));
             }
         };
-        let Some(hot) = self
-            .cspace
-            .lookup_hot(call.cap_slot, call.cap_generation)
-            .copied()
-        else {
-            return Err(self.audit_fast_reject(
-                call,
-                KernelErrorCode::InvalidGeneration,
-                policy_epoch,
-            ));
+        let hot = match self.cspace.verify_hot_access(
+            call.cap_slot,
+            call.cap_generation,
+            call.object_kind,
+            endpoint.owner_domain_id,
+            call.required_rights,
+        ) {
+            Ok(h) => h,
+            Err(err) => return Err(self.audit_fast_reject(call, err, policy_epoch)),
         };
-        if hot.kind != call.object_kind {
-            return Err(self.audit_fast_reject(
-                call,
-                KernelErrorCode::InvalidObjectKind,
-                policy_epoch,
-            ));
-        }
-        if hot.owner_domain_id != endpoint.owner_domain_id {
-            return Err(self.audit_fast_reject(call, KernelErrorCode::OwnerMismatch, policy_epoch));
-        }
-        if (hot.rights & call.required_rights) != call.required_rights {
-            return Err(self.audit_fast_reject(call, KernelErrorCode::InvalidRights, policy_epoch));
-        }
         let entry = hot.to_fast_cap_entry(call.cap_slot);
 
         if !call.is_mutating() {
@@ -111,8 +88,8 @@ impl<P: ArchPort, const CAPS: usize, const AUDIT: usize, const APPROVALS: usize>
                 return Err(self.audit_fast_reject(call, err, policy_epoch));
             }
         };
-        let args_prefix = fast_integer_summary16(call.words[0], call.words[1]);
-        let uri_prefix = fast_integer_summary16(entry.object_ref, call.words[2]);
+        let args_prefix = pack_u64_pair(call.words[0], call.words[1]);
+        let uri_prefix = pack_u64_pair(entry.object_ref, call.words[2]);
         let (seq, _) = self.record_audit(AuditRecordInput {
             domain_id: call.domain_id,
             manifest_id: call.operation_id,
@@ -138,8 +115,8 @@ impl<P: ArchPort, const CAPS: usize, const AUDIT: usize, const APPROVALS: usize>
         policy_epoch: u64,
     ) -> KernelErrorCode {
         let cap_word = (u64::from(call.cap_slot) << 32) | u64::from(call.cap_generation);
-        let args_prefix = fast_integer_summary16(cap_word, call.words[0]);
-        let uri_prefix = fast_integer_summary16(call.request_id, call.words[2]);
+        let args_prefix = pack_u64_pair(cap_word, call.words[0]);
+        let uri_prefix = pack_u64_pair(call.request_id, call.words[2]);
         self.audit_reject_raw(
             call.domain_id,
             call.operation_id,

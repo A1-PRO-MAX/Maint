@@ -97,17 +97,6 @@ const fn ranges_overlap(a_start: u64, a_len: u64, b_start: u64, b_len: u64) -> b
     a_start < b_end && b_start < a_end
 }
 
-const fn valid_driver_mask<const MAX_DRIVERS: usize>() -> u32 {
-    assert!(MAX_DRIVERS <= 32);
-    if MAX_DRIVERS == 32 {
-        u32::MAX
-    } else if MAX_DRIVERS == 0 {
-        0
-    } else {
-        (1u32 << MAX_DRIVERS) - 1
-    }
-}
-
 /// Kernel-authoritative CPL3 driver registry with O(1) `irq_to_slot[256]` interrupt routing.
 #[derive(Debug)]
 pub struct DriverAuthorityTable<const MAX_DRIVERS: usize = 16> {
@@ -128,7 +117,10 @@ impl<const MAX_DRIVERS: usize> Default for DriverAuthorityTable<MAX_DRIVERS> {
 }
 
 impl<const MAX_DRIVERS: usize> DriverAuthorityTable<MAX_DRIVERS> {
-    const VALID_MASK: u32 = valid_driver_mask::<MAX_DRIVERS>();
+    const VALID_MASK: u32 = {
+        assert!(MAX_DRIVERS <= 32);
+        os_abi::bitset_pool::valid_mask_u64(MAX_DRIVERS) as u32
+    };
 
     #[must_use]
     pub const fn new() -> Self {

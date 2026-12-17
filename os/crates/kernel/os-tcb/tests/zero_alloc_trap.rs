@@ -11,21 +11,24 @@ use os_abi::Ring0ClientPort;
 use os_abi::arch_port::{ArchPort, AsidPoolId, FrameId, IommuDomainId, PagePerms, VSpaceId};
 use os_abi::boot_info::KernelBootInfoV2;
 use os_abi::bus_frame::{BusFrameHeaderV2, OperationManifestV2};
-use os_abi::bus_payload::ActionPayloadViewV2;
+use os_abi::bus_payload::{ActionPayloadViewV2, ElicitationRespondPayloadV2};
 use os_abi::codec::crc32c_abi;
 use os_abi::constants::{
-    RING0_ABI_VERSION, RING0_ARCH_X86_64, RING0_BOOT_FLAG_STRICT_ABI, RING0_BOOT_FLAG_ZERO_PTY,
-    RING0_BOOT_MAGIC, RING0_BUS_FRAME_MAGIC, RING0_BUS_OP_TOOLS_CALL, RING0_CAP_FLAG_LIVE,
-    RING0_MANIFEST_READ_ONLY, RING0_OBJ_UNTYPED, RING0_PAGE_SHIFT_4K, RING0_PRINCIPAL_AI_AGENT,
-    RING0_TIER_MAX, RING0_TIER_T0_READ_ONLY,
+    RING0_ABI_VERSION, RING0_APPROVAL_DECISION_APPROVE, RING0_ARCH_X86_64,
+    RING0_BOOT_FLAG_STRICT_ABI, RING0_BOOT_FLAG_ZERO_PTY, RING0_BOOT_MAGIC, RING0_BUS_FRAME_MAGIC,
+    RING0_BUS_OP_TOOLS_CALL, RING0_CAP_FLAG_LIVE, RING0_MANIFEST_READ_ONLY, RING0_OBJ_UNTYPED,
+    RING0_PAGE_SHIFT_4K, RING0_PRINCIPAL_AI_AGENT, RING0_TIER_MAX, RING0_TIER_T0_READ_ONLY,
 };
 use os_abi::error::KernelErrorCode;
+use os_abi::native_bus::approval_action_sha256;
+use os_abi::native_bus::{ApprovalAuthority, FrontendKind, NativePrincipalRole};
 use os_abi::policy::{PrincipalCeilingV2, StaticNamespaceBindingV2, StaticUriPrefixV2};
 use os_abi::policy_desc::StaticPolicyDescV2;
 use os_abi::uri::CanonicalUriV2;
 use os_abi::{BootRingTableV2, MemoryMapEntryV2};
 use os_tcb::KernelState;
 use os_tcb::cspace::{CapEntry, CapSpace, EpochBitmap, NO_CAP};
+use os_tcb::endpoint_ctx::{EndpointRole, RegisteredEndpoint};
 use os_tcb::governance::AuditRing;
 use os_tcb::governance::gate::{ChargeVector, GateRequest};
 use os_tcb::ipc::ReplyTable;
@@ -274,7 +277,7 @@ fn build_state() -> Box<KernelState<NullArch, 32, 32, 8>> {
     manifest.manifest_crc32c = crc32c_abi(&mraw[..60]);
     static MANIFESTS: std::sync::OnceLock<[OperationManifestV2; 1]> = std::sync::OnceLock::new();
     let manifests: &'static [OperationManifestV2] = MANIFESTS.get_or_init(|| [manifest]).as_slice();
-    match KernelState::from_boot_info(&boot, desc, manifests, NullArch, 777) {
+    let mut state = match KernelState::from_boot_info(&boot, desc, manifests, NullArch, 777) {
         Ok(state) => Box::new(state),
         Err(_) => Box::new(
             match KernelState::from_boot_info(
@@ -291,7 +294,16 @@ fn build_state() -> Box<KernelState<NullArch, 32, 32, 8>> {
                 }
             },
         ),
-    }
+    };
+    let _ = state.register_endpoint(RegisteredEndpoint {
+        session_badge: 42,
+        owner_domain_id: 1,
+        role: EndpointRole::Caller,
+        principal_role: NativePrincipalRole::AiAgent,
+        frontend: FrontendKind::ProtocolAdapter,
+        approval_authority: ApprovalAuthority::None,
+    });
+    state
 }
 
 fn build_bus_frame() -> ([u8; 512], usize) {
@@ -455,10 +467,26 @@ fn tcb_hot_paths_allocate_zero_heap() {
         ) else {
             return;
         };
-        let _ = state.approval_respond_via_endpoint(777, true, id, true);
-        let mut ev = [0u8; 64];
-        let _ = state.poll_event(&mut ev);
         if let Some(approver) = state.approver_handle() {
+            if let Ok(rec) = state.approval_record(approver, id) {
+                let payload = ElicitationRespondPayloadV2 {
+                    approval_id: id,
+                    policy_epoch: rec.policy_epoch,
+                    session_badge: rec.session_badge,
+                    decision: RING0_APPROVAL_DECISION_APPROVE,
+                    reserved0: [0; 7],
+                    bound_action_sha256: approval_action_sha256(rec.domain_id, rec.manifest_id),
+                    bound_uri_sha256: rec.uri_sha256,
+                    bound_args_sha256: rec.args_sha256,
+                    bound_profile_sha256: state.policy().sha256(),
+                    nonce: rec.nonce(),
+                    crc32c: 0,
+                    reserved1: 0,
+                };
+                let _ = state.approval_respond_payload(approver, &payload);
+            }
+            let mut ev = [0u8; 64];
+            let _ = state.poll_event(&mut ev);
             let _ = state.poll_approval_event(approver, &mut ev);
         }
         // ReplyTable one-shot + copy-rejection under TrapAlloc.

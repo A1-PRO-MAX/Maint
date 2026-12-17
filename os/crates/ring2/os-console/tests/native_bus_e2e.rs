@@ -9,18 +9,20 @@ use os_abi::arch_port::{ArchPort, AsidPoolId, FrameId, IommuDomainId, PagePerms,
 use os_abi::boot::{BootRingTableV2, MemoryMapEntryV2};
 use os_abi::boot_info::KernelBootInfoV2;
 use os_abi::bus_frame::OperationManifestV2;
-use os_abi::bus_payload::encode_args_tlv_v2;
+use os_abi::bus_payload::{ElicitationRespondPayloadV2, encode_args_tlv_v2};
 use os_abi::codec::crc32c_abi;
 use os_abi::constants::{
-    RING0_ABI_VERSION, RING0_ARCH_X86_64, RING0_BOOT_FLAG_STRICT_ABI, RING0_BOOT_FLAG_ZERO_PTY,
-    RING0_BOOT_MAGIC, RING0_CAP_FLAG_LIVE, RING0_CAP_RIGHT_CONFIGURE, RING0_CAP_RIGHT_DELETE,
-    RING0_CAP_RIGHT_READ, RING0_CAP_RIGHT_WRITE, RING0_DOMAIN_STORAGE, RING0_MANIFEST_DESTRUCTIVE,
-    RING0_MANIFEST_READ_ONLY, RING0_MANIFEST_REQUIRES_ELICITATION, RING0_NATIVE_INLINE_PAYLOAD_MAX,
-    RING0_OBJ_DEVICE, RING0_OP_STORAGE_LIST, RING0_OP_STORAGE_WRITE_NEW_VERSION,
-    RING0_PAGE_SHIFT_4K, RING0_PRINCIPAL_AI_AGENT, RING0_PRINCIPAL_DAEMON_USER,
-    RING0_PRINCIPAL_HUMAN_CLI, RING0_TIER_MAX, RING0_TIER_T0_READ_ONLY, RING0_TIER_T2_ELEVATED,
+    RING0_ABI_VERSION, RING0_APPROVAL_DECISION_APPROVE, RING0_ARCH_X86_64,
+    RING0_BOOT_FLAG_STRICT_ABI, RING0_BOOT_FLAG_ZERO_PTY, RING0_BOOT_MAGIC, RING0_CAP_FLAG_LIVE,
+    RING0_CAP_RIGHT_CONFIGURE, RING0_CAP_RIGHT_DELETE, RING0_CAP_RIGHT_READ, RING0_CAP_RIGHT_WRITE,
+    RING0_DOMAIN_STORAGE, RING0_MANIFEST_DESTRUCTIVE, RING0_MANIFEST_READ_ONLY,
+    RING0_MANIFEST_REQUIRES_ELICITATION, RING0_NATIVE_INLINE_PAYLOAD_MAX, RING0_OBJ_DEVICE,
+    RING0_OP_STORAGE_LIST, RING0_OP_STORAGE_WRITE_NEW_VERSION, RING0_PAGE_SHIFT_4K,
+    RING0_PRINCIPAL_AI_AGENT, RING0_PRINCIPAL_DAEMON_USER, RING0_PRINCIPAL_HUMAN_CLI,
+    RING0_TIER_MAX, RING0_TIER_T0_READ_ONLY, RING0_TIER_T2_ELEVATED,
 };
 use os_abi::error::KernelErrorCode;
+use os_abi::native_bus::approval_action_sha256;
 use os_abi::native_bus::{
     ApprovalAuthority, FrontendKind, NativeCapRef, NativeOpKind, NativeOperationSpec,
     NativePrincipalRole, NativeRequestV2, ObjectId, ObjectVersion, OperationPhase,
@@ -810,9 +812,29 @@ fn trace2_post_approval_cap_revoke_and_service_restart_invalidation() {
     ) else {
         std::process::exit(101);
     };
+    let Some(approver) = kernel.approver_handle() else {
+        std::process::exit(101);
+    };
+    let Ok(rec) = kernel.approval_record(approver, aid).copied() else {
+        std::process::exit(101);
+    };
+    let approve_payload = ElicitationRespondPayloadV2 {
+        approval_id: aid,
+        policy_epoch: rec.policy_epoch,
+        session_badge: rec.session_badge,
+        decision: RING0_APPROVAL_DECISION_APPROVE,
+        reserved0: [0; 7],
+        bound_action_sha256: approval_action_sha256(rec.domain_id, rec.manifest_id),
+        bound_uri_sha256: rec.uri_sha256,
+        bound_args_sha256: rec.args_sha256,
+        bound_profile_sha256: kernel.policy().sha256(),
+        nonce: rec.nonce(),
+        crc32c: 0,
+        reserved1: 0,
+    };
     assert!(
         kernel
-            .approval_respond_via_endpoint(9001, true, aid, true)
+            .approval_respond_payload(approver, &approve_payload)
             .is_ok()
     );
     assert!(
@@ -988,9 +1010,29 @@ fn plan_d1_unmapped_principals_and_c1_mutating_idempotency_and_unknown_phase() {
     ) else {
         std::process::exit(101);
     };
+    let Some(approver) = kernel.approver_handle() else {
+        std::process::exit(101);
+    };
+    let Ok(rec) = kernel.approval_record(approver, aid).copied() else {
+        std::process::exit(101);
+    };
+    let approve_payload = ElicitationRespondPayloadV2 {
+        approval_id: aid,
+        policy_epoch: rec.policy_epoch,
+        session_badge: rec.session_badge,
+        decision: RING0_APPROVAL_DECISION_APPROVE,
+        reserved0: [0; 7],
+        bound_action_sha256: approval_action_sha256(rec.domain_id, rec.manifest_id),
+        bound_uri_sha256: rec.uri_sha256,
+        bound_args_sha256: rec.args_sha256,
+        bound_profile_sha256: kernel.policy().sha256(),
+        nonce: rec.nonce(),
+        crc32c: 0,
+        reserved1: 0,
+    };
     assert!(
         kernel
-            .approval_respond_via_endpoint(9001, true, aid, true)
+            .approval_respond_payload(approver, &approve_payload)
             .is_ok()
     );
     let mut_req = NativeRequestV2 {

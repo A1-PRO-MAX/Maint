@@ -82,15 +82,6 @@ const fn ranges_overlap(a_start: u64, a_len: u64, b_start: u64, b_len: u64) -> b
     a_start < b_end && b_start < a_end
 }
 
-const fn valid_queue_mask<const MAX_QUEUES: usize>() -> u32 {
-    assert!(MAX_QUEUES > 0 && MAX_QUEUES <= 32);
-    if MAX_QUEUES == 32 {
-        u32::MAX
-    } else {
-        (1u32 << MAX_QUEUES) - 1
-    }
-}
-
 /// Flat SoA kernel registry enforcing 20-bit PASID uniqueness and 4 KiB doorbell BAR isolation.
 #[derive(Debug)]
 pub struct AccelAuthorityTable<const MAX_QUEUES: usize = 16> {
@@ -109,7 +100,10 @@ impl<const MAX_QUEUES: usize> Default for AccelAuthorityTable<MAX_QUEUES> {
 }
 
 impl<const MAX_QUEUES: usize> AccelAuthorityTable<MAX_QUEUES> {
-    const VALID_MASK: u32 = valid_queue_mask::<MAX_QUEUES>();
+    const VALID_MASK: u32 = {
+        assert!(MAX_QUEUES > 0 && MAX_QUEUES <= 32);
+        os_abi::bitset_pool::valid_mask_u64(MAX_QUEUES) as u32
+    };
 
     #[must_use]
     pub const fn new() -> Self {

@@ -215,26 +215,6 @@ impl<P: ArchPort, const CAPS: usize, const AUDIT: usize, const APPROVALS: usize>
         self.cspace.install_root(entry)
     }
 
-    /// Supervisor/ApprovalEndpoint decision entry (D7): requires the dedicated approval
-    /// channel badge; proofs cannot be forged from ordinary caller endpoints.
-    pub fn approval_respond_via_endpoint(
-        &mut self,
-        channel_badge: u64,
-        is_approval_channel: bool,
-        approval_id: u64,
-        approve: bool,
-    ) -> Result<(), KernelErrorCode> {
-        if !is_approval_channel
-            || self.approval_endpoint_badge_value == 0
-            || channel_badge != self.approval_endpoint_badge_value
-        {
-            return Err(KernelErrorCode::PermissionDenied);
-        }
-        let proof = ApprovalEndpointProof::issue(channel_badge);
-        self.approvals
-            .respond(&proof, approval_id, approve, self.tick)
-    }
-
     /// Native full-binding approval response using the 184-byte `ElicitationRespondPayloadV2`
     /// authenticated strictly through a registered `Approver` endpoint handle.
     pub fn approval_respond_payload(

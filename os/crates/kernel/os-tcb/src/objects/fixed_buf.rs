@@ -5,18 +5,10 @@
 //! per-request VSpace scans or page pinning.
 
 use os_abi::batch_ipc::{FIXED_BUF_FLAG_READ, FIXED_BUF_FLAG_WRITE, FixedBufDescV2};
+use os_abi::bitset_pool::valid_mask_u64;
 use os_abi::error::KernelErrorCode;
 
 use crate::cspace::CapSpace;
-
-const fn valid_buf_mask<const SLOTS: usize>() -> u64 {
-    assert!(SLOTS > 0 && SLOTS <= 64);
-    if SLOTS == 64 {
-        u64::MAX
-    } else {
-        (1u64 << SLOTS) - 1
-    }
-}
 
 /// DOD SoA fixed-capacity registered zero-copy buffer table (`1 <= SLOTS <= 64`, 0 heap).
 #[repr(C, align(64))]
@@ -39,7 +31,10 @@ impl<const SLOTS: usize> Default for FixedBufTable<SLOTS> {
 }
 
 impl<const SLOTS: usize> FixedBufTable<SLOTS> {
-    const VALID_MASK: u64 = valid_buf_mask::<SLOTS>();
+    const VALID_MASK: u64 = {
+        assert!(SLOTS > 0);
+        valid_mask_u64(SLOTS)
+    };
 
     #[must_use]
     pub const fn new() -> Self {

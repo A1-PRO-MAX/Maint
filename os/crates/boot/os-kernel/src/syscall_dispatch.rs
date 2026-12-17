@@ -155,19 +155,14 @@ pub fn dispatch_driver_syscall<
             iommu_cap_gen,
             len_bytes,
         } => {
-            let Some(cap) = state.cspace().lookup_hot(iommu_cap_slot, iommu_cap_gen) else {
-                return Err(KernelErrorCode::InvalidGeneration);
-            };
-            if cap.kind != RING0_OBJ_IOMMU_DOMAIN {
-                return Err(KernelErrorCode::InvalidObjectKind);
-            }
-            if cap.owner_domain_id != driver_domain_id {
-                return Err(KernelErrorCode::OwnerMismatch);
-            }
             let req_rights = RING0_CAP_RIGHT_MAP | RING0_CAP_RIGHT_CONFIGURE;
-            if (cap.rights & req_rights) != req_rights {
-                return Err(KernelErrorCode::InvalidRights);
-            }
+            let _ = state.cspace().verify_hot_access(
+                iommu_cap_slot,
+                iommu_cap_gen,
+                RING0_OBJ_IOMMU_DOMAIN,
+                driver_domain_id,
+                req_rights,
+            )?;
             let domain_id = drivers.authorize_dma_allocation(driver_domain_id, len_bytes)?;
             Ok(KernelSyscallResult::DriverDmaDomain(domain_id))
         }
@@ -177,18 +172,13 @@ pub fn dispatch_driver_syscall<
             irq_cap_gen,
             irq_line,
         } => {
-            let Some(cap) = state.cspace().lookup_hot(irq_cap_slot, irq_cap_gen) else {
-                return Err(KernelErrorCode::InvalidGeneration);
-            };
-            if cap.kind != RING0_OBJ_IRQ_HANDLER {
-                return Err(KernelErrorCode::InvalidObjectKind);
-            }
-            if cap.owner_domain_id != driver_domain_id {
-                return Err(KernelErrorCode::OwnerMismatch);
-            }
-            if (cap.rights & RING0_CAP_RIGHT_INVOKE) == 0 {
-                return Err(KernelErrorCode::InvalidRights);
-            }
+            let _ = state.cspace().verify_hot_access(
+                irq_cap_slot,
+                irq_cap_gen,
+                RING0_OBJ_IRQ_HANDLER,
+                driver_domain_id,
+                RING0_CAP_RIGHT_INVOKE,
+            )?;
             drivers.ack_driver_irq(driver_domain_id, irq_line, arch)?;
             Ok(KernelSyscallResult::IrqAcked(irq_line))
         }

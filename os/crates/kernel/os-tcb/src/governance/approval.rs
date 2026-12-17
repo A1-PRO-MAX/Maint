@@ -2,6 +2,7 @@
 //! bounded terminal-slot reclamation, and unforgeable `ApprovalEndpoint` proof enforcement.
 
 use os_abi::arch_port::ArchPort;
+use os_abi::bitset_pool::valid_mask_u64;
 use os_abi::bus_payload::ElicitationRespondPayloadV2;
 use os_abi::constants::{
     RING0_APPROVAL_DECISION_APPROVE, RING0_APPROVAL_DECISION_DENY, RING0_MAX_APPROVAL_TTL_TICKS,
@@ -10,7 +11,6 @@ use os_abi::constants::{
 use os_abi::crypto::{ct_eq, is_entropy_healthy};
 use os_abi::error::KernelErrorCode;
 
-use super::approval_record::valid_approval_mask;
 pub use super::approval_record::{
     APPROVAL_APPROVED, APPROVAL_CANCELLED, APPROVAL_CONSUMED, APPROVAL_DENIED, APPROVAL_EXPIRED,
     APPROVAL_PENDING, ApprovalEndpointProof, ApprovalRecord, DEFAULT_APPROVAL_RETENTION_TICKS,
@@ -29,7 +29,7 @@ pub struct ApprovalQueue<const N: usize> {
 }
 
 impl<const N: usize> ApprovalQueue<N> {
-    const VALID_MASK: u64 = valid_approval_mask::<N>();
+    const VALID_MASK: u64 = valid_mask_u64(N);
 
     #[must_use]
     pub const fn new(approval_endpoint_badge: u64) -> Self {

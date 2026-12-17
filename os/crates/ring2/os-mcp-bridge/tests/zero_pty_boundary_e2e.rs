@@ -16,6 +16,7 @@ use os_abi::constants::{
     RING0_TIER_T0_READ_ONLY, RING0_TIER_T2_ELEVATED,
 };
 use os_abi::error::KernelErrorCode;
+use os_abi::native_bus::{ApprovalAuthority, FrontendKind, NativePrincipalRole};
 use os_abi::policy::{PrincipalCeilingV2, StaticNamespaceBindingV2, StaticUriPrefixV2};
 use os_abi::policy_desc::StaticPolicyDescV2;
 use os_abi::uri::CanonicalUriV2;
@@ -24,6 +25,7 @@ mod common;
 use common::InMemoryApprovalChannel;
 use os_mcp_bridge::KernelMcpBridge;
 use os_tcb::KernelState;
+use os_tcb::endpoint_ctx::{EndpointRole, RegisteredEndpoint};
 use os_tcb::governance::gate::{ChargeVector, GateRequest};
 use os_wire_proto::ApprovalTransport;
 use os_wire_proto::{JsonValue, parse_json_strict};
@@ -280,9 +282,20 @@ impl Ring0ClientPort for KernelPort {
 fn bridge_to_tcb_end_to_end_t0_audit_cancel_and_approval_isolation() {
     let manifests = all_manifests();
     let desc = expect_ok(policy_desc(), "policy desc");
-    let state = expect_ok(
+    let mut state = expect_ok(
         KernelState::from_boot_info(&boot_info(), desc, manifests, TestArch, 777),
         "kernel state boot",
+    );
+    let _ = expect_ok(
+        state.register_endpoint(RegisteredEndpoint {
+            session_badge: 42,
+            owner_domain_id: 1,
+            role: EndpointRole::Caller,
+            principal_role: NativePrincipalRole::AiAgent,
+            frontend: FrontendKind::ProtocolAdapter,
+            approval_authority: ApprovalAuthority::None,
+        }),
+        "register caller 42",
     );
     let mut bridge = KernelMcpBridge::new(
         KernelPort(Box::new(state)),
@@ -427,7 +440,7 @@ fn trace5_differential_equivalence_native_ring1_vs_mcp_bridge_and_real_approval(
 
     let manifests = all_manifests();
     // Side A: MCP Bridge over real KernelState.
-    let state_mcp = expect_ok(
+    let mut state_mcp = expect_ok(
         KernelState::from_boot_info(
             &boot_info(),
             expect_ok(policy_desc(), "policy"),
@@ -436,6 +449,17 @@ fn trace5_differential_equivalence_native_ring1_vs_mcp_bridge_and_real_approval(
             777,
         ),
         "mcp kernel",
+    );
+    let _ = expect_ok(
+        state_mcp.register_endpoint(RegisteredEndpoint {
+            session_badge: 42,
+            owner_domain_id: 1,
+            role: EndpointRole::Caller,
+            principal_role: NativePrincipalRole::AiAgent,
+            frontend: FrontendKind::ProtocolAdapter,
+            approval_authority: ApprovalAuthority::None,
+        }),
+        "register mcp caller 42",
     );
     let mut bridge = KernelMcpBridge::new(
         KernelPort(Box::new(state_mcp)),

@@ -325,23 +325,28 @@ fn plumber_badge_hop_limit_tlv_and_no_auto_approval() {
         Err(KernelErrorCode::InvalidField)
     );
     assert_eq!(router.add_rule(1, 10, 20, 7, 2), Ok(()));
+    assert_eq!(
+        router.add_rule(1, 10, 20, 7, 2),
+        Err(KernelErrorCode::ProviderConflict)
+    );
     let dispatch = PlumberDispatch {
         event_kind: 7,
         requires_approval: false,
         destructive: false,
         hops_so_far: 0,
     };
+    let _ = attrs;
     assert_eq!(
-        router.dispatch(1, 11, 0, &attrs, &dispatch),
+        router.dispatch_ref(1, 11, 0, 0, 0, 16, &dispatch),
         Err(KernelErrorCode::IdentityMismatch)
     );
-    assert_eq!(router.dispatch(1, 10, 55, &attrs, &dispatch), Ok(1));
+    assert_eq!(router.dispatch_ref(1, 10, 55, 2, 64, 128, &dispatch), Ok(1));
     let approval = PlumberDispatch {
         requires_approval: true,
         ..dispatch
     };
     assert_eq!(
-        router.dispatch(1, 10, 55, &attrs, &approval),
+        router.dispatch_ref(1, 10, 55, 2, 64, 128, &approval),
         Err(KernelErrorCode::ApprovalRequired)
     );
     let too_far = PlumberDispatch {
@@ -349,9 +354,9 @@ fn plumber_badge_hop_limit_tlv_and_no_auto_approval() {
         ..dispatch
     };
     assert_eq!(
-        router.dispatch(1, 10, 55, &attrs, &too_far),
+        router.dispatch_ref(1, 10, 55, 2, 64, 128, &too_far),
         Err(KernelErrorCode::Overrun)
     );
-    assert_eq!(router.pop_event().map(|e| e.sender_badge), Some(55));
-    assert_eq!(router.pop_event(), None);
+    assert_eq!(router.pop_ref_event().map(|e| e.sender_badge), Some(55));
+    assert_eq!(router.pop_ref_event(), None);
 }

@@ -4,6 +4,7 @@
 //! `confirmed_terminal_mask: u64`) is packed separately from the cold 152 B `ReceiptEntry`
 //! array so a 32-slot miss scan touches at most 4 cache lines (<= 25 ns).
 
+use os_abi::bitset_pool::valid_mask_u64;
 use os_abi::crypto::ct_eq;
 use os_abi::error::KernelErrorCode;
 use os_abi::native_bus::OperationPhase;
@@ -75,17 +76,6 @@ pub enum IdempotencyCheck<'a> {
     Conflict,
 }
 
-const fn valid_slot_mask<const N: usize>() -> u64 {
-    assert!(N <= 64);
-    if N == 64 {
-        u64::MAX
-    } else if N == 0 {
-        0
-    } else {
-        (1u64 << N) - 1
-    }
-}
-
 /// Bounded zero-alloc SoA kernel receipt table (`N <= 64`).
 #[derive(Debug, Clone)]
 pub struct ReceiptTable<const N: usize> {
@@ -103,7 +93,7 @@ impl<const N: usize> Default for ReceiptTable<N> {
 }
 
 impl<const N: usize> ReceiptTable<N> {
-    const VALID_MASK: u64 = valid_slot_mask::<N>();
+    const VALID_MASK: u64 = valid_mask_u64(N);
 
     #[must_use]
     pub const fn new() -> Self {

@@ -15,6 +15,8 @@ use os_abi::batch_ipc::{
     BatchCqeV2, BatchSqeV2, RING0_BATCH_SQE_FLAG_ALL, RING0_BATCH_SQE_FLAG_FIXED_BUF,
     RING0_BATCH_SQE_FLAG_MUTATING, RING0_BATCH_SQE_FLAG_WRITE_BUF, RING0_MAX_BATCH_OPS,
 };
+use os_abi::bitset_pool::valid_mask_u64;
+use os_abi::codec::pack_u64_pair;
 use os_abi::error::KernelErrorCode;
 
 use crate::objects::FixedBufTable;
@@ -23,15 +25,6 @@ pub use crate::preauth_types::{
     PreAuthHandle, PreAuthOpenSpec,
 };
 use crate::state::{AuditRecordInput, KernelState};
-
-const fn valid_lane_mask<const MAX_LANES: usize>() -> u64 {
-    assert!(MAX_LANES > 0 && MAX_LANES <= 64);
-    if MAX_LANES == 64 {
-        u64::MAX
-    } else {
-        (1u64 << MAX_LANES) - 1
-    }
-}
 
 #[inline(always)]
 fn resolve_sqe_buf<const B: usize>(
@@ -57,16 +50,6 @@ fn resolve_sqe_buf<const B: usize>(
     .map(Some)
 }
 
-#[inline(always)]
-const fn pack_u64_pair(a: u64, b: u64) -> [u8; 16] {
-    let lo = a.to_le_bytes();
-    let hi = b.to_le_bytes();
-    [
-        lo[0], lo[1], lo[2], lo[3], lo[4], lo[5], lo[6], lo[7], hi[0], hi[1], hi[2], hi[3], hi[4],
-        hi[5], hi[6], hi[7],
-    ]
-}
-
 /// Cache-line-aligned pre-authorized locked pass-through lane table (`MAX_LANES <= 64`).
 #[repr(C, align(64))]
 #[derive(Debug)]
@@ -84,7 +67,10 @@ impl<const MAX_LANES: usize> Default for PreAuthLaneTable<MAX_LANES> {
 }
 
 impl<const MAX_LANES: usize> PreAuthLaneTable<MAX_LANES> {
-    pub(crate) const VALID_MASK: u64 = valid_lane_mask::<MAX_LANES>();
+    pub(crate) const VALID_MASK: u64 = {
+        assert!(MAX_LANES > 0);
+        valid_mask_u64(MAX_LANES)
+    };
 
     #[must_use]
     pub const fn new() -> Self {

@@ -19,7 +19,7 @@ use os_arch_x86_64::cpu::{
     SyscallMsrConfig, Tss64,
 };
 use os_arch_x86_64::iommu::{IommuBackendKind, VtdHardwareUnit};
-use os_arch_x86_64::mm::{PcidPool, StaticFrameAllocator, encode_cr3_with_pcid};
+use os_arch_x86_64::mm::{BuddyFrameAllocator, PcidPool, encode_cr3_with_pcid};
 use os_arch_x86_64::sync::DisableLocalIrqGuard;
 use os_arch_x86_64::time::DualMonotonicClock;
 use os_arch_x86_64::{X86_64Arch, crc32c_gpr};
@@ -110,16 +110,16 @@ fn ostd_frame_allocator_pcid_context_and_xsave_contracts() {
             reserved1: [0; 24],
         },
     ];
-    let Ok(mut alloc) = StaticFrameAllocator::<8, 8>::from_memmap(&entries) else {
+    let Ok(mut alloc) = BuddyFrameAllocator::from_memmap(&entries) else {
         std::process::exit(101);
     };
     // Physical page 0 MUST be skipped (null-page defense).
-    assert_eq!(alloc.alloc_frame(), Ok(FrameId(0x1000)));
-    assert_eq!(alloc.alloc_frame(), Ok(FrameId(0x2000)));
-    assert_eq!(alloc.alloc_frame(), Ok(FrameId(0x3000)));
-    assert_eq!(alloc.alloc_frame(), Err(KernelErrorCode::QuotaExceeded));
-    assert_eq!(alloc.free_frame(FrameId(0x2000)), Ok(()));
-    assert_eq!(alloc.alloc_frame(), Ok(FrameId(0x2000)));
+    assert_eq!(alloc.alloc_order(0), Ok(FrameId(0x1000)));
+    assert_eq!(alloc.alloc_order(0), Ok(FrameId(0x2000)));
+    assert_eq!(alloc.alloc_order(0), Ok(FrameId(0x3000)));
+    assert_eq!(alloc.alloc_order(0), Err(KernelErrorCode::QuotaExceeded));
+    assert_eq!(alloc.free_order(FrameId(0x2000), 0), Ok(()));
+    assert_eq!(alloc.alloc_order(0), Ok(FrameId(0x2000)));
 
     let mut pcids = PcidPool::new();
     assert_eq!(pcids.allocate(), Ok((1, false)));

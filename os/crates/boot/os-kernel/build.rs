@@ -1,0 +1,21 @@
+//! Higher-half ELF64 linker script wiring for `os-kernel` binary on `x86_64-unknown-none`.
+
+use std::path::PathBuf;
+
+fn main() {
+    println!("cargo:rerun-if-env-changed=TARGET");
+    if std::env::var("TARGET").as_deref() != Ok("x86_64-unknown-none") {
+        return;
+    }
+    let Ok(manifest_dir) = std::env::var("CARGO_MANIFEST_DIR") else {
+        return;
+    };
+    let ld_path = PathBuf::from(manifest_dir)
+        .join("..")
+        .join("..")
+        .join("..")
+        .join("targets")
+        .join("x86_64-kernel.ld");
+    println!("cargo:rerun-if-changed={}", ld_path.display());
+    println!("cargo:rustc-link-arg-bin=os-kernel=-T{}", ld_path.display());
+}

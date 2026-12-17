@@ -103,3 +103,8 @@ opt-level = "z"
 
 [profile.release.package.os-kernel]
 opt-level = "z"
+
+[profile.release-dev]
+inherits = "release"
+lto = "thin"
+codegen-units = 16

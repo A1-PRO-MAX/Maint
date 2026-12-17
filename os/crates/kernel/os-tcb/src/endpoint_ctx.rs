@@ -8,6 +8,7 @@
 //! Wire headers can never escalate role or claim approval authority; the kernel binds every
 //! invocation exclusively from its registered endpoint record.
 
+use os_abi::bitset_pool::valid_mask_u64;
 use os_abi::error::KernelErrorCode;
 use os_abi::native_bus::{ApprovalAuthority, FrontendKind, NativePrincipalRole};
 
@@ -75,17 +76,6 @@ impl RegisteredEndpoint {
     }
 }
 
-const fn valid_endpoint_mask<const N: usize>() -> u64 {
-    assert!(N <= 64);
-    if N == 64 {
-        u64::MAX
-    } else if N == 0 {
-        0
-    } else {
-        (1u64 << N) - 1
-    }
-}
-
 const fn empty_endpoint() -> RegisteredEndpoint {
     RegisteredEndpoint {
         session_badge: 0,
@@ -114,7 +104,7 @@ impl<const N: usize> Default for EndpointRegistry<N> {
 }
 
 impl<const N: usize> EndpointRegistry<N> {
-    const VALID_MASK: u64 = valid_endpoint_mask::<N>();
+    const VALID_MASK: u64 = valid_mask_u64(N);
 
     #[must_use]
     pub const fn new() -> Self {

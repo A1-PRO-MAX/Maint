@@ -1,6 +1,7 @@
-//! Typed Plan 9 plumber router (Ring 1 OS service): authenticated badge identity,
-//! canonical TLV attributes via `os_abi::tlv`, hop limits, and no auto-approval.
+//! Unified zero-copy Plan 9 plumber router (Ring 1 OS service): authenticated badge identity,
+//! canonical TLV attribute validator, hop limits, and single zero-copy `FixedBuf` event ring.
 
+use os_abi::bitset_pool::valid_mask_u64;
 use os_abi::constants::{RING0_MAX_PLUMB_ATTR_BYTES, RING0_MAX_PLUMB_HOPS};
 use os_abi::error::KernelErrorCode;
 use os_abi::tlv::validate_args_tlv_v2;
@@ -15,36 +16,6 @@ pub struct PlumberRule {
     pub dest_domain: u32,
     pub event_kind: u16,
     pub max_hops: u8,
-    pub active: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PlumberEvent {
-    pub event_id: u64,
-    pub rule_id: u32,
-    pub source_domain: u32,
-    pub dest_domain: u32,
-    pub event_kind: u16,
-    pub sender_badge: u64,
-    pub hops: u8,
-    pub attrs_len: u16,
-    pub attrs: [u8; PLUMBER_MAX_ATTRS_BYTES],
-}
-
-impl Default for PlumberEvent {
-    fn default() -> Self {
-        Self {
-            event_id: 0,
-            rule_id: 0,
-            source_domain: 0,
-            dest_domain: 0,
-            event_kind: 0,
-            sender_badge: 0,
-            hops: 0,
-            attrs_len: 0,
-            attrs: [0; PLUMBER_MAX_ATTRS_BYTES],
-        }
-    }
 }
 
 /// Caller-supplied dispatch hints; plumber never treats these as authorization.
@@ -68,7 +39,7 @@ pub fn validate_attrs(bytes: &[u8]) -> Result<usize, KernelErrorCode> {
     Ok(count)
 }
 
-/// Zero-copy event referencing a pre-registered `FixedBufTable` window (no 512 B payload copy).
+/// Zero-copy event referencing a pre-registered `FixedBufTable` window (no inline payload copy).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PlumberRefEvent {
     pub event_id: u64,
@@ -83,15 +54,13 @@ pub struct PlumberRefEvent {
     pub hops: u8,
 }
 
+/// Single-ring zero-copy Plan 9 plumber router (`R <= 64`, zero heap, O(1) bitmask rule lookup).
 #[derive(Debug, Clone)]
 pub struct PlumberRouter<const R: usize, const E: usize> {
     rule_active_mask: u64,
     rule_ids: [u32; R],
     rules: [PlumberRule; R],
-    events: [PlumberEvent; E],
     ref_events: [PlumberRefEvent; E],
-    event_head: usize,
-    event_len: usize,
     ref_head: usize,
     ref_len: usize,
     next_event_id: u64,
@@ -104,9 +73,11 @@ impl<const R: usize, const E: usize> Default for PlumberRouter<R, E> {
 }
 
 impl<const R: usize, const E: usize> PlumberRouter<R, E> {
+    const RULE_MASK: u64 = valid_mask_u64(R);
+
     #[must_use]
     pub const fn new() -> Self {
-        assert!(R <= 64);
+        let _ = Self::RULE_MASK;
         Self {
             rule_active_mask: 0,
             rule_ids: [0u32; R],
@@ -117,22 +88,8 @@ impl<const R: usize, const E: usize> PlumberRouter<R, E> {
                     dest_domain: 0,
                     event_kind: 0,
                     max_hops: 0,
-                    active: false,
                 }
             }; R],
-            events: [const {
-                PlumberEvent {
-                    event_id: 0,
-                    rule_id: 0,
-                    source_domain: 0,
-                    dest_domain: 0,
-                    event_kind: 0,
-                    sender_badge: 0,
-                    hops: 0,
-                    attrs_len: 0,
-                    attrs: [0; PLUMBER_MAX_ATTRS_BYTES],
-                }
-            }; E],
             ref_events: [const {
                 PlumberRefEvent {
                     event_id: 0,
@@ -147,8 +104,6 @@ impl<const R: usize, const E: usize> PlumberRouter<R, E> {
                     hops: 0,
                 }
             }; E],
-            event_head: 0,
-            event_len: 0,
             ref_head: 0,
             ref_len: 0,
             next_event_id: 1,
@@ -194,14 +149,10 @@ impl<const R: usize, const E: usize> PlumberRouter<R, E> {
         {
             return Err(KernelErrorCode::InvalidField);
         }
-        let full = if R == 64 {
-            u64::MAX
-        } else if R == 0 {
-            0
-        } else {
-            (1u64 << R) - 1
-        };
-        let free = (!self.rule_active_mask) & full;
+        if self.find_rule(rule_id).is_some() {
+            return Err(KernelErrorCode::ProviderConflict);
+        }
+        let free = (!self.rule_active_mask) & Self::RULE_MASK;
         if free == 0 {
             return Err(KernelErrorCode::QuotaExceeded);
         }
@@ -214,65 +165,8 @@ impl<const R: usize, const E: usize> PlumberRouter<R, E> {
             dest_domain,
             event_kind,
             max_hops,
-            active: true,
         };
         Ok(())
-    }
-
-    /// Dispatch across a rule: caller identity must match source domain & non-zero badge.
-    pub fn dispatch(
-        &mut self,
-        rule_id: u32,
-        authenticated_domain: u32,
-        sender_badge: u64,
-        attrs: &[u8],
-        input: &PlumberDispatch,
-    ) -> Result<u64, KernelErrorCode> {
-        if sender_badge == 0 || authenticated_domain == 0 {
-            return Err(KernelErrorCode::IdentityMismatch);
-        }
-        let Some(rule) = self.find_rule(rule_id) else {
-            return Err(KernelErrorCode::ResourceNotFound);
-        };
-        if rule.source_domain != authenticated_domain || rule.event_kind != input.event_kind {
-            return Err(KernelErrorCode::IdentityMismatch);
-        }
-        if input.requires_approval || input.destructive {
-            return Err(KernelErrorCode::ApprovalRequired);
-        }
-        let next_hop = input
-            .hops_so_far
-            .checked_add(1)
-            .ok_or(KernelErrorCode::Overrun)?;
-        if next_hop > rule.max_hops.min(PLUMBER_MAX_HOPS) {
-            return Err(KernelErrorCode::Overrun);
-        }
-        let _ = validate_attrs(attrs)?;
-        if E == 0 || self.event_len >= E {
-            return Err(KernelErrorCode::BackpressureFull);
-        }
-        let event_id = self.next_event_id;
-        self.next_event_id = self
-            .next_event_id
-            .checked_add(1)
-            .ok_or(KernelErrorCode::ReceiptSeqOverflow)?;
-        let mut event = PlumberEvent {
-            event_id,
-            rule_id,
-            source_domain: authenticated_domain,
-            dest_domain: rule.dest_domain,
-            event_kind: rule.event_kind,
-            sender_badge,
-            hops: next_hop,
-            attrs_len: attrs.len() as u16,
-            ..PlumberEvent::default()
-        };
-        let copy_len = attrs.len().min(PLUMBER_MAX_ATTRS_BYTES);
-        event.attrs[..copy_len].copy_from_slice(&attrs[..copy_len]);
-        let idx = Self::wrap_e(self.event_head + self.event_len);
-        self.events[idx] = event;
-        self.event_len += 1;
-        Ok(event_id)
     }
 
     /// Zero-copy high-throughput dispatch referencing a pre-registered `FixedBuf` slice.
@@ -342,18 +236,8 @@ impl<const R: usize, const E: usize> PlumberRouter<R, E> {
         Some(ev)
     }
 
-    pub fn pop_event(&mut self) -> Option<PlumberEvent> {
-        if self.event_len == 0 || E == 0 {
-            return None;
-        }
-        let event = self.events[self.event_head];
-        self.event_head = Self::wrap_e(self.event_head + 1);
-        self.event_len -= 1;
-        Some(event)
-    }
-
     #[must_use]
     pub const fn pending(&self) -> usize {
-        self.event_len
+        self.ref_len
     }
 }

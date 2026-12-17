@@ -4,6 +4,7 @@ use os_abi::arch_port::ArchPort;
 use os_abi::bus_frame::BusFrameHeaderV2;
 use os_abi::bus_payload::{ActionPayloadViewV2, ElicitationRespondPayloadV2};
 use os_abi::bus_reply::{BusReplyHeaderV2, CapTransferDescV2};
+use os_abi::codec::pack_u64_pair;
 use os_abi::constants::{
     RING0_ABI_VERSION, RING0_BUS_FLAG_APPROVAL_CHANNEL, RING0_BUS_FLAG_CANCEL,
     RING0_BUS_OP_CANCEL_NOTIFY, RING0_BUS_OP_ELICITATION_RESPOND, RING0_BUS_REPLY_MAGIC,
@@ -11,14 +12,11 @@ use os_abi::constants::{
     RING0_OP_MODE_EXECUTE, RING0_OP_MODE_PREVIEW, RING0_OP_MODE_QUERY_RECEIPT,
 };
 use os_abi::error::KernelErrorCode;
-use os_abi::native_bus::{
-    ApprovalAuthority, FrontendKind, NativeCapRef, NativeOpKind, NativePrincipalRole,
-    NativeRequestV2, OperationPhase,
-};
+use os_abi::native_bus::{NativeCapRef, NativeOpKind, OperationPhase};
 use os_abi::tlv::parse_dispatch_tlv_meta;
 
-use crate::dispatch_native::{NativeDispatchOpts, args_sha256, prefix16};
-use crate::endpoint_ctx::{EndpointRole, RegisteredEndpoint};
+use crate::dispatch_native::{NativeDispatchOpts, prefix16};
+use crate::dispatch_native_receipt::NativeRequestView;
 use crate::governance::approval::ApprovalEndpointProof;
 use crate::state::{AuditRecordInput, KernelState};
 
@@ -207,7 +205,9 @@ pub(crate) fn dispatch_elicitation_respond<
 impl<P: ArchPort, const CAPS: usize, const AUDIT: usize, const APPROVALS: usize>
     KernelState<P, CAPS, AUDIT, APPROVALS>
 {
-    /// Framed `Ring0ClientPort::invoke` entry delegating execution through `invoke_native_checked`.
+    /// Single-pass zero-copy `Ring0ClientPort::invoke` entry delegating directly to
+    /// `invoke_native_checked`: strictly requires a kernel-registered non-approver endpoint
+    /// (no anonymous fallback, no duplicate manifest lookup, no double SHA-256, no TLV copy).
     pub(crate) fn dispatch_port_frame(
         &mut self,
         request: &[u8],
@@ -216,6 +216,16 @@ impl<P: ArchPort, const CAPS: usize, const AUDIT: usize, const APPROVALS: usize>
         let (header, payload_bytes, caps_offset) = parse_frame(request)?;
         if header.opcode == RING0_BUS_OP_ELICITATION_RESPOND {
             return dispatch_elicitation_respond(self, &header, payload_bytes, out_reply);
+        }
+        let Some(endpoint) = self.endpoints.find_by_badge(header.session_badge).copied() else {
+            return Err(KernelErrorCode::PermissionDenied);
+        };
+        if endpoint.can_approve()
+            || (header.flags & RING0_BUS_FLAG_APPROVAL_CHANNEL) != 0
+            || (self.approval_endpoint_badge() != 0
+                && header.session_badge == self.approval_endpoint_badge())
+        {
+            return Err(KernelErrorCode::PermissionDenied);
         }
         let payload = ActionPayloadViewV2::parse_parts(payload_bytes)?;
         let meta = parse_dispatch_tlv_meta(payload.args_tlv)?;
@@ -227,62 +237,6 @@ impl<P: ArchPort, const CAPS: usize, const AUDIT: usize, const APPROVALS: usize>
         ) {
             return Err(KernelErrorCode::InvalidField);
         }
-        let manifest = match self.manifests.lookup(header.domain_id, tool_id) {
-            Ok(m) => *m,
-            Err(err) => {
-                return Err(self.audit_reject_raw(
-                    header.domain_id,
-                    tool_id,
-                    err,
-                    header.policy_epoch,
-                    [0; 16],
-                    [0; 16],
-                ));
-            }
-        };
-        let args_pfx = prefix16(&args_sha256(payload.args_tlv));
-        let uri_pfx = prefix16(&payload.uri.sha256());
-        if payload.args_tlv.len() > usize::from(manifest.max_args_bytes)
-            || payload.args_tlv.len() > RING0_NATIVE_INLINE_PAYLOAD_MAX
-            || header.cap_slots_count > u16::from(manifest.max_cap_slots)
-        {
-            return Err(self.audit_reject_raw(
-                header.domain_id,
-                tool_id,
-                KernelErrorCode::InvalidLength,
-                header.policy_epoch,
-                args_pfx,
-                uri_pfx,
-            ));
-        }
-        let (endpoint, expected_owner) =
-            match self.endpoints.find_by_badge(header.session_badge).copied() {
-                Some(ep) => {
-                    if ep.can_approve() {
-                        return Err(KernelErrorCode::PermissionDenied);
-                    }
-                    (ep, Some(ep.owner_domain_id))
-                }
-                None => {
-                    if (header.flags & RING0_BUS_FLAG_APPROVAL_CHANNEL) != 0
-                        || (self.approval_endpoint_badge() != 0
-                            && header.session_badge == self.approval_endpoint_badge())
-                    {
-                        return Err(KernelErrorCode::PermissionDenied);
-                    }
-                    (
-                        RegisteredEndpoint {
-                            session_badge: header.session_badge,
-                            owner_domain_id: 0,
-                            role: EndpointRole::Caller,
-                            principal_role: NativePrincipalRole::AiAgent,
-                            frontend: FrontendKind::ProtocolAdapter,
-                            approval_authority: ApprovalAuthority::None,
-                        },
-                        None,
-                    )
-                }
-            };
         if (header.flags & RING0_BUS_FLAG_CANCEL) != 0
             || header.opcode == RING0_BUS_OP_CANCEL_NOTIFY
         {
@@ -291,46 +245,18 @@ impl<P: ArchPort, const CAPS: usize, const AUDIT: usize, const APPROVALS: usize>
                 tool_id,
                 KernelErrorCode::InvalidRequest,
                 header.policy_epoch,
-                args_pfx,
-                uri_pfx,
+                pack_u64_pair(header.request_id, header.session_badge),
+                pack_u64_pair(payload.idempotency_key, payload.pre_etag_hash),
             ));
+        }
+        if payload.args_tlv.len() > RING0_NATIVE_INLINE_PAYLOAD_MAX
+            || header.cap_slots_count > RING0_MAX_CAP_TRANSFER_SLOTS
+        {
+            return Err(KernelErrorCode::InvalidLength);
         }
         if out_reply.len() < 80 {
             return Err(KernelErrorCode::BufferTooSmall);
         }
-        let mut caps = [NativeCapRef::default(); RING0_MAX_CAP_TRANSFER_SLOTS as usize];
-        let cap_count = usize::from(header.cap_slots_count);
-        for (idx, dst) in caps.iter_mut().take(cap_count).enumerate() {
-            let d = parse_cap_transfer(request, caps_offset, idx)?;
-            *dst = NativeCapRef {
-                slot: d.src_cspace_slot,
-                generation: d.src_generation,
-                rights_mask: d.rights_mask,
-                object_kind: d.object_kind,
-            };
-        }
-        let mut native_req = NativeRequestV2 {
-            domain_id: header.domain_id,
-            operation_id: tool_id,
-            op_kind: match op_mode {
-                RING0_OP_MODE_PREVIEW => NativeOpKind::Preview,
-                RING0_OP_MODE_QUERY_RECEIPT => NativeOpKind::QueryReceipt,
-                _ => NativeOpKind::Execute,
-            },
-            request_id: header.request_id,
-            policy_epoch: header.policy_epoch,
-            budget_epoch: header.budget_epoch,
-            idempotency_key: payload.idempotency_key,
-            expected_version: payload.pre_etag_hash,
-            approval_id: meta.approval_id.unwrap_or(0),
-            target_uri: payload.uri,
-            cap_count: cap_count as u8,
-            caps,
-            args_len: payload.args_tlv.len() as u16,
-            args_tlv: [0u8; RING0_NATIVE_INLINE_PAYLOAD_MAX],
-        };
-        native_req.args_tlv[..payload.args_tlv.len()].copy_from_slice(payload.args_tlv);
-
         if op_mode == RING0_OP_MODE_QUERY_RECEIPT && payload.idempotency_key == 0 {
             let body = encode_receipt_body(
                 OperationPhase::Unknown,
@@ -354,18 +280,46 @@ impl<P: ArchPort, const CAPS: usize, const AUDIT: usize, const APPROVALS: usize>
             );
         }
 
-        let schema_prefix = manifest.schema_sha256;
+        let mut caps = [NativeCapRef::default(); RING0_MAX_CAP_TRANSFER_SLOTS as usize];
+        let cap_count = usize::from(header.cap_slots_count);
+        for (idx, dst) in caps.iter_mut().take(cap_count).enumerate() {
+            let d = parse_cap_transfer(request, caps_offset, idx)?;
+            *dst = NativeCapRef {
+                slot: d.src_cspace_slot,
+                generation: d.src_generation,
+                rights_mask: d.rights_mask,
+                object_kind: d.object_kind,
+            };
+        }
+        let view = NativeRequestView {
+            domain_id: header.domain_id,
+            operation_id: tool_id,
+            op_kind: match op_mode {
+                RING0_OP_MODE_PREVIEW => NativeOpKind::Preview,
+                RING0_OP_MODE_QUERY_RECEIPT => NativeOpKind::QueryReceipt,
+                _ => NativeOpKind::Execute,
+            },
+            request_id: header.request_id,
+            idempotency_key: payload.idempotency_key,
+            expected_version: payload.pre_etag_hash,
+            approval_id: meta.approval_id.unwrap_or(0),
+            target_uri: &payload.uri,
+            caps: &caps[..cap_count],
+            args_slice: payload.args_tlv,
+        };
+        let mut schema_prefix = [0u8; 8];
         let reply = self.invoke_native_checked(
             endpoint,
             NativeDispatchOpts {
-                expected_owner,
+                expected_owner: Some(endpoint.owner_domain_id),
                 require_mutating_idempotency_key: false,
                 confirm_delivery: true,
             },
-            &native_req,
-            |permit| {
+            &view,
+            |permit, manifest| {
+                schema_prefix.copy_from_slice(&manifest.schema_sha256[..8]);
                 let mut body = [0u8; 16];
-                body[..8].copy_from_slice(&schema_prefix[..8]);
+                body[..8].copy_from_slice(&manifest.schema_sha256[..8]);
                 body[8..16].copy_from_slice(&permit.permit_id.to_le_bytes());
                 Ok((
                     payload.pre_etag_hash,
@@ -386,7 +340,7 @@ impl<P: ArchPort, const CAPS: usize, const AUDIT: usize, const APPROVALS: usize>
             b
         } else {
             let mut b = [0u8; 16];
-            b[..8].copy_from_slice(&schema_prefix[..8]);
+            b[..8].copy_from_slice(&schema_prefix);
             b[8..16].copy_from_slice(&reply.body[..8]);
             b
         };

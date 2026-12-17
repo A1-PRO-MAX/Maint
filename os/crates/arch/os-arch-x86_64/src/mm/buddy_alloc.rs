@@ -8,7 +8,9 @@
 //!   in L1 cache (~2-4 ns) with half-capacity batch refill/drain against the buddy allocator.
 
 use os_abi::arch_port::FrameId;
+use os_abi::boot::MemoryMapEntryV2;
 use os_abi::boot_handoff::BOOT_NULL_PAGE_BYTES;
+use os_abi::constants::RING0_MEM_TYPE_USABLE;
 use os_abi::error::KernelErrorCode;
 
 use crate::paging::PAGE_BYTES;
@@ -90,6 +92,31 @@ impl BuddyFrameAllocator {
             }
         }
         Ok(alloc)
+    }
+
+    /// Seed the canonical buddy zone directly from validated `MemoryMapEntryV2` descriptors
+    /// (clips physical null page `BOOT_NULL_PAGE_BYTES`; replaces legacy `StaticFrameAllocator`).
+    pub fn from_memmap(entries: &[MemoryMapEntryV2]) -> Result<Self, KernelErrorCode> {
+        for entry in entries {
+            if entry.mem_type != RING0_MEM_TYPE_USABLE || entry.len_bytes < PAGE_BYTES {
+                continue;
+            }
+            let raw_start = entry.base_phys.max(BOOT_NULL_PAGE_BYTES);
+            let Some(raw_end) = entry.base_phys.checked_add(entry.len_bytes) else {
+                return Err(KernelErrorCode::InvalidField);
+            };
+            let aligned_start = (raw_start.saturating_add(PAGE_BYTES - 1)) & !(PAGE_BYTES - 1);
+            let aligned_end = raw_end & !(PAGE_BYTES - 1);
+            if aligned_end <= aligned_start {
+                continue;
+            }
+            let pages =
+                (((aligned_end - aligned_start) / PAGE_BYTES) as usize).min(BUDDY_ZONE_PAGES);
+            if pages > 0 {
+                return Self::new_zone(aligned_start, pages);
+            }
+        }
+        Err(KernelErrorCode::QuotaExceeded)
     }
 
     #[inline(always)]

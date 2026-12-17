@@ -7,104 +7,22 @@ use os_abi::arch_port::ArchPort;
 use os_abi::audit::fast_summary16;
 use os_abi::bus_frame::OperationManifestV2;
 use os_abi::constants::RING0_TIER_T0_READ_ONLY;
-use os_abi::crypto::{Sha256, domain_hash};
 use os_abi::error::KernelErrorCode;
-use os_abi::native_bus::{
-    NativeCapRef, NativeOpKind, NativeReplyV2, NativeRequestV2, OperationPhase,
-};
+use os_abi::native_bus::{NativeOpKind, NativeReplyV2, NativeRequestV2, OperationPhase};
 
-use crate::cspace::CapSpace;
+pub(crate) use crate::dispatch_native_receipt::{
+    NativeDispatchOpts, NativeRequestView, validate_all_cap_slots,
+};
+pub use crate::dispatch_native_receipt::{args_sha256, compute_intent_sha256, prefix16};
 use crate::endpoint_ctx::{RegisteredEndpoint, TrustedEndpointHandle};
 use crate::governance::gate::{
     ChargeVector, GateRequest, PermitReceipt, evaluate_and_mint_with_uri_hash,
 };
 use crate::governance::receipt::{IdempotencyCheck, ReceiptEntry, ReceiptKey};
 use crate::manifest::{
-    manifest_is_destructive, manifest_is_public_discovery, manifest_is_read_only,
-    manifest_required_cap_rights, manifest_requires_elicitation,
+    manifest_is_destructive, manifest_is_read_only, manifest_requires_elicitation,
 };
 use crate::state::{AuditRecordInput, KernelState};
-
-/// Domain-separated SHA-256 of kernel-visible canonical TLV args.
-#[must_use]
-pub fn args_sha256(args_tlv: &[u8]) -> [u8; 32] {
-    domain_hash(b"R0ARGS1", args_tlv)
-}
-
-/// First 16 bytes of a 32-byte digest for compact audit summaries.
-#[must_use]
-pub fn prefix16(hash: &[u8; 32]) -> [u8; 16] {
-    let mut out = [0u8; 16];
-    out.copy_from_slice(&hash[..16]);
-    out
-}
-
-/// Dispatch options distinguishing native endpoint-bound calls from MCP port-frame adapters.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct NativeDispatchOpts {
-    pub(crate) expected_owner: Option<u32>,
-    pub(crate) require_mutating_idempotency_key: bool,
-    pub(crate) confirm_delivery: bool,
-}
-
-/// Compute deterministic intent hash binding args, expected CAS version, and mode (1 SHA-256 block).
-#[must_use]
-pub fn compute_intent_sha256(args_hash: &[u8; 32], expected_version: u64, mode: u8) -> [u8; 32] {
-    let mut buf = [0u8; 50];
-    buf[0..9].copy_from_slice(b"R0INTENT1");
-    buf[9..41].copy_from_slice(args_hash);
-    buf[41..49].copy_from_slice(&expected_version.to_le_bytes());
-    buf[49] = mode;
-    let mut h = Sha256::new();
-    h.update(&buf);
-    h.finalize()
-}
-
-/// Validate EVERY capability reference carried by a request; if ANY slot fails (including
-/// secondary slots after slot 0), the entire frame is rejected fail-closed.
-pub(crate) fn validate_all_cap_slots<const CAPS: usize>(
-    cspace: &CapSpace<CAPS, CAPS>,
-    caps: &[NativeCapRef],
-    expected_owner_domain: Option<u32>,
-    manifest: &OperationManifestV2,
-) -> Result<bool, KernelErrorCode> {
-    if caps.len() > usize::from(manifest.max_cap_slots) {
-        return Err(KernelErrorCode::InvalidTransfer);
-    }
-    if caps.is_empty() {
-        return if manifest_is_public_discovery(manifest) {
-            Ok(true)
-        } else {
-            Err(KernelErrorCode::PermissionDenied)
-        };
-    }
-    let required_primary = manifest_required_cap_rights(manifest);
-    for (idx, cap) in caps.iter().enumerate() {
-        cap.validate()?;
-        let Some(entry) = cspace.lookup_hot(cap.slot, cap.generation) else {
-            return Err(KernelErrorCode::InvalidGeneration);
-        };
-        if entry.kind != cap.object_kind {
-            return Err(KernelErrorCode::InvalidObjectKind);
-        }
-        if let Some(owner) = expected_owner_domain
-            && entry.owner_domain_id != owner
-        {
-            return Err(KernelErrorCode::OwnerMismatch);
-        }
-        if (entry.rights & cap.rights_mask) != cap.rights_mask {
-            return Err(KernelErrorCode::InvalidRights);
-        }
-        if idx == 0 && manifest.required_tier != RING0_TIER_T0_READ_ONLY {
-            let has_required = (cap.rights_mask & required_primary) == required_primary
-                && (entry.rights & required_primary) == required_primary;
-            if !has_required {
-                return Err(KernelErrorCode::InvalidRights);
-            }
-        }
-    }
-    Ok(true)
-}
 
 impl<P: ArchPort, const CAPS: usize, const AUDIT: usize, const APPROVALS: usize>
     KernelState<P, CAPS, AUDIT, APPROVALS>
@@ -125,6 +43,18 @@ impl<P: ArchPort, const CAPS: usize, const AUDIT: usize, const APPROVALS: usize>
             // Approver endpoints may ONLY answer approvals, never execute caller actions.
             return Err(KernelErrorCode::PermissionDenied);
         }
+        let view = NativeRequestView {
+            domain_id: req.domain_id,
+            operation_id: req.operation_id,
+            op_kind: req.op_kind,
+            request_id: req.request_id,
+            idempotency_key: req.idempotency_key,
+            expected_version: req.expected_version,
+            approval_id: req.approval_id,
+            target_uri: &req.target_uri,
+            caps: &req.caps[..usize::from(req.cap_count)],
+            args_slice: req.args_slice(),
+        };
         self.invoke_native_checked(
             endpoint,
             NativeDispatchOpts {
@@ -132,23 +62,47 @@ impl<P: ArchPort, const CAPS: usize, const AUDIT: usize, const APPROVALS: usize>
                 require_mutating_idempotency_key: true,
                 confirm_delivery: false,
             },
-            req,
-            commit_fn,
+            &view,
+            |receipt, _| commit_fn(receipt),
         )
     }
 
-    /// Single shared TCB execution pipeline used by both native callers and framed client ports.
+    /// Single shared zero-copy TCB execution pipeline used by both native and framed callers.
     pub(crate) fn invoke_native_checked(
         &mut self,
         endpoint: RegisteredEndpoint,
         opts: NativeDispatchOpts,
-        req: &NativeRequestV2,
-        commit_fn: impl FnOnce(&PermitReceipt) -> Result<(u64, u64, [u8; 16], usize), KernelErrorCode>,
+        req: &NativeRequestView<'_>,
+        commit_fn: impl FnOnce(
+            &PermitReceipt,
+            &OperationManifestV2,
+        ) -> Result<(u64, u64, [u8; 16], usize), KernelErrorCode>,
     ) -> Result<NativeReplyV2, KernelErrorCode> {
-        let manifest = *self.manifests.lookup(req.domain_id, req.operation_id)?;
-        let args_slice = req.args_slice();
-        if args_slice.len() > usize::from(manifest.max_args_bytes) {
-            return Err(KernelErrorCode::InvalidLength);
+        let manifest = match self.manifests.lookup(req.domain_id, req.operation_id) {
+            Ok(m) => *m,
+            Err(err) => {
+                return Err(self.audit_reject_raw(
+                    req.domain_id,
+                    req.operation_id,
+                    err,
+                    self.policy.epoch(),
+                    [0; 16],
+                    [0; 16],
+                ));
+            }
+        };
+        let args_slice = req.args_slice;
+        if args_slice.len() > usize::from(manifest.max_args_bytes)
+            || req.caps.len() > usize::from(manifest.max_cap_slots)
+        {
+            return Err(self.audit_reject_raw(
+                req.domain_id,
+                req.operation_id,
+                KernelErrorCode::InvalidLength,
+                self.policy.epoch(),
+                fast_summary16(b"R0ARG-LN", args_slice),
+                fast_summary16(b"R0URI-LN", req.target_uri.as_bytes()),
+            ));
         }
         let mut reply = NativeReplyV2::empty(req.domain_id, req.operation_id, req.request_id);
         reply.policy_epoch = self.policy.epoch();
@@ -242,25 +196,20 @@ impl<P: ArchPort, const CAPS: usize, const AUDIT: usize, const APPROVALS: usize>
         }
 
         // Validate ALL capability transfer slots before gate evaluation.
-        let caps_slice = &req.caps[..usize::from(req.cap_count)];
-        let cap_live = match validate_all_cap_slots(
-            &self.cspace,
-            caps_slice,
-            opts.expected_owner,
-            &manifest,
-        ) {
-            Ok(v) => v,
-            Err(err) => {
-                return Err(self.audit_reject_raw(
-                    req.domain_id,
-                    req.operation_id,
-                    err,
-                    self.policy.epoch(),
-                    args_pfx,
-                    uri_pfx,
-                ));
-            }
-        };
+        let cap_live =
+            match validate_all_cap_slots(&self.cspace, req.caps, opts.expected_owner, &manifest) {
+                Ok(v) => v,
+                Err(err) => {
+                    return Err(self.audit_reject_raw(
+                        req.domain_id,
+                        req.operation_id,
+                        err,
+                        self.policy.epoch(),
+                        args_pfx,
+                        uri_pfx,
+                    ));
+                }
+            };
 
         // Pre-check audit & receipt capacity BEFORE charging budget or consuming approval.
         if !self.audit.can_append() {
@@ -279,7 +228,7 @@ impl<P: ArchPort, const CAPS: usize, const AUDIT: usize, const APPROVALS: usize>
             required_tier: manifest.required_tier,
             destructive,
             requires_elicitation: manifest_requires_elicitation(&manifest),
-            target_uri: &req.target_uri,
+            target_uri: req.target_uri,
             args_sha256: args_hash,
             charge: ChargeVector {
                 targets: 1,
@@ -361,7 +310,7 @@ impl<P: ArchPort, const CAPS: usize, const AUDIT: usize, const APPROVALS: usize>
             }
         };
 
-        let (rev_before, rev_after, body_preview, body_len) = match commit_fn(&receipt) {
+        let (rev_before, rev_after, body_preview, body_len) = match commit_fn(&receipt, &manifest) {
             Ok(v) => v,
             Err(err) => {
                 let (seq, mac) = self.record_audit(AuditRecordInput {

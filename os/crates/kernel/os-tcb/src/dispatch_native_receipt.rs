@@ -2,12 +2,114 @@
 //! (`#![no_std]`, zero-alloc, `#![forbid(unsafe_code)]`).
 
 use os_abi::arch_port::ArchPort;
+use os_abi::bus_frame::OperationManifestV2;
+use os_abi::constants::RING0_TIER_T0_READ_ONLY;
+use os_abi::crypto::{Sha256, domain_hash};
 use os_abi::error::KernelErrorCode;
-use os_abi::native_bus::{NativeReplyV2, NativeRequestV2, OperationPhase};
+use os_abi::native_bus::{NativeCapRef, NativeOpKind, NativeReplyV2, OperationPhase};
+use os_abi::uri::CanonicalUriV2;
 
-use crate::dispatch_native::compute_intent_sha256;
+use crate::cspace::CapSpace;
 use crate::governance::receipt::{ReceiptEntry, ReceiptKey};
+use crate::manifest::{manifest_is_public_discovery, manifest_required_cap_rights};
 use crate::state::KernelState;
+
+/// Domain-separated SHA-256 of kernel-visible canonical TLV args.
+#[must_use]
+pub fn args_sha256(args_tlv: &[u8]) -> [u8; 32] {
+    domain_hash(b"R0ARGS1", args_tlv)
+}
+
+/// First 16 bytes of a 32-byte digest for compact audit summaries.
+#[must_use]
+pub fn prefix16(hash: &[u8; 32]) -> [u8; 16] {
+    let mut out = [0u8; 16];
+    out.copy_from_slice(&hash[..16]);
+    out
+}
+
+/// Dispatch options distinguishing native endpoint-bound calls from framed port adapters.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct NativeDispatchOpts {
+    pub(crate) expected_owner: Option<u32>,
+    pub(crate) require_mutating_idempotency_key: bool,
+    pub(crate) confirm_delivery: bool,
+}
+
+/// Compute deterministic intent hash binding args, expected CAS version, and mode (1 SHA-256 block).
+#[must_use]
+pub fn compute_intent_sha256(args_hash: &[u8; 32], expected_version: u64, mode: u8) -> [u8; 32] {
+    let mut buf = [0u8; 50];
+    buf[0..9].copy_from_slice(b"R0INTENT1");
+    buf[9..41].copy_from_slice(args_hash);
+    buf[41..49].copy_from_slice(&expected_version.to_le_bytes());
+    buf[49] = mode;
+    let mut h = Sha256::new();
+    h.update(&buf);
+    h.finalize()
+}
+
+/// Validate EVERY capability reference carried by a request; if ANY slot fails (including
+/// secondary slots after slot 0), the entire frame is rejected fail-closed.
+pub(crate) fn validate_all_cap_slots<const CAPS: usize>(
+    cspace: &CapSpace<CAPS, CAPS>,
+    caps: &[NativeCapRef],
+    expected_owner_domain: Option<u32>,
+    manifest: &OperationManifestV2,
+) -> Result<bool, KernelErrorCode> {
+    if caps.len() > usize::from(manifest.max_cap_slots) {
+        return Err(KernelErrorCode::InvalidTransfer);
+    }
+    if caps.is_empty() {
+        return if manifest_is_public_discovery(manifest) {
+            Ok(true)
+        } else {
+            Err(KernelErrorCode::PermissionDenied)
+        };
+    }
+    let required_primary = manifest_required_cap_rights(manifest);
+    for (idx, cap) in caps.iter().enumerate() {
+        cap.validate()?;
+        let Some(entry) = cspace.lookup_hot(cap.slot, cap.generation) else {
+            return Err(KernelErrorCode::InvalidGeneration);
+        };
+        if entry.kind != cap.object_kind {
+            return Err(KernelErrorCode::InvalidObjectKind);
+        }
+        if let Some(owner) = expected_owner_domain
+            && entry.owner_domain_id != owner
+        {
+            return Err(KernelErrorCode::OwnerMismatch);
+        }
+        if (entry.rights & cap.rights_mask) != cap.rights_mask {
+            return Err(KernelErrorCode::InvalidRights);
+        }
+        if idx == 0 && manifest.required_tier != RING0_TIER_T0_READ_ONLY {
+            let has_required = (cap.rights_mask & required_primary) == required_primary
+                && (entry.rights & required_primary) == required_primary;
+            if !has_required {
+                return Err(KernelErrorCode::InvalidRights);
+            }
+        }
+    }
+    Ok(true)
+}
+
+/// Zero-copy borrowed request view shared by native and framed dispatchers (eliminates 512 B
+/// `args_tlv` copy and duplicate manifest/hash passes).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct NativeRequestView<'a> {
+    pub(crate) domain_id: u16,
+    pub(crate) operation_id: u32,
+    pub(crate) op_kind: NativeOpKind,
+    pub(crate) request_id: u64,
+    pub(crate) idempotency_key: u64,
+    pub(crate) expected_version: u64,
+    pub(crate) approval_id: u64,
+    pub(crate) target_uri: &'a CanonicalUriV2,
+    pub(crate) caps: &'a [NativeCapRef],
+    pub(crate) args_slice: &'a [u8],
+}
 
 pub(crate) struct NativeCancelCtx {
     pub(crate) key: ReceiptKey,
@@ -22,7 +124,7 @@ impl<P: ArchPort, const CAPS: usize, const AUDIT: usize, const APPROVALS: usize>
     /// Read-only `NativeOpKind::QueryReceipt` lookup; never consumes budget or triggers side effects.
     pub(crate) fn handle_native_query_receipt(
         &self,
-        req: &NativeRequestV2,
+        req: &NativeRequestView<'_>,
         session_badge: u64,
         mut reply: NativeReplyV2,
     ) -> Result<NativeReplyV2, KernelErrorCode> {
@@ -58,7 +160,7 @@ impl<P: ArchPort, const CAPS: usize, const AUDIT: usize, const APPROVALS: usize>
     /// report `Cancelled`, and full unconfirmed receipt tables reject before mutating audit state.
     pub(crate) fn handle_native_cancel(
         &mut self,
-        req: &NativeRequestV2,
+        req: &NativeRequestView<'_>,
         ctx: NativeCancelCtx,
         mut reply: NativeReplyV2,
     ) -> Result<NativeReplyV2, KernelErrorCode> {

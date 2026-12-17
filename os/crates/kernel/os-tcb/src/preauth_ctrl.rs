@@ -37,27 +37,18 @@ impl<const MAX_LANES: usize> PreAuthLaneTable<MAX_LANES> {
         if spec.allow_mutating && ceiling.max_tier < RING0_TIER_T1_REVERSIBLE {
             return Err(KernelErrorCode::TierDenied);
         }
-        let Some(hot) = state
-            .cspace
-            .lookup_hot(spec.cap_slot, spec.cap_generation)
-            .copied()
-        else {
-            return Err(KernelErrorCode::InvalidGeneration);
-        };
-        if hot.kind != spec.object_kind {
-            return Err(KernelErrorCode::InvalidObjectKind);
-        }
-        if hot.owner_domain_id != endpoint.owner_domain_id {
-            return Err(KernelErrorCode::OwnerMismatch);
-        }
         let req_rights = if spec.allow_mutating {
             spec.required_rights | RING0_CAP_RIGHT_WRITE
         } else {
             spec.required_rights
         };
-        if (hot.rights & req_rights) != req_rights {
-            return Err(KernelErrorCode::InvalidRights);
-        }
+        let hot = state.cspace.verify_hot_access(
+            spec.cap_slot,
+            spec.cap_generation,
+            spec.object_kind,
+            endpoint.owner_domain_id,
+            req_rights,
+        )?;
         if spec.quota_bytes > ceiling.max_bytes {
             return Err(KernelErrorCode::BudgetExhausted);
         }

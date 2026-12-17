@@ -54,6 +54,32 @@ impl<const N: usize, const E: usize> CapSpace<N, E> {
         self.cnode.lookup_hot(cap_id, generation)
     }
 
+    /// Canonical single-source-of-truth Ring 0 hot capability authorization check:
+    /// validates liveness, generation, object kind, owner domain, and required rights in `O(1)`.
+    #[inline(always)]
+    pub fn verify_hot_access(
+        &self,
+        cap_id: u32,
+        generation: u32,
+        expected_kind: u16,
+        expected_owner: u32,
+        required_rights: u32,
+    ) -> Result<HotCapSlot, KernelErrorCode> {
+        let Some(hot) = self.cnode.lookup_hot(cap_id, generation).copied() else {
+            return Err(KernelErrorCode::InvalidGeneration);
+        };
+        if hot.kind != expected_kind {
+            return Err(KernelErrorCode::InvalidObjectKind);
+        }
+        if hot.owner_domain_id != expected_owner {
+            return Err(KernelErrorCode::OwnerMismatch);
+        }
+        if (hot.rights & required_rights) != required_rights {
+            return Err(KernelErrorCode::InvalidRights);
+        }
+        Ok(hot)
+    }
+
     /// Install a root (non-derived) capability (kernel retype / initial CSpace setup).
     pub fn install_root(&mut self, mut entry: CapEntry) -> Result<CapEntry, KernelErrorCode> {
         entry.parent_cap_id = NO_CAP;

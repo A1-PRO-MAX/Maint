@@ -309,10 +309,6 @@ impl<const MAX_TCBS: usize> EevdfRunQueue<MAX_TCBS> {
         Some(prev)
     }
 
-    pub fn clear_current(&mut self) {
-        let _ = self.block_current();
-    }
-
     #[inline]
     #[must_use]
     pub fn peek_earliest_eligible(&self) -> Option<(u16, u64)> {
