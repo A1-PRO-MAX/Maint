@@ -152,7 +152,10 @@ impl StaticPolicyDescV2 {
     /// Seal canonical digest and CRC fields after mutating policy fields (single pass).
     pub fn seal(&mut self) {
         let mut fields = self.encode_fields();
-        let digest = domain_hash(b"RING0_POLICY_V2", &fields[..POLICY_FIELDS_BYTES]);
+        let digest = domain_hash(
+            crate::constants::RING0_DOM_POLICY_V2,
+            &fields[..POLICY_FIELDS_BYTES],
+        );
         self.policy_sha256 = digest;
         let _ = write_bytes(&mut fields, POLICY_FIELDS_BYTES, &digest);
         self.crc32c = crc32c_abi(&fields[..POLICY_CRC_OFFSET]);
@@ -162,14 +165,20 @@ impl StaticPolicyDescV2 {
     #[must_use]
     pub fn compute_policy_sha256(&self) -> [u8; 32] {
         let fields = self.encode_fields();
-        domain_hash(b"RING0_POLICY_V2", &fields[..POLICY_FIELDS_BYTES])
+        domain_hash(
+            crate::constants::RING0_DOM_POLICY_V2,
+            &fields[..POLICY_FIELDS_BYTES],
+        )
     }
 
     /// Encode to little-endian bytes (fields + canonical digest + CRC32C).
     #[must_use]
     pub fn to_le_bytes(&self) -> [u8; RING0_POLICY_DESC_BYTES] {
         let mut out = self.encode_fields();
-        let digest = domain_hash(b"RING0_POLICY_V2", &out[..POLICY_FIELDS_BYTES]);
+        let digest = domain_hash(
+            crate::constants::RING0_DOM_POLICY_V2,
+            &out[..POLICY_FIELDS_BYTES],
+        );
         let _ = write_bytes(&mut out, POLICY_FIELDS_BYTES, &digest);
         let crc = crc32c_abi(&out[..POLICY_CRC_OFFSET]);
         let _ = write_bytes(&mut out, POLICY_CRC_OFFSET, &crc.to_le_bytes());
@@ -345,7 +354,10 @@ impl StaticPolicyDescV2 {
     /// Verify canonical SHA-256 digest and CRC32C seal in one single pass (zero double-hash).
     pub fn verify_seal(&self) -> Result<(), KernelErrorCode> {
         let fields = self.encode_fields();
-        let digest = domain_hash(b"RING0_POLICY_V2", &fields[..POLICY_FIELDS_BYTES]);
+        let digest = domain_hash(
+            crate::constants::RING0_DOM_POLICY_V2,
+            &fields[..POLICY_FIELDS_BYTES],
+        );
         if !crate::crypto::ct_eq(&digest, &self.policy_sha256) {
             return Err(KernelErrorCode::InvalidCrc);
         }

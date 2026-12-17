@@ -171,3 +171,17 @@ pub const fn is_all_zero(bytes: &[u8]) -> bool {
     }
     true
 }
+
+/// Fail-closed half-open `[start, start + len)` range overlap predicate (single source of truth).
+/// Overflowing intervals are treated conservatively as overlapping.
+#[inline(always)]
+#[must_use]
+pub const fn ranges_overlap_u64(a_start: u64, a_len: u64, b_start: u64, b_len: u64) -> bool {
+    let Some(a_end) = a_start.checked_add(a_len) else {
+        return true;
+    };
+    let Some(b_end) = b_start.checked_add(b_len) else {
+        return true;
+    };
+    a_start < b_end && b_start < a_end
+}

@@ -260,7 +260,7 @@ impl CanonicalUriV2 {
     /// Domain-separated SHA-256 of the canonical URI.
     #[must_use]
     pub fn sha256(&self) -> [u8; 32] {
-        domain_hash(b"RING0_URI_V2", self.as_bytes())
+        domain_hash(crate::constants::RING0_DOM_URI_V2, self.as_bytes())
     }
 
     /// Copy canonical bytes into a fixed buffer; returns `BufferTooSmall` if too short.

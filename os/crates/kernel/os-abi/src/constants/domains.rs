@@ -10,6 +10,7 @@ pub const RING0_DOMAIN_PROCMGR: u16 = 6;
 pub const RING0_DOMAIN_DEVMGR: u16 = 7;
 pub const RING0_DOMAIN_ACCEL: u16 = 8;
 pub const RING0_DOMAIN_RESCUE: u16 = 9;
+pub const RING0_DOMAIN_FIRMWARE: u16 = 10;
 
 /// Canonical typed native operation IDs (`u32`, clustered by domain high byte).
 pub const RING0_OP_VFS_READ: u32 = 0x0101;
@@ -49,6 +50,8 @@ pub const RING0_OP_DEVMGR_BIND: u32 = 0x0702;
 pub const RING0_OP_DEVMGR_QUARANTINE: u32 = 0x0703;
 pub const RING0_OP_ACCEL_SUBMIT: u32 = 0x0801;
 pub const RING0_OP_ACCEL_FENCE_WAIT: u32 = 0x0802;
+pub const RING0_OP_FW_TELEMETRY_READ: u32 = 0x0A01;
+pub const RING0_OP_FW_ATTEST_PROXY: u32 = 0x0A02;
 
 /// Native control bus opcodes (`u16`, stable; grouped by subsystem).
 pub const RING0_BUS_OP_PING: u16 = 0x0001;

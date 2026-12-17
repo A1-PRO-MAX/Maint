@@ -75,6 +75,31 @@ const _: () = {
 };
 
 impl ServiceChannelDescV2 {
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self {
+            magic: 0,
+            abi_version: 0,
+            flags: 0,
+            service_id: 0,
+            domain_id: 0,
+            generation: 0,
+            endpoint_gen: 0,
+            preauth_lane_gen: 0,
+            sq_shm_region_id: 0,
+            cq_shm_region_id: 0,
+            endpoint_slot: 0,
+            preauth_lane_id: 0,
+            fixed_buf_base_slot: 0,
+            fixed_buf_count: 0,
+            placement_class: 0,
+            state: 0,
+            reserved0: 0,
+            reserved1: [0; 3],
+            crc32c: 0,
+        }
+    }
+
     #[inline]
     fn encode_body(&self) -> [u8; 60] {
         let mut out = [0u8; 60];

@@ -66,3 +66,14 @@ pub const RING0_EXIT_CODE_KERNEL_PANIC: u32 = 0x2F;
 /// Canonical boot attestation policy label and self-test frame tag (zero scattered literals).
 pub const RING0_UEFI_DEFAULT_POLICY_LABEL: &[u8] = b"os-boot-uefi-default-policy-v2";
 pub const RING0_UEFI_SELFTEST_TAG: &[u8] = b"UEFI_H0_OK";
+
+/// Primordial Ring 1 control-plane & isolated driver default address-space layout constants.
+pub const RING0_PRIMORDIAL_PT_PROCMGR: u64 = 0x0011_0000;
+pub const RING0_PRIMORDIAL_PT_GOV: u64 = 0x0012_0000;
+pub const RING0_PRIMORDIAL_PT_DEVMGR: u64 = 0x0013_0000;
+pub const RING0_PRIMORDIAL_IPC_BASE_VA: u64 = 0x1000_0000;
+pub const RING0_PRIMORDIAL_IPC_STRIDE: u64 = 0x0001_0000;
+pub const RING0_DRIVER_PT_BASE_PHYS: u64 = 0x0020_0000;
+pub const RING0_DEFAULT_DRIVER_AFFINITY: u64 = 0x000F;
+pub const RING0_DEFAULT_DRIVER_PRIO: u8 = 4;
+pub const RING0_DEFAULT_DRIVER_FIXED_BUFS: u16 = 4;

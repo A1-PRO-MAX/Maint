@@ -28,8 +28,10 @@ pub mod device_abi;
 pub mod dma_nvme;
 pub mod driver_grant;
 pub mod driver_loop;
+pub mod driver_ports;
 pub mod error;
 pub mod fast_ipc;
+pub mod firmware_abi;
 pub mod ipc;
 pub mod lease;
 pub mod lockfree;
@@ -37,6 +39,7 @@ pub mod mpsc_ring;
 pub mod native_bus;
 pub mod nvme;
 pub mod page_grant;
+pub mod passthrough_abi;
 pub mod policy;
 pub mod policy_desc;
 pub mod procmgr_abi;
@@ -55,7 +58,8 @@ pub mod uri;
 pub use accel_grant::{AccelQueueGrantV2, TimelineFenceV2};
 pub use addressing::{DiagFrameV2, GlobalObjectRefV2};
 pub use arch_port::{
-    ArchPort, ArchStub, AsidPoolId, FrameId, IommuDomainId, MonotonicClockKind, PagePerms, VSpaceId,
+    ArchPort, ArchStub, AsidPoolId, BusRootScanPort, FrameId, InterruptCtrlPort, IommuDomainId,
+    MonotonicClockKind, MonotonicTimerPort, PagePerms, VSpaceId,
 };
 pub use audit::{MacAuditEntry, fast_summary16, siphash24_128};
 pub use batch_ipc::{
@@ -80,6 +84,7 @@ pub use bus_reply::{BusReplyHeaderV2, CapTransferDescV2};
 pub use cap_obj::{CapSlotDescV2, rights_mask_allowed_for_kind};
 pub use codec::{
     crc32c_abi, crc32c_const, crc32c_update, crc32c_update_const, is_all_zero, pack_u64_pair,
+    ranges_overlap_u64,
 };
 pub use constants::*;
 pub use crypto::{Sha256, ct_eq, domain_hash, hex_nibble, is_entropy_healthy, sha256};
@@ -93,8 +98,10 @@ pub use driver_loop::{
     DriverControlCmd, DriverDomainLoop, DriverLoopHostPort, DriverLoopState, DriverTickBudget,
     DriverTickReport,
 };
+pub use driver_ports::{BoundDeviceTable, FixedDriverRing};
 pub use error::KernelErrorCode;
 pub use fast_ipc::{FastIpcCapCallV2, FastIpcReplyV2};
+pub use firmware_abi::{FirmwareNodeDescV2, FirmwareNodeKind, FirmwareTablePort};
 pub use ipc::{
     EndpointDescV2, FaultFrameV2, IpcBufferDescV2, MsgTagV2, NotificationDescV2, ReplyDescV2,
 };
@@ -108,6 +115,7 @@ pub use native_bus::{
 };
 pub use nvme::{NvmeFdpZoneDescV2, NvmeQueueCapDescV2, ZnsObjectZoneHintV2};
 pub use page_grant::{PageGrantDescV2, UntypedDescV2};
+pub use passthrough_abi::{DmaWindowTable, DriverPassthroughGrantV2, PassthroughMode};
 pub use policy::{
     BudgetContextDescV2, PrincipalCeilingV2, StaticNamespaceBindingV2, StaticUriPrefixV2,
 };

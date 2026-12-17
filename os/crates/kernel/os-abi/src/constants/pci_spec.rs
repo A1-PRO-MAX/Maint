@@ -13,20 +13,26 @@ pub const PCI_SPEC_CFG_STATUS: usize = 0x06;
 pub const PCI_SPEC_CFG_REV_CLASS: usize = 0x08;
 pub const PCI_SPEC_CFG_HEADER_TYPE: usize = 0x0E;
 pub const PCI_SPEC_CFG_BAR0: usize = 0x10;
+pub const PCI_SPEC_CFG_BRIDGE_BUS_NUMS: usize = 0x18;
 pub const PCI_SPEC_CFG_CAP_PTR: usize = 0x34;
 pub const PCI_SPEC_CFG_IRQ_LINE: usize = 0x3C;
 
 pub const PCI_SPEC_STATUS_CAP_LIST: u16 = 1 << 4;
 pub const PCI_SPEC_HEADER_TYPE_MASK: u8 = 0x7F;
+pub const PCI_SPEC_HEADER_TYPE_BRIDGE: u8 = 0x01;
 pub const PCI_SPEC_HEADER_MULTIFUNC: u8 = 1 << 7;
 pub const PCI_SPEC_BAR_IS_IO: u32 = 1 << 0;
 pub const PCI_SPEC_BAR_TYPE_64BIT: u32 = 0x04;
 pub const PCI_SPEC_BAR_MEM_ADDR_MASK: u32 = 0xFFFF_FFF0;
+pub const PCI_SPEC_MAX_CAP_HOPS: u8 = 48;
 
 // PCI-SIG standard capability & extended capability IDs.
+pub const PCI_SPEC_CAP_ID_PCIE: u8 = 0x10;
 pub const PCI_SPEC_CAP_ID_MSIX: u8 = 0x11;
 pub const PCI_SPEC_ECAP_BASE: usize = 0x100;
 pub const PCI_SPEC_ECAP_ID_ACS: u16 = 0x000D;
+pub const PCI_SPEC_ECAP_ID_SRIOV: u16 = 0x0010;
+pub const PCI_SPEC_ECAP_ID_PASID: u16 = 0x001B;
 
 // PCI-SIG standard base class / subclass / prog-if codes.
 pub const PCI_SPEC_CLASS_MASS_STORAGE: u8 = 0x01;

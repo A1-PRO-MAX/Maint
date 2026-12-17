@@ -239,3 +239,88 @@ fn generic_driver_domain_loop_stops_accepting_sqes_on_quiesce_and_drains_cleanly
     assert_eq!(host.pending_sqes, 10);
     assert!(!host.aborted);
 }
+
+#[test]
+fn firmware_node_passthrough_grant_dma_window_and_driver_ring_contracts() {
+    use os_abi::codec::ranges_overlap_u64;
+    use os_abi::constants::{
+        ACPI_SIG_TPM2, RING0_COMPAT_TPM2_TIS, RING0_DRIVER_CLASS_BLOCK, RING0_FW_FLAG_READ_ONLY,
+        RING0_FW_NODE_TPM2_TIS, RING0_PASSTHROUGH_FLAG_FENCE_ENABLED,
+        RING0_PASSTHROUGH_FLAG_PRE_PINNED_IOVA, RING0_PASSTHROUGH_MODE_ZERO_SYSCALL_DOORBELL,
+    };
+    use os_abi::{
+        BoundDeviceTable, DmaWindowTable, DriverPassthroughGrantV2, FirmwareNodeDescV2,
+        FixedDriverRing, GenHandle, ServiceChannelDescV2,
+    };
+
+    assert!(ranges_overlap_u64(0x1000, 0x2000, 0x2000, 0x1000));
+    assert!(!ranges_overlap_u64(0x1000, 0x1000, 0x2000, 0x1000));
+    assert!(ranges_overlap_u64(u64::MAX - 8, 16, 0x1000, 0x1000));
+
+    let fw = FirmwareNodeDescV2 {
+        node_uid: 77,
+        node_kind: RING0_FW_NODE_TPM2_TIS,
+        flags: RING0_FW_FLAG_READ_ONLY,
+        acpi_sig: *ACPI_SIG_TPM2,
+        compat_hash: RING0_COMPAT_TPM2_TIS,
+        reg_base_phys: 0xFED4_0000,
+        reg_len: 0x5000,
+        ..FirmwareNodeDescV2::empty()
+    }
+    .seal();
+    assert_eq!(fw.validate(), Ok(()));
+    let projected = fw.to_device_desc();
+    assert_eq!(projected.validate(), Ok(()));
+    assert_eq!(projected.device_uid, 77);
+
+    let grant = DriverPassthroughGrantV2 {
+        device_uid: 10,
+        domain_id: 500,
+        class_id: RING0_DRIVER_CLASS_BLOCK,
+        mode: RING0_PASSTHROUGH_MODE_ZERO_SYSCALL_DOORBELL,
+        flags: RING0_PASSTHROUGH_FLAG_PRE_PINNED_IOVA | RING0_PASSTHROUGH_FLAG_FENCE_ENABLED,
+        grant_gen: 1,
+        revocation_epoch: 1,
+        doorbell_page_phys: 0xFEB0_0000,
+        fence_page_phys: 0x20_0000,
+        dma_budget_bytes: 65536,
+        ..DriverPassthroughGrantV2::empty()
+    }
+    .seal();
+    assert_eq!(grant.validate(), Ok(()));
+
+    let mut wins = DmaWindowTable::<4>::new();
+    assert_eq!(wins.grant(0x10_0000, 0x4000, true), Ok(0));
+    assert_eq!(
+        wins.grant(0x10_2000, 0x2000, false),
+        Err(KernelErrorCode::ProviderConflict)
+    );
+    assert!(wins.is_authorized(0x10_0000, 4096, true));
+    assert!(!wins.is_authorized(0x10_3000, 8192, false));
+    assert_eq!(wins.revoke(0x10_0000), Ok(()));
+    assert!(!wins.is_authorized(0x10_0000, 4096, false));
+
+    let mut ring = FixedDriverRing::<u32, 4>::new();
+    for v in 1..=4 {
+        assert_eq!(ring.push(v), Ok(()));
+    }
+    assert_eq!(ring.push(5), Err(KernelErrorCode::BackpressureFull));
+    assert_eq!(ring.pop(), Some(1));
+    assert_eq!(ring.push(5), Ok(()));
+    assert_eq!(ring.pop(), Some(2));
+    assert_eq!(ring.pop(), Some(3));
+    assert_eq!(ring.pop(), Some(4));
+    assert_eq!(ring.pop(), Some(5));
+    assert_eq!(ring.pop(), None);
+
+    let mut bound = BoundDeviceTable::<u32, 4>::new(0);
+    assert_eq!(
+        bound.bind(10, GenHandle::new(1, 1), ServiceChannelDescV2::empty(), 42),
+        Ok(0)
+    );
+    assert_eq!(bound.bound_count(), 1);
+    assert_eq!(bound.get(10).map(|(m, _, _)| m), Some(42));
+    bound.unbind_on_fault(10);
+    assert_eq!(bound.bound_count(), 0);
+    assert_eq!(bound.fault_events(), 1);
+}

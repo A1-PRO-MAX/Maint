@@ -5,6 +5,7 @@ pub const RING0_BUS_KIND_PCIE_ECAM: u16 = 1;
 pub const RING0_BUS_KIND_ACPI_PLATFORM: u16 = 2;
 pub const RING0_BUS_KIND_VIRTIO_MMIO: u16 = 3;
 pub const RING0_BUS_KIND_VIRTUAL_SYNTH: u16 = 4;
+pub const RING0_BUS_KIND_FIRMWARE_TABLE: u16 = 5;
 pub const RING0_BUS_KIND_EXT_BASE: u16 = 0x8000;
 
 /// Well-known open driver class identifiers (`0x8000..=0xFFFF` reserved for external classes).
@@ -14,6 +15,7 @@ pub const RING0_DRIVER_CLASS_NET: u16 = 3;
 pub const RING0_DRIVER_CLASS_DISPLAY: u16 = 4;
 pub const RING0_DRIVER_CLASS_INPUT: u16 = 5;
 pub const RING0_DRIVER_CLASS_SERIAL_RESCUE: u16 = 6;
+pub const RING0_DRIVER_CLASS_FIRMWARE_PLATFORM: u16 = 7;
 pub const RING0_DRIVER_CLASS_EXT_BASE: u16 = 0x8000;
 
 /// Well-known open managed unit kinds for Ring 1 `ProcessManager`.
@@ -39,7 +41,29 @@ pub const RING0_DEV_FLAG_ACS_ISOLATED: u16 = 1 << 0;
 pub const RING0_DEV_FLAG_MSIX_CAPABLE: u16 = 1 << 1;
 pub const RING0_DEV_FLAG_IOMMU_PROTECTED: u16 = 1 << 2;
 pub const RING0_DEV_FLAG_HOTPLUGGABLE: u16 = 1 << 3;
-pub const RING0_DEV_FLAG_ALL: u16 = 0x000F;
+pub const RING0_DEV_FLAG_PASID_CAPABLE: u16 = 1 << 4;
+pub const RING0_DEV_FLAG_SRIOV_CAPABLE: u16 = 1 << 5;
+pub const RING0_DEV_FLAG_ALL: u16 = 0x003F;
+
+/// Ring 0 <-> Ring 1 driver data-plane passthrough modes (`DriverPassthroughGrantV2::mode`).
+pub const RING0_PASSTHROUGH_MODE_ZERO_SYSCALL_DOORBELL: u8 = 1;
+pub const RING0_PASSTHROUGH_MODE_PREAUTH_BATCH: u8 = 2;
+pub const RING0_PASSTHROUGH_MODE_KERNEL_MEDIATED: u8 = 3;
+
+/// Driver passthrough grant flags (`DriverPassthroughGrantV2::flags`).
+pub const RING0_PASSTHROUGH_FLAG_PRE_PINNED_IOVA: u16 = 1 << 0;
+pub const RING0_PASSTHROUGH_FLAG_FENCE_ENABLED: u16 = 1 << 1;
+pub const RING0_PASSTHROUGH_FLAG_PASID_BOUND: u16 = 1 << 2;
+pub const RING0_PASSTHROUGH_FLAG_ALL: u16 = 0x0007;
+
+/// Deterministic governance admission deny reason codes (`DeviceAdmissionVerdictV2::deny_reason`).
+pub const RING0_DENY_REASON_NONE: u8 = 0;
+pub const RING0_DENY_REASON_NO_POLICY_RULE: u8 = 1;
+pub const RING0_DENY_REASON_ACS_REQUIRED: u8 = 2;
+pub const RING0_DENY_REASON_DMA_BUDGET_EXCEEDED: u8 = 3;
+pub const RING0_DENY_REASON_PASID_DENIED: u8 = 4;
+pub const RING0_DENY_REASON_IMAGE_HASH_DENIED: u8 = 5;
+pub const RING0_DENY_REASON_STALE_POLICY_EPOCH: u8 = 6;
 
 /// Device lifecycle states aligned 1:1 with `state_machine::DEVICE_FSM`.
 pub const RING0_DEV_STATE_DISCOVERED: u8 = 0;

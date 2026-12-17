@@ -223,3 +223,24 @@ impl ArchPort for ArchStub {
         Err(KernelErrorCode::UnsupportedArch)
     }
 }
+
+/// High-cohesion Ring 0 core interrupt controller driver port (LAPIC / x2APIC / IOAPIC / GIC).
+pub trait InterruptCtrlPort {
+    fn mask_irq(&mut self, irq: u16) -> Result<(), KernelErrorCode>;
+    fn ack_irq(&mut self, irq: u16) -> Result<(), KernelErrorCode>;
+    fn send_fixed_ipi(&mut self, target_cpu: u16);
+}
+
+/// High-cohesion Ring 0 core monotonic clock / hardware timer driver port (TSC / HPET / GenericTimer).
+pub trait MonotonicTimerPort {
+    fn read_ticks(&mut self, kind: MonotonicClockKind) -> u64;
+}
+
+/// High-cohesion Ring 0 read-only root bus discovery driver port (PCIe ECAM / DeviceTree / ACPI).
+pub trait BusRootScanPort {
+    fn scan_root_devices(
+        &self,
+        start_uid: u32,
+        out: &mut [crate::device_abi::DeviceDescV2],
+    ) -> Result<usize, KernelErrorCode>;
+}

@@ -4,14 +4,15 @@
 use crate::bitset_pool::GenHandle;
 use crate::codec::{crc32c_abi, write_bytes};
 use crate::constants::{
-    RING0_ABI_VERSION, RING0_DEV_ADMIT_REQ_MAGIC, RING0_DEV_ADMIT_VERDICT_MAGIC,
-    RING0_HEARTBEAT_MAGIC, RING0_LOOP_TELEMETRY_MAGIC, RING0_PROC_SPAWN_MAGIC,
+    RING0_ABI_VERSION, RING0_HEARTBEAT_MAGIC, RING0_LOOP_TELEMETRY_MAGIC, RING0_PROC_SPAWN_MAGIC,
     RING0_UNIT_KIND_CONTROL_PLANE, RING0_UNIT_KIND_DRIVER, RING0_UNIT_KIND_EXT_BASE,
     RING0_UNIT_KIND_RESCUE, RING0_UNIT_KIND_SERVICE,
 };
 use crate::error::KernelErrorCode;
 use crate::service_channel::ServiceChannelDescV2;
 use crate::thread_abi::TaskPlacementClass;
+
+pub use crate::driver_ports::{DeviceAdmissionReqV2, DeviceAdmissionVerdictV2};
 
 /// Open managed unit kind identifier for Ring 1 `ProcessManager`.
 #[repr(transparent)]
@@ -91,46 +92,6 @@ pub struct HeartbeatFrameV2 {
     pub tick: u64,
 }
 
-/// 64-byte device admission request sent from Ring 1 `devmgr` to Ring 1 `govsvc`.
-#[repr(C, align(64))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct DeviceAdmissionReqV2 {
-    pub magic: u32,
-    pub abi_version: u16,
-    pub flags: u16,
-    pub driver_image_hash_prefix: u64,
-    pub requested_dma_bytes: u64,
-    pub policy_epoch: u64,
-    pub device_uid: u32,
-    pub rule_id: u32,
-    pub acs_group_id: u32,
-    pub requested_pasid: u32,
-    pub bus_kind: u16,
-    pub class_id: u16,
-    pub vendor_id: u16,
-    pub device_id: u16,
-    pub dev_flags: u16,
-    pub reserved0: u16,
-    pub crc32c: u32,
-}
-
-/// 32-byte signed/sealed governance verdict returned by `govsvc` to `devmgr` / `procmgr`.
-#[repr(C, align(32))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct DeviceAdmissionVerdictV2 {
-    pub magic: u32,
-    pub abi_version: u16,
-    pub admitted: u8,
-    pub deny_reason: u8,
-    pub policy_epoch: u64,
-    pub device_uid: u32,
-    pub approved_dma_mb: u16,
-    pub approved_pasid_flag: u8,
-    pub reserved0: u8,
-    pub audit_seq: u32,
-    pub crc32c: u32,
-}
-
 /// 64-byte Ring 0 main loop telemetry snapshot exported for inspection & headless CI verification.
 #[repr(C, align(64))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -159,15 +120,34 @@ const _: () = {
     assert!(core::mem::offset_of!(ProcSpawnRequestV2, crc32c) == 60);
     assert!(core::mem::size_of::<ProcExitNotifyV2>() == 32);
     assert!(core::mem::size_of::<HeartbeatFrameV2>() == 32);
-    assert!(core::mem::size_of::<DeviceAdmissionReqV2>() == 64);
-    assert!(core::mem::offset_of!(DeviceAdmissionReqV2, crc32c) == 60);
-    assert!(core::mem::size_of::<DeviceAdmissionVerdictV2>() == 32);
-    assert!(core::mem::offset_of!(DeviceAdmissionVerdictV2, crc32c) == 28);
     assert!(core::mem::size_of::<KernelLoopTelemetryV2>() == 64);
     assert!(core::mem::offset_of!(KernelLoopTelemetryV2, crc32c) == 60);
 };
 
 impl ProcSpawnRequestV2 {
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self {
+            magic: 0,
+            abi_version: 0,
+            unit_kind: 0,
+            unit_id: 0,
+            domain_id: 0,
+            service_id: 0,
+            cspace_root_cap: 0,
+            vspace_id: 0,
+            page_table_root_phys: 0,
+            affinity_mask: 0,
+            asid: 0,
+            home_cpu: 0,
+            prio: 0,
+            placement_class: 0,
+            reserved0: [0; 3],
+            policy_epoch: 0,
+            crc32c: 0,
+        }
+    }
+
     fn encode_body(&self) -> [u8; 60] {
         let mut out = [0u8; 60];
         let _ = write_bytes(&mut out, 0, &self.magic.to_le_bytes());
@@ -273,104 +253,6 @@ impl HeartbeatFrameV2 {
             return Err(KernelErrorCode::ReservedNonZero);
         }
         Ok(())
-    }
-}
-
-impl DeviceAdmissionReqV2 {
-    fn encode_body(&self) -> [u8; 60] {
-        let mut out = [0u8; 60];
-        let _ = write_bytes(&mut out, 0, &self.magic.to_le_bytes());
-        let _ = write_bytes(&mut out, 4, &self.abi_version.to_le_bytes());
-        let _ = write_bytes(&mut out, 6, &self.flags.to_le_bytes());
-        let _ = write_bytes(&mut out, 8, &self.driver_image_hash_prefix.to_le_bytes());
-        let _ = write_bytes(&mut out, 16, &self.requested_dma_bytes.to_le_bytes());
-        let _ = write_bytes(&mut out, 24, &self.policy_epoch.to_le_bytes());
-        let _ = write_bytes(&mut out, 32, &self.device_uid.to_le_bytes());
-        let _ = write_bytes(&mut out, 36, &self.rule_id.to_le_bytes());
-        let _ = write_bytes(&mut out, 40, &self.acs_group_id.to_le_bytes());
-        let _ = write_bytes(&mut out, 44, &self.requested_pasid.to_le_bytes());
-        let _ = write_bytes(&mut out, 48, &self.bus_kind.to_le_bytes());
-        let _ = write_bytes(&mut out, 50, &self.class_id.to_le_bytes());
-        let _ = write_bytes(&mut out, 52, &self.vendor_id.to_le_bytes());
-        let _ = write_bytes(&mut out, 54, &self.device_id.to_le_bytes());
-        let _ = write_bytes(&mut out, 56, &self.dev_flags.to_le_bytes());
-        let _ = write_bytes(&mut out, 58, &self.reserved0.to_le_bytes());
-        out
-    }
-
-    #[must_use]
-    pub fn seal(mut self) -> Self {
-        self.magic = RING0_DEV_ADMIT_REQ_MAGIC;
-        self.abi_version = RING0_ABI_VERSION;
-        self.crc32c = crc32c_abi(&self.encode_body());
-        self
-    }
-
-    pub fn validate(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_DEV_ADMIT_REQ_MAGIC {
-            return Err(KernelErrorCode::InvalidMagic);
-        }
-        if self.abi_version != RING0_ABI_VERSION {
-            return Err(KernelErrorCode::UnsupportedVersion);
-        }
-        if self.device_uid == 0 || self.rule_id == 0 || self.bus_kind == 0 || self.class_id == 0 {
-            return Err(KernelErrorCode::InvalidField);
-        }
-        if self.reserved0 != 0 {
-            return Err(KernelErrorCode::ReservedNonZero);
-        }
-        if crc32c_abi(&self.encode_body()) != self.crc32c {
-            return Err(KernelErrorCode::InvalidCrc);
-        }
-        Ok(())
-    }
-}
-
-impl DeviceAdmissionVerdictV2 {
-    fn encode_body(&self) -> [u8; 28] {
-        let mut out = [0u8; 28];
-        let _ = write_bytes(&mut out, 0, &self.magic.to_le_bytes());
-        let _ = write_bytes(&mut out, 4, &self.abi_version.to_le_bytes());
-        let _ = write_bytes(&mut out, 6, &[self.admitted, self.deny_reason]);
-        let _ = write_bytes(&mut out, 8, &self.policy_epoch.to_le_bytes());
-        let _ = write_bytes(&mut out, 16, &self.device_uid.to_le_bytes());
-        let _ = write_bytes(&mut out, 20, &self.approved_dma_mb.to_le_bytes());
-        let _ = write_bytes(&mut out, 22, &[self.approved_pasid_flag, self.reserved0]);
-        let _ = write_bytes(&mut out, 24, &self.audit_seq.to_le_bytes());
-        out
-    }
-
-    #[must_use]
-    pub fn seal(mut self) -> Self {
-        self.magic = RING0_DEV_ADMIT_VERDICT_MAGIC;
-        self.abi_version = RING0_ABI_VERSION;
-        self.crc32c = crc32c_abi(&self.encode_body());
-        self
-    }
-
-    pub fn validate(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_DEV_ADMIT_VERDICT_MAGIC {
-            return Err(KernelErrorCode::InvalidMagic);
-        }
-        if self.abi_version != RING0_ABI_VERSION {
-            return Err(KernelErrorCode::UnsupportedVersion);
-        }
-        if self.device_uid == 0 || self.admitted > 1 {
-            return Err(KernelErrorCode::InvalidField);
-        }
-        if self.reserved0 != 0 {
-            return Err(KernelErrorCode::ReservedNonZero);
-        }
-        if crc32c_abi(&self.encode_body()) != self.crc32c {
-            return Err(KernelErrorCode::InvalidCrc);
-        }
-        Ok(())
-    }
-
-    #[inline(always)]
-    #[must_use]
-    pub const fn is_admitted(&self) -> bool {
-        self.admitted == 1
     }
 }
 

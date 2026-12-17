@@ -38,6 +38,9 @@ pub const RING0_HEARTBEAT_MAGIC: u32 = u32::from_le_bytes(*b"R0HB");
 pub const RING0_DEV_ADMIT_REQ_MAGIC: u32 = u32::from_le_bytes(*b"R0DA");
 pub const RING0_DEV_ADMIT_VERDICT_MAGIC: u32 = u32::from_le_bytes(*b"R0AV");
 pub const RING0_LOOP_TELEMETRY_MAGIC: u32 = u32::from_le_bytes(*b"R0LT");
+pub const RING0_FW_NODE_MAGIC: u32 = u32::from_le_bytes(*b"R0FN");
+pub const RING0_PASSTHROUGH_GRANT_MAGIC: u32 = u32::from_le_bytes(*b"R0PT");
+pub const RING0_S0_SUPERBLOCK_MAGIC: u32 = u32::from_le_bytes(*b"S0SB");
 
 /// Maximum valid 20-bit PCIe Process Address Space ID (PASID `1..=0xF_FFFF`).
 pub const RING0_MAX_PASID: u32 = 0x000F_FFFF;

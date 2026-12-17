@@ -1,23 +1,22 @@
 //! Open, non-hardcoded device discovery, declarative driver matching, and class-manager ABI
 //! (`#![no_std]`, `#![forbid(unsafe_code)]`, zero heap, 64 B cache-line-aligned descriptors).
 
-use crate::bitset_pool::GenHandle;
 use crate::codec::{crc32c_abi, write_bytes};
 use crate::constants::{
-    RING0_ABI_VERSION, RING0_BIND_PLAN_MAGIC, RING0_BUS_KIND_ACPI_PLATFORM,
-    RING0_BUS_KIND_EXT_BASE, RING0_BUS_KIND_PCIE_ECAM, RING0_BUS_KIND_VIRTIO_MMIO,
+    RING0_ABI_VERSION, RING0_BUS_KIND_ACPI_PLATFORM, RING0_BUS_KIND_EXT_BASE,
+    RING0_BUS_KIND_FIRMWARE_TABLE, RING0_BUS_KIND_PCIE_ECAM, RING0_BUS_KIND_VIRTIO_MMIO,
     RING0_BUS_KIND_VIRTUAL_SYNTH, RING0_DEV_FLAG_ALL, RING0_DEV_STATE_ADMITTED,
     RING0_DEV_STATE_BINDING, RING0_DEV_STATE_DEGRADED, RING0_DEV_STATE_DETACHED,
     RING0_DEV_STATE_DISCOVERED, RING0_DEV_STATE_MATCHED, RING0_DEV_STATE_ONLINE,
     RING0_DEV_STATE_QUARANTINED, RING0_DEVICE_DESC_MAGIC, RING0_DRIVER_CLASS_ACCEL,
     RING0_DRIVER_CLASS_BLOCK, RING0_DRIVER_CLASS_DISPLAY, RING0_DRIVER_CLASS_EXT_BASE,
-    RING0_DRIVER_CLASS_INPUT, RING0_DRIVER_CLASS_NET, RING0_DRIVER_CLASS_SERIAL_RESCUE,
-    RING0_MATCH_ALL, RING0_MATCH_RULE_MAGIC, RING0_MAX_PASID,
+    RING0_DRIVER_CLASS_FIRMWARE_PLATFORM, RING0_DRIVER_CLASS_INPUT, RING0_DRIVER_CLASS_NET,
+    RING0_DRIVER_CLASS_SERIAL_RESCUE, RING0_MATCH_ALL, RING0_MATCH_RULE_MAGIC,
 };
 use crate::error::KernelErrorCode;
-use crate::procmgr_abi::{DeviceAdmissionReqV2, DeviceAdmissionVerdictV2};
-use crate::service_channel::ServiceChannelDescV2;
-use crate::thread_abi::TaskPlacementClass;
+
+pub use crate::driver_ports::{BusEnumeratorPort, DeviceAdmissionPort, DriverClassManagerPort};
+pub use crate::passthrough_abi::DriverBindPlanV2;
 
 /// Open bus identifier (never a closed enum; `>= RING0_BUS_KIND_EXT_BASE` open for extensions).
 #[repr(transparent)]
@@ -29,6 +28,7 @@ impl BusKind {
     pub const ACPI_PLATFORM: Self = Self(RING0_BUS_KIND_ACPI_PLATFORM);
     pub const VIRTIO_MMIO: Self = Self(RING0_BUS_KIND_VIRTIO_MMIO);
     pub const VIRTUAL_SYNTH: Self = Self(RING0_BUS_KIND_VIRTUAL_SYNTH);
+    pub const FIRMWARE_TABLE: Self = Self(RING0_BUS_KIND_FIRMWARE_TABLE);
 
     #[inline(always)]
     #[must_use]
@@ -55,6 +55,7 @@ impl DriverClassId {
     pub const DISPLAY: Self = Self(RING0_DRIVER_CLASS_DISPLAY);
     pub const INPUT: Self = Self(RING0_DRIVER_CLASS_INPUT);
     pub const SERIAL_RESCUE: Self = Self(RING0_DRIVER_CLASS_SERIAL_RESCUE);
+    pub const FIRMWARE_PLATFORM: Self = Self(RING0_DRIVER_CLASS_FIRMWARE_PLATFORM);
 
     #[inline(always)]
     #[must_use]
@@ -155,29 +156,6 @@ pub struct DriverMatchRuleV2 {
     pub crc32c: u32,
 }
 
-/// 64-byte cache-line-aligned typed binding plan emitted by a [`DriverClassManagerPort`].
-#[repr(C, align(64))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct DriverBindPlanV2 {
-    pub magic: u32,
-    pub abi_version: u16,
-    pub flags: u16,
-    pub device_uid: u32,
-    pub rule_id: u32,
-    pub class_id: u16,
-    pub placement_class: u8,
-    pub requested_pasid_flag: u8,
-    pub domain_id: u32,
-    pub service_id: u32,
-    pub irq_line: u16,
-    pub reserved0: u16,
-    pub requested_dma_bytes: u64,
-    pub bar0_phys: u64,
-    pub bar0_len: u64,
-    pub requested_pasid: u32,
-    pub crc32c: u32,
-}
-
 const _: () = {
     assert!(core::mem::size_of::<DeviceDescV2>() == 64);
     assert!(core::mem::align_of::<DeviceDescV2>() == 64);
@@ -185,12 +163,36 @@ const _: () = {
     assert!(core::mem::size_of::<DriverMatchRuleV2>() == 64);
     assert!(core::mem::align_of::<DriverMatchRuleV2>() == 64);
     assert!(core::mem::offset_of!(DriverMatchRuleV2, crc32c) == 60);
-    assert!(core::mem::size_of::<DriverBindPlanV2>() == 64);
-    assert!(core::mem::align_of::<DriverBindPlanV2>() == 64);
-    assert!(core::mem::offset_of!(DriverBindPlanV2, crc32c) == 60);
 };
 
 impl DeviceDescV2 {
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self {
+            magic: 0,
+            abi_version: 0,
+            flags: 0,
+            device_uid: 0,
+            bus_kind: 0,
+            segment: 0,
+            bus_addr_bdf: 0,
+            vendor_id: 0,
+            device_id: 0,
+            class_code: 0,
+            subclass: 0,
+            prog_if: 0,
+            revision: 0,
+            bar_count: 0,
+            iommu_unit_idx: 0,
+            irq_hint: 0,
+            compat_hash: 0,
+            bar0_phys: 0,
+            bar0_len: 0,
+            acs_group_id: 0,
+            crc32c: 0,
+        }
+    }
+
     #[inline]
     fn encode_body(&self) -> [u8; 60] {
         let mut out = [0u8; 60];
@@ -252,6 +254,32 @@ impl DeviceDescV2 {
 }
 
 impl DriverMatchRuleV2 {
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self {
+            magic: 0,
+            abi_version: 0,
+            match_mask: 0,
+            rule_id: 0,
+            class_id: 0,
+            bus_kind: 0,
+            driver_image_hash_prefix: 0,
+            compat_hash: 0,
+            vendor_id: 0,
+            device_id: 0,
+            class_code: 0,
+            subclass: 0,
+            prog_if: 0,
+            reserved0: 0,
+            priority: 0,
+            max_dma_budget_mb: 0,
+            required_caps: 0,
+            service_id_hint: 0,
+            reserved1: [0; 2],
+            crc32c: 0,
+        }
+    }
+
     #[inline]
     fn encode_body(&self) -> [u8; 60] {
         let mut out = [0u8; 60];
@@ -312,100 +340,4 @@ impl DriverMatchRuleV2 {
         }
         Ok(())
     }
-}
-
-impl DriverBindPlanV2 {
-    #[inline]
-    fn encode_body(&self) -> [u8; 60] {
-        let mut out = [0u8; 60];
-        let _ = write_bytes(&mut out, 0, &self.magic.to_le_bytes());
-        let _ = write_bytes(&mut out, 4, &self.abi_version.to_le_bytes());
-        let _ = write_bytes(&mut out, 6, &self.flags.to_le_bytes());
-        let _ = write_bytes(&mut out, 8, &self.device_uid.to_le_bytes());
-        let _ = write_bytes(&mut out, 12, &self.rule_id.to_le_bytes());
-        let _ = write_bytes(&mut out, 16, &self.class_id.to_le_bytes());
-        let _ = write_bytes(
-            &mut out,
-            18,
-            &[self.placement_class, self.requested_pasid_flag],
-        );
-        let _ = write_bytes(&mut out, 20, &self.domain_id.to_le_bytes());
-        let _ = write_bytes(&mut out, 24, &self.service_id.to_le_bytes());
-        let _ = write_bytes(&mut out, 28, &self.irq_line.to_le_bytes());
-        let _ = write_bytes(&mut out, 30, &self.reserved0.to_le_bytes());
-        let _ = write_bytes(&mut out, 32, &self.requested_dma_bytes.to_le_bytes());
-        let _ = write_bytes(&mut out, 40, &self.bar0_phys.to_le_bytes());
-        let _ = write_bytes(&mut out, 48, &self.bar0_len.to_le_bytes());
-        let _ = write_bytes(&mut out, 56, &self.requested_pasid.to_le_bytes());
-        out
-    }
-
-    #[must_use]
-    pub fn seal(mut self) -> Self {
-        self.magic = RING0_BIND_PLAN_MAGIC;
-        self.abi_version = RING0_ABI_VERSION;
-        self.crc32c = crc32c_abi(&self.encode_body());
-        self
-    }
-
-    pub fn validate(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_BIND_PLAN_MAGIC {
-            return Err(KernelErrorCode::InvalidMagic);
-        }
-        if self.abi_version != RING0_ABI_VERSION {
-            return Err(KernelErrorCode::UnsupportedVersion);
-        }
-        if self.device_uid == 0
-            || self.rule_id == 0
-            || !DriverClassId(self.class_id).is_valid()
-            || self.domain_id == 0
-            || self.service_id == 0
-            || TaskPlacementClass::from_u8(self.placement_class).is_none()
-        {
-            return Err(KernelErrorCode::InvalidField);
-        }
-        if self.requested_pasid_flag != 0
-            && (self.requested_pasid == 0 || self.requested_pasid > RING0_MAX_PASID)
-        {
-            return Err(KernelErrorCode::InvalidField);
-        }
-        if self.reserved0 != 0 {
-            return Err(KernelErrorCode::ReservedNonZero);
-        }
-        if crc32c_abi(&self.encode_body()) != self.crc32c {
-            return Err(KernelErrorCode::InvalidCrc);
-        }
-        Ok(())
-    }
-}
-
-/// Pluggable bus discovery port implemented by PCIe ECAM, ACPI/Platform, VirtIO-MMIO, or external buses.
-pub trait BusEnumeratorPort {
-    fn bus_kind(&self) -> BusKind;
-    fn enumerate(&mut self, out: &mut [DeviceDescV2]) -> Result<usize, KernelErrorCode>;
-}
-
-/// Open driver class manager plugin port (implemented by Block, Accel, and future Net/Display/Input classes).
-pub trait DriverClassManagerPort {
-    fn class_id(&self) -> DriverClassId;
-    fn build_bind_plan(
-        &self,
-        dev: &DeviceDescV2,
-        rule: &DriverMatchRuleV2,
-    ) -> Result<DriverBindPlanV2, KernelErrorCode>;
-    fn on_bound(
-        &mut self,
-        device_uid: u32,
-        proc_handle: GenHandle,
-        channel: ServiceChannelDescV2,
-    ) -> Result<(), KernelErrorCode>;
-    fn on_fault_or_unplug(&mut self, device_uid: u32, reason: u16) -> Result<(), KernelErrorCode>;
-}
-
-/// Governance admission port implemented by Ring 1 `os-svc-governance::DevicePolicyAdmission`.
-pub trait DeviceAdmissionPort {
-    fn evaluate_device_admission(
-        &mut self,
-        req: &DeviceAdmissionReqV2,
-    ) -> Result<DeviceAdmissionVerdictV2, KernelErrorCode>;
 }

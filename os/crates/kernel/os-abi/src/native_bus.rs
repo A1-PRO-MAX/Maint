@@ -364,5 +364,5 @@ pub fn approval_action_sha256(domain_id: u16, operation_id: u32) -> [u8; 32] {
     let mut raw = [0u8; 6];
     raw[0..2].copy_from_slice(&domain_id.to_le_bytes());
     raw[2..6].copy_from_slice(&operation_id.to_le_bytes());
-    domain_hash(b"R0ACT1", &raw)
+    domain_hash(crate::constants::RING0_DOM_ACTION_V1, &raw)
 }
