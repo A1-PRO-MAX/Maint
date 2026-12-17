@@ -24,6 +24,7 @@ use os_abi::constants::{
 use os_abi::driver_grant::DriverGrantBundleV2;
 use os_abi::error::KernelErrorCode;
 use os_abi::fast_ipc::FastIpcCapCallV2;
+use os_abi::lockfree::SeqLockWords;
 use os_abi::native_bus::{
     ApprovalAuthority, FrontendKind, NativePrincipalRole, ObjectId, ObjectVersion,
 };
@@ -31,7 +32,8 @@ use os_abi::policy::{PrincipalCeilingV2, StaticNamespaceBindingV2, StaticUriPref
 use os_abi::policy_desc::StaticPolicyDescV2;
 use os_abi::shm_ring::{LocalSpscConsumer, LocalSpscProducer, ShmRingHeaderV2};
 use os_abi::uri::CanonicalUriV2;
-use os_arch_x86_64::crc32c_gpr;
+use os_arch_x86_64::mm::{BuddyFrameAllocator, PerCpuFrameMagazine, PerCpuPcidCache};
+use os_arch_x86_64::{crc32c_gpr, sha256_rfc6962_node_accel};
 use os_console::console::parse_typed_command;
 use os_svc_storage::storage_pool::{DeviceKind, NativeStoragePool, StorageClass};
 use os_tcb::KernelState;
@@ -43,7 +45,10 @@ use os_tcb::ipc::Notification;
 use os_tcb::manifest::ConstManifestIndex;
 use os_tcb::namespace::{NS_PERM_CONFIGURE, NS_PERM_READ, NamespaceTable};
 use os_tcb::objects::{DriverAuthorityTable, SchedulingContext};
-use os_tcb::sched::{DirectIpcScheduler, IpcTcbMeta, PerCpuRunQueue, TcbSchedState};
+use os_tcb::sched::{
+    DirectIpcScheduler, HotProcState, IpcTcbMeta, PerCpuRunQueue, PerCpuWakeupInbox, ProcSpawnSpec,
+    ProcessArena, SmpScheduler, TcbSchedState,
+};
 
 use crate::alloc_counter::{begin_zero_alloc_window, end_zero_alloc_window};
 use crate::envelope::{BinaryCheck, FootprintCheck, MetricSample};
@@ -334,8 +339,32 @@ pub fn collect_footprints() -> Vec<FootprintCheck> {
             actual_bytes: size_of::<KernelState<ArchStub, 64, 32, 16>>(),
             actual_align: align_of::<KernelState<ArchStub, 64, 32, 16>>(),
             exact_bytes: None,
-            max_bytes: Some(24_576),
+            max_bytes: Some(24_064),
             exact_align: None,
+        },
+        FootprintCheck {
+            name: "HotProcState",
+            actual_bytes: size_of::<HotProcState>(),
+            actual_align: align_of::<HotProcState>(),
+            exact_bytes: Some(32),
+            max_bytes: None,
+            exact_align: Some(32),
+        },
+        FootprintCheck {
+            name: "PerCpuWakeupInbox",
+            actual_bytes: size_of::<PerCpuWakeupInbox>(),
+            actual_align: align_of::<PerCpuWakeupInbox>(),
+            exact_bytes: Some(64),
+            max_bytes: None,
+            exact_align: Some(64),
+        },
+        FootprintCheck {
+            name: "PerCpuFrameMagazine32",
+            actual_bytes: size_of::<PerCpuFrameMagazine<32>>(),
+            actual_align: align_of::<PerCpuFrameMagazine<32>>(),
+            exact_bytes: None,
+            max_bytes: Some(320),
+            exact_align: Some(64),
         },
     ]
 }
@@ -369,7 +398,7 @@ pub fn collect_binaries(os_root: &Path) -> Vec<BinaryCheck> {
 }
 
 pub fn run_all_benchmarks() -> Result<Vec<MetricSample>, String> {
-    let mut out = Vec::with_capacity(16);
+    let mut out = Vec::with_capacity(22);
 
     // 1 & 2. Path 0 Zero-Hash Fastpath & Path 1 Single-Pass SipHash Mutation
     let boot = make_boot_info();
@@ -1027,7 +1056,7 @@ pub fn run_all_benchmarks() -> Result<Vec<MetricSample>, String> {
         },
     ));
 
-    // 16. Ring 2 console::parse_typed_command (Eytzinger verb table)
+    // 16. Ring 2 console::parse_typed_command (Eytzinger verb table + 256B ASCII LUT)
     out.push(measure_7_rounds(
         "ring2_console_parse_typed_command",
         100_000,
@@ -1039,6 +1068,175 @@ pub fn run_all_benchmarks() -> Result<Vec<MetricSample>, String> {
                     "storage.cache.plan --older-than 30d --limit 10GiB",
                 )) {
                     black_box(cmd.operation_id);
+                    ok += 1;
+                } else {
+                    err += 1;
+                }
+            }
+            (ok, err)
+        },
+    ));
+
+    // 17. Ring 0 lock-free SeqLockWords<4>::try_read_consistent (0 reader atomic RMWs)
+    let seqlock = SeqLockWords::new([0x1111, 0x2222, 0x3333, 0x4444]);
+    out.push(measure_7_rounds(
+        "ring0_lockfree_seqlock_read",
+        400_000,
+        15.0,
+        |iters| {
+            let (mut ok, mut err) = (0u64, 0u64);
+            for _ in 0..iters {
+                if let Some((vals, seq)) = black_box(&seqlock).try_read_consistent() {
+                    black_box((vals[0], seq));
+                    ok += 1;
+                } else {
+                    err += 1;
+                }
+            }
+            (ok, err)
+        },
+    ));
+
+    // 18. Ring 0 SmpScheduler lock-free wakeup inbox coalesce + drain
+    let smp: SmpScheduler<8> = SmpScheduler::new(8);
+    out.push(measure_7_rounds(
+        "ring0_smp_wakeup_inbox_coalesce",
+        200_000,
+        30.0,
+        |iters| {
+            let (mut ok, mut err) = (0u64, 0u64);
+            for i in 0..iters {
+                let tcb = (i & 63) as u16;
+                if smp.wake_remote(1, tcb).is_ok()
+                    && let Ok(mask) = smp.drain_inbox(1)
+                    && mask != 0
+                {
+                    black_box(mask);
+                    ok += 1;
+                } else {
+                    err += 1;
+                }
+            }
+            (ok, err)
+        },
+    ));
+
+    // 19. Ring 0 DOD SoA ProcessArena<64>::prepare_switch (32 B HotProcState)
+    let mut procs: ProcessArena<64> = ProcessArena::new();
+    let spec_a = ProcSpawnSpec {
+        vspace_id: 1,
+        page_table_root_phys: 0x20_0000,
+        domain_id: 1,
+        asid: 1,
+        active_sc_idx: 0,
+        home_cpu: 0,
+        prio: 20,
+        parent: None,
+        cspace_root_cap: 1,
+        ipc_buffer_vaddr: 0x1000_0000,
+        affinity_mask: 0xFF,
+    };
+    let mut spec_b = spec_a;
+    spec_b.vspace_id = 2;
+    spec_b.page_table_root_phys = 0x30_0000;
+    spec_b.asid = 2;
+    let proc_a = procs.spawn(&spec_a).map_err(|e| format!("proc_a: {e:?}"))?;
+    let proc_b = procs.spawn(&spec_b).map_err(|e| format!("proc_b: {e:?}"))?;
+    out.push(measure_7_rounds(
+        "ring0_proc_arena_prepare_switch",
+        300_000,
+        20.0,
+        |iters| {
+            let (mut ok, mut err) = (0u64, 0u64);
+            for _ in 0..iters {
+                if let Ok(p1) = procs.prepare_switch(Some(proc_a), proc_b)
+                    && let Ok(p2) = procs.prepare_switch(Some(proc_b), proc_a)
+                {
+                    black_box((p1.to_asid, p2.to_asid));
+                    ok += 1;
+                } else {
+                    err += 1;
+                }
+            }
+            (ok, err)
+        },
+    ));
+
+    // 20. Arch BuddyFrameAllocator + PerCpuFrameMagazine<32> hot 4 KiB alloc/free pair
+    let mut buddy =
+        BuddyFrameAllocator::new_zone(0x20_0000, 512).map_err(|e| format!("buddy: {e:?}"))?;
+    let mut mag: PerCpuFrameMagazine<32> = PerCpuFrameMagazine::new();
+    let warm = mag
+        .alloc_4k(&mut buddy)
+        .map_err(|e| format!("mag warm: {e:?}"))?;
+    mag.free_4k(warm, &mut buddy)
+        .map_err(|e| format!("mag free: {e:?}"))?;
+    out.push(measure_7_rounds(
+        "arch_buddy_magazine_alloc_free",
+        300_000,
+        20.0,
+        |iters| {
+            let (mut ok, mut err) = (0u64, 0u64);
+            for _ in 0..iters {
+                if let Ok(f) = mag.alloc_4k(&mut buddy)
+                    && mag.free_4k(f, &mut buddy).is_ok()
+                {
+                    black_box(f.0);
+                    ok += 1;
+                } else {
+                    err += 1;
+                }
+            }
+            (ok, err)
+        },
+    ));
+
+    // 21. Arch PerCpuPcidCache<16>::plan_switch hot PCID hit (CR3_PCID_NO_FLUSH)
+    let mut pcid_cache: PerCpuPcidCache<16> = PerCpuPcidCache::new();
+    let _ = pcid_cache
+        .plan_switch(1, 0x20_0000)
+        .map_err(|e| format!("pcid1: {e:?}"))?;
+    let _ = pcid_cache
+        .plan_switch(2, 0x30_0000)
+        .map_err(|e| format!("pcid2: {e:?}"))?;
+    out.push(measure_7_rounds(
+        "arch_pcid_cache_switch_hit",
+        300_000,
+        25.0,
+        |iters| {
+            let (mut ok, mut err) = (0u64, 0u64);
+            for i in 0..iters {
+                let (vs, root) = if (i & 1) == 0 {
+                    (1u64, 0x20_0000u64)
+                } else {
+                    (2u64, 0x30_0000u64)
+                };
+                if let Ok(plan) = pcid_cache.plan_switch(black_box(vs), root)
+                    && plan.cache_hit
+                {
+                    black_box(plan.cr3_value);
+                    ok += 1;
+                } else {
+                    err += 1;
+                }
+            }
+            (ok, err)
+        },
+    ));
+
+    // 22. Arch hardware-accelerated RFC 6962 Merkle node hash (SHA-NI when present)
+    let m_left = [0x33u8; 32];
+    let m_right = [0x77u8; 32];
+    out.push(measure_7_rounds(
+        "arch_sha256_rfc6962_node_accel",
+        50_000,
+        350.0,
+        |iters| {
+            let (mut ok, mut err) = (0u64, 0u64);
+            for _ in 0..iters {
+                let h = sha256_rfc6962_node_accel(black_box(&m_left), black_box(&m_right));
+                if h[0] != 0 || h[1] != 0 {
+                    black_box(h[0]);
                     ok += 1;
                 } else {
                     err += 1;
