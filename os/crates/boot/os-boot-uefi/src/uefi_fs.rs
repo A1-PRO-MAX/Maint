@@ -8,7 +8,7 @@ use os_abi::boot::MemoryMapEntryV2;
 use os_abi::boot_handoff::{UefiExitBootServicesMachine, UefiExitState};
 use os_abi::constants::{
     RING0_MEM_TYPE_ACPI_RECLAIM, RING0_MEM_TYPE_FW_RESERVED, RING0_MEM_TYPE_MMIO,
-    RING0_MEM_TYPE_RESERVED, RING0_MEM_TYPE_USABLE,
+    RING0_MEM_TYPE_RESERVED, RING0_MEM_TYPE_USABLE, RING0_PAGE_BYTES,
 };
 use os_abi::error::KernelErrorCode;
 
@@ -17,7 +17,7 @@ const EFI_ALLOCATE_ANY_PAGES: u32 = 0;
 const EFI_LOADER_CODE: u32 = 1;
 const EFI_LOADER_DATA: u32 = 2;
 const EFI_FILE_MODE_READ: u64 = 1;
-const PAGE_BYTES: usize = 4096;
+const PAGE_BYTES: usize = RING0_PAGE_BYTES;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -316,7 +316,7 @@ pub unsafe fn read_esp_file(
     Ok((buf_phys, total_read))
 }
 
-const fn ascii_to_utf16z<const N: usize>(s: &[u8]) -> [u16; N] {
+pub const fn ascii_to_utf16z<const N: usize>(s: &[u8]) -> [u16; N] {
     let mut out = [0u16; N];
     let mut i = 0usize;
     while i < s.len() && i + 1 < N {

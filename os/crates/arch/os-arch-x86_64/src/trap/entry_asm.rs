@@ -156,12 +156,12 @@ os_arch_enter_cpl3_selftest:
     push 0x23
     push rdi
 
+    mov rdi, rcx
     xor eax, eax
     xor ebx, ebx
     xor ecx, ecx
     xor edx, edx
     xor esi, esi
-    xor edi, edi
     xor ebp, ebp
     xor r8d, r8d
     xor r9d, r9d
@@ -301,7 +301,12 @@ os_arch_isr_offsets:
 #[cfg(target_os = "none")]
 unsafe extern "C" {
     fn os_arch_syscall_entry();
-    fn os_arch_enter_cpl3_selftest(entry_rip: u64, user_rsp: u64, user_rflags: u64) -> u64;
+    fn os_arch_enter_cpl3_selftest(
+        entry_rip: u64,
+        user_rsp: u64,
+        user_rflags: u64,
+        user_arg0_rdi: u64,
+    ) -> u64;
     fn os_arch_isr_base();
     static os_arch_isr_offsets: [u32; 27];
 }
@@ -357,5 +362,20 @@ pub unsafe fn signal_cpl3_selftest_complete(result_val: u64) {
 #[cfg(target_os = "none")]
 pub unsafe fn enter_cpl3_selftest(entry_rip: u64, user_rsp: u64, user_rflags: u64) -> u64 {
     // SAFETY: Caller guarantees valid CPL3 user mapping and initialized kernel syscall stack.
-    unsafe { os_arch_enter_cpl3_selftest(entry_rip, user_rsp, user_rflags) }
+    unsafe { os_arch_enter_cpl3_selftest(entry_rip, user_rsp, user_rflags, 0) }
+}
+
+/// Launch a measured CPL3 user ELF64 process via `swapgs; iretq`, passing `arg0_rdi` in `rdi`.
+///
+/// # Safety
+/// Caller must guarantee `entry_rip`, `user_rsp`, and `arg0_rdi` are mapped `PTE_USER=1` with strict W^X.
+#[cfg(target_os = "none")]
+pub unsafe fn enter_cpl3_user_process(
+    entry_rip: u64,
+    user_rsp: u64,
+    user_rflags: u64,
+    arg0_rdi: u64,
+) -> u64 {
+    // SAFETY: Identical audited `swapgs; iretq` CPL3 transition trampoline passing `arg0_rdi` in `rdi`.
+    unsafe { os_arch_enter_cpl3_selftest(entry_rip, user_rsp, user_rflags, arg0_rdi) }
 }

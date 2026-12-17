@@ -17,6 +17,7 @@ workspace = true
 [dependencies]
 os-abi = { workspace = true }
 os-svc-bus = { workspace = true }
+os-svc-compositor = { workspace = true }
 
 [dev-dependencies]
 os-tcb = { workspace = true }

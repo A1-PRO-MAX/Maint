@@ -18,4 +18,5 @@ fn main() {
         .join("x86_64-kernel.ld");
     println!("cargo:rerun-if-changed={}", ld_path.display());
     println!("cargo:rustc-link-arg-bin=os-kernel=-T{}", ld_path.display());
+    println!("cargo:rustc-link-arg-bin=os-kernel=--no-pie");
 }

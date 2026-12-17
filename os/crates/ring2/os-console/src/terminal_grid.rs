@@ -1,0 +1,316 @@
+//! DOD SoA O(1)-scroll terminal character grid (`TerminalGridSoA`, `#![no_std]`, zero unsafe, zero alloc).
+//!
+//! Stores 5 bytes per cell (`u16` Unicode glyph + `u8` fg palette idx + `u8` bg palette idx + `u8` attr),
+//! performs O(1) zero-copy scrolling via `ring_top`, and tracks exact per-row `(min_col, max_col)`
+//! dirty column spans for minimal incremental WB-RAM rasterization.
+
+use os_abi::constants::{RING0_GLYPH_HEIGHT_PX, RING0_GLYPH_WIDTH_PX};
+use os_abi::theme_abi::{ConsoleThemeConfigV2, PAL_BG, PAL_FG};
+use os_svc_compositor::RasterGridParams;
+
+/// Default grid geometry fitting `1024x768` with `16px x 12px` Catppuccin Mocha margins (`124 x 46`).
+pub const DEFAULT_GRID_COLS: usize = 124;
+pub const DEFAULT_GRID_ROWS: usize = 46;
+pub const DEFAULT_GRID_CELLS: usize = DEFAULT_GRID_COLS * DEFAULT_GRID_ROWS;
+
+/// Fixed-capacity DOD SoA terminal grid (`COLS * ROWS == CELLS`, `ROWS <= 64`, 0 heap).
+#[derive(Debug, Clone)]
+pub struct TerminalGridSoA<
+    const COLS: usize = DEFAULT_GRID_COLS,
+    const ROWS: usize = DEFAULT_GRID_ROWS,
+    const CELLS: usize = DEFAULT_GRID_CELLS,
+> {
+    ring_top: u16,
+    visible_cols: u16,
+    visible_rows: u16,
+    pub cursor_col: u16,
+    pub cursor_row: u16,
+    pub cursor_visible: bool,
+    dirty_rows: u64,
+    dirty_spans: [(u8, u8); ROWS],
+    cells_glyph: [u16; CELLS],
+    cells_fg: [u8; CELLS],
+    cells_bg: [u8; CELLS],
+    cells_attr: [u8; CELLS],
+}
+
+impl<const COLS: usize, const ROWS: usize, const CELLS: usize> Default
+    for TerminalGridSoA<COLS, ROWS, CELLS>
+{
+    fn default() -> Self {
+        Self::new(COLS as u16, ROWS as u16)
+    }
+}
+
+impl<const COLS: usize, const ROWS: usize, const CELLS: usize> TerminalGridSoA<COLS, ROWS, CELLS> {
+    #[must_use]
+    pub const fn new(visible_cols: u16, visible_rows: u16) -> Self {
+        assert!(COLS > 0 && COLS <= 255);
+        assert!(ROWS > 0 && ROWS <= 64);
+        assert!(COLS * ROWS == CELLS);
+        let vc = if (visible_cols as usize) > COLS {
+            COLS as u16
+        } else if visible_cols == 0 {
+            1
+        } else {
+            visible_cols
+        };
+        let vr = if (visible_rows as usize) > ROWS {
+            ROWS as u16
+        } else if visible_rows == 0 {
+            1
+        } else {
+            visible_rows
+        };
+        Self {
+            ring_top: 0,
+            visible_cols: vc,
+            visible_rows: vr,
+            cursor_col: 0,
+            cursor_row: 0,
+            cursor_visible: true,
+            dirty_rows: 0,
+            dirty_spans: [(0xFF, 0); ROWS],
+            cells_glyph: [0x20u16; CELLS],
+            cells_fg: [PAL_FG; CELLS],
+            cells_bg: [PAL_BG; CELLS],
+            cells_attr: [0u8; CELLS],
+        }
+    }
+
+    /// Derive dynamic terminal columns and rows from live framebuffer dimensions & theme padding.
+    #[must_use]
+    pub const fn for_framebuffer(fb_w: u16, fb_h: u16, pad_x: u16, pad_y: u16) -> Self {
+        let usable_w = fb_w.saturating_sub(pad_x.saturating_mul(2));
+        let usable_h = fb_h.saturating_sub(pad_y.saturating_mul(2));
+        let cols = usable_w / RING0_GLYPH_WIDTH_PX;
+        let rows = usable_h / RING0_GLYPH_HEIGHT_PX;
+        Self::new(cols, rows)
+    }
+
+    /// Resize visible viewport dimensions in place (zero stack copy).
+    pub fn set_visible_for_framebuffer(&mut self, fb_w: u16, fb_h: u16, pad_x: u16, pad_y: u16) {
+        let usable_w = fb_w.saturating_sub(pad_x.saturating_mul(2));
+        let usable_h = fb_h.saturating_sub(pad_y.saturating_mul(2));
+        let cols = (usable_w / RING0_GLYPH_WIDTH_PX).clamp(1, COLS as u16);
+        let rows = (usable_h / RING0_GLYPH_HEIGHT_PX).clamp(1, ROWS as u16);
+        self.visible_cols = cols;
+        self.visible_rows = rows;
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub const fn visible_cols(&self) -> usize {
+        self.visible_cols as usize
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub const fn visible_rows(&self) -> usize {
+        self.visible_rows as usize
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub const fn ring_top(&self) -> usize {
+        self.ring_top as usize
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub const fn dirty_rows(&self) -> u64 {
+        self.dirty_rows
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub fn dirty_span(&self, vis_row: usize) -> Option<(u8, u8)> {
+        self.dirty_spans.get(vis_row).copied()
+    }
+
+    #[inline]
+    fn mark_dirty_cell(&mut self, vis_row: usize, col: usize) {
+        if vis_row >= self.visible_rows() || col >= self.visible_cols() {
+            return;
+        }
+        let bit = 1u64 << vis_row;
+        let c = col as u8;
+        if (self.dirty_rows & bit) == 0 {
+            self.dirty_rows |= bit;
+            self.dirty_spans[vis_row] = (c, c);
+        } else {
+            let (lo, hi) = self.dirty_spans[vis_row];
+            self.dirty_spans[vis_row] = (lo.min(c), hi.max(c));
+        }
+    }
+
+    /// Mark an entire visible row dirty (e.g., on clear or theme repaint).
+    pub fn mark_row_dirty(&mut self, vis_row: usize) {
+        if vis_row >= self.visible_rows() {
+            return;
+        }
+        self.dirty_rows |= 1u64 << vis_row;
+        self.dirty_spans[vis_row] = (0, self.visible_cols.saturating_sub(1) as u8);
+    }
+
+    /// Mark every visible row dirty (used after runtime theme switch or scroll).
+    pub fn mark_all_dirty(&mut self) {
+        let vr = self.visible_rows();
+        let last_col = self.visible_cols.saturating_sub(1) as u8;
+        let mut r = 0usize;
+        while r < vr {
+            self.dirty_rows |= 1u64 << r;
+            self.dirty_spans[r] = (0, last_col);
+            r += 1;
+        }
+    }
+
+    /// Reset dirty tracking after compositor flush.
+    pub fn clear_dirty(&mut self) {
+        self.dirty_rows = 0;
+        let mut r = 0usize;
+        while r < ROWS {
+            self.dirty_spans[r] = (0xFF, 0);
+            r += 1;
+        }
+    }
+
+    /// Put a single glyph cell at `(vis_row, col)`, updating only its exact dirty column span.
+    #[inline]
+    pub fn put_cell(&mut self, vis_row: usize, col: usize, glyph: u16, fg: u8, bg: u8, attr: u8) {
+        if vis_row >= self.visible_rows() || col >= self.visible_cols() {
+            return;
+        }
+        let phys_row = (usize::from(self.ring_top) + vis_row) % ROWS;
+        let idx = phys_row * COLS + col;
+        if idx < CELLS {
+            self.cells_glyph[idx] = glyph;
+            self.cells_fg[idx] = fg;
+            self.cells_bg[idx] = bg;
+            self.cells_attr[idx] = attr;
+            self.mark_dirty_cell(vis_row, col);
+        }
+    }
+
+    /// Read cell glyph & foreground palette index at `(vis_row, col)`.
+    #[must_use]
+    pub fn cell_at(&self, vis_row: usize, col: usize) -> Option<(u16, u8, u8)> {
+        if vis_row >= self.visible_rows() || col >= self.visible_cols() {
+            return None;
+        }
+        let phys_row = (usize::from(self.ring_top) + vis_row) % ROWS;
+        let idx = phys_row * COLS + col;
+        Some((
+            self.cells_glyph[idx],
+            self.cells_fg[idx],
+            self.cells_bg[idx],
+        ))
+    }
+
+    /// Write a UTF-8 string starting at `(vis_row, start_col)`, returning the ending column.
+    pub fn write_str_at(
+        &mut self,
+        vis_row: usize,
+        start_col: usize,
+        text: &str,
+        fg: u8,
+        bg: u8,
+    ) -> usize {
+        let mut col = start_col;
+        let max_c = self.visible_cols();
+        for ch in text.chars() {
+            if col >= max_c {
+                break;
+            }
+            let cp = u32::from(ch);
+            let glyph = if cp <= u32::from(u16::MAX) {
+                cp as u16
+            } else {
+                0x3F
+            };
+            self.put_cell(vis_row, col, glyph, fg, bg, 0);
+            col += 1;
+        }
+        col
+    }
+
+    /// Clear a single visible row to spaces using `bg`.
+    pub fn clear_row(&mut self, vis_row: usize, bg: u8) {
+        if vis_row >= self.visible_rows() {
+            return;
+        }
+        let phys_row = (usize::from(self.ring_top) + vis_row) % ROWS;
+        let base = phys_row * COLS;
+        let vc = self.visible_cols();
+        for c in 0..vc {
+            let idx = base + c;
+            self.cells_glyph[idx] = 0x20;
+            self.cells_fg[idx] = PAL_FG;
+            self.cells_bg[idx] = bg;
+            self.cells_attr[idx] = 0;
+        }
+        self.mark_row_dirty(vis_row);
+    }
+
+    /// Clear entire visible grid and reset cursor to `(0, 0)`.
+    pub fn clear_all(&mut self, bg: u8) {
+        self.ring_top = 0;
+        self.cursor_row = 0;
+        self.cursor_col = 0;
+        let vr = self.visible_rows();
+        for r in 0..vr {
+            self.clear_row(r, bg);
+        }
+    }
+
+    /// O(1) zero-copy ring scroll upward by 1 visible row; clears the newly exposed bottom row.
+    pub fn scroll_up_one(&mut self, bg: u8) {
+        self.ring_top = ((usize::from(self.ring_top) + 1) % ROWS) as u16;
+        let bottom = self.visible_rows().saturating_sub(1);
+        self.clear_row(bottom, bg);
+        self.mark_all_dirty();
+    }
+
+    /// Advance to the next line, scrolling in O(1) when already at the bottom row.
+    pub fn newline(&mut self, bg: u8) -> usize {
+        let next = usize::from(self.cursor_row) + 1;
+        if next >= self.visible_rows() {
+            self.scroll_up_one(bg);
+            self.cursor_row = self.visible_rows().saturating_sub(1) as u16;
+        } else {
+            self.cursor_row = next as u16;
+        }
+        self.cursor_col = 0;
+        usize::from(self.cursor_row)
+    }
+
+    /// Borrow a zero-copy [`RasterGridParams`] view for `os_svc_compositor::rasterize_soa_grid_diff`.
+    #[must_use]
+    pub fn raster_params(
+        &self,
+        fb_width: u16,
+        fb_height: u16,
+        fb_stride: usize,
+        pixel_format: u16,
+        theme: ConsoleThemeConfigV2,
+    ) -> RasterGridParams<'_> {
+        RasterGridParams {
+            cols: COLS,
+            rows: self.visible_rows(),
+            ring_top: usize::from(self.ring_top),
+            dirty_rows: self.dirty_rows,
+            dirty_spans: &self.dirty_spans,
+            cells_glyph: &self.cells_glyph,
+            cells_fg: &self.cells_fg,
+            cells_bg: &self.cells_bg,
+            cursor_col: usize::from(self.cursor_col),
+            cursor_row: usize::from(self.cursor_row),
+            cursor_visible: self.cursor_visible,
+            fb_width,
+            fb_height,
+            fb_stride,
+            pixel_format,
+            theme,
+        }
+    }
+}

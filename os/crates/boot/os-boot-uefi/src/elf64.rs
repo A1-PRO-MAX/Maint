@@ -2,6 +2,7 @@
 
 use os_abi::boot_handoff::{ELF_PF_W, ELF_PF_X, ElfSegmentDesc, validate_elf_wx_segments};
 use os_abi::codec::{read_u16_le, read_u32_le, read_u64_le};
+use os_abi::constants::{RING0_PAGE_BYTES_U64, RING0_USER_CONSOLE_BASE_VA};
 use os_abi::error::KernelErrorCode;
 
 const ELF_MAGIC: [u8; 4] = [0x7F, b'E', b'L', b'F'];
@@ -10,8 +11,9 @@ const ELFDATA2LSB: u8 = 1;
 const EM_X86_64: u16 = 62;
 const PT_LOAD: u32 = 1;
 const HIGHER_HALF_MIN: u64 = 0xFFFF_8000_0000_0000;
+const USER_LOWER_HALF_MAX: u64 = 0x0000_7FFF_FFFF_F000;
 
-/// Validated higher-half ELF64 kernel image summary ready for UEFI loader mapping.
+/// Validated ELF64 image summary ready for UEFI loader W^X mapping.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Elf64ParsedImage {
     pub entry_vaddr: u64,
@@ -22,6 +24,19 @@ pub struct Elf64ParsedImage {
 
 /// Parse raw ELF64 bytes and verify x86_64 magic, higher-half entry, bounds, and strict W^X PHDRs.
 pub fn parse_and_validate_elf64(raw: &[u8]) -> Result<Elf64ParsedImage, KernelErrorCode> {
+    parse_and_validate_elf64_range(raw, HIGHER_HALF_MIN, u64::MAX)
+}
+
+/// Parse raw lower-half user ELF64 bytes (`\EFI\OS\CONSOLE.ELF`) enforcing strict user W^X bounds.
+pub fn parse_and_validate_user_elf64(raw: &[u8]) -> Result<Elf64ParsedImage, KernelErrorCode> {
+    parse_and_validate_elf64_range(raw, RING0_USER_CONSOLE_BASE_VA, USER_LOWER_HALF_MAX)
+}
+
+fn parse_and_validate_elf64_range(
+    raw: &[u8],
+    min_vaddr: u64,
+    max_vaddr: u64,
+) -> Result<Elf64ParsedImage, KernelErrorCode> {
     if raw.len() < 64 {
         return Err(KernelErrorCode::InvalidLength);
     }
@@ -39,7 +54,7 @@ pub fn parse_and_validate_elf64(raw: &[u8]) -> Result<Elf64ParsedImage, KernelEr
     let phoff = read_u64_le(raw, 32);
     let phentsize = read_u16_le(raw, 54);
     let phnum = read_u16_le(raw, 56);
-    if entry_vaddr < HIGHER_HALF_MIN || phentsize < 56 || phnum == 0 {
+    if entry_vaddr < min_vaddr || entry_vaddr >= max_vaddr || phentsize < 56 || phnum == 0 {
         return Err(KernelErrorCode::InvalidField);
     }
     let mut load_segments = [ElfSegmentDesc {
@@ -74,7 +89,10 @@ pub fn parse_and_validate_elf64(raw: &[u8]) -> Result<Elf64ParsedImage, KernelEr
         let vaddr = read_u64_le(raw, off + 16);
         let file_len = read_u64_le(raw, off + 32);
         let mem_len = read_u64_le(raw, off + 40);
-        if vaddr < HIGHER_HALF_MIN {
+        let Some(seg_end) = vaddr.checked_add(mem_len) else {
+            return Err(KernelErrorCode::InvalidLength);
+        };
+        if vaddr < min_vaddr || seg_end > max_vaddr {
             return Err(KernelErrorCode::PermissionDenied);
         }
         let Some(file_end) = p_offset.checked_add(file_len) else {
@@ -96,7 +114,7 @@ pub fn parse_and_validate_elf64(raw: &[u8]) -> Result<Elf64ParsedImage, KernelEr
     if load_count == 0 {
         return Err(KernelErrorCode::InvalidField);
     }
-    validate_elf_wx_segments(&load_segments[..load_count], 4096)?;
+    validate_elf_wx_segments(&load_segments[..load_count], RING0_PAGE_BYTES_U64)?;
     let entry_in_exec_segment = load_segments[..load_count].iter().any(|seg| {
         let is_exec_only = (seg.flags & ELF_PF_X) != 0 && (seg.flags & ELF_PF_W) == 0;
         let Some(end) = seg.vaddr.checked_add(seg.mem_len) else {

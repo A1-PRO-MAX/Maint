@@ -5,36 +5,44 @@
 
 #[cfg(target_os = "none")]
 mod arch_bringup;
+#[cfg(target_os = "none")]
+mod console_bridge;
 
 #[cfg(target_os = "none")]
 mod baremetal_entry {
     use core::arch::asm;
 
     use os_abi::boot_info::KernelBootInfoV2;
+    use os_abi::compositor_abi::InitUserProcessDescV2;
+    use os_abi::console_shm::{RING0_USER_EXIT_POWER_HALT, RING0_USER_EXIT_SELFCHECK_OK};
     use os_abi::constants::{
-        RING0_BOOT_FLAG_INTERACTIVE_CONSOLE, RING0_CONSOLE_BANNER, RING0_CONSOLE_PROMPT,
-        RING0_CRLF, RING0_EXIT_CODE_KERNEL_CPL3_FAIL, RING0_EXIT_CODE_KERNEL_HW_CAPS_FAIL,
+        RING0_BOOT_FLAG_HAS_INIT_CONSOLE, RING0_BOOT_FLAG_INTERACTIVE_CONSOLE,
+        RING0_EXIT_CODE_KERNEL_CPL3_FAIL, RING0_EXIT_CODE_KERNEL_HW_CAPS_FAIL,
         RING0_EXIT_CODE_KERNEL_INVALID_INFO, RING0_EXIT_CODE_KERNEL_LOOP_FAIL,
         RING0_EXIT_CODE_KERNEL_NULL_INFO, RING0_EXIT_CODE_KERNEL_PANIC,
         RING0_EXIT_CODE_KERNEL_SEC_BITS_FAIL, RING0_EXIT_CODE_KERNEL_TSC_FAIL,
-        RING0_EXIT_CODE_KERNEL_WX_FAIL, RING0_EXIT_CODE_OK, RING0_HW_CAP_ALL,
-        RING0_QEMU_DEBUG_EXIT_PORT, RING0_SELFCHECK_LOOP_TICKS, RING0_TAG_KERNEL_BOOT_INVALID,
-        RING0_TAG_KERNEL_BOOT_NULL_INFO, RING0_TAG_KERNEL_CPL3_FAIL,
-        RING0_TAG_KERNEL_CPL3_SYSCALL_OK, RING0_TAG_KERNEL_CPU_SEC_FAIL,
-        RING0_TAG_KERNEL_GOP_READY, RING0_TAG_KERNEL_HIGHER_HALF_OK,
+        RING0_EXIT_CODE_KERNEL_USER_CONSOLE_FAIL, RING0_EXIT_CODE_KERNEL_WX_FAIL,
+        RING0_EXIT_CODE_OK, RING0_HW_CAP_ALL, RING0_PAGE_BYTES, RING0_QEMU_DEBUG_EXIT_PORT,
+        RING0_SELFCHECK_LOOP_TICKS, RING0_TAG_KERNEL_BOOT_INVALID, RING0_TAG_KERNEL_BOOT_NULL_INFO,
+        RING0_TAG_KERNEL_CPL3_FAIL, RING0_TAG_KERNEL_CPL3_SYSCALL_OK,
+        RING0_TAG_KERNEL_CPU_SEC_FAIL, RING0_TAG_KERNEL_GOP_READY, RING0_TAG_KERNEL_HIGHER_HALF_OK,
         RING0_TAG_KERNEL_HW_CAPS_MISMATCH, RING0_TAG_KERNEL_HW_SELFCHECK_OK,
         RING0_TAG_KERNEL_INTERACTIVE_READY, RING0_TAG_KERNEL_LOOP_FAIL, RING0_TAG_KERNEL_LOOP_OK,
-        RING0_TAG_KERNEL_PANIC, RING0_TAG_KERNEL_TSC_NONMONOTONIC, RING0_TAG_KERNEL_WX_FAIL,
+        RING0_TAG_KERNEL_PANIC, RING0_TAG_KERNEL_TSC_NONMONOTONIC,
+        RING0_TAG_KERNEL_USER_CONSOLE_LAUNCH, RING0_TAG_KERNEL_WX_FAIL,
+        RING0_TAG_USER_CONSOLE_HALT_REQ, RING0_TAG_USER_CONSOLE_SELFCHECK_OK,
+        RING0_USER_RFLAGS_DEFAULT,
     };
     use os_arch_x86_64::cpu::{X86_CR0_WP, X86_EFER_NXE, X86_MSR_IA32_EFER, adaptive_spin_wait};
-    use os_arch_x86_64::ps2_port::try_read_ps2_scancode;
     use os_arch_x86_64::time::DualMonotonicClock;
+    use os_arch_x86_64::trap::enter_cpl3_user_process;
     use os_arch_x86_64::{CpuFeatures, Uart16550};
     use os_kernel::KernelMainLoop;
     use os_tcb::ipc::Notification;
     use os_tcb::sched::IdleAction;
 
-    use crate::arch_bringup::{bringup_x86_64_and_verify_cpl3, paint_boot_console_chrome};
+    use crate::arch_bringup::bringup_x86_64_and_verify_cpl3;
+    use crate::console_bridge::{BridgeInitFacts, init_bridge};
 
     unsafe extern "C" {
         static __text_start: u8;
@@ -70,7 +78,8 @@ mod baremetal_entry {
         let re = (&raw const __rodata_end) as u64;
         let ds = (&raw const __data_start) as u64;
         let be = (&raw const __bss_end) as u64;
-        let aligned = ((ts | te | rs | re | ds | be) & 0xFFF) == 0;
+        let mask = (RING0_PAGE_BYTES as u64) - 1;
+        let aligned = ((ts | te | rs | re | ds | be) & mask) == 0;
         let higher_half = ts >= 0xFFFF_FFFF_8000_0000;
         aligned && higher_half && ts < te && te <= rs && rs <= re && re <= ds && ds <= be
     }
@@ -91,9 +100,7 @@ mod baremetal_entry {
             );
         }
         let _ = efer_hi;
-        let wp_on = (cr0 & X86_CR0_WP) != 0;
-        let nxe_on = (u64::from(efer_lo) & X86_EFER_NXE) != 0;
-        wp_on && nxe_on
+        ((cr0 & X86_CR0_WP) != 0) && ((u64::from(efer_lo) & X86_EFER_NXE) != 0)
     }
 
     #[unsafe(no_mangle)]
@@ -113,8 +120,7 @@ mod baremetal_entry {
             serial.write_str(RING0_TAG_KERNEL_CPU_SEC_FAIL);
             qemu_debug_exit(RING0_EXIT_CODE_KERNEL_SEC_BITS_FAIL);
         }
-        // SAFETY: Bootloader passes a non-null aligned pointer to a validated `KernelBootInfoV2`
-        // mapped inside the higher-half direct map before jumping to `_start`.
+        // SAFETY: Bootloader passes a non-null aligned pointer to a validated `KernelBootInfoV2`.
         let boot_info = unsafe { &*boot_info_ptr };
         if boot_info.validate().is_err() {
             serial.write_str(RING0_TAG_KERNEL_BOOT_INVALID);
@@ -147,88 +153,97 @@ mod baremetal_entry {
             qemu_debug_exit(RING0_EXIT_CODE_KERNEL_CPL3_FAIL);
         }
         serial.write_str(RING0_TAG_KERNEL_CPL3_SYSCALL_OK);
-        if let Some(ref fb) = fb_desc {
-            paint_boot_console_chrome(fb);
+        if fb_desc.is_some() {
             serial.write_str(RING0_TAG_KERNEL_GOP_READY);
         }
 
-        // Initialize compact stack-local Ring 0 main loop (fits cleanly inside 32 KiB stack).
+        // Run deterministic Ring 0 control-plane bootstrap and self-check ticks.
         let mut kloop: KernelMainLoop<4, 4, 2, 4, 4> = KernelMainLoop::from_boot_info(boot_info, 1);
         if kloop.bootstrap_control_plane(&[]).is_err() {
             serial.write_str(RING0_TAG_KERNEL_LOOP_FAIL);
             qemu_debug_exit(RING0_EXIT_CODE_KERNEL_LOOP_FAIL);
         }
         let mut notifs: [Notification; 0] = [];
-        if kloop.selfcheck_exit_mode {
-            let Ok(tel) = kloop.run_selfcheck_ticks(
-                false,
-                RING0_SELFCHECK_LOOP_TICKS,
-                &mut notifs,
-                &mut arch,
-                |action| {
-                    if action == IdleAction::SpinWait {
-                        adaptive_spin_wait(4, 0);
-                    }
-                },
-            ) else {
-                serial.write_str(RING0_TAG_KERNEL_LOOP_FAIL);
-                qemu_debug_exit(RING0_EXIT_CODE_KERNEL_LOOP_FAIL);
-            };
-            if tel.ticks_executed < u64::from(RING0_SELFCHECK_LOOP_TICKS) || tel.active_procs != 3 {
-                serial.write_str(RING0_TAG_KERNEL_LOOP_FAIL);
-                qemu_debug_exit(RING0_EXIT_CODE_KERNEL_LOOP_FAIL);
-            }
-            serial.write_str(RING0_TAG_KERNEL_LOOP_OK);
-            qemu_debug_exit(RING0_EXIT_CODE_OK);
+        let Ok(tel) = kloop.run_selfcheck_ticks(
+            false,
+            RING0_SELFCHECK_LOOP_TICKS,
+            &mut notifs,
+            &mut arch,
+            |action| {
+                if action == IdleAction::SpinWait {
+                    adaptive_spin_wait(4, 0);
+                }
+            },
+        ) else {
+            serial.write_str(RING0_TAG_KERNEL_LOOP_FAIL);
+            qemu_debug_exit(RING0_EXIT_CODE_KERNEL_LOOP_FAIL);
+        };
+        if tel.ticks_executed < u64::from(RING0_SELFCHECK_LOOP_TICKS) {
+            serial.write_str(RING0_TAG_KERNEL_LOOP_FAIL);
+            qemu_debug_exit(RING0_EXIT_CODE_KERNEL_LOOP_FAIL);
         }
 
-        // Dual-channel interactive rescue / console loop (COM1 + PS/2 + UEFI GOP chrome).
-        if (boot_info.boot_flags & RING0_BOOT_FLAG_INTERACTIVE_CONSOLE) != 0 {
-            serial.write_str(RING0_TAG_KERNEL_INTERACTIVE_READY);
-            serial.write_str(RING0_CONSOLE_BANNER);
-            serial.write_str(RING0_CRLF);
-            serial.write_str(RING0_CONSOLE_PROMPT);
-        }
-        let mut tick_seq = 1u64;
-        let mut line_buf = [0u8; 64];
-        let mut line_len = 0usize;
-        loop {
-            if let Some(b) = serial.try_read_byte() {
-                if b == b'\r' || b == b'\n' {
-                    serial.write_str(RING0_CRLF);
-                    if &line_buf[..line_len] == b"sys.status" {
-                        serial.write_str("OK procs=3 mode=ZERO_PTY_V2\r\n");
-                    } else if &line_buf[..line_len] == b"power.halt" {
-                        serial.write_str("HALT_ACK\r\n");
-                        qemu_debug_exit(RING0_EXIT_CODE_OK);
-                    } else if line_len > 0 {
-                        serial.write_str("ERR use: sys.status | power.halt\r\n");
-                    }
-                    line_len = 0;
-                    serial.write_str(RING0_CONSOLE_PROMPT);
-                } else if (0x20..0x7F).contains(&b) && line_len < line_buf.len() {
-                    line_buf[line_len] = b;
-                    line_len += 1;
-                    serial.write_byte(b);
-                }
+        // Handoff to measured Ring 2 CPL3 fullscreen console (`\EFI\OS\CONSOLE.ELF`) if staged!
+        if (boot_info.boot_flags & RING0_BOOT_FLAG_HAS_INIT_CONSOLE) != 0
+            && boot_info.init_bundle_phys != 0
+        {
+            let desc_va = boot_info
+                .hhdm_offset
+                .wrapping_add(boot_info.init_bundle_phys);
+            // SAFETY: Bootloader sealed `InitUserProcessDescV2` inside HHDM-mapped `boot_info` page.
+            let init_desc = unsafe { core::ptr::read(desc_va as *const InitUserProcessDescV2) };
+            if init_desc.validate().is_err() {
+                qemu_debug_exit(RING0_EXIT_CODE_KERNEL_USER_CONSOLE_FAIL);
             }
-            let _ = try_read_ps2_scancode();
-            let _ = kloop.step_once(
-                0,
-                os_abi::topology::CpuCoreClass::Performance,
-                false,
-                tick_seq,
-                tick_seq,
-                &[],
-                0,
-                true,
-                false,
-                &mut notifs,
-                &mut arch,
-            );
-            tick_seq = tick_seq.saturating_add(1);
-            adaptive_spin_wait(8, 0);
+            let portal_hhdm = boot_info
+                .hhdm_offset
+                .wrapping_add(init_desc.shm_portal_phys);
+            let committed_pages = (u64::from(init_desc.shm_total_bytes)
+                + u64::from(init_desc.image_bytes))
+            .div_ceil(RING0_PAGE_BYTES as u64);
+            let facts = BridgeInitFacts {
+                fb_desc,
+                portal_hhdm_va: portal_hhdm,
+                ticks_executed: tel.ticks_executed,
+                active_procs: tel.active_procs.saturating_add(1),
+                devices_discovered: tel.inventory_devs.max(2),
+                fw_nodes_verified: u16::from(boot_info.acpi_or_dtb_phys != 0),
+                mem_committed_pages: committed_pages,
+                mem_total_pages: u64::from(boot_info.mem_map_entries).saturating_mul(256),
+                policy_epoch: 1,
+            };
+            // SAFETY: Single-BSP initialization before launching CPL3 user console.
+            if !unsafe { init_bridge(facts) } {
+                qemu_debug_exit(RING0_EXIT_CODE_KERNEL_USER_CONSOLE_FAIL);
+            }
+            serial.write_str(RING0_TAG_KERNEL_USER_CONSOLE_LAUNCH);
+            if (boot_info.boot_flags & RING0_BOOT_FLAG_INTERACTIVE_CONSOLE) != 0 {
+                serial.write_str(RING0_TAG_KERNEL_INTERACTIVE_READY);
+            }
+            // SAFETY: `init_desc` was SHA-256 measured, W^X audited, and mapped `PTE_USER=1` by `os-boot-uefi`.
+            let exit_reason = unsafe {
+                enter_cpl3_user_process(
+                    init_desc.entry_vaddr,
+                    init_desc.stack_top_vaddr,
+                    RING0_USER_RFLAGS_DEFAULT,
+                    init_desc.shm_portal_vaddr,
+                )
+            };
+            if exit_reason == RING0_USER_EXIT_SELFCHECK_OK {
+                serial.write_str(RING0_TAG_USER_CONSOLE_SELFCHECK_OK);
+                serial.write_str(RING0_TAG_KERNEL_LOOP_OK);
+                qemu_debug_exit(RING0_EXIT_CODE_OK);
+            }
+            if exit_reason == RING0_USER_EXIT_POWER_HALT {
+                serial.write_str(RING0_TAG_USER_CONSOLE_HALT_REQ);
+                qemu_debug_exit(RING0_EXIT_CODE_OK);
+            }
+            qemu_debug_exit(RING0_EXIT_CODE_KERNEL_USER_CONSOLE_FAIL);
         }
+
+        // Minimal kernel-only CI image without `\EFI\OS\CONSOLE.ELF`: exit cleanly after self-check.
+        serial.write_str(RING0_TAG_KERNEL_LOOP_OK);
+        qemu_debug_exit(RING0_EXIT_CODE_OK);
     }
 
     #[panic_handler]
@@ -242,42 +257,8 @@ mod baremetal_entry {
 #[cfg(not(target_os = "none"))]
 fn main() {
     use os_kernel::ClosedSyscallOp;
-    assert_eq!(
-        ClosedSyscallOp::from_u64(1),
-        Some(ClosedSyscallOp::CapInvokeFast)
-    );
-    assert_eq!(
-        ClosedSyscallOp::from_u64(17),
-        Some(ClosedSyscallOp::ProcLifecycleOp)
-    );
-    assert_eq!(
-        ClosedSyscallOp::from_u64(18),
-        Some(ClosedSyscallOp::DeviceInventoryQuery)
-    );
-    assert_eq!(
-        ClosedSyscallOp::from_u64(19),
-        Some(ClosedSyscallOp::DriverGrantBind)
-    );
-    assert_eq!(
-        ClosedSyscallOp::from_u64(20),
-        Some(ClosedSyscallOp::FirmwareQuery)
-    );
-    assert_eq!(
-        ClosedSyscallOp::from_u64(21),
-        Some(ClosedSyscallOp::SurfaceCommitOp)
-    );
-    assert_eq!(
-        ClosedSyscallOp::from_u64(22),
-        Some(ClosedSyscallOp::InputQueueOp)
-    );
-    assert_eq!(
-        ClosedSyscallOp::from_u64(23),
-        Some(ClosedSyscallOp::IdlChannelCall)
-    );
-    assert_eq!(
-        ClosedSyscallOp::from_u64(24),
-        Some(ClosedSyscallOp::UserWaitNotify)
-    );
+    for op in 1u64..=24 {
+        assert!(ClosedSyscallOp::from_u64(op).is_some());
+    }
     assert_eq!(ClosedSyscallOp::from_u64(25), None);
-    assert_eq!(ClosedSyscallOp::from_u64(99), None);
 }

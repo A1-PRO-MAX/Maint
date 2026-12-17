@@ -30,22 +30,26 @@ mod uefi_runtime {
     use os_abi::boot::{BootRingTableV2, MemoryMapEntryV2};
     use os_abi::boot_handoff::{ELF_PF_W, ELF_PF_X, normalize_memory_map};
     use os_abi::boot_info::{FirmwareAttestV2, KernelBootInfoV2};
+    use os_abi::compositor_abi::InitUserProcessDescV2;
     use os_abi::constants::{
         RING0_ABI_VERSION, RING0_ARCH_X86_64, RING0_BOOT_FLAG_HAS_FRAMEBUFFER,
-        RING0_BOOT_FLAG_INTERACTIVE_CONSOLE, RING0_BOOT_FLAG_SELFCHECK_EXIT,
-        RING0_BOOT_FLAG_STRICT_ABI, RING0_BOOT_FLAG_ZERO_PTY, RING0_BOOT_MAGIC, RING0_CRLF,
-        RING0_EXIT_CODE_ALLOC_FAIL, RING0_EXIT_CODE_BOOT_PANIC, RING0_EXIT_CODE_BS_FAIL,
-        RING0_EXIT_CODE_ELF_FAIL, RING0_EXIT_CODE_EXIT_BS_FAIL, RING0_EXIT_CODE_FS_FAIL,
-        RING0_EXIT_CODE_H0_FAIL, RING0_EXIT_CODE_PT_AUDIT_FAIL, RING0_EXIT_CODE_PT_FAIL,
-        RING0_FW_ATTEST_MAGIC, RING0_HHDM_OFFSET, RING0_HW_CAP_ALL, RING0_KERNEL_STACK_BASE_VA,
-        RING0_KERNEL_STACK_GUARD_VA, RING0_KERNEL_STACK_PAGES, RING0_PAGE_PERM_EXEC,
-        RING0_PAGE_PERM_READ, RING0_PAGE_PERM_WRITE, RING0_PAGE_SHIFT_4K,
-        RING0_QEMU_DEBUG_EXIT_PORT, RING0_TAG_BOOT_ACPI_OK, RING0_TAG_BOOT_ELF_LOADED,
-        RING0_TAG_BOOT_ERR_ALLOC, RING0_TAG_BOOT_ERR_BS, RING0_TAG_BOOT_ERR_ELF,
-        RING0_TAG_BOOT_ERR_EXIT, RING0_TAG_BOOT_ERR_FS, RING0_TAG_BOOT_ERR_PT,
-        RING0_TAG_BOOT_ERR_PT_AUDIT, RING0_TAG_BOOT_GOP_OK, RING0_TAG_BOOT_H0_FAIL,
-        RING0_TAG_BOOT_H0_OK, RING0_TAG_BOOT_PANIC, RING0_TAG_BOOT_PT_AUDITED,
-        RING0_UEFI_DEFAULT_POLICY_LABEL,
+        RING0_BOOT_FLAG_HAS_INIT_CONSOLE, RING0_BOOT_FLAG_INTERACTIVE_CONSOLE,
+        RING0_BOOT_FLAG_SELFCHECK_EXIT, RING0_BOOT_FLAG_STRICT_ABI, RING0_BOOT_FLAG_ZERO_PTY,
+        RING0_BOOT_INFO_ACPI_FALLBACK_OFF, RING0_BOOT_INFO_ATTEST_OFF,
+        RING0_BOOT_INFO_CMD_RING_OFF, RING0_BOOT_INFO_FB_OFF, RING0_BOOT_INFO_INIT_OFF,
+        RING0_BOOT_INFO_RING_TABLE_OFF, RING0_BOOT_INFO_ROOT_CNODE_OFF, RING0_BOOT_INFO_TOPO_OFF,
+        RING0_BOOT_MAGIC, RING0_CRLF, RING0_EXIT_CODE_ALLOC_FAIL, RING0_EXIT_CODE_BOOT_PANIC,
+        RING0_EXIT_CODE_BS_FAIL, RING0_EXIT_CODE_ELF_FAIL, RING0_EXIT_CODE_EXIT_BS_FAIL,
+        RING0_EXIT_CODE_FS_FAIL, RING0_EXIT_CODE_H0_FAIL, RING0_EXIT_CODE_PT_AUDIT_FAIL,
+        RING0_EXIT_CODE_PT_FAIL, RING0_FW_ATTEST_MAGIC, RING0_HHDM_OFFSET, RING0_HW_CAP_ALL,
+        RING0_KERNEL_STACK_BASE_VA, RING0_KERNEL_STACK_GUARD_VA, RING0_KERNEL_STACK_PAGES,
+        RING0_PAGE_BYTES, RING0_PAGE_PERM_EXEC, RING0_PAGE_PERM_READ, RING0_PAGE_PERM_WRITE,
+        RING0_PAGE_SHIFT_4K, RING0_QEMU_DEBUG_EXIT_PORT, RING0_TAG_BOOT_ACPI_OK,
+        RING0_TAG_BOOT_CONSOLE_LOADED, RING0_TAG_BOOT_ELF_LOADED, RING0_TAG_BOOT_ERR_ALLOC,
+        RING0_TAG_BOOT_ERR_BS, RING0_TAG_BOOT_ERR_ELF, RING0_TAG_BOOT_ERR_EXIT,
+        RING0_TAG_BOOT_ERR_FS, RING0_TAG_BOOT_ERR_PT, RING0_TAG_BOOT_ERR_PT_AUDIT,
+        RING0_TAG_BOOT_GOP_OK, RING0_TAG_BOOT_H0_FAIL, RING0_TAG_BOOT_H0_OK, RING0_TAG_BOOT_PANIC,
+        RING0_TAG_BOOT_PT_AUDITED, RING0_UEFI_DEFAULT_POLICY_LABEL,
     };
     use os_abi::crypto::sha256;
     use os_abi::display_abi::BootFramebufferDescV2;
@@ -59,7 +63,10 @@ mod uefi_runtime {
         EfiSystemTable, alloc_zeroed_pages, check_interactive_boot_cfg,
         fetch_memmap_and_exit_boot_services, find_acpi20_rsdp, load_kernel_elf_from_esp,
     };
-    use super::uefi_gop::{acquire_uefi_gop, map_framebuffer_wc, stage_and_map_cpl3_selftest};
+    use super::uefi_gop::{
+        acquire_uefi_gop, map_framebuffer_wc, stage_and_map_cpl3_selftest,
+        stage_and_map_user_console,
+    };
     use super::uefi_trampoline::{PhysPoolFrameSink, switch_cr3_and_jump_higher_half};
 
     fn qemu_debug_exit(code: u32) -> ! {
@@ -128,9 +135,9 @@ mod uefi_runtime {
         };
         serial.write_str(RING0_TAG_BOOT_ELF_LOADED);
 
-        // 2. Allocate physical page-table pool (96 pages), stack, boot_info page, scratch memmap, trampoline.
+        // 2. Allocate physical page-table pool (128 pages), stack, boot_info page, scratch memmap, trampoline.
         // SAFETY: All allocations occur cleanly before `ExitBootServices`.
-        let Ok(pt_pool_phys) = (unsafe { alloc_zeroed_pages(bs, 96, false) }) else {
+        let Ok(pt_pool_phys) = (unsafe { alloc_zeroed_pages(bs, 128, false) }) else {
             fail_tag(
                 &serial,
                 RING0_TAG_BOOT_ERR_ALLOC,
@@ -172,7 +179,7 @@ mod uefi_runtime {
         };
 
         // 3. Copy ELF `PT_LOAD` segments into dedicated 4 KiB frames and build strict W^X PML4.
-        let mut sink = PhysPoolFrameSink::new(pt_pool_phys, 96);
+        let mut sink = PhysPoolFrameSink::new(pt_pool_phys, 128);
         let Ok(mut ptb) = PageTableBuilder::new(&mut sink) else {
             fail_tag(&serial, RING0_TAG_BOOT_ERR_PT, RING0_EXIT_CODE_PT_FAIL);
         };
@@ -182,7 +189,7 @@ mod uefi_runtime {
             let seg_va_base = seg.vaddr & !0xFFF;
             let page_off = (seg.vaddr & 0xFFF) as usize;
             let total = page_off.saturating_add(seg.mem_len as usize);
-            let pages = total.div_ceil(4096);
+            let pages = total.div_ceil(RING0_PAGE_BYTES);
             // SAFETY: Allocate dedicated physical pages for this W^X kernel segment.
             let Ok(seg_phys) = (unsafe { alloc_zeroed_pages(bs, pages, false) }) else {
                 fail_tag(
@@ -194,7 +201,7 @@ mod uefi_runtime {
             let flen = seg.file_len as usize;
             if flen > 0 {
                 // SAFETY: `file_off + flen <= elf_len` verified by `parse_and_validate_elf64`;
-                // `page_off + flen <= pages * 4096`.
+                // `page_off + flen <= pages * RING0_PAGE_BYTES`.
                 unsafe {
                     core::ptr::copy_nonoverlapping(
                         elf_bytes.as_ptr().add(file_off),
@@ -211,7 +218,12 @@ mod uefi_runtime {
                 PagePerms(RING0_PAGE_PERM_READ)
             };
             if ptb
-                .map_range_4k(seg_va_base, seg_phys, (pages * 4096) as u64, perms)
+                .map_range_4k(
+                    seg_va_base,
+                    seg_phys,
+                    (pages * RING0_PAGE_BYTES) as u64,
+                    perms,
+                )
                 .is_err()
             {
                 fail_tag(&serial, RING0_TAG_BOOT_ERR_PT, RING0_EXIT_CODE_PT_FAIL);
@@ -223,7 +235,7 @@ mod uefi_runtime {
             .map_range_4k(
                 RING0_KERNEL_STACK_BASE_VA,
                 stack_phys,
-                (RING0_KERNEL_STACK_PAGES * 4096) as u64,
+                (RING0_KERNEL_STACK_PAGES * RING0_PAGE_BYTES) as u64,
                 rw_nx,
             )
             .is_err()
@@ -236,6 +248,24 @@ mod uefi_runtime {
         {
             fail_tag(&serial, RING0_TAG_BOOT_ERR_PT, RING0_EXIT_CODE_PT_FAIL);
         }
+        // SAFETY: Stage optional measured CPL3 Ring 2 console (`\EFI\OS\CONSOLE.ELF`) & SHM portal.
+        let init_console_desc = match unsafe {
+            stage_and_map_user_console(
+                image_handle,
+                bs,
+                &mut ptb,
+                gop_fb.as_ref(),
+                interactive_mode,
+            )
+        } {
+            Ok(desc) => {
+                if desc.is_some() {
+                    serial.write_str(RING0_TAG_BOOT_CONSOLE_LOADED);
+                }
+                desc
+            }
+            Err(_) => fail_tag(&serial, RING0_TAG_BOOT_ERR_PT, RING0_EXIT_CODE_PT_FAIL),
+        };
         if let Some(rsdp_phys) = real_acpi_rsdp {
             let acpi_2m = rsdp_phys & !(HUGE_PAGE_2M_BYTES - 1);
             if acpi_2m != hhdm_2m_phys {
@@ -280,7 +310,7 @@ mod uefi_runtime {
                 image_handle,
                 bs,
                 mm_scratch_phys,
-                4 * 4096,
+                4 * RING0_PAGE_BYTES,
                 &mut raw_mm,
             )
         }) else {
@@ -311,11 +341,19 @@ mod uefi_runtime {
             reserved1: 0,
         }
         .seal_const();
-        let attest_phys = boot_info_phys + 256;
+        let attest_phys = boot_info_phys + RING0_BOOT_INFO_ATTEST_OFF;
         let fb_desc_phys = if gop_fb.is_some() {
-            boot_info_phys + 3072
+            boot_info_phys + RING0_BOOT_INFO_FB_OFF
         } else {
             0
+        };
+        let (init_desc_phys, init_desc_len) = if init_console_desc.is_some() {
+            (
+                boot_info_phys + RING0_BOOT_INFO_INIT_OFF,
+                core::mem::size_of::<InitUserProcessDescV2>() as u32,
+            )
+        } else {
+            (0, 0)
         };
         let mut boot_flags = RING0_BOOT_FLAG_ZERO_PTY | RING0_BOOT_FLAG_STRICT_ABI;
         boot_flags |= if interactive_mode {
@@ -326,6 +364,9 @@ mod uefi_runtime {
         if gop_fb.is_some() {
             boot_flags |= RING0_BOOT_FLAG_HAS_FRAMEBUFFER;
         }
+        if init_console_desc.is_some() {
+            boot_flags |= RING0_BOOT_FLAG_HAS_INIT_CONSOLE;
+        }
         let boot_info = KernelBootInfoV2 {
             magic: RING0_BOOT_MAGIC,
             abi_version: RING0_ABI_VERSION,
@@ -335,14 +376,15 @@ mod uefi_runtime {
             reserved0: 0,
             mem_map_entries: norm_count.max(1) as u32,
             mem_map_phys_addr: mm_scratch_phys,
-            boot_ring_table_phys: boot_info_phys + 512,
-            root_cnode_phys: boot_info_phys + 1024,
+            boot_ring_table_phys: boot_info_phys + RING0_BOOT_INFO_RING_TABLE_OFF,
+            root_cnode_phys: boot_info_phys + RING0_BOOT_INFO_ROOT_CNODE_OFF,
             hhdm_offset: RING0_HHDM_OFFSET,
-            acpi_or_dtb_phys: real_acpi_rsdp.unwrap_or(boot_info_phys + 1536),
+            acpi_or_dtb_phys: real_acpi_rsdp
+                .unwrap_or(boot_info_phys + RING0_BOOT_INFO_ACPI_FALLBACK_OFF),
             boot_epoch_secs: 1,
             boot_flags,
             firmware_attest_phys: attest_phys,
-            hw_topology_phys: boot_info_phys + 2048,
+            hw_topology_phys: boot_info_phys + RING0_BOOT_INFO_TOPO_OFF,
             root_cnode_slot_count: 64,
             root_cnode_radix_bits: 6,
             root_cnode_guard_bits: 0,
@@ -351,28 +393,32 @@ mod uefi_runtime {
             mem_map_entry_size: core::mem::size_of::<MemoryMapEntryV2>() as u16,
             boot_ring_entry_size: core::mem::size_of::<BootRingTableV2>() as u16,
             reserved1: 0,
-            kernel_cmd_ring_phys: boot_info_phys + 2560,
+            kernel_cmd_ring_phys: boot_info_phys + RING0_BOOT_INFO_CMD_RING_OFF,
             kernel_cmd_ring_len: 64,
             reserved2: 0,
             framebuffer_desc_phys: fb_desc_phys,
-            init_bundle_phys: 0,
-            init_bundle_len: 0,
+            init_bundle_phys: init_desc_phys,
+            init_bundle_len: init_desc_len,
             reserved3_tail: [0; 12],
             header_crc32c: 0,
             reserved4: 0,
         }
         .seal_const();
-        // SAFETY: `boot_info_phys` is our exclusive 4 KiB page; offsets 0, 256, 3072 are 8 B aligned.
+        // SAFETY: `boot_info_phys` is our exclusive 4 KiB page; all centralized offsets are 64 B aligned.
         unsafe {
             core::ptr::write(boot_info_phys as *mut KernelBootInfoV2, boot_info);
             core::ptr::write(attest_phys as *mut FirmwareAttestV2, attest);
             if let Some(fb) = gop_fb {
                 core::ptr::write(fb_desc_phys as *mut BootFramebufferDescV2, fb);
             }
+            if let Some(init_desc) = init_console_desc {
+                core::ptr::write(init_desc_phys as *mut InitUserProcessDescV2, init_desc);
+            }
         }
 
         // 6. Switch CR3 to audited W^X higher-half page tables and jump to `os-kernel::_start`.
-        let stack_top = RING0_KERNEL_STACK_BASE_VA + (RING0_KERNEL_STACK_PAGES * 4096) as u64 - 16;
+        let stack_top =
+            RING0_KERNEL_STACK_BASE_VA + (RING0_KERNEL_STACK_PAGES * RING0_PAGE_BYTES) as u64 - 16;
         // SAFETY: `ExitBootServices` completed and `audit_page_tables_strict` succeeded.
         unsafe {
             switch_cr3_and_jump_higher_half(

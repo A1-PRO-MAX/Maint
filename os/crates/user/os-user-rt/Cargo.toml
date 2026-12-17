@@ -1,0 +1,13 @@
+[package]
+name = "os-user-rt"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Audited CPL3 user-space SYSCALL thin wrapper and zero-copy ConsoleShmPortalView (<= 4 unsafe items)"
+
+[lints]
+workspace = true
+
+[dependencies]
+os-abi = { workspace = true }

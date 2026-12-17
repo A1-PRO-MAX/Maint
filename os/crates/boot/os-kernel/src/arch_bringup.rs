@@ -6,18 +6,18 @@
 use core::arch::asm;
 
 use os_abi::boot_info::KernelBootInfoV2;
+use os_abi::console_shm::RING0_USER_EXIT_SYSCALL_OP;
 use os_abi::constants::{
-    RING0_BOOT_FLAG_HAS_FRAMEBUFFER, RING0_COLOR_ACCENT, RING0_COLOR_BG, RING0_COLOR_STATUS_BG,
-    RING0_CPL3_SELFTEST_CODE_VA, RING0_CPL3_SELFTEST_STACK_TOP_VA, RING0_FB_BASE_VA,
-    RING0_TAG_KERNEL_TRAP_UNHANDLED,
+    RING0_BOOT_FLAG_HAS_FRAMEBUFFER, RING0_CPL3_SELFTEST_CODE_VA, RING0_CPL3_SELFTEST_STACK_TOP_VA,
+    RING0_FB_BASE_VA, RING0_KSTACK_IST_BYTES, RING0_KSTACK_SYSCALL_BYTES,
+    RING0_TAG_KERNEL_TRAP_UNHANDLED, RING0_USER_RFLAGS_DEFAULT,
 };
-use os_abi::display_abi::{BootFramebufferDescV2, DirtyRectV2};
+use os_abi::display_abi::BootFramebufferDescV2;
 use os_arch_x86_64::apic::{LocalApic, remap_and_disable_8259_pic};
 use os_arch_x86_64::cpu::{
     CpuFeatures, GdtTable, IdtTable256, PerCpuArea, SyscallMsrConfig, Tss64,
     enable_cpu_security_and_pat,
 };
-use os_arch_x86_64::fb_blit::{WcBlitTarget, blit_dirty_rect_wc};
 use os_arch_x86_64::trap::{
     CPL3_SELFTEST_OP_DONE, TrapFrame, enter_cpl3_selftest, install_default_isr_stubs,
     register_trap_handlers, signal_cpl3_selftest_complete, syscall_entry_addr,
@@ -25,13 +25,19 @@ use os_arch_x86_64::trap::{
 use os_arch_x86_64::{Uart16550, X86_64Arch};
 use os_kernel::ClosedSyscallOp;
 
+use crate::console_bridge;
+
 #[repr(C, align(16))]
 struct AlignedStack<const N: usize>([u8; N]);
 
-static mut IST1_DF_STACK: AlignedStack<4096> = AlignedStack([0; 4096]);
-static mut IST2_NMI_STACK: AlignedStack<4096> = AlignedStack([0; 4096]);
-static mut IST3_MC_STACK: AlignedStack<4096> = AlignedStack([0; 4096]);
-static mut SYSCALL_KSTACK: AlignedStack<8192> = AlignedStack([0; 8192]);
+static mut IST1_DF_STACK: AlignedStack<RING0_KSTACK_IST_BYTES> =
+    AlignedStack([0; RING0_KSTACK_IST_BYTES]);
+static mut IST2_NMI_STACK: AlignedStack<RING0_KSTACK_IST_BYTES> =
+    AlignedStack([0; RING0_KSTACK_IST_BYTES]);
+static mut IST3_MC_STACK: AlignedStack<RING0_KSTACK_IST_BYTES> =
+    AlignedStack([0; RING0_KSTACK_IST_BYTES]);
+static mut SYSCALL_KSTACK: AlignedStack<RING0_KSTACK_SYSCALL_BYTES> =
+    AlignedStack([0; RING0_KSTACK_SYSCALL_BYTES]);
 static mut BOOT_TSS: Tss64 = Tss64::new();
 static mut BOOT_GDT: GdtTable = GdtTable::build_for_tss_addr(0);
 static mut BOOT_IDT: IdtTable256 = IdtTable256::new();
@@ -66,8 +72,24 @@ fn baremetal_syscall_handler(frame: &mut TrapFrame) {
         frame.rax = tsc.max(1);
         return;
     }
-    if op == CPL3_SELFTEST_OP_DONE {
-        // SAFETY: Inside `os_arch_syscall_rust_entry` during boot selftest with active `PerCpuArea`.
+    if op == ClosedSyscallOp::SurfaceCommitOp as u64 {
+        frame.rax = console_bridge::handle_surface_commit(frame.rdi);
+        return;
+    }
+    if op == ClosedSyscallOp::InputQueueOp as u64 {
+        frame.rax = console_bridge::handle_input_focus_bump(frame.rdi);
+        return;
+    }
+    if op == ClosedSyscallOp::IdlChannelCall as u64 {
+        frame.rax = console_bridge::handle_idl_query(frame.rdi as u16, frame.rsi as u32);
+        return;
+    }
+    if op == ClosedSyscallOp::UserWaitNotify as u64 {
+        frame.rax = console_bridge::handle_wait_notify();
+        return;
+    }
+    if op == CPL3_SELFTEST_OP_DONE || op == RING0_USER_EXIT_SYSCALL_OP {
+        // SAFETY: Inside `os_arch_syscall_rust_entry` with active `PerCpuArea`.
         unsafe {
             signal_cpl3_selftest_complete(frame.rdi);
         }
@@ -76,12 +98,39 @@ fn baremetal_syscall_handler(frame: &mut TrapFrame) {
     frame.rax = u64::MAX;
 }
 
+fn write_hex_u64(serial: &Uart16550, v: u64) {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    serial.write_str("0x");
+    let mut i = 16usize;
+    while i > 0 {
+        i -= 1;
+        let nib = ((v >> (i * 4)) & 0xF) as usize;
+        serial.write_byte(HEX[nib]);
+    }
+}
+
 fn baremetal_trap_handler(frame: &mut TrapFrame) {
     let serial = Uart16550::com1();
     if frame.vector == 255 {
         return;
     }
+    let cr2: u64;
+    // SAFETY: Reading `CR2` at CPL0 inside exception handler has no side effects.
+    unsafe {
+        asm!("mov {}, cr2", out(reg) cr2, options(nomem, nostack, preserves_flags));
+    }
     serial.write_str(RING0_TAG_KERNEL_TRAP_UNHANDLED);
+    serial.write_str("VEC=");
+    write_hex_u64(&serial, frame.vector);
+    serial.write_str(" ERR=");
+    write_hex_u64(&serial, frame.error_code);
+    serial.write_str(" RIP=");
+    write_hex_u64(&serial, frame.rip);
+    serial.write_str(" RSP=");
+    write_hex_u64(&serial, frame.rsp);
+    serial.write_str(" CR2=");
+    write_hex_u64(&serial, cr2);
+    serial.write_str("\r\n");
     loop {
         // SAFETY: Halting CPU on unexpected early hardware fault at CPL0.
         unsafe {
@@ -92,7 +141,6 @@ fn baremetal_trap_handler(frame: &mut TrapFrame) {
 
 /// Complete real x86_64 hardware bring-up (GDT/TSS/IST/IDT/PAT/SMEP/SMAP/PIC/APIC/SYSCALL)
 /// and execute a real hardware CPL3 `IRETQ -> SYSCALL(ClockRead) -> SYSRETQ -> SYSCALL(Done)` probe.
-/// Returns `(real_arch, optional_fb_desc, cpl3_verified_tick)`.
 pub fn bringup_x86_64_and_verify_cpl3(
     boot_info: &KernelBootInfoV2,
     features: CpuFeatures,
@@ -102,10 +150,10 @@ pub fn bringup_x86_64_and_verify_cpl3(
     // SAFETY: Single-threaded BSP early boot before interrupts or APs are enabled; all static
     // descriptor tables & stacks live in `.bss` mapped permanently in the higher-half kernel.
     unsafe {
-        let rsp0 = (&raw const SYSCALL_KSTACK as u64) + 8192;
-        let ist1 = (&raw const IST1_DF_STACK as u64) + 4096;
-        let ist2 = (&raw const IST2_NMI_STACK as u64) + 4096;
-        let ist3 = (&raw const IST3_MC_STACK as u64) + 4096;
+        let rsp0 = (&raw const SYSCALL_KSTACK as u64) + (RING0_KSTACK_SYSCALL_BYTES as u64);
+        let ist1 = (&raw const IST1_DF_STACK as u64) + (RING0_KSTACK_IST_BYTES as u64);
+        let ist2 = (&raw const IST2_NMI_STACK as u64) + (RING0_KSTACK_IST_BYTES as u64);
+        let ist3 = (&raw const IST3_MC_STACK as u64) + (RING0_KSTACK_IST_BYTES as u64);
         let tss_ptr = &raw mut BOOT_TSS;
         let _ = (*tss_ptr).configure_stacks(rsp0, ist1, ist2, ist3);
         let tss_addr = tss_ptr as u64;
@@ -133,13 +181,12 @@ pub fn bringup_x86_64_and_verify_cpl3(
     }
 
     // Real CPL0 -> CPL3 (`IRETQ`) -> `SYSCALL(ClockRead)` -> `SYSRETQ` -> `SYSCALL(Done)` probe!
-    // SAFETY: `os-boot-uefi` mapped immutable W^X CPL3 probe at `RING0_CPL3_SELFTEST_CODE_VA`
-    // and user stack at `RING0_CPL3_SELFTEST_STACK_TOP_VA`; IF=0 (`0x002`) during probe.
+    // SAFETY: `os-boot-uefi` mapped immutable W^X CPL3 probe at `RING0_CPL3_SELFTEST_CODE_VA`.
     let cpl3_tick = unsafe {
         enter_cpl3_selftest(
             RING0_CPL3_SELFTEST_CODE_VA,
             RING0_CPL3_SELFTEST_STACK_TOP_VA,
-            0x002,
+            RING0_USER_RFLAGS_DEFAULT,
         )
     };
 
@@ -162,52 +209,4 @@ pub fn bringup_x86_64_and_verify_cpl3(
 
     let arch = X86_64Arch::new(boot_info.hhdm_offset, cr3_phys, None, None);
     (arch, fb_desc, cpl3_tick)
-}
-
-/// Paint a crisp PAT-WC top status bar & dark console backdrop on the UEFI GOP framebuffer
-/// (zero VRAM reads; compact 1 KiB tile buffer avoids stack pressure).
-pub fn paint_boot_console_chrome(fb: &BootFramebufferDescV2) {
-    const TILE_W: usize = 256;
-    let w = (fb.width as usize).min(1024);
-    let h = (fb.height as usize).min(768);
-    let stride_bytes = (fb.stride_pixels as usize).saturating_mul(4);
-    let tile_bg = [RING0_COLOR_BG; TILE_W];
-    let tile_bar = [RING0_COLOR_STATUS_BG; TILE_W];
-    let tile_accent = [RING0_COLOR_ACCENT; TILE_W];
-    for y in 0..h {
-        let src = if y < 30 {
-            &tile_bar
-        } else if y < 32 {
-            &tile_accent
-        } else {
-            &tile_bg
-        };
-        let row_va = fb.virt_base.wrapping_add((y * stride_bytes) as u64);
-        let mut x = 0usize;
-        while x < w {
-            let chunk = (w - x).min(TILE_W);
-            let dst_va = row_va.wrapping_add((x * 4) as u64);
-            // SAFETY: `fb` was validated against `RING0_FB_BASE_VA` and mapped PAT-WC by `os-boot-uefi`.
-            let _ = unsafe {
-                blit_dirty_rect_wc(
-                    WcBlitTarget {
-                        dst_fb_va: dst_va,
-                        dst_len_bytes: chunk * 4,
-                        dst_stride_px: chunk,
-                        width_px: chunk,
-                        height_px: 1,
-                    },
-                    &src[..chunk],
-                    chunk,
-                    DirtyRectV2 {
-                        x: 0,
-                        y: 0,
-                        width: chunk as u16,
-                        height: 1,
-                    },
-                )
-            };
-            x += chunk;
-        }
-    }
 }

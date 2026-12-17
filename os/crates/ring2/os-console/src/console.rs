@@ -7,10 +7,11 @@
 //! bytes are rejected at parse time with exact byte spans and zero kernel dispatch.
 
 use os_abi::error::KernelErrorCode;
+use os_abi::idl::IdlPrimitiveType;
 use os_abi::native_bus::{NativeOpKind, NativeOperationSpec};
 
 use os_svc_bus::catalog::ServiceCatalog;
-use os_svc_bus::lookup_builtin_hot;
+use os_svc_bus::{lookup_builtin_hot, lookup_builtin_param};
 
 /// Maximum accepted input line length for Ring 2 finite-grammar console parsing.
 pub const MAX_CONSOLE_LINE_BYTES: usize = 256;
@@ -56,11 +57,6 @@ pub struct ParsedConsoleCommand {
     pub device_id: Option<u16>,
     pub approval_id: Option<u64>,
 }
-
-const FLAG_BIT_OLDER_THAN: u8 = 1 << 0;
-const FLAG_BIT_LIMIT: u8 = 1 << 1;
-const FLAG_BIT_DEVICE: u8 = 1 << 2;
-const FLAG_BIT_APPROVAL_ID: u8 = 1 << 3;
 
 const CHAR_OK: u8 = 0;
 const CHAR_SHELL_META: u8 = 1;
@@ -239,26 +235,21 @@ pub fn parse_typed_command(input: &str) -> Result<ParsedConsoleCommand, ConsoleP
     let mut seen_flags = 0u8;
 
     while let Some((flag_off, flag)) = next_token_span(bytes, &mut cursor) {
-        if flag.len() < 2 || flag[0] != b'-' || flag[1] != b'-' {
+        if flag.len() <= 2 || flag[0] != b'-' || flag[1] != b'-' {
             return Err(ConsoleParseError {
                 kind: ConsoleParseErrorKind::TrailingArgs,
                 offset: flag_off,
                 len: flag.len(),
             });
         }
-        let bit = match flag {
-            b"--older-than" => FLAG_BIT_OLDER_THAN,
-            b"--limit" => FLAG_BIT_LIMIT,
-            b"--device" => FLAG_BIT_DEVICE,
-            b"--approval-id" => FLAG_BIT_APPROVAL_ID,
-            _ => {
-                return Err(ConsoleParseError {
-                    kind: ConsoleParseErrorKind::UnknownFlag,
-                    offset: flag_off,
-                    len: flag.len(),
-                });
-            }
+        let Some((slot_idx, prim_ty)) = lookup_builtin_param(spec.operation_id, &flag[2..]) else {
+            return Err(ConsoleParseError {
+                kind: ConsoleParseErrorKind::UnknownFlag,
+                offset: flag_off,
+                len: flag.len(),
+            });
         };
+        let bit = 1u8 << slot_idx;
         if (seen_flags & bit) != 0 {
             return Err(ConsoleParseError {
                 kind: ConsoleParseErrorKind::DuplicateFlag,
@@ -276,35 +267,36 @@ pub fn parse_typed_command(input: &str) -> Result<ParsedConsoleCommand, ConsoleP
             });
         };
         let val = &input[val_off..val_off + val_bytes.len()];
-        match bit {
-            FLAG_BIT_OLDER_THAN => {
+        match prim_ty {
+            IdlPrimitiveType::DurationSecs => {
                 out.older_than_secs = Some(parse_duration_secs(val).ok_or(ConsoleParseError {
                     kind: ConsoleParseErrorKind::InvalidDuration,
                     offset: val_off,
                     len: val_bytes.len(),
                 })?);
             }
-            FLAG_BIT_LIMIT => {
+            IdlPrimitiveType::ByteSize => {
                 out.limit_bytes = Some(parse_byte_size(val).ok_or(ConsoleParseError {
                     kind: ConsoleParseErrorKind::InvalidByteSize,
                     offset: val_off,
                     len: val_bytes.len(),
                 })?);
             }
-            FLAG_BIT_DEVICE => {
+            IdlPrimitiveType::U16 => {
                 out.device_id = Some(parse_ascii_u16(val_bytes).ok_or(ConsoleParseError {
                     kind: ConsoleParseErrorKind::InvalidInteger,
                     offset: val_off,
                     len: val_bytes.len(),
                 })?);
             }
-            _ => {
+            IdlPrimitiveType::U64 => {
                 out.approval_id = Some(parse_ascii_u64(val_bytes).ok_or(ConsoleParseError {
                     kind: ConsoleParseErrorKind::InvalidInteger,
                     offset: val_off,
                     len: val_bytes.len(),
                 })?);
             }
+            _ => {}
         }
     }
     Ok(out)

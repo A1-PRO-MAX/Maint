@@ -1,0 +1,17 @@
+[package]
+name = "os-console-bin"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Standard CPL3 Ring 2 fullscreen Catppuccin Mocha interactive console ELF64 (EFI/OS/CONSOLE.ELF)"
+
+[lints]
+workspace = true
+
+[dependencies]
+os-abi = { workspace = true }
+os-svc-bus = { workspace = true }
+os-svc-compositor = { workspace = true }
+os-console = { workspace = true }
+os-user-rt = { workspace = true }
