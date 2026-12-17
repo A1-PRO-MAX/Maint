@@ -6,6 +6,8 @@ use os_abi::arch_port::{
 use os_abi::crypto::is_entropy_healthy;
 use os_abi::error::KernelErrorCode;
 
+use crate::apic::{LocalApic, ioapic_mask_irq};
+use crate::cpu::CpuFeatures;
 use crate::crc_hw::crc32c_gpr;
 use crate::iommu::VtdHardwareUnit;
 use crate::paging;
@@ -288,19 +290,8 @@ impl ArchPort for X86_64Arch {
             return Err(KernelErrorCode::UnsupportedArch);
         };
         Self::validate_mmio(base)?;
-        let reg_sel = base;
-        let reg_win = base
-            .checked_add(0x10)
-            .ok_or(KernelErrorCode::InvalidField)?;
-        let entry = u32::from(irq) * 2 + 0x10;
-        // SAFETY: IOAPIC MMIO window (`reg_sel`/`reg_win`) is mapped through the boot HHDM
-        // contract; volatile 32-bit MMIO sequence selects the IRQ redirection entry and masks it.
-        unsafe {
-            core::ptr::write_volatile(reg_sel as *mut u32, entry);
-            let low = core::ptr::read_volatile(reg_win as *const u32);
-            core::ptr::write_volatile(reg_win as *mut u32, low | (1 << 16));
-        }
-        Ok(())
+        // SAFETY: `base` is validated HHDM-mapped IOAPIC MMIO from boot contract.
+        unsafe { ioapic_mask_irq(base, irq) }
     }
 
     fn irq_ack(&mut self, irq: u16) -> Result<(), Self::Error> {
@@ -310,15 +301,9 @@ impl ArchPort for X86_64Arch {
         let Some(base) = self.lapic_base else {
             return Err(KernelErrorCode::UnsupportedArch);
         };
-        Self::validate_mmio(base)?;
-        let eoi = base
-            .checked_add(0xB0)
-            .ok_or(KernelErrorCode::InvalidField)?;
-        // SAFETY: LAPIC EOI register is mapped via the boot HHDM contract; a volatile 32-bit
-        // zero write signals end-of-interrupt and has no other memory side effects.
-        unsafe {
-            core::ptr::write_volatile(eoi as *mut u32, 0u32);
-        }
+        let lapic = LocalApic::select_mode(CpuFeatures::from_bits(0), Some(base))?;
+        // SAFETY: `base` is validated HHDM-mapped LAPIC MMIO from boot contract.
+        unsafe { lapic.send_eoi() };
         Ok(())
     }
 
@@ -331,29 +316,17 @@ impl ArchPort for X86_64Arch {
     }
 
     fn ipi_send(&mut self, target_cpu: u16) {
-        let Ok((icr_high_val, icr_low_val)) =
-            encode_fixed_ipi_icr(target_cpu, TLB_SHOOTDOWN_IPI_VECTOR)
-        else {
+        if encode_fixed_ipi_icr(target_cpu, TLB_SHOOTDOWN_IPI_VECTOR).is_err() {
             return;
-        };
+        }
         let Some(base) = self.lapic_base else {
             return;
         };
-        if Self::validate_mmio(base).is_err() {
-            return;
-        }
-        let Some(icr_low) = base.checked_add(0x300) else {
+        let Ok(lapic) = LocalApic::select_mode(CpuFeatures::from_bits(0), Some(base)) else {
             return;
         };
-        let Some(icr_high) = base.checked_add(0x310) else {
-            return;
-        };
-        // SAFETY: LAPIC ICR registers are mapped via the boot HHDM contract; volatile writes
-        // address `target_cpu` and issue a Fixed IPI (delivery mode 0b000, vector 0xFE).
-        unsafe {
-            core::ptr::write_volatile(icr_high as *mut u32, icr_high_val);
-            core::ptr::write_volatile(icr_low as *mut u32, icr_low_val);
-        }
+        // SAFETY: `base` is validated HHDM-mapped LAPIC MMIO from boot contract.
+        unsafe { lapic.send_fixed_ipi(u32::from(target_cpu), TLB_SHOOTDOWN_IPI_VECTOR) };
     }
 
     fn fill_random(&mut self, out: &mut [u8]) -> Result<(), Self::Error> {

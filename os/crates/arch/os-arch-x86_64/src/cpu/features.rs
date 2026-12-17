@@ -40,6 +40,10 @@ impl CpuFeatures {
     pub const HFI: u64 = 1 << 24;
     pub const ITD: u64 = 1 << 25;
     pub const XSAVEC: u64 = 1 << 26;
+    pub const X2APIC: u64 = 1 << 27;
+    pub const TSC_DEADLINE: u64 = 1 << 28;
+    pub const PAT: u64 = 1 << 29;
+    pub const UMIP: u64 = 1 << 30;
 
     /// Construct from raw capability bits (deterministic helper for tests / bare-metal handoff).
     #[must_use]
@@ -92,11 +96,20 @@ impl CpuFeatures {
                 if (leaf1.ecx & (1 << 20)) != 0 {
                     bits |= Self::SSE42_CRC32C;
                 }
+                if (leaf1.ecx & (1 << 21)) != 0 {
+                    bits |= Self::X2APIC;
+                }
                 if (leaf1.ecx & (1 << 22)) != 0 {
                     bits |= Self::MOVBE;
                 }
                 if (leaf1.ecx & (1 << 23)) != 0 {
                     bits |= Self::POPCNT;
+                }
+                if (leaf1.ecx & (1 << 24)) != 0 {
+                    bits |= Self::TSC_DEADLINE;
+                }
+                if (leaf1.edx & (1 << 16)) != 0 {
+                    bits |= Self::PAT;
                 }
                 if (leaf1.ecx & (1 << 26)) != 0 {
                     bits |= Self::XSAVE;
@@ -149,6 +162,9 @@ impl CpuFeatures {
                 }
                 if (leaf7.ebx & (1 << 29)) != 0 {
                     bits |= Self::SHANI;
+                }
+                if (leaf7.ecx & (1 << 2)) != 0 {
+                    bits |= Self::UMIP;
                 }
                 if (leaf7.ecx & (1 << 5)) != 0 {
                     bits |= Self::WAITPKG;
@@ -338,5 +354,29 @@ impl CpuFeatures {
     #[must_use]
     pub const fn has_itd(self) -> bool {
         (self.0 & Self::ITD) != 0
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub const fn has_x2apic(self) -> bool {
+        (self.0 & Self::X2APIC) != 0
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub const fn has_tsc_deadline(self) -> bool {
+        (self.0 & Self::TSC_DEADLINE) != 0
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub const fn has_pat(self) -> bool {
+        (self.0 & Self::PAT) != 0
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub const fn has_umip(self) -> bool {
+        (self.0 & Self::UMIP) != 0
     }
 }

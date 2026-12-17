@@ -39,6 +39,7 @@ SECTIONS
     {
         __data_start = .;
         *(.data .data.*)
+        *(.got .got.*)
         . = ALIGN(4096);
         __data_end = .;
     } :data

@@ -15,72 +15,11 @@
 #[cfg(target_os = "uefi")]
 mod uefi_fs;
 #[cfg(target_os = "uefi")]
+mod uefi_gop;
+#[cfg(target_os = "uefi")]
 mod uefi_trampoline;
 
-use os_abi::boot_handoff::{UefiExitBootServicesMachine, UefiExitState};
-use os_abi::constants::RING0_UEFI_SELFTEST_TAG;
-use os_abi::rescue_port::{RescueFrameV2, RescueOpcode};
-use os_arch_x86_64::crc32c_gpr;
-use os_boot_uefi::{BootSlotId, BootSlotMeta, select_boot_slot};
-
-fn run_boot_loader_selftest() -> bool {
-    let digest = [0x5Au8; 32];
-    let slot_a = BootSlotMeta {
-        slot: BootSlotId::SlotA,
-        security_version: 2,
-        kernel_sha256: digest,
-        expected_sha256: digest,
-        verified_signature: true,
-        boot_attempts_left: 3,
-        marked_good: true,
-    };
-    let slot_b = BootSlotMeta {
-        slot: BootSlotId::SlotB,
-        security_version: 1,
-        kernel_sha256: digest,
-        expected_sha256: digest,
-        verified_signature: true,
-        boot_attempts_left: 3,
-        marked_good: true,
-    };
-    let rescue = BootSlotMeta {
-        slot: BootSlotId::Rescue,
-        security_version: 2,
-        kernel_sha256: digest,
-        expected_sha256: digest,
-        verified_signature: true,
-        boot_attempts_left: 1,
-        marked_good: true,
-    };
-    let Ok(sel) = select_boot_slot(BootSlotId::SlotB, &slot_a, &slot_b, &rescue, 2) else {
-        return false;
-    };
-    if sel.chosen != BootSlotId::SlotA || !sel.fell_back {
-        return false;
-    }
-    let mut exit_sm = UefiExitBootServicesMachine::new(4);
-    if exit_sm.record_memory_map(100).is_err()
-        || exit_sm.try_exit_boot_services(100, 101).is_ok()
-        || exit_sm.record_memory_map(101).is_err()
-        || exit_sm.try_exit_boot_services(101, 101).is_err()
-        || exit_sm.state() != UefiExitState::ExitedToKernel
-    {
-        return false;
-    }
-    if crc32c_gpr(b"123456789") != 0xE306_9283 {
-        return false;
-    }
-    let Ok(frame) =
-        RescueFrameV2::from_payload(1, RescueOpcode::InspectHealth, RING0_UEFI_SELFTEST_TAG)
-    else {
-        return false;
-    };
-    let mut wire = [0u8; 64];
-    let Ok(len) = frame.encode_into(&mut wire) else {
-        return false;
-    };
-    RescueFrameV2::decode_from(&wire[..len]) == Ok(frame)
-}
+use os_boot_uefi::run_boot_loader_selftest;
 
 #[cfg(target_os = "uefi")]
 mod uefi_runtime {
@@ -92,7 +31,8 @@ mod uefi_runtime {
     use os_abi::boot_handoff::{ELF_PF_W, ELF_PF_X, normalize_memory_map};
     use os_abi::boot_info::{FirmwareAttestV2, KernelBootInfoV2};
     use os_abi::constants::{
-        RING0_ABI_VERSION, RING0_ARCH_X86_64, RING0_BOOT_FLAG_SELFCHECK_EXIT,
+        RING0_ABI_VERSION, RING0_ARCH_X86_64, RING0_BOOT_FLAG_HAS_FRAMEBUFFER,
+        RING0_BOOT_FLAG_INTERACTIVE_CONSOLE, RING0_BOOT_FLAG_SELFCHECK_EXIT,
         RING0_BOOT_FLAG_STRICT_ABI, RING0_BOOT_FLAG_ZERO_PTY, RING0_BOOT_MAGIC, RING0_CRLF,
         RING0_EXIT_CODE_ALLOC_FAIL, RING0_EXIT_CODE_BOOT_PANIC, RING0_EXIT_CODE_BS_FAIL,
         RING0_EXIT_CODE_ELF_FAIL, RING0_EXIT_CODE_EXIT_BS_FAIL, RING0_EXIT_CODE_FS_FAIL,
@@ -100,13 +40,15 @@ mod uefi_runtime {
         RING0_FW_ATTEST_MAGIC, RING0_HHDM_OFFSET, RING0_HW_CAP_ALL, RING0_KERNEL_STACK_BASE_VA,
         RING0_KERNEL_STACK_GUARD_VA, RING0_KERNEL_STACK_PAGES, RING0_PAGE_PERM_EXEC,
         RING0_PAGE_PERM_READ, RING0_PAGE_PERM_WRITE, RING0_PAGE_SHIFT_4K,
-        RING0_QEMU_DEBUG_EXIT_PORT, RING0_TAG_BOOT_ELF_LOADED, RING0_TAG_BOOT_ERR_ALLOC,
-        RING0_TAG_BOOT_ERR_BS, RING0_TAG_BOOT_ERR_ELF, RING0_TAG_BOOT_ERR_EXIT,
-        RING0_TAG_BOOT_ERR_FS, RING0_TAG_BOOT_ERR_PT, RING0_TAG_BOOT_ERR_PT_AUDIT,
-        RING0_TAG_BOOT_H0_FAIL, RING0_TAG_BOOT_H0_OK, RING0_TAG_BOOT_PANIC,
-        RING0_TAG_BOOT_PT_AUDITED, RING0_UEFI_DEFAULT_POLICY_LABEL,
+        RING0_QEMU_DEBUG_EXIT_PORT, RING0_TAG_BOOT_ACPI_OK, RING0_TAG_BOOT_ELF_LOADED,
+        RING0_TAG_BOOT_ERR_ALLOC, RING0_TAG_BOOT_ERR_BS, RING0_TAG_BOOT_ERR_ELF,
+        RING0_TAG_BOOT_ERR_EXIT, RING0_TAG_BOOT_ERR_FS, RING0_TAG_BOOT_ERR_PT,
+        RING0_TAG_BOOT_ERR_PT_AUDIT, RING0_TAG_BOOT_GOP_OK, RING0_TAG_BOOT_H0_FAIL,
+        RING0_TAG_BOOT_H0_OK, RING0_TAG_BOOT_PANIC, RING0_TAG_BOOT_PT_AUDITED,
+        RING0_UEFI_DEFAULT_POLICY_LABEL,
     };
     use os_abi::crypto::sha256;
+    use os_abi::display_abi::BootFramebufferDescV2;
     use os_arch_x86_64::{CpuFeatures, Uart16550};
     use os_boot_uefi::{
         HUGE_PAGE_2M_BYTES, PageTableBuilder, audit_page_tables_strict, parse_and_validate_elf64,
@@ -114,9 +56,10 @@ mod uefi_runtime {
 
     use super::run_boot_loader_selftest;
     use super::uefi_fs::{
-        EfiSystemTable, alloc_zeroed_pages, fetch_memmap_and_exit_boot_services,
-        load_kernel_elf_from_esp,
+        EfiSystemTable, alloc_zeroed_pages, check_interactive_boot_cfg,
+        fetch_memmap_and_exit_boot_services, find_acpi20_rsdp, load_kernel_elf_from_esp,
     };
+    use super::uefi_gop::{acquire_uefi_gop, map_framebuffer_wc, stage_and_map_cpl3_selftest};
     use super::uefi_trampoline::{PhysPoolFrameSink, switch_cr3_and_jump_higher_half};
 
     fn qemu_debug_exit(code: u32) -> ! {
@@ -152,15 +95,28 @@ mod uefi_runtime {
         }
         serial.write_str(RING0_TAG_BOOT_H0_OK);
 
-        // SAFETY: Firmware passes a valid `EfiSystemTable` pointer into `efi_main`.
-        let bs = unsafe { (*(system_table as *const EfiSystemTable)).boot_services };
+        let st_ptr = system_table as *const EfiSystemTable;
+        // SAFETY: Reading `boot_services` from verified non-null `EfiSystemTable`.
+        let bs = unsafe { (*st_ptr).boot_services };
         if bs.is_null() {
             fail_tag(&serial, RING0_TAG_BOOT_ERR_BS, RING0_EXIT_CODE_BS_FAIL);
         }
+        // SAFETY: Locate verified ACPI 2.0 RSDP & optional UEFI GOP + boot mode config before ExitBootServices.
+        let real_acpi_rsdp = unsafe { find_acpi20_rsdp(st_ptr) };
+        if real_acpi_rsdp.is_some() {
+            serial.write_str(RING0_TAG_BOOT_ACPI_OK);
+        }
+        // SAFETY: Acquire optional 32bpp UEFI GOP linear framebuffer before `ExitBootServices`.
+        let gop_fb = unsafe { acquire_uefi_gop(bs) };
+        if gop_fb.is_some() {
+            serial.write_str(RING0_TAG_BOOT_GOP_OK);
+        }
+        // SAFETY: Optional `\EFI\OS\BOOTMODE.CFG` toggle for live interactive console vs CI self-check.
+        let interactive_mode = unsafe { check_interactive_boot_cfg(image_handle, bs) };
 
-        // 1. Load real `\EFI\OS\KERNEL.ELF` from ESP (up to 128 pages = 512 KiB).
+        // 1. Load real `\EFI\OS\KERNEL.ELF` from ESP (up to 192 pages = 768 KiB).
         // SAFETY: `image_handle` and `bs` are valid before `ExitBootServices`.
-        let Ok((elf_phys, elf_len)) = (unsafe { load_kernel_elf_from_esp(image_handle, bs, 128) })
+        let Ok((elf_phys, elf_len)) = (unsafe { load_kernel_elf_from_esp(image_handle, bs, 192) })
         else {
             fail_tag(&serial, RING0_TAG_BOOT_ERR_FS, RING0_EXIT_CODE_FS_FAIL);
         };
@@ -172,9 +128,9 @@ mod uefi_runtime {
         };
         serial.write_str(RING0_TAG_BOOT_ELF_LOADED);
 
-        // 2. Allocate physical page-table pool, stack, boot_info page, scratch memmap, trampoline.
+        // 2. Allocate physical page-table pool (96 pages), stack, boot_info page, scratch memmap, trampoline.
         // SAFETY: All allocations occur cleanly before `ExitBootServices`.
-        let Ok(pt_pool_phys) = (unsafe { alloc_zeroed_pages(bs, 64, false) }) else {
+        let Ok(pt_pool_phys) = (unsafe { alloc_zeroed_pages(bs, 96, false) }) else {
             fail_tag(
                 &serial,
                 RING0_TAG_BOOT_ERR_ALLOC,
@@ -216,7 +172,7 @@ mod uefi_runtime {
         };
 
         // 3. Copy ELF `PT_LOAD` segments into dedicated 4 KiB frames and build strict W^X PML4.
-        let mut sink = PhysPoolFrameSink::new(pt_pool_phys, 64);
+        let mut sink = PhysPoolFrameSink::new(pt_pool_phys, 96);
         let Ok(mut ptb) = PageTableBuilder::new(&mut sink) else {
             fail_tag(&serial, RING0_TAG_BOOT_ERR_PT, RING0_EXIT_CODE_PT_FAIL);
         };
@@ -275,6 +231,19 @@ mod uefi_runtime {
                 .map_huge_2m_nx(RING0_HHDM_OFFSET + hhdm_2m_phys, hhdm_2m_phys, true)
                 .is_err()
             || ptb.map_kernel_trampoline_4k(tramp_phys).is_err()
+            // SAFETY: Allocates & maps two immutable W^X CPL3 self-test pages before `ExitBootServices`.
+            || unsafe { stage_and_map_cpl3_selftest(bs, &mut ptb) }.is_err()
+        {
+            fail_tag(&serial, RING0_TAG_BOOT_ERR_PT, RING0_EXIT_CODE_PT_FAIL);
+        }
+        if let Some(rsdp_phys) = real_acpi_rsdp {
+            let acpi_2m = rsdp_phys & !(HUGE_PAGE_2M_BYTES - 1);
+            if acpi_2m != hhdm_2m_phys {
+                let _ = ptb.map_huge_2m_nx(RING0_HHDM_OFFSET + acpi_2m, acpi_2m, false);
+            }
+        }
+        if let Some(ref fb) = gop_fb
+            && map_framebuffer_wc(&mut ptb, fb).is_err()
         {
             fail_tag(&serial, RING0_TAG_BOOT_ERR_PT, RING0_EXIT_CODE_PT_FAIL);
         }
@@ -343,6 +312,20 @@ mod uefi_runtime {
         }
         .seal_const();
         let attest_phys = boot_info_phys + 256;
+        let fb_desc_phys = if gop_fb.is_some() {
+            boot_info_phys + 3072
+        } else {
+            0
+        };
+        let mut boot_flags = RING0_BOOT_FLAG_ZERO_PTY | RING0_BOOT_FLAG_STRICT_ABI;
+        boot_flags |= if interactive_mode {
+            RING0_BOOT_FLAG_INTERACTIVE_CONSOLE
+        } else {
+            RING0_BOOT_FLAG_SELFCHECK_EXIT
+        };
+        if gop_fb.is_some() {
+            boot_flags |= RING0_BOOT_FLAG_HAS_FRAMEBUFFER;
+        }
         let boot_info = KernelBootInfoV2 {
             magic: RING0_BOOT_MAGIC,
             abi_version: RING0_ABI_VERSION,
@@ -355,11 +338,9 @@ mod uefi_runtime {
             boot_ring_table_phys: boot_info_phys + 512,
             root_cnode_phys: boot_info_phys + 1024,
             hhdm_offset: RING0_HHDM_OFFSET,
-            acpi_or_dtb_phys: boot_info_phys + 1536,
+            acpi_or_dtb_phys: real_acpi_rsdp.unwrap_or(boot_info_phys + 1536),
             boot_epoch_secs: 1,
-            boot_flags: RING0_BOOT_FLAG_ZERO_PTY
-                | RING0_BOOT_FLAG_STRICT_ABI
-                | RING0_BOOT_FLAG_SELFCHECK_EXIT,
+            boot_flags,
             firmware_attest_phys: attest_phys,
             hw_topology_phys: boot_info_phys + 2048,
             root_cnode_slot_count: 64,
@@ -373,15 +354,21 @@ mod uefi_runtime {
             kernel_cmd_ring_phys: boot_info_phys + 2560,
             kernel_cmd_ring_len: 64,
             reserved2: 0,
-            reserved3: [0; 32],
+            framebuffer_desc_phys: fb_desc_phys,
+            init_bundle_phys: 0,
+            init_bundle_len: 0,
+            reserved3_tail: [0; 12],
             header_crc32c: 0,
             reserved4: 0,
         }
         .seal_const();
-        // SAFETY: `boot_info_phys` is our exclusive 4 KiB page; offsets 0 and 256 are 8 B aligned.
+        // SAFETY: `boot_info_phys` is our exclusive 4 KiB page; offsets 0, 256, 3072 are 8 B aligned.
         unsafe {
             core::ptr::write(boot_info_phys as *mut KernelBootInfoV2, boot_info);
             core::ptr::write(attest_phys as *mut FirmwareAttestV2, attest);
+            if let Some(fb) = gop_fb {
+                core::ptr::write(fb_desc_phys as *mut BootFramebufferDescV2, fb);
+            }
         }
 
         // 6. Switch CR3 to audited W^X higher-half page tables and jump to `os-kernel::_start`.

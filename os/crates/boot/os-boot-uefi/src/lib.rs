@@ -22,3 +22,70 @@ pub use page_table_builder::{
     audit_page_tables_strict, lookup_leaf_pte,
 };
 pub use slot_select::{BootSlotId, BootSlotMeta, SlotSelection, select_boot_slot};
+
+/// Pure `#![no_std]` zero-unsafe bootloader self-test covering A/B anti-rollback,
+/// `ExitBootServices` MapKey retry, hardware CRC32C, and RescueFrame v2 roundtrip.
+#[must_use]
+pub fn run_boot_loader_selftest() -> bool {
+    use os_abi::boot_handoff::{UefiExitBootServicesMachine, UefiExitState};
+    use os_abi::constants::RING0_UEFI_SELFTEST_TAG;
+    use os_abi::rescue_port::{RescueFrameV2, RescueOpcode};
+    use os_arch_x86_64::crc32c_gpr;
+
+    let digest = [0x5Au8; 32];
+    let slot_a = BootSlotMeta {
+        slot: BootSlotId::SlotA,
+        security_version: 2,
+        kernel_sha256: digest,
+        expected_sha256: digest,
+        verified_signature: true,
+        boot_attempts_left: 3,
+        marked_good: true,
+    };
+    let slot_b = BootSlotMeta {
+        slot: BootSlotId::SlotB,
+        security_version: 1,
+        kernel_sha256: digest,
+        expected_sha256: digest,
+        verified_signature: true,
+        boot_attempts_left: 3,
+        marked_good: true,
+    };
+    let rescue = BootSlotMeta {
+        slot: BootSlotId::Rescue,
+        security_version: 2,
+        kernel_sha256: digest,
+        expected_sha256: digest,
+        verified_signature: true,
+        boot_attempts_left: 1,
+        marked_good: true,
+    };
+    let Ok(sel) = select_boot_slot(BootSlotId::SlotB, &slot_a, &slot_b, &rescue, 2) else {
+        return false;
+    };
+    if sel.chosen != BootSlotId::SlotA || !sel.fell_back {
+        return false;
+    }
+    let mut exit_sm = UefiExitBootServicesMachine::new(4);
+    if exit_sm.record_memory_map(100).is_err()
+        || exit_sm.try_exit_boot_services(100, 101).is_ok()
+        || exit_sm.record_memory_map(101).is_err()
+        || exit_sm.try_exit_boot_services(101, 101).is_err()
+        || exit_sm.state() != UefiExitState::ExitedToKernel
+    {
+        return false;
+    }
+    if crc32c_gpr(b"123456789") != 0xE306_9283 {
+        return false;
+    }
+    let Ok(frame) =
+        RescueFrameV2::from_payload(1, RescueOpcode::InspectHealth, RING0_UEFI_SELFTEST_TAG)
+    else {
+        return false;
+    };
+    let mut wire = [0u8; 64];
+    let Ok(len) = frame.encode_into(&mut wire) else {
+        return false;
+    };
+    RescueFrameV2::decode_from(&wire[..len]) == Ok(frame)
+}

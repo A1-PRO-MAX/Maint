@@ -1,0 +1,214 @@
+//! Unified x2APIC (MSR) / xAPIC (MMIO) Local APIC & TSC-Deadline timer driver (`apic` budget).
+
+use os_abi::error::KernelErrorCode;
+
+use crate::cpu::CpuFeatures;
+#[cfg(target_os = "none")]
+use crate::cpu::msr::{
+    X86_APIC_BASE_GLOBAL_ENABLE, X86_APIC_BASE_X2APIC_ENABLE, X86_MSR_IA32_APIC_BASE,
+    X86_MSR_IA32_TSC_DEADLINE, X86_MSR_X2APIC_EOI, X86_MSR_X2APIC_ICR, X86_MSR_X2APIC_LVT_TIMER,
+    X86_MSR_X2APIC_SVR,
+};
+
+pub const LAPIC_TIMER_VECTOR: u8 = 0x20;
+pub const LAPIC_SPURIOUS_VECTOR: u8 = 0xFF;
+pub const LAPIC_SVR_SW_ENABLE: u32 = 1 << 8;
+pub const LAPIC_LVT_TIMER_TSC_DEADLINE: u32 = 2 << 17;
+pub const LAPIC_LVT_MASKED: u32 = 1 << 16;
+
+/// Active Local APIC transport mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LocalApicMode {
+    X2ApicMsr,
+    XApicMmio { virt_base: u64 },
+}
+
+/// Unified Local APIC controller supporting MSR-based x2APIC and HHDM-mapped xAPIC MMIO.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LocalApic {
+    mode: LocalApicMode,
+    tsc_deadline_supported: bool,
+}
+
+impl LocalApic {
+    /// Select optimal Local APIC mode from CPUID features and optional HHDM-mapped xAPIC base.
+    pub const fn select_mode(
+        features: CpuFeatures,
+        xapic_mmio_va: Option<u64>,
+    ) -> Result<Self, KernelErrorCode> {
+        if features.has_x2apic() {
+            return Ok(Self {
+                mode: LocalApicMode::X2ApicMsr,
+                tsc_deadline_supported: features.has_tsc_deadline(),
+            });
+        }
+        match xapic_mmio_va {
+            Some(virt_base) if virt_base != 0 && virt_base.is_multiple_of(4096) => Ok(Self {
+                mode: LocalApicMode::XApicMmio { virt_base },
+                tsc_deadline_supported: features.has_tsc_deadline(),
+            }),
+            _ => Err(KernelErrorCode::UnsupportedArch),
+        }
+    }
+
+    #[must_use]
+    pub const fn mode(&self) -> LocalApicMode {
+        self.mode
+    }
+
+    #[must_use]
+    pub const fn has_tsc_deadline(&self) -> bool {
+        self.tsc_deadline_supported
+    }
+
+    /// Encode LVT Timer register value (`TSC-Deadline` when supported, else masked one-shot).
+    #[must_use]
+    pub const fn encode_lvt_timer(&self, masked: bool) -> u32 {
+        let mut v = LAPIC_TIMER_VECTOR as u32;
+        if self.tsc_deadline_supported {
+            v |= LAPIC_LVT_TIMER_TSC_DEADLINE;
+        }
+        if masked {
+            v |= LAPIC_LVT_MASKED;
+        }
+        v
+    }
+
+    /// Enable Local APIC hardware (`IA32_APIC_BASE`, Spurious Vector `0xFF`, LVT Timer).
+    ///
+    /// # Safety
+    /// Must execute at CPL0 after 8259 PIC is masked and IDT is loaded.
+    #[cfg(target_os = "none")]
+    pub unsafe fn init_hardware(&self) {
+        let svr = u64::from(LAPIC_SVR_SW_ENABLE | u32::from(LAPIC_SPURIOUS_VECTOR));
+        let lvt = u64::from(self.encode_lvt_timer(!self.tsc_deadline_supported));
+        // SAFETY: CPL0 APIC initialization via CPUID-verified x2APIC MSRs or HHDM-mapped xAPIC MMIO.
+        unsafe {
+            match self.mode {
+                LocalApicMode::X2ApicMsr => {
+                    let lo: u32;
+                    let hi: u32;
+                    core::arch::asm!(
+                        "rdmsr",
+                        in("ecx") X86_MSR_IA32_APIC_BASE,
+                        out("eax") lo,
+                        out("edx") hi,
+                        options(nomem, nostack, preserves_flags)
+                    );
+                    let base = ((u64::from(hi) << 32) | u64::from(lo))
+                        | X86_APIC_BASE_GLOBAL_ENABLE
+                        | X86_APIC_BASE_X2APIC_ENABLE;
+                    core::arch::asm!(
+                        "wrmsr",
+                        in("ecx") X86_MSR_IA32_APIC_BASE,
+                        in("eax") base as u32,
+                        in("edx") (base >> 32) as u32,
+                        options(nomem, nostack, preserves_flags)
+                    );
+                    core::arch::asm!(
+                        "wrmsr",
+                        in("ecx") X86_MSR_X2APIC_SVR,
+                        in("eax") svr as u32,
+                        in("edx") 0u32,
+                        options(nomem, nostack, preserves_flags)
+                    );
+                    core::arch::asm!(
+                        "wrmsr",
+                        in("ecx") X86_MSR_X2APIC_LVT_TIMER,
+                        in("eax") lvt as u32,
+                        in("edx") 0u32,
+                        options(nomem, nostack, preserves_flags)
+                    );
+                }
+                LocalApicMode::XApicMmio { virt_base } => {
+                    core::ptr::write_volatile((virt_base + 0xF0) as *mut u32, svr as u32);
+                    core::ptr::write_volatile((virt_base + 0x320) as *mut u32, lvt as u32);
+                }
+            }
+        }
+    }
+
+    /// Arm a one-shot absolute `TSC-Deadline` timer interrupt via `IA32_TSC_DEADLINE`.
+    ///
+    /// # Safety
+    /// Must execute at CPL0 after `init_hardware()` on a CPU with `has_tsc_deadline() == true`.
+    #[cfg(target_os = "none")]
+    pub unsafe fn arm_tsc_deadline(&self, target_tsc: u64) -> Result<(), KernelErrorCode> {
+        if !self.tsc_deadline_supported || target_tsc == 0 {
+            return Err(KernelErrorCode::Unsupported);
+        }
+        // SAFETY: `IA32_TSC_DEADLINE` MSR write after LVT Timer deadline mode activation.
+        unsafe {
+            core::arch::asm!(
+                "lfence",
+                "wrmsr",
+                in("ecx") X86_MSR_IA32_TSC_DEADLINE,
+                in("eax") target_tsc as u32,
+                in("edx") (target_tsc >> 32) as u32,
+                options(nomem, nostack, preserves_flags)
+            );
+        }
+        Ok(())
+    }
+
+    /// Signal End-Of-Interrupt to Local APIC (x2APIC MSR or xAPIC MMIO).
+    ///
+    /// # Safety
+    /// Must execute at CPL0 with valid mapped APIC registers.
+    pub unsafe fn send_eoi(&self) {
+        // SAFETY: Writing 0 to x2APIC EOI MSR or xAPIC EOI MMIO (`base + 0xB0`) acknowledges IRQ.
+        unsafe {
+            match self.mode {
+                LocalApicMode::X2ApicMsr => {
+                    #[cfg(target_os = "none")]
+                    core::arch::asm!(
+                        "wrmsr",
+                        in("ecx") X86_MSR_X2APIC_EOI,
+                        in("eax") 0u32,
+                        in("edx") 0u32,
+                        options(nomem, nostack, preserves_flags)
+                    );
+                }
+                LocalApicMode::XApicMmio { virt_base } => {
+                    core::ptr::write_volatile((virt_base + 0xB0) as *mut u32, 0u32);
+                }
+            }
+        }
+    }
+
+    /// Send a Fixed IPI to `target_apic_id` with `vector >= 0x20`.
+    ///
+    /// # Safety
+    /// Must execute at CPL0 with valid mapped APIC and IDT handler installed for `vector`.
+    pub unsafe fn send_fixed_ipi(&self, target_apic_id: u32, vector: u8) {
+        if vector < 0x20 {
+            return;
+        }
+        let icr_lo = 0x0000_4000u32 | u32::from(vector);
+        // SAFETY: Issues Fixed IPI via x2APIC ICR MSR or HHDM-mapped xAPIC ICR registers at CPL0.
+        unsafe {
+            match self.mode {
+                LocalApicMode::X2ApicMsr => {
+                    #[cfg(target_os = "none")]
+                    core::arch::asm!(
+                        "wrmsr",
+                        in("ecx") X86_MSR_X2APIC_ICR,
+                        in("eax") icr_lo,
+                        in("edx") target_apic_id,
+                        options(nomem, nostack, preserves_flags)
+                    );
+                }
+                LocalApicMode::XApicMmio { virt_base } => {
+                    if target_apic_id >= 256 {
+                        return;
+                    }
+                    core::ptr::write_volatile(
+                        (virt_base + 0x310) as *mut u32,
+                        target_apic_id << 24,
+                    );
+                    core::ptr::write_volatile((virt_base + 0x300) as *mut u32, icr_lo);
+                }
+            }
+        }
+    }
+}

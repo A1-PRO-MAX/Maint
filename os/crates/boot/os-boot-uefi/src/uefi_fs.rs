@@ -42,6 +42,32 @@ const SIMPLE_FS_GUID: EfiGuid = EfiGuid {
     data4: [0x8E, 0x39, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B],
 };
 
+/// ACPI 2.0+ RSDP UEFI Configuration Table GUID (`8868E871-E4F1-11D3-BC22-0080C73C8881`).
+const ACPI_20_TABLE_GUID: EfiGuid = EfiGuid {
+    data1: 0x8868_E871,
+    data2: 0xE4F1,
+    data3: 0x11D3,
+    data4: [0xBC, 0x22, 0x00, 0x80, 0xC7, 0x3C, 0x88, 0x81],
+};
+
+impl EfiGuid {
+    #[inline]
+    #[must_use]
+    pub const fn eq_guid(&self, other: &Self) -> bool {
+        self.data1 == other.data1
+            && self.data2 == other.data2
+            && self.data3 == other.data3
+            && self.data4[0] == other.data4[0]
+            && self.data4[1] == other.data4[1]
+            && self.data4[2] == other.data4[2]
+            && self.data4[3] == other.data4[3]
+            && self.data4[4] == other.data4[4]
+            && self.data4[5] == other.data4[5]
+            && self.data4[6] == other.data4[6]
+            && self.data4[7] == other.data4[7]
+    }
+}
+
 #[repr(C)]
 struct EfiTableHeader {
     _hdr: [u64; 3],
@@ -51,6 +77,7 @@ type FnAllocatePages = extern "efiapi" fn(u32, u32, usize, *mut u64) -> usize;
 type FnGetMemoryMap =
     extern "efiapi" fn(*mut usize, *mut u8, *mut usize, *mut usize, *mut u32) -> usize;
 type FnHandleProtocol = extern "efiapi" fn(*mut c_void, *const EfiGuid, *mut *mut c_void) -> usize;
+type FnLocateProtocol = extern "efiapi" fn(*const EfiGuid, *mut c_void, *mut *mut c_void) -> usize;
 type FnExitBootServices = extern "efiapi" fn(*mut c_void, usize) -> usize;
 type FnOpenVolume = extern "efiapi" fn(*mut c_void, *mut *mut EfiFileProtocol) -> usize;
 type FnFileOpen = extern "efiapi" fn(
@@ -88,12 +115,22 @@ pub struct EfiBootServices {
     _exit: usize,
     _unload_image: usize,
     exit_boot_services: FnExitBootServices,
+    _misc_and_open: [usize; 10],
+    pub locate_protocol: FnLocateProtocol,
+}
+
+#[repr(C)]
+pub struct EfiConfigurationTable {
+    pub vendor_guid: EfiGuid,
+    pub vendor_table: *mut c_void,
 }
 
 #[repr(C)]
 pub struct EfiSystemTable {
     _prefix: [usize; 12],
     pub boot_services: *mut EfiBootServices,
+    pub number_of_table_entries: usize,
+    pub configuration_table: *const EfiConfigurationTable,
 }
 
 #[repr(C)]
@@ -159,17 +196,50 @@ pub unsafe fn alloc_zeroed_pages(
     Ok(phys)
 }
 
-/// Read `\EFI\OS\KERNEL.ELF` from the boot ESP into a newly allocated UEFI page buffer.
-/// Returns `(phys_buf_addr, bytes_read)`.
+/// Locate and verify the real ACPI 2.0+ RSDP physical address from `EfiSystemTable`.
+///
+/// # Safety
+/// `system_table` must be a valid non-null UEFI `EfiSystemTable` before `ExitBootServices`.
+pub unsafe fn find_acpi20_rsdp(system_table: *const EfiSystemTable) -> Option<u64> {
+    if system_table.is_null() {
+        return None;
+    }
+    // SAFETY: Caller guarantees valid UEFI `EfiSystemTable` before `ExitBootServices`.
+    let (count, ptr) = unsafe {
+        (
+            (*system_table).number_of_table_entries,
+            (*system_table).configuration_table,
+        )
+    };
+    if ptr.is_null() || count == 0 || count > 256 {
+        return None;
+    }
+    for i in 0..count {
+        // SAFETY: `i < count` within firmware-provided UEFI ConfigurationTable array.
+        let ent = unsafe { &*ptr.add(i) };
+        if ent.vendor_guid.eq_guid(&ACPI_20_TABLE_GUID) && !ent.vendor_table.is_null() {
+            let phys = ent.vendor_table as u64;
+            // SAFETY: Firmware ACPI 2.0 RSDP is at least 36 readable bytes before ExitBootServices.
+            let bytes = unsafe { core::slice::from_raw_parts(phys as *const u8, 36) };
+            if os_abi::boot_handoff::validate_acpi_rsdp_v2(bytes).is_ok() {
+                return Some(phys);
+            }
+        }
+    }
+    None
+}
+
+/// Read an arbitrary ESP file specified as null-terminated UTF-16LE into freshly allocated pages.
 ///
 /// # Safety
 /// `image_handle` and `bs` must be valid UEFI handles/tables before `ExitBootServices`.
-pub unsafe fn load_kernel_elf_from_esp(
+pub unsafe fn read_esp_file(
     image_handle: *mut c_void,
     bs: *mut EfiBootServices,
+    path_utf16: &[u16],
     max_pages: usize,
 ) -> Result<(u64, usize), KernelErrorCode> {
-    if image_handle.is_null() || bs.is_null() || max_pages == 0 {
+    if image_handle.is_null() || bs.is_null() || max_pages == 0 || path_utf16.is_empty() {
         return Err(KernelErrorCode::InvalidField);
     }
     let mut loaded_img_ptr: *mut c_void = core::ptr::null_mut();
@@ -197,36 +267,13 @@ pub unsafe fn load_kernel_elf_from_esp(
     if st3 != EFI_SUCCESS || root_dir.is_null() {
         return Err(KernelErrorCode::ResourceNotFound);
     }
-
-    // UTF-16LE null-terminated `\EFI\OS\KERNEL.ELF`.
-    const PATH_UTF16: [u16; 19] = [
-        b'\\' as u16,
-        b'E' as u16,
-        b'F' as u16,
-        b'I' as u16,
-        b'\\' as u16,
-        b'O' as u16,
-        b'S' as u16,
-        b'\\' as u16,
-        b'K' as u16,
-        b'E' as u16,
-        b'R' as u16,
-        b'N' as u16,
-        b'E' as u16,
-        b'L' as u16,
-        b'.' as u16,
-        b'E' as u16,
-        b'L' as u16,
-        b'F' as u16,
-        0,
-    ];
     let mut file_handle: *mut EfiFileProtocol = core::ptr::null_mut();
-    // SAFETY: `root_dir` is an open volume root; `PATH_UTF16` is null-terminated UTF-16LE.
+    // SAFETY: `root_dir` is an open volume root; `path_utf16` is null-terminated UTF-16LE.
     let st4 = unsafe {
         ((*root_dir).open)(
             root_dir,
             &mut file_handle,
-            PATH_UTF16.as_ptr(),
+            path_utf16.as_ptr(),
             EFI_FILE_MODE_READ,
             0,
         )
@@ -267,6 +314,48 @@ pub unsafe fn load_kernel_elf_from_esp(
         return Err(KernelErrorCode::InvalidLength);
     }
     Ok((buf_phys, total_read))
+}
+
+const fn ascii_to_utf16z<const N: usize>(s: &[u8]) -> [u16; N] {
+    let mut out = [0u16; N];
+    let mut i = 0usize;
+    while i < s.len() && i + 1 < N {
+        out[i] = s[i] as u16;
+        i += 1;
+    }
+    out
+}
+
+/// Read `\EFI\OS\KERNEL.ELF` from the boot ESP into a newly allocated UEFI page buffer.
+///
+/// # Safety
+/// `image_handle` and `bs` must be valid UEFI handles/tables before `ExitBootServices`.
+pub unsafe fn load_kernel_elf_from_esp(
+    image_handle: *mut c_void,
+    bs: *mut EfiBootServices,
+    max_pages: usize,
+) -> Result<(u64, usize), KernelErrorCode> {
+    const PATH_UTF16: [u16; 19] = ascii_to_utf16z(b"\\EFI\\OS\\KERNEL.ELF");
+    // SAFETY: Delegates directly to `read_esp_file` with valid static null-terminated path.
+    unsafe { read_esp_file(image_handle, bs, &PATH_UTF16, max_pages) }
+}
+
+/// Check optional `\EFI\OS\BOOTMODE.CFG`; returns `true` when interactive console mode is requested.
+///
+/// # Safety
+/// `image_handle` and `bs` must be valid UEFI handles/tables before `ExitBootServices`.
+pub unsafe fn check_interactive_boot_cfg(
+    image_handle: *mut c_void,
+    bs: *mut EfiBootServices,
+) -> bool {
+    const CFG_PATH: [u16; 21] = ascii_to_utf16z(b"\\EFI\\OS\\BOOTMODE.CFG");
+    // SAFETY: Optional file lookup before `ExitBootServices`.
+    let Ok((phys, len)) = (unsafe { read_esp_file(image_handle, bs, &CFG_PATH, 1) }) else {
+        return false;
+    };
+    // SAFETY: `read_esp_file` populated `len` readable bytes at `phys`.
+    let data = unsafe { core::slice::from_raw_parts(phys as *const u8, len) };
+    data.starts_with(b"INTERACTIVE")
 }
 
 /// Convert UEFI memory map into `MemoryMapEntryV2` and complete `ExitBootServices` MapKey retry.

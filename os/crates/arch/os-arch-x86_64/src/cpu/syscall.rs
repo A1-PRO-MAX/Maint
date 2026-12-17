@@ -17,23 +17,31 @@ pub const EFER_NXE: u64 = 1 << 11;
 /// Mask IF (bit 9), TF (bit 8), DF (bit 10), AC (bit 18) immediately on `SYSCALL` entry.
 pub const SYSCALL_FMASK_DEFAULT: u64 = (1 << 8) | (1 << 9) | (1 << 10) | (1 << 18);
 
-/// Cache-line-aligned per-CPU scratch structure addressed via `GSBASE` after `SWAPGS`.
+/// Cache-line-aligned per-CPU scratch structure addressed via `GSBASE` in CPL0 and swapped to
+/// `KERNEL_GS_BASE` whenever running in CPL3.
 #[repr(C, align(64))]
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PerCpuArea {
     pub kernel_rsp: u64,
     pub saved_user_rsp: u64,
+    pub selftest_resume_rsp: u64,
+    pub selftest_result: u64,
     pub cpu_id: u32,
     pub active_domain_id: u32,
     pub active_asid: u16,
     pub fpu_owner_dirty: u8,
-    pub reserved: [u8; 5],
+    pub selftest_exit_flag: u8,
+    pub reserved: [u8; 4],
     pub active_pml4_phys: u64,
 }
 
 const _: () = {
+    assert!(core::mem::size_of::<PerCpuArea>() == 64);
     assert!(core::mem::offset_of!(PerCpuArea, kernel_rsp) == 0);
     assert!(core::mem::offset_of!(PerCpuArea, saved_user_rsp) == 8);
+    assert!(core::mem::offset_of!(PerCpuArea, selftest_resume_rsp) == 16);
+    assert!(core::mem::offset_of!(PerCpuArea, selftest_result) == 24);
+    assert!(core::mem::offset_of!(PerCpuArea, selftest_exit_flag) == 43);
     assert!(core::mem::align_of::<PerCpuArea>() == 64);
 };
 
@@ -66,23 +74,48 @@ impl SyscallMsrConfig {
         })
     }
 
-    /// Program `IA32_EFER.SCE|NXE`, `STAR`, `LSTAR`, `FMASK`, and `KERNEL_GS_BASE` on CPL0.
+    /// Program `IA32_EFER.SCE|NXE`, `STAR`, `LSTAR`, `FMASK`, `GS_BASE`, and `KERNEL_GS_BASE` on CPL0.
     ///
     /// # Safety
     /// Must execute at CPL0 on an x86_64 CPU supporting `SYSCALL`/`NXE`; `lstar` must point to
     /// a valid naked assembly `SYSCALL` trampoline performing `swapgs` and stack switch.
     #[cfg(target_os = "none")]
     pub unsafe fn program_hardware(&self) {
-        // SAFETY: CPL0 MSR writes for validated architectural SYSCALL/SWAPGS configuration.
-        unsafe {
-            let efer = rdmsr(IA32_EFER);
-            wrmsr(IA32_EFER, efer | EFER_SCE | EFER_NXE);
-            wrmsr(IA32_STAR, self.star);
-            wrmsr(IA32_LSTAR, self.lstar);
-            wrmsr(IA32_FMASK, self.fmask);
-            wrmsr(IA32_GS_BASE, self.kernel_gs_base);
-            wrmsr(IA32_KERNEL_GS_BASE, self.kernel_gs_base);
+        #[inline(always)]
+        fn write_msr_pair(msr: u32, val: u64) {
+            let lo = val as u32;
+            let hi = (val >> 32) as u32;
+            // SAFETY: Called exclusively inside CPL0 `program_hardware` with validated MSRs.
+            unsafe {
+                core::arch::asm!(
+                    "wrmsr",
+                    in("ecx") msr,
+                    in("eax") lo,
+                    in("edx") hi,
+                    options(nomem, nostack, preserves_flags)
+                );
+            }
         }
+        let efer_lo: u32;
+        let efer_hi: u32;
+        // SAFETY: Reading `IA32_EFER` at CPL0 has no memory side effects.
+        unsafe {
+            core::arch::asm!(
+                "rdmsr",
+                in("ecx") IA32_EFER,
+                out("eax") efer_lo,
+                out("edx") efer_hi,
+                options(nomem, nostack, preserves_flags)
+            );
+        }
+        let efer = (u64::from(efer_hi) << 32) | u64::from(efer_lo);
+        write_msr_pair(IA32_EFER, efer | EFER_SCE | EFER_NXE);
+        write_msr_pair(IA32_STAR, self.star);
+        write_msr_pair(IA32_LSTAR, self.lstar);
+        write_msr_pair(IA32_FMASK, self.fmask);
+        // Invariant: CPL0 holds `GS_BASE = &PerCpuArea` and `KERNEL_GS_BASE = 0` (user TLS).
+        write_msr_pair(IA32_GS_BASE, self.kernel_gs_base);
+        write_msr_pair(IA32_KERNEL_GS_BASE, 0);
     }
 }
 
@@ -91,41 +124,4 @@ impl SyscallMsrConfig {
 #[must_use]
 pub const fn is_safe_sysret_rip(user_rip: u64) -> bool {
     user_rip != 0 && (user_rip >> 47) == 0
-}
-
-/// # Safety
-/// Must execute at CPL0 with a valid architectural MSR index.
-#[cfg(target_os = "none")]
-unsafe fn rdmsr(msr: u32) -> u64 {
-    let lo: u32;
-    let hi: u32;
-    // SAFETY: Caller guarantees valid architectural MSR index at CPL0.
-    unsafe {
-        core::arch::asm!(
-            "rdmsr",
-            in("ecx") msr,
-            out("eax") lo,
-            out("edx") hi,
-            options(nomem, nostack, preserves_flags)
-        );
-    }
-    (u64::from(hi) << 32) | u64::from(lo)
-}
-
-/// # Safety
-/// Must execute at CPL0 with a valid architectural MSR index and canonical value.
-#[cfg(target_os = "none")]
-unsafe fn wrmsr(msr: u32, value: u64) {
-    let lo = value as u32;
-    let hi = (value >> 32) as u32;
-    // SAFETY: Caller guarantees valid architectural MSR index and canonical payload at CPL0.
-    unsafe {
-        core::arch::asm!(
-            "wrmsr",
-            in("ecx") msr,
-            in("eax") lo,
-            in("edx") hi,
-            options(nomem, nostack, preserves_flags)
-        );
-    }
 }

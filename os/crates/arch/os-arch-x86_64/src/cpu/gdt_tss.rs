@@ -150,20 +150,29 @@ impl GdtTable {
             base: core::ptr::from_ref(self) as u64,
         };
         // SAFETY: `ptr` points to a `'static` 16-byte aligned GDT with valid 64-bit kernel CS/DS
-        // and TSS entries; caller guarantees CPL0 execution.
+        // and TSS entries; `retfq` reloads `CS` to `KERNEL_CS_SEL` before zeroing `FS`/`GS` and
+        // loading `TR` via `ltr`. Caller guarantees CPL0 execution on a valid kernel stack.
         unsafe {
             core::arch::asm!(
                 "lgdt [{gdtr}]",
+                "push {kcs}",
+                "lea rax, [rip + 2f]",
+                "push rax",
+                "retfq",
+                "2:",
                 "mov ax, {kds}",
                 "mov ds, ax",
                 "mov es, ax",
                 "mov ss, ax",
+                "xor eax, eax",
+                "mov fs, ax",
+                "mov gs, ax",
                 "ltr {tss:x}",
                 gdtr = in(reg) &ptr,
+                kcs = const KERNEL_CS_SEL as u64,
                 kds = const KERNEL_DS_SEL,
                 tss = in(reg) TSS_SEL,
-                out("ax") _,
-                options(nostack)
+                out("rax") _,
             );
         }
     }

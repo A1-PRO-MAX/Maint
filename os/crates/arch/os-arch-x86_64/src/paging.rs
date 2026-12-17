@@ -3,6 +3,7 @@
 use os_abi::arch_port::{FrameId, PagePerms, VSpaceId};
 use os_abi::constants::{
     RING0_PAGE_PERM_DEVICE, RING0_PAGE_PERM_EXEC, RING0_PAGE_PERM_UNCACHED, RING0_PAGE_PERM_WRITE,
+    RING0_PAGE_PERM_WRITE_COMBINE,
 };
 use os_abi::error::KernelErrorCode;
 
@@ -100,8 +101,13 @@ pub const fn leaf_pte(perms: PagePerms, frame: FrameId) -> Result<u64, KernelErr
     }
     let bits = perms.bits();
     let is_device = (bits & RING0_PAGE_PERM_DEVICE) != 0;
-    if is_device && (bits & RING0_PAGE_PERM_EXEC) != 0 {
+    let is_wc = (bits & RING0_PAGE_PERM_WRITE_COMBINE) != 0;
+    let is_uc = (bits & RING0_PAGE_PERM_UNCACHED) != 0;
+    if (is_device || is_wc) && (bits & RING0_PAGE_PERM_EXEC) != 0 {
         return Err(KernelErrorCode::PermissionDenied);
+    }
+    if is_wc && (is_device || is_uc) {
+        return Err(KernelErrorCode::InvalidField);
     }
     let mut pte = PTE_PRESENT | (frame.0 & PTE_ADDR_MASK);
     if bits & RING0_PAGE_PERM_WRITE != 0 {
@@ -110,8 +116,11 @@ pub const fn leaf_pte(perms: PagePerms, frame: FrameId) -> Result<u64, KernelErr
     if bits & RING0_PAGE_PERM_EXEC == 0 {
         pte |= PTE_NX;
     }
-    if is_device || (bits & RING0_PAGE_PERM_UNCACHED) != 0 {
+    if is_device || is_uc {
         pte |= PTE_PCD | PTE_PWT;
+    } else if is_wc {
+        // Selects IA32_PAT Entry 1 (`PA1 = WC`, PWT=1, PCD=0, PAT=0) identically on 4K & 2M pages.
+        pte |= PTE_PWT;
     }
     Ok(pte)
 }

@@ -7,7 +7,7 @@ use os_abi::arch_port::{FrameId, PagePerms};
 use os_abi::constants::{RING0_PAGE_PERM_EXEC, RING0_PAGE_PERM_READ};
 use os_abi::error::KernelErrorCode;
 use os_arch_x86_64::paging::{
-    PAGE_BYTES, PTE_NX, PTE_PRESENT, PTE_USER, PTE_WRITE, is_canonical_vaddr, leaf_pte,
+    PAGE_BYTES, PTE_NX, PTE_PRESENT, PTE_PWT, PTE_USER, PTE_WRITE, is_canonical_vaddr, leaf_pte,
     leaf_pte_for_vaddr,
 };
 
@@ -107,6 +107,10 @@ impl<'a, S: PageFrameSink> PageTableBuilder<'a, S> {
             if (existing & PTE_HUGE) != 0 {
                 return Err(KernelErrorCode::Unsupported);
             }
+            if allow_user && (existing & PTE_USER) == 0 {
+                self.sink
+                    .write_entry(table_phys, index, existing | PTE_USER)?;
+            }
             return Ok(existing & PTE_ADDR_MASK);
         }
         let child_phys = self.sink.alloc_zeroed_table()?;
@@ -194,6 +198,29 @@ impl<'a, S: PageFrameSink> PageTableBuilder<'a, S> {
         if writable {
             leaf |= PTE_WRITE;
         }
+        self.sink.write_entry(pd, idx, leaf)?;
+        self.mapped_pages = self.mapped_pages.saturating_add(1);
+        Ok(())
+    }
+
+    /// Map one supervisor 2 MiB huge page with `IA32_PAT` Entry 1 Write-Combining (`PTE_PWT | PTE_NX`).
+    pub fn map_huge_2m_wc(&mut self, vaddr: u64, phys: u64) -> Result<(), KernelErrorCode> {
+        if vaddr < HIGHER_HALF_MIN
+            || !is_canonical_vaddr(vaddr)
+            || !vaddr.is_multiple_of(HUGE_PAGE_2M_BYTES)
+            || !phys.is_multiple_of(HUGE_PAGE_2M_BYTES)
+            || (phys & !PTE_HUGE_2M_ADDR_MASK) != 0
+        {
+            return Err(KernelErrorCode::InvalidField);
+        }
+        let pdpt = self.ensure_next_table(self.pml4_phys, pml4_idx(vaddr), false)?;
+        let pd = self.ensure_next_table(pdpt, pdpt_idx(vaddr), false)?;
+        let idx = pd_idx(vaddr);
+        if (self.sink.read_entry(pd, idx)? & PTE_PRESENT) != 0 {
+            return Err(KernelErrorCode::InvalidRequest);
+        }
+        let leaf =
+            (phys & PTE_HUGE_2M_ADDR_MASK) | PTE_PRESENT | PTE_WRITE | PTE_PWT | PTE_HUGE | PTE_NX;
         self.sink.write_entry(pd, idx, leaf)?;
         self.mapped_pages = self.mapped_pages.saturating_add(1);
         Ok(())
