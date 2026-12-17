@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 #![doc(hidden)]
 
+pub mod accel_grant;
 pub mod addressing;
 pub mod arch_port;
 pub mod audit;
@@ -43,6 +44,7 @@ pub mod shm_spsc;
 pub mod tlv;
 pub mod uri;
 
+pub use accel_grant::{AccelQueueGrantV2, TimelineFenceV2};
 pub use addressing::{DiagFrameV2, GlobalObjectRefV2};
 pub use arch_port::{
     ArchPort, ArchStub, AsidPoolId, FrameId, IommuDomainId, MonotonicClockKind, PagePerms, VSpaceId,

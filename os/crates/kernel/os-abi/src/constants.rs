@@ -32,6 +32,9 @@ pub const RING0_FAST_IPC_MAGIC: u32 = u32::from_le_bytes(*b"R0FI");
 pub const RING0_FAST_REPLY_MAGIC: u32 = u32::from_le_bytes(*b"R0FR");
 pub const RING0_RESCUE_FRAME_MAGIC: u32 = u32::from_le_bytes(*b"R0RS");
 pub const RING0_DRIVER_GRANT_MAGIC: u32 = u32::from_le_bytes(*b"R0DR");
+pub const RING0_ACCEL_GRANT_MAGIC: u32 = u32::from_le_bytes(*b"R0AC");
+/// Maximum valid 20-bit PCIe Process Address Space ID (PASID `1..=0xF_FFFF`).
+pub const RING0_MAX_PASID: u32 = 0x000F_FFFF;
 
 /// Path 0 / Path 1 fast capability IPC call flags.
 pub const RING0_FAST_IPC_FLAG_MUTATING: u16 = 1 << 0;

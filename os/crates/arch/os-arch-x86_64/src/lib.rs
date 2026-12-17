@@ -16,6 +16,7 @@ pub mod mm;
 pub mod paging;
 pub mod serial;
 pub mod sha256_hw;
+pub mod simd;
 pub mod sync;
 pub mod time;
 
@@ -25,4 +26,8 @@ pub use crc_hw::{crc32c_gpr, has_hw_crc32c};
 pub use serial::Uart16550;
 pub use sha256_hw::{
     has_hw_sha256, sha256_accel, sha256_compress_block_accel, sha256_rfc6962_node_accel,
+};
+pub use simd::{
+    find_u64_key_scalar, find_u64_key_simd, has_hw_avx2, is_forbidden_ascii,
+    scan_forbidden_ascii_scalar, scan_forbidden_ascii_simd, sha256_batch_leaves_accel,
 };

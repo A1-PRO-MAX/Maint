@@ -25,6 +25,10 @@ impl CpuFeatures {
     pub const SMEP: u32 = 1 << 9;
     pub const SMAP: u32 = 1 << 10;
     pub const INVARIANT_TSC: u32 = 1 << 11;
+    pub const PCLMULQDQ: u32 = 1 << 12;
+    pub const AVX2: u32 = 1 << 13;
+    pub const WAITPKG: u32 = 1 << 14;
+    pub const SSE41: u32 = 1 << 15;
 
     /// Construct from raw capability bits (deterministic helper for tests / bare-metal handoff).
     #[must_use]
@@ -59,8 +63,15 @@ impl CpuFeatures {
             let mut bits = 0u32;
             let leaf0 = core::arch::x86_64::__cpuid(0);
             let max_leaf = leaf0.eax;
+            let mut osxsave = false;
             if max_leaf >= 1 {
                 let leaf1 = core::arch::x86_64::__cpuid(1);
+                if (leaf1.ecx & (1 << 1)) != 0 {
+                    bits |= Self::PCLMULQDQ;
+                }
+                if (leaf1.ecx & (1 << 19)) != 0 {
+                    bits |= Self::SSE41;
+                }
                 if (leaf1.ecx & (1 << 20)) != 0 {
                     bits |= Self::SSE42_CRC32C;
                 }
@@ -70,6 +81,7 @@ impl CpuFeatures {
                 if (leaf1.ecx & (1 << 26)) != 0 {
                     bits |= Self::XSAVE;
                 }
+                osxsave = (leaf1.ecx & (1 << 27)) != 0;
                 if (leaf1.ecx & (1 << 30)) != 0 {
                     bits |= Self::RDRAND;
                 }
@@ -78,6 +90,9 @@ impl CpuFeatures {
                 let leaf7 = core::arch::x86_64::__cpuid_count(7, 0);
                 if (leaf7.ebx & (1 << 0)) != 0 {
                     bits |= Self::FSGSBASE;
+                }
+                if osxsave && (leaf7.ebx & (1 << 5)) != 0 {
+                    bits |= Self::AVX2;
                 }
                 if (leaf7.ebx & (1 << 7)) != 0 {
                     bits |= Self::SMEP;
@@ -93,6 +108,9 @@ impl CpuFeatures {
                 }
                 if (leaf7.ebx & (1 << 29)) != 0 {
                     bits |= Self::SHANI;
+                }
+                if (leaf7.ecx & (1 << 5)) != 0 {
+                    bits |= Self::WAITPKG;
                 }
             }
             if max_leaf >= 0x0D && (bits & Self::XSAVE) != 0 {
@@ -180,5 +198,29 @@ impl CpuFeatures {
     #[must_use]
     pub const fn has_invariant_tsc(self) -> bool {
         (self.0 & Self::INVARIANT_TSC) != 0
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub const fn has_pclmulqdq(self) -> bool {
+        (self.0 & Self::PCLMULQDQ) != 0
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub const fn has_avx2(self) -> bool {
+        (self.0 & Self::AVX2) != 0
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub const fn has_waitpkg(self) -> bool {
+        (self.0 & Self::WAITPKG) != 0
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub const fn has_sse41(self) -> bool {
+        (self.0 & Self::SSE41) != 0
     }
 }

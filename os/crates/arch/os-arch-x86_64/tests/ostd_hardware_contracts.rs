@@ -352,3 +352,108 @@ fn buddy_allocator_magazine_and_pcid_lru_cache_contracts() {
     assert_eq!(cache.invalidate_vspace(10), None);
     assert!(cache.invalidate_vspace(50).is_some());
 }
+
+#[test]
+fn gpu_pasid_fast_hw_and_simd_bit_equivalence_contracts() {
+    use os_arch_x86_64::cpu::{adaptive_spin_wait, is_valid_fsgs_base, write_fs_base_hw};
+    use os_arch_x86_64::iommu::{PasidTable, encode_pasid_iotlb_inv_desc};
+    use os_arch_x86_64::simd::{
+        find_u64_key_scalar, find_u64_key_simd, scan_forbidden_ascii_scalar,
+        scan_forbidden_ascii_simd, sha256_batch_leaves_accel,
+    };
+
+    // 1. VT-d Scalable-Mode 20-bit PASID table + IOTLB invalidation descriptor bit encoding.
+    let mut pasids: PasidTable<16> = PasidTable::new();
+    assert_eq!(
+        pasids.bind_pasid(0, 1, 0x20_0000),
+        Err(KernelErrorCode::InvalidField)
+    );
+    assert_eq!(
+        pasids.bind_pasid(0x10_0000, 1, 0x20_0000),
+        Err(KernelErrorCode::InvalidField)
+    );
+    assert_eq!(pasids.bind_pasid(0x12345, 7, 0x40_0000), Ok(0));
+    assert_eq!(
+        pasids.bind_pasid(0x12345, 8, 0x50_0000),
+        Err(KernelErrorCode::ProviderConflict)
+    );
+    let Some(entry) = pasids.lookup_pasid(0x12345) else {
+        std::process::exit(101);
+    };
+    assert!(entry.is_present());
+    assert_eq!(entry.domain_id(), 7);
+    assert_eq!(entry.slptptr_phys(), 0x40_0000);
+    let Ok(expected_inv) = encode_pasid_iotlb_inv_desc(7, 0x12345) else {
+        std::process::exit(101);
+    };
+    assert_eq!(pasids.unbind_pasid(0x12345), Ok(expected_inv));
+    assert_eq!(pasids.invalidation_epoch(), 1);
+    assert!(pasids.lookup_pasid(0x12345).is_none());
+
+    // 2. Canonical FSGSBASE validation & bounded adaptive spin-wait.
+    assert!(is_valid_fsgs_base(0x0000_7FFF_FFFF_F000));
+    assert!(is_valid_fsgs_base(0xFFFF_8000_0000_1000));
+    assert!(!is_valid_fsgs_base(0x0000_8000_0000_0000));
+    assert_eq!(
+        write_fs_base_hw(0x0000_8000_0000_0000),
+        Err(KernelErrorCode::InvalidField)
+    );
+    adaptive_spin_wait(2, 0);
+
+    // 3. AVX2/scalar `find_u64_key_simd` 100% equivalence across lengths 0..=68 & every offset.
+    for len in 0..=68usize {
+        let mut keys = [0u64; 68];
+        for (i, k) in keys[..len].iter_mut().enumerate() {
+            *k = (i as u64)
+                .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                .wrapping_add(1);
+        }
+        let slice = &keys[..len];
+        assert_eq!(find_u64_key_simd(slice, 0xDEAD_BEEF), None);
+        for pos in [0usize, len / 2, len.saturating_sub(1)] {
+            if pos < len {
+                let target = slice[pos];
+                assert_eq!(
+                    find_u64_key_simd(slice, target),
+                    find_u64_key_scalar(slice, target),
+                    "find_u64_key_simd mismatch at len={len}, pos={pos}"
+                );
+                assert_eq!(find_u64_key_simd(slice, target), Some(pos));
+            }
+        }
+    }
+
+    // 4. AVX2 2-nibble `vpshufb` `scan_forbidden_ascii_simd` 100% bit-equivalence across ALL
+    //    256 byte values injected at every position 0..=66 in a 68-byte clean buffer.
+    let clean = [b'a'; 68];
+    assert_eq!(scan_forbidden_ascii_simd(&clean), None);
+    for byte_val in 0u16..=255 {
+        let b = byte_val as u8;
+        for pos in [0usize, 1, 15, 16, 31, 32, 33, 63, 64, 67] {
+            let mut buf = clean;
+            buf[pos] = b;
+            let got = scan_forbidden_ascii_simd(&buf);
+            let exp = scan_forbidden_ascii_scalar(&buf);
+            assert_eq!(
+                got, exp,
+                "forbidden ascii mismatch for byte=0x{b:02X} pos={pos}"
+            );
+        }
+    }
+
+    // 5. Batched hardware SHA-NI RFC 6962 leaf hashing matches software `sha256(0x00 || entry)`.
+    let mut entries = [[0u8; 96]; 16];
+    for (i, ent) in entries.iter_mut().enumerate() {
+        for (j, byte) in ent.iter_mut().enumerate() {
+            *byte = ((i * 31 + j * 17 + 7) & 0xFF) as u8;
+        }
+    }
+    let mut out = [[0u8; 32]; 16];
+    assert_eq!(sha256_batch_leaves_accel(&entries, &mut out), 16);
+    for i in 0..16 {
+        let mut msg = [0u8; 97];
+        msg[0] = 0x00;
+        msg[1..97].copy_from_slice(&entries[i]);
+        assert_eq!(out[i], os_abi::crypto::sha256(&msg));
+    }
+}

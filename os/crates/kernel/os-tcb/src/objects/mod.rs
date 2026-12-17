@@ -1,6 +1,7 @@
 //! Kernel object models: VSpace/ArchPort, IOMMU, IRQ, MCS budget/scheduling contexts,
 //! caller grant regions, affine hardware tokens, and SHM rings.
 
+pub mod accel_port;
 pub mod affine_tokens;
 pub mod budget;
 pub mod caller_grant;
@@ -11,6 +12,7 @@ pub mod irq;
 pub mod shm;
 pub mod vspace;
 
+pub use accel_port::{AccelAuthorityTable, AccelQuarantineReport};
 pub use affine_tokens::{
     DmaGrantToken, IrqToken, ReplyToken, unacked_irq_drops, unconsumed_reply_drops,
     unreleased_dma_drops,

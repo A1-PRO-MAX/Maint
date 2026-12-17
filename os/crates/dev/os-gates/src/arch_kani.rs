@@ -19,6 +19,8 @@ fn arch_bucket_for_rel(rel: &str) -> (&'static str, usize) {
         ("acpi_time", 10)
     } else if rel.contains("/iommu/") {
         ("iommu", 14)
+    } else if rel.contains("/simd/") {
+        ("simd", 8)
     } else {
         ("crypto_serial_core", 16)
     }
