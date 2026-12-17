@@ -5,12 +5,19 @@
 #![forbid(unsafe_code)]
 #![doc(hidden)]
 
+pub mod builtin_contracts;
 pub mod catalog;
 pub mod catalog_types;
 pub mod graph;
+pub mod idl_registry;
 pub mod plumber;
 pub mod supervisor;
 
+pub use builtin_contracts::{
+    BUILTIN_CONTRACTS_HOT, BUILTIN_IDL_COUNT, BuiltinContractHot, build_builtin_idl_contracts,
+    lookup_builtin_hot,
+};
+pub use idl_registry::IdlSchemaRegistry;
 pub use supervisor::{MAX_CONSECUTIVE_CRASHES, ServiceSupervisor, SupervisedService};
 
 /// Ring 1 service bus ABI version marker.

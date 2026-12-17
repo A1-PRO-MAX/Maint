@@ -1,0 +1,225 @@
+//! Ring 2 dynamic IDL command parser & capability-scoped completion driven directly by
+//! Ring 1 [`os_svc_bus::IdlSchemaRegistry`] (zero hardcoded command tables, zero alloc).
+
+use os_abi::constants::{
+    RING0_IDL_MSG_FLAG_REQUEST, RING0_IDL_PARAM_HAS_BOUNDS, RING0_IDL_PARAM_REQUIRED,
+};
+use os_abi::error::KernelErrorCode;
+use os_abi::idl::{IdlMessageHeaderV2, IdlOpContractV2, IdlPrimitiveType, IdlWireWriter};
+use os_abi::native_bus::NativeOpKind;
+use os_svc_bus::IdlSchemaRegistry;
+
+use crate::console::{
+    ConsoleParseError, ConsoleParseErrorKind, MAX_CONSOLE_LINE_BYTES, next_token_span,
+    parse_ascii_u64, parse_byte_size, parse_duration_secs, scan_forbidden_chars,
+};
+
+/// Strongly typed IDL invocation emitted directly from [`IdlSchemaRegistry`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ParsedIdlInvocation {
+    pub header: IdlMessageHeaderV2,
+    pub payload_len: usize,
+    pub op_kind: NativeOpKind,
+    pub required_tier: u8,
+    pub contract_flags: u16,
+    pub effect_bits: u32,
+}
+
+/// Full dynamic IDL command parser driven by live Ring 1 [`IdlSchemaRegistry`]:
+/// validates verb, named `--param` flags, primitive types, numeric bounds, required params,
+/// and encodes directly into an 8-byte aligned [`IdlMessageHeaderV2`] binary frame.
+pub fn parse_idl_command<const CAP: usize>(
+    input: &str,
+    registry: &IdlSchemaRegistry<CAP>,
+    wire_out: &mut [u8],
+) -> Result<ParsedIdlInvocation, ConsoleParseError> {
+    if input.len() > MAX_CONSOLE_LINE_BYTES {
+        return Err(ConsoleParseError {
+            kind: ConsoleParseErrorKind::LineTooLong,
+            offset: MAX_CONSOLE_LINE_BYTES,
+            len: input.len() - MAX_CONSOLE_LINE_BYTES,
+        });
+    }
+    scan_forbidden_chars(input)?;
+    let bytes = input.as_bytes();
+    let mut cursor = 0usize;
+    let Some((cmd_off, cmd_verb)) = next_token_span(bytes, &mut cursor) else {
+        return Err(ConsoleParseError {
+            kind: ConsoleParseErrorKind::EmptyInput,
+            offset: 0,
+            len: 0,
+        });
+    };
+    let verb_str = &input[cmd_off..cmd_off + cmd_verb.len()];
+    let Some(contract) = registry.lookup_by_name(verb_str) else {
+        return Err(ConsoleParseError {
+            kind: ConsoleParseErrorKind::UnknownCommand,
+            offset: cmd_off,
+            len: cmd_verb.len(),
+        });
+    };
+
+    let params = contract.active_params();
+    let mut seen_mask = 0u16;
+    let mut writer = IdlWireWriter::new(wire_out);
+
+    while let Some((flag_off, flag)) = next_token_span(bytes, &mut cursor) {
+        if flag.len() <= 2 || flag[0] != b'-' || flag[1] != b'-' {
+            return Err(ConsoleParseError {
+                kind: ConsoleParseErrorKind::TrailingArgs,
+                offset: flag_off,
+                len: flag.len(),
+            });
+        }
+        let flag_name = &input[flag_off + 2..flag_off + flag.len()];
+        let Some((p_idx, spec)) = params
+            .iter()
+            .enumerate()
+            .find(|(_, p)| p.name_str() == flag_name)
+        else {
+            return Err(ConsoleParseError {
+                kind: ConsoleParseErrorKind::UnknownFlag,
+                offset: flag_off,
+                len: flag.len(),
+            });
+        };
+        let bit = 1u16 << p_idx;
+        if (seen_mask & bit) != 0 {
+            return Err(ConsoleParseError {
+                kind: ConsoleParseErrorKind::DuplicateFlag,
+                offset: flag_off,
+                len: flag.len(),
+            });
+        }
+        seen_mask |= bit;
+
+        let Some((val_off, val_bytes)) = next_token_span(bytes, &mut cursor) else {
+            return Err(ConsoleParseError {
+                kind: ConsoleParseErrorKind::MissingFlagValue,
+                offset: flag_off,
+                len: flag.len(),
+            });
+        };
+        let val = &input[val_off..val_off + val_bytes.len()];
+        let check_bounds = |v: u64| -> Result<u64, ConsoleParseError> {
+            if (spec.param_flags & RING0_IDL_PARAM_HAS_BOUNDS) != 0
+                && (v < spec.min_val || (spec.max_val != 0 && v > spec.max_val))
+            {
+                return Err(ConsoleParseError {
+                    kind: ConsoleParseErrorKind::ValueOutOfRange,
+                    offset: val_off,
+                    len: val_bytes.len(),
+                });
+            }
+            Ok(v)
+        };
+
+        let encode_res = match spec.prim_type {
+            IdlPrimitiveType::DurationSecs => {
+                let secs = check_bounds(parse_duration_secs(val).ok_or(ConsoleParseError {
+                    kind: ConsoleParseErrorKind::InvalidDuration,
+                    offset: val_off,
+                    len: val_bytes.len(),
+                })?)?;
+                writer.write_scalar(spec.field_id, spec.prim_type, secs)
+            }
+            IdlPrimitiveType::ByteSize => {
+                let sz = check_bounds(parse_byte_size(val).ok_or(ConsoleParseError {
+                    kind: ConsoleParseErrorKind::InvalidByteSize,
+                    offset: val_off,
+                    len: val_bytes.len(),
+                })?)?;
+                writer.write_scalar(spec.field_id, spec.prim_type, sz)
+            }
+            IdlPrimitiveType::U8
+            | IdlPrimitiveType::U16
+            | IdlPrimitiveType::U32
+            | IdlPrimitiveType::U64 => {
+                let n = check_bounds(parse_ascii_u64(val_bytes).ok_or(ConsoleParseError {
+                    kind: ConsoleParseErrorKind::InvalidInteger,
+                    offset: val_off,
+                    len: val_bytes.len(),
+                })?)?;
+                writer.write_scalar(spec.field_id, spec.prim_type, n)
+            }
+            IdlPrimitiveType::Bool => {
+                let b = match val_bytes {
+                    b"true" | b"1" => 1u64,
+                    b"false" | b"0" => 0u64,
+                    _ => {
+                        return Err(ConsoleParseError {
+                            kind: ConsoleParseErrorKind::InvalidBool,
+                            offset: val_off,
+                            len: val_bytes.len(),
+                        });
+                    }
+                };
+                writer.write_scalar(spec.field_id, spec.prim_type, b)
+            }
+            IdlPrimitiveType::BoundedUtf8 | IdlPrimitiveType::CanonicalUri => {
+                if val.len() > usize::from(spec.max_inline_len) {
+                    return Err(ConsoleParseError {
+                        kind: ConsoleParseErrorKind::ValueOutOfRange,
+                        offset: val_off,
+                        len: val_bytes.len(),
+                    });
+                }
+                writer.write_bytes_field(spec.field_id, spec.prim_type, val.as_bytes())
+            }
+            _ => Err(KernelErrorCode::Unsupported),
+        };
+        if encode_res.is_err() {
+            return Err(ConsoleParseError {
+                kind: ConsoleParseErrorKind::WireEncodeFailed,
+                offset: val_off,
+                len: val_bytes.len(),
+            });
+        }
+    }
+
+    for (p_idx, spec) in params.iter().enumerate() {
+        if (spec.param_flags & RING0_IDL_PARAM_REQUIRED) != 0 && (seen_mask & (1u16 << p_idx)) == 0
+        {
+            return Err(ConsoleParseError {
+                kind: ConsoleParseErrorKind::MissingRequiredFlag,
+                offset: cmd_off,
+                len: cmd_verb.len(),
+            });
+        }
+    }
+
+    let payload_len = writer.bytes_written();
+    let header = IdlMessageHeaderV2 {
+        magic: 0,
+        abi_version: 0,
+        flags: RING0_IDL_MSG_FLAG_REQUEST,
+        domain_id: contract.domain_id,
+        payload_len: payload_len as u16,
+        operation_id: contract.operation_id,
+        schema_fingerprint: contract.schema_fingerprint(),
+        handle_count: 0,
+        depth: 1,
+        reserved0: 0,
+        crc32c: 0,
+    }
+    .seal();
+    Ok(ParsedIdlInvocation {
+        header,
+        payload_len,
+        op_kind: contract.op_kind,
+        required_tier: contract.required_tier,
+        contract_flags: contract.contract_flags,
+        effect_bits: contract.effect_mask.bits(),
+    })
+}
+
+/// Capability-scoped Tab completion directly against [`IdlSchemaRegistry`].
+pub fn complete_idl_prefix<const CAP: usize>(
+    prefix: &str,
+    registry: &IdlSchemaRegistry<CAP>,
+    max_tier: u8,
+    held_rights: u32,
+    out: &mut [IdlOpContractV2],
+) -> usize {
+    registry.discover_scoped(max_tier, held_rights, prefix, out)
+}

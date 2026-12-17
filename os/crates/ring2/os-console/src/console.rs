@@ -1,19 +1,16 @@
 //! Ring 2 Typed Command Console (`#![no_std]`, zero alloc):
-//! parses finite-grammar commands locally into strongly-typed native operations using a
-//! compile-time Eytzinger binary-search index, 256-byte ASCII class LUT, and branchless decimal parser.
+//! parses finite-grammar commands locally into strongly-typed IDL/native invocations driven
+//! strictly by Ring 1 `os-svc-bus::IdlSchemaRegistry` & `BUILTIN_CONTRACTS_HOT` (ZERO hardcoded
+//! command tables inside `os-console`).
 //!
-//! Raw command strings NEVER cross into Ring 1 or Ring 0. Shell metacharacters are rejected
-//! at parse time with exact byte spans and zero kernel dispatch.
+//! Raw command strings NEVER cross into Ring 1 or Ring 0. Shell metacharacters & ANSI control
+//! bytes are rejected at parse time with exact byte spans and zero kernel dispatch.
 
-use os_abi::constants::{
-    RING0_DOMAIN_GOV, RING0_DOMAIN_NS, RING0_DOMAIN_STORAGE, RING0_OP_GOV_INSPECT,
-    RING0_OP_NS_STAT, RING0_OP_STORAGE_CACHE_PLAN, RING0_OP_STORAGE_DISK_FORMAT,
-    RING0_OP_STORAGE_POOL_INSPECT, RING0_OP_STORAGE_SNAPSHOT,
-};
 use os_abi::error::KernelErrorCode;
 use os_abi::native_bus::{NativeOpKind, NativeOperationSpec};
 
 use os_svc_bus::catalog::ServiceCatalog;
+use os_svc_bus::lookup_builtin_hot;
 
 /// Maximum accepted input line length for Ring 2 finite-grammar console parsing.
 pub const MAX_CONSOLE_LINE_BYTES: usize = 256;
@@ -31,10 +28,14 @@ pub enum ConsoleParseErrorKind {
     UnknownFlag,
     DuplicateFlag,
     MissingFlagValue,
+    MissingRequiredFlag,
     InvalidDuration,
     InvalidByteSize,
     InvalidInteger,
+    InvalidBool,
+    ValueOutOfRange,
     TrailingArgs,
+    WireEncodeFailed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,112 +83,8 @@ const fn build_char_class_lut() -> [u8; 256] {
 
 static CHAR_CLASS_LUT: [u8; 256] = build_char_class_lut();
 
-#[derive(Debug, Clone, Copy)]
-struct CmdHotSpec {
-    name: &'static str,
-    domain_id: u16,
-    operation_id: u32,
-    op_kind: NativeOpKind,
-}
-
-/// Strictly lexicographically sorted static command vocabulary (`ParamSchema`-bound).
-const COMMAND_SPECS: [CmdHotSpec; 6] = [
-    CmdHotSpec {
-        name: "gov.policy.inspect",
-        domain_id: RING0_DOMAIN_GOV,
-        operation_id: RING0_OP_GOV_INSPECT,
-        op_kind: NativeOpKind::Read,
-    },
-    CmdHotSpec {
-        name: "ns.mounts.stat",
-        domain_id: RING0_DOMAIN_NS,
-        operation_id: RING0_OP_NS_STAT,
-        op_kind: NativeOpKind::Read,
-    },
-    CmdHotSpec {
-        name: "storage.cache.plan",
-        domain_id: RING0_DOMAIN_STORAGE,
-        operation_id: RING0_OP_STORAGE_CACHE_PLAN,
-        op_kind: NativeOpKind::Preview,
-    },
-    CmdHotSpec {
-        name: "storage.disk.format",
-        domain_id: RING0_DOMAIN_STORAGE,
-        operation_id: RING0_OP_STORAGE_DISK_FORMAT,
-        op_kind: NativeOpKind::Execute,
-    },
-    CmdHotSpec {
-        name: "storage.object.snapshot",
-        domain_id: RING0_DOMAIN_STORAGE,
-        operation_id: RING0_OP_STORAGE_SNAPSHOT,
-        op_kind: NativeOpKind::Execute,
-    },
-    CmdHotSpec {
-        name: "storage.pool.inspect",
-        domain_id: RING0_DOMAIN_STORAGE,
-        operation_id: RING0_OP_STORAGE_POOL_INSPECT,
-        op_kind: NativeOpKind::Read,
-    },
-];
-
-const fn const_bytes_lt(a: &[u8], b: &[u8]) -> bool {
-    let min_len = if a.len() < b.len() { a.len() } else { b.len() };
-    let mut i = 0usize;
-    while i < min_len {
-        if a[i] != b[i] {
-            return a[i] < b[i];
-        }
-        i += 1;
-    }
-    a.len() < b.len()
-}
-
-const fn build_eytzinger_order<const N: usize>() -> [usize; N] {
-    const fn place(out: &mut [usize], n: usize, mut i: usize, k: usize) -> usize {
-        if k <= n {
-            i = place(out, n, i, k * 2);
-            out[k - 1] = i;
-            i += 1;
-            i = place(out, n, i, k * 2 + 1);
-        }
-        i
-    }
-    let mut out = [0usize; N];
-    let _ = place(&mut out, N, 0, 1);
-    out
-}
-
-const EYTZINGER_CMD_ORDER: [usize; 6] = build_eytzinger_order::<6>();
-
-const _: () = {
-    let mut i = 1usize;
-    while i < COMMAND_SPECS.len() {
-        assert!(const_bytes_lt(
-            COMMAND_SPECS[i - 1].name.as_bytes(),
-            COMMAND_SPECS[i].name.as_bytes()
-        ));
-        i += 1;
-    }
-};
-
 #[inline(always)]
-fn lookup_command_eytzinger(verb: &[u8]) -> Option<&'static CmdHotSpec> {
-    let n = EYTZINGER_CMD_ORDER.len();
-    let mut k = 1usize;
-    while k <= n {
-        let idx = EYTZINGER_CMD_ORDER[k - 1];
-        let spec = &COMMAND_SPECS[idx];
-        match verb.cmp(spec.name.as_bytes()) {
-            core::cmp::Ordering::Equal => return Some(spec),
-            core::cmp::Ordering::Less => k *= 2,
-            core::cmp::Ordering::Greater => k = k * 2 + 1,
-        }
-    }
-    None
-}
-
-#[inline(always)]
-fn parse_ascii_u64(bytes: &[u8]) -> Option<u64> {
+pub(crate) fn parse_ascii_u64(bytes: &[u8]) -> Option<u64> {
     if bytes.is_empty() || bytes.len() > 20 {
         return None;
     }
@@ -281,7 +178,10 @@ pub fn parse_byte_size(raw: &str) -> Option<u64> {
 }
 
 #[inline(always)]
-fn next_token_span<'a>(bytes: &'a [u8], cursor: &mut usize) -> Option<(usize, &'a [u8])> {
+pub(crate) fn next_token_span<'a>(
+    bytes: &'a [u8],
+    cursor: &mut usize,
+) -> Option<(usize, &'a [u8])> {
     let len = bytes.len();
     let mut pos = *cursor;
     while pos < len && bytes[pos] == b' ' {
@@ -299,7 +199,8 @@ fn next_token_span<'a>(bytes: &'a [u8], cursor: &mut usize) -> Option<(usize, &'
     Some((start, &bytes[start..pos]))
 }
 
-/// Parse one finite-grammar Ring 2 command without allocation or shell execution.
+/// Fast-path Ring 2 typed command parser backed by `os_svc_bus::lookup_builtin_hot` SSOT
+/// (zero hardcoded command table in `os-console`, zero allocation).
 pub fn parse_typed_command(input: &str) -> Result<ParsedConsoleCommand, ConsoleParseError> {
     if input.len() > MAX_CONSOLE_LINE_BYTES {
         return Err(ConsoleParseError {
@@ -318,7 +219,7 @@ pub fn parse_typed_command(input: &str) -> Result<ParsedConsoleCommand, ConsoleP
             len: 0,
         });
     };
-    let Some(spec) = lookup_command_eytzinger(cmd_verb) else {
+    let Some(spec) = lookup_builtin_hot(cmd_verb) else {
         return Err(ConsoleParseError {
             kind: ConsoleParseErrorKind::UnknownCommand,
             offset: cmd_off,
@@ -409,7 +310,7 @@ pub fn parse_typed_command(input: &str) -> Result<ParsedConsoleCommand, ConsoleP
     Ok(out)
 }
 
-/// Capability-scoped Tab completion against the live Ring 1 [`ServiceCatalog`] (zero temp buffer).
+/// Capability-scoped Tab completion against the live Ring 1 [`ServiceCatalog`].
 pub fn complete_command_prefix<const S: usize>(
     prefix: &str,
     catalog: &ServiceCatalog<S>,
@@ -422,3 +323,4 @@ pub fn complete_command_prefix<const S: usize>(
 }
 
 pub use crate::console_history::{ConsoleHistory, escape_control_chars};
+pub use crate::idl_parse::{ParsedIdlInvocation, complete_idl_prefix, parse_idl_command};
