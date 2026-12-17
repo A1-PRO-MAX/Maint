@@ -1,24 +1,41 @@
 //! Pluggable bus discovery prober (`DeviceProber<MAX_DEVS>`, `#![no_std]`, 0 heap).
 //!
-//! Aggregates any number of open `BusEnumeratorPort` implementations (PCIe ECAM read-only
-//! snapshot, ACPI/VirtIO-MMIO platform bus, or future external USB/CXL/Virtual buses).
+//! Features O(1) `current_epoch()` unchanged-tick fast skip (0 stack copy, 0 CRC on idle ticks)
+//! and single-pass authoritative CRC32C validation across arbitrary `BusEnumeratorPort` backends.
 
 use os_abi::bitset_pool::valid_mask_u64;
 use os_abi::constants::{RING0_BUS_KIND_ACPI_PLATFORM, RING0_MAX_DEVMGR_PROBES};
 use os_abi::device_abi::{BusEnumeratorPort, BusKind, DeviceDescV2};
 use os_abi::error::KernelErrorCode;
 
+const MAX_TRACKED_BUS_EPOCHS: usize = 8;
+
 /// Read-only bus enumerator wrapping a snapshot slice exported from Ring 0 `DeviceInventoryQuery`.
 #[derive(Debug, Clone, Copy)]
 pub struct SliceBusEnumerator<'a> {
     bus_kind: BusKind,
     snapshot: &'a [DeviceDescV2],
+    epoch: u64,
 }
 
 impl<'a> SliceBusEnumerator<'a> {
     #[must_use]
     pub const fn new(bus_kind: BusKind, snapshot: &'a [DeviceDescV2]) -> Self {
-        Self { bus_kind, snapshot }
+        Self {
+            bus_kind,
+            snapshot,
+            epoch: 0,
+        }
+    }
+
+    /// Construct an epoch-tagged snapshot enumerator enabling O(1) unchanged-tick skips in `DeviceProber`.
+    #[must_use]
+    pub const fn with_epoch(bus_kind: BusKind, snapshot: &'a [DeviceDescV2], epoch: u64) -> Self {
+        Self {
+            bus_kind,
+            snapshot,
+            epoch,
+        }
     }
 }
 
@@ -27,14 +44,18 @@ impl BusEnumeratorPort for SliceBusEnumerator<'_> {
         self.bus_kind
     }
 
+    fn current_epoch(&self) -> u64 {
+        self.epoch
+    }
+
     fn enumerate(&mut self, out: &mut [DeviceDescV2]) -> Result<usize, KernelErrorCode> {
+        // Single-pass CRC validation is performed authoritatively once inside `DeviceProber::probe_bus`.
         let mut written = 0usize;
         for dev in self.snapshot {
             if written >= out.len() {
                 break;
             }
             if dev.bus_kind == self.bus_kind.0 {
-                dev.validate()?;
                 out[written] = *dev;
                 written += 1;
             }
@@ -43,12 +64,13 @@ impl BusEnumeratorPort for SliceBusEnumerator<'_> {
     }
 }
 
-/// Fixed-capacity ACPI/VirtIO-MMIO platform bus enumerator (`0` heap).
+/// Fixed-capacity ACPI/VirtIO-MMIO/Firmware platform bus enumerator (`0` heap, monotonic epoch).
 #[derive(Debug, Clone)]
 pub struct PlatformBusEnumerator<const N: usize = 16> {
     bus_kind: BusKind,
     entries: [DeviceDescV2; N],
     count: usize,
+    epoch: u64,
 }
 
 impl<const N: usize> Default for PlatformBusEnumerator<N> {
@@ -62,32 +84,9 @@ impl<const N: usize> PlatformBusEnumerator<N> {
     pub const fn new(bus_kind: BusKind) -> Self {
         Self {
             bus_kind,
-            entries: [const {
-                DeviceDescV2 {
-                    magic: 0,
-                    abi_version: 0,
-                    flags: 0,
-                    device_uid: 0,
-                    bus_kind: 0,
-                    segment: 0,
-                    bus_addr_bdf: 0,
-                    vendor_id: 0,
-                    device_id: 0,
-                    class_code: 0,
-                    subclass: 0,
-                    prog_if: 0,
-                    revision: 0,
-                    bar_count: 0,
-                    iommu_unit_idx: 0,
-                    irq_hint: 0,
-                    compat_hash: 0,
-                    bar0_phys: 0,
-                    bar0_len: 0,
-                    acs_group_id: 0,
-                    crc32c: 0,
-                }
-            }; N],
+            entries: [DeviceDescV2::empty(); N],
             count: 0,
+            epoch: 1,
         }
     }
 
@@ -101,13 +100,37 @@ impl<const N: usize> PlatformBusEnumerator<N> {
         }
         self.entries[self.count] = desc;
         self.count += 1;
+        self.epoch = self.epoch.saturating_add(1);
         Ok(())
+    }
+
+    pub fn remove_device(&mut self, device_uid: u32) -> Result<(), KernelErrorCode> {
+        let mut idx = 0usize;
+        while idx < self.count {
+            if self.entries[idx].device_uid == device_uid {
+                let mut shift = idx;
+                while shift + 1 < self.count {
+                    self.entries[shift] = self.entries[shift + 1];
+                    shift += 1;
+                }
+                self.count -= 1;
+                self.entries[self.count] = DeviceDescV2::empty();
+                self.epoch = self.epoch.saturating_add(1);
+                return Ok(());
+            }
+            idx += 1;
+        }
+        Err(KernelErrorCode::ResourceNotFound)
     }
 }
 
 impl<const N: usize> BusEnumeratorPort for PlatformBusEnumerator<N> {
     fn bus_kind(&self) -> BusKind {
         self.bus_kind
+    }
+
+    fn current_epoch(&self) -> u64 {
+        self.epoch
     }
 
     fn enumerate(&mut self, out: &mut [DeviceDescV2]) -> Result<usize, KernelErrorCode> {
@@ -127,11 +150,13 @@ pub struct ProbeDeltaReport {
     pub removed_uids: [u32; RING0_MAX_DEVMGR_PROBES],
 }
 
-/// Zero-heap stateful device discovery tracker detecting arrivals & removals across arbitrary buses.
+/// Zero-heap stateful device discovery tracker with O(1) per-bus epoch fast skip.
 #[repr(C, align(64))]
 #[derive(Debug, Clone)]
 pub struct DeviceProber<const MAX_DEVS: usize = 32> {
     live_mask: u64,
+    epoch_skips: u64,
+    last_epochs: [(u16, u64); MAX_TRACKED_BUS_EPOCHS],
     uids: [u32; MAX_DEVS],
     bus_kinds: [u16; MAX_DEVS],
     descs: [DeviceDescV2; MAX_DEVS],
@@ -154,33 +179,11 @@ impl<const MAX_DEVS: usize> DeviceProber<MAX_DEVS> {
         let _ = Self::VALID_MASK;
         Self {
             live_mask: 0,
+            epoch_skips: 0,
+            last_epochs: [(0u16, 0u64); MAX_TRACKED_BUS_EPOCHS],
             uids: [0u32; MAX_DEVS],
             bus_kinds: [0u16; MAX_DEVS],
-            descs: [const {
-                DeviceDescV2 {
-                    magic: 0,
-                    abi_version: 0,
-                    flags: 0,
-                    device_uid: 0,
-                    bus_kind: 0,
-                    segment: 0,
-                    bus_addr_bdf: 0,
-                    vendor_id: 0,
-                    device_id: 0,
-                    class_code: 0,
-                    subclass: 0,
-                    prog_if: 0,
-                    revision: 0,
-                    bar_count: 0,
-                    iommu_unit_idx: 0,
-                    irq_hint: 0,
-                    compat_hash: 0,
-                    bar0_phys: 0,
-                    bar0_len: 0,
-                    acs_group_id: 0,
-                    crc32c: 0,
-                }
-            }; MAX_DEVS],
+            descs: [DeviceDescV2::empty(); MAX_DEVS],
         }
     }
 
@@ -188,6 +191,46 @@ impl<const MAX_DEVS: usize> DeviceProber<MAX_DEVS> {
     #[must_use]
     pub const fn live_count(&self) -> usize {
         self.live_mask.count_ones() as usize
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub const fn epoch_skips(&self) -> u64 {
+        self.epoch_skips
+    }
+
+    #[inline]
+    fn cached_epoch(&self, bus_kind: u16) -> u64 {
+        let mut i = 0usize;
+        while i < MAX_TRACKED_BUS_EPOCHS {
+            if self.last_epochs[i].0 == bus_kind {
+                return self.last_epochs[i].1;
+            }
+            i += 1;
+        }
+        0
+    }
+
+    #[inline]
+    fn record_epoch(&mut self, bus_kind: u16, epoch: u64) {
+        if epoch == 0 {
+            return;
+        }
+        let mut empty_slot = MAX_TRACKED_BUS_EPOCHS;
+        let mut i = 0usize;
+        while i < MAX_TRACKED_BUS_EPOCHS {
+            if self.last_epochs[i].0 == bus_kind {
+                self.last_epochs[i].1 = epoch;
+                return;
+            }
+            if self.last_epochs[i].0 == 0 && empty_slot == MAX_TRACKED_BUS_EPOCHS {
+                empty_slot = i;
+            }
+            i += 1;
+        }
+        if empty_slot < MAX_TRACKED_BUS_EPOCHS {
+            self.last_epochs[empty_slot] = (bus_kind, epoch);
+        }
     }
 
     #[must_use]
@@ -203,7 +246,8 @@ impl<const MAX_DEVS: usize> DeviceProber<MAX_DEVS> {
         None
     }
 
-    /// Probe one open `BusEnumeratorPort`, reconciling arrivals & hot-unplug removals for that bus.
+    /// Probe one open `BusEnumeratorPort`, skipping in O(1) when `current_epoch()` is unchanged
+    /// and performing exactly one authoritative CRC32C validation per discovered descriptor.
     pub fn probe_bus<E: BusEnumeratorPort + ?Sized>(
         &mut self,
         enumerator: &mut E,
@@ -212,7 +256,13 @@ impl<const MAX_DEVS: usize> DeviceProber<MAX_DEVS> {
         if !bus.is_valid() {
             return Err(KernelErrorCode::InvalidField);
         }
-        let mut buf = [DeviceDescV2::default(); RING0_MAX_DEVMGR_PROBES];
+        let cur_epoch = enumerator.current_epoch();
+        if cur_epoch != 0 && self.cached_epoch(bus.0) == cur_epoch {
+            self.epoch_skips = self.epoch_skips.saturating_add(1);
+            return Ok(ProbeDeltaReport::default());
+        }
+
+        let mut buf = [DeviceDescV2::empty(); RING0_MAX_DEVMGR_PROBES];
         let count = enumerator.enumerate(&mut buf)?;
         let mut report = ProbeDeltaReport {
             scanned: count,
@@ -263,6 +313,7 @@ impl<const MAX_DEVS: usize> DeviceProber<MAX_DEVS> {
             }
         }
 
+        self.record_epoch(bus.0, cur_epoch);
         Ok(report)
     }
 

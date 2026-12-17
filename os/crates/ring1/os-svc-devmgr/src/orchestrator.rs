@@ -6,7 +6,11 @@
 //! Fault/Unplug Quarantine & `HalfOpen` Rebind.
 
 use os_abi::bitset_pool::{GenHandle, valid_mask_u64};
-use os_abi::constants::RING0_UNIT_KIND_DRIVER;
+use os_abi::constants::{
+    RING0_ABI_VERSION, RING0_DEFAULT_DRIVER_AFFINITY, RING0_DEFAULT_DRIVER_FIXED_BUFS,
+    RING0_DEFAULT_DRIVER_PRIO, RING0_DRIVER_PT_BASE_PHYS, RING0_SERVICE_CHANNEL_MAGIC,
+    RING0_UNIT_KIND_DRIVER,
+};
 use os_abi::device_abi::{
     DeviceAdmissionPort, DeviceDescV2, DeviceLifecycleState, DriverBindPlanV2, DriverClassId,
     DriverClassManagerPort, DriverMatchRuleV2,
@@ -39,29 +43,7 @@ impl DeviceSlotRecord {
     const fn empty() -> Self {
         Self {
             occupied: false,
-            device: DeviceDescV2 {
-                magic: 0,
-                abi_version: 0,
-                flags: 0,
-                device_uid: 0,
-                bus_kind: 0,
-                segment: 0,
-                bus_addr_bdf: 0,
-                vendor_id: 0,
-                device_id: 0,
-                class_code: 0,
-                subclass: 0,
-                prog_if: 0,
-                revision: 0,
-                bar_count: 0,
-                iommu_unit_idx: 0,
-                irq_hint: 0,
-                compat_hash: 0,
-                bar0_phys: 0,
-                bar0_len: 0,
-                acs_group_id: 0,
-                crc32c: 0,
-            },
+            device: DeviceDescV2::empty(),
             state: DeviceLifecycleState::Discovered,
             matched_rule: None,
             bind_plan: None,
@@ -166,9 +148,17 @@ impl<const N: usize> DriverOrchestrator<N> {
         Ok(())
     }
 
-    /// Register a newly probed hardware device in `Discovered` state.
+    /// Register a newly probed hardware device in `Discovered` state (validates CRC32C).
     pub fn on_discovered(&mut self, desc: DeviceDescV2) -> Result<usize, KernelErrorCode> {
         desc.validate()?;
+        self.on_discovered_verified(desc)
+    }
+
+    /// Single-pass CRC handoff used internally by `DevMgrLoop` after `DeviceProber` validated `desc`.
+    pub(crate) fn on_discovered_verified(
+        &mut self,
+        desc: DeviceDescV2,
+    ) -> Result<usize, KernelErrorCode> {
         if let Some(existing) = self.find_slot(desc.device_uid) {
             self.slots[existing].device = desc;
             return Ok(existing);
@@ -251,7 +241,7 @@ impl<const N: usize> DriverOrchestrator<N> {
                 },
                 dev_flags: dev.flags,
                 policy_epoch: self.policy_epoch,
-                ..DeviceAdmissionReqV2::default()
+                ..DeviceAdmissionReqV2::empty()
             }
             .seal();
             let verdict = gov.evaluate_device_admission(&req)?;
@@ -284,14 +274,14 @@ impl<const N: usize> DriverOrchestrator<N> {
                 service_id: plan.service_id,
                 cspace_root_cap: 1,
                 vspace_id: u64::from(plan.domain_id),
-                page_table_root_phys: 0x0020_0000 + u64::from(dev.device_uid) * 4096,
-                affinity_mask: 0xF,
+                page_table_root_phys: RING0_DRIVER_PT_BASE_PHYS + u64::from(dev.device_uid) * 4096,
+                affinity_mask: RING0_DEFAULT_DRIVER_AFFINITY,
                 asid: (plan.domain_id as u16).max(1),
                 home_cpu: 0,
-                prio: 4,
+                prio: RING0_DEFAULT_DRIVER_PRIO,
                 placement_class: plan.placement_class,
                 policy_epoch: self.slots[slot].policy_epoch as u32,
-                ..ProcSpawnRequestV2::default()
+                ..ProcSpawnRequestV2::empty()
             }
             .seal();
             let proc_handle = match proc_ctrl.spawn_process(&spawn_req) {
@@ -303,8 +293,8 @@ impl<const N: usize> DriverOrchestrator<N> {
                 }
             };
             let channel = ServiceChannelDescV2 {
-                magic: os_abi::constants::RING0_SERVICE_CHANNEL_MAGIC,
-                abi_version: os_abi::constants::RING0_ABI_VERSION,
+                magic: RING0_SERVICE_CHANNEL_MAGIC,
+                abi_version: RING0_ABI_VERSION,
                 flags: SERVICE_CHAN_FLAG_ISOLATED_DMA,
                 service_id: plan.service_id,
                 domain_id: plan.domain_id,
@@ -316,12 +306,10 @@ impl<const N: usize> DriverOrchestrator<N> {
                 endpoint_slot: 1,
                 preauth_lane_id: 1,
                 fixed_buf_base_slot: 0,
-                fixed_buf_count: 4,
+                fixed_buf_count: RING0_DEFAULT_DRIVER_FIXED_BUFS,
                 placement_class: plan.placement_class,
                 state: ServiceStateV2::Running as u8,
-                reserved0: 0,
-                reserved1: [0; 3],
-                crc32c: 0,
+                ..ServiceChannelDescV2::empty()
             }
             .seal();
             if let Err(err) = proc_ctrl.bind_channel(proc_handle, &channel) {

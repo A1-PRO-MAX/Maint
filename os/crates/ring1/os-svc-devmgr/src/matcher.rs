@@ -1,11 +1,15 @@
-//! Data-Oriented SoA declarative driver match engine (`DriverMatchTable<N>`, `#![no_std]`,
-//! `#![forbid(unsafe_code)]`, zero heap, branchless `u64` mask-match `< 60 ns` across 64 rules).
+//! Data-Oriented SoA 3-Tier Declarative Driver Match Engine (`DriverMatchTable<N>`,
+//! `#![no_std]`, `#![forbid(unsafe_code)]`, zero heap):
 //!
-//! Specificity scoring is precomputed at registration time and is strictly order-independent:
-//! `(exact_vid_did << 16) | (compat_hash_hit << 12) | (vendor_bit << 11) | (class_bits << 8) | prio`,
-//! breaking ties by lowest `rule_id`.
+//! 1. **O(1) Exact `(bus_kind, vendor_id, device_id)` LUT (`exact_lut: [ExactLutEntry; 128]`)**:
+//!    shift-XOR open-addressed hash table returning immediately when the highest-ranked matching
+//!    exact rule outranks every non-exact rule (`slot < first_non_exact_slot`).
+//! 2. **Descending `(score DESC, rule_id ASC)` Compact SoA Early-Exit**:
+//!    rules are maintained in strictly descending specificity order inside `0..len`; the very first
+//!    matching bit in ascending slot order is mathematically guaranteed to be the global optimum.
+//! 3. **Bus-Bucket Bitset Pre-Filter (`bus_masks: [u64; 8]` | `wildcard_bus_mask`)**:
+//!    only candidate rules for `dev.bus_kind` (plus bus-wildcard rules) are ever visited.
 
-use os_abi::bitset_pool::valid_mask_u64;
 use os_abi::constants::{
     RING0_DEV_FLAG_ACS_ISOLATED, RING0_MATCH_BUS, RING0_MATCH_CLASS, RING0_MATCH_COMPAT_HASH,
     RING0_MATCH_DEVICE, RING0_MATCH_PROGIF, RING0_MATCH_REQUIRE_ACS, RING0_MATCH_SUBCLASS,
@@ -13,6 +17,11 @@ use os_abi::constants::{
 };
 use os_abi::device_abi::{DeviceDescV2, DriverClassId, DriverMatchRuleV2};
 use os_abi::error::KernelErrorCode;
+
+const EXACT_LUT_LEN: usize = 128;
+const EXACT_LUT_MASK: usize = EXACT_LUT_LEN - 1;
+const NO_EXACT_SLOT: u8 = u8::MAX;
+const EXACT_REQ_MASK: u16 = RING0_MATCH_BUS | RING0_MATCH_VENDOR | RING0_MATCH_DEVICE;
 
 /// Result returned when [`DriverMatchTable::match_device`] selects the highest-specificity rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,6 +97,39 @@ const fn precompute_specificity_score(match_mask: u16, priority: u16) -> u32 {
     score
 }
 
+#[inline(always)]
+const fn exact_hash(bus_kind: u16, vid_did: u32) -> usize {
+    let x = vid_did ^ ((bus_kind as u32) << 11) ^ ((bus_kind as u32) >> 2);
+    let y = x ^ (x >> 7) ^ (x >> 15) ^ (x >> 23);
+    (y as usize) & EXACT_LUT_MASK
+}
+
+#[inline(always)]
+const fn ranks_before(a_score: u32, a_rule_id: u32, b_score: u32, b_rule_id: u32) -> bool {
+    a_score > b_score || (a_score == b_score && a_rule_id < b_rule_id)
+}
+
+/// Compact 8-byte open-addressed exact `(bus_kind, vendor_id, device_id)` LUT slot (1 KiB total).
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+struct ExactLutEntry {
+    vid_did: u32,
+    bus_kind: u16,
+    slot: u8,
+    _pad: u8,
+}
+
+impl ExactLutEntry {
+    const fn empty() -> Self {
+        Self {
+            vid_did: 0,
+            bus_kind: 0,
+            slot: NO_EXACT_SLOT,
+            _pad: 0,
+        }
+    }
+}
+
 /// Hot 32-byte L1-dense SoA rule matcher (`2` per 64 B cache line, branchless single-XOR match).
 #[repr(C, align(32))]
 #[derive(Debug, Clone, Copy, Default)]
@@ -102,15 +144,35 @@ struct HotRuleMatcher {
     _pad: [u8; 3],
 }
 
+impl HotRuleMatcher {
+    const fn empty() -> Self {
+        Self {
+            key_word: 0,
+            key_mask: 0,
+            score: 0,
+            rule_id: 0,
+            extra_val: 0,
+            extra_mask: 0,
+            compat_required: 0,
+            _pad: [0; 3],
+        }
+    }
+}
+
 const _: () = {
     assert!(core::mem::size_of::<HotRuleMatcher>() == 32);
+    assert!(core::mem::size_of::<ExactLutEntry>() == 8);
 };
 
-/// Fixed-capacity SoA declarative driver match table (`1 <= N <= 64`, 0 heap, 0 hardcoding).
+/// Fixed-capacity 3-tier SoA declarative driver match table (`1 <= N <= 64`, 0 heap, 0 hardcoding).
 #[repr(C, align(64))]
 #[derive(Debug, Clone)]
 pub struct DriverMatchTable<const N: usize = 64> {
-    live_mask: u64,
+    len: usize,
+    first_non_exact_slot: u8,
+    bus_masks: [u64; 8],
+    wildcard_bus_mask: u64,
+    exact_lut: [ExactLutEntry; EXACT_LUT_LEN],
     hot: [HotRuleMatcher; N],
     compat_hashes: [u64; N],
     rules: [DriverMatchRuleV2; N],
@@ -123,79 +185,39 @@ impl<const N: usize> Default for DriverMatchTable<N> {
 }
 
 impl<const N: usize> DriverMatchTable<N> {
-    const VALID_MASK: u64 = {
+    const CHECK_CAPACITY: () = {
         assert!(N > 0 && N <= 64);
-        valid_mask_u64(N)
     };
 
     #[must_use]
     pub const fn new() -> Self {
-        let _ = Self::VALID_MASK;
+        let () = Self::CHECK_CAPACITY;
         Self {
-            live_mask: 0,
-            hot: [const {
-                HotRuleMatcher {
-                    key_word: 0,
-                    key_mask: 0,
-                    score: 0,
-                    rule_id: 0,
-                    extra_val: 0,
-                    extra_mask: 0,
-                    compat_required: 0,
-                    _pad: [0; 3],
-                }
-            }; N],
+            len: 0,
+            first_non_exact_slot: N as u8,
+            bus_masks: [0u64; 8],
+            wildcard_bus_mask: 0,
+            exact_lut: [const { ExactLutEntry::empty() }; EXACT_LUT_LEN],
+            hot: [const { HotRuleMatcher::empty() }; N],
             compat_hashes: [0u64; N],
-            rules: [const {
-                DriverMatchRuleV2 {
-                    magic: 0,
-                    abi_version: 0,
-                    match_mask: 0,
-                    rule_id: 0,
-                    class_id: 0,
-                    bus_kind: 0,
-                    driver_image_hash_prefix: 0,
-                    compat_hash: 0,
-                    vendor_id: 0,
-                    device_id: 0,
-                    class_code: 0,
-                    subclass: 0,
-                    prog_if: 0,
-                    reserved0: 0,
-                    priority: 0,
-                    max_dma_budget_mb: 0,
-                    required_caps: 0,
-                    service_id_hint: 0,
-                    reserved1: [0; 2],
-                    crc32c: 0,
-                }
-            }; N],
+            rules: [DriverMatchRuleV2::empty(); N],
         }
     }
 
     #[inline(always)]
     #[must_use]
     pub const fn rule_count(&self) -> usize {
-        self.live_mask.count_ones() as usize
+        self.len
     }
 
-    /// Install a validated declarative `DriverMatchRuleV2` (rejects duplicate `rule_id`).
-    pub fn register_rule(&mut self, rule: DriverMatchRuleV2) -> Result<usize, KernelErrorCode> {
-        rule.validate()?;
-        let mut scan = self.live_mask;
-        while scan != 0 {
-            let idx = scan.trailing_zeros() as usize;
-            scan &= scan - 1;
-            if self.hot[idx].rule_id == rule.rule_id {
-                return Err(KernelErrorCode::ProviderConflict);
-            }
-        }
-        let free = (!self.live_mask) & Self::VALID_MASK;
-        if free == 0 {
-            return Err(KernelErrorCode::QuotaExceeded);
-        }
-        let slot = free.trailing_zeros() as usize;
-        self.live_mask |= 1u64 << slot;
+    /// Borrow all active rules in strictly descending `(specificity_score DESC, rule_id ASC)` order.
+    #[inline(always)]
+    #[must_use]
+    pub fn rules_slice(&self) -> &[DriverMatchRuleV2] {
+        &self.rules[..self.len]
+    }
+
+    fn build_hot_entry(rule: &DriverMatchRuleV2) -> HotRuleMatcher {
         let key_mask = pack_match_mask(rule.match_mask);
         let key_word = pack_match_word(
             rule.bus_kind,
@@ -214,7 +236,7 @@ impl<const N: usize> DriverMatchTable<N> {
             extra_mask |= 0x0100;
             extra_val |= 0x0100;
         }
-        self.hot[slot] = HotRuleMatcher {
+        HotRuleMatcher {
             key_word,
             key_mask,
             score: precompute_specificity_score(rule.match_mask, rule.priority),
@@ -223,31 +245,140 @@ impl<const N: usize> DriverMatchTable<N> {
             extra_mask,
             compat_required: u8::from((rule.match_mask & RING0_MATCH_COMPAT_HASH) != 0),
             _pad: [0; 3],
-        };
-        self.compat_hashes[slot] = rule.compat_hash;
-        self.rules[slot] = rule;
-        Ok(slot)
-    }
-
-    /// Unregister an existing rule by `rule_id`.
-    pub fn unregister_rule(&mut self, rule_id: u32) -> Result<(), KernelErrorCode> {
-        let mut scan = self.live_mask;
-        while scan != 0 {
-            let idx = scan.trailing_zeros() as usize;
-            scan &= scan - 1;
-            if self.hot[idx].rule_id == rule_id {
-                self.live_mask &= !(1u64 << idx);
-                self.hot[idx].rule_id = 0;
-                return Ok(());
-            }
         }
-        Err(KernelErrorCode::ResourceNotFound)
     }
 
-    /// Branchless masked-XOR scan across all active rules, selecting the unique best match.
+    fn rebuild_indices(&mut self) {
+        self.bus_masks = [0u64; 8];
+        self.wildcard_bus_mask = 0;
+        self.exact_lut = [const { ExactLutEntry::empty() }; EXACT_LUT_LEN];
+        self.first_non_exact_slot = N as u8;
+
+        let mut idx = 0usize;
+        while idx < self.len {
+            let rule = &self.rules[idx];
+            let bit = 1u64 << idx;
+            if (rule.match_mask & RING0_MATCH_BUS) != 0 {
+                self.bus_masks[usize::from(rule.bus_kind & 7)] |= bit;
+            } else {
+                self.wildcard_bus_mask |= bit;
+            }
+            if (rule.match_mask & EXACT_REQ_MASK) == EXACT_REQ_MASK {
+                let vid_did = (u32::from(rule.vendor_id) << 16) | u32::from(rule.device_id);
+                let mut pos = exact_hash(rule.bus_kind, vid_did);
+                let mut probes = 0usize;
+                while probes <= self.len {
+                    let cur = self.exact_lut[pos];
+                    if cur.slot == NO_EXACT_SLOT {
+                        self.exact_lut[pos] = ExactLutEntry {
+                            vid_did,
+                            bus_kind: rule.bus_kind,
+                            slot: idx as u8,
+                            _pad: 0,
+                        };
+                        break;
+                    }
+                    if cur.bus_kind == rule.bus_kind && cur.vid_did == vid_did {
+                        // Earlier slot already holds higher (score DESC, rule_id ASC) exact rule.
+                        break;
+                    }
+                    pos = (pos + 1) & EXACT_LUT_MASK;
+                    probes += 1;
+                }
+            } else if usize::from(self.first_non_exact_slot) == N {
+                self.first_non_exact_slot = idx as u8;
+            }
+            idx += 1;
+        }
+    }
+
+    /// Install a validated declarative `DriverMatchRuleV2` in descending `(score, -rule_id)` order.
+    pub fn register_rule(&mut self, rule: DriverMatchRuleV2) -> Result<usize, KernelErrorCode> {
+        rule.validate()?;
+        let mut i = 0usize;
+        while i < self.len {
+            if self.hot[i].rule_id == rule.rule_id {
+                return Err(KernelErrorCode::ProviderConflict);
+            }
+            i += 1;
+        }
+        if self.len >= N {
+            return Err(KernelErrorCode::QuotaExceeded);
+        }
+        let hot_entry = Self::build_hot_entry(&rule);
+        let mut insert_at = self.len;
+        let mut scan = 0usize;
+        while scan < self.len {
+            if ranks_before(
+                hot_entry.score,
+                hot_entry.rule_id,
+                self.hot[scan].score,
+                self.hot[scan].rule_id,
+            ) {
+                insert_at = scan;
+                break;
+            }
+            scan += 1;
+        }
+        let mut shift = self.len;
+        while shift > insert_at {
+            self.hot[shift] = self.hot[shift - 1];
+            self.compat_hashes[shift] = self.compat_hashes[shift - 1];
+            self.rules[shift] = self.rules[shift - 1];
+            shift -= 1;
+        }
+        self.hot[insert_at] = hot_entry;
+        self.compat_hashes[insert_at] = rule.compat_hash;
+        self.rules[insert_at] = rule;
+        self.len += 1;
+        self.rebuild_indices();
+        Ok(insert_at)
+    }
+
+    /// Unregister an existing rule by `rule_id`, keeping the descending index compact.
+    pub fn unregister_rule(&mut self, rule_id: u32) -> Result<(), KernelErrorCode> {
+        let mut found = N;
+        let mut i = 0usize;
+        while i < self.len {
+            if self.hot[i].rule_id == rule_id {
+                found = i;
+                break;
+            }
+            i += 1;
+        }
+        if found >= self.len {
+            return Err(KernelErrorCode::ResourceNotFound);
+        }
+        let mut shift = found;
+        while shift + 1 < self.len {
+            self.hot[shift] = self.hot[shift + 1];
+            self.compat_hashes[shift] = self.compat_hashes[shift + 1];
+            self.rules[shift] = self.rules[shift + 1];
+            shift += 1;
+        }
+        self.len -= 1;
+        self.hot[self.len] = HotRuleMatcher::empty();
+        self.compat_hashes[self.len] = 0;
+        self.rules[self.len] = DriverMatchRuleV2::empty();
+        self.rebuild_indices();
+        Ok(())
+    }
+
+    #[inline(always)]
+    fn matches_slot(&self, idx: usize, dev_word: u64, dev_extra: u16, compat_hash: u64) -> bool {
+        let h = &self.hot[idx];
+        ((dev_word & h.key_mask) ^ h.key_word) == 0
+            && ((dev_extra & h.extra_mask) ^ h.extra_val) == 0
+            && (h.compat_required == 0 || self.compat_hashes[idx] == compat_hash)
+    }
+
+    /// 3-tier match: O(1) exact `(bus, vid, did)` LUT -> bus-bucket bitset descending early-exit.
     #[inline]
     #[must_use]
     pub fn match_device(&self, dev: &DeviceDescV2) -> Option<MatchedRule> {
+        if self.len == 0 {
+            return None;
+        }
         let dev_word = pack_match_word(
             dev.bus_kind,
             dev.vendor_id,
@@ -262,53 +393,56 @@ impl<const N: usize> DriverMatchTable<N> {
                 0
             };
 
-        let mut best_idx = usize::MAX;
-        let mut best_score = 0u32;
-        let mut best_rule_id = u32::MAX;
+        // Tier 1: O(1) exact (bus_kind, vendor_id, device_id) probe when guaranteed globally optimal.
+        let vid_did = (u32::from(dev.vendor_id) << 16) | u32::from(dev.device_id);
+        let mut pos = exact_hash(dev.bus_kind, vid_did);
+        let mut probes = 0usize;
+        while probes <= self.len {
+            let cur = self.exact_lut[pos];
+            if cur.slot == NO_EXACT_SLOT {
+                break;
+            }
+            if cur.bus_kind == dev.bus_kind && cur.vid_did == vid_did {
+                let slot = usize::from(cur.slot);
+                if slot < usize::from(self.first_non_exact_slot)
+                    && self.matches_slot(slot, dev_word, dev_extra, dev.compat_hash)
+                {
+                    return Some(MatchedRule {
+                        rule: self.rules[slot],
+                        specificity_score: self.hot[slot].score,
+                    });
+                }
+                break;
+            }
+            pos = (pos + 1) & EXACT_LUT_MASK;
+            probes += 1;
+        }
 
-        let mut scan = self.live_mask;
+        // Tier 2 + 3: Bus-bucket pre-filtered descending early-exit (first hit is global optimum).
+        let mut scan = self.bus_masks[usize::from(dev.bus_kind & 7)] | self.wildcard_bus_mask;
         while scan != 0 {
             let idx = scan.trailing_zeros() as usize;
             scan &= scan - 1;
-            let h = &self.hot[idx];
-            if h.score < best_score || (h.score == best_score && h.rule_id >= best_rule_id) {
-                continue;
+            if self.matches_slot(idx, dev_word, dev_extra, dev.compat_hash) {
+                return Some(MatchedRule {
+                    rule: self.rules[idx],
+                    specificity_score: self.hot[idx].score,
+                });
             }
-            if ((dev_word & h.key_mask) ^ h.key_word) != 0 {
-                continue;
-            }
-            if ((dev_extra & h.extra_mask) ^ h.extra_val) != 0 {
-                continue;
-            }
-            if h.compat_required != 0 && self.compat_hashes[idx] != dev.compat_hash {
-                continue;
-            }
-            best_idx = idx;
-            best_score = h.score;
-            best_rule_id = h.rule_id;
         }
-
-        if best_idx < N {
-            Some(MatchedRule {
-                rule: self.rules[best_idx],
-                specificity_score: best_score,
-            })
-        } else {
-            None
-        }
+        None
     }
 
     /// Count active rules targeting a given open `DriverClassId`.
     #[must_use]
     pub fn count_rules_for_class(&self, class_id: DriverClassId) -> usize {
         let mut count = 0usize;
-        let mut scan = self.live_mask;
-        while scan != 0 {
-            let idx = scan.trailing_zeros() as usize;
-            scan &= scan - 1;
+        let mut idx = 0usize;
+        while idx < self.len {
             if self.rules[idx].class_id == class_id.0 {
                 count += 1;
             }
+            idx += 1;
         }
         count
     }

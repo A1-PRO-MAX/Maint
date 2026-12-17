@@ -67,7 +67,7 @@ impl DevMgrLoop {
             let delta = prober.probe_bus(*bus)?;
             for &uid in &delta.added_uids[..delta.added_count] {
                 if let Some(desc) = prober.get(uid).copied()
-                    && orch.on_discovered(desc).is_ok()
+                    && orch.on_discovered_verified(desc).is_ok()
                 {
                     rep.discovered += 1;
                 }
