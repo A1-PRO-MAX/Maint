@@ -11,6 +11,7 @@
 pub mod addressing;
 pub mod arch_port;
 pub mod audit;
+pub mod batch_ipc;
 pub mod boot;
 pub mod boot_handoff;
 pub mod boot_info;
@@ -28,12 +29,14 @@ pub mod fast_ipc;
 pub mod ipc;
 pub mod lease;
 pub mod lockfree;
+pub mod mpsc_ring;
 pub mod native_bus;
 pub mod nvme;
 pub mod page_grant;
 pub mod policy;
 pub mod policy_desc;
 pub mod rescue_port;
+pub mod shared_epoch;
 pub mod shm_ring;
 pub mod shm_slot;
 pub mod shm_spsc;
@@ -45,6 +48,11 @@ pub use arch_port::{
     ArchPort, ArchStub, AsidPoolId, FrameId, IommuDomainId, MonotonicClockKind, PagePerms, VSpaceId,
 };
 pub use audit::{MacAuditEntry, fast_summary16, siphash24_128};
+pub use batch_ipc::{
+    BatchCqeV2, BatchSqeV2, FIXED_BUF_FLAG_ALL, FIXED_BUF_FLAG_PINNED, FIXED_BUF_FLAG_READ,
+    FIXED_BUF_FLAG_WRITE, FixedBufDescV2, RING0_BATCH_SQE_FLAG_ALL, RING0_BATCH_SQE_FLAG_FIXED_BUF,
+    RING0_BATCH_SQE_FLAG_MUTATING, RING0_BATCH_SQE_FLAG_WRITE_BUF, RING0_MAX_BATCH_OPS,
+};
 pub use boot::{BootCNodeDescV2, BootRingTableV2, MemoryMapEntryV2};
 pub use boot_handoff::{
     BOOT_NULL_PAGE_BYTES, ELF_PF_R, ELF_PF_W, ELF_PF_X, ElfSegmentDesc,
@@ -71,6 +79,7 @@ pub use ipc::{
 };
 pub use lease::{CallScopedLeaseV2, LEASE_FLAG_ALL, LEASE_FLAG_READ, LEASE_FLAG_WRITE};
 pub use lockfree::{AtomicBitPool64, SeqLockWords};
+pub use mpsc_ring::{MPSC_MAX_CAPACITY, MpscBatchRingV2, MpscEnqueueOutcome};
 pub use native_bus::{
     ApprovalAuthority, FrontendKind, LocalHandle, NativeCapRef, NativeOpKind, NativeOperationSpec,
     NativePrincipalRole, NativeReplyV2, NativeRequestV2, ObjectId, ObjectVersion, OperationPhase,
@@ -86,6 +95,7 @@ pub use rescue_port::{
     RESCUE_FRAME_HEADER_BYTES, RESCUE_FRAME_TRAILER_BYTES, RESCUE_MAX_FRAME_BYTES,
     RESCUE_MAX_PAYLOAD_BYTES, RescueFrameV2, RescueOpcode, RescueTransportPort,
 };
+pub use shared_epoch::SharedEpochTracker;
 pub use shm_ring::{
     LocalSpscConsumer, LocalSpscProducer, ShmFrameSlotHeaderV2, ShmRingHeaderV2, shm_payload_crc32c,
 };
