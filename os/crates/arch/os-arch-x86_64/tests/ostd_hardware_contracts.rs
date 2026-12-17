@@ -457,3 +457,120 @@ fn gpu_pasid_fast_hw_and_simd_bit_equivalence_contracts() {
         assert_eq!(out[i], os_abi::crypto::sha256(&msg));
     }
 }
+
+#[test]
+fn jitter_free_remote_inbox_hysteresis_and_prezero_pool_contracts() {
+    use std::sync::Arc;
+    use std::thread;
+
+    use os_arch_x86_64::mm::{
+        BuddyFrameAllocator, HysteresisFrameMagazine, MAX_BG_SCRUB_PER_QUANTUM, PreZeroedFramePool,
+        RemoteFreeInbox,
+    };
+
+    // 1. 4-producer lock-free cross-CPU RemoteFreeInbox stress (512 unique frames, 0 loss).
+    let inbox = Arc::new(RemoteFreeInbox::<64>::new());
+    let mut handles = Vec::new();
+    for producer in 0u64..4 {
+        let tx = Arc::clone(&inbox);
+        handles.push(thread::spawn(move || {
+            for i in 0u64..128 {
+                let phys = 0x20_0000 + (producer * 128 + i) * 4096;
+                while tx.push_remote_free(FrameId(phys)).is_err() {
+                    thread::yield_now();
+                }
+            }
+        }));
+    }
+    let mut received = 0usize;
+    let mut seen = [false; 512];
+    while received < 512 {
+        if let Some(f) = inbox.pop_local() {
+            let idx = ((f.0 - 0x20_0000) / 4096) as usize;
+            assert!(!seen[idx], "duplicate frame received from RemoteFreeInbox");
+            seen[idx] = true;
+            received += 1;
+        } else {
+            thread::yield_now();
+        }
+    }
+    for h in handles {
+        assert!(h.join().is_ok());
+    }
+    assert!(seen.iter().all(|&s| s));
+
+    // 2. HysteresisFrameMagazine prefers RemoteFreeInbox over Buddy & avoids boundary oscillation.
+    let Ok(mut buddy) = BuddyFrameAllocator::new_zone(0x40_0000, 512) else {
+        std::process::exit(101);
+    };
+    let local_inbox: RemoteFreeInbox<64> = RemoteFreeInbox::new();
+    for _ in 0..16 {
+        let Ok(f) = buddy.alloc_order(0) else {
+            std::process::exit(101);
+        };
+        assert_eq!(local_inbox.push_remote_free(f), Ok(()));
+    }
+    let buddy_free_before = buddy.free_pages();
+    let mut hmag: HysteresisFrameMagazine<32> = HysteresisFrameMagazine::new();
+    let Ok(first) = hmag.alloc_4k(Some(&local_inbox), &mut buddy) else {
+        std::process::exit(101);
+    };
+    assert_eq!(buddy.free_pages(), buddy_free_before); // refilled 100% from RemoteFreeInbox!
+    assert_eq!(hmag.stats().1, 16); // 16 remote reclaims, 0 buddy refills!
+    // Oscillating alloc/free 50 times around MID_TARGET triggers ZERO buddy refills or drains!
+    let mut cur = first;
+    for _ in 0..50 {
+        assert_eq!(hmag.free_4k(cur, &mut buddy), Ok(()));
+        let Ok(next) = hmag.alloc_4k(Some(&local_inbox), &mut buddy) else {
+            std::process::exit(101);
+        };
+        cur = next;
+    }
+    assert_eq!(hmag.stats().2, 0); // 0 buddy refills
+    assert_eq!(hmag.stats().3, 0); // 0 buddy drains
+    assert_eq!(hmag.free_4k(cur, &mut buddy), Ok(()));
+    assert!(hmag.drain_all(&mut buddy).is_ok());
+    assert_eq!(buddy.free_pages(), 512);
+
+    // 3. PreZeroedFramePool O(1) clean hits + bounded <= 4-page background scrub + conservation.
+    let mut zpool: PreZeroedFramePool<64> = PreZeroedFramePool::new();
+    let mut zero_calls = 0usize;
+    let Ok(seeded) = zpool.seed_from_buddy(12, &mut buddy, |_| {
+        zero_calls += 1;
+        Ok(())
+    }) else {
+        std::process::exit(101);
+    };
+    assert_eq!(seeded, 12);
+    assert_eq!(zero_calls, 12);
+
+    // All 12 allocations hit clean stack with ZERO synchronous zeroing jitter!
+    let mut taken = [FrameId(0); 12];
+    for slot in &mut taken {
+        let Ok((f, prezeroed)) = zpool.alloc_clean_4k(&mut buddy, |_| {
+            zero_calls += 1;
+            Ok(())
+        }) else {
+            std::process::exit(101);
+        };
+        assert!(prezeroed);
+        *slot = f;
+    }
+    assert_eq!(zero_calls, 12);
+    for f in taken {
+        assert_eq!(zpool.free_dirty_4k(f, &mut buddy), Ok(()));
+    }
+    assert_eq!(zpool.dirty_count(), 12);
+    // Asking to scrub 10 pages is strictly capped at MAX_BG_SCRUB_PER_QUANTUM (4).
+    let Ok(scrubbed) = zpool.scrub_bounded_step(10, |_| {
+        zero_calls += 1;
+        Ok(())
+    }) else {
+        std::process::exit(101);
+    };
+    assert_eq!(scrubbed, MAX_BG_SCRUB_PER_QUANTUM);
+    assert_eq!(zpool.clean_count(), 4);
+    assert_eq!(zpool.dirty_count(), 8);
+    assert!(zpool.drain_all(&mut buddy).is_ok());
+    assert_eq!(buddy.free_pages(), 512);
+}

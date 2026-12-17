@@ -15,6 +15,7 @@ pub mod endpoint_ctx;
 pub mod governance;
 pub mod ipc;
 pub mod manifest;
+pub mod mm;
 pub mod namespace;
 pub mod objects;
 pub mod preauth;
