@@ -74,7 +74,6 @@
       - any-glob-to-any-file:
           - "crates/engine/maint-observe/src/telemetry_digest/**"
           - "crates/engine/maint-bus/src/**"
-          - "crates/platform/maint-win32/src/telemetry_bus.rs"
 
 "domain: logging":
   - changed-files:

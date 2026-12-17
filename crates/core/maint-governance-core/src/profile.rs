@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 
 use crate::pdp::{
     BlastRadiusBudget, ExposureTier, GovernanceErrorCode, KernelPolicyDenial, KernelPolicyPort,
-    MAX_DELEGATION_DEPTH, PrincipalKind,
+    MAX_DELEGATION_DEPTH, PrincipalKind, uri_within_prefix,
 };
 
 /// Built-in verified Governance Kernel security profiles for 1-round-trip AI Agent selection.
@@ -713,23 +713,6 @@ fn downgrade_violation(pointer: &str, message: String) -> GovernanceCompileViola
     }
 }
 
-fn prefix_covers(parent: &str, child: &str) -> bool {
-    if parent.is_empty() || child.is_empty() {
-        return false;
-    }
-    if parent == child {
-        return true;
-    }
-    let Some(rest) = child.strip_prefix(parent) else {
-        return false;
-    };
-    if parent.ends_with('/') || parent.ends_with(':') {
-        !rest.is_empty()
-    } else {
-        rest.starts_with('/')
-    }
-}
-
 /// Pure anti-downgrade partial-order check: `candidate` must never relax any
 /// security-relevant field of `active` (Zero-PTY, ledger, TTL, delegation depth,
 /// protected/mutation URI sets, principal ceilings, writable namespace bindings).
@@ -765,7 +748,7 @@ pub fn check_anti_downgrade(
         if !candidate
             .protected_uri_prefixes
             .iter()
-            .any(|c| prefix_covers(c, active_prefix))
+            .any(|c| uri_within_prefix(c, active_prefix))
         {
             violations.push(downgrade_violation(
                 "/protectedUriPrefixes",
@@ -778,7 +761,7 @@ pub fn check_anti_downgrade(
             .profile
             .allowed_mutation_uri_prefixes
             .iter()
-            .any(|a| prefix_covers(a, candidate_prefix))
+            .any(|a| uri_within_prefix(a, candidate_prefix))
         {
             violations.push(downgrade_violation(
                 "/allowedMutationUriPrefixes",
@@ -847,7 +830,7 @@ pub fn check_anti_downgrade(
             .any(|active_binding| {
                 !active_binding.read_only
                     && active_binding.provider_domain == candidate_binding.provider_domain
-                    && prefix_covers(
+                    && uri_within_prefix(
                         &active_binding.mount_prefix,
                         &candidate_binding.mount_prefix,
                     )

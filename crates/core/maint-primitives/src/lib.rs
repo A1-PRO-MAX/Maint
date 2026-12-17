@@ -21,6 +21,7 @@ pub mod eytzinger;
 pub mod fuse_filter;
 pub mod german_str;
 pub mod governance_port;
+pub mod hash_util;
 pub mod limits;
 pub mod radix_rules;
 pub mod ring_cursor;
@@ -44,6 +45,10 @@ pub use german_str::{GERMAN_STR_INLINE_MAX, GermanString16, GermanStringArena};
 pub use governance_port::GovernancePolicyDenial;
 #[cfg(feature = "std")]
 pub use governance_port::GovernancePolicyPort;
+pub use hash_util::{
+    FNV1A_OFFSET_BASIS, FNV1A_PRIME, ct_eq_bytes, fnv1a64_bytes, fnv1a64_str, fnv1a64_update,
+    hex_nibble,
+};
 pub use radix_rules::{CidrPrefix, CidrRadixSet, DomainSuffixTrie, PortRangeSet};
 pub use ring_cursor::{SpscCursorModel, SpscRingCursor};
 pub use stats::{

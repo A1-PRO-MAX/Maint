@@ -696,6 +696,7 @@ where
                     && m.permissions().readonly()
                 {
                     let mut perms = m.permissions();
+                    // ALLOW_REASON: Windows archives may carry read-only file attributes on source files that must be cleared before unlinking.
                     #[allow(clippy::permissions_set_readonly_false)]
                     perms.set_readonly(false);
                     let _ = fs::set_permissions(p, perms);

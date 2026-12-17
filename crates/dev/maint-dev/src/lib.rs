@@ -18,6 +18,7 @@ pub mod hotspot;
 pub mod release;
 pub mod release_report;
 pub mod review;
+pub mod review_antigaming;
 pub mod sarif;
 pub mod version_bump;
 pub mod zip_bundle;

@@ -60,6 +60,7 @@ pub struct ReviewReport {
     pub added_allows: usize,
     pub security_boundary_hit: bool,
     pub ssot_touched: bool,
+    pub gate_touched: bool,
     pub compat_violations: usize,
     pub baseline_violations: usize,
     pub ast_ok: bool,
@@ -341,6 +342,13 @@ pub fn run_review(opts: &ReviewOpts) -> anyhow::Result<ReviewReport> {
         .output()?;
     let diff_text = String::from_utf8_lossy(&diff_out.stdout);
     let (added_unsafe, added_allows, mut findings) = scan_unified_diff_text(&diff_text);
+    let (gate_touched_diff, antigaming_findings) =
+        crate::review_antigaming::scan_antigaming_diff(&diff_text);
+    findings.extend(antigaming_findings);
+    let gate_touched = gate_touched_diff
+        || touched_files
+            .iter()
+            .any(|f| crate::review_antigaming::is_gate_path(f));
 
     let security_boundary_hit = touched_files.iter().any(|f| {
         f.starts_with("crates/platform/maint-win32/")
@@ -369,6 +377,9 @@ pub fn run_review(opts: &ReviewOpts) -> anyhow::Result<ReviewReport> {
     }
     if security_boundary_hit {
         notes.push("Security / Win32 / UAC boundary touched: inspect unsafe invariants and privilege separation.".to_owned());
+    }
+    if gate_touched {
+        notes.push("Verification gate / formal-proof path touched (`gate-touched`): verify anti-gaming & trusted base overlay gates.".to_owned());
     }
     if benches_touched {
         notes.push("`benches/` touched: SLA thresholds must never be relaxed.".to_owned());
@@ -527,6 +538,7 @@ pub fn run_review(opts: &ReviewOpts) -> anyhow::Result<ReviewReport> {
         added_allows,
         security_boundary_hit,
         ssot_touched,
+        gate_touched,
         compat_violations,
         baseline_violations,
         ast_ok,
@@ -635,6 +647,7 @@ pub fn render_review_markdown(rep: &ReviewReport) -> String {
         rep.compat_violations,
         rep.ast_ok
     );
+    let _ = writeln!(out, "- Gate Touched: `{}`", rep.gate_touched);
     if let Some(cov) = rep.coverage_lines_pct {
         let _ = writeln!(out, "- LLVM Line Coverage: **{cov:.2}%**");
     }
@@ -731,6 +744,7 @@ index 1111111..2222222 100644\n\
             added_allows: 1,
             security_boundary_hit: true,
             ssot_touched: true,
+            gate_touched: false,
             compat_violations: 0,
             baseline_violations: 0,
             ast_ok: true,

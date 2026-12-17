@@ -1,5 +1,5 @@
-//! Runtime-dispatched hardware Castagnoli CRC32C accelerator (`x86_64` SSE4.2 `_mm_crc32_u64`
-//! with 3-way ILP unrolling, plus scalar Slicing-by-8 fallback respecting [`crate::simd_utf16::SimdDispatchMode`]).
+//! Runtime-dispatched hardware Castagnoli CRC32C accelerator (`x86_64` SSE4.2 `_mm_crc32_u64`,
+//! plus single-table 256-entry scalar fallback respecting [`crate::simd_utf16::SimdDispatchMode`]).
 //!
 //! Strictly isolated inside `maint-win32` so all portable/bare-metal core crates remain 100% `#![forbid(unsafe_code)]`.
 

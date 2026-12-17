@@ -480,13 +480,6 @@ pub struct WatchTreeSnapshot {
     pub json_files: Vec<PathBuf>,
 }
 
-fn fnv1a_update(h: &mut u64, bytes: &[u8]) {
-    for &b in bytes {
-        *h ^= u64::from(b);
-        *h = h.wrapping_mul(1_099_511_628_211);
-    }
-}
-
 /// Snapshot tracked files under `cfg.watch_paths` while skipping ignored build/cache directories.
 #[must_use]
 pub fn snapshot_watch_tree(cfg: &CompanionWatchReloadCfg) -> WatchTreeSnapshot {
@@ -578,12 +571,12 @@ pub fn snapshot_watch_tree(cfg: &CompanionWatchReloadCfg) -> WatchTreeSnapshot {
     entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     entries.dedup_by(|a, b| a.0 == b.0);
     let total_files = entries.len();
-    let mut hash: u64 = 14_695_981_039_346_656_037;
+    let mut hash: u64 = maint_primitives::FNV1A_OFFSET_BASIS;
     let mut json_files = Vec::new();
     for (path_s, len, mt, pb) in entries {
-        fnv1a_update(&mut hash, path_s.as_bytes());
-        fnv1a_update(&mut hash, &len.to_le_bytes());
-        fnv1a_update(&mut hash, &mt.to_le_bytes());
+        hash = maint_primitives::fnv1a64_update(hash, path_s.as_bytes());
+        hash = maint_primitives::fnv1a64_update(hash, &len.to_le_bytes());
+        hash = maint_primitives::fnv1a64_update(hash, &mt.to_le_bytes());
         if pb
             .extension()
             .and_then(|s| s.to_str())

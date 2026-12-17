@@ -32,14 +32,9 @@ pub struct PathPrefixTrie {
     last_env_ok_ms: Arc<AtomicU64>,
 }
 
-fn fnv1a_extend(mut hash: u64, bytes: &[u8]) -> u64 {
-    const FNV_PRIME: u64 = 1_099_511_628_211;
-    for &b in bytes {
-        hash ^= u64::from(b);
-        hash = hash.wrapping_mul(FNV_PRIME);
-    }
-    hash ^= 0xff;
-    hash.wrapping_mul(FNV_PRIME)
+fn fnv1a_extend(hash: u64, bytes: &[u8]) -> u64 {
+    let h = crate::fnv1a64_update(hash, bytes);
+    crate::fnv1a64_update(h, &[0xff])
 }
 
 fn extract_env_keys(raw_prefixes: &[String]) -> Vec<String> {
@@ -73,7 +68,7 @@ pub(crate) fn compute_prefixes_fingerprint(
     raw_prefixes: &[String],
     watched_env_keys: &[String],
 ) -> u64 {
-    let mut h = 14_695_981_039_346_656_037_u64;
+    let mut h = maint_primitives::FNV1A_OFFSET_BASIS;
     for p in raw_prefixes {
         h = fnv1a_extend(h, p.as_bytes());
     }

@@ -323,7 +323,7 @@ pub fn encode_f32_gorilla(values: &[f32]) -> Vec<u8> {
     if values.is_empty() {
         return Vec::new();
     }
-    let mut w = BitWriter::with_capacity(values.len() + 8);
+    let mut w = BitWriter::with_capacity(values.len().saturating_mul(5) + 8);
     let mut prev = values[0].to_bits();
     w.write_bits(u64::from(prev), 32);
     let mut prev_leading = u8::MAX;

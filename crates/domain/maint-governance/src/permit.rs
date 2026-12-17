@@ -363,7 +363,8 @@ impl GovernancePermit {
             )));
         }
         if let Some(ref bound_hash) = self.args_sha256
-            && expected_args_sha256 != Some(bound_hash.as_str())
+            && !expected_args_sha256
+                .is_some_and(|exp| maint_core::ct_eq_bytes(exp.as_bytes(), bound_hash.as_bytes()))
         {
             return Err(MaintError::InvalidConfig(format!(
                 "governance permit `{}` TOCTOU args_sha256 mismatch",

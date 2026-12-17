@@ -142,6 +142,7 @@ pub struct TraceContext {
 }
 
 thread_local! {
+    // ALLOW_REASON: RefCell thread_local initializer workaround required on MSRV 1.89 clippy lint.
     #[allow(clippy::missing_const_for_thread_local)]
     static TRACE_STACK: RefCell<Vec<TraceContext>> = const { RefCell::new(Vec::new()) };
 }

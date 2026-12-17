@@ -2715,4 +2715,57 @@ mod wsl_clean {
         assert!((rep.total_freed_mb - 10.0).abs() < 0.01);
         assert_eq!(rep.actions[1].status, "DRYRUN");
     }
+
+    #[test]
+    fn build_wsl_clean_script_includes_b5_formal_cache_and_protects_toolchains() {
+        let cfg = maint_core::config::WslCleanCfg {
+            rules: vec![
+                maint_core::config::WslCleanRuleSpec {
+                    id: "B5_QEMU_STAGE".to_owned(),
+                    kind: "delete_glob".to_owned(),
+                    rel_path: ".cache/qemu-stage0".to_owned(),
+                    keep_count: 0,
+                    max_age_days: 7,
+                    enabled: true,
+                },
+                maint_core::config::WslCleanRuleSpec {
+                    id: "BAD_TRAVERSAL".to_owned(),
+                    kind: "delete_glob".to_owned(),
+                    rel_path: "../.ssh".to_owned(),
+                    keep_count: 0,
+                    max_age_days: 0,
+                    enabled: true,
+                },
+                maint_core::config::WslCleanRuleSpec {
+                    id: "PROTECTED_KANI".to_owned(),
+                    kind: "delete_glob".to_owned(),
+                    rel_path: ".kani/kani-0.68.0".to_owned(),
+                    keep_count: 0,
+                    max_age_days: 0,
+                    enabled: true,
+                },
+            ],
+            ..Default::default()
+        };
+        let gov = maint_core::config::WslGovCfg::default();
+        let script = build_wsl_clean_script(&cfg, &gov, true);
+        assert!(script.contains("# B5 WSL Rust / Formal / QEMU toolchain ephemeral build caches"));
+        assert!(script.contains("$HOME/.cargo-target-wsl"));
+        assert!(script.contains("$HOME/.cache/formal-kani-target"));
+        assert!(script.contains("$HOME/.cache/qemu-stage0"));
+        assert!(script.contains("$HOME/.cache/sccache"));
+        assert!(script.contains("B5_QEMU_STAGE"));
+        assert!(!script.contains("BAD_TRAVERSAL"));
+        assert!(!script.contains("PROTECTED_KANI"));
+        assert!(!script.contains("rm -rf \"$HOME/.rustup\""));
+        assert!(!script.contains("rm -rf \"$HOME/.kani\""));
+
+        let parsed = parse_wsl_clean_stdout(
+            "Ubuntu",
+            "ACT|B5|/home/u/.cargo-target-wsl|52428800|CLEANED|wsl cargo/formal build cache pruned\n",
+        );
+        assert_eq!(parsed.actions.len(), 1);
+        assert_eq!(parsed.actions[0].id, "B5");
+        assert!((parsed.total_freed_mb - 50.0).abs() < 0.01);
+    }
 }

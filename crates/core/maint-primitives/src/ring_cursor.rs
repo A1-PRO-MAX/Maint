@@ -6,10 +6,7 @@
 
 use core::sync::atomic::{AtomicUsize, Ordering};
 
-/// Cache-line padded wrapper preventing false sharing between producer/consumer cursors.
-#[repr(align(64))]
-#[derive(Debug)]
-struct CachePadded<T>(T);
+use crate::cache_padded::CachePadded;
 
 /// Pure value-state model of a power-of-two SPSC ring cursor for symbolic proof & simulation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,8 +91,8 @@ impl<const CAP: usize> SpscRingCursor<CAP> {
     pub const fn new() -> Self {
         let () = Self::ASSERT_POW2;
         Self {
-            head: CachePadded(AtomicUsize::new(0)),
-            tail: CachePadded(AtomicUsize::new(0)),
+            head: CachePadded::new(AtomicUsize::new(0)),
+            tail: CachePadded::new(AtomicUsize::new(0)),
         }
     }
 
@@ -104,8 +101,8 @@ impl<const CAP: usize> SpscRingCursor<CAP> {
     pub const fn from_raw(head: usize, tail: usize) -> Self {
         let () = Self::ASSERT_POW2;
         Self {
-            head: CachePadded(AtomicUsize::new(head)),
-            tail: CachePadded(AtomicUsize::new(tail)),
+            head: CachePadded::new(AtomicUsize::new(head)),
+            tail: CachePadded::new(AtomicUsize::new(tail)),
         }
     }
 
@@ -123,8 +120,8 @@ impl<const CAP: usize> SpscRingCursor<CAP> {
     #[inline]
     #[must_use]
     pub fn len(&self) -> usize {
-        let t = self.tail.0.load(Ordering::Acquire);
-        let h = self.head.0.load(Ordering::Acquire);
+        let t = self.tail.load(Ordering::Acquire);
+        let h = self.head.load(Ordering::Acquire);
         let diff = h.wrapping_sub(t);
         if diff > CAP { CAP } else { diff }
     }
@@ -139,8 +136,8 @@ impl<const CAP: usize> SpscRingCursor<CAP> {
     #[inline]
     #[must_use]
     pub fn try_reserve_push(&self) -> Option<(usize, usize)> {
-        let h = self.head.0.load(Ordering::Relaxed);
-        let t = self.tail.0.load(Ordering::Acquire);
+        let h = self.head.load(Ordering::Relaxed);
+        let t = self.tail.load(Ordering::Acquire);
         if h.wrapping_sub(t) >= CAP {
             return None;
         }
@@ -151,7 +148,6 @@ impl<const CAP: usize> SpscRingCursor<CAP> {
     #[inline]
     pub fn commit_push(&self, reserved_head: usize) {
         self.head
-            .0
             .store(reserved_head.wrapping_add(1), Ordering::Release);
     }
 
@@ -160,9 +156,9 @@ impl<const CAP: usize> SpscRingCursor<CAP> {
     #[inline]
     #[must_use]
     pub fn try_reserve_push_cached(&self, cached_tail: &mut usize) -> Option<(usize, usize)> {
-        let h = self.head.0.load(Ordering::Relaxed);
+        let h = self.head.load(Ordering::Relaxed);
         if h.wrapping_sub(*cached_tail) >= CAP {
-            let fresh_tail = self.tail.0.load(Ordering::Acquire);
+            let fresh_tail = self.tail.load(Ordering::Acquire);
             *cached_tail = fresh_tail;
             if h.wrapping_sub(fresh_tail) >= CAP {
                 return None;
@@ -183,10 +179,10 @@ impl<const CAP: usize> SpscRingCursor<CAP> {
         if max_count == 0 {
             return None;
         }
-        let h = self.head.0.load(Ordering::Relaxed);
+        let h = self.head.load(Ordering::Relaxed);
         let mut used = h.wrapping_sub(*cached_tail);
         if used >= CAP {
-            let fresh_tail = self.tail.0.load(Ordering::Acquire);
+            let fresh_tail = self.tail.load(Ordering::Acquire);
             *cached_tail = fresh_tail;
             used = h.wrapping_sub(fresh_tail);
             if used >= CAP {
@@ -200,7 +196,6 @@ impl<const CAP: usize> SpscRingCursor<CAP> {
     #[inline]
     pub fn commit_push_n(&self, reserved_head: usize, count: usize) {
         self.head
-            .0
             .store(reserved_head.wrapping_add(count), Ordering::Release);
     }
 
@@ -208,8 +203,8 @@ impl<const CAP: usize> SpscRingCursor<CAP> {
     #[inline]
     #[must_use]
     pub fn try_reserve_pop(&self) -> Option<(usize, usize)> {
-        let t = self.tail.0.load(Ordering::Relaxed);
-        let h = self.head.0.load(Ordering::Acquire);
+        let t = self.tail.load(Ordering::Relaxed);
+        let h = self.head.load(Ordering::Acquire);
         if t == h {
             return None;
         }
@@ -220,7 +215,6 @@ impl<const CAP: usize> SpscRingCursor<CAP> {
     #[inline]
     pub fn commit_pop(&self, reserved_tail: usize) {
         self.tail
-            .0
             .store(reserved_tail.wrapping_add(1), Ordering::Release);
     }
 
@@ -229,9 +223,9 @@ impl<const CAP: usize> SpscRingCursor<CAP> {
     #[inline]
     #[must_use]
     pub fn try_reserve_pop_cached(&self, cached_head: &mut usize) -> Option<(usize, usize)> {
-        let t = self.tail.0.load(Ordering::Relaxed);
+        let t = self.tail.load(Ordering::Relaxed);
         if t == *cached_head {
-            let fresh_head = self.head.0.load(Ordering::Acquire);
+            let fresh_head = self.head.load(Ordering::Acquire);
             *cached_head = fresh_head;
             if t == fresh_head {
                 return None;
@@ -252,10 +246,10 @@ impl<const CAP: usize> SpscRingCursor<CAP> {
         if max_count == 0 {
             return None;
         }
-        let t = self.tail.0.load(Ordering::Relaxed);
+        let t = self.tail.load(Ordering::Relaxed);
         let mut avail = cached_head.wrapping_sub(t);
         if avail == 0 {
-            let fresh_head = self.head.0.load(Ordering::Acquire);
+            let fresh_head = self.head.load(Ordering::Acquire);
             *cached_head = fresh_head;
             avail = fresh_head.wrapping_sub(t);
             if avail == 0 {
@@ -269,7 +263,6 @@ impl<const CAP: usize> SpscRingCursor<CAP> {
     #[inline]
     pub fn commit_pop_n(&self, reserved_tail: usize, count: usize) {
         self.tail
-            .0
             .store(reserved_tail.wrapping_add(count), Ordering::Release);
     }
 }

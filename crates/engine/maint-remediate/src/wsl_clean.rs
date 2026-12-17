@@ -1,11 +1,10 @@
 use maint_core::config::{Policy, WslCleanCfg, WslGovCfg};
 use maint_core::error::Result;
 use maint_core::math::round_n;
-use maint_win32::os_env::{decode_win_cli_bytes, hidden_command};
+use maint_win32::os_env::{decode_win_cli_bytes, run_command_capture_with_env_bounded};
 use serde::Serialize;
-use std::fs;
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -42,7 +41,8 @@ fn running_wsl_distros_set() -> Vec<String> {
     maint_observe::discovery::parse_wsl_distro_list(&stdout)
 }
 
-fn build_wsl_clean_script(cfg: &WslCleanCfg, gov: &WslGovCfg, dry_run: bool) -> String {
+/// Build bounded T1-safe WSL cleanup script (`B3/B4/B5/A10`), preserving toolchains & active stores.
+pub fn build_wsl_clean_script(cfg: &WslCleanCfg, gov: &WslGovCfg, dry_run: bool) -> String {
     let keep_vsc = cfg.keep_vsc_versions.max(1);
     let dry_flag = if dry_run { "1" } else { "0" };
     let clean_wt = if cfg.clean_merged_worktrees { "1" } else { "0" };
@@ -77,7 +77,7 @@ fn build_wsl_clean_script(cfg: &WslCleanCfg, gov: &WslGovCfg, dry_run: bool) -> 
             .join(" ")
     };
     let min_cache_bytes = maint_core::config::catalog::DEFAULT_WSL_CLEAN_MIN_BYTES;
-    format!(
+    let mut script = format!(
         r#"#!/bin/bash
 set -u
 DRY={dry_flag}
@@ -120,6 +120,33 @@ for d in "$HOME/.codex/.tmp" "$HOME/.codex/cache"; do
     fi
   fi
 done
+
+# B5 WSL Rust / Formal / QEMU toolchain ephemeral build caches (never prune ~/.rustup toolchains, ~/.kani binaries, or ~/.cargo/bin)
+for d in "$HOME/.cargo-target-wsl" "$HOME/.cargo/registry/cache" "$HOME/.cache/formal-kani-target" "$HOME/.cache/taxis-kani-target" "$HOME/.cache/miri" "$HOME/.cache/qemu-stage0"; do
+  [ -d "$d" ] || continue
+  b=$(dir_bytes "$d")
+  if [ "$b" -gt {min_cache_bytes} ]; then
+    if [ "$DRY" = "1" ]; then
+      echo "ACT|B5|$d|$b|DRYRUN|wsl cargo/formal build cache (>7d stale entries)"
+    else
+      find "$d" -mindepth 1 -maxdepth 2 -mtime +7 -exec rm -rf {{}} + 2>/dev/null || true
+      after=$(dir_bytes "$d")
+      echo "ACT|B5|$d|$((b - after))|CLEANED|wsl cargo/formal build cache pruned"
+    fi
+  fi
+done
+if [ -d "$HOME/.cache/sccache" ]; then
+  b=$(dir_bytes "$HOME/.cache/sccache")
+  if [ "$b" -gt 6442450944 ]; then
+    if [ "$DRY" = "1" ]; then
+      echo "ACT|B5|$HOME/.cache/sccache|$b|DRYRUN|wsl sccache exceeds 6GiB cap"
+    else
+      find "$HOME/.cache/sccache" -type f -mtime +7 -delete 2>/dev/null || true
+      after=$(dir_bytes "$HOME/.cache/sccache")
+      echo "ACT|B5|$HOME/.cache/sccache|$((b - after))|CLEANED|wsl sccache >7d entries pruned"
+    fi
+  fi
+fi
 
 # A10_WSL old .vscode-server versions beyond keep_vsc_versions
 for sub in "$HOME/.vscode-server/bin" "$HOME/.vscode-server/cli/servers"; do
@@ -205,7 +232,83 @@ if [ "$CLEAN_WT" = "1" ]; then
   done
 fi
 "#
-    )
+    );
+    append_custom_wsl_rules_sh(&mut script, cfg, min_cache_bytes);
+    script
+}
+
+fn is_safe_wsl_rel_path(rel: &str, protected: &[String]) -> Option<String> {
+    let trimmed = rel.trim().trim_start_matches('/').trim_end_matches('/');
+    if trimmed.is_empty() || trimmed.contains("..") || trimmed.starts_with('*') {
+        return None;
+    }
+    if !trimmed
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '_' | '-' | '.' | '*'))
+    {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    for builtin in [".ssh", ".gnupg", ".rustup", ".kani", ".cargo/bin"] {
+        if lower == builtin || lower.starts_with(&format!("{builtin}/")) {
+            return None;
+        }
+    }
+    for p in protected {
+        let p_norm = p.trim().trim_matches('/').to_ascii_lowercase();
+        if !p_norm.is_empty() && (lower == p_norm || lower.starts_with(&format!("{p_norm}/"))) {
+            return None;
+        }
+    }
+    Some(trimmed.to_owned())
+}
+
+fn append_custom_wsl_rules_sh(out: &mut String, cfg: &WslCleanCfg, min_cache_bytes: u64) {
+    use std::fmt::Write as _;
+    for rule in &cfg.rules {
+        if !rule.enabled {
+            continue;
+        }
+        let id: String = rule
+            .id
+            .trim()
+            .chars()
+            .filter(|&c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+            .collect();
+        let Some(rel) = is_safe_wsl_rel_path(&rule.rel_path, &cfg.protected_prefixes) else {
+            continue;
+        };
+        if id.is_empty() {
+            continue;
+        }
+        match rule.kind.as_str() {
+            "delete_glob" => {
+                let age_pred = if rule.max_age_days > 0 {
+                    format!("-mtime +{}", rule.max_age_days)
+                } else {
+                    String::new()
+                };
+                let _ = writeln!(
+                    out,
+                    "\n# Custom WSL rule {id} (delete_glob)\nfor t in \"$HOME\"/{rel}; do\n  [ -e \"$t\" ] || continue\n  stale_hit=$(find \"$t\" -mindepth 0 -maxdepth 2 {age_pred} -print -quit 2>/dev/null || true)\n  [ -n \"$stale_hit\" ] || continue\n  b=$(dir_bytes \"$t\")\n  if [ \"$DRY\" = \"1\" ]; then\n    echo \"ACT|{id}|$t|$b|DRYRUN|custom rule delete_glob\"\n  else\n    if [ -n \"{age_pred}\" ]; then\n      find \"$t\" -mindepth 0 -maxdepth 2 {age_pred} -exec rm -rf {{}} + 2>/dev/null || true\n    else\n      rm -rf \"$t\" 2>/dev/null || true\n    fi\n    after=$(dir_bytes \"$t\")\n    echo \"ACT|{id}|$t|$((b - after))|CLEANED|custom rule delete_glob pruned\"\n  fi\ndone"
+                );
+            }
+            "keep_newest_dirs" => {
+                let keep = rule.keep_count.max(1);
+                let _ = writeln!(
+                    out,
+                    "\n# Custom WSL rule {id} (keep_newest_dirs={keep})\nfor parent in \"$HOME\"/{rel}; do\n  [ -d \"$parent\" ] || continue\n  cnt=$(find \"$parent\" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l)\n  if [ \"$cnt\" -gt {keep} ]; then\n    ls -1dt \"$parent\"/*/ 2>/dev/null | tail -n +$(( {keep} + 1 )) | while read -r old_d; do\n      b=$(dir_bytes \"$old_d\")\n      if [ \"$DRY\" = \"1\" ]; then\n        echo \"ACT|{id}|$old_d|$b|DRYRUN|custom rule keep_newest_dirs\"\n      else\n        rm -rf \"$old_d\" 2>/dev/null || true\n        echo \"ACT|{id}|$old_d|$b|CLEANED|custom rule keep_newest_dirs pruned\"\n      fi\n    done\n  fi\ndone"
+                );
+            }
+            "sqlite_event_trim" => {
+                let _ = writeln!(
+                    out,
+                    "\n# Custom WSL rule {id} (sqlite_event_trim)\ndb=\"$HOME/{rel}\"\nif [ -f \"$db\" ] && [ $(dir_bytes \"$db\") -gt {min_cache_bytes} ]; then\n  b=$(dir_bytes \"$db\")\n  if [ \"$DRY\" = \"1\" ]; then\n    echo \"ACT|{id}|$db|$b|DRYRUN|custom rule sqlite_event_trim\"\n  else\n    echo \"ACT|{id}|$db|0|SKIPPED|custom sqlite_event_trim deferred to explicit session vacuum\"\n  fi\nfi"
+                );
+            }
+            _ => {}
+        }
+    }
 }
 
 #[must_use]
@@ -242,80 +345,30 @@ pub fn parse_wsl_clean_stdout(distro: &str, stdout: &str) -> WslCleanReport {
 
 fn run_wsl_safe_clean_single(
     policy: &Policy,
-    out_dir: &Path,
     distro: &str,
     dry_run: bool,
 ) -> Result<WslCleanReport> {
-    let script_dir = maint_core::OutPaths::new(out_dir).tmp_dir();
-    fs::create_dir_all(&script_dir)?;
-    let script_path = script_dir.join(format!("wsl-clean-{}.sh", std::process::id()));
     let body = build_wsl_clean_script(&policy.wsl_clean, &policy.wsl_governor, dry_run);
-    maint_core::sync::write_atomic_utf8(&script_path, &body)?;
-
-    let wsl_path = script_path.to_string_lossy().replace('\\', "/");
-    let mnt_path = if wsl_path.len() >= 2 && wsl_path.as_bytes()[1] == b':' {
-        let drv = wsl_path[..1].to_ascii_lowercase();
-        format!("/mnt/{drv}{}", &wsl_path[2..])
-    } else {
-        wsl_path
-    };
-
-    let mut cmd = hidden_command(maint_core::config::catalog::EXE_WSL);
-    cmd.env("WSL_UTF8", "1").args([
-        "-d",
-        distro,
-        "--",
-        "bash",
-        "-c",
-        &format!("tr -d '\\r' < '{mnt_path}' | bash"),
-    ]);
-
-    let started = Instant::now();
-    let mut child = match cmd.spawn() {
-        Ok(c) => c,
-        Err(e) => {
-            let _ = fs::remove_file(&script_path);
-            return Ok(WslCleanReport {
-                skipped: true,
-                skip_reason: format!("wsl_spawn_failed: {e}"),
-                distro: distro.to_owned(),
-                ..Default::default()
-            });
-        }
-    };
     let timeout_sec = maint_core::config::catalog::DEFAULT_WSL_CLEAN_TIMEOUT_SEC;
-    let timeout = Duration::from_secs(timeout_sec);
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) | Err(_) => break,
-            Ok(None) if started.elapsed() >= timeout => {
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = fs::remove_file(&script_path);
-                return Ok(WslCleanReport {
-                    skipped: true,
-                    skip_reason: format!("wsl_clean_timeout_{timeout_sec}s"),
-                    distro: distro.to_owned(),
-                    ..Default::default()
-                });
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(60)),
-        }
-    }
-    let out = child.wait_with_output();
-    let _ = fs::remove_file(&script_path);
-    match out {
-        Ok(o) => Ok(parse_wsl_clean_stdout(
-            distro,
-            &decode_win_cli_bytes(&o.stdout),
-        )),
-        Err(e) => Ok(WslCleanReport {
+    let Some((_, raw_stdout)) = run_command_capture_with_env_bounded(
+        maint_core::config::catalog::EXE_WSL,
+        &["-d", distro, "--", "bash", "-c", "tr -d '\\r' | bash"],
+        Some(&[("WSL_UTF8", "1")]),
+        None,
+        Some(body.as_bytes()),
+        Duration::from_secs(timeout_sec),
+    ) else {
+        return Ok(WslCleanReport {
             skipped: true,
-            skip_reason: format!("wsl_output_err: {e}"),
+            skip_reason: "wsl_spawn_failed".to_owned(),
             distro: distro.to_owned(),
             ..Default::default()
-        }),
-    }
+        });
+    };
+    Ok(parse_wsl_clean_stdout(
+        distro,
+        &decode_win_cli_bytes(&raw_stdout),
+    ))
 }
 
 /// Run bounded opt-in T1-safe WSL cleanup (`B3/B4/A10/merged B1`) across target/all WSL distributions without violating `CON-WSL-01`.
@@ -381,7 +434,7 @@ pub fn run_wsl_safe_clean(
         ..Default::default()
     };
     for d in &targets {
-        let sub = run_wsl_safe_clean_single(policy, out_dir, d, dry_run)?;
+        let sub = run_wsl_safe_clean_single(policy, d, dry_run)?;
         agg.total_freed_mb = round_n(agg.total_freed_mb + sub.total_freed_mb, 2);
         agg.actions.extend(sub.actions);
     }

@@ -271,6 +271,10 @@ jobs:
             if (names.some(f => f.startsWith('.github/') || f.startsWith('.githooks/') || f === 'justfile' || f === 'clippy.toml' || f === 'rustfmt.toml' || f === '.editorconfig')) {
               labelsToAdd.add('area: ci');
             }
+            if (names.some(f => f === '.github/CODEOWNERS' || f.startsWith('.github/workflows/') || f.startsWith('.ast-grep/') || f.startsWith('crates/dev/maint-formal-proofs/') || f.startsWith('crates/dev/maint-dev/src/compat/') || f.startsWith('crates/dev/maint-dev/src/review'))) {
+              labelsToAdd.add('gate-touched');
+              notes.push('PR modifies gate/proof/CODEOWNERS definitions (`gate-touched`): Trusted Base-Branch Gate Overlay and anti-gaming checks apply.');
+            }
 
             // 4. Conventional PR title type & breaking-change heuristics
             const title = String(pr.title || '');

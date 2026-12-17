@@ -1,7 +1,8 @@
 #![forbid(unsafe_code)]
 
 pub use maint_primitives::{
-    arena, bounds, cache_padded, eytzinger, fuse_filter, german_str, governance_port, limits,
+    arena, bounds, cache_padded, ct_eq_bytes, eytzinger, fnv1a64_bytes, fnv1a64_str,
+    fnv1a64_update, fuse_filter, german_str, governance_port, hash_util, hex_nibble, limits,
     radix_rules, stats,
 };
 #[cfg(feature = "regex-rules")]

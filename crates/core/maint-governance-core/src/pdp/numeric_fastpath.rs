@@ -151,7 +151,7 @@ impl NumericKernelPermit {
         if self.op_code != expected_op_code {
             return Err(GovernanceErrorCode::PermitActionMismatch);
         }
-        if &self.args_sha256 != expected_args_sha256 {
+        if !maint_primitives::ct_eq_bytes(&self.args_sha256, expected_args_sha256) {
             return Err(GovernanceErrorCode::PermitArgsToctouMismatch);
         }
         if self.domain_id != expected_domain_id {

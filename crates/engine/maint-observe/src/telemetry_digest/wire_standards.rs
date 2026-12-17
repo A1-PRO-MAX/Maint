@@ -830,15 +830,6 @@ pub fn build_otlp_latency_histogram(
     })
 }
 
-fn fnv1a_64(bytes: &[u8]) -> u64 {
-    let mut h = 0xcbf2_9ce4_8422_2325u64;
-    for &b in bytes {
-        h ^= u64::from(b);
-        h = h.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    h
-}
-
 /// Build an OpenTelemetry OTLP/HTTP JSON `ExportTraceServiceRequest` (`resourceSpans`) from recent central JSONL events.
 #[must_use]
 pub fn build_otlp_traces_json(out_dir: &Path, main_dir: &Path, hours: i64, limit: usize) -> Value {
@@ -875,8 +866,8 @@ pub fn build_otlp_traces_json(out_dir: &Path, main_dir: &Path, hours: i64, limit
             } else {
                 event
             };
-            let h1 = fnv1a_64(trace_seed.as_bytes());
-            let h2 = fnv1a_64(format!("{trace_seed}:{ts}:{idx}").as_bytes());
+            let h1 = maint_core::fnv1a64_bytes(trace_seed.as_bytes());
+            let h2 = maint_core::fnv1a64_bytes(format!("{trace_seed}:{ts}:{idx}").as_bytes());
             let trace_id = format!("{h1:016x}{h2:016x}");
             let span_id = format!("{h2:016x}");
             let status_code = if level.eq_ignore_ascii_case("ERROR") {

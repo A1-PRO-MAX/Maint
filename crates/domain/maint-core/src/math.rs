@@ -166,16 +166,6 @@ pub fn sort_by_f64_key<T>(slice: &mut [T], descending: bool, mut key: impl FnMut
     }
 }
 
-#[inline]
-fn hex_nibble(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
-
 /// Lossy UTF-8 URL/URI percent-decoder shared between cleanup path normalization and session parsers.
 #[must_use]
 pub fn percent_decode(input: &str) -> String {
@@ -185,7 +175,10 @@ pub fn percent_decode(input: &str) -> String {
     while i < bytes.len() {
         if bytes[i] == b'%'
             && i + 2 < bytes.len()
-            && let (Some(hi), Some(lo)) = (hex_nibble(bytes[i + 1]), hex_nibble(bytes[i + 2]))
+            && let (Some(hi), Some(lo)) = (
+                crate::hex_nibble(bytes[i + 1]),
+                crate::hex_nibble(bytes[i + 2]),
+            )
         {
             out.push((hi << 4) | lo);
             i += 3;

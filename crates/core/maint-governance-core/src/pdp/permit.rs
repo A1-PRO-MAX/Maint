@@ -287,7 +287,8 @@ impl KernelPermit {
             });
         }
         if let Some(ref bound) = self.args_sha256
-            && expected_args_sha256 != Some(bound.as_str())
+            && !expected_args_sha256
+                .is_some_and(|exp| maint_primitives::ct_eq_bytes(exp.as_bytes(), bound.as_bytes()))
         {
             return Err(KernelGovernanceError::PermitRejected {
                 code: super::errors::GovernanceErrorCode::PermitArgsToctouMismatch,
