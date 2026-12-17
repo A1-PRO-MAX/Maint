@@ -451,6 +451,38 @@ pub fn collect_footprints() -> Vec<FootprintCheck> {
             max_bytes: None,
             exact_align: Some(64),
         },
+        FootprintCheck {
+            name: "SurfaceLayerDescV2",
+            actual_bytes: size_of::<os_abi::compositor_abi::SurfaceLayerDescV2>(),
+            actual_align: align_of::<os_abi::compositor_abi::SurfaceLayerDescV2>(),
+            exact_bytes: Some(64),
+            max_bytes: None,
+            exact_align: Some(64),
+        },
+        FootprintCheck {
+            name: "ConsoleShmPortalHeaderV2",
+            actual_bytes: size_of::<os_abi::compositor_abi::ConsoleShmPortalHeaderV2>(),
+            actual_align: align_of::<os_abi::compositor_abi::ConsoleShmPortalHeaderV2>(),
+            exact_bytes: Some(128),
+            max_bytes: None,
+            exact_align: Some(64),
+        },
+        FootprintCheck {
+            name: "InitUserProcessDescV2",
+            actual_bytes: size_of::<os_abi::compositor_abi::InitUserProcessDescV2>(),
+            actual_align: align_of::<os_abi::compositor_abi::InitUserProcessDescV2>(),
+            exact_bytes: Some(128),
+            max_bytes: None,
+            exact_align: Some(64),
+        },
+        FootprintCheck {
+            name: "AsyncSqeV2",
+            actual_bytes: size_of::<os_abi::async_abi::AsyncSqeV2>(),
+            actual_align: align_of::<os_abi::async_abi::AsyncSqeV2>(),
+            exact_bytes: Some(64),
+            max_bytes: None,
+            exact_align: Some(64),
+        },
     ]
 }
 
@@ -465,6 +497,11 @@ pub fn collect_binaries(os_root: &Path) -> Vec<BinaryCheck> {
             "os-kernel",
             "target/x86_64-unknown-none/release/os-kernel",
             49_152u64,
+        ),
+        (
+            "os-console-bin",
+            "target/x86_64-unknown-none/release/os-console-bin",
+            131_072u64,
         ),
     ];
     defs.into_iter()
@@ -1337,6 +1374,7 @@ pub fn run_all_benchmarks() -> Result<Vec<MetricSample>, String> {
     crate::suites_closed_loop::append_closed_loop_benchmarks(&mut out)?;
     crate::suites_drivers::append_driver_tier_benchmarks(&mut out)?;
     crate::suites_cpl3_idl_alloc::append_cpl3_idl_alloc_benchmarks(&mut out)?;
+    crate::suites_compositor_sched::append_compositor_sched_benchmarks(&mut out)?;
 
     Ok(out)
 }

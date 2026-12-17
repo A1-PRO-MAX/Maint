@@ -1,10 +1,14 @@
-//! Gates #15..#17:
-//! - #15 `OS_USER_ALLOC_ISOLATION`: `os-alloc` must stay strictly out of Ring 0 / arch / boot /
-//!   drivers / Ring 1, and confine `unsafe` solely to `global_shim.rs` (`<= 6` audited items).
+//! Gates #15..#18:
+//! - #15 `OS_USER_ALLOC_ISOLATION`: `os-alloc` and `os-user-rt` must stay strictly out of
+//!   Ring 0 / arch / boot / drivers / Ring 1, with audited unsafe budgets (`os-alloc` shim `<= 6`,
+//!   `os-user-rt` `<= 4`).
 //! - #16 `OS_IDL_SSOT_NO_HARDCODED_COMMANDS`: `os-console` must not reintroduce hardcoded
-//!   `COMMAND_SPECS` tables; all verbs come dynamically from `os-svc-bus` SSOT.
+//!   `COMMAND_SPECS` or legacy `FLAG_BIT_*` tables; all verbs/params come from `os-svc-bus` SSOT.
 //! - #17 `OS_ARCH_NO_RAW_MSR_OR_PORT_LITERALS`: `os-arch-x86_64` must centralize MSR and legacy
 //!   port hex literals inside `cpu/msr.rs` / `cpu/syscall.rs`.
+//! - #18 `OS_NO_HARDCODED_RUNTIME_EXPECTATIONS`: `os-kernel` and `os-boot-uefi` must not embed
+//!   hardcoded runtime mock telemetry (`procs=3`), legacy Ring 0 CLI loops, hardcoded resolution
+//!   clamps, or scattered `boot_info_phys + <offset>` literals.
 
 use std::fs;
 use std::path::Path;
@@ -12,6 +16,7 @@ use std::path::Path;
 use crate::checks::{GateViolation, collect_rs_files, parse_normal_deps, rel_path};
 
 const MAX_USER_ALLOC_SHIM_UNSAFE: usize = 6;
+const MAX_USER_RT_UNSAFE: usize = 4;
 
 const FORBIDDEN_ARCH_RAW_LITERALS: &[&str] = &[
     "0x277",
@@ -39,6 +44,7 @@ pub(crate) fn check_user_alloc_idl_and_arch_literals(
     check_user_alloc_isolation(os_root, crates, out);
     check_console_idl_ssot(os_root, out);
     check_arch_no_raw_msr_or_port_literals(os_root, out);
+    check_no_hardcoded_runtime_expectations(os_root, out);
 }
 
 fn check_user_alloc_isolation(
@@ -55,13 +61,13 @@ fn check_user_alloc_isolation(
             if let Ok(raw) = fs::read_to_string(&cargo_p) {
                 let rel = rel_path(os_root, &cargo_p);
                 for (line, dep, _) in parse_normal_deps(&raw) {
-                    if dep == "os-alloc" {
+                    if dep == "os-alloc" || dep == "os-user-rt" {
                         out.push(GateViolation {
                             code: "OS_USER_ALLOC_ISOLATION",
                             file: rel.clone(),
                             line,
                             message: format!(
-                                "Tier `{tier}` crate `{pkg}` must NEVER depend on CPL3 `os-alloc`."
+                                "Tier `{tier}` crate `{pkg}` must NEVER depend on CPL3 `{dep}`."
                             ),
                         });
                     }
@@ -128,6 +134,51 @@ fn check_user_alloc_isolation(
             ),
         });
     }
+
+    let user_rt_src = os_root.join("crates/user/os-user-rt/src");
+    if user_rt_src.is_dir() {
+        let mut rt_unsafe_count = 0usize;
+        for file in collect_rs_files(&user_rt_src) {
+            let Ok(raw) = fs::read_to_string(&file) else {
+                continue;
+            };
+            let rel = rel_path(os_root, &file);
+            let lines: Vec<&str> = raw.lines().collect();
+            for (idx, line) in lines.iter().enumerate() {
+                let t = line.trim();
+                if t.starts_with("//") {
+                    continue;
+                }
+                let code = t.split("//").next().unwrap_or("");
+                if code.contains("unsafe {") || code.contains("unsafe fn") {
+                    rt_unsafe_count += 1;
+                    let start = idx.saturating_sub(5);
+                    let has_safety = lines[start..=idx]
+                        .iter()
+                        .any(|l| l.contains("SAFETY:") || l.contains("# Safety"));
+                    if !has_safety {
+                        out.push(GateViolation {
+                            code: "OS_USER_ALLOC_ISOLATION",
+                            file: rel.clone(),
+                            line: idx + 1,
+                            message: "`os-user-rt` unsafe item missing `// SAFETY:` or `# Safety`."
+                                .to_owned(),
+                        });
+                    }
+                }
+            }
+        }
+        if rt_unsafe_count > MAX_USER_RT_UNSAFE {
+            out.push(GateViolation {
+                code: "OS_USER_ALLOC_ISOLATION",
+                file: "crates/user/os-user-rt/src".to_owned(),
+                line: 1,
+                message: format!(
+                    "`os-user-rt` unsafe item count {rt_unsafe_count} exceeds budget {MAX_USER_RT_UNSAFE}."
+                ),
+            });
+        }
+    }
 }
 
 fn check_console_idl_ssot(os_root: &Path, out: &mut Vec<GateViolation>) {
@@ -146,13 +197,17 @@ fn check_console_idl_ssot(os_root: &Path, out: &mut Vec<GateViolation>) {
                 continue;
             }
             let code = t.split("//").next().unwrap_or("");
-            if code.contains("const COMMAND_SPECS") || code.contains("static COMMAND_SPECS") {
+            if code.contains("const COMMAND_SPECS")
+                || code.contains("static COMMAND_SPECS")
+                || code.contains("FLAG_BIT_OLDER_THAN")
+                || code.contains("FLAG_BIT_DRY_RUN")
+            {
                 out.push(GateViolation {
                     code: "OS_IDL_SSOT_NO_HARDCODED_COMMANDS",
                     file: rel.clone(),
                     line: idx + 1,
                     message:
-                        "Hardcoded `COMMAND_SPECS` table forbidden in `os-console`; resolve via `os-svc-bus` IDL SSOT."
+                        "Hardcoded `COMMAND_SPECS` or legacy `FLAG_BIT_*` table forbidden in `os-console`; resolve via `os-svc-bus` IDL SSOT."
                             .to_owned(),
                 });
             }
@@ -188,6 +243,81 @@ fn check_arch_no_raw_msr_or_port_literals(os_root: &Path, out: &mut Vec<GateViol
                         message: format!(
                             "Raw x86 MSR/port hex literal `{lit}` forbidden outside `cpu/msr.rs` and `cpu/syscall.rs`."
                         ),
+                    });
+                }
+            }
+        }
+    }
+}
+
+fn check_no_hardcoded_runtime_expectations(os_root: &Path, out: &mut Vec<GateViolation>) {
+    let kernel_src = os_root.join("crates/boot/os-kernel/src");
+    if kernel_src.is_dir() {
+        const FORBIDDEN_KERNEL: &[(&str, &str)] = &[
+            ("procs=3", "hardcoded mock process count `procs=3`"),
+            (
+                "paint_boot_console_chrome",
+                "legacy Ring 0 hardcoded GOP console chrome renderer",
+            ),
+            ("\"sys.status\"", "hardcoded Ring 0 CLI verb `sys.status`"),
+            ("\"power.halt\"", "hardcoded Ring 0 CLI verb `power.halt`"),
+            (
+                ".min(1024)",
+                "hardcoded framebuffer width clamp `.min(1024)`",
+            ),
+            (
+                ".min(768)",
+                "hardcoded framebuffer height clamp `.min(768)`",
+            ),
+        ];
+        for file in collect_rs_files(&kernel_src) {
+            let Ok(raw) = fs::read_to_string(&file) else {
+                continue;
+            };
+            let rel = rel_path(os_root, &file);
+            for (idx, line) in raw.lines().enumerate() {
+                let t = line.trim();
+                if t.starts_with("//") {
+                    continue;
+                }
+                let code = t.split("//").next().unwrap_or("");
+                for (pat, desc) in FORBIDDEN_KERNEL {
+                    if code.contains(pat) {
+                        out.push(GateViolation {
+                            code: "OS_NO_HARDCODED_RUNTIME_EXPECTATIONS",
+                            file: rel.clone(),
+                            line: idx + 1,
+                            message: format!(
+                                "Forbidden {desc} in `os-kernel`; query live state or delegate to Ring 2 CPL3 console."
+                            ),
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    let uefi_src = os_root.join("crates/boot/os-boot-uefi/src");
+    if uefi_src.is_dir() {
+        for file in collect_rs_files(&uefi_src) {
+            let Ok(raw) = fs::read_to_string(&file) else {
+                continue;
+            };
+            let rel = rel_path(os_root, &file);
+            for (idx, line) in raw.lines().enumerate() {
+                let t = line.trim();
+                if t.starts_with("//") {
+                    continue;
+                }
+                let code = t.split("//").next().unwrap_or("");
+                if code.contains("boot_info_phys + ") && !code.contains("RING0_BOOT_INFO_") {
+                    out.push(GateViolation {
+                        code: "OS_NO_HARDCODED_RUNTIME_EXPECTATIONS",
+                        file: rel.clone(),
+                        line: idx + 1,
+                        message:
+                            "Raw `boot_info_phys + <literal>` offset forbidden in `os-boot-uefi`; use `RING0_BOOT_INFO_*_OFF` SSOT constants."
+                                .to_owned(),
                     });
                 }
             }

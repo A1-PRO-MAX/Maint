@@ -11,6 +11,9 @@ pub mod kani_ring1_services;
 #[cfg(kani)]
 pub mod kani_cpl3_idl_alloc;
 
+#[cfg(kani)]
+pub mod kani_compositor_async_sched;
+
 /// Anchor references so `cargo clippy` keeps Kani-only crate dependencies live on host builds.
 #[must_use]
 pub const fn verified_os_surface_anchors() -> usize {
@@ -22,6 +25,7 @@ pub const fn verified_os_surface_anchors() -> usize {
         + core::mem::size_of::<os_svc_governance::audit_seal::AuditBatchSealer>()
         + core::mem::size_of::<os_svc_devmgr::DriverMatchTable<4>>()
         + core::mem::size_of::<os_svc_storage::storage_contract::StoragePurposeCap>()
+        + core::mem::size_of::<os_svc_compositor::CompositorScene<4>>()
         + core::mem::size_of::<os_drv_block::IsolatedBlockDomain<4>>()
         + core::mem::size_of::<os_drv_accel::AccelClassManager<4>>()
         + core::mem::size_of::<os_drv_fw_platform::FirmwarePlatformHost<4>>()

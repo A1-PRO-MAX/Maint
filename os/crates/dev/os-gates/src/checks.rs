@@ -111,20 +111,20 @@ fn check_os_baseline_invariants(os_root: &Path, out: &mut Vec<GateViolation>) {
             message: format!("Expected baseline schemaVersion >= 2, found {schema_ver}."),
         });
     }
-    if metric_count < 66 {
+    if metric_count < 76 {
         out.push(GateViolation {
             code: "OS_BASELINE_CONTRACT",
             file: "benches/baseline.json".to_owned(),
             line: 1,
-            message: format!("Expected >= 66 baseline metrics, found {metric_count}."),
+            message: format!("Expected >= 76 baseline metrics, found {metric_count}."),
         });
     }
-    if footprint_count < 22 {
+    if footprint_count < 26 {
         out.push(GateViolation {
             code: "OS_BASELINE_CONTRACT",
             file: "benches/baseline.json".to_owned(),
             line: 1,
-            message: format!("Expected >= 22 struct footprints, found {footprint_count}."),
+            message: format!("Expected >= 26 struct footprints, found {footprint_count}."),
         });
     }
 }
@@ -201,7 +201,11 @@ fn is_allowed_dep_in_dag(tier: &str, pkg: &str, dep: &str) -> bool {
         "ring2" => match pkg {
             "os-wire-proto" => dep == "os-abi",
             "os-mcp-bridge" => matches!(dep, "os-abi" | "os-wire-proto"),
-            _ => matches!(dep, "os-abi" | "os-svc-bus"),
+            "os-console-bin" => matches!(
+                dep,
+                "os-abi" | "os-svc-bus" | "os-svc-compositor" | "os-console" | "os-user-rt"
+            ),
+            _ => matches!(dep, "os-abi" | "os-svc-bus" | "os-svc-compositor"),
         },
         "dev" => true,
         _ => false,
