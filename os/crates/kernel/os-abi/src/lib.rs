@@ -27,6 +27,7 @@ pub mod error;
 pub mod fast_ipc;
 pub mod ipc;
 pub mod lease;
+pub mod lockfree;
 pub mod native_bus;
 pub mod nvme;
 pub mod page_grant;
@@ -69,6 +70,7 @@ pub use ipc::{
     EndpointDescV2, FaultFrameV2, IpcBufferDescV2, MsgTagV2, NotificationDescV2, ReplyDescV2,
 };
 pub use lease::{CallScopedLeaseV2, LEASE_FLAG_ALL, LEASE_FLAG_READ, LEASE_FLAG_WRITE};
+pub use lockfree::{AtomicBitPool64, SeqLockWords};
 pub use native_bus::{
     ApprovalAuthority, FrontendKind, LocalHandle, NativeCapRef, NativeOpKind, NativeOperationSpec,
     NativePrincipalRole, NativeReplyV2, NativeRequestV2, ObjectId, ObjectVersion, OperationPhase,

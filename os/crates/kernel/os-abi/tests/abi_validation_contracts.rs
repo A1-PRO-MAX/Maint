@@ -646,3 +646,77 @@ fn shm_ring_shadow_head_tail_fast_path_and_quarantine_fail_closed() {
     ring.mark_poisoned(5, 6);
     assert_eq!(ring.try_acquire_produce_slot(), None);
 }
+
+#[test]
+fn siphash_words10_and_rfc6962_direct_sha256_match_reference() {
+    use os_abi::audit::{MacAuditEntry, siphash_derive_keys, siphash24_128, siphash24_128_words10};
+    use os_abi::crypto::{SHA256_EMPTY, sha256, sha256_rfc6962_leaf_96, sha256_rfc6962_node};
+
+    assert_eq!(SHA256_EMPTY, sha256(b""));
+    let key: [u8; 32] = core::array::from_fn(|i| (i as u8).wrapping_mul(37).wrapping_add(9));
+    let (k0, k1) = siphash_derive_keys(&key);
+    for round in 0..8u64 {
+        let entry = MacAuditEntry {
+            seq: 1 + round * 17,
+            policy_epoch: 0x100 + round,
+            tool_id: 0xDEAD_0000 + round as u32,
+            domain_id: (round as u16) + 3,
+            error_code: (round as u16) * 5,
+            decision: (round & 1) as u8,
+            reserved: [0, 1, 2, 3, 4, 5, 6],
+            args_sha256_prefix: core::array::from_fn(|j| (j as u8).wrapping_add(round as u8)),
+            uri_sha256_prefix: core::array::from_fn(|j| (j as u8).wrapping_mul(3) ^ (round as u8)),
+            prev_mac: core::array::from_fn(|j| {
+                0xA0u8.wrapping_add(j as u8).wrapping_add(round as u8)
+            }),
+            mac: [0x55; 16],
+        };
+        let raw80 = entry.serialize_mac_input();
+        assert_eq!(
+            siphash24_128_words10(k0, k1, entry.to_mac_words10()),
+            siphash24_128(&key, &raw80)
+        );
+        let mut raw96 = [0u8; 96];
+        raw96[..80].copy_from_slice(&raw80);
+        raw96[80..96].copy_from_slice(&entry.mac);
+        let mut leaf_buf = [0u8; 97];
+        leaf_buf[0] = 0x00;
+        leaf_buf[1..].copy_from_slice(&raw96);
+        assert_eq!(sha256_rfc6962_leaf_96(&raw96), sha256(&leaf_buf));
+    }
+    let left = sha256(b"node-left");
+    let right = sha256(b"node-right");
+    let mut node_buf = [0u8; 65];
+    node_buf[0] = 0x01;
+    node_buf[1..33].copy_from_slice(&left);
+    node_buf[33..65].copy_from_slice(&right);
+    assert_eq!(sha256_rfc6962_node(&left, &right), sha256(&node_buf));
+}
+
+#[test]
+fn lockfree_seqlock_and_atomic_bit_pool_contracts() {
+    use os_abi::lockfree::{AtomicBitPool64, SeqLockWords};
+
+    let pool = AtomicBitPool64::new_all_free(8);
+    assert_eq!(pool.capacity(), 8);
+    assert_eq!(pool.free_count(), 8);
+    let mut claimed = [0usize; 8];
+    for slot in &mut claimed {
+        let Some(idx) = pool.try_claim() else {
+            std::process::exit(101);
+        };
+        *slot = idx;
+    }
+    assert_eq!(claimed, [0, 1, 2, 3, 4, 5, 6, 7]);
+    assert_eq!(pool.try_claim(), None);
+    assert!(!pool.try_claim_specific(3));
+    assert!(pool.release(3));
+    assert!(!pool.release(3)); // double-free fails closed
+    assert!(pool.try_claim_specific(3));
+    assert!(!pool.release(9));
+
+    let sl = SeqLockWords::new([10, 20, 30, 40]);
+    assert_eq!(sl.try_read_consistent(), Some(([10, 20, 30, 40], 0)));
+    sl.write(&[100, 200, 300, 400]);
+    assert_eq!(sl.read_bounded(4), Some(([100, 200, 300, 400], 2)));
+}

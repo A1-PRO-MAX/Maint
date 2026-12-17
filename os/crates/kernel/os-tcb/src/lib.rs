@@ -1,6 +1,6 @@
 //! `os-tcb`: bare-metal `#![no_std]`, `#![forbid(unsafe_code)]`, zero-allocation
 //! Ring0 Trusted Computing Base (seL4-equivalent capability model, Plan 9 namespace/plumber,
-//! D4=B tighten-only governance, D7 approval channel, MCP bus dispatch).
+//! D4=B tighten-only governance, D7 approval channel, native bus dispatch).
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -18,6 +18,7 @@ pub mod manifest;
 pub mod namespace;
 pub mod objects;
 pub mod sched;
+pub mod slab;
 pub mod state;
 pub mod state_boot;
 pub mod untyped;

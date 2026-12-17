@@ -5,7 +5,7 @@
 use core::fmt;
 
 pub use os_abi::audit::MacAuditEntry;
-use os_abi::audit::siphash24_128;
+use os_abi::audit::{siphash_derive_keys, siphash24_128_words10};
 use os_abi::crypto::ct_eq;
 use os_abi::error::KernelErrorCode;
 
@@ -23,6 +23,8 @@ pub struct SeqMacAuditRing<const N: usize> {
     prev_mac: [u8; 16],
     window_anchor_prev_mac: [u8; 16],
     key: [u8; 32],
+    key_k0: u64,
+    key_k1: u64,
 }
 
 impl<const N: usize> fmt::Debug for SeqMacAuditRing<N> {
@@ -59,6 +61,7 @@ impl<const N: usize> SeqMacAuditRing<N> {
         } else {
             0
         };
+        let (key_k0, key_k1) = siphash_derive_keys(&key);
         Self {
             entries: [const {
                 MacAuditEntry {
@@ -89,6 +92,8 @@ impl<const N: usize> SeqMacAuditRing<N> {
             prev_mac: [0u8; 16],
             window_anchor_prev_mac: [0u8; 16],
             key,
+            key_k0,
+            key_k1,
         }
     }
 
@@ -96,42 +101,34 @@ impl<const N: usize> SeqMacAuditRing<N> {
     pub const fn boot_generation(&self) -> u64 {
         self.boot_generation
     }
-
     #[must_use]
     pub const fn stream_id(&self) -> u32 {
         self.stream_id
     }
-
     #[must_use]
     pub const fn reserved_urgent_slots(&self) -> usize {
         self.reserved_urgent
     }
-
     #[must_use]
     pub const fn len(&self) -> usize {
         self.len
     }
-
     #[must_use]
     pub const fn unsealed_len(&self) -> usize {
         self.unsealed
     }
-
     #[must_use]
     pub const fn is_empty(&self) -> bool {
         self.len == 0
     }
-
     #[must_use]
     pub const fn next_seq(&self) -> u64 {
         self.next_seq
     }
-
     #[must_use]
     pub const fn tail_mac(&self) -> [u8; 16] {
         self.prev_mac
     }
-
     #[must_use]
     pub const fn window_anchor_prev_mac(&self) -> [u8; 16] {
         self.window_anchor_prev_mac
@@ -150,10 +147,19 @@ impl<const N: usize> SeqMacAuditRing<N> {
         N > 0 && self.unsealed < N && self.next_seq != u64::MAX
     }
 
+    #[inline(always)]
+    const fn wrap_idx(idx: usize) -> usize {
+        if N.is_power_of_two() {
+            idx & (N - 1)
+        } else {
+            idx % N
+        }
+    }
+
+    #[inline(always)]
     #[must_use]
     fn compute_mac(&self, entry: &MacAuditEntry) -> [u8; 16] {
-        let input = entry.serialize_mac_input();
-        siphash24_128(&self.key, &input)
+        siphash24_128_words10(self.key_k0, self.key_k1, entry.to_mac_words10())
     }
 
     /// Append one authenticated audit record (`seq` monotonic, chained `prev_mac -> mac`).
@@ -241,11 +247,10 @@ impl<const N: usize> SeqMacAuditRing<N> {
         };
         let mac = self.compute_mac(&entry);
         entry.mac = mac;
-
-        let slot = (self.head + self.len) % N;
+        let slot = Self::wrap_idx(self.head + self.len);
         self.entries[slot] = entry;
         if self.len == N {
-            self.head = (self.head + 1) % N;
+            self.head = Self::wrap_idx(self.head + 1);
             self.window_anchor_prev_mac = self.entries[self.head].prev_mac;
         } else {
             self.len += 1;
@@ -267,7 +272,7 @@ impl<const N: usize> SeqMacAuditRing<N> {
         let start_offset = self.len.saturating_sub(self.unsealed);
         let mut idx = 0usize;
         while idx < take {
-            out[idx] = self.entries[(self.head + start_offset + idx) % N];
+            out[idx] = self.entries[Self::wrap_idx(self.head + start_offset + idx)];
             idx += 1;
         }
         let first_seq = out[0].seq;
@@ -365,7 +370,7 @@ impl<const N: usize> SeqMacAuditRing<N> {
         if index >= self.len || N == 0 {
             return None;
         }
-        Some(&self.entries[(self.head + index) % N])
+        Some(&self.entries[Self::wrap_idx(self.head + index)])
     }
 
     /// Snapshot the retained window in chronological order (`oldest -> newest`).
@@ -383,8 +388,7 @@ impl<const N: usize> SeqMacAuditRing<N> {
 
     #[must_use]
     pub fn verify(&self, entry: &MacAuditEntry) -> bool {
-        let expected = self.compute_mac(entry);
-        ct_eq(&entry.mac, &expected)
+        ct_eq(&entry.mac, &self.compute_mac(entry))
     }
 
     #[must_use]

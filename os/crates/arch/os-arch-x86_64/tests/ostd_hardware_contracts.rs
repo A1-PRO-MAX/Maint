@@ -239,9 +239,116 @@ fn ostd_acpi_madt_mcfg_dmar_vtd_clock_and_gpr_crc32c_contracts() {
     assert_eq!(clk.read_kind(120, MonotonicClockKind::ActiveOnly), 120);
     assert_eq!(clk.read_kind(120, MonotonicClockKind::IncludeSleep), 620);
 
-    // 5. GPR-only hardware CRC32C matches Castagnoli standard vector and software fallback bit-for-bit!
+    // 5. GPR-only 3-way hardware CRC32C matches Castagnoli standard vector and software fallback
+    // bit-for-bit across all 3-way stride boundaries (0..4200 B, including 768/3072/4096).
     assert_eq!(crc32c_gpr(b"123456789"), 0xE306_9283);
     assert_eq!(crc32c_gpr(b"123456789"), crc32c_abi(b"123456789"));
-    let sample = [0x5Au8; 137];
-    assert_eq!(crc32c_gpr(&sample), crc32c_abi(&sample));
+    let buf = core::array::from_fn::<u8, 4200, _>(|i| (i.wrapping_mul(131).wrapping_add(17)) as u8);
+    for len in [
+        0usize, 1, 7, 8, 31, 32, 137, 256, 767, 768, 769, 1024, 1536, 3071, 3072, 3073, 3840, 4095,
+        4096, 4200,
+    ] {
+        assert_eq!(
+            crc32c_gpr(&buf[..len]),
+            crc32c_abi(&buf[..len]),
+            "crc32c_gpr mismatch at len={len}"
+        );
+    }
+
+    // 6. Cached CpuFeatures + hardware SHA-NI (or software fallback) matches FIPS 180-4 bit-for-bit.
+    let feat = os_arch_x86_64::CpuFeatures::detect();
+    assert_eq!(feat, os_arch_x86_64::CpuFeatures::detect());
+    for len in [0usize, 1, 3, 55, 56, 63, 64, 65, 112, 128, 513, 4096] {
+        assert_eq!(
+            os_arch_x86_64::sha256_accel(&buf[..len]),
+            os_abi::crypto::sha256(&buf[..len]),
+            "sha256_accel mismatch at len={len}"
+        );
+    }
+    let left = os_abi::crypto::sha256(b"left");
+    let right = os_abi::crypto::sha256(b"right");
+    assert_eq!(
+        os_arch_x86_64::sha256_rfc6962_node_accel(&left, &right),
+        os_abi::crypto::sha256_rfc6962_node(&left, &right)
+    );
+}
+
+#[test]
+fn buddy_allocator_magazine_and_pcid_lru_cache_contracts() {
+    use os_arch_x86_64::mm::{
+        BuddyFrameAllocator, CR3_PCID_NO_FLUSH, PerCpuFrameMagazine, PerCpuPcidCache,
+    };
+
+    // 1. Buddy 2 MiB zone: split down to 4 KiB and coalesce all the way back to 2 MiB.
+    let Ok(mut buddy) = BuddyFrameAllocator::new_zone(0x20_0000, 512) else {
+        std::process::exit(101);
+    };
+    assert_eq!(buddy.free_pages(), 512);
+    let Ok(huge) = buddy.alloc_order(9) else {
+        std::process::exit(101);
+    };
+    assert_eq!(huge, FrameId(0x20_0000));
+    assert_eq!(buddy.free_pages(), 0);
+    assert_eq!(buddy.alloc_order(0), Err(KernelErrorCode::QuotaExceeded));
+    assert_eq!(buddy.free_order(huge, 9), Ok(()));
+    // Double free fails closed.
+    assert_eq!(
+        buddy.free_order(huge, 9),
+        Err(KernelErrorCode::InvalidField)
+    );
+
+    let Ok(f0) = buddy.alloc_order(0) else {
+        std::process::exit(101);
+    };
+    let Ok(f1) = buddy.alloc_order(0) else {
+        std::process::exit(101);
+    };
+    assert_eq!(f1.0 - f0.0, 4096);
+    assert_eq!(buddy.free_order(f0, 0), Ok(()));
+    assert_eq!(buddy.free_order(f1, 0), Ok(()));
+    assert_eq!(buddy.free_pages(), 512);
+    assert!(buddy.coalesce_merges() >= 9);
+    // Coalesced back into a single 2 MiB order-9 block.
+    assert_eq!(buddy.alloc_order(9), Ok(FrameId(0x20_0000)));
+    assert_eq!(buddy.free_order(FrameId(0x20_0000), 9), Ok(()));
+
+    // 2. Per-CPU magazine hits, batch refill, batch drain, and conservation.
+    let mut mag: PerCpuFrameMagazine<16> = PerCpuFrameMagazine::new();
+    let mut held = [FrameId(0); 24];
+    for slot in &mut held {
+        let Ok(f) = mag.alloc_4k(&mut buddy) else {
+            std::process::exit(101);
+        };
+        *slot = f;
+    }
+    assert!(mag.hits() > 0);
+    assert!(mag.refills() >= 3);
+    for f in held {
+        assert_eq!(mag.free_4k(f, &mut buddy), Ok(()));
+    }
+    assert!(mag.drains() >= 1);
+    assert!(mag.drain_all(&mut buddy).is_ok());
+    assert_eq!(buddy.free_pages(), 512);
+
+    // 3. PerCpuPcidCache hit sets CR3_PCID_NO_FLUSH, eviction clears bit 63.
+    let mut cache: PerCpuPcidCache<4> = PerCpuPcidCache::new();
+    let Ok(p1) = cache.plan_switch(10, 0x10_0000) else {
+        std::process::exit(101);
+    };
+    assert!(!p1.cache_hit && p1.flush_pcid_tlb && (p1.cr3_value & CR3_PCID_NO_FLUSH) == 0);
+    let Ok(p1_hit) = cache.plan_switch(10, 0x10_0000) else {
+        std::process::exit(101);
+    };
+    assert!(
+        p1_hit.cache_hit
+            && !p1_hit.flush_pcid_tlb
+            && p1_hit.pcid == p1.pcid
+            && (p1_hit.cr3_value & CR3_PCID_NO_FLUSH) != 0
+    );
+    for vs in [20u64, 30, 40, 50] {
+        assert!(cache.plan_switch(vs, 0x10_0000 + vs * 0x1000).is_ok());
+    }
+    // LRU evicted vspace 10 (wait: 10 was accessed twice before 20..50, so 10 is oldest -> evicted!).
+    assert_eq!(cache.invalidate_vspace(10), None);
+    assert!(cache.invalidate_vspace(50).is_some());
 }

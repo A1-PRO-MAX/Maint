@@ -1,9 +1,11 @@
 //! x86_64 CPU privilege boundary primitives: GDT/TSS/IST, 256-entry IDT, PerCpu GSBASE & SYSCALL/SYSRET.
 
+pub mod features;
 pub mod gdt_tss;
 pub mod idt;
 pub mod syscall;
 
+pub use features::CpuFeatures;
 pub use gdt_tss::{
     GdtTable, IST_DOUBLE_FAULT, IST_MACHINE_CHECK, IST_NMI, KERNEL_CS_SEL, KERNEL_DS_SEL, TSS_SEL,
     Tss64, USER_CS_SEL, USER_DS_SEL,

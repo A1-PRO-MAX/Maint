@@ -41,9 +41,41 @@ impl MacAuditEntry {
         buf[64..80].copy_from_slice(&self.uri_sha256_prefix);
         buf
     }
+
+    /// Zero-copy register-packed 10-word representation bit-identical to `serialize_mac_input()`.
+    #[inline(always)]
+    #[must_use]
+    pub const fn to_mac_words10(&self) -> [u64; 10] {
+        use crate::codec::read_u64_le;
+        let w2 = (self.tool_id as u64)
+            | ((self.domain_id as u64) << 32)
+            | ((self.error_code as u64) << 48);
+        let w3 = u64::from_le_bytes([
+            self.decision,
+            self.reserved[0],
+            self.reserved[1],
+            self.reserved[2],
+            self.reserved[3],
+            self.reserved[4],
+            self.reserved[5],
+            self.reserved[6],
+        ]);
+        [
+            self.seq,
+            self.policy_epoch,
+            w2,
+            w3,
+            read_u64_le(&self.prev_mac, 0),
+            read_u64_le(&self.prev_mac, 8),
+            read_u64_le(&self.args_sha256_prefix, 0),
+            read_u64_le(&self.args_sha256_prefix, 8),
+            read_u64_le(&self.uri_sha256_prefix, 0),
+            read_u64_le(&self.uri_sha256_prefix, 8),
+        ]
+    }
 }
 
-#[inline]
+#[inline(always)]
 const fn sip_round(v: &mut [u64; 4]) {
     v[0] = v[0].wrapping_add(v[1]);
     v[1] = v[1].rotate_left(13);
@@ -123,12 +155,73 @@ fn siphash24_128_k(k0: u64, k1: u64, bytes: &[u8]) -> [u8; 16] {
     out
 }
 
-/// Lightweight 128-bit keyed symmetric MAC (`SipHash-2-4-128`, single pass, zero SHA-256).
+/// Pre-derive the `(k0, k1)` SipHash-2-4-128 key words once from a 32-byte key.
+#[inline(always)]
 #[must_use]
-pub fn siphash24_128(key: &[u8; 32], bytes: &[u8]) -> [u8; 16] {
+pub const fn siphash_derive_keys(key: &[u8; 32]) -> (u64, u64) {
     use crate::codec::read_u64_le;
     let k0 = read_u64_le(key, 0) ^ read_u64_le(key, 16).rotate_left(17);
     let k1 = read_u64_le(key, 8) ^ read_u64_le(key, 24).rotate_left(31);
+    (k0, k1)
+}
+
+/// Register-native SipHash-2-4-128 over an exact 80-byte (`[u64; 10]`) audit payload.
+/// Bit-identical to `siphash24_128(key, &entry.serialize_mac_input())` with zero byte-copy buffer.
+#[inline(always)]
+#[must_use]
+pub fn siphash24_128_words10(k0: u64, k1: u64, words: [u64; 10]) -> [u8; 16] {
+    let mut v = [
+        k0 ^ 0x736F_6D65_7073_6575,
+        k1 ^ 0x646F_7261_6E64_6F6D ^ 0xEE,
+        k0 ^ 0x6C79_6765_6E65_7261,
+        k1 ^ 0x7465_6462_7974_6573,
+    ];
+    macro_rules! absorb {
+        ($m:expr) => {{
+            let m = $m;
+            v[3] ^= m;
+            sip_round(&mut v);
+            sip_round(&mut v);
+            v[0] ^= m;
+        }};
+    }
+    absorb!(words[0]);
+    absorb!(words[1]);
+    absorb!(words[2]);
+    absorb!(words[3]);
+    absorb!(words[4]);
+    absorb!(words[5]);
+    absorb!(words[6]);
+    absorb!(words[7]);
+    absorb!(words[8]);
+    absorb!(words[9]);
+    // Exact 80-byte length trailer: `(80u64 & 0xFF) << 56`.
+    absorb!(80u64 << 56);
+
+    v[2] ^= 0xEE;
+    sip_round(&mut v);
+    sip_round(&mut v);
+    sip_round(&mut v);
+    sip_round(&mut v);
+    let lo = v[0] ^ v[1] ^ v[2] ^ v[3];
+
+    v[1] ^= 0xDD;
+    sip_round(&mut v);
+    sip_round(&mut v);
+    sip_round(&mut v);
+    sip_round(&mut v);
+    let hi = v[0] ^ v[1] ^ v[2] ^ v[3];
+
+    let mut out = [0u8; 16];
+    out[0..8].copy_from_slice(&lo.to_le_bytes());
+    out[8..16].copy_from_slice(&hi.to_le_bytes());
+    out
+}
+
+/// Lightweight 128-bit keyed symmetric MAC (`SipHash-2-4-128`, single pass, zero SHA-256).
+#[must_use]
+pub fn siphash24_128(key: &[u8; 32], bytes: &[u8]) -> [u8; 16] {
+    let (k0, k1) = siphash_derive_keys(key);
     siphash24_128_k(k0, k1, bytes)
 }
 

@@ -152,14 +152,12 @@ impl X86_64Arch {
     }
 
     fn rdrand64() -> Result<u64, KernelErrorCode> {
-        // CPUID leaf 1 is architectural on x86_64; reading ECX reports CPU features.
-        let ecx = core::arch::x86_64::__cpuid(1).ecx;
-        if (ecx & (1 << 30)) == 0 {
+        if !crate::cpu::CpuFeatures::detect().has_rdrand() {
             return Err(KernelErrorCode::EntropyUnavailable);
         }
         for _ in 0..8 {
             let mut value = 0u64;
-            // SAFETY: RDRAND support was verified via CPUID leaf 1 ECX bit 30; destination
+            // SAFETY: RDRAND support was verified via cached CPUID leaf 1 ECX bit 30; destination
             // pointer is a valid stack slot and hardware sets CF via return value.
             let ok = unsafe { core::arch::x86_64::_rdrand64_step(&mut value) };
             if ok != 0 {

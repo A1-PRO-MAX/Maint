@@ -273,12 +273,68 @@ pub fn sha256_compress_block(state: &mut [u32; 8], block: &[u8; 64]) {
     state[7] = state[7].wrapping_add(h);
 }
 
+/// Precomputed FIPS 180-4 SHA-256 digest of the empty byte slice `b""`.
+pub const SHA256_EMPTY: [u8; 32] = [
+    0xe3, 0xb0, 0xc4, 0x42, 0x98, 0xfc, 0x1c, 0x14, 0x9a, 0xfb, 0xf4, 0xc8, 0x99, 0x6f, 0xb9, 0x24,
+    0x27, 0xae, 0x41, 0xe4, 0x64, 0x9b, 0x93, 0x4c, 0xa4, 0x95, 0x99, 0x1b, 0x78, 0x52, 0xb8, 0x55,
+];
+
+#[inline(always)]
+fn state_to_bytes(state: [u32; 8]) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    let (chunks, _) = out.as_chunks_mut::<4>();
+    for (chunk, word) in chunks.iter_mut().zip(state) {
+        chunk.copy_from_slice(&word.to_be_bytes());
+    }
+    out
+}
+
 /// One-shot SHA-256 over `data`.
 #[must_use]
 pub fn sha256(data: &[u8]) -> [u8; 32] {
     let mut h = Sha256::new();
     h.update(data);
     h.finalize()
+}
+
+/// Direct 2-block RFC 6962 internal node hash (`SHA-256(0x01 || left[32] || right[32])`),
+/// bypassing `Sha256` framing/padding state overhead (100% bit-identical to `sha256`).
+#[must_use]
+pub fn sha256_rfc6962_node(left: &[u8; 32], right: &[u8; 32]) -> [u8; 32] {
+    let mut state = H0;
+    let mut b0 = [0u8; 64];
+    b0[0] = 0x01;
+    b0[1..33].copy_from_slice(left);
+    b0[33..64].copy_from_slice(&right[..31]);
+    sha256_compress_block(&mut state, &b0);
+
+    let mut b1 = [0u8; 64];
+    b1[0] = right[31];
+    b1[1] = 0x80;
+    // 65 bytes = 520 bits = 0x0208.
+    b1[62] = 0x02;
+    b1[63] = 0x08;
+    sha256_compress_block(&mut state, &b1);
+    state_to_bytes(state)
+}
+
+/// Direct 2-block RFC 6962 leaf hash over a 96-byte audit record (`SHA-256(0x00 || raw[96])`).
+#[must_use]
+pub fn sha256_rfc6962_leaf_96(raw: &[u8; 96]) -> [u8; 32] {
+    let mut state = H0;
+    let mut b0 = [0u8; 64];
+    b0[0] = 0x00;
+    b0[1..64].copy_from_slice(&raw[..63]);
+    sha256_compress_block(&mut state, &b0);
+
+    let mut b1 = [0u8; 64];
+    b1[0..33].copy_from_slice(&raw[63..96]);
+    b1[33] = 0x80;
+    // 97 bytes = 776 bits = 0x0308.
+    b1[62] = 0x03;
+    b1[63] = 0x08;
+    sha256_compress_block(&mut state, &b1);
+    state_to_bytes(state)
 }
 
 /// Domain-separated SHA-256 (`H(domain || 0x00 || data)`).

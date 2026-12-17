@@ -89,7 +89,7 @@ maint-data-core = { path = "../crates/core/maint-data-core", default-features = 
 maint-governance-core = { path = "../crates/core/maint-governance-core", default-features = false }
 
 [profile.release]
-opt-level = "z"
+opt-level = 3
 lto = "fat"
 codegen-units = 1
 debug = 0
@@ -97,3 +97,9 @@ debug-assertions = false
 overflow-checks = false
 strip = "symbols"
 panic = "abort"
+
+[profile.release.package.os-boot-uefi]
+opt-level = "z"
+
+[profile.release.package.os-kernel]
+opt-level = "z"

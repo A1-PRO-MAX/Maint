@@ -6,15 +6,12 @@
 
 use os_abi::arch_port::ArchPort;
 use os_abi::audit::MacAuditEntry;
-use os_abi::crypto::{ct_eq, sha256};
+use os_abi::crypto::{SHA256_EMPTY, ct_eq, sha256_rfc6962_leaf_96, sha256_rfc6962_node};
 use os_abi::error::KernelErrorCode;
 
+#[inline(always)]
 fn rfc6962_node(left: &[u8; 32], right: &[u8; 32]) -> [u8; 32] {
-    let mut buf = [0u8; 65];
-    buf[0] = 0x01;
-    buf[1..33].copy_from_slice(left);
-    buf[33..65].copy_from_slice(right);
-    sha256(&buf)
+    sha256_rfc6962_node(left, right)
 }
 
 /// Fixed-memory RFC 6962 Merkle mountain frontier (O(log N) state, zero alloc).
@@ -67,7 +64,7 @@ impl MerkleFrontier {
     #[must_use]
     pub fn root(&self) -> [u8; 32] {
         if self.count == 0 {
-            return sha256(b"");
+            return SHA256_EMPTY;
         }
         let mut acc: Option<[u8; 32]> = None;
         let mut h = 0usize;
@@ -87,11 +84,10 @@ impl MerkleFrontier {
 /// Compute canonical RFC 6962 leaf digest (`0x00 || MacAuditEntry (96B)`).
 #[must_use]
 pub fn compute_audit_leaf(entry: &MacAuditEntry) -> [u8; 32] {
-    let mut buf = [0u8; 97];
-    buf[0] = 0x00;
-    buf[1..81].copy_from_slice(&entry.serialize_mac_input());
-    buf[81..97].copy_from_slice(&entry.mac);
-    sha256(&buf)
+    let mut raw = [0u8; 96];
+    raw[..80].copy_from_slice(&entry.serialize_mac_input());
+    raw[80..96].copy_from_slice(&entry.mac);
+    sha256_rfc6962_leaf_96(&raw)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
