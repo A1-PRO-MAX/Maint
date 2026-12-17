@@ -8,8 +8,8 @@ pub mod syscall;
 pub mod topology;
 
 pub use fast_hw::{
-    adaptive_spin_wait, is_valid_fsgs_base, read_fs_base_hw, read_gs_base_hw, write_fs_base_hw,
-    write_gs_base_hw,
+    adaptive_spin_wait, is_valid_fsgs_base, read_current_cpu_id_hw, read_fs_base_hw,
+    read_gs_base_hw, umonitor_umwait_hw, write_fs_base_hw, write_gs_base_hw,
 };
 pub use features::CpuFeatures;
 pub use gdt_tss::{

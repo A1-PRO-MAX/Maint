@@ -114,6 +114,8 @@ dependencies = [
  "os-abi",
  "os-arch-x86_64",
  "os-console",
+ "os-svc-bus",
+ "os-svc-governance",
  "os-svc-storage",
  "os-tcb",
 ]

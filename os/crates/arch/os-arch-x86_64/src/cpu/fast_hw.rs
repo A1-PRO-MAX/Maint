@@ -154,3 +154,68 @@ pub fn adaptive_spin_wait(spin_iter: u32, max_tpause_cycles: u64) {
         core::hint::spin_loop();
     }
 }
+
+/// Read current logical CPU ID / `IA32_TSC_AUX` in ~3 cycles via `RDPID` (`CPUID.07H:ECX[22]`),
+/// avoiding serializing `CPUID` on per-CPU scheduler / QSBR hot paths (`cpu` unsafe bucket: +1).
+#[inline]
+pub fn read_current_cpu_id_hw() -> Result<u32, KernelErrorCode> {
+    if !CpuFeatures::detect().has_rdpid() {
+        return Err(KernelErrorCode::Unsupported);
+    }
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
+    {
+        let aux: u64;
+        // SAFETY: `CpuFeatures::detect().has_rdpid()` verified CPUID.07H:ECX[22] support;
+        // `rdpid` reads only the architectural `IA32_TSC_AUX` register with zero memory access.
+        unsafe {
+            core::arch::asm!(
+                "rdpid {}",
+                out(reg) aux,
+                options(nomem, nostack, preserves_flags)
+            );
+        }
+        Ok(aux as u32)
+    }
+    #[cfg(not(all(target_arch = "x86_64", not(miri))))]
+    {
+        Err(KernelErrorCode::Unsupported)
+    }
+}
+
+/// Power-efficient cache-line address monitor/wait (`UMONITOR` + `UMWAIT` C0.2 under `WAITPKG`)
+/// for idle Ring 0/1 MPSC consumers (`cpu` unsafe bucket: +1, bare-metal only).
+#[inline]
+pub fn umonitor_umwait_hw(watch_addr: *const u64, max_cycles: u64) -> Result<(), KernelErrorCode> {
+    let raw = watch_addr as u64;
+    if raw == 0 || !is_valid_fsgs_base(raw) || !raw.is_multiple_of(8) {
+        return Err(KernelErrorCode::InvalidField);
+    }
+    if max_cycles == 0 || !CpuFeatures::detect().has_waitpkg() {
+        return Err(KernelErrorCode::Unsupported);
+    }
+    #[cfg(all(target_arch = "x86_64", target_os = "none"))]
+    {
+        // SAFETY: `watch_addr` is non-null, 8-byte aligned, canonical; CPUID verified WAITPKG;
+        // `umonitor` arms the address monitor and `umwait` parks in C0.2 until write or TSC deadline.
+        unsafe {
+            let now = core::arch::x86_64::_rdtsc();
+            let deadline = now.saturating_add(max_cycles.min(100_000));
+            let lo = deadline as u32;
+            let hi = (deadline >> 32) as u32;
+            core::arch::asm!(
+                "umonitor {addr}",
+                "umwait {ctrl:e}",
+                addr = in(reg) raw,
+                ctrl = in(reg) 0u32,
+                in("eax") lo,
+                in("edx") hi,
+                options(nostack)
+            );
+        }
+        Ok(())
+    }
+    #[cfg(not(all(target_arch = "x86_64", target_os = "none")))]
+    {
+        Err(KernelErrorCode::Unsupported)
+    }
+}

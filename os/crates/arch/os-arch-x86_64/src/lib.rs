@@ -25,7 +25,8 @@ pub use cpu::CpuFeatures;
 pub use crc_hw::{crc32c_gpr, has_hw_crc32c};
 pub use serial::Uart16550;
 pub use sha256_hw::{
-    has_hw_sha256, sha256_accel, sha256_compress_block_accel, sha256_rfc6962_node_accel,
+    HwSha256Accel, has_hw_sha256, sha256_accel, sha256_compress_block_accel,
+    sha256_rfc6962_leaf_96_accel, sha256_rfc6962_node_accel,
 };
 pub use simd::{
     find_u64_key_scalar, find_u64_key_simd, has_hw_avx2, is_forbidden_ascii,

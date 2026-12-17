@@ -228,13 +228,22 @@ struct InvpcidDesc {
     addr: u64,
 }
 
-/// Hardware `INVPCID` type 0 (individual-address invalidation for `(pcid, vaddr)`).
+/// `INVPCID` type 0: invalidate single linear address for one PCID.
+pub const INVPCID_TYPE_INDIVIDUAL_ADDR: u64 = 0;
+/// `INVPCID` type 1: invalidate all non-global entries for one PCID.
+pub const INVPCID_TYPE_SINGLE_CTX: u64 = 1;
+/// `INVPCID` type 2: invalidate all contexts including global entries.
+pub const INVPCID_TYPE_ALL_CTX_INCL_GLOBAL: u64 = 2;
+/// `INVPCID` type 3: invalidate all contexts excluding global entries.
+pub const INVPCID_TYPE_ALL_CTX_EXCL_GLOBAL: u64 = 3;
+
+/// Unified hardware `INVPCID` instruction (`type 0..=3`, `mm` bucket: 2 unsafe tokens total).
 ///
 /// # Safety
-/// Must execute in Ring 0 with a valid canonical `vaddr` and `pcid <= MAX_PCID`.
+/// Must execute in Ring 0 with a valid canonical `vaddr` (for type 0) and `pcid <= MAX_PCID`.
 #[cfg(all(target_arch = "x86_64", not(miri)))]
-pub unsafe fn invpcid_single_addr(pcid: u16, vaddr: u64) -> Result<(), KernelErrorCode> {
-    if pcid > MAX_PCID {
+pub unsafe fn invpcid_hw(inv_type: u64, pcid: u16, vaddr: u64) -> Result<(), KernelErrorCode> {
+    if inv_type > INVPCID_TYPE_ALL_CTX_EXCL_GLOBAL || pcid > MAX_PCID {
         return Err(KernelErrorCode::InvalidField);
     }
     if !CpuFeatures::detect().has_invpcid() {
@@ -244,39 +253,8 @@ pub unsafe fn invpcid_single_addr(pcid: u16, vaddr: u64) -> Result<(), KernelErr
         pcid: u64::from(pcid),
         addr: vaddr,
     };
-    let inv_type: u64 = 0;
     // SAFETY: Caller verified Ring 0 execution; `CpuFeatures::detect().has_invpcid()` confirmed
-    // CPUID.07H:EBX[10] support; `desc` is a valid 16-byte stack descriptor for type 0 INVPCID.
-    unsafe {
-        core::arch::asm!(
-            "invpcid {ty}, [{desc}]",
-            ty = in(reg) inv_type,
-            desc = in(reg) &desc,
-            options(nostack, preserves_flags)
-        );
-    }
-    Ok(())
-}
-
-/// Hardware `INVPCID` type 1 (single-context invalidation for all entries tagged with `pcid`).
-///
-/// # Safety
-/// Must execute in Ring 0 with `pcid <= MAX_PCID`.
-#[cfg(all(target_arch = "x86_64", not(miri)))]
-pub unsafe fn invpcid_single_ctx(pcid: u16) -> Result<(), KernelErrorCode> {
-    if pcid > MAX_PCID {
-        return Err(KernelErrorCode::InvalidField);
-    }
-    if !CpuFeatures::detect().has_invpcid() {
-        return Err(KernelErrorCode::Unsupported);
-    }
-    let desc = InvpcidDesc {
-        pcid: u64::from(pcid),
-        addr: 0,
-    };
-    let inv_type: u64 = 1;
-    // SAFETY: Caller verified Ring 0 execution; `CpuFeatures::detect().has_invpcid()` confirmed
-    // CPUID.07H:EBX[10] support; `desc` is a valid 16-byte stack descriptor for type 1 INVPCID.
+    // CPUID.07H:EBX[10] support; `desc` is a valid 16-byte stack descriptor for `inv_type <= 3`.
     unsafe {
         core::arch::asm!(
             "invpcid {ty}, [{desc}]",

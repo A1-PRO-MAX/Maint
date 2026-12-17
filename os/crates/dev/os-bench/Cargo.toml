@@ -21,5 +21,7 @@ workspace = true
 os-abi.workspace = true
 os-tcb.workspace = true
 os-arch-x86_64.workspace = true
+os-svc-bus.workspace = true
+os-svc-governance.workspace = true
 os-svc-storage.workspace = true
 os-console.workspace = true

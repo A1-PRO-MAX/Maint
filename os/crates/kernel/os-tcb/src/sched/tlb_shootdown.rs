@@ -8,8 +8,8 @@ use os_abi::arch_port::{ArchPort, VSpaceId};
 use os_abi::error::KernelErrorCode;
 
 const PAGE_BYTES: u64 = 4096;
-/// Threshold (512 × 4 KiB = 2 MiB) above which per-page invalidations escalate to full ASID flush.
-pub const TLB_FULL_FLUSH_PAGE_THRESHOLD: u64 = 512;
+/// Threshold (32 × 4 KiB = 128 KiB) above which per-page `INVPCID` loops escalate to full ASID flush.
+pub const TLB_FULL_FLUSH_PAGE_THRESHOLD: u64 = 32;
 
 /// 64-CPU active-residency tracker for a `VSpaceId`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,7 +117,7 @@ impl<const MAX_RANGES: usize> TlbShootdownBatcher<MAX_RANGES> {
         let end = vaddr
             .checked_add(len)
             .ok_or(KernelErrorCode::InvalidField)?;
-        let pages = len / PAGE_BYTES;
+        let pages = len >> 12;
         self.total_pages = self.total_pages.saturating_add(pages);
         if self.full_flush || self.total_pages > TLB_FULL_FLUSH_PAGE_THRESHOLD {
             self.full_flush = true;

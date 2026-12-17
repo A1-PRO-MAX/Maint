@@ -334,7 +334,7 @@ pub fn collect_footprints() -> Vec<FootprintCheck> {
             actual_bytes: size_of::<PerCpuRunQueue<64>>(),
             actual_align: align_of::<PerCpuRunQueue<64>>(),
             exact_bytes: None,
-            max_bytes: None,
+            max_bytes: Some(768),
             exact_align: Some(64),
         },
         FootprintCheck {
@@ -342,7 +342,7 @@ pub fn collect_footprints() -> Vec<FootprintCheck> {
             actual_bytes: size_of::<KernelState<ArchStub, 64, 32, 16>>(),
             actual_align: align_of::<KernelState<ArchStub, 64, 32, 16>>(),
             exact_bytes: None,
-            max_bytes: Some(24_064),
+            max_bytes: Some(19_456),
             exact_align: None,
         },
         FootprintCheck {
@@ -392,6 +392,30 @@ pub fn collect_footprints() -> Vec<FootprintCheck> {
             exact_bytes: Some(96),
             max_bytes: None,
             exact_align: Some(8),
+        },
+        FootprintCheck {
+            name: "ContextFrame",
+            actual_bytes: size_of::<os_arch_x86_64::context::ContextFrame>(),
+            actual_align: align_of::<os_arch_x86_64::context::ContextFrame>(),
+            exact_bytes: Some(64),
+            max_bytes: None,
+            exact_align: Some(64),
+        },
+        FootprintCheck {
+            name: "HotTcbState",
+            actual_bytes: size_of::<os_tcb::sched::HotTcbState>(),
+            actual_align: align_of::<os_tcb::sched::HotTcbState>(),
+            exact_bytes: Some(32),
+            max_bytes: None,
+            exact_align: Some(32),
+        },
+        FootprintCheck {
+            name: "ServiceChannelDescV2",
+            actual_bytes: size_of::<os_abi::service_channel::ServiceChannelDescV2>(),
+            actual_align: align_of::<os_abi::service_channel::ServiceChannelDescV2>(),
+            exact_bytes: Some(64),
+            max_bytes: None,
+            exact_align: Some(64),
         },
     ]
 }
@@ -1274,6 +1298,7 @@ pub fn run_all_benchmarks() -> Result<Vec<MetricSample>, String> {
     ));
 
     crate::suites_nextgen::append_nextgen_benchmarks(&mut out, &mut kstate, ep, cap)?;
+    crate::suites_hybrid::append_hybrid_benchmarks(&mut out)?;
 
     Ok(out)
 }

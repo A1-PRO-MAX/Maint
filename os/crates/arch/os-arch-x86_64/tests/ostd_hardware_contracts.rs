@@ -753,4 +753,38 @@ fn hybrid_cpuid_topology_x2apic_madt_and_srat_contracts() {
     assert_eq!(cpool.clean_4k_count(), 1);
     assert!(cpool.drain_all(&mut buddy).is_ok());
     assert_eq!(buddy.free_pages(), 512);
+
+    // 6. ISA co-design contracts: 64B single-cacheline ContextFrame, HwSha256Accel DigestAccelPort,
+    //    prefetch_read_t0, HwCachePersist, and RDPID/UMWAIT safe validation gates.
+    use os_abi::crypto::{sha256_rfc6962_leaf_96, sha256_rfc6962_node};
+    use os_abi::service_channel::{CachePersistPort, DigestAccelPort};
+    use os_arch_x86_64::HwSha256Accel;
+    use os_arch_x86_64::context::{ContextFrame, XSaveArea512};
+    use os_arch_x86_64::cpu::{read_current_cpu_id_hw, umonitor_umwait_hw};
+    use os_arch_x86_64::mm::{HwCachePersist, prefetch_read_t0};
+
+    assert_eq!(core::mem::size_of::<ContextFrame>(), 64);
+    assert_eq!(core::mem::align_of::<ContextFrame>(), 64);
+    assert_eq!(core::mem::size_of::<XSaveArea512>(), 576);
+    assert_eq!(core::mem::align_of::<XSaveArea512>(), 64);
+
+    let entry_96 = [0xA5u8; 96];
+    let hw_sha = HwSha256Accel;
+    assert_eq!(
+        hw_sha.sha256_rfc6962_leaf_96(&entry_96),
+        sha256_rfc6962_leaf_96(&entry_96)
+    );
+    assert_eq!(
+        hw_sha.sha256_rfc6962_node(&[0x11; 32], &[0x22; 32]),
+        sha256_rfc6962_node(&[0x11; 32], &[0x22; 32])
+    );
+
+    let sample_val = 42u64;
+    prefetch_read_t0((&sample_val as *const u64) as u64);
+    HwCachePersist.persist_range((&sample_val as *const u64) as u64, 8);
+    let _ = read_current_cpu_id_hw(); // Ok(tsc_aux) if host supports RDPID, else Err(Unsupported)
+    assert_eq!(
+        umonitor_umwait_hw(core::ptr::null(), 100),
+        Err(KernelErrorCode::InvalidField)
+    );
 }

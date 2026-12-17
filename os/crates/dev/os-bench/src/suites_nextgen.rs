@@ -275,6 +275,7 @@ pub fn append_nextgen_benchmarks<P: ArchPort>(
             });
         }
         let mut drain_buf = [BatchSqeV2::default(); 32];
+        mpsc.enter_active_poll();
         let mut cur_round = 0u64;
         let sample = measure_7_rounds_per_op(
             "ring0_mpsc_batch_4t_fanin_per_msg",

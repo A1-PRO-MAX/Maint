@@ -92,12 +92,12 @@ fn check_os_baseline_invariants(os_root: &Path, out: &mut Vec<GateViolation>) {
             }
         }
     }
-    if metric_count < 16 {
+    if metric_count < 38 {
         out.push(GateViolation {
             code: "OS_BASELINE_CONTRACT",
             file: "benches/baseline.json".to_owned(),
             line: 1,
-            message: format!("Expected >= 16 baseline metrics, found {metric_count}."),
+            message: format!("Expected >= 38 baseline metrics, found {metric_count}."),
         });
     }
 }
@@ -424,6 +424,35 @@ fn check_crate_sources(
                             ),
                         });
                     }
+                }
+            }
+            if tier != "dev"
+                && !rel.ends_with("bitset_pool.rs")
+                && t.contains("fn valid_")
+                && t.contains("_mask(")
+            {
+                out.push(GateViolation {
+                    code: "OS_NO_DUPLICATE_BITMASK_HELPER",
+                    file: rel.clone(),
+                    line: idx + 1,
+                    message:
+                        "Duplicate `valid_*_mask` helper forbidden; reuse `os_abi::valid_mask_u64`."
+                            .to_owned(),
+                });
+            }
+            if matches!(tier, "kernel" | "arch" | "boot" | "ring1") {
+                let code_part = t.split("//").next().unwrap_or("");
+                if code_part.contains("approval_respond_via_endpoint")
+                    || code_part.contains("StaticFrameAllocator")
+                {
+                    out.push(GateViolation {
+                        code: "OS_NO_LEGACY_COMPAT_FALLBACK",
+                        file: rel.clone(),
+                        line: idx + 1,
+                        message:
+                            "Retired legacy compat fallback symbol forbidden in Ring 0/1/arch/boot."
+                                .to_owned(),
+                    });
                 }
             }
         }

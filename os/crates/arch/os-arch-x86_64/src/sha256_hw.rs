@@ -6,6 +6,7 @@
 //! bit-identical output to `os_abi::crypto::sha256`.
 
 use os_abi::crypto::sha256_compress_block;
+use os_abi::service_channel::DigestAccelPort;
 
 const H0: [u32; 8] = [
     0x6a09_e667,
@@ -320,4 +321,39 @@ pub fn sha256_accel(data: &[u8]) -> [u8; 32] {
     tail[56..64].copy_from_slice(&bit_len.to_be_bytes());
     sha256_compress_block_accel(&mut state, &tail);
     finalize_state(state)
+}
+
+/// Hardware-accelerated RFC 6962 audit leaf digest (`SHA-256(0x00 || entry_96)`, 2 compressions).
+#[must_use]
+pub fn sha256_rfc6962_leaf_96_accel(entry_96: &[u8; 96]) -> [u8; 32] {
+    let mut state = H0;
+    let mut b0 = [0u8; 64];
+    b0[0] = 0x00;
+    b0[1..64].copy_from_slice(&entry_96[..63]);
+    sha256_compress_block_accel(&mut state, &b0);
+
+    let mut b1 = [0u8; 64];
+    b1[0..33].copy_from_slice(&entry_96[63..96]);
+    b1[33] = 0x80;
+    // 97 bytes = 776 bits = 0x0308
+    b1[62] = 0x03;
+    b1[63] = 0x08;
+    sha256_compress_block_accel(&mut state, &b1);
+    finalize_state(state)
+}
+
+/// Hardware `DigestAccelPort` bridging Intel/AMD SHA-NI into arch-neutral Ring 1 governance services.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct HwSha256Accel;
+
+impl DigestAccelPort for HwSha256Accel {
+    #[inline]
+    fn sha256_rfc6962_leaf_96(&self, entry_96: &[u8; 96]) -> [u8; 32] {
+        sha256_rfc6962_leaf_96_accel(entry_96)
+    }
+
+    #[inline]
+    fn sha256_rfc6962_node(&self, left: &[u8; 32], right: &[u8; 32]) -> [u8; 32] {
+        sha256_rfc6962_node_accel(left, right)
+    }
 }

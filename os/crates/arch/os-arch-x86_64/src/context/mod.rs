@@ -2,4 +2,4 @@
 
 pub mod switch;
 
-pub use switch::{ContextFrame, XSaveOwnerTracker};
+pub use switch::{ContextFrame, XSaveArea512, XSaveOwnerTracker};

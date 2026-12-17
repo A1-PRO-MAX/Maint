@@ -49,14 +49,17 @@ struct MpscProducerLine {
     _pad: [u64; 5],
 }
 
+const CONSUMER_AWAKE: u32 = 0;
+const CONSUMER_SLEEPING: u32 = 1;
+const CONSUMER_ACTIVE_POLL: u32 = 2;
+
 #[repr(C, align(64))]
 #[derive(Debug)]
 struct MpscConsumerLine {
     dequeue_pos: AtomicU64,
-    consumer_sleeping: AtomicU32,
-    consumer_active_poll: AtomicU32,
+    consumer_state: AtomicU32,
     closed: AtomicU32,
-    _pad: [u32; 11],
+    _pad: [u32; 12],
 }
 
 const _: () = {
@@ -116,10 +119,9 @@ impl<const CAP: usize> MpscBatchRingV2<CAP> {
             },
             consumer: MpscConsumerLine {
                 dequeue_pos: AtomicU64::new(0),
-                consumer_sleeping: AtomicU32::new(0),
-                consumer_active_poll: AtomicU32::new(0),
+                consumer_state: AtomicU32::new(CONSUMER_AWAKE),
                 closed: AtomicU32::new(0),
-                _pad: [0; 11],
+                _pad: [0; 12],
             },
             slots,
         }
@@ -285,11 +287,8 @@ impl<const CAP: usize> MpscBatchRingV2<CAP> {
 
     #[inline(always)]
     fn check_doorbell_needed(&self) -> bool {
-        // Active-poll fast path: while consumer is actively polling (and not armed asleep),
-        // skip the heavy `SeqCst` StoreLoad barrier to cut per-batch producer latency.
-        if self.consumer.consumer_active_poll.load(Ordering::Relaxed) != 0
-            && self.consumer.consumer_sleeping.load(Ordering::Relaxed) == 0
-        {
+        // Active-poll fast path: single relaxed load skips `SeqCst` barrier while consumer actively polls.
+        if self.consumer.consumer_state.load(Ordering::Relaxed) == CONSUMER_ACTIVE_POLL {
             self.producer
                 .wakeups_suppressed
                 .fetch_add(1, Ordering::Relaxed);
@@ -297,7 +296,7 @@ impl<const CAP: usize> MpscBatchRingV2<CAP> {
         }
         // StoreLoad fence pairs with consumer's `arm_sleep_if_empty()` to guarantee zero lost wakeups.
         fence(Ordering::SeqCst);
-        if self.consumer.consumer_sleeping.load(Ordering::Acquire) != 0 {
+        if self.consumer.consumer_state.load(Ordering::Acquire) == CONSUMER_SLEEPING {
             self.producer
                 .wakeups_emitted
                 .fetch_add(1, Ordering::Relaxed);
@@ -310,28 +309,27 @@ impl<const CAP: usize> MpscBatchRingV2<CAP> {
         }
     }
 
-    /// Enter active-poll mode (`SQPOLL`-style busy/UMWAIT drain): clears sleep state and allows
-    /// producers to skip `SeqCst` doorbell checks while polling is active.
+    /// Enter active-poll mode (`SQPOLL`-style busy/UMWAIT drain): allows producers to skip
+    /// `SeqCst` doorbell checks while polling is active.
     #[inline(always)]
     pub fn enter_active_poll(&self) {
-        self.consumer.consumer_sleeping.store(0, Ordering::Release);
         self.consumer
-            .consumer_active_poll
-            .store(1, Ordering::Release);
+            .consumer_state
+            .store(CONSUMER_ACTIVE_POLL, Ordering::Release);
     }
 
     /// Leave active-poll mode prior to calling `arm_sleep_if_empty()`.
     #[inline(always)]
     pub fn leave_active_poll(&self) {
         self.consumer
-            .consumer_active_poll
-            .store(0, Ordering::Release);
+            .consumer_state
+            .store(CONSUMER_AWAKE, Ordering::Release);
     }
 
     #[inline(always)]
     #[must_use]
     pub fn is_active_poll(&self) -> bool {
-        self.consumer.consumer_active_poll.load(Ordering::Acquire) != 0
+        self.consumer.consumer_state.load(Ordering::Acquire) == CONSUMER_ACTIVE_POLL
     }
 
     /// Single-consumer lock-free batch drain into `out`, returning count drained (`0..=out.len()`).
@@ -340,8 +338,10 @@ impl<const CAP: usize> MpscBatchRingV2<CAP> {
         if out.is_empty() {
             return 0;
         }
-        if self.consumer.consumer_sleeping.load(Ordering::Relaxed) != 0 {
-            self.consumer.consumer_sleeping.store(0, Ordering::Release);
+        if self.consumer.consumer_state.load(Ordering::Relaxed) == CONSUMER_SLEEPING {
+            self.consumer
+                .consumer_state
+                .store(CONSUMER_AWAKE, Ordering::Release);
         }
         let mut pos = self.consumer.dequeue_pos.load(Ordering::Relaxed);
         let mut taken = 0usize;
@@ -376,16 +376,17 @@ impl<const CAP: usize> MpscBatchRingV2<CAP> {
     /// checks both the head slot publication AND whether any producer has already claimed `pos`.
     pub fn arm_sleep_if_empty(&self) -> bool {
         self.consumer
-            .consumer_active_poll
-            .store(0, Ordering::Release);
-        self.consumer.consumer_sleeping.store(1, Ordering::Release);
+            .consumer_state
+            .store(CONSUMER_SLEEPING, Ordering::Release);
         fence(Ordering::SeqCst);
         let pos = self.consumer.dequeue_pos.load(Ordering::Relaxed);
         let slot = &self.slots[(pos as usize) & Self::MASK];
         if slot.seq.load(Ordering::Acquire) == pos.wrapping_add(1)
             || self.producer.enqueue_ticket.load(Ordering::Acquire) != pos
         {
-            self.consumer.consumer_sleeping.store(0, Ordering::Release);
+            self.consumer
+                .consumer_state
+                .store(CONSUMER_AWAKE, Ordering::Release);
             return false;
         }
         true
@@ -394,6 +395,8 @@ impl<const CAP: usize> MpscBatchRingV2<CAP> {
     /// Disarm sleep flag upon waking from IPI/notification.
     #[inline(always)]
     pub fn disarm_sleep(&self) {
-        self.consumer.consumer_sleeping.store(0, Ordering::Release);
+        self.consumer
+            .consumer_state
+            .store(CONSUMER_AWAKE, Ordering::Release);
     }
 }

@@ -54,17 +54,20 @@ impl CpuFeatures {
     }
 
     /// Detect and cache CPU hardware features once per process/boot (lock-free, 0 `unsafe`).
-    #[inline]
+    #[inline(always)]
     #[must_use]
     pub fn detect() -> Self {
         static CACHED: AtomicU64 = AtomicU64::new(0);
         let raw = CACHED.load(Ordering::Relaxed);
-        if (raw & FLAG_INITIALIZED) != 0 {
-            return Self(raw & !FLAG_INITIALIZED);
+        // Sign-bit test (`test rax, rax; js`) avoids 10-byte `movabs` masks on hot paths;
+        // `has_*()` checks specific feature bits and `bits()` masks off `FLAG_INITIALIZED`.
+        if (raw as i64) < 0 {
+            return Self(raw);
         }
         let detected = Self::detect_uncached();
-        CACHED.store(detected.0 | FLAG_INITIALIZED, Ordering::Relaxed);
-        detected
+        let stored = detected.0 | FLAG_INITIALIZED;
+        CACHED.store(stored, Ordering::Relaxed);
+        Self(stored)
     }
 
     #[cold]

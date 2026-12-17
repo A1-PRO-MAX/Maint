@@ -1869,3 +1869,134 @@ fn kani_eevdf_pick_bounds_and_monotonic_min_vruntime_v2() {
         assert!(rq.min_vruntime() >= min1);
     }
 }
+
+#[kani::proof]
+#[kani::unwind(10)]
+fn kani_const_fsm_terminal_absorption_and_transitions() {
+    use os_abi::state_machine::{APPROVAL_FSM, PROCESS_FSM, THREAD_FSM};
+
+    let from_t: u8 = kani::any();
+    let to_t: u8 = kani::any();
+    kani::assume(from_t < 9 && to_t < 9);
+    if THREAD_FSM.is_terminal(from_t) {
+        assert!(!THREAD_FSM.can_transition(from_t, to_t));
+    }
+
+    let from_p: u8 = kani::any();
+    let to_p: u8 = kani::any();
+    kani::assume(from_p < 6 && to_p < 6);
+    if PROCESS_FSM.is_terminal(from_p) {
+        assert!(!PROCESS_FSM.can_transition(from_p, to_p));
+    }
+
+    let from_a: u8 = kani::any();
+    let to_a: u8 = kani::any();
+    kani::assume(from_a < 6 && to_a < 6);
+    if APPROVAL_FSM.is_terminal(from_a) {
+        assert!(!APPROVAL_FSM.can_transition(from_a, to_a));
+    }
+}
+
+#[kani::proof]
+#[kani::unwind(10)]
+fn kani_gen_slot_pool_zero_aba_retirement() {
+    use os_abi::bitset_pool::GenSlotPool64;
+
+    let mut pool: GenSlotPool64<4> = GenSlotPool64::new();
+    assert!(pool.set_generation_for_audit(0, u32::MAX).is_ok());
+    let Ok(h0) = pool.alloc() else {
+        return;
+    };
+    assert_eq!(h0.slot, 0);
+    assert_eq!(h0.generation, u32::MAX);
+    assert!(pool.free(h0).is_ok());
+    // Permanently retired slot 0 can never be resolved or re-allocated.
+    assert!(pool.resolve(h0).is_err());
+    assert!((pool.retired_mask() & 1) != 0);
+    if let Ok(h1) = pool.alloc() {
+        assert_ne!(h1.slot, 0);
+    }
+}
+
+#[kani::proof]
+#[kani::unwind(12)]
+fn kani_hybrid_smp_placement_respects_affinity_and_p_core_isolation() {
+    use os_abi::thread_abi::TaskPlacementClass;
+    use os_abi::topology::{
+        CPU_CORE_FLAG_ONLINE, CoreTopologyTable, CpuCoreClass, CpuCoreDescV2,
+        FULL_CORE_CAPACITY_1024,
+    };
+    use os_tcb::sched::HybridSmpCoordinator;
+
+    let mut topo: CoreTopologyTable<4> = CoreTopologyTable::new();
+    let _ = topo.register_core(CpuCoreDescV2 {
+        logical_id: 0,
+        flags: CPU_CORE_FLAG_ONLINE,
+        hw_cpu_id: 0,
+        core_class: CpuCoreClass::Performance as u8,
+        smt_rank: 0,
+        llc_cluster_id: 0,
+        numa_node_id: 0,
+        capacity_1024: FULL_CORE_CAPACITY_1024,
+        efficiency_1024: 700,
+    });
+    let _ = topo.register_core(CpuCoreDescV2 {
+        logical_id: 1,
+        flags: CPU_CORE_FLAG_ONLINE,
+        hw_cpu_id: 1,
+        core_class: CpuCoreClass::Efficiency as u8,
+        smt_rank: 0,
+        llc_cluster_id: 0,
+        numa_node_id: 0,
+        capacity_1024: 576,
+        efficiency_1024: 920,
+    });
+    let _ = topo.register_core(CpuCoreDescV2 {
+        logical_id: 2,
+        flags: CPU_CORE_FLAG_ONLINE,
+        hw_cpu_id: 2,
+        core_class: CpuCoreClass::LowPowerEfficiency as u8,
+        smt_rank: 0,
+        llc_cluster_id: 1,
+        numa_node_id: 0,
+        capacity_1024: 384,
+        efficiency_1024: FULL_CORE_CAPACITY_1024,
+    });
+    let coord = HybridSmpCoordinator::new(topo);
+
+    let affinity: u64 = kani::any();
+    let pref: u16 = kani::any();
+    let cls_raw: u8 = kani::any();
+    kani::assume(affinity <= 0b111 && pref < 4 && cls_raw < 4);
+    let Some(cls) = TaskPlacementClass::from_u8(cls_raw) else {
+        return;
+    };
+    let picked = coord.select_target_cpu_hybrid(pref, affinity, cls);
+    if affinity == 0 {
+        assert!(picked.is_none());
+    } else if let Some(cpu) = picked {
+        assert!(((affinity >> cpu) & 1) != 0);
+        if cls == TaskPlacementClass::BackgroundMaintenance && (affinity & 0b110) != 0 {
+            assert_ne!(cpu, 0); // BackgroundMaintenance NEVER disturbs P-core 0 when E/LP-E permitted!
+        }
+    }
+}
+
+#[kani::proof]
+#[kani::unwind(4)]
+fn kani_eevdf_capacity_scaling_monotonic_zero_div() {
+    use os_tcb::sched::scale_vruntime_delta_cap;
+
+    let ticks: u64 = kani::any();
+    let nice: u8 = kani::any();
+    let cap_lo: u16 = kani::any();
+    let cap_hi: u16 = kani::any();
+    kani::assume(ticks >= 1 && ticks <= 1_000_000);
+    kani::assume(nice < 40);
+    kani::assume(cap_lo >= 1 && cap_lo <= cap_hi && cap_hi <= 1024);
+
+    let dv_lo = scale_vruntime_delta_cap(ticks, nice, cap_lo);
+    let dv_hi = scale_vruntime_delta_cap(ticks, nice, cap_hi);
+    assert!(dv_lo >= 1);
+    assert!(dv_hi >= dv_lo);
+}
