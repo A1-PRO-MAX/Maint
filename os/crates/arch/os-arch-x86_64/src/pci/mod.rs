@@ -3,6 +3,7 @@
 pub mod ecam;
 
 pub use ecam::{
-    EcamReadWindow, PciEcamReadPort, PcieParsedFunction, decode_msix_cap, decode_pcie_acs_cap,
-    encode_bdf, parse_pcie_config_function, scan_mcfg_segment_readonly,
+    EcamReadWindow, McfgBusScanner, PciEcamReadPort, PcieExtCaps, PcieParsedFunction,
+    decode_msix_cap, decode_pcie_acs_cap, encode_bdf, parse_pcie_config_function,
+    scan_mcfg_segment_readonly, walk_pcie_ecaps_port,
 };

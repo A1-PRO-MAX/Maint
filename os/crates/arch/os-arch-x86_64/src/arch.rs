@@ -415,3 +415,23 @@ impl ArchPort for X86_64Arch {
         Ok(())
     }
 }
+
+impl os_abi::arch_port::InterruptCtrlPort for X86_64Arch {
+    fn mask_irq(&mut self, irq: u16) -> Result<(), KernelErrorCode> {
+        <Self as ArchPort>::irq_mask(self, irq)
+    }
+
+    fn ack_irq(&mut self, irq: u16) -> Result<(), KernelErrorCode> {
+        <Self as ArchPort>::irq_ack(self, irq)
+    }
+
+    fn send_fixed_ipi(&mut self, target_cpu: u16) {
+        <Self as ArchPort>::ipi_send(self, target_cpu);
+    }
+}
+
+impl os_abi::arch_port::MonotonicTimerPort for X86_64Arch {
+    fn read_ticks(&mut self, kind: MonotonicClockKind) -> u64 {
+        <Self as ArchPort>::monotonic_ticks_kind(self, kind)
+    }
+}

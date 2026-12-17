@@ -3,15 +3,18 @@
 //! Strictly adheres to PCI-SIG standard offsets (`os_abi::constants::pci_spec::PCI_SPEC_*`).
 //! Ring 0 NEVER writes PCIe MMIO or decodes vendor-specific product logic during discovery.
 
+use os_abi::arch_port::BusRootScanPort;
 use os_abi::codec::{read_u16_le, read_u32_le};
 use os_abi::constants::{
     PCI_SPEC_BAR_IS_IO, PCI_SPEC_BAR_MEM_ADDR_MASK, PCI_SPEC_BAR_TYPE_64BIT, PCI_SPEC_CAP_ID_MSIX,
-    PCI_SPEC_CFG_BAR0, PCI_SPEC_CFG_CAP_PTR, PCI_SPEC_CFG_DEVICE_ID, PCI_SPEC_CFG_HEADER_TYPE,
-    PCI_SPEC_CFG_IRQ_LINE, PCI_SPEC_CFG_REV_CLASS, PCI_SPEC_CFG_STATUS, PCI_SPEC_CFG_VENDOR_ID,
-    PCI_SPEC_ECAM_FUNC_BYTES, PCI_SPEC_ECAP_BASE, PCI_SPEC_ECAP_ID_ACS, PCI_SPEC_HEADER_MULTIFUNC,
-    PCI_SPEC_HEADER_TYPE_MASK, PCI_SPEC_STATUS_CAP_LIST, PCI_SPEC_STD_HEADER_BYTES,
-    PCI_SPEC_VENDOR_INVALID, RING0_BUS_KIND_PCIE_ECAM, RING0_DEV_FLAG_ACS_ISOLATED,
-    RING0_DEV_FLAG_IOMMU_PROTECTED, RING0_DEV_FLAG_MSIX_CAPABLE,
+    PCI_SPEC_CFG_BAR0, PCI_SPEC_CFG_BRIDGE_BUS_NUMS, PCI_SPEC_CFG_CAP_PTR, PCI_SPEC_CFG_DEVICE_ID,
+    PCI_SPEC_CFG_HEADER_TYPE, PCI_SPEC_CFG_IRQ_LINE, PCI_SPEC_CFG_REV_CLASS, PCI_SPEC_CFG_STATUS,
+    PCI_SPEC_CFG_VENDOR_ID, PCI_SPEC_ECAM_FUNC_BYTES, PCI_SPEC_ECAP_BASE, PCI_SPEC_ECAP_ID_ACS,
+    PCI_SPEC_ECAP_ID_PASID, PCI_SPEC_ECAP_ID_SRIOV, PCI_SPEC_HEADER_MULTIFUNC,
+    PCI_SPEC_HEADER_TYPE_BRIDGE, PCI_SPEC_HEADER_TYPE_MASK, PCI_SPEC_MAX_CAP_HOPS,
+    PCI_SPEC_STATUS_CAP_LIST, PCI_SPEC_STD_HEADER_BYTES, PCI_SPEC_VENDOR_INVALID,
+    RING0_BUS_KIND_PCIE_ECAM, RING0_DEV_FLAG_ACS_ISOLATED, RING0_DEV_FLAG_IOMMU_PROTECTED,
+    RING0_DEV_FLAG_MSIX_CAPABLE, RING0_DEV_FLAG_PASID_CAPABLE, RING0_DEV_FLAG_SRIOV_CAPABLE,
 };
 use os_abi::device_abi::DeviceDescV2;
 use os_abi::error::KernelErrorCode;
@@ -231,7 +234,57 @@ pub fn parse_pcie_config_function(
     }))
 }
 
-/// Read-only scan of an ACPI `MCFG` PCIe segment via `PciEcamReadPort`, emitting sealed `DeviceDescV2` entries.
+/// PCIe extended capabilities (`0x100..0x1000`) decoded directly via `PciEcamReadPort` (0 stack copy).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PcieExtCaps {
+    pub has_acs: bool,
+    pub has_pasid: bool,
+    pub has_sriov: bool,
+}
+
+/// Walk PCIe extended capability list (`0x100..0x1000`, `<= 48` hops) directly via `PciEcamReadPort`.
+pub fn walk_pcie_ecaps_port<R: PciEcamReadPort>(
+    reader: &R,
+    bus: u8,
+    dev: u8,
+    func: u8,
+) -> PcieExtCaps {
+    let mut caps = PcieExtCaps::default();
+    let mut ptr = PCI_SPEC_ECAP_BASE;
+    let mut hops = 0u8;
+    while ptr >= PCI_SPEC_ECAP_BASE
+        && ptr + 4 <= PCI_SPEC_ECAM_FUNC_BYTES
+        && hops < PCI_SPEC_MAX_CAP_HOPS
+    {
+        let Ok(hdr) = reader.read_u32(bus, dev, func, ptr as u16) else {
+            break;
+        };
+        if hdr == 0 || hdr == u32::MAX {
+            break;
+        }
+        let cap_id = (hdr & 0xFFFF) as u16;
+        if cap_id == PCI_SPEC_ECAP_ID_ACS {
+            caps.has_acs = true;
+        } else if cap_id == PCI_SPEC_ECAP_ID_PASID {
+            caps.has_pasid = true;
+        } else if cap_id == PCI_SPEC_ECAP_ID_SRIOV {
+            caps.has_sriov = true;
+        }
+        let next = ((hdr >> 20) & 0x0FFC) as usize;
+        if next == 0 || next == ptr {
+            break;
+        }
+        ptr = next;
+        hops += 1;
+    }
+    caps
+}
+
+/// Bridge-pruned read-only scan of an ACPI `MCFG` PCIe segment via `PciEcamReadPort`.
+///
+/// Tracks Type 1 PCI-to-PCI bridge `[secondary..=subordinate]` bus ranges in a 256-bit bitmap so
+/// unpopulated bus numbers are skipped in 0 MMIO reads, and walks live PCIe extended capabilities
+/// (`0x100..0x1000`) directly via `reader` for real ACS, PASID, and SR-IOV detection.
 pub fn scan_mcfg_segment_readonly<R: PciEcamReadPort>(
     reader: &R,
     segment: McfgSegment,
@@ -246,78 +299,106 @@ pub fn scan_mcfg_segment_readonly<R: PciEcamReadPort>(
     let mut count = 0usize;
     let mut next_uid = start_uid;
     let mut cfg = [0u8; PCI_SPEC_STD_HEADER_BYTES];
+    let mut active_buses = [0u64; 4];
+    active_buses[usize::from(segment.start_bus >> 6)] |= 1u64 << (segment.start_bus & 63);
+
     let mut bus = segment.start_bus;
     loop {
-        for dev in 0u8..32 {
-            let id0 = reader.read_u32(bus, dev, 0, 0)?;
-            let vendor0 = (id0 & 0xFFFF) as u16;
-            if vendor0 == PCI_SPEC_VENDOR_INVALID || vendor0 == 0 {
-                continue;
-            }
-            let hdr_word = reader.read_u32(bus, dev, 0, 0x0C)?;
-            let hdr_byte = ((hdr_word >> 16) & 0xFF) as u8;
-            let max_func = if (hdr_byte & PCI_SPEC_HEADER_MULTIFUNC) != 0 {
-                8u8
-            } else {
-                1u8
-            };
-            for func in 0u8..max_func {
-                if count >= out.len() {
-                    return Ok(count);
-                }
-                let id = reader.read_u32(bus, dev, func, 0)?;
-                let v = (id & 0xFFFF) as u16;
-                if v == PCI_SPEC_VENDOR_INVALID || v == 0 {
+        if ((active_buses[usize::from(bus >> 6)] >> (bus & 63)) & 1) != 0 {
+            for dev in 0u8..32 {
+                let id0 = reader.read_u32(bus, dev, 0, 0)?;
+                let vendor0 = (id0 & 0xFFFF) as u16;
+                if vendor0 == PCI_SPEC_VENDOR_INVALID || vendor0 == 0 {
                     continue;
                 }
-                let mut off = 0u16;
-                while usize::from(off) < PCI_SPEC_STD_HEADER_BYTES {
-                    let word = reader.read_u32(bus, dev, func, off)?;
-                    let bytes = word.to_le_bytes();
-                    let dst = usize::from(off);
-                    cfg[dst..dst + 4].copy_from_slice(&bytes);
-                    off += 4;
-                }
-                let Some(parsed) = parse_pcie_config_function(&cfg)? else {
-                    continue;
+                let hdr_word = reader.read_u32(bus, dev, 0, 0x0C)?;
+                let hdr_byte = ((hdr_word >> 16) & 0xFF) as u8;
+                let max_func = if (hdr_byte & PCI_SPEC_HEADER_MULTIFUNC) != 0 {
+                    8u8
+                } else {
+                    1u8
                 };
-                let mut flags = 0u16;
-                if parsed.has_msix {
-                    flags |= RING0_DEV_FLAG_MSIX_CAPABLE;
+                for func in 0u8..max_func {
+                    if count >= out.len() {
+                        return Ok(count);
+                    }
+                    let id = reader.read_u32(bus, dev, func, 0)?;
+                    let v = (id & 0xFFFF) as u16;
+                    if v == PCI_SPEC_VENDOR_INVALID || v == 0 {
+                        continue;
+                    }
+                    let mut off = 0u16;
+                    while usize::from(off) < PCI_SPEC_STD_HEADER_BYTES {
+                        let word = reader.read_u32(bus, dev, func, off)?;
+                        let dst = usize::from(off);
+                        cfg[dst..dst + 4].copy_from_slice(&word.to_le_bytes());
+                        off += 4;
+                    }
+                    let Some(parsed) = parse_pcie_config_function(&cfg)? else {
+                        continue;
+                    };
+                    if parsed.header_type == PCI_SPEC_HEADER_TYPE_BRIDGE {
+                        let bus_nums = read_u32_le(&cfg, PCI_SPEC_CFG_BRIDGE_BUS_NUMS);
+                        let sec = ((bus_nums >> 8) & 0xFF) as u8;
+                        let sub = ((bus_nums >> 16) & 0xFF) as u8;
+                        if sec > bus && sec <= sub {
+                            let lo = sec.max(segment.start_bus);
+                            let hi = sub.min(segment.end_bus);
+                            let mut b = lo;
+                            while b <= hi {
+                                active_buses[usize::from(b >> 6)] |= 1u64 << (b & 63);
+                                if b == u8::MAX {
+                                    break;
+                                }
+                                b += 1;
+                            }
+                        }
+                    }
+                    let ecaps = walk_pcie_ecaps_port(reader, bus, dev, func);
+                    let mut flags = 0u16;
+                    if parsed.has_msix {
+                        flags |= RING0_DEV_FLAG_MSIX_CAPABLE;
+                    }
+                    if iommu_protected {
+                        flags |= RING0_DEV_FLAG_IOMMU_PROTECTED;
+                    }
+                    if parsed.has_acs || ecaps.has_acs {
+                        flags |= RING0_DEV_FLAG_ACS_ISOLATED;
+                    }
+                    if ecaps.has_pasid {
+                        flags |= RING0_DEV_FLAG_PASID_CAPABLE;
+                    }
+                    if ecaps.has_sriov {
+                        flags |= RING0_DEV_FLAG_SRIOV_CAPABLE;
+                    }
+                    let bdf = encode_bdf(bus, dev, func);
+                    out[count] = DeviceDescV2 {
+                        device_uid: next_uid,
+                        bus_kind: RING0_BUS_KIND_PCIE_ECAM,
+                        segment: segment.segment_group,
+                        bus_addr_bdf: u32::from(bdf),
+                        vendor_id: parsed.vendor_id,
+                        device_id: parsed.device_id,
+                        class_code: parsed.class_code,
+                        subclass: parsed.subclass,
+                        prog_if: parsed.prog_if,
+                        revision: parsed.revision,
+                        bar_count: parsed.bar_count,
+                        iommu_unit_idx,
+                        irq_hint: u16::from(parsed.irq_line),
+                        compat_hash: 0,
+                        bar0_phys: parsed.bar0_phys,
+                        bar0_len: if parsed.bar0_phys != 0 { 4096 } else { 0 },
+                        acs_group_id: u32::from(bdf),
+                        flags,
+                        ..DeviceDescV2::empty()
+                    }
+                    .seal();
+                    count += 1;
+                    next_uid = next_uid
+                        .checked_add(1)
+                        .ok_or(KernelErrorCode::QuotaExceeded)?;
                 }
-                if iommu_protected {
-                    flags |= RING0_DEV_FLAG_IOMMU_PROTECTED;
-                }
-                if parsed.has_acs {
-                    flags |= RING0_DEV_FLAG_ACS_ISOLATED;
-                }
-                let bdf = encode_bdf(bus, dev, func);
-                out[count] = DeviceDescV2 {
-                    device_uid: next_uid,
-                    bus_kind: RING0_BUS_KIND_PCIE_ECAM,
-                    segment: segment.segment_group,
-                    bus_addr_bdf: u32::from(bdf),
-                    vendor_id: parsed.vendor_id,
-                    device_id: parsed.device_id,
-                    class_code: parsed.class_code,
-                    subclass: parsed.subclass,
-                    prog_if: parsed.prog_if,
-                    revision: parsed.revision,
-                    bar_count: parsed.bar_count,
-                    iommu_unit_idx,
-                    irq_hint: u16::from(parsed.irq_line),
-                    compat_hash: 0,
-                    bar0_phys: parsed.bar0_phys,
-                    bar0_len: if parsed.bar0_phys != 0 { 4096 } else { 0 },
-                    acs_group_id: u32::from(bdf),
-                    flags,
-                    ..DeviceDescV2::default()
-                }
-                .seal();
-                count += 1;
-                next_uid = next_uid
-                    .checked_add(1)
-                    .ok_or(KernelErrorCode::QuotaExceeded)?;
             }
         }
         if bus == segment.end_bus {
@@ -326,4 +407,29 @@ pub fn scan_mcfg_segment_readonly<R: PciEcamReadPort>(
         bus += 1;
     }
     Ok(count)
+}
+
+/// High-cohesion Ring 0 PCIe ECAM root bus scanner adapter implementing `os_abi::BusRootScanPort`.
+pub struct McfgBusScanner<'a, R: PciEcamReadPort> {
+    pub reader: &'a R,
+    pub segment: McfgSegment,
+    pub iommu_unit_idx: u8,
+    pub iommu_protected: bool,
+}
+
+impl<R: PciEcamReadPort> BusRootScanPort for McfgBusScanner<'_, R> {
+    fn scan_root_devices(
+        &self,
+        start_uid: u32,
+        out: &mut [DeviceDescV2],
+    ) -> Result<usize, KernelErrorCode> {
+        scan_mcfg_segment_readonly(
+            self.reader,
+            self.segment,
+            self.iommu_unit_idx,
+            self.iommu_protected,
+            start_uid,
+            out,
+        )
+    }
 }

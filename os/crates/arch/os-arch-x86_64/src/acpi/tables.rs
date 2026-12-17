@@ -2,9 +2,10 @@
 
 use os_abi::boot_handoff::validate_acpi_sdt_table;
 use os_abi::codec::{read_u16_le, read_u32_le, read_u64_le};
+use os_abi::constants::{
+    ACPI_SDT_HEADER_BYTES, ACPI_SIG_DMAR, ACPI_SIG_MADT, ACPI_SIG_MCFG, ACPI_SIG_SRAT,
+};
 use os_abi::error::KernelErrorCode;
-
-const ACPI_SDT_HEADER_BYTES: usize = 36;
 
 /// Parsed ACPI `APIC` (MADT) interrupt controller topology (supports both xAPIC Type 0 and x2APIC Type 9).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,7 +20,7 @@ pub struct MadtInfo {
 
 /// Parse an ACPI `MADT` (`"APIC"`) table after strict SDT checksum & signature verification.
 pub fn parse_madt(raw: &[u8]) -> Result<MadtInfo, KernelErrorCode> {
-    validate_acpi_sdt_table(raw, b"APIC")?;
+    validate_acpi_sdt_table(raw, ACPI_SIG_MADT)?;
     if raw.len() < ACPI_SDT_HEADER_BYTES + 8 {
         return Err(KernelErrorCode::InvalidLength);
     }
@@ -81,7 +82,7 @@ pub struct McfgSegment {
 
 /// Parse up to `out.len()` PCIe ECAM segments from a validated ACPI `MCFG` table.
 pub fn parse_mcfg(raw: &[u8], out: &mut [McfgSegment]) -> Result<usize, KernelErrorCode> {
-    validate_acpi_sdt_table(raw, b"MCFG")?;
+    validate_acpi_sdt_table(raw, ACPI_SIG_MCFG)?;
     if raw.len() < ACPI_SDT_HEADER_BYTES + 8 {
         return Err(KernelErrorCode::InvalidLength);
     }
@@ -125,7 +126,7 @@ pub struct DmarInfo {
 
 /// Parse Intel VT-d `DMAR` table and extract up to 8 `DRHD` hardware remapping units.
 pub fn parse_dmar(raw: &[u8]) -> Result<DmarInfo, KernelErrorCode> {
-    validate_acpi_sdt_table(raw, b"DMAR")?;
+    validate_acpi_sdt_table(raw, ACPI_SIG_DMAR)?;
     if raw.len() < ACPI_SDT_HEADER_BYTES + 12 {
         return Err(KernelErrorCode::InvalidLength);
     }
@@ -185,7 +186,7 @@ pub struct SratInfo {
 
 /// Parse ACPI `SRAT` (`"SRAT"`) NUMA CPU/Memory proximity domains after SDT checksum verification.
 pub fn parse_srat(raw: &[u8]) -> Result<SratInfo, KernelErrorCode> {
-    validate_acpi_sdt_table(raw, b"SRAT")?;
+    validate_acpi_sdt_table(raw, ACPI_SIG_SRAT)?;
     // ACPI SRAT header: 36 B SDT + 12 B reserved = 48 B.
     if raw.len() < ACPI_SDT_HEADER_BYTES + 12 {
         return Err(KernelErrorCode::InvalidLength);

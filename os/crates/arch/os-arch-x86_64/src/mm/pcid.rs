@@ -3,6 +3,7 @@
 
 use os_abi::error::KernelErrorCode;
 
+#[cfg(all(target_arch = "x86_64", not(miri)))]
 use crate::cpu::CpuFeatures;
 use crate::paging::PAGE_BYTES;
 
@@ -222,6 +223,7 @@ impl<const SLOTS: usize> PerCpuPcidCache<SLOTS> {
     }
 }
 
+#[cfg(all(target_arch = "x86_64", not(miri)))]
 #[repr(C)]
 struct InvpcidDesc {
     pcid: u64,

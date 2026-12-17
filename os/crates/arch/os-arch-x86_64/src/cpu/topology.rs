@@ -58,6 +58,49 @@ pub const fn classify_core_type(
     }
 }
 
+#[cfg(all(target_arch = "x86_64", not(miri)))]
+fn fill_cpuid_topology(features: CpuFeatures, sample: &mut CpuLeafSample) {
+    let max_leaf = core::arch::x86_64::__cpuid(0).eax;
+    let topo_leaf = if max_leaf >= 0x1F {
+        0x1F
+    } else if max_leaf >= 0x0B {
+        0x0B
+    } else {
+        0
+    };
+    if topo_leaf != 0 {
+        let mut sub = 0u32;
+        while sub < 8 {
+            let res = core::arch::x86_64::__cpuid_count(topo_leaf, sub);
+            let level_type = (res.ecx >> 8) & 0xFF;
+            if level_type == 0 {
+                break;
+            }
+            let shift = (res.eax & 0x1F) as u8;
+            sample.x2apic_id = res.edx;
+            match level_type {
+                1 => sample.smt_shift = shift,
+                2 => sample.core_shift = shift,
+                _ => sample.llc_shift = shift,
+            }
+            sub += 1;
+        }
+        if sample.llc_shift == 0 {
+            sample.llc_shift = sample.core_shift.max(sample.smt_shift);
+        }
+    } else if max_leaf >= 1 {
+        let leaf1 = core::arch::x86_64::__cpuid(1);
+        sample.x2apic_id = (leaf1.ebx >> 24) & 0xFF;
+    }
+    if max_leaf >= 0x1A && features.has_hybrid() {
+        let leaf1a = core::arch::x86_64::__cpuid(0x1A);
+        sample.core_type_byte = ((leaf1a.eax >> 24) & 0xFF) as u8;
+    }
+}
+
+#[cfg(not(all(target_arch = "x86_64", not(miri))))]
+fn fill_cpuid_topology(_features: CpuFeatures, _sample: &mut CpuLeafSample) {}
+
 /// Probe the currently executing CPU's `CPUID.1FH` (fallback `0x0B`), `1AH`, and `06H` leaves.
 #[must_use]
 pub fn probe_current_cpu_leaf(logical_id: u16) -> CpuLeafSample {
@@ -68,47 +111,7 @@ pub fn probe_current_cpu_leaf(logical_id: u16) -> CpuLeafSample {
         has_waitpkg: features.has_waitpkg(),
         ..CpuLeafSample::default()
     };
-
-    #[cfg(all(target_arch = "x86_64", not(miri)))]
-    {
-        let max_leaf = core::arch::x86_64::__cpuid(0).eax;
-        let topo_leaf = if max_leaf >= 0x1F {
-            0x1F
-        } else if max_leaf >= 0x0B {
-            0x0B
-        } else {
-            0
-        };
-        if topo_leaf != 0 {
-            let mut sub = 0u32;
-            while sub < 8 {
-                let res = core::arch::x86_64::__cpuid_count(topo_leaf, sub);
-                let level_type = (res.ecx >> 8) & 0xFF;
-                if level_type == 0 {
-                    break;
-                }
-                let shift = (res.eax & 0x1F) as u8;
-                sample.x2apic_id = res.edx;
-                match level_type {
-                    1 => sample.smt_shift = shift,
-                    2 => sample.core_shift = shift,
-                    _ => sample.llc_shift = shift,
-                }
-                sub += 1;
-            }
-            if sample.llc_shift == 0 {
-                sample.llc_shift = sample.core_shift.max(sample.smt_shift);
-            }
-        } else if max_leaf >= 1 {
-            let leaf1 = core::arch::x86_64::__cpuid(1);
-            sample.x2apic_id = (leaf1.ebx >> 24) & 0xFF;
-        }
-        if max_leaf >= 0x1A && features.has_hybrid() {
-            let leaf1a = core::arch::x86_64::__cpuid(0x1A);
-            sample.core_type_byte = ((leaf1a.eax >> 24) & 0xFF) as u8;
-        }
-    }
-
+    fill_cpuid_topology(features, &mut sample);
     sample
 }
 
