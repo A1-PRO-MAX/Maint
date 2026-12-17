@@ -5,7 +5,12 @@
 
 use crate::constants::{
     RING0_APPROVAL_APPROVED, RING0_APPROVAL_CANCELLED, RING0_APPROVAL_CONSUMED,
-    RING0_APPROVAL_DENIED, RING0_APPROVAL_EXPIRED,
+    RING0_APPROVAL_DENIED, RING0_APPROVAL_EXPIRED, RING0_CIRCUIT_CLOSED, RING0_CIRCUIT_HALF_OPEN,
+    RING0_CIRCUIT_OPEN, RING0_DEV_STATE_ADMITTED, RING0_DEV_STATE_BINDING,
+    RING0_DEV_STATE_DEGRADED, RING0_DEV_STATE_DETACHED, RING0_DEV_STATE_MATCHED,
+    RING0_DEV_STATE_ONLINE, RING0_DEV_STATE_QUARANTINED, RING0_DRIVER_LOOP_ARMED,
+    RING0_DRIVER_LOOP_FAULTED, RING0_DRIVER_LOOP_QUIESCING, RING0_DRIVER_LOOP_RUNNING,
+    RING0_DRIVER_LOOP_STOPPED,
 };
 use crate::error::KernelErrorCode;
 
@@ -137,4 +142,49 @@ pub const APPROVAL_FSM: ConstFsm<6> = ConstFsm::new(
         | bit(RING0_APPROVAL_EXPIRED)
         | bit(RING0_APPROVAL_CANCELLED)
         | bit(RING0_APPROVAL_CONSUMED),
+);
+
+/// Canonical 8-state Device Lifecycle FSM (`DeviceLifecycleState`):
+/// `Discovered -> Matched|Detached`, `Matched -> Admitted|Quarantined`, `Admitted -> Binding|Quarantined`,
+/// `Binding -> Online|Quarantined`, `Online -> Degraded|Quarantined|Detached`,
+/// `Degraded -> Online|Quarantined|Detached`, `Quarantined -> Matched|Detached`, `Detached` absorbing.
+pub const DEVICE_FSM: ConstFsm<8> = ConstFsm::new(
+    [
+        bit(RING0_DEV_STATE_MATCHED) | bit(RING0_DEV_STATE_DETACHED),
+        bit(RING0_DEV_STATE_ADMITTED) | bit(RING0_DEV_STATE_QUARANTINED),
+        bit(RING0_DEV_STATE_BINDING) | bit(RING0_DEV_STATE_QUARANTINED),
+        bit(RING0_DEV_STATE_ONLINE) | bit(RING0_DEV_STATE_QUARANTINED),
+        bit(RING0_DEV_STATE_DEGRADED)
+            | bit(RING0_DEV_STATE_QUARANTINED)
+            | bit(RING0_DEV_STATE_DETACHED),
+        bit(RING0_DEV_STATE_ONLINE)
+            | bit(RING0_DEV_STATE_QUARANTINED)
+            | bit(RING0_DEV_STATE_DETACHED),
+        bit(RING0_DEV_STATE_MATCHED) | bit(RING0_DEV_STATE_DETACHED),
+        0,
+    ],
+    bit(RING0_DEV_STATE_DETACHED),
+);
+
+/// Canonical 3-state Circuit Breaker FSM (`Closed <-> Open <-> HalfOpen`).
+pub const CIRCUIT_FSM: ConstFsm<3> = ConstFsm::new(
+    [
+        bit(RING0_CIRCUIT_OPEN),
+        bit(RING0_CIRCUIT_HALF_OPEN),
+        bit(RING0_CIRCUIT_CLOSED) | bit(RING0_CIRCUIT_OPEN),
+    ],
+    0,
+);
+
+/// Canonical 6-state CPL3 Driver Domain Loop FSM (`Init -> Armed -> Running -> Quiescing|Faulted -> Stopped`).
+pub const DRIVER_LOOP_FSM: ConstFsm<6> = ConstFsm::new(
+    [
+        bit(RING0_DRIVER_LOOP_ARMED) | bit(RING0_DRIVER_LOOP_FAULTED),
+        bit(RING0_DRIVER_LOOP_RUNNING) | bit(RING0_DRIVER_LOOP_FAULTED),
+        bit(RING0_DRIVER_LOOP_QUIESCING) | bit(RING0_DRIVER_LOOP_FAULTED),
+        bit(RING0_DRIVER_LOOP_STOPPED) | bit(RING0_DRIVER_LOOP_FAULTED),
+        bit(RING0_DRIVER_LOOP_STOPPED),
+        0,
+    ],
+    bit(RING0_DRIVER_LOOP_STOPPED),
 );

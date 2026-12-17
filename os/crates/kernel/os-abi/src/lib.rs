@@ -1,5 +1,5 @@
 //! Zero-dependency bare-metal `#![no_std]`, `#![forbid(unsafe_code)]` strict ABI v2
-//! for non-POSIX, Zero-PTY, capability-governed Rust kernels (`maint-ring0-*`).
+//! for non-POSIX, Zero-PTY, capability-governed native Rust kernels (`os-abi`).
 //!
 //! All wire descriptors use canonical `*V2` naming and `RING0_*` constants. There are no
 //! legacy `*_V1` or compatibility aliases.
@@ -24,8 +24,10 @@ pub mod cap_obj;
 pub mod codec;
 pub mod constants;
 pub mod crypto;
+pub mod device_abi;
 pub mod dma_nvme;
 pub mod driver_grant;
+pub mod driver_loop;
 pub mod error;
 pub mod fast_ipc;
 pub mod ipc;
@@ -37,6 +39,7 @@ pub mod nvme;
 pub mod page_grant;
 pub mod policy;
 pub mod policy_desc;
+pub mod procmgr_abi;
 pub mod rescue_port;
 pub mod service_channel;
 pub mod shared_epoch;
@@ -80,8 +83,16 @@ pub use codec::{
 };
 pub use constants::*;
 pub use crypto::{Sha256, ct_eq, domain_hash, hex_nibble, is_entropy_healthy, sha256};
+pub use device_abi::{
+    BusEnumeratorPort, BusKind, DeviceAdmissionPort, DeviceDescV2, DeviceLifecycleState,
+    DriverBindPlanV2, DriverClassId, DriverClassManagerPort, DriverMatchRuleV2,
+};
 pub use dma_nvme::{DmaSgEntryV2, IommuMapDescV2};
 pub use driver_grant::DriverGrantBundleV2;
+pub use driver_loop::{
+    DriverControlCmd, DriverDomainLoop, DriverLoopHostPort, DriverLoopState, DriverTickBudget,
+    DriverTickReport,
+};
 pub use error::KernelErrorCode;
 pub use fast_ipc::{FastIpcCapCallV2, FastIpcReplyV2};
 pub use ipc::{
@@ -101,6 +112,10 @@ pub use policy::{
     BudgetContextDescV2, PrincipalCeilingV2, StaticNamespaceBindingV2, StaticUriPrefixV2,
 };
 pub use policy_desc::{RING0_POLICY_DESC_BYTES, StaticPolicyDescV2};
+pub use procmgr_abi::{
+    DeviceAdmissionReqV2, DeviceAdmissionVerdictV2, HeartbeatFrameV2, KernelLoopTelemetryV2,
+    ManagedUnitKind, ProcControlPort, ProcExitNotifyV2, ProcSpawnRequestV2,
+};
 pub use rescue_port::{
     RESCUE_FRAME_HEADER_BYTES, RESCUE_FRAME_TRAILER_BYTES, RESCUE_MAX_FRAME_BYTES,
     RESCUE_MAX_PAYLOAD_BYTES, RescueFrameV2, RescueOpcode, RescueTransportPort,
@@ -114,7 +129,10 @@ pub use shared_epoch::SharedEpochTracker;
 pub use shm_ring::{
     LocalSpscConsumer, LocalSpscProducer, ShmFrameSlotHeaderV2, ShmRingHeaderV2, shm_payload_crc32c,
 };
-pub use state_machine::{APPROVAL_FSM, ConstFsm, PROCESS_FSM, SERVICE_FSM, THREAD_FSM};
+pub use state_machine::{
+    APPROVAL_FSM, CIRCUIT_FSM, ConstFsm, DEVICE_FSM, DRIVER_LOOP_FSM, PROCESS_FSM, SERVICE_FSM,
+    THREAD_FSM,
+};
 pub use thread_abi::{SchedBandV2, TaskPlacementClass, ThreadSpawnDescV2, ThreadStateV2};
 pub use topology::{
     CPU_CORE_FLAG_ALL, CPU_CORE_FLAG_HAS_HFI, CPU_CORE_FLAG_HAS_WAITPKG, CPU_CORE_FLAG_ONLINE,

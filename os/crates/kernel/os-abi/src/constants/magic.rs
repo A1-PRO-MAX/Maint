@@ -1,0 +1,43 @@
+//! Canonical 4-byte ASCII little-endian wire magics and hardware ID ceilings (`RING0_*`).
+
+pub const RING0_BOOT_MAGIC: u32 = u32::from_le_bytes(*b"R0BT");
+pub const RING0_FW_ATTEST_MAGIC: u32 = u32::from_le_bytes(*b"R0FW");
+pub const RING0_HW_TOPO_MAGIC: u32 = u32::from_le_bytes(*b"R0HW");
+pub const RING0_CAP_SLOT_MAGIC: u32 = u32::from_le_bytes(*b"R0CS");
+pub const RING0_UNTYPED_MAGIC: u32 = u32::from_le_bytes(*b"R0UN");
+pub const RING0_PAGE_GRANT_MAGIC: u32 = u32::from_le_bytes(*b"R0PG");
+pub const RING0_DMA_SG_MAGIC: u32 = u32::from_le_bytes(*b"R0DM");
+pub const RING0_IOMMU_MAP_MAGIC: u32 = u32::from_le_bytes(*b"R0IM");
+pub const RING0_NVME_FDP_MAGIC: u32 = u32::from_le_bytes(*b"R0NF");
+pub const RING0_NVME_QUEUE_MAGIC: u32 = u32::from_le_bytes(*b"R0NQ");
+pub const RING0_BUDGET_CTX_MAGIC: u32 = u32::from_le_bytes(*b"R0BC");
+pub const RING0_BUS_FRAME_MAGIC: u32 = u32::from_le_bytes(*b"MCM2");
+pub const RING0_BUS_REPLY_MAGIC: u32 = u32::from_le_bytes(*b"MCR2");
+pub const RING0_POLICY_DESC_MAGIC: u32 = u32::from_le_bytes(*b"R0PL");
+pub const RING0_GLOBAL_OBJ_MAGIC: u32 = u32::from_le_bytes(*b"R0GO");
+pub const RING0_DIAG_MAGIC: u32 = u32::from_le_bytes(*b"R0DG");
+pub const RING0_FAULT_MAGIC: u32 = u32::from_le_bytes(*b"R0FL");
+pub const RING0_SHM_PRODUCER_MAGIC: u32 = u32::from_le_bytes(*b"R0P2");
+pub const RING0_SHM_CONSUMER_MAGIC: u32 = u32::from_le_bytes(*b"R0C2");
+pub const RING0_SHM_CONFIG_MAGIC: u32 = u32::from_le_bytes(*b"R0K2");
+pub const RING0_ENDPOINT_MAGIC: u32 = u32::from_le_bytes(*b"R0EP");
+pub const RING0_NOTIFICATION_MAGIC: u32 = u32::from_le_bytes(*b"R0NT");
+pub const RING0_IPC_BUFFER_MAGIC: u32 = u32::from_le_bytes(*b"R0IB");
+pub const RING0_REPLY_MAGIC: u32 = u32::from_le_bytes(*b"R0RP");
+pub const RING0_FAST_IPC_MAGIC: u32 = u32::from_le_bytes(*b"R0FI");
+pub const RING0_FAST_REPLY_MAGIC: u32 = u32::from_le_bytes(*b"R0FR");
+pub const RING0_RESCUE_FRAME_MAGIC: u32 = u32::from_le_bytes(*b"R0RS");
+pub const RING0_DRIVER_GRANT_MAGIC: u32 = u32::from_le_bytes(*b"R0DR");
+pub const RING0_ACCEL_GRANT_MAGIC: u32 = u32::from_le_bytes(*b"R0AC");
+pub const RING0_SERVICE_CHANNEL_MAGIC: u32 = u32::from_le_bytes(*b"R0SC");
+pub const RING0_DEVICE_DESC_MAGIC: u32 = u32::from_le_bytes(*b"R0DV");
+pub const RING0_MATCH_RULE_MAGIC: u32 = u32::from_le_bytes(*b"R0MR");
+pub const RING0_BIND_PLAN_MAGIC: u32 = u32::from_le_bytes(*b"R0BP");
+pub const RING0_PROC_SPAWN_MAGIC: u32 = u32::from_le_bytes(*b"R0PS");
+pub const RING0_HEARTBEAT_MAGIC: u32 = u32::from_le_bytes(*b"R0HB");
+pub const RING0_DEV_ADMIT_REQ_MAGIC: u32 = u32::from_le_bytes(*b"R0DA");
+pub const RING0_DEV_ADMIT_VERDICT_MAGIC: u32 = u32::from_le_bytes(*b"R0AV");
+pub const RING0_LOOP_TELEMETRY_MAGIC: u32 = u32::from_le_bytes(*b"R0LT");
+
+/// Maximum valid 20-bit PCIe Process Address Space ID (PASID `1..=0xF_FFFF`).
+pub const RING0_MAX_PASID: u32 = 0x000F_FFFF;
