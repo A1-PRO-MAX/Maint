@@ -44,7 +44,7 @@ jobs:
         run: |
           cargo +nightly miri test --manifest-path os/Cargo.toml -p os-abi --test abi_layout_contracts
           cargo +nightly miri test --manifest-path os/Cargo.toml -p os-abi --test abi_validation_contracts
-          cargo +nightly miri test --manifest-path os/Cargo.toml -p os-ring1-services --all-targets
+          cargo +nightly miri test --manifest-path os/Cargo.toml -p os-svc-bus -p os-svc-governance -p os-svc-storage -p os-console --all-targets
           cargo +nightly miri test --manifest-path os/Cargo.toml -p os-arch-x86_64 --test arch_contracts
           cargo +nightly miri test --manifest-path os/Cargo.toml -p os-tcb -p os-wire-proto -p os-mcp-bridge
 

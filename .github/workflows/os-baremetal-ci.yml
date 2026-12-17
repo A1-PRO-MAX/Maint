@@ -37,22 +37,31 @@ jobs:
         with:
           targets: x86_64-unknown-none,x86_64-unknown-uefi
 
-      - name: Run os-gates mechanical boundary checks
-        run: cargo run --manifest-path os/Cargo.toml -p os-gates -- check-all
+      - name: Install ast-grep for os/ structural checks
+        uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2
+        with:
+          tool: ast-grep
+
+      - name: Run os-gates & ast-grep boundary checks
+        run: |
+          cargo run --manifest-path os/Cargo.toml -p os-gates -- check-all
+          ast-grep scan --config os/sgconfig.yml --error os
 
       - name: Check bare-metal x86_64-unknown-none compilation and ELF64 W^X link
         run: |
-          cargo check --manifest-path os/Cargo.toml --target x86_64-unknown-none --no-default-features \
-            -p os-abi -p os-tcb -p os-arch-x86_64 -p os-ring1-services -p os-svc-governance -p os-svc-storage -p os-rescue-core -p os-boot-uefi -p os-kernel --lib
+          cargo clippy --manifest-path os/Cargo.toml --target x86_64-unknown-none --no-default-features \
+            -p os-abi -p os-tcb -p os-arch-x86_64 -p os-svc-bus -p os-svc-governance -p os-svc-storage -p os-rescue-core -p os-boot-uefi -p os-kernel --lib -- -D warnings
           cargo rustc --manifest-path os/Cargo.toml --release --target x86_64-unknown-none \
-            -p os-kernel --bin os-kernel -- -C link-arg=-Tos/targets/x86_64-kernel.ld -C code-model=kernel -C relocation-model=static
+            -p os-kernel --bin os-kernel -- -C link-arg=-Ttargets/x86_64-kernel.ld -C code-model=kernel -C relocation-model=static
 
       - name: Build UEFI x86_64-unknown-uefi PE32+ loader and stage0 smoke
         run: |
           cargo build --manifest-path os/Cargo.toml --release -p os-boot-uefi --bin os-boot-uefi --target x86_64-unknown-uefi
           cargo build --manifest-path os/Cargo.toml -p os-arch-x86_64 --example stage0_qemu_smoke --target x86_64-unknown-uefi
 
-      - name: Clippy and host test suite across os/ workspace
+      - name: Clippy, host test suite, and 6D os-bench baseline diff & contract check
         run: |
           cargo clippy --manifest-path os/Cargo.toml --workspace --all-targets -- -D warnings
           cargo test --manifest-path os/Cargo.toml --workspace
+          cargo run --manifest-path os/Cargo.toml --release -p os-bench -- check-baseline --base origin/main
+          cargo run --manifest-path os/Cargo.toml --release -p os-bench -- check --baseline benches/baseline.json --require-binaries

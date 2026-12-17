@@ -160,10 +160,17 @@ kani-check:
 # Run independent Dual-Subject Native OS workspace checks & gates (`os/`)
 os-gates:
     cargo run --manifest-path os/Cargo.toml -p os-gates -- check-all
+    ast-grep scan --config os/sgconfig.yml --error os
 
 os-check:
-    cargo check --manifest-path os/Cargo.toml --target x86_64-unknown-none --no-default-features -p os-abi -p os-tcb -p os-arch-x86_64 -p os-ring1-services
+    cargo check --manifest-path os/Cargo.toml --target x86_64-unknown-none --no-default-features -p os-abi -p os-tcb -p os-arch-x86_64 -p os-svc-bus -p os-svc-governance -p os-svc-storage -p os-rescue-core -p os-kernel --lib
+    cargo build --manifest-path os/Cargo.toml --target x86_64-unknown-uefi -p os-boot-uefi --bin os-boot-uefi
     cargo test --manifest-path os/Cargo.toml --workspace --exclude os-kernel --exclude os-boot-uefi
+
+os-bench base="HEAD":
+    cargo rustc --manifest-path os/Cargo.toml --release --target x86_64-unknown-none -p os-kernel --bin os-kernel -- -C link-arg=-Ttargets/x86_64-kernel.ld -C code-model=kernel -C relocation-model=static
+    cargo build --manifest-path os/Cargo.toml --release -p os-boot-uefi --bin os-boot-uefi --target x86_64-unknown-uefi
+    cargo run --manifest-path os/Cargo.toml --release -p os-bench -- check --baseline benches/baseline.json --base {{base}} --require-binaries
 
 # Build and headless-boot the x86_64 UEFI stage-0 QEMU smoke binary (requires qemu-system-x86_64 + OVMF on Linux/WSL)
 qemu-smoke ovmf="/usr/share/OVMF/OVMF_CODE_4M.fd":

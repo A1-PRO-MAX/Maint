@@ -161,6 +161,17 @@ fi
 # 6. Incremental compat, isolation & baseline-lock gate (never silently skip when code/policy/baseline changed)
 CODE_OR_POLICY="$(printf '%s\n' "$STAGED" | grep -E '^(crates/|Cargo\.toml$|deny\.toml$|[Jj]ustfile$|\.github/|\.githooks/|\.ast-grep/|sgconfig\.yml$)' || true)"
 BASELINE_STAGED="$(printf '%s\n' "$STAGED" | grep -E '^benches/baseline\.json$' || true)"
+OS_STAGED="$(printf '%s\n' "$STAGED" | grep -E '^os/' || true)"
+OS_BASELINE_STAGED="$(printf '%s\n' "$STAGED" | grep -E '^os/benches/(baseline|linux-reference)\.json$' || true)"
+if [ -n "$OS_STAGED" ]; then
+    cargo run --manifest-path os/Cargo.toml -p os-gates -- check-all >/dev/null
+    if command -v ast-grep >/dev/null 2>&1 && [ -f "$REPO_ROOT/os/sgconfig.yml" ]; then
+        ast-grep scan --config "$REPO_ROOT/os/sgconfig.yml" --error "$REPO_ROOT/os" >/dev/null
+    fi
+fi
+if [ -n "$OS_BASELINE_STAGED" ]; then
+    cargo run --manifest-path os/Cargo.toml --release -p os-bench -- check-baseline --base HEAD >/dev/null
+fi
 if [ -n "$CODE_OR_POLICY" ] || [ -n "$BASELINE_STAGED" ]; then
     MAINT_DEV_BIN=""
     if [ -x "$TARGET_DIR/release-dev/maint-dev.exe" ]; then
