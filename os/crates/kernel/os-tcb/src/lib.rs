@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 #![doc(hidden)]
 
+pub mod async_port;
 pub mod batch_pump;
 pub mod bus_frame;
 pub mod cspace;

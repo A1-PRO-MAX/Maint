@@ -15,6 +15,7 @@ pub const RING0_DOMAIN_DISPLAY: u16 = 11;
 pub const RING0_DOMAIN_INPUT: u16 = 12;
 pub const RING0_DOMAIN_CONSOLE: u16 = 13;
 pub const RING0_DOMAIN_IDL_REGISTRY: u16 = 14;
+pub const RING0_DOMAIN_COMPOSITOR: u16 = 15;
 
 /// Canonical typed native operation IDs (`u32`, clustered by domain high byte).
 pub const RING0_OP_VFS_READ: u32 = 0x0101;
@@ -45,13 +46,18 @@ pub const RING0_OP_STORAGE_POOL_REBALANCE: u32 = 0x0511;
 pub const RING0_OP_STORAGE_DISK_ATTACH: u32 = 0x0512;
 pub const RING0_OP_STORAGE_DISK_OFFLINE: u32 = 0x0513;
 pub const RING0_OP_STORAGE_DISK_FORMAT: u32 = 0x0514;
+pub const RING0_OP_STORAGE_DISK_LIST: u32 = 0x0515;
+pub const RING0_OP_STORAGE_GROWTH_QUERY: u32 = 0x0516;
 pub const RING0_OP_STORAGE_CACHE_PLAN: u32 = 0x0520;
 pub const RING0_OP_PROCMGR_SPAWN: u32 = 0x0601;
 pub const RING0_OP_PROCMGR_STOP: u32 = 0x0602;
 pub const RING0_OP_PROCMGR_INSPECT: u32 = 0x0603;
+pub const RING0_OP_PROCMGR_SCHED_STATS: u32 = 0x0604;
+pub const RING0_OP_PROCMGR_MEM_STATS: u32 = 0x0605;
 pub const RING0_OP_DEVMGR_PROBE: u32 = 0x0701;
 pub const RING0_OP_DEVMGR_BIND: u32 = 0x0702;
 pub const RING0_OP_DEVMGR_QUARANTINE: u32 = 0x0703;
+pub const RING0_OP_DEVMGR_TREE: u32 = 0x0704;
 pub const RING0_OP_ACCEL_SUBMIT: u32 = 0x0801;
 pub const RING0_OP_ACCEL_FENCE_WAIT: u32 = 0x0802;
 pub const RING0_OP_FW_TELEMETRY_READ: u32 = 0x0A01;
@@ -67,8 +73,10 @@ pub const RING0_OP_CONSOLE_CLEAR: u32 = 0x0D02;
 pub const RING0_OP_CONSOLE_STATUS: u32 = 0x0D03;
 pub const RING0_OP_CONSOLE_APPROVAL_LIST: u32 = 0x0D04;
 pub const RING0_OP_CONSOLE_POWER_HALT: u32 = 0x0D05;
+pub const RING0_OP_CONSOLE_THEME: u32 = 0x0D06;
 pub const RING0_OP_IDL_SCHEMA_LIST: u32 = 0x0E01;
 pub const RING0_OP_IDL_SCHEMA_INSPECT: u32 = 0x0E02;
+pub const RING0_OP_COMPOSITOR_STATS: u32 = 0x0F01;
 
 /// Native control bus opcodes (`u16`, stable; grouped by subsystem).
 pub const RING0_BUS_OP_PING: u16 = 0x0001;

@@ -29,7 +29,9 @@ pub const RING0_BOOT_FLAG_SELFCHECK_EXIT: u64 = 1 << 3;
 pub const RING0_BOOT_FLAG_INTERACTIVE_CONSOLE: u64 = 1 << 4;
 /// Indicates a verified `BootFramebufferDescV2` is attached at `framebuffer_desc_phys`.
 pub const RING0_BOOT_FLAG_HAS_FRAMEBUFFER: u64 = 1 << 5;
-pub const RING0_BOOT_FLAG_ALL: u64 = 0x003F;
+/// Indicates a measured CPL3 init console (`InitUserProcessDescV2`) is attached at `init_bundle_phys`.
+pub const RING0_BOOT_FLAG_HAS_INIT_CONSOLE: u64 = 1 << 6;
+pub const RING0_BOOT_FLAG_ALL: u64 = 0x007F;
 
 pub const RING0_FW_ATTEST_FLAG_ALL: u32 = 0x7;
 pub const RING0_HW_CAP_IOMMU: u32 = 1 << 0;
@@ -39,15 +41,49 @@ pub const RING0_HW_CAP_HYBRID: u32 = 1 << 3;
 pub const RING0_HW_CAP_HFI: u32 = 1 << 4;
 pub const RING0_HW_CAP_ALL: u32 = 0x1F;
 
+/// Canonical 4 KiB page granularity & kernel stack/RFLAGS constants (zero scattered literals).
+pub const RING0_PAGE_BYTES: usize = 4096;
+pub const RING0_PAGE_BYTES_U64: u64 = 4096;
+pub const RING0_KSTACK_SYSCALL_BYTES: usize = 16_384;
+pub const RING0_KSTACK_IST_BYTES: usize = 4096;
+pub const RING0_USER_RFLAGS_DEFAULT: u64 = 0x0002;
+
 /// Higher-half direct map and kernel stack layout shared between `os-boot-uefi` and `os-kernel`.
 pub const RING0_HHDM_OFFSET: u64 = 0xFFFF_8000_0000_0000;
 pub const RING0_KERNEL_STACK_GUARD_VA: u64 = 0xFFFF_FFFF_8020_0000;
 pub const RING0_KERNEL_STACK_BASE_VA: u64 = 0xFFFF_FFFF_8020_1000;
 pub const RING0_KERNEL_STACK_PAGES: usize = 8;
-/// Lower-half user-accessible W^X pages (PML4E[1], disjoint from low trampoline) for boot CPL3 probe.
+/// Lower-half user-accessible W^X pages (root table slot 1, disjoint from low trampoline).
 pub const RING0_CPL3_SELFTEST_CODE_VA: u64 = 0x0000_0080_0000_0000;
 pub const RING0_CPL3_SELFTEST_STACK_VA: u64 = 0x0000_0080_0000_2000;
 pub const RING0_CPL3_SELFTEST_STACK_TOP_VA: u64 = 0x0000_0080_0000_2FF0;
+
+/// Lower-half user virtual layout for the measured Ring 2 CPL3 console (`\EFI\OS\CONSOLE.ELF`).
+pub const RING0_USER_CONSOLE_BASE_VA: u64 = 0x0000_0080_0040_0000;
+pub const RING0_USER_CONSOLE_MAX_IMAGE_BYTES: usize = 512 * 1024;
+pub const RING0_USER_CONSOLE_STACK_GUARD_VA: u64 = 0x0000_0080_0060_0000;
+pub const RING0_USER_CONSOLE_STACK_BASE_VA: u64 = 0x0000_0080_0060_1000;
+pub const RING0_USER_CONSOLE_STACK_PAGES: usize = 48;
+pub const RING0_USER_CONSOLE_STACK_TOP_VA: u64 = RING0_USER_CONSOLE_STACK_BASE_VA
+    + (RING0_USER_CONSOLE_STACK_PAGES as u64 * RING0_PAGE_BYTES_U64)
+    - 16;
+pub const RING0_USER_CONSOLE_SHM_VA: u64 = 0x0000_0080_0100_0000;
+pub const RING0_CONSOLE_SHM_INPUT_RING_OFF: u32 = 4096;
+pub const RING0_CONSOLE_SHM_INPUT_SLOTS: u16 = 64;
+pub const RING0_CONSOLE_SHM_IDL_REQ_OFF: u32 = 12_288;
+pub const RING0_CONSOLE_SHM_IDL_REP_OFF: u32 = 20_480;
+pub const RING0_CONSOLE_SHM_IDL_BUF_BYTES: u32 = 8192;
+pub const RING0_CONSOLE_SHM_SURFACE_OFF: u32 = 65_536;
+
+/// Canonical byte offsets within the 4 KiB `boot_info_phys` handoff page.
+pub const RING0_BOOT_INFO_ATTEST_OFF: u64 = 256;
+pub const RING0_BOOT_INFO_RING_TABLE_OFF: u64 = 512;
+pub const RING0_BOOT_INFO_ROOT_CNODE_OFF: u64 = 1024;
+pub const RING0_BOOT_INFO_ACPI_FALLBACK_OFF: u64 = 1536;
+pub const RING0_BOOT_INFO_TOPO_OFF: u64 = 2048;
+pub const RING0_BOOT_INFO_CMD_RING_OFF: u64 = 2560;
+pub const RING0_BOOT_INFO_FB_OFF: u64 = 3072;
+pub const RING0_BOOT_INFO_INIT_OFF: u64 = 3328;
 
 /// QEMU `isa-debug-exit` I/O port (`iobase=0xf4,iosize=0x04`) and deterministic exit codes.
 /// Note: QEMU computes process exit code as `(value << 1) | 1` (`0x10` -> `33`).
@@ -70,6 +106,7 @@ pub const RING0_EXIT_CODE_KERNEL_HW_CAPS_FAIL: u32 = 0x24;
 pub const RING0_EXIT_CODE_KERNEL_TSC_FAIL: u32 = 0x25;
 pub const RING0_EXIT_CODE_KERNEL_LOOP_FAIL: u32 = 0x26;
 pub const RING0_EXIT_CODE_KERNEL_CPL3_FAIL: u32 = 0x27;
+pub const RING0_EXIT_CODE_KERNEL_USER_CONSOLE_FAIL: u32 = 0x28;
 pub const RING0_EXIT_CODE_KERNEL_PANIC: u32 = 0x2F;
 
 /// Canonical boot attestation policy label and self-test frame tag (zero scattered literals).

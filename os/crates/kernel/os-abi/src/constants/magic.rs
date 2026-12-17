@@ -46,6 +46,11 @@ pub const RING0_FB_DESC_MAGIC: u32 = u32::from_le_bytes(*b"R0FB");
 pub const RING0_DISPLAY_GRANT_MAGIC: u32 = u32::from_le_bytes(*b"R0SG");
 pub const RING0_KEY_EVENT_MAGIC: u32 = u32::from_le_bytes(*b"R0KY");
 pub const RING0_INPUT_GRANT_MAGIC: u32 = u32::from_le_bytes(*b"R0IG");
+pub const RING0_CONSOLE_PORTAL_MAGIC: u32 = u32::from_le_bytes(*b"R0CP");
+pub const RING0_INIT_USER_MAGIC: u32 = u32::from_le_bytes(*b"R0IU");
+pub const RING0_COMPOSITOR_LAYER_MAGIC: u32 = u32::from_le_bytes(*b"R0CL");
+pub const RING0_ASYNC_SQE_MAGIC: u32 = u32::from_le_bytes(*b"R0AQ");
+pub const RING0_ASYNC_CQE_MAGIC: u32 = u32::from_le_bytes(*b"R0AE");
 
 /// Maximum valid 20-bit PCIe Process Address Space ID (PASID `1..=0xF_FFFF`).
 pub const RING0_MAX_PASID: u32 = 0x000F_FFFF;

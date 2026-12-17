@@ -11,6 +11,7 @@
 pub mod accel_grant;
 pub mod addressing;
 pub mod arch_port;
+pub mod async_abi;
 pub mod audit;
 pub mod batch_ipc;
 pub mod bitset_pool;
@@ -22,6 +23,8 @@ pub mod bus_payload;
 pub mod bus_reply;
 pub mod cap_obj;
 pub mod codec;
+pub mod compositor_abi;
+pub mod console_shm;
 pub mod constants;
 pub mod crypto;
 pub mod device_abi;
@@ -53,6 +56,7 @@ pub mod shm_ring;
 pub mod shm_slot;
 pub mod shm_spsc;
 pub mod state_machine;
+pub mod theme_abi;
 pub mod thread_abi;
 pub mod tlv;
 pub mod topology;
@@ -63,6 +67,12 @@ pub use addressing::{DiagFrameV2, GlobalObjectRefV2};
 pub use arch_port::{
     ArchPort, ArchStub, AsidPoolId, BusRootScanPort, FrameId, InterruptCtrlPort, IommuDomainId,
     MonotonicClockKind, MonotonicTimerPort, PagePerms, VSpaceId,
+};
+pub use async_abi::{
+    ASYNC_SQE_FLAG_ALL, ASYNC_SQE_FLAG_CANCEL_ON_EPOCH, ASYNC_SQE_FLAG_DOORBELL_COALESCE,
+    AsyncCqeV2, AsyncEventKind, AsyncPriorityClass, AsyncSqeV2, RING0_TIMER_WHEEL_LEVELS,
+    RING0_TIMER_WHEEL_MAX_SPAN_TICKS, RING0_TIMER_WHEEL_SHIFT_PER_LEVEL,
+    RING0_TIMER_WHEEL_SLOTS_PER_LEVEL,
 };
 pub use audit::{MacAuditEntry, fast_summary16, siphash24_128};
 pub use batch_ipc::{
@@ -88,6 +98,18 @@ pub use cap_obj::{CapSlotDescV2, rights_mask_allowed_for_kind};
 pub use codec::{
     crc32c_abi, crc32c_const, crc32c_update, crc32c_update_const, is_all_zero, pack_u64_pair,
     ranges_overlap_u64,
+};
+pub use compositor_abi::{
+    CONSOLE_PORTAL_FLAG_ALL, CONSOLE_PORTAL_FLAG_HAS_GOP, CONSOLE_PORTAL_FLAG_INTERACTIVE,
+    CONSOLE_PORTAL_FLAG_SELFCHECK, CompositorLayerKind, ConsoleShmPortalHeaderV2,
+    INIT_USER_FLAG_ALL, INIT_USER_FLAG_INTERACTIVE, INIT_USER_FLAG_SELFCHECK,
+    InitUserProcessDescV2, SURFACE_LAYER_FLAG_ALL, SURFACE_LAYER_FLAG_DIRECT_BLIT_ELIGIBLE,
+    SURFACE_LAYER_FLAG_TRUSTED_OVERLAY, SurfaceLayerDescV2,
+};
+pub use console_shm::{
+    ConsoleLiveTelemetryV2, RING0_USER_EXIT_PORTAL_ERR, RING0_USER_EXIT_POWER_HALT,
+    RING0_USER_EXIT_SELFCHECK_OK, RING0_USER_EXIT_SYSCALL_OP, SHM_INPUT_RING_CONS_TAIL_OFF,
+    SHM_INPUT_RING_PROD_HEAD_OFF, SHM_INPUT_RING_SLOTS_OFF,
 };
 pub use constants::*;
 pub use crypto::{Sha256, ct_eq, domain_hash, hex_nibble, is_entropy_healthy, sha256};
@@ -152,6 +174,13 @@ pub use shm_ring::{
 pub use state_machine::{
     APPROVAL_FSM, CIRCUIT_FSM, ConstFsm, DEVICE_FSM, DRIVER_LOOP_FSM, PROCESS_FSM, SERVICE_FSM,
     THREAD_FSM,
+};
+pub use theme_abi::{
+    ConsoleThemeConfigV2, ConsoleThemePreset, PAL_APPROVAL_BG, PAL_APPROVAL_BORDER,
+    PAL_APPROVAL_TITLE, PAL_BG, PAL_COLOR_COUNT, PAL_CONTEXT_FG, PAL_CURSOR, PAL_ELAPSED_FG,
+    PAL_FG, PAL_GHOST_PREDICT, PAL_LIST_FG, PAL_LIST_SEL_BG, PAL_OS_BADGE, PAL_PATH_FG,
+    PAL_PROMPT_ERR, PAL_PROMPT_OK, PAL_SELECTION_BG, PAL_TOK_COMMAND, PAL_TOK_DURATION,
+    PAL_TOK_ERROR, PAL_TOK_MUTED, PAL_TOK_NUMBER, PAL_TOK_PARAM, PAL_TOK_STRING, PAL_TOK_TYPE,
 };
 pub use thread_abi::{SchedBandV2, TaskPlacementClass, ThreadSpawnDescV2, ThreadStateV2};
 pub use topology::{

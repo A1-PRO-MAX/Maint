@@ -1,6 +1,7 @@
 //! O(1) multi-core MCS scheduler, seL4-style Direct IPC switch, and coalesced TLB shootdown
 //! (`#![no_std]`, `#![forbid(unsafe_code)]`, zero heap allocation, strictly arch-neutral).
 
+pub mod controller;
 pub mod direct_ipc;
 pub mod dual_band;
 pub mod eevdf;
@@ -12,8 +13,10 @@ pub mod qsbr;
 pub mod runqueue;
 pub mod smp;
 pub mod thread_arena;
+pub mod timer_wheel;
 pub mod tlb_shootdown;
 
+pub use controller::{SchedTelemetrySnapshot, ThreadSchedController};
 pub use direct_ipc::{DirectIpcScheduler, IpcTcbMeta, SwitchDecision, TcbSchedState};
 pub use eevdf::{
     DualBandPick, DualBandScheduler, EevdfRunQueue, EevdfTaskSnapshot, EevdfTaskSpec,
@@ -31,4 +34,5 @@ pub use qsbr::SharedEpochTracker;
 pub use runqueue::{MAX_PRIORITY, NO_TCB, PerCpuRunQueue, RefillEntry, RefillQueue};
 pub use smp::{PerCpuWakeupInbox, SmpScheduler};
 pub use thread_arena::{ColdTcbMeta, HotTcbState, ThreadArena};
+pub use timer_wheel::{ExpiredTimer, HierarchicalTimerWheel, TimerHandle};
 pub use tlb_shootdown::{TlbFlushReport, TlbShootdownBatcher, VSpaceActiveMask};
