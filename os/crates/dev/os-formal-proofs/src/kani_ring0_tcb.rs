@@ -2168,6 +2168,7 @@ fn kani_teardown_cascade_quarantines_drivers_and_accel() {
     let mut hw = DomainHwTeardownCtx {
         drivers: &mut drivers,
         accel: &mut accel,
+        passthrough: None::<&mut os_tcb::objects::DriverPassthroughTable<2>>,
         cspace: &mut cspace,
         arch: &mut arch,
     };

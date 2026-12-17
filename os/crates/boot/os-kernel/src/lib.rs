@@ -8,12 +8,14 @@
 pub mod main_loop;
 pub mod runtime;
 pub mod syscall_dispatch;
+pub mod syscall_types;
 
 pub use main_loop::{KernelMainLoop, PrimordialControlHandles};
 pub use os_arch_x86_64::X86_64Arch;
 pub use runtime::KernelRuntime;
 pub use syscall_dispatch::{
-    ClosedSyscallOp, DeviceInventoryAction, KernelSyscallArgs, KernelSyscallResult,
-    MemCommitAction, ProcLifecycleAction, ThreadSchedAction, dispatch_cap_invoke_batch,
-    dispatch_closed_syscall, dispatch_driver_syscall, dispatch_preauth_batch_syscall,
+    ClosedSyscallOp, DeviceInventoryAction, DriverGrantBindAction, FirmwareQueryAction,
+    KernelSyscallArgs, KernelSyscallResult, MemCommitAction, ProcLifecycleAction,
+    ThreadSchedAction, dispatch_cap_invoke_batch, dispatch_closed_syscall, dispatch_driver_syscall,
+    dispatch_preauth_batch_syscall,
 };

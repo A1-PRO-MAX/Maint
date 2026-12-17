@@ -5,6 +5,7 @@
 //! and single-call atomic driver quarantine (Mask IRQ + IOMMU IOTLB flush + CNode revocation).
 
 use os_abi::arch_port::ArchPort;
+use os_abi::codec::ranges_overlap_u64;
 use os_abi::constants::{
     RING0_OBJ_DEVICE, RING0_OBJ_IOMMU_DOMAIN, RING0_OBJ_IRQ_HANDLER, RING0_OBJ_NOTIFICATION,
     RING0_OBJ_SHM_RING,
@@ -84,17 +85,6 @@ pub struct DriverQuarantineReport {
     pub irq_masked: bool,
     pub caps_revoked: usize,
     pub iommu_report: BatchUnmapReport,
-}
-
-#[inline]
-const fn ranges_overlap(a_start: u64, a_len: u64, b_start: u64, b_len: u64) -> bool {
-    let Some(a_end) = a_start.checked_add(a_len) else {
-        return true;
-    };
-    let Some(b_end) = b_start.checked_add(b_len) else {
-        return true;
-    };
-    a_start < b_end && b_start < a_end
 }
 
 /// Kernel-authoritative CPL3 driver registry with O(1) `irq_to_slot[256]` interrupt routing.
@@ -217,7 +207,7 @@ impl<const MAX_DRIVERS: usize> DriverAuthorityTable<MAX_DRIVERS> {
             return Err(KernelErrorCode::PermissionDenied);
         }
         for &(r_base, r_len) in kernel_reserved_ranges {
-            if ranges_overlap(bundle.mmio_bar_phys, bundle.mmio_bar_len, r_base, r_len) {
+            if ranges_overlap_u64(bundle.mmio_bar_phys, bundle.mmio_bar_len, r_base, r_len) {
                 return Err(KernelErrorCode::PermissionDenied);
             }
         }
@@ -237,7 +227,7 @@ impl<const MAX_DRIVERS: usize> DriverAuthorityTable<MAX_DRIVERS> {
                 return Err(KernelErrorCode::PermissionDenied);
             }
             let (b_phys, b_len) = self.bar_ranges[idx];
-            if ranges_overlap(bundle.mmio_bar_phys, bundle.mmio_bar_len, b_phys, b_len) {
+            if ranges_overlap_u64(bundle.mmio_bar_phys, bundle.mmio_bar_len, b_phys, b_len) {
                 return Err(KernelErrorCode::PermissionDenied);
             }
             if self.records[idx].driver_domain_id == bundle.driver_domain_id {

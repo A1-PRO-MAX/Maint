@@ -211,5 +211,14 @@ fn main() {
         ClosedSyscallOp::from_u64(18),
         Some(ClosedSyscallOp::DeviceInventoryQuery)
     );
+    assert_eq!(
+        ClosedSyscallOp::from_u64(19),
+        Some(ClosedSyscallOp::DriverGrantBind)
+    );
+    assert_eq!(
+        ClosedSyscallOp::from_u64(20),
+        Some(ClosedSyscallOp::FirmwareQuery)
+    );
+    assert_eq!(ClosedSyscallOp::from_u64(21), None);
     assert_eq!(ClosedSyscallOp::from_u64(99), None);
 }

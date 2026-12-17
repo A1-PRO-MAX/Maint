@@ -7,6 +7,7 @@
 //! zero Ring 0 syscalls on the hot data path.
 
 use os_abi::accel_grant::{AccelQueueGrantV2, TimelineFenceV2};
+use os_abi::codec::ranges_overlap_u64;
 use os_abi::constants::{
     RING0_OBJ_DEVICE, RING0_OBJ_FRAME, RING0_OBJ_IOMMU_DOMAIN, RING0_OBJ_SHM_RING,
 };
@@ -69,17 +70,6 @@ pub struct AccelQuarantineReport {
     pub new_generation: u32,
     pub fence_poisoned: bool,
     pub caps_revoked: usize,
-}
-
-#[inline]
-const fn ranges_overlap(a_start: u64, a_len: u64, b_start: u64, b_len: u64) -> bool {
-    let Some(a_end) = a_start.checked_add(a_len) else {
-        return true;
-    };
-    let Some(b_end) = b_start.checked_add(b_len) else {
-        return true;
-    };
-    a_start < b_end && b_start < a_end
 }
 
 /// Flat SoA kernel registry enforcing 20-bit PASID uniqueness and 4 KiB doorbell BAR isolation.
@@ -169,8 +159,8 @@ impl<const MAX_QUEUES: usize> AccelAuthorityTable<MAX_QUEUES> {
             return Err(KernelErrorCode::OwnerMismatch);
         }
         for &(r_base, r_len) in kernel_reserved_ranges {
-            if ranges_overlap(grant.doorbell_bar_phys, PAGE_BYTES, r_base, r_len)
-                || ranges_overlap(grant.fence_page_phys, PAGE_BYTES, r_base, r_len)
+            if ranges_overlap_u64(grant.doorbell_bar_phys, PAGE_BYTES, r_base, r_len)
+                || ranges_overlap_u64(grant.fence_page_phys, PAGE_BYTES, r_base, r_len)
             {
                 return Err(KernelErrorCode::PermissionDenied);
             }
@@ -182,12 +172,12 @@ impl<const MAX_QUEUES: usize> AccelAuthorityTable<MAX_QUEUES> {
             if self.pasids[idx] == grant.pasid {
                 return Err(KernelErrorCode::ProviderConflict);
             }
-            if ranges_overlap(
+            if ranges_overlap_u64(
                 grant.doorbell_bar_phys,
                 PAGE_BYTES,
                 self.doorbell_pages[idx],
                 PAGE_BYTES,
-            ) || ranges_overlap(
+            ) || ranges_overlap_u64(
                 grant.fence_page_phys,
                 PAGE_BYTES,
                 self.fence_pages[idx],

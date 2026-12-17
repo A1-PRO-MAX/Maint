@@ -132,9 +132,101 @@ fn device_inventory_enforces_bdf_uniqueness_and_boot_seal() {
         Err(KernelErrorCode::PermissionDenied)
     );
 
-    let mut snap = [DeviceDescV2::default(); 4];
+    let mut snap = [DeviceDescV2::empty(); 4];
     assert_eq!(inv.snapshot(Some(BusKind::PCIE_ECAM), &mut snap), 1);
     assert_eq!(snap[0].device_uid, 1);
+    assert_eq!(inv.snapshot(Some(BusKind::FIRMWARE_TABLE), &mut snap), 0);
+}
+
+#[test]
+fn firmware_inventory_and_passthrough_grant_binding_and_cascade_revocation() {
+    use os_abi::device_abi::DriverClassId;
+    use os_abi::driver_ports::DeviceAdmissionVerdictV2;
+    use os_abi::firmware_abi::{FirmwareNodeDescV2, FirmwareNodeKind, FirmwareTablePort};
+    use os_abi::passthrough_abi::PassthroughMode;
+    use os_tcb::objects::{DriverPassthroughTable, FirmwareInventoryTable};
+
+    let mut fw = FirmwareInventoryTable::<8>::new();
+    let tpm = FirmwareNodeDescV2 {
+        node_uid: 101,
+        node_kind: RING0_FW_NODE_TPM2_TIS,
+        acpi_sig: *ACPI_SIG_TPM2,
+        compat_hash: RING0_COMPAT_TPM2_TIS,
+        reg_base_phys: 0xFED4_0000,
+        reg_len: 0x5000,
+        ..FirmwareNodeDescV2::empty()
+    }
+    .seal();
+    let therm = FirmwareNodeDescV2 {
+        node_uid: 102,
+        node_kind: RING0_FW_NODE_ACPI_THERMAL,
+        acpi_sig: *ACPI_SIG_FADT,
+        compat_hash: RING0_COMPAT_ACPI_THERMAL,
+        ..FirmwareNodeDescV2::empty()
+    }
+    .seal();
+    assert_eq!(fw.register_boot_node(tpm), Ok(0));
+    assert_eq!(fw.register_boot_node(therm), Ok(1));
+    assert_eq!(
+        fw.register_boot_node(tpm),
+        Err(KernelErrorCode::ProviderConflict)
+    );
+    fw.seal_boot_firmware();
+    assert!(fw.is_boot_sealed());
+    let mut out = [FirmwareNodeDescV2::empty(); 4];
+    assert_eq!(
+        fw.snapshot_firmware_nodes(Some(FirmwareNodeKind::TPM2_TIS), &mut out),
+        Ok(1)
+    );
+    assert_eq!(out[0].node_uid, 101);
+    assert_eq!(fw.snapshot(None, &mut out), 2);
+
+    // DriverPassthroughTable fail-closed admission & owner-wide cascade revocation.
+    let mut pt = DriverPassthroughTable::<8>::new();
+    let stale_v = DeviceAdmissionVerdictV2 {
+        admitted: 1,
+        policy_epoch: 1,
+        device_uid: 501,
+        approved_dma_mb: 8,
+        audit_seq: 1,
+        ..DeviceAdmissionVerdictV2::empty()
+    }
+    .seal();
+    assert_eq!(
+        pt.bind_mediated_passthrough(
+            501,
+            42,
+            DriverClassId::FIRMWARE_PLATFORM,
+            &stale_v,
+            2,
+            PassthroughMode::KernelMediated,
+            0,
+        ),
+        Err(KernelErrorCode::InvalidGeneration)
+    );
+    let ok_v = DeviceAdmissionVerdictV2 {
+        admitted: 1,
+        policy_epoch: 2,
+        device_uid: 501,
+        approved_dma_mb: 8,
+        audit_seq: 2,
+        ..DeviceAdmissionVerdictV2::empty()
+    }
+    .seal();
+    let granted = pt.bind_mediated_passthrough(
+        501,
+        42,
+        DriverClassId::FIRMWARE_PLATFORM,
+        &ok_v,
+        2,
+        PassthroughMode::PreAuthBatch,
+        3,
+    );
+    assert!(granted.is_ok());
+    assert_eq!(pt.live_count(), 1);
+    assert_eq!(pt.revoke_by_owner(42), 1);
+    assert_eq!(pt.live_count(), 0);
+    assert!(pt.lookup_live(501).is_none());
 }
 
 #[test]
@@ -279,6 +371,7 @@ fn teardown_domain_cascade_atomically_quarantines_driver_and_accel_authorities()
         let mut hw = DomainHwTeardownCtx {
             drivers: &mut drivers,
             accel: &mut accel,
+            passthrough: None::<&mut os_tcb::objects::DriverPassthroughTable<4>>,
             cspace: &mut cspace,
             arch: &mut arch,
         };

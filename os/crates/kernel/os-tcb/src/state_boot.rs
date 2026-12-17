@@ -3,6 +3,7 @@
 use os_abi::arch_port::ArchPort;
 use os_abi::boot_info::KernelBootInfoV2;
 use os_abi::bus_frame::OperationManifestV2;
+use os_abi::constants::{RING0_DOM_AUDIT_KEY1, RING0_DOM_BOOT_GEN1};
 use os_abi::crypto::{domain_hash, is_entropy_healthy};
 use os_abi::error::KernelErrorCode;
 use os_abi::native_bus::{ApprovalAuthority, FrontendKind, NativePrincipalRole};
@@ -65,8 +66,8 @@ impl<P: ArchPort, const CAPS: usize, const AUDIT: usize, const APPROVALS: usize>
         let mut key_input = [0u8; 64];
         key_input[..32].copy_from_slice(&boot.entropy_seed);
         key_input[32..].copy_from_slice(&random);
-        let mut audit_key = domain_hash(b"R0AUDIT-KEY1", &key_input);
-        let gen_hash = domain_hash(b"R0BOOT-GEN1", &key_input);
+        let mut audit_key = domain_hash(RING0_DOM_AUDIT_KEY1, &key_input);
+        let gen_hash = domain_hash(RING0_DOM_BOOT_GEN1, &key_input);
         let raw_gen = u64::from_le_bytes([
             gen_hash[0],
             gen_hash[1],

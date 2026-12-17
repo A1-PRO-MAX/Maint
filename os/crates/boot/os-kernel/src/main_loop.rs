@@ -10,14 +10,16 @@ use os_abi::arch_port::ArchPort;
 use os_abi::boot_info::KernelBootInfoV2;
 use os_abi::constants::{
     RING0_BOOT_FLAG_SELFCHECK_EXIT, RING0_DOMAIN_DEVMGR, RING0_DOMAIN_GOV, RING0_DOMAIN_PROCMGR,
-    RING0_SELFCHECK_LOOP_TICKS,
+    RING0_PRIMORDIAL_IPC_BASE_VA, RING0_PRIMORDIAL_IPC_STRIDE, RING0_PRIMORDIAL_PT_DEVMGR,
+    RING0_PRIMORDIAL_PT_GOV, RING0_PRIMORDIAL_PT_PROCMGR, RING0_SELFCHECK_LOOP_TICKS,
 };
 use os_abi::device_abi::DeviceDescV2;
 use os_abi::error::KernelErrorCode;
+use os_abi::firmware_abi::FirmwareNodeDescV2;
 use os_abi::procmgr_abi::KernelLoopTelemetryV2;
 use os_abi::topology::{CoreTopologyTable, CpuCoreClass};
 use os_tcb::ipc::Notification;
-use os_tcb::objects::{DeviceInventoryTable, DriverAuthorityTable};
+use os_tcb::objects::{DeviceInventoryTable, DriverAuthorityTable, FirmwareInventoryTable};
 use os_tcb::sched::{
     IdleAction, KernelTickCoordinator, KernelTickInput, KernelTickOutcome, ProcSpawnSpec,
     ProcessArena, ProcessHandle, SharedEpochTracker, ThreadArena,
@@ -38,12 +40,14 @@ pub struct KernelMainLoop<
     const DRIVERS: usize = 8,
     const DEVS: usize = 16,
     const CPUS: usize = 8,
+    const FW: usize = 4,
 > {
     pub topology: CoreTopologyTable<CPUS>,
     pub procs: ProcessArena<PROCS>,
     pub threads: ThreadArena<THREADS>,
     pub drivers: DriverAuthorityTable<DRIVERS>,
     pub inventory: DeviceInventoryTable<DEVS>,
+    pub firmware: FirmwareInventoryTable<FW>,
     pub qsbr: SharedEpochTracker,
     pub tick_coord: KernelTickCoordinator,
     pub primordial: Option<PrimordialControlHandles>,
@@ -56,7 +60,8 @@ impl<
     const DRIVERS: usize,
     const DEVS: usize,
     const CPUS: usize,
-> KernelMainLoop<PROCS, THREADS, DRIVERS, DEVS, CPUS>
+    const FW: usize,
+> KernelMainLoop<PROCS, THREADS, DRIVERS, DEVS, CPUS, FW>
 {
     #[must_use]
     pub fn from_boot_info(boot: &KernelBootInfoV2, online_cpus: u16) -> Self {
@@ -67,6 +72,7 @@ impl<
             threads: ThreadArena::new(),
             drivers: DriverAuthorityTable::new(),
             inventory: DeviceInventoryTable::new(),
+            firmware: FirmwareInventoryTable::new(),
             qsbr: SharedEpochTracker::new(),
             tick_coord: KernelTickCoordinator::new(16),
             primordial: None,
@@ -74,16 +80,30 @@ impl<
         }
     }
 
-    /// Seed initial read-only devices, seal boot inventory, and bootstrap the 3 primordial Ring 1
-    /// control-plane domains (`procmgr`, `govsvc`, `devmgr`) with strict non-overlapping address spaces.
+    /// Seed initial read-only devices, seal boot device & firmware inventories, and bootstrap the
+    /// 3 primordial Ring 1 control-plane domains (`procmgr`, `govsvc`, `devmgr`).
     pub fn bootstrap_control_plane(
         &mut self,
         discovered: &[DeviceDescV2],
+    ) -> Result<PrimordialControlHandles, KernelErrorCode> {
+        self.bootstrap_control_plane_with_firmware(discovered, &[])
+    }
+
+    /// Seed initial read-only hardware devices + validated firmware nodes, seal both tables
+    /// permanently read-only, and bootstrap the 3 primordial Ring 1 control-plane domains.
+    pub fn bootstrap_control_plane_with_firmware(
+        &mut self,
+        discovered: &[DeviceDescV2],
+        fw_nodes: &[FirmwareNodeDescV2],
     ) -> Result<PrimordialControlHandles, KernelErrorCode> {
         for &dev in discovered {
             let _ = self.inventory.register_boot_device(dev)?;
         }
         self.inventory.seal_boot_inventory();
+        for &node in fw_nodes {
+            let _ = self.firmware.register_boot_node(node)?;
+        }
+        self.firmware.seal_boot_firmware();
 
         let online_mask = self.topology.online_mask().max(1);
         let spawn_primordial =
@@ -98,14 +118,33 @@ impl<
                     prio,
                     parent: None,
                     cspace_root_cap: u32::from(domain_id),
-                    ipc_buffer_vaddr: 0x1000_0000 + u64::from(domain_id) * 0x1_0000,
+                    ipc_buffer_vaddr: RING0_PRIMORDIAL_IPC_BASE_VA
+                        + u64::from(domain_id) * RING0_PRIMORDIAL_IPC_STRIDE,
                     affinity_mask: online_mask,
                 })
             };
 
-        let procmgr = spawn_primordial(&mut self.procs, RING0_DOMAIN_PROCMGR, 1, 0x0011_0000, 1)?;
-        let govsvc = spawn_primordial(&mut self.procs, RING0_DOMAIN_GOV, 2, 0x0012_0000, 2)?;
-        let devmgr = spawn_primordial(&mut self.procs, RING0_DOMAIN_DEVMGR, 3, 0x0013_0000, 3)?;
+        let procmgr = spawn_primordial(
+            &mut self.procs,
+            RING0_DOMAIN_PROCMGR,
+            1,
+            RING0_PRIMORDIAL_PT_PROCMGR,
+            1,
+        )?;
+        let govsvc = spawn_primordial(
+            &mut self.procs,
+            RING0_DOMAIN_GOV,
+            2,
+            RING0_PRIMORDIAL_PT_GOV,
+            2,
+        )?;
+        let devmgr = spawn_primordial(
+            &mut self.procs,
+            RING0_DOMAIN_DEVMGR,
+            3,
+            RING0_PRIMORDIAL_PT_DEVMGR,
+            3,
+        )?;
         let handles = PrimordialControlHandles {
             procmgr,
             govsvc,

@@ -1,7 +1,7 @@
-//! Unified Ring 0 `KernelRuntime` orchestrating all 18 closed microkernel syscalls across
+//! Unified Ring 0 `KernelRuntime` orchestrating all 20 closed microkernel syscalls across
 //! `KernelState`, `PreAuthLaneTable`, `FixedBufTable`, `DriverAuthorityTable`, `AccelAuthorityTable`,
-//! `DeviceInventoryTable`, `MemoryCommitController`, `ProcessArena`, `ThreadArena`, and
-//! `CoreTopologyTable` (`#![no_std]`, `#![forbid(unsafe_code)]`, zero heap).
+//! `DriverPassthroughTable`, `DeviceInventoryTable`, `FirmwareInventoryTable`, `MemoryCommitController`,
+//! `ProcessArena`, `ThreadArena`, and `CoreTopologyTable` (`#![no_std]`, `#![forbid(unsafe_code)]`, 0 heap).
 
 use os_abi::arch_port::ArchPort;
 use os_abi::error::KernelErrorCode;
@@ -11,7 +11,8 @@ use os_tcb::KernelState;
 use os_tcb::endpoint_ctx::TrustedEndpointHandle;
 use os_tcb::mm::MemoryCommitController;
 use os_tcb::objects::{
-    AccelAuthorityTable, DeviceInventoryTable, DriverAuthorityTable, FixedBufTable,
+    AccelAuthorityTable, DeviceInventoryTable, DriverAuthorityTable, DriverPassthroughTable,
+    FirmwareInventoryTable, FixedBufTable,
 };
 use os_tcb::preauth::PreAuthLaneTable;
 use os_tcb::sched::{
@@ -20,12 +21,12 @@ use os_tcb::sched::{
 };
 
 use crate::syscall_dispatch::{
-    DeviceInventoryAction, KernelSyscallArgs, KernelSyscallResult, MemCommitAction,
-    ProcLifecycleAction, ThreadSchedAction, dispatch_closed_syscall, dispatch_driver_syscall,
-    dispatch_preauth_batch_syscall,
+    DeviceInventoryAction, DriverGrantBindAction, FirmwareQueryAction, KernelSyscallArgs,
+    KernelSyscallResult, MemCommitAction, ProcLifecycleAction, ThreadSchedAction,
+    dispatch_closed_syscall, dispatch_driver_syscall, dispatch_preauth_batch_syscall,
 };
 
-/// Unified zero-heap Ring 0 runtime binding all kernel subsystems behind one 18-op syscall entry.
+/// Unified zero-heap Ring 0 runtime binding all kernel subsystems behind one 20-op syscall entry.
 pub struct KernelRuntime<
     'a,
     P: ArchPort,
@@ -36,7 +37,9 @@ pub struct KernelRuntime<
     const BUFS: usize,
     const DRIVERS: usize,
     const ACCEL: usize,
+    const PASSTHROUGH: usize,
     const DEVS: usize,
+    const FW: usize,
     const DOMAINS: usize,
     const VMAS: usize,
     const SHARED: usize,
@@ -49,7 +52,9 @@ pub struct KernelRuntime<
     pub fixed_bufs: &'a mut FixedBufTable<BUFS>,
     pub drivers: &'a mut DriverAuthorityTable<DRIVERS>,
     pub accel: &'a mut AccelAuthorityTable<ACCEL>,
+    pub passthrough: &'a mut DriverPassthroughTable<PASSTHROUGH>,
     pub inventory: &'a DeviceInventoryTable<DEVS>,
+    pub firmware: &'a FirmwareInventoryTable<FW>,
     pub driver_arch: &'a mut P,
     pub mem: &'a mut MemoryCommitController<DOMAINS, VMAS, SHARED>,
     pub procs: &'a mut ProcessArena<PROCS>,
@@ -66,7 +71,9 @@ impl<
     const BUFS: usize,
     const DRIVERS: usize,
     const ACCEL: usize,
+    const PASSTHROUGH: usize,
     const DEVS: usize,
+    const FW: usize,
     const DOMAINS: usize,
     const VMAS: usize,
     const SHARED: usize,
@@ -84,7 +91,9 @@ impl<
         BUFS,
         DRIVERS,
         ACCEL,
+        PASSTHROUGH,
         DEVS,
+        FW,
         DOMAINS,
         VMAS,
         SHARED,
@@ -93,7 +102,7 @@ impl<
         CPUS,
     >
 {
-    /// Single canonical entrypoint dispatching all 18 closed Ring 0 syscalls without heap alloc.
+    /// Single canonical entrypoint dispatching all 20 closed Ring 0 syscalls without heap alloc.
     pub fn dispatch_syscall(
         &mut self,
         caller: TrustedEndpointHandle,
@@ -199,6 +208,7 @@ impl<
                     let mut hw = DomainHwTeardownCtx {
                         drivers: self.drivers,
                         accel: self.accel,
+                        passthrough: Some(self.passthrough),
                         cspace: self.state.cspace_mut(),
                         arch: self.driver_arch,
                     };
@@ -246,6 +256,97 @@ impl<
                     Ok(KernelSyscallResult::InventoryRead {
                         count: 1,
                         inventory_epoch: self.inventory.inventory_epoch(),
+                    })
+                }
+            },
+            KernelSyscallArgs::DriverGrantBind(action) => match action {
+                DriverGrantBindAction::BindDriver {
+                    device_uid,
+                    class_id,
+                    verdict,
+                    bundle,
+                    notif_index,
+                    requested_mode,
+                } => {
+                    let epoch = self.state.policy().epoch();
+                    let grant = self.passthrough.bind_driver_passthrough(
+                        device_uid,
+                        class_id,
+                        verdict,
+                        epoch,
+                        bundle,
+                        notif_index,
+                        requested_mode,
+                        self.drivers,
+                        self.state.cspace(),
+                        &[],
+                    )?;
+                    Ok(KernelSyscallResult::PassthroughGranted(grant))
+                }
+                DriverGrantBindAction::BindAccel {
+                    device_uid,
+                    class_id,
+                    verdict,
+                    queue_grant,
+                } => {
+                    let epoch = self.state.policy().epoch();
+                    let grant = self.passthrough.bind_accel_passthrough(
+                        device_uid,
+                        class_id,
+                        verdict,
+                        epoch,
+                        queue_grant,
+                        self.accel,
+                        self.state.cspace(),
+                        &[],
+                    )?;
+                    Ok(KernelSyscallResult::PassthroughGranted(grant))
+                }
+                DriverGrantBindAction::BindMediated {
+                    device_uid,
+                    domain_id,
+                    class_id,
+                    verdict,
+                    mode,
+                    irq_notif_slot,
+                } => {
+                    let epoch = self.state.policy().epoch();
+                    let grant = self.passthrough.bind_mediated_passthrough(
+                        device_uid,
+                        domain_id,
+                        class_id,
+                        verdict,
+                        epoch,
+                        mode,
+                        irq_notif_slot,
+                    )?;
+                    Ok(KernelSyscallResult::PassthroughGranted(grant))
+                }
+                DriverGrantBindAction::RevokeDevice { device_uid } => {
+                    let new_epoch = self.passthrough.revoke_device(device_uid)?;
+                    Ok(KernelSyscallResult::Count(u64::from(new_epoch)))
+                }
+                DriverGrantBindAction::RevokeByOwner { owner_domain_id } => {
+                    let revoked = self.passthrough.revoke_by_owner(owner_domain_id);
+                    Ok(KernelSyscallResult::Count(revoked as u64))
+                }
+            },
+            KernelSyscallArgs::FirmwareQuery(action) => match action {
+                FirmwareQueryAction::Snapshot { kind_filter, out } => {
+                    let count = self.firmware.snapshot(kind_filter, out);
+                    Ok(KernelSyscallResult::FirmwareRead {
+                        count,
+                        firmware_epoch: self.firmware.firmware_epoch(),
+                    })
+                }
+                FirmwareQueryAction::LookupUid { node_uid, out } => {
+                    let Some(node) = self.firmware.get_by_uid(node_uid) else {
+                        return Err(KernelErrorCode::ResourceNotFound);
+                    };
+                    *out = *node;
+                    Ok(KernelSyscallResult::FirmwareRead {
+                        count: 1,
+                        firmware_epoch: self.firmware.firmware_epoch(),
                     })
                 }
             },

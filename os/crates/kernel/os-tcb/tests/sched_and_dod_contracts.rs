@@ -803,19 +803,31 @@ fn hybrid_topology_capacity_eevdf_thread_arena_qsbr_and_domain_teardown_contract
     tdesc.owner_pid = ph.pid;
     tdesc.owner_gen = ph.generation;
     assert!(threads.spawn(&tdesc).is_ok());
-    let Ok(report) =
-        teardown_domain_cascade::<os_abi::arch_port::ArchStub, 8, 16, 8, 8, 8, 16, 8, 1, 1, 1, 1>(
-            &mut procs,
-            &mut threads,
-            &mut preauth,
-            &mut fbufs,
-            &mut mem,
-            None,
-            ph,
-            retire_ep,
-            -9,
-        )
-    else {
+    let Ok(report) = teardown_domain_cascade::<
+        os_abi::arch_port::ArchStub,
+        8,
+        16,
+        8,
+        8,
+        8,
+        16,
+        8,
+        1,
+        1,
+        1,
+        1,
+        1,
+    >(
+        &mut procs,
+        &mut threads,
+        &mut preauth,
+        &mut fbufs,
+        &mut mem,
+        None,
+        ph,
+        retire_ep,
+        -9,
+    ) else {
         std::process::exit(101);
     };
     assert_eq!(report.domain_id, 77);

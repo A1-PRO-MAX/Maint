@@ -14,6 +14,7 @@ use os_abi::error::KernelErrorCode;
 #[derive(Debug, Clone)]
 pub struct DeviceInventoryTable<const MAX_DEVS: usize = 32> {
     live_mask: u64,
+    bus_masks: [u64; 8],
     uids: [u32; MAX_DEVS],
     bus_keys: [u64; MAX_DEVS],
     entries: [DeviceDescV2; MAX_DEVS],
@@ -38,33 +39,10 @@ impl<const MAX_DEVS: usize> DeviceInventoryTable<MAX_DEVS> {
         let _ = Self::VALID_MASK;
         Self {
             live_mask: 0,
+            bus_masks: [0u64; 8],
             uids: [0u32; MAX_DEVS],
             bus_keys: [0u64; MAX_DEVS],
-            entries: [const {
-                DeviceDescV2 {
-                    magic: 0,
-                    abi_version: 0,
-                    flags: 0,
-                    device_uid: 0,
-                    bus_kind: 0,
-                    segment: 0,
-                    bus_addr_bdf: 0,
-                    vendor_id: 0,
-                    device_id: 0,
-                    class_code: 0,
-                    subclass: 0,
-                    prog_if: 0,
-                    revision: 0,
-                    bar_count: 0,
-                    iommu_unit_idx: 0,
-                    irq_hint: 0,
-                    compat_hash: 0,
-                    bar0_phys: 0,
-                    bar0_len: 0,
-                    acs_group_id: 0,
-                    crc32c: 0,
-                }
-            }; MAX_DEVS],
+            entries: [DeviceDescV2::empty(); MAX_DEVS],
             boot_sealed: false,
             inventory_epoch: 1,
         }
@@ -113,8 +91,8 @@ impl<const MAX_DEVS: usize> DeviceInventoryTable<MAX_DEVS> {
     }
 
     #[inline]
-    fn find_slot_by_bus_key(&self, key: u64) -> Option<usize> {
-        let mut mask = self.live_mask;
+    fn find_slot_by_bus_key(&self, bus_kind: u16, key: u64) -> Option<usize> {
+        let mut mask = self.live_mask & self.bus_masks[usize::from(bus_kind & 7)];
         while mask != 0 {
             let idx = mask.trailing_zeros() as usize;
             mask &= mask - 1;
@@ -145,7 +123,7 @@ impl<const MAX_DEVS: usize> DeviceInventoryTable<MAX_DEVS> {
         desc.validate()?;
         let key = Self::pack_bus_key(desc.bus_kind, desc.segment, desc.bus_addr_bdf);
         if self.find_slot_by_uid(desc.device_uid).is_some()
-            || self.find_slot_by_bus_key(key).is_some()
+            || self.find_slot_by_bus_key(desc.bus_kind, key).is_some()
         {
             return Err(KernelErrorCode::ProviderConflict);
         }
@@ -154,7 +132,9 @@ impl<const MAX_DEVS: usize> DeviceInventoryTable<MAX_DEVS> {
             return Err(KernelErrorCode::QuotaExceeded);
         }
         let idx = free.trailing_zeros() as usize;
-        self.live_mask |= 1u64 << idx;
+        let bit = 1u64 << idx;
+        self.live_mask |= bit;
+        self.bus_masks[usize::from(desc.bus_kind & 7)] |= bit;
         self.uids[idx] = desc.device_uid;
         self.bus_keys[idx] = key;
         self.entries[idx] = desc;
@@ -174,7 +154,9 @@ impl<const MAX_DEVS: usize> DeviceInventoryTable<MAX_DEVS> {
         if (prev.flags & os_abi::constants::RING0_DEV_FLAG_HOTPLUGGABLE) == 0 {
             return Err(KernelErrorCode::PermissionDenied);
         }
-        self.live_mask &= !(1u64 << idx);
+        let bit = 1u64 << idx;
+        self.live_mask &= !bit;
+        self.bus_masks[usize::from(prev.bus_kind & 7)] &= !bit;
         self.uids[idx] = 0;
         self.bus_keys[idx] = 0;
         self.inventory_epoch = self.inventory_epoch.saturating_add(1);
@@ -198,15 +180,20 @@ impl<const MAX_DEVS: usize> DeviceInventoryTable<MAX_DEVS> {
         segment: u16,
         bus_addr_bdf: u32,
     ) -> Option<&DeviceDescV2> {
-        let idx =
-            self.find_slot_by_bus_key(Self::pack_bus_key(bus_kind.0, segment, bus_addr_bdf))?;
+        let idx = self.find_slot_by_bus_key(
+            bus_kind.0,
+            Self::pack_bus_key(bus_kind.0, segment, bus_addr_bdf),
+        )?;
         Some(&self.entries[idx])
     }
 
-    /// Copy read-only snapshot entries (optionally filtered by `bus_filter`) into caller buffer.
+    /// Copy read-only snapshot entries (O(bus_live) bitset pre-filter when `bus_filter` is set).
     pub fn snapshot(&self, bus_filter: Option<BusKind>, out: &mut [DeviceDescV2]) -> usize {
         let mut written = 0usize;
-        let mut mask = self.live_mask;
+        let mut mask = match bus_filter {
+            Some(b) => self.live_mask & self.bus_masks[usize::from(b.0 & 7)],
+            None => self.live_mask,
+        };
         while mask != 0 && written < out.len() {
             let idx = mask.trailing_zeros() as usize;
             mask &= mask - 1;

@@ -12,7 +12,9 @@ use os_abi::state_machine::PROCESS_FSM;
 
 use crate::cspace::CapSpace;
 use crate::mm::MemoryCommitController;
-use crate::objects::{AccelAuthorityTable, DriverAuthorityTable, FixedBufTable};
+use crate::objects::{
+    AccelAuthorityTable, DriverAuthorityTable, DriverPassthroughTable, FixedBufTable,
+};
 use crate::preauth::PreAuthLaneTable;
 
 use super::runqueue::MAX_PRIORITY;
@@ -140,6 +142,7 @@ pub struct DomainTeardownReport {
     pub memory_pages_freed: u64,
     pub drivers_quarantined: usize,
     pub accel_queues_quarantined: usize,
+    pub passthrough_revoked: usize,
 }
 
 /// Optional hardware authority tables atomically quarantined during [`teardown_domain_cascade`].
@@ -150,9 +153,11 @@ pub struct DomainHwTeardownCtx<
     const EDGES: usize,
     const DRIVERS: usize,
     const ACCEL: usize,
+    const PASSTHROUGH: usize = 16,
 > {
     pub drivers: &'a mut DriverAuthorityTable<DRIVERS>,
     pub accel: &'a mut AccelAuthorityTable<ACCEL>,
+    pub passthrough: Option<&'a mut DriverPassthroughTable<PASSTHROUGH>>,
     pub cspace: &'a mut CapSpace<CAPS, EDGES>,
     pub arch: &'a mut P,
 }
@@ -386,13 +391,14 @@ pub fn teardown_domain_cascade<
     const EDGES: usize,
     const DRIVERS: usize,
     const ACCEL: usize,
+    const PASSTHROUGH: usize,
 >(
     procs: &mut ProcessArena<MAX_PROCS>,
     threads: &mut ThreadArena<MAX_THREADS>,
     preauth: &mut PreAuthLaneTable<LANES>,
     fixed_bufs: &mut FixedBufTable<BUFS>,
     mem: &mut MemoryCommitController<DOMAINS, VMAS, SHARED>,
-    hw: Option<&mut DomainHwTeardownCtx<'_, P, CAPS, EDGES, DRIVERS, ACCEL>>,
+    hw: Option<&mut DomainHwTeardownCtx<'_, P, CAPS, EDGES, DRIVERS, ACCEL, PASSTHROUGH>>,
     handle: ProcessHandle,
     retire_epoch: u64,
     exit_code: i32,
@@ -403,13 +409,16 @@ pub fn teardown_domain_cascade<
     let preauth_lanes_revoked = preauth.revoke_domain_lanes(domain_id);
     let fixed_bufs_revoked = fixed_bufs.revoke_domain(domain_id);
     let memory_pages_freed = mem.release_domain_all(domain_id).unwrap_or(0);
-    let (drivers_quarantined, accel_queues_quarantined) = match hw {
+    let (drivers_quarantined, accel_queues_quarantined, passthrough_revoked) = match hw {
         Some(ctx) => (
             ctx.drivers
                 .quarantine_by_owner(domain_id, ctx.cspace, ctx.arch),
             ctx.accel.quarantine_by_owner(domain_id, ctx.cspace),
+            ctx.passthrough
+                .as_mut()
+                .map_or(0, |pt| pt.revoke_by_owner(domain_id)),
         ),
-        None => (0, 0),
+        None => (0, 0, 0),
     };
     procs.mark_zombie(handle)?;
     Ok(DomainTeardownReport {
@@ -420,6 +429,7 @@ pub fn teardown_domain_cascade<
         memory_pages_freed,
         drivers_quarantined,
         accel_queues_quarantined,
+        passthrough_revoked,
     })
 }
 

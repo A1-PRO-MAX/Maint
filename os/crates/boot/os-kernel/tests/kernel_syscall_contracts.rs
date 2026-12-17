@@ -164,7 +164,15 @@ fn closed_8_primitive_syscall_dispatch_end_to_end() {
         ClosedSyscallOp::from_u64(18),
         Some(ClosedSyscallOp::DeviceInventoryQuery)
     );
-    assert_eq!(ClosedSyscallOp::from_u64(19), None);
+    assert_eq!(
+        ClosedSyscallOp::from_u64(19),
+        Some(ClosedSyscallOp::DriverGrantBind)
+    );
+    assert_eq!(
+        ClosedSyscallOp::from_u64(20),
+        Some(ClosedSyscallOp::FirmwareQuery)
+    );
+    assert_eq!(ClosedSyscallOp::from_u64(21), None);
 
     let mut desc = StaticPolicyDescV2::zeroed();
     desc.profile_id[..6].copy_from_slice(b"kernel");
@@ -603,13 +611,33 @@ fn unified_16op_kernel_runtime_end_to_end() {
     let mut drivers: DriverAuthorityTable<4> = DriverAuthorityTable::new();
     let mut accel: os_tcb::objects::AccelAuthorityTable<4> =
         os_tcb::objects::AccelAuthorityTable::new();
+    let mut passthrough: os_tcb::objects::DriverPassthroughTable<4> =
+        os_tcb::objects::DriverPassthroughTable::new();
     let mut inventory: os_tcb::objects::DeviceInventoryTable<8> =
         os_tcb::objects::DeviceInventoryTable::new();
+    let mut firmware: os_tcb::objects::FirmwareInventoryTable<4> =
+        os_tcb::objects::FirmwareInventoryTable::new();
+    let fw_node = os_abi::firmware_abi::FirmwareNodeDescV2 {
+        node_uid: 901,
+        node_kind: os_abi::constants::RING0_FW_NODE_TPM2_TIS,
+        acpi_sig: *os_abi::constants::ACPI_SIG_TPM2,
+        compat_hash: os_abi::constants::RING0_COMPAT_TPM2_TIS,
+        reg_base_phys: 0xFED4_0000,
+        reg_len: 0x5000,
+        ..os_abi::firmware_abi::FirmwareNodeDescV2::empty()
+    }
+    .seal();
+    assert!(firmware.register_boot_node(fw_node).is_ok());
+    firmware.seal_boot_firmware();
+    assert_eq!(
+        firmware.register_boot_node(fw_node),
+        Err(KernelErrorCode::PermissionDenied)
+    );
     let sample_dev = os_abi::device_abi::DeviceDescV2 {
         device_uid: 77,
         bus_kind: os_abi::constants::RING0_BUS_KIND_PCIE_ECAM,
         bus_addr_bdf: 0x0010,
-        ..os_abi::device_abi::DeviceDescV2::default()
+        ..os_abi::device_abi::DeviceDescV2::empty()
     }
     .seal();
     assert!(inventory.register_boot_device(sample_dev).is_ok());
@@ -630,7 +658,9 @@ fn unified_16op_kernel_runtime_end_to_end() {
         fixed_bufs: &mut fbufs,
         drivers: &mut drivers,
         accel: &mut accel,
+        passthrough: &mut passthrough,
         inventory: &inventory,
+        firmware: &firmware,
         driver_arch: &mut d_arch,
         mem: &mut mem,
         procs: &mut procs,
@@ -800,7 +830,69 @@ fn unified_16op_kernel_runtime_end_to_end() {
         })
     );
 
-    // Op 17: ProcLifecycleOp (Spawn -> TeardownCascade -> Reap)
+    // Op 19: DriverGrantBind (admitted mediated grant + denied verdict fail-closed + teardown revoke)
+    let admitted_verdict = os_abi::driver_ports::DeviceAdmissionVerdictV2 {
+        admitted: 1,
+        policy_epoch: 1,
+        device_uid: 901,
+        approved_dma_mb: 16,
+        audit_seq: 1,
+        ..os_abi::driver_ports::DeviceAdmissionVerdictV2::empty()
+    }
+    .seal();
+    let denied_verdict = os_abi::driver_ports::DeviceAdmissionVerdictV2 {
+        admitted: 0,
+        deny_reason: os_abi::constants::RING0_DENY_REASON_NO_POLICY_RULE,
+        policy_epoch: 1,
+        device_uid: 901,
+        audit_seq: 2,
+        ..os_abi::driver_ports::DeviceAdmissionVerdictV2::empty()
+    }
+    .seal();
+    assert_eq!(
+        rt.dispatch_syscall(
+            caller,
+            KernelSyscallArgs::DriverGrantBind(os_kernel::DriverGrantBindAction::BindMediated {
+                device_uid: 901,
+                domain_id: 1,
+                class_id: os_abi::device_abi::DriverClassId::FIRMWARE_PLATFORM,
+                verdict: &denied_verdict,
+                mode: os_abi::passthrough_abi::PassthroughMode::KernelMediated,
+                irq_notif_slot: 0,
+            }),
+        ),
+        Err(KernelErrorCode::PermissionDenied)
+    );
+    assert!(matches!(
+        rt.dispatch_syscall(
+            caller,
+            KernelSyscallArgs::DriverGrantBind(os_kernel::DriverGrantBindAction::BindMediated {
+                device_uid: 901,
+                domain_id: 1,
+                class_id: os_abi::device_abi::DriverClassId::FIRMWARE_PLATFORM,
+                verdict: &admitted_verdict,
+                mode: os_abi::passthrough_abi::PassthroughMode::KernelMediated,
+                irq_notif_slot: 0,
+            }),
+        ),
+        Ok(KernelSyscallResult::PassthroughGranted(g)) if g.device_uid == 901 && g.validate().is_ok()
+    ));
+
+    // Op 20: FirmwareQuery (Snapshot + LookupUid)
+    let mut fw_snap = [os_abi::firmware_abi::FirmwareNodeDescV2::empty(); 4];
+    assert!(matches!(
+        rt.dispatch_syscall(
+            caller,
+            KernelSyscallArgs::FirmwareQuery(os_kernel::FirmwareQueryAction::Snapshot {
+                kind_filter: Some(os_abi::firmware_abi::FirmwareNodeKind::TPM2_TIS),
+                out: &mut fw_snap,
+            }),
+        ),
+        Ok(KernelSyscallResult::FirmwareRead { count: 1, .. })
+    ));
+    assert_eq!(fw_snap[0].node_uid, 901);
+
+    // Op 17: ProcLifecycleOp (Spawn -> TeardownCascade revokes passthrough too -> Reap)
     let spawn_req = os_abi::procmgr_abi::ProcSpawnRequestV2 {
         unit_kind: os_abi::constants::RING0_UNIT_KIND_DRIVER,
         unit_id: 77,
@@ -815,7 +907,7 @@ fn unified_16op_kernel_runtime_end_to_end() {
         prio: 4,
         placement_class: TaskPlacementClass::RtLatencyPinned as u8,
         policy_epoch: 1,
-        ..os_abi::procmgr_abi::ProcSpawnRequestV2::default()
+        ..os_abi::procmgr_abi::ProcSpawnRequestV2::empty()
     }
     .seal();
     let Ok(KernelSyscallResult::ProcSpawned(ph)) = rt.dispatch_syscall(
@@ -835,6 +927,7 @@ fn unified_16op_kernel_runtime_end_to_end() {
         ),
         Ok(KernelSyscallResult::ProcCascadeExited(n)) if n.domain_id == 1
     ));
+    assert_eq!(rt.passthrough.live_count(), 0);
     assert_eq!(
         rt.dispatch_syscall(
             caller,
@@ -844,7 +937,7 @@ fn unified_16op_kernel_runtime_end_to_end() {
     );
 
     // Op 18: DeviceInventoryQuery (Snapshot + LookupUid)
-    let mut snap = [os_abi::device_abi::DeviceDescV2::default(); 4];
+    let mut snap = [os_abi::device_abi::DeviceDescV2::empty(); 4];
     assert!(matches!(
         rt.dispatch_syscall(
             caller,
@@ -857,10 +950,16 @@ fn unified_16op_kernel_runtime_end_to_end() {
     ));
     assert_eq!(snap[0].device_uid, 77);
 
-    // Standardized KernelMainLoop self-check loop verification
+    // Standardized KernelMainLoop self-check loop verification (with firmware nodes)
     let mut kloop: os_kernel::KernelMainLoop<8, 8, 4, 8, 4> =
         os_kernel::KernelMainLoop::from_boot_info(&boot, 2);
-    assert!(kloop.bootstrap_control_plane(&[sample_dev]).is_ok());
+    assert!(
+        kloop
+            .bootstrap_control_plane_with_firmware(&[sample_dev], &[fw_node])
+            .is_ok()
+    );
+    assert!(kloop.firmware.is_boot_sealed());
+    assert_eq!(kloop.firmware.live_count(), 1);
     let mut notifs: [Notification; 0] = [];
     let mut arch_loop = KernelTestArch;
     let tel = kloop.run_selfcheck_ticks(false, 8, &mut notifs, &mut arch_loop, |_| {});
