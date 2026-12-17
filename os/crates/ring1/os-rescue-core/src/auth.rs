@@ -1,5 +1,6 @@
 //! Offline local challenge-response authenticator for local rescue recovery (zero network).
 
+use os_abi::constants::RING0_DOM_RESCUE_AUTH1;
 use os_abi::crypto::{ct_eq, domain_hash};
 use os_abi::error::KernelErrorCode;
 
@@ -16,7 +17,7 @@ pub fn compute_challenge_response(
     material[0..32].copy_from_slice(recovery_secret);
     material[32..64].copy_from_slice(nonce);
     material[64..72].copy_from_slice(&session_counter.to_le_bytes());
-    domain_hash(b"R0RESCUE-AUTH1", &material)
+    domain_hash(RING0_DOM_RESCUE_AUTH1, &material)
 }
 
 /// Offline challenge-response state machine with constant-time verify & brute-force lockout.

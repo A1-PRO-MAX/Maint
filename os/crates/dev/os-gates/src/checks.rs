@@ -163,7 +163,7 @@ fn is_allowed_host_core_crate(dep: &str) -> bool {
 fn is_allowed_dep_in_dag(tier: &str, pkg: &str, dep: &str) -> bool {
     match tier {
         "kernel" => pkg != "os-abi" && dep == "os-abi",
-        "arch" => dep == "os-abi",
+        "arch" | "drivers" => dep == "os-abi",
         "boot" => matches!(dep, "os-abi" | "os-tcb" | "os-arch-x86_64"),
         "ring1" => match pkg {
             "os-svc-governance" => dep == "os-abi" || is_allowed_host_core_crate(dep),
@@ -273,10 +273,11 @@ fn check_crate_sources(
     let zero_unsafe_crate = !matches!(tier, "arch" | "boot");
     let scan_unsafe_tokens = zero_unsafe_crate && pkg != "os-gates";
     let governed_size = tier != "dev";
-    let zero_alloc_ring0 = matches!(pkg, "os-abi" | "os-tcb" | "os-svc-bus");
-    let arch_neutral_crate = matches!(tier, "kernel" | "ring1") || pkg == "os-rescue-core";
-    let no_float_ring0 = matches!(pkg, "os-abi" | "os-tcb" | "os-svc-bus");
-    let no_protocol_leak = matches!(tier, "kernel" | "arch" | "boot" | "ring1");
+    let zero_alloc_ring0 = matches!(pkg, "os-abi" | "os-tcb" | "os-svc-bus") || tier == "drivers";
+    let arch_neutral_crate =
+        matches!(tier, "kernel" | "ring1" | "drivers") || pkg == "os-rescue-core";
+    let no_float_ring0 = matches!(pkg, "os-abi" | "os-tcb" | "os-svc-bus") || tier == "drivers";
+    let no_protocol_leak = matches!(tier, "kernel" | "arch" | "boot" | "ring1" | "drivers");
 
     let root_rs = if src_dir.join("lib.rs").is_file() {
         src_dir.join("lib.rs")

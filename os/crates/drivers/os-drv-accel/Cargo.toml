@@ -1,0 +1,13 @@
+[package]
+name = "os-drv-accel"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Isolated CPL3 Ring 1 Accelerator/GPU PASID Driver Domain (zero-syscall 4 KiB doorbell, TimelineFenceV2, TDR fence poison)"
+
+[lints]
+workspace = true
+
+[dependencies]
+os-abi.workspace = true

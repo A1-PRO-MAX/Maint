@@ -1,18 +1,15 @@
-//! Phase 3 integration contracts: Supervisor El Jefe `gen++`, CPL3 IOMMU driver domains,
-//! S0 ping-pong power-loss recovery, G2 shared-extent net GC, and B3 idempotent outbox.
+//! Phase 3 integration contracts: Supervisor El Jefe `gen++`, S0 ping-pong power-loss recovery,
+//! G2 shared-extent net GC, and B3 idempotent outbox.
 
-use os_abi::arch_port::IommuDomainId;
 use os_abi::codec::crc32c_abi;
 use os_abi::constants::{RING0_ABI_VERSION, RING0_FAULT_MAGIC, RING0_SERVICE_CHANNEL_MAGIC};
-use os_abi::device_abi::DriverClassId;
 use os_abi::error::KernelErrorCode;
 use os_abi::ipc::FaultFrameV2;
 use os_abi::service_channel::{ServiceChannelDescV2, ServiceStateV2};
 use os_abi::thread_abi::TaskPlacementClass;
 use os_svc_bus::ServiceSupervisor;
 use os_svc_storage::{
-    DriverBlockIoReq, IsolatedDriverDomain, ObjectPurposeClass, ObjectWriteCap, OutboxState,
-    PutObjectReq, S0SuperblockV2, StorageEngine,
+    ObjectPurposeClass, ObjectWriteCap, OutboxState, PutObjectReq, S0SuperblockV2, StorageEngine,
 };
 
 fn make_fault(code: u16) -> FaultFrameV2 {
@@ -82,42 +79,6 @@ fn supervisor_el_jefe_gen_bump_and_crash_loop_quarantine() {
     };
     assert_eq!(r4.state, ServiceStateV2::Quarantined);
     assert!(!sup.is_live(10, r4.restart_generation));
-}
-
-#[test]
-fn cpl3_iommu_driver_domains_reject_unmapped_dma_and_revoked_windows() {
-    let Ok(mut drv) =
-        IsolatedDriverDomain::new(DriverClassId::BLOCK, 1, IommuDomainId(3), 4096, 1024)
-    else {
-        std::process::exit(101);
-    };
-    assert_eq!(drv.grant_dma_window(0x10_0000, 8192, true), Ok(()));
-    let ok_req = DriverBlockIoReq {
-        lba: 0,
-        block_count: 2,
-        dma_iova: 0x10_0000,
-        len_bytes: 8192,
-        is_write: false,
-        fua_flush: true,
-    };
-    assert_eq!(drv.submit_block_io(&ok_req), Ok(1));
-    assert_eq!(drv.stats(), (1, 1));
-
-    // Unmapped DMA target fails closed.
-    let bad_req = DriverBlockIoReq {
-        dma_iova: 0x20_0000,
-        ..ok_req
-    };
-    assert_eq!(
-        drv.submit_block_io(&bad_req),
-        Err(KernelErrorCode::PermissionDenied)
-    );
-    // Revoking DMA window immediately blocks subsequent I/O.
-    assert_eq!(drv.revoke_dma_window(0x10_0000), Ok(()));
-    assert_eq!(
-        drv.submit_block_io(&ok_req),
-        Err(KernelErrorCode::PermissionDenied)
-    );
 }
 
 #[test]

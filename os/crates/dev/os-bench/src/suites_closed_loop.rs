@@ -15,12 +15,11 @@ use os_abi::error::KernelErrorCode;
 use os_abi::procmgr_abi::{ProcControlPort, ProcExitNotifyV2, ProcSpawnRequestV2};
 use os_abi::service_channel::ServiceChannelDescV2;
 use os_abi::topology::CpuCoreClass;
-use os_svc_devmgr::{
-    AccelClassManager, AccelDriverHost, AccelJobReq, DriverMatchTable, DriverOrchestrator,
-};
+use os_drv_accel::{AccelClassManager, AccelDriverHost, AccelJobReq, default_accel_match_rules};
+use os_drv_block::{BlockDriverHost, DriverBlockIoReq, IsolatedBlockDomain};
+use os_svc_devmgr::{DriverMatchTable, DriverOrchestrator};
 use os_svc_governance::{DeviceClassPolicyRule, DevicePolicyAdmission};
 use os_svc_procmgr::BitDependencyDag;
-use os_svc_storage::{BlockDriverHost, DriverBlockIoReq, IsolatedDriverDomain};
 use os_tcb::ipc::Notification;
 use os_tcb::objects::{DeviceInventoryTable, DriverAuthorityTable};
 use os_tcb::sched::{KernelTickCoordinator, KernelTickInput, SharedEpochTracker, ThreadArena};
@@ -274,7 +273,7 @@ pub fn append_closed_loop_benchmarks(out: &mut Vec<MetricSample>) -> Result<(), 
         required_image_hash_prefix: 0xACCE_0001,
     });
     let mut arules: DriverMatchTable<8> = DriverMatchTable::new();
-    for r in os_svc_devmgr::default_accel_match_rules(0xACCE_0001) {
+    for r in default_accel_match_rules(0xACCE_0001) {
         let _ = arules.register_rule(r);
     }
     let adev = DeviceDescV2 {
@@ -320,8 +319,9 @@ pub fn append_closed_loop_benchmarks(out: &mut Vec<MetricSample>) -> Result<(), 
     ));
 
     // 47. Ring 1 CPL3 BlockDriverHost + DriverDomainLoop batch-16 zero-alloc tick
-    let mut bdom = IsolatedDriverDomain::new(DriverClassId::BLOCK, 1, IommuDomainId(1), 4096, 4096)
-        .map_err(|e| format!("bdom: {e:?}"))?;
+    let mut bdom =
+        IsolatedBlockDomain::<16>::new(DriverClassId::BLOCK, 1, IommuDomainId(1), 4096, 4096)
+            .map_err(|e| format!("bdom: {e:?}"))?;
     bdom.grant_dma_window(0x10_0000, 65536, true)
         .map_err(|e| format!("dma win: {e:?}"))?;
     let mut bhost = BlockDriverHost::<32>::new(bdom);

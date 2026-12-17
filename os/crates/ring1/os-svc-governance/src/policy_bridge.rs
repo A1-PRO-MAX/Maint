@@ -20,6 +20,12 @@ use os_abi::policy::{PrincipalCeilingV2, StaticNamespaceBindingV2, StaticUriPref
 use os_abi::policy_desc::StaticPolicyDescV2;
 use os_abi::uri::CanonicalUriV2;
 
+/// Centralized schema field labels reported in `GovernanceBridgeError::CapacityExceeded`.
+pub const POLICY_FIELD_PROTECTED_URI_PREFIXES: &str = "protected_uri_prefixes";
+pub const POLICY_FIELD_ALLOWED_MUTATION_URI_PREFIXES: &str = "allowed_mutation_uri_prefixes";
+pub const POLICY_FIELD_PRINCIPAL_CEILINGS: &str = "principal_ceilings";
+pub const POLICY_FIELD_NAMESPACE_BINDINGS: &str = "namespace_bindings";
+
 /// Typed errors emitted when lowering a Ring 1 governance profile into a Ring 0 descriptor.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GovernanceBridgeError {
@@ -66,22 +72,22 @@ fn lower_profile_to_desc(
 ) -> Result<StaticPolicyDescV2, GovernanceBridgeError> {
     if profile.protected_uri_prefixes.len() > RING0_MAX_POLICY_PREFIXES {
         return Err(GovernanceBridgeError::CapacityExceeded(
-            "protected_uri_prefixes",
+            POLICY_FIELD_PROTECTED_URI_PREFIXES,
         ));
     }
     if profile.allowed_mutation_uri_prefixes.len() > RING0_MAX_POLICY_PREFIXES {
         return Err(GovernanceBridgeError::CapacityExceeded(
-            "allowed_mutation_uri_prefixes",
+            POLICY_FIELD_ALLOWED_MUTATION_URI_PREFIXES,
         ));
     }
     if profile.principal_ceilings.len() > RING0_MAX_POLICY_CEILINGS {
         return Err(GovernanceBridgeError::CapacityExceeded(
-            "principal_ceilings",
+            POLICY_FIELD_PRINCIPAL_CEILINGS,
         ));
     }
     if profile.namespace_bindings.len() > RING0_MAX_POLICY_BINDINGS {
         return Err(GovernanceBridgeError::CapacityExceeded(
-            "namespace_bindings",
+            POLICY_FIELD_NAMESPACE_BINDINGS,
         ));
     }
     let pid_bytes = profile.profile_id.as_bytes();

@@ -1,9 +1,8 @@
-//! End-to-end 4-Domain & 5-Loop Closed-Loop Integration Contract.
+//! End-to-end 4-Domain & Multi-Driver Closed-Loop Integration Contract.
 //!
-//! Covers Ring 0 read-only inventory, Ring 1 `DevMgrLoop`, declarative `DriverMatchTable`,
-//! Ring 1 `DevicePolicyAdmission`, open `BlockClassManager` + `AccelClassManager` + external
-//! custom `BusKind(0x8001)` / `DriverClassId(0x8001)`, CPL3 `BlockDriverHost` & `AccelDriverHost`
-//! loops, fault quarantine, and `HalfOpen` auto-rebind.
+//! Proves strict separation between Ring 1 control plane (`os-svc-devmgr`, `os-svc-governance`,
+//! `os-svc-procmgr`) and isolated Ring 1 CPL3 driver domains (`os-drv-block`, `os-drv-accel`,
+//! `os-drv-fw-platform`, plus an external custom `BusKind(0x8001)` / `DriverClassId(0x8001)`).
 
 use os_abi::accel_grant::TimelineFenceV2;
 use os_abi::arch_port::IommuDomainId;
@@ -15,17 +14,25 @@ use os_abi::device_abi::{
 };
 use os_abi::driver_loop::{DriverControlCmd, DriverDomainLoop, DriverLoopState, DriverTickBudget};
 use os_abi::error::KernelErrorCode;
+use os_abi::firmware_abi::FirmwareNodeDescV2;
 use os_abi::procmgr_abi::{ProcControlPort, ProcExitNotifyV2, ProcSpawnRequestV2};
 use os_abi::service_channel::ServiceChannelDescV2;
 use os_abi::thread_abi::TaskPlacementClass;
-use os_svc_devmgr::{
-    AccelClassManager, AccelDriverHost, AccelJobReq, DevMgrLoop, DeviceProber, DriverMatchTable,
-    DriverOrchestrator, PlatformBusEnumerator, SliceBusEnumerator, default_accel_match_rules,
+use os_drv_accel::{AccelClassManager, AccelDriverHost, AccelJobReq, default_accel_match_rules};
+use os_drv_block::{
+    BlockClassManager, BlockDriverHost, DriverBlockIoReq, IsolatedBlockDomain,
+    default_block_match_rules,
 };
-use os_svc_governance::{DeviceClassPolicyRule, DevicePolicyAdmission};
-use os_svc_storage::{
-    BlockClassManager, BlockDriverHost, DriverBlockIoReq, IsolatedDriverDomain,
-    VIRTIO_BLK_COMPAT_HASH, default_block_match_rules,
+use os_drv_fw_platform::{
+    FirmwareClassManager, FirmwarePlatformHost, FirmwarePlatformOp, FirmwarePlatformReq,
+    default_fw_platform_match_rules,
+};
+use os_svc_devmgr::{
+    DevMgrLoop, DeviceProber, DriverMatchTable, DriverOrchestrator, PlatformBusEnumerator,
+    SliceBusEnumerator,
+};
+use os_svc_governance::{
+    DeviceClassPolicyRule, DevicePolicyAdmission, default_fw_platform_policy_rule,
 };
 
 #[derive(Default)]
@@ -73,7 +80,7 @@ impl ProcControlPort for LoopProcControl {
 }
 
 /// Third-party external driver class manager proving ZERO kernel/devmgr edits are needed
-/// to add future Net / Display / Input / USB / Custom classes!
+/// to add future Net / Display / Input / USB / CXL classes!
 struct ExternalCustomClassManager {
     class_id: DriverClassId,
     bound: usize,
@@ -103,7 +110,7 @@ impl DriverClassManagerPort for ExternalCustomClassManager {
             bar0_phys: dev.bar0_phys,
             bar0_len: dev.bar0_len.max(4096),
             requested_pasid: 0,
-            ..DriverBindPlanV2::default()
+            ..DriverBindPlanV2::empty()
         }
         .seal())
     }
@@ -129,16 +136,56 @@ impl DriverClassManagerPort for ExternalCustomClassManager {
 }
 
 #[test]
-fn full_four_domain_extensible_driver_probe_and_dual_driver_loops_close_cleanly() {
+fn cpl3_zero_heap_block_domain_rejects_unmapped_and_revoked_dma_windows() {
+    let Ok(mut drv) =
+        IsolatedBlockDomain::<16>::new(DriverClassId::BLOCK, 1, IommuDomainId(3), 4096, 1024)
+    else {
+        std::process::exit(101);
+    };
+    assert_eq!(drv.grant_dma_window(0x10_0000, 8192, true), Ok(()));
+    assert_eq!(drv.dma_window_count(), 1);
+    let ok_req = DriverBlockIoReq {
+        lba: 0,
+        block_count: 2,
+        dma_iova: 0x10_0000,
+        len_bytes: 8192,
+        is_write: false,
+        fua_flush: true,
+    };
+    assert_eq!(drv.submit_block_io(&ok_req), Ok(1));
+    assert_eq!(drv.stats(), (1, 1));
+
+    // Unmapped DMA target fails closed.
+    let bad_req = DriverBlockIoReq {
+        dma_iova: 0x20_0000,
+        ..ok_req
+    };
+    assert_eq!(
+        drv.submit_block_io(&bad_req),
+        Err(KernelErrorCode::PermissionDenied)
+    );
+    // Revoking DMA window immediately blocks subsequent I/O.
+    assert_eq!(drv.revoke_dma_window(0x10_0000), Ok(()));
+    assert_eq!(
+        drv.submit_block_io(&ok_req),
+        Err(KernelErrorCode::PermissionDenied)
+    );
+}
+
+#[test]
+fn full_four_domain_three_builtin_and_external_driver_loops_close_cleanly() {
     let custom_bus = BusKind(RING0_BUS_KIND_EXT_BASE + 1);
     let custom_class = DriverClassId(RING0_DRIVER_CLASS_EXT_BASE + 1);
 
-    // 1. Register declarative rules for Block, Accel, and external custom class (0 hardcoding!).
+    // 1. Register declarative rules for Block, Accel, FirmwarePlatform, and External Custom (0 hardcoding!).
     let mut rules = DriverMatchTable::<64>::new();
     for r in default_block_match_rules(0xB10C_0001) {
         assert!(rules.register_rule(r).is_ok());
     }
     for r in default_accel_match_rules(0xACCE_0001) {
+        assert!(rules.register_rule(r).is_ok());
+    }
+    for r in default_fw_platform_match_rules(0xF00D_0001) {
         assert!(rules.register_rule(r).is_ok());
     }
     let custom_rule = DriverMatchRuleV2 {
@@ -151,12 +198,12 @@ fn full_four_domain_extensible_driver_probe_and_dual_driver_loops_close_cleanly(
         priority: 80,
         max_dma_budget_mb: 16,
         service_id_hint: 9500,
-        ..DriverMatchRuleV2::default()
+        ..DriverMatchRuleV2::empty()
     }
     .seal();
     assert!(rules.register_rule(custom_rule).is_ok());
 
-    // 2. Governance policy admits Block (ACS+DMA<=64MB), Accel (ACS+PASID+DMA<=512MB), and Custom.
+    // 2. Governance policy admits Block, Accel (PASID), FirmwarePlatform (0 MB DMA), and Custom.
     let mut gov = DevicePolicyAdmission::<16>::new(1);
     assert!(
         gov.add_rule(DeviceClassPolicyRule {
@@ -183,6 +230,10 @@ fn full_four_domain_extensible_driver_probe_and_dual_driver_loops_close_cleanly(
         .is_ok()
     );
     assert!(
+        gov.add_rule(default_fw_platform_policy_rule(0xF00D_0001))
+            .is_ok()
+    );
+    assert!(
         gov.add_rule(DeviceClassPolicyRule {
             active: true,
             bus_kind: custom_bus,
@@ -195,7 +246,7 @@ fn full_four_domain_extensible_driver_probe_and_dual_driver_loops_close_cleanly(
         .is_ok()
     );
 
-    // 3. Synthetic hardware devices across 3 buses (PCIe ECAM, VirtIO-MMIO, and external custom bus).
+    // 3. Hardware & firmware descriptors across 4 buses (PCIe, VirtIO-MMIO, FirmwareTable, Custom).
     let nvme_dev = DeviceDescV2 {
         device_uid: 10,
         bus_kind: RING0_BUS_KIND_PCIE_ECAM,
@@ -209,7 +260,7 @@ fn full_four_domain_extensible_driver_probe_and_dual_driver_loops_close_cleanly(
         irq_hint: 32,
         acs_group_id: 1,
         flags: RING0_DEV_FLAG_ACS_ISOLATED | RING0_DEV_FLAG_IOMMU_PROTECTED,
-        ..DeviceDescV2::default()
+        ..DeviceDescV2::empty()
     }
     .seal();
     let accel_dev = DeviceDescV2 {
@@ -223,21 +274,32 @@ fn full_four_domain_extensible_driver_probe_and_dual_driver_loops_close_cleanly(
         irq_hint: 33,
         acs_group_id: 2,
         flags: RING0_DEV_FLAG_ACS_ISOLATED | RING0_DEV_FLAG_IOMMU_PROTECTED,
-        ..DeviceDescV2::default()
+        ..DeviceDescV2::empty()
     }
     .seal();
     let virtio_blk_dev = DeviceDescV2 {
         device_uid: 12,
         bus_kind: RING0_BUS_KIND_VIRTIO_MMIO,
         bus_addr_bdf: 0x0100,
-        compat_hash: VIRTIO_BLK_COMPAT_HASH,
+        compat_hash: RING0_COMPAT_VIRTIO_BLK,
         bar_count: 1,
         bar0_phys: 0xFED0_0000,
         bar0_len: 4096,
         irq_hint: 34,
-        ..DeviceDescV2::default()
+        ..DeviceDescV2::empty()
     }
     .seal();
+    let tpm_fw_node = FirmwareNodeDescV2 {
+        node_uid: 14,
+        node_kind: RING0_FW_NODE_TPM2_TIS,
+        acpi_sig: *ACPI_SIG_TPM2,
+        compat_hash: RING0_COMPAT_TPM2_TIS,
+        reg_base_phys: 0xFED4_0000,
+        reg_len: 0x5000,
+        ..FirmwareNodeDescV2::empty()
+    }
+    .seal();
+    let fw_dev = tpm_fw_node.to_device_desc();
     let ext_dev = DeviceDescV2 {
         device_uid: 13,
         bus_kind: custom_bus.0,
@@ -246,7 +308,7 @@ fn full_four_domain_extensible_driver_probe_and_dual_driver_loops_close_cleanly(
         bar_count: 1,
         bar0_phys: 0xFEE0_0000,
         bar0_len: 4096,
-        ..DeviceDescV2::default()
+        ..DeviceDescV2::empty()
     }
     .seal();
 
@@ -254,11 +316,14 @@ fn full_four_domain_extensible_driver_probe_and_dual_driver_loops_close_cleanly(
     let mut pcie_enum = SliceBusEnumerator::new(BusKind::PCIE_ECAM, &pcie_snap);
     let mut virtio_enum = PlatformBusEnumerator::<4>::new(BusKind::VIRTIO_MMIO);
     assert!(virtio_enum.push_device(virtio_blk_dev).is_ok());
+    let mut fw_enum = PlatformBusEnumerator::<4>::new(BusKind::FIRMWARE_TABLE);
+    assert!(fw_enum.push_device(fw_dev).is_ok());
     let mut ext_enum = PlatformBusEnumerator::<4>::new(custom_bus);
     assert!(ext_enum.push_device(ext_dev).is_ok());
 
     let mut block_mgr = BlockClassManager::<8>::new();
     let mut accel_mgr = AccelClassManager::<8>::new();
+    let mut fw_mgr = FirmwareClassManager::<8>::new();
     let mut ext_mgr = ExternalCustomClassManager {
         class_id: custom_class,
         bound: 0,
@@ -269,11 +334,15 @@ fn full_four_domain_extensible_driver_probe_and_dual_driver_loops_close_cleanly(
     let mut dev_loop = DevMgrLoop::new();
     let mut proc_ctrl = LoopProcControl::default();
 
-    // 4. Single DevMgrLoop tick discovers all 4 devices across 3 buses -> matches -> admits -> binds!
-    let mut buses: [&mut dyn BusEnumeratorPort; 3] =
-        [&mut pcie_enum, &mut virtio_enum, &mut ext_enum];
-    let mut mgrs: [&mut dyn DriverClassManagerPort; 3] =
-        [&mut block_mgr, &mut accel_mgr, &mut ext_mgr];
+    // 4. Single DevMgrLoop tick discovers all 5 devices across 4 buses -> matches -> admits -> binds!
+    let mut buses: [&mut dyn BusEnumeratorPort; 4] = [
+        &mut pcie_enum,
+        &mut virtio_enum,
+        &mut fw_enum,
+        &mut ext_enum,
+    ];
+    let mut mgrs: [&mut dyn DriverClassManagerPort; 4] =
+        [&mut block_mgr, &mut accel_mgr, &mut fw_mgr, &mut ext_mgr];
     let rep = dev_loop.step_tick(
         &mut prober,
         &mut orch,
@@ -286,19 +355,20 @@ fn full_four_domain_extensible_driver_probe_and_dual_driver_loops_close_cleanly(
     );
     assert!(rep.is_ok());
     if let Ok(r) = rep {
-        assert_eq!(r.discovered, 4);
-        assert_eq!(r.brought_online, 4);
+        assert_eq!(r.discovered, 5);
+        assert_eq!(r.brought_online, 5);
         assert_eq!(r.quarantined, 0);
     }
     assert_eq!(block_mgr.bound_count(), 2);
     assert_eq!(accel_mgr.bound_count(), 1);
+    assert_eq!(fw_mgr.bound_count(), 1);
     assert_eq!(ext_mgr.bound, 1);
-    assert_eq!(proc_ctrl.spawns, 4);
+    assert_eq!(proc_ctrl.spawns, 5);
 
     // 5. Fault quarantine -> HalfOpen auto-rebind on NVMe device (uid=10).
     {
-        let mut mgrs2: [&mut dyn DriverClassManagerPort; 3] =
-            [&mut block_mgr, &mut accel_mgr, &mut ext_mgr];
+        let mut mgrs2: [&mut dyn DriverClassManagerPort; 4] =
+            [&mut block_mgr, &mut accel_mgr, &mut fw_mgr, &mut ext_mgr];
         assert_eq!(
             orch.on_driver_fault(10, 0x001D, &mut mgrs2, &mut proc_ctrl),
             Ok(DeviceLifecycleState::Quarantined)
@@ -307,10 +377,14 @@ fn full_four_domain_extensible_driver_probe_and_dual_driver_loops_close_cleanly(
     assert_eq!(proc_ctrl.teardowns, 1);
     assert_eq!(block_mgr.bound_count(), 1);
 
-    let mut buses2: [&mut dyn BusEnumeratorPort; 3] =
-        [&mut pcie_enum, &mut virtio_enum, &mut ext_enum];
-    let mut mgrs3: [&mut dyn DriverClassManagerPort; 3] =
-        [&mut block_mgr, &mut accel_mgr, &mut ext_mgr];
+    let mut buses2: [&mut dyn BusEnumeratorPort; 4] = [
+        &mut pcie_enum,
+        &mut virtio_enum,
+        &mut fw_enum,
+        &mut ext_enum,
+    ];
+    let mut mgrs3: [&mut dyn DriverClassManagerPort; 4] =
+        [&mut block_mgr, &mut accel_mgr, &mut fw_mgr, &mut ext_mgr];
     let rebind_rep = dev_loop.step_tick(
         &mut prober,
         &mut orch,
@@ -328,35 +402,43 @@ fn full_four_domain_extensible_driver_probe_and_dual_driver_loops_close_cleanly(
     }
     assert_eq!(block_mgr.bound_count(), 2);
 
-    // 6. Exercise BOTH specialized CPL3 DriverDomainLoops (BlockDriverHost & AccelDriverHost)!
+    // 6. Exercise ALL THREE specialized CPL3 DriverDomainLoops (Block, Accel, FirmwarePlatform)!
     let Ok(mut blk_dom) =
-        IsolatedDriverDomain::new(DriverClassId::BLOCK, 10, IommuDomainId(1), 4096, 1024)
+        IsolatedBlockDomain::<16>::new(DriverClassId::BLOCK, 10, IommuDomainId(1), 4096, 1024)
     else {
         return;
     };
     assert!(blk_dom.grant_dma_window(0x10_0000, 8192, true).is_ok());
     let mut blk_host = BlockDriverHost::<16>::new(blk_dom);
+    blk_host.set_poll_spins_budget(2);
     let mut blk_loop = DriverDomainLoop::new(510, 1, DriverTickBudget::default());
     assert!(blk_loop.arm_and_start().is_ok());
-    assert!(
-        blk_host
-            .enqueue_io(
-                1,
-                DriverBlockIoReq {
-                    lba: 0,
-                    block_count: 1,
-                    dma_iova: 0x10_0000,
-                    len_bytes: 4096,
-                    is_write: true,
-                    fua_flush: true,
-                },
-            )
-            .is_ok()
+    let req = DriverBlockIoReq {
+        lba: 0,
+        block_count: 1,
+        dma_iova: 0x10_0000,
+        len_bytes: 4096,
+        is_write: true,
+        fua_flush: true,
+    };
+    assert!(blk_host.enqueue_io(1, req).is_ok());
+    assert_eq!(
+        blk_loop
+            .step_tick(&mut blk_host, 10)
+            .map(|r| r.completions_harvested),
+        Ok(1)
     );
-    let blk_r = blk_loop.step_tick(&mut blk_host, 10);
-    assert!(blk_r.is_ok());
-    assert_eq!(blk_r.map(|r| r.completions_harvested), Ok(1));
+    // Cold-start wakes via IRQ, then hot burst switches to zero-IRQ adaptive short-poll!
     assert_eq!(blk_host.irq_acks_issued(), 1);
+    assert!(blk_host.enqueue_io(1, req).is_ok());
+    assert_eq!(
+        blk_loop
+            .step_tick(&mut blk_host, 11)
+            .map(|r| r.completions_harvested),
+        Ok(1)
+    );
+    assert_eq!(blk_host.irq_acks_issued(), 1);
+    assert_eq!(blk_host.poll_completions(), 1);
     assert!(blk_host.last_heartbeat().is_some());
 
     // AccelDriverHost: submit batch -> 0-syscall doorbell -> TDR timeout triggers atomic fence poison!
@@ -377,7 +459,6 @@ fn full_four_domain_extensible_driver_probe_and_dual_driver_loops_close_cleanly(
     assert!(acc_loop.step_tick(&mut acc_host, 2).is_ok());
     assert_eq!(acc_host.doorbell_kicks(), 1);
     assert!(!fence.is_poisoned());
-    // GPU hangs past TDR deadline (1 + 5 = 6) -> fails closed & poisons TimelineFenceV2!
     assert_eq!(
         acc_loop.step_tick(&mut acc_host, 7),
         Err(KernelErrorCode::Overrun)
@@ -385,4 +466,51 @@ fn full_four_domain_extensible_driver_probe_and_dual_driver_loops_close_cleanly(
     assert!(fence.is_poisoned());
     assert_eq!(acc_loop.state(), DriverLoopState::Faulted);
     acc_host.push_control(DriverControlCmd::None);
+
+    // FirmwarePlatformHost: thermal alert + TPM2 quote proxy + fail-closed HotUnplug quarantine!
+    let mut fw_host = FirmwarePlatformHost::<16>::new(85_000, 64 * 1024);
+    let mut fw_loop = DriverDomainLoop::new(1014, 1, DriverTickBudget::default());
+    assert!(fw_loop.arm_and_start().is_ok());
+    assert!(
+        fw_host
+            .enqueue_req(FirmwarePlatformReq {
+                revocation_epoch: 1,
+                op: FirmwarePlatformOp::ReadThermalTelemetry,
+                sample_value: 92_000,
+                payload_bytes: 0,
+            })
+            .is_ok()
+    );
+    assert!(
+        fw_host
+            .enqueue_req(FirmwarePlatformReq {
+                revocation_epoch: 1,
+                op: FirmwarePlatformOp::Tpm2QuoteProxy,
+                sample_value: 0,
+                payload_bytes: 256,
+            })
+            .is_ok()
+    );
+    assert_eq!(
+        fw_loop.step_tick(&mut fw_host, 20).map(|r| r.sqes_accepted),
+        Ok(2)
+    );
+    assert_eq!(fw_host.thermal_alerts(), 1);
+    assert_eq!(fw_host.tpm_quotes_proxied(), 1);
+    fw_host.push_control(DriverControlCmd::HotUnplug);
+    assert!(matches!(
+        fw_loop.step_tick(&mut fw_host, 21),
+        Ok(r) if r.state == DriverLoopState::Stopped && r.should_park
+    ));
+    assert!(fw_host.is_quarantined());
+    assert_eq!(fw_loop.state(), DriverLoopState::Stopped);
+    assert_eq!(
+        fw_host.enqueue_req(FirmwarePlatformReq {
+            revocation_epoch: 1,
+            op: FirmwarePlatformOp::ReadSmbiosInventory,
+            sample_value: 0,
+            payload_bytes: 0,
+        }),
+        Err(KernelErrorCode::PermissionDenied)
+    );
 }

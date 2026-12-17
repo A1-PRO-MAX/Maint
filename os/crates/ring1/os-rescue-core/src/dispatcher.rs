@@ -1,6 +1,7 @@
 //! Strictly arch-neutral 7-opcode offline rescue session dispatcher over `RescueTransportPort`.
 
 use os_abi::codec::read_u32_le;
+use os_abi::constants::RING0_TAG_RESCUE_AUTH_OK;
 use os_abi::error::KernelErrorCode;
 use os_abi::rescue_port::{
     RESCUE_MAX_FRAME_BYTES, RescueFrameV2, RescueOpcode, RescueTransportPort,
@@ -105,7 +106,7 @@ impl<T: RescueTransportPort> RescueSession<T> {
                 let mut presented = [0u8; 32];
                 presented.copy_from_slice(req.payload_slice());
                 match self.auth.verify_response(&presented) {
-                    Ok(()) => self.send_ok(req.seq, b"AUTH_OK"),
+                    Ok(()) => self.send_ok(req.seq, RING0_TAG_RESCUE_AUTH_OK),
                     Err(e) => self.send_error(req.seq, e).and(Err(e)),
                 }
             }

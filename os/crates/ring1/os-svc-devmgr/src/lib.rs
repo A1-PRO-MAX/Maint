@@ -12,13 +12,11 @@
 #![forbid(unsafe_code)]
 #![doc(hidden)]
 
-pub mod accel_class;
 pub mod loop_engine;
 pub mod matcher;
 pub mod orchestrator;
 pub mod prober;
 
-pub use accel_class::{AccelClassManager, AccelDriverHost, AccelJobReq, default_accel_match_rules};
 pub use loop_engine::{DevMgrLoop, DevMgrTickReport};
 pub use matcher::{DriverMatchTable, MatchedRule};
 pub use orchestrator::{DeviceSlotRecord, DriverOrchestrator};

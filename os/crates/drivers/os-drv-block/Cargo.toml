@@ -1,0 +1,21 @@
+[package]
+name = "os-drv-block"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Isolated CPL3 Ring 1 Block Storage Driver Domain (NVMe/VirtIO declarative rules, zero-heap DmaWindowTable, hybrid poll/IRQ DriverDomainLoop)"
+
+[lints]
+workspace = true
+
+[dependencies]
+os-abi.workspace = true
+
+[dev-dependencies]
+os-drv-accel.workspace = true
+os-drv-fw-platform.workspace = true
+os-svc-bus.workspace = true
+os-svc-devmgr.workspace = true
+os-svc-governance.workspace = true
+os-svc-procmgr.workspace = true

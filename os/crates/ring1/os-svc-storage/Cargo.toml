@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "CPL3 Ring 1 open block-class driver manager, hybrid poll/IRQ block driver loop, and crash-durable S0/G2/B3 storage engine"
+description = "CPL3 Ring 1 pure logical 6-layer CoW object storage pool and crash-durable S0/G2/B3 storage engine"
 
 [lints]
 workspace = true
@@ -15,6 +15,3 @@ maint-data-core.workspace = true
 
 [dev-dependencies]
 os-svc-bus.workspace = true
-os-svc-devmgr = { path = "../os-svc-devmgr" }
-os-svc-governance.workspace = true
-os-svc-procmgr = { path = "../os-svc-procmgr" }

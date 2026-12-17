@@ -114,6 +114,8 @@ dependencies = [
  "os-abi",
  "os-arch-x86_64",
  "os-console",
+ "os-drv-accel",
+ "os-drv-block",
  "os-svc-bus",
  "os-svc-devmgr",
  "os-svc-governance",
@@ -138,6 +140,33 @@ dependencies = [
  "os-svc-bus",
  "os-svc-governance",
  "os-tcb",
+]
+
+[[package]]
+name = "os-drv-accel"
+version = "0.1.0"
+dependencies = [
+ "os-abi",
+]
+
+[[package]]
+name = "os-drv-block"
+version = "0.1.0"
+dependencies = [
+ "os-abi",
+ "os-drv-accel",
+ "os-drv-fw-platform",
+ "os-svc-bus",
+ "os-svc-devmgr",
+ "os-svc-governance",
+ "os-svc-procmgr",
+]
+
+[[package]]
+name = "os-drv-fw-platform"
+version = "0.1.0"
+dependencies = [
+ "os-abi",
 ]
 
 [[package]]
@@ -234,9 +263,6 @@ dependencies = [
  "maint-data-core",
  "os-abi",
  "os-svc-bus",
- "os-svc-devmgr",
- "os-svc-governance",
- "os-svc-procmgr",
 ]
 
 [[package]]

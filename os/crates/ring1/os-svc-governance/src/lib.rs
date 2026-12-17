@@ -31,6 +31,7 @@ pub use dev_policy::{
     DENY_REASON_ACS_REQUIRED, DENY_REASON_DMA_BUDGET_EXCEEDED, DENY_REASON_IMAGE_HASH_DENIED,
     DENY_REASON_NO_POLICY_RULE, DENY_REASON_NONE, DENY_REASON_PASID_DENIED,
     DENY_REASON_STALE_POLICY_EPOCH, DeviceClassPolicyRule, DevicePolicyAdmission,
+    default_fw_platform_policy_rule,
 };
 pub use loop_engine::{GovAuditLoop, GovAuditTickReport};
 pub use meta_bridge::{

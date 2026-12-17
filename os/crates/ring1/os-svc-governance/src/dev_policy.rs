@@ -4,19 +4,41 @@
 //! Enforces fail-closed policy evaluation over open `BusKind` / `DriverClassId`, required ACS
 //! isolation, per-class DMA/VRAM byte ceilings, PASID authorization, and signed image hash allowlist.
 
-use os_abi::constants::{RING0_DEV_FLAG_ACS_ISOLATED, RING0_MAX_PASID};
+use os_abi::constants::{
+    RING0_DENY_REASON_ACS_REQUIRED, RING0_DENY_REASON_DMA_BUDGET_EXCEEDED,
+    RING0_DENY_REASON_IMAGE_HASH_DENIED, RING0_DENY_REASON_NO_POLICY_RULE, RING0_DENY_REASON_NONE,
+    RING0_DENY_REASON_PASID_DENIED, RING0_DENY_REASON_STALE_POLICY_EPOCH,
+    RING0_DEV_FLAG_ACS_ISOLATED, RING0_MAX_PASID,
+};
 use os_abi::device_abi::{BusKind, DeviceAdmissionPort, DriverClassId};
 use os_abi::error::KernelErrorCode;
 use os_abi::procmgr_abi::{DeviceAdmissionReqV2, DeviceAdmissionVerdictV2};
 
-/// Deterministic rejection reason codes recorded inside `DeviceAdmissionVerdictV2::deny_reason`.
-pub const DENY_REASON_NONE: u8 = 0;
-pub const DENY_REASON_NO_POLICY_RULE: u8 = 1;
-pub const DENY_REASON_ACS_REQUIRED: u8 = 2;
-pub const DENY_REASON_DMA_BUDGET_EXCEEDED: u8 = 3;
-pub const DENY_REASON_PASID_DENIED: u8 = 4;
-pub const DENY_REASON_IMAGE_HASH_DENIED: u8 = 5;
-pub const DENY_REASON_STALE_POLICY_EPOCH: u8 = 6;
+/// Deterministic rejection reason codes sourced directly from `os_abi::constants::device`.
+pub const DENY_REASON_NONE: u8 = RING0_DENY_REASON_NONE;
+pub const DENY_REASON_NO_POLICY_RULE: u8 = RING0_DENY_REASON_NO_POLICY_RULE;
+pub const DENY_REASON_ACS_REQUIRED: u8 = RING0_DENY_REASON_ACS_REQUIRED;
+pub const DENY_REASON_DMA_BUDGET_EXCEEDED: u8 = RING0_DENY_REASON_DMA_BUDGET_EXCEEDED;
+pub const DENY_REASON_PASID_DENIED: u8 = RING0_DENY_REASON_PASID_DENIED;
+pub const DENY_REASON_IMAGE_HASH_DENIED: u8 = RING0_DENY_REASON_IMAGE_HASH_DENIED;
+pub const DENY_REASON_STALE_POLICY_EPOCH: u8 = RING0_DENY_REASON_STALE_POLICY_EPOCH;
+
+/// Least-privilege default admission policy template for non-TCB firmware/platform drivers
+/// (`BusKind::FIRMWARE_TABLE`, `DriverClassId::FIRMWARE_PLATFORM`, 0 MiB DMA, no PASID).
+#[must_use]
+pub const fn default_fw_platform_policy_rule(
+    required_image_hash_prefix: u64,
+) -> DeviceClassPolicyRule {
+    DeviceClassPolicyRule {
+        active: true,
+        bus_kind: BusKind::FIRMWARE_TABLE,
+        class_id: DriverClassId::FIRMWARE_PLATFORM,
+        require_acs: false,
+        allow_pasid: false,
+        max_dma_mb: 0,
+        required_image_hash_prefix,
+    }
+}
 
 /// Declarative per-class device admission rule (data-driven, zero hardcoded vendor logic).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,7 +120,9 @@ impl<const RULES: usize> DevicePolicyAdmission<RULES> {
 
     /// Install a declarative class policy rule (zero hardcoded driver types).
     pub fn add_rule(&mut self, mut rule: DeviceClassPolicyRule) -> Result<usize, KernelErrorCode> {
-        if !rule.class_id.is_valid() || rule.max_dma_mb == 0 {
+        if !rule.class_id.is_valid()
+            || (rule.max_dma_mb == 0 && rule.class_id != DriverClassId::FIRMWARE_PLATFORM)
+        {
             return Err(KernelErrorCode::InvalidField);
         }
         if self.rule_count >= RULES {

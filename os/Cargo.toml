@@ -12,6 +12,9 @@ members = [
     "crates/ring1/os-svc-devmgr",
     "crates/ring1/os-svc-storage",
     "crates/ring1/os-rescue-core",
+    "crates/drivers/os-drv-block",
+    "crates/drivers/os-drv-accel",
+    "crates/drivers/os-drv-fw-platform",
     "crates/ring2/os-console",
     "crates/ring2/os-wire-proto",
     "crates/ring2/os-mcp-bridge",
@@ -78,8 +81,13 @@ os-abi = { path = "crates/kernel/os-abi" }
 os-tcb = { path = "crates/kernel/os-tcb" }
 os-arch-x86_64 = { path = "crates/arch/os-arch-x86_64" }
 os-svc-bus = { path = "crates/ring1/os-svc-bus" }
+os-svc-procmgr = { path = "crates/ring1/os-svc-procmgr" }
 os-svc-governance = { path = "crates/ring1/os-svc-governance" }
+os-svc-devmgr = { path = "crates/ring1/os-svc-devmgr" }
 os-svc-storage = { path = "crates/ring1/os-svc-storage" }
+os-drv-block = { path = "crates/drivers/os-drv-block" }
+os-drv-accel = { path = "crates/drivers/os-drv-accel" }
+os-drv-fw-platform = { path = "crates/drivers/os-drv-fw-platform" }
 os-console = { path = "crates/ring2/os-console" }
 os-wire-proto = { path = "crates/ring2/os-wire-proto" }
 os-mcp-bridge = { path = "crates/ring2/os-mcp-bridge" }
