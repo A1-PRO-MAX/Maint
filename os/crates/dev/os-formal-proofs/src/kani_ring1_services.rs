@@ -476,3 +476,227 @@ fn kani_driver_loop_fsm_quiesce_and_revocation_fail_closed() {
     assert_eq!(host.submitted, 0);
     assert_eq!(lp.state(), DriverLoopState::Stopped);
 }
+
+#[kani::proof]
+#[kani::unwind(12)]
+fn kani_dma_window_table_non_overlap_and_bounds() {
+    use os_abi::passthrough_abi::DmaWindowTable;
+
+    let p1: u64 = kani::any();
+    let p2: u64 = kani::any();
+    let writable1: bool = kani::any();
+    let req_off: u64 = kani::any();
+    let req_len: u64 = kani::any();
+    let need_write: bool = kani::any();
+    kani::assume(p1 >= 1 && p1 <= 8 && p2 >= 1 && p2 <= 8);
+    kani::assume(req_off <= 32768 && req_len <= 16384);
+
+    let iova1 = p1 * 4096;
+    let iova2 = p2 * 4096;
+    let mut tbl = DmaWindowTable::<4>::new();
+    assert!(tbl.grant(iova1, 8192, writable1).is_ok());
+
+    let g2 = tbl.grant(iova2, 4096, true);
+    let overlaps = iova2 < iova1 + 8192 && iova1 < iova2 + 4096;
+    if overlaps {
+        assert_eq!(g2, Err(KernelErrorCode::ProviderConflict));
+    } else {
+        assert!(g2.is_ok());
+    }
+
+    let req_iova = iova1.saturating_add(req_off);
+    let ok = tbl.is_authorized(req_iova, req_len, need_write);
+    let in_w1 = req_len > 0 && req_off + req_len <= 8192 && (!need_write || writable1);
+    let in_w2 = !overlaps
+        && req_len > 0
+        && req_iova >= iova2
+        && req_iova.saturating_add(req_len) <= iova2 + 4096;
+    assert_eq!(ok, in_w1 || in_w2);
+}
+
+#[kani::proof]
+#[kani::unwind(12)]
+fn kani_fixed_driver_ring_wraparound_conservation() {
+    use os_abi::driver_ports::FixedDriverRing;
+
+    let mut ring = FixedDriverRing::<u32, 4>::new();
+    let a: u32 = kani::any();
+    let b: u32 = kani::any();
+    let c: u32 = kani::any();
+    let d: u32 = kani::any();
+    let e: u32 = kani::any();
+
+    assert!(ring.push(a).is_ok());
+    assert!(ring.push(b).is_ok());
+    assert_eq!(ring.pop(), Some(a));
+    assert!(ring.push(c).is_ok());
+    assert!(ring.push(d).is_ok());
+    assert!(ring.push(e).is_ok());
+    // Ring is full (4/4) after wraparound -> further push MUST fail with BackpressureFull.
+    assert_eq!(ring.len(), 4);
+    assert_eq!(ring.push(99), Err(KernelErrorCode::BackpressureFull));
+    assert_eq!(ring.pop(), Some(b));
+    assert_eq!(ring.pop(), Some(c));
+    assert_eq!(ring.pop(), Some(d));
+    assert_eq!(ring.pop(), Some(e));
+    assert!(ring.is_empty());
+}
+
+#[kani::proof]
+#[kani::unwind(12)]
+#[kani::stub(os_abi::codec::crc32c_abi, stub_storage_crc32c_abi)]
+fn kani_devmgr_sorted_matcher_and_exact_lut_equivalence() {
+    use os_abi::constants::{
+        PCI_SPEC_CLASS_MASS_STORAGE, RING0_BUS_KIND_PCIE_ECAM, RING0_DEV_FLAG_ACS_ISOLATED,
+        RING0_DRIVER_CLASS_BLOCK, RING0_MATCH_BUS, RING0_MATCH_CLASS, RING0_MATCH_DEVICE,
+        RING0_MATCH_REQUIRE_ACS, RING0_MATCH_VENDOR,
+    };
+    use os_abi::device_abi::{DeviceDescV2, DriverMatchRuleV2};
+    use os_svc_devmgr::DriverMatchTable;
+
+    let vid: u16 = kani::any();
+    let did: u16 = kani::any();
+    let has_acs: bool = kani::any();
+    let p1: u16 = kani::any();
+    let p2: u16 = kani::any();
+    let p3: u16 = kani::any();
+    kani::assume(vid >= 1 && vid <= 4 && did >= 1 && did <= 4);
+    kani::assume(p1 <= 200 && p2 <= 200 && p3 <= 200);
+
+    let r1 = DriverMatchRuleV2 {
+        rule_id: 1,
+        class_id: RING0_DRIVER_CLASS_BLOCK,
+        bus_kind: RING0_BUS_KIND_PCIE_ECAM,
+        match_mask: RING0_MATCH_BUS
+            | RING0_MATCH_VENDOR
+            | RING0_MATCH_DEVICE
+            | RING0_MATCH_REQUIRE_ACS,
+        vendor_id: 1,
+        device_id: 2,
+        driver_image_hash_prefix: 1,
+        priority: p1,
+        ..DriverMatchRuleV2::empty()
+    }
+    .seal();
+    let r2 = DriverMatchRuleV2 {
+        rule_id: 2,
+        class_id: RING0_DRIVER_CLASS_BLOCK,
+        bus_kind: RING0_BUS_KIND_PCIE_ECAM,
+        match_mask: RING0_MATCH_BUS | RING0_MATCH_VENDOR | RING0_MATCH_DEVICE,
+        vendor_id: 1,
+        device_id: 2,
+        driver_image_hash_prefix: 2,
+        priority: p2,
+        ..DriverMatchRuleV2::empty()
+    }
+    .seal();
+    let r3 = DriverMatchRuleV2 {
+        rule_id: 3,
+        class_id: RING0_DRIVER_CLASS_BLOCK,
+        bus_kind: RING0_BUS_KIND_PCIE_ECAM,
+        match_mask: RING0_MATCH_BUS | RING0_MATCH_CLASS,
+        class_code: PCI_SPEC_CLASS_MASS_STORAGE,
+        driver_image_hash_prefix: 3,
+        priority: p3,
+        ..DriverMatchRuleV2::empty()
+    }
+    .seal();
+
+    let mut tbl = DriverMatchTable::<4>::new();
+    assert!(tbl.register_rule(r3).is_ok());
+    assert!(tbl.register_rule(r1).is_ok());
+    assert!(tbl.register_rule(r2).is_ok());
+
+    let dev = DeviceDescV2 {
+        device_uid: 1,
+        bus_kind: RING0_BUS_KIND_PCIE_ECAM,
+        vendor_id: vid,
+        device_id: did,
+        class_code: PCI_SPEC_CLASS_MASS_STORAGE,
+        flags: if has_acs {
+            RING0_DEV_FLAG_ACS_ISOLATED
+        } else {
+            0
+        },
+        ..DeviceDescV2::empty()
+    }
+    .seal();
+
+    // Independent reference specification over all 3 rules.
+    let mut ref_best: Option<(u32, u32)> = None;
+    for r in [r1, r2, r3] {
+        let bus_ok = r.bus_kind == dev.bus_kind;
+        let vid_ok = (r.match_mask & RING0_MATCH_VENDOR) == 0 || r.vendor_id == dev.vendor_id;
+        let did_ok = (r.match_mask & RING0_MATCH_DEVICE) == 0 || r.device_id == dev.device_id;
+        let cls_ok = (r.match_mask & RING0_MATCH_CLASS) == 0 || r.class_code == dev.class_code;
+        let acs_ok = (r.match_mask & RING0_MATCH_REQUIRE_ACS) == 0 || has_acs;
+        if !(bus_ok && vid_ok && did_ok && cls_ok && acs_ok) {
+            continue;
+        }
+        let mut score = u32::from(r.priority & 0xFF);
+        if (r.match_mask & (RING0_MATCH_VENDOR | RING0_MATCH_DEVICE))
+            == (RING0_MATCH_VENDOR | RING0_MATCH_DEVICE)
+        {
+            score |= 1 << 16;
+        }
+        if (r.match_mask & RING0_MATCH_CLASS) != 0 {
+            score |= 4 << 8;
+        }
+        if (r.match_mask & RING0_MATCH_VENDOR) != 0 {
+            score |= 1 << 11;
+        }
+        if ref_best.is_none_or(|(bs, bid)| score > bs || (score == bs && r.rule_id < bid)) {
+            ref_best = Some((score, r.rule_id));
+        }
+    }
+    assert_eq!(
+        tbl.match_device(&dev).map(|m| m.rule.rule_id),
+        ref_best.map(|(_, id)| id)
+    );
+}
+
+#[kani::proof]
+#[kani::unwind(10)]
+fn kani_fw_platform_driver_loop_fail_closed() {
+    use os_abi::driver_loop::{
+        DriverControlCmd, DriverDomainLoop, DriverLoopState, DriverTickBudget,
+    };
+    use os_drv_fw_platform::{FirmwarePlatformHost, FirmwarePlatformOp, FirmwarePlatformReq};
+
+    let trigger_unplug: bool = kani::any();
+    let mut host = FirmwarePlatformHost::<4>::new(85_000, 4096);
+    let mut lp = DriverDomainLoop::new(1001, 1, DriverTickBudget::default());
+    assert!(lp.arm_and_start().is_ok());
+    assert!(
+        host.enqueue_req(FirmwarePlatformReq {
+            revocation_epoch: 1,
+            op: FirmwarePlatformOp::ReadThermalTelemetry,
+            sample_value: 90_000,
+            payload_bytes: 0,
+        })
+        .is_ok()
+    );
+    if trigger_unplug {
+        host.push_control(DriverControlCmd::HotUnplug);
+        let r = lp.step_tick(&mut host, 1);
+        assert!(r.is_ok());
+        assert_eq!(lp.state(), DriverLoopState::Stopped);
+        assert!(host.is_quarantined());
+        assert_eq!(host.telemetry_reads(), 0);
+        assert_eq!(
+            host.enqueue_req(FirmwarePlatformReq {
+                revocation_epoch: 1,
+                op: FirmwarePlatformOp::ReadSmbiosInventory,
+                sample_value: 0,
+                payload_bytes: 0,
+            }),
+            Err(KernelErrorCode::PermissionDenied)
+        );
+    } else {
+        host.push_control(DriverControlCmd::EpochRevoke { new_epoch: 2 });
+        let r = lp.step_tick(&mut host, 1);
+        assert!(r.is_ok());
+        assert_eq!(lp.state(), DriverLoopState::Stopped);
+        assert_eq!(host.telemetry_reads(), 0);
+    }
+}

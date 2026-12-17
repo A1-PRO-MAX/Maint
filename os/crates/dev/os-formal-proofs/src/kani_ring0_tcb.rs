@@ -2232,3 +2232,150 @@ fn kani_device_inventory_bdf_uniqueness_and_seal() {
         Err(KernelErrorCode::PermissionDenied)
     );
 }
+
+#[kani::proof]
+#[kani::unwind(12)]
+#[kani::stub(os_abi::codec::crc32c_abi, stub_crc32c_abi)]
+fn kani_passthrough_grant_admission_and_owner_revoke() {
+    use os_abi::device_abi::DriverClassId;
+    use os_abi::driver_ports::DeviceAdmissionVerdictV2;
+    use os_abi::error::KernelErrorCode;
+    use os_abi::passthrough_abi::PassthroughMode;
+    use os_tcb::cspace::CapSpace;
+    use os_tcb::mm::{CommitPolicy, MemoryCommitController};
+    use os_tcb::objects::{
+        AccelAuthorityTable, DriverAuthorityTable, DriverPassthroughTable, FixedBufTable,
+    };
+    use os_tcb::preauth::PreAuthLaneTable;
+    use os_tcb::sched::{
+        DomainHwTeardownCtx, ProcSpawnSpec, ProcessArena, ThreadArena, teardown_domain_cascade,
+    };
+
+    let admitted: u8 = kani::any();
+    let v_epoch: u64 = kani::any();
+    let active_epoch: u64 = kani::any();
+    kani::assume(
+        admitted <= 1 && v_epoch >= 1 && v_epoch <= 4 && active_epoch >= 1 && active_epoch <= 4,
+    );
+
+    let verdict = DeviceAdmissionVerdictV2 {
+        admitted,
+        policy_epoch: v_epoch,
+        device_uid: 90,
+        approved_dma_mb: 8,
+        audit_seq: 1,
+        ..DeviceAdmissionVerdictV2::empty()
+    }
+    .seal();
+    let mut pt = DriverPassthroughTable::<2>::new();
+    let res = pt.bind_mediated_passthrough(
+        90,
+        7,
+        DriverClassId::FIRMWARE_PLATFORM,
+        &verdict,
+        active_epoch,
+        PassthroughMode::KernelMediated,
+        0,
+    );
+    if admitted == 0 {
+        assert_eq!(res, Err(KernelErrorCode::PermissionDenied));
+        assert_eq!(pt.live_count(), 0);
+        return;
+    }
+    if v_epoch < active_epoch {
+        assert_eq!(res, Err(KernelErrorCode::InvalidGeneration));
+        assert_eq!(pt.live_count(), 0);
+        return;
+    }
+    assert!(res.is_ok());
+    assert_eq!(pt.live_count(), 1);
+
+    let mut procs = ProcessArena::<2>::new();
+    let mut threads = ThreadArena::<2>::new();
+    let mut preauth = PreAuthLaneTable::<2>::new();
+    let mut fbufs = FixedBufTable::<2>::new();
+    let Ok(mut mem) = MemoryCommitController::<2, 2, 2>::new(16, CommitPolicy::StrictNoOvercommit)
+    else {
+        return;
+    };
+    let mut drivers = DriverAuthorityTable::<2>::new();
+    let mut accel = AccelAuthorityTable::<2>::new();
+    let mut cspace = CapSpace::<2, 2>::new();
+    let mut arch = KaniArch;
+    let Ok(ph) = procs.spawn(&ProcSpawnSpec {
+        vspace_id: 7,
+        page_table_root_phys: 0x10_0000,
+        domain_id: 7,
+        asid: 1,
+        active_sc_idx: 0,
+        home_cpu: 0,
+        prio: 4,
+        parent: None,
+        cspace_root_cap: 1,
+        ipc_buffer_vaddr: 0,
+        affinity_mask: 1,
+    }) else {
+        return;
+    };
+    let mut hw = DomainHwTeardownCtx {
+        drivers: &mut drivers,
+        accel: &mut accel,
+        passthrough: Some(&mut pt),
+        cspace: &mut cspace,
+        arch: &mut arch,
+    };
+    let rep = teardown_domain_cascade(
+        &mut procs,
+        &mut threads,
+        &mut preauth,
+        &mut fbufs,
+        &mut mem,
+        Some(&mut hw),
+        ph,
+        1,
+        -9,
+    );
+    assert!(matches!(rep, Ok(r) if r.passthrough_revoked == 1));
+    assert_eq!(pt.live_count(), 0);
+}
+
+#[kani::proof]
+#[kani::unwind(12)]
+#[kani::stub(os_abi::codec::crc32c_abi, stub_crc32c_abi)]
+fn kani_firmware_inventory_boot_seal_immutable() {
+    use os_abi::constants::{ACPI_SIG_TPM2, RING0_FW_NODE_TPM2_TIS};
+    use os_abi::error::KernelErrorCode;
+    use os_abi::firmware_abi::FirmwareNodeDescV2;
+    use os_tcb::objects::FirmwareInventoryTable;
+
+    let uid1: u32 = kani::any();
+    let uid2: u32 = kani::any();
+    kani::assume(uid1 >= 1 && uid1 <= 16 && uid2 >= 1 && uid2 <= 16 && uid1 != uid2);
+
+    let mut fw = FirmwareInventoryTable::<4>::new();
+    let n1 = FirmwareNodeDescV2 {
+        node_uid: uid1,
+        node_kind: RING0_FW_NODE_TPM2_TIS,
+        acpi_sig: *ACPI_SIG_TPM2,
+        ..FirmwareNodeDescV2::empty()
+    }
+    .seal();
+    assert!(fw.register_boot_node(n1).is_ok());
+    let ep_before = fw.firmware_epoch();
+    fw.seal_boot_firmware();
+    assert!(fw.is_boot_sealed());
+
+    let n2 = FirmwareNodeDescV2 {
+        node_uid: uid2,
+        node_kind: RING0_FW_NODE_TPM2_TIS,
+        acpi_sig: *ACPI_SIG_TPM2,
+        ..FirmwareNodeDescV2::empty()
+    }
+    .seal();
+    assert_eq!(
+        fw.register_boot_node(n2),
+        Err(KernelErrorCode::PermissionDenied)
+    );
+    assert_eq!(fw.firmware_epoch(), ep_before);
+    assert_eq!(fw.live_count(), 1);
+}

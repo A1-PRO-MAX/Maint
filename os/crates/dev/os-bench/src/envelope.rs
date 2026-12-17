@@ -1,8 +1,6 @@
-//! Schema v1 6D baseline envelope types, strict zero-dep JSON codec, and verification engine.
+//! Schema v2 6D baseline envelope types, strict zero-dep JSON codec, and verification engine.
 
 use std::fmt::Write as _;
-use std::fs;
-use std::path::Path;
 
 #[derive(Debug, Clone)]
 pub struct MetricSample {
@@ -10,6 +8,7 @@ pub struct MetricSample {
     pub p50_ns: f64,
     pub p95_ns: f64,
     pub p99_ns: f64,
+    pub iqr_ratio: f64,
     pub ok_count: u64,
     pub err_count: u64,
     pub alloc_calls: u64,
@@ -23,6 +22,7 @@ pub struct MetricBaseline {
     pub warn_ns: f64,
     pub max_ns: f64,
     pub p95_ratio_warn: f64,
+    pub p99_ratio_warn: f64,
     pub max_allocs: u64,
 }
 
@@ -64,7 +64,7 @@ pub fn build_baseline_json(
     binaries: &[BinaryCheck],
     prev_metrics: Option<&[MetricBaseline]>,
 ) -> String {
-    let mut out = String::from("{\n  \"schemaVersion\": 1,\n  \"metrics\": [\n");
+    let mut out = String::from("{\n  \"schemaVersion\": 2,\n  \"metrics\": [\n");
     for (i, s) in samples.iter().enumerate() {
         let mut warn_ns = (s.p50_ns * 1.45).max(s.p50_ns + 6.0).min(s.target_max_ns);
         let mut max_ns = (s.p50_ns * 2.50).max(s.p50_ns + 18.0).max(s.target_max_ns);
@@ -72,10 +72,12 @@ pub fn build_baseline_json(
             warn_ns = warn_ns.min(prev.warn_ns);
             max_ns = max_ns.min(prev.max_ns);
         }
+        warn_ns = warn_ns.max(s.p50_ns);
+        max_ns = max_ns.max(warn_ns);
         let comma = if i + 1 < samples.len() { "," } else { "" };
         let _ = writeln!(
             out,
-            "    {{\"name\": \"{}\", \"baselineNs\": {:.2}, \"warnNs\": {:.2}, \"maxNs\": {:.2}, \"p95RatioWarn\": 3.00, \"maxAllocs\": 0}}{comma}",
+            "    {{\"name\": \"{}\", \"baselineNs\": {:.2}, \"warnNs\": {:.2}, \"maxNs\": {:.2}, \"p95RatioWarn\": 3.00, \"p99RatioWarn\": 4.00, \"maxAllocs\": 0}}{comma}",
             s.name, s.p50_ns, warn_ns, max_ns
         );
     }
@@ -103,50 +105,6 @@ pub fn build_baseline_json(
     }
     out.push_str("  ]\n}\n");
     out
-}
-
-// ALLOW_REASON: Kept as unit-level parser helper for single-section checks while full snapshot parser lives in diff.rs
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn load_baseline_metrics(path: &Path) -> Result<Vec<MetricBaseline>, String> {
-    let raw =
-        fs::read_to_string(path).map_err(|e| format!("failed to read {}: {e}", path.display()))?;
-    let mut metrics = Vec::new();
-    let mut in_metrics = false;
-    for line in raw.lines() {
-        let t = line.trim();
-        if t.starts_with("\"metrics\"") {
-            in_metrics = true;
-            continue;
-        }
-        if in_metrics && t.starts_with(']') {
-            break;
-        }
-        if !in_metrics || !t.starts_with('{') {
-            continue;
-        }
-        let name = extract_str_field(t, "name")
-            .ok_or_else(|| format!("missing name in baseline line: {t}"))?;
-        let baseline_ns = extract_f64_field(t, "baselineNs")
-            .ok_or_else(|| format!("missing baselineNs in: {t}"))?;
-        let warn_ns =
-            extract_f64_field(t, "warnNs").ok_or_else(|| format!("missing warnNs in: {t}"))?;
-        let max_ns =
-            extract_f64_field(t, "maxNs").ok_or_else(|| format!("missing maxNs in: {t}"))?;
-        let p95_ratio_warn = extract_f64_field(t, "p95RatioWarn").unwrap_or(3.0);
-        let max_allocs = extract_f64_field(t, "maxAllocs").unwrap_or(0.0) as u64;
-        metrics.push(MetricBaseline {
-            name,
-            baseline_ns,
-            warn_ns,
-            max_ns,
-            p95_ratio_warn,
-            max_allocs,
-        });
-    }
-    if metrics.is_empty() {
-        return Err("baseline contains 0 metrics".to_owned());
-    }
-    Ok(metrics)
 }
 
 pub(crate) fn extract_str_field(line: &str, key: &str) -> Option<String> {
@@ -209,11 +167,18 @@ pub fn check_against_baseline(
             ));
         }
         if s.p50_ns > 0.1 {
-            let ratio = s.p95_ns / s.p50_ns;
-            if ratio > b.p95_ratio_warn {
+            let ratio95 = s.p95_ns / s.p50_ns;
+            if ratio95 > b.p95_ratio_warn {
                 warnings.push(format!(
-                    "[JITTER_WARN] {}: p95/p50={:.2}x > {:.2}x",
-                    s.name, ratio, b.p95_ratio_warn
+                    "[JITTER_WARN] {}: p95/p50={:.2}x > {:.2}x (iqr={:.2}x)",
+                    s.name, ratio95, b.p95_ratio_warn, s.iqr_ratio
+                ));
+            }
+            let ratio99 = s.p99_ns / s.p50_ns;
+            if ratio99 > b.p99_ratio_warn {
+                warnings.push(format!(
+                    "[TAIL_JITTER_WARN] {}: p99/p50={:.2}x > {:.2}x (iqr={:.2}x)",
+                    s.name, ratio99, b.p99_ratio_warn, s.iqr_ratio
                 ));
             }
         }

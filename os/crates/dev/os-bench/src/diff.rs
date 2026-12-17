@@ -104,6 +104,7 @@ pub fn parse_baseline_snapshot(raw: &str) -> Result<ParsedBaselineSnapshot, Stri
                 let max_ns = extract_f64_field(t, "maxNs")
                     .ok_or_else(|| format!("missing maxNs in: {t}"))?;
                 let p95_ratio_warn = extract_f64_field(t, "p95RatioWarn").unwrap_or(3.0);
+                let p99_ratio_warn = extract_f64_field(t, "p99RatioWarn").unwrap_or(4.0);
                 let max_allocs = extract_f64_field(t, "maxAllocs").unwrap_or(0.0) as u64;
                 metrics.push(MetricBaseline {
                     name,
@@ -111,6 +112,7 @@ pub fn parse_baseline_snapshot(raw: &str) -> Result<ParsedBaselineSnapshot, Stri
                     warn_ns,
                     max_ns,
                     p95_ratio_warn,
+                    p99_ratio_warn,
                     max_allocs,
                 });
             }

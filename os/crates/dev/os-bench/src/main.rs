@@ -3,8 +3,10 @@
 mod alloc_counter;
 mod diff;
 mod envelope;
+mod sampler;
 mod suites;
 mod suites_closed_loop;
+mod suites_drivers;
 mod suites_hybrid;
 mod suites_nextgen;
 
@@ -222,7 +224,7 @@ fn main() -> ExitCode {
 
     if json_out {
         println!(
-            "{{\"schemaVersion\":1,\"metricsCount\":{},\"improved\":{},\"regressed\":{},\"warnings\":{},\"failures\":{},\"status\":\"{}\"}}",
+            "{{\"schemaVersion\":2,\"metricsCount\":{},\"improved\":{},\"regressed\":{},\"warnings\":{},\"failures\":{},\"status\":\"{}\"}}",
             samples.len(),
             improved,
             regressed,

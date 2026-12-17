@@ -28,4 +28,5 @@ os-svc-devmgr.workspace = true
 os-svc-storage.workspace = true
 os-drv-block.workspace = true
 os-drv-accel.workspace = true
+os-drv-fw-platform.workspace = true
 os-console.workspace = true

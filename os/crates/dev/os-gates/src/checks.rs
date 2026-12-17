@@ -25,6 +25,7 @@ pub fn run_all_gates(os_root: &Path) -> Vec<GateViolation> {
         check_crate_sources(os_root, tier, pkg, dir, &mut out);
     }
     check_os_baseline_invariants(os_root, &mut out);
+    crate::driver_hygiene::check_driver_tier_and_hygiene(os_root, &crates, &mut out);
     crate::arch_kani::check_arch_submodule_unsafe_budgets(os_root, &mut out);
     crate::arch_kani::check_kani_unwind_and_shards(os_root, &mut out);
     out
@@ -62,15 +63,21 @@ fn check_os_baseline_invariants(os_root: &Path, out: &mut Vec<GateViolation>) {
     }
     let mut section = "";
     let mut metric_count = 0usize;
+    let mut footprint_count = 0usize;
+    let mut schema_ver = 0u64;
     for (idx, line) in raw.lines().enumerate() {
         let t = line.trim();
+        if t.starts_with("\"schemaVersion\"") {
+            schema_ver = extract_json_f64(t, "schemaVersion").unwrap_or(0.0) as u64;
+            continue;
+        }
         if t.starts_with("\"metrics\"") {
             section = "metrics";
             continue;
-        } else if t.starts_with("\"footprints\"")
-            || t.starts_with("\"binaries\"")
-            || (!section.is_empty() && t.starts_with(']'))
-        {
+        } else if t.starts_with("\"footprints\"") {
+            section = "footprints";
+            continue;
+        } else if t.starts_with("\"binaries\"") || (!section.is_empty() && t.starts_with(']')) {
             section = "";
             continue;
         }
@@ -79,25 +86,44 @@ fn check_os_baseline_invariants(os_root: &Path, out: &mut Vec<GateViolation>) {
             let base = extract_json_f64(t, "baselineNs").unwrap_or(0.0);
             let warn = extract_json_f64(t, "warnNs").unwrap_or(0.0);
             let max = extract_json_f64(t, "maxNs").unwrap_or(0.0);
+            let p99_ratio = extract_json_f64(t, "p99RatioWarn").unwrap_or(0.0);
             let allocs = extract_json_f64(t, "maxAllocs").unwrap_or(1.0);
-            if allocs > 0.0 || base <= 0.0 || warn < base || max < warn {
+            if allocs > 0.0 || base <= 0.0 || warn < base || max < warn || p99_ratio <= 0.0 {
                 out.push(GateViolation {
                     code: "OS_BASELINE_CONTRACT",
                     file: "benches/baseline.json".to_owned(),
                     line: idx + 1,
                     message: format!(
-                        "Invalid metric gradient or non-zero maxAllocs in baseline (base={base}, warn={warn}, max={max}, maxAllocs={allocs})."
+                        "Invalid Schema v2 metric gradient, missing p99RatioWarn, or non-zero maxAllocs (base={base}, warn={warn}, max={max}, p99RatioWarn={p99_ratio}, maxAllocs={allocs})."
                     ),
                 });
             }
+        } else if section == "footprints" && t.starts_with('{') {
+            footprint_count += 1;
         }
     }
-    if metric_count < 46 {
+    if schema_ver < 2 {
         out.push(GateViolation {
             code: "OS_BASELINE_CONTRACT",
             file: "benches/baseline.json".to_owned(),
             line: 1,
-            message: format!("Expected >= 46 baseline metrics, found {metric_count}."),
+            message: format!("Expected baseline schemaVersion >= 2, found {schema_ver}."),
+        });
+    }
+    if metric_count < 56 {
+        out.push(GateViolation {
+            code: "OS_BASELINE_CONTRACT",
+            file: "benches/baseline.json".to_owned(),
+            line: 1,
+            message: format!("Expected >= 56 baseline metrics, found {metric_count}."),
+        });
+    }
+    if footprint_count < 17 {
+        out.push(GateViolation {
+            code: "OS_BASELINE_CONTRACT",
+            file: "benches/baseline.json".to_owned(),
+            line: 1,
+            message: format!("Expected >= 17 struct footprints, found {footprint_count}."),
         });
     }
 }
@@ -128,7 +154,7 @@ fn discover_crates(crates_root: &Path) -> Vec<(String, String, PathBuf)> {
     list
 }
 
-fn parse_normal_deps(cargo_toml: &str) -> Vec<(usize, String, String)> {
+pub(crate) fn parse_normal_deps(cargo_toml: &str) -> Vec<(usize, String, String)> {
     let mut deps = Vec::new();
     let mut in_deps = false;
     for (idx, raw) in cargo_toml.lines().enumerate() {

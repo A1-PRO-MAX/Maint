@@ -55,6 +55,7 @@ use os_tcb::sched::{
 
 use crate::alloc_counter::{begin_zero_alloc_window, end_zero_alloc_window};
 use crate::envelope::{BinaryCheck, FootprintCheck, MetricSample};
+use crate::sampler::measure_adaptive_rounds;
 
 #[derive(Debug, Default)]
 struct BenchArch;
@@ -135,38 +136,12 @@ pub(crate) fn measure_7_rounds<F>(
     name: &'static str,
     iters: u64,
     target_max_ns: f64,
-    mut body: F,
+    body: F,
 ) -> MetricSample
 where
     F: FnMut(u64) -> (u64, u64),
 {
-    let _ = body(iters / 8 + 1);
-    let mut samples = [0.0f64; 7];
-    let mut total_ok = 0u64;
-    let mut total_err = 0u64;
-    let mut total_allocs = 0u64;
-    for slot in &mut samples {
-        begin_zero_alloc_window();
-        let t0 = Instant::now();
-        let (ok, err) = body(iters);
-        let dt = t0.elapsed().as_nanos() as f64;
-        let allocs = end_zero_alloc_window();
-        *slot = dt / (iters as f64);
-        total_ok += ok;
-        total_err += err;
-        total_allocs += allocs;
-    }
-    samples.sort_by(f64::total_cmp);
-    MetricSample {
-        name,
-        p50_ns: samples[3],
-        p95_ns: samples[5],
-        p99_ns: samples[6],
-        ok_count: total_ok,
-        err_count: total_err,
-        alloc_calls: total_allocs,
-        target_max_ns,
-    }
+    measure_adaptive_rounds(name, iters, target_max_ns, body)
 }
 
 fn prefix(raw: &str) -> StaticUriPrefixV2 {
@@ -417,6 +392,22 @@ pub fn collect_footprints() -> Vec<FootprintCheck> {
             max_bytes: None,
             exact_align: Some(64),
         },
+        FootprintCheck {
+            name: "FirmwareNodeDescV2",
+            actual_bytes: size_of::<os_abi::firmware_abi::FirmwareNodeDescV2>(),
+            actual_align: align_of::<os_abi::firmware_abi::FirmwareNodeDescV2>(),
+            exact_bytes: Some(64),
+            max_bytes: None,
+            exact_align: Some(64),
+        },
+        FootprintCheck {
+            name: "DriverPassthroughGrantV2",
+            actual_bytes: size_of::<os_abi::passthrough_abi::DriverPassthroughGrantV2>(),
+            actual_align: align_of::<os_abi::passthrough_abi::DriverPassthroughGrantV2>(),
+            exact_bytes: Some(64),
+            max_bytes: None,
+            exact_align: Some(64),
+        },
     ]
 }
 
@@ -654,6 +645,7 @@ pub fn run_all_benchmarks() -> Result<Vec<MetricSample>, String> {
             p50_ns: samples_ns[3],
             p95_ns: samples_ns[5],
             p99_ns: samples_ns[6],
+            iqr_ratio: (samples_ns[5] - samples_ns[1]) / samples_ns[3].max(0.01),
             ok_count: total_ok,
             err_count: total_err,
             alloc_calls: total_allocs,
@@ -1300,6 +1292,7 @@ pub fn run_all_benchmarks() -> Result<Vec<MetricSample>, String> {
     crate::suites_nextgen::append_nextgen_benchmarks(&mut out, &mut kstate, ep, cap)?;
     crate::suites_hybrid::append_hybrid_benchmarks(&mut out)?;
     crate::suites_closed_loop::append_closed_loop_benchmarks(&mut out)?;
+    crate::suites_drivers::append_driver_tier_benchmarks(&mut out)?;
 
     Ok(out)
 }

@@ -5,7 +5,7 @@ use os_abi::bitset_pool::GenHandle;
 use os_abi::constants::{
     PCI_SPEC_CLASS_DISPLAY, PCI_SPEC_CLASS_PROCESSING_ACCEL, RING0_BUS_KIND_PCIE_ECAM,
     RING0_DOMAIN_ACCEL, RING0_DRIVER_CLASS_ACCEL, RING0_MATCH_BUS, RING0_MATCH_CLASS,
-    RING0_MATCH_REQUIRE_ACS,
+    RING0_MATCH_REQUIRE_ACS, RING0_MAX_PASID,
 };
 use os_abi::device_abi::{
     DeviceDescV2, DriverBindPlanV2, DriverClassId, DriverClassManagerPort, DriverMatchRuleV2,
@@ -99,7 +99,11 @@ impl<const MAX_DEVS: usize> DriverClassManagerPort for AccelClassManager<MAX_DEV
         rule: &DriverMatchRuleV2,
     ) -> Result<DriverBindPlanV2, KernelErrorCode> {
         let dma_bytes = u64::from(rule.max_dma_budget_mb.max(16)).saturating_mul(1024 * 1024);
-        let pasid = self.next_pasid.saturating_add(dev.device_uid & 0xFF).max(1);
+        let pasid = if self.next_pasid == 0 || self.next_pasid > RING0_MAX_PASID {
+            1
+        } else {
+            self.next_pasid
+        };
         Ok(DriverBindPlanV2 {
             device_uid: dev.device_uid,
             rule_id: rule.rule_id,
@@ -129,8 +133,16 @@ impl<const MAX_DEVS: usize> DriverClassManagerPort for AccelClassManager<MAX_DEV
         proc_handle: GenHandle,
         channel: ServiceChannelDescV2,
     ) -> Result<(), KernelErrorCode> {
-        let pasid = self.next_pasid;
-        self.next_pasid = self.next_pasid.saturating_add(1);
+        let pasid = if self.next_pasid == 0 || self.next_pasid > RING0_MAX_PASID {
+            1
+        } else {
+            self.next_pasid
+        };
+        self.next_pasid = if pasid >= RING0_MAX_PASID {
+            1
+        } else {
+            pasid + 1
+        };
         let _ = self.bound.bind(device_uid, proc_handle, channel, pasid)?;
         Ok(())
     }

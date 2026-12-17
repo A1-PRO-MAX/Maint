@@ -12,6 +12,7 @@ pub const RING0_DOM_ARG_LN: &[u8; 8] = b"R0ARG-LN";
 pub const RING0_DOM_URI_LN: &[u8; 8] = b"R0URI-LN";
 pub const RING0_DOM_ARG_T0: &[u8; 8] = b"R0ARG-T0";
 pub const RING0_DOM_URI_T0: &[u8; 8] = b"R0URI-T0";
+pub const RING0_DOM_FAULT_DETAIL: &[u8; 8] = b"R0FAULT!";
 pub const RING0_DOM_AUDIT_KEY1: &[u8] = b"R0AUDIT-KEY1";
 pub const RING0_DOM_BOOT_GEN1: &[u8] = b"R0BOOT-GEN1";
 pub const RING0_DOM_RESCUE_AUTH1: &[u8] = b"R0RESCUE-AUTH1";
