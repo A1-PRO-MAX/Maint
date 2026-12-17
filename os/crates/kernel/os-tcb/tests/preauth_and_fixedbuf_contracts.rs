@@ -1,0 +1,344 @@
+//! Contracts for `PreAuthLaneTable` (Path 0B/1B pass-through, O(1) epoch kill-switch,
+//! budget conservation) and `FixedBufTable` (capability-bound zero-copy buffer resolution).
+
+use os_abi::arch_port::{ArchPort, AsidPoolId, FrameId, IommuDomainId, PagePerms, VSpaceId};
+use os_abi::batch_ipc::{
+    BatchCqeV2, BatchSqeV2, FIXED_BUF_FLAG_PINNED, FIXED_BUF_FLAG_READ, FIXED_BUF_FLAG_WRITE,
+    FixedBufDescV2, RING0_BATCH_SQE_FLAG_FIXED_BUF, RING0_BATCH_SQE_FLAG_MUTATING,
+    RING0_BATCH_SQE_FLAG_WRITE_BUF,
+};
+use os_abi::boot::{BootRingTableV2, MemoryMapEntryV2};
+use os_abi::boot_info::KernelBootInfoV2;
+use os_abi::bus_frame::OperationManifestV2;
+use os_abi::constants::{
+    RING0_ABI_VERSION, RING0_ARCH_X86_64, RING0_BOOT_FLAG_STRICT_ABI, RING0_BOOT_FLAG_ZERO_PTY,
+    RING0_BOOT_MAGIC, RING0_CAP_FLAG_LIVE, RING0_CAP_RIGHT_READ, RING0_CAP_RIGHT_WRITE,
+    RING0_DOMAIN_STORAGE, RING0_MANIFEST_READ_ONLY, RING0_OBJ_DEVICE, RING0_OP_STORAGE_READ,
+    RING0_PAGE_SHIFT_4K, RING0_PRINCIPAL_AI_AGENT, RING0_PRINCIPAL_HUMAN_CLI, RING0_TIER_MAX,
+    RING0_TIER_T0_READ_ONLY,
+};
+use os_abi::error::KernelErrorCode;
+use os_abi::native_bus::{ApprovalAuthority, FrontendKind, NativePrincipalRole};
+use os_abi::policy::{PrincipalCeilingV2, StaticNamespaceBindingV2, StaticUriPrefixV2};
+use os_abi::policy_desc::StaticPolicyDescV2;
+use os_abi::uri::CanonicalUriV2;
+use os_tcb::KernelState;
+use os_tcb::cspace::{CapEntry, NO_CAP};
+use os_tcb::endpoint_ctx::{EndpointRole, RegisteredEndpoint};
+use os_tcb::objects::FixedBufTable;
+use os_tcb::preauth::{PreAuthLaneTable, PreAuthOpenSpec};
+
+static MANIFESTS: [OperationManifestV2; 1] = [OperationManifestV2::new_sealed(
+    RING0_DOMAIN_STORAGE,
+    RING0_OP_STORAGE_READ,
+    RING0_TIER_T0_READ_ONLY,
+    RING0_MANIFEST_READ_ONLY,
+    512,
+    2,
+    [0x11; 32],
+)];
+
+fn prefix(raw: &str) -> StaticUriPrefixV2 {
+    CanonicalUriV2::from_raw(raw)
+        .and_then(|c| StaticUriPrefixV2::from_canonical(&c))
+        .unwrap_or_else(|_| StaticUriPrefixV2::empty())
+}
+
+#[derive(Debug, Default)]
+struct TestArch;
+
+impl ArchPort for TestArch {
+    type Error = KernelErrorCode;
+    fn zero_frame(&mut self, _: FrameId) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    fn map_frame(
+        &mut self,
+        _: VSpaceId,
+        _: u64,
+        _: FrameId,
+        _: u8,
+        _: PagePerms,
+    ) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    fn unmap_range(&mut self, _: VSpaceId, _: u64, _: u64) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    fn tlb_invalidate_range(
+        &mut self,
+        _: VSpaceId,
+        _: u16,
+        _: u64,
+        _: u64,
+    ) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    fn asid_assign(&mut self, _: VSpaceId, _: AsidPoolId) -> Result<u16, Self::Error> {
+        Ok(1)
+    }
+    fn iommu_map(
+        &mut self,
+        _: IommuDomainId,
+        _: u64,
+        _: FrameId,
+        _: u64,
+        _: PagePerms,
+    ) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    fn iommu_unmap(&mut self, _: IommuDomainId, _: u64, _: u64) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    fn iommu_invalidate(&mut self, _: IommuDomainId) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    fn irq_mask(&mut self, _: u16) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    fn irq_ack(&mut self, _: u16) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    fn smp_fence_acquire(&mut self) {}
+    fn smp_fence_release(&mut self) {}
+    fn ipi_send(&mut self, _: u16) {}
+    fn fill_random(&mut self, out: &mut [u8]) -> Result<(), Self::Error> {
+        for (i, b) in out.iter_mut().enumerate() {
+            *b = (i as u8).wrapping_mul(37).wrapping_add(11);
+        }
+        Ok(())
+    }
+    fn zeroize_secret(&mut self, bytes: &mut [u8]) {
+        bytes.fill(0);
+    }
+    fn monotonic_ticks(&mut self) -> u64 {
+        1
+    }
+    fn audit_root_extend(&mut self, _: &[u8; 32]) -> Result<(), Self::Error> {
+        Ok(())
+    }
+}
+
+fn boot_kernel_state() -> KernelState<TestArch, 64, 64, 16> {
+    let mut desc = StaticPolicyDescV2::zeroed();
+    desc.profile_id[..4].copy_from_slice(b"test");
+    desc.profile_id_len = 4;
+    desc.protected_count = 1;
+    desc.protected_uri_prefixes[0] = prefix("kern.storage://system");
+    desc.allowed_count = 1;
+    desc.allowed_mutation_prefixes[0] = prefix("kern.storage://pool");
+    desc.binding_count = 1;
+    desc.bindings[0] = StaticNamespaceBindingV2 {
+        mount_prefix: prefix("kern.storage://pool"),
+        provider_scheme: prefix("kern.storage://"),
+        target_root: prefix("kern.storage://pool"),
+        read_only: 0,
+        flags: 0,
+        reserved: 0,
+    };
+    desc.ceiling_count = 2;
+    for (idx, kind) in [RING0_PRINCIPAL_AI_AGENT, RING0_PRINCIPAL_HUMAN_CLI]
+        .into_iter()
+        .enumerate()
+    {
+        desc.ceilings[idx] = PrincipalCeilingV2 {
+            kind,
+            max_tier: RING0_TIER_MAX,
+            require_elicitation_for_t2: 1,
+            allow_subprocesses: 0,
+            max_targets: 100_000,
+            max_bytes: 1 << 30,
+            max_deletes: 1000,
+            max_subprocesses: 0,
+            reserved: 0,
+        };
+    }
+    desc.seal();
+
+    let boot = KernelBootInfoV2 {
+        magic: RING0_BOOT_MAGIC,
+        abi_version: RING0_ABI_VERSION,
+        arch_id: RING0_ARCH_X86_64,
+        page_shift: RING0_PAGE_SHIFT_4K,
+        hw_caps_flags: 0,
+        reserved0: 0,
+        mem_map_entries: 1,
+        mem_map_phys_addr: 0x1000,
+        boot_ring_table_phys: 0x2000,
+        root_cnode_phys: 0x3000,
+        hhdm_offset: 0xFFFF_8000_0000_0000,
+        acpi_or_dtb_phys: 0x4000,
+        boot_epoch_secs: 1,
+        boot_flags: RING0_BOOT_FLAG_ZERO_PTY | RING0_BOOT_FLAG_STRICT_ABI,
+        firmware_attest_phys: 0x5000,
+        hw_topology_phys: 0x6000,
+        root_cnode_slot_count: 64,
+        root_cnode_radix_bits: 6,
+        root_cnode_guard_bits: 0,
+        boot_ring_count: 1,
+        entropy_seed: core::array::from_fn(|i| (i as u8).wrapping_mul(31).wrapping_add(7)),
+        mem_map_entry_size: core::mem::size_of::<MemoryMapEntryV2>() as u16,
+        boot_ring_entry_size: core::mem::size_of::<BootRingTableV2>() as u16,
+        reserved1: 0,
+        kernel_cmd_ring_phys: 0x7000,
+        kernel_cmd_ring_len: 64,
+        reserved2: 0,
+        reserved3: [0; 32],
+        header_crc32c: 0,
+        reserved4: 0,
+    }
+    .seal_const();
+    match KernelState::from_boot_info(&boot, desc, &MANIFESTS, TestArch, 9001) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("boot failed: {e:?}");
+            std::process::exit(101);
+        }
+    }
+}
+
+#[test]
+fn preauth_lane_batch_folded_audit_fixed_buf_and_instant_epoch_kill_switch() {
+    let mut kstate = boot_kernel_state();
+    let Ok(ep) = kstate.register_endpoint(RegisteredEndpoint {
+        session_badge: 42,
+        owner_domain_id: 7,
+        role: EndpointRole::Caller,
+        principal_role: NativePrincipalRole::Human,
+        frontend: FrontendKind::TypedConsole,
+        approval_authority: ApprovalAuthority::None,
+    }) else {
+        std::process::exit(101);
+    };
+    let Ok(cap) = kstate.install_root_cap(CapEntry {
+        cap_id: NO_CAP,
+        generation: 0,
+        kind: RING0_OBJ_DEVICE,
+        owner_domain_id: 7,
+        rights: RING0_CAP_RIGHT_READ | RING0_CAP_RIGHT_WRITE,
+        flags: RING0_CAP_FLAG_LIVE,
+        badge: 42,
+        object_ref: 0xBEEF,
+        parent_cap_id: NO_CAP,
+        parent_generation: 0,
+        revocation_epoch: 1,
+        uri_sha256_prefix: 0,
+    }) else {
+        std::process::exit(101);
+    };
+
+    // Register a pinned zero-copy FixedBufTable slot bound to `cap`.
+    let mut fixed_bufs: FixedBufTable<16> = FixedBufTable::new();
+    let fb_desc = FixedBufDescV2 {
+        base_vaddr: 0x2000_0000,
+        len_bytes: 65_536,
+        owner_domain_id: 7,
+        cap_slot: cap.cap_id,
+        cap_gen: cap.generation,
+        flags: FIXED_BUF_FLAG_READ | FIXED_BUF_FLAG_WRITE | FIXED_BUF_FLAG_PINNED,
+        page_shift: 12,
+        active: 1,
+    };
+    let Ok(buf_slot) = fixed_bufs.register(&fb_desc, kstate.cspace()) else {
+        std::process::exit(101);
+    };
+    assert_eq!(
+        fixed_bufs.resolve_slice_fast(buf_slot, 7, 4096, 512, true),
+        Ok(0x2000_1000)
+    );
+    assert_eq!(
+        fixed_bufs.resolve_slice_fast(buf_slot, 99, 0, 64, false),
+        Err(KernelErrorCode::OwnerMismatch)
+    );
+
+    // Open a pre-authorized mutating + fixed-buf pass-through lane.
+    let mut lanes: PreAuthLaneTable<16> = PreAuthLaneTable::new();
+    let Ok(handle) = lanes.open_lane(
+        &mut kstate,
+        ep,
+        &PreAuthOpenSpec {
+            cap_slot: cap.cap_id,
+            cap_generation: cap.generation,
+            domain_id: RING0_DOMAIN_STORAGE,
+            object_kind: RING0_OBJ_DEVICE,
+            required_rights: RING0_CAP_RIGHT_READ | RING0_CAP_RIGHT_WRITE,
+            allow_mutating: true,
+            allow_fixed_buf: true,
+            quota_ops: 128,
+            quota_bytes: 16_384,
+        },
+    ) else {
+        std::process::exit(101);
+    };
+
+    // Submit 16 Path 0B read ops -> 0 audit appends!
+    let mut read_sqes = [BatchSqeV2::default(); 16];
+    for (i, sqe) in read_sqes.iter_mut().enumerate() {
+        *sqe = BatchSqeV2 {
+            lane_handle: u32::from(handle.lane_id),
+            lane_gen: handle.generation,
+            buf_slot,
+            op_flags: RING0_BATCH_SQE_FLAG_FIXED_BUF,
+            operation_id: RING0_OP_STORAGE_READ,
+            buf_offset: (i as u32) * 256,
+            buf_len: 256,
+            request_id: (i as u64) + 1,
+            words: [i as u64, 0, 0],
+            reserved: 0,
+        };
+    }
+    let mut cqes = [BatchCqeV2::default(); 16];
+    let audit_before = kstate.audit().next_seq();
+    let Ok(r_sum) = lanes.execute_preauth_batch(
+        &mut kstate,
+        handle,
+        &read_sqes,
+        Some(&fixed_bufs),
+        &mut cqes,
+        |_, _, va| Ok([va.unwrap_or(0), 1]),
+    ) else {
+        std::process::exit(101);
+    };
+    assert_eq!(r_sum.succeeded, 16);
+    assert_eq!(r_sum.failed, 0);
+    assert_eq!(r_sum.audit_seq, 0);
+    assert_eq!(kstate.audit().next_seq(), audit_before);
+
+    // Submit 16 Path 1B mutating ops -> EXACTLY 1 folded SipHash-128 batch audit entry!
+    let mut mut_sqes = read_sqes;
+    for sqe in &mut mut_sqes {
+        sqe.op_flags = RING0_BATCH_SQE_FLAG_MUTATING
+            | RING0_BATCH_SQE_FLAG_FIXED_BUF
+            | RING0_BATCH_SQE_FLAG_WRITE_BUF;
+    }
+    let Ok(m_sum) = lanes.execute_preauth_batch(
+        &mut kstate,
+        handle,
+        &mut_sqes,
+        Some(&fixed_bufs),
+        &mut cqes,
+        |_, _, va| Ok([va.unwrap_or(0), 2]),
+    ) else {
+        std::process::exit(101);
+    };
+    assert_eq!(m_sum.succeeded, 16);
+    assert_eq!(m_sum.mutating_succeeded, 16);
+    assert_eq!(m_sum.audit_seq, audit_before);
+    assert_eq!(kstate.audit().next_seq(), audit_before + 1);
+    assert!(kstate.audit().verify_chain());
+
+    // O(1) instant kill-switch invalidates the lane immediately without walking queues!
+    let new_seal = lanes.invalidate_all_lanes();
+    assert!(new_seal > handle.seal_epoch);
+    assert_eq!(
+        lanes.execute_preauth_batch(
+            &mut kstate,
+            handle,
+            &read_sqes[..1],
+            Some(&fixed_bufs),
+            &mut cqes[..1],
+            |_, _, _| Ok([0, 0]),
+        ),
+        Err(KernelErrorCode::InvalidGeneration)
+    );
+}

@@ -5,6 +5,7 @@ pub mod affine_tokens;
 pub mod budget;
 pub mod caller_grant;
 pub mod driver_port;
+pub mod fixed_buf;
 pub mod iommu;
 pub mod irq;
 pub mod shm;
@@ -17,6 +18,7 @@ pub use affine_tokens::{
 pub use budget::{BudgetContext, MAX_IPC_DONATION_DEPTH, SchedulingContext};
 pub use caller_grant::{CallerGrantEntry, CallerGrantRegion};
 pub use driver_port::{DriverAuthorityTable, DriverQuarantineReport, IrqForwardOutcome};
+pub use fixed_buf::FixedBufTable;
 pub use iommu::IommuDomain;
 pub use irq::IrqCapability;
 pub use shm::ShmRingBinding;

@@ -17,6 +17,8 @@ pub mod ipc;
 pub mod manifest;
 pub mod namespace;
 pub mod objects;
+pub mod preauth;
+pub mod preauth_types;
 pub mod sched;
 pub mod slab;
 pub mod state;

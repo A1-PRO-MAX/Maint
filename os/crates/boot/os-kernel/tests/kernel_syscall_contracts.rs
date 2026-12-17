@@ -132,7 +132,15 @@ fn closed_8_primitive_syscall_dispatch_end_to_end() {
         ClosedSyscallOp::from_u64(10),
         Some(ClosedSyscallOp::IrqAckWait)
     );
-    assert_eq!(ClosedSyscallOp::from_u64(11), None);
+    assert_eq!(
+        ClosedSyscallOp::from_u64(11),
+        Some(ClosedSyscallOp::CapInvokeBatch)
+    );
+    assert_eq!(
+        ClosedSyscallOp::from_u64(12),
+        Some(ClosedSyscallOp::PreAuthBatchSubmit)
+    );
+    assert_eq!(ClosedSyscallOp::from_u64(13), None);
 
     let mut desc = StaticPolicyDescV2::zeroed();
     desc.profile_id[..6].copy_from_slice(b"kernel");

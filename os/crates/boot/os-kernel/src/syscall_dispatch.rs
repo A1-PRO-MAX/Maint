@@ -1,6 +1,7 @@
-//! Closed 10-primitive capability microkernel syscall dispatcher (zero POSIX fork/exec/open/ioctl).
+//! Closed 12-primitive capability microkernel syscall dispatcher (zero POSIX fork/exec/open/ioctl).
 
 use os_abi::arch_port::ArchPort;
+use os_abi::batch_ipc::{BatchCqeV2, BatchSqeV2};
 use os_abi::constants::{
     RING0_CAP_RIGHT_CONFIGURE, RING0_CAP_RIGHT_INVOKE, RING0_CAP_RIGHT_MAP, RING0_OBJ_IOMMU_DOMAIN,
     RING0_OBJ_IRQ_HANDLER,
@@ -10,9 +11,10 @@ use os_abi::fast_ipc::{FastIpcCapCallV2, FastIpcReplyV2};
 use os_abi::rescue_port::{RescueFrameV2, RescueOpcode};
 use os_tcb::KernelState;
 use os_tcb::endpoint_ctx::TrustedEndpointHandle;
-use os_tcb::objects::DriverAuthorityTable;
+use os_tcb::objects::{DriverAuthorityTable, FixedBufTable};
+use os_tcb::preauth::{PreAuthBatchSummary, PreAuthHandle, PreAuthLaneTable};
 
-/// Closed 10-primitive native microkernel syscall numbers (strictly non-POSIX).
+/// Closed 12-primitive native microkernel syscall numbers (strictly non-POSIX).
 #[repr(u64)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClosedSyscallOp {
@@ -26,6 +28,8 @@ pub enum ClosedSyscallOp {
     RescueProbe = 8,
     DriverDmaControl = 9,
     IrqAckWait = 10,
+    CapInvokeBatch = 11,
+    PreAuthBatchSubmit = 12,
 }
 
 impl ClosedSyscallOp {
@@ -43,6 +47,8 @@ impl ClosedSyscallOp {
             8 => Some(Self::RescueProbe),
             9 => Some(Self::DriverDmaControl),
             10 => Some(Self::IrqAckWait),
+            11 => Some(Self::CapInvokeBatch),
+            12 => Some(Self::PreAuthBatchSubmit),
             _ => None,
         }
     }
@@ -188,4 +194,73 @@ pub fn dispatch_driver_syscall<
         }
         _ => Err(KernelErrorCode::InvalidRequest),
     }
+}
+
+/// Single-trap vectorized capability batch syscall (`11 = CapInvokeBatch`).
+/// Executes up to `replies_out.len()` fastpath calls in one kernel entry, amortizing trap tax.
+pub fn dispatch_cap_invoke_batch<
+    P: ArchPort,
+    const CAPS: usize,
+    const AUDIT: usize,
+    const APPROVALS: usize,
+>(
+    state: &mut KernelState<P, CAPS, AUDIT, APPROVALS>,
+    caller: TrustedEndpointHandle,
+    calls: &[FastIpcCapCallV2],
+    replies_out: &mut [FastIpcReplyV2],
+) -> Result<usize, KernelErrorCode> {
+    if calls.is_empty() || replies_out.len() < calls.len() {
+        return Err(KernelErrorCode::InvalidLength);
+    }
+    let mut succeeded = 0usize;
+    let mut i = 0usize;
+    while i < calls.len() {
+        match state.invoke_fast_cap_call(caller, &calls[i], |entry| {
+            Ok([entry.object_ref, entry.badge])
+        }) {
+            Ok(reply) => {
+                replies_out[i] = reply;
+                succeeded += 1;
+            }
+            Err(err) => {
+                replies_out[i] = FastIpcReplyV2 {
+                    magic: os_abi::constants::RING0_FAST_REPLY_MAGIC,
+                    abi_version: os_abi::constants::RING0_ABI_VERSION,
+                    status: err as u16,
+                    request_id: calls[i].request_id,
+                    policy_epoch: state.policy().epoch(),
+                    audit_seq: 0,
+                    words: [0, 0],
+                };
+            }
+        }
+        i += 1;
+    }
+    Ok(succeeded)
+}
+
+/// Single-trap pre-authorized locked pass-through batch syscall (`12 = PreAuthBatchSubmit`).
+pub fn dispatch_preauth_batch_syscall<
+    P: ArchPort,
+    const CAPS: usize,
+    const AUDIT: usize,
+    const APPROVALS: usize,
+    const LANES: usize,
+    const BUFS: usize,
+>(
+    state: &mut KernelState<P, CAPS, AUDIT, APPROVALS>,
+    lanes: &mut PreAuthLaneTable<LANES>,
+    fixed_bufs: Option<&FixedBufTable<BUFS>>,
+    handle: PreAuthHandle,
+    sqes: &[BatchSqeV2],
+    cqes_out: &mut [BatchCqeV2],
+) -> Result<PreAuthBatchSummary, KernelErrorCode> {
+    lanes.execute_preauth_batch(
+        state,
+        handle,
+        sqes,
+        fixed_bufs,
+        cqes_out,
+        |lane, sqe, buf_va| Ok([buf_va.unwrap_or(lane.object_ref), sqe.words[0]]),
+    )
 }
