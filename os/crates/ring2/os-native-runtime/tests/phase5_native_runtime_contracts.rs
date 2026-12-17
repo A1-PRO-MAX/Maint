@@ -5,9 +5,9 @@ use os_abi::constants::{RING0_CAP_RIGHT_READ, RING0_CAP_RIGHT_WRITE};
 use os_abi::error::KernelErrorCode;
 use os_abi::rescue_port::{RescueFrameV2, RescueOpcode, RescueTransportPort};
 use os_native_runtime::{
-    ApprovalGesture, DegradationLevel, DegradationSignals, FocusFreeWorkspace, GopRescueTransport,
-    HygieneCheckId, HygieneReconciler, MemoryEntry, OperationIrLayer, ProvenanceMemoryStore,
-    TaskStatus, TaskSystemView, TestReportDiff, TrustedApprovalDialog,
+    ApprovalGesture, DegradationLevel, DegradationSignals, FlatProvenanceGraph, FocusFreeWorkspace,
+    GopRescueTransport, HygieneCheckId, HygieneReconciler, MemoryEntry, OperationIrLayer,
+    ProvenanceMemoryStore, TaskStatus, TaskSystemView, TestReportDiff, TrustedApprovalDialog,
     photo_album_reference_manifest,
 };
 
@@ -181,4 +181,21 @@ fn l3_to_l0_degradation_provenance_cascade_revocation_and_h1_h12_hygiene() {
     let rep = HygieneReconciler::evaluate(|id| id != HygieneCheckId::H5NoStaleTempCaches);
     assert_eq!(rep.passed, 11);
     assert_eq!(rep.failed, vec![HygieneCheckId::H5NoStaleTempCaches]);
+
+    // Zero-heap flat SoA provenance graph cascade revocation matches ProvenanceMemoryStore semantics.
+    let mut flat: FlatProvenanceGraph<16> = FlatProvenanceGraph::new();
+    assert!(flat.insert(1, 10, None, [1; 32]).is_ok());
+    assert!(flat.insert(2, 20, Some(1), [2; 32]).is_ok());
+    assert!(flat.insert(3, 30, Some(2), [3; 32]).is_ok());
+    assert!(flat.insert(4, 40, None, [4; 32]).is_ok());
+    assert_eq!(flat.revoke_by_source(10), 3);
+    assert!(!flat.is_live(1));
+    assert!(!flat.is_live(2));
+    assert!(!flat.is_live(3));
+    assert!(flat.is_live(4));
+    // Deriving from a revoked parent MUST fail closed.
+    assert_eq!(
+        flat.insert(5, 50, Some(2), [5; 32]),
+        Err(KernelErrorCode::PermissionDenied)
+    );
 }

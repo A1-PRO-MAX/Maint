@@ -16,8 +16,8 @@ pub mod idl_sdk;
 pub mod task_ir;
 
 pub use agent_runtime::{
-    DegradationLevel, DegradationSignals, HygieneCheckId, HygieneReconciler, HygieneReport,
-    MemoryEntry, ProvenanceMemoryStore,
+    DegradationLevel, DegradationSignals, FlatProvenanceGraph, HygieneCheckId, HygieneReconciler,
+    HygieneReport, MemoryEntry, ProvenanceMemoryStore,
 };
 pub use compositor::{
     ApprovalGesture, FocusFreeWorkspace, GopRescueTransport, TrustedApprovalDialog,

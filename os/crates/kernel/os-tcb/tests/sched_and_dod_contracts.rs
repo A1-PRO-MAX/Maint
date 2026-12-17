@@ -18,8 +18,9 @@ use os_tcb::cspace::{CapEntry, CapSpace, HotCapSlot, NO_CAP};
 use os_tcb::manifest::ConstManifestIndex;
 use os_tcb::objects::SchedulingContext;
 use os_tcb::sched::{
-    DirectIpcScheduler, IpcTcbMeta, PerCpuRunQueue, RefillEntry, RefillQueue, SwitchDecision,
-    TcbSchedState, TlbShootdownBatcher, VSpaceActiveMask,
+    DirectIpcScheduler, DualBandPick, DualBandScheduler, EevdfRunQueue, IpcTcbMeta, NICE_ZERO_IDX,
+    PerCpuRunQueue, RefillEntry, RefillQueue, SwitchDecision, TcbSchedState, TlbShootdownBatcher,
+    VSpaceActiveMask,
 };
 
 const fn build_static_manifest_index() -> Result<ConstManifestIndex<4>, KernelErrorCode> {
@@ -488,4 +489,82 @@ fn stage_w4_o1_mcs_runqueue_direct_ipc_and_coalesced_tlb_shootdown() {
     assert_eq!(pa2.pid, pa.pid);
     assert_ne!(pa2.generation, pa.generation);
     assert!(procs.hot(pa).is_none());
+}
+
+#[test]
+fn dual_band_mcs_and_eevdf_lite_scheduler_contracts() {
+    assert_eq!(core::mem::align_of::<EevdfRunQueue<64>>(), 64);
+
+    // 1. EEVDF latency preference: shorter slice gets earlier virtual deadline at equal vruntime.
+    let mut eevdf: EevdfRunQueue<64> = EevdfRunQueue::new();
+    assert!(eevdf.enqueue(10, NICE_ZERO_IDX, 400, Some(0)).is_ok()); // batch task (400-tick slice)
+    assert!(eevdf.enqueue(11, NICE_ZERO_IDX, 20, Some(0)).is_ok()); // interactive task (20-tick slice)
+    assert!(eevdf.enqueue(12, NICE_ZERO_IDX, 100, Some(0)).is_ok()); // medium task
+    assert_eq!(eevdf.runnable_count(), 3);
+
+    let Some((first, _)) = eevdf.pick_next() else {
+        std::process::exit(101);
+    };
+    assert_eq!(first, 11);
+    let Some((second, _)) = eevdf.pick_next() else {
+        std::process::exit(101);
+    };
+    assert_eq!(second, 12);
+    let Some((third, _)) = eevdf.pick_next() else {
+        std::process::exit(101);
+    };
+    assert_eq!(third, 10);
+    assert_eq!(eevdf.pick_next(), None);
+
+    // 2. Proportional weight fairness + monotonic min_vruntime across 30 scheduling rounds.
+    let mut fair: EevdfRunQueue<64> = EevdfRunQueue::new();
+    // High-priority nice -5 (idx 15, weight 3121) vs low-priority nice +5 (idx 25, weight 335).
+    assert!(fair.enqueue(1, 15, 10, Some(0)).is_ok());
+    assert!(fair.enqueue(2, 25, 10, Some(0)).is_ok());
+    let mut picks_high = 0u32;
+    let mut picks_low = 0u32;
+    let mut last_min_vr = fair.min_vruntime();
+    for _ in 0..30 {
+        let Some((tcb, _)) = fair.pick_next() else {
+            std::process::exit(101);
+        };
+        assert!(fair.min_vruntime() >= last_min_vr);
+        last_min_vr = fair.min_vruntime();
+        let Ok(next_vr) = fair.charge_execution(tcb, 10) else {
+            std::process::exit(101);
+        };
+        let nice = if tcb == 1 {
+            picks_high += 1;
+            15
+        } else {
+            picks_low += 1;
+            25
+        };
+        assert!(fair.enqueue(tcb, nice, 10, Some(next_vr)).is_ok());
+    }
+    // ~9:1 weight ratio guarantees high-weight task gets strongly more picks while low is not starved.
+    assert!(picks_high > picks_low * 3);
+    assert!(picks_low >= 2);
+    assert!(fair.vruntime_of(1).is_some());
+
+    // 3. DualBandScheduler: Band 0 MCS unconditionally preempts Band 1 EEVDF.
+    let mut dual: DualBandScheduler<64> = DualBandScheduler::new(0);
+    assert!(
+        dual.fair_band
+            .enqueue(20, NICE_ZERO_IDX, 1, Some(0))
+            .is_ok()
+    );
+    assert!(dual.rt_band.enqueue(5, 32, 0b0001, 0).is_ok());
+    assert_eq!(
+        dual.pick_next(),
+        Some(DualBandPick::RtMcs {
+            tcb_idx: 5,
+            prio: 32,
+        })
+    );
+    assert!(matches!(
+        dual.pick_next(),
+        Some(DualBandPick::FairEevdf { tcb_idx: 20, .. })
+    ));
+    assert_eq!(dual.pick_next(), None);
 }

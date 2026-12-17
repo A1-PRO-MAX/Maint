@@ -125,6 +125,127 @@ impl ProvenanceMemoryStore {
     }
 }
 
+/// Zero-heap flat SoA provenance graph (`1 <= N <= 64`) for hot Ring 2 agent memory revocation
+/// with O(N) bitmask cascade propagation and zero `BTreeMap`/`Vec` allocations.
+#[derive(Debug, Clone)]
+pub struct FlatProvenanceGraph<const N: usize = 64> {
+    live_mask: u64,
+    revoked_mask: u64,
+    entry_ids: [u64; N],
+    source_ids: [u64; N],
+    parent_slots: [u16; N],
+    digests: [[u8; 32]; N],
+}
+
+impl<const N: usize> Default for FlatProvenanceGraph<N> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<const N: usize> FlatProvenanceGraph<N> {
+    const NO_PARENT: u16 = u16::MAX;
+
+    #[must_use]
+    pub const fn new() -> Self {
+        assert!(N > 0 && N <= 64);
+        Self {
+            live_mask: 0,
+            revoked_mask: 0,
+            entry_ids: [0u64; N],
+            source_ids: [0u64; N],
+            parent_slots: [Self::NO_PARENT; N],
+            digests: [[0u8; 32]; N],
+        }
+    }
+
+    fn find_slot(&self, entry_id: u64) -> Option<usize> {
+        let mut mask = self.live_mask;
+        while mask != 0 {
+            let idx = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            if self.entry_ids[idx] == entry_id {
+                return Some(idx);
+            }
+        }
+        None
+    }
+
+    pub fn insert(
+        &mut self,
+        entry_id: u64,
+        source_id: u64,
+        derived_from: Option<u64>,
+        digest: [u8; 32],
+    ) -> Result<u16, KernelErrorCode> {
+        if entry_id == 0 || source_id == 0 {
+            return Err(KernelErrorCode::InvalidField);
+        }
+        let parent_slot = if let Some(pid) = derived_from {
+            let Some(p_idx) = self.find_slot(pid) else {
+                return Err(KernelErrorCode::ResourceNotFound);
+            };
+            if (self.revoked_mask & (1u64 << p_idx)) != 0 {
+                return Err(KernelErrorCode::PermissionDenied);
+            }
+            p_idx as u16
+        } else {
+            Self::NO_PARENT
+        };
+        let full = if N == 64 { u64::MAX } else { (1u64 << N) - 1 };
+        let free = (!self.live_mask) & full;
+        if free == 0 {
+            return Err(KernelErrorCode::QuotaExceeded);
+        }
+        let idx = free.trailing_zeros() as usize;
+        self.live_mask |= 1u64 << idx;
+        self.revoked_mask &= !(1u64 << idx);
+        self.entry_ids[idx] = entry_id;
+        self.source_ids[idx] = source_id;
+        self.parent_slots[idx] = parent_slot;
+        self.digests[idx] = digest;
+        Ok(idx as u16)
+    }
+
+    /// Zero-allocation bitmask cascade revocation of `source_id` and all transitive descendants.
+    pub fn revoke_by_source(&mut self, source_id: u64) -> usize {
+        let mut newly = 0u64;
+        let mut scan = self.live_mask & !self.revoked_mask;
+        while scan != 0 {
+            let idx = scan.trailing_zeros() as usize;
+            scan &= scan - 1;
+            if self.source_ids[idx] == source_id {
+                newly |= 1u64 << idx;
+            }
+        }
+        self.revoked_mask |= newly;
+        let mut total = newly.count_ones() as usize;
+        while newly != 0 {
+            let mut next_wave = 0u64;
+            let mut rem = self.live_mask & !self.revoked_mask;
+            while rem != 0 {
+                let idx = rem.trailing_zeros() as usize;
+                rem &= rem - 1;
+                let p = self.parent_slots[idx];
+                if p != Self::NO_PARENT && (self.revoked_mask & (1u64 << p)) != 0 {
+                    next_wave |= 1u64 << idx;
+                }
+            }
+            self.revoked_mask |= next_wave;
+            total += next_wave.count_ones() as usize;
+            newly = next_wave;
+        }
+        total
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn is_live(&self, entry_id: u64) -> bool {
+        self.find_slot(entry_id)
+            .is_some_and(|idx| (self.revoked_mask & (1u64 << idx)) == 0)
+    }
+}
+
 /// Closed H1–H12 native OS hygiene invariant identifiers.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
