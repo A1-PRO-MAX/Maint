@@ -146,6 +146,18 @@ pub const fn write_bytes(dst: &mut [u8], off: usize, src: &[u8]) -> bool {
     true
 }
 
+/// Pack two `u64` words into a 16-byte little-endian summary buffer (single source of truth).
+#[inline(always)]
+#[must_use]
+pub const fn pack_u64_pair(a: u64, b: u64) -> [u8; 16] {
+    let lo = a.to_le_bytes();
+    let hi = b.to_le_bytes();
+    [
+        lo[0], lo[1], lo[2], lo[3], lo[4], lo[5], lo[6], lo[7], hi[0], hi[1], hi[2], hi[3], hi[4],
+        hi[5], hi[6], hi[7],
+    ]
+}
+
 /// True iff every byte in `bytes` is zero.
 #[inline]
 #[must_use]

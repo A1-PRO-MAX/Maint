@@ -7,10 +7,11 @@ use crate::codec::{
 use crate::constants::{
     RING0_ABI_VERSION, RING0_ARCH_AARCH64, RING0_ARCH_RISCV64, RING0_ARCH_X86_64,
     RING0_BOOT_FLAG_ALL, RING0_BOOT_FLAG_STRICT_ABI, RING0_BOOT_FLAG_ZERO_PTY, RING0_BOOT_MAGIC,
-    RING0_FW_ATTEST_FLAG_ALL, RING0_FW_ATTEST_MAGIC, RING0_HW_CAP_ALL, RING0_HW_TOPO_MAGIC,
-    RING0_PAGE_SHIFT_1G, RING0_PAGE_SHIFT_2M, RING0_PAGE_SHIFT_4K, RING0_PAGE_SHIFT_64K,
+    RING0_FW_ATTEST_FLAG_ALL, RING0_FW_ATTEST_MAGIC, RING0_HW_CAP_ALL, RING0_PAGE_SHIFT_1G,
+    RING0_PAGE_SHIFT_2M, RING0_PAGE_SHIFT_4K, RING0_PAGE_SHIFT_64K,
 };
 use crate::error::KernelErrorCode;
+pub use crate::topology::HwTopologyDescV2;
 /// 128 B firmware root-of-trust attestation descriptor.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,38 +36,46 @@ const _: () = {
 
 impl FirmwareAttestV2 {
     #[must_use]
-    pub const fn to_le_bytes_const(&self) -> [u8; 128] {
-        let mut out = [0u8; 128];
-        let _ = write_bytes(&mut out, 0, &self.magic.to_le_bytes());
-        let _ = write_bytes(&mut out, 4, &self.abi_version.to_le_bytes());
-        let _ = write_bytes(&mut out, 6, &self.flags.to_le_bytes());
-        let _ = write_bytes(&mut out, 8, &self.kernel_image_sha256);
-        let _ = write_bytes(&mut out, 40, &self.tpm2_pcr_root);
-        let _ = write_bytes(&mut out, 72, &self.boot_policy_sha256);
-        let _ = write_bytes(&mut out, 104, &self.reserved0.to_le_bytes());
-        let _ = write_bytes(&mut out, 112, &self.attested_tick.to_le_bytes());
-        let _ = write_bytes(&mut out, 124, &self.reserved1.to_le_bytes());
+    const fn encode_body_const(&self) -> [u8; 120] {
         let mut body = [0u8; 120];
-        let mut i = 0usize;
-        while i < 120 {
-            body[i] = out[i];
-            i += 1;
-        }
+        let _ = write_bytes(&mut body, 0, &self.magic.to_le_bytes());
+        let _ = write_bytes(&mut body, 4, &self.abi_version.to_le_bytes());
+        let _ = write_bytes(&mut body, 6, &self.flags.to_le_bytes());
+        let _ = write_bytes(&mut body, 8, &self.kernel_image_sha256);
+        let _ = write_bytes(&mut body, 40, &self.tpm2_pcr_root);
+        let _ = write_bytes(&mut body, 72, &self.boot_policy_sha256);
+        let _ = write_bytes(&mut body, 104, &self.reserved0.to_le_bytes());
+        let _ = write_bytes(&mut body, 112, &self.attested_tick.to_le_bytes());
+        body
+    }
+
+    #[must_use]
+    pub const fn to_le_bytes_const(&self) -> [u8; 128] {
+        let body = self.encode_body_const();
         let crc = crc32c_const(&body);
+        let mut out = [0u8; 128];
+        let _ = write_bytes(&mut out, 0, &body);
         let _ = write_bytes(&mut out, 120, &crc.to_le_bytes());
+        let _ = write_bytes(&mut out, 124, &self.reserved1.to_le_bytes());
         out
     }
 
     #[must_use]
     pub const fn seal_const(mut self) -> Self {
-        let bytes = self.to_le_bytes_const();
-        self.crc32c = read_u32_le(&bytes, 120);
+        let body = self.encode_body_const();
+        self.crc32c = crc32c_const(&body);
         self
     }
 
     #[must_use]
     pub fn to_le_bytes(&self) -> [u8; 128] {
-        self.to_le_bytes_const()
+        let body = self.encode_body_const();
+        let crc = crc32c_abi(&body);
+        let mut out = [0u8; 128];
+        let _ = write_bytes(&mut out, 0, &body);
+        let _ = write_bytes(&mut out, 120, &crc.to_le_bytes());
+        let _ = write_bytes(&mut out, 124, &self.reserved1.to_le_bytes());
+        out
     }
 
     #[must_use]
@@ -110,113 +119,8 @@ impl FirmwareAttestV2 {
         if self.reserved0 != 0 || self.reserved1 != 0 {
             return Err(KernelErrorCode::ReservedNonZero);
         }
-        let bytes = self.to_le_bytes();
-        if crc32c_abi(&bytes[..120]) != self.crc32c {
-            return Err(KernelErrorCode::InvalidCrc);
-        }
-        Ok(())
-    }
-}
-
-/// 64 B hardware topology descriptor.
-#[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct HwTopologyDescV2 {
-    pub magic: u32,
-    pub abi_version: u16,
-    pub arch_id: u16,
-    pub cpu_count: u16,
-    pub reserved0: u16,
-    pub hw_caps_flags: u32,
-    pub base_freq_khz: u64,
-    pub total_ram_bytes: u64,
-    pub iommu_count: u16,
-    pub reserved1: u16,
-    pub reserved2: u32,
-    pub crc32c: u32,
-    pub reserved3: u32,
-    pub reserved4: [u8; 16],
-}
-
-const _: () = {
-    assert!(core::mem::size_of::<HwTopologyDescV2>() == 64);
-    assert!(core::mem::align_of::<HwTopologyDescV2>() == 8);
-    assert!(core::mem::offset_of!(HwTopologyDescV2, crc32c) == 40);
-};
-
-impl HwTopologyDescV2 {
-    #[must_use]
-    pub fn to_le_bytes(&self) -> [u8; 64] {
-        let mut out = [0u8; 64];
-        let _ = write_bytes(&mut out, 0, &self.magic.to_le_bytes());
-        let _ = write_bytes(&mut out, 4, &self.abi_version.to_le_bytes());
-        let _ = write_bytes(&mut out, 6, &self.arch_id.to_le_bytes());
-        let _ = write_bytes(&mut out, 8, &self.cpu_count.to_le_bytes());
-        let _ = write_bytes(&mut out, 10, &self.reserved0.to_le_bytes());
-        let _ = write_bytes(&mut out, 12, &self.hw_caps_flags.to_le_bytes());
-        let _ = write_bytes(&mut out, 16, &self.base_freq_khz.to_le_bytes());
-        let _ = write_bytes(&mut out, 24, &self.total_ram_bytes.to_le_bytes());
-        let _ = write_bytes(&mut out, 32, &self.iommu_count.to_le_bytes());
-        let _ = write_bytes(&mut out, 34, &self.reserved1.to_le_bytes());
-        let _ = write_bytes(&mut out, 36, &self.reserved2.to_le_bytes());
-        let _ = write_bytes(&mut out, 44, &self.reserved3.to_le_bytes());
-        let _ = write_bytes(&mut out, 48, &self.reserved4);
-        let crc = crc32c_abi(&out[..40]);
-        let _ = write_bytes(&mut out, 40, &crc.to_le_bytes());
-        out
-    }
-
-    #[must_use]
-    pub fn from_le_bytes(buf: &[u8; 64]) -> Self {
-        let mut reserved4 = [0u8; 16];
-        let _ = write_bytes(&mut reserved4, 0, &buf[48..64]);
-        Self {
-            magic: read_u32_le(buf, 0),
-            abi_version: read_u16_le(buf, 4),
-            arch_id: read_u16_le(buf, 6),
-            cpu_count: read_u16_le(buf, 8),
-            reserved0: read_u16_le(buf, 10),
-            hw_caps_flags: read_u32_le(buf, 12),
-            base_freq_khz: read_u64_le(buf, 16),
-            total_ram_bytes: read_u64_le(buf, 24),
-            iommu_count: read_u16_le(buf, 32),
-            reserved1: read_u16_le(buf, 34),
-            reserved2: read_u32_le(buf, 36),
-            crc32c: read_u32_le(buf, 40),
-            reserved3: read_u32_le(buf, 44),
-            reserved4,
-        }
-    }
-
-    pub fn validate(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_HW_TOPO_MAGIC {
-            return Err(KernelErrorCode::InvalidMagic);
-        }
-        if self.abi_version != RING0_ABI_VERSION {
-            return Err(KernelErrorCode::UnsupportedVersion);
-        }
-        if !matches!(
-            self.arch_id,
-            RING0_ARCH_X86_64 | RING0_ARCH_AARCH64 | RING0_ARCH_RISCV64
-        ) {
-            return Err(KernelErrorCode::InvalidField);
-        }
-        if self.cpu_count == 0 || self.base_freq_khz == 0 || self.total_ram_bytes == 0 {
-            return Err(KernelErrorCode::InvalidField);
-        }
-        if (self.hw_caps_flags & !RING0_HW_CAP_ALL) != 0 {
-            return Err(KernelErrorCode::UnknownFlag);
-        }
-        if self.reserved0 != 0
-            || self.reserved1 != 0
-            || self.reserved2 != 0
-            || self.reserved3 != 0
-            || self.reserved4.iter().any(|b| *b != 0)
-        {
-            return Err(KernelErrorCode::ReservedNonZero);
-        }
-        let bytes = self.to_le_bytes();
-        if crc32c_abi(&bytes[..40]) != self.crc32c {
+        let body = self.encode_body_const();
+        if crc32c_abi(&body) != self.crc32c {
             return Err(KernelErrorCode::InvalidCrc);
         }
         Ok(())
@@ -268,60 +172,68 @@ const _: () = {
 
 impl KernelBootInfoV2 {
     #[must_use]
-    pub const fn to_le_bytes_const(&self) -> [u8; 192] {
-        let mut out = [0u8; 192];
-        let _ = write_bytes(&mut out, 0, &self.magic.to_le_bytes());
-        let _ = write_bytes(&mut out, 4, &self.abi_version.to_le_bytes());
-        let _ = write_bytes(&mut out, 6, &self.arch_id.to_le_bytes());
-        let _ = write_bytes(&mut out, 8, &[self.page_shift, self.hw_caps_flags]);
-        let _ = write_bytes(&mut out, 10, &self.reserved0.to_le_bytes());
-        let _ = write_bytes(&mut out, 12, &self.mem_map_entries.to_le_bytes());
-        let _ = write_bytes(&mut out, 16, &self.mem_map_phys_addr.to_le_bytes());
-        let _ = write_bytes(&mut out, 24, &self.boot_ring_table_phys.to_le_bytes());
-        let _ = write_bytes(&mut out, 32, &self.root_cnode_phys.to_le_bytes());
-        let _ = write_bytes(&mut out, 40, &self.hhdm_offset.to_le_bytes());
-        let _ = write_bytes(&mut out, 48, &self.acpi_or_dtb_phys.to_le_bytes());
-        let _ = write_bytes(&mut out, 56, &self.boot_epoch_secs.to_le_bytes());
-        let _ = write_bytes(&mut out, 64, &self.boot_flags.to_le_bytes());
-        let _ = write_bytes(&mut out, 72, &self.firmware_attest_phys.to_le_bytes());
-        let _ = write_bytes(&mut out, 80, &self.hw_topology_phys.to_le_bytes());
-        let _ = write_bytes(&mut out, 88, &self.root_cnode_slot_count.to_le_bytes());
+    const fn encode_body_const(&self) -> [u8; 184] {
+        let mut body = [0u8; 184];
+        let _ = write_bytes(&mut body, 0, &self.magic.to_le_bytes());
+        let _ = write_bytes(&mut body, 4, &self.abi_version.to_le_bytes());
+        let _ = write_bytes(&mut body, 6, &self.arch_id.to_le_bytes());
+        let _ = write_bytes(&mut body, 8, &[self.page_shift, self.hw_caps_flags]);
+        let _ = write_bytes(&mut body, 10, &self.reserved0.to_le_bytes());
+        let _ = write_bytes(&mut body, 12, &self.mem_map_entries.to_le_bytes());
+        let _ = write_bytes(&mut body, 16, &self.mem_map_phys_addr.to_le_bytes());
+        let _ = write_bytes(&mut body, 24, &self.boot_ring_table_phys.to_le_bytes());
+        let _ = write_bytes(&mut body, 32, &self.root_cnode_phys.to_le_bytes());
+        let _ = write_bytes(&mut body, 40, &self.hhdm_offset.to_le_bytes());
+        let _ = write_bytes(&mut body, 48, &self.acpi_or_dtb_phys.to_le_bytes());
+        let _ = write_bytes(&mut body, 56, &self.boot_epoch_secs.to_le_bytes());
+        let _ = write_bytes(&mut body, 64, &self.boot_flags.to_le_bytes());
+        let _ = write_bytes(&mut body, 72, &self.firmware_attest_phys.to_le_bytes());
+        let _ = write_bytes(&mut body, 80, &self.hw_topology_phys.to_le_bytes());
+        let _ = write_bytes(&mut body, 88, &self.root_cnode_slot_count.to_le_bytes());
         let _ = write_bytes(
-            &mut out,
+            &mut body,
             92,
             &[self.root_cnode_radix_bits, self.root_cnode_guard_bits],
         );
-        let _ = write_bytes(&mut out, 94, &self.boot_ring_count.to_le_bytes());
-        let _ = write_bytes(&mut out, 96, &self.entropy_seed);
-        let _ = write_bytes(&mut out, 128, &self.mem_map_entry_size.to_le_bytes());
-        let _ = write_bytes(&mut out, 130, &self.boot_ring_entry_size.to_le_bytes());
-        let _ = write_bytes(&mut out, 132, &self.reserved1.to_le_bytes());
-        let _ = write_bytes(&mut out, 136, &self.kernel_cmd_ring_phys.to_le_bytes());
-        let _ = write_bytes(&mut out, 144, &self.kernel_cmd_ring_len.to_le_bytes());
-        let _ = write_bytes(&mut out, 148, &self.reserved2.to_le_bytes());
-        let _ = write_bytes(&mut out, 152, &self.reserved3);
-        let _ = write_bytes(&mut out, 188, &self.reserved4.to_le_bytes());
-        let mut body = [0u8; 184];
-        let mut i = 0usize;
-        while i < 184 {
-            body[i] = out[i];
-            i += 1;
-        }
+        let _ = write_bytes(&mut body, 94, &self.boot_ring_count.to_le_bytes());
+        let _ = write_bytes(&mut body, 96, &self.entropy_seed);
+        let _ = write_bytes(&mut body, 128, &self.mem_map_entry_size.to_le_bytes());
+        let _ = write_bytes(&mut body, 130, &self.boot_ring_entry_size.to_le_bytes());
+        let _ = write_bytes(&mut body, 132, &self.reserved1.to_le_bytes());
+        let _ = write_bytes(&mut body, 136, &self.kernel_cmd_ring_phys.to_le_bytes());
+        let _ = write_bytes(&mut body, 144, &self.kernel_cmd_ring_len.to_le_bytes());
+        let _ = write_bytes(&mut body, 148, &self.reserved2.to_le_bytes());
+        let _ = write_bytes(&mut body, 152, &self.reserved3);
+        body
+    }
+
+    #[must_use]
+    pub const fn to_le_bytes_const(&self) -> [u8; 192] {
+        let body = self.encode_body_const();
         let crc = crc32c_const(&body);
+        let mut out = [0u8; 192];
+        let _ = write_bytes(&mut out, 0, &body);
         let _ = write_bytes(&mut out, 184, &crc.to_le_bytes());
+        let _ = write_bytes(&mut out, 188, &self.reserved4.to_le_bytes());
         out
     }
 
     #[must_use]
     pub const fn seal_const(mut self) -> Self {
-        let bytes = self.to_le_bytes_const();
-        self.header_crc32c = read_u32_le(&bytes, 184);
+        let body = self.encode_body_const();
+        self.header_crc32c = crc32c_const(&body);
         self
     }
 
     #[must_use]
     pub fn to_le_bytes(&self) -> [u8; 192] {
-        self.to_le_bytes_const()
+        let body = self.encode_body_const();
+        let crc = crc32c_abi(&body);
+        let mut out = [0u8; 192];
+        let _ = write_bytes(&mut out, 0, &body);
+        let _ = write_bytes(&mut out, 184, &crc.to_le_bytes());
+        let _ = write_bytes(&mut out, 188, &self.reserved4.to_le_bytes());
+        out
     }
 
     #[must_use]
@@ -433,8 +345,8 @@ impl KernelBootInfoV2 {
         if self.firmware_attest_phys == 0 || self.hw_topology_phys == 0 {
             return Err(KernelErrorCode::InvalidField);
         }
-        let bytes = self.to_le_bytes();
-        if crc32c_abi(&bytes[..184]) != self.header_crc32c {
+        let body = self.encode_body_const();
+        if crc32c_abi(&body) != self.header_crc32c {
             return Err(KernelErrorCode::InvalidCrc);
         }
         Ok(())

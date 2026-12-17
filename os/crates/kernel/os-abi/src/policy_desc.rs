@@ -1,6 +1,6 @@
 //! Zero-allocation static policy descriptor (StaticPolicyDescV2).
 
-use crate::codec::{crc32c_abi, read_u16_le, read_u32_le, read_u64_le, write_bytes};
+use crate::codec::{crc32c_abi, crc32c_update, read_u16_le, read_u32_le, read_u64_le, write_bytes};
 use crate::constants::{
     RING0_ABI_VERSION, RING0_MAX_BUDGET_DEPTH, RING0_MAX_DELEGATION_DEPTH,
     RING0_MAX_POLICY_BINDINGS, RING0_MAX_POLICY_CEILINGS, RING0_MAX_POLICY_PREFIXES,
@@ -342,16 +342,15 @@ impl StaticPolicyDescV2 {
         self.verify_seal()
     }
 
-    /// Verify canonical SHA-256 digest and CRC32C seal over all serialized policy fields.
+    /// Verify canonical SHA-256 digest and CRC32C seal in one single pass (zero double-hash).
     pub fn verify_seal(&self) -> Result<(), KernelErrorCode> {
-        let encoded = self.to_le_bytes();
-        if !crate::crypto::ct_eq(
-            &encoded[POLICY_FIELDS_BYTES..POLICY_CRC_OFFSET],
-            &self.policy_sha256,
-        ) {
+        let fields = self.encode_fields();
+        let digest = domain_hash(b"RING0_POLICY_V2", &fields[..POLICY_FIELDS_BYTES]);
+        if !crate::crypto::ct_eq(&digest, &self.policy_sha256) {
             return Err(KernelErrorCode::InvalidCrc);
         }
-        if read_u32_le(&encoded, POLICY_CRC_OFFSET) != self.crc32c {
+        let crc = crc32c_update(crc32c_abi(&fields[..POLICY_FIELDS_BYTES]), &digest);
+        if crc != self.crc32c {
             return Err(KernelErrorCode::InvalidCrc);
         }
         Ok(())

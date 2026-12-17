@@ -720,3 +720,152 @@ fn lockfree_seqlock_and_atomic_bit_pool_contracts() {
     sl.write(&[100, 200, 300, 400]);
     assert_eq!(sl.read_bounded(4), Some(([100, 200, 300, 400], 2)));
 }
+
+#[test]
+fn bitset_pool_const_fsm_topology_thread_and_service_channel_contracts() {
+    // 1. GenSlotPool64 zero-ABA permanent retirement + BitSet4096 O(1) allocation.
+    assert_eq!(valid_mask_u64(0), 0);
+    assert_eq!(valid_mask_u64(8), 0xFF);
+    assert_eq!(valid_mask_u64(64), u64::MAX);
+    let mut pool: GenSlotPool64<4> = GenSlotPool64::new();
+    let Ok(h0) = pool.alloc() else {
+        std::process::exit(101);
+    };
+    assert_eq!(pool.resolve(h0), Ok(0));
+    assert_eq!(pool.set_generation_for_audit(0, u32::MAX), Ok(()));
+    let max_h = GenHandle::new(0, u32::MAX);
+    assert_eq!(pool.free(max_h), Ok(0));
+    assert_eq!(pool.retired_mask(), 1);
+    assert_eq!(pool.resolve(max_h), Err(KernelErrorCode::CapRetired));
+
+    let mut bs = BitSet4096::new_filled(130);
+    assert_eq!(bs.count_ones(), 130);
+    assert_eq!(bs.pop_first(), Some(0));
+    assert!(!bs.contains(0));
+    assert!(bs.contains(129));
+    assert!(!bs.contains(130));
+    assert!(bs.set(4095));
+    assert_eq!(bs.count_ones(), 130);
+
+    // 2. ConstFsm transition & terminal absorption checks.
+    assert!(THREAD_FSM.can_transition(ThreadStateV2::Free as u8, ThreadStateV2::Ready as u8));
+    assert!(!THREAD_FSM.can_transition(ThreadStateV2::Free as u8, ThreadStateV2::Running as u8));
+    assert!(THREAD_FSM.is_terminal(ThreadStateV2::Retired as u8));
+    assert!(APPROVAL_FSM.is_terminal(RING0_APPROVAL_CONSUMED));
+    assert!(!APPROVAL_FSM.can_transition(RING0_APPROVAL_CONSUMED, RING0_APPROVAL_APPROVED));
+    assert!(SERVICE_FSM.can_transition(
+        ServiceStateV2::Starting as u8,
+        ServiceStateV2::Running as u8
+    ));
+
+    // 3. Hybrid CoreTopologyTable + HwTopologyDescV2 single-pass CRC.
+    let mut topo: CoreTopologyTable<16> = CoreTopologyTable::new();
+    assert_eq!(
+        topo.register_core(CpuCoreDescV2 {
+            logical_id: 0,
+            flags: CPU_CORE_FLAG_ONLINE,
+            hw_cpu_id: 0,
+            core_class: CpuCoreClass::Performance as u8,
+            smt_rank: 0,
+            llc_cluster_id: 0,
+            numa_node_id: 0,
+            capacity_1024: 1024,
+            efficiency_1024: 800,
+        }),
+        Ok(())
+    );
+    assert_eq!(
+        topo.register_core(CpuCoreDescV2 {
+            logical_id: 4,
+            flags: CPU_CORE_FLAG_ONLINE | CPU_CORE_FLAG_HAS_HFI,
+            hw_cpu_id: 8,
+            core_class: CpuCoreClass::Efficiency as u8,
+            smt_rank: 0,
+            llc_cluster_id: 1,
+            numa_node_id: 0,
+            capacity_1024: 640,
+            efficiency_1024: 1024,
+        }),
+        Ok(())
+    );
+    assert!(topo.is_heterogeneous());
+    assert_eq!(topo.p_core_mask(), 1);
+    assert_eq!(topo.e_core_mask(), 1 << 4);
+    assert_eq!(topo.core_capacity_1024(4), 640);
+
+    let hw = HwTopologyDescV2 {
+        magic: RING0_HW_TOPO_MAGIC,
+        abi_version: RING0_ABI_VERSION,
+        arch_id: RING0_ARCH_X86_64,
+        cpu_count: 16,
+        p_core_count: 8,
+        hw_caps_flags: RING0_HW_CAP_IOMMU | RING0_HW_CAP_HYBRID,
+        base_freq_khz: 3_200_000,
+        total_ram_bytes: 16 << 30,
+        iommu_count: 1,
+        e_core_count: 8,
+        lpe_core_count: 0,
+        llc_cluster_count: 2,
+        numa_node_count: 1,
+        crc32c: 0,
+        reserved0: 0,
+        cpu_table_phys: 0x20_0000,
+        reserved1: 0,
+    }
+    .seal();
+    assert_eq!(hw.validate(), Ok(()));
+    let mut bad_hw = hw;
+    bad_hw.cpu_table_phys ^= 0x1000;
+    assert_eq!(bad_hw.validate(), Err(KernelErrorCode::InvalidCrc));
+
+    // 4. ThreadSpawnDescV2 & ServiceChannelDescV2 validation.
+    let ts = ThreadSpawnDescV2 {
+        entry_rip: 0x40_1000,
+        stack_top: 0x80_0000,
+        tls_fs_base: 0x90_0000,
+        affinity_mask: 0xF,
+        owner_gen: 1,
+        slice_ticks: 10,
+        owner_pid: 0,
+        home_sc_idx: 0,
+        prio: 10,
+        nice_idx: 20,
+        placement_class: TaskPlacementClass::InteractiveForeground as u8,
+        sched_band: SchedBandV2::FairEevdf as u8,
+        home_cpu: 0,
+        flags: 0,
+        reserved0: 0,
+        ipc_buffer_vaddr: 0xA0_0000,
+        reserved1: 0,
+    };
+    assert_eq!(ts.validate(), Ok(()));
+
+    let sc = ServiceChannelDescV2 {
+        magic: RING0_SERVICE_CHANNEL_MAGIC,
+        abi_version: RING0_ABI_VERSION,
+        flags: SERVICE_CHAN_FLAG_MUTATING | SERVICE_CHAN_FLAG_FIXED_BUF,
+        service_id: 1,
+        domain_id: u32::from(RING0_DOMAIN_STORAGE),
+        generation: 1,
+        endpoint_gen: 1,
+        preauth_lane_gen: 1,
+        sq_shm_region_id: 10,
+        cq_shm_region_id: 11,
+        endpoint_slot: 1,
+        preauth_lane_id: 0,
+        fixed_buf_base_slot: 0,
+        fixed_buf_count: 4,
+        placement_class: TaskPlacementClass::BackgroundMaintenance as u8,
+        state: ServiceStateV2::Running as u8,
+        reserved0: 0,
+        reserved1: [0; 3],
+        crc32c: 0,
+    }
+    .seal();
+    assert_eq!(sc.validate(), Ok(()));
+    assert_eq!(ServiceChannelDescV2::from_le_bytes(&sc.to_le_bytes()), sc);
+    assert_eq!(
+        pack_u64_pair(0x0102_0304_0506_0708, 0x1112_1314_1516_1718)[0],
+        0x08
+    );
+}

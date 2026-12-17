@@ -33,6 +33,7 @@ pub const RING0_FAST_REPLY_MAGIC: u32 = u32::from_le_bytes(*b"R0FR");
 pub const RING0_RESCUE_FRAME_MAGIC: u32 = u32::from_le_bytes(*b"R0RS");
 pub const RING0_DRIVER_GRANT_MAGIC: u32 = u32::from_le_bytes(*b"R0DR");
 pub const RING0_ACCEL_GRANT_MAGIC: u32 = u32::from_le_bytes(*b"R0AC");
+pub const RING0_SERVICE_CHANNEL_MAGIC: u32 = u32::from_le_bytes(*b"R0SC");
 /// Maximum valid 20-bit PCIe Process Address Space ID (PASID `1..=0xF_FFFF`).
 pub const RING0_MAX_PASID: u32 = 0x000F_FFFF;
 
@@ -68,7 +69,9 @@ pub const RING0_FW_ATTEST_FLAG_ALL: u32 = 0x7;
 pub const RING0_HW_CAP_IOMMU: u32 = 1 << 0;
 pub const RING0_HW_CAP_CXL: u32 = 1 << 1;
 pub const RING0_HW_CAP_ZNS_FDP: u32 = 1 << 2;
-pub const RING0_HW_CAP_ALL: u32 = 0x7;
+pub const RING0_HW_CAP_HYBRID: u32 = 1 << 3;
+pub const RING0_HW_CAP_HFI: u32 = 1 << 4;
+pub const RING0_HW_CAP_ALL: u32 = 0x1F;
 
 /// Kernel object kinds (stable, never reused).
 pub const RING0_OBJ_UNTYPED: u16 = 1;
