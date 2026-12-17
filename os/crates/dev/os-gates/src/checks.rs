@@ -26,6 +26,7 @@ pub fn run_all_gates(os_root: &Path) -> Vec<GateViolation> {
     }
     check_os_baseline_invariants(os_root, &mut out);
     crate::driver_hygiene::check_driver_tier_and_hygiene(os_root, &crates, &mut out);
+    crate::user_idl_gates::check_user_alloc_idl_and_arch_literals(os_root, &crates, &mut out);
     crate::arch_kani::check_arch_submodule_unsafe_budgets(os_root, &mut out);
     crate::arch_kani::check_kani_unwind_and_shards(os_root, &mut out);
     out
@@ -110,20 +111,20 @@ fn check_os_baseline_invariants(os_root: &Path, out: &mut Vec<GateViolation>) {
             message: format!("Expected baseline schemaVersion >= 2, found {schema_ver}."),
         });
     }
-    if metric_count < 56 {
+    if metric_count < 66 {
         out.push(GateViolation {
             code: "OS_BASELINE_CONTRACT",
             file: "benches/baseline.json".to_owned(),
             line: 1,
-            message: format!("Expected >= 56 baseline metrics, found {metric_count}."),
+            message: format!("Expected >= 66 baseline metrics, found {metric_count}."),
         });
     }
-    if footprint_count < 17 {
+    if footprint_count < 22 {
         out.push(GateViolation {
             code: "OS_BASELINE_CONTRACT",
             file: "benches/baseline.json".to_owned(),
             line: 1,
-            message: format!("Expected >= 17 struct footprints, found {footprint_count}."),
+            message: format!("Expected >= 22 struct footprints, found {footprint_count}."),
         });
     }
 }
@@ -189,7 +190,7 @@ fn is_allowed_host_core_crate(dep: &str) -> bool {
 fn is_allowed_dep_in_dag(tier: &str, pkg: &str, dep: &str) -> bool {
     match tier {
         "kernel" => pkg != "os-abi" && dep == "os-abi",
-        "arch" | "drivers" => dep == "os-abi",
+        "arch" | "drivers" | "user" => dep == "os-abi",
         "boot" => matches!(dep, "os-abi" | "os-tcb" | "os-arch-x86_64"),
         "ring1" => match pkg {
             "os-svc-governance" => dep == "os-abi" || is_allowed_host_core_crate(dep),
@@ -296,7 +297,7 @@ fn check_crate_sources(
     if pkg == "os-bench" {
         return;
     }
-    let zero_unsafe_crate = !matches!(tier, "arch" | "boot");
+    let zero_unsafe_crate = !matches!(tier, "arch" | "boot" | "user");
     let scan_unsafe_tokens = zero_unsafe_crate && pkg != "os-gates";
     let governed_size = tier != "dev";
     let zero_alloc_ring0 = matches!(pkg, "os-abi" | "os-tcb" | "os-svc-bus") || tier == "drivers";

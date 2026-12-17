@@ -17,6 +17,7 @@ workspace = true
 [dependencies]
 os-abi.workspace = true
 os-tcb.workspace = true
+os-alloc.workspace = true
 os-svc-bus.workspace = true
 os-svc-procmgr.workspace = true
 os-svc-governance.workspace = true
@@ -25,6 +26,8 @@ os-svc-storage.workspace = true
 os-drv-block.workspace = true
 os-drv-accel.workspace = true
 os-drv-fw-platform.workspace = true
+os-drv-display.workspace = true
+os-drv-input.workspace = true
 os-console.workspace = true
 os-wire-proto.workspace = true
 os-mcp-bridge.workspace = true

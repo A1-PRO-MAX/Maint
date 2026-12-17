@@ -101,6 +101,13 @@ name = "os-abi"
 version = "0.1.0"
 
 [[package]]
+name = "os-alloc"
+version = "0.1.0"
+dependencies = [
+ "os-abi",
+]
+
+[[package]]
 name = "os-arch-x86_64"
 version = "0.1.0"
 dependencies = [
@@ -112,11 +119,14 @@ name = "os-bench"
 version = "0.1.0"
 dependencies = [
  "os-abi",
+ "os-alloc",
  "os-arch-x86_64",
  "os-console",
  "os-drv-accel",
  "os-drv-block",
+ "os-drv-display",
  "os-drv-fw-platform",
+ "os-drv-input",
  "os-svc-bus",
  "os-svc-devmgr",
  "os-svc-governance",
@@ -164,7 +174,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "os-drv-display"
+version = "0.1.0"
+dependencies = [
+ "os-abi",
+]
+
+[[package]]
 name = "os-drv-fw-platform"
+version = "0.1.0"
+dependencies = [
+ "os-abi",
+]
+
+[[package]]
+name = "os-drv-input"
 version = "0.1.0"
 dependencies = [
  "os-abi",
@@ -176,10 +200,13 @@ version = "0.1.0"
 dependencies = [
  "maint-primitives",
  "os-abi",
+ "os-alloc",
  "os-console",
  "os-drv-accel",
  "os-drv-block",
+ "os-drv-display",
  "os-drv-fw-platform",
+ "os-drv-input",
  "os-mcp-bridge",
  "os-svc-bus",
  "os-svc-devmgr",
@@ -193,6 +220,14 @@ dependencies = [
 [[package]]
 name = "os-gates"
 version = "0.1.0"
+
+[[package]]
+name = "os-idl-gen"
+version = "0.1.0"
+dependencies = [
+ "os-abi",
+ "os-svc-bus",
+]
 
 [[package]]
 name = "os-kernel"

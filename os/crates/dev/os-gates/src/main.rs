@@ -1,6 +1,6 @@
 //! Entry point for `os-gates`: independent mechanical boundary verification for `os/`.
 //!
-//! Enforces all 14 locked gates (LD-1 through LD-7 + LD-W1/LD-W2 + Driver Isolation + Hygiene + Baseline v2):
+//! Enforces all 17 locked gates (LD-1 through LD-7 + LD-W1/LD-W2 + Driver Isolation + Hygiene + Baseline v2 + User/IDL/Arch SSOT):
 //! 1. `OS_RING0_NO_CORE_OR_ALLOC`
 //! 2. `OS_RING1_CORE_WHITELIST`
 //! 3. `OS_MODULE_SIZE` (<= 450 lines/file, 0 unconditional dead_code, mandatory ALLOW_REASON)
@@ -14,13 +14,17 @@
 //! 11. `OS_DRIVER_TIER_ISOLATION`
 //! 12. `OS_NO_SCATTERED_DOMAIN_OR_ACPI_STRINGS`
 //! 13. `OS_NO_DUPLICATE_UTIL_OR_MODULO_RING`
-//! 14. `OS_BASELINE_CONTRACT` (Schema v2: >= 56 metrics, >= 17 footprints, 0-alloc invariant)
+//! 14. `OS_BASELINE_CONTRACT` (Schema v2: >= 66 metrics, >= 22 footprints, 0-alloc invariant)
+//! 15. `OS_USER_ALLOC_ISOLATION` (CPL3 `os-alloc` isolated from Ring 0/1/drivers; <= 6 audited shim unsafe items)
+//! 16. `OS_IDL_SSOT_NO_HARDCODED_COMMANDS` (`os-console` zero hardcoded `COMMAND_SPECS`)
+//! 17. `OS_ARCH_NO_RAW_MSR_OR_PORT_LITERALS` (MSR/PIC/PS2 hex literals centralized in `cpu/msr.rs`/`cpu/syscall.rs`)
 
 #![forbid(unsafe_code)]
 
 mod arch_kani;
 mod checks;
 mod driver_hygiene;
+mod user_idl_gates;
 
 use std::env;
 use std::path::{Path, PathBuf};
@@ -50,7 +54,7 @@ fn main() -> ExitCode {
     };
     let violations = checks::run_all_gates(&os_root);
     if violations.is_empty() {
-        println!("os-gates: PASS (0 violations across all 14 boundary gates)");
+        println!("os-gates: PASS (0 violations across all 17 boundary gates)");
         ExitCode::SUCCESS
     } else {
         for v in &violations {

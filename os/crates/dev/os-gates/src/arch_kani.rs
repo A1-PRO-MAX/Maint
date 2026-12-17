@@ -11,6 +11,12 @@ fn arch_bucket_for_rel(rel: &str) -> (&'static str, usize) {
         ("sync", 2)
     } else if rel.contains("/pci/") {
         ("pci", 2)
+    } else if rel.contains("/apic/") {
+        ("apic", 14)
+    } else if rel.contains("/trap/") {
+        ("trap", 12)
+    } else if rel.ends_with("/fb_blit.rs") || rel.ends_with("/ps2_port.rs") {
+        ("display_io", 6)
     } else if rel.contains("/cpu/") {
         ("cpu", 18)
     } else if rel.contains("/mm/") || rel.ends_with("/paging.rs") {

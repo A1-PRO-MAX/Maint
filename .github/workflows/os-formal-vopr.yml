@@ -45,6 +45,7 @@ jobs:
           cargo +nightly miri test --manifest-path os/Cargo.toml -p os-abi --test abi_layout_contracts
           cargo +nightly miri test --manifest-path os/Cargo.toml -p os-abi --test abi_validation_contracts
           cargo +nightly miri test --manifest-path os/Cargo.toml -p os-svc-bus -p os-svc-governance -p os-svc-storage -p os-console --all-targets
+          cargo +nightly miri test --manifest-path os/Cargo.toml -p os-alloc -p os-drv-display -p os-drv-input
           cargo +nightly miri test --manifest-path os/Cargo.toml -p os-arch-x86_64 --test arch_contracts
           cargo +nightly miri test --manifest-path os/Cargo.toml -p os-tcb -p os-wire-proto -p os-mcp-bridge
 
@@ -60,6 +61,8 @@ jobs:
             filter: "kani_ring0_tcb::"
           - shard: ring1-services
             filter: "kani_ring1_services::"
+          - shard: cpl3-idl-alloc
+            filter: "kani_cpl3_idl_alloc::"
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

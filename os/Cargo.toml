@@ -6,6 +6,7 @@ members = [
     "crates/arch/os-arch-x86_64",
     "crates/boot/os-boot-uefi",
     "crates/boot/os-kernel",
+    "crates/user/os-alloc",
     "crates/ring1/os-svc-bus",
     "crates/ring1/os-svc-procmgr",
     "crates/ring1/os-svc-governance",
@@ -15,6 +16,8 @@ members = [
     "crates/drivers/os-drv-block",
     "crates/drivers/os-drv-accel",
     "crates/drivers/os-drv-fw-platform",
+    "crates/drivers/os-drv-display",
+    "crates/drivers/os-drv-input",
     "crates/ring2/os-console",
     "crates/ring2/os-wire-proto",
     "crates/ring2/os-mcp-bridge",
@@ -22,6 +25,7 @@ members = [
     "crates/dev/os-gates",
     "crates/dev/os-bench",
     "crates/dev/os-formal-proofs",
+    "crates/dev/os-idl-gen",
 ]
 exclude = ["fuzz"]
 
@@ -80,6 +84,7 @@ large_futures = "deny"
 os-abi = { path = "crates/kernel/os-abi" }
 os-tcb = { path = "crates/kernel/os-tcb" }
 os-arch-x86_64 = { path = "crates/arch/os-arch-x86_64" }
+os-alloc = { path = "crates/user/os-alloc" }
 os-svc-bus = { path = "crates/ring1/os-svc-bus" }
 os-svc-procmgr = { path = "crates/ring1/os-svc-procmgr" }
 os-svc-governance = { path = "crates/ring1/os-svc-governance" }
@@ -88,6 +93,8 @@ os-svc-storage = { path = "crates/ring1/os-svc-storage" }
 os-drv-block = { path = "crates/drivers/os-drv-block" }
 os-drv-accel = { path = "crates/drivers/os-drv-accel" }
 os-drv-fw-platform = { path = "crates/drivers/os-drv-fw-platform" }
+os-drv-display = { path = "crates/drivers/os-drv-display" }
+os-drv-input = { path = "crates/drivers/os-drv-input" }
 os-console = { path = "crates/ring2/os-console" }
 os-wire-proto = { path = "crates/ring2/os-wire-proto" }
 os-mcp-bridge = { path = "crates/ring2/os-mcp-bridge" }

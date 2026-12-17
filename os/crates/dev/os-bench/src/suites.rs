@@ -217,7 +217,10 @@ fn make_boot_info() -> KernelBootInfoV2 {
         kernel_cmd_ring_phys: 0x7000,
         kernel_cmd_ring_len: 64,
         reserved2: 0,
-        reserved3: [0; 32],
+        framebuffer_desc_phys: 0,
+        init_bundle_phys: 0,
+        init_bundle_len: 0,
+        reserved3_tail: [0; 12],
         header_crc32c: 0,
         reserved4: 0,
     }
@@ -404,6 +407,46 @@ pub fn collect_footprints() -> Vec<FootprintCheck> {
             name: "DriverPassthroughGrantV2",
             actual_bytes: size_of::<os_abi::passthrough_abi::DriverPassthroughGrantV2>(),
             actual_align: align_of::<os_abi::passthrough_abi::DriverPassthroughGrantV2>(),
+            exact_bytes: Some(64),
+            max_bytes: None,
+            exact_align: Some(64),
+        },
+        FootprintCheck {
+            name: "IdlMessageHeaderV2",
+            actual_bytes: size_of::<os_abi::idl::IdlMessageHeaderV2>(),
+            actual_align: align_of::<os_abi::idl::IdlMessageHeaderV2>(),
+            exact_bytes: Some(32),
+            max_bytes: None,
+            exact_align: Some(8),
+        },
+        FootprintCheck {
+            name: "BootFramebufferDescV2",
+            actual_bytes: size_of::<os_abi::display_abi::BootFramebufferDescV2>(),
+            actual_align: align_of::<os_abi::display_abi::BootFramebufferDescV2>(),
+            exact_bytes: Some(64),
+            max_bytes: None,
+            exact_align: Some(8),
+        },
+        FootprintCheck {
+            name: "KeyEventV2",
+            actual_bytes: size_of::<os_abi::input_abi::KeyEventV2>(),
+            actual_align: align_of::<os_abi::input_abi::KeyEventV2>(),
+            exact_bytes: Some(32),
+            max_bytes: None,
+            exact_align: Some(8),
+        },
+        FootprintCheck {
+            name: "SlabPageMeta",
+            actual_bytes: size_of::<os_alloc::SlabPageMeta>(),
+            actual_align: align_of::<os_alloc::SlabPageMeta>(),
+            exact_bytes: Some(64),
+            max_bytes: None,
+            exact_align: Some(64),
+        },
+        FootprintCheck {
+            name: "DisplaySurfaceGrantV2",
+            actual_bytes: size_of::<os_abi::display_abi::DisplaySurfaceGrantV2>(),
+            actual_align: align_of::<os_abi::display_abi::DisplaySurfaceGrantV2>(),
             exact_bytes: Some(64),
             max_bytes: None,
             exact_align: Some(64),
@@ -1293,6 +1336,7 @@ pub fn run_all_benchmarks() -> Result<Vec<MetricSample>, String> {
     crate::suites_hybrid::append_hybrid_benchmarks(&mut out)?;
     crate::suites_closed_loop::append_closed_loop_benchmarks(&mut out)?;
     crate::suites_drivers::append_driver_tier_benchmarks(&mut out)?;
+    crate::suites_cpl3_idl_alloc::append_cpl3_idl_alloc_benchmarks(&mut out)?;
 
     Ok(out)
 }
