@@ -11,8 +11,10 @@ pub mod console;
 pub mod console_history;
 pub mod highlight_predict;
 pub mod idl_parse;
+mod modern_local_ops;
 mod modern_render;
 pub mod modern_shell;
+pub mod pipe_parse;
 pub mod screen_model;
 pub mod session_loop;
 pub mod terminal_grid;
@@ -24,6 +26,7 @@ pub use highlight_predict::{
     format_agnoster_short_ns, highlight_input_line, is_sensitive_history_line,
 };
 pub use modern_shell::FullscreenModernConsole;
+pub use pipe_parse::{ParsedPlan9Line, parse_plan9_pipeline};
 pub use screen_model::{ConsoleScreenModel, StyledRow};
 pub use session_loop::{ConsoleLoopEvent, ConsoleSessionLoop};
 pub use terminal_grid::{

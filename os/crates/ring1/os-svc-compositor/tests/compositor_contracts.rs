@@ -9,13 +9,13 @@ use os_abi::display_abi::DirtyRectV2;
 use os_abi::error::KernelErrorCode;
 use os_abi::theme_abi::{ConsoleThemeConfigV2, PAL_BG, PAL_FG, PAL_PATH_FG};
 use os_svc_compositor::{
-    CompositorPipeline, GLYPH_CHEVRON, RasterGridParams, encode_pixel_rgb, glyph_8x16,
-    intersect_rect, rasterize_soa_grid_diff, subtract_occluder_rect,
+    CompositorEngine, GLYPH_CHEVRON, GlyphAtlas8x16, OcclusionClipper, RasterGridParams,
+    TextSurfaceRasterizer, encode_pixel_v2, glyph_8x16,
 };
 
 #[test]
 fn layer2_approval_mathematically_occludes_client_damage() {
-    let mut pipe: CompositorPipeline<8> = CompositorPipeline::new();
+    let mut pipe: CompositorEngine<8> = CompositorEngine::new();
     let l0 = SurfaceLayerDescV2 {
         magic: 0,
         abi_version: 0,
@@ -91,19 +91,22 @@ fn layer2_approval_mathematically_occludes_client_damage() {
     );
     assert_eq!(n, 4);
     for r in out.iter().take(n) {
-        assert!(intersect_rect(*r, occ).is_empty());
+        assert!(OcclusionClipper::intersect(*r, occ).is_empty());
     }
     let stats = pipe.snapshot_stats();
     assert_eq!(stats.approval_occlusions, 1);
 
-    let (strips, cnt) = subtract_occluder_rect(occ, occ);
+    let (strips, cnt) = OcclusionClipper::subtract_occluder(occ, occ);
     assert_eq!(cnt, 0);
     let _ = strips;
 }
 
 #[test]
 fn glyph_8x16_distinguishes_case_and_rasterizes_dirty_span_only() {
-    assert_ne!(glyph_8x16(u16::from(b'A')), glyph_8x16(u16::from(b'a')));
+    assert_ne!(
+        GlyphAtlas8x16::lookup(u16::from(b'A')),
+        glyph_8x16(u16::from(b'a'))
+    );
     assert_ne!(glyph_8x16(GLYPH_CHEVRON), [0u8; 16]);
 
     let w = 160usize;
@@ -136,11 +139,11 @@ fn glyph_8x16_distinguishes_case_and_rasterizes_dirty_span_only() {
         theme,
     };
     let mut rects = [DirtyRectV2::default(); 4];
-    let (n, px) = rasterize_soa_grid_diff(&params, &mut fb, &mut rects);
+    let (n, px) = TextSurfaceRasterizer::rasterize_grid_diff(&params, &mut fb, &mut rects);
     assert_eq!(n, 1);
     assert_eq!(rects[0].width, 16);
     assert_eq!(rects[0].height, 16);
     assert_eq!(px, 256);
-    let expected_path_px = encode_pixel_rgb(theme.color(PAL_PATH_FG), RING0_PIXEL_FMT_BGRX8888);
+    let expected_path_px = encode_pixel_v2(theme.color(PAL_PATH_FG), RING0_PIXEL_FMT_BGRX8888);
     assert!(fb.contains(&expected_path_px));
 }

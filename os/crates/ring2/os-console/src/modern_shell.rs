@@ -1,17 +1,20 @@
 //! Pure Fullscreen Frameless Catppuccin Mocha Modern Ring 2 Console (`FullscreenModernConsole`).
 
 use os_abi::constants::{
-    RING0_CAP_RIGHT_ALL, RING0_CONSOLE_CANCEL_MSG, RING0_IDL_CONTRACT_REQUIRES_APPROVAL,
-    RING0_KEY_BACKSPACE, RING0_KEY_DOWN, RING0_KEY_ENTER, RING0_KEY_F2, RING0_KEY_MOD_CTRL,
-    RING0_KEY_RIGHT, RING0_KEY_TAB, RING0_KEY_UP, RING0_OP_CONSOLE_CLEAR, RING0_OP_CONSOLE_HELP,
-    RING0_OP_CONSOLE_THEME, RING0_OP_IDL_SCHEMA_LIST, RING0_TIER_MAX,
+    RING0_CAP_RIGHT_ALL, RING0_CONSOLE_CANCEL_MSG, RING0_DOMAIN_USER_PROCMGR,
+    RING0_IDL_CONTRACT_REQUIRES_APPROVAL, RING0_KEY_BACKSPACE, RING0_KEY_DOWN, RING0_KEY_ENTER,
+    RING0_KEY_F2, RING0_KEY_MOD_CTRL, RING0_KEY_RIGHT, RING0_KEY_TAB, RING0_KEY_UP, RING0_TIER_MAX,
 };
 use os_abi::error::KernelErrorCode;
 use os_abi::idl::IdlOpContractV2;
-use os_abi::input_abi::{KeyActionV2, KeyCodeV2, KeyEventV2, KeyModifiersV2};
+use os_abi::input_abi::{KeyActionV2, KeyEventV2};
 use os_abi::native_bus::ApprovalAuthority;
+use os_abi::pipeline_abi::UserSessionScopeV2;
 use os_abi::theme_abi::{ConsoleThemeConfigV2, ConsoleThemePreset, PAL_TOK_ERROR, PAL_TOK_PARAM};
-use os_svc_bus::{IdlSchemaRegistry, SystemLiveSnapshot, SystemQueryDispatcher};
+use os_svc_bus::{
+    IdlSchemaRegistry, Plan9TypedPipeline, SystemLiveSnapshot, SystemQueryDispatcher,
+};
+use os_user_procmgr::{UserJobKind, UserJobSpawnSpec, UserProcessManager};
 
 use crate::approval_overlay::{ApprovalCardOverlay, ApprovalKeyOutcome};
 use crate::approval_proxy::{ApprovalPromptSpec, ApprovalPromptView};
@@ -20,6 +23,7 @@ use crate::console_history::ConsoleHistory;
 use crate::highlight_predict::{
     PredictionViewMode, compute_predictions, is_sensitive_history_line,
 };
+use crate::pipe_parse::parse_plan9_pipeline;
 use crate::session_loop::ConsoleLoopEvent;
 use crate::terminal_grid::{
     DEFAULT_GRID_CELLS, DEFAULT_GRID_COLS, DEFAULT_GRID_ROWS, TerminalGridSoA,
@@ -32,6 +36,7 @@ pub struct FullscreenModernConsole<
     const CELLS: usize = DEFAULT_GRID_CELLS,
 > {
     pub registry: IdlSchemaRegistry<32>,
+    pub user_procmgr: UserProcessManager<16, 4>,
     pub grid: TerminalGridSoA<COLS, ROWS, CELLS>,
     pub theme: ConsoleThemeConfigV2,
     pub overlay: ApprovalCardOverlay,
@@ -41,10 +46,13 @@ pub struct FullscreenModernConsole<
     pub(crate) input_len: usize,
     wire_scratch: [u8; 512],
     history_nav: Option<usize>,
+    pub(crate) active_pipeline: Option<Plan9TypedPipeline>,
+    pub(crate) active_job_id: Option<u32>,
+    pub(crate) last_tick: u64,
     pub(crate) principal_max_tier: u8,
     pub(crate) held_rights: u32,
     pub(crate) policy_epoch: u64,
-    focus_generation: u64,
+    pub(crate) focus_generation: u64,
     next_approval_id: u64,
     pub(crate) last_cmd_ok: bool,
     pub(crate) prompt_row: usize,
@@ -58,6 +66,7 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
     pub const fn new_const() -> Self {
         Self {
             registry: IdlSchemaRegistry::new(),
+            user_procmgr: UserProcessManager::new(),
             grid: TerminalGridSoA::new(COLS as u16, ROWS as u16),
             theme: ConsoleThemeConfigV2::catppuccin_mocha(),
             overlay: ApprovalCardOverlay::new(),
@@ -67,6 +76,9 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
             input_len: 0,
             wire_scratch: [0u8; 512],
             history_nav: None,
+            active_pipeline: None,
+            active_job_id: None,
+            last_tick: 0,
             principal_max_tier: RING0_TIER_MAX,
             held_rights: RING0_CAP_RIGHT_ALL,
             policy_epoch: 1,
@@ -91,6 +103,23 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
         self.principal_max_tier = principal_max_tier.min(RING0_TIER_MAX);
         self.held_rights = held_rights & RING0_CAP_RIGHT_ALL;
         self.policy_epoch = policy_epoch.max(1);
+        self.active_pipeline = None;
+        self.active_job_id = None;
+        self.user_procmgr = UserProcessManager::new();
+        let scope = UserSessionScopeV2 {
+            principal_kind: 1,
+            max_tier: self.principal_max_tier,
+            session_id: 1,
+            max_rights_mask: self.held_rights,
+            session_badge: 1,
+            ns_epoch: self.policy_epoch,
+            max_mem_pages: 1024,
+            max_concurrent_jobs: 8,
+            focus_window_id: 1,
+            ..UserSessionScopeV2::empty()
+        }
+        .seal();
+        let _ = self.user_procmgr.register_session(scope)?;
         self.grid.set_visible_for_framebuffer(
             fb_width,
             fb_height,
@@ -138,7 +167,7 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
         self.grid.mark_all_dirty();
     }
 
-    /// Execute a live snapshot query and paint its structured colored table immediately.
+    /// Execute a live snapshot query, applying any active Plan 9 `|>` pipeline stages.
     pub fn render_live_query(&mut self, op_id: u32, snap: &SystemLiveSnapshot) -> bool {
         if let Some(tbl) = SystemQueryDispatcher::dispatch_live_table(
             op_id,
@@ -146,72 +175,11 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
             &self.registry,
             self.held_rights,
         ) {
-            self.render_result_table(&tbl);
+            self.render_table_with_active_pipeline(&tbl);
             true
         } else {
             false
         }
-    }
-
-    /// Project a COM1 serial byte onto the identical hardware-neutral [`KeyEventV2`] path.
-    pub fn feed_serial_byte(
-        &mut self,
-        byte: u8,
-        now_tick: u64,
-        authority: ApprovalAuthority,
-    ) -> ConsoleLoopEvent {
-        let ev = match byte {
-            b'\r' | b'\n' => KeyEventV2::new(
-                KeyCodeV2(RING0_KEY_ENTER),
-                KeyActionV2::Press,
-                KeyModifiersV2(0),
-                u32::from(b'\n'),
-                self.focus_generation,
-                now_tick,
-            ),
-            0x08 | 0x7F => KeyEventV2::new(
-                KeyCodeV2(RING0_KEY_BACKSPACE),
-                KeyActionV2::Press,
-                KeyModifiersV2(0),
-                0,
-                self.focus_generation,
-                now_tick,
-            ),
-            b'\t' => KeyEventV2::new(
-                KeyCodeV2(RING0_KEY_TAB),
-                KeyActionV2::Press,
-                KeyModifiersV2(0),
-                u32::from(b'\t'),
-                self.focus_generation,
-                now_tick,
-            ),
-            0x03 => KeyEventV2::new(
-                KeyCodeV2(46),
-                KeyActionV2::Press,
-                KeyModifiersV2(RING0_KEY_MOD_CTRL),
-                u32::from(b'c'),
-                self.focus_generation,
-                now_tick,
-            ),
-            0x0C => KeyEventV2::new(
-                KeyCodeV2(38),
-                KeyActionV2::Press,
-                KeyModifiersV2(RING0_KEY_MOD_CTRL),
-                u32::from(b'l'),
-                self.focus_generation,
-                now_tick,
-            ),
-            0x20..=0x7E => KeyEventV2::new(
-                KeyCodeV2(0),
-                KeyActionV2::Press,
-                KeyModifiersV2(0),
-                u32::from(byte),
-                self.focus_generation,
-                now_tick,
-            ),
-            _ => return ConsoleLoopEvent::NoOp,
-        };
-        self.feed_key_event(ev, now_tick, authority)
     }
 
     /// Process one [`KeyEventV2`] with live syntax highlighting, predictions, transient folding,
@@ -249,6 +217,9 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
         if (ev.modifiers & RING0_KEY_MOD_CTRL) != 0
             && (ev.utf8_scalar == u32::from(b'c') || ev.utf8_scalar == u32::from(b'C'))
         {
+            self.active_pipeline = None;
+            self.active_job_id = None;
+            let _ = self.user_procmgr.interrupt_foreground(1, now_tick);
             self.fold_prompt_transient(false);
             self.input_len = 0;
             self.last_cmd_ok = false;
@@ -352,6 +323,7 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
     }
 
     fn submit_line(&mut self, now_tick: u64) -> ConsoleLoopEvent {
+        self.last_tick = now_tick;
         let mut line_copy = [0u8; MAX_CONSOLE_LINE_BYTES];
         let len = self.input_len;
         line_copy[..len].copy_from_slice(&self.input_buf[..len]);
@@ -361,48 +333,54 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
             self.history.record_redacted_head(head);
         }
 
-        let inv = match parse_idl_command(line, &self.registry, &mut self.wire_scratch) {
+        let parsed_pipe = match parse_plan9_pipeline(line) {
+            Ok(p) => p,
+            Err(err) => return self.reject_parse_err(err),
+        };
+        let source_line = line[..parsed_pipe.source_end].trim();
+
+        let inv = match parse_idl_command(source_line, &self.registry, &mut self.wire_scratch) {
             Ok(inv) => inv,
-            Err(err) => {
-                self.fold_prompt_transient(false);
-                self.input_len = 0;
-                self.last_cmd_ok = false;
-                self.render_parse_err(err);
-                self.advance_to_new_prompt();
-                return ConsoleLoopEvent::ParseRejected(err);
-            }
+            Err(err) => return self.reject_parse_err(err),
+        };
+
+        if let Some(prev_jid) = self.active_job_id.take() {
+            let _ = self.user_procmgr.finish_job(prev_jid, 0, now_tick);
+        }
+        let job_kind = if parsed_pipe.pipeline.is_empty() {
+            UserJobKind::InteractiveCommand
+        } else {
+            UserJobKind::TypedPipelineGroup
+        };
+        let req_tier = self
+            .registry
+            .lookup_by_id(inv.header.domain_id, inv.header.operation_id)
+            .map_or(0, |c| c.required_tier)
+            .min(self.principal_max_tier);
+        let spec = UserJobSpawnSpec {
+            session_id: 1,
+            group_id: 0,
+            kind: job_kind,
+            foreground: true,
+            target_user_domain: u32::from(RING0_DOMAIN_USER_PROCMGR),
+            requested_tier: req_tier,
+            requested_rights: 0,
+            mem_pages_quota: 4,
+            stage_count: 1u8.saturating_add(parsed_pipe.pipeline.stage_count() as u8),
+            label: source_line,
+        };
+        self.active_job_id = self.user_procmgr.spawn_job(&spec, now_tick).ok();
+        self.active_pipeline = if parsed_pipe.pipeline.is_empty() {
+            None
+        } else {
+            Some(parsed_pipe.pipeline)
         };
 
         self.fold_prompt_transient(true);
         self.input_len = 0;
         self.last_cmd_ok = true;
 
-        if inv.header.operation_id == RING0_OP_CONSOLE_CLEAR {
-            self.reset_fullscreen_header();
-            return ConsoleLoopEvent::IdlDispatched(inv);
-        }
-        if inv.header.operation_id == RING0_OP_CONSOLE_THEME {
-            if let Some(theme_arg) = line.split("--name").nth(1) {
-                let name = theme_arg.trim();
-                if let Some(preset) = ConsoleThemePreset::from_name_bytes(name.as_bytes()) {
-                    self.set_theme_preset(preset);
-                    self.push_status_line(preset.name(), PAL_TOK_PARAM);
-                } else {
-                    self.push_status_line(
-                        "Unknown theme (catppuccin-mocha | tokyo-night | high-contrast)",
-                        PAL_TOK_ERROR,
-                    );
-                }
-            }
-            self.advance_to_new_prompt();
-            return ConsoleLoopEvent::IdlDispatched(inv);
-        }
-        if matches!(
-            inv.header.operation_id,
-            RING0_OP_CONSOLE_HELP | RING0_OP_IDL_SCHEMA_LIST
-        ) {
-            let snap = SystemLiveSnapshot::default();
-            let _ = self.render_live_query(inv.header.operation_id, &snap);
+        if self.try_handle_local_builtin(inv.header.operation_id, source_line, now_tick) {
             return ConsoleLoopEvent::IdlDispatched(inv);
         }
         if (inv.contract_flags & RING0_IDL_CONTRACT_REQUIRES_APPROVAL) != 0 {

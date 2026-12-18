@@ -7,7 +7,7 @@ use os_abi::driver_ports::FixedDriverRing;
 use os_abi::error::KernelErrorCode;
 use os_abi::procmgr_abi::HeartbeatFrameV2;
 
-use crate::dirty_rect::DirtyRectCoalescer;
+use crate::dirty_rect::DamageCoalescer;
 
 /// Damage/commit request submitted to `DisplayLoopHost`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -22,7 +22,7 @@ pub struct DisplayLoopHost<const Q: usize = 32> {
     grant: Option<DisplaySurfaceGrantV2>,
     pending_cmd: DriverControlCmd,
     queue: FixedDriverRing<DisplayDamageReq, Q>,
-    coalescer: DirtyRectCoalescer,
+    coalescer: DamageCoalescer,
     in_flight_rects: u16,
     frames_committed: u64,
     rects_committed: u64,
@@ -37,7 +37,7 @@ impl<const Q: usize> DisplayLoopHost<Q> {
             grant: None,
             pending_cmd: DriverControlCmd::None,
             queue: FixedDriverRing::new(),
-            coalescer: DirtyRectCoalescer::new(screen_w, screen_h),
+            coalescer: DamageCoalescer::new(screen_w, screen_h),
             in_flight_rects: 0,
             frames_committed: 0,
             rects_committed: 0,

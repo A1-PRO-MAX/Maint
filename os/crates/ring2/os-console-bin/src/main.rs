@@ -25,7 +25,7 @@ fn main() {
     use os_abi::display_abi::DirtyRectV2;
     use os_abi::theme_abi::ConsoleThemePreset;
     use os_console::FullscreenModernConsole;
-    use os_svc_compositor::CompositorPipeline;
+    use os_svc_compositor::CompositorEngine;
 
     assert_ne!(
         os_user_rt::pack_dirty_rect_arg(DirtyRectV2 {
@@ -51,7 +51,7 @@ fn main() {
             RING0_OP_CONSOLE_STATUS,
             &os_console_bin::telemetry_to_snapshot(
                 ConsoleLiveTelemetryV2::default(),
-                &CompositorPipeline::<8>::new(),
+                &CompositorEngine::<8>::new(),
             ),
         );
     }

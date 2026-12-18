@@ -15,7 +15,7 @@ use os_abi::idl::{
     IdlWireReader, IdlWireWriter,
 };
 use os_abi::native_bus::NativeCapRef;
-use os_svc_bus::{IdlSchemaRegistry, build_builtin_idl_contracts};
+use os_svc_bus::{BUILTIN_IDL_COUNT, IdlSchemaRegistry, build_builtin_idl_contract_at};
 
 /// Generate a C11 ABI header (`os_idl_abi.h`) with static size asserts and operation IDs.
 pub fn emit_c_header(contracts: &[IdlOpContractV2]) -> String {
@@ -112,7 +112,9 @@ pub fn emit_typescript_stub(contracts: &[IdlOpContractV2]) -> String {
 pub fn verify_golden_vectors() -> Result<usize, String> {
     let reg = IdlSchemaRegistry::<32>::with_builtins()
         .map_err(|e| format!("failed to build builtin registry: {e:?}"))?;
-    let builtins = build_builtin_idl_contracts();
+    let builtins: Vec<_> = (0..BUILTIN_IDL_COUNT)
+        .filter_map(build_builtin_idl_contract_at)
+        .collect();
     let mut checks = 0usize;
 
     // 1. Every built-in contract must pass full structural + SHA-256 validation.
@@ -243,7 +245,9 @@ pub fn verify_golden_vectors() -> Result<usize, String> {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let cmd = args.get(1).map(String::as_str).unwrap_or("verify-vectors");
-    let builtins = build_builtin_idl_contracts();
+    let builtins: Vec<_> = (0..BUILTIN_IDL_COUNT)
+        .filter_map(build_builtin_idl_contract_at)
+        .collect();
     match cmd {
         "emit-c" => print!("{}", emit_c_header(&builtins)),
         "emit-py" => print!("{}", emit_python_stub(&builtins)),

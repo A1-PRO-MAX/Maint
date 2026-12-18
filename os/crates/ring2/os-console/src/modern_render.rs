@@ -166,7 +166,7 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
         let n = self.input_len;
         copy[..n].copy_from_slice(&self.input_buf[..n]);
         let input = core::str::from_utf8(&copy[..n]).unwrap_or("");
-        let mut spans = [StyledTokenSpan::default(); 16];
+        let mut spans = [StyledTokenSpan::default(); 24];
         let span_n = highlight_input_line(input, &self.registry, &mut spans);
         let _ = self
             .grid

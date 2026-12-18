@@ -8,7 +8,7 @@ use os_abi::constants::{
     RING0_OP_DEVMGR_PROBE, RING0_OP_DEVMGR_TREE, RING0_OP_FW_TELEMETRY_READ, RING0_OP_GOV_INSPECT,
     RING0_OP_IDL_SCHEMA_LIST, RING0_OP_PROCMGR_INSPECT, RING0_OP_PROCMGR_MEM_STATS,
     RING0_OP_PROCMGR_SCHED_STATS, RING0_OP_STORAGE_DISK_LIST, RING0_OP_STORAGE_GROWTH_QUERY,
-    RING0_OP_STORAGE_POOL_INSPECT, RING0_TIER_T2_ELEVATED,
+    RING0_OP_STORAGE_POOL_INSPECT, RING0_PAGE_BYTES, RING0_TIER_T2_ELEVATED,
 };
 use os_abi::idl::{IdlCellV2, IdlColumnDescV2, IdlResultTableV2};
 use os_abi::theme_abi::ConsoleThemePreset;
@@ -104,7 +104,10 @@ impl SystemQueryDispatcher {
         ]);
         let _ = t.push_row(&[
             IdlCellV2::text("mem_committed"),
-            IdlCellV2::Bytes(s.mem_committed_pages.saturating_mul(4096)),
+            IdlCellV2::Bytes(
+                s.mem_committed_pages
+                    .saturating_mul(RING0_PAGE_BYTES as u64),
+            ),
             IdlCellV2::text("ring0.mm"),
         ]);
         let _ = t.push_row(&[
@@ -169,12 +172,15 @@ impl SystemQueryDispatcher {
         let mut t = Self::kv_table("MEMORY COMMIT & POOL TELEMETRY");
         let _ = t.push_row(&[
             IdlCellV2::text("committed_bytes"),
-            IdlCellV2::Bytes(s.mem_committed_pages.saturating_mul(4096)),
+            IdlCellV2::Bytes(
+                s.mem_committed_pages
+                    .saturating_mul(RING0_PAGE_BYTES as u64),
+            ),
             IdlCellV2::text("ring0.mm"),
         ]);
         let _ = t.push_row(&[
             IdlCellV2::text("total_managed_bytes"),
-            IdlCellV2::Bytes(s.mem_total_pages.saturating_mul(4096)),
+            IdlCellV2::Bytes(s.mem_total_pages.saturating_mul(RING0_PAGE_BYTES as u64)),
             IdlCellV2::text("ring0.mm"),
         ]);
         t
@@ -224,12 +230,12 @@ impl SystemQueryDispatcher {
         ]);
         let _ = t.push_row(&[
             IdlCellV2::text("pool_used"),
-            IdlCellV2::Bytes(s.pool_used_blocks.saturating_mul(4096)),
+            IdlCellV2::Bytes(s.pool_used_blocks.saturating_mul(RING0_PAGE_BYTES as u64)),
             IdlCellV2::text("ring1.storage"),
         ]);
         let _ = t.push_row(&[
             IdlCellV2::text("pool_capacity"),
-            IdlCellV2::Bytes(s.pool_total_blocks.saturating_mul(4096)),
+            IdlCellV2::Bytes(s.pool_total_blocks.saturating_mul(RING0_PAGE_BYTES as u64)),
             IdlCellV2::text("ring1.storage"),
         ]);
         t
@@ -239,7 +245,7 @@ impl SystemQueryDispatcher {
         let mut t = Self::kv_table("STORAGE GROWTH SNAPSHOT");
         let _ = t.push_row(&[
             IdlCellV2::text("used_attributed"),
-            IdlCellV2::Bytes(s.pool_used_blocks.saturating_mul(4096)),
+            IdlCellV2::Bytes(s.pool_used_blocks.saturating_mul(RING0_PAGE_BYTES as u64)),
             IdlCellV2::text("ring1.storage"),
         ]);
         let _ = t.push_row(&[
@@ -247,7 +253,7 @@ impl SystemQueryDispatcher {
             IdlCellV2::Bytes(
                 s.pool_total_blocks
                     .saturating_sub(s.pool_used_blocks)
-                    .saturating_mul(4096),
+                    .saturating_mul(RING0_PAGE_BYTES as u64),
             ),
             IdlCellV2::text("ring1.storage"),
         ]);

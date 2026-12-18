@@ -1,10 +1,10 @@
-//! Trusted Path anti-enter-trap approval dialog, Focus-Free parallel edit locks, and GOP rescue frontend.
+//! Trusted Path anti-enter-trap approval dialog, Focus-Free parallel edit locks, and
+//! zero-heap fixed-ring GOP rescue frontend (`trusted_ui`).
 
-use std::collections::VecDeque;
-
+use os_abi::codec::wrap_ring_index;
 use os_abi::error::KernelErrorCode;
 use os_abi::rescue_port::{RESCUE_MAX_FRAME_BYTES, RescueTransportPort};
-use os_svc_compositor::FocusFreeLeaseTable;
+use os_svc_compositor::FocusLeaseTable;
 
 /// Minimum human deliberation window (600 ms) rejecting accidental Enter/Space keystrokes.
 pub const ANTI_ENTER_TRAP_COOLDOWN_MS: u64 = 600;
@@ -19,7 +19,7 @@ pub enum ApprovalGesture {
     ExplicitDeny,
 }
 
-/// Trusted Path compositor approval dialog enforcing anti-enter-trap and digest binding.
+/// Trusted Path approval dialog enforcing anti-enter-trap and digest binding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TrustedApprovalDialog {
     pub approval_id: u64,
@@ -68,10 +68,10 @@ impl TrustedApprovalDialog {
     }
 }
 
-/// Focus-Free compositor workspace delegating to zero-alloc Ring 1 `FocusFreeLeaseTable`.
+/// Focus-Free workspace delegating to zero-alloc Ring 1 `FocusLeaseTable`.
 #[derive(Debug, Clone, Default)]
 pub struct FocusFreeWorkspace {
-    leases: FocusFreeLeaseTable<32>,
+    leases: FocusLeaseTable<32>,
 }
 
 impl FocusFreeWorkspace {
@@ -105,23 +105,79 @@ impl FocusFreeWorkspace {
     }
 }
 
-/// Phase 5 UEFI GOP / compositor rescue frontend adapter implementing arch-neutral `RescueTransportPort`.
+/// Zero-heap fixed-capacity rescue frame ring (`CAP` power of two).
+#[derive(Debug, Clone)]
+struct FixedFrameRing<const CAP: usize> {
+    bufs: [[u8; RESCUE_MAX_FRAME_BYTES]; CAP],
+    lens: [u16; CAP],
+    head: usize,
+    tail: usize,
+    count: usize,
+}
+
+impl<const CAP: usize> Default for FixedFrameRing<CAP> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<const CAP: usize> FixedFrameRing<CAP> {
+    const fn new() -> Self {
+        Self {
+            bufs: [[0u8; RESCUE_MAX_FRAME_BYTES]; CAP],
+            lens: [0u16; CAP],
+            head: 0,
+            tail: 0,
+            count: 0,
+        }
+    }
+
+    fn push(&mut self, frame: &[u8]) -> Result<(), KernelErrorCode> {
+        if frame.is_empty() || frame.len() > RESCUE_MAX_FRAME_BYTES {
+            return Err(KernelErrorCode::InvalidLength);
+        }
+        if self.count >= CAP {
+            return Err(KernelErrorCode::BackpressureFull);
+        }
+        self.bufs[self.tail][..frame.len()].copy_from_slice(frame);
+        self.lens[self.tail] = frame.len() as u16;
+        self.tail = wrap_ring_index::<CAP>(self.tail + 1);
+        self.count += 1;
+        Ok(())
+    }
+
+    fn pop_into(&mut self, out: &mut [u8]) -> Result<Option<usize>, KernelErrorCode> {
+        if self.count == 0 {
+            return Ok(None);
+        }
+        let len = usize::from(self.lens[self.head]);
+        if len > out.len() {
+            return Err(KernelErrorCode::BufferTooSmall);
+        }
+        out[..len].copy_from_slice(&self.bufs[self.head][..len]);
+        self.head = wrap_ring_index::<CAP>(self.head + 1);
+        self.count -= 1;
+        Ok(Some(len))
+    }
+}
+
+/// UEFI GOP rescue frontend adapter implementing arch-neutral `RescueTransportPort` (0 heap on I/O).
 #[derive(Debug, Default)]
 pub struct GopRescueTransport {
     framebuffer_width: u32,
     framebuffer_height: u32,
-    inbound: VecDeque<Vec<u8>>,
-    outbound: VecDeque<Vec<u8>>,
+    inbound: FixedFrameRing<4>,
+    outbound: FixedFrameRing<4>,
 }
 
 impl GopRescueTransport {
     #[must_use]
-    pub fn new(width: u32, height: u32) -> Self {
+    pub const fn new(width: u32, height: u32) -> Self {
         Self {
             framebuffer_width: width,
             framebuffer_height: height,
-            inbound: VecDeque::new(),
-            outbound: VecDeque::new(),
+            inbound: FixedFrameRing::new(),
+            outbound: FixedFrameRing::new(),
         }
     }
 
@@ -131,11 +187,20 @@ impl GopRescueTransport {
     }
 
     pub fn enqueue_user_frame(&mut self, encoded_frame: &[u8]) {
-        self.inbound.push_back(encoded_frame.to_vec());
+        let _ = self.inbound.push(encoded_frame);
+    }
+
+    pub fn dequeue_rendered_reply_into(
+        &mut self,
+        out: &mut [u8],
+    ) -> Result<Option<usize>, KernelErrorCode> {
+        self.outbound.pop_into(out)
     }
 
     pub fn dequeue_rendered_reply(&mut self) -> Option<Vec<u8>> {
-        self.outbound.pop_front()
+        let mut tmp = [0u8; RESCUE_MAX_FRAME_BYTES];
+        let n = self.outbound.pop_into(&mut tmp).ok()??;
+        Some(tmp[..n].to_vec())
     }
 }
 
@@ -143,22 +208,11 @@ impl RescueTransportPort for GopRescueTransport {
     type Error = KernelErrorCode;
 
     fn write_frame(&mut self, encoded_frame: &[u8]) -> Result<(), Self::Error> {
-        if encoded_frame.is_empty() || encoded_frame.len() > RESCUE_MAX_FRAME_BYTES {
-            return Err(KernelErrorCode::InvalidLength);
-        }
-        self.outbound.push_back(encoded_frame.to_vec());
-        Ok(())
+        self.outbound.push(encoded_frame)
     }
 
     fn read_frame(&mut self, out: &mut [u8]) -> Result<Option<usize>, Self::Error> {
-        let Some(frame) = self.inbound.pop_front() else {
-            return Ok(None);
-        };
-        if frame.len() > out.len() {
-            return Err(KernelErrorCode::BufferTooSmall);
-        }
-        out[..frame.len()].copy_from_slice(&frame);
-        Ok(Some(frame.len()))
+        self.inbound.pop_into(out)
     }
 
     fn flush(&mut self) -> Result<(), Self::Error> {

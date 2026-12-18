@@ -5,6 +5,7 @@ use os_abi::constants::{
     RING0_OP_CONSOLE_POWER_HALT, RING0_OP_CONSOLE_THEME, RING0_OP_IDL_SCHEMA_INSPECT,
     RING0_OP_NS_STAT, RING0_OP_STORAGE_CACHE_PLAN, RING0_OP_STORAGE_DISK_FORMAT,
     RING0_OP_STORAGE_GROWTH_QUERY, RING0_OP_STORAGE_POOL_INSPECT, RING0_OP_STORAGE_SNAPSHOT,
+    RING0_OP_USER_JOB_CANCEL,
 };
 use os_abi::idl::{
     IdlEffectMask, IdlOpContractV2, IdlParamSpecV2, IdlPrimitiveType, copy_fixed_ascii,
@@ -158,6 +159,7 @@ pub const fn lookup_builtin_param(
         (RING0_OP_IDL_SCHEMA_INSPECT | RING0_OP_CONSOLE_THEME, b"name") => {
             Some((5, IdlPrimitiveType::BoundedUtf8))
         }
+        (RING0_OP_USER_JOB_CANCEL, b"job-id") => Some((6, IdlPrimitiveType::U64)),
         _ => None,
     }
 }
@@ -242,6 +244,17 @@ pub fn build_builtin_idl_contract_at(i: usize) -> Option<IdlOpContractV2> {
             params[0] = param_spec(1, "approval-id", IdlPrimitiveType::U64, 0, 1, u64::MAX);
             pcount = 1;
         }
+        RING0_OP_USER_JOB_CANCEL => {
+            params[0] = param_spec(
+                1,
+                "job-id",
+                IdlPrimitiveType::U64,
+                RING0_IDL_PARAM_REQUIRED | RING0_IDL_PARAM_HAS_BOUNDS,
+                1,
+                u64::MAX,
+            );
+            pcount = 1;
+        }
         _ => {}
     }
     Some(
@@ -270,16 +283,15 @@ pub fn build_builtin_idl_contract_at(i: usize) -> Option<IdlOpContractV2> {
     )
 }
 
-/// Materialize all 22 sealed [`IdlOpContractV2`] descriptors with complete parameter schemas and SHA-256.
-#[must_use]
-pub fn build_builtin_idl_contracts() -> [IdlOpContractV2; BUILTIN_IDL_COUNT] {
-    let mut out = [IdlOpContractV2::empty(); BUILTIN_IDL_COUNT];
+/// Write all sealed built-in [`IdlOpContractV2`] descriptors into `out` (zero large stack array).
+pub fn write_builtin_idl_contracts(out: &mut [IdlOpContractV2]) -> usize {
+    let limit = BUILTIN_IDL_COUNT.min(out.len());
     let mut i = 0usize;
-    while i < BUILTIN_IDL_COUNT {
+    while i < limit {
         if let Some(c) = build_builtin_idl_contract_at(i) {
             out[i] = c;
         }
         i += 1;
     }
-    out
+    limit
 }

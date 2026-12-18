@@ -121,3 +121,74 @@ fn syntax_highlighter_agnoster_short_and_secret_filter_work() {
     assert!(is_sensitive_history_line("auth --token secret123"));
     assert!(!is_sensitive_history_line("sys.status"));
 }
+
+#[test]
+fn plan9_typed_pipeline_and_ring2_user_jobs_work_and_reject_single_pipe() {
+    let mut c: FullscreenModernConsole = FullscreenModernConsole::new(
+        1024,
+        768,
+        ConsoleThemePreset::CatppuccinMocha,
+        RING0_TIER_MAX,
+        RING0_CAP_RIGHT_ALL,
+        5,
+    )
+    .ok()
+    .unwrap_or_else(|| unreachable!());
+
+    // Single UNIX pipe `|` MUST stay rejected.
+    for &b in b"dev.list | where domain == ring1.devmgr\n" {
+        let ev = c.feed_serial_byte(b, 20, ApprovalAuthority::HumanSupervisor);
+        if b == b'\n' {
+            assert!(matches!(ev, ConsoleLoopEvent::ParseRejected(_)));
+        }
+    }
+
+    // Syntax highlighting marks `|>` as TYPE and stage ops as COMMAND.
+    let mut spans = [StyledTokenSpan::default(); 16];
+    let n = highlight_input_line(
+        "dev.list |> where domain == ring1.devmgr |> select metric value",
+        &c.registry,
+        &mut spans,
+    );
+    assert_eq!(n, 10);
+    assert_eq!(spans[0].pal_fg, PAL_TOK_COMMAND);
+    assert_eq!(spans[1].pal_fg, os_abi::theme_abi::PAL_TOK_TYPE);
+    assert_eq!(spans[2].pal_fg, PAL_TOK_COMMAND);
+    assert_eq!(spans[4].pal_fg, os_abi::theme_abi::PAL_TOK_TYPE);
+    assert_eq!(spans[6].pal_fg, os_abi::theme_abi::PAL_TOK_TYPE);
+    assert_eq!(spans[7].pal_fg, PAL_TOK_COMMAND);
+
+    // Submit Plan 9 typed pipeline -> live table filtered & projected cleanly, job completed.
+    for &b in b"dev.list |> where metric == devices_online |> select metric value\n" {
+        let ev = c.feed_serial_byte(b, 30, ApprovalAuthority::HumanSupervisor);
+        if b == b'\n' {
+            assert!(matches!(ev, ConsoleLoopEvent::IdlDispatched(_)));
+        }
+    }
+    let snap = SystemLiveSnapshot {
+        devices_discovered: 3,
+        devices_online: 3,
+        ..SystemLiveSnapshot::default()
+    };
+    assert!(c.render_live_query(os_abi::RING0_OP_DEVMGR_PROBE, &snap));
+    assert_eq!(c.user_procmgr.stats().total_completed, 1);
+
+    // `jobs.list` renders Ring 2 user jobs directly via `os-user-procmgr`.
+    for &b in b"jobs.list\n" {
+        let ev = c.feed_serial_byte(b, 40, ApprovalAuthority::HumanSupervisor);
+        if b == b'\n' {
+            assert!(matches!(ev, ConsoleLoopEvent::IdlDispatched(_)));
+        }
+    }
+    assert_eq!(c.user_procmgr.stats().total_completed, 2);
+
+    // Start a foreground command and press Ctrl+C -> foreground Ring 2 job atomically cancelled.
+    for &b in b"sys.status\n" {
+        let _ = c.feed_serial_byte(b, 50, ApprovalAuthority::HumanSupervisor);
+    }
+    assert_eq!(c.user_procmgr.stats().foreground_jobs, 1);
+    let cancel_ev = c.feed_serial_byte(0x03, 51, ApprovalAuthority::HumanSupervisor);
+    assert_eq!(cancel_ev, ConsoleLoopEvent::CancelDispatched);
+    assert_eq!(c.user_procmgr.stats().foreground_jobs, 0);
+    assert_eq!(c.user_procmgr.stats().total_cancelled, 1);
+}

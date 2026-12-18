@@ -342,19 +342,13 @@ mod uefi_runtime {
         }
         .seal_const();
         let attest_phys = boot_info_phys + RING0_BOOT_INFO_ATTEST_OFF;
-        let fb_desc_phys = if gop_fb.is_some() {
-            boot_info_phys + RING0_BOOT_INFO_FB_OFF
-        } else {
-            0
-        };
-        let (init_desc_phys, init_desc_len) = if init_console_desc.is_some() {
+        let fb_desc_phys = gop_fb.map_or(0, |_| boot_info_phys + RING0_BOOT_INFO_FB_OFF);
+        let (init_desc_phys, init_desc_len) = init_console_desc.map_or((0, 0), |_| {
             (
                 boot_info_phys + RING0_BOOT_INFO_INIT_OFF,
                 core::mem::size_of::<InitUserProcessDescV2>() as u32,
             )
-        } else {
-            (0, 0)
-        };
+        });
         let mut boot_flags = RING0_BOOT_FLAG_ZERO_PTY | RING0_BOOT_FLAG_STRICT_ABI;
         boot_flags |= if interactive_mode {
             RING0_BOOT_FLAG_INTERACTIVE_CONSOLE
@@ -404,8 +398,13 @@ mod uefi_runtime {
             reserved4: 0,
         }
         .seal_const();
-        // SAFETY: `boot_info_phys` is our exclusive 4 KiB page; all centralized offsets are 64 B aligned.
+        // SAFETY: `boot_info_phys` and `mm_scratch_phys` are exclusive pages after `ExitBootServices`.
         unsafe {
+            core::ptr::copy_nonoverlapping(
+                norm_mm.as_ptr(),
+                mm_scratch_phys as *mut MemoryMapEntryV2,
+                norm_count,
+            );
             core::ptr::write(boot_info_phys as *mut KernelBootInfoV2, boot_info);
             core::ptr::write(attest_phys as *mut FirmwareAttestV2, attest);
             if let Some(fb) = gop_fb {

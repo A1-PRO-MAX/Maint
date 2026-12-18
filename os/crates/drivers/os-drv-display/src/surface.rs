@@ -1,30 +1,19 @@
-//! Pure safe RAM shadow framebuffer rasterizer (`ShadowSurface`, `0` unsafe, `0` alloc).
+//! Pure safe RAM shadow framebuffer scanout surface (`ShadowFramebuffer`, `0` unsafe, `0` alloc).
 //!
-//! Renders all fills, borders, and 8x16 text glyphs into regular WB system RAM and records
-//! coalesced dirty rectangles for zero-VRAM-readback PAT-WC blits.
+//! Strictly scanout-only hardware driver layer (ZERO font/glyph tables — glyph rasterization
+//! lives exclusively in Ring 1 `os-svc-compositor::GlyphAtlas8x16`). Writes fills and caller-
+//! supplied bitmaps into regular WB system RAM and records coalesced damage for zero-VRAM-read
+//! PAT-WC scanout commits.
 
-use os_abi::constants::{RING0_GLYPH_HEIGHT_PX, RING0_GLYPH_WIDTH_PX, RING0_PIXEL_FMT_RGBX8888};
+use os_abi::constants::{RING0_GLYPH_HEIGHT_PX, RING0_GLYPH_WIDTH_PX};
 use os_abi::display_abi::DirtyRectV2;
+use os_abi::display_geom::encode_pixel_v2;
 use os_abi::error::KernelErrorCode;
 
-use crate::dirty_rect::DirtyRectCoalescer;
-use crate::font_8x16::glyph_8x8;
-
-/// Convert canonical `0x00RRGGBB` into target scanout pixel format (`BGRX` vs `RGBX`).
-#[inline(always)]
-#[must_use]
-pub const fn encode_pixel(rgb: u32, pixel_format: u16) -> u32 {
-    let r = (rgb >> 16) & 0xFF;
-    let g = (rgb >> 8) & 0xFF;
-    let b = rgb & 0xFF;
-    match pixel_format {
-        RING0_PIXEL_FMT_RGBX8888 => r | (g << 8) | (b << 16),
-        _ => b | (g << 8) | (r << 16),
-    }
-}
+use crate::dirty_rect::DamageCoalescer;
 
 /// Safe hardware-neutral WC scanout commit sink implemented by Ring 0 / CPL3 display harness.
-pub trait SurfaceBlitPort {
+pub trait ScanoutBlitPort {
     fn commit_dirty_rects(
         &mut self,
         shadow_pixels: &[u32],
@@ -35,17 +24,17 @@ pub trait SurfaceBlitPort {
     ) -> Result<usize, KernelErrorCode>;
 }
 
-/// Borrowed WB-RAM shadow framebuffer with automatic dirty-rectangle coalescing.
-pub struct ShadowSurface<'a> {
+/// Borrowed WB-RAM shadow framebuffer with automatic damage coalescing.
+pub struct ShadowFramebuffer<'a> {
     pixels: &'a mut [u32],
     width: u16,
     height: u16,
     stride: usize,
     pixel_format: u16,
-    dirty: DirtyRectCoalescer,
+    dirty: DamageCoalescer,
 }
 
-impl<'a> ShadowSurface<'a> {
+impl<'a> ShadowFramebuffer<'a> {
     pub fn new(
         pixels: &'a mut [u32],
         width: u16,
@@ -65,7 +54,7 @@ impl<'a> ShadowSurface<'a> {
             height,
             stride,
             pixel_format,
-            dirty: DirtyRectCoalescer::new(width, height),
+            dirty: DamageCoalescer::new(width, height),
         })
     }
 
@@ -80,7 +69,7 @@ impl<'a> ShadowSurface<'a> {
         if c.is_empty() {
             return;
         }
-        let px = encode_pixel(rgb, self.pixel_format);
+        let px = encode_pixel_v2(rgb, self.pixel_format);
         let x0 = usize::from(c.x);
         let y0 = usize::from(c.y);
         let w = usize::from(c.width);
@@ -94,28 +83,45 @@ impl<'a> ShadowSurface<'a> {
         self.dirty.push(c);
     }
 
-    /// Rasterize a single 8x16 monospace glyph cell at pixel `(px_x, px_y)` in RAM.
-    pub fn draw_glyph_8x16(&mut self, px_x: u16, px_y: u16, ch: u8, fg_rgb: u32, bg_rgb: u32) {
+    /// Blit a caller-supplied 8x16 monochrome bitmap (sourced from Ring 1 `GlyphAtlas8x16`)
+    /// into WB-RAM shadow scanout memory and record its damage rect.
+    pub fn blit_mono_bitmap_8x16(
+        &mut self,
+        px_x: u16,
+        px_y: u16,
+        bitmap_rows: &[u8; 16],
+        fg_rgb: u32,
+        bg_rgb: u32,
+    ) {
         if px_x.saturating_add(RING0_GLYPH_WIDTH_PX) > self.width
             || px_y.saturating_add(RING0_GLYPH_HEIGHT_PX) > self.height
         {
             return;
         }
-        let fg = encode_pixel(fg_rgb, self.pixel_format);
-        let bg = encode_pixel(bg_rgb, self.pixel_format);
-        let rows = glyph_8x8(ch);
+        let fg = encode_pixel_v2(fg_rgb, self.pixel_format);
+        let bg = encode_pixel_v2(bg_rgb, self.pixel_format);
         let base_x = usize::from(px_x);
         let base_y = usize::from(px_y);
-        for (r_idx, &bits) in rows.iter().enumerate() {
-            let y_top = base_y + r_idx * 2;
-            for sub in 0..2usize {
-                let off = (y_top + sub) * self.stride + base_x;
-                if let Some(dst) = self.pixels.get_mut(off..off + 8) {
-                    for (col, slot) in dst.iter_mut().enumerate() {
-                        *slot = if (bits & (0x80 >> col)) != 0 { fg } else { bg };
-                    }
-                }
-            }
+        let stride = self.stride;
+        let mut off = base_y * stride + base_x;
+        let Some(end) = off.checked_add(15 * stride + 8) else {
+            return;
+        };
+        if end > self.pixels.len() {
+            return;
+        }
+        let lut = [bg, fg];
+        for &bits in bitmap_rows {
+            let dst = &mut self.pixels[off..off + 8];
+            dst[0] = lut[usize::from((bits >> 7) & 1)];
+            dst[1] = lut[usize::from((bits >> 6) & 1)];
+            dst[2] = lut[usize::from((bits >> 5) & 1)];
+            dst[3] = lut[usize::from((bits >> 4) & 1)];
+            dst[4] = lut[usize::from((bits >> 3) & 1)];
+            dst[5] = lut[usize::from((bits >> 2) & 1)];
+            dst[6] = lut[usize::from((bits >> 1) & 1)];
+            dst[7] = lut[usize::from(bits & 1)];
+            off += stride;
         }
         self.dirty.push(DirtyRectV2 {
             x: px_x,
@@ -125,30 +131,8 @@ impl<'a> ShadowSurface<'a> {
         });
     }
 
-    /// Rasterize an ASCII text line starting at pixel `(px_x, px_y)` and coalesce its damage box.
-    pub fn draw_text_line(
-        &mut self,
-        px_x: u16,
-        px_y: u16,
-        text: &str,
-        fg_rgb: u32,
-        bg_rgb: u32,
-    ) -> usize {
-        let mut cur_x = px_x;
-        let mut drawn = 0usize;
-        for &b in text.as_bytes() {
-            if cur_x.saturating_add(RING0_GLYPH_WIDTH_PX) > self.width {
-                break;
-            }
-            self.draw_glyph_8x16(cur_x, px_y, b, fg_rgb, bg_rgb);
-            cur_x = cur_x.saturating_add(RING0_GLYPH_WIDTH_PX);
-            drawn += 1;
-        }
-        drawn
-    }
-
     /// Flush all coalesced dirty rectangles to the WC scanout sink (zero VRAM reads).
-    pub fn flush_dirty<S: SurfaceBlitPort>(
+    pub fn flush_dirty<S: ScanoutBlitPort>(
         &mut self,
         sink: &mut S,
     ) -> Result<usize, KernelErrorCode> {

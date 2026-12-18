@@ -18,6 +18,7 @@ workspace = true
 os-abi = { workspace = true }
 os-svc-bus = { workspace = true }
 os-svc-compositor = { workspace = true }
+os-user-procmgr = { workspace = true }
 
 [dev-dependencies]
 os-tcb = { workspace = true }

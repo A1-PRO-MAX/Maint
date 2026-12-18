@@ -16,13 +16,13 @@ pub mod glyph_atlas;
 pub mod pipeline;
 pub mod scene;
 
-pub use clip::{intersect_rect, subtract_occluder_rect};
+pub use clip::{OcclusionClipper, intersect_rect, subtract_occluder_rect};
 pub use glyph_atlas::{
     GLYPH_CHECK, GLYPH_CHEVRON, GLYPH_CROSS, GLYPH_DOT, GLYPH_ELLIPSIS, GLYPH_OS_BADGE,
-    encode_pixel_rgb, glyph_8x16,
+    GlyphAtlas8x16, encode_pixel_v2, glyph_8x16,
 };
 pub use pipeline::{
-    CompositorPipeline, CompositorStatsSnapshot, FocusFreeLeaseTable, RasterGridParams,
-    rasterize_approval_card_overlay, rasterize_soa_grid_diff,
+    CompositorEngine, CompositorStatsSnapshot, FocusLeaseTable, RasterGridParams,
+    TextSurfaceRasterizer, rasterize_approval_card_overlay, rasterize_soa_grid_diff,
 };
-pub use scene::CompositorScene;
+pub use scene::LayerScene;

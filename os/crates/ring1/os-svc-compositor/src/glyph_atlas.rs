@@ -1,11 +1,12 @@
-//! Crisp native 8x16 monospace bitmap glyph atlas (`0` unsafe, `0` alloc, `.rodata` only).
+//! Crisp native 8x16 monospace bitmap glyph atlas (`GlyphAtlas8x16`, `0` unsafe, `0` alloc,
+//! `.rodata` only). Sole owner of bitmap glyphs across the OS (zero font code in `os-drv-display`).
 //!
 //! Covers distinct uppercase `A..Z`, true lowercase `a..z` with descenders, digits `0..9`,
 //! punctuation, and modern console glyphs (`❯`, `▣`, rounded box borders, `✓`, `✗`, `●`, `…`).
 
-use os_abi::constants::RING0_PIXEL_FMT_RGBX8888;
+pub use os_abi::display_geom::encode_pixel_v2;
 
-/// Special Unicode codepoints rendered directly by [`glyph_8x16`].
+/// Special Unicode codepoints rendered directly by [`GlyphAtlas8x16::lookup`] / [`glyph_8x16`].
 pub const GLYPH_CHEVRON: u16 = 0x276F; // '❯'
 pub const GLYPH_OS_BADGE: u16 = 0x25A3; // '▣'
 pub const GLYPH_CHECK: u16 = 0x2713; // '✓'
@@ -13,16 +14,15 @@ pub const GLYPH_CROSS: u16 = 0x2717; // '✗'
 pub const GLYPH_DOT: u16 = 0x25CF; // '●'
 pub const GLYPH_ELLIPSIS: u16 = 0x2026; // '…'
 
-/// Convert `0x00RRGGBB` into target framebuffer scanout pixel word (`BGRX` vs `RGBX`).
-#[inline(always)]
-#[must_use]
-pub const fn encode_pixel_rgb(rgb: u32, pixel_format: u16) -> u32 {
-    let r = (rgb >> 16) & 0xFF;
-    let g = (rgb >> 8) & 0xFF;
-    let b = rgb & 0xFF;
-    match pixel_format {
-        RING0_PIXEL_FMT_RGBX8888 => r | (g << 8) | (b << 16),
-        _ => b | (g << 8) | (r << 16),
+/// Canonical Ring 1 8x16 monospace glyph atlas facade.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct GlyphAtlas8x16;
+
+impl GlyphAtlas8x16 {
+    #[inline(always)]
+    #[must_use]
+    pub const fn lookup(cp: u16) -> [u8; 16] {
+        glyph_8x16(cp)
     }
 }
 

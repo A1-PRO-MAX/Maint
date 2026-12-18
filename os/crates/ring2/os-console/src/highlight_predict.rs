@@ -94,14 +94,42 @@ pub fn highlight_input_line<const CAP: usize>(
     let mut cursor = 0usize;
     let mut count = 0usize;
     let mut active_contract = None;
+    let mut in_pipeline = false;
+    let mut expect_stage_op = false;
+    let mut in_where_stage = false;
 
     while let Some((off, tok)) = next_token_span(bytes, &mut cursor) {
         if count >= out.len() {
             break;
         }
         let tok_str = core::str::from_utf8(tok).unwrap_or("");
-        let has_forbidden = scan_forbidden_chars(tok_str).is_err();
-        let pal = if has_forbidden {
+        let pal = if tok == b"|>" {
+            in_pipeline = true;
+            expect_stage_op = true;
+            in_where_stage = false;
+            PAL_TOK_TYPE
+        } else if in_pipeline && expect_stage_op {
+            expect_stage_op = false;
+            let is_stage = tok_str.eq_ignore_ascii_case("where")
+                || tok_str.eq_ignore_ascii_case("select")
+                || tok_str.eq_ignore_ascii_case("sort")
+                || tok_str.eq_ignore_ascii_case("limit")
+                || tok_str.eq_ignore_ascii_case("count")
+                || tok_str.eq_ignore_ascii_case("plumb");
+            in_where_stage = tok_str.eq_ignore_ascii_case("where");
+            if is_stage {
+                PAL_TOK_COMMAND
+            } else {
+                PAL_TOK_ERROR
+            }
+        } else if in_where_stage
+            && matches!(
+                tok,
+                b"==" | b"=" | b"!=" | b"<" | b"<=" | b">" | b">=" | b"prefix" | b"contains"
+            )
+        {
+            PAL_TOK_TYPE
+        } else if scan_forbidden_chars(tok_str).is_err() {
             PAL_TOK_ERROR
         } else if count == 0 {
             if let Some(c) = registry.lookup_by_name(tok_str) {

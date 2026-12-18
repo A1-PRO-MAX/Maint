@@ -24,69 +24,8 @@ use os_tcb::governance::AuditBatchLease;
 use os_tcb::mm::{MemoryClass, VmaHandle};
 use os_tcb::preauth::{PreAuthBatchSummary, PreAuthHandle};
 
-/// Closed 24-primitive native microkernel syscall numbers (strictly non-POSIX).
-#[repr(u64)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ClosedSyscallOp {
-    CapInvokeFast = 1,
-    CapAttenuate = 2,
-    CapRevoke = 3,
-    BudgetDerive = 4,
-    AuditDrain = 5,
-    AuditAck = 6,
-    ClockRead = 7,
-    RescueProbe = 8,
-    DriverDmaControl = 9,
-    IrqAckWait = 10,
-    CapInvokeBatch = 11,
-    PreAuthBatchSubmit = 12,
-    ServiceBindChannel = 13,
-    MemCommitOp = 14,
-    ThreadSchedOp = 15,
-    TopologyQuery = 16,
-    ProcLifecycleOp = 17,
-    DeviceInventoryQuery = 18,
-    DriverGrantBind = 19,
-    FirmwareQuery = 20,
-    SurfaceCommitOp = 21,
-    InputQueueOp = 22,
-    IdlChannelCall = 23,
-    UserWaitNotify = 24,
-}
-
-impl ClosedSyscallOp {
-    #[inline]
-    #[must_use]
-    pub const fn from_u64(raw: u64) -> Option<Self> {
-        match raw {
-            1 => Some(Self::CapInvokeFast),
-            2 => Some(Self::CapAttenuate),
-            3 => Some(Self::CapRevoke),
-            4 => Some(Self::BudgetDerive),
-            5 => Some(Self::AuditDrain),
-            6 => Some(Self::AuditAck),
-            7 => Some(Self::ClockRead),
-            8 => Some(Self::RescueProbe),
-            9 => Some(Self::DriverDmaControl),
-            10 => Some(Self::IrqAckWait),
-            11 => Some(Self::CapInvokeBatch),
-            12 => Some(Self::PreAuthBatchSubmit),
-            13 => Some(Self::ServiceBindChannel),
-            14 => Some(Self::MemCommitOp),
-            15 => Some(Self::ThreadSchedOp),
-            16 => Some(Self::TopologyQuery),
-            17 => Some(Self::ProcLifecycleOp),
-            18 => Some(Self::DeviceInventoryQuery),
-            19 => Some(Self::DriverGrantBind),
-            20 => Some(Self::FirmwareQuery),
-            21 => Some(Self::SurfaceCommitOp),
-            22 => Some(Self::InputQueueOp),
-            23 => Some(Self::IdlChannelCall),
-            24 => Some(Self::UserWaitNotify),
-            _ => None,
-        }
-    }
-}
+/// Closed 24-primitive native microkernel syscall numbers (SSOT in `os-abi::syscall_abi`).
+pub use os_abi::syscall_abi::ClosedSyscallOp;
 
 /// Process lifecycle sub-operations for `ClosedSyscallOp::ProcLifecycleOp` (17).
 #[derive(Debug, Clone, Copy)]

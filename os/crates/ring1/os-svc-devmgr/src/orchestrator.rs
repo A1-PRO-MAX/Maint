@@ -5,15 +5,14 @@
 //! -> Open `DriverClassManagerPort` plugin -> `ProcControlPort` process spawn + channel bind ->
 //! Fault/Unplug Quarantine & `HalfOpen` Rebind.
 
-use os_abi::bitset_pool::{GenHandle, valid_mask_u64};
+use os_abi::bitset_pool::valid_mask_u64;
 use os_abi::constants::{
     RING0_ABI_VERSION, RING0_DEFAULT_DRIVER_AFFINITY, RING0_DEFAULT_DRIVER_FIXED_BUFS,
-    RING0_DEFAULT_DRIVER_PRIO, RING0_DRIVER_PT_BASE_PHYS, RING0_SERVICE_CHANNEL_MAGIC,
-    RING0_UNIT_KIND_DRIVER,
+    RING0_DEFAULT_DRIVER_PRIO, RING0_DRIVER_PT_BASE_PHYS, RING0_PAGE_BYTES,
+    RING0_SERVICE_CHANNEL_MAGIC, RING0_UNIT_KIND_DRIVER,
 };
 use os_abi::device_abi::{
-    DeviceAdmissionPort, DeviceDescV2, DeviceLifecycleState, DriverBindPlanV2, DriverClassId,
-    DriverClassManagerPort, DriverMatchRuleV2,
+    DeviceAdmissionPort, DeviceDescV2, DeviceLifecycleState, DriverClassId, DriverClassManagerPort,
 };
 use os_abi::error::KernelErrorCode;
 use os_abi::procmgr_abi::{DeviceAdmissionReqV2, ProcControlPort, ProcSpawnRequestV2};
@@ -23,46 +22,24 @@ use os_abi::service_channel::{
 use os_abi::state_machine::DEVICE_FSM;
 
 use crate::matcher::DriverMatchTable;
+pub use crate::orchestrator_types::{
+    ClassManagerMeta, ClassManagerRegistry, DevMgrStats, DevicePowerState, DeviceSlotRecord,
+};
 
-/// Stateful record tracking one discovered hardware device across `DEVICE_FSM`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DeviceSlotRecord {
-    pub occupied: bool,
-    pub device: DeviceDescV2,
-    pub state: DeviceLifecycleState,
-    pub matched_rule: Option<DriverMatchRuleV2>,
-    pub bind_plan: Option<DriverBindPlanV2>,
-    pub proc_handle: Option<GenHandle>,
-    pub policy_epoch: u64,
-    pub fault_count: u16,
-    pub last_deny_or_fault: u16,
-    pub bind_generation: u32,
-}
-
-impl DeviceSlotRecord {
-    const fn empty() -> Self {
-        Self {
-            occupied: false,
-            device: DeviceDescV2::empty(),
-            state: DeviceLifecycleState::Discovered,
-            matched_rule: None,
-            bind_plan: None,
-            proc_handle: None,
-            policy_epoch: 0,
-            fault_count: 0,
-            last_deny_or_fault: 0,
-            bind_generation: 0,
-        }
-    }
-}
-
-/// Fixed-capacity `DEVICE_FSM` driver lifecycle orchestrator (`1 <= N <= 64`, 0 heap).
+/// Fixed-capacity hot/cold SoA `DEVICE_FSM` driver lifecycle orchestrator (`1 <= N <= 64`, 0 heap).
 #[repr(C, align(64))]
 #[derive(Debug, Clone)]
 pub struct DriverOrchestrator<const N: usize = 32> {
-    occupied_mask: u64,
-    uids: [u32; N],
-    slots: [DeviceSlotRecord; N],
+    pub(crate) occupied_mask: u64,
+    pub(crate) online_mask: u64,
+    pub(crate) faulted_mask: u64,
+    pub(crate) suspended_mask: u64,
+    pub(crate) uids: [u32; N],
+    pub(crate) parent_uids: [u32; N],
+    pub(crate) class_ids: [u16; N],
+    pub(crate) states: [DeviceLifecycleState; N],
+    pub(crate) power_states: [DevicePowerState; N],
+    pub(crate) slots: [DeviceSlotRecord; N],
     policy_epoch: u64,
 }
 
@@ -83,7 +60,14 @@ impl<const N: usize> DriverOrchestrator<N> {
         let _ = Self::VALID_MASK;
         Self {
             occupied_mask: 0,
+            online_mask: 0,
+            faulted_mask: 0,
+            suspended_mask: 0,
             uids: [0u32; N],
+            parent_uids: [0u32; N],
+            class_ids: [0u16; N],
+            states: [DeviceLifecycleState::Discovered; N],
+            power_states: [DevicePowerState::D0Active; N],
             slots: [const { DeviceSlotRecord::empty() }; N],
             policy_epoch: if policy_epoch == 0 { 1 } else { policy_epoch },
         }
@@ -97,8 +81,43 @@ impl<const N: usize> DriverOrchestrator<N> {
 
     #[inline(always)]
     #[must_use]
+    pub const fn online_mask(&self) -> u64 {
+        self.online_mask
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub const fn faulted_mask(&self) -> u64 {
+        self.faulted_mask
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub const fn suspended_mask(&self) -> u64 {
+        self.suspended_mask
+    }
+
+    #[inline(always)]
+    #[must_use]
     pub const fn live_count(&self) -> usize {
         self.occupied_mask.count_ones() as usize
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub const fn stats(&self) -> DevMgrStats {
+        DevMgrStats {
+            total_discovered: self.occupied_mask.count_ones() as usize,
+            online: self.online_mask.count_ones() as usize,
+            quarantined: self.faulted_mask.count_ones() as usize,
+            suspended: self.suspended_mask.count_ones() as usize,
+        }
+    }
+
+    #[must_use]
+    pub fn power_state(&self, device_uid: u32) -> Option<DevicePowerState> {
+        let idx = self.find_slot(device_uid)?;
+        Some(self.power_states[idx])
     }
 
     pub fn set_policy_epoch(&mut self, epoch: u64) -> Result<(), KernelErrorCode> {
@@ -138,26 +157,58 @@ impl<const N: usize> DriverOrchestrator<N> {
         }
     }
 
-    fn transition_slot(
+    pub(crate) fn transition_slot(
         &mut self,
         slot: usize,
         next: DeviceLifecycleState,
     ) -> Result<(), KernelErrorCode> {
-        let _ = DEVICE_FSM.transition(self.slots[slot].state as u8, next as u8)?;
+        let _ = DEVICE_FSM.transition(self.states[slot] as u8, next as u8)?;
+        self.states[slot] = next;
         self.slots[slot].state = next;
+        let bit = 1u64 << slot;
+        if next == DeviceLifecycleState::Online {
+            self.online_mask |= bit;
+        } else {
+            self.online_mask &= !bit;
+            self.suspended_mask &= !bit;
+            self.power_states[slot] = DevicePowerState::D0Active;
+            self.slots[slot].power_state = DevicePowerState::D0Active;
+        }
+        if next == DeviceLifecycleState::Quarantined {
+            self.faulted_mask |= bit;
+        } else {
+            self.faulted_mask &= !bit;
+        }
         Ok(())
     }
 
     /// Register a newly probed hardware device in `Discovered` state (validates CRC32C).
     pub fn on_discovered(&mut self, desc: DeviceDescV2) -> Result<usize, KernelErrorCode> {
+        self.on_discovered_with_parent(desc, 0)
+    }
+
+    /// Register a newly probed hardware device attached under `parent_uid` (`0` = root bus).
+    pub fn on_discovered_with_parent(
+        &mut self,
+        desc: DeviceDescV2,
+        parent_uid: u32,
+    ) -> Result<usize, KernelErrorCode> {
         desc.validate()?;
-        self.on_discovered_verified(desc)
+        self.on_discovered_verified_with_parent(desc, parent_uid)
     }
 
     /// Single-pass CRC handoff used internally by `DevMgrLoop` after `DeviceProber` validated `desc`.
     pub(crate) fn on_discovered_verified(
         &mut self,
         desc: DeviceDescV2,
+    ) -> Result<usize, KernelErrorCode> {
+        self.on_discovered_verified_with_parent(desc, 0)
+    }
+
+    fn on_discovered_verified_with_parent(
+        &mut self,
+        desc: DeviceDescV2,
+        parent_uid: u32,
     ) -> Result<usize, KernelErrorCode> {
         if let Some(existing) = self.find_slot(desc.device_uid) {
             self.slots[existing].device = desc;
@@ -168,12 +219,22 @@ impl<const N: usize> DriverOrchestrator<N> {
             return Err(KernelErrorCode::QuotaExceeded);
         }
         let slot = free.trailing_zeros() as usize;
-        self.occupied_mask |= 1u64 << slot;
+        let bit = 1u64 << slot;
+        self.occupied_mask |= bit;
+        self.online_mask &= !bit;
+        self.faulted_mask &= !bit;
+        self.suspended_mask &= !bit;
         self.uids[slot] = desc.device_uid;
+        self.parent_uids[slot] = parent_uid;
+        self.class_ids[slot] = 0;
+        self.states[slot] = DeviceLifecycleState::Discovered;
+        self.power_states[slot] = DevicePowerState::D0Active;
         self.slots[slot] = DeviceSlotRecord {
             occupied: true,
+            parent_uid,
             device: desc,
             state: DeviceLifecycleState::Discovered,
+            power_state: DevicePowerState::D0Active,
             matched_rule: None,
             bind_plan: None,
             proc_handle: None,
@@ -210,6 +271,7 @@ impl<const N: usize> DriverOrchestrator<N> {
                 return Ok(DeviceLifecycleState::Discovered);
             };
             self.slots[slot].matched_rule = Some(matched.rule);
+            self.class_ids[slot] = matched.rule.class_id;
             self.transition_slot(slot, DeviceLifecycleState::Matched)?;
         }
 
@@ -274,7 +336,8 @@ impl<const N: usize> DriverOrchestrator<N> {
                 service_id: plan.service_id,
                 cspace_root_cap: 1,
                 vspace_id: u64::from(plan.domain_id),
-                page_table_root_phys: RING0_DRIVER_PT_BASE_PHYS + u64::from(dev.device_uid) * 4096,
+                page_table_root_phys: RING0_DRIVER_PT_BASE_PHYS
+                    + u64::from(dev.device_uid) * (RING0_PAGE_BYTES as u64),
                 affinity_mask: RING0_DEFAULT_DRIVER_AFFINITY,
                 asid: (plan.domain_id as u16).max(1),
                 home_cpu: 0,
@@ -332,79 +395,10 @@ impl<const N: usize> DriverOrchestrator<N> {
 
         Ok(self.slots[slot].state)
     }
-
-    /// Fault isolation path: tear down driver process via `ProcControlPort`, notify class manager,
-    /// and transition `Online|Degraded -> Quarantined`.
-    pub fn on_driver_fault<C: ProcControlPort>(
-        &mut self,
-        device_uid: u32,
-        fault_code: u16,
-        class_managers: &mut [&mut dyn DriverClassManagerPort],
-        proc_ctrl: &mut C,
-    ) -> Result<DeviceLifecycleState, KernelErrorCode> {
-        let slot = self
-            .find_slot(device_uid)
-            .ok_or(KernelErrorCode::ResourceNotFound)?;
-        if let Some(ph) = self.slots[slot].proc_handle.take() {
-            let _ = proc_ctrl.teardown_cascade(ph, -i32::from(fault_code));
-        }
-        if let Some(plan) = self.slots[slot].bind_plan
-            && let Some(idx) = find_class_mgr(class_managers, DriverClassId(plan.class_id))
-        {
-            let _ = class_managers[idx].on_fault_or_unplug(device_uid, fault_code);
-        }
-        self.slots[slot].fault_count = self.slots[slot].fault_count.saturating_add(1);
-        self.slots[slot].last_deny_or_fault = fault_code;
-        if self.slots[slot].state != DeviceLifecycleState::Quarantined {
-            self.transition_slot(slot, DeviceLifecycleState::Quarantined)?;
-        }
-        Ok(DeviceLifecycleState::Quarantined)
-    }
-
-    /// Re-arm a quarantined device for re-admission and rebind (`Quarantined -> Matched`).
-    pub fn request_rebind(
-        &mut self,
-        device_uid: u32,
-    ) -> Result<DeviceLifecycleState, KernelErrorCode> {
-        let slot = self
-            .find_slot(device_uid)
-            .ok_or(KernelErrorCode::ResourceNotFound)?;
-        if self.slots[slot].matched_rule.is_none() {
-            return Err(KernelErrorCode::InvalidRequest);
-        }
-        self.transition_slot(slot, DeviceLifecycleState::Matched)?;
-        Ok(DeviceLifecycleState::Matched)
-    }
-
-    /// Permanent hot-unplug removal (`* -> Detached`) with cascade teardown & class notification.
-    pub fn on_hot_unplug<C: ProcControlPort>(
-        &mut self,
-        device_uid: u32,
-        class_managers: &mut [&mut dyn DriverClassManagerPort],
-        proc_ctrl: &mut C,
-    ) -> Result<(), KernelErrorCode> {
-        let slot = self
-            .find_slot(device_uid)
-            .ok_or(KernelErrorCode::ResourceNotFound)?;
-        if let Some(ph) = self.slots[slot].proc_handle.take() {
-            let _ = proc_ctrl.teardown_cascade(ph, 0);
-        }
-        if let Some(plan) = self.slots[slot].bind_plan
-            && let Some(idx) = find_class_mgr(class_managers, DriverClassId(plan.class_id))
-        {
-            let _ = class_managers[idx]
-                .on_fault_or_unplug(device_uid, KernelErrorCode::ResourceNotFound.as_u16());
-        }
-        let _ = self.transition_slot(slot, DeviceLifecycleState::Detached);
-        self.occupied_mask &= !(1u64 << slot);
-        self.uids[slot] = 0;
-        self.slots[slot].occupied = false;
-        Ok(())
-    }
 }
 
 #[inline]
-fn find_class_mgr(
+pub(crate) fn find_class_mgr(
     class_managers: &[&mut dyn DriverClassManagerPort],
     class_id: DriverClassId,
 ) -> Option<usize> {

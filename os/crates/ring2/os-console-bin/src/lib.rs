@@ -22,9 +22,7 @@ use os_abi::native_bus::ApprovalAuthority;
 use os_abi::theme_abi::{ConsoleThemePreset, PAL_BG};
 use os_console::{ConsoleLoopEvent, FullscreenModernConsole};
 use os_svc_bus::SystemLiveSnapshot;
-use os_svc_compositor::{
-    CompositorPipeline, encode_pixel_rgb, rasterize_approval_card_overlay, rasterize_soa_grid_diff,
-};
+use os_svc_compositor::{CompositorEngine, TextSurfaceRasterizer, encode_pixel_v2};
 use os_user_rt::{
     ConsoleShmPortalView, sys_clock_read, sys_exit_console, sys_idl_query_live,
     sys_input_focus_bump, sys_surface_commit_rect, sys_wait_notify,
@@ -33,7 +31,7 @@ use os_user_rt::{
 #[must_use]
 pub fn telemetry_to_snapshot(
     t: ConsoleLiveTelemetryV2,
-    comp: &CompositorPipeline<8>,
+    comp: &CompositorEngine<8>,
 ) -> SystemLiveSnapshot {
     let cs = comp.snapshot_stats();
     SystemLiveSnapshot {
@@ -66,7 +64,7 @@ pub fn telemetry_to_snapshot(
 fn fill_backdrop_and_flush(
     portal: &mut ConsoleShmPortalView,
     console: &mut FullscreenModernConsole,
-    comp: &mut CompositorPipeline<8>,
+    comp: &mut CompositorEngine<8>,
     frame_seq: &mut u64,
 ) {
     let hdr = *portal.header();
@@ -75,7 +73,7 @@ fn fill_backdrop_and_flush(
     }
     let fb_w = hdr.fb_width as u16;
     let fb_h = hdr.fb_height as u16;
-    let bg_px = encode_pixel_rgb(console.theme.color(PAL_BG), hdr.pixel_format);
+    let bg_px = encode_pixel_v2(console.theme.color(PAL_BG), hdr.pixel_format);
     portal.with_surface_and_telemetry(|pixels, _| {
         pixels.fill(bg_px);
     });
@@ -104,7 +102,7 @@ fn fill_backdrop_and_flush(
 fn flush_dirty_grid(
     portal: &mut ConsoleShmPortalView,
     console: &mut FullscreenModernConsole,
-    comp: &mut CompositorPipeline<8>,
+    comp: &mut CompositorEngine<8>,
     frame_seq: &mut u64,
 ) {
     let hdr = *portal.header();
@@ -120,7 +118,7 @@ fn flush_dirty_grid(
             console
                 .grid
                 .raster_params(fb_w, fb_h, stride, hdr.pixel_format, console.theme);
-        rasterize_soa_grid_diff(&params, pixels, &mut raw_rects)
+        TextSurfaceRasterizer::rasterize_grid_diff(&params, pixels, &mut raw_rects)
     });
     console.grid.clear_dirty();
     if raw_n == 0 {
@@ -138,7 +136,7 @@ fn handle_loop_event(
     ev: ConsoleLoopEvent,
     portal: &mut ConsoleShmPortalView,
     console: &mut FullscreenModernConsole,
-    comp: &mut CompositorPipeline<8>,
+    comp: &mut CompositorEngine<8>,
     frame_seq: &mut u64,
 ) -> bool {
     match ev {
@@ -176,7 +174,7 @@ fn handle_loop_event(
             let _ = comp.scene_mut().upsert_layer(l2);
             if (hdr.boot_mode_flags & CONSOLE_PORTAL_FLAG_HAS_GOP) != 0 {
                 portal.with_surface_and_telemetry(|pixels, _| {
-                    let _ = rasterize_approval_card_overlay(
+                    let _ = TextSurfaceRasterizer::rasterize_approval_card(
                         pixels,
                         hdr.fb_stride_pixels as usize,
                         card,
@@ -240,7 +238,7 @@ pub fn run_user_console(portal_va: u64) -> ! {
     {
         sys_exit_console(RING0_USER_EXIT_PORTAL_ERR);
     }
-    let mut comp: CompositorPipeline<8> = CompositorPipeline::new();
+    let mut comp: CompositorEngine<8> = CompositorEngine::new();
     let l0 = SurfaceLayerDescV2 {
         magic: 0,
         abi_version: 0,

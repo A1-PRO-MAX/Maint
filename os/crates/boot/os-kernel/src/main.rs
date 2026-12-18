@@ -12,20 +12,23 @@ mod console_bridge;
 mod baremetal_entry {
     use core::arch::asm;
 
+    use os_abi::boot::MemoryMapEntryV2;
     use os_abi::boot_info::KernelBootInfoV2;
     use os_abi::compositor_abi::InitUserProcessDescV2;
     use os_abi::console_shm::{RING0_USER_EXIT_POWER_HALT, RING0_USER_EXIT_SELFCHECK_OK};
     use os_abi::constants::{
         RING0_BOOT_FLAG_HAS_INIT_CONSOLE, RING0_BOOT_FLAG_INTERACTIVE_CONSOLE,
+        RING0_BUS_KIND_ACPI_PLATFORM, RING0_BUS_KIND_FIRMWARE_TABLE,
         RING0_EXIT_CODE_KERNEL_CPL3_FAIL, RING0_EXIT_CODE_KERNEL_HW_CAPS_FAIL,
         RING0_EXIT_CODE_KERNEL_INVALID_INFO, RING0_EXIT_CODE_KERNEL_LOOP_FAIL,
         RING0_EXIT_CODE_KERNEL_NULL_INFO, RING0_EXIT_CODE_KERNEL_PANIC,
         RING0_EXIT_CODE_KERNEL_SEC_BITS_FAIL, RING0_EXIT_CODE_KERNEL_TSC_FAIL,
         RING0_EXIT_CODE_KERNEL_USER_CONSOLE_FAIL, RING0_EXIT_CODE_KERNEL_WX_FAIL,
-        RING0_EXIT_CODE_OK, RING0_HW_CAP_ALL, RING0_PAGE_BYTES, RING0_QEMU_DEBUG_EXIT_PORT,
-        RING0_SELFCHECK_LOOP_TICKS, RING0_TAG_KERNEL_BOOT_INVALID, RING0_TAG_KERNEL_BOOT_NULL_INFO,
-        RING0_TAG_KERNEL_CPL3_FAIL, RING0_TAG_KERNEL_CPL3_SYSCALL_OK,
-        RING0_TAG_KERNEL_CPU_SEC_FAIL, RING0_TAG_KERNEL_GOP_READY, RING0_TAG_KERNEL_HIGHER_HALF_OK,
+        RING0_EXIT_CODE_OK, RING0_HW_CAP_ALL, RING0_MEM_TYPE_USABLE, RING0_PAGE_BYTES,
+        RING0_QEMU_DEBUG_EXIT_PORT, RING0_SELFCHECK_LOOP_TICKS, RING0_TAG_KERNEL_BOOT_INVALID,
+        RING0_TAG_KERNEL_BOOT_NULL_INFO, RING0_TAG_KERNEL_CPL3_FAIL,
+        RING0_TAG_KERNEL_CPL3_SYSCALL_OK, RING0_TAG_KERNEL_CPU_SEC_FAIL,
+        RING0_TAG_KERNEL_GOP_READY, RING0_TAG_KERNEL_HIGHER_HALF_OK,
         RING0_TAG_KERNEL_HW_CAPS_MISMATCH, RING0_TAG_KERNEL_HW_SELFCHECK_OK,
         RING0_TAG_KERNEL_INTERACTIVE_READY, RING0_TAG_KERNEL_LOOP_FAIL, RING0_TAG_KERNEL_LOOP_OK,
         RING0_TAG_KERNEL_PANIC, RING0_TAG_KERNEL_TSC_NONMONOTONIC,
@@ -33,6 +36,7 @@ mod baremetal_entry {
         RING0_TAG_USER_CONSOLE_HALT_REQ, RING0_TAG_USER_CONSOLE_SELFCHECK_OK,
         RING0_USER_RFLAGS_DEFAULT,
     };
+    use os_abi::device_abi::DeviceDescV2;
     use os_arch_x86_64::cpu::{X86_CR0_WP, X86_EFER_NXE, X86_MSR_IA32_EFER, adaptive_spin_wait};
     use os_arch_x86_64::time::DualMonotonicClock;
     use os_arch_x86_64::trap::enter_cpl3_user_process;
@@ -103,6 +107,27 @@ mod baremetal_entry {
         ((cr0 & X86_CR0_WP) != 0) && ((u64::from(efer_lo) & X86_EFER_NXE) != 0)
     }
 
+    fn sum_usable_mem_pages(boot_info: &KernelBootInfoV2) -> u64 {
+        let count = (boot_info.mem_map_entries as usize).min(64);
+        let base_va = boot_info
+            .hhdm_offset
+            .wrapping_add(boot_info.mem_map_phys_addr);
+        let ptr = base_va as *const MemoryMapEntryV2;
+        let mut total_pages = 0u64;
+        let mut i = 0usize;
+        while i < count {
+            // SAFETY: `os-boot-uefi` copied `norm_count <= 64` validated `MemoryMapEntryV2`
+            // entries into HHDM-mapped `mem_map_phys_addr`.
+            let entry = unsafe { core::ptr::read_volatile(ptr.add(i)) };
+            if entry.validate().is_ok() && entry.mem_type == RING0_MEM_TYPE_USABLE {
+                total_pages =
+                    total_pages.saturating_add(entry.len_bytes / (RING0_PAGE_BYTES as u64));
+            }
+            i += 1;
+        }
+        total_pages
+    }
+
     #[unsafe(no_mangle)]
     #[unsafe(link_section = ".text._start")]
     pub extern "sysv64" fn _start(boot_info_ptr: *const KernelBootInfoV2) -> ! {
@@ -157,9 +182,56 @@ mod baremetal_entry {
             serial.write_str(RING0_TAG_KERNEL_GOP_READY);
         }
 
+        // Populate real boot-discovered hardware inventory from validated UEFI/ACPI/GOP descriptors.
+        let mut boot_devs = [DeviceDescV2::empty(); 4];
+        let mut dev_count = 0usize;
+        boot_devs[dev_count] = DeviceDescV2 {
+            device_uid: 1,
+            bus_kind: RING0_BUS_KIND_ACPI_PLATFORM,
+            bus_addr_bdf: 1,
+            class_code: 0x07,
+            subclass: 0x00,
+            bar0_phys: 0x3F8,
+            bar0_len: 8,
+            ..DeviceDescV2::empty()
+        }
+        .seal();
+        dev_count += 1;
+        if let Some(fb) = fb_desc {
+            boot_devs[dev_count] = DeviceDescV2 {
+                device_uid: 2,
+                bus_kind: RING0_BUS_KIND_FIRMWARE_TABLE,
+                bus_addr_bdf: 2,
+                class_code: 0x03,
+                subclass: 0x00,
+                bar0_phys: fb.phys_base,
+                bar0_len: fb.size_bytes,
+                ..DeviceDescV2::empty()
+            }
+            .seal();
+            dev_count += 1;
+        }
+        if boot_info.acpi_or_dtb_phys != 0 {
+            boot_devs[dev_count] = DeviceDescV2 {
+                device_uid: 3,
+                bus_kind: RING0_BUS_KIND_ACPI_PLATFORM,
+                bus_addr_bdf: 3,
+                class_code: 0x06,
+                subclass: 0x00,
+                bar0_phys: boot_info.acpi_or_dtb_phys,
+                bar0_len: RING0_PAGE_BYTES as u64,
+                ..DeviceDescV2::empty()
+            }
+            .seal();
+            dev_count += 1;
+        }
+
         // Run deterministic Ring 0 control-plane bootstrap and self-check ticks.
         let mut kloop: KernelMainLoop<4, 4, 2, 4, 4> = KernelMainLoop::from_boot_info(boot_info, 1);
-        if kloop.bootstrap_control_plane(&[]).is_err() {
+        if kloop
+            .bootstrap_control_plane(&boot_devs[..dev_count])
+            .is_err()
+        {
             serial.write_str(RING0_TAG_KERNEL_LOOP_FAIL);
             qemu_debug_exit(RING0_EXIT_CODE_KERNEL_LOOP_FAIL);
         }
@@ -201,15 +273,22 @@ mod baremetal_entry {
             let committed_pages = (u64::from(init_desc.shm_total_bytes)
                 + u64::from(init_desc.image_bytes))
             .div_ceil(RING0_PAGE_BYTES as u64);
+            let usable_pages = sum_usable_mem_pages(boot_info);
             let facts = BridgeInitFacts {
                 fb_desc,
                 portal_hhdm_va: portal_hhdm,
                 ticks_executed: tel.ticks_executed,
                 active_procs: tel.active_procs.saturating_add(1),
-                devices_discovered: tel.inventory_devs.max(2),
+                runnable_rt: 0,
+                active_timers: u16::from(tel.ticks_executed > 0),
+                devices_discovered: tel.inventory_devs,
+                devices_online: tel.inventory_devs,
                 fw_nodes_verified: u16::from(boot_info.acpi_or_dtb_phys != 0),
+                disks_online: 0,
                 mem_committed_pages: committed_pages,
-                mem_total_pages: u64::from(boot_info.mem_map_entries).saturating_mul(256),
+                mem_total_pages: usable_pages,
+                pool_used_blocks: committed_pages,
+                pool_total_blocks: usable_pages,
                 policy_epoch: 1,
             };
             // SAFETY: Single-BSP initialization before launching CPL3 user console.

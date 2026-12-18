@@ -2,6 +2,7 @@
 //! canonical TLV attribute validator, hop limits, and single zero-copy `FixedBuf` event ring.
 
 use os_abi::bitset_pool::valid_mask_u64;
+use os_abi::codec::wrap_ring_index;
 use os_abi::constants::{RING0_MAX_PLUMB_ATTR_BYTES, RING0_MAX_PLUMB_HOPS};
 use os_abi::error::KernelErrorCode;
 use os_abi::tlv::validate_args_tlv_v2;
@@ -110,15 +111,6 @@ impl<const R: usize, const E: usize> PlumberRouter<R, E> {
         }
     }
 
-    #[inline(always)]
-    const fn wrap_e(idx: usize) -> usize {
-        if E.is_power_of_two() {
-            idx & (E - 1)
-        } else {
-            idx % E
-        }
-    }
-
     #[inline]
     fn find_rule(&self, rule_id: u32) -> Option<PlumberRule> {
         let mut mask = self.rule_active_mask;
@@ -209,7 +201,7 @@ impl<const R: usize, const E: usize> PlumberRouter<R, E> {
             .next_event_id
             .checked_add(1)
             .ok_or(KernelErrorCode::ReceiptSeqOverflow)?;
-        let idx = Self::wrap_e(self.ref_head + self.ref_len);
+        let idx = wrap_ring_index::<E>(self.ref_head + self.ref_len);
         self.ref_events[idx] = PlumberRefEvent {
             event_id,
             rule_id,
@@ -231,7 +223,7 @@ impl<const R: usize, const E: usize> PlumberRouter<R, E> {
             return None;
         }
         let ev = self.ref_events[self.ref_head];
-        self.ref_head = Self::wrap_e(self.ref_head + 1);
+        self.ref_head = wrap_ring_index::<E>(self.ref_head + 1);
         self.ref_len -= 1;
         Some(ev)
     }
@@ -239,5 +231,22 @@ impl<const R: usize, const E: usize> PlumberRouter<R, E> {
     #[must_use]
     pub const fn pending(&self) -> usize {
         self.ref_len
+    }
+
+    /// Remove all plumber rules sourced from or destined to `domain_id` on service teardown.
+    pub fn remove_rules_by_domain(&mut self, domain_id: u32) -> usize {
+        let mut removed = 0usize;
+        let mut mask = self.rule_active_mask;
+        while mask != 0 {
+            let idx = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            let r = self.rules[idx];
+            if r.source_domain == domain_id || r.dest_domain == domain_id {
+                self.rule_active_mask &= !(1u64 << idx);
+                self.rule_ids[idx] = 0;
+                removed += 1;
+            }
+        }
+        removed
     }
 }

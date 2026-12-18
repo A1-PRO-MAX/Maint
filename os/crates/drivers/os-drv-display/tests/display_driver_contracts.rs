@@ -10,8 +10,8 @@ use os_abi::display_abi::{DirtyRectV2, DisplaySurfaceGrantV2};
 use os_abi::driver_loop::{DriverControlCmd, DriverDomainLoop, DriverLoopState, DriverTickBudget};
 use os_abi::error::KernelErrorCode;
 use os_drv_display::{
-    DirtyRectCoalescer, DisplayClassManager, DisplayDamageReq, DisplayLoopHost, ShadowSurface,
-    SurfaceBlitPort, default_display_match_rules,
+    DamageCoalescer, DisplayClassManager, DisplayDamageReq, DisplayLoopHost, ScanoutBlitPort,
+    ShadowFramebuffer, default_display_match_rules,
 };
 
 struct CountingBlitSink {
@@ -19,7 +19,7 @@ struct CountingBlitSink {
     pixels_seen: usize,
 }
 
-impl SurfaceBlitPort for CountingBlitSink {
+impl ScanoutBlitPort for CountingBlitSink {
     fn commit_dirty_rects(
         &mut self,
         _shadow: &[u32],
@@ -45,7 +45,7 @@ fn display_shadow_surface_dirty_coalescing_and_driver_loop_hold() -> Result<(), 
     let mgr: DisplayClassManager<4> = DisplayClassManager::new();
     assert_eq!(mgr.bound_count(), 0);
 
-    let mut coalescer: DirtyRectCoalescer<4> = DirtyRectCoalescer::new(160, 80);
+    let mut coalescer: DamageCoalescer<4> = DamageCoalescer::new(160, 80);
     coalescer.push(DirtyRectV2 {
         x: 10,
         y: 10,
@@ -70,7 +70,7 @@ fn display_shadow_surface_dirty_coalescing_and_driver_loop_hold() -> Result<(), 
     );
 
     let mut fb = vec![0u32; 160 * 64];
-    let mut surface = ShadowSurface::new(&mut fb, 160, 64, 160, RING0_PIXEL_FMT_BGRX8888)?;
+    let mut surface = ShadowFramebuffer::new(&mut fb, 160, 64, 160, RING0_PIXEL_FMT_BGRX8888)?;
     surface.fill_rect(
         DirtyRectV2 {
             x: 0,
@@ -80,8 +80,8 @@ fn display_shadow_surface_dirty_coalescing_and_driver_loop_hold() -> Result<(), 
         },
         RING0_COLOR_BG,
     );
-    let drawn = surface.draw_text_line(8, 8, "OS_READY", RING0_COLOR_FG, RING0_COLOR_BG);
-    assert_eq!(drawn, 8);
+    let sample_glyph = [0x3Cu8; 16];
+    surface.blit_mono_bitmap_8x16(8, 8, &sample_glyph, RING0_COLOR_FG, RING0_COLOR_BG);
     let mut sink = CountingBlitSink {
         rects_seen: 0,
         pixels_seen: 0,

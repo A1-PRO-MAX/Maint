@@ -1,45 +1,15 @@
-//! Bounded dirty-rectangle coalescer (`DirtyRectCoalescer`, `0` unsafe, `0` alloc).
+//! Bounded dirty-rectangle damage coalescer (`DamageCoalescer`, `0` unsafe, `0` alloc).
 //!
 //! Clips every submitted rect against `(screen_w, screen_h)`, merges overlapping/adjacent
-//! rectangles, and smoothly degrades to bounding-box union on saturation so every output
-//! rectangle is mechanically guaranteed in-bounds.
+//! rectangles via `os_abi::display_geom::DirtyRectV2`, and smoothly degrades to bounding-box
+//! union on saturation so every output rectangle is mechanically guaranteed in-bounds.
 
 use os_abi::constants::RING0_MAX_DIRTY_RECTS;
 use os_abi::display_abi::DirtyRectV2;
 
-#[inline]
-const fn rects_touch_or_overlap(a: DirtyRectV2, b: DirtyRectV2) -> bool {
-    a.x as u32 <= b.right()
-        && b.x as u32 <= a.right()
-        && a.y as u32 <= b.bottom()
-        && b.y as u32 <= a.bottom()
-}
-
-#[inline]
-const fn rect_union(a: DirtyRectV2, b: DirtyRectV2) -> DirtyRectV2 {
-    let x0 = if a.x < b.x { a.x } else { b.x };
-    let y0 = if a.y < b.y { a.y } else { b.y };
-    let r = if a.right() > b.right() {
-        a.right()
-    } else {
-        b.right()
-    };
-    let bot = if a.bottom() > b.bottom() {
-        a.bottom()
-    } else {
-        b.bottom()
-    };
-    DirtyRectV2 {
-        x: x0,
-        y: y0,
-        width: (r - x0 as u32) as u16,
-        height: (bot - y0 as u32) as u16,
-    }
-}
-
 /// Zero-heap dirty-rectangle damage coalescer bounded to `N <= RING0_MAX_DIRTY_RECTS`.
 #[derive(Debug, Clone, Copy)]
-pub struct DirtyRectCoalescer<const N: usize = RING0_MAX_DIRTY_RECTS> {
+pub struct DamageCoalescer<const N: usize = RING0_MAX_DIRTY_RECTS> {
     screen_w: u16,
     screen_h: u16,
     rects: [DirtyRectV2; N],
@@ -47,7 +17,7 @@ pub struct DirtyRectCoalescer<const N: usize = RING0_MAX_DIRTY_RECTS> {
     total_merged: u64,
 }
 
-impl<const N: usize> DirtyRectCoalescer<N> {
+impl<const N: usize> DamageCoalescer<N> {
     #[must_use]
     pub const fn new(screen_w: u16, screen_h: u16) -> Self {
         assert!(N > 0 && N <= RING0_MAX_DIRTY_RECTS);
@@ -96,8 +66,8 @@ impl<const N: usize> DirtyRectCoalescer<N> {
         }
         let mut i = 0usize;
         while i < self.len {
-            if rects_touch_or_overlap(self.rects[i], clipped) {
-                self.rects[i] = rect_union(self.rects[i], clipped);
+            if self.rects[i].touches_or_overlaps(clipped) {
+                self.rects[i] = self.rects[i].union(clipped);
                 self.total_merged = self.total_merged.saturating_add(1);
                 return;
             }
@@ -111,7 +81,7 @@ impl<const N: usize> DirtyRectCoalescer<N> {
             let mut bbox = clipped;
             let mut j = 0usize;
             while j < self.len {
-                bbox = rect_union(bbox, self.rects[j]);
+                bbox = bbox.union(self.rects[j]);
                 j += 1;
             }
             self.rects[0] = bbox;

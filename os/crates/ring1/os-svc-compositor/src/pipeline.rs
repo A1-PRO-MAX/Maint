@@ -1,19 +1,45 @@
-//! DOD compositor rasterization pipeline, Direct-Blit fastpath, Layer 2 T2 Approval overlay
-//! rasterizer, and `#![no_std]` zero-alloc `FocusFreeLeaseTable`.
+//! DOD compositor rasterization engine (`CompositorEngine`, `TextSurfaceRasterizer`),
+//! Direct-Blit fastpath, Layer 2 T2 Approval overlay rasterizer, and zero-alloc `FocusLeaseTable`.
 
 use os_abi::constants::{
     RING0_CONSOLE_APPROVAL_HINT, RING0_CONSOLE_APPROVAL_TITLE, RING0_GLYPH_HEIGHT_PX,
     RING0_GLYPH_WIDTH_PX,
 };
 use os_abi::display_abi::DirtyRectV2;
+use os_abi::display_geom::encode_pixel_v2;
 use os_abi::error::KernelErrorCode;
 use os_abi::theme_abi::{
     ConsoleThemeConfigV2, PAL_APPROVAL_BG, PAL_APPROVAL_BORDER, PAL_APPROVAL_TITLE, PAL_CURSOR,
     PAL_FG,
 };
 
-use crate::glyph_atlas::{encode_pixel_rgb, glyph_8x16};
-use crate::scene::CompositorScene;
+use crate::glyph_atlas::glyph_8x16;
+use crate::scene::LayerScene;
+
+/// Canonical Ring 1 text & trusted-approval surface rasterizer facade.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct TextSurfaceRasterizer;
+
+impl TextSurfaceRasterizer {
+    pub fn rasterize_grid_diff(
+        params: &RasterGridParams<'_>,
+        pixels: &mut [u32],
+        out_rects: &mut [DirtyRectV2],
+    ) -> (usize, u64) {
+        rasterize_soa_grid_diff(params, pixels, out_rects)
+    }
+
+    pub fn rasterize_approval_card(
+        pixels: &mut [u32],
+        fb_stride: usize,
+        card: DirtyRectV2,
+        pixel_format: u16,
+        theme: ConsoleThemeConfigV2,
+        summary_line: &str,
+    ) -> u64 {
+        rasterize_approval_card_overlay(pixels, fb_stride, card, pixel_format, theme, summary_line)
+    }
+}
 
 /// Live compositor pipeline metrics exported to `compositor.stats` (zero hardcoded numbers).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -100,13 +126,13 @@ pub fn rasterize_soa_grid_diff(
             let bg_rgb = params
                 .theme
                 .color(params.cells_bg.get(idx).copied().unwrap_or(0));
-            let fg = encode_pixel_rgb(fg_rgb, params.pixel_format);
-            let bg = encode_pixel_rgb(bg_rgb, params.pixel_format);
+            let fg = encode_pixel_v2(fg_rgb, params.pixel_format);
+            let bg = encode_pixel_v2(bg_rgb, params.pixel_format);
             let bits = glyph_8x16(cp);
             let draw_bar_cursor =
                 params.cursor_visible && vis_row == params.cursor_row && col == params.cursor_col;
             let bar_w = usize::from(params.theme.cursor_bar_width_px).clamp(1, 3);
-            let cur_px = encode_pixel_rgb(params.theme.color(PAL_CURSOR), params.pixel_format);
+            let cur_px = encode_pixel_v2(params.theme.color(PAL_CURSOR), params.pixel_format);
 
             for (r, &row_mask) in bits.iter().enumerate() {
                 let off = (py + r) * params.fb_stride + px;
@@ -152,10 +178,10 @@ pub fn rasterize_approval_card_overlay(
     if card.is_empty() {
         return 0;
     }
-    let bg = encode_pixel_rgb(theme.color(PAL_APPROVAL_BG), pixel_format);
-    let border = encode_pixel_rgb(theme.color(PAL_APPROVAL_BORDER), pixel_format);
-    let title_fg = encode_pixel_rgb(theme.color(PAL_APPROVAL_TITLE), pixel_format);
-    let body_fg = encode_pixel_rgb(theme.color(PAL_FG), pixel_format);
+    let bg = encode_pixel_v2(theme.color(PAL_APPROVAL_BG), pixel_format);
+    let border = encode_pixel_v2(theme.color(PAL_APPROVAL_BORDER), pixel_format);
+    let title_fg = encode_pixel_v2(theme.color(PAL_APPROVAL_TITLE), pixel_format);
+    let body_fg = encode_pixel_v2(theme.color(PAL_FG), pixel_format);
     let x0 = usize::from(card.x);
     let y0 = usize::from(card.y);
     let w = usize::from(card.width);
@@ -242,24 +268,24 @@ fn draw_ascii_clipped(
     }
 }
 
-/// Stateful DOD compositor pipeline managing direct-blit fastpath and multi-layer clipping.
+/// Stateful DOD compositor engine managing direct-blit fastpath and multi-layer clipping.
 #[derive(Debug, Clone)]
-pub struct CompositorPipeline<const LAYERS: usize = 8> {
-    scene: CompositorScene<LAYERS>,
+pub struct CompositorEngine<const LAYERS: usize = 8> {
+    scene: LayerScene<LAYERS>,
     stats: CompositorStatsSnapshot,
 }
 
-impl<const LAYERS: usize> Default for CompositorPipeline<LAYERS> {
+impl<const LAYERS: usize> Default for CompositorEngine<LAYERS> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<const LAYERS: usize> CompositorPipeline<LAYERS> {
+impl<const LAYERS: usize> CompositorEngine<LAYERS> {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            scene: CompositorScene::new(),
+            scene: LayerScene::new(),
             stats: CompositorStatsSnapshot {
                 frames_committed: 0,
                 direct_blit_hits: 0,
@@ -274,12 +300,12 @@ impl<const LAYERS: usize> CompositorPipeline<LAYERS> {
 
     #[inline]
     #[must_use]
-    pub const fn scene(&self) -> &CompositorScene<LAYERS> {
+    pub const fn scene(&self) -> &LayerScene<LAYERS> {
         &self.scene
     }
 
     #[inline]
-    pub fn scene_mut(&mut self) -> &mut CompositorScene<LAYERS> {
+    pub fn scene_mut(&mut self) -> &mut LayerScene<LAYERS> {
         &mut self.scene
     }
 
@@ -325,21 +351,21 @@ impl<const LAYERS: usize> CompositorPipeline<LAYERS> {
     }
 }
 
-/// Zero-alloc fixed-capacity focus-free background edit lease table (replaces `BTreeMap`).
+/// Zero-alloc fixed-capacity focus-free background edit lease table (`FocusLeaseTable`).
 #[derive(Debug, Clone)]
-pub struct FocusFreeLeaseTable<const N: usize = 16> {
+pub struct FocusLeaseTable<const N: usize = 16> {
     human_focused_window: Option<u32>,
     object_ids: [u64; N],
     agent_ids: [u32; N],
 }
 
-impl<const N: usize> Default for FocusFreeLeaseTable<N> {
+impl<const N: usize> Default for FocusLeaseTable<N> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<const N: usize> FocusFreeLeaseTable<N> {
+impl<const N: usize> FocusLeaseTable<N> {
     #[must_use]
     pub const fn new() -> Self {
         Self {

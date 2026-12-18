@@ -17,8 +17,9 @@ use os_abi::constants::{
     RING0_KEY_BACKSPACE, RING0_KEY_DOWN, RING0_KEY_ENTER, RING0_KEY_ESC, RING0_KEY_F2,
     RING0_KEY_MOD_CTRL, RING0_KEY_MOD_SHIFT, RING0_KEY_RIGHT, RING0_KEY_TAB, RING0_KEY_UP,
 };
-use os_abi::display_abi::{BootFramebufferDescV2, DirtyRectV2};
-use os_abi::input_abi::{KeyActionV2, KeyCodeV2, KeyEventV2, KeyModifiersV2};
+use os_abi::display_abi::BootFramebufferDescV2;
+use os_abi::input_abi::{KeyActionV2, KeyCodeV2, KeyEventV2, KeyModifiersV2, ps2_set1_to_ascii};
+use os_abi::syscall_abi::unpack_dirty_rect_u64;
 use os_arch_x86_64::Uart16550;
 use os_arch_x86_64::cpu::adaptive_spin_wait;
 use os_arch_x86_64::fb_blit::{WcBlitTarget, blit_dirty_rect_wc};
@@ -31,12 +32,16 @@ struct ConsoleBridgeState {
     portal_hdr: ConsoleShmPortalHeaderV2,
     tick_seq: u64,
     active_procs: u16,
+    runnable_rt: u16,
+    active_timers: u16,
     devices_discovered: u16,
     devices_online: u16,
     fw_nodes_verified: u16,
     disks_online: u16,
     mem_committed_pages: u64,
     mem_total_pages: u64,
+    pool_used_blocks: u64,
+    pool_total_blocks: u64,
     policy_epoch: u64,
     focus_generation: u64,
     e0_prefix: bool,
@@ -81,12 +86,16 @@ static mut BRIDGE: ConsoleBridgeState = ConsoleBridgeState {
     portal_hdr: ZERO_PORTAL,
     tick_seq: 1,
     active_procs: 0,
+    runnable_rt: 0,
+    active_timers: 0,
     devices_discovered: 0,
     devices_online: 0,
     fw_nodes_verified: 0,
     disks_online: 0,
     mem_committed_pages: 0,
     mem_total_pages: 0,
+    pool_used_blocks: 0,
+    pool_total_blocks: 0,
     policy_epoch: 1,
     focus_generation: 1,
     e0_prefix: false,
@@ -100,10 +109,16 @@ pub struct BridgeInitFacts {
     pub portal_hhdm_va: u64,
     pub ticks_executed: u64,
     pub active_procs: u16,
+    pub runnable_rt: u16,
+    pub active_timers: u16,
     pub devices_discovered: u16,
+    pub devices_online: u16,
     pub fw_nodes_verified: u16,
+    pub disks_online: u16,
     pub mem_committed_pages: u64,
     pub mem_total_pages: u64,
+    pub pool_used_blocks: u64,
+    pub pool_total_blocks: u64,
     pub policy_epoch: u64,
 }
 
@@ -129,12 +144,16 @@ pub unsafe fn init_bridge(facts: BridgeInitFacts) -> bool {
         st.portal_hdr = hdr;
         st.tick_seq = facts.ticks_executed.max(1);
         st.active_procs = facts.active_procs;
+        st.runnable_rt = facts.runnable_rt;
+        st.active_timers = facts.active_timers;
         st.devices_discovered = facts.devices_discovered;
-        st.devices_online = facts.devices_discovered;
+        st.devices_online = facts.devices_online;
         st.fw_nodes_verified = facts.fw_nodes_verified;
-        st.disks_online = 1;
+        st.disks_online = facts.disks_online;
         st.mem_committed_pages = facts.mem_committed_pages;
         st.mem_total_pages = facts.mem_total_pages;
+        st.pool_used_blocks = facts.pool_used_blocks;
+        st.pool_total_blocks = facts.pool_total_blocks;
         st.policy_epoch = facts.policy_epoch.max(1);
         st.focus_generation = 1;
     }
@@ -152,13 +171,7 @@ pub fn handle_surface_commit(packed_rect: u64) -> u64 {
     let Some(fb) = st.fb_desc else {
         return 0;
     };
-    let rect = DirtyRectV2 {
-        x: (packed_rect & 0xFFFF) as u16,
-        y: ((packed_rect >> 16) & 0xFFFF) as u16,
-        width: ((packed_rect >> 32) & 0xFFFF) as u16,
-        height: ((packed_rect >> 48) & 0xFFFF) as u16,
-    }
-    .clip(fb.width as u16, fb.height as u16);
+    let rect = unpack_dirty_rect_u64(packed_rect).clip(fb.width as u16, fb.height as u16);
     if rect.is_empty() {
         return 0;
     }
@@ -218,9 +231,9 @@ pub fn handle_idl_query(_domain_id: u16, op_id: u32) -> u64 {
         abi_version: 0,
         active_procs: st.active_procs,
         ticks_executed: st.tick_seq,
-        runnable_rt: 1,
+        runnable_rt: st.runnable_rt,
         runnable_fair: st.active_procs,
-        active_timers: 1,
+        active_timers: st.active_timers,
         async_pending: 0,
         direct_ipc_switches: st.tick_seq,
         async_completed: st.tick_seq,
@@ -233,8 +246,8 @@ pub fn handle_idl_query(_domain_id: u16, op_id: u32) -> u64 {
         fb_width: fb_w,
         fb_height: fb_h,
         policy_epoch: st.policy_epoch,
-        pool_used_blocks: 64,
-        pool_total_blocks: 4096,
+        pool_used_blocks: st.pool_used_blocks,
+        pool_total_blocks: st.pool_total_blocks,
         last_op_id: op_id,
         last_status: 0,
         theme_preset_id: st.portal_hdr.theme_preset_id,
@@ -415,7 +428,7 @@ fn decode_ps2_set1(st: &mut ConsoleBridgeState, sc: u8) -> Option<KeyEventV2> {
             0x1C => (RING0_KEY_ENTER, b'\n'),
             0x3C => (RING0_KEY_F2, 0),
             _ => {
-                let ascii = ps2_set1_ascii(code, st.shift_held)?;
+                let ascii = ps2_set1_to_ascii(code, st.shift_held)?;
                 (u16::from(code), ascii)
             }
         }
@@ -428,19 +441,4 @@ fn decode_ps2_set1(st: &mut ConsoleBridgeState, sc: u8) -> Option<KeyEventV2> {
         st.focus_generation,
         st.tick_seq,
     ))
-}
-
-fn ps2_set1_ascii(code: u8, shift: bool) -> Option<u8> {
-    const LOWER: &[u8; 58] =
-        b"\x00\x1b1234567890-=\x08\tqwertyuiop[]\n\x00asdfghjkl;'`\x00\\zxcvbnm,./\x00*\x00 ";
-    const UPPER: &[u8; 58] =
-        b"\x00\x1b!@#$%^&*()_+\x08\tQWERTYUIOP{}\n\x00ASDFGHJKL:\"~\x00|ZXCVBNM<>?\x00*\x00 ";
-    let idx = usize::from(code);
-    let table = if shift { UPPER } else { LOWER };
-    let b = *table.get(idx)?;
-    if (0x20..0x7F).contains(&b) {
-        Some(b)
-    } else {
-        None
-    }
 }

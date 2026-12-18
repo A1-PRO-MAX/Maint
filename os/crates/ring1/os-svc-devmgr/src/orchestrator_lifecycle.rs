@@ -1,0 +1,163 @@
+//! Fault isolation, rebind, power-state (`D0Active`/`D3Suspended`), and parent-child cascade
+//! hot-unplug lifecycle methods for [`DriverOrchestrator`].
+
+use os_abi::device_abi::{DeviceLifecycleState, DriverClassId, DriverClassManagerPort};
+use os_abi::error::KernelErrorCode;
+use os_abi::procmgr_abi::ProcControlPort;
+
+use crate::orchestrator::{DriverOrchestrator, find_class_mgr};
+use crate::orchestrator_types::DevicePowerState;
+
+impl<const N: usize> DriverOrchestrator<N> {
+    /// Fault isolation path: tear down driver process via `ProcControlPort`, notify class manager,
+    /// and transition `Online|Degraded -> Quarantined`.
+    pub fn on_driver_fault<C: ProcControlPort>(
+        &mut self,
+        device_uid: u32,
+        fault_code: u16,
+        class_managers: &mut [&mut dyn DriverClassManagerPort],
+        proc_ctrl: &mut C,
+    ) -> Result<DeviceLifecycleState, KernelErrorCode> {
+        let slot = self
+            .find_slot(device_uid)
+            .ok_or(KernelErrorCode::ResourceNotFound)?;
+        if let Some(ph) = self.slots[slot].proc_handle.take() {
+            let _ = proc_ctrl.teardown_cascade(ph, -i32::from(fault_code));
+        }
+        if let Some(plan) = self.slots[slot].bind_plan
+            && let Some(idx) = find_class_mgr(class_managers, DriverClassId(plan.class_id))
+        {
+            let _ = class_managers[idx].on_fault_or_unplug(device_uid, fault_code);
+        }
+        self.slots[slot].fault_count = self.slots[slot].fault_count.saturating_add(1);
+        self.slots[slot].last_deny_or_fault = fault_code;
+        if self.slots[slot].state != DeviceLifecycleState::Quarantined {
+            self.transition_slot(slot, DeviceLifecycleState::Quarantined)?;
+        }
+        Ok(DeviceLifecycleState::Quarantined)
+    }
+
+    /// Re-arm a quarantined device for re-admission and rebind (`Quarantined -> Matched`).
+    pub fn request_rebind(
+        &mut self,
+        device_uid: u32,
+    ) -> Result<DeviceLifecycleState, KernelErrorCode> {
+        let slot = self
+            .find_slot(device_uid)
+            .ok_or(KernelErrorCode::ResourceNotFound)?;
+        if self.slots[slot].matched_rule.is_none() {
+            return Err(KernelErrorCode::InvalidRequest);
+        }
+        self.transition_slot(slot, DeviceLifecycleState::Matched)?;
+        Ok(DeviceLifecycleState::Matched)
+    }
+
+    /// Transition an online device into low-power `D3Suspended` state.
+    pub fn suspend_device(&mut self, device_uid: u32) -> Result<DevicePowerState, KernelErrorCode> {
+        let slot = self
+            .find_slot(device_uid)
+            .ok_or(KernelErrorCode::ResourceNotFound)?;
+        if self.states[slot] != DeviceLifecycleState::Online {
+            return Err(KernelErrorCode::InvalidRequest);
+        }
+        self.power_states[slot] = DevicePowerState::D3Suspended;
+        self.slots[slot].power_state = DevicePowerState::D3Suspended;
+        self.suspended_mask |= 1u64 << slot;
+        Ok(DevicePowerState::D3Suspended)
+    }
+
+    /// Wake a suspended device back to `D0Active`.
+    pub fn resume_device(&mut self, device_uid: u32) -> Result<DevicePowerState, KernelErrorCode> {
+        let slot = self
+            .find_slot(device_uid)
+            .ok_or(KernelErrorCode::ResourceNotFound)?;
+        if self.states[slot] != DeviceLifecycleState::Online {
+            return Err(KernelErrorCode::InvalidRequest);
+        }
+        self.power_states[slot] = DevicePowerState::D0Active;
+        self.slots[slot].power_state = DevicePowerState::D0Active;
+        self.suspended_mask &= !(1u64 << slot);
+        Ok(DevicePowerState::D0Active)
+    }
+
+    /// Permanent hot-unplug removal (`* -> Detached`) with parent-child cascade teardown.
+    pub fn on_hot_unplug<C: ProcControlPort>(
+        &mut self,
+        device_uid: u32,
+        class_managers: &mut [&mut dyn DriverClassManagerPort],
+        proc_ctrl: &mut C,
+    ) -> Result<(), KernelErrorCode> {
+        let _ = self.on_hot_unplug_cascade(device_uid, class_managers, proc_ctrl)?;
+        Ok(())
+    }
+
+    /// Bounded zero-recursion parent-child cascade hot-unplug returning total detached devices.
+    pub fn on_hot_unplug_cascade<C: ProcControlPort>(
+        &mut self,
+        root_uid: u32,
+        class_managers: &mut [&mut dyn DriverClassManagerPort],
+        proc_ctrl: &mut C,
+    ) -> Result<usize, KernelErrorCode> {
+        if self.find_slot(root_uid).is_none() {
+            return Err(KernelErrorCode::ResourceNotFound);
+        }
+        let mut order = [0u32; N];
+        let mut head = 0usize;
+        let mut tail = 0usize;
+        order[tail] = root_uid;
+        tail += 1;
+        while head < tail {
+            let parent = order[head];
+            head += 1;
+            let mut scan = self.occupied_mask;
+            while scan != 0 {
+                let idx = scan.trailing_zeros() as usize;
+                scan &= scan - 1;
+                if self.parent_uids[idx] == parent && self.uids[idx] != parent && tail < N {
+                    let child = self.uids[idx];
+                    if !order[..tail].contains(&child) {
+                        order[tail] = child;
+                        tail += 1;
+                    }
+                }
+            }
+        }
+        let mut detached = 0usize;
+        while tail > 0 {
+            tail -= 1;
+            if let Some(slot) = self.find_slot(order[tail]) {
+                self.detach_single_slot(slot, class_managers, proc_ctrl);
+                detached += 1;
+            }
+        }
+        Ok(detached)
+    }
+
+    fn detach_single_slot<C: ProcControlPort>(
+        &mut self,
+        slot: usize,
+        class_managers: &mut [&mut dyn DriverClassManagerPort],
+        proc_ctrl: &mut C,
+    ) {
+        let uid = self.uids[slot];
+        if let Some(ph) = self.slots[slot].proc_handle.take() {
+            let _ = proc_ctrl.teardown_cascade(ph, 0);
+        }
+        if let Some(plan) = self.slots[slot].bind_plan
+            && let Some(idx) = find_class_mgr(class_managers, DriverClassId(plan.class_id))
+        {
+            let _ = class_managers[idx]
+                .on_fault_or_unplug(uid, KernelErrorCode::ResourceNotFound.as_u16());
+        }
+        let _ = self.transition_slot(slot, DeviceLifecycleState::Detached);
+        let bit = 1u64 << slot;
+        self.occupied_mask &= !bit;
+        self.online_mask &= !bit;
+        self.faulted_mask &= !bit;
+        self.suspended_mask &= !bit;
+        self.uids[slot] = 0;
+        self.parent_uids[slot] = 0;
+        self.class_ids[slot] = 0;
+        self.slots[slot].occupied = false;
+    }
+}

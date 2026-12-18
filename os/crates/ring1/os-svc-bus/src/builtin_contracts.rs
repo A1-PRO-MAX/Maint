@@ -7,29 +7,31 @@ use os_abi::constants::{
     RING0_CAP_RIGHT_CONFIGURE, RING0_CAP_RIGHT_INVOKE, RING0_CAP_RIGHT_READ, RING0_CAP_RIGHT_WRITE,
     RING0_DOMAIN_COMPOSITOR, RING0_DOMAIN_CONSOLE, RING0_DOMAIN_DEVMGR, RING0_DOMAIN_FIRMWARE,
     RING0_DOMAIN_GOV, RING0_DOMAIN_IDL_REGISTRY, RING0_DOMAIN_NS, RING0_DOMAIN_PROCMGR,
-    RING0_DOMAIN_STORAGE, RING0_IDL_CONTRACT_CANCELLABLE, RING0_IDL_CONTRACT_IDEMPOTENT,
-    RING0_IDL_CONTRACT_REQUIRES_APPROVAL, RING0_IDL_CONTRACT_REVERSIBLE,
-    RING0_IDL_CONTRACT_SUPPORTS_PREVIEW, RING0_IDL_EFFECT_DESTRUCTIVE,
-    RING0_IDL_EFFECT_MUTATE_PERSISTENT, RING0_IDL_EFFECT_PRIVILEGED_POLICY,
-    RING0_IDL_EFFECT_READ_ONLY, RING0_IDL_EFFECT_WRITE_EPHEMERAL, RING0_OP_COMPOSITOR_STATS,
-    RING0_OP_CONSOLE_CLEAR, RING0_OP_CONSOLE_HELP, RING0_OP_CONSOLE_POWER_HALT,
-    RING0_OP_CONSOLE_STATUS, RING0_OP_CONSOLE_THEME, RING0_OP_DEVMGR_PROBE, RING0_OP_DEVMGR_TREE,
+    RING0_DOMAIN_STORAGE, RING0_DOMAIN_USER_PROCMGR, RING0_IDL_CONTRACT_CANCELLABLE,
+    RING0_IDL_CONTRACT_IDEMPOTENT, RING0_IDL_CONTRACT_REQUIRES_APPROVAL,
+    RING0_IDL_CONTRACT_REVERSIBLE, RING0_IDL_CONTRACT_SUPPORTS_PREVIEW,
+    RING0_IDL_EFFECT_DESTRUCTIVE, RING0_IDL_EFFECT_MUTATE_PERSISTENT,
+    RING0_IDL_EFFECT_PRIVILEGED_POLICY, RING0_IDL_EFFECT_READ_ONLY,
+    RING0_IDL_EFFECT_WRITE_EPHEMERAL, RING0_OP_COMPOSITOR_STATS, RING0_OP_CONSOLE_CLEAR,
+    RING0_OP_CONSOLE_HELP, RING0_OP_CONSOLE_POWER_HALT, RING0_OP_CONSOLE_STATUS,
+    RING0_OP_CONSOLE_THEME, RING0_OP_DEVMGR_PROBE, RING0_OP_DEVMGR_TREE,
     RING0_OP_FW_TELEMETRY_READ, RING0_OP_GOV_INSPECT, RING0_OP_IDL_SCHEMA_INSPECT,
     RING0_OP_IDL_SCHEMA_LIST, RING0_OP_NS_STAT, RING0_OP_PROCMGR_INSPECT,
     RING0_OP_PROCMGR_MEM_STATS, RING0_OP_PROCMGR_SCHED_STATS, RING0_OP_STORAGE_CACHE_PLAN,
     RING0_OP_STORAGE_DISK_FORMAT, RING0_OP_STORAGE_DISK_LIST, RING0_OP_STORAGE_GROWTH_QUERY,
-    RING0_OP_STORAGE_POOL_INSPECT, RING0_OP_STORAGE_SNAPSHOT, RING0_TIER_T0_READ_ONLY,
-    RING0_TIER_T1_REVERSIBLE, RING0_TIER_T2_ELEVATED,
+    RING0_OP_STORAGE_POOL_INSPECT, RING0_OP_STORAGE_SNAPSHOT, RING0_OP_USER_JOB_CANCEL,
+    RING0_OP_USER_JOBS_LIST, RING0_TIER_T0_READ_ONLY, RING0_TIER_T1_REVERSIBLE,
+    RING0_TIER_T2_ELEVATED,
 };
 use os_abi::native_bus::NativeOpKind;
 
 pub use crate::builtin_lookup::{
-    build_builtin_idl_contract_at, build_builtin_idl_contracts, lookup_builtin_hot,
-    lookup_builtin_param,
+    build_builtin_idl_contract_at, lookup_builtin_hot, lookup_builtin_param,
+    write_builtin_idl_contracts,
 };
 
-/// Total number of canonical built-in OS IDL operations (15 core + 7 whole-machine query/theme ops).
-pub const BUILTIN_IDL_COUNT: usize = 22;
+/// Total number of canonical built-in OS IDL operations (22 core + 2 Ring 2 user job ops).
+pub const BUILTIN_IDL_COUNT: usize = 24;
 
 /// Lightweight compile-time hot index entry (strictly lexicographically sorted by `name`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -158,6 +160,24 @@ pub const BUILTIN_CONTRACTS_HOT: [BuiltinContractHot; BUILTIN_IDL_COUNT] = [
         RING0_OP_IDL_SCHEMA_LIST,
         NativeOpKind::Discover,
     ),
+    BuiltinContractHot {
+        name: "job.cancel",
+        summary: "Cancel active Ring 2 user job or pipeline group in session",
+        domain_id: RING0_DOMAIN_USER_PROCMGR,
+        operation_id: RING0_OP_USER_JOB_CANCEL,
+        op_kind: NativeOpKind::Execute,
+        required_tier: RING0_TIER_T0_READ_ONLY,
+        effect_bits: RING0_IDL_EFFECT_WRITE_EPHEMERAL,
+        contract_flags: RING0_IDL_CONTRACT_IDEMPOTENT | RING0_IDL_CONTRACT_CANCELLABLE,
+        required_rights: RING0_CAP_RIGHT_INVOKE,
+    },
+    ro(
+        "jobs.list",
+        "Inspect active Ring 2 user session jobs and pipeline groups",
+        RING0_DOMAIN_USER_PROCMGR,
+        RING0_OP_USER_JOBS_LIST,
+        NativeOpKind::Read,
+    ),
     ro(
         "mem.stats",
         "Inspect Ring 0 private/shared memory commit and slab stats",
@@ -192,7 +212,7 @@ pub const BUILTIN_CONTRACTS_HOT: [BuiltinContractHot; BUILTIN_IDL_COUNT] = [
     ),
     ro(
         "sched.stats",
-        "Inspect Ring 0 ThreadSchedController and Ring 1 AsyncTaskScheduler",
+        "Inspect Ring 0 CpuCoreScheduler and Ring 1 AsyncTaskScheduler",
         RING0_DOMAIN_PROCMGR,
         RING0_OP_PROCMGR_SCHED_STATS,
         NativeOpKind::Read,

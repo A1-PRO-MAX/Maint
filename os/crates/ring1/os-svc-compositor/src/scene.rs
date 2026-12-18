@@ -34,21 +34,21 @@ const EMPTY_LAYER: SurfaceLayerDescV2 = SurfaceLayerDescV2 {
     crc32c: 0,
 };
 
-/// Fixed-capacity DOD Z-order surface scene (`1 <= LAYERS <= 8`, zero heap).
+/// Fixed-capacity DOD Z-order surface scene (`LayerScene`, `1 <= LAYERS <= 8`, zero heap).
 #[repr(C, align(64))]
 #[derive(Debug, Clone)]
-pub struct CompositorScene<const LAYERS: usize = 8> {
+pub struct LayerScene<const LAYERS: usize = 8> {
     occupied_mask: u8,
     layers: [SurfaceLayerDescV2; LAYERS],
 }
 
-impl<const LAYERS: usize> Default for CompositorScene<LAYERS> {
+impl<const LAYERS: usize> Default for LayerScene<LAYERS> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<const LAYERS: usize> CompositorScene<LAYERS> {
+impl<const LAYERS: usize> LayerScene<LAYERS> {
     #[must_use]
     pub const fn new() -> Self {
         assert!(LAYERS > 0 && LAYERS <= 8);
