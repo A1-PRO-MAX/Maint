@@ -50,6 +50,19 @@ pub struct DualCpl3Staged {
     pub console: Option<InitUserProcessDescV2>,
 }
 
+struct EspPagesGuard {
+    bs: *mut EfiBootServices,
+    phys: u64,
+    pages: usize,
+}
+
+impl Drop for EspPagesGuard {
+    fn drop(&mut self) {
+        // SAFETY: `bs` is valid before `ExitBootServices` and `(phys, pages)` is our temporary ESP read buffer.
+        unsafe { free_pages(self.bs, self.phys, self.pages) };
+    }
+}
+
 struct Cpl3ImageLayout {
     stack_base_va: u64,
     stack_top_va: u64,
@@ -236,6 +249,11 @@ pub unsafe fn stage_dual_cpl3_bundle<S: PageFrameSink>(
             console: None,
         });
     };
+    let _con_guard = EspPagesGuard {
+        bs,
+        phys: con_phys,
+        pages: console_max_pages,
+    };
     // SAFETY: `read_esp_file` populated `con_len` bytes at `con_phys`.
     let con_bytes = unsafe { core::slice::from_raw_parts(con_phys as *const u8, con_len) };
     let con_parsed = parse_and_validate_user_elf64(con_bytes)?;
@@ -243,6 +261,11 @@ pub unsafe fn stage_dual_cpl3_bundle<S: PageFrameSink>(
     let sysd_max_pages = KERN_RING1_SYSD_MAX_IMAGE_BYTES / ABI_PAGE_BYTES;
     // SAFETY: Optional measured Ring 1 system daemon binary read from ESP before ExitBootServices.
     let sysd_page_info = unsafe { read_esp_file(image_handle, bs, &SYSD_PATH, sysd_max_pages) };
+    let _sysd_guard = sysd_page_info.ok().map(|(s_phys, _)| EspPagesGuard {
+        bs,
+        phys: s_phys,
+        pages: sysd_max_pages,
+    });
     let sysd_loaded = match sysd_page_info {
         Ok((s_phys, s_len)) => {
             // SAFETY: `read_esp_file` populated `s_len` bytes at `s_phys`.
@@ -397,13 +420,6 @@ pub unsafe fn stage_dual_cpl3_bundle<S: PageFrameSink>(
     let console_desc = unsafe {
         build_isolated_cpl3_desc(bs, sink, &build_ctx, con_bytes, &con_parsed, &con_layout)?
     };
-    // SAFETY: Temporary ESP ELF read buffers are no longer needed after segment copy.
-    unsafe {
-        free_pages(bs, con_phys, console_max_pages);
-        if let Ok((s_phys, _)) = sysd_page_info {
-            free_pages(bs, s_phys, sysd_max_pages);
-        }
-    }
 
     Ok(DualCpl3Staged {
         sysd: sysd_desc,
