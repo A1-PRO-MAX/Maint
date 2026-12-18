@@ -6,12 +6,11 @@
 
 use crate::bus_payload::validate_args_tlv_v2;
 use crate::constants::{
-    RING0_CAP_RIGHT_ALL, RING0_MANIFEST_ALLOW_SUBPROCESSES, RING0_MANIFEST_DESTRUCTIVE,
-    RING0_MANIFEST_FLAG_ALL, RING0_MANIFEST_READ_ONLY, RING0_MAX_CANONICAL_ARGS_BYTES,
-    RING0_MAX_CAP_TRANSFER_SLOTS, RING0_NATIVE_INLINE_PAYLOAD_MAX, RING0_OBJ_KIND_MAX,
-    RING0_PRINCIPAL_AI_AGENT, RING0_PRINCIPAL_AUTOMATION, RING0_PRINCIPAL_HUMAN_CLI,
-    RING0_PRINCIPAL_KERNEL_SERVICE, RING0_PRINCIPAL_USER_APP, RING0_TIER_MAX,
-    RING0_TIER_T0_READ_ONLY,
+    ABI_MAX_CANONICAL_ARGS_BYTES, ABI_NATIVE_INLINE_PAYLOAD_MAX, KERN_CAP_RIGHT_ALL,
+    KERN_MAX_CAP_TRANSFER_SLOTS, KERN_OBJ_KIND_MAX, SVC_MANIFEST_ALLOW_SUBPROCESSES,
+    SVC_MANIFEST_DESTRUCTIVE, SVC_MANIFEST_FLAG_ALL, SVC_MANIFEST_READ_ONLY,
+    SVC_PRINCIPAL_AI_AGENT, SVC_PRINCIPAL_AUTOMATION, SVC_PRINCIPAL_HUMAN_CLI,
+    SVC_PRINCIPAL_KERNEL_SERVICE, SVC_PRINCIPAL_USER_APP, SVC_TIER_MAX, SVC_TIER_T0_READ_ONLY,
 };
 use crate::crypto::domain_hash;
 use crate::error::KernelErrorCode;
@@ -37,22 +36,22 @@ impl NativePrincipalRole {
     #[must_use]
     pub const fn policy_principal_kind(self) -> Option<u8> {
         match self {
-            Self::Human => Some(RING0_PRINCIPAL_HUMAN_CLI),
-            Self::UserApp => Some(RING0_PRINCIPAL_USER_APP),
-            Self::AiAgent => Some(RING0_PRINCIPAL_AI_AGENT),
-            Self::Automation => Some(RING0_PRINCIPAL_AUTOMATION),
-            Self::SystemService => Some(RING0_PRINCIPAL_KERNEL_SERVICE),
+            Self::Human => Some(SVC_PRINCIPAL_HUMAN_CLI),
+            Self::UserApp => Some(SVC_PRINCIPAL_USER_APP),
+            Self::AiAgent => Some(SVC_PRINCIPAL_AI_AGENT),
+            Self::Automation => Some(SVC_PRINCIPAL_AUTOMATION),
+            Self::SystemService => Some(SVC_PRINCIPAL_KERNEL_SERVICE),
         }
     }
 
     #[must_use]
     pub const fn from_policy_principal_kind(kind: u8) -> Option<Self> {
         match kind {
-            RING0_PRINCIPAL_HUMAN_CLI => Some(Self::Human),
-            RING0_PRINCIPAL_USER_APP => Some(Self::UserApp),
-            RING0_PRINCIPAL_AI_AGENT => Some(Self::AiAgent),
-            RING0_PRINCIPAL_AUTOMATION => Some(Self::Automation),
-            RING0_PRINCIPAL_KERNEL_SERVICE => Some(Self::SystemService),
+            SVC_PRINCIPAL_HUMAN_CLI => Some(Self::Human),
+            SVC_PRINCIPAL_USER_APP => Some(Self::UserApp),
+            SVC_PRINCIPAL_AI_AGENT => Some(Self::AiAgent),
+            SVC_PRINCIPAL_AUTOMATION => Some(Self::Automation),
+            SVC_PRINCIPAL_KERNEL_SERVICE => Some(Self::SystemService),
             _ => None,
         }
     }
@@ -188,10 +187,10 @@ impl NativeCapRef {
         if self.slot == 0 || self.generation == 0 {
             return Err(KernelErrorCode::InvalidField);
         }
-        if self.object_kind == 0 || self.object_kind > RING0_OBJ_KIND_MAX {
+        if self.object_kind == 0 || self.object_kind > KERN_OBJ_KIND_MAX {
             return Err(KernelErrorCode::InvalidObjectKind);
         }
-        if self.rights_mask == 0 || (self.rights_mask & !RING0_CAP_RIGHT_ALL) != 0 {
+        if self.rights_mask == 0 || (self.rights_mask & !KERN_CAP_RIGHT_ALL) != 0 {
             return Err(KernelErrorCode::InvalidRights);
         }
         Ok(())
@@ -212,15 +211,15 @@ pub struct NativeRequestV2 {
     pub approval_id: u64,
     pub target_uri: CanonicalUriV2,
     pub cap_count: u8,
-    pub caps: [NativeCapRef; RING0_MAX_CAP_TRANSFER_SLOTS as usize],
+    pub caps: [NativeCapRef; KERN_MAX_CAP_TRANSFER_SLOTS as usize],
     pub args_len: u16,
-    pub args_tlv: [u8; RING0_NATIVE_INLINE_PAYLOAD_MAX],
+    pub args_tlv: [u8; ABI_NATIVE_INLINE_PAYLOAD_MAX],
 }
 
 impl NativeRequestV2 {
     #[must_use]
     pub fn args_slice(&self) -> &[u8] {
-        let end = usize::from(self.args_len).min(RING0_NATIVE_INLINE_PAYLOAD_MAX);
+        let end = usize::from(self.args_len).min(ABI_NATIVE_INLINE_PAYLOAD_MAX);
         &self.args_tlv[..end]
     }
 
@@ -228,10 +227,10 @@ impl NativeRequestV2 {
         if self.domain_id == 0 || self.operation_id == 0 || self.request_id == 0 {
             return Err(KernelErrorCode::InvalidField);
         }
-        if u16::from(self.cap_count) > RING0_MAX_CAP_TRANSFER_SLOTS {
+        if u16::from(self.cap_count) > KERN_MAX_CAP_TRANSFER_SLOTS {
             return Err(KernelErrorCode::InvalidTransfer);
         }
-        if usize::from(self.args_len) > RING0_NATIVE_INLINE_PAYLOAD_MAX {
+        if usize::from(self.args_len) > ABI_NATIVE_INLINE_PAYLOAD_MAX {
             return Err(KernelErrorCode::InvalidLength);
         }
         if self.target_uri.is_empty() {
@@ -261,7 +260,7 @@ pub struct NativeReplyV2 {
     pub version_after: u64,
     pub delivery_confirmed: bool,
     pub body_len: u16,
-    pub body: [u8; RING0_NATIVE_INLINE_PAYLOAD_MAX],
+    pub body: [u8; ABI_NATIVE_INLINE_PAYLOAD_MAX],
 }
 
 impl NativeReplyV2 {
@@ -281,13 +280,13 @@ impl NativeReplyV2 {
             version_after: 0,
             delivery_confirmed: false,
             body_len: 0,
-            body: [0u8; RING0_NATIVE_INLINE_PAYLOAD_MAX],
+            body: [0u8; ABI_NATIVE_INLINE_PAYLOAD_MAX],
         }
     }
 
     #[must_use]
     pub fn body_slice(&self) -> &[u8] {
-        let end = usize::from(self.body_len).min(RING0_NATIVE_INLINE_PAYLOAD_MAX);
+        let end = usize::from(self.body_len).min(ABI_NATIVE_INLINE_PAYLOAD_MAX);
         &self.body[..end]
     }
 }
@@ -317,34 +316,34 @@ impl NativeOperationSpec {
         if usize::from(self.name_len) > self.name.len() {
             return Err(KernelErrorCode::InvalidLength);
         }
-        if self.required_tier > RING0_TIER_MAX {
+        if self.required_tier > SVC_TIER_MAX {
             return Err(KernelErrorCode::InvalidField);
         }
-        if (self.manifest_flags & !RING0_MANIFEST_FLAG_ALL) != 0 {
+        if (self.manifest_flags & !SVC_MANIFEST_FLAG_ALL) != 0 {
             return Err(KernelErrorCode::UnknownFlag);
         }
-        if (self.manifest_flags & RING0_MANIFEST_ALLOW_SUBPROCESSES) != 0 {
+        if (self.manifest_flags & SVC_MANIFEST_ALLOW_SUBPROCESSES) != 0 {
             return Err(KernelErrorCode::PermissionDenied);
         }
-        if (self.manifest_flags & RING0_MANIFEST_READ_ONLY) != 0
-            && (self.manifest_flags & RING0_MANIFEST_DESTRUCTIVE) != 0
+        if (self.manifest_flags & SVC_MANIFEST_READ_ONLY) != 0
+            && (self.manifest_flags & SVC_MANIFEST_DESTRUCTIVE) != 0
         {
             return Err(KernelErrorCode::InvalidField);
         }
-        if self.required_tier == RING0_TIER_T0_READ_ONLY
-            && (self.manifest_flags & RING0_MANIFEST_DESTRUCTIVE) != 0
+        if self.required_tier == SVC_TIER_T0_READ_ONLY
+            && (self.manifest_flags & SVC_MANIFEST_DESTRUCTIVE) != 0
         {
             return Err(KernelErrorCode::InvalidField);
         }
         if self.max_args_bytes == 0
-            || usize::from(self.max_args_bytes) > RING0_MAX_CANONICAL_ARGS_BYTES
+            || usize::from(self.max_args_bytes) > ABI_MAX_CANONICAL_ARGS_BYTES
         {
             return Err(KernelErrorCode::InvalidField);
         }
-        if (self.required_cap_rights & !RING0_CAP_RIGHT_ALL) != 0 {
+        if (self.required_cap_rights & !KERN_CAP_RIGHT_ALL) != 0 {
             return Err(KernelErrorCode::InvalidRights);
         }
-        if self.required_cap_kind > RING0_OBJ_KIND_MAX {
+        if self.required_cap_kind > KERN_OBJ_KIND_MAX {
             return Err(KernelErrorCode::InvalidObjectKind);
         }
         Ok(())
@@ -364,5 +363,5 @@ pub fn approval_action_sha256(domain_id: u16, operation_id: u32) -> [u8; 32] {
     let mut raw = [0u8; 6];
     raw[0..2].copy_from_slice(&domain_id.to_le_bytes());
     raw[2..6].copy_from_slice(&operation_id.to_le_bytes());
-    domain_hash(crate::constants::RING0_DOM_ACTION_V1, &raw)
+    domain_hash(crate::constants::ABI_DOM_ACTION_V1, &raw)
 }

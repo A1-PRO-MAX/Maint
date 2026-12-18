@@ -31,7 +31,9 @@ pub struct PerCpuArea {
     pub active_asid: u16,
     pub fpu_owner_dirty: u8,
     pub selftest_exit_flag: u8,
-    pub reserved: [u8; 4],
+    pub active_pid: u16,
+    pub active_realm: u8,
+    pub force_iret_switch: u8,
     pub active_pml4_phys: u64,
 }
 

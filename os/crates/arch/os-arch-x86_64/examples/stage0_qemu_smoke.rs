@@ -9,7 +9,7 @@
 #![cfg_attr(target_os = "uefi", no_main)]
 
 use os_abi::arch_port::{ArchPort, FrameId, PagePerms, VSpaceId};
-use os_abi::constants::{RING0_PAGE_PERM_EXEC, RING0_PAGE_PERM_READ, RING0_PAGE_PERM_WRITE};
+use os_abi::constants::{KERN_PAGE_PERM_EXEC, KERN_PAGE_PERM_READ, KERN_PAGE_PERM_WRITE};
 use os_abi::error::KernelErrorCode;
 use os_arch_x86_64::X86_64Arch;
 use os_arch_x86_64::arch::{TLB_SHOOTDOWN_IPI_VECTOR, encode_fixed_ipi_icr};
@@ -18,7 +18,7 @@ fn run_stage0_arch_checks() -> bool {
     let mut arch = X86_64Arch::new(0xFFFF_8000_0000_0000, 0x1000, None, None);
 
     // 1. W^X page mapping MUST fail closed before dereferencing page tables.
-    let wx = PagePerms(RING0_PAGE_PERM_READ | RING0_PAGE_PERM_WRITE | RING0_PAGE_PERM_EXEC);
+    let wx = PagePerms(KERN_PAGE_PERM_READ | KERN_PAGE_PERM_WRITE | KERN_PAGE_PERM_EXEC);
     if arch.map_frame(VSpaceId(1), 0x2000, FrameId(0x2000_0000), 12, wx)
         != Err(KernelErrorCode::PermissionDenied)
     {

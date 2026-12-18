@@ -12,8 +12,8 @@ use core::sync::atomic::{AtomicU64, Ordering};
 
 use os_abi::arch_port::ArchPort;
 use os_abi::batch_ipc::{
-    BatchCqeV2, BatchSqeV2, RING0_BATCH_SQE_FLAG_ALL, RING0_BATCH_SQE_FLAG_FIXED_BUF,
-    RING0_BATCH_SQE_FLAG_MUTATING, RING0_BATCH_SQE_FLAG_WRITE_BUF, RING0_MAX_BATCH_OPS,
+    BatchCqeV2, BatchSqeV2, KERN_BATCH_SQE_FLAG_ALL, KERN_BATCH_SQE_FLAG_FIXED_BUF,
+    KERN_BATCH_SQE_FLAG_MUTATING, KERN_BATCH_SQE_FLAG_WRITE_BUF, KERN_MAX_BATCH_OPS,
 };
 use os_abi::bitset_pool::valid_mask_u64;
 use os_abi::codec::pack_u64_pair;
@@ -127,7 +127,7 @@ impl<const MAX_LANES: usize> PreAuthLaneTable<MAX_LANES> {
             Option<u64>,
         ) -> Result<[u64; 2], KernelErrorCode>,
     ) -> Result<PreAuthBatchSummary, KernelErrorCode> {
-        if sqes.is_empty() || sqes.len() > RING0_MAX_BATCH_OPS || cqes_out.len() < sqes.len() {
+        if sqes.is_empty() || sqes.len() > KERN_MAX_BATCH_OPS || cqes_out.len() < sqes.len() {
             return Err(KernelErrorCode::InvalidLength);
         }
         let idx = usize::from(handle.lane_id);
@@ -180,7 +180,7 @@ impl<const MAX_LANES: usize> PreAuthLaneTable<MAX_LANES> {
         if lane_diff != 0 {
             return Err(KernelErrorCode::InvalidGeneration);
         }
-        let any_mut_batch = (flags_or & RING0_BATCH_SQE_FLAG_MUTATING) != 0;
+        let any_mut_batch = (flags_or & KERN_BATCH_SQE_FLAG_MUTATING) != 0;
         if any_mut_batch {
             if !allow_mut {
                 return Err(KernelErrorCode::PermissionDenied);
@@ -189,13 +189,13 @@ impl<const MAX_LANES: usize> PreAuthLaneTable<MAX_LANES> {
                 return Err(KernelErrorCode::ReceiptSeqOverflow);
             }
         }
-        let write_without_fb = (flags_or & RING0_BATCH_SQE_FLAG_WRITE_BUF) != 0
-            && (flags_and & RING0_BATCH_SQE_FLAG_FIXED_BUF) == 0;
+        let write_without_fb = (flags_or & KERN_BATCH_SQE_FLAG_WRITE_BUF) != 0
+            && (flags_and & KERN_BATCH_SQE_FLAG_FIXED_BUF) == 0;
         let all_valid = reserved_or == 0
-            && (flags_or & !RING0_BATCH_SQE_FLAG_ALL) == 0
+            && (flags_or & !KERN_BATCH_SQE_FLAG_ALL) == 0
             && zero_id_or == 0
             && !write_without_fb;
-        let all_mut_clean = (flags_and & RING0_BATCH_SQE_FLAG_MUTATING) != 0;
+        let all_mut_clean = (flags_and & KERN_BATCH_SQE_FLAG_MUTATING) != 0;
 
         let cqes_slice = &mut cqes_out[..sqes.len()];
 

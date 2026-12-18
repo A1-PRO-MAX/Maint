@@ -75,18 +75,18 @@ fn canonical_uri_rules_and_prefix_boundaries() {
 
 #[test]
 fn cap_rights_kind_whitelist_enforced() {
-    assert!(rights_mask_allowed_for_kind(RING0_OBJ_FRAME).is_some());
+    assert!(rights_mask_allowed_for_kind(KERN_OBJ_FRAME).is_some());
     assert!(rights_mask_allowed_for_kind(0).is_none());
     assert!(rights_mask_allowed_for_kind(99).is_none());
     let cap0 = CapSlotDescV2 {
-        magic: RING0_CAP_SLOT_MAGIC,
-        abi_version: RING0_ABI_VERSION,
-        cap_kind: RING0_OBJ_REPLY,
+        magic: ABI_CAP_SLOT_MAGIC,
+        abi_version: ABI_VERSION,
+        cap_kind: KERN_OBJ_REPLY,
         cap_id: 1,
         generation: 1,
         owner_domain_id: 1,
-        rights_mask: RING0_CAP_RIGHT_READ,
-        flags: RING0_CAP_FLAG_LIVE,
+        rights_mask: KERN_CAP_RIGHT_READ,
+        flags: KERN_CAP_FLAG_LIVE,
         reserved0: 0,
         parent_cap_id: 0,
         parent_generation: 0,
@@ -101,7 +101,7 @@ fn cap_rights_kind_whitelist_enforced() {
     };
     assert_eq!(cap0.validate(), Err(KernelErrorCode::InvalidRights));
     let mut cap = cap0;
-    cap.rights_mask = RING0_CAP_RIGHT_WRITE;
+    cap.rights_mask = KERN_CAP_RIGHT_WRITE;
     let cap = CapSlotDescV2::from_le_bytes(&cap.to_le_bytes());
     assert_eq!(cap.validate(), Ok(()));
     let mut cap_bad = cap;
@@ -126,12 +126,12 @@ fn entropy_health_prefix_match_and_budget_ctx_validation() {
     ));
 
     let bad = BudgetContextDescV2 {
-        magic: RING0_BUDGET_CTX_MAGIC,
-        abi_version: RING0_ABI_VERSION,
+        magic: ABI_BUDGET_CTX_MAGIC,
+        abi_version: ABI_VERSION,
         flags: 0,
         id: 1,
         generation: 1,
-        owner_domain_id: u32::from(RING0_DOMAIN_STORAGE),
+        owner_domain_id: u32::from(DOMAIN_STORAGE),
         parent_id: 0,
         parent_generation: 0,
         reserved0: 0,
@@ -158,8 +158,8 @@ fn entropy_health_prefix_match_and_budget_ctx_validation() {
 #[test]
 fn boot_and_dma_reject_weak_entropy_and_bad_bdf() {
     let attest0 = FirmwareAttestV2 {
-        magic: RING0_FW_ATTEST_MAGIC,
-        abi_version: RING0_ABI_VERSION,
+        magic: ABI_FW_ATTEST_MAGIC,
+        abi_version: ABI_VERSION,
         flags: 0,
         kernel_image_sha256: [1u8; 32],
         tpm2_pcr_root: [0u8; 32],
@@ -176,8 +176,8 @@ fn boot_and_dma_reject_weak_entropy_and_bad_bdf() {
     assert_eq!(ok_attest.validate(), Ok(()));
 
     let dma0 = DmaSgEntryV2 {
-        magic: RING0_DMA_SG_MAGIC,
-        abi_version: RING0_ABI_VERSION,
+        magic: ABI_DMA_SG_MAGIC,
+        abi_version: ABI_VERSION,
         flags: 0,
         iommu_domain_cap_id: 1,
         iommu_domain_cap_generation: 1,
@@ -187,7 +187,7 @@ fn boot_and_dma_reject_weak_entropy_and_bad_bdf() {
         byte_len: 4096,
         pcie_bdf: 0xFFFF,
         reserved0: 0,
-        perms: RING0_PAGE_PERM_READ,
+        perms: KERN_PAGE_PERM_READ,
         direction: 0,
         reserved1: [0; 2],
         reserved2: 0,
@@ -217,8 +217,8 @@ fn static_policy_rejects_zero_pty_off_and_tampering() {
     p.protected_uri_prefixes[0] = prot_prefix;
     p.ceiling_count = 1;
     p.ceilings[0] = PrincipalCeilingV2 {
-        kind: RING0_PRINCIPAL_AI_AGENT,
-        max_tier: RING0_TIER_T1_REVERSIBLE,
+        kind: SVC_PRINCIPAL_AI_AGENT,
+        max_tier: SVC_TIER_T1_REVERSIBLE,
         require_elicitation_for_t2: 1,
         allow_subprocesses: 0,
         max_targets: 1,
@@ -247,19 +247,19 @@ fn static_policy_rejects_zero_pty_off_and_tampering() {
 fn golden_little_endian_manifest_elicitation_and_native_bus_vectors() {
     // Independent golden verification of all 7 manifest flag bit positions on wire offset 8..10.
     let expected_bits: [(u16, u16); 7] = [
-        (RING0_MANIFEST_READ_ONLY, 0x0001),
-        (RING0_MANIFEST_DESTRUCTIVE, 0x0002),
-        (RING0_MANIFEST_REQUIRES_ELICITATION, 0x0004),
-        (RING0_MANIFEST_REQUIRES_GOV_ADMIN, 0x0008),
-        (RING0_MANIFEST_ALLOWS_EMPTY_TARGETS, 0x0010),
-        (RING0_MANIFEST_ALLOW_SUBPROCESSES, 0x0020),
-        (RING0_MANIFEST_PUBLIC_DISCOVERY, 0x0040),
+        (SVC_MANIFEST_READ_ONLY, 0x0001),
+        (SVC_MANIFEST_DESTRUCTIVE, 0x0002),
+        (SVC_MANIFEST_REQUIRES_ELICITATION, 0x0004),
+        (SVC_MANIFEST_REQUIRES_GOV_ADMIN, 0x0008),
+        (SVC_MANIFEST_ALLOWS_EMPTY_TARGETS, 0x0010),
+        (SVC_MANIFEST_ALLOW_SUBPROCESSES, 0x0020),
+        (SVC_MANIFEST_PUBLIC_DISCOVERY, 0x0040),
     ];
     for (flag, wire_u16) in expected_bits {
         let mut raw = [0u8; 64];
-        raw[0..4].copy_from_slice(&RING0_OP_VFS_READ.to_le_bytes());
-        raw[4..6].copy_from_slice(&RING0_DOMAIN_VFS.to_le_bytes());
-        raw[6] = RING0_TIER_T1_REVERSIBLE;
+        raw[0..4].copy_from_slice(&OP_VFS_READ.to_le_bytes());
+        raw[4..6].copy_from_slice(&DOMAIN_VFS.to_le_bytes());
+        raw[6] = SVC_TIER_T1_REVERSIBLE;
         raw[8..10].copy_from_slice(&wire_u16.to_le_bytes());
         raw[10..12].copy_from_slice(&256u16.to_le_bytes());
         raw[12] = 1;
@@ -275,7 +275,7 @@ fn golden_little_endian_manifest_elicitation_and_native_bus_vectors() {
     raw_elicit[0..8].copy_from_slice(&42u64.to_le_bytes());
     raw_elicit[8..16].copy_from_slice(&3u64.to_le_bytes());
     raw_elicit[16..24].copy_from_slice(&9001u64.to_le_bytes());
-    raw_elicit[24] = RING0_APPROVAL_DECISION_APPROVE;
+    raw_elicit[24] = SVC_APPROVAL_DECISION_APPROVE;
     raw_elicit[32..64].fill(0xA1);
     raw_elicit[64..96].fill(0xB2);
     raw_elicit[96..128].fill(0xC3);
@@ -289,7 +289,7 @@ fn golden_little_endian_manifest_elicitation_and_native_bus_vectors() {
         assert_eq!(p.approval_id, 42);
         assert_eq!(p.policy_epoch, 3);
         assert_eq!(p.session_badge, 9001);
-        assert_eq!(p.decision, RING0_APPROVAL_DECISION_APPROVE);
+        assert_eq!(p.decision, SVC_APPROVAL_DECISION_APPROVE);
         assert_eq!(p.to_le_bytes(), raw_elicit);
     }
     // Decision 2 must fail closed (only 0=Deny, 1=Approve accepted).
@@ -303,15 +303,15 @@ fn golden_little_endian_manifest_elicitation_and_native_bus_vectors() {
 
     // TLV reserved metadata lookup + ascending order validation.
     let mut tlv = [0u8; 64];
-    let tool_bytes = RING0_OP_STORAGE_WRITE_NEW_VERSION.to_le_bytes();
-    let mode_bytes = [RING0_OP_MODE_PREVIEW];
+    let tool_bytes = OP_STORAGE_WRITE_NEW_VERSION.to_le_bytes();
+    let mode_bytes = [SVC_OP_MODE_PREVIEW];
     let approval_bytes = 99u64.to_le_bytes();
     let encoded_len = encode_args_tlv_v2(
         &[
             (1, b"arg"),
-            (RING0_TLV_TAG_TOOL_ID, &tool_bytes),
-            (RING0_TLV_TAG_OP_MODE, &mode_bytes),
-            (RING0_TLV_TAG_APPROVAL_ID, &approval_bytes),
+            (ABI_TLV_TAG_TOOL_ID, &tool_bytes),
+            (ABI_TLV_TAG_OP_MODE, &mode_bytes),
+            (ABI_TLV_TAG_APPROVAL_ID, &approval_bytes),
         ],
         &mut tlv,
     );
@@ -319,14 +319,14 @@ fn golden_little_endian_manifest_elicitation_and_native_bus_vectors() {
     if let Ok(len) = encoded_len {
         let slice = &tlv[..len];
         assert_eq!(
-            read_tlv_u32(slice, RING0_TLV_TAG_TOOL_ID),
-            Ok(Some(RING0_OP_STORAGE_WRITE_NEW_VERSION))
+            read_tlv_u32(slice, ABI_TLV_TAG_TOOL_ID),
+            Ok(Some(OP_STORAGE_WRITE_NEW_VERSION))
         );
         assert_eq!(
-            read_tlv_u8(slice, RING0_TLV_TAG_OP_MODE),
-            Ok(Some(RING0_OP_MODE_PREVIEW))
+            read_tlv_u8(slice, ABI_TLV_TAG_OP_MODE),
+            Ok(Some(SVC_OP_MODE_PREVIEW))
         );
-        assert_eq!(read_tlv_u64(slice, RING0_TLV_TAG_APPROVAL_ID), Ok(Some(99)));
+        assert_eq!(read_tlv_u64(slice, ABI_TLV_TAG_APPROVAL_ID), Ok(Some(99)));
     }
 
     // Native OperationPhase honest mutation indicator & strict unambiguous principal mapping.
@@ -336,36 +336,36 @@ fn golden_little_endian_manifest_elicitation_and_native_bus_vectors() {
     assert_eq!(OperationPhase::Reserved.mutated_state(), None);
     assert_eq!(
         NativePrincipalRole::Human.policy_principal_kind(),
-        Some(RING0_PRINCIPAL_HUMAN_CLI)
+        Some(SVC_PRINCIPAL_HUMAN_CLI)
     );
     assert_eq!(
         NativePrincipalRole::AiAgent.policy_principal_kind(),
-        Some(RING0_PRINCIPAL_AI_AGENT)
+        Some(SVC_PRINCIPAL_AI_AGENT)
     );
     // UserApp & Automation carry dedicated distinct principal kinds (5, 6), NEVER silently
     // aliasing DAEMON_USER (2) or KERNEL_SERVICE (4), and still fail closed unless configured.
     assert_eq!(
         NativePrincipalRole::UserApp.policy_principal_kind(),
-        Some(RING0_PRINCIPAL_USER_APP)
+        Some(SVC_PRINCIPAL_USER_APP)
     );
     assert_eq!(
         NativePrincipalRole::Automation.policy_principal_kind(),
-        Some(RING0_PRINCIPAL_AUTOMATION)
+        Some(SVC_PRINCIPAL_AUTOMATION)
     );
-    assert_ne!(RING0_PRINCIPAL_USER_APP, RING0_PRINCIPAL_DAEMON_USER);
-    assert_ne!(RING0_PRINCIPAL_AUTOMATION, RING0_PRINCIPAL_KERNEL_SERVICE);
+    assert_ne!(SVC_PRINCIPAL_USER_APP, SVC_PRINCIPAL_DAEMON_USER);
+    assert_ne!(SVC_PRINCIPAL_AUTOMATION, SVC_PRINCIPAL_KERNEL_SERVICE);
 
     // Phase 1 ABI primitives: FastIpcCapCallV2, CallScopedLeaseV2, RescueFrameV2, single-pass SipHash-128.
     let fast = os_abi::FastIpcCapCallV2 {
-        magic: RING0_FAST_IPC_MAGIC,
-        abi_version: RING0_ABI_VERSION,
+        magic: ABI_FAST_IPC_MAGIC,
+        abi_version: ABI_VERSION,
         flags: 0,
         cap_slot: 1,
         cap_generation: 1,
-        required_rights: RING0_CAP_RIGHT_READ,
-        domain_id: RING0_DOMAIN_STORAGE,
-        object_kind: RING0_OBJ_DEVICE,
-        operation_id: RING0_OP_STORAGE_LIST,
+        required_rights: KERN_CAP_RIGHT_READ,
+        domain_id: DOMAIN_STORAGE,
+        object_kind: KERN_OBJ_DEVICE,
+        operation_id: OP_STORAGE_LIST,
         budget_charge_bytes: 0,
         request_id: 7,
         words: [1, 2, 3],
@@ -418,8 +418,8 @@ fn golden_little_endian_manifest_elicitation_and_native_bus_vectors() {
         assert_eq!(
             meta,
             Ok(os_abi::bus_payload::DispatchTlvMeta {
-                tool_id: Some(RING0_OP_STORAGE_WRITE_NEW_VERSION),
-                op_mode: Some(RING0_OP_MODE_PREVIEW),
+                tool_id: Some(OP_STORAGE_WRITE_NEW_VERSION),
+                op_mode: Some(SVC_OP_MODE_PREVIEW),
                 approval_id: Some(99),
             })
         );
@@ -441,7 +441,7 @@ fn trace6_and_7_boot_handoff_memmap_acpi_uefi_and_elf_wx_contracts() {
     let mut raw0 = MemoryMapEntryV2 {
         base_phys: 0,
         len_bytes: 0x10_0000,
-        mem_type: RING0_MEM_TYPE_USABLE,
+        mem_type: KERN_MEM_TYPE_USABLE,
         flags: 0,
         reserved0: 0,
         entry_crc32c: 0,
@@ -451,7 +451,7 @@ fn trace6_and_7_boot_handoff_memmap_acpi_uefi_and_elf_wx_contracts() {
     let mut raw1 = MemoryMapEntryV2 {
         base_phys: 0x20_0000,
         len_bytes: 0x10_0000,
-        mem_type: RING0_MEM_TYPE_USABLE,
+        mem_type: KERN_MEM_TYPE_USABLE,
         flags: 0,
         reserved0: 0,
         entry_crc32c: 0,
@@ -469,7 +469,7 @@ fn trace6_and_7_boot_handoff_memmap_acpi_uefi_and_elf_wx_contracts() {
     let mut overlap = MemoryMapEntryV2 {
         base_phys: 0x08_0000,
         len_bytes: 0x10_0000,
-        mem_type: RING0_MEM_TYPE_RESERVED,
+        mem_type: KERN_MEM_TYPE_RESERVED,
         flags: 0,
         reserved0: 0,
         entry_crc32c: 0,
@@ -483,10 +483,10 @@ fn trace6_and_7_boot_handoff_memmap_acpi_uefi_and_elf_wx_contracts() {
 
     // Boot info pointer coverage against normalized memory map.
     let mut boot = KernelBootInfoV2 {
-        magic: RING0_BOOT_MAGIC,
-        abi_version: RING0_ABI_VERSION,
-        arch_id: RING0_ARCH_X86_64,
-        page_shift: RING0_PAGE_SHIFT_4K,
+        magic: ABI_BOOT_MAGIC,
+        abi_version: ABI_VERSION,
+        arch_id: KERN_ARCH_X86_64,
+        page_shift: ABI_PAGE_SHIFT_4K,
         hw_caps_flags: 0,
         reserved0: 0,
         mem_map_entries: 2,
@@ -496,7 +496,7 @@ fn trace6_and_7_boot_handoff_memmap_acpi_uefi_and_elf_wx_contracts() {
         hhdm_offset: 0xFFFF_8000_0000_0000,
         acpi_or_dtb_phys: 0x8000,
         boot_epoch_secs: 1_000,
-        boot_flags: RING0_BOOT_FLAG_ZERO_PTY | RING0_BOOT_FLAG_STRICT_ABI,
+        boot_flags: KERN_BOOT_FLAG_ZERO_PTY | KERN_BOOT_FLAG_STRICT_ABI,
         firmware_attest_phys: 0x9000,
         hw_topology_phys: 0xA000,
         root_cnode_slot_count: 16,
@@ -754,8 +754,8 @@ fn bitset_pool_const_fsm_topology_thread_and_service_channel_contracts() {
     assert!(THREAD_FSM.can_transition(ThreadStateV2::Free as u8, ThreadStateV2::Ready as u8));
     assert!(!THREAD_FSM.can_transition(ThreadStateV2::Free as u8, ThreadStateV2::Running as u8));
     assert!(THREAD_FSM.is_terminal(ThreadStateV2::Retired as u8));
-    assert!(APPROVAL_FSM.is_terminal(RING0_APPROVAL_CONSUMED));
-    assert!(!APPROVAL_FSM.can_transition(RING0_APPROVAL_CONSUMED, RING0_APPROVAL_APPROVED));
+    assert!(APPROVAL_FSM.is_terminal(SVC_APPROVAL_CONSUMED));
+    assert!(!APPROVAL_FSM.can_transition(SVC_APPROVAL_CONSUMED, SVC_APPROVAL_APPROVED));
     assert!(SERVICE_FSM.can_transition(
         ServiceStateV2::Starting as u8,
         ServiceStateV2::Running as u8
@@ -797,12 +797,12 @@ fn bitset_pool_const_fsm_topology_thread_and_service_channel_contracts() {
     assert_eq!(topo.core_capacity_1024(4), 640);
 
     let hw = HwTopologyDescV2 {
-        magic: RING0_HW_TOPO_MAGIC,
-        abi_version: RING0_ABI_VERSION,
-        arch_id: RING0_ARCH_X86_64,
+        magic: ABI_HW_TOPO_MAGIC,
+        abi_version: ABI_VERSION,
+        arch_id: KERN_ARCH_X86_64,
         cpu_count: 16,
         p_core_count: 8,
-        hw_caps_flags: RING0_HW_CAP_IOMMU | RING0_HW_CAP_HYBRID,
+        hw_caps_flags: KERN_HW_CAP_IOMMU | KERN_HW_CAP_HYBRID,
         base_freq_khz: 3_200_000,
         total_ram_bytes: 16 << 30,
         iommu_count: 1,
@@ -844,11 +844,11 @@ fn bitset_pool_const_fsm_topology_thread_and_service_channel_contracts() {
     assert_eq!(ts.validate(), Ok(()));
 
     let sc = ServiceChannelDescV2 {
-        magic: RING0_SERVICE_CHANNEL_MAGIC,
-        abi_version: RING0_ABI_VERSION,
+        magic: ABI_SERVICE_CHANNEL_MAGIC,
+        abi_version: ABI_VERSION,
         flags: SERVICE_CHAN_FLAG_MUTATING | SERVICE_CHAN_FLAG_FIXED_BUF,
         service_id: 1,
-        domain_id: u32::from(RING0_DOMAIN_STORAGE),
+        domain_id: u32::from(DOMAIN_STORAGE),
         generation: 1,
         endpoint_gen: 1,
         preauth_lane_gen: 1,

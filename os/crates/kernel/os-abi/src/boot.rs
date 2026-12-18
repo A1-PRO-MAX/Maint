@@ -3,8 +3,8 @@
 
 use crate::codec::{crc32c_abi, read_u16_le, read_u32_le, read_u64_le, write_bytes};
 use crate::constants::{
-    RING0_MEM_TYPE_ACPI_RECLAIM, RING0_MEM_TYPE_FW_RESERVED, RING0_MEM_TYPE_KERNEL_IMAGE,
-    RING0_MEM_TYPE_MMIO, RING0_MEM_TYPE_RESERVED, RING0_MEM_TYPE_USABLE,
+    KERN_MEM_TYPE_ACPI_RECLAIM, KERN_MEM_TYPE_FW_RESERVED, KERN_MEM_TYPE_KERNEL_IMAGE,
+    KERN_MEM_TYPE_MMIO, KERN_MEM_TYPE_RESERVED, KERN_MEM_TYPE_USABLE,
 };
 use crate::error::KernelErrorCode;
 
@@ -64,12 +64,12 @@ impl MemoryMapEntryV2 {
         }
         if !matches!(
             self.mem_type,
-            RING0_MEM_TYPE_USABLE
-                | RING0_MEM_TYPE_RESERVED
-                | RING0_MEM_TYPE_ACPI_RECLAIM
-                | RING0_MEM_TYPE_KERNEL_IMAGE
-                | RING0_MEM_TYPE_MMIO
-                | RING0_MEM_TYPE_FW_RESERVED
+            KERN_MEM_TYPE_USABLE
+                | KERN_MEM_TYPE_RESERVED
+                | KERN_MEM_TYPE_ACPI_RECLAIM
+                | KERN_MEM_TYPE_KERNEL_IMAGE
+                | KERN_MEM_TYPE_MMIO
+                | KERN_MEM_TYPE_FW_RESERVED
         ) {
             return Err(KernelErrorCode::InvalidField);
         }

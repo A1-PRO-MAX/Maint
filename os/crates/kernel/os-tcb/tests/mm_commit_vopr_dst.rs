@@ -2,15 +2,15 @@
 //! Private / Committed / Shared memory accounting (`MemoryCommitController`).
 
 use os_abi::arch_port::PagePerms;
-use os_abi::constants::{RING0_PAGE_PERM_EXEC, RING0_PAGE_PERM_READ, RING0_PAGE_PERM_WRITE};
+use os_abi::constants::{KERN_PAGE_PERM_EXEC, KERN_PAGE_PERM_READ, KERN_PAGE_PERM_WRITE};
 use os_abi::error::KernelErrorCode;
 use os_tcb::mm::{CommitPolicy, MemoryClass, MemoryCommitController};
 
 #[test]
 fn two_phase_reserve_commit_cow_shared_and_reclaim_contracts() {
-    let rw = PagePerms(RING0_PAGE_PERM_READ | RING0_PAGE_PERM_WRITE);
-    let ro = PagePerms(RING0_PAGE_PERM_READ);
-    let rwx = PagePerms(RING0_PAGE_PERM_READ | RING0_PAGE_PERM_WRITE | RING0_PAGE_PERM_EXEC);
+    let rw = PagePerms(KERN_PAGE_PERM_READ | KERN_PAGE_PERM_WRITE);
+    let ro = PagePerms(KERN_PAGE_PERM_READ);
+    let rwx = PagePerms(KERN_PAGE_PERM_READ | KERN_PAGE_PERM_WRITE | KERN_PAGE_PERM_EXEC);
 
     // 1. StrictNoOvercommit: Phase 1 Reserve = 0 physical pages; W^X & overlap fail closed.
     let mut ctrl: MemoryCommitController<8, 32, 16> =
@@ -127,8 +127,8 @@ fn two_phase_reserve_commit_cow_shared_and_reclaim_contracts() {
 
 #[test]
 fn mm_commit_200_seed_vopr_dst_zero_overcommit_and_zero_leak() {
-    let rw = PagePerms(RING0_PAGE_PERM_READ | RING0_PAGE_PERM_WRITE);
-    let ro = PagePerms(RING0_PAGE_PERM_READ);
+    let rw = PagePerms(KERN_PAGE_PERM_READ | KERN_PAGE_PERM_WRITE);
+    let ro = PagePerms(KERN_PAGE_PERM_READ);
 
     for seed in 1u64..=200 {
         let policy = if seed % 2 == 0 {

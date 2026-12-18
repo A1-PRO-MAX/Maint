@@ -3,7 +3,7 @@
 
 use os_abi::bus_reply::BusReplyHeaderV2;
 use os_abi::codec::crc32c_abi;
-use os_abi::constants::{RING0_ABI_VERSION, RING0_BUS_REPLY_MAGIC, RING0_PRINCIPAL_AI_AGENT};
+use os_abi::constants::{ABI_BUS_REPLY_MAGIC, ABI_VERSION, SVC_PRINCIPAL_AI_AGENT};
 use os_abi::error::KernelErrorCode;
 use os_wire_proto::*;
 
@@ -323,7 +323,7 @@ fn policy_json_strict_conversion_rejects_unsafe_configs() {
     );
     let desc = expect_ok(static_policy_from_json(&good), "policy convert");
     assert_eq!(desc.deny_agent_subprocesses, 1);
-    assert_eq!(desc.ceilings[0].kind, RING0_PRINCIPAL_AI_AGENT);
+    assert_eq!(desc.ceilings[0].kind, SVC_PRINCIPAL_AI_AGENT);
     let roundtrip = expect_ok(static_policy_to_json(&desc), "policy to json");
     let reparsed = expect_ok(static_policy_from_json(&roundtrip), "policy reparsed");
     assert_eq!(desc.policy_sha256, reparsed.policy_sha256);
@@ -423,8 +423,8 @@ fn bus_frame_roundtrip_and_crc_tamper_detection() {
     // Construct a valid reply frame and verify decode + payload CRC tamper rejection.
     let payload = [9u8, 8, 7, 6];
     let mut rh = BusReplyHeaderV2 {
-        magic: RING0_BUS_REPLY_MAGIC,
-        abi_version: RING0_ABI_VERSION,
+        magic: ABI_BUS_REPLY_MAGIC,
+        abi_version: ABI_VERSION,
         status_code: 0,
         flags: 0,
         schema_id: 0,
@@ -462,7 +462,7 @@ fn bus_request_with_caps_crc_and_reply_correlation_and_512b_bounds() {
     use os_abi::Ring0ClientPort;
     use os_abi::bus_frame::BusFrameHeaderV2;
     use os_abi::bus_reply::CapTransferDescV2;
-    use os_abi::constants::{RING0_CAP_FLAG_LIVE, RING0_CAP_RIGHT_READ, RING0_OBJ_DEVICE};
+    use os_abi::constants::{KERN_CAP_FLAG_LIVE, KERN_CAP_RIGHT_READ, KERN_OBJ_DEVICE};
     use os_wire_proto::invoke_mcp_bus;
 
     // 1. encode_mcp_bus_request with non-empty caps MUST hash `payload || caps` so Ring 0 passes!
@@ -470,10 +470,10 @@ fn bus_request_with_caps_crc_and_reply_correlation_and_512b_bounds() {
         src_cspace_slot: 1,
         src_generation: 1,
         dst_cspace_slot: 1,
-        rights_mask: RING0_CAP_RIGHT_READ,
+        rights_mask: KERN_CAP_RIGHT_READ,
         badge: 42,
-        object_kind: RING0_OBJ_DEVICE,
-        flags: RING0_CAP_FLAG_LIVE,
+        object_kind: KERN_OBJ_DEVICE,
+        flags: KERN_CAP_FLAG_LIVE,
         transfer_crc32c: 0,
     };
     cap = CapTransferDescV2::from_le_bytes(&cap.to_le_bytes());
@@ -507,8 +507,8 @@ fn bus_request_with_caps_crc_and_reply_correlation_and_512b_bounds() {
             }
             let payload = vec![0x5Au8; self.reply_payload_len];
             let rh = BusReplyHeaderV2 {
-                magic: RING0_BUS_REPLY_MAGIC,
-                abi_version: RING0_ABI_VERSION,
+                magic: ABI_BUS_REPLY_MAGIC,
+                abi_version: ABI_VERSION,
                 status_code: 0,
                 flags: 0,
                 schema_id: 0,
@@ -534,8 +534,8 @@ fn bus_request_with_caps_crc_and_reply_correlation_and_512b_bounds() {
         }
     }
 
-    // 2. Reply buffers support full ABI payload upper bound (up to RING0_MAX_BUS_PAYLOAD_BYTES).
-    let max_payload = os_abi::constants::RING0_MAX_BUS_PAYLOAD_BYTES;
+    // 2. Reply buffers support full ABI payload upper bound (up to ABI_MAX_BUS_PAYLOAD_BYTES).
+    let max_payload = os_abi::constants::ABI_MAX_BUS_PAYLOAD_BYTES;
     let mut exact_max = ScriptedPort {
         reply_domain_id: 2,
         reply_request_id: 777,
@@ -547,7 +547,7 @@ fn bus_request_with_caps_crc_and_reply_correlation_and_512b_bounds() {
     );
     assert_eq!(ok.payload.len(), max_payload);
 
-    // 3. Exceeding RING0_MAX_BUS_PAYLOAD_BYTES fails closed with InvalidLength.
+    // 3. Exceeding ABI_MAX_BUS_PAYLOAD_BYTES fails closed with InvalidLength.
     let mut over_max = ScriptedPort {
         reply_domain_id: 2,
         reply_request_id: 777,

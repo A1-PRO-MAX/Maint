@@ -4,8 +4,8 @@
 //! zero CRC32C, and zero URI parsing on routine same-host capability invocations.
 
 use crate::constants::{
-    RING0_ABI_VERSION, RING0_CAP_RIGHT_ALL, RING0_FAST_IPC_FLAG_ALL, RING0_FAST_IPC_FLAG_MUTATING,
-    RING0_FAST_IPC_MAGIC, RING0_FAST_REPLY_MAGIC, RING0_OBJ_KIND_MAX,
+    ABI_FAST_IPC_MAGIC, ABI_FAST_REPLY_MAGIC, ABI_VERSION, KERN_CAP_RIGHT_ALL,
+    KERN_FAST_IPC_FLAG_ALL, KERN_FAST_IPC_FLAG_MUTATING, KERN_OBJ_KIND_MAX,
 };
 use crate::error::KernelErrorCode;
 
@@ -36,18 +36,18 @@ impl FastIpcCapCallV2 {
     #[inline]
     #[must_use]
     pub const fn is_mutating(&self) -> bool {
-        (self.flags & RING0_FAST_IPC_FLAG_MUTATING) != 0
+        (self.flags & KERN_FAST_IPC_FLAG_MUTATING) != 0
     }
 
     #[inline]
     pub const fn validate(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_FAST_IPC_MAGIC {
+        if self.magic != ABI_FAST_IPC_MAGIC {
             return Err(KernelErrorCode::InvalidMagic);
         }
-        if self.abi_version != RING0_ABI_VERSION {
+        if self.abi_version != ABI_VERSION {
             return Err(KernelErrorCode::UnsupportedVersion);
         }
-        if (self.flags & !RING0_FAST_IPC_FLAG_ALL) != 0 {
+        if (self.flags & !KERN_FAST_IPC_FLAG_ALL) != 0 {
             return Err(KernelErrorCode::UnknownFlag);
         }
         if self.cap_slot == 0
@@ -58,10 +58,10 @@ impl FastIpcCapCallV2 {
         {
             return Err(KernelErrorCode::InvalidField);
         }
-        if self.object_kind == 0 || self.object_kind > RING0_OBJ_KIND_MAX {
+        if self.object_kind == 0 || self.object_kind > KERN_OBJ_KIND_MAX {
             return Err(KernelErrorCode::InvalidObjectKind);
         }
-        if self.required_rights == 0 || (self.required_rights & !RING0_CAP_RIGHT_ALL) != 0 {
+        if self.required_rights == 0 || (self.required_rights & !KERN_CAP_RIGHT_ALL) != 0 {
             return Err(KernelErrorCode::InvalidRights);
         }
         Ok(())
@@ -91,8 +91,8 @@ impl FastIpcReplyV2 {
     #[must_use]
     pub const fn ok(request_id: u64, policy_epoch: u64, audit_seq: u64, words: [u64; 2]) -> Self {
         Self {
-            magic: RING0_FAST_REPLY_MAGIC,
-            abi_version: RING0_ABI_VERSION,
+            magic: ABI_FAST_REPLY_MAGIC,
+            abi_version: ABI_VERSION,
             status: KernelErrorCode::Ok as u16,
             request_id,
             policy_epoch,

@@ -8,8 +8,8 @@ use os_abi::boot::{BootRingTableV2, MemoryMapEntryV2};
 use os_abi::boot_handoff::normalize_memory_map;
 use os_abi::boot_info::{FirmwareAttestV2, KernelBootInfoV2};
 use os_abi::constants::{
-    RING0_ABI_VERSION, RING0_ARCH_X86_64, RING0_BOOT_FLAG_STRICT_ABI, RING0_BOOT_FLAG_ZERO_PTY,
-    RING0_BOOT_MAGIC, RING0_FW_ATTEST_MAGIC, RING0_PAGE_SHIFT_4K,
+    ABI_BOOT_MAGIC, ABI_FW_ATTEST_MAGIC, ABI_PAGE_SHIFT_4K, ABI_VERSION, KERN_ARCH_X86_64,
+    KERN_BOOT_FLAG_STRICT_ABI, KERN_BOOT_FLAG_ZERO_PTY,
 };
 use os_abi::crypto::{ct_eq, is_entropy_healthy, sha256};
 use os_abi::error::KernelErrorCode;
@@ -90,8 +90,8 @@ impl BootChainVerifier {
         let tpm2_pcr_root = sha256(&pcr_input);
 
         let attest = FirmwareAttestV2 {
-            magic: RING0_FW_ATTEST_MAGIC,
-            abi_version: RING0_ABI_VERSION,
+            magic: ABI_FW_ATTEST_MAGIC,
+            abi_version: ABI_VERSION,
             flags: 1,
             kernel_image_sha256: kernel_sha256,
             tpm2_pcr_root,
@@ -105,10 +105,10 @@ impl BootChainVerifier {
         attest.validate()?;
 
         let boot_info = KernelBootInfoV2 {
-            magic: RING0_BOOT_MAGIC,
-            abi_version: RING0_ABI_VERSION,
-            arch_id: RING0_ARCH_X86_64,
-            page_shift: RING0_PAGE_SHIFT_4K,
+            magic: ABI_BOOT_MAGIC,
+            abi_version: ABI_VERSION,
+            arch_id: KERN_ARCH_X86_64,
+            page_shift: ABI_PAGE_SHIFT_4K,
             hw_caps_flags: 0,
             reserved0: 0,
             mem_map_entries: normalized_memmap_count as u32,
@@ -118,7 +118,7 @@ impl BootChainVerifier {
             hhdm_offset: input.hhdm_offset,
             acpi_or_dtb_phys: input.acpi_or_dtb_phys,
             boot_epoch_secs: input.boot_epoch_secs,
-            boot_flags: RING0_BOOT_FLAG_ZERO_PTY | RING0_BOOT_FLAG_STRICT_ABI,
+            boot_flags: KERN_BOOT_FLAG_ZERO_PTY | KERN_BOOT_FLAG_STRICT_ABI,
             firmware_attest_phys: input.firmware_attest_phys,
             hw_topology_phys: input.hw_topology_phys,
             root_cnode_slot_count: 64,

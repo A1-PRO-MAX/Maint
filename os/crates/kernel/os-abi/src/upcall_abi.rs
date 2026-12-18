@@ -5,7 +5,7 @@
 //! IRQ, watchdog, memory pressure, cap revocation) into one CRC32C-sealed bounded channel.
 
 use crate::codec::{crc32c_abi, wrap_ring_index, write_bytes};
-use crate::constants::{RING0_ABI_VERSION, RING0_UPCALL_EVENT_MAGIC};
+use crate::constants::{ABI_UPCALL_EVENT_MAGIC, ABI_VERSION};
 use crate::error::KernelErrorCode;
 
 /// Canonical Ring 0 -> Ring 1 asynchronous upcall event kinds.
@@ -21,6 +21,7 @@ pub enum KernelUpcallKind {
     WatchdogAlert = 6,
     MemoryPressure = 7,
     CapRevoked = 8,
+    SecurityViolation = 9,
 }
 
 impl KernelUpcallKind {
@@ -36,6 +37,7 @@ impl KernelUpcallKind {
             6 => Some(Self::WatchdogAlert),
             7 => Some(Self::MemoryPressure),
             8 => Some(Self::CapRevoked),
+            9 => Some(Self::SecurityViolation),
             _ => None,
         }
     }
@@ -118,17 +120,17 @@ impl KernelUpcallEventV2 {
 
     #[must_use]
     pub fn seal(mut self) -> Self {
-        self.magic = RING0_UPCALL_EVENT_MAGIC;
-        self.abi_version = RING0_ABI_VERSION;
+        self.magic = ABI_UPCALL_EVENT_MAGIC;
+        self.abi_version = ABI_VERSION;
         self.crc32c = crc32c_abi(&self.encode_body());
         self
     }
 
     pub fn validate(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_UPCALL_EVENT_MAGIC {
+        if self.magic != ABI_UPCALL_EVENT_MAGIC {
             return Err(KernelErrorCode::InvalidMagic);
         }
-        if self.abi_version != RING0_ABI_VERSION {
+        if self.abi_version != ABI_VERSION {
             return Err(KernelErrorCode::UnsupportedVersion);
         }
         if KernelUpcallKind::from_u16(self.kind).is_none() || self.target_domain_id == 0 {

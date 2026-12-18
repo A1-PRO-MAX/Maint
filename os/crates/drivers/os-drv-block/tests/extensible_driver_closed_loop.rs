@@ -2,7 +2,7 @@
 //!
 //! Proves strict separation between Ring 1 control plane (`os-svc-devmgr`, `os-svc-governance`,
 //! `os-svc-procmgr`) and isolated Ring 1 CPL3 driver domains (`os-drv-block`, `os-drv-accel`,
-//! `os-drv-fw-platform`, plus an external custom `BusKind(0x8001)` / `DriverClassId(0x8001)`).
+//! `os-drv-platform`, plus an external custom `BusKind(0x8001)` / `DriverClassId(0x8001)`).
 
 use os_abi::accel_grant::TimelineFenceV2;
 use os_abi::arch_port::IommuDomainId;
@@ -23,8 +23,8 @@ use os_drv_block::{
     BlockClassManager, BlockDriverHost, DriverBlockIoReq, IsolatedBlockDomain,
     default_block_match_rules,
 };
-use os_drv_fw_platform::{
-    FirmwareClassManager, FirmwarePlatformHost, FirmwarePlatformOp, FirmwarePlatformReq,
+use os_drv_platform::{
+    FirmwarePlatformOp, FirmwarePlatformReq, PlatformClassManager, PlatformDriverHost,
     default_fw_platform_match_rules,
 };
 use os_svc_devmgr::{
@@ -174,8 +174,8 @@ fn cpl3_zero_heap_block_domain_rejects_unmapped_and_revoked_dma_windows() {
 
 #[test]
 fn full_four_domain_three_builtin_and_external_driver_loops_close_cleanly() {
-    let custom_bus = BusKind(RING0_BUS_KIND_EXT_BASE + 1);
-    let custom_class = DriverClassId(RING0_DRIVER_CLASS_EXT_BASE + 1);
+    let custom_bus = BusKind(BUS_KIND_EXT_BASE + 1);
+    let custom_class = DriverClassId(DRV_CLASS_EXT_BASE + 1);
 
     // 1. Register declarative rules for Block, Accel, FirmwarePlatform, and External Custom (0 hardcoding!).
     let mut rules = DriverMatchTable::<64>::new();
@@ -192,7 +192,7 @@ fn full_four_domain_three_builtin_and_external_driver_loops_close_cleanly() {
         rule_id: 9001,
         class_id: custom_class.0,
         bus_kind: custom_bus.0,
-        match_mask: RING0_MATCH_BUS | RING0_MATCH_COMPAT_HASH,
+        match_mask: SVC_MATCH_BUS | SVC_MATCH_COMPAT_HASH,
         compat_hash: 0xDEAD_BEEF_CAFE_0001,
         driver_image_hash_prefix: 0xC057_0001,
         priority: 80,
@@ -249,7 +249,7 @@ fn full_four_domain_three_builtin_and_external_driver_loops_close_cleanly() {
     // 3. Hardware & firmware descriptors across 4 buses (PCIe, VirtIO-MMIO, FirmwareTable, Custom).
     let nvme_dev = DeviceDescV2 {
         device_uid: 10,
-        bus_kind: RING0_BUS_KIND_PCIE_ECAM,
+        bus_kind: BUS_KIND_PCIE_ECAM,
         bus_addr_bdf: 0x0010,
         class_code: PCI_SPEC_CLASS_MASS_STORAGE,
         subclass: PCI_SPEC_SUBCLASS_NVME,
@@ -259,13 +259,13 @@ fn full_four_domain_three_builtin_and_external_driver_loops_close_cleanly() {
         bar0_len: 4096,
         irq_hint: 32,
         acs_group_id: 1,
-        flags: RING0_DEV_FLAG_ACS_ISOLATED | RING0_DEV_FLAG_IOMMU_PROTECTED,
+        flags: SVC_DEV_FLAG_ACS_ISOLATED | SVC_DEV_FLAG_IOMMU_PROTECTED,
         ..DeviceDescV2::empty()
     }
     .seal();
     let accel_dev = DeviceDescV2 {
         device_uid: 11,
-        bus_kind: RING0_BUS_KIND_PCIE_ECAM,
+        bus_kind: BUS_KIND_PCIE_ECAM,
         bus_addr_bdf: 0x0020,
         class_code: PCI_SPEC_CLASS_PROCESSING_ACCEL,
         bar_count: 1,
@@ -273,15 +273,15 @@ fn full_four_domain_three_builtin_and_external_driver_loops_close_cleanly() {
         bar0_len: 4096,
         irq_hint: 33,
         acs_group_id: 2,
-        flags: RING0_DEV_FLAG_ACS_ISOLATED | RING0_DEV_FLAG_IOMMU_PROTECTED,
+        flags: SVC_DEV_FLAG_ACS_ISOLATED | SVC_DEV_FLAG_IOMMU_PROTECTED,
         ..DeviceDescV2::empty()
     }
     .seal();
     let virtio_blk_dev = DeviceDescV2 {
         device_uid: 12,
-        bus_kind: RING0_BUS_KIND_VIRTIO_MMIO,
+        bus_kind: BUS_KIND_VIRTIO_MMIO,
         bus_addr_bdf: 0x0100,
-        compat_hash: RING0_COMPAT_VIRTIO_BLK,
+        compat_hash: SVC_COMPAT_VIRTIO_BLK,
         bar_count: 1,
         bar0_phys: 0xFED0_0000,
         bar0_len: 4096,
@@ -291,9 +291,9 @@ fn full_four_domain_three_builtin_and_external_driver_loops_close_cleanly() {
     .seal();
     let tpm_fw_node = FirmwareNodeDescV2 {
         node_uid: 14,
-        node_kind: RING0_FW_NODE_TPM2_TIS,
+        node_kind: SVC_FW_NODE_TPM2_TIS,
         acpi_sig: *ACPI_SIG_TPM2,
-        compat_hash: RING0_COMPAT_TPM2_TIS,
+        compat_hash: SVC_COMPAT_TPM2_TIS,
         reg_base_phys: 0xFED4_0000,
         reg_len: 0x5000,
         ..FirmwareNodeDescV2::empty()
@@ -323,7 +323,7 @@ fn full_four_domain_three_builtin_and_external_driver_loops_close_cleanly() {
 
     let mut block_mgr = BlockClassManager::<8>::new();
     let mut accel_mgr = AccelClassManager::<8>::new();
-    let mut fw_mgr = FirmwareClassManager::<8>::new();
+    let mut fw_mgr = PlatformClassManager::<8>::new();
     let mut ext_mgr = ExternalCustomClassManager {
         class_id: custom_class,
         bound: 0,
@@ -467,8 +467,8 @@ fn full_four_domain_three_builtin_and_external_driver_loops_close_cleanly() {
     assert_eq!(acc_loop.state(), DriverLoopState::Faulted);
     acc_host.push_control(DriverControlCmd::None);
 
-    // FirmwarePlatformHost: thermal alert + TPM2 quote proxy + fail-closed HotUnplug quarantine!
-    let mut fw_host = FirmwarePlatformHost::<16>::new(85_000, 64 * 1024);
+    // PlatformDriverHost: thermal alert + TPM2 quote proxy + fail-closed HotUnplug quarantine!
+    let mut fw_host = PlatformDriverHost::<16>::new(85_000, 64 * 1024);
     let mut fw_loop = DriverDomainLoop::new(1014, 1, DriverTickBudget::default());
     assert!(fw_loop.arm_and_start().is_ok());
     assert!(

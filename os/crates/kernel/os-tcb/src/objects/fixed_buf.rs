@@ -72,10 +72,10 @@ impl<const SLOTS: usize> FixedBufTable<SLOTS> {
         }
         let mut req_cap_rights = 0u32;
         if (desc.flags & FIXED_BUF_FLAG_READ) != 0 {
-            req_cap_rights |= os_abi::constants::RING0_CAP_RIGHT_READ;
+            req_cap_rights |= os_abi::constants::KERN_CAP_RIGHT_READ;
         }
         if (desc.flags & FIXED_BUF_FLAG_WRITE) != 0 {
-            req_cap_rights |= os_abi::constants::RING0_CAP_RIGHT_WRITE;
+            req_cap_rights |= os_abi::constants::KERN_CAP_RIGHT_WRITE;
         }
         if (cap.rights & req_cap_rights) != req_cap_rights {
             return Err(KernelErrorCode::InvalidRights);

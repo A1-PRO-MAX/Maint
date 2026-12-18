@@ -8,6 +8,8 @@ use crate::paging::is_user_canonical_vaddr;
 pub const CPL3_SELFTEST_OP_DONE: u64 = 0x7FFF_0001;
 /// Synthetic trap vector value recorded inside `TrapFrame::vector` for `SYSCALL` entries.
 pub const TRAP_VECTOR_SYSCALL: u64 = 0x80;
+/// Synthetic trap vector value forcing full `IRETQ` restore across Dual-CPL3 CR3 context switches.
+pub const TRAP_VECTOR_SYSCALL_SWITCH: u64 = 0x81;
 /// Forbidden high/privileged `RFLAGS` bits cleared/rejected on fast `SYSRETQ` (IOPL/NT/RF/VM/VIF/VIP).
 pub const USER_RFLAGS_FORBIDDEN_MASK: u64 = 0xFFFF_FFFF_FFC0_3000;
 
@@ -57,7 +59,8 @@ impl TrapFrame {
     #[inline]
     #[must_use]
     pub const fn can_fast_sysret(&self) -> bool {
-        is_safe_sysret_rip(self.rip)
+        self.vector == TRAP_VECTOR_SYSCALL
+            && is_safe_sysret_rip(self.rip)
             && self.rsp != 0
             && is_user_canonical_vaddr(self.rsp)
             && self.cs == (USER_CS_SEL as u64)

@@ -1,7 +1,7 @@
 //! Zero-heap strongly-typed structured result table (`IdlResultTableV2`) shared identically
 //! by the human interactive console, COM1 rescue terminal, and AI agent/SDK consumers.
 
-use crate::constants::{RING0_IDL_MAX_TABLE_COLS, RING0_IDL_MAX_TABLE_ROWS};
+use crate::constants::{IDL_MAX_TABLE_COLS, IDL_MAX_TABLE_ROWS};
 use crate::error::KernelErrorCode;
 use crate::idl::types::copy_fixed_ascii;
 
@@ -79,8 +79,8 @@ pub struct IdlResultTableV2 {
     pub col_count: u8,
     pub row_count: u8,
     pub truncated: bool,
-    pub columns: [IdlColumnDescV2; RING0_IDL_MAX_TABLE_COLS],
-    pub rows: [[IdlCellV2; RING0_IDL_MAX_TABLE_COLS]; RING0_IDL_MAX_TABLE_ROWS],
+    pub columns: [IdlColumnDescV2; IDL_MAX_TABLE_COLS],
+    pub rows: [[IdlCellV2; IDL_MAX_TABLE_COLS]; IDL_MAX_TABLE_ROWS],
 }
 
 impl IdlResultTableV2 {
@@ -93,8 +93,8 @@ impl IdlResultTableV2 {
             col_count: 0,
             row_count: 0,
             truncated: false,
-            columns: [const { IdlColumnDescV2::empty() }; RING0_IDL_MAX_TABLE_COLS],
-            rows: [[IdlCellV2::Empty; RING0_IDL_MAX_TABLE_COLS]; RING0_IDL_MAX_TABLE_ROWS],
+            columns: [const { IdlColumnDescV2::empty() }; IDL_MAX_TABLE_COLS],
+            rows: [[IdlCellV2::Empty; IDL_MAX_TABLE_COLS]; IDL_MAX_TABLE_ROWS],
         }
     }
 
@@ -106,7 +106,7 @@ impl IdlResultTableV2 {
 
     pub fn add_column(&mut self, col: IdlColumnDescV2) -> Result<usize, KernelErrorCode> {
         let idx = usize::from(self.col_count);
-        if idx >= RING0_IDL_MAX_TABLE_COLS {
+        if idx >= IDL_MAX_TABLE_COLS {
             return Err(KernelErrorCode::QuotaExceeded);
         }
         self.columns[idx] = col;
@@ -116,11 +116,11 @@ impl IdlResultTableV2 {
 
     pub fn push_row(&mut self, cells: &[IdlCellV2]) -> Result<(), KernelErrorCode> {
         let r = usize::from(self.row_count);
-        if r >= RING0_IDL_MAX_TABLE_ROWS {
+        if r >= IDL_MAX_TABLE_ROWS {
             self.truncated = true;
             return Err(KernelErrorCode::QuotaExceeded);
         }
-        let cols = usize::from(self.col_count).min(RING0_IDL_MAX_TABLE_COLS);
+        let cols = usize::from(self.col_count).min(IDL_MAX_TABLE_COLS);
         let n = cells.len().min(cols);
         let mut c = 0usize;
         while c < n {
@@ -133,7 +133,7 @@ impl IdlResultTableV2 {
 
     #[must_use]
     pub fn columns(&self) -> &[IdlColumnDescV2] {
-        &self.columns[..usize::from(self.col_count).min(RING0_IDL_MAX_TABLE_COLS)]
+        &self.columns[..usize::from(self.col_count).min(IDL_MAX_TABLE_COLS)]
     }
 
     #[must_use]
@@ -141,7 +141,7 @@ impl IdlResultTableV2 {
         if row >= usize::from(self.row_count) {
             return None;
         }
-        let cols = usize::from(self.col_count).min(RING0_IDL_MAX_TABLE_COLS);
+        let cols = usize::from(self.col_count).min(IDL_MAX_TABLE_COLS);
         Some(&self.rows[row][..cols])
     }
 }

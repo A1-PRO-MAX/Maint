@@ -1,7 +1,7 @@
 //! Standardized 6-stage Ring 1 Device Discovery & Driver Manager Loop (`DevMgrLoop`, `#![no_std]`,
 //! `#![forbid(unsafe_code)]`, zero heap, bounded per-tick discovery & lifecycle progression).
 
-use os_abi::constants::RING0_MAX_DEVMGR_PROBES;
+use os_abi::constants::SVC_MAX_DEVMGR_PROBES;
 use os_abi::device_abi::{
     BusEnumeratorPort, DeviceAdmissionPort, DeviceLifecycleState, DriverClassManagerPort,
 };
@@ -80,7 +80,7 @@ impl DevMgrLoop {
         }
 
         // M5 (rebind trigger from procmgr HalfOpen): transition Quarantined -> Matched.
-        for &uid in rebind_uids.iter().take(RING0_MAX_DEVMGR_PROBES) {
+        for &uid in rebind_uids.iter().take(SVC_MAX_DEVMGR_PROBES) {
             if orch.request_rebind(uid).is_ok() {
                 rep.rebinds_triggered += 1;
             }
@@ -88,7 +88,7 @@ impl DevMgrLoop {
 
         // M1..M4: Progress bounded slots along Discovered -> Matched -> Admitted -> Binding -> Online.
         let mut scan = orch.occupied_mask();
-        let mut budget = RING0_MAX_DEVMGR_PROBES;
+        let mut budget = SVC_MAX_DEVMGR_PROBES;
         while scan != 0 && budget > 0 {
             let slot = scan.trailing_zeros() as usize;
             scan &= scan - 1;

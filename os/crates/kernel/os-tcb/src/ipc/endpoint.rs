@@ -1,6 +1,6 @@
 //! Bounded kernel endpoint with kernel-stamped sender badges (never caller-supplied).
 
-use super::{RING0_IPC_MAX_CAPS, RING0_IPC_MAX_WORDS};
+use super::{KERN_IPC_MAX_CAPS, KERN_IPC_MAX_WORDS};
 use os_abi::error::KernelErrorCode;
 use os_abi::ipc::{EndpointDescV2, MsgTagV2};
 
@@ -8,9 +8,9 @@ use os_abi::ipc::{EndpointDescV2, MsgTagV2};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MessageV2 {
     pub tag: MsgTagV2,
-    pub words: [u64; RING0_IPC_MAX_WORDS],
-    pub cap_ids: [u32; RING0_IPC_MAX_CAPS],
-    pub cap_generations: [u32; RING0_IPC_MAX_CAPS],
+    pub words: [u64; KERN_IPC_MAX_WORDS],
+    pub cap_ids: [u32; KERN_IPC_MAX_CAPS],
+    pub cap_generations: [u32; KERN_IPC_MAX_CAPS],
     pub cap_count: u8,
     pub sender_badge: u64,
 }
@@ -19,9 +19,9 @@ impl Default for MessageV2 {
     fn default() -> Self {
         Self {
             tag: MsgTagV2(0),
-            words: [0; RING0_IPC_MAX_WORDS],
-            cap_ids: [0; RING0_IPC_MAX_CAPS],
-            cap_generations: [0; RING0_IPC_MAX_CAPS],
+            words: [0; KERN_IPC_MAX_WORDS],
+            cap_ids: [0; KERN_IPC_MAX_CAPS],
+            cap_generations: [0; KERN_IPC_MAX_CAPS],
             cap_count: 0,
             sender_badge: 0,
         }
@@ -49,9 +49,9 @@ impl<const CAP: usize> EndpointQueue<CAP> {
             slots: [const {
                 MessageV2 {
                     tag: MsgTagV2(0),
-                    words: [0; RING0_IPC_MAX_WORDS],
-                    cap_ids: [0; RING0_IPC_MAX_CAPS],
-                    cap_generations: [0; RING0_IPC_MAX_CAPS],
+                    words: [0; KERN_IPC_MAX_WORDS],
+                    cap_ids: [0; KERN_IPC_MAX_CAPS],
+                    cap_generations: [0; KERN_IPC_MAX_CAPS],
                     cap_count: 0,
                     sender_badge: 0,
                 }
@@ -151,8 +151,8 @@ impl<const CAP: usize> Endpoint<CAP> {
     pub fn send(&mut self, sender_badge: u64, mut msg: MessageV2) -> Result<(), KernelErrorCode> {
         msg.tag.validate()?;
         if usize::from(msg.tag.caps_count()) != usize::from(msg.cap_count)
-            || usize::from(msg.cap_count) > RING0_IPC_MAX_CAPS
-            || usize::from(msg.tag.msg_words()) > RING0_IPC_MAX_WORDS
+            || usize::from(msg.cap_count) > KERN_IPC_MAX_CAPS
+            || usize::from(msg.tag.msg_words()) > KERN_IPC_MAX_WORDS
         {
             return Err(KernelErrorCode::InvalidTransfer);
         }

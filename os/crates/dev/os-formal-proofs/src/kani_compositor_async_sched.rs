@@ -14,10 +14,10 @@ use os_abi::compositor_abi::{
     SURFACE_LAYER_FLAG_TRUSTED_OVERLAY, SurfaceLayerDescV2,
 };
 use os_abi::constants::{
-    RING0_CONSOLE_SHM_IDL_BUF_BYTES, RING0_CONSOLE_SHM_IDL_REP_OFF, RING0_CONSOLE_SHM_IDL_REQ_OFF,
-    RING0_CONSOLE_SHM_INPUT_RING_OFF, RING0_CONSOLE_SHM_INPUT_SLOTS, RING0_CONSOLE_SHM_SURFACE_OFF,
-    RING0_DOMAIN_CONSOLE, RING0_DOMAIN_GOV, RING0_PIXEL_FMT_BGRX8888, RING0_USER_CONSOLE_BASE_VA,
-    RING0_USER_CONSOLE_SHM_VA, RING0_USER_CONSOLE_STACK_GUARD_VA, RING0_USER_CONSOLE_STACK_TOP_VA,
+    DOMAIN_CONSOLE, DOMAIN_GOV, KERN_CONSOLE_SHM_IDL_BUF_BYTES, KERN_CONSOLE_SHM_IDL_REP_OFF,
+    KERN_CONSOLE_SHM_IDL_REQ_OFF, KERN_CONSOLE_SHM_INPUT_RING_OFF, KERN_CONSOLE_SHM_INPUT_SLOTS,
+    KERN_CONSOLE_SHM_SURFACE_OFF, KERN_USER_CONSOLE_BASE_VA, KERN_USER_CONSOLE_SHM_VA,
+    KERN_USER_CONSOLE_STACK_GUARD_VA, KERN_USER_CONSOLE_STACK_TOP_VA, UI_PIXEL_FMT_BGRX8888,
 };
 use os_abi::display_abi::DirtyRectV2;
 use os_abi::error::KernelErrorCode;
@@ -253,13 +253,13 @@ pub fn proof_compositor_layer2_rejects_unprivileged_and_clips_all_client_damage(
         z_layer: CompositorLayerKind::Layer2TrustedApproval as u8,
         visible: 1,
         surface_id: 2,
-        owner_domain_id: u32::from(RING0_DOMAIN_CONSOLE),
+        owner_domain_id: u32::from(DOMAIN_CONSOLE),
         clip_rect: occ,
-        shm_va_or_phys: RING0_USER_CONSOLE_SHM_VA,
+        shm_va_or_phys: KERN_USER_CONSOLE_SHM_VA,
         width: 1024,
         height: 768,
         stride_pixels: 1024,
-        pixel_format: RING0_PIXEL_FMT_BGRX8888,
+        pixel_format: UI_PIXEL_FMT_BGRX8888,
         flags: SURFACE_LAYER_FLAG_TRUSTED_OVERLAY,
         generation: 1,
         reserved0: 0,
@@ -272,7 +272,7 @@ pub fn proof_compositor_layer2_rejects_unprivileged_and_clips_all_client_damage(
     );
 
     let trusted = SurfaceLayerDescV2 {
-        owner_domain_id: u32::from(RING0_DOMAIN_GOV),
+        owner_domain_id: u32::from(DOMAIN_GOV),
         ..base
     }
     .seal();
@@ -315,30 +315,37 @@ pub fn proof_console_shm_portal_rejects_overlap_and_bad_crc() {
     let mut hdr = ConsoleShmPortalHeaderV2 {
         magic: 0,
         abi_version: 0,
-        pixel_format: RING0_PIXEL_FMT_BGRX8888,
+        pixel_format: UI_PIXEL_FMT_BGRX8888,
         fb_width: 640,
         fb_height: 480,
         fb_stride_pixels: 640,
         boot_mode_flags: CONSOLE_PORTAL_FLAG_INTERACTIVE | CONSOLE_PORTAL_FLAG_HAS_GOP,
-        input_ring_offset: RING0_CONSOLE_SHM_INPUT_RING_OFF,
-        input_ring_slots: RING0_CONSOLE_SHM_INPUT_SLOTS,
+        input_ring_offset: KERN_CONSOLE_SHM_INPUT_RING_OFF,
+        input_ring_slots: KERN_CONSOLE_SHM_INPUT_SLOTS,
         theme_preset_id: 0,
-        idl_req_offset: RING0_CONSOLE_SHM_IDL_REQ_OFF,
-        idl_rep_offset: RING0_CONSOLE_SHM_IDL_REP_OFF,
-        idl_buf_bytes: RING0_CONSOLE_SHM_IDL_BUF_BYTES,
-        surface_offset: RING0_CONSOLE_SHM_SURFACE_OFF,
+        idl_req_offset: KERN_CONSOLE_SHM_IDL_REQ_OFF,
+        idl_rep_offset: KERN_CONSOLE_SHM_IDL_REP_OFF,
+        idl_buf_bytes: KERN_CONSOLE_SHM_IDL_BUF_BYTES,
+        surface_offset: KERN_CONSOLE_SHM_SURFACE_OFF,
         surface_bytes: 640 * 480 * 4,
-        total_shm_bytes: RING0_CONSOLE_SHM_SURFACE_OFF + 640 * 480 * 4,
+        total_shm_bytes: KERN_CONSOLE_SHM_SURFACE_OFF + 640 * 480 * 4,
         surface_cap_slot: 1,
         surface_cap_gen: 1,
         input_cap_slot: 2,
         input_cap_gen: 1,
         idl_cap_slot: 3,
         idl_cap_gen: 1,
-        portal_user_va: RING0_USER_CONSOLE_SHM_VA,
+        portal_user_va: KERN_USER_CONSOLE_SHM_VA,
         portal_phys_base: 0x0100_0000,
         boot_tick: 1,
-        reserved0: [0; 5],
+        session_id: 1,
+        session_rights_mask: 0x1FFF,
+        session_entropy_lo: 1,
+        session_entropy_hi: 2,
+        principal_kind: 0,
+        session_max_tier: 2,
+        session_realm: 5,
+        reserved0: 0,
         crc32c: 0,
     }
     .seal();
@@ -360,23 +367,27 @@ pub fn proof_init_user_process_rejects_higher_half_and_zero_sha() {
         abi_version: 0,
         flags: INIT_USER_FLAG_INTERACTIVE,
         entry_vaddr: hi_va,
-        stack_top_vaddr: RING0_USER_CONSOLE_STACK_TOP_VA,
-        stack_guard_vaddr: RING0_USER_CONSOLE_STACK_GUARD_VA,
-        shm_portal_vaddr: RING0_USER_CONSOLE_SHM_VA,
+        stack_top_vaddr: KERN_USER_CONSOLE_STACK_TOP_VA,
+        stack_guard_vaddr: KERN_USER_CONSOLE_STACK_GUARD_VA,
+        shm_portal_vaddr: KERN_USER_CONSOLE_SHM_VA,
         shm_portal_phys: 0x0200_0000,
         shm_total_bytes: 2 * 1024 * 1024,
         image_bytes: 65_536,
-        domain_id: u32::from(RING0_DOMAIN_CONSOLE),
+        domain_id: u32::from(DOMAIN_CONSOLE),
         reserved0: 0,
         image_sha256: [0x5A; 32],
-        reserved1: [0; 7],
+        page_table_root_phys: 0,
+        asid: 2,
+        realm: 4,
+        pid: 2,
+        reserved1: [0; 4],
         crc32c: 0,
     }
     .seal();
     assert_eq!(desc.validate(), Err(KernelErrorCode::InvalidField));
 
     let zero_sha = InitUserProcessDescV2 {
-        entry_vaddr: RING0_USER_CONSOLE_BASE_VA,
+        entry_vaddr: KERN_USER_CONSOLE_BASE_VA,
         image_sha256: [0u8; 32],
         ..desc
     }

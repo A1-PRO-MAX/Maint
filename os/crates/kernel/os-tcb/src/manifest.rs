@@ -6,54 +6,54 @@
 use os_abi::bus_frame::OperationManifestV2;
 use os_abi::codec::{crc32c_const, is_all_zero};
 use os_abi::constants::{
-    RING0_CAP_RIGHT_CONFIGURE, RING0_CAP_RIGHT_DELETE, RING0_CAP_RIGHT_READ, RING0_CAP_RIGHT_WRITE,
-    RING0_MANIFEST_ALLOW_SUBPROCESSES, RING0_MANIFEST_DESTRUCTIVE, RING0_MANIFEST_FLAG_ALL,
-    RING0_MANIFEST_PUBLIC_DISCOVERY, RING0_MANIFEST_READ_ONLY, RING0_MANIFEST_REQUIRES_ELICITATION,
-    RING0_MANIFEST_REQUIRES_GOV_ADMIN, RING0_MAX_CANONICAL_ARGS_BYTES,
-    RING0_MAX_CAP_TRANSFER_SLOTS, RING0_TIER_MAX, RING0_TIER_T0_READ_ONLY, RING0_TIER_T2_ELEVATED,
+    ABI_MAX_CANONICAL_ARGS_BYTES, KERN_CAP_RIGHT_CONFIGURE, KERN_CAP_RIGHT_DELETE,
+    KERN_CAP_RIGHT_READ, KERN_CAP_RIGHT_WRITE, KERN_MAX_CAP_TRANSFER_SLOTS,
+    SVC_MANIFEST_ALLOW_SUBPROCESSES, SVC_MANIFEST_DESTRUCTIVE, SVC_MANIFEST_FLAG_ALL,
+    SVC_MANIFEST_PUBLIC_DISCOVERY, SVC_MANIFEST_READ_ONLY, SVC_MANIFEST_REQUIRES_ELICITATION,
+    SVC_MANIFEST_REQUIRES_GOV_ADMIN, SVC_TIER_MAX, SVC_TIER_T0_READ_ONLY, SVC_TIER_T2_ELEVATED,
 };
 use os_abi::error::KernelErrorCode;
 
 #[must_use]
 pub const fn manifest_is_read_only(manifest: &OperationManifestV2) -> bool {
-    (manifest.manifest_flags & RING0_MANIFEST_READ_ONLY) != 0
-        || manifest.required_tier == RING0_TIER_T0_READ_ONLY
+    (manifest.manifest_flags & SVC_MANIFEST_READ_ONLY) != 0
+        || manifest.required_tier == SVC_TIER_T0_READ_ONLY
 }
 
 #[must_use]
 pub const fn manifest_is_destructive(manifest: &OperationManifestV2) -> bool {
-    (manifest.manifest_flags & RING0_MANIFEST_DESTRUCTIVE) != 0
+    (manifest.manifest_flags & SVC_MANIFEST_DESTRUCTIVE) != 0
 }
 
 #[must_use]
 pub const fn manifest_requires_elicitation(manifest: &OperationManifestV2) -> bool {
-    (manifest.manifest_flags & RING0_MANIFEST_REQUIRES_ELICITATION) != 0
+    (manifest.manifest_flags & SVC_MANIFEST_REQUIRES_ELICITATION) != 0
 }
 
 #[must_use]
 pub const fn manifest_requires_gov_admin(manifest: &OperationManifestV2) -> bool {
-    (manifest.manifest_flags & RING0_MANIFEST_REQUIRES_GOV_ADMIN) != 0
+    (manifest.manifest_flags & SVC_MANIFEST_REQUIRES_GOV_ADMIN) != 0
 }
 
 #[must_use]
 pub const fn manifest_is_public_discovery(manifest: &OperationManifestV2) -> bool {
-    manifest.required_tier == RING0_TIER_T0_READ_ONLY
-        && (manifest.manifest_flags & RING0_MANIFEST_PUBLIC_DISCOVERY) != 0
+    manifest.required_tier == SVC_TIER_T0_READ_ONLY
+        && (manifest.manifest_flags & SVC_MANIFEST_PUBLIC_DISCOVERY) != 0
 }
 
 /// Authoritative minimum capability rights required by the operation manifest (caller masks
 /// can only narrow rights, never relax this minimum).
 #[must_use]
 pub const fn manifest_required_cap_rights(manifest: &OperationManifestV2) -> u32 {
-    if manifest.required_tier == RING0_TIER_T0_READ_ONLY {
-        return RING0_CAP_RIGHT_READ;
+    if manifest.required_tier == SVC_TIER_T0_READ_ONLY {
+        return KERN_CAP_RIGHT_READ;
     }
-    let mut rights = RING0_CAP_RIGHT_WRITE;
+    let mut rights = KERN_CAP_RIGHT_WRITE;
     if manifest_is_destructive(manifest) {
-        rights |= RING0_CAP_RIGHT_DELETE;
+        rights |= KERN_CAP_RIGHT_DELETE;
     }
-    if manifest.required_tier >= RING0_TIER_T2_ELEVATED || manifest_requires_gov_admin(manifest) {
-        rights |= RING0_CAP_RIGHT_CONFIGURE;
+    if manifest.required_tier >= SVC_TIER_T2_ELEVATED || manifest_requires_gov_admin(manifest) {
+        rights |= KERN_CAP_RIGHT_CONFIGURE;
     }
     rights
 }
@@ -71,27 +71,27 @@ impl<'a> ManifestTable<'a> {
         for (idx, manifest) in entries.iter().enumerate() {
             manifest.validate()?;
             // Zero-PTY / No-Shell hard invariant: subprocess execution is forbidden in Ring 0.
-            if (manifest.manifest_flags & RING0_MANIFEST_ALLOW_SUBPROCESSES) != 0 {
+            if (manifest.manifest_flags & SVC_MANIFEST_ALLOW_SUBPROCESSES) != 0 {
                 return Err(KernelErrorCode::PermissionDenied);
             }
             // Reject contradictory read-only / destructive / tier / admin flag combinations.
-            let is_ro_flag = (manifest.manifest_flags & RING0_MANIFEST_READ_ONLY) != 0;
-            let is_destr = (manifest.manifest_flags & RING0_MANIFEST_DESTRUCTIVE) != 0;
-            let is_gov_admin = (manifest.manifest_flags & RING0_MANIFEST_REQUIRES_GOV_ADMIN) != 0;
-            let is_elicit = (manifest.manifest_flags & RING0_MANIFEST_REQUIRES_ELICITATION) != 0;
-            let is_public = (manifest.manifest_flags & RING0_MANIFEST_PUBLIC_DISCOVERY) != 0;
+            let is_ro_flag = (manifest.manifest_flags & SVC_MANIFEST_READ_ONLY) != 0;
+            let is_destr = (manifest.manifest_flags & SVC_MANIFEST_DESTRUCTIVE) != 0;
+            let is_gov_admin = (manifest.manifest_flags & SVC_MANIFEST_REQUIRES_GOV_ADMIN) != 0;
+            let is_elicit = (manifest.manifest_flags & SVC_MANIFEST_REQUIRES_ELICITATION) != 0;
+            let is_public = (manifest.manifest_flags & SVC_MANIFEST_PUBLIC_DISCOVERY) != 0;
             if is_public
-                && (manifest.required_tier != RING0_TIER_T0_READ_ONLY || is_destr || is_gov_admin)
+                && (manifest.required_tier != SVC_TIER_T0_READ_ONLY || is_destr || is_gov_admin)
             {
                 return Err(KernelErrorCode::InvalidField);
             }
             if is_ro_flag && (is_destr || is_gov_admin) {
                 return Err(KernelErrorCode::InvalidField);
             }
-            if is_ro_flag && manifest.required_tier != RING0_TIER_T0_READ_ONLY {
+            if is_ro_flag && manifest.required_tier != SVC_TIER_T0_READ_ONLY {
                 return Err(KernelErrorCode::InvalidField);
             }
-            if manifest.required_tier == RING0_TIER_T0_READ_ONLY
+            if manifest.required_tier == SVC_TIER_T0_READ_ONLY
                 && (is_destr || is_gov_admin || is_elicit)
             {
                 return Err(KernelErrorCode::InvalidField);
@@ -145,41 +145,38 @@ const fn validate_manifest_const(manifest: &OperationManifestV2) -> Result<(), K
     if manifest.tool_id == 0 || manifest.domain_id == 0 {
         return Err(KernelErrorCode::InvalidField);
     }
-    if manifest.required_tier > RING0_TIER_MAX {
+    if manifest.required_tier > SVC_TIER_MAX {
         return Err(KernelErrorCode::InvalidField);
     }
-    if (manifest.manifest_flags & !RING0_MANIFEST_FLAG_ALL) != 0 {
+    if (manifest.manifest_flags & !SVC_MANIFEST_FLAG_ALL) != 0 {
         return Err(KernelErrorCode::UnknownFlag);
     }
-    if (manifest.manifest_flags & RING0_MANIFEST_ALLOW_SUBPROCESSES) != 0 {
+    if (manifest.manifest_flags & SVC_MANIFEST_ALLOW_SUBPROCESSES) != 0 {
         return Err(KernelErrorCode::PermissionDenied);
     }
     if manifest.max_args_bytes == 0
-        || (manifest.max_args_bytes as usize) > RING0_MAX_CANONICAL_ARGS_BYTES
+        || (manifest.max_args_bytes as usize) > ABI_MAX_CANONICAL_ARGS_BYTES
     {
         return Err(KernelErrorCode::InvalidField);
     }
-    if (manifest.max_cap_slots as u16) > RING0_MAX_CAP_TRANSFER_SLOTS {
+    if (manifest.max_cap_slots as u16) > KERN_MAX_CAP_TRANSFER_SLOTS {
         return Err(KernelErrorCode::InvalidTransfer);
     }
     if manifest.reserved0 != 0 || !is_all_zero(&manifest.reserved1) || manifest.reserved2 != 0 {
         return Err(KernelErrorCode::ReservedNonZero);
     }
-    let is_ro_flag = (manifest.manifest_flags & RING0_MANIFEST_READ_ONLY) != 0;
-    let is_destr = (manifest.manifest_flags & RING0_MANIFEST_DESTRUCTIVE) != 0;
-    let is_gov_admin = (manifest.manifest_flags & RING0_MANIFEST_REQUIRES_GOV_ADMIN) != 0;
-    let is_elicit = (manifest.manifest_flags & RING0_MANIFEST_REQUIRES_ELICITATION) != 0;
-    let is_public = (manifest.manifest_flags & RING0_MANIFEST_PUBLIC_DISCOVERY) != 0;
-    if is_public && (manifest.required_tier != RING0_TIER_T0_READ_ONLY || is_destr || is_gov_admin)
-    {
+    let is_ro_flag = (manifest.manifest_flags & SVC_MANIFEST_READ_ONLY) != 0;
+    let is_destr = (manifest.manifest_flags & SVC_MANIFEST_DESTRUCTIVE) != 0;
+    let is_gov_admin = (manifest.manifest_flags & SVC_MANIFEST_REQUIRES_GOV_ADMIN) != 0;
+    let is_elicit = (manifest.manifest_flags & SVC_MANIFEST_REQUIRES_ELICITATION) != 0;
+    let is_public = (manifest.manifest_flags & SVC_MANIFEST_PUBLIC_DISCOVERY) != 0;
+    if is_public && (manifest.required_tier != SVC_TIER_T0_READ_ONLY || is_destr || is_gov_admin) {
         return Err(KernelErrorCode::InvalidField);
     }
-    if is_ro_flag && (is_destr || is_gov_admin || manifest.required_tier != RING0_TIER_T0_READ_ONLY)
-    {
+    if is_ro_flag && (is_destr || is_gov_admin || manifest.required_tier != SVC_TIER_T0_READ_ONLY) {
         return Err(KernelErrorCode::InvalidField);
     }
-    if manifest.required_tier == RING0_TIER_T0_READ_ONLY && (is_destr || is_gov_admin || is_elicit)
-    {
+    if manifest.required_tier == SVC_TIER_T0_READ_ONLY && (is_destr || is_gov_admin || is_elicit) {
         return Err(KernelErrorCode::InvalidField);
     }
     let body = manifest.to_le_bytes_unsealed();

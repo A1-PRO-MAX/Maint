@@ -1,0 +1,316 @@
+//! Read-only capability-scoped IDL catalog projection (`CatalogProjectionView<CAP>`).
+//!
+//! Populated exclusively by Ring 1 (`os-svc-bus`) from capability-filtered `IdlOpContractV2`
+//! entries and delivered read-only to Ring 2 (`os-console`) so untrusted Ring 2 frontends can
+//! perform local syntax highlighting, LCP Tab completion, and `Draft -> Invocation` encoding
+//! with ZERO dependency on Ring 1 execution crates (`os-svc-bus` / `os-svc-compositor`).
+
+use crate::constants::{IDL_MAX_PARAMS, IDL_SUMMARY_BYTES};
+use crate::error::KernelErrorCode;
+use crate::idl::{IdlEffectMask, IdlOpContractV2, IdlParamSpecV2};
+use crate::native_bus::NativeOpKind;
+use crate::operation_abi::CatalogEntryState;
+
+/// Read-only projected contract entry visible to a specific Ring 2 session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CatalogProjectionEntry {
+    pub domain_id: u16,
+    pub operation_id: u32,
+    pub contract_version: u16,
+    pub op_kind: NativeOpKind,
+    pub required_tier: u8,
+    pub entry_state: CatalogEntryState,
+    pub contract_flags: u16,
+    pub required_cap_rights: u32,
+    pub effect_mask: IdlEffectMask,
+    pub schema_fingerprint: u64,
+    pub schema_sha256: [u8; 32],
+    pub name: [u8; 48],
+    pub name_len: u8,
+    pub summary: [u8; IDL_SUMMARY_BYTES],
+    pub summary_len: u8,
+    pub param_count: u8,
+    pub params: [IdlParamSpecV2; IDL_MAX_PARAMS],
+}
+
+impl CatalogProjectionEntry {
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self {
+            domain_id: 0,
+            operation_id: 0,
+            contract_version: 0,
+            op_kind: NativeOpKind::Read,
+            required_tier: u8::MAX,
+            entry_state: CatalogEntryState::Declared,
+            contract_flags: 0,
+            required_cap_rights: 0,
+            effect_mask: IdlEffectMask(0),
+            schema_fingerprint: 0,
+            schema_sha256: [0; 32],
+            name: [0; 48],
+            name_len: 0,
+            summary: [0; IDL_SUMMARY_BYTES],
+            summary_len: 0,
+            param_count: 0,
+            params: [const { IdlParamSpecV2::empty() }; IDL_MAX_PARAMS],
+        }
+    }
+
+    #[must_use]
+    pub fn from_contract(c: &IdlOpContractV2, entry_state: CatalogEntryState) -> Self {
+        Self {
+            domain_id: c.domain_id,
+            operation_id: c.operation_id,
+            contract_version: c.contract_version,
+            op_kind: c.op_kind,
+            required_tier: c.required_tier,
+            entry_state,
+            contract_flags: c.contract_flags,
+            required_cap_rights: c.required_cap_rights,
+            effect_mask: c.effect_mask,
+            schema_fingerprint: c.schema_fingerprint(),
+            schema_sha256: c.schema_sha256,
+            name: c.name,
+            name_len: c.name_len,
+            summary: c.summary,
+            summary_len: c.summary_len,
+            param_count: c.param_count,
+            params: c.params,
+        }
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub fn name_bytes(&self) -> &[u8] {
+        let end = usize::from(self.name_len).min(self.name.len());
+        &self.name[..end]
+    }
+
+    #[must_use]
+    pub fn name_str(&self) -> &str {
+        core::str::from_utf8(self.name_bytes()).unwrap_or("")
+    }
+
+    #[must_use]
+    pub fn summary_str(&self) -> &str {
+        let end = usize::from(self.summary_len).min(self.summary.len());
+        core::str::from_utf8(&self.summary[..end]).unwrap_or("")
+    }
+
+    #[must_use]
+    pub fn active_params(&self) -> &[IdlParamSpecV2] {
+        let end = usize::from(self.param_count).min(IDL_MAX_PARAMS);
+        &self.params[..end]
+    }
+}
+
+const BUCKET_EMPTY: u8 = u8::MAX;
+
+#[inline(always)]
+const fn fnv1a_bucket(bytes: &[u8]) -> usize {
+    let mut h = 0x811C_9DC5u32;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        h ^= bytes[i] as u32;
+        h = h.wrapping_mul(0x0100_0193);
+        i += 1;
+    }
+    ((h ^ (h >> 7)) as usize) & 127
+}
+
+/// Fixed-capacity zero-heap read-only catalog projection (`CAP <= 64`, O(1) name lookup + SoA filter).
+#[derive(Debug, Clone)]
+pub struct CatalogProjectionView<const CAP: usize = 32> {
+    hot_first_byte: [u8; CAP],
+    hot_tier: [u8; CAP],
+    hot_rights: [u32; CAP],
+    hot_domain: [u16; CAP],
+    hot_op_id: [u32; CAP],
+    name_buckets: [u8; 128],
+    count: usize,
+    catalog_epoch: u64,
+    entries: [CatalogProjectionEntry; CAP],
+}
+
+impl<const CAP: usize> Default for CatalogProjectionView<CAP> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<const CAP: usize> CatalogProjectionView<CAP> {
+    #[must_use]
+    pub const fn new() -> Self {
+        assert!(CAP > 0 && CAP <= 64);
+        Self {
+            hot_first_byte: [0; CAP],
+            hot_tier: [u8::MAX; CAP],
+            hot_rights: [0; CAP],
+            hot_domain: [0; CAP],
+            hot_op_id: [0; CAP],
+            name_buckets: [BUCKET_EMPTY; 128],
+            count: 0,
+            catalog_epoch: 1,
+            entries: [const { CatalogProjectionEntry::empty() }; CAP],
+        }
+    }
+
+    pub fn clear(&mut self, next_epoch: u64) {
+        self.hot_first_byte = [0; CAP];
+        self.hot_tier = [u8::MAX; CAP];
+        self.hot_rights = [0; CAP];
+        self.hot_domain = [0; CAP];
+        self.hot_op_id = [0; CAP];
+        self.name_buckets = [BUCKET_EMPTY; 128];
+        self.count = 0;
+        self.catalog_epoch = next_epoch.max(1);
+    }
+
+    #[must_use]
+    pub const fn len(&self) -> usize {
+        self.count
+    }
+
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
+    #[must_use]
+    pub const fn catalog_epoch(&self) -> u64 {
+        self.catalog_epoch
+    }
+
+    pub fn push(&mut self, entry: CatalogProjectionEntry) -> Result<usize, KernelErrorCode> {
+        if self.count >= CAP {
+            return Err(KernelErrorCode::QuotaExceeded);
+        }
+        let nb = entry.name_bytes();
+        if nb.is_empty() {
+            return Err(KernelErrorCode::InvalidField);
+        }
+        let slot = self.count;
+        self.hot_first_byte[slot] = nb[0];
+        self.hot_tier[slot] = entry.required_tier;
+        self.hot_rights[slot] = entry.required_cap_rights;
+        self.hot_domain[slot] = entry.domain_id;
+        self.hot_op_id[slot] = entry.operation_id;
+        self.entries[slot] = entry;
+        let mut b = fnv1a_bucket(nb);
+        let mut probes = 0usize;
+        while probes < 128 {
+            if self.name_buckets[b] == BUCKET_EMPTY {
+                self.name_buckets[b] = slot as u8;
+                break;
+            }
+            b = (b + 1) & 127;
+            probes += 1;
+        }
+        self.count += 1;
+        Ok(slot)
+    }
+
+    #[must_use]
+    pub fn lookup_by_name(&self, name: &str) -> Option<&CatalogProjectionEntry> {
+        let nb = name.as_bytes();
+        if nb.is_empty() {
+            return None;
+        }
+        let mut b = fnv1a_bucket(nb);
+        let mut probes = 0usize;
+        while probes < 128 {
+            let slot_u8 = self.name_buckets[b];
+            if slot_u8 == BUCKET_EMPTY {
+                return None;
+            }
+            let idx = usize::from(slot_u8);
+            if idx < self.count && self.entries[idx].name_bytes() == nb {
+                return Some(&self.entries[idx]);
+            }
+            b = (b + 1) & 127;
+            probes += 1;
+        }
+        None
+    }
+
+    #[must_use]
+    pub fn lookup_by_id(&self, domain_id: u16, op_id: u32) -> Option<&CatalogProjectionEntry> {
+        for i in 0..self.count {
+            if self.hot_domain[i] == domain_id && self.hot_op_id[i] == op_id {
+                return Some(&self.entries[i]);
+            }
+        }
+        None
+    }
+
+    /// Capability-scoped zero-copy visitor (matches only verbs authorized for the session).
+    pub fn for_each_scoped<F>(&self, max_tier: u8, held_rights: u32, prefix: &str, mut f: F)
+    where
+        F: FnMut(&CatalogProjectionEntry) -> bool,
+    {
+        let pbytes = prefix.as_bytes();
+        let fb = pbytes.first().copied();
+        for i in 0..self.count {
+            if let Some(first) = fb
+                && self.hot_first_byte[i] != first
+            {
+                continue;
+            }
+            if self.hot_tier[i] > max_tier
+                || (held_rights & self.hot_rights[i]) != self.hot_rights[i]
+            {
+                continue;
+            }
+            let e = &self.entries[i];
+            if e.name_bytes().starts_with(pbytes) && !f(e) {
+                break;
+            }
+        }
+    }
+
+    /// Compute capability-scoped prefix matches and their longest common prefix (LCP) length.
+    ///
+    /// Guarantees multi-candidate Tab completion NEVER silently selects candidate 0.
+    pub fn complete_with_lcp(
+        &self,
+        prefix: &str,
+        max_tier: u8,
+        held_rights: u32,
+        out_indices: &mut [u8],
+        lcp_out: &mut [u8],
+    ) -> (usize, usize) {
+        let mut matched = 0usize;
+        let mut lcp_len = 0usize;
+        self.for_each_scoped(max_tier, held_rights, prefix, |e| {
+            let nb = e.name_str().as_bytes();
+            if matched == 0 {
+                let n = nb.len().min(lcp_out.len());
+                lcp_out[..n].copy_from_slice(&nb[..n]);
+                lcp_len = n;
+            } else {
+                let lim = lcp_len.min(nb.len());
+                let mut k = 0usize;
+                while k < lim && lcp_out[k] == nb[k] {
+                    k += 1;
+                }
+                lcp_len = k;
+            }
+            if matched < out_indices.len()
+                && let Some(idx) = self.entries[..self.count]
+                    .iter()
+                    .position(|x| x.operation_id == e.operation_id && x.domain_id == e.domain_id)
+            {
+                out_indices[matched] = idx as u8;
+            }
+            matched += 1;
+            true
+        });
+        (matched, lcp_len)
+    }
+
+    #[must_use]
+    pub fn entry(&self, idx: usize) -> Option<&CatalogProjectionEntry> {
+        self.entries.get(idx).filter(|_| idx < self.count)
+    }
+}

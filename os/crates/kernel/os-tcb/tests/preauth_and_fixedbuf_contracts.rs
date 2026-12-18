@@ -4,18 +4,17 @@
 use os_abi::arch_port::{ArchPort, AsidPoolId, FrameId, IommuDomainId, PagePerms, VSpaceId};
 use os_abi::batch_ipc::{
     BatchCqeV2, BatchSqeV2, FIXED_BUF_FLAG_PINNED, FIXED_BUF_FLAG_READ, FIXED_BUF_FLAG_WRITE,
-    FixedBufDescV2, RING0_BATCH_SQE_FLAG_FIXED_BUF, RING0_BATCH_SQE_FLAG_MUTATING,
-    RING0_BATCH_SQE_FLAG_WRITE_BUF,
+    FixedBufDescV2, KERN_BATCH_SQE_FLAG_FIXED_BUF, KERN_BATCH_SQE_FLAG_MUTATING,
+    KERN_BATCH_SQE_FLAG_WRITE_BUF,
 };
 use os_abi::boot::{BootRingTableV2, MemoryMapEntryV2};
 use os_abi::boot_info::KernelBootInfoV2;
 use os_abi::bus_frame::OperationManifestV2;
 use os_abi::constants::{
-    RING0_ABI_VERSION, RING0_ARCH_X86_64, RING0_BOOT_FLAG_STRICT_ABI, RING0_BOOT_FLAG_ZERO_PTY,
-    RING0_BOOT_MAGIC, RING0_CAP_FLAG_LIVE, RING0_CAP_RIGHT_READ, RING0_CAP_RIGHT_WRITE,
-    RING0_DOMAIN_STORAGE, RING0_MANIFEST_READ_ONLY, RING0_OBJ_DEVICE, RING0_OP_STORAGE_READ,
-    RING0_PAGE_SHIFT_4K, RING0_PRINCIPAL_AI_AGENT, RING0_PRINCIPAL_HUMAN_CLI, RING0_TIER_MAX,
-    RING0_TIER_T0_READ_ONLY,
+    ABI_BOOT_MAGIC, ABI_PAGE_SHIFT_4K, ABI_VERSION, DOMAIN_STORAGE, KERN_ARCH_X86_64,
+    KERN_BOOT_FLAG_STRICT_ABI, KERN_BOOT_FLAG_ZERO_PTY, KERN_CAP_FLAG_LIVE, KERN_CAP_RIGHT_READ,
+    KERN_CAP_RIGHT_WRITE, KERN_OBJ_DEVICE, OP_STORAGE_READ, SVC_MANIFEST_READ_ONLY,
+    SVC_PRINCIPAL_AI_AGENT, SVC_PRINCIPAL_HUMAN_CLI, SVC_TIER_MAX, SVC_TIER_T0_READ_ONLY,
 };
 use os_abi::error::KernelErrorCode;
 use os_abi::native_bus::{ApprovalAuthority, FrontendKind, NativePrincipalRole};
@@ -29,10 +28,10 @@ use os_tcb::objects::FixedBufTable;
 use os_tcb::preauth::{PreAuthLaneTable, PreAuthOpenSpec};
 
 static MANIFESTS: [OperationManifestV2; 1] = [OperationManifestV2::new_sealed(
-    RING0_DOMAIN_STORAGE,
-    RING0_OP_STORAGE_READ,
-    RING0_TIER_T0_READ_ONLY,
-    RING0_MANIFEST_READ_ONLY,
+    DOMAIN_STORAGE,
+    OP_STORAGE_READ,
+    SVC_TIER_T0_READ_ONLY,
+    SVC_MANIFEST_READ_ONLY,
     512,
     2,
     [0x11; 32],
@@ -137,13 +136,13 @@ fn boot_kernel_state() -> KernelState<TestArch, 64, 64, 16> {
         reserved: 0,
     };
     desc.ceiling_count = 2;
-    for (idx, kind) in [RING0_PRINCIPAL_AI_AGENT, RING0_PRINCIPAL_HUMAN_CLI]
+    for (idx, kind) in [SVC_PRINCIPAL_AI_AGENT, SVC_PRINCIPAL_HUMAN_CLI]
         .into_iter()
         .enumerate()
     {
         desc.ceilings[idx] = PrincipalCeilingV2 {
             kind,
-            max_tier: RING0_TIER_MAX,
+            max_tier: SVC_TIER_MAX,
             require_elicitation_for_t2: 1,
             allow_subprocesses: 0,
             max_targets: 100_000,
@@ -156,10 +155,10 @@ fn boot_kernel_state() -> KernelState<TestArch, 64, 64, 16> {
     desc.seal();
 
     let boot = KernelBootInfoV2 {
-        magic: RING0_BOOT_MAGIC,
-        abi_version: RING0_ABI_VERSION,
-        arch_id: RING0_ARCH_X86_64,
-        page_shift: RING0_PAGE_SHIFT_4K,
+        magic: ABI_BOOT_MAGIC,
+        abi_version: ABI_VERSION,
+        arch_id: KERN_ARCH_X86_64,
+        page_shift: ABI_PAGE_SHIFT_4K,
         hw_caps_flags: 0,
         reserved0: 0,
         mem_map_entries: 1,
@@ -169,7 +168,7 @@ fn boot_kernel_state() -> KernelState<TestArch, 64, 64, 16> {
         hhdm_offset: 0xFFFF_8000_0000_0000,
         acpi_or_dtb_phys: 0x4000,
         boot_epoch_secs: 1,
-        boot_flags: RING0_BOOT_FLAG_ZERO_PTY | RING0_BOOT_FLAG_STRICT_ABI,
+        boot_flags: KERN_BOOT_FLAG_ZERO_PTY | KERN_BOOT_FLAG_STRICT_ABI,
         firmware_attest_phys: 0x5000,
         hw_topology_phys: 0x6000,
         root_cnode_slot_count: 64,
@@ -216,10 +215,10 @@ fn preauth_lane_batch_folded_audit_fixed_buf_and_instant_epoch_kill_switch() {
     let Ok(cap) = kstate.install_root_cap(CapEntry {
         cap_id: NO_CAP,
         generation: 0,
-        kind: RING0_OBJ_DEVICE,
+        kind: KERN_OBJ_DEVICE,
         owner_domain_id: 7,
-        rights: RING0_CAP_RIGHT_READ | RING0_CAP_RIGHT_WRITE,
-        flags: RING0_CAP_FLAG_LIVE,
+        rights: KERN_CAP_RIGHT_READ | KERN_CAP_RIGHT_WRITE,
+        flags: KERN_CAP_FLAG_LIVE,
         badge: 42,
         object_ref: 0xBEEF,
         parent_cap_id: NO_CAP,
@@ -262,9 +261,9 @@ fn preauth_lane_batch_folded_audit_fixed_buf_and_instant_epoch_kill_switch() {
         &PreAuthOpenSpec {
             cap_slot: cap.cap_id,
             cap_generation: cap.generation,
-            domain_id: RING0_DOMAIN_STORAGE,
-            object_kind: RING0_OBJ_DEVICE,
-            required_rights: RING0_CAP_RIGHT_READ | RING0_CAP_RIGHT_WRITE,
+            domain_id: DOMAIN_STORAGE,
+            object_kind: KERN_OBJ_DEVICE,
+            required_rights: KERN_CAP_RIGHT_READ | KERN_CAP_RIGHT_WRITE,
             allow_mutating: true,
             allow_fixed_buf: true,
             quota_ops: 128,
@@ -281,8 +280,8 @@ fn preauth_lane_batch_folded_audit_fixed_buf_and_instant_epoch_kill_switch() {
             lane_handle: u32::from(handle.lane_id),
             lane_gen: handle.generation,
             buf_slot,
-            op_flags: RING0_BATCH_SQE_FLAG_FIXED_BUF,
-            operation_id: RING0_OP_STORAGE_READ,
+            op_flags: KERN_BATCH_SQE_FLAG_FIXED_BUF,
+            operation_id: OP_STORAGE_READ,
             buf_offset: (i as u32) * 256,
             buf_len: 256,
             request_id: (i as u64) + 1,
@@ -310,9 +309,9 @@ fn preauth_lane_batch_folded_audit_fixed_buf_and_instant_epoch_kill_switch() {
     // Submit 16 Path 1B mutating ops -> EXACTLY 1 folded SipHash-128 batch audit entry!
     let mut mut_sqes = read_sqes;
     for sqe in &mut mut_sqes {
-        sqe.op_flags = RING0_BATCH_SQE_FLAG_MUTATING
-            | RING0_BATCH_SQE_FLAG_FIXED_BUF
-            | RING0_BATCH_SQE_FLAG_WRITE_BUF;
+        sqe.op_flags = KERN_BATCH_SQE_FLAG_MUTATING
+            | KERN_BATCH_SQE_FLAG_FIXED_BUF
+            | KERN_BATCH_SQE_FLAG_WRITE_BUF;
     }
     let Ok(m_sum) = lanes.execute_preauth_batch(
         &mut kstate,
@@ -349,10 +348,10 @@ fn preauth_lane_batch_folded_audit_fixed_buf_and_instant_epoch_kill_switch() {
     let Ok(ro_cap) = kstate.install_root_cap(CapEntry {
         cap_id: NO_CAP,
         generation: 0,
-        kind: RING0_OBJ_DEVICE,
+        kind: KERN_OBJ_DEVICE,
         owner_domain_id: 7,
-        rights: RING0_CAP_RIGHT_READ,
-        flags: RING0_CAP_FLAG_LIVE,
+        rights: KERN_CAP_RIGHT_READ,
+        flags: KERN_CAP_FLAG_LIVE,
         badge: 42,
         object_ref: 0x1234,
         parent_cap_id: NO_CAP,
@@ -381,9 +380,9 @@ fn preauth_lane_batch_folded_audit_fixed_buf_and_instant_epoch_kill_switch() {
         &PreAuthOpenSpec {
             cap_slot: ro_cap.cap_id,
             cap_generation: ro_cap.generation,
-            domain_id: RING0_DOMAIN_STORAGE,
-            object_kind: RING0_OBJ_DEVICE,
-            required_rights: RING0_CAP_RIGHT_READ,
+            domain_id: DOMAIN_STORAGE,
+            object_kind: KERN_OBJ_DEVICE,
+            required_rights: KERN_CAP_RIGHT_READ,
             allow_mutating: false,
             allow_fixed_buf: false,
             quota_ops: 8,

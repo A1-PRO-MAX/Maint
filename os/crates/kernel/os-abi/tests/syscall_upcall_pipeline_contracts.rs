@@ -3,10 +3,9 @@
 
 use os_abi::codec::wrap_ring_index;
 use os_abi::constants::{
-    RING0_CAP_RIGHT_INVOKE, RING0_CAP_RIGHT_READ, RING0_CAP_RIGHT_WRITE, RING0_DOMAIN_DEVMGR,
-    RING0_DOMAIN_PROCMGR, RING0_PIXEL_FMT_BGRX8888, RING0_PIXEL_FMT_RGBX8888,
-    RING0_PRINCIPAL_HUMAN_CLI, RING0_TIER_T0_READ_ONLY, RING0_TIER_T1_REVERSIBLE,
-    RING0_TIER_T2_ELEVATED,
+    DOMAIN_DEVMGR, DOMAIN_PROCMGR, KERN_CAP_RIGHT_INVOKE, KERN_CAP_RIGHT_READ,
+    KERN_CAP_RIGHT_WRITE, SVC_PRINCIPAL_HUMAN_CLI, SVC_TIER_T0_READ_ONLY, SVC_TIER_T1_REVERSIBLE,
+    SVC_TIER_T2_ELEVATED, UI_PIXEL_FMT_BGRX8888, UI_PIXEL_FMT_RGBX8888,
 };
 use os_abi::display_abi::{DirtyRectV2, encode_pixel_v2};
 use os_abi::error::KernelErrorCode;
@@ -14,19 +13,19 @@ use os_abi::input_abi::ps2_set1_to_ascii;
 use os_abi::pipeline_abi::{PipeCmpOp, PipeStageOpKind, UserSessionScopeV2};
 use os_abi::shared_epoch::SharedEpochTracker;
 use os_abi::syscall_abi::{
-    ClosedSyscallOp, RING0_SYS_MAX_OP, RingInteractionClass, pack_dirty_rect_u64,
+    ClosedSyscallOp, KERN_SYS_MAX_OP, RingInteractionClass, pack_dirty_rect_u64,
     unpack_dirty_rect_u64,
 };
 use os_abi::upcall_abi::{KernelUpcallEventV2, KernelUpcallKind, UpcallRingV2};
 
 #[test]
 fn closed_syscall_ssot_roundtrips_and_packs_dirty_rects() {
-    for raw in 1u64..=RING0_SYS_MAX_OP {
+    for raw in 1u64..=KERN_SYS_MAX_OP {
         let op = ClosedSyscallOp::from_u64(raw);
         assert!(op.is_some());
     }
     assert_eq!(ClosedSyscallOp::from_u64(0), None);
-    assert_eq!(ClosedSyscallOp::from_u64(RING0_SYS_MAX_OP + 1), None);
+    assert_eq!(ClosedSyscallOp::from_u64(KERN_SYS_MAX_OP + 1), None);
     assert_eq!(
         ClosedSyscallOp::ClockRead.interaction_class(),
         RingInteractionClass::FastRegister
@@ -60,34 +59,30 @@ fn upcall_ring_seals_filters_by_domain_and_tracks_overflow() {
         ..KernelUpcallEventV2::empty()
     };
     assert_eq!(
-        ring.push(mk(RING0_DOMAIN_PROCMGR, KernelUpcallKind::ProcExited, 10)),
+        ring.push(mk(DOMAIN_PROCMGR, KernelUpcallKind::ProcExited, 10)),
         Ok(1)
     );
     assert_eq!(
-        ring.push(mk(RING0_DOMAIN_DEVMGR, KernelUpcallKind::DeviceHotplug, 20)),
+        ring.push(mk(DOMAIN_DEVMGR, KernelUpcallKind::DeviceHotplug, 20)),
         Ok(2)
     );
     assert_eq!(
-        ring.push(mk(RING0_DOMAIN_PROCMGR, KernelUpcallKind::DomainFault, 30)),
+        ring.push(mk(DOMAIN_PROCMGR, KernelUpcallKind::DomainFault, 30)),
         Ok(3)
     );
     assert_eq!(
-        ring.push(mk(RING0_DOMAIN_DEVMGR, KernelUpcallKind::DeviceUnplug, 40)),
+        ring.push(mk(DOMAIN_DEVMGR, KernelUpcallKind::DeviceUnplug, 40)),
         Ok(4)
     );
     assert_eq!(
-        ring.push(mk(
-            RING0_DOMAIN_PROCMGR,
-            KernelUpcallKind::WatchdogAlert,
-            50
-        )),
+        ring.push(mk(DOMAIN_PROCMGR, KernelUpcallKind::WatchdogAlert, 50)),
         Err(KernelErrorCode::BackpressureFull)
     );
     assert_eq!(ring.dropped_overflow(), 1);
 
     let mut out = [KernelUpcallEventV2::empty(); 4];
     let n = ring.drain_for_domain(
-        u32::from(RING0_DOMAIN_PROCMGR),
+        u32::from(DOMAIN_PROCMGR),
         KernelUpcallKind::ProcExited.bit() | KernelUpcallKind::DomainFault.bit(),
         &mut out,
     );
@@ -142,11 +137,11 @@ fn display_geometry_pixel_ps2_and_user_session_scope_enforce_contracts() {
     assert!(a.touches_or_overlaps(occ));
     assert_eq!(a.union(occ), a);
     assert_eq!(
-        encode_pixel_v2(0x001E_1E2E, RING0_PIXEL_FMT_BGRX8888),
+        encode_pixel_v2(0x001E_1E2E, UI_PIXEL_FMT_BGRX8888),
         0x001E_1E2E
     );
     assert_eq!(
-        encode_pixel_v2(0x0011_2233, RING0_PIXEL_FMT_RGBX8888),
+        encode_pixel_v2(0x0011_2233, UI_PIXEL_FMT_RGBX8888),
         0x0033_2211
     );
     assert_eq!(ps2_set1_to_ascii(0x1E, false), Some(b'a'));
@@ -159,10 +154,10 @@ fn display_geometry_pixel_ps2_and_user_session_scope_enforce_contracts() {
     assert_eq!(PipeCmpOp::from_u8(7), Some(PipeCmpOp::Prefix));
 
     let scope = UserSessionScopeV2 {
-        principal_kind: RING0_PRINCIPAL_HUMAN_CLI,
-        max_tier: RING0_TIER_T1_REVERSIBLE,
+        principal_kind: SVC_PRINCIPAL_HUMAN_CLI,
+        max_tier: SVC_TIER_T1_REVERSIBLE,
         session_id: 1,
-        max_rights_mask: RING0_CAP_RIGHT_READ | RING0_CAP_RIGHT_INVOKE,
+        max_rights_mask: KERN_CAP_RIGHT_READ | KERN_CAP_RIGHT_INVOKE,
         session_badge: 0xAA01,
         ns_epoch: 1,
         max_mem_pages: 512,
@@ -173,7 +168,7 @@ fn display_geometry_pixel_ps2_and_user_session_scope_enforce_contracts() {
     }
     .seal();
     assert_eq!(scope.validate(), Ok(()));
-    assert!(scope.allows_job_scope(RING0_TIER_T0_READ_ONLY, RING0_CAP_RIGHT_READ));
-    assert!(!scope.allows_job_scope(RING0_TIER_T2_ELEVATED, RING0_CAP_RIGHT_READ));
-    assert!(!scope.allows_job_scope(RING0_TIER_T1_REVERSIBLE, RING0_CAP_RIGHT_WRITE));
+    assert!(scope.allows_job_scope(SVC_TIER_T0_READ_ONLY, KERN_CAP_RIGHT_READ));
+    assert!(!scope.allows_job_scope(SVC_TIER_T2_ELEVATED, KERN_CAP_RIGHT_READ));
+    assert!(!scope.allows_job_scope(SVC_TIER_T1_REVERSIBLE, KERN_CAP_RIGHT_WRITE));
 }

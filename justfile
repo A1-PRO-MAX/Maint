@@ -172,7 +172,7 @@ os-gates:
     ast-grep scan --config os/sgconfig.yml --error os
 
 os-check:
-    cargo check --manifest-path os/Cargo.toml --target x86_64-unknown-none --no-default-features -p os-abi -p os-tcb -p os-arch-x86_64 -p os-svc-bus -p os-svc-governance -p os-svc-storage -p os-rescue-core -p os-kernel --lib
+    cargo check --manifest-path os/Cargo.toml --target x86_64-unknown-none --no-default-features -p os-abi -p os-tcb -p os-arch-x86_64 -p os-svc-bus -p os-svc-governance -p os-svc-storage -p os-svc-rescue -p os-kernel --lib
     cargo build --manifest-path os/Cargo.toml --target x86_64-unknown-uefi -p os-boot-uefi --bin os-boot-uefi
     cargo test --manifest-path os/Cargo.toml --workspace --exclude os-kernel --exclude os-boot-uefi
 

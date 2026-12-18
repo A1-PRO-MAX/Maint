@@ -1,17 +1,14 @@
 //! Ring 2 Typed Command Console (`#![no_std]`, zero alloc):
 //! parses finite-grammar commands locally into strongly-typed IDL/native invocations driven
-//! strictly by Ring 1 `os-svc-bus::IdlSchemaRegistry` & `BUILTIN_CONTRACTS_HOT` (ZERO hardcoded
-//! command tables inside `os-console`).
+//! strictly by Ring 1-projected [`os_abi::CatalogProjectionView`] (ZERO hardcoded command tables
+//! and ZERO dependency on Ring 1 `os-svc-bus`).
 //!
 //! Raw command strings NEVER cross into Ring 1 or Ring 0. Shell metacharacters & ANSI control
 //! bytes are rejected at parse time with exact byte spans and zero kernel dispatch.
 
-use os_abi::error::KernelErrorCode;
+use os_abi::catalog_view::CatalogProjectionView;
 use os_abi::idl::IdlPrimitiveType;
-use os_abi::native_bus::{NativeOpKind, NativeOperationSpec};
-
-use os_svc_bus::catalog::ServiceCatalog;
-use os_svc_bus::{lookup_builtin_hot, lookup_builtin_param};
+use os_abi::native_bus::NativeOpKind;
 
 /// Maximum accepted input line length for Ring 2 finite-grammar console parsing.
 pub const MAX_CONSOLE_LINE_BYTES: usize = 256;
@@ -195,9 +192,12 @@ pub(crate) fn next_token_span<'a>(
     Some((start, &bytes[start..pos]))
 }
 
-/// Fast-path Ring 2 typed command parser backed by `os_svc_bus::lookup_builtin_hot` SSOT
-/// (zero hardcoded command table in `os-console`, zero allocation).
-pub fn parse_typed_command(input: &str) -> Result<ParsedConsoleCommand, ConsoleParseError> {
+/// Fast-path Ring 2 typed command parser backed strictly by Ring 1-projected
+/// [`CatalogProjectionView`] (zero hardcoded command table, zero Ring 1 crate dependency).
+pub fn parse_typed_command<const CAP: usize>(
+    input: &str,
+    catalog: &CatalogProjectionView<CAP>,
+) -> Result<ParsedConsoleCommand, ConsoleParseError> {
     if input.len() > MAX_CONSOLE_LINE_BYTES {
         return Err(ConsoleParseError {
             kind: ConsoleParseErrorKind::LineTooLong,
@@ -215,7 +215,8 @@ pub fn parse_typed_command(input: &str) -> Result<ParsedConsoleCommand, ConsoleP
             len: 0,
         });
     };
-    let Some(spec) = lookup_builtin_hot(cmd_verb) else {
+    let verb_str = &input[cmd_off..cmd_off + cmd_verb.len()];
+    let Some(entry) = catalog.lookup_by_name(verb_str) else {
         return Err(ConsoleParseError {
             kind: ConsoleParseErrorKind::UnknownCommand,
             offset: cmd_off,
@@ -224,15 +225,16 @@ pub fn parse_typed_command(input: &str) -> Result<ParsedConsoleCommand, ConsoleP
     };
 
     let mut out = ParsedConsoleCommand {
-        domain_id: spec.domain_id,
-        operation_id: spec.operation_id,
-        op_kind: spec.op_kind,
+        domain_id: entry.domain_id,
+        operation_id: entry.operation_id,
+        op_kind: entry.op_kind,
         older_than_secs: None,
         limit_bytes: None,
         device_id: None,
         approval_id: None,
     };
-    let mut seen_flags = 0u8;
+    let params = entry.active_params();
+    let mut seen_flags = 0u16;
 
     while let Some((flag_off, flag)) = next_token_span(bytes, &mut cursor) {
         if flag.len() <= 2 || flag[0] != b'-' || flag[1] != b'-' {
@@ -242,14 +244,20 @@ pub fn parse_typed_command(input: &str) -> Result<ParsedConsoleCommand, ConsoleP
                 len: flag.len(),
             });
         }
-        let Some((slot_idx, prim_ty)) = lookup_builtin_param(spec.operation_id, &flag[2..]) else {
+        let flag_name = &input[flag_off + 2..flag_off + flag.len()];
+        let flag_bytes = flag_name.as_bytes();
+        let Some((p_idx, pspec)) = params
+            .iter()
+            .enumerate()
+            .find(|(_, p)| p.name_bytes() == flag_bytes)
+        else {
             return Err(ConsoleParseError {
                 kind: ConsoleParseErrorKind::UnknownFlag,
                 offset: flag_off,
                 len: flag.len(),
             });
         };
-        let bit = 1u8 << slot_idx;
+        let bit = 1u16 << p_idx;
         if (seen_flags & bit) != 0 {
             return Err(ConsoleParseError {
                 kind: ConsoleParseErrorKind::DuplicateFlag,
@@ -267,7 +275,7 @@ pub fn parse_typed_command(input: &str) -> Result<ParsedConsoleCommand, ConsoleP
             });
         };
         let val = &input[val_off..val_off + val_bytes.len()];
-        match prim_ty {
+        match pspec.prim_type {
             IdlPrimitiveType::DurationSecs => {
                 out.older_than_secs = Some(parse_duration_secs(val).ok_or(ConsoleParseError {
                     kind: ConsoleParseErrorKind::InvalidDuration,
@@ -300,18 +308,6 @@ pub fn parse_typed_command(input: &str) -> Result<ParsedConsoleCommand, ConsoleP
         }
     }
     Ok(out)
-}
-
-/// Capability-scoped Tab completion against the live Ring 1 [`ServiceCatalog`].
-pub fn complete_command_prefix<const S: usize>(
-    prefix: &str,
-    catalog: &ServiceCatalog<S>,
-    session_badge: u64,
-    max_tier: u8,
-    held_rights: u32,
-    out: &mut [NativeOperationSpec],
-) -> Result<usize, KernelErrorCode> {
-    catalog.discover_by_prefix(session_badge, max_tier, held_rights, prefix, out)
 }
 
 pub use crate::console_history::{ConsoleHistory, escape_control_chars};

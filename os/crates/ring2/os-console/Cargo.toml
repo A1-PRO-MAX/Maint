@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
-description = "Ring 2 #![no_std], #![forbid(unsafe_code)] Zero-PTY typed command console, approval proxy, and session handle bindings (zero external protocol dependency)"
+description = "Ring 2 #![no_std], #![forbid(unsafe_code)] Zero-PTY typed command console, L0 client renderer, and streaming consumer (strictly zero Ring 1 service dependencies)"
 
 [lib]
 bench = false
@@ -16,10 +16,10 @@ workspace = true
 
 [dependencies]
 os-abi = { workspace = true }
-os-svc-bus = { workspace = true }
-os-svc-compositor = { workspace = true }
 os-user-procmgr = { workspace = true }
 
 [dev-dependencies]
 os-tcb = { workspace = true }
+os-svc-bus = { workspace = true }
+os-svc-compositor = { workspace = true }
 os-svc-governance = { workspace = true }

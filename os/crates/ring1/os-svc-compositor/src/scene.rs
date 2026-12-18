@@ -4,7 +4,7 @@ use os_abi::compositor_abi::{
     CompositorLayerKind, SURFACE_LAYER_FLAG_DIRECT_BLIT_ELIGIBLE,
     SURFACE_LAYER_FLAG_TRUSTED_OVERLAY, SurfaceLayerDescV2,
 };
-use os_abi::constants::{RING0_DOMAIN_COMPOSITOR, RING0_DOMAIN_GOV, RING0_PIXEL_FMT_BGRX8888};
+use os_abi::constants::{DOMAIN_COMPOSITOR, DOMAIN_GOV, UI_PIXEL_FMT_BGRX8888};
 use os_abi::display_abi::DirtyRectV2;
 use os_abi::error::KernelErrorCode;
 
@@ -27,7 +27,7 @@ const EMPTY_LAYER: SurfaceLayerDescV2 = SurfaceLayerDescV2 {
     width: 0,
     height: 0,
     stride_pixels: 0,
-    pixel_format: RING0_PIXEL_FMT_BGRX8888,
+    pixel_format: UI_PIXEL_FMT_BGRX8888,
     flags: 0,
     generation: 0,
     reserved0: 0,
@@ -72,8 +72,8 @@ impl<const LAYERS: usize> LayerScene<LAYERS> {
         let kind =
             CompositorLayerKind::from_u8(desc.z_layer).ok_or(KernelErrorCode::InvalidField)?;
         if kind == CompositorLayerKind::Layer2TrustedApproval {
-            let trusted_owner = desc.owner_domain_id == u32::from(RING0_DOMAIN_GOV)
-                || desc.owner_domain_id == u32::from(RING0_DOMAIN_COMPOSITOR);
+            let trusted_owner = desc.owner_domain_id == u32::from(DOMAIN_GOV)
+                || desc.owner_domain_id == u32::from(DOMAIN_COMPOSITOR);
             if !trusted_owner || (desc.flags & SURFACE_LAYER_FLAG_TRUSTED_OVERLAY) == 0 {
                 return Err(KernelErrorCode::PermissionDenied);
             }

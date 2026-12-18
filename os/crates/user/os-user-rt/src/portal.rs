@@ -1,17 +1,38 @@
 //! Zero-copy shared-memory console portal reader/writer (`ConsoleShmPortalView`).
 //!
-//! Confines raw pointer projection of the bootloader-mapped SHM window to 2 audited `unsafe`
-//! blocks after strict CRC32C header validation.
+//! Confines raw pointer projection of the bootloader-mapped Dual-CPL3 SHM window to **2** audited
+//! `unsafe` blocks total after strict CRC32C header validation (`<= 4` crate unsafe budget).
 
 use core::sync::atomic::{AtomicU32, Ordering};
 
+use os_abi::catalog_view::CatalogProjectionView;
 use os_abi::compositor_abi::ConsoleShmPortalHeaderV2;
 use os_abi::console_shm::{
-    ConsoleLiveTelemetryV2, SHM_INPUT_RING_CONS_TAIL_OFF, SHM_INPUT_RING_PROD_HEAD_OFF,
-    SHM_INPUT_RING_SLOTS_OFF,
+    ConsoleIpcReplyV2, ConsoleIpcRequestV2, ConsoleLiveTelemetryV2, SHM_INPUT_RING_CONS_TAIL_OFF,
+    SHM_INPUT_RING_PROD_HEAD_OFF, SHM_INPUT_RING_SLOTS_OFF,
+};
+use os_abi::constants::{
+    KERN_CONSOLE_SHM_CATALOG_OFF, KERN_CONSOLE_SHM_HEARTBEAT_OFF, KERN_CONSOLE_SHM_IPC_REPLY_OFF,
+    KERN_CONSOLE_SHM_PEER_OFF,
 };
 use os_abi::error::KernelErrorCode;
 use os_abi::input_abi::KeyEventV2;
+use os_abi::operation_abi::AuthenticatedPeer;
+use os_abi::stream_abi::StreamRenderHeartbeatV2;
+
+/// Non-overlapping mutable/shared references into the validated Dual-CPL3 `ConsoleShmPortalV2`.
+pub struct PortalRegions<'a> {
+    pub heartbeat: &'a StreamRenderHeartbeatV2,
+    pub input_prod: &'a AtomicU32,
+    pub input_cons: &'a AtomicU32,
+    pub input_slots: &'a [KeyEventV2],
+    pub ipc_req: &'a mut ConsoleIpcRequestV2,
+    pub peer: &'a AuthenticatedPeer,
+    pub telemetry: Option<ConsoleLiveTelemetryV2>,
+    pub ipc_reply: &'a mut ConsoleIpcReplyV2,
+    pub catalog: &'a mut CatalogProjectionView<32>,
+    pub surface: &'a mut [u32],
+}
 
 /// Validated zero-copy view over the CPL3 `ConsoleShmPortalV2` shared memory mapping.
 pub struct ConsoleShmPortalView {
@@ -40,26 +61,64 @@ impl ConsoleShmPortalView {
         &self.header
     }
 
+    /// Project all validated non-overlapping SHM portal regions in ONE audited `unsafe` block.
+    pub fn with_regions<R>(&mut self, f: impl FnOnce(PortalRegions<'_>) -> R) -> R {
+        let base = self.base_va;
+        let ring_base = base + (self.header.input_ring_offset as usize);
+        let ring_slots = usize::from(self.header.input_ring_slots);
+        let req_ptr = (base + (self.header.idl_req_offset as usize)) as *mut ConsoleIpcRequestV2;
+        let peer_ptr = (base + KERN_CONSOLE_SHM_PEER_OFF) as *const AuthenticatedPeer;
+        let rep_ptr =
+            (base + (self.header.idl_rep_offset as usize)) as *const ConsoleLiveTelemetryV2;
+        let ipc_rep_ptr = (base + KERN_CONSOLE_SHM_IPC_REPLY_OFF) as *mut ConsoleIpcReplyV2;
+        let cat_ptr = (base + KERN_CONSOLE_SHM_CATALOG_OFF) as *mut CatalogProjectionView<32>;
+        let surf_ptr = (base + (self.header.surface_offset as usize)) as *mut u32;
+        let surf_len = (self.header.surface_bytes as usize) / 4;
+
+        // SAFETY: `header.validate()` + compile-time size assertions in `os_abi::console_shm`
+        // prove every sub-region lies strictly within `[base_va, base_va + total_shm_bytes)`
+        // and is pairwise disjoint (zero aliasing).
+        let regions = unsafe {
+            let raw_t = core::ptr::read_volatile(rep_ptr);
+            let telemetry = if raw_t.validate().is_ok() {
+                Some(raw_t)
+            } else {
+                None
+            };
+            PortalRegions {
+                heartbeat: &*((base + KERN_CONSOLE_SHM_HEARTBEAT_OFF)
+                    as *const StreamRenderHeartbeatV2),
+                input_prod: &*((ring_base + SHM_INPUT_RING_PROD_HEAD_OFF) as *const AtomicU32),
+                input_cons: &*((ring_base + SHM_INPUT_RING_CONS_TAIL_OFF) as *const AtomicU32),
+                input_slots: core::slice::from_raw_parts(
+                    (ring_base + SHM_INPUT_RING_SLOTS_OFF) as *const KeyEventV2,
+                    ring_slots,
+                ),
+                ipc_req: &mut *req_ptr,
+                peer: &*peer_ptr,
+                telemetry,
+                ipc_reply: &mut *ipc_rep_ptr,
+                catalog: &mut *cat_ptr,
+                surface: core::slice::from_raw_parts_mut(surf_ptr, surf_len),
+            }
+        };
+        f(regions)
+    }
+
     /// Zero-syscall SPSC consumer pop from `InputRing` (`Acquire` on producer head, `Release` on tail).
-    pub fn poll_key_event(&self) -> Option<KeyEventV2> {
-        let ring_base = self.base_va + (self.header.input_ring_offset as usize);
+    pub fn poll_key_event(&mut self) -> Option<KeyEventV2> {
         let mask = u32::from(self.header.input_ring_slots) - 1;
-        // SAFETY: `header.validate()` verified `input_ring_offset` + `input_ring_slots` (power of 2)
-        // fit within `total_shm_bytes`; `prod_head` and `cons_tail` occupy separate 64 B cache lines.
-        unsafe {
-            let prod = &*((ring_base + SHM_INPUT_RING_PROD_HEAD_OFF) as *const AtomicU32);
-            let cons = &*((ring_base + SHM_INPUT_RING_CONS_TAIL_OFF) as *const AtomicU32);
-            let tail = cons.load(Ordering::Relaxed);
-            let head = prod.load(Ordering::Acquire);
+        self.with_regions(|r| {
+            let tail = r.input_cons.load(Ordering::Relaxed);
+            let head = r.input_prod.load(Ordering::Acquire);
             if tail == head {
                 return None;
             }
             let slot_idx = (tail & mask) as usize;
-            let slots_ptr = (ring_base + SHM_INPUT_RING_SLOTS_OFF) as *const KeyEventV2;
-            let ev = core::ptr::read_volatile(slots_ptr.add(slot_idx));
-            cons.store(tail.wrapping_add(1), Ordering::Release);
+            let ev = r.input_slots.get(slot_idx).copied()?;
+            r.input_cons.store(tail.wrapping_add(1), Ordering::Release);
             Some(ev)
-        }
+        })
     }
 
     /// Borrow mutable WB-RAM surface pixels and read the sealed `ConsoleLiveTelemetryV2` reply.
@@ -67,22 +126,6 @@ impl ConsoleShmPortalView {
         &mut self,
         f: impl FnOnce(&mut [u32], Option<ConsoleLiveTelemetryV2>) -> R,
     ) -> R {
-        let surf_ptr = (self.base_va + (self.header.surface_offset as usize)) as *mut u32;
-        let surf_len = (self.header.surface_bytes as usize) / 4;
-        let rep_ptr =
-            (self.base_va + (self.header.idl_rep_offset as usize)) as *const ConsoleLiveTelemetryV2;
-        // SAFETY: `header.validate()` proved `surface_offset + surface_bytes <= total_shm_bytes`
-        // and `idl_rep_offset + 128 <= idl_rep_offset + idl_buf_bytes <= surface_offset` (disjoint).
-        let (pixels, telem) = unsafe {
-            let px = core::slice::from_raw_parts_mut(surf_ptr, surf_len);
-            let raw = core::ptr::read_volatile(rep_ptr);
-            let valid = if raw.validate().is_ok() {
-                Some(raw)
-            } else {
-                None
-            };
-            (px, valid)
-        };
-        f(pixels, telem)
+        self.with_regions(|r| f(r.surface, r.telemetry))
     }
 }

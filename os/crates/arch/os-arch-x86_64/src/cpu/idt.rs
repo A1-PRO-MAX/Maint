@@ -167,14 +167,14 @@ pub fn build_fault_frame(
     raw_detail[8..16].copy_from_slice(&fault_ip.to_le_bytes());
     raw_detail[16..24].copy_from_slice(&error_bits.to_le_bytes());
     let summary =
-        os_abi::audit::fast_summary16(os_abi::constants::RING0_DOM_FAULT_DETAIL, &raw_detail);
+        os_abi::audit::fast_summary16(os_abi::constants::ABI_DOM_FAULT_DETAIL, &raw_detail);
     let addr_or_detail_hash = u64::from_le_bytes([
         summary[0], summary[1], summary[2], summary[3], summary[4], summary[5], summary[6],
         summary[7],
     ]);
     let mut frame = FaultFrameV2 {
-        magic: os_abi::constants::RING0_FAULT_MAGIC,
-        abi_version: os_abi::constants::RING0_ABI_VERSION,
+        magic: os_abi::constants::ABI_FAULT_MAGIC,
+        abi_version: os_abi::constants::ABI_VERSION,
         fault_code: u16::from(vector).max(1),
         faulting_tcb_id,
         reserved0: 0,

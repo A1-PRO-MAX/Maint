@@ -3,12 +3,12 @@
 
 use os_abi::bitset_pool::valid_mask_u64;
 use os_abi::codec::wrap_ring_index;
-use os_abi::constants::{RING0_MAX_PLUMB_ATTR_BYTES, RING0_MAX_PLUMB_HOPS};
+use os_abi::constants::{SVC_MAX_PLUMB_ATTR_BYTES, SVC_MAX_PLUMB_HOPS};
 use os_abi::error::KernelErrorCode;
 use os_abi::tlv::validate_args_tlv_v2;
 
-pub const PLUMBER_MAX_HOPS: u8 = RING0_MAX_PLUMB_HOPS;
-pub const PLUMBER_MAX_ATTRS_BYTES: usize = RING0_MAX_PLUMB_ATTR_BYTES;
+pub const PLUMBER_MAX_HOPS: u8 = SVC_MAX_PLUMB_HOPS;
+pub const PLUMBER_MAX_ATTRS_BYTES: usize = SVC_MAX_PLUMB_ATTR_BYTES;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PlumberRule {

@@ -1,125 +1,144 @@
 //! Boot handoff, higher-half address layout, architecture IDs, memory types, and exit codes.
 
 /// Architecture IDs.
-pub const RING0_ARCH_X86_64: u16 = 1;
-pub const RING0_ARCH_AARCH64: u16 = 2;
-pub const RING0_ARCH_RISCV64: u16 = 3;
+pub const KERN_ARCH_X86_64: u16 = 1;
+pub const KERN_ARCH_AARCH64: u16 = 2;
+pub const KERN_ARCH_RISCV64: u16 = 3;
 
 /// Supported page shifts.
-pub const RING0_PAGE_SHIFT_4K: u8 = 12;
-pub const RING0_PAGE_SHIFT_64K: u8 = 16;
-pub const RING0_PAGE_SHIFT_2M: u8 = 21;
-pub const RING0_PAGE_SHIFT_1G: u8 = 30;
+pub const ABI_PAGE_SHIFT_4K: u8 = 12;
+pub const ABI_PAGE_SHIFT_64K: u8 = 16;
+pub const ABI_PAGE_SHIFT_2M: u8 = 21;
+pub const ABI_PAGE_SHIFT_1G: u8 = 30;
 
 /// Memory map entry types.
-pub const RING0_MEM_TYPE_USABLE: u8 = 1;
-pub const RING0_MEM_TYPE_RESERVED: u8 = 2;
-pub const RING0_MEM_TYPE_ACPI_RECLAIM: u8 = 3;
-pub const RING0_MEM_TYPE_KERNEL_IMAGE: u8 = 4;
-pub const RING0_MEM_TYPE_MMIO: u8 = 5;
-pub const RING0_MEM_TYPE_FW_RESERVED: u8 = 6;
+pub const KERN_MEM_TYPE_USABLE: u8 = 1;
+pub const KERN_MEM_TYPE_RESERVED: u8 = 2;
+pub const KERN_MEM_TYPE_ACPI_RECLAIM: u8 = 3;
+pub const KERN_MEM_TYPE_KERNEL_IMAGE: u8 = 4;
+pub const KERN_MEM_TYPE_MMIO: u8 = 5;
+pub const KERN_MEM_TYPE_FW_RESERVED: u8 = 6;
 
 /// Boot / hardware / firmware flags.
-pub const RING0_BOOT_FLAG_ZERO_PTY: u64 = 1 << 0;
-pub const RING0_BOOT_FLAG_STRICT_ABI: u64 = 1 << 1;
-pub const RING0_BOOT_FLAG_ZERO_ON_ALLOC: u64 = 1 << 2;
+pub const KERN_BOOT_FLAG_ZERO_PTY: u64 = 1 << 0;
+pub const KERN_BOOT_FLAG_STRICT_ABI: u64 = 1 << 1;
+pub const KERN_BOOT_FLAG_ZERO_ON_ALLOC: u64 = 1 << 2;
 /// Execute deterministic multi-tick closed-loop self-check and exit cleanly (headless CI).
-pub const RING0_BOOT_FLAG_SELFCHECK_EXIT: u64 = 1 << 3;
+pub const KERN_BOOT_FLAG_SELFCHECK_EXIT: u64 = 1 << 3;
 /// Enter live dual-channel interactive console (COM1 + UEFI GOP graphical terminal).
-pub const RING0_BOOT_FLAG_INTERACTIVE_CONSOLE: u64 = 1 << 4;
+pub const KERN_BOOT_FLAG_INTERACTIVE_CONSOLE: u64 = 1 << 4;
 /// Indicates a verified `BootFramebufferDescV2` is attached at `framebuffer_desc_phys`.
-pub const RING0_BOOT_FLAG_HAS_FRAMEBUFFER: u64 = 1 << 5;
+pub const KERN_BOOT_FLAG_HAS_FRAMEBUFFER: u64 = 1 << 5;
 /// Indicates a measured CPL3 init console (`InitUserProcessDescV2`) is attached at `init_bundle_phys`.
-pub const RING0_BOOT_FLAG_HAS_INIT_CONSOLE: u64 = 1 << 6;
-pub const RING0_BOOT_FLAG_ALL: u64 = 0x007F;
+pub const KERN_BOOT_FLAG_HAS_INIT_CONSOLE: u64 = 1 << 6;
+/// Indicates a measured Ring 1 CPL3 system daemon (`\EFI\OS\SYSD.ELF`) is attached at `KERN_BOOT_INFO_SYSD_OFF`.
+pub const KERN_BOOT_FLAG_HAS_SYSD: u64 = 1 << 7;
+pub const KERN_BOOT_FLAG_ALL: u64 = 0x00FF;
 
-pub const RING0_FW_ATTEST_FLAG_ALL: u32 = 0x7;
-pub const RING0_HW_CAP_IOMMU: u32 = 1 << 0;
-pub const RING0_HW_CAP_CXL: u32 = 1 << 1;
-pub const RING0_HW_CAP_ZNS_FDP: u32 = 1 << 2;
-pub const RING0_HW_CAP_HYBRID: u32 = 1 << 3;
-pub const RING0_HW_CAP_HFI: u32 = 1 << 4;
-pub const RING0_HW_CAP_ALL: u32 = 0x1F;
+pub const KERN_FW_ATTEST_FLAG_ALL: u32 = 0x7;
+pub const KERN_HW_CAP_IOMMU: u32 = 1 << 0;
+pub const KERN_HW_CAP_CXL: u32 = 1 << 1;
+pub const KERN_HW_CAP_ZNS_FDP: u32 = 1 << 2;
+pub const KERN_HW_CAP_HYBRID: u32 = 1 << 3;
+pub const KERN_HW_CAP_HFI: u32 = 1 << 4;
+pub const KERN_HW_CAP_ALL: u32 = 0x1F;
 
 /// Canonical 4 KiB page granularity & kernel stack/RFLAGS constants (zero scattered literals).
-pub const RING0_PAGE_BYTES: usize = 4096;
-pub const RING0_PAGE_BYTES_U64: u64 = 4096;
-pub const RING0_KSTACK_SYSCALL_BYTES: usize = 16_384;
-pub const RING0_KSTACK_IST_BYTES: usize = 4096;
-pub const RING0_USER_RFLAGS_DEFAULT: u64 = 0x0002;
+pub const ABI_PAGE_BYTES: usize = 4096;
+pub const ABI_PAGE_BYTES_U64: u64 = 4096;
+pub const KERN_KSTACK_SYSCALL_BYTES: usize = 16_384;
+pub const KERN_KSTACK_IST_BYTES: usize = 4096;
+pub const KERN_USER_RFLAGS_DEFAULT: u64 = 0x0002;
 
 /// Higher-half direct map and kernel stack layout shared between `os-boot-uefi` and `os-kernel`.
-pub const RING0_HHDM_OFFSET: u64 = 0xFFFF_8000_0000_0000;
-pub const RING0_KERNEL_STACK_GUARD_VA: u64 = 0xFFFF_FFFF_8020_0000;
-pub const RING0_KERNEL_STACK_BASE_VA: u64 = 0xFFFF_FFFF_8020_1000;
-pub const RING0_KERNEL_STACK_PAGES: usize = 8;
+pub const KERN_HHDM_OFFSET: u64 = 0xFFFF_8000_0000_0000;
+pub const KERN_KERNEL_STACK_GUARD_VA: u64 = 0xFFFF_FFFF_8020_0000;
+pub const KERN_KERNEL_STACK_BASE_VA: u64 = 0xFFFF_FFFF_8020_1000;
+pub const KERN_KERNEL_STACK_PAGES: usize = 8;
 /// Lower-half user-accessible W^X pages (root table slot 1, disjoint from low trampoline).
-pub const RING0_CPL3_SELFTEST_CODE_VA: u64 = 0x0000_0080_0000_0000;
-pub const RING0_CPL3_SELFTEST_STACK_VA: u64 = 0x0000_0080_0000_2000;
-pub const RING0_CPL3_SELFTEST_STACK_TOP_VA: u64 = 0x0000_0080_0000_2FF0;
+pub const KERN_CPL3_SELFTEST_CODE_VA: u64 = 0x0000_0080_0000_0000;
+pub const KERN_CPL3_SELFTEST_STACK_VA: u64 = 0x0000_0080_0000_2000;
+pub const KERN_CPL3_SELFTEST_STACK_TOP_VA: u64 = 0x0000_0080_0000_2FF0;
+
+/// Lower-half user virtual layout for the measured Ring 1 CPL3 system daemon (`\EFI\OS\SYSD.ELF`).
+pub const KERN_RING1_SYSD_BASE_VA: u64 = 0x0000_0080_0020_0000;
+pub const KERN_RING1_SYSD_MAX_IMAGE_BYTES: usize = 512 * 1024;
+pub const KERN_RING1_SYSD_STACK_GUARD_VA: u64 = 0x0000_0080_0038_0000;
+pub const KERN_RING1_SYSD_STACK_BASE_VA: u64 = 0x0000_0080_0038_1000;
+pub const KERN_RING1_SYSD_STACK_PAGES: usize = 48;
+pub const KERN_RING1_SYSD_STACK_TOP_VA: u64 =
+    KERN_RING1_SYSD_STACK_BASE_VA + (KERN_RING1_SYSD_STACK_PAGES as u64 * ABI_PAGE_BYTES_U64) - 16;
+/// Ring 1 exclusive private governance/Layer-2 backing pages (strictly UNMAPPED in Ring 2 PML4 #2).
+pub const KERN_RING1_PRIVATE_VA: u64 = 0x0000_0080_003F_0000;
+pub const KERN_RING1_PRIVATE_PAGES: usize = 4;
 
 /// Lower-half user virtual layout for the measured Ring 2 CPL3 console (`\EFI\OS\CONSOLE.ELF`).
-pub const RING0_USER_CONSOLE_BASE_VA: u64 = 0x0000_0080_0040_0000;
-pub const RING0_USER_CONSOLE_MAX_IMAGE_BYTES: usize = 512 * 1024;
-pub const RING0_USER_CONSOLE_STACK_GUARD_VA: u64 = 0x0000_0080_0060_0000;
-pub const RING0_USER_CONSOLE_STACK_BASE_VA: u64 = 0x0000_0080_0060_1000;
-pub const RING0_USER_CONSOLE_STACK_PAGES: usize = 48;
-pub const RING0_USER_CONSOLE_STACK_TOP_VA: u64 = RING0_USER_CONSOLE_STACK_BASE_VA
-    + (RING0_USER_CONSOLE_STACK_PAGES as u64 * RING0_PAGE_BYTES_U64)
+pub const KERN_USER_CONSOLE_BASE_VA: u64 = 0x0000_0080_0040_0000;
+pub const KERN_USER_CONSOLE_MAX_IMAGE_BYTES: usize = 512 * 1024;
+pub const KERN_USER_CONSOLE_STACK_GUARD_VA: u64 = 0x0000_0080_0060_0000;
+pub const KERN_USER_CONSOLE_STACK_BASE_VA: u64 = 0x0000_0080_0060_1000;
+pub const KERN_USER_CONSOLE_STACK_PAGES: usize = 48;
+pub const KERN_USER_CONSOLE_STACK_TOP_VA: u64 = KERN_USER_CONSOLE_STACK_BASE_VA
+    + (KERN_USER_CONSOLE_STACK_PAGES as u64 * ABI_PAGE_BYTES_U64)
     - 16;
-pub const RING0_USER_CONSOLE_SHM_VA: u64 = 0x0000_0080_0100_0000;
-pub const RING0_CONSOLE_SHM_INPUT_RING_OFF: u32 = 4096;
-pub const RING0_CONSOLE_SHM_INPUT_SLOTS: u16 = 64;
-pub const RING0_CONSOLE_SHM_IDL_REQ_OFF: u32 = 12_288;
-pub const RING0_CONSOLE_SHM_IDL_REP_OFF: u32 = 20_480;
-pub const RING0_CONSOLE_SHM_IDL_BUF_BYTES: u32 = 8192;
-pub const RING0_CONSOLE_SHM_SURFACE_OFF: u32 = 65_536;
+pub const KERN_USER_CONSOLE_SHM_VA: u64 = 0x0000_0080_0100_0000;
+pub const KERN_CONSOLE_SHM_HEARTBEAT_OFF: usize = 128;
+pub const KERN_CONSOLE_SHM_INPUT_RING_OFF: u32 = 4096;
+pub const KERN_CONSOLE_SHM_INPUT_SLOTS: u16 = 64;
+pub const KERN_CONSOLE_SHM_IDL_REQ_OFF: u32 = 12_288;
+pub const KERN_CONSOLE_SHM_PEER_OFF: usize = 16_384;
+pub const KERN_CONSOLE_SHM_IDL_REP_OFF: u32 = 20_480;
+pub const KERN_CONSOLE_SHM_IPC_REPLY_OFF: usize = 20_608;
+pub const KERN_CONSOLE_SHM_CATALOG_OFF: usize = 28_800;
+pub const KERN_CONSOLE_SHM_IDL_BUF_BYTES: u32 = 8192;
+pub const KERN_CONSOLE_SHM_SURFACE_OFF: u32 = 65_536;
 
 /// Canonical byte offsets within the 4 KiB `boot_info_phys` handoff page.
-pub const RING0_BOOT_INFO_ATTEST_OFF: u64 = 256;
-pub const RING0_BOOT_INFO_RING_TABLE_OFF: u64 = 512;
-pub const RING0_BOOT_INFO_ROOT_CNODE_OFF: u64 = 1024;
-pub const RING0_BOOT_INFO_ACPI_FALLBACK_OFF: u64 = 1536;
-pub const RING0_BOOT_INFO_TOPO_OFF: u64 = 2048;
-pub const RING0_BOOT_INFO_CMD_RING_OFF: u64 = 2560;
-pub const RING0_BOOT_INFO_FB_OFF: u64 = 3072;
-pub const RING0_BOOT_INFO_INIT_OFF: u64 = 3328;
+pub const KERN_BOOT_INFO_ATTEST_OFF: u64 = 256;
+pub const KERN_BOOT_INFO_RING_TABLE_OFF: u64 = 512;
+pub const KERN_BOOT_INFO_ROOT_CNODE_OFF: u64 = 1024;
+pub const KERN_BOOT_INFO_ACPI_FALLBACK_OFF: u64 = 1536;
+pub const KERN_BOOT_INFO_TOPO_OFF: u64 = 2048;
+pub const KERN_BOOT_INFO_CMD_RING_OFF: u64 = 2560;
+pub const KERN_BOOT_INFO_FB_OFF: u64 = 3072;
+pub const KERN_BOOT_INFO_INIT_OFF: u64 = 3328;
+pub const KERN_BOOT_INFO_SYSD_OFF: u64 = 3456;
 
 /// QEMU `isa-debug-exit` I/O port (`iobase=0xf4,iosize=0x04`) and deterministic exit codes.
 /// Note: QEMU computes process exit code as `(value << 1) | 1` (`0x10` -> `33`).
-pub const RING0_QEMU_DEBUG_EXIT_PORT: u16 = 0x00F4;
-pub const RING0_EXIT_CODE_OK: u32 = 0x10;
-pub const RING0_EXIT_CODE_H0_FAIL: u32 = 0x11;
-pub const RING0_EXIT_CODE_BS_FAIL: u32 = 0x12;
-pub const RING0_EXIT_CODE_FS_FAIL: u32 = 0x13;
-pub const RING0_EXIT_CODE_ELF_FAIL: u32 = 0x14;
-pub const RING0_EXIT_CODE_ALLOC_FAIL: u32 = 0x15;
-pub const RING0_EXIT_CODE_PT_FAIL: u32 = 0x16;
-pub const RING0_EXIT_CODE_PT_AUDIT_FAIL: u32 = 0x17;
-pub const RING0_EXIT_CODE_EXIT_BS_FAIL: u32 = 0x18;
-pub const RING0_EXIT_CODE_BOOT_PANIC: u32 = 0x19;
-pub const RING0_EXIT_CODE_KERNEL_NULL_INFO: u32 = 0x20;
-pub const RING0_EXIT_CODE_KERNEL_WX_FAIL: u32 = 0x21;
-pub const RING0_EXIT_CODE_KERNEL_SEC_BITS_FAIL: u32 = 0x22;
-pub const RING0_EXIT_CODE_KERNEL_INVALID_INFO: u32 = 0x23;
-pub const RING0_EXIT_CODE_KERNEL_HW_CAPS_FAIL: u32 = 0x24;
-pub const RING0_EXIT_CODE_KERNEL_TSC_FAIL: u32 = 0x25;
-pub const RING0_EXIT_CODE_KERNEL_LOOP_FAIL: u32 = 0x26;
-pub const RING0_EXIT_CODE_KERNEL_CPL3_FAIL: u32 = 0x27;
-pub const RING0_EXIT_CODE_KERNEL_USER_CONSOLE_FAIL: u32 = 0x28;
-pub const RING0_EXIT_CODE_KERNEL_PANIC: u32 = 0x2F;
+pub const KERN_QEMU_DEBUG_EXIT_PORT: u16 = 0x00F4;
+pub const KERN_EXIT_CODE_OK: u32 = 0x10;
+pub const KERN_EXIT_CODE_H0_FAIL: u32 = 0x11;
+pub const KERN_EXIT_CODE_BS_FAIL: u32 = 0x12;
+pub const KERN_EXIT_CODE_FS_FAIL: u32 = 0x13;
+pub const KERN_EXIT_CODE_ELF_FAIL: u32 = 0x14;
+pub const KERN_EXIT_CODE_ALLOC_FAIL: u32 = 0x15;
+pub const KERN_EXIT_CODE_PT_FAIL: u32 = 0x16;
+pub const KERN_EXIT_CODE_PT_AUDIT_FAIL: u32 = 0x17;
+pub const KERN_EXIT_CODE_EXIT_BS_FAIL: u32 = 0x18;
+pub const KERN_EXIT_CODE_BOOT_PANIC: u32 = 0x19;
+pub const KERN_EXIT_CODE_KERNEL_NULL_INFO: u32 = 0x20;
+pub const KERN_EXIT_CODE_KERNEL_WX_FAIL: u32 = 0x21;
+pub const KERN_EXIT_CODE_KERNEL_SEC_BITS_FAIL: u32 = 0x22;
+pub const KERN_EXIT_CODE_KERNEL_INVALID_INFO: u32 = 0x23;
+pub const KERN_EXIT_CODE_KERNEL_HW_CAPS_FAIL: u32 = 0x24;
+pub const KERN_EXIT_CODE_KERNEL_TSC_FAIL: u32 = 0x25;
+pub const KERN_EXIT_CODE_KERNEL_LOOP_FAIL: u32 = 0x26;
+pub const KERN_EXIT_CODE_KERNEL_CPL3_FAIL: u32 = 0x27;
+pub const KERN_EXIT_CODE_KERNEL_USER_CONSOLE_FAIL: u32 = 0x28;
+pub const KERN_EXIT_CODE_KERNEL_PANIC: u32 = 0x2F;
 
 /// Canonical boot attestation policy label and self-test frame tag (zero scattered literals).
-pub const RING0_UEFI_DEFAULT_POLICY_LABEL: &[u8] = b"os-boot-uefi-default-policy-v2";
-pub const RING0_UEFI_SELFTEST_TAG: &[u8] = b"UEFI_H0_OK";
+pub const KERN_UEFI_DEFAULT_POLICY_LABEL: &[u8] = b"os-boot-uefi-default-policy-v2";
+pub const KERN_UEFI_SELFTEST_TAG: &[u8] = b"UEFI_H0_OK";
 
 /// Primordial Ring 1 control-plane & isolated driver default address-space layout constants.
-pub const RING0_PRIMORDIAL_PT_PROCMGR: u64 = 0x0011_0000;
-pub const RING0_PRIMORDIAL_PT_GOV: u64 = 0x0012_0000;
-pub const RING0_PRIMORDIAL_PT_DEVMGR: u64 = 0x0013_0000;
-pub const RING0_PRIMORDIAL_IPC_BASE_VA: u64 = 0x1000_0000;
-pub const RING0_PRIMORDIAL_IPC_STRIDE: u64 = 0x0001_0000;
-pub const RING0_DRIVER_PT_BASE_PHYS: u64 = 0x0020_0000;
-pub const RING0_DEFAULT_DRIVER_AFFINITY: u64 = 0x000F;
-pub const RING0_DEFAULT_DRIVER_PRIO: u8 = 4;
-pub const RING0_DEFAULT_DRIVER_FIXED_BUFS: u16 = 4;
+pub const KERN_PRIMORDIAL_PT_PROCMGR: u64 = 0x0011_0000;
+pub const KERN_PRIMORDIAL_PT_GOV: u64 = 0x0012_0000;
+pub const KERN_PRIMORDIAL_PT_DEVMGR: u64 = 0x0013_0000;
+pub const KERN_PRIMORDIAL_IPC_BASE_VA: u64 = 0x1000_0000;
+pub const KERN_PRIMORDIAL_IPC_STRIDE: u64 = 0x0001_0000;
+pub const KERN_DRIVER_PT_BASE_PHYS: u64 = 0x0020_0000;
+pub const KERN_DEFAULT_DRIVER_AFFINITY: u64 = 0x000F;
+pub const KERN_DEFAULT_DRIVER_PRIO: u8 = 4;
+pub const KERN_DEFAULT_DRIVER_FIXED_BUFS: u16 = 4;

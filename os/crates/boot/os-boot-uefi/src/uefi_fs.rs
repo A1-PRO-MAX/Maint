@@ -9,8 +9,8 @@ use core::ptr::NonNull;
 use os_abi::boot::MemoryMapEntryV2;
 use os_abi::boot_handoff::{UefiExitBootServicesMachine, UefiExitState};
 use os_abi::constants::{
-    RING0_MEM_TYPE_ACPI_RECLAIM, RING0_MEM_TYPE_FW_RESERVED, RING0_MEM_TYPE_MMIO,
-    RING0_MEM_TYPE_RESERVED, RING0_MEM_TYPE_USABLE, RING0_PAGE_BYTES,
+    ABI_PAGE_BYTES, KERN_MEM_TYPE_ACPI_RECLAIM, KERN_MEM_TYPE_FW_RESERVED, KERN_MEM_TYPE_MMIO,
+    KERN_MEM_TYPE_RESERVED, KERN_MEM_TYPE_USABLE,
 };
 use os_abi::error::KernelErrorCode;
 
@@ -21,7 +21,7 @@ use super::uefi_proto::{
 };
 pub use super::uefi_proto::{EfiBootServices, EfiSystemTable};
 
-const PAGE_BYTES: usize = RING0_PAGE_BYTES;
+const PAGE_BYTES: usize = ABI_PAGE_BYTES;
 
 struct OpenFileGuard {
     root: NonNull<EfiFileProtocol>,
@@ -387,11 +387,11 @@ fn parse_efi_memmap(
         let len = d.num_pages.saturating_mul(PAGE_BYTES as u64);
         if len > 0 {
             let mem_type = match d.mem_type {
-                7 => RING0_MEM_TYPE_USABLE,
-                9 => RING0_MEM_TYPE_ACPI_RECLAIM,
-                11 | 12 => RING0_MEM_TYPE_MMIO,
-                1..=6 => RING0_MEM_TYPE_FW_RESERVED,
-                _ => RING0_MEM_TYPE_RESERVED,
+                7 => KERN_MEM_TYPE_USABLE,
+                9 => KERN_MEM_TYPE_ACPI_RECLAIM,
+                11 | 12 => KERN_MEM_TYPE_MMIO,
+                1..=6 => KERN_MEM_TYPE_FW_RESERVED,
+                _ => KERN_MEM_TYPE_RESERVED,
             };
             let mut entry = MemoryMapEntryV2 {
                 base_phys: d.phys_start,

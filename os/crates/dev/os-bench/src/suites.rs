@@ -15,13 +15,13 @@ use os_abi::boot::{BootRingTableV2, MemoryMapEntryV2};
 use os_abi::boot_info::KernelBootInfoV2;
 use os_abi::bus_frame::OperationManifestV2;
 use os_abi::constants::{
-    RING0_ABI_VERSION, RING0_ARCH_X86_64, RING0_BOOT_FLAG_STRICT_ABI, RING0_BOOT_FLAG_ZERO_PTY,
-    RING0_BOOT_MAGIC, RING0_CAP_FLAG_LIVE, RING0_CAP_RIGHT_CONFIGURE, RING0_CAP_RIGHT_INVOKE,
-    RING0_CAP_RIGHT_MAP, RING0_CAP_RIGHT_READ, RING0_CAP_RIGHT_WRITE, RING0_DOMAIN_GOV,
-    RING0_DOMAIN_NS, RING0_DOMAIN_STORAGE, RING0_FAST_IPC_MAGIC, RING0_MANIFEST_READ_ONLY,
-    RING0_OBJ_DEVICE, RING0_OBJ_ENDPOINT, RING0_OBJ_IOMMU_DOMAIN, RING0_OBJ_IRQ_HANDLER,
-    RING0_OBJ_NOTIFICATION, RING0_OBJ_SHM_RING, RING0_OP_STORAGE_READ, RING0_PAGE_SHIFT_4K,
-    RING0_PRINCIPAL_AI_AGENT, RING0_PRINCIPAL_HUMAN_CLI, RING0_TIER_MAX, RING0_TIER_T0_READ_ONLY,
+    ABI_BOOT_MAGIC, ABI_FAST_IPC_MAGIC, ABI_PAGE_SHIFT_4K, ABI_VERSION, DOMAIN_GOV, DOMAIN_NS,
+    DOMAIN_STORAGE, KERN_ARCH_X86_64, KERN_BOOT_FLAG_STRICT_ABI, KERN_BOOT_FLAG_ZERO_PTY,
+    KERN_CAP_FLAG_LIVE, KERN_CAP_RIGHT_CONFIGURE, KERN_CAP_RIGHT_INVOKE, KERN_CAP_RIGHT_MAP,
+    KERN_CAP_RIGHT_READ, KERN_CAP_RIGHT_WRITE, KERN_OBJ_DEVICE, KERN_OBJ_ENDPOINT,
+    KERN_OBJ_IOMMU_DOMAIN, KERN_OBJ_IRQ_HANDLER, KERN_OBJ_NOTIFICATION, KERN_OBJ_SHM_RING,
+    OP_STORAGE_READ, SVC_MANIFEST_READ_ONLY, SVC_PRINCIPAL_AI_AGENT, SVC_PRINCIPAL_HUMAN_CLI,
+    SVC_TIER_MAX, SVC_TIER_T0_READ_ONLY,
 };
 use os_abi::driver_grant::DriverGrantBundleV2;
 use os_abi::error::KernelErrorCode;
@@ -168,13 +168,13 @@ fn make_boot_policy() -> StaticPolicyDescV2 {
         reserved: 0,
     };
     desc.ceiling_count = 2;
-    for (idx, kind) in [RING0_PRINCIPAL_AI_AGENT, RING0_PRINCIPAL_HUMAN_CLI]
+    for (idx, kind) in [SVC_PRINCIPAL_AI_AGENT, SVC_PRINCIPAL_HUMAN_CLI]
         .into_iter()
         .enumerate()
     {
         desc.ceilings[idx] = PrincipalCeilingV2 {
             kind,
-            max_tier: RING0_TIER_MAX,
+            max_tier: SVC_TIER_MAX,
             require_elicitation_for_t2: 1,
             allow_subprocesses: 0,
             max_targets: 100_000_000,
@@ -190,10 +190,10 @@ fn make_boot_policy() -> StaticPolicyDescV2 {
 
 fn make_boot_info() -> KernelBootInfoV2 {
     KernelBootInfoV2 {
-        magic: RING0_BOOT_MAGIC,
-        abi_version: RING0_ABI_VERSION,
-        arch_id: RING0_ARCH_X86_64,
-        page_shift: RING0_PAGE_SHIFT_4K,
+        magic: ABI_BOOT_MAGIC,
+        abi_version: ABI_VERSION,
+        arch_id: KERN_ARCH_X86_64,
+        page_shift: ABI_PAGE_SHIFT_4K,
         hw_caps_flags: 0,
         reserved0: 0,
         mem_map_entries: 1,
@@ -203,7 +203,7 @@ fn make_boot_info() -> KernelBootInfoV2 {
         hhdm_offset: 0xFFFF_8000_0000_0000,
         acpi_or_dtb_phys: 0x4000,
         boot_epoch_secs: 1,
-        boot_flags: RING0_BOOT_FLAG_ZERO_PTY | RING0_BOOT_FLAG_STRICT_ABI,
+        boot_flags: KERN_BOOT_FLAG_ZERO_PTY | KERN_BOOT_FLAG_STRICT_ABI,
         firmware_attest_phys: 0x5000,
         hw_topology_phys: 0x6000,
         root_cnode_slot_count: 64,
@@ -228,10 +228,10 @@ fn make_boot_info() -> KernelBootInfoV2 {
 }
 
 static BENCH_MANIFESTS: [OperationManifestV2; 1] = [OperationManifestV2::new_sealed(
-    RING0_DOMAIN_STORAGE,
-    RING0_OP_STORAGE_READ,
-    RING0_TIER_T0_READ_ONLY,
-    RING0_MANIFEST_READ_ONLY,
+    DOMAIN_STORAGE,
+    OP_STORAGE_READ,
+    SVC_TIER_T0_READ_ONLY,
+    SVC_MANIFEST_READ_ONLY,
     512,
     2,
     [0x11; 32],
@@ -239,10 +239,10 @@ static BENCH_MANIFESTS: [OperationManifestV2; 1] = [OperationManifestV2::new_sea
 
 const fn build_bench_eytzinger() -> Result<ConstManifestIndex<16>, KernelErrorCode> {
     let mut entries = [OperationManifestV2::new_sealed(
-        RING0_DOMAIN_STORAGE,
+        DOMAIN_STORAGE,
         1,
-        RING0_TIER_T0_READ_ONLY,
-        RING0_MANIFEST_READ_ONLY,
+        SVC_TIER_T0_READ_ONLY,
+        SVC_MANIFEST_READ_ONLY,
         256,
         1,
         [0x22; 32],
@@ -250,17 +250,17 @@ const fn build_bench_eytzinger() -> Result<ConstManifestIndex<16>, KernelErrorCo
     let mut i = 0usize;
     while i < 16 {
         let dom = if i < 6 {
-            RING0_DOMAIN_GOV
+            DOMAIN_GOV
         } else if i < 11 {
-            RING0_DOMAIN_NS
+            DOMAIN_NS
         } else {
-            RING0_DOMAIN_STORAGE
+            DOMAIN_STORAGE
         };
         entries[i] = OperationManifestV2::new_sealed(
             dom,
             0x0100 + (i as u32),
-            RING0_TIER_T0_READ_ONLY,
-            RING0_MANIFEST_READ_ONLY,
+            SVC_TIER_T0_READ_ONLY,
+            SVC_MANIFEST_READ_ONLY,
             256,
             1,
             [(i as u8) + 1; 32],
@@ -499,6 +499,54 @@ pub fn collect_footprints() -> Vec<FootprintCheck> {
             max_bytes: None,
             exact_align: Some(64),
         },
+        FootprintCheck {
+            name: "StreamChunkHeaderV2",
+            actual_bytes: size_of::<os_abi::stream_abi::StreamChunkHeaderV2>(),
+            actual_align: align_of::<os_abi::stream_abi::StreamChunkHeaderV2>(),
+            exact_bytes: Some(64),
+            max_bytes: None,
+            exact_align: Some(64),
+        },
+        FootprintCheck {
+            name: "StreamRenderHeartbeatV2",
+            actual_bytes: size_of::<os_abi::stream_abi::StreamRenderHeartbeatV2>(),
+            actual_align: align_of::<os_abi::stream_abi::StreamRenderHeartbeatV2>(),
+            exact_bytes: Some(64),
+            max_bytes: None,
+            exact_align: Some(64),
+        },
+        FootprintCheck {
+            name: "AuthenticatedPeer",
+            actual_bytes: size_of::<os_abi::operation_abi::AuthenticatedPeer>(),
+            actual_align: align_of::<os_abi::operation_abi::AuthenticatedPeer>(),
+            exact_bytes: Some(32),
+            max_bytes: None,
+            exact_align: Some(8),
+        },
+        FootprintCheck {
+            name: "TerminalLifecycleAnchor",
+            actual_bytes: size_of::<os_abi::operation_abi::TerminalLifecycleAnchor>(),
+            actual_align: align_of::<os_abi::operation_abi::TerminalLifecycleAnchor>(),
+            exact_bytes: Some(32),
+            max_bytes: None,
+            exact_align: Some(4),
+        },
+        FootprintCheck {
+            name: "ClientPaletteV2",
+            actual_bytes: size_of::<os_abi::color_abi::ClientPaletteV2>(),
+            actual_align: align_of::<os_abi::color_abi::ClientPaletteV2>(),
+            exact_bytes: Some(92),
+            max_bytes: None,
+            exact_align: Some(4),
+        },
+        FootprintCheck {
+            name: "TrustedPaletteV2",
+            actual_bytes: size_of::<os_abi::color_abi::TrustedPaletteV2>(),
+            actual_align: align_of::<os_abi::color_abi::TrustedPaletteV2>(),
+            exact_bytes: Some(32),
+            max_bytes: None,
+            exact_align: Some(4),
+        },
     ]
 }
 
@@ -513,6 +561,11 @@ pub fn collect_binaries(os_root: &Path) -> Vec<BinaryCheck> {
             "os-kernel",
             "target/x86_64-unknown-none/release/os-kernel",
             49_152u64,
+        ),
+        (
+            "os-sysd-bin",
+            "target/x86_64-unknown-none/release/os-sysd-bin",
+            163_840u64,
         ),
         (
             "os-console-bin",
@@ -563,10 +616,10 @@ pub fn run_all_benchmarks() -> Result<Vec<MetricSample>, String> {
         .install_root_cap(CapEntry {
             cap_id: NO_CAP,
             generation: 0,
-            kind: RING0_OBJ_DEVICE,
+            kind: KERN_OBJ_DEVICE,
             owner_domain_id: 1,
-            rights: RING0_CAP_RIGHT_READ | RING0_CAP_RIGHT_WRITE,
-            flags: RING0_CAP_FLAG_LIVE,
+            rights: KERN_CAP_RIGHT_READ | KERN_CAP_RIGHT_WRITE,
+            flags: KERN_CAP_FLAG_LIVE,
             badge: 55,
             object_ref: 0xCAFE,
             parent_cap_id: NO_CAP,
@@ -577,15 +630,15 @@ pub fn run_all_benchmarks() -> Result<Vec<MetricSample>, String> {
         .map_err(|e| format!("install_root_cap: {e:?}"))?;
 
     let read_call = FastIpcCapCallV2 {
-        magic: RING0_FAST_IPC_MAGIC,
-        abi_version: RING0_ABI_VERSION,
+        magic: ABI_FAST_IPC_MAGIC,
+        abi_version: ABI_VERSION,
         flags: 0,
         cap_slot: cap.cap_id,
         cap_generation: cap.generation,
-        required_rights: RING0_CAP_RIGHT_READ,
-        domain_id: RING0_DOMAIN_STORAGE,
-        object_kind: RING0_OBJ_DEVICE,
-        operation_id: RING0_OP_STORAGE_READ,
+        required_rights: KERN_CAP_RIGHT_READ,
+        domain_id: DOMAIN_STORAGE,
+        object_kind: KERN_OBJ_DEVICE,
+        operation_id: OP_STORAGE_READ,
         budget_charge_bytes: 0,
         request_id: 1,
         words: [1, 2, 3],
@@ -612,8 +665,8 @@ pub fn run_all_benchmarks() -> Result<Vec<MetricSample>, String> {
     ));
 
     let mut write_call = read_call;
-    write_call.flags = os_abi::constants::RING0_FAST_IPC_FLAG_MUTATING;
-    write_call.required_rights = RING0_CAP_RIGHT_WRITE;
+    write_call.flags = os_abi::constants::KERN_FAST_IPC_FLAG_MUTATING;
+    write_call.required_rights = KERN_CAP_RIGHT_WRITE;
     write_call.budget_charge_bytes = 64;
     out.push(measure_7_rounds(
         "ring0_path1_siphash_mutation",
@@ -685,10 +738,10 @@ pub fn run_all_benchmarks() -> Result<Vec<MetricSample>, String> {
                 .install_root(CapEntry {
                     cap_id: NO_CAP,
                     generation: 0,
-                    kind: RING0_OBJ_ENDPOINT,
+                    kind: KERN_OBJ_ENDPOINT,
                     owner_domain_id: 1,
-                    rights: RING0_CAP_RIGHT_READ | RING0_CAP_RIGHT_WRITE,
-                    flags: RING0_CAP_FLAG_LIVE,
+                    rights: KERN_CAP_RIGHT_READ | KERN_CAP_RIGHT_WRITE,
+                    flags: KERN_CAP_FLAG_LIVE,
                     badge: 1,
                     object_ref: 1,
                     parent_cap_id: NO_CAP,
@@ -704,7 +757,7 @@ pub fn run_all_benchmarks() -> Result<Vec<MetricSample>, String> {
                     .mint(
                         parent.cap_id,
                         parent.generation,
-                        RING0_CAP_RIGHT_READ,
+                        KERN_CAP_RIGHT_READ,
                         i as u64,
                     )
                     .map_err(|e| format!("mint: {e:?}"))?;
@@ -897,7 +950,7 @@ pub fn run_all_benchmarks() -> Result<Vec<MetricSample>, String> {
                 kind,
                 owner_domain_id: 77,
                 rights,
-                flags: RING0_CAP_FLAG_LIVE,
+                flags: KERN_CAP_FLAG_LIVE,
                 badge: 1,
                 object_ref: 1,
                 parent_cap_id: NO_CAP,
@@ -907,25 +960,22 @@ pub fn run_all_benchmarks() -> Result<Vec<MetricSample>, String> {
             })
             .map_err(|e| format!("drv cap: {e:?}"))
     };
-    let bar_c = mk(
-        RING0_OBJ_DEVICE,
-        RING0_CAP_RIGHT_READ | RING0_CAP_RIGHT_WRITE,
-    )?;
+    let bar_c = mk(KERN_OBJ_DEVICE, KERN_CAP_RIGHT_READ | KERN_CAP_RIGHT_WRITE)?;
     let irq_c = mk(
-        RING0_OBJ_IRQ_HANDLER,
-        RING0_CAP_RIGHT_INVOKE | RING0_CAP_RIGHT_CONFIGURE,
+        KERN_OBJ_IRQ_HANDLER,
+        KERN_CAP_RIGHT_INVOKE | KERN_CAP_RIGHT_CONFIGURE,
     )?;
     let iommu_c = mk(
-        RING0_OBJ_IOMMU_DOMAIN,
-        RING0_CAP_RIGHT_MAP | RING0_CAP_RIGHT_CONFIGURE,
+        KERN_OBJ_IOMMU_DOMAIN,
+        KERN_CAP_RIGHT_MAP | KERN_CAP_RIGHT_CONFIGURE,
     )?;
     let shm_c = mk(
-        RING0_OBJ_SHM_RING,
-        RING0_CAP_RIGHT_READ | RING0_CAP_RIGHT_WRITE,
+        KERN_OBJ_SHM_RING,
+        KERN_CAP_RIGHT_READ | KERN_CAP_RIGHT_WRITE,
     )?;
     let notif_c = mk(
-        RING0_OBJ_NOTIFICATION,
-        RING0_CAP_RIGHT_READ | RING0_CAP_RIGHT_WRITE,
+        KERN_OBJ_NOTIFICATION,
+        KERN_CAP_RIGHT_READ | KERN_CAP_RIGHT_WRITE,
     )?;
     let bundle = DriverGrantBundleV2 {
         magic: 0,
@@ -995,11 +1045,11 @@ pub fn run_all_benchmarks() -> Result<Vec<MetricSample>, String> {
             for i in 0..iters {
                 let idx = (i & 15) as u32;
                 let dom = if idx < 6 {
-                    RING0_DOMAIN_GOV
+                    DOMAIN_GOV
                 } else if idx < 11 {
-                    RING0_DOMAIN_NS
+                    DOMAIN_NS
                 } else {
-                    RING0_DOMAIN_STORAGE
+                    DOMAIN_STORAGE
                 };
                 if let Ok(m) = eytzinger.lookup(black_box(dom), black_box(0x0100 + idx)) {
                     black_box(m.tool_id);
@@ -1120,9 +1170,9 @@ pub fn run_all_benchmarks() -> Result<Vec<MetricSample>, String> {
             let (mut ok, mut err) = (0u64, 0u64);
             for i in 0..iters {
                 let kind = if (i & 1) == 0 {
-                    RING0_PRINCIPAL_HUMAN_CLI
+                    SVC_PRINCIPAL_HUMAN_CLI
                 } else {
-                    RING0_PRINCIPAL_AI_AGENT
+                    SVC_PRINCIPAL_AI_AGENT
                 };
                 if let Ok(c) = pol.ceiling_for(black_box(kind)) {
                     black_box(c.max_tier);
@@ -1195,7 +1245,17 @@ pub fn run_all_benchmarks() -> Result<Vec<MetricSample>, String> {
         },
     ));
 
-    // 16. Ring 2 console::parse_typed_command (Eytzinger verb table + 256B ASCII LUT)
+    // 16. Ring 2 console::parse_typed_command (CatalogProjectionView-backed typed parser)
+    let idl_reg_16 = os_svc_bus::IdlSchemaRegistry::<32>::with_builtins()
+        .map_err(|e| format!("idl16: {e:?}"))?;
+    let mut cat_16 = os_abi::catalog_view::CatalogProjectionView::<32>::new();
+    let _ = os_svc_bus::project_registry_to_view(
+        &idl_reg_16,
+        SVC_TIER_MAX,
+        os_abi::constants::KERN_CAP_RIGHT_ALL,
+        u32::MAX,
+        &mut cat_16,
+    );
     out.push(measure_7_rounds(
         "ring2_console_parse_typed_command",
         100_000,
@@ -1203,9 +1263,10 @@ pub fn run_all_benchmarks() -> Result<Vec<MetricSample>, String> {
         |iters| {
             let (mut ok, mut err) = (0u64, 0u64);
             for _ in 0..iters {
-                if let Ok(cmd) = parse_typed_command(black_box(
-                    "storage.cache.plan --older-than 30d --limit 10GiB",
-                )) {
+                if let Ok(cmd) = parse_typed_command(
+                    black_box("storage.cache.plan --older-than 30d --limit 10GiB"),
+                    &cat_16,
+                ) {
                     black_box(cmd.operation_id);
                     ok += 1;
                 } else {
@@ -1385,13 +1446,14 @@ pub fn run_all_benchmarks() -> Result<Vec<MetricSample>, String> {
         },
     ));
 
-    crate::suites_nextgen::append_nextgen_benchmarks(&mut out, &mut kstate, ep, cap)?;
-    crate::suites_hybrid::append_hybrid_benchmarks(&mut out)?;
-    crate::suites_closed_loop::append_closed_loop_benchmarks(&mut out)?;
+    crate::suites_mm_preauth::append_nextgen_benchmarks(&mut out, &mut kstate, ep, cap)?;
+    crate::suites_smp_pools::append_hybrid_benchmarks(&mut out)?;
+    crate::suites_control_plane::append_closed_loop_benchmarks(&mut out)?;
     crate::suites_drivers::append_driver_tier_benchmarks(&mut out)?;
-    crate::suites_cpl3_idl_alloc::append_cpl3_idl_alloc_benchmarks(&mut out)?;
+    crate::suites_idl_alloc::append_cpl3_idl_alloc_benchmarks(&mut out)?;
     crate::suites_compositor_sched::append_compositor_sched_benchmarks(&mut out)?;
-    crate::suites_unification_pipeline::append_unification_pipeline_benchmarks(&mut out)?;
+    crate::suites_pipeline_procmgr::append_unification_pipeline_benchmarks(&mut out)?;
+    crate::suites_color_stream::append_color_stream_isolation_benchmarks(&mut out)?;
 
     Ok(out)
 }

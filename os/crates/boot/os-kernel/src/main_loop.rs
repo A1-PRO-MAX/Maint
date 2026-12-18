@@ -3,15 +3,15 @@
 //!
 //! Bootstraps the 3 primordial Ring 1 control-plane domains (`procmgr`, `govsvc`, `devmgr`),
 //! seals read-only hardware inventory, drives `KernelTickCoordinator` across all 7 stages, and
-//! supports dual startup modes (`RING0_BOOT_FLAG_SELFCHECK_EXIT` deterministic closed-loop smoke vs
+//! supports dual startup modes (`KERN_BOOT_FLAG_SELFCHECK_EXIT` deterministic closed-loop smoke vs
 //! native continuous event/UMWAIT/HLT execution).
 
 use os_abi::arch_port::ArchPort;
 use os_abi::boot_info::KernelBootInfoV2;
 use os_abi::constants::{
-    RING0_BOOT_FLAG_SELFCHECK_EXIT, RING0_DOMAIN_DEVMGR, RING0_DOMAIN_GOV, RING0_DOMAIN_PROCMGR,
-    RING0_PRIMORDIAL_IPC_BASE_VA, RING0_PRIMORDIAL_IPC_STRIDE, RING0_PRIMORDIAL_PT_DEVMGR,
-    RING0_PRIMORDIAL_PT_GOV, RING0_PRIMORDIAL_PT_PROCMGR, RING0_SELFCHECK_LOOP_TICKS,
+    DOMAIN_DEVMGR, DOMAIN_GOV, DOMAIN_PROCMGR, KERN_BOOT_FLAG_SELFCHECK_EXIT,
+    KERN_PRIMORDIAL_IPC_BASE_VA, KERN_PRIMORDIAL_IPC_STRIDE, KERN_PRIMORDIAL_PT_DEVMGR,
+    KERN_PRIMORDIAL_PT_GOV, KERN_PRIMORDIAL_PT_PROCMGR, KERN_SELFCHECK_LOOP_TICKS,
 };
 use os_abi::device_abi::DeviceDescV2;
 use os_abi::error::KernelErrorCode;
@@ -76,7 +76,7 @@ impl<
             qsbr: SharedEpochTracker::new(),
             tick_coord: KernelTickCoordinator::new(16),
             primordial: None,
-            selfcheck_exit_mode: (boot.boot_flags & RING0_BOOT_FLAG_SELFCHECK_EXIT) != 0,
+            selfcheck_exit_mode: (boot.boot_flags & KERN_BOOT_FLAG_SELFCHECK_EXIT) != 0,
         }
     }
 
@@ -118,31 +118,25 @@ impl<
                     prio,
                     parent: None,
                     cspace_root_cap: u32::from(domain_id),
-                    ipc_buffer_vaddr: RING0_PRIMORDIAL_IPC_BASE_VA
-                        + u64::from(domain_id) * RING0_PRIMORDIAL_IPC_STRIDE,
+                    ipc_buffer_vaddr: KERN_PRIMORDIAL_IPC_BASE_VA
+                        + u64::from(domain_id) * KERN_PRIMORDIAL_IPC_STRIDE,
                     affinity_mask: online_mask,
                 })
             };
 
         let procmgr = spawn_primordial(
             &mut self.procs,
-            RING0_DOMAIN_PROCMGR,
+            DOMAIN_PROCMGR,
             1,
-            RING0_PRIMORDIAL_PT_PROCMGR,
+            KERN_PRIMORDIAL_PT_PROCMGR,
             1,
         )?;
-        let govsvc = spawn_primordial(
-            &mut self.procs,
-            RING0_DOMAIN_GOV,
-            2,
-            RING0_PRIMORDIAL_PT_GOV,
-            2,
-        )?;
+        let govsvc = spawn_primordial(&mut self.procs, DOMAIN_GOV, 2, KERN_PRIMORDIAL_PT_GOV, 2)?;
         let devmgr = spawn_primordial(
             &mut self.procs,
-            RING0_DOMAIN_DEVMGR,
+            DOMAIN_DEVMGR,
             3,
-            RING0_PRIMORDIAL_PT_DEVMGR,
+            KERN_PRIMORDIAL_PT_DEVMGR,
             3,
         )?;
         let handles = PrimordialControlHandles {
@@ -202,7 +196,7 @@ impl<
         Ok(out)
     }
 
-    /// Execute deterministic multi-tick closed-loop verification (`RING0_SELFCHECK_LOOP_TICKS`)
+    /// Execute deterministic multi-tick closed-loop verification (`KERN_SELFCHECK_LOOP_TICKS`)
     /// used in headless QEMU CI and host contracts, returning a CRC32C-sealed telemetry snapshot.
     pub fn run_selfcheck_ticks<P: ArchPort, F: FnMut(IdleAction)>(
         &mut self,
@@ -212,7 +206,7 @@ impl<
         arch: &mut P,
         mut on_idle: F,
     ) -> Result<KernelLoopTelemetryV2, KernelErrorCode> {
-        let count = ticks.clamp(1, RING0_SELFCHECK_LOOP_TICKS * 4);
+        let count = ticks.clamp(1, KERN_SELFCHECK_LOOP_TICKS * 4);
         let mut t = 1u64;
         while t <= u64::from(count) {
             let sqes = if t <= 2 { 4 } else { 0 };

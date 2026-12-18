@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use os_abi::batch_ipc::{
     BatchCqeV2, BatchSqeV2, FIXED_BUF_FLAG_PINNED, FIXED_BUF_FLAG_READ, FIXED_BUF_FLAG_WRITE,
-    FixedBufDescV2, RING0_BATCH_SQE_FLAG_FIXED_BUF, RING0_BATCH_SQE_FLAG_MUTATING,
-    RING0_BATCH_SQE_FLAG_WRITE_BUF,
+    FixedBufDescV2, KERN_BATCH_SQE_FLAG_FIXED_BUF, KERN_BATCH_SQE_FLAG_MUTATING,
+    KERN_BATCH_SQE_FLAG_WRITE_BUF,
 };
 use os_abi::error::KernelErrorCode;
 use os_abi::mpsc_ring::MpscBatchRingV2;
@@ -19,9 +19,9 @@ fn batch_sqe_cqe_pack_roundtrip_and_fixed_buf_validation() {
         lane_handle: 7,
         lane_gen: 3,
         buf_slot: 12,
-        op_flags: RING0_BATCH_SQE_FLAG_MUTATING
-            | RING0_BATCH_SQE_FLAG_FIXED_BUF
-            | RING0_BATCH_SQE_FLAG_WRITE_BUF,
+        op_flags: KERN_BATCH_SQE_FLAG_MUTATING
+            | KERN_BATCH_SQE_FLAG_FIXED_BUF
+            | KERN_BATCH_SQE_FLAG_WRITE_BUF,
         operation_id: 0x0105,
         buf_offset: 64,
         buf_len: 4096,
@@ -33,7 +33,7 @@ fn batch_sqe_cqe_pack_roundtrip_and_fixed_buf_validation() {
     assert_eq!(BatchSqeV2::unpack_words7(sqe.pack_words7()), sqe);
 
     let mut bad = sqe;
-    bad.op_flags = RING0_BATCH_SQE_FLAG_WRITE_BUF; // missing FIXED_BUF
+    bad.op_flags = KERN_BATCH_SQE_FLAG_WRITE_BUF; // missing FIXED_BUF
     assert_eq!(bad.validate(), Err(KernelErrorCode::InvalidField));
 
     let cqe = BatchCqeV2::ok(sqe.request_id, 99, [1, 2]);

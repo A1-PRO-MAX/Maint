@@ -4,7 +4,9 @@
 //! Ring 2 console shell-metacharacter / duplicate-flag rejection.
 
 use maint_primitives::ring_cursor::SpscRingCursor;
+use os_abi::catalog_view::{CatalogProjectionEntry, CatalogProjectionView};
 use os_abi::error::KernelErrorCode;
+use os_abi::idl::{IdlParamSpecV2, IdlPrimitiveType};
 use os_abi::native_bus::{ObjectId, ObjectVersion};
 use os_console::console::{ConsoleParseErrorKind, parse_typed_command, scan_forbidden_chars};
 use os_svc_storage::storage_contract::{StoragePurpose, StoragePurposeCap};
@@ -229,7 +231,7 @@ fn stub_unused_flag_parser(_raw: &str) -> Option<u64> {
 }
 
 #[kani::proof]
-#[kani::unwind(40)]
+#[kani::unwind(18)]
 #[kani::stub(os_console::console::parse_duration_secs, stub_unused_flag_parser)]
 #[kani::stub(os_console::console::parse_byte_size, stub_unused_flag_parser)]
 fn kani_console_shell_metachar_and_dup_flag_zero_dispatch() {
@@ -243,12 +245,28 @@ fn kani_console_shell_metachar_and_dup_flag_zero_dispatch() {
     if let Err(e) = scan_err {
         assert_eq!(e.kind, ConsoleParseErrorKind::ShellMetacharForbidden);
     }
-    let meta = parse_typed_command("g.p |");
+    let mut view = CatalogProjectionView::<4>::new();
+    let mut entry = CatalogProjectionEntry::empty();
+    entry.domain_id = 4;
+    entry.operation_id = 0x0401;
+    let verb = b"a.b";
+    entry.name[..verb.len()].copy_from_slice(verb);
+    entry.name_len = verb.len() as u8;
+    let mut dev_param = IdlParamSpecV2::empty();
+    dev_param.field_id = 1;
+    dev_param.prim_type = IdlPrimitiveType::U32;
+    dev_param.name[0] = b'd';
+    dev_param.name_len = 1;
+    entry.params[0] = dev_param;
+    entry.param_count = 1;
+    assert!(view.push(entry).is_ok());
+
+    let meta = parse_typed_command("g.p |", &view);
     assert!(meta.is_err());
     if let Err(e) = meta {
         assert_eq!(e.kind, ConsoleParseErrorKind::ShellMetacharForbidden);
     }
-    let dup = parse_typed_command("ns.mounts.stat --device 1 --device 2");
+    let dup = parse_typed_command("a.b --d 1 --d 2", &view);
     assert!(dup.is_err());
     if let Err(e) = dup {
         assert_eq!(e.kind, ConsoleParseErrorKind::DuplicateFlag);
@@ -334,7 +352,7 @@ fn kani_ring1_audit_sealer_rfc6962_monotonic_v2() {
 #[kani::proof]
 #[kani::unwind(8)]
 fn kani_procmgr_dag_acyclic_and_circuit_fsm() {
-    use os_abi::constants::{RING0_CIRCUIT_CLOSED, RING0_CIRCUIT_HALF_OPEN, RING0_CIRCUIT_OPEN};
+    use os_abi::constants::{SVC_CIRCUIT_CLOSED, SVC_CIRCUIT_HALF_OPEN, SVC_CIRCUIT_OPEN};
     use os_abi::state_machine::CIRCUIT_FSM;
     use os_svc_procmgr::BitDependencyDag;
 
@@ -349,10 +367,10 @@ fn kani_procmgr_dag_acyclic_and_circuit_fsm() {
     let from: u8 = kani::any();
     let to: u8 = kani::any();
     kani::assume(from < 3 && to < 3);
-    if from == RING0_CIRCUIT_CLOSED && to == RING0_CIRCUIT_HALF_OPEN {
+    if from == SVC_CIRCUIT_CLOSED && to == SVC_CIRCUIT_HALF_OPEN {
         assert!(!CIRCUIT_FSM.can_transition(from, to));
     }
-    if from == RING0_CIRCUIT_OPEN && to == RING0_CIRCUIT_CLOSED {
+    if from == SVC_CIRCUIT_OPEN && to == SVC_CIRCUIT_CLOSED {
         assert!(!CIRCUIT_FSM.can_transition(from, to));
     }
 }
@@ -362,16 +380,15 @@ fn kani_procmgr_dag_acyclic_and_circuit_fsm() {
 #[kani::stub(os_abi::codec::crc32c_abi, stub_storage_crc32c_abi)]
 fn kani_devmgr_match_specificity_and_device_fsm() {
     use os_abi::constants::{
-        PCI_SPEC_CLASS_MASS_STORAGE, RING0_BUS_KIND_PCIE_ECAM, RING0_DEV_STATE_DISCOVERED,
-        RING0_DEV_STATE_ONLINE, RING0_DRIVER_CLASS_BLOCK, RING0_MATCH_BUS, RING0_MATCH_CLASS,
-        RING0_MATCH_DEVICE, RING0_MATCH_VENDOR,
+        BUS_KIND_PCIE_ECAM, DRV_CLASS_BLOCK, PCI_SPEC_CLASS_MASS_STORAGE, SVC_DEV_STATE_DISCOVERED,
+        SVC_DEV_STATE_ONLINE, SVC_MATCH_BUS, SVC_MATCH_CLASS, SVC_MATCH_DEVICE, SVC_MATCH_VENDOR,
     };
     use os_abi::device_abi::{DeviceDescV2, DriverMatchRuleV2};
     use os_abi::state_machine::DEVICE_FSM;
     use os_svc_devmgr::DriverMatchTable;
 
     // Discovered -> Online bypass MUST be rejected by DEVICE_FSM.
-    assert!(!DEVICE_FSM.can_transition(RING0_DEV_STATE_DISCOVERED, RING0_DEV_STATE_ONLINE));
+    assert!(!DEVICE_FSM.can_transition(SVC_DEV_STATE_DISCOVERED, SVC_DEV_STATE_ONLINE));
 
     let vid: u16 = kani::any();
     let did: u16 = kani::any();
@@ -379,7 +396,7 @@ fn kani_devmgr_match_specificity_and_device_fsm() {
 
     let dev = DeviceDescV2 {
         device_uid: 1,
-        bus_kind: RING0_BUS_KIND_PCIE_ECAM,
+        bus_kind: BUS_KIND_PCIE_ECAM,
         vendor_id: vid,
         device_id: did,
         class_code: PCI_SPEC_CLASS_MASS_STORAGE,
@@ -388,9 +405,9 @@ fn kani_devmgr_match_specificity_and_device_fsm() {
     .seal();
     let r_class = DriverMatchRuleV2 {
         rule_id: 1,
-        class_id: RING0_DRIVER_CLASS_BLOCK,
-        bus_kind: RING0_BUS_KIND_PCIE_ECAM,
-        match_mask: RING0_MATCH_BUS | RING0_MATCH_CLASS,
+        class_id: DRV_CLASS_BLOCK,
+        bus_kind: BUS_KIND_PCIE_ECAM,
+        match_mask: SVC_MATCH_BUS | SVC_MATCH_CLASS,
         class_code: PCI_SPEC_CLASS_MASS_STORAGE,
         driver_image_hash_prefix: 1,
         priority: 200,
@@ -399,9 +416,9 @@ fn kani_devmgr_match_specificity_and_device_fsm() {
     .seal();
     let r_exact = DriverMatchRuleV2 {
         rule_id: 2,
-        class_id: RING0_DRIVER_CLASS_BLOCK,
-        bus_kind: RING0_BUS_KIND_PCIE_ECAM,
-        match_mask: RING0_MATCH_BUS | RING0_MATCH_VENDOR | RING0_MATCH_DEVICE,
+        class_id: DRV_CLASS_BLOCK,
+        bus_kind: BUS_KIND_PCIE_ECAM,
+        match_mask: SVC_MATCH_BUS | SVC_MATCH_VENDOR | SVC_MATCH_DEVICE,
         vendor_id: vid,
         device_id: did,
         driver_image_hash_prefix: 2,
@@ -547,9 +564,9 @@ fn kani_fixed_driver_ring_wraparound_conservation() {
 #[kani::stub(os_abi::codec::crc32c_abi, stub_storage_crc32c_abi)]
 fn kani_devmgr_sorted_matcher_and_exact_lut_equivalence() {
     use os_abi::constants::{
-        PCI_SPEC_CLASS_MASS_STORAGE, RING0_BUS_KIND_PCIE_ECAM, RING0_DEV_FLAG_ACS_ISOLATED,
-        RING0_DRIVER_CLASS_BLOCK, RING0_MATCH_BUS, RING0_MATCH_CLASS, RING0_MATCH_DEVICE,
-        RING0_MATCH_REQUIRE_ACS, RING0_MATCH_VENDOR,
+        BUS_KIND_PCIE_ECAM, DRV_CLASS_BLOCK, PCI_SPEC_CLASS_MASS_STORAGE,
+        SVC_DEV_FLAG_ACS_ISOLATED, SVC_MATCH_BUS, SVC_MATCH_CLASS, SVC_MATCH_DEVICE,
+        SVC_MATCH_REQUIRE_ACS, SVC_MATCH_VENDOR,
     };
     use os_abi::device_abi::{DeviceDescV2, DriverMatchRuleV2};
     use os_svc_devmgr::DriverMatchTable;
@@ -565,12 +582,9 @@ fn kani_devmgr_sorted_matcher_and_exact_lut_equivalence() {
 
     let r1 = DriverMatchRuleV2 {
         rule_id: 1,
-        class_id: RING0_DRIVER_CLASS_BLOCK,
-        bus_kind: RING0_BUS_KIND_PCIE_ECAM,
-        match_mask: RING0_MATCH_BUS
-            | RING0_MATCH_VENDOR
-            | RING0_MATCH_DEVICE
-            | RING0_MATCH_REQUIRE_ACS,
+        class_id: DRV_CLASS_BLOCK,
+        bus_kind: BUS_KIND_PCIE_ECAM,
+        match_mask: SVC_MATCH_BUS | SVC_MATCH_VENDOR | SVC_MATCH_DEVICE | SVC_MATCH_REQUIRE_ACS,
         vendor_id: 1,
         device_id: 2,
         driver_image_hash_prefix: 1,
@@ -580,9 +594,9 @@ fn kani_devmgr_sorted_matcher_and_exact_lut_equivalence() {
     .seal();
     let r2 = DriverMatchRuleV2 {
         rule_id: 2,
-        class_id: RING0_DRIVER_CLASS_BLOCK,
-        bus_kind: RING0_BUS_KIND_PCIE_ECAM,
-        match_mask: RING0_MATCH_BUS | RING0_MATCH_VENDOR | RING0_MATCH_DEVICE,
+        class_id: DRV_CLASS_BLOCK,
+        bus_kind: BUS_KIND_PCIE_ECAM,
+        match_mask: SVC_MATCH_BUS | SVC_MATCH_VENDOR | SVC_MATCH_DEVICE,
         vendor_id: 1,
         device_id: 2,
         driver_image_hash_prefix: 2,
@@ -592,9 +606,9 @@ fn kani_devmgr_sorted_matcher_and_exact_lut_equivalence() {
     .seal();
     let r3 = DriverMatchRuleV2 {
         rule_id: 3,
-        class_id: RING0_DRIVER_CLASS_BLOCK,
-        bus_kind: RING0_BUS_KIND_PCIE_ECAM,
-        match_mask: RING0_MATCH_BUS | RING0_MATCH_CLASS,
+        class_id: DRV_CLASS_BLOCK,
+        bus_kind: BUS_KIND_PCIE_ECAM,
+        match_mask: SVC_MATCH_BUS | SVC_MATCH_CLASS,
         class_code: PCI_SPEC_CLASS_MASS_STORAGE,
         driver_image_hash_prefix: 3,
         priority: p3,
@@ -609,12 +623,12 @@ fn kani_devmgr_sorted_matcher_and_exact_lut_equivalence() {
 
     let dev = DeviceDescV2 {
         device_uid: 1,
-        bus_kind: RING0_BUS_KIND_PCIE_ECAM,
+        bus_kind: BUS_KIND_PCIE_ECAM,
         vendor_id: vid,
         device_id: did,
         class_code: PCI_SPEC_CLASS_MASS_STORAGE,
         flags: if has_acs {
-            RING0_DEV_FLAG_ACS_ISOLATED
+            SVC_DEV_FLAG_ACS_ISOLATED
         } else {
             0
         },
@@ -626,23 +640,23 @@ fn kani_devmgr_sorted_matcher_and_exact_lut_equivalence() {
     let mut ref_best: Option<(u32, u32)> = None;
     for r in [r1, r2, r3] {
         let bus_ok = r.bus_kind == dev.bus_kind;
-        let vid_ok = (r.match_mask & RING0_MATCH_VENDOR) == 0 || r.vendor_id == dev.vendor_id;
-        let did_ok = (r.match_mask & RING0_MATCH_DEVICE) == 0 || r.device_id == dev.device_id;
-        let cls_ok = (r.match_mask & RING0_MATCH_CLASS) == 0 || r.class_code == dev.class_code;
-        let acs_ok = (r.match_mask & RING0_MATCH_REQUIRE_ACS) == 0 || has_acs;
+        let vid_ok = (r.match_mask & SVC_MATCH_VENDOR) == 0 || r.vendor_id == dev.vendor_id;
+        let did_ok = (r.match_mask & SVC_MATCH_DEVICE) == 0 || r.device_id == dev.device_id;
+        let cls_ok = (r.match_mask & SVC_MATCH_CLASS) == 0 || r.class_code == dev.class_code;
+        let acs_ok = (r.match_mask & SVC_MATCH_REQUIRE_ACS) == 0 || has_acs;
         if !(bus_ok && vid_ok && did_ok && cls_ok && acs_ok) {
             continue;
         }
         let mut score = u32::from(r.priority & 0xFF);
-        if (r.match_mask & (RING0_MATCH_VENDOR | RING0_MATCH_DEVICE))
-            == (RING0_MATCH_VENDOR | RING0_MATCH_DEVICE)
+        if (r.match_mask & (SVC_MATCH_VENDOR | SVC_MATCH_DEVICE))
+            == (SVC_MATCH_VENDOR | SVC_MATCH_DEVICE)
         {
             score |= 1 << 16;
         }
-        if (r.match_mask & RING0_MATCH_CLASS) != 0 {
+        if (r.match_mask & SVC_MATCH_CLASS) != 0 {
             score |= 4 << 8;
         }
-        if (r.match_mask & RING0_MATCH_VENDOR) != 0 {
+        if (r.match_mask & SVC_MATCH_VENDOR) != 0 {
             score |= 1 << 11;
         }
         if ref_best.is_none_or(|(bs, bid)| score > bs || (score == bs && r.rule_id < bid)) {
@@ -661,10 +675,10 @@ fn kani_fw_platform_driver_loop_fail_closed() {
     use os_abi::driver_loop::{
         DriverControlCmd, DriverDomainLoop, DriverLoopState, DriverTickBudget,
     };
-    use os_drv_fw_platform::{FirmwarePlatformHost, FirmwarePlatformOp, FirmwarePlatformReq};
+    use os_drv_platform::{FirmwarePlatformOp, FirmwarePlatformReq, PlatformDriverHost};
 
     let trigger_unplug: bool = kani::any();
-    let mut host = FirmwarePlatformHost::<4>::new(85_000, 4096);
+    let mut host = PlatformDriverHost::<4>::new(85_000, 4096);
     let mut lp = DriverDomainLoop::new(1001, 1, DriverTickBudget::default());
     assert!(lp.arm_and_start().is_ok());
     assert!(

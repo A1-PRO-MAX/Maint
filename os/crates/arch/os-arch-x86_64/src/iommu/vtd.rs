@@ -7,7 +7,7 @@
 //! - Explicit per-domain IOTLB invalidation epoch tracking and MMIO flush on real DRHD base
 
 use os_abi::arch_port::{FrameId, IommuDomainId, PagePerms};
-use os_abi::constants::{RING0_PAGE_PERM_EXEC, RING0_PAGE_PERM_READ, RING0_PAGE_PERM_WRITE};
+use os_abi::constants::{KERN_PAGE_PERM_EXEC, KERN_PAGE_PERM_READ, KERN_PAGE_PERM_WRITE};
 use os_abi::error::KernelErrorCode;
 
 use crate::paging::PAGE_BYTES;
@@ -143,7 +143,7 @@ impl<const MAX_MAPS: usize, const MAX_DEVS: usize> VtdHardwareUnit<MAX_MAPS, MAX
             || !len.is_multiple_of(PAGE_BYTES)
             || !perms.is_valid()
             || perms.has_write_exec()
-            || (perms.bits() & RING0_PAGE_PERM_EXEC) != 0
+            || (perms.bits() & KERN_PAGE_PERM_EXEC) != 0
         {
             return Err(KernelErrorCode::InvalidField);
         }
@@ -151,10 +151,10 @@ impl<const MAX_MAPS: usize, const MAX_DEVS: usize> VtdHardwareUnit<MAX_MAPS, MAX
             return Err(KernelErrorCode::InvalidLength);
         };
         let mut sl_bits = 0u64;
-        if (perms.bits() & RING0_PAGE_PERM_READ) != 0 {
+        if (perms.bits() & KERN_PAGE_PERM_READ) != 0 {
             sl_bits |= VTD_SL_READ;
         }
-        if (perms.bits() & RING0_PAGE_PERM_WRITE) != 0 {
+        if (perms.bits() & KERN_PAGE_PERM_WRITE) != 0 {
             sl_bits |= VTD_SL_WRITE;
         }
         let mut free_slot: Option<usize> = None;

@@ -1,6 +1,6 @@
 //! Fault endpoint: bounded ring of deterministic `FaultFrameV2` records (no panic paths).
 
-use os_abi::constants::{RING0_ABI_VERSION, RING0_FAULT_MAGIC};
+use os_abi::constants::{ABI_FAULT_MAGIC, ABI_VERSION};
 use os_abi::error::KernelErrorCode;
 use os_abi::ipc::FaultFrameV2;
 
@@ -24,8 +24,8 @@ impl<const CAP: usize> FaultEndpoint<CAP> {
         Self {
             frames: [const {
                 FaultFrameV2 {
-                    magic: RING0_FAULT_MAGIC,
-                    abi_version: RING0_ABI_VERSION,
+                    magic: ABI_FAULT_MAGIC,
+                    abi_version: ABI_VERSION,
                     fault_code: 0,
                     faulting_tcb_id: 0,
                     reserved0: 0,
@@ -53,7 +53,7 @@ impl<const CAP: usize> FaultEndpoint<CAP> {
         if CAP == 0 || self.len >= CAP {
             return Err(KernelErrorCode::BackpressureFull);
         }
-        if frame.magic != RING0_FAULT_MAGIC || frame.abi_version != RING0_ABI_VERSION {
+        if frame.magic != ABI_FAULT_MAGIC || frame.abi_version != ABI_VERSION {
             return Err(KernelErrorCode::InvalidMagic);
         }
         frame.faulting_tcb_id = if frame.faulting_tcb_id == 0 {

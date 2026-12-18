@@ -7,13 +7,12 @@ use os_abi::boot_info::KernelBootInfoV2;
 use os_abi::bus_frame::OperationManifestV2;
 use os_abi::codec::crc32c_abi;
 use os_abi::constants::{
-    RING0_ABI_VERSION, RING0_ARCH_X86_64, RING0_BOOT_FLAG_STRICT_ABI, RING0_BOOT_FLAG_ZERO_PTY,
-    RING0_BOOT_MAGIC, RING0_CAP_FLAG_LIVE, RING0_CAP_RIGHT_CONFIGURE, RING0_CAP_RIGHT_DELETE,
-    RING0_CAP_RIGHT_READ, RING0_CAP_RIGHT_WRITE, RING0_DOMAIN_VFS, RING0_MANIFEST_DESTRUCTIVE,
-    RING0_MANIFEST_PUBLIC_DISCOVERY, RING0_MANIFEST_READ_ONLY, RING0_MANIFEST_REQUIRES_ELICITATION,
-    RING0_NATIVE_INLINE_PAYLOAD_MAX, RING0_OBJ_DEVICE, RING0_OP_VFS_DELETE, RING0_OP_VFS_READ,
-    RING0_OP_VFS_STAT, RING0_PAGE_SHIFT_4K, RING0_PRINCIPAL_AI_AGENT, RING0_TIER_MAX,
-    RING0_TIER_T0_READ_ONLY, RING0_TIER_T2_ELEVATED,
+    ABI_BOOT_MAGIC, ABI_NATIVE_INLINE_PAYLOAD_MAX, ABI_PAGE_SHIFT_4K, ABI_VERSION, DOMAIN_VFS,
+    KERN_ARCH_X86_64, KERN_BOOT_FLAG_STRICT_ABI, KERN_BOOT_FLAG_ZERO_PTY, KERN_CAP_FLAG_LIVE,
+    KERN_CAP_RIGHT_CONFIGURE, KERN_CAP_RIGHT_DELETE, KERN_CAP_RIGHT_READ, KERN_CAP_RIGHT_WRITE,
+    KERN_OBJ_DEVICE, OP_VFS_DELETE, OP_VFS_READ, OP_VFS_STAT, SVC_MANIFEST_DESTRUCTIVE,
+    SVC_MANIFEST_PUBLIC_DISCOVERY, SVC_MANIFEST_READ_ONLY, SVC_MANIFEST_REQUIRES_ELICITATION,
+    SVC_PRINCIPAL_AI_AGENT, SVC_TIER_MAX, SVC_TIER_T0_READ_ONLY, SVC_TIER_T2_ELEVATED,
 };
 use os_abi::error::KernelErrorCode;
 use os_abi::native_bus::{ApprovalAuthority, FrontendKind, NativePrincipalRole};
@@ -161,8 +160,8 @@ fn policy_desc() -> Result<StaticPolicyDescV2, KernelErrorCode> {
     desc.allowed_mutation_prefixes[0] = prefix("kern.vfs://workspace")?;
     desc.ceiling_count = 1;
     desc.ceilings[0] = PrincipalCeilingV2 {
-        kind: RING0_PRINCIPAL_AI_AGENT,
-        max_tier: RING0_TIER_MAX,
+        kind: SVC_PRINCIPAL_AI_AGENT,
+        max_tier: SVC_TIER_MAX,
         require_elicitation_for_t2: 1,
         allow_subprocesses: 0,
         max_targets: 8,
@@ -185,10 +184,10 @@ fn policy_desc() -> Result<StaticPolicyDescV2, KernelErrorCode> {
 
 fn boot_info() -> KernelBootInfoV2 {
     let mut boot = KernelBootInfoV2 {
-        magic: RING0_BOOT_MAGIC,
-        abi_version: RING0_ABI_VERSION,
-        arch_id: RING0_ARCH_X86_64,
-        page_shift: RING0_PAGE_SHIFT_4K,
+        magic: ABI_BOOT_MAGIC,
+        abi_version: ABI_VERSION,
+        arch_id: KERN_ARCH_X86_64,
+        page_shift: ABI_PAGE_SHIFT_4K,
         hw_caps_flags: 0,
         reserved0: 0,
         mem_map_entries: 1,
@@ -198,7 +197,7 @@ fn boot_info() -> KernelBootInfoV2 {
         hhdm_offset: 0xFFFF_8000_0000_0000,
         acpi_or_dtb_phys: 0x4000,
         boot_epoch_secs: 1_000,
-        boot_flags: RING0_BOOT_FLAG_ZERO_PTY | RING0_BOOT_FLAG_STRICT_ABI,
+        boot_flags: KERN_BOOT_FLAG_ZERO_PTY | KERN_BOOT_FLAG_STRICT_ABI,
         firmware_attest_phys: 0x5000,
         hw_topology_phys: 0x6000,
         root_cnode_slot_count: 16,
@@ -227,7 +226,7 @@ fn boot_info() -> KernelBootInfoV2 {
 fn make_manifest(tool_id: u32, tier: u8, flags: u16) -> OperationManifestV2 {
     let mut m = OperationManifestV2 {
         tool_id,
-        domain_id: RING0_DOMAIN_VFS,
+        domain_id: DOMAIN_VFS,
         required_tier: tier,
         reserved0: 0,
         manifest_flags: flags,
@@ -250,19 +249,15 @@ fn all_manifests() -> &'static [OperationManifestV2] {
         .get_or_init(|| {
             [
                 make_manifest(
-                    RING0_OP_VFS_STAT,
-                    RING0_TIER_T0_READ_ONLY,
-                    RING0_MANIFEST_READ_ONLY | RING0_MANIFEST_PUBLIC_DISCOVERY,
+                    OP_VFS_STAT,
+                    SVC_TIER_T0_READ_ONLY,
+                    SVC_MANIFEST_READ_ONLY | SVC_MANIFEST_PUBLIC_DISCOVERY,
                 ),
+                make_manifest(OP_VFS_READ, SVC_TIER_T0_READ_ONLY, SVC_MANIFEST_READ_ONLY),
                 make_manifest(
-                    RING0_OP_VFS_READ,
-                    RING0_TIER_T0_READ_ONLY,
-                    RING0_MANIFEST_READ_ONLY,
-                ),
-                make_manifest(
-                    RING0_OP_VFS_DELETE,
-                    RING0_TIER_T2_ELEVATED,
-                    RING0_MANIFEST_DESTRUCTIVE | RING0_MANIFEST_REQUIRES_ELICITATION,
+                    OP_VFS_DELETE,
+                    SVC_TIER_T2_ELEVATED,
+                    SVC_MANIFEST_DESTRUCTIVE | SVC_MANIFEST_REQUIRES_ELICITATION,
                 ),
             ]
         })
@@ -394,8 +389,8 @@ fn bridge_to_tcb_end_to_end_t0_audit_cancel_and_approval_isolation() {
         session_badge: 42,
         domain_id: 1,
         manifest_id: 48,
-        principal_kind: RING0_PRINCIPAL_AI_AGENT,
-        required_tier: RING0_TIER_T0_READ_ONLY,
+        principal_kind: SVC_PRINCIPAL_AI_AGENT,
+        required_tier: SVC_TIER_T0_READ_ONLY,
         destructive: false,
         requires_elicitation: false,
         target_uri: &target,
@@ -521,15 +516,15 @@ fn trace5_differential_equivalence_native_ring1_vs_mcp_bridge_and_real_approval(
     );
     assert!(!mcp_ok.contains("nonce"));
 
-    let mut tlv = [0u8; RING0_NATIVE_INLINE_PAYLOAD_MAX];
+    let mut tlv = [0u8; ABI_NATIVE_INLINE_PAYLOAD_MAX];
     let tlv_len = expect_ok(encode_args_tlv_v2(&[(1, b"stat")], &mut tlv), "tlv");
     let target_ok = expect_ok(
         CanonicalUriV2::from_raw("kern.vfs://workspace/a.log"),
         "uri",
     );
     let native_req = NativeRequestV2 {
-        domain_id: RING0_DOMAIN_VFS,
-        operation_id: RING0_OP_VFS_STAT,
+        domain_id: DOMAIN_VFS,
+        operation_id: OP_VFS_STAT,
         op_kind: NativeOpKind::Read,
         request_id: 2,
         policy_epoch: 1,
@@ -560,18 +555,18 @@ fn trace5_differential_equivalence_native_ring1_vs_mcp_bridge_and_real_approval(
             .get("error")
             .is_some()
     );
-    let rights = RING0_CAP_RIGHT_READ
-        | RING0_CAP_RIGHT_WRITE
-        | RING0_CAP_RIGHT_DELETE
-        | RING0_CAP_RIGHT_CONFIGURE;
+    let rights = KERN_CAP_RIGHT_READ
+        | KERN_CAP_RIGHT_WRITE
+        | KERN_CAP_RIGHT_DELETE
+        | KERN_CAP_RIGHT_CONFIGURE;
     let cap_n = expect_ok(
         state_native.install_root_cap(CapEntry {
             cap_id: NO_CAP,
             generation: 0,
-            kind: RING0_OBJ_DEVICE,
+            kind: KERN_OBJ_DEVICE,
             owner_domain_id: 1,
             rights,
-            flags: RING0_CAP_FLAG_LIVE,
+            flags: KERN_CAP_FLAG_LIVE,
             badge: 42,
             object_ref: 1,
             parent_cap_id: NO_CAP,
@@ -586,14 +581,14 @@ fn trace5_differential_equivalence_native_ring1_vs_mcp_bridge_and_real_approval(
         slot: cap_n.cap_id,
         generation: cap_n.generation,
         rights_mask: rights,
-        object_kind: RING0_OBJ_DEVICE,
+        object_kind: KERN_OBJ_DEVICE,
     };
     let prot_uri = expect_ok(
         CanonicalUriV2::from_raw("kern.vfs://system/kernel.elf"),
         "uri",
     );
     let native_prot_req = NativeRequestV2 {
-        operation_id: RING0_OP_VFS_DELETE,
+        operation_id: OP_VFS_DELETE,
         op_kind: NativeOpKind::Execute,
         idempotency_key: 99,
         target_uri: prot_uri,
@@ -618,8 +613,8 @@ fn trace5_differential_equivalence_native_ring1_vs_mcp_bridge_and_real_approval(
         bridge.kernel_port.0.request_approval(
             30,
             42,
-            RING0_DOMAIN_VFS,
-            RING0_OP_VFS_DELETE,
+            DOMAIN_VFS,
+            OP_VFS_DELETE,
             [7; 32],
             args_hash,
             uri_hash,
@@ -633,8 +628,8 @@ fn trace5_differential_equivalence_native_ring1_vs_mcp_bridge_and_real_approval(
     let template = ApprovalTemplate {
         approval_id: aid,
         session_badge: 42,
-        domain_id: RING0_DOMAIN_VFS,
-        manifest_id: RING0_OP_VFS_DELETE as u16,
+        domain_id: DOMAIN_VFS,
+        manifest_id: OP_VFS_DELETE as u16,
         tool_name: "kern.vfs.clean".into(),
         target_uri: "kern.vfs://workspace/c.log".into(),
         principal_id_hash: [7; 32],

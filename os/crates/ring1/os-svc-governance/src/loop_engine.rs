@@ -3,7 +3,7 @@
 
 use os_abi::arch_port::ArchPort;
 use os_abi::audit::MacAuditEntry;
-use os_abi::constants::RING0_MAX_GOV_ADMISSIONS;
+use os_abi::constants::SVC_MAX_GOV_ADMISSIONS;
 use os_abi::device_abi::DeviceAdmissionPort;
 use os_abi::error::KernelErrorCode;
 use os_abi::procmgr_abi::{DeviceAdmissionReqV2, DeviceAdmissionVerdictV2};
@@ -62,7 +62,7 @@ impl GovAuditLoop {
         let req_limit = pending_reqs
             .len()
             .min(verdicts_out.len())
-            .min(RING0_MAX_GOV_ADMISSIONS);
+            .min(SVC_MAX_GOV_ADMISSIONS);
         let mut i = 0usize;
         while i < req_limit {
             let verdict = policy.evaluate_device_admission(&pending_reqs[i])?;

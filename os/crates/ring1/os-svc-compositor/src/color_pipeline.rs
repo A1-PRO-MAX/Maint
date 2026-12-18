@@ -1,0 +1,202 @@
+//! Ring 1 exclusive color isolation pipeline, Layer 2 L0 half-dim veil, and watchdog banner
+//! rasterizer (`TrustedColorPipeline`, `#![no_std]`, `#![forbid(unsafe_code)]`, 0 heap).
+
+use os_abi::color_abi::{
+    ClientColorResolver, ClientPaletteV2, ColorIsolationContract, ConsoleThemePreset,
+    TrustedColorSlot, TrustedPaletteV2, dim_pixel_half,
+};
+use os_abi::constants::{UI_GLYPH_HEIGHT_PX, UI_GLYPH_WIDTH_PX};
+use os_abi::display_abi::DirtyRectV2;
+use os_abi::display_geom::encode_pixel_v2;
+use os_abi::stream_abi::RenderWatchdogState;
+
+use crate::glyph_atlas::glyph_8x16;
+
+/// Ring 1 color-isolation & trusted surface pipeline.
+///
+/// Enforces physical separation between Ring 2 [`ClientPaletteV2`] (`0..=20`) and Ring 1
+/// [`TrustedPaletteV2`] (`240..=246`), dims Layer 0 backdrop by 50% when Layer 2 opens,
+/// and renders governance watchdog recovery banners strictly in trusted slots.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TrustedColorPipeline {
+    preset: ConsoleThemePreset,
+    client: ClientPaletteV2,
+    trusted: TrustedPaletteV2,
+    veil_applications: u64,
+    watchdog_banners_drawn: u64,
+}
+
+impl Default for TrustedColorPipeline {
+    fn default() -> Self {
+        Self::from_preset(ConsoleThemePreset::SlateDark)
+    }
+}
+
+impl TrustedColorPipeline {
+    #[must_use]
+    pub const fn from_preset(preset: ConsoleThemePreset) -> Self {
+        let client = ClientPaletteV2::by_preset(preset);
+        let trusted = TrustedPaletteV2::by_preset(preset);
+        assert!(ColorIsolationContract::verify_palettes(client, trusted));
+        Self {
+            preset,
+            client,
+            trusted,
+            veil_applications: 0,
+            watchdog_banners_drawn: 0,
+        }
+    }
+
+    pub fn set_preset(&mut self, preset: ConsoleThemePreset) {
+        self.preset = preset;
+        self.client = ClientPaletteV2::by_preset(preset);
+        self.trusted = TrustedPaletteV2::by_preset(preset);
+    }
+
+    #[must_use]
+    pub const fn preset(&self) -> ConsoleThemePreset {
+        self.preset
+    }
+
+    #[must_use]
+    pub const fn client_palette(&self) -> ClientPaletteV2 {
+        self.client
+    }
+
+    #[must_use]
+    pub const fn trusted_palette(&self) -> TrustedPaletteV2 {
+        self.trusted
+    }
+
+    #[must_use]
+    pub const fn veil_applications(&self) -> u64 {
+        self.veil_applications
+    }
+
+    #[must_use]
+    pub const fn watchdog_banners_drawn(&self) -> u64 {
+        self.watchdog_banners_drawn
+    }
+
+    /// Resolve a Ring 2 client slot pair safely (clamps trusted/invalid indices & blocks `fg == bg`).
+    #[inline(always)]
+    #[must_use]
+    pub const fn resolve_client_pair(&self, fg_slot: u8, bg_slot: u8) -> (u32, u32) {
+        ClientColorResolver::resolve_pair(self.client, fg_slot, bg_slot)
+    }
+
+    /// Dim Layer 0 pixels by 50% (`(px >> 1) & 0x007F_7F7F`) everywhere outside `exclude_card`
+    /// while a Layer 2 Trusted Approval card is open, neutralizing visual L0 spoofing.
+    pub fn apply_l0_half_dim_veil(
+        &mut self,
+        pixels: &mut [u32],
+        fb_stride: usize,
+        fb_w: u16,
+        fb_h: u16,
+        exclude_card: DirtyRectV2,
+    ) -> u64 {
+        let w = usize::from(fb_w);
+        let h = usize::from(fb_h);
+        if w == 0 || h == 0 || fb_stride < w {
+            return 0;
+        }
+        let ex_x0 = usize::from(exclude_card.x);
+        let ex_y0 = usize::from(exclude_card.y);
+        let ex_x1 = ex_x0.saturating_add(usize::from(exclude_card.width));
+        let ex_y1 = ex_y0.saturating_add(usize::from(exclude_card.height));
+        let mut dimmed = 0u64;
+
+        for y in 0..h {
+            let row_off = y * fb_stride;
+            let Some(row) = pixels.get_mut(row_off..row_off + w) else {
+                break;
+            };
+            let in_y = !exclude_card.is_empty() && y >= ex_y0 && y < ex_y1;
+            if in_y {
+                let left_end = ex_x0.min(w);
+                for px in &mut row[..left_end] {
+                    *px = dim_pixel_half(*px);
+                }
+                dimmed = dimmed.saturating_add(left_end as u64);
+                let right_start = ex_x1.min(w);
+                for px in &mut row[right_start..] {
+                    *px = dim_pixel_half(*px);
+                }
+                dimmed = dimmed.saturating_add((w - right_start) as u64);
+            } else {
+                for px in row.iter_mut() {
+                    *px = dim_pixel_half(*px);
+                }
+                dimmed = dimmed.saturating_add(w as u64);
+            }
+        }
+        self.veil_applications = self.veil_applications.saturating_add(1);
+        dimmed
+    }
+
+    /// Paint a Ring 1-only Layer 2 governance render-watchdog status banner using [`TrustedPaletteV2`].
+    pub fn rasterize_watchdog_banner(
+        &mut self,
+        pixels: &mut [u32],
+        fb_stride: usize,
+        fb_w: u16,
+        pixel_format: u16,
+        state: RenderWatchdogState,
+    ) -> DirtyRectV2 {
+        let w = usize::from(fb_w);
+        let banner_h = usize::from(UI_GLYPH_HEIGHT_PX) + 4;
+        if w < 16 || fb_stride < w {
+            return DirtyRectV2::default();
+        }
+        let (bg_slot, text) = match state {
+            RenderWatchdogState::Healthy => return DirtyRectV2::default(),
+            RenderWatchdogState::L1Throttled => (
+                TrustedColorSlot::WatchdogBannerBg,
+                "[RING1 WATCHDOG L1] STREAM THROTTLED + RESYNC",
+            ),
+            RenderWatchdogState::L2RerenderForced => (
+                TrustedColorSlot::WatchdogBannerBg,
+                "[RING1 WATCHDOG L2] RENDER STALL DETECTED -> FULL RERENDER",
+            ),
+            RenderWatchdogState::L3RestartRequired => (
+                TrustedColorSlot::RecoveryBackdropBg,
+                "[RING1 WATCHDOG L3] TERMINAL RESTARTED -> SESSION PRESERVED",
+            ),
+        };
+        let bg = encode_pixel_v2(self.trusted.color(bg_slot), pixel_format);
+        let fg = encode_pixel_v2(
+            self.trusted.color(TrustedColorSlot::WatchdogBannerFg),
+            pixel_format,
+        );
+        for y in 0..banner_h {
+            let off = y * fb_stride;
+            if let Some(dst) = pixels.get_mut(off..off + w) {
+                dst.fill(bg);
+            }
+        }
+        let gw = usize::from(UI_GLYPH_WIDTH_PX);
+        let mut px = 8usize;
+        for &b in text.as_bytes() {
+            if px + gw > w.saturating_sub(8) {
+                break;
+            }
+            let bits = glyph_8x16(u16::from(b));
+            for (r, &mask) in bits.iter().enumerate() {
+                let off = (2 + r) * fb_stride + px;
+                if let Some(dst) = pixels.get_mut(off..off + gw) {
+                    for (c, slot) in dst.iter_mut().enumerate() {
+                        *slot = if (mask & (0x80 >> c)) != 0 { fg } else { bg };
+                    }
+                }
+            }
+            px += gw;
+        }
+        self.watchdog_banners_drawn = self.watchdog_banners_drawn.saturating_add(1);
+        DirtyRectV2 {
+            x: 0,
+            y: 0,
+            width: fb_w,
+            height: banner_h as u16,
+        }
+    }
+}

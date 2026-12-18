@@ -1,9 +1,7 @@
 //! `kern.vfs` reserved domain adapter (stat/list/read/clean forwarded to kernel bus).
 
 use os_abi::Ring0ClientPort;
-use os_abi::constants::{
-    RING0_DOMAIN_VFS, RING0_OP_VFS_DELETE, RING0_OP_VFS_READ, RING0_OP_VFS_STAT,
-};
+use os_abi::constants::{DOMAIN_VFS, OP_VFS_DELETE, OP_VFS_READ, OP_VFS_STAT};
 use os_wire_proto::{JsonValue, ProtoError};
 
 use super::{KernelToolCallCtx, invoke_kernel_tool_outcome};
@@ -57,9 +55,9 @@ pub fn call<P: Ring0ClientPort>(
         return Err(ProtoError::InvalidParams("not a kern.vfs tool"));
     };
     let tool_id = match short {
-        "stat" => RING0_OP_VFS_STAT,
-        "list" | "read" => RING0_OP_VFS_READ,
-        "clean" => RING0_OP_VFS_DELETE,
+        "stat" => OP_VFS_STAT,
+        "list" | "read" => OP_VFS_READ,
+        "clean" => OP_VFS_DELETE,
         _ => {
             return Err(ProtoError::Kernel(
                 os_abi::error::KernelErrorCode::UnknownOpcode,
@@ -71,7 +69,7 @@ pub fn call<P: Ring0ClientPort>(
         &KernelToolCallCtx {
             session_badge,
             request_id,
-            domain_id: RING0_DOMAIN_VFS,
+            domain_id: DOMAIN_VFS,
             tool_id,
             tool_name: short,
             allow_preview: short == "clean",

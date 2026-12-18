@@ -5,14 +5,11 @@
 //! graphical surfaces and Zero-ANSI COM1 serial streams.
 
 use os_abi::constants::{
-    RING0_COLOR_ACCENT, RING0_COLOR_BG, RING0_COLOR_DANGER_BG, RING0_COLOR_DANGER_FG,
-    RING0_COLOR_FG, RING0_COLOR_MUTED, RING0_COLOR_STATUS_BG, RING0_COLOR_STATUS_FG,
-    RING0_CONSOLE_APPROVAL_HINT, RING0_CONSOLE_APPROVAL_TITLE, RING0_CONSOLE_BANNER,
-    RING0_CONSOLE_PROMPT,
+    UI_COLOR_ACCENT, UI_COLOR_BG, UI_COLOR_DANGER_FG, UI_COLOR_FG, UI_COLOR_MUTED,
+    UI_COLOR_STATUS_BG, UI_COLOR_STATUS_FG, UI_CONSOLE_BANNER, UI_CONSOLE_PROMPT,
 };
 use os_abi::idl::{IdlCellV2, IdlResultTableV2};
 
-use crate::approval_proxy::ApprovalPromptView;
 use crate::console::ConsoleParseError;
 
 /// One styled text row stored inside [`ConsoleScreenModel`] (zero heap).
@@ -31,8 +28,8 @@ impl<const COLS: usize> StyledRow<COLS> {
         Self {
             bytes: [b' '; COLS],
             len: 0,
-            fg_rgb: RING0_COLOR_FG,
-            bg_rgb: RING0_COLOR_BG,
+            fg_rgb: UI_COLOR_FG,
+            bg_rgb: UI_COLOR_BG,
             dirty: false,
         }
     }
@@ -90,18 +87,14 @@ impl<const COLS: usize, const ROWS: usize> ConsoleScreenModel<COLS, ROWS> {
 
     pub fn clear_viewport(&mut self) {
         for r in 2..self.viewport_end() {
-            self.rows[r].write_str("", RING0_COLOR_FG, RING0_COLOR_BG);
+            self.rows[r].write_str("", UI_COLOR_FG, UI_COLOR_BG);
         }
         self.viewport_cursor = 2;
     }
 
     /// Update the Ring 1/Compositor-owned top trusted status bar (Row 0..1).
     pub fn render_status_bar(&mut self, principal: &str, policy_epoch: u64, focus_gen: u64) {
-        self.rows[0].write_str(
-            RING0_CONSOLE_BANNER,
-            RING0_COLOR_STATUS_FG,
-            RING0_COLOR_STATUS_BG,
-        );
+        self.rows[0].write_str(UI_CONSOLE_BANNER, UI_COLOR_STATUS_FG, UI_COLOR_STATUS_BG);
         let mut buf = [b' '; COLS];
         let mut pos = 0usize;
         pos = push_ascii(&mut buf, pos, "PRINCIPAL=");
@@ -111,7 +104,7 @@ impl<const COLS: usize, const ROWS: usize> ConsoleScreenModel<COLS, ROWS> {
         pos = push_ascii(&mut buf, pos, "  FOCUS_GEN=");
         pos = push_u64(&mut buf, pos, focus_gen);
         let s = core::str::from_utf8(&buf[..pos]).unwrap_or("");
-        self.rows[1].write_str(s, RING0_COLOR_ACCENT, RING0_COLOR_STATUS_BG);
+        self.rows[1].write_str(s, UI_COLOR_ACCENT, UI_COLOR_STATUS_BG);
     }
 
     /// Append one styled line into the center viewport ring (scrolls in RAM, zero VRAM read).
@@ -124,13 +117,13 @@ impl<const COLS: usize, const ROWS: usize> ConsoleScreenModel<COLS, ROWS> {
             }
             self.viewport_cursor = end - 1;
         }
-        self.rows[self.viewport_cursor].write_str(text, fg_rgb, RING0_COLOR_BG);
+        self.rows[self.viewport_cursor].write_str(text, fg_rgb, UI_COLOR_BG);
         self.viewport_cursor += 1;
     }
 
     /// Render a strongly-typed [`IdlResultTableV2`] cleanly into the center viewport.
     pub fn render_table(&mut self, table: &IdlResultTableV2) {
-        self.push_viewport_line(table.title_str(), RING0_COLOR_STATUS_FG);
+        self.push_viewport_line(table.title_str(), UI_COLOR_STATUS_FG);
         let mut line = [b' '; COLS];
         let mut pos = 0usize;
         for col in table.columns() {
@@ -138,7 +131,7 @@ impl<const COLS: usize, const ROWS: usize> ConsoleScreenModel<COLS, ROWS> {
             pos = push_ascii(&mut line, pos, " | ");
         }
         let hdr = core::str::from_utf8(&line[..pos]).unwrap_or("");
-        self.push_viewport_line(hdr, RING0_COLOR_ACCENT);
+        self.push_viewport_line(hdr, UI_COLOR_ACCENT);
 
         for r in 0..usize::from(table.row_count) {
             let Some(cells) = table.row_slice(r) else {
@@ -175,13 +168,13 @@ impl<const COLS: usize, const ROWS: usize> ConsoleScreenModel<COLS, ROWS> {
                 rpos = push_ascii(&mut rbuf, rpos, " | ");
             }
             let row_s = core::str::from_utf8(&rbuf[..rpos]).unwrap_or("");
-            self.push_viewport_line(row_s, RING0_COLOR_FG);
+            self.push_viewport_line(row_s, UI_COLOR_FG);
         }
     }
 
     /// Render a precise byte-span parse diagnostic into the viewport.
     pub fn render_parse_error(&mut self, input: &str, err: ConsoleParseError) {
-        self.push_viewport_line(input, RING0_COLOR_MUTED);
+        self.push_viewport_line(input, UI_COLOR_MUTED);
         let mut caret = [b' '; COLS];
         let start = err.offset.min(COLS.saturating_sub(1));
         let span = err.len.max(1).min(COLS.saturating_sub(start));
@@ -189,42 +182,17 @@ impl<const COLS: usize, const ROWS: usize> ConsoleScreenModel<COLS, ROWS> {
             *slot = b'^';
         }
         let s = core::str::from_utf8(&caret[..start + span]).unwrap_or("^");
-        self.push_viewport_line(s, RING0_COLOR_DANGER_FG);
-    }
-
-    /// Paint the isolated trusted T2 Human Approval overlay card cleanly in the viewport.
-    pub fn render_approval_card(&mut self, prompt: &ApprovalPromptView, focus_gen: u64) {
-        let base = self.viewport_end().saturating_sub(5).max(3);
-        self.rows[base].write_str(
-            RING0_CONSOLE_APPROVAL_TITLE,
-            RING0_COLOR_DANGER_FG,
-            RING0_COLOR_DANGER_BG,
-        );
-        let mut info = [b' '; COLS];
-        let mut p = 0usize;
-        p = push_ascii(&mut info, p, "APPROVAL_ID=");
-        p = push_u64(&mut info, p, prompt.approval_id);
-        p = push_ascii(&mut info, p, "  OP=0x");
-        p = push_hex32(&mut info, p, prompt.operation_id);
-        p = push_ascii(&mut info, p, "  FOCUS_GEN=");
-        p = push_u64(&mut info, p, focus_gen);
-        let s = core::str::from_utf8(&info[..p]).unwrap_or("");
-        self.rows[base + 1].write_str(s, RING0_COLOR_FG, RING0_COLOR_DANGER_BG);
-        self.rows[base + 2].write_str(
-            RING0_CONSOLE_APPROVAL_HINT,
-            RING0_COLOR_STATUS_FG,
-            RING0_COLOR_DANGER_BG,
-        );
+        self.push_viewport_line(s, UI_COLOR_DANGER_FG);
     }
 
     /// Update the bottom command prompt & completion drawer (`ROWS-3..ROWS`).
     pub fn render_input_bar(&mut self, input_line: &str, completions_hint: &str) {
-        self.rows[ROWS - 3].write_str(completions_hint, RING0_COLOR_MUTED, RING0_COLOR_BG);
+        self.rows[ROWS - 3].write_str(completions_hint, UI_COLOR_MUTED, UI_COLOR_BG);
         let mut buf = [b' '; COLS];
-        let mut p = push_ascii(&mut buf, 0, RING0_CONSOLE_PROMPT);
+        let mut p = push_ascii(&mut buf, 0, UI_CONSOLE_PROMPT);
         p = push_ascii(&mut buf, p, input_line);
-        let s = core::str::from_utf8(&buf[..p]).unwrap_or(RING0_CONSOLE_PROMPT);
-        self.rows[ROWS - 2].write_str(s, RING0_COLOR_FG, RING0_COLOR_STATUS_BG);
+        let s = core::str::from_utf8(&buf[..p]).unwrap_or(UI_CONSOLE_PROMPT);
+        self.rows[ROWS - 2].write_str(s, UI_COLOR_FG, UI_COLOR_STATUS_BG);
     }
 
     /// Visit every dirty row since last flush (and clear dirty flags).

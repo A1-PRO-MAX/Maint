@@ -14,10 +14,10 @@ use os_abi::bus_frame::{BusFrameHeaderV2, OperationManifestV2};
 use os_abi::bus_payload::{ActionPayloadViewV2, ElicitationRespondPayloadV2};
 use os_abi::codec::crc32c_abi;
 use os_abi::constants::{
-    RING0_ABI_VERSION, RING0_APPROVAL_DECISION_APPROVE, RING0_ARCH_X86_64,
-    RING0_BOOT_FLAG_STRICT_ABI, RING0_BOOT_FLAG_ZERO_PTY, RING0_BOOT_MAGIC, RING0_BUS_FRAME_MAGIC,
-    RING0_BUS_OP_TOOLS_CALL, RING0_CAP_FLAG_LIVE, RING0_MANIFEST_READ_ONLY, RING0_OBJ_UNTYPED,
-    RING0_PAGE_SHIFT_4K, RING0_PRINCIPAL_AI_AGENT, RING0_TIER_MAX, RING0_TIER_T0_READ_ONLY,
+    ABI_BOOT_MAGIC, ABI_BUS_FRAME_MAGIC, ABI_PAGE_SHIFT_4K, ABI_VERSION, BUS_OP_TOOLS_CALL,
+    KERN_ARCH_X86_64, KERN_BOOT_FLAG_STRICT_ABI, KERN_BOOT_FLAG_ZERO_PTY, KERN_CAP_FLAG_LIVE,
+    KERN_OBJ_UNTYPED, SVC_APPROVAL_DECISION_APPROVE, SVC_MANIFEST_READ_ONLY,
+    SVC_PRINCIPAL_AI_AGENT, SVC_TIER_MAX, SVC_TIER_T0_READ_ONLY,
 };
 use os_abi::error::KernelErrorCode;
 use os_abi::native_bus::approval_action_sha256;
@@ -206,8 +206,8 @@ fn build_state() -> Box<KernelState<NullArch, 32, 32, 8>> {
     desc.allowed_mutation_prefixes[0] = prefix("kern.vfs://workspace");
     desc.ceiling_count = 1;
     desc.ceilings[0] = PrincipalCeilingV2 {
-        kind: RING0_PRINCIPAL_AI_AGENT,
-        max_tier: RING0_TIER_MAX,
+        kind: SVC_PRINCIPAL_AI_AGENT,
+        max_tier: SVC_TIER_MAX,
         require_elicitation_for_t2: 1,
         allow_subprocesses: 0,
         max_targets: 8,
@@ -226,10 +226,10 @@ fn build_state() -> Box<KernelState<NullArch, 32, 32, 8>> {
         reserved: 0,
     };
     let mut boot = KernelBootInfoV2 {
-        magic: RING0_BOOT_MAGIC,
-        abi_version: RING0_ABI_VERSION,
-        arch_id: RING0_ARCH_X86_64,
-        page_shift: RING0_PAGE_SHIFT_4K,
+        magic: ABI_BOOT_MAGIC,
+        abi_version: ABI_VERSION,
+        arch_id: KERN_ARCH_X86_64,
+        page_shift: ABI_PAGE_SHIFT_4K,
         hw_caps_flags: 0,
         reserved0: 0,
         mem_map_entries: 1,
@@ -239,7 +239,7 @@ fn build_state() -> Box<KernelState<NullArch, 32, 32, 8>> {
         hhdm_offset: 0xFFFF_8000_0000_0000,
         acpi_or_dtb_phys: 0x4000,
         boot_epoch_secs: 1_000,
-        boot_flags: RING0_BOOT_FLAG_ZERO_PTY | RING0_BOOT_FLAG_STRICT_ABI,
+        boot_flags: KERN_BOOT_FLAG_ZERO_PTY | KERN_BOOT_FLAG_STRICT_ABI,
         firmware_attest_phys: 0x5000,
         hw_topology_phys: 0x6000,
         root_cnode_slot_count: 16,
@@ -263,11 +263,11 @@ fn build_state() -> Box<KernelState<NullArch, 32, 32, 8>> {
     let raw = boot.to_le_bytes();
     boot.header_crc32c = crc32c_abi(&raw[..184]);
     let mut manifest = OperationManifestV2 {
-        tool_id: u32::from(RING0_BUS_OP_TOOLS_CALL),
+        tool_id: u32::from(BUS_OP_TOOLS_CALL),
         domain_id: 1,
-        required_tier: RING0_TIER_T0_READ_ONLY,
+        required_tier: SVC_TIER_T0_READ_ONLY,
         reserved0: 0,
-        manifest_flags: RING0_MANIFEST_READ_ONLY,
+        manifest_flags: SVC_MANIFEST_READ_ONLY,
         max_args_bytes: 512,
         max_cap_slots: 1,
         reserved1: [0; 3],
@@ -334,9 +334,9 @@ fn build_bus_frame() -> ([u8; 512], usize) {
     let mut payload = [0u8; 256];
     let _ = view.encode_into(&mut payload);
     let mut header = BusFrameHeaderV2 {
-        magic: RING0_BUS_FRAME_MAGIC,
-        abi_version: RING0_ABI_VERSION,
-        opcode: RING0_BUS_OP_TOOLS_CALL,
+        magic: ABI_BUS_FRAME_MAGIC,
+        abi_version: ABI_VERSION,
+        opcode: BUS_OP_TOOLS_CALL,
         flags: 0,
         schema_id: 0,
         domain_id: 1,
@@ -368,17 +368,17 @@ fn tcb_hot_paths_allocate_zero_heap() {
 
     measure_zero_alloc(|| {
         // cspace mint + revoke cascade
-        let Some(rights) = os_abi::cap_obj::rights_mask_allowed_for_kind(RING0_OBJ_UNTYPED) else {
+        let Some(rights) = os_abi::cap_obj::rights_mask_allowed_for_kind(KERN_OBJ_UNTYPED) else {
             return;
         };
         let mut caps: CapSpace<16> = CapSpace::new();
         let Ok(root) = caps.install_root(CapEntry {
             cap_id: NO_CAP,
             generation: 0,
-            kind: RING0_OBJ_UNTYPED,
+            kind: KERN_OBJ_UNTYPED,
             owner_domain_id: 1,
             rights,
-            flags: RING0_CAP_FLAG_LIVE,
+            flags: KERN_CAP_FLAG_LIVE,
             badge: 7,
             object_ref: 1,
             parent_cap_id: NO_CAP,
@@ -462,7 +462,7 @@ fn tcb_hot_paths_allocate_zero_heap() {
             10,
             42,
             1,
-            u32::from(RING0_BUS_OP_TOOLS_CALL),
+            u32::from(BUS_OP_TOOLS_CALL),
             [7; 32],
             [5; 32],
             [6; 32],
@@ -476,7 +476,7 @@ fn tcb_hot_paths_allocate_zero_heap() {
                     approval_id: id,
                     policy_epoch: rec.policy_epoch,
                     session_badge: rec.session_badge,
-                    decision: RING0_APPROVAL_DECISION_APPROVE,
+                    decision: SVC_APPROVAL_DECISION_APPROVE,
                     reserved0: [0; 7],
                     bound_action_sha256: approval_action_sha256(rec.domain_id, rec.manifest_id),
                     bound_uri_sha256: rec.uri_sha256,
@@ -506,8 +506,8 @@ fn tcb_hot_paths_allocate_zero_heap() {
             session_badge: 42,
             domain_id: 1,
             manifest_id: 48,
-            principal_kind: RING0_PRINCIPAL_AI_AGENT,
-            required_tier: RING0_TIER_T0_READ_ONLY,
+            principal_kind: SVC_PRINCIPAL_AI_AGENT,
+            required_tier: SVC_TIER_T0_READ_ONLY,
             destructive: false,
             requires_elicitation: false,
             target_uri: &uri,

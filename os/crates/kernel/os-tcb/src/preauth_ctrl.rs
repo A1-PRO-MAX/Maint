@@ -4,7 +4,7 @@
 use core::sync::atomic::Ordering;
 
 use os_abi::arch_port::ArchPort;
-use os_abi::constants::{RING0_CAP_RIGHT_WRITE, RING0_TIER_T1_REVERSIBLE};
+use os_abi::constants::{KERN_CAP_RIGHT_WRITE, SVC_TIER_T1_REVERSIBLE};
 use os_abi::error::KernelErrorCode;
 
 use crate::endpoint_ctx::TrustedEndpointHandle;
@@ -34,11 +34,11 @@ impl<const MAX_LANES: usize> PreAuthLaneTable<MAX_LANES> {
         let ceiling = *state
             .policy
             .ceiling_for(endpoint.policy_principal_kind()?)?;
-        if spec.allow_mutating && ceiling.max_tier < RING0_TIER_T1_REVERSIBLE {
+        if spec.allow_mutating && ceiling.max_tier < SVC_TIER_T1_REVERSIBLE {
             return Err(KernelErrorCode::TierDenied);
         }
         let req_rights = if spec.allow_mutating {
-            spec.required_rights | RING0_CAP_RIGHT_WRITE
+            spec.required_rights | KERN_CAP_RIGHT_WRITE
         } else {
             spec.required_rights
         };

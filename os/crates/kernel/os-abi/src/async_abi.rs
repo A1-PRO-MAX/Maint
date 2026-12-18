@@ -2,14 +2,14 @@
 //! `#![forbid(unsafe_code)]`, zero heap, cache-line aligned 64 B SQE / 32 B CQE).
 
 use crate::codec::{crc32c_abi, write_bytes};
-use crate::constants::{RING0_ABI_VERSION, RING0_ASYNC_CQE_MAGIC, RING0_ASYNC_SQE_MAGIC};
+use crate::constants::{ABI_ASYNC_CQE_MAGIC, ABI_ASYNC_SQE_MAGIC, ABI_VERSION};
 use crate::error::KernelErrorCode;
 
 /// 4-level hierarchical bitmap timer wheel parameters (`64^4 = 2^24` ticks O(1) span).
-pub const RING0_TIMER_WHEEL_LEVELS: usize = 4;
-pub const RING0_TIMER_WHEEL_SLOTS_PER_LEVEL: usize = 64;
-pub const RING0_TIMER_WHEEL_SHIFT_PER_LEVEL: u32 = 6;
-pub const RING0_TIMER_WHEEL_MAX_SPAN_TICKS: u64 = 1u64 << 24;
+pub const KERN_TIMER_WHEEL_LEVELS: usize = 4;
+pub const KERN_TIMER_WHEEL_SLOTS_PER_LEVEL: usize = 64;
+pub const KERN_TIMER_WHEEL_SHIFT_PER_LEVEL: u32 = 6;
+pub const KERN_TIMER_WHEEL_MAX_SPAN_TICKS: u64 = 1u64 << 24;
 
 /// Cooperative priority classes for Ring 1 `AsyncTaskScheduler` and Ring 0 `KernelAsyncPort`.
 #[repr(u8)]
@@ -111,17 +111,17 @@ impl AsyncSqeV2 {
 
     #[must_use]
     pub fn seal(mut self) -> Self {
-        self.magic = RING0_ASYNC_SQE_MAGIC;
-        self.abi_version = RING0_ABI_VERSION;
+        self.magic = ABI_ASYNC_SQE_MAGIC;
+        self.abi_version = ABI_VERSION;
         self.crc32c = crc32c_abi(&self.encode_body());
         self
     }
 
     pub fn validate(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_ASYNC_SQE_MAGIC {
+        if self.magic != ABI_ASYNC_SQE_MAGIC {
             return Err(KernelErrorCode::InvalidMagic);
         }
-        if self.abi_version != RING0_ABI_VERSION {
+        if self.abi_version != ABI_VERSION {
             return Err(KernelErrorCode::UnsupportedVersion);
         }
         if AsyncEventKind::from_u8(self.event_kind).is_none()
@@ -180,17 +180,17 @@ impl AsyncCqeV2 {
 
     #[must_use]
     pub fn seal(mut self) -> Self {
-        self.magic = RING0_ASYNC_CQE_MAGIC;
-        self.abi_version = RING0_ABI_VERSION;
+        self.magic = ABI_ASYNC_CQE_MAGIC;
+        self.abi_version = ABI_VERSION;
         self.crc32c = crc32c_abi(&self.encode_body());
         self
     }
 
     pub fn validate(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_ASYNC_CQE_MAGIC {
+        if self.magic != ABI_ASYNC_CQE_MAGIC {
             return Err(KernelErrorCode::InvalidMagic);
         }
-        if self.abi_version != RING0_ABI_VERSION {
+        if self.abi_version != ABI_VERSION {
             return Err(KernelErrorCode::UnsupportedVersion);
         }
         if AsyncEventKind::from_u8(self.event_kind).is_none() || self.task_token == 0 {

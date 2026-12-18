@@ -4,9 +4,9 @@
 use crate::bitset_pool::GenHandle;
 use crate::codec::{crc32c_abi, write_bytes};
 use crate::constants::{
-    RING0_ABI_VERSION, RING0_HEARTBEAT_MAGIC, RING0_LOOP_TELEMETRY_MAGIC, RING0_PROC_SPAWN_MAGIC,
-    RING0_UNIT_KIND_CONTROL_PLANE, RING0_UNIT_KIND_DRIVER, RING0_UNIT_KIND_EXT_BASE,
-    RING0_UNIT_KIND_RESCUE, RING0_UNIT_KIND_SERVICE,
+    ABI_HEARTBEAT_MAGIC, ABI_LOOP_TELEMETRY_MAGIC, ABI_PROC_SPAWN_MAGIC, ABI_VERSION,
+    SVC_UNIT_KIND_CONTROL_PLANE, SVC_UNIT_KIND_DRIVER, SVC_UNIT_KIND_EXT_BASE,
+    SVC_UNIT_KIND_RESCUE, SVC_UNIT_KIND_SERVICE,
 };
 use crate::error::KernelErrorCode;
 use crate::service_channel::ServiceChannelDescV2;
@@ -20,10 +20,10 @@ pub use crate::driver_ports::{DeviceAdmissionReqV2, DeviceAdmissionVerdictV2};
 pub struct ManagedUnitKind(pub u16);
 
 impl ManagedUnitKind {
-    pub const CONTROL_PLANE: Self = Self(RING0_UNIT_KIND_CONTROL_PLANE);
-    pub const SERVICE: Self = Self(RING0_UNIT_KIND_SERVICE);
-    pub const DRIVER: Self = Self(RING0_UNIT_KIND_DRIVER);
-    pub const RESCUE: Self = Self(RING0_UNIT_KIND_RESCUE);
+    pub const CONTROL_PLANE: Self = Self(SVC_UNIT_KIND_CONTROL_PLANE);
+    pub const SERVICE: Self = Self(SVC_UNIT_KIND_SERVICE);
+    pub const DRIVER: Self = Self(SVC_UNIT_KIND_DRIVER);
+    pub const RESCUE: Self = Self(SVC_UNIT_KIND_RESCUE);
 
     #[inline(always)]
     #[must_use]
@@ -34,7 +34,7 @@ impl ManagedUnitKind {
     #[inline(always)]
     #[must_use]
     pub const fn is_external(self) -> bool {
-        self.0 >= RING0_UNIT_KIND_EXT_BASE
+        self.0 >= SVC_UNIT_KIND_EXT_BASE
     }
 }
 
@@ -179,17 +179,17 @@ impl ProcSpawnRequestV2 {
 
     #[must_use]
     pub fn seal(mut self) -> Self {
-        self.magic = RING0_PROC_SPAWN_MAGIC;
-        self.abi_version = RING0_ABI_VERSION;
+        self.magic = ABI_PROC_SPAWN_MAGIC;
+        self.abi_version = ABI_VERSION;
         self.crc32c = crc32c_abi(&self.encode_body());
         self
     }
 
     pub fn validate(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_PROC_SPAWN_MAGIC {
+        if self.magic != ABI_PROC_SPAWN_MAGIC {
             return Err(KernelErrorCode::InvalidMagic);
         }
-        if self.abi_version != RING0_ABI_VERSION {
+        if self.abi_version != ABI_VERSION {
             return Err(KernelErrorCode::UnsupportedVersion);
         }
         if !ManagedUnitKind(self.unit_kind).is_valid()
@@ -226,8 +226,8 @@ impl HeartbeatFrameV2 {
         tick: u64,
     ) -> Self {
         Self {
-            magic: RING0_HEARTBEAT_MAGIC,
-            abi_version: RING0_ABI_VERSION,
+            magic: ABI_HEARTBEAT_MAGIC,
+            abi_version: ABI_VERSION,
             loop_state,
             reserved0: 0,
             domain_id,
@@ -240,10 +240,10 @@ impl HeartbeatFrameV2 {
     }
 
     pub const fn validate(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_HEARTBEAT_MAGIC {
+        if self.magic != ABI_HEARTBEAT_MAGIC {
             return Err(KernelErrorCode::InvalidMagic);
         }
-        if self.abi_version != RING0_ABI_VERSION {
+        if self.abi_version != ABI_VERSION {
             return Err(KernelErrorCode::UnsupportedVersion);
         }
         if self.domain_id == 0 {
@@ -279,17 +279,17 @@ impl KernelLoopTelemetryV2 {
 
     #[must_use]
     pub fn seal(mut self) -> Self {
-        self.magic = RING0_LOOP_TELEMETRY_MAGIC;
-        self.abi_version = RING0_ABI_VERSION;
+        self.magic = ABI_LOOP_TELEMETRY_MAGIC;
+        self.abi_version = ABI_VERSION;
         self.crc32c = crc32c_abi(&self.encode_body());
         self
     }
 
     pub fn validate(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_LOOP_TELEMETRY_MAGIC {
+        if self.magic != ABI_LOOP_TELEMETRY_MAGIC {
             return Err(KernelErrorCode::InvalidMagic);
         }
-        if self.abi_version != RING0_ABI_VERSION {
+        if self.abi_version != ABI_VERSION {
             return Err(KernelErrorCode::UnsupportedVersion);
         }
         if self.reserved0 != 0 {

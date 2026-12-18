@@ -14,10 +14,11 @@ members = [
     "crates/ring1/os-svc-devmgr",
     "crates/ring1/os-svc-storage",
     "crates/ring1/os-svc-compositor",
-    "crates/ring1/os-rescue-core",
+    "crates/ring1/os-svc-rescue",
+    "crates/ring1/os-sysd-bin",
     "crates/drivers/os-drv-block",
     "crates/drivers/os-drv-accel",
-    "crates/drivers/os-drv-fw-platform",
+    "crates/drivers/os-drv-platform",
     "crates/drivers/os-drv-display",
     "crates/drivers/os-drv-input",
     "crates/ring2/os-console",
@@ -98,7 +99,7 @@ os-svc-storage = { path = "crates/ring1/os-svc-storage" }
 os-svc-compositor = { path = "crates/ring1/os-svc-compositor" }
 os-drv-block = { path = "crates/drivers/os-drv-block" }
 os-drv-accel = { path = "crates/drivers/os-drv-accel" }
-os-drv-fw-platform = { path = "crates/drivers/os-drv-fw-platform" }
+os-drv-platform = { path = "crates/drivers/os-drv-platform" }
 os-drv-display = { path = "crates/drivers/os-drv-display" }
 os-drv-input = { path = "crates/drivers/os-drv-input" }
 os-console = { path = "crates/ring2/os-console" }
@@ -129,6 +130,9 @@ opt-level = "z"
 opt-level = "z"
 
 [profile.release.package.os-console-bin]
+opt-level = "z"
+
+[profile.release.package.os-sysd-bin]
 opt-level = "z"
 
 [profile.release-dev]

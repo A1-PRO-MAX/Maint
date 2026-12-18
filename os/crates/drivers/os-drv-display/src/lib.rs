@@ -12,5 +12,5 @@ pub mod surface;
 
 pub use class_mgr::{DisplayClassManager, default_display_match_rules};
 pub use dirty_rect::DamageCoalescer;
-pub use host_loop::{DisplayDamageReq, DisplayLoopHost};
+pub use host_loop::{DisplayDamageReq, DisplayDriverHost};
 pub use surface::{ScanoutBlitPort, ShadowFramebuffer};

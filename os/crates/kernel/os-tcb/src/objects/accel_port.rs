@@ -9,13 +9,13 @@
 use os_abi::accel_grant::{AccelQueueGrantV2, TimelineFenceV2};
 use os_abi::codec::ranges_overlap_u64;
 use os_abi::constants::{
-    RING0_OBJ_DEVICE, RING0_OBJ_FRAME, RING0_OBJ_IOMMU_DOMAIN, RING0_OBJ_SHM_RING,
+    KERN_OBJ_DEVICE, KERN_OBJ_FRAME, KERN_OBJ_IOMMU_DOMAIN, KERN_OBJ_SHM_RING,
 };
 use os_abi::error::KernelErrorCode;
 
 use crate::cspace::CapSpace;
 
-const PAGE_BYTES: u64 = os_abi::constants::RING0_PAGE_BYTES as u64;
+const PAGE_BYTES: u64 = os_abi::constants::ABI_PAGE_BYTES as u64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct AccelQueueRecord {
@@ -146,9 +146,9 @@ impl<const MAX_QUEUES: usize> AccelAuthorityTable<MAX_QUEUES> {
         let Some(fence_cap) = cspace.lookup_hot(grant.fence_cap_slot, grant.fence_cap_gen) else {
             return Err(KernelErrorCode::InvalidGeneration);
         };
-        if db_cap.kind != RING0_OBJ_DEVICE
-            || iommu_cap.kind != RING0_OBJ_IOMMU_DOMAIN
-            || !matches!(fence_cap.kind, RING0_OBJ_FRAME | RING0_OBJ_SHM_RING)
+        if db_cap.kind != KERN_OBJ_DEVICE
+            || iommu_cap.kind != KERN_OBJ_IOMMU_DOMAIN
+            || !matches!(fence_cap.kind, KERN_OBJ_FRAME | KERN_OBJ_SHM_RING)
         {
             return Err(KernelErrorCode::InvalidObjectKind);
         }

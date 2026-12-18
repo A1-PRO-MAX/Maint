@@ -7,8 +7,8 @@
 use os_abi::arch_port::ArchPort;
 use os_abi::codec::ranges_overlap_u64;
 use os_abi::constants::{
-    RING0_OBJ_DEVICE, RING0_OBJ_IOMMU_DOMAIN, RING0_OBJ_IRQ_HANDLER, RING0_OBJ_NOTIFICATION,
-    RING0_OBJ_SHM_RING,
+    KERN_OBJ_DEVICE, KERN_OBJ_IOMMU_DOMAIN, KERN_OBJ_IRQ_HANDLER, KERN_OBJ_NOTIFICATION,
+    KERN_OBJ_SHM_RING,
 };
 use os_abi::driver_grant::DriverGrantBundleV2;
 use os_abi::error::KernelErrorCode;
@@ -183,9 +183,9 @@ impl<const MAX_DRIVERS: usize> DriverAuthorityTable<MAX_DRIVERS> {
         let Some(iommu_cap) = cspace.lookup_hot(bundle.iommu_cap_slot, bundle.iommu_cap_gen) else {
             return Err(KernelErrorCode::InvalidGeneration);
         };
-        if bar_cap.kind != RING0_OBJ_DEVICE
-            || irq_cap.kind != RING0_OBJ_IRQ_HANDLER
-            || iommu_cap.kind != RING0_OBJ_IOMMU_DOMAIN
+        if bar_cap.kind != KERN_OBJ_DEVICE
+            || irq_cap.kind != KERN_OBJ_IRQ_HANDLER
+            || iommu_cap.kind != KERN_OBJ_IOMMU_DOMAIN
         {
             return Err(KernelErrorCode::InvalidObjectKind);
         }
@@ -198,11 +198,11 @@ impl<const MAX_DRIVERS: usize> DriverAuthorityTable<MAX_DRIVERS> {
         if !cspace.has_live_owned_slot(
             bundle.shm_cap_slot,
             bundle.driver_domain_id,
-            RING0_OBJ_SHM_RING,
+            KERN_OBJ_SHM_RING,
         ) || !cspace.has_live_owned_slot(
             bundle.notif_cap_slot,
             bundle.driver_domain_id,
-            RING0_OBJ_NOTIFICATION,
+            KERN_OBJ_NOTIFICATION,
         ) {
             return Err(KernelErrorCode::PermissionDenied);
         }

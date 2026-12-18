@@ -6,8 +6,8 @@
 use os_abi::arch_port::{ArchPort, AsidPoolId, FrameId, IommuDomainId, PagePerms, VSpaceId};
 use os_abi::cap_obj::rights_mask_allowed_for_kind;
 use os_abi::constants::{
-    RING0_CAP_FLAG_LIVE, RING0_MAX_APPROVAL_TTL_TICKS, RING0_OBJ_ENDPOINT, RING0_OBJ_UNTYPED,
-    RING0_PRINCIPAL_AI_AGENT, RING0_TIER_MAX, RING0_TIER_T0_READ_ONLY,
+    KERN_CAP_FLAG_LIVE, KERN_MAX_APPROVAL_TTL_TICKS, KERN_OBJ_ENDPOINT, KERN_OBJ_UNTYPED,
+    SVC_PRINCIPAL_AI_AGENT, SVC_TIER_MAX, SVC_TIER_T0_READ_ONLY,
 };
 use os_abi::error::KernelErrorCode;
 use os_abi::policy::{PrincipalCeilingV2, StaticNamespaceBindingV2, StaticUriPrefixV2};
@@ -345,8 +345,8 @@ const fn fixed_policy_desc() -> StaticPolicyDescV2 {
     desc.allowed_mutation_prefixes[0] = P_W;
     desc.ceiling_count = 1;
     desc.ceilings[0] = PrincipalCeilingV2 {
-        kind: RING0_PRINCIPAL_AI_AGENT,
-        max_tier: RING0_TIER_MAX,
+        kind: SVC_PRINCIPAL_AI_AGENT,
+        max_tier: SVC_TIER_MAX,
         require_elicitation_for_t2: 1,
         allow_subprocesses: 0,
         max_targets: 8,
@@ -401,7 +401,7 @@ fn kani_untyped_retype_conservation_v2() {
 #[kani::proof]
 #[kani::unwind(6)]
 fn kani_cspace_rights_monotonic_owner_isolation_v2() {
-    let Some(all) = rights_mask_allowed_for_kind(RING0_OBJ_UNTYPED) else {
+    let Some(all) = rights_mask_allowed_for_kind(KERN_OBJ_UNTYPED) else {
         return;
     };
     let requested: u32 = kani::any();
@@ -409,10 +409,10 @@ fn kani_cspace_rights_monotonic_owner_isolation_v2() {
     let Ok(root) = space.install_root(CapEntry {
         cap_id: NO_CAP,
         generation: 0,
-        kind: RING0_OBJ_UNTYPED,
+        kind: KERN_OBJ_UNTYPED,
         owner_domain_id: 7,
         rights: all,
-        flags: RING0_CAP_FLAG_LIVE,
+        flags: KERN_CAP_FLAG_LIVE,
         badge: 1,
         object_ref: 0x1000,
         parent_cap_id: NO_CAP,
@@ -459,17 +459,17 @@ fn kani_cspace_clunk_generation_aba_retirement_u32_max() {
     }
 
     // Slot reuse bumps generation monotonically; stale generation never resolves (zero ABA).
-    let Some(all) = rights_mask_allowed_for_kind(RING0_OBJ_UNTYPED) else {
+    let Some(all) = rights_mask_allowed_for_kind(KERN_OBJ_UNTYPED) else {
         return;
     };
     let mut space: CapSpace<4, 4> = CapSpace::new();
     let Ok(root) = space.install_root(CapEntry {
         cap_id: NO_CAP,
         generation: 0,
-        kind: RING0_OBJ_UNTYPED,
+        kind: KERN_OBJ_UNTYPED,
         owner_domain_id: 1,
         rights: all,
-        flags: RING0_CAP_FLAG_LIVE,
+        flags: KERN_CAP_FLAG_LIVE,
         badge: 1,
         object_ref: 2,
         parent_cap_id: NO_CAP,
@@ -586,7 +586,7 @@ fn kani_approval_state_machine_binding_v2() {
     );
     match result {
         Ok(record) => {
-            assert!(ttl >= 1 && ttl <= RING0_MAX_APPROVAL_TTL_TICKS);
+            assert!(ttl >= 1 && ttl <= KERN_MAX_APPROVAL_TTL_TICKS);
             assert!(record.expires_tick == 100 + ttl);
             assert!(record.is_pending());
             // Idempotent identical request returns the same approval id without TTL reset.
@@ -649,7 +649,7 @@ fn kani_approval_state_machine_binding_v2() {
         Err(err) => {
             assert!(
                 ttl == 0
-                    || ttl > RING0_MAX_APPROVAL_TTL_TICKS
+                    || ttl > KERN_MAX_APPROVAL_TTL_TICKS
                     || err == KernelErrorCode::InvalidField
             );
         }
@@ -708,8 +708,8 @@ fn kani_permit_linear_consume_epoch_v2() {
         session_badge: 42,
         domain_id: 1,
         manifest_id: 48,
-        principal_kind: RING0_PRINCIPAL_AI_AGENT,
-        required_tier: RING0_TIER_T0_READ_ONLY,
+        principal_kind: SVC_PRINCIPAL_AI_AGENT,
+        required_tier: SVC_TIER_T0_READ_ONLY,
         destructive: false,
         requires_elicitation: false,
         target_uri: &uri,
@@ -972,7 +972,7 @@ fn kani_vspace_pending_flush_blocks_remap_v2() {
     }
     let mut vs: os_tcb::objects::VSpace<FailTlbArch, 2> =
         os_tcb::objects::VSpace::new(VSpaceId(1), FailTlbArch { fail_tlb: true });
-    let ro = PagePerms(os_abi::constants::RING0_PAGE_PERM_READ);
+    let ro = PagePerms(os_abi::constants::KERN_PAGE_PERM_READ);
     if vs.map_page(0x1000, FrameId(1), 12, ro, 1, 1).is_ok() {
         assert!(vs.unmap_page(0x1000).is_err());
         assert_eq!(vs.live_mappings(), 0);
@@ -1153,7 +1153,7 @@ fn kani_receipt_table_idempotency_and_unconfirmed_preservation() {
 #[kani::stub(os_abi::codec::crc32c_abi, stub_crc32c_abi)]
 #[kani::stub(os_abi::codec::crc32c_update, stub_crc32c_update)]
 fn kani_iommu_thunderclap_subpage_acs_and_pending_flush() {
-    use os_abi::constants::{RING0_ABI_VERSION, RING0_IOMMU_MAP_MAGIC, RING0_PAGE_PERM_READ};
+    use os_abi::constants::{ABI_IOMMU_MAP_MAGIC, ABI_VERSION, KERN_PAGE_PERM_READ};
     use os_abi::dma_nvme::IommuMapDescV2;
     use os_tcb::objects::IommuDomain;
 
@@ -1236,8 +1236,8 @@ fn kani_iommu_thunderclap_subpage_acs_and_pending_flush() {
     let subpage_offset: u64 = kani::any();
     kani::assume(subpage_offset > 0 && subpage_offset < 4096);
     let mut bad = IommuMapDescV2 {
-        magic: RING0_IOMMU_MAP_MAGIC,
-        abi_version: RING0_ABI_VERSION,
+        magic: ABI_IOMMU_MAP_MAGIC,
+        abi_version: ABI_VERSION,
         flags: 0,
         domain_cap_id: 1,
         domain_cap_generation: 1,
@@ -1247,7 +1247,7 @@ fn kani_iommu_thunderclap_subpage_acs_and_pending_flush() {
         len: 4096,
         pcie_bdf: 1,
         reserved0: 0,
-        perms: RING0_PAGE_PERM_READ,
+        perms: KERN_PAGE_PERM_READ,
         reserved1: [0; 3],
         reserved2: 0,
         crc32c: 0,
@@ -1281,7 +1281,7 @@ fn kani_iommu_thunderclap_subpage_acs_and_pending_flush() {
 fn kani_vspace_smp_shootdown_quorum_blocks_reuse() {
     let mut vs: os_tcb::objects::VSpace<KaniArch, 2> =
         os_tcb::objects::VSpace::new(VSpaceId(1), KaniArch);
-    let ro = PagePerms(os_abi::constants::RING0_PAGE_PERM_READ);
+    let ro = PagePerms(os_abi::constants::KERN_PAGE_PERM_READ);
     assert_eq!(vs.set_active_cpu_mask(0b111), Ok(()));
     assert_eq!(vs.map_page(0x2000, FrameId(1), 12, ro, 1, 1), Ok(()));
     assert_eq!(vs.unmap_page(0x2000), Ok(4096));
@@ -1320,16 +1320,16 @@ fn kani_intrusive_cdt_acyclic_and_complete_revocation() {
 
     // 2. CapSpace revocation leaves zero live descendants.
     let mut cs: CapSpace<4, 4> = CapSpace::new();
-    let Some(allowed) = rights_mask_allowed_for_kind(RING0_OBJ_UNTYPED) else {
+    let Some(allowed) = rights_mask_allowed_for_kind(KERN_OBJ_UNTYPED) else {
         return;
     };
     let root_entry = CapEntry {
         cap_id: NO_CAP,
         generation: 0,
-        kind: RING0_OBJ_UNTYPED,
+        kind: KERN_OBJ_UNTYPED,
         owner_domain_id: 1,
         rights: allowed,
-        flags: RING0_CAP_FLAG_LIVE,
+        flags: KERN_CAP_FLAG_LIVE,
         badge: 1,
         object_ref: 1,
         parent_cap_id: NO_CAP,
@@ -1363,14 +1363,14 @@ fn kani_boot_handoff_page0_clip_and_elf_wx() {
         BOOT_NULL_PAGE_BYTES, ELF_PF_R, ELF_PF_W, ELF_PF_X, ElfSegmentDesc, normalize_memory_map,
         validate_elf_wx_segments,
     };
-    use os_abi::constants::RING0_MEM_TYPE_USABLE;
+    use os_abi::constants::KERN_MEM_TYPE_USABLE;
 
     let raw_len: u64 = kani::any();
     kani::assume(raw_len >= 0x2000 && raw_len <= 0x10_0000 && raw_len.is_multiple_of(4096));
     let mut e0 = MemoryMapEntryV2 {
         base_phys: 0,
         len_bytes: raw_len,
-        mem_type: RING0_MEM_TYPE_USABLE,
+        mem_type: KERN_MEM_TYPE_USABLE,
         flags: 0,
         reserved0: 0,
         entry_crc32c: 0,
@@ -1494,16 +1494,16 @@ fn kani_cnode_soa_bitset_zero_aba() {
     assert_eq!(core::mem::size_of::<HotCapSlot>(), 32);
     assert_eq!(core::mem::align_of::<HotCapSlot>(), 32);
     let mut cn: CNode<4> = CNode::new();
-    let Some(allowed) = rights_mask_allowed_for_kind(RING0_OBJ_ENDPOINT) else {
+    let Some(allowed) = rights_mask_allowed_for_kind(KERN_OBJ_ENDPOINT) else {
         return;
     };
     let entry = CapEntry {
         cap_id: NO_CAP,
         generation: 0,
-        kind: RING0_OBJ_ENDPOINT,
+        kind: KERN_OBJ_ENDPOINT,
         owner_domain_id: 1,
         rights: allowed,
-        flags: RING0_CAP_FLAG_LIVE,
+        flags: KERN_CAP_FLAG_LIVE,
         badge: 1,
         object_ref: 0x1000,
         parent_cap_id: NO_CAP,
@@ -1581,9 +1581,9 @@ fn kani_per_cpu_runqueue_bitset64_monotonicity() {
 #[kani::stub(os_abi::codec::crc32c_update, stub_crc32c_update)]
 fn kani_driver_authority_acs_exclusivity() {
     use os_abi::constants::{
-        RING0_CAP_RIGHT_CONFIGURE, RING0_CAP_RIGHT_INVOKE, RING0_CAP_RIGHT_MAP,
-        RING0_CAP_RIGHT_READ, RING0_CAP_RIGHT_WRITE, RING0_OBJ_DEVICE, RING0_OBJ_IOMMU_DOMAIN,
-        RING0_OBJ_IRQ_HANDLER, RING0_OBJ_NOTIFICATION, RING0_OBJ_SHM_RING,
+        KERN_CAP_RIGHT_CONFIGURE, KERN_CAP_RIGHT_INVOKE, KERN_CAP_RIGHT_MAP, KERN_CAP_RIGHT_READ,
+        KERN_CAP_RIGHT_WRITE, KERN_OBJ_DEVICE, KERN_OBJ_IOMMU_DOMAIN, KERN_OBJ_IRQ_HANDLER,
+        KERN_OBJ_NOTIFICATION, KERN_OBJ_SHM_RING,
     };
     use os_abi::driver_grant::DriverGrantBundleV2;
     use os_tcb::objects::DriverAuthorityTable;
@@ -1596,7 +1596,7 @@ fn kani_driver_authority_acs_exclusivity() {
             kind,
             owner_domain_id: owner,
             rights,
-            flags: RING0_CAP_FLAG_LIVE,
+            flags: KERN_CAP_FLAG_LIVE,
             badge: 1,
             object_ref: 0x1000,
             parent_cap_id: NO_CAP,
@@ -1609,42 +1609,42 @@ fn kani_driver_authority_acs_exclusivity() {
     let (Some(b1), Some(i1), Some(m1), Some(s1), Some(n1)) = (
         mk(
             10,
-            RING0_OBJ_DEVICE,
-            RING0_CAP_RIGHT_READ | RING0_CAP_RIGHT_WRITE,
+            KERN_OBJ_DEVICE,
+            KERN_CAP_RIGHT_READ | KERN_CAP_RIGHT_WRITE,
         ),
-        mk(10, RING0_OBJ_IRQ_HANDLER, RING0_CAP_RIGHT_INVOKE),
+        mk(10, KERN_OBJ_IRQ_HANDLER, KERN_CAP_RIGHT_INVOKE),
         mk(
             10,
-            RING0_OBJ_IOMMU_DOMAIN,
-            RING0_CAP_RIGHT_MAP | RING0_CAP_RIGHT_CONFIGURE,
+            KERN_OBJ_IOMMU_DOMAIN,
+            KERN_CAP_RIGHT_MAP | KERN_CAP_RIGHT_CONFIGURE,
         ),
-        mk(10, RING0_OBJ_SHM_RING, RING0_CAP_RIGHT_READ),
-        mk(10, RING0_OBJ_NOTIFICATION, RING0_CAP_RIGHT_READ),
+        mk(10, KERN_OBJ_SHM_RING, KERN_CAP_RIGHT_READ),
+        mk(10, KERN_OBJ_NOTIFICATION, KERN_CAP_RIGHT_READ),
     ) else {
         return;
     };
     let (Some(b2), Some(i2), Some(m2), Some(s2), Some(n2)) = (
         mk(
             20,
-            RING0_OBJ_DEVICE,
-            RING0_CAP_RIGHT_READ | RING0_CAP_RIGHT_WRITE,
+            KERN_OBJ_DEVICE,
+            KERN_CAP_RIGHT_READ | KERN_CAP_RIGHT_WRITE,
         ),
-        mk(20, RING0_OBJ_IRQ_HANDLER, RING0_CAP_RIGHT_INVOKE),
+        mk(20, KERN_OBJ_IRQ_HANDLER, KERN_CAP_RIGHT_INVOKE),
         mk(
             20,
-            RING0_OBJ_IOMMU_DOMAIN,
-            RING0_CAP_RIGHT_MAP | RING0_CAP_RIGHT_CONFIGURE,
+            KERN_OBJ_IOMMU_DOMAIN,
+            KERN_CAP_RIGHT_MAP | KERN_CAP_RIGHT_CONFIGURE,
         ),
-        mk(20, RING0_OBJ_SHM_RING, RING0_CAP_RIGHT_READ),
-        mk(20, RING0_OBJ_NOTIFICATION, RING0_CAP_RIGHT_READ),
+        mk(20, KERN_OBJ_SHM_RING, KERN_CAP_RIGHT_READ),
+        mk(20, KERN_OBJ_NOTIFICATION, KERN_CAP_RIGHT_READ),
     ) else {
         return;
     };
     let shared_acs: u16 = kani::any();
     kani::assume(shared_acs >= 1);
     let mut d1 = DriverGrantBundleV2 {
-        magic: os_abi::RING0_DRIVER_GRANT_MAGIC,
-        abi_version: os_abi::RING0_ABI_VERSION,
+        magic: os_abi::ABI_DRIVER_GRANT_MAGIC,
+        abi_version: os_abi::ABI_VERSION,
         pcie_bdf: 0x0100,
         driver_domain_id: 10,
         driver_generation: 1,
@@ -1701,7 +1701,7 @@ fn kani_preauth_epoch_killswitch_and_fixedbuf_bounds_v2() {
     use os_abi::batch_ipc::{
         FIXED_BUF_FLAG_PINNED, FIXED_BUF_FLAG_READ, FIXED_BUF_FLAG_WRITE, FixedBufDescV2,
     };
-    use os_abi::constants::{RING0_CAP_RIGHT_READ, RING0_CAP_RIGHT_WRITE, RING0_OBJ_FRAME};
+    use os_abi::constants::{KERN_CAP_RIGHT_READ, KERN_CAP_RIGHT_WRITE, KERN_OBJ_FRAME};
     use os_tcb::objects::FixedBufTable;
     use os_tcb::preauth::{PreAuthHandle, PreAuthLaneTable};
 
@@ -1727,10 +1727,10 @@ fn kani_preauth_epoch_killswitch_and_fixedbuf_bounds_v2() {
     let Ok(cap) = cs.install_root(CapEntry {
         cap_id: NO_CAP,
         generation: 0,
-        kind: RING0_OBJ_FRAME,
+        kind: KERN_OBJ_FRAME,
         owner_domain_id: 7,
-        rights: RING0_CAP_RIGHT_READ | RING0_CAP_RIGHT_WRITE,
-        flags: RING0_CAP_FLAG_LIVE,
+        rights: KERN_CAP_RIGHT_READ | KERN_CAP_RIGHT_WRITE,
+        flags: KERN_CAP_FLAG_LIVE,
         badge: 1,
         object_ref: 0x10_0000,
         parent_cap_id: NO_CAP,
@@ -1781,7 +1781,7 @@ fn kani_preauth_epoch_killswitch_and_fixedbuf_bounds_v2() {
 #[kani::proof]
 #[kani::unwind(10)]
 fn kani_mm_commit_strict_zero_overcommit_v2() {
-    use os_abi::constants::{RING0_PAGE_PERM_READ, RING0_PAGE_PERM_WRITE};
+    use os_abi::constants::{KERN_PAGE_PERM_READ, KERN_PAGE_PERM_WRITE};
     use os_tcb::mm::{CommitPolicy, MemoryClass, MemoryCommitController};
 
     let total_phys: u64 = kani::any();
@@ -1801,7 +1801,7 @@ fn kani_mm_commit_strict_zero_overcommit_v2() {
     if ctrl.register_domain(1, max_priv, 8, 8).is_err() {
         return;
     }
-    let rw = PagePerms(RING0_PAGE_PERM_READ | RING0_PAGE_PERM_WRITE);
+    let rw = PagePerms(KERN_PAGE_PERM_READ | KERN_PAGE_PERM_WRITE);
     let Ok(v1) = ctrl.reserve_vma(1, 0x10_0000, 32, MemoryClass::Private, rw) else {
         return;
     };
@@ -2018,9 +2018,9 @@ fn kani_teardown_cascade_quarantines_drivers_and_accel() {
     use os_abi::accel_grant::AccelQueueGrantV2;
     use os_abi::arch_port::ArchStub;
     use os_abi::constants::{
-        RING0_ABI_VERSION, RING0_ACCEL_GRANT_MAGIC, RING0_CAP_FLAG_LIVE, RING0_DRIVER_GRANT_MAGIC,
-        RING0_OBJ_DEVICE, RING0_OBJ_FRAME, RING0_OBJ_IOMMU_DOMAIN, RING0_OBJ_IRQ_HANDLER,
-        RING0_OBJ_NOTIFICATION, RING0_OBJ_SHM_RING,
+        ABI_ACCEL_GRANT_MAGIC, ABI_DRIVER_GRANT_MAGIC, ABI_VERSION, KERN_CAP_FLAG_LIVE,
+        KERN_OBJ_DEVICE, KERN_OBJ_FRAME, KERN_OBJ_IOMMU_DOMAIN, KERN_OBJ_IRQ_HANDLER,
+        KERN_OBJ_NOTIFICATION, KERN_OBJ_SHM_RING,
     };
     use os_abi::driver_grant::DriverGrantBundleV2;
     use os_tcb::cspace::{CapEntry, CapSpace};
@@ -2041,7 +2041,7 @@ fn kani_teardown_cascade_quarantines_drivers_and_accel() {
         kind,
         owner_domain_id: dom,
         rights: os_abi::cap_obj::rights_mask_allowed_for_kind(kind).unwrap_or(0),
-        flags: RING0_CAP_FLAG_LIVE,
+        flags: KERN_CAP_FLAG_LIVE,
         badge: u64::from(id),
         object_ref: obj,
         parent_cap_id: 0,
@@ -2051,37 +2051,25 @@ fn kani_teardown_cascade_quarantines_drivers_and_accel() {
     };
     assert!(
         cspace
-            .install_root(mk(1, RING0_OBJ_DEVICE, 0xFEB0_0000))
+            .install_root(mk(1, KERN_OBJ_DEVICE, 0xFEB0_0000))
+            .is_ok()
+    );
+    assert!(cspace.install_root(mk(2, KERN_OBJ_IRQ_HANDLER, 32)).is_ok());
+    assert!(cspace.install_root(mk(3, KERN_OBJ_IOMMU_DOMAIN, 1)).is_ok());
+    assert!(
+        cspace
+            .install_root(mk(4, KERN_OBJ_SHM_RING, 0x10_0000))
+            .is_ok()
+    );
+    assert!(cspace.install_root(mk(5, KERN_OBJ_NOTIFICATION, 1)).is_ok());
+    assert!(
+        cspace
+            .install_root(mk(6, KERN_OBJ_DEVICE, 0xFEC0_0000))
             .is_ok()
     );
     assert!(
         cspace
-            .install_root(mk(2, RING0_OBJ_IRQ_HANDLER, 32))
-            .is_ok()
-    );
-    assert!(
-        cspace
-            .install_root(mk(3, RING0_OBJ_IOMMU_DOMAIN, 1))
-            .is_ok()
-    );
-    assert!(
-        cspace
-            .install_root(mk(4, RING0_OBJ_SHM_RING, 0x10_0000))
-            .is_ok()
-    );
-    assert!(
-        cspace
-            .install_root(mk(5, RING0_OBJ_NOTIFICATION, 1))
-            .is_ok()
-    );
-    assert!(
-        cspace
-            .install_root(mk(6, RING0_OBJ_DEVICE, 0xFEC0_0000))
-            .is_ok()
-    );
-    assert!(
-        cspace
-            .install_root(mk(7, RING0_OBJ_FRAME, 0x20_0000))
+            .install_root(mk(7, KERN_OBJ_FRAME, 0x20_0000))
             .is_ok()
     );
 
@@ -2090,8 +2078,8 @@ fn kani_teardown_cascade_quarantines_drivers_and_accel() {
     let mut arch = ArchStub;
 
     let dgrant = DriverGrantBundleV2 {
-        magic: RING0_DRIVER_GRANT_MAGIC,
-        abi_version: RING0_ABI_VERSION,
+        magic: ABI_DRIVER_GRANT_MAGIC,
+        abi_version: ABI_VERSION,
         pcie_bdf: 0x0010,
         driver_domain_id: dom,
         driver_generation: 1,
@@ -2118,8 +2106,8 @@ fn kani_teardown_cascade_quarantines_drivers_and_accel() {
     assert!(drivers.register_driver(&dgrant, 0, &cspace, &[]).is_ok());
 
     let agrant = AccelQueueGrantV2 {
-        magic: RING0_ACCEL_GRANT_MAGIC,
-        abi_version: RING0_ABI_VERSION,
+        magic: ABI_ACCEL_GRANT_MAGIC,
+        abi_version: ABI_VERSION,
         pcie_bdf: 0x0020,
         owner_domain_id: dom,
         queue_generation: 1,
@@ -2192,7 +2180,7 @@ fn kani_teardown_cascade_quarantines_drivers_and_accel() {
 #[kani::unwind(12)]
 #[kani::stub(os_abi::codec::crc32c_abi, stub_crc32c_abi)]
 fn kani_device_inventory_bdf_uniqueness_and_seal() {
-    use os_abi::constants::RING0_BUS_KIND_PCIE_ECAM;
+    use os_abi::constants::BUS_KIND_PCIE_ECAM;
     use os_abi::device_abi::DeviceDescV2;
     use os_abi::error::KernelErrorCode;
     use os_tcb::objects::DeviceInventoryTable;
@@ -2202,7 +2190,7 @@ fn kani_device_inventory_bdf_uniqueness_and_seal() {
     let mut inv = DeviceInventoryTable::<4>::new();
     let d1 = DeviceDescV2 {
         device_uid: 1,
-        bus_kind: RING0_BUS_KIND_PCIE_ECAM,
+        bus_kind: BUS_KIND_PCIE_ECAM,
         bus_addr_bdf: bdf,
         ..DeviceDescV2::default()
     }
@@ -2210,7 +2198,7 @@ fn kani_device_inventory_bdf_uniqueness_and_seal() {
     assert!(inv.register_boot_device(d1).is_ok());
     let dup = DeviceDescV2 {
         device_uid: 2,
-        bus_kind: RING0_BUS_KIND_PCIE_ECAM,
+        bus_kind: BUS_KIND_PCIE_ECAM,
         bus_addr_bdf: bdf,
         ..DeviceDescV2::default()
     }
@@ -2222,7 +2210,7 @@ fn kani_device_inventory_bdf_uniqueness_and_seal() {
     inv.seal_boot_inventory();
     let d3 = DeviceDescV2 {
         device_uid: 3,
-        bus_kind: RING0_BUS_KIND_PCIE_ECAM,
+        bus_kind: BUS_KIND_PCIE_ECAM,
         bus_addr_bdf: bdf ^ 1,
         ..DeviceDescV2::default()
     }
@@ -2343,7 +2331,7 @@ fn kani_passthrough_grant_admission_and_owner_revoke() {
 #[kani::unwind(12)]
 #[kani::stub(os_abi::codec::crc32c_abi, stub_crc32c_abi)]
 fn kani_firmware_inventory_boot_seal_immutable() {
-    use os_abi::constants::{ACPI_SIG_TPM2, RING0_FW_NODE_TPM2_TIS};
+    use os_abi::constants::{ACPI_SIG_TPM2, SVC_FW_NODE_TPM2_TIS};
     use os_abi::error::KernelErrorCode;
     use os_abi::firmware_abi::FirmwareNodeDescV2;
     use os_tcb::objects::FirmwareInventoryTable;
@@ -2355,7 +2343,7 @@ fn kani_firmware_inventory_boot_seal_immutable() {
     let mut fw = FirmwareInventoryTable::<4>::new();
     let n1 = FirmwareNodeDescV2 {
         node_uid: uid1,
-        node_kind: RING0_FW_NODE_TPM2_TIS,
+        node_kind: SVC_FW_NODE_TPM2_TIS,
         acpi_sig: *ACPI_SIG_TPM2,
         ..FirmwareNodeDescV2::empty()
     }
@@ -2367,7 +2355,7 @@ fn kani_firmware_inventory_boot_seal_immutable() {
 
     let n2 = FirmwareNodeDescV2 {
         node_uid: uid2,
-        node_kind: RING0_FW_NODE_TPM2_TIS,
+        node_kind: SVC_FW_NODE_TPM2_TIS,
         acpi_sig: *ACPI_SIG_TPM2,
         ..FirmwareNodeDescV2::empty()
     }

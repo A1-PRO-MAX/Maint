@@ -2,9 +2,9 @@
 //! depend ONLY on `os-abi`; TCB is generic over `P: ArchPort`).
 
 use crate::constants::{
-    RING0_APPROVAL_NONCE_BYTES, RING0_PAGE_PERM_ALL, RING0_PAGE_PERM_DEVICE, RING0_PAGE_PERM_EXEC,
-    RING0_PAGE_PERM_READ, RING0_PAGE_PERM_UNCACHED, RING0_PAGE_PERM_WRITE,
-    RING0_PAGE_PERM_WRITE_COMBINE,
+    KERN_PAGE_PERM_ALL, KERN_PAGE_PERM_DEVICE, KERN_PAGE_PERM_EXEC, KERN_PAGE_PERM_READ,
+    KERN_PAGE_PERM_UNCACHED, KERN_PAGE_PERM_WRITE, KERN_PAGE_PERM_WRITE_COMBINE,
+    SVC_APPROVAL_NONCE_BYTES,
 };
 use crate::crypto::is_entropy_healthy;
 use crate::error::KernelErrorCode;
@@ -31,16 +31,16 @@ pub struct PagePerms(pub u8);
 
 impl PagePerms {
     pub const NONE: Self = Self(0);
-    pub const READ: Self = Self(RING0_PAGE_PERM_READ);
-    pub const WRITE: Self = Self(RING0_PAGE_PERM_WRITE);
-    pub const EXEC: Self = Self(RING0_PAGE_PERM_EXEC);
-    pub const DEVICE: Self = Self(RING0_PAGE_PERM_DEVICE);
-    pub const UNCACHED: Self = Self(RING0_PAGE_PERM_UNCACHED);
-    pub const WRITE_COMBINE: Self = Self(RING0_PAGE_PERM_WRITE_COMBINE);
+    pub const READ: Self = Self(KERN_PAGE_PERM_READ);
+    pub const WRITE: Self = Self(KERN_PAGE_PERM_WRITE);
+    pub const EXEC: Self = Self(KERN_PAGE_PERM_EXEC);
+    pub const DEVICE: Self = Self(KERN_PAGE_PERM_DEVICE);
+    pub const UNCACHED: Self = Self(KERN_PAGE_PERM_UNCACHED);
+    pub const WRITE_COMBINE: Self = Self(KERN_PAGE_PERM_WRITE_COMBINE);
 
     #[must_use]
     pub const fn is_write_combine(self) -> bool {
-        (self.0 & RING0_PAGE_PERM_WRITE_COMBINE) != 0
+        (self.0 & KERN_PAGE_PERM_WRITE_COMBINE) != 0
     }
 
     #[must_use]
@@ -50,12 +50,12 @@ impl PagePerms {
 
     #[must_use]
     pub const fn is_valid(self) -> bool {
-        (self.0 & !RING0_PAGE_PERM_ALL) == 0 && self.0 != 0
+        (self.0 & !KERN_PAGE_PERM_ALL) == 0 && self.0 != 0
     }
 
     #[must_use]
     pub const fn has_write_exec(self) -> bool {
-        (self.0 & RING0_PAGE_PERM_WRITE) != 0 && (self.0 & RING0_PAGE_PERM_EXEC) != 0
+        (self.0 & KERN_PAGE_PERM_WRITE) != 0 && (self.0 & KERN_PAGE_PERM_EXEC) != 0
     }
 }
 
@@ -118,10 +118,8 @@ pub trait ArchPort {
     fn fill_random(&mut self, out: &mut [u8]) -> Result<(), Self::Error>;
     fn zeroize_secret(&mut self, bytes: &mut [u8]);
     /// Draw a 16-byte approval nonce validated against `is_entropy_healthy`, zeroizing on error.
-    fn draw_healthy_nonce_16(
-        &mut self,
-    ) -> Result<[u8; RING0_APPROVAL_NONCE_BYTES], KernelErrorCode> {
-        let mut entropy = [0u8; RING0_APPROVAL_NONCE_BYTES];
+    fn draw_healthy_nonce_16(&mut self) -> Result<[u8; SVC_APPROVAL_NONCE_BYTES], KernelErrorCode> {
+        let mut entropy = [0u8; SVC_APPROVAL_NONCE_BYTES];
         if self.fill_random(&mut entropy).is_err() || !is_entropy_healthy(&entropy) {
             self.zeroize_secret(&mut entropy);
             return Err(KernelErrorCode::EntropyUnavailable);

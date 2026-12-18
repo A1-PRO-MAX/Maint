@@ -3,9 +3,7 @@
 
 use crate::bitset_pool::{GenHandle, valid_mask_u64};
 use crate::codec::{crc32c_abi, write_bytes};
-use crate::constants::{
-    RING0_ABI_VERSION, RING0_DEV_ADMIT_REQ_MAGIC, RING0_DEV_ADMIT_VERDICT_MAGIC,
-};
+use crate::constants::{ABI_DEV_ADMIT_REQ_MAGIC, ABI_DEV_ADMIT_VERDICT_MAGIC, ABI_VERSION};
 use crate::device_abi::{
     BusKind, DeviceDescV2, DriverBindPlanV2, DriverClassId, DriverMatchRuleV2,
 };
@@ -108,17 +106,17 @@ impl DeviceAdmissionReqV2 {
 
     #[must_use]
     pub fn seal(mut self) -> Self {
-        self.magic = RING0_DEV_ADMIT_REQ_MAGIC;
-        self.abi_version = RING0_ABI_VERSION;
+        self.magic = ABI_DEV_ADMIT_REQ_MAGIC;
+        self.abi_version = ABI_VERSION;
         self.crc32c = crc32c_abi(&self.encode_body());
         self
     }
 
     pub fn validate(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_DEV_ADMIT_REQ_MAGIC {
+        if self.magic != ABI_DEV_ADMIT_REQ_MAGIC {
             return Err(KernelErrorCode::InvalidMagic);
         }
-        if self.abi_version != RING0_ABI_VERSION {
+        if self.abi_version != ABI_VERSION {
             return Err(KernelErrorCode::UnsupportedVersion);
         }
         if self.device_uid == 0 || self.rule_id == 0 || self.bus_kind == 0 || self.class_id == 0 {
@@ -167,17 +165,17 @@ impl DeviceAdmissionVerdictV2 {
 
     #[must_use]
     pub fn seal(mut self) -> Self {
-        self.magic = RING0_DEV_ADMIT_VERDICT_MAGIC;
-        self.abi_version = RING0_ABI_VERSION;
+        self.magic = ABI_DEV_ADMIT_VERDICT_MAGIC;
+        self.abi_version = ABI_VERSION;
         self.crc32c = crc32c_abi(&self.encode_body());
         self
     }
 
     pub fn validate(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_DEV_ADMIT_VERDICT_MAGIC {
+        if self.magic != ABI_DEV_ADMIT_VERDICT_MAGIC {
             return Err(KernelErrorCode::InvalidMagic);
         }
-        if self.abi_version != RING0_ABI_VERSION {
+        if self.abi_version != ABI_VERSION {
             return Err(KernelErrorCode::UnsupportedVersion);
         }
         if self.device_uid == 0 || self.admitted > 1 {

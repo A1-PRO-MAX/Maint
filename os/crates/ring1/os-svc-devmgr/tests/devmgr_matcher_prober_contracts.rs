@@ -9,46 +9,46 @@ use os_svc_devmgr::{DeviceProber, DriverMatchTable, PlatformBusEnumerator, Slice
 fn brute_force_best(rules: &[DriverMatchRuleV2], dev: &DeviceDescV2) -> Option<u32> {
     let mut best: Option<(u32, u32)> = None;
     for r in rules {
-        if (r.match_mask & RING0_MATCH_BUS) != 0 && r.bus_kind != dev.bus_kind {
+        if (r.match_mask & SVC_MATCH_BUS) != 0 && r.bus_kind != dev.bus_kind {
             continue;
         }
-        if (r.match_mask & RING0_MATCH_VENDOR) != 0 && r.vendor_id != dev.vendor_id {
+        if (r.match_mask & SVC_MATCH_VENDOR) != 0 && r.vendor_id != dev.vendor_id {
             continue;
         }
-        if (r.match_mask & RING0_MATCH_DEVICE) != 0 && r.device_id != dev.device_id {
+        if (r.match_mask & SVC_MATCH_DEVICE) != 0 && r.device_id != dev.device_id {
             continue;
         }
-        if (r.match_mask & RING0_MATCH_CLASS) != 0 && r.class_code != dev.class_code {
+        if (r.match_mask & SVC_MATCH_CLASS) != 0 && r.class_code != dev.class_code {
             continue;
         }
-        if (r.match_mask & RING0_MATCH_SUBCLASS) != 0 && r.subclass != dev.subclass {
+        if (r.match_mask & SVC_MATCH_SUBCLASS) != 0 && r.subclass != dev.subclass {
             continue;
         }
-        if (r.match_mask & RING0_MATCH_PROGIF) != 0 && r.prog_if != dev.prog_if {
+        if (r.match_mask & SVC_MATCH_PROGIF) != 0 && r.prog_if != dev.prog_if {
             continue;
         }
-        if (r.match_mask & RING0_MATCH_COMPAT_HASH) != 0 && r.compat_hash != dev.compat_hash {
+        if (r.match_mask & SVC_MATCH_COMPAT_HASH) != 0 && r.compat_hash != dev.compat_hash {
             continue;
         }
-        if (r.match_mask & RING0_MATCH_REQUIRE_ACS) != 0
-            && (dev.flags & RING0_DEV_FLAG_ACS_ISOLATED) == 0
+        if (r.match_mask & SVC_MATCH_REQUIRE_ACS) != 0
+            && (dev.flags & SVC_DEV_FLAG_ACS_ISOLATED) == 0
         {
             continue;
         }
         let mut score = u32::from(r.priority & 0xFF);
-        if (r.match_mask & (RING0_MATCH_VENDOR | RING0_MATCH_DEVICE))
-            == (RING0_MATCH_VENDOR | RING0_MATCH_DEVICE)
+        if (r.match_mask & (SVC_MATCH_VENDOR | SVC_MATCH_DEVICE))
+            == (SVC_MATCH_VENDOR | SVC_MATCH_DEVICE)
         {
             score |= 1 << 16;
         }
-        if (r.match_mask & RING0_MATCH_COMPAT_HASH) != 0 {
+        if (r.match_mask & SVC_MATCH_COMPAT_HASH) != 0 {
             score |= 1 << 12;
         }
-        let cb = (u32::from((r.match_mask & RING0_MATCH_CLASS) != 0) << 2)
-            | (u32::from((r.match_mask & RING0_MATCH_SUBCLASS) != 0) << 1)
-            | u32::from((r.match_mask & RING0_MATCH_PROGIF) != 0);
+        let cb = (u32::from((r.match_mask & SVC_MATCH_CLASS) != 0) << 2)
+            | (u32::from((r.match_mask & SVC_MATCH_SUBCLASS) != 0) << 1)
+            | u32::from((r.match_mask & SVC_MATCH_PROGIF) != 0);
         score |= cb << 8;
-        if (r.match_mask & RING0_MATCH_VENDOR) != 0 {
+        if (r.match_mask & SVC_MATCH_VENDOR) != 0 {
             score |= 1 << 11;
         }
         let better = match best {
@@ -69,12 +69,9 @@ fn three_tier_matcher_matches_exhaustive_reference_across_exact_acs_wildcard_and
         // Exact rule requiring ACS
         DriverMatchRuleV2 {
             rule_id: 10,
-            class_id: RING0_DRIVER_CLASS_BLOCK,
-            bus_kind: RING0_BUS_KIND_PCIE_ECAM,
-            match_mask: RING0_MATCH_BUS
-                | RING0_MATCH_VENDOR
-                | RING0_MATCH_DEVICE
-                | RING0_MATCH_REQUIRE_ACS,
+            class_id: DRV_CLASS_BLOCK,
+            bus_kind: BUS_KIND_PCIE_ECAM,
+            match_mask: SVC_MATCH_BUS | SVC_MATCH_VENDOR | SVC_MATCH_DEVICE | SVC_MATCH_REQUIRE_ACS,
             vendor_id: 0x1AF4,
             device_id: 0x1042,
             driver_image_hash_prefix: 1,
@@ -85,9 +82,9 @@ fn three_tier_matcher_matches_exhaustive_reference_across_exact_acs_wildcard_and
         // Lower-priority exact rule without ACS (must win when dev lacks ACS!)
         DriverMatchRuleV2 {
             rule_id: 11,
-            class_id: RING0_DRIVER_CLASS_BLOCK,
-            bus_kind: RING0_BUS_KIND_PCIE_ECAM,
-            match_mask: RING0_MATCH_BUS | RING0_MATCH_VENDOR | RING0_MATCH_DEVICE,
+            class_id: DRV_CLASS_BLOCK,
+            bus_kind: BUS_KIND_PCIE_ECAM,
+            match_mask: SVC_MATCH_BUS | SVC_MATCH_VENDOR | SVC_MATCH_DEVICE,
             vendor_id: 0x1AF4,
             device_id: 0x1042,
             driver_image_hash_prefix: 1,
@@ -98,9 +95,9 @@ fn three_tier_matcher_matches_exhaustive_reference_across_exact_acs_wildcard_and
         // Wildcard-bus VENDOR|DEVICE rule with higher priority than rule 10!
         DriverMatchRuleV2 {
             rule_id: 12,
-            class_id: RING0_DRIVER_CLASS_ACCEL,
+            class_id: DRV_CLASS_ACCEL,
             bus_kind: 0,
-            match_mask: RING0_MATCH_VENDOR | RING0_MATCH_DEVICE,
+            match_mask: SVC_MATCH_VENDOR | SVC_MATCH_DEVICE,
             vendor_id: 0x10DE,
             device_id: 0x2204,
             driver_image_hash_prefix: 2,
@@ -111,9 +108,9 @@ fn three_tier_matcher_matches_exhaustive_reference_across_exact_acs_wildcard_and
         // Class fallback rule
         DriverMatchRuleV2 {
             rule_id: 20,
-            class_id: RING0_DRIVER_CLASS_BLOCK,
-            bus_kind: RING0_BUS_KIND_PCIE_ECAM,
-            match_mask: RING0_MATCH_BUS | RING0_MATCH_CLASS | RING0_MATCH_SUBCLASS,
+            class_id: DRV_CLASS_BLOCK,
+            bus_kind: BUS_KIND_PCIE_ECAM,
+            match_mask: SVC_MATCH_BUS | SVC_MATCH_CLASS | SVC_MATCH_SUBCLASS,
             class_code: PCI_SPEC_CLASS_MASS_STORAGE,
             subclass: PCI_SPEC_SUBCLASS_NVME,
             driver_image_hash_prefix: 3,
@@ -129,16 +126,16 @@ fn three_tier_matcher_matches_exhaustive_reference_across_exact_acs_wildcard_and
     let probes = [
         DeviceDescV2 {
             device_uid: 1,
-            bus_kind: RING0_BUS_KIND_PCIE_ECAM,
+            bus_kind: BUS_KIND_PCIE_ECAM,
             vendor_id: 0x1AF4,
             device_id: 0x1042,
-            flags: RING0_DEV_FLAG_ACS_ISOLATED,
+            flags: SVC_DEV_FLAG_ACS_ISOLATED,
             ..DeviceDescV2::empty()
         }
         .seal(),
         DeviceDescV2 {
             device_uid: 2,
-            bus_kind: RING0_BUS_KIND_PCIE_ECAM,
+            bus_kind: BUS_KIND_PCIE_ECAM,
             vendor_id: 0x1AF4,
             device_id: 0x1042,
             flags: 0,
@@ -147,7 +144,7 @@ fn three_tier_matcher_matches_exhaustive_reference_across_exact_acs_wildcard_and
         .seal(),
         DeviceDescV2 {
             device_uid: 3,
-            bus_kind: RING0_BUS_KIND_PCIE_ECAM,
+            bus_kind: BUS_KIND_PCIE_ECAM,
             vendor_id: 0x10DE,
             device_id: 0x2204,
             ..DeviceDescV2::empty()
@@ -155,7 +152,7 @@ fn three_tier_matcher_matches_exhaustive_reference_across_exact_acs_wildcard_and
         .seal(),
         DeviceDescV2 {
             device_uid: 4,
-            bus_kind: RING0_BUS_KIND_PCIE_ECAM,
+            bus_kind: BUS_KIND_PCIE_ECAM,
             vendor_id: 0x8086,
             device_id: 0x0953,
             class_code: PCI_SPEC_CLASS_MASS_STORAGE,
@@ -199,7 +196,7 @@ fn three_tier_matcher_matches_exhaustive_reference_across_exact_acs_wildcard_and
 fn prober_skips_unchanged_epoch_and_enforces_single_pass_crc() {
     let good = DeviceDescV2 {
         device_uid: 7,
-        bus_kind: RING0_BUS_KIND_PCIE_ECAM,
+        bus_kind: BUS_KIND_PCIE_ECAM,
         bus_addr_bdf: 0x0010,
         ..DeviceDescV2::empty()
     }
@@ -220,7 +217,7 @@ fn prober_skips_unchanged_epoch_and_enforces_single_pass_crc() {
     // PlatformBusEnumerator bumps epoch on push/remove automatically.
     let fw_dev = DeviceDescV2 {
         device_uid: 88,
-        bus_kind: RING0_BUS_KIND_FIRMWARE_TABLE,
+        bus_kind: BUS_KIND_FIRMWARE_TABLE,
         ..DeviceDescV2::empty()
     }
     .seal();

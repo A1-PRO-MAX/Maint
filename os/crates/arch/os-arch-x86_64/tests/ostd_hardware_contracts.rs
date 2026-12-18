@@ -6,8 +6,8 @@ use os_abi::arch_port::{ArchPort, FrameId, IommuDomainId, MonotonicClockKind, Pa
 use os_abi::boot::MemoryMapEntryV2;
 use os_abi::codec::crc32c_abi;
 use os_abi::constants::{
-    RING0_MEM_TYPE_RESERVED, RING0_MEM_TYPE_USABLE, RING0_PAGE_PERM_EXEC, RING0_PAGE_PERM_READ,
-    RING0_PAGE_PERM_WRITE,
+    KERN_MEM_TYPE_RESERVED, KERN_MEM_TYPE_USABLE, KERN_PAGE_PERM_EXEC, KERN_PAGE_PERM_READ,
+    KERN_PAGE_PERM_WRITE,
 };
 use os_abi::error::KernelErrorCode;
 use os_arch_x86_64::acpi::{McfgSegment, parse_dmar, parse_madt, parse_mcfg};
@@ -94,7 +94,7 @@ fn ostd_frame_allocator_pcid_context_and_xsave_contracts() {
         MemoryMapEntryV2 {
             base_phys: 0,
             len_bytes: 0x4000,
-            mem_type: RING0_MEM_TYPE_USABLE,
+            mem_type: KERN_MEM_TYPE_USABLE,
             flags: 0,
             reserved0: 0,
             entry_crc32c: 0,
@@ -103,7 +103,7 @@ fn ostd_frame_allocator_pcid_context_and_xsave_contracts() {
         MemoryMapEntryV2 {
             base_phys: 0x10_0000,
             len_bytes: 0x2000,
-            mem_type: RING0_MEM_TYPE_RESERVED,
+            mem_type: KERN_MEM_TYPE_RESERVED,
             flags: 0,
             reserved0: 0,
             entry_crc32c: 0,
@@ -204,7 +204,7 @@ fn ostd_acpi_madt_mcfg_dmar_vtd_clock_and_gpr_crc32c_contracts() {
         );
         let mut arch = X86_64Arch::new(0xFFFF_8000_0000_0000, 0x1000, None, None);
         arch.attach_vtd_unit(vtd);
-        let rw = PagePerms(RING0_PAGE_PERM_READ | RING0_PAGE_PERM_WRITE);
+        let rw = PagePerms(KERN_PAGE_PERM_READ | KERN_PAGE_PERM_WRITE);
         assert_eq!(
             arch.iommu_map(IommuDomainId(1), 0x2000, FrameId(0x4000), 4096, rw),
             Ok(())
@@ -220,7 +220,7 @@ fn ostd_acpi_madt_mcfg_dmar_vtd_clock_and_gpr_crc32c_contracts() {
                 0x8000,
                 FrameId(0x6000),
                 4096,
-                PagePerms(RING0_PAGE_PERM_READ | RING0_PAGE_PERM_EXEC)
+                PagePerms(KERN_PAGE_PERM_READ | KERN_PAGE_PERM_EXEC)
             ),
             Err(KernelErrorCode::InvalidField)
         );

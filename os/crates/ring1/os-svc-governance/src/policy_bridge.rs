@@ -9,11 +9,10 @@ use maint_governance_core::{
     PolicyChangeVerdict, PrincipalKind, SecurityGovernanceProfileV4, check_anti_downgrade,
 };
 use os_abi::constants::{
-    RING0_MAX_BUDGET_DEPTH, RING0_MAX_POLICY_BINDINGS, RING0_MAX_POLICY_CEILINGS,
-    RING0_MAX_POLICY_PREFIXES, RING0_POLICY_ID_BYTES, RING0_PRINCIPAL_AI_AGENT,
-    RING0_PRINCIPAL_DAEMON_SYS, RING0_PRINCIPAL_DAEMON_USER, RING0_PRINCIPAL_HUMAN_CLI,
-    RING0_PRINCIPAL_KERNEL_SERVICE, RING0_TIER_T0_READ_ONLY, RING0_TIER_T1_REVERSIBLE,
-    RING0_TIER_T2_ELEVATED,
+    KERN_MAX_BUDGET_DEPTH, SVC_MAX_POLICY_BINDINGS, SVC_MAX_POLICY_CEILINGS,
+    SVC_MAX_POLICY_PREFIXES, SVC_POLICY_ID_BYTES, SVC_PRINCIPAL_AI_AGENT, SVC_PRINCIPAL_DAEMON_SYS,
+    SVC_PRINCIPAL_DAEMON_USER, SVC_PRINCIPAL_HUMAN_CLI, SVC_PRINCIPAL_KERNEL_SERVICE,
+    SVC_TIER_T0_READ_ONLY, SVC_TIER_T1_REVERSIBLE, SVC_TIER_T2_ELEVATED,
 };
 use os_abi::error::KernelErrorCode;
 use os_abi::policy::{PrincipalCeilingV2, StaticNamespaceBindingV2, StaticUriPrefixV2};
@@ -36,19 +35,19 @@ pub enum GovernanceBridgeError {
 
 const fn map_principal_kind(kind: PrincipalKind) -> u8 {
     match kind {
-        PrincipalKind::HumanCli => RING0_PRINCIPAL_HUMAN_CLI,
-        PrincipalKind::DaemonUser => RING0_PRINCIPAL_DAEMON_USER,
-        PrincipalKind::DaemonSys => RING0_PRINCIPAL_DAEMON_SYS,
-        PrincipalKind::KernelService => RING0_PRINCIPAL_KERNEL_SERVICE,
-        _ => RING0_PRINCIPAL_AI_AGENT,
+        PrincipalKind::HumanCli => SVC_PRINCIPAL_HUMAN_CLI,
+        PrincipalKind::DaemonUser => SVC_PRINCIPAL_DAEMON_USER,
+        PrincipalKind::DaemonSys => SVC_PRINCIPAL_DAEMON_SYS,
+        PrincipalKind::KernelService => SVC_PRINCIPAL_KERNEL_SERVICE,
+        _ => SVC_PRINCIPAL_AI_AGENT,
     }
 }
 
 const fn map_exposure_tier(tier: ExposureTier) -> u8 {
     match tier {
-        ExposureTier::T0ReadOnly => RING0_TIER_T0_READ_ONLY,
-        ExposureTier::T1Reversible => RING0_TIER_T1_REVERSIBLE,
-        ExposureTier::T2Elevated => RING0_TIER_T2_ELEVATED,
+        ExposureTier::T0ReadOnly => SVC_TIER_T0_READ_ONLY,
+        ExposureTier::T1Reversible => SVC_TIER_T1_REVERSIBLE,
+        ExposureTier::T2Elevated => SVC_TIER_T2_ELEVATED,
     }
 }
 
@@ -70,28 +69,28 @@ fn to_provider_scheme(raw_domain: &str) -> Result<StaticUriPrefixV2, GovernanceB
 fn lower_profile_to_desc(
     profile: &SecurityGovernanceProfileV4,
 ) -> Result<StaticPolicyDescV2, GovernanceBridgeError> {
-    if profile.protected_uri_prefixes.len() > RING0_MAX_POLICY_PREFIXES {
+    if profile.protected_uri_prefixes.len() > SVC_MAX_POLICY_PREFIXES {
         return Err(GovernanceBridgeError::CapacityExceeded(
             POLICY_FIELD_PROTECTED_URI_PREFIXES,
         ));
     }
-    if profile.allowed_mutation_uri_prefixes.len() > RING0_MAX_POLICY_PREFIXES {
+    if profile.allowed_mutation_uri_prefixes.len() > SVC_MAX_POLICY_PREFIXES {
         return Err(GovernanceBridgeError::CapacityExceeded(
             POLICY_FIELD_ALLOWED_MUTATION_URI_PREFIXES,
         ));
     }
-    if profile.principal_ceilings.len() > RING0_MAX_POLICY_CEILINGS {
+    if profile.principal_ceilings.len() > SVC_MAX_POLICY_CEILINGS {
         return Err(GovernanceBridgeError::CapacityExceeded(
             POLICY_FIELD_PRINCIPAL_CEILINGS,
         ));
     }
-    if profile.namespace_bindings.len() > RING0_MAX_POLICY_BINDINGS {
+    if profile.namespace_bindings.len() > SVC_MAX_POLICY_BINDINGS {
         return Err(GovernanceBridgeError::CapacityExceeded(
             POLICY_FIELD_NAMESPACE_BINDINGS,
         ));
     }
     let pid_bytes = profile.profile_id.as_bytes();
-    if pid_bytes.is_empty() || pid_bytes.len() > RING0_POLICY_ID_BYTES {
+    if pid_bytes.is_empty() || pid_bytes.len() > SVC_POLICY_ID_BYTES {
         return Err(GovernanceBridgeError::InvalidField(
             KernelErrorCode::InvalidPolicy,
         ));
@@ -107,7 +106,7 @@ fn lower_profile_to_desc(
     desc.fail_closed_ledger = u8::from(profile.fail_closed_ledger);
     desc.default_permit_ttl_secs = ttl_u32;
     desc.max_delegation_depth = profile.max_delegation_depth;
-    desc.max_budget_depth = profile.max_delegation_depth.min(RING0_MAX_BUDGET_DEPTH);
+    desc.max_budget_depth = profile.max_delegation_depth.min(KERN_MAX_BUDGET_DEPTH);
     desc.profile_id_len = pid_bytes.len() as u16;
     desc.profile_id[..pid_bytes.len()].copy_from_slice(pid_bytes);
 

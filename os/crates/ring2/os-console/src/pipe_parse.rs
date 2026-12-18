@@ -6,19 +6,19 @@
 //! `$`, and file redirects remain unconditionally rejected.
 
 use os_abi::idl::copy_fixed_ascii;
+use os_abi::pipe_stage_abi::{PipeStageList, PipeStageSpec};
 use os_abi::pipeline_abi::PipeCmpOp;
-use os_svc_bus::{PipeStageSpec, Plan9TypedPipeline};
 
 use crate::console::{
     ConsoleParseError, ConsoleParseErrorKind, next_token_span, parse_ascii_u64,
     scan_forbidden_chars,
 };
 
-/// Parsed source-command byte boundary plus compiled zero-heap [`Plan9TypedPipeline`].
+/// Parsed source-command byte boundary plus wire-only zero-heap [`PipeStageList`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ParsedPlan9Line {
     pub source_end: usize,
-    pub pipeline: Plan9TypedPipeline,
+    pub stages: PipeStageList,
 }
 
 /// Locate and parse optional Plan 9 `|>` typed pipeline stages from `line`.
@@ -27,17 +27,17 @@ pub fn parse_plan9_pipeline(line: &str) -> Result<ParsedPlan9Line, ConsoleParseE
     let Some(first_pipe) = find_pipe_op(bytes, 0) else {
         return Ok(ParsedPlan9Line {
             source_end: bytes.len(),
-            pipeline: Plan9TypedPipeline::new(),
+            stages: PipeStageList::new(),
         });
     };
-    let mut pipeline = Plan9TypedPipeline::new();
+    let mut stages = PipeStageList::new();
     let mut pos = first_pipe + 2;
     while pos <= bytes.len() {
         let next_pipe = find_pipe_op(bytes, pos);
         let seg_end = next_pipe.unwrap_or(bytes.len());
         let seg = &bytes[pos..seg_end];
         let stage = parse_single_stage(seg, pos)?;
-        pipeline.push_stage(stage).map_err(|_| ConsoleParseError {
+        stages.push_stage(stage).map_err(|_| ConsoleParseError {
             kind: ConsoleParseErrorKind::TrailingArgs,
             offset: pos,
             len: seg_end.saturating_sub(pos),
@@ -49,7 +49,7 @@ pub fn parse_plan9_pipeline(line: &str) -> Result<ParsedPlan9Line, ConsoleParseE
     }
     Ok(ParsedPlan9Line {
         source_end: first_pipe,
-        pipeline,
+        stages,
     })
 }
 

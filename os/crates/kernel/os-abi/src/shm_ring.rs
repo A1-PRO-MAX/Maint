@@ -8,9 +8,9 @@ use core::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering};
 
 use crate::codec::{crc32c_const, write_bytes};
 use crate::constants::{
-    RING0_ABI_VERSION, RING0_MAX_SHM_PAYLOAD_BYTES, RING0_MAX_SHM_SLOTS,
-    RING0_SHM_CACHE_LINE_BYTES, RING0_SHM_CONFIG_MAGIC, RING0_SHM_CONSUMER_MAGIC,
-    RING0_SHM_HEADER_BYTES, RING0_SHM_PRODUCER_MAGIC, RING0_SHM_SLOT_HEADER_BYTES,
+    ABI_MAX_SHM_PAYLOAD_BYTES, ABI_MAX_SHM_SLOTS, ABI_SHM_CACHE_LINE_BYTES, ABI_SHM_CONFIG_MAGIC,
+    ABI_SHM_CONSUMER_MAGIC, ABI_SHM_HEADER_BYTES, ABI_SHM_PRODUCER_MAGIC,
+    ABI_SHM_SLOT_HEADER_BYTES, ABI_VERSION,
 };
 use crate::error::KernelErrorCode;
 
@@ -18,9 +18,9 @@ pub use crate::shm_slot::{ShmFrameSlotHeaderV2, shm_payload_crc32c};
 pub use crate::shm_spsc::{LocalSpscConsumer, LocalSpscProducer};
 
 /// Consumer line state.
-pub const RING0_SHM_STATE_READY: u8 = 0;
-pub const RING0_SHM_STATE_QUARANTINED: u8 = 1;
-pub const RING0_SHM_STATE_CLOSED: u8 = 2;
+pub const ABI_SHM_STATE_READY: u8 = 0;
+pub const ABI_SHM_STATE_QUARANTINED: u8 = 1;
+pub const ABI_SHM_STATE_CLOSED: u8 = 2;
 
 /// Producer-owned 64 B cache line (only producer writes `head_seq`).
 #[repr(C, align(64))]
@@ -39,7 +39,7 @@ pub struct ProducerLineV2 {
 }
 
 const _: () = {
-    assert!(core::mem::size_of::<ProducerLineV2>() == RING0_SHM_CACHE_LINE_BYTES);
+    assert!(core::mem::size_of::<ProducerLineV2>() == ABI_SHM_CACHE_LINE_BYTES);
     assert!(core::mem::align_of::<ProducerLineV2>() == 64);
 };
 
@@ -59,7 +59,7 @@ pub struct ConsumerLineV2 {
 }
 
 const _: () = {
-    assert!(core::mem::size_of::<ConsumerLineV2>() == RING0_SHM_CACHE_LINE_BYTES);
+    assert!(core::mem::size_of::<ConsumerLineV2>() == ABI_SHM_CACHE_LINE_BYTES);
     assert!(core::mem::align_of::<ConsumerLineV2>() == 64);
 };
 
@@ -83,7 +83,7 @@ pub struct ConfigLineV2 {
 }
 
 const _: () = {
-    assert!(core::mem::size_of::<ConfigLineV2>() == RING0_SHM_CACHE_LINE_BYTES);
+    assert!(core::mem::size_of::<ConfigLineV2>() == ABI_SHM_CACHE_LINE_BYTES);
     assert!(core::mem::align_of::<ConfigLineV2>() == 64);
 };
 
@@ -96,7 +96,7 @@ pub struct ShmRingHeaderV2 {
 }
 
 const _: () = {
-    assert!(core::mem::size_of::<ShmRingHeaderV2>() == RING0_SHM_HEADER_BYTES);
+    assert!(core::mem::size_of::<ShmRingHeaderV2>() == ABI_SHM_HEADER_BYTES);
     assert!(core::mem::align_of::<ShmRingHeaderV2>() == 64);
     assert!(core::mem::offset_of!(ShmRingHeaderV2, producer) == 0);
     assert!(core::mem::offset_of!(ShmRingHeaderV2, consumer) == 64);
@@ -112,8 +112,8 @@ impl ShmRingHeaderV2 {
         max_inflight_bytes: u32,
     ) -> Self {
         let stride = align_up_u32(
-            (RING0_SHM_SLOT_HEADER_BYTES as u32).saturating_add(max_payload_bytes),
-            RING0_SHM_CACHE_LINE_BYTES as u32,
+            (ABI_SHM_SLOT_HEADER_BYTES as u32).saturating_add(max_payload_bytes),
+            ABI_SHM_CACHE_LINE_BYTES as u32,
         );
         let slot_capacity_bytes = stride.saturating_mul(max_frame_count);
         let config = ConfigLineV2 {
@@ -122,10 +122,10 @@ impl ShmRingHeaderV2 {
             max_frame_count,
             max_inflight_bytes,
             slot_stride_bytes: stride,
-            header_layout_version: RING0_ABI_VERSION,
+            header_layout_version: ABI_VERSION,
             config_flags: 0,
-            magic: RING0_SHM_CONFIG_MAGIC,
-            version: RING0_ABI_VERSION,
+            magic: ABI_SHM_CONFIG_MAGIC,
+            version: ABI_VERSION,
             reserved0: 0,
             config_crc32c: 0,
             line_crc32c: 0,
@@ -141,8 +141,8 @@ impl ShmRingHeaderV2 {
             producer: ProducerLineV2 {
                 head_seq: AtomicU64::new(0),
                 cached_consumer_seq: AtomicU64::new(0),
-                magic: RING0_SHM_PRODUCER_MAGIC,
-                version: RING0_ABI_VERSION,
+                magic: ABI_SHM_PRODUCER_MAGIC,
+                version: ABI_VERSION,
                 flags: 0,
                 qos_class: 0,
                 reserved0: 0,
@@ -155,9 +155,9 @@ impl ShmRingHeaderV2 {
                 tail_seq: AtomicU64::new(0),
                 cached_producer_seq: AtomicU64::new(0),
                 poison_seq: AtomicU64::new(0),
-                magic: RING0_SHM_CONSUMER_MAGIC,
-                version: RING0_ABI_VERSION,
-                state: AtomicU8::new(RING0_SHM_STATE_READY),
+                magic: ABI_SHM_CONSUMER_MAGIC,
+                version: ABI_VERSION,
+                state: AtomicU8::new(ABI_SHM_STATE_READY),
                 reserved0: 0,
                 overrun_count: AtomicU32::new(0),
                 line_crc32c: 0,
@@ -168,24 +168,24 @@ impl ShmRingHeaderV2 {
     }
 
     pub fn validate(&self) -> Result<(), KernelErrorCode> {
-        if self.config.magic != RING0_SHM_CONFIG_MAGIC || self.config.version != RING0_ABI_VERSION {
+        if self.config.magic != ABI_SHM_CONFIG_MAGIC || self.config.version != ABI_VERSION {
             return Err(KernelErrorCode::InvalidMagic);
         }
         if self.config.max_frame_count == 0
-            || self.config.max_frame_count as usize > RING0_MAX_SHM_SLOTS
+            || self.config.max_frame_count as usize > ABI_MAX_SHM_SLOTS
             || self.config.max_frame_count > 64
             || !self.config.max_frame_count.is_power_of_two()
         {
             return Err(KernelErrorCode::InvalidField);
         }
         if self.config.max_payload_bytes == 0
-            || self.config.max_payload_bytes > RING0_MAX_SHM_PAYLOAD_BYTES
+            || self.config.max_payload_bytes > ABI_MAX_SHM_PAYLOAD_BYTES
         {
             return Err(KernelErrorCode::InvalidLength);
         }
         let expected_stride = align_up_u32(
-            (RING0_SHM_SLOT_HEADER_BYTES as u32).saturating_add(self.config.max_payload_bytes),
-            RING0_SHM_CACHE_LINE_BYTES as u32,
+            (ABI_SHM_SLOT_HEADER_BYTES as u32).saturating_add(self.config.max_payload_bytes),
+            ABI_SHM_CACHE_LINE_BYTES as u32,
         );
         if self.config.slot_stride_bytes != expected_stride {
             return Err(KernelErrorCode::InvalidField);
@@ -206,8 +206,8 @@ impl ShmRingHeaderV2 {
         if digest != self.config.config_crc32c || digest != self.config.line_crc32c {
             return Err(KernelErrorCode::InvalidCrc);
         }
-        if self.producer.magic != RING0_SHM_PRODUCER_MAGIC
-            || self.consumer.magic != RING0_SHM_CONSUMER_MAGIC
+        if self.producer.magic != ABI_SHM_PRODUCER_MAGIC
+            || self.consumer.magic != ABI_SHM_CONSUMER_MAGIC
         {
             return Err(KernelErrorCode::InvalidMagic);
         }
@@ -223,7 +223,7 @@ impl ShmRingHeaderV2 {
         {
             return Err(KernelErrorCode::ReservedNonZero);
         }
-        if self.consumer.state.load(Ordering::Acquire) > RING0_SHM_STATE_CLOSED {
+        if self.consumer.state.load(Ordering::Acquire) > ABI_SHM_STATE_CLOSED {
             return Err(KernelErrorCode::InvalidField);
         }
         Ok(())
@@ -290,7 +290,7 @@ impl ShmRingHeaderV2 {
         cap: u64,
         max_count: u64,
     ) -> Option<(u64, u64)> {
-        if self.consumer.state.load(Ordering::Acquire) != RING0_SHM_STATE_READY {
+        if self.consumer.state.load(Ordering::Acquire) != ABI_SHM_STATE_READY {
             return None;
         }
         let fresh_tail = self.consumer.tail_seq.load(Ordering::Acquire);
@@ -340,7 +340,7 @@ impl ShmRingHeaderV2 {
         cap: u64,
         max_count: u64,
     ) -> Option<(u64, u64)> {
-        if self.consumer.state.load(Ordering::Acquire) != RING0_SHM_STATE_READY {
+        if self.consumer.state.load(Ordering::Acquire) != ABI_SHM_STATE_READY {
             return None;
         }
         let fresh_head = self.producer.head_seq.load(Ordering::Acquire);
@@ -366,13 +366,13 @@ impl ShmRingHeaderV2 {
             .store(skip_seq, Ordering::Relaxed);
         self.consumer
             .state
-            .store(RING0_SHM_STATE_QUARANTINED, Ordering::Release);
+            .store(ABI_SHM_STATE_QUARANTINED, Ordering::Release);
         self.consumer.tail_seq.store(skip_seq, Ordering::Release);
     }
 
     /// Recover consumer line after monitor confirms quiescence.
     pub fn recover_consumer(&self) -> Result<(), KernelErrorCode> {
-        if self.consumer.state.load(Ordering::Acquire) != RING0_SHM_STATE_QUARANTINED {
+        if self.consumer.state.load(Ordering::Acquire) != ABI_SHM_STATE_QUARANTINED {
             return Err(KernelErrorCode::InvalidField);
         }
         let head = self.producer.head_seq.load(Ordering::Acquire);
@@ -385,7 +385,7 @@ impl ShmRingHeaderV2 {
             .store(head, Ordering::Relaxed);
         self.consumer
             .state
-            .store(RING0_SHM_STATE_READY, Ordering::Release);
+            .store(ABI_SHM_STATE_READY, Ordering::Release);
         Ok(())
     }
 }

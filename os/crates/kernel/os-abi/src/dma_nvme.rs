@@ -2,8 +2,8 @@
 
 use crate::codec::{crc32c_abi, read_u16_le, read_u32_le, read_u64_le, write_bytes};
 use crate::constants::{
-    RING0_ABI_VERSION, RING0_DMA_SG_MAGIC, RING0_IOMMU_MAP_MAGIC, RING0_MAX_DMA_XFER_BYTES,
-    RING0_PAGE_PERM_ALL, RING0_PAGE_PERM_EXEC, RING0_PAGE_PERM_WRITE, RING0_PAGE_SHIFT_4K,
+    ABI_DMA_SG_MAGIC, ABI_IOMMU_MAP_MAGIC, ABI_PAGE_SHIFT_4K, ABI_VERSION, KERN_MAX_DMA_XFER_BYTES,
+    KERN_PAGE_PERM_ALL, KERN_PAGE_PERM_EXEC, KERN_PAGE_PERM_WRITE,
 };
 use crate::error::KernelErrorCode;
 
@@ -90,10 +90,10 @@ impl DmaSgEntryV2 {
     }
 
     pub fn validate(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_DMA_SG_MAGIC {
+        if self.magic != ABI_DMA_SG_MAGIC {
             return Err(KernelErrorCode::InvalidMagic);
         }
-        if self.abi_version != RING0_ABI_VERSION {
+        if self.abi_version != ABI_VERSION {
             return Err(KernelErrorCode::UnsupportedVersion);
         }
         if self.iommu_domain_cap_id == 0
@@ -103,10 +103,10 @@ impl DmaSgEntryV2 {
         {
             return Err(KernelErrorCode::InvalidField);
         }
-        if self.byte_len == 0 || self.byte_len > RING0_MAX_DMA_XFER_BYTES {
+        if self.byte_len == 0 || self.byte_len > KERN_MAX_DMA_XFER_BYTES {
             return Err(KernelErrorCode::InvalidLength);
         }
-        if !self.iova.is_multiple_of(1u64 << RING0_PAGE_SHIFT_4K)
+        if !self.iova.is_multiple_of(1u64 << ABI_PAGE_SHIFT_4K)
             || self.iova.checked_add(self.byte_len).is_none()
         {
             return Err(KernelErrorCode::InvalidField);
@@ -114,10 +114,10 @@ impl DmaSgEntryV2 {
         if self.pcie_bdf == 0xFFFF || self.direction > 1 {
             return Err(KernelErrorCode::InvalidField);
         }
-        if self.perms == 0 || (self.perms & !RING0_PAGE_PERM_ALL) != 0 {
+        if self.perms == 0 || (self.perms & !KERN_PAGE_PERM_ALL) != 0 {
             return Err(KernelErrorCode::InvalidRights);
         }
-        if (self.perms & RING0_PAGE_PERM_WRITE) != 0 && (self.perms & RING0_PAGE_PERM_EXEC) != 0 {
+        if (self.perms & KERN_PAGE_PERM_WRITE) != 0 && (self.perms & KERN_PAGE_PERM_EXEC) != 0 {
             return Err(KernelErrorCode::PermissionDenied);
         }
         if self.flags != 0
@@ -213,10 +213,10 @@ impl IommuMapDescV2 {
     }
 
     pub fn validate(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_IOMMU_MAP_MAGIC {
+        if self.magic != ABI_IOMMU_MAP_MAGIC {
             return Err(KernelErrorCode::InvalidMagic);
         }
-        if self.abi_version != RING0_ABI_VERSION {
+        if self.abi_version != ABI_VERSION {
             return Err(KernelErrorCode::UnsupportedVersion);
         }
         if self.domain_cap_id == 0
@@ -226,16 +226,16 @@ impl IommuMapDescV2 {
         {
             return Err(KernelErrorCode::InvalidField);
         }
-        if self.len == 0 || self.len > RING0_MAX_DMA_XFER_BYTES || !self.len.is_power_of_two() {
+        if self.len == 0 || self.len > KERN_MAX_DMA_XFER_BYTES || !self.len.is_power_of_two() {
             return Err(KernelErrorCode::InvalidLength);
         }
         if !self.iova.is_multiple_of(self.len) || self.iova.checked_add(self.len).is_none() {
             return Err(KernelErrorCode::InvalidField);
         }
-        if self.pcie_bdf == 0xFFFF || self.perms == 0 || (self.perms & !RING0_PAGE_PERM_ALL) != 0 {
+        if self.pcie_bdf == 0xFFFF || self.perms == 0 || (self.perms & !KERN_PAGE_PERM_ALL) != 0 {
             return Err(KernelErrorCode::InvalidField);
         }
-        if (self.perms & RING0_PAGE_PERM_WRITE) != 0 && (self.perms & RING0_PAGE_PERM_EXEC) != 0 {
+        if (self.perms & KERN_PAGE_PERM_WRITE) != 0 && (self.perms & KERN_PAGE_PERM_EXEC) != 0 {
             return Err(KernelErrorCode::PermissionDenied);
         }
         if self.flags != 0

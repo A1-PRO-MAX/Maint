@@ -8,17 +8,29 @@
 #![forbid(unsafe_code)]
 #![doc(hidden)]
 
+#[cfg(feature = "alloc-bridge")]
 extern crate alloc;
 
+pub mod mount_table;
+#[cfg(feature = "alloc-bridge")]
 pub mod query_service;
+#[cfg(feature = "alloc-bridge")]
 pub mod storage_contract;
+#[cfg(feature = "alloc-bridge")]
 pub mod storage_engine;
+#[cfg(feature = "alloc-bridge")]
 pub mod storage_pool;
+#[cfg(feature = "alloc-bridge")]
 pub mod storage_recovery;
+#[cfg(feature = "alloc-bridge")]
 pub mod storage_types;
+#[cfg(feature = "alloc-bridge")]
 pub mod storage_views;
 
+pub use mount_table::{ActiveMount, MemoryVolume, MemoryVolumeTable, MountPlan};
+#[cfg(feature = "alloc-bridge")]
 pub use query_service::{DiskStorageQueryService, StorageGrowthAttributionEntry};
+#[cfg(feature = "alloc-bridge")]
 pub use storage_engine::{
     GcReclaimReport, ObjectPurposeClass, ObjectWriteCap, OutboxEntry, OutboxState, PutObjectReq,
     S0SuperblockV2, StorageEngine,

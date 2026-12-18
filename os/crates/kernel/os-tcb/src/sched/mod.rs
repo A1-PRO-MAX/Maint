@@ -7,6 +7,7 @@ pub mod dual_band;
 pub mod eevdf;
 pub mod eevdf_types;
 pub mod hybrid_smp;
+pub mod job_tree;
 pub mod kernel_tick;
 pub mod process;
 pub mod runqueue;
@@ -23,6 +24,7 @@ pub use eevdf::{
     scale_vruntime_delta_cap,
 };
 pub use hybrid_smp::TopologySmpScheduler;
+pub use job_tree::{JobHandle, JobKillReport, JobNode, KERN_JOB_MAX_DEPTH, KernelJobQuotaTree};
 pub use kernel_tick::{IdleAction, KernelTickCoordinator, KernelTickInput, KernelTickOutcome};
 pub use os_abi::shared_epoch::SharedEpochTracker;
 pub use process::{

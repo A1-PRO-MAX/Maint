@@ -7,8 +7,7 @@ use os_abi::bus_frame::BusFrameHeaderV2;
 use os_abi::bus_reply::{BusReplyHeaderV2, CapTransferDescV2};
 use os_abi::codec::{crc32c_abi, crc32c_update, read_u16_le, read_u64_le};
 use os_abi::constants::{
-    RING0_ABI_VERSION, RING0_BUS_FRAME_MAGIC, RING0_MAX_BUS_PAYLOAD_BYTES,
-    RING0_MAX_CAP_TRANSFER_SLOTS,
+    ABI_BUS_FRAME_MAGIC, ABI_MAX_BUS_PAYLOAD_BYTES, ABI_VERSION, KERN_MAX_CAP_TRANSFER_SLOTS,
 };
 use os_abi::error::KernelErrorCode;
 
@@ -33,8 +32,8 @@ pub fn encode_mcp_bus_request(
     payload: &[u8],
     caps: &[CapTransferDescV2],
 ) -> Result<Vec<u8>, ProtoError> {
-    if payload.len() > RING0_MAX_BUS_PAYLOAD_BYTES
-        || caps.len() > usize::from(RING0_MAX_CAP_TRANSFER_SLOTS)
+    if payload.len() > ABI_MAX_BUS_PAYLOAD_BYTES
+        || caps.len() > usize::from(KERN_MAX_CAP_TRANSFER_SLOTS)
     {
         return Err(ProtoError::Transport(KernelErrorCode::InvalidLength));
     }
@@ -51,8 +50,8 @@ pub fn encode_mcp_bus_request(
     // Match `BusFrameHeaderV2::validate_frame`: `payload_crc32c` covers `payload || caps`.
     let payload_crc32c = crc32c_update(crc32c_abi(payload), &out[caps_start..]);
     let header = BusFrameHeaderV2 {
-        magic: RING0_BUS_FRAME_MAGIC,
-        abi_version: RING0_ABI_VERSION,
+        magic: ABI_BUS_FRAME_MAGIC,
+        abi_version: ABI_VERSION,
         opcode: meta.opcode,
         flags: meta.flags,
         schema_id: meta.schema_id,
@@ -114,11 +113,11 @@ pub fn decode_mcp_bus_reply(bytes: &[u8]) -> Result<DecodedMcpReply, ProtoError>
         BusReplyHeaderV2::parse_and_validate(&header_buf).map_err(ProtoError::Transport)?;
     let payload_len = usize::try_from(header.payload_len)
         .map_err(|_| ProtoError::Transport(KernelErrorCode::InvalidLength))?;
-    if payload_len > RING0_MAX_BUS_PAYLOAD_BYTES {
+    if payload_len > ABI_MAX_BUS_PAYLOAD_BYTES {
         return Err(ProtoError::Transport(KernelErrorCode::InvalidLength));
     }
     let caps_count = usize::from(header.cap_slots_count);
-    if caps_count > usize::from(RING0_MAX_CAP_TRANSFER_SLOTS) {
+    if caps_count > usize::from(KERN_MAX_CAP_TRANSFER_SLOTS) {
         return Err(ProtoError::Transport(KernelErrorCode::InvalidTransfer));
     }
     let caps_bytes = caps_count
@@ -177,7 +176,7 @@ pub fn invoke_mcp_bus(
     let expected_domain_id = read_u16_le(request, 12);
     let expected_request_id = read_u64_le(request, 24);
     let max_reply_len =
-        64 + RING0_MAX_BUS_PAYLOAD_BYTES + usize::from(RING0_MAX_CAP_TRANSFER_SLOTS) * 32;
+        64 + ABI_MAX_BUS_PAYLOAD_BYTES + usize::from(KERN_MAX_CAP_TRANSFER_SLOTS) * 32;
     let mut reply_buf = alloc::vec![0u8; max_reply_len];
     let written = port
         .invoke(request, &mut reply_buf)

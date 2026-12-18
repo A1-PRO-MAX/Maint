@@ -5,13 +5,14 @@ mod diff;
 mod envelope;
 mod sampler;
 mod suites;
-mod suites_closed_loop;
+mod suites_color_stream;
 mod suites_compositor_sched;
-mod suites_cpl3_idl_alloc;
+mod suites_control_plane;
 mod suites_drivers;
-mod suites_hybrid;
-mod suites_nextgen;
-mod suites_unification_pipeline;
+mod suites_idl_alloc;
+mod suites_mm_preauth;
+mod suites_pipeline_procmgr;
+mod suites_smp_pools;
 
 use std::env;
 use std::fs;
@@ -158,7 +159,10 @@ fn main() -> ExitCode {
     let binaries = collect_binaries(&os_root);
 
     if mode == "record" {
-        let prev_snap = cur_snapshot;
+        let prev_snap = base_ref
+            .as_deref()
+            .and_then(|b| load_baseline_from_git(&os_root, b, &baseline_rel).ok().flatten())
+            .or(cur_snapshot);
         if let Some(parent) = baseline_path.parent() {
             let _ = fs::create_dir_all(parent);
         }

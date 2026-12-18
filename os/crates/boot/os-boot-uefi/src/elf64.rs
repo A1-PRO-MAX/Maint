@@ -2,7 +2,7 @@
 
 use os_abi::boot_handoff::{ELF_PF_W, ELF_PF_X, ElfSegmentDesc, validate_elf_wx_segments};
 use os_abi::codec::{read_u16_le, read_u32_le, read_u64_le};
-use os_abi::constants::{RING0_PAGE_BYTES_U64, RING0_USER_CONSOLE_BASE_VA};
+use os_abi::constants::{ABI_PAGE_BYTES_U64, KERN_RING1_SYSD_BASE_VA, KERN_USER_CONSOLE_BASE_VA};
 use os_abi::error::KernelErrorCode;
 
 const ELF_MAGIC: [u8; 4] = [0x7F, b'E', b'L', b'F'];
@@ -27,9 +27,14 @@ pub fn parse_and_validate_elf64(raw: &[u8]) -> Result<Elf64ParsedImage, KernelEr
     parse_and_validate_elf64_range(raw, HIGHER_HALF_MIN, u64::MAX)
 }
 
+/// Parse raw lower-half Ring 1 system daemon ELF64 bytes (`\EFI\OS\SYSD.ELF`).
+pub fn parse_and_validate_sysd_elf64(raw: &[u8]) -> Result<Elf64ParsedImage, KernelErrorCode> {
+    parse_and_validate_elf64_range(raw, KERN_RING1_SYSD_BASE_VA, KERN_USER_CONSOLE_BASE_VA)
+}
+
 /// Parse raw lower-half user ELF64 bytes (`\EFI\OS\CONSOLE.ELF`) enforcing strict user W^X bounds.
 pub fn parse_and_validate_user_elf64(raw: &[u8]) -> Result<Elf64ParsedImage, KernelErrorCode> {
-    parse_and_validate_elf64_range(raw, RING0_USER_CONSOLE_BASE_VA, USER_LOWER_HALF_MAX)
+    parse_and_validate_elf64_range(raw, KERN_USER_CONSOLE_BASE_VA, USER_LOWER_HALF_MAX)
 }
 
 fn parse_and_validate_elf64_range(
@@ -114,7 +119,7 @@ fn parse_and_validate_elf64_range(
     if load_count == 0 {
         return Err(KernelErrorCode::InvalidField);
     }
-    validate_elf_wx_segments(&load_segments[..load_count], RING0_PAGE_BYTES_U64)?;
+    validate_elf_wx_segments(&load_segments[..load_count], ABI_PAGE_BYTES_U64)?;
     let entry_in_exec_segment = load_segments[..load_count].iter().any(|seg| {
         let is_exec_only = (seg.flags & ELF_PF_X) != 0 && (seg.flags & ELF_PF_W) == 0;
         let Some(end) = seg.vaddr.checked_add(seg.mem_len) else {

@@ -4,7 +4,7 @@
 //! and single-pass authoritative CRC32C validation across arbitrary `BusEnumeratorPort` backends.
 
 use os_abi::bitset_pool::valid_mask_u64;
-use os_abi::constants::{RING0_BUS_KIND_ACPI_PLATFORM, RING0_MAX_DEVMGR_PROBES};
+use os_abi::constants::{BUS_KIND_ACPI_PLATFORM, SVC_MAX_DEVMGR_PROBES};
 use os_abi::device_abi::{BusEnumeratorPort, BusKind, DeviceDescV2};
 use os_abi::error::KernelErrorCode;
 
@@ -75,7 +75,7 @@ pub struct PlatformBusEnumerator<const N: usize = 16> {
 
 impl<const N: usize> Default for PlatformBusEnumerator<N> {
     fn default() -> Self {
-        Self::new(BusKind(RING0_BUS_KIND_ACPI_PLATFORM))
+        Self::new(BusKind(BUS_KIND_ACPI_PLATFORM))
     }
 }
 
@@ -146,8 +146,8 @@ pub struct ProbeDeltaReport {
     pub scanned: usize,
     pub added_count: usize,
     pub removed_count: usize,
-    pub added_uids: [u32; RING0_MAX_DEVMGR_PROBES],
-    pub removed_uids: [u32; RING0_MAX_DEVMGR_PROBES],
+    pub added_uids: [u32; SVC_MAX_DEVMGR_PROBES],
+    pub removed_uids: [u32; SVC_MAX_DEVMGR_PROBES],
 }
 
 /// Zero-heap stateful device discovery tracker with O(1) per-bus epoch fast skip.
@@ -262,7 +262,7 @@ impl<const MAX_DEVS: usize> DeviceProber<MAX_DEVS> {
             return Ok(ProbeDeltaReport::default());
         }
 
-        let mut buf = [DeviceDescV2::empty(); RING0_MAX_DEVMGR_PROBES];
+        let mut buf = [DeviceDescV2::empty(); SVC_MAX_DEVMGR_PROBES];
         let count = enumerator.enumerate(&mut buf)?;
         let mut report = ProbeDeltaReport {
             scanned: count,
@@ -289,7 +289,7 @@ impl<const MAX_DEVS: usize> DeviceProber<MAX_DEVS> {
                 self.bus_kinds[slot] = bus.0;
                 self.descs[slot] = *dev;
                 seen_mask |= 1u64 << slot;
-                if report.added_count < RING0_MAX_DEVMGR_PROBES {
+                if report.added_count < SVC_MAX_DEVMGR_PROBES {
                     report.added_uids[report.added_count] = dev.device_uid;
                     report.added_count += 1;
                 }
@@ -306,7 +306,7 @@ impl<const MAX_DEVS: usize> DeviceProber<MAX_DEVS> {
                 self.live_mask &= !(1u64 << slot);
                 self.uids[slot] = 0;
                 self.bus_kinds[slot] = 0;
-                if report.removed_count < RING0_MAX_DEVMGR_PROBES {
+                if report.removed_count < SVC_MAX_DEVMGR_PROBES {
                     report.removed_uids[report.removed_count] = uid;
                     report.removed_count += 1;
                 }

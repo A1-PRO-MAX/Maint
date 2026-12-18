@@ -6,9 +6,8 @@
 //! DMA pre-checks, hardware submission, completion harvesting, and heartbeats behave uniformly.
 
 use crate::constants::{
-    RING0_DRIVER_DRAIN_DEADLINE_TICKS, RING0_DRIVER_LOOP_ARMED, RING0_DRIVER_LOOP_FAULTED,
-    RING0_DRIVER_LOOP_INIT, RING0_DRIVER_LOOP_QUIESCING, RING0_DRIVER_LOOP_RUNNING,
-    RING0_DRIVER_LOOP_STOPPED, RING0_DRIVER_MAX_BATCH_SQE,
+    DRV_DRAIN_DEADLINE_TICKS, DRV_LOOP_ARMED, DRV_LOOP_FAULTED, DRV_LOOP_INIT, DRV_LOOP_QUIESCING,
+    DRV_LOOP_RUNNING, DRV_LOOP_STOPPED, DRV_MAX_BATCH_SQE,
 };
 use crate::device_abi::DriverClassId;
 use crate::error::KernelErrorCode;
@@ -20,12 +19,12 @@ use crate::state_machine::DRIVER_LOOP_FSM;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DriverLoopState {
     #[default]
-    Init = RING0_DRIVER_LOOP_INIT,
-    Armed = RING0_DRIVER_LOOP_ARMED,
-    Running = RING0_DRIVER_LOOP_RUNNING,
-    Quiescing = RING0_DRIVER_LOOP_QUIESCING,
-    Faulted = RING0_DRIVER_LOOP_FAULTED,
-    Stopped = RING0_DRIVER_LOOP_STOPPED,
+    Init = DRV_LOOP_INIT,
+    Armed = DRV_LOOP_ARMED,
+    Running = DRV_LOOP_RUNNING,
+    Quiescing = DRV_LOOP_QUIESCING,
+    Faulted = DRV_LOOP_FAULTED,
+    Stopped = DRV_LOOP_STOPPED,
 }
 
 /// Asynchronous control directive delivered to a CPL3 driver domain loop at Stage D0.
@@ -49,8 +48,8 @@ pub struct DriverTickBudget {
 impl Default for DriverTickBudget {
     fn default() -> Self {
         Self {
-            max_sqe_batch: RING0_DRIVER_MAX_BATCH_SQE,
-            drain_deadline_ticks: RING0_DRIVER_DRAIN_DEADLINE_TICKS,
+            max_sqe_batch: DRV_MAX_BATCH_SQE,
+            drain_deadline_ticks: DRV_DRAIN_DEADLINE_TICKS,
             heartbeat_interval_ticks: 8,
         }
     }
@@ -65,6 +64,57 @@ pub struct DriverTickReport {
     pub in_flight_remaining: u16,
     pub heartbeat_emitted: bool,
     pub should_park: bool,
+}
+
+/// NAPI-style bounded poll vs. IRQ re-arm budget for isolated CPL3 driver hosts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PollBudget {
+    pub max_items: u16,
+    pub irq_rearm_watermark: u16,
+}
+
+impl Default for PollBudget {
+    fn default() -> Self {
+        Self::DEFAULT_NAPI
+    }
+}
+
+impl PollBudget {
+    pub const DEFAULT_NAPI: Self = Self {
+        max_items: DRV_MAX_BATCH_SQE as u16,
+        irq_rearm_watermark: 1,
+    };
+
+    #[inline(always)]
+    #[must_use]
+    pub const fn should_rearm_irq(self, serviced_items: u16, in_flight: u16) -> bool {
+        serviced_items < self.irq_rearm_watermark && in_flight == 0
+    }
+}
+
+/// Compact runtime health snapshot emitted by any isolated CPL3 driver host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct DriverHostHealth {
+    pub class_id: DriverClassId,
+    pub in_flight: u16,
+    pub irq_armed: bool,
+    pub quarantined: bool,
+    pub completed_total: u64,
+}
+
+/// Unified NAPI-budgeted CPL3 driver host port implemented identically by all 5 driver host crates
+/// (`os-drv-block`, `os-drv-accel`, `os-drv-display`, `os-drv-input`, `os-drv-platform`).
+pub trait DriverHostPort {
+    fn driver_class_id(&self) -> DriverClassId;
+    fn poll_budget(&self) -> PollBudget;
+    fn service_rx_batch(
+        &mut self,
+        budget: PollBudget,
+        expected_epoch: u32,
+        now_tick: u64,
+    ) -> Result<u16, KernelErrorCode>;
+    fn handle_irq_or_rearm(&mut self, serviced_items: u16) -> bool;
+    fn health_snapshot(&self) -> DriverHostHealth;
 }
 
 /// Class-specific data-plane host implemented by Block, Accel, Net, Display, or Input drivers.
@@ -193,7 +243,7 @@ impl DriverDomainLoop {
         // D1..D3: Accept & submit new SQEs ONLY in `Running` (strictly forbidden once `Quiescing`).
         let mut sqes_accepted = 0usize;
         if self.state == DriverLoopState::Running {
-            let limit = self.budget.max_sqe_batch.min(RING0_DRIVER_MAX_BATCH_SQE);
+            let limit = self.budget.max_sqe_batch.min(DRV_MAX_BATCH_SQE);
             match host.intake_and_submit(limit, self.revocation_epoch) {
                 Ok(n) => {
                     sqes_accepted = n;

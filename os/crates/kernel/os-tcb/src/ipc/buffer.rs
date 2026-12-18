@@ -1,6 +1,6 @@
 //! Bounds-checked IPC buffer (`#![no_std]`, zero heap).
 
-use super::RING0_IPC_MAX_WORDS;
+use super::KERN_IPC_MAX_WORDS;
 use os_abi::error::KernelErrorCode;
 use os_abi::ipc::IpcBufferDescV2;
 
@@ -65,7 +65,7 @@ impl<const WORDS: usize> IpcBuffer<WORDS> {
     }
 
     pub fn write_words(&mut self, words: &[u64]) -> Result<usize, KernelErrorCode> {
-        if words.len() > RING0_IPC_MAX_WORDS {
+        if words.len() > KERN_IPC_MAX_WORDS {
             return Err(KernelErrorCode::InvalidTransfer);
         }
         let required = words

@@ -3,7 +3,7 @@
 
 use os_abi::arch_port::ArchPort;
 use os_abi::bus_frame::OperationManifestV2;
-use os_abi::constants::{RING0_DOM_ARGS_V1, RING0_DOM_INTENT_V1, RING0_TIER_T0_READ_ONLY};
+use os_abi::constants::{ABI_DOM_ARGS_V1, ABI_DOM_INTENT_V1, SVC_TIER_T0_READ_ONLY};
 use os_abi::crypto::{Sha256, domain_hash};
 use os_abi::error::KernelErrorCode;
 use os_abi::native_bus::{NativeCapRef, NativeOpKind, NativeReplyV2, OperationPhase};
@@ -17,7 +17,7 @@ use crate::state::KernelState;
 /// Domain-separated SHA-256 of kernel-visible canonical TLV args.
 #[must_use]
 pub fn args_sha256(args_tlv: &[u8]) -> [u8; 32] {
-    domain_hash(RING0_DOM_ARGS_V1, args_tlv)
+    domain_hash(ABI_DOM_ARGS_V1, args_tlv)
 }
 
 /// First 16 bytes of a 32-byte digest for compact audit summaries.
@@ -40,7 +40,7 @@ pub(crate) struct NativeDispatchOpts {
 #[must_use]
 pub fn compute_intent_sha256(args_hash: &[u8; 32], expected_version: u64, mode: u8) -> [u8; 32] {
     let mut buf = [0u8; 50];
-    buf[0..9].copy_from_slice(RING0_DOM_INTENT_V1);
+    buf[0..9].copy_from_slice(ABI_DOM_INTENT_V1);
     buf[9..41].copy_from_slice(args_hash);
     buf[41..49].copy_from_slice(&expected_version.to_le_bytes());
     buf[49] = mode;
@@ -84,7 +84,7 @@ pub(crate) fn validate_all_cap_slots<const CAPS: usize>(
         if (entry.rights & cap.rights_mask) != cap.rights_mask {
             return Err(KernelErrorCode::InvalidRights);
         }
-        if idx == 0 && manifest.required_tier != RING0_TIER_T0_READ_ONLY {
+        if idx == 0 && manifest.required_tier != SVC_TIER_T0_READ_ONLY {
             let has_required = (cap.rights_mask & required_primary) == required_primary
                 && (entry.rights & required_primary) == required_primary;
             if !has_required {

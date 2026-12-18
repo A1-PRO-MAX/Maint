@@ -66,7 +66,7 @@ fn make_unit(unit_id: u32, domain_id: u32, service_id: u32, dep_mask: u64) -> Ma
         heartbeat_timeout_ticks: 10,
         spec_fingerprint: u64::from(unit_id) * 17,
         spawn_req: ProcSpawnRequestV2 {
-            unit_kind: RING0_UNIT_KIND_DRIVER,
+            unit_kind: SVC_UNIT_KIND_DRIVER,
             unit_id,
             domain_id,
             service_id,
@@ -117,9 +117,9 @@ fn procmgr_loop_reconciles_dag_order_fault_circuit_open_and_half_open_recovery()
     let mut ctrl = MockProcCtrl::default();
 
     // Unit 1 (slot 0: govsvc) -> Unit 2 (slot 1: block driver depends on slot 0).
-    let s0 = mgr.register_unit(&make_unit(1, u32::from(RING0_DOMAIN_GOV), 10, 0));
+    let s0 = mgr.register_unit(&make_unit(1, u32::from(DOMAIN_GOV), 10, 0));
     assert_eq!(s0, Ok(0));
-    let s1 = mgr.register_unit(&make_unit(2, u32::from(RING0_DOMAIN_STORAGE), 20, 1 << 0));
+    let s1 = mgr.register_unit(&make_unit(2, u32::from(DOMAIN_STORAGE), 20, 1 << 0));
     assert_eq!(s1, Ok(1));
 
     // Tick 1: spawns slot 0, then slot 1 becomes ready and spawns in deterministic order.
@@ -139,13 +139,13 @@ fn procmgr_loop_reconciles_dag_order_fault_circuit_open_and_half_open_recovery()
 
     // Inject 2 consecutive faults on storage domain -> trips CircuitState::Open!
     let mut fault = FaultFrameV2 {
-        magic: RING0_FAULT_MAGIC,
-        abi_version: RING0_ABI_VERSION,
+        magic: ABI_FAULT_MAGIC,
+        abi_version: ABI_VERSION,
         fault_code: KernelErrorCode::PermissionDenied.as_u16(),
         faulting_tcb_id: 2,
         reserved0: 0,
         flags: 0,
-        faulting_badge: u64::from(RING0_DOMAIN_STORAGE),
+        faulting_badge: u64::from(DOMAIN_STORAGE),
         addr_or_detail_hash: 0x4000,
         policy_epoch: 1,
         reserved1: [0; 20],
@@ -154,10 +154,10 @@ fn procmgr_loop_reconciles_dag_order_fault_circuit_open_and_half_open_recovery()
     let wire = fault.to_le_bytes();
     fault.crc32c = os_abi::codec::read_u32_le(&wire, 60);
     assert!(
-        mgr.handle_fault(u32::from(RING0_DOMAIN_STORAGE), &fault, &mut ctrl, 5)
+        mgr.handle_fault(u32::from(DOMAIN_STORAGE), &fault, &mut ctrl, 5)
             .is_ok()
     );
-    let r2 = mgr.handle_fault(u32::from(RING0_DOMAIN_STORAGE), &fault, &mut ctrl, 6);
+    let r2 = mgr.handle_fault(u32::from(DOMAIN_STORAGE), &fault, &mut ctrl, 6);
     assert!(r2.is_ok());
     assert_eq!(r2.map(|(_, _, cs)| cs), Ok(CircuitState::Open));
     assert!(mgr.revocation_epoch() > epoch_before);
@@ -165,9 +165,9 @@ fn procmgr_loop_reconciles_dag_order_fault_circuit_open_and_half_open_recovery()
 
     // After cooldown (6 + 8 = 14): circuit enters HalfOpen -> ProcMgrLoop restarts unit 1!
     let hb0 = HeartbeatFrameV2::new(
-        u32::from(RING0_DOMAIN_GOV),
+        u32::from(DOMAIN_GOV),
         mgr.revocation_epoch() as u32,
-        RING0_DRIVER_LOOP_RUNNING,
+        DRV_LOOP_RUNNING,
         10,
         0,
         0,
@@ -186,9 +186,9 @@ fn procmgr_loop_reconciles_dag_order_fault_circuit_open_and_half_open_recovery()
 
     // Healthy heartbeat closes HalfOpen -> Closed!
     let hb1 = HeartbeatFrameV2::new(
-        u32::from(RING0_DOMAIN_STORAGE),
+        u32::from(DOMAIN_STORAGE),
         mgr.revocation_epoch() as u32,
-        RING0_DRIVER_LOOP_RUNNING,
+        DRV_LOOP_RUNNING,
         1,
         0,
         0,

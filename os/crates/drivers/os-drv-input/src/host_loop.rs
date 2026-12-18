@@ -1,8 +1,10 @@
-//! Isolated CPL3 Input Driver Loop Host (`InputLoopHost`, `#![no_std]`, `#![forbid(unsafe_code)]`).
+//! Isolated CPL3 Input Driver Loop Host (`InputDriverHost`, `#![no_std]`, `#![forbid(unsafe_code)]`).
 
-use os_abi::constants::{RING0_INPUT_MAX_DRAIN_PER_TICK, RING0_INPUT_RING_CAPACITY};
+use os_abi::constants::{UI_INPUT_MAX_DRAIN_PER_TICK, UI_INPUT_RING_CAPACITY};
 use os_abi::device_abi::DriverClassId;
-use os_abi::driver_loop::{DriverControlCmd, DriverLoopHostPort};
+use os_abi::driver_loop::{
+    DriverControlCmd, DriverHostHealth, DriverHostPort, DriverLoopHostPort, PollBudget,
+};
 use os_abi::driver_ports::FixedDriverRing;
 use os_abi::error::KernelErrorCode;
 use os_abi::input_abi::{InputQueueGrantV2, KeyEventV2};
@@ -12,7 +14,7 @@ use crate::scancode_fsm::ScancodeSet1Fsm;
 
 /// CPL3 Input Driver Domain Loop Host aligned 1:1 with `DriverDomainLoop` `D0..=D5`.
 #[derive(Debug, Clone)]
-pub struct InputLoopHost<const Q: usize = RING0_INPUT_RING_CAPACITY> {
+pub struct InputDriverHost<const Q: usize = UI_INPUT_RING_CAPACITY> {
     grant: Option<InputQueueGrantV2>,
     pending_cmd: DriverControlCmd,
     raw_bytes: FixedDriverRing<u8, Q>,
@@ -26,13 +28,13 @@ pub struct InputLoopHost<const Q: usize = RING0_INPUT_RING_CAPACITY> {
     last_heartbeat: Option<HeartbeatFrameV2>,
 }
 
-impl<const Q: usize> Default for InputLoopHost<Q> {
+impl<const Q: usize> Default for InputDriverHost<Q> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<const Q: usize> InputLoopHost<Q> {
+impl<const Q: usize> InputDriverHost<Q> {
     #[must_use]
     pub const fn new() -> Self {
         Self {
@@ -102,7 +104,7 @@ impl<const Q: usize> InputLoopHost<Q> {
     }
 }
 
-impl<const Q: usize> DriverLoopHostPort for InputLoopHost<Q> {
+impl<const Q: usize> DriverLoopHostPort for InputDriverHost<Q> {
     fn class_id(&self) -> DriverClassId {
         DriverClassId::INPUT
     }
@@ -126,7 +128,7 @@ impl<const Q: usize> DriverLoopHostPort for InputLoopHost<Q> {
         {
             return Err(KernelErrorCode::StalePolicyEpoch);
         }
-        let cap = max_sqes.min(RING0_INPUT_MAX_DRAIN_PER_TICK);
+        let cap = max_sqes.min(UI_INPUT_MAX_DRAIN_PER_TICK);
         let avail = self.raw_bytes.len().min(cap);
         self.in_flight_raw = avail as u16;
         Ok(avail)
@@ -166,5 +168,44 @@ impl<const Q: usize> DriverLoopHostPort for InputLoopHost<Q> {
 
     fn emit_heartbeat(&mut self, frame: HeartbeatFrameV2) {
         self.last_heartbeat = Some(frame);
+    }
+}
+
+impl<const Q: usize> DriverHostPort for InputDriverHost<Q> {
+    fn driver_class_id(&self) -> DriverClassId {
+        DriverClassId::INPUT
+    }
+
+    fn poll_budget(&self) -> PollBudget {
+        PollBudget {
+            max_items: UI_INPUT_MAX_DRAIN_PER_TICK as u16,
+            irq_rearm_watermark: 1,
+        }
+    }
+
+    fn service_rx_batch(
+        &mut self,
+        budget: PollBudget,
+        expected_epoch: u32,
+        now_tick: u64,
+    ) -> Result<u16, KernelErrorCode> {
+        let _ = self.intake_and_submit(usize::from(budget.max_items), expected_epoch)?;
+        let done = self.harvest_completions(now_tick)?;
+        Ok(done.min(usize::from(u16::MAX)) as u16)
+    }
+
+    fn handle_irq_or_rearm(&mut self, serviced_items: u16) -> bool {
+        self.poll_budget()
+            .should_rearm_irq(serviced_items, self.in_flight_raw)
+    }
+
+    fn health_snapshot(&self) -> DriverHostHealth {
+        DriverHostHealth {
+            class_id: DriverClassId::INPUT,
+            in_flight: self.in_flight_raw,
+            irq_armed: self.in_flight_raw == 0,
+            quarantined: self.quarantined,
+            completed_total: self.events_emitted,
+        }
     }
 }

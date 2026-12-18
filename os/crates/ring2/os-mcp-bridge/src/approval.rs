@@ -4,8 +4,8 @@
 use os_abi::Ring0ClientPort;
 use os_abi::bus_payload::ElicitationRespondPayloadV2;
 use os_abi::constants::{
-    RING0_APPROVAL_DECISION_APPROVE, RING0_APPROVAL_DECISION_DENY, RING0_BUS_FLAG_APPROVAL_CHANNEL,
-    RING0_BUS_OP_ELICITATION_RESPOND,
+    BUS_FLAG_APPROVAL_CHANNEL, BUS_OP_ELICITATION_RESPOND, SVC_APPROVAL_DECISION_APPROVE,
+    SVC_APPROVAL_DECISION_DENY,
 };
 use os_abi::error::KernelErrorCode;
 use os_abi::native_bus::approval_action_sha256;
@@ -103,8 +103,8 @@ impl<P: Ring0ClientPort> KernelApprovalSink for PortApprovalSink<P> {
             return Err(ProtoError::NotInitialized);
         }
         let decision_byte = match decision.decision {
-            ApprovalDecisionKind::Deny => RING0_APPROVAL_DECISION_DENY,
-            ApprovalDecisionKind::Approve => RING0_APPROVAL_DECISION_APPROVE,
+            ApprovalDecisionKind::Deny => SVC_APPROVAL_DECISION_DENY,
+            ApprovalDecisionKind::Approve => SVC_APPROVAL_DECISION_APPROVE,
             ApprovalDecisionKind::Cancel => {
                 return Err(ProtoError::InvalidParams(
                     "cancel must use dedicated cancellation path, not elicitation respond",
@@ -130,8 +130,8 @@ impl<P: Ring0ClientPort> KernelApprovalSink for PortApprovalSink<P> {
         };
         let payload = elicit.to_le_bytes();
         let meta = McpBusRequestMeta {
-            opcode: RING0_BUS_OP_ELICITATION_RESPOND,
-            flags: RING0_BUS_FLAG_APPROVAL_CHANNEL,
+            opcode: BUS_OP_ELICITATION_RESPOND,
+            flags: BUS_FLAG_APPROVAL_CHANNEL,
             schema_id: 0,
             domain_id: template.domain_id.max(1),
             session_badge: self.approval_session_badge,

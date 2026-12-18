@@ -4,7 +4,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use os_abi::bus_payload::{ActionPayloadViewV2, PayloadCursorV2, validate_args_tlv_v2};
-use os_abi::constants::RING0_MAX_BUS_PAYLOAD_BYTES;
+use os_abi::constants::ABI_MAX_BUS_PAYLOAD_BYTES;
 use os_abi::crypto::hex_nibble;
 use os_abi::error::KernelErrorCode;
 use os_abi::uri::CanonicalUriV2;
@@ -27,7 +27,7 @@ pub fn hex_encode(bytes: &[u8]) -> String {
 /// Strict hex decoding (even length, bounded, rejects non-hex bytes).
 pub fn hex_decode(text: &str) -> Result<Vec<u8>, ProtoError> {
     let bytes = text.as_bytes();
-    if !bytes.len().is_multiple_of(2) || bytes.len() > 2 * RING0_MAX_BUS_PAYLOAD_BYTES.max(1024) {
+    if !bytes.len().is_multiple_of(2) || bytes.len() > 2 * ABI_MAX_BUS_PAYLOAD_BYTES.max(1024) {
         return Err(ProtoError::JsonOutOfRange("hex length"));
     }
     let mut out = Vec::with_capacity(bytes.len() / 2);
@@ -106,7 +106,7 @@ pub fn action_payload_from_json(value: &JsonValue) -> Result<Vec<u8>, ProtoError
         idempotency_key,
         args_tlv: &args_tlv,
     };
-    let mut out = [0u8; RING0_MAX_BUS_PAYLOAD_BYTES];
+    let mut out = [0u8; ABI_MAX_BUS_PAYLOAD_BYTES];
     let written = view
         .encode_into(&mut out)
         .map_err(ProtoError::PayloadEncode)?;

@@ -5,23 +5,22 @@
 //! isolation, per-class DMA/VRAM byte ceilings, PASID authorization, and signed image hash allowlist.
 
 use os_abi::constants::{
-    RING0_DENY_REASON_ACS_REQUIRED, RING0_DENY_REASON_DMA_BUDGET_EXCEEDED,
-    RING0_DENY_REASON_IMAGE_HASH_DENIED, RING0_DENY_REASON_NO_POLICY_RULE, RING0_DENY_REASON_NONE,
-    RING0_DENY_REASON_PASID_DENIED, RING0_DENY_REASON_STALE_POLICY_EPOCH,
-    RING0_DEV_FLAG_ACS_ISOLATED, RING0_MAX_PASID,
+    ABI_MAX_PASID, SVC_DENY_REASON_ACS_REQUIRED, SVC_DENY_REASON_DMA_BUDGET_EXCEEDED,
+    SVC_DENY_REASON_IMAGE_HASH_DENIED, SVC_DENY_REASON_NO_POLICY_RULE, SVC_DENY_REASON_NONE,
+    SVC_DENY_REASON_PASID_DENIED, SVC_DENY_REASON_STALE_POLICY_EPOCH, SVC_DEV_FLAG_ACS_ISOLATED,
 };
 use os_abi::device_abi::{BusKind, DeviceAdmissionPort, DriverClassId};
 use os_abi::error::KernelErrorCode;
 use os_abi::procmgr_abi::{DeviceAdmissionReqV2, DeviceAdmissionVerdictV2};
 
 /// Deterministic rejection reason codes sourced directly from `os_abi::constants::device`.
-pub const DENY_REASON_NONE: u8 = RING0_DENY_REASON_NONE;
-pub const DENY_REASON_NO_POLICY_RULE: u8 = RING0_DENY_REASON_NO_POLICY_RULE;
-pub const DENY_REASON_ACS_REQUIRED: u8 = RING0_DENY_REASON_ACS_REQUIRED;
-pub const DENY_REASON_DMA_BUDGET_EXCEEDED: u8 = RING0_DENY_REASON_DMA_BUDGET_EXCEEDED;
-pub const DENY_REASON_PASID_DENIED: u8 = RING0_DENY_REASON_PASID_DENIED;
-pub const DENY_REASON_IMAGE_HASH_DENIED: u8 = RING0_DENY_REASON_IMAGE_HASH_DENIED;
-pub const DENY_REASON_STALE_POLICY_EPOCH: u8 = RING0_DENY_REASON_STALE_POLICY_EPOCH;
+pub const DENY_REASON_NONE: u8 = SVC_DENY_REASON_NONE;
+pub const DENY_REASON_NO_POLICY_RULE: u8 = SVC_DENY_REASON_NO_POLICY_RULE;
+pub const DENY_REASON_ACS_REQUIRED: u8 = SVC_DENY_REASON_ACS_REQUIRED;
+pub const DENY_REASON_DMA_BUDGET_EXCEEDED: u8 = SVC_DENY_REASON_DMA_BUDGET_EXCEEDED;
+pub const DENY_REASON_PASID_DENIED: u8 = SVC_DENY_REASON_PASID_DENIED;
+pub const DENY_REASON_IMAGE_HASH_DENIED: u8 = SVC_DENY_REASON_IMAGE_HASH_DENIED;
+pub const DENY_REASON_STALE_POLICY_EPOCH: u8 = SVC_DENY_REASON_STALE_POLICY_EPOCH;
 
 /// Least-privilege default admission policy template for non-TCB firmware/platform drivers
 /// (`BusKind::FIRMWARE_TABLE`, `DriverClassId::FIRMWARE_PLATFORM`, 0 MiB DMA, no PASID).
@@ -201,7 +200,7 @@ impl<const RULES: usize> DeviceAdmissionPort for DevicePolicyAdmission<RULES> {
                 false,
             ));
         };
-        if rule.require_acs && (req.dev_flags & RING0_DEV_FLAG_ACS_ISOLATED) == 0 {
+        if rule.require_acs && (req.dev_flags & SVC_DEV_FLAG_ACS_ISOLATED) == 0 {
             return Ok(self.make_verdict(
                 req.device_uid,
                 false,
@@ -232,7 +231,7 @@ impl<const RULES: usize> DeviceAdmissionPort for DevicePolicyAdmission<RULES> {
             ));
         }
         let wants_pasid = req.requested_pasid != 0;
-        if wants_pasid && (!rule.allow_pasid || req.requested_pasid > RING0_MAX_PASID) {
+        if wants_pasid && (!rule.allow_pasid || req.requested_pasid > ABI_MAX_PASID) {
             return Ok(self.make_verdict(
                 req.device_uid,
                 false,

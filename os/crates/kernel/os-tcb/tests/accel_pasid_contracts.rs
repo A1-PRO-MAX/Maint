@@ -3,9 +3,9 @@
 
 use os_abi::accel_grant::{AccelQueueGrantV2, TimelineFenceV2};
 use os_abi::constants::{
-    RING0_ABI_VERSION, RING0_ACCEL_GRANT_MAGIC, RING0_CAP_FLAG_LIVE, RING0_CAP_RIGHT_MAP,
-    RING0_CAP_RIGHT_READ, RING0_CAP_RIGHT_WRITE, RING0_MAX_PASID, RING0_OBJ_DEVICE,
-    RING0_OBJ_FRAME, RING0_OBJ_IOMMU_DOMAIN,
+    ABI_ACCEL_GRANT_MAGIC, ABI_MAX_PASID, ABI_VERSION, KERN_CAP_FLAG_LIVE, KERN_CAP_RIGHT_MAP,
+    KERN_CAP_RIGHT_READ, KERN_CAP_RIGHT_WRITE, KERN_OBJ_DEVICE, KERN_OBJ_FRAME,
+    KERN_OBJ_IOMMU_DOMAIN,
 };
 use os_abi::error::KernelErrorCode;
 use os_tcb::cspace::{CapEntry, CapSpace, NO_CAP};
@@ -22,8 +22,8 @@ fn install_cap(
         generation: 0,
         kind,
         owner_domain_id,
-        rights: RING0_CAP_RIGHT_READ | RING0_CAP_RIGHT_WRITE | RING0_CAP_RIGHT_MAP,
-        flags: RING0_CAP_FLAG_LIVE,
+        rights: KERN_CAP_RIGHT_READ | KERN_CAP_RIGHT_WRITE | KERN_CAP_RIGHT_MAP,
+        flags: KERN_CAP_FLAG_LIVE,
         badge: u64::from(owner_domain_id),
         object_ref: obj_ref,
         parent_cap_id: NO_CAP,
@@ -42,13 +42,13 @@ fn accel_pasid_single_page_doorbell_and_atomic_quarantine_contracts() {
     assert_eq!(core::mem::size_of::<TimelineFenceV2>(), 64);
 
     let mut cs: CapSpace<64, 64> = CapSpace::new();
-    let (db1_s, db1_g) = install_cap(&mut cs, 10, RING0_OBJ_DEVICE, 0xFE00_1000);
-    let (io1_s, io1_g) = install_cap(&mut cs, 10, RING0_OBJ_IOMMU_DOMAIN, 1);
-    let (fn1_s, fn1_g) = install_cap(&mut cs, 10, RING0_OBJ_FRAME, 0x8000_1000);
+    let (db1_s, db1_g) = install_cap(&mut cs, 10, KERN_OBJ_DEVICE, 0xFE00_1000);
+    let (io1_s, io1_g) = install_cap(&mut cs, 10, KERN_OBJ_IOMMU_DOMAIN, 1);
+    let (fn1_s, fn1_g) = install_cap(&mut cs, 10, KERN_OBJ_FRAME, 0x8000_1000);
 
     let grant1 = AccelQueueGrantV2 {
-        magic: RING0_ACCEL_GRANT_MAGIC,
-        abi_version: RING0_ABI_VERSION,
+        magic: ABI_ACCEL_GRANT_MAGIC,
+        abi_version: ABI_VERSION,
         pcie_bdf: 0x0300,
         owner_domain_id: 10,
         queue_generation: 1,
@@ -75,7 +75,7 @@ fn accel_pasid_single_page_doorbell_and_atomic_quarantine_contracts() {
 
     // Out-of-range 21-bit PASID fails closed.
     let bad_pasid = AccelQueueGrantV2 {
-        pasid: RING0_MAX_PASID + 1,
+        pasid: ABI_MAX_PASID + 1,
         ..grant1
     }
     .new_sealed();
@@ -94,9 +94,9 @@ fn accel_pasid_single_page_doorbell_and_atomic_quarantine_contracts() {
     assert_eq!(tbl.live_count(), 1);
 
     // Second tenant: duplicate PASID or overlapping doorbell BAR MUST fail closed.
-    let (db2_s, db2_g) = install_cap(&mut cs, 20, RING0_OBJ_DEVICE, 0xFE00_2000);
-    let (io2_s, io2_g) = install_cap(&mut cs, 20, RING0_OBJ_IOMMU_DOMAIN, 2);
-    let (fn2_s, fn2_g) = install_cap(&mut cs, 20, RING0_OBJ_FRAME, 0x8000_2000);
+    let (db2_s, db2_g) = install_cap(&mut cs, 20, KERN_OBJ_DEVICE, 0xFE00_2000);
+    let (io2_s, io2_g) = install_cap(&mut cs, 20, KERN_OBJ_IOMMU_DOMAIN, 2);
+    let (fn2_s, fn2_g) = install_cap(&mut cs, 20, KERN_OBJ_FRAME, 0x8000_2000);
     let dup_pasid = AccelQueueGrantV2 {
         owner_domain_id: 20,
         doorbell_bar_phys: 0xFE00_2000,

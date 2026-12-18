@@ -9,7 +9,7 @@
 
 use os_abi::arch_port::ArchPort;
 use os_abi::codec::pack_u64_pair;
-use os_abi::constants::RING0_TIER_T1_REVERSIBLE;
+use os_abi::constants::SVC_TIER_T1_REVERSIBLE;
 use os_abi::error::KernelErrorCode;
 use os_abi::fast_ipc::{FastIpcCapCallV2, FastIpcReplyV2};
 
@@ -65,7 +65,7 @@ impl<P: ArchPort, const CAPS: usize, const AUDIT: usize, const APPROVALS: usize>
         }
 
         // Path 1: mutating state transition — tier ceiling + budget pre-charge + 1x SipHash-128.
-        if ceiling.max_tier < RING0_TIER_T1_REVERSIBLE {
+        if ceiling.max_tier < SVC_TIER_T1_REVERSIBLE {
             return Err(self.audit_fast_reject(call, KernelErrorCode::TierDenied, policy_epoch));
         }
         let charge_bytes = u64::from(call.budget_charge_bytes);

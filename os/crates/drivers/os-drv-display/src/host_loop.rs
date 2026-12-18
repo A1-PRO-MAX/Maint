@@ -1,15 +1,17 @@
-//! Isolated CPL3 Display Driver Loop Host (`DisplayLoopHost`, `#![no_std]`, `#![forbid(unsafe_code)]`).
+//! Isolated CPL3 Display Driver Loop Host (`DisplayDriverHost`, `#![no_std]`, `#![forbid(unsafe_code)]`).
 
 use os_abi::device_abi::DriverClassId;
 use os_abi::display_abi::{DirtyRectV2, DisplaySurfaceGrantV2};
-use os_abi::driver_loop::{DriverControlCmd, DriverLoopHostPort};
+use os_abi::driver_loop::{
+    DriverControlCmd, DriverHostHealth, DriverHostPort, DriverLoopHostPort, PollBudget,
+};
 use os_abi::driver_ports::FixedDriverRing;
 use os_abi::error::KernelErrorCode;
 use os_abi::procmgr_abi::HeartbeatFrameV2;
 
 use crate::dirty_rect::DamageCoalescer;
 
-/// Damage/commit request submitted to `DisplayLoopHost`.
+/// Damage/commit request submitted to `DisplayDriverHost`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct DisplayDamageReq {
     pub revocation_epoch: u32,
@@ -18,7 +20,7 @@ pub struct DisplayDamageReq {
 
 /// CPL3 Display Driver Domain Loop Host aligned 1:1 with `DriverDomainLoop` `D0..=D5`.
 #[derive(Debug, Clone)]
-pub struct DisplayLoopHost<const Q: usize = 32> {
+pub struct DisplayDriverHost<const Q: usize = 32> {
     grant: Option<DisplaySurfaceGrantV2>,
     pending_cmd: DriverControlCmd,
     queue: FixedDriverRing<DisplayDamageReq, Q>,
@@ -30,7 +32,7 @@ pub struct DisplayLoopHost<const Q: usize = 32> {
     last_heartbeat: Option<HeartbeatFrameV2>,
 }
 
-impl<const Q: usize> DisplayLoopHost<Q> {
+impl<const Q: usize> DisplayDriverHost<Q> {
     #[must_use]
     pub const fn new(screen_w: u16, screen_h: u16) -> Self {
         Self {
@@ -87,7 +89,7 @@ impl<const Q: usize> DisplayLoopHost<Q> {
     }
 }
 
-impl<const Q: usize> DriverLoopHostPort for DisplayLoopHost<Q> {
+impl<const Q: usize> DriverLoopHostPort for DisplayDriverHost<Q> {
     fn class_id(&self) -> DriverClassId {
         DriverClassId::DISPLAY
     }
@@ -154,5 +156,44 @@ impl<const Q: usize> DriverLoopHostPort for DisplayLoopHost<Q> {
 
     fn emit_heartbeat(&mut self, frame: HeartbeatFrameV2) {
         self.last_heartbeat = Some(frame);
+    }
+}
+
+impl<const Q: usize> DriverHostPort for DisplayDriverHost<Q> {
+    fn driver_class_id(&self) -> DriverClassId {
+        DriverClassId::DISPLAY
+    }
+
+    fn poll_budget(&self) -> PollBudget {
+        PollBudget {
+            max_items: Q.min(32) as u16,
+            irq_rearm_watermark: 1,
+        }
+    }
+
+    fn service_rx_batch(
+        &mut self,
+        budget: PollBudget,
+        expected_epoch: u32,
+        now_tick: u64,
+    ) -> Result<u16, KernelErrorCode> {
+        let _ = self.intake_and_submit(usize::from(budget.max_items), expected_epoch)?;
+        let done = self.harvest_completions(now_tick)?;
+        Ok(done.min(usize::from(u16::MAX)) as u16)
+    }
+
+    fn handle_irq_or_rearm(&mut self, serviced_items: u16) -> bool {
+        self.poll_budget()
+            .should_rearm_irq(serviced_items, self.in_flight_rects)
+    }
+
+    fn health_snapshot(&self) -> DriverHostHealth {
+        DriverHostHealth {
+            class_id: DriverClassId::DISPLAY,
+            in_flight: self.in_flight_rects,
+            irq_armed: self.in_flight_rects == 0,
+            quarantined: self.quarantined,
+            completed_total: self.rects_committed,
+        }
     }
 }

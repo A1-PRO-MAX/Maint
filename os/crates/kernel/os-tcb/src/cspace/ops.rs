@@ -1,7 +1,7 @@
 //! Capability space operations: mint, lookup, revoke cascade, delete, retype-install.
 
 use os_abi::cap_obj::rights_mask_allowed_for_kind;
-use os_abi::constants::RING0_CAP_FLAG_LIVE;
+use os_abi::constants::KERN_CAP_FLAG_LIVE;
 use os_abi::error::KernelErrorCode;
 
 use super::cdt::Cdt;
@@ -84,7 +84,7 @@ impl<const N: usize, const E: usize> CapSpace<N, E> {
     pub fn install_root(&mut self, mut entry: CapEntry) -> Result<CapEntry, KernelErrorCode> {
         entry.parent_cap_id = NO_CAP;
         entry.parent_generation = 0;
-        entry.flags = (entry.flags & !RING0_CAP_FLAG_LIVE) | RING0_CAP_FLAG_LIVE;
+        entry.flags = (entry.flags & !KERN_CAP_FLAG_LIVE) | KERN_CAP_FLAG_LIVE;
         if entry.revocation_epoch == 0 {
             entry.revocation_epoch = self.revocation_epoch;
         }
@@ -118,7 +118,7 @@ impl<const N: usize, const E: usize> CapSpace<N, E> {
             kind: parent.kind,
             owner_domain_id: parent.owner_domain_id,
             rights: requested_rights,
-            flags: RING0_CAP_FLAG_LIVE,
+            flags: KERN_CAP_FLAG_LIVE,
             badge,
             object_ref: parent.object_ref,
             parent_cap_id: parent.cap_id,

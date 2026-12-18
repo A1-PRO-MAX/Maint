@@ -1,7 +1,7 @@
 //! `kern.ns` reserved domain adapter (namespace stat/lookup/rfork forwarded to kernel bus).
 
 use os_abi::Ring0ClientPort;
-use os_abi::constants::{RING0_DOMAIN_NS, RING0_OP_NS_RFORK, RING0_OP_NS_STAT};
+use os_abi::constants::{DOMAIN_NS, OP_NS_RFORK, OP_NS_STAT};
 use os_wire_proto::{JsonValue, ProtoError};
 
 use super::{KernelToolCallCtx, invoke_kernel_tool_outcome};
@@ -41,8 +41,8 @@ pub fn call<P: Ring0ClientPort>(
         return Err(ProtoError::InvalidParams("not a kern.ns tool"));
     };
     let tool_id = match short {
-        "stat" | "lookup" => RING0_OP_NS_STAT,
-        "rfork" => RING0_OP_NS_RFORK,
+        "stat" | "lookup" => OP_NS_STAT,
+        "rfork" => OP_NS_RFORK,
         _ => {
             return Err(ProtoError::Kernel(
                 os_abi::error::KernelErrorCode::UnknownOpcode,
@@ -54,7 +54,7 @@ pub fn call<P: Ring0ClientPort>(
         &KernelToolCallCtx {
             session_badge,
             request_id,
-            domain_id: RING0_DOMAIN_NS,
+            domain_id: DOMAIN_NS,
             tool_id,
             tool_name: short,
             allow_preview: short == "rfork",

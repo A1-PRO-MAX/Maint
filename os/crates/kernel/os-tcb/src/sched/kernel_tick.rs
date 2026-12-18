@@ -7,8 +7,8 @@
 
 use os_abi::arch_port::ArchPort;
 use os_abi::constants::{
-    RING0_MAX_TICK_IRQ, RING0_MAX_TICK_REAP, RING0_MAX_TICK_SCRUB, RING0_MAX_TICK_SQE,
-    RING0_PROCMGR_WATCHDOG_MISS_LIMIT,
+    KERN_MAX_TICK_IRQ, KERN_MAX_TICK_REAP, KERN_MAX_TICK_SCRUB, KERN_MAX_TICK_SQE,
+    SVC_PROCMGR_WATCHDOG_MISS_LIMIT,
 };
 use os_abi::error::KernelErrorCode;
 use os_abi::procmgr_abi::KernelLoopTelemetryV2;
@@ -141,7 +141,7 @@ impl KernelTickCoordinator {
         threads: &mut ThreadArena<THREADS>,
     ) -> Result<KernelTickOutcome, KernelErrorCode> {
         // S0: Bounded O(1) IRQ capture -> masks hardware IRQ & notifies CPL3 driver domain.
-        let irq_limit = input.pending_irqs.len().min(RING0_MAX_TICK_IRQ);
+        let irq_limit = input.pending_irqs.len().min(KERN_MAX_TICK_IRQ);
         let mut irqs_captured = 0usize;
         let mut i = 0usize;
         while i < irq_limit {
@@ -156,7 +156,7 @@ impl KernelTickCoordinator {
 
         // S1 & S2: Account routed faults & bounded BatchPumpV2 SQE volume.
         let faults_routed = input.faults_pending;
-        let sqes_accounted = input.sqes_pumped.min(RING0_MAX_TICK_SQE as u32);
+        let sqes_accounted = input.sqes_pumped.min(KERN_MAX_TICK_SQE as u32);
 
         // S3 & S4: Advance tick counters & observe procmgr watchdog heartbeat on ActiveOnly clock.
         self.ticks_executed = self.ticks_executed.saturating_add(1);
@@ -178,7 +178,7 @@ impl KernelTickCoordinator {
         {
             self.last_procmgr_heartbeat_tick = input.active_tick;
             self.watchdog_misses = self.watchdog_misses.saturating_add(1);
-            if self.watchdog_misses >= RING0_PROCMGR_WATCHDOG_MISS_LIMIT {
+            if self.watchdog_misses >= SVC_PROCMGR_WATCHDOG_MISS_LIMIT {
                 rescue_alert_triggered = true;
             }
         }
@@ -189,7 +189,7 @@ impl KernelTickCoordinator {
         // S5: O(1) QSBR quiescent state + bounded thread reap; offload page scrub strictly to E/LPE or idle.
         let _ = qsbr.enter_quiescent(input.cpu_id);
         let min_epoch = qsbr.min_active_epoch(input.online_cpu_mask);
-        let reaped = threads.reap_ready(min_epoch).min(RING0_MAX_TICK_REAP);
+        let reaped = threads.reap_ready(min_epoch).min(KERN_MAX_TICK_REAP);
         self.threads_reaped = self.threads_reaped.saturating_add(reaped as u32);
 
         let is_idle = irqs_captured == 0
@@ -197,7 +197,7 @@ impl KernelTickCoordinator {
             && sqes_accounted == 0
             && input.runnable_threads == 0;
         let scrub_budget_pages = match input.core_class {
-            CpuCoreClass::Efficiency | CpuCoreClass::LowPowerEfficiency => RING0_MAX_TICK_SCRUB,
+            CpuCoreClass::Efficiency | CpuCoreClass::LowPowerEfficiency => KERN_MAX_TICK_SCRUB,
             CpuCoreClass::Performance | CpuCoreClass::Unknown => {
                 if is_idle && self.consecutive_empty_ticks >= 4 {
                     2

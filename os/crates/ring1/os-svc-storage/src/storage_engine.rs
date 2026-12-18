@@ -14,7 +14,7 @@ use maint_data_core::{ObjectMetaV1, ObjectMutability, ReplicaTier, ZnsPlacementH
 use os_abi::codec::{crc32c_abi, read_u32_le, read_u64_le, write_bytes};
 use os_abi::error::KernelErrorCode;
 
-pub const S0_SUPERBLOCK_MAGIC: u32 = os_abi::constants::RING0_S0_SUPERBLOCK_MAGIC;
+pub const S0_SUPERBLOCK_MAGIC: u32 = os_abi::constants::ABI_S0_SUPERBLOCK_MAGIC;
 pub const S0_FORMAT_VERSION: u32 = 2;
 
 /// Trusted-endpoint storage purpose classification (bound by Ring 1 capability, never app-forged).

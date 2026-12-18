@@ -2,7 +2,7 @@
 //! and arch-neutral hardware acceleration port hooks (`DigestAccelPort`, `CachePersistPort`).
 
 use crate::codec::{crc32c_abi, read_u16_le, read_u32_le, write_bytes};
-use crate::constants::{RING0_ABI_VERSION, RING0_SERVICE_CHANNEL_MAGIC};
+use crate::constants::{ABI_SERVICE_CHANNEL_MAGIC, ABI_VERSION};
 use crate::crypto::{sha256_rfc6962_leaf_96, sha256_rfc6962_node};
 use crate::error::KernelErrorCode;
 use crate::thread_abi::TaskPlacementClass;
@@ -173,10 +173,10 @@ impl ServiceChannelDescV2 {
 
     /// Single-pass structural and CRC32C verification (zero double-CRC).
     pub fn validate(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_SERVICE_CHANNEL_MAGIC {
+        if self.magic != ABI_SERVICE_CHANNEL_MAGIC {
             return Err(KernelErrorCode::InvalidMagic);
         }
-        if self.abi_version != RING0_ABI_VERSION {
+        if self.abi_version != ABI_VERSION {
             return Err(KernelErrorCode::UnsupportedVersion);
         }
         if (self.flags & !SERVICE_CHAN_FLAG_ALL) != 0 {

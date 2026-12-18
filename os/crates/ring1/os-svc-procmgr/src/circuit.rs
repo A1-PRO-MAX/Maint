@@ -1,7 +1,7 @@
 //! Zero-allocation circuit breaker & deterministic exponential backoff (`CIRCUIT_FSM`),
 //! adapted from the governance lifecycle blueprint for bare-metal Ring 1 (`#![no_std]`, 0 heap).
 
-use os_abi::constants::{RING0_CIRCUIT_CLOSED, RING0_CIRCUIT_HALF_OPEN, RING0_CIRCUIT_OPEN};
+use os_abi::constants::{SVC_CIRCUIT_CLOSED, SVC_CIRCUIT_HALF_OPEN, SVC_CIRCUIT_OPEN};
 use os_abi::error::KernelErrorCode;
 use os_abi::state_machine::CIRCUIT_FSM;
 
@@ -10,9 +10,9 @@ use os_abi::state_machine::CIRCUIT_FSM;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CircuitState {
     #[default]
-    Closed = RING0_CIRCUIT_CLOSED,
-    Open = RING0_CIRCUIT_OPEN,
-    HalfOpen = RING0_CIRCUIT_HALF_OPEN,
+    Closed = SVC_CIRCUIT_CLOSED,
+    Open = SVC_CIRCUIT_OPEN,
+    HalfOpen = SVC_CIRCUIT_HALF_OPEN,
 }
 
 /// Declarative per-unit backoff & tripping policy (pure integer ticks, zero floating point).

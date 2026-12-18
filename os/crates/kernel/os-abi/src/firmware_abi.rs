@@ -4,24 +4,24 @@
 
 use crate::codec::{crc32c_abi, write_bytes};
 use crate::constants::{
-    RING0_ABI_VERSION, RING0_BUS_KIND_FIRMWARE_TABLE, RING0_DEV_FLAG_ACS_ISOLATED,
-    RING0_DEV_FLAG_IOMMU_PROTECTED, RING0_FW_FLAG_ALL, RING0_FW_NODE_EXT_BASE, RING0_FW_NODE_MAGIC,
+    ABI_FW_NODE_MAGIC, ABI_VERSION, BUS_KIND_FIRMWARE_TABLE, SVC_DEV_FLAG_ACS_ISOLATED,
+    SVC_DEV_FLAG_IOMMU_PROTECTED, SVC_FW_FLAG_ALL, SVC_FW_NODE_EXT_BASE,
 };
 use crate::device_abi::DeviceDescV2;
 use crate::error::KernelErrorCode;
 
-/// Open firmware node kind identifier (`>= RING0_FW_NODE_EXT_BASE` open for external platforms).
+/// Open firmware node kind identifier (`>= SVC_FW_NODE_EXT_BASE` open for external platforms).
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct FirmwareNodeKind(pub u16);
 
 impl FirmwareNodeKind {
-    pub const ACPI_THERMAL: Self = Self(crate::constants::RING0_FW_NODE_ACPI_THERMAL);
-    pub const ACPI_POWER: Self = Self(crate::constants::RING0_FW_NODE_ACPI_POWER);
-    pub const SMBIOS_SYS: Self = Self(crate::constants::RING0_FW_NODE_SMBIOS_SYS);
-    pub const TPM2_TIS: Self = Self(crate::constants::RING0_FW_NODE_TPM2_TIS);
-    pub const UEFI_CAPSULE: Self = Self(crate::constants::RING0_FW_NODE_UEFI_CAPSULE);
-    pub const HPET_TIMER: Self = Self(crate::constants::RING0_FW_NODE_HPET_TIMER);
+    pub const ACPI_THERMAL: Self = Self(crate::constants::SVC_FW_NODE_ACPI_THERMAL);
+    pub const ACPI_POWER: Self = Self(crate::constants::SVC_FW_NODE_ACPI_POWER);
+    pub const SMBIOS_SYS: Self = Self(crate::constants::SVC_FW_NODE_SMBIOS_SYS);
+    pub const TPM2_TIS: Self = Self(crate::constants::SVC_FW_NODE_TPM2_TIS);
+    pub const UEFI_CAPSULE: Self = Self(crate::constants::SVC_FW_NODE_UEFI_CAPSULE);
+    pub const HPET_TIMER: Self = Self(crate::constants::SVC_FW_NODE_HPET_TIMER);
 
     #[inline(always)]
     #[must_use]
@@ -32,7 +32,7 @@ impl FirmwareNodeKind {
     #[inline(always)]
     #[must_use]
     pub const fn is_external(self) -> bool {
-        self.0 >= RING0_FW_NODE_EXT_BASE
+        self.0 >= SVC_FW_NODE_EXT_BASE
     }
 }
 
@@ -115,20 +115,20 @@ impl FirmwareNodeDescV2 {
 
     #[must_use]
     pub fn seal(mut self) -> Self {
-        self.magic = RING0_FW_NODE_MAGIC;
-        self.abi_version = RING0_ABI_VERSION;
+        self.magic = ABI_FW_NODE_MAGIC;
+        self.abi_version = ABI_VERSION;
         self.crc32c = crc32c_abi(&self.encode_body());
         self
     }
 
     pub fn validate(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_FW_NODE_MAGIC {
+        if self.magic != ABI_FW_NODE_MAGIC {
             return Err(KernelErrorCode::InvalidMagic);
         }
-        if self.abi_version != RING0_ABI_VERSION {
+        if self.abi_version != ABI_VERSION {
             return Err(KernelErrorCode::UnsupportedVersion);
         }
-        if (self.flags & !RING0_FW_FLAG_ALL) != 0 {
+        if (self.flags & !SVC_FW_FLAG_ALL) != 0 {
             return Err(KernelErrorCode::UnknownFlag);
         }
         if self.node_uid == 0 || !FirmwareNodeKind(self.node_kind).is_valid() {
@@ -149,7 +149,7 @@ impl FirmwareNodeDescV2 {
     pub fn to_device_desc(&self) -> DeviceDescV2 {
         DeviceDescV2 {
             device_uid: self.node_uid,
-            bus_kind: RING0_BUS_KIND_FIRMWARE_TABLE,
+            bus_kind: BUS_KIND_FIRMWARE_TABLE,
             segment: 0,
             bus_addr_bdf: u32::from(self.node_kind),
             vendor_id: 0,
@@ -165,7 +165,7 @@ impl FirmwareNodeDescV2 {
             bar0_phys: self.reg_base_phys,
             bar0_len: self.reg_len,
             acs_group_id: self.node_uid,
-            flags: RING0_DEV_FLAG_ACS_ISOLATED | RING0_DEV_FLAG_IOMMU_PROTECTED,
+            flags: SVC_DEV_FLAG_ACS_ISOLATED | SVC_DEV_FLAG_IOMMU_PROTECTED,
             ..DeviceDescV2::empty()
         }
         .seal()

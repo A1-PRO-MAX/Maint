@@ -16,3 +16,11 @@ workspace = true
 
 [dependencies]
 os-abi = { workspace = true }
+
+[dev-dependencies]
+os-drv-accel = { workspace = true }
+os-drv-block = { workspace = true }
+os-drv-display = { workspace = true }
+os-drv-input = { workspace = true }
+os-drv-platform = { workspace = true }
+os-svc-procmgr = { workspace = true }

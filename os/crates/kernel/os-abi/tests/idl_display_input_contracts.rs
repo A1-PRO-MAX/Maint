@@ -3,12 +3,11 @@
 
 use os_abi::cap_obj::rights_mask_allowed_for_kind;
 use os_abi::constants::{
-    RING0_CAP_RIGHT_INVOKE, RING0_CAP_RIGHT_READ, RING0_DOMAIN_STORAGE, RING0_FB_BASE_VA,
-    RING0_FB_FLAG_PAT_WC_MAPPED, RING0_IDL_CONTRACT_IDEMPOTENT,
-    RING0_IDL_CONTRACT_SUPPORTS_PREVIEW, RING0_IDL_EFFECT_READ_ONLY, RING0_IDL_MSG_FLAG_REQUEST,
-    RING0_IDL_PARAM_REQUIRED, RING0_INPUT_FLAG_PS2_LEGACY, RING0_KEY_ENTER, RING0_OBJ_DEVICE,
-    RING0_OBJ_DISPLAY_SURFACE, RING0_OBJ_INPUT_QUEUE, RING0_OBJ_KIND_MAX,
-    RING0_OP_STORAGE_POOL_INSPECT, RING0_PIXEL_FMT_BGRX8888, RING0_TIER_T0_READ_ONLY,
+    DOMAIN_STORAGE, IDL_CONTRACT_IDEMPOTENT, IDL_CONTRACT_SUPPORTS_PREVIEW, IDL_EFFECT_READ_ONLY,
+    IDL_MSG_FLAG_REQUEST, IDL_PARAM_REQUIRED, KERN_CAP_RIGHT_INVOKE, KERN_CAP_RIGHT_READ,
+    KERN_FB_BASE_VA, KERN_FB_FLAG_PAT_WC_MAPPED, KERN_OBJ_DEVICE, KERN_OBJ_DISPLAY_SURFACE,
+    KERN_OBJ_INPUT_QUEUE, KERN_OBJ_KIND_MAX, KEY_ENTER, OP_STORAGE_POOL_INSPECT,
+    SVC_TIER_T0_READ_ONLY, UI_INPUT_FLAG_PS2_LEGACY, UI_PIXEL_FMT_BGRX8888,
 };
 use os_abi::display_abi::{BootFramebufferDescV2, DirtyRectV2, DisplaySurfaceGrantV2};
 use os_abi::error::KernelErrorCode;
@@ -29,7 +28,7 @@ fn idl_contract_seals_and_rejects_unknown_critical_effects() {
     params[0] = IdlParamSpecV2 {
         field_id: 1,
         prim_type: IdlPrimitiveType::U64,
-        param_flags: RING0_IDL_PARAM_REQUIRED,
+        param_flags: IDL_PARAM_REQUIRED,
         cap_object_kind: 0,
         max_inline_len: 8,
         required_cap_rights: 0,
@@ -40,15 +39,15 @@ fn idl_contract_seals_and_rejects_unknown_critical_effects() {
         name_len: p_len,
     };
     let contract = IdlOpContractV2 {
-        domain_id: RING0_DOMAIN_STORAGE,
-        operation_id: RING0_OP_STORAGE_POOL_INSPECT,
+        domain_id: DOMAIN_STORAGE,
+        operation_id: OP_STORAGE_POOL_INSPECT,
         contract_version: 1,
         op_kind: NativeOpKind::Read,
-        required_tier: RING0_TIER_T0_READ_ONLY,
-        contract_flags: RING0_IDL_CONTRACT_SUPPORTS_PREVIEW | RING0_IDL_CONTRACT_IDEMPOTENT,
-        effect_mask: IdlEffectMask(RING0_IDL_EFFECT_READ_ONLY),
-        required_cap_rights: RING0_CAP_RIGHT_READ,
-        required_cap_kind: RING0_OBJ_DEVICE,
+        required_tier: SVC_TIER_T0_READ_ONLY,
+        contract_flags: IDL_CONTRACT_SUPPORTS_PREVIEW | IDL_CONTRACT_IDEMPOTENT,
+        effect_mask: IdlEffectMask(IDL_EFFECT_READ_ONLY),
+        required_cap_rights: KERN_CAP_RIGHT_READ,
+        required_cap_kind: KERN_OBJ_DEVICE,
         max_args_bytes: 256,
         max_reply_bytes: 512,
         return_schema_id: 1,
@@ -83,8 +82,8 @@ fn idl_wire_roundtrip_separates_cap_handles_and_rejects_forgery() -> Result<(), 
     let cap = NativeCapRef {
         slot: 7,
         generation: 3,
-        rights_mask: RING0_CAP_RIGHT_READ | RING0_CAP_RIGHT_INVOKE,
-        object_kind: RING0_OBJ_DISPLAY_SURFACE,
+        rights_mask: KERN_CAP_RIGHT_READ | KERN_CAP_RIGHT_INVOKE,
+        object_kind: KERN_OBJ_DISPLAY_SURFACE,
     };
     w.write_scalar(1, IdlPrimitiveType::DurationSecs, 3600)?;
     w.write_bytes_field(2, IdlPrimitiveType::BoundedUtf8, b"pool0")?;
@@ -96,10 +95,10 @@ fn idl_wire_roundtrip_separates_cap_handles_and_rejects_forgery() -> Result<(), 
     let hdr = IdlMessageHeaderV2 {
         magic: 0,
         abi_version: 0,
-        flags: RING0_IDL_MSG_FLAG_REQUEST,
-        domain_id: RING0_DOMAIN_STORAGE,
+        flags: IDL_MSG_FLAG_REQUEST,
+        domain_id: DOMAIN_STORAGE,
         payload_len: payload_len as u16,
-        operation_id: RING0_OP_STORAGE_POOL_INSPECT,
+        operation_id: OP_STORAGE_POOL_INSPECT,
         schema_fingerprint: 0xDEAD_BEEF_CAFE_0001,
         handle_count: 1,
         depth: 1,
@@ -132,21 +131,21 @@ fn idl_wire_roundtrip_separates_cap_handles_and_rejects_forgery() -> Result<(), 
 
 #[test]
 fn display_input_abi_and_result_table_contracts_hold() {
-    assert!(rights_mask_allowed_for_kind(RING0_OBJ_DISPLAY_SURFACE).is_some());
-    assert!(rights_mask_allowed_for_kind(RING0_OBJ_INPUT_QUEUE).is_some());
-    assert!(rights_mask_allowed_for_kind(RING0_OBJ_KIND_MAX + 1).is_none());
+    assert!(rights_mask_allowed_for_kind(KERN_OBJ_DISPLAY_SURFACE).is_some());
+    assert!(rights_mask_allowed_for_kind(KERN_OBJ_INPUT_QUEUE).is_some());
+    assert!(rights_mask_allowed_for_kind(KERN_OBJ_KIND_MAX + 1).is_none());
 
     let fb = BootFramebufferDescV2 {
         magic: 0,
         abi_version: 0,
-        pixel_format: RING0_PIXEL_FMT_BGRX8888,
-        flags: RING0_FB_FLAG_PAT_WC_MAPPED,
+        pixel_format: UI_PIXEL_FMT_BGRX8888,
+        flags: KERN_FB_FLAG_PAT_WC_MAPPED,
         reserved0: 0,
         width: 1024,
         height: 768,
         stride_pixels: 1024,
         phys_base: 0xE000_0000,
-        virt_base: RING0_FB_BASE_VA,
+        virt_base: KERN_FB_BASE_VA,
         size_bytes: 1024 * 768 * 4,
         reserved1: 0,
         reserved2: 0,
@@ -175,7 +174,7 @@ fn display_input_abi_and_result_table_contracts_hold() {
     let grant = DisplaySurfaceGrantV2 {
         magic: 0,
         abi_version: 0,
-        pixel_format: RING0_PIXEL_FMT_BGRX8888,
+        pixel_format: UI_PIXEL_FMT_BGRX8888,
         owner_domain_id: 11,
         surface_cap_slot: 4,
         surface_cap_gen: 1,
@@ -183,9 +182,9 @@ fn display_input_abi_and_result_table_contracts_hold() {
         width: 1024,
         height: 768,
         stride_pixels: 1024,
-        flags: RING0_FB_FLAG_PAT_WC_MAPPED,
+        flags: KERN_FB_FLAG_PAT_WC_MAPPED,
         reserved0: 0,
-        fb_virt_base: RING0_FB_BASE_VA,
+        fb_virt_base: KERN_FB_BASE_VA,
         fb_size_bytes: 1024 * 768 * 4,
         reserved1: 0,
         crc32c: 0,
@@ -194,7 +193,7 @@ fn display_input_abi_and_result_table_contracts_hold() {
     assert!(grant.validate().is_ok());
 
     let kev = KeyEventV2::new(
-        KeyCodeV2(RING0_KEY_ENTER),
+        KeyCodeV2(KEY_ENTER),
         KeyActionV2::Press,
         KeyModifiersV2(0),
         b'\n' as u32,
@@ -206,7 +205,7 @@ fn display_input_abi_and_result_table_contracts_hold() {
     let ig = InputQueueGrantV2 {
         magic: 0,
         abi_version: 0,
-        flags: RING0_INPUT_FLAG_PS2_LEGACY,
+        flags: UI_INPUT_FLAG_PS2_LEGACY,
         owner_domain_id: 12,
         queue_cap_slot: 5,
         queue_cap_gen: 1,

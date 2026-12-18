@@ -5,8 +5,8 @@
 
 use crate::codec::{crc32c_abi, crc32c_update, read_u16_le, read_u32_le, read_u64_le, write_bytes};
 use crate::constants::{
-    RING0_ABI_VERSION, RING0_ARCH_AARCH64, RING0_ARCH_RISCV64, RING0_ARCH_X86_64, RING0_HW_CAP_ALL,
-    RING0_HW_TOPO_MAGIC,
+    ABI_HW_TOPO_MAGIC, ABI_VERSION, KERN_ARCH_AARCH64, KERN_ARCH_RISCV64, KERN_ARCH_X86_64,
+    KERN_HW_CAP_ALL,
 };
 use crate::error::KernelErrorCode;
 
@@ -411,15 +411,15 @@ impl HwTopologyDescV2 {
     }
 
     pub fn validate(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_HW_TOPO_MAGIC {
+        if self.magic != ABI_HW_TOPO_MAGIC {
             return Err(KernelErrorCode::InvalidMagic);
         }
-        if self.abi_version != RING0_ABI_VERSION {
+        if self.abi_version != ABI_VERSION {
             return Err(KernelErrorCode::UnsupportedVersion);
         }
         if !matches!(
             self.arch_id,
-            RING0_ARCH_X86_64 | RING0_ARCH_AARCH64 | RING0_ARCH_RISCV64
+            KERN_ARCH_X86_64 | KERN_ARCH_AARCH64 | KERN_ARCH_RISCV64
         ) {
             return Err(KernelErrorCode::InvalidField);
         }
@@ -433,7 +433,7 @@ impl HwTopologyDescV2 {
         {
             return Err(KernelErrorCode::InvalidField);
         }
-        if (self.hw_caps_flags & !RING0_HW_CAP_ALL) != 0 {
+        if (self.hw_caps_flags & !KERN_HW_CAP_ALL) != 0 {
             return Err(KernelErrorCode::UnknownFlag);
         }
         if self.reserved0 != 0 || self.reserved1 != 0 {

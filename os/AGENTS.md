@@ -9,6 +9,8 @@ Use the [repository workflow](../AGENTS.md#start-here--implementation-and-review
 - Confine production `unsafe` to permitted architecture and boot boundaries. Prefer a small safe wrapper. For each unsafe operation, document concrete `SAFETY:` evidence for applicable address provenance, alignment, initialized extent, aliasing, lifetime, privilege and ordering. State caller obligations for unsafe APIs. Check error exits and teardown against the same obligations. A comment or a passing lint alone proves no invariant.
 - For ABI or handoff changes, check encoding, layout, alignment, padding, lengths, version negotiation and both producer and consumer. Exercise malformed, truncated and incompatible inputs. Validate sizes and arithmetic before indexing or mapping. Preserve capability scope, revocation, quotas and audit semantics on fast paths, retries and cached hits. Test stale identities and denial with no unauthorized side effects.
 
+For Ring 1 shared fanout work, follow the [implementation roadmap](docs-internal/FANOUT_ROADMAP.md) and [cost model](docs-internal/FANOUT_PLACEMENT.md). The ATG-inspired planner and offline comparisons are advisory. Check the actual callers before claiming runtime adoption.
+
 ## Review the affected mechanism
 
 | Change | Evidence to collect |

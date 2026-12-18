@@ -2,8 +2,8 @@
 //! (`#![no_std]`, `#![forbid(unsafe_code)]`, zero heap).
 
 use os_abi::constants::{
-    RING0_CAP_RIGHT_INVOKE, RING0_CAP_RIGHT_READ, RING0_CAP_RIGHT_WRITE, RING0_MAX_DIRTY_RECTS,
-    RING0_OBJ_DISPLAY_SURFACE, RING0_OBJ_INPUT_QUEUE,
+    KERN_CAP_RIGHT_INVOKE, KERN_CAP_RIGHT_READ, KERN_CAP_RIGHT_WRITE, KERN_OBJ_DISPLAY_SURFACE,
+    KERN_OBJ_INPUT_QUEUE, UI_MAX_DIRTY_RECTS,
 };
 use os_abi::display_abi::{DirtyRectV2, DisplaySurfaceGrantV2, SurfaceCommitReqV2};
 use os_abi::driver_ports::FixedDriverRing;
@@ -97,15 +97,15 @@ impl<const N: usize> DisplaySurfaceTable<N> {
         req: &SurfaceCommitReqV2,
     ) -> Result<(DisplaySurfaceGrantV2, usize), KernelErrorCode> {
         let count = usize::from(req.rect_count);
-        if count == 0 || count > RING0_MAX_DIRTY_RECTS {
+        if count == 0 || count > UI_MAX_DIRTY_RECTS {
             return Err(KernelErrorCode::InvalidLength);
         }
         let _ = cspace.verify_hot_access(
             req.surface_cap_slot,
             req.surface_cap_gen,
-            RING0_OBJ_DISPLAY_SURFACE,
+            KERN_OBJ_DISPLAY_SURFACE,
             caller_domain_id,
-            RING0_CAP_RIGHT_WRITE | RING0_CAP_RIGHT_INVOKE,
+            KERN_CAP_RIGHT_WRITE | KERN_CAP_RIGHT_INVOKE,
         )?;
         let Some(slot) = self.slots.iter_mut().find(|s| {
             s.active
@@ -253,9 +253,9 @@ impl<const Q: usize> InputFocusRouter<Q> {
         let _ = cspace.verify_hot_access(
             queue_cap_slot,
             queue_cap_gen,
-            RING0_OBJ_INPUT_QUEUE,
+            KERN_OBJ_INPUT_QUEUE,
             caller_domain_id,
-            RING0_CAP_RIGHT_READ | RING0_CAP_RIGHT_INVOKE,
+            KERN_CAP_RIGHT_READ | KERN_CAP_RIGHT_INVOKE,
         )?;
         let active_target = self
             .approval_modal_domain_id

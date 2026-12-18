@@ -3,10 +3,10 @@
 
 use os_abi::bitset_pool::GenHandle;
 use os_abi::constants::{
-    RING0_DEFAULT_CB_BACKOFF_SHIFT_MAX, RING0_DEFAULT_CB_COOLDOWN_BASE_TICKS,
-    RING0_DEFAULT_CB_COOLDOWN_MAX_TICKS, RING0_DEFAULT_CB_FAILURE_THRESHOLD,
-    RING0_DEFAULT_CB_HALF_OPEN_SUCCESSES, RING0_DEFAULT_CB_JITTER_PCT,
-    RING0_DEFAULT_CB_SUCCESS_RESET_TICKS, RING0_DEFAULT_HEARTBEAT_TIMEOUT_TICKS,
+    SVC_DEFAULT_CB_BACKOFF_SHIFT_MAX, SVC_DEFAULT_CB_COOLDOWN_BASE_TICKS,
+    SVC_DEFAULT_CB_COOLDOWN_MAX_TICKS, SVC_DEFAULT_CB_FAILURE_THRESHOLD,
+    SVC_DEFAULT_CB_HALF_OPEN_SUCCESSES, SVC_DEFAULT_CB_JITTER_PCT,
+    SVC_DEFAULT_CB_SUCCESS_RESET_TICKS, SVC_DEFAULT_HEARTBEAT_TIMEOUT_TICKS,
 };
 use os_abi::procmgr_abi::{ManagedUnitKind, ProcSpawnRequestV2};
 use os_abi::service_channel::{ServiceChannelDescV2, ServiceStateV2};
@@ -78,15 +78,15 @@ impl ManagedUnitState {
             service_state: ServiceStateV2::Unregistered,
             circuit: ZeroAllocCircuitBreaker::new(),
             circuit_policy: CircuitBreakerPolicy {
-                failure_threshold: RING0_DEFAULT_CB_FAILURE_THRESHOLD,
-                cooldown_base_ticks: RING0_DEFAULT_CB_COOLDOWN_BASE_TICKS,
-                cooldown_max_ticks: RING0_DEFAULT_CB_COOLDOWN_MAX_TICKS,
-                backoff_shift_max: RING0_DEFAULT_CB_BACKOFF_SHIFT_MAX,
-                jitter_pct: RING0_DEFAULT_CB_JITTER_PCT,
-                half_open_success_threshold: RING0_DEFAULT_CB_HALF_OPEN_SUCCESSES,
-                success_reset_ticks: RING0_DEFAULT_CB_SUCCESS_RESET_TICKS,
+                failure_threshold: SVC_DEFAULT_CB_FAILURE_THRESHOLD,
+                cooldown_base_ticks: SVC_DEFAULT_CB_COOLDOWN_BASE_TICKS,
+                cooldown_max_ticks: SVC_DEFAULT_CB_COOLDOWN_MAX_TICKS,
+                backoff_shift_max: SVC_DEFAULT_CB_BACKOFF_SHIFT_MAX,
+                jitter_pct: SVC_DEFAULT_CB_JITTER_PCT,
+                half_open_success_threshold: SVC_DEFAULT_CB_HALF_OPEN_SUCCESSES,
+                success_reset_ticks: SVC_DEFAULT_CB_SUCCESS_RESET_TICKS,
             },
-            heartbeat_timeout_ticks: RING0_DEFAULT_HEARTBEAT_TIMEOUT_TICKS,
+            heartbeat_timeout_ticks: SVC_DEFAULT_HEARTBEAT_TIMEOUT_TICKS,
             last_heartbeat_tick: 0,
             spawn_req: ProcSpawnRequestV2::empty(),
             restart_count: 0,

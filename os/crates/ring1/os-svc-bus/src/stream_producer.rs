@@ -1,0 +1,239 @@
+//! Default zero-heap streaming output ring & producer (`OutputStreamRing<SLOTS>`, `#![no_std]`).
+//!
+//! Backs every console query, Plan 9 pipeline, and background job with bounded SPSC streaming:
+//! - `BlockBounded`: returns `BackpressureFull` so producer pauses without dropping exact rows.
+//! - `DropOldestWithGapMarker`: evicts oldest unread chunk in O(1), increments `dropped_chunks_total`,
+//!   and sets `STREAM_FLAG_BACKPRESSURE_DROPPED` so high-rate floods NEVER freeze the console.
+//! - Supports Ring 1 governance watchdog `emit_rerender_epoch` recovery signals.
+
+use os_abi::codec::wrap_ring_index;
+use os_abi::error::KernelErrorCode;
+use os_abi::operation_abi::{DataFreshness, ProcessRealm};
+use os_abi::stream_abi::{
+    STREAM_CHUNK_MAX_BYTES, STREAM_FLAG_BACKPRESSURE_DROPPED, STREAM_FLAG_RERENDER_EPOCH,
+    STREAM_RING_DEFAULT_SLOTS, StreamBackpressureMode, StreamChunkHeaderV2,
+};
+
+/// Single bounded streaming chunk slot (`StreamChunkHeaderV2` + inline sanitized payload).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StreamChunkSlot {
+    pub header: StreamChunkHeaderV2,
+    pub payload: [u8; STREAM_CHUNK_MAX_BYTES],
+}
+
+impl StreamChunkSlot {
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self {
+            header: StreamChunkHeaderV2 {
+                magic: 0,
+                abi_version: 0,
+                flags: 0,
+                stream_id: 0,
+                job_id: 0,
+                req_seq: 0,
+                chunk_seq: 0,
+                origin_domain_id: 0,
+                origin_realm: 0,
+                freshness: 0,
+                backpressure_mode: 0,
+                payload_len: 0,
+                row_offset: 0,
+                row_count: 0,
+                reserved0: 0,
+                dropped_chunks_total: 0,
+                render_epoch: 1,
+                reserved1: 0,
+                produced_tick: 0,
+                reserved2: 0,
+                crc32c: 0,
+            },
+            payload: [0; STREAM_CHUNK_MAX_BYTES],
+        }
+    }
+
+    #[must_use]
+    pub fn payload_bytes(&self) -> &[u8] {
+        let n = usize::from(self.header.payload_len).min(STREAM_CHUNK_MAX_BYTES);
+        &self.payload[..n]
+    }
+}
+
+/// Input spec for producing one streaming chunk.
+#[derive(Debug, Clone, Copy)]
+pub struct StreamEmitSpec<'a> {
+    pub stream_id: u32,
+    pub job_id: u32,
+    pub req_seq: u32,
+    pub origin_domain_id: u16,
+    pub origin_realm: ProcessRealm,
+    pub freshness: DataFreshness,
+    pub row_offset: u16,
+    pub row_count: u16,
+    pub flags: u16,
+    pub now_tick: u64,
+    pub payload: &'a [u8],
+}
+
+/// Bounded zero-heap SPSC streaming ring (`SLOTS` power-of-two, e.g. `32`).
+#[derive(Debug, Clone)]
+pub struct OutputStreamRing<const SLOTS: usize = STREAM_RING_DEFAULT_SLOTS> {
+    head: usize,
+    len: usize,
+    next_chunk_seq: u32,
+    dropped_chunks_total: u32,
+    render_epoch: u32,
+    mode: StreamBackpressureMode,
+    slots: [StreamChunkSlot; SLOTS],
+}
+
+impl<const SLOTS: usize> Default for OutputStreamRing<SLOTS> {
+    fn default() -> Self {
+        Self::new(StreamBackpressureMode::BlockBounded)
+    }
+}
+
+impl<const SLOTS: usize> OutputStreamRing<SLOTS> {
+    #[must_use]
+    pub const fn new(mode: StreamBackpressureMode) -> Self {
+        assert!(SLOTS > 0 && SLOTS.is_power_of_two());
+        Self {
+            head: 0,
+            len: 0,
+            next_chunk_seq: 1,
+            dropped_chunks_total: 0,
+            render_epoch: 1,
+            mode,
+            slots: [const { StreamChunkSlot::empty() }; SLOTS],
+        }
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub const fn len(&self) -> usize {
+        self.len
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub const fn dropped_chunks_total(&self) -> u32 {
+        self.dropped_chunks_total
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub const fn render_epoch(&self) -> u32 {
+        self.render_epoch
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub const fn mode(&self) -> StreamBackpressureMode {
+        self.mode
+    }
+
+    pub fn set_backpressure_mode(&mut self, mode: StreamBackpressureMode) {
+        self.mode = mode;
+    }
+
+    /// Push one streaming chunk. Under `DropOldestWithGapMarker`, never blocks or fails when full.
+    pub fn push_chunk(&mut self, spec: &StreamEmitSpec<'_>) -> Result<u32, KernelErrorCode> {
+        let mut flags = spec.flags;
+        if self.len >= SLOTS {
+            match self.mode {
+                StreamBackpressureMode::BlockBounded => {
+                    return Err(KernelErrorCode::BackpressureFull);
+                }
+                StreamBackpressureMode::DropOldestWithGapMarker => {
+                    self.head = wrap_ring_index::<SLOTS>(self.head + 1);
+                    self.len -= 1;
+                    self.dropped_chunks_total = self.dropped_chunks_total.saturating_add(1);
+                    flags |= STREAM_FLAG_BACKPRESSURE_DROPPED;
+                }
+            }
+        }
+        let seq = self.next_chunk_seq;
+        self.next_chunk_seq = self.next_chunk_seq.saturating_add(1);
+        let tail = wrap_ring_index::<SLOTS>(self.head + self.len);
+        let copy_len = spec.payload.len().min(STREAM_CHUNK_MAX_BYTES);
+        let mut payload = [0u8; STREAM_CHUNK_MAX_BYTES];
+        payload[..copy_len].copy_from_slice(&spec.payload[..copy_len]);
+
+        let header = StreamChunkHeaderV2 {
+            magic: 0,
+            abi_version: 0,
+            flags,
+            stream_id: spec.stream_id,
+            job_id: spec.job_id,
+            req_seq: spec.req_seq,
+            chunk_seq: seq,
+            origin_domain_id: spec.origin_domain_id,
+            origin_realm: spec.origin_realm as u8,
+            freshness: spec.freshness as u8,
+            backpressure_mode: self.mode as u8,
+            payload_len: copy_len as u8,
+            row_offset: spec.row_offset,
+            row_count: spec.row_count,
+            reserved0: 0,
+            dropped_chunks_total: self.dropped_chunks_total,
+            render_epoch: self.render_epoch,
+            reserved1: 0,
+            produced_tick: spec.now_tick,
+            reserved2: 0,
+            crc32c: 0,
+        }
+        .seal();
+
+        self.slots[tail] = StreamChunkSlot { header, payload };
+        self.len += 1;
+        Ok(seq)
+    }
+
+    /// Governance watchdog L1/L2 action: switch to non-blocking backpressure, advance `render_epoch`,
+    /// optionally purge stale backlog, and emit a `STREAM_FLAG_RERENDER_EPOCH` resync token.
+    pub fn force_rerender_resync(
+        &mut self,
+        purge_backlog: bool,
+        origin_domain_id: u16,
+        now_tick: u64,
+    ) -> u32 {
+        self.mode = StreamBackpressureMode::DropOldestWithGapMarker;
+        self.render_epoch = self.render_epoch.saturating_add(1);
+        if purge_backlog {
+            self.dropped_chunks_total = self.dropped_chunks_total.saturating_add(self.len as u32);
+            self.head = 0;
+            self.len = 0;
+        }
+        let _ = self.push_chunk(&StreamEmitSpec {
+            stream_id: 0,
+            job_id: 0,
+            req_seq: 0,
+            origin_domain_id,
+            origin_realm: ProcessRealm::GovernanceControl,
+            freshness: DataFreshness::Live,
+            row_offset: 0,
+            row_count: 0,
+            flags: STREAM_FLAG_RERENDER_EPOCH,
+            now_tick,
+            payload: b"WATCHDOG_RERENDER_RESYNC",
+        });
+        self.render_epoch
+    }
+
+    /// Pop the next sealed chunk in FIFO order.
+    pub fn pop_chunk(&mut self) -> Option<StreamChunkSlot> {
+        if self.len == 0 {
+            return None;
+        }
+        let item = self.slots[self.head];
+        self.head = wrap_ring_index::<SLOTS>(self.head + 1);
+        self.len -= 1;
+        Some(item)
+    }
+}

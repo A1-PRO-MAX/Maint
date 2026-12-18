@@ -2,7 +2,7 @@
 //! binary frame codec (Zero-PTY, zero ANSI escape sequences, zero shell parsing).
 
 use crate::codec::{crc32c_abi, read_u16_le, read_u32_le, write_bytes};
-use crate::constants::RING0_RESCUE_FRAME_MAGIC;
+use crate::constants::ABI_RESCUE_FRAME_MAGIC;
 use crate::error::KernelErrorCode;
 
 pub const RESCUE_FRAME_HEADER_BYTES: usize = 12;
@@ -113,7 +113,7 @@ impl RescueFrameV2 {
         if out.len() < total {
             return Err(KernelErrorCode::BufferTooSmall);
         }
-        let _ = write_bytes(out, 0, &RING0_RESCUE_FRAME_MAGIC.to_le_bytes());
+        let _ = write_bytes(out, 0, &ABI_RESCUE_FRAME_MAGIC.to_le_bytes());
         let _ = write_bytes(out, 4, &self.seq.to_le_bytes());
         let _ = write_bytes(out, 8, &(self.opcode as u16).to_le_bytes());
         let _ = write_bytes(out, 10, &self.payload_len.to_le_bytes());
@@ -129,7 +129,7 @@ impl RescueFrameV2 {
             return Err(KernelErrorCode::InvalidLength);
         }
         let magic = read_u32_le(raw, 0);
-        if magic != RING0_RESCUE_FRAME_MAGIC {
+        if magic != ABI_RESCUE_FRAME_MAGIC {
             return Err(KernelErrorCode::InvalidMagic);
         }
         let seq = read_u32_le(raw, 4);

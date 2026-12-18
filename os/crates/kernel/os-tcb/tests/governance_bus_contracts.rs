@@ -7,13 +7,12 @@ use os_abi::bus_frame::{BusFrameHeaderV2, OperationManifestV2};
 use os_abi::bus_payload::{ActionPayloadViewV2, ElicitationRespondPayloadV2};
 use os_abi::codec::crc32c_abi;
 use os_abi::constants::{
-    RING0_ABI_VERSION, RING0_APPROVAL_DECISION_APPROVE, RING0_APPROVAL_DECISION_DENY,
-    RING0_ARCH_X86_64, RING0_BOOT_FLAG_STRICT_ABI, RING0_BOOT_FLAG_ZERO_PTY, RING0_BOOT_MAGIC,
-    RING0_BUS_FLAG_CANCEL, RING0_BUS_FRAME_MAGIC, RING0_BUS_OP_ELICITATION_RESPOND,
-    RING0_BUS_OP_TOOLS_CALL, RING0_MANIFEST_PUBLIC_DISCOVERY, RING0_MANIFEST_READ_ONLY,
-    RING0_MANIFEST_REQUIRES_ELICITATION, RING0_PAGE_SHIFT_4K, RING0_PRINCIPAL_AI_AGENT,
-    RING0_PRINCIPAL_HUMAN_CLI, RING0_TIER_MAX, RING0_TIER_T0_READ_ONLY, RING0_TIER_T1_REVERSIBLE,
-    RING0_TIER_T2_ELEVATED,
+    ABI_BOOT_MAGIC, ABI_BUS_FRAME_MAGIC, ABI_PAGE_SHIFT_4K, ABI_VERSION, BUS_FLAG_CANCEL,
+    BUS_OP_ELICITATION_RESPOND, BUS_OP_TOOLS_CALL, KERN_ARCH_X86_64, KERN_BOOT_FLAG_STRICT_ABI,
+    KERN_BOOT_FLAG_ZERO_PTY, SVC_APPROVAL_DECISION_APPROVE, SVC_APPROVAL_DECISION_DENY,
+    SVC_MANIFEST_PUBLIC_DISCOVERY, SVC_MANIFEST_READ_ONLY, SVC_MANIFEST_REQUIRES_ELICITATION,
+    SVC_PRINCIPAL_AI_AGENT, SVC_PRINCIPAL_HUMAN_CLI, SVC_TIER_MAX, SVC_TIER_T0_READ_ONLY,
+    SVC_TIER_T1_REVERSIBLE, SVC_TIER_T2_ELEVATED,
 };
 use os_abi::error::KernelErrorCode;
 use os_abi::native_bus::approval_action_sha256;
@@ -67,9 +66,9 @@ fn build_elicit_payload<const C: usize, const A: usize, const AP: usize>(
         policy_epoch: rec.policy_epoch,
         session_badge: rec.session_badge,
         decision: if approve {
-            RING0_APPROVAL_DECISION_APPROVE
+            SVC_APPROVAL_DECISION_APPROVE
         } else {
-            RING0_APPROVAL_DECISION_DENY
+            SVC_APPROVAL_DECISION_DENY
         },
         reserved0: [0; 7],
         bound_action_sha256: approval_action_sha256(rec.domain_id, rec.manifest_id),
@@ -223,8 +222,8 @@ fn policy_desc() -> Result<StaticPolicyDescV2, KernelErrorCode> {
     desc.allowed_mutation_prefixes[0] = prefix("kern.vfs://workspace").unwrap_or_else(|e| fail(e));
     desc.ceiling_count = 1;
     desc.ceilings[0] = PrincipalCeilingV2 {
-        kind: RING0_PRINCIPAL_AI_AGENT,
-        max_tier: RING0_TIER_MAX,
+        kind: SVC_PRINCIPAL_AI_AGENT,
+        max_tier: SVC_TIER_MAX,
         require_elicitation_for_t2: 1,
         allow_subprocesses: 0,
         max_targets: 8,
@@ -247,10 +246,10 @@ fn policy_desc() -> Result<StaticPolicyDescV2, KernelErrorCode> {
 
 fn boot_info() -> Result<KernelBootInfoV2, KernelErrorCode> {
     let mut boot = KernelBootInfoV2 {
-        magic: RING0_BOOT_MAGIC,
-        abi_version: RING0_ABI_VERSION,
-        arch_id: RING0_ARCH_X86_64,
-        page_shift: RING0_PAGE_SHIFT_4K,
+        magic: ABI_BOOT_MAGIC,
+        abi_version: ABI_VERSION,
+        arch_id: KERN_ARCH_X86_64,
+        page_shift: ABI_PAGE_SHIFT_4K,
         hw_caps_flags: 0,
         reserved0: 0,
         mem_map_entries: 1,
@@ -260,7 +259,7 @@ fn boot_info() -> Result<KernelBootInfoV2, KernelErrorCode> {
         hhdm_offset: 0xFFFF_8000_0000_0000,
         acpi_or_dtb_phys: 0x4000,
         boot_epoch_secs: 1_000,
-        boot_flags: RING0_BOOT_FLAG_ZERO_PTY | RING0_BOOT_FLAG_STRICT_ABI,
+        boot_flags: KERN_BOOT_FLAG_ZERO_PTY | KERN_BOOT_FLAG_STRICT_ABI,
         firmware_attest_phys: 0x5000,
         hw_topology_phys: 0x6000,
         root_cnode_slot_count: 16,
@@ -314,9 +313,9 @@ fn policy_state_enforces_zero_pty_and_anti_downgrade_partial_order() {
     assert!(!active.is_protected(&target));
     assert!(active.mutation_allowed(&target));
     assert!(active.binding_for(&target).is_some());
-    assert!(active.ceiling_for(RING0_PRINCIPAL_AI_AGENT).is_ok());
+    assert!(active.ceiling_for(SVC_PRINCIPAL_AI_AGENT).is_ok());
     assert_eq!(
-        active.ceiling_for(RING0_PRINCIPAL_HUMAN_CLI).err(),
+        active.ceiling_for(SVC_PRINCIPAL_HUMAN_CLI).err(),
         Some(KernelErrorCode::PrincipalDenied)
     );
 
@@ -360,7 +359,7 @@ fn policy_state_enforces_zero_pty_and_anti_downgrade_partial_order() {
 
     // Missing agent ceiling must be rejected at compile/install time.
     let mut no_agent = desc;
-    no_agent.ceilings[0].kind = RING0_PRINCIPAL_HUMAN_CLI;
+    no_agent.ceilings[0].kind = SVC_PRINCIPAL_HUMAN_CLI;
     assert_eq!(
         PolicyState::from_desc(no_agent, 2).err(),
         Some(KernelErrorCode::InvalidPolicy)
@@ -391,7 +390,7 @@ fn approval_queue_csprng_quota_ttl_and_endpoint_proof() {
             10,
             42,
             1,
-            u32::from(RING0_BUS_OP_TOOLS_CALL),
+            u32::from(BUS_OP_TOOLS_CALL),
             [7u8; 32],
             args,
             uri_hash,
@@ -407,7 +406,7 @@ fn approval_queue_csprng_quota_ttl_and_endpoint_proof() {
                 approval_id,
                 42,
                 1,
-                u32::from(RING0_BUS_OP_TOOLS_CALL),
+                u32::from(BUS_OP_TOOLS_CALL),
                 &args,
                 &uri_hash,
                 state.policy().epoch(),
@@ -472,7 +471,7 @@ fn approval_queue_csprng_quota_ttl_and_endpoint_proof() {
             10,
             42,
             1,
-            u32::from(RING0_BUS_OP_TOOLS_CALL),
+            u32::from(BUS_OP_TOOLS_CALL),
             [7u8; 32],
             args,
             uri_hash,
@@ -482,7 +481,7 @@ fn approval_queue_csprng_quota_ttl_and_endpoint_proof() {
         ),
         Err(KernelErrorCode::EntropyUnavailable)
     );
-    let _ = RING0_BUS_OP_ELICITATION_RESPOND;
+    let _ = BUS_OP_ELICITATION_RESPOND;
 }
 
 #[test]
@@ -501,9 +500,9 @@ fn gate_mints_linear_permit_and_rejects_stale_replay_and_dry_run_execution() {
     let base_req = GateRequest {
         session_badge: 42,
         domain_id: 1,
-        manifest_id: u32::from(RING0_BUS_OP_TOOLS_CALL),
-        principal_kind: RING0_PRINCIPAL_AI_AGENT,
-        required_tier: RING0_TIER_T1_REVERSIBLE,
+        manifest_id: u32::from(BUS_OP_TOOLS_CALL),
+        principal_kind: SVC_PRINCIPAL_AI_AGENT,
+        required_tier: SVC_TIER_T1_REVERSIBLE,
         destructive: false,
         requires_elicitation: false,
         target_uri: &target,
@@ -526,7 +525,7 @@ fn gate_mints_linear_permit_and_rejects_stale_replay_and_dry_run_execution() {
     let tick = state.tick();
     let receipt = permit.consume_for_execution_checked(
         1,
-        u32::from(RING0_BUS_OP_TOOLS_CALL),
+        u32::from(BUS_OP_TOOLS_CALL),
         &args,
         &target,
         1,
@@ -543,7 +542,7 @@ fn gate_mints_linear_permit_and_rejects_stale_replay_and_dry_run_execution() {
         permit
             .consume_for_execution_checked(
                 1,
-                u32::from(RING0_BUS_OP_TOOLS_CALL),
+                u32::from(BUS_OP_TOOLS_CALL),
                 &args,
                 &target,
                 2,
@@ -566,7 +565,7 @@ fn gate_mints_linear_permit_and_rejects_stale_replay_and_dry_run_execution() {
     assert_eq!(
         plan.consume_for_execution_checked(
             1,
-            u32::from(RING0_BUS_OP_TOOLS_CALL),
+            u32::from(BUS_OP_TOOLS_CALL),
             &args,
             &target,
             1,
@@ -584,7 +583,7 @@ fn gate_mints_linear_permit_and_rejects_stale_replay_and_dry_run_execution() {
             10,
             42,
             1,
-            u32::from(RING0_BUS_OP_TOOLS_CALL),
+            u32::from(BUS_OP_TOOLS_CALL),
             [7u8; 32],
             args,
             uri_hash,
@@ -592,7 +591,7 @@ fn gate_mints_linear_permit_and_rejects_stale_replay_and_dry_run_execution() {
         )
         .unwrap_or_else(|e| fail(e));
     let t2_unapproved = GateRequest {
-        required_tier: RING0_TIER_T2_ELEVATED,
+        required_tier: SVC_TIER_T2_ELEVATED,
         ..base_req
     };
     assert_eq!(
@@ -607,7 +606,7 @@ fn gate_mints_linear_permit_and_rejects_stale_replay_and_dry_run_execution() {
         .approval_respond_payload(approver, &approve_payload)
         .unwrap_or_else(|e| fail(e));
     let t2_approved = GateRequest {
-        required_tier: RING0_TIER_T2_ELEVATED,
+        required_tier: SVC_TIER_T2_ELEVATED,
         approval_id: Some(approval_id),
         ..base_req
     };
@@ -620,7 +619,7 @@ fn gate_mints_linear_permit_and_rejects_stale_replay_and_dry_run_execution() {
         state.evaluate_gate(&t2_approved).err(),
         Some(KernelErrorCode::ApprovalRequired)
     );
-    let _ = RING0_TIER_MAX;
+    let _ = SVC_TIER_MAX;
 }
 
 fn build_mcp_frame(
@@ -639,8 +638,8 @@ fn build_mcp_frame(
     let mut payload = [0u8; 256];
     let payload_len = view.encode_into(&mut payload).unwrap_or_else(|e| fail(e));
     let mut header = BusFrameHeaderV2 {
-        magic: RING0_BUS_FRAME_MAGIC,
-        abi_version: RING0_ABI_VERSION,
+        magic: ABI_BUS_FRAME_MAGIC,
+        abi_version: ABI_VERSION,
         opcode,
         flags,
         schema_id: 0,
@@ -676,10 +675,10 @@ fn mcp_invoke_end_to_end_audits_and_rejects_tamper_and_cancel() {
     let manifests: &'static [OperationManifestV2] = MANIFESTS
         .get_or_init(|| {
             [manifest(
-                RING0_BUS_OP_TOOLS_CALL,
+                BUS_OP_TOOLS_CALL,
                 1,
-                RING0_TIER_T0_READ_ONLY,
-                RING0_MANIFEST_READ_ONLY | RING0_MANIFEST_PUBLIC_DISCOVERY,
+                SVC_TIER_T0_READ_ONLY,
+                SVC_MANIFEST_READ_ONLY | SVC_MANIFEST_PUBLIC_DISCOVERY,
             )]
         })
         .as_slice();
@@ -687,8 +686,7 @@ fn mcp_invoke_end_to_end_audits_and_rejects_tamper_and_cancel() {
         KernelState::from_boot_info(&boot, desc, manifests, MockArch::default(), 777)
             .unwrap_or_else(|e| fail(e));
     // Unregistered session_badge MUST fail closed with PermissionDenied (no anonymous compat fallback).
-    let (mut frame, len) =
-        build_mcp_frame(RING0_BUS_OP_TOOLS_CALL, 0, 100).unwrap_or_else(|e| fail(e));
+    let (mut frame, len) = build_mcp_frame(BUS_OP_TOOLS_CALL, 0, 100).unwrap_or_else(|e| fail(e));
     let mut reply = [0u8; 256];
     assert_eq!(
         state.invoke(&frame[..len], &mut reply),
@@ -715,8 +713,7 @@ fn mcp_invoke_end_to_end_audits_and_rejects_tamper_and_cancel() {
 
     // Cancellation frame terminates with no side effects and is audited.
     let (cancel_frame, cancel_len) =
-        build_mcp_frame(RING0_BUS_OP_TOOLS_CALL, RING0_BUS_FLAG_CANCEL, 101)
-            .unwrap_or_else(|e| fail(e));
+        build_mcp_frame(BUS_OP_TOOLS_CALL, BUS_FLAG_CANCEL, 101).unwrap_or_else(|e| fail(e));
     assert_eq!(
         state.invoke(&cancel_frame[..cancel_len], &mut reply),
         Err(KernelErrorCode::InvalidRequest)
@@ -730,8 +727,8 @@ fn mcp_invoke_end_to_end_audits_and_rejects_tamper_and_cancel() {
         Err(KernelErrorCode::UnknownOpcode)
     );
     let _ = (
-        RING0_MANIFEST_REQUIRES_ELICITATION,
-        manifest(0x30, 1, 0, RING0_MANIFEST_READ_ONLY),
+        SVC_MANIFEST_REQUIRES_ELICITATION,
+        manifest(0x30, 1, 0, SVC_MANIFEST_READ_ONLY),
     );
 }
 
@@ -822,12 +819,11 @@ fn approval_reclamation_cycles_2_slot_queue_and_verifies_184b_payload() {
     use os_abi::bus_payload::{ElicitationRespondPayloadV2, encode_args_tlv_v2};
     use os_abi::bus_reply::CapTransferDescV2;
     use os_abi::constants::{
-        RING0_APPROVAL_DECISION_APPROVE, RING0_BUS_FLAG_APPROVAL_CHANNEL, RING0_CAP_FLAG_LIVE,
-        RING0_CAP_RIGHT_CONFIGURE, RING0_CAP_RIGHT_DELETE, RING0_CAP_RIGHT_READ,
-        RING0_CAP_RIGHT_WRITE, RING0_DOMAIN_VFS, RING0_MANIFEST_ALLOW_SUBPROCESSES,
-        RING0_MANIFEST_DESTRUCTIVE, RING0_MANIFEST_REQUIRES_ELICITATION, RING0_OBJ_DEVICE,
-        RING0_OP_MODE_PREVIEW, RING0_OP_VFS_DELETE, RING0_TLV_TAG_APPROVAL_ID,
-        RING0_TLV_TAG_OP_MODE, RING0_TLV_TAG_TOOL_ID,
+        ABI_TLV_TAG_APPROVAL_ID, ABI_TLV_TAG_OP_MODE, ABI_TLV_TAG_TOOL_ID,
+        BUS_FLAG_APPROVAL_CHANNEL, DOMAIN_VFS, KERN_CAP_FLAG_LIVE, KERN_CAP_RIGHT_CONFIGURE,
+        KERN_CAP_RIGHT_DELETE, KERN_CAP_RIGHT_READ, KERN_CAP_RIGHT_WRITE, KERN_OBJ_DEVICE,
+        OP_VFS_DELETE, SVC_APPROVAL_DECISION_APPROVE, SVC_MANIFEST_ALLOW_SUBPROCESSES,
+        SVC_MANIFEST_DESTRUCTIVE, SVC_MANIFEST_REQUIRES_ELICITATION, SVC_OP_MODE_PREVIEW,
     };
     use os_abi::native_bus::approval_action_sha256;
     use os_tcb::cspace::{CapEntry, NO_CAP};
@@ -837,9 +833,9 @@ fn approval_reclamation_cycles_2_slot_queue_and_verifies_184b_payload() {
     // 1. Subprocess manifest flag & duplicate (domain, tool_id) rejected at boot.
     let sub_manifest = manifest(
         0x50,
-        RING0_DOMAIN_VFS,
-        RING0_TIER_T1_REVERSIBLE,
-        RING0_MANIFEST_ALLOW_SUBPROCESSES,
+        DOMAIN_VFS,
+        SVC_TIER_T1_REVERSIBLE,
+        SVC_MANIFEST_ALLOW_SUBPROCESSES,
     );
     assert_eq!(
         ManifestTable::new(&[sub_manifest]).err(),
@@ -847,9 +843,9 @@ fn approval_reclamation_cycles_2_slot_queue_and_verifies_184b_payload() {
     );
     let m1 = manifest(
         0x51,
-        RING0_DOMAIN_VFS,
-        RING0_TIER_T0_READ_ONLY,
-        RING0_MANIFEST_READ_ONLY,
+        DOMAIN_VFS,
+        SVC_TIER_T0_READ_ONLY,
+        SVC_MANIFEST_READ_ONLY,
     );
     assert_eq!(
         ManifestTable::new(&[m1, m1]).err(),
@@ -868,8 +864,8 @@ fn approval_reclamation_cycles_2_slot_queue_and_verifies_184b_payload() {
                 now,
                 20,
                 42,
-                RING0_DOMAIN_VFS,
-                RING0_OP_VFS_DELETE,
+                DOMAIN_VFS,
+                OP_VFS_DELETE,
                 [1; 32],
                 [cycle as u8; 32],
                 [2; 32],
@@ -891,11 +887,11 @@ fn approval_reclamation_cycles_2_slot_queue_and_verifies_184b_payload() {
     let boot = boot_info().unwrap_or_else(|e| fail(e));
     let desc = policy_desc().unwrap_or_else(|e| fail(e));
     let mut t2_manifest = OperationManifestV2 {
-        tool_id: RING0_OP_VFS_DELETE,
-        domain_id: RING0_DOMAIN_VFS,
-        required_tier: RING0_TIER_T2_ELEVATED,
+        tool_id: OP_VFS_DELETE,
+        domain_id: DOMAIN_VFS,
+        required_tier: SVC_TIER_T2_ELEVATED,
         reserved0: 0,
-        manifest_flags: RING0_MANIFEST_DESTRUCTIVE | RING0_MANIFEST_REQUIRES_ELICITATION,
+        manifest_flags: SVC_MANIFEST_DESTRUCTIVE | SVC_MANIFEST_REQUIRES_ELICITATION,
         max_args_bytes: 512,
         max_cap_slots: 2,
         reserved1: [0; 3],
@@ -913,18 +909,18 @@ fn approval_reclamation_cycles_2_slot_queue_and_verifies_184b_payload() {
         KernelState::from_boot_info(&boot, desc, manifests, MockArch::default(), 777)
             .unwrap_or_else(|e| fail(e));
     let _caller_ep = register_caller_42(&mut state);
-    let rights = RING0_CAP_RIGHT_READ
-        | RING0_CAP_RIGHT_WRITE
-        | RING0_CAP_RIGHT_DELETE
-        | RING0_CAP_RIGHT_CONFIGURE;
+    let rights = KERN_CAP_RIGHT_READ
+        | KERN_CAP_RIGHT_WRITE
+        | KERN_CAP_RIGHT_DELETE
+        | KERN_CAP_RIGHT_CONFIGURE;
     let cap0 = state
         .install_root_cap(CapEntry {
             cap_id: NO_CAP,
             generation: 0,
-            kind: RING0_OBJ_DEVICE,
+            kind: KERN_OBJ_DEVICE,
             owner_domain_id: 1,
             rights,
-            flags: RING0_CAP_FLAG_LIVE,
+            flags: KERN_CAP_FLAG_LIVE,
             badge: 42,
             object_ref: 0x100,
             parent_cap_id: NO_CAP,
@@ -940,8 +936,8 @@ fn approval_reclamation_cycles_2_slot_queue_and_verifies_184b_payload() {
     let p_len = encode_args_tlv_v2(
         &[
             (1, b"x"),
-            (RING0_TLV_TAG_TOOL_ID, &RING0_OP_VFS_DELETE.to_le_bytes()),
-            (RING0_TLV_TAG_OP_MODE, &[RING0_OP_MODE_PREVIEW]),
+            (ABI_TLV_TAG_TOOL_ID, &OP_VFS_DELETE.to_le_bytes()),
+            (ABI_TLV_TAG_OP_MODE, &[SVC_OP_MODE_PREVIEW]),
         ],
         &mut preview_tlv,
     )
@@ -962,8 +958,8 @@ fn approval_reclamation_cycles_2_slot_queue_and_verifies_184b_payload() {
         dst_cspace_slot: 1,
         rights_mask: rights,
         badge: 42,
-        object_kind: RING0_OBJ_DEVICE,
-        flags: RING0_CAP_FLAG_LIVE,
+        object_kind: KERN_OBJ_DEVICE,
+        flags: KERN_CAP_FLAG_LIVE,
         transfer_crc32c: 0,
     };
     cap_desc0 = CapTransferDescV2::from_le_bytes(&cap_desc0.to_le_bytes());
@@ -971,12 +967,12 @@ fn approval_reclamation_cycles_2_slot_queue_and_verifies_184b_payload() {
     frame_preview[64..64 + pp_len].copy_from_slice(&p_payload[..pp_len]);
     frame_preview[64 + pp_len..].copy_from_slice(&cap_desc0.to_le_bytes());
     let mut hdr = BusFrameHeaderV2 {
-        magic: RING0_BUS_FRAME_MAGIC,
-        abi_version: RING0_ABI_VERSION,
-        opcode: RING0_BUS_OP_TOOLS_CALL,
+        magic: ABI_BUS_FRAME_MAGIC,
+        abi_version: ABI_VERSION,
+        opcode: BUS_OP_TOOLS_CALL,
         flags: 0,
         schema_id: 0,
-        domain_id: RING0_DOMAIN_VFS,
+        domain_id: DOMAIN_VFS,
         reserved0: 0,
         session_badge: 42,
         request_id: 200,
@@ -1018,8 +1014,8 @@ fn approval_reclamation_cycles_2_slot_queue_and_verifies_184b_payload() {
     let aid_preview_len = encode_args_tlv_v2(
         &[
             (1, b"x"),
-            (RING0_TLV_TAG_TOOL_ID, &RING0_OP_VFS_DELETE.to_le_bytes()),
-            (RING0_TLV_TAG_APPROVAL_ID, &1u64.to_le_bytes()),
+            (ABI_TLV_TAG_TOOL_ID, &OP_VFS_DELETE.to_le_bytes()),
+            (ABI_TLV_TAG_APPROVAL_ID, &1u64.to_le_bytes()),
         ],
         &mut exec_tlv,
     )
@@ -1030,8 +1026,8 @@ fn approval_reclamation_cycles_2_slot_queue_and_verifies_184b_payload() {
         .request_approval(
             20,
             42,
-            RING0_DOMAIN_VFS,
-            RING0_OP_VFS_DELETE,
+            DOMAIN_VFS,
+            OP_VFS_DELETE,
             [7; 32],
             exec_args_hash,
             uri_hash,
@@ -1048,9 +1044,9 @@ fn approval_reclamation_cycles_2_slot_queue_and_verifies_184b_payload() {
         approval_id: aid,
         policy_epoch: 1,
         session_badge: 42,
-        decision: RING0_APPROVAL_DECISION_APPROVE,
+        decision: SVC_APPROVAL_DECISION_APPROVE,
         reserved0: [0; 7],
-        bound_action_sha256: approval_action_sha256(RING0_DOMAIN_VFS, RING0_OP_VFS_DELETE),
+        bound_action_sha256: approval_action_sha256(DOMAIN_VFS, OP_VFS_DELETE),
         bound_uri_sha256: uri_hash,
         bound_args_sha256: exec_args_hash,
         bound_profile_sha256: state.policy().sha256(),
@@ -1066,12 +1062,12 @@ fn approval_reclamation_cycles_2_slot_queue_and_verifies_184b_payload() {
     bad_elicit.nonce[0] ^= 0xFF;
     let bad_eb = bad_elicit.to_le_bytes();
     let mut e_hdr = BusFrameHeaderV2 {
-        magic: RING0_BUS_FRAME_MAGIC,
-        abi_version: RING0_ABI_VERSION,
-        opcode: RING0_BUS_OP_ELICITATION_RESPOND,
-        flags: RING0_BUS_FLAG_APPROVAL_CHANNEL,
+        magic: ABI_BUS_FRAME_MAGIC,
+        abi_version: ABI_VERSION,
+        opcode: BUS_OP_ELICITATION_RESPOND,
+        flags: BUS_FLAG_APPROVAL_CHANNEL,
         schema_id: 0,
-        domain_id: RING0_DOMAIN_VFS,
+        domain_id: DOMAIN_VFS,
         reserved0: 0,
         session_badge: 777,
         request_id: 201,
@@ -1115,12 +1111,12 @@ fn approval_reclamation_cycles_2_slot_queue_and_verifies_184b_payload() {
     exec_frame[64..64 + ep_len].copy_from_slice(&exec_payload[..ep_len]);
     exec_frame[64 + ep_len..].copy_from_slice(&cap_desc0.to_le_bytes());
     let mut x_hdr = BusFrameHeaderV2 {
-        magic: RING0_BUS_FRAME_MAGIC,
-        abi_version: RING0_ABI_VERSION,
-        opcode: RING0_BUS_OP_TOOLS_CALL,
+        magic: ABI_BUS_FRAME_MAGIC,
+        abi_version: ABI_VERSION,
+        opcode: BUS_OP_TOOLS_CALL,
         flags: 0,
         schema_id: 0,
-        domain_id: RING0_DOMAIN_VFS,
+        domain_id: DOMAIN_VFS,
         reserved0: 0,
         session_badge: 42,
         request_id: 202,
@@ -1151,7 +1147,7 @@ fn approval_reclamation_cycles_2_slot_queue_and_verifies_184b_payload() {
     let b_len = encode_args_tlv_v2(
         &[
             (1, b"budget-swap"),
-            (RING0_TLV_TAG_TOOL_ID, &RING0_OP_VFS_DELETE.to_le_bytes()),
+            (ABI_TLV_TAG_TOOL_ID, &OP_VFS_DELETE.to_le_bytes()),
         ],
         &mut b_tlv,
     )
@@ -1161,8 +1157,8 @@ fn approval_reclamation_cycles_2_slot_queue_and_verifies_184b_payload() {
         .request_approval(
             30,
             42,
-            RING0_DOMAIN_VFS,
-            RING0_OP_VFS_DELETE,
+            DOMAIN_VFS,
+            OP_VFS_DELETE,
             [7; 32],
             b_hash,
             target.sha256(),
@@ -1176,8 +1172,8 @@ fn approval_reclamation_cycles_2_slot_queue_and_verifies_184b_payload() {
         state.approvals().verify_binding(
             b_aid,
             42,
-            RING0_DOMAIN_VFS,
-            u32::from(RING0_BUS_OP_TOOLS_CALL),
+            DOMAIN_VFS,
+            u32::from(BUS_OP_TOOLS_CALL),
             &b_hash,
             &target.sha256(),
             state.policy().epoch(),
@@ -1191,7 +1187,7 @@ fn approval_reclamation_cycles_2_slot_queue_and_verifies_184b_payload() {
 
 #[test]
 fn approval_record_redacts_terminal_nonce_and_gate_is_atomic_on_overflow() {
-    use os_abi::constants::{RING0_DOMAIN_VFS, RING0_OP_VFS_DELETE, RING0_OP_VFS_WRITE};
+    use os_abi::constants::{DOMAIN_VFS, OP_VFS_DELETE, OP_VFS_WRITE};
     let Ok(boot) = boot_info() else {
         fail_msg("boot info invalid");
     };
@@ -1211,8 +1207,8 @@ fn approval_record_redacts_terminal_nonce_and_gate_is_atomic_on_overflow() {
         .request_approval(
             30,
             42,
-            RING0_DOMAIN_VFS,
-            RING0_OP_VFS_DELETE,
+            DOMAIN_VFS,
+            OP_VFS_DELETE,
             [7; 32],
             [5; 32],
             target.sha256(),
@@ -1249,10 +1245,10 @@ fn approval_record_redacts_terminal_nonce_and_gate_is_atomic_on_overflow() {
     let mut max_pid = u64::MAX;
     let req = os_tcb::governance::GateRequest {
         session_badge: 42,
-        domain_id: RING0_DOMAIN_VFS,
-        manifest_id: RING0_OP_VFS_WRITE,
-        principal_kind: RING0_PRINCIPAL_AI_AGENT,
-        required_tier: RING0_TIER_T1_REVERSIBLE,
+        domain_id: DOMAIN_VFS,
+        manifest_id: OP_VFS_WRITE,
+        principal_kind: SVC_PRINCIPAL_AI_AGENT,
+        required_tier: SVC_TIER_T1_REVERSIBLE,
         destructive: false,
         requires_elicitation: false,
         target_uri: &target,

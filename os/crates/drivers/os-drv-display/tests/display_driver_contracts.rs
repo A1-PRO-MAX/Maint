@@ -3,14 +3,13 @@
 //! RAM shadow 8x16 glyph rendering, WC blit sink, and 6-stage `DriverDomainLoop` lifecycle.
 
 use os_abi::constants::{
-    RING0_COLOR_BG, RING0_COLOR_FG, RING0_FB_BASE_VA, RING0_FB_FLAG_PAT_WC_MAPPED,
-    RING0_PIXEL_FMT_BGRX8888,
+    KERN_FB_BASE_VA, KERN_FB_FLAG_PAT_WC_MAPPED, UI_COLOR_BG, UI_COLOR_FG, UI_PIXEL_FMT_BGRX8888,
 };
 use os_abi::display_abi::{DirtyRectV2, DisplaySurfaceGrantV2};
 use os_abi::driver_loop::{DriverControlCmd, DriverDomainLoop, DriverLoopState, DriverTickBudget};
 use os_abi::error::KernelErrorCode;
 use os_drv_display::{
-    DamageCoalescer, DisplayClassManager, DisplayDamageReq, DisplayLoopHost, ScanoutBlitPort,
+    DamageCoalescer, DisplayClassManager, DisplayDamageReq, DisplayDriverHost, ScanoutBlitPort,
     ShadowFramebuffer, default_display_match_rules,
 };
 
@@ -70,7 +69,7 @@ fn display_shadow_surface_dirty_coalescing_and_driver_loop_hold() -> Result<(), 
     );
 
     let mut fb = vec![0u32; 160 * 64];
-    let mut surface = ShadowFramebuffer::new(&mut fb, 160, 64, 160, RING0_PIXEL_FMT_BGRX8888)?;
+    let mut surface = ShadowFramebuffer::new(&mut fb, 160, 64, 160, UI_PIXEL_FMT_BGRX8888)?;
     surface.fill_rect(
         DirtyRectV2 {
             x: 0,
@@ -78,10 +77,10 @@ fn display_shadow_surface_dirty_coalescing_and_driver_loop_hold() -> Result<(), 
             width: 160,
             height: 64,
         },
-        RING0_COLOR_BG,
+        UI_COLOR_BG,
     );
     let sample_glyph = [0x3Cu8; 16];
-    surface.blit_mono_bitmap_8x16(8, 8, &sample_glyph, RING0_COLOR_FG, RING0_COLOR_BG);
+    surface.blit_mono_bitmap_8x16(8, 8, &sample_glyph, UI_COLOR_FG, UI_COLOR_BG);
     let mut sink = CountingBlitSink {
         rects_seen: 0,
         pixels_seen: 0,
@@ -92,7 +91,7 @@ fn display_shadow_surface_dirty_coalescing_and_driver_loop_hold() -> Result<(), 
     let grant = DisplaySurfaceGrantV2 {
         magic: 0,
         abi_version: 0,
-        pixel_format: RING0_PIXEL_FMT_BGRX8888,
+        pixel_format: UI_PIXEL_FMT_BGRX8888,
         owner_domain_id: 1101,
         surface_cap_slot: 3,
         surface_cap_gen: 1,
@@ -100,15 +99,15 @@ fn display_shadow_surface_dirty_coalescing_and_driver_loop_hold() -> Result<(), 
         width: 1024,
         height: 768,
         stride_pixels: 1024,
-        flags: RING0_FB_FLAG_PAT_WC_MAPPED,
+        flags: KERN_FB_FLAG_PAT_WC_MAPPED,
         reserved0: 0,
-        fb_virt_base: RING0_FB_BASE_VA,
+        fb_virt_base: KERN_FB_BASE_VA,
         fb_size_bytes: 1024 * 768 * 4,
         reserved1: 0,
         crc32c: 0,
     }
     .seal();
-    let mut host: DisplayLoopHost<16> = DisplayLoopHost::new(1024, 768);
+    let mut host: DisplayDriverHost<16> = DisplayDriverHost::new(1024, 768);
     assert!(host.attach_surface_grant(grant).is_ok());
     let mut dloop = DriverDomainLoop::new(1101, 1, DriverTickBudget::default());
     assert!(dloop.arm_and_start().is_ok());

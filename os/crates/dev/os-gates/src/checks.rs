@@ -27,6 +27,7 @@ pub fn run_all_gates(os_root: &Path) -> Vec<GateViolation> {
     check_os_baseline_invariants(os_root, &mut out);
     crate::driver_hygiene::check_driver_tier_and_hygiene(os_root, &crates, &mut out);
     crate::user_idl_gates::check_user_alloc_idl_and_arch_literals(os_root, &crates, &mut out);
+    crate::security_gates::check_jargon_secrets_and_color_isolation(os_root, &crates, &mut out);
     crate::arch_kani::check_arch_submodule_unsafe_budgets(os_root, &mut out);
     crate::arch_kani::check_kani_unwind_and_shards(os_root, &mut out);
     out
@@ -111,20 +112,20 @@ fn check_os_baseline_invariants(os_root: &Path, out: &mut Vec<GateViolation>) {
             message: format!("Expected baseline schemaVersion >= 2, found {schema_ver}."),
         });
     }
-    if metric_count < 84 {
+    if metric_count < 97 {
         out.push(GateViolation {
             code: "OS_BASELINE_CONTRACT",
             file: "benches/baseline.json".to_owned(),
             line: 1,
-            message: format!("Expected >= 84 baseline metrics, found {metric_count}."),
+            message: format!("Expected >= 97 baseline metrics, found {metric_count}."),
         });
     }
-    if footprint_count < 28 {
+    if footprint_count < 34 {
         out.push(GateViolation {
             code: "OS_BASELINE_CONTRACT",
             file: "benches/baseline.json".to_owned(),
             line: 1,
-            message: format!("Expected >= 28 struct footprints, found {footprint_count}."),
+            message: format!("Expected >= 34 struct footprints, found {footprint_count}."),
         });
     }
 }
@@ -196,24 +197,22 @@ fn is_allowed_dep_in_dag(tier: &str, pkg: &str, dep: &str) -> bool {
             "os-svc-governance" => dep == "os-abi" || is_allowed_host_core_crate(dep),
             "os-svc-storage" => matches!(dep, "os-abi" | "maint-data-core" | "maint-primitives"),
             "os-svc-devmgr" => matches!(dep, "os-abi" | "os-svc-bus"),
+            "os-sysd-bin" => matches!(
+                dep,
+                "os-abi"
+                    | "os-svc-bus"
+                    | "os-svc-compositor"
+                    | "os-svc-governance"
+                    | "os-svc-storage"
+                    | "os-user-rt"
+            ),
             _ => dep == "os-abi",
         },
         "ring2" => match pkg {
             "os-wire-proto" | "os-user-procmgr" => dep == "os-abi",
             "os-mcp-bridge" => matches!(dep, "os-abi" | "os-wire-proto"),
-            "os-console" => matches!(
-                dep,
-                "os-abi" | "os-svc-bus" | "os-svc-compositor" | "os-user-procmgr"
-            ),
-            "os-console-bin" => matches!(
-                dep,
-                "os-abi"
-                    | "os-svc-bus"
-                    | "os-svc-compositor"
-                    | "os-console"
-                    | "os-user-rt"
-                    | "os-user-procmgr"
-            ),
+            "os-console" => matches!(dep, "os-abi" | "os-user-procmgr"),
+            "os-console-bin" => matches!(dep, "os-abi" | "os-console" | "os-user-rt"),
             _ => matches!(dep, "os-abi" | "os-svc-bus" | "os-svc-compositor"),
         },
         "dev" => true,
@@ -315,7 +314,7 @@ fn check_crate_sources(
     let governed_size = tier != "dev";
     let zero_alloc_ring0 = matches!(pkg, "os-abi" | "os-tcb" | "os-svc-bus") || tier == "drivers";
     let arch_neutral_crate =
-        matches!(tier, "kernel" | "ring1" | "drivers") || pkg == "os-rescue-core";
+        matches!(tier, "kernel" | "ring1" | "drivers") || pkg == "os-svc-rescue";
     let no_float_ring0 = matches!(pkg, "os-abi" | "os-tcb" | "os-svc-bus") || tier == "drivers";
     let no_protocol_leak = matches!(tier, "kernel" | "arch" | "boot" | "ring1" | "drivers");
 

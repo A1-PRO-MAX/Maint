@@ -7,7 +7,7 @@
 use crate::codec::{
     crc32c_abi, crc32c_const, is_all_zero, read_u16_le, read_u32_le, read_u64_le, write_bytes,
 };
-use crate::constants::{RING0_ABI_VERSION, RING0_DRIVER_GRANT_MAGIC, RING0_MAX_DMA_XFER_BYTES};
+use crate::constants::{ABI_DRIVER_GRANT_MAGIC, ABI_VERSION, KERN_MAX_DMA_XFER_BYTES};
 use crate::error::KernelErrorCode;
 
 const PAGE_BYTES: u64 = 4096;
@@ -79,8 +79,8 @@ impl DriverGrantBundleV2 {
     /// Seal `bundle_crc32c` at compile time for static `.rodata` hardware grant tables.
     #[must_use]
     pub const fn new_sealed(mut self) -> Self {
-        self.magic = RING0_DRIVER_GRANT_MAGIC;
-        self.abi_version = RING0_ABI_VERSION;
+        self.magic = ABI_DRIVER_GRANT_MAGIC;
+        self.abi_version = ABI_VERSION;
         self.reserved0 = [0; 3];
         self.reserved1 = 0;
         let body = self.to_le_bytes_unsealed();
@@ -131,10 +131,10 @@ impl DriverGrantBundleV2 {
 
     /// Strict fail-closed validation of all hardware boundaries, capability slots, and CRC32C.
     pub fn validate(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_DRIVER_GRANT_MAGIC {
+        if self.magic != ABI_DRIVER_GRANT_MAGIC {
             return Err(KernelErrorCode::InvalidMagic);
         }
-        if self.abi_version != RING0_ABI_VERSION {
+        if self.abi_version != ABI_VERSION {
             return Err(KernelErrorCode::UnsupportedVersion);
         }
         if !is_all_zero(&self.reserved0) || self.reserved1 != 0 {
@@ -161,7 +161,7 @@ impl DriverGrantBundleV2 {
         }
         if self.iommu_domain_id == 0
             || self.dma_budget_bytes == 0
-            || self.dma_budget_bytes > RING0_MAX_DMA_XFER_BYTES
+            || self.dma_budget_bytes > KERN_MAX_DMA_XFER_BYTES
         {
             return Err(KernelErrorCode::InvalidField);
         }

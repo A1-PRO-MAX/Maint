@@ -3,9 +3,8 @@
 
 use os_abi::bitset_pool::GenHandle;
 use os_abi::constants::{
-    PCI_SPEC_CLASS_DISPLAY, PCI_SPEC_CLASS_PROCESSING_ACCEL, RING0_BUS_KIND_PCIE_ECAM,
-    RING0_DOMAIN_ACCEL, RING0_DRIVER_CLASS_ACCEL, RING0_MATCH_BUS, RING0_MATCH_CLASS,
-    RING0_MATCH_REQUIRE_ACS, RING0_MAX_PASID,
+    ABI_MAX_PASID, BUS_KIND_PCIE_ECAM, DOMAIN_ACCEL, DRV_CLASS_ACCEL, PCI_SPEC_CLASS_DISPLAY,
+    PCI_SPEC_CLASS_PROCESSING_ACCEL, SVC_MATCH_BUS, SVC_MATCH_CLASS, SVC_MATCH_REQUIRE_ACS,
 };
 use os_abi::device_abi::{
     DeviceDescV2, DriverBindPlanV2, DriverClassId, DriverClassManagerPort, DriverMatchRuleV2,
@@ -21,9 +20,9 @@ pub fn default_accel_match_rules(image_hash_prefix: u64) -> [DriverMatchRuleV2; 
     [
         DriverMatchRuleV2 {
             rule_id: 2001,
-            class_id: RING0_DRIVER_CLASS_ACCEL,
-            bus_kind: RING0_BUS_KIND_PCIE_ECAM,
-            match_mask: RING0_MATCH_BUS | RING0_MATCH_CLASS | RING0_MATCH_REQUIRE_ACS,
+            class_id: DRV_CLASS_ACCEL,
+            bus_kind: BUS_KIND_PCIE_ECAM,
+            match_mask: SVC_MATCH_BUS | SVC_MATCH_CLASS | SVC_MATCH_REQUIRE_ACS,
             class_code: PCI_SPEC_CLASS_PROCESSING_ACCEL,
             driver_image_hash_prefix: image_hash_prefix,
             priority: 120,
@@ -34,9 +33,9 @@ pub fn default_accel_match_rules(image_hash_prefix: u64) -> [DriverMatchRuleV2; 
         .seal(),
         DriverMatchRuleV2 {
             rule_id: 2002,
-            class_id: RING0_DRIVER_CLASS_ACCEL,
-            bus_kind: RING0_BUS_KIND_PCIE_ECAM,
-            match_mask: RING0_MATCH_BUS | RING0_MATCH_CLASS | RING0_MATCH_REQUIRE_ACS,
+            class_id: DRV_CLASS_ACCEL,
+            bus_kind: BUS_KIND_PCIE_ECAM,
+            match_mask: SVC_MATCH_BUS | SVC_MATCH_CLASS | SVC_MATCH_REQUIRE_ACS,
             class_code: PCI_SPEC_CLASS_DISPLAY,
             driver_image_hash_prefix: image_hash_prefix,
             priority: 110,
@@ -99,7 +98,7 @@ impl<const MAX_DEVS: usize> DriverClassManagerPort for AccelClassManager<MAX_DEV
         rule: &DriverMatchRuleV2,
     ) -> Result<DriverBindPlanV2, KernelErrorCode> {
         let dma_bytes = u64::from(rule.max_dma_budget_mb.max(16)).saturating_mul(1024 * 1024);
-        let pasid = if self.next_pasid == 0 || self.next_pasid > RING0_MAX_PASID {
+        let pasid = if self.next_pasid == 0 || self.next_pasid > ABI_MAX_PASID {
             1
         } else {
             self.next_pasid
@@ -110,7 +109,7 @@ impl<const MAX_DEVS: usize> DriverClassManagerPort for AccelClassManager<MAX_DEV
             class_id: DriverClassId::ACCEL.0,
             placement_class: TaskPlacementClass::ThroughputCompute as u8,
             requested_pasid_flag: 1,
-            domain_id: u32::from(RING0_DOMAIN_ACCEL)
+            domain_id: u32::from(DOMAIN_ACCEL)
                 .saturating_mul(100)
                 .saturating_add(dev.device_uid & 0x3F),
             service_id: rule
@@ -133,16 +132,12 @@ impl<const MAX_DEVS: usize> DriverClassManagerPort for AccelClassManager<MAX_DEV
         proc_handle: GenHandle,
         channel: ServiceChannelDescV2,
     ) -> Result<(), KernelErrorCode> {
-        let pasid = if self.next_pasid == 0 || self.next_pasid > RING0_MAX_PASID {
+        let pasid = if self.next_pasid == 0 || self.next_pasid > ABI_MAX_PASID {
             1
         } else {
             self.next_pasid
         };
-        self.next_pasid = if pasid >= RING0_MAX_PASID {
-            1
-        } else {
-            pasid + 1
-        };
+        self.next_pasid = if pasid >= ABI_MAX_PASID { 1 } else { pasid + 1 };
         let _ = self.bound.bind(device_uid, proc_handle, channel, pasid)?;
         Ok(())
     }

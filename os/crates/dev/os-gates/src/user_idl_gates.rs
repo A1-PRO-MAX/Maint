@@ -62,7 +62,8 @@ fn check_user_alloc_isolation(
             if let Ok(raw) = fs::read_to_string(&cargo_p) {
                 let rel = rel_path(os_root, &cargo_p);
                 for (line, dep, _) in parse_normal_deps(&raw) {
-                    if dep == "os-alloc" || dep == "os-user-rt" {
+                    let allowed_sysd_rt = pkg == "os-sysd-bin" && dep == "os-user-rt";
+                    if (dep == "os-alloc" || dep == "os-user-rt") && !allowed_sysd_rt {
                         out.push(GateViolation {
                             code: "OS_USER_ALLOC_ISOLATION",
                             file: rel.clone(),
@@ -319,13 +320,13 @@ fn check_no_hardcoded_runtime_expectations(os_root: &Path, out: &mut Vec<GateVio
                     continue;
                 }
                 let code = t.split("//").next().unwrap_or("");
-                if code.contains("boot_info_phys + ") && !code.contains("RING0_BOOT_INFO_") {
+                if code.contains("boot_info_phys + ") && !code.contains("KERN_BOOT_INFO_") {
                     out.push(GateViolation {
                         code: "OS_NO_HARDCODED_RUNTIME_EXPECTATIONS",
                         file: rel.clone(),
                         line: idx + 1,
                         message:
-                            "Raw `boot_info_phys + <literal>` offset forbidden in `os-boot-uefi`; use `RING0_BOOT_INFO_*_OFF` SSOT constants."
+                            "Raw `boot_info_phys + <literal>` offset forbidden in `os-boot-uefi`; use `KERN_BOOT_INFO_*_OFF` SSOT constants."
                                 .to_owned(),
                     });
                 }
@@ -415,7 +416,7 @@ fn check_no_cross_layer_duplication(
                         code: "OS_NO_CROSS_LAYER_DUPLICATION",
                         file: rel.clone(),
                         line: idx + 1,
-                        message: "Local `const SYSCALL_*` forbidden in `os-user-rt`; import `os_abi::syscall_abi::RING0_SYS_*`.".to_owned(),
+                        message: "Local `const SYSCALL_*` forbidden in `os-user-rt`; import `os_abi::syscall_abi::KERN_SYS_*`.".to_owned(),
                     });
                 }
                 if pkg == "os-kernel" && code.contains("fn ps2_set1_ascii(") {
@@ -426,12 +427,14 @@ fn check_no_cross_layer_duplication(
                         message: "Duplicate `ps2_set1_ascii` forbidden in `os-kernel`; use `os_abi::input_abi::ps2_set1_to_ascii`.".to_owned(),
                     });
                 }
-                if pkg == "os-svc-procmgr" && code.contains("ServiceSupervisor") {
+                if (pkg == "os-svc-procmgr" || pkg == "os-svc-bus")
+                    && code.contains("ServiceSupervisor")
+                {
                     out.push(GateViolation {
                         code: "OS_NO_CROSS_LAYER_DUPLICATION",
                         file: rel.clone(),
                         line: idx + 1,
-                        message: "Redundant `ServiceSupervisor` forbidden inside `os-svc-procmgr`."
+                        message: "Retired redundant `ServiceSupervisor` forbidden; use `os-svc-procmgr::SystemProcManager`."
                             .to_owned(),
                     });
                 }

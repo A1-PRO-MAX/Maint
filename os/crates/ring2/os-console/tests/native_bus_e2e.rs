@@ -12,14 +12,13 @@ use os_abi::bus_frame::OperationManifestV2;
 use os_abi::bus_payload::{ElicitationRespondPayloadV2, encode_args_tlv_v2};
 use os_abi::codec::crc32c_abi;
 use os_abi::constants::{
-    RING0_ABI_VERSION, RING0_APPROVAL_DECISION_APPROVE, RING0_ARCH_X86_64,
-    RING0_BOOT_FLAG_STRICT_ABI, RING0_BOOT_FLAG_ZERO_PTY, RING0_BOOT_MAGIC, RING0_CAP_FLAG_LIVE,
-    RING0_CAP_RIGHT_CONFIGURE, RING0_CAP_RIGHT_DELETE, RING0_CAP_RIGHT_READ, RING0_CAP_RIGHT_WRITE,
-    RING0_DOMAIN_STORAGE, RING0_MANIFEST_DESTRUCTIVE, RING0_MANIFEST_READ_ONLY,
-    RING0_MANIFEST_REQUIRES_ELICITATION, RING0_NATIVE_INLINE_PAYLOAD_MAX, RING0_OBJ_DEVICE,
-    RING0_OP_STORAGE_LIST, RING0_OP_STORAGE_WRITE_NEW_VERSION, RING0_PAGE_SHIFT_4K,
-    RING0_PRINCIPAL_AI_AGENT, RING0_PRINCIPAL_DAEMON_USER, RING0_PRINCIPAL_HUMAN_CLI,
-    RING0_TIER_MAX, RING0_TIER_T0_READ_ONLY, RING0_TIER_T2_ELEVATED,
+    ABI_BOOT_MAGIC, ABI_NATIVE_INLINE_PAYLOAD_MAX, ABI_PAGE_SHIFT_4K, ABI_VERSION, DOMAIN_STORAGE,
+    KERN_ARCH_X86_64, KERN_BOOT_FLAG_STRICT_ABI, KERN_BOOT_FLAG_ZERO_PTY, KERN_CAP_FLAG_LIVE,
+    KERN_CAP_RIGHT_CONFIGURE, KERN_CAP_RIGHT_DELETE, KERN_CAP_RIGHT_READ, KERN_CAP_RIGHT_WRITE,
+    KERN_OBJ_DEVICE, OP_STORAGE_LIST, OP_STORAGE_WRITE_NEW_VERSION, SVC_APPROVAL_DECISION_APPROVE,
+    SVC_MANIFEST_DESTRUCTIVE, SVC_MANIFEST_READ_ONLY, SVC_MANIFEST_REQUIRES_ELICITATION,
+    SVC_PRINCIPAL_AI_AGENT, SVC_PRINCIPAL_DAEMON_USER, SVC_PRINCIPAL_HUMAN_CLI, SVC_TIER_MAX,
+    SVC_TIER_T0_READ_ONLY, SVC_TIER_T2_ELEVATED,
 };
 use os_abi::error::KernelErrorCode;
 use os_abi::native_bus::approval_action_sha256;
@@ -30,9 +29,9 @@ use os_abi::native_bus::{
 use os_abi::policy::{PrincipalCeilingV2, StaticNamespaceBindingV2, StaticUriPrefixV2};
 use os_abi::policy_desc::StaticPolicyDescV2;
 use os_abi::uri::CanonicalUriV2;
-use os_console::approval_proxy::{ApprovalPromptSpec, ApprovalPromptView, ApprovalProxyQueue};
 use os_console::user_iface::{HandleBinding, Ring2Session};
 use os_svc_bus::catalog::{CatalogRouteState, ServiceCatalog};
+use os_svc_compositor::{ApprovalPromptSpec, ApprovalPromptView, ApprovalProxyQueue};
 use os_tcb::KernelState;
 use os_tcb::cspace::{CapEntry, NO_CAP};
 use os_tcb::dispatch_native::args_sha256;
@@ -171,7 +170,7 @@ fn make_op_spec(
         required_tier: tier,
         manifest_flags: flags,
         required_cap_rights: rights,
-        required_cap_kind: RING0_OBJ_DEVICE,
+        required_cap_kind: KERN_OBJ_DEVICE,
         supports_preview: true,
         idempotent: true,
         max_args_bytes: 512,
@@ -197,16 +196,16 @@ fn build_kernel() -> KernelState<TestArch, 32, 32, 8> {
     desc.allowed_mutation_prefixes[0] = prefix("kern.storage://pool");
     desc.ceiling_count = 3;
     for (idx, kind) in [
-        RING0_PRINCIPAL_AI_AGENT,
-        RING0_PRINCIPAL_HUMAN_CLI,
-        RING0_PRINCIPAL_DAEMON_USER,
+        SVC_PRINCIPAL_AI_AGENT,
+        SVC_PRINCIPAL_HUMAN_CLI,
+        SVC_PRINCIPAL_DAEMON_USER,
     ]
     .into_iter()
     .enumerate()
     {
         desc.ceilings[idx] = PrincipalCeilingV2 {
             kind,
-            max_tier: RING0_TIER_MAX,
+            max_tier: SVC_TIER_MAX,
             require_elicitation_for_t2: 1,
             allow_subprocesses: 0,
             max_targets: 16,
@@ -226,10 +225,10 @@ fn build_kernel() -> KernelState<TestArch, 32, 32, 8> {
         reserved: 0,
     };
     let mut boot = KernelBootInfoV2 {
-        magic: RING0_BOOT_MAGIC,
-        abi_version: RING0_ABI_VERSION,
-        arch_id: RING0_ARCH_X86_64,
-        page_shift: RING0_PAGE_SHIFT_4K,
+        magic: ABI_BOOT_MAGIC,
+        abi_version: ABI_VERSION,
+        arch_id: KERN_ARCH_X86_64,
+        page_shift: ABI_PAGE_SHIFT_4K,
         hw_caps_flags: 0,
         reserved0: 0,
         mem_map_entries: 1,
@@ -239,7 +238,7 @@ fn build_kernel() -> KernelState<TestArch, 32, 32, 8> {
         hhdm_offset: 0xFFFF_8000_0000_0000,
         acpi_or_dtb_phys: 0x4000,
         boot_epoch_secs: 1_000,
-        boot_flags: RING0_BOOT_FLAG_ZERO_PTY | RING0_BOOT_FLAG_STRICT_ABI,
+        boot_flags: KERN_BOOT_FLAG_ZERO_PTY | KERN_BOOT_FLAG_STRICT_ABI,
         firmware_attest_phys: 0x5000,
         hw_topology_phys: 0x6000,
         root_cnode_slot_count: 16,
@@ -267,16 +266,16 @@ fn build_kernel() -> KernelState<TestArch, 32, 32, 8> {
         .get_or_init(|| {
             [
                 make_manifest(
-                    RING0_DOMAIN_STORAGE,
-                    RING0_OP_STORAGE_LIST,
-                    RING0_TIER_T0_READ_ONLY,
-                    RING0_MANIFEST_READ_ONLY,
+                    DOMAIN_STORAGE,
+                    OP_STORAGE_LIST,
+                    SVC_TIER_T0_READ_ONLY,
+                    SVC_MANIFEST_READ_ONLY,
                 ),
                 make_manifest(
-                    RING0_DOMAIN_STORAGE,
-                    RING0_OP_STORAGE_WRITE_NEW_VERSION,
-                    RING0_TIER_T2_ELEVATED,
-                    RING0_MANIFEST_DESTRUCTIVE | RING0_MANIFEST_REQUIRES_ELICITATION,
+                    DOMAIN_STORAGE,
+                    OP_STORAGE_WRITE_NEW_VERSION,
+                    SVC_TIER_T2_ELEVATED,
+                    SVC_MANIFEST_DESTRUCTIVE | SVC_MANIFEST_REQUIRES_ELICITATION,
                 ),
             ]
         })
@@ -294,29 +293,29 @@ fn build_kernel() -> KernelState<TestArch, 32, 32, 8> {
 fn trace1_native_ring0_ring1_ring2_closed_loop_with_reply_drop_recovery() {
     let mut kernel = build_kernel();
     let mut catalog: ServiceCatalog<4> = ServiceCatalog::new();
-    let full_rights = RING0_CAP_RIGHT_READ
-        | RING0_CAP_RIGHT_WRITE
-        | RING0_CAP_RIGHT_DELETE
-        | RING0_CAP_RIGHT_CONFIGURE;
+    let full_rights = KERN_CAP_RIGHT_READ
+        | KERN_CAP_RIGHT_WRITE
+        | KERN_CAP_RIGHT_DELETE
+        | KERN_CAP_RIGHT_CONFIGURE;
     let ops = [
         make_op_spec(
-            RING0_DOMAIN_STORAGE,
-            RING0_OP_STORAGE_LIST,
-            RING0_TIER_T0_READ_ONLY,
-            RING0_MANIFEST_READ_ONLY,
-            RING0_CAP_RIGHT_READ,
+            DOMAIN_STORAGE,
+            OP_STORAGE_LIST,
+            SVC_TIER_T0_READ_ONLY,
+            SVC_MANIFEST_READ_ONLY,
+            KERN_CAP_RIGHT_READ,
             "storage.object.list",
         ),
         make_op_spec(
-            RING0_DOMAIN_STORAGE,
-            RING0_OP_STORAGE_WRITE_NEW_VERSION,
-            RING0_TIER_T2_ELEVATED,
-            RING0_MANIFEST_DESTRUCTIVE | RING0_MANIFEST_REQUIRES_ELICITATION,
+            DOMAIN_STORAGE,
+            OP_STORAGE_WRITE_NEW_VERSION,
+            SVC_TIER_T2_ELEVATED,
+            SVC_MANIFEST_DESTRUCTIVE | SVC_MANIFEST_REQUIRES_ELICITATION,
             full_rights,
             "storage.object.write",
         ),
     ];
-    let svc_gen = match catalog.register_service(RING0_DOMAIN_STORAGE, 1, &ops) {
+    let svc_gen = match catalog.register_service(DOMAIN_STORAGE, 1, &ops) {
         Ok(g) => g,
         Err(e) => {
             eprintln!("register_service failed: {e:?}");
@@ -325,7 +324,7 @@ fn trace1_native_ring0_ring1_ring2_closed_loop_with_reply_drop_recovery() {
     };
     assert!(
         catalog
-            .set_state(RING0_DOMAIN_STORAGE, 1, CatalogRouteState::Ready)
+            .set_state(DOMAIN_STORAGE, 1, CatalogRouteState::Ready)
             .is_ok()
     );
 
@@ -354,24 +353,24 @@ fn trace1_native_ring0_ring1_ring2_closed_loop_with_reply_drop_recovery() {
     let mut page = [ops[0]; 4];
     let Ok((cnt_t0, _)) = catalog.discover(
         101,
-        RING0_TIER_T0_READ_ONLY,
-        RING0_CAP_RIGHT_READ,
+        SVC_TIER_T0_READ_ONLY,
+        KERN_CAP_RIGHT_READ,
         None,
         &mut page,
     ) else {
         std::process::exit(101);
     };
     assert_eq!(cnt_t0, 1);
-    assert_eq!(page[0].operation_id, RING0_OP_STORAGE_LIST);
+    assert_eq!(page[0].operation_id, OP_STORAGE_LIST);
 
     // Install root capability & open Ring 2 local handle.
     let Ok(cap) = kernel.install_root_cap(CapEntry {
         cap_id: NO_CAP,
         generation: 0,
-        kind: RING0_OBJ_DEVICE,
+        kind: KERN_OBJ_DEVICE,
         owner_domain_id: 1,
         rights: full_rights,
-        flags: RING0_CAP_FLAG_LIVE,
+        flags: KERN_CAP_FLAG_LIVE,
         badge: 101,
         object_ref: 0xAA,
         parent_cap_id: NO_CAP,
@@ -385,7 +384,7 @@ fn trace1_native_ring0_ring1_ring2_closed_loop_with_reply_drop_recovery() {
         std::process::exit(101);
     };
     let Ok(local_handle) = session.open_handle(HandleBinding {
-        domain_id: RING0_DOMAIN_STORAGE,
+        domain_id: DOMAIN_STORAGE,
         service_generation: svc_gen,
         object_id: ObjectId(42),
         version: ObjectVersion(17),
@@ -403,7 +402,7 @@ fn trace1_native_ring0_ring1_ring2_closed_loop_with_reply_drop_recovery() {
     assert!(session.resolve_handle(local_handle, svc_gen).is_ok());
 
     // Build typed NativeRequestV2 (no JSON, no MCP).
-    let mut args_tlv = [0u8; RING0_NATIVE_INLINE_PAYLOAD_MAX];
+    let mut args_tlv = [0u8; ABI_NATIVE_INLINE_PAYLOAD_MAX];
     let Ok(args_len) = encode_args_tlv_v2(&[(1, b"v18-content")], &mut args_tlv) else {
         std::process::exit(101);
     };
@@ -412,11 +411,11 @@ fn trace1_native_ring0_ring1_ring2_closed_loop_with_reply_drop_recovery() {
         slot: cap.cap_id,
         generation: cap.generation,
         rights_mask: full_rights,
-        object_kind: RING0_OBJ_DEVICE,
+        object_kind: KERN_OBJ_DEVICE,
     };
     let mut req = NativeRequestV2 {
-        domain_id: RING0_DOMAIN_STORAGE,
-        operation_id: RING0_OP_STORAGE_WRITE_NEW_VERSION,
+        domain_id: DOMAIN_STORAGE,
+        operation_id: OP_STORAGE_WRITE_NEW_VERSION,
         op_kind: NativeOpKind::Preview,
         request_id: 1,
         policy_epoch: 1,
@@ -458,8 +457,8 @@ fn trace1_native_ring0_ring1_ring2_closed_loop_with_reply_drop_recovery() {
     let Ok(aid) = kernel.request_approval(
         30,
         101,
-        RING0_DOMAIN_STORAGE,
-        RING0_OP_STORAGE_WRITE_NEW_VERSION,
+        DOMAIN_STORAGE,
+        OP_STORAGE_WRITE_NEW_VERSION,
         [9; 32],
         args_hash,
         uri_hash,
@@ -489,8 +488,8 @@ fn trace1_native_ring0_ring1_ring2_closed_loop_with_reply_drop_recovery() {
             approval_id: aid,
             policy_epoch: 1,
             session_badge: 101,
-            domain_id: RING0_DOMAIN_STORAGE,
-            operation_id: RING0_OP_STORAGE_WRITE_NEW_VERSION,
+            domain_id: DOMAIN_STORAGE,
+            operation_id: OP_STORAGE_WRITE_NEW_VERSION,
             bound_uri_sha256: uri_hash,
             bound_args_sha256: args_hash,
             bound_profile_sha256: kernel.policy().sha256(),
@@ -559,7 +558,7 @@ fn trace1_native_ring0_ring1_ring2_closed_loop_with_reply_drop_recovery() {
     };
     assert_eq!(replay.version_after, 18);
     assert_eq!(commit_count, 1);
-    let mut bad_args = [0u8; RING0_NATIVE_INLINE_PAYLOAD_MAX];
+    let mut bad_args = [0u8; ABI_NATIVE_INLINE_PAYLOAD_MAX];
     let Ok(bad_len) = encode_args_tlv_v2(&[(1, b"tampered")], &mut bad_args) else {
         std::process::exit(101);
     };
@@ -642,10 +641,10 @@ fn trace1_native_ring0_ring1_ring2_closed_loop_with_reply_drop_recovery() {
     let Ok(full_cap) = full_kernel.install_root_cap(CapEntry {
         cap_id: NO_CAP,
         generation: 0,
-        kind: RING0_OBJ_DEVICE,
+        kind: KERN_OBJ_DEVICE,
         owner_domain_id: 1,
-        rights: RING0_CAP_RIGHT_READ,
-        flags: RING0_CAP_FLAG_LIVE,
+        rights: KERN_CAP_RIGHT_READ,
+        flags: KERN_CAP_FLAG_LIVE,
         badge: 500,
         object_ref: 0xAA,
         parent_cap_id: NO_CAP,
@@ -659,11 +658,11 @@ fn trace1_native_ring0_ring1_ring2_closed_loop_with_reply_drop_recovery() {
     read_caps[0] = NativeCapRef {
         slot: full_cap.cap_id,
         generation: full_cap.generation,
-        rights_mask: RING0_CAP_RIGHT_READ,
-        object_kind: RING0_OBJ_DEVICE,
+        rights_mask: KERN_CAP_RIGHT_READ,
+        object_kind: KERN_OBJ_DEVICE,
     };
     let mut read_req = NativeRequestV2 {
-        operation_id: RING0_OP_STORAGE_LIST,
+        operation_id: OP_STORAGE_LIST,
         op_kind: NativeOpKind::Execute,
         approval_id: 0,
         expected_version: 0,
@@ -705,34 +704,34 @@ fn trace1_native_ring0_ring1_ring2_closed_loop_with_reply_drop_recovery() {
 fn trace2_post_approval_cap_revoke_and_service_restart_invalidation() {
     let mut kernel = build_kernel();
     let mut catalog: ServiceCatalog<4> = ServiceCatalog::new();
-    let full_rights = RING0_CAP_RIGHT_READ
-        | RING0_CAP_RIGHT_WRITE
-        | RING0_CAP_RIGHT_DELETE
-        | RING0_CAP_RIGHT_CONFIGURE;
+    let full_rights = KERN_CAP_RIGHT_READ
+        | KERN_CAP_RIGHT_WRITE
+        | KERN_CAP_RIGHT_DELETE
+        | KERN_CAP_RIGHT_CONFIGURE;
     let ops = [
         make_op_spec(
-            RING0_DOMAIN_STORAGE,
-            RING0_OP_STORAGE_LIST,
-            RING0_TIER_T0_READ_ONLY,
-            RING0_MANIFEST_READ_ONLY,
-            RING0_CAP_RIGHT_READ,
+            DOMAIN_STORAGE,
+            OP_STORAGE_LIST,
+            SVC_TIER_T0_READ_ONLY,
+            SVC_MANIFEST_READ_ONLY,
+            KERN_CAP_RIGHT_READ,
             "storage.object.list",
         ),
         make_op_spec(
-            RING0_DOMAIN_STORAGE,
-            RING0_OP_STORAGE_WRITE_NEW_VERSION,
-            RING0_TIER_T2_ELEVATED,
-            RING0_MANIFEST_DESTRUCTIVE | RING0_MANIFEST_REQUIRES_ELICITATION,
+            DOMAIN_STORAGE,
+            OP_STORAGE_WRITE_NEW_VERSION,
+            SVC_TIER_T2_ELEVATED,
+            SVC_MANIFEST_DESTRUCTIVE | SVC_MANIFEST_REQUIRES_ELICITATION,
             full_rights,
             "storage.object.write",
         ),
     ];
-    let Ok(svc_gen1) = catalog.register_service(RING0_DOMAIN_STORAGE, 1, &ops) else {
+    let Ok(svc_gen1) = catalog.register_service(DOMAIN_STORAGE, 1, &ops) else {
         std::process::exit(101);
     };
     assert!(
         catalog
-            .set_state(RING0_DOMAIN_STORAGE, 1, CatalogRouteState::Ready)
+            .set_state(DOMAIN_STORAGE, 1, CatalogRouteState::Ready)
             .is_ok()
     );
 
@@ -757,10 +756,10 @@ fn trace2_post_approval_cap_revoke_and_service_restart_invalidation() {
     let Ok(cap) = kernel.install_root_cap(CapEntry {
         cap_id: NO_CAP,
         generation: 0,
-        kind: RING0_OBJ_DEVICE,
+        kind: KERN_OBJ_DEVICE,
         owner_domain_id: 1,
         rights: full_rights,
-        flags: RING0_CAP_FLAG_LIVE,
+        flags: KERN_CAP_FLAG_LIVE,
         badge: 202,
         object_ref: 0xBB,
         parent_cap_id: NO_CAP,
@@ -774,7 +773,7 @@ fn trace2_post_approval_cap_revoke_and_service_restart_invalidation() {
         std::process::exit(101);
     };
     let Ok(h) = session.open_handle(HandleBinding {
-        domain_id: RING0_DOMAIN_STORAGE,
+        domain_id: DOMAIN_STORAGE,
         service_generation: svc_gen1,
         object_id: ObjectId(99),
         version: ObjectVersion(1),
@@ -791,26 +790,26 @@ fn trace2_post_approval_cap_revoke_and_service_restart_invalidation() {
     };
     // Paginate with 1-item page to grab an epoch-bound DiscoveryCursor.
     let mut one = [ops[0]; 1];
-    let Ok((_, Some(cursor))) = catalog.discover(202, RING0_TIER_MAX, full_rights, None, &mut one)
+    let Ok((_, Some(cursor))) = catalog.discover(202, SVC_TIER_MAX, full_rights, None, &mut one)
     else {
         std::process::exit(101);
     };
     // Cross-session cursor reuse fails closed!
     assert_eq!(
-        catalog.discover(999, RING0_TIER_MAX, full_rights, Some(cursor), &mut one),
+        catalog.discover(999, SVC_TIER_MAX, full_rights, Some(cursor), &mut one),
         Err(KernelErrorCode::OwnerMismatch)
     );
 
     // Approve operation, then REVOKE capability before execution!
-    let mut args_tlv = [0u8; RING0_NATIVE_INLINE_PAYLOAD_MAX];
+    let mut args_tlv = [0u8; ABI_NATIVE_INLINE_PAYLOAD_MAX];
     let Ok(args_len) = encode_args_tlv_v2(&[(1, b"del")], &mut args_tlv) else {
         std::process::exit(101);
     };
     let Ok(aid) = kernel.request_approval(
         30,
         202,
-        RING0_DOMAIN_STORAGE,
-        RING0_OP_STORAGE_WRITE_NEW_VERSION,
+        DOMAIN_STORAGE,
+        OP_STORAGE_WRITE_NEW_VERSION,
         [8; 32],
         args_sha256(&args_tlv[..args_len]),
         uri.sha256(),
@@ -831,7 +830,7 @@ fn trace2_post_approval_cap_revoke_and_service_restart_invalidation() {
         approval_id: aid,
         policy_epoch: rec.policy_epoch,
         session_badge: rec.session_badge,
-        decision: RING0_APPROVAL_DECISION_APPROVE,
+        decision: SVC_APPROVAL_DECISION_APPROVE,
         reserved0: [0; 7],
         bound_action_sha256: approval_action_sha256(rec.domain_id, rec.manifest_id),
         bound_uri_sha256: rec.uri_sha256,
@@ -863,11 +862,11 @@ fn trace2_post_approval_cap_revoke_and_service_restart_invalidation() {
         slot: cap.cap_id,
         generation: cap.generation,
         rights_mask: full_rights,
-        object_kind: RING0_OBJ_DEVICE,
+        object_kind: KERN_OBJ_DEVICE,
     };
     let req = NativeRequestV2 {
-        domain_id: RING0_DOMAIN_STORAGE,
-        operation_id: RING0_OP_STORAGE_WRITE_NEW_VERSION,
+        domain_id: DOMAIN_STORAGE,
+        operation_id: OP_STORAGE_WRITE_NEW_VERSION,
         op_kind: NativeOpKind::Execute,
         request_id: 10,
         policy_epoch: 1,
@@ -893,12 +892,12 @@ fn trace2_post_approval_cap_revoke_and_service_restart_invalidation() {
     assert!(!ran);
 
     // Service restart bumps generation + catalog_epoch -> stale cursor fails closed!
-    let Ok((svc_gen2, _)) = catalog.restart_service(RING0_DOMAIN_STORAGE, 1) else {
+    let Ok((svc_gen2, _)) = catalog.restart_service(DOMAIN_STORAGE, 1) else {
         std::process::exit(101);
     };
     assert!(svc_gen2 > svc_gen1);
     assert_eq!(
-        catalog.discover(202, RING0_TIER_MAX, full_rights, Some(cursor), &mut one),
+        catalog.discover(202, SVC_TIER_MAX, full_rights, Some(cursor), &mut one),
         Err(KernelErrorCode::StalePolicyEpoch)
     );
 }
@@ -906,17 +905,17 @@ fn trace2_post_approval_cap_revoke_and_service_restart_invalidation() {
 #[test]
 fn plan_d1_unmapped_principals_and_c1_mutating_idempotency_and_unknown_phase() {
     let mut kernel = build_kernel();
-    let full_rights = RING0_CAP_RIGHT_READ
-        | RING0_CAP_RIGHT_WRITE
-        | RING0_CAP_RIGHT_DELETE
-        | RING0_CAP_RIGHT_CONFIGURE;
+    let full_rights = KERN_CAP_RIGHT_READ
+        | KERN_CAP_RIGHT_WRITE
+        | KERN_CAP_RIGHT_DELETE
+        | KERN_CAP_RIGHT_CONFIGURE;
     let Ok(cap) = kernel.install_root_cap(CapEntry {
         cap_id: NO_CAP,
         generation: 0,
-        kind: RING0_OBJ_DEVICE,
+        kind: KERN_OBJ_DEVICE,
         owner_domain_id: 1,
         rights: full_rights,
-        flags: RING0_CAP_FLAG_LIVE,
+        flags: KERN_CAP_FLAG_LIVE,
         badge: 303,
         object_ref: 0xCC,
         parent_cap_id: NO_CAP,
@@ -934,9 +933,9 @@ fn plan_d1_unmapped_principals_and_c1_mutating_idempotency_and_unknown_phase() {
         slot: cap.cap_id,
         generation: cap.generation,
         rights_mask: full_rights,
-        object_kind: RING0_OBJ_DEVICE,
+        object_kind: KERN_OBJ_DEVICE,
     };
-    let mut args_tlv = [0u8; RING0_NATIVE_INLINE_PAYLOAD_MAX];
+    let mut args_tlv = [0u8; ABI_NATIVE_INLINE_PAYLOAD_MAX];
     let Ok(args_len) = encode_args_tlv_v2(&[(1, b"indet")], &mut args_tlv) else {
         std::process::exit(101);
     };
@@ -953,8 +952,8 @@ fn plan_d1_unmapped_principals_and_c1_mutating_idempotency_and_unknown_phase() {
         std::process::exit(101);
     };
     let read_req = NativeRequestV2 {
-        domain_id: RING0_DOMAIN_STORAGE,
-        operation_id: RING0_OP_STORAGE_LIST,
+        domain_id: DOMAIN_STORAGE,
+        operation_id: OP_STORAGE_LIST,
         op_kind: NativeOpKind::Read,
         request_id: 1,
         policy_epoch: 1,
@@ -985,8 +984,8 @@ fn plan_d1_unmapped_principals_and_c1_mutating_idempotency_and_unknown_phase() {
         std::process::exit(101);
     };
     let zero_key_mut = NativeRequestV2 {
-        domain_id: RING0_DOMAIN_STORAGE,
-        operation_id: RING0_OP_STORAGE_WRITE_NEW_VERSION,
+        domain_id: DOMAIN_STORAGE,
+        operation_id: OP_STORAGE_WRITE_NEW_VERSION,
         op_kind: NativeOpKind::Execute,
         request_id: 2,
         policy_epoch: 1,
@@ -1010,8 +1009,8 @@ fn plan_d1_unmapped_principals_and_c1_mutating_idempotency_and_unknown_phase() {
     let Ok(aid) = kernel.request_approval(
         30,
         304,
-        RING0_DOMAIN_STORAGE,
-        RING0_OP_STORAGE_WRITE_NEW_VERSION,
+        DOMAIN_STORAGE,
+        OP_STORAGE_WRITE_NEW_VERSION,
         [5; 32],
         args_sha256(&args_tlv[..args_len]),
         uri.sha256(),
@@ -1032,7 +1031,7 @@ fn plan_d1_unmapped_principals_and_c1_mutating_idempotency_and_unknown_phase() {
         approval_id: aid,
         policy_epoch: rec.policy_epoch,
         session_badge: rec.session_badge,
-        decision: RING0_APPROVAL_DECISION_APPROVE,
+        decision: SVC_APPROVAL_DECISION_APPROVE,
         reserved0: [0; 7],
         bound_action_sha256: approval_action_sha256(rec.domain_id, rec.manifest_id),
         bound_uri_sha256: rec.uri_sha256,

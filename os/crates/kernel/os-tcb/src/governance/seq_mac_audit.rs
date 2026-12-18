@@ -6,7 +6,7 @@ use core::fmt;
 
 pub use os_abi::audit::MacAuditEntry;
 use os_abi::audit::{siphash_derive_keys, siphash24_128_words10};
-use os_abi::constants::RING0_REDACTED_DEBUG_LABEL;
+use os_abi::constants::ABI_REDACTED_DEBUG_LABEL;
 use os_abi::crypto::ct_eq;
 use os_abi::error::KernelErrorCode;
 
@@ -36,7 +36,7 @@ impl<const N: usize> fmt::Debug for SeqMacAuditRing<N> {
             .field("boot_generation", &self.boot_generation)
             .field("stream_id", &self.stream_id)
             .field("next_seq", &self.next_seq)
-            .field("key", &RING0_REDACTED_DEBUG_LABEL)
+            .field("key", &ABI_REDACTED_DEBUG_LABEL)
             .finish()
     }
 }
