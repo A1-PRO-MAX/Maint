@@ -46,11 +46,11 @@
 
 - name: "area: analytics"
   color: "006b75"
-  description: "Audit, AutoGC, Governor, Sessions, Dedup, and clean catalog (crates/engine/maint-observe, maint-remediate, crates/domain/maint-sessions)"
+  description: "Audit, AutoGC, Governor, Sessions & Dedup (maint-observe, maint-remediate, maint-sessions)"
 
 - name: "area: cli"
   color: "1d76db"
-  description: "CLI binaries maint / maint-dev, MCP server, and ops modules (crates/engine/maint-ops, crates/apps/maint-cli, crates/dev/maint-dev)"
+  description: "CLI binaries maint / maint-dev, MCP server, and ops (maint-ops, maint-cli, maint-dev)"
 
 - name: "area: daemons"
   color: "c5def5"

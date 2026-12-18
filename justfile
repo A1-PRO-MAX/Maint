@@ -179,6 +179,7 @@ os-check:
 
 os-bench base="HEAD":
     cargo rustc --manifest-path os/Cargo.toml --release --target x86_64-unknown-none -p os-kernel --bin os-kernel -- -C code-model=kernel -C relocation-model=static
+    cargo build --manifest-path os/Cargo.toml --release --target x86_64-unknown-none -p os-console-bin --bin os-console-bin
     cargo build --manifest-path os/Cargo.toml --release -p os-boot-uefi --bin os-boot-uefi --target x86_64-unknown-uefi
     cargo run --manifest-path os/Cargo.toml --release -p os-bench -- check --baseline benches/baseline.json --base {{base}} --require-binaries
 

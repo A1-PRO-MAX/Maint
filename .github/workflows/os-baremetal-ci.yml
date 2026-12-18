@@ -50,9 +50,13 @@ jobs:
       - name: Check bare-metal x86_64-unknown-none compilation and ELF64 W^X link
         run: |
           cargo clippy --manifest-path os/Cargo.toml --target x86_64-unknown-none --no-default-features \
-            -p os-abi -p os-tcb -p os-arch-x86_64 -p os-svc-bus -p os-svc-governance -p os-svc-storage -p os-rescue-core -p os-boot-uefi -p os-kernel --lib -- -D warnings
+            -p os-abi -p os-tcb -p os-arch-x86_64 -p os-svc-bus -p os-svc-governance -p os-svc-storage -p os-rescue-core -p os-boot-uefi -p os-kernel -p os-console-bin --lib -- -D warnings
+          cargo clippy --manifest-path os/Cargo.toml --target x86_64-unknown-none --no-default-features \
+            -p os-console-bin --bin os-console-bin -- -D warnings
           cargo rustc --manifest-path os/Cargo.toml --release --target x86_64-unknown-none \
             -p os-kernel --bin os-kernel -- -C code-model=kernel -C relocation-model=static
+          cargo build --manifest-path os/Cargo.toml --release --target x86_64-unknown-none \
+            -p os-console-bin --bin os-console-bin
 
       - name: Build UEFI x86_64-unknown-uefi PE32+ loader and stage0 smoke
         run: |
