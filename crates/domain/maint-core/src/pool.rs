@@ -29,13 +29,94 @@ pub struct PoolStats {
 #[cfg(feature = "regex-rules")]
 pub type CompiledRegex = Arc<Regex>;
 
-/// Lightweight zero-dep fallback matcher when building daemon targets without the `regex` crate.
+/// Lightweight zero-dep pre-compiled fallback matcher when building daemon targets without `regex`.
 #[cfg(not(feature = "regex-rules"))]
 #[derive(Debug, Clone)]
-pub struct CompiledRegex(String);
+enum BranchMatcher {
+    PrefixSuffix {
+        pre: String,
+        suf: String,
+        optional_gz: bool,
+    },
+    Literal {
+        lit: String,
+        optional_gz: bool,
+    },
+}
+
+#[cfg(not(feature = "regex-rules"))]
+#[derive(Debug, Clone)]
+struct CompiledBranch {
+    anch_start: bool,
+    anch_end: bool,
+    matcher: BranchMatcher,
+}
+
+#[cfg(not(feature = "regex-rules"))]
+#[derive(Debug, Clone)]
+pub struct CompiledRegex {
+    ci: bool,
+    branches: Arc<[CompiledBranch]>,
+}
 
 #[cfg(not(feature = "regex-rules"))]
 impl CompiledRegex {
+    fn unescape_simple(p: &str) -> String {
+        let mut out = String::with_capacity(p.len());
+        let mut it = p.chars();
+        while let Some(c) = it.next() {
+            if c == '\\' {
+                if let Some(n) = it.next() {
+                    out.push(n);
+                }
+            } else {
+                out.push(c);
+            }
+        }
+        out
+    }
+
+    #[inline]
+    fn starts_with_pat(hay: &str, pat: &str, ci: bool) -> bool {
+        if ci {
+            hay.len() >= pat.len()
+                && hay.as_bytes()[..pat.len()].eq_ignore_ascii_case(pat.as_bytes())
+        } else {
+            hay.starts_with(pat)
+        }
+    }
+
+    #[inline]
+    fn ends_with_pat(hay: &str, pat: &str, ci: bool) -> bool {
+        if ci {
+            hay.len() >= pat.len()
+                && hay.as_bytes()[hay.len() - pat.len()..].eq_ignore_ascii_case(pat.as_bytes())
+        } else {
+            hay.ends_with(pat)
+        }
+    }
+
+    #[inline]
+    fn find_pat(hay: &str, pat: &str, ci: bool) -> Option<usize> {
+        if pat.is_empty() {
+            Some(0)
+        } else if ci {
+            hay.as_bytes()
+                .windows(pat.len())
+                .position(|w| w.eq_ignore_ascii_case(pat.as_bytes()))
+        } else {
+            hay.find(pat)
+        }
+    }
+
+    #[inline]
+    fn ends_with_opt_gz(hay: &str, suf: &str, ci: bool, optional_gz: bool) -> bool {
+        Self::ends_with_pat(hay, suf, ci)
+            || (optional_gz
+                && Self::ends_with_pat(hay, ".gz", ci)
+                && Self::ends_with_pat(&hay[..hay.len() - 3], suf, ci))
+    }
+
     fn compile(pattern: &str) -> Result<Self> {
         let mut depth = 0i32;
         let mut in_bracket = false;
@@ -69,85 +150,7 @@ impl CompiledRegex {
                 "invalid pattern `{pattern}`: unclosed group/class"
             )));
         }
-        Ok(Self(pattern.to_owned()))
-    }
-
-    #[must_use]
-    pub fn is_match(&self, text: &str) -> bool {
-        fn unescape_simple(p: &str) -> String {
-            let mut out = String::with_capacity(p.len());
-            let mut it = p.chars();
-            while let Some(c) = it.next() {
-                if c == '\\' {
-                    if let Some(n) = it.next() {
-                        out.push(n);
-                    }
-                } else {
-                    out.push(c);
-                }
-            }
-            out
-        }
-        fn match_branch(pat: &str, text: &str, ci: bool) -> bool {
-            let mut p = pat.trim();
-            if p.is_empty() {
-                return true;
-            }
-            // Strip optional `(?:\.gz)?` / `(?i)` / non-capturing wrappers best-effort.
-            let anch_start = if let Some(rest) = p.strip_prefix('^') {
-                p = rest;
-                true
-            } else {
-                false
-            };
-            let anch_end = if let Some(rest) = p.strip_suffix('$') {
-                p = rest;
-                true
-            } else {
-                false
-            };
-            let p_clean = p.replace(r"(?:\.gz)?", "");
-            if let Some((pre, suf)) = p_clean.split_once(".*") {
-                let pre_u = unescape_simple(pre);
-                let suf_u = unescape_simple(suf);
-                if ci {
-                    let tl = text.to_ascii_lowercase();
-                    let pl = pre_u.to_ascii_lowercase();
-                    let sl = suf_u.to_ascii_lowercase();
-                    return tl.starts_with(&pl) && (sl.is_empty() || tl[pl.len()..].contains(&sl));
-                }
-                if anch_start && anch_end {
-                    return text.starts_with(&pre_u)
-                        && (text.ends_with(&suf_u)
-                            || (p.contains(r"(?:\.gz)?")
-                                && text.ends_with(&format!("{suf_u}.gz"))));
-                }
-                return text.contains(&pre_u) && text.contains(&suf_u);
-            }
-            let lit = unescape_simple(&p_clean);
-            if ci {
-                let tl = text.to_ascii_lowercase();
-                let ll = lit.to_ascii_lowercase();
-                if anch_start && anch_end {
-                    tl == ll
-                } else if anch_start {
-                    tl.starts_with(&ll)
-                } else if anch_end {
-                    tl.ends_with(&ll)
-                } else {
-                    tl.contains(&ll)
-                }
-            } else if anch_start && anch_end {
-                text == lit
-            } else if anch_start {
-                text.starts_with(&lit)
-            } else if anch_end {
-                text.ends_with(&lit)
-            } else {
-                text.contains(&lit)
-            }
-        }
-        let mut pat = self.0.as_str().trim();
+        let mut pat = pattern.trim();
         let ci = if let Some(rest) = pat.strip_prefix("(?i)") {
             pat = rest.trim();
             true
@@ -167,15 +170,97 @@ impl CompiledRegex {
             .or_else(|| core1.strip_prefix('('))
             .and_then(|s| s.strip_suffix(')'))
             .unwrap_or(core1);
-        inner.split('|').any(|br| {
-            let mut b = br.trim().to_owned();
-            if anch_start && !b.starts_with('^') {
-                b.insert(0, '^');
+        let mut branches = Vec::new();
+        for br in inner.split('|') {
+            let mut b = br.trim();
+            let b_start = if let Some(rest) = b.strip_prefix('^') {
+                b = rest;
+                true
+            } else {
+                anch_start
+            };
+            let b_end = if let Some(rest) = b.strip_suffix('$') {
+                b = rest;
+                true
+            } else {
+                anch_end
+            };
+            let optional_gz = b.contains(r"(?:\.gz)?");
+            let b_clean = if optional_gz {
+                b.replace(r"(?:\.gz)?", "")
+            } else {
+                b.to_owned()
+            };
+            let matcher = if let Some((pre, suf)) = b_clean.split_once(".*") {
+                let mut pre_u = Self::unescape_simple(pre);
+                let mut suf_u = Self::unescape_simple(suf);
+                if ci {
+                    pre_u.make_ascii_lowercase();
+                    suf_u.make_ascii_lowercase();
+                }
+                BranchMatcher::PrefixSuffix {
+                    pre: pre_u,
+                    suf: suf_u,
+                    optional_gz,
+                }
+            } else {
+                let mut lit = Self::unescape_simple(&b_clean);
+                if ci {
+                    lit.make_ascii_lowercase();
+                }
+                BranchMatcher::Literal { lit, optional_gz }
+            };
+            branches.push(CompiledBranch {
+                anch_start: b_start,
+                anch_end: b_end,
+                matcher,
+            });
+        }
+        Ok(Self {
+            ci,
+            branches: Arc::from(branches),
+        })
+    }
+
+    #[must_use]
+    pub fn is_match(&self, text: &str) -> bool {
+        let ci = self.ci;
+        self.branches.iter().any(|br| match &br.matcher {
+            BranchMatcher::PrefixSuffix {
+                pre,
+                suf,
+                optional_gz,
+            } => {
+                let rest_opt = if br.anch_start {
+                    Self::starts_with_pat(text, pre, ci).then(|| &text[pre.len()..])
+                } else {
+                    Self::find_pat(text, pre, ci).map(|pos| &text[pos + pre.len()..])
+                };
+                rest_opt.is_some_and(|rest| {
+                    if br.anch_end {
+                        Self::ends_with_opt_gz(rest, suf, ci, *optional_gz)
+                    } else {
+                        Self::find_pat(rest, suf, ci).is_some()
+                    }
+                })
             }
-            if anch_end && !b.ends_with('$') {
-                b.push('$');
+            BranchMatcher::Literal { lit, optional_gz } => {
+                if lit.is_empty() && !*optional_gz {
+                    return true;
+                }
+                match (br.anch_start, br.anch_end) {
+                    (true, true) => {
+                        (text.len() == lit.len() && Self::starts_with_pat(text, lit, ci))
+                            || (*optional_gz
+                                && Self::ends_with_pat(text, ".gz", ci)
+                                && text.len() - 3 == lit.len()
+                                && Self::starts_with_pat(&text[..text.len() - 3], lit, ci))
+                    }
+                    (true, false) => Self::starts_with_pat(text, lit, ci),
+                    (false, true) => Self::ends_with_opt_gz(text, lit, ci, *optional_gz),
+                    (false, false) => Self::find_pat(text, lit, ci).is_some(),
+                }
             }
-            match_branch(&b, text, ci)
         })
     }
 

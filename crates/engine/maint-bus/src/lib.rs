@@ -706,6 +706,48 @@ impl PushBusRuntime {
         (enabled, seq, ep, pipe)
     }
 
+    /// Prune expired HTTP idempotency entries, stale MCP sessions, and cached digest snapshots during idle daemon ticks.
+    pub fn shrink_idle_caches(&self) -> usize {
+        let now = Instant::now();
+        let mut evicted = 0usize;
+        if let Ok(mut guard) = self.shared.snapshot_cache.lock()
+            && guard
+                .as_ref()
+                .is_some_and(|snap| now.duration_since(snap.built_at).as_secs() >= 60)
+        {
+            *guard = None;
+            evicted += 1;
+        }
+        if let Ok(mut sessions) = self.shared.mcp_sessions.lock() {
+            let before = sessions.len();
+            sessions.retain(|_, e| now.duration_since(e.last_seen).as_secs() < 1800);
+            evicted = evicted.saturating_add(before.saturating_sub(sessions.len()));
+            if sessions.is_empty() && sessions.capacity() > 16 {
+                sessions.shrink_to(8);
+            }
+        }
+        if let Ok(mut cancels) = self.shared.mcp_inflight_cancels.lock() {
+            let before = cancels.len();
+            cancels.retain(|_, flag| !flag.load(Ordering::Acquire) && Arc::strong_count(flag) > 1);
+            evicted = evicted.saturating_add(before.saturating_sub(cancels.len()));
+            if cancels.is_empty() && cancels.capacity() > 16 {
+                cancels.shrink_to(8);
+            }
+        }
+        if let Ok(mut g) = self.shared.idempotency_cache.lock() {
+            let (queue, map) = &mut *g;
+            let before = map.len();
+            map.retain(|_, e| now.duration_since(e.created_at).as_secs() < IDEMPOTENCY_TTL_SECS);
+            queue.retain(|k| map.contains_key(k));
+            evicted = evicted.saturating_add(before.saturating_sub(map.len()));
+            if map.is_empty() && map.capacity() > 32 {
+                map.shrink_to(16);
+                queue.shrink_to(16);
+            }
+        }
+        evicted
+    }
+
     fn spawn_worker(&mut self) {
         let shared = Arc::clone(&self.shared);
         let stop = Arc::clone(&self.stop);

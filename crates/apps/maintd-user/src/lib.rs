@@ -35,6 +35,18 @@ use std::sync::Arc;
 use std::time::Instant;
 use tz_proxy_tick::tick_proxy_and_tz;
 
+pub(crate) fn trim_user_daemon_idle_memory(st: &mut DaemonRuntimeState) {
+    let _ = maint_observe::shrink_idle_caches();
+    let _ = maint_remediate::shrink_idle_caches();
+    let _ = maint_core::pool::shrink_idle_caches_aggressive();
+    #[cfg(feature = "telemetry-digest")]
+    let _ = st.push_bus.shrink_idle_caches();
+    let _ = maint_win32::drop_idle_dfs_scratch();
+    st.monitored_task_snaps.shrink_to(32);
+    let _ = maint_win32::trim_current_process_idle_memory();
+    st.last_mem_trim = Instant::now();
+}
+
 pub fn run_daemon() {
     let _ = maint_core::sync::sweep_stale_sync_artifacts();
     let args = Args::parse_cli();
@@ -101,6 +113,7 @@ pub fn run_daemon() {
         DirChangeWatcher::start(&maint_core::OutPaths::new(&st.out_dir).config_dir());
     st.has_dir_watch = main_cfg_watch.is_some();
     maint_win32::os_env::enable_daemon_async_logging_with(&st.observability);
+    let mut prev_session_lc_in_flight = false;
     while !stop_requested() {
         let now_wall = UtcTimestamp::now();
         let wall_jump_sec = (now_wall - st.last_loop_wall).num_seconds();
@@ -155,16 +168,15 @@ pub fn run_daemon() {
             port_alive,
             &mut state_changed,
         );
-        if st.last_mem_trim.elapsed().as_secs() >= 600
+        let session_lc_now = st
+            .session_lc_in_flight
+            .load(std::sync::atomic::Ordering::Acquire);
+        let session_lc_finished = prev_session_lc_in_flight && !session_lc_now;
+        prev_session_lc_in_flight = session_lc_now;
+        if (session_lc_finished || st.last_mem_trim.elapsed().as_secs() >= 600)
             && !st.gov_in_flight.load(std::sync::atomic::Ordering::Acquire)
         {
-            let _ = maint_observe::shrink_idle_caches();
-            let _ = maint_remediate::shrink_idle_caches();
-            let _ = maint_core::pool::shrink_idle_caches_aggressive();
-            let _ = maint_win32::drop_idle_dfs_scratch();
-            st.monitored_task_snaps.shrink_to(32);
-            let _ = maint_win32::trim_current_process_idle_memory();
-            st.last_mem_trim = Instant::now();
+            trim_user_daemon_idle_memory(&mut st);
         }
         let _keep_eco_qos = &st.eco_qos;
         let mut extra_handles = [0isize; 2];

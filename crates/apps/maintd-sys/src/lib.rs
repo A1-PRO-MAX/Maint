@@ -60,6 +60,15 @@ fn wait_sys_cycle(
     false
 }
 
+fn maybe_trim_sys_idle_memory(last_mem_trim: &mut Instant, force: bool) {
+    if force || last_mem_trim.elapsed().as_secs() >= 600 {
+        let _ = maint_core::pool::shrink_idle_caches_aggressive();
+        let _ = maint_win32::drop_idle_dfs_scratch();
+        let _ = maint_win32::trim_current_process_idle_memory();
+        *last_mem_trim = Instant::now();
+    }
+}
+
 fn epoch_sec() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -572,6 +581,7 @@ pub fn run_daemon() {
                 &mut mem_rescue_count,
             )
         {
+            maybe_trim_sys_idle_memory(&mut last_mem_trim, true);
             state_changed = true;
         }
         if std::mem::take(&mut tz_sync_requested)
@@ -631,6 +641,7 @@ pub fn run_daemon() {
                 );
                 last_hb = Instant::now();
             }
+            maybe_trim_sys_idle_memory(&mut last_mem_trim, false);
             let idle_wait_ms =
                 stable_poll_ms.min(idle_usn_sec.saturating_mul(1000).min(u32::MAX as u64) as u32);
             let refs_handles = usn_tracker.refs_wait_handles();
@@ -741,6 +752,7 @@ pub fn run_daemon() {
                 );
                 last_hb = Instant::now();
             }
+            maybe_trim_sys_idle_memory(&mut last_mem_trim, false);
             let refs_handles = usn_tracker.refs_wait_handles();
             if wait_sys_cycle(
                 SysEventHandles {
@@ -1061,12 +1073,7 @@ pub fn run_daemon() {
             last_hb = Instant::now();
         }
 
-        if last_mem_trim.elapsed().as_secs() >= 600 {
-            let _ = maint_core::pool::shrink_idle_caches_aggressive();
-            let _ = maint_win32::drop_idle_dfs_scratch();
-            let _ = maint_win32::trim_current_process_idle_memory();
-            last_mem_trim = Instant::now();
-        }
+        maybe_trim_sys_idle_memory(&mut last_mem_trim, false);
 
         let refs_handles = usn_tracker.refs_wait_handles();
         if wait_sys_cycle(

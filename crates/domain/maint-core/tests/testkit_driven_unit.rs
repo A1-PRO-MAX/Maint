@@ -325,6 +325,14 @@ fn offline_pal_matchers_evaluate_regex_excluded_and_versioned_dirs() {
         maint_core::rules::eval_versioned_subdirs(&fs, Path::new(r"Z:\pw"), &pw_rx, 2, true);
     assert_eq!(stale_pw.len(), 1);
     assert_eq!(stale_pw[0].name, "chromium-1140");
+
+    if let Ok(log_rx) =
+        maint_core::pool::global_regex_pool().get_or_compile(r"(?i)^maint-.*\.log(?:\.gz)?$")
+    {
+        assert!(log_rx.is_match("MAINT-2026.log"));
+        assert!(log_rx.is_match("maint-daily.LOG.gz"));
+        assert!(!log_rx.is_match("other-maint.log"));
+    }
 }
 
 #[test]
