@@ -1,4 +1,4 @@
-use crate::args::{Cmd, ConfigCmd, DohCmd, ManualCmd, NetStacksCmd, ReleasesCmd, TasksCmd};
+use crate::args::{Cmd, ConfigCmd, DohCmd, GovCmd, ManualCmd, NetStacksCmd, ReleasesCmd, TasksCmd};
 use crate::dispatch_agent::resolve_setup_dir;
 use crate::protocol::{CliOutputFormat, effective_output_format, print_value};
 use maint_core::discovery::MaintHomeResolution;
@@ -16,9 +16,11 @@ use maint_ops::net_stacks::{
     upsert_network_stack_spec,
 };
 use maint_ops::services::{
-    DohServiceAction, HostOpsRuntime, ObserveService, RemediateService, parse_volume_scan_backend,
+    ControlPlaneService, DohServiceAction, HostOpsRuntime, ObserveService, RemediateService,
+    parse_volume_scan_backend,
     remediate_api::dedup::{DedupExecutionMode, DedupOpts},
-    run_doh_service_action, run_harden_service, run_token_ledger_sync, signal_daemons_reload,
+    resolve_gov_profile_input, run_doh_service_action, run_harden_service, run_token_ledger_sync,
+    signal_daemons_reload,
 };
 use maint_ops::tasks::{
     TaskControlOp, run_task_control, run_task_register_scoped, run_task_unregister_scoped,
@@ -105,7 +107,7 @@ pub(crate) fn dispatch_admin_cmd(cmd: Cmd, ctx: AdminDispatchCtx<'_>) -> anyhow:
                 }
             }
             if !res.ok && !res.stderr.trim().is_empty() {
-                eprintln!("{}", res.stderr.trim());
+                maint_core::redaction::write_sanitized_stderr_line("", res.stderr.trim());
             }
             Ok(if res.ok { 0 } else { 1 })
         }
@@ -262,7 +264,7 @@ pub(crate) fn dispatch_admin_cmd(cmd: Cmd, ctx: AdminDispatchCtx<'_>) -> anyhow:
                 );
             } else {
                 for err in &rep.errors {
-                    eprintln!("{err}");
+                    maint_core::redaction::write_sanitized_stderr_line("", err);
                 }
                 println!(
                     "PROD_VERIFY_FAIL home={} asserts={} errors={}",
@@ -327,7 +329,7 @@ pub(crate) fn dispatch_admin_cmd(cmd: Cmd, ctx: AdminDispatchCtx<'_>) -> anyhow:
                     );
                 } else {
                     for err in &v.errors {
-                        eprintln!("{err}");
+                        maint_core::redaction::write_sanitized_stderr_line("", err);
                     }
                     println!(
                         "PROD_VERIFY_FAIL home={} asserts={} errors={}",
@@ -547,8 +549,93 @@ pub(crate) fn dispatch_admin_cmd(cmd: Cmd, ctx: AdminDispatchCtx<'_>) -> anyhow:
         Cmd::Manual { kind } => {
             dispatch_manual_cmd(kind, main_dir, &out_dir, out_fmt, g_dry, g_approve, g_quiet)
         }
+        Cmd::Gov { action } => dispatch_gov_cmd(
+            action, main_dir, &out_dir, out_fmt, g_dry, g_approve, g_quiet,
+        ),
         _ => Ok(2),
     }
+}
+
+#[inline(never)]
+fn dispatch_gov_cmd(
+    action: GovCmd,
+    main_dir: &Path,
+    out_dir: &Path,
+    output_format: Option<CliOutputFormat>,
+    global_dry_run: bool,
+    global_approve: bool,
+    global_quiet: bool,
+) -> anyhow::Result<i32> {
+    let effective_dry_run = global_dry_run || !global_approve;
+    let is_readonly = matches!(
+        action,
+        GovCmd::Presets | GovCmd::Inspect | GovCmd::PlanApply { .. }
+    );
+    let mut exec_ctx = maint_core::ExecutionContext::enter(
+        None,
+        None,
+        None,
+        maint_core::ExposurePolicy {
+            tier: if is_readonly || effective_dry_run {
+                maint_core::ExposureTier::T0ReadOnly
+            } else {
+                maint_core::ExposureTier::T1Reversible
+            },
+            dry_run: is_readonly || effective_dry_run,
+            approve: !is_readonly && global_approve,
+            ..Default::default()
+        },
+        None,
+    );
+    let response_value = match action {
+        GovCmd::Presets => HostOpsRuntime.gov_presets(&mut exec_ctx)?,
+        GovCmd::Inspect => HostOpsRuntime.gov_inspect(&mut exec_ctx, main_dir, out_dir)?,
+        GovCmd::PlanApply {
+            preset,
+            profile_file,
+            profile_json,
+            precondition_etag,
+        } => {
+            let candidate = resolve_gov_profile_input(
+                preset.as_deref(),
+                profile_file.as_deref(),
+                profile_json.as_deref(),
+            )?;
+            HostOpsRuntime.gov_plan_apply(
+                &mut exec_ctx,
+                main_dir,
+                out_dir,
+                &candidate,
+                precondition_etag.as_deref(),
+            )?
+        }
+        GovCmd::Apply {
+            preset,
+            profile_file,
+            profile_json,
+            precondition_etag,
+        } => {
+            let candidate = resolve_gov_profile_input(
+                preset.as_deref(),
+                profile_file.as_deref(),
+                profile_json.as_deref(),
+            )?;
+            HostOpsRuntime.gov_apply(
+                &mut exec_ctx,
+                main_dir,
+                out_dir,
+                &candidate,
+                precondition_etag.as_deref(),
+            )?
+        }
+        GovCmd::Rollback { generation } => {
+            HostOpsRuntime.gov_rollback(&mut exec_ctx, main_dir, out_dir, generation)?
+        }
+    };
+    if !global_quiet {
+        print_value(&response_value, output_format)?;
+    }
+    Ok(0)
 }
 
 #[inline(never)]

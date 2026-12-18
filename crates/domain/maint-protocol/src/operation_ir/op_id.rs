@@ -1,5 +1,5 @@
 //! Compile-time numeric [`OperationId`] SSOT, FNV-1a 64-bit `const` hashing, and
-//! transport-unified [`StructuredBusRequestMeta`] shared across CLI, Stdio MCP, Open Bus, and Ring 0/1.
+//! transport-unified [`StructuredBusRequestMeta`] shared across CLI, Stdio MCP, Open Bus, and Kernel Governance.
 
 use maint_core::ExposureTier;
 use serde::{Deserialize, Serialize};
@@ -13,7 +13,7 @@ pub const OP_DOMAIN_GOVERNANCE: u8 = 0x05;
 pub const OP_DOMAIN_ADMIN: u8 = 0x06;
 
 /// Stable 16-bit numeric operation opcode bridging `OPERATION_REGISTRY`, MCP, Open Bus,
-/// and binary Ring 0/1 governance descriptors (`GovRequestDescV1::op_code`).
+/// and binary microkernel governance descriptors (`GovRequestDescV1::op_code`).
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct OperationId(pub u16);
@@ -43,7 +43,7 @@ impl OperationId {
 pub use maint_core::{fnv1a64_bytes, fnv1a64_str};
 
 /// Unified transport-neutral request metadata binding numeric [`OperationId`], trace hash,
-/// exposure tier, and approval flags across Stdio MCP, Open Bus HTTP `/mcp`, and binary Ring 0/1.
+/// exposure tier, and approval flags across Stdio MCP, Open Bus HTTP `/mcp`, and kernel governance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StructuredBusRequestMeta {
     pub op_id: OperationId,

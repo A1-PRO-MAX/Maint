@@ -92,7 +92,7 @@ fn mask_pem_private_key(s: &str) -> Cow<'_, str> {
                         ep += 1;
                     }
                     if bs[..ep].ends_with(b"PRIVATE KEY") && bs.get(ep..ep + 5) == Some(b"-----") {
-                        return Some((beg, ep + 5, "[REDACTED_PRIVATE_KEY]"));
+                        return Some((beg, ep + 5, crate::strings::REDACTED_PRIVATE_KEY));
                     }
                     e_cur = end_off + 9;
                 }
@@ -112,7 +112,7 @@ fn mask_url_creds(s: &str) -> Cow<'_, str> {
                 p += 1;
             }
             if p > pos + 3 && bs.get(p) == Some(&b'@') {
-                return Some((pos, p + 1, "://***@"));
+                return Some((pos, p + 1, crate::strings::REDACTED_URL_CREDS));
             }
             cur = pos + 3;
         }
@@ -143,7 +143,7 @@ fn mask_kv_or_header<'a>(s: &'a str, ac: &AhoCorasick, eq_or_colon: bool) -> Cow
         }
         let buf = out.get_or_insert_with(|| String::with_capacity(s.len()));
         buf.push_str(&s[last..val_start]);
-        buf.push_str("***");
+        buf.push_str(crate::strings::REDACTED_MASK);
         last = p;
     }
     match out {
@@ -176,7 +176,7 @@ fn mask_bearer(s: &str) -> Cow<'_, str> {
                     p += 1;
                 }
                 if p > tok_start {
-                    return Some((tok_start, p, "***"));
+                    return Some((tok_start, p, crate::strings::REDACTED_MASK));
                 }
             }
             cur = ws_start;
@@ -211,7 +211,7 @@ fn mask_prefixed_secrets(s: &str, mask: u32) -> Cow<'_, str> {
                 if p < idx + 19 || !right_wb(bs, p) {
                     continue;
                 }
-                ("sk-***", p)
+                (crate::strings::REDACTED_SK_PREFIX, p)
             }
             1 if (mask & (1 << 4)) != 0 => {
                 let mut p = idx + 4;
@@ -221,7 +221,7 @@ fn mask_prefixed_secrets(s: &str, mask: u32) -> Cow<'_, str> {
                 if p < idx + 24 || !right_wb(bs, p) {
                     continue;
                 }
-                ("AIza***", p)
+                (crate::strings::REDACTED_AIZA_PREFIX, p)
             }
             2..=6 if (mask & (1 << 5)) != 0 => {
                 let mut p = idx + 4;
@@ -231,7 +231,7 @@ fn mask_prefixed_secrets(s: &str, mask: u32) -> Cow<'_, str> {
                 if p < idx + 24 || !right_wb(bs, p) {
                     continue;
                 }
-                ("gh_***", p)
+                (crate::strings::REDACTED_GH_PREFIX, p)
             }
             7 if (mask & (1 << 6)) != 0 => {
                 let mut p = idx + 3;
@@ -258,7 +258,7 @@ fn mask_prefixed_secrets(s: &str, mask: u32) -> Cow<'_, str> {
                 if p < s3 + 8 || !right_wb(bs, p) {
                     continue;
                 }
-                ("eyJ***", p)
+                (crate::strings::REDACTED_JWT_PREFIX, p)
             }
             _ => continue,
         };
@@ -443,6 +443,27 @@ struct SigJsonHead<'a> {
     event: Option<&'a str>,
     #[serde(borrow)]
     message: Option<&'a str>,
+}
+
+/// Sanitize `raw` into a single-line bounded secret-redacted string safe for terminal/log output.
+#[must_use]
+pub fn sanitize_for_stderr_line(raw: &str, max_bytes: usize) -> String {
+    let redacted = redact_text_cow(raw);
+    let mut out = String::with_capacity(redacted.len().min(max_bytes));
+    crate::strings::push_bounded_single_line(&redacted, &mut out, max_bytes);
+    out
+}
+
+/// Write a secret-redacted, control-char-flattened line to `stderr` via byte `Write` (zero panic).
+pub fn write_sanitized_stderr_line(prefix: &str, raw: &str) {
+    use std::io::Write as _;
+    let sanitized =
+        sanitize_for_stderr_line(raw, crate::config::catalog::DEFAULT_STDERR_LINE_MAX_BYTES);
+    let stderr = std::io::stderr();
+    let mut lock = stderr.lock();
+    let _ = lock.write_all(prefix.as_bytes());
+    let _ = lock.write_all(sanitized.as_bytes());
+    let _ = lock.write_all(b"\n");
 }
 
 /// Exact parity with `ConvertTo-MaintRedactedText`, unified with API token patterns.

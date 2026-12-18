@@ -8,7 +8,7 @@ use os_abi::constants::{
     RING0_APPROVAL_DECISION_APPROVE, RING0_APPROVAL_DECISION_DENY, RING0_MAX_APPROVAL_TTL_TICKS,
     RING0_MAX_APPROVALS_PER_SESSION,
 };
-use os_abi::crypto::{ct_eq, is_entropy_healthy};
+use os_abi::crypto::ct_eq;
 use os_abi::error::KernelErrorCode;
 use os_abi::state_machine::APPROVAL_FSM;
 
@@ -223,11 +223,7 @@ impl<const N: usize> ApprovalQueue<N> {
             }
         }
         let slot = free.trailing_zeros() as usize;
-        let mut nonce = [0u8; 16];
-        if arch.fill_random(&mut nonce).is_err() || !is_entropy_healthy(&nonce) {
-            nonce.fill(0);
-            return Err(KernelErrorCode::EntropyUnavailable);
-        }
+        let nonce = arch.draw_healthy_nonce_16()?;
         let record = ApprovalRecord {
             approval_id,
             session_badge,
@@ -243,7 +239,7 @@ impl<const N: usize> ApprovalQueue<N> {
             expires_tick,
             terminal_tick: 0,
             state: APPROVAL_PENDING,
-            nonce,
+            nonce: Some(nonce),
         };
         self.approval_ids[slot] = approval_id;
         self.states[slot] = APPROVAL_PENDING;
@@ -258,7 +254,10 @@ impl<const N: usize> ApprovalQueue<N> {
         let record = &mut self.records[idx];
         record.state = state;
         record.terminal_tick = now_tick;
-        record.nonce.fill(0);
+        if let Some(ref mut nonce) = record.nonce {
+            nonce.fill(0);
+        }
+        record.nonce = None;
     }
 
     fn apply_decision_at(

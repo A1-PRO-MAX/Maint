@@ -4,7 +4,7 @@
 use maint_data_core::{ObjectMetaV1, ObjectMutability, ReplicaTier, ZnsPlacementHint};
 use maint_governance_core::merkle::Hash32;
 use maint_governance_core::{
-    ExposureTier, GovernanceKernelProfileV1, GovernancePresetId, PolicyChangeVerdict,
+    ExposureTier, GovernancePresetId, PolicyChangeVerdict, SecurityGovernanceProfileV4,
 };
 use os_abi::audit::MacAuditEntry;
 use os_abi::error::KernelErrorCode;
@@ -18,7 +18,7 @@ use os_tcb::governance::{PolicyDelta, PolicyState, SeqMacAuditRing, check_anti_d
 #[test]
 fn all_four_governance_presets_lower_and_load_into_ring0_policy_state() {
     for preset in GovernancePresetId::ALL {
-        let profile = GovernanceKernelProfileV1::from_preset(preset);
+        let profile = SecurityGovernanceProfileV4::from_preset(preset);
         let lowered = compile_profile_to_ring0(&profile, 1);
         assert!(lowered.is_ok(), "preset {preset:?} failed: {lowered:?}");
         if let Ok((compiled, desc)) = lowered {
@@ -31,7 +31,7 @@ fn all_four_governance_presets_lower_and_load_into_ring0_policy_state() {
 
 #[test]
 fn differential_anti_downgrade_equivalence_ring1_vs_ring0() {
-    let base = GovernanceKernelProfileV1::from_preset(GovernancePresetId::Ring0Microkernel);
+    let base = SecurityGovernanceProfileV4::from_preset(GovernancePresetId::MicrokernelMinimal);
     let Ok((active_r1, base_desc)) = compile_profile_to_ring0(&base, 1) else {
         std::process::exit(101);
     };

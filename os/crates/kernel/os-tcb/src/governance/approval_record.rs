@@ -4,9 +4,10 @@ use core::fmt;
 use os_abi::bus_payload::ElicitationRespondPayloadV2;
 use os_abi::constants::{
     RING0_APPROVAL_APPROVED, RING0_APPROVAL_CANCELLED, RING0_APPROVAL_CONSUMED,
-    RING0_APPROVAL_DENIED, RING0_APPROVAL_EXPIRED, RING0_APPROVAL_PENDING,
+    RING0_APPROVAL_DENIED, RING0_APPROVAL_EXPIRED, RING0_APPROVAL_NONCE_BYTES,
+    RING0_APPROVAL_PENDING, RING0_DEFAULT_APPROVAL_RETENTION_TICKS, RING0_REDACTED_DEBUG_LABEL,
 };
-use os_abi::crypto::ct_eq;
+use os_abi::crypto::{ct_eq, is_entropy_healthy};
 use os_abi::native_bus::approval_action_sha256;
 
 pub const APPROVAL_PENDING: u8 = RING0_APPROVAL_PENDING;
@@ -17,7 +18,7 @@ pub const APPROVAL_CANCELLED: u8 = RING0_APPROVAL_CANCELLED;
 pub const APPROVAL_CONSUMED: u8 = RING0_APPROVAL_CONSUMED;
 
 /// Default retention window (ticks) before a terminal approval slot becomes reclaimable.
-pub const DEFAULT_APPROVAL_RETENTION_TICKS: u64 = 16;
+pub const DEFAULT_APPROVAL_RETENTION_TICKS: u64 = RING0_DEFAULT_APPROVAL_RETENTION_TICKS;
 
 /// Proof token constructible only inside the kernel when an invocation enters through the
 /// dedicated `ApprovalEndpoint` (never through an ordinary caller endpoint).
@@ -50,7 +51,7 @@ pub struct ApprovalRecord {
     pub expires_tick: u64,
     pub terminal_tick: u64,
     pub state: u8,
-    pub(crate) nonce: [u8; 16],
+    pub(crate) nonce: Option<[u8; RING0_APPROVAL_NONCE_BYTES]>,
 }
 
 impl fmt::Debug for ApprovalRecord {
@@ -65,7 +66,7 @@ impl fmt::Debug for ApprovalRecord {
             .field("expires_tick", &self.expires_tick)
             .field("terminal_tick", &self.terminal_tick)
             .field("state", &self.state)
-            .field("nonce", &"<redacted>")
+            .field("nonce", &RING0_REDACTED_DEBUG_LABEL)
             .finish()
     }
 }
@@ -85,8 +86,9 @@ impl ApprovalRecord {
     }
 
     /// Nonce is never exposed in ordinary caller frames (kernel / dedicated approval channel only).
+    /// Returns `None` for unoccupied or terminal records.
     #[must_use]
-    pub const fn nonce(&self) -> [u8; 16] {
+    pub const fn nonce(&self) -> Option<[u8; RING0_APPROVAL_NONCE_BYTES]> {
         self.nonce
     }
 
@@ -107,7 +109,7 @@ impl ApprovalRecord {
             expires_tick: 0,
             terminal_tick: 0,
             state: APPROVAL_PENDING,
-            nonce: [0; 16],
+            nonce: None,
         }
     }
 }
@@ -124,10 +126,19 @@ impl ApprovalRecord {
         payload: &ElicitationRespondPayloadV2,
         expected_profile_sha256: &[u8; 32],
     ) -> bool {
+        if self.is_terminal() {
+            return false;
+        }
+        let Some(ref expected_nonce) = self.nonce else {
+            return false;
+        };
+        if !is_entropy_healthy(expected_nonce) {
+            return false;
+        }
         let expected_action = approval_action_sha256(self.domain_id, self.manifest_id);
         self.session_badge == payload.session_badge
             && self.policy_epoch == payload.policy_epoch
-            && ct_eq(&self.nonce, &payload.nonce)
+            && ct_eq(expected_nonce, &payload.nonce)
             && ct_eq(&expected_action, &payload.bound_action_sha256)
             && ct_eq(&self.uri_sha256, &payload.bound_uri_sha256)
             && ct_eq(&self.args_sha256, &payload.bound_args_sha256)

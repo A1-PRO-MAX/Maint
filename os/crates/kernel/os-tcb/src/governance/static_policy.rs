@@ -28,7 +28,7 @@ impl PolicyState {
     pub fn from_desc(mut desc: StaticPolicyDescV2, epoch: u64) -> Result<Self, KernelErrorCode> {
         desc.seal();
         desc.validate()?;
-        if desc.enforce_zero_pty != 1 || desc.fail_closed_ledger != 1 {
+        if desc.deny_agent_subprocesses != 1 || desc.fail_closed_ledger != 1 {
             return Err(KernelErrorCode::InvalidPolicy);
         }
         if desc.ceiling_count == 0 {
@@ -166,7 +166,7 @@ pub fn check_anti_downgrade(
     let mut sealed = *candidate;
     sealed.seal();
     sealed.validate()?;
-    if sealed.enforce_zero_pty != 1 || sealed.fail_closed_ledger != 1 {
+    if sealed.deny_agent_subprocesses != 1 || sealed.fail_closed_ledger != 1 {
         return Err(KernelErrorCode::PolicyDowngradeDenied);
     }
     let a = &active.desc;

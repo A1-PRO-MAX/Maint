@@ -2,7 +2,7 @@
 
 > [English](SECURITY.md) · [简体中文](SECURITY.zh-CN.md) · [Docs Hub](docs/README.md) · [Contributing](CONTRIBUTING.md)
 >
-> Last Verified: 2026-12-16 (`v3.20.0`)
+> Last Verified: 2026-12-18 (`v4.0.0`)
 
 ## Architectural Trust Boundaries
 
@@ -13,11 +13,11 @@
    - `maintd-sys.exe` and elevated `maint.exe uac-batch` operate at **High Integrity Level** solely for whitelisted administrative actions (opt-in network/DoH guards, validated admin `.pbprofile` reload, DISM `/StartComponentCleanup`, verified unused OEM driver cleanup, reversible MSI quarantine, Defender Dev Drive tuning, and atomic binary replacement).
    - `maintd-sys.exe` **never reads user-writable files** (`third-party-extensions.json`), preventing unprivileged configs from injecting shell commands or privilege escalation paths into High-IL supervisors.
 2. **OCap Governance Kernel, Dry-Run Default & Reversible Quarantine**:
-   - Every mutating command (`clean`, `apply`, `autogc`, `dedup`, `config`, `net-stacks`, `companion`, `tasks`, `daemon reload`) requires `--approve` / `approve: true`, routes through `GovernanceKernel::authorize_ocap_port` (`maint-governance`), enforces 3-valued Kleene `PolicyEffect::combine_forbid_overrides` (`Deny` dominates, fail-closed), static policy anti-downgrade ordering (`check_anti_downgrade`), `BlastRadiusBudget`, CAS precondition checks, `IdempotencyLedger`, linear non-`Clone` `GovernancePermit::consume_once` / `KernelPermit::consume_for_execution_checked` (with drop leak accounting), and fail-closed SHA-256 `governance-decisions.jsonl` persistence backed by RFC 6962 `MerkleLog` / `FlatMerkleTree`.
+   - Every mutating command (`clean`, `apply`, `autogc`, `dedup`, `config`, `net-stacks`, `companion`, `tasks`, `daemon reload`) requires `--approve` / `approve: true`, routes through `GovernanceKernel::authorize_with_runtime` (`maint-governance`), enforces 3-valued Kleene `PolicyEffect::combine_forbid_overrides` (`Deny` dominates, fail-closed), static policy anti-downgrade ordering (`check_anti_downgrade`), `BlastRadiusBudget`, CAS precondition checks, `IdempotencyLedger`, linear non-`Clone` `GovernancePermit::consume_once` / `KernelPermit::consume_for_execution_checked` (with drop leak accounting), and fail-closed SHA-256 `governance-decisions.jsonl` persistence backed by RFC 6962 `MerkleLog` / `FlatMerkleTree`.
    - `plan` / `apply` creates 30-minute TTL SHA-256 fingerprinted plans, enforces `QUARANTINE_ROLLBACK_PROTECT_SECS = 1800` against premature deletion, and caps FIFO quarantine eviction at `<= 80%` of `quarantine_max_total_mb`.
    - Elevated `UacPlan` operations enforce strict static validators (`dism_component_cleanup` forbids `/ResetBase`; `remove_stale_drivers` accepts strictly `oem\d+\.inf` verified unused by active devices; `quarantine_orphan_msi` moves orphaned installers into `quarantine\<opId>\msi` with a rollback receipt).
-3. **`PathPrefixTrie` Safelist, Zero-PTY Blocklist & Neutral Network Defaults**:
-   - Any disk/extent mutation invokes `Policy::require_mutation_safelist()`, failing closed (exit code `20` / `E_PROTECTED_PATH`) if `protected_prefixes` is empty or if a target hits OS system roots, protected folders, reparse points, or active `.git/` metadata; `DISALLOWED_SHELL_EXECUTABLES` statically blocks shell and scripting interpreter trampolines (`no-spawn-in-zero-pty.yml`).
+3. **`PathPrefixTrie` Safelist, Non-Interactive Blocklist & Neutral Network Defaults**:
+   - Any disk/extent mutation invokes `Policy::require_mutation_safelist()`, failing closed (exit code `20` / `E_PROTECTED_PATH`) if `protected_prefixes` is empty or if a target hits OS system roots, protected folders, reparse points, or active `.git/` metadata; `DISALLOWED_SHELL_EXECUTABLES` statically blocks shell and scripting interpreter trampolines (`no-spawn-in-non-interactive.yml`).
    - `network_profile` ships neutral (`enabled: false`) by default; `maint_net_config` and `maint net-stacks` validate overlays cleanly with atomic `LkgRingStore` backups before signaling daemon hot-reload.
 4. **Credential Redaction & 100% Pure Production Artifacts**:
    - Log distillation, `EXT` companion streams, and multi-agent SQLite analytics strip bearer tokens, API keys, URL credentials, and high-entropy secret patterns via `maint_core::redaction` before persisting reports.

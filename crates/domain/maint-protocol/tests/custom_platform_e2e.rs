@@ -165,7 +165,7 @@ fn custom_non_win_non_posix_rust_os_runs_full_mcp_and_path_guards() {
     );
     assert_eq!(mat, "sys://state/maint/governance.jsonl");
 
-    // Drive full MCP 2026-07-28 + 2025-11-25 session over zero-socket in-memory `chan://mcp`
+    // Drive full MCP 2026-07-28 session over zero-socket in-memory `chan://mcp`
     let mut channel = MemoryAgentChannel::new(
         "chan",
         vec![

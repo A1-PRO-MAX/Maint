@@ -1,3 +1,15 @@
+#[cfg(feature = "regex-rules")]
+use crate::config::catalog::ERROR_CODE_REGEX;
+use crate::config::catalog::{
+    ERROR_CODE_APPROVAL_REQUIRED, ERROR_CODE_CANCELLED, ERROR_CODE_DATABASE,
+    ERROR_CODE_EXTERNAL_CMD, ERROR_CODE_INVALID_CONFIG, ERROR_CODE_IO, ERROR_CODE_JSON,
+    ERROR_CODE_LOCK_TIMEOUT, ERROR_CODE_NOT_EXPOSED, ERROR_CODE_PROTECTED_PATH,
+    ERROR_CODE_REQUIRES_ADMIN, ERROR_CODE_VERDICT_FAILED, ERROR_CODE_WIN32, EXIT_CODE_ATTENTION,
+    EXIT_CODE_CANCELLED, EXIT_CODE_CRITICAL_OR_AUTH, EXIT_CODE_INVALID_ARGS,
+    EXIT_CODE_RUNTIME_ERROR, HINT_APPROVAL_REQUIRED, HINT_CANCELLED, HINT_GOVERNANCE_DENIED,
+    HINT_INSPECT_RUNTIME_LOGS, HINT_INVALID_CONFIG, HINT_LOCK_TIMEOUT, HINT_NOT_EXPOSED,
+    HINT_PROTECTED_PATH, HINT_REQUIRES_ADMIN, HINT_VERDICT_FAILED,
+};
 use std::path::PathBuf;
 use thiserror::Error;
 
@@ -59,6 +71,15 @@ pub enum MaintError {
     #[error("Explicit approval (`--approve` / `dryRun=false, approve=true`) required for `{op}`")]
     ApprovalRequired { op: String },
 
+    #[error("Governance kernel refused ({error_code}/{code_num}): {detail}")]
+    GovernanceDenied {
+        code_num: u16,
+        error_code: &'static str,
+        exit_code: i32,
+        retryable: bool,
+        detail: String,
+    },
+
     #[error("Verification or audit verdict failed: {detail}")]
     VerdictFailed { detail: String },
 }
@@ -94,14 +115,15 @@ impl MaintError {
     #[must_use]
     pub fn exit_code(&self) -> i32 {
         match self {
-            Self::VerdictFailed { .. } => 10,
+            Self::VerdictFailed { .. } => EXIT_CODE_ATTENTION,
             Self::RequiresAdmin { .. }
             | Self::ProtectedPath { .. }
             | Self::MethodNotExposed { .. }
-            | Self::ApprovalRequired { .. } => 20,
-            Self::InvalidConfig(_) => 30,
-            Self::Cancelled { .. } => 130,
-            _ => 1,
+            | Self::ApprovalRequired { .. } => EXIT_CODE_CRITICAL_OR_AUTH,
+            Self::InvalidConfig(_) => EXIT_CODE_INVALID_ARGS,
+            Self::GovernanceDenied { exit_code, .. } => *exit_code,
+            Self::Cancelled { .. } => EXIT_CODE_CANCELLED,
+            _ => EXIT_CODE_RUNTIME_ERROR,
         }
     }
 
@@ -109,21 +131,22 @@ impl MaintError {
     #[must_use]
     pub fn error_code(&self) -> &'static str {
         match self {
-            Self::IoPath { .. } | Self::Io(_) => "E_IO",
-            Self::Json(_) => "E_JSON",
+            Self::IoPath { .. } | Self::Io(_) => ERROR_CODE_IO,
+            Self::Json(_) => ERROR_CODE_JSON,
             #[cfg(feature = "regex-rules")]
-            Self::Regex(_) => "E_REGEX",
-            Self::Win32 { .. } => "E_WIN32",
-            Self::RequiresAdmin { .. } => "E_REQUIRES_ADMIN",
-            Self::ProtectedPath { .. } => "E_PROTECTED_PATH",
-            Self::InvalidConfig(_) => "E_INVALID_CONFIG",
-            Self::ExternalCommand { .. } => "E_EXTERNAL_CMD",
-            Self::Database(_) => "E_DATABASE",
-            Self::LockTimeout { .. } => "E_LOCK_TIMEOUT",
-            Self::Cancelled { .. } => "E_CANCELLED",
-            Self::MethodNotExposed { .. } => "E_NOT_EXPOSED",
-            Self::ApprovalRequired { .. } => "E_APPROVAL_REQUIRED",
-            Self::VerdictFailed { .. } => "E_VERDICT_FAILED",
+            Self::Regex(_) => ERROR_CODE_REGEX,
+            Self::Win32 { .. } => ERROR_CODE_WIN32,
+            Self::RequiresAdmin { .. } => ERROR_CODE_REQUIRES_ADMIN,
+            Self::ProtectedPath { .. } => ERROR_CODE_PROTECTED_PATH,
+            Self::InvalidConfig(_) => ERROR_CODE_INVALID_CONFIG,
+            Self::ExternalCommand { .. } => ERROR_CODE_EXTERNAL_CMD,
+            Self::Database(_) => ERROR_CODE_DATABASE,
+            Self::LockTimeout { .. } => ERROR_CODE_LOCK_TIMEOUT,
+            Self::Cancelled { .. } => ERROR_CODE_CANCELLED,
+            Self::MethodNotExposed { .. } => ERROR_CODE_NOT_EXPOSED,
+            Self::ApprovalRequired { .. } => ERROR_CODE_APPROVAL_REQUIRED,
+            Self::GovernanceDenied { error_code, .. } => error_code,
+            Self::VerdictFailed { .. } => ERROR_CODE_VERDICT_FAILED,
         }
     }
 
@@ -131,39 +154,29 @@ impl MaintError {
     #[must_use]
     pub fn to_envelope(&self) -> MaintErrorEnvelope {
         let hint = match self {
-            Self::RequiresAdmin { .. } => {
-                "Re-run elevated via `maint uac-batch` or Task Scheduler Highest IL"
-            }
-            Self::ProtectedPath { .. } => {
-                "Target falls inside `policy.protected_prefixes` and was refused"
-            }
-            Self::InvalidConfig(_) => {
-                "Check config/plan format using `maint schema` or `maint capabilities`"
-            }
-            Self::LockTimeout { .. } => {
-                "Another maintenance worker holds the named mutex; retry cleanly"
-            }
-            Self::Cancelled { .. } => {
-                "Operation was cancelled cooperatively; re-run or resume when ready"
-            }
-            Self::MethodNotExposed { .. } => {
-                "Inspect active profile/policy via `maint capabilities` or `maint://protocol/catalog`"
-            }
-            Self::ApprovalRequired { .. } => {
-                "Preview first with dry-run, then re-run with `--approve` (or `dryRun=false, approve=true`)"
-            }
-            Self::VerdictFailed { .. } => {
-                "Inspect constraint rows in the structured audit/verification report"
-            }
-            _ => "Inspect runtime logs via `maint report logs --hours 24`",
+            Self::RequiresAdmin { .. } => HINT_REQUIRES_ADMIN,
+            Self::ProtectedPath { .. } => HINT_PROTECTED_PATH,
+            Self::InvalidConfig(_) => HINT_INVALID_CONFIG,
+            Self::LockTimeout { .. } => HINT_LOCK_TIMEOUT,
+            Self::Cancelled { .. } => HINT_CANCELLED,
+            Self::MethodNotExposed { .. } => HINT_NOT_EXPOSED,
+            Self::ApprovalRequired { .. } => HINT_APPROVAL_REQUIRED,
+            Self::GovernanceDenied { .. } => HINT_GOVERNANCE_DENIED,
+            Self::VerdictFailed { .. } => HINT_VERDICT_FAILED,
+            _ => HINT_INSPECT_RUNTIME_LOGS,
         };
         let tc = crate::logging::current_trace_context();
+        let retryable = match self {
+            Self::LockTimeout { .. } | Self::Cancelled { .. } => true,
+            Self::GovernanceDenied { retryable, .. } => *retryable,
+            _ => false,
+        };
         MaintErrorEnvelope {
             ok: false,
             exit_code: self.exit_code(),
             error_code: self.error_code().to_owned(),
             message: self.to_string(),
-            retryable: matches!(self, Self::LockTimeout { .. } | Self::Cancelled { .. }),
+            retryable,
             hint: hint.to_owned(),
             trace_id: tc.trace_id,
             op_id: tc.parent_op_id,

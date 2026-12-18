@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 pub use governance_cfg::{
     ActionTier, AuditMetricBag, CompareOp, DeclarativeConstraintRule, DocsContractCfg,
     ElevationRegistry, ElevationTaskEntry, ElevationTiers, GovernanceConstraintSpec,
-    GovernanceMatrix, evaluate_declarative_rule,
+    GovernanceLedgerFlushMode, GovernanceMatrix, GovernanceRuntimeCfg, evaluate_declarative_rule,
 };
 pub use logging_cfg::{
     ComponentRotationCfg, DistillCfg, DomainClassifierRuleSpec, ExternalReadOnlySourceSpec,
@@ -70,8 +70,8 @@ pub use policy::{
     MemoryBridgeCfg, MonitoredPluginSpec, NetworkLogRotationCfg, NetworkProfileCfg,
     OrphanPruneRuleSpec, PeerNodeSpec, PluginProbeSpec, Policy, ProcessIsolationCfg, RuntimeMonCfg,
     RuntimePoolsCfg, ScanZoneCfg, ScheduledTaskTemplateSpec, SupervisorPolicyCfg, SystemTuningCfg,
-    TaskEventTriggerSpec, TaskHealthPolicyCfg, TasksCatalogCfg, ThresholdsCfg, WorkspaceAliasCfg,
-    WslCleanCfg, WslCleanRuleSpec, WslGovCfg, parse_https_probe_target,
+    TaskEventTriggerSpec, TaskHealthPolicyCfg, TaskPathBinding, TasksCatalogCfg, ThresholdsCfg,
+    WorkspaceAliasCfg, WslCleanCfg, WslCleanRuleSpec, WslGovCfg, parse_https_probe_target,
 };
 pub use prefix_trie::PathPrefixTrie;
 pub use session_cfg::{

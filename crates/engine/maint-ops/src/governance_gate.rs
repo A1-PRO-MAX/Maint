@@ -25,8 +25,8 @@ pub fn authorize_ops_mutation(
 ) -> Result<ConsumedPermitReceipt> {
     let policy = maint_core::pool::global_policy_pool()
         .snapshot_for(main_dir)
-        .map(|s| (*s.policy).clone())
-        .unwrap_or_default();
+        .map(|snapshot| snapshot.policy)
+        .unwrap_or_else(|_| std::sync::Arc::new(Policy::default()));
     let resolved_out = out_dir_opt
         .map(Path::to_path_buf)
         .unwrap_or_else(|| resolve_out_dir_from_home(main_dir, None));
@@ -55,21 +55,27 @@ pub fn authorize_ops_mutation_with_policy(
     target_paths: &[PathBuf],
     requires_safelist: bool,
 ) -> Result<ConsumedPermitReceipt> {
-    let op_id = maint_core::new_op_id("ops");
+    let op_id = maint_core::new_op_id(maint_core::strings::OP_PREFIX_OPS);
     let target_uris: Vec<String> = target_paths
         .iter()
-        .map(|p| format!("maint-path://{}", p.display()))
+        .map(|target_path| {
+            format!(
+                "{}{}",
+                maint_core::strings::GOV_URI_SCHEME_PATH,
+                target_path.display()
+            )
+        })
         .collect();
-    let meta = maint_governance::OcapAuthorizationMeta {
+    let ocap_meta = maint_governance::OcapAuthorizationMeta {
         principal: maint_governance::PrincipalContext {
-            principal_id: "maint-ops".to_owned(),
+            principal_id: maint_core::strings::PRINCIPAL_MAINT_OPS.to_owned(),
             kind: maint_governance::PrincipalKind::AiAgentMcp,
             ..Default::default()
         },
         target_uris: &target_uris,
         ..Default::default()
     };
-    let req = GovernanceRequest {
+    let gov_request = GovernanceRequest {
         op_id: &op_id,
         action_name,
         required_tier,
@@ -80,8 +86,15 @@ pub fn authorize_ops_mutation_with_policy(
         requires_delete_tree_guard: false,
     };
     let ledger_path = out_dir.map(maint_governance::governance_decisions_path);
-    let permit = if let Some(ctx) = ctx_opt {
-        GovernanceKernel::authorize_ocap_port(ctx, policy, ledger_path.as_deref(), &req, &meta)?
+    let permit = if let Some(exec_ctx) = ctx_opt {
+        GovernanceKernel::authorize_with_runtime(
+            exec_ctx,
+            policy,
+            ledger_path.as_deref(),
+            &gov_request,
+            &ocap_meta,
+            &policy.governance_runtime,
+        )?
     } else {
         let trace_ctx = maint_core::current_trace_context();
         let entered = ExecutionContext::enter(
@@ -96,12 +109,13 @@ pub fn authorize_ops_mutation_with_policy(
             },
             None,
         );
-        GovernanceKernel::authorize_ocap_port(
+        GovernanceKernel::authorize_with_runtime(
             &entered,
             policy,
             ledger_path.as_deref(),
-            &req,
-            &meta,
+            &gov_request,
+            &ocap_meta,
+            &policy.governance_runtime,
         )?
     };
     permit.consume_once(action_name)

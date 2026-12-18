@@ -830,7 +830,8 @@ pub fn run_dedup_with_sink(
     if !opts.dry_run && (opts.refs_clone || opts.execution_mode != DedupExecutionMode::DryRun) {
         let op_id = maint_core::new_op_id("dedup");
         let target_paths = [opts.root.clone()];
-        let _receipt = maint_governance::GovernanceKernel::authorize_standalone_and_consume(
+        let _receipt = crate::authorize_remediate_and_consume(
+            None,
             policy,
             opts.cache_dir.as_deref(),
             &maint_governance::GovernanceRequest {

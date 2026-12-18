@@ -45,8 +45,8 @@ fn build_redacted_error_envelope_dyn(
             let tc = maint_core::current_trace_context();
             MaintErrorEnvelope {
                 ok: false,
-                exit_code: 1,
-                error_code: "E_RUNTIME".to_owned(),
+                exit_code: crate::strings::EXIT_CODE_RUNTIME_ERROR,
+                error_code: crate::strings::ERROR_CODE_RUNTIME.to_owned(),
                 message: fallback_msg(),
                 retryable: false,
                 hint: fallback_hint.to_owned(),
@@ -194,11 +194,14 @@ impl std::io::Write for LimitedStringWriter {
             self.overflowed = true;
             return Err(std::io::Error::new(
                 std::io::ErrorKind::WriteZero,
-                "payload_ceiling",
+                crate::strings::TRUNCATE_REASON_CEILING,
             ));
         }
         let s = std::str::from_utf8(data).map_err(|_| {
-            std::io::Error::new(std::io::ErrorKind::InvalidData, "non_utf8_json_chunk")
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                crate::strings::NON_UTF8_JSON_CHUNK_ERR,
+            )
         })?;
         self.buf.push_str(s);
         Ok(data.len())
@@ -284,7 +287,7 @@ pub fn bound_mcp_response_payload_with_text(
         obj.insert("truncated".to_owned(), Value::Bool(true));
         obj.insert(
             "truncateReason".to_owned(),
-            Value::String("payload_ceiling".to_owned()),
+            Value::String(crate::strings::TRUNCATE_REASON_CEILING.to_owned()),
         );
         obj.insert("maxResponseBytes".to_owned(), Value::from(max_bytes as u64));
         if let Some(uri) = overflow_resource_uri {
@@ -303,11 +306,12 @@ pub fn bound_mcp_response_payload_with_text(
     let fallback = json!({
         "ok": payload.get("ok").and_then(Value::as_bool).unwrap_or(true),
         "truncated": true,
-        "truncateReason": "payload_ceiling_summary",
+        "truncateReason": crate::strings::TRUNCATE_REASON_SUMMARY,
         "maxResponseBytes": max_bytes,
         "overflowResourceUri": overflow_resource_uri,
     });
-    let fallback_text = serde_json::to_string(&fallback).unwrap_or_else(|_| "{}".to_owned());
+    let fallback_text = serde_json::to_string(&fallback)
+        .unwrap_or_else(|_| crate::strings::EMPTY_JSON_OBJECT.to_owned());
     (fallback, fallback_text, true)
 }
 
@@ -335,7 +339,7 @@ pub fn paginate_mcp_array(
     let offset = match cursor.map(str::trim).filter(|s| !s.is_empty()) {
         None => 0usize,
         Some(raw) => raw
-            .strip_prefix("off:")
+            .strip_prefix(crate::strings::MCP_CURSOR_OFFSET_PREFIX)
             .and_then(|n| n.parse::<usize>().ok())
             .ok_or_else(|| format!("invalid pagination cursor `{raw}`"))?,
     };
@@ -346,7 +350,8 @@ pub fn paginate_mcp_array(
         return Ok((Value::Array(Vec::new()), None));
     }
     let end = offset.saturating_add(eff_page).min(vec.len());
-    let next = (end < vec.len()).then(|| format!("off:{end}"));
+    let next =
+        (end < vec.len()).then(|| format!("{}{end}", crate::strings::MCP_CURSOR_OFFSET_PREFIX));
     Ok((Value::Array(vec[offset..end].to_vec()), next))
 }
 
@@ -394,7 +399,7 @@ pub fn filter_mcp_tools_ref(
                 meta.insert("compactSchema".to_owned(), Value::Bool(true));
                 meta.insert(
                     "schemaUri".to_owned(),
-                    Value::String("maint://protocol/catalog".to_owned()),
+                    Value::String(crate::strings::URI_MCP_PROTOCOL_CATALOG.to_owned()),
                 );
             }
             out.push(Value::Object(compact_obj));
@@ -443,7 +448,7 @@ pub fn filter_mcp_tools(
                 meta.insert("compactSchema".to_owned(), Value::Bool(true));
                 meta.insert(
                     "schemaUri".to_owned(),
-                    Value::String("maint://protocol/catalog".to_owned()),
+                    Value::String(crate::strings::URI_MCP_PROTOCOL_CATALOG.to_owned()),
                 );
             }
         }
@@ -464,46 +469,46 @@ pub fn build_rpc_protocol_err(
     let clean_msg = redact_text_cow(message);
     let (error_code, exit_code, retryable, hint) = match code {
         -32700 => (
-            "E_RPC_PARSE",
-            30,
+            crate::strings::ERROR_CODE_RPC_PARSE,
+            crate::strings::EXIT_CODE_INVALID_ARGS,
             false,
-            "Verify valid UTF-8 JSON-RPC 2.0 syntax.",
+            crate::strings::HINT_RPC_PARSE,
         ),
         -32600 => (
-            "E_RPC_INVALID_REQUEST",
-            30,
+            crate::strings::ERROR_CODE_RPC_INVALID_REQUEST,
+            crate::strings::EXIT_CODE_INVALID_ARGS,
             false,
-            "Include jsonrpc='2.0' and a non-empty method field.",
+            crate::strings::HINT_RPC_INVALID_REQUEST,
         ),
         -32601 => (
-            "E_RPC_METHOD_NOT_FOUND",
-            30,
+            crate::strings::ERROR_CODE_RPC_METHOD_NOT_FOUND,
+            crate::strings::EXIT_CODE_INVALID_ARGS,
             false,
-            "Call `server/discover` or `initialize` to inspect supported methods and extensions.",
+            crate::strings::HINT_RPC_METHOD_NOT_FOUND,
         ),
         -32602 => (
-            "E_INVALID_ARGS",
-            30,
+            crate::strings::ERROR_CODE_INVALID_ARGS,
+            crate::strings::EXIT_CODE_INVALID_ARGS,
             false,
-            "Inspect the tool or method schema via `tools/list` or `maint://protocol/catalog`.",
+            crate::strings::HINT_RPC_INVALID_ARGS,
         ),
         -32002 => (
-            "E_RESOURCE_NOT_FOUND",
-            30,
+            crate::strings::ERROR_CODE_RESOURCE_NOT_FOUND,
+            crate::strings::EXIT_CODE_INVALID_ARGS,
             false,
-            "List available URIs via `resources/list` or `resources/templates/list`.",
+            crate::strings::HINT_RPC_RESOURCE_NOT_FOUND,
         ),
         -32003 => (
-            "E_CANCELLED",
-            130,
+            crate::strings::ERROR_CODE_CANCELLED,
+            crate::strings::EXIT_CODE_CANCELLED,
             true,
-            "Operation was cooperatively cancelled; retry when ready.",
+            crate::strings::HINT_RPC_CANCELLED,
         ),
         _ => (
-            "E_RPC_INTERNAL",
-            1,
+            crate::strings::ERROR_CODE_RPC_INTERNAL,
+            crate::strings::EXIT_CODE_RUNTIME_ERROR,
             false,
-            "Inspect runtime logs via `maint_telemetry(kind='logs')`.",
+            crate::strings::HINT_RPC_INTERNAL,
         ),
     };
     rpc_err_with_data(
@@ -545,14 +550,19 @@ pub fn format_mcp_tool_call_ok(
     );
     let mut content = Vec::with_capacity(if link_info.is_some() { 2 } else { 1 });
     let mut text_item = serde_json::Map::with_capacity(2);
-    text_item.insert("type".to_owned(), Value::String("text".to_owned()));
+    text_item.insert(
+        "type".to_owned(),
+        Value::String(crate::strings::CONTENT_TYPE_TEXT.to_owned()),
+    );
     text_item.insert("text".to_owned(), Value::String(text));
     content.push(Value::Object(text_item));
     if let Some((uri, title)) = link_info {
         let mut ann = serde_json::Map::with_capacity(3);
         ann.insert(
             "audience".to_owned(),
-            Value::Array(vec![Value::String("assistant".to_owned())]),
+            Value::Array(vec![Value::String(
+                crate::strings::AUDIENCE_ASSISTANT.to_owned(),
+            )]),
         );
         ann.insert("priority".to_owned(), Value::from(0.7));
         ann.insert(
@@ -560,12 +570,15 @@ pub fn format_mcp_tool_call_ok(
             Value::String(timestamp_iso.to_owned()),
         );
         let mut link = serde_json::Map::with_capacity(5);
-        link.insert("type".to_owned(), Value::String("resource_link".to_owned()));
+        link.insert(
+            "type".to_owned(),
+            Value::String(crate::strings::RESOURCE_LINK_TYPE.to_owned()),
+        );
         link.insert("uri".to_owned(), Value::String(uri.to_owned()));
         link.insert("name".to_owned(), Value::String(title.to_owned()));
         link.insert(
             "mimeType".to_owned(),
-            Value::String("application/json".to_owned()),
+            Value::String(crate::strings::MIME_APPLICATION_JSON.to_owned()),
         );
         link.insert("annotations".to_owned(), Value::Object(ann));
         content.push(Value::Object(link));
@@ -581,7 +594,8 @@ pub fn format_mcp_tool_call_ok(
 #[must_use]
 pub fn format_mcp_tool_call_err(env: MaintErrorEnvelope) -> Value {
     let clean_env = redact_error_envelope(env);
-    let err_text = serde_json::to_string(&clean_env).unwrap_or_else(|_| "{}".to_owned());
+    let err_text = serde_json::to_string(&clean_env)
+        .unwrap_or_else(|_| crate::strings::EMPTY_JSON_OBJECT.to_owned());
     json!({
         "content": [{ "type": "text", "text": err_text }],
         "structuredContent": clean_env,

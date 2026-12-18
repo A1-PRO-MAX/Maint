@@ -1,6 +1,8 @@
 //! Canonical OS-agnostic CLI/NDJSON wire protocol contract (`maint.stream.v1`, semantic exit codes,
 //! and machine-readable `MaintErrorEnvelope` schema SSOT).
 
+use crate::strings;
+use maint_core::redaction::redact_text_cow;
 use serde_json::{Value, json};
 
 /// Canonical semantic exit code table shared by CLI frontends, schema introspection, and automation harnesses.
@@ -35,13 +37,14 @@ pub fn canonical_error_envelope_schema_json() -> Value {
 #[must_use]
 pub fn build_parse_error_envelope(msg: &str) -> maint_core::error::MaintErrorEnvelope {
     let tc = maint_core::current_trace_context();
+    let clean_msg = redact_text_cow(msg.trim()).into_owned();
     maint_core::error::MaintErrorEnvelope {
         ok: false,
-        exit_code: 30,
-        error_code: "E_INVALID_ARGS".to_owned(),
-        message: msg.trim().to_owned(),
+        exit_code: strings::EXIT_CODE_INVALID_ARGS,
+        error_code: strings::ERROR_CODE_INVALID_ARGS.to_owned(),
+        message: clean_msg,
         retryable: false,
-        hint: "Run `maint --help` or `maint schema` for command contract".to_owned(),
+        hint: strings::HINT_PARSE_ARGS.to_owned(),
         trace_id: tc.trace_id,
         op_id: tc.parent_op_id,
     }

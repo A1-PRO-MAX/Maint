@@ -464,3 +464,20 @@ fn eytzinger_index_matches_binary_search_and_bitset64_iterates_sparse_ones() {
     assert_eq!(collected, vec![0, 1, 63, 65, 127, 128, 199]);
     assert_eq!(bs.count_ones(), 7);
 }
+
+#[test]
+fn strings_registry_hex_and_bounded_line_behave_safely() {
+    use maint_primitives::strings::*;
+    let table: &[StaticStrPair] = &[("allow", OUTCOME_ALLOW), ("deny", OUTCOME_DENY)];
+    assert_eq!(lookup_static_str(table, "allow"), Some("ALLOW"));
+    assert_eq!(lookup_static_str(table, "missing"), None);
+
+    let hex = format_hex_lower_32(&[0xAB; 32]);
+    assert_eq!(hex.len(), 64);
+    assert!(hex.bytes().all(|b| b == b'a' || b == b'b'));
+
+    let mut line = String::new();
+    push_bounded_single_line("line1\r\nline2\0你好世界", &mut line, 16);
+    assert!(!line.contains(['\r', '\n', '\0']));
+    assert!(line.len() <= 16);
+}

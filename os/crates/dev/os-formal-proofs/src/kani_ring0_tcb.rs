@@ -261,7 +261,7 @@ fn stub_policy_sha256(desc: &StaticPolicyDescV2) -> [u8; 32] {
     out[10..12].copy_from_slice(&desc.binding_count.to_le_bytes());
     out[12..14].copy_from_slice(&desc.protected_uri_prefixes[0].len.to_le_bytes());
     out[14..16].copy_from_slice(&desc.allowed_mutation_prefixes[0].len.to_le_bytes());
-    out[16] = desc.enforce_zero_pty;
+    out[16] = desc.deny_agent_subprocesses;
     out[17] = desc.fail_closed_ledger;
     out[18] = desc.max_delegation_depth;
     out[19] = desc.max_budget_depth;
@@ -331,7 +331,7 @@ const P_SCHEME: StaticUriPrefixV2 = const_prefix(b"vfs://");
 
 const fn fixed_policy_desc() -> StaticPolicyDescV2 {
     let mut desc = StaticPolicyDescV2::zeroed();
-    desc.enforce_zero_pty = 1;
+    desc.deny_agent_subprocesses = 1;
     desc.fail_closed_ledger = 1;
     desc.default_permit_ttl_secs = 30;
     desc.max_delegation_depth = 2;

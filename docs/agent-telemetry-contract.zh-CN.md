@@ -2,9 +2,9 @@
 
 [English](agent-telemetry-contract.md) · [简体中文](agent-telemetry-contract.zh-CN.md) · [文档中心](README.zh-CN.md) · [README](../README.zh-CN.md) · [Agent 导读](agent-guide.zh-CN.md)
 
-本契约定义 **`Maint`**（`v3.20.0`）的命令行、MCP 接口、错误口径、OCap 治理规则与落盘格式。
+本契约定义 **`Maint`**（`v4.0.0`）的命令行、MCP 接口、错误口径、OCap 治理规则与落盘格式。
 
-> 最后验证：2026-12-16（`v3.20.0`）
+> 最后验证：2026-12-18（`v4.0.0`）
 
 ---
 
@@ -13,9 +13,10 @@
 ### 语义退出码
 - `0`：系统健康或操作成功（`M1` 达标且 `cleanableBytes <= 500 MB`）。
 - `10`：治理约束失败（`verdict != HEALTHY`）、`cleanableBytes > 500 MB` 或契约检查未通过（`net-verify` / `docs-verify` / `verify-prod`）。
-- `20`：缺少管理员权限（`E_REQUIRES_ADMIN`）或命中 `protected_prefixes` 安全拦截（`E_PROTECTED_PATH`）。
-- `30`：参数或配置无效（`E_INVALID_ARGS` / `E_INVALID_CONFIG`）、未显式确认 `--confirm-major` 升级，或执行计划过期/摘要被篡改。
-- `1`：未捕获运行时、Win32、SQLite 或外部命令异常（`E_RUNTIME` / `E_*`）。
+- `20`：缺少管理员权限（`E_REQUIRES_ADMIN`）、命中 `protected_prefixes` 安全拦截（`E_PROTECTED_PATH`）、工具未暴露（`E_NOT_EXPOSED`）、未附带 `--approve`（`E_APPROVAL_REQUIRED`）或鉴权/策略类 `GovernanceDenied`（`E_GOV_*`）。
+- `30`：参数或配置无效（`E_INVALID_ARGS` / `E_INVALID_CONFIG`）、未显式确认 `--confirm-major` 升级、计划过期/篡改，或预算/CAS/输入类 `GovernanceDenied`。
+- `130`：协作式取消令牌已触发（`E_CANCELLED`，`retryable: true`）。
+- `1`：未捕获运行时、Win32、SQLite、互斥锁超时（`E_LOCK_TIMEOUT`，`retryable: true`）或外部命令异常（`E_RUNTIME` / `E_*`）。
 
 ### `MaintErrorEnvelope`
 当开启 `--format json|jsonl` 或 `--agent-summary` 且失败时输出标准 JSON 错误信封：
@@ -46,7 +47,7 @@
 | **巡检与报告** | `audit [--scope Quick\|Full\|Security\|Network\|Context] [--no-wsl] [--include-context] [--all-zones]`、`report <memcache\|gc\|logs>`、`digest [--export-spec <json\|openmetrics\|otlp-json>]`、`context` | 亚秒级窄域与区域化体检、无头结构化 Markdown 表报与多卷开放趋势摘要（`byVolumeGb`）；高权限 `Full` 覆盖 `A16`/`A17`；`defenderExclusionPathsCount` 遵循 `Option<usize>` 可空约定 |
 | **计划与隔离回滚** | `plan [--target clean\|autogc\|dedup\|all] [--categories ...] [--out <FILE>] [--max-temp-days N]`、`apply --plan <FILE> [--approve]`、`rollback --plan <FILE>` | 30 分钟 TTL SHA-256 指纹可逆隔离（`<out_dir>\quarantine\<planId>\rollback.json`） |
 | **清理、压缩与去重** | `clean`、`autogc [--include-git] [--include-dormant-scan] [--interleaved] [--all-zones] [--auto-compact-cold] [--ignore-hw-guard] [--watermark-mode gb\|pct]`、`dedup [--path <DIR>] [--min-kb 64] [--scan-backend auto\|mft\|worksteal] [--refs-clone]`、`governor` | 4-Zone 护盘清理（含可选 `.git` 仓与嵌套/子缓存精准探针）、原生 Cargo 指纹图精剪、多卷 NTFS USN 与桶级缓存失效、WOF 香农熵/冷龄/实测回缩压缩、ReFS 共享区段校验与 NTFS 硬链接去重（`MftArenaIndex` + `stat_mft_parent_dirs_batch`、`MDED05` 64B 有序边缓存索引 + 稀疏区间 BLAKE3 流式哈希）、Docker/WSL2 `VhdxCompact` 观测 |
-| **配置、扩展与守护** | `config <domains\|inventory\|get\|schema\|doctor\|set\|patch\|reset-overlay\|split-local>`、`zones <list\|probe\|discover-autogc\|register-autogc\|unregister-autogc>`、`daemon <status\|reload>`、`tasks <status\|install\|uninstall\|register\|unregister\|run\|stop\|enable\|disable>`（`--user-scope --optional --owner --log-component`）、`companion <status\|register\|remove\|pause\|resume\|logs\|sync\|stop>`（`--user-scope --cluster-errors --prune-app-logs`） | `4+1` 统一 `.local.json` 控制面（8 逻辑配置域）+ Medium-IL `third-party-extensions.json`、动态 Zone/规则、热更新、单任务 COM 全生命周期（支持 `Interval`/`Boot`/`Idle`/`RestartOnFailure`）与语义化伴生服务监管（`liveness_checks`、`watch_reload`、TTL 暂停、日志聚类与保留） |
+| **配置、扩展与守护** | `config <domains\|inventory\|get\|schema\|doctor\|set\|patch\|reset-overlay\|split-local>`、`gov <presets\|inspect\|plan-apply\|apply\|rollback>`、`zones <list\|probe\|discover-autogc\|register-autogc\|unregister-autogc>`、`daemon <status\|reload>`、`tasks <status\|install\|uninstall\|register\|unregister\|run\|stop\|enable\|disable>`（`--user-scope --optional --owner --log-component`）、`companion <status\|register\|remove\|pause\|resume\|logs\|sync\|stop>`（`--user-scope --cluster-errors --prune-app-logs`） | `4+1` 统一 `.local.json` 控制面（8 逻辑配置域）、声明式安全治理预设管理（`--preset <strict_noninteractive\|agent_sandbox\|headless_server\|microkernel_minimal>`、`--precondition-etag`）、动态 Zone/规则、热更新、单任务 COM 全生命周期与语义化伴生服务监管 |
 | **网络、运维与 MCP** | `net-verify`、`net-stacks <status\|register\|remove\|sync\|diff\|rollback\|env>`、`tz-probe [--deep]`、`docs-verify`、`doh <check\|ensure\|apply\|restore\|nudge\|status>`、`harden`、`uac-batch <--plan <FILE> \| flags>`、`deploy [--with-statistics \| --without-statistics]`、`verify-prod`、`releases <list\|show>`、`distill`、`token-ledger`、`manual`、`sync-memory-bridge`、`mcp-serve [--profile core\|standard\|full]` | 泛化代理/时区冲突探针、声明式网络栈与 `.pbprofile` / `LkgCompileRing` / SHA-256 进程别名同步、可选 DoH 守卫、白名单提权批处理、现网原子部署台账、并发读写分离 stdio MCP 2.0 |
 
 ### 开发与发版域 CLI（`maint-dev.exe`，独立 Crate `crates/dev/maint-dev`）
@@ -70,13 +71,13 @@
 
 ---
 
-## 3. 动态裁剪 MCP 服务端（`maint mcp-serve`，协议 `2026-07-28` / `2025-11-25`）
+## 3. 动态裁剪 MCP 服务端（`maint mcp-serve`，协议 `2026-07-28`）
 
 - **动态裁剪门控**：`maint mcp-serve` 根据 `--profile core|standard|full`（默认 `standard`）、`policy.mcp.expose_mutation_tools` 与宿主能力动态注册工具面。
 - **6 个物理正交聚类工具（`maint_protocol::mcp_contract`）**：全部 MCP 工具收敛为 `observe`（`maint_observe`）、`telemetry`（`maint_telemetry`）、`remediate`（`maint_remediate`）、`storage_policy`（`maint_storage_policy`）、`control_plane`（`maint_control_plane`）、`extensions`（`maint_extensions`）。
 
 - **协议与能力声明**：
-  - 支持 `["2026-07-28", "2025-11-25", "2025-06-18"]` 协商（默认首选 `2026-07-28` 无状态 `server/discover`、单请求 `_meta` 能力携带、可缓存 `tools/list` TTL 与模块化 Tasks 扩展；`v3.0.0` 已彻底移除历史 `2024-11-05` 与 `2025-03-26`，未知请求默认升级至 `2026-07-28`）；
+  - 严格锁定单版本 `["2026-07-28"]` 协议协商（`SUPPORTED_MCP_VERSIONS` — 无状态 `server/discover`、单请求 `_meta` 能力携带、可缓存 `tools/list` TTL 与模块化 Tasks 扩展；`v3.0.0` 移除历史 `2024-11-05`/`2025-03-26`，`v4.0.0` 彻底退役 `2025-06-18`/`2025-11-25`，旧版请求统一归一化为 `2026-07-28`）；
   - 声明 `logging`（`logging/setLevel`）、`resources/templates/list`、`title` + `_meta` 聚类元数据、Draft 2020-12 `outputSchema`、`notifications/progress` 令牌推送、`LimitedStringWriter` UTF-8 安全有界序列化（`1 MiB` stdio 行长边界、`1.5 MiB` 体积封顶）及全链路脱敏 `MaintErrorEnvelope`。
 
 ### 各 Profile 暴露工具列表（6 大正交聚类）
@@ -86,7 +87,7 @@
   - `maint_remediate`：统一 OCap 持证执行闭环。`action='plan'` 在任意模式下始终可用（生成 30m TTL SHA-256 计划，支持 `clean|autogc|dedup|sessions|all`）；开启 `expose_mutation_tools = true` 后（默认 `dryRun=true`，需显式 `dryRun=false, approve=true`）解锁受线性 `GovernancePermit` 门控的 `apply_plan`、`rollback_plan`、`autogc`、`clean`、`dedup`、`governor` 与 `distill`，并守卫 `QUARANTINE_ROLLBACK_PROTECT_SECS = 1800` 回滚窗与 `<= 80%` 预算 FIFO 淘汰。
 - **政策与控制面聚类**：
   - `maint_storage_policy`（受 `expose_mutation_tools = true` 门控；默认 `dryRun=true`，写入须显式 `approve=true`）：管理自定义 Zone、审计规则、AutoGC 路径、`wsl_clean`、磁盘预设与水位政策（只读探针独占收敛至 `maint_observe`）。
-  - `maint_control_plane`（`Standard`/`Full`；只读 `config.*`/`net.*`/`daemon.status`/`tasks.status` 常驻可用；变更操作 `config.{set,patch,reset_overlay}`、`net.*`、`daemon.reload`、`tasks.*` 受 `expose_mutation_tools = true` + `dryRun=false, approve=true` 门控）：统一收敛 5 文件 / 8 域配置控制平面、网络栈 / 预设 / DoH / LKG（移除冗余 `net.tz_probe` -> 统一走 `maint_observe`）、Dual-IL 守护热重载与 COM 计划任务生命周期。
+  - `maint_control_plane`（`Standard`/`Full`；只读 `config.*`/`gov.{presets,inspect,plan_apply}`/`net.*`/`daemon.status`/`tasks.status` 常驻可用；变更操作 `config.{set,patch,reset_overlay}`、`gov.{apply,rollback}`、`net.*`、`daemon.reload`、`tasks.*` 受 `expose_mutation_tools = true` + `dryRun=false, approve=true` 门控）：统一收敛 5 文件 / 8 域配置控制平面、声明式治理预设管理（`govPreset`、`govProfile`、`preconditionEtag`、`lkgGeneration`）、网络栈 / 预设 / DoH / LKG、Dual-IL 守护热重载与 COM 计划任务生命周期。
   - `maint_extensions`（在 `Standard` 下按需暴露，或 `Full` 常驻暴露；只读模式下自动收敛 `action` 并声明 `readOnlyHint: true`）：探测与管理可选组件、`companion_supervisors`、`agent_adapters`、会话生命周期/SubAgent GC 规则与 `custom_measures`。
   - stdio 与 Open Bus `/mcp` 的 `tools/list` 均支持按 `cluster` 过滤与 `compact` 精简模式的渐进式发现。
 
@@ -111,4 +112,4 @@
 | **安全与提权卫生（`2`）** | `CON-ELEV-01` (`T3_ELEVATED_BATCH`)、`CON-ELEV-02` (`T1_USER_AUTO_SAFE`) |
 | **日志、助手、推理、WSL 与上下文（`7`）** | `CON-LOG-01` (`T1_USER_AUTO_SAFE`)、`CON-AGENT-01` (`T1_USER_AUTO_SAFE`)、`CON-AGENT-02` (`T0_READONLY`)、`CON-INF-01` (`T1_USER_AUTO_SAFE`)、`CON-WSL-01` (`T1_USER_AUTO_SAFE`)、`CON-CTX-01` (`T0_READONLY`)、`CON-CTX-02` (`T0_READONLY`) |
 
-- **运行态唯一根目录（`%LOCALAPPDATA%\Maint\`，由 `DATASET_CATALOG` 统一纳管 23 项数据集）**：原子有界 JSONL `RollingStore<T>`（`reports\history-metrics.jsonl`、`reports\runtime-trend.jsonl`、`analytics\telemetry-digest-history.jsonl`、`analytics\push-stream.jsonl` CloudEvents v1.0、`logs\boot-snapshots.jsonl`、`logs\gc-ledger.jsonl`、Fail-Closed SHA-256 哈希链 `logs\governance-decisions.jsonl` + RFC 6962 `MerkleLog`、`logs\companions\<stem>.log` EXT 隔离日志、`analytics\sessions\sessions-index.jsonl`、`analytics\sessions\sessions-ir.jsonl`）、轻量审计摘要（`reports\audit-latest.json` 仅保留 `agentSessions` 分类汇总与指向明细的 `detailReportPath`）、`reports\{telemetry-digest-latest.json,telemetry-digest-latest.md,telemetry.prom,otlp-metrics-latest.json}`、`config\third-party-extensions.json`（管理员侧 4 个收口核心文件 `policy(.local).json`、`network(.local).json`、`logging-policy(.local).json`、`catalog-overrides.local.json` 驻留于 `<MAINT_HOME>\config\`）、有界淘汰 `state\dedup-edge-cache*.{bin,json}`、`logs\incidents`、`state\scan-zones-cache.json`、`state\reload-trace.json`、`state\session-lifecycle-state.json`、`state\companion-pause-<id>.json`、`state\telemetry-push-token`、`state\daemon-{sys,user}-state.json`、`quarantine\<planId>\rollback.json` 与 `plans\`、`backups\`、`.deploy-backup\`、`analytics\sessions\archives\*.maintpack`（L4 FastCDC + `flate2`/`zlib-rs` 冷存档，兼容 `ruzstd` 读取 v1 Zstd 包）、`analytics\sessions\sessions-catalog.sqlite*`（零拷贝 LRU 解析缓存 + FTS5 `unicode61` 检索 + `v_normalized_sessions` 视图 + `cold_archives`）与 `analytics\sessions\usage-ledger.sqlite*`（WAL 模式 + `STRICT, WITHOUT ROWID` `ledger_daily_strict_rollups` + `session_governance.ledger_retain_days` 驱动的无损 `api_calls_rollups` 压缩 + 无锁 `wal_checkpoint(TRUNCATE)` / `VACUUM`）；部署审计日志同步经 `RollingStore` 写入 `<MAINT_HOME>\logs\deploy-audit.jsonl` 与 `<MAINT_HOME>\releases\deployments.jsonl`。
+- **运行态唯一根目录（`%LOCALAPPDATA%\Maint\`，由 `DATASET_CATALOG` 统一纳管 23 项数据集）**：原子有界 JSONL `RollingStore<T>`（`reports\history-metrics.jsonl`、`reports\runtime-trend.jsonl`、`analytics\telemetry-digest-history.jsonl`、`analytics\push-stream.jsonl` CloudEvents v1.0、`logs\boot-snapshots.jsonl`、`logs\gc-ledger.jsonl`、Fail-Closed SHA-256 哈希链 `logs\governance-decisions.jsonl` + RFC 6962 `MerkleLog`、`logs\companions\<stem>.log` EXT 隔离日志、`analytics\sessions\sessions-index.jsonl`、`analytics\sessions\sessions-ir.jsonl`）、轻量审计摘要（`reports\audit-latest.json` 仅保留 `agentSessions` 分类汇总与指向明细的 `detailReportPath`）、`reports\{telemetry-digest-latest.json,telemetry-digest-latest.md,telemetry.prom,otlp-metrics-latest.json}`、`config\third-party-extensions.json`（管理员侧 4 个收口核心文件 `policy(.local).json`、`network(.local).json`、`logging-policy(.local).json`、`catalog-overrides.local.json` 驻留于 `<MAINT_HOME>\config\`）、有界淘汰 `state\dedup-edge-cache*.{bin,json}`、`logs\incidents`、`state\scan-zones-cache.json`、`state\reload-trace.json`、`state\session-lifecycle-state.json`、`state\companion-pause-<id>.json`、`state\telemetry-push-token`、`state\daemon-{sys,user}-state.json`、`quarantine\<planId>\rollback.json` 与 `plans\`、`backups\`、`.deploy-backup\`、`analytics\sessions\archives\*.maintpack`（L4 FastCDC + `flate2`/`zlib-rs` `MAINTPK2`/`MAINTPK3` 冷存档，`v4.0.0` 已移除旧版 `MAINTPK1`/`ruzstd`）、`analytics\sessions\sessions-catalog.sqlite*`（零拷贝 LRU 解析缓存 + FTS5 `unicode61` 检索 + `v_normalized_sessions` 视图 + `cold_archives`）与 `analytics\sessions\usage-ledger.sqlite*`（WAL 模式 + `STRICT, WITHOUT ROWID` `ledger_daily_strict_rollups` + `session_governance.ledger_retain_days` 驱动的无损 `api_calls_rollups` 压缩 + 无锁 `wal_checkpoint(TRUNCATE)` / `VACUUM`）；部署审计日志同步经 `RollingStore` 写入 `<MAINT_HOME>\logs\deploy-audit.jsonl` 与 `<MAINT_HOME>\releases\deployments.jsonl`。

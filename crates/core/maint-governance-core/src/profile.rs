@@ -2,14 +2,15 @@
 //! Kleene conflict checker, and deterministic [`GovernancePolicyCompiler`] producing an immutable
 //! `O(L)` [`CompiledGovernancePolicy`] backed by [`maint_primitives::KleenePrefixPolicy`].
 
-use alloc::borrow::ToOwned;
+use alloc::borrow::{Cow, ToOwned};
 use alloc::collections::BTreeSet;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
-use core::fmt::Write as _;
-use maint_primitives::{KleenePrefixPolicy, KleeneVerdict, PathStyle};
+use maint_primitives::{
+    KleenePrefixPolicy, KleeneVerdict, PathStyle, format_hex_lower_32, limits, strings,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -18,41 +19,49 @@ use crate::pdp::{
     MAX_DELEGATION_DEPTH, PrincipalKind, uri_within_prefix,
 };
 
+pub const PRESET_ID_STRICT_NONINTERACTIVE: &str = "strict_noninteractive";
+pub const PRESET_ID_AGENT_SANDBOX: &str = "agent_sandbox";
+pub const PRESET_ID_HEADLESS_SERVER: &str = "headless_server";
+pub const PRESET_ID_MICROKERNEL_MINIMAL: &str = "microkernel_minimal";
+pub const PROFILE_ID_FAIL_CLOSED_MINIMAL: &str = "fail_closed_minimal";
+
 /// Built-in verified Governance Kernel security profiles for 1-round-trip AI Agent selection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GovernancePresetId {
-    ZeroPtyStrict,
+    StrictNonInteractive,
     AgentSandbox,
     HeadlessServer,
-    Ring0Microkernel,
+    MicrokernelMinimal,
 }
 
 impl GovernancePresetId {
     pub const ALL: [Self; 4] = [
-        Self::ZeroPtyStrict,
+        Self::StrictNonInteractive,
         Self::AgentSandbox,
         Self::HeadlessServer,
-        Self::Ring0Microkernel,
+        Self::MicrokernelMinimal,
     ];
 
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::ZeroPtyStrict => "zero_pty_strict",
-            Self::AgentSandbox => "agent_sandbox",
-            Self::HeadlessServer => "headless_server",
-            Self::Ring0Microkernel => "ring0_microkernel",
+            Self::StrictNonInteractive => PRESET_ID_STRICT_NONINTERACTIVE,
+            Self::AgentSandbox => PRESET_ID_AGENT_SANDBOX,
+            Self::HeadlessServer => PRESET_ID_HEADLESS_SERVER,
+            Self::MicrokernelMinimal => PRESET_ID_MICROKERNEL_MINIMAL,
         }
     }
 
     #[must_use]
     pub fn parse(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
-            "zero_pty_strict" | "zero-pty-strict" => Some(Self::ZeroPtyStrict),
-            "agent_sandbox" | "agent-sandbox" => Some(Self::AgentSandbox),
-            "headless_server" | "headless-server" => Some(Self::HeadlessServer),
-            "ring0_microkernel" | "ring0-microkernel" => Some(Self::Ring0Microkernel),
+            PRESET_ID_STRICT_NONINTERACTIVE | "strict-noninteractive" => {
+                Some(Self::StrictNonInteractive)
+            }
+            PRESET_ID_AGENT_SANDBOX | "agent-sandbox" => Some(Self::AgentSandbox),
+            PRESET_ID_HEADLESS_SERVER | "headless-server" => Some(Self::HeadlessServer),
+            PRESET_ID_MICROKERNEL_MINIMAL | "microkernel-minimal" => Some(Self::MicrokernelMinimal),
             _ => None,
         }
     }
@@ -78,13 +87,13 @@ pub struct NamespacePolicyRuleV1 {
     pub read_only: bool,
 }
 
-/// Strictly-typed, OS-agnostic declarative configuration manifest for the Ring 1 Governance Kernel.
+/// Strictly-typed, OS-agnostic declarative configuration manifest for the Host Governance Engine.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct GovernanceKernelProfileV1 {
+pub struct SecurityGovernanceProfileV4 {
     pub schema_version: u32,
     pub profile_id: String,
-    pub enforce_zero_pty: bool,
+    pub deny_agent_subprocesses: bool,
     pub fail_closed_ledger: bool,
     pub default_permit_ttl_secs: i64,
     pub max_delegation_depth: u8,
@@ -95,15 +104,15 @@ pub struct GovernanceKernelProfileV1 {
     pub namespace_bindings: Vec<NamespacePolicyRuleV1>,
 }
 
-impl GovernanceKernelProfileV1 {
+impl SecurityGovernanceProfileV4 {
     /// Materialize a verified built-in governance profile preset with zero OS-specific literals.
     #[must_use]
     pub fn from_preset(preset: GovernancePresetId) -> Self {
         match preset {
-            GovernancePresetId::ZeroPtyStrict => Self {
-                schema_version: 1,
+            GovernancePresetId::StrictNonInteractive => Self {
+                schema_version: limits::GOV_PROFILE_SCHEMA_VERSION,
                 profile_id: preset.as_str().to_owned(),
-                enforce_zero_pty: true,
+                deny_agent_subprocesses: true,
                 fail_closed_ledger: true,
                 default_permit_ttl_secs: 60,
                 max_delegation_depth: 3,
@@ -111,76 +120,76 @@ impl GovernanceKernelProfileV1 {
                     PrincipalCeilingRuleV1 {
                         kind: PrincipalKind::AiAgentMcp,
                         max_tier: ExposureTier::T1Reversible,
-                        max_budget: BlastRadiusBudget::zero_pty_bounded(32, 32 * 1024 * 1024, 16),
+                        max_budget: BlastRadiusBudget::bounded(32, 32 * 1024 * 1024, 16),
                         require_elicitation_for_t2: true,
                         allow_subprocesses: false,
                     },
                     PrincipalCeilingRuleV1 {
                         kind: PrincipalKind::HumanCli,
                         max_tier: ExposureTier::T2Elevated,
-                        max_budget: BlastRadiusBudget::zero_pty_bounded(128, 256 * 1024 * 1024, 64),
+                        max_budget: BlastRadiusBudget::bounded(128, 256 * 1024 * 1024, 64),
                         require_elicitation_for_t2: true,
                         allow_subprocesses: false,
                     },
                 ],
                 protected_uri_prefixes: vec![
-                    "kern.vfs://boot".to_owned(),
-                    "kern.gov://cap".to_owned(),
-                    "kern.vfs://system".to_owned(),
-                    "kern.vfs://credentials".to_owned(),
-                    "maint://home/config".to_owned(),
+                    strings::URI_KERN_VFS_BOOT.to_owned(),
+                    strings::URI_KERN_GOV_CAP.to_owned(),
+                    strings::URI_KERN_VFS_SYSTEM.to_owned(),
+                    strings::URI_KERN_VFS_CREDENTIALS.to_owned(),
+                    strings::URI_MAINT_HOME_CONFIG.to_owned(),
                 ],
                 allowed_mutation_uri_prefixes: vec![
-                    "kern.vfs://workspace".to_owned(),
-                    "kern.vfs://cache".to_owned(),
-                    "maint://quarantine".to_owned(),
+                    strings::URI_KERN_VFS_WORKSPACE.to_owned(),
+                    strings::URI_KERN_VFS_CACHE.to_owned(),
+                    strings::URI_MAINT_QUARANTINE.to_owned(),
                 ],
                 namespace_bindings: vec![
                     NamespacePolicyRuleV1 {
-                        mount_prefix: "maint.observe://".to_owned(),
-                        provider_domain: "maint.observe".to_owned(),
+                        mount_prefix: strings::URI_MAINT_OBSERVE_ROOT.to_owned(),
+                        provider_domain: strings::DOMAIN_MAINT_OBSERVE.to_owned(),
                         read_only: true,
                     },
                     NamespacePolicyRuleV1 {
-                        mount_prefix: "kern.vfs://workspace".to_owned(),
-                        provider_domain: "kern.vfs".to_owned(),
+                        mount_prefix: strings::URI_KERN_VFS_WORKSPACE.to_owned(),
+                        provider_domain: strings::DOMAIN_KERN_VFS.to_owned(),
                         read_only: false,
                     },
                 ],
             },
             GovernancePresetId::AgentSandbox => Self {
-                schema_version: 1,
+                schema_version: limits::GOV_PROFILE_SCHEMA_VERSION,
                 profile_id: preset.as_str().to_owned(),
-                enforce_zero_pty: true,
+                deny_agent_subprocesses: true,
                 fail_closed_ledger: true,
                 default_permit_ttl_secs: 90,
                 max_delegation_depth: 4,
                 principal_ceilings: vec![PrincipalCeilingRuleV1 {
                     kind: PrincipalKind::AiAgentMcp,
                     max_tier: ExposureTier::T1Reversible,
-                    max_budget: BlastRadiusBudget::zero_pty_bounded(64, 128 * 1024 * 1024, 32),
+                    max_budget: BlastRadiusBudget::bounded(64, 128 * 1024 * 1024, 32),
                     require_elicitation_for_t2: true,
                     allow_subprocesses: false,
                 }],
                 protected_uri_prefixes: vec![
-                    "kern.gov://".to_owned(),
-                    "kern.vfs://system".to_owned(),
-                    "kern.vfs://credentials".to_owned(),
+                    strings::URI_KERN_GOV_ROOT.to_owned(),
+                    strings::URI_KERN_VFS_SYSTEM.to_owned(),
+                    strings::URI_KERN_VFS_CREDENTIALS.to_owned(),
                 ],
                 allowed_mutation_uri_prefixes: vec![
-                    "kern.vfs://workspace".to_owned(),
-                    "kern.vfs://tmp".to_owned(),
+                    strings::URI_KERN_VFS_WORKSPACE.to_owned(),
+                    strings::URI_KERN_VFS_TMP.to_owned(),
                 ],
                 namespace_bindings: vec![NamespacePolicyRuleV1 {
-                    mount_prefix: "kern.vfs://workspace".to_owned(),
-                    provider_domain: "kern.vfs".to_owned(),
+                    mount_prefix: strings::URI_KERN_VFS_WORKSPACE.to_owned(),
+                    provider_domain: strings::DOMAIN_KERN_VFS.to_owned(),
                     read_only: false,
                 }],
             },
             GovernancePresetId::HeadlessServer => Self {
-                schema_version: 1,
+                schema_version: limits::GOV_PROFILE_SCHEMA_VERSION,
                 profile_id: preset.as_str().to_owned(),
-                enforce_zero_pty: true,
+                deny_agent_subprocesses: true,
                 fail_closed_ledger: true,
                 default_permit_ttl_secs: 120,
                 max_delegation_depth: 4,
@@ -188,39 +197,35 @@ impl GovernanceKernelProfileV1 {
                     PrincipalCeilingRuleV1 {
                         kind: PrincipalKind::AiAgentMcp,
                         max_tier: ExposureTier::T1Reversible,
-                        max_budget: BlastRadiusBudget::zero_pty_bounded(128, 512 * 1024 * 1024, 64),
+                        max_budget: BlastRadiusBudget::bounded(128, 512 * 1024 * 1024, 64),
                         require_elicitation_for_t2: true,
                         allow_subprocesses: false,
                     },
                     PrincipalCeilingRuleV1 {
                         kind: PrincipalKind::DaemonUser,
                         max_tier: ExposureTier::T1Reversible,
-                        max_budget: BlastRadiusBudget::zero_pty_bounded(
-                            256,
-                            1024 * 1024 * 1024,
-                            128,
-                        ),
+                        max_budget: BlastRadiusBudget::bounded(256, 1024 * 1024 * 1024, 128),
                         require_elicitation_for_t2: true,
                         allow_subprocesses: false,
                     },
                 ],
                 protected_uri_prefixes: vec![
-                    "kern.vfs://boot".to_owned(),
-                    "kern.vfs://system".to_owned(),
-                    "kern.vfs://etc".to_owned(),
-                    "kern.vfs://credentials".to_owned(),
+                    strings::URI_KERN_VFS_BOOT.to_owned(),
+                    strings::URI_KERN_VFS_SYSTEM.to_owned(),
+                    strings::URI_KERN_VFS_ETC.to_owned(),
+                    strings::URI_KERN_VFS_CREDENTIALS.to_owned(),
                 ],
                 allowed_mutation_uri_prefixes: vec![
-                    "kern.vfs://cache".to_owned(),
-                    "kern.vfs://var/tmp".to_owned(),
-                    "maint://quarantine".to_owned(),
+                    strings::URI_KERN_VFS_CACHE.to_owned(),
+                    strings::URI_KERN_VFS_VAR_TMP.to_owned(),
+                    strings::URI_MAINT_QUARANTINE.to_owned(),
                 ],
                 namespace_bindings: Vec::new(),
             },
-            GovernancePresetId::Ring0Microkernel => Self {
-                schema_version: 1,
+            GovernancePresetId::MicrokernelMinimal => Self {
+                schema_version: limits::GOV_PROFILE_SCHEMA_VERSION,
                 profile_id: preset.as_str().to_owned(),
-                enforce_zero_pty: true,
+                deny_agent_subprocesses: true,
                 fail_closed_ledger: true,
                 default_permit_ttl_secs: 30,
                 max_delegation_depth: 2,
@@ -228,42 +233,42 @@ impl GovernanceKernelProfileV1 {
                     PrincipalCeilingRuleV1 {
                         kind: PrincipalKind::AiAgentMcp,
                         max_tier: ExposureTier::T1Reversible,
-                        max_budget: BlastRadiusBudget::zero_pty_bounded(16, 16 * 1024 * 1024, 8),
+                        max_budget: BlastRadiusBudget::bounded(16, 16 * 1024 * 1024, 8),
                         require_elicitation_for_t2: true,
                         allow_subprocesses: false,
                     },
                     PrincipalCeilingRuleV1 {
                         kind: PrincipalKind::KernelService,
                         max_tier: ExposureTier::T1Reversible,
-                        max_budget: BlastRadiusBudget::zero_pty_bounded(32, 64 * 1024 * 1024, 16),
+                        max_budget: BlastRadiusBudget::bounded(32, 64 * 1024 * 1024, 16),
                         require_elicitation_for_t2: true,
                         allow_subprocesses: false,
                     },
                 ],
                 protected_uri_prefixes: vec![
-                    "kern.vfs://boot".to_owned(),
-                    "kern.gov://cap".to_owned(),
-                    "kern://mm".to_owned(),
-                    "kern://iommu".to_owned(),
+                    strings::URI_KERN_VFS_BOOT.to_owned(),
+                    strings::URI_KERN_GOV_CAP.to_owned(),
+                    strings::URI_KERN_MM.to_owned(),
+                    strings::URI_KERN_IOMMU.to_owned(),
                 ],
                 allowed_mutation_uri_prefixes: vec![
-                    "kern.vfs://workspace".to_owned(),
-                    "kern.gov://policy/ctl".to_owned(),
+                    strings::URI_KERN_VFS_WORKSPACE.to_owned(),
+                    strings::URI_KERN_GOV_POLICY_CTL.to_owned(),
                 ],
                 namespace_bindings: vec![
                     NamespacePolicyRuleV1 {
-                        mount_prefix: "kern.gov://policy/ctl".to_owned(),
-                        provider_domain: "kern.gov".to_owned(),
+                        mount_prefix: strings::URI_KERN_GOV_POLICY_CTL.to_owned(),
+                        provider_domain: strings::DOMAIN_KERN_GOV.to_owned(),
                         read_only: false,
                     },
                     NamespacePolicyRuleV1 {
-                        mount_prefix: "kern.gov://policy".to_owned(),
-                        provider_domain: "kern.gov".to_owned(),
+                        mount_prefix: strings::URI_KERN_GOV_POLICY.to_owned(),
+                        provider_domain: strings::DOMAIN_KERN_GOV.to_owned(),
                         read_only: true,
                     },
                     NamespacePolicyRuleV1 {
-                        mount_prefix: "kern.vfs://workspace".to_owned(),
-                        provider_domain: "kern.vfs".to_owned(),
+                        mount_prefix: strings::URI_KERN_VFS_WORKSPACE.to_owned(),
+                        provider_domain: strings::DOMAIN_KERN_VFS.to_owned(),
                         read_only: false,
                     },
                 ],
@@ -283,12 +288,12 @@ pub struct GovernanceCompileViolation {
     pub remediation: String,
 }
 
-/// Immutable compiled Ring 1 governance policy backed by an `O(L)` [`KleenePrefixPolicy`] trie.
+/// Immutable compiled governance policy backed by an `O(L)` [`KleenePrefixPolicy`] trie.
 #[derive(Debug, Clone)]
 pub struct CompiledGovernancePolicy {
     pub policy_epoch: u64,
     pub policy_sha256: String,
-    pub profile: GovernanceKernelProfileV1,
+    pub profile: SecurityGovernanceProfileV4,
     prefix_policy: KleenePrefixPolicy,
     pub warnings: Vec<GovernanceCompileViolation>,
 }
@@ -296,13 +301,13 @@ pub struct CompiledGovernancePolicy {
 impl CompiledGovernancePolicy {
     /// Construct a guaranteed panic-free, loop-free fail-closed minimal policy.
     ///
-    /// Denies all mutations (empty allow-list + empty safelist) and enforces Zero-PTY.
+    /// Denies all mutations (empty allow-list + empty safelist) and blocks agent subprocess spawns.
     #[must_use]
     pub fn fail_closed_minimal() -> Self {
-        let profile = GovernanceKernelProfileV1 {
-            schema_version: 1,
-            profile_id: "fail_closed_minimal".to_owned(),
-            enforce_zero_pty: true,
+        let profile = SecurityGovernanceProfileV4 {
+            schema_version: limits::GOV_PROFILE_SCHEMA_VERSION,
+            profile_id: PROFILE_ID_FAIL_CLOSED_MINIMAL.to_owned(),
+            deny_agent_subprocesses: true,
             fail_closed_ledger: true,
             default_permit_ttl_secs: 60,
             max_delegation_depth: 1,
@@ -340,6 +345,10 @@ impl CompiledGovernancePolicy {
 impl KernelPolicyPort for CompiledGovernancePolicy {
     fn policy_fingerprint(&self) -> String {
         self.policy_sha256.clone()
+    }
+
+    fn policy_fingerprint_cow(&self) -> Cow<'_, str> {
+        Cow::Borrowed(&self.policy_sha256)
     }
 
     fn policy_epoch(&self) -> u64 {
@@ -381,59 +390,73 @@ impl KernelPolicyPort for CompiledGovernancePolicy {
 }
 
 /// Pure `#![no_std]` compiler validating invariants, detecting Kleene shadowing conflicts,
-/// and freezing a [`GovernanceKernelProfileV1`] into a deterministic [`CompiledGovernancePolicy`].
+/// and freezing a [`SecurityGovernanceProfileV4`] into a deterministic [`CompiledGovernancePolicy`].
 pub struct GovernancePolicyCompiler;
 
 impl GovernancePolicyCompiler {
     /// Compile `profile` into an immutable [`CompiledGovernancePolicy`] at `next_epoch`.
     /// Fails closed on any invariant error while surfacing shadowing warnings cleanly.
     pub fn compile(
-        profile: &GovernanceKernelProfileV1,
+        profile: &SecurityGovernanceProfileV4,
         next_epoch: u64,
     ) -> Result<CompiledGovernancePolicy, Vec<GovernanceCompileViolation>> {
         let mut errors: Vec<GovernanceCompileViolation> = Vec::new();
         let mut warnings: Vec<GovernanceCompileViolation> = Vec::new();
 
-        if profile.schema_version != 1 {
+        if profile.schema_version != limits::GOV_PROFILE_SCHEMA_VERSION {
             errors.push(GovernanceCompileViolation {
                 error_code: GovernanceErrorCode::InvalidPolicy,
-                severity: "ERROR".to_owned(),
+                severity: strings::RULE_SEVERITY_ERROR.to_owned(),
                 pointer: "/schemaVersion".to_owned(),
                 message: format!(
-                    "unsupported governance profile schemaVersion `{}` (expected 1)",
-                    profile.schema_version
+                    "unsupported governance profile schemaVersion `{}` (expected {})",
+                    profile.schema_version,
+                    limits::GOV_PROFILE_SCHEMA_VERSION
                 ),
-                remediation: "Set `schemaVersion` to `1`.".to_owned(),
+                remediation: format!(
+                    "Set `schemaVersion` to `{}`.",
+                    limits::GOV_PROFILE_SCHEMA_VERSION
+                ),
             });
         }
 
-        if profile.profile_id.trim().is_empty() || profile.profile_id.len() > 64 {
+        if profile.profile_id.trim().is_empty()
+            || profile.profile_id.len() > limits::GOV_PROFILE_ID_MAX_LEN
+        {
             errors.push(GovernanceCompileViolation {
                 error_code: GovernanceErrorCode::InvalidPolicy,
-                severity: "ERROR".to_owned(),
+                severity: strings::RULE_SEVERITY_ERROR.to_owned(),
                 pointer: "/profileId".to_owned(),
-                message: "profileId must be 1..=64 non-empty characters".to_owned(),
-                remediation: "Provide a concise identifier such as `zero_pty_strict`.".to_owned(),
+                message: format!(
+                    "profileId must be 1..={} non-empty characters",
+                    limits::GOV_PROFILE_ID_MAX_LEN
+                ),
+                remediation: "Provide a concise identifier such as `strict_noninteractive`."
+                    .to_owned(),
             });
         }
 
-        if !(1..=600).contains(&profile.default_permit_ttl_secs) {
+        if !(1..=limits::MAX_KERNEL_PERMIT_TTL_SEC).contains(&profile.default_permit_ttl_secs) {
             errors.push(GovernanceCompileViolation {
                 error_code: GovernanceErrorCode::InvalidPolicy,
-                severity: "ERROR".to_owned(),
+                severity: strings::RULE_SEVERITY_ERROR.to_owned(),
                 pointer: "/defaultPermitTtlSecs".to_owned(),
                 message: format!(
-                    "defaultPermitTtlSecs `{}` outside allowed range 1..=600",
-                    profile.default_permit_ttl_secs
+                    "defaultPermitTtlSecs `{}` outside allowed range 1..={}",
+                    profile.default_permit_ttl_secs,
+                    limits::MAX_KERNEL_PERMIT_TTL_SEC
                 ),
-                remediation: "Set `defaultPermitTtlSecs` between 1 and 600 seconds.".to_owned(),
+                remediation: format!(
+                    "Set `defaultPermitTtlSecs` between 1 and {} seconds.",
+                    limits::MAX_KERNEL_PERMIT_TTL_SEC
+                ),
             });
         }
 
         if profile.max_delegation_depth > MAX_DELEGATION_DEPTH {
             errors.push(GovernanceCompileViolation {
                 error_code: GovernanceErrorCode::PermitDelegationDepthExceeded,
-                severity: "ERROR".to_owned(),
+                severity: strings::RULE_SEVERITY_ERROR.to_owned(),
                 pointer: "/maxDelegationDepth".to_owned(),
                 message: format!(
                     "maxDelegationDepth `{}` exceeds kernel hard ceiling `{MAX_DELEGATION_DEPTH}`",
@@ -446,27 +469,27 @@ impl GovernancePolicyCompiler {
         if !profile.fail_closed_ledger {
             errors.push(GovernanceCompileViolation {
                 error_code: GovernanceErrorCode::LedgerFailClosed,
-                severity: "ERROR".to_owned(),
+                severity: strings::RULE_SEVERITY_ERROR.to_owned(),
                 pointer: "/failClosedLedger".to_owned(),
-                message: "Ring 1 governance kernel forbids disabling failClosedLedger".to_owned(),
+                message: "governance kernel forbids disabling failClosedLedger".to_owned(),
                 remediation: "Set `failClosedLedger` to `true`.".to_owned(),
             });
         }
 
-        if !profile.enforce_zero_pty {
+        if !profile.deny_agent_subprocesses {
             errors.push(GovernanceCompileViolation {
-                error_code: GovernanceErrorCode::ZeroPtySubprocessDenied,
-                severity: "ERROR".to_owned(),
-                pointer: "/enforceZeroPty".to_owned(),
-                message: "governance kernel forbids disabling enforceZeroPty".to_owned(),
-                remediation: "Set `enforceZeroPty` to `true`.".to_owned(),
+                error_code: GovernanceErrorCode::AgentSubprocessDenied,
+                severity: strings::RULE_SEVERITY_ERROR.to_owned(),
+                pointer: "/denyAgentSubprocesses".to_owned(),
+                message: "governance kernel forbids disabling denyAgentSubprocesses".to_owned(),
+                remediation: "Set `denyAgentSubprocesses` to `true`.".to_owned(),
             });
         }
 
         if profile.principal_ceilings.is_empty() {
             errors.push(GovernanceCompileViolation {
                 error_code: GovernanceErrorCode::TierDenied,
-                severity: "ERROR".to_owned(),
+                severity: strings::RULE_SEVERITY_ERROR.to_owned(),
                 pointer: "/principalCeilings".to_owned(),
                 message: "principalCeilings must declare at least the AiAgentMcp ceiling"
                     .to_owned(),
@@ -480,7 +503,7 @@ impl GovernancePolicyCompiler {
         {
             errors.push(GovernanceCompileViolation {
                 error_code: GovernanceErrorCode::TierDenied,
-                severity: "ERROR".to_owned(),
+                severity: strings::RULE_SEVERITY_ERROR.to_owned(),
                 pointer: "/principalCeilings".to_owned(),
                 message: "principalCeilings must include an explicit AiAgentMcp ceiling".to_owned(),
                 remediation: "Add an `ai_agent_mcp` PrincipalCeilingRuleV1 (never fall back to self-reported values)."
@@ -491,7 +514,7 @@ impl GovernancePolicyCompiler {
         if profile.protected_uri_prefixes.is_empty() {
             errors.push(GovernanceCompileViolation {
                 error_code: GovernanceErrorCode::SafelistMissing,
-                severity: "ERROR".to_owned(),
+                severity: strings::RULE_SEVERITY_ERROR.to_owned(),
                 pointer: "/protectedUriPrefixes".to_owned(),
                 message: "protectedUriPrefixes must contain at least one protected root".to_owned(),
                 remediation: "Declare protected URI prefixes (e.g. `kern.vfs://boot`, `kern.gov://cap`, `kern.ns://`)."
@@ -505,7 +528,7 @@ impl GovernancePolicyCompiler {
             if trimmed.is_empty() || trimmed.contains("..") || trimmed.contains('\\') {
                 errors.push(GovernanceCompileViolation {
                     error_code: GovernanceErrorCode::InvalidPolicy,
-                    severity: "ERROR".to_owned(),
+                    severity: strings::RULE_SEVERITY_ERROR.to_owned(),
                     pointer: format!("/protectedUriPrefixes/{idx}"),
                     message: format!("invalid protected URI prefix `{p}`"),
                     remediation: "Use canonical forward-slash URIs without `..` or backslashes."
@@ -516,7 +539,7 @@ impl GovernancePolicyCompiler {
             if !seen_protected.insert(trimmed.to_owned()) {
                 warnings.push(GovernanceCompileViolation {
                     error_code: GovernanceErrorCode::InvalidPolicy,
-                    severity: "WARN".to_owned(),
+                    severity: strings::RULE_SEVERITY_WARN.to_owned(),
                     pointer: format!("/protectedUriPrefixes/{idx}"),
                     message: format!("duplicate protected URI prefix `{trimmed}`"),
                     remediation: "Deduplicate `protectedUriPrefixes`.".to_owned(),
@@ -530,21 +553,22 @@ impl GovernancePolicyCompiler {
             if !seen_principals.insert(tag) {
                 errors.push(GovernanceCompileViolation {
                     error_code: GovernanceErrorCode::InvalidPolicy,
-                    severity: "ERROR".to_owned(),
+                    severity: strings::RULE_SEVERITY_ERROR.to_owned(),
                     pointer: format!("/principalCeilings/{idx}/kind"),
                     message: format!("duplicate principal ceiling for `{tag}`"),
                     remediation: "Keep at most one ceiling rule per principal kind.".to_owned(),
                 });
             }
-            if profile.enforce_zero_pty
+            if profile.deny_agent_subprocesses
                 && rule.kind == PrincipalKind::AiAgentMcp
                 && (rule.allow_subprocesses || rule.max_budget.max_subprocesses > 0)
             {
                 errors.push(GovernanceCompileViolation {
-                    error_code: GovernanceErrorCode::ZeroPtySubprocessDenied,
-                    severity: "ERROR".to_owned(),
+                    error_code: GovernanceErrorCode::AgentSubprocessDenied,
+                    severity: strings::RULE_SEVERITY_ERROR.to_owned(),
                     pointer: format!("/principalCeilings/{idx}"),
-                    message: "enforceZeroPty forbids subprocesses for `ai_agent_mcp`".to_owned(),
+                    message: "denyAgentSubprocesses forbids subprocesses for `ai_agent_mcp`"
+                        .to_owned(),
                     remediation:
                         "Set `allowSubprocesses: false` and `maxBudget.maxSubprocesses: 0`."
                             .to_owned(),
@@ -556,7 +580,7 @@ impl GovernancePolicyCompiler {
             {
                 errors.push(GovernanceCompileViolation {
                     error_code: GovernanceErrorCode::ElicitationRequired,
-                    severity: "ERROR".to_owned(),
+                    severity: strings::RULE_SEVERITY_ERROR.to_owned(),
                     pointer: format!("/principalCeilings/{idx}/requireElicitationForT2"),
                     message: "`ai_agent_mcp` with T2Elevated must enforce elicitation".to_owned(),
                     remediation:
@@ -577,7 +601,7 @@ impl GovernancePolicyCompiler {
             if trimmed.is_empty() || trimmed.contains("..") || trimmed.contains('\\') {
                 errors.push(GovernanceCompileViolation {
                     error_code: GovernanceErrorCode::InvalidPolicy,
-                    severity: "ERROR".to_owned(),
+                    severity: strings::RULE_SEVERITY_ERROR.to_owned(),
                     pointer: format!("/allowedMutationUriPrefixes/{idx}"),
                     message: format!("invalid allowed mutation URI prefix `{allow_uri}`"),
                     remediation: "Use canonical forward-slash URIs without `..` or backslashes."
@@ -588,7 +612,7 @@ impl GovernancePolicyCompiler {
             if prefix_policy.is_protected(trimmed) {
                 warnings.push(GovernanceCompileViolation {
                     error_code: GovernanceErrorCode::ProtectedTarget,
-                    severity: "WARN".to_owned(),
+                    severity: strings::RULE_SEVERITY_WARN.to_owned(),
                     pointer: format!("/allowedMutationUriPrefixes/{idx}"),
                     message: format!(
                         "allowed prefix `{trimmed}` is shadowed by protectedUriPrefixes (Deny overrides Allow)"
@@ -616,28 +640,28 @@ impl GovernancePolicyCompiler {
 
 fn principal_kind_tag(kind: PrincipalKind) -> &'static str {
     match kind {
-        PrincipalKind::HumanCli => "human_cli",
-        PrincipalKind::AiAgentMcp => "ai_agent_mcp",
-        PrincipalKind::DaemonUser => "daemon_user",
-        PrincipalKind::DaemonSys => "daemon_sys",
-        PrincipalKind::KernelService => "kernel_service",
+        PrincipalKind::HumanCli => strings::PRINCIPAL_TAG_HUMAN_CLI,
+        PrincipalKind::AiAgentMcp => strings::PRINCIPAL_TAG_AI_AGENT_MCP,
+        PrincipalKind::DaemonUser => strings::PRINCIPAL_TAG_DAEMON_USER,
+        PrincipalKind::DaemonSys => strings::PRINCIPAL_TAG_DAEMON_SYS,
+        PrincipalKind::KernelService => strings::PRINCIPAL_TAG_KERNEL_SERVICE,
     }
 }
 
-/// Deterministic domain-separated SHA-256 fingerprint of a [`GovernanceKernelProfileV1`].
+/// Deterministic domain-separated SHA-256 fingerprint of a [`SecurityGovernanceProfileV4`].
 #[must_use]
-pub fn compute_profile_fingerprint(profile: &GovernanceKernelProfileV1) -> String {
+pub fn compute_profile_fingerprint(profile: &SecurityGovernanceProfileV4) -> String {
     let mut h = Sha256::new();
     let update_str = |hasher: &mut Sha256, s: &str| {
         let len = u32::try_from(s.len()).unwrap_or(u32::MAX);
         hasher.update(len.to_le_bytes());
         hasher.update(s.as_bytes());
     };
-    h.update(b"MGVP1\0");
+    h.update(strings::DOM_TAG_GOV_PROFILE_V4);
     h.update(profile.schema_version.to_le_bytes());
     update_str(&mut h, &profile.profile_id);
     h.update([
-        u8::from(profile.enforce_zero_pty),
+        u8::from(profile.deny_agent_subprocesses),
         u8::from(profile.fail_closed_ledger),
     ]);
     h.update(profile.default_permit_ttl_secs.to_le_bytes());
@@ -685,12 +709,8 @@ pub fn compute_profile_fingerprint(profile: &GovernanceKernelProfileV1) -> Strin
         update_str(&mut h, &ns.provider_domain);
         h.update([u8::from(ns.read_only)]);
     }
-    let digest = h.finalize();
-    let mut out = String::with_capacity(64);
-    for b in digest {
-        let _ = write!(out, "{b:02x}");
-    }
-    out
+    let digest: [u8; 32] = h.finalize().into();
+    format_hex_lower_32(&digest)
 }
 
 /// Result of the pure strict-monotonic anti-downgrade check for policy submissions (D4=B).
@@ -705,7 +725,7 @@ pub enum PolicyChangeVerdict {
 fn downgrade_violation(pointer: &str, message: String) -> GovernanceCompileViolation {
     GovernanceCompileViolation {
         error_code: GovernanceErrorCode::PolicyDowngradeDenied,
-        severity: "ERROR".to_owned(),
+        severity: strings::RULE_SEVERITY_ERROR.to_owned(),
         pointer: pointer.to_owned(),
         message,
         remediation: "Only monotonically tightening policy changes are accepted from AI agents."
@@ -714,11 +734,11 @@ fn downgrade_violation(pointer: &str, message: String) -> GovernanceCompileViola
 }
 
 /// Pure anti-downgrade partial-order check: `candidate` must never relax any
-/// security-relevant field of `active` (Zero-PTY, ledger, TTL, delegation depth,
+/// security-relevant field of `active` (subprocess denial, ledger, TTL, delegation depth,
 /// protected/mutation URI sets, principal ceilings, writable namespace bindings).
 pub fn check_anti_downgrade(
     active: &CompiledGovernancePolicy,
-    candidate: &GovernanceKernelProfileV1,
+    candidate: &SecurityGovernanceProfileV4,
 ) -> Result<PolicyChangeVerdict, Vec<GovernanceCompileViolation>> {
     let mut violations: Vec<GovernanceCompileViolation> = Vec::new();
     if let Err(mut compile_errors) =
@@ -815,7 +835,7 @@ pub fn check_anti_downgrade(
         if candidate_rule.allow_subprocesses && !active_rule.allow_subprocesses {
             violations.push(downgrade_violation(
                 &format!("{pointer}/allowSubprocesses"),
-                "candidate enables subprocesses for a zero-PTY ceiling".to_owned(),
+                "candidate enables subprocesses for a non-interactive ceiling".to_owned(),
             ));
         }
     }

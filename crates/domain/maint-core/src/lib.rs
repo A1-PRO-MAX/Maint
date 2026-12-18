@@ -3,7 +3,7 @@
 pub use maint_primitives::{
     arena, bounds, cache_padded, ct_eq_bytes, eytzinger, fnv1a64_bytes, fnv1a64_str,
     fnv1a64_update, fuse_filter, german_str, governance_port, hash_util, hex_nibble, limits,
-    radix_rules, stats,
+    radix_rules, stats, strings,
 };
 #[cfg(feature = "regex-rules")]
 #[doc(hidden)]
@@ -80,17 +80,17 @@ pub use config::{
     CustomProjectMarkerSpec, DEFAULT_CASCADE_NO_PROXY, DEFAULT_OUT_DIR, DEFAULT_WSL_PROXY_SCRIPT,
     DeployPipelineCfg, DetectedProxyEndpoint, DnsDohConfig, DnsHealthState, DocsContractCfg,
     DomainClassifierRuleSpec, ElevationRegistry, ElevationRegistryOverrideCfg,
-    ExternalReadOnlySourceSpec, GovernanceMatrix, GovernanceMatrixOverrideCfg, HardwareGuardCfg,
-    HomePaths, HotReloadCfg, InferenceGovCfg, LedgerCategoryRuleSpec, LocaleTriplet, LoggingPolicy,
-    MemoryBridgeCfg, MonitoredPluginSpec, NetworkConfig, NormalizedPortEntry, NormalizedPortMap,
-    NormalizedPortSummary, ObservabilityConfig, OrphanPruneRuleSpec, OutPaths, PathPrefixTrie,
-    PluginProbeSpec, Policy, PortAppCategory, PortAppRuleOverrideSpec, PortClassification,
-    PortsConfig, ProcessIsolationCfg, ProxySetupPaths, ProxyStackCatalogOverrideCfg,
-    ProxyStackOverrideSpec, ProxyTransportKind, RepoPaths, RuntimeMonCfg, RuntimePoolsCfg,
-    ScheduledTaskTemplateSpec, TaskEventTriggerSpec, TaskHealthPolicyCfg, TasksCatalogCfg,
-    TelemetryDigestCfg, ThirdPartyLogCfg, ToolchainProbeSpec, WslCleanRuleSpec, WslGovCfg, catalog,
-    classify_observed_listener, detect_proxy_stack_for_process, expand_env_vars,
-    expand_home_and_env, normalize_win_path,
+    ExternalReadOnlySourceSpec, GovernanceMatrix, GovernanceMatrixOverrideCfg,
+    GovernanceRuntimeCfg, HardwareGuardCfg, HomePaths, HotReloadCfg, InferenceGovCfg,
+    LedgerCategoryRuleSpec, LocaleTriplet, LoggingPolicy, MemoryBridgeCfg, MonitoredPluginSpec,
+    NetworkConfig, NormalizedPortEntry, NormalizedPortMap, NormalizedPortSummary,
+    ObservabilityConfig, OrphanPruneRuleSpec, OutPaths, PathPrefixTrie, PluginProbeSpec, Policy,
+    PortAppCategory, PortAppRuleOverrideSpec, PortClassification, PortsConfig, ProcessIsolationCfg,
+    ProxySetupPaths, ProxyStackCatalogOverrideCfg, ProxyStackOverrideSpec, ProxyTransportKind,
+    RepoPaths, RuntimeMonCfg, RuntimePoolsCfg, ScheduledTaskTemplateSpec, TaskEventTriggerSpec,
+    TaskHealthPolicyCfg, TaskPathBinding, TasksCatalogCfg, TelemetryDigestCfg, ThirdPartyLogCfg,
+    ToolchainProbeSpec, WslCleanRuleSpec, WslGovCfg, catalog, classify_observed_listener,
+    detect_proxy_stack_for_process, expand_env_vars, expand_home_and_env, normalize_win_path,
 };
 pub use config_plane::{
     CONFIG_DOMAIN_SPECS, ConfigDomainFingerprints, ConfigDomainId, ConfigDomainSpec,
@@ -110,7 +110,7 @@ pub use german_str::{GERMAN_STR_INLINE_MAX, GermanString16, GermanStringArena};
 pub use governance_port::{GovernancePolicyDenial, GovernancePolicyPort};
 pub use json_val::{
     from_json_bytes, mcp_ro_annotations, rpc_err, rpc_ok, to_json_value, to_pretty_json, val_bool,
-    val_f64, val_i64, val_str, val_str_arr,
+    val_f64, val_i64, val_str, val_str_arr, write_json_bytes,
 };
 pub use lifecycle::{
     BackoffSchedule, CircuitBreaker, CircuitBreakerPolicyCfg, CircuitStateKind, CircuitTransition,

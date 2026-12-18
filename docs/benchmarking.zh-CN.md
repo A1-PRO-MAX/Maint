@@ -2,9 +2,11 @@
 
 > [English](benchmarking.md) · [简体中文](benchmarking.zh-CN.md) · [文档中心](README.zh-CN.md) · [README](../README.zh-CN.md) · [遥测与 MCP 契约](agent-telemetry-contract.zh-CN.md)
 >
-> 最后验证：2026-12-16（`v3.20.0`）
+> 最后验证：2026-12-18（`v4.0.0`）
 >
 > **`Maint`** 通过锚定于 [`benches/baseline.json`](../benches/baseline.json)（Schema `3`）的 **112 项指标六维五级梯度基准体系**守护延迟、堆分配、私有内存、句柄增量、磁盘压缩率、结构体布局与产物体积不退化。全部基准校验由独立开发端 **`maint-dev.exe`**（`crates/dev/maint-dev`）驱动，直接检验剥离态生产 `maint.exe`。
+>
+> **本机参考与跨机误差说明**：`benches/baseline.json` 与下表中的延迟、吞吐及进程指标均采自维护者单台参考开发机，**仅作为用户量级参考与相对防退化基线**；不同设备受 CPU 微架构/睿频、NVMe/Dev Drive 控制器、安全过滤驱动、后台负载、温控及电源计划影响，实测存在合理偏差属正常现象。与硬件算力无关的结构性硬边界（剥离体积上限、列存压缩比、`handleDelta == 0`、峰值内存上限）则作硬门禁约束；如需在本机建立参照基线，可运行 `maint-dev bench --record`。
 
 ---
 
@@ -31,11 +33,16 @@
 
 ---
 
-## 2. 当前 `v3.20.0` 梯度基线总览（`benches/baseline.json`）
+## 2. 当前 `v4.0.0` 梯度基线总览（`benches/baseline.json`）
 
 记录于 `2026-12-15T16:05:00Z`（剥离态 PE32+、`LTO = fat`、`opt-level = "z"`，Schema `3`，六维全量 `112` 项）：
 
-| 类别 | 代表指标名称 | 基线中位数 | 梯度 `WarnSLA` | 硬性 `MaxSLA` |
+| 指标性质 | 跨机解释口径 | 代表指标 |
+| :--- | :--- | :--- |
+| **本机硬件参考基线** | 受 CPU、NVMe/Dev Drive、系统负载、温控与电源计划影响，跨机存在正常误差，面向用户仅作量级参考 | `Microbenchmarks`、`SandboxCLI`、`LiveHost` 耗时与吞吐 |
+| **结构性硬不变量** | 与主机绝对算力弱相关，在任意标准环境均严格受控 | 剥离可执行文件体积、最小压缩率、单条字节上限、`handleDelta == 0` |
+
+| 类别 | 代表指标名称 | 本机参考中位数 | 梯度 `WarnSLA` | 硬性 `MaxSLA` |
 | :--- | :--- | ---: | ---: | ---: |
 | **产物体积** | `maint.exe` / `maintd-user.exe` / `maintd-sys.exe` | `9.22` / `4.14` / `2.29` MB | `9.75` / `4.55` / `2.57` MB | `10.30` / `5.20` / `3.48` MB |
 | **Layer 1** | `query_power_and_idle_status` / `scan_zone_select_interleaved` | `0.62` / `2.10` us | `3.0` / `4.5` us | `25` / `15` us |

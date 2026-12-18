@@ -2,7 +2,7 @@
 
 > [English](interface-contract-standard.md) · [简体中文](interface-contract-standard.zh-CN.md) · [文档中心](README.zh-CN.md) · [遥测与 MCP 契约](agent-telemetry-contract.zh-CN.md)
 >
-> 最后验证：2026-12-16（`v3.20.0` / Rust Edition 2024）
+> 最后验证：2026-12-18（`v4.0.0` / Rust Edition 2024）
 
 本规范定义 `Maint` 工作区的严格分层依赖 DAG、原生 PAL 启动契约、OCap 线性持证门禁、强类型服务门面、`Operation IR` 单一事实源与跨协议错误信封标准。
 
@@ -61,9 +61,9 @@ maint-primitives ──▶ maint-core ──┬──▶ maint-protocol
 | :--- | :--- | :--- |
 | `ObserveService` | 纯 T0 只读 | `audit`、`capabilities`、`context`、`report_memcache`、`report_gc_trend`、`report_audit_history`、`report_logs`、`digest`、`docs_verify`、`net_verify`、`tz_probe` |
 | `RemediateService` | T0 规划 / T1 可逆变更 | `plan`、`apply_plan`、`rollback_plan`、`clean`、`autogc`、`governor`、`dedup`、`distill` |
-| `ControlPlaneService` | 守护 / 配置 / 提权管理 | `daemon_status`、`daemon_reload`、`config_domains`、`config_get`、`config_patch`、`verify_prod`、`deploy`、`uac_batch` |
+| `ControlPlaneService` | 守护 / 配置 / 提权 / 治理 | `daemon_status`、`daemon_reload`、`config_domains`、`config_inventory`、`config_get`、`config_patch`、`gov_presets`、`gov_inspect`、`gov_plan_apply`、`gov_apply`、`gov_rollback`、`verify_prod`、`deploy`、`uac_batch` |
 
-所有结构化服务响应统一遵循 `maint_protocol::ServiceEnvelope<T>`：
+所有结构化服务响应统一遵循 `maint_protocol::ServiceEnvelope<T>`（涵盖由 `SecurityGovernanceProfileV4` `schemaVersion = 4` 驱动的 `maint.control.gov.{presets,inspect,plan_apply,apply,rollback}.v4`）：
 
 ```json
 {
@@ -80,20 +80,20 @@ maint-primitives ──▶ maint-core ──┬──▶ maint-protocol
 
 ## 4. 统一 Operation IR 与跨协议错误对齐
 
-- **Operation IR 单一事实源**：`maint_protocol::operation_ir::OPERATION_REGISTRY` 将逻辑操作 `id` 绑定到 CLI 命令/子命令、MCP（`2026-07-28` / `2025-11-25`）工具/动作、开放总线 HTTP 路由（强制校验与 `OPEN_BUS_ROUTES` 对齐）、`ExposureTier`、审批标记、流式能力与 Schema 标识。
-- **OCap 线性授权与哈希链账本**：所有写入变更统一路由经 `GovernanceKernel::authorize_ocap_port`（`maint-governance`），强制校验 `PrincipalContext`、`BlastRadiusBudget`、Kleene 三值格 `PolicyEffect::combine_forbid_overrides`、CAS 先决校验、`IdempotencyLedger`、线性单次 `GovernancePermit::consume_once` 及 Fail-Closed SHA-256 `governance-decisions.jsonl`（附 RFC 6962 `MerkleLog` 包含证明）。
+- **Operation IR 单一事实源**：`maint_protocol::operation_ir::OPERATION_REGISTRY` 将逻辑操作 `id` 绑定到 CLI 命令/子命令、MCP（`2026-07-28`）工具/动作、开放总线 HTTP 路由（强制校验与 `OPEN_BUS_ROUTES` 对齐）、`ExposureTier`、审批标记、流式能力与 Schema 标识。
+- **OCap 线性授权与哈希链账本**：所有写入变更统一路由经 `GovernanceKernel::authorize_with_runtime` / `authorize_and_consume_with_runtime`（`maint-governance`），强制校验 `PrincipalContext`、`BlastRadiusBudget`、Kleene 三值格 `PolicyEffect::combine_forbid_overrides`、CAS 先决校验、`IdempotencyLedger`、线性单次 `GovernancePermit::consume_once`、零分配 `policy_fingerprint_cow`、单趟流式 `audit_governance_ledger_and_merkle` 及可配置落盘模式 `GovernanceLedgerFlushMode`（`SyncStrict` / `HybridTiered`），写入 `governance-decisions.jsonl` 并计算 RFC 6962 `MerkleLog` 根。
 - **因果链路透传**：每次 CLI、MCP 与 Open Bus 请求均绑定 `ExecutionContext` / `TraceContext`（`trace_id`、`parent_op_id`），并将 `traceId` 与 `opId` 自动透传至 `MaintErrorEnvelope` 与结构化日志。
-- **标准错误分类矩阵**：`MaintError`（`maint-core::error`）确定性映射至退出码、错误码与 MCP JSON-RPC 错误：
+- **标准错误分类矩阵**：`MaintError`（`maint-core::error`）确定性映射至语义退出码（`0|1|10|20|30|130`）、`MaintErrorEnvelope` 与 MCP JSON-RPC 错误：
 
 | `MaintError` 变体 | 退出码 | `errorCode` | 可重试 | 触发条件 |
 | :--- | :--- | :--- | :--- | :--- |
-| `AccessDenied` / `PrivilegeRequired` | `20` | `E_ACCESS_DENIED` / `E_PRIVILEGE_REQUIRED` | 否 | 缺少提权或命中受保护路径前缀 |
-| `InvalidConfig` / `ParseError` | `30` | `E_INVALID_CONFIG` / `E_INVALID_ARGS` | 否 | 配置、JSON 或 CLI 参数非法 |
-| `MethodNotExposed` | `32` | `E_METHOD_NOT_EXPOSED` | 否 | 工具、聚类或暴露档位未启用 |
-| `ApprovalRequired` | `33` | `E_APPROVAL_REQUIRED` | 否 | 变更操作未携带 `--approve` |
-| `LockTimeout` | `40` | `E_LOCK_TIMEOUT` | 是 | 跨进程命名互斥锁竞争超时 |
-| `Cancelled` | `50` | `E_CANCELLED` | 是 | 协同取消令牌已触发 |
-| `VerdictFailed` | `60` | `E_VERDICT_FAILED` | 否 | 硬治理约束（`CON-*`）未通过 |
+| `Io` / `IoPath` / `Json` / `Win32` / `Database` / `ExternalCommand` | `1` | `E_IO` / `E_JSON` / `E_WIN32` / `E_DATABASE` / `E_EXTERNAL_CMD` | 否 | 未捕获 I/O、JSON、Win32、SQLite 或子进程异常 |
+| `LockTimeout` | `1` | `E_LOCK_TIMEOUT` | 是 | 跨进程命名互斥锁竞争超时 |
+| `VerdictFailed` | `10` | `E_VERDICT_FAILED` | 否 | 合规约束裁决未达标（`verdict != HEALTHY`）或契约审计失败 |
+| `RequiresAdmin` / `ProtectedPath` / `MethodNotExposed` / `ApprovalRequired` | `20` | `E_REQUIRES_ADMIN` / `E_PROTECTED_PATH` / `E_NOT_EXPOSED` / `E_APPROVAL_REQUIRED` | 否 | 缺少提权、命中保护路径、档位未暴露或未带 `--approve` |
+| `GovernanceDenied`（鉴权/策略拒绝类） | `20` | `E_GOV_*`（`GovernanceErrorCode`） | 否 | 权限层越权、保护前缀、子进程拦截、句柄吊销或防降级拒绝 |
+| `InvalidConfig` / `GovernanceDenied`（输入/预算/CAS 类） | `30` | `E_INVALID_CONFIG` / `E_GOV_*` | 否 | 配置/参数/JSON 非法、爆炸半径超限、ETag 冲突或令牌过期 |
+| `Cancelled` | `130` | `E_CANCELLED` | 是 | 协同取消令牌已触发 |
 
 ---
 

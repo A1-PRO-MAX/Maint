@@ -2,7 +2,7 @@
 
 > [English](agent-guide.md) · [简体中文](agent-guide.zh-CN.md) · [Docs Hub](README.md) · [Root `AGENTS.md`](../AGENTS.md) · [Telemetry & MCP Contract](agent-telemetry-contract.md)
 >
-> Last Verified: 2026-12-16 (`v3.20.0`)
+> Last Verified: 2026-12-18 (`v4.0.0`)
 >
 > Practical playbook for coding agents and MCP clients working inside **`Maint`**: binary boundaries, crate DAG, safe read-only discovery, and OCap-guarded remediation.
 
@@ -11,7 +11,7 @@
 ## 1. What Maint Gives an Agent
 
 - **Deterministic host telemetry**: Replaces slow PowerShell/WMI loops with sub-second Rust Win32/NT probes across memory pools, GPU VRAM, Dev Drives, zoned disk pressure, orphaned drivers/MSIs, companions, and network stacks.
-- **OCap-governed, reversible execution**: Every CLI and MCP (`2026-07-28` / `2025-11-25`) command outputs typed JSON/JSONL, semantic exit codes (`0|1|10|20|30`), defaults to dry-run, requires `--approve` + linear `GovernancePermit` (`consume_once`) + 3-valued Kleene policy check, and enforces 30-minute rollback-protected quarantine manifests (`DATASET_CATALOG` 23 governed datasets).
+- **OCap-governed, reversible execution**: Every CLI and MCP (`2026-07-28`) command outputs typed JSON/JSONL, semantic exit codes (`0|1|10|20|30|130`), defaults to dry-run, requires `--approve` + linear `GovernancePermit` (`consume_once`) + 3-valued Kleene policy check, supports declarative profile switching via `maint gov <presets|inspect|plan-apply|apply|rollback>`, and enforces 30-minute rollback-protected quarantine manifests (`DATASET_CATALOG` 23 governed datasets).
 
 ---
 
@@ -21,7 +21,7 @@
 
 | Binary | When You Use It | Core Scope |
 | :--- | :--- | :--- |
-| **`maint.exe`** | Daily inspection, overlays, quarantine cleanup, tasks, companions, network stacks, MCP | `init`, `capabilities`, `schema`, `audit`, `config`, `digest`, `plan`, `apply`, `rollback`, `autogc`, `clean`, `dedup`, `distill`, `zones`, `daemon`, `tasks`, `companion`, `net-stacks`, `tz-probe`, `report`, `mcp-serve`, `deploy`, `verify-prod`, `docs-verify`, `releases` |
+| **`maint.exe`** | Daily inspection, overlays, governance profiles, quarantine cleanup, tasks, companions, network stacks, MCP | `init`, `capabilities`, `schema`, `audit`, `config`, `gov`, `digest`, `plan`, `apply`, `rollback`, `autogc`, `clean`, `dedup`, `distill`, `zones`, `daemon`, `tasks`, `companion`, `net-stacks`, `tz-probe`, `report`, `mcp-serve`, `deploy`, `verify-prod`, `docs-verify`, `releases` |
 | **`maint-dev.exe`** | Standalone non-prod dev tooling & verification crates (`maint-dev`, `maint-testkit`, `maint-prof`, `maint-formal-proofs`) | `compat`, `bench`, `review`, `stats`, `hotspot`, `docs-verify`, `release [--reuse-prebuilt-bins]`, `changelog`, `git`, DST harnesses & 61 bounded Kani proofs (5 CI shards) |
 | **`maintd-user.exe`** | Windowless Medium-IL daemon (`windows` subsystem, `default-features = false`, no `md-reports`) | Guardian loop, `RuntimeGovernor` (`EcoQoS`, native LFH tuning), ReFS `RefsDirWatcher`, `companion_loop`, isolated `EXT` logs, Open Telemetry Bus (`maint-bus`), `--bg-exec` |
 | **`maintd-sys.exe`** | Windowless High-IL supervisor (`cli`/`state`/`rescue`/`main`) | Opt-in network/DoH guard, validated `.pbprofile` SHA-256 reload, Low-Prio Standby rescue, `--bg-doh-nudge` |
@@ -98,4 +98,4 @@ maint-primitives <── maint-core <──┬── maint-protocol
 | How do Dual-IL daemons, MFT FRN, USN, WOF, VHDX, and SIMD work? | [`win32-kernel-internals.md`](win32-kernel-internals.md) |
 | What are exact CLI flags, exit codes, MCP schemas, and `CON-*` constraints? | [`agent-telemetry-contract.md`](agent-telemetry-contract.md) |
 | What does `v1.2.0-strict-governance` enforce in `CompatGate`? | [`compat-policy.md`](compat-policy.md) |
-| How are 112-metric 6D Schema v3 benchmarks and `v0.1.0 -> v3.20.0` milestones verified? | [`benchmarking.md`](benchmarking.md) · [`evolution-and-architecture.md`](evolution-and-architecture.md) |
+| How are 112-metric 6D Schema v3 benchmarks and `v0.1.0 -> v4.0.0` milestones verified? | [`benchmarking.md`](benchmarking.md) · [`evolution-and-architecture.md`](evolution-and-architecture.md) |

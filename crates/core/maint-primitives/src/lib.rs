@@ -26,6 +26,7 @@ pub mod limits;
 pub mod radix_rules;
 pub mod ring_cursor;
 pub mod stats;
+pub mod strings;
 pub mod uri_radix;
 
 pub use arena::{
@@ -54,6 +55,9 @@ pub use ring_cursor::{SpscCursorModel, SpscRingCursor};
 pub use stats::{
     ChangePointAlert, ChangePointDirection, CusumDetector, DdSketch, EwmaState, EwmaTracker,
     ceil_f64, detect_series_change_points, floor_f64, ln_f64, sqrt_f64,
+};
+pub use strings::{
+    StaticStrPair, format_hex_lower_32, lookup_static_str, push_bounded_single_line,
 };
 pub use uri_radix::{
     CompactUriRadixBuilder, CompactUriRadixTrie, KleenePrefixPolicy, KleeneVerdict,

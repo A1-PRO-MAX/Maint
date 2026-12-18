@@ -4,7 +4,7 @@
 //! Reuses the production OS-agnostic governance core crates (`maint-primitives`,
 //! `maint-data-core`, `maint-governance-core`) strictly one-way and read-only as the new OS's
 //! Ring 1 Governance Kernel:
-//! - Policy compilation & monotonic anti-downgrade lowering (`GovernanceKernelProfileV1` ->
+//! - Policy compilation & monotonic anti-downgrade lowering (`SecurityGovernanceProfileV4` ->
 //!   sealed `os_abi::StaticPolicyDescV2`)
 //! - Content-addressed object metadata bridge (`maint_data_core::ObjectMetaV1` <->
 //!   `os_abi::ZnsObjectZoneHintV2`)

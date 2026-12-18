@@ -199,7 +199,7 @@ mod protocol {
     }
 
     #[test]
-    fn args_want_json_detects_format_and_legacy_flags() {
+    fn args_want_json_detects_format_and_agent_flags() {
         assert!(args_want_json(&[
             "maint".into(),
             "--format".into(),

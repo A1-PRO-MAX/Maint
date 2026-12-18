@@ -1,7 +1,7 @@
 //! Offline local challenge-response authenticator for local rescue recovery (zero network).
 
-use os_abi::constants::RING0_DOM_RESCUE_AUTH1;
-use os_abi::crypto::{ct_eq, domain_hash};
+use os_abi::constants::{RING0_DOM_RESCUE_AUTH1, RING0_RESCUE_NONCE_BYTES};
+use os_abi::crypto::{ct_eq, domain_hash, is_entropy_healthy};
 use os_abi::error::KernelErrorCode;
 
 pub const MAX_AUTH_FAILURES: u8 = 3;
@@ -24,8 +24,7 @@ pub fn compute_challenge_response(
 #[derive(Debug, Clone)]
 pub struct OfflineRescueAuth {
     expected_secret: [u8; 32],
-    active_nonce: [u8; 32],
-    nonce_issued: bool,
+    active_nonce: Option<[u8; RING0_RESCUE_NONCE_BYTES]>,
     session_counter: u64,
     authenticated: bool,
     failed_attempts: u8,
@@ -36,8 +35,7 @@ impl OfflineRescueAuth {
     pub const fn new(expected_secret: [u8; 32]) -> Self {
         Self {
             expected_secret,
-            active_nonce: [0u8; 32],
-            nonce_issued: false,
+            active_nonce: None,
             session_counter: 0,
             authenticated: false,
             failed_attempts: 0,
@@ -57,22 +55,21 @@ impl OfflineRescueAuth {
     /// Issue a fresh single-use 32-byte challenge nonce bound to a monotonic `session_counter`.
     pub fn issue_challenge(
         &mut self,
-        fresh_nonce: [u8; 32],
-    ) -> Result<([u8; 32], u64), KernelErrorCode> {
+        fresh_nonce: [u8; RING0_RESCUE_NONCE_BYTES],
+    ) -> Result<([u8; RING0_RESCUE_NONCE_BYTES], u64), KernelErrorCode> {
         if self.is_locked_out() {
             return Err(KernelErrorCode::PermissionDenied);
         }
-        if fresh_nonce == [0u8; 32] {
+        if !is_entropy_healthy(&fresh_nonce) {
             return Err(KernelErrorCode::EntropyUnavailable);
         }
         self.session_counter = self
             .session_counter
             .checked_add(1)
             .ok_or(KernelErrorCode::ReceiptSeqOverflow)?;
-        self.active_nonce = fresh_nonce;
-        self.nonce_issued = true;
+        self.active_nonce = Some(fresh_nonce);
         self.authenticated = false;
-        Ok((self.active_nonce, self.session_counter))
+        Ok((fresh_nonce, self.session_counter))
     }
 
     /// Verify a presented 32-byte response in constant time; consumes nonce to prevent replay.
@@ -80,17 +77,13 @@ impl OfflineRescueAuth {
         if self.is_locked_out() {
             return Err(KernelErrorCode::PermissionDenied);
         }
-        if !self.nonce_issued {
+        let Some(mut active_nonce) = self.active_nonce.take() else {
             return Err(KernelErrorCode::InvalidRequest);
-        }
-        let expected = compute_challenge_response(
-            &self.expected_secret,
-            &self.active_nonce,
-            self.session_counter,
-        );
-        // Consume nonce regardless of pass/fail so replays are impossible.
-        self.nonce_issued = false;
-        self.active_nonce = [0u8; 32];
+        };
+        let expected =
+            compute_challenge_response(&self.expected_secret, &active_nonce, self.session_counter);
+        // Zeroize local nonce copy regardless of pass/fail so replays are impossible.
+        active_nonce.fill(0);
         if ct_eq(presented, &expected) {
             self.authenticated = true;
             self.failed_attempts = 0;

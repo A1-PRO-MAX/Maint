@@ -96,24 +96,24 @@ impl FlatMerkleTree {
         // then fold right-to-left exactly per RFC 6962 §2.1.
         let mut peaks = [[0u8; 32]; 64];
         let mut peak_cnt = 0usize;
-        let mut cur = lo;
+        let mut current_idx = lo;
         while len > 0 {
-            let mut h = (usize::BITS - 1 - len.leading_zeros()) as usize;
-            if cur > 0 {
-                let align_h = cur.trailing_zeros() as usize;
-                if align_h < h {
-                    h = align_h;
+            let mut node_height = (usize::BITS - 1 - len.leading_zeros()) as usize;
+            if current_idx > 0 {
+                let align_height = current_idx.trailing_zeros() as usize;
+                if align_height < node_height {
+                    node_height = align_height;
                 }
             }
-            if h > self.max_level {
-                h = self.max_level;
+            if node_height > self.max_level {
+                node_height = self.max_level;
             }
-            let block_idx = cur >> h;
-            let node = self.nodes[self.level_offsets[h] + block_idx];
+            let block_idx = current_idx >> node_height;
+            let node = self.nodes[self.level_offsets[node_height] + block_idx];
             peaks[peak_cnt] = node;
             peak_cnt += 1;
-            let step = 1usize << h;
-            cur += step;
+            let step = 1usize << node_height;
+            current_idx += step;
             len -= step;
         }
         let mut acc = peaks[peak_cnt - 1];
@@ -132,36 +132,38 @@ impl FlatMerkleTree {
         if leaf_index >= self.leaf_count {
             return None;
         }
-        let mut raw_steps: Vec<(bool, Hash32)> = Vec::with_capacity(64);
+        let mut raw_steps = [(false, [0u8; 32]); 64];
+        let mut step_count = 0usize;
         let mut lo = 0usize;
         let mut hi = self.leaf_count;
         let mut idx = leaf_index;
-        while hi - lo > 1 {
-            let n = hi - lo;
-            let k = largest_pow2_lt(n);
-            if idx < k {
-                let right_root = self.range_root(lo + k, hi);
-                raw_steps.push((false, right_root));
-                hi = lo + k;
+        while hi - lo > 1 && step_count < raw_steps.len() {
+            let subtree_size = hi - lo;
+            let left_subtree_size = largest_pow2_lt(subtree_size);
+            if idx < left_subtree_size {
+                let right_root = self.range_root(lo + left_subtree_size, hi);
+                raw_steps[step_count] = (false, right_root);
+                hi = lo + left_subtree_size;
             } else {
-                let left_root = self.range_root(lo, lo + k);
-                raw_steps.push((true, left_root));
-                lo += k;
-                idx -= k;
+                let left_root = self.range_root(lo, lo + left_subtree_size);
+                raw_steps[step_count] = (true, left_root);
+                lo += left_subtree_size;
+                idx -= left_subtree_size;
             }
+            step_count += 1;
         }
-        raw_steps.reverse();
+        let mut steps = Vec::with_capacity(step_count);
+        for &(sibling_is_left, ref sibling_hash) in raw_steps[..step_count].iter().rev() {
+            steps.push(MerkleProofStep {
+                sibling_is_left,
+                sibling_hex: hash32_to_hex(sibling_hash),
+            });
+        }
         Some(MerkleInclusionProof {
             leaf_index,
             tree_size: self.leaf_count,
             root_hex: hash32_to_hex(&self.root),
-            steps: raw_steps
-                .into_iter()
-                .map(|(sibling_is_left, h)| MerkleProofStep {
-                    sibling_is_left,
-                    sibling_hex: hash32_to_hex(&h),
-                })
-                .collect(),
+            steps,
         })
     }
 }

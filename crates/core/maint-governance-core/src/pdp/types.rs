@@ -1,22 +1,22 @@
 //! Core OCap governance lattice types, quantitative [`BlastRadiusBudget`], approval/CAS predicates,
 //! and typed policy/clock ports (`#![no_std]`, `#![forbid(unsafe_code)]`).
 
-use alloc::borrow::ToOwned;
+use alloc::borrow::{Cow, ToOwned};
 use alloc::string::String;
-use core::fmt::Write as _;
+use maint_primitives::{format_hex_lower_32, limits, strings};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 pub use super::errors::{GovernanceErrorCode, KernelGovernanceError, KernelPolicyDenial};
 
 /// Canonical 64-zero genesis hash anchoring the first decision receipt in a fresh ledger.
-pub const GENESIS_HASH: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+pub const GENESIS_HASH: &str = strings::GENESIS_HASH_64;
 
 /// Default linear capability token validity window (seconds).
-pub const DEFAULT_KERNEL_PERMIT_TTL_SEC: i64 = 120;
+pub const DEFAULT_KERNEL_PERMIT_TTL_SEC: i64 = limits::DEFAULT_KERNEL_PERMIT_TTL_SEC;
 
 /// Maximum monotonic OCap delegation depth for attenuated permits.
-pub const MAX_DELEGATION_DEPTH: u8 = 8;
+pub const MAX_DELEGATION_DEPTH: u8 = limits::MAX_DELEGATION_DEPTH;
 
 /// Risk/exposure tier enforced by the Governance Kernel PDP.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -31,9 +31,9 @@ impl ExposureTier {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::T0ReadOnly => "T0",
-            Self::T1Reversible => "T1",
-            Self::T2Elevated => "T2",
+            Self::T0ReadOnly => strings::TIER_SHORT_T0,
+            Self::T1Reversible => strings::TIER_SHORT_T1,
+            Self::T2Elevated => strings::TIER_SHORT_T2,
         }
     }
 }
@@ -92,7 +92,7 @@ pub struct PrincipalContext {
 impl Default for PrincipalContext {
     fn default() -> Self {
         Self {
-            principal_id: "kernel-default".to_owned(),
+            principal_id: strings::PRINCIPAL_KERNEL_DEFAULT.to_owned(),
             kind: PrincipalKind::AiAgentMcp,
             session_id: None,
             delegated_from: None,
@@ -101,7 +101,7 @@ impl Default for PrincipalContext {
     }
 }
 
-/// Cryptographic capability slot binding tying a Ring 1 permit to a Ring 0 `CapTable` slot.
+/// Cryptographic capability slot binding tying a host governance permit to a kernel capability table slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CapBinding {
@@ -138,7 +138,7 @@ impl BlastRadiusBudget {
     }
 
     #[must_use]
-    pub const fn zero_pty_bounded(max_targets: usize, max_bytes: u64, max_deletes: usize) -> Self {
+    pub const fn bounded(max_targets: usize, max_bytes: u64, max_deletes: usize) -> Self {
         Self {
             max_targets,
             max_bytes,
@@ -196,11 +196,14 @@ pub struct ApprovalFlags {
 #[must_use]
 pub const fn check_mutation_approval_gate(
     required_tier: ExposureTier,
-    req: ApprovalFlags,
-    session: ApprovalFlags,
+    request_flags: ApprovalFlags,
+    session_flags: ApprovalFlags,
 ) -> bool {
     matches!(required_tier, ExposureTier::T0ReadOnly)
-        || (!req.dry_run && req.approve && !session.dry_run && session.approve)
+        || (!request_flags.dry_run
+            && request_flags.approve
+            && !session_flags.dry_run
+            && session_flags.approve)
 }
 
 /// Dry-run plan predicate: a mutating-tier request with `dry_run` on either the request
@@ -209,10 +212,11 @@ pub const fn check_mutation_approval_gate(
 #[must_use]
 pub const fn check_dry_run_plan_gate(
     required_tier: ExposureTier,
-    req: ApprovalFlags,
-    session: ApprovalFlags,
+    request_flags: ApprovalFlags,
+    session_flags: ApprovalFlags,
 ) -> bool {
-    !matches!(required_tier, ExposureTier::T0ReadOnly) && (req.dry_run || session.dry_run)
+    !matches!(required_tier, ExposureTier::T0ReadOnly)
+        && (request_flags.dry_run || session_flags.dry_run)
 }
 
 /// Canonical hierarchical URI scope containment: `child` must equal `parent` or be a
@@ -241,7 +245,7 @@ pub fn uri_within_prefix(parent: &str, child: &str) -> bool {
 pub fn check_precondition_etag_matches(expected: Option<&str>, actual: Option<&str>) -> bool {
     match expected {
         None => true,
-        Some(exp) => actual == Some(exp),
+        Some(expected_etag) => actual == Some(expected_etag),
     }
 }
 
@@ -257,14 +261,10 @@ pub const fn check_precondition_etag_hash_matches(expected_hash: u64, actual_has
 pub fn canonical_args_sha256(action_name: &str, canonical_args: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(action_name.as_bytes());
-    hasher.update(b"\x1f");
+    hasher.update(strings::DOM_TAG_FIELD_SEP);
     hasher.update(canonical_args.as_bytes());
-    let digest = hasher.finalize();
-    let mut out = String::with_capacity(64);
-    for b in digest {
-        let _ = write!(out, "{b:02x}");
-    }
-    out
+    let digest: [u8; 32] = hasher.finalize().into();
+    format_hex_lower_32(&digest)
 }
 
 /// Deterministic tenant-isolated idempotency key preventing cross-session receipt probing/replay.
@@ -276,18 +276,14 @@ pub fn scoped_idempotency_key(
     raw_key: &str,
 ) -> String {
     let mut hasher = Sha256::new();
-    hasher.update(b"MGIK1\0");
+    hasher.update(strings::DOM_TAG_IDEMP_KEY_V4);
     for field in [principal_id, session_id, action_name, raw_key] {
         let len = u32::try_from(field.len()).unwrap_or(u32::MAX);
         hasher.update(len.to_le_bytes());
         hasher.update(field.as_bytes());
     }
-    let digest = hasher.finalize();
-    let mut out = String::with_capacity(64);
-    for b in digest {
-        let _ = write!(out, "{b:02x}");
-    }
-    out
+    let digest: [u8; 32] = hasher.finalize().into();
+    format_hex_lower_32(&digest)
 }
 
 /// Monotonic epoch clock port (`#![no_std]` compatible; zero OS syscalls required).
@@ -308,6 +304,10 @@ impl MonotonicClockPort for StaticClock {
 /// OS-agnostic policy evaluation port operating purely on logical target URIs.
 pub trait KernelPolicyPort {
     fn policy_fingerprint(&self) -> String;
+    /// Zero-allocation borrowable fingerprint hook (defaults to owned `policy_fingerprint()`).
+    fn policy_fingerprint_cow(&self) -> Cow<'_, str> {
+        Cow::Owned(self.policy_fingerprint())
+    }
     fn require_mutation_safelist(&self) -> Result<(), KernelPolicyDenial>;
     fn check_target_allowed(&self, uri: &str, destructive: bool) -> Result<(), KernelPolicyDenial>;
     /// Monotonic policy epoch bound into every minted permit for stale-policy rejection.

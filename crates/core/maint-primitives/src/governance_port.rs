@@ -1,5 +1,7 @@
 //! Domain-agnostic governance policy port trait decoupling `maint-governance` from concrete host configs.
 
+#[cfg(feature = "std")]
+use alloc::borrow::Cow;
 use alloc::string::String;
 use core::fmt;
 #[cfg(feature = "std")]
@@ -31,6 +33,11 @@ impl fmt::Display for GovernancePolicyDenial {
 pub trait GovernancePolicyPort {
     /// Deterministic SHA-256 hex fingerprint of active policy rules bound into audit receipts.
     fn policy_fingerprint(&self) -> String;
+
+    /// Zero-allocation borrowable fingerprint hook (defaults to owned `policy_fingerprint()`).
+    fn policy_fingerprint_cow(&self) -> Cow<'_, str> {
+        Cow::Owned(self.policy_fingerprint())
+    }
 
     /// Fail-closed check ensuring a non-empty protected safelist is active before mutating.
     fn require_mutation_safelist(&self) -> Result<(), GovernancePolicyDenial>;

@@ -5,6 +5,7 @@
 
 use maint_core::config::{DeclarativeConstraintRule, Policy};
 pub use maint_governance_core::PolicyEffect;
+use maint_primitives::strings;
 use serde::Serialize;
 use std::collections::BTreeSet;
 
@@ -42,8 +43,8 @@ pub fn analyze_policy_conflicts(
         let norm = raw.trim().replace('/', "\\").to_ascii_lowercase();
         if norm.is_empty() {
             findings.push(PolicyConflictFinding {
-                code: "GOV_EMPTY_PROTECTED_PREFIX",
-                severity: "ERROR",
+                code: strings::GOV_CODE_EMPTY_PROTECTED_PREFIX,
+                severity: strings::RULE_SEVERITY_ERROR,
                 pointer: format!("/protected_prefixes/{idx}"),
                 message: "empty entry in protected_prefixes weakens mutation safelist".to_owned(),
             });
@@ -51,8 +52,8 @@ pub fn analyze_policy_conflicts(
         }
         if !seen_prot.insert(norm) {
             findings.push(PolicyConflictFinding {
-                code: "GOV_DUPLICATE_PROTECTED_PREFIX",
-                severity: "WARN",
+                code: strings::GOV_CODE_DUPLICATE_PROTECTED_PREFIX,
+                severity: strings::RULE_SEVERITY_WARN,
                 pointer: format!("/protected_prefixes/{idx}"),
                 message: format!("duplicate protected_prefix `{raw}` is shadowed"),
             });
@@ -62,8 +63,8 @@ pub fn analyze_policy_conflicts(
     // 2. Check threshold & watermark inversions
     if policy.thresholds.resolved_m1_healthy_gb() < policy.thresholds.resolved_m1_full_gb() {
         findings.push(PolicyConflictFinding {
-            code: "GOV_THRESHOLD_INVERSION",
-            severity: "ERROR",
+            code: strings::GOV_CODE_THRESHOLD_INVERSION,
+            severity: strings::RULE_SEVERITY_ERROR,
             pointer: "/thresholds".to_owned(),
             message: "m1_healthy_gb must be >= m1_full_gb".to_owned(),
         });
@@ -73,8 +74,8 @@ pub fn analyze_policy_conflicts(
         && policy.autogc.watermark_yellow_gb < policy.autogc.watermark_red_gb
     {
         findings.push(PolicyConflictFinding {
-            code: "GOV_WATERMARK_INVERSION",
-            severity: "ERROR",
+            code: strings::GOV_CODE_WATERMARK_INVERSION,
+            severity: strings::RULE_SEVERITY_ERROR,
             pointer: "/autogc".to_owned(),
             message: "autogc.watermark_yellow_gb must be >= watermark_red_gb".to_owned(),
         });
@@ -89,8 +90,8 @@ pub fn analyze_policy_conflicts(
             let target_p = std::path::Path::new(path);
             if !path.trim().is_empty() && policy.ensure_unprotected(target_p).is_err() {
                 findings.push(PolicyConflictFinding {
-                    code: "GOV_AUTOGC_SHADOWED_BY_PROTECTED",
-                    severity: "WARN",
+                    code: strings::GOV_CODE_AUTOGC_SHADOWED_BY_PROTECTED,
+                    severity: strings::RULE_SEVERITY_WARN,
                     pointer: format!("/registered_autogc_paths/{idx}"),
                     message: format!(
                         "AutoGC rule `{}` target `{path}` is shadowed by protected_prefixes (Deny overrides Allow)",
@@ -107,31 +108,37 @@ pub fn analyze_policy_conflicts(
         let id_low = rule.id.trim().to_ascii_lowercase();
         if id_low.is_empty() {
             findings.push(PolicyConflictFinding {
-                code: "GOV_EMPTY_RULE_ID",
-                severity: "ERROR",
+                code: strings::GOV_CODE_EMPTY_RULE_ID,
+                severity: strings::RULE_SEVERITY_ERROR,
                 pointer: format!("/governanceMatrix/declarativeRules/{idx}/id"),
                 message: "declarative rule id must not be empty".to_owned(),
             });
         } else if !seen_rules.insert(id_low) {
             findings.push(PolicyConflictFinding {
-                code: "GOV_DUPLICATE_RULE_ID",
-                severity: "ERROR",
+                code: strings::GOV_CODE_DUPLICATE_RULE_ID,
+                severity: strings::RULE_SEVERITY_ERROR,
                 pointer: format!("/governanceMatrix/declarativeRules/{idx}/id"),
                 message: format!("duplicate declarative constraint rule id `{}`", rule.id),
             });
         }
         if !rule.fail_threshold.is_finite() {
             findings.push(PolicyConflictFinding {
-                code: "GOV_NON_FINITE_THRESHOLD",
-                severity: "ERROR",
+                code: strings::GOV_CODE_NON_FINITE_THRESHOLD,
+                severity: strings::RULE_SEVERITY_ERROR,
                 pointer: format!("/governanceMatrix/declarativeRules/{idx}/failThreshold"),
                 message: format!("rule `{}` failThreshold must be finite", rule.id),
             });
         }
     }
 
-    let errors = findings.iter().filter(|f| f.severity == "ERROR").count();
-    let warnings = findings.iter().filter(|f| f.severity == "WARN").count();
+    let errors = findings
+        .iter()
+        .filter(|finding| finding.severity == strings::RULE_SEVERITY_ERROR)
+        .count();
+    let warnings = findings
+        .iter()
+        .filter(|finding| finding.severity == strings::RULE_SEVERITY_WARN)
+        .count();
     PolicyConflictReport {
         ok: errors == 0,
         errors,

@@ -2,7 +2,9 @@
 
 use core::sync::atomic::{AtomicU64, Ordering};
 
-use os_abi::constants::{RING0_TIER_T0_READ_ONLY, RING0_TIER_T2_ELEVATED};
+use os_abi::constants::{
+    RING0_MIN_PERMIT_TTL_SECS, RING0_TIER_T0_READ_ONLY, RING0_TIER_T2_ELEVATED,
+};
 use os_abi::crypto::ct_eq;
 use os_abi::error::KernelErrorCode;
 use os_abi::uri::CanonicalUriV2;
@@ -282,24 +284,32 @@ pub fn evaluate_and_mint_with_uri_hash<const A: usize>(
         )?;
         approved = true;
     }
-    // Budget pre-charge happens before approval consumption / side effects.
+    // Pre-validate all arithmetic & budget bounds before mutating approval or budget state.
+    let permit_id = *next_permit_id;
+    let next_pid = permit_id
+        .checked_add(1)
+        .ok_or(KernelErrorCode::ReceiptSeqOverflow)?;
+    let ttl = u64::from(policy.desc().default_permit_ttl_secs).max(RING0_MIN_PERMIT_TTL_SECS);
+    let expires_tick = now_tick
+        .checked_add(ttl)
+        .ok_or(KernelErrorCode::PolicyEpochOverflow)?;
+    budget.can_charge(
+        req.charge.targets,
+        req.charge.bytes,
+        req.charge.deletes,
+        req.charge.subprocesses,
+    )?;
+
+    if approved && let Some(approval_id) = req.approval_id {
+        approvals.consume_verified(approval_id, now_tick)?;
+    }
     budget.charge(
         req.charge.targets,
         req.charge.bytes,
         req.charge.deletes,
         req.charge.subprocesses,
     )?;
-    if approved && let Some(approval_id) = req.approval_id {
-        approvals.consume_verified(approval_id, now_tick)?;
-    }
-    let permit_id = *next_permit_id;
-    *next_permit_id = next_permit_id
-        .checked_add(1)
-        .ok_or(KernelErrorCode::ReceiptSeqOverflow)?;
-    let ttl = u64::from(policy.desc().default_permit_ttl_secs);
-    let expires_tick = now_tick
-        .checked_add(ttl.max(1))
-        .ok_or(KernelErrorCode::PolicyEpochOverflow)?;
+    *next_permit_id = next_pid;
     Ok(KernelPermitV2 {
         permit_id,
         session_badge: req.session_badge,

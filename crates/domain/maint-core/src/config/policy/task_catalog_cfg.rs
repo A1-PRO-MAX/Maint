@@ -28,7 +28,7 @@ impl Default for TaskHealthPolicyCfg {
             allowed_exit_codes: Vec::new(),
             restart_on_failure: false,
             max_consecutive_failures: 3,
-            restart_cooldown_sec: 120,
+            restart_cooldown_sec: crate::config::catalog::RANGE_TASK_RESTART_COOLDOWN_SEC.default,
         }
     }
 }
@@ -40,9 +40,10 @@ impl TaskHealthPolicyCfg {
     }
 
     pub fn validate(&self, label: &str) -> Result<()> {
-        if self.restart_on_failure && self.restart_cooldown_sec < 30 {
+        let min_cd = crate::config::catalog::RANGE_TASK_RESTART_COOLDOWN_SEC.min;
+        if self.restart_on_failure && self.restart_cooldown_sec < min_cd {
             return Err(MaintError::InvalidConfig(format!(
-                "{label}.health_check.restart_cooldown_sec must be >= 30 when restart_on_failure=true (got {})",
+                "{label}.health_check.restart_cooldown_sec must be >= {min_cd} when restart_on_failure=true (got {})",
                 self.restart_cooldown_sec
             )));
         }
@@ -146,12 +147,22 @@ pub struct TaskEventTriggerSpec {
     pub delay_iso: Option<String>,
 }
 
+/// Declarative dynamic task-path binding resolving built-in daemon/supervisor task names from policy/network config.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskPathBinding {
+    UserDaemon,
+    ProxySupervisor,
+}
+
 /// Declarative template for a windowless Windows Scheduled Task managed by `maint tasks`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ScheduledTaskTemplateSpec {
     pub id: String,
     pub task_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path_binding: Option<TaskPathBinding>,
     pub description: String,
     pub target_binary: String,
     pub arguments: String,
@@ -178,7 +189,7 @@ pub struct ScheduledTaskTemplateSpec {
     /// Optional third-party task flag (`true` prevents missing/disabled optional tasks from degrading host audit).
     #[serde(default)]
     pub optional: bool,
-    /// Owning application/extension identifier for grouping and isolation (e.g. `qq-agent-stack`).
+    /// Owning application/extension identifier for grouping and isolation (e.g. `agent-companion-stack`).
     #[serde(default)]
     pub owner: String,
     /// Dedicated component log channel override (defaults to `ext-task:<id>` for custom tasks).
@@ -197,14 +208,15 @@ impl Default for ScheduledTaskTemplateSpec {
         Self {
             id: String::new(),
             task_path: String::new(),
+            path_binding: None,
             description: String::new(),
             target_binary: crate::config::catalog::BIN_MAINTD_USER_EXE.to_owned(),
             arguments: String::new(),
             working_dir: String::new(),
             highest_run_level: false,
-            trigger_kind: "logon".to_owned(),
-            time_hms: "04:00:00".to_owned(),
-            day_of_week: "Sunday".to_owned(),
+            trigger_kind: crate::config::catalog::TASK_TRIGGER_LOGON.to_owned(),
+            time_hms: crate::config::catalog::TASK_TIME_0400.to_owned(),
+            day_of_week: crate::config::catalog::TASK_DAY_SUNDAY.to_owned(),
             delay_iso: None,
             repetition_interval_iso: None,
             repetition_duration_iso: None,
@@ -502,80 +514,78 @@ impl TasksCatalogCfg {
 
 impl Default for TasksCatalogCfg {
     fn default() -> Self {
-        use crate::config::catalog::{
-            BIN_MAINTD_SYS_EXE, BIN_MAINTD_USER_EXE, TASK_PATH_BOOT_MEM_PROBE, TASK_PATH_DOH_GUARD,
-            TASK_PATH_JUNK_SCAN, TASK_PATH_RUNTIME_GOVERNOR, TASK_PATH_RUST_WORKER_GC,
-        };
+        use crate::config::catalog::*;
         Self {
             specs: vec![
                 ScheduledTaskTemplateSpec {
-                    id: "runtime_governor".to_owned(),
+                    id: TASK_ID_RUNTIME_GOVERNOR.to_owned(),
                     task_path: TASK_PATH_RUNTIME_GOVERNOR.to_owned(),
+                    path_binding: Some(TaskPathBinding::UserDaemon),
                     description: "Windowless Medium-IL RuntimeGovernor & TZ/Proxy Cascade daemon"
                         .to_owned(),
                     target_binary: BIN_MAINTD_USER_EXE.to_owned(),
                     arguments: String::new(),
                     highest_run_level: false,
-                    trigger_kind: "logon".to_owned(),
+                    trigger_kind: TASK_TRIGGER_LOGON.to_owned(),
                     ..Default::default()
                 },
                 ScheduledTaskTemplateSpec {
-                    id: "boot_mem_probe".to_owned(),
+                    id: TASK_ID_BOOT_MEM_PROBE.to_owned(),
                     task_path: TASK_PATH_BOOT_MEM_PROBE.to_owned(),
                     description: "Windowless cold-boot memory & startup spike probe (Logon+3m)"
                         .to_owned(),
                     target_binary: BIN_MAINTD_USER_EXE.to_owned(),
-                    arguments: "--bg-exec audit --scope Quick --no-wsl --quiet".to_owned(),
+                    arguments: TASK_ARG_BOOT_MEM_PROBE.to_owned(),
                     highest_run_level: false,
-                    trigger_kind: "logon".to_owned(),
-                    delay_iso: Some("PT3M".to_owned()),
+                    trigger_kind: TASK_TRIGGER_LOGON.to_owned(),
+                    delay_iso: Some(TASK_DELAY_PT3M.to_owned()),
                     ..Default::default()
                 },
                 ScheduledTaskTemplateSpec {
-                    id: "rust_worker_gc".to_owned(),
+                    id: TASK_ID_RUST_WORKER_GC.to_owned(),
                     task_path: TASK_PATH_RUST_WORKER_GC.to_owned(),
                     description: "Windowless daily low-risk LZX/orphan AutoGC worker".to_owned(),
                     target_binary: BIN_MAINTD_USER_EXE.to_owned(),
-                    arguments: "--bg-exec autogc --auto-compact-cold --skip-context-audit"
-                        .to_owned(),
+                    arguments: TASK_ARG_RUST_WORKER_GC.to_owned(),
                     highest_run_level: false,
-                    trigger_kind: "daily".to_owned(),
-                    time_hms: "04:00:00".to_owned(),
+                    trigger_kind: TASK_TRIGGER_DAILY.to_owned(),
+                    time_hms: TASK_TIME_0400.to_owned(),
                     ..Default::default()
                 },
                 ScheduledTaskTemplateSpec {
-                    id: "junk_scan".to_owned(),
+                    id: TASK_ID_JUNK_SCAN.to_owned(),
                     task_path: TASK_PATH_JUNK_SCAN.to_owned(),
                     description: "Windowless weekly full host health audit".to_owned(),
                     target_binary: BIN_MAINTD_USER_EXE.to_owned(),
-                    arguments: "--bg-exec audit --scope Full --quiet".to_owned(),
+                    arguments: TASK_ARG_JUNK_SCAN.to_owned(),
                     highest_run_level: false,
-                    trigger_kind: "weekly".to_owned(),
-                    time_hms: "06:00:00".to_owned(),
-                    day_of_week: "Sunday".to_owned(),
+                    trigger_kind: TASK_TRIGGER_WEEKLY.to_owned(),
+                    time_hms: TASK_TIME_0600.to_owned(),
+                    day_of_week: TASK_DAY_SUNDAY.to_owned(),
                     ..Default::default()
                 },
                 ScheduledTaskTemplateSpec {
-                    id: "dns_doh_guard".to_owned(),
+                    id: TASK_ID_DNS_DOH_GUARD.to_owned(),
                     task_path: TASK_PATH_DOH_GUARD.to_owned(),
                     description: "Windowless High-IL DoH wakeup on logon and network change"
                         .to_owned(),
                     target_binary: BIN_MAINTD_SYS_EXE.to_owned(),
-                    arguments: "--bg-doh-nudge".to_owned(),
+                    arguments: TASK_ARG_DOH_GUARD.to_owned(),
                     highest_run_level: true,
-                    trigger_kind: "logon".to_owned(),
+                    trigger_kind: TASK_TRIGGER_LOGON.to_owned(),
                     include_network_profile_event: true,
                     ..Default::default()
                 },
                 ScheduledTaskTemplateSpec {
-                    id: "proxy_supervisor".to_owned(),
-                    task_path: crate::config::catalog::TASK_PATH_PROXY_SUPERVISOR.to_owned(),
+                    id: TASK_ID_PROXY_SUPERVISOR.to_owned(),
+                    task_path: TASK_PATH_PROXY_SUPERVISOR.to_owned(),
+                    path_binding: Some(TaskPathBinding::ProxySupervisor),
                     description: "Windowless High-IL network supervisor & DoH daemon".to_owned(),
                     target_binary: BIN_MAINTD_SYS_EXE.to_owned(),
                     arguments: String::new(),
                     highest_run_level: true,
-                    trigger_kind: "logon".to_owned(),
-                    delay_iso: Some("PT20S".to_owned()),
+                    trigger_kind: TASK_TRIGGER_LOGON.to_owned(),
+                    delay_iso: Some(TASK_DELAY_PT20S.to_owned()),
                     ..Default::default()
                 },
             ],

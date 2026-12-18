@@ -434,7 +434,7 @@ fn build_open_bus_openapi_3_1_json(base_ep: &str) -> String {
         "info": {
             "title": "Maint Open Telemetry Bus",
             "version": env!("CARGO_PKG_VERSION"),
-            "description": "Headless loopback HTTP/1.1 + SSE + Streamable MCP (2026-07-28 / 2025-11-25) observability and AI Agent interaction API."
+            "description": "Headless loopback HTTP/1.1 + SSE + Streamable MCP (2026-07-28) observability and AI Agent interaction API."
         },
         "servers": [{ "url": base_ep }],
         "security": [{ "bearerAuth": [] }],

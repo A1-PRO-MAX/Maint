@@ -1,5 +1,9 @@
 # AI Code Review Guidelines for `Maint`
 
+Read the [shared engineering rules](../AGENTS.md) and, for `os/` changes or related tooling, the [workspace rules](../os/AGENTS.md). Apply the host checklist below to Maint. For shared code, verify each consumer against its own target and safety boundary.
+
+Review changed behavior, including denial and recovery paths. Anchor each finding to a changed line, a triggering condition, an observable consequence and a check that would catch it. Prioritize correctness, privilege, data loss, undefined behavior and concurrency. Flag missing evidence separately from demonstrated defects. For performance claims, check equivalent work, representative inputs, before/after variability and regressions outside the hot path. Reject conclusions based only on a passing threshold or a different build profile.
+
 When reviewing Pull Requests in this repository, prioritize these non-negotiable engineering invariants:
 
 1. **Zero-Panic & Compiler-Enforced Safety**: Workspace lints deny `unwrap_used`, `expect_used`, `panic`, `panic_in_result_fn`, `todo`, `unimplemented`, `dbg_macro`, `missing_safety_doc`, `undocumented_unsafe_blocks`, and `unsafe_op_in_unsafe_fn`. `clippy.toml` additionally enforces `msrv = "1.89"` and bans `std::env::set_var` / `std::env::remove_var`. High-risk `#[allow(...)]` attributes outside tests/benches must carry a concrete `// ALLOW_REASON: <reason>` (`maint-dev compat gate` / `maint-dev review` fails on undocumented suppressions).

@@ -27,7 +27,7 @@ pub enum GovernanceErrorCode {
     PermitDelegationDepthExceeded = 1013,
     PermitCapRevoked = 1014,
     IdempotencyConflict = 1015,
-    ZeroPtySubprocessDenied = 1016,
+    AgentSubprocessDenied = 1016,
     LedgerFailClosed = 1017,
     ElicitationRequired = 1018,
     EmptyTargetScope = 1019,
@@ -75,7 +75,7 @@ impl GovernanceErrorCode {
             1013 => Some(Self::PermitDelegationDepthExceeded),
             1014 => Some(Self::PermitCapRevoked),
             1015 => Some(Self::IdempotencyConflict),
-            1016 => Some(Self::ZeroPtySubprocessDenied),
+            1016 => Some(Self::AgentSubprocessDenied),
             1017 => Some(Self::LedgerFailClosed),
             1018 => Some(Self::ElicitationRequired),
             1019 => Some(Self::EmptyTargetScope),
@@ -95,6 +95,33 @@ impl GovernanceErrorCode {
             1033 => Some(Self::DryRunNotExecutable),
             1034 => Some(Self::PermitAlreadyConsumed),
             _ => None,
+        }
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn is_retryable(self) -> bool {
+        matches!(self, Self::Cancelled | Self::LedgerFailClosed)
+    }
+
+    /// Canonical process exit code aligned with `MaintError::exit_code()` and contract docs.
+    #[inline]
+    #[must_use]
+    pub const fn canonical_exit_code(self) -> i32 {
+        match self {
+            Self::Ok => maint_primitives::strings::EXIT_CODE_OK,
+            Self::Cancelled => maint_primitives::strings::EXIT_CODE_CANCELLED,
+            Self::ApprovalRequired
+            | Self::TierDenied
+            | Self::ProtectedTarget
+            | Self::SafelistMissing
+            | Self::AgentSubprocessDenied
+            | Self::ElicitationRequired
+            | Self::PermitCapRevoked
+            | Self::PermitCapCheckRequired
+            | Self::PolicyDowngradeDenied => maint_primitives::strings::EXIT_CODE_CRITICAL_OR_AUTH,
+            Self::LedgerFailClosed => maint_primitives::strings::EXIT_CODE_RUNTIME_ERROR,
+            _ => maint_primitives::strings::EXIT_CODE_INVALID_ARGS,
         }
     }
 }
@@ -130,7 +157,7 @@ pub enum KernelGovernanceError {
     PolicyDenied(KernelPolicyDenial),
     PreconditionFailed(String),
     BudgetExceeded(String),
-    ZeroPtyDenied {
+    AgentSubprocessDenied {
         action: String,
         requested_subprocesses: u32,
         allowed_subprocesses: u32,
@@ -176,7 +203,7 @@ impl KernelGovernanceError {
             }
             Self::PreconditionFailed(_) => GovernanceErrorCode::PreconditionMismatch,
             Self::BudgetExceeded(_) => GovernanceErrorCode::BudgetExceeded,
-            Self::ZeroPtyDenied { .. } => GovernanceErrorCode::ZeroPtySubprocessDenied,
+            Self::AgentSubprocessDenied { .. } => GovernanceErrorCode::AgentSubprocessDenied,
             Self::CapRevoked { .. } => GovernanceErrorCode::PermitCapRevoked,
             Self::EmptyTargetScope { .. } => GovernanceErrorCode::EmptyTargetScope,
             Self::StalePolicyEpoch { .. } => GovernanceErrorCode::StalePolicyEpoch,
@@ -210,13 +237,13 @@ impl fmt::Display for KernelGovernanceError {
                 allowed.as_str()
             ),
             Self::PolicyDenied(d) => write!(f, "{d}"),
-            Self::ZeroPtyDenied {
+            Self::AgentSubprocessDenied {
                 action,
                 requested_subprocesses,
                 allowed_subprocesses,
             } => write!(
                 f,
-                "zero-PTY policy denied `{action}` (requested_subprocesses={requested_subprocesses}, allowed={allowed_subprocesses})"
+                "non-interactive subprocess policy denied `{action}` (requested_subprocesses={requested_subprocesses}, allowed={allowed_subprocesses})"
             ),
             Self::CapRevoked { cap_id, generation } => {
                 write!(

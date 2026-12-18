@@ -2,7 +2,7 @@
 
 > [English](config-driven-architecture.md) · [简体中文](config-driven-architecture.zh-CN.md) · [文档中心](README.zh-CN.md) · [README](../README.zh-CN.md) · [遥测与 MCP 契约](agent-telemetry-contract.zh-CN.md)
 >
-> 最后验证：2026-12-16（`v3.20.0`）
+> 最后验证：2026-12-18（`v4.0.0`）
 >
 > **Maint** 无需重编译即可在便携笔记本、CI Runner、单盘虚拟机与 ReFS Dev Drive 工作站之间迁移运行。本文说明其分层覆盖配置、网络中立默认、声明式网络栈、23 项数据集管控与可复用纯 Rust 原语。
 
@@ -91,7 +91,7 @@ flowchart LR
 | **`AlignedU64Pool` 与 `U16ScratchPool`** | `maint-core` | 为 NT 系统查询提供 8 字节对齐 `Vec<u64>` 缓冲与 UTF-16 `\\?\` 栈快速路径（`with_wide_nul`）。 |
 | **`RollingStore<T>`、`AtomicJsonStore`、`MAINT_COL1` 与 `LkgRingStore`** | `maint-core`、`maint-data-core`、`maint-data` | 零拷贝 `compact_tail_slice` + 向量化原子写 `write_atomic_slices`、`sync_data()` 断电保证、CRC32C `MFR1` 帧（含 SSE4.2 硬件钩子）、`MAINT_COL1` 列式遥测（`0.79 B/条`）与 `UpcasterChain` 升版链。 |
 | **`BoundedRing` / `DdSketch` / `EwmaTracker` / `CusumDetector`** | `maint-primitives`、`maint-core` | 定长防泄漏环、确定性 IEEE-754 `DdSketch` 分位估算、CUSUM 变点漂移探测与流式最小二乘统计。 |
-| **`GovernanceKernel`、`KernelPermit`、`authorize_numeric` 与 `FlatMerkleTree`** | `maint-governance-core`、`maint-governance` | 不可克隆线性令牌（`attenuate`、`consume_for_execution_checked` + 泄漏计数）、零分配数值 PDP、静态 `check_anti_downgrade`、`&mut` `MemoryGovernanceLedger`、三值 Kleene 策略格、`BlastRadiusBudget`、`IdempotencyLedger`、CAS `precondition_etag` 与 SHA-256 `governance-decisions.jsonl`（含 RFC 6962 `MerkleLog` / `FlatMerkleTree`）。 |
+| **`GovernanceKernel`、`KernelPermit`、`authorize_numeric` 与 `FlatMerkleTree`** | `maint-governance-core`、`maint-governance` | 不可克隆线性令牌（`attenuate`、`consume_for_execution_checked` + 泄漏计数）、零分配数值 PDP、静态 `check_anti_downgrade`、`policy_fingerprint_cow`、可配置 `GovernanceRuntimeCfg`（`SyncStrict`/`HybridTiered` 账本刷盘、TTL 与 LKG 代际）、单趟 `audit_governance_ledger_and_merkle`、三值 Kleene 策略格、`BlastRadiusBudget`、`IdempotencyLedger`、CAS `precondition_etag` 与 SHA-256 `governance-decisions.jsonl` + RFC 6962 `MerkleLog` / `FlatMerkleTree` |
 | **`ProbeIR` & `ProbeProjection<Ctx>`** | `maint-core`（`probe_ir.rs`） | 声明式文件系统规则 IR（`DirSize`、`AgedEntries`、`KeepNewestSubdirs`、`GlobFiles`、`SqliteTablePrune`、`SqliteHealth`），脱离宿主磁盘即可经 `maint-testkit`（`FaultInjectFs`）完备验证。 |
 
 ---
@@ -101,7 +101,7 @@ flowchart LR
 用户与 Agent 均可通过覆盖层安全扩展规则、任务、伴生服务与网络栈：
 
 - **动态 Zone、规则与自定义度量（`maint zones`、`maint_storage_policy`、`maint_extensions`）**：向 `policy.local.json` 注册 `RecognitionZoneSpec`、`AutoGcPathRuleSpec`、`agent_adapters` 与只读 `custom_measures`；静态拦截 `cmd`/`powershell`/`pwsh` 与非 `SELECT` SQL。
-- **4+1 物理目标 / 8 逻辑域统一配置平面（`maint config` / `maint_control_plane`）**：基于 RFC 6901 JSON Pointer 读取、体检和修补全部 4+1 类物理目标（`policy`、`network`、`logging_policy`、`catalog_overrides`、`third_party_extensions`）或直接按 `--domain` 逻辑域（`core_host`..`user_extensions`）路由；覆写仅写入 `.local.json`（或用户态 `third-party-extensions.json`），回滚备份隔离存放于 `<out_dir>\backups\config`，写入 `reload-trace.json` 关联事件，锁定 `protected_prefixes` 并经 `signal_daemons_reload` 触发守护热刷新。
+- **4+1 物理目标 / 8 逻辑域统一配置平面（`maint config` / `maint gov` / `maint_control_plane`）**：基于 RFC 6901 JSON Pointer 读写与修补物理目标及 `--domain` 逻辑域（`core_host`..`user_extensions`），并在 `policy(.local).json` 中通过 `governance_runtime` 统一配置治理预设与账本策略（`default_preset`、`permit_ttl_sec`、`ledger_max_rows`、`ledger_lock_timeout_ms`、`profile_lkg_generations`、`idempotency_max_entries`、`idempotency_max_per_session`、`ledger_flush_mode: sync_strict | hybrid_tiered`、`ledger_max_buffered_receipts`、`ledger_flush_interval_ms`），配合 `maint gov <presets|inspect|plan-apply|apply|rollback>` 实现预设热切换与 LKG 回滚。
 - **可选 `.git` 仓、深层递归探针与 WSL 回收覆盖**：`autogc.git_gc.enabled`（默认 `false`）免子进程执行 `NtQueryDirectoryFileEx` `.git` 体检（严禁 `--prune=now` 或删除 LFS 对象）；同时可通过 `autogc.project_discovery_max_depth`、`autogc.git_gc.max_discovery_depth`、`autogc.git_gc.scan_nested_repos`、`autogc.cold_asset_max_depth` 与 `autogc.hotspot_drilldown_depth` 调控深层工程/Git/冷资产/盲区多层下钻深度，并在 `HostRuleEvaluator` 中对 `AgedLogsAndBackups` / `GlobFiles` 启用内核并发快路径。`wsl_governor` 与 `runtime_monitoring` 深度干预默认保持关闭按需开启。
 - **计划任务与伴生服务生命周期（`lifecycle` + Win32 Job 运行时）**：`ManagedResourceSpec` 统一抽象 `ScheduledTaskTemplateSpec` 与 `CompanionSupervisorSpec`，提供 `depends_on` DAG 依赖拓扑检查（`maint companion topology`）、多阶段探针（`startup_probe`/`readiness_probes`/`liveness_checks`）、统一 `CircuitBreaker` 熔断器（`maint companion circuit-reset`）、事件驱动 `NativeDirWatcher` 源码监听、有界并发池、`ProcessIsolationCfg` Win32 Job Object（默认 `kill_on_daemon_exit = false` 确保热部署不断流）、`CompanionSpawnEnv` 预编译缓存与 `EXT` 隔离日志。
 - **四级无损 AI 会话金库与无头开放总线**：内建 `AgentCatalog` 基线与 `catalog-overrides.local.json` 统一治理 L1 WAL 安全 WOF 压缩、L2 `QuarantineClean`、L3 `sessions-catalog.sqlite*` FTS5 + `sessions-ir.jsonl` + `STRICT, WITHOUT ROWID` `ledger_daily_strict_rollups` 及 L4 FastCDC + `flate2`/`zlib-rs` `.maintpack` 金库（`ruzstd` 向下兼容 v1 Zstd 金库读取）；`telemetryDigest`（`maintd-user.exe` 默认剥离 `md-reports`）与 `LoggingPolicy` v4 经 `maint-bus` 支撑全无头 CloudEvents、OpenMetrics、OTLP、SSE 与命名管道输出。

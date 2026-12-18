@@ -1,27 +1,17 @@
 //! Compile-time sealed capability token (`GovernancePermit`) & SHA-256 hash-chained decision ledger.
 
-use maint_core::config::Policy;
+use crate::ledger_io::{GovernanceDecisionReceipt, record_decision_receipt_with_policy};
+use maint_core::config::GovernanceRuntimeCfg;
 use maint_core::error::{MaintError, Result};
-use maint_core::{
-    ExecutionContext, ExposurePolicy, ExposureTier, OutPaths, new_op_id, now_iso_utc,
-};
-use maint_data::RollingStore;
+use maint_core::{ExecutionContext, ExposureTier, new_op_id, now_iso_utc};
 pub use maint_governance_core::{
     ApprovalFlags, BlastRadiusBudget, GENESIS_HASH, GovernanceErrorCode, MAX_DELEGATION_DEPTH,
     PrincipalContext, PrincipalKind, canonical_args_sha256, check_precondition_etag_matches,
 };
-use maint_primitives::{GovernancePolicyDenial, GovernancePolicyPort};
+use maint_primitives::{GovernancePolicyDenial, GovernancePolicyPort, strings};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-use std::collections::VecDeque;
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
-
-/// Canonical governance decision ledger file name under `<out_dir>/logs/`.
-pub const FILE_GOVERNANCE_DECISIONS_JSONL: &str =
-    maint_core::config::catalog::FILE_GOVERNANCE_DECISIONS_JSONL;
-
-const MAX_GOVERNANCE_LEDGER_ROWS: usize = maint_core::config::catalog::MAX_GOVERNANCE_LEDGER_ROWS;
-const GOVERNANCE_LEDGER_SLACK: usize = maint_core::config::catalog::GOVERNANCE_LEDGER_SLACK;
 
 #[inline]
 const fn to_core_tier(tier: ExposureTier) -> maint_governance_core::ExposureTier {
@@ -45,103 +35,21 @@ pub struct OcapAuthorizationMeta<'a> {
     pub estimated_bytes: u64,
 }
 
-/// Outcome of consulting a bounded [`IdempotencyLedger`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum IdempotencyLookup {
-    /// Key has never been executed; caller may proceed.
-    Fresh,
-    /// Key was previously executed with identical `args_sha256`; return prior receipt without re-running side effects.
-    Replay(ConsumedPermitReceipt),
-    /// Key was previously executed with DIFFERENT `args_sha256`; caller MUST fail closed.
-    Conflict {
-        key: String,
-        prior_args_sha256: String,
-    },
-}
-
-/// Bounded in-memory FIFO-evicting idempotency ledger preventing duplicate AI-Agent mutation retries.
-#[derive(Debug, Clone)]
-pub struct IdempotencyLedger {
-    max_entries: usize,
-    order: VecDeque<String>,
-    entries: maint_core::FastHashMap<String, (String, ConsumedPermitReceipt)>,
-}
-
-impl Default for IdempotencyLedger {
-    fn default() -> Self {
-        Self::with_capacity(1024)
-    }
-}
-
-impl IdempotencyLedger {
-    #[must_use]
-    pub fn with_capacity(max_entries: usize) -> Self {
-        let cap = max_entries.clamp(16, 65_536);
-        Self {
-            max_entries: cap,
-            order: VecDeque::with_capacity(cap.min(1024)),
-            entries: maint_core::FastHashMap::default(),
-        }
-    }
-
-    #[must_use]
-    pub fn lookup(&self, key: &str, args_sha256: &str) -> IdempotencyLookup {
-        match self.entries.get(key) {
-            None => IdempotencyLookup::Fresh,
-            Some((prev_hash, receipt)) if prev_hash == args_sha256 => {
-                IdempotencyLookup::Replay(receipt.clone())
-            }
-            Some((prev_hash, _)) => IdempotencyLookup::Conflict {
-                key: key.to_owned(),
-                prior_args_sha256: prev_hash.clone(),
-            },
-        }
-    }
-
-    pub fn record(&mut self, key: String, args_sha256: String, receipt: ConsumedPermitReceipt) {
-        if !self.entries.contains_key(&key) {
-            while self.order.len() >= self.max_entries {
-                if let Some(evicted) = self.order.pop_front() {
-                    self.entries.remove(&evicted);
-                }
-            }
-            self.order.push_back(key.clone());
-        }
-        self.entries.insert(key, (args_sha256, receipt));
-    }
-
-    #[must_use]
-    pub fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-}
-
-fn paths_match_normalized(a: &Path, b: &Path) -> bool {
-    let ab = a.as_os_str().as_encoded_bytes();
-    let bb = b.as_os_str().as_encoded_bytes();
+fn paths_match_normalized(left_path: &Path, right_path: &Path) -> bool {
+    let left_bytes = left_path.as_os_str().as_encoded_bytes();
+    let right_bytes = right_path.as_os_str().as_encoded_bytes();
     if !maint_core::platform_ports()
         .identity
         .path_style
         .case_sensitive
     {
-        ab.eq_ignore_ascii_case(bb)
+        left_bytes.eq_ignore_ascii_case(right_bytes)
     } else {
-        ab == bb
+        left_bytes == right_bytes
     }
 }
 
-/// Resolve `<out_dir>/logs/governance-decisions.jsonl`.
-#[must_use]
-pub fn governance_decisions_path(out_dir: &Path) -> PathBuf {
-    OutPaths::new(out_dir).governance_decisions_jsonl()
-}
-
-/// Sealed linear (non-`Clone`) capability token proving a mutation passed [`GovernanceKernel::authorize`].
+/// Sealed linear (non-`Clone`) capability token proving a mutation passed [`GovernanceKernel::authorize_with_runtime`].
 ///
 /// The private `_sealed` field prevents forging outside `maint-governance`, while omitting `Clone`
 /// prevents replaying a single permit across unrelated mutations.
@@ -175,6 +83,25 @@ pub struct ConsumedPermitReceipt {
     pub op_id: String,
     pub action_name: String,
     pub consumed_utc: String,
+}
+
+impl ConsumedPermitReceipt {
+    /// Convert a host consumed receipt into a bare-metal [`maint_governance_core::KernelConsumedReceipt`]
+    /// for shared [`maint_governance_core::IdempotencyLedger`] tracking.
+    #[must_use]
+    pub fn to_kernel_receipt(
+        &self,
+        principal_id: &str,
+        consumed_epoch_secs: i64,
+    ) -> maint_governance_core::KernelConsumedReceipt {
+        maint_governance_core::KernelConsumedReceipt {
+            decision_id: self.decision_id.clone(),
+            op_id: self.op_id.clone(),
+            action_name: self.action_name.clone(),
+            principal_id: principal_id.to_owned(),
+            consumed_epoch_secs,
+        }
+    }
 }
 
 impl GovernancePermit {
@@ -348,6 +275,51 @@ impl GovernancePermit {
         })
     }
 
+    /// Validate an individual target inside a batch-scoped linear permit without consuming `self`.
+    pub fn verify_target_item(&self, expected_action: &str, target: &Path) -> Result<()> {
+        if self.action_name != expected_action {
+            return Err(MaintError::GovernanceDenied {
+                code_num: GovernanceErrorCode::PermitActionMismatch.as_u16(),
+                error_code: strings::ERROR_CODE_GOVERNANCE_DENIED,
+                exit_code: GovernanceErrorCode::PermitActionMismatch.canonical_exit_code(),
+                retryable: false,
+                detail: format!(
+                    "governance permit action mismatch: issued for `{}`, attempted `{expected_action}`",
+                    self.action_name
+                ),
+            });
+        }
+        if !self.authorized_targets.is_empty()
+            && !self
+                .authorized_targets
+                .iter()
+                .any(|allowed| paths_match_normalized(allowed, target))
+        {
+            return Err(MaintError::GovernanceDenied {
+                code_num: GovernanceErrorCode::PermitTargetOutOfScope.as_u16(),
+                error_code: strings::ERROR_CODE_GOVERNANCE_DENIED,
+                exit_code: GovernanceErrorCode::PermitTargetOutOfScope.canonical_exit_code(),
+                retryable: false,
+                detail: format!(
+                    "governance permit `{}` target `{}` not in authorized_targets",
+                    self.decision_id,
+                    target.display()
+                ),
+            });
+        }
+        let now = maint_core::platform_ports().clock.now_utc().timestamp();
+        if self.is_expired_at(now) {
+            return Err(MaintError::GovernanceDenied {
+                code_num: GovernanceErrorCode::PermitExpired.as_u16(),
+                error_code: strings::ERROR_CODE_GOVERNANCE_DENIED,
+                exit_code: GovernanceErrorCode::PermitExpired.canonical_exit_code(),
+                retryable: false,
+                detail: format!("governance permit `{}` expired", self.decision_id),
+            });
+        }
+        Ok(())
+    }
+
     /// Consume this linear capability token by value with full TOCTOU binding checks:
     /// action name, optional bound `args_sha256`, optional bound `target` path, and expiry.
     pub fn consume_for_execution(
@@ -357,39 +329,48 @@ impl GovernancePermit {
         expected_target: Option<&Path>,
     ) -> Result<ConsumedPermitReceipt> {
         if self.action_name != expected_action {
-            return Err(MaintError::InvalidConfig(format!(
-                "governance permit action mismatch: issued for `{}`, attempted `{expected_action}`",
-                self.action_name
-            )));
+            return Err(MaintError::GovernanceDenied {
+                code_num: GovernanceErrorCode::PermitActionMismatch.as_u16(),
+                error_code: strings::ERROR_CODE_GOVERNANCE_DENIED,
+                exit_code: GovernanceErrorCode::PermitActionMismatch.canonical_exit_code(),
+                retryable: false,
+                detail: format!(
+                    "governance permit action mismatch: issued for `{}`, attempted `{expected_action}`",
+                    self.action_name
+                ),
+            });
         }
         if let Some(ref bound_hash) = self.args_sha256
             && !expected_args_sha256
                 .is_some_and(|exp| maint_core::ct_eq_bytes(exp.as_bytes(), bound_hash.as_bytes()))
         {
-            return Err(MaintError::InvalidConfig(format!(
-                "governance permit `{}` TOCTOU args_sha256 mismatch",
-                self.decision_id
-            )));
+            return Err(MaintError::GovernanceDenied {
+                code_num: GovernanceErrorCode::PermitArgsToctouMismatch.as_u16(),
+                error_code: strings::ERROR_CODE_GOVERNANCE_DENIED,
+                exit_code: GovernanceErrorCode::PermitArgsToctouMismatch.canonical_exit_code(),
+                retryable: false,
+                detail: format!(
+                    "governance permit `{}` TOCTOU args_sha256 mismatch",
+                    self.decision_id
+                ),
+            });
         }
-        if let Some(tgt) = expected_target
-            && !self.authorized_targets.is_empty()
-            && !self
-                .authorized_targets
-                .iter()
-                .any(|allowed| paths_match_normalized(allowed, tgt))
-        {
-            return Err(MaintError::InvalidConfig(format!(
-                "governance permit `{}` TOCTOU target `{}` not in authorized_targets",
-                self.decision_id,
-                tgt.display()
-            )));
-        }
-        let now = maint_core::platform_ports().clock.now_utc().timestamp();
-        if self.is_expired_at(now) {
-            return Err(MaintError::InvalidConfig(format!(
-                "governance permit `{}` expired before execution",
-                self.decision_id
-            )));
+        if let Some(tgt) = expected_target {
+            self.verify_target_item(expected_action, tgt)?;
+        } else {
+            let now = maint_core::platform_ports().clock.now_utc().timestamp();
+            if self.is_expired_at(now) {
+                return Err(MaintError::GovernanceDenied {
+                    code_num: GovernanceErrorCode::PermitExpired.as_u16(),
+                    error_code: strings::ERROR_CODE_GOVERNANCE_DENIED,
+                    exit_code: GovernanceErrorCode::PermitExpired.canonical_exit_code(),
+                    retryable: false,
+                    detail: format!(
+                        "governance permit `{}` expired before execution",
+                        self.decision_id
+                    ),
+                });
+            }
         }
         Ok(ConsumedPermitReceipt {
             decision_id: self.decision_id,
@@ -418,55 +399,8 @@ pub struct GovernanceRequest<'a> {
     pub requires_delete_tree_guard: bool,
 }
 
-/// Immutable SHA-256 hash-chained decision receipt persisted to `governance-decisions.jsonl`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GovernanceDecisionReceipt {
-    pub schema: u32,
-    pub decision_id: String,
-    pub ts_utc: String,
-    pub op_id: String,
-    pub trace_id: String,
-    pub action: String,
-    pub tier: String,
-    pub outcome: String,
-    pub reason: String,
-    pub policy_sha256: String,
-    pub target_count: usize,
-    pub prev_hash: String,
-    pub receipt_hash: String,
-}
-
-fn compute_receipt_hash(r: &GovernanceDecisionReceipt) -> String {
-    let mut hasher = Sha256::new();
-    let update_field = |h: &mut Sha256, bytes: &[u8]| {
-        let len_u32 = u32::try_from(bytes.len()).unwrap_or(u32::MAX);
-        h.update(len_u32.to_le_bytes());
-        h.update(bytes);
-    };
-    hasher.update(b"MGVR1\0");
-    hasher.update(r.schema.to_le_bytes());
-    update_field(&mut hasher, r.decision_id.as_bytes());
-    update_field(&mut hasher, r.ts_utc.as_bytes());
-    update_field(&mut hasher, r.op_id.as_bytes());
-    update_field(&mut hasher, r.trace_id.as_bytes());
-    update_field(&mut hasher, r.action.as_bytes());
-    update_field(&mut hasher, r.tier.as_bytes());
-    update_field(&mut hasher, r.outcome.as_bytes());
-    update_field(&mut hasher, r.reason.as_bytes());
-    update_field(&mut hasher, r.policy_sha256.as_bytes());
-    hasher.update((r.target_count as u64).to_le_bytes());
-    update_field(&mut hasher, r.prev_hash.as_bytes());
-    let digest = hasher.finalize();
-    let mut hex_out = String::with_capacity(64);
-    for b in digest {
-        use std::fmt::Write as _;
-        let _ = write!(hex_out, "{b:02x}");
-    }
-    hex_out
-}
-
 fn kernel_error_to_maint_error(err: maint_governance_core::KernelGovernanceError) -> MaintError {
+    let code = err.error_code();
     match err {
         maint_governance_core::KernelGovernanceError::ApprovalRequired { action } => {
             MaintError::ApprovalRequired { op: action }
@@ -474,7 +408,18 @@ fn kernel_error_to_maint_error(err: maint_governance_core::KernelGovernanceError
         maint_governance_core::KernelGovernanceError::PolicyDenied(
             maint_governance_core::KernelPolicyDenial::ProtectedTarget { uri },
         ) => MaintError::ProtectedPath { path: uri },
-        other => MaintError::InvalidConfig(other.to_string()),
+        other => MaintError::GovernanceDenied {
+            code_num: code.as_u16(),
+            error_code: match code {
+                GovernanceErrorCode::SafelistMissing => strings::ERROR_CODE_PROTECTED_PATH,
+                GovernanceErrorCode::InvalidPolicy => strings::ERROR_CODE_INVALID_CONFIG,
+                GovernanceErrorCode::LedgerFailClosed => strings::ERROR_CODE_IO,
+                _ => strings::ERROR_CODE_GOVERNANCE_DENIED,
+            },
+            exit_code: code.canonical_exit_code(),
+            retryable: code.is_retryable(),
+            detail: other.to_string(),
+        },
     }
 }
 
@@ -485,6 +430,10 @@ struct HostPolicyKernelAdapter<'a> {
 impl maint_governance_core::KernelPolicyPort for HostPolicyKernelAdapter<'_> {
     fn policy_fingerprint(&self) -> String {
         self.inner.policy_fingerprint()
+    }
+
+    fn policy_fingerprint_cow(&self) -> Cow<'_, str> {
+        self.inner.policy_fingerprint_cow()
     }
 
     fn require_mutation_safelist(
@@ -508,21 +457,21 @@ impl maint_governance_core::KernelPolicyPort for HostPolicyKernelAdapter<'_> {
         target_uri: &str,
         destructive: bool,
     ) -> std::result::Result<(), maint_governance_core::KernelPolicyDenial> {
-        let p = Path::new(target_uri);
-        let res = if destructive {
-            self.inner.check_safe_to_delete_tree(p)
+        let target_path = Path::new(target_uri);
+        let check_result = if destructive {
+            self.inner.check_safe_to_delete_tree(target_path)
         } else {
-            self.inner.check_unprotected(p)
+            self.inner.check_unprotected(target_path)
         };
-        res.map_err(|d| match d {
-            GovernancePolicyDenial::SafelistMissing(m) => {
-                maint_governance_core::KernelPolicyDenial::SafelistMissing(m)
+        check_result.map_err(|denial| match denial {
+            GovernancePolicyDenial::SafelistMissing(message) => {
+                maint_governance_core::KernelPolicyDenial::SafelistMissing(message)
             }
             GovernancePolicyDenial::ProtectedPath { path } => {
                 maint_governance_core::KernelPolicyDenial::ProtectedTarget { uri: path }
             }
-            GovernancePolicyDenial::InvalidPolicy(m) => {
-                maint_governance_core::KernelPolicyDenial::InvalidPolicy(m)
+            GovernancePolicyDenial::InvalidPolicy(message) => {
+                maint_governance_core::KernelPolicyDenial::InvalidPolicy(message)
             }
         })
     }
@@ -539,6 +488,8 @@ impl maint_governance_core::MonotonicClockPort for PalClockAdapter {
 struct HostRollingLedgerAdapter<'a> {
     ledger_path: Option<&'a Path>,
     ts_utc: &'a str,
+    runtime_cfg: &'a GovernanceRuntimeCfg,
+    force_sync: bool,
 }
 
 impl maint_governance_core::GovernanceLedgerPort for HostRollingLedgerAdapter<'_> {
@@ -564,42 +515,19 @@ impl maint_governance_core::GovernanceLedgerPort for HostRollingLedgerAdapter<'_
             prev_hash: String::new(),
             receipt_hash: String::new(),
         };
-        let persisted =
-            append_decision_receipt_at(self.ledger_path, host_receipt).map_err(|e| {
-                maint_governance_core::KernelGovernanceError::LedgerWriteFailed(e.to_string())
-            })?;
+        let persisted = record_decision_receipt_with_policy(
+            self.ledger_path,
+            host_receipt,
+            self.runtime_cfg,
+            self.force_sync,
+        )
+        .map_err(|e| {
+            maint_governance_core::KernelGovernanceError::LedgerWriteFailed(e.to_string())
+        })?;
         receipt.prev_hash = persisted.prev_hash;
         receipt.receipt_hash = persisted.receipt_hash;
         Ok(receipt)
     }
-}
-
-fn append_decision_receipt_at(
-    ledger_path: Option<&Path>,
-    mut receipt: GovernanceDecisionReceipt,
-) -> Result<GovernanceDecisionReceipt> {
-    let Some(path) = ledger_path else {
-        receipt.prev_hash = GENESIS_HASH.to_owned();
-        receipt.receipt_hash = compute_receipt_hash(&receipt);
-        return Ok(receipt);
-    };
-    let store = RollingStore::<GovernanceDecisionReceipt>::new(path, MAX_GOVERNANCE_LEDGER_ROWS)
-        .with_compaction_slack(GOVERNANCE_LEDGER_SLACK);
-    let lock_key = store.lock_key();
-    maint_core::platform_ports()
-        .lock
-        .with_lock(&lock_key, 1500, &mut || {
-            let prev = store
-                .read_tail(1)
-                .into_iter()
-                .next()
-                .map_or_else(|| GENESIS_HASH.to_owned(), |last| last.receipt_hash);
-            receipt.prev_hash = prev;
-            receipt.receipt_hash = compute_receipt_hash(&receipt);
-            let _ = store.append_capped(&receipt)?;
-            Ok(())
-        })?;
-    Ok(receipt)
 }
 
 /// Pure fail-closed approval predicate delegated directly to [`maint_governance_core::check_mutation_approval_gate`]
@@ -609,127 +537,122 @@ fn append_decision_receipt_at(
 #[must_use]
 pub const fn check_mutation_approval_gate(
     required_tier: ExposureTier,
-    req: ApprovalFlags,
-    ctx: ApprovalFlags,
+    request_flags: ApprovalFlags,
+    session_flags: ApprovalFlags,
 ) -> bool {
-    maint_governance_core::check_mutation_approval_gate(to_core_tier(required_tier), req, ctx)
+    maint_governance_core::check_mutation_approval_gate(
+        to_core_tier(required_tier),
+        request_flags,
+        session_flags,
+    )
 }
 
 /// Central Policy Decision Point (PDP) exclusively authorized to mint [`GovernancePermit`].
 pub struct GovernanceKernel;
 
 impl GovernanceKernel {
-    /// Authorize a mutating operation under an active [`ExecutionContext`] against any
-    /// domain-agnostic [`GovernancePolicyPort`], appending a SHA-256 hash-chained receipt.
-    pub fn authorize_port(
-        ctx: &ExecutionContext<'_>,
+    /// Full AI-Agent-Native OCap PDP authorization honoring configured [`maint_core::config::GovernanceRuntimeCfg`]
+    /// (permit TTL, ledger row cap, and lock timeout).
+    pub fn authorize_with_runtime(
+        exec_ctx: &ExecutionContext<'_>,
         policy: &dyn GovernancePolicyPort,
         ledger_path: Option<&Path>,
-        req: &GovernanceRequest<'_>,
+        request: &GovernanceRequest<'_>,
+        authorization_meta: &OcapAuthorizationMeta<'_>,
+        runtime_cfg: &maint_core::config::GovernanceRuntimeCfg,
     ) -> Result<GovernancePermit> {
-        Self::authorize_ocap_port(
-            ctx,
-            policy,
-            ledger_path,
-            req,
-            &OcapAuthorizationMeta::default(),
-        )
-    }
-
-    /// Full AI-Agent-Native OCap PDP authorization delegated 100% to Layer 0
-    /// [`maint_governance_core::KernelGovernancePdp::authorize`] (single source of truth).
-    pub fn authorize_ocap_port(
-        ctx: &ExecutionContext<'_>,
-        policy: &dyn GovernancePolicyPort,
-        ledger_path: Option<&Path>,
-        req: &GovernanceRequest<'_>,
-        meta: &OcapAuthorizationMeta<'_>,
-    ) -> Result<GovernancePermit> {
-        let decision_id = new_op_id("gov");
+        let decision_id = new_op_id(strings::OP_PREFIX_GOV);
         let ts_utc = now_iso_utc();
-        let trace_id = if ctx.trace_id.is_empty() {
+        let trace_id = if exec_ctx.trace_id.is_empty() {
             maint_core::current_trace_context()
                 .trace_id
                 .unwrap_or_else(|| decision_id.clone())
         } else {
-            ctx.trace_id.clone()
+            exec_ctx.trace_id.clone()
         };
-        let op_id = if req.op_id.trim().is_empty() {
+        let op_id = if request.op_id.trim().is_empty() {
             decision_id.clone()
         } else {
-            req.op_id.to_owned()
+            request.op_id.to_owned()
         };
 
+        let permit_ttl_sec = runtime_cfg.resolved_permit_ttl_sec();
+
         // Host ExecutionContext cancellation check before entering Layer 0 PDP.
-        if let Err(err) = ctx.check_cancelled("governance-pdp") {
-            let _ = append_decision_receipt_at(
+        if let Err(err) = exec_ctx.check_cancelled(strings::GOV_CANCEL_STAGE_PDP) {
+            let _ = record_decision_receipt_with_policy(
                 ledger_path,
                 GovernanceDecisionReceipt {
-                    schema: 1,
+                    schema: maint_primitives::limits::GOV_RECORD_SCHEMA_VERSION,
                     decision_id,
                     ts_utc,
                     op_id,
                     trace_id,
-                    action: req.action_name.to_owned(),
-                    tier: to_core_tier(req.required_tier).as_str().to_owned(),
-                    outcome: "DENY".to_owned(),
+                    action: request.action_name.to_owned(),
+                    tier: to_core_tier(request.required_tier).as_str().to_owned(),
+                    outcome: strings::OUTCOME_DENY.to_owned(),
                     reason: err.to_string(),
                     policy_sha256: policy.policy_fingerprint(),
-                    target_count: req.target_paths.len(),
+                    target_count: request.target_paths.len(),
                     prev_hash: String::new(),
                     receipt_hash: String::new(),
                 },
+                runtime_cfg,
+                true,
             );
             return Err(err);
         }
 
-        let target_strs: Vec<String> = req
+        let target_strs: Vec<String> = request
             .target_paths
             .iter()
-            .map(|p| p.to_string_lossy().into_owned())
+            .map(|target_path| target_path.to_string_lossy().into_owned())
             .collect();
         let core_policy = HostPolicyKernelAdapter { inner: policy };
         let mut core_ledger = HostRollingLedgerAdapter {
             ledger_path,
             ts_utc: &ts_utc,
+            runtime_cfg,
+            force_sync: request.required_tier == ExposureTier::T2Elevated,
         };
         let core_clock = PalClockAdapter;
-        let core_req = maint_governance_core::KernelRequest {
+        let core_request = maint_governance_core::KernelRequest {
             decision_id: &decision_id,
             op_id: &op_id,
             trace_id: &trace_id,
-            action_name: req.action_name,
-            required_tier: to_core_tier(req.required_tier),
-            session_max_tier: to_core_tier(ctx.exposure.tier),
+            action_name: request.action_name,
+            required_tier: to_core_tier(request.required_tier),
+            session_max_tier: to_core_tier(exec_ctx.exposure.tier),
             req_flags: ApprovalFlags {
-                dry_run: req.dry_run,
-                approve: req.approve,
+                dry_run: request.dry_run,
+                approve: request.approve,
             },
             session_flags: ApprovalFlags {
-                dry_run: ctx.exposure.dry_run,
-                approve: ctx.exposure.approve,
+                dry_run: exec_ctx.exposure.dry_run,
+                approve: exec_ctx.exposure.approve,
             },
             target_uris: &target_strs,
-            destructive: req.requires_delete_tree_guard,
-            requires_safelist: req.requires_safelist,
+            destructive: request.requires_delete_tree_guard,
+            requires_safelist: request.requires_safelist,
         };
         let core_meta = maint_governance_core::OcapRequestMeta {
-            principal: meta.principal.clone(),
-            budget: meta.budget,
-            args_sha256: meta.args_sha256,
-            precondition_etag: meta.precondition_etag,
-            actual_etag: meta.actual_etag,
-            estimated_bytes: meta.estimated_bytes,
-            estimated_deletes: if req.requires_delete_tree_guard {
-                req.target_paths.len()
+            principal: authorization_meta.principal.clone(),
+            budget: authorization_meta.budget,
+            args_sha256: authorization_meta.args_sha256,
+            precondition_etag: authorization_meta.precondition_etag,
+            actual_etag: authorization_meta.actual_etag,
+            estimated_bytes: authorization_meta.estimated_bytes,
+            estimated_deletes: if request.requires_delete_tree_guard {
+                request.target_paths.len()
             } else {
                 0
             },
             requested_subprocesses: 0,
-            enforce_zero_pty: true,
-            allow_empty_targets: !req.requires_delete_tree_guard || req.target_paths.is_empty(),
+            deny_agent_subprocesses: true,
+            allow_empty_targets: !request.requires_delete_tree_guard
+                || request.target_paths.is_empty(),
             cap_binding: None,
-            permit_ttl_secs: Some(maint_core::config::catalog::DEFAULT_GOVERNANCE_PERMIT_TTL_SEC),
+            permit_ttl_secs: Some(permit_ttl_sec),
             domain_id: 0,
             manifest_id: 0,
         };
@@ -737,203 +660,52 @@ impl GovernanceKernel {
             &core_policy,
             &mut core_ledger,
             &core_clock,
-            &core_req,
+            &core_request,
             &core_meta,
         )
         .map_err(kernel_error_to_maint_error)?;
 
-        let host_permit = GovernancePermit {
-            decision_id: kernel_permit.decision_id().to_owned(),
-            op_id: kernel_permit.op_id().to_owned(),
-            trace_id,
-            action_name: kernel_permit.action_name().to_owned(),
-            tier: req.required_tier,
-            policy_sha256: policy.policy_fingerprint(),
+        let parts = kernel_permit.into_parts();
+        Ok(GovernancePermit {
+            decision_id: parts.decision_id,
+            op_id: parts.op_id,
+            trace_id: parts.trace_id,
+            action_name: parts.action_name,
+            tier: request.required_tier,
+            policy_sha256: parts.policy_sha256,
             issued_utc: ts_utc,
-            issued_epoch_sec: kernel_permit.issued_epoch_secs(),
-            expires_at_epoch_sec: kernel_permit.expires_at_epoch_secs(),
-            authorized_targets: req.target_paths.to_vec(),
-            target_uris: meta.target_uris.to_vec(),
-            principal: kernel_permit.principal().clone(),
-            budget: kernel_permit.budget(),
-            args_sha256: kernel_permit.args_sha256().map(str::to_owned),
-            precondition_etag: meta.precondition_etag.map(str::to_owned),
-            idempotency_key: meta.idempotency_key.map(str::to_owned),
+            issued_epoch_sec: parts.issued_epoch_secs,
+            expires_at_epoch_sec: parts.expires_at_epoch_secs,
+            authorized_targets: request.target_paths.to_vec(),
+            target_uris: authorization_meta.target_uris.to_vec(),
+            principal: parts.principal,
+            budget: parts.budget,
+            args_sha256: parts.args_sha256,
+            precondition_etag: authorization_meta.precondition_etag.map(str::to_owned),
+            idempotency_key: authorization_meta.idempotency_key.map(str::to_owned),
             _sealed: (),
-        };
-        kernel_permit.hand_off_to_host_adapter();
-        Ok(host_permit)
+        })
     }
 
-    /// Authorize a mutating operation under an active [`ExecutionContext`], appending a
-    /// tamper-evident SHA-256 hash-chained receipt to `<out_dir>/logs/governance-decisions.jsonl`.
-    pub fn authorize(
-        ctx: &ExecutionContext<'_>,
-        policy: &Policy,
-        out_dir: Option<&Path>,
-        req: &GovernanceRequest<'_>,
-    ) -> Result<GovernancePermit> {
-        let ledger_path = out_dir.map(governance_decisions_path);
-        Self::authorize_port(ctx, policy, ledger_path.as_deref(), req)
-    }
-
-    /// Authorize and immediately consume a linear [`GovernancePermit`] under an active [`ExecutionContext`],
+    /// Authorize and immediately consume a linear [`GovernancePermit`] under an active
+    /// [`ExecutionContext`] honoring configured [`maint_core::config::GovernanceRuntimeCfg`],
     /// returning a [`ConsumedPermitReceipt`] proving PDP authorization and anti-replay consumption.
-    pub fn authorize_and_consume(
-        ctx: &ExecutionContext<'_>,
-        policy: &Policy,
-        out_dir: Option<&Path>,
-        req: &GovernanceRequest<'_>,
+    pub fn authorize_and_consume_with_runtime(
+        exec_ctx: &ExecutionContext<'_>,
+        policy: &dyn GovernancePolicyPort,
+        ledger_path: Option<&Path>,
+        request: &GovernanceRequest<'_>,
+        authorization_meta: &OcapAuthorizationMeta<'_>,
+        runtime_cfg: &maint_core::config::GovernanceRuntimeCfg,
     ) -> Result<ConsumedPermitReceipt> {
-        let permit = Self::authorize(ctx, policy, out_dir, req)?;
-        permit.consume_once(req.action_name)
-    }
-
-    /// Convenience entrypoint for direct CLI/service callers without a pre-existing [`ExecutionContext`].
-    pub fn authorize_standalone(
-        policy: &Policy,
-        out_dir: Option<&Path>,
-        req: &GovernanceRequest<'_>,
-    ) -> Result<GovernancePermit> {
-        let ctx = ExecutionContext::enter(
-            None,
-            None,
-            None,
-            ExposurePolicy {
-                tier: req.required_tier,
-                dry_run: req.dry_run,
-                approve: req.approve,
-                ..Default::default()
-            },
-            None,
-        );
-        Self::authorize(&ctx, policy, out_dir, req)
-    }
-
-    /// Authorize and consume a linear [`GovernancePermit`] in a single atomic call for standalone executors.
-    pub fn authorize_standalone_and_consume(
-        policy: &Policy,
-        out_dir: Option<&Path>,
-        req: &GovernanceRequest<'_>,
-    ) -> Result<ConsumedPermitReceipt> {
-        let permit = Self::authorize_standalone(policy, out_dir, req)?;
-        permit.consume_once(req.action_name)
-    }
-}
-
-/// Cryptographic integrity audit result for `<out_dir>/logs/governance-decisions.jsonl`.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct GovernanceChainAudit {
-    pub ok: bool,
-    pub total_records: usize,
-    pub allow_count: usize,
-    pub deny_count: usize,
-    pub broken_links: usize,
-    pub tampered_hashes: usize,
-    pub head_hash: String,
-}
-
-/// Verify every `prevHash` link and SHA-256 `receiptHash` in `<out_dir>/logs/governance-decisions.jsonl`.
-#[must_use]
-pub fn verify_governance_ledger_chain(out_dir: &Path) -> GovernanceChainAudit {
-    let path = governance_decisions_path(out_dir);
-    if !path.is_file() {
-        return GovernanceChainAudit {
-            ok: true,
-            total_records: 0,
-            allow_count: 0,
-            deny_count: 0,
-            broken_links: 0,
-            tampered_hashes: 0,
-            head_hash: GENESIS_HASH.to_owned(),
-        };
-    }
-    let Ok(raw_text) = std::fs::read_to_string(&path) else {
-        return GovernanceChainAudit {
-            ok: false,
-            total_records: 0,
-            allow_count: 0,
-            deny_count: 0,
-            broken_links: 0,
-            tampered_hashes: 1,
-            head_hash: GENESIS_HASH.to_owned(),
-        };
-    };
-    let mut rows: Vec<GovernanceDecisionReceipt> = Vec::new();
-    let mut allow_count = 0usize;
-    let mut deny_count = 0usize;
-    let mut broken_links = 0usize;
-    let mut tampered_hashes = 0usize;
-    for raw_line in maint_core::strip_utf8_bom(&raw_text).lines() {
-        let trimmed = raw_line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        match maint_core::from_json_bytes::<GovernanceDecisionReceipt>(trimmed.as_bytes()) {
-            Ok(row) => rows.push(row),
-            Err(_) => {
-                // Fail-closed: any corrupted/unparseable JSONL line breaks tamper-evidence.
-                tampered_hashes += 1;
-            }
-        }
-    }
-    let mut expected_prev: Option<String> = None;
-    let mut head_hash = GENESIS_HASH.to_owned();
-
-    for (idx, row) in rows.iter().enumerate() {
-        if row.outcome == "ALLOW" {
-            allow_count += 1;
-        } else {
-            deny_count += 1;
-        }
-        if let Some(ref prev) = expected_prev {
-            if row.prev_hash != *prev {
-                broken_links += 1;
-            }
-        } else if idx == 0
-            && rows.len() < MAX_GOVERNANCE_LEDGER_ROWS
-            && row.prev_hash != GENESIS_HASH
-        {
-            broken_links += 1;
-        }
-        let recomputed = compute_receipt_hash(row);
-        if row.receipt_hash != recomputed {
-            tampered_hashes += 1;
-        }
-        expected_prev = Some(row.receipt_hash.clone());
-        head_hash = row.receipt_hash.clone();
-    }
-
-    GovernanceChainAudit {
-        ok: broken_links == 0 && tampered_hashes == 0,
-        total_records: rows.len(),
-        allow_count,
-        deny_count,
-        broken_links,
-        tampered_hashes,
-        head_hash,
-    }
-}
-
-/// Compute an RFC 6962 [`crate::merkle::MerkleTreeHead`] checkpoint over all receipts in `governance-decisions.jsonl`.
-#[must_use]
-pub fn compute_governance_merkle_head(out_dir: &Path) -> crate::merkle::MerkleTreeHead {
-    let path = governance_decisions_path(out_dir);
-    let rows = if path.is_file() {
-        RollingStore::<GovernanceDecisionReceipt>::new(&path, MAX_GOVERNANCE_LEDGER_ROWS).read_all()
-    } else {
-        Vec::new()
-    };
-    let leaves: Vec<crate::merkle::Hash32> = rows
-        .iter()
-        .map(|r| crate::merkle::hash_leaf(r.receipt_hash.as_bytes()))
-        .collect();
-    let root = crate::merkle::merkle_root_from_leaves(&leaves);
-    crate::merkle::MerkleTreeHead {
-        schema: 1,
-        tree_size: leaves.len(),
-        root_hex: crate::merkle::hash32_to_hex(&root),
-        ts_utc: now_iso_utc(),
+        let permit = Self::authorize_with_runtime(
+            exec_ctx,
+            policy,
+            ledger_path,
+            request,
+            authorization_meta,
+            runtime_cfg,
+        )?;
+        permit.consume_once(request.action_name)
     }
 }

@@ -151,7 +151,8 @@ pub(crate) fn run_unified_pipeline_with_backfill(
         && let Some(policy) = opts.policy
     {
         let op_id = maint_core::new_op_id("sess");
-        let _receipt = maint_governance::GovernanceKernel::authorize_standalone_and_consume(
+        let _receipt = crate::authorize_remediate_and_consume(
+            None,
             policy,
             Some(opts.out_dir),
             &maint_governance::GovernanceRequest {

@@ -15,7 +15,6 @@ workspace = true
 [features]
 default = []
 sqlite-sessions = ["maint-core/sqlite", "dep:rusqlite", "dep:fastcdc"]
-legacy-v1-zstd = ["sqlite-sessions", "dep:ruzstd"]
 
 [dependencies]
 maint-core.workspace = true
@@ -26,7 +25,6 @@ memchr.workspace = true
 rusqlite = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
-ruzstd = { workspace = true, optional = true }
 
 [dev-dependencies]
 tempfile.workspace = true

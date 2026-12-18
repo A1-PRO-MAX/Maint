@@ -159,6 +159,7 @@ pub fn run_daemon() {
             && !st.gov_in_flight.load(std::sync::atomic::Ordering::Acquire)
         {
             let _ = maint_observe::shrink_idle_caches();
+            let _ = maint_remediate::shrink_idle_caches();
             let _ = maint_core::pool::shrink_idle_caches_aggressive();
             let _ = maint_win32::drop_idle_dfs_scratch();
             st.monitored_task_snaps.shrink_to(32);

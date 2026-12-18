@@ -86,6 +86,11 @@ pub fn init_host_runtime() {
     }
 }
 
+/// Flush buffered governance ledger batches and release idle caches before process exit.
+pub fn flush_governance_caches() -> usize {
+    maint_governance::shrink_governance_caches()
+}
+
 /// True if cooperative process stop (Ctrl-C / console break) has been signaled.
 #[must_use]
 pub fn stop_requested() -> bool {

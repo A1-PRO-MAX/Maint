@@ -125,7 +125,7 @@ fn prefix(raw: &str) -> Option<StaticUriPrefixV2> {
 
 fn policy() -> Option<PolicyState> {
     let mut desc = StaticPolicyDescV2::zeroed();
-    desc.enforce_zero_pty = 1;
+    desc.deny_agent_subprocesses = 1;
     desc.fail_closed_ledger = 1;
     desc.default_permit_ttl_secs = 30;
     desc.max_delegation_depth = 2;

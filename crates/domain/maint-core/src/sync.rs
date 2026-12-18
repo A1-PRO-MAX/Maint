@@ -108,6 +108,20 @@ impl StreamingSha256 {
     }
 }
 
+/// Compute policy fingerprint directly via streaming SHA-256 without intermediate heap buffers.
+#[must_use]
+pub fn sha256_policy_fingerprint(version: &str, protected_prefixes: &[String]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(version.as_bytes());
+    hasher.update(b"|");
+    for p in protected_prefixes {
+        hasher.update(p.as_bytes());
+        hasher.update(b";");
+    }
+    let digest: [u8; 32] = hasher.finalize().into();
+    maint_primitives::format_hex_lower_32(&digest)
+}
+
 /// Compute raw 32-byte SHA-256 digest of an in-memory byte slice.
 #[must_use]
 pub fn sha256_bytes_raw(bytes: &[u8]) -> [u8; 32] {

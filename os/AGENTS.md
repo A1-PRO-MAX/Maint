@@ -1,0 +1,35 @@
+# Native OS implementation and review
+
+Use the [repository workflow](../AGENTS.md#start-here--implementation-and-review) with this independent [workspace](Cargo.toml). Run commands below from the repository root. The host release and Win32 rules describe Maint. Apply the target-specific constraints here to `os/`. Keep internal symbols in this workspace. Do not introduce a host dependency on it.
+
+## Protect the trust boundary
+
+- Before changing a path, trace caller → validation → state transition → observable effect → cleanup. Identify the privilege level, owner, maximum work and memory, failure result and recovery point. Keep policy, protocol parsing and device-specific work outside the minimal trusted core. Follow the [dependency and source gates](crates/dev/os-gates/src/checks.rs) and driver tiers. Check normal and feature-enabled dependency edges.
+- `os-abi` is dependency-free. `os-tcb` depends only on `os-abi`. Preserve `no_std`, zero heap allocation, no panic, safe Rust and integer-only portable execution in both, `os-svc-bus` and drivers. Keep architecture intrinsics and SIMD out of these paths. Bound stack use and recursion. Preserve the 450-line governed module limit, documented suppressions and [architecture budgets and proof registration](crates/dev/os-gates/src/arch_kani.rs).
+- Confine production `unsafe` to permitted architecture and boot boundaries. Prefer a small safe wrapper. For each unsafe operation, document concrete `SAFETY:` evidence for applicable address provenance, alignment, initialized extent, aliasing, lifetime, privilege and ordering. State caller obligations for unsafe APIs. Check error exits and teardown against the same obligations. A comment or a passing lint alone proves no invariant.
+- For ABI or handoff changes, check encoding, layout, alignment, padding, lengths, version negotiation and both producer and consumer. Exercise malformed, truncated and incompatible inputs. Validate sizes and arithmetic before indexing or mapping. Preserve capability scope, revocation, quotas and audit semantics on fast paths, retries and cached hits. Test stale identities and denial with no unauthorized side effects.
+
+## Review the affected mechanism
+
+| Change | Evidence to collect |
+| --- | --- |
+| Atomics, queues or shared ownership | Identify the linearization point, publication and reclamation rules, and the happens-before edge for each ordering. Check wraparound, slot reuse, cancellation and teardown. A stress pass alone cannot justify weaker ordering. |
+| Scheduler, IPC, locks or interrupts | Document lock order, IRQ/preemption context, progress and worst-case work. Keep allocation, blocking, unbounded retries and synchronous logging out of interrupt paths. Exercise full queues, contention, missed wakeups, timeouts and starvation. Defer excess work with explicit backpressure. |
+| Mappings, DMA or drivers | Check page permissions and W^X, overflow, page alignment, CPU/device ownership, cache visibility and barriers. Verify required TLB/IOMMU invalidation and device quiescence before reuse. Test partial initialization, reset and failure cleanup. Volatile access alone provides no inter-thread synchronization. |
+| Boot or durable state | Check the trust chain, bounds, compatibility and ownership across handoff. Inject interruption around commit points. Verify retry, rollback or explicit recovery without duplicating effects. Use disposable test images. |
+
+For high-risk changes pair focused regression tests with independent evidence appropriate to the mechanism. Examples include a reference model, deterministic fault injection with a recorded seed, Kani with explicit unwind bounds, or execution on the affected target. Report the assumptions, explored bounds and untested cases. Keep harnesses out of production paths.
+
+## Choose checks by impact
+
+- For Rust changes run `cargo fmt --manifest-path os/Cargo.toml --all -- --check`, affected package tests and `just os-gates`. For TCB hot paths include `cargo test --manifest-path os/Cargo.toml -p os-tcb --test zero_alloc_trap` and extend coverage to the changed operation if missing.
+- For shared contracts or release candidates run `just os-check` and the relevant [CI matrix](../.github/workflows/os-baremetal-ci.yml), including target Clippy, bare-metal link, UEFI build and hosted tests. Inspect the actual [recipes](../justfile) for target and package coverage. A host test cannot establish bare-metal behavior.
+- For boot changes distinguish building an image, executing `just qemu-smoke` with QEMU/OVMF, exercising the changed boot chain and running on hardware. The stage-0 example proves only its own path. Require target evidence for hardware claims. Missing tools or targets leave those checks open. Never deploy or modify host boot settings to satisfy a test.
+
+## Establish performance evidence
+
+1. Specify the useful operation and its denominator. Cover representative sizes, steady state and saturation or failure as relevant. Locate the bottleneck via profiles, counters or a controlled scaling experiment. Explain the expected reduction in work and potential cost elsewhere. For code-generation claims inspect the actual optimized target artifact.
+2. Compare the previous implementation and candidate under the same harness, workload, CPU, target, compiler, flags and release profile. Record revisions including local changes, repetitions, warm-up, cache conditions and contention. Alternate runs where practical. Consume outputs and check expected success and error paths. Normalize adaptive batches by work performed. Do not discard slow runs selectively.
+3. Run `just os-bench <base>` with a verified pre-change Git revision containing [the OS baseline](benches/baseline.json). Check that the report used that snapshot. `--base` compares stored budgets and does not execute the old code. Missing history may fall back to the current snapshot. Re-run both implementations for speedup claims. Keep benchmark definitions, thresholds and allocation limits fixed during comparison. Do not use `record` to make a failure pass.
+4. Report before/after values and units, variation, warnings, regressions, allocations, object footprints and binary sizes where affected. The current [sampler](crates/dev/os-bench/src/sampler.rs) computes percentiles over **batch averages**. Its `p99` is the slowest round. Measure per-event latency separately for tail guarantees. Distinguish hosted microbenchmarks from end-to-end target results.
+5. If evidence is noisy, a required check failed, useful work changed or a cost moved to another path, disclose it. Resolve unexplained regressions before recommending a performance change. Prefer the simpler correct implementation when added complexity has no demonstrated benefit.

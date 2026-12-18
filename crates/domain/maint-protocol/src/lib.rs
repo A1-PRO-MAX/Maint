@@ -10,11 +10,13 @@ pub mod mcp_contract;
 pub mod open_bus_contract;
 pub mod operation_ir;
 pub mod stream_wire;
+pub mod strings;
 pub mod transport;
 
 pub use governance_config::{
-    GovernancePresetDescriptor, MAX_MCP_RESOURCE_BYTES, OPEN_BUS_SERVER_NAME,
-    build_governance_presets_payload, governance_profile_json_schema,
+    GovernancePresetDescriptor, GovernancePresetsPayload, MAX_MCP_RESOURCE_BYTES,
+    OPEN_BUS_SERVER_NAME, build_governance_presets_data, build_governance_presets_payload,
+    governance_profile_json_schema,
 };
 pub use governance_ir::{
     AuditMetricBag, CompareOp, DeclarativeConstraintRule, evaluate_declarative_rule,

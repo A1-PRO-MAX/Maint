@@ -2,9 +2,11 @@
 
 > [English](benchmarking.md) · [简体中文](benchmarking.zh-CN.md) · [Docs Hub](README.md) · [README](../README.md) · [Telemetry & MCP Contract](agent-telemetry-contract.md)
 >
-> Last Verified: 2026-12-16 (`v3.20.0`)
+> Last Verified: 2026-12-18 (`v4.0.0`)
 >
 > **`Maint`** enforces a **112-metric**, 6-dimensional benchmark and gradient SLA suite anchored in [`benches/baseline.json`](../benches/baseline.json) (Schema `3`). All verification gates run via standalone **`maint-dev.exe`** (`crates/dev/maint-dev`) against stripped production `maint.exe`.
+>
+> **Local Reference vs Cross-Machine Variance Notice**: Latency, throughput, and memory figures recorded in `benches/baseline.json` represent **single-host reference measurements** from the maintainer's workstation for user orientation and relative regression tracking. Actual numbers vary naturally across user machines due to CPU architecture, NVMe/Dev Drive hardware, filter drivers, background load, thermal state, and power plan. Hardware-independent structural bounds (stripped binary caps, compression ratios, `handleDelta == 0`, peak heap ceilings) remain strict invariants; record a host-local reference baseline with `maint-dev bench --record`.
 
 ---
 
@@ -31,11 +33,16 @@
 
 ---
 
-## 2. Current `v3.20.0` Gradient Summary (`benches/baseline.json`)
+## 2. Current `v4.0.0` Gradient Summary (`benches/baseline.json`)
 
 Recorded at `2026-12-15T16:05:00Z` with stripped PE32+ artifacts (`LTO = fat`, `opt-level = "z"`, Schema `3`, `112` metrics across 6 dimensions):
 
-| Category | Representative Metrics | `benches/baseline.json` | Gradient `WarnSLA` | Hard `MaxSLA` |
+| Scope Class | Meaning | Examples |
+| :--- | :--- | :--- |
+| **Local Hardware Reference** | Varies across CPUs, NVMe/Dev Drives, thermals, and power plans; reference-only for end users | `Microbenchmarks`, `SandboxCLI`, `LiveHost` timings |
+| **Hardware-Independent Structural Bounds** | Strictly reproducible invariants checked in CI regardless of host speed | Stripped binary sizes, `minCompressionRatio`, `maxBytesPerRecord`, `handleDelta == 0`, `ProdSourcePurity` |
+
+| Category | Representative Metrics | Reference Baseline (`benches/baseline.json`) | Gradient `WarnSLA` | Hard `MaxSLA` |
 | :--- | :--- | ---: | ---: | ---: |
 | **Binaries** | `maint.exe` / `maintd-user.exe` / `maintd-sys.exe` | `9.22` / `4.14` / `2.29` MB | `9.75` / `4.55` / `2.57` MB | `10.30` / `5.20` / `3.48` MB |
 | **Layer 1** | `query_power_and_idle_status` / `scan_zone_select_interleaved` | `0.62` / `2.10` us | `3.0` / `4.5` us | `25` / `15` us |

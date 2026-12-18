@@ -23,29 +23,21 @@ fn read_lines_buffered<R: Read, F: FnMut(&str)>(reader: R, on_line: &mut F) {
     }
 }
 
-/// Stream UTF-8 lines cleanly with a single reusable line buffer (handles plain text and `.zst`/`.zstd`).
-pub(super) fn for_each_session_line<F>(path: &Path, is_zst: bool, mut on_line: F)
+/// Stream UTF-8 lines cleanly with a single reusable line buffer (plain-text JSONL/logs; skips `.zst`/`.zstd`).
+pub(super) fn for_each_session_line<F>(path: &Path, mut on_line: F)
 where
     F: FnMut(&str),
 {
+    if path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("zst") || e.eq_ignore_ascii_case("zstd"))
+    {
+        return;
+    }
     let Ok(f) = File::open(path) else {
         return;
     };
-    if is_zst {
-        #[cfg(feature = "legacy-v1-zstd")]
-        {
-            let Ok(dec) = ruzstd::decoding::StreamingDecoder::new(f) else {
-                return;
-            };
-            read_lines_buffered(dec, &mut on_line);
-        }
-        #[cfg(not(feature = "legacy-v1-zstd"))]
-        {
-            let _ = f;
-        }
-    } else {
-        read_lines_buffered(f, &mut on_line);
-    }
+    read_lines_buffered(f, &mut on_line);
 }
 
 /// Zero-DOM serde wrapper that extracts text from String, Array<String|Obj>, or Object(`text`/`content`).

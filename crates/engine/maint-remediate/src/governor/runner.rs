@@ -69,8 +69,8 @@ pub fn run_runtime_governor(opts: &GovernorOpts<'_>) -> Result<GovernorTickRepor
                 },
                 None,
             );
-            let _receipt = maint_governance::GovernanceKernel::authorize_and_consume(
-                &gov_ctx,
+            let _receipt = crate::authorize_remediate_and_consume(
+                Some(&gov_ctx),
                 &policy,
                 Some(&out_dir),
                 &maint_governance::GovernanceRequest {

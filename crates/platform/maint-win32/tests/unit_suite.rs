@@ -2688,6 +2688,31 @@ mod tasks_lite {
             assert!(rows[0].is_none());
         }
     }
+
+    #[test]
+    fn resolve_catalog_templates_applies_declarative_path_bindings() {
+        let mut policy = maint_core::config::Policy::default();
+        policy.daemon_schedule.user_daemon_task_name = r"\Custom-UserDaemon".to_owned();
+        let net = maint_core::config::NetworkProfileCfg {
+            supervisor_task_name: r"\Custom-ProxySupervisor".to_owned(),
+            ..Default::default()
+        };
+        let resolved = resolve_catalog_templates(&policy, &net);
+        let gov = resolved
+            .iter()
+            .find(|t| t.id == maint_core::config::catalog::TASK_ID_RUNTIME_GOVERNOR);
+        let sup = resolved
+            .iter()
+            .find(|t| t.id == maint_core::config::catalog::TASK_ID_PROXY_SUPERVISOR);
+        assert_eq!(
+            gov.map(|t| t.task_path.as_str()),
+            Some(r"\Custom-UserDaemon")
+        );
+        assert_eq!(
+            sup.map(|t| t.task_path.as_str()),
+            Some(r"\Custom-ProxySupervisor")
+        );
+    }
 }
 
 mod tz_lookup {

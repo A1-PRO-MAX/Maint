@@ -230,7 +230,8 @@ pub fn run_auto_gc_with_sink(
             || eff_autogc.auto_safe_tier1
             || opts.auto_compact_cold)
     {
-        let _receipt = maint_governance::GovernanceKernel::authorize_standalone_and_consume(
+        let _receipt = crate::authorize_remediate_and_consume(
+            None,
             &policy,
             Some(&out_dir),
             &maint_governance::GovernanceRequest {

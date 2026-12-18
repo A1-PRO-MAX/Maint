@@ -679,3 +679,83 @@ pub const DEFAULT_ALIGNED_U64_BASE_LEN: usize = 8_192;
 pub const DEFAULT_ALIGNED_U64_MAX_RETAIN_LEN: usize = 262_144;
 pub const DEFAULT_U16_SCRATCH_BASE_CAP: usize = 512;
 pub const DEFAULT_U16_SCRATCH_MAX_RETAIN_CAP: usize = 8_192;
+
+// ── Centralized Hints, Governance & Task Template Defaults (SSOT) ───────────────────────────────
+
+pub const DEFAULT_GOV_PRESET_ID: &str = "agent_sandbox";
+pub const DEFAULT_PROXY_BYPASS: &str = "<local>";
+pub const DEFAULT_LOCATION_SERVICE_NAME: &str = "lfsvc";
+pub const DEFAULT_DOH_PROBE_DOMAIN: &str = "example.com";
+pub const DEFAULT_DOH_RESTART_FLAG_FILE: &str = "restart-upstream.flag";
+pub const DEFAULT_BROWSER_PREFERRED_LANGUAGES: &str = "en-US,en";
+pub const DEFAULT_HTTP_METHOD_GET: &str = "GET";
+pub const DEFAULT_HTTP_METHOD_POST: &str = "POST";
+pub const DEFAULT_HTTP_EXPECTED_STATUS: u16 = 200;
+pub const DEFAULT_STDERR_LINE_MAX_BYTES: usize = 4_096;
+
+pub const DEFAULT_DAEMON_IDLE_INTERVAL_SEC: u64 = 600;
+pub const DEFAULT_DAEMON_PRESSURE_INTERVAL_SEC: u64 = 120;
+pub const DEFAULT_DAEMON_GEOIP_POLL_SEC: u64 = 150;
+pub const DEFAULT_DAEMON_USER_HEARTBEAT_SEC: u64 = 1_800;
+pub const DEFAULT_DAEMON_SYS_HEARTBEAT_SEC: u64 = 900;
+pub const DEFAULT_DAEMON_POLL_SLEEP_MS: u32 = 3_000;
+pub const DEFAULT_DAEMON_STABLE_POLL_SLEEP_MS: u32 = 9_000;
+pub const DEFAULT_DAEMON_SNAPSHOT_INTERVAL_SEC: u64 = 300;
+pub const DEFAULT_DAEMON_BOOT_SPIKE_WINDOW_MIN: u64 = 15;
+pub const DEFAULT_DAEMON_CIRCUIT_BREAK_AFTER: u32 = 5;
+pub const DEFAULT_DAEMON_STABLE_POLLS_AFTER_START: u32 = 4;
+pub const DEFAULT_DAEMON_PORT_DOWN_GRACE_POLLS: u32 = 3;
+pub const DEFAULT_DAEMON_UPSTREAM_EXIT_GRACE_MS: u32 = 5_000;
+pub const DEFAULT_DAEMON_UPSTREAM_DOWN_THRESH_PROC: u32 = 6;
+pub const DEFAULT_DAEMON_UPSTREAM_DOWN_THRESH_NO_PROC: u32 = 2;
+pub const DEFAULT_DAEMON_POWER_RESUME_WALL_JUMP_SEC: i64 = 90;
+pub const DEFAULT_DAEMON_BRIDGE_BIND_PROBE_ATTEMPTS: u32 = 40;
+pub const DEFAULT_DAEMON_BRIDGE_BIND_PROBE_MS: u64 = 500;
+pub const DEFAULT_DAEMON_ENGINE_ERROR_CHUNK_BYTES: usize = 4_096;
+pub const DEFAULT_DAEMON_DOH_GUARD_WAIT_MS: u32 = 600_000;
+
+pub const TASK_ID_RUNTIME_GOVERNOR: &str = "runtime_governor";
+pub const TASK_ID_BOOT_MEM_PROBE: &str = "boot_mem_probe";
+pub const TASK_ID_RUST_WORKER_GC: &str = "rust_worker_gc";
+pub const TASK_ID_JUNK_SCAN: &str = "junk_scan";
+pub const TASK_ID_DNS_DOH_GUARD: &str = "dns_doh_guard";
+pub const TASK_ID_PROXY_SUPERVISOR: &str = "proxy_supervisor";
+
+pub const TASK_TRIGGER_LOGON: &str = "logon";
+pub const TASK_TRIGGER_DAILY: &str = "daily";
+pub const TASK_TRIGGER_WEEKLY: &str = "weekly";
+pub const TASK_DAY_SUNDAY: &str = "Sunday";
+pub const TASK_TIME_0400: &str = "04:00:00";
+pub const TASK_TIME_0600: &str = "06:00:00";
+pub const TASK_DELAY_PT3M: &str = "PT3M";
+pub const TASK_DELAY_PT20S: &str = "PT20S";
+
+pub const TASK_ARG_BOOT_MEM_PROBE: &str = "--bg-exec audit --scope Quick --no-wsl --quiet";
+pub const TASK_ARG_RUST_WORKER_GC: &str =
+    "--bg-exec autogc --auto-compact-cold --skip-context-audit";
+pub const TASK_ARG_JUNK_SCAN: &str = "--bg-exec audit --scope Full --quiet";
+pub const TASK_ARG_DOH_GUARD: &str = "--bg-doh-nudge";
+
+pub const CLI_TIER_UNKNOWN_VERIFY: &str = "T2_UNKNOWN_VERIFY";
+
+pub const HINT_REQUIRES_ADMIN: &str =
+    "Re-run elevated via `maint uac-batch` or Task Scheduler Highest IL";
+pub const HINT_PROTECTED_PATH: &str =
+    "Target falls inside `policy.protected_prefixes` and was refused";
+pub const HINT_INVALID_CONFIG: &str =
+    "Check config/plan format using `maint schema` or `maint capabilities`";
+pub const HINT_LOCK_TIMEOUT: &str =
+    "Another maintenance worker holds the named mutex; retry cleanly";
+pub const HINT_CANCELLED: &str =
+    "Operation was cancelled cooperatively; re-run or resume when ready";
+pub const HINT_NOT_EXPOSED: &str =
+    "Inspect active profile/policy via `maint capabilities` or `maint://protocol/catalog`";
+pub const HINT_APPROVAL_REQUIRED: &str =
+    "Preview first with dry-run, then re-run with `--approve` (or `dryRun=false, approve=true`)";
+pub const HINT_GOVERNANCE_DENIED: &str =
+    "Inspect governance policy, budget ceilings, tier, or preconditionEtag via `maint gov inspect`";
+pub const HINT_VERDICT_FAILED: &str =
+    "Inspect constraint rows in the structured audit/verification report";
+pub const HINT_INSPECT_RUNTIME_LOGS: &str =
+    "Inspect runtime logs via `maint report logs --hours 24`";
+pub const HINT_PARSE_ARGS: &str = "Run `maint --help` or `maint schema` for command contract";

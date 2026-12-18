@@ -2,9 +2,9 @@
 
 > [English](README.md) · [简体中文](README.zh-CN.md) · [Project Root](../README.md) · [Changelog](../CHANGELOG.md)
 >
-> Last Verified: 2026-12-16 (`v3.20.0`)
+> Last Verified: 2026-12-18 (`v4.0.0`)
 >
-> Unified map for **Maint**: a Pure-Rust Windows 10/11 x64 workstation governance kernel, OCap-verified remediation & data engine, silent Dual-IL daemon suite, hosted companion & network stack orchestrator, and AI-native MCP (`2026-07-28` / `2025-11-25`) control plane.
+> Unified map for **Maint**: a Pure-Rust Windows 10/11 x64 workstation governance kernel, declarative profile control (`maint gov` + `SecurityGovernanceProfileV4` + `GovernanceRuntimeCfg`), OCap-verified remediation & data engine, silent Dual-IL daemon suite, hosted companion & network stack orchestrator, and AI-native MCP (`2026-07-28`) control plane.
 
 ---
 
@@ -25,7 +25,7 @@
 | **Workstation Users & Admins** | [`../README.md`](../README.md) | [`../CHANGELOG.md`](../CHANGELOG.md) · [`../SUPPORT.md`](../SUPPORT.md) · [`../SECURITY.md`](../SECURITY.md) |
 | **AI Coding Agents & MCP Clients** | [`../AGENTS.md`](../AGENTS.md) · [`agent-guide.md`](agent-guide.md) | [`interface-contract-standard.md`](interface-contract-standard.md) · [`agent-telemetry-contract.md`](agent-telemetry-contract.md) |
 | **Systems & Win32 Contributors** | [`config-driven-architecture.md`](config-driven-architecture.md) | [`win32-kernel-internals.md`](win32-kernel-internals.md) · [`../CONTRIBUTING.md`](../CONTRIBUTING.md) |
-| **Release, Compat & Perf Maintainers** | [`benchmarking.md`](benchmarking.md) · [`compat-policy.md`](compat-policy.md) | [`evolution-and-architecture.md`](evolution-and-architecture.md) · [`releases/v3.x/v3.20.0.md`](releases/v3.x/v3.20.0.md) |
+| **Release, Compat & Perf Maintainers** | [`benchmarking.md`](benchmarking.md) · [`compat-policy.md`](compat-policy.md) | [`evolution-and-architecture.md`](evolution-and-architecture.md) · [`releases/v4.x/v4.0.0.md`](releases/v4.x/v4.0.0.md) |
 
 ---
 
@@ -33,9 +33,9 @@
 
 ```text
 Maint/
-├── README.{md,zh-CN.md}                     # Product overview, quick start, comparison & v3.20.0 benchmarks
+├── README.{md,zh-CN.md}                     # Product overview, quick start, comparison & v4.0.0 benchmarks
 ├── AGENTS.md                                # Root agent guide, crate split & non-negotiable invariants
-├── CHANGELOG.{md,zh-CN.md}                  # Bilingual release notes (v0.1.0 .. v3.20.0)
+├── CHANGELOG.{md,zh-CN.md}                  # Bilingual release notes (v0.1.0 .. v4.0.0)
 ├── CONTRIBUTING.{md,zh-CN.md}               # Zero-panic, Rustdoc, isolation & SemVer workflows
 ├── justfile · clippy.toml · rustfmt.toml    # Unified task runner & strict toolchain gates
 ├── deny.toml · cliff.toml · .editorconfig   # Supply-chain confidence, changelog & LF hygiene
@@ -48,9 +48,9 @@ Maint/
     ├── interface-contract-standard.{md,zh-CN.md} # Layered DAG, PAL bootstrap, ServiceEnvelope & Operation IR
     ├── agent-telemetry-contract.{md,zh-CN.md} # Exit codes, CLI / MCP (2026-07-28) contract & 22 CON-* rules
     ├── config-driven-architecture.{md,zh-CN.md} # Neutral defaults, 4+1 overlays, 23 datasets & pools
-    ├── evolution-and-architecture.{md,zh-CN.md} # Architecture chronicle (v0.1.0 -> v3.20.0)
+    ├── evolution-and-architecture.{md,zh-CN.md} # Architecture chronicle (v0.1.0 -> v4.0.0)
     ├── win32-kernel-internals.{md,zh-CN.md} # Dual-IL, NT/MFT/USN, WOF, VHDX, icu.dll & SIMD internals
-    ├── compat-policy.{md,zh-CN.md}          # v1.2.0-strict-governance Compat, ModuleSize & Isolation Gate
-    ├── benchmarking.{md,zh-CN.md}           # 112-metric 6D Schema v3 zero-regression SLA suite
-    └── releases/                            # Immutable SemVer release manifests & dossiers (v0.x .. v3.x)
+    ├── compat-policy.{md,zh-CN.md}          # v4.0.0-strict-governance Compat, ModuleSize & Isolation Gate
+    ├── benchmarking.{md,zh-CN.md}           # 112-metric 6D Schema v3 reference baseline & regression SLA suite
+    └── releases/                            # Immutable SemVer release manifests & dossiers (v0.x .. v4.x)
 ```

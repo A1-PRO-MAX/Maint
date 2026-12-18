@@ -216,9 +216,12 @@ impl CompanionProbeContext {
         let need_ports = specs
             .iter()
             .any(|s| s.enabled && s.resolved_probe_mode() != "tcp_connect");
-        let need_procs = specs
-            .iter()
-            .any(|s| s.enabled && !s.dep_process_name.trim().is_empty());
+        let need_procs = specs.iter().any(|s| {
+            s.enabled
+                && s.depends_on
+                    .iter()
+                    .any(|d| matches!(d.target, maint_core::DependencyKind::ProcessRunning { .. }))
+        });
         let listen_ports = need_ports.then(query_listening_port_set);
         let proc_names_soa = need_procs.then(snapshot_processes_soa);
         Self {
@@ -358,8 +361,7 @@ pub fn probe_companion_health_in(
     spec: &CompanionSupervisorSpec,
     out_dir: Option<&Path>,
 ) -> CompanionLiveProbe {
-    let host = spec.resolved_dep_host();
-    let timeout_ms = spec.resolved_probe_timeout_ms();
+    let timeout_ms = 400_u64;
     let probe_mode = spec.resolved_probe_mode();
     let use_listen_table = probe_mode != "tcp_connect";
     let owned_ports;
@@ -374,29 +376,58 @@ pub fn probe_companion_health_in(
         None
     };
 
-    let dep_port_ok = if spec.dep_port > 0 {
-        if let Some(set) = listen_ports {
-            if probe_mode == "listen_socket" || maint_core::net_url::is_loopback_host(host) {
-                set.contains(&spec.dep_port)
-            } else {
-                tcp_connect_probe(host, spec.dep_port, timeout_ms).0
-            }
-        } else {
-            tcp_connect_probe(host, spec.dep_port, timeout_ms).0
+    let mut has_tcp_dep = false;
+    let mut all_tcp_ok = true;
+    let mut has_proc_dep = false;
+    let mut all_proc_ok = true;
+    for dep in &spec.depends_on {
+        if !dep.required {
+            continue;
         }
+        match &dep.target {
+            maint_core::DependencyKind::TcpPortOpen { host, port } if *port > 0 => {
+                has_tcp_dep = true;
+                let h = if host.trim().is_empty() {
+                    maint_core::config::catalog::LOOPBACK_IPV4
+                } else {
+                    host.trim()
+                };
+                let ok = if let Some(set) = listen_ports {
+                    if probe_mode == "listen_socket" || maint_core::net_url::is_loopback_host(h) {
+                        set.contains(port)
+                    } else {
+                        tcp_connect_probe(h, *port, timeout_ms).0
+                    }
+                } else {
+                    tcp_connect_probe(h, *port, timeout_ms).0
+                };
+                if !ok {
+                    all_tcp_ok = false;
+                }
+            }
+            maint_core::DependencyKind::ProcessRunning { image } if !image.trim().is_empty() => {
+                has_proc_dep = true;
+                let ok = if let Some(hit) = ctx.and_then(|c| c.process_alive(image)) {
+                    hit
+                } else {
+                    any_process_matches_ci(&[image.trim().to_owned()], &[])
+                };
+                if !ok {
+                    all_proc_ok = false;
+                }
+            }
+            _ => {}
+        }
+    }
+    let dep_up = if has_tcp_dep || has_proc_dep {
+        all_tcp_ok && all_proc_ok
     } else {
-        true
+        !spec.depends_on.is_empty()
+            || spec
+                .network_stack_id
+                .as_deref()
+                .is_some_and(|id| !id.trim().is_empty())
     };
-    let dep_proc_ok = if spec.dep_process_name.trim().is_empty() {
-        true
-    } else if let Some(hit) = ctx.and_then(|c| c.process_alive(&spec.dep_process_name)) {
-        hit
-    } else {
-        any_process_matches_ci(&[spec.dep_process_name.trim().to_owned()], &[])
-    };
-    let dep_up = (spec.dep_port > 0 || !spec.dep_process_name.trim().is_empty())
-        && dep_port_ok
-        && dep_proc_ok;
 
     let mut listening_ports = Vec::new();
     for &p in &spec.readiness_ports {
@@ -437,8 +468,8 @@ pub fn probe_companion_health_in(
         id: spec.id.clone(),
         enabled: spec.enabled,
         dependency_up: dep_up,
-        dependency_port_open: spec.dep_port > 0 && dep_port_ok,
-        dependency_proc_alive: !spec.dep_process_name.trim().is_empty() && dep_proc_ok,
+        dependency_port_open: has_tcp_dep && all_tcp_ok,
+        dependency_proc_alive: has_proc_dep && all_proc_ok,
         all_companions_up,
         any_companion_up,
         semantic_healthy: true,

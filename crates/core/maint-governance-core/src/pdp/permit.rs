@@ -22,6 +22,21 @@ pub fn unconsumed_dropped_count() -> u64 {
     UNCONSUMED_DROPS.load(Ordering::Relaxed)
 }
 
+/// Owned payload extracted from [`KernelPermit::into_parts`] without secondary heap clones.
+#[derive(Debug)]
+pub struct KernelPermitParts {
+    pub decision_id: String,
+    pub op_id: String,
+    pub trace_id: String,
+    pub action_name: String,
+    pub policy_sha256: String,
+    pub issued_epoch_secs: i64,
+    pub expires_at_epoch_secs: i64,
+    pub principal: PrincipalContext,
+    pub budget: BlastRadiusBudget,
+    pub args_sha256: Option<String>,
+}
+
 /// Sealed linear (non-`Clone`) capability token minted exclusively by [`super::KernelGovernancePdp`].
 #[derive(Debug)]
 #[must_use = "KernelPermit MUST be consumed via consume_for_execution_checked() before executing side effects"]
@@ -135,6 +150,23 @@ impl KernelPermit {
     #[must_use]
     pub const fn is_expired_at(&self, now_epoch_secs: i64) -> bool {
         now_epoch_secs < self.issued_epoch_secs || now_epoch_secs > self.expires_at_epoch_secs
+    }
+
+    /// Owned fields moved out when transferring custody to the host `GovernancePermit` adapter.
+    pub fn into_parts(mut self) -> KernelPermitParts {
+        self.consumed = true;
+        KernelPermitParts {
+            decision_id: core::mem::take(&mut self.decision_id),
+            op_id: core::mem::take(&mut self.op_id),
+            trace_id: core::mem::take(&mut self.trace_id),
+            action_name: core::mem::take(&mut self.action_name),
+            policy_sha256: core::mem::take(&mut self.policy_sha256),
+            issued_epoch_secs: self.issued_epoch_secs,
+            expires_at_epoch_secs: self.expires_at_epoch_secs,
+            principal: core::mem::take(&mut self.principal),
+            budget: self.budget,
+            args_sha256: self.args_sha256.take(),
+        }
     }
 
     /// Mark a permit as handed off to the host governance adapter (field extraction for
@@ -252,7 +284,7 @@ impl KernelPermit {
         })
     }
 
-    /// Consume this linear permit by value with full TOCTOU, URI-scope, Ring 0 capability
+    /// Consume this linear permit by value with full TOCTOU, URI-scope, capability
     /// liveness, policy-epoch, and domain checks.
     // ALLOW_REASON: explicit kernel binding fields without wrapping structs
     #[allow(clippy::too_many_arguments)]

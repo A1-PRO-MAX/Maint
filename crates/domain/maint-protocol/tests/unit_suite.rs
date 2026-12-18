@@ -182,7 +182,7 @@ mod open_bus_contract {
         assert_eq!(keys.len(), OPEN_BUS_ROUTES.len());
         assert_eq!(method_paths.len(), OPEN_BUS_ROUTES.len());
         assert!(OPEN_BUS_CLOUD_EVENT_TYPES.contains(&"dev.maint.telemetry.overrun.v1"));
-        assert!(OPEN_BUS_PROTOCOLS.contains(&"mcp/2025-11-25"));
+        assert!(!OPEN_BUS_PROTOCOLS.contains(&"mcp/2025-11-25"));
         assert!(OPEN_BUS_PROTOCOLS.contains(&"mcp/2026-07-28"));
         assert_eq!(
             OPEN_BUS_DISCOVERY_MCP_RESOURCES.as_slice(),
@@ -224,5 +224,23 @@ mod operation_ir {
             lookup_http_operation("/v1/runtime/capabilities").map(|o| o.id),
             Some("observe.capabilities")
         );
+    }
+}
+
+mod parse_error_redaction {
+    use maint_protocol::build_parse_error_envelope;
+
+    #[test]
+    fn parse_error_envelope_redacts_embedded_secrets() {
+        let env =
+            build_parse_error_envelope("invalid argument --token=sk-1234567890abcdefghijklmnop\n");
+        assert_eq!(env.exit_code, 30);
+        assert_eq!(env.error_code, "E_INVALID_ARGS");
+        assert!(!env.message.contains("1234567890abcdefghijklmnop"));
+        assert!(env.message.contains("***"));
+
+        let env2 = build_parse_error_envelope("unexpected sk-1234567890abcdefghijklmnop");
+        assert!(!env2.message.contains("1234567890abcdefghijklmnop"));
+        assert!(env2.message.contains("sk-***"));
     }
 }

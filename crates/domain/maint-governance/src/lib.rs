@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 
 pub mod analyzer;
+pub mod ledger_io;
 pub mod merkle;
 pub mod permit;
 pub mod profile_store;
@@ -18,10 +19,17 @@ pub use maint_governance_core as kernel_core;
 pub use analyzer::{
     PolicyConflictFinding, PolicyConflictReport, PolicyEffect, analyze_policy_conflicts,
 };
+pub use ledger_io::{
+    FILE_GOVERNANCE_DECISIONS_JSONL, GovernanceChainAudit, GovernanceDecisionReceipt,
+    GovernanceLedgerSummary, audit_governance_ledger_and_merkle, compute_governance_merkle_head,
+    flush_governance_ledger_for, governance_decisions_path, shrink_governance_caches,
+    verify_governance_ledger_chain,
+};
 pub use maint_governance_core::{
     CompiledGovernancePolicy, GovernanceCompileViolation, GovernanceErrorCode,
-    GovernanceKernelProfileV1, GovernancePolicyCompiler, GovernancePresetId,
-    compute_profile_fingerprint, scoped_idempotency_key,
+    GovernancePolicyCompiler, GovernancePresetId, IdempotencyLedger, IdempotencyLookup,
+    KernelConsumedReceipt, SecurityGovernanceProfileV4, compute_profile_fingerprint,
+    scoped_idempotency_key,
 };
 pub use merkle::{
     FlatMerkleTree, Hash32, IncrementalMerkleAcc, MerkleInclusionProof, MerkleProofStep,
@@ -29,12 +37,9 @@ pub use merkle::{
     hash_node, hash32_to_hex, merkle_root_from_leaves, verify_inclusion_proof,
 };
 pub use permit::{
-    BlastRadiusBudget, ConsumedPermitReceipt, FILE_GOVERNANCE_DECISIONS_JSONL, GENESIS_HASH,
-    GovernanceChainAudit, GovernanceDecisionReceipt, GovernanceKernel, GovernancePermit,
-    GovernanceRequest, IdempotencyLedger, IdempotencyLookup, MAX_DELEGATION_DEPTH,
-    OcapAuthorizationMeta, PrincipalContext, PrincipalKind, canonical_args_sha256,
-    check_precondition_etag_matches, compute_governance_merkle_head, governance_decisions_path,
-    verify_governance_ledger_chain,
+    ApprovalFlags, BlastRadiusBudget, ConsumedPermitReceipt, GENESIS_HASH, GovernanceKernel,
+    GovernancePermit, GovernanceRequest, MAX_DELEGATION_DEPTH, OcapAuthorizationMeta,
+    PrincipalContext, PrincipalKind, canonical_args_sha256, check_precondition_etag_matches,
 };
 pub use profile_store::{
     GovernanceProfileApplyOutcome, GovernanceProfileInspectView, GovernanceProfileStore,

@@ -1,4 +1,3 @@
-use super::network_profile_cfg::non_empty_trimmed;
 use super::*;
 
 /// Declarative HTTP + JSON semantic keep-alive probe attached to a [`CompanionSupervisorSpec`].
@@ -28,15 +27,16 @@ impl Default for CompanionLivenessProbeSpec {
         Self {
             id: String::new(),
             url: String::new(),
-            method: "GET".to_owned(),
+            method: crate::config::catalog::DEFAULT_HTTP_METHOD_GET.to_owned(),
             bearer_token_env: String::new(),
             env_file: String::new(),
-            timeout_ms: 3000,
-            interval_sec: 120,
-            expected_status: 200,
+            timeout_ms: crate::config::catalog::RANGE_COMPANION_PROBE_TIMEOUT_MS.default,
+            interval_sec: crate::config::catalog::RANGE_COMPANION_INTERVAL_SEC.default,
+            expected_status: crate::config::catalog::DEFAULT_HTTP_EXPECTED_STATUS,
             json_equals: std::collections::BTreeMap::new(),
-            unhealthy_threshold: 2,
-            recovery_cooldown_sec: 300,
+            unhealthy_threshold: crate::config::catalog::RANGE_COMPANION_UNHEALTHY_THRESHOLD
+                .default,
+            recovery_cooldown_sec: crate::config::catalog::RANGE_COMPANION_COOLDOWN_SEC.default,
             recover_command: String::new(),
             recover_arguments: String::new(),
             allow_non_loopback: false,
@@ -47,18 +47,18 @@ impl Default for CompanionLivenessProbeSpec {
 impl CompanionLivenessProbeSpec {
     #[must_use]
     pub fn resolved_timeout_ms(&self) -> u64 {
-        or_pos_u64(self.timeout_ms, 3000).clamp(300, 15_000)
+        crate::config::catalog::RANGE_COMPANION_PROBE_TIMEOUT_MS.resolve(self.timeout_ms)
     }
 
     #[must_use]
     pub fn resolved_interval_sec(&self) -> u64 {
-        or_pos_u64(self.interval_sec, 120).clamp(15, 3600)
+        crate::config::catalog::RANGE_COMPANION_INTERVAL_SEC.resolve(self.interval_sec)
     }
 
     #[must_use]
     pub fn resolved_expected_status(&self) -> u16 {
         if self.expected_status == 0 {
-            200
+            crate::config::catalog::DEFAULT_HTTP_EXPECTED_STATUS
         } else {
             self.expected_status
         }
@@ -66,24 +66,25 @@ impl CompanionLivenessProbeSpec {
 
     #[must_use]
     pub fn resolved_unhealthy_threshold(&self) -> u32 {
-        if self.unhealthy_threshold == 0 {
-            2
-        } else {
-            self.unhealthy_threshold.clamp(1, 20)
-        }
+        crate::config::catalog::RANGE_COMPANION_UNHEALTHY_THRESHOLD
+            .resolve(self.unhealthy_threshold)
     }
 
     #[must_use]
     pub fn resolved_recovery_cooldown_sec(&self) -> u64 {
-        or_pos_u64(self.recovery_cooldown_sec, 300).clamp(30, 86_400)
+        crate::config::catalog::RANGE_COMPANION_COOLDOWN_SEC.resolve(self.recovery_cooldown_sec)
     }
 
     #[must_use]
     pub fn resolved_method(&self) -> &str {
-        if self.method.trim().eq_ignore_ascii_case("POST") {
-            "POST"
+        if self
+            .method
+            .trim()
+            .eq_ignore_ascii_case(crate::config::catalog::DEFAULT_HTTP_METHOD_POST)
+        {
+            crate::config::catalog::DEFAULT_HTTP_METHOD_POST
         } else {
-            "GET"
+            crate::config::catalog::DEFAULT_HTTP_METHOD_GET
         }
     }
 
@@ -342,10 +343,6 @@ impl ProcessIsolationCfg {
 pub struct CompanionSupervisorSpec {
     pub id: String,
     pub enabled: bool,
-    pub dep_host: String,
-    pub dep_port: u16,
-    pub dep_process_name: String,
-    pub dep_probe_timeout_ms: u64,
     /// `"auto"` (use kernel TCP listener table for loopback readiness ports), `"listen_socket"`, or `"tcp_connect"`.
     pub probe_mode: String,
     /// Consecutive unhealthy probes required before spawning `start_command` (0 => default 3).
@@ -406,10 +403,6 @@ impl Default for CompanionSupervisorSpec {
         Self {
             id: String::new(),
             enabled: true,
-            dep_host: crate::config::catalog::LOOPBACK_IPV4.to_owned(),
-            dep_port: 0,
-            dep_process_name: String::new(),
-            dep_probe_timeout_ms: 400,
             probe_mode: "auto".to_owned(),
             unhealthy_threshold: 3,
             probe_interval_sec: 15,
@@ -464,15 +457,6 @@ impl CompanionSupervisorSpec {
     pub fn resolved_log_file_stem(&self) -> String {
         self.resolved_owner().to_owned()
     }
-    #[must_use]
-    pub fn resolved_dep_host(&self) -> &str {
-        non_empty_trimmed(&self.dep_host, crate::config::catalog::LOOPBACK_IPV4)
-    }
-
-    #[must_use]
-    pub fn resolved_probe_timeout_ms(&self) -> u64 {
-        self.dep_probe_timeout_ms.clamp(100, 5000)
-    }
 
     #[must_use]
     pub fn resolved_probe_mode(&self) -> &str {
@@ -504,37 +488,11 @@ impl CompanionSupervisorSpec {
         }
     }
 
-    /// Project legacy `dep_*` / `network_stack_id` fields alongside explicit `depends_on` into one canonical DAG list.
+    /// Resolve explicit `depends_on` specs plus optional `network_stack_id` into one canonical DAG list.
     #[must_use]
-    pub fn effective_dependencies(&self) -> Vec<crate::lifecycle::DependencySpec> {
+    pub fn resolved_depends_on(&self) -> Vec<crate::lifecycle::DependencySpec> {
         use crate::lifecycle::{DependencyKind, DependencySpec};
         let mut out = self.depends_on.clone();
-        if self.dep_port > 0 {
-            let target = DependencyKind::TcpPortOpen {
-                host: self.resolved_dep_host().to_owned(),
-                port: self.dep_port,
-            };
-            if !out.iter().any(|d| d.target == target) {
-                out.push(DependencySpec {
-                    target,
-                    required: true,
-                    startup_only: false,
-                });
-            }
-        }
-        let proc_name = self.dep_process_name.trim();
-        if !proc_name.is_empty() {
-            let target = DependencyKind::ProcessRunning {
-                image: proc_name.to_owned(),
-            };
-            if !out.iter().any(|d| d.target == target) {
-                out.push(DependencySpec {
-                    target,
-                    required: true,
-                    startup_only: false,
-                });
-            }
-        }
         if let Some(nsid) = self
             .network_stack_id
             .as_deref()
@@ -562,9 +520,7 @@ impl CompanionSupervisorSpec {
                 self.id
             )));
         }
-        if self.dep_port == 0
-            && self.dep_process_name.trim().is_empty()
-            && self.depends_on.is_empty()
+        if self.depends_on.is_empty()
             && self
                 .network_stack_id
                 .as_deref()
@@ -572,7 +528,7 @@ impl CompanionSupervisorSpec {
                 .is_none_or(str::is_empty)
         {
             return Err(MaintError::InvalidConfig(format!(
-                "companion_supervisors[`{}`] requires dep_port > 0, dep_process_name, depends_on, or network_stack_id",
+                "companion_supervisors[`{}`] requires depends_on or network_stack_id",
                 self.id
             )));
         }

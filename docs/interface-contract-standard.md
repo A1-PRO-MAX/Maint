@@ -2,7 +2,7 @@
 
 > [English](interface-contract-standard.md) · [简体中文](interface-contract-standard.zh-CN.md) · [Docs Hub](README.md) · [Telemetry & MCP Contract](agent-telemetry-contract.md)
 >
-> Last Verified: 2026-12-16 (`v3.20.0` / Rust Edition 2024)
+> Last Verified: 2026-12-18 (`v4.0.0` / Rust Edition 2024)
 
 This specification defines the canonical architectural layers, service trait boundaries, protocol IR, PAL initialization contract, and error envelope parity rules enforced across the `Maint` workspace.
 
@@ -61,9 +61,9 @@ maint-primitives ──▶ maint-core ──┬──▶ maint-protocol
 | :--- | :--- | :--- |
 | `ObserveService` | Pure T0 Read-Only | `audit`, `capabilities`, `context`, `report_memcache`, `report_gc_trend`, `report_audit_history`, `report_logs`, `digest`, `docs_verify`, `net_verify`, `tz_probe` |
 | `RemediateService` | T0 Plan / T1 Reversible | `plan`, `apply_plan`, `rollback_plan`, `clean`, `autogc`, `governor`, `dedup`, `distill` |
-| `ControlPlaneService` | Daemon / Config / Admin | `daemon_status`, `daemon_reload`, `config_domains`, `config_get`, `config_patch`, `verify_prod`, `deploy`, `uac_batch` |
+| `ControlPlaneService` | Daemon / Config / Admin / Governance | `daemon_status`, `daemon_reload`, `config_domains`, `config_inventory`, `config_get`, `config_patch`, `gov_presets`, `gov_inspect`, `gov_plan_apply`, `gov_apply`, `gov_rollback`, `verify_prod`, `deploy`, `uac_batch` |
 
-All structured service envelopes conform to `maint_protocol::ServiceEnvelope<T>`:
+All structured service envelopes conform to `maint_protocol::ServiceEnvelope<T>` (including `maint.control.gov.{presets,inspect,plan_apply,apply,rollback}.v4` backed by `SecurityGovernanceProfileV4` `schemaVersion = 4`):
 
 ```json
 {
@@ -80,20 +80,20 @@ All structured service envelopes conform to `maint_protocol::ServiceEnvelope<T>`
 
 ## 4. Unified Operation IR & Cross-Protocol Error Parity
 
-- **Operation IR SSOT**: `maint_protocol::operation_ir::OPERATION_REGISTRY` binds every logical operation (`id`) to its CLI command/subcommand, MCP (`2026-07-28` / `2025-11-25`) tool/action, live Open Bus HTTP route (verified against `OPEN_BUS_ROUTES`), `ExposureTier`, approval requirement, streaming support, and schema ID.
-- **OCap Authorization & Hash-Chained Ledger**: Every mutating execution routes through `GovernanceKernel::authorize_ocap_port` (`maint-governance`), enforcing `PrincipalContext`, `BlastRadiusBudget`, Kleene 3-valued `PolicyEffect::combine_forbid_overrides`, CAS precondition checks, `IdempotencyLedger`, linear single-use `GovernancePermit::consume_once`, and fail-closed SHA-256 `governance-decisions.jsonl` persistence backed by RFC 6962 `MerkleLog`.
+- **Operation IR SSOT**: `maint_protocol::operation_ir::OPERATION_REGISTRY` binds every logical operation (`id`) to its CLI command/subcommand, MCP (`2026-07-28`) tool/action, live Open Bus HTTP route (verified against `OPEN_BUS_ROUTES`), `ExposureTier`, approval requirement, streaming support, and schema ID.
+- **OCap Authorization & Hash-Chained Ledger**: Every mutating execution routes through `GovernanceKernel::authorize_with_runtime` / `authorize_and_consume_with_runtime` (`maint-governance`), enforcing `PrincipalContext`, `BlastRadiusBudget`, Kleene 3-valued `PolicyEffect::combine_forbid_overrides`, CAS precondition checks, `IdempotencyLedger`, linear single-use `GovernancePermit::consume_once`, policy-fingerprint fast paths (`policy_fingerprint_cow`), single-pass `audit_governance_ledger_and_merkle`, and configurable `GovernanceLedgerFlushMode` (`SyncStrict` / `HybridTiered`) over SHA-256 `governance-decisions.jsonl` backed by RFC 6962 `MerkleLog`.
 - **Causal Propagation**: Every CLI, MCP, and Open Bus request binds `ExecutionContext` / `TraceContext` (`trace_id`, `parent_op_id`), propagating `traceId` and `opId` into every `MaintErrorEnvelope` and structured log record.
-- **Canonical Error Taxonomy**: `MaintError` (`maint-core::error`) maps deterministically to exit codes, error codes, and MCP JSON-RPC codes:
+- **Canonical Error Taxonomy**: `MaintError` (`maint-core::error`) maps deterministically to semantic exit codes (`0|1|10|20|30|130`), `MaintErrorEnvelope`, and MCP JSON-RPC codes:
 
 | `MaintError` Variant | Exit Code | `errorCode` | Retryable | Trigger Condition |
 | :--- | :--- | :--- | :--- | :--- |
-| `AccessDenied` / `PrivilegeRequired` | `20` | `E_ACCESS_DENIED` / `E_PRIVILEGE_REQUIRED` | No | Missing elevation or protected prefix denial |
-| `InvalidConfig` / `ParseError` | `30` | `E_INVALID_CONFIG` / `E_INVALID_ARGS` | No | Malformed JSON, config, or CLI arguments |
-| `MethodNotExposed` | `32` | `E_METHOD_NOT_EXPOSED` | No | Disabled tool, cluster, or exposure profile |
-| `ApprovalRequired` | `33` | `E_APPROVAL_REQUIRED` | No | Mutating operation invoked without `--approve` |
-| `LockTimeout` | `40` | `E_LOCK_TIMEOUT` | Yes | Contended cross-process named mutex |
-| `Cancelled` | `50` | `E_CANCELLED` | Yes | Cooperative cancellation token triggered |
-| `VerdictFailed` | `60` | `E_VERDICT_FAILED` | No | Hard governance constraint (`CON-*`) failure |
+| `Io` / `IoPath` / `Json` / `Win32` / `Database` / `ExternalCommand` | `1` | `E_IO` / `E_JSON` / `E_WIN32` / `E_DATABASE` / `E_EXTERNAL_CMD` | No | Unhandled I/O, JSON, Win32, SQLite, or child-process failure |
+| `LockTimeout` | `1` | `E_LOCK_TIMEOUT` | Yes | Contended cross-process named mutex timeout |
+| `VerdictFailed` | `10` | `E_VERDICT_FAILED` | No | Audit constraint violation (`verdict != HEALTHY`) or contract check failure |
+| `RequiresAdmin` / `ProtectedPath` / `MethodNotExposed` / `ApprovalRequired` | `20` | `E_REQUIRES_ADMIN` / `E_PROTECTED_PATH` / `E_NOT_EXPOSED` / `E_APPROVAL_REQUIRED` | No | Missing elevation, safelist refusal, unexposed profile tool, or missing `--approve` |
+| `GovernanceDenied` (Auth / Policy Class) | `20` | `E_GOV_*` (`GovernanceErrorCode`) | No | Tier, safelist, protected target, subprocess block, revocation, or anti-downgrade refusal |
+| `InvalidConfig` / `GovernanceDenied` (Input / Budget / CAS) | `30` | `E_INVALID_CONFIG` / `E_GOV_*` | No | Malformed JSON/args, blast-radius ceiling, ETag mismatch, or expired permit |
+| `Cancelled` | `130` | `E_CANCELLED` | Yes | Cooperative `ExecutionContext` cancellation token triggered |
 
 ---
 

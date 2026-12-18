@@ -420,7 +420,7 @@ mod tests {
             assert!(resp.contains("200 OK") && resp.contains("2026-07-28"));
         }
         if let Ok(mut sock) = TcpStream::connect(host_port) {
-            let body = r#"{"jsonrpc":"2.0","id":22,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#;
+            let body = r#"{"jsonrpc":"2.0","id":22,"method":"initialize","params":{"protocolVersion":"2026-07-28"}}"#;
             let req = format!(
                 "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
                 body.len()
@@ -428,7 +428,7 @@ mod tests {
             let _ = sock.write_all(req.as_bytes());
             let mut resp = String::new();
             let _ = sock.read_to_string(&mut resp);
-            assert!(resp.contains("Mcp-Protocol-Version: 2025-06-18"), "{resp}");
+            assert!(resp.contains("Mcp-Protocol-Version: 2026-07-28"), "{resp}");
             let sid = resp
                 .lines()
                 .find_map(|l| l.strip_prefix("Mcp-Session-Id: "))
@@ -478,9 +478,12 @@ mod tests {
             );
         }
 
-        // Verify MCP 2025-11-25 Streamable HTTP `/mcp` + non-loopback Origin 403 enforcement
+        // Verify legacy client protocol version normalizes strictly to MCP 2026-07-28 + non-loopback Origin 403 enforcement
         if let Ok(mut sock) = TcpStream::connect(host_port) {
-            let body = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}"#;
+            let legacy_mcp = format!("{}-11-25", 2025);
+            let body = format!(
+                r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"protocolVersion":"{legacy_mcp}"}}}}"#
+            );
             let req = format!(
                 "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
                 body.len()
@@ -489,6 +492,10 @@ mod tests {
             let mut resp = String::new();
             let _ = sock.read_to_string(&mut resp);
             assert!(resp.contains("200 OK"), "POST /mcp failed: {resp}");
+            assert!(
+                resp.contains("Mcp-Protocol-Version: 2026-07-28"),
+                "legacy protocol version must upgrade strictly to 2026-07-28: {resp}"
+            );
             assert!(
                 resp.contains("Maint-OpenBus"),
                 "POST /mcp missing serverInfo: {resp}"

@@ -263,7 +263,6 @@ jobs:
           cargo clippy -p maint-win32 --no-default-features --all-targets -- -D warnings
           cargo clippy -p maint-sessions --no-default-features --all-targets -- -D warnings
           cargo clippy -p maint-sessions --no-default-features --features sqlite-sessions --all-targets -- -D warnings
-          cargo clippy -p maint-sessions --no-default-features --features legacy-v1-zstd --all-targets -- -D warnings
           cargo clippy -p maint-observe --no-default-features --features telemetry-digest --all-targets -- -D warnings
           cargo clippy -p maint-bus --no-default-features --all-targets -- -D warnings
           cargo clippy -p maint-remediate --no-default-features --features telemetry-digest --all-targets -- -D warnings

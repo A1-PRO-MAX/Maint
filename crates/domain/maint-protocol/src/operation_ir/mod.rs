@@ -1,5 +1,5 @@
 //! Single Source of Truth (SSOT) Operation IR, numeric [`OperationId`] opcode routing,
-//! and structured service response envelope shared across CLI, Stdio MCP, Open Bus, and Ring 0/1.
+//! and structured service response envelope shared across CLI, Stdio MCP, Open Bus, and Kernel Governance.
 
 pub mod op_id;
 pub mod registry;

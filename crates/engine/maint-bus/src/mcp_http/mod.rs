@@ -1,4 +1,4 @@
-//! MCP 2025-11-25 Streamable HTTP (`POST /mcp`) handler for the Open Telemetry Bus.
+//! MCP 2026-07-28 Streamable HTTP (`POST /mcp`) handler for the Open Telemetry Bus.
 //! Modularized into `sse_sink`, `prompts`, `tool_dispatch`, and `resources` (`<= 270` lines each).
 
 mod prompts;

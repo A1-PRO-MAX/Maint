@@ -167,3 +167,11 @@ pub fn from_json_bytes<'a, T: serde::Deserialize<'a>>(bytes: &'a [u8]) -> serde_
     })?;
     serde_json::from_str(s)
 }
+
+/// Serialize `val` as compact JSON directly into writer `w`.
+pub fn write_json_bytes<W: std::io::Write, T: serde::Serialize + ?Sized>(
+    w: W,
+    val: &T,
+) -> serde_json::Result<()> {
+    serde_json::to_writer(w, val)
+}

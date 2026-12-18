@@ -325,7 +325,6 @@ pub fn collect_workbuddy_or_dsh(
 
         let mut extracted_meta: Option<(usize, String, String)> = None;
         let ws_can = if need_extract {
-            let is_zst = fname.ends_with(".zstd") || fname.ends_with(".zst");
             let is_whole_json =
                 fname.to_ascii_lowercase().ends_with(".json") && l < 32 * 1024 * 1024;
             let (mut u_msgs, mut a_msgs, mut cmds) = (Vec::new(), Vec::new(), Vec::new());
@@ -418,7 +417,7 @@ pub fn collect_workbuddy_or_dsh(
                 }
             }
             if !is_whole_json || steps_n == 0 {
-                for_each_session_line(&sf, is_zst, |ln| {
+                for_each_session_line(&sf, |ln| {
                     let t = ln.trim();
                     if t.is_empty() {
                         return;

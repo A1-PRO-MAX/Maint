@@ -97,7 +97,7 @@ impl CompatBudgetCeiling {
 /// zero runtime/CLI/env aliases, zero deprecated/storage shims, zero undocumented suppressions,
 /// zero eager hot-path regexes, and zero crate/feature isolation breaches.
 pub const CURRENT_COMPAT_BUDGET: CompatBudgetCeiling = CompatBudgetCeiling {
-    milestone: "v1.2.0-strict-governance",
+    milestone: "v4.0.0-strict-governance",
     max_serde_aliases: 0,
     max_cli_aliases: 0,
     max_unregistered_brand_refs: 0,
@@ -136,7 +136,7 @@ pub const PROTOCOL_SUNSET_SCHEDULE: &[ProtocolSunsetSpec] = &[
             patch: 0,
         },
         pattern: "\"2024-11-05\"",
-        target_replacement: "MCP 2025-11-25 only",
+        target_replacement: "MCP 2026-07-28 only",
     },
     ProtocolSunsetSpec {
         id: "SUNSET-MCP-2025-03-26",
@@ -146,7 +146,7 @@ pub const PROTOCOL_SUNSET_SCHEDULE: &[ProtocolSunsetSpec] = &[
             patch: 0,
         },
         pattern: "\"2025-03-26\"",
-        target_replacement: "MCP 2025-11-25 only",
+        target_replacement: "MCP 2026-07-28 only",
     },
     ProtocolSunsetSpec {
         id: "SUNSET-MAGPIE-CSV-COMPAT",
@@ -157,6 +157,56 @@ pub const PROTOCOL_SUNSET_SCHEDULE: &[ProtocolSunsetSpec] = &[
         },
         pattern: "ingest_magpie_csv",
         target_replacement: "UsageCsvAdapterSpec generic CSV ledger engine",
+    },
+    ProtocolSunsetSpec {
+        id: "SUNSET-MCP-2025-06-18",
+        sunset_ver: SemVer3 {
+            major: 4,
+            minor: 0,
+            patch: 0,
+        },
+        pattern: "\"2025-06-18\"",
+        target_replacement: "MCP 2026-07-28 only",
+    },
+    ProtocolSunsetSpec {
+        id: "SUNSET-MCP-2025-11-25",
+        sunset_ver: SemVer3 {
+            major: 4,
+            minor: 0,
+            patch: 0,
+        },
+        pattern: "\"2025-11-25\"",
+        target_replacement: "MCP 2026-07-28 only",
+    },
+    ProtocolSunsetSpec {
+        id: "SUNSET-LEGACY-V1-ZSTD",
+        sunset_ver: SemVer3 {
+            major: 4,
+            minor: 0,
+            patch: 0,
+        },
+        pattern: "legacy-v1-zstd",
+        target_replacement: "MAINTPK2 / MAINTPK3 native flate2 zlib-rs streams",
+    },
+    ProtocolSunsetSpec {
+        id: "SUNSET-GOV-ZEROPTY",
+        sunset_ver: SemVer3 {
+            major: 4,
+            minor: 0,
+            patch: 0,
+        },
+        pattern: "ZeroPty",
+        target_replacement: "StrictNonInteractive / AgentSubprocessDenied",
+    },
+    ProtocolSunsetSpec {
+        id: "SUNSET-GOV-PROFILE-V1",
+        sunset_ver: SemVer3 {
+            major: 4,
+            minor: 0,
+            patch: 0,
+        },
+        pattern: "GovernanceKernelProfileV1",
+        target_replacement: "SecurityGovernanceProfileV4",
     },
 ];
 

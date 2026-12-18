@@ -183,7 +183,7 @@ fn make_op_spec(
 
 fn build_kernel() -> KernelState<TestArch, 32, 32, 8> {
     let mut desc = StaticPolicyDescV2::zeroed();
-    desc.enforce_zero_pty = 1;
+    desc.deny_agent_subprocesses = 1;
     desc.fail_closed_ledger = 1;
     desc.default_permit_ttl_secs = 60;
     desc.max_delegation_depth = 2;

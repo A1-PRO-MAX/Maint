@@ -471,10 +471,9 @@ pub fn config_doctor(main_dir: &Path, out_dir: &Path, fix: bool, approve: bool) 
     let remaining_count = issues.iter().filter(|i| !i.fixed).count();
     let auto_fixable_remaining = issues.iter().filter(|i| !i.fixed && i.auto_fixable).count();
 
-    let gov_chain = maint_governance::verify_governance_ledger_chain(out_dir);
-    let gov_merkle = maint_governance::compute_governance_merkle_head(out_dir);
+    let gov_summary = maint_governance::audit_governance_ledger_and_merkle(out_dir);
     Ok(json!({
-        "ok": remaining_count == 0 && gov_chain.ok,
+        "ok": remaining_count == 0 && gov_summary.chain.ok,
         "fixRequested": fix,
         "dryRun": !mutated,
         "persisted": mutated && fixed_count > 0,
@@ -484,10 +483,7 @@ pub fn config_doctor(main_dir: &Path, out_dir: &Path, fix: bool, approve: bool) 
         "remainingCount": remaining_count,
         "autoFixableRemaining": auto_fixable_remaining,
         "configBackupsDir": op.config_backups_dir().display().to_string(),
-        "governanceLedger": {
-            "chain": gov_chain,
-            "merkleHead": gov_merkle,
-        },
+        "governanceLedger": gov_summary,
         "issues": issues,
     }))
 }

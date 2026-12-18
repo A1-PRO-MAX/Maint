@@ -603,12 +603,6 @@ pub fn collect_codex_family(ctx: &mut CodexCollectCtx<'_>) -> (Vec<SessionIndexR
             }
             _ => None,
         };
-        let is_zst = it
-            .sf
-            .file_name()
-            .and_then(|s| s.to_str())
-            .is_some_and(|n| n.ends_with(".jsonl.zst") || n.ends_with(".jsonl.zstd"));
-
         let mut u_msgs = thi.u;
         let mut a_msgs = thi.a;
         let mut cmds = thi.c;
@@ -623,7 +617,7 @@ pub fn collect_codex_family(ctx: &mut CodexCollectCtx<'_>) -> (Vec<SessionIndexR
 
         let (tok_in, tok_out, tok_cache, reqs_eff) = if let Some(hit) = tok_cache_hit {
             if it.need_extract && raw_turns.is_empty() {
-                for_each_session_line(&it.sf, is_zst, |ln| {
+                for_each_session_line(&it.sf, |ln| {
                     let t = ln.trim();
                     if t.is_empty() {
                         return;
@@ -704,7 +698,7 @@ pub fn collect_codex_family(ctx: &mut CodexCollectCtx<'_>) -> (Vec<SessionIndexR
         } else {
             let (mut t_in, mut t_out, mut t_cache, mut reqs) = (0i64, 0i64, 0i64, 0i64);
             let want_turns = it.need_extract && raw_turns.is_empty();
-            for_each_session_line(&it.sf, is_zst, |ln| {
+            for_each_session_line(&it.sf, |ln| {
                 let t = ln.trim();
                 if t.is_empty() {
                     return;

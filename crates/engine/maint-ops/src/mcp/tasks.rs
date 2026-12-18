@@ -1,4 +1,4 @@
-//! Bounded in-memory MCP `2025-11-25` Tasks runtime (`tasks/get`, `tasks/result`, `tasks/list`, `tasks/cancel`).
+//! Bounded in-memory MCP `2026-07-28` Tasks runtime (`tasks/get`, `tasks/result`, `tasks/list`, `tasks/cancel`).
 
 use super::{DispatchErr, McpExposureContext, dispatch_tool_call, tool_resource_link};
 use maint_core::exec_ctx::{ExecutionContext, ExposurePolicy};
@@ -94,7 +94,7 @@ fn global_task_registry() -> &'static Arc<McpTaskRegistry> {
     REG.get_or_init(|| Arc::new(McpTaskRegistry::new()))
 }
 
-/// Enqueue a bounded asynchronous MCP `2025-11-25` tool task and return `CreateTaskResult`.
+/// Enqueue a bounded asynchronous MCP `2026-07-28` tool task and return `CreateTaskResult`.
 pub(super) fn spawn_mcp_tool_task(
     tool_name: &str,
     args: &Value,

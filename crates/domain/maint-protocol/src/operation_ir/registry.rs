@@ -5,7 +5,7 @@ use maint_core::ExposureTier;
 
 use super::op_id::{OperationId, fnv1a64_str};
 
-/// Compile-time SSOT descriptor binding a logical Maint operation across CLI, MCP, Open Bus, and Ring 0/1.
+/// Compile-time SSOT descriptor binding a logical Maint operation across CLI, MCP, Open Bus, and Kernel Governance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OperationDescriptor {
     pub op_code: OperationId,
@@ -69,7 +69,7 @@ macro_rules! op_desc {
     };
 }
 
-/// Unified static Operation Registry mapping top-level & subcommand operations across CLI, MCP, Open Bus, and Ring 0/1.
+/// Unified static Operation Registry mapping top-level & subcommand operations across CLI, MCP, Open Bus, and Kernel Governance.
 pub const OPERATION_REGISTRY: &[OperationDescriptor] = &[
     // --- 0x01xx Observe & 0x02xx Telemetry (T0 Read-Only) ---
     op_desc!(code: 0x0101, id: "observe.audit", cli: ("audit", None), mcp: (Some("maint_observe"), Some("audit"), None), http: Some("/v1/reports/audit-latest"), tier: (ExposureTier::T0ReadOnly, "T0_READONLY"), flags: (false, true, true, false), schema: "maint.observe.audit.v1"),
@@ -98,11 +98,11 @@ pub const OPERATION_REGISTRY: &[OperationDescriptor] = &[
     op_desc!(code: 0x0403, id: "control.peer_wake", cli: ("peer", Some("wake")), mcp: (Some("maint_control_plane"), Some("peer.wake"), None), http: None, tier: (ExposureTier::T1Reversible, "T1_USER_AUTO_SAFE"), flags: (true, false, true, false), schema: "maint.control.peer_wake.v1"),
     op_desc!(code: 0x0404, id: "control.bus_wake", cli: ("bus", Some("wake")), mcp: (Some("maint_control_plane"), Some("bus.wake"), None), http: None, tier: (ExposureTier::T1Reversible, "T1_USER_AUTO_SAFE"), flags: (true, false, true, false), schema: "maint.control.bus_wake.v1"),
     op_desc!(code: 0x0501, id: "control.scope_check", cli: ("scope", Some("check")), mcp: (Some("maint_control_plane"), Some("scope.check"), None), http: None, tier: (ExposureTier::T0ReadOnly, "T0_READONLY"), flags: (false, false, true, false), schema: "maint.control.scope_check.v1"),
-    op_desc!(code: 0x0502, id: "control.gov.presets", cli: ("gov", Some("presets")), mcp: (Some("maint_control_plane"), Some("gov.presets"), None), http: None, tier: (ExposureTier::T0ReadOnly, "T0_READONLY"), flags: (false, false, true, false), schema: "maint.control.gov.presets.v1"),
-    op_desc!(code: 0x0503, id: "control.gov.inspect", cli: ("gov", Some("inspect")), mcp: (Some("maint_control_plane"), Some("gov.inspect"), None), http: None, tier: (ExposureTier::T0ReadOnly, "T0_READONLY"), flags: (false, false, true, false), schema: "maint.control.gov.inspect.v1"),
-    op_desc!(code: 0x0504, id: "control.gov.plan_apply", cli: ("gov", Some("plan-apply")), mcp: (Some("maint_control_plane"), Some("gov.plan_apply"), None), http: None, tier: (ExposureTier::T0ReadOnly, "T0_READONLY"), flags: (false, false, true, false), schema: "maint.control.gov.plan_apply.v1"),
-    op_desc!(code: 0x0505, id: "control.gov.apply", cli: ("gov", Some("apply")), mcp: (Some("maint_control_plane"), Some("gov.apply"), None), http: None, tier: (ExposureTier::T1Reversible, "T1_USER_AUTO_SAFE"), flags: (true, false, true, false), schema: "maint.control.gov.apply.v1"),
-    op_desc!(code: 0x0506, id: "control.gov.rollback", cli: ("gov", Some("rollback")), mcp: (Some("maint_control_plane"), Some("gov.rollback"), None), http: None, tier: (ExposureTier::T1Reversible, "T1_USER_AUTO_SAFE"), flags: (true, false, true, false), schema: "maint.control.gov.rollback.v1"),
+    op_desc!(code: 0x0502, id: "control.gov.presets", cli: ("gov", Some("presets")), mcp: (Some("maint_control_plane"), Some("gov.presets"), None), http: None, tier: (ExposureTier::T0ReadOnly, "T0_READONLY"), flags: (false, false, true, false), schema: "maint.control.gov.presets.v4"),
+    op_desc!(code: 0x0503, id: "control.gov.inspect", cli: ("gov", Some("inspect")), mcp: (Some("maint_control_plane"), Some("gov.inspect"), None), http: None, tier: (ExposureTier::T0ReadOnly, "T0_READONLY"), flags: (false, false, true, false), schema: "maint.control.gov.inspect.v4"),
+    op_desc!(code: 0x0504, id: "control.gov.plan_apply", cli: ("gov", Some("plan-apply")), mcp: (Some("maint_control_plane"), Some("gov.plan_apply"), None), http: None, tier: (ExposureTier::T0ReadOnly, "T0_READONLY"), flags: (false, false, true, false), schema: "maint.control.gov.plan_apply.v4"),
+    op_desc!(code: 0x0505, id: "control.gov.apply", cli: ("gov", Some("apply")), mcp: (Some("maint_control_plane"), Some("gov.apply"), None), http: None, tier: (ExposureTier::T1Reversible, "T1_USER_AUTO_SAFE"), flags: (true, false, true, false), schema: "maint.control.gov.apply.v4"),
+    op_desc!(code: 0x0506, id: "control.gov.rollback", cli: ("gov", Some("rollback")), mcp: (Some("maint_control_plane"), Some("gov.rollback"), None), http: None, tier: (ExposureTier::T1Reversible, "T1_USER_AUTO_SAFE"), flags: (true, false, true, false), schema: "maint.control.gov.rollback.v4"),
     op_desc!(code: 0x010B, id: "observe.self_test", cli: ("self-test", None), mcp: (None, None, None), http: None, tier: (ExposureTier::T0ReadOnly, "T0_READONLY"), flags: (false, false, true, false), schema: "maint.observe.self_test.v1"),
     // --- 0x03xx Reversible Remediation ---
     op_desc!(code: 0x0301, id: "remediate.plan", cli: ("plan", None), mcp: (Some("maint_remediate"), Some("plan"), None), http: None, tier: (ExposureTier::T0ReadOnly, "T0_READONLY"), flags: (false, true, true, false), schema: "maint.remediate.plan.v1"),

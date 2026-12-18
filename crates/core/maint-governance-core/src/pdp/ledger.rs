@@ -1,11 +1,11 @@
 //! Fail-closed hash-chained decision receipts, bounded [`MemoryGovernanceLedger`],
-//! [`IdempotencyLedger`], and zero-allocation [`NumericLedgerPort`] for Ring 0/1 fast paths.
+//! [`IdempotencyLedger`], and zero-allocation [`NumericLedgerPort`] for binary TCB fast paths.
 
 use alloc::borrow::ToOwned;
-use alloc::collections::{BTreeMap, VecDeque};
+use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::fmt::Write as _;
+use maint_primitives::{format_hex_lower_32, limits, strings};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -34,33 +34,29 @@ pub struct KernelDecisionReceipt {
 
 /// Compute the deterministic, injective length-prefixed SHA-256 chain hash for a [`KernelDecisionReceipt`].
 #[must_use]
-pub fn compute_kernel_receipt_hash(r: &KernelDecisionReceipt) -> String {
+pub fn compute_kernel_receipt_hash(receipt: &KernelDecisionReceipt) -> String {
     let mut hasher = Sha256::new();
-    let update_str = |h: &mut Sha256, s: &str| {
-        let len = u32::try_from(s.len()).unwrap_or(u32::MAX);
-        h.update(len.to_le_bytes());
-        h.update(s.as_bytes());
+    let update_str = |sha256: &mut Sha256, value: &str| {
+        let len = u32::try_from(value.len()).unwrap_or(u32::MAX);
+        sha256.update(len.to_le_bytes());
+        sha256.update(value.as_bytes());
     };
-    hasher.update(b"MGVR1\0");
-    hasher.update(r.schema.to_le_bytes());
-    update_str(&mut hasher, &r.decision_id);
-    hasher.update(r.epoch_secs.to_le_bytes());
-    update_str(&mut hasher, &r.op_id);
-    update_str(&mut hasher, &r.trace_id);
-    update_str(&mut hasher, &r.principal_id);
-    update_str(&mut hasher, &r.action);
-    update_str(&mut hasher, &r.tier);
-    update_str(&mut hasher, &r.outcome);
-    update_str(&mut hasher, &r.reason);
-    update_str(&mut hasher, &r.policy_sha256);
-    hasher.update((r.target_count as u64).to_le_bytes());
-    update_str(&mut hasher, &r.prev_hash);
-    let digest = hasher.finalize();
-    let mut out = String::with_capacity(64);
-    for b in digest {
-        let _ = write!(out, "{b:02x}");
-    }
-    out
+    hasher.update(strings::DOM_TAG_GOV_RECEIPT_V4);
+    hasher.update(receipt.schema.to_le_bytes());
+    update_str(&mut hasher, &receipt.decision_id);
+    hasher.update(receipt.epoch_secs.to_le_bytes());
+    update_str(&mut hasher, &receipt.op_id);
+    update_str(&mut hasher, &receipt.trace_id);
+    update_str(&mut hasher, &receipt.principal_id);
+    update_str(&mut hasher, &receipt.action);
+    update_str(&mut hasher, &receipt.tier);
+    update_str(&mut hasher, &receipt.outcome);
+    update_str(&mut hasher, &receipt.reason);
+    update_str(&mut hasher, &receipt.policy_sha256);
+    hasher.update((receipt.target_count as u64).to_le_bytes());
+    update_str(&mut hasher, &receipt.prev_hash);
+    let digest: [u8; 32] = hasher.finalize().into();
+    format_hex_lower_32(&digest)
 }
 
 /// Pluggable fail-closed audit ledger sink (`MemoryGovernanceLedger` in kernels, file-backed in hosts).
@@ -71,7 +67,7 @@ pub trait GovernanceLedgerPort {
     ) -> Result<KernelDecisionReceipt, KernelGovernanceError>;
 }
 
-/// Fixed-width zero-allocation governance receipt emitted by the numeric Ring 0/1 PDP fast path.
+/// Fixed-width zero-allocation governance receipt emitted by the numeric PDP fast path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NumericReceiptRecord {
     pub seq: u64,
@@ -84,7 +80,7 @@ pub struct NumericReceiptRecord {
     pub policy_epoch: u64,
 }
 
-/// Zero-allocation fail-closed audit sink for binary Ring 0/1 governance decisions.
+/// Zero-allocation fail-closed audit sink for binary TCB governance decisions.
 pub trait NumericLedgerPort {
     fn append_numeric_receipt(
         &mut self,
@@ -165,7 +161,7 @@ impl<const N: usize> NumericLedgerPort for FixedRingNumericLedger<N> {
         // Pack all record fields + domain tag + monotonic counter into one exact 64-byte
         // SHA-256 block so each receipt runs a single full-strength 256-bit compression.
         let mut block = [0u8; 64];
-        block[0..8].copy_from_slice(b"MGNR1\0\0\0");
+        block[0..8].copy_from_slice(strings::DOM_TAG_GOV_NUMERIC_V4);
         block[8..16].copy_from_slice(&self.total_count.to_le_bytes());
         block[16..24].copy_from_slice(&record.seq.to_le_bytes());
         block[24..32].copy_from_slice(&record.epoch_secs.to_le_bytes());
@@ -191,8 +187,8 @@ impl<const N: usize> NumericLedgerPort for FixedRingNumericLedger<N> {
         Ok(next)
     }
 }
-/// Default bounded ring capacity for [`MemoryGovernanceLedger`] preventing Ring 0/1 OOM.
-pub const DEFAULT_MEMORY_LEDGER_CAPACITY: usize = 1024;
+/// Default bounded ring capacity for [`MemoryGovernanceLedger`] preventing OOM.
+pub const DEFAULT_MEMORY_LEDGER_CAPACITY: usize = limits::DEFAULT_MEMORY_LEDGER_CAPACITY;
 
 /// Pure-memory `#![no_std]` + `alloc` bounded hash-chained governance ledger with constant-memory
 /// incremental RFC 6962 Merkle roots (owned state; `&mut` on append, no `RefCell`).
@@ -278,7 +274,7 @@ impl MemoryGovernanceLedger {
     pub fn merkle_head(&self, ts_utc: &str) -> MerkleTreeHead {
         let root = self.merkle_acc.root();
         MerkleTreeHead {
-            schema: 1,
+            schema: limits::GOV_RECORD_SCHEMA_VERSION,
             tree_size: self.total_appended,
             root_hex: hash32_to_hex(&root),
             ts_utc: ts_utc.to_owned(),
@@ -293,7 +289,7 @@ impl GovernanceLedgerPort for MemoryGovernanceLedger {
     ) -> Result<KernelDecisionReceipt, KernelGovernanceError> {
         if self.fail_writes {
             return Err(KernelGovernanceError::LedgerWriteFailed(
-                "memory governance ledger fault injected".to_owned(),
+                strings::REASON_LEDGER_FAULT_INJECTED.to_owned(),
             ));
         }
         receipt.prev_hash = if self.head_hash.is_empty() {
@@ -313,7 +309,7 @@ impl GovernanceLedgerPort for MemoryGovernanceLedger {
         Ok(receipt)
     }
 }
-/// Receipt proving a linear [`super::KernelPermit`] was consumed once for its authorized action.
+/// Outcome receipt proving a linear permit was consumed once for its authorized action.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct KernelConsumedReceipt {
@@ -322,121 +318,4 @@ pub struct KernelConsumedReceipt {
     pub action_name: String,
     pub principal_id: String,
     pub consumed_epoch_secs: i64,
-}
-
-/// Outcome of consulting a bounded [`IdempotencyLedger`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum IdempotencyLookup {
-    Fresh,
-    Replay(KernelConsumedReceipt),
-    Conflict {
-        key: String,
-        prior_args_sha256: String,
-    },
-}
-
-/// Pure `#![no_std]` + `alloc` bounded FIFO idempotency ledger preventing duplicate AI-Agent retries.
-#[derive(Debug, Clone)]
-pub struct IdempotencyLedger {
-    max_entries: usize,
-    max_per_session: usize,
-    order: VecDeque<String>,
-    session_of_key: BTreeMap<String, String>,
-    session_counts: BTreeMap<String, usize>,
-    entries: BTreeMap<String, (String, KernelConsumedReceipt)>,
-}
-
-impl Default for IdempotencyLedger {
-    fn default() -> Self {
-        Self::with_capacity(1024)
-    }
-}
-
-impl IdempotencyLedger {
-    #[must_use]
-    pub fn with_capacity(max_entries: usize) -> Self {
-        let cap = max_entries.clamp(16, 65_536);
-        let max_per_session = (cap / 4).clamp(16, 4096);
-        Self::with_quotas(cap, max_per_session)
-    }
-
-    #[must_use]
-    pub fn with_quotas(max_entries: usize, max_per_session: usize) -> Self {
-        let cap = max_entries.clamp(16, 65_536);
-        let per_session = max_per_session.clamp(1, cap);
-        Self {
-            max_entries: cap,
-            max_per_session: per_session,
-            order: VecDeque::with_capacity(cap.min(1024)),
-            session_of_key: BTreeMap::new(),
-            session_counts: BTreeMap::new(),
-            entries: BTreeMap::new(),
-        }
-    }
-
-    #[must_use]
-    pub const fn max_per_session(&self) -> usize {
-        self.max_per_session
-    }
-
-    #[must_use]
-    pub fn lookup(&self, key: &str, args_sha256: &str) -> IdempotencyLookup {
-        match self.entries.get(key) {
-            None => IdempotencyLookup::Fresh,
-            Some((prev, receipt)) if prev == args_sha256 => {
-                IdempotencyLookup::Replay(receipt.clone())
-            }
-            Some((prev, _)) => IdempotencyLookup::Conflict {
-                key: key.to_owned(),
-                prior_args_sha256: prev.clone(),
-            },
-        }
-    }
-
-    /// Record an idempotency entry enforcing both the global FIFO bound and the
-    /// per-session quota (fail-closed QuotaExceeded; no cross-session eviction pressure).
-    pub fn record_for_session(
-        &mut self,
-        session_id: &str,
-        key: String,
-        args_sha256: String,
-        receipt: KernelConsumedReceipt,
-    ) -> Result<(), GovernanceErrorCode> {
-        if !self.entries.contains_key(&key) {
-            let used = self.session_counts.get(session_id).copied().unwrap_or(0);
-            if used >= self.max_per_session {
-                return Err(GovernanceErrorCode::QuotaExceeded);
-            }
-            while self.order.len() >= self.max_entries {
-                if let Some(evicted) = self.order.pop_front() {
-                    self.entries.remove(&evicted);
-                    if let Some(owner) = self.session_of_key.remove(&evicted)
-                        && let Some(count) = self.session_counts.get_mut(&owner)
-                    {
-                        *count = count.saturating_sub(1);
-                    }
-                }
-            }
-            self.order.push_back(key.clone());
-            self.session_of_key
-                .insert(key.clone(), session_id.to_owned());
-            *self
-                .session_counts
-                .entry(session_id.to_owned())
-                .or_insert(0) += 1;
-        }
-        self.entries.insert(key, (args_sha256, receipt));
-        Ok(())
-    }
-
-    /// Record keyed by the receipt's principal_id, enforcing the per-session quota.
-    pub fn record(
-        &mut self,
-        key: String,
-        args_sha256: String,
-        receipt: KernelConsumedReceipt,
-    ) -> Result<(), GovernanceErrorCode> {
-        let session_id = receipt.principal_id.clone();
-        self.record_for_session(&session_id, key, args_sha256, receipt)
-    }
 }

@@ -941,6 +941,53 @@ pub(crate) static ROOT_SUBCOMMANDS: &[CmdSpec] = &[
             },
         ],
     },
+    CmdSpec {
+        name: "gov",
+        about: "Inspect, validate, atomically apply, or roll back host security governance profiles",
+        args: &[],
+        subcommands: &[
+            CmdSpec {
+                name: "presets",
+                about: "List built-in verified governance presets and JSON Schema",
+                args: &[],
+                subcommands: &[],
+            },
+            CmdSpec {
+                name: "inspect",
+                about: "Inspect active compiled governance profile, epoch, and precondition ETag",
+                args: &[],
+                subcommands: &[],
+            },
+            CmdSpec {
+                name: "plan-apply",
+                about: "Dry-run validate and fingerprint-check a candidate governance preset or profile JSON",
+                args: &[
+                    ArgSpec::val("preset", "PRESET"),
+                    ArgSpec::val("profile-file", "PROFILE_FILE"),
+                    ArgSpec::val("profile-json", "PROFILE_JSON"),
+                    ArgSpec::val("precondition-etag", "ETAG"),
+                ],
+                subcommands: &[],
+            },
+            CmdSpec {
+                name: "apply",
+                about: "Atomically apply a validated governance preset or profile JSON (requires --approve)",
+                args: &[
+                    ArgSpec::val("preset", "PRESET"),
+                    ArgSpec::val("profile-file", "PROFILE_FILE"),
+                    ArgSpec::val("profile-json", "PROFILE_JSON"),
+                    ArgSpec::val("precondition-etag", "ETAG"),
+                ],
+                subcommands: &[],
+            },
+            CmdSpec {
+                name: "rollback",
+                about: "Atomically roll back to a prior Last-Known-Good governance profile generation (requires --approve)",
+                args: &[ArgSpec::val("generation", "GEN")],
+                subcommands: &[],
+            },
+        ],
+    },
 ];
 
 impl Cli {
@@ -1489,6 +1536,33 @@ fn build_cmd(root: &str, sub: Option<&str>, a: &ParsedArgs) -> Result<Cmd, CliPa
                 id: a.req_str("id")?,
             },
         }),
+        ("gov", Some("presets")) => Ok(Cmd::Gov {
+            action: GovCmd::Presets,
+        }),
+        ("gov", Some("inspect")) => Ok(Cmd::Gov {
+            action: GovCmd::Inspect,
+        }),
+        ("gov", Some("plan-apply")) => Ok(Cmd::Gov {
+            action: GovCmd::PlanApply {
+                preset: a.opt_str("preset"),
+                profile_file: a.opt_path("profile-file"),
+                profile_json: a.opt_str("profile-json"),
+                precondition_etag: a.opt_str("precondition-etag"),
+            },
+        }),
+        ("gov", Some("apply")) => Ok(Cmd::Gov {
+            action: GovCmd::Apply {
+                preset: a.opt_str("preset"),
+                profile_file: a.opt_path("profile-file"),
+                profile_json: a.opt_str("profile-json"),
+                precondition_etag: a.opt_str("precondition-etag"),
+            },
+        }),
+        ("gov", Some("rollback")) => Ok(Cmd::Gov {
+            action: GovCmd::Rollback {
+                generation: a.opt_parse("generation")?,
+            },
+        }),
         _ => Err(CliParseError::error(format!(
             "unrecognized command path '{root}' {:?}",
             sub
@@ -1728,6 +1802,30 @@ pub(crate) enum Cmd {
     },
     Companion {
         action: CompanionCmd,
+    },
+    Gov {
+        action: GovCmd,
+    },
+}
+
+#[derive(Debug)]
+pub(crate) enum GovCmd {
+    Presets,
+    Inspect,
+    PlanApply {
+        preset: Option<String>,
+        profile_file: Option<PathBuf>,
+        profile_json: Option<String>,
+        precondition_etag: Option<String>,
+    },
+    Apply {
+        preset: Option<String>,
+        profile_file: Option<PathBuf>,
+        profile_json: Option<String>,
+        precondition_etag: Option<String>,
+    },
+    Rollback {
+        generation: Option<usize>,
     },
 }
 

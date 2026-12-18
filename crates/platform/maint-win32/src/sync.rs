@@ -34,13 +34,18 @@ pub struct NamedMutex {
     _not_send_sync: std::marker::PhantomData<*const ()>,
 }
 
-fn with_sddl_security_attributes<R>(
-    sddl: &str,
-    f: impl FnOnce(Option<&SECURITY_ATTRIBUTES>) -> R,
-) -> R {
+struct CachedSd(usize);
+
+// SAFETY: `ConvertStringSecurityDescriptorToSecurityDescriptorW` allocates an immutable self-relative
+// `SECURITY_DESCRIPTOR` buffer whose contents remain valid for process lifetime when never freed.
+unsafe impl Send for CachedSd {}
+// SAFETY: Read-only access from `CreateMutexW`/`CreateEventW` is thread-safe across Windows threads.
+unsafe impl Sync for CachedSd {}
+
+fn parse_sddl_raw(sddl: &str) -> PSECURITY_DESCRIPTOR {
     let sddl_w = to_wide_null(sddl);
     let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
-    // SAFETY: valid NUL-terminated SDDL string and initialized stack pointer; `sd` freed with `LocalFree`.
+    // SAFETY: valid NUL-terminated UTF-16 SDDL string and initialized stack pointer.
     let conv_ok = unsafe {
         ConvertStringSecurityDescriptorToSecurityDescriptorW(
             sddl_w.as_ptr(),
@@ -49,7 +54,43 @@ fn with_sddl_security_attributes<R>(
             std::ptr::null_mut(),
         ) != 0
     };
-    if !conv_ok || sd.is_null() {
+    if conv_ok { sd } else { std::ptr::null_mut() }
+}
+
+fn with_sddl_security_attributes<R>(
+    sddl: &str,
+    f: impl FnOnce(Option<&SECURITY_ATTRIBUTES>) -> R,
+) -> R {
+    static DUAL_IL_SD: std::sync::OnceLock<CachedSd> = std::sync::OnceLock::new();
+    static MEM_RESCUE_SD: std::sync::OnceLock<CachedSd> = std::sync::OnceLock::new();
+
+    if sddl == crate::constants::DEFAULT_DUAL_IL_MUTEX_SDDL {
+        let cached = DUAL_IL_SD.get_or_init(|| CachedSd(parse_sddl_raw(sddl) as usize));
+        if cached.0 != 0 {
+            let sa = SECURITY_ATTRIBUTES {
+                nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+                lpSecurityDescriptor: cached.0 as PSECURITY_DESCRIPTOR,
+                bInheritHandle: 0,
+            };
+            return f(Some(&sa));
+        }
+        return f(None);
+    }
+    if sddl == crate::constants::DEFAULT_SYSTEM_MEM_RESCUE_SDDL {
+        let cached = MEM_RESCUE_SD.get_or_init(|| CachedSd(parse_sddl_raw(sddl) as usize));
+        if cached.0 != 0 {
+            let sa = SECURITY_ATTRIBUTES {
+                nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+                lpSecurityDescriptor: cached.0 as PSECURITY_DESCRIPTOR,
+                bInheritHandle: 0,
+            };
+            return f(Some(&sa));
+        }
+        return f(None);
+    }
+
+    let sd = parse_sddl_raw(sddl);
+    if sd.is_null() {
         return f(None);
     }
     let sa = SECURITY_ATTRIBUTES {
@@ -58,7 +99,7 @@ fn with_sddl_security_attributes<R>(
         bInheritHandle: 0,
     };
     let out = f(Some(&sa));
-    // SAFETY: `sd` was allocated by `ConvertStringSecurityDescriptorToSecurityDescriptorW`.
+    // SAFETY: `sd` was dynamically allocated by `ConvertStringSecurityDescriptorToSecurityDescriptorW`.
     unsafe {
         let _ = LocalFree(sd);
     }

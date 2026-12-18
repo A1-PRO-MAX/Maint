@@ -2,7 +2,7 @@
 
 > [English](agent-guide.md) · [简体中文](agent-guide.zh-CN.md) · [文档中心](README.zh-CN.md) · [根目录 `AGENTS.md`](../AGENTS.md) · [遥测与 MCP 契约](agent-telemetry-contract.zh-CN.md)
 >
-> 最后验证：2026-12-16（`v3.20.0`）
+> 最后验证：2026-12-18（`v4.0.0`）
 >
 > 帮助首次接入 **`Maint`** 的 AI Coding Agent 与 MCP 客户端快速摸清：**产品定位、二进制与 Crate 边界、安全只读探测路径，以及必须遵循的工程红线**。
 
@@ -11,7 +11,7 @@
 ## 1. Maint 为 Agent 解决了什么？
 
 - **低开销确定性宿主观测**：用纯 Rust Win32/NT 探测替代冷启动缓慢的 PowerShell/WMI 脚本，亚秒级掌握内存池、GPU 显存、Dev Drive、4-Zone 磁盘水位、孤立驱动/MSI、伴生服务与网络栈状态。
-- **OCap 持证与可回滚自动化边界**：全线 CLI 与 MCP（`2026-07-28` / `2025-11-25`）接口输出标准 JSON/JSONL 与语义退出码（`0|1|10|20|30`），默认干跑，任何写入都必须显式 `--approve`、消耗线性 `GovernancePermit`（`consume_once`）、通过 3 值 Kleene 策略校验，并受 30 分钟回滚保护隔离箱与 23 项 `DATASET_CATALOG` 预算约束。
+- **OCap 持证与可回滚自动化边界**：全线 CLI 与 MCP（`2026-07-28`）接口输出标准 JSON/JSONL 与语义退出码（`0|1|10|20|30|130`），默认干跑，任何写入都必须显式 `--approve`、消耗线性 `GovernancePermit`（`consume_once`）、通过 3 值 Kleene 策略校验，支持通过 `maint gov <presets|inspect|plan-apply|apply|rollback>` 切换声明式治理预设，并受 30 分钟回滚保护隔离箱与 23 项 `DATASET_CATALOG` 预算约束。
 
 ---
 
@@ -21,7 +21,7 @@
 
 | 二进制产物 | 适用场景 | 核心命令与边界 |
 | :--- | :--- | :--- |
-| **`maint.exe`** | 生产主 CLI、配置覆盖、可逆清理、伴生服务、网络栈与 MCP | `init`、`capabilities`、`schema`、`audit`、`config`、`digest`、`plan`、`apply`、`rollback`、`autogc`、`clean`、`dedup`、`distill`、`zones`、`daemon`、`tasks`、`companion`、`net-stacks`、`tz-probe`、`report`、`mcp-serve`、`deploy`、`verify-prod`、`docs-verify`、`releases` |
+| **`maint.exe`** | 生产主 CLI、配置与治理预设、可逆清理、伴生服务、网络栈与 MCP | `init`、`capabilities`、`schema`、`audit`、`config`、`gov`、`digest`、`plan`、`apply`、`rollback`、`autogc`、`clean`、`dedup`、`distill`、`zones`、`daemon`、`tasks`、`companion`、`net-stacks`、`tz-probe`、`report`、`mcp-serve`、`deploy`、`verify-prod`、`docs-verify`、`releases` |
 | **`maint-dev.exe`** | 独立非生产开发工具与验证 Crate（`maint-dev`、`maint-testkit`、`maint-prof`、`maint-formal-proofs`） | `compat`、`bench`、`review`、`stats`、`hotspot`、`docs-verify`、`release [--reuse-prebuilt-bins]`、`changelog`、`git`、DST 仿真与 61 项有界 Kani 证明（5 个 CI 分片） |
 | **`maintd-user.exe`** | 无窗口 Medium-IL 守护进程（`default-features = false`，不含 `md-reports`） | 常驻巡检、`RuntimeGovernor`（`EcoQoS`、原生 LFH 内存调优）、ReFS `RefsDirWatcher`、`companion_loop`、`EXT` 日志、开放遥测总线（`maint-bus`）、`--bg-exec` |
 | **`maintd-sys.exe`** | 无窗口 High-IL 守护进程（拆分自 `cli`/`state`/`rescue`/`main`） | 可选代理/DoH 守卫、已验证 `.pbprofile` SHA-256 热感知、低优 Standby 救援、`--bg-doh-nudge` |
@@ -98,4 +98,4 @@ maint-primitives <── maint-core <──┬── maint-protocol
 | Dual-IL 守护、MFT FRN、USN、WOF、VHDX 与 SIMD 实现细节？ | [`win32-kernel-internals.zh-CN.md`](win32-kernel-internals.zh-CN.md) |
 | CLI 全参数、退出码、开放总线、MCP 2.0 与 `22` 条 `CON-*` 清单？ | [`agent-telemetry-contract.zh-CN.md`](agent-telemetry-contract.zh-CN.md) |
 | `v1.2.0-strict-governance` 兼容与隔离门禁规则？ | [`compat-policy.zh-CN.md`](compat-policy.zh-CN.md) |
-| 112 项六维 Schema v3 基准门禁与 `v0.1.0 -> v3.20.0` 架构演进历程？ | [`benchmarking.zh-CN.md`](benchmarking.zh-CN.md) · [`evolution-and-architecture.zh-CN.md`](evolution-and-architecture.zh-CN.md) |
+| 112 项六维 Schema v3 基准门禁与 `v0.1.0 -> v4.0.0` 架构演进历程？ | [`benchmarking.zh-CN.md`](benchmarking.zh-CN.md) · [`evolution-and-architecture.zh-CN.md`](evolution-and-architecture.zh-CN.md) |

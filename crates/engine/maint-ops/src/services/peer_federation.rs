@@ -468,12 +468,13 @@ pub fn dispatch_peer_mcp_call(
         requires_delete_tree_guard: false,
     };
     let ledger_p = governance_decisions_path(out_dir);
-    let permit = GovernanceKernel::authorize_ocap_port(
+    let permit = GovernanceKernel::authorize_with_runtime(
         exec_ctx,
         policy.as_ref(),
         Some(&ledger_p),
         &gov_req,
         &meta,
+        &policy.governance_runtime,
     )?;
     let receipt = permit.consume_for_execution(&action_name, Some(&args_hash), None)?;
 

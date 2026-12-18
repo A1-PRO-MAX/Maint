@@ -50,8 +50,10 @@ pub fn run_cli_entrypoint() -> i32 {
             Some(CliOutputFormat::Json | CliOutputFormat::Jsonl)
         );
     let wants_stream = pre_wants_stream || cli.stream;
-    match run_cli(cli) {
+    let code = match run_cli(cli) {
         Ok(c) => c,
         Err(e) => emit_cli_error_with_stream(&e, wants_json, wants_stream),
-    }
+    };
+    let _ = maint_ops::services::flush_governance_caches();
+    code
 }

@@ -1,12 +1,12 @@
 //! Policy compilation and monotonic anti-downgrade lowering from `maint-governance-core`
-//! (`GovernanceKernelProfileV1`) to fixed-width sealed Ring 0 `StaticPolicyDescV2`.
+//! (`SecurityGovernanceProfileV4`) to fixed-width sealed Ring 0 `StaticPolicyDescV2`.
 
 use alloc::format;
 use alloc::vec::Vec;
 
 use maint_governance_core::{
-    CompiledGovernancePolicy, ExposureTier, GovernanceCompileViolation, GovernanceKernelProfileV1,
-    GovernancePolicyCompiler, PolicyChangeVerdict, PrincipalKind, check_anti_downgrade,
+    CompiledGovernancePolicy, ExposureTier, GovernanceCompileViolation, GovernancePolicyCompiler,
+    PolicyChangeVerdict, PrincipalKind, SecurityGovernanceProfileV4, check_anti_downgrade,
 };
 use os_abi::constants::{
     RING0_MAX_BUDGET_DEPTH, RING0_MAX_POLICY_BINDINGS, RING0_MAX_POLICY_CEILINGS,
@@ -68,7 +68,7 @@ fn to_provider_scheme(raw_domain: &str) -> Result<StaticUriPrefixV2, GovernanceB
 }
 
 fn lower_profile_to_desc(
-    profile: &GovernanceKernelProfileV1,
+    profile: &SecurityGovernanceProfileV4,
 ) -> Result<StaticPolicyDescV2, GovernanceBridgeError> {
     if profile.protected_uri_prefixes.len() > RING0_MAX_POLICY_PREFIXES {
         return Err(GovernanceBridgeError::CapacityExceeded(
@@ -103,7 +103,7 @@ fn lower_profile_to_desc(
     };
 
     let mut desc = StaticPolicyDescV2::zeroed();
-    desc.enforce_zero_pty = u8::from(profile.enforce_zero_pty);
+    desc.deny_agent_subprocesses = u8::from(profile.deny_agent_subprocesses);
     desc.fail_closed_ledger = u8::from(profile.fail_closed_ledger);
     desc.default_permit_ttl_secs = ttl_u32;
     desc.max_delegation_depth = profile.max_delegation_depth;
@@ -156,10 +156,10 @@ fn lower_profile_to_desc(
     Ok(desc)
 }
 
-/// Compile a Ring 1 `GovernanceKernelProfileV1` via `maint-governance-core` and lower it into
+/// Compile a Ring 1 `SecurityGovernanceProfileV4` via `maint-governance-core` and lower it into
 /// a cryptographically sealed fixed-width Ring 0 `StaticPolicyDescV2`.
 pub fn compile_profile_to_ring0(
-    profile: &GovernanceKernelProfileV1,
+    profile: &SecurityGovernanceProfileV4,
     next_epoch: u64,
 ) -> Result<(CompiledGovernancePolicy, StaticPolicyDescV2), GovernanceBridgeError> {
     let compiled = GovernancePolicyCompiler::compile(profile, next_epoch)
@@ -172,7 +172,7 @@ pub fn compile_profile_to_ring0(
 /// `StaticPolicyDescV2`, ensuring Ring 1 and Ring 0 enforce the exact same anti-downgrade order.
 pub fn verify_anti_downgrade_dual(
     active: &CompiledGovernancePolicy,
-    candidate: &GovernanceKernelProfileV1,
+    candidate: &SecurityGovernanceProfileV4,
 ) -> Result<(PolicyChangeVerdict, StaticPolicyDescV2), GovernanceBridgeError> {
     let verdict = check_anti_downgrade(active, candidate)
         .map_err(GovernanceBridgeError::CompileViolations)?;

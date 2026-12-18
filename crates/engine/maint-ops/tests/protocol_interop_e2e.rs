@@ -331,8 +331,13 @@ fn operation_ir_registry_and_error_envelopes_stay_in_cross_protocol_parity() {
             "duplicate OperationDescriptor id `{}`",
             op.id
         );
+        let expected_suffix = if op.id.starts_with("control.gov.") {
+            ".v4"
+        } else {
+            ".v1"
+        };
         assert!(
-            op.schema_id.starts_with("maint.") && op.schema_id.ends_with(".v1"),
+            op.schema_id.starts_with("maint.") && op.schema_id.ends_with(expected_suffix),
             "invalid schema_id `{}` on `{}`",
             op.schema_id,
             op.id
@@ -484,7 +489,7 @@ fn mcp_2025_11_25_tasks_completions_pagination_and_otlp_traces_work() {
             "id": 1,
             "method": "initialize",
             "params": {
-                "protocolVersion": "2025-11-25",
+                "protocolVersion": "2026-07-28",
                 "capabilities": { "tasks": {}, "elicitation": { "form": {} } }
             }
         }),
@@ -501,7 +506,7 @@ fn mcp_2025_11_25_tasks_completions_pagination_and_otlp_traces_work() {
     assert_eq!(
         init.pointer("/result/protocolVersion")
             .and_then(Value::as_str),
-        Some("2025-11-25")
+        Some("2026-07-28")
     );
     assert!(init.pointer("/result/capabilities/completions").is_some());
     assert!(
@@ -574,7 +579,7 @@ fn mcp_2025_11_25_tasks_completions_pagination_and_otlp_traces_work() {
         .and_then(Value::as_array);
     assert!(vals.is_some_and(|a| a.iter().any(|x| x.as_str() == Some("network"))));
 
-    // Verify MCP 2025-11-25 async task lifecycle (tools/call with params.task -> tasks/get -> tasks/result).
+    // Verify MCP 2026-07-28 async task lifecycle (tools/call with params.task -> tasks/get -> tasks/result).
     let created = handle_jsonrpc_value_with_ctx(
         &json!({
             "jsonrpc": "2.0",
@@ -672,4 +677,95 @@ fn mcp_2025_11_25_tasks_completions_pagination_and_otlp_traces_work() {
             .pointer("/resourceSpans/0/scopeSpans/0/spans")
             .is_some()
     );
+
+    // Verify ControlPlaneService + MCP gov.* both emit unified ServiceEnvelope<T>
+    // and perform exactly one governance-decisions audit receipt on gov.apply.
+    use maint_ops::services::{ControlPlaneService, HostOpsRuntime};
+    let mut svc_ctx = ExecutionContext::enter(
+        Some("trace-gov-env"),
+        Some("op-gov-env"),
+        None,
+        ExposurePolicy::default(),
+        None,
+    );
+    let presets_env = HostOpsRuntime
+        .gov_presets(&mut svc_ctx)
+        .unwrap_or(Value::Null);
+    assert_eq!(
+        presets_env.get("schema").and_then(Value::as_str),
+        Some("maint.control.gov.presets.v4")
+    );
+    assert_eq!(
+        presets_env.pointer("/data/ok").and_then(Value::as_bool),
+        Some(true)
+    );
+    let inspect_mcp = handle_jsonrpc_value_with_ctx(
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "tools/call",
+            "params": {
+                "name": "maint_control_plane",
+                "arguments": { "action": "gov.inspect" }
+            }
+        }),
+        &home,
+        &out_dir,
+        None,
+        None,
+        &mut ctx,
+    )
+    .unwrap_or(Value::Null);
+    assert_eq!(
+        inspect_mcp
+            .pointer("/result/structuredContent/schema")
+            .and_then(Value::as_str),
+        Some("maint.control.gov.inspect.v4")
+    );
+    let etag = inspect_mcp
+        .pointer("/result/structuredContent/data/preconditionEtag")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    assert!(etag.is_some());
+    let before_count = maint_governance::audit_governance_ledger_and_merkle(&out_dir)
+        .chain
+        .total_records;
+    let apply_mcp = handle_jsonrpc_value_with_ctx(
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "tools/call",
+            "params": {
+                "name": "maint_control_plane",
+                "arguments": {
+                    "action": "gov.apply",
+                    "govPreset": "strict_noninteractive",
+                    "preconditionEtag": etag.unwrap_or_default(),
+                    "dryRun": false,
+                    "approve": true
+                }
+            }
+        }),
+        &home,
+        &out_dir,
+        None,
+        None,
+        &mut ctx,
+    )
+    .unwrap_or(Value::Null);
+    assert_eq!(
+        apply_mcp
+            .pointer("/result/structuredContent/schema")
+            .and_then(Value::as_str),
+        Some("maint.control.gov.apply.v4")
+    );
+    assert_eq!(
+        apply_mcp
+            .pointer("/result/structuredContent/data/mutated")
+            .and_then(Value::as_bool),
+        Some(true)
+    );
+    let after_summary = maint_governance::audit_governance_ledger_and_merkle(&out_dir);
+    assert!(after_summary.chain.ok);
+    assert_eq!(after_summary.chain.total_records, before_count + 1);
 }

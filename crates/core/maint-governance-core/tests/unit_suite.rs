@@ -52,8 +52,9 @@ mod pdp_and_profile {
     }
 
     #[test]
-    fn pdp_enforces_4d_budget_zero_pty_empty_scope_clock_skew_and_cap_revocation() {
-        let profile = GovernanceKernelProfileV1::from_preset(GovernancePresetId::ZeroPtyStrict);
+    fn pdp_enforces_4d_budget_subprocess_denial_empty_scope_clock_skew_and_cap_revocation() {
+        let profile =
+            SecurityGovernanceProfileV4::from_preset(GovernancePresetId::StrictNonInteractive);
         let compiled_res = GovernancePolicyCompiler::compile(&profile, 1);
         assert!(compiled_res.is_ok(), "preset must compile");
         let Ok(compiled) = compiled_res else {
@@ -89,15 +90,15 @@ mod pdp_and_profile {
                 kind: PrincipalKind::AiAgentMcp,
                 ..Default::default()
             },
-            budget: BlastRadiusBudget::zero_pty_bounded(8, 1024, 2),
+            budget: BlastRadiusBudget::bounded(8, 1024, 2),
             requested_subprocesses: 1,
-            enforce_zero_pty: true,
+            deny_agent_subprocesses: true,
             ..Default::default()
         };
         let err_res = KernelGovernancePdp::authorize(&compiled, &mut ledger, &clock, &req, &meta);
         assert_eq!(
             err_res.err().map(|e| e.error_code()),
-            Some(GovernanceErrorCode::ZeroPtySubprocessDenied)
+            Some(GovernanceErrorCode::AgentSubprocessDenied)
         );
 
         // 2. BUG-5: max_deletes enforced in PDP.
@@ -181,7 +182,7 @@ mod pdp_and_profile {
     #[test]
     fn receipt_hash_is_injective_against_pipe_delimiter_injection() {
         let r1 = KernelDecisionReceipt {
-            schema: 1,
+            schema: maint_primitives::limits::GOV_RECORD_SCHEMA_VERSION,
             decision_id: "d".to_owned(),
             epoch_secs: 10,
             op_id: "op".to_owned(),
@@ -207,7 +208,8 @@ mod pdp_and_profile {
 
     #[test]
     fn compiler_rejects_empty_protected_and_t2_without_elicitation() {
-        let mut bad = GovernanceKernelProfileV1::from_preset(GovernancePresetId::ZeroPtyStrict);
+        let mut bad =
+            SecurityGovernanceProfileV4::from_preset(GovernancePresetId::StrictNonInteractive);
         bad.protected_uri_prefixes.clear();
         let errs_res = GovernancePolicyCompiler::compile(&bad, 2);
         assert!(errs_res.is_err(), "must reject empty safelist");
@@ -219,7 +221,7 @@ mod pdp_and_profile {
                 .any(|e| e.error_code == GovernanceErrorCode::SafelistMissing)
         );
 
-        let mut bad2 = GovernanceKernelProfileV1::from_preset(GovernancePresetId::AgentSandbox);
+        let mut bad2 = SecurityGovernanceProfileV4::from_preset(GovernancePresetId::AgentSandbox);
         bad2.principal_ceilings[0].max_tier = ExposureTier::T2Elevated;
         bad2.principal_ceilings[0].require_elicitation_for_t2 = false;
         let errs2_res = GovernancePolicyCompiler::compile(&bad2, 2);
@@ -255,8 +257,9 @@ mod hardening_regressions {
         }
     }
 
-    fn zero_pty_compiled() -> CompiledGovernancePolicy {
-        let profile = GovernanceKernelProfileV1::from_preset(GovernancePresetId::ZeroPtyStrict);
+    fn strict_noninteractive_compiled() -> CompiledGovernancePolicy {
+        let profile =
+            SecurityGovernanceProfileV4::from_preset(GovernancePresetId::StrictNonInteractive);
         expect_ok(
             GovernancePolicyCompiler::compile(&profile, 1),
             "preset compile",
@@ -292,7 +295,7 @@ mod hardening_regressions {
                 kind: PrincipalKind::AiAgentMcp,
                 ..Default::default()
             },
-            budget: BlastRadiusBudget::zero_pty_bounded(8, 1024, 2),
+            budget: BlastRadiusBudget::bounded(8, 1024, 2),
             domain_id,
             manifest_id: 42,
             ..Default::default()
@@ -300,15 +303,17 @@ mod hardening_regressions {
     }
 
     #[test]
-    fn compile_rejects_zero_pty_off_and_missing_ceilings() {
-        let mut profile = GovernanceKernelProfileV1::from_preset(GovernancePresetId::ZeroPtyStrict);
-        profile.enforce_zero_pty = false;
+    fn compile_rejects_subprocess_denial_off_and_missing_ceilings() {
+        let mut profile =
+            SecurityGovernanceProfileV4::from_preset(GovernancePresetId::StrictNonInteractive);
+        profile.deny_agent_subprocesses = false;
         let err = GovernancePolicyCompiler::compile(&profile, 2)
             .err()
             .unwrap_or_default();
-        assert!(err.iter().any(|v| v.pointer == "/enforceZeroPty"));
+        assert!(err.iter().any(|v| v.pointer == "/denyAgentSubprocesses"));
 
-        let mut empty = GovernanceKernelProfileV1::from_preset(GovernancePresetId::ZeroPtyStrict);
+        let mut empty =
+            SecurityGovernanceProfileV4::from_preset(GovernancePresetId::StrictNonInteractive);
         empty.principal_ceilings.clear();
         let err = GovernancePolicyCompiler::compile(&empty, 2)
             .err()
@@ -316,7 +321,7 @@ mod hardening_regressions {
         assert!(err.iter().any(|v| v.pointer == "/principalCeilings"));
 
         let mut no_agent =
-            GovernanceKernelProfileV1::from_preset(GovernancePresetId::ZeroPtyStrict);
+            SecurityGovernanceProfileV4::from_preset(GovernancePresetId::StrictNonInteractive);
         no_agent
             .principal_ceilings
             .retain(|r| r.kind != PrincipalKind::AiAgentMcp);
@@ -328,7 +333,7 @@ mod hardening_regressions {
 
     #[test]
     fn anti_downgrade_partial_order() {
-        let active = zero_pty_compiled();
+        let active = strict_noninteractive_compiled();
         assert_eq!(
             check_anti_downgrade(&active, &active.profile),
             Ok(PolicyChangeVerdict::Equal)
@@ -375,7 +380,7 @@ mod hardening_regressions {
             .iter_mut()
             .find(|r| r.kind == PrincipalKind::AiAgentMcp)
         {
-            rule.max_budget = BlastRadiusBudget::zero_pty_bounded(999, 1024 * 1024, 2);
+            rule.max_budget = BlastRadiusBudget::bounded(999, 1024 * 1024, 2);
         }
         let e = check_anti_downgrade(&active, &raised_budget)
             .err()
@@ -388,7 +393,7 @@ mod hardening_regressions {
 
     #[test]
     fn dry_run_mints_plan_only_permit_and_checked_consume_validates_bindings() {
-        let compiled = zero_pty_compiled();
+        let compiled = strict_noninteractive_compiled();
         let mut ledger = MemoryGovernanceLedger::with_capacity(16);
         let clock = StaticClock(1_000);
         let targets = vec!["kern.vfs://workspace/tmp.log".to_owned()];
@@ -505,7 +510,7 @@ mod hardening_regressions {
 
     #[test]
     fn attenuate_uses_hierarchical_prefix_and_propagates_epoch() {
-        let compiled = zero_pty_compiled();
+        let compiled = strict_noninteractive_compiled();
         let mut ledger = MemoryGovernanceLedger::with_capacity(16);
         let clock = StaticClock(1_000);
         let targets = vec!["kern.vfs://workspace".to_owned()];
@@ -518,7 +523,7 @@ mod hardening_regressions {
         let child = expect_ok(
             permit.attenuate(
                 &["kern.vfs://workspace/sub/a.log".to_owned()],
-                BlastRadiusBudget::zero_pty_bounded(1, 16, 1),
+                BlastRadiusBudget::bounded(1, 16, 1),
                 10,
                 "sub-agent",
                 &clock,
@@ -539,8 +544,8 @@ mod hardening_regressions {
     }
 
     #[test]
-    fn numeric_fastpath_validates_epoch_domain_manifest_and_quota() {
-        let compiled = zero_pty_compiled();
+    fn numeric_pdp_validates_epoch_domain_manifest_and_quota() {
+        let compiled = strict_noninteractive_compiled();
         let mut ledger = FixedRingNumericLedger::<8>::new();
         let clock = StaticClock(1_000);
         let uri = "kern.vfs://workspace/tmp.log";
@@ -568,14 +573,14 @@ mod hardening_regressions {
         let meta = NumericOcapMeta {
             principal_id_hash: 1,
             principal_kind: PrincipalKind::AiAgentMcp,
-            budget: BlastRadiusBudget::zero_pty_bounded(8, 1024, 2),
+            budget: BlastRadiusBudget::bounded(8, 1024, 2),
             args_sha256: args,
             precondition_etag_hash: 0,
             actual_etag_hash: 0,
             estimated_bytes: 0,
             estimated_deletes: 0,
             requested_subprocesses: 0,
-            enforce_zero_pty: true,
+            deny_agent_subprocesses: true,
             allow_empty_targets: false,
             cap_binding: None,
             permit_ttl_secs: None,
@@ -623,8 +628,40 @@ mod hardening_regressions {
             Err(GovernanceErrorCode::QuotaExceeded)
         );
         assert!(
-            idem.record_for_session("s2", "k3".to_owned(), "h".to_owned(), receipt)
+            idem.record_for_session("s2", "k3".to_owned(), "h".to_owned(), receipt.clone())
                 .is_ok()
         );
+
+        // Eviction releases old session slots without orphan quota retention, and
+        // compiler accepts TTL up to MAX_KERNEL_PERMIT_TTL_SEC (3600) while rejecting 3601.
+        let mut small_idem = IdempotencyLedger::with_quotas(16, 1);
+        for i in 0..16 {
+            assert!(
+                small_idem
+                    .record_for_session(
+                        &format!("sess-{i}"),
+                        format!("k-{i}"),
+                        "ha".to_owned(),
+                        receipt.clone(),
+                    )
+                    .is_ok()
+            );
+        }
+        assert_eq!(small_idem.len(), 16);
+        assert!(
+            small_idem
+                .record_for_session("sess-0", "k-16".to_owned(), "ha".to_owned(), receipt)
+                .is_ok()
+        );
+        assert_eq!(small_idem.len(), 16);
+
+        let mut max_ttl_profile =
+            SecurityGovernanceProfileV4::from_preset(GovernancePresetId::AgentSandbox);
+        max_ttl_profile.default_permit_ttl_secs =
+            maint_primitives::limits::MAX_KERNEL_PERMIT_TTL_SEC;
+        assert!(GovernancePolicyCompiler::compile(&max_ttl_profile, 1).is_ok());
+        max_ttl_profile.default_permit_ttl_secs =
+            maint_primitives::limits::MAX_KERNEL_PERMIT_TTL_SEC + 1;
+        assert!(GovernancePolicyCompiler::compile(&max_ttl_profile, 1).is_err());
     }
 }

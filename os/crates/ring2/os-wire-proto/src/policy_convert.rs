@@ -190,7 +190,7 @@ pub fn static_policy_from_json(value: &JsonValue) -> Result<StaticPolicyDescV2, 
         "defaultPermitTtlSecs",
         "maxDelegationDepth",
         "maxBudgetDepth",
-        "enforceZeroPty",
+        "denyAgentSubprocesses",
         "failClosedLedger",
         "protectedUriPrefixes",
         "allowedMutationUriPrefixes",
@@ -230,11 +230,11 @@ pub fn static_policy_from_json(value: &JsonValue) -> Result<StaticPolicyDescV2, 
         .and_then(|v| u8::try_from(v).ok())
         .filter(|v| *v <= RING0_MAX_BUDGET_DEPTH)
         .ok_or(ProtoError::JsonOutOfRange("maxBudgetDepth"))?;
-    let enforce_zero_pty = parse_bool_flag(
+    let deny_agent_subprocesses = parse_bool_flag(
         value
-            .get("enforceZeroPty")
-            .ok_or(ProtoError::JsonMissingField("enforceZeroPty"))?,
-        "enforceZeroPty",
+            .get("denyAgentSubprocesses")
+            .ok_or(ProtoError::JsonMissingField("denyAgentSubprocesses"))?,
+        "denyAgentSubprocesses",
     )?;
     let fail_closed_ledger = parse_bool_flag(
         value
@@ -242,7 +242,7 @@ pub fn static_policy_from_json(value: &JsonValue) -> Result<StaticPolicyDescV2, 
             .ok_or(ProtoError::JsonMissingField("failClosedLedger"))?,
         "failClosedLedger",
     )?;
-    if enforce_zero_pty != 1 {
+    if deny_agent_subprocesses != 1 {
         return Err(ProtoError::PolicyReject(KernelErrorCode::InvalidPolicy));
     }
     if fail_closed_ledger != 1 {
@@ -283,7 +283,7 @@ pub fn static_policy_from_json(value: &JsonValue) -> Result<StaticPolicyDescV2, 
     desc.default_permit_ttl_secs = default_permit_ttl_secs;
     desc.max_delegation_depth = max_delegation_depth;
     desc.max_budget_depth = max_budget_depth;
-    desc.enforce_zero_pty = enforce_zero_pty;
+    desc.deny_agent_subprocesses = deny_agent_subprocesses;
     desc.fail_closed_ledger = fail_closed_ledger;
     desc.profile_id[..profile_id.len()].copy_from_slice(profile_id.as_bytes());
     desc.profile_id_len = profile_id.len() as u16;
@@ -406,8 +406,8 @@ pub fn static_policy_to_json(desc: &StaticPolicyDescV2) -> Result<JsonValue, Pro
             JsonValue::u64(u64::from(desc.max_budget_depth))
         ),
         (
-            "enforceZeroPty",
-            JsonValue::Bool(desc.enforce_zero_pty != 0)
+            "denyAgentSubprocesses",
+            JsonValue::Bool(desc.deny_agent_subprocesses != 0)
         ),
         (
             "failClosedLedger",

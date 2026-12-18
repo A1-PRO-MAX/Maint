@@ -17,9 +17,9 @@ fn expect_ok<T, E: core::fmt::Debug>(result: Result<T, E>, what: &str) -> T {
     }
 }
 
-fn policy_json(enforce_zero_pty: bool, allow_subprocesses: bool) -> String {
+fn policy_json(deny_agent_subprocesses: bool, allow_subprocesses: bool) -> String {
     format!(
-        r#"{{"schemaVersion":2,"profileId":"ring0-prod","defaultPermitTtlSecs":30,"maxDelegationDepth":2,"maxBudgetDepth":2,"enforceZeroPty":{enforce_zero_pty},"failClosedLedger":true,"protectedUriPrefixes":["kern.vfs://system","kern.gov://"],"allowedMutationUriPrefixes":["kern.vfs://workspace"],"ceilings":[{{"kind":"ai_agent_mcp","maxTier":2,"requireElicitationForT2":true,"allowSubprocesses":{allow_subprocesses},"maxTargets":8,"maxBytes":4096,"maxDeletes":4,"maxSubprocesses":0}}],"namespaceBindings":[{{"mountPrefix":"kern.vfs://workspace","providerScheme":"kern.vfs://","targetRoot":"kern.vfs://workspace","readOnly":false}}]}}"#
+        r#"{{"schemaVersion":2,"profileId":"ring0-prod","defaultPermitTtlSecs":30,"maxDelegationDepth":2,"maxBudgetDepth":2,"denyAgentSubprocesses":{deny_agent_subprocesses},"failClosedLedger":true,"protectedUriPrefixes":["kern.vfs://system","kern.gov://"],"allowedMutationUriPrefixes":["kern.vfs://workspace"],"ceilings":[{{"kind":"ai_agent_mcp","maxTier":2,"requireElicitationForT2":true,"allowSubprocesses":{allow_subprocesses},"maxTargets":8,"maxBytes":4096,"maxDeletes":4,"maxSubprocesses":0}}],"namespaceBindings":[{{"mountPrefix":"kern.vfs://workspace","providerScheme":"kern.vfs://","targetRoot":"kern.vfs://workspace","readOnly":false}}]}}"#
     )
 }
 
@@ -322,7 +322,7 @@ fn policy_json_strict_conversion_rejects_unsafe_configs() {
         "policy json parse",
     );
     let desc = expect_ok(static_policy_from_json(&good), "policy convert");
-    assert_eq!(desc.enforce_zero_pty, 1);
+    assert_eq!(desc.deny_agent_subprocesses, 1);
     assert_eq!(desc.ceilings[0].kind, RING0_PRINCIPAL_AI_AGENT);
     let roundtrip = expect_ok(static_policy_to_json(&desc), "policy to json");
     let reparsed = expect_ok(static_policy_from_json(&roundtrip), "policy reparsed");

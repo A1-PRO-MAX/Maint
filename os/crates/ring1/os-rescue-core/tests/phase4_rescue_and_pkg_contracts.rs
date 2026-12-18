@@ -111,7 +111,21 @@ fn offline_rescue_auth_and_all_seven_closed_opcodes() {
         frozen: false,
         owner_epoch: 0,
     };
-    let nonce = [0x99u8; 32];
+    let mut nonce = [0u8; 32];
+    for (idx, b) in nonce.iter_mut().enumerate() {
+        *b = 0x99u8.wrapping_add(idx as u8);
+    }
+
+    // 1b. Weak uniform/zero nonces are rejected with EntropyUnavailable.
+    let mut weak_auth = os_rescue_core::auth::OfflineRescueAuth::new(secret);
+    assert_eq!(
+        weak_auth.issue_challenge([0u8; 32]),
+        Err(KernelErrorCode::EntropyUnavailable)
+    );
+    assert_eq!(
+        weak_auth.issue_challenge([0x99u8; 32]),
+        Err(KernelErrorCode::EntropyUnavailable)
+    );
 
     // 1. Read-only InspectHealth works unauthenticated; mutating StopService fails closed.
     session

@@ -3,20 +3,22 @@
 
 pub mod errors;
 pub mod evaluate;
+pub mod idempotency;
 pub mod ledger;
-pub mod numeric_fastpath;
+pub mod numeric_pdp;
 pub mod permit;
 pub mod types;
 
 pub use errors::{GovernanceErrorCode, KernelGovernanceError, KernelPolicyDenial};
 pub use evaluate::{KernelGovernancePdp, KernelRequest, OcapRequestMeta};
+pub use idempotency::{IdempotencyLedger, IdempotencyLookup};
 pub use ledger::{
     DEFAULT_MEMORY_LEDGER_CAPACITY, FixedRingNumericLedger, GovernanceLedgerPort,
-    IdempotencyLedger, IdempotencyLookup, KernelConsumedReceipt, KernelDecisionReceipt,
-    MemoryGovernanceLedger, NumericLedgerPort, NumericReceiptRecord, compute_kernel_receipt_hash,
+    KernelConsumedReceipt, KernelDecisionReceipt, MemoryGovernanceLedger, NumericLedgerPort,
+    NumericReceiptRecord, compute_kernel_receipt_hash,
 };
-pub use numeric_fastpath::{NumericKernelPermit, NumericKernelRequest, NumericOcapMeta};
-pub use permit::KernelPermit;
+pub use numeric_pdp::{NumericKernelPermit, NumericKernelRequest, NumericOcapMeta};
+pub use permit::{KernelPermit, KernelPermitParts};
 pub use types::{
     ApprovalFlags, BlastRadiusBudget, CapBinding, CapRevocationCheckPort,
     DEFAULT_KERNEL_PERMIT_TTL_SEC, ExposureTier, GENESIS_HASH, KernelPolicyPort,

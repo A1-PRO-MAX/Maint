@@ -26,7 +26,7 @@ members = [
 exclude = ["fuzz", "os"]
 
 [workspace.package]
-version = "3.20.0"
+version = "4.0.0"
 edition = "2024"
 rust-version = "1.89"
 authors = ["guiling"]
@@ -120,7 +120,6 @@ thiserror = "2.0"
 windows = "0.62"
 windows-sys = "0.61"
 winreg = "0.56"
-ruzstd = { version = "0.9", default-features = false, features = ["std"] }
 
 [profile.dev.package.libsqlite3-sys]
 opt-level = 2
@@ -131,8 +130,6 @@ opt-level = 2
 [profile.dev.package.regex-lite]
 opt-level = 2
 [profile.dev.package.blake3]
-opt-level = 2
-[profile.dev.package.ruzstd]
 opt-level = 2
 [profile.dev.package.aho-corasick]
 opt-level = 2

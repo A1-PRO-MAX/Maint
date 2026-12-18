@@ -8,24 +8,28 @@ default:
 fmt:
     cargo fmt --all -- --check
 
+# Run fast workspace + os/ daily Clippy loop
+clippy-fast:
+    cargo clippy --workspace --locked --all-targets -- -D warnings
+    cargo clippy --manifest-path os/Cargo.toml --workspace --locked --all-targets -- -D warnings
+
 # Run full multi-profile zero-panic & documented-unsafe Clippy gate
 clippy:
-    cargo clippy --workspace --all-targets -- -D warnings
-    cargo clippy -p maint-primitives --no-default-features --all-targets -- -D warnings
-    cargo clippy -p maint-data-core --no-default-features --all-targets -- -D warnings
-    cargo clippy -p maint-core --no-default-features --all-targets -- -D warnings
-    cargo clippy -p maint-win32 --no-default-features --all-targets -- -D warnings
-    cargo clippy -p maint-sessions --no-default-features --all-targets -- -D warnings
-    cargo clippy -p maint-sessions --no-default-features --features sqlite-sessions --all-targets -- -D warnings
-    cargo clippy -p maint-sessions --no-default-features --features legacy-v1-zstd --all-targets -- -D warnings
-    cargo clippy -p maint-observe --no-default-features --features telemetry-digest --all-targets -- -D warnings
-    cargo clippy -p maint-bus --no-default-features --all-targets -- -D warnings
-    cargo clippy -p maint-remediate --no-default-features --features telemetry-digest --all-targets -- -D warnings
-    cargo clippy -p maint-cli --features mimalloc-alloc --all-targets -- -D warnings
-    cargo clippy -p maint-prof --all-targets -- -D warnings
-    cargo clippy -p maint-dev --features mimalloc-alloc --all-targets -- -D warnings
-    cargo clippy -p maintd-user --features mimalloc-alloc --all-targets -- -D warnings
-    cargo clippy -p maintd-sys --features mimalloc-alloc --all-targets -- -D warnings
+    cargo clippy --workspace --locked --all-targets -- -D warnings
+    cargo clippy --locked -p maint-primitives --no-default-features --all-targets -- -D warnings
+    cargo clippy --locked -p maint-data-core --no-default-features --all-targets -- -D warnings
+    cargo clippy --locked -p maint-core --no-default-features --all-targets -- -D warnings
+    cargo clippy --locked -p maint-win32 --no-default-features --all-targets -- -D warnings
+    cargo clippy --locked -p maint-sessions --no-default-features --all-targets -- -D warnings
+    cargo clippy --locked -p maint-sessions --no-default-features --features sqlite-sessions --all-targets -- -D warnings
+    cargo clippy --locked -p maint-observe --no-default-features --features telemetry-digest --all-targets -- -D warnings
+    cargo clippy --locked -p maint-bus --no-default-features --all-targets -- -D warnings
+    cargo clippy --locked -p maint-remediate --no-default-features --features telemetry-digest --all-targets -- -D warnings
+    cargo clippy --locked -p maint-cli --features mimalloc-alloc --all-targets -- -D warnings
+    cargo clippy --locked -p maint-prof --all-targets -- -D warnings
+    cargo clippy --locked -p maint-dev --features mimalloc-alloc --all-targets -- -D warnings
+    cargo clippy --locked -p maintd-user --features mimalloc-alloc --all-targets -- -D warnings
+    cargo clippy --locked -p maintd-sys --features mimalloc-alloc --all-targets -- -D warnings
 
 # Enforce strict intra-doc link cleanliness across all crates
 doc:
@@ -143,8 +147,11 @@ workflow-audit:
 mutants-check base="origin/main":
     cargo mutants --config .config/mutants.toml --in-diff (git diff {{base}} -- . ':!*.md') --baseline skip
 
-# Run Miri UB verification on OS-agnostic pure-Rust property suites (requires nightly + miri)
+# Run Miri UB verification on OS-agnostic pure-Rust property suites (requires nightly + miri; unsets RUSTC_WRAPPER for custom rustc driver)
 miri-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export RUSTC_WRAPPER=""
     cargo +nightly miri test -p maint-primitives --test primitives_unit -- --nocapture
     cargo +nightly miri test -p maint-data-core --test data_core_unit -- --nocapture
     cargo +nightly miri test -p maint-testkit --test dst_harness_tests -- --nocapture
@@ -153,8 +160,11 @@ miri-check:
     cargo +nightly miri test -p maint-formal-proofs --test formal_properties_dst dst_lkg_ring_and_atomic_json_200_seeds -- --nocapture
     cargo +nightly miri test -p maint-formal-proofs --test formal_properties_dst prop_governance_never_mints_permit_when_dry_run_or_unapproved -- --nocapture
 
-# Run Kani bounded model checking formal proofs on OS-agnostic kernels (requires kani-verifier on Linux/WSL)
+# Run Kani bounded model checking formal proofs on OS-agnostic kernels (requires kani-verifier on Linux/WSL; unsets RUSTC_WRAPPER for custom rustc driver)
 kani-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export RUSTC_WRAPPER=""
     cargo kani -p maint-formal-proofs
 
 # Run independent Dual-Subject Native OS workspace checks & gates (`os/`)
@@ -168,9 +178,13 @@ os-check:
     cargo test --manifest-path os/Cargo.toml --workspace --exclude os-kernel --exclude os-boot-uefi
 
 os-bench base="HEAD":
-    cargo rustc --manifest-path os/Cargo.toml --release --target x86_64-unknown-none -p os-kernel --bin os-kernel -- -C link-arg=-Ttargets/x86_64-kernel.ld -C code-model=kernel -C relocation-model=static
+    cargo rustc --manifest-path os/Cargo.toml --release --target x86_64-unknown-none -p os-kernel --bin os-kernel -- -C code-model=kernel -C relocation-model=static
     cargo build --manifest-path os/Cargo.toml --release -p os-boot-uefi --bin os-boot-uefi --target x86_64-unknown-uefi
     cargo run --manifest-path os/Cargo.toml --release -p os-bench -- check --baseline benches/baseline.json --base {{base}} --require-binaries
+
+# Fast iterative os-bench run using ThinLTO release-dev profile (skips bare-metal binary size check)
+os-bench-fast base="HEAD":
+    cargo run --manifest-path os/Cargo.toml --profile release-dev -p os-bench -- check --baseline benches/baseline.json --base {{base}}
 
 # Build and headless-boot the x86_64 UEFI stage-0 QEMU smoke binary (requires qemu-system-x86_64 + OVMF on Linux/WSL)
 qemu-smoke ovmf="/usr/share/OVMF/OVMF_CODE_4M.fd":

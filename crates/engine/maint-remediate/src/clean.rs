@@ -1189,7 +1189,8 @@ pub fn run_clean(opts: CleanOpts<'_>) -> Result<CleanReport> {
 
     let dry_run = !opts.approve;
     if !dry_run {
-        let _receipt = maint_governance::GovernanceKernel::authorize_standalone_and_consume(
+        let _receipt = crate::authorize_remediate_and_consume(
+            None,
             &policy,
             Some(&out_dir),
             &maint_governance::GovernanceRequest {

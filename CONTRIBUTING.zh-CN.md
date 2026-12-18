@@ -2,7 +2,7 @@
 
 > [English](CONTRIBUTING.md) · [简体中文](CONTRIBUTING.zh-CN.md) · [AI Agent 总纲](AGENTS.md) · [文档中心](docs/README.zh-CN.md) · [安全策略](SECURITY.zh-CN.md)
 >
-> 最后验证：2026-12-16（`v3.20.0`）
+> 最后验证：2026-12-18（`v4.0.0`）
 
 感谢关注并参与 **`Maint`**。由于本项目作为 Windows 双完整性级别系统维护内核、存储调优器与 Agent 遥测后端运行，所有改动均须遵循以下工程红线与零退化门禁。
 
@@ -17,7 +17,7 @@
 3. **中立默认核心与边缘覆盖隔离**：
    严禁将个人目录、本机特定盘符、第三方站点进程或强制网络劫持写入核心源码默认值（`Policy::default()` / `policy.json`）。本机差异应通过 `maint init --discover`、`*.local.json`、`ports.json`、`network-stacks.local.json` 或 `NetworkPreset` 注入。
 4. **核心解耦、Win32 FFI 与显式 Crate 边界**：
-   保持核心配置、数据、治理、协议与总线层与 Windows FFI（`crates/platform/maint-win32`）物理隔离；所有 `windows` / `windows-sys` / `winreg` 与 `CREATE_NO_WINDOW` 原语集中在 `crates/platform/maint-win32`；禁止在热路径拉起交互式 `powershell.exe`、`cmd.exe` 或脚本解释器跳板（`no-spawn-in-zero-pty.yml`）；需要会话能力的上游 Crate 须显式依赖 `maint-sessions`。
+   保持核心配置、数据、治理、协议与总线层与 Windows FFI（`crates/platform/maint-win32`）物理隔离；所有 `windows` / `windows-sys` / `winreg` 与 `CREATE_NO_WINDOW` 原语集中在 `crates/platform/maint-win32`；禁止在热路径拉起交互式 `powershell.exe`、`cmd.exe` 或脚本解释器跳板（`no-spawn-in-non-interactive.yml`）；需要会话能力的上游 Crate 须显式依赖 `maint-sessions`。
 5. **100% 生产源码纯洁度、隔离验证域与分包构建规范**：
    - 生产 `maint.exe`、`maintd-user.exe` 与 `maintd-sys.exe` 绝不携带开发工具路由、测试或剖析插桩（`ProdSourcePurity`：生产 `src/` 零 `#[cfg(test)]`/`#[cfg(kani)]` 与非生产特性，`DebugDirectory == 0` 且零 `.pdb`）；`release`、`bench`、`compat`、`changelog`、`review`、`stats`、`hotspot`、`docs-verify` 与 `git` 独占于 **`crates/dev/maint-dev`**（**`maint-dev.exe`**），DST 仿真替身、剖析入口与 **61** 项有界 Kani 证明（5 分片并行 CI、100% 显式 `#[kani::unwind]` 上界）独立存放于 **`crates/dev/maint-testkit`**、**`crates/dev/maint-prof`**、**`crates/dev/maint-formal-proofs`** 及外部 `crates/*/*/tests/`。
    - 务必按包分别构建 `maint`、`maintd-user` 与 `maintd-sys`，防止特性合并把 `dedup`/`sqlite-sessions` 带入 `maintd-user.exe`。

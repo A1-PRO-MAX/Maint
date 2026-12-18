@@ -17,17 +17,10 @@ use std::fs::{self, File};
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
-const PACK_MAGIC_V1_ZSTD: &[u8; 8] = b"MAINTPK1";
 const PACK_MAGIC: &[u8; 8] = b"MAINTPK2";
 const PACK_MAGIC_V3_STREAM: &[u8; 8] = b"MAINTPK3";
 const PACK_FOOTER_MAGIC_V3: &[u8; 4] = b"MPK3";
 const PACK_FOOTER_LEN_V3: usize = 20;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PackCodec {
-    ZstdV1,
-    ZlibV2,
-}
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -534,58 +527,19 @@ pub fn seal_files_to_v3_pack_streaming(
     Ok((manifest, total_packed_bytes))
 }
 
-fn decompress_pack_payload(
-    codec: PackCodec,
-    compressed: &[u8],
-    dict: Option<&[u8]>,
-) -> Result<Vec<u8>> {
+fn decompress_pack_payload(compressed: &[u8]) -> Result<Vec<u8>> {
     let mut out = Vec::new();
-    match codec {
-        PackCodec::ZlibV2 => {
-            let mut dec = ZlibDecoder::new(compressed);
-            dec.read_to_end(&mut out).map_err(MaintError::Io)?;
-        }
-        PackCodec::ZstdV1 => {
-            if dict.is_some() {
-                return Err(MaintError::InvalidConfig(
-                    "legacy MAINTPK1 dictionary-trained zstd archive cannot be decoded without zstd-sys; re-seal archive with MAINTPK2".to_owned(),
-                ));
-            }
-            #[cfg(feature = "legacy-v1-zstd")]
-            {
-                let mut dec = ruzstd::decoding::StreamingDecoder::new(compressed).map_err(|e| {
-                    MaintError::InvalidConfig(format!("failed to init ruzstd decoder: {e}"))
-                })?;
-                dec.read_to_end(&mut out).map_err(MaintError::Io)?;
-            }
-            #[cfg(not(feature = "legacy-v1-zstd"))]
-            {
-                let _ = compressed;
-                return Err(MaintError::InvalidConfig(
-                    "legacy MAINTPK1 zstd decode requires rebuilding with feature `maint-sessions/legacy-v1-zstd`"
-                        .to_owned(),
-                ));
-            }
-        }
-    }
+    let mut dec = ZlibDecoder::new(compressed);
+    dec.read_to_end(&mut out).map_err(MaintError::Io)?;
     Ok(out)
 }
 
-fn decode_pack_bytes(blob: &[u8]) -> Result<(ColdPackManifest, PackCodec, &[u8])> {
-    if blob.len() < PACK_MAGIC.len() + 4 {
+fn decode_pack_bytes(blob: &[u8]) -> Result<(ColdPackManifest, &[u8])> {
+    if blob.len() < PACK_MAGIC.len() + 4 || &blob[..PACK_MAGIC.len()] != PACK_MAGIC {
         return Err(MaintError::InvalidConfig(
-            "invalid .maintpack header magic".to_owned(),
+            "invalid .maintpack header magic (expected MAINTPK2)".to_owned(),
         ));
     }
-    let codec = if &blob[..PACK_MAGIC.len()] == PACK_MAGIC {
-        PackCodec::ZlibV2
-    } else if &blob[..PACK_MAGIC_V1_ZSTD.len()] == PACK_MAGIC_V1_ZSTD {
-        PackCodec::ZstdV1
-    } else {
-        return Err(MaintError::InvalidConfig(
-            "invalid .maintpack header magic".to_owned(),
-        ));
-    };
     let len_bytes: [u8; 4] = blob[PACK_MAGIC.len()..PACK_MAGIC.len() + 4]
         .try_into()
         .map_err(|_| MaintError::InvalidConfig("truncated .maintpack header".to_owned()))?;
@@ -596,7 +550,7 @@ fn decode_pack_bytes(blob: &[u8]) -> Result<(ColdPackManifest, PackCodec, &[u8])
         .filter(|&end| end <= blob.len())
         .ok_or_else(|| MaintError::InvalidConfig("corrupted .maintpack manifest len".to_owned()))?;
     let manifest: ColdPackManifest = maint_core::from_json_bytes(&blob[man_start..man_end])?;
-    Ok((manifest, codec, &blob[man_end..]))
+    Ok((manifest, &blob[man_end..]))
 }
 
 /// Seal `sources` for `(agent, session_id)` into a FastCDC-deduplicated + Zstd-dictionary `.maintpack` archive,
@@ -913,30 +867,8 @@ where
             path: pack_path.clone(),
             source,
         })?;
-        let (manifest, codec, comp) = decode_pack_bytes(&blob)?;
-        let dict_opt = if manifest.dict_sha256_hex.is_empty() {
-            None
-        } else {
-            let dp = OutPaths::new(out_dir).session_zstd_dict();
-            let ver_dp = dp.parent().map(|parent| {
-                parent.join("dicts").join(format!(
-                    "{}.zdict",
-                    &manifest.dict_sha256_hex[..16.min(manifest.dict_sha256_hex.len())]
-                ))
-            });
-            let chosen = ver_dp.filter(|vp| vp.is_file()).unwrap_or(dp);
-            let bytes = fs::read(&chosen).map_err(|source| MaintError::IoPath {
-                path: chosen,
-                source,
-            })?;
-            if sha256_hex_bytes(&bytes) != manifest.dict_sha256_hex {
-                return Err(MaintError::InvalidConfig(
-                    "Zstd dictionary SHA-256 mismatch during cold archive restore".to_owned(),
-                ));
-            }
-            Some(bytes)
-        };
-        let unique_buf = decompress_pack_payload(codec, comp, dict_opt.as_deref())?;
+        let (manifest, comp) = decode_pack_bytes(&blob)?;
+        let unique_buf = decompress_pack_payload(comp)?;
         let offsets = reconstruct_chunk_offsets(&manifest, &unique_buf)?;
 
         let mut restored_paths = Vec::with_capacity(manifest.files.len());

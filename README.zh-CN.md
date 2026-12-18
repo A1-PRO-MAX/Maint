@@ -2,258 +2,207 @@
 
 # Maint
 
-### 一套纯 Rust 系统内核，管住你的 Windows 开发机与 AI 工作流。
+### 让你的 Windows 开发机与本地 AI 工作环境长期干净、稳定、可控。
 
-**可回滚清理、无窗口双权限守护、第三方伴生托管与声明式网络栈。**<br>
-用单个零 Panic 二进制家族替代散落的 PowerShell 脚本、黑箱清理器和硬编码代理补丁。<br>
-默认只读干跑，操作留底可还原，原生适配任意 MCP 2.0 编程助手。
+**先预览后清理、无打扰后台看护、安全托管本地服务、按需生效的网络分流。**<br>
+告别脆弱的清理脚本、突然弹出的控制台窗口，以及让 AI 靠猜日志凑合干活的维护方式。<br>
+默认纯只读检查，操作留底可撤回，原生适配主流 MCP 编程助手。
 
 [![CI](https://github.com/guilingzhouyi-creator/Maint/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/guilingzhouyi-creator/Maint/actions/workflows/ci.yml) [![CodeQL](https://github.com/guilingzhouyi-creator/Maint/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/guilingzhouyi-creator/Maint/actions/workflows/codeql.yml) [![Security](https://github.com/guilingzhouyi-creator/Maint/actions/workflows/security-audit.yml/badge.svg?branch=main)](https://github.com/guilingzhouyi-creator/Maint/actions/workflows/security-audit.yml) [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/guilingzhouyi-creator/Maint/badge)](https://scorecard.dev/viewer/?uri=github.com/guilingzhouyi-creator/Maint) [![Release](https://img.shields.io/github/v/release/guilingzhouyi-creator/Maint?style=flat-square&color=111111)](https://github.com/guilingzhouyi-creator/Maint/releases) ![License](https://img.shields.io/badge/license-MIT-111111?style=flat-square)<br>
-![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078D6?style=flat-square) ![Rust](https://img.shields.io/badge/Pure%20Rust-1.89%2B-DEA584?style=flat-square) ![Safety](https://img.shields.io/badge/clippy-zero--panic-2EA043?style=flat-square) ![Protocol](https://img.shields.io/badge/MCP%202.0-Open%20Bus-6E40C9?style=flat-square)
+![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078D6?style=flat-square) ![Rust](https://img.shields.io/badge/Pure%20Rust-1.89%2B-DEA584?style=flat-square) ![Safety](https://img.shields.io/badge/Safety-Zero%20Panic-2EA043?style=flat-square) ![Protocol](https://img.shields.io/badge/MCP%202.0-Agent%20Ready-6E40C9?style=flat-square)
 
 **[文档中心](docs/README.zh-CN.md)** &nbsp;·&nbsp; **[快速开始](#快速开始)** &nbsp;·&nbsp; **[更新日志](CHANGELOG.zh-CN.md)** &nbsp;·&nbsp; **[Agent 导读](docs/agent-guide.zh-CN.md)** &nbsp;·&nbsp; **[安全策略](SECURITY.zh-CN.md)** &nbsp;·&nbsp; [English](README.md) · **简体中文**
 
-<sub>最后验证：2026-12-16（`v3.20.0`）· 最新发布：[`v3.20.0`](https://github.com/guilingzhouyi-creator/Maint/releases/tag/v3.20.0) · [下载 `maint-v3.20.0-win64.zip`](https://github.com/guilingzhouyi-creator/Maint/releases/download/v3.20.0/maint-v3.20.0-win64.zip) · [SHA256 校验](https://github.com/guilingzhouyi-creator/Maint/releases/download/v3.20.0/SHA256SUMS-v3.20.0.txt) · [CycloneDX SBOM](https://github.com/guilingzhouyi-creator/Maint/releases/download/v3.20.0/maint-v3.20.0-sbom.cdx.json)</sub>
+<sub>最后验证：2026-12-18（`v4.0.0`）· 最新发布：[`v4.0.0`](https://github.com/guilingzhouyi-creator/Maint/releases/tag/v4.0.0) · [下载 `maint-v4.0.0-win64.zip`](https://github.com/guilingzhouyi-creator/Maint/releases/download/v4.0.0/maint-v4.0.0-win64.zip) · [SHA256 校验](https://github.com/guilingzhouyi-creator/Maint/releases/download/v4.0.0/SHA256SUMS-v4.0.0.txt) · [CycloneDX SBOM](https://github.com/guilingzhouyi-creator/Maint/releases/download/v4.0.0/maint-v4.0.0-sbom.cdx.json)</sub>
 
 </div>
 
 <br>
 
-## Maint 适合你吗？
+## 为什么需要 Maint？
 
-在 Windows 上同时跑多套开发工具链、本地代理、常驻后台服务和一堆 AI Coding Agent，很快就会碰上老毛病：PowerShell 每次冷启动卡 `1–2 秒`、管理员脚本和用户态清理混在一起无法回滚、高频扫盘加速 SSD 磨损、代理切换时时区漂移、日志杂乱到 AI 根本没法消费。
+如果你在 Windows 上日常写代码、跑 WSL、折腾本地模型或同时开着多个 AI 编程助手，电脑很快就会遇到四个绕不开的问题：
 
-**Maint** 用**模块化纯 Rust（Edition 2024）内核**把整套维护流收归同一套确定性控制面：
+- **硬盘空间不知不觉见底**：编译缓存、包仓库、旧日志和卸载残留越堆越多；可自己写脚本强删，一不小心又怕把源码或重要工程删坏。
+- **后台维护既吵又抢资源**：定时任务动不动弹控制台窗口、乱弹管理员授权框，或者在你编译/玩游戏时偷偷占满硬盘和内存。
+- **代理、网络和时区互相打架**：多个工具和本地代理一起跑时，环境配置、进程分流和 WSL 时区经常漂移。
+- **AI 助手缺少安全可靠的本机入口**：每次想让 AI 帮忙查下电脑状态，它都只能拼脆弱的 PowerShell 脚本，再从一大堆杂乱文本里硬猜结果。
 
-- **OCap 线性持证，动手必可回滚**：所有清理先出带 SHA-256 校验的 30 分钟计划（`plan -> apply --approve -> rollback`），由单次消费的线性 `GovernancePermit`、Kleene 三值 Fail-Closed 仲裁、CAS 先决校验、`BlastRadiusBudget`、哈希链 `governance-decisions.jsonl` + RFC 6962 `MerkleLog`、`PathPrefixTrie` 与 30 分钟回滚保护 FIFO 隔离淘汰（`<= 80%` 预算）联合守护。
-- **不伤盘与 23 项数据集全域治理**：`DATASET_CATALOG` 统一纳管 23 项持久化数据集（含 `*.sqlite*` WAL/SHM、滚存日志、缓存、隔离区与 `.maintpack` 归档），搭配 CRC32C `MFR1` 帧校验、LKG 快照环、零堆分配 `[ScanZone; 4]` AutoGC、`< 0.1 ms` NTFS USN 脏游标及温控让路 `ComputeGuard`。
-- **静默双权限后台守护**：启用 Windows 原生 LFH 内存调优的无窗口 Medium-IL `maintd-user.exe` 与可选 High-IL `maintd-sys.exe` 严守权限边界，彻底告别定时任务弹窗与频繁 UAC 打断。
-- **第三方伴生托管与声明式网络栈**：在 `third-party-extensions.json` 安全托管用户态伴生服务，自带 HTTP/JSON 语义探针、防抖热重载、TTL 暂停标记与独立 `EXT` 日志；支持按进程别名隔离并编排 `.pbprofile` 网络策略。
-- **Zero-PTY AI 原生 MCP（`2026-07-28` / `2025-11-25`）与无头遥测总线**：内置冷启动 stdio `maint mcp-serve`（`Core` / `Standard` / `Full`）与 Streamable HTTP `/mcp`，支持 `server/discover`、`tools/list` TTL、`LimitedStringWriter` 有界 UTF-8 载荷与解释器拦截，配合 4+1 目标 / 8 域控制面、`config doctor`、SQLite FTS5 + `.maintpack` 金库以及 CloudEvents / OpenMetrics / OTLP / SSE 流。
+**Maint** 用一套轻量的纯 Rust 工具把这些麻烦收口成一个原则：**先看清、再预览、确认才动手、出了问题随时能退回原样。**
 
-如果你只用一台轻度办公、不跑构建缓存也不开 AI Agent 的原生 Windows 虚拟机，系统自带的存储感知就已经够用。如果你把 Windows 当作主力开发机与本地 AI 工作站，Maint 会让这台机器长期保持干净、可控、可被 Agent 安全协同。
+> 如果你平时只用一台轻度办公的 Windows 电脑，系统自带的存储感知已经完全够用。但如果你把 Windows 当作主力开发机与本地 AI 工作站，Maint 能帮这台机器长期维持清爽、不打扰、且可被 AI 安全协作的状态。
+
+---
+
+## Maint 能帮你做什么？
+
+### 1. 看得见、能反悔的安全清理
+
+- **动手前必出清单**：所有清理与磁盘整理都先生成预览计划（`plan -> apply --approve -> rollback`），写明动哪些文件、能腾出多少空间。
+- **30 分钟隔离悔棋箱**：清理掉的缓存与过期文件默认先移入受保护的隔离区而不是直接抹除，代码仓与核心个人目录默认锁进白名单保护区，随时可一键还原。
+- **少磨损、高收益瘦盘**：支持无损透明压缩、零重写重复文件合并、WSL/开发盘虚拟磁盘（`VHDX`）空闲空间回收，只扫真正有变动的区域，不无端折腾固态硬盘。
+
+### 2. 安静懂分寸的后台看护
+
+- **全程静默运行**：后台守护无任何弹窗，不抢当前窗口焦点，也不会莫名弹出管理员确认框打断你。
+- **忙时自动让路**：监测到正在使用电池、全屏娱乐、正在跑代码编译或硬盘温度偏高时，自动降速或暂停重型巡检。
+- **管好内存与系统垃圾**：空闲时安全回收沉睡的 WSL 与推理显存占用；确实需要管理员权限的清理项统一收进单次白名单批处理（`maint uac-batch`），避免频繁授权。
+
+### 3. 给本地小工具与伴生脚本上“保险丝”
+
+- **隔离托管第三方伴生程序**：把常用的用户态守护脚本或工具登记到本地配置中统一拉起看护，既享受自动保活和崩溃恢复，又绝不交给它们系统管理员权限。
+- **临时暂停与日志隔离**：支持一行命令让某个工具暂停看护 N 分钟（`companion pause --ttl-min 30`）；第三方工具产生的杂乱日志独立存放（`EXT`），不污染系统核心记录。
+
+### 4. 默认中立、按需开启的网络与时区协调
+
+- **出厂绝不私改网络**：网络接管功能默认完全关闭（`enabled = false`），绝不擅自劫持你的代理或 DNS。
+- **开启后清晰可预期**：按需自动识别常用本地代理端口、联动修正 Windows 与 WSL 时区不一致，并支持在一份本地规则里声明不同工具走直连还是走代理，升级软件也不丢本机配置。
+
+### 5. 原生对接 AI 编程助手
+
+- **不走脆弱终端，直接给结构化结果**：自带精简 JSON 输出与标准 **MCP 2.0** 服务接口（`maint mcp-serve`），Claude Code、Codex、Antigravity 等助手可直接检查本机健康度、生成清理方案或排查日志。
+- **只读优先 + 审批兜底 + 审计留痕**：所有涉及修改磁盘或配置的 AI 工具默认只运行干跑预览，必须明确授权才可执行，并留下防篡改的操作台账。
+- **本地会话记忆与检索**：自动对历史编程会话脱敏、建立本地全文检索台账，并将冷会话压缩归档节省空间。
 
 ---
 
 ## 快速开始
 
-**1 · 下载**：前往 [GitHub Releases](https://github.com/guilingzhouyi-creator/Maint/releases) 下载 [`maint-v3.20.0-win64.zip`](https://github.com/guilingzhouyi-creator/Maint/releases/download/v3.20.0/maint-v3.20.0-win64.zip) 与 [`SHA256SUMS-v3.20.0.txt`](https://github.com/guilingzhouyi-creator/Maint/releases/download/v3.20.0/SHA256SUMS-v3.20.0.txt)，解压到独立主目录（如 `C:\Maintenance`）。
+**1 · 下载与解压**
 
-<sub>可用 `gh attestation verify maint-v3.20.0-win64.zip -R guilingzhouyi-creator/Maint` 核验 SLSA 构建溯源。Maint 出厂保持网络中立（`enabled = false`）且零私有路径硬编码；本机差异统一落在 `<MAINT_HOME>\config\*.local.json`，升级永不覆盖。</sub>
+前往 [GitHub Releases](https://github.com/guilingzhouyi-creator/Maint/releases) 下载 [`maint-v4.0.0-win64.zip`](https://github.com/guilingzhouyi-creator/Maint/releases/download/v4.0.0/maint-v4.0.0-win64.zip) 与 [`SHA256SUMS-v4.0.0.txt`](https://github.com/guilingzhouyi-creator/Maint/releases/download/v4.0.0/SHA256SUMS-v4.0.0.txt)，解压到独立目录（例如 `C:\Maintenance`）。
 
-**2 · 探测本机画像**（纯只读，不会改动 `<MAINT_HOME>` 之外的任何系统设置）：
+<sub>可选校验：`gh attestation verify maint-v4.0.0-win64.zip -R guilingzhouyi-creator/Maint`。所有本机个性化配置统一保存在 `<MAINT_HOME>\config\*.local.json`，后续升级不会覆盖你的本地设置。</sub>
+
+**2 · 体检本机状态（纯只读，不会修改任何文件）**
 
 ```powershell
 .\bin\maint.exe --home C:\Maintenance init --discover --format json
-.\bin\maint.exe --home C:\Maintenance capabilities --format jsonl
+.\bin\maint.exe --home C:\Maintenance audit --scope Quick --no-wsl --agent-summary
 ```
 
-**3 · 在终端里完成巡检、可逆清理、伴生托管、网络栈同步与 MCP 接入**：
+**3 · 生成清理计划、确认执行或随时撤销**
 
 ```powershell
-# 亚秒级体检并输出适合 Agent 消费的高精简摘要
-maint --home C:\Maintenance audit --scope Quick --no-wsl --agent-summary
-
-# 生成 30 分钟 TTL 隔离计划、审批执行并随时回滚
+# 先生成预览计划（不改动磁盘）
 maint --home C:\Maintenance plan --target clean --out .\clean-plan.json
-maint --home C:\Maintenance apply --plan .\clean-plan.json --approve
-maint --home C:\Maintenance rollback --plan .\clean-plan.json
 
-# 托管第三方伴生服务：TTL 临时暂停、错误聚类排查 EXT 日志
+# 看清清单后再明确授权执行
+maint --home C:\Maintenance apply --plan .\clean-plan.json --approve
+
+# 如发现误清，30 分钟内可直接从隔离区还原
+maint --home C:\Maintenance rollback --plan .\clean-plan.json
+```
+
+**4 · 常用伴生服务、网络规则与 AI 助手接入**
+
+```powershell
+# 临时暂停某个被托管的后台小工具，或聚类查看它的错误日志
 maint --home C:\Maintenance companion pause --id my-worker --ttl-min 30 --approve
 maint --home C:\Maintenance companion logs --id my-worker --cluster-errors
 
-# 检查并编译声明式网络栈、同步进程别名与 .pbprofile
+# 查看或应用按需配置的代理分流规则
 maint --home C:\Maintenance net-stacks status
 maint --home C:\Maintenance net-stacks sync --approve
 
-# 向 Claude Code、Codex、Antigravity 等客户端提供 stdio MCP 2.0 服务
+# 查看、预演校验、原子切换或回滚声明式安全治理预设
+maint --home C:\Maintenance gov presets --format json
+maint --home C:\Maintenance gov inspect --format json
+maint --home C:\Maintenance gov plan-apply --preset agent_sandbox
+maint --home C:\Maintenance gov apply --preset agent_sandbox --precondition-etag <ETAG> --approve
+maint --home C:\Maintenance gov rollback --approve
+
+# 为 Claude Code、Codex、Antigravity 等客户端开启 MCP 2.0 服务
 maint --home C:\Maintenance mcp-serve --profile standard
 ```
 
-将 [`.mcp.json.example`](.mcp.json.example) 复制为 `.mcp.json`（默认 gitignore）并把 `command` 指向 `C:\Maintenance\bin\maint.exe`，即可把 `"maint"` 接入任意 MCP 客户端。
+| 治理预设 | 适用场景 | 安全与可回滚保障 |
+| :--- | :--- | :--- |
+| **`agent_sandbox`** *（默认）* | 日常开发机与 AI 编程助手协作 | 默认只读、`T1` 可逆变更、`90s` 令牌有效期、禁止代理派生子进程 |
+| **`strict_noninteractive`** | 无人值守高约束自动化工作站 | `60s` 令牌有效期、更紧的影响范围上限、严格防篡改 SHA-256 账本 |
+| **`headless_server`** | 无桌面后台服务与常驻宿主 | `120s` 令牌有效期、严格收敛于守护用户与缓存/隔离区路径 |
+| **`microkernel_minimal`** | 最小可信计算基与微内核隔离场景 | `30s` 令牌有效期、委托深度 `2`、最严格目标数与字节数上限 |
+
+将 [`.mcp.json.example`](.mcp.json.example) 复制为 `.mcp.json` 并把 `command` 指向 `C:\Maintenance\bin\maint.exe`，即可把本机体检与受控维护能力直接接入你的 AI 编程助手。
 
 <details>
-<summary><b>从源码编译、检验并原子部署</b>（分包隔离构建）</summary>
+<summary><b>从源码编译、检验与部署</b></summary>
 
 <br>
 
 ```powershell
-# 代码格式、零 Panic 6 矩阵 Clippy 门禁与全工作区测试
+# 代码格式、严格 Lint 与测试套件
 just fmt
 just clippy
 just test
 
-# 按包分别编译剥离态生产二进制与独立 maint-dev 开发工具
-# 务必分包构建，避免 sqlite-sessions / dedup 特性合并污染 maintd-user 体积
+# 分包编译生产版本可执行文件与独立开发工具
 just build-prod
 cargo build --profile release-dev --locked -p maint-dev --bin maint-dev --features mimalloc-alloc
 
-# 执行推前预检、纯净契约兼容门禁、沙箱基准与现网热部署
+# 校验治理契约、回归基准并热部署到主目录
 .\target\release-dev\maint-dev.exe git install-hooks --approve
-.\target\release-dev\maint-dev.exe git preflight --full
 .\target\release-dev\maint-dev.exe compat gate --format json
-.\target\release-dev\maint-dev.exe bench --sandbox-only --exe-path .\target\release\maint.exe
-.\target\release\maint.exe deploy --source-bin-dir dist\maint-v3.20.0-win64\bin --home C:\Maintenance --force-restart-daemons --approve
+.\target\release\maint.exe deploy --source-bin-dir dist\maint-v4.0.0-win64\bin --home C:\Maintenance --approve
 ```
 
 </details>
 
 ---
 
-## 整体结构
+## 整体是如何运转的？
 
-Maint 在代码边界上强制实施 **Dual-IL 权限隔离**、全非 FFI Crate `#![forbid(unsafe_code)]`，并将 Windows 原生 FFI 收口于 `maint-win32`，使其与纯 Rust 治理、数据、协议和观测层严格隔离。全部生产 Crate 的 `src/` 保持零 `#[cfg(test)]`/`#[cfg(kani)]`（`DebugDirectory == 0`、零 `.pdb`），将 DST 仿真、剖析与 **61** 项有界 Kani 形式化证明（5 分片并行 CI）彻底隔离至独立非生产 Crate（`maint-dev`、`maint-testkit`、`maint-prof`、`maint-formal-proofs`）。
+为了让“看护安全”和“日常便利”互不牵扯，Maint 在交付层拆成了**三个职责清晰的无窗口小工具**（代码内部也严格隔开了“纯只读巡检”、“授权变更执行”和“Windows 系统调用”）：
 
 ```mermaid
 flowchart LR
-    Agent["人工 / Coding Agent / IDE"] -->|"JSON / JSONL / 语义退出码 / MCP 2026-07-28"| CLI["maint.exe (maint-cli)"]
-    Dev["维护者 / CI"] -->|"release / bench / review / compat / 形式化证明"| DevCLI["maint-dev.exe · maint-testkit · maint-prof · maint-formal-proofs"]
-    subgraph Kernel["模块化纯 Rust 工作站架构（Edition 2024）"]
-        CLI --> Ops["maint-ops<br/>强类型服务 · 配置 · 部署 · UAC · MCP 引擎"]
-        CLI --> Proto["maint-protocol<br/>MCP · Open Bus · Operation IR · ServiceEnvelope"]
-        Ops --> Gov["maint-governance<br/>线性 GovernancePermit · Kleene PDP · MerkleLog"]
-        Ops --> Data["maint-data<br/>23 项数据集 SSOT · CRC32C · LkgRingStore"]
-        Ops --> Observe["maint-observe（纯只读）<br/>22 条 CON-* · 能力探测 · 流式分析"]
-        Ops --> Bus["maint-bus<br/>回环 HTTP/1.1 · WHATWG SSE · /mcp"]
-        Ops --> Remediate["maint-remediate（持证变更）<br/>4-Zone AutoGC · 清理 · 去重 · Governor · 计划"]
-        Remediate --> Observe
-        Remediate --> Gov
-        Remediate --> Data
-        Observe --> Sessions["maint-sessions（唯一 rusqlite）<br/>会话脱敏 · Usage 台账 · .maintpack 金库"]
-        Remediate --> Sessions
-        Ops --> Sessions
-        Observe --> Win32["maint-win32<br/>NT · MFT · USN · DXGI · PDH · COM · WOF · 原生 PAL"]
-        Remediate --> Win32
-        Sessions --> Win32
-        Ops --> Win32
-        Proto --> Core["maint-core & maint-primitives<br/>SSOT 覆盖层 · BinaryFuse8 · Eytzinger · 影子 SPSC · DdSketch"]
-        Win32 --> Core
-        Data --> Core
-        Gov --> Core
-    end
-    subgraph Daemons["双权限无窗口守护进程"]
-        UserD["maintd-user.exe (Medium IL)<br/>3s/9s 守护 · EcoQoS · 伴生环路 · 开放总线"] --> Observe
-        UserD --> Bus
-        UserD --> Remediate
-        SysD["maintd-sys.exe (High IL, 可选)<br/>cli / state / rescue / main · DoH 与 .pbprofile 守卫"] --> Win32
-    end
-    Observe -->|"原子 RollingStore JSONL + WAL SQLite"| State["%LOCALAPPDATA%\\Maint"]
-    Bus -->|"CloudEvents v1.0 / OpenMetrics / OTLP / SSE"| Consumers["外部 UI 与遥测采集端"]
+    User["你 / AI 编程助手"] -->|"命令行 JSON 或 MCP 2.0"| CLI["maint.exe<br/>交互命令 · 生成计划 · MCP 接入 · 一键撤销"]
+    CLI -->|"只读体检与历史检索"| Observe["只读观测<br/>健康巡检 · 遥测摘要 · 会话归档"]
+    CLI -->|"明确授权后变更"| Act["安全清理与优化<br/>隔离清理 · 透明压缩 · 去重回收"]
+    UserD["maintd-user.exe（普通用户权限）<br/>静默常驻看护 · 伴生服务托管"] --> Observe
+    UserD --> Act
+    SysD["maintd-sys.exe（管理员权限，可选）<br/>网络路由守卫 · 低内存救援"] -->|"仅限受控白名单动作"| Host["你的 Windows 开发机"]
+    Observe --> Host
+    Act --> Host
 ```
 
-| 产物 | 特性配置 | 完整性级别 | 核心职责 |
+| 程序文件 | 运行权限 | 给用户解决什么问题 |
+| :--- | :--- | :--- |
+| **`maint.exe`** | 普通用户（仅在明确授权的批处理时申请提权） | 平时命令行巡检、清理计划生成/回滚、`mcp-serve`、伴生控制与版本升级 |
+| **`maintd-user.exe`** | 普通用户（静默无窗口） | 常驻盯住磁盘/内存水位、托管你登记的小工具，并按需提供本地遥测接口 |
+| **`maintd-sys.exe`** | 管理员权限（静默、可选开启） | 仅负责已开启的网络/DNS 守护及紧急低内存救援，绝不跑用户态三方脚本 |
+| **开发与验证工具** | 仅开发者本机与 CI（不随安装包发布） | 回归性能基准、兼容性守门、文档校验与形式化验证套件 |
+
+---
+
+## 与常见工具的区别
+
+| 工具类别 | 代表工具 | 权限与撤销机制 | 对 AI 助手的友好度 |
 | :--- | :--- | :--- | :--- |
-| **`maint.exe`** | 默认（`sqlite-sessions`） | Medium（或受控提权 `uac-batch`） | 日常命令行、`mcp-serve`、`deploy`、`verify-prod`、`tasks`、`companion`、`net-stacks` |
-| **`maintd-user.exe`** | 最小集（`default-features = false`，不含 `md-reports`） | **Medium IL**（无窗口） | 常驻看护、`RuntimeGovernor`、用户态伴生托管、`EXT` 日志、开放总线 |
-| **`maintd-sys.exe`** | 最小 Win32 + Core | **High IL**（无窗口） | 可选代理/DoH 守卫、`.pbprofile` SHA-256 热感知、低优 Standby 救援 |
-| **`maint-dev.exe` 与验证 Crate** | `maint-dev`、`maint-testkit`、`maint-prof`、`maint-formal-proofs` | 仅开发环境与 CI | `compat`、`bench`、`review`、`stats`、`hotspot`、`docs-verify`、`release`、`git`、DST、61 项 Kani 证明（严禁进驻生产主目录） |
+| **系统精简/调优脚本** | `winutil`、`Win11Debloat` | 直接用高权限跑整套脚本；依赖系统还原点 | 主要面向人类点击菜单；无常驻守护与 MCP 接口 |
+| **单项磁盘清理工具** | `BleachBit`、`CompactGUI`、`Czkawka`、`kondo` | 各自独立的前台工具，需要人手工逐个点 | 工具互不打通；缺乏统一策略、审计台账和只读预演 |
+| **纯监控面板工具** | `windows_exporter`、`bottom` | 只能看实时指标 | 只报警不治理；无法安全回收缓存或看护挂掉的服务 |
+| **`Maint`** | **面向开发与 AI 工作站的统一治理内核** | **默认纯只读、普通/高权限严格拆分、30 分钟隔离悔棋箱** | **内置 MCP 2.0、极简 JSON 摘要、全程可回溯审计** |
 
 ---
 
-## 核心能力
+## 工程可靠性与深入文档
 
-### 安全可回滚的清理与零磨损存储治理
+Maint 采用**纯 Rust** 从头构建，生产路径严格禁止内部崩溃（零 Panic）、不搞静默后台联网，并通过了自动化性能基准守卫（剥离体积 `9.22 / 4.14 / 2.29 MB`；参考宿主机实测 CLI 冷启动约 `23 ms`、MCP 冷启动约 `29 ms`）与形式化验证测试。
 
-用工程级、可撤销、懂磁盘磨损的原生引擎，取代直接硬删的清理脚本：
+> **本机性能参考声明**：文档与 [`docs/benchmarking.zh-CN.md`](docs/benchmarking.zh-CN.md) 中列出的延迟与吞吐数字均采自维护者单台参考开发机，仅作量级参考与本仓库防退化基准对比；不同用户机器因 CPU 架构、NVMe/Dev Drive 存储、系统负载、温控及电源计划差异，实测结果存在合理波动属正常现象。
 
-| 能力维度 | 工作方式与保护机制 |
-| :--- | :--- |
-| **隔离箱计划流** | `plan -> apply --approve -> rollback` 产出 30 分钟 TTL SHA-256 计划，清理对象移入 `<out_dir>\quarantine\<planId>\`，全路径必经 `PathPrefixTrie` 白名单校检。 |
-| **4-Zone AutoGC 与 USN 游标** | 将扫盘切分为 `os_temp`、`dev_drive`、`ai_agents`、`caches_blindspot` 四区，依靠 `< 0.1 ms` NTFS USN 脏掩码与 ReFS `RefsDirWatcher` 跳过干净分区。 |
-| **原生 NT 遍历与 MFT 索引** | 采用 `NtQueryDirectoryFileEx`、无锁工作窃取、原子 `VOLUME_SERIAL_CACHE`、云盘离线存根保护以及高权限 `FSCTL_ENUM_USN_DATA` MFT FRN 全卷索引。 |
-| **WOF 压缩、CoW 去重与 VHDX** | 统一支持 `Xpress4k`/`8k`/`16k`/`Lzx` 压缩与 4 KiB 香农熵跳扫（`> 7.6 bits/byte`）、`MDED05` BLAKE3 边缘去重（ReFS 块克隆 / NTFS 硬链接）以及 `virtdisk.dll` 离线 VHDX 紧缩。 |
+如果你想进一步深入了解内部架构、Win32 底层细节、通信契约或全量 112 项性能基准，请直接查阅对应专业文档：
 
-<details>
-<summary><b><code>maint-win32</code> 中的系统级运维与硬件感知细节</b></summary>
-
-- **文件锁归因（`rstrtmgr.dll`）**：遇占用文件直接返回精准锁源 PID 与应用名，告别盲目重试。
-- **系统商店审计（`A16` / `A17`）**：原生对比 `%WINDIR%\Installer\*.{msi,msp}` 与 `%WINDIR%\INF\oem*.inf` 活跃设备引用（主路径零 `pnputil.exe` 子进程），配合白名单化 `maint uac-batch` 安全归档或 DISM `/StartComponentCleanup`。
-- **低干扰调度（`ComputeGuard`）**：感知电池、全屏应用、活跃构建进程（`cargo`/`rustc`/`msbuild` 等）与 NVMe SMART 温度，动态下调 Rayon 并发度并启用 `EcoQoS`、`MEMORY_PRIORITY_VERY_LOW` 与 `IoPriorityHintVeryLow`。
-
-</details>
-
-### 静默双权限后台守护
-
-所有后台巡检与提权维护都在无控制台窗口下完成，既不抢前景焦点，也不乱弹 UAC：
-
-- **Medium-IL 用户守护（`maintd-user.exe`）**：`3s/9s` 自适应轮询、固定锚点 `RuntimeGovernor`、`0..15m` 开机内存峰值捕获（`boot-snapshots.jsonl`），并在关机/休眠事件（`WM_QUERYENDSESSION`/`PBT_APMSUSPEND`）触发原子落盘。
-- **High-IL 系统守护（`maintd-sys.exe`）**：模块化拆分为 `cli`、`state`、`rescue` 与 `main`，空闲配置检测节流至 `30s`、无活跃代理时休眠延长至 `>= 60s`（显式重载事件仍瞬时唤醒），负责事件驱动 DoH 守卫与独立验权的低优 Standby 救援。
-- **白名单 UAC 批处理（`maint uac-batch`）**：全部提权变更经静态规则校验（禁用不可逆 `/ResetBase`、校验未绑定 OEM 驱动、MSI 仅做可回滚隔离）。
-
-### 第三方伴生托管与 `EXT` 日志独立分流
-
-用同一套内核托管你本机的用户级伴生服务与 MCP 后台进程，既能自动自愈，又不会弄脏系统域权限与核心日志：
-
-| 机制 | 安全与工程保障 |
-| :--- | :--- |
-| **Medium-IL 扩展存储** | `<out_dir>\config\third-party-extensions.json`（`--user-scope` / `userScope: true`）限定仅允许 `Limited` 权限，拦截 `cmd`/`powershell`/`wscript` 等 Shell 跳板与元字符注入，禁止覆盖核心 `\Maint-*` 任务；`maintd-sys.exe` **绝不读取该文件**。 |
-| **HTTP/JSON 语义保活探针** | `CompanionLivenessProbeSpec` 支持环境变量/`.env` Bearer 鉴权、JSON Pointer 响应断言（`expected_json_eq`）、带冷却退避的精准恢复，并通过 `CompanionProbeContext` 单趟缓存复用端口/进程表。 |
-| **防抖热重载与 TTL 暂停** | `watch_reload` 先校验改动后的 JSON 合法性再触发平滑重载；`maint companion pause --ttl-min N` 写入带到期时间的暂停旗标（`state\companion-pause-<id>.json`），到期自动恢复托管。 |
-| **`EXT` 隔离日志与 `optional` 任务** | 伴生服务日志经互斥保护（`append_rotating_component_lines_locked`）独立落盘 `logs\companions\<stem>.log`（`domain = "EXT"`、`sourceScope = "third_party"`），支持 `maint report logs --scope core|third_party` 彻底分流；缺失 `optional` 任务不再产生健康误报。 |
-
-### 声明式网络栈、进程别名隔离与 ICU 时区联动
-
-Maint 默认严守中立（`network_profile.enabled = false`），绝不擅自劫持你的代理或 DNS：
-
-- **首次安装端口公示与 `auto_proxy`**：`init --discover` 将活跃监听端口归入 65,536 槽位 O(1) `NormalizedPortMap`。按需开启 `auto_proxy` 后自动识别 HTTP、SOCKS5（RFC 1928）、Mixed、WinINET/PAC 与 TUN 适配器，并借助 Windows 原生 `icu.dll` 与 `TzSwitchStabilizer` 防抖联动 OS、`HKCU\Environment\TZ` 及 WSL 时区，退出按 `state\env-tz-baseline.json` 无损还原。
-- **声明式 `network_stacks` 与进程别名**：在 `network-stacks(.local).json` 或 `third-party-extensions.json` 中声明每个伴生服务的路由策略（`DirectFirst`、`ProxyFirst`、`DirectOnly`、`Custom`）、`no_proxy` 规则与进程别名。`maint net-stacks sync` 自动分析规则冲突、编译 `.pbprofile`、通过 NTFS 硬链接或原子跨卷复制同步 SHA-256 校重后的可执行别名（`ensure_process_aliases`）、为伴生子进程注入 `CompanionSpawnEnv`，并在已批准的 `.pbprofile` SHA-256 变更时通知 `maintd-sys` 平滑重载。
-
-### Agent 原生 MCP 2.0、开放遥测总线与无损会话金库
-
-面向自动化与多客户端协作设计，内核严格保持零 UI / 零 SVG 渲染：
-
-- **动态裁剪 stdio 与 HTTP MCP（`maint mcp-serve` / `maint-bus`）**：支持 `2026-07-28`（无状态 `server/discover`、`_meta` 能力携带、`tools/list` TTL、`tasks` 扩展）、`2025-11-25` 与 `2025-06-18`，覆盖 `core`/`standard`/`full` 档案，声明强类型 `outputSchema`、`structuredContent`、`LimitedStringWriter` 有界输出与 `resources/subscribe`；所有变更默认 `dryRun: true` 且须同时开启 `expose_mutation_tools = true`、`approve: true` 并消耗线性 `GovernancePermit`。
-- **4+1 配置覆盖控制面（`maint config` / `maint_control_plane`）**：通过 RFC 6901 JSON Pointer 统一管理 `policy`、`network`、`logging_policy`、`catalog_overrides` 与用户态 `third_party_extensions`（映射 8 个逻辑配置域），回滚备份隔离存于 `<out_dir>\backups\config\`，配套 `config doctor` 自检与 `split-local` 深度主机项抽离，保护前缀与安全下限始终锁定不可削弱。
-- **无头开放数据总线**：按需提供回环 HTTP/1.1（`/v1/telemetry/*`、`/metrics`、`/v1/otlp/*`、`/v1/logs/health`、`/v1/reports/*`）、WHATWG SSE（支持 `?types=`、`Last-Event-ID` 与每启动轮换 Bearer Token）及 SDDL 命名管道 `\\.\pipe\MaintTelemetryV1`。
-- **四级无损 AI 会话金库（`maint-sessions`）**：自动脱敏凭证、写入 SQLite WAL + FTS5 台账（`usage-ledger.sqlite` + 无损 `api_calls_rollups`），并将冷会话归档为 FastCDC + 训练 Zstd 字典的 `.maintpack` 金库（支持 SHA-256 一键还原）。
-
----
-
-## 严格治理契约与六维回归基准
-
-`CURRENT_COMPAT_BUDGET`（`v1.2.0-strict-governance`）通过 `maint-dev compat gate` 跨 `655+` 扫描文件强制锁定 **`0`** Serde 别名、**`0`** CLI 别名、**`0`** 无注解 JSON 双读回退、**`0`** 主机/代理耦合及 `ModuleSizeGate`（受管模块 `<= 450` 行/文件、零无条件 `#[allow(dead_code)]`），配合自动差分审查（`maint-dev review`）、累计量化统计（`maint-dev stats`）以及 **61** 项有界 Kani 符号证明（5 分片并行 CI、100% 显式 `#[kani::unwind]` 上界）+ Miri Tree Borrows + `200`-Seed DST（`maint-formal-proofs`）持续守门。[`benches/baseline.json`](benches/baseline.json)（`2026-12-15T16:05:00Z`，Schema `3`，`LTO = fat`、`opt-level = "z"`、剥离态 PE32+）锚定全量 **112** 项六维基准（`3` 制品体积 + `73` 微基准 + `14` 沙箱 CLI + `7` 只读现网 + `1` 进程资源浸泡 + `2` 磁盘压缩足迹 + `12` 静态结构布局预算）：
-
-| 层级 | 制品 / 指标 | 基线中位数 | 硬性 SLA 上限 | 保护关键路径 |
-| :--- | :--- | ---: | ---: | :--- |
-| Binary | `maint.exe` / `maintd-user.exe` / `maintd-sys.exe` | **9.22 / 4.14 / 2.29 MB** | 10.30 / 5.20 / 3.48 MB | 独立分包剥离 PE32+（`9,215,488` / `4,140,032` / `2,294,784` B） |
-| Micro | `query_power_and_idle_status` | **0.62 us** | 25 us | 电源/全屏判定与 `KUSER_SHARED_DATA` 时钟 |
-| Micro | `scan_zone_select_interleaved` | **2.10 us** | 15 us | 4-Zone TTL 与缓存 `Aho-Corasick` USN 脏掩码 |
-| Micro | `mded05_edge_cache_lookup` | **2.35 us** | 60 us | 64B 缓存行对齐有序 BLAKE3 `EdgeCacheIndex` 零分配查找 |
-| Micro | `binary_fuse8_10k_probes_zero_alloc` | **24.84 us** | 250 us | 零堆分配 `BinaryFuse8` 过滤器（`10k` 探针） |
-| Micro | `numeric_pdp_zero_alloc_1k` | **25.90 us** | 200 us | 零堆分配数值化 OCap PDP 仲裁（`1k` 判定） |
-| Micro | `crc32c_hw_sse42_1mb_throughput` | **92.41 us** | 450 us（`>= 4 GB/s`） | SSE4.2 硬件 CRC32C 1 MiB 零分配吞吐 |
-| Micro | `columnar_telemetry_3072_encode_decode` | **300.55 us**（`0.79 B/条`） | 2,400 us（`>= 10x`） | `MAINT_COL1` 位压缩列式遥测编解码闭环 |
-| Micro | `snapshot_processes_soa` | **1.29 ms** | 18 ms | 池化单遍 `NtQuerySystemInformation` 纯列式 `ProcessTableSoA` |
-| CLI / MCP | `--help` / `schema audit` / `mcp-serve` | **23.00 / 22.00 / 28.67 ms** | 150 / 150 / 200 ms | 冷启动 CLI 与 JSON-RPC 2.0 `initialize` + `tools/list` |
-| Sandbox / Live | `plan --target clean` / `governor --once --dry-run` / `audit --scope Quick` | **270.94 / 801.96 / 855.31 ms** | 1,200 / 2,200 / 2,000 ms | 原生 UTF-16 `NtQueryDirectoryFileEx` + 500 ms PDH 并发 |
-
-完整 112 项 Schema v3 基准、累计棘轮台账（`maint-dev stats`）与统计抗抖动规则见 [`docs/benchmarking.zh-CN.md`](docs/benchmarking.zh-CN.md)。
-
----
-
-## 与常见工具的定位对比
-
-| 生态分类 | 核心定位 | 权限与安全模型 | 自动化与 Agent 支持 |
-| :--- | :--- | :--- | :--- |
-| **`winutil`** / **`Win11Debloat`** | 交互式 PowerShell 系统调优/精简 | 全局提权脚本；依赖系统还原点 | 面向人类界面；无常驻守护、无 MCP |
-| **`BleachBit`** / **`CompactGUI`** / **`Czkawka`** / **`kondo`** | 缓存清理、WOF 压缩、重复文件、构建产物清理 | 独立桌面端或前台 CLI | 单一工具各自孤立；缺少 PDH 遥测、任务监管与统一策略层 |
-| **`windows_exporter`** / **`bottom`** | 主机指标导出 / 终端资源查看 | 纯只读监控 | 面向监控后端或人工终端；不提供清理、自愈与会话账本 |
-| **`Maint`** | **端侧系统治理、伴生托管、网络栈编排与 AI 遥测统一内核** | **Dual-IL 分权 + 默认 Dry-Run + `PathPrefixTrie` + 30m 隔离区回滚** | **冷启动 stdio MCP 2.0、开放遥测总线、`v1.2.0-strict-governance`、SQLite FTS5 与 `.maintpack` 金库** |
-
----
-
-## 文档导航
-
-| 文档 | 内容重点 |
-| :--- | :--- |
-| [`docs/README.zh-CN.md`](docs/README.zh-CN.md) · [`docs/README.md`](docs/README.md) | **中英双语文档中心总索引与分角色阅读路线** |
-| [`AGENTS.md`](AGENTS.md) · [`docs/agent-guide.zh-CN.md`](docs/agent-guide.zh-CN.md) | **AI Coding Agent 导读与操作指南**（[English](docs/agent-guide.md)） |
-| [`docs/config-driven-architecture.zh-CN.md`](docs/config-driven-architecture.zh-CN.md) | **中立默认、`.local.json` 覆盖层、网络栈与泛型内核池**（[English](docs/config-driven-architecture.md)） |
-| [`docs/win32-kernel-internals.zh-CN.md`](docs/win32-kernel-internals.zh-CN.md) | **Dual-IL、NT/MFT/USN、WOF、VHDX、`icu.dll` 与 SIMD 内核细节**（[English](docs/win32-kernel-internals.md)） |
-| [`docs/interface-contract-standard.zh-CN.md`](docs/interface-contract-standard.zh-CN.md) | **模块化分层边界、PAL 启动契约、强类型服务门面与 Operation IR**（[English](docs/interface-contract-standard.md)） |
-| [`docs/agent-telemetry-contract.zh-CN.md`](docs/agent-telemetry-contract.zh-CN.md) | **CLI 全表、开放总线、MCP (`2026-07-28`) 与 22 条 `CON-*` 治理规则**（[English](docs/agent-telemetry-contract.md)） |
-| [`docs/compat-policy.zh-CN.md`](docs/compat-policy.zh-CN.md) · [`docs/benchmarking.zh-CN.md`](docs/benchmarking.zh-CN.md) | **严格兼容门禁、ModuleSizeGate 与 112 项六维基准**（[Compat](docs/compat-policy.md) · [Benchmark](docs/benchmarking.md)） |
-| [`docs/evolution-and-architecture.zh-CN.md`](docs/evolution-and-architecture.zh-CN.md) | **完整架构演进编年史（`v0.1.0 – v3.20.0`）**（[English](docs/evolution-and-architecture.md)） |
-| [`CHANGELOG.zh-CN.md`](CHANGELOG.zh-CN.md) · [`CHANGELOG.md`](CHANGELOG.md) | **中英双语发版日志与变更记录** |
-| [`CONTRIBUTING.zh-CN.md`](CONTRIBUTING.zh-CN.md) · [`SECURITY.zh-CN.md`](SECURITY.zh-CN.md) · [`SUPPORT.zh-CN.md`](SUPPORT.zh-CN.md) · [`CODE_OF_CONDUCT.zh-CN.md`](CODE_OF_CONDUCT.zh-CN.md) | **贡献红线、安全边界、社区支持与行为准则**（[Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Support](SUPPORT.md)） |
+| 文档 | 适合读者 | 内容重点 |
+| :--- | :--- | :--- |
+| [`docs/README.zh-CN.md`](docs/README.zh-CN.md) · [`docs/README.md`](docs/README.md) | 所有人 | **中英双语文档中心总索引与按角色阅读路线** |
+| [`AGENTS.md`](AGENTS.md) · [`docs/agent-guide.zh-CN.md`](docs/agent-guide.zh-CN.md) | AI 编程助手 | **Agent 接入与操作规范**（[English](docs/agent-guide.md)） |
+| [`docs/config-driven-architecture.zh-CN.md`](docs/config-driven-architecture.zh-CN.md) | 进阶用户 | **本地配置覆盖层、网络栈分流与策略机制**（[English](docs/config-driven-architecture.md)） |
+| [`docs/win32-kernel-internals.zh-CN.md`](docs/win32-kernel-internals.zh-CN.md) | 系统工程师 | **Windows 权限分权、扫盘、压缩与虚拟盘底层细节**（[English](docs/win32-kernel-internals.md)） |
+| [`docs/interface-contract-standard.zh-CN.md`](docs/interface-contract-standard.zh-CN.md) | 贡献者 | **模块分层边界、平台抽象与通信契约**（[English](docs/interface-contract-standard.md)） |
+| [`docs/agent-telemetry-contract.zh-CN.md`](docs/agent-telemetry-contract.zh-CN.md) | 集成开发者 | **CLI 参数全表、MCP Schema 与 22 项合规约束**（[English](docs/agent-telemetry-contract.md)） |
+| [`docs/compat-policy.zh-CN.md`](docs/compat-policy.zh-CN.md) · [`docs/benchmarking.zh-CN.md`](docs/benchmarking.zh-CN.md) | 维护者 | **兼容性守卫与 112 项六维性能基准**（[Compat](docs/compat-policy.md) · [Benchmark](docs/benchmarking.md)） |
+| [`docs/evolution-and-architecture.zh-CN.md`](docs/evolution-and-architecture.zh-CN.md) | 维护者 | **架构演进编年史（`v0.1.0 – v4.0.0`）**（[English](docs/evolution-and-architecture.md)） |
+| [`CHANGELOG.zh-CN.md`](CHANGELOG.zh-CN.md) · [`CHANGELOG.md`](CHANGELOG.md) | 所有人 | **中英双语发版日志与变更记录** |
+| [`CONTRIBUTING.zh-CN.md`](CONTRIBUTING.zh-CN.md) · [`SECURITY.zh-CN.md`](SECURITY.zh-CN.md) · [`SUPPORT.zh-CN.md`](SUPPORT.zh-CN.md) · [`CODE_OF_CONDUCT.zh-CN.md`](CODE_OF_CONDUCT.zh-CN.md) | 社区 | **贡献规范、安全边界、支持渠道与行为准则**（[Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Support](SUPPORT.md)） |

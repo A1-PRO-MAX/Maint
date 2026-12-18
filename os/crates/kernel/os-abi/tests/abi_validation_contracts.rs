@@ -227,10 +227,10 @@ fn static_policy_rejects_zero_pty_off_and_tampering() {
         max_subprocesses: 0,
         reserved: 0,
     };
-    p.enforce_zero_pty = 0;
+    p.deny_agent_subprocesses = 0;
     p.seal();
     assert_eq!(p.validate(), Err(KernelErrorCode::InvalidPolicy));
-    p.enforce_zero_pty = 1;
+    p.deny_agent_subprocesses = 1;
     p.seal();
     assert_eq!(p.validate(), Ok(()));
     let mut raw = p.to_le_bytes();
@@ -510,7 +510,10 @@ fn trace6_and_7_boot_handoff_memmap_acpi_uefi_and_elf_wx_contracts() {
         kernel_cmd_ring_phys: 0xB000,
         kernel_cmd_ring_len: 64,
         reserved2: 0,
-        reserved3: [0; 32],
+        framebuffer_desc_phys: 0,
+        init_bundle_phys: 0,
+        init_bundle_len: 0,
+        reserved3_tail: [0; 12],
         header_crc32c: 0,
         reserved4: 0,
     };

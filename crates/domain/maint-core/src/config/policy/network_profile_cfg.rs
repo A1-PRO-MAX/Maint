@@ -33,10 +33,10 @@ impl Default for HttpClientPolicyCfg {
     fn default() -> Self {
         Self {
             user_agent: crate::config::catalog::DEFAULT_HTTP_USER_AGENT.to_owned(),
-            proxy_bypass: "<local>".to_owned(),
+            proxy_bypass: crate::config::catalog::DEFAULT_PROXY_BYPASS.to_owned(),
             no_proxy: crate::config::catalog::LOCALHOST_BYPASS_DEFAULT.to_owned(),
-            session_pool_max: 8,
-            max_response_bytes: 2 * 1024 * 1024,
+            session_pool_max: crate::config::catalog::RANGE_HTTP_CLIENT_SESSION_POOL_MAX.default,
+            max_response_bytes: crate::config::catalog::LIMIT_HTTP_MAX_RESPONSE_BYTES.default,
         }
     }
 }
@@ -52,7 +52,10 @@ impl HttpClientPolicyCfg {
 
     #[must_use]
     pub fn resolved_proxy_bypass(&self) -> &str {
-        non_empty_trimmed(&self.proxy_bypass, "<local>")
+        non_empty_trimmed(
+            &self.proxy_bypass,
+            crate::config::catalog::DEFAULT_PROXY_BYPASS,
+        )
     }
 
     #[must_use]
@@ -65,12 +68,12 @@ impl HttpClientPolicyCfg {
 
     #[must_use]
     pub fn resolved_session_pool_max(&self) -> usize {
-        or_pos_usize(self.session_pool_max, 8)
+        crate::config::catalog::RANGE_HTTP_CLIENT_SESSION_POOL_MAX.resolve(self.session_pool_max)
     }
 
     #[must_use]
     pub fn resolved_max_response_bytes(&self) -> usize {
-        or_pos_usize(self.max_response_bytes, 2 * 1024 * 1024)
+        crate::config::catalog::LIMIT_HTTP_MAX_RESPONSE_BYTES.resolve(self.max_response_bytes)
     }
 }
 
@@ -111,9 +114,9 @@ impl Default for DohGuardPolicyCfg {
             disable_quic: false,
             disable_non_proxied_udp: false,
             enforce_privacy_policies: true,
-            location_service_name: "lfsvc".to_owned(),
+            location_service_name: crate::config::catalog::DEFAULT_LOCATION_SERVICE_NAME.to_owned(),
             stale_servers_to_purge: Vec::new(),
-            probe_domains: vec!["example.com".to_owned()],
+            probe_domains: vec![crate::config::catalog::DEFAULT_DOH_PROBE_DOMAIN.to_owned()],
             probe_timeout_sec: crate::config::catalog::RANGE_DOH_PROBE_TIMEOUT_SEC.default,
             retry_delay_sec: crate::config::catalog::RANGE_DOH_RETRY_DELAY_SEC.default,
             failopen_cooldown_minutes: crate::config::catalog::RANGE_DOH_FAILOPEN_COOLDOWN_MIN
@@ -134,18 +137,19 @@ impl DohGuardPolicyCfg {
                 .map(|s| (*s).to_owned())
                 .collect(),
             browser_doh_templates: Vec::new(),
-            browser_preferred_languages: "en-US,en".to_owned(),
+            browser_preferred_languages:
+                crate::config::catalog::DEFAULT_BROWSER_PREFERRED_LANGUAGES.to_owned(),
             disable_quic: true,
             disable_non_proxied_udp: true,
             enforce_privacy_policies: true,
-            location_service_name: "lfsvc".to_owned(),
+            location_service_name: crate::config::catalog::DEFAULT_LOCATION_SERVICE_NAME.to_owned(),
             stale_servers_to_purge: Vec::new(),
-            probe_domains: vec!["example.com".to_owned()],
+            probe_domains: vec![crate::config::catalog::DEFAULT_DOH_PROBE_DOMAIN.to_owned()],
             probe_timeout_sec: crate::config::catalog::RANGE_DOH_PROBE_TIMEOUT_SEC.default,
             retry_delay_sec: crate::config::catalog::RANGE_DOH_RETRY_DELAY_SEC.default,
             failopen_cooldown_minutes: crate::config::catalog::RANGE_DOH_FAILOPEN_COOLDOWN_MIN
                 .default,
-            restart_flag_file: "restart-upstream.flag".to_owned(),
+            restart_flag_file: crate::config::catalog::DEFAULT_DOH_RESTART_FLAG_FILE.to_owned(),
         }
     }
 

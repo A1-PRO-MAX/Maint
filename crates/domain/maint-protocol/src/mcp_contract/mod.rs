@@ -14,8 +14,8 @@ pub const MAX_MCP_STDIO_LINE_BYTES: usize = 1024 * 1024;
 /// Maximum serialized `structuredContent` payload ceiling before truncation + resource spillover.
 pub const MAX_MCP_RESPONSE_BYTES: usize = 1536 * 1024;
 
-/// Supported MCP protocol negotiation order (newest preferred; `v3.6.0` adds stateless `2026-07-28` alongside `2025-11-25` & `2025-06-18`).
-pub const SUPPORTED_MCP_VERSIONS: [&str; 3] = ["2026-07-28", "2025-11-25", "2025-06-18"];
+/// Supported MCP protocol negotiation version (`v4.0.0` strictly enforces `2026-07-28`).
+pub const SUPPORTED_MCP_VERSIONS: [&str; 1] = ["2026-07-28"];
 
 /// Official MCP `2026-07-28` async Tasks extension identifier.
 pub const MCP_TASKS_EXTENSION_ID: &str = "io.modelcontextprotocol/tasks";

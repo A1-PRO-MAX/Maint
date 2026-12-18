@@ -2,7 +2,7 @@
 
 > [English](CONTRIBUTING.md) · [简体中文](CONTRIBUTING.zh-CN.md) · [AI Agent Guide](AGENTS.md) · [Docs Hub](docs/README.md) · [Security](SECURITY.md)
 >
-> Last Verified: 2026-12-16 (`v3.20.0`)
+> Last Verified: 2026-12-18 (`v4.0.0`)
 
 Thank you for contributing to **`Maint`**. Because this project operates as a dual-privilege Windows maintenance kernel, storage governor, and AI agent telemetry backend, every change is held to strict reliability, safety, and zero-regression standards.
 
@@ -17,7 +17,7 @@ Thank you for contributing to **`Maint`**. Because this project operates as a du
 3. **Neutral Core, Overlays at the Edge**:
    Never hardcode machine-specific paths, drive letters, third-party tool names, or active network/proxy rules into `maint-*` core defaults (`Policy::default()` / `policy.json`). Express host specifics via `maint init --discover`, `*.local.json` overlays, `ports.json`, `network-stacks.local.json`, or `NetworkPreset`s.
 4. **Native Win32 / NT / COM & Crate Layering**:
-   Keep core business, data, governance, protocol, and bus crates cleanly decoupled from Windows FFI (`maint-win32`). Keep all `windows` / `windows-sys` / `winreg` FFI and `CREATE_NO_WINDOW` helpers isolated inside `crates/platform/maint-win32`. Never spawn interactive `powershell.exe`, `cmd.exe`, or scripting interpreter trampolines on hot paths (`no-spawn-in-zero-pty.yml`). Callers requiring session analytics must depend explicitly on `maint-sessions` (no wildcard facade re-exports).
+   Keep core business, data, governance, protocol, and bus crates cleanly decoupled from Windows FFI (`maint-win32`). Keep all `windows` / `windows-sys` / `winreg` FFI and `CREATE_NO_WINDOW` helpers isolated inside `crates/platform/maint-win32`. Never spawn interactive `powershell.exe`, `cmd.exe`, or scripting interpreter trampolines on hot paths (`no-spawn-in-non-interactive.yml`). Callers requiring session analytics must depend explicitly on `maint-sessions` (no wildcard facade re-exports).
 5. **100% Production Source Purity & SemVer Discipline**:
    - Production `maint.exe`, `maintd-user.exe`, and `maintd-sys.exe` builds exclude dev tooling, tests, profiling, and Kani markers (`ProdSourcePurity`: **0** `#[cfg(test)]`/`#[cfg(kani)]` or dev features in prod `src/`, `DebugDirectory == 0`, zero `.pdb`); `release`, `bench`, `compat`, `changelog`, `review`, `stats`, `hotspot`, `docs-verify`, and `git` live in **`crates/dev/maint-dev`** (`maint-dev.exe`), while DST doubles, profiling, and **61** bounded Kani formal proofs (5 parallel CI shards, 100% explicit `#[kani::unwind]` bounds) live in **`crates/dev/maint-testkit`**, **`crates/dev/maint-prof`**, and **`crates/dev/maint-formal-proofs`** (plus external `crates/*/*/tests/`).
    - Always build `maint`, `maintd-user`, and `maintd-sys` per package so `maintd-user.exe` stays isolated from `dedup` / `sqlite-sessions` features.

@@ -122,8 +122,10 @@ pub(crate) fn emit_cli_error_with_stream(
             &me_owned
         };
         let stdout = std::io::stdout();
-        let mut sink =
-            maint_core::NdjsonWriterSink::new(stdout.lock(), maint_core::new_op_id("err"));
+        let mut sink = maint_core::NdjsonWriterSink::new(
+            stdout.lock(),
+            maint_core::new_op_id(maint_core::strings::OP_PREFIX_ERR),
+        );
         if maint_core::emit_stream_error(&mut sink, me_ref).is_ok() && sink.flush().is_ok() {
             return me_ref.exit_code();
         }
@@ -137,16 +139,17 @@ pub(crate) fn emit_cli_error(err: &anyhow::Error, wants_json: bool) -> i32 {
     let env = maint_protocol::build_redacted_error_envelope(
         err.downcast_ref::<MaintError>(),
         || err.to_string(),
-        "Inspect runtime logs via `maint report logs --hours 24`",
+        maint_core::config::catalog::HINT_INSPECT_RUNTIME_LOGS,
     );
     if wants_json {
         if let Ok(js) = serde_json::to_string(&env) {
             println!("{js}");
         } else {
-            eprintln!("maint error: {}", env.message);
+            maint_core::redaction::write_sanitized_stderr_line("maint error: ", &env.message);
         }
     } else {
-        eprintln!("maint error [{}]: {}", env.error_code, env.message);
+        let prefix = format!("maint error [{}]: ", env.error_code);
+        maint_core::redaction::write_sanitized_stderr_line(&prefix, &env.message);
     }
     env.exit_code
 }
@@ -160,14 +163,16 @@ pub(crate) fn emit_parse_error(msg: &str, wants_json: bool) -> i32 {
             println!("{js}");
         }
     } else {
-        eprintln!("{msg}");
+        maint_core::redaction::write_sanitized_stderr_line("", &env.message);
     }
-    30
+    maint_core::config::catalog::EXIT_CODE_INVALID_ARGS
 }
 
 fn command_tier(name: &str) -> &'static str {
     maint_protocol::lookup_cli_operation(name, None)
-        .map_or("T2_UNKNOWN_VERIFY", |op| op.cli_tier_label)
+        .map_or(maint_core::config::catalog::CLI_TIER_UNKNOWN_VERIFY, |op| {
+            op.cli_tier_label
+        })
 }
 
 pub fn subcommand_tier(parent: &str, sub: &str) -> &'static str {

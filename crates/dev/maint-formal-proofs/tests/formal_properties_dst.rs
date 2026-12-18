@@ -184,7 +184,9 @@ fn prop_redact_text_idempotent_and_zero_secret_leak() {
         assert_eq!(once, twice, "redact_text_cow must be idempotent");
         assert!(
             !once.contains(&tok),
-            "raw secret leaked after redaction: `{once}`"
+            "raw secret leaked after redaction (kind={kind}, input_len={}, output_len={})",
+            sample.len(),
+            once.len()
         );
     }
 }
@@ -389,6 +391,34 @@ fn fuzz_seed_regression_smoke() {
     }
 }
 
+fn authorize_test_standalone(
+    policy: &Policy,
+    out_dir: Option<&std::path::Path>,
+    req: &GovernanceRequest<'_>,
+) -> maint_core::error::Result<maint_governance::GovernancePermit> {
+    let ctx = maint_core::ExecutionContext::enter(
+        None,
+        None,
+        None,
+        maint_core::ExposurePolicy {
+            tier: req.required_tier,
+            dry_run: req.dry_run,
+            approve: req.approve,
+            ..Default::default()
+        },
+        None,
+    );
+    let ledger = out_dir.map(governance_decisions_path);
+    GovernanceKernel::authorize_with_runtime(
+        &ctx,
+        policy,
+        ledger.as_deref(),
+        req,
+        &OcapAuthorizationMeta::default(),
+        &policy.governance_runtime,
+    )
+}
+
 #[test]
 fn prop_governance_never_mints_permit_when_dry_run_or_unapproved() {
     let policy = Policy::default();
@@ -413,7 +443,7 @@ fn prop_governance_never_mints_permit_when_dry_run_or_unapproved() {
             requires_delete_tree_guard: false,
         };
         assert_eq!(
-            GovernanceKernel::authorize_standalone(&policy, None, &req).is_ok(),
+            authorize_test_standalone(&policy, None, &req).is_ok(),
             expect_ok,
             "dry-run mints plan-only; unapproved T1/T2 fails closed"
         );
@@ -451,7 +481,7 @@ fn prop_governance_rejects_protected_paths_and_variants() {
             requires_safelist: true,
             requires_delete_tree_guard: true,
         };
-        assert!(GovernanceKernel::authorize_standalone(&policy, None, &req).is_err());
+        assert!(authorize_test_standalone(&policy, None, &req).is_err());
     }
 }
 
@@ -473,7 +503,7 @@ fn governance_ledger_hash_chain_verifies_and_detects_tampering() {
         requires_safelist: true,
         requires_delete_tree_guard: true,
     };
-    assert!(GovernanceKernel::authorize_standalone(&policy, Some(td.path()), &allow_req).is_ok());
+    assert!(authorize_test_standalone(&policy, Some(td.path()), &allow_req).is_ok());
 
     let deny_req = GovernanceRequest {
         op_id: "op-deny-2",
@@ -485,7 +515,7 @@ fn governance_ledger_hash_chain_verifies_and_detects_tampering() {
         requires_safelist: true,
         requires_delete_tree_guard: true,
     };
-    assert!(GovernanceKernel::authorize_standalone(&policy, Some(td.path()), &deny_req).is_err());
+    assert!(authorize_test_standalone(&policy, Some(td.path()), &deny_req).is_err());
 
     let audit = verify_governance_ledger_chain(td.path());
     assert!(audit.ok);
@@ -515,12 +545,12 @@ fn linear_governance_permit_consume_once_enforces_action_and_merkle_checkpoint()
         requires_safelist: true,
         requires_delete_tree_guard: false,
     };
-    let first = GovernanceKernel::authorize_standalone(&policy, Some(td.path()), &req);
+    let first = authorize_test_standalone(&policy, Some(td.path()), &req);
     assert!(first.is_ok(), "expected permit");
     if let Ok(permit) = first {
         assert!(permit.consume_once("plan.apply").is_err());
     }
-    if let Ok(permit) = GovernanceKernel::authorize_standalone(&policy, Some(td.path()), &req) {
+    if let Ok(permit) = authorize_test_standalone(&policy, Some(td.path()), &req) {
         assert!(permit.consume_once("clean").is_ok());
     }
     let head = compute_governance_merkle_head(td.path());
@@ -545,7 +575,7 @@ fn dst_permit_expiry_virtual_clock_and_tampered_ledger_fail_closed() {
         requires_safelist: true,
         requires_delete_tree_guard: false,
     };
-    if let Ok(p) = GovernanceKernel::authorize_standalone(&policy, Some(td.path()), &req) {
+    if let Ok(p) = authorize_test_standalone(&policy, Some(td.path()), &req) {
         let clk = VirtualClock::new(p.expires_at_epoch_sec());
         assert!(!p.is_expired_at(clk.now_utc().timestamp()));
         clk.advance_secs(1);
@@ -601,20 +631,38 @@ fn ocap_attenuation_toctou_cas_idempotency_and_fail_closed_ledger() {
             kind: PrincipalKind::AiAgentMcp,
             ..Default::default()
         },
-        budget: BlastRadiusBudget::zero_pty_bounded(4, 1024 * 1024, 4),
+        budget: BlastRadiusBudget::bounded(4, 1024 * 1024, 4),
         args_sha256: Some(&args_hash),
         precondition_etag: Some("etag-v1"),
         actual_etag: Some("etag-v2"),
         ..Default::default()
     };
-    assert!(GovernanceKernel::authorize_ocap_port(&ctx, &policy, None, &req, &bad_cas).is_err());
+    assert!(
+        GovernanceKernel::authorize_with_runtime(
+            &ctx,
+            &policy,
+            None,
+            &req,
+            &bad_cas,
+            &policy.governance_runtime,
+        )
+        .is_err()
+    );
 
     let over_budget = OcapAuthorizationMeta {
-        budget: BlastRadiusBudget::zero_pty_bounded(1, 1024, 1),
+        budget: BlastRadiusBudget::bounded(1, 1024, 1),
         ..bad_cas.clone()
     };
     assert!(
-        GovernanceKernel::authorize_ocap_port(&ctx, &policy, None, &req, &over_budget).is_err()
+        GovernanceKernel::authorize_with_runtime(
+            &ctx,
+            &policy,
+            None,
+            &req,
+            &over_budget,
+            &policy.governance_runtime,
+        )
+        .is_err()
     );
 
     let good_meta = OcapAuthorizationMeta {
@@ -623,45 +671,68 @@ fn ocap_attenuation_toctou_cas_idempotency_and_fail_closed_ledger() {
         idempotency_key: Some("idem-1"),
         ..bad_cas
     };
-    if let Ok(p) = GovernanceKernel::authorize_ocap_port(&ctx, &policy, None, &req, &good_meta) {
+    if let Ok(p) = GovernanceKernel::authorize_with_runtime(
+        &ctx,
+        &policy,
+        None,
+        &req,
+        &good_meta,
+        &policy.governance_runtime,
+    ) {
         assert!(
             p.attenuate(
                 std::slice::from_ref(&t1),
-                BlastRadiusBudget::zero_pty_bounded(8, 1024 * 1024, 4),
+                BlastRadiusBudget::bounded(8, 1024 * 1024, 4),
                 30,
                 "subagent-1",
             )
             .is_err()
         );
     }
-    if let Ok(p) = GovernanceKernel::authorize_ocap_port(&ctx, &policy, None, &req, &good_meta) {
+    if let Ok(p) = GovernanceKernel::authorize_with_runtime(
+        &ctx,
+        &policy,
+        None,
+        &req,
+        &good_meta,
+        &policy.governance_runtime,
+    ) {
         assert!(
             p.attenuate(
                 std::slice::from_ref(&t_out),
-                BlastRadiusBudget::zero_pty_bounded(1, 1024, 1),
+                BlastRadiusBudget::bounded(1, 1024, 1),
                 30,
                 "subagent-1",
             )
             .is_err()
         );
     }
-    if let Ok(p) = GovernanceKernel::authorize_ocap_port(&ctx, &policy, None, &req, &good_meta)
-        && let Ok(c) = p.attenuate(
-            std::slice::from_ref(&t1),
-            BlastRadiusBudget::zero_pty_bounded(1, 512 * 1024, 1),
-            30,
-            "subagent-1",
-        )
-    {
+    if let Ok(p) = GovernanceKernel::authorize_with_runtime(
+        &ctx,
+        &policy,
+        None,
+        &req,
+        &good_meta,
+        &policy.governance_runtime,
+    ) && let Ok(c) = p.attenuate(
+        std::slice::from_ref(&t1),
+        BlastRadiusBudget::bounded(1, 512 * 1024, 1),
+        30,
+        "subagent-1",
+    ) {
         assert_eq!(c.principal().delegation_depth, 1);
         assert_eq!(c.principal().delegated_from.as_deref(), Some("agent-main"));
         if let Ok(r) = c.consume_for_execution("clean.apply", Some(&args_hash), Some(&t1)) {
+            let kr = r.to_kernel_receipt("agent-main", 1_796_800_000);
             let mut idem = IdempotencyLedger::with_capacity(32);
             assert_eq!(idem.lookup("idem-1", &args_hash), IdempotencyLookup::Fresh);
-            idem.record("idem-1".to_owned(), args_hash.clone(), r.clone());
+            assert!(
+                idem.record("idem-1".to_owned(), args_hash.clone(), kr.clone())
+                    .is_ok()
+            );
             assert_eq!(
                 idem.lookup("idem-1", &args_hash),
-                IdempotencyLookup::Replay(r)
+                IdempotencyLookup::Replay(kr)
             );
             assert!(matches!(
                 idem.lookup("idem-1", "different-hash"),
@@ -673,12 +744,13 @@ fn ocap_attenuation_toctou_cas_idempotency_and_fail_closed_ledger() {
         let dir_as_file = td.path().join("cannot_write_dir_as_ledger");
         assert!(std::fs::create_dir_all(&dir_as_file).is_ok());
         assert!(
-            GovernanceKernel::authorize_ocap_port(
+            GovernanceKernel::authorize_with_runtime(
                 &ctx,
                 &policy,
                 Some(&dir_as_file),
                 &req,
-                &good_meta
+                &good_meta,
+                &policy.governance_runtime,
             )
             .is_err()
         );
@@ -843,8 +915,8 @@ fn dst_plan9_kernel_router_cap_ns_idempotency_200_seeds() {
         StaticClock,
     };
 
-    let profile = maint_governance_core::GovernanceKernelProfileV1::from_preset(
-        GovernancePresetId::ZeroPtyStrict,
+    let profile = maint_governance_core::SecurityGovernanceProfileV4::from_preset(
+        GovernancePresetId::StrictNonInteractive,
     );
     let Ok(compiled) = GovernancePolicyCompiler::compile(&profile, 1) else {
         return;
@@ -881,7 +953,7 @@ fn dst_plan9_kernel_router_cap_ns_idempotency_200_seeds() {
                 kind: PrincipalKind::AiAgentMcp,
                 ..Default::default()
             },
-            budget: BlastRadiusBudget::zero_pty_bounded(4, 4096, 2),
+            budget: BlastRadiusBudget::bounded(4, 4096, 2),
             domain_id,
             manifest_id: 42,
             ..Default::default()
@@ -923,8 +995,8 @@ fn series3_extreme_perf_and_ring0_formal_invariants_suite() {
         NumericOcapMeta, PrincipalKind, StaticClock,
     };
 
-    let profile = maint_governance_core::GovernanceKernelProfileV1::from_preset(
-        GovernancePresetId::ZeroPtyStrict,
+    let profile = maint_governance_core::SecurityGovernanceProfileV4::from_preset(
+        GovernancePresetId::StrictNonInteractive,
     );
     let Ok(compiled) = GovernancePolicyCompiler::compile(&profile, 1) else {
         return;
@@ -956,14 +1028,14 @@ fn series3_extreme_perf_and_ring0_formal_invariants_suite() {
     let meta = NumericOcapMeta {
         principal_id_hash: 1,
         principal_kind: PrincipalKind::AiAgentMcp,
-        budget: BlastRadiusBudget::zero_pty_bounded(4, 4096, 2),
+        budget: BlastRadiusBudget::bounded(4, 4096, 2),
         args_sha256: args,
         precondition_etag_hash: 0,
         actual_etag_hash: 0,
         estimated_bytes: 0,
         estimated_deletes: 0,
         requested_subprocesses: 0,
-        enforce_zero_pty: true,
+        deny_agent_subprocesses: true,
         allow_empty_targets: false,
         cap_binding: None,
         permit_ttl_secs: None,

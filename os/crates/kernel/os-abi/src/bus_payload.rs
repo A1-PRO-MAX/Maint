@@ -217,26 +217,34 @@ impl ElicitationRespondPayloadV2 {
         if bytes.len() != 184 {
             return Err(KernelErrorCode::InvalidLength);
         }
-        let mut this = Self {
+        let copy_exact = |range: core::ops::Range<usize>| -> Result<[u8; 32], KernelErrorCode> {
+            bytes
+                .get(range)
+                .and_then(|s| <[u8; 32]>::try_from(s).ok())
+                .ok_or(KernelErrorCode::InvalidLength)
+        };
+        let reserved0 = bytes
+            .get(25..32)
+            .and_then(|s| <[u8; 7]>::try_from(s).ok())
+            .ok_or(KernelErrorCode::InvalidLength)?;
+        let nonce_slice = bytes
+            .get(160..176)
+            .and_then(|s| <[u8; 16]>::try_from(s).ok())
+            .ok_or(KernelErrorCode::InvalidLength)?;
+        let this = Self {
             approval_id: read_u64_le(bytes, 0),
             policy_epoch: read_u64_le(bytes, 8),
             session_badge: read_u64_le(bytes, 16),
             decision: bytes[24],
-            reserved0: [0u8; 7],
-            bound_action_sha256: [0u8; 32],
-            bound_uri_sha256: [0u8; 32],
-            bound_args_sha256: [0u8; 32],
-            bound_profile_sha256: [0u8; 32],
-            nonce: [0u8; 16],
+            reserved0,
+            bound_action_sha256: copy_exact(32..64)?,
+            bound_uri_sha256: copy_exact(64..96)?,
+            bound_args_sha256: copy_exact(96..128)?,
+            bound_profile_sha256: copy_exact(128..160)?,
+            nonce: nonce_slice,
             crc32c: read_u32_le(bytes, 176),
             reserved1: read_u32_le(bytes, 180),
         };
-        this.reserved0.copy_from_slice(&bytes[25..32]);
-        this.bound_action_sha256.copy_from_slice(&bytes[32..64]);
-        this.bound_uri_sha256.copy_from_slice(&bytes[64..96]);
-        this.bound_args_sha256.copy_from_slice(&bytes[96..128]);
-        this.bound_profile_sha256.copy_from_slice(&bytes[128..160]);
-        this.nonce.copy_from_slice(&bytes[160..176]);
         this.validate(bytes)?;
         Ok(this)
     }

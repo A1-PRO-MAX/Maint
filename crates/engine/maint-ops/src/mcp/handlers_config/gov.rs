@@ -1,25 +1,36 @@
 //! AI-Agent rapid declarative governance profile control-plane handlers (`gov.*`).
 
 use super::*;
-use maint_governance::{GovernanceKernelProfileV1, GovernancePresetId, GovernanceProfileStore};
+use crate::services::{ControlPlaneService, HostOpsRuntime};
+use maint_governance::{GovernancePresetId, SecurityGovernanceProfileV4};
+
+fn allowed_preset_names() -> String {
+    GovernancePresetId::ALL
+        .iter()
+        .map(|preset_id| preset_id.as_str())
+        .collect::<Vec<_>>()
+        .join("|")
+}
 
 fn resolve_candidate_profile(
     args: &Value,
-) -> std::result::Result<GovernanceKernelProfileV1, DispatchErr> {
+) -> std::result::Result<SecurityGovernanceProfileV4, DispatchErr> {
     if let Some(raw_profile) = args.get("govProfile") {
-        return serde_json::from_value::<GovernanceKernelProfileV1>(raw_profile.clone())
-            .map_err(|e| DispatchErr::Protocol(-32602, format!("invalid `govProfile`: {e}")));
+        return serde_json::from_value::<SecurityGovernanceProfileV4>(raw_profile.clone()).map_err(
+            |parse_err| DispatchErr::Protocol(-32602, format!("invalid `govProfile`: {parse_err}")),
+        );
     }
     if let Some(preset_raw) = args.get("govPreset").and_then(Value::as_str) {
         let preset = GovernancePresetId::parse(preset_raw).ok_or_else(|| {
             DispatchErr::Protocol(
                 -32602,
                 format!(
-                    "unknown `govPreset` `{preset_raw}` (expected zero_pty_strict|agent_sandbox|headless_server|ring0_microkernel)"
+                    "unknown `govPreset` `{preset_raw}` (expected {})",
+                    allowed_preset_names()
                 ),
             )
         })?;
-        return Ok(GovernanceKernelProfileV1::from_preset(preset));
+        return Ok(SecurityGovernanceProfileV4::from_preset(preset));
     }
     Err(DispatchErr::Protocol(
         -32602,
@@ -28,88 +39,70 @@ fn resolve_candidate_profile(
 }
 
 pub(crate) fn handle_gov_control_action(
-    sub: &str,
-    args: &Value,
+    sub_action: &str,
+    json_args: &Value,
     main_dir: &Path,
     out_dir: &Path,
     default_dry_run: bool,
 ) -> std::result::Result<Value, DispatchErr> {
-    let expected_etag = args
+    let expected_etag = json_args
         .get("preconditionEtag")
         .and_then(Value::as_str)
         .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let approve = args
+        .filter(|etag| !etag.is_empty());
+    let approve = json_args
         .get("approve")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let dry_run = args
+    let dry_run = json_args
         .get("dryRun")
         .and_then(Value::as_bool)
         .unwrap_or(!approve || default_dry_run);
+    let is_readonly = matches!(sub_action, "presets" | "inspect" | "plan_apply");
+    let mut exec_ctx = maint_core::ExecutionContext::enter(
+        None,
+        None,
+        None,
+        maint_core::ExposurePolicy {
+            tier: if is_readonly || dry_run {
+                maint_core::ExposureTier::T0ReadOnly
+            } else {
+                maint_core::ExposureTier::T1Reversible
+            },
+            dry_run: is_readonly || dry_run,
+            approve: !is_readonly && approve,
+            ..Default::default()
+        },
+        None,
+    );
 
-    match sub {
-        "presets" => {
-            let mut payload = maint_protocol::build_governance_presets_payload();
-            if let Some(obj) = payload.as_object_mut() {
-                obj.insert(
-                    "profileSchema".to_owned(),
-                    maint_protocol::governance_profile_json_schema(),
-                );
-            }
-            Ok(payload)
-        }
-        "inspect" => {
-            let view = GovernanceProfileStore::inspect(out_dir);
-            serialize_tool_result(view)
-        }
+    match sub_action {
+        "presets" => HostOpsRuntime
+            .gov_presets(&mut exec_ctx)
+            .map_err(DispatchErr::from),
+        "inspect" => HostOpsRuntime
+            .gov_inspect(&mut exec_ctx, main_dir, out_dir)
+            .map_err(DispatchErr::from),
         "plan_apply" => {
-            let candidate = resolve_candidate_profile(args)?;
-            let outcome = GovernanceProfileStore::plan_apply(out_dir, &candidate, expected_etag);
-            serialize_tool_result(outcome)
+            let candidate = resolve_candidate_profile(json_args)?;
+            HostOpsRuntime
+                .gov_plan_apply(&mut exec_ctx, main_dir, out_dir, &candidate, expected_etag)
+                .map_err(DispatchErr::from)
         }
         "apply" => {
-            let candidate = resolve_candidate_profile(args)?;
-            if !dry_run && approve {
-                let _receipt = crate::governance_gate::authorize_ops_mutation(
-                    None,
-                    main_dir,
-                    Some(out_dir),
-                    "mcp.gov.apply",
-                    maint_core::ExposureTier::T1Reversible,
-                    true,
-                    &[],
-                    false,
-                )?;
-            }
-            let outcome = GovernanceProfileStore::apply(
-                out_dir,
-                &candidate,
-                expected_etag,
-                dry_run,
-                approve,
-            )?;
-            serialize_tool_result(outcome)
+            let candidate = resolve_candidate_profile(json_args)?;
+            HostOpsRuntime
+                .gov_apply(&mut exec_ctx, main_dir, out_dir, &candidate, expected_etag)
+                .map_err(DispatchErr::from)
         }
         "rollback" => {
-            let gen_opt = args
+            let lkg_generation = json_args
                 .get("lkgGeneration")
                 .and_then(Value::as_u64)
-                .and_then(|v| usize::try_from(v).ok());
-            if !dry_run && approve {
-                let _receipt = crate::governance_gate::authorize_ops_mutation(
-                    None,
-                    main_dir,
-                    Some(out_dir),
-                    "mcp.gov.rollback",
-                    maint_core::ExposureTier::T1Reversible,
-                    true,
-                    &[],
-                    false,
-                )?;
-            }
-            let outcome = GovernanceProfileStore::rollback(out_dir, gen_opt, dry_run, approve)?;
-            serialize_tool_result(outcome)
+                .and_then(|raw_gen| usize::try_from(raw_gen).ok());
+            HostOpsRuntime
+                .gov_rollback(&mut exec_ctx, main_dir, out_dir, lkg_generation)
+                .map_err(DispatchErr::from)
         }
         other => Err(DispatchErr::Protocol(
             -32602,

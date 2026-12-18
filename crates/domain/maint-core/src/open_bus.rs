@@ -11,13 +11,12 @@ pub const WELL_KNOWN_MCP_PATH: &str = "/.well-known/mcp.json";
 pub const WELL_KNOWN_AGENT_CARD_PATH: &str = "/.well-known/agent-card.json";
 
 /// Supported Open Telemetry Bus protocols advertised in `/v1/telemetry/discovery` and `/v1/telemetry/health`.
-pub const OPEN_BUS_PROTOCOLS: [&str; 7] = [
+pub const OPEN_BUS_PROTOCOLS: [&str; 6] = [
     "cloudevents/1.0",
     "openmetrics/1.0",
     "otlp-http-json/1.0",
     "json-schema/2020-12",
     "asyncapi/3.0",
-    "mcp/2025-11-25",
     "mcp/2026-07-28",
 ];
 
@@ -88,7 +87,7 @@ pub const OPEN_BUS_ROUTES: [OpenBusRouteSpec; 29] = [
         path: WELL_KNOWN_MCP_PATH,
         method: "GET",
         content_type: "application/json",
-        summary: "Standardized MCP 2026-07-28 / 2025-11-25 server discovery document",
+        summary: "Standardized MCP 2026-07-28 server discovery document",
     },
     OpenBusRouteSpec {
         key: "wellKnownAgentCard",
@@ -120,7 +119,7 @@ pub const OPEN_BUS_ROUTES: [OpenBusRouteSpec; 29] = [
         path: "/mcp",
         method: "POST",
         content_type: "application/json",
-        summary: "MCP 2026-07-28 / 2025-11-25 Streamable HTTP T0 read-only JSON-RPC / SSE endpoint",
+        summary: "MCP 2026-07-28 Streamable HTTP T0 read-only JSON-RPC / SSE endpoint",
     },
     OpenBusRouteSpec {
         key: "mcpStream",

@@ -102,10 +102,9 @@ impl BudgetContext {
             .saturating_sub(self.consumed_deletes.saturating_add(self.delegated_deletes))
     }
 
-    /// Atomically pre-charge the authoritative `ChargeVector` before side effects.
-    /// Zero-PTY is absolute: any subprocess charge is rejected for agent callers.
-    pub fn charge(
-        &mut self,
+    /// Validate without mutating whether `charge` fits within remaining unallocated budget.
+    pub const fn can_charge(
+        &self,
         targets: u64,
         bytes: u64,
         deletes: u64,
@@ -117,36 +116,46 @@ impl BudgetContext {
         if subprocesses > 0 {
             return Err(KernelErrorCode::PermissionDenied);
         }
-        let next_targets = self
-            .consumed_targets
-            .checked_add(targets)
-            .ok_or(KernelErrorCode::BudgetExhausted)?;
-        let next_bytes = self
-            .consumed_bytes
-            .checked_add(bytes)
-            .ok_or(KernelErrorCode::BudgetExhausted)?;
-        let next_deletes = self
-            .consumed_deletes
-            .checked_add(deletes)
-            .ok_or(KernelErrorCode::BudgetExhausted)?;
-        let total_targets = next_targets
-            .checked_add(self.delegated_targets)
-            .ok_or(KernelErrorCode::BudgetExhausted)?;
-        let total_bytes = next_bytes
-            .checked_add(self.delegated_bytes)
-            .ok_or(KernelErrorCode::BudgetExhausted)?;
-        let total_deletes = next_deletes
-            .checked_add(self.delegated_deletes)
-            .ok_or(KernelErrorCode::BudgetExhausted)?;
+        let Some(next_targets) = self.consumed_targets.checked_add(targets) else {
+            return Err(KernelErrorCode::BudgetExhausted);
+        };
+        let Some(next_bytes) = self.consumed_bytes.checked_add(bytes) else {
+            return Err(KernelErrorCode::BudgetExhausted);
+        };
+        let Some(next_deletes) = self.consumed_deletes.checked_add(deletes) else {
+            return Err(KernelErrorCode::BudgetExhausted);
+        };
+        let Some(total_targets) = next_targets.checked_add(self.delegated_targets) else {
+            return Err(KernelErrorCode::BudgetExhausted);
+        };
+        let Some(total_bytes) = next_bytes.checked_add(self.delegated_bytes) else {
+            return Err(KernelErrorCode::BudgetExhausted);
+        };
+        let Some(total_deletes) = next_deletes.checked_add(self.delegated_deletes) else {
+            return Err(KernelErrorCode::BudgetExhausted);
+        };
         if total_targets > self.max_targets
             || total_bytes > self.max_bytes
             || total_deletes > self.max_deletes
         {
             return Err(KernelErrorCode::BudgetExhausted);
         }
-        self.consumed_targets = next_targets;
-        self.consumed_bytes = next_bytes;
-        self.consumed_deletes = next_deletes;
+        Ok(())
+    }
+
+    /// Atomically pre-charge the authoritative `ChargeVector` before side effects.
+    /// Zero-PTY is absolute: any subprocess charge is rejected for agent callers.
+    pub fn charge(
+        &mut self,
+        targets: u64,
+        bytes: u64,
+        deletes: u64,
+        subprocesses: u32,
+    ) -> Result<(), KernelErrorCode> {
+        self.can_charge(targets, bytes, deletes, subprocesses)?;
+        self.consumed_targets += targets;
+        self.consumed_bytes += bytes;
+        self.consumed_deletes += deletes;
         Ok(())
     }
 

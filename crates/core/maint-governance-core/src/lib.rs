@@ -1,7 +1,7 @@
 //! Bare-metal `#![no_std]` + `alloc`, `#![forbid(unsafe_code)]` OCap Governance Kernel.
 //!
-//! Designed for both userspace hosts (`maint-governance`) and future Zero-PTY, Global-MCP
-//! native Rust OS kernels (`x86_64-unknown-none`) with zero filesystem, OS, or PTY dependencies.
+//! Designed for both userspace hosts (`maint-governance`) and isolated microkernel
+//! Global-MCP runtimes (`x86_64-unknown-none`) with zero filesystem, OS, or PTY dependencies.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -21,17 +21,17 @@ pub use pdp::{
     ApprovalFlags, BlastRadiusBudget, CapBinding, CapRevocationCheckPort, ExposureTier,
     FixedRingNumericLedger, GENESIS_HASH, GovernanceErrorCode, GovernanceLedgerPort,
     IdempotencyLedger, IdempotencyLookup, KernelConsumedReceipt, KernelDecisionReceipt,
-    KernelGovernanceError, KernelGovernancePdp, KernelPermit, KernelPolicyDenial, KernelPolicyPort,
-    KernelRequest, MAX_DELEGATION_DEPTH, MemoryGovernanceLedger, MonotonicClockPort,
-    NumericKernelPermit, NumericKernelRequest, NumericLedgerPort, NumericOcapMeta,
-    NumericReceiptRecord, OcapRequestMeta, PolicyEffect, PrincipalContext, PrincipalKind,
-    StaticClock, canonical_args_sha256, check_dry_run_plan_gate, check_mutation_approval_gate,
-    check_precondition_etag_hash_matches, check_precondition_etag_matches,
-    compute_kernel_receipt_hash, permit::unconsumed_dropped_count, scoped_idempotency_key,
-    uri_within_prefix,
+    KernelGovernanceError, KernelGovernancePdp, KernelPermit, KernelPermitParts,
+    KernelPolicyDenial, KernelPolicyPort, KernelRequest, MAX_DELEGATION_DEPTH,
+    MemoryGovernanceLedger, MonotonicClockPort, NumericKernelPermit, NumericKernelRequest,
+    NumericLedgerPort, NumericOcapMeta, NumericReceiptRecord, OcapRequestMeta, PolicyEffect,
+    PrincipalContext, PrincipalKind, StaticClock, canonical_args_sha256, check_dry_run_plan_gate,
+    check_mutation_approval_gate, check_precondition_etag_hash_matches,
+    check_precondition_etag_matches, compute_kernel_receipt_hash, permit::unconsumed_dropped_count,
+    scoped_idempotency_key, uri_within_prefix,
 };
 pub use profile::{
-    CompiledGovernancePolicy, GovernanceCompileViolation, GovernanceKernelProfileV1,
-    GovernancePolicyCompiler, GovernancePresetId, NamespacePolicyRuleV1, PolicyChangeVerdict,
-    PrincipalCeilingRuleV1, check_anti_downgrade, compute_profile_fingerprint,
+    CompiledGovernancePolicy, GovernanceCompileViolation, GovernancePolicyCompiler,
+    GovernancePresetId, NamespacePolicyRuleV1, PolicyChangeVerdict, PrincipalCeilingRuleV1,
+    SecurityGovernanceProfileV4, check_anti_downgrade, compute_profile_fingerprint,
 };

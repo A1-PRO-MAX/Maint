@@ -314,7 +314,7 @@ pub fn build_extension_topology(
                 id: comp.id.clone(),
                 kind: ManagedUnitKind::Companion,
                 owner: comp.resolved_owner().to_owned(),
-                dependencies: comp.effective_dependencies(),
+                dependencies: comp.resolved_depends_on(),
             });
         }
     }

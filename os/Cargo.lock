@@ -68,7 +68,7 @@ checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
 name = "maint-data-core"
-version = "3.20.0"
+version = "4.0.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -76,7 +76,7 @@ dependencies = [
 
 [[package]]
 name = "maint-governance-core"
-version = "3.20.0"
+version = "4.0.0"
 dependencies = [
  "maint-primitives",
  "serde",
@@ -85,7 +85,7 @@ dependencies = [
 
 [[package]]
 name = "maint-primitives"
-version = "3.20.0"
+version = "4.0.0"
 dependencies = [
  "serde",
 ]
@@ -307,7 +307,6 @@ version = "0.1.0"
 dependencies = [
  "maint-data-core",
  "maint-governance-core",
- "maint-primitives",
  "os-abi",
  "os-tcb",
 ]

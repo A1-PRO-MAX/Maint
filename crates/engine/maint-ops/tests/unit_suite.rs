@@ -538,7 +538,14 @@ mod companion {
             enabled: true,
             optional: true,
             owner: "qq-agent-stack".to_owned(),
-            dep_port: 18080,
+            depends_on: vec![maint_core::DependencySpec {
+                target: maint_core::DependencyKind::TcpPortOpen {
+                    host: maint_core::config::catalog::LOOPBACK_IPV4.to_owned(),
+                    port: 18080,
+                },
+                required: true,
+                startup_only: false,
+            }],
             readiness_ports: vec![6185],
             start_command: r"C:\Python\pythonw.exe".to_owned(),
             start_arguments: "start.py".to_owned(),
@@ -610,7 +617,14 @@ mod companion {
         let pol = Policy::default();
         let bad = CompanionSupervisorSpec {
             id: "bad_shell".to_owned(),
-            dep_port: 18080,
+            depends_on: vec![maint_core::DependencySpec {
+                target: maint_core::DependencyKind::TcpPortOpen {
+                    host: maint_core::config::catalog::LOOPBACK_IPV4.to_owned(),
+                    port: 18080,
+                },
+                required: true,
+                startup_only: false,
+            }],
             readiness_ports: vec![6185],
             start_command: "cmd.exe".to_owned(),
             start_arguments: "/c echo hi".to_owned(),
@@ -633,17 +647,26 @@ mod companion {
             owner: "bot-stack".to_owned(),
             enabled: true,
             optional: true,
-            dep_port: 18080,
             readiness_ports: vec![6190],
             start_command: r"C:\Python\pythonw.exe".to_owned(),
             start_arguments: "start.py".to_owned(),
-            depends_on: vec![maint_core::DependencySpec {
-                target: maint_core::DependencyKind::NetworkStackReady {
-                    id: "bot_net".to_owned(),
+            depends_on: vec![
+                maint_core::DependencySpec {
+                    target: maint_core::DependencyKind::TcpPortOpen {
+                        host: maint_core::config::catalog::LOOPBACK_IPV4.to_owned(),
+                        port: 18080,
+                    },
+                    required: true,
+                    startup_only: false,
                 },
-                required: true,
-                ..Default::default()
-            }],
+                maint_core::DependencySpec {
+                    target: maint_core::DependencyKind::NetworkStackReady {
+                        id: "bot_net".to_owned(),
+                    },
+                    required: true,
+                    ..Default::default()
+                },
+            ],
             ..Default::default()
         };
         let up_res = upsert_companion_spec(main_dir, &out_dir, &pol, spec, true, false);

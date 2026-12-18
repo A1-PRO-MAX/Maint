@@ -6,21 +6,24 @@
 
 ## [Unreleased]
 
+## [4.0.0] - 2026-12-18
+
 ### Added
 - `maint-primitives`：为 `SpscRingCursor<CAP>` 新增 Rigtorp 风格影子头尾缓存与批量预留/提交接口（`from_raw`、`try_reserve_push_cached`、`try_reserve_pop_cached`、`try_reserve_push_batch_cached`、`try_reserve_pop_batch_cached`、`commit_push_n`、`commit_pop_n`）及跨回绕边界回归测试。
 - `maint-formal-proofs` 与 CI：将形式化证明矩阵扩容至 **61 项有界 Kani 符号证明**（**5 个并行 CI 分片**，100% 强制显式 `#[kani::unwind(...)]` 上界），并同步扩展 Nightly Miri Tree Borrows 与 `200`-Seed DST 覆盖面。
 - `maint-dev`：跨 `655+` 扫描文件落地 `ModuleSizeGate`（受管模块化目录单文件 `<= 450` 行、零无条件 `#[allow(dead_code)]`）、形式化证明上界与分片登记门禁（`KANI_HARNESS_UNWIND_MISSING`、`KANI_SHARD_UNREGISTERED`）及配置 Glob 自检（`DEAD_CONFIG_GLOB`）。
 
 ### Security
-- `maint-governance-core` 与 `maint-governance`：加固线性 `KernelPermit` 校验消费（`consume_for_execution_checked` 强绑定策略纪元、域、清单与前缀包含并追踪未消费泄漏），落地策略防降级偏序（`check_anti_downgrade`）、数值快路径 `dry_run` 仅计划约束，并以显式 `&mut` 所有权替代 `MemoryGovernanceLedger` 内部 `RefCell`。
+- `maint-governance-core`、`maint-governance` 与 `maint-protocol`：将 OCap 治理内核配置、协议与域分离标签统一升级至 **v4（`SecurityGovernanceProfileV4`、`schemaVersion = 4`、`maint.control.gov.*.v4`、`DOM_TAG_*_V4`、`AgentSubprocessDenied` 及 `maint_primitives::strings` 集中化字符字典）**；加固线性 `KernelPermit` 校验消费（`consume_for_execution_checked` 强绑定策略纪元、域、清单与前缀包含并追踪未消费泄漏），落地策略防降级偏序（`check_anti_downgrade`）、`numeric_pdp.rs` 的 `dry_run` 仅计划约束，并以显式 `&mut` 所有权替代 `MemoryGovernanceLedger` 内部 `RefCell`。
+- **v4.0.0 破坏性兼容层清零**：`SUPPORTED_MCP_VERSIONS` 收口为严格单版本 `["2026-07-28"]`（彻底移除 `2025-11-25` 与 `2025-06-18`），移除 `maint-sessions/legacy-v1-zstd`（`ruzstd` / `MAINTPK1`）兼容特征，统一移除 `GovernanceKernel` / `GovernanceProfileStore` 冗余包装入口（收敛为 `authorize_with_runtime`、`authorize_and_consume_with_runtime` 与 `*_with_cfg`），并彻底移除伴生配置的扁平 `dep_*` 字段，统一采用 `depends_on`（`DependencySpec`）与 `network_stack_id`。
 
 ### Changed
-- 将工作区 Crate 重构为清晰的层次化目录布局（`crates/{core,domain,platform,engine,apps,dev}/`），并统一收敛基准公共框架（`benches/support/bench_harness.rs`）、Crate 静态资源（`assets/`）与规范化集成测试入口（`tests/unit_suite.rs`）。
+- 规范重命名 `numeric_fastpath.rs` -> `numeric_pdp.rs` 与 `.ast-grep/rules/no-spawn-in-zero-pty.yml` -> `no-spawn-in-non-interactive.yml`，并将工作区 Crate 重构为清晰的层次化目录布局（`crates/{core,domain,platform,engine,apps,dev}/`），统一收敛基准公共框架（`benches/support/bench_harness.rs`）、Crate 静态资源（`assets/`）与规范化集成测试入口（`tests/unit_suite.rs`）。
 - 全仓统一 `Maint` 品牌与命名，彻底中性化领域、CLI 与预设标识（`sync-memory-bridge`、`relay_doh`、`cli-filter`、`gateway`），并将内部实验性模块严格收口至默认关闭的可选隔离边界。
 - 补齐 `docs/releases/v3.x/` 全部发行版不可变档案与清单（`v3.0.0 .. v3.20.0`），并进一步收紧兼容性、分层 DAG、AST、Workflow 与配置 Glob 自检门禁。
 
 ### Documentation
-- 全面规范重写并统一中英双语文档库（`README*`、`AGENTS.md`、`CONTRIBUTING*`、`SECURITY*`、`SUPPORT*` 与全部 `docs/*.{md,zh-CN.md}`），精准对齐 `112` 项六维 Schema v3 基准基线（`2026-12-15T16:05:00Z`）、`61` 项 5 分片 Kani 形式化矩阵与 `ModuleSizeGate` / `655+` 文件 `CompatGate` 规范。
+- 全面规范重写并统一 **`v4.0.0`** 中英双语文档库（`README*`、`AGENTS.md`、`CONTRIBUTING*`、`SECURITY*`、`SUPPORT*` 与全部 `docs/*.{md,zh-CN.md}`），精准对齐 `SecurityGovernanceProfileV4`、`MCP 2026-07-28`、`112` 项六维 Schema v3 本机参考基线（明确跨机实测误差说明）、`61` 项 5 分片 Kani 形式化矩阵与 `ModuleSizeGate` / `v4.0.0-strict-governance` `CompatGate` 规范。
 
 ## [3.20.0] - 2026-12-15
 

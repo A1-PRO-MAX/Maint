@@ -6,6 +6,7 @@ use core::fmt;
 
 pub use os_abi::audit::MacAuditEntry;
 use os_abi::audit::{siphash_derive_keys, siphash24_128_words10};
+use os_abi::constants::RING0_REDACTED_DEBUG_LABEL;
 use os_abi::crypto::ct_eq;
 use os_abi::error::KernelErrorCode;
 
@@ -35,7 +36,7 @@ impl<const N: usize> fmt::Debug for SeqMacAuditRing<N> {
             .field("boot_generation", &self.boot_generation)
             .field("stream_id", &self.stream_id)
             .field("next_seq", &self.next_seq)
-            .field("key", &"<redacted>")
+            .field("key", &RING0_REDACTED_DEBUG_LABEL)
             .finish()
     }
 }
@@ -61,6 +62,11 @@ impl<const N: usize> SeqMacAuditRing<N> {
             0
         };
         let (key_k0, key_k1) = siphash_derive_keys(&key);
+        let boot_generation = if boot_generation == 0 {
+            1
+        } else {
+            boot_generation
+        };
         Self {
             entries: [const {
                 MacAuditEntry {
@@ -81,11 +87,7 @@ impl<const N: usize> SeqMacAuditRing<N> {
             len: 0,
             unsealed: 0,
             reserved_urgent: clamped_reserved as u32,
-            boot_generation: if boot_generation == 0 {
-                1
-            } else {
-                boot_generation
-            },
+            boot_generation,
             stream_id: if stream_id == 0 { 1 } else { stream_id },
             next_seq: 1,
             prev_mac: [0u8; 16],
@@ -143,15 +145,6 @@ impl<const N: usize> SeqMacAuditRing<N> {
     #[must_use]
     pub const fn can_append_urgent(&self) -> bool {
         N > 0 && (self.unsealed as usize) < N && self.next_seq != u64::MAX
-    }
-
-    #[inline(always)]
-    const fn wrap_idx(idx: usize) -> usize {
-        if N.is_power_of_two() {
-            idx & (N - 1)
-        } else {
-            idx % N
-        }
     }
 
     #[inline(always)]
@@ -245,10 +238,10 @@ impl<const N: usize> SeqMacAuditRing<N> {
         };
         let mac = self.compute_mac(&entry);
         entry.mac = mac;
-        let slot = Self::wrap_idx((self.head as usize) + (self.len as usize));
+        let slot = os_abi::codec::wrap_ring_index::<N>((self.head as usize) + (self.len as usize));
         self.entries[slot] = entry;
         if (self.len as usize) == N {
-            self.head = Self::wrap_idx((self.head as usize) + 1) as u32;
+            self.head = os_abi::codec::wrap_ring_index::<N>((self.head as usize) + 1) as u32;
             self.window_anchor_prev_mac = self.entries[self.head as usize].prev_mac;
         } else {
             self.len += 1;
@@ -270,7 +263,8 @@ impl<const N: usize> SeqMacAuditRing<N> {
         let start_offset = (self.len as usize).saturating_sub(self.unsealed as usize);
         let mut idx = 0usize;
         while idx < take {
-            out[idx] = self.entries[Self::wrap_idx((self.head as usize) + start_offset + idx)];
+            out[idx] = self.entries
+                [os_abi::codec::wrap_ring_index::<N>((self.head as usize) + start_offset + idx)];
             idx += 1;
         }
         let first_seq = out[0].seq;
@@ -369,7 +363,7 @@ impl<const N: usize> SeqMacAuditRing<N> {
         if index >= (self.len as usize) || N == 0 {
             return None;
         }
-        Some(&self.entries[Self::wrap_idx((self.head as usize) + index)])
+        Some(&self.entries[os_abi::codec::wrap_ring_index::<N>((self.head as usize) + index)])
     }
 
     /// Snapshot the retained window in chronological order (`oldest -> newest`).
@@ -390,52 +384,52 @@ impl<const N: usize> SeqMacAuditRing<N> {
         ct_eq(&entry.mac, &self.compute_mac(entry))
     }
 
+    #[inline]
+    fn verify_entries_iter<'a, F: Fn(usize) -> Option<&'a MacAuditEntry>>(
+        &self,
+        count: usize,
+        anchor: [u8; 16],
+        next_seq: u64,
+        tail: [u8; 16],
+        get_at: F,
+    ) -> bool {
+        if count == 0 {
+            return tail == [0u8; 16];
+        }
+        let Some(first) = next_seq
+            .checked_sub(count as u64)
+            .filter(|&s| s >= 1 && next_seq >= 2)
+        else {
+            return false;
+        };
+        let mut expected_prev = anchor;
+        for idx in 0..count {
+            let Some(e) = get_at(idx) else {
+                return false;
+            };
+            if e.seq != first + idx as u64 || !ct_eq(&e.prev_mac, &expected_prev) || !self.verify(e)
+            {
+                return false;
+            }
+            expected_prev = e.mac;
+        }
+        ct_eq(&expected_prev, &tail)
+    }
+
     #[must_use]
     pub fn verify_window(
         &self,
         window: &[MacAuditEntry],
-        anchor_prev_mac: [u8; 16],
-        expected_next_seq: u64,
-        expected_tail_mac: [u8; 16],
+        anchor: [u8; 16],
+        next_seq: u64,
+        tail: [u8; 16],
     ) -> bool {
-        if window.is_empty() {
-            return expected_tail_mac == [0u8; 16];
-        }
-        if expected_next_seq < 2 {
-            return false;
-        }
-        let mut expected_prev = anchor_prev_mac;
-        let expected_first_seq = match expected_next_seq.checked_sub(window.len() as u64) {
-            Some(s) if s >= 1 => s,
-            _ => return false,
-        };
-        let mut idx = 0usize;
-        while idx < window.len() {
-            let entry = &window[idx];
-            if entry.seq != expected_first_seq + idx as u64
-                || !ct_eq(&entry.prev_mac, &expected_prev)
-                || !self.verify(entry)
-            {
-                return false;
-            }
-            expected_prev = entry.mac;
-            idx += 1;
-        }
-        ct_eq(&expected_prev, &expected_tail_mac)
+        self.verify_entries_iter(window.len(), anchor, next_seq, tail, |i| window.get(i))
     }
 
     #[must_use]
     pub fn verify_chain(&self) -> bool {
-        let mut window = [MacAuditEntry::default(); N];
-        let count = self.snapshot_window(&mut window);
-        if count != (self.len as usize) {
-            return false;
-        }
-        self.verify_window(
-            &window[..count],
-            self.window_anchor_prev_mac,
-            self.next_seq,
-            self.prev_mac,
-        )
+        let (anchor, next_seq, tail) = (self.window_anchor_prev_mac, self.next_seq, self.prev_mac);
+        self.verify_entries_iter(self.len as usize, anchor, next_seq, tail, |i| self.get(i))
     }
 }

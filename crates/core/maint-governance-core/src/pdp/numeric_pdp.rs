@@ -1,5 +1,5 @@
 //! Zero-heap-allocation numeric PDP fast path (`KernelGovernancePdp::authorize_numeric`)
-//! semantically isomorphic to [`super::KernelGovernancePdp::authorize`] for Ring 0/1 binary gates.
+//! semantically isomorphic to [`super::KernelGovernancePdp::authorize`] for binary TCB gates.
 
 use super::evaluate::KernelGovernancePdp;
 use super::ledger::{NumericLedgerPort, NumericReceiptRecord};
@@ -10,7 +10,7 @@ use super::types::{
     check_mutation_approval_gate, check_precondition_etag_hash_matches,
 };
 
-/// Stack-only zero-allocation request mirror of [`super::KernelRequest`] for Ring 0/1 binary gates.
+/// Stack-only zero-allocation request mirror of [`super::KernelRequest`] for binary TCB gates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NumericKernelRequest<'a> {
     pub seq: u64,
@@ -39,7 +39,7 @@ pub struct NumericOcapMeta {
     pub estimated_bytes: u64,
     pub estimated_deletes: usize,
     pub requested_subprocesses: u32,
-    pub enforce_zero_pty: bool,
+    pub deny_agent_subprocesses: bool,
     pub allow_empty_targets: bool,
     pub cap_binding: Option<CapBinding>,
     pub permit_ttl_secs: Option<i64>,
@@ -131,7 +131,7 @@ impl NumericKernelPermit {
 
     /// Consume this linear permit by value with zero heap allocations, checking op_code,
     /// TOCTOU `args_sha256`, domain/policy-epoch/manifest binding, target URI hash,
-    /// Ring 0 capability liveness, dry-run non-executability, and expiry.
+    /// Kernel capability liveness, dry-run non-executability, and expiry.
     // ALLOW_REASON: explicit kernel binding fields without wrapping structs
     #[allow(clippy::too_many_arguments)]
     pub fn consume_checked(
@@ -191,7 +191,7 @@ impl NumericKernelPermit {
 
 impl KernelGovernancePdp {
     /// Zero-heap-allocation numeric fast path enforcing the exact Kleene lattice, tier, approval,
-    /// CAS ETag hash, Zero-PTY subprocess denial, blast-radius ceiling, safelist, target URI check,
+    /// CAS ETag hash, agent subprocess denial, blast-radius ceiling, safelist, target URI check,
     /// and fail-closed numeric audit ledger as [`Self::authorize`].
     pub fn authorize_numeric(
         policy: &dyn KernelPolicyPort,
@@ -224,10 +224,10 @@ impl KernelGovernancePdp {
             deny(GovernanceErrorCode::PreconditionMismatch);
         }
         if meta.requested_subprocesses > 0
-            && ((meta.enforce_zero_pty && meta.principal_kind == PrincipalKind::AiAgentMcp)
+            && ((meta.deny_agent_subprocesses && meta.principal_kind == PrincipalKind::AiAgentMcp)
                 || meta.requested_subprocesses > meta.budget.max_subprocesses)
         {
-            deny(GovernanceErrorCode::ZeroPtySubprocessDenied);
+            deny(GovernanceErrorCode::AgentSubprocessDenied);
         }
         if !meta.budget.allows_detailed(
             req.target_count,

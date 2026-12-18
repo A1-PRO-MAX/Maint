@@ -1,4 +1,4 @@
-use crate::error::Result;
+use crate::error::{MaintError, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
@@ -182,7 +182,10 @@ impl ElevationRegistry {
 
         Self {
             schema: 2,
-            updated: "2026-12-01".to_owned(),
+            updated: crate::now_iso_utc()
+                .get(..10)
+                .unwrap_or("1970-01-01")
+                .to_owned(),
             tiers: ElevationTiers {
                 tier0_user,
                 tier1_scheduled_limited,
@@ -516,7 +519,10 @@ impl GovernanceMatrix {
             .collect();
         Self {
             schema: 2,
-            updated: "2026-12-01".to_owned(),
+            updated: crate::now_iso_utc()
+                .get(..10)
+                .unwrap_or("1970-01-01")
+                .to_owned(),
             constraints,
             ..Default::default()
         }
@@ -560,5 +566,134 @@ impl DocsContractCfg {
             }
         }
         None
+    }
+}
+
+/// Hybrid durability vs latency-spike control mode for `governance-decisions.jsonl`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum GovernanceLedgerFlushMode {
+    /// Flush synchronously on every individual decision receipt using cached single-write appends.
+    #[default]
+    SyncStrict,
+    /// Synchronous for T2/denials/gov-control; bounded coalesced batch flush for T1 bursts.
+    HybridTiered,
+}
+
+/// Configurable Host Governance Kernel runtime quotas, LKG history depth, and permit TTLs.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct GovernanceRuntimeCfg {
+    pub default_preset: String,
+    pub permit_ttl_sec: i64,
+    pub ledger_max_rows: usize,
+    pub ledger_lock_timeout_ms: u32,
+    pub profile_lkg_generations: usize,
+    pub idempotency_max_entries: usize,
+    pub idempotency_max_per_session: usize,
+    pub ledger_flush_mode: GovernanceLedgerFlushMode,
+    pub ledger_max_buffered_receipts: usize,
+    pub ledger_flush_interval_ms: u64,
+}
+
+impl Default for GovernanceRuntimeCfg {
+    fn default() -> Self {
+        Self {
+            default_preset: super::catalog::DEFAULT_GOV_PRESET_ID.to_owned(),
+            permit_ttl_sec: super::catalog::RANGE_GOV_PERMIT_TTL_SEC.default,
+            ledger_max_rows: super::catalog::RANGE_GOV_LEDGER_MAX_ROWS.default,
+            ledger_lock_timeout_ms: super::catalog::RANGE_GOV_LEDGER_LOCK_TIMEOUT_MS.default,
+            profile_lkg_generations: super::catalog::RANGE_GOV_PROFILE_LKG_GENS.default,
+            idempotency_max_entries: super::catalog::RANGE_GOV_IDEMPOTENCY_CAP.default,
+            idempotency_max_per_session: super::catalog::RANGE_GOV_IDEMPOTENCY_PER_SESSION.default,
+            ledger_flush_mode: GovernanceLedgerFlushMode::SyncStrict,
+            ledger_max_buffered_receipts: super::catalog::RANGE_GOV_LEDGER_MAX_BUFFERED.default,
+            ledger_flush_interval_ms: super::catalog::RANGE_GOV_LEDGER_FLUSH_INTERVAL_MS.default,
+        }
+    }
+}
+
+impl GovernanceRuntimeCfg {
+    #[must_use]
+    pub fn resolved_default_preset(&self) -> &str {
+        let trimmed_preset = self.default_preset.trim();
+        if trimmed_preset.is_empty() {
+            super::catalog::DEFAULT_GOV_PRESET_ID
+        } else {
+            trimmed_preset
+        }
+    }
+
+    #[must_use]
+    pub fn resolved_permit_ttl_sec(&self) -> i64 {
+        super::catalog::RANGE_GOV_PERMIT_TTL_SEC.resolve_pos(self.permit_ttl_sec)
+    }
+
+    #[must_use]
+    pub fn resolved_ledger_max_rows(&self) -> usize {
+        super::catalog::RANGE_GOV_LEDGER_MAX_ROWS.resolve(self.ledger_max_rows)
+    }
+
+    #[must_use]
+    pub fn resolved_ledger_lock_timeout_ms(&self) -> u32 {
+        super::catalog::RANGE_GOV_LEDGER_LOCK_TIMEOUT_MS.resolve(self.ledger_lock_timeout_ms)
+    }
+
+    #[must_use]
+    pub fn resolved_profile_lkg_generations(&self) -> usize {
+        super::catalog::RANGE_GOV_PROFILE_LKG_GENS.resolve(self.profile_lkg_generations)
+    }
+
+    #[must_use]
+    pub fn resolved_idempotency_max_entries(&self) -> usize {
+        super::catalog::RANGE_GOV_IDEMPOTENCY_CAP.resolve(self.idempotency_max_entries)
+    }
+
+    #[must_use]
+    pub fn resolved_idempotency_max_per_session(&self) -> usize {
+        let cap = self.resolved_idempotency_max_entries();
+        super::catalog::RANGE_GOV_IDEMPOTENCY_PER_SESSION
+            .resolve(self.idempotency_max_per_session)
+            .min(cap)
+    }
+
+    #[must_use]
+    pub const fn resolved_ledger_flush_mode(&self) -> GovernanceLedgerFlushMode {
+        self.ledger_flush_mode
+    }
+
+    #[must_use]
+    pub fn resolved_ledger_max_buffered_receipts(&self) -> usize {
+        super::catalog::RANGE_GOV_LEDGER_MAX_BUFFERED.resolve(self.ledger_max_buffered_receipts)
+    }
+
+    #[must_use]
+    pub fn resolved_ledger_flush_interval_ms(&self) -> u64 {
+        super::catalog::RANGE_GOV_LEDGER_FLUSH_INTERVAL_MS.resolve(self.ledger_flush_interval_ms)
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        if self.permit_ttl_sec < 0
+            || (self.permit_ttl_sec > 0
+                && !super::catalog::RANGE_GOV_PERMIT_TTL_SEC.contains(self.permit_ttl_sec))
+        {
+            return Err(MaintError::InvalidConfig(format!(
+                "governance_runtime.permit_ttl_sec must be within {}..={} (got {})",
+                super::catalog::RANGE_GOV_PERMIT_TTL_SEC.min,
+                super::catalog::RANGE_GOV_PERMIT_TTL_SEC.max,
+                self.permit_ttl_sec
+            )));
+        }
+        if self.profile_lkg_generations > 0
+            && !super::catalog::RANGE_GOV_PROFILE_LKG_GENS.contains(self.profile_lkg_generations)
+        {
+            return Err(MaintError::InvalidConfig(format!(
+                "governance_runtime.profile_lkg_generations must be within {}..={} (got {})",
+                super::catalog::RANGE_GOV_PROFILE_LKG_GENS.min,
+                super::catalog::RANGE_GOV_PROFILE_LKG_GENS.max,
+                self.profile_lkg_generations
+            )));
+        }
+        Ok(())
     }
 }

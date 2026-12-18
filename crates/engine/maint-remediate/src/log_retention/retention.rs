@@ -305,11 +305,14 @@ pub fn invoke_maint_log_retention(
                 delete_plan.push((p, len));
             }
         }
+        let mut policy_arc_cache: Option<std::sync::Arc<maint_core::config::Policy>> = None;
         if !delete_plan.is_empty() {
-            let pol = maint_core::global_policy_pool()
-                .snapshot_for(main_dir)
-                .map(|s| (*s.policy).clone())
-                .unwrap_or_default();
+            let pol = policy_arc_cache.get_or_insert_with(|| {
+                maint_core::global_policy_pool()
+                    .snapshot_for(main_dir)
+                    .map(|s| s.policy)
+                    .unwrap_or_else(|_| std::sync::Arc::new(maint_core::config::Policy::default()))
+            });
             let op_id = maint_core::new_op_id("lret");
             let targets: Vec<PathBuf> = delete_plan.iter().map(|(p, _)| p.clone()).collect();
             let exec_ctx = maint_core::ExecutionContext::enter(
@@ -324,9 +327,9 @@ pub fn invoke_maint_log_retention(
                 },
                 None,
             );
-            if maint_governance::GovernanceKernel::authorize_and_consume(
-                &exec_ctx,
-                &pol,
+            if crate::authorize_remediate_and_consume(
+                Some(&exec_ctx),
+                pol,
                 log_dir.parent(),
                 &maint_governance::GovernanceRequest {
                     op_id: &op_id,
@@ -354,14 +357,19 @@ pub fn invoke_maint_log_retention(
         if let Some(base_out) = log_dir.parent() {
             let plan = plan_stale_dataset_cleanup(base_out, now_utc);
             if !plan.actions.is_empty() {
-                let pol = maint_core::global_policy_pool()
-                    .snapshot_for(main_dir)
-                    .map(|s| (*s.policy).clone())
-                    .unwrap_or_default();
+                let pol = policy_arc_cache.get_or_insert_with(|| {
+                    maint_core::global_policy_pool()
+                        .snapshot_for(main_dir)
+                        .map(|s| s.policy)
+                        .unwrap_or_else(|_| {
+                            std::sync::Arc::new(maint_core::config::Policy::default())
+                        })
+                });
                 let op_id = maint_core::new_op_id("lret");
                 let targets: Vec<PathBuf> = plan.actions.iter().map(|a| a.path.clone()).collect();
-                if maint_governance::GovernanceKernel::authorize_standalone_and_consume(
-                    &pol,
+                if crate::authorize_remediate_and_consume(
+                    None,
+                    pol,
                     Some(base_out),
                     &maint_governance::GovernanceRequest {
                         op_id: &op_id,

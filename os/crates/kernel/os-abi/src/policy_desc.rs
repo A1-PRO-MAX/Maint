@@ -22,7 +22,7 @@ const POLICY_CRC_OFFSET: usize = 2716;
 pub struct StaticPolicyDescV2 {
     pub magic: u32,
     pub abi_version: u16,
-    pub enforce_zero_pty: u8,
+    pub deny_agent_subprocesses: u8,
     pub fail_closed_ledger: u8,
     pub schema_version: u32,
     pub default_permit_ttl_secs: u32,
@@ -60,7 +60,7 @@ impl StaticPolicyDescV2 {
         Self {
             magic: RING0_POLICY_DESC_MAGIC,
             abi_version: RING0_ABI_VERSION,
-            enforce_zero_pty: 1,
+            deny_agent_subprocesses: 1,
             fail_closed_ledger: 1,
             schema_version: RING0_POLICY_SCHEMA_VERSION,
             default_permit_ttl_secs: 60,
@@ -90,7 +90,7 @@ impl StaticPolicyDescV2 {
         let _ = write_bytes(
             &mut out,
             6,
-            &[self.enforce_zero_pty, self.fail_closed_ledger],
+            &[self.deny_agent_subprocesses, self.fail_closed_ledger],
         );
         let _ = write_bytes(&mut out, 8, &self.schema_version.to_le_bytes());
         let _ = write_bytes(&mut out, 12, &self.default_permit_ttl_secs.to_le_bytes());
@@ -241,7 +241,7 @@ impl StaticPolicyDescV2 {
         Self {
             magic: read_u32_le(buf, 0),
             abi_version: read_u16_le(buf, 4),
-            enforce_zero_pty: *buf.get(6).unwrap_or(&0),
+            deny_agent_subprocesses: *buf.get(6).unwrap_or(&0),
             fail_closed_ledger: *buf.get(7).unwrap_or(&0),
             schema_version: read_u32_le(buf, 8),
             default_permit_ttl_secs: read_u32_le(buf, 12),
@@ -272,7 +272,7 @@ impl StaticPolicyDescV2 {
         if self.abi_version != RING0_ABI_VERSION {
             return Err(KernelErrorCode::UnsupportedVersion);
         }
-        if self.enforce_zero_pty != 1 || self.fail_closed_ledger != 1 {
+        if self.deny_agent_subprocesses != 1 || self.fail_closed_ledger != 1 {
             return Err(KernelErrorCode::InvalidPolicy);
         }
         if self.schema_version != RING0_POLICY_SCHEMA_VERSION {

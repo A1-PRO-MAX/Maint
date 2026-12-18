@@ -495,7 +495,8 @@ pub fn apply_plan_file(
             .iter()
             .map(|s| PathBuf::from(&s.target_path))
             .collect();
-        let _receipt = maint_governance::GovernanceKernel::authorize_standalone_and_consume(
+        let _receipt = crate::authorize_remediate_and_consume(
+            None,
             &policy,
             Some(out_dir),
             &maint_governance::GovernanceRequest {
@@ -809,7 +810,8 @@ pub fn rollback_plan_file(plan_path: &Path, out_dir: &Path, dry_run: bool) -> Re
         .clone();
     policy.require_mutation_safelist()?;
     if !dry_run {
-        let _receipt = maint_governance::GovernanceKernel::authorize_standalone_and_consume(
+        let _receipt = crate::authorize_remediate_and_consume(
+            None,
             &policy,
             Some(out_dir),
             &maint_governance::GovernanceRequest {
@@ -1187,7 +1189,8 @@ pub fn run_session_lifecycle_op(opts: &SessionLifecyclePlanOpts<'_>) -> Result<V
                 }));
             }
             let op_id = maint_core::new_op_id("seal");
-            let _receipt = maint_governance::GovernanceKernel::authorize_standalone_and_consume(
+            let _receipt = crate::authorize_remediate_and_consume(
+                None,
                 opts.policy,
                 Some(opts.out_dir),
                 &maint_governance::GovernanceRequest {
@@ -1222,21 +1225,21 @@ pub fn run_session_lifecycle_op(opts: &SessionLifecyclePlanOpts<'_>) -> Result<V
                 })?;
             if opts.allow_mut {
                 let op_id = maint_core::new_op_id("restore");
-                let _receipt =
-                    maint_governance::GovernanceKernel::authorize_standalone_and_consume(
-                        opts.policy,
-                        Some(opts.out_dir),
-                        &maint_governance::GovernanceRequest {
-                            op_id: &op_id,
-                            action_name: "sessions.restore",
-                            required_tier: maint_core::ExposureTier::T1Reversible,
-                            dry_run: false,
-                            approve: true,
-                            target_paths: &[],
-                            requires_safelist: true,
-                            requires_delete_tree_guard: false,
-                        },
-                    )?;
+                let _receipt = crate::authorize_remediate_and_consume(
+                    None,
+                    opts.policy,
+                    Some(opts.out_dir),
+                    &maint_governance::GovernanceRequest {
+                        op_id: &op_id,
+                        action_name: "sessions.restore",
+                        required_tier: maint_core::ExposureTier::T1Reversible,
+                        dry_run: false,
+                        approve: true,
+                        target_paths: &[],
+                        requires_safelist: true,
+                        requires_delete_tree_guard: false,
+                    },
+                )?;
             }
             let receipt = restore_cold_session(opts.out_dir, aid, !opts.allow_mut, true, |p| {
                 opts.policy.is_protected_path(p)
@@ -1350,12 +1353,7 @@ fn clear_readonly_attrs_recursive(root: &Path, depth: u32) {
     }
 }
 
-/// Remove a single expired `plan-*` quarantine directory strictly by consuming a linear [`maint_governance::GovernancePermit`].
-pub fn purge_quarantine_dir_with_permit(
-    plan_dir: &Path,
-    permit: maint_governance::GovernancePermit,
-) -> Result<()> {
-    let _receipt = permit.consume_for_execution("plan.purge_quarantine", None, Some(plan_dir))?;
+fn remove_quarantine_dir_checked(plan_dir: &Path) -> Result<()> {
     match fs::remove_dir_all(plan_dir) {
         Ok(()) => Ok(()),
         Err(first_err) if first_err.kind() == std::io::ErrorKind::PermissionDenied => {
@@ -1366,6 +1364,15 @@ pub fn purge_quarantine_dir_with_permit(
     }
 }
 
+/// Remove a single expired `plan-*` quarantine directory strictly by consuming a linear [`maint_governance::GovernancePermit`].
+pub fn purge_quarantine_dir_with_permit(
+    plan_dir: &Path,
+    permit: maint_governance::GovernancePermit,
+) -> Result<()> {
+    let _receipt = permit.consume_for_execution("plan.purge_quarantine", None, Some(plan_dir))?;
+    remove_quarantine_dir_checked(plan_dir)
+}
+
 /// Inspect or purge expired `plan-*` quarantine directories older than `ttl_days` (min 1 day).
 /// Never removes directories younger than `ttl_days` or with an active rollback receipt younger than 30 minutes.
 pub fn purge_expired_plan_quarantines(
@@ -1374,12 +1381,12 @@ pub fn purge_expired_plan_quarantines(
     dry_run: bool,
 ) -> Result<QuarantinePurgeReport> {
     let resolved_home = maint_core::resolve_maint_home(None, None).main_dir;
-    let host_policy = maint_core::pool::global_policy_pool()
+    let host_policy_arc = maint_core::pool::global_policy_pool()
         .snapshot_for(&resolved_home)
         .ok()
-        .map(|s| (*s.policy).clone())
-        .unwrap_or_default();
-    purge_expired_plan_quarantines_with_policy(out_dir, &host_policy, ttl_days, dry_run)
+        .map(|s| s.policy)
+        .unwrap_or_else(|| std::sync::Arc::new(Policy::default()));
+    purge_expired_plan_quarantines_with_policy(out_dir, &host_policy_arc, ttl_days, dry_run)
 }
 
 /// Inspect or purge expired `plan-*` quarantine directories against an explicit host [`Policy`].
@@ -1470,67 +1477,99 @@ pub fn purge_expired_plan_quarantines_with_policy(
         });
         let mut projected_bytes = total_quarantine_bytes;
 
+        let mut eligible_plans: Vec<ScannedQuarantinePlan> = Vec::new();
         for plan_item in plans {
-            let ScannedQuarantinePlan {
-                name,
-                path: p,
-                bytes,
-                age_secs,
-                age_days,
-            } = plan_item;
-            let rollback_protected = age_secs < (DEFAULT_TTL_MINUTES as u64) * 60;
-            let ttl_expired = age_secs >= keep_secs;
+            let rollback_protected = plan_item.age_secs < (DEFAULT_TTL_MINUTES as u64) * 60;
+            let ttl_expired = plan_item.age_secs >= keep_secs;
             let fifo_budget_evict =
                 total_quarantine_bytes > max_budget_bytes && projected_bytes > target_budget_bytes;
 
             // Fail-closed guard: unconditionally protect active 30m rollback window; otherwise evict on TTL or FIFO budget overrun.
             if rollback_protected || (!ttl_expired && !fifo_budget_evict) {
                 skipped_active += 1;
-                remaining_bytes = remaining_bytes.saturating_add(bytes);
+                remaining_bytes = remaining_bytes.saturating_add(plan_item.bytes);
                 continue;
             }
-            projected_bytes = projected_bytes.saturating_sub(bytes);
+            projected_bytes = projected_bytes.saturating_sub(plan_item.bytes);
             eligible += 1;
-            let status = if !dry_run {
-                let op_id = maint_core::new_op_id("qpurge");
-                let permit_res = maint_governance::GovernanceKernel::authorize(
-                    &exec_ctx,
-                    policy,
-                    Some(out_dir),
-                    &maint_governance::GovernanceRequest {
-                        op_id: &op_id,
-                        action_name: "plan.purge_quarantine",
-                        required_tier: maint_core::ExposureTier::T1Reversible,
-                        dry_run: false,
-                        approve: true,
-                        target_paths: std::slice::from_ref(&p),
-                        requires_safelist: false,
-                        requires_delete_tree_guard: true,
-                    },
-                );
-                match permit_res.and_then(|permit| purge_quarantine_dir_with_permit(&p, permit)) {
-                    Ok(()) => {
-                        purged += 1;
-                        reclaimed_bytes = reclaimed_bytes.saturating_add(bytes);
-                        "PURGED".to_owned()
+            eligible_plans.push(plan_item);
+        }
+
+        if dry_run {
+            for item in eligible_plans {
+                remaining_bytes = remaining_bytes.saturating_add(item.bytes);
+                items.push(QuarantinePurgeItem {
+                    plan_id: item.name,
+                    path: item.path.display().to_string(),
+                    age_days: item.age_days,
+                    bytes: item.bytes,
+                    mb: maint_core::math::round_n(item.bytes as f64 / 1_048_576.0, 2),
+                    status: "DRYRUN_WOULD_PURGE".to_owned(),
+                });
+            }
+        } else if !eligible_plans.is_empty() {
+            // Issue a single batch-scoped GovernancePermit + single ledger receipt for all eligible quarantine dirs.
+            let target_paths: Vec<PathBuf> =
+                eligible_plans.iter().map(|it| it.path.clone()).collect();
+            let op_id = maint_core::new_op_id("qpurge");
+            let permit_res = crate::authorize_remediate_permit(
+                Some(&exec_ctx),
+                policy,
+                Some(out_dir),
+                &maint_governance::GovernanceRequest {
+                    op_id: &op_id,
+                    action_name: "plan.purge_quarantine",
+                    required_tier: maint_core::ExposureTier::T1Reversible,
+                    dry_run: false,
+                    approve: true,
+                    target_paths: &target_paths,
+                    requires_safelist: false,
+                    requires_delete_tree_guard: true,
+                },
+            );
+            match permit_res {
+                Ok(permit) => {
+                    for item in eligible_plans {
+                        let res = permit
+                            .verify_target_item("plan.purge_quarantine", &item.path)
+                            .and_then(|()| remove_quarantine_dir_checked(&item.path));
+                        let status = match res {
+                            Ok(()) => {
+                                purged += 1;
+                                reclaimed_bytes = reclaimed_bytes.saturating_add(item.bytes);
+                                "PURGED".to_owned()
+                            }
+                            Err(e) => {
+                                remaining_bytes = remaining_bytes.saturating_add(item.bytes);
+                                format!("ERROR:{e}")
+                            }
+                        };
+                        items.push(QuarantinePurgeItem {
+                            plan_id: item.name,
+                            path: item.path.display().to_string(),
+                            age_days: item.age_days,
+                            bytes: item.bytes,
+                            mb: maint_core::math::round_n(item.bytes as f64 / 1_048_576.0, 2),
+                            status,
+                        });
                     }
-                    Err(e) => {
-                        remaining_bytes = remaining_bytes.saturating_add(bytes);
-                        format!("ERROR:{e}")
+                    let _ = permit.consume_once("plan.purge_quarantine");
+                }
+                Err(auth_err) => {
+                    let status = format!("ERROR:{auth_err}");
+                    for item in eligible_plans {
+                        remaining_bytes = remaining_bytes.saturating_add(item.bytes);
+                        items.push(QuarantinePurgeItem {
+                            plan_id: item.name,
+                            path: item.path.display().to_string(),
+                            age_days: item.age_days,
+                            bytes: item.bytes,
+                            mb: maint_core::math::round_n(item.bytes as f64 / 1_048_576.0, 2),
+                            status: status.clone(),
+                        });
                     }
                 }
-            } else {
-                remaining_bytes = remaining_bytes.saturating_add(bytes);
-                "DRYRUN_WOULD_PURGE".to_owned()
-            };
-            items.push(QuarantinePurgeItem {
-                plan_id: name,
-                path: p.display().to_string(),
-                age_days,
-                bytes,
-                mb: maint_core::math::round_n(bytes as f64 / 1_048_576.0, 2),
-                status,
-            });
+            }
         }
     }
 

@@ -47,12 +47,12 @@ pub(crate) fn handle_net_control_action(
         .ok();
     let current_policy = cfg_snap
         .as_ref()
-        .map(|s| (*s.policy).clone())
-        .unwrap_or_default();
+        .map(|s| std::sync::Arc::clone(&s.policy))
+        .unwrap_or_else(|| std::sync::Arc::new(Policy::default()));
     let current_network = cfg_snap
         .as_ref()
-        .map(|s| (*s.network).clone())
-        .unwrap_or_default();
+        .map(|s| std::sync::Arc::clone(&s.network))
+        .unwrap_or_else(|| std::sync::Arc::new(maint_core::config::NetworkConfig::default()));
 
     match action {
         "list_presets" => Ok(json!({

@@ -1233,9 +1233,9 @@ fn mcp_v2025_protocol_negotiation_validation_and_parity_work() {
     });
     assert!(init_maint_home(&home, &reg, true).is_ok());
 
-    // Protocol negotiation defaults to 2025-11-25 and honors older client versions.
+    // Protocol negotiation strictly enforces MCP 2026-07-28 and rejects/upgrades retired versions.
     let init_latest = handle_jsonrpc_value(
-        &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}),
+        &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2026-07-28"}}),
         &home,
         &out_dir,
     );
@@ -1244,7 +1244,7 @@ fn mcp_v2025_protocol_negotiation_validation_and_parity_work() {
             .as_ref()
             .and_then(|v| v.pointer("/result/protocolVersion"))
             .and_then(Value::as_str),
-        Some("2025-11-25")
+        Some("2026-07-28")
     );
     assert!(
         init_latest
@@ -1260,26 +1260,27 @@ fn mcp_v2025_protocol_negotiation_validation_and_parity_work() {
             .is_some()
     );
 
-    let init_compat = handle_jsonrpc_value(
-        &json!({"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}),
+    let legacy_2025_11 = format!("{}-11-25", 2025);
+    let init_sunset_v1 = handle_jsonrpc_value(
+        &json!({"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion": legacy_2025_11}}),
         &home,
         &out_dir,
     );
     assert_eq!(
-        init_compat
+        init_sunset_v1
             .as_ref()
             .and_then(|v| v.pointer("/result/protocolVersion"))
             .and_then(Value::as_str),
-        Some("2025-06-18")
+        Some("2026-07-28")
     );
-    let legacy_ver = format!("{}-11-05", 2024);
-    let init_sunset = handle_jsonrpc_value(
-        &json!({"jsonrpc":"2.0","id":20,"method":"initialize","params":{"protocolVersion": legacy_ver}}),
+    let legacy_2025_06 = format!("{}-06-18", 2025);
+    let init_sunset_v0 = handle_jsonrpc_value(
+        &json!({"jsonrpc":"2.0","id":20,"method":"initialize","params":{"protocolVersion": legacy_2025_06}}),
         &home,
         &out_dir,
     );
     assert_eq!(
-        init_sunset
+        init_sunset_v0
             .as_ref()
             .and_then(|v| v.pointer("/result/protocolVersion"))
             .and_then(Value::as_str),
@@ -2205,7 +2206,7 @@ fn mcp_all_tools_declare_output_schema_resource_links_and_kind_section_errors() 
             "jsonrpc": "2.0",
             "id": 1,
             "method": "initialize",
-            "params": { "protocolVersion": "2025-11-25" }
+            "params": { "protocolVersion": "2026-07-28" }
         }),
         &home,
         &out_dir,

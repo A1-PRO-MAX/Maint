@@ -380,7 +380,8 @@ pub fn run_wsl_safe_clean(
 ) -> Result<WslCleanReport> {
     if !dry_run {
         let op_id = maint_core::new_op_id("wslc");
-        let _receipt = maint_governance::GovernanceKernel::authorize_standalone_and_consume(
+        let _receipt = crate::authorize_remediate_and_consume(
+            None,
             policy,
             Some(out_dir),
             &maint_governance::GovernanceRequest {

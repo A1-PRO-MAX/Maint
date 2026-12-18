@@ -17,6 +17,8 @@ use windows_sys::core::{BSTR, GUID, HRESULT, IUnknown_Vtbl};
 const CLSID_TASK_SCHEDULER: GUID = GUID::from_u128(0x0f87369f_a4e5_4cfc_bd3e_73e6154572dd);
 const IID_ITASK_SERVICE: GUID = GUID::from_u128(0x2faba4c7_4da9_4013_9697_20cc3fd40f85);
 const RPC_E_CHANGED_MODE_I32: i32 = 0x8001_0106_u32 as i32;
+const E_POINTER_U32: u32 = 0x8000_4003;
+const HRESULT_PATH_NOT_FOUND_U32: u32 = 0x8007_0003;
 
 const TASK_STATE_DISABLED_VAL: i32 = 1;
 const TASK_STATE_QUEUED_VAL: i32 = 2;
@@ -121,13 +123,26 @@ pub fn resolve_catalog_templates(
         }
     }
     for tpl in &mut templates {
-        if tpl.id == "runtime_governor" {
-            tpl.task_path = policy
-                .daemon_schedule
-                .resolved_user_daemon_task_name()
-                .to_owned();
-        } else if tpl.id == "proxy_supervisor" {
-            tpl.task_path = net_profile.resolved_supervisor_task_name().to_owned();
+        let binding = tpl.path_binding.or_else(|| {
+            if tpl.id == maint_core::config::catalog::TASK_ID_RUNTIME_GOVERNOR {
+                Some(maint_core::config::TaskPathBinding::UserDaemon)
+            } else if tpl.id == maint_core::config::catalog::TASK_ID_PROXY_SUPERVISOR {
+                Some(maint_core::config::TaskPathBinding::ProxySupervisor)
+            } else {
+                None
+            }
+        });
+        match binding {
+            Some(maint_core::config::TaskPathBinding::UserDaemon) => {
+                tpl.task_path = policy
+                    .daemon_schedule
+                    .resolved_user_daemon_task_name()
+                    .to_owned();
+            }
+            Some(maint_core::config::TaskPathBinding::ProxySupervisor) => {
+                tpl.task_path = net_profile.resolved_supervisor_task_name().to_owned();
+            }
+            None => {}
         }
     }
     templates
@@ -206,16 +221,45 @@ impl Drop for SysComGuard {
     }
 }
 
-struct ComPtr(*mut c_void);
+struct ComPtr(std::ptr::NonNull<c_void>);
+
+impl ComPtr {
+    #[inline]
+    fn from_raw(raw: *mut c_void) -> Option<Self> {
+        std::ptr::NonNull::new(raw).map(Self)
+    }
+
+    #[inline]
+    const fn as_ptr(&self) -> *mut c_void {
+        self.0.as_ptr()
+    }
+
+    /// Borrow the COM interface primary vtable after verifying slot & vtable pointer alignment and non-nullness.
+    ///
+    /// # Safety
+    /// Caller must guarantee `self.0` points to a live COM object whose primary vtable matches layout `V`.
+    #[inline]
+    unsafe fn vtable<V>(&self) -> Option<&V> {
+        let obj_ptr = self.0.as_ptr() as *const *const V;
+        if !obj_ptr.is_aligned() {
+            return None;
+        }
+        // SAFETY: `obj_ptr` is non-null and aligned; COM objects store the vtable pointer at offset 0.
+        let vtbl_ptr = unsafe { *obj_ptr };
+        if vtbl_ptr.is_null() || !vtbl_ptr.is_aligned() {
+            return None;
+        }
+        // SAFETY: `vtbl_ptr` is verified non-null and aligned for static vtable `V`.
+        Some(unsafe { &*vtbl_ptr })
+    }
+}
 
 impl Drop for ComPtr {
     fn drop(&mut self) {
-        if !self.0.is_null() {
-            // SAFETY: non-null COM object starts with pointer to `IUnknown_Vtbl`.
-            unsafe {
-                let vtbl = *(self.0 as *const *const IUnknown_Vtbl);
-                ((*vtbl).Release)(self.0);
-            }
+        // SAFETY: `self.0` is a non-null `IUnknown`-derived COM pointer owned by `ComPtr`.
+        if let Some(vtbl) = unsafe { self.vtable::<IUnknown_Vtbl>() } {
+            // SAFETY: `Release` decrements the refcount of this owned COM pointer exactly once.
+            unsafe { (vtbl.Release)(self.0.as_ptr()) };
         }
     }
 }
@@ -274,20 +318,28 @@ fn connect_task_service_lite() -> Result<(SysComGuard, ComPtr)> {
             &mut raw_svc,
         )
     };
-    if hr < 0 || raw_svc.is_null() {
+    let Some(svc) = (if hr >= 0 {
+        ComPtr::from_raw(raw_svc)
+    } else {
+        None
+    }) else {
         return Err(MaintError::Win32 {
             api: "CoCreateInstance(TaskScheduler)",
             code: hr as u32,
             detail: format!("HRESULT 0x{:08X}", hr as u32),
         });
-    }
-    let svc = ComPtr(raw_svc);
-    let empty = VARIANT::default();
-    // SAFETY: `svc.0` is an `ITaskService` pointer whose vtable matches `ITaskServiceVtbl`; empty `VARIANT` connects to local host.
-    let conn_hr = unsafe {
-        let vtbl = *(svc.0 as *const *const ITaskServiceVtbl);
-        ((*vtbl).connect)(svc.0, empty, empty, empty, empty)
     };
+    let empty = VARIANT::default();
+    // SAFETY: `svc` is a live `ITaskService` COM object returned by `CoCreateInstance`.
+    let Some(vtbl) = (unsafe { svc.vtable::<ITaskServiceVtbl>() }) else {
+        return Err(MaintError::Win32 {
+            api: "ITaskService::Connect",
+            code: E_POINTER_U32,
+            detail: "null or misaligned COM vtable".to_owned(),
+        });
+    };
+    // SAFETY: `svc.as_ptr()` matches `ITaskServiceVtbl`; empty `VARIANT` connects to local host.
+    let conn_hr = unsafe { (vtbl.connect)(svc.as_ptr(), empty, empty, empty, empty) };
     if conn_hr < 0 {
         return Err(MaintError::Win32 {
             api: "ITaskService::Connect",
@@ -301,41 +353,47 @@ fn connect_task_service_lite() -> Result<(SysComGuard, ComPtr)> {
 fn get_task_folder_lite(svc: &ComPtr, dir: &str) -> Option<ComPtr> {
     let b_dir = OwnedBstr::from_str(dir);
     let mut raw_folder: *mut c_void = std::ptr::null_mut();
-    // SAFETY: `svc.0` is valid `ITaskService` and `b_dir` is a valid COM BSTR.
-    let hr = unsafe {
-        let vtbl = *(svc.0 as *const *const ITaskServiceVtbl);
-        ((*vtbl).get_folder)(svc.0, b_dir.as_abi(), &mut raw_folder)
-    };
-    (hr >= 0 && !raw_folder.is_null()).then_some(ComPtr(raw_folder))
+    // SAFETY: `svc` is a valid `ITaskService` COM interface pointer.
+    let vtbl = unsafe { svc.vtable::<ITaskServiceVtbl>() }?;
+    // SAFETY: `svc.as_ptr()` is valid `ITaskService` and `b_dir` is a valid COM BSTR.
+    let hr = unsafe { (vtbl.get_folder)(svc.as_ptr(), b_dir.as_abi(), &mut raw_folder) };
+    if hr >= 0 {
+        ComPtr::from_raw(raw_folder)
+    } else {
+        None
+    }
 }
 
 fn get_task_in_folder_lite(folder: &ComPtr, leaf: &str) -> std::result::Result<ComPtr, HRESULT> {
     let b_leaf = OwnedBstr::from_str(leaf);
     let mut raw_task: *mut c_void = std::ptr::null_mut();
-    // SAFETY: `folder.0` is valid `ITaskFolder` and `b_leaf` is a valid COM BSTR.
-    let hr = unsafe {
-        let vtbl = *(folder.0 as *const *const ITaskFolderVtbl);
-        ((*vtbl).get_task)(folder.0, b_leaf.as_abi(), &mut raw_task)
+    // SAFETY: `folder` is a valid `ITaskFolder` COM interface pointer.
+    let Some(vtbl) = (unsafe { folder.vtable::<ITaskFolderVtbl>() }) else {
+        return Err(E_POINTER_U32 as HRESULT);
     };
-    if hr >= 0 && !raw_task.is_null() {
-        Ok(ComPtr(raw_task))
+    // SAFETY: `folder.as_ptr()` is valid `ITaskFolder` and `b_leaf` is a valid COM BSTR.
+    let hr = unsafe { (vtbl.get_task)(folder.as_ptr(), b_leaf.as_abi(), &mut raw_task) };
+    if hr >= 0 {
+        ComPtr::from_raw(raw_task).ok_or(E_POINTER_U32 as HRESULT)
     } else {
         Err(hr)
     }
 }
 
 fn extract_task_info_lite(task: &ComPtr) -> Option<ScheduledTaskInfo> {
-    // SAFETY: `task.0` is a valid `IRegisteredTask` COM interface pointer.
+    // SAFETY: `task` is a valid `IRegisteredTask` COM interface pointer.
+    let vtbl = unsafe { task.vtable::<IRegisteredTaskVtbl>() }?;
+    let raw_task = task.as_ptr();
+    // SAFETY: `raw_task` matches `IRegisteredTaskVtbl` and receives initialized out-parameters.
     unsafe {
-        let vtbl = &**(task.0 as *const *const IRegisteredTaskVtbl);
         let mut b_name: BSTR = std::ptr::null();
-        let name = if (vtbl.name)(task.0, &mut b_name) >= 0 {
+        let name = if (vtbl.name)(raw_task, &mut b_name) >= 0 {
             OwnedBstr::into_string_and_free(b_name)
         } else {
             String::new()
         };
         let mut b_path: BSTR = std::ptr::null();
-        let uri = if (vtbl.path)(task.0, &mut b_path) >= 0 {
+        let uri = if (vtbl.path)(raw_task, &mut b_path) >= 0 {
             OwnedBstr::into_string_and_free(b_path)
         } else {
             name.clone()
@@ -344,29 +402,29 @@ fn extract_task_info_lite(task: &ComPtr) -> Option<ScheduledTaskInfo> {
             return None;
         }
         let mut vb_enabled: VARIANT_BOOL = 0;
-        let enabled = (vtbl.enabled)(task.0, &mut vb_enabled) >= 0 && vb_enabled == VARIANT_TRUE;
+        let enabled = (vtbl.enabled)(raw_task, &mut vb_enabled) >= 0 && vb_enabled == VARIANT_TRUE;
         let mut raw_state: i32 = 0;
-        let state = if (vtbl.state)(task.0, &mut raw_state) >= 0 {
+        let state = if (vtbl.state)(raw_task, &mut raw_state) >= 0 {
             map_task_state_raw(raw_state)
         } else {
             TaskRunState::Unknown
         };
         let mut last_ole: f64 = 0.0;
-        let last_run_time = if (vtbl.last_run_time)(task.0, &mut last_ole) >= 0 {
+        let last_run_time = if (vtbl.last_run_time)(raw_task, &mut last_ole) >= 0 {
             ole_date_to_rfc3339(last_ole)
         } else {
             None
         };
         let mut next_ole: f64 = 0.0;
-        let next_run_time = if (vtbl.next_run_time)(task.0, &mut next_ole) >= 0 {
+        let next_run_time = if (vtbl.next_run_time)(raw_task, &mut next_ole) >= 0 {
             ole_date_to_rfc3339(next_ole)
         } else {
             None
         };
         let mut rc: i32 = 0;
-        let last_task_result = ((vtbl.last_task_result)(task.0, &mut rc) >= 0).then_some(rc);
+        let last_task_result = ((vtbl.last_task_result)(raw_task, &mut rc) >= 0).then_some(rc);
         let mut missed: i32 = 0;
-        let missed_runs = if (vtbl.number_of_missed_runs)(task.0, &mut missed) >= 0 {
+        let missed_runs = if (vtbl.number_of_missed_runs)(raw_task, &mut missed) >= 0 {
             u32::try_from(missed).ok()
         } else {
             None
@@ -422,7 +480,7 @@ pub fn run_scheduled_task(task_path: &str) -> Result<()> {
     let (dir, leaf) = split_task_path(task_path);
     let folder = get_task_folder_lite(&svc, dir).ok_or_else(|| MaintError::Win32 {
         api: "ITaskService::GetFolder",
-        code: 0x8007_0003,
+        code: HRESULT_PATH_NOT_FOUND_U32,
         detail: dir.to_owned(),
     })?;
     let task = get_task_in_folder_lite(&folder, leaf).map_err(|hr| MaintError::Win32 {
@@ -432,14 +490,17 @@ pub fn run_scheduled_task(task_path: &str) -> Result<()> {
     })?;
     let empty = VARIANT::default();
     let mut running: *mut c_void = std::ptr::null_mut();
-    // SAFETY: `task.0` is valid `IRegisteredTask` and `empty` passes empty parameter variant to `Run`.
-    let hr = unsafe {
-        let vtbl = *(task.0 as *const *const IRegisteredTaskVtbl);
-        ((*vtbl).run)(task.0, empty, &mut running)
+    // SAFETY: `task` is a live `IRegisteredTask` COM interface pointer.
+    let Some(vtbl) = (unsafe { task.vtable::<IRegisteredTaskVtbl>() }) else {
+        return Err(MaintError::Win32 {
+            api: "IRegisteredTask::Run",
+            code: E_POINTER_U32,
+            detail: "null or misaligned COM vtable".to_owned(),
+        });
     };
-    if !running.is_null() {
-        let _drop_running = ComPtr(running);
-    }
+    // SAFETY: `task.as_ptr()` is valid `IRegisteredTask` and `empty` passes empty parameter variant to `Run`.
+    let hr = unsafe { (vtbl.run)(task.as_ptr(), empty, &mut running) };
+    let _drop_running = ComPtr::from_raw(running);
     if hr < 0 {
         return Err(MaintError::Win32 {
             api: "IRegisteredTask::Run",

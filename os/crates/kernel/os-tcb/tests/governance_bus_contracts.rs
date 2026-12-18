@@ -76,7 +76,9 @@ fn build_elicit_payload<const C: usize, const A: usize, const AP: usize>(
         bound_uri_sha256: rec.uri_sha256,
         bound_args_sha256: rec.args_sha256,
         bound_profile_sha256: state.policy().sha256(),
-        nonce: rec.nonce(),
+        nonce: rec
+            .nonce()
+            .unwrap_or_else(|| fail_msg("pending approval missing nonce")),
         crc32c: 0,
         reserved1: 0,
     };
@@ -205,7 +207,7 @@ fn prefix(raw: &str) -> Result<StaticUriPrefixV2, KernelErrorCode> {
 
 fn policy_desc() -> Result<StaticPolicyDescV2, KernelErrorCode> {
     let mut desc = StaticPolicyDescV2::zeroed();
-    desc.enforce_zero_pty = 1;
+    desc.deny_agent_subprocesses = 1;
     desc.fail_closed_ledger = 1;
     desc.default_permit_ttl_secs = 30;
     desc.max_delegation_depth = 2;
@@ -272,7 +274,10 @@ fn boot_info() -> Result<KernelBootInfoV2, KernelErrorCode> {
         kernel_cmd_ring_phys: 0x7000,
         kernel_cmd_ring_len: 64,
         reserved2: 0,
-        reserved3: [0; 32],
+        framebuffer_desc_phys: 0,
+        init_bundle_phys: 0,
+        init_bundle_len: 0,
+        reserved3_tail: [0; 12],
         header_crc32c: 0,
         reserved4: 0,
     };
@@ -364,7 +369,7 @@ fn policy_state_enforces_zero_pty_and_anti_downgrade_partial_order() {
 
 fn spec_with_zero_pty_off() -> Result<StaticPolicyDescV2, KernelErrorCode> {
     let mut d = policy_desc().unwrap_or_else(|e| fail(e));
-    d.enforce_zero_pty = 0;
+    d.deny_agent_subprocesses = 0;
     Ok(d)
 }
 
@@ -1049,7 +1054,9 @@ fn approval_reclamation_cycles_2_slot_queue_and_verifies_184b_payload() {
         bound_uri_sha256: uri_hash,
         bound_args_sha256: exec_args_hash,
         bound_profile_sha256: state.policy().sha256(),
-        nonce: rec.nonce(),
+        nonce: rec
+            .nonce()
+            .unwrap_or_else(|| fail_msg("pending approval missing nonce")),
         crc32c: 0,
         reserved1: 0,
     };
@@ -1180,4 +1187,114 @@ fn approval_reclamation_cycles_2_slot_queue_and_verifies_184b_payload() {
         ),
         Err(KernelErrorCode::ApprovalConflict)
     );
+}
+
+#[test]
+fn approval_record_redacts_terminal_nonce_and_gate_is_atomic_on_overflow() {
+    use os_abi::constants::{RING0_DOMAIN_VFS, RING0_OP_VFS_DELETE, RING0_OP_VFS_WRITE};
+    let Ok(boot) = boot_info() else {
+        fail_msg("boot info invalid");
+    };
+    let Ok(desc) = policy_desc() else {
+        fail_msg("policy invalid");
+    };
+    let mut state: KernelState<MockArch, 32, 32, 8> =
+        KernelState::from_boot_info(&boot, desc, &[], MockArch::default(), 777)
+            .unwrap_or_else(|e| fail(e));
+    let Some(approver) = state.approver_handle() else {
+        fail_msg("approver handle missing");
+    };
+    let Ok(target) = CanonicalUriV2::from_raw("kern.vfs://workspace/atomic.log") else {
+        fail_msg("invalid target uri");
+    };
+    let aid = state
+        .request_approval(
+            30,
+            42,
+            RING0_DOMAIN_VFS,
+            RING0_OP_VFS_DELETE,
+            [7; 32],
+            [5; 32],
+            target.sha256(),
+            1,
+        )
+        .unwrap_or_else(|e| fail(e));
+    let pending_rec = *state
+        .approval_record(approver, aid)
+        .unwrap_or_else(|e| fail(e));
+    assert!(pending_rec.nonce().is_some());
+
+    // Denying erases nonce to None and rejects zero-nonce replay payloads.
+    let deny_payload = build_elicit_payload(&state, approver, aid, false);
+    assert_eq!(
+        state.approval_respond_payload(approver, &deny_payload),
+        Ok(())
+    );
+    let denied_rec = state
+        .approval_record(approver, aid)
+        .unwrap_or_else(|e| fail(e));
+    assert!(denied_rec.nonce().is_none());
+    let mut zero_nonce_payload = deny_payload;
+    zero_nonce_payload.nonce = [0u8; 16];
+    assert_eq!(
+        state.approval_respond_payload(approver, &zero_nonce_payload),
+        Err(KernelErrorCode::ApprovalConflict)
+    );
+
+    // Gate overflow must NOT charge BudgetContext on ReceiptSeqOverflow or PolicyEpochOverflow.
+    let before_targets = state.budget().consumed_targets;
+    let before_bytes = state.budget().consumed_bytes;
+    let mut approvals = os_tcb::governance::ApprovalQueue::<2>::new(777);
+    let mut overflow_budget = *state.budget();
+    let mut max_pid = u64::MAX;
+    let req = os_tcb::governance::GateRequest {
+        session_badge: 42,
+        domain_id: RING0_DOMAIN_VFS,
+        manifest_id: RING0_OP_VFS_WRITE,
+        principal_kind: RING0_PRINCIPAL_AI_AGENT,
+        required_tier: RING0_TIER_T1_REVERSIBLE,
+        destructive: false,
+        requires_elicitation: false,
+        target_uri: &target,
+        args_sha256: [3; 32],
+        charge: os_tcb::governance::ChargeVector {
+            targets: 1,
+            bytes: 128,
+            deletes: 0,
+            subprocesses: 0,
+        },
+        cap_live: true,
+        dry_run: false,
+        approval_id: None,
+    };
+    assert_eq!(
+        os_tcb::governance::evaluate_and_mint(
+            state.policy(),
+            &mut approvals,
+            &mut overflow_budget,
+            100,
+            &mut max_pid,
+            &req,
+        )
+        .err(),
+        Some(KernelErrorCode::ReceiptSeqOverflow)
+    );
+    assert_eq!(overflow_budget.consumed_targets, before_targets);
+    assert_eq!(overflow_budget.consumed_bytes, before_bytes);
+
+    let mut normal_pid = 1u64;
+    assert_eq!(
+        os_tcb::governance::evaluate_and_mint(
+            state.policy(),
+            &mut approvals,
+            &mut overflow_budget,
+            u64::MAX,
+            &mut normal_pid,
+            &req,
+        )
+        .err(),
+        Some(KernelErrorCode::PolicyEpochOverflow)
+    );
+    assert_eq!(overflow_budget.consumed_targets, before_targets);
+    assert_eq!(overflow_budget.consumed_bytes, before_bytes);
 }

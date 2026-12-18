@@ -1037,6 +1037,11 @@ pub fn run_bench_gate(opts: &BenchGateOpts) -> anyhow::Result<BenchGateReport> {
         ));
         md.push(String::new());
         md.push(
+            "> Reference Notice: Stored `benches/baseline.json` timings represent single-host reference measurements for relative regression tracking. Actual timings vary across user machines due to CPU, NVMe/Dev Drive hardware, background load, thermal state, and power plan."
+                .to_owned(),
+        );
+        md.push(String::new());
+        md.push(
             "| Layer | Metric | Baseline | Current | Warn SLA | Hard SLA | Delta | Tier | Status |"
                 .to_owned(),
         );

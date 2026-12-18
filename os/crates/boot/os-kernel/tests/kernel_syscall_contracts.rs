@@ -555,7 +555,7 @@ fn unified_16op_kernel_runtime_end_to_end() {
         max_subprocesses: 0,
         reserved: 0,
     };
-    desc.enforce_zero_pty = 1;
+    desc.deny_agent_subprocesses = 1;
     desc.fail_closed_ledger = 1;
     desc.seal();
 

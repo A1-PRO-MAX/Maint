@@ -2,9 +2,9 @@
 
 > [English](compat-policy.md) · [简体中文](compat-policy.zh-CN.md) · [文档中心](README.zh-CN.md) · [参与贡献](../CONTRIBUTING.zh-CN.md)
 >
-> 最后验证：2026-12-16（`v3.20.0`）
+> 最后验证：2026-12-18（`v4.0.0`）
 >
-> 历史别名、双读兼容壳、无理由 lint 抑制、热路径重复编译正则、生产源码测试/剖析残留、模块膨胀与 Crate 依赖越界会持续制造架构熵增。**`Maint`** 通过 `crates/dev/maint-dev/src/compat/mod.rs`（`scanners.rs`、`repo_hygiene.rs`、`module_size_gate.rs`）、`.ast-grep/rules/`、`maint-dev compat`、`maint-dev review`、`cargo test`、`.githooks` 与 CI 强制实施只降不升的 **`v1.2.0-strict-governance`** 门禁。
+> 历史别名、双读兼容壳、无理由 lint 抑制、热路径重复编译正则、生产源码测试/剖析残留、模块膨胀与 Crate 依赖越界会持续制造架构熵增。**`Maint`** 通过 `crates/dev/maint-dev/src/compat/mod.rs`（`scanners.rs`、`repo_hygiene.rs`、`module_size_gate.rs`）、`.ast-grep/rules/`、`maint-dev compat`、`maint-dev review`、`cargo test`、`.githooks` 与 CI 强制实施只降不升的 **`v4.0.0-strict-governance`** 门禁。
 
 ---
 
@@ -12,12 +12,12 @@
 
 1. **零野生兼容漂移**：严禁私自新增 `#[serde(alias)]`、`cfg_attr` 变体别名、Clap CLI 参数别名、环境变量 `.or_else()` 回退、`#[deprecated]` 残留、遗留品牌引用或盘符/特定代理耦合键（临时注册条目 TTL 封顶 `<= 3` 个次版本）。
 2. **互操作与抑制双审（`// INTEROP_EXTERNAL:` 与 `// ALLOW_REASON:`）**：第三方外部格式解析必须附带 `>= 12` 字符的非敷衍 `// INTEROP_EXTERNAL: <reason>`（禁止 `todo`/`temp`/`hack`/`workaround`）；测试与基准之外的高风险 `#[allow(...)]` 抑制须附 `>= 10` 字符的 `// ALLOW_REASON:` 不变式说明。
-3. **热路径、源码纯洁度与隔离硬边界**：生产 Rust 代码仅允许在 `OnceLock` / `LazyLock` / `static_regex!` 内编译字面量 `Regex::new(...)`；生产 `src/` 严禁残留任何 `#[cfg(test)]`、`#[cfg(kani)]` 或非生产特性门控（`ProdSourcePurity` 与 `no-test-or-kani-in-prod-src.yml`）；强制校验 `maint-core`/`maint-data`/`maint-governance`/`maint-protocol`/`maint-bus` 零 Win32 Crate、`maintd-user` 零 `sqlite-sessions`/`rusqlite`/`zstd`/`blake3`/`fastcdc`/`md-reports`、`maintd-sys` 零 `maint-protocol`/`maint-observe`/`maint-remediate`/`maint-sessions`/`rayon`，`maint-cli` 仅依赖 `maint-core`/`maint-protocol`/`maint-ops`，并由 `no-spawn-in-zero-pty.yml` 阻断解释器跳板。
-4. **Fail-Closed 多端触发**：`maint-dev compat gate`（及 `compat diff --base <ref> --sarif <path>`）全量扫描 `655+` 个分层 Crate（`crates/{core,domain,platform,engine,apps,dev}/`）、Fuzz、Workflows、Hooks、根目录配置与编目；任一指标超限、`ModuleSizeGate` 受管源码超 `450` 行、`#[kani::proof]` 缺失 `#[kani::unwind(...)]` 或未登记 CI 分片、条目到期或路径悬空均立即阻断合入与发版；历史 MCP `2024-11-05`/`2025-03-26` 及过渡桥接已于 `v3.0.0` 按 `PROTOCOL_SUNSET_SCHEDULE` 物理清零。
+3. **热路径、源码纯洁度与隔离硬边界**：生产 Rust 代码仅允许在 `OnceLock` / `LazyLock` / `static_regex!` 内编译字面量 `Regex::new(...)`；生产 `src/` 严禁残留任何 `#[cfg(test)]`、`#[cfg(kani)]` 或非生产特性门控（`ProdSourcePurity` 与 `no-test-or-kani-in-prod-src.yml`）；强制校验 `maint-core`/`maint-data`/`maint-governance`/`maint-protocol`/`maint-bus` 零 Win32 Crate、`maintd-user` 零 `sqlite-sessions`/`rusqlite`/`zstd`/`blake3`/`fastcdc`/`md-reports`、`maintd-sys` 零 `maint-protocol`/`maint-observe`/`maint-remediate`/`maint-sessions`/`rayon`，`maint-cli` 仅依赖 `maint-core`/`maint-protocol`/`maint-ops`，并由 `no-spawn-in-non-interactive.yml` 阻断解释器跳板。
+4. **Fail-Closed 多端触发**：`maint-dev compat gate`（及 `compat diff --base <ref> --sarif <path>`）全量扫描 `655+` 个分层 Crate（`crates/{core,domain,platform,engine,apps,dev}/`）、Fuzz、Workflows、Hooks、根目录配置与编目；任一指标超限、`ModuleSizeGate` 受管源码超 `450` 行、`#[kani::proof]` 缺失 `#[kani::unwind(...)]` 或未登记 CI 分片、条目到期或路径悬空均立即阻断合入与发版；历史协议与兼容壳（`v3.0.0` 清零 `2024-11-05`/`2025-03-26`，`v4.0.0` 清零 `2025-06-18`/`2025-11-25`、`legacy-v1-zstd`、`ZeroPty` 与 `GovernanceKernelProfileV1`）已按 `PROTOCOL_SUNSET_SCHEDULE` 物理清零。
 
 ---
 
-## 2. `v1.2.0-strict-governance` 全零清理上限（`CURRENT_COMPAT_BUDGET`）
+## 2. `v4.0.0-strict-governance` 全零清理上限（`CURRENT_COMPAT_BUDGET`）
 
 | 审计维度 | 门禁检查内容 | 干净上限 | 超限触发动作 |
 | :--- | :--- | :---: | :--- |
@@ -41,7 +41,7 @@
 ## 3. 四步强制迁删流程
 
 1. **剥离内部兼容壳**：内部契约不再保留 JSON/SQLite 双读退化，直接更新规范结构体与 `.local.json` 覆盖层。
-2. **统一切换规范命名**：对齐 CLI 标志、根目录 `.mcp.json*` 服务名（`"maint"`）、规则 ID（`session.*` / `gateway.*`）与分包构建档案至现行 `v3.x` 契约。
+2. **统一切换规范命名**：对齐 CLI 标志、根目录 `.mcp.json*` 服务名（`"maint"`）、规则 ID（`session.*` / `gateway.*`）、`SecurityGovernanceProfileV4`（`schemaVersion = 4`）、`maint.control.gov.*.v4`、`MCP 2026-07-28` 与分包构建档案至现行 `v4.x` 契约。
 3. **跨层等价校验**：运行 `ssot_drift`、`cargo test --workspace`、`maint-dev bench --sandbox-only` 与 `maint docs-verify`。
 4. **物理清理与锁死**：删除过时路径，并确认 `maint-dev compat gate --format json` 返回 `ok: true` 且违例数为 `0`。
 
@@ -53,7 +53,7 @@
 # 查看 COMPAT_REGISTRY 台账、已校验 INTEROP_EXTERNAL 边界及 ALLOW_REASON 抑制清单
 .\target\release-dev\maint-dev.exe compat inventory --format json
 
-# 按 v1.2.0-strict-governance 上限执行全仓扫描并输出 SARIF/Markdown 报告
+# 按 v4.0.0-strict-governance 上限执行全仓扫描并输出 SARIF/Markdown 报告
 .\target\release-dev\maint-dev.exe compat gate --sarif target/compat.sarif --format md
 
 # 仅针对相对 origin/main 的增量修改执行兼容与架构隔离审查

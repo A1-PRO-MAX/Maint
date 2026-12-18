@@ -2840,7 +2840,14 @@ mod third_party {
         let mut pol = Policy::default();
         let mut comp = CompanionSupervisorSpec {
             id: "demo-bot".to_owned(),
-            dep_port: 3425,
+            depends_on: vec![maint_core::DependencySpec {
+                target: maint_core::DependencyKind::TcpPortOpen {
+                    host: maint_core::config::catalog::LOOPBACK_IPV4.to_owned(),
+                    port: 3425,
+                },
+                required: true,
+                startup_only: false,
+            }],
             start_command: r"C:\Tools\pythonw.exe".to_owned(),
             start_arguments: "bot.py".to_owned(),
             optional: true,
@@ -2985,5 +2992,39 @@ mod version {
             SemVer3::new(0, 2, 70_000).to_win32_fixed_u16(),
             [0, 2, 65535, 0]
         );
+    }
+}
+
+mod governance_runtime_and_redaction {
+    use maint_core::config::GovernanceRuntimeCfg;
+    use maint_core::redaction::sanitize_for_stderr_line;
+
+    #[test]
+    fn governance_runtime_cfg_resolves_and_validates_bounds() {
+        let cfg = GovernanceRuntimeCfg::default();
+        assert!(cfg.validate().is_ok());
+        assert_eq!(cfg.resolved_default_preset(), "agent_sandbox");
+        assert!(cfg.resolved_profile_lkg_generations() >= 2);
+
+        let bad_ttl = GovernanceRuntimeCfg {
+            permit_ttl_sec: 99_999,
+            ..Default::default()
+        };
+        assert!(bad_ttl.validate().is_err());
+
+        let bad_gens = GovernanceRuntimeCfg {
+            profile_lkg_generations: 1,
+            ..Default::default()
+        };
+        assert!(bad_gens.validate().is_err());
+    }
+
+    #[test]
+    fn sanitize_for_stderr_line_redacts_secrets_and_flattens_newlines() {
+        let raw = "Authorization: Bearer abcdef1234567890\nnext token=sk-abcdefghijklmnop12345";
+        let out = sanitize_for_stderr_line(raw, 256);
+        assert!(!out.contains("abcdef1234567890"));
+        assert!(!out.contains("sk-abcdefghijklmnop12345"));
+        assert!(!out.contains('\n'));
     }
 }

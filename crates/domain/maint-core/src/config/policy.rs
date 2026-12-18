@@ -743,6 +743,7 @@ pub struct Policy {
     pub mcp: McpProfileCfg,
     pub wsl_clean: WslCleanCfg,
     pub clean_behavior: CleanBehaviorCfg,
+    pub governance_runtime: crate::config::governance_cfg::GovernanceRuntimeCfg,
     pub process_families: BTreeMap<String, String>,
     #[doc(hidden)]
     #[serde(skip)]
@@ -779,6 +780,7 @@ impl Policy {
         self.hardware_guard.validate()?;
         self.session_governance.validate()?;
         self.mcp.validate()?;
+        self.governance_runtime.validate()?;
         for (name, v) in [
             ("thresholds.m1_healthy_gb", t.m1_healthy_gb),
             ("thresholds.m1_full_gb", t.m1_full_gb),
@@ -1259,13 +1261,12 @@ impl Policy {
 
     /// Fail-closed whitelist guard (`tw93/Mole` invariant): refuse any mutation when
     /// `protected_prefixes` is empty or resolves solely to blank entries.
+    ///
+    /// Reuses the cached [`PathPrefixTrie`] so repeated authorizations perform zero string allocations.
     pub fn require_mutation_safelist(&self) -> Result<()> {
-        let valid_count = self
-            .protected_prefixes
-            .iter()
-            .filter(|raw| !normalize_win_path(Path::new(&expand_env_vars(raw))).is_empty())
-            .count();
-        if valid_count == 0 {
+        if self.protected_prefixes.is_empty()
+            || self.resolve_protected_trie().non_empty_prefix_count() == 0
+        {
             return Err(MaintError::InvalidConfig(
                 "fail-closed guard refused mutation: policy.protected_prefixes is empty or unresolved"
                     .to_owned(),
@@ -1384,14 +1385,7 @@ fn is_candidate_empty_fast(candidate: &Path) -> bool {
 
 impl crate::GovernancePolicyPort for Policy {
     fn policy_fingerprint(&self) -> String {
-        let mut raw = String::with_capacity(256);
-        raw.push_str(&self.version);
-        raw.push('|');
-        for p in &self.protected_prefixes {
-            raw.push_str(p);
-            raw.push(';');
-        }
-        crate::sync::sha256_hex_bytes(raw.as_bytes())
+        crate::sync::sha256_policy_fingerprint(&self.version, &self.protected_prefixes)
     }
 
     fn require_mutation_safelist(&self) -> std::result::Result<(), crate::GovernancePolicyDenial> {

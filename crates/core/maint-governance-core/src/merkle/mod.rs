@@ -7,6 +7,7 @@ pub mod flat_tree;
 
 use alloc::string::String;
 use alloc::vec::Vec;
+use maint_primitives::format_hex_lower_32;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -14,8 +15,6 @@ pub use flat_tree::FlatMerkleTree;
 
 /// 32-byte SHA-256 digest.
 pub type Hash32 = [u8; 32];
-
-const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
 
 #[inline]
 pub(crate) fn empty_merkle_root() -> Hash32 {
@@ -28,10 +27,10 @@ pub(crate) fn empty_merkle_root() -> Hash32 {
 /// RFC 6962 leaf hash: `SHA256(0x00 || leaf_bytes)`.
 #[must_use]
 pub fn hash_leaf(leaf: &[u8]) -> Hash32 {
-    let mut h = Sha256::new();
-    h.update([0x00u8]);
-    h.update(leaf);
-    let out = h.finalize();
+    let mut hasher = Sha256::new();
+    hasher.update([0x00u8]);
+    hasher.update(leaf);
+    let out = hasher.finalize();
     let mut arr = [0u8; 32];
     arr.copy_from_slice(&out);
     arr
@@ -40,45 +39,40 @@ pub fn hash_leaf(leaf: &[u8]) -> Hash32 {
 /// RFC 6962 internal node hash: `SHA256(0x01 || left || right)`.
 #[must_use]
 pub fn hash_node(left: &Hash32, right: &Hash32) -> Hash32 {
-    let mut h = Sha256::new();
-    h.update([0x01u8]);
-    h.update(left);
-    h.update(right);
-    let out = h.finalize();
+    let mut hasher = Sha256::new();
+    hasher.update([0x01u8]);
+    hasher.update(left);
+    hasher.update(right);
+    let out = hasher.finalize();
     let mut arr = [0u8; 32];
     arr.copy_from_slice(&out);
     arr
 }
 
-/// Encode a 32-byte digest as lowercase 64-char hex using a zero-fmt stack lookup table.
+/// Encode a 32-byte digest as lowercase 64-char hex with a single allocation.
 #[must_use]
-pub fn hash32_to_hex(h: &Hash32) -> String {
-    let mut buf = [0u8; 64];
-    for (i, &b) in h.iter().enumerate() {
-        buf[i * 2] = HEX_LOWER[(b >> 4) as usize];
-        buf[i * 2 + 1] = HEX_LOWER[(b & 0x0F) as usize];
-    }
-    String::from_utf8(buf.to_vec()).unwrap_or_default()
+pub fn hash32_to_hex(digest: &Hash32) -> String {
+    format_hex_lower_32(digest)
 }
 
-/// Largest power of two strictly less than `n` (`n >= 2`).
+/// Largest power of two strictly less than `limit` (`limit >= 2`).
 #[inline]
 #[must_use]
-pub const fn largest_pow2_lt(n: usize) -> usize {
-    if n <= 2 {
+pub const fn largest_pow2_lt(limit: usize) -> usize {
+    if limit <= 2 {
         return 1;
     }
-    let mut p = 1usize;
-    while p < n {
-        let Some(next) = p.checked_shl(1) else {
+    let mut power_of_two = 1usize;
+    while power_of_two < limit {
+        let Some(next) = power_of_two.checked_shl(1) else {
             break;
         };
-        if next >= n {
+        if next >= limit {
             break;
         }
-        p = next;
+        power_of_two = next;
     }
-    p
+    power_of_two
 }
 
 /// Constant-memory (`2 KB`) incremental RFC 6962 Merkle peak accumulator (`O(1)` amortized push).
@@ -226,11 +220,11 @@ fn parse_hex32(hex: &str) -> Option<Hash32> {
 }
 
 #[inline]
-const fn hex_nibble(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
+const fn hex_nibble(hex_byte: u8) -> Option<u8> {
+    match hex_byte {
+        b'0'..=b'9' => Some(hex_byte - b'0'),
+        b'a'..=b'f' => Some(hex_byte - b'a' + 10),
+        b'A'..=b'F' => Some(hex_byte - b'A' + 10),
         _ => None,
     }
 }
@@ -247,22 +241,22 @@ pub fn verify_inclusion_proof(leaf_bytes: &[u8], proof: &MerkleInclusionProof) -
     };
     let mut fn_idx = proof.leaf_index;
     let mut sn_last = proof.tree_size - 1;
-    let mut cur = hash_leaf(leaf_bytes);
+    let mut current_hash = hash_leaf(leaf_bytes);
     for step in &proof.steps {
         if sn_last == 0 {
             return false;
         }
-        let Some(sib) = parse_hex32(&step.sibling_hex) else {
+        let Some(sibling_hash) = parse_hex32(&step.sibling_hex) else {
             return false;
         };
         let expected_left = (fn_idx & 1) == 1 || fn_idx == sn_last;
         if step.sibling_is_left != expected_left {
             return false;
         }
-        cur = if expected_left {
-            hash_node(&sib, &cur)
+        current_hash = if expected_left {
+            hash_node(&sibling_hash, &current_hash)
         } else {
-            hash_node(&cur, &sib)
+            hash_node(&current_hash, &sibling_hash)
         };
         if (fn_idx & 1) == 0 && fn_idx == sn_last {
             while fn_idx != 0 && (fn_idx & 1) == 0 {
@@ -273,5 +267,5 @@ pub fn verify_inclusion_proof(leaf_bytes: &[u8], proof: &MerkleInclusionProof) -
         fn_idx >>= 1;
         sn_last >>= 1;
     }
-    sn_last == 0 && fn_idx == 0 && cur == expected_root
+    sn_last == 0 && fn_idx == 0 && current_hash == expected_root
 }

@@ -104,4 +104,23 @@ fn portable_cli_help_capabilities_config_and_mcp_stdio_roundtrip() {
             assert!(tools_cnt >= 3, "expected >=3 MCP tools, got {tools_cnt}");
         }
     }
+
+    // Verify CLI `maint gov presets` & `maint gov inspect` emit ServiceEnvelope JSON parity.
+    let cli_gov = Command::new(exe)
+        .arg("--home")
+        .arg(home_td.path())
+        .arg("--out-dir")
+        .arg(out_td.path())
+        .args(["gov", "presets", "--format", "json"])
+        .output();
+    assert!(cli_gov.is_ok());
+    if let Ok(out) = cli_gov {
+        assert!(out.status.success());
+        let v: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+        assert_eq!(
+            v.get("schema").and_then(Value::as_str),
+            Some("maint.control.gov.presets.v4")
+        );
+        assert_eq!(v.pointer("/data/ok").and_then(Value::as_bool), Some(true));
+    }
 }

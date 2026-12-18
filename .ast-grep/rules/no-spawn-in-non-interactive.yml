@@ -1,4 +1,4 @@
-id: no-spawn-in-zero-pty
+id: no-spawn-in-non-interactive
 language: Rust
 severity: error
 message: "Direct OS process spawning (`Command::new`) is forbidden in OS-agnostic kernel/governance/protocol/data/primitives crates."

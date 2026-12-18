@@ -70,7 +70,7 @@ fn main() {
     let policy = BenchAllowPolicy;
     let clock = StaticClock(1_796_800_000);
     let mut ledger = FixedRingNumericLedger::<64>::new();
-    let budget = BlastRadiusBudget::zero_pty_bounded(4, 65_536, 2);
+    let budget = BlastRadiusBudget::bounded(4, 65_536, 2);
     let args_sha = [0x42u8; 32];
     let target_uri = "kern.vfs://workspace/target";
     runner.run_batched("numeric_pdp_zero_alloc_1k", 5, 30, 2, || {
@@ -106,7 +106,7 @@ fn main() {
                 estimated_bytes: 512,
                 estimated_deletes: 0,
                 requested_subprocesses: 0,
-                enforce_zero_pty: true,
+                deny_agent_subprocesses: true,
                 allow_empty_targets: false,
                 cap_binding: None,
                 permit_ttl_secs: Some(30),

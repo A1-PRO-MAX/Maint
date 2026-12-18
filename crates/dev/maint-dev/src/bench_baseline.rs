@@ -520,40 +520,52 @@ impl BenchAccumulator {
 }
 
 #[must_use]
-pub fn format_bench_table(rep: &BenchGateReport) -> String {
-    let mut out = Vec::new();
-    out.push(format!(
+pub fn format_bench_table(report: &BenchGateReport) -> String {
+    let mut lines = Vec::new();
+    lines.push(
+        "Reference Notice: Stored baseline timings are single-host reference measurements; cross-machine variance from CPU/NVMe/Dev Drive/power/thermal state is expected."
+            .to_owned(),
+    );
+    lines.push(format!(
         "{:<10} {:<38} {:>11} {:>11} {:>11} {:>11} {:>8} {:<9} {:<6}",
         "Layer", "Metric", "Baseline", "Current", "WarnSLA", "MaxSLA", "Delta%", "Tier", "Status"
     ));
-    out.push("-".repeat(120));
-    for r in &rep.results {
-        let b = format!("{}{}", r.baseline, r.unit);
-        let c = format!("{}{}", r.current, r.unit);
-        let w = format!("{}{}", r.warn_sla, r.unit);
-        let m = format!("{}{}", r.max_sla, r.unit);
-        let d = if r.delta_pct >= 0.0 {
-            format!("+{}%", r.delta_pct)
+    lines.push("-".repeat(120));
+    for row in &report.results {
+        let base_text = format!("{}{}", row.baseline, row.unit);
+        let cur_text = format!("{}{}", row.current, row.unit);
+        let warn_text = format!("{}{}", row.warn_sla, row.unit);
+        let max_text = format!("{}{}", row.max_sla, row.unit);
+        let delta_text = if row.delta_pct >= 0.0 {
+            format!("+{}%", row.delta_pct)
         } else {
-            format!("{}%", r.delta_pct)
+            format!("{}%", row.delta_pct)
         };
-        out.push(format!(
+        lines.push(format!(
             "{:<10} {:<38} {:>11} {:>11} {:>11} {:>11} {:>8} {:<9} {:<6}",
-            r.layer, r.metric, b, c, w, m, d, r.tier, r.status
+            row.layer,
+            row.metric,
+            base_text,
+            cur_text,
+            warn_text,
+            max_text,
+            delta_text,
+            row.tier,
+            row.status
         ));
     }
-    out.push(format!(
+    lines.push(format!(
         "BENCH_SUITE_{} mode={} metrics={} failures={} warnings={} drift={} optimized={} tail_jitter={}",
-        if rep.ok { "PASS" } else { "FAIL" },
-        rep.mode,
-        rep.results.len(),
-        rep.fail_count,
-        rep.warn_count,
-        rep.drift_count,
-        rep.optimized_count,
-        rep.tail_jitter_count
+        if report.ok { "PASS" } else { "FAIL" },
+        report.mode,
+        report.results.len(),
+        report.fail_count,
+        report.warn_count,
+        report.drift_count,
+        report.optimized_count,
+        report.tail_jitter_count
     ));
-    out.join("\n")
+    lines.join("\n")
 }
 
 #[derive(Clone, Copy)]

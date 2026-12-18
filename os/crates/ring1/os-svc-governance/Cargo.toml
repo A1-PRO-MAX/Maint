@@ -11,7 +11,6 @@ workspace = true
 
 [dependencies]
 os-abi.workspace = true
-maint-primitives.workspace = true
 maint-data-core.workspace = true
 maint-governance-core.workspace = true
 
