@@ -3,12 +3,20 @@
   "version": "4.0.0",
   "previousVersion": "4.0.0",
   "releaseDate": "2026-12-18",
-  "generatedAtUtc": "2026-12-18T07:23:11Z",
+  "generatedAtUtc": "2026-12-18T07:26:52Z",
   "sourceRange": "v3.20.0..HEAD",
   "toolchain": "stable-x86_64-pc-windows-gnu",
   "zeroTest": true,
-  "curatedSummary": "### Added\n- `maint-primitives`: Added Rigtorp-style shadow head/tail caching and batch reserve/commit APIs (`from_raw`, `try_reserve_push_cached`, `try_reserve_pop_cached`, `try_reserve_push_batch_cached`, `try_reserve_pop_batch_cached`, `commit_push_n`, `commit_pop_n`) to `SpscRingCursor<CAP>` with wraparound boundary regression tests.\n- `maint-formal-proofs` & CI: Expanded formal verification coverage to **61 bounded Kani symbolic proofs** across **5 parallel CI shards** with mandatory explicit `#[kani::unwind(...)]` bounds and extended Nightly Miri Tree Borrows + `200`-seed DST verification.\n- `maint-dev`: Enforced `ModuleSizeGate` (`<= 450` lines/file across governed modular trees, zero unconditional `#[allow(dead_code)]`), formal-verification unwind/shard registration checks (`KANI_HARNESS_UNWIND_MISSING`, `KANI_SHARD_UNREGISTERED`), and `DEAD_CONFIG_GLOB` self-checks across `655+` scanned workspace files.\n\n### Security\n- `maint-governance-core`, `maint-governance`, & `maint-protocol`: Upgraded the unified OCap governance schema and wire contracts to **v4 (`SecurityGovernanceProfileV4` with `schemaVersion = 4`, `maint.control.gov.*.v4`, `DOM_TAG_*_V4`, `AgentSubprocessDenied`, centralized `maint_primitives::strings`)**, hardened linear `KernelPermit` consumption (`consume_for_execution_checked` binding policy epoch, domain, manifest, and prefix containment plus drop leak accounting), enforced static policy anti-downgrade partial order (`check_anti_downgrade`), hardened `numeric_pdp.rs` `dry_run` plan-only enforcement, and replaced `RefCell` in `MemoryGovernanceLedger` with explicit `&mut` ownership.\n- **v4.0.0 Breaking Compatibility Purge**: Tightened `SUPPORTED_MCP_VERSIONS` strictly to `[\"2026-07-28\"]` (removing `2025-11-25` and `2025-06-18`), removed legacy `maint-sessions/legacy-v1-zstd` (`ruzstd` / `MAINTPK1`), removed redundant non-runtime `GovernanceKernel` / `GovernanceProfileStore` wrapper entrypoints (unifying on `authorize_with_runtime`, `authorize_and_consume_with_runtime`, and `*_with_cfg`), and replaced flat `companion_cfg` `dep_*` fields with `depends_on` (`DependencySpec`) + `network_stack_id`.\n\n### Changed\n- Renamed `numeric_fastpath.rs` -> `numeric_pdp.rs` and `.ast-grep/rules/no-spawn-in-zero-pty.yml` -> `no-spawn-in-non-interactive.yml`, reorganized workspace crates into `crates/{core,domain,platform,engine,apps,dev}/` with shared benchmark harness (`benches/support/bench_harness.rs`), static crate `assets/`, and standardized `tests/unit_suite.rs` integration layout.\n- Unified repository branding under `Maint`, neutralized domain/CLI/preset identifiers (`sync-memory-bridge`, `relay_doh`, `cli-filter`, `gateway`), and moved internal experimental modules strictly behind opt-in internal boundaries.\n- Backfilled immutable `docs/releases/v3.x/` dossiers and manifests (`v3.0.0 .. v3.20.0`) and tightened compat, DAG, AST, workflow, and glob self-check gates.\n\n### Documentation\n- Normalized the full bilingual documentation suite (`README*`, `AGENTS.md`, `CONTRIBUTING*`, `SECURITY*`, `SUPPORT*`, and `docs/*.{md,zh-CN.md}`) for **`v4.0.0`**, aligning with `SecurityGovernanceProfileV4`, `MCP 2026-07-28`, the `112`-metric 6-dimensional Schema v3 benchmark baseline (host reference with hardware variance notes), `61`-proof 5-shard Kani formal matrix, and `ModuleSizeGate` / `v4.0.0-strict-governance` `CompatGate` standards.",
+  "curatedSummary": "",
   "commits": [
+    {
+      "shortHash": "6684dd0",
+      "kind": "feat",
+      "scope": "governance",
+      "description": "unify v4.0.0 kernel schemas, protocols, and legacy purge",
+      "breaking": false,
+      "section": "### Added"
+    },
     {
       "shortHash": "865d30c",
       "kind": "test",
@@ -718,16 +726,16 @@
   "changes": {
     "sinceTag": "v3.20.0",
     "toRef": "HEAD",
-    "commitCount": 83,
-    "filesChanged": 1131,
-    "insertions": 133172,
-    "deletions": 14763,
+    "commitCount": 84,
+    "filesChanged": 1143,
+    "insertions": 140606,
+    "deletions": 16798,
     "areas": [
       {
         "area": "ci-and-config",
         "files": 991,
-        "insertions": 110875,
-        "deletions": 14324,
+        "insertions": 113014,
+        "deletions": 16049,
         "samplePaths": [
           ".ast-grep/rules/no-bare-thread-spawn-in-daemons.yml",
           ".ast-grep/rules/no-bypass-pal-ports.yml",
@@ -766,13 +774,13 @@
           ".ast-grep/rules/no-rustos-legacy-identifiers.yml",
           ".ast-grep/rules/no-serde-json-bloat-apis.yml",
           ".ast-grep/rules/no-shell-interpreter-spawn.yml",
-          ".ast-grep/rules/no-spawn-in-zero-pty.yml",
           ".ast-grep/rules/no-test-or-kani-in-prod-src.yml",
           ".ast-grep/rules/no-unconsumed-governance-permit.yml",
           ".ast-grep/rules/no-unsafe-outside-win32.yml",
           ".ast-grep/rules/no-unscoped-adapter-none.yml",
           ".ast-grep/rules/no-value-rolling-store.yml",
           ".ast-grep/rules/no-wildcard-allow.yml",
+          ".ast-grep/rules/{no-spawn-in-zero-pty.yml => no-spawn-in-non-interactive.yml}",
           ".config/mutants.toml",
           ".githooks/commit-msg",
           ".githooks/pre-commit",
@@ -808,10 +816,14 @@
           "crates/maint-governance-core/src/pdp.rs",
           "crates/maint-governance-core/tests/migrated_unit_tests.rs",
           "crates/maint-governance/benches/governance_hotpaths.rs",
+          "crates/maint-governance/src/lib.rs",
           "crates/maint-governance/src/merkle.rs",
+          "crates/maint-governance/src/permit.rs",
+          "crates/maint-governance/tests/migrated_unit_tests.rs",
           "crates/maint-posix/src/lib.rs",
           "crates/maint-posix/tests/migrated_unit_tests.rs",
           "crates/maint-protocol/src/operation_ir.rs",
+          "crates/maint-remediate/src/lib.rs",
           "crates/maint-rustos-abi/src/lib.rs",
           "crates/maint-rustos-abi/tests/abi_layout_contracts.rs",
           "crates/maint-sessions/src/archive.rs",
@@ -986,8 +998,6 @@
           "crates/{ => domain}/maint-data/tests/framing_dst.rs",
           "crates/{ => domain}/maint-governance/Cargo.toml",
           "crates/{ => domain}/maint-governance/src/analyzer.rs",
-          "crates/{ => domain}/maint-governance/src/lib.rs",
-          "crates/{ => domain}/maint-governance/src/permit.rs",
           "crates/{ => domain}/maint-protocol/Cargo.toml",
           "crates/{ => domain}/maint-protocol/benches/protocol_hotpaths.rs",
           "crates/{ => domain}/maint-protocol/src/governance_ir.rs",
@@ -1136,7 +1146,6 @@
           "crates/{ => engine}/maint-remediate/src/governor/mod.rs",
           "crates/{ => engine}/maint-remediate/src/governor/runner.rs",
           "crates/{ => engine}/maint-remediate/src/governor/runtime_guards.rs",
-          "crates/{ => engine}/maint-remediate/src/lib.rs",
           "crates/{ => engine}/maint-remediate/src/log_retention/distill.rs",
           "crates/{ => engine}/maint-remediate/src/log_retention/mod.rs",
           "crates/{ => engine}/maint-remediate/src/log_retention/retention.rs",
@@ -1219,7 +1228,6 @@
           "crates/{maint-core/src/config => domain/maint-core/assets}/agent_catalog.default.json",
           "crates/{maint-core/tests/migrated_unit_tests.rs => domain/maint-core/tests/unit_suite.rs}",
           "crates/{maint-data/tests/migrated_unit_tests.rs => domain/maint-data/tests/unit_suite.rs}",
-          "crates/{maint-governance/tests/migrated_unit_tests.rs => domain/maint-governance/tests/unit_suite.rs}",
           "crates/{maint-observe/src => engine/maint-observe/assets}/wsl_audit.sh",
           "crates/{maint-observe/src/audit/probe_helpers.rs => engine/maint-observe/src/audit/probe_metrics.rs}",
           "crates/{maint-observe/src/context_telemetry/rtk.rs => engine/maint-observe/src/context_telemetry/cli_filter_audit.rs}",
@@ -1732,9 +1740,9 @@
       },
       {
         "area": "docs",
-        "files": 76,
-        "insertions": 4817,
-        "deletions": 439,
+        "files": 80,
+        "insertions": 7945,
+        "deletions": 749,
         "samplePaths": [
           ".github/PULL_REQUEST_TEMPLATE.md",
           ".github/copilot-instructions.md",
@@ -1817,15 +1825,19 @@
           "docs/releases/v3.x/v3.8.0.md",
           "docs/releases/v3.x/v3.8.1.md",
           "docs/releases/v3.x/v3.9.0.md",
+          "docs/releases/v4.x/release-manifest-v4.0.0.json",
+          "docs/releases/v4.x/v4.0.0.md",
           "docs/win32-kernel-internals.md",
           "docs/win32-kernel-internals.zh-CN.md",
+          "os/AGENTS.md",
+          "os/docs-internal/CONSOLE_ARCHITECTURE.md",
           "os/docs-internal/RING0_BOUNDARY_AUDIT.md"
         ]
       },
       {
         "area": "maint-governance-core",
-        "files": 12,
-        "insertions": 3925,
+        "files": 13,
+        "insertions": 4122,
         "deletions": 0,
         "samplePaths": [
           "crates/core/maint-governance-core/src/lib.rs",
@@ -1833,7 +1845,7 @@
           "crates/core/maint-governance-core/src/merkle/mod.rs",
           "crates/core/maint-governance-core/src/pdp/errors.rs",
           "crates/core/maint-governance-core/src/pdp/evaluate.rs",
-          "crates/core/maint-governance-core/src/pdp/ledger.rs"
+          "crates/core/maint-governance-core/src/pdp/idempotency.rs"
         ],
         "allPaths": [
           "crates/core/maint-governance-core/src/lib.rs",
@@ -1841,9 +1853,10 @@
           "crates/core/maint-governance-core/src/merkle/mod.rs",
           "crates/core/maint-governance-core/src/pdp/errors.rs",
           "crates/core/maint-governance-core/src/pdp/evaluate.rs",
+          "crates/core/maint-governance-core/src/pdp/idempotency.rs",
           "crates/core/maint-governance-core/src/pdp/ledger.rs",
           "crates/core/maint-governance-core/src/pdp/mod.rs",
-          "crates/core/maint-governance-core/src/pdp/numeric_fastpath.rs",
+          "crates/core/maint-governance-core/src/pdp/numeric_pdp.rs",
           "crates/core/maint-governance-core/src/pdp/permit.rs",
           "crates/core/maint-governance-core/src/pdp/types.rs",
           "crates/core/maint-governance-core/src/profile.rs",
@@ -1853,7 +1866,7 @@
       {
         "area": "maint-sessions",
         "files": 8,
-        "insertions": 2425,
+        "insertions": 2357,
         "deletions": 0,
         "samplePaths": [
           "crates/domain/maint-sessions/src/archive.rs",
@@ -1895,9 +1908,32 @@
         ]
       },
       {
+        "area": "maint-governance",
+        "files": 7,
+        "insertions": 2057,
+        "deletions": 0,
+        "samplePaths": [
+          "crates/domain/maint-governance/benches/governance_hotpaths.rs",
+          "crates/domain/maint-governance/src/ledger_io.rs",
+          "crates/domain/maint-governance/src/lib.rs",
+          "crates/domain/maint-governance/src/merkle.rs",
+          "crates/domain/maint-governance/src/permit.rs",
+          "crates/domain/maint-governance/src/profile_store.rs"
+        ],
+        "allPaths": [
+          "crates/domain/maint-governance/benches/governance_hotpaths.rs",
+          "crates/domain/maint-governance/src/ledger_io.rs",
+          "crates/domain/maint-governance/src/lib.rs",
+          "crates/domain/maint-governance/src/merkle.rs",
+          "crates/domain/maint-governance/src/permit.rs",
+          "crates/domain/maint-governance/src/profile_store.rs",
+          "crates/domain/maint-governance/tests/unit_suite.rs"
+        ]
+      },
+      {
         "area": "maint-primitives",
-        "files": 8,
-        "insertions": 1691,
+        "files": 9,
+        "insertions": 1967,
         "deletions": 0,
         "samplePaths": [
           "crates/core/maint-primitives/benches/primitives_hotpaths.rs",
@@ -1915,6 +1951,7 @@
           "crates/core/maint-primitives/src/german_str.rs",
           "crates/core/maint-primitives/src/hash_util.rs",
           "crates/core/maint-primitives/src/limits.rs",
+          "crates/core/maint-primitives/src/strings.rs",
           "crates/core/maint-primitives/src/uri_radix.rs"
         ]
       },
@@ -1937,7 +1974,7 @@
       {
         "area": "maint-ops",
         "files": 2,
-        "insertions": 1003,
+        "insertions": 997,
         "deletions": 0,
         "samplePaths": [
           "crates/engine/maint-ops/src/mcp/handlers_config/gov.rs",
@@ -2002,38 +2039,24 @@
       },
       {
         "area": "maint-protocol",
-        "files": 5,
-        "insertions": 592,
+        "files": 6,
+        "insertions": 647,
         "deletions": 0,
         "samplePaths": [
           "crates/domain/maint-protocol/src/governance_config.rs",
           "crates/domain/maint-protocol/src/open_bus_contract.rs",
           "crates/domain/maint-protocol/src/operation_ir/mod.rs",
           "crates/domain/maint-protocol/src/operation_ir/op_id.rs",
-          "crates/domain/maint-protocol/src/operation_ir/registry.rs"
+          "crates/domain/maint-protocol/src/operation_ir/registry.rs",
+          "crates/domain/maint-protocol/src/strings.rs"
         ],
         "allPaths": [
           "crates/domain/maint-protocol/src/governance_config.rs",
           "crates/domain/maint-protocol/src/open_bus_contract.rs",
           "crates/domain/maint-protocol/src/operation_ir/mod.rs",
           "crates/domain/maint-protocol/src/operation_ir/op_id.rs",
-          "crates/domain/maint-protocol/src/operation_ir/registry.rs"
-        ]
-      },
-      {
-        "area": "maint-governance",
-        "files": 3,
-        "insertions": 458,
-        "deletions": 0,
-        "samplePaths": [
-          "crates/domain/maint-governance/benches/governance_hotpaths.rs",
-          "crates/domain/maint-governance/src/merkle.rs",
-          "crates/domain/maint-governance/src/profile_store.rs"
-        ],
-        "allPaths": [
-          "crates/domain/maint-governance/benches/governance_hotpaths.rs",
-          "crates/domain/maint-governance/src/merkle.rs",
-          "crates/domain/maint-governance/src/profile_store.rs"
+          "crates/domain/maint-protocol/src/operation_ir/registry.rs",
+          "crates/domain/maint-protocol/src/strings.rs"
         ]
       },
       {
@@ -2089,6 +2112,18 @@
         "allPaths": [
           "crates/dev/maint-testkit/src/portable_fixture.rs"
         ]
+      },
+      {
+        "area": "maint-remediate",
+        "files": 1,
+        "insertions": 114,
+        "deletions": 0,
+        "samplePaths": [
+          "crates/engine/maint-remediate/src/lib.rs"
+        ],
+        "allPaths": [
+          "crates/engine/maint-remediate/src/lib.rs"
+        ]
       }
     ]
   },
@@ -2125,7 +2160,7 @@
     "executed": true,
     "ok": true,
     "failCount": 0,
-    "warnCount": 9,
+    "warnCount": 10,
     "note": "mode=Verify, totalMetrics=167",
     "highlights": [
       {
@@ -2160,22 +2195,42 @@
       },
       {
         "layer": "Micro",
-        "metric": "gc_analytics_512_events",
+        "metric": "audit_finding_arena_soa_2048",
         "unit": "us",
-        "baseline": 1952.0,
-        "current": 1751.1,
-        "maxSla": 12000.0,
-        "deltaPct": -10.3,
+        "baseline": 122.7,
+        "current": 108.8,
+        "maxSla": 1000.0,
+        "deltaPct": -11.3,
         "status": "PASS"
       },
       {
         "layer": "Micro",
-        "metric": "german_string16_10k_eq_and_sort",
+        "metric": "boot_snapshot_envelope_merge",
         "unit": "us",
-        "baseline": 2292.8,
-        "current": 1978.9,
-        "maxSla": 10000.0,
-        "deltaPct": -13.7,
+        "baseline": 4684.6,
+        "current": 6528.0,
+        "maxSla": 18000.0,
+        "deltaPct": 39.4,
+        "status": "WARN"
+      },
+      {
+        "layer": "Micro",
+        "metric": "crc32c_hw_sse42_1mb_throughput",
+        "unit": "us",
+        "baseline": 92.41,
+        "current": 79.64,
+        "maxSla": 450.0,
+        "deltaPct": -13.8,
+        "status": "PASS"
+      },
+      {
+        "layer": "Micro",
+        "metric": "gc_analytics_512_events",
+        "unit": "us",
+        "baseline": 1952.0,
+        "current": 1523.9,
+        "maxSla": 12000.0,
+        "deltaPct": -21.9,
         "status": "PASS"
       },
       {
@@ -2183,9 +2238,9 @@
         "metric": "kernel_walk_dir_visit_sink",
         "unit": "us",
         "baseline": 576.15,
-        "current": 1239.85,
+        "current": 1087.25,
         "maxSla": 3000.0,
-        "deltaPct": 115.2,
+        "deltaPct": 88.7,
         "status": "WARN"
       },
       {
@@ -2193,9 +2248,19 @@
         "metric": "mcp_bound_and_format_128kb",
         "unit": "us",
         "baseline": 1370.0,
-        "current": 810.6,
+        "current": 843.1,
         "maxSla": 8000.0,
-        "deltaPct": -40.8,
+        "deltaPct": -38.5,
+        "status": "PASS"
+      },
+      {
+        "layer": "Micro",
+        "metric": "net_url_loopback_parse_1k",
+        "unit": "us",
+        "baseline": 0.82,
+        "current": 0.71,
+        "maxSla": 25.0,
+        "deltaPct": -13.4,
         "status": "PASS"
       },
       {
@@ -2203,9 +2268,9 @@
         "metric": "numeric_pdp_zero_alloc_1k",
         "unit": "us",
         "baseline": 25.9,
-        "current": 144.18,
+        "current": 147.32,
         "maxSla": 200.0,
-        "deltaPct": 456.7,
+        "deltaPct": 468.8,
         "status": "WARN"
       },
       {
@@ -2213,19 +2278,9 @@
         "metric": "open_bus_discovery_and_mcp_ro",
         "unit": "us",
         "baseline": 92.55,
-        "current": 75.15,
+        "current": 76.5,
         "maxSla": 600.0,
-        "deltaPct": -18.8,
-        "status": "PASS"
-      },
-      {
-        "layer": "Micro",
-        "metric": "operation_id_o1_dispatch_10k",
-        "unit": "us",
-        "baseline": 386.31,
-        "current": 346.08,
-        "maxSla": 2000.0,
-        "deltaPct": -10.4,
+        "deltaPct": -17.3,
         "status": "PASS"
       },
       {
@@ -2233,19 +2288,9 @@
         "metric": "ops_mcp_control_plane_config_domains",
         "unit": "us",
         "baseline": 768.65,
-        "current": 576.05,
+        "current": 601.6,
         "maxSla": 3500.0,
-        "deltaPct": -25.1,
-        "status": "PASS"
-      },
-      {
-        "layer": "Micro",
-        "metric": "ops_mcp_observe_inspect_caps",
-        "unit": "us",
-        "baseline": 419.6,
-        "current": 364.65,
-        "maxSla": 2500.0,
-        "deltaPct": -13.1,
+        "deltaPct": -21.7,
         "status": "PASS"
       },
       {
@@ -2253,19 +2298,9 @@
         "metric": "ops_mcp_tools_list_projection",
         "unit": "us",
         "baseline": 468.01,
-        "current": 765.79,
+        "current": 917.44,
         "maxSla": 2200.0,
-        "deltaPct": 63.6,
-        "status": "WARN"
-      },
-      {
-        "layer": "Micro",
-        "metric": "pdh_sampler_collect_once",
-        "unit": "us",
-        "baseline": 1984.2,
-        "current": 5450.3,
-        "maxSla": 15000.0,
-        "deltaPct": 174.7,
+        "deltaPct": 96.0,
         "status": "WARN"
       },
       {
@@ -2273,9 +2308,9 @@
         "metric": "policy_overlay_deep_merge",
         "unit": "us",
         "baseline": 77.23,
-        "current": 63.39,
+        "current": 61.53,
         "maxSla": 500.0,
-        "deltaPct": -17.9,
+        "deltaPct": -20.3,
         "status": "PASS"
       },
       {
@@ -2283,9 +2318,9 @@
         "metric": "query_tcp_listening_ports",
         "unit": "us",
         "baseline": 62.65,
-        "current": 150.05,
+        "current": 153.55,
         "maxSla": 500.0,
-        "deltaPct": 139.5,
+        "deltaPct": 145.1,
         "status": "WARN"
       },
       {
@@ -2293,9 +2328,9 @@
         "metric": "rolling_store_3072_read_tail_64",
         "unit": "us",
         "baseline": 68.7,
-        "current": 45.7,
+        "current": 46.6,
         "maxSla": 400.0,
-        "deltaPct": -33.5,
+        "deltaPct": -32.2,
         "status": "PASS"
       },
       {
@@ -2303,9 +2338,9 @@
         "metric": "scan_zone_select_interleaved",
         "unit": "us",
         "baseline": 2.1,
-        "current": 0.26,
+        "current": 0.24,
         "maxSla": 15.0,
-        "deltaPct": -87.6,
+        "deltaPct": -88.6,
         "status": "PASS"
       },
       {
@@ -2313,29 +2348,9 @@
         "metric": "sessions_compact_dialogue_32turns",
         "unit": "us",
         "baseline": 137.0,
-        "current": 114.9,
+        "current": 112.5,
         "maxSla": 550.0,
-        "deltaPct": -16.1,
-        "status": "PASS"
-      },
-      {
-        "layer": "Micro",
-        "metric": "sessions_infer_ws_text_slices",
-        "unit": "us",
-        "baseline": 4.94,
-        "current": 4.2,
-        "maxSla": 65.0,
-        "deltaPct": -15.0,
-        "status": "PASS"
-      },
-      {
-        "layer": "Micro",
-        "metric": "sessions_strip_media_fast_vs_bloat",
-        "unit": "us",
-        "baseline": 0.35,
-        "current": 0.31,
-        "maxSla": 25.0,
-        "deltaPct": -11.4,
+        "deltaPct": -17.9,
         "status": "PASS"
       },
       {
@@ -2343,39 +2358,49 @@
         "metric": "snapshot_processes_soa",
         "unit": "us",
         "baseline": 1288.95,
-        "current": 4048.7,
+        "current": 3772.5,
         "maxSla": 18000.0,
-        "deltaPct": 214.1,
+        "deltaPct": 192.7,
         "status": "WARN"
       },
       {
         "layer": "Micro",
-        "metric": "usage_ledger_idempotent_reingest_1k",
+        "metric": "usn_dirty_zone_mask_ac_100",
         "unit": "us",
-        "baseline": 170.2,
-        "current": 150.8,
-        "maxSla": 2500.0,
-        "deltaPct": -11.4,
-        "status": "PASS"
+        "baseline": 10.04,
+        "current": 17.06,
+        "maxSla": 60.0,
+        "deltaPct": 69.9,
+        "status": "WARN"
       },
       {
         "layer": "SandboxCLI",
         "metric": "cli_capabilities_jsonl",
         "unit": "ms",
         "baseline": 82.26,
-        "current": 141.28,
+        "current": 127.08,
         "maxSla": 240.0,
-        "deltaPct": 71.7,
+        "deltaPct": 54.5,
         "status": "WARN"
+      },
+      {
+        "layer": "SandboxCLI",
+        "metric": "cli_config_domains",
+        "unit": "ms",
+        "baseline": 29.77,
+        "current": 26.62,
+        "maxSla": 180.0,
+        "deltaPct": -10.6,
+        "status": "PASS"
       },
       {
         "layer": "SandboxCLI",
         "metric": "mcp_serve_tool_roundtrip",
         "unit": "ms",
         "baseline": 82.37,
-        "current": 137.26,
+        "current": 131.77,
         "maxSla": 350.0,
-        "deltaPct": 66.6,
+        "deltaPct": 60.0,
         "status": "WARN"
       },
       {
@@ -2383,9 +2408,9 @@
         "metric": "sandbox_audit_quick",
         "unit": "ms",
         "baseline": 855.31,
-        "current": 788.41,
+        "current": 790.96,
         "maxSla": 2000.0,
-        "deltaPct": -7.8,
+        "deltaPct": -7.5,
         "status": "PASS"
       },
       {
@@ -2393,9 +2418,9 @@
         "metric": "sandbox_init_discover",
         "unit": "ms",
         "baseline": 95.12,
-        "current": 152.11,
+        "current": 152.49,
         "maxSla": 900.0,
-        "deltaPct": 59.9,
+        "deltaPct": 60.3,
         "status": "WARN"
       },
       {
@@ -2403,9 +2428,9 @@
         "metric": "sandbox_plan_clean",
         "unit": "ms",
         "baseline": 270.94,
-        "current": 267.69,
+        "current": 271.1,
         "maxSla": 1200.0,
-        "deltaPct": -1.2,
+        "deltaPct": 0.1,
         "status": "PASS"
       }
     ]
@@ -2416,28 +2441,28 @@
       "command": "cargo fmt --all -- --check",
       "status": "PASS",
       "summary": "formatting check passed with zero diffs",
-      "durationMs": 3828
+      "durationMs": 3775
     },
     {
       "name": "cargo clippy (default)",
       "command": "cargo clippy --workspace --all-targets -- -D warnings",
       "status": "PASS",
       "summary": "0 warnings in production profile",
-      "durationMs": 1894
+      "durationMs": 2713
     },
     {
       "name": "cargo clippy (workspace)",
       "command": "cargo clippy --workspace --all-targets -- -D warnings",
       "status": "PASS",
       "summary": "0 warnings across workspace",
-      "durationMs": 287
+      "durationMs": 238
     },
     {
       "name": "cargo test",
       "command": "cargo test --workspace",
       "status": "PASS",
       "summary": "556 passed, 0 failed, 0 ignored across 36 active suites (80 total test targets)",
-      "durationMs": 49481
+      "durationMs": 47255
     },
     {
       "name": "compat gate",
@@ -2447,10 +2472,9 @@
     },
     {
       "name": "release binary build",
-      "command": "cargo build --release --locked (-p maint-cli, -p maintd-user, -p maintd-sys)",
+      "command": "maint-dev release --reuse-prebuilt-bins",
       "status": "PASS",
-      "summary": "built stripped PE32+ release binaries with isolated feature graphs (`--locked`)",
-      "durationMs": 180869
+      "summary": "reused prebuilt target/release binaries (validated via PE32+, version, and zero self-test gates)"
     },
     {
       "name": "PE32+ zero-debug & zero-test",
@@ -2462,8 +2486,8 @@
       "name": "maint bench (sandbox-only)",
       "command": "maint bench --sandbox-only",
       "status": "PASS",
-      "summary": "167 metrics checked (failCount=0, warnCount=9)",
-      "durationMs": 75006
+      "summary": "167 metrics checked (failCount=0, warnCount=10)",
+      "durationMs": 14708
     }
   ]
 }
