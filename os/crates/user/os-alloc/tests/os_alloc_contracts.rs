@@ -3,6 +3,7 @@
 //! lock-free remote-free + temporal-cadence harvest, quota limits, decommit hysteresis, and GlobalAlloc.
 
 use core::alloc::{GlobalAlloc, Layout};
+use core::ptr::NonNull;
 
 use os_abi::error::KernelErrorCode;
 use os_alloc::{
@@ -85,13 +86,29 @@ fn domain_treasury_quota_and_global_alloc_shim_work() -> Result<(), String> {
     // Verify GlobalAlloc shim roundtrip without UB (static avoids stack pressure).
     static TEST_ALLOC: OsDomainAllocator = OsDomainAllocator::new();
     let layout = Layout::from_size_align(128, 16).map_err(|e| format!("{e:?}"))?;
-    // SAFETY: Testing `OsDomainAllocator` `GlobalAlloc` contract with valid non-zero layout.
+    let layout_big = Layout::from_size_align(4096, 64).map_err(|e| format!("{e:?}"))?;
+    // SAFETY: Testing `OsDomainAllocator` `GlobalAlloc` contract with valid non-zero layouts.
     unsafe {
-        let p = TEST_ALLOC.alloc(layout);
-        assert!(!p.is_null());
-        assert_eq!((p as usize) % 16, 0);
-        core::ptr::write_bytes(p, 0x5A, 128);
-        TEST_ALLOC.dealloc(p, layout);
+        let p = NonNull::new(TEST_ALLOC.alloc(layout))
+            .ok_or_else(|| "GlobalAlloc returned null for 128B".to_owned())?;
+        let p2 = NonNull::new(TEST_ALLOC.alloc(layout))
+            .ok_or_else(|| "GlobalAlloc returned null for concurrent 128B".to_owned())?;
+        assert_eq!((p.as_ptr() as usize) % 16, 0);
+        assert_eq!((p2.as_ptr() as usize) % 16, 0);
+        core::ptr::write_bytes(p.as_ptr(), 0x5A, 128);
+        core::ptr::write_bytes(p2.as_ptr(), 0xA5, 128);
+        assert_eq!(core::slice::from_raw_parts(p.as_ptr(), 128), &[0x5A; 128]);
+        assert_eq!(core::slice::from_raw_parts(p2.as_ptr(), 128), &[0xA5; 128]);
+        TEST_ALLOC.dealloc(p.as_ptr(), layout);
+        TEST_ALLOC.dealloc(p2.as_ptr(), layout);
+
+        // Exercise >16 full page commit/decommit cycles to verify StaticShimTreasury reuse.
+        for _ in 0..24 {
+            let blk = NonNull::new(TEST_ALLOC.alloc(layout_big))
+                .ok_or_else(|| "GlobalAlloc exhausted across recycled pages".to_owned())?;
+            core::ptr::write_bytes(blk.as_ptr(), 0x3C, 4096);
+            TEST_ALLOC.dealloc(blk.as_ptr(), layout_big);
+        }
     }
     Ok(())
 }

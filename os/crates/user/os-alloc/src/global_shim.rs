@@ -6,7 +6,9 @@ use core::cell::UnsafeCell;
 use core::ptr::null_mut;
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use crate::page_meta::{ArenaTag, BoundedMockTreasury};
+use os_abi::error::KernelErrorCode;
+
+use crate::page_meta::{ArenaTag, DomainTreasuryPort};
 use crate::sharded_core::{ShardedSlabCore, SlabAllocHandle};
 use crate::size_class::{SIZE_CLASS_BYTES, size_to_class_idx};
 
@@ -18,19 +20,61 @@ const SHIM_TOTAL_BYTES: usize = SHIM_PAGES * SHIM_PAGE_BYTES;
 #[repr(C, align(64))]
 struct AlignedBacking([u8; SHIM_TOTAL_BYTES]);
 
-struct ShimInner {
+/// Bitmap-backed static 8-page treasury that recycles decommitted backing pages across cycles.
+struct StaticShimTreasury {
+    allocated_mask: u8,
+}
+
+impl StaticShimTreasury {
+    const fn new() -> Self {
+        Self { allocated_mask: 0 }
+    }
+}
+
+impl DomainTreasuryPort for StaticShimTreasury {
+    fn commit_slab_page(&mut self) -> Result<u64, KernelErrorCode> {
+        let free = !self.allocated_mask;
+        if free == 0 {
+            return Err(KernelErrorCode::BudgetExhausted);
+        }
+        let idx = free.trailing_zeros() as usize;
+        if idx >= SHIM_PAGES {
+            return Err(KernelErrorCode::BudgetExhausted);
+        }
+        self.allocated_mask |= 1u8 << idx;
+        Ok((idx * SHIM_PAGE_BYTES) as u64)
+    }
+
+    fn decommit_slab_page(&mut self, page_va: u64) -> Result<(), KernelErrorCode> {
+        if !page_va.is_multiple_of(SHIM_PAGE_BYTES as u64) {
+            return Err(KernelErrorCode::InvalidField);
+        }
+        let idx = (page_va as usize) / SHIM_PAGE_BYTES;
+        if idx >= SHIM_PAGES {
+            return Err(KernelErrorCode::InvalidField);
+        }
+        let bit = 1u8 << idx;
+        if (self.allocated_mask & bit) == 0 {
+            return Err(KernelErrorCode::InvalidRequest);
+        }
+        self.allocated_mask &= !bit;
+        Ok(())
+    }
+}
+
+struct ShimMeta {
     core: ShardedSlabCore<SHIM_PAGES, SHIM_SLOTS>,
-    treasury: BoundedMockTreasury,
-    backing: AlignedBacking,
+    treasury: StaticShimTreasury,
 }
 
 /// Bounded CPL3 `#[global_allocator]` backed by `ShardedSlabCore` (zero OS `std`, zero global heap leak).
 pub struct OsDomainAllocator {
     lock: AtomicBool,
-    inner: UnsafeCell<ShimInner>,
+    meta: UnsafeCell<ShimMeta>,
+    backing: UnsafeCell<AlignedBacking>,
 }
 
-// SAFETY: Access to `inner` is serialized by `self.lock` (`Acquire`/`Release` spinlock).
+// SAFETY: Access to `meta` and slot sub-ranges of `backing` is serialized by `self.lock` (`Acquire`/`Release`).
 unsafe impl Sync for OsDomainAllocator {}
 
 impl OsDomainAllocator {
@@ -40,11 +84,11 @@ impl OsDomainAllocator {
     pub const fn new() -> Self {
         Self {
             lock: AtomicBool::new(false),
-            inner: UnsafeCell::new(ShimInner {
+            meta: UnsafeCell::new(ShimMeta {
                 core: ShardedSlabCore::new(2),
-                treasury: BoundedMockTreasury::new(0, SHIM_PAGE_BYTES as u64, SHIM_PAGES),
-                backing: AlignedBacking([0u8; SHIM_TOTAL_BYTES]),
+                treasury: StaticShimTreasury::new(),
             }),
+            backing: UnsafeCell::new(AlignedBacking([0u8; SHIM_TOTAL_BYTES])),
         }
     }
 
@@ -71,14 +115,19 @@ impl Default for OsDomainAllocator {
     }
 }
 
-// SAFETY: `alloc` returns properly aligned pointers inside `inner.backing` and `dealloc` validates
-// page/slot geometry before releasing; zero cross-tag merging and bounded backing memory.
+// SAFETY: `alloc` returns properly aligned pointers to disjoint backing slots via raw `UnsafeCell::get()`
+// (no `&mut` over `backing`, preserving Tree Borrows provenance across concurrent allocations); `dealloc`
+// validates page/slot geometry before releasing.
 unsafe impl GlobalAlloc for OsDomainAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        if layout.size() == 0 {
+            return null_mut();
+        }
         self.acquire_lock();
-        // SAFETY: `self.lock` guarantees exclusive mutable access to `self.inner`.
+        // SAFETY: `self.lock` guarantees exclusive mutable access to `self.meta`; `self.backing.get()`
+        // yields raw provenance without creating `&mut` over sibling live allocations.
         let ptr = unsafe {
-            let st = &mut *self.inner.get();
+            let st = &mut *self.meta.get();
             match st.core.alloc_local(
                 1,
                 ArenaTag::GENERAL,
@@ -87,10 +136,14 @@ unsafe impl GlobalAlloc for OsDomainAllocator {
                 &mut st.treasury,
             ) {
                 Ok(h) => {
-                    let off = (h.slot_va as usize).min(SHIM_TOTAL_BYTES);
-                    if off + layout.size() <= SHIM_TOTAL_BYTES {
-                        st.backing.0.as_mut_ptr().add(off)
+                    let off = h.slot_va as usize;
+                    if off
+                        .checked_add(layout.size())
+                        .is_some_and(|end| end <= SHIM_TOTAL_BYTES)
+                    {
+                        self.backing.get().cast::<u8>().add(off)
                     } else {
+                        let _ = st.core.free(1, h, &mut st.treasury);
                         null_mut()
                     }
                 }
@@ -102,17 +155,18 @@ unsafe impl GlobalAlloc for OsDomainAllocator {
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        if ptr.is_null() {
+        if ptr.is_null() || layout.size() == 0 {
             return;
         }
         let Some(class_idx) = size_to_class_idx(layout.size(), layout.align()) else {
             return;
         };
         self.acquire_lock();
-        // SAFETY: `self.lock` guarantees exclusive mutable access to `self.inner`; `ptr` came from `alloc`.
+        // SAFETY: `self.lock` guarantees exclusive access to `self.meta`; address arithmetic uses raw
+        // `self.backing.get()` pointer without creating references over live allocations.
         unsafe {
-            let st = &mut *self.inner.get();
-            let base = st.backing.0.as_ptr() as usize;
+            let st = &mut *self.meta.get();
+            let base = self.backing.get() as usize;
             let addr = ptr as usize;
             if addr >= base && addr < base + SHIM_TOTAL_BYTES {
                 let rel = addr - base;

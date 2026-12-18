@@ -17,6 +17,8 @@ mod uefi_fs;
 #[cfg(target_os = "uefi")]
 mod uefi_gop;
 #[cfg(target_os = "uefi")]
+mod uefi_proto;
+#[cfg(target_os = "uefi")]
 mod uefi_trampoline;
 
 use os_boot_uefi::run_boot_loader_selftest;

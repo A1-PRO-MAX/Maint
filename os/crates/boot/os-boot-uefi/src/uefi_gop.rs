@@ -2,6 +2,7 @@
 //! PAT Write-Combining framebuffer mapping, and immutable CPL3 self-test probe staging.
 
 use core::ffi::c_void;
+use core::mem::MaybeUninit;
 
 use os_abi::arch_port::PagePerms;
 use os_abi::boot_handoff::{ELF_PF_W, ELF_PF_X};
@@ -31,50 +32,12 @@ use os_boot_uefi::{
 };
 
 use super::uefi_fs::{
-    EfiBootServices, EfiGuid, alloc_zeroed_pages, ascii_to_utf16z, read_esp_file,
+    EfiBootServices, alloc_zeroed_pages, ascii_to_utf16z, free_pages, read_esp_file,
 };
-
-const EFI_SUCCESS: usize = 0;
-
-/// `EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID` (`9042A9DE-23DC-4A38-96FB-7ADED080516A`).
-const EFI_GOP_GUID: EfiGuid = EfiGuid {
-    data1: 0x9042_A9DE,
-    data2: 0x23DC,
-    data3: 0x4A38,
-    data4: [0x96, 0xFB, 0x7A, 0xDE, 0xD0, 0x80, 0x51, 0x6A],
+use super::uefi_proto::{
+    EFI_GOP_GUID, EFI_SUCCESS, EfiGopMode, EfiGopModeInfo, EfiGraphicsOutputProtocol,
+    validate_uefi_ptr,
 };
-
-#[repr(C)]
-struct EfiGopModeInfo {
-    version: u32,
-    horizontal_resolution: u32,
-    vertical_resolution: u32,
-    pixel_format: u32,
-    pixel_information: [u32; 4],
-    pixels_per_scan_line: u32,
-}
-
-#[repr(C)]
-struct EfiGopMode {
-    max_mode: u32,
-    mode: u32,
-    info: *const EfiGopModeInfo,
-    size_of_info: usize,
-    frame_buffer_base: u64,
-    frame_buffer_size: usize,
-}
-
-type FnGopQueryMode =
-    extern "efiapi" fn(*mut c_void, u32, *mut usize, *mut *const EfiGopModeInfo) -> usize;
-type FnGopSetMode = extern "efiapi" fn(*mut c_void, u32) -> usize;
-
-#[repr(C)]
-struct EfiGraphicsOutputProtocol {
-    query_mode: FnGopQueryMode,
-    set_mode: FnGopSetMode,
-    _blt: usize,
-    mode: *const EfiGopMode,
-}
 
 /// 19-byte immutable CPL3 x86_64 user probe:
 /// `mov eax, 7 (ClockRead); syscall; mov rdi, rax; mov eax, 0x7FFF0001 (Done); syscall; ud2`.
@@ -93,32 +56,38 @@ const CPL3_SELFTEST_PROBE_CODE: [u8; 19] = [
 /// # Safety
 /// `bs` must be valid before `ExitBootServices`.
 pub unsafe fn acquire_uefi_gop(bs: *mut EfiBootServices) -> Option<BootFramebufferDescV2> {
-    if bs.is_null() {
-        return None;
-    }
-    let mut gop_ptr: *mut c_void = core::ptr::null_mut();
+    let bs_nn = validate_uefi_ptr::<EfiBootServices>(bs.cast())?;
+    let mut gop_out = MaybeUninit::<*mut c_void>::uninit();
     // SAFETY: Standard UEFI `LocateProtocol` query for `EFI_GRAPHICS_OUTPUT_PROTOCOL`.
-    let st = unsafe { ((*bs).locate_protocol)(&EFI_GOP_GUID, core::ptr::null_mut(), &mut gop_ptr) };
-    if st != EFI_SUCCESS || gop_ptr.is_null() {
+    let st = unsafe {
+        (bs_nn.as_ref().locate_protocol)(&EFI_GOP_GUID, core::ptr::null_mut(), gop_out.as_mut_ptr())
+    };
+    if st != EFI_SUCCESS {
         return None;
     }
-    let gop = gop_ptr as *mut EfiGraphicsOutputProtocol;
-    // SAFETY: `gop` is non-null UEFI GOP protocol interface.
-    let mode_ptr = unsafe { (*gop).mode };
-    if mode_ptr.is_null() {
-        return None;
-    }
+    // SAFETY: Firmware populated `gop_out` on `EFI_SUCCESS`.
+    let gop = validate_uefi_ptr::<EfiGraphicsOutputProtocol>(unsafe { gop_out.assume_init() })?;
+    // SAFETY: `gop` is a non-null aligned UEFI GOP protocol interface.
+    let gop_ref = unsafe { gop.as_ref() };
+    let mode_ptr = validate_uefi_ptr::<EfiGopMode>(gop_ref.mode.cast_mut().cast())?;
     // SAFETY: Inspect available modes to select preferred 1024x768 32bpp mode if present.
-    let max_mode = unsafe { (*mode_ptr).max_mode }.min(64);
+    let max_mode = unsafe { mode_ptr.as_ref().max_mode }.min(64);
     let mut best_mode: Option<u32> = None;
     for m in 0..max_mode {
         let mut info_sz = 0usize;
-        let mut info_ptr: *const EfiGopModeInfo = core::ptr::null();
+        let mut info_out = MaybeUninit::<*const EfiGopModeInfo>::uninit();
         // SAFETY: Valid `QueryMode` call on GOP protocol before `ExitBootServices`.
-        let qst = unsafe { ((*gop).query_mode)(gop_ptr, m, &mut info_sz, &mut info_ptr) };
-        if qst == EFI_SUCCESS && !info_ptr.is_null() {
-            // SAFETY: Firmware populated valid `EfiGopModeInfo`.
-            let info = unsafe { &*info_ptr };
+        let qst = unsafe {
+            (gop_ref.query_mode)(gop.as_ptr().cast(), m, &mut info_sz, info_out.as_mut_ptr())
+        };
+        if qst == EFI_SUCCESS
+            && let Some(info_nn) = validate_uefi_ptr::<EfiGopModeInfo>(
+                // SAFETY: Firmware populated `info_out` on `EFI_SUCCESS`.
+                unsafe { info_out.assume_init() }.cast_mut().cast(),
+            )
+        {
+            // SAFETY: Firmware populated valid aligned `EfiGopModeInfo`.
+            let info = unsafe { info_nn.as_ref() };
             let is_32bpp = info.pixel_format == 0 || info.pixel_format == 1;
             if is_32bpp
                 && info.horizontal_resolution == RING0_FB_PREF_WIDTH
@@ -131,15 +100,25 @@ pub unsafe fn acquire_uefi_gop(bs: *mut EfiBootServices) -> Option<BootFramebuff
     }
     if let Some(m) = best_mode {
         // SAFETY: Switching to verified 1024x768 32bpp GOP mode before `ExitBootServices`.
-        let _ = unsafe { ((*gop).set_mode)(gop_ptr, m) };
+        let _ = unsafe { (gop_ref.set_mode)(gop.as_ptr().cast(), m) };
     }
-    // SAFETY: Re-read active GOP mode descriptor after optional mode switch.
-    let mode = unsafe { &*(*gop).mode };
-    if mode.info.is_null() || mode.frame_buffer_base == 0 || mode.frame_buffer_size == 0 {
+    // SAFETY: Re-read and validate active GOP mode descriptor after optional mode switch.
+    let active_mode_nn =
+        validate_uefi_ptr::<EfiGopMode>(unsafe { gop.as_ref().mode }.cast_mut().cast())?;
+    // SAFETY: `active_mode_nn` is non-null aligned `EfiGopMode`.
+    let mode = unsafe { active_mode_nn.as_ref() };
+    if mode.frame_buffer_base == 0 || mode.frame_buffer_size == 0 {
         return None;
     }
-    // SAFETY: `mode.info` is non-null and owned by firmware until `ExitBootServices`.
-    let info = unsafe { &*mode.info };
+    let active_info_nn = validate_uefi_ptr::<EfiGopModeInfo>(mode.info.cast_mut().cast())?;
+    // SAFETY: `active_info_nn` is non-null aligned and owned by firmware until `ExitBootServices`.
+    let info = unsafe { active_info_nn.as_ref() };
+    if info.horizontal_resolution == 0
+        || info.vertical_resolution == 0
+        || info.pixels_per_scan_line < info.horizontal_resolution
+    {
+        return None;
+    }
     let pixel_format = match info.pixel_format {
         0 => RING0_PIXEL_FMT_RGBX8888,
         1 => RING0_PIXEL_FMT_BGRX8888,
@@ -182,8 +161,18 @@ pub fn map_framebuffer_wc<S: PageFrameSink>(
     {
         let huge_count = aligned_bytes.div_ceil(HUGE_PAGE_2M_BYTES);
         for i in 0..huge_count {
-            let off = i * HUGE_PAGE_2M_BYTES;
-            ptb.map_huge_2m_wc(fb.virt_base + off, fb.phys_base + off)?;
+            let off = i
+                .checked_mul(HUGE_PAGE_2M_BYTES)
+                .ok_or(KernelErrorCode::InvalidLength)?;
+            let va = fb
+                .virt_base
+                .checked_add(off)
+                .ok_or(KernelErrorCode::InvalidLength)?;
+            let pa = fb
+                .phys_base
+                .checked_add(off)
+                .ok_or(KernelErrorCode::InvalidLength)?;
+            ptb.map_huge_2m_wc(va, pa)?;
         }
         return Ok(());
     }
@@ -250,7 +239,14 @@ pub unsafe fn stage_and_map_user_console<S: PageFrameSink>(
     // SAFETY: `read_esp_file` populated `elf_len` bytes at `elf_phys`.
     let elf_bytes = unsafe { core::slice::from_raw_parts(elf_phys as *const u8, elf_len) };
     let image_sha256 = sha256(elf_bytes);
-    let parsed = parse_and_validate_user_elf64(elf_bytes)?;
+    let parsed = match parse_and_validate_user_elf64(elf_bytes) {
+        Ok(p) => p,
+        Err(e) => {
+            // SAFETY: Free temporary console ELF page buffer on parse/W^X failure.
+            unsafe { free_pages(bs, elf_phys, max_pages) };
+            return Err(e);
+        }
+    };
 
     for idx in 0..parsed.load_count {
         let seg = parsed.load_segments[idx];
@@ -261,7 +257,14 @@ pub unsafe fn stage_and_map_user_console<S: PageFrameSink>(
             .saturating_add(seg.mem_len as usize)
             .div_ceil(RING0_PAGE_BYTES);
         // SAFETY: Allocate dedicated zeroed 4 KiB pages for this user ELF W^X segment.
-        let seg_phys = unsafe { alloc_zeroed_pages(bs, pages, false)? };
+        let seg_phys = match unsafe { alloc_zeroed_pages(bs, pages, false) } {
+            Ok(p) => p,
+            Err(e) => {
+                // SAFETY: Free temporary console ELF page buffer on allocation failure.
+                unsafe { free_pages(bs, elf_phys, max_pages) };
+                return Err(e);
+            }
+        };
         let flen = seg.file_len as usize;
         if flen > 0 {
             // SAFETY: Bounds validated by `parse_and_validate_user_elf64`.
@@ -280,13 +283,19 @@ pub unsafe fn stage_and_map_user_console<S: PageFrameSink>(
         } else {
             PagePerms(RING0_PAGE_PERM_READ)
         };
-        let _ = ptb.map_range_4k(
+        if let Err(e) = ptb.map_range_4k(
             seg_va_base,
             seg_phys,
             (pages * RING0_PAGE_BYTES) as u64,
             perms,
-        )?;
+        ) {
+            // SAFETY: Free temporary console ELF page buffer on mapping failure.
+            unsafe { free_pages(bs, elf_phys, max_pages) };
+            return Err(e);
+        }
     }
+    // SAFETY: All `PT_LOAD` segments have been copied into dedicated pages; reclaim temporary ELF buffer.
+    unsafe { free_pages(bs, elf_phys, max_pages) };
 
     let rw_nx = PagePerms(RING0_PAGE_PERM_READ | RING0_PAGE_PERM_WRITE);
     // SAFETY: Allocate 192 KiB user console stack leaving `RING0_USER_CONSOLE_STACK_GUARD_VA` unmapped.
@@ -300,7 +309,11 @@ pub unsafe fn stage_and_map_user_console<S: PageFrameSink>(
 
     let (fb_w, fb_h, fb_stride, px_fmt, surf_bytes, has_gop) = match gop_fb {
         Some(fb) => {
-            let need = fb.stride_pixels.saturating_mul(fb.height).saturating_mul(4);
+            let need = fb
+                .stride_pixels
+                .checked_mul(fb.height)
+                .and_then(|px| px.checked_mul(4))
+                .ok_or(KernelErrorCode::InvalidLength)?;
             (
                 fb.width,
                 fb.height,
@@ -312,9 +325,16 @@ pub unsafe fn stage_and_map_user_console<S: PageFrameSink>(
         }
         None => (0, 0, 0, RING0_PIXEL_FMT_BGRX8888, 65_536, false),
     };
-    let raw_total = RING0_CONSOLE_SHM_SURFACE_OFF.saturating_add(surf_bytes);
+    let raw_total = RING0_CONSOLE_SHM_SURFACE_OFF
+        .checked_add(surf_bytes)
+        .ok_or(KernelErrorCode::InvalidLength)?;
     let shm_pages = (raw_total as usize).div_ceil(RING0_PAGE_BYTES);
-    let total_shm_bytes = (shm_pages * RING0_PAGE_BYTES) as u32;
+    let total_shm_bytes = u32::try_from(
+        shm_pages
+            .checked_mul(RING0_PAGE_BYTES)
+            .ok_or(KernelErrorCode::InvalidLength)?,
+    )
+    .map_err(|_| KernelErrorCode::InvalidLength)?;
     // SAFETY: Allocate contiguous WB-RAM pages for `ConsoleShmPortalV2` (input ring + IDL + surface).
     let shm_phys = unsafe { alloc_zeroed_pages(bs, shm_pages, false)? };
     let _ = ptb.map_range_4k(
