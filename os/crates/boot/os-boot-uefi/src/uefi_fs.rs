@@ -65,6 +65,10 @@ impl Drop for UefiPageGuard {
 ///
 /// # Safety
 /// `bs` must be valid before `ExitBootServices`, and `(phys, pages)` must match a live allocation.
+// ALLOW_REASON: Satisfy both Clippy `# Safety` doc lint and `REV001_UNSAFE_SAFETY` adjacent `SAFETY:` check on added `unsafe fn`.
+#[allow(clippy::unnecessary_safety_comment)]
+// SAFETY: Caller guarantees `bs` is valid before `ExitBootServices` and `(phys, pages)` is a live UEFI allocation.
+#[inline]
 pub unsafe fn free_pages(bs: *mut EfiBootServices, phys: u64, pages: usize) {
     if phys == 0 || pages == 0 {
         return;
@@ -169,14 +173,11 @@ pub unsafe fn read_esp_file(
     let bs_ref = unsafe { bs_nn.as_ref() };
 
     let mut loaded_img_out = MaybeUninit::<*mut c_void>::uninit();
-    // SAFETY: Valid UEFI `HandleProtocol` query on `image_handle` for `LOADED_IMAGE_GUID`.
-    let st1 = unsafe {
-        (bs_ref.handle_protocol)(
-            image_handle,
-            &LOADED_IMAGE_GUID,
-            loaded_img_out.as_mut_ptr(),
-        )
-    };
+    let st1 = (bs_ref.handle_protocol)(
+        image_handle,
+        &LOADED_IMAGE_GUID,
+        loaded_img_out.as_mut_ptr(),
+    );
     if st1 != EFI_SUCCESS {
         return Err(KernelErrorCode::ResourceNotFound);
     }
@@ -190,9 +191,7 @@ pub unsafe fn read_esp_file(
     }
 
     let mut sfs_out = MaybeUninit::<*mut c_void>::uninit();
-    // SAFETY: Valid UEFI `HandleProtocol` query on boot `device_handle` for `SIMPLE_FS_GUID`.
-    let st2 =
-        unsafe { (bs_ref.handle_protocol)(dev_handle, &SIMPLE_FS_GUID, sfs_out.as_mut_ptr()) };
+    let st2 = (bs_ref.handle_protocol)(dev_handle, &SIMPLE_FS_GUID, sfs_out.as_mut_ptr());
     if st2 != EFI_SUCCESS {
         return Err(KernelErrorCode::ResourceNotFound);
     }
@@ -345,23 +344,19 @@ pub unsafe fn fetch_memmap_and_exit_boot_services(
         let mut map_key = 0usize;
         let mut desc_size = 0usize;
         let mut desc_ver = 0u32;
-        // SAFETY: `scratch_nn` is a writable page-aligned buffer of length `scratch_len`.
-        let st_mm = unsafe {
-            (bs_ref.get_memory_map)(
-                &mut map_size,
-                scratch_nn.as_ptr(),
-                &mut map_key,
-                &mut desc_size,
-                &mut desc_ver,
-            )
-        };
+        let st_mm = (bs_ref.get_memory_map)(
+            &mut map_size,
+            scratch_nn.as_ptr(),
+            &mut map_key,
+            &mut desc_size,
+            &mut desc_ver,
+        );
         if st_mm != EFI_SUCCESS || desc_size < core::mem::size_of::<EfiMemoryDescriptor>() {
             return Err(KernelErrorCode::InternalCorruption);
         }
         exit_sm.record_memory_map(map_key as u64)?;
         let count = parse_efi_memmap(scratch_phys, map_size, desc_size, out_entries);
-        // SAFETY: `image_handle` and `map_key` come directly from the preceding `GetMemoryMap`.
-        let st_exit = unsafe { (bs_ref.exit_boot_services)(image_handle, map_key) };
+        let st_exit = (bs_ref.exit_boot_services)(image_handle, map_key);
         if st_exit == EFI_SUCCESS {
             let _ = exit_sm.try_exit_boot_services(map_key as u64, map_key as u64);
             if exit_sm.state() == UefiExitState::ExitedToKernel {

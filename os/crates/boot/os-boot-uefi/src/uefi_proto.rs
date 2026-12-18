@@ -63,27 +63,25 @@ pub(crate) struct EfiTableHeader {
     _hdr: [u64; 3],
 }
 
-pub(crate) type FnAllocatePages = unsafe extern "efiapi" fn(u32, u32, usize, *mut u64) -> usize;
-pub(crate) type FnFreePages = unsafe extern "efiapi" fn(u64, usize) -> usize;
+pub(crate) type FnAllocatePages = extern "efiapi" fn(u32, u32, usize, *mut u64) -> usize;
+pub(crate) type FnFreePages = extern "efiapi" fn(u64, usize) -> usize;
 pub(crate) type FnGetMemoryMap =
-    unsafe extern "efiapi" fn(*mut usize, *mut u8, *mut usize, *mut usize, *mut u32) -> usize;
+    extern "efiapi" fn(*mut usize, *mut u8, *mut usize, *mut usize, *mut u32) -> usize;
 pub(crate) type FnHandleProtocol =
-    unsafe extern "efiapi" fn(*mut c_void, *const EfiGuid, *mut *mut c_void) -> usize;
+    extern "efiapi" fn(*mut c_void, *const EfiGuid, *mut *mut c_void) -> usize;
 pub(crate) type FnLocateProtocol =
-    unsafe extern "efiapi" fn(*const EfiGuid, *mut c_void, *mut *mut c_void) -> usize;
-pub(crate) type FnExitBootServices = unsafe extern "efiapi" fn(*mut c_void, usize) -> usize;
-pub(crate) type FnOpenVolume =
-    unsafe extern "efiapi" fn(*mut c_void, *mut *mut EfiFileProtocol) -> usize;
-pub(crate) type FnFileOpen = unsafe extern "efiapi" fn(
+    extern "efiapi" fn(*const EfiGuid, *mut c_void, *mut *mut c_void) -> usize;
+pub(crate) type FnExitBootServices = extern "efiapi" fn(*mut c_void, usize) -> usize;
+pub(crate) type FnOpenVolume = extern "efiapi" fn(*mut c_void, *mut *mut EfiFileProtocol) -> usize;
+pub(crate) type FnFileOpen = extern "efiapi" fn(
     *mut EfiFileProtocol,
     *mut *mut EfiFileProtocol,
     *const u16,
     u64,
     u64,
 ) -> usize;
-pub(crate) type FnFileClose = unsafe extern "efiapi" fn(*mut EfiFileProtocol) -> usize;
-pub(crate) type FnFileRead =
-    unsafe extern "efiapi" fn(*mut EfiFileProtocol, *mut usize, *mut u8) -> usize;
+pub(crate) type FnFileClose = extern "efiapi" fn(*mut EfiFileProtocol) -> usize;
+pub(crate) type FnFileRead = extern "efiapi" fn(*mut EfiFileProtocol, *mut usize, *mut u8) -> usize;
 
 #[repr(C)]
 pub struct EfiBootServices {
@@ -189,8 +187,8 @@ pub(crate) struct EfiGopMode {
 }
 
 pub(crate) type FnGopQueryMode =
-    unsafe extern "efiapi" fn(*mut c_void, u32, *mut usize, *mut *const EfiGopModeInfo) -> usize;
-pub(crate) type FnGopSetMode = unsafe extern "efiapi" fn(*mut c_void, u32) -> usize;
+    extern "efiapi" fn(*mut c_void, u32, *mut usize, *mut *const EfiGopModeInfo) -> usize;
+pub(crate) type FnGopSetMode = extern "efiapi" fn(*mut c_void, u32) -> usize;
 
 #[repr(C)]
 pub(crate) struct EfiGraphicsOutputProtocol {

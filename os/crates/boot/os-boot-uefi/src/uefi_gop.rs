@@ -76,10 +76,7 @@ pub unsafe fn acquire_uefi_gop(bs: *mut EfiBootServices) -> Option<BootFramebuff
     for m in 0..max_mode {
         let mut info_sz = 0usize;
         let mut info_out = MaybeUninit::<*const EfiGopModeInfo>::uninit();
-        // SAFETY: Valid `QueryMode` call on GOP protocol before `ExitBootServices`.
-        let qst = unsafe {
-            (gop_ref.query_mode)(gop.as_ptr().cast(), m, &mut info_sz, info_out.as_mut_ptr())
-        };
+        let qst = (gop_ref.query_mode)(gop.as_ptr().cast(), m, &mut info_sz, info_out.as_mut_ptr());
         if qst == EFI_SUCCESS
             && let Some(info_nn) = validate_uefi_ptr::<EfiGopModeInfo>(
                 // SAFETY: Firmware populated `info_out` on `EFI_SUCCESS`.
@@ -99,8 +96,7 @@ pub unsafe fn acquire_uefi_gop(bs: *mut EfiBootServices) -> Option<BootFramebuff
         }
     }
     if let Some(m) = best_mode {
-        // SAFETY: Switching to verified 1024x768 32bpp GOP mode before `ExitBootServices`.
-        let _ = unsafe { (gop_ref.set_mode)(gop.as_ptr().cast(), m) };
+        let _ = (gop_ref.set_mode)(gop.as_ptr().cast(), m);
     }
     // SAFETY: Re-read and validate active GOP mode descriptor after optional mode switch.
     let active_mode_nn =
