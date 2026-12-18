@@ -18,7 +18,7 @@ use os_svc_bus::ServiceSupervisor;
 use os_svc_governance::audit_seal::AuditBatchSealer;
 use os_tcb::governance::SeqMacAuditRing;
 use os_tcb::sched::{
-    HybridSmpCoordinator, NICE_ZERO_IDX, SharedEpochTracker, ThreadArena, scale_vruntime_delta_cap,
+    NICE_ZERO_IDX, SharedEpochTracker, ThreadArena, TopologySmpScheduler, scale_vruntime_delta_cap,
 };
 use os_tcb::slab::TieredSlabPool;
 
@@ -26,7 +26,7 @@ use crate::envelope::MetricSample;
 use crate::suites::measure_7_rounds;
 
 pub fn append_hybrid_benchmarks(out: &mut Vec<MetricSample>) -> Result<(), String> {
-    // 33. HybridSmpCoordinator<8>::select_target_cpu_hybrid across P/E/LP-E classes
+    // 33. TopologySmpScheduler<8>::select_target_cpu_hybrid across P/E/LP-E classes
     let mut topo: CoreTopologyTable<8> = CoreTopologyTable::new();
     let specs = [
         (0u16, CpuCoreClass::Performance, 0u8, 0u8, 1024u16),
@@ -52,7 +52,7 @@ pub fn append_hybrid_benchmarks(out: &mut Vec<MetricSample>) -> Result<(), Strin
         })
         .map_err(|e| format!("topo reg: {e:?}"))?;
     }
-    let coord = HybridSmpCoordinator::new(topo);
+    let coord = TopologySmpScheduler::new(topo);
     let _ = coord.set_cpu_idle(0, false);
     let classes = [
         TaskPlacementClass::RtLatencyPinned,
@@ -106,7 +106,7 @@ pub fn append_hybrid_benchmarks(out: &mut Vec<MetricSample>) -> Result<(), Strin
 
     // 35. ThreadArena<64> + SharedEpochTracker QSBR spawn -> transition -> drain -> reap
     let mut threads: ThreadArena<64> = ThreadArena::new();
-    let qsbr = SharedEpochTracker::new();
+    let qsbr = SharedEpochTracker::<64>::new();
     let tdesc = ThreadSpawnDescV2 {
         entry_rip: 0x40_1000,
         stack_top: 0x7FFF_0000,

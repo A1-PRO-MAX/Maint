@@ -145,9 +145,14 @@ try:
             time.sleep(0.05)
     assert b"OS_KERNEL_INTERACTIVE_READY" in buf, f"Never reached interactive ready: {buf!r}"
 
-    # Wait briefly for CPL3 CONSOLE.ELF initial Catppuccin Mocha paint, then send real typed commands!
+    # Wait briefly for CPL3 CONSOLE.ELF initial Catppuccin Mocha paint, then send real typed commands & Plan 9 pipelines!
     time.sleep(0.8)
-    for line in [b"sys.status\n", b"dev.list\n", b"disk.list\n", b"sched.stats\n"]:
+    for line in [
+        b"sys.status\n",
+        b"dev.list |> where metric == devices_online |> select metric value\n",
+        b"jobs.list\n",
+        b"sched.stats\n",
+    ]:
         for ch in line:
             ser.sendall(bytes([ch]))
             time.sleep(0.015)

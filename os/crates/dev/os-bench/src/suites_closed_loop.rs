@@ -60,7 +60,7 @@ pub fn append_closed_loop_benchmarks(out: &mut Vec<MetricSample>) -> Result<(), 
     let mut drv_tbl: DriverAuthorityTable<8> = DriverAuthorityTable::new();
     let mut notifs: [Notification; 0] = [];
     let mut arch = ArchStub;
-    let qsbr = SharedEpochTracker::new();
+    let qsbr = SharedEpochTracker::<64>::new();
     let mut threads: ThreadArena<16> = ThreadArena::new();
     out.push(measure_7_rounds(
         "ring0_kernel_loop_tick_idle",

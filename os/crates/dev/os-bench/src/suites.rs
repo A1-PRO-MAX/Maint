@@ -50,7 +50,7 @@ use os_tcb::objects::{DriverAuthorityTable, SchedulingContext};
 use os_tcb::preauth::HotPreAuthLane;
 use os_tcb::sched::{
     DirectIpcScheduler, HotProcState, IpcTcbMeta, PerCpuRunQueue, PerCpuWakeupInbox, ProcSpawnSpec,
-    ProcessArena, SmpScheduler, TcbSchedState,
+    ProcessArena, TcbSchedState, TopologySmpScheduler,
 };
 
 use crate::alloc_counter::{begin_zero_alloc_window, end_zero_alloc_window};
@@ -479,6 +479,22 @@ pub fn collect_footprints() -> Vec<FootprintCheck> {
             name: "AsyncSqeV2",
             actual_bytes: size_of::<os_abi::async_abi::AsyncSqeV2>(),
             actual_align: align_of::<os_abi::async_abi::AsyncSqeV2>(),
+            exact_bytes: Some(64),
+            max_bytes: None,
+            exact_align: Some(64),
+        },
+        FootprintCheck {
+            name: "KernelUpcallEventV2",
+            actual_bytes: size_of::<os_abi::upcall_abi::KernelUpcallEventV2>(),
+            actual_align: align_of::<os_abi::upcall_abi::KernelUpcallEventV2>(),
+            exact_bytes: Some(64),
+            max_bytes: None,
+            exact_align: Some(64),
+        },
+        FootprintCheck {
+            name: "UserSessionScopeV2",
+            actual_bytes: size_of::<os_abi::pipeline_abi::UserSessionScopeV2>(),
+            actual_align: align_of::<os_abi::pipeline_abi::UserSessionScopeV2>(),
             exact_bytes: Some(64),
             max_bytes: None,
             exact_align: Some(64),
@@ -1220,8 +1236,8 @@ pub fn run_all_benchmarks() -> Result<Vec<MetricSample>, String> {
         },
     ));
 
-    // 18. Ring 0 SmpScheduler lock-free wakeup inbox coalesce + drain
-    let smp: SmpScheduler<8> = SmpScheduler::new(8);
+    // 18. Ring 0 TopologySmpScheduler lock-free wakeup inbox coalesce + drain
+    let smp: TopologySmpScheduler<8> = TopologySmpScheduler::new_symmetric(8);
     out.push(measure_7_rounds(
         "ring0_smp_wakeup_inbox_coalesce",
         200_000,
@@ -1375,6 +1391,7 @@ pub fn run_all_benchmarks() -> Result<Vec<MetricSample>, String> {
     crate::suites_drivers::append_driver_tier_benchmarks(&mut out)?;
     crate::suites_cpl3_idl_alloc::append_cpl3_idl_alloc_benchmarks(&mut out)?;
     crate::suites_compositor_sched::append_compositor_sched_benchmarks(&mut out)?;
+    crate::suites_unification_pipeline::append_unification_pipeline_benchmarks(&mut out)?;
 
     Ok(out)
 }

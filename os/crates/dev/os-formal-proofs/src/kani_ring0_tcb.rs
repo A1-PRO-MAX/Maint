@@ -1914,7 +1914,7 @@ fn kani_hybrid_smp_placement_respects_affinity_and_p_core_isolation() {
         CPU_CORE_FLAG_ONLINE, CoreTopologyTable, CpuCoreClass, CpuCoreDescV2,
         FULL_CORE_CAPACITY_1024,
     };
-    use os_tcb::sched::HybridSmpCoordinator;
+    use os_tcb::sched::TopologySmpScheduler;
 
     let mut topo: CoreTopologyTable<4> = CoreTopologyTable::new();
     let _ = topo.register_core(CpuCoreDescV2 {
@@ -1950,7 +1950,7 @@ fn kani_hybrid_smp_placement_respects_affinity_and_p_core_isolation() {
         capacity_1024: 384,
         efficiency_1024: FULL_CORE_CAPACITY_1024,
     });
-    let coord = HybridSmpCoordinator::new(topo);
+    let coord = TopologySmpScheduler::new(topo);
 
     let affinity: u64 = kani::any();
     let pref: u16 = kani::any();

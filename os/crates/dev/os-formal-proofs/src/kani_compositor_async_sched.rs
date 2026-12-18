@@ -22,11 +22,11 @@ use os_abi::constants::{
 use os_abi::display_abi::DirtyRectV2;
 use os_abi::error::KernelErrorCode;
 use os_console::TerminalGridSoA;
-use os_svc_compositor::{CompositorScene, intersect_rect, subtract_occluder_rect};
+use os_svc_compositor::{LayerScene, intersect_rect, subtract_occluder_rect};
 use os_svc_procmgr::{AsyncTaskScheduler, AsyncTaskSpec};
 use os_tcb::async_port::KernelAsyncPort;
 use os_tcb::sched::{
-    DualBandPick, EevdfTaskSpec, ExpiredTimer, HierarchicalTimerWheel, ThreadSchedController,
+    CpuCoreScheduler, DualBandPick, EevdfTaskSpec, ExpiredTimer, HierarchicalTimerWheel,
 };
 
 fn stub_crc32c_fast(data: &[u8]) -> u32 {
@@ -96,7 +96,7 @@ pub fn proof_timer_wheel_large_jump_monotonic() {
 #[kani::proof]
 #[kani::unwind(8)]
 pub fn proof_sched_controller_band0_preempts_band1() {
-    let mut ctrl: ThreadSchedController<4> = ThreadSchedController::new(0, 0);
+    let mut ctrl: CpuCoreScheduler<4> = CpuCoreScheduler::new(0, 0);
     let prio: u8 = kani::any();
     kani::assume(prio <= 63);
     let _ = ctrl.enqueue_fair(EevdfTaskSpec {
@@ -240,7 +240,7 @@ pub fn proof_compositor_subtract_occluder_never_intersects() {
 #[kani::unwind(10)]
 #[kani::stub(os_abi::codec::crc32c_abi, stub_crc32c_fast)]
 pub fn proof_compositor_layer2_rejects_unprivileged_and_clips_all_client_damage() {
-    let mut scene: CompositorScene<4> = CompositorScene::new();
+    let mut scene: LayerScene<4> = LayerScene::new();
     let occ = DirtyRectV2 {
         x: 100,
         y: 100,

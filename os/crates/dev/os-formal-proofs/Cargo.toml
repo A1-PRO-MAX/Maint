@@ -29,6 +29,7 @@ os-drv-accel.workspace = true
 os-drv-fw-platform.workspace = true
 os-drv-display.workspace = true
 os-drv-input.workspace = true
+os-user-procmgr.workspace = true
 os-console.workspace = true
 os-wire-proto.workspace = true
 os-mcp-bridge.workspace = true

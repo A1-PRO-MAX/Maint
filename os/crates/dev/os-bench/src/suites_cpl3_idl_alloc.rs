@@ -20,9 +20,10 @@ use os_alloc::{ArenaTag, BoundedMockTreasury, ShardedSlabCore};
 use os_console::approval_proxy::{ApprovalPromptSpec, ApprovalPromptView};
 use os_console::console::parse_idl_command;
 use os_console::{ApprovalCardOverlay, ApprovalKeyOutcome, ConsoleScreenModel};
-use os_drv_display::{DirtyRectCoalescer, ShadowSurface, SurfaceBlitPort};
+use os_drv_display::{DamageCoalescer, ScanoutBlitPort, ShadowFramebuffer};
 use os_drv_input::ScancodeSet1Fsm;
 use os_svc_bus::IdlSchemaRegistry;
+use os_svc_compositor::GlyphAtlas8x16;
 
 use crate::envelope::MetricSample;
 use crate::suites::measure_7_rounds;
@@ -225,8 +226,8 @@ pub fn append_cpl3_idl_alloc_benchmarks(out: &mut Vec<MetricSample>) -> Result<(
         },
     ));
 
-    // 62. Isolated display driver DirtyRectCoalescer<16> coalescing 16 adjacent glyph rects
-    let mut coalescer = DirtyRectCoalescer::<16>::new(1024, 768);
+    // 62. Isolated display driver DamageCoalescer<16> coalescing 16 adjacent glyph rects
+    let mut coalescer = DamageCoalescer::<16>::new(1024, 768);
     let mut drained = [DirtyRectV2::default(); 16];
     out.push(measure_7_rounds(
         "drv_display_dirty_rect_coalesce_16",
@@ -255,9 +256,9 @@ pub fn append_cpl3_idl_alloc_benchmarks(out: &mut Vec<MetricSample>) -> Result<(
         },
     ));
 
-    // 63. Isolated display driver 8x16 glyph rasterizer (32-char status line into WB RAM shadow)
+    // 63. Isolated display scanout driver + Ring 1 GlyphAtlas8x16 (32-char status line into WB RAM shadow)
     struct NoopBlitSink;
-    impl SurfaceBlitPort for NoopBlitSink {
+    impl ScanoutBlitPort for NoopBlitSink {
         fn commit_dirty_rects(
             &mut self,
             _shadow_pixels: &[u32],
@@ -270,7 +271,7 @@ pub fn append_cpl3_idl_alloc_benchmarks(out: &mut Vec<MetricSample>) -> Result<(
         }
     }
     let mut fb_ram = vec![0u32; 256 * 32];
-    let mut surf = ShadowSurface::new(&mut fb_ram, 256, 32, 256, RING0_PIXEL_FMT_BGRX8888)
+    let mut surf = ShadowFramebuffer::new(&mut fb_ram, 256, 32, 256, RING0_PIXEL_FMT_BGRX8888)
         .map_err(|e| format!("shadow surf: {e:?}"))?;
     let mut sink = NoopBlitSink;
     out.push(measure_7_rounds(
@@ -280,13 +281,14 @@ pub fn append_cpl3_idl_alloc_benchmarks(out: &mut Vec<MetricSample>) -> Result<(
         |iters| {
             let (mut ok, mut err) = (0u64, 0u64);
             for _ in 0..iters {
-                let drawn = surf.draw_text_line(
-                    0,
-                    0,
-                    black_box("GATEOS RING2 CONSOLE READY 0x01!"),
-                    RING0_COLOR_FG,
-                    RING0_COLOR_BG,
-                );
+                let mut cur_x = 0u16;
+                let mut drawn = 0usize;
+                for &b in black_box(b"GATEOS RING2 CONSOLE READY 0x01!") {
+                    let bits = GlyphAtlas8x16::lookup(u16::from(b));
+                    surf.blit_mono_bitmap_8x16(cur_x, 0, &bits, RING0_COLOR_FG, RING0_COLOR_BG);
+                    cur_x += 8;
+                    drawn += 1;
+                }
                 let _ = surf.flush_dirty(&mut sink);
                 if drawn == 32 {
                     ok += 1;

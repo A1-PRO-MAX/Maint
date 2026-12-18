@@ -11,6 +11,7 @@ mod suites_cpl3_idl_alloc;
 mod suites_drivers;
 mod suites_hybrid;
 mod suites_nextgen;
+mod suites_unification_pipeline;
 
 use std::env;
 use std::fs;

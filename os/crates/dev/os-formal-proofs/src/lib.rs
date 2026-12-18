@@ -14,6 +14,9 @@ pub mod kani_cpl3_idl_alloc;
 #[cfg(kani)]
 pub mod kani_compositor_async_sched;
 
+#[cfg(kani)]
+pub mod kani_pipeline_procmgr_mem;
+
 /// Anchor references so `cargo clippy` keeps Kani-only crate dependencies live on host builds.
 #[must_use]
 pub const fn verified_os_surface_anchors() -> usize {
@@ -25,12 +28,13 @@ pub const fn verified_os_surface_anchors() -> usize {
         + core::mem::size_of::<os_svc_governance::audit_seal::AuditBatchSealer>()
         + core::mem::size_of::<os_svc_devmgr::DriverMatchTable<4>>()
         + core::mem::size_of::<os_svc_storage::storage_contract::StoragePurposeCap>()
-        + core::mem::size_of::<os_svc_compositor::CompositorScene<4>>()
+        + core::mem::size_of::<os_svc_compositor::LayerScene<4>>()
         + core::mem::size_of::<os_drv_block::IsolatedBlockDomain<4>>()
         + core::mem::size_of::<os_drv_accel::AccelClassManager<4>>()
         + core::mem::size_of::<os_drv_fw_platform::FirmwarePlatformHost<4>>()
-        + core::mem::size_of::<os_drv_display::DirtyRectCoalescer<4>>()
+        + core::mem::size_of::<os_drv_display::DamageCoalescer<4>>()
         + core::mem::size_of::<os_drv_input::ScancodeSet1Fsm>()
+        + core::mem::size_of::<os_user_procmgr::UserProcessManager<4, 2>>()
         + core::mem::size_of::<os_console::console::ConsoleParseErrorKind>()
         + core::mem::size_of::<os_wire_proto::JsonValue>()
         + core::mem::size_of::<os_mcp_bridge::McpSession>()

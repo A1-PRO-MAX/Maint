@@ -22,7 +22,7 @@ use os_alloc::{
 };
 use os_console::approval_proxy::{ApprovalPromptSpec, ApprovalPromptView};
 use os_console::{ApprovalCardOverlay, ApprovalKeyOutcome};
-use os_drv_display::DirtyRectCoalescer;
+use os_drv_display::DamageCoalescer;
 use os_drv_input::ScancodeSet1Fsm;
 use os_tcb::objects::InputFocusRouter;
 
@@ -290,7 +290,7 @@ pub fn proof_os_alloc_secret_zeroize_flag_enforced() {
 pub fn proof_display_dirty_rect_coalescer_stays_in_bounds() {
     let w: u16 = 1024;
     let h: u16 = 768;
-    let mut coal = DirtyRectCoalescer::<4>::new(w, h);
+    let mut coal = DamageCoalescer::<4>::new(w, h);
     let r1 = DirtyRectV2 {
         x: kani::any(),
         y: kani::any(),

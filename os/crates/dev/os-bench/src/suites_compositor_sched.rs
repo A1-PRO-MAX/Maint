@@ -26,14 +26,14 @@ use os_console::{
     FullscreenModernConsole, StyledTokenSpan, compute_predictions, highlight_input_line,
 };
 use os_svc_bus::IdlSchemaRegistry;
-use os_svc_compositor::{CompositorPipeline, RasterGridParams, rasterize_soa_grid_diff};
+use os_svc_compositor::{CompositorEngine, RasterGridParams, rasterize_soa_grid_diff};
 use os_svc_procmgr::{AsyncTaskScheduler, AsyncTaskSpec};
 use os_svc_storage::storage_pool::{BlockMediaProfile, NativeStoragePool};
 use os_svc_storage::{DiskStorageQueryService, StorageGrowthAttributionEntry};
 use os_tcb::async_port::KernelAsyncPort;
 use os_tcb::objects::SchedulingContext;
 use os_tcb::sched::{
-    ExpiredTimer, HierarchicalTimerWheel, IpcTcbMeta, TcbSchedState, ThreadSchedController,
+    CpuCoreScheduler, ExpiredTimer, HierarchicalTimerWheel, IpcTcbMeta, TcbSchedState,
 };
 
 use crate::envelope::MetricSample;
@@ -68,8 +68,8 @@ pub fn append_compositor_sched_benchmarks(out: &mut Vec<MetricSample>) -> Result
         },
     ));
 
-    // 68. Ring 0 ThreadSchedController enqueue_rt + pick + Direct IPC roundtrip
-    let mut ctrl: ThreadSchedController<16> = ThreadSchedController::new(0, 0);
+    // 68. Ring 0 CpuCoreScheduler enqueue_rt + pick + Direct IPC roundtrip
+    let mut ctrl: CpuCoreScheduler<16> = CpuCoreScheduler::new(0, 0);
     let mut caller =
         IpcTcbMeta::new(1, 30, 0, TcbSchedState::Running).map_err(|e| format!("caller: {e:?}"))?;
     let mut server = IpcTcbMeta::new(2, 10, 1, TcbSchedState::BlockedOnRecv)
@@ -196,8 +196,8 @@ pub fn append_compositor_sched_benchmarks(out: &mut Vec<MetricSample>) -> Result
         },
     ));
 
-    // 71. Ring 1 CompositorPipeline Direct-Blit fastpath (16 dirty rects)
-    let mut pipe: CompositorPipeline<8> = CompositorPipeline::new();
+    // 71. Ring 1 CompositorEngine Direct-Blit fastpath (16 dirty rects)
+    let mut pipe: CompositorEngine<8> = CompositorEngine::new();
     let l0 = SurfaceLayerDescV2 {
         magic: 0,
         abi_version: 0,

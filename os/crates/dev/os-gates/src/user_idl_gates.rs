@@ -45,6 +45,7 @@ pub(crate) fn check_user_alloc_idl_and_arch_literals(
     check_console_idl_ssot(os_root, out);
     check_arch_no_raw_msr_or_port_literals(os_root, out);
     check_no_hardcoded_runtime_expectations(os_root, out);
+    check_no_cross_layer_duplication(os_root, crates, out);
 }
 
 fn check_user_alloc_isolation(
@@ -269,6 +270,14 @@ fn check_no_hardcoded_runtime_expectations(os_root: &Path, out: &mut Vec<GateVio
                 ".min(768)",
                 "hardcoded framebuffer height clamp `.min(768)`",
             ),
+            (
+                ".max(2)",
+                "hardcoded minimum discovered device count `.max(2)`",
+            ),
+            (
+                "mem_map_entries).saturating_mul(",
+                "synthetic memory page count estimate from mem_map_entries",
+            ),
         ];
         for file in collect_rs_files(&kernel_src) {
             let Ok(raw) = fs::read_to_string(&file) else {
@@ -317,6 +326,122 @@ fn check_no_hardcoded_runtime_expectations(os_root: &Path, out: &mut Vec<GateVio
                         line: idx + 1,
                         message:
                             "Raw `boot_info_phys + <literal>` offset forbidden in `os-boot-uefi`; use `RING0_BOOT_INFO_*_OFF` SSOT constants."
+                                .to_owned(),
+                    });
+                }
+            }
+        }
+    }
+}
+
+/// Gate #19 `OS_NO_CROSS_LAYER_DUPLICATION`: mechanically blocks reintroduction of retired
+/// cross-layer duplicate structs, helpers, syscall constants, display fonts, or redundant wrappers.
+fn check_no_cross_layer_duplication(
+    os_root: &Path,
+    crates: &[(String, String, std::path::PathBuf)],
+    out: &mut Vec<GateViolation>,
+) {
+    for (tier, pkg, dir) in crates {
+        if tier == "dev" {
+            continue;
+        }
+        let src = dir.join("src");
+        if !src.is_dir() {
+            continue;
+        }
+        for file in collect_rs_files(&src) {
+            let Ok(raw) = fs::read_to_string(&file) else {
+                continue;
+            };
+            let rel = rel_path(os_root, &file);
+            for (idx, line) in raw.lines().enumerate() {
+                let t = line.trim();
+                if t.starts_with("//") {
+                    continue;
+                }
+                let code = t.split("//").next().unwrap_or("");
+                if !rel.ends_with("os-abi/src/shared_epoch.rs")
+                    && code.contains("struct SharedEpochTracker")
+                {
+                    out.push(GateViolation {
+                        code: "OS_NO_CROSS_LAYER_DUPLICATION",
+                        file: rel.clone(),
+                        line: idx + 1,
+                        message: "Duplicate `struct SharedEpochTracker` forbidden; reuse `os_abi::shared_epoch::SharedEpochTracker`.".to_owned(),
+                    });
+                }
+                if pkg == "os-tcb" && code.contains("struct SmpScheduler") {
+                    out.push(GateViolation {
+                        code: "OS_NO_CROSS_LAYER_DUPLICATION",
+                        file: rel.clone(),
+                        line: idx + 1,
+                        message: "Retired duplicate `struct SmpScheduler` forbidden; use `TopologySmpScheduler`.".to_owned(),
+                    });
+                }
+                if !rel.ends_with("os-abi/src/display_geom.rs")
+                    && (code.contains("fn encode_pixel(") || code.contains("fn encode_pixel_rgb("))
+                {
+                    out.push(GateViolation {
+                        code: "OS_NO_CROSS_LAYER_DUPLICATION",
+                        file: rel.clone(),
+                        line: idx + 1,
+                        message: "Duplicate pixel encoder forbidden; reuse `os_abi::display_geom::encode_pixel_v2`.".to_owned(),
+                    });
+                }
+                if !rel.ends_with("os-abi/src/codec.rs")
+                    && (code.contains("fn wrap_idx(") || code.contains("fn wrap_e("))
+                {
+                    out.push(GateViolation {
+                        code: "OS_NO_CROSS_LAYER_DUPLICATION",
+                        file: rel.clone(),
+                        line: idx + 1,
+                        message: "Duplicate ring wrap helper forbidden; reuse `os_abi::codec::wrap_ring_index`.".to_owned(),
+                    });
+                }
+                if pkg == "os-drv-display"
+                    && (code.contains("font_8x16")
+                        || code.contains("fn glyph_8x8")
+                        || code.contains("fn glyph_8x16"))
+                {
+                    out.push(GateViolation {
+                        code: "OS_NO_CROSS_LAYER_DUPLICATION",
+                        file: rel.clone(),
+                        line: idx + 1,
+                        message: "Font/glyph tables forbidden inside scanout driver `os-drv-display`; use `os-svc-compositor::GlyphAtlas8x16`.".to_owned(),
+                    });
+                }
+                if pkg == "os-user-rt" && code.contains("const SYSCALL_") {
+                    out.push(GateViolation {
+                        code: "OS_NO_CROSS_LAYER_DUPLICATION",
+                        file: rel.clone(),
+                        line: idx + 1,
+                        message: "Local `const SYSCALL_*` forbidden in `os-user-rt`; import `os_abi::syscall_abi::RING0_SYS_*`.".to_owned(),
+                    });
+                }
+                if pkg == "os-kernel" && code.contains("fn ps2_set1_ascii(") {
+                    out.push(GateViolation {
+                        code: "OS_NO_CROSS_LAYER_DUPLICATION",
+                        file: rel.clone(),
+                        line: idx + 1,
+                        message: "Duplicate `ps2_set1_ascii` forbidden in `os-kernel`; use `os_abi::input_abi::ps2_set1_to_ascii`.".to_owned(),
+                    });
+                }
+                if pkg == "os-svc-procmgr" && code.contains("ServiceSupervisor") {
+                    out.push(GateViolation {
+                        code: "OS_NO_CROSS_LAYER_DUPLICATION",
+                        file: rel.clone(),
+                        line: idx + 1,
+                        message: "Redundant `ServiceSupervisor` forbidden inside `os-svc-procmgr`."
+                            .to_owned(),
+                    });
+                }
+                if pkg == "os-native-runtime" && code.contains("pub mod compositor") {
+                    out.push(GateViolation {
+                        code: "OS_NO_CROSS_LAYER_DUPLICATION",
+                        file: rel.clone(),
+                        line: idx + 1,
+                        message:
+                            "Ambiguous `os-native-runtime::compositor` forbidden; use `trusted_ui`."
                                 .to_owned(),
                     });
                 }
