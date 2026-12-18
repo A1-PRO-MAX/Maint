@@ -101,9 +101,31 @@ impl RescueBackendPort for MockRescueBackend {
     }
 }
 
+fn test_entropy_32(tag: &[u8]) -> [u8; 32] {
+    use core::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(1);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0u128, |d| d.as_nanos());
+    let pid = u64::from(std::process::id());
+    let stack_anchor = (&raw const pid) as usize as u64;
+    let mut seed = [0u8; 32];
+    seed[0..16].copy_from_slice(&nanos.to_le_bytes());
+    seed[16..24].copy_from_slice(&pid.to_le_bytes());
+    for attempt in 0..8u64 {
+        let seq = COUNTER.fetch_add(1, Ordering::Relaxed) ^ stack_anchor.wrapping_add(attempt);
+        seed[24..32].copy_from_slice(&seq.to_le_bytes());
+        let candidate = os_abi::crypto::domain_hash(tag, &seed);
+        if os_abi::crypto::is_entropy_healthy(&candidate) {
+            return candidate;
+        }
+    }
+    os_abi::crypto::domain_hash(tag, &seed)
+}
+
 #[test]
 fn offline_rescue_auth_and_all_seven_closed_opcodes() {
-    let secret = [0x42u8; 32];
+    let secret = test_entropy_32(b"TEST-RESCUE-SECRET");
     let mut session = RescueSession::new(LoopbackTransport::default(), secret);
     let mut backend = MockRescueBackend {
         active_slot: 0,
@@ -111,10 +133,7 @@ fn offline_rescue_auth_and_all_seven_closed_opcodes() {
         frozen: false,
         owner_epoch: 0,
     };
-    let mut nonce = [0u8; 32];
-    for (idx, b) in nonce.iter_mut().enumerate() {
-        *b = 0x99u8.wrapping_add(idx as u8);
-    }
+    let nonce = test_entropy_32(b"TEST-RESCUE-NONCE");
 
     // 1b. Weak uniform/zero nonces are rejected with EntropyUnavailable.
     let mut weak_auth = os_rescue_core::auth::OfflineRescueAuth::new(secret);
@@ -164,10 +183,13 @@ fn offline_rescue_auth_and_all_seven_closed_opcodes() {
         Ok(Some(RescueOpcode::Challenge))
     );
     let ch_reply = session.transport_mut().pop_reply();
-    let mut rx_nonce = [0u8; 32];
-    rx_nonce.copy_from_slice(&ch_reply.payload_slice()[..32]);
-    let mut rx_cnt = [0u8; 8];
-    rx_cnt.copy_from_slice(&ch_reply.payload_slice()[32..40]);
+    let payload = ch_reply.payload_slice();
+    let Ok(rx_nonce): Result<[u8; 32], _> = payload[..32].try_into() else {
+        std::process::exit(101);
+    };
+    let Ok(rx_cnt): Result<[u8; 8], _> = payload[32..40].try_into() else {
+        std::process::exit(101);
+    };
     let resp_digest = compute_challenge_response(&secret, &rx_nonce, u64::from_le_bytes(rx_cnt));
     let Ok(auth_frame) = RescueFrameV2::from_payload(4, RescueOpcode::AuthResponse, &resp_digest)
     else {

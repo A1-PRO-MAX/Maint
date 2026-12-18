@@ -50,30 +50,18 @@ pub fn save_parse_cache_diff_lru(
     max_entries: usize,
 ) -> Result<usize> {
     let now = now_unix_secs();
-    let existing: Option<FastHashMap<String, Vec<u8>>> = if baseline.is_none() {
-        let mut ex = FastHashMap::with_capacity_and_hasher(cache.len(), Default::default());
-        let mut q = con.prepare_cached("SELECT cache_key, payload_bin FROM session_parse_cache")?;
-        let rows = q.query_map([], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))
-        })?;
-        for row in rows.flatten() {
-            ex.insert(row.0, row.1);
-        }
-        Some(ex)
-    } else {
-        None
-    };
-
     let tx = con.transaction()?;
     let mut written = 0usize;
     let mut scratch = Vec::with_capacity(256);
     {
+        // SQL-side `WHERE ... != excluded.payload_bin` avoids loading the entire cache table into Rust heap.
         let mut stmt = tx.prepare_cached(
             "INSERT INTO session_parse_cache(cache_key, payload_bin, last_access_epoch)
              VALUES (?1, ?2, ?3)
              ON CONFLICT(cache_key) DO UPDATE SET
                  payload_bin=excluded.payload_bin,
-                 last_access_epoch=excluded.last_access_epoch",
+                 last_access_epoch=excluded.last_access_epoch
+             WHERE session_parse_cache.payload_bin != excluded.payload_bin",
         )?;
         for (k, v) in cache {
             if let Some(prev) = baseline
@@ -82,14 +70,9 @@ pub fn save_parse_cache_diff_lru(
                 continue;
             }
             v.encode_bin_v1(&mut scratch);
-            if existing
-                .as_ref()
-                .and_then(|ex| ex.get(k))
-                .is_some_and(|old| old.as_slice() == scratch.as_slice())
+            if let Ok(changed) = stmt.execute(params![k, scratch.as_slice(), now])
+                && changed > 0
             {
-                continue;
-            }
-            if stmt.execute(params![k, scratch.as_slice(), now]).is_ok() {
                 written += 1;
             }
         }
