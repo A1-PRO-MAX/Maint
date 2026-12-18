@@ -1,4 +1,4 @@
-//! Contract tests for Ring 0 `HierarchicalTimerWheel`, `ThreadSchedController`, and `KernelAsyncPort`.
+//! Contract tests for Ring 0 `HierarchicalTimerWheel`, `CpuCoreScheduler`, and `KernelAsyncPort`.
 
 use os_abi::async_abi::{
     ASYNC_SQE_FLAG_DOORBELL_COALESCE, AsyncCqeV2, AsyncEventKind, AsyncPriorityClass, AsyncSqeV2,
@@ -7,8 +7,8 @@ use os_abi::error::KernelErrorCode;
 use os_tcb::async_port::KernelAsyncPort;
 use os_tcb::objects::SchedulingContext;
 use os_tcb::sched::{
-    DualBandPick, EevdfTaskSpec, ExpiredTimer, HierarchicalTimerWheel, IpcTcbMeta, SwitchDecision,
-    TcbSchedState, ThreadSchedController,
+    CpuCoreScheduler, DualBandPick, EevdfTaskSpec, ExpiredTimer, HierarchicalTimerWheel,
+    IpcTcbMeta, SwitchDecision, TcbSchedState,
 };
 
 #[test]
@@ -43,7 +43,7 @@ fn timer_wheel_levels_cancel_zero_aba_and_large_jump() {
 
 #[test]
 fn sched_controller_unifies_bands_direct_ipc_and_telemetry() {
-    let mut ctrl: ThreadSchedController<16> = ThreadSchedController::new(0, 0);
+    let mut ctrl: CpuCoreScheduler<16> = CpuCoreScheduler::new(0, 0);
     assert_eq!(ctrl.enqueue_rt(1, 40, 1, 0), Ok(()));
     assert_eq!(
         ctrl.enqueue_fair(EevdfTaskSpec {

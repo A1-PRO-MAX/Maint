@@ -21,7 +21,7 @@ use crate::cspace::CapSpace;
 use crate::objects::accel_port::AccelAuthorityTable;
 use crate::objects::driver_port::DriverAuthorityTable;
 
-const PAGE_BYTES: u64 = 4096;
+const PAGE_BYTES: u64 = os_abi::constants::RING0_PAGE_BYTES as u64;
 const BYTES_PER_MIB: u64 = 1024 * 1024;
 
 /// Flat SoA Ring 0 driver passthrough grant authority (`1 <= MAX_GRANTS <= 32`, 0 heap).

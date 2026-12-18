@@ -16,8 +16,8 @@ use os_abi::topology::CpuCoreClass;
 
 use crate::ipc::notification::Notification;
 use crate::objects::DriverAuthorityTable;
-use crate::sched::qsbr::SharedEpochTracker;
 use crate::sched::thread_arena::ThreadArena;
+use os_abi::shared_epoch::SharedEpochTracker;
 
 /// Energy-aware idle action chosen at Stage 6 when runqueues and batch rings are empty.
 #[repr(u8)]

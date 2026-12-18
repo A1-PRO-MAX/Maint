@@ -7,6 +7,7 @@
 //! - Shared backing regions & deterministic teardown live in `shared_ops.rs`.
 
 use os_abi::arch_port::PagePerms;
+use os_abi::bitset_pool::valid_mask_u64;
 use os_abi::error::KernelErrorCode;
 
 use super::types::{
@@ -33,6 +34,8 @@ pub struct MemoryCommitController<
     pub(super) retired_vma_mask: u64,
     pub(super) active_shared_mask: u64,
     pub(super) retired_shared_mask: u64,
+    pub(super) domain_active_mask: u64,
+    pub(super) domain_ids: [u32; DOMAINS],
     pub(super) domains: [DomainMemoryLedger; DOMAINS],
     pub(super) vmas: [VmaEntry; VMAS],
     pub(super) shared: [SharedRegionEntry; SHARED],
@@ -41,28 +44,19 @@ pub struct MemoryCommitController<
 impl<const DOMAINS: usize, const VMAS: usize, const SHARED: usize>
     MemoryCommitController<DOMAINS, VMAS, SHARED>
 {
-    pub(super) const VMA_VALID_MASK: u64 = {
-        assert!(VMAS > 0 && VMAS <= 64);
-        if VMAS == 64 {
-            u64::MAX
-        } else {
-            (1u64 << VMAS) - 1
-        }
-    };
-    pub(super) const SHARED_VALID_MASK: u64 = {
-        assert!(SHARED > 0 && SHARED <= 64);
-        if SHARED == 64 {
-            u64::MAX
-        } else {
-            (1u64 << SHARED) - 1
-        }
-    };
+    pub(super) const DOMAIN_VALID_MASK: u64 = valid_mask_u64(DOMAINS);
+    pub(super) const VMA_VALID_MASK: u64 = valid_mask_u64(VMAS);
+    pub(super) const SHARED_VALID_MASK: u64 = valid_mask_u64(SHARED);
 
     pub const fn new(
         total_physical_pages: u64,
         policy: CommitPolicy,
     ) -> Result<Self, KernelErrorCode> {
-        let _ = (Self::VMA_VALID_MASK, Self::SHARED_VALID_MASK);
+        let _ = (
+            Self::DOMAIN_VALID_MASK,
+            Self::VMA_VALID_MASK,
+            Self::SHARED_VALID_MASK,
+        );
         if total_physical_pages == 0 {
             return Err(KernelErrorCode::InvalidField);
         }
@@ -79,6 +73,8 @@ impl<const DOMAINS: usize, const VMAS: usize, const SHARED: usize>
             retired_vma_mask: 0,
             active_shared_mask: 0,
             retired_shared_mask: 0,
+            domain_active_mask: 0,
+            domain_ids: [0u32; DOMAINS],
             domains: [const { DomainMemoryLedger::empty() }; DOMAINS],
             vmas: [const { VmaEntry::empty() }; VMAS],
             shared: [const { SharedRegionEntry::empty() }; SHARED],
@@ -121,13 +117,15 @@ impl<const DOMAINS: usize, const VMAS: usize, const SHARED: usize>
         }
     }
 
+    #[inline]
     pub(super) fn find_domain_idx(&self, domain_id: u32) -> Option<usize> {
-        let mut i = 0usize;
-        while i < DOMAINS {
-            if self.domains[i].active && self.domains[i].domain_id == domain_id {
+        let mut mask = self.domain_active_mask & Self::DOMAIN_VALID_MASK;
+        while mask != 0 {
+            let i = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            if self.domain_ids[i] == domain_id {
                 return Some(i);
             }
-            i += 1;
         }
         None
     }
@@ -138,7 +136,7 @@ impl<const DOMAINS: usize, const VMAS: usize, const SHARED: usize>
         Some(self.domains[idx])
     }
 
-    /// Register a domain with explicit per-class physical memory ceilings.
+    /// Register a domain with explicit per-class physical memory ceilings (`O(1)` bit-scan).
     pub fn register_domain(
         &mut self,
         domain_id: u32,
@@ -152,27 +150,27 @@ impl<const DOMAINS: usize, const VMAS: usize, const SHARED: usize>
         if self.find_domain_idx(domain_id).is_some() {
             return Err(KernelErrorCode::ProviderConflict);
         }
-        let mut i = 0usize;
-        while i < DOMAINS {
-            if !self.domains[i].active {
-                self.domains[i] = DomainMemoryLedger {
-                    active: true,
-                    domain_id,
-                    max_private_pages,
-                    max_pinned_pages,
-                    max_shared_pages,
-                    reserved_virtual_pages: 0,
-                    private_committed_pages: 0,
-                    pinned_committed_pages: 0,
-                    shared_owned_pages: 0,
-                    shared_mapped_pages: 0,
-                    reclaimable_committed_pages: 0,
-                };
-                return Ok(i);
-            }
-            i += 1;
+        let free = (!self.domain_active_mask) & Self::DOMAIN_VALID_MASK;
+        if free == 0 {
+            return Err(KernelErrorCode::QuotaExceeded);
         }
-        Err(KernelErrorCode::QuotaExceeded)
+        let i = free.trailing_zeros() as usize;
+        self.domain_active_mask |= 1u64 << i;
+        self.domain_ids[i] = domain_id;
+        self.domains[i] = DomainMemoryLedger {
+            active: true,
+            domain_id,
+            max_private_pages,
+            max_pinned_pages,
+            max_shared_pages,
+            reserved_virtual_pages: 0,
+            private_committed_pages: 0,
+            pinned_committed_pages: 0,
+            shared_owned_pages: 0,
+            shared_mapped_pages: 0,
+            reclaimable_committed_pages: 0,
+        };
+        Ok(i)
     }
 
     pub(super) fn ensure_physical_capacity(&mut self, needed: u64) -> Result<(), KernelErrorCode> {

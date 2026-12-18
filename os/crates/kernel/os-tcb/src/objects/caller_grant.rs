@@ -6,7 +6,7 @@
 
 use os_abi::error::KernelErrorCode;
 
-const PAGE_BYTES: u32 = 4096;
+const PAGE_BYTES: u32 = os_abi::constants::RING0_PAGE_BYTES as u32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CallerGrantEntry {

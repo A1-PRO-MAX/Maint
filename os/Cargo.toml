@@ -22,6 +22,7 @@ members = [
     "crates/drivers/os-drv-input",
     "crates/ring2/os-console",
     "crates/ring2/os-console-bin",
+    "crates/ring2/os-user-procmgr",
     "crates/ring2/os-wire-proto",
     "crates/ring2/os-mcp-bridge",
     "crates/ring2/os-native-runtime",
@@ -101,6 +102,7 @@ os-drv-fw-platform = { path = "crates/drivers/os-drv-fw-platform" }
 os-drv-display = { path = "crates/drivers/os-drv-display" }
 os-drv-input = { path = "crates/drivers/os-drv-input" }
 os-console = { path = "crates/ring2/os-console" }
+os-user-procmgr = { path = "crates/ring2/os-user-procmgr" }
 os-wire-proto = { path = "crates/ring2/os-wire-proto" }
 os-mcp-bridge = { path = "crates/ring2/os-mcp-bridge" }
 

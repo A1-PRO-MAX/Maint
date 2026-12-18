@@ -225,3 +225,19 @@ impl InputQueueGrantV2 {
         Ok(())
     }
 }
+
+/// Canonical PS/2 Set-1 scancode (`0x00..=0x39`) to printable ASCII lookup (SSOT across Ring 0 & input driver).
+#[inline]
+#[must_use]
+pub const fn ps2_set1_to_ascii(code: u8, shift: bool) -> Option<u8> {
+    const LOWER: &[u8; 58] =
+        b"\x00\x1b1234567890-=\x08\tqwertyuiop[]\n\x00asdfghjkl;'`\x00\\zxcvbnm,./\x00*\x00 ";
+    const UPPER: &[u8; 58] =
+        b"\x00\x1b!@#$%^&*()_+\x08\tQWERTYUIOP{}\n\x00ASDFGHJKL:\"~\x00|ZXCVBNM<>?\x00*\x00 ";
+    let idx = code as usize;
+    if idx >= 58 {
+        return None;
+    }
+    let b = if shift { UPPER[idx] } else { LOWER[idx] };
+    if b >= 0x20 && b < 0x7F { Some(b) } else { None }
+}

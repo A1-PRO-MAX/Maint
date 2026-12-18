@@ -51,6 +51,8 @@ pub const RING0_INIT_USER_MAGIC: u32 = u32::from_le_bytes(*b"R0IU");
 pub const RING0_COMPOSITOR_LAYER_MAGIC: u32 = u32::from_le_bytes(*b"R0CL");
 pub const RING0_ASYNC_SQE_MAGIC: u32 = u32::from_le_bytes(*b"R0AQ");
 pub const RING0_ASYNC_CQE_MAGIC: u32 = u32::from_le_bytes(*b"R0AE");
+pub const RING0_UPCALL_EVENT_MAGIC: u32 = u32::from_le_bytes(*b"R0UP");
+pub const RING0_USER_SESSION_MAGIC: u32 = u32::from_le_bytes(*b"R0US");
 
 /// Maximum valid 20-bit PCIe Process Address Space ID (PASID `1..=0xF_FFFF`).
 pub const RING0_MAX_PASID: u32 = 0x000F_FFFF;

@@ -8,7 +8,7 @@ use os_abi::ipc::FaultFrameV2;
 use os_abi::procmgr_abi::{HeartbeatFrameV2, ProcControlPort};
 
 use crate::circuit::CircuitState;
-use crate::manager::{ProcessManager, ReconcileDirective};
+use crate::manager::{ReconcileDirective, SystemProcManager};
 
 /// Non-blocking inputs drained at the start of one `ProcMgrLoop::step_tick` pass.
 #[derive(Debug, Clone, Copy)]
@@ -46,7 +46,7 @@ impl ProcMgrLoop {
     /// Execute bounded Stages `P0..=P5` without blocking on any peer CPL3 domain.
     pub fn step_tick<const N: usize, C: ProcControlPort>(
         &mut self,
-        mgr: &mut ProcessManager<N>,
+        mgr: &mut SystemProcManager<N>,
         ctrl: &mut C,
         input: &ProcMgrTickInput<'_>,
     ) -> Result<ProcMgrLoopStats, KernelErrorCode> {

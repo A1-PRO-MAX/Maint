@@ -29,6 +29,7 @@ pub mod constants;
 pub mod crypto;
 pub mod device_abi;
 pub mod display_abi;
+pub mod display_geom;
 pub mod dma_nvme;
 pub mod driver_grant;
 pub mod driver_loop;
@@ -46,6 +47,7 @@ pub mod native_bus;
 pub mod nvme;
 pub mod page_grant;
 pub mod passthrough_abi;
+pub mod pipeline_abi;
 pub mod policy;
 pub mod policy_desc;
 pub mod procmgr_abi;
@@ -56,10 +58,12 @@ pub mod shm_ring;
 pub mod shm_slot;
 pub mod shm_spsc;
 pub mod state_machine;
+pub mod syscall_abi;
 pub mod theme_abi;
 pub mod thread_abi;
 pub mod tlv;
 pub mod topology;
+pub mod upcall_abi;
 pub mod uri;
 
 pub use accel_grant::{AccelQueueGrantV2, TimelineFenceV2};
@@ -97,7 +101,7 @@ pub use bus_reply::{BusReplyHeaderV2, CapTransferDescV2};
 pub use cap_obj::{CapSlotDescV2, rights_mask_allowed_for_kind};
 pub use codec::{
     crc32c_abi, crc32c_const, crc32c_update, crc32c_update_const, is_all_zero, pack_u64_pair,
-    ranges_overlap_u64,
+    ranges_overlap_u64, wrap_ring_index,
 };
 pub use compositor_abi::{
     CONSOLE_PORTAL_FLAG_ALL, CONSOLE_PORTAL_FLAG_HAS_GOP, CONSOLE_PORTAL_FLAG_INTERACTIVE,
@@ -118,7 +122,7 @@ pub use device_abi::{
     DriverBindPlanV2, DriverClassId, DriverClassManagerPort, DriverMatchRuleV2,
 };
 pub use display_abi::{
-    BootFramebufferDescV2, DirtyRectV2, DisplaySurfaceGrantV2, SurfaceCommitReqV2,
+    BootFramebufferDescV2, DirtyRectV2, DisplaySurfaceGrantV2, SurfaceCommitReqV2, encode_pixel_v2,
 };
 pub use dma_nvme::{DmaSgEntryV2, IommuMapDescV2};
 pub use driver_grant::DriverGrantBundleV2;
@@ -135,7 +139,9 @@ pub use idl::{
     IdlOpContractV2, IdlParamSpecV2, IdlPrimitiveType, IdlResultTableV2, IdlWireReader,
     IdlWireWriter, copy_fixed_ascii,
 };
-pub use input_abi::{InputQueueGrantV2, KeyActionV2, KeyCodeV2, KeyEventV2, KeyModifiersV2};
+pub use input_abi::{
+    InputQueueGrantV2, KeyActionV2, KeyCodeV2, KeyEventV2, KeyModifiersV2, ps2_set1_to_ascii,
+};
 pub use ipc::{
     EndpointDescV2, FaultFrameV2, IpcBufferDescV2, MsgTagV2, NotificationDescV2, ReplyDescV2,
 };
@@ -150,6 +156,7 @@ pub use native_bus::{
 pub use nvme::{NvmeFdpZoneDescV2, NvmeQueueCapDescV2, ZnsObjectZoneHintV2};
 pub use page_grant::{PageGrantDescV2, UntypedDescV2};
 pub use passthrough_abi::{DmaWindowTable, DriverPassthroughGrantV2, PassthroughMode};
+pub use pipeline_abi::{PipeCmpOp, PipeStageOpKind, UserJobStateV2, UserSessionScopeV2};
 pub use policy::{
     BudgetContextDescV2, PrincipalCeilingV2, StaticNamespaceBindingV2, StaticUriPrefixV2,
 };
@@ -175,6 +182,17 @@ pub use state_machine::{
     APPROVAL_FSM, CIRCUIT_FSM, ConstFsm, DEVICE_FSM, DRIVER_LOOP_FSM, PROCESS_FSM, SERVICE_FSM,
     THREAD_FSM,
 };
+pub use syscall_abi::{
+    ClosedSyscallOp, RING0_SYS_AUDIT_ACK, RING0_SYS_AUDIT_DRAIN, RING0_SYS_BUDGET_DERIVE,
+    RING0_SYS_CAP_ATTENUATE, RING0_SYS_CAP_INVOKE_BATCH, RING0_SYS_CAP_INVOKE_FAST,
+    RING0_SYS_CAP_REVOKE, RING0_SYS_CLOCK_READ, RING0_SYS_DEVICE_INVENTORY_QUERY,
+    RING0_SYS_DRIVER_DMA_CONTROL, RING0_SYS_DRIVER_GRANT_BIND, RING0_SYS_FIRMWARE_QUERY,
+    RING0_SYS_IDL_CHANNEL_CALL, RING0_SYS_INPUT_QUEUE_OP, RING0_SYS_IRQ_ACK_WAIT, RING0_SYS_MAX_OP,
+    RING0_SYS_MEM_COMMIT_OP, RING0_SYS_PREAUTH_BATCH_SUBMIT, RING0_SYS_PROC_LIFECYCLE_OP,
+    RING0_SYS_RESCUE_PROBE, RING0_SYS_SERVICE_BIND_CHANNEL, RING0_SYS_SURFACE_COMMIT_OP,
+    RING0_SYS_THREAD_SCHED_OP, RING0_SYS_TOPOLOGY_QUERY, RING0_SYS_USER_WAIT_NOTIFY,
+    RingInteractionClass, SyscallFastFrameV2, pack_dirty_rect_u64, unpack_dirty_rect_u64,
+};
 pub use theme_abi::{
     ConsoleThemeConfigV2, ConsoleThemePreset, PAL_APPROVAL_BG, PAL_APPROVAL_BORDER,
     PAL_APPROVAL_TITLE, PAL_BG, PAL_COLOR_COUNT, PAL_CONTEXT_FG, PAL_CURSOR, PAL_ELAPSED_FG,
@@ -188,6 +206,7 @@ pub use topology::{
     CoreTopologyTable, CpuCoreClass, CpuCoreDescV2, FULL_CORE_CAPACITY_1024, MAX_LLC_CLUSTERS,
     MAX_NUMA_NODES, MAX_TOPOLOGY_CPUS,
 };
+pub use upcall_abi::{KernelUpcallEventV2, KernelUpcallKind, UpcallRingV2};
 pub use uri::{
     CanonicalUriV2, MAX_CANONICAL_URI_BYTES, bytes_eq, prefix_bytes_match, prefix_covers,
     rewrite_uri_for_binding, uri_matches_prefix,

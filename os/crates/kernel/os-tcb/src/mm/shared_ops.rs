@@ -218,6 +218,25 @@ impl<const DOMAINS: usize, const VMAS: usize, const SHARED: usize>
             }
         }
         self.domains[d_idx].active = false;
+        self.domain_active_mask &= !(1u64 << d_idx);
+        self.domain_ids[d_idx] = 0;
         Ok(freed)
+    }
+
+    /// Atomically commit a batch of `(VmaHandle, pages)` requests; rolls back earlier entries on error.
+    pub fn commit_batch(&mut self, reqs: &[(VmaHandle, u64)]) -> Result<u64, KernelErrorCode> {
+        let mut total = 0u64;
+        for (idx, &(handle, pages)) in reqs.iter().enumerate() {
+            match self.commit_pages(handle, pages) {
+                Ok(n) => total = total.saturating_add(n),
+                Err(err) => {
+                    for &(prev_h, prev_p) in reqs[..idx].iter().rev() {
+                        let _ = self.decommit_pages(prev_h, prev_p);
+                    }
+                    return Err(err);
+                }
+            }
+        }
+        Ok(total)
     }
 }

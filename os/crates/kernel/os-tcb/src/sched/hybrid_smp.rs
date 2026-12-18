@@ -12,20 +12,21 @@ use os_abi::thread_abi::TaskPlacementClass;
 use os_abi::topology::{CoreTopologyTable, CpuCoreClass, FULL_CORE_CAPACITY_1024};
 
 use super::runqueue::PerCpuRunQueue;
-use super::smp::PerCpuWakeupInbox;
+use super::wakeup_inbox::PerCpuWakeupInbox;
 
-/// Cache-line-aligned heterogeneous multi-core placement and work-stealing coordinator.
+/// Unified cache-line-aligned symmetric & heterogeneous multi-core placement and work-stealing
+/// scheduler coordinator (`CPUS <= 64`, `0` unsafe, `0` heap).
 #[repr(C, align(64))]
 #[derive(Debug)]
-pub struct HybridSmpCoordinator<const CPUS: usize = 64> {
+pub struct TopologySmpScheduler<const CPUS: usize = 64> {
     topology: CoreTopologyTable<CPUS>,
     idle_cpu_mask: AtomicU64,
     run_loads: [AtomicU8; CPUS],
     inboxes: [PerCpuWakeupInbox; CPUS],
 }
 
-impl<const CPUS: usize> HybridSmpCoordinator<CPUS> {
-    /// Construct a hybrid coordinator from a validated `CoreTopologyTable<CPUS>`.
+impl<const CPUS: usize> TopologySmpScheduler<CPUS> {
+    /// Construct a topology-aware SMP scheduler from a validated `CoreTopologyTable<CPUS>`.
     #[must_use]
     pub const fn new(topology: CoreTopologyTable<CPUS>) -> Self {
         let online = topology.online_mask();
@@ -35,6 +36,18 @@ impl<const CPUS: usize> HybridSmpCoordinator<CPUS> {
             run_loads: [const { AtomicU8::new(0) }; CPUS],
             inboxes: [const { PerCpuWakeupInbox::new() }; CPUS],
         }
+    }
+
+    /// Construct a symmetric SMP scheduler with `online_cpus` homogeneous performance cores.
+    #[must_use]
+    pub fn new_symmetric(online_cpus: usize) -> Self {
+        Self::new(CoreTopologyTable::new_symmetric(online_cpus))
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub const fn online_cpu_mask(&self) -> u64 {
+        self.topology.online_mask()
     }
 
     #[inline(always)]
@@ -125,6 +138,60 @@ impl<const CPUS: usize> HybridSmpCoordinator<CPUS> {
             }
         }
         Some(best_cpu as u16)
+    }
+
+    /// O(1) symmetric cache-affinity target CPU selection (preferred idle -> any idle -> preferred -> any).
+    #[inline]
+    #[must_use]
+    pub fn select_target_cpu(&self, preferred_cpu: u16, affinity_mask: u64) -> Option<u16> {
+        let allowed = affinity_mask & self.topology.online_mask();
+        if allowed == 0 {
+            return None;
+        }
+        let idle = self.idle_cpu_mask.load(Ordering::Acquire);
+        let pref_bit = if preferred_cpu < 64 {
+            1u64 << preferred_cpu
+        } else {
+            0
+        };
+        if (allowed & idle & pref_bit) != 0 {
+            return Some(preferred_cpu);
+        }
+        let idle_allowed = allowed & idle;
+        if idle_allowed != 0 {
+            return Some(idle_allowed.trailing_zeros() as u16);
+        }
+        if (allowed & pref_bit) != 0 {
+            return Some(preferred_cpu);
+        }
+        Some(allowed.trailing_zeros() as u16)
+    }
+
+    /// Symmetric affinity-checked work-stealing from the busiest donor with `runnable_count >= 2`.
+    pub fn try_steal_work<const MAX_TCBS: usize>(
+        thief_cpu: u16,
+        queues: &mut [PerCpuRunQueue<MAX_TCBS>],
+        affinity_masks: &[u64],
+    ) -> Option<(u16, u8, u64, u16)> {
+        let thief_idx = usize::from(thief_cpu);
+        if thief_idx >= queues.len() || thief_cpu >= 64 {
+            return None;
+        }
+        let mut best_donor: Option<usize> = None;
+        let mut best_load = 1usize;
+        let mut i = 0usize;
+        while i < queues.len() {
+            if i != thief_idx {
+                let load = queues[i].runnable_count();
+                if load > best_load {
+                    best_load = load;
+                    best_donor = Some(i);
+                }
+            }
+            i += 1;
+        }
+        let donor = best_donor?;
+        queues[donor].steal_tail(thief_cpu, affinity_masks)
     }
 
     /// O(1) heterogeneous topology-aware target CPU placement:

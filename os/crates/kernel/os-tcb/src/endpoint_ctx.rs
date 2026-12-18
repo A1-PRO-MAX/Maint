@@ -303,15 +303,6 @@ impl<const N: usize> IsolatedEventQueue<N> {
         }
     }
 
-    #[inline(always)]
-    const fn wrap_idx(idx: usize) -> usize {
-        if N.is_power_of_two() {
-            idx & (N - 1)
-        } else {
-            idx % N
-        }
-    }
-
     #[must_use]
     pub const fn len(&self) -> usize {
         self.len as usize
@@ -327,7 +318,8 @@ impl<const N: usize> IsolatedEventQueue<N> {
         if N == 0 || usize::from(self.len) >= N {
             return Err(KernelErrorCode::BackpressureFull);
         }
-        let idx = Self::wrap_idx(usize::from(self.head) + usize::from(self.len));
+        let idx =
+            os_abi::codec::wrap_ring_index::<N>(usize::from(self.head) + usize::from(self.len));
         self.slots[idx] = event;
         self.len += 1;
         Ok(())
@@ -355,7 +347,7 @@ impl<const N: usize> IsolatedEventQueue<N> {
         let bytes = self.slots[idx].to_le_bytes();
         out_frame[..KERNEL_EVENT_FRAME_BYTES].copy_from_slice(&bytes);
         self.slots[idx] = KernelEventV2::default();
-        self.head = Self::wrap_idx(idx + 1) as u16;
+        self.head = os_abi::codec::wrap_ring_index::<N>(idx + 1) as u16;
         self.len -= 1;
         Ok(Some(KERNEL_EVENT_FRAME_BYTES))
     }

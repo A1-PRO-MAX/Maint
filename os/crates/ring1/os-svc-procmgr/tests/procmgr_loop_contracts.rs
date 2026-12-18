@@ -12,7 +12,7 @@ use os_abi::service_channel::ServiceChannelDescV2;
 use os_abi::thread_abi::TaskPlacementClass;
 use os_svc_procmgr::{
     BitDependencyDag, CircuitBreakerPolicy, CircuitState, ManagedUnitSpec, ProcMgrLoop,
-    ProcMgrTickInput, ProcessManager, ReconcileDirective,
+    ProcMgrTickInput, ReconcileDirective, SystemProcManager,
 };
 
 #[derive(Default)]
@@ -112,7 +112,7 @@ fn bit_dependency_dag_rejects_cycles_and_computes_o1_readiness() {
 
 #[test]
 fn procmgr_loop_reconciles_dag_order_fault_circuit_open_and_half_open_recovery() {
-    let mut mgr = ProcessManager::<16>::new();
+    let mut mgr = SystemProcManager::<16>::new();
     let mut loop_eng = ProcMgrLoop::new();
     let mut ctrl = MockProcCtrl::default();
 

@@ -16,6 +16,7 @@ const EPOCH_VALUE_MASK: u64 = !EPOCH_ACTIVE_BIT;
 #[derive(Debug)]
 struct WorkerEpochSlot {
     pinned: AtomicU64,
+    quiescent_epoch: AtomicU64,
 }
 
 const _: () = {
@@ -27,6 +28,7 @@ impl WorkerEpochSlot {
     const fn new() -> Self {
         Self {
             pinned: AtomicU64::new(0),
+            quiescent_epoch: AtomicU64::new(0),
         }
     }
 }
@@ -133,5 +135,51 @@ impl<const WORKERS: usize> SharedEpochTracker<WORKERS> {
     #[must_use]
     pub fn can_reclaim(&self, retire_epoch: u64) -> bool {
         retire_epoch < self.safe_reclaim_epoch()
+    }
+
+    /// Advance global reclamation epoch and return the new epoch (used for deferred thread/object drains).
+    #[inline(always)]
+    pub fn advance_global_epoch(&self) -> u64 {
+        (self.header.global_epoch.fetch_add(1, Ordering::AcqRel) & EPOCH_VALUE_MASK)
+            .saturating_add(1)
+    }
+
+    /// Record that `cpu_id` passed through a quiescent state (writes strictly its own 64 B line).
+    #[inline(always)]
+    pub fn enter_quiescent(&self, cpu_id: u16) -> Result<u64, KernelErrorCode> {
+        let idx = usize::from(cpu_id);
+        if idx >= WORKERS {
+            return Err(KernelErrorCode::InvalidField);
+        }
+        let g = self.header.global_epoch.load(Ordering::Acquire) & EPOCH_VALUE_MASK;
+        self.workers[idx]
+            .quiescent_epoch
+            .store(g, Ordering::Release);
+        Ok(g)
+    }
+
+    /// Minimum observed quiescent epoch across all CPUs set in `online_mask` (zero false sharing).
+    #[inline]
+    #[must_use]
+    pub fn min_active_epoch(&self, mut online_mask: u64) -> u64 {
+        if online_mask == 0 {
+            return self.current_epoch();
+        }
+        let mut min_ep = u64::MAX;
+        while online_mask != 0 {
+            let idx = online_mask.trailing_zeros() as usize;
+            online_mask &= online_mask - 1;
+            if idx < WORKERS {
+                let ep = self.workers[idx].quiescent_epoch.load(Ordering::Acquire);
+                if ep < min_ep {
+                    min_ep = ep;
+                }
+            }
+        }
+        if min_ep == u64::MAX {
+            self.current_epoch()
+        } else {
+            min_ep
+        }
     }
 }

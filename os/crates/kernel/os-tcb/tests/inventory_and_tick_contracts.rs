@@ -404,7 +404,7 @@ fn kernel_tick_coordinator_routes_ecore_scrub_idle_umwait_and_procmgr_watchdog()
     let mut drivers = DriverAuthorityTable::<8>::new();
     let mut notifs: [os_tcb::ipc::Notification; 0] = [];
     let mut arch = MockArch::default();
-    let qsbr = SharedEpochTracker::new();
+    let qsbr = SharedEpochTracker::<64>::new();
     let mut threads = ThreadArena::<16>::new();
 
     // P-core active tick: 0 scrub budget, IdleAction::Continue.

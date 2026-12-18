@@ -6,6 +6,7 @@
 
 use core::sync::atomic::Ordering;
 
+use os_abi::bitset_pool::valid_mask_u64;
 use os_abi::error::KernelErrorCode;
 
 use crate::page_meta::{
@@ -36,11 +37,21 @@ pub struct AllocStats {
     pub pages_decommitted: u64,
 }
 
+const HOT_HINT_EMPTY: u8 = u8::MAX;
+const HOT_HINT_SLOTS: usize = NUM_SIZE_CLASSES * 4;
+
 /// Zero-unsafe sharded slab engine verifiable by Kani & Miri Tree Borrows.
+///
+/// Uses `active_page_mask` / `empty_page_mask` (`TZCNT`/`POPCNT`) plus a direct-indexed
+/// `(size_class, arena_slot)` hot page hint table so steady-state `alloc_local` resolves
+/// its owning `SLAB_NO_MERGE` page in O(1) (1 cache line instead of scanning all 32 pages).
 pub struct ShardedSlabCore<const PAGES: usize = 32, const SLOTS: usize = 64> {
+    active_page_mask: u64,
+    empty_page_mask: u64,
+    hot_page_hint: [u8; HOT_HINT_SLOTS],
     pages: [SlabPageMeta; PAGES],
     next_links: [[u16; SLOTS]; PAGES],
-    live_bitmap: [[u64; 1]; PAGES],
+    live_bitmap: [u64; PAGES],
     empty_page_hysteresis: usize,
     pages_decommitted: u64,
     total_remote_frees: u64,
@@ -53,17 +64,31 @@ impl<const PAGES: usize, const SLOTS: usize> Default for ShardedSlabCore<PAGES, 
 }
 
 impl<const PAGES: usize, const SLOTS: usize> ShardedSlabCore<PAGES, SLOTS> {
+    const PAGE_VALID_MASK: u64 = {
+        assert!(PAGES > 0 && PAGES <= 64);
+        assert!(SLOTS > 0 && SLOTS <= 64);
+        valid_mask_u64(PAGES)
+    };
+
     #[must_use]
     pub const fn new(empty_page_hysteresis: usize) -> Self {
-        assert!(SLOTS > 0 && SLOTS <= 64);
+        let _ = Self::PAGE_VALID_MASK;
         Self {
+            active_page_mask: 0,
+            empty_page_mask: 0,
+            hot_page_hint: [HOT_HINT_EMPTY; HOT_HINT_SLOTS],
             pages: [const { SlabPageMeta::empty() }; PAGES],
             next_links: [[FREE_LIST_EMPTY; SLOTS]; PAGES],
-            live_bitmap: [[0u64; 1]; PAGES],
+            live_bitmap: [0u64; PAGES],
             empty_page_hysteresis,
             pages_decommitted: 0,
             total_remote_frees: 0,
         }
+    }
+
+    #[inline(always)]
+    const fn hint_idx(class_idx: u8, arena_tag: ArenaTag) -> usize {
+        ((class_idx as usize) << 2) | ((arena_tag.0 as usize) & 3)
     }
 
     #[must_use]
@@ -77,30 +102,54 @@ impl<const PAGES: usize, const SLOTS: usize> ShardedSlabCore<PAGES, SLOTS> {
 
     /// Find an active page owned by `(thread_id, arena_tag, class_idx)` that has local or
     /// harvestable capacity. Strict `SLAB_NO_MERGE`: NEVER matches a different `arena_tag`.
+    #[inline]
     fn find_usable_page(
         &mut self,
         thread_id: u16,
         arena_tag: ArenaTag,
         class_idx: u8,
     ) -> Option<usize> {
-        for i in 0..PAGES {
+        let h_idx = Self::hint_idx(class_idx, arena_tag);
+        let hint = usize::from(self.hot_page_hint[h_idx]);
+        if hint < PAGES {
+            let p = &self.pages[hint];
+            if p.active
+                && p.owner_thread == thread_id
+                && p.arena_tag == arena_tag
+                && p.size_class == class_idx
+            {
+                if p.local_free_head != FREE_LIST_EMPTY {
+                    return Some(hint);
+                }
+                if p.deferred_free_head != FREE_LIST_EMPTY
+                    || unpack_remote_head(p.load_remote_packed()).1 != FREE_LIST_EMPTY
+                {
+                    self.harvest_page_cadence(hint);
+                    if self.pages[hint].local_free_head != FREE_LIST_EMPTY {
+                        return Some(hint);
+                    }
+                }
+            }
+        }
+        let mut mask = self.active_page_mask & Self::PAGE_VALID_MASK;
+        while mask != 0 {
+            let i = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
             let p = &self.pages[i];
-            if !p.active
-                || p.owner_thread != thread_id
-                || p.arena_tag != arena_tag
-                || p.size_class != class_idx
+            if p.owner_thread != thread_id || p.arena_tag != arena_tag || p.size_class != class_idx
             {
                 continue;
             }
             if p.local_free_head != FREE_LIST_EMPTY {
+                self.hot_page_hint[h_idx] = i as u8;
                 return Some(i);
             }
-            // Temporal cadence: refill `local_free_head` from `deferred_free_head` + `remote_free_head`.
             if p.deferred_free_head != FREE_LIST_EMPTY
                 || unpack_remote_head(p.load_remote_packed()).1 != FREE_LIST_EMPTY
             {
                 self.harvest_page_cadence(i);
                 if self.pages[i].local_free_head != FREE_LIST_EMPTY {
+                    self.hot_page_hint[h_idx] = i as u8;
                     return Some(i);
                 }
             }
@@ -133,6 +182,9 @@ impl<const PAGES: usize, const SLOTS: usize> ShardedSlabCore<PAGES, SLOTS> {
             self.pages[page_idx].used_count = self.pages[page_idx]
                 .used_count
                 .saturating_sub(remote_cnt.min(u32::from(u16::MAX)) as u16);
+            if self.pages[page_idx].used_count == 0 {
+                self.empty_page_mask |= 1u64 << page_idx;
+            }
             self.pages[page_idx].remote_harvests =
                 self.pages[page_idx].remote_harvests.saturating_add(1);
         }
@@ -146,9 +198,11 @@ impl<const PAGES: usize, const SLOTS: usize> ShardedSlabCore<PAGES, SLOTS> {
         zero_on_free: bool,
         treasury: &mut T,
     ) -> Result<usize, KernelErrorCode> {
-        let Some(idx) = self.pages.iter().position(|p| !p.active) else {
+        let free_mask = (!self.active_page_mask) & Self::PAGE_VALID_MASK;
+        if free_mask == 0 {
             return Err(KernelErrorCode::QuotaExceeded);
-        };
+        }
+        let idx = free_mask.trailing_zeros() as usize;
         let base_va = treasury.commit_slab_page()?;
         let cap = SLOTS;
         for (s, link) in self.next_links[idx].iter_mut().enumerate().take(cap) {
@@ -158,7 +212,10 @@ impl<const PAGES: usize, const SLOTS: usize> ShardedSlabCore<PAGES, SLOTS> {
                 FREE_LIST_EMPTY
             };
         }
-        self.live_bitmap[idx][0] = 0;
+        self.live_bitmap[idx] = 0;
+        self.active_page_mask |= 1u64 << idx;
+        self.empty_page_mask |= 1u64 << idx;
+        self.hot_page_hint[Self::hint_idx(class_idx, arena_tag)] = idx as u8;
         self.pages[idx] = SlabPageMeta {
             active: true,
             zero_on_free,
@@ -213,10 +270,11 @@ impl<const PAGES: usize, const SLOTS: usize> ShardedSlabCore<PAGES, SLOTS> {
         }
         let slot_usize = usize::from(slot);
         let bit = 1u64 << slot_usize;
-        if (self.live_bitmap[page_idx][0] & bit) != 0 {
+        if (self.live_bitmap[page_idx] & bit) != 0 {
             return Err(KernelErrorCode::InternalCorruption);
         }
-        self.live_bitmap[page_idx][0] |= bit;
+        self.live_bitmap[page_idx] |= bit;
+        self.empty_page_mask &= !(1u64 << page_idx);
         self.pages[page_idx].local_free_head = self.next_links[page_idx][slot_usize];
         self.next_links[page_idx][slot_usize] = FREE_LIST_EMPTY;
         self.pages[page_idx].used_count = self.pages[page_idx].used_count.saturating_add(1);
@@ -254,16 +312,19 @@ impl<const PAGES: usize, const SLOTS: usize> ShardedSlabCore<PAGES, SLOTS> {
             return Err(KernelErrorCode::OwnerMismatch);
         }
         let bit = 1u64 << sidx;
-        if (self.live_bitmap[pidx][0] & bit) == 0 {
+        if (self.live_bitmap[pidx] & bit) == 0 {
             return Err(KernelErrorCode::InvalidRequest);
         }
-        self.live_bitmap[pidx][0] &= !bit;
+        self.live_bitmap[pidx] &= !bit;
 
         if p.owner_thread == caller_thread {
             self.next_links[pidx][sidx] = self.pages[pidx].deferred_free_head;
             self.pages[pidx].deferred_free_head = handle.slot_idx;
             self.pages[pidx].used_count = self.pages[pidx].used_count.saturating_sub(1);
-            self.maybe_decommit_empty_page(pidx, treasury)?;
+            if self.pages[pidx].used_count == 0 {
+                self.empty_page_mask |= 1u64 << pidx;
+                self.maybe_decommit_empty_page(pidx, treasury)?;
+            }
         } else {
             // Lock-free remote push with 16-bit ABA generation bump (bounded CAS loop).
             let mut spins = 0u32;
@@ -305,13 +366,15 @@ impl<const PAGES: usize, const SLOTS: usize> ShardedSlabCore<PAGES, SLOTS> {
         {
             return Ok(());
         }
-        let empty_pages = self
-            .pages
-            .iter()
-            .filter(|p| p.active && p.used_count == 0)
-            .count();
+        let empty_pages = (self.empty_page_mask & self.active_page_mask).count_ones() as usize;
         if empty_pages > self.empty_page_hysteresis {
             let va = self.pages[pidx].page_base_va;
+            let h_idx = Self::hint_idx(self.pages[pidx].size_class, self.pages[pidx].arena_tag);
+            if self.hot_page_hint[h_idx] == pidx as u8 {
+                self.hot_page_hint[h_idx] = HOT_HINT_EMPTY;
+            }
+            self.active_page_mask &= !(1u64 << pidx);
+            self.empty_page_mask &= !(1u64 << pidx);
             self.pages[pidx] = SlabPageMeta::empty();
             treasury.decommit_slab_page(va)?;
             self.pages_decommitted = self.pages_decommitted.saturating_add(1);

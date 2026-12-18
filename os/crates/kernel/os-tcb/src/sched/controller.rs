@@ -1,15 +1,20 @@
-//! Normalized Ring 0 Thread Scheduler Controller (`ThreadSchedController`).
+//! Normalized Ring 0 per-CPU Scheduler Controller (`CpuCoreScheduler`) and pure-mechanism
+//! `KernelThreadEngine` boundary (`#![no_std]`, `#![forbid(unsafe_code)]`, zero heap).
 //!
 //! Unifies Ring 0 hardware-mechanism scheduling (Band 0 MCS + Band 1 EEVDF-Lite + Direct IPC
-//! handoff + O(1) 4-level hierarchical timer wheel) and exports live non-hardcoded telemetry.
+//! handoff + O(1) 4-level hierarchical timer wheel) strictly separate from Ring 1 `SystemProcManager`
+//! and Ring 2 `UserProcessManager`.
 
 use os_abi::error::KernelErrorCode;
+use os_abi::shared_epoch::SharedEpochTracker;
 
 use crate::objects::SchedulingContext;
 
 use super::direct_ipc::{DirectIpcScheduler, IpcTcbMeta, SwitchDecision};
 use super::dual_band::DualBandScheduler;
 use super::eevdf_types::{DualBandPick, EevdfTaskSpec};
+use super::process::ProcessArena;
+use super::thread_arena::ThreadArena;
 use super::timer_wheel::{ExpiredTimer, HierarchicalTimerWheel, TimerHandle};
 
 /// Live Ring 0 scheduler telemetry exported to `sched.stats` (zero hardcoded values).
@@ -28,9 +33,9 @@ pub struct SchedTelemetrySnapshot {
     pub timers_cancelled: u64,
 }
 
-/// Top-level Ring 0 Thread Scheduler Controller (mechanism only; zero policy, zero alloc, zero unsafe).
+/// Top-level Ring 0 per-CPU Scheduler Controller (mechanism only; zero policy, zero alloc, zero unsafe).
 #[derive(Debug, Clone)]
-pub struct ThreadSchedController<const MAX_TCBS: usize = 64> {
+pub struct CpuCoreScheduler<const MAX_TCBS: usize = 64> {
     cpu_id: u16,
     dual_band: DualBandScheduler<MAX_TCBS>,
     timer_wheel: HierarchicalTimerWheel<MAX_TCBS>,
@@ -42,7 +47,7 @@ pub struct ThreadSchedController<const MAX_TCBS: usize = 64> {
     timers_cancelled: u64,
 }
 
-impl<const MAX_TCBS: usize> ThreadSchedController<MAX_TCBS> {
+impl<const MAX_TCBS: usize> CpuCoreScheduler<MAX_TCBS> {
     #[must_use]
     pub const fn new(cpu_id: u16, initial_tick: u64) -> Self {
         Self {
@@ -96,6 +101,13 @@ impl<const MAX_TCBS: usize> ThreadSchedController<MAX_TCBS> {
     /// Enqueue a Band 1 EEVDF-Lite fair thread on this CPU.
     pub fn enqueue_fair(&mut self, spec: EevdfTaskSpec) -> Result<(), KernelErrorCode> {
         self.dual_band.fair_band.enqueue_task(spec)
+    }
+
+    /// True iff a Band 0 RT task is ready and must immediately preempt a running Band 1 fair task.
+    #[inline(always)]
+    #[must_use]
+    pub const fn should_preempt_fair(&self) -> bool {
+        self.dual_band.should_preempt_fair()
     }
 
     /// Select the next runnable thread (Band 0 MCS strictly preempts Band 1 EEVDF-Lite).
@@ -194,5 +206,46 @@ impl<const MAX_TCBS: usize> ThreadSchedController<MAX_TCBS> {
             timers_fired: self.timers_fired,
             timers_cancelled: self.timers_cancelled,
         }
+    }
+}
+
+/// Pure-mechanism Ring 0 process/thread execution engine (zero service DAG, zero restart policy,
+/// zero Ring 2 session semantics). Owns `ProcessArena`, `ThreadArena`, and cache-line-isolated QSBR.
+#[derive(Debug)]
+pub struct KernelThreadEngine<
+    const MAX_PROCS: usize = 16,
+    const MAX_THREADS: usize = 32,
+    const CPUS: usize = 64,
+> {
+    pub procs: ProcessArena<MAX_PROCS>,
+    pub threads: ThreadArena<MAX_THREADS>,
+    pub qsbr: SharedEpochTracker<CPUS>,
+}
+
+impl<const MAX_PROCS: usize, const MAX_THREADS: usize, const CPUS: usize> Default
+    for KernelThreadEngine<MAX_PROCS, MAX_THREADS, CPUS>
+{
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<const MAX_PROCS: usize, const MAX_THREADS: usize, const CPUS: usize>
+    KernelThreadEngine<MAX_PROCS, MAX_THREADS, CPUS>
+{
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            procs: ProcessArena::new(),
+            threads: ThreadArena::new(),
+            qsbr: SharedEpochTracker::new(),
+        }
+    }
+
+    /// Reap retired threads safely past the minimum observed quiescent epoch across `online_cpu_mask`.
+    #[inline]
+    pub fn reap_quiescent_threads(&mut self, online_cpu_mask: u64) -> usize {
+        let safe_epoch = self.qsbr.min_active_epoch(online_cpu_mask);
+        self.threads.reap_ready(safe_epoch)
     }
 }

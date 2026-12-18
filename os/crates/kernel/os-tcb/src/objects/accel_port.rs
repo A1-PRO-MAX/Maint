@@ -15,7 +15,7 @@ use os_abi::error::KernelErrorCode;
 
 use crate::cspace::CapSpace;
 
-const PAGE_BYTES: u64 = 4096;
+const PAGE_BYTES: u64 = os_abi::constants::RING0_PAGE_BYTES as u64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct AccelQueueRecord {

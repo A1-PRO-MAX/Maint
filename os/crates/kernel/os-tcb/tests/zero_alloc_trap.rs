@@ -533,9 +533,9 @@ fn tcb_hot_paths_allocate_zero_heap() {
                 true,
             );
         }
-        // Phase I: HierarchicalTimerWheel + ThreadSchedController + KernelAsyncPort zero-alloc check.
-        let mut sched: os_tcb::sched::ThreadSchedController<16> =
-            os_tcb::sched::ThreadSchedController::new(0, 1);
+        // Phase I/O: HierarchicalTimerWheel + CpuCoreScheduler + KernelAsyncPort zero-alloc check.
+        let mut sched: os_tcb::sched::CpuCoreScheduler<16> =
+            os_tcb::sched::CpuCoreScheduler::new(0, 1);
         let _ = sched.enqueue_rt(1, 32, 1, 0);
         let _ = sched.pick_next_on_cpu();
         let _ = sched.arm_timer(1, 20, 77);

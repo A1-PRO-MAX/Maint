@@ -16,6 +16,7 @@ pub const RING0_DOMAIN_INPUT: u16 = 12;
 pub const RING0_DOMAIN_CONSOLE: u16 = 13;
 pub const RING0_DOMAIN_IDL_REGISTRY: u16 = 14;
 pub const RING0_DOMAIN_COMPOSITOR: u16 = 15;
+pub const RING0_DOMAIN_USER_PROCMGR: u16 = 16;
 
 /// Canonical typed native operation IDs (`u32`, clustered by domain high byte).
 pub const RING0_OP_VFS_READ: u32 = 0x0101;
@@ -77,6 +78,8 @@ pub const RING0_OP_CONSOLE_THEME: u32 = 0x0D06;
 pub const RING0_OP_IDL_SCHEMA_LIST: u32 = 0x0E01;
 pub const RING0_OP_IDL_SCHEMA_INSPECT: u32 = 0x0E02;
 pub const RING0_OP_COMPOSITOR_STATS: u32 = 0x0F01;
+pub const RING0_OP_USER_JOBS_LIST: u32 = 0x1001;
+pub const RING0_OP_USER_JOB_CANCEL: u32 = 0x1002;
 
 /// Native control bus opcodes (`u16`, stable; grouped by subsystem).
 pub const RING0_BUS_OP_PING: u16 = 0x0001;

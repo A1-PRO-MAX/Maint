@@ -15,6 +15,7 @@ pub mod input;
 pub mod kernel;
 pub mod magic;
 pub mod pci_spec;
+pub mod pipeline;
 pub mod telemetry;
 
 /// Strict ABI version (single canonical wire version, no legacy aliases).
@@ -32,4 +33,5 @@ pub use input::*;
 pub use kernel::*;
 pub use magic::*;
 pub use pci_spec::*;
+pub use pipeline::*;
 pub use telemetry::*;

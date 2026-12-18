@@ -4,7 +4,6 @@
 pub mod buddy_alloc;
 pub mod cache_ops;
 pub mod cluster_pool;
-pub mod jitter_free;
 pub mod pcid;
 pub mod prezero_pool;
 pub mod remote_inbox;

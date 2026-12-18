@@ -16,4 +16,3 @@ workspace = true
 
 [dependencies]
 os-abi = { workspace = true }
-os-svc-bus = { workspace = true }

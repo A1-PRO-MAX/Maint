@@ -134,6 +134,7 @@ dependencies = [
  "os-svc-procmgr",
  "os-svc-storage",
  "os-tcb",
+ "os-user-procmgr",
 ]
 
 [[package]]
@@ -153,6 +154,7 @@ dependencies = [
  "os-svc-compositor",
  "os-svc-governance",
  "os-tcb",
+ "os-user-procmgr",
 ]
 
 [[package]]
@@ -228,6 +230,7 @@ dependencies = [
  "os-svc-procmgr",
  "os-svc-storage",
  "os-tcb",
+ "os-user-procmgr",
  "os-wire-proto",
 ]
 
@@ -314,7 +317,6 @@ name = "os-svc-procmgr"
 version = "0.1.0"
 dependencies = [
  "os-abi",
- "os-svc-bus",
 ]
 
 [[package]]
@@ -328,6 +330,13 @@ dependencies = [
 
 [[package]]
 name = "os-tcb"
+version = "0.1.0"
+dependencies = [
+ "os-abi",
+]
+
+[[package]]
+name = "os-user-procmgr"
 version = "0.1.0"
 dependencies = [
  "os-abi",

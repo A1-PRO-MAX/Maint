@@ -1,0 +1,18 @@
+[package]
+name = "os-user-procmgr"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Bare-metal #![no_std], #![forbid(unsafe_code)], zero-heap Ring 2 User Session, Job, and Plan 9 Pipeline Group Manager"
+
+[lib]
+bench = false
+
+[lints]
+workspace = true
+
+[dependencies]
+os-abi = { workspace = true }

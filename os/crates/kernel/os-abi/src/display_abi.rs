@@ -125,64 +125,7 @@ impl BootFramebufferDescV2 {
     }
 }
 
-/// Pixel-coordinate dirty rectangle for zero-VRAM-readback incremental blits.
-#[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct DirtyRectV2 {
-    pub x: u16,
-    pub y: u16,
-    pub width: u16,
-    pub height: u16,
-}
-
-impl DirtyRectV2 {
-    #[inline]
-    #[must_use]
-    pub const fn is_empty(self) -> bool {
-        self.width == 0 || self.height == 0
-    }
-
-    #[inline]
-    #[must_use]
-    pub const fn right(self) -> u32 {
-        self.x as u32 + self.width as u32
-    }
-
-    #[inline]
-    #[must_use]
-    pub const fn bottom(self) -> u32 {
-        self.y as u32 + self.height as u32
-    }
-
-    /// Clip this rectangle cleanly against `(max_w, max_h)` without overflow.
-    #[must_use]
-    pub const fn clip(self, max_w: u16, max_h: u16) -> Self {
-        if self.is_empty() || self.x >= max_w || self.y >= max_h {
-            return Self {
-                x: 0,
-                y: 0,
-                width: 0,
-                height: 0,
-            };
-        }
-        let avail_w = max_w - self.x;
-        let avail_h = max_h - self.y;
-        Self {
-            x: self.x,
-            y: self.y,
-            width: if self.width < avail_w {
-                self.width
-            } else {
-                avail_w
-            },
-            height: if self.height < avail_h {
-                self.height
-            } else {
-                avail_h
-            },
-        }
-    }
-}
+pub use crate::display_geom::{DirtyRectV2, encode_pixel_v2};
 
 /// Batched dirty-rect surface commit request for `ClosedSyscallOp::SurfaceCommitOp` (21).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -9,30 +9,29 @@ pub mod eevdf_types;
 pub mod hybrid_smp;
 pub mod kernel_tick;
 pub mod process;
-pub mod qsbr;
 pub mod runqueue;
-pub mod smp;
 pub mod thread_arena;
 pub mod timer_wheel;
 pub mod tlb_shootdown;
+pub mod wakeup_inbox;
 
-pub use controller::{SchedTelemetrySnapshot, ThreadSchedController};
+pub use controller::{CpuCoreScheduler, KernelThreadEngine, SchedTelemetrySnapshot};
 pub use direct_ipc::{DirectIpcScheduler, IpcTcbMeta, SwitchDecision, TcbSchedState};
 pub use eevdf::{
     DualBandPick, DualBandScheduler, EevdfRunQueue, EevdfTaskSnapshot, EevdfTaskSpec,
     EevdfTaskState, NICE_LEVELS, NICE_WEIGHT_LUT, NICE_ZERO_IDX, scale_vruntime_delta,
     scale_vruntime_delta_cap,
 };
-pub use hybrid_smp::HybridSmpCoordinator;
+pub use hybrid_smp::TopologySmpScheduler;
 pub use kernel_tick::{IdleAction, KernelTickCoordinator, KernelTickInput, KernelTickOutcome};
+pub use os_abi::shared_epoch::SharedEpochTracker;
 pub use process::{
     ColdProcMeta, DomainHwTeardownCtx, DomainTeardownReport, HotProcState, PROC_FLAG_RUNNING,
     ProcLifecycleState, ProcSpawnSpec, ProcSwitchPlan, ProcessArena, ProcessHandle,
     teardown_domain_cascade,
 };
-pub use qsbr::SharedEpochTracker;
 pub use runqueue::{MAX_PRIORITY, NO_TCB, PerCpuRunQueue, RefillEntry, RefillQueue};
-pub use smp::{PerCpuWakeupInbox, SmpScheduler};
 pub use thread_arena::{ColdTcbMeta, HotTcbState, ThreadArena};
 pub use timer_wheel::{ExpiredTimer, HierarchicalTimerWheel, TimerHandle};
 pub use tlb_shootdown::{TlbFlushReport, TlbShootdownBatcher, VSpaceActiveMask};
+pub use wakeup_inbox::PerCpuWakeupInbox;

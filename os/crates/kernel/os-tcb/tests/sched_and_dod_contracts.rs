@@ -427,8 +427,9 @@ fn stage_w4_o1_mcs_runqueue_direct_ipc_and_coalesced_tlb_shootdown() {
     assert_eq!(sum, 0xBB + 0xCC);
     assert!(slab.free(h2, 0).is_ok());
 
-    // 6. Lock-free SmpScheduler wakeup coalescing, idle CPU placement, and affinity work-stealing.
-    let smp: os_tcb::sched::SmpScheduler<4> = os_tcb::sched::SmpScheduler::new(4);
+    // 6. Lock-free TopologySmpScheduler wakeup coalescing, idle CPU placement, and affinity work-stealing.
+    let smp: os_tcb::sched::TopologySmpScheduler<4> =
+        os_tcb::sched::TopologySmpScheduler::new_symmetric(4);
     assert_eq!(smp.select_target_cpu(2, 0b1111), Some(2));
     assert!(smp.set_cpu_idle(2, false).is_ok());
     assert_eq!(smp.select_target_cpu(2, 0b1111), Some(0)); // lowest idle allowed
@@ -445,7 +446,7 @@ fn stage_w4_o1_mcs_runqueue_direct_ipc_and_coalesced_tlb_shootdown() {
     assert!(rqs[0].enqueue(1, 10, affinities[1], 0).is_ok()); // pinned to CPU 0
     assert!(rqs[0].enqueue(2, 10, affinities[2], 1).is_ok()); // stealable by CPU 1
     assert!(rqs[0].enqueue(3, 10, affinities[3], 2).is_ok()); // pinned to CPU 0
-    let stolen = os_tcb::sched::SmpScheduler::<2>::try_steal_work(1, &mut rqs, &affinities);
+    let stolen = os_tcb::sched::TopologySmpScheduler::<2>::try_steal_work(1, &mut rqs, &affinities);
     assert_eq!(stolen, Some((2, 10, 0b0011, 1)));
     assert_eq!(rqs[0].runnable_count(), 2);
 
@@ -605,8 +606,8 @@ fn hybrid_topology_capacity_eevdf_thread_arena_qsbr_and_domain_teardown_contract
     use os_tcb::objects::FixedBufTable;
     use os_tcb::preauth::PreAuthLaneTable;
     use os_tcb::sched::{
-        HotTcbState, HybridSmpCoordinator, ProcLifecycleState, ProcSpawnSpec, ProcessArena,
-        SharedEpochTracker, ThreadArena, scale_vruntime_delta_cap, teardown_domain_cascade,
+        HotTcbState, ProcLifecycleState, ProcSpawnSpec, ProcessArena, SharedEpochTracker,
+        ThreadArena, TopologySmpScheduler, scale_vruntime_delta_cap, teardown_domain_cascade,
     };
 
     // 1. Shrunk PerCpuRunQueue <= 768 B (-40% vs 1,280 B) and HotTcbState == 32 B.
@@ -651,7 +652,7 @@ fn hybrid_topology_capacity_eevdf_thread_arena_qsbr_and_domain_teardown_contract
             .is_ok()
         );
     }
-    let coord = HybridSmpCoordinator::new(topo);
+    let coord = TopologySmpScheduler::new(topo);
     // Mark CPU 0 busy -> RT pinned preferring CPU 0 picks primary P-core CPU 2 (same LLC, avoids SMT CPU 1!).
     assert!(coord.set_cpu_idle(0, false).is_ok());
     assert_eq!(
@@ -703,7 +704,7 @@ fn hybrid_topology_capacity_eevdf_thread_arena_qsbr_and_domain_teardown_contract
 
     // 4. ThreadArena + SharedEpochTracker QSBR + zero-ABA retirement.
     let mut threads: ThreadArena<16> = ThreadArena::new();
-    let qsbr = SharedEpochTracker::new();
+    let qsbr = SharedEpochTracker::<64>::new();
     let desc = ThreadSpawnDescV2 {
         entry_rip: 0x40_1000,
         stack_top: 0x7FFF_0000,

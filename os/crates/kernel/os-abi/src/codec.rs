@@ -185,3 +185,15 @@ pub const fn ranges_overlap_u64(a_start: u64, a_len: u64, b_start: u64, b_len: u
     };
     a_start < b_end && b_start < a_end
 }
+
+/// Zero-division ring index wrap helper (power-of-two compiles to single bitmask AND).
+#[inline(always)]
+#[must_use]
+pub const fn wrap_ring_index<const CAP: usize>(idx: usize) -> usize {
+    assert!(CAP > 0);
+    if CAP.is_power_of_two() {
+        idx & (CAP - 1)
+    } else {
+        idx % CAP
+    }
+}

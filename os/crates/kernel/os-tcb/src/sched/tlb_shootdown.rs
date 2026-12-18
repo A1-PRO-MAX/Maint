@@ -7,7 +7,7 @@
 use os_abi::arch_port::{ArchPort, VSpaceId};
 use os_abi::error::KernelErrorCode;
 
-const PAGE_BYTES: u64 = 4096;
+const PAGE_BYTES: u64 = os_abi::constants::RING0_PAGE_BYTES as u64;
 /// Threshold (32 × 4 KiB = 128 KiB) above which per-page `INVPCID` loops escalate to full ASID flush.
 pub const TLB_FULL_FLUSH_PAGE_THRESHOLD: u64 = 32;
 

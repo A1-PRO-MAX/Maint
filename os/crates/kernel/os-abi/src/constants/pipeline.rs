@@ -1,0 +1,25 @@
+//! Plan 9 typed pipeline, dynamic command registry, Ring 2 user process manager,
+//! and Ring 1 circuit-breaker / heartbeat SSOT constants.
+
+/// Maximum chained stages in one Plan 9 typed pipeline (`Source |> Op1 |> ...`).
+pub const RING0_MAX_PIPE_STAGES: usize = 8;
+
+/// Maximum dynamic command contracts registered alongside static built-ins.
+pub const RING0_MAX_DYNAMIC_COMMANDS: usize = 64;
+
+/// Maximum concurrent Ring 2 user sessions and user jobs per session manager.
+pub const RING0_MAX_USER_SESSIONS: usize = 16;
+pub const RING0_MAX_USER_JOBS: usize = 32;
+
+/// Highest reserved Ring 1 system/driver domain ID (`1..=15`); Ring 2 user jobs must never mutate these.
+pub const RING0_SYSTEM_DOMAIN_CEILING: u32 = 15;
+
+/// Default Ring 1 SystemProcManager circuit breaker & heartbeat watchdog constants.
+pub const RING0_DEFAULT_HEARTBEAT_TIMEOUT_TICKS: u64 = 32;
+pub const RING0_DEFAULT_CB_FAILURE_THRESHOLD: u8 = 3;
+pub const RING0_DEFAULT_CB_COOLDOWN_BASE_TICKS: u64 = 8;
+pub const RING0_DEFAULT_CB_COOLDOWN_MAX_TICKS: u64 = 256;
+pub const RING0_DEFAULT_CB_BACKOFF_SHIFT_MAX: u8 = 5;
+pub const RING0_DEFAULT_CB_JITTER_PCT: u8 = 12;
+pub const RING0_DEFAULT_CB_HALF_OPEN_SUCCESSES: u8 = 1;
+pub const RING0_DEFAULT_CB_SUCCESS_RESET_TICKS: u64 = 64;
