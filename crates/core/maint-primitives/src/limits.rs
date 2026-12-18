@@ -75,7 +75,7 @@ pub const GOV_LEDGER_LOCK_TIMEOUT_MS: u32 = 1_500;
 /// Default LKG ring generation count for host-backed `GovernanceProfileStore`.
 pub const GOV_PROFILE_LKG_DEFAULT_GENERATIONS: usize = 8;
 
-/// Schema version of canonical [`SecurityGovernanceProfileV4`].
+/// Schema version of canonical `SecurityGovernanceProfileV4`.
 pub const GOV_PROFILE_SCHEMA_VERSION: u32 = 4;
 
 /// Schema version of canonical governance receipts and snapshots.

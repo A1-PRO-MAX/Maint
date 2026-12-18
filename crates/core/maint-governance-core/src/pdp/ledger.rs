@@ -1,5 +1,5 @@
 //! Fail-closed hash-chained decision receipts, bounded [`MemoryGovernanceLedger`],
-//! [`IdempotencyLedger`], and zero-allocation [`NumericLedgerPort`] for binary TCB fast paths.
+//! [`super::IdempotencyLedger`], and zero-allocation [`NumericLedgerPort`] for binary TCB fast paths.
 
 use alloc::borrow::ToOwned;
 use alloc::collections::VecDeque;
