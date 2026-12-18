@@ -6,8 +6,8 @@ use os_abi::constants::{
     PCI_SPEC_CFG_HEADER_TYPE, PCI_SPEC_CFG_IRQ_LINE, PCI_SPEC_CFG_REV_CLASS, PCI_SPEC_CFG_STATUS,
     PCI_SPEC_CFG_VENDOR_ID, PCI_SPEC_CLASS_MASS_STORAGE, PCI_SPEC_ECAP_BASE, PCI_SPEC_ECAP_ID_ACS,
     PCI_SPEC_ECAP_ID_PASID, PCI_SPEC_HEADER_TYPE_BRIDGE, PCI_SPEC_PROGIF_NVME,
-    PCI_SPEC_STATUS_CAP_LIST, PCI_SPEC_SUBCLASS_NVME, RING0_DEV_FLAG_ACS_ISOLATED,
-    RING0_DEV_FLAG_IOMMU_PROTECTED, RING0_DEV_FLAG_MSIX_CAPABLE, RING0_DEV_FLAG_PASID_CAPABLE,
+    PCI_SPEC_STATUS_CAP_LIST, PCI_SPEC_SUBCLASS_NVME, SVC_DEV_FLAG_ACS_ISOLATED,
+    SVC_DEV_FLAG_IOMMU_PROTECTED, SVC_DEV_FLAG_MSIX_CAPABLE, SVC_DEV_FLAG_PASID_CAPABLE,
 };
 use os_abi::device_abi::DeviceDescV2;
 use os_abi::error::KernelErrorCode;
@@ -115,10 +115,10 @@ fn ecam_window_bounds_and_readonly_scan_verify_cleanly() {
     assert_eq!(out[0].validate(), Ok(()));
     assert_eq!(out[0].device_uid, 100);
     assert_eq!(out[0].bus_addr_bdf, u32::from(encode_bdf(0, 4, 0)));
-    assert_ne!(out[0].flags & RING0_DEV_FLAG_MSIX_CAPABLE, 0);
-    assert_ne!(out[0].flags & RING0_DEV_FLAG_IOMMU_PROTECTED, 0);
-    assert_ne!(out[0].flags & RING0_DEV_FLAG_ACS_ISOLATED, 0);
-    assert_ne!(out[0].flags & RING0_DEV_FLAG_PASID_CAPABLE, 0);
+    assert_ne!(out[0].flags & SVC_DEV_FLAG_MSIX_CAPABLE, 0);
+    assert_ne!(out[0].flags & SVC_DEV_FLAG_IOMMU_PROTECTED, 0);
+    assert_ne!(out[0].flags & SVC_DEV_FLAG_ACS_ISOLATED, 0);
+    assert_ne!(out[0].flags & SVC_DEV_FLAG_PASID_CAPABLE, 0);
 }
 
 #[test]
@@ -184,8 +184,8 @@ fn bridge_pruned_ecam_scan_skips_unpopulated_buses_and_firmware_acpi_parses() {
     assert_eq!(n, Ok(2));
     assert_eq!(out[0].bus_addr_bdf, u32::from(encode_bdf(0, 1, 0)));
     assert_eq!(out[1].bus_addr_bdf, u32::from(encode_bdf(3, 0, 0)));
-    assert_ne!(out[1].flags & RING0_DEV_FLAG_ACS_ISOLATED, 0);
-    assert_ne!(out[1].flags & RING0_DEV_FLAG_PASID_CAPABLE, 0);
+    assert_ne!(out[1].flags & SVC_DEV_FLAG_ACS_ISOLATED, 0);
+    assert_ne!(out[1].flags & SVC_DEV_FLAG_PASID_CAPABLE, 0);
     // Pruned scan skips 254 unpopulated buses (<< 8,192 unpruned MMIO reads).
     assert!(reader.mmio_reads.load(Ordering::Relaxed) < 300);
 

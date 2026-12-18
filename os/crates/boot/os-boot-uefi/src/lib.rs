@@ -16,7 +16,10 @@ pub mod page_table_builder;
 pub mod slot_select;
 
 pub use chain_verify::{BootChainInput, BootChainVerifier, VerifiedBootArtifacts};
-pub use elf64::{Elf64ParsedImage, parse_and_validate_elf64, parse_and_validate_user_elf64};
+pub use elf64::{
+    Elf64ParsedImage, parse_and_validate_elf64, parse_and_validate_sysd_elf64,
+    parse_and_validate_user_elf64,
+};
 pub use page_table_builder::{
     HUGE_PAGE_2M_BYTES, PageFrameSink, PageTableAuditSummary, PageTableBuilder,
     audit_page_tables_strict, lookup_leaf_pte,
@@ -28,7 +31,7 @@ pub use slot_select::{BootSlotId, BootSlotMeta, SlotSelection, select_boot_slot}
 #[must_use]
 pub fn run_boot_loader_selftest() -> bool {
     use os_abi::boot_handoff::{UefiExitBootServicesMachine, UefiExitState};
-    use os_abi::constants::RING0_UEFI_SELFTEST_TAG;
+    use os_abi::constants::KERN_UEFI_SELFTEST_TAG;
     use os_abi::rescue_port::{RescueFrameV2, RescueOpcode};
     use os_arch_x86_64::crc32c_gpr;
 
@@ -79,7 +82,7 @@ pub fn run_boot_loader_selftest() -> bool {
         return false;
     }
     let Ok(frame) =
-        RescueFrameV2::from_payload(1, RescueOpcode::InspectHealth, RING0_UEFI_SELFTEST_TAG)
+        RescueFrameV2::from_payload(1, RescueOpcode::InspectHealth, KERN_UEFI_SELFTEST_TAG)
     else {
         return false;
     };

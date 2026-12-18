@@ -15,17 +15,17 @@ pub extern "sysv64" fn _start(portal_va: u64) -> ! {
 #[cfg(target_os = "none")]
 #[panic_handler]
 fn panic_halt(_info: &core::panic::PanicInfo<'_>) -> ! {
-    os_user_rt::sys_exit_console(os_abi::RING0_USER_EXIT_PORTAL_ERR)
+    os_user_rt::sys_exit_console(os_abi::KERN_USER_EXIT_PORTAL_ERR)
 }
 
 #[cfg(not(target_os = "none"))]
 fn main() {
-    use os_abi::console_shm::ConsoleLiveTelemetryV2;
-    use os_abi::constants::{RING0_CAP_RIGHT_ALL, RING0_OP_CONSOLE_STATUS, RING0_TIER_MAX};
+    use os_abi::catalog_view::CatalogProjectionView;
+    use os_abi::color_abi::ConsoleThemePreset;
+    use os_abi::constants::{KERN_CAP_RIGHT_ALL, SVC_TIER_MAX};
     use os_abi::display_abi::DirtyRectV2;
-    use os_abi::theme_abi::ConsoleThemePreset;
-    use os_console::FullscreenModernConsole;
-    use os_svc_compositor::CompositorEngine;
+    use os_abi::pipeline_abi::UserSessionScopeV2;
+    use os_console::InteractiveConsole;
 
     assert_ne!(
         os_user_rt::pack_dirty_rect_arg(DirtyRectV2 {
@@ -36,23 +36,26 @@ fn main() {
         }),
         0
     );
-    let mut console = FullscreenModernConsole::<124, 46, 5704>::new(
+    let scope = UserSessionScopeV2 {
+        principal_kind: 1,
+        max_tier: SVC_TIER_MAX,
+        session_id: 1,
+        max_rights_mask: KERN_CAP_RIGHT_ALL,
+        session_badge: 1,
+        ns_epoch: 1,
+        max_mem_pages: 1024,
+        max_concurrent_jobs: 8,
+        focus_window_id: 1,
+        ..UserSessionScopeV2::empty()
+    }
+    .seal();
+    let console = InteractiveConsole::<124, 46, 5704>::new(
         1024,
         768,
-        ConsoleThemePreset::CatppuccinMocha,
-        RING0_TIER_MAX,
-        RING0_CAP_RIGHT_ALL,
-        1,
+        ConsoleThemePreset::SlateDark,
+        scope,
+        CatalogProjectionView::new(),
     )
     .ok();
     assert!(console.is_some());
-    if let Some(c) = console.as_mut() {
-        let _ = c.render_live_query(
-            RING0_OP_CONSOLE_STATUS,
-            &os_console_bin::telemetry_to_snapshot(
-                ConsoleLiveTelemetryV2::default(),
-                &CompositorEngine::<8>::new(),
-            ),
-        );
-    }
 }

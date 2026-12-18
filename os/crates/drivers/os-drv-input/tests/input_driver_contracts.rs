@@ -2,11 +2,11 @@
 //! Contract tests for `os-drv-input`: PS/2 Set 1 + `0xE0` extended + VirtIO-Input decoding,
 //! focus-generation flush, and 6-stage `DriverDomainLoop` quiesce/quarantine lifecycle.
 
-use os_abi::constants::{RING0_INPUT_FLAG_PS2_LEGACY, RING0_KEY_ENTER, RING0_KEY_UP};
+use os_abi::constants::{KEY_ENTER, KEY_UP, UI_INPUT_FLAG_PS2_LEGACY};
 use os_abi::driver_loop::{DriverControlCmd, DriverDomainLoop, DriverLoopState, DriverTickBudget};
 use os_abi::input_abi::{InputQueueGrantV2, KeyActionV2};
 use os_drv_input::{
-    InputClassManager, InputLoopHost, ScancodeSet1Fsm, VirtioInputEventRaw,
+    InputClassManager, InputDriverHost, ScancodeSet1Fsm, VirtioInputEventRaw,
     default_input_match_rules,
 };
 
@@ -25,7 +25,7 @@ fn input_scancode_virtio_and_driver_loop_contracts_hold() -> Result<(), String> 
     assert_eq!(ev_a.focus_generation, 7);
     assert!(fsm.feed_byte(0xE0, 7, 3).is_none());
     let ev_up = fsm.feed_byte(0x48, 7, 4).ok_or("missing Up")?;
-    assert_eq!(ev_up.keycode, RING0_KEY_UP);
+    assert_eq!(ev_up.keycode, KEY_UP);
     assert_eq!(ev_up.action, KeyActionV2::Press as u8);
 
     // VirtIO-Input EV_KEY Enter maps to identical KeyEventV2.
@@ -33,14 +33,14 @@ fn input_scancode_virtio_and_driver_loop_contracts_hold() -> Result<(), String> 
         .feed_virtio_event(
             VirtioInputEventRaw {
                 ev_type: 1,
-                code: RING0_KEY_ENTER,
+                code: KEY_ENTER,
                 value: 1,
             },
             9,
             5,
         )
         .ok_or("missing virtio enter")?;
-    assert_eq!(vev.keycode, RING0_KEY_ENTER);
+    assert_eq!(vev.keycode, KEY_ENTER);
     assert_eq!(vev.utf8_scalar, u32::from(b'\n'));
     assert_eq!(vev.focus_generation, 9);
 
@@ -48,7 +48,7 @@ fn input_scancode_virtio_and_driver_loop_contracts_hold() -> Result<(), String> 
     let grant = InputQueueGrantV2 {
         magic: 0,
         abi_version: 0,
-        flags: RING0_INPUT_FLAG_PS2_LEGACY,
+        flags: UI_INPUT_FLAG_PS2_LEGACY,
         owner_domain_id: 1201,
         queue_cap_slot: 5,
         queue_cap_gen: 1,
@@ -62,7 +62,7 @@ fn input_scancode_virtio_and_driver_loop_contracts_hold() -> Result<(), String> 
         crc32c: 0,
     }
     .seal();
-    let mut host: InputLoopHost<64> = InputLoopHost::new();
+    let mut host: InputDriverHost<64> = InputDriverHost::new();
     host.attach_queue_grant(grant)
         .map_err(|e| format!("{e:?}"))?;
     let mut dloop = DriverDomainLoop::new(1201, 1, DriverTickBudget::default());

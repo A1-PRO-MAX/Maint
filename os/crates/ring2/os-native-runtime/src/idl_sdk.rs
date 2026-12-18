@@ -1,6 +1,6 @@
 //! Native OS IDL & capability-minimal declarative `AppManifestV2` (zero ambient FS/network).
 
-use os_abi::constants::{RING0_CAP_RIGHT_READ, RING0_CAP_RIGHT_WRITE, RING0_TIER_T1_REVERSIBLE};
+use os_abi::constants::{KERN_CAP_RIGHT_READ, KERN_CAP_RIGHT_WRITE, SVC_TIER_T1_REVERSIBLE};
 use os_abi::error::KernelErrorCode;
 
 /// Single explicit capability requested by an installed native application.
@@ -67,23 +67,23 @@ pub fn photo_album_reference_manifest() -> AppManifestV2 {
         allow_subprocesses: false,
         capabilities: vec![
             AppCapabilityDecl {
-                domain_id: os_abi::constants::RING0_DOMAIN_STORAGE,
+                domain_id: os_abi::constants::DOMAIN_STORAGE,
                 uri_prefix: "kern.storage://photos/library".to_owned(),
-                rights_mask: RING0_CAP_RIGHT_READ | RING0_CAP_RIGHT_WRITE,
-                max_tier: RING0_TIER_T1_REVERSIBLE,
+                rights_mask: KERN_CAP_RIGHT_READ | KERN_CAP_RIGHT_WRITE,
+                max_tier: SVC_TIER_T1_REVERSIBLE,
             },
             AppCapabilityDecl {
-                domain_id: os_abi::constants::RING0_DOMAIN_STORAGE,
+                domain_id: os_abi::constants::DOMAIN_STORAGE,
                 uri_prefix: "kern.storage://photos/thumbnails".to_owned(),
-                rights_mask: RING0_CAP_RIGHT_READ | RING0_CAP_RIGHT_WRITE,
-                max_tier: RING0_TIER_T1_REVERSIBLE,
+                rights_mask: KERN_CAP_RIGHT_READ | KERN_CAP_RIGHT_WRITE,
+                max_tier: SVC_TIER_T1_REVERSIBLE,
             },
         ],
         declared_native_ops: vec![
-            os_abi::constants::RING0_OP_STORAGE_LIST,
-            os_abi::constants::RING0_OP_STORAGE_OPEN,
-            os_abi::constants::RING0_OP_STORAGE_READ,
-            os_abi::constants::RING0_OP_STORAGE_WRITE_NEW_VERSION,
+            os_abi::constants::OP_STORAGE_LIST,
+            os_abi::constants::OP_STORAGE_OPEN,
+            os_abi::constants::OP_STORAGE_READ,
+            os_abi::constants::OP_STORAGE_WRITE_NEW_VERSION,
         ],
     }
 }

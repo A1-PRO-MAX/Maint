@@ -6,13 +6,12 @@ use os_abi::boot_info::KernelBootInfoV2;
 use os_abi::bus_frame::OperationManifestV2;
 use os_abi::codec::crc32c_abi;
 use os_abi::constants::{
-    RING0_ABI_VERSION, RING0_ARCH_X86_64, RING0_BOOT_FLAG_STRICT_ABI, RING0_BOOT_FLAG_ZERO_PTY,
-    RING0_BOOT_MAGIC, RING0_CAP_FLAG_LIVE, RING0_CAP_RIGHT_CONFIGURE, RING0_CAP_RIGHT_INVOKE,
-    RING0_CAP_RIGHT_MAP, RING0_CAP_RIGHT_READ, RING0_CAP_RIGHT_WRITE, RING0_DOMAIN_STORAGE,
-    RING0_FAST_IPC_MAGIC, RING0_MANIFEST_READ_ONLY, RING0_OBJ_DEVICE, RING0_OBJ_IOMMU_DOMAIN,
-    RING0_OBJ_IRQ_HANDLER, RING0_OBJ_NOTIFICATION, RING0_OBJ_SHM_RING, RING0_OP_STORAGE_READ,
-    RING0_PAGE_SHIFT_4K, RING0_PRINCIPAL_AI_AGENT, RING0_PRINCIPAL_HUMAN_CLI, RING0_TIER_MAX,
-    RING0_TIER_T0_READ_ONLY,
+    ABI_BOOT_MAGIC, ABI_FAST_IPC_MAGIC, ABI_PAGE_SHIFT_4K, ABI_VERSION, DOMAIN_STORAGE,
+    KERN_ARCH_X86_64, KERN_BOOT_FLAG_STRICT_ABI, KERN_BOOT_FLAG_ZERO_PTY, KERN_CAP_FLAG_LIVE,
+    KERN_CAP_RIGHT_CONFIGURE, KERN_CAP_RIGHT_INVOKE, KERN_CAP_RIGHT_MAP, KERN_CAP_RIGHT_READ,
+    KERN_CAP_RIGHT_WRITE, KERN_OBJ_DEVICE, KERN_OBJ_IOMMU_DOMAIN, KERN_OBJ_IRQ_HANDLER,
+    KERN_OBJ_NOTIFICATION, KERN_OBJ_SHM_RING, OP_STORAGE_READ, SVC_MANIFEST_READ_ONLY,
+    SVC_PRINCIPAL_AI_AGENT, SVC_PRINCIPAL_HUMAN_CLI, SVC_TIER_MAX, SVC_TIER_T0_READ_ONLY,
 };
 use os_abi::driver_grant::DriverGrantBundleV2;
 use os_abi::error::KernelErrorCode;
@@ -207,13 +206,13 @@ fn closed_8_primitive_syscall_dispatch_end_to_end() {
         reserved: 0,
     };
     desc.ceiling_count = 2;
-    for (idx, kind) in [RING0_PRINCIPAL_AI_AGENT, RING0_PRINCIPAL_HUMAN_CLI]
+    for (idx, kind) in [SVC_PRINCIPAL_AI_AGENT, SVC_PRINCIPAL_HUMAN_CLI]
         .into_iter()
         .enumerate()
     {
         desc.ceilings[idx] = PrincipalCeilingV2 {
             kind,
-            max_tier: RING0_TIER_MAX,
+            max_tier: SVC_TIER_MAX,
             require_elicitation_for_t2: 1,
             allow_subprocesses: 0,
             max_targets: 100,
@@ -224,10 +223,10 @@ fn closed_8_primitive_syscall_dispatch_end_to_end() {
         };
     }
     let mut boot = KernelBootInfoV2 {
-        magic: RING0_BOOT_MAGIC,
-        abi_version: RING0_ABI_VERSION,
-        arch_id: RING0_ARCH_X86_64,
-        page_shift: RING0_PAGE_SHIFT_4K,
+        magic: ABI_BOOT_MAGIC,
+        abi_version: ABI_VERSION,
+        arch_id: KERN_ARCH_X86_64,
+        page_shift: ABI_PAGE_SHIFT_4K,
         hw_caps_flags: 0,
         reserved0: 0,
         mem_map_entries: 1,
@@ -237,7 +236,7 @@ fn closed_8_primitive_syscall_dispatch_end_to_end() {
         hhdm_offset: 0xFFFF_8000_0000_0000,
         acpi_or_dtb_phys: 0x4000,
         boot_epoch_secs: 555,
-        boot_flags: RING0_BOOT_FLAG_ZERO_PTY | RING0_BOOT_FLAG_STRICT_ABI,
+        boot_flags: KERN_BOOT_FLAG_ZERO_PTY | KERN_BOOT_FLAG_STRICT_ABI,
         firmware_attest_phys: 0x5000,
         hw_topology_phys: 0x6000,
         root_cnode_slot_count: 16,
@@ -263,11 +262,11 @@ fn closed_8_primitive_syscall_dispatch_end_to_end() {
     static MANIFESTS: std::sync::OnceLock<[OperationManifestV2; 1]> = std::sync::OnceLock::new();
     let manifests = MANIFESTS.get_or_init(|| {
         let mut m = OperationManifestV2 {
-            tool_id: RING0_OP_STORAGE_READ,
-            domain_id: RING0_DOMAIN_STORAGE,
-            required_tier: RING0_TIER_T0_READ_ONLY,
+            tool_id: OP_STORAGE_READ,
+            domain_id: DOMAIN_STORAGE,
+            required_tier: SVC_TIER_T0_READ_ONLY,
             reserved0: 0,
-            manifest_flags: RING0_MANIFEST_READ_ONLY,
+            manifest_flags: SVC_MANIFEST_READ_ONLY,
             max_args_bytes: 512,
             max_cap_slots: 2,
             reserved1: [0; 3],
@@ -303,10 +302,10 @@ fn closed_8_primitive_syscall_dispatch_end_to_end() {
     let Ok(cap) = state.install_root_cap(CapEntry {
         cap_id: NO_CAP,
         generation: 0,
-        kind: RING0_OBJ_DEVICE,
+        kind: KERN_OBJ_DEVICE,
         owner_domain_id: 1,
-        rights: RING0_CAP_RIGHT_READ,
-        flags: RING0_CAP_FLAG_LIVE,
+        rights: KERN_CAP_RIGHT_READ,
+        flags: KERN_CAP_FLAG_LIVE,
         badge: 55,
         object_ref: 0xBEEF,
         parent_cap_id: NO_CAP,
@@ -317,15 +316,15 @@ fn closed_8_primitive_syscall_dispatch_end_to_end() {
         std::process::exit(101);
     };
     let call = FastIpcCapCallV2 {
-        magic: RING0_FAST_IPC_MAGIC,
-        abi_version: RING0_ABI_VERSION,
+        magic: ABI_FAST_IPC_MAGIC,
+        abi_version: ABI_VERSION,
         flags: 0,
         cap_slot: cap.cap_id,
         cap_generation: cap.generation,
-        required_rights: RING0_CAP_RIGHT_READ,
-        domain_id: RING0_DOMAIN_STORAGE,
-        object_kind: RING0_OBJ_DEVICE,
-        operation_id: RING0_OP_STORAGE_READ,
+        required_rights: KERN_CAP_RIGHT_READ,
+        domain_id: DOMAIN_STORAGE,
+        object_kind: KERN_OBJ_DEVICE,
+        operation_id: OP_STORAGE_READ,
         budget_charge_bytes: 0,
         request_id: 1,
         words: [0; 3],
@@ -367,7 +366,7 @@ fn closed_8_primitive_syscall_dispatch_end_to_end() {
                 kind,
                 owner_domain_id: owner,
                 rights,
-                flags: RING0_CAP_FLAG_LIVE,
+                flags: KERN_CAP_FLAG_LIVE,
                 badge: 100 + u64::from(kind),
                 object_ref: u64::from(kind) << 12,
                 parent_cap_id: NO_CAP,
@@ -378,28 +377,28 @@ fn closed_8_primitive_syscall_dispatch_end_to_end() {
             .unwrap_or_else(|_| std::process::exit(101))
     };
     let bar_c = mint_cap(
-        RING0_OBJ_DEVICE,
-        RING0_CAP_RIGHT_READ | RING0_CAP_RIGHT_WRITE,
+        KERN_OBJ_DEVICE,
+        KERN_CAP_RIGHT_READ | KERN_CAP_RIGHT_WRITE,
         77,
     );
     let irq_c = mint_cap(
-        RING0_OBJ_IRQ_HANDLER,
-        RING0_CAP_RIGHT_INVOKE | RING0_CAP_RIGHT_CONFIGURE,
+        KERN_OBJ_IRQ_HANDLER,
+        KERN_CAP_RIGHT_INVOKE | KERN_CAP_RIGHT_CONFIGURE,
         77,
     );
     let iommu_c = mint_cap(
-        RING0_OBJ_IOMMU_DOMAIN,
-        RING0_CAP_RIGHT_MAP | RING0_CAP_RIGHT_CONFIGURE,
+        KERN_OBJ_IOMMU_DOMAIN,
+        KERN_CAP_RIGHT_MAP | KERN_CAP_RIGHT_CONFIGURE,
         77,
     );
     let shm_c = mint_cap(
-        RING0_OBJ_SHM_RING,
-        RING0_CAP_RIGHT_READ | RING0_CAP_RIGHT_WRITE,
+        KERN_OBJ_SHM_RING,
+        KERN_CAP_RIGHT_READ | KERN_CAP_RIGHT_WRITE,
         77,
     );
     let notif_c = mint_cap(
-        RING0_OBJ_NOTIFICATION,
-        RING0_CAP_RIGHT_READ | RING0_CAP_RIGHT_WRITE,
+        KERN_OBJ_NOTIFICATION,
+        KERN_CAP_RIGHT_READ | KERN_CAP_RIGHT_WRITE,
         77,
     );
 
@@ -515,8 +514,7 @@ fn closed_8_primitive_syscall_dispatch_end_to_end() {
 fn unified_16op_kernel_runtime_end_to_end() {
     use os_abi::audit::MacAuditEntry;
     use os_abi::constants::{
-        RING0_CAP_RIGHT_READ, RING0_PAGE_PERM_READ, RING0_PAGE_PERM_WRITE,
-        RING0_SERVICE_CHANNEL_MAGIC,
+        ABI_SERVICE_CHANNEL_MAGIC, KERN_CAP_RIGHT_READ, KERN_PAGE_PERM_READ, KERN_PAGE_PERM_WRITE,
     };
     use os_abi::service_channel::{ServiceChannelDescV2, ServiceStateV2};
     use os_abi::thread_abi::{SchedBandV2, TaskPlacementClass, ThreadSpawnDescV2};
@@ -545,8 +543,8 @@ fn unified_16op_kernel_runtime_end_to_end() {
     };
     desc.ceiling_count = 1;
     desc.ceilings[0] = PrincipalCeilingV2 {
-        kind: RING0_PRINCIPAL_AI_AGENT,
-        max_tier: RING0_TIER_MAX,
+        kind: SVC_PRINCIPAL_AI_AGENT,
+        max_tier: SVC_TIER_MAX,
         require_elicitation_for_t2: 1,
         allow_subprocesses: 0,
         max_targets: 100,
@@ -560,10 +558,10 @@ fn unified_16op_kernel_runtime_end_to_end() {
     desc.seal();
 
     let mut boot = KernelBootInfoV2 {
-        magic: RING0_BOOT_MAGIC,
-        abi_version: RING0_ABI_VERSION,
-        arch_id: RING0_ARCH_X86_64,
-        page_shift: RING0_PAGE_SHIFT_4K,
+        magic: ABI_BOOT_MAGIC,
+        abi_version: ABI_VERSION,
+        arch_id: KERN_ARCH_X86_64,
+        page_shift: ABI_PAGE_SHIFT_4K,
         hw_caps_flags: 0,
         reserved0: 0,
         mem_map_entries: 1,
@@ -573,7 +571,7 @@ fn unified_16op_kernel_runtime_end_to_end() {
         hhdm_offset: 0xFFFF_8000_0000_0000,
         acpi_or_dtb_phys: 0x4000,
         boot_epoch_secs: 555,
-        boot_flags: RING0_BOOT_FLAG_ZERO_PTY | RING0_BOOT_FLAG_STRICT_ABI,
+        boot_flags: KERN_BOOT_FLAG_ZERO_PTY | KERN_BOOT_FLAG_STRICT_ABI,
         firmware_attest_phys: 0x5000,
         hw_topology_phys: 0x6000,
         root_cnode_slot_count: 16,
@@ -614,10 +612,10 @@ fn unified_16op_kernel_runtime_end_to_end() {
     let Ok(root_cap) = state.install_root_cap(CapEntry {
         cap_id: NO_CAP,
         generation: 0,
-        kind: RING0_OBJ_DEVICE,
+        kind: KERN_OBJ_DEVICE,
         owner_domain_id: 1,
-        rights: RING0_CAP_RIGHT_READ | RING0_CAP_RIGHT_INVOKE,
-        flags: RING0_CAP_FLAG_LIVE,
+        rights: KERN_CAP_RIGHT_READ | KERN_CAP_RIGHT_INVOKE,
+        flags: KERN_CAP_FLAG_LIVE,
         badge: 42,
         object_ref: 0xCAFE,
         parent_cap_id: NO_CAP,
@@ -641,9 +639,9 @@ fn unified_16op_kernel_runtime_end_to_end() {
         os_tcb::objects::FirmwareInventoryTable::new();
     let fw_node = os_abi::firmware_abi::FirmwareNodeDescV2 {
         node_uid: 901,
-        node_kind: os_abi::constants::RING0_FW_NODE_TPM2_TIS,
+        node_kind: os_abi::constants::SVC_FW_NODE_TPM2_TIS,
         acpi_sig: *os_abi::constants::ACPI_SIG_TPM2,
-        compat_hash: os_abi::constants::RING0_COMPAT_TPM2_TIS,
+        compat_hash: os_abi::constants::SVC_COMPAT_TPM2_TIS,
         reg_base_phys: 0xFED4_0000,
         reg_len: 0x5000,
         ..os_abi::firmware_abi::FirmwareNodeDescV2::empty()
@@ -657,7 +655,7 @@ fn unified_16op_kernel_runtime_end_to_end() {
     );
     let sample_dev = os_abi::device_abi::DeviceDescV2 {
         device_uid: 77,
-        bus_kind: os_abi::constants::RING0_BUS_KIND_PCIE_ECAM,
+        bus_kind: os_abi::constants::BUS_KIND_PCIE_ECAM,
         bus_addr_bdf: 0x0010,
         ..os_abi::device_abi::DeviceDescV2::empty()
     }
@@ -697,7 +695,7 @@ fn unified_16op_kernel_runtime_end_to_end() {
             KernelSyscallArgs::CapAttenuate {
                 parent_cap_id: root_cap.cap_id,
                 parent_generation: root_cap.generation,
-                requested_rights: RING0_CAP_RIGHT_READ,
+                requested_rights: KERN_CAP_RIGHT_READ,
                 badge: 42,
             }
         ),
@@ -737,8 +735,8 @@ fn unified_16op_kernel_runtime_end_to_end() {
 
     // Op 13: ServiceBindChannel
     let chan = ServiceChannelDescV2 {
-        magic: RING0_SERVICE_CHANNEL_MAGIC,
-        abi_version: RING0_ABI_VERSION,
+        magic: ABI_SERVICE_CHANNEL_MAGIC,
+        abi_version: ABI_VERSION,
         flags: 0,
         service_id: 7,
         domain_id: 1,
@@ -774,7 +772,7 @@ fn unified_16op_kernel_runtime_end_to_end() {
             base_vaddr: 0x10_0000,
             pages: 4,
             class: MemoryClass::Private,
-            perms: PagePerms(RING0_PAGE_PERM_READ | RING0_PAGE_PERM_WRITE),
+            perms: PagePerms(KERN_PAGE_PERM_READ | KERN_PAGE_PERM_WRITE),
         }),
     ) else {
         std::process::exit(101);
@@ -864,7 +862,7 @@ fn unified_16op_kernel_runtime_end_to_end() {
     .seal();
     let denied_verdict = os_abi::driver_ports::DeviceAdmissionVerdictV2 {
         admitted: 0,
-        deny_reason: os_abi::constants::RING0_DENY_REASON_NO_POLICY_RULE,
+        deny_reason: os_abi::constants::SVC_DENY_REASON_NO_POLICY_RULE,
         policy_epoch: 1,
         device_uid: 901,
         audit_seq: 2,
@@ -916,7 +914,7 @@ fn unified_16op_kernel_runtime_end_to_end() {
 
     // Op 17: ProcLifecycleOp (Spawn -> TeardownCascade revokes passthrough too -> Reap)
     let spawn_req = os_abi::procmgr_abi::ProcSpawnRequestV2 {
-        unit_kind: os_abi::constants::RING0_UNIT_KIND_DRIVER,
+        unit_kind: os_abi::constants::SVC_UNIT_KIND_DRIVER,
         unit_id: 77,
         domain_id: 1,
         service_id: 500,

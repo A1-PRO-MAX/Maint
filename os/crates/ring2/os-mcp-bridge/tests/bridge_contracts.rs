@@ -13,7 +13,7 @@ use common::InMemoryApprovalChannel;
 use os_abi::Ring0ClientPort;
 use os_abi::bus_reply::BusReplyHeaderV2;
 use os_abi::codec::crc32c_abi;
-use os_abi::constants::{RING0_ABI_VERSION, RING0_BUS_REPLY_MAGIC, RING0_PRINCIPAL_AI_AGENT};
+use os_abi::constants::{ABI_BUS_REPLY_MAGIC, ABI_VERSION, SVC_PRINCIPAL_AI_AGENT};
 use os_abi::error::KernelErrorCode;
 use os_mcp_bridge::{
     AgentTransport, ApprovalTemplate, DomainProvider, HostSupervisorChannel, KernelMcpBridge,
@@ -96,8 +96,8 @@ impl Ring0ClientPort for MockKernelPort {
         let request_id = os_abi::codec::read_u64_le(request, 24);
         let payload = [0xAAu8, 0xBB, 0xCC, 0xDD];
         let header = BusReplyHeaderV2 {
-            magic: RING0_BUS_REPLY_MAGIC,
-            abi_version: RING0_ABI_VERSION,
+            magic: ABI_BUS_REPLY_MAGIC,
+            abi_version: ABI_VERSION,
             status_code: self.next_status,
             flags: 0,
             schema_id: 0,
@@ -629,24 +629,15 @@ fn approval_channel_isolation_and_real_push_forwarding() {
     hdr_buf.copy_from_slice(&first[..64]);
     let hdr = os_abi::bus_frame::BusFrameHeaderV2::from_le_bytes(&hdr_buf);
     assert!(hdr.validate_header().is_ok());
-    assert_ne!(
-        hdr.flags & os_abi::constants::RING0_BUS_FLAG_APPROVAL_CHANNEL,
-        0
-    );
-    assert_eq!(
-        hdr.opcode,
-        os_abi::constants::RING0_BUS_OP_ELICITATION_RESPOND
-    );
+    assert_ne!(hdr.flags & os_abi::constants::BUS_FLAG_APPROVAL_CHANNEL, 0);
+    assert_eq!(hdr.opcode, os_abi::constants::BUS_OP_ELICITATION_RESPOND);
     assert_eq!(hdr.session_badge, 777);
     assert_eq!(first.len(), 64 + 184);
     let parsed_elicit = os_abi::bus_payload::ElicitationRespondPayloadV2::parse(&first[64..]);
     assert!(parsed_elicit.is_ok());
     if let Ok(p) = parsed_elicit {
         assert_eq!(p.approval_id, 9);
-        assert_eq!(
-            p.decision,
-            os_abi::constants::RING0_APPROVAL_DECISION_APPROVE
-        );
+        assert_eq!(p.decision, os_abi::constants::SVC_APPROVAL_DECISION_APPROVE);
         assert_eq!(p.bound_profile_sha256, [4; 32]);
     }
     // Cancel decision MUST fail closed on elicitation respond instead of sending invalid byte 3.
@@ -697,5 +688,5 @@ fn agent_transport_pump_roundtrip() {
     // Helper trait method direct exercise.
     expect_ok(transport.send_text("{}"), "send_text");
     assert!(expect_ok(transport.recv_text(), "recv_text").is_none());
-    let _ = (RING0_ABI_VERSION, RING0_PRINCIPAL_AI_AGENT);
+    let _ = (ABI_VERSION, SVC_PRINCIPAL_AI_AGENT);
 }

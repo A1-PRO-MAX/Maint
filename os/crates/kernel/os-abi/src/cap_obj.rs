@@ -2,120 +2,116 @@
 
 use crate::codec::{crc32c_abi, read_u16_le, read_u32_le, read_u64_le, write_bytes};
 use crate::constants::{
-    RING0_ABI_VERSION, RING0_CAP_FLAG_ALL, RING0_CAP_FLAG_LIVE, RING0_CAP_RIGHT_ALL,
-    RING0_CAP_RIGHT_CONFIGURE, RING0_CAP_RIGHT_COPY, RING0_CAP_RIGHT_DELETE, RING0_CAP_RIGHT_GRANT,
-    RING0_CAP_RIGHT_GRANT_REPLY, RING0_CAP_RIGHT_INVOKE, RING0_CAP_RIGHT_MAP, RING0_CAP_RIGHT_READ,
-    RING0_CAP_RIGHT_REVOKE, RING0_CAP_RIGHT_SET_BADGE, RING0_CAP_RIGHT_WRITE, RING0_CAP_SLOT_MAGIC,
-    RING0_OBJ_APPROVAL_EP, RING0_OBJ_ASID_POOL, RING0_OBJ_AUDIT_RING, RING0_OBJ_BUDGET_CONTEXT,
-    RING0_OBJ_CNODE, RING0_OBJ_DEVICE, RING0_OBJ_DISPLAY_SURFACE, RING0_OBJ_ENDPOINT,
-    RING0_OBJ_FRAME, RING0_OBJ_GOV_ADMIN, RING0_OBJ_INPUT_QUEUE, RING0_OBJ_IO_PAGE_TABLE,
-    RING0_OBJ_IOMMU_DOMAIN, RING0_OBJ_IRQ_CONTROL, RING0_OBJ_IRQ_HANDLER, RING0_OBJ_KIND_MAX,
-    RING0_OBJ_NAMESPACE, RING0_OBJ_NOTIFICATION, RING0_OBJ_PAGE_TABLE, RING0_OBJ_PLUMBER,
-    RING0_OBJ_REPLY, RING0_OBJ_SHM_RING, RING0_OBJ_TCB, RING0_OBJ_UNTYPED, RING0_OBJ_VSPACE,
+    ABI_CAP_SLOT_MAGIC, ABI_VERSION, KERN_CAP_FLAG_ALL, KERN_CAP_FLAG_LIVE, KERN_CAP_RIGHT_ALL,
+    KERN_CAP_RIGHT_CONFIGURE, KERN_CAP_RIGHT_COPY, KERN_CAP_RIGHT_DELETE, KERN_CAP_RIGHT_GRANT,
+    KERN_CAP_RIGHT_GRANT_REPLY, KERN_CAP_RIGHT_INVOKE, KERN_CAP_RIGHT_MAP, KERN_CAP_RIGHT_READ,
+    KERN_CAP_RIGHT_REVOKE, KERN_CAP_RIGHT_SET_BADGE, KERN_CAP_RIGHT_WRITE, KERN_OBJ_APPROVAL_EP,
+    KERN_OBJ_ASID_POOL, KERN_OBJ_AUDIT_RING, KERN_OBJ_BUDGET_CONTEXT, KERN_OBJ_CNODE,
+    KERN_OBJ_DEVICE, KERN_OBJ_DISPLAY_SURFACE, KERN_OBJ_ENDPOINT, KERN_OBJ_FRAME,
+    KERN_OBJ_GOV_ADMIN, KERN_OBJ_INPUT_QUEUE, KERN_OBJ_IO_PAGE_TABLE, KERN_OBJ_IOMMU_DOMAIN,
+    KERN_OBJ_IRQ_CONTROL, KERN_OBJ_IRQ_HANDLER, KERN_OBJ_KIND_MAX, KERN_OBJ_NAMESPACE,
+    KERN_OBJ_NOTIFICATION, KERN_OBJ_PAGE_TABLE, KERN_OBJ_PLUMBER, KERN_OBJ_REPLY,
+    KERN_OBJ_SHM_RING, KERN_OBJ_TCB, KERN_OBJ_UNTYPED, KERN_OBJ_VSPACE,
 };
 use crate::error::KernelErrorCode;
 
-const fn build_cap_rights_lut() -> [u32; (RING0_OBJ_KIND_MAX as usize) + 1] {
-    let mut lut = [0u32; (RING0_OBJ_KIND_MAX as usize) + 1];
-    let common_obj = RING0_CAP_RIGHT_READ
-        | RING0_CAP_RIGHT_WRITE
-        | RING0_CAP_RIGHT_CONFIGURE
-        | RING0_CAP_RIGHT_MAP
-        | RING0_CAP_RIGHT_INVOKE
-        | RING0_CAP_RIGHT_REVOKE
-        | RING0_CAP_RIGHT_DELETE
-        | RING0_CAP_RIGHT_COPY;
-    lut[RING0_OBJ_UNTYPED as usize] = RING0_CAP_RIGHT_INVOKE
-        | RING0_CAP_RIGHT_REVOKE
-        | RING0_CAP_RIGHT_DELETE
-        | RING0_CAP_RIGHT_COPY;
-    lut[RING0_OBJ_CNODE as usize] = RING0_CAP_RIGHT_READ
-        | RING0_CAP_RIGHT_WRITE
-        | RING0_CAP_RIGHT_INVOKE
-        | RING0_CAP_RIGHT_REVOKE
-        | RING0_CAP_RIGHT_DELETE
-        | RING0_CAP_RIGHT_COPY;
-    lut[RING0_OBJ_ENDPOINT as usize] = RING0_CAP_RIGHT_READ
-        | RING0_CAP_RIGHT_WRITE
-        | RING0_CAP_RIGHT_GRANT
-        | RING0_CAP_RIGHT_GRANT_REPLY
-        | RING0_CAP_RIGHT_REVOKE
-        | RING0_CAP_RIGHT_DELETE
-        | RING0_CAP_RIGHT_COPY
-        | RING0_CAP_RIGHT_SET_BADGE;
-    lut[RING0_OBJ_NOTIFICATION as usize] = RING0_CAP_RIGHT_READ
-        | RING0_CAP_RIGHT_WRITE
-        | RING0_CAP_RIGHT_REVOKE
-        | RING0_CAP_RIGHT_DELETE
-        | RING0_CAP_RIGHT_COPY;
-    lut[RING0_OBJ_REPLY as usize] = RING0_CAP_RIGHT_WRITE | RING0_CAP_RIGHT_DELETE;
-    lut[RING0_OBJ_TCB as usize] = common_obj;
-    lut[RING0_OBJ_BUDGET_CONTEXT as usize] = common_obj;
-    lut[RING0_OBJ_NAMESPACE as usize] = common_obj;
-    lut[RING0_OBJ_VSPACE as usize] = common_obj;
-    lut[RING0_OBJ_PAGE_TABLE as usize] = common_obj;
-    lut[RING0_OBJ_IOMMU_DOMAIN as usize] = common_obj;
-    lut[RING0_OBJ_IO_PAGE_TABLE as usize] = common_obj;
-    lut[RING0_OBJ_DEVICE as usize] = common_obj;
-    lut[RING0_OBJ_FRAME as usize] = RING0_CAP_RIGHT_READ
-        | RING0_CAP_RIGHT_WRITE
-        | RING0_CAP_RIGHT_MAP
-        | RING0_CAP_RIGHT_GRANT
-        | RING0_CAP_RIGHT_REVOKE
-        | RING0_CAP_RIGHT_DELETE
-        | RING0_CAP_RIGHT_COPY;
-    lut[RING0_OBJ_ASID_POOL as usize] = RING0_CAP_RIGHT_CONFIGURE
-        | RING0_CAP_RIGHT_INVOKE
-        | RING0_CAP_RIGHT_REVOKE
-        | RING0_CAP_RIGHT_DELETE
-        | RING0_CAP_RIGHT_COPY;
-    lut[RING0_OBJ_GOV_ADMIN as usize] =
-        RING0_CAP_RIGHT_CONFIGURE | RING0_CAP_RIGHT_INVOKE | RING0_CAP_RIGHT_COPY;
-    lut[RING0_OBJ_APPROVAL_EP as usize] = RING0_CAP_RIGHT_READ
-        | RING0_CAP_RIGHT_WRITE
-        | RING0_CAP_RIGHT_INVOKE
-        | RING0_CAP_RIGHT_COPY;
-    let irq_rights = RING0_CAP_RIGHT_CONFIGURE
-        | RING0_CAP_RIGHT_INVOKE
-        | RING0_CAP_RIGHT_WRITE
-        | RING0_CAP_RIGHT_READ
-        | RING0_CAP_RIGHT_DELETE;
-    lut[RING0_OBJ_IRQ_CONTROL as usize] = irq_rights;
-    lut[RING0_OBJ_IRQ_HANDLER as usize] = irq_rights;
-    lut[RING0_OBJ_PLUMBER as usize] = RING0_CAP_RIGHT_READ
-        | RING0_CAP_RIGHT_WRITE
-        | RING0_CAP_RIGHT_INVOKE
-        | RING0_CAP_RIGHT_CONFIGURE
-        | RING0_CAP_RIGHT_DELETE;
-    let ring_rights = RING0_CAP_RIGHT_READ
-        | RING0_CAP_RIGHT_WRITE
-        | RING0_CAP_RIGHT_MAP
-        | RING0_CAP_RIGHT_INVOKE
-        | RING0_CAP_RIGHT_DELETE;
-    lut[RING0_OBJ_AUDIT_RING as usize] = ring_rights;
-    lut[RING0_OBJ_SHM_RING as usize] = ring_rights;
-    lut[RING0_OBJ_DISPLAY_SURFACE as usize] = RING0_CAP_RIGHT_READ
-        | RING0_CAP_RIGHT_WRITE
-        | RING0_CAP_RIGHT_MAP
-        | RING0_CAP_RIGHT_CONFIGURE
-        | RING0_CAP_RIGHT_INVOKE
-        | RING0_CAP_RIGHT_REVOKE
-        | RING0_CAP_RIGHT_DELETE;
-    lut[RING0_OBJ_INPUT_QUEUE as usize] = RING0_CAP_RIGHT_READ
-        | RING0_CAP_RIGHT_CONFIGURE
-        | RING0_CAP_RIGHT_INVOKE
-        | RING0_CAP_RIGHT_REVOKE
-        | RING0_CAP_RIGHT_DELETE;
+const fn build_cap_rights_lut() -> [u32; (KERN_OBJ_KIND_MAX as usize) + 1] {
+    let mut lut = [0u32; (KERN_OBJ_KIND_MAX as usize) + 1];
+    let common_obj = KERN_CAP_RIGHT_READ
+        | KERN_CAP_RIGHT_WRITE
+        | KERN_CAP_RIGHT_CONFIGURE
+        | KERN_CAP_RIGHT_MAP
+        | KERN_CAP_RIGHT_INVOKE
+        | KERN_CAP_RIGHT_REVOKE
+        | KERN_CAP_RIGHT_DELETE
+        | KERN_CAP_RIGHT_COPY;
+    lut[KERN_OBJ_UNTYPED as usize] =
+        KERN_CAP_RIGHT_INVOKE | KERN_CAP_RIGHT_REVOKE | KERN_CAP_RIGHT_DELETE | KERN_CAP_RIGHT_COPY;
+    lut[KERN_OBJ_CNODE as usize] = KERN_CAP_RIGHT_READ
+        | KERN_CAP_RIGHT_WRITE
+        | KERN_CAP_RIGHT_INVOKE
+        | KERN_CAP_RIGHT_REVOKE
+        | KERN_CAP_RIGHT_DELETE
+        | KERN_CAP_RIGHT_COPY;
+    lut[KERN_OBJ_ENDPOINT as usize] = KERN_CAP_RIGHT_READ
+        | KERN_CAP_RIGHT_WRITE
+        | KERN_CAP_RIGHT_GRANT
+        | KERN_CAP_RIGHT_GRANT_REPLY
+        | KERN_CAP_RIGHT_REVOKE
+        | KERN_CAP_RIGHT_DELETE
+        | KERN_CAP_RIGHT_COPY
+        | KERN_CAP_RIGHT_SET_BADGE;
+    lut[KERN_OBJ_NOTIFICATION as usize] = KERN_CAP_RIGHT_READ
+        | KERN_CAP_RIGHT_WRITE
+        | KERN_CAP_RIGHT_REVOKE
+        | KERN_CAP_RIGHT_DELETE
+        | KERN_CAP_RIGHT_COPY;
+    lut[KERN_OBJ_REPLY as usize] = KERN_CAP_RIGHT_WRITE | KERN_CAP_RIGHT_DELETE;
+    lut[KERN_OBJ_TCB as usize] = common_obj;
+    lut[KERN_OBJ_BUDGET_CONTEXT as usize] = common_obj;
+    lut[KERN_OBJ_NAMESPACE as usize] = common_obj;
+    lut[KERN_OBJ_VSPACE as usize] = common_obj;
+    lut[KERN_OBJ_PAGE_TABLE as usize] = common_obj;
+    lut[KERN_OBJ_IOMMU_DOMAIN as usize] = common_obj;
+    lut[KERN_OBJ_IO_PAGE_TABLE as usize] = common_obj;
+    lut[KERN_OBJ_DEVICE as usize] = common_obj;
+    lut[KERN_OBJ_FRAME as usize] = KERN_CAP_RIGHT_READ
+        | KERN_CAP_RIGHT_WRITE
+        | KERN_CAP_RIGHT_MAP
+        | KERN_CAP_RIGHT_GRANT
+        | KERN_CAP_RIGHT_REVOKE
+        | KERN_CAP_RIGHT_DELETE
+        | KERN_CAP_RIGHT_COPY;
+    lut[KERN_OBJ_ASID_POOL as usize] = KERN_CAP_RIGHT_CONFIGURE
+        | KERN_CAP_RIGHT_INVOKE
+        | KERN_CAP_RIGHT_REVOKE
+        | KERN_CAP_RIGHT_DELETE
+        | KERN_CAP_RIGHT_COPY;
+    lut[KERN_OBJ_GOV_ADMIN as usize] =
+        KERN_CAP_RIGHT_CONFIGURE | KERN_CAP_RIGHT_INVOKE | KERN_CAP_RIGHT_COPY;
+    lut[KERN_OBJ_APPROVAL_EP as usize] =
+        KERN_CAP_RIGHT_READ | KERN_CAP_RIGHT_WRITE | KERN_CAP_RIGHT_INVOKE | KERN_CAP_RIGHT_COPY;
+    let irq_rights = KERN_CAP_RIGHT_CONFIGURE
+        | KERN_CAP_RIGHT_INVOKE
+        | KERN_CAP_RIGHT_WRITE
+        | KERN_CAP_RIGHT_READ
+        | KERN_CAP_RIGHT_DELETE;
+    lut[KERN_OBJ_IRQ_CONTROL as usize] = irq_rights;
+    lut[KERN_OBJ_IRQ_HANDLER as usize] = irq_rights;
+    lut[KERN_OBJ_PLUMBER as usize] = KERN_CAP_RIGHT_READ
+        | KERN_CAP_RIGHT_WRITE
+        | KERN_CAP_RIGHT_INVOKE
+        | KERN_CAP_RIGHT_CONFIGURE
+        | KERN_CAP_RIGHT_DELETE;
+    let ring_rights = KERN_CAP_RIGHT_READ
+        | KERN_CAP_RIGHT_WRITE
+        | KERN_CAP_RIGHT_MAP
+        | KERN_CAP_RIGHT_INVOKE
+        | KERN_CAP_RIGHT_DELETE;
+    lut[KERN_OBJ_AUDIT_RING as usize] = ring_rights;
+    lut[KERN_OBJ_SHM_RING as usize] = ring_rights;
+    lut[KERN_OBJ_DISPLAY_SURFACE as usize] = KERN_CAP_RIGHT_READ
+        | KERN_CAP_RIGHT_WRITE
+        | KERN_CAP_RIGHT_MAP
+        | KERN_CAP_RIGHT_CONFIGURE
+        | KERN_CAP_RIGHT_INVOKE
+        | KERN_CAP_RIGHT_REVOKE
+        | KERN_CAP_RIGHT_DELETE;
+    lut[KERN_OBJ_INPUT_QUEUE as usize] = KERN_CAP_RIGHT_READ
+        | KERN_CAP_RIGHT_CONFIGURE
+        | KERN_CAP_RIGHT_INVOKE
+        | KERN_CAP_RIGHT_REVOKE
+        | KERN_CAP_RIGHT_DELETE;
     let mut idx = 0usize;
     while idx < lut.len() {
-        lut[idx] &= RING0_CAP_RIGHT_ALL;
+        lut[idx] &= KERN_CAP_RIGHT_ALL;
         idx += 1;
     }
     lut
 }
 
 /// Compile-time O(1) capability rights whitelist indexed by `RING0_OBJ_*` kind.
-pub const CAP_RIGHTS_LUT: [u32; (RING0_OBJ_KIND_MAX as usize) + 1] = build_cap_rights_lut();
+pub const CAP_RIGHTS_LUT: [u32; (KERN_OBJ_KIND_MAX as usize) + 1] = build_cap_rights_lut();
 
 /// Return the legal rights bitmask for an object kind (branchless O(1) `.rodata` LUT).
 #[inline]
@@ -218,10 +214,10 @@ impl CapSlotDescV2 {
 
     /// Validate structural invariants and CRC seal.
     pub fn validate(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_CAP_SLOT_MAGIC {
+        if self.magic != ABI_CAP_SLOT_MAGIC {
             return Err(KernelErrorCode::InvalidMagic);
         }
-        if self.abi_version != RING0_ABI_VERSION {
+        if self.abi_version != ABI_VERSION {
             return Err(KernelErrorCode::UnsupportedVersion);
         }
         let Some(allowed) = rights_mask_allowed_for_kind(self.cap_kind) else {
@@ -233,7 +229,7 @@ impl CapSlotDescV2 {
         if self.rights_mask == 0 || (self.rights_mask & !allowed) != 0 {
             return Err(KernelErrorCode::InvalidRights);
         }
-        if (self.flags & !RING0_CAP_FLAG_ALL) != 0 {
+        if (self.flags & !KERN_CAP_FLAG_ALL) != 0 {
             return Err(KernelErrorCode::UnknownFlag);
         }
         if self.reserved0 != 0 || self.reserved1 != 0 || self.reserved2.iter().any(|b| *b != 0) {
@@ -249,6 +245,6 @@ impl CapSlotDescV2 {
     /// True if slot is marked live and not revoked/retired.
     #[must_use]
     pub const fn is_live(&self) -> bool {
-        (self.flags & RING0_CAP_FLAG_LIVE) != 0 && (self.flags & (1 << 1 | 1 << 2)) == 0
+        (self.flags & KERN_CAP_FLAG_LIVE) != 0 && (self.flags & (1 << 1 | 1 << 2)) == 0
     }
 }

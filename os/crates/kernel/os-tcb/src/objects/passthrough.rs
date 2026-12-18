@@ -8,8 +8,8 @@
 use os_abi::accel_grant::AccelQueueGrantV2;
 use os_abi::bitset_pool::valid_mask_u64;
 use os_abi::constants::{
-    RING0_MAX_DMA_XFER_BYTES, RING0_PASSTHROUGH_FLAG_FENCE_ENABLED,
-    RING0_PASSTHROUGH_FLAG_PASID_BOUND, RING0_PASSTHROUGH_FLAG_PRE_PINNED_IOVA,
+    KERN_MAX_DMA_XFER_BYTES, SVC_PASSTHROUGH_FLAG_FENCE_ENABLED, SVC_PASSTHROUGH_FLAG_PASID_BOUND,
+    SVC_PASSTHROUGH_FLAG_PRE_PINNED_IOVA,
 };
 use os_abi::device_abi::DriverClassId;
 use os_abi::driver_grant::DriverGrantBundleV2;
@@ -21,7 +21,7 @@ use crate::cspace::CapSpace;
 use crate::objects::accel_port::AccelAuthorityTable;
 use crate::objects::driver_port::DriverAuthorityTable;
 
-const PAGE_BYTES: u64 = os_abi::constants::RING0_PAGE_BYTES as u64;
+const PAGE_BYTES: u64 = os_abi::constants::ABI_PAGE_BYTES as u64;
 const BYTES_PER_MIB: u64 = 1024 * 1024;
 
 /// Flat SoA Ring 0 driver passthrough grant authority (`1 <= MAX_GRANTS <= 32`, 0 heap).
@@ -110,7 +110,7 @@ impl<const MAX_GRANTS: usize> DriverPassthroughTable<MAX_GRANTS> {
             return Err(KernelErrorCode::InvalidGeneration);
         }
         let max_dma = u64::from(verdict.approved_dma_mb).saturating_mul(BYTES_PER_MIB);
-        if requested_dma_bytes > max_dma || requested_dma_bytes > RING0_MAX_DMA_XFER_BYTES {
+        if requested_dma_bytes > max_dma || requested_dma_bytes > KERN_MAX_DMA_XFER_BYTES {
             return Err(KernelErrorCode::BudgetExhausted);
         }
         if self.find_slot_by_device(device_uid).is_some() {
@@ -173,18 +173,18 @@ impl<const MAX_GRANTS: usize> DriverPassthroughTable<MAX_GRANTS> {
                 (
                     PassthroughMode::ZeroSyscallDoorbell,
                     bundle.mmio_bar_phys,
-                    RING0_PASSTHROUGH_FLAG_PRE_PINNED_IOVA,
+                    SVC_PASSTHROUGH_FLAG_PRE_PINNED_IOVA,
                 )
             }
             PassthroughMode::PreAuthBatch => (
                 PassthroughMode::PreAuthBatch,
                 0,
-                RING0_PASSTHROUGH_FLAG_PRE_PINNED_IOVA,
+                SVC_PASSTHROUGH_FLAG_PRE_PINNED_IOVA,
             ),
             _ => (
                 PassthroughMode::KernelMediated,
                 0,
-                RING0_PASSTHROUGH_FLAG_PRE_PINNED_IOVA,
+                SVC_PASSTHROUGH_FLAG_PRE_PINNED_IOVA,
             ),
         };
         let grant = DriverPassthroughGrantV2 {
@@ -229,9 +229,9 @@ impl<const MAX_GRANTS: usize> DriverPassthroughTable<MAX_GRANTS> {
         )?;
         let _ = accel.register_accel_queue(queue_grant, cspace, kernel_reserved_ranges)?;
         let grant = DriverPassthroughGrantV2 {
-            flags: RING0_PASSTHROUGH_FLAG_PRE_PINNED_IOVA
-                | RING0_PASSTHROUGH_FLAG_FENCE_ENABLED
-                | RING0_PASSTHROUGH_FLAG_PASID_BOUND,
+            flags: SVC_PASSTHROUGH_FLAG_PRE_PINNED_IOVA
+                | SVC_PASSTHROUGH_FLAG_FENCE_ENABLED
+                | SVC_PASSTHROUGH_FLAG_PASID_BOUND,
             device_uid,
             domain_id: queue_grant.owner_domain_id,
             class_id: class_id.0,

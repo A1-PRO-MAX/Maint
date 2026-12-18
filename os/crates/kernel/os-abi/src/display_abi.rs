@@ -3,8 +3,8 @@
 
 use crate::codec::{crc32c_abi, read_u16_le, read_u32_le, read_u64_le, write_bytes};
 use crate::constants::{
-    RING0_ABI_VERSION, RING0_DISPLAY_GRANT_MAGIC, RING0_FB_DESC_MAGIC, RING0_FB_FLAG_ALL,
-    RING0_FB_MAX_BYTES, RING0_MAX_DIRTY_RECTS, RING0_PIXEL_FMT_BGRX8888, RING0_PIXEL_FMT_RGBX8888,
+    ABI_DISPLAY_GRANT_MAGIC, ABI_FB_DESC_MAGIC, ABI_VERSION, KERN_FB_FLAG_ALL, KERN_FB_MAX_BYTES,
+    UI_MAX_DIRTY_RECTS, UI_PIXEL_FMT_BGRX8888, UI_PIXEL_FMT_RGBX8888,
 };
 use crate::error::KernelErrorCode;
 
@@ -56,8 +56,8 @@ impl BootFramebufferDescV2 {
 
     #[must_use]
     pub fn seal(mut self) -> Self {
-        self.magic = RING0_FB_DESC_MAGIC;
-        self.abi_version = RING0_ABI_VERSION;
+        self.magic = ABI_FB_DESC_MAGIC;
+        self.abi_version = ABI_VERSION;
         self.crc32c = crc32c_abi(&self.encode_body());
         self
     }
@@ -83,19 +83,19 @@ impl BootFramebufferDescV2 {
     }
 
     pub fn validate(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_FB_DESC_MAGIC {
+        if self.magic != ABI_FB_DESC_MAGIC {
             return Err(KernelErrorCode::InvalidMagic);
         }
-        if self.abi_version != RING0_ABI_VERSION {
+        if self.abi_version != ABI_VERSION {
             return Err(KernelErrorCode::UnsupportedVersion);
         }
         if !matches!(
             self.pixel_format,
-            RING0_PIXEL_FMT_BGRX8888 | RING0_PIXEL_FMT_RGBX8888
+            UI_PIXEL_FMT_BGRX8888 | UI_PIXEL_FMT_RGBX8888
         ) {
             return Err(KernelErrorCode::Unsupported);
         }
-        if (self.flags & !RING0_FB_FLAG_ALL) != 0 {
+        if (self.flags & !KERN_FB_FLAG_ALL) != 0 {
             return Err(KernelErrorCode::UnknownFlag);
         }
         if self.reserved0 != 0 || self.reserved1 != 0 || self.reserved2 != 0 {
@@ -107,7 +107,7 @@ impl BootFramebufferDescV2 {
             || self.phys_base == 0
             || self.virt_base == 0
             || self.size_bytes == 0
-            || self.size_bytes > RING0_FB_MAX_BYTES
+            || self.size_bytes > KERN_FB_MAX_BYTES
         {
             return Err(KernelErrorCode::InvalidField);
         }
@@ -134,7 +134,7 @@ pub struct SurfaceCommitReqV2 {
     pub surface_cap_gen: u32,
     pub frame_seq: u64,
     pub rect_count: u8,
-    pub rects: [DirtyRectV2; RING0_MAX_DIRTY_RECTS],
+    pub rects: [DirtyRectV2; UI_MAX_DIRTY_RECTS],
 }
 
 /// 64-byte exclusive display surface grant issued by Ring 0 to `os-drv-display`.
@@ -189,20 +189,20 @@ impl DisplaySurfaceGrantV2 {
 
     #[must_use]
     pub fn seal(mut self) -> Self {
-        self.magic = RING0_DISPLAY_GRANT_MAGIC;
-        self.abi_version = RING0_ABI_VERSION;
+        self.magic = ABI_DISPLAY_GRANT_MAGIC;
+        self.abi_version = ABI_VERSION;
         self.crc32c = crc32c_abi(&self.encode_body());
         self
     }
 
     pub fn validate(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_DISPLAY_GRANT_MAGIC {
+        if self.magic != ABI_DISPLAY_GRANT_MAGIC {
             return Err(KernelErrorCode::InvalidMagic);
         }
-        if self.abi_version != RING0_ABI_VERSION {
+        if self.abi_version != ABI_VERSION {
             return Err(KernelErrorCode::UnsupportedVersion);
         }
-        if (self.flags & !RING0_FB_FLAG_ALL) != 0 {
+        if (self.flags & !KERN_FB_FLAG_ALL) != 0 {
             return Err(KernelErrorCode::UnknownFlag);
         }
         if self.reserved0 != 0 || self.reserved1 != 0 {
@@ -223,4 +223,25 @@ impl DisplaySurfaceGrantV2 {
         }
         Ok(())
     }
+}
+
+/// Borrowed descriptor of an incremental SoA terminal grid for L0/Ring 1 rasterization.
+#[derive(Debug, Clone, Copy)]
+pub struct RasterGridParams<'a> {
+    pub cols: usize,
+    pub rows: usize,
+    pub ring_top: usize,
+    pub dirty_rows: u64,
+    pub dirty_spans: &'a [(u8, u8)],
+    pub cells_glyph: &'a [u16],
+    pub cells_fg: &'a [u8],
+    pub cells_bg: &'a [u8],
+    pub cursor_col: usize,
+    pub cursor_row: usize,
+    pub cursor_visible: bool,
+    pub fb_width: u16,
+    pub fb_height: u16,
+    pub fb_stride: usize,
+    pub pixel_format: u16,
+    pub theme: crate::color_abi::ClientPaletteV2,
 }

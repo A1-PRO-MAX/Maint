@@ -1,17 +1,17 @@
-//! DOD compositor rasterization engine (`CompositorEngine`, `TextSurfaceRasterizer`),
+//! Compositor rasterization engine (`CompositorEngine`, `TextSurfaceRasterizer`),
 //! Direct-Blit fastpath, Layer 2 T2 Approval overlay rasterizer, and zero-alloc `FocusLeaseTable`.
 
+use os_abi::color_abi::{
+    ClientColorResolver, ClientPaletteV2, ConsoleThemePreset, PAL_BG, PAL_CURSOR, PAL_FG,
+    TrustedColorSlot, TrustedPaletteV2,
+};
 use os_abi::constants::{
-    RING0_CONSOLE_APPROVAL_HINT, RING0_CONSOLE_APPROVAL_TITLE, RING0_GLYPH_HEIGHT_PX,
-    RING0_GLYPH_WIDTH_PX,
+    UI_CONSOLE_APPROVAL_HINT, UI_CONSOLE_APPROVAL_TITLE, UI_GLYPH_HEIGHT_PX, UI_GLYPH_WIDTH_PX,
 };
 use os_abi::display_abi::DirtyRectV2;
+pub use os_abi::display_abi::RasterGridParams;
 use os_abi::display_geom::encode_pixel_v2;
 use os_abi::error::KernelErrorCode;
-use os_abi::theme_abi::{
-    ConsoleThemeConfigV2, PAL_APPROVAL_BG, PAL_APPROVAL_BORDER, PAL_APPROVAL_TITLE, PAL_CURSOR,
-    PAL_FG,
-};
 
 use crate::glyph_atlas::glyph_8x16;
 use crate::scene::LayerScene;
@@ -34,10 +34,20 @@ impl TextSurfaceRasterizer {
         fb_stride: usize,
         card: DirtyRectV2,
         pixel_format: u16,
-        theme: ConsoleThemeConfigV2,
+        theme: ClientPaletteV2,
         summary_line: &str,
     ) -> u64 {
-        rasterize_approval_card_overlay(pixels, fb_stride, card, pixel_format, theme, summary_line)
+        let trusted = TrustedPaletteV2::by_preset(
+            ConsoleThemePreset::from_u16(theme.preset_id).unwrap_or(ConsoleThemePreset::SlateDark),
+        );
+        rasterize_approval_card_overlay(
+            pixels,
+            fb_stride,
+            card,
+            pixel_format,
+            trusted,
+            summary_line,
+        )
     }
 }
 
@@ -53,28 +63,7 @@ pub struct CompositorStatsSnapshot {
     pub active_layers: u8,
 }
 
-/// Parameters describing an incremental SoA terminal grid rasterization pass.
-#[derive(Debug, Clone, Copy)]
-pub struct RasterGridParams<'a> {
-    pub cols: usize,
-    pub rows: usize,
-    pub ring_top: usize,
-    pub dirty_rows: u64,
-    pub dirty_spans: &'a [(u8, u8)],
-    pub cells_glyph: &'a [u16],
-    pub cells_fg: &'a [u8],
-    pub cells_bg: &'a [u8],
-    pub cursor_col: usize,
-    pub cursor_row: usize,
-    pub cursor_visible: bool,
-    pub fb_width: u16,
-    pub fb_height: u16,
-    pub fb_stride: usize,
-    pub pixel_format: u16,
-    pub theme: ConsoleThemeConfigV2,
-}
-
-/// Incremental DOD SoA rasterizer: touches ONLY `dirty_rows` and `(min_col..=max_col)` spans,
+/// Incremental SoA rasterizer: touches ONLY `dirty_rows` and `(min_col..=max_col)` spans,
 /// writing straight to WB-RAM `pixels` and emitting clipped dirty rectangles into `out_rects`.
 pub fn rasterize_soa_grid_diff(
     params: &RasterGridParams<'_>,
@@ -86,8 +75,8 @@ pub fn rasterize_soa_grid_diff(
     }
     let pad_x = usize::from(params.theme.pad_x_px);
     let pad_y = usize::from(params.theme.pad_y_px);
-    let gw = usize::from(RING0_GLYPH_WIDTH_PX);
-    let gh = usize::from(RING0_GLYPH_HEIGHT_PX);
+    let gw = usize::from(UI_GLYPH_WIDTH_PX);
+    let gh = usize::from(UI_GLYPH_HEIGHT_PX);
     let fb_w = usize::from(params.fb_width);
     let fb_h = usize::from(params.fb_height);
 
@@ -120,12 +109,11 @@ pub fn rasterize_soa_grid_diff(
             }
             let idx = row_base + col;
             let cp = params.cells_glyph.get(idx).copied().unwrap_or(0x20);
-            let fg_rgb = params
-                .theme
-                .color(params.cells_fg.get(idx).copied().unwrap_or(PAL_FG));
-            let bg_rgb = params
-                .theme
-                .color(params.cells_bg.get(idx).copied().unwrap_or(0));
+            let (fg_rgb, bg_rgb) = ClientColorResolver::resolve_pair(
+                params.theme,
+                params.cells_fg.get(idx).copied().unwrap_or(PAL_FG),
+                params.cells_bg.get(idx).copied().unwrap_or(PAL_BG),
+            );
             let fg = encode_pixel_v2(fg_rgb, params.pixel_format);
             let bg = encode_pixel_v2(bg_rgb, params.pixel_format);
             let bits = glyph_8x16(cp);
@@ -158,7 +146,7 @@ pub fn rasterize_soa_grid_diff(
                 x: rect_x,
                 y: py as u16,
                 width: rect_w,
-                height: RING0_GLYPH_HEIGHT_PX,
+                height: UI_GLYPH_HEIGHT_PX,
             };
             rects_written += 1;
         }
@@ -172,16 +160,22 @@ pub fn rasterize_approval_card_overlay(
     fb_stride: usize,
     card: DirtyRectV2,
     pixel_format: u16,
-    theme: ConsoleThemeConfigV2,
+    trusted: TrustedPaletteV2,
     summary_line: &str,
 ) -> u64 {
     if card.is_empty() {
         return 0;
     }
-    let bg = encode_pixel_v2(theme.color(PAL_APPROVAL_BG), pixel_format);
-    let border = encode_pixel_v2(theme.color(PAL_APPROVAL_BORDER), pixel_format);
-    let title_fg = encode_pixel_v2(theme.color(PAL_APPROVAL_TITLE), pixel_format);
-    let body_fg = encode_pixel_v2(theme.color(PAL_FG), pixel_format);
+    let bg = encode_pixel_v2(trusted.color(TrustedColorSlot::ApprovalBg), pixel_format);
+    let border = encode_pixel_v2(
+        trusted.color(TrustedColorSlot::ApprovalBorder),
+        pixel_format,
+    );
+    let title_fg = encode_pixel_v2(trusted.color(TrustedColorSlot::ApprovalTitle), pixel_format);
+    let body_fg = encode_pixel_v2(
+        trusted.color(TrustedColorSlot::WatchdogBannerFg),
+        pixel_format,
+    );
     let x0 = usize::from(card.x);
     let y0 = usize::from(card.y);
     let w = usize::from(card.width);
@@ -211,7 +205,7 @@ pub fn rasterize_approval_card_overlay(
         x0 + 16,
         y0 + 12,
         x0 + w.saturating_sub(16),
-        RING0_CONSOLE_APPROVAL_TITLE,
+        UI_CONSOLE_APPROVAL_TITLE,
         title_fg,
         bg,
     );
@@ -231,7 +225,7 @@ pub fn rasterize_approval_card_overlay(
         x0 + 16,
         y0 + 64,
         x0 + w.saturating_sub(16),
-        RING0_CONSOLE_APPROVAL_HINT,
+        UI_CONSOLE_APPROVAL_HINT,
         border,
         bg,
     );
@@ -250,7 +244,7 @@ fn draw_ascii_clipped(
     fg: u32,
     bg: u32,
 ) {
-    let gw = usize::from(RING0_GLYPH_WIDTH_PX);
+    let gw = usize::from(UI_GLYPH_WIDTH_PX);
     for &b in text.as_bytes() {
         if px + gw > max_x {
             break;
@@ -268,7 +262,7 @@ fn draw_ascii_clipped(
     }
 }
 
-/// Stateful DOD compositor engine managing direct-blit fastpath and multi-layer clipping.
+/// Stateful compositor engine managing direct-blit fastpath and multi-layer clipping.
 #[derive(Debug, Clone)]
 pub struct CompositorEngine<const LAYERS: usize = 8> {
     scene: LayerScene<LAYERS>,

@@ -1,9 +1,7 @@
 //! 32 B SHM frame slot header codec and payload CRC32C helper (`#![no_std]`, zero alloc).
 
 use crate::codec::{crc32c_abi, crc32c_update, read_u16_le, read_u32_le, read_u64_le, write_bytes};
-use crate::constants::{
-    RING0_FRAME_KIND_MAX, RING0_SHM_SLOT_FLAG_ALL, RING0_SHM_SLOT_HEADER_BYTES,
-};
+use crate::constants::{ABI_FRAME_KIND_MAX, ABI_SHM_SLOT_FLAG_ALL, ABI_SHM_SLOT_HEADER_BYTES};
 use crate::error::KernelErrorCode;
 
 /// 32 B frame slot header (prefix of every slot).
@@ -20,7 +18,7 @@ pub struct ShmFrameSlotHeaderV2 {
 }
 
 const _: () = {
-    assert!(core::mem::size_of::<ShmFrameSlotHeaderV2>() == RING0_SHM_SLOT_HEADER_BYTES);
+    assert!(core::mem::size_of::<ShmFrameSlotHeaderV2>() == ABI_SHM_SLOT_HEADER_BYTES);
     assert!(core::mem::align_of::<ShmFrameSlotHeaderV2>() == 8);
 };
 
@@ -52,10 +50,10 @@ impl ShmFrameSlotHeaderV2 {
     }
 
     pub fn validate(&self, max_payload: u32) -> Result<(), KernelErrorCode> {
-        if (self.flags & !RING0_SHM_SLOT_FLAG_ALL) != 0 {
+        if (self.flags & !ABI_SHM_SLOT_FLAG_ALL) != 0 {
             return Err(KernelErrorCode::UnknownFlag);
         }
-        if self.frame_kind == 0 || self.frame_kind > RING0_FRAME_KIND_MAX {
+        if self.frame_kind == 0 || self.frame_kind > ABI_FRAME_KIND_MAX {
             return Err(KernelErrorCode::InvalidField);
         }
         if self.payload_len > max_payload {

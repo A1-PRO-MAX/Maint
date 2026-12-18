@@ -1,9 +1,11 @@
 //! Adaptive Hybrid Poll->IRQ CPL3 Block Driver Loop Host (`BlockDriverHost`, `#![no_std]`,
 //! `#![forbid(unsafe_code)]`, zero heap, zero runtime `%` division).
 
-use os_abi::constants::RING0_BLOCK_POLL_SPINS;
+use os_abi::constants::DRV_BLOCK_POLL_SPINS;
 use os_abi::device_abi::DriverClassId;
-use os_abi::driver_loop::{DriverControlCmd, DriverLoopHostPort};
+use os_abi::driver_loop::{
+    DriverControlCmd, DriverHostHealth, DriverHostPort, DriverLoopHostPort, PollBudget,
+};
 use os_abi::driver_ports::FixedDriverRing;
 use os_abi::error::KernelErrorCode;
 use os_abi::procmgr_abi::HeartbeatFrameV2;
@@ -36,7 +38,7 @@ impl<const Q: usize, const MAX_WINS: usize> BlockDriverHost<Q, MAX_WINS> {
             pending_cmd: DriverControlCmd::None,
             queue: FixedDriverRing::new(),
             in_flight: 0,
-            poll_spins_budget: RING0_BLOCK_POLL_SPINS,
+            poll_spins_budget: DRV_BLOCK_POLL_SPINS,
             idle_spins: 0,
             irq_armed: true,
             poll_completions: 0,
@@ -164,5 +166,57 @@ impl<const Q: usize, const MAX_WINS: usize> DriverLoopHostPort for BlockDriverHo
 
     fn emit_heartbeat(&mut self, frame: HeartbeatFrameV2) {
         self.last_heartbeat = Some(frame);
+    }
+}
+
+impl<const Q: usize, const MAX_WINS: usize> DriverHostPort for BlockDriverHost<Q, MAX_WINS> {
+    fn driver_class_id(&self) -> DriverClassId {
+        self.domain.class_id()
+    }
+
+    fn poll_budget(&self) -> PollBudget {
+        PollBudget {
+            max_items: Q.min(32) as u16,
+            irq_rearm_watermark: 1,
+        }
+    }
+
+    fn service_rx_batch(
+        &mut self,
+        budget: PollBudget,
+        expected_epoch: u32,
+        now_tick: u64,
+    ) -> Result<u16, KernelErrorCode> {
+        let _ = self.intake_and_submit(usize::from(budget.max_items), expected_epoch)?;
+        let done = self.harvest_completions(now_tick)?;
+        Ok(done.min(usize::from(u16::MAX)) as u16)
+    }
+
+    fn handle_irq_or_rearm(&mut self, serviced_items: u16) -> bool {
+        if self
+            .poll_budget()
+            .should_rearm_irq(serviced_items, self.in_flight)
+        {
+            self.irq_armed = true;
+            true
+        } else {
+            self.irq_armed = false;
+            false
+        }
+    }
+
+    fn health_snapshot(&self) -> DriverHostHealth {
+        DriverHostHealth {
+            class_id: self.domain.class_id(),
+            in_flight: self.in_flight,
+            irq_armed: self.irq_armed,
+            quarantined: self.domain.passthrough_grant().is_none()
+                && self.in_flight == 0
+                && self.irq_armed
+                && self.poll_completions == 0
+                && self.irq_acks_issued == 0
+                && self.last_heartbeat.is_none(),
+            completed_total: self.poll_completions.saturating_add(self.irq_acks_issued),
+        }
     }
 }

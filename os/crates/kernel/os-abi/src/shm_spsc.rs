@@ -6,9 +6,9 @@
 
 use core::sync::atomic::Ordering;
 
-use crate::constants::RING0_MAX_SHM_SLOTS;
+use crate::constants::ABI_MAX_SHM_SLOTS;
 use crate::error::KernelErrorCode;
-use crate::shm_ring::{RING0_SHM_STATE_READY, ShmRingHeaderV2};
+use crate::shm_ring::{ABI_SHM_STATE_READY, ShmRingHeaderV2};
 
 /// Register-local SPSC producer cursor with compile-time power-of-two capacity `CAP`.
 pub struct LocalSpscProducer<'a, const CAP: usize> {
@@ -19,7 +19,7 @@ pub struct LocalSpscProducer<'a, const CAP: usize> {
 
 impl<'a, const CAP: usize> LocalSpscProducer<'a, CAP> {
     const MASK: usize = {
-        assert!(CAP > 0 && CAP <= RING0_MAX_SHM_SLOTS && CAP.is_power_of_two());
+        assert!(CAP > 0 && CAP <= ABI_MAX_SHM_SLOTS && CAP.is_power_of_two());
         CAP - 1
     };
 
@@ -29,7 +29,7 @@ impl<'a, const CAP: usize> LocalSpscProducer<'a, CAP> {
         if ring.config.max_frame_count as usize != CAP {
             return Err(KernelErrorCode::InvalidField);
         }
-        if ring.consumer.state.load(Ordering::Acquire) != RING0_SHM_STATE_READY {
+        if ring.consumer.state.load(Ordering::Acquire) != ABI_SHM_STATE_READY {
             return Err(KernelErrorCode::Suspended);
         }
         let local_head = ring.producer.head_seq.load(Ordering::Relaxed);
@@ -93,7 +93,7 @@ impl<'a, const CAP: usize> LocalSpscProducer<'a, CAP> {
 
     #[inline(never)]
     fn refresh_tail_slow(&mut self) -> bool {
-        if self.ring.consumer.state.load(Ordering::Acquire) != RING0_SHM_STATE_READY {
+        if self.ring.consumer.state.load(Ordering::Acquire) != ABI_SHM_STATE_READY {
             return false;
         }
         let fresh = self.ring.consumer.tail_seq.load(Ordering::Acquire);
@@ -111,7 +111,7 @@ pub struct LocalSpscConsumer<'a, const CAP: usize> {
 
 impl<'a, const CAP: usize> LocalSpscConsumer<'a, CAP> {
     const MASK: usize = {
-        assert!(CAP > 0 && CAP <= RING0_MAX_SHM_SLOTS && CAP.is_power_of_two());
+        assert!(CAP > 0 && CAP <= ABI_MAX_SHM_SLOTS && CAP.is_power_of_two());
         CAP - 1
     };
 
@@ -121,7 +121,7 @@ impl<'a, const CAP: usize> LocalSpscConsumer<'a, CAP> {
         if ring.config.max_frame_count as usize != CAP {
             return Err(KernelErrorCode::InvalidField);
         }
-        if ring.consumer.state.load(Ordering::Acquire) != RING0_SHM_STATE_READY {
+        if ring.consumer.state.load(Ordering::Acquire) != ABI_SHM_STATE_READY {
             return Err(KernelErrorCode::Suspended);
         }
         let local_tail = ring.consumer.tail_seq.load(Ordering::Relaxed);
@@ -183,7 +183,7 @@ impl<'a, const CAP: usize> LocalSpscConsumer<'a, CAP> {
 
     #[inline(never)]
     fn refresh_head_slow(&mut self) -> bool {
-        if self.ring.consumer.state.load(Ordering::Acquire) != RING0_SHM_STATE_READY {
+        if self.ring.consumer.state.load(Ordering::Acquire) != ABI_SHM_STATE_READY {
             return false;
         }
         let fresh = self.ring.producer.head_seq.load(Ordering::Acquire);

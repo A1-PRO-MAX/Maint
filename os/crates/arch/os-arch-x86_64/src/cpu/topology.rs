@@ -2,8 +2,7 @@
 //! (`CPUID.1AH`, `CPUID.1FH` / `0x0B`, `CPUID.06H`, `#![no_std]`, ZERO `unsafe`).
 
 use os_abi::constants::{
-    RING0_ABI_VERSION, RING0_ARCH_X86_64, RING0_HW_CAP_HFI, RING0_HW_CAP_HYBRID,
-    RING0_HW_TOPO_MAGIC,
+    ABI_HW_TOPO_MAGIC, ABI_VERSION, KERN_ARCH_X86_64, KERN_HW_CAP_HFI, KERN_HW_CAP_HYBRID,
 };
 use os_abi::error::KernelErrorCode;
 use os_abi::topology::{
@@ -238,18 +237,18 @@ pub fn summarize_hw_topology(
     }
     let mut hw_caps_flags = base_hw_caps;
     if table.is_heterogeneous() {
-        hw_caps_flags |= RING0_HW_CAP_HYBRID;
+        hw_caps_flags |= KERN_HW_CAP_HYBRID;
     }
     if let Some(bsp) = table.core(0)
         && (bsp.flags & CPU_CORE_FLAG_HAS_HFI) != 0
     {
-        hw_caps_flags |= RING0_HW_CAP_HFI;
+        hw_caps_flags |= KERN_HW_CAP_HFI;
     }
 
     HwTopologyDescV2 {
-        magic: RING0_HW_TOPO_MAGIC,
-        abi_version: RING0_ABI_VERSION,
-        arch_id: RING0_ARCH_X86_64,
+        magic: ABI_HW_TOPO_MAGIC,
+        abi_version: ABI_VERSION,
+        arch_id: KERN_ARCH_X86_64,
         cpu_count,
         p_core_count,
         hw_caps_flags,

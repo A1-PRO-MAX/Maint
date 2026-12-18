@@ -2,7 +2,7 @@
 //! `#![forbid(unsafe_code)]`, zero heap, shared by `os-drv-display`, `os-svc-compositor`,
 //! `os-console`, and `os-kernel`).
 
-use crate::constants::RING0_PIXEL_FMT_RGBX8888;
+use crate::constants::UI_PIXEL_FMT_RGBX8888;
 
 /// Pixel-coordinate dirty rectangle for zero-VRAM-readback incremental blits.
 #[repr(C)]
@@ -232,7 +232,7 @@ pub const fn encode_pixel_v2(rgb: u32, pixel_format: u16) -> u32 {
     let r = (rgb >> 16) & 0xFF;
     let g = (rgb >> 8) & 0xFF;
     let b = rgb & 0xFF;
-    if pixel_format == RING0_PIXEL_FMT_RGBX8888 {
+    if pixel_format == UI_PIXEL_FMT_RGBX8888 {
         r | (g << 8) | (b << 16)
     } else {
         b | (g << 8) | (r << 16)

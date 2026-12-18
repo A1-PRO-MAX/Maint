@@ -1,36 +1,45 @@
-//! Ring 2 dynamic IDL command parser & capability-scoped completion driven directly by
-//! Ring 1 [`os_svc_bus::IdlSchemaRegistry`] (zero hardcoded command tables, zero alloc).
+//! Ring 2 dynamic IDL command parser & capability-scoped completion driven strictly by
+//! read-only Ring 1-projected [`os_abi::CatalogProjectionView`] (zero hardcoded tables, zero alloc).
 
-use os_abi::constants::{
-    RING0_IDL_MSG_FLAG_REQUEST, RING0_IDL_PARAM_HAS_BOUNDS, RING0_IDL_PARAM_REQUIRED,
-};
+use os_abi::catalog_view::{CatalogProjectionEntry, CatalogProjectionView};
+use os_abi::constants::{IDL_MSG_FLAG_REQUEST, IDL_PARAM_HAS_BOUNDS, IDL_PARAM_REQUIRED};
 use os_abi::error::KernelErrorCode;
-use os_abi::idl::{IdlMessageHeaderV2, IdlOpContractV2, IdlPrimitiveType, IdlWireWriter};
+use os_abi::idl::{IdlMessageHeaderV2, IdlPrimitiveType, IdlWireWriter};
 use os_abi::native_bus::NativeOpKind;
-use os_svc_bus::IdlSchemaRegistry;
 
 use crate::console::{
     ConsoleParseError, ConsoleParseErrorKind, MAX_CONSOLE_LINE_BYTES, next_token_span,
     parse_ascii_u64, parse_byte_size, parse_duration_secs, scan_forbidden_chars,
 };
 
-/// Strongly typed IDL invocation emitted directly from [`IdlSchemaRegistry`].
+/// Strongly typed IDL invocation emitted strictly from [`CatalogProjectionView`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ParsedIdlInvocation {
     pub header: IdlMessageHeaderV2,
     pub payload_len: usize,
+    pub req_seq: u32,
     pub op_kind: NativeOpKind,
     pub required_tier: u8,
     pub contract_flags: u16,
     pub effect_bits: u32,
+    pub verb_name: [u8; 48],
+    pub verb_name_len: u8,
 }
 
-/// Full dynamic IDL command parser driven by live Ring 1 [`IdlSchemaRegistry`]:
+impl ParsedIdlInvocation {
+    #[must_use]
+    pub fn verb_name_str(&self) -> &str {
+        let end = usize::from(self.verb_name_len).min(self.verb_name.len());
+        core::str::from_utf8(&self.verb_name[..end]).unwrap_or("")
+    }
+}
+
+/// Full dynamic IDL command parser driven strictly by read-only [`CatalogProjectionView`]:
 /// validates verb, named `--param` flags, primitive types, numeric bounds, required params,
 /// and encodes directly into an 8-byte aligned [`IdlMessageHeaderV2`] binary frame.
 pub fn parse_idl_command<const CAP: usize>(
     input: &str,
-    registry: &IdlSchemaRegistry<CAP>,
+    catalog: &CatalogProjectionView<CAP>,
     wire_out: &mut [u8],
 ) -> Result<ParsedIdlInvocation, ConsoleParseError> {
     if input.len() > MAX_CONSOLE_LINE_BYTES {
@@ -51,7 +60,7 @@ pub fn parse_idl_command<const CAP: usize>(
         });
     };
     let verb_str = &input[cmd_off..cmd_off + cmd_verb.len()];
-    let Some(contract) = registry.lookup_by_name(verb_str) else {
+    let Some(contract) = catalog.lookup_by_name(verb_str) else {
         return Err(ConsoleParseError {
             kind: ConsoleParseErrorKind::UnknownCommand,
             offset: cmd_off,
@@ -102,7 +111,7 @@ pub fn parse_idl_command<const CAP: usize>(
         };
         let val = &input[val_off..val_off + val_bytes.len()];
         let check_bounds = |v: u64| -> Result<u64, ConsoleParseError> {
-            if (spec.param_flags & RING0_IDL_PARAM_HAS_BOUNDS) != 0
+            if (spec.param_flags & IDL_PARAM_HAS_BOUNDS) != 0
                 && (v < spec.min_val || (spec.max_val != 0 && v > spec.max_val))
             {
                 return Err(ConsoleParseError {
@@ -178,8 +187,7 @@ pub fn parse_idl_command<const CAP: usize>(
     }
 
     for (p_idx, spec) in params.iter().enumerate() {
-        if (spec.param_flags & RING0_IDL_PARAM_REQUIRED) != 0 && (seen_mask & (1u16 << p_idx)) == 0
-        {
+        if (spec.param_flags & IDL_PARAM_REQUIRED) != 0 && (seen_mask & (1u16 << p_idx)) == 0 {
             return Err(ConsoleParseError {
                 kind: ConsoleParseErrorKind::MissingRequiredFlag,
                 offset: cmd_off,
@@ -192,11 +200,11 @@ pub fn parse_idl_command<const CAP: usize>(
     let header = IdlMessageHeaderV2 {
         magic: 0,
         abi_version: 0,
-        flags: RING0_IDL_MSG_FLAG_REQUEST,
+        flags: IDL_MSG_FLAG_REQUEST,
         domain_id: contract.domain_id,
         payload_len: payload_len as u16,
         operation_id: contract.operation_id,
-        schema_fingerprint: contract.schema_fingerprint(),
+        schema_fingerprint: contract.schema_fingerprint,
         handle_count: 0,
         depth: 1,
         reserved0: 0,
@@ -206,20 +214,33 @@ pub fn parse_idl_command<const CAP: usize>(
     Ok(ParsedIdlInvocation {
         header,
         payload_len,
+        req_seq: 0,
         op_kind: contract.op_kind,
         required_tier: contract.required_tier,
         contract_flags: contract.contract_flags,
         effect_bits: contract.effect_mask.bits(),
+        verb_name: contract.name,
+        verb_name_len: contract.name_len,
     })
 }
 
-/// Capability-scoped Tab completion directly against [`IdlSchemaRegistry`].
+/// Capability-scoped Tab completion directly against [`CatalogProjectionView`].
 pub fn complete_idl_prefix<const CAP: usize>(
     prefix: &str,
-    registry: &IdlSchemaRegistry<CAP>,
+    catalog: &CatalogProjectionView<CAP>,
     max_tier: u8,
     held_rights: u32,
-    out: &mut [IdlOpContractV2],
+    out: &mut [CatalogProjectionEntry],
 ) -> usize {
-    registry.discover_scoped(max_tier, held_rights, prefix, out)
+    let mut written = 0usize;
+    catalog.for_each_scoped(max_tier, held_rights, prefix, |entry| {
+        if written < out.len() {
+            out[written] = *entry;
+            written += 1;
+            true
+        } else {
+            false
+        }
+    });
+    written
 }

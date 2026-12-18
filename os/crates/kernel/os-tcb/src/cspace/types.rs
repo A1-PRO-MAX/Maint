@@ -1,7 +1,7 @@
 //! Capability entry, slot state, and 64-epoch bitmap primitives (zero-alloc).
 
 use os_abi::cap_obj::rights_mask_allowed_for_kind;
-use os_abi::constants::{RING0_CAP_FLAG_LIVE, RING0_OBJ_KIND_MAX};
+use os_abi::constants::{KERN_CAP_FLAG_LIVE, KERN_OBJ_KIND_MAX};
 use os_abi::error::KernelErrorCode;
 
 /// Sentinel cap id meaning "no capability" / null slot reference.
@@ -63,7 +63,7 @@ impl CapEntry {
         if self.cap_id == NO_CAP || self.cap_id == CAP_ID_RETIRED {
             return Err(KernelErrorCode::InvalidField);
         }
-        if self.kind == 0 || self.kind > RING0_OBJ_KIND_MAX {
+        if self.kind == 0 || self.kind > KERN_OBJ_KIND_MAX {
             return Err(KernelErrorCode::InvalidObjectKind);
         }
         let Some(allowed) = rights_mask_allowed_for_kind(self.kind) else {
@@ -72,7 +72,7 @@ impl CapEntry {
         if self.rights == 0 || (self.rights & !allowed) != 0 {
             return Err(KernelErrorCode::InvalidRights);
         }
-        if (self.flags & !RING0_CAP_FLAG_LIVE) != 0 {
+        if (self.flags & !KERN_CAP_FLAG_LIVE) != 0 {
             return Err(KernelErrorCode::UnknownFlag);
         }
         Ok(())
@@ -80,7 +80,7 @@ impl CapEntry {
 
     #[must_use]
     pub const fn is_live_flag(&self) -> bool {
-        (self.flags & RING0_CAP_FLAG_LIVE) != 0
+        (self.flags & KERN_CAP_FLAG_LIVE) != 0
     }
 }
 

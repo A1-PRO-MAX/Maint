@@ -5,9 +5,9 @@
 use os_abi::arch_port::{ArchPort, AsidPoolId, FrameId, IommuDomainId, PagePerms, VSpaceId};
 use os_abi::cap_obj::rights_mask_allowed_for_kind;
 use os_abi::constants::{
-    RING0_CAP_FLAG_LIVE, RING0_OBJ_UNTYPED, RING0_PAGE_PERM_EXEC, RING0_PAGE_PERM_READ,
-    RING0_PAGE_PERM_WRITE, RING0_PRINCIPAL_AI_AGENT, RING0_TIER_MAX, RING0_TIER_T0_READ_ONLY,
-    RING0_TIER_T2_ELEVATED,
+    KERN_CAP_FLAG_LIVE, KERN_OBJ_UNTYPED, KERN_PAGE_PERM_EXEC, KERN_PAGE_PERM_READ,
+    KERN_PAGE_PERM_WRITE, SVC_PRINCIPAL_AI_AGENT, SVC_TIER_MAX, SVC_TIER_T0_READ_ONLY,
+    SVC_TIER_T2_ELEVATED,
 };
 use os_abi::error::KernelErrorCode;
 use os_abi::policy::{PrincipalCeilingV2, StaticNamespaceBindingV2, StaticUriPrefixV2};
@@ -139,8 +139,8 @@ fn policy() -> Option<PolicyState> {
     desc.allowed_mutation_prefixes[0] = prefix("kern.vfs://workspace")?;
     desc.ceiling_count = 1;
     desc.ceilings[0] = PrincipalCeilingV2 {
-        kind: RING0_PRINCIPAL_AI_AGENT,
-        max_tier: RING0_TIER_MAX,
+        kind: SVC_PRINCIPAL_AI_AGENT,
+        max_tier: SVC_TIER_MAX,
         require_elicitation_for_t2: 1,
         allow_subprocesses: 0,
         max_targets: 4,
@@ -224,7 +224,7 @@ fn approval_expiry_and_session_quota_races() {
     );
     assert_eq!(queue.expire(1_000), 0);
     let _ = APPROVAL_EXPIRED;
-    let _ = (RING0_TIER_T2_ELEVATED, RING0_TIER_T0_READ_ONLY);
+    let _ = (SVC_TIER_T2_ELEVATED, SVC_TIER_T0_READ_ONLY);
 }
 
 #[test]
@@ -242,8 +242,8 @@ fn irq_storm_and_tlb_failure_do_not_lose_state() {
     assert_eq!(irq.arch().irq_ack_count, 512);
 
     let mut vspace: VSpace<FaultArch, 4> = VSpace::new(VSpaceId(1), FaultArch::default());
-    let ro = PagePerms(RING0_PAGE_PERM_READ);
-    let wx = PagePerms(RING0_PAGE_PERM_READ | RING0_PAGE_PERM_WRITE | RING0_PAGE_PERM_EXEC);
+    let ro = PagePerms(KERN_PAGE_PERM_READ);
+    let wx = PagePerms(KERN_PAGE_PERM_READ | KERN_PAGE_PERM_WRITE | KERN_PAGE_PERM_EXEC);
     assert_eq!(
         vspace.map_page(0x1000, FrameId(1), 12, wx, 1, 1),
         Err(KernelErrorCode::PermissionDenied)
@@ -350,7 +350,7 @@ fn epoch_overflow_budget_exhaustion_and_policy_downgrade_fail_closed() {
     }
     cases.push(mut_prefix);
     let mut ceil = baseline;
-    ceil.ceilings[0].max_tier = RING0_TIER_T2_ELEVATED;
+    ceil.ceilings[0].max_tier = SVC_TIER_T2_ELEVATED;
     ceil.ceilings[0].require_elicitation_for_t2 = 0;
     cases.push(ceil);
     let mut binding = baseline;
@@ -398,7 +398,7 @@ fn revoke_in_flight_cap_check_and_dry_run_permit_are_fail_closed() {
     let Ok(uri) = CanonicalUriV2::from_raw("kern.vfs://workspace/a.log") else {
         return;
     };
-    let Some(all) = rights_mask_allowed_for_kind(RING0_OBJ_UNTYPED) else {
+    let Some(all) = rights_mask_allowed_for_kind(KERN_OBJ_UNTYPED) else {
         return;
     };
     // Revoke a capability while a permit referencing it would be in flight: verify fails.
@@ -406,10 +406,10 @@ fn revoke_in_flight_cap_check_and_dry_run_permit_are_fail_closed() {
     let Ok(root) = caps.install_root(CapEntry {
         cap_id: NO_CAP,
         generation: 0,
-        kind: RING0_OBJ_UNTYPED,
+        kind: KERN_OBJ_UNTYPED,
         owner_domain_id: 1,
         rights: all,
-        flags: RING0_CAP_FLAG_LIVE,
+        flags: KERN_CAP_FLAG_LIVE,
         badge: 1,
         object_ref: 9,
         parent_cap_id: NO_CAP,
@@ -456,8 +456,8 @@ fn revoke_in_flight_cap_check_and_dry_run_permit_are_fail_closed() {
         session_badge: 42,
         domain_id: 1,
         manifest_id: 48,
-        principal_kind: RING0_PRINCIPAL_AI_AGENT,
-        required_tier: RING0_TIER_T0_READ_ONLY,
+        principal_kind: SVC_PRINCIPAL_AI_AGENT,
+        required_tier: SVC_TIER_T0_READ_ONLY,
         destructive: false,
         requires_elicitation: false,
         target_uri: &uri,
@@ -488,7 +488,7 @@ fn revoke_in_flight_cap_check_and_dry_run_permit_are_fail_closed() {
         );
     }
     let t2_req = GateRequest {
-        required_tier: RING0_TIER_T2_ELEVATED,
+        required_tier: SVC_TIER_T2_ELEVATED,
         dry_run: false,
         cap_live: true,
         ..dry_req

@@ -8,11 +8,11 @@
 use os_abi::bitset_pool::{GenHandle, valid_mask_u64};
 use os_abi::codec::read_u32_le;
 use os_abi::constants::{
-    RING0_ABI_VERSION, RING0_DEFAULT_HEARTBEAT_TIMEOUT_TICKS, RING0_DOMAIN_PROCMGR,
-    RING0_FAULT_MAGIC,
+    ABI_FAULT_MAGIC, ABI_VERSION, DOMAIN_PROCMGR, SVC_DEFAULT_HEARTBEAT_TIMEOUT_TICKS,
 };
 use os_abi::error::KernelErrorCode;
 use os_abi::ipc::FaultFrameV2;
+use os_abi::operation_abi::ProcessRealm;
 use os_abi::procmgr_abi::{HeartbeatFrameV2, ProcControlPort, ProcExitNotifyV2};
 use os_abi::service_channel::{ServiceChannelDescV2, ServiceStateV2};
 use os_abi::state_machine::SERVICE_FSM;
@@ -62,7 +62,7 @@ impl<const N: usize> SystemProcManager<N> {
             hot_domain_ids: [0u32; N],
             hot_states: [ServiceStateV2::Unregistered; N],
             hot_last_hb: [0u64; N],
-            hot_hb_timeout: [RING0_DEFAULT_HEARTBEAT_TIMEOUT_TICKS; N],
+            hot_hb_timeout: [SVC_DEFAULT_HEARTBEAT_TIMEOUT_TICKS; N],
             dag: BitDependencyDag::new(),
             units: [const { ManagedUnitState::empty() }; N],
         }
@@ -143,6 +143,20 @@ impl<const N: usize> SystemProcManager<N> {
             self.hot_states[slot] = next;
             self.units[slot].service_state = next;
         }
+    }
+
+    /// Register a Ring 1 managed unit with explicit [`ProcessRealm`] enforcement:
+    /// strictly accepts Ring 1 realms (`GovernanceControl`, `SystemDaemon`, `DriverHost`) and
+    /// rejects Ring 0 (`KernelCore`) or Ring 2 (`UserSession`, `UserApplication`) with `PermissionDenied`.
+    pub fn register_unit_in_realm(
+        &mut self,
+        realm: ProcessRealm,
+        spec: &ManagedUnitSpec,
+    ) -> Result<usize, KernelErrorCode> {
+        if !realm.is_ring1_managed() {
+            return Err(KernelErrorCode::PermissionDenied);
+        }
+        self.register_unit(spec)
     }
 
     /// Register or update a managed system unit specification (rejects DAG cycles & invalid specs).
@@ -339,7 +353,7 @@ impl<const N: usize> SystemProcManager<N> {
     ) -> usize {
         let mut buf = [KernelUpcallEventV2::empty(); 8];
         let kind_mask = KernelUpcallKind::ProcExited.bit() | KernelUpcallKind::DomainFault.bit();
-        let n = upcalls.drain_for_domain(u32::from(RING0_DOMAIN_PROCMGR), kind_mask, &mut buf);
+        let n = upcalls.drain_for_domain(u32::from(DOMAIN_PROCMGR), kind_mask, &mut buf);
         let mut handled = 0usize;
         for ev in buf.iter().take(n) {
             if ev.validate().is_err() {
@@ -347,8 +361,8 @@ impl<const N: usize> SystemProcManager<N> {
             }
             let dom_id = ev.source_domain_id;
             let mut f = FaultFrameV2 {
-                magic: RING0_FAULT_MAGIC,
-                abi_version: RING0_ABI_VERSION,
+                magic: ABI_FAULT_MAGIC,
+                abi_version: ABI_VERSION,
                 fault_code: (ev.detail_code & 0xFFFF) as u16,
                 faulting_tcb_id: ev.subject_id,
                 reserved0: 0,
@@ -366,6 +380,27 @@ impl<const N: usize> SystemProcManager<N> {
             }
         }
         handled
+    }
+
+    /// Explicitly transition a managed unit's lifecycle state validated by `SERVICE_FSM`.
+    #[inline]
+    pub fn transition_state(
+        &mut self,
+        slot: usize,
+        to: ServiceStateV2,
+    ) -> Result<ServiceStateV2, KernelErrorCode> {
+        if slot >= N || (self.occupied_mask & (1u64 << slot)) == 0 {
+            return Err(KernelErrorCode::ResourceNotFound);
+        }
+        let cur = self.hot_states[slot];
+        let _ = SERVICE_FSM.transition(cur as u8, to as u8)?;
+        self.set_slot_state(slot, to);
+        if to == ServiceStateV2::Running {
+            self.ready_mask |= 1u64 << slot;
+        } else {
+            self.ready_mask &= !(1u64 << slot);
+        }
+        Ok(to)
     }
 
     /// O(live) hot-SoA heartbeat timeout scanner; returns bitmask of timed-out ready slots.

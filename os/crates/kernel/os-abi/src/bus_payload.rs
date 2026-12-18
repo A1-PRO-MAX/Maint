@@ -6,7 +6,7 @@ use crate::error::KernelErrorCode;
 use crate::uri::CanonicalUriV2;
 
 pub use crate::tlv::{
-    DispatchTlvMeta, RING0_MAX_ARGS_TLV_ITEMS, encode_args_tlv_v2, find_tlv_value,
+    DispatchTlvMeta, KERN_MAX_ARGS_TLV_ITEMS, encode_args_tlv_v2, find_tlv_value,
     parse_dispatch_tlv_meta, read_tlv_u8, read_tlv_u32, read_tlv_u64, validate_args_tlv_v2,
 };
 

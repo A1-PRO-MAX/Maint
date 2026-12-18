@@ -1,6 +1,6 @@
 //! Schema v2 benchmarks 49..=56 covering pruned PCIe ECAM scan, ACPI firmware node emission,
 //! Ring 0 FirmwareInventoryTable & DriverPassthroughTable, zero-heap DmaWindowTable<16>,
-//! O(1) DeviceProber epoch skip, bus-bucket descending class match, and FirmwarePlatformHost loop.
+//! O(1) DeviceProber epoch skip, bus-bucket descending class match, and PlatformDriverHost loop.
 
 use core::hint::black_box;
 
@@ -12,7 +12,7 @@ use os_abi::firmware_abi::{FirmwareNodeDescV2, FirmwareNodeKind};
 use os_abi::passthrough_abi::{DmaWindowTable, PassthroughMode};
 use os_arch_x86_64::acpi::{McfgSegment, emit_firmware_nodes, parse_fadt, parse_hpet, parse_tpm2};
 use os_arch_x86_64::pci::{PciEcamReadPort, scan_mcfg_segment_readonly};
-use os_drv_fw_platform::{FirmwarePlatformHost, FirmwarePlatformOp, FirmwarePlatformReq};
+use os_drv_platform::{FirmwarePlatformOp, FirmwarePlatformReq, PlatformDriverHost};
 use os_svc_devmgr::{DeviceProber, DriverMatchTable, SliceBusEnumerator};
 use os_tcb::objects::{DriverPassthroughTable, FirmwareInventoryTable};
 
@@ -252,7 +252,7 @@ pub fn append_driver_tier_benchmarks(out: &mut Vec<MetricSample>) -> Result<(), 
     // 54. Ring 1 DeviceProber<32> O(1) unchanged-epoch fast skip
     let sample_dev = DeviceDescV2 {
         device_uid: 1,
-        bus_kind: RING0_BUS_KIND_PCIE_ECAM,
+        bus_kind: BUS_KIND_PCIE_ECAM,
         bus_addr_bdf: 0x0010,
         ..DeviceDescV2::empty()
     }
@@ -285,15 +285,15 @@ pub fn append_driver_tier_benchmarks(out: &mut Vec<MetricSample>) -> Result<(), 
     let mut class_tbl = DriverMatchTable::<64>::new();
     for idx in 0..64u32 {
         let bus = if idx < 32 {
-            RING0_BUS_KIND_PCIE_ECAM
+            BUS_KIND_PCIE_ECAM
         } else {
-            RING0_BUS_KIND_VIRTIO_MMIO
+            BUS_KIND_VIRTIO_MMIO
         };
         let rule = DriverMatchRuleV2 {
             rule_id: idx + 1,
-            class_id: RING0_DRIVER_CLASS_BLOCK,
+            class_id: DRV_CLASS_BLOCK,
             bus_kind: bus,
-            match_mask: RING0_MATCH_BUS | RING0_MATCH_CLASS | RING0_MATCH_SUBCLASS,
+            match_mask: SVC_MATCH_BUS | SVC_MATCH_CLASS | SVC_MATCH_SUBCLASS,
             class_code: PCI_SPEC_CLASS_MASS_STORAGE,
             subclass: if idx == 15 {
                 PCI_SPEC_SUBCLASS_NVME
@@ -310,7 +310,7 @@ pub fn append_driver_tier_benchmarks(out: &mut Vec<MetricSample>) -> Result<(), 
     }
     let nvme_probe = DeviceDescV2 {
         device_uid: 2,
-        bus_kind: RING0_BUS_KIND_PCIE_ECAM,
+        bus_kind: BUS_KIND_PCIE_ECAM,
         vendor_id: 0x144D,
         device_id: 0xA80A,
         class_code: PCI_SPEC_CLASS_MASS_STORAGE,
@@ -338,8 +338,8 @@ pub fn append_driver_tier_benchmarks(out: &mut Vec<MetricSample>) -> Result<(), 
         },
     ));
 
-    // 56. Ring 1 CPL3 FirmwarePlatformHost<16> + DriverDomainLoop thermal + TPM2 tick
-    let mut fw_host = FirmwarePlatformHost::<16>::new(85_000, 65_536);
+    // 56. Ring 1 CPL3 PlatformDriverHost<16> + DriverDomainLoop thermal + TPM2 tick
+    let mut fw_host = PlatformDriverHost::<16>::new(85_000, 65_536);
     let mut fw_loop = DriverDomainLoop::new(1001, 1, DriverTickBudget::default());
     fw_loop
         .arm_and_start()

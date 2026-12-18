@@ -3,15 +3,14 @@
 //! Translates live Ring 0 / Ring 1 runtime snapshots (`SystemLiveSnapshot`) into strongly-typed
 //! zero-heap `IdlResultTableV2` responses for both the human Ring 2 console and AI agents.
 
+use os_abi::color_abi::ConsoleThemePreset;
 use os_abi::constants::{
-    RING0_OP_COMPOSITOR_STATS, RING0_OP_CONSOLE_HELP, RING0_OP_CONSOLE_STATUS,
-    RING0_OP_DEVMGR_PROBE, RING0_OP_DEVMGR_TREE, RING0_OP_FW_TELEMETRY_READ, RING0_OP_GOV_INSPECT,
-    RING0_OP_IDL_SCHEMA_LIST, RING0_OP_PROCMGR_INSPECT, RING0_OP_PROCMGR_MEM_STATS,
-    RING0_OP_PROCMGR_SCHED_STATS, RING0_OP_STORAGE_DISK_LIST, RING0_OP_STORAGE_GROWTH_QUERY,
-    RING0_OP_STORAGE_POOL_INSPECT, RING0_PAGE_BYTES, RING0_TIER_T2_ELEVATED,
+    ABI_PAGE_BYTES, OP_COMPOSITOR_STATS, OP_CONSOLE_HELP, OP_CONSOLE_STATUS, OP_DEVMGR_PROBE,
+    OP_DEVMGR_TREE, OP_FW_TELEMETRY_READ, OP_GOV_INSPECT, OP_IDL_SCHEMA_LIST, OP_PROCMGR_INSPECT,
+    OP_PROCMGR_MEM_STATS, OP_PROCMGR_SCHED_STATS, OP_STORAGE_DISK_LIST, OP_STORAGE_GROWTH_QUERY,
+    OP_STORAGE_POOL_INSPECT, SVC_TIER_T2_ELEVATED,
 };
 use os_abi::idl::{IdlCellV2, IdlColumnDescV2, IdlResultTableV2};
-use os_abi::theme_abi::ConsoleThemePreset;
 
 use crate::idl_registry::IdlSchemaRegistry;
 
@@ -56,19 +55,19 @@ impl SystemQueryDispatcher {
         held_rights_mask: u32,
     ) -> Option<IdlResultTableV2> {
         match operation_id {
-            RING0_OP_CONSOLE_STATUS => Some(Self::build_sys_status(snap)),
-            RING0_OP_PROCMGR_SCHED_STATS => Some(Self::build_sched_stats(snap)),
-            RING0_OP_PROCMGR_MEM_STATS => Some(Self::build_mem_stats(snap)),
-            RING0_OP_COMPOSITOR_STATS => Some(Self::build_compositor_stats(snap)),
-            RING0_OP_DEVMGR_PROBE | RING0_OP_DEVMGR_TREE => Some(Self::build_dev_summary(snap)),
-            RING0_OP_STORAGE_DISK_LIST | RING0_OP_STORAGE_POOL_INSPECT => {
+            OP_CONSOLE_STATUS => Some(Self::build_sys_status(snap)),
+            OP_PROCMGR_SCHED_STATS => Some(Self::build_sched_stats(snap)),
+            OP_PROCMGR_MEM_STATS => Some(Self::build_mem_stats(snap)),
+            OP_COMPOSITOR_STATS => Some(Self::build_compositor_stats(snap)),
+            OP_DEVMGR_PROBE | OP_DEVMGR_TREE => Some(Self::build_dev_summary(snap)),
+            OP_STORAGE_DISK_LIST | OP_STORAGE_POOL_INSPECT => {
                 Some(Self::build_storage_summary(snap))
             }
-            RING0_OP_STORAGE_GROWTH_QUERY => Some(Self::build_growth_summary(snap)),
-            RING0_OP_PROCMGR_INSPECT => Some(Self::build_proc_summary(snap)),
-            RING0_OP_FW_TELEMETRY_READ => Some(Self::build_fw_summary(snap)),
-            RING0_OP_GOV_INSPECT => Some(Self::build_gov_summary(snap)),
-            RING0_OP_CONSOLE_HELP | RING0_OP_IDL_SCHEMA_LIST => {
+            OP_STORAGE_GROWTH_QUERY => Some(Self::build_growth_summary(snap)),
+            OP_PROCMGR_INSPECT => Some(Self::build_proc_summary(snap)),
+            OP_FW_TELEMETRY_READ => Some(Self::build_fw_summary(snap)),
+            OP_GOV_INSPECT => Some(Self::build_gov_summary(snap)),
+            OP_CONSOLE_HELP | OP_IDL_SCHEMA_LIST => {
                 Some(Self::build_idl_list(registry, held_rights_mask))
             }
             _ => None,
@@ -86,7 +85,7 @@ impl SystemQueryDispatcher {
     fn build_sys_status(s: &SystemLiveSnapshot) -> IdlResultTableV2 {
         let mut t = Self::kv_table("GATEOS LIVE SYSTEM STATUS (sys.status)");
         let theme = ConsoleThemePreset::from_u16(s.theme_preset_id)
-            .map_or("catppuccin-mocha", ConsoleThemePreset::name);
+            .map_or("slate-dark", ConsoleThemePreset::name);
         let _ = t.push_row(&[
             IdlCellV2::text("kernel_ticks"),
             IdlCellV2::U64(s.ticks_executed),
@@ -104,10 +103,7 @@ impl SystemQueryDispatcher {
         ]);
         let _ = t.push_row(&[
             IdlCellV2::text("mem_committed"),
-            IdlCellV2::Bytes(
-                s.mem_committed_pages
-                    .saturating_mul(RING0_PAGE_BYTES as u64),
-            ),
+            IdlCellV2::Bytes(s.mem_committed_pages.saturating_mul(ABI_PAGE_BYTES as u64)),
             IdlCellV2::text("ring0.mm"),
         ]);
         let _ = t.push_row(&[
@@ -172,22 +168,19 @@ impl SystemQueryDispatcher {
         let mut t = Self::kv_table("MEMORY COMMIT & POOL TELEMETRY");
         let _ = t.push_row(&[
             IdlCellV2::text("committed_bytes"),
-            IdlCellV2::Bytes(
-                s.mem_committed_pages
-                    .saturating_mul(RING0_PAGE_BYTES as u64),
-            ),
+            IdlCellV2::Bytes(s.mem_committed_pages.saturating_mul(ABI_PAGE_BYTES as u64)),
             IdlCellV2::text("ring0.mm"),
         ]);
         let _ = t.push_row(&[
             IdlCellV2::text("total_managed_bytes"),
-            IdlCellV2::Bytes(s.mem_total_pages.saturating_mul(RING0_PAGE_BYTES as u64)),
+            IdlCellV2::Bytes(s.mem_total_pages.saturating_mul(ABI_PAGE_BYTES as u64)),
             IdlCellV2::text("ring0.mm"),
         ]);
         t
     }
 
     fn build_compositor_stats(s: &SystemLiveSnapshot) -> IdlResultTableV2 {
-        let mut t = Self::kv_table("DOD RENDER COMPOSITOR TELEMETRY");
+        let mut t = Self::kv_table("RENDER COMPOSITOR TELEMETRY");
         let _ = t.push_row(&[
             IdlCellV2::text("frames_committed"),
             IdlCellV2::U64(s.compositor_frames),
@@ -230,12 +223,12 @@ impl SystemQueryDispatcher {
         ]);
         let _ = t.push_row(&[
             IdlCellV2::text("pool_used"),
-            IdlCellV2::Bytes(s.pool_used_blocks.saturating_mul(RING0_PAGE_BYTES as u64)),
+            IdlCellV2::Bytes(s.pool_used_blocks.saturating_mul(ABI_PAGE_BYTES as u64)),
             IdlCellV2::text("ring1.storage"),
         ]);
         let _ = t.push_row(&[
             IdlCellV2::text("pool_capacity"),
-            IdlCellV2::Bytes(s.pool_total_blocks.saturating_mul(RING0_PAGE_BYTES as u64)),
+            IdlCellV2::Bytes(s.pool_total_blocks.saturating_mul(ABI_PAGE_BYTES as u64)),
             IdlCellV2::text("ring1.storage"),
         ]);
         t
@@ -245,7 +238,7 @@ impl SystemQueryDispatcher {
         let mut t = Self::kv_table("STORAGE GROWTH SNAPSHOT");
         let _ = t.push_row(&[
             IdlCellV2::text("used_attributed"),
-            IdlCellV2::Bytes(s.pool_used_blocks.saturating_mul(RING0_PAGE_BYTES as u64)),
+            IdlCellV2::Bytes(s.pool_used_blocks.saturating_mul(ABI_PAGE_BYTES as u64)),
             IdlCellV2::text("ring1.storage"),
         ]);
         let _ = t.push_row(&[
@@ -253,7 +246,7 @@ impl SystemQueryDispatcher {
             IdlCellV2::Bytes(
                 s.pool_total_blocks
                     .saturating_sub(s.pool_used_blocks)
-                    .saturating_mul(RING0_PAGE_BYTES as u64),
+                    .saturating_mul(ABI_PAGE_BYTES as u64),
             ),
             IdlCellV2::text("ring1.storage"),
         ]);
@@ -304,7 +297,7 @@ impl SystemQueryDispatcher {
         let _ = t.add_column(IdlColumnDescV2::new("TIER", 5));
         let _ = t.add_column(IdlColumnDescV2::new("DOMAIN", 7));
         let _ = t.add_column(IdlColumnDescV2::new("SUMMARY", 32));
-        registry.for_each_scoped(RING0_TIER_T2_ELEVATED, held_rights_mask, "", |c| {
+        registry.for_each_scoped(SVC_TIER_T2_ELEVATED, held_rights_mask, "", |c| {
             let tier = match c.required_tier {
                 0 => "T0",
                 1 => "T1",

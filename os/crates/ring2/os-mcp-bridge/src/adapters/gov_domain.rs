@@ -2,7 +2,7 @@
 //! no authoritative policy state — `policy.apply` forwards validated tighten-only JSON).
 
 use os_abi::Ring0ClientPort;
-use os_abi::constants::{RING0_DOMAIN_GOV, RING0_OP_GOV_APPLY, RING0_OP_GOV_INSPECT};
+use os_abi::constants::{DOMAIN_GOV, OP_GOV_APPLY, OP_GOV_INSPECT};
 use os_abi::uri::CanonicalUriV2;
 use os_wire_proto::{
     JsonValue, ProtoError, encode_tlv_items, parse_json_strict, static_policy_from_json,
@@ -57,8 +57,8 @@ pub fn call<P: Ring0ClientPort>(
         return Err(ProtoError::InvalidParams("not a kern.gov tool"));
     };
     let tool_id = match short {
-        "policy_inspect" | "approval_status" => RING0_OP_GOV_INSPECT,
-        "policy_apply" => RING0_OP_GOV_APPLY,
+        "policy_inspect" | "approval_status" => OP_GOV_INSPECT,
+        "policy_apply" => OP_GOV_APPLY,
         _ => {
             return Err(ProtoError::Kernel(
                 os_abi::error::KernelErrorCode::UnknownOpcode,
@@ -85,7 +85,7 @@ pub fn call<P: Ring0ClientPort>(
             &KernelToolCallCtx {
                 session_badge,
                 request_id,
-                domain_id: RING0_DOMAIN_GOV,
+                domain_id: DOMAIN_GOV,
                 tool_id,
                 tool_name: "policy_apply",
                 allow_preview: true,
@@ -100,7 +100,7 @@ pub fn call<P: Ring0ClientPort>(
         &KernelToolCallCtx {
             session_badge,
             request_id,
-            domain_id: RING0_DOMAIN_GOV,
+            domain_id: DOMAIN_GOV,
             tool_id,
             tool_name: short,
             allow_preview: false,

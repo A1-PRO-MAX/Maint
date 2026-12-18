@@ -66,19 +66,21 @@ pub fn build_baseline_json(
 ) -> String {
     let mut out = String::from("{\n  \"schemaVersion\": 2,\n  \"metrics\": [\n");
     for (i, s) in samples.iter().enumerate() {
+        let mut baseline_ns = s.p50_ns;
         let mut warn_ns = (s.p50_ns * 1.45).max(s.p50_ns + 6.0).min(s.target_max_ns);
         let mut max_ns = (s.p50_ns * 2.50).max(s.p50_ns + 18.0).max(s.target_max_ns);
         if let Some(prev) = prev_metrics.and_then(|list| list.iter().find(|m| m.name == s.name)) {
             warn_ns = warn_ns.min(prev.warn_ns);
             max_ns = max_ns.min(prev.max_ns);
+            baseline_ns = baseline_ns.min(warn_ns);
         }
-        warn_ns = warn_ns.max(s.p50_ns);
+        warn_ns = warn_ns.max(baseline_ns);
         max_ns = max_ns.max(warn_ns);
         let comma = if i + 1 < samples.len() { "," } else { "" };
         let _ = writeln!(
             out,
             "    {{\"name\": \"{}\", \"baselineNs\": {:.2}, \"warnNs\": {:.2}, \"maxNs\": {:.2}, \"p95RatioWarn\": 3.00, \"p99RatioWarn\": 4.00, \"maxAllocs\": 0}}{comma}",
-            s.name, s.p50_ns, warn_ns, max_ns
+            s.name, baseline_ns, warn_ns, max_ns
         );
     }
     out.push_str("  ],\n  \"footprints\": [\n");

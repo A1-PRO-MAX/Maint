@@ -10,5 +10,5 @@ pub mod host_loop;
 pub mod scancode_fsm;
 
 pub use class_mgr::{InputClassManager, default_input_match_rules};
-pub use host_loop::InputLoopHost;
+pub use host_loop::InputDriverHost;
 pub use scancode_fsm::{ScancodeSet1Fsm, VirtioInputEventRaw, keycode_to_ascii};

@@ -1,54 +1,63 @@
 #![allow(clippy::panic_in_result_fn)]
-//! End-to-end tests for Ring 2 `ConsoleSessionLoop`, dynamic IDL parsing/completion,
-//! `IdlResultTableV2` rendering, and anti-stale-Enter `ApprovalCardOverlay`.
+//! End-to-end separation test: Ring 2 `HeadlessConsoleSession` dispatches typed IDL requests
+//! while Ring 1 `os-svc-compositor::ApprovalCardOverlay` exclusively handles T2 approvals.
 
+use os_abi::catalog_view::CatalogProjectionView;
 use os_abi::constants::{
-    RING0_APPROVAL_ARM_DELAY_TICKS, RING0_CAP_RIGHT_ALL, RING0_KEY_ENTER, RING0_TIER_MAX,
+    DOMAIN_STORAGE, KERN_CAP_RIGHT_ALL, KEY_ENTER, OP_STORAGE_DISK_FORMAT,
+    SVC_APPROVAL_ARM_DELAY_TICKS, SVC_TIER_MAX,
 };
 use os_abi::input_abi::{KeyActionV2, KeyCodeV2, KeyEventV2, KeyModifiersV2};
 use os_abi::native_bus::ApprovalAuthority;
-use os_console::{ApprovalKeyOutcome, ConsoleLoopEvent, ConsoleSessionLoop};
+use os_console::{ConsoleLoopEvent, HeadlessConsoleSession};
+use os_svc_bus::{IdlSchemaRegistry, project_registry_to_view};
+use os_svc_compositor::{
+    ApprovalCardOverlay, ApprovalKeyOutcome, ApprovalPromptSpec, ApprovalPromptView,
+};
 
 fn type_line(
-    loop_ctl: &mut ConsoleSessionLoop<80, 24>,
+    loop_ctl: &mut HeadlessConsoleSession<80, 24>,
     line: &str,
     tick: &mut u64,
 ) -> ConsoleLoopEvent {
     for &b in line.as_bytes() {
         *tick += 1;
-        let _ = loop_ctl.feed_serial_byte(b, *tick, ApprovalAuthority::HumanSupervisor);
+        let _ = loop_ctl.feed_serial_byte(b, *tick);
     }
     *tick += 1;
-    loop_ctl.feed_serial_byte(b'\n', *tick, ApprovalAuthority::HumanSupervisor)
+    loop_ctl.feed_serial_byte(b'\n', *tick)
 }
 
 #[test]
-fn interactive_console_idl_completion_cancel_and_anti_stale_enter_approval() -> Result<(), String> {
-    let mut ctl = ConsoleSessionLoop::<80, 24>::new(
-        "HUMAN_SUPERVISOR",
-        RING0_TIER_MAX,
-        RING0_CAP_RIGHT_ALL,
+fn ring2_headless_console_and_ring1_approval_overlay_separation() -> Result<(), String> {
+    let reg = IdlSchemaRegistry::<32>::with_builtins().map_err(|e| format!("{e:?}"))?;
+    let mut cat = CatalogProjectionView::<32>::new();
+    let _ = project_registry_to_view(&reg, SVC_TIER_MAX, KERN_CAP_RIGHT_ALL, u32::MAX, &mut cat);
+    let mut ctl = HeadlessConsoleSession::<80, 24>::new(
+        cat,
+        "USER_SESSION",
+        SVC_TIER_MAX,
+        KERN_CAP_RIGHT_ALL,
         7,
-    )
-    .map_err(|e| format!("{e:?}"))?;
+    );
     let mut tick = 10u64;
 
     // 1. Dynamic IDL completion (Tab on "storage.disk.") completes unambiguously to "storage.disk.format".
     for &b in b"storage.disk." {
         tick += 1;
-        let _ = ctl.feed_serial_byte(b, tick, ApprovalAuthority::None);
+        let _ = ctl.feed_serial_byte(b, tick);
     }
     tick += 1;
     assert_eq!(
-        ctl.feed_serial_byte(b'\t', tick, ApprovalAuthority::None),
+        ctl.feed_serial_byte(b'\t', tick),
         ConsoleLoopEvent::Completed(1)
     );
     assert_eq!(ctl.input_str(), "storage.disk.format");
 
-    // 2. Ctrl+C emits non-POSIX NativeOpKind::Cancel and clears line.
+    // 2. Ctrl+C emits CancelDispatched and clears line.
     tick += 1;
     assert_eq!(
-        ctl.feed_serial_byte(0x03, tick, ApprovalAuthority::None),
+        ctl.feed_serial_byte(0x03, tick),
         ConsoleLoopEvent::CancelDispatched
     );
     assert_eq!(ctl.input_str(), "");
@@ -64,64 +73,73 @@ fn interactive_console_idl_completion_cancel_and_anti_stale_enter_approval() -> 
     let bad_ev = type_line(&mut ctl, "sys.status | sh", &mut tick);
     assert!(matches!(bad_ev, ConsoleLoopEvent::ParseRejected(_)));
 
-    // 5. T2 destructive `storage.disk.format --device 1` opens trusted ApprovalCardOverlay with bumped focus_gen.
-    let prev_gen = ctl.focus_generation();
+    // 5. Ring 2 dispatches T2 `storage.disk.format --device 1` to Ring 1; Ring 1 opens Layer 2 overlay.
     let t2_ev = type_line(&mut ctl, "storage.disk.format --device 1", &mut tick);
-    let ConsoleLoopEvent::ApprovalRequired {
-        focus_generation: modal_gen,
-        ..
-    } = t2_ev
-    else {
-        return Err(format!("expected ApprovalRequired, got {t2_ev:?}"));
+    let ConsoleLoopEvent::IdlDispatched(inv) = t2_ev else {
+        return Err(format!("expected IdlDispatched, got {t2_ev:?}"));
     };
-    assert_eq!(modal_gen, prev_gen + 1);
+    assert_eq!(inv.header.domain_id, DOMAIN_STORAGE);
+    assert_eq!(inv.header.operation_id, OP_STORAGE_DISK_FORMAT);
 
-    // 5a. Stale focus_generation Enter MUST be rejected!
+    // Ring 1 compositor stages & enforces anti-stale-Enter ApprovalCardOverlay.
+    let prompt = ApprovalPromptView::try_from_spec(ApprovalPromptSpec {
+        approval_id: 1,
+        policy_epoch: 7,
+        session_badge: 1,
+        domain_id: inv.header.domain_id,
+        operation_id: inv.header.operation_id,
+        bound_uri_sha256: [0xA1; 32],
+        bound_args_sha256: [0xB2; 32],
+        bound_profile_sha256: [0xC3; 32],
+        nonce: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
+    })
+    .map_err(|e| format!("{e:?}"))?;
+    let mut overlay = ApprovalCardOverlay::new();
+    overlay
+        .open(prompt, 2, tick)
+        .map_err(|e| format!("{e:?}"))?;
+
     let stale_enter = KeyEventV2::new(
-        KeyCodeV2(RING0_KEY_ENTER),
+        KeyCodeV2(KEY_ENTER),
         KeyActionV2::Press,
         KeyModifiersV2(0),
         u32::from(b'\n'),
-        prev_gen,
+        1,
         tick + 10,
     );
     assert_eq!(
-        ctl.feed_key_event(stale_enter, tick + 10, ApprovalAuthority::HumanSupervisor),
-        ConsoleLoopEvent::ApprovalOutcome(ApprovalKeyOutcome::RejectedStaleFocus)
+        overlay.handle_key_event(stale_enter, tick + 10, ApprovalAuthority::HumanSupervisor),
+        ApprovalKeyOutcome::RejectedStaleFocus
     );
-
-    // 5b. Even with fresh focus_gen after arming delay, blind Enter is FORBIDDEN!
-    tick += RING0_APPROVAL_ARM_DELAY_TICKS + 1;
+    tick += SVC_APPROVAL_ARM_DELAY_TICKS + 1;
     let fresh_enter = KeyEventV2::new(
-        KeyCodeV2(RING0_KEY_ENTER),
+        KeyCodeV2(KEY_ENTER),
         KeyActionV2::Press,
         KeyModifiersV2(0),
         u32::from(b'\n'),
-        modal_gen,
+        2,
         tick,
     );
     assert_eq!(
-        ctl.feed_key_event(fresh_enter, tick, ApprovalAuthority::HumanSupervisor),
-        ConsoleLoopEvent::ApprovalOutcome(ApprovalKeyOutcome::IgnoredEnterForbidden)
+        overlay.handle_key_event(fresh_enter, tick, ApprovalAuthority::HumanSupervisor),
+        ApprovalKeyOutcome::IgnoredEnterForbidden
     );
-
-    // 5c. Ordinary caller (`ApprovalAuthority::None`) cannot approve even by pressing 'A'!
     let key_a = KeyEventV2::new(
         KeyCodeV2(30),
         KeyActionV2::Press,
         KeyModifiersV2(0),
         u32::from(b'a'),
-        modal_gen,
+        2,
         tick,
     );
     assert!(matches!(
-        ctl.feed_key_event(key_a, tick, ApprovalAuthority::None),
-        ConsoleLoopEvent::ApprovalOutcome(ApprovalKeyOutcome::AuthorityDenied(_))
+        overlay.handle_key_event(key_a, tick, ApprovalAuthority::None),
+        ApprovalKeyOutcome::AuthorityDenied(_)
     ));
-
-    // 5d. Dedicated HumanSupervisor pressing explicit 'A' seals 184 B CRC32C approval response!
-    let sealed = ctl.feed_key_event(key_a, tick, ApprovalAuthority::HumanSupervisor);
-    assert!(matches!(sealed, ConsoleLoopEvent::ApprovalSealed(_)));
-    assert!(!ctl.overlay.is_active());
+    assert!(matches!(
+        overlay.handle_key_event(key_a, tick, ApprovalAuthority::HumanSupervisor),
+        ApprovalKeyOutcome::Decided(_)
+    ));
+    assert!(!overlay.is_active());
     Ok(())
 }

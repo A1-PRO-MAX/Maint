@@ -3,8 +3,7 @@
 
 use os_abi::bitset_pool::GenHandle;
 use os_abi::constants::{
-    RING0_BUS_KIND_PCIE_ECAM, RING0_DRIVER_CLASS_BLOCK, RING0_DRIVER_CLASS_EXT_BASE,
-    RING0_MATCH_BUS, RING0_MATCH_VENDOR,
+    BUS_KIND_PCIE_ECAM, DRV_CLASS_BLOCK, DRV_CLASS_EXT_BASE, SVC_MATCH_BUS, SVC_MATCH_VENDOR,
 };
 use os_abi::device_abi::{
     DeviceAdmissionPort, DeviceDescV2, DeviceLifecycleState, DriverBindPlanV2, DriverClassId,
@@ -112,7 +111,7 @@ fn devmgr_power_states_parent_child_cascade_unplug_and_class_registry() {
     let mut reg = ClassManagerRegistry::<8>::new();
     assert!(
         reg.register(ClassManagerMeta {
-            class_id: DriverClassId(RING0_DRIVER_CLASS_EXT_BASE + 1),
+            class_id: DriverClassId(DRV_CLASS_EXT_BASE + 1),
             owner_domain_id: 30,
             service_id: 300,
             flags: 0,
@@ -122,7 +121,7 @@ fn devmgr_power_states_parent_child_cascade_unplug_and_class_registry() {
     );
     assert_eq!(
         reg.register(ClassManagerMeta {
-            class_id: DriverClassId(RING0_DRIVER_CLASS_EXT_BASE + 1),
+            class_id: DriverClassId(DRV_CLASS_EXT_BASE + 1),
             owner_domain_id: 31,
             service_id: 301,
             flags: 0,
@@ -135,9 +134,9 @@ fn devmgr_power_states_parent_child_cascade_unplug_and_class_registry() {
     let mut rules = DriverMatchTable::<8>::new();
     let rule = DriverMatchRuleV2 {
         rule_id: 1,
-        class_id: RING0_DRIVER_CLASS_BLOCK,
-        bus_kind: RING0_BUS_KIND_PCIE_ECAM,
-        match_mask: RING0_MATCH_BUS | RING0_MATCH_VENDOR,
+        class_id: DRV_CLASS_BLOCK,
+        bus_kind: BUS_KIND_PCIE_ECAM,
+        match_mask: SVC_MATCH_BUS | SVC_MATCH_VENDOR,
         vendor_id: 0x1AF4,
         driver_image_hash_prefix: 7,
         priority: 10,
@@ -149,21 +148,21 @@ fn devmgr_power_states_parent_child_cascade_unplug_and_class_registry() {
     let mut orch = DriverOrchestrator::<16>::new(1);
     let parent = DeviceDescV2 {
         device_uid: 100,
-        bus_kind: RING0_BUS_KIND_PCIE_ECAM,
+        bus_kind: BUS_KIND_PCIE_ECAM,
         vendor_id: 0x1AF4,
         ..DeviceDescV2::empty()
     }
     .seal();
     let child_a = DeviceDescV2 {
         device_uid: 101,
-        bus_kind: RING0_BUS_KIND_PCIE_ECAM,
+        bus_kind: BUS_KIND_PCIE_ECAM,
         vendor_id: 0x1AF4,
         ..DeviceDescV2::empty()
     }
     .seal();
     let child_b = DeviceDescV2 {
         device_uid: 102,
-        bus_kind: RING0_BUS_KIND_PCIE_ECAM,
+        bus_kind: BUS_KIND_PCIE_ECAM,
         vendor_id: 0x1AF4,
         ..DeviceDescV2::empty()
     }

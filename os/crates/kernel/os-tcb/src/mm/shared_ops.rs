@@ -5,7 +5,9 @@ use os_abi::arch_port::PagePerms;
 use os_abi::error::KernelErrorCode;
 
 use super::commit_pool::MemoryCommitController;
-use super::types::{MemoryClass, SharedRegionEntry, SharedRegionHandle, VmaEntry, VmaHandle};
+use super::types::{
+    MemoryClass, PAGE_BYTES, SharedRegionEntry, SharedRegionHandle, VmaEntry, VmaHandle,
+};
 
 impl<const DOMAINS: usize, const VMAS: usize, const SHARED: usize>
     MemoryCommitController<DOMAINS, VMAS, SHARED>
@@ -99,6 +101,9 @@ impl<const DOMAINS: usize, const VMAS: usize, const SHARED: usize>
             .generation
             .checked_add(1)
             .ok_or(KernelErrorCode::CapRetired)?;
+        let end_vaddr = base_vaddr.saturating_add(pages.saturating_mul(PAGE_BYTES));
+        self.vma_index
+            .insert(target_domain_id, base_vaddr, end_vaddr, v_slot as u16)?;
         self.active_vma_mask |= 1u64 << v_slot;
         self.vmas[v_slot] = VmaEntry {
             active: true,
@@ -147,8 +152,11 @@ impl<const DOMAINS: usize, const VMAS: usize, const SHARED: usize>
         0
     }
 
-    /// Release one VMA and return the exact count of physical pages freed back to the global pool.
-    pub fn release_vma(&mut self, handle: VmaHandle) -> Result<u64, KernelErrorCode> {
+    fn release_vma_inner(
+        &mut self,
+        handle: VmaHandle,
+        update_index: bool,
+    ) -> Result<u64, KernelErrorCode> {
         let idx = self.validate_vma(handle)?;
         let v = self.vmas[idx];
         let d_idx = self
@@ -177,6 +185,9 @@ impl<const DOMAINS: usize, const VMAS: usize, const SHARED: usize>
         };
         self.domains[d_idx].reserved_virtual_pages -= v.reserved_pages;
         self.total_reserved_virtual_pages -= v.reserved_pages;
+        if update_index {
+            self.vma_index.remove(v.domain_id, v.base_vaddr, idx as u16);
+        }
         self.active_vma_mask &= !(1u64 << idx);
         if self.vmas[idx].generation == u32::MAX {
             self.retired_vma_mask |= 1u64 << idx;
@@ -185,6 +196,11 @@ impl<const DOMAINS: usize, const VMAS: usize, const SHARED: usize>
         self.vmas[idx].committed_pages = 0;
         self.vmas[idx].reserved_pages = 0;
         Ok(freed_phys)
+    }
+
+    /// Release one VMA and return the exact count of physical pages freed back to the global pool.
+    pub fn release_vma(&mut self, handle: VmaHandle) -> Result<u64, KernelErrorCode> {
+        self.release_vma_inner(handle, true)
     }
 
     /// Deterministic domain teardown: releases every VMA and owner-held shared reference of
@@ -204,7 +220,7 @@ impl<const DOMAINS: usize, const VMAS: usize, const SHARED: usize>
                     generation: self.vmas[i].generation,
                     domain_id,
                 };
-                freed += self.release_vma(h)?;
+                freed += self.release_vma_inner(h, false)?;
             }
         }
         let mut scan_s = self.active_shared_mask;
@@ -220,7 +236,24 @@ impl<const DOMAINS: usize, const VMAS: usize, const SHARED: usize>
         self.domains[d_idx].active = false;
         self.domain_active_mask &= !(1u64 << d_idx);
         self.domain_ids[d_idx] = 0;
+        let _ = self.vma_index.remove_domain(domain_id);
         Ok(freed)
+    }
+
+    /// O(log N) virtual-address-to-VMA lookup backed by [`super::vma_index::VmaRangeIndex`].
+    #[must_use]
+    pub fn lookup_vma_by_vaddr(&self, domain_id: u32, vaddr: u64) -> Option<VmaHandle> {
+        let slot = self.vma_index.find_containing(domain_id, vaddr)?;
+        let v = &self.vmas[usize::from(slot)];
+        if v.active && v.domain_id == domain_id {
+            Some(VmaHandle {
+                slot,
+                generation: v.generation,
+                domain_id,
+            })
+        } else {
+            None
+        }
     }
 
     /// Atomically commit a batch of `(VmaHandle, pages)` requests; rolls back earlier entries on error.

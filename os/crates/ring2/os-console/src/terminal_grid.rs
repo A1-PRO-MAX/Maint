@@ -1,19 +1,21 @@
-//! DOD SoA O(1)-scroll terminal character grid (`TerminalGridSoA`, `#![no_std]`, zero unsafe, zero alloc).
+//! SoA O(1)-scroll Layer 0 terminal character grid (`TerminalGridSoA`, `#![no_std]`, zero unsafe, zero alloc).
 //!
-//! Stores 5 bytes per cell (`u16` Unicode glyph + `u8` fg palette idx + `u8` bg palette idx + `u8` attr),
-//! performs O(1) zero-copy scrolling via `ring_top`, and tracks exact per-row `(min_col, max_col)`
-//! dirty column spans for minimal incremental WB-RAM rasterization.
+//! Stores 5 bytes per cell (`u16` Unicode glyph + `u8` client fg slot + `u8` client bg slot + `u8` attr),
+//! performs O(1) zero-copy scrolling via `ring_top`, sanitizes control bytes, clamps all color indices
+//! to `ClientColorSlot` (`0..=20`), and tracks exact per-row `(min_col, max_col)` dirty spans.
 
-use os_abi::constants::{RING0_GLYPH_HEIGHT_PX, RING0_GLYPH_WIDTH_PX};
-use os_abi::theme_abi::{ConsoleThemeConfigV2, PAL_BG, PAL_FG};
-use os_svc_compositor::RasterGridParams;
+use os_abi::color_abi::{
+    CLIENT_COLOR_COUNT, ClientPaletteV2, PAL_BG, PAL_FG, sanitize_display_byte,
+};
+use os_abi::constants::{UI_GLYPH_HEIGHT_PX, UI_GLYPH_WIDTH_PX};
+use os_abi::display_abi::RasterGridParams;
 
-/// Default grid geometry fitting `1024x768` with `16px x 12px` Catppuccin Mocha margins (`124 x 46`).
+/// Default grid geometry fitting `1024x768` with `16px x 12px` padding (`124 x 46`).
 pub const DEFAULT_GRID_COLS: usize = 124;
 pub const DEFAULT_GRID_ROWS: usize = 46;
 pub const DEFAULT_GRID_CELLS: usize = DEFAULT_GRID_COLS * DEFAULT_GRID_ROWS;
 
-/// Fixed-capacity DOD SoA terminal grid (`COLS * ROWS == CELLS`, `ROWS <= 64`, 0 heap).
+/// Fixed-capacity SoA terminal grid (`COLS * ROWS == CELLS`, `ROWS <= 64`, 0 heap).
 #[derive(Debug, Clone)]
 pub struct TerminalGridSoA<
     const COLS: usize = DEFAULT_GRID_COLS,
@@ -83,8 +85,8 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize> TerminalGridSoA<C
     pub const fn for_framebuffer(fb_w: u16, fb_h: u16, pad_x: u16, pad_y: u16) -> Self {
         let usable_w = fb_w.saturating_sub(pad_x.saturating_mul(2));
         let usable_h = fb_h.saturating_sub(pad_y.saturating_mul(2));
-        let cols = usable_w / RING0_GLYPH_WIDTH_PX;
-        let rows = usable_h / RING0_GLYPH_HEIGHT_PX;
+        let cols = usable_w / UI_GLYPH_WIDTH_PX;
+        let rows = usable_h / UI_GLYPH_HEIGHT_PX;
         Self::new(cols, rows)
     }
 
@@ -92,8 +94,8 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize> TerminalGridSoA<C
     pub fn set_visible_for_framebuffer(&mut self, fb_w: u16, fb_h: u16, pad_x: u16, pad_y: u16) {
         let usable_w = fb_w.saturating_sub(pad_x.saturating_mul(2));
         let usable_h = fb_h.saturating_sub(pad_y.saturating_mul(2));
-        let cols = (usable_w / RING0_GLYPH_WIDTH_PX).clamp(1, COLS as u16);
-        let rows = (usable_h / RING0_GLYPH_HEIGHT_PX).clamp(1, ROWS as u16);
+        let cols = (usable_w / UI_GLYPH_WIDTH_PX).clamp(1, COLS as u16);
+        let rows = (usable_h / UI_GLYPH_HEIGHT_PX).clamp(1, ROWS as u16);
         self.visible_cols = cols;
         self.visible_rows = rows;
     }
@@ -184,9 +186,19 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize> TerminalGridSoA<C
         let phys_row = (usize::from(self.ring_top) + vis_row) % ROWS;
         let idx = phys_row * COLS + col;
         if idx < CELLS {
+            let safe_fg = if usize::from(fg) < CLIENT_COLOR_COUNT {
+                fg
+            } else {
+                PAL_FG
+            };
+            let safe_bg = if usize::from(bg) < CLIENT_COLOR_COUNT {
+                bg
+            } else {
+                PAL_BG
+            };
             self.cells_glyph[idx] = glyph;
-            self.cells_fg[idx] = fg;
-            self.cells_bg[idx] = bg;
+            self.cells_fg[idx] = safe_fg;
+            self.cells_bg[idx] = safe_bg;
             self.cells_attr[idx] = attr;
             self.mark_dirty_cell(vis_row, col);
         }
@@ -223,7 +235,9 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize> TerminalGridSoA<C
                 break;
             }
             let cp = u32::from(ch);
-            let glyph = if cp <= u32::from(u16::MAX) {
+            let glyph = if cp < 0x80 {
+                u16::from(sanitize_display_byte(cp as u8))
+            } else if cp <= u32::from(u16::MAX) {
                 cp as u16
             } else {
                 0x3F
@@ -284,7 +298,7 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize> TerminalGridSoA<C
         usize::from(self.cursor_row)
     }
 
-    /// Borrow a zero-copy [`RasterGridParams`] view for `os_svc_compositor::rasterize_soa_grid_diff`.
+    /// Borrow a zero-copy [`RasterGridParams`] view for L0 client grid rasterization.
     #[must_use]
     pub fn raster_params(
         &self,
@@ -292,7 +306,7 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize> TerminalGridSoA<C
         fb_height: u16,
         fb_stride: usize,
         pixel_format: u16,
-        theme: ConsoleThemeConfigV2,
+        theme: ClientPaletteV2,
     ) -> RasterGridParams<'_> {
         RasterGridParams {
             cols: COLS,

@@ -10,11 +10,10 @@
 //! - `count`: scalar row-count aggregation
 //! - `plumb <rule_id>`: Plan 9 attribute-checked `PlumberRouter::dispatch_ref` tee
 
-use os_abi::constants::{
-    RING0_DOMAIN_PLUMBER, RING0_IDL_MAX_TABLE_COLS, RING0_IDL_MAX_TABLE_ROWS, RING0_MAX_PIPE_STAGES,
-};
+use os_abi::constants::{DOMAIN_PLUMBER, IDL_MAX_TABLE_COLS, IDL_MAX_TABLE_ROWS, PIPE_MAX_STAGES};
 use os_abi::error::KernelErrorCode;
 use os_abi::idl::{IdlCellV2, IdlColumnDescV2, IdlOpContractV2, IdlResultTableV2};
+use os_abi::operation_abi::DataFreshness;
 
 use crate::graph::{TypedGraphEdge, TypedGraphNode, TypedOpGraph};
 pub use crate::pipe_ops::{MAX_SELECT_COLS, PipeStageSpec};
@@ -26,7 +25,7 @@ const PIPE_TABLE_SCHEMA_ID: u16 = 1;
 /// Bounded zero-heap Plan 9 strongly-typed pipeline (`<= 8` stages).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Plan9TypedPipeline {
-    stages: [PipeStageSpec; RING0_MAX_PIPE_STAGES],
+    stages: [PipeStageSpec; PIPE_MAX_STAGES],
     stage_count: u8,
     cancelled: bool,
     revoked: bool,
@@ -44,8 +43,20 @@ impl Plan9TypedPipeline {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            stages: [PipeStageSpec::Empty; RING0_MAX_PIPE_STAGES],
+            stages: [PipeStageSpec::Empty; PIPE_MAX_STAGES],
             stage_count: 0,
+            cancelled: false,
+            revoked: false,
+            cap_slot: 0,
+            cap_generation: 0,
+        }
+    }
+
+    #[must_use]
+    pub const fn from_stage_list(list: &os_abi::pipe_stage_abi::PipeStageList) -> Self {
+        Self {
+            stages: list.stages,
+            stage_count: list.stage_count,
             cancelled: false,
             revoked: false,
             cap_slot: 0,
@@ -94,12 +105,27 @@ impl Plan9TypedPipeline {
             return Err(KernelErrorCode::InvalidField);
         }
         let idx = usize::from(self.stage_count);
-        if idx >= RING0_MAX_PIPE_STAGES {
+        if idx >= PIPE_MAX_STAGES {
             return Err(KernelErrorCode::QuotaExceeded);
         }
         self.stages[idx] = stage;
         self.stage_count += 1;
         Ok(())
+    }
+
+    /// Guarded execution refusing non-computable (`Unavailable` / `Stale`) sources in math/filter stages.
+    pub fn execute_table_with_freshness<const R: usize, const E: usize>(
+        &self,
+        source: &IdlResultTableV2,
+        freshness: DataFreshness,
+        plumber: Option<&mut PlumberRouter<R, E>>,
+        caller_domain_id: u32,
+        policy_epoch: u64,
+    ) -> Result<IdlResultTableV2, KernelErrorCode> {
+        if !freshness.is_computable() && self.stage_count > 0 {
+            return Err(KernelErrorCode::StalePolicyEpoch);
+        }
+        self.execute_table(source, plumber, caller_domain_id, policy_epoch)
     }
 
     /// Compile this pipeline into an acyclic schema-validated [`TypedOpGraph`] before execution.
@@ -137,7 +163,7 @@ impl Plan9TypedPipeline {
             let nid = (i + 2) as u16;
             graph.add_node(TypedGraphNode {
                 node_id: nid,
-                domain_id: RING0_DOMAIN_PLUMBER,
+                domain_id: DOMAIN_PLUMBER,
                 operation_id: 0x0400 + u32::from(kind as u8),
                 input_schema_id: prev_schema,
                 output_schema_id: PIPE_TABLE_SCHEMA_ID,
@@ -183,16 +209,16 @@ impl Plan9TypedPipeline {
         sender_badge: u64,
     ) -> Result<IdlResultTableV2, KernelErrorCode> {
         self.ensure_runnable()?;
-        let total_rows = usize::from(input.row_count).min(RING0_IDL_MAX_TABLE_ROWS);
-        let total_cols = usize::from(input.col_count).min(RING0_IDL_MAX_TABLE_COLS);
-        let mut order = [0u8; RING0_IDL_MAX_TABLE_ROWS];
+        let total_rows = usize::from(input.row_count).min(IDL_MAX_TABLE_ROWS);
+        let total_cols = usize::from(input.col_count).min(IDL_MAX_TABLE_COLS);
+        let mut order = [0u8; IDL_MAX_TABLE_ROWS];
         let mut active_len = total_rows;
         let mut r = 0usize;
         while r < total_rows {
             order[r] = r as u8;
             r += 1;
         }
-        let mut col_map = [0u8; RING0_IDL_MAX_TABLE_COLS];
+        let mut col_map = [0u8; IDL_MAX_TABLE_COLS];
         let mut out_cols = total_cols;
         let mut c = 0usize;
         while c < total_cols {
@@ -333,7 +359,7 @@ impl Plan9TypedPipeline {
         for &src_c in &col_map[..out_cols] {
             let _ = out.add_column(input.columns[usize::from(src_c)]);
         }
-        let mut row_buf = [IdlCellV2::Empty; RING0_IDL_MAX_TABLE_COLS];
+        let mut row_buf = [IdlCellV2::Empty; IDL_MAX_TABLE_COLS];
         for &src_r in &order[..active_len] {
             for (dst_c, &src_c) in col_map[..out_cols].iter().enumerate() {
                 row_buf[dst_c] = input.rows[usize::from(src_r)][usize::from(src_c)];

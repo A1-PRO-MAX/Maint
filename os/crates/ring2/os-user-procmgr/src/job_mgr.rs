@@ -2,12 +2,10 @@
 //! (`UserProcessManager<N>`, `#![no_std]`, `#![forbid(unsafe_code)]`, zero heap, hot/cold SoA).
 //!
 //! Strictly prevents Ring 2 user jobs from escalating beyond their `UserSessionScopeV2` envelope
-//! or directly mutating Ring 1 system/driver domains (`1..=RING0_SYSTEM_DOMAIN_CEILING`).
+//! or directly mutating Ring 1 system/driver domains (`1..=DOMAIN_SYSTEM_CEILING`).
 
 use os_abi::bitset_pool::valid_mask_u64;
-use os_abi::constants::{
-    RING0_MAX_USER_JOBS, RING0_MAX_USER_SESSIONS, RING0_SYSTEM_DOMAIN_CEILING,
-};
+use os_abi::constants::{DOMAIN_SYSTEM_CEILING, SVC_MAX_USER_JOBS, SVC_MAX_USER_SESSIONS};
 use os_abi::error::KernelErrorCode;
 use os_abi::idl::{IdlCellV2, IdlColumnDescV2, IdlResultTableV2, copy_fixed_ascii};
 use os_abi::pipeline_abi::{UserJobStateV2, UserSessionScopeV2};
@@ -19,8 +17,8 @@ use crate::session::UserSessionTable;
 #[repr(C, align(64))]
 #[derive(Debug, Clone)]
 pub struct UserProcessManager<
-    const JOBS: usize = RING0_MAX_USER_JOBS,
-    const SESSIONS: usize = RING0_MAX_USER_SESSIONS,
+    const JOBS: usize = SVC_MAX_USER_JOBS,
+    const SESSIONS: usize = SVC_MAX_USER_SESSIONS,
 > {
     occupied_mask: u64,
     active_mask: u64,
@@ -108,7 +106,7 @@ impl<const JOBS: usize, const SESSIONS: usize> UserProcessManager<JOBS, SESSIONS
 
     /// Spawn a Ring 2 user job inside `spec.session_id`.
     /// Enforces:
-    /// 1. `target_user_domain > RING0_SYSTEM_DOMAIN_CEILING` (never directly manages Ring 1 domains);
+    /// 1. `target_user_domain > DOMAIN_SYSTEM_CEILING` (never directly manages Ring 1 domains);
     /// 2. Monotonic capability attenuation against `UserSessionScopeV2`;
     /// 3. Focus-Free exclusivity: `BackgroundAgentTask` can NEVER take foreground focus;
     /// 4. At most one active foreground job per session.
@@ -117,7 +115,7 @@ impl<const JOBS: usize, const SESSIONS: usize> UserProcessManager<JOBS, SESSIONS
         spec: &UserJobSpawnSpec<'_>,
         now_tick: u64,
     ) -> Result<u32, KernelErrorCode> {
-        if spec.target_user_domain <= RING0_SYSTEM_DOMAIN_CEILING {
+        if spec.target_user_domain <= DOMAIN_SYSTEM_CEILING {
             return Err(KernelErrorCode::PermissionDenied);
         }
         if spec.kind == UserJobKind::BackgroundAgentTask && spec.foreground {

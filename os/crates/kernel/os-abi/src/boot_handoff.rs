@@ -7,7 +7,7 @@
 
 use crate::boot::MemoryMapEntryV2;
 use crate::boot_info::KernelBootInfoV2;
-use crate::constants::{RING0_MEM_TYPE_MMIO, RING0_MEM_TYPE_RESERVED, RING0_MEM_TYPE_USABLE};
+use crate::constants::{KERN_MEM_TYPE_MMIO, KERN_MEM_TYPE_RESERVED, KERN_MEM_TYPE_USABLE};
 use crate::error::KernelErrorCode;
 
 /// Physical page size reserved at address 0 to catch null-pointer DMA/dereferences.
@@ -35,7 +35,7 @@ pub fn normalize_memory_map(
             .ok_or(KernelErrorCode::InvalidLength)?;
         let normalized = if entry.base_phys < BOOT_NULL_PAGE_BYTES {
             // Clip physical page 0 out of USABLE RAM; keep a reserved entry or drop if <= 4K.
-            if entry.mem_type == RING0_MEM_TYPE_USABLE {
+            if entry.mem_type == KERN_MEM_TYPE_USABLE {
                 if end <= BOOT_NULL_PAGE_BYTES {
                     continue;
                 }
@@ -52,7 +52,7 @@ pub fn normalize_memory_map(
                 let mut clipped = *entry;
                 clipped.base_phys = BOOT_NULL_PAGE_BYTES;
                 clipped.len_bytes = end - BOOT_NULL_PAGE_BYTES;
-                clipped.mem_type = RING0_MEM_TYPE_RESERVED;
+                clipped.mem_type = KERN_MEM_TYPE_RESERVED;
                 let sealed = clipped.to_le_bytes();
                 MemoryMapEntryV2::from_le_bytes(&sealed)
             }
@@ -103,7 +103,7 @@ fn phys_range_covered(map: &[MemoryMapEntryV2], phys: u64, len: u64) -> bool {
         return false;
     };
     map.iter().any(|e| {
-        if e.mem_type == RING0_MEM_TYPE_MMIO {
+        if e.mem_type == KERN_MEM_TYPE_MMIO {
             return false;
         }
         let Some(e_end) = e.base_phys.checked_add(e.len_bytes) else {

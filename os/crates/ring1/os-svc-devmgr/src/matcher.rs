@@ -11,9 +11,9 @@
 //!    only candidate rules for `dev.bus_kind` (plus bus-wildcard rules) are ever visited.
 
 use os_abi::constants::{
-    RING0_DEV_FLAG_ACS_ISOLATED, RING0_MATCH_BUS, RING0_MATCH_CLASS, RING0_MATCH_COMPAT_HASH,
-    RING0_MATCH_DEVICE, RING0_MATCH_PROGIF, RING0_MATCH_REQUIRE_ACS, RING0_MATCH_SUBCLASS,
-    RING0_MATCH_VENDOR,
+    SVC_DEV_FLAG_ACS_ISOLATED, SVC_MATCH_BUS, SVC_MATCH_CLASS, SVC_MATCH_COMPAT_HASH,
+    SVC_MATCH_DEVICE, SVC_MATCH_PROGIF, SVC_MATCH_REQUIRE_ACS, SVC_MATCH_SUBCLASS,
+    SVC_MATCH_VENDOR,
 };
 use os_abi::device_abi::{DeviceDescV2, DriverClassId, DriverMatchRuleV2};
 use os_abi::error::KernelErrorCode;
@@ -21,7 +21,7 @@ use os_abi::error::KernelErrorCode;
 const EXACT_LUT_LEN: usize = 128;
 const EXACT_LUT_MASK: usize = EXACT_LUT_LEN - 1;
 const NO_EXACT_SLOT: u8 = u8::MAX;
-const EXACT_REQ_MASK: u16 = RING0_MATCH_BUS | RING0_MATCH_VENDOR | RING0_MATCH_DEVICE;
+const EXACT_REQ_MASK: u16 = SVC_MATCH_BUS | SVC_MATCH_VENDOR | SVC_MATCH_DEVICE;
 
 /// Result returned when [`DriverMatchTable::match_device`] selects the highest-specificity rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,19 +48,19 @@ const fn pack_match_word(
 #[inline(always)]
 const fn pack_match_mask(match_mask: u16) -> u64 {
     let mut mask = 0u64;
-    if (match_mask & RING0_MATCH_BUS) != 0 {
+    if (match_mask & SVC_MATCH_BUS) != 0 {
         mask |= 0xFFFF_0000_0000_0000;
     }
-    if (match_mask & RING0_MATCH_VENDOR) != 0 {
+    if (match_mask & SVC_MATCH_VENDOR) != 0 {
         mask |= 0x0000_FFFF_0000_0000;
     }
-    if (match_mask & RING0_MATCH_DEVICE) != 0 {
+    if (match_mask & SVC_MATCH_DEVICE) != 0 {
         mask |= 0x0000_0000_FFFF_0000;
     }
-    if (match_mask & RING0_MATCH_CLASS) != 0 {
+    if (match_mask & SVC_MATCH_CLASS) != 0 {
         mask |= 0x0000_0000_0000_FF00;
     }
-    if (match_mask & RING0_MATCH_SUBCLASS) != 0 {
+    if (match_mask & SVC_MATCH_SUBCLASS) != 0 {
         mask |= 0x0000_0000_0000_00FF;
     }
     mask
@@ -69,29 +69,28 @@ const fn pack_match_mask(match_mask: u16) -> u64 {
 #[inline(always)]
 const fn precompute_specificity_score(match_mask: u16, priority: u16) -> u32 {
     let mut score = (priority & 0x00FF) as u32;
-    if (match_mask & (RING0_MATCH_VENDOR | RING0_MATCH_DEVICE))
-        == (RING0_MATCH_VENDOR | RING0_MATCH_DEVICE)
+    if (match_mask & (SVC_MATCH_VENDOR | SVC_MATCH_DEVICE)) == (SVC_MATCH_VENDOR | SVC_MATCH_DEVICE)
     {
         score |= 1u32 << 16;
     }
-    if (match_mask & RING0_MATCH_COMPAT_HASH) != 0 {
+    if (match_mask & SVC_MATCH_COMPAT_HASH) != 0 {
         score |= 1u32 << 12;
     }
-    let class_bits = (if (match_mask & RING0_MATCH_CLASS) != 0 {
+    let class_bits = (if (match_mask & SVC_MATCH_CLASS) != 0 {
         4u32
     } else {
         0
-    }) | (if (match_mask & RING0_MATCH_SUBCLASS) != 0 {
+    }) | (if (match_mask & SVC_MATCH_SUBCLASS) != 0 {
         2u32
     } else {
         0
-    }) | (if (match_mask & RING0_MATCH_PROGIF) != 0 {
+    }) | (if (match_mask & SVC_MATCH_PROGIF) != 0 {
         1u32
     } else {
         0
     });
     score |= class_bits << 8;
-    if (match_mask & RING0_MATCH_VENDOR) != 0 {
+    if (match_mask & SVC_MATCH_VENDOR) != 0 {
         score |= 1u32 << 11;
     }
     score
@@ -228,11 +227,11 @@ impl<const N: usize> DriverMatchTable<N> {
         ) & key_mask;
         let mut extra_mask = 0u16;
         let mut extra_val = 0u16;
-        if (rule.match_mask & RING0_MATCH_PROGIF) != 0 {
+        if (rule.match_mask & SVC_MATCH_PROGIF) != 0 {
             extra_mask |= 0x00FF;
             extra_val |= u16::from(rule.prog_if);
         }
-        if (rule.match_mask & RING0_MATCH_REQUIRE_ACS) != 0 {
+        if (rule.match_mask & SVC_MATCH_REQUIRE_ACS) != 0 {
             extra_mask |= 0x0100;
             extra_val |= 0x0100;
         }
@@ -243,7 +242,7 @@ impl<const N: usize> DriverMatchTable<N> {
             rule_id: rule.rule_id,
             extra_val,
             extra_mask,
-            compat_required: u8::from((rule.match_mask & RING0_MATCH_COMPAT_HASH) != 0),
+            compat_required: u8::from((rule.match_mask & SVC_MATCH_COMPAT_HASH) != 0),
             _pad: [0; 3],
         }
     }
@@ -258,7 +257,7 @@ impl<const N: usize> DriverMatchTable<N> {
         while idx < self.len {
             let rule = &self.rules[idx];
             let bit = 1u64 << idx;
-            if (rule.match_mask & RING0_MATCH_BUS) != 0 {
+            if (rule.match_mask & SVC_MATCH_BUS) != 0 {
                 self.bus_masks[usize::from(rule.bus_kind & 7)] |= bit;
             } else {
                 self.wildcard_bus_mask |= bit;
@@ -293,14 +292,11 @@ impl<const N: usize> DriverMatchTable<N> {
     }
 
     /// Install a validated declarative `DriverMatchRuleV2` in descending `(score, -rule_id)` order.
+    /// Rejects duplicate `rule_id` and equal-priority conflicting rules targeting another `class_id`.
     pub fn register_rule(&mut self, rule: DriverMatchRuleV2) -> Result<usize, KernelErrorCode> {
         rule.validate()?;
-        let mut i = 0usize;
-        while i < self.len {
-            if self.hot[i].rule_id == rule.rule_id {
-                return Err(KernelErrorCode::ProviderConflict);
-            }
-            i += 1;
+        if crate::composite::has_conflicting_match_rule(&self.rules[..self.len], &rule) {
+            return Err(KernelErrorCode::ProviderConflict);
         }
         if self.len >= N {
             return Err(KernelErrorCode::QuotaExceeded);
@@ -387,7 +383,7 @@ impl<const N: usize> DriverMatchTable<N> {
             dev.subclass,
         );
         let dev_extra = u16::from(dev.prog_if)
-            | if (dev.flags & RING0_DEV_FLAG_ACS_ISOLATED) != 0 {
+            | if (dev.flags & SVC_DEV_FLAG_ACS_ISOLATED) != 0 {
                 0x0100
             } else {
                 0

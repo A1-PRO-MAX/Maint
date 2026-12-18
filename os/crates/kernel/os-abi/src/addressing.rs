@@ -2,9 +2,7 @@
 
 use crate::cap_obj::rights_mask_allowed_for_kind;
 use crate::codec::{crc32c_abi, read_u16_le, read_u32_le, read_u64_le, write_bytes};
-use crate::constants::{
-    RING0_ABI_VERSION, RING0_DIAG_MAGIC, RING0_GLOBAL_OBJ_MAGIC, RING0_OBJ_KIND_MAX,
-};
+use crate::constants::{ABI_DIAG_MAGIC, ABI_GLOBAL_OBJ_MAGIC, ABI_VERSION, KERN_OBJ_KIND_MAX};
 use crate::error::KernelErrorCode;
 
 /// 64 B global object reference (replaces POSIX fd with capability binding).
@@ -78,13 +76,13 @@ impl GlobalObjectRefV2 {
     }
 
     pub fn validate(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_GLOBAL_OBJ_MAGIC {
+        if self.magic != ABI_GLOBAL_OBJ_MAGIC {
             return Err(KernelErrorCode::InvalidMagic);
         }
-        if self.abi_version != RING0_ABI_VERSION {
+        if self.abi_version != ABI_VERSION {
             return Err(KernelErrorCode::UnsupportedVersion);
         }
-        if self.object_kind == 0 || self.object_kind > RING0_OBJ_KIND_MAX {
+        if self.object_kind == 0 || self.object_kind > KERN_OBJ_KIND_MAX {
             return Err(KernelErrorCode::InvalidObjectKind);
         }
         let Some(allowed) = rights_mask_allowed_for_kind(self.object_kind) else {
@@ -177,10 +175,10 @@ impl DiagFrameV2 {
     }
 
     pub fn validate(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_DIAG_MAGIC {
+        if self.magic != ABI_DIAG_MAGIC {
             return Err(KernelErrorCode::InvalidMagic);
         }
-        if self.abi_version != RING0_ABI_VERSION {
+        if self.abi_version != ABI_VERSION {
             return Err(KernelErrorCode::UnsupportedVersion);
         }
         if self.domain_id == 0 || self.event_code == 0 || self.severity > 3 {

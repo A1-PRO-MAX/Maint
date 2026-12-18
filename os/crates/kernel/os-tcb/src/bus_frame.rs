@@ -6,10 +6,10 @@ use os_abi::bus_payload::{ActionPayloadViewV2, ElicitationRespondPayloadV2};
 use os_abi::bus_reply::{BusReplyHeaderV2, CapTransferDescV2};
 use os_abi::codec::pack_u64_pair;
 use os_abi::constants::{
-    RING0_ABI_VERSION, RING0_BUS_FLAG_APPROVAL_CHANNEL, RING0_BUS_FLAG_CANCEL,
-    RING0_BUS_OP_CANCEL_NOTIFY, RING0_BUS_OP_ELICITATION_RESPOND, RING0_BUS_REPLY_MAGIC,
-    RING0_MAX_BUS_PAYLOAD_BYTES, RING0_MAX_CAP_TRANSFER_SLOTS, RING0_NATIVE_INLINE_PAYLOAD_MAX,
-    RING0_OP_MODE_EXECUTE, RING0_OP_MODE_PREVIEW, RING0_OP_MODE_QUERY_RECEIPT,
+    ABI_BUS_REPLY_MAGIC, ABI_MAX_BUS_PAYLOAD_BYTES, ABI_NATIVE_INLINE_PAYLOAD_MAX, ABI_VERSION,
+    BUS_FLAG_APPROVAL_CHANNEL, BUS_FLAG_CANCEL, BUS_OP_CANCEL_NOTIFY, BUS_OP_ELICITATION_RESPOND,
+    KERN_MAX_CAP_TRANSFER_SLOTS, SVC_OP_MODE_EXECUTE, SVC_OP_MODE_PREVIEW,
+    SVC_OP_MODE_QUERY_RECEIPT,
 };
 use os_abi::error::KernelErrorCode;
 use os_abi::native_bus::{NativeCapRef, NativeOpKind, OperationPhase};
@@ -69,8 +69,8 @@ pub fn encode_reply(
     caps: &[CapTransferDescV2],
     out: &mut [u8],
 ) -> Result<usize, KernelErrorCode> {
-    if payload.len() > RING0_MAX_BUS_PAYLOAD_BYTES
-        || caps.len() > usize::from(RING0_MAX_CAP_TRANSFER_SLOTS)
+    if payload.len() > ABI_MAX_BUS_PAYLOAD_BYTES
+        || caps.len() > usize::from(KERN_MAX_CAP_TRANSFER_SLOTS)
     {
         return Err(KernelErrorCode::InvalidLength);
     }
@@ -83,8 +83,8 @@ pub fn encode_reply(
     }
     let payload_crc32c = os_abi::codec::crc32c_abi(payload);
     let hdr = BusReplyHeaderV2 {
-        magic: RING0_BUS_REPLY_MAGIC,
-        abi_version: RING0_ABI_VERSION,
+        magic: ABI_BUS_REPLY_MAGIC,
+        abi_version: ABI_VERSION,
         status_code: meta.status_code,
         flags: meta.flags,
         schema_id: meta.schema_id,
@@ -141,7 +141,7 @@ pub(crate) fn dispatch_elicitation_respond<
         return Err(KernelErrorCode::PermissionDenied);
     };
     if !ep.can_approve()
-        || (header.flags & RING0_BUS_FLAG_APPROVAL_CHANNEL) == 0
+        || (header.flags & BUS_FLAG_APPROVAL_CHANNEL) == 0
         || header.session_badge != state.approval_endpoint_badge()
     {
         return Err(KernelErrorCode::PermissionDenied);
@@ -188,7 +188,7 @@ pub(crate) fn dispatch_elicitation_respond<
     encode_reply(
         &ReplyFrameMeta {
             status_code: KernelErrorCode::Ok as u16,
-            flags: RING0_BUS_FLAG_APPROVAL_CHANNEL,
+            flags: BUS_FLAG_APPROVAL_CHANNEL,
             domain_id: header.domain_id,
             schema_id: header.schema_id,
             request_id: header.request_id,
@@ -214,14 +214,14 @@ impl<P: ArchPort, const CAPS: usize, const AUDIT: usize, const APPROVALS: usize>
         out_reply: &mut [u8],
     ) -> Result<usize, KernelErrorCode> {
         let (header, payload_bytes, caps_offset) = parse_frame(request)?;
-        if header.opcode == RING0_BUS_OP_ELICITATION_RESPOND {
+        if header.opcode == BUS_OP_ELICITATION_RESPOND {
             return dispatch_elicitation_respond(self, &header, payload_bytes, out_reply);
         }
         let Some(endpoint) = self.endpoints.find_by_badge(header.session_badge).copied() else {
             return Err(KernelErrorCode::PermissionDenied);
         };
         if endpoint.can_approve()
-            || (header.flags & RING0_BUS_FLAG_APPROVAL_CHANNEL) != 0
+            || (header.flags & BUS_FLAG_APPROVAL_CHANNEL) != 0
             || (self.approval_endpoint_badge() != 0
                 && header.session_badge == self.approval_endpoint_badge())
         {
@@ -230,16 +230,14 @@ impl<P: ArchPort, const CAPS: usize, const AUDIT: usize, const APPROVALS: usize>
         let payload = ActionPayloadViewV2::parse_parts(payload_bytes)?;
         let meta = parse_dispatch_tlv_meta(payload.args_tlv)?;
         let tool_id = meta.tool_id.unwrap_or_else(|| u32::from(header.opcode));
-        let op_mode = meta.op_mode.unwrap_or(RING0_OP_MODE_EXECUTE);
+        let op_mode = meta.op_mode.unwrap_or(SVC_OP_MODE_EXECUTE);
         if !matches!(
             op_mode,
-            RING0_OP_MODE_EXECUTE | RING0_OP_MODE_PREVIEW | RING0_OP_MODE_QUERY_RECEIPT
+            SVC_OP_MODE_EXECUTE | SVC_OP_MODE_PREVIEW | SVC_OP_MODE_QUERY_RECEIPT
         ) {
             return Err(KernelErrorCode::InvalidField);
         }
-        if (header.flags & RING0_BUS_FLAG_CANCEL) != 0
-            || header.opcode == RING0_BUS_OP_CANCEL_NOTIFY
-        {
+        if (header.flags & BUS_FLAG_CANCEL) != 0 || header.opcode == BUS_OP_CANCEL_NOTIFY {
             return Err(self.audit_reject_raw(
                 header.domain_id,
                 tool_id,
@@ -249,15 +247,15 @@ impl<P: ArchPort, const CAPS: usize, const AUDIT: usize, const APPROVALS: usize>
                 pack_u64_pair(payload.idempotency_key, payload.pre_etag_hash),
             ));
         }
-        if payload.args_tlv.len() > RING0_NATIVE_INLINE_PAYLOAD_MAX
-            || header.cap_slots_count > RING0_MAX_CAP_TRANSFER_SLOTS
+        if payload.args_tlv.len() > ABI_NATIVE_INLINE_PAYLOAD_MAX
+            || header.cap_slots_count > KERN_MAX_CAP_TRANSFER_SLOTS
         {
             return Err(KernelErrorCode::InvalidLength);
         }
         if out_reply.len() < 80 {
             return Err(KernelErrorCode::BufferTooSmall);
         }
-        if op_mode == RING0_OP_MODE_QUERY_RECEIPT && payload.idempotency_key == 0 {
+        if op_mode == SVC_OP_MODE_QUERY_RECEIPT && payload.idempotency_key == 0 {
             let body = encode_receipt_body(
                 OperationPhase::Unknown,
                 KernelErrorCode::ResourceNotFound,
@@ -280,7 +278,7 @@ impl<P: ArchPort, const CAPS: usize, const AUDIT: usize, const APPROVALS: usize>
             );
         }
 
-        let mut caps = [NativeCapRef::default(); RING0_MAX_CAP_TRANSFER_SLOTS as usize];
+        let mut caps = [NativeCapRef::default(); KERN_MAX_CAP_TRANSFER_SLOTS as usize];
         let cap_count = usize::from(header.cap_slots_count);
         for (idx, dst) in caps.iter_mut().take(cap_count).enumerate() {
             let d = parse_cap_transfer(request, caps_offset, idx)?;
@@ -295,8 +293,8 @@ impl<P: ArchPort, const CAPS: usize, const AUDIT: usize, const APPROVALS: usize>
             domain_id: header.domain_id,
             operation_id: tool_id,
             op_kind: match op_mode {
-                RING0_OP_MODE_PREVIEW => NativeOpKind::Preview,
-                RING0_OP_MODE_QUERY_RECEIPT => NativeOpKind::QueryReceipt,
+                SVC_OP_MODE_PREVIEW => NativeOpKind::Preview,
+                SVC_OP_MODE_QUERY_RECEIPT => NativeOpKind::QueryReceipt,
                 _ => NativeOpKind::Execute,
             },
             request_id: header.request_id,
@@ -329,10 +327,10 @@ impl<P: ArchPort, const CAPS: usize, const AUDIT: usize, const APPROVALS: usize>
                 ))
             },
         )?;
-        let body = if op_mode == RING0_OP_MODE_QUERY_RECEIPT {
+        let body = if op_mode == SVC_OP_MODE_QUERY_RECEIPT {
             let permit_id = u64::from_le_bytes(reply.body[..8].try_into().unwrap_or([0; 8]));
             encode_receipt_body(reply.phase, reply.status, permit_id)
-        } else if op_mode == RING0_OP_MODE_PREVIEW {
+        } else if op_mode == SVC_OP_MODE_PREVIEW {
             encode_receipt_body(OperationPhase::Previewed, KernelErrorCode::Ok, 0)
         } else if reply.body_len >= 16 {
             let mut b = [0u8; 16];

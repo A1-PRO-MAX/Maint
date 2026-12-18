@@ -3,7 +3,7 @@
 //! Stores complete [`IdlOpContractV2`] contracts (never reducing schemas to raw hashes alone),
 //! provides capability-scoped discovery & prefix completion, and enforces wire parameter bounds.
 
-use os_abi::constants::{RING0_IDL_PARAM_HAS_BOUNDS, RING0_IDL_PARAM_REQUIRED};
+use os_abi::constants::{IDL_PARAM_HAS_BOUNDS, IDL_PARAM_REQUIRED};
 use os_abi::error::KernelErrorCode;
 use os_abi::idl::{IdlFieldValue, IdlMessageHeaderV2, IdlOpContractV2, IdlWireReader};
 use os_abi::native_bus::NativeCapRef;
@@ -128,15 +128,15 @@ impl<const CAP: usize> IdlSchemaRegistry<CAP> {
     /// Register a validated [`IdlOpContractV2`] (rejects unknown effects, duplicate IDs or names).
     pub fn register(&mut self, contract: IdlOpContractV2) -> Result<usize, KernelErrorCode> {
         contract.validate()?;
-        let new_name = contract.name_str();
-        let first_byte = new_name.as_bytes().first().copied().unwrap_or(0);
+        let new_name = contract.name_bytes();
+        let first_byte = new_name.first().copied().unwrap_or(0);
         for i in 0..self.high_water {
             if !self.occupied[i] {
                 continue;
             }
             if (self.hot_domain[i] == contract.domain_id
                 && self.hot_op_id[i] == contract.operation_id)
-                || (self.hot_first_byte[i] == first_byte && self.slots[i].name_str() == new_name)
+                || (self.hot_first_byte[i] == first_byte && self.slots[i].name_bytes() == new_name)
             {
                 return Err(KernelErrorCode::ProviderConflict);
             }
@@ -192,11 +192,11 @@ impl<const CAP: usize> IdlSchemaRegistry<CAP> {
             {
                 let old = &self.slots[i];
                 Self::verify_upgrade_monotonic(old, &contract)?;
-                let name_changed = old.name_str() != contract.name_str();
+                let name_changed = old.name_bytes() != contract.name_bytes();
                 if name_changed && self.lookup_by_name(contract.name_str()).is_some() {
                     return Err(KernelErrorCode::ProviderConflict);
                 }
-                let first_byte = contract.name_str().as_bytes().first().copied().unwrap_or(0);
+                let first_byte = contract.name_bytes().first().copied().unwrap_or(0);
                 self.hot_first_byte[i] = first_byte;
                 self.hot_tier[i] = contract.required_tier;
                 self.hot_rights[i] = contract.required_cap_rights;
@@ -264,7 +264,7 @@ impl<const CAP: usize> IdlSchemaRegistry<CAP> {
             out[pos] = b'/';
             pos += 1;
         }
-        let nb = contract.name_str().as_bytes();
+        let nb = contract.name_bytes();
         let nn = nb.len().min(out.len().saturating_sub(pos));
         out[pos..pos + nn].copy_from_slice(&nb[..nn]);
         pos + nn
@@ -284,7 +284,7 @@ impl<const CAP: usize> IdlSchemaRegistry<CAP> {
                 return None;
             }
             let idx = usize::from(slot_u8);
-            if idx < CAP && self.occupied[idx] && self.slots[idx].name_str() == name {
+            if idx < CAP && self.occupied[idx] && self.slots[idx].name_bytes() == nb {
                 return Some(&self.slots[idx]);
             }
             b = (b + 1) & 127;
@@ -316,7 +316,8 @@ impl<const CAP: usize> IdlSchemaRegistry<CAP> {
     ) where
         F: FnMut(&IdlOpContractV2) -> bool,
     {
-        let first_filter = prefix.as_bytes().first().copied();
+        let pbytes = prefix.as_bytes();
+        let first_filter = pbytes.first().copied();
         for i in 0..self.high_water {
             if !self.occupied[i] {
                 continue;
@@ -332,7 +333,7 @@ impl<const CAP: usize> IdlSchemaRegistry<CAP> {
                 continue;
             }
             let c = &self.slots[i];
-            if c.name_str().starts_with(prefix) && !f(c) {
+            if c.name_bytes().starts_with(pbytes) && !f(c) {
                 break;
             }
         }
@@ -347,7 +348,8 @@ impl<const CAP: usize> IdlSchemaRegistry<CAP> {
         out: &mut [IdlOpContractV2],
     ) -> usize {
         let mut matched = 0usize;
-        let first_filter = prefix.as_bytes().first().copied();
+        let pbytes = prefix.as_bytes();
+        let first_filter = pbytes.first().copied();
         for i in 0..self.high_water {
             if !self.occupied[i] {
                 continue;
@@ -363,7 +365,7 @@ impl<const CAP: usize> IdlSchemaRegistry<CAP> {
                 continue;
             }
             let c = &self.slots[i];
-            if c.name_str().starts_with(prefix) {
+            if c.name_bytes().starts_with(pbytes) {
                 if matched >= out.len() {
                     break;
                 }
@@ -407,7 +409,7 @@ impl<const CAP: usize> IdlSchemaRegistry<CAP> {
             if field.prim_type != spec.prim_type {
                 return Err(KernelErrorCode::InvalidField);
             }
-            if (spec.param_flags & RING0_IDL_PARAM_HAS_BOUNDS) != 0 {
+            if (spec.param_flags & IDL_PARAM_HAS_BOUNDS) != 0 {
                 let numeric = match field.value {
                     IdlFieldValue::U64(v)
                     | IdlFieldValue::DurationSecs(v)
@@ -427,9 +429,7 @@ impl<const CAP: usize> IdlSchemaRegistry<CAP> {
             }
         }
         for (p_idx, spec) in params.iter().enumerate() {
-            if (spec.param_flags & RING0_IDL_PARAM_REQUIRED) != 0
-                && (seen_mask & (1u16 << p_idx)) == 0
-            {
+            if (spec.param_flags & IDL_PARAM_REQUIRED) != 0 && (seen_mask & (1u16 << p_idx)) == 0 {
                 return Err(KernelErrorCode::InvalidField);
             }
         }

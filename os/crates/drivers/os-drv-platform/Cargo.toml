@@ -1,0 +1,13 @@
+[package]
+name = "os-drv-platform"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Isolated CPL3 Ring 1 Non-TCB Firmware & Platform Driver Domain (ACPI Thermal/Power, SMBIOS telemetry, TPM2 attestation proxy, UEFI Capsule staging)"
+
+[lints]
+workspace = true
+
+[dependencies]
+os-abi.workspace = true

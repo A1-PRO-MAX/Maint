@@ -12,6 +12,7 @@
 #![forbid(unsafe_code)]
 #![doc(hidden)]
 
+pub mod composite;
 pub mod loop_engine;
 pub mod matcher;
 pub mod orchestrator;
@@ -19,6 +20,11 @@ mod orchestrator_lifecycle;
 pub mod orchestrator_types;
 pub mod prober;
 pub mod tree_query;
+
+pub use composite::{
+    CompositeBindTable, CompositeDeviceSpec, CompositeParentReq, MAX_COMPOSITE_PARENTS,
+    ResolvedComposite, has_conflicting_match_rule,
+};
 
 pub use loop_engine::{DevMgrLoop, DevMgrTickReport};
 pub use matcher::{DriverMatchTable, MatchedRule};

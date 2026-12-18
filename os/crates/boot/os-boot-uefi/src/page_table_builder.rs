@@ -4,7 +4,7 @@
 //! execute the exact same 4-level PML4 -> PDPT -> PD -> PT construction and audit logic.
 
 use os_abi::arch_port::{FrameId, PagePerms};
-use os_abi::constants::{RING0_PAGE_PERM_EXEC, RING0_PAGE_PERM_READ};
+use os_abi::constants::{KERN_PAGE_PERM_EXEC, KERN_PAGE_PERM_READ};
 use os_abi::error::KernelErrorCode;
 use os_arch_x86_64::paging::{
     PAGE_BYTES, PTE_NX, PTE_PRESENT, PTE_PWT, PTE_USER, PTE_WRITE, is_canonical_vaddr, leaf_pte,
@@ -86,6 +86,39 @@ impl<'a, S: PageFrameSink> PageTableBuilder<'a, S> {
         })
     }
 
+    /// Create an isolated CPL3 PML4 sharing ONLY higher-half supervisor entries `[256..512]`
+    /// from `kernel_pml4_phys` while leaving the entire lower canonical half `[0..256]` unmapped.
+    pub fn clone_higher_half(
+        sink: &'a mut S,
+        kernel_pml4_phys: u64,
+    ) -> Result<Self, KernelErrorCode> {
+        let pml4_phys = sink.alloc_zeroed_table()?;
+        if pml4_phys == 0 || !pml4_phys.is_multiple_of(PAGE_BYTES) {
+            return Err(KernelErrorCode::InvalidField);
+        }
+        for i4 in 256..512usize {
+            let entry = sink.read_entry(kernel_pml4_phys, i4)?;
+            if (entry & PTE_PRESENT) != 0 {
+                sink.write_entry(pml4_phys, i4, entry)?;
+            }
+        }
+        Ok(Self {
+            sink,
+            pml4_phys,
+            mapped_pages: 0,
+        })
+    }
+
+    /// Attach to an already-allocated PML4 root physical address to append additional mappings.
+    #[must_use]
+    pub fn from_existing(sink: &'a mut S, pml4_phys: u64) -> Self {
+        Self {
+            sink,
+            pml4_phys,
+            mapped_pages: 0,
+        }
+    }
+
     #[must_use]
     pub const fn pml4_phys(&self) -> u64 {
         self.pml4_phys
@@ -158,7 +191,7 @@ impl<'a, S: PageFrameSink> PageTableBuilder<'a, S> {
         if phys == 0 || !phys.is_multiple_of(PAGE_BYTES) || !is_canonical_vaddr(phys) {
             return Err(KernelErrorCode::InvalidField);
         }
-        let perms = PagePerms(RING0_PAGE_PERM_READ | RING0_PAGE_PERM_EXEC);
+        let perms = PagePerms(KERN_PAGE_PERM_READ | KERN_PAGE_PERM_EXEC);
         let leaf = leaf_pte(perms, FrameId(phys))?;
         let pdpt = self.ensure_next_table(self.pml4_phys, pml4_idx(phys), false)?;
         let pd = self.ensure_next_table(pdpt, pdpt_idx(phys), false)?;

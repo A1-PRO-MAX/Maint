@@ -103,7 +103,7 @@ fn device_inventory_enforces_bdf_uniqueness_and_boot_seal() {
     let mut inv = DeviceInventoryTable::<16>::new();
     let d1 = DeviceDescV2 {
         device_uid: 1,
-        bus_kind: RING0_BUS_KIND_PCIE_ECAM,
+        bus_kind: BUS_KIND_PCIE_ECAM,
         segment: 0,
         bus_addr_bdf: 0x0020,
         vendor_id: 0x1AF4,
@@ -149,9 +149,9 @@ fn firmware_inventory_and_passthrough_grant_binding_and_cascade_revocation() {
     let mut fw = FirmwareInventoryTable::<8>::new();
     let tpm = FirmwareNodeDescV2 {
         node_uid: 101,
-        node_kind: RING0_FW_NODE_TPM2_TIS,
+        node_kind: SVC_FW_NODE_TPM2_TIS,
         acpi_sig: *ACPI_SIG_TPM2,
-        compat_hash: RING0_COMPAT_TPM2_TIS,
+        compat_hash: SVC_COMPAT_TPM2_TIS,
         reg_base_phys: 0xFED4_0000,
         reg_len: 0x5000,
         ..FirmwareNodeDescV2::empty()
@@ -159,9 +159,9 @@ fn firmware_inventory_and_passthrough_grant_binding_and_cascade_revocation() {
     .seal();
     let therm = FirmwareNodeDescV2 {
         node_uid: 102,
-        node_kind: RING0_FW_NODE_ACPI_THERMAL,
+        node_kind: SVC_FW_NODE_ACPI_THERMAL,
         acpi_sig: *ACPI_SIG_FADT,
-        compat_hash: RING0_COMPAT_ACPI_THERMAL,
+        compat_hash: SVC_COMPAT_ACPI_THERMAL,
         ..FirmwareNodeDescV2::empty()
     }
     .seal();
@@ -254,19 +254,19 @@ fn teardown_domain_cascade_atomically_quarantines_driver_and_accel_authorities()
         rights: os_abi::cap_obj::rights_mask_allowed_for_kind(kind).unwrap_or(0),
         object_ref,
         badge: u64::from(cap_id),
-        flags: RING0_CAP_FLAG_LIVE,
+        flags: KERN_CAP_FLAG_LIVE,
         parent_cap_id: 0,
         parent_generation: 0,
         revocation_epoch: 0,
         uri_sha256_prefix: 0,
     };
-    let bar_cap = cspace.install_root(make_cap(1, RING0_OBJ_DEVICE, 0xFEB0_0000));
-    let irq_cap = cspace.install_root(make_cap(2, RING0_OBJ_IRQ_HANDLER, 40));
-    let iommu_cap = cspace.install_root(make_cap(3, RING0_OBJ_IOMMU_DOMAIN, 7));
-    let db_cap = cspace.install_root(make_cap(4, RING0_OBJ_DEVICE, 0xFEC0_0000));
-    let fence_cap = cspace.install_root(make_cap(5, RING0_OBJ_FRAME, 0x0040_0000));
-    let shm_cap = cspace.install_root(make_cap(6, RING0_OBJ_SHM_RING, 0x0050_0000));
-    let notif_cap = cspace.install_root(make_cap(7, RING0_OBJ_NOTIFICATION, 1));
+    let bar_cap = cspace.install_root(make_cap(1, KERN_OBJ_DEVICE, 0xFEB0_0000));
+    let irq_cap = cspace.install_root(make_cap(2, KERN_OBJ_IRQ_HANDLER, 40));
+    let iommu_cap = cspace.install_root(make_cap(3, KERN_OBJ_IOMMU_DOMAIN, 7));
+    let db_cap = cspace.install_root(make_cap(4, KERN_OBJ_DEVICE, 0xFEC0_0000));
+    let fence_cap = cspace.install_root(make_cap(5, KERN_OBJ_FRAME, 0x0040_0000));
+    let shm_cap = cspace.install_root(make_cap(6, KERN_OBJ_SHM_RING, 0x0050_0000));
+    let notif_cap = cspace.install_root(make_cap(7, KERN_OBJ_NOTIFICATION, 1));
     assert!(
         bar_cap.is_ok()
             && irq_cap.is_ok()
@@ -278,8 +278,8 @@ fn teardown_domain_cascade_atomically_quarantines_driver_and_accel_authorities()
     );
 
     let grant = DriverGrantBundleV2 {
-        magic: RING0_DRIVER_GRANT_MAGIC,
-        abi_version: RING0_ABI_VERSION,
+        magic: ABI_DRIVER_GRANT_MAGIC,
+        abi_version: ABI_VERSION,
         pcie_bdf: 0x0020,
         driver_domain_id: domain_id,
         driver_generation: 1,
@@ -306,8 +306,8 @@ fn teardown_domain_cascade_atomically_quarantines_driver_and_accel_authorities()
     assert!(drivers.register_driver(&grant, 0, &cspace, &[]).is_ok());
 
     let agrant = AccelQueueGrantV2 {
-        magic: RING0_ACCEL_GRANT_MAGIC,
-        abi_version: RING0_ABI_VERSION,
+        magic: ABI_ACCEL_GRANT_MAGIC,
+        abi_version: ABI_VERSION,
         pcie_bdf: 0x0030,
         owner_domain_id: domain_id,
         queue_generation: 1,
@@ -466,16 +466,16 @@ fn kernel_tick_coordinator_routes_ecore_scrub_idle_umwait_and_procmgr_watchdog()
         );
         assert!(o.is_ok());
         if let Ok(out) = o {
-            assert_eq!(out.scrub_budget_pages, RING0_MAX_TICK_SCRUB);
+            assert_eq!(out.scrub_budget_pages, KERN_MAX_TICK_SCRUB);
             if t == 4 {
                 assert_eq!(out.idle_action, IdleAction::Umwait);
             }
         }
     }
 
-    // Watchdog misses >= RING0_PROCMGR_WATCHDOG_MISS_LIMIT trigger RescueAlert.
+    // Watchdog misses >= SVC_PROCMGR_WATCHDOG_MISS_LIMIT trigger RescueAlert.
     let mut triggered = false;
-    for step in 1..=RING0_PROCMGR_WATCHDOG_MISS_LIMIT {
+    for step in 1..=SVC_PROCMGR_WATCHDOG_MISS_LIMIT {
         let t = 4 + u64::from(step) * 4;
         let miss_in = KernelTickInput {
             cpu_id: 0,

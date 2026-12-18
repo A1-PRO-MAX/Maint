@@ -2,8 +2,7 @@
 
 use crate::codec::{crc32c_abi, read_u16_le, read_u32_le, read_u64_le, write_bytes};
 use crate::constants::{
-    RING0_ABI_VERSION, RING0_BUDGET_CTX_MAGIC, RING0_POLICY_URI_BYTES, RING0_PRINCIPAL_MAX,
-    RING0_TIER_MAX,
+    ABI_BUDGET_CTX_MAGIC, ABI_VERSION, SVC_POLICY_URI_BYTES, SVC_PRINCIPAL_MAX, SVC_TIER_MAX,
 };
 use crate::error::KernelErrorCode;
 use crate::uri::CanonicalUriV2;
@@ -13,11 +12,11 @@ use crate::uri::CanonicalUriV2;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StaticUriPrefixV2 {
     pub len: u16,
-    pub bytes: [u8; RING0_POLICY_URI_BYTES],
+    pub bytes: [u8; SVC_POLICY_URI_BYTES],
 }
 
 const _: () = {
-    assert!(RING0_POLICY_URI_BYTES == 64);
+    assert!(SVC_POLICY_URI_BYTES == 64);
     assert!(core::mem::size_of::<StaticUriPrefixV2>() == 66);
     assert!(core::mem::align_of::<StaticUriPrefixV2>() == 2);
 };
@@ -77,13 +76,13 @@ impl StaticUriPrefixV2 {
     pub const fn empty() -> Self {
         Self {
             len: 0,
-            bytes: [0u8; RING0_POLICY_URI_BYTES],
+            bytes: [0u8; SVC_POLICY_URI_BYTES],
         }
     }
 
     pub fn from_canonical(uri: &CanonicalUriV2) -> Result<Self, KernelErrorCode> {
         let raw = uri.as_bytes();
-        if raw.is_empty() || raw.len() > RING0_POLICY_URI_BYTES {
+        if raw.is_empty() || raw.len() > SVC_POLICY_URI_BYTES {
             return Err(KernelErrorCode::UriTooLong);
         }
         let Ok(len) = u16::try_from(raw.len()) else {
@@ -111,7 +110,7 @@ impl StaticUriPrefixV2 {
 
     pub fn as_canonical(&self) -> Result<CanonicalUriV2, KernelErrorCode> {
         let len = usize::from(self.len);
-        if len == 0 || len > self.bytes.len() || self.len > RING0_POLICY_URI_BYTES as u16 {
+        if len == 0 || len > self.bytes.len() || self.len > SVC_POLICY_URI_BYTES as u16 {
             return Err(KernelErrorCode::InvalidUri);
         }
         CanonicalUriV2::from_canonical_bytes(self.as_bytes())
@@ -130,7 +129,7 @@ impl StaticUriPrefixV2 {
 
     pub fn validate(&self) -> Result<(), KernelErrorCode> {
         let len = usize::from(self.len);
-        if len == 0 || len > RING0_POLICY_URI_BYTES {
+        if len == 0 || len > SVC_POLICY_URI_BYTES {
             return Err(KernelErrorCode::InvalidUri);
         }
         if !tail_all_zero_64(&self.bytes, len) {
@@ -183,7 +182,7 @@ impl PrincipalCeilingV2 {
     }
 
     pub fn validate(&self) -> Result<(), KernelErrorCode> {
-        if self.kind > RING0_PRINCIPAL_MAX || self.max_tier > RING0_TIER_MAX {
+        if self.kind > SVC_PRINCIPAL_MAX || self.max_tier > SVC_TIER_MAX {
             return Err(KernelErrorCode::InvalidField);
         }
         if self.require_elicitation_for_t2 > 1 || self.allow_subprocesses > 1 {
@@ -371,10 +370,10 @@ impl BudgetContextDescV2 {
     }
 
     pub fn validate(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_BUDGET_CTX_MAGIC {
+        if self.magic != ABI_BUDGET_CTX_MAGIC {
             return Err(KernelErrorCode::InvalidMagic);
         }
-        if self.abi_version != RING0_ABI_VERSION {
+        if self.abi_version != ABI_VERSION {
             return Err(KernelErrorCode::UnsupportedVersion);
         }
         if self.id == 0 || self.generation == 0 {

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# GateOS Dual-Mode QEMU + OVMF Launcher (Real CPL3 Fullscreen Catppuccin Mocha Console)
+# Native OS Dual-Mode QEMU + OVMF Launcher (Hardware-Isolated Dual-CPL3: SYSD.ELF CR3#1 + CONSOLE.ELF CR3#2)
 # Usage:
 #   bash os/scripts/run-qemu-console.sh gui   # Opens live WSLg GTK/SDL QEMU window with real keyboard
-#   bash os/scripts/run-qemu-console.sh ci    # Headless Mode 1 (selfcheck) + Mode 2 (interactive + GOP pixel check)
+#   bash os/scripts/run-qemu-console.sh ci    # Headless Mode 1 (Dual-CPL3 selfcheck) + Mode 2 (interactive + GOP check)
 
 MODE="${1:-ci}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -18,10 +18,11 @@ fi
 
 BOOT_EFI="${OS_DIR}/target/x86_64-unknown-uefi/release/os-boot-uefi.efi"
 KERNEL_ELF="${OS_DIR}/target/x86_64-unknown-none/release/os-kernel"
+SYSD_ELF="${OS_DIR}/target/x86_64-unknown-none/release/os-sysd-bin"
 CONSOLE_ELF="${OS_DIR}/target/x86_64-unknown-none/release/os-console-bin"
 
-if [[ ! -f "${BOOT_EFI}" || ! -f "${KERNEL_ELF}" || ! -f "${CONSOLE_ELF}" ]]; then
-    echo "ERROR: Build release artifacts first (os-boot-uefi.efi, os-kernel, os-console-bin)." >&2
+if [[ ! -f "${BOOT_EFI}" || ! -f "${KERNEL_ELF}" || ! -f "${SYSD_ELF}" || ! -f "${CONSOLE_ELF}" ]]; then
+    echo "ERROR: Build release artifacts first (os-boot-uefi.efi, os-kernel, os-sysd-bin, os-console-bin)." >&2
     exit 1
 fi
 
@@ -32,6 +33,7 @@ stage_esp() {
     mkdir -p "${esp_dir}/EFI/BOOT" "${esp_dir}/EFI/OS"
     cp "${BOOT_EFI}" "${esp_dir}/EFI/BOOT/BOOTX64.EFI"
     cp "${KERNEL_ELF}" "${esp_dir}/EFI/OS/KERNEL.ELF"
+    cp "${SYSD_ELF}" "${esp_dir}/EFI/OS/SYSD.ELF"
     cp "${CONSOLE_ELF}" "${esp_dir}/EFI/OS/CONSOLE.ELF"
     if [[ "${boot_mode}" == "INTERACTIVE" ]]; then
         printf "INTERACTIVE\n" > "${esp_dir}/EFI/OS/BOOTMODE.CFG"
@@ -39,14 +41,14 @@ stage_esp() {
 }
 
 if [[ "${MODE}" == "gui" ]]; then
-    ESP_DIR="/tmp/gateos-esp-gui"
+    ESP_DIR="/tmp/nativeos-esp-gui"
     stage_esp "${ESP_DIR}" "INTERACTIVE"
     DISPLAY_OPT="gtk"
     if ! qemu-system-x86_64 -display help 2>/dev/null | grep -q "^gtk"; then
         DISPLAY_OPT="sdl"
     fi
-    echo "[GateOS] Launching real CPL3 Catppuccin Mocha Fullscreen Console in QEMU (${DISPLAY_OPT})..."
-    echo "[GateOS] Click inside the window to type commands: console.help, sys.status, dev.list, disk.list, sched.stats, power.halt"
+    echo "[NativeOS] Launching Dual-CPL3 Console (SYSD.ELF CR3#1 + CONSOLE.ELF CR3#2) in QEMU (${DISPLAY_OPT})..."
+    echo "[NativeOS] Click window to type: console.help, sys.status, dev.list, storage.mount, workspace.activate, power.halt"
     exec qemu-system-x86_64 \
         -machine q35 \
         -cpu max \
@@ -60,9 +62,9 @@ if [[ "${MODE}" == "gui" ]]; then
         -no-reboot
 fi
 
-# Mode 1: Headless CI Self-Check (Real CPL3 CONSOLE.ELF self-check -> exit 33)
-ESP_M1="/tmp/gateos-esp-ci-m1"
-LOG_M1="/tmp/gateos-ci-m1.log"
+# Mode 1: Headless CI Self-Check (Real Dual-CPL3 SYSD.ELF + CONSOLE.ELF self-check -> exit 33)
+ESP_M1="/tmp/nativeos-esp-ci-m1"
+LOG_M1="/tmp/nativeos-ci-m1.log"
 stage_esp "${ESP_M1}" "SELFCHECK"
 set +e
 timeout 25 qemu-system-x86_64 \
@@ -83,9 +85,13 @@ fi
 for marker in \
     "OS_BOOT_UEFI_H0_OK" \
     "OS_BOOT_UEFI_ELF_LOADED" \
+    "OS_BOOT_UEFI_SYSD_LOADED" \
     "OS_BOOT_UEFI_CONSOLE_LOADED" \
     "OS_BOOT_UEFI_PT_AUDITED" \
     "OS_KERNEL_CPL3_SYSCALL_OK" \
+    "OS_KERNEL_DUAL_CPL3_LAUNCH" \
+    "OS_KERNEL_RING2_ESCALATION_BLOCKED" \
+    "OS_KERNEL_WATCHDOG_RERENDER_OK" \
     "OS_KERNEL_USER_CONSOLE_LAUNCH" \
     "OS_USER_CONSOLE_SELFCHECK_OK" \
     "OS_KERNEL_LOOP_OK"; do
@@ -94,14 +100,14 @@ for marker in \
         exit 1
     fi
 done
-echo "[PASS] Mode 1 (CPL3 CONSOLE.ELF selfcheck exit=33)"
+echo "[PASS] Mode 1 (Dual-CPL3 SYSD.ELF + CONSOLE.ELF selfcheck exit=33)"
 
-# Mode 2: Interactive CPL3 Console + Live Commands + GOP Screendump Pixel Verification
-ESP_M2="/tmp/gateos-esp-ci-m2"
-LOG_M2="/tmp/gateos-ci-m2.log"
-PPM_M2="/tmp/gateos-ci-m2.ppm"
-MON_SOCK="/tmp/gateos-ci-m2-mon.sock"
-SER_SOCK="/tmp/gateos-ci-m2-ser.sock"
+# Mode 2: Interactive Dual-CPL3 Console + Typed Pipelines + Non-Halt T2 + Approved T2 power.halt + GOP Check
+ESP_M2="/tmp/nativeos-esp-ci-m2"
+LOG_M2="/tmp/nativeos-ci-m2.log"
+PPM_M2="/tmp/nativeos-ci-m2.ppm"
+MON_SOCK="/tmp/nativeos-ci-m2-mon.sock"
+SER_SOCK="/tmp/nativeos-ci-m2-ser.sock"
 stage_esp "${ESP_M2}" "INTERACTIVE"
 rm -f "${PPM_M2}" "${MON_SOCK}" "${SER_SOCK}" "${LOG_M2}"
 
@@ -145,25 +151,36 @@ try:
             time.sleep(0.05)
     assert b"OS_KERNEL_INTERACTIVE_READY" in buf, f"Never reached interactive ready: {buf!r}"
 
-    # Wait briefly for CPL3 CONSOLE.ELF initial Catppuccin Mocha paint, then send real typed commands & Plan 9 pipelines!
+    # Wait briefly for Dual-CPL3 initial SlateDark fullscreen paint, then run real typed workflows!
     time.sleep(0.8)
     for line in [
         b"sys.status\n",
         b"dev.list |> where metric == devices_online |> select metric value\n",
+        b"storage.mount --volume-id 10 --target /mnt/data --mode ro\n",
+        b"workspace.activate --name build-only\n",
         b"jobs.list\n",
-        b"sched.stats\n",
     ]:
         for ch in line:
             ser.sendall(bytes([ch]))
             time.sleep(0.015)
         time.sleep(0.25)
 
+    # Verify non-halt T2 approval (`storage.disk.format --device 1`) opens Ring 1 Layer 2 card,
+    # accepts 'a', and DOES NOT HALT!
+    for ch in b"storage.disk.format --device 1\n":
+        ser.sendall(bytes([ch]))
+        time.sleep(0.015)
+    time.sleep(0.25)
+    ser.sendall(b"a")
+    time.sleep(0.35)
+    assert proc.poll() is None, "Non-halt T2 approval (`storage.disk.format`) erroneously halted the OS!"
+
     # Capture live UEFI GOP framebuffer via QEMU monitor screendump.
     mon.sendall(f"screendump {ppm_p}\n".encode("ascii"))
     time.sleep(0.6)
     assert os.path.exists(ppm_p) and os.path.getsize(ppm_p) > 100_000, "GOP screendump missing"
 
-    # Trigger T2 `power.halt` -> opens Layer 2 approval card -> press 'a' to approve & halt cleanly!
+    # Trigger T2 `power.halt` -> Ring 1 Layer 2 approval card -> press 'a' -> OS_SYSD_HALT_AUTHORIZED!
     for ch in b"power.halt\n":
         ser.sendall(bytes([ch]))
         time.sleep(0.015)
@@ -184,9 +201,11 @@ try:
     print(f"=== MODE 2 SERIAL LOG (rc={rc}) ===")
     print(buf.decode("utf-8", errors="replace"))
     assert rc == 33, f"Expected Mode 2 exit 33, got {rc}"
+    assert b"OS_KERNEL_DUAL_CPL3_LAUNCH" in buf, "Missing OS_KERNEL_DUAL_CPL3_LAUNCH"
+    assert b"OS_SYSD_HALT_AUTHORIZED" in buf, "Missing OS_SYSD_HALT_AUTHORIZED"
     assert b"OS_USER_CONSOLE_HALT_REQ" in buf, "Missing OS_USER_CONSOLE_HALT_REQ"
 
-    # Pixel-level verification of Catppuccin Mocha fullscreen frameless terminal (NO top tab bar!).
+    # Pixel-level verification of SlateDark fullscreen frameless terminal (NO top tab bar!).
     with open(ppm_p, "rb") as f:
         magic = f.readline().strip()
         assert magic == b"P6", f"Unexpected PPM magic {magic!r}"
@@ -216,11 +235,11 @@ try:
             old_bar_count += 1
     print(f"GOP_PIXELS {w}x{h}: bg(#1E1E2E)={bg_count} fg(#CDD6F4)={fg_count} pink(#F5C2E7)={pink_count} blue(#89B4FA)={blue_count} old_bar={old_bar_count}")
     assert old_bar_count == 0, "Old top status bar pixels detected; must be pure fullscreen!"
-    assert bg_count > (w * h) * 0.85, f"Expected Catppuccin Mocha #1E1E2E backdrop dominance, got {bg_count}/{w*h}"
+    assert bg_count > (w * h) * 0.85, f"Expected SlateDark #1E1E2E backdrop dominance, got {bg_count}/{w*h}"
     assert fg_count > 50, f"Expected rendered header/text pixels (#CDD6F4), got {fg_count}"
-    assert pink_count > 20, f"Expected rendered agnoster_short path pixels (#F5C2E7), got {pink_count}"
-    assert blue_count > 50, f"Expected rendered Catppuccin blue chevron/table title pixels (#89B4FA), got {blue_count}"
-    print("[PASS] Mode 2 (Interactive CPL3 CONSOLE.ELF + Catppuccin Mocha GOP pixel check + T2 power.halt exit=33)")
+    assert pink_count > 20, f"Expected rendered short-path pixels (#F5C2E7), got {pink_count}"
+    assert blue_count > 50, f"Expected rendered blue chevron/table title pixels (#89B4FA), got {blue_count}"
+    print("[PASS] Mode 2 (Interactive Dual-CPL3 SYSD.ELF + CONSOLE.ELF + non-halt T2 + authorized T2 power.halt exit=33)")
 finally:
     if proc.poll() is None:
         proc.kill()

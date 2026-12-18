@@ -5,7 +5,7 @@
 //! supplied bitmaps into regular WB system RAM and records coalesced damage for zero-VRAM-read
 //! PAT-WC scanout commits.
 
-use os_abi::constants::{RING0_GLYPH_HEIGHT_PX, RING0_GLYPH_WIDTH_PX};
+use os_abi::constants::{UI_GLYPH_HEIGHT_PX, UI_GLYPH_WIDTH_PX};
 use os_abi::display_abi::DirtyRectV2;
 use os_abi::display_geom::encode_pixel_v2;
 use os_abi::error::KernelErrorCode;
@@ -93,8 +93,8 @@ impl<'a> ShadowFramebuffer<'a> {
         fg_rgb: u32,
         bg_rgb: u32,
     ) {
-        if px_x.saturating_add(RING0_GLYPH_WIDTH_PX) > self.width
-            || px_y.saturating_add(RING0_GLYPH_HEIGHT_PX) > self.height
+        if px_x.saturating_add(UI_GLYPH_WIDTH_PX) > self.width
+            || px_y.saturating_add(UI_GLYPH_HEIGHT_PX) > self.height
         {
             return;
         }
@@ -110,24 +110,32 @@ impl<'a> ShadowFramebuffer<'a> {
         if end > self.pixels.len() {
             return;
         }
+        let bg_row = [bg; 8];
+        let fg_row = [fg; 8];
         let lut = [bg, fg];
         for &bits in bitmap_rows {
             let dst = &mut self.pixels[off..off + 8];
-            dst[0] = lut[usize::from((bits >> 7) & 1)];
-            dst[1] = lut[usize::from((bits >> 6) & 1)];
-            dst[2] = lut[usize::from((bits >> 5) & 1)];
-            dst[3] = lut[usize::from((bits >> 4) & 1)];
-            dst[4] = lut[usize::from((bits >> 3) & 1)];
-            dst[5] = lut[usize::from((bits >> 2) & 1)];
-            dst[6] = lut[usize::from((bits >> 1) & 1)];
-            dst[7] = lut[usize::from(bits & 1)];
+            if bits == 0 {
+                dst.copy_from_slice(&bg_row);
+            } else if bits == 0xFF {
+                dst.copy_from_slice(&fg_row);
+            } else {
+                dst[0] = lut[usize::from((bits >> 7) & 1)];
+                dst[1] = lut[usize::from((bits >> 6) & 1)];
+                dst[2] = lut[usize::from((bits >> 5) & 1)];
+                dst[3] = lut[usize::from((bits >> 4) & 1)];
+                dst[4] = lut[usize::from((bits >> 3) & 1)];
+                dst[5] = lut[usize::from((bits >> 2) & 1)];
+                dst[6] = lut[usize::from((bits >> 1) & 1)];
+                dst[7] = lut[usize::from(bits & 1)];
+            }
             off += stride;
         }
         self.dirty.push(DirtyRectV2 {
             x: px_x,
             y: px_y,
-            width: RING0_GLYPH_WIDTH_PX,
-            height: RING0_GLYPH_HEIGHT_PX,
+            width: UI_GLYPH_WIDTH_PX,
+            height: UI_GLYPH_HEIGHT_PX,
         });
     }
 

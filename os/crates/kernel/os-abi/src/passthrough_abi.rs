@@ -4,10 +4,9 @@
 use crate::bitset_pool::valid_mask_u64;
 use crate::codec::{crc32c_abi, ranges_overlap_u64, write_bytes};
 use crate::constants::{
-    RING0_ABI_VERSION, RING0_BIND_PLAN_MAGIC, RING0_MAX_DMA_XFER_BYTES, RING0_MAX_PASID,
-    RING0_PASSTHROUGH_FLAG_ALL, RING0_PASSTHROUGH_GRANT_MAGIC,
-    RING0_PASSTHROUGH_MODE_KERNEL_MEDIATED, RING0_PASSTHROUGH_MODE_PREAUTH_BATCH,
-    RING0_PASSTHROUGH_MODE_ZERO_SYSCALL_DOORBELL,
+    ABI_BIND_PLAN_MAGIC, ABI_MAX_PASID, ABI_PASSTHROUGH_GRANT_MAGIC, ABI_VERSION,
+    KERN_MAX_DMA_XFER_BYTES, SVC_PASSTHROUGH_FLAG_ALL, SVC_PASSTHROUGH_MODE_KERNEL_MEDIATED,
+    SVC_PASSTHROUGH_MODE_PREAUTH_BATCH, SVC_PASSTHROUGH_MODE_ZERO_SYSCALL_DOORBELL,
 };
 use crate::device_abi::DriverClassId;
 use crate::error::KernelErrorCode;
@@ -20,12 +19,12 @@ const PAGE_BYTES: u64 = 4096;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PassthroughMode {
     /// Mode P0: zero-syscall CPL3 single-page doorbell + pre-pinned IOMMU IOVA + TimelineFenceV2.
-    ZeroSyscallDoorbell = RING0_PASSTHROUGH_MODE_ZERO_SYSCALL_DOORBELL,
+    ZeroSyscallDoorbell = SVC_PASSTHROUGH_MODE_ZERO_SYSCALL_DOORBELL,
     /// Mode P1: PreAuthLane + FixedBuf zero-copy 64-op batch channel across Ring 1 domains.
-    PreAuthBatch = RING0_PASSTHROUGH_MODE_PREAUTH_BATCH,
+    PreAuthBatch = SVC_PASSTHROUGH_MODE_PREAUTH_BATCH,
     /// Mode P2: Ring 0 mediated `DriverDmaControl` + `IrqAckWait` fallback (legacy/sensitive HW).
     #[default]
-    KernelMediated = RING0_PASSTHROUGH_MODE_KERNEL_MEDIATED,
+    KernelMediated = SVC_PASSTHROUGH_MODE_KERNEL_MEDIATED,
 }
 
 impl PassthroughMode {
@@ -33,9 +32,9 @@ impl PassthroughMode {
     #[must_use]
     pub const fn from_u8(raw: u8) -> Option<Self> {
         match raw {
-            RING0_PASSTHROUGH_MODE_ZERO_SYSCALL_DOORBELL => Some(Self::ZeroSyscallDoorbell),
-            RING0_PASSTHROUGH_MODE_PREAUTH_BATCH => Some(Self::PreAuthBatch),
-            RING0_PASSTHROUGH_MODE_KERNEL_MEDIATED => Some(Self::KernelMediated),
+            SVC_PASSTHROUGH_MODE_ZERO_SYSCALL_DOORBELL => Some(Self::ZeroSyscallDoorbell),
+            SVC_PASSTHROUGH_MODE_PREAUTH_BATCH => Some(Self::PreAuthBatch),
+            SVC_PASSTHROUGH_MODE_KERNEL_MEDIATED => Some(Self::KernelMediated),
             _ => None,
         }
     }
@@ -117,20 +116,20 @@ impl DriverPassthroughGrantV2 {
 
     #[must_use]
     pub fn seal(mut self) -> Self {
-        self.magic = RING0_PASSTHROUGH_GRANT_MAGIC;
-        self.abi_version = RING0_ABI_VERSION;
+        self.magic = ABI_PASSTHROUGH_GRANT_MAGIC;
+        self.abi_version = ABI_VERSION;
         self.crc32c = crc32c_abi(&self.encode_body());
         self
     }
 
     pub fn validate(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_PASSTHROUGH_GRANT_MAGIC {
+        if self.magic != ABI_PASSTHROUGH_GRANT_MAGIC {
             return Err(KernelErrorCode::InvalidMagic);
         }
-        if self.abi_version != RING0_ABI_VERSION {
+        if self.abi_version != ABI_VERSION {
             return Err(KernelErrorCode::UnsupportedVersion);
         }
-        if (self.flags & !RING0_PASSTHROUGH_FLAG_ALL) != 0 {
+        if (self.flags & !SVC_PASSTHROUGH_FLAG_ALL) != 0 {
             return Err(KernelErrorCode::UnknownFlag);
         }
         if self.reserved0 != 0 || self.reserved1 != 0 {
@@ -144,8 +143,8 @@ impl DriverPassthroughGrantV2 {
             || !DriverClassId(self.class_id).is_valid()
             || self.grant_gen == 0
             || self.revocation_epoch == 0
-            || self.pasid > RING0_MAX_PASID
-            || self.dma_budget_bytes > RING0_MAX_DMA_XFER_BYTES
+            || self.pasid > ABI_MAX_PASID
+            || self.dma_budget_bytes > KERN_MAX_DMA_XFER_BYTES
         {
             return Err(KernelErrorCode::InvalidField);
         }
@@ -379,17 +378,17 @@ impl DriverBindPlanV2 {
 
     #[must_use]
     pub fn seal(mut self) -> Self {
-        self.magic = RING0_BIND_PLAN_MAGIC;
-        self.abi_version = RING0_ABI_VERSION;
+        self.magic = ABI_BIND_PLAN_MAGIC;
+        self.abi_version = ABI_VERSION;
         self.crc32c = crc32c_abi(&self.encode_body());
         self
     }
 
     pub fn validate(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_BIND_PLAN_MAGIC {
+        if self.magic != ABI_BIND_PLAN_MAGIC {
             return Err(KernelErrorCode::InvalidMagic);
         }
-        if self.abi_version != RING0_ABI_VERSION {
+        if self.abi_version != ABI_VERSION {
             return Err(KernelErrorCode::UnsupportedVersion);
         }
         if self.device_uid == 0
@@ -402,7 +401,7 @@ impl DriverBindPlanV2 {
             return Err(KernelErrorCode::InvalidField);
         }
         if self.requested_pasid_flag != 0
-            && (self.requested_pasid == 0 || self.requested_pasid > RING0_MAX_PASID)
+            && (self.requested_pasid == 0 || self.requested_pasid > ABI_MAX_PASID)
         {
             return Err(KernelErrorCode::InvalidField);
         }

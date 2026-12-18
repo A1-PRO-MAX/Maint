@@ -8,24 +8,20 @@ use core::hint::black_box;
 use os_abi::async_abi::{
     ASYNC_SQE_FLAG_DOORBELL_COALESCE, AsyncCqeV2, AsyncEventKind, AsyncPriorityClass, AsyncSqeV2,
 };
+use os_abi::catalog_view::CatalogProjectionView;
+use os_abi::color_abi::{ClientPaletteV2, ConsoleThemePreset, PAL_BG, PAL_FG, PAL_TOK_COMMAND};
 use os_abi::compositor_abi::{
     CompositorLayerKind, SURFACE_LAYER_FLAG_DIRECT_BLIT_ELIGIBLE,
     SURFACE_LAYER_FLAG_TRUSTED_OVERLAY, SurfaceLayerDescV2,
 };
 use os_abi::constants::{
-    RING0_CAP_RIGHT_ALL, RING0_DOMAIN_CONSOLE, RING0_DOMAIN_GOV, RING0_PIXEL_FMT_BGRX8888,
-    RING0_TIER_MAX,
+    DOMAIN_CONSOLE, DOMAIN_GOV, KERN_CAP_RIGHT_ALL, SVC_TIER_MAX, UI_PIXEL_FMT_BGRX8888,
 };
 use os_abi::display_abi::DirtyRectV2;
-use os_abi::native_bus::ApprovalAuthority;
-use os_abi::theme_abi::{
-    ConsoleThemeConfigV2, ConsoleThemePreset, PAL_BG, PAL_FG, PAL_TOK_COMMAND,
-};
+use os_abi::pipeline_abi::UserSessionScopeV2;
 use os_console::console_history::ConsoleHistory;
-use os_console::{
-    FullscreenModernConsole, StyledTokenSpan, compute_predictions, highlight_input_line,
-};
-use os_svc_bus::IdlSchemaRegistry;
+use os_console::{InteractiveConsole, StyledTokenSpan, compute_predictions, highlight_input_line};
+use os_svc_bus::{IdlSchemaRegistry, project_registry_to_view};
 use os_svc_compositor::{CompositorEngine, RasterGridParams, rasterize_soa_grid_diff};
 use os_svc_procmgr::{AsyncTaskScheduler, AsyncTaskSpec};
 use os_svc_storage::storage_pool::{BlockMediaProfile, NativeStoragePool};
@@ -204,7 +200,7 @@ pub fn append_compositor_sched_benchmarks(out: &mut Vec<MetricSample>) -> Result
         z_layer: CompositorLayerKind::Layer0ClientFullscreen as u8,
         visible: 1,
         surface_id: 1,
-        owner_domain_id: u32::from(RING0_DOMAIN_CONSOLE),
+        owner_domain_id: u32::from(DOMAIN_CONSOLE),
         clip_rect: DirtyRectV2 {
             x: 0,
             y: 0,
@@ -215,7 +211,7 @@ pub fn append_compositor_sched_benchmarks(out: &mut Vec<MetricSample>) -> Result
         width: 1024,
         height: 768,
         stride_pixels: 1024,
-        pixel_format: RING0_PIXEL_FMT_BGRX8888,
+        pixel_format: UI_PIXEL_FMT_BGRX8888,
         flags: SURFACE_LAYER_FLAG_DIRECT_BLIT_ELIGIBLE,
         generation: 1,
         reserved0: 0,
@@ -263,7 +259,7 @@ pub fn append_compositor_sched_benchmarks(out: &mut Vec<MetricSample>) -> Result
     let l2 = SurfaceLayerDescV2 {
         z_layer: CompositorLayerKind::Layer2TrustedApproval as u8,
         surface_id: 2,
-        owner_domain_id: u32::from(RING0_DOMAIN_GOV),
+        owner_domain_id: u32::from(DOMAIN_GOV),
         clip_rect: occ,
         flags: SURFACE_LAYER_FLAG_TRUSTED_OVERLAY,
         ..l0
@@ -307,7 +303,7 @@ pub fn append_compositor_sched_benchmarks(out: &mut Vec<MetricSample>) -> Result
         fgs[i] = PAL_TOK_COMMAND;
     }
     let spans = [(0u8, 15u8), (0, 0)];
-    let theme = ConsoleThemeConfigV2::catppuccin_mocha();
+    let theme = ClientPaletteV2::slate_dark();
     let mut r_out = [DirtyRectV2::default(); 4];
     out.push(measure_7_rounds(
         "ring1_compositor_glyph_8x16_soa_dirty_line",
@@ -330,7 +326,7 @@ pub fn append_compositor_sched_benchmarks(out: &mut Vec<MetricSample>) -> Result
                 fb_width: 320,
                 fb_height: 64,
                 fb_stride: 320,
-                pixel_format: RING0_PIXEL_FMT_BGRX8888,
+                pixel_format: UI_PIXEL_FMT_BGRX8888,
                 theme,
             };
             for _ in 0..iters {
@@ -389,8 +385,16 @@ pub fn append_compositor_sched_benchmarks(out: &mut Vec<MetricSample>) -> Result
         },
     ));
 
-    // 75. Ring 2 Catppuccin Mocha PSReadLine-style live semantic token syntax highlighter
+    // 75. Ring 2 live semantic token syntax highlighter (capability-scoped via CatalogProjectionView)
     let reg = IdlSchemaRegistry::<32>::with_builtins().map_err(|e| format!("reg: {e:?}"))?;
+    let mut cat_view = CatalogProjectionView::<32>::new();
+    let _ = project_registry_to_view(
+        &reg,
+        SVC_TIER_MAX,
+        KERN_CAP_RIGHT_ALL,
+        u32::MAX,
+        &mut cat_view,
+    );
     let mut spans_out = [StyledTokenSpan::default(); 8];
     let sample_line = "storage.cache.plan --older-than 30d --limit 256MiB";
     out.push(measure_7_rounds(
@@ -400,7 +404,13 @@ pub fn append_compositor_sched_benchmarks(out: &mut Vec<MetricSample>) -> Result
         |iters| {
             let (mut ok, mut err) = (0u64, 0u64);
             for _ in 0..iters {
-                let n = highlight_input_line(black_box(sample_line), &reg, &mut spans_out);
+                let n = highlight_input_line(
+                    black_box(sample_line),
+                    &cat_view,
+                    SVC_TIER_MAX,
+                    KERN_CAP_RIGHT_ALL,
+                    &mut spans_out,
+                );
                 if n == 5 {
                     ok += 1;
                 } else {
@@ -411,16 +421,28 @@ pub fn append_compositor_sched_benchmarks(out: &mut Vec<MetricSample>) -> Result
         },
     ));
 
-    // 76. Ring 2 FullscreenModernConsole ghost/ListView prediction + 0ms transient prompt fold
+    // 76. Ring 2 InteractiveConsole ghost/ListView prediction + 0ms transient prompt fold
     let mut hist: ConsoleHistory<16> = ConsoleHistory::new();
     hist.record_redacted_head("storage.pool.inspect");
-    let mut console = FullscreenModernConsole::<80, 24, 1920>::new(
+    let scope = UserSessionScopeV2 {
+        principal_kind: 1,
+        max_tier: SVC_TIER_MAX,
+        session_id: 1,
+        max_rights_mask: KERN_CAP_RIGHT_ALL,
+        session_badge: 1,
+        ns_epoch: 1,
+        max_mem_pages: 1024,
+        max_concurrent_jobs: 8,
+        focus_window_id: 1,
+        ..UserSessionScopeV2::empty()
+    }
+    .seal();
+    let mut console = InteractiveConsole::<80, 24, 1920>::new(
         640,
         400,
-        ConsoleThemePreset::CatppuccinMocha,
-        RING0_TIER_MAX,
-        RING0_CAP_RIGHT_ALL,
-        1,
+        ConsoleThemePreset::SlateDark,
+        scope,
+        cat_view.clone(),
     )
     .map_err(|e| format!("console: {e:?}"))?;
     out.push(measure_7_rounds(
@@ -432,12 +454,12 @@ pub fn append_compositor_sched_benchmarks(out: &mut Vec<MetricSample>) -> Result
             for i in 0..iters {
                 let pred = compute_predictions(
                     black_box("storage."),
-                    &reg,
+                    &cat_view,
                     &hist,
-                    RING0_TIER_MAX,
-                    RING0_CAP_RIGHT_ALL,
+                    SVC_TIER_MAX,
+                    KERN_CAP_RIGHT_ALL,
                 );
-                let _ = console.feed_serial_byte(b'\n', i + 1, ApprovalAuthority::HumanSupervisor);
+                let _ = console.feed_serial_byte(b'\n', i + 1);
                 if pred.list_count >= 3 && !pred.ghost_suffix().is_empty() {
                     ok += 1;
                 } else {

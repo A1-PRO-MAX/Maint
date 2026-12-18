@@ -3,9 +3,8 @@
 
 use crate::codec::{crc32c_abi, is_all_zero, read_u16_le, read_u32_le, read_u64_le, write_bytes};
 use crate::constants::{
-    RING0_ABI_VERSION, RING0_COMPOSITOR_LAYER_MAGIC, RING0_CONSOLE_PORTAL_MAGIC,
-    RING0_FB_MAX_BYTES, RING0_INIT_USER_MAGIC, RING0_PAGE_BYTES_U64, RING0_PIXEL_FMT_BGRX8888,
-    RING0_PIXEL_FMT_RGBX8888,
+    ABI_COMPOSITOR_LAYER_MAGIC, ABI_CONSOLE_PORTAL_MAGIC, ABI_INIT_USER_MAGIC, ABI_PAGE_BYTES_U64,
+    ABI_VERSION, KERN_FB_MAX_BYTES, UI_PIXEL_FMT_BGRX8888, UI_PIXEL_FMT_RGBX8888,
 };
 use crate::display_abi::DirtyRectV2;
 use crate::error::KernelErrorCode;
@@ -104,17 +103,17 @@ impl SurfaceLayerDescV2 {
 
     #[must_use]
     pub fn seal(mut self) -> Self {
-        self.magic = RING0_COMPOSITOR_LAYER_MAGIC;
-        self.abi_version = RING0_ABI_VERSION;
+        self.magic = ABI_COMPOSITOR_LAYER_MAGIC;
+        self.abi_version = ABI_VERSION;
         self.crc32c = crc32c_abi(&self.encode_body());
         self
     }
 
     pub fn validate(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_COMPOSITOR_LAYER_MAGIC {
+        if self.magic != ABI_COMPOSITOR_LAYER_MAGIC {
             return Err(KernelErrorCode::InvalidMagic);
         }
-        if self.abi_version != RING0_ABI_VERSION {
+        if self.abi_version != ABI_VERSION {
             return Err(KernelErrorCode::UnsupportedVersion);
         }
         if CompositorLayerKind::from_u8(self.z_layer).is_none() || self.visible > 1 {
@@ -128,7 +127,7 @@ impl SurfaceLayerDescV2 {
         }
         if !matches!(
             self.pixel_format,
-            RING0_PIXEL_FMT_BGRX8888 | RING0_PIXEL_FMT_RGBX8888
+            UI_PIXEL_FMT_BGRX8888 | UI_PIXEL_FMT_RGBX8888
         ) {
             return Err(KernelErrorCode::Unsupported);
         }
@@ -148,7 +147,7 @@ impl SurfaceLayerDescV2 {
 }
 
 /// 128-byte immutable CRC32C-sealed header placed at offset 0 of the shared-memory console portal
-/// mapped into Ring 2 CPL3 (`RING0_USER_CONSOLE_SHM_VA`) and Ring 0 direct map.
+/// mapped into Ring 2 CPL3 (`KERN_USER_CONSOLE_SHM_VA`) and Ring 0 direct map.
 #[repr(C, align(64))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConsoleShmPortalHeaderV2 {
@@ -177,7 +176,15 @@ pub struct ConsoleShmPortalHeaderV2 {
     pub portal_user_va: u64,
     pub portal_phys_base: u64,
     pub boot_tick: u64,
-    pub reserved0: [u32; 5],
+    /// Kernel/Ring 1-sealed session identity and delegated scope (eliminates Ring 2 demo identities).
+    pub session_id: u32,
+    pub session_rights_mask: u32,
+    pub session_entropy_lo: u32,
+    pub session_entropy_hi: u32,
+    pub principal_kind: u8,
+    pub session_max_tier: u8,
+    pub session_realm: u8,
+    pub reserved0: u8,
     pub crc32c: u32,
 }
 
@@ -216,48 +223,53 @@ impl ConsoleShmPortalHeaderV2 {
         let _ = write_bytes(&mut out, 80, &self.portal_user_va.to_le_bytes());
         let _ = write_bytes(&mut out, 88, &self.portal_phys_base.to_le_bytes());
         let _ = write_bytes(&mut out, 96, &self.boot_tick.to_le_bytes());
-        for (i, w) in self.reserved0.iter().enumerate() {
-            let _ = write_bytes(&mut out, 104 + i * 4, &w.to_le_bytes());
-        }
+        let _ = write_bytes(&mut out, 104, &self.session_id.to_le_bytes());
+        let _ = write_bytes(&mut out, 108, &self.session_rights_mask.to_le_bytes());
+        let _ = write_bytes(&mut out, 112, &self.session_entropy_lo.to_le_bytes());
+        let _ = write_bytes(&mut out, 116, &self.session_entropy_hi.to_le_bytes());
+        out[120] = self.principal_kind;
+        out[121] = self.session_max_tier;
+        out[122] = self.session_realm;
+        out[123] = self.reserved0;
         out
     }
 
     #[must_use]
     pub fn seal(mut self) -> Self {
-        self.magic = RING0_CONSOLE_PORTAL_MAGIC;
-        self.abi_version = RING0_ABI_VERSION;
+        self.magic = ABI_CONSOLE_PORTAL_MAGIC;
+        self.abi_version = ABI_VERSION;
         self.crc32c = crc32c_abi(&self.encode_body());
         self
     }
 
     pub fn validate(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_CONSOLE_PORTAL_MAGIC {
+        if self.magic != ABI_CONSOLE_PORTAL_MAGIC {
             return Err(KernelErrorCode::InvalidMagic);
         }
-        if self.abi_version != RING0_ABI_VERSION {
+        if self.abi_version != ABI_VERSION {
             return Err(KernelErrorCode::UnsupportedVersion);
         }
         if (self.boot_mode_flags & !CONSOLE_PORTAL_FLAG_ALL) != 0 {
             return Err(KernelErrorCode::UnknownFlag);
         }
-        if self.reserved0.iter().any(|w| *w != 0) {
+        if self.reserved0 != 0 {
             return Err(KernelErrorCode::ReservedNonZero);
         }
         if !matches!(
             self.pixel_format,
-            RING0_PIXEL_FMT_BGRX8888 | RING0_PIXEL_FMT_RGBX8888
+            UI_PIXEL_FMT_BGRX8888 | UI_PIXEL_FMT_RGBX8888
         ) {
             return Err(KernelErrorCode::Unsupported);
         }
         if self.portal_user_va == 0
             || self.portal_phys_base == 0
-            || !self.portal_user_va.is_multiple_of(RING0_PAGE_BYTES_U64)
-            || !self.portal_phys_base.is_multiple_of(RING0_PAGE_BYTES_U64)
+            || !self.portal_user_va.is_multiple_of(ABI_PAGE_BYTES_U64)
+            || !self.portal_phys_base.is_multiple_of(ABI_PAGE_BYTES_U64)
             || self.input_ring_slots == 0
             || !self.input_ring_slots.is_power_of_two()
             || self.idl_buf_bytes < 512
             || self.total_shm_bytes < 65_536
-            || u64::from(self.total_shm_bytes) > RING0_FB_MAX_BYTES + 1_048_576
+            || u64::from(self.total_shm_bytes) > KERN_FB_MAX_BYTES + 1_048_576
         {
             return Err(KernelErrorCode::InvalidField);
         }
@@ -317,7 +329,11 @@ pub struct InitUserProcessDescV2 {
     pub domain_id: u32,
     pub reserved0: u32,
     pub image_sha256: [u8; 32],
-    pub reserved1: [u32; 7],
+    pub page_table_root_phys: u64,
+    pub asid: u16,
+    pub realm: u8,
+    pub pid: u8,
+    pub reserved1: [u32; 4],
     pub crc32c: u32,
 }
 
@@ -345,16 +361,20 @@ impl InitUserProcessDescV2 {
         let _ = write_bytes(&mut out, 56, &self.domain_id.to_le_bytes());
         let _ = write_bytes(&mut out, 60, &self.reserved0.to_le_bytes());
         let _ = write_bytes(&mut out, 64, &self.image_sha256);
+        let _ = write_bytes(&mut out, 96, &self.page_table_root_phys.to_le_bytes());
+        let _ = write_bytes(&mut out, 104, &self.asid.to_le_bytes());
+        out[106] = self.realm;
+        out[107] = self.pid;
         for (i, w) in self.reserved1.iter().enumerate() {
-            let _ = write_bytes(&mut out, 96 + i * 4, &w.to_le_bytes());
+            let _ = write_bytes(&mut out, 108 + i * 4, &w.to_le_bytes());
         }
         out
     }
 
     #[must_use]
     pub fn seal(mut self) -> Self {
-        self.magic = RING0_INIT_USER_MAGIC;
-        self.abi_version = RING0_ABI_VERSION;
+        self.magic = ABI_INIT_USER_MAGIC;
+        self.abi_version = ABI_VERSION;
         self.crc32c = crc32c_abi(&self.encode_body());
         self
     }
@@ -363,9 +383,9 @@ impl InitUserProcessDescV2 {
     pub fn from_le_bytes(buf: &[u8; 128]) -> Self {
         let mut image_sha256 = [0u8; 32];
         let _ = write_bytes(&mut image_sha256, 0, &buf[64..96]);
-        let mut reserved1 = [0u32; 7];
+        let mut reserved1 = [0u32; 4];
         for (i, slot) in reserved1.iter_mut().enumerate() {
-            *slot = read_u32_le(buf, 96 + i * 4);
+            *slot = read_u32_le(buf, 108 + i * 4);
         }
         Self {
             magic: read_u32_le(buf, 0),
@@ -381,16 +401,20 @@ impl InitUserProcessDescV2 {
             domain_id: read_u32_le(buf, 56),
             reserved0: read_u32_le(buf, 60),
             image_sha256,
+            page_table_root_phys: read_u64_le(buf, 96),
+            asid: read_u16_le(buf, 104),
+            realm: buf[106],
+            pid: buf[107],
             reserved1,
             crc32c: read_u32_le(buf, 124),
         }
     }
 
     pub fn validate(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_INIT_USER_MAGIC {
+        if self.magic != ABI_INIT_USER_MAGIC {
             return Err(KernelErrorCode::InvalidMagic);
         }
-        if self.abi_version != RING0_ABI_VERSION {
+        if self.abi_version != ABI_VERSION {
             return Err(KernelErrorCode::UnsupportedVersion);
         }
         if (self.flags & !INIT_USER_FLAG_ALL) != 0 {
@@ -399,7 +423,6 @@ impl InitUserProcessDescV2 {
         if self.reserved0 != 0 || self.reserved1.iter().any(|w| *w != 0) {
             return Err(KernelErrorCode::ReservedNonZero);
         }
-        // User-space virtual addresses must remain strictly in lower canonical half.
         const LOWER_HALF_LIMIT: u64 = 0x0000_7FFF_FFFF_F000;
         if self.entry_vaddr == 0
             || self.entry_vaddr >= LOWER_HALF_LIMIT
@@ -410,8 +433,8 @@ impl InitUserProcessDescV2 {
             || self.shm_portal_vaddr == 0
             || self.shm_portal_vaddr >= LOWER_HALF_LIMIT
             || self.shm_portal_phys == 0
-            || !self.shm_portal_vaddr.is_multiple_of(RING0_PAGE_BYTES_U64)
-            || !self.shm_portal_phys.is_multiple_of(RING0_PAGE_BYTES_U64)
+            || !self.shm_portal_vaddr.is_multiple_of(ABI_PAGE_BYTES_U64)
+            || !self.shm_portal_phys.is_multiple_of(ABI_PAGE_BYTES_U64)
             || self.shm_total_bytes < 65_536
             || self.image_bytes == 0
             || self.domain_id == 0

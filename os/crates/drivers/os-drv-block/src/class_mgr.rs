@@ -3,10 +3,10 @@
 
 use os_abi::bitset_pool::GenHandle;
 use os_abi::constants::{
+    BUS_KIND_PCIE_ECAM, BUS_KIND_VIRTIO_MMIO, DOMAIN_STORAGE, DRV_CLASS_BLOCK,
     PCI_SPEC_CLASS_MASS_STORAGE, PCI_SPEC_PROGIF_NVME, PCI_SPEC_SUBCLASS_NVME,
-    RING0_BUS_KIND_PCIE_ECAM, RING0_BUS_KIND_VIRTIO_MMIO, RING0_COMPAT_VIRTIO_BLK,
-    RING0_DOMAIN_STORAGE, RING0_DRIVER_CLASS_BLOCK, RING0_MATCH_BUS, RING0_MATCH_CLASS,
-    RING0_MATCH_COMPAT_HASH, RING0_MATCH_PROGIF, RING0_MATCH_REQUIRE_ACS, RING0_MATCH_SUBCLASS,
+    SVC_COMPAT_VIRTIO_BLK, SVC_MATCH_BUS, SVC_MATCH_CLASS, SVC_MATCH_COMPAT_HASH, SVC_MATCH_PROGIF,
+    SVC_MATCH_REQUIRE_ACS, SVC_MATCH_SUBCLASS,
 };
 use os_abi::device_abi::{
     DeviceDescV2, DriverBindPlanV2, DriverClassId, DriverClassManagerPort, DriverMatchRuleV2,
@@ -22,13 +22,13 @@ pub fn default_block_match_rules(image_hash_prefix: u64) -> [DriverMatchRuleV2; 
     [
         DriverMatchRuleV2 {
             rule_id: 1001,
-            class_id: RING0_DRIVER_CLASS_BLOCK,
-            bus_kind: RING0_BUS_KIND_PCIE_ECAM,
-            match_mask: RING0_MATCH_BUS
-                | RING0_MATCH_CLASS
-                | RING0_MATCH_SUBCLASS
-                | RING0_MATCH_PROGIF
-                | RING0_MATCH_REQUIRE_ACS,
+            class_id: DRV_CLASS_BLOCK,
+            bus_kind: BUS_KIND_PCIE_ECAM,
+            match_mask: SVC_MATCH_BUS
+                | SVC_MATCH_CLASS
+                | SVC_MATCH_SUBCLASS
+                | SVC_MATCH_PROGIF
+                | SVC_MATCH_REQUIRE_ACS,
             class_code: PCI_SPEC_CLASS_MASS_STORAGE,
             subclass: PCI_SPEC_SUBCLASS_NVME,
             prog_if: PCI_SPEC_PROGIF_NVME,
@@ -41,10 +41,10 @@ pub fn default_block_match_rules(image_hash_prefix: u64) -> [DriverMatchRuleV2; 
         .seal(),
         DriverMatchRuleV2 {
             rule_id: 1002,
-            class_id: RING0_DRIVER_CLASS_BLOCK,
-            bus_kind: RING0_BUS_KIND_VIRTIO_MMIO,
-            match_mask: RING0_MATCH_BUS | RING0_MATCH_COMPAT_HASH,
-            compat_hash: RING0_COMPAT_VIRTIO_BLK,
+            class_id: DRV_CLASS_BLOCK,
+            bus_kind: BUS_KIND_VIRTIO_MMIO,
+            match_mask: SVC_MATCH_BUS | SVC_MATCH_COMPAT_HASH,
+            compat_hash: SVC_COMPAT_VIRTIO_BLK,
             driver_image_hash_prefix: image_hash_prefix,
             priority: 100,
             max_dma_budget_mb: 32,
@@ -111,7 +111,7 @@ impl<const MAX_DEVS: usize> DriverClassManagerPort for BlockClassManager<MAX_DEV
             class_id: DriverClassId::BLOCK.0,
             placement_class: TaskPlacementClass::RtLatencyPinned as u8,
             requested_pasid_flag: 0,
-            domain_id: u32::from(RING0_DOMAIN_STORAGE)
+            domain_id: u32::from(DOMAIN_STORAGE)
                 .saturating_mul(100)
                 .saturating_add(dev.device_uid & 0x3F),
             service_id: rule

@@ -5,8 +5,8 @@ use os_abi::arch_port::ArchPort;
 use os_abi::bitset_pool::valid_mask_u64;
 use os_abi::bus_payload::ElicitationRespondPayloadV2;
 use os_abi::constants::{
-    RING0_APPROVAL_DECISION_APPROVE, RING0_APPROVAL_DECISION_DENY, RING0_MAX_APPROVAL_TTL_TICKS,
-    RING0_MAX_APPROVALS_PER_SESSION,
+    KERN_MAX_APPROVAL_TTL_TICKS, SVC_APPROVAL_DECISION_APPROVE, SVC_APPROVAL_DECISION_DENY,
+    SVC_MAX_APPROVALS_PER_SESSION,
 };
 use os_abi::crypto::ct_eq;
 use os_abi::error::KernelErrorCode;
@@ -205,13 +205,13 @@ impl<const N: usize> ApprovalQueue<N> {
             }
             return Err(KernelErrorCode::ApprovalConflict);
         }
-        if ttl_ticks == 0 || ttl_ticks > RING0_MAX_APPROVAL_TTL_TICKS {
+        if ttl_ticks == 0 || ttl_ticks > KERN_MAX_APPROVAL_TTL_TICKS {
             return Err(KernelErrorCode::InvalidField);
         }
         let expires_tick = now_tick
             .checked_add(ttl_ticks)
             .ok_or(KernelErrorCode::InvalidField)?;
-        if self.pending_for_session(session_badge) >= RING0_MAX_APPROVALS_PER_SESSION {
+        if self.pending_for_session(session_badge) >= SVC_MAX_APPROVALS_PER_SESSION {
             return Err(KernelErrorCode::ApprovalQueueFull);
         }
         let mut free = (!self.occupied_mask) & Self::VALID_MASK;
@@ -322,8 +322,8 @@ impl<const N: usize> ApprovalQueue<N> {
             return Err(KernelErrorCode::PermissionDenied);
         }
         let approve = match payload.decision {
-            RING0_APPROVAL_DECISION_DENY => false,
-            RING0_APPROVAL_DECISION_APPROVE => true,
+            SVC_APPROVAL_DECISION_DENY => false,
+            SVC_APPROVAL_DECISION_APPROVE => true,
             _ => return Err(KernelErrorCode::InvalidField),
         };
         let Some(idx) = self.find_index(payload.approval_id) else {

@@ -9,10 +9,14 @@ description = "CPL3 Ring 1 Governance Kernel service reusing crates/core/* stric
 [lints]
 workspace = true
 
+[features]
+default = ["alloc-bridge"]
+alloc-bridge = ["dep:maint-data-core", "dep:maint-governance-core"]
+
 [dependencies]
 os-abi.workspace = true
-maint-data-core.workspace = true
-maint-governance-core.workspace = true
+maint-data-core = { workspace = true, optional = true }
+maint-governance-core = { workspace = true, optional = true }
 
 [dev-dependencies]
 os-tcb.workspace = true

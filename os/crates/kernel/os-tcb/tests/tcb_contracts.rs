@@ -2,10 +2,10 @@
 
 use os_abi::arch_port::{ArchPort, AsidPoolId, FrameId, IommuDomainId, PagePerms, VSpaceId};
 use os_abi::cap_obj::rights_mask_allowed_for_kind;
-use os_abi::constants::{RING0_CAP_FLAG_LIVE, RING0_OBJ_UNTYPED, RING0_PAGE_PERM_READ};
+use os_abi::constants::{KERN_CAP_FLAG_LIVE, KERN_OBJ_UNTYPED, KERN_PAGE_PERM_READ};
 use os_abi::error::KernelErrorCode;
 use os_abi::ipc::MsgTagV2;
-use os_abi::shm_ring::{RING0_SHM_STATE_QUARANTINED, ShmRingHeaderV2};
+use os_abi::shm_ring::{ABI_SHM_STATE_QUARANTINED, ShmRingHeaderV2};
 use os_abi::uri::CanonicalUriV2;
 use os_tcb::cspace::{CapEntry, CapSpace, EpochBitmap, NO_CAP};
 use os_tcb::ipc::endpoint::MessageV2;
@@ -155,7 +155,7 @@ fn root_cap(kind: u16, rights: u32, object_ref: u64) -> CapEntry {
         kind,
         owner_domain_id: 1,
         rights,
-        flags: RING0_CAP_FLAG_LIVE,
+        flags: KERN_CAP_FLAG_LIVE,
         badge: 11,
         object_ref,
         parent_cap_id: NO_CAP,
@@ -167,11 +167,11 @@ fn root_cap(kind: u16, rights: u32, object_ref: u64) -> CapEntry {
 
 #[test]
 fn cspace_mint_narrowing_cascade_revoke_and_zero_aba_retirement() {
-    let Some(all) = rights_mask_allowed_for_kind(RING0_OBJ_UNTYPED) else {
+    let Some(all) = rights_mask_allowed_for_kind(KERN_OBJ_UNTYPED) else {
         return;
     };
     let mut cs: CapSpace<16> = CapSpace::new();
-    let Ok(root) = cs.install_root(root_cap(RING0_OBJ_UNTYPED, all, 0x1000)) else {
+    let Ok(root) = cs.install_root(root_cap(KERN_OBJ_UNTYPED, all, 0x1000)) else {
         fail_msg("root install failed");
     };
     // Minting wider rights must fail closed.
@@ -273,8 +273,8 @@ fn ipc_endpoint_stamps_badge_and_bounds_notifications_replies_faults() {
     // Fault endpoint bounded ring preserves frames.
     let mut faults: FaultEndpoint<2> = FaultEndpoint::new(9);
     let frame = os_abi::ipc::FaultFrameV2 {
-        magic: os_abi::constants::RING0_FAULT_MAGIC,
-        abi_version: os_abi::constants::RING0_ABI_VERSION,
+        magic: os_abi::constants::ABI_FAULT_MAGIC,
+        abi_version: os_abi::constants::ABI_VERSION,
         fault_code: 7,
         faulting_tcb_id: 0,
         reserved0: 0,
@@ -376,15 +376,15 @@ fn budget_zero_pty_checked_charging_and_child_derivation() {
 fn vspace_wx_arch_failure_and_tlb_failure_are_conservative() {
     let mut vspace: VSpace<MockArch, 4> = VSpace::new(VSpaceId(1), MockArch::default());
     let wx = PagePerms(
-        os_abi::constants::RING0_PAGE_PERM_READ
-            | os_abi::constants::RING0_PAGE_PERM_WRITE
-            | os_abi::constants::RING0_PAGE_PERM_EXEC,
+        os_abi::constants::KERN_PAGE_PERM_READ
+            | os_abi::constants::KERN_PAGE_PERM_WRITE
+            | os_abi::constants::KERN_PAGE_PERM_EXEC,
     );
     assert_eq!(
         vspace.map_page(0x1000, FrameId(1), 12, wx, 1, 1),
         Err(KernelErrorCode::PermissionDenied)
     );
-    let ro = PagePerms(RING0_PAGE_PERM_READ);
+    let ro = PagePerms(KERN_PAGE_PERM_READ);
     assert_eq!(vspace.map_page(0x1000, FrameId(1), 12, ro, 1, 1), Ok(()));
     assert_eq!(
         vspace.map_page(0x1000, FrameId(2), 12, ro, 2, 1),
@@ -461,8 +461,8 @@ fn vspace_wx_arch_failure_and_tlb_failure_are_conservative() {
     assert!(iommu.map(&bad_desc).is_err());
     // IOMMU quarantine_report keeps UnmappedPendingFlush and blocks IOVA reuse on IOTLB failure.
     let mut good_desc = os_abi::dma_nvme::IommuMapDescV2 {
-        magic: os_abi::constants::RING0_IOMMU_MAP_MAGIC,
-        abi_version: os_abi::constants::RING0_ABI_VERSION,
+        magic: os_abi::constants::ABI_IOMMU_MAP_MAGIC,
+        abi_version: os_abi::constants::ABI_VERSION,
         flags: 0,
         domain_cap_id: 1,
         domain_cap_generation: 1,
@@ -472,7 +472,7 @@ fn vspace_wx_arch_failure_and_tlb_failure_are_conservative() {
         len: 4096,
         pcie_bdf: 0x0001,
         reserved0: 0,
-        perms: RING0_PAGE_PERM_READ,
+        perms: KERN_PAGE_PERM_READ,
         reserved1: [0; 3],
         reserved2: 0,
         crc32c: 0,
@@ -684,7 +684,7 @@ fn shm_binding_validates_and_quarantines() {
     };
     assert!(binding.is_ready());
     binding.quarantine(2, 1);
-    assert_eq!(binding.state, RING0_SHM_STATE_QUARANTINED);
+    assert_eq!(binding.state, ABI_SHM_STATE_QUARANTINED);
     assert!(!binding.on_cap_revoked_gen(10, 99));
     assert!(binding.on_cap_revoked_gen(10, 1));
     assert!(binding.is_closed());
@@ -692,5 +692,5 @@ fn shm_binding_validates_and_quarantines() {
     binding.quarantine(3, 2);
     assert!(binding.is_closed());
     assert_eq!(binding.recover(), Err(KernelErrorCode::CapRetired));
-    let _ = os_abi::constants::RING0_OBJ_ENDPOINT;
+    let _ = os_abi::constants::KERN_OBJ_ENDPOINT;
 }

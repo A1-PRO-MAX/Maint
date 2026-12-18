@@ -4,10 +4,10 @@
 use os_abi::boot_handoff::validate_acpi_sdt_table;
 use os_abi::codec::{read_u16_le, read_u32_le, read_u64_le};
 use os_abi::constants::{
-    ACPI_SDT_HEADER_BYTES, ACPI_SIG_FADT, ACPI_SIG_HPET, ACPI_SIG_TPM2, RING0_COMPAT_ACPI_POWER,
-    RING0_COMPAT_TPM2_TIS, RING0_FW_FLAG_NON_TCB_DELEGABLE, RING0_FW_FLAG_READ_ONLY,
-    RING0_FW_FLAG_REQUIRES_ATTEST, RING0_FW_NODE_ACPI_POWER, RING0_FW_NODE_HPET_TIMER,
-    RING0_FW_NODE_TPM2_TIS,
+    ACPI_SDT_HEADER_BYTES, ACPI_SIG_FADT, ACPI_SIG_HPET, ACPI_SIG_TPM2, SVC_COMPAT_ACPI_POWER,
+    SVC_COMPAT_TPM2_TIS, SVC_FW_FLAG_NON_TCB_DELEGABLE, SVC_FW_FLAG_READ_ONLY,
+    SVC_FW_FLAG_REQUIRES_ATTEST, SVC_FW_NODE_ACPI_POWER, SVC_FW_NODE_HPET_TIMER,
+    SVC_FW_NODE_TPM2_TIS,
 };
 use os_abi::error::KernelErrorCode;
 use os_abi::firmware_abi::FirmwareNodeDescV2;
@@ -120,11 +120,11 @@ pub fn emit_firmware_nodes(
     {
         out[written] = FirmwareNodeDescV2 {
             node_uid: next_uid,
-            node_kind: RING0_FW_NODE_ACPI_POWER,
-            flags: RING0_FW_FLAG_READ_ONLY | RING0_FW_FLAG_NON_TCB_DELEGABLE,
+            node_kind: SVC_FW_NODE_ACPI_POWER,
+            flags: SVC_FW_FLAG_READ_ONLY | SVC_FW_FLAG_NON_TCB_DELEGABLE,
             irq_hint: f.sci_interrupt,
             acpi_sig: *ACPI_SIG_FADT,
-            compat_hash: RING0_COMPAT_ACPI_POWER,
+            compat_hash: SVC_COMPAT_ACPI_POWER,
             reg_base_phys: u64::from(f.pm1a_cnt_blk),
             reg_len: u64::from(f.pm_tmr_blk != 0) * 4,
             aux_meta: u64::from(f.flags),
@@ -141,8 +141,8 @@ pub fn emit_firmware_nodes(
     {
         out[written] = FirmwareNodeDescV2 {
             node_uid: next_uid,
-            node_kind: RING0_FW_NODE_HPET_TIMER,
-            flags: RING0_FW_FLAG_READ_ONLY,
+            node_kind: SVC_FW_NODE_HPET_TIMER,
+            flags: SVC_FW_FLAG_READ_ONLY,
             acpi_sig: *ACPI_SIG_HPET,
             reg_base_phys: h.base_addr_phys,
             reg_len: 4096,
@@ -160,12 +160,12 @@ pub fn emit_firmware_nodes(
     {
         out[written] = FirmwareNodeDescV2 {
             node_uid: next_uid,
-            node_kind: RING0_FW_NODE_TPM2_TIS,
-            flags: RING0_FW_FLAG_READ_ONLY
-                | RING0_FW_FLAG_REQUIRES_ATTEST
-                | RING0_FW_FLAG_NON_TCB_DELEGABLE,
+            node_kind: SVC_FW_NODE_TPM2_TIS,
+            flags: SVC_FW_FLAG_READ_ONLY
+                | SVC_FW_FLAG_REQUIRES_ATTEST
+                | SVC_FW_FLAG_NON_TCB_DELEGABLE,
             acpi_sig: *ACPI_SIG_TPM2,
-            compat_hash: RING0_COMPAT_TPM2_TIS,
+            compat_hash: SVC_COMPAT_TPM2_TIS,
             reg_base_phys: t.control_area_phys,
             reg_len: 4096,
             aux_meta: u64::from(t.start_method) | (u64::from(t.platform_class) << 32),

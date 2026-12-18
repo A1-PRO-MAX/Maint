@@ -2,11 +2,10 @@
 //! (`#![no_std]`, `#![forbid(unsafe_code)]`, zero heap, zero architecture tokens).
 
 use crate::constants::{
-    RING0_CAP_RIGHT_ALL, RING0_DOM_IDL_CONTRACT_V2, RING0_IDL_CONTRACT_FLAG_ALL,
-    RING0_IDL_EFFECT_ALL, RING0_IDL_EFFECT_DESTRUCTIVE, RING0_IDL_EFFECT_READ_ONLY,
-    RING0_IDL_MAX_PARAMS, RING0_IDL_PARAM_FLAG_ALL, RING0_IDL_PARAM_NAME_BYTES,
-    RING0_IDL_SUMMARY_BYTES, RING0_MAX_CANONICAL_ARGS_BYTES, RING0_OBJ_KIND_MAX, RING0_TIER_MAX,
-    RING0_TIER_T0_READ_ONLY,
+    ABI_DOM_IDL_CONTRACT_V2, ABI_MAX_CANONICAL_ARGS_BYTES, IDL_CONTRACT_FLAG_ALL, IDL_EFFECT_ALL,
+    IDL_EFFECT_DESTRUCTIVE, IDL_EFFECT_READ_ONLY, IDL_MAX_PARAMS, IDL_PARAM_FLAG_ALL,
+    IDL_PARAM_NAME_BYTES, IDL_SUMMARY_BYTES, KERN_CAP_RIGHT_ALL, KERN_OBJ_KIND_MAX, SVC_TIER_MAX,
+    SVC_TIER_T0_READ_ONLY,
 };
 use crate::crypto::Sha256;
 use crate::error::KernelErrorCode;
@@ -93,8 +92,8 @@ impl IdlPrimitiveType {
 pub struct IdlEffectMask(pub u32);
 
 impl IdlEffectMask {
-    pub const READ_ONLY: Self = Self(RING0_IDL_EFFECT_READ_ONLY);
-    pub const DESTRUCTIVE: Self = Self(RING0_IDL_EFFECT_DESTRUCTIVE);
+    pub const READ_ONLY: Self = Self(IDL_EFFECT_READ_ONLY);
+    pub const DESTRUCTIVE: Self = Self(IDL_EFFECT_DESTRUCTIVE);
 
     #[inline(always)]
     #[must_use]
@@ -105,19 +104,19 @@ impl IdlEffectMask {
     #[inline(always)]
     #[must_use]
     pub const fn has_unknown_bits(self) -> bool {
-        (self.0 & !RING0_IDL_EFFECT_ALL) != 0
+        (self.0 & !IDL_EFFECT_ALL) != 0
     }
 
     #[inline(always)]
     #[must_use]
     pub const fn is_read_only(self) -> bool {
-        self.0 == RING0_IDL_EFFECT_READ_ONLY
+        self.0 == IDL_EFFECT_READ_ONLY
     }
 
     #[inline(always)]
     #[must_use]
     pub const fn is_destructive(self) -> bool {
-        (self.0 & RING0_IDL_EFFECT_DESTRUCTIVE) != 0
+        (self.0 & IDL_EFFECT_DESTRUCTIVE) != 0
     }
 
     pub const fn validate(self) -> Result<(), KernelErrorCode> {
@@ -127,7 +126,7 @@ impl IdlEffectMask {
         if self.has_unknown_bits() {
             return Err(KernelErrorCode::UnknownFlag);
         }
-        if (self.0 & RING0_IDL_EFFECT_READ_ONLY) != 0 && self.0 != RING0_IDL_EFFECT_READ_ONLY {
+        if (self.0 & IDL_EFFECT_READ_ONLY) != 0 && self.0 != IDL_EFFECT_READ_ONLY {
             return Err(KernelErrorCode::InvalidField);
         }
         Ok(())
@@ -160,7 +159,7 @@ pub struct IdlParamSpecV2 {
     pub min_val: u64,
     pub max_val: u64,
     pub default_val: u64,
-    pub name: [u8; RING0_IDL_PARAM_NAME_BYTES],
+    pub name: [u8; IDL_PARAM_NAME_BYTES],
     pub name_len: u8,
 }
 
@@ -177,15 +176,21 @@ impl IdlParamSpecV2 {
             min_val: 0,
             max_val: 0,
             default_val: 0,
-            name: [0u8; RING0_IDL_PARAM_NAME_BYTES],
+            name: [0u8; IDL_PARAM_NAME_BYTES],
             name_len: 0,
         }
     }
 
+    #[inline(always)]
+    #[must_use]
+    pub fn name_bytes(&self) -> &[u8] {
+        let end = usize::from(self.name_len).min(self.name.len());
+        &self.name[..end]
+    }
+
     #[must_use]
     pub fn name_str(&self) -> &str {
-        let end = usize::from(self.name_len).min(self.name.len());
-        core::str::from_utf8(&self.name[..end]).unwrap_or("")
+        core::str::from_utf8(self.name_bytes()).unwrap_or("")
     }
 
     pub fn validate(&self) -> Result<(), KernelErrorCode> {
@@ -193,16 +198,16 @@ impl IdlParamSpecV2 {
         {
             return Err(KernelErrorCode::InvalidField);
         }
-        if (self.param_flags & !RING0_IDL_PARAM_FLAG_ALL) != 0 {
+        if (self.param_flags & !IDL_PARAM_FLAG_ALL) != 0 {
             return Err(KernelErrorCode::UnknownFlag);
         }
         if self.prim_type == IdlPrimitiveType::Unit {
             return Err(KernelErrorCode::InvalidField);
         }
-        if self.cap_object_kind > RING0_OBJ_KIND_MAX {
+        if self.cap_object_kind > KERN_OBJ_KIND_MAX {
             return Err(KernelErrorCode::InvalidObjectKind);
         }
-        if (self.required_cap_rights & !RING0_CAP_RIGHT_ALL) != 0 {
+        if (self.required_cap_rights & !KERN_CAP_RIGHT_ALL) != 0 {
             return Err(KernelErrorCode::InvalidRights);
         }
         if self.min_val > self.max_val && self.max_val != 0 {
@@ -229,10 +234,10 @@ pub struct IdlOpContractV2 {
     pub max_reply_bytes: u16,
     pub return_schema_id: u16,
     pub param_count: u8,
-    pub params: [IdlParamSpecV2; RING0_IDL_MAX_PARAMS],
+    pub params: [IdlParamSpecV2; IDL_MAX_PARAMS],
     pub name: [u8; 48],
     pub name_len: u8,
-    pub summary: [u8; RING0_IDL_SUMMARY_BYTES],
+    pub summary: [u8; IDL_SUMMARY_BYTES],
     pub summary_len: u8,
     pub schema_sha256: [u8; 32],
 }
@@ -254,19 +259,25 @@ impl IdlOpContractV2 {
             max_reply_bytes: 0,
             return_schema_id: 0,
             param_count: 0,
-            params: [const { IdlParamSpecV2::empty() }; RING0_IDL_MAX_PARAMS],
+            params: [const { IdlParamSpecV2::empty() }; IDL_MAX_PARAMS],
             name: [0u8; 48],
             name_len: 0,
-            summary: [0u8; RING0_IDL_SUMMARY_BYTES],
+            summary: [0u8; IDL_SUMMARY_BYTES],
             summary_len: 0,
             schema_sha256: [0u8; 32],
         }
     }
 
+    #[inline(always)]
+    #[must_use]
+    pub fn name_bytes(&self) -> &[u8] {
+        let end = usize::from(self.name_len).min(self.name.len());
+        &self.name[..end]
+    }
+
     #[must_use]
     pub fn name_str(&self) -> &str {
-        let end = usize::from(self.name_len).min(self.name.len());
-        core::str::from_utf8(&self.name[..end]).unwrap_or("")
+        core::str::from_utf8(self.name_bytes()).unwrap_or("")
     }
 
     #[must_use]
@@ -277,7 +288,7 @@ impl IdlOpContractV2 {
 
     #[must_use]
     pub fn active_params(&self) -> &[IdlParamSpecV2] {
-        let n = usize::from(self.param_count).min(RING0_IDL_MAX_PARAMS);
+        let n = usize::from(self.param_count).min(IDL_MAX_PARAMS);
         &self.params[..n]
     }
 
@@ -285,7 +296,7 @@ impl IdlOpContractV2 {
     #[must_use]
     pub fn compute_schema_sha256(&self) -> [u8; 32] {
         let mut h = Sha256::new();
-        h.update(RING0_DOM_IDL_CONTRACT_V2);
+        h.update(ABI_DOM_IDL_CONTRACT_V2);
         h.update(&self.domain_id.to_le_bytes());
         h.update(&self.operation_id.to_le_bytes());
         h.update(&self.contract_version.to_le_bytes());
@@ -345,29 +356,29 @@ impl IdlOpContractV2 {
         {
             return Err(KernelErrorCode::InvalidField);
         }
-        if self.required_tier > RING0_TIER_MAX {
+        if self.required_tier > SVC_TIER_MAX {
             return Err(KernelErrorCode::InvalidField);
         }
-        if (self.contract_flags & !RING0_IDL_CONTRACT_FLAG_ALL) != 0 {
+        if (self.contract_flags & !IDL_CONTRACT_FLAG_ALL) != 0 {
             return Err(KernelErrorCode::UnknownFlag);
         }
         self.effect_mask.validate()?;
-        if self.required_tier == RING0_TIER_T0_READ_ONLY && self.effect_mask.is_destructive() {
+        if self.required_tier == SVC_TIER_T0_READ_ONLY && self.effect_mask.is_destructive() {
             return Err(KernelErrorCode::InvalidField);
         }
-        if (self.required_cap_rights & !RING0_CAP_RIGHT_ALL) != 0 {
+        if (self.required_cap_rights & !KERN_CAP_RIGHT_ALL) != 0 {
             return Err(KernelErrorCode::InvalidRights);
         }
-        if self.required_cap_kind > RING0_OBJ_KIND_MAX {
+        if self.required_cap_kind > KERN_OBJ_KIND_MAX {
             return Err(KernelErrorCode::InvalidObjectKind);
         }
         if self.max_args_bytes == 0
-            || usize::from(self.max_args_bytes) > RING0_MAX_CANONICAL_ARGS_BYTES
+            || usize::from(self.max_args_bytes) > ABI_MAX_CANONICAL_ARGS_BYTES
             || self.max_reply_bytes == 0
         {
             return Err(KernelErrorCode::InvalidField);
         }
-        if usize::from(self.param_count) > RING0_IDL_MAX_PARAMS {
+        if usize::from(self.param_count) > IDL_MAX_PARAMS {
             return Err(KernelErrorCode::InvalidLength);
         }
         let params = self.active_params();
@@ -390,19 +401,18 @@ impl IdlOpContractV2 {
     #[must_use]
     pub fn to_operation_spec(&self) -> NativeOperationSpec {
         use crate::constants::{
-            RING0_IDL_CONTRACT_IDEMPOTENT, RING0_IDL_CONTRACT_REQUIRES_APPROVAL,
-            RING0_IDL_CONTRACT_SUPPORTS_PREVIEW, RING0_MANIFEST_DESTRUCTIVE,
-            RING0_MANIFEST_READ_ONLY, RING0_MANIFEST_REQUIRES_ELICITATION,
+            IDL_CONTRACT_IDEMPOTENT, IDL_CONTRACT_REQUIRES_APPROVAL, IDL_CONTRACT_SUPPORTS_PREVIEW,
+            SVC_MANIFEST_DESTRUCTIVE, SVC_MANIFEST_READ_ONLY, SVC_MANIFEST_REQUIRES_ELICITATION,
         };
         let mut mflags = 0u16;
         if self.effect_mask.is_read_only() {
-            mflags |= RING0_MANIFEST_READ_ONLY;
+            mflags |= SVC_MANIFEST_READ_ONLY;
         }
         if self.effect_mask.is_destructive() {
-            mflags |= RING0_MANIFEST_DESTRUCTIVE;
+            mflags |= SVC_MANIFEST_DESTRUCTIVE;
         }
-        if (self.contract_flags & RING0_IDL_CONTRACT_REQUIRES_APPROVAL) != 0 {
-            mflags |= RING0_MANIFEST_REQUIRES_ELICITATION;
+        if (self.contract_flags & IDL_CONTRACT_REQUIRES_APPROVAL) != 0 {
+            mflags |= SVC_MANIFEST_REQUIRES_ELICITATION;
         }
         NativeOperationSpec {
             domain_id: self.domain_id,
@@ -411,8 +421,8 @@ impl IdlOpContractV2 {
             manifest_flags: mflags,
             required_cap_rights: self.required_cap_rights,
             required_cap_kind: self.required_cap_kind,
-            supports_preview: (self.contract_flags & RING0_IDL_CONTRACT_SUPPORTS_PREVIEW) != 0,
-            idempotent: (self.contract_flags & RING0_IDL_CONTRACT_IDEMPOTENT) != 0,
+            supports_preview: (self.contract_flags & IDL_CONTRACT_SUPPORTS_PREVIEW) != 0,
+            idempotent: (self.contract_flags & IDL_CONTRACT_IDEMPOTENT) != 0,
             max_args_bytes: self.max_args_bytes,
             schema_sha256: self.schema_sha256,
             name: self.name,

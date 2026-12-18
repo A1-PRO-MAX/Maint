@@ -7,7 +7,7 @@ use os_abi::arch_port::ArchPort;
 use os_abi::audit::fast_summary16;
 use os_abi::bus_frame::OperationManifestV2;
 use os_abi::constants::{
-    RING0_DOM_ARG_LN, RING0_DOM_ARG_T0, RING0_DOM_URI_LN, RING0_DOM_URI_T0, RING0_TIER_T0_READ_ONLY,
+    ABI_DOM_ARG_LN, ABI_DOM_ARG_T0, ABI_DOM_URI_LN, ABI_DOM_URI_T0, SVC_TIER_T0_READ_ONLY,
 };
 use os_abi::error::KernelErrorCode;
 use os_abi::native_bus::{NativeOpKind, NativeReplyV2, NativeRequestV2, OperationPhase};
@@ -102,8 +102,8 @@ impl<P: ArchPort, const CAPS: usize, const AUDIT: usize, const APPROVALS: usize>
                 req.operation_id,
                 KernelErrorCode::InvalidLength,
                 self.policy.epoch(),
-                fast_summary16(RING0_DOM_ARG_LN, args_slice),
-                fast_summary16(RING0_DOM_URI_LN, req.target_uri.as_bytes()),
+                fast_summary16(ABI_DOM_ARG_LN, args_slice),
+                fast_summary16(ABI_DOM_URI_LN, req.target_uri.as_bytes()),
             ));
         }
         let mut reply = NativeReplyV2::empty(req.domain_id, req.operation_id, req.request_id);
@@ -118,7 +118,7 @@ impl<P: ArchPort, const CAPS: usize, const AUDIT: usize, const APPROVALS: usize>
         let is_cancel = req.op_kind == NativeOpKind::Cancel;
         let requires_crypto_hash = is_cancel
             || (!is_preview && req.idempotency_key != 0)
-            || manifest.required_tier != RING0_TIER_T0_READ_ONLY
+            || manifest.required_tier != SVC_TIER_T0_READ_ONLY
             || manifest_requires_elicitation(&manifest);
         let (args_hash, uri_hash, args_pfx, uri_pfx) = if requires_crypto_hash {
             let ah = args_sha256(args_slice);
@@ -128,8 +128,8 @@ impl<P: ArchPort, const CAPS: usize, const AUDIT: usize, const APPROVALS: usize>
             (
                 [0u8; 32],
                 [0u8; 32],
-                fast_summary16(RING0_DOM_ARG_T0, args_slice),
-                fast_summary16(RING0_DOM_URI_T0, req.target_uri.as_bytes()),
+                fast_summary16(ABI_DOM_ARG_T0, args_slice),
+                fast_summary16(ABI_DOM_URI_T0, req.target_uri.as_bytes()),
             )
         };
         let key = ReceiptKey {

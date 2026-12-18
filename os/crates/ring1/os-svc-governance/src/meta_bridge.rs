@@ -5,7 +5,7 @@
 
 use maint_data_core::{ObjectMetaV1, ObjectMutability, ReplicaTier, ZnsPlacementHint};
 use os_abi::codec::crc32c_abi;
-use os_abi::constants::{RING0_ABI_VERSION, RING0_NVME_FDP_MAGIC};
+use os_abi::constants::{ABI_NVME_FDP_MAGIC, ABI_VERSION};
 use os_abi::error::KernelErrorCode;
 use os_abi::nvme::ZnsObjectZoneHintV2;
 
@@ -28,8 +28,8 @@ pub fn object_meta_to_zns_hint(
         meta.blake3_oid[7],
     ]);
     let mut hint = ZnsObjectZoneHintV2 {
-        magic: RING0_NVME_FDP_MAGIC,
-        abi_version: RING0_ABI_VERSION,
+        magic: ABI_NVME_FDP_MAGIC,
+        abi_version: ABI_VERSION,
         mutability: meta.placement.mutability.as_u8(),
         replica_tier: meta.placement.replica_tier.as_u8(),
         object_id_hash_prefix,

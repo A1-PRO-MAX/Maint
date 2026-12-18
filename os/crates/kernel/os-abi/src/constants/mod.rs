@@ -19,7 +19,7 @@ pub mod pipeline;
 pub mod telemetry;
 
 /// Strict ABI version (single canonical wire version, no legacy aliases).
-pub const RING0_ABI_VERSION: u16 = 2;
+pub const ABI_VERSION: u16 = 2;
 
 pub use boot::*;
 pub use console::*;

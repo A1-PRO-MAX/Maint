@@ -9,9 +9,13 @@ description = "CPL3 Ring 1 pure logical 6-layer CoW object storage pool and cras
 [lints]
 workspace = true
 
+[features]
+default = ["alloc-bridge"]
+alloc-bridge = ["dep:maint-data-core"]
+
 [dependencies]
 os-abi.workspace = true
-maint-data-core.workspace = true
+maint-data-core = { workspace = true, optional = true }
 
 [dev-dependencies]
-os-svc-bus.workspace = true
+os-svc-procmgr.workspace = true

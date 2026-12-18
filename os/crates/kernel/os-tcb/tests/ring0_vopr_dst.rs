@@ -6,8 +6,7 @@
 use os_abi::arch_port::{ArchPort, AsidPoolId, FrameId, IommuDomainId, PagePerms, VSpaceId};
 use os_abi::cap_obj::rights_mask_allowed_for_kind;
 use os_abi::constants::{
-    RING0_ABI_VERSION, RING0_CAP_FLAG_LIVE, RING0_IOMMU_MAP_MAGIC, RING0_OBJ_UNTYPED,
-    RING0_PAGE_PERM_READ,
+    ABI_IOMMU_MAP_MAGIC, ABI_VERSION, KERN_CAP_FLAG_LIVE, KERN_OBJ_UNTYPED, KERN_PAGE_PERM_READ,
 };
 use os_abi::dma_nvme::IommuMapDescV2;
 use os_abi::error::KernelErrorCode;
@@ -140,10 +139,10 @@ fn ring0_tcb_vopr_interleaved_state_machine_200_seeds() {
     let Ok(sec_file) = CanonicalUriV2::from_raw("kern.vfs://workspace/secret/key") else {
         return;
     };
-    let Some(untyped_rights) = rights_mask_allowed_for_kind(RING0_OBJ_UNTYPED) else {
+    let Some(untyped_rights) = rights_mask_allowed_for_kind(KERN_OBJ_UNTYPED) else {
         return;
     };
-    let ro = PagePerms(RING0_PAGE_PERM_READ);
+    let ro = PagePerms(KERN_PAGE_PERM_READ);
 
     // Native runs execute the full 200-seed VOPR suite; Miri interpreter runs 16 seeds
     // (1,024 interleaved transitions) to stay well within CI memory/time budgets.
@@ -180,10 +179,10 @@ fn ring0_tcb_vopr_interleaved_state_machine_200_seeds() {
                     } else if let Ok(root) = cs.install_root(CapEntry {
                         cap_id: NO_CAP,
                         generation: 0,
-                        kind: RING0_OBJ_UNTYPED,
+                        kind: KERN_OBJ_UNTYPED,
                         owner_domain_id: 1,
                         rights: untyped_rights,
-                        flags: RING0_CAP_FLAG_LIVE,
+                        flags: KERN_CAP_FLAG_LIVE,
                         badge: 1,
                         object_ref: 1,
                         parent_cap_id: NO_CAP,
@@ -317,8 +316,8 @@ fn ring0_tcb_vopr_interleaved_state_machine_200_seeds() {
                         assert_eq!(vs.ack_tlb_flush(va, 2), Ok(true));
                     }
                     let mut desc = IommuMapDescV2 {
-                        magic: RING0_IOMMU_MAP_MAGIC,
-                        abi_version: RING0_ABI_VERSION,
+                        magic: ABI_IOMMU_MAP_MAGIC,
+                        abi_version: ABI_VERSION,
                         flags: 0,
                         domain_cap_id: 1,
                         domain_cap_generation: 1,
@@ -328,7 +327,7 @@ fn ring0_tcb_vopr_interleaved_state_machine_200_seeds() {
                         len: 4096,
                         pcie_bdf: 1,
                         reserved0: 0,
-                        perms: RING0_PAGE_PERM_READ,
+                        perms: KERN_PAGE_PERM_READ,
                         reserved1: [0; 3],
                         reserved2: 0,
                         crc32c: 0,

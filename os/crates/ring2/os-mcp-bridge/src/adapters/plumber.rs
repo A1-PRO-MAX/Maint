@@ -1,9 +1,7 @@
 //! `kern.plumber` reserved domain adapter (route dispatch / stats via kernel bus).
 
 use os_abi::Ring0ClientPort;
-use os_abi::constants::{
-    RING0_DOMAIN_PLUMBER, RING0_OP_PLUMBER_PUBLISH, RING0_OP_PLUMBER_SUBSCRIBE,
-};
+use os_abi::constants::{DOMAIN_PLUMBER, OP_PLUMBER_PUBLISH, OP_PLUMBER_SUBSCRIBE};
 use os_wire_proto::{JsonValue, ProtoError};
 
 use super::{KernelToolCallCtx, invoke_kernel_tool_outcome};
@@ -38,8 +36,8 @@ pub fn call<P: Ring0ClientPort>(
         return Err(ProtoError::InvalidParams("not a kern.plumber tool"));
     };
     let tool_id = match short {
-        "route" => RING0_OP_PLUMBER_PUBLISH,
-        "stats" => RING0_OP_PLUMBER_SUBSCRIBE,
+        "route" => OP_PLUMBER_PUBLISH,
+        "stats" => OP_PLUMBER_SUBSCRIBE,
         _ => {
             return Err(ProtoError::Kernel(
                 os_abi::error::KernelErrorCode::UnknownOpcode,
@@ -51,7 +49,7 @@ pub fn call<P: Ring0ClientPort>(
         &KernelToolCallCtx {
             session_badge,
             request_id,
-            domain_id: RING0_DOMAIN_PLUMBER,
+            domain_id: DOMAIN_PLUMBER,
             tool_id,
             tool_name: short,
             allow_preview: short == "route",

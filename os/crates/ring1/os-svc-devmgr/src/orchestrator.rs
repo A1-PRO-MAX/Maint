@@ -7,9 +7,9 @@
 
 use os_abi::bitset_pool::valid_mask_u64;
 use os_abi::constants::{
-    RING0_ABI_VERSION, RING0_DEFAULT_DRIVER_AFFINITY, RING0_DEFAULT_DRIVER_FIXED_BUFS,
-    RING0_DEFAULT_DRIVER_PRIO, RING0_DRIVER_PT_BASE_PHYS, RING0_PAGE_BYTES,
-    RING0_SERVICE_CHANNEL_MAGIC, RING0_UNIT_KIND_DRIVER,
+    ABI_PAGE_BYTES, ABI_SERVICE_CHANNEL_MAGIC, ABI_VERSION, KERN_DEFAULT_DRIVER_AFFINITY,
+    KERN_DEFAULT_DRIVER_FIXED_BUFS, KERN_DEFAULT_DRIVER_PRIO, KERN_DRIVER_PT_BASE_PHYS,
+    SVC_UNIT_KIND_DRIVER,
 };
 use os_abi::device_abi::{
     DeviceAdmissionPort, DeviceDescV2, DeviceLifecycleState, DriverClassId, DriverClassManagerPort,
@@ -330,18 +330,18 @@ impl<const N: usize> DriverOrchestrator<N> {
             self.transition_slot(slot, DeviceLifecycleState::Binding)?;
             let next_gen = self.slots[slot].bind_generation.saturating_add(1);
             let spawn_req = ProcSpawnRequestV2 {
-                unit_kind: RING0_UNIT_KIND_DRIVER,
+                unit_kind: SVC_UNIT_KIND_DRIVER,
                 unit_id: dev.device_uid,
                 domain_id: plan.domain_id,
                 service_id: plan.service_id,
                 cspace_root_cap: 1,
                 vspace_id: u64::from(plan.domain_id),
-                page_table_root_phys: RING0_DRIVER_PT_BASE_PHYS
-                    + u64::from(dev.device_uid) * (RING0_PAGE_BYTES as u64),
-                affinity_mask: RING0_DEFAULT_DRIVER_AFFINITY,
+                page_table_root_phys: KERN_DRIVER_PT_BASE_PHYS
+                    + u64::from(dev.device_uid) * (ABI_PAGE_BYTES as u64),
+                affinity_mask: KERN_DEFAULT_DRIVER_AFFINITY,
                 asid: (plan.domain_id as u16).max(1),
                 home_cpu: 0,
-                prio: RING0_DEFAULT_DRIVER_PRIO,
+                prio: KERN_DEFAULT_DRIVER_PRIO,
                 placement_class: plan.placement_class,
                 policy_epoch: self.slots[slot].policy_epoch as u32,
                 ..ProcSpawnRequestV2::empty()
@@ -356,8 +356,8 @@ impl<const N: usize> DriverOrchestrator<N> {
                 }
             };
             let channel = ServiceChannelDescV2 {
-                magic: RING0_SERVICE_CHANNEL_MAGIC,
-                abi_version: RING0_ABI_VERSION,
+                magic: ABI_SERVICE_CHANNEL_MAGIC,
+                abi_version: ABI_VERSION,
                 flags: SERVICE_CHAN_FLAG_ISOLATED_DMA,
                 service_id: plan.service_id,
                 domain_id: plan.domain_id,
@@ -369,7 +369,7 @@ impl<const N: usize> DriverOrchestrator<N> {
                 endpoint_slot: 1,
                 preauth_lane_id: 1,
                 fixed_buf_base_slot: 0,
-                fixed_buf_count: RING0_DEFAULT_DRIVER_FIXED_BUFS,
+                fixed_buf_count: KERN_DEFAULT_DRIVER_FIXED_BUFS,
                 placement_class: plan.placement_class,
                 state: ServiceStateV2::Running as u8,
                 ..ServiceChannelDescV2::empty()

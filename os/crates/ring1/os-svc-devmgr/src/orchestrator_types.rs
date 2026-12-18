@@ -72,7 +72,7 @@ pub struct ClassManagerMeta {
 }
 
 /// Zero-heap dynamic registry of open `DriverClassId` managers (`1 <= MAX <= 64`).
-/// Enables external driver classes (`>= RING0_DRIVER_CLASS_EXT_BASE`) to register & detach
+/// Enables external driver classes (`>= DRV_CLASS_EXT_BASE`) to register & detach
 /// cleanly without hardcoding device enums into `os-svc-devmgr`.
 #[derive(Debug, Clone)]
 pub struct ClassManagerRegistry<const MAX: usize = 16> {

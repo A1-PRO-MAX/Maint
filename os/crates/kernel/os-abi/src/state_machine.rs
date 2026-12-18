@@ -4,27 +4,25 @@
 //! masks (`(allowed_next[from] >> to) & 1 != 0`) verified by Kani for terminal absorption.
 
 use crate::constants::{
-    RING0_APPROVAL_APPROVED, RING0_APPROVAL_CANCELLED, RING0_APPROVAL_CONSUMED,
-    RING0_APPROVAL_DENIED, RING0_APPROVAL_EXPIRED, RING0_CIRCUIT_CLOSED, RING0_CIRCUIT_HALF_OPEN,
-    RING0_CIRCUIT_OPEN, RING0_DEV_STATE_ADMITTED, RING0_DEV_STATE_BINDING,
-    RING0_DEV_STATE_DEGRADED, RING0_DEV_STATE_DETACHED, RING0_DEV_STATE_MATCHED,
-    RING0_DEV_STATE_ONLINE, RING0_DEV_STATE_QUARANTINED, RING0_DRIVER_LOOP_ARMED,
-    RING0_DRIVER_LOOP_FAULTED, RING0_DRIVER_LOOP_QUIESCING, RING0_DRIVER_LOOP_RUNNING,
-    RING0_DRIVER_LOOP_STOPPED,
+    DRV_LOOP_ARMED, DRV_LOOP_FAULTED, DRV_LOOP_QUIESCING, DRV_LOOP_RUNNING, DRV_LOOP_STOPPED,
+    SVC_APPROVAL_APPROVED, SVC_APPROVAL_CANCELLED, SVC_APPROVAL_CONSUMED, SVC_APPROVAL_DENIED,
+    SVC_APPROVAL_EXPIRED, SVC_CIRCUIT_CLOSED, SVC_CIRCUIT_HALF_OPEN, SVC_CIRCUIT_OPEN,
+    SVC_DEV_STATE_ADMITTED, SVC_DEV_STATE_BINDING, SVC_DEV_STATE_DEGRADED, SVC_DEV_STATE_DETACHED,
+    SVC_DEV_STATE_MATCHED, SVC_DEV_STATE_ONLINE, SVC_DEV_STATE_QUARANTINED,
 };
 use crate::error::KernelErrorCode;
 
-/// Compile-time state transition matrix supporting up to 16 states (`O(1)`, 0 heap, 0 branches).
+/// Compile-time state transition matrix supporting up to 32 states (`O(1)`, 0 heap, 0 branches).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConstFsm<const STATES: usize> {
-    allowed_next: [u16; STATES],
-    terminal_mask: u16,
+    allowed_next: [u32; STATES],
+    terminal_mask: u32,
 }
 
 impl<const STATES: usize> ConstFsm<STATES> {
     #[must_use]
-    pub const fn new(allowed_next: [u16; STATES], terminal_mask: u16) -> Self {
-        assert!(STATES > 0 && STATES <= 16);
+    pub const fn new(allowed_next: [u32; STATES], terminal_mask: u32) -> Self {
+        assert!(STATES > 0 && STATES <= 32);
         let mut s = 0usize;
         while s < STATES {
             if ((terminal_mask >> s) & 1) != 0 {
@@ -67,14 +65,14 @@ impl<const STATES: usize> ConstFsm<STATES> {
 
     #[inline(always)]
     #[must_use]
-    pub const fn allowed_mask(&self, from: u8) -> u16 {
+    pub const fn allowed_mask(&self, from: u8) -> u32 {
         let f = from as usize;
         if f < STATES { self.allowed_next[f] } else { 0 }
     }
 }
 
-const fn bit(s: u8) -> u16 {
-    1u16 << s
+const fn bit(s: u8) -> u32 {
+    1u32 << s
 }
 
 /// Canonical 9-state Thread/TCB lifecycle FSM (`ThreadStateV2`):
@@ -128,20 +126,20 @@ pub const SERVICE_FSM: ConstFsm<7> = ConstFsm::new(
 /// `Denied`, `Expired`, `Cancelled`, `Consumed` are strictly absorbing terminal states.
 pub const APPROVAL_FSM: ConstFsm<6> = ConstFsm::new(
     [
-        bit(RING0_APPROVAL_APPROVED)
-            | bit(RING0_APPROVAL_DENIED)
-            | bit(RING0_APPROVAL_EXPIRED)
-            | bit(RING0_APPROVAL_CANCELLED),
-        bit(RING0_APPROVAL_CONSUMED) | bit(RING0_APPROVAL_EXPIRED) | bit(RING0_APPROVAL_CANCELLED),
+        bit(SVC_APPROVAL_APPROVED)
+            | bit(SVC_APPROVAL_DENIED)
+            | bit(SVC_APPROVAL_EXPIRED)
+            | bit(SVC_APPROVAL_CANCELLED),
+        bit(SVC_APPROVAL_CONSUMED) | bit(SVC_APPROVAL_EXPIRED) | bit(SVC_APPROVAL_CANCELLED),
         0,
         0,
         0,
         0,
     ],
-    bit(RING0_APPROVAL_DENIED)
-        | bit(RING0_APPROVAL_EXPIRED)
-        | bit(RING0_APPROVAL_CANCELLED)
-        | bit(RING0_APPROVAL_CONSUMED),
+    bit(SVC_APPROVAL_DENIED)
+        | bit(SVC_APPROVAL_EXPIRED)
+        | bit(SVC_APPROVAL_CANCELLED)
+        | bit(SVC_APPROVAL_CONSUMED),
 );
 
 /// Canonical 8-state Device Lifecycle FSM (`DeviceLifecycleState`):
@@ -150,28 +148,24 @@ pub const APPROVAL_FSM: ConstFsm<6> = ConstFsm::new(
 /// `Degraded -> Online|Quarantined|Detached`, `Quarantined -> Matched|Detached`, `Detached` absorbing.
 pub const DEVICE_FSM: ConstFsm<8> = ConstFsm::new(
     [
-        bit(RING0_DEV_STATE_MATCHED) | bit(RING0_DEV_STATE_DETACHED),
-        bit(RING0_DEV_STATE_ADMITTED) | bit(RING0_DEV_STATE_QUARANTINED),
-        bit(RING0_DEV_STATE_BINDING) | bit(RING0_DEV_STATE_QUARANTINED),
-        bit(RING0_DEV_STATE_ONLINE) | bit(RING0_DEV_STATE_QUARANTINED),
-        bit(RING0_DEV_STATE_DEGRADED)
-            | bit(RING0_DEV_STATE_QUARANTINED)
-            | bit(RING0_DEV_STATE_DETACHED),
-        bit(RING0_DEV_STATE_ONLINE)
-            | bit(RING0_DEV_STATE_QUARANTINED)
-            | bit(RING0_DEV_STATE_DETACHED),
-        bit(RING0_DEV_STATE_MATCHED) | bit(RING0_DEV_STATE_DETACHED),
+        bit(SVC_DEV_STATE_MATCHED) | bit(SVC_DEV_STATE_DETACHED),
+        bit(SVC_DEV_STATE_ADMITTED) | bit(SVC_DEV_STATE_QUARANTINED),
+        bit(SVC_DEV_STATE_BINDING) | bit(SVC_DEV_STATE_QUARANTINED),
+        bit(SVC_DEV_STATE_ONLINE) | bit(SVC_DEV_STATE_QUARANTINED),
+        bit(SVC_DEV_STATE_DEGRADED) | bit(SVC_DEV_STATE_QUARANTINED) | bit(SVC_DEV_STATE_DETACHED),
+        bit(SVC_DEV_STATE_ONLINE) | bit(SVC_DEV_STATE_QUARANTINED) | bit(SVC_DEV_STATE_DETACHED),
+        bit(SVC_DEV_STATE_MATCHED) | bit(SVC_DEV_STATE_DETACHED),
         0,
     ],
-    bit(RING0_DEV_STATE_DETACHED),
+    bit(SVC_DEV_STATE_DETACHED),
 );
 
 /// Canonical 3-state Circuit Breaker FSM (`Closed <-> Open <-> HalfOpen`).
 pub const CIRCUIT_FSM: ConstFsm<3> = ConstFsm::new(
     [
-        bit(RING0_CIRCUIT_OPEN),
-        bit(RING0_CIRCUIT_HALF_OPEN),
-        bit(RING0_CIRCUIT_CLOSED) | bit(RING0_CIRCUIT_OPEN),
+        bit(SVC_CIRCUIT_OPEN),
+        bit(SVC_CIRCUIT_HALF_OPEN),
+        bit(SVC_CIRCUIT_CLOSED) | bit(SVC_CIRCUIT_OPEN),
     ],
     0,
 );
@@ -179,12 +173,12 @@ pub const CIRCUIT_FSM: ConstFsm<3> = ConstFsm::new(
 /// Canonical 6-state CPL3 Driver Domain Loop FSM (`Init -> Armed -> Running -> Quiescing|Faulted -> Stopped`).
 pub const DRIVER_LOOP_FSM: ConstFsm<6> = ConstFsm::new(
     [
-        bit(RING0_DRIVER_LOOP_ARMED) | bit(RING0_DRIVER_LOOP_FAULTED),
-        bit(RING0_DRIVER_LOOP_RUNNING) | bit(RING0_DRIVER_LOOP_FAULTED),
-        bit(RING0_DRIVER_LOOP_QUIESCING) | bit(RING0_DRIVER_LOOP_FAULTED),
-        bit(RING0_DRIVER_LOOP_STOPPED) | bit(RING0_DRIVER_LOOP_FAULTED),
-        bit(RING0_DRIVER_LOOP_STOPPED),
+        bit(DRV_LOOP_ARMED) | bit(DRV_LOOP_FAULTED),
+        bit(DRV_LOOP_RUNNING) | bit(DRV_LOOP_FAULTED),
+        bit(DRV_LOOP_QUIESCING) | bit(DRV_LOOP_FAULTED),
+        bit(DRV_LOOP_STOPPED) | bit(DRV_LOOP_FAULTED),
+        bit(DRV_LOOP_STOPPED),
         0,
     ],
-    bit(RING0_DRIVER_LOOP_STOPPED),
+    bit(DRV_LOOP_STOPPED),
 );

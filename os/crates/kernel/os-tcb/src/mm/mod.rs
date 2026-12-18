@@ -4,9 +4,11 @@
 pub mod commit_pool;
 pub mod shared_ops;
 pub mod types;
+pub mod vma_index;
 
 pub use commit_pool::MemoryCommitController;
 pub use types::{
     CommitPolicy, DomainMemoryLedger, GlobalMemoryAccounting, MemoryClass, SharedRegionHandle,
     VmaHandle,
 };
+pub use vma_index::{VmaRangeEntry, VmaRangeIndex};

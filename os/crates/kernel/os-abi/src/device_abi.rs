@@ -3,32 +3,30 @@
 
 use crate::codec::{crc32c_abi, write_bytes};
 use crate::constants::{
-    RING0_ABI_VERSION, RING0_BUS_KIND_ACPI_PLATFORM, RING0_BUS_KIND_EXT_BASE,
-    RING0_BUS_KIND_FIRMWARE_TABLE, RING0_BUS_KIND_PCIE_ECAM, RING0_BUS_KIND_VIRTIO_MMIO,
-    RING0_BUS_KIND_VIRTUAL_SYNTH, RING0_DEV_FLAG_ALL, RING0_DEV_STATE_ADMITTED,
-    RING0_DEV_STATE_BINDING, RING0_DEV_STATE_DEGRADED, RING0_DEV_STATE_DETACHED,
-    RING0_DEV_STATE_DISCOVERED, RING0_DEV_STATE_MATCHED, RING0_DEV_STATE_ONLINE,
-    RING0_DEV_STATE_QUARANTINED, RING0_DEVICE_DESC_MAGIC, RING0_DRIVER_CLASS_ACCEL,
-    RING0_DRIVER_CLASS_BLOCK, RING0_DRIVER_CLASS_DISPLAY, RING0_DRIVER_CLASS_EXT_BASE,
-    RING0_DRIVER_CLASS_FIRMWARE_PLATFORM, RING0_DRIVER_CLASS_INPUT, RING0_DRIVER_CLASS_NET,
-    RING0_DRIVER_CLASS_SERIAL_RESCUE, RING0_MATCH_ALL, RING0_MATCH_RULE_MAGIC,
+    ABI_DEVICE_DESC_MAGIC, ABI_MATCH_RULE_MAGIC, ABI_VERSION, BUS_KIND_ACPI_PLATFORM,
+    BUS_KIND_EXT_BASE, BUS_KIND_FIRMWARE_TABLE, BUS_KIND_PCIE_ECAM, BUS_KIND_VIRTIO_MMIO,
+    BUS_KIND_VIRTUAL_SYNTH, DRV_CLASS_ACCEL, DRV_CLASS_BLOCK, DRV_CLASS_DISPLAY,
+    DRV_CLASS_EXT_BASE, DRV_CLASS_FIRMWARE_PLATFORM, DRV_CLASS_INPUT, DRV_CLASS_NET,
+    DRV_CLASS_SERIAL_RESCUE, SVC_DEV_FLAG_ALL, SVC_DEV_STATE_ADMITTED, SVC_DEV_STATE_BINDING,
+    SVC_DEV_STATE_DEGRADED, SVC_DEV_STATE_DETACHED, SVC_DEV_STATE_DISCOVERED,
+    SVC_DEV_STATE_MATCHED, SVC_DEV_STATE_ONLINE, SVC_DEV_STATE_QUARANTINED, SVC_MATCH_ALL,
 };
 use crate::error::KernelErrorCode;
 
 pub use crate::driver_ports::{BusEnumeratorPort, DeviceAdmissionPort, DriverClassManagerPort};
 pub use crate::passthrough_abi::DriverBindPlanV2;
 
-/// Open bus identifier (never a closed enum; `>= RING0_BUS_KIND_EXT_BASE` open for extensions).
+/// Open bus identifier (never a closed enum; `>= BUS_KIND_EXT_BASE` open for extensions).
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct BusKind(pub u16);
 
 impl BusKind {
-    pub const PCIE_ECAM: Self = Self(RING0_BUS_KIND_PCIE_ECAM);
-    pub const ACPI_PLATFORM: Self = Self(RING0_BUS_KIND_ACPI_PLATFORM);
-    pub const VIRTIO_MMIO: Self = Self(RING0_BUS_KIND_VIRTIO_MMIO);
-    pub const VIRTUAL_SYNTH: Self = Self(RING0_BUS_KIND_VIRTUAL_SYNTH);
-    pub const FIRMWARE_TABLE: Self = Self(RING0_BUS_KIND_FIRMWARE_TABLE);
+    pub const PCIE_ECAM: Self = Self(BUS_KIND_PCIE_ECAM);
+    pub const ACPI_PLATFORM: Self = Self(BUS_KIND_ACPI_PLATFORM);
+    pub const VIRTIO_MMIO: Self = Self(BUS_KIND_VIRTIO_MMIO);
+    pub const VIRTUAL_SYNTH: Self = Self(BUS_KIND_VIRTUAL_SYNTH);
+    pub const FIRMWARE_TABLE: Self = Self(BUS_KIND_FIRMWARE_TABLE);
 
     #[inline(always)]
     #[must_use]
@@ -39,23 +37,23 @@ impl BusKind {
     #[inline(always)]
     #[must_use]
     pub const fn is_external(self) -> bool {
-        self.0 >= RING0_BUS_KIND_EXT_BASE
+        self.0 >= BUS_KIND_EXT_BASE
     }
 }
 
-/// Open driver class identifier (never a closed enum; `>= RING0_DRIVER_CLASS_EXT_BASE` open).
+/// Open driver class identifier (never a closed enum; `>= DRV_CLASS_EXT_BASE` open).
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct DriverClassId(pub u16);
 
 impl DriverClassId {
-    pub const BLOCK: Self = Self(RING0_DRIVER_CLASS_BLOCK);
-    pub const ACCEL: Self = Self(RING0_DRIVER_CLASS_ACCEL);
-    pub const NET: Self = Self(RING0_DRIVER_CLASS_NET);
-    pub const DISPLAY: Self = Self(RING0_DRIVER_CLASS_DISPLAY);
-    pub const INPUT: Self = Self(RING0_DRIVER_CLASS_INPUT);
-    pub const SERIAL_RESCUE: Self = Self(RING0_DRIVER_CLASS_SERIAL_RESCUE);
-    pub const FIRMWARE_PLATFORM: Self = Self(RING0_DRIVER_CLASS_FIRMWARE_PLATFORM);
+    pub const BLOCK: Self = Self(DRV_CLASS_BLOCK);
+    pub const ACCEL: Self = Self(DRV_CLASS_ACCEL);
+    pub const NET: Self = Self(DRV_CLASS_NET);
+    pub const DISPLAY: Self = Self(DRV_CLASS_DISPLAY);
+    pub const INPUT: Self = Self(DRV_CLASS_INPUT);
+    pub const SERIAL_RESCUE: Self = Self(DRV_CLASS_SERIAL_RESCUE);
+    pub const FIRMWARE_PLATFORM: Self = Self(DRV_CLASS_FIRMWARE_PLATFORM);
 
     #[inline(always)]
     #[must_use]
@@ -66,7 +64,7 @@ impl DriverClassId {
     #[inline(always)]
     #[must_use]
     pub const fn is_external(self) -> bool {
-        self.0 >= RING0_DRIVER_CLASS_EXT_BASE
+        self.0 >= DRV_CLASS_EXT_BASE
     }
 }
 
@@ -75,14 +73,14 @@ impl DriverClassId {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DeviceLifecycleState {
     #[default]
-    Discovered = RING0_DEV_STATE_DISCOVERED,
-    Matched = RING0_DEV_STATE_MATCHED,
-    Admitted = RING0_DEV_STATE_ADMITTED,
-    Binding = RING0_DEV_STATE_BINDING,
-    Online = RING0_DEV_STATE_ONLINE,
-    Degraded = RING0_DEV_STATE_DEGRADED,
-    Quarantined = RING0_DEV_STATE_QUARANTINED,
-    Detached = RING0_DEV_STATE_DETACHED,
+    Discovered = SVC_DEV_STATE_DISCOVERED,
+    Matched = SVC_DEV_STATE_MATCHED,
+    Admitted = SVC_DEV_STATE_ADMITTED,
+    Binding = SVC_DEV_STATE_BINDING,
+    Online = SVC_DEV_STATE_ONLINE,
+    Degraded = SVC_DEV_STATE_DEGRADED,
+    Quarantined = SVC_DEV_STATE_QUARANTINED,
+    Detached = SVC_DEV_STATE_DETACHED,
 }
 
 impl DeviceLifecycleState {
@@ -90,14 +88,14 @@ impl DeviceLifecycleState {
     #[must_use]
     pub const fn from_u8(raw: u8) -> Option<Self> {
         match raw {
-            RING0_DEV_STATE_DISCOVERED => Some(Self::Discovered),
-            RING0_DEV_STATE_MATCHED => Some(Self::Matched),
-            RING0_DEV_STATE_ADMITTED => Some(Self::Admitted),
-            RING0_DEV_STATE_BINDING => Some(Self::Binding),
-            RING0_DEV_STATE_ONLINE => Some(Self::Online),
-            RING0_DEV_STATE_DEGRADED => Some(Self::Degraded),
-            RING0_DEV_STATE_QUARANTINED => Some(Self::Quarantined),
-            RING0_DEV_STATE_DETACHED => Some(Self::Detached),
+            SVC_DEV_STATE_DISCOVERED => Some(Self::Discovered),
+            SVC_DEV_STATE_MATCHED => Some(Self::Matched),
+            SVC_DEV_STATE_ADMITTED => Some(Self::Admitted),
+            SVC_DEV_STATE_BINDING => Some(Self::Binding),
+            SVC_DEV_STATE_ONLINE => Some(Self::Online),
+            SVC_DEV_STATE_DEGRADED => Some(Self::Degraded),
+            SVC_DEV_STATE_QUARANTINED => Some(Self::Quarantined),
+            SVC_DEV_STATE_DETACHED => Some(Self::Detached),
             _ => None,
         }
     }
@@ -227,20 +225,20 @@ impl DeviceDescV2 {
 
     #[must_use]
     pub fn seal(mut self) -> Self {
-        self.magic = RING0_DEVICE_DESC_MAGIC;
-        self.abi_version = RING0_ABI_VERSION;
+        self.magic = ABI_DEVICE_DESC_MAGIC;
+        self.abi_version = ABI_VERSION;
         self.crc32c = crc32c_abi(&self.encode_body());
         self
     }
 
     pub fn validate(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_DEVICE_DESC_MAGIC {
+        if self.magic != ABI_DEVICE_DESC_MAGIC {
             return Err(KernelErrorCode::InvalidMagic);
         }
-        if self.abi_version != RING0_ABI_VERSION {
+        if self.abi_version != ABI_VERSION {
             return Err(KernelErrorCode::UnsupportedVersion);
         }
-        if (self.flags & !RING0_DEV_FLAG_ALL) != 0 {
+        if (self.flags & !SVC_DEV_FLAG_ALL) != 0 {
             return Err(KernelErrorCode::UnknownFlag);
         }
         if self.device_uid == 0 || !BusKind(self.bus_kind).is_valid() {
@@ -309,20 +307,20 @@ impl DriverMatchRuleV2 {
 
     #[must_use]
     pub fn seal(mut self) -> Self {
-        self.magic = RING0_MATCH_RULE_MAGIC;
-        self.abi_version = RING0_ABI_VERSION;
+        self.magic = ABI_MATCH_RULE_MAGIC;
+        self.abi_version = ABI_VERSION;
         self.crc32c = crc32c_abi(&self.encode_body());
         self
     }
 
     pub fn validate(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_MATCH_RULE_MAGIC {
+        if self.magic != ABI_MATCH_RULE_MAGIC {
             return Err(KernelErrorCode::InvalidMagic);
         }
-        if self.abi_version != RING0_ABI_VERSION {
+        if self.abi_version != ABI_VERSION {
             return Err(KernelErrorCode::UnsupportedVersion);
         }
-        if (self.match_mask & !RING0_MATCH_ALL) != 0 {
+        if (self.match_mask & !SVC_MATCH_ALL) != 0 {
             return Err(KernelErrorCode::UnknownFlag);
         }
         if self.rule_id == 0

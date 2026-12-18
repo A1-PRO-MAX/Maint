@@ -2,7 +2,7 @@
 //! `#![forbid(unsafe_code)]`, zero heap, bounded per-tick work quanta).
 
 use os_abi::codec::read_u32_le;
-use os_abi::constants::{RING0_ABI_VERSION, RING0_FAULT_MAGIC, RING0_MAX_PROCMGR_ACTIONS};
+use os_abi::constants::{ABI_FAULT_MAGIC, ABI_VERSION, SVC_MAX_PROCMGR_ACTIONS};
 use os_abi::error::KernelErrorCode;
 use os_abi::ipc::FaultFrameV2;
 use os_abi::procmgr_abi::{HeartbeatFrameV2, ProcControlPort};
@@ -57,12 +57,12 @@ impl ProcMgrLoop {
         };
 
         // P0: Drain non-blocking HeartbeatFrameV2 & FaultFrameV2 events (bounded by quanta).
-        for hb in input.heartbeats.iter().take(RING0_MAX_PROCMGR_ACTIONS) {
+        for hb in input.heartbeats.iter().take(SVC_MAX_PROCMGR_ACTIONS) {
             if mgr.ingest_heartbeat(hb).is_ok() {
                 stats.heartbeats_ingested += 1;
             }
         }
-        for &(domain_id, ref fault) in input.faults.iter().take(RING0_MAX_PROCMGR_ACTIONS) {
+        for &(domain_id, ref fault) in input.faults.iter().take(SVC_MAX_PROCMGR_ACTIONS) {
             if let Ok((_, _, cstate)) = mgr.handle_fault(domain_id, fault, ctrl, input.now_tick) {
                 stats.faults_processed += 1;
                 if cstate == CircuitState::Open {
@@ -73,7 +73,7 @@ impl ProcMgrLoop {
 
         // P1: Convert heartbeat liveness timeouts into synthetic fault teardown + circuit advance.
         let mut timed_out = mgr.scan_liveness_timeouts(input.now_tick);
-        let mut budget = RING0_MAX_PROCMGR_ACTIONS;
+        let mut budget = SVC_MAX_PROCMGR_ACTIONS;
         while timed_out != 0 && budget > 0 {
             let slot = timed_out.trailing_zeros() as usize;
             timed_out &= timed_out - 1;
@@ -81,8 +81,8 @@ impl ProcMgrLoop {
             if let Some(u) = mgr.unit(slot) {
                 let dom_id = u.domain_id;
                 let mut timeout_fault = FaultFrameV2 {
-                    magic: RING0_FAULT_MAGIC,
-                    abi_version: RING0_ABI_VERSION,
+                    magic: ABI_FAULT_MAGIC,
+                    abi_version: ABI_VERSION,
                     fault_code: KernelErrorCode::Overrun.as_u16(),
                     faulting_tcb_id: u.unit_id,
                     reserved0: 0,
@@ -108,7 +108,7 @@ impl ProcMgrLoop {
 
         // P2..P4: Evaluate O(1) BitDependencyDag readiness & circuit breaker; dispatch bounded spawns.
         let mut scan = mgr.occupied_mask();
-        let mut spawn_budget = RING0_MAX_PROCMGR_ACTIONS;
+        let mut spawn_budget = SVC_MAX_PROCMGR_ACTIONS;
         while scan != 0 && spawn_budget > 0 {
             let slot = scan.trailing_zeros() as usize;
             scan &= scan - 1;

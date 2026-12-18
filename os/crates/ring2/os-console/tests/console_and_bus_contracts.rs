@@ -1,28 +1,43 @@
 //! Contracts for Ring 2 Typed Command Console, Typed Acyclic Operation Graph, Native Asymmetric
 //! Storage Pool (power loss + disk reconnect + ZNS/FDP), File/Disk Manager separation, and FAT.
 
+use os_abi::catalog_view::{CatalogProjectionEntry, CatalogProjectionView};
 use os_abi::constants::{
-    RING0_CAP_RIGHT_READ, RING0_DOMAIN_STORAGE, RING0_MANIFEST_READ_ONLY, RING0_OBJ_DEVICE,
-    RING0_OP_STORAGE_CACHE_PLAN, RING0_OP_STORAGE_DISK_FORMAT, RING0_TIER_T0_READ_ONLY,
-    RING0_TIER_T2_ELEVATED,
+    DOMAIN_STORAGE, KERN_CAP_RIGHT_ALL, KERN_CAP_RIGHT_READ, KERN_OBJ_DEVICE,
+    OP_STORAGE_CACHE_PLAN, OP_STORAGE_DISK_FORMAT, SVC_MANIFEST_READ_ONLY, SVC_TIER_MAX,
+    SVC_TIER_T0_READ_ONLY, SVC_TIER_T2_ELEVATED,
 };
 use os_abi::error::KernelErrorCode;
 use os_abi::native_bus::{NativeOpKind, NativeOperationSpec};
 use os_console::console::{
-    ConsoleHistory, ConsoleParseErrorKind, complete_command_prefix, escape_control_chars,
+    ConsoleHistory, ConsoleParseErrorKind, complete_idl_prefix, escape_control_chars,
     parse_typed_command,
 };
 use os_svc_bus::catalog::{CatalogRouteState, ServiceCatalog};
 use os_svc_bus::graph::{TypedGraphEdge, TypedGraphNode, TypedOpGraph};
+use os_svc_bus::{IdlSchemaRegistry, project_registry_to_view};
+
+fn full_catalog() -> CatalogProjectionView<32> {
+    let reg = IdlSchemaRegistry::<32>::with_builtins()
+        .ok()
+        .unwrap_or_default();
+    let mut cat = CatalogProjectionView::<32>::new();
+    let _ = project_registry_to_view(&reg, SVC_TIER_MAX, KERN_CAP_RIGHT_ALL, u32::MAX, &mut cat);
+    cat
+}
 
 #[test]
-fn trace3_and_4_typed_console_grammar_completion_redaction_and_dag() {
+fn typed_console_grammar_completion_redaction_and_dag() {
+    let cat_view = full_catalog();
     // 1. Finite typed grammar parses duration + IEC byte sizes cleanly.
-    let parsed = parse_typed_command("storage.cache.plan --older-than 30d --limit 10GiB");
+    let parsed = parse_typed_command(
+        "storage.cache.plan --older-than 30d --limit 10GiB",
+        &cat_view,
+    );
     assert!(parsed.is_ok());
     if let Ok(cmd) = parsed {
-        assert_eq!(cmd.domain_id, RING0_DOMAIN_STORAGE);
-        assert_eq!(cmd.operation_id, RING0_OP_STORAGE_CACHE_PLAN);
+        assert_eq!(cmd.domain_id, DOMAIN_STORAGE);
+        assert_eq!(cmd.operation_id, OP_STORAGE_CACHE_PLAN);
         assert_eq!(cmd.op_kind, NativeOpKind::Preview);
         assert_eq!(cmd.older_than_secs, Some(2_592_000));
         assert_eq!(cmd.limit_bytes, Some(10_737_418_240));
@@ -36,7 +51,7 @@ fn trace3_and_4_typed_console_grammar_completion_redaction_and_dag() {
         "storage.cache.plan > out.txt",
         "storage.cache.plan `id`",
     ] {
-        let err = parse_typed_command(bad);
+        let err = parse_typed_command(bad, &cat_view);
         assert!(
             matches!(
                 err,
@@ -45,7 +60,7 @@ fn trace3_and_4_typed_console_grammar_completion_redaction_and_dag() {
             "must reject shell syntax in {bad:?}"
         );
     }
-    let ctrl_err = parse_typed_command("storage.cache.plan\x1b[31m");
+    let ctrl_err = parse_typed_command("storage.cache.plan\x1b[31m", &cat_view);
     assert!(matches!(
         ctrl_err,
         Err(e) if e.kind == ConsoleParseErrorKind::ControlCharForbidden
@@ -73,12 +88,12 @@ fn trace3_and_4_typed_console_grammar_completion_redaction_and_dag() {
     n2[..19].copy_from_slice(b"storage.disk.format");
     let specs = [
         NativeOperationSpec {
-            domain_id: RING0_DOMAIN_STORAGE,
-            operation_id: RING0_OP_STORAGE_CACHE_PLAN,
-            required_tier: RING0_TIER_T0_READ_ONLY,
-            manifest_flags: RING0_MANIFEST_READ_ONLY,
-            required_cap_rights: RING0_CAP_RIGHT_READ,
-            required_cap_kind: RING0_OBJ_DEVICE,
+            domain_id: DOMAIN_STORAGE,
+            operation_id: OP_STORAGE_CACHE_PLAN,
+            required_tier: SVC_TIER_T0_READ_ONLY,
+            manifest_flags: SVC_MANIFEST_READ_ONLY,
+            required_cap_rights: KERN_CAP_RIGHT_READ,
+            required_cap_kind: KERN_OBJ_DEVICE,
             supports_preview: true,
             idempotent: true,
             max_args_bytes: 256,
@@ -87,12 +102,12 @@ fn trace3_and_4_typed_console_grammar_completion_redaction_and_dag() {
             name_len: 18,
         },
         NativeOperationSpec {
-            domain_id: RING0_DOMAIN_STORAGE,
-            operation_id: RING0_OP_STORAGE_DISK_FORMAT,
-            required_tier: RING0_TIER_T2_ELEVATED,
+            domain_id: DOMAIN_STORAGE,
+            operation_id: OP_STORAGE_DISK_FORMAT,
+            required_tier: SVC_TIER_T2_ELEVATED,
             manifest_flags: 0,
-            required_cap_rights: RING0_CAP_RIGHT_READ | (1 << 1),
-            required_cap_kind: RING0_OBJ_DEVICE,
+            required_cap_rights: KERN_CAP_RIGHT_READ | (1 << 1),
+            required_cap_kind: KERN_OBJ_DEVICE,
             supports_preview: true,
             idempotent: false,
             max_args_bytes: 256,
@@ -101,36 +116,38 @@ fn trace3_and_4_typed_console_grammar_completion_redaction_and_dag() {
             name_len: 19,
         },
     ];
+    assert!(catalog.register_service(DOMAIN_STORAGE, 1, &specs).is_ok());
     assert!(
         catalog
-            .register_service(RING0_DOMAIN_STORAGE, 1, &specs)
+            .set_state(DOMAIN_STORAGE, 1, CatalogRouteState::Ready)
             .is_ok()
     );
-    assert!(
-        catalog
-            .set_state(RING0_DOMAIN_STORAGE, 1, CatalogRouteState::Ready)
-            .is_ok()
-    );
-    let mut out = [specs[0]; 4];
-    let Ok(m_t0) = complete_command_prefix(
-        "storage.",
-        &catalog,
-        55,
-        RING0_TIER_T0_READ_ONLY,
-        RING0_CAP_RIGHT_READ,
+    let mut out = [CatalogProjectionEntry::empty(); 8];
+    let m_t0 = complete_idl_prefix(
+        "storage.cache.",
+        &cat_view,
+        SVC_TIER_T0_READ_ONLY,
+        KERN_CAP_RIGHT_READ,
         &mut out,
-    ) else {
-        std::process::exit(101);
-    };
+    );
     assert_eq!(m_t0, 1);
     assert_eq!(out[0].name_str(), "storage.cache.plan");
+    let m_fmt = complete_idl_prefix(
+        "storage.disk.",
+        &cat_view,
+        SVC_TIER_T0_READ_ONLY,
+        KERN_CAP_RIGHT_READ,
+        &mut out,
+    );
+    assert_eq!(m_fmt, 0);
+    let _ = (&catalog, &specs);
 
     // 5. Typed Acyclic Operation Graph: valid DAG, schema mismatch, cycle, budget, revoke cascade.
     let mut graph: TypedOpGraph<4, 4> = TypedOpGraph::new();
     let node1 = TypedGraphNode {
         node_id: 1,
-        domain_id: RING0_DOMAIN_STORAGE,
-        operation_id: RING0_OP_STORAGE_CACHE_PLAN,
+        domain_id: DOMAIN_STORAGE,
+        operation_id: OP_STORAGE_CACHE_PLAN,
         input_schema_id: 10,
         output_schema_id: 20,
         budget_targets: 1,
@@ -141,8 +158,8 @@ fn trace3_and_4_typed_console_grammar_completion_redaction_and_dag() {
     };
     let node2 = TypedGraphNode {
         node_id: 2,
-        domain_id: RING0_DOMAIN_STORAGE,
-        operation_id: RING0_OP_STORAGE_CACHE_PLAN,
+        domain_id: DOMAIN_STORAGE,
+        operation_id: OP_STORAGE_CACHE_PLAN,
         input_schema_id: 20,
         output_schema_id: 30,
         budget_targets: 1,
@@ -196,14 +213,17 @@ fn trace3_and_4_typed_console_grammar_completion_redaction_and_dag() {
 
 #[test]
 fn console_duplicate_flag_oversized_line_and_history_context_reset() {
-    let dup = parse_typed_command("storage.cache.plan --limit 1GiB --limit 2GiB");
+    let cat_view = full_catalog();
+    let dup = parse_typed_command("storage.cache.plan --limit 1GiB --limit 2GiB", &cat_view);
     assert_eq!(
         dup.err().map(|e| e.kind),
         Some(ConsoleParseErrorKind::DuplicateFlag)
     );
     let long_line = format!("storage.cache.plan {}", "a".repeat(260));
     assert_eq!(
-        parse_typed_command(&long_line).err().map(|e| e.kind),
+        parse_typed_command(&long_line, &cat_view)
+            .err()
+            .map(|e| e.kind),
         Some(ConsoleParseErrorKind::LineTooLong)
     );
     let mut hist: ConsoleHistory<4> = ConsoleHistory::new();
@@ -223,10 +243,9 @@ fn console_duplicate_flag_oversized_line_and_history_context_reset() {
 fn dod_hot_cold_soa_sizes_eytzinger_lookup_and_bitsets() {
     use core::mem::size_of;
     use os_abi::constants::{
-        RING0_CAP_RIGHT_READ, RING0_DOMAIN_GOV, RING0_DOMAIN_NS, RING0_DOMAIN_STORAGE,
-        RING0_OP_GOV_INSPECT, RING0_OP_NS_STAT, RING0_OP_STORAGE_CACHE_PLAN,
-        RING0_OP_STORAGE_DISK_FORMAT, RING0_OP_STORAGE_POOL_INSPECT, RING0_OP_STORAGE_SNAPSHOT,
-        RING0_TIER_T0_READ_ONLY,
+        DOMAIN_GOV, DOMAIN_NS, DOMAIN_STORAGE, KERN_CAP_RIGHT_READ, OP_GOV_INSPECT, OP_NS_STAT,
+        OP_STORAGE_CACHE_PLAN, OP_STORAGE_DISK_FORMAT, OP_STORAGE_POOL_INSPECT,
+        OP_STORAGE_SNAPSHOT, SVC_TIER_T0_READ_ONLY,
     };
     use os_abi::native_bus::{FrontendKind, NativePrincipalRole, ObjectId, ObjectVersion};
     use os_abi::uri::CanonicalUriV2;
@@ -237,32 +256,29 @@ fn dod_hot_cold_soa_sizes_eytzinger_lookup_and_bitsets() {
     assert!(size_of::<OpHotEntry>() <= 16);
     assert!(size_of::<HandleHotSlot>() <= 24);
 
-    // Every verb in the Eytzinger binary tree resolves accurately.
+    let cat_view = full_catalog();
+    // Every verb in the projected catalog resolves accurately.
     for (verb, dom, op) in [
-        ("gov.policy.inspect", RING0_DOMAIN_GOV, RING0_OP_GOV_INSPECT),
-        ("ns.mounts.stat", RING0_DOMAIN_NS, RING0_OP_NS_STAT),
-        (
-            "storage.cache.plan",
-            RING0_DOMAIN_STORAGE,
-            RING0_OP_STORAGE_CACHE_PLAN,
-        ),
+        ("gov.policy.inspect", DOMAIN_GOV, OP_GOV_INSPECT),
+        ("ns.mounts.stat", DOMAIN_NS, OP_NS_STAT),
+        ("storage.cache.plan", DOMAIN_STORAGE, OP_STORAGE_CACHE_PLAN),
         (
             "storage.disk.format",
-            RING0_DOMAIN_STORAGE,
-            RING0_OP_STORAGE_DISK_FORMAT,
+            DOMAIN_STORAGE,
+            OP_STORAGE_DISK_FORMAT,
         ),
         (
             "storage.object.snapshot",
-            RING0_DOMAIN_STORAGE,
-            RING0_OP_STORAGE_SNAPSHOT,
+            DOMAIN_STORAGE,
+            OP_STORAGE_SNAPSHOT,
         ),
         (
             "storage.pool.inspect",
-            RING0_DOMAIN_STORAGE,
-            RING0_OP_STORAGE_POOL_INSPECT,
+            DOMAIN_STORAGE,
+            OP_STORAGE_POOL_INSPECT,
         ),
     ] {
-        let parsed = parse_typed_command(verb);
+        let parsed = parse_typed_command(verb, &cat_view);
         assert!(parsed.is_ok(), "failed to parse {verb}");
         if let Ok(cmd) = parsed {
             assert_eq!(cmd.domain_id, dom);
@@ -280,12 +296,12 @@ fn dod_hot_cold_soa_sizes_eytzinger_lookup_and_bitsets() {
     };
     let h1 = sess
         .open_handle(HandleBinding {
-            domain_id: RING0_DOMAIN_STORAGE,
+            domain_id: DOMAIN_STORAGE,
             service_generation: 1,
             object_id: ObjectId(1),
             version: ObjectVersion(1),
             uri,
-            rights: RING0_CAP_RIGHT_READ,
+            rights: KERN_CAP_RIGHT_READ,
             cap_slot: 1,
             cap_generation: 1,
             is_subscription: false,
@@ -303,7 +319,7 @@ fn dod_hot_cold_soa_sizes_eytzinger_lookup_and_bitsets() {
     assert_eq!(sess.live_handle_count(), 0);
     assert_eq!(sess.live_bitset_lo(), 0);
 
-    let _ = (RING0_TIER_T0_READ_ONLY, ServiceCatalog::<4>::new());
+    let _ = (SVC_TIER_T0_READ_ONLY, ServiceCatalog::<4>::new());
 }
 
 #[test]

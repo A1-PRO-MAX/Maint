@@ -19,14 +19,14 @@ use os_abi::thread_abi::TaskPlacementClass;
 #[test]
 fn open_ids_and_sealed_descriptors_validate_cleanly() {
     assert!(BusKind::PCIE_ECAM.is_valid() && !BusKind::PCIE_ECAM.is_external());
-    assert!(BusKind(RING0_BUS_KIND_EXT_BASE + 1).is_external());
+    assert!(BusKind(BUS_KIND_EXT_BASE + 1).is_external());
     assert!(DriverClassId::BLOCK.is_valid() && !DriverClassId::ACCEL.is_external());
-    assert!(DriverClassId(RING0_DRIVER_CLASS_EXT_BASE + 7).is_external());
+    assert!(DriverClassId(DRV_CLASS_EXT_BASE + 7).is_external());
     assert!(ManagedUnitKind::DRIVER.is_valid());
 
     let dev = DeviceDescV2 {
         device_uid: 1,
-        bus_kind: RING0_BUS_KIND_PCIE_ECAM,
+        bus_kind: BUS_KIND_PCIE_ECAM,
         segment: 0,
         bus_addr_bdf: 0x0010,
         vendor_id: 0x1AF4,
@@ -34,7 +34,7 @@ fn open_ids_and_sealed_descriptors_validate_cleanly() {
         class_code: PCI_SPEC_CLASS_MASS_STORAGE,
         subclass: PCI_SPEC_SUBCLASS_NVME,
         prog_if: PCI_SPEC_PROGIF_NVME,
-        flags: RING0_DEV_FLAG_ACS_ISOLATED | RING0_DEV_FLAG_IOMMU_PROTECTED,
+        flags: SVC_DEV_FLAG_ACS_ISOLATED | SVC_DEV_FLAG_IOMMU_PROTECTED,
         bar_count: 1,
         bar0_phys: 0xFEB0_0000,
         bar0_len: 4096,
@@ -50,9 +50,9 @@ fn open_ids_and_sealed_descriptors_validate_cleanly() {
 
     let rule = DriverMatchRuleV2 {
         rule_id: 10,
-        class_id: RING0_DRIVER_CLASS_BLOCK,
-        bus_kind: RING0_BUS_KIND_PCIE_ECAM,
-        match_mask: RING0_MATCH_BUS | RING0_MATCH_CLASS | RING0_MATCH_SUBCLASS | RING0_MATCH_PROGIF,
+        class_id: DRV_CLASS_BLOCK,
+        bus_kind: BUS_KIND_PCIE_ECAM,
+        match_mask: SVC_MATCH_BUS | SVC_MATCH_CLASS | SVC_MATCH_SUBCLASS | SVC_MATCH_PROGIF,
         class_code: PCI_SPEC_CLASS_MASS_STORAGE,
         subclass: PCI_SPEC_SUBCLASS_NVME,
         prog_if: PCI_SPEC_PROGIF_NVME,
@@ -67,9 +67,9 @@ fn open_ids_and_sealed_descriptors_validate_cleanly() {
     let plan = DriverBindPlanV2 {
         device_uid: 1,
         rule_id: 10,
-        class_id: RING0_DRIVER_CLASS_BLOCK,
+        class_id: DRV_CLASS_BLOCK,
         placement_class: TaskPlacementClass::RtLatencyPinned as u8,
-        domain_id: u32::from(RING0_DOMAIN_STORAGE),
+        domain_id: u32::from(DOMAIN_STORAGE),
         service_id: 100,
         irq_line: 32,
         requested_dma_bytes: 16 * 1024 * 1024,
@@ -81,9 +81,9 @@ fn open_ids_and_sealed_descriptors_validate_cleanly() {
     assert_eq!(plan.validate(), Ok(()));
 
     let spawn = ProcSpawnRequestV2 {
-        unit_kind: RING0_UNIT_KIND_DRIVER,
+        unit_kind: SVC_UNIT_KIND_DRIVER,
         unit_id: 1,
-        domain_id: u32::from(RING0_DOMAIN_STORAGE),
+        domain_id: u32::from(DOMAIN_STORAGE),
         service_id: 100,
         vspace_id: 10,
         page_table_root_phys: 0x0020_0000,
@@ -101,8 +101,8 @@ fn open_ids_and_sealed_descriptors_validate_cleanly() {
     let req = DeviceAdmissionReqV2 {
         device_uid: 1,
         rule_id: 10,
-        bus_kind: RING0_BUS_KIND_PCIE_ECAM,
-        class_id: RING0_DRIVER_CLASS_BLOCK,
+        bus_kind: BUS_KIND_PCIE_ECAM,
+        class_id: DRV_CLASS_BLOCK,
         driver_image_hash_prefix: 0xCAFE_BABE_0000_0001,
         requested_dma_bytes: 16 * 1024 * 1024,
         policy_epoch: 1,
@@ -146,12 +146,12 @@ fn device_circuit_and_driver_loop_fsms_enforce_closed_transitions() {
     );
     assert!(DEVICE_FSM.is_terminal(DeviceLifecycleState::Detached as u8));
     assert_eq!(
-        CIRCUIT_FSM.transition(RING0_CIRCUIT_CLOSED, RING0_CIRCUIT_OPEN),
-        Ok(RING0_CIRCUIT_OPEN)
+        CIRCUIT_FSM.transition(SVC_CIRCUIT_CLOSED, SVC_CIRCUIT_OPEN),
+        Ok(SVC_CIRCUIT_OPEN)
     );
     assert!(
         CIRCUIT_FSM
-            .transition(RING0_CIRCUIT_CLOSED, RING0_CIRCUIT_HALF_OPEN)
+            .transition(SVC_CIRCUIT_CLOSED, SVC_CIRCUIT_HALF_OPEN)
             .is_err()
     );
     assert!(DRIVER_LOOP_FSM.is_terminal(DriverLoopState::Stopped as u8));
@@ -244,9 +244,9 @@ fn generic_driver_domain_loop_stops_accepting_sqes_on_quiesce_and_drains_cleanly
 fn firmware_node_passthrough_grant_dma_window_and_driver_ring_contracts() {
     use os_abi::codec::ranges_overlap_u64;
     use os_abi::constants::{
-        ACPI_SIG_TPM2, RING0_COMPAT_TPM2_TIS, RING0_DRIVER_CLASS_BLOCK, RING0_FW_FLAG_READ_ONLY,
-        RING0_FW_NODE_TPM2_TIS, RING0_PASSTHROUGH_FLAG_FENCE_ENABLED,
-        RING0_PASSTHROUGH_FLAG_PRE_PINNED_IOVA, RING0_PASSTHROUGH_MODE_ZERO_SYSCALL_DOORBELL,
+        ACPI_SIG_TPM2, DRV_CLASS_BLOCK, SVC_COMPAT_TPM2_TIS, SVC_FW_FLAG_READ_ONLY,
+        SVC_FW_NODE_TPM2_TIS, SVC_PASSTHROUGH_FLAG_FENCE_ENABLED,
+        SVC_PASSTHROUGH_FLAG_PRE_PINNED_IOVA, SVC_PASSTHROUGH_MODE_ZERO_SYSCALL_DOORBELL,
     };
     use os_abi::{
         BoundDeviceTable, DmaWindowTable, DriverPassthroughGrantV2, FirmwareNodeDescV2,
@@ -259,10 +259,10 @@ fn firmware_node_passthrough_grant_dma_window_and_driver_ring_contracts() {
 
     let fw = FirmwareNodeDescV2 {
         node_uid: 77,
-        node_kind: RING0_FW_NODE_TPM2_TIS,
-        flags: RING0_FW_FLAG_READ_ONLY,
+        node_kind: SVC_FW_NODE_TPM2_TIS,
+        flags: SVC_FW_FLAG_READ_ONLY,
         acpi_sig: *ACPI_SIG_TPM2,
-        compat_hash: RING0_COMPAT_TPM2_TIS,
+        compat_hash: SVC_COMPAT_TPM2_TIS,
         reg_base_phys: 0xFED4_0000,
         reg_len: 0x5000,
         ..FirmwareNodeDescV2::empty()
@@ -276,9 +276,9 @@ fn firmware_node_passthrough_grant_dma_window_and_driver_ring_contracts() {
     let grant = DriverPassthroughGrantV2 {
         device_uid: 10,
         domain_id: 500,
-        class_id: RING0_DRIVER_CLASS_BLOCK,
-        mode: RING0_PASSTHROUGH_MODE_ZERO_SYSCALL_DOORBELL,
-        flags: RING0_PASSTHROUGH_FLAG_PRE_PINNED_IOVA | RING0_PASSTHROUGH_FLAG_FENCE_ENABLED,
+        class_id: DRV_CLASS_BLOCK,
+        mode: SVC_PASSTHROUGH_MODE_ZERO_SYSCALL_DOORBELL,
+        flags: SVC_PASSTHROUGH_FLAG_PRE_PINNED_IOVA | SVC_PASSTHROUGH_FLAG_FENCE_ENABLED,
         grant_gen: 1,
         revocation_epoch: 1,
         doorbell_page_phys: 0xFEB0_0000,

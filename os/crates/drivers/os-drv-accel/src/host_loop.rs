@@ -4,9 +4,11 @@
 use core::sync::atomic::Ordering;
 
 use os_abi::accel_grant::TimelineFenceV2;
-use os_abi::constants::RING0_ACCEL_TDR_TIMEOUT_TICKS;
+use os_abi::constants::DRV_ACCEL_TDR_TIMEOUT_TICKS;
 use os_abi::device_abi::DriverClassId;
-use os_abi::driver_loop::{DriverControlCmd, DriverLoopHostPort};
+use os_abi::driver_loop::{
+    DriverControlCmd, DriverHostHealth, DriverHostPort, DriverLoopHostPort, PollBudget,
+};
 use os_abi::driver_ports::FixedDriverRing;
 use os_abi::error::KernelErrorCode;
 use os_abi::passthrough_abi::{DriverPassthroughGrantV2, PassthroughMode};
@@ -41,7 +43,7 @@ impl<'a, const Q: usize> AccelDriverHost<'a, Q> {
         Self {
             fence,
             vram_budget_bytes,
-            tdr_timeout_ticks: RING0_ACCEL_TDR_TIMEOUT_TICKS,
+            tdr_timeout_ticks: DRV_ACCEL_TDR_TIMEOUT_TICKS,
             passthrough_grant: None,
             pending_cmd: DriverControlCmd::None,
             queue: FixedDriverRing::new(),
@@ -178,5 +180,44 @@ impl<const Q: usize> DriverLoopHostPort for AccelDriverHost<'_, Q> {
 
     fn emit_heartbeat(&mut self, frame: HeartbeatFrameV2) {
         self.last_heartbeat = Some(frame);
+    }
+}
+
+impl<const Q: usize> DriverHostPort for AccelDriverHost<'_, Q> {
+    fn driver_class_id(&self) -> DriverClassId {
+        DriverClassId::ACCEL
+    }
+
+    fn poll_budget(&self) -> PollBudget {
+        PollBudget {
+            max_items: Q.min(32) as u16,
+            irq_rearm_watermark: 1,
+        }
+    }
+
+    fn service_rx_batch(
+        &mut self,
+        budget: PollBudget,
+        expected_epoch: u32,
+        now_tick: u64,
+    ) -> Result<u16, KernelErrorCode> {
+        let sub = self.intake_and_submit(usize::from(budget.max_items), expected_epoch)?;
+        let done = self.harvest_completions(now_tick)?;
+        Ok(sub.max(done).min(usize::from(u16::MAX)) as u16)
+    }
+
+    fn handle_irq_or_rearm(&mut self, serviced_items: u16) -> bool {
+        self.poll_budget()
+            .should_rearm_irq(serviced_items, self.in_flight_count())
+    }
+
+    fn health_snapshot(&self) -> DriverHostHealth {
+        DriverHostHealth {
+            class_id: DriverClassId::ACCEL,
+            in_flight: self.in_flight_count(),
+            irq_armed: self.in_flight_count() == 0,
+            quarantined: self.fence.is_poisoned(),
+            completed_total: self.fence.completed_seq.load(Ordering::Acquire),
+        }
     }
 }

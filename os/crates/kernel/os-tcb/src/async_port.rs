@@ -6,7 +6,7 @@
 
 use os_abi::async_abi::{ASYNC_SQE_FLAG_DOORBELL_COALESCE, AsyncCqeV2, AsyncEventKind, AsyncSqeV2};
 use os_abi::bitset_pool::valid_mask_u64;
-use os_abi::constants::{RING0_ABI_VERSION, RING0_ASYNC_CQE_MAGIC};
+use os_abi::constants::{ABI_ASYNC_CQE_MAGIC, ABI_VERSION};
 use os_abi::error::KernelErrorCode;
 
 use crate::sched::timer_wheel::{ExpiredTimer, HierarchicalTimerWheel, TimerHandle};
@@ -21,8 +21,8 @@ pub struct AsyncBatchOutcome {
 }
 
 const EMPTY_CQE: AsyncCqeV2 = AsyncCqeV2 {
-    magic: RING0_ASYNC_CQE_MAGIC,
-    abi_version: RING0_ABI_VERSION,
+    magic: ABI_ASYNC_CQE_MAGIC,
+    abi_version: ABI_VERSION,
     event_kind: AsyncEventKind::TimerArm as u8,
     status_code: 0,
     task_token: 0,
@@ -156,8 +156,8 @@ impl<const N: usize> KernelAsyncPort<N> {
             // Immediate completion path for already-expired timers avoids table pressure.
             if kind == AsyncEventKind::TimerArm && sqe.deadline_or_arg0 <= now_tick {
                 let cqe = AsyncCqeV2 {
-                    magic: RING0_ASYNC_CQE_MAGIC,
-                    abi_version: RING0_ABI_VERSION,
+                    magic: ABI_ASYNC_CQE_MAGIC,
+                    abi_version: ABI_VERSION,
                     event_kind: sqe.event_kind,
                     status_code: 0,
                     task_token: sqe.task_token,
@@ -235,8 +235,8 @@ impl<const N: usize> KernelAsyncPort<N> {
                 }
             }
             let cqe = AsyncCqeV2 {
-                magic: RING0_ASYNC_CQE_MAGIC,
-                abi_version: RING0_ABI_VERSION,
+                magic: ABI_ASYNC_CQE_MAGIC,
+                abi_version: ABI_VERSION,
                 event_kind: AsyncEventKind::TimerArm as u8,
                 status_code: 0,
                 task_token: item.notif_token,
@@ -281,8 +281,8 @@ impl<const N: usize> KernelAsyncPort<N> {
                 self.task_tokens[idx] = 0;
                 self.timer_handles[idx] = TimerHandle::INVALID;
                 let cqe = AsyncCqeV2 {
-                    magic: RING0_ASYNC_CQE_MAGIC,
-                    abi_version: RING0_ABI_VERSION,
+                    magic: ABI_ASYNC_CQE_MAGIC,
+                    abi_version: ABI_VERSION,
                     event_kind: kind,
                     status_code,
                     task_token,

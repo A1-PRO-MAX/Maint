@@ -2,10 +2,9 @@
 //! (`#![no_std]`, `#![forbid(unsafe_code)]`, zero heap, zero hardcoded device rows).
 
 use os_abi::constants::{
-    RING0_BUS_KIND_ACPI_PLATFORM, RING0_BUS_KIND_FIRMWARE_TABLE, RING0_BUS_KIND_PCIE_ECAM,
-    RING0_BUS_KIND_VIRTIO_MMIO, RING0_BUS_KIND_VIRTUAL_SYNTH, RING0_DRIVER_CLASS_ACCEL,
-    RING0_DRIVER_CLASS_BLOCK, RING0_DRIVER_CLASS_DISPLAY, RING0_DRIVER_CLASS_FIRMWARE_PLATFORM,
-    RING0_DRIVER_CLASS_INPUT, RING0_DRIVER_CLASS_NET, RING0_DRIVER_CLASS_SERIAL_RESCUE,
+    BUS_KIND_ACPI_PLATFORM, BUS_KIND_FIRMWARE_TABLE, BUS_KIND_PCIE_ECAM, BUS_KIND_VIRTIO_MMIO,
+    BUS_KIND_VIRTUAL_SYNTH, DRV_CLASS_ACCEL, DRV_CLASS_BLOCK, DRV_CLASS_DISPLAY,
+    DRV_CLASS_FIRMWARE_PLATFORM, DRV_CLASS_INPUT, DRV_CLASS_NET, DRV_CLASS_SERIAL_RESCUE,
 };
 use os_abi::device_abi::{BusKind, DeviceLifecycleState, DriverClassId, DriverMatchRuleV2};
 use os_abi::error::KernelErrorCode;
@@ -17,11 +16,11 @@ use crate::orchestrator::DriverOrchestrator;
 #[must_use]
 pub const fn bus_kind_label(bus: BusKind) -> &'static str {
     match bus.0 {
-        RING0_BUS_KIND_PCIE_ECAM => "PCIe",
-        RING0_BUS_KIND_ACPI_PLATFORM => "ACPI-PLAT",
-        RING0_BUS_KIND_VIRTIO_MMIO => "VIRTIO",
-        RING0_BUS_KIND_VIRTUAL_SYNTH => "VIRTUAL",
-        RING0_BUS_KIND_FIRMWARE_TABLE => "FW-TABLE",
+        BUS_KIND_PCIE_ECAM => "PCIe",
+        BUS_KIND_ACPI_PLATFORM => "ACPI-PLAT",
+        BUS_KIND_VIRTIO_MMIO => "VIRTIO",
+        BUS_KIND_VIRTUAL_SYNTH => "VIRTUAL",
+        BUS_KIND_FIRMWARE_TABLE => "FW-TABLE",
         _ => "EXT-BUS",
     }
 }
@@ -29,13 +28,13 @@ pub const fn bus_kind_label(bus: BusKind) -> &'static str {
 #[must_use]
 pub const fn driver_class_label(class_id: DriverClassId) -> &'static str {
     match class_id.0 {
-        RING0_DRIVER_CLASS_BLOCK => "BLOCK",
-        RING0_DRIVER_CLASS_ACCEL => "ACCEL",
-        RING0_DRIVER_CLASS_NET => "NET",
-        RING0_DRIVER_CLASS_DISPLAY => "DISPLAY",
-        RING0_DRIVER_CLASS_INPUT => "INPUT",
-        RING0_DRIVER_CLASS_SERIAL_RESCUE => "RESCUE",
-        RING0_DRIVER_CLASS_FIRMWARE_PLATFORM => "FW-PLAT",
+        DRV_CLASS_BLOCK => "BLOCK",
+        DRV_CLASS_ACCEL => "ACCEL",
+        DRV_CLASS_NET => "NET",
+        DRV_CLASS_DISPLAY => "DISPLAY",
+        DRV_CLASS_INPUT => "INPUT",
+        DRV_CLASS_SERIAL_RESCUE => "RESCUE",
+        DRV_CLASS_FIRMWARE_PLATFORM => "FW-PLAT",
         _ => "EXT-CLS",
     }
 }

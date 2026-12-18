@@ -1,0 +1,18 @@
+[package]
+name = "os-sysd-bin"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Ring 1 CPL3 system & governance authority daemon ELF64 (EFI/OS/SYSD.ELF, CR3 #1 / ASID=1)"
+
+[lints]
+workspace = true
+
+[dependencies]
+os-abi = { workspace = true }
+os-svc-bus = { workspace = true }
+os-svc-compositor = { workspace = true }
+os-svc-governance = { workspace = true, default-features = false }
+os-svc-storage = { workspace = true, default-features = false }
+os-user-rt = { workspace = true }

@@ -113,7 +113,7 @@ impl<const MAX_DEVS: usize> DeviceInventoryTable<MAX_DEVS> {
 
     /// Register one validated hot-plugged device after boot sealing (requires explicit hotplug flag).
     pub fn register_hotplug_device(&mut self, desc: DeviceDescV2) -> Result<u8, KernelErrorCode> {
-        if (desc.flags & os_abi::constants::RING0_DEV_FLAG_HOTPLUGGABLE) == 0 {
+        if (desc.flags & os_abi::constants::SVC_DEV_FLAG_HOTPLUGGABLE) == 0 {
             return Err(KernelErrorCode::PermissionDenied);
         }
         self.insert_checked(desc)
@@ -151,7 +151,7 @@ impl<const MAX_DEVS: usize> DeviceInventoryTable<MAX_DEVS> {
             .find_slot_by_uid(device_uid)
             .ok_or(KernelErrorCode::ResourceNotFound)?;
         let prev = self.entries[idx];
-        if (prev.flags & os_abi::constants::RING0_DEV_FLAG_HOTPLUGGABLE) == 0 {
+        if (prev.flags & os_abi::constants::SVC_DEV_FLAG_HOTPLUGGABLE) == 0 {
             return Err(KernelErrorCode::PermissionDenied);
         }
         let bit = 1u64 << idx;

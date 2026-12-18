@@ -3,9 +3,8 @@
 use crate::cap_obj::rights_mask_allowed_for_kind;
 use crate::codec::{crc32c_abi, read_u16_le, read_u32_le, read_u64_le, write_bytes};
 use crate::constants::{
-    RING0_ABI_VERSION, RING0_BUS_FLAG_ALL, RING0_BUS_REPLY_MAGIC, RING0_CAP_FLAG_ALL,
-    RING0_CAP_RIGHT_ALL, RING0_MAX_BUS_PAYLOAD_BYTES, RING0_MAX_CAP_TRANSFER_SLOTS,
-    RING0_OBJ_KIND_MAX,
+    ABI_BUS_REPLY_MAGIC, ABI_MAX_BUS_PAYLOAD_BYTES, ABI_VERSION, BUS_FLAG_ALL, KERN_CAP_FLAG_ALL,
+    KERN_CAP_RIGHT_ALL, KERN_MAX_CAP_TRANSFER_SLOTS, KERN_OBJ_KIND_MAX,
 };
 use crate::error::KernelErrorCode;
 /// 32 B out-of-band capability transfer descriptor.
@@ -62,7 +61,7 @@ impl CapTransferDescV2 {
         if self.src_cspace_slot == 0 || self.dst_cspace_slot == 0 || self.src_generation == 0 {
             return Err(KernelErrorCode::InvalidField);
         }
-        if self.object_kind == 0 || self.object_kind > RING0_OBJ_KIND_MAX {
+        if self.object_kind == 0 || self.object_kind > KERN_OBJ_KIND_MAX {
             return Err(KernelErrorCode::InvalidObjectKind);
         }
         let Some(allowed) = rights_mask_allowed_for_kind(self.object_kind) else {
@@ -70,11 +69,11 @@ impl CapTransferDescV2 {
         };
         if self.rights_mask == 0
             || (self.rights_mask & !allowed) != 0
-            || (self.rights_mask & !RING0_CAP_RIGHT_ALL) != 0
+            || (self.rights_mask & !KERN_CAP_RIGHT_ALL) != 0
         {
             return Err(KernelErrorCode::InvalidRights);
         }
-        if (self.flags & !RING0_CAP_FLAG_ALL) != 0 {
+        if (self.flags & !KERN_CAP_FLAG_ALL) != 0 {
             return Err(KernelErrorCode::UnknownFlag);
         }
         Ok(())
@@ -179,22 +178,22 @@ impl BusReplyHeaderV2 {
     }
 
     fn validate_fields(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_BUS_REPLY_MAGIC {
+        if self.magic != ABI_BUS_REPLY_MAGIC {
             return Err(KernelErrorCode::InvalidMagic);
         }
-        if self.abi_version != RING0_ABI_VERSION {
+        if self.abi_version != ABI_VERSION {
             return Err(KernelErrorCode::UnsupportedVersion);
         }
-        if (self.flags & !RING0_BUS_FLAG_ALL) != 0 {
+        if (self.flags & !BUS_FLAG_ALL) != 0 {
             return Err(KernelErrorCode::UnknownFlag);
         }
         if self.reserved0 != 0 || self.reserved1 != 0 || self.reserved2 != 0 {
             return Err(KernelErrorCode::ReservedNonZero);
         }
-        if self.payload_len as usize > RING0_MAX_BUS_PAYLOAD_BYTES {
+        if self.payload_len as usize > ABI_MAX_BUS_PAYLOAD_BYTES {
             return Err(KernelErrorCode::InvalidLength);
         }
-        if self.cap_slots_count > RING0_MAX_CAP_TRANSFER_SLOTS {
+        if self.cap_slots_count > KERN_MAX_CAP_TRANSFER_SLOTS {
             return Err(KernelErrorCode::InvalidTransfer);
         }
         Ok(())

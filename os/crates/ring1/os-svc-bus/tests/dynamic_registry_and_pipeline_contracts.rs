@@ -2,9 +2,8 @@
 //! anti-privilege-escalation upgrade, domain teardown, and Plan 9 `Plan9TypedPipeline`.
 
 use os_abi::constants::{
-    RING0_CAP_RIGHT_READ, RING0_IDL_CONTRACT_IDEMPOTENT, RING0_IDL_EFFECT_MUTATE_PERSISTENT,
-    RING0_IDL_EFFECT_READ_ONLY, RING0_IDL_MAX_PARAMS, RING0_OBJ_DEVICE, RING0_TIER_T0_READ_ONLY,
-    RING0_TIER_T1_REVERSIBLE,
+    IDL_CONTRACT_IDEMPOTENT, IDL_EFFECT_MUTATE_PERSISTENT, IDL_EFFECT_READ_ONLY, IDL_MAX_PARAMS,
+    KERN_CAP_RIGHT_READ, KERN_OBJ_DEVICE, SVC_TIER_T0_READ_ONLY, SVC_TIER_T1_REVERSIBLE,
 };
 use os_abi::error::KernelErrorCode;
 use os_abi::idl::{
@@ -32,15 +31,15 @@ fn make_dynamic_contract(
         contract_version: ver,
         op_kind: NativeOpKind::Read,
         required_tier: tier,
-        contract_flags: RING0_IDL_CONTRACT_IDEMPOTENT,
+        contract_flags: IDL_CONTRACT_IDEMPOTENT,
         effect_mask: IdlEffectMask(effects),
-        required_cap_rights: RING0_CAP_RIGHT_READ,
-        required_cap_kind: RING0_OBJ_DEVICE,
+        required_cap_rights: KERN_CAP_RIGHT_READ,
+        required_cap_kind: KERN_OBJ_DEVICE,
         max_args_bytes: 128,
         max_reply_bytes: 256,
         return_schema_id: 1,
         param_count: 0,
-        params: [IdlParamSpecV2::empty(); RING0_IDL_MAX_PARAMS],
+        params: [IdlParamSpecV2::empty(); IDL_MAX_PARAMS],
         name,
         name_len,
         summary,
@@ -55,15 +54,15 @@ fn dynamic_command_registry_supports_o1_lookup_upgrade_and_domain_teardown() {
     let Ok(mut reg) = IdlSchemaRegistry::<32>::with_builtins() else {
         return;
     };
-    assert_eq!(reg.count(), 24);
+    assert_eq!(reg.count(), os_svc_bus::BUILTIN_IDL_COUNT);
     assert!(reg.lookup_by_name("jobs.list").is_some());
 
     let c_v1 = make_dynamic_contract(
         99,
         0x6301,
         1,
-        RING0_TIER_T1_REVERSIBLE,
-        RING0_IDL_EFFECT_READ_ONLY,
+        SVC_TIER_T1_REVERSIBLE,
+        IDL_EFFECT_READ_ONLY,
         "net.nic.stat",
     );
     assert!(reg.register(c_v1).is_ok());
@@ -82,8 +81,8 @@ fn dynamic_command_registry_supports_o1_lookup_upgrade_and_domain_teardown() {
         99,
         0x6301,
         2,
-        RING0_TIER_T0_READ_ONLY,
-        RING0_IDL_EFFECT_READ_ONLY,
+        SVC_TIER_T0_READ_ONLY,
+        IDL_EFFECT_READ_ONLY,
         "net.nic.stat",
     );
     assert_eq!(
@@ -94,8 +93,8 @@ fn dynamic_command_registry_supports_o1_lookup_upgrade_and_domain_teardown() {
         99,
         0x6301,
         2,
-        RING0_TIER_T1_REVERSIBLE,
-        RING0_IDL_EFFECT_MUTATE_PERSISTENT,
+        SVC_TIER_T1_REVERSIBLE,
+        IDL_EFFECT_MUTATE_PERSISTENT,
         "net.nic.stat",
     );
     assert_eq!(
@@ -108,8 +107,8 @@ fn dynamic_command_registry_supports_o1_lookup_upgrade_and_domain_teardown() {
         99,
         0x6301,
         2,
-        RING0_TIER_T1_REVERSIBLE,
-        RING0_IDL_EFFECT_READ_ONLY,
+        SVC_TIER_T1_REVERSIBLE,
+        IDL_EFFECT_READ_ONLY,
         "net.nic.inspect",
     );
     assert!(reg.upgrade_contract(good_v2).is_ok());

@@ -3,9 +3,8 @@
 
 use crate::codec::{crc32c_abi, write_bytes};
 use crate::constants::{
-    RING0_ABI_VERSION, RING0_INPUT_FLAG_ALL, RING0_INPUT_GRANT_MAGIC, RING0_KEY_ACTION_PRESS,
-    RING0_KEY_ACTION_RELEASE, RING0_KEY_ACTION_REPEAT, RING0_KEY_EVENT_MAGIC, RING0_KEY_MOD_ALL,
-    RING0_KEY_MOD_CTRL, RING0_KEY_MOD_SHIFT,
+    ABI_INPUT_GRANT_MAGIC, ABI_KEY_EVENT_MAGIC, ABI_VERSION, KEY_ACTION_PRESS, KEY_ACTION_RELEASE,
+    KEY_ACTION_REPEAT, KEY_MOD_ALL, KEY_MOD_CTRL, KEY_MOD_SHIFT, UI_INPUT_FLAG_ALL,
 };
 use crate::error::KernelErrorCode;
 
@@ -23,13 +22,13 @@ impl KeyModifiersV2 {
     #[inline(always)]
     #[must_use]
     pub const fn has_shift(self) -> bool {
-        (self.0 & RING0_KEY_MOD_SHIFT) != 0
+        (self.0 & KEY_MOD_SHIFT) != 0
     }
 
     #[inline(always)]
     #[must_use]
     pub const fn has_ctrl(self) -> bool {
-        (self.0 & RING0_KEY_MOD_CTRL) != 0
+        (self.0 & KEY_MOD_CTRL) != 0
     }
 }
 
@@ -38,9 +37,9 @@ impl KeyModifiersV2 {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum KeyActionV2 {
     #[default]
-    Release = RING0_KEY_ACTION_RELEASE,
-    Press = RING0_KEY_ACTION_PRESS,
-    Repeat = RING0_KEY_ACTION_REPEAT,
+    Release = KEY_ACTION_RELEASE,
+    Press = KEY_ACTION_PRESS,
+    Repeat = KEY_ACTION_REPEAT,
 }
 
 impl KeyActionV2 {
@@ -48,9 +47,9 @@ impl KeyActionV2 {
     #[must_use]
     pub const fn from_u8(raw: u8) -> Option<Self> {
         match raw {
-            RING0_KEY_ACTION_RELEASE => Some(Self::Release),
-            RING0_KEY_ACTION_PRESS => Some(Self::Press),
-            RING0_KEY_ACTION_REPEAT => Some(Self::Repeat),
+            KEY_ACTION_RELEASE => Some(Self::Release),
+            KEY_ACTION_PRESS => Some(Self::Press),
+            KEY_ACTION_REPEAT => Some(Self::Repeat),
             _ => None,
         }
     }
@@ -108,8 +107,8 @@ impl KeyEventV2 {
         timestamp_ticks: u64,
     ) -> Self {
         Self {
-            magic: RING0_KEY_EVENT_MAGIC,
-            abi_version: RING0_ABI_VERSION,
+            magic: ABI_KEY_EVENT_MAGIC,
+            abi_version: ABI_VERSION,
             keycode: keycode.0,
             action: action as u8,
             modifiers: modifiers.0,
@@ -121,16 +120,16 @@ impl KeyEventV2 {
     }
 
     pub fn validate(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_KEY_EVENT_MAGIC {
+        if self.magic != ABI_KEY_EVENT_MAGIC {
             return Err(KernelErrorCode::InvalidMagic);
         }
-        if self.abi_version != RING0_ABI_VERSION {
+        if self.abi_version != ABI_VERSION {
             return Err(KernelErrorCode::UnsupportedVersion);
         }
         if KeyActionV2::from_u8(self.action).is_none() {
             return Err(KernelErrorCode::InvalidField);
         }
-        if (self.modifiers & !RING0_KEY_MOD_ALL) != 0 {
+        if (self.modifiers & !KEY_MOD_ALL) != 0 {
             return Err(KernelErrorCode::UnknownFlag);
         }
         if self.reserved0 != 0 {
@@ -192,20 +191,20 @@ impl InputQueueGrantV2 {
 
     #[must_use]
     pub fn seal(mut self) -> Self {
-        self.magic = RING0_INPUT_GRANT_MAGIC;
-        self.abi_version = RING0_ABI_VERSION;
+        self.magic = ABI_INPUT_GRANT_MAGIC;
+        self.abi_version = ABI_VERSION;
         self.crc32c = crc32c_abi(&self.encode_body());
         self
     }
 
     pub fn validate(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_INPUT_GRANT_MAGIC {
+        if self.magic != ABI_INPUT_GRANT_MAGIC {
             return Err(KernelErrorCode::InvalidMagic);
         }
-        if self.abi_version != RING0_ABI_VERSION {
+        if self.abi_version != ABI_VERSION {
             return Err(KernelErrorCode::UnsupportedVersion);
         }
-        if (self.flags & !RING0_INPUT_FLAG_ALL) != 0 {
+        if (self.flags & !UI_INPUT_FLAG_ALL) != 0 {
             return Err(KernelErrorCode::UnknownFlag);
         }
         if self.reserved0 != [0, 0] || self.reserved1 != 0 {

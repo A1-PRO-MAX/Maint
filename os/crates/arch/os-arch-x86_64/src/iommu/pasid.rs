@@ -5,7 +5,7 @@
 //! second-stage-only (`PGTT = 0b010`) IOMMU page table root with Supervisor Request Enable
 //! (`SRE`) forced to `0` (default-deny DMA isolation per accelerator tenant).
 
-use os_abi::constants::RING0_MAX_PASID;
+use os_abi::constants::ABI_MAX_PASID;
 use os_abi::error::KernelErrorCode;
 
 use crate::paging::PAGE_BYTES;
@@ -79,7 +79,7 @@ pub const fn encode_pasid_iotlb_inv_desc(
     domain_id: u16,
     pasid: u32,
 ) -> Result<[u64; 2], KernelErrorCode> {
-    if domain_id == 0 || pasid == 0 || pasid > RING0_MAX_PASID {
+    if domain_id == 0 || pasid == 0 || pasid > ABI_MAX_PASID {
         return Err(KernelErrorCode::InvalidField);
     }
     // VT-d 4.0 Sec 6.5.2.4: Type[3:0]=0b0110, Type[11:9]=0b010 (0x16), G[5:4]=0b00 (PASID-selective),
@@ -146,7 +146,7 @@ impl<const MAX_PASIDS: usize> PasidTable<MAX_PASIDS> {
         domain_id: u16,
         slptptr_phys: u64,
     ) -> Result<usize, KernelErrorCode> {
-        if pasid == 0 || pasid > RING0_MAX_PASID {
+        if pasid == 0 || pasid > ABI_MAX_PASID {
             return Err(KernelErrorCode::InvalidField);
         }
         if self.find_slot(pasid).is_some() {

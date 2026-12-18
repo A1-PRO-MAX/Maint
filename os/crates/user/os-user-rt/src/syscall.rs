@@ -1,10 +1,11 @@
 //! Audited bare-metal x86_64 CPL3 `SYSCALL` primitive (1 audited `unsafe` block total).
 
-use os_abi::console_shm::RING0_USER_EXIT_SYSCALL_OP;
+use os_abi::console_shm::{KERN_USER_EXIT_POWER_HALT, KERN_USER_EXIT_SYSCALL_OP};
 use os_abi::display_abi::DirtyRectV2;
 use os_abi::syscall_abi::{
-    RING0_SYS_CLOCK_READ, RING0_SYS_IDL_CHANNEL_CALL, RING0_SYS_INPUT_QUEUE_OP,
-    RING0_SYS_SURFACE_COMMIT_OP, RING0_SYS_USER_WAIT_NOTIFY, pack_dirty_rect_u64,
+    KERN_SYS_CLOCK_READ, KERN_SYS_IDL_CHANNEL_CALL, KERN_SYS_INPUT_QUEUE_OP,
+    KERN_SYS_SERVICE_BIND_CHANNEL, KERN_SYS_SURFACE_COMMIT_OP, KERN_SYS_USER_WAIT_NOTIFY,
+    pack_dirty_rect_u64,
 };
 
 /// Pack a `DirtyRectV2` into one 64-bit register via `os-abi` SSOT (`x | y<<16 | w<<32 | h<<48`).
@@ -47,7 +48,7 @@ fn raw_syscall5(_op: u64, _a0: u64, _a1: u64, _a2: u64, _a3: u64, _a4: u64) -> u
 #[inline]
 #[must_use]
 pub fn sys_clock_read() -> u64 {
-    raw_syscall5(RING0_SYS_CLOCK_READ, 0, 0, 0, 0, 0)
+    raw_syscall5(KERN_SYS_CLOCK_READ, 0, 0, 0, 0, 0)
 }
 
 /// Commit one WB-RAM dirty rectangle to PAT-WC VRAM via `ClosedSyscallOp::SurfaceCommitOp` (21).
@@ -55,7 +56,7 @@ pub fn sys_clock_read() -> u64 {
 #[must_use]
 pub fn sys_surface_commit_rect(rect: DirtyRectV2, frame_seq: u64) -> u64 {
     raw_syscall5(
-        RING0_SYS_SURFACE_COMMIT_OP,
+        KERN_SYS_SURFACE_COMMIT_OP,
         pack_dirty_rect_arg(rect),
         frame_seq,
         0,
@@ -68,18 +69,65 @@ pub fn sys_surface_commit_rect(rect: DirtyRectV2, frame_seq: u64) -> u64 {
 #[inline]
 #[must_use]
 pub fn sys_input_focus_bump(new_focus_gen: u64) -> u64 {
-    raw_syscall5(RING0_SYS_INPUT_QUEUE_OP, new_focus_gen, 0, 0, 0, 0)
+    raw_syscall5(KERN_SYS_INPUT_QUEUE_OP, new_focus_gen, 0, 0, 0, 0)
 }
 
-/// Query live Ring 0 + Ring 1 telemetry for `(domain_id, operation_id)` into `idl_rep_offset` (23).
+/// Invoke Ring 1 over the pinned IDL channel (`domain_id`, `operation_id`, `req_seq`, `req_len`).
 #[inline]
 #[must_use]
 pub fn sys_idl_query_live(domain_id: u16, operation_id: u32, req_len: u32) -> u64 {
     raw_syscall5(
-        RING0_SYS_IDL_CHANNEL_CALL,
+        KERN_SYS_IDL_CHANNEL_CALL,
         u64::from(domain_id),
         u64::from(operation_id),
         u64::from(req_len),
+        0,
+        0,
+    )
+}
+
+/// Invoke Ring 1 over the pinned IDL channel with explicit request sequence correlation.
+#[inline]
+#[must_use]
+pub fn sys_idl_channel_call(domain_id: u16, operation_id: u32, req_seq: u32, req_len: u32) -> u64 {
+    raw_syscall5(
+        KERN_SYS_IDL_CHANNEL_CALL,
+        u64::from(domain_id),
+        u64::from(operation_id),
+        u64::from(req_len),
+        u64::from(req_seq),
+        0,
+    )
+}
+
+/// Ring 1-only broker syscall: pin a Ring 2 terminal channel & lifecycle anchor in Ring 0 (`18`).
+#[inline]
+#[must_use]
+pub fn sys_service_bind_channel(
+    client_pid: u16,
+    session_id: u32,
+    rights_mask: u32,
+    max_tier: u8,
+) -> u64 {
+    raw_syscall5(
+        KERN_SYS_SERVICE_BIND_CHANNEL,
+        u64::from(client_pid),
+        u64::from(session_id),
+        u64::from(rights_mask),
+        u64::from(max_tier),
+        0,
+    )
+}
+
+/// Attempt hardware power-halt via Ring 0 (strictly authorized ONLY for Ring 1; Ring 2 gets `PermissionDenied`).
+#[inline]
+#[must_use]
+pub fn sys_power_halt_request(permit_approval_id: u64) -> u64 {
+    raw_syscall5(
+        KERN_USER_EXIT_SYSCALL_OP,
+        KERN_USER_EXIT_POWER_HALT,
+        permit_approval_id,
+        0,
         0,
         0,
     )
@@ -89,12 +137,12 @@ pub fn sys_idl_query_live(domain_id: u16, operation_id: u32, req_len: u32) -> u6
 #[inline]
 #[must_use]
 pub fn sys_wait_notify(deadline_ticks: u64) -> u64 {
-    raw_syscall5(RING0_SYS_USER_WAIT_NOTIFY, deadline_ticks, 0, 0, 0, 0)
+    raw_syscall5(KERN_SYS_USER_WAIT_NOTIFY, deadline_ticks, 0, 0, 0, 0)
 }
 
 /// Cleanly hand control back to Ring 0 after self-check completion or approved `power.halt`.
 pub fn sys_exit_console(reason: u64) -> ! {
-    let _ = raw_syscall5(RING0_USER_EXIT_SYSCALL_OP, reason, 0, 0, 0, 0);
+    let _ = raw_syscall5(KERN_USER_EXIT_SYSCALL_OP, reason, 0, 0, 0, 0);
     loop {
         core::hint::spin_loop();
     }

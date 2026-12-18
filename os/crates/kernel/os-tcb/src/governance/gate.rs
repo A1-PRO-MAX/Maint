@@ -2,9 +2,7 @@
 
 use core::sync::atomic::{AtomicU64, Ordering};
 
-use os_abi::constants::{
-    RING0_MIN_PERMIT_TTL_SECS, RING0_TIER_T0_READ_ONLY, RING0_TIER_T2_ELEVATED,
-};
+use os_abi::constants::{SVC_MIN_PERMIT_TTL_SECS, SVC_TIER_T0_READ_ONLY, SVC_TIER_T2_ELEVATED};
 use os_abi::crypto::ct_eq;
 use os_abi::error::KernelErrorCode;
 use os_abi::uri::CanonicalUriV2;
@@ -227,7 +225,7 @@ pub fn evaluate_and_mint_with_uri_hash<const A: usize>(
         return Err(KernelErrorCode::BudgetExhausted);
     }
     // Namespace: protected targets cannot be mutated; mutations must be in allowed prefixes.
-    let mutating = req.required_tier != RING0_TIER_T0_READ_ONLY || req.destructive;
+    let mutating = req.required_tier != SVC_TIER_T0_READ_ONLY || req.destructive;
     if mutating && (policy.is_protected(req.target_uri) || !policy.mutation_allowed(req.target_uri))
     {
         return Err(KernelErrorCode::NamespaceDenied);
@@ -239,7 +237,7 @@ pub fn evaluate_and_mint_with_uri_hash<const A: usize>(
         return Err(KernelErrorCode::NamespaceDenied);
     }
     let needs_approval = req.requires_elicitation
-        || (req.required_tier >= RING0_TIER_T2_ELEVATED && ceiling.require_elicitation_for_t2 != 0);
+        || (req.required_tier >= SVC_TIER_T2_ELEVATED && ceiling.require_elicitation_for_t2 != 0);
     if req.dry_run {
         // Read-only plan permit: never charges budget, never consumes approval, non-executable.
         let permit_id = *next_permit_id;
@@ -262,7 +260,7 @@ pub fn evaluate_and_mint_with_uri_hash<const A: usize>(
             consumed: false,
         });
     }
-    if !req.cap_live && req.required_tier != RING0_TIER_T0_READ_ONLY {
+    if !req.cap_live && req.required_tier != SVC_TIER_T0_READ_ONLY {
         return Err(KernelErrorCode::PermissionDenied);
     }
     let mut approved = false;
@@ -289,7 +287,7 @@ pub fn evaluate_and_mint_with_uri_hash<const A: usize>(
     let next_pid = permit_id
         .checked_add(1)
         .ok_or(KernelErrorCode::ReceiptSeqOverflow)?;
-    let ttl = u64::from(policy.desc().default_permit_ttl_secs).max(RING0_MIN_PERMIT_TTL_SECS);
+    let ttl = u64::from(policy.desc().default_permit_ttl_secs).max(SVC_MIN_PERMIT_TTL_SECS);
     let expires_tick = now_tick
         .checked_add(ttl)
         .ok_or(KernelErrorCode::PolicyEpochOverflow)?;

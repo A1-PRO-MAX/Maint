@@ -2,8 +2,8 @@
 
 use os_abi::arch_port::{ArchPort, AsidPoolId, FrameId, IommuDomainId, PagePerms, VSpaceId};
 use os_abi::constants::{
-    RING0_PAGE_PERM_DEVICE, RING0_PAGE_PERM_EXEC, RING0_PAGE_PERM_READ, RING0_PAGE_PERM_UNCACHED,
-    RING0_PAGE_PERM_WRITE,
+    KERN_PAGE_PERM_DEVICE, KERN_PAGE_PERM_EXEC, KERN_PAGE_PERM_READ, KERN_PAGE_PERM_UNCACHED,
+    KERN_PAGE_PERM_WRITE,
 };
 use os_abi::error::KernelErrorCode;
 use os_arch_x86_64::arch::{TLB_SHOOTDOWN_IPI_VECTOR, encode_fixed_ipi_icr};
@@ -18,7 +18,7 @@ fn configured() -> X86_64Arch {
 #[test]
 fn paging_config_and_wx_fail_before_hardware_access() {
     let mut arch = configured();
-    let wx = PagePerms(RING0_PAGE_PERM_READ | RING0_PAGE_PERM_WRITE | RING0_PAGE_PERM_EXEC);
+    let wx = PagePerms(KERN_PAGE_PERM_READ | KERN_PAGE_PERM_WRITE | KERN_PAGE_PERM_EXEC);
     // W^X rejected before walking page tables (fake PML4 must never be dereferenced).
     assert_eq!(
         arch.map_frame(VSpaceId(1), 0x2000, FrameId(0x2000_0000), 12, wx),
@@ -31,7 +31,7 @@ fn paging_config_and_wx_fail_before_hardware_access() {
             0x2000,
             FrameId(0x2000_0000),
             12,
-            PagePerms(RING0_PAGE_PERM_READ)
+            PagePerms(KERN_PAGE_PERM_READ)
         ),
         Err(KernelErrorCode::Unsupported)
     );
@@ -41,7 +41,7 @@ fn paging_config_and_wx_fail_before_hardware_access() {
             0x2000,
             FrameId(0x2000_0000),
             21,
-            PagePerms(RING0_PAGE_PERM_READ)
+            PagePerms(KERN_PAGE_PERM_READ)
         ),
         Err(KernelErrorCode::Unsupported)
     );
@@ -52,7 +52,7 @@ fn paging_config_and_wx_fail_before_hardware_access() {
             0x2001,
             FrameId(0x2000_0000),
             12,
-            PagePerms(RING0_PAGE_PERM_READ)
+            PagePerms(KERN_PAGE_PERM_READ)
         ),
         Err(KernelErrorCode::InvalidField)
     );
@@ -62,7 +62,7 @@ fn paging_config_and_wx_fail_before_hardware_access() {
             0x2000,
             FrameId(0),
             12,
-            PagePerms(RING0_PAGE_PERM_READ)
+            PagePerms(KERN_PAGE_PERM_READ)
         ),
         Err(KernelErrorCode::InvalidField)
     );
@@ -74,7 +74,7 @@ fn paging_config_and_wx_fail_before_hardware_access() {
             0x2000,
             FrameId(0x2000_0000),
             12,
-            PagePerms(RING0_PAGE_PERM_READ)
+            PagePerms(KERN_PAGE_PERM_READ)
         ),
         Err(KernelErrorCode::UnsupportedArch)
     );
@@ -89,14 +89,14 @@ fn paging_config_and_wx_fail_before_hardware_access() {
     // Leaf PTE bit synthesis: NX unless EXEC, RW only when requested.
     assert_eq!(
         paging::leaf_pte(
-            PagePerms(RING0_PAGE_PERM_READ | RING0_PAGE_PERM_WRITE),
+            PagePerms(KERN_PAGE_PERM_READ | KERN_PAGE_PERM_WRITE),
             FrameId(0x2000)
         ),
         Ok(0x2000 | 1 | 2 | (1u64 << 63))
     );
     assert_eq!(
         paging::leaf_pte(
-            PagePerms(RING0_PAGE_PERM_READ | RING0_PAGE_PERM_EXEC),
+            PagePerms(KERN_PAGE_PERM_READ | KERN_PAGE_PERM_EXEC),
             FrameId(0x2000)
         ),
         Ok(0x2000 | 1)
@@ -106,7 +106,7 @@ fn paging_config_and_wx_fail_before_hardware_access() {
 #[test]
 fn iommu_irq_ipi_fail_closed_without_hardware() {
     let mut arch = configured();
-    let ro = PagePerms(RING0_PAGE_PERM_READ);
+    let ro = PagePerms(KERN_PAGE_PERM_READ);
     // IOMMU is never reported as mapped/successful in the minimal skeleton.
     assert_eq!(
         arch.iommu_map(IommuDomainId(1), 0x1000, FrameId(0x2000), 4096, ro),
@@ -201,7 +201,7 @@ fn canonical_47bit_sign_extension_range_and_multi_vspace_boundaries() {
     assert!(paging::is_canonical_range(0xFFFF_8000_0000_0000, 0x2000));
 
     let mut arch = configured();
-    let ro = PagePerms(RING0_PAGE_PERM_READ);
+    let ro = PagePerms(KERN_PAGE_PERM_READ);
     assert_eq!(
         arch.map_frame(VSpaceId(1), 0x0000_8000_0000_0000, FrameId(0x2000), 12, ro),
         Err(KernelErrorCode::InvalidField)
@@ -234,7 +234,7 @@ fn canonical_47bit_sign_extension_range_and_multi_vspace_boundaries() {
 #[test]
 fn w3_mmio_cache_bits_user_kernel_pte_separation_foreign_cr3_and_fixed_ipi() {
     // 1. DEVICE / UNCACHED pages set PTE_PCD | PTE_PWT and reject DEVICE + EXEC.
-    let dev_rw = PagePerms(RING0_PAGE_PERM_READ | RING0_PAGE_PERM_WRITE | RING0_PAGE_PERM_DEVICE);
+    let dev_rw = PagePerms(KERN_PAGE_PERM_READ | KERN_PAGE_PERM_WRITE | KERN_PAGE_PERM_DEVICE);
     let dev_pte = paging::leaf_pte(dev_rw, FrameId(0x4000));
     assert_eq!(
         dev_pte,
@@ -245,19 +245,19 @@ fn w3_mmio_cache_bits_user_kernel_pte_separation_foreign_cr3_and_fixed_ipi() {
             | paging::PTE_PWT
             | paging::PTE_NX)
     );
-    let unc_ro = PagePerms(RING0_PAGE_PERM_READ | RING0_PAGE_PERM_UNCACHED);
+    let unc_ro = PagePerms(KERN_PAGE_PERM_READ | KERN_PAGE_PERM_UNCACHED);
     assert_eq!(
         paging::leaf_pte(unc_ro, FrameId(0x5000)),
         Ok(0x5000 | paging::PTE_PRESENT | paging::PTE_PCD | paging::PTE_PWT | paging::PTE_NX)
     );
-    let dev_exec = PagePerms(RING0_PAGE_PERM_READ | RING0_PAGE_PERM_EXEC | RING0_PAGE_PERM_DEVICE);
+    let dev_exec = PagePerms(KERN_PAGE_PERM_READ | KERN_PAGE_PERM_EXEC | KERN_PAGE_PERM_DEVICE);
     assert_eq!(
         paging::leaf_pte(dev_exec, FrameId(0x4000)),
         Err(KernelErrorCode::PermissionDenied)
     );
 
     // 2. CPL3 user vs CPL0 kernel PTE_USER separation: upper-half and DEVICE never get PTE_USER.
-    let ro = PagePerms(RING0_PAGE_PERM_READ);
+    let ro = PagePerms(KERN_PAGE_PERM_READ);
     let user_pte = paging::leaf_pte_for_vaddr(0x0000_0000_0040_0000, ro, FrameId(0x6000));
     assert_eq!(user_pte.map(|p| p & paging::PTE_USER != 0), Ok(true));
     let kern_pte = paging::leaf_pte_for_vaddr(0xFFFF_8000_0040_0000, ro, FrameId(0x6000));

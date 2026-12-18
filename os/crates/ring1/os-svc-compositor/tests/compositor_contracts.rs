@@ -1,13 +1,13 @@
 //! Contract tests for Ring 1 DOD `os-svc-compositor`.
 
+use os_abi::color_abi::{ClientPaletteV2, PAL_BG, PAL_FG, PAL_PATH_FG};
 use os_abi::compositor_abi::{
     CompositorLayerKind, SURFACE_LAYER_FLAG_DIRECT_BLIT_ELIGIBLE,
     SURFACE_LAYER_FLAG_TRUSTED_OVERLAY, SurfaceLayerDescV2,
 };
-use os_abi::constants::{RING0_DOMAIN_CONSOLE, RING0_DOMAIN_GOV, RING0_PIXEL_FMT_BGRX8888};
+use os_abi::constants::{DOMAIN_CONSOLE, DOMAIN_GOV, UI_PIXEL_FMT_BGRX8888};
 use os_abi::display_abi::DirtyRectV2;
 use os_abi::error::KernelErrorCode;
-use os_abi::theme_abi::{ConsoleThemeConfigV2, PAL_BG, PAL_FG, PAL_PATH_FG};
 use os_svc_compositor::{
     CompositorEngine, GLYPH_CHEVRON, GlyphAtlas8x16, OcclusionClipper, RasterGridParams,
     TextSurfaceRasterizer, encode_pixel_v2, glyph_8x16,
@@ -22,7 +22,7 @@ fn layer2_approval_mathematically_occludes_client_damage() {
         z_layer: CompositorLayerKind::Layer0ClientFullscreen as u8,
         visible: 1,
         surface_id: 1,
-        owner_domain_id: u32::from(RING0_DOMAIN_CONSOLE),
+        owner_domain_id: u32::from(DOMAIN_CONSOLE),
         clip_rect: DirtyRectV2 {
             x: 0,
             y: 0,
@@ -33,7 +33,7 @@ fn layer2_approval_mathematically_occludes_client_damage() {
         width: 1024,
         height: 768,
         stride_pixels: 1024,
-        pixel_format: RING0_PIXEL_FMT_BGRX8888,
+        pixel_format: UI_PIXEL_FMT_BGRX8888,
         flags: SURFACE_LAYER_FLAG_DIRECT_BLIT_ELIGIBLE,
         generation: 1,
         reserved0: 0,
@@ -47,7 +47,7 @@ fn layer2_approval_mathematically_occludes_client_damage() {
     let forged_l2 = SurfaceLayerDescV2 {
         z_layer: CompositorLayerKind::Layer2TrustedApproval as u8,
         surface_id: 99,
-        owner_domain_id: u32::from(RING0_DOMAIN_CONSOLE),
+        owner_domain_id: u32::from(DOMAIN_CONSOLE),
         flags: SURFACE_LAYER_FLAG_TRUSTED_OVERLAY,
         ..l0
     }
@@ -67,7 +67,7 @@ fn layer2_approval_mathematically_occludes_client_damage() {
     let trusted_l2 = SurfaceLayerDescV2 {
         z_layer: CompositorLayerKind::Layer2TrustedApproval as u8,
         surface_id: 2,
-        owner_domain_id: u32::from(RING0_DOMAIN_GOV),
+        owner_domain_id: u32::from(DOMAIN_GOV),
         clip_rect: occ,
         flags: SURFACE_LAYER_FLAG_TRUSTED_OVERLAY,
         ..l0
@@ -119,7 +119,7 @@ fn glyph_8x16_distinguishes_case_and_rasterizes_dirty_span_only() {
     glyphs[1] = u16::from(b'a');
     fgs[0] = PAL_PATH_FG;
     let spans = [(0u8, 1u8), (0, 0), (0, 0)];
-    let theme = ConsoleThemeConfigV2::catppuccin_mocha();
+    let theme = ClientPaletteV2::slate_dark();
     let params = RasterGridParams {
         cols: 16,
         rows: 3,
@@ -135,7 +135,7 @@ fn glyph_8x16_distinguishes_case_and_rasterizes_dirty_span_only() {
         fb_width: w as u16,
         fb_height: h as u16,
         fb_stride: w,
-        pixel_format: RING0_PIXEL_FMT_BGRX8888,
+        pixel_format: UI_PIXEL_FMT_BGRX8888,
         theme,
     };
     let mut rects = [DirtyRectV2::default(); 4];
@@ -144,6 +144,6 @@ fn glyph_8x16_distinguishes_case_and_rasterizes_dirty_span_only() {
     assert_eq!(rects[0].width, 16);
     assert_eq!(rects[0].height, 16);
     assert_eq!(px, 256);
-    let expected_path_px = encode_pixel_v2(theme.color(PAL_PATH_FG), RING0_PIXEL_FMT_BGRX8888);
+    let expected_path_px = encode_pixel_v2(theme.color(PAL_PATH_FG), UI_PIXEL_FMT_BGRX8888);
     assert!(fb.contains(&expected_path_px));
 }

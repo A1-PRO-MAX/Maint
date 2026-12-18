@@ -6,8 +6,8 @@
 use std::fmt::Write as _;
 
 use os_abi::constants::{
-    RING0_ABI_VERSION, RING0_CAP_RIGHT_READ, RING0_IDL_EFFECT_ALL, RING0_IDL_MSG_FLAG_REQUEST,
-    RING0_IDL_MSG_MAGIC, RING0_OBJ_DEVICE,
+    ABI_IDL_MSG_MAGIC, ABI_VERSION, IDL_EFFECT_ALL, IDL_MSG_FLAG_REQUEST, KERN_CAP_RIGHT_READ,
+    KERN_OBJ_DEVICE,
 };
 use os_abi::error::KernelErrorCode;
 use os_abi::idl::{
@@ -22,18 +22,15 @@ pub fn emit_c_header(contracts: &[IdlOpContractV2]) -> String {
     let mut out = String::new();
     let _ = writeln!(
         out,
-        "/* Auto-generated from os-svc-bus SSOT IDL contracts (ABI v{RING0_ABI_VERSION}) */"
+        "/* Auto-generated from os-svc-bus SSOT IDL contracts (ABI v{ABI_VERSION}) */"
     );
     let _ = writeln!(
         out,
         "#pragma once\n#include <stdint.h>\n#include <stddef.h>\n"
     );
-    let _ = writeln!(out, "#define OS_IDL_ABI_VERSION {RING0_ABI_VERSION}u");
-    let _ = writeln!(out, "#define OS_IDL_MSG_MAGIC 0x{RING0_IDL_MSG_MAGIC:08X}u");
-    let _ = writeln!(
-        out,
-        "#define OS_IDL_EFFECT_ALL 0x{RING0_IDL_EFFECT_ALL:08X}u\n"
-    );
+    let _ = writeln!(out, "#define OS_IDL_ABI_VERSION {ABI_VERSION}u");
+    let _ = writeln!(out, "#define OS_IDL_MSG_MAGIC 0x{ABI_IDL_MSG_MAGIC:08X}u");
+    let _ = writeln!(out, "#define OS_IDL_EFFECT_ALL 0x{IDL_EFFECT_ALL:08X}u\n");
     let _ = writeln!(
         out,
         "typedef struct __attribute__((aligned(8))) {{\n    uint32_t magic;\n    uint16_t abi_version;\n    uint16_t flags;\n    uint16_t domain_id;\n    uint16_t payload_len;\n    uint32_t operation_id;\n    uint64_t schema_fingerprint;\n    uint8_t handle_count;\n    uint8_t depth;\n    uint16_t reserved0;\n    uint32_t crc32c;\n}} OsIdlMessageHeaderV2;\n_Static_assert(sizeof(OsIdlMessageHeaderV2) == 32, \"IDL header must be 32B\");\n"
@@ -57,11 +54,11 @@ pub fn emit_python_stub(contracts: &[IdlOpContractV2]) -> String {
     let mut out = String::new();
     let _ = writeln!(
         out,
-        "# Auto-generated Native OS IDL Python SDK bindings (ABI v{RING0_ABI_VERSION})"
+        "# Auto-generated Native OS IDL Python SDK bindings (ABI v{ABI_VERSION})"
     );
     let _ = writeln!(out, "from dataclasses import dataclass\n");
-    let _ = writeln!(out, "IDL_ABI_VERSION = {RING0_ABI_VERSION}");
-    let _ = writeln!(out, "IDL_EFFECT_ALL = 0x{RING0_IDL_EFFECT_ALL:08X}\n");
+    let _ = writeln!(out, "IDL_ABI_VERSION = {ABI_VERSION}");
+    let _ = writeln!(out, "IDL_EFFECT_ALL = 0x{IDL_EFFECT_ALL:08X}\n");
     let _ = writeln!(out, "OPERATIONS = {{");
     for c in contracts {
         let _ = writeln!(
@@ -84,11 +81,11 @@ pub fn emit_typescript_stub(contracts: &[IdlOpContractV2]) -> String {
     let mut out = String::new();
     let _ = writeln!(
         out,
-        "// Auto-generated Native OS IDL TypeScript bindings (ABI v{RING0_ABI_VERSION})"
+        "// Auto-generated Native OS IDL TypeScript bindings (ABI v{ABI_VERSION})"
     );
     let _ = writeln!(
         out,
-        "export const OS_IDL_ABI_VERSION = {RING0_ABI_VERSION} as const;"
+        "export const OS_IDL_ABI_VERSION = {ABI_VERSION} as const;"
     );
     let _ = writeln!(out, "export const OS_IDL_OPERATIONS = {{");
     for c in contracts {
@@ -138,7 +135,7 @@ pub fn verify_golden_vectors() -> Result<usize, String> {
     let hdr = IdlMessageHeaderV2 {
         magic: 0,
         abi_version: 0,
-        flags: RING0_IDL_MSG_FLAG_REQUEST,
+        flags: IDL_MSG_FLAG_REQUEST,
         domain_id: plan.domain_id,
         payload_len: plen as u16,
         operation_id: plan.operation_id,
@@ -199,8 +196,8 @@ pub fn verify_golden_vectors() -> Result<usize, String> {
     let cap = NativeCapRef {
         slot: 3,
         generation: 1,
-        rights_mask: RING0_CAP_RIGHT_READ,
-        object_kind: RING0_OBJ_DEVICE,
+        rights_mask: KERN_CAP_RIGHT_READ,
+        object_kind: KERN_OBJ_DEVICE,
     };
     hw.write_cap_handle(1, cap)
         .map_err(|e| format!("cap write: {e:?}"))?;

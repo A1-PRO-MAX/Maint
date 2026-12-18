@@ -1,8 +1,8 @@
 //! Zero-dependency bare-metal `#![no_std]`, `#![forbid(unsafe_code)]` strict ABI v2
 //! for non-POSIX, Zero-PTY, capability-governed native Rust kernels (`os-abi`).
 //!
-//! All wire descriptors use canonical `*V2` naming and `RING0_*` constants. There are no
-//! legacy `*_V1` or compatibility aliases.
+//! All wire descriptors use canonical `*V2` naming and layered `ABI_*` / `KERN_*` / `SVC_*`
+//! constants. There are no legacy `*_V1` or compatibility aliases.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -22,7 +22,10 @@ pub mod bus_frame;
 pub mod bus_payload;
 pub mod bus_reply;
 pub mod cap_obj;
+pub mod catalog_view;
 pub mod codec;
+pub mod color_abi;
+mod color_palettes;
 pub mod compositor_abi;
 pub mod console_shm;
 pub mod constants;
@@ -37,6 +40,7 @@ pub mod driver_ports;
 pub mod error;
 pub mod fast_ipc;
 pub mod firmware_abi;
+pub mod glyph_font;
 pub mod idl;
 pub mod input_abi;
 pub mod ipc;
@@ -45,9 +49,12 @@ pub mod lockfree;
 pub mod mpsc_ring;
 pub mod native_bus;
 pub mod nvme;
+pub mod operation_abi;
 pub mod page_grant;
 pub mod passthrough_abi;
+pub mod pipe_stage_abi;
 pub mod pipeline_abi;
+mod plan_fsm;
 pub mod policy;
 pub mod policy_desc;
 pub mod procmgr_abi;
@@ -58,8 +65,8 @@ pub mod shm_ring;
 pub mod shm_slot;
 pub mod shm_spsc;
 pub mod state_machine;
+pub mod stream_abi;
 pub mod syscall_abi;
-pub mod theme_abi;
 pub mod thread_abi;
 pub mod tlv;
 pub mod topology;
@@ -74,15 +81,15 @@ pub use arch_port::{
 };
 pub use async_abi::{
     ASYNC_SQE_FLAG_ALL, ASYNC_SQE_FLAG_CANCEL_ON_EPOCH, ASYNC_SQE_FLAG_DOORBELL_COALESCE,
-    AsyncCqeV2, AsyncEventKind, AsyncPriorityClass, AsyncSqeV2, RING0_TIMER_WHEEL_LEVELS,
-    RING0_TIMER_WHEEL_MAX_SPAN_TICKS, RING0_TIMER_WHEEL_SHIFT_PER_LEVEL,
-    RING0_TIMER_WHEEL_SLOTS_PER_LEVEL,
+    AsyncCqeV2, AsyncEventKind, AsyncPriorityClass, AsyncSqeV2, KERN_TIMER_WHEEL_LEVELS,
+    KERN_TIMER_WHEEL_MAX_SPAN_TICKS, KERN_TIMER_WHEEL_SHIFT_PER_LEVEL,
+    KERN_TIMER_WHEEL_SLOTS_PER_LEVEL,
 };
 pub use audit::{MacAuditEntry, fast_summary16, siphash24_128};
 pub use batch_ipc::{
     BatchCqeV2, BatchSqeV2, FIXED_BUF_FLAG_ALL, FIXED_BUF_FLAG_PINNED, FIXED_BUF_FLAG_READ,
-    FIXED_BUF_FLAG_WRITE, FixedBufDescV2, RING0_BATCH_SQE_FLAG_ALL, RING0_BATCH_SQE_FLAG_FIXED_BUF,
-    RING0_BATCH_SQE_FLAG_MUTATING, RING0_BATCH_SQE_FLAG_WRITE_BUF, RING0_MAX_BATCH_OPS,
+    FIXED_BUF_FLAG_WRITE, FixedBufDescV2, KERN_BATCH_SQE_FLAG_ALL, KERN_BATCH_SQE_FLAG_FIXED_BUF,
+    KERN_BATCH_SQE_FLAG_MUTATING, KERN_BATCH_SQE_FLAG_WRITE_BUF, KERN_MAX_BATCH_OPS,
 };
 pub use bitset_pool::{BitSet4096, GenHandle, GenSlotPool64, valid_mask_u64};
 pub use boot::{BootCNodeDescV2, BootRingTableV2, MemoryMapEntryV2};
@@ -99,9 +106,20 @@ pub use bus_payload::{
 };
 pub use bus_reply::{BusReplyHeaderV2, CapTransferDescV2};
 pub use cap_obj::{CapSlotDescV2, rights_mask_allowed_for_kind};
+pub use catalog_view::{CatalogProjectionEntry, CatalogProjectionView};
 pub use codec::{
     crc32c_abi, crc32c_const, crc32c_update, crc32c_update_const, is_all_zero, pack_u64_pair,
     ranges_overlap_u64, wrap_ring_index,
+};
+pub use color_abi::{
+    CLIENT_COLOR_COUNT, ClientColorResolver, ClientColorSlot, ClientPaletteV2,
+    ColorIsolationContract, ConsoleThemePreset, MIN_FG_BG_CONTRAST, PAL_BG, PAL_CONTEXT_FG,
+    PAL_CURSOR, PAL_ELAPSED_FG, PAL_FG, PAL_GHOST_PREDICT, PAL_LIST_FG, PAL_LIST_SEL_BG,
+    PAL_OS_BADGE, PAL_PATH_FG, PAL_PROMPT_ERR, PAL_PROMPT_OK, PAL_SELECTION_BG, PAL_TOK_COMMAND,
+    PAL_TOK_DURATION, PAL_TOK_ERROR, PAL_TOK_MUTED, PAL_TOK_NUMBER, PAL_TOK_PARAM, PAL_TOK_STRING,
+    PAL_TOK_TYPE, TRUSTED_COLOR_BASE, TRUSTED_COLOR_COUNT, TRUSTED_COLOR_MIN_DELTA,
+    TrustedColorSlot, TrustedPaletteV2, dim_pixel_half, rgb_manhattan_distance,
+    sanitize_display_byte,
 };
 pub use compositor_abi::{
     CONSOLE_PORTAL_FLAG_ALL, CONSOLE_PORTAL_FLAG_HAS_GOP, CONSOLE_PORTAL_FLAG_INTERACTIVE,
@@ -111,9 +129,11 @@ pub use compositor_abi::{
     SURFACE_LAYER_FLAG_TRUSTED_OVERLAY, SurfaceLayerDescV2,
 };
 pub use console_shm::{
-    ConsoleLiveTelemetryV2, RING0_USER_EXIT_PORTAL_ERR, RING0_USER_EXIT_POWER_HALT,
-    RING0_USER_EXIT_SELFCHECK_OK, RING0_USER_EXIT_SYSCALL_OP, SHM_INPUT_RING_CONS_TAIL_OFF,
-    SHM_INPUT_RING_PROD_HEAD_OFF, SHM_INPUT_RING_SLOTS_OFF,
+    ConsoleIpcReplyV2, ConsoleIpcRequestV2, ConsoleLiveTelemetryV2, ConsoleStreamChunkInlineV2,
+    KERN_USER_EXIT_PORTAL_ERR, KERN_USER_EXIT_POWER_HALT, KERN_USER_EXIT_RING2_TERMINATED,
+    KERN_USER_EXIT_SELFCHECK_OK, KERN_USER_EXIT_SYSCALL_OP, SHM_INPUT_RING_CONS_TAIL_OFF,
+    SHM_INPUT_RING_PROD_HEAD_OFF, SHM_INPUT_RING_SLOTS_OFF, SYSD_WAKE_IDL_REQUEST,
+    SYSD_WAKE_IDLE_TICK, SYSD_WAKE_RING2_EXITED, SYSD_WAKE_RING2_FAULTED, SYSD_WAKE_WATCHDOG_TICK,
 };
 pub use constants::*;
 pub use crypto::{Sha256, ct_eq, domain_hash, hex_nibble, is_entropy_healthy, sha256};
@@ -122,18 +142,23 @@ pub use device_abi::{
     DriverBindPlanV2, DriverClassId, DriverClassManagerPort, DriverMatchRuleV2,
 };
 pub use display_abi::{
-    BootFramebufferDescV2, DirtyRectV2, DisplaySurfaceGrantV2, SurfaceCommitReqV2, encode_pixel_v2,
+    BootFramebufferDescV2, DirtyRectV2, DisplaySurfaceGrantV2, RasterGridParams,
+    SurfaceCommitReqV2, encode_pixel_v2,
 };
 pub use dma_nvme::{DmaSgEntryV2, IommuMapDescV2};
 pub use driver_grant::DriverGrantBundleV2;
 pub use driver_loop::{
-    DriverControlCmd, DriverDomainLoop, DriverLoopHostPort, DriverLoopState, DriverTickBudget,
-    DriverTickReport,
+    DriverControlCmd, DriverDomainLoop, DriverHostHealth, DriverHostPort, DriverLoopHostPort,
+    DriverLoopState, DriverTickBudget, DriverTickReport, PollBudget,
 };
 pub use driver_ports::{BoundDeviceTable, FixedDriverRing};
 pub use error::KernelErrorCode;
 pub use fast_ipc::{FastIpcCapCallV2, FastIpcReplyV2};
 pub use firmware_abi::{FirmwareNodeDescV2, FirmwareNodeKind, FirmwareTablePort};
+pub use glyph_font::{
+    GLYPH_CHECK, GLYPH_CHEVRON, GLYPH_CROSS, GLYPH_DOT, GLYPH_ELLIPSIS, GLYPH_OS_BADGE,
+    GlyphAtlas8x16, glyph_8x16,
+};
 pub use idl::{
     IdlCellV2, IdlColumnDescV2, IdlDecodedField, IdlEffectMask, IdlFieldValue, IdlMessageHeaderV2,
     IdlOpContractV2, IdlParamSpecV2, IdlPrimitiveType, IdlResultTableV2, IdlWireReader,
@@ -154,13 +179,19 @@ pub use native_bus::{
     approval_action_sha256,
 };
 pub use nvme::{NvmeFdpZoneDescV2, NvmeQueueCapDescV2, ZnsObjectZoneHintV2};
+pub use operation_abi::{
+    AuthenticatedPeer, CatalogEntryState, DataFreshness, DependencyNodeState, MountAccessMode,
+    MountLifetime, PLAN_LIFECYCLE_FSM, PlanLifecyclePhase, PrivilegeRing, ProcessRealm,
+    ResourceKind, TerminalLifecycleAnchor, TypedResourceRef,
+};
 pub use page_grant::{PageGrantDescV2, UntypedDescV2};
 pub use passthrough_abi::{DmaWindowTable, DriverPassthroughGrantV2, PassthroughMode};
+pub use pipe_stage_abi::{MAX_SELECT_COLS, PipeStageList, PipeStageSpec};
 pub use pipeline_abi::{PipeCmpOp, PipeStageOpKind, UserJobStateV2, UserSessionScopeV2};
 pub use policy::{
     BudgetContextDescV2, PrincipalCeilingV2, StaticNamespaceBindingV2, StaticUriPrefixV2,
 };
-pub use policy_desc::{RING0_POLICY_DESC_BYTES, StaticPolicyDescV2};
+pub use policy_desc::{SVC_POLICY_DESC_BYTES, StaticPolicyDescV2};
 pub use procmgr_abi::{
     DeviceAdmissionReqV2, DeviceAdmissionVerdictV2, HeartbeatFrameV2, KernelLoopTelemetryV2,
     ManagedUnitKind, ProcControlPort, ProcExitNotifyV2, ProcSpawnRequestV2,
@@ -182,23 +213,23 @@ pub use state_machine::{
     APPROVAL_FSM, CIRCUIT_FSM, ConstFsm, DEVICE_FSM, DRIVER_LOOP_FSM, PROCESS_FSM, SERVICE_FSM,
     THREAD_FSM,
 };
-pub use syscall_abi::{
-    ClosedSyscallOp, RING0_SYS_AUDIT_ACK, RING0_SYS_AUDIT_DRAIN, RING0_SYS_BUDGET_DERIVE,
-    RING0_SYS_CAP_ATTENUATE, RING0_SYS_CAP_INVOKE_BATCH, RING0_SYS_CAP_INVOKE_FAST,
-    RING0_SYS_CAP_REVOKE, RING0_SYS_CLOCK_READ, RING0_SYS_DEVICE_INVENTORY_QUERY,
-    RING0_SYS_DRIVER_DMA_CONTROL, RING0_SYS_DRIVER_GRANT_BIND, RING0_SYS_FIRMWARE_QUERY,
-    RING0_SYS_IDL_CHANNEL_CALL, RING0_SYS_INPUT_QUEUE_OP, RING0_SYS_IRQ_ACK_WAIT, RING0_SYS_MAX_OP,
-    RING0_SYS_MEM_COMMIT_OP, RING0_SYS_PREAUTH_BATCH_SUBMIT, RING0_SYS_PROC_LIFECYCLE_OP,
-    RING0_SYS_RESCUE_PROBE, RING0_SYS_SERVICE_BIND_CHANNEL, RING0_SYS_SURFACE_COMMIT_OP,
-    RING0_SYS_THREAD_SCHED_OP, RING0_SYS_TOPOLOGY_QUERY, RING0_SYS_USER_WAIT_NOTIFY,
-    RingInteractionClass, SyscallFastFrameV2, pack_dirty_rect_u64, unpack_dirty_rect_u64,
+pub use stream_abi::{
+    RenderFrameBudget, RenderWatchdogAction, RenderWatchdogState, STREAM_CHUNK_MAX_BYTES,
+    STREAM_FLAG_ALL, STREAM_FLAG_BACKPRESSURE_DROPPED, STREAM_FLAG_EOF, STREAM_FLAG_FIRST,
+    STREAM_FLAG_PAGE_SCOPED, STREAM_FLAG_RECOVERED, STREAM_FLAG_RERENDER_EPOCH,
+    STREAM_RING_DEFAULT_SLOTS, StreamBackpressureMode, StreamChunkHeaderV2, StreamOriginBadge,
+    StreamRenderHeartbeatV2,
 };
-pub use theme_abi::{
-    ConsoleThemeConfigV2, ConsoleThemePreset, PAL_APPROVAL_BG, PAL_APPROVAL_BORDER,
-    PAL_APPROVAL_TITLE, PAL_BG, PAL_COLOR_COUNT, PAL_CONTEXT_FG, PAL_CURSOR, PAL_ELAPSED_FG,
-    PAL_FG, PAL_GHOST_PREDICT, PAL_LIST_FG, PAL_LIST_SEL_BG, PAL_OS_BADGE, PAL_PATH_FG,
-    PAL_PROMPT_ERR, PAL_PROMPT_OK, PAL_SELECTION_BG, PAL_TOK_COMMAND, PAL_TOK_DURATION,
-    PAL_TOK_ERROR, PAL_TOK_MUTED, PAL_TOK_NUMBER, PAL_TOK_PARAM, PAL_TOK_STRING, PAL_TOK_TYPE,
+pub use syscall_abi::{
+    ClosedSyscallOp, KERN_SYS_AUDIT_ACK, KERN_SYS_AUDIT_DRAIN, KERN_SYS_BUDGET_DERIVE,
+    KERN_SYS_CAP_ATTENUATE, KERN_SYS_CAP_INVOKE_BATCH, KERN_SYS_CAP_INVOKE_FAST,
+    KERN_SYS_CAP_REVOKE, KERN_SYS_CLOCK_READ, KERN_SYS_DEVICE_INVENTORY_QUERY,
+    KERN_SYS_DRIVER_DMA_CONTROL, KERN_SYS_DRIVER_GRANT_BIND, KERN_SYS_FIRMWARE_QUERY,
+    KERN_SYS_IDL_CHANNEL_CALL, KERN_SYS_INPUT_QUEUE_OP, KERN_SYS_IRQ_ACK_WAIT, KERN_SYS_MAX_OP,
+    KERN_SYS_MEM_COMMIT_OP, KERN_SYS_PREAUTH_BATCH_SUBMIT, KERN_SYS_PROC_LIFECYCLE_OP,
+    KERN_SYS_RESCUE_PROBE, KERN_SYS_SERVICE_BIND_CHANNEL, KERN_SYS_SURFACE_COMMIT_OP,
+    KERN_SYS_THREAD_SCHED_OP, KERN_SYS_TOPOLOGY_QUERY, KERN_SYS_USER_WAIT_NOTIFY,
+    RingInteractionClass, SyscallFastFrameV2, pack_dirty_rect_u64, unpack_dirty_rect_u64,
 };
 pub use thread_abi::{SchedBandV2, TaskPlacementClass, ThreadSpawnDescV2, ThreadStateV2};
 pub use topology::{

@@ -2,7 +2,7 @@
 //! zero heap, zero ABA cancellation, monotonic tick advancement, bounded worst-case work).
 
 use os_abi::async_abi::{
-    RING0_TIMER_WHEEL_LEVELS, RING0_TIMER_WHEEL_MAX_SPAN_TICKS, RING0_TIMER_WHEEL_SLOTS_PER_LEVEL,
+    KERN_TIMER_WHEEL_LEVELS, KERN_TIMER_WHEEL_MAX_SPAN_TICKS, KERN_TIMER_WHEEL_SLOTS_PER_LEVEL,
 };
 use os_abi::bitset_pool::valid_mask_u64;
 use os_abi::error::KernelErrorCode;
@@ -47,8 +47,8 @@ pub struct ExpiredTimer {
 pub struct HierarchicalTimerWheel<const MAX_TIMERS: usize = 64> {
     now_tick: u64,
     active_mask: u64,
-    level_bitmaps: [u64; RING0_TIMER_WHEEL_LEVELS],
-    bucket_masks: [[u64; RING0_TIMER_WHEEL_SLOTS_PER_LEVEL]; RING0_TIMER_WHEEL_LEVELS],
+    level_bitmaps: [u64; KERN_TIMER_WHEEL_LEVELS],
+    bucket_masks: [[u64; KERN_TIMER_WHEEL_SLOTS_PER_LEVEL]; KERN_TIMER_WHEEL_LEVELS],
     deadlines: [u64; MAX_TIMERS],
     notif_tokens: [u64; MAX_TIMERS],
     owner_domains: [u32; MAX_TIMERS],
@@ -70,8 +70,8 @@ impl<const MAX_TIMERS: usize> HierarchicalTimerWheel<MAX_TIMERS> {
         Self {
             now_tick: initial_tick,
             active_mask: 0,
-            level_bitmaps: [0u64; RING0_TIMER_WHEEL_LEVELS],
-            bucket_masks: [[0u64; RING0_TIMER_WHEEL_SLOTS_PER_LEVEL]; RING0_TIMER_WHEEL_LEVELS],
+            level_bitmaps: [0u64; KERN_TIMER_WHEEL_LEVELS],
+            bucket_masks: [[0u64; KERN_TIMER_WHEEL_SLOTS_PER_LEVEL]; KERN_TIMER_WHEEL_LEVELS],
             deadlines: [0u64; MAX_TIMERS],
             notif_tokens: [0u64; MAX_TIMERS],
             owner_domains: [0u32; MAX_TIMERS],
@@ -104,7 +104,7 @@ impl<const MAX_TIMERS: usize> HierarchicalTimerWheel<MAX_TIMERS> {
             Ok((1, ((deadline >> 6) & 63) as usize))
         } else if delta < L2_SPAN {
             Ok((2, ((deadline >> 12) & 63) as usize))
-        } else if delta < RING0_TIMER_WHEEL_MAX_SPAN_TICKS {
+        } else if delta < KERN_TIMER_WHEEL_MAX_SPAN_TICKS {
             Ok((3, ((deadline >> 18) & 63) as usize))
         } else {
             Err(KernelErrorCode::InvalidField)

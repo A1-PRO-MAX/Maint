@@ -2,11 +2,11 @@
 //! (`#![no_std]`, zero-alloc, panic-free).
 
 use crate::bus_payload::PayloadCursorV2;
-use crate::constants::{RING0_TLV_TAG_APPROVAL_ID, RING0_TLV_TAG_OP_MODE, RING0_TLV_TAG_TOOL_ID};
+use crate::constants::{ABI_TLV_TAG_APPROVAL_ID, ABI_TLV_TAG_OP_MODE, ABI_TLV_TAG_TOOL_ID};
 use crate::error::KernelErrorCode;
 
 /// Maximum number of TLV items accepted in canonical args.
-pub const RING0_MAX_ARGS_TLV_ITEMS: usize = 32;
+pub const KERN_MAX_ARGS_TLV_ITEMS: usize = 32;
 
 /// Validate canonical TLV argument bytes: ascending unique tags, bounded sizes/items.
 pub fn validate_args_tlv_v2(bytes: &[u8]) -> Result<usize, KernelErrorCode> {
@@ -14,7 +14,7 @@ pub fn validate_args_tlv_v2(bytes: &[u8]) -> Result<usize, KernelErrorCode> {
     let mut prev_tag = 0u16;
     let mut count = 0usize;
     while cursor.remaining() > 0 {
-        if count >= RING0_MAX_ARGS_TLV_ITEMS {
+        if count >= KERN_MAX_ARGS_TLV_ITEMS {
             return Err(KernelErrorCode::QuotaExceeded);
         }
         let tag = cursor.read_u16_le()?;
@@ -34,7 +34,7 @@ pub fn encode_args_tlv_v2(
     items: &[(u16, &[u8])],
     out: &mut [u8],
 ) -> Result<usize, KernelErrorCode> {
-    if items.len() > RING0_MAX_ARGS_TLV_ITEMS {
+    if items.len() > KERN_MAX_ARGS_TLV_ITEMS {
         return Err(KernelErrorCode::QuotaExceeded);
     }
     let mut pos = 0usize;
@@ -70,7 +70,7 @@ pub fn find_tlv_value(bytes: &[u8], target_tag: u16) -> Result<Option<&[u8]>, Ke
     let mut count = 0usize;
     let mut found = None;
     while cursor.remaining() > 0 {
-        if count >= RING0_MAX_ARGS_TLV_ITEMS {
+        if count >= KERN_MAX_ARGS_TLV_ITEMS {
             return Err(KernelErrorCode::QuotaExceeded);
         }
         let tag = cursor.read_u16_le()?;
@@ -133,7 +133,7 @@ pub fn parse_dispatch_tlv_meta(bytes: &[u8]) -> Result<DispatchTlvMeta, KernelEr
     let mut count = 0usize;
     let mut meta = DispatchTlvMeta::default();
     while cursor.remaining() > 0 {
-        if count >= RING0_MAX_ARGS_TLV_ITEMS {
+        if count >= KERN_MAX_ARGS_TLV_ITEMS {
             return Err(KernelErrorCode::QuotaExceeded);
         }
         let tag = cursor.read_u16_le()?;
@@ -143,19 +143,19 @@ pub fn parse_dispatch_tlv_meta(bytes: &[u8]) -> Result<DispatchTlvMeta, KernelEr
         let len = usize::from(cursor.read_u16_le()?);
         let v = cursor.read_bytes(len)?;
         match tag {
-            RING0_TLV_TAG_TOOL_ID => {
+            ABI_TLV_TAG_TOOL_ID => {
                 if v.len() != 4 {
                     return Err(KernelErrorCode::InvalidLength);
                 }
                 meta.tool_id = Some(u32::from_le_bytes([v[0], v[1], v[2], v[3]]));
             }
-            RING0_TLV_TAG_OP_MODE => {
+            ABI_TLV_TAG_OP_MODE => {
                 if v.len() != 1 {
                     return Err(KernelErrorCode::InvalidLength);
                 }
                 meta.op_mode = Some(v[0]);
             }
-            RING0_TLV_TAG_APPROVAL_ID => {
+            ABI_TLV_TAG_APPROVAL_ID => {
                 if v.len() != 8 {
                     return Err(KernelErrorCode::InvalidLength);
                 }

@@ -5,10 +5,10 @@ use crate::codec::{
     crc32c_abi, crc32c_const, is_all_zero, read_u16_le, read_u32_le, read_u64_le, write_bytes,
 };
 use crate::constants::{
-    RING0_ABI_VERSION, RING0_ARCH_AARCH64, RING0_ARCH_RISCV64, RING0_ARCH_X86_64,
-    RING0_BOOT_FLAG_ALL, RING0_BOOT_FLAG_STRICT_ABI, RING0_BOOT_FLAG_ZERO_PTY, RING0_BOOT_MAGIC,
-    RING0_FW_ATTEST_FLAG_ALL, RING0_FW_ATTEST_MAGIC, RING0_HW_CAP_ALL, RING0_PAGE_SHIFT_1G,
-    RING0_PAGE_SHIFT_2M, RING0_PAGE_SHIFT_4K, RING0_PAGE_SHIFT_64K,
+    ABI_BOOT_MAGIC, ABI_FW_ATTEST_MAGIC, ABI_PAGE_SHIFT_1G, ABI_PAGE_SHIFT_2M, ABI_PAGE_SHIFT_4K,
+    ABI_PAGE_SHIFT_64K, ABI_VERSION, KERN_ARCH_AARCH64, KERN_ARCH_RISCV64, KERN_ARCH_X86_64,
+    KERN_BOOT_FLAG_ALL, KERN_BOOT_FLAG_STRICT_ABI, KERN_BOOT_FLAG_ZERO_PTY,
+    KERN_FW_ATTEST_FLAG_ALL, KERN_HW_CAP_ALL,
 };
 use crate::error::KernelErrorCode;
 pub use crate::topology::HwTopologyDescV2;
@@ -101,13 +101,13 @@ impl FirmwareAttestV2 {
     }
 
     pub fn validate(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_FW_ATTEST_MAGIC {
+        if self.magic != ABI_FW_ATTEST_MAGIC {
             return Err(KernelErrorCode::InvalidMagic);
         }
-        if self.abi_version != RING0_ABI_VERSION {
+        if self.abi_version != ABI_VERSION {
             return Err(KernelErrorCode::UnsupportedVersion);
         }
-        if (u32::from(self.flags) & !RING0_FW_ATTEST_FLAG_ALL) != 0 {
+        if (u32::from(self.flags) & !KERN_FW_ATTEST_FLAG_ALL) != 0 {
             return Err(KernelErrorCode::UnknownFlag);
         }
         if is_all_zero(&self.kernel_image_sha256)
@@ -287,32 +287,32 @@ impl KernelBootInfoV2 {
     }
 
     pub fn validate(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_BOOT_MAGIC {
+        if self.magic != ABI_BOOT_MAGIC {
             return Err(KernelErrorCode::InvalidMagic);
         }
-        if self.abi_version != RING0_ABI_VERSION {
+        if self.abi_version != ABI_VERSION {
             return Err(KernelErrorCode::UnsupportedVersion);
         }
         if !matches!(
             self.arch_id,
-            RING0_ARCH_X86_64 | RING0_ARCH_AARCH64 | RING0_ARCH_RISCV64
+            KERN_ARCH_X86_64 | KERN_ARCH_AARCH64 | KERN_ARCH_RISCV64
         ) {
             return Err(KernelErrorCode::InvalidField);
         }
         if !matches!(
             self.page_shift,
-            RING0_PAGE_SHIFT_4K | RING0_PAGE_SHIFT_64K | RING0_PAGE_SHIFT_2M | RING0_PAGE_SHIFT_1G
+            ABI_PAGE_SHIFT_4K | ABI_PAGE_SHIFT_64K | ABI_PAGE_SHIFT_2M | ABI_PAGE_SHIFT_1G
         ) {
             return Err(KernelErrorCode::InvalidField);
         }
-        if (u32::from(self.hw_caps_flags) & !RING0_HW_CAP_ALL) != 0 {
+        if (u32::from(self.hw_caps_flags) & !KERN_HW_CAP_ALL) != 0 {
             return Err(KernelErrorCode::UnknownFlag);
         }
-        if (self.boot_flags & !RING0_BOOT_FLAG_ALL) != 0 {
+        if (self.boot_flags & !KERN_BOOT_FLAG_ALL) != 0 {
             return Err(KernelErrorCode::UnknownFlag);
         }
-        if (self.boot_flags & (RING0_BOOT_FLAG_ZERO_PTY | RING0_BOOT_FLAG_STRICT_ABI))
-            != (RING0_BOOT_FLAG_ZERO_PTY | RING0_BOOT_FLAG_STRICT_ABI)
+        if (self.boot_flags & (KERN_BOOT_FLAG_ZERO_PTY | KERN_BOOT_FLAG_STRICT_ABI))
+            != (KERN_BOOT_FLAG_ZERO_PTY | KERN_BOOT_FLAG_STRICT_ABI)
         {
             return Err(KernelErrorCode::InvalidPolicy);
         }
@@ -324,7 +324,7 @@ impl KernelBootInfoV2 {
         {
             return Err(KernelErrorCode::ReservedNonZero);
         }
-        if (self.boot_flags & crate::constants::RING0_BOOT_FLAG_HAS_FRAMEBUFFER) != 0
+        if (self.boot_flags & crate::constants::KERN_BOOT_FLAG_HAS_FRAMEBUFFER) != 0
             && self.framebuffer_desc_phys == 0
         {
             return Err(KernelErrorCode::InvalidField);

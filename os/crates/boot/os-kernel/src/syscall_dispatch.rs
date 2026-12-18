@@ -4,8 +4,8 @@
 use os_abi::arch_port::ArchPort;
 use os_abi::batch_ipc::{BatchCqeV2, BatchSqeV2};
 use os_abi::constants::{
-    RING0_CAP_RIGHT_CONFIGURE, RING0_CAP_RIGHT_INVOKE, RING0_CAP_RIGHT_MAP, RING0_CAP_RIGHT_READ,
-    RING0_OBJ_IOMMU_DOMAIN, RING0_OBJ_IRQ_HANDLER, RING0_OBJ_NOTIFICATION,
+    KERN_CAP_RIGHT_CONFIGURE, KERN_CAP_RIGHT_INVOKE, KERN_CAP_RIGHT_MAP, KERN_CAP_RIGHT_READ,
+    KERN_OBJ_IOMMU_DOMAIN, KERN_OBJ_IRQ_HANDLER, KERN_OBJ_NOTIFICATION,
 };
 use os_abi::error::KernelErrorCode;
 use os_abi::fast_ipc::{FastIpcCapCallV2, FastIpcReplyV2};
@@ -139,9 +139,9 @@ pub fn dispatch_closed_syscall<
             let entry = state.cspace().verify_hot_access(
                 notif_cap_slot,
                 notif_cap_gen,
-                RING0_OBJ_NOTIFICATION,
+                KERN_OBJ_NOTIFICATION,
                 ep.owner_domain_id,
-                RING0_CAP_RIGHT_READ,
+                KERN_CAP_RIGHT_READ,
             )?;
             let now = state.tick();
             Ok(KernelSyscallResult::NotifyReady {
@@ -174,11 +174,11 @@ pub fn dispatch_driver_syscall<
             iommu_cap_gen,
             len_bytes,
         } => {
-            let req_rights = RING0_CAP_RIGHT_MAP | RING0_CAP_RIGHT_CONFIGURE;
+            let req_rights = KERN_CAP_RIGHT_MAP | KERN_CAP_RIGHT_CONFIGURE;
             let _ = state.cspace().verify_hot_access(
                 iommu_cap_slot,
                 iommu_cap_gen,
-                RING0_OBJ_IOMMU_DOMAIN,
+                KERN_OBJ_IOMMU_DOMAIN,
                 driver_domain_id,
                 req_rights,
             )?;
@@ -194,9 +194,9 @@ pub fn dispatch_driver_syscall<
             let _ = state.cspace().verify_hot_access(
                 irq_cap_slot,
                 irq_cap_gen,
-                RING0_OBJ_IRQ_HANDLER,
+                KERN_OBJ_IRQ_HANDLER,
                 driver_domain_id,
-                RING0_CAP_RIGHT_INVOKE,
+                KERN_CAP_RIGHT_INVOKE,
             )?;
             drivers.ack_driver_irq(driver_domain_id, irq_line, arch)?;
             Ok(KernelSyscallResult::IrqAcked(irq_line))
@@ -232,8 +232,8 @@ pub fn dispatch_cap_invoke_batch<
             }
             Err(err) => {
                 replies_out[i] = FastIpcReplyV2 {
-                    magic: os_abi::constants::RING0_FAST_REPLY_MAGIC,
-                    abi_version: os_abi::constants::RING0_ABI_VERSION,
+                    magic: os_abi::constants::ABI_FAST_REPLY_MAGIC,
+                    abi_version: os_abi::constants::ABI_VERSION,
                     status: err as u16,
                     request_id: calls[i].request_id,
                     policy_epoch: state.policy().epoch(),

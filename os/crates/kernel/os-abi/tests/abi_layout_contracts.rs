@@ -14,8 +14,8 @@ fn sample_policy() -> Option<StaticPolicyDescV2> {
     p.allowed_mutation_prefixes[0] = StaticUriPrefixV2::from_canonical(&ctl).ok()?;
     p.ceiling_count = 1;
     p.ceilings[0] = PrincipalCeilingV2 {
-        kind: RING0_PRINCIPAL_AI_AGENT,
-        max_tier: RING0_TIER_T2_ELEVATED,
+        kind: SVC_PRINCIPAL_AI_AGENT,
+        max_tier: SVC_TIER_T2_ELEVATED,
         require_elicitation_for_t2: 1,
         allow_subprocesses: 0,
         max_targets: 4,
@@ -85,7 +85,7 @@ fn v2_descriptor_sizes_and_alignments_are_locked() {
     assert_eq!(core::mem::size_of::<StaticNamespaceBindingV2>(), 202);
     assert_eq!(
         core::mem::size_of::<StaticPolicyDescV2>(),
-        RING0_POLICY_DESC_BYTES
+        SVC_POLICY_DESC_BYTES
     );
 }
 
@@ -107,11 +107,11 @@ fn static_policy_roundtrip_and_validation() {
 #[test]
 fn mcp_bus_header_crc_tamper_is_rejected() {
     let hdr = BusFrameHeaderV2 {
-        magic: RING0_BUS_FRAME_MAGIC,
-        abi_version: RING0_ABI_VERSION,
-        opcode: RING0_BUS_OP_PING,
+        magic: ABI_BUS_FRAME_MAGIC,
+        abi_version: ABI_VERSION,
+        opcode: BUS_OP_PING,
         flags: 0,
-        schema_id: RING0_SCHEMA_ID_NONE,
+        schema_id: ABI_SCHEMA_ID_NONE,
         domain_id: 1,
         reserved0: 0,
         session_badge: 7,
@@ -136,14 +136,14 @@ fn mcp_bus_header_crc_tamper_is_rejected() {
 #[test]
 fn capability_and_dma_roundtrip() {
     let cap = CapSlotDescV2 {
-        magic: RING0_CAP_SLOT_MAGIC,
-        abi_version: RING0_ABI_VERSION,
-        cap_kind: RING0_OBJ_FRAME,
+        magic: ABI_CAP_SLOT_MAGIC,
+        abi_version: ABI_VERSION,
+        cap_kind: KERN_OBJ_FRAME,
         cap_id: 1,
         generation: 1,
         owner_domain_id: 1,
-        rights_mask: RING0_CAP_RIGHT_READ | RING0_CAP_RIGHT_MAP,
-        flags: RING0_CAP_FLAG_LIVE,
+        rights_mask: KERN_CAP_RIGHT_READ | KERN_CAP_RIGHT_MAP,
+        flags: KERN_CAP_FLAG_LIVE,
         reserved0: 0,
         parent_cap_id: 0,
         parent_generation: 0,
@@ -162,8 +162,8 @@ fn capability_and_dma_roundtrip() {
     assert!(decoded.is_live());
 
     let dma = DmaSgEntryV2 {
-        magic: RING0_DMA_SG_MAGIC,
-        abi_version: RING0_ABI_VERSION,
+        magic: ABI_DMA_SG_MAGIC,
+        abi_version: ABI_VERSION,
         flags: 0,
         iommu_domain_cap_id: 1,
         iommu_domain_cap_generation: 1,
@@ -173,7 +173,7 @@ fn capability_and_dma_roundtrip() {
         byte_len: 4096,
         pcie_bdf: 0x0100,
         reserved0: 0,
-        perms: RING0_PAGE_PERM_READ,
+        perms: KERN_PAGE_PERM_READ,
         direction: 0,
         reserved1: [0; 2],
         reserved2: 0,
@@ -188,12 +188,12 @@ fn capability_and_dma_roundtrip() {
 #[test]
 fn budget_context_and_native_request_roundtrip() {
     let mut b = BudgetContextDescV2 {
-        magic: RING0_BUDGET_CTX_MAGIC,
-        abi_version: RING0_ABI_VERSION,
+        magic: ABI_BUDGET_CTX_MAGIC,
+        abi_version: ABI_VERSION,
         flags: 0,
         id: 1,
         generation: 1,
-        owner_domain_id: u32::from(RING0_DOMAIN_STORAGE),
+        owner_domain_id: u32::from(DOMAIN_STORAGE),
         parent_id: 0,
         parent_generation: 0,
         reserved0: 0,
@@ -218,8 +218,8 @@ fn budget_context_and_native_request_roundtrip() {
     assert_eq!(b.validate(), Ok(()));
 
     let mut nvme_bad = NvmeFdpZoneDescV2 {
-        magic: RING0_NVME_FDP_MAGIC,
-        abi_version: RING0_ABI_VERSION,
+        magic: ABI_NVME_FDP_MAGIC,
+        abi_version: ABI_VERSION,
         flags: 0,
         nsid: 1,
         zone_id: 1,
@@ -243,7 +243,7 @@ fn boot_and_shm_header_validate() {
     let mmap0 = MemoryMapEntryV2 {
         base_phys: 0x1000,
         len_bytes: 0x10000,
-        mem_type: RING0_MEM_TYPE_USABLE,
+        mem_type: KERN_MEM_TYPE_USABLE,
         flags: 0,
         reserved0: 0,
         entry_crc32c: 0,
@@ -285,8 +285,8 @@ fn boot_and_shm_header_validate() {
         seq: 1,
         payload_len: 64,
         payload_crc32c: crc32c_abi(b"payload"),
-        flags: RING0_SHM_SLOT_FLAG_BUS,
-        frame_kind: RING0_FRAME_KIND_BUS_V2,
+        flags: ABI_SHM_SLOT_FLAG_BUS,
+        frame_kind: ABI_FRAME_KIND_BUS_V2,
         reserved0: 0,
         reserved1: 0,
     };

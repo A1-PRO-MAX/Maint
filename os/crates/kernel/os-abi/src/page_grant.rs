@@ -2,9 +2,9 @@
 
 use crate::codec::{crc32c_abi, read_u16_le, read_u32_le, read_u64_le, write_bytes};
 use crate::constants::{
-    RING0_ABI_VERSION, RING0_PAGE_GRANT_MAGIC, RING0_PAGE_PERM_ALL, RING0_PAGE_PERM_EXEC,
-    RING0_PAGE_PERM_WRITE, RING0_PAGE_SHIFT_1G, RING0_PAGE_SHIFT_2M, RING0_PAGE_SHIFT_4K,
-    RING0_PAGE_SHIFT_64K, RING0_UNTYPED_MAGIC,
+    ABI_PAGE_GRANT_MAGIC, ABI_PAGE_SHIFT_1G, ABI_PAGE_SHIFT_2M, ABI_PAGE_SHIFT_4K,
+    ABI_PAGE_SHIFT_64K, ABI_UNTYPED_MAGIC, ABI_VERSION, KERN_PAGE_PERM_ALL, KERN_PAGE_PERM_EXEC,
+    KERN_PAGE_PERM_WRITE,
 };
 use crate::error::KernelErrorCode;
 /// 64 B untyped memory descriptor (physical base never exposed to Ring 1).
@@ -77,10 +77,10 @@ impl UntypedDescV2 {
     }
 
     pub fn validate(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_UNTYPED_MAGIC {
+        if self.magic != ABI_UNTYPED_MAGIC {
             return Err(KernelErrorCode::InvalidMagic);
         }
-        if self.abi_version != RING0_ABI_VERSION {
+        if self.abi_version != ABI_VERSION {
             return Err(KernelErrorCode::UnsupportedVersion);
         }
         if self.cap_id == 0 || self.generation == 0 || self.region_id == 0 {
@@ -92,7 +92,7 @@ impl UntypedDescV2 {
         if self.flags != 0 {
             return Err(KernelErrorCode::UnknownFlag);
         }
-        if self.size_shift < RING0_PAGE_SHIFT_4K || self.size_shift > 36 {
+        if self.size_shift < ABI_PAGE_SHIFT_4K || self.size_shift > 36 {
             return Err(KernelErrorCode::InvalidField);
         }
         let expected = 1u64.checked_shl(u32::from(self.size_shift));
@@ -197,10 +197,10 @@ impl PageGrantDescV2 {
     }
 
     pub fn validate(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_PAGE_GRANT_MAGIC {
+        if self.magic != ABI_PAGE_GRANT_MAGIC {
             return Err(KernelErrorCode::InvalidMagic);
         }
-        if self.abi_version != RING0_ABI_VERSION {
+        if self.abi_version != ABI_VERSION {
             return Err(KernelErrorCode::UnsupportedVersion);
         }
         if self.grant_id == 0
@@ -220,14 +220,14 @@ impl PageGrantDescV2 {
         }
         if !matches!(
             self.page_shift,
-            RING0_PAGE_SHIFT_4K | RING0_PAGE_SHIFT_64K | RING0_PAGE_SHIFT_2M | RING0_PAGE_SHIFT_1G
+            ABI_PAGE_SHIFT_4K | ABI_PAGE_SHIFT_64K | ABI_PAGE_SHIFT_2M | ABI_PAGE_SHIFT_1G
         ) {
             return Err(KernelErrorCode::InvalidField);
         }
-        if self.perms == 0 || (self.perms & !RING0_PAGE_PERM_ALL) != 0 {
+        if self.perms == 0 || (self.perms & !KERN_PAGE_PERM_ALL) != 0 {
             return Err(KernelErrorCode::InvalidRights);
         }
-        if (self.perms & RING0_PAGE_PERM_WRITE) != 0 && (self.perms & RING0_PAGE_PERM_EXEC) != 0 {
+        if (self.perms & KERN_PAGE_PERM_WRITE) != 0 && (self.perms & KERN_PAGE_PERM_EXEC) != 0 {
             return Err(KernelErrorCode::PermissionDenied);
         }
         let bytes = self.to_le_bytes();

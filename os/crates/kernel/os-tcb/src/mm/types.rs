@@ -1,10 +1,9 @@
 //! Arch-neutral two-phase virtual/physical memory commit types (`#![no_std]`, `#![forbid(unsafe_code)]`).
 
 use os_abi::arch_port::PagePerms;
-use os_abi::codec::ranges_overlap_u64;
-use os_abi::constants::RING0_PAGE_BYTES;
+use os_abi::constants::ABI_PAGE_BYTES;
 
-pub(super) const PAGE_BYTES: u64 = RING0_PAGE_BYTES as u64;
+pub(super) const PAGE_BYTES: u64 = ABI_PAGE_BYTES as u64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct VmaEntry {
@@ -58,22 +57,6 @@ impl SharedRegionEntry {
             refcount: 0,
         }
     }
-}
-
-#[inline]
-pub(super) const fn va_ranges_overlap(
-    a_base: u64,
-    a_pages: u64,
-    b_base: u64,
-    b_pages: u64,
-) -> bool {
-    let Some(a_len) = a_pages.checked_mul(PAGE_BYTES) else {
-        return true;
-    };
-    let Some(b_len) = b_pages.checked_mul(PAGE_BYTES) else {
-        return true;
-    };
-    ranges_overlap_u64(a_base, a_len, b_base, b_len)
 }
 
 /// Memory accounting class separating Private, CoW, Pinned, Shared, and Reclaimable regions.

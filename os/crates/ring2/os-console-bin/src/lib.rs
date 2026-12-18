@@ -1,317 +1,294 @@
-//! Zero-unsafe Ring 2 CPL3 fullscreen Catppuccin Mocha console runtime library (`os-console-bin`).
+//! Zero-unsafe Ring 2 CPL3 unprivileged fullscreen interactive console runtime (`os-console-bin`).
+//!
+//! Strictly isolated in hardware address space `CR3 #2 / ASID=2` (`ProcessRealm::UserSession`):
+//! - ZERO dependency on Ring 1 execution crates (`os-svc-bus`, `os-svc-compositor`, `os-svc-governance`).
+//! - ZERO approval overlays, ZERO supervisor authority, ZERO `SystemPowerHalt` privilege.
+//! - Consumes Ring 1-projected `CatalogProjectionView<32>` and default `StreamChunkHeaderV2`
+//!   streams, renders strictly via `os_console::rasterize_l0_grid_diff` (`ClientPaletteV2`),
+//!   and updates zero-syscall atomic `StreamRenderHeartbeatV2`.
 
 #![no_std]
 #![forbid(unsafe_code)]
 #![doc(hidden)]
 
-use os_abi::compositor_abi::{
-    CONSOLE_PORTAL_FLAG_HAS_GOP, CONSOLE_PORTAL_FLAG_SELFCHECK, CompositorLayerKind,
-    SURFACE_LAYER_FLAG_DIRECT_BLIT_ELIGIBLE, SURFACE_LAYER_FLAG_TRUSTED_OVERLAY,
-    SurfaceLayerDescV2,
-};
+use os_abi::color_abi::{ConsoleThemePreset, PAL_BG};
+use os_abi::compositor_abi::{CONSOLE_PORTAL_FLAG_HAS_GOP, CONSOLE_PORTAL_FLAG_SELFCHECK};
 use os_abi::console_shm::{
-    ConsoleLiveTelemetryV2, RING0_USER_EXIT_PORTAL_ERR, RING0_USER_EXIT_POWER_HALT,
-    RING0_USER_EXIT_SELFCHECK_OK,
+    ConsoleIpcRequestV2, KERN_USER_EXIT_PORTAL_ERR, KERN_USER_EXIT_SELFCHECK_OK,
 };
 use os_abi::constants::{
-    RING0_APPROVAL_DECISION_APPROVE, RING0_CAP_RIGHT_ALL, RING0_DOMAIN_CONSOLE, RING0_DOMAIN_GOV,
-    RING0_OP_CONSOLE_POWER_HALT, RING0_TIER_MAX, RING0_USER_CONSOLE_SHM_VA,
+    KERN_USER_CONSOLE_SHM_VA, OP_CONSOLE_CLEAR, OP_CONSOLE_HELP, OP_CONSOLE_THEME,
+    OP_IDL_SCHEMA_LIST, OP_USER_JOB_CANCEL, OP_USER_JOBS_LIST,
 };
 use os_abi::display_abi::DirtyRectV2;
-use os_abi::native_bus::ApprovalAuthority;
-use os_abi::theme_abi::{ConsoleThemePreset, PAL_BG};
-use os_console::{ConsoleLoopEvent, FullscreenModernConsole};
-use os_svc_bus::SystemLiveSnapshot;
-use os_svc_compositor::{CompositorEngine, TextSurfaceRasterizer, encode_pixel_v2};
+use os_abi::display_geom::encode_pixel_v2;
+use os_abi::pipeline_abi::UserSessionScopeV2;
+use os_console::{ConsoleLoopEvent, InteractiveConsole, rasterize_l0_grid_diff};
 use os_user_rt::{
-    ConsoleShmPortalView, sys_clock_read, sys_exit_console, sys_idl_query_live,
-    sys_input_focus_bump, sys_surface_commit_rect, sys_wait_notify,
+    ConsoleShmPortalView, sys_clock_read, sys_exit_console, sys_idl_channel_call,
+    sys_input_focus_bump, sys_power_halt_request, sys_service_bind_channel,
+    sys_surface_commit_rect, sys_wait_notify,
 };
 
-#[must_use]
-pub fn telemetry_to_snapshot(
-    t: ConsoleLiveTelemetryV2,
-    comp: &CompositorEngine<8>,
-) -> SystemLiveSnapshot {
-    let cs = comp.snapshot_stats();
-    SystemLiveSnapshot {
-        ticks_executed: t.ticks_executed,
-        active_procs: t.active_procs,
-        runnable_rt: t.runnable_rt,
-        runnable_fair: t.runnable_fair,
-        active_timers: t.active_timers,
-        direct_ipc_switches: t.direct_ipc_switches,
-        async_pending: t.async_pending,
-        async_completed: t.async_completed,
-        devices_discovered: t.devices_discovered,
-        devices_online: t.devices_online,
-        fw_nodes_verified: t.fw_nodes_verified,
-        mem_committed_pages: t.mem_committed_pages,
-        mem_total_pages: t.mem_total_pages,
-        fb_width: t.fb_width,
-        fb_height: t.fb_height,
-        compositor_frames: cs.frames_committed,
-        compositor_direct_blits: cs.direct_blit_hits,
-        compositor_occlusions: cs.approval_occlusions,
-        policy_epoch: t.policy_epoch,
-        disks_online: t.disks_online,
-        pool_used_blocks: t.pool_used_blocks,
-        pool_total_blocks: t.pool_total_blocks,
-        theme_preset_id: t.theme_preset_id,
-    }
+fn is_local_ring2_op(op_id: u32) -> bool {
+    matches!(
+        op_id,
+        OP_CONSOLE_CLEAR
+            | OP_CONSOLE_HELP
+            | OP_CONSOLE_THEME
+            | OP_IDL_SCHEMA_LIST
+            | OP_USER_JOBS_LIST
+            | OP_USER_JOB_CANCEL
+    )
 }
 
-fn fill_backdrop_and_flush(
+fn fill_l0_backdrop_and_flush(
     portal: &mut ConsoleShmPortalView,
-    console: &mut FullscreenModernConsole,
-    comp: &mut CompositorEngine<8>,
+    console: &mut InteractiveConsole,
     frame_seq: &mut u64,
 ) {
     let hdr = *portal.header();
     if (hdr.boot_mode_flags & CONSOLE_PORTAL_FLAG_HAS_GOP) == 0 {
+        let now_tick = sys_clock_read();
+        *frame_seq = frame_seq.saturating_add(1);
+        console.grid.clear_dirty();
+        portal.with_regions(|r| {
+            console
+                .stream_consumer
+                .record_frame_commit(r.heartbeat, now_tick, *frame_seq);
+            r.heartbeat.pulse_loop(now_tick, 0);
+        });
         return;
     }
     let fb_w = hdr.fb_width as u16;
     let fb_h = hdr.fb_height as u16;
     let bg_px = encode_pixel_v2(console.theme.color(PAL_BG), hdr.pixel_format);
-    portal.with_surface_and_telemetry(|pixels, _| {
-        pixels.fill(bg_px);
+    portal.with_regions(|r| {
+        r.surface.fill(bg_px);
     });
-    let full = DirtyRectV2 {
-        x: 0,
-        y: 0,
-        width: fb_w,
-        height: fb_h,
-    };
-    let mut blits = [DirtyRectV2::default(); 8];
-    let n = comp.plan_frame_blits(
-        fb_w,
-        fb_h,
-        &[full],
-        u64::from(fb_w) * u64::from(fb_h),
-        &mut blits,
-    );
-    for r in blits.iter().take(n) {
-        *frame_seq = frame_seq.saturating_add(1);
-        let _ = sys_surface_commit_rect(*r, *frame_seq);
-    }
-    console.grid.mark_all_dirty();
-    flush_dirty_grid(portal, console, comp, frame_seq);
-}
-
-fn flush_dirty_grid(
-    portal: &mut ConsoleShmPortalView,
-    console: &mut FullscreenModernConsole,
-    comp: &mut CompositorEngine<8>,
-    frame_seq: &mut u64,
-) {
-    let hdr = *portal.header();
-    if (hdr.boot_mode_flags & CONSOLE_PORTAL_FLAG_HAS_GOP) == 0 || console.grid.dirty_rows() == 0 {
-        return;
-    }
-    let fb_w = hdr.fb_width as u16;
-    let fb_h = hdr.fb_height as u16;
-    let stride = hdr.fb_stride_pixels as usize;
-    let mut raw_rects = [DirtyRectV2::default(); 48];
-    let (raw_n, px_touched) = portal.with_surface_and_telemetry(|pixels, _| {
-        let params =
-            console
-                .grid
-                .raster_params(fb_w, fb_h, stride, hdr.pixel_format, console.theme);
-        TextSurfaceRasterizer::rasterize_grid_diff(&params, pixels, &mut raw_rects)
-    });
-    console.grid.clear_dirty();
-    if raw_n == 0 {
-        return;
-    }
-    let mut out_blits = [DirtyRectV2::default(); 48];
-    let n = comp.plan_frame_blits(fb_w, fb_h, &raw_rects[..raw_n], px_touched, &mut out_blits);
-    for r in out_blits.iter().take(n) {
-        *frame_seq = frame_seq.saturating_add(1);
-        let _ = sys_surface_commit_rect(*r, *frame_seq);
-    }
-}
-
-fn handle_loop_event(
-    ev: ConsoleLoopEvent,
-    portal: &mut ConsoleShmPortalView,
-    console: &mut FullscreenModernConsole,
-    comp: &mut CompositorEngine<8>,
-    frame_seq: &mut u64,
-) -> bool {
-    match ev {
-        ConsoleLoopEvent::ApprovalRequired {
-            approval_id,
-            focus_generation,
-        } => {
-            let _ = sys_input_focus_bump(focus_generation);
-            let hdr = *portal.header();
-            let card = DirtyRectV2 {
-                x: ((hdr.fb_width as u16).saturating_sub(520)) / 2,
-                y: ((hdr.fb_height as u16).saturating_sub(112)) / 2,
-                width: 520.min(hdr.fb_width as u16),
-                height: 112.min(hdr.fb_height as u16),
-            };
-            let l2 = SurfaceLayerDescV2 {
-                magic: 0,
-                abi_version: 0,
-                z_layer: CompositorLayerKind::Layer2TrustedApproval as u8,
-                visible: 1,
-                surface_id: 2,
-                owner_domain_id: u32::from(RING0_DOMAIN_GOV),
-                clip_rect: card,
-                shm_va_or_phys: hdr.portal_user_va,
-                width: hdr.fb_width,
-                height: hdr.fb_height,
-                stride_pixels: hdr.fb_stride_pixels,
-                pixel_format: hdr.pixel_format,
-                flags: SURFACE_LAYER_FLAG_TRUSTED_OVERLAY,
-                generation: approval_id,
-                reserved0: 0,
-                crc32c: 0,
-            }
-            .seal();
-            let _ = comp.scene_mut().upsert_layer(l2);
-            if (hdr.boot_mode_flags & CONSOLE_PORTAL_FLAG_HAS_GOP) != 0 {
-                portal.with_surface_and_telemetry(|pixels, _| {
-                    let _ = TextSurfaceRasterizer::rasterize_approval_card(
-                        pixels,
-                        hdr.fb_stride_pixels as usize,
-                        card,
-                        hdr.pixel_format,
-                        console.theme,
-                        "Destructive T2 op requires explicit [A] Approve or [D] Deny",
-                    );
-                });
-                *frame_seq = frame_seq.saturating_add(1);
-                let _ = sys_surface_commit_rect(card, *frame_seq);
-            }
-            false
-        }
-        ConsoleLoopEvent::ApprovalSealed(resp) => {
-            let _ = sys_input_focus_bump(console.focus_generation());
-            let _ = comp
-                .scene_mut()
-                .remove_layer(2, u32::from(RING0_DOMAIN_GOV));
-            fill_backdrop_and_flush(portal, console, comp, frame_seq);
-            resp.decision == RING0_APPROVAL_DECISION_APPROVE
-        }
-        ConsoleLoopEvent::IdlDispatched(inv) => {
-            if inv.header.operation_id == RING0_OP_CONSOLE_POWER_HALT {
-                return true;
-            }
-            let _ = sys_idl_query_live(
-                inv.header.domain_id,
-                inv.header.operation_id,
-                inv.payload_len as u32,
-            );
-            let telem = portal.with_surface_and_telemetry(|_, t| t);
-            if let Some(t) = telem {
-                let snap = telemetry_to_snapshot(t, comp);
-                let _ = console.render_live_query(inv.header.operation_id, &snap);
-            }
-            false
-        }
-        _ => false,
-    }
-}
-
-/// Safe entry point executed by `_start(portal_va)` inside hardware CPL3 (`\EFI\OS\CONSOLE.ELF`).
-pub fn run_user_console(portal_va: u64) -> ! {
-    let va = if portal_va != 0 {
-        portal_va
-    } else {
-        RING0_USER_CONSOLE_SHM_VA
-    };
-    let Ok(mut portal) = ConsoleShmPortalView::from_user_va(va) else {
-        sys_exit_console(RING0_USER_EXIT_PORTAL_ERR);
-    };
-    let hdr = *portal.header();
-    let preset = ConsoleThemePreset::from_u16(hdr.theme_preset_id)
-        .unwrap_or(ConsoleThemePreset::CatppuccinMocha);
-    let fb_w = hdr.fb_width.max(320) as u16;
-    let fb_h = hdr.fb_height.max(200) as u16;
-    let mut console = FullscreenModernConsole::<124, 46, 5704>::new_const();
-    if console
-        .init_in_place(fb_w, fb_h, preset, RING0_TIER_MAX, RING0_CAP_RIGHT_ALL, 1)
-        .is_err()
-    {
-        sys_exit_console(RING0_USER_EXIT_PORTAL_ERR);
-    }
-    let mut comp: CompositorEngine<8> = CompositorEngine::new();
-    let l0 = SurfaceLayerDescV2 {
-        magic: 0,
-        abi_version: 0,
-        z_layer: CompositorLayerKind::Layer0ClientFullscreen as u8,
-        visible: 1,
-        surface_id: 1,
-        owner_domain_id: u32::from(RING0_DOMAIN_CONSOLE),
-        clip_rect: DirtyRectV2 {
+    *frame_seq = frame_seq.saturating_add(1);
+    let _ = sys_surface_commit_rect(
+        DirtyRectV2 {
             x: 0,
             y: 0,
             width: fb_w,
             height: fb_h,
         },
-        shm_va_or_phys: hdr.portal_user_va,
-        width: u32::from(fb_w),
-        height: u32::from(fb_h),
-        stride_pixels: hdr.fb_stride_pixels.max(u32::from(fb_w)),
-        pixel_format: hdr.pixel_format,
-        flags: SURFACE_LAYER_FLAG_DIRECT_BLIT_ELIGIBLE,
-        generation: 1,
-        reserved0: 0,
-        crc32c: 0,
+        *frame_seq,
+    );
+    console.grid.mark_all_dirty();
+    flush_l0_dirty_grid(portal, console, frame_seq);
+}
+
+fn flush_l0_dirty_grid(
+    portal: &mut ConsoleShmPortalView,
+    console: &mut InteractiveConsole,
+    frame_seq: &mut u64,
+) {
+    let hdr = *portal.header();
+    let now_tick = sys_clock_read();
+    if (hdr.boot_mode_flags & CONSOLE_PORTAL_FLAG_HAS_GOP) == 0 {
+        if console.grid.dirty_rows() > 0 {
+            console.grid.clear_dirty();
+            *frame_seq = frame_seq.saturating_add(1);
+            portal.with_regions(|r| {
+                console
+                    .stream_consumer
+                    .record_frame_commit(r.heartbeat, now_tick, *frame_seq);
+                r.heartbeat.pulse_loop(now_tick, 0);
+            });
+        } else {
+            portal.with_regions(|r| {
+                r.heartbeat.pulse_loop(now_tick, 0);
+            });
+        }
+        return;
+    }
+    if console.grid.dirty_rows() == 0 {
+        portal.with_regions(|r| {
+            r.heartbeat.pulse_loop(now_tick, 0);
+        });
+        return;
+    }
+    let fb_w = hdr.fb_width as u16;
+    let fb_h = hdr.fb_height as u16;
+    let stride = hdr.fb_stride_pixels as usize;
+    let mut blits = [DirtyRectV2::default(); 48];
+    let (n, _px) = portal.with_regions(|r| {
+        let params =
+            console
+                .grid
+                .raster_params(fb_w, fb_h, stride, hdr.pixel_format, console.theme);
+        rasterize_l0_grid_diff(&params, r.surface, &mut blits)
+    });
+    console.grid.clear_dirty();
+    for rect in blits.iter().take(n) {
+        *frame_seq = frame_seq.saturating_add(1);
+        let _ = sys_surface_commit_rect(*rect, *frame_seq);
+    }
+    portal.with_regions(|r| {
+        console
+            .stream_consumer
+            .record_frame_commit(r.heartbeat, now_tick, *frame_seq);
+        r.heartbeat.pulse_loop(now_tick, 0);
+    });
+}
+
+fn dispatch_to_ring1_and_stream(
+    inv: os_console::console::ParsedIdlInvocation,
+    portal: &mut ConsoleShmPortalView,
+    console: &mut InteractiveConsole,
+    frame_seq: &mut u64,
+) {
+    if is_local_ring2_op(inv.header.operation_id) {
+        return;
+    }
+    let pipe_stages = console.take_active_pipe_stages().unwrap_or_default();
+    let wire_len = inv.payload_len.min(256);
+    let mut wire_args = [0u8; 256];
+    wire_args[..wire_len].copy_from_slice(console.wire_payload(wire_len));
+
+    portal.with_regions(|r| {
+        *r.ipc_req = ConsoleIpcRequestV2 {
+            req_seq: inv.req_seq,
+            domain_id: inv.header.domain_id,
+            wire_len: wire_len as u16,
+            operation_id: inv.header.operation_id,
+            schema_fingerprint: inv.header.schema_fingerprint,
+            pipe_stages,
+            wire_args,
+        };
+    });
+
+    // Synchronous Dual-CPL3 IPC handoff: Ring 0 switches CR3 #2 -> CR3 #1 (SYSD.ELF) and returns here!
+    let _ = sys_idl_channel_call(
+        inv.header.domain_id,
+        inv.header.operation_id,
+        inv.req_seq,
+        wire_len as u32,
+    );
+
+    let reply = portal.with_regions(|r| *r.ipc_reply);
+    let mut force_full_redraw = reply.approval_applied != 0;
+    console.stream_consumer.reset_tick_budget();
+    let chunk_n = usize::from(reply.chunk_count).min(reply.chunks.len());
+    for chunk in reply.chunks.iter().take(chunk_n) {
+        let mut out = portal.with_regions(|r| {
+            console.apply_stream_chunk(&chunk.header, &chunk.payload, 0, Some(r.heartbeat))
+        });
+        if matches!(
+            out,
+            Ok(os_console::StreamConsumeOutcome::WatchdogRerenderRequested(
+                _
+            ))
+        ) {
+            force_full_redraw = true;
+            out = portal.with_regions(|r| {
+                console.apply_stream_chunk(&chunk.header, &chunk.payload, 0, Some(r.heartbeat))
+            });
+        }
+        if matches!(
+            out,
+            Ok(os_console::StreamConsumeOutcome::Accepted {
+                rerender_triggered: true,
+                ..
+            })
+        ) {
+            force_full_redraw = true;
+        }
+    }
+    console.finish_stream_and_prompt(i32::from(reply.status));
+    if force_full_redraw {
+        fill_l0_backdrop_and_flush(portal, console, frame_seq);
+    }
+}
+
+/// Safe entry point executed by `_start(portal_va)` inside Ring 2 CPL3 (`CR3 #2 / ASID=2`).
+pub fn run_user_console(portal_va: u64) -> ! {
+    let va = if portal_va != 0 {
+        portal_va
+    } else {
+        KERN_USER_CONSOLE_SHM_VA
+    };
+    let Ok(mut portal) = ConsoleShmPortalView::from_user_va(va) else {
+        sys_exit_console(KERN_USER_EXIT_PORTAL_ERR);
+    };
+    let hdr = *portal.header();
+    let preset =
+        ConsoleThemePreset::from_u16(hdr.theme_preset_id).unwrap_or(ConsoleThemePreset::SlateDark);
+    let fb_w = hdr.fb_width.max(320) as u16;
+    let fb_h = hdr.fb_height.max(200) as u16;
+
+    // Session scope & catalog projection are strictly provisioned by Ring 1 `SYSD.ELF`.
+    let scope = UserSessionScopeV2 {
+        principal_kind: hdr.principal_kind.max(1),
+        max_tier: hdr.session_max_tier,
+        session_id: hdr.session_id.max(1),
+        max_rights_mask: hdr.session_rights_mask,
+        session_badge: u64::from(hdr.session_id.max(1)),
+        ns_epoch: 1,
+        max_mem_pages: 1024,
+        max_concurrent_jobs: 8,
+        focus_window_id: 1,
+        ..UserSessionScopeV2::empty()
     }
     .seal();
-    let _ = comp.scene_mut().upsert_layer(l0);
+    let catalog = portal.with_regions(|r| r.catalog.clone());
 
-    let mut frame_seq = 0u64;
-    fill_backdrop_and_flush(&mut portal, &mut console, &mut comp, &mut frame_seq);
-
-    if (hdr.boot_mode_flags & CONSOLE_PORTAL_FLAG_SELFCHECK) != 0 {
-        for &b in b"sys.status\n" {
-            let tick = sys_clock_read();
-            let ev = console.feed_serial_byte(b, tick, ApprovalAuthority::HumanSupervisor);
-            let _ = handle_loop_event(ev, &mut portal, &mut console, &mut comp, &mut frame_seq);
-        }
-        flush_dirty_grid(&mut portal, &mut console, &mut comp, &mut frame_seq);
-        sys_exit_console(RING0_USER_EXIT_SELFCHECK_OK);
+    let mut console = InteractiveConsole::<124, 46, 5704>::new_const();
+    if console
+        .init_in_place(fb_w, fb_h, preset, scope, catalog)
+        .is_err()
+    {
+        sys_exit_console(KERN_USER_EXIT_PORTAL_ERR);
     }
 
-    let mut pending_halt_approval = false;
+    let mut frame_seq = 0u64;
+    fill_l0_backdrop_and_flush(&mut portal, &mut console, &mut frame_seq);
+
+    if (hdr.boot_mode_flags & CONSOLE_PORTAL_FLAG_SELFCHECK) != 0 {
+        // 1. Live adversarial escalation tests from hardware CPL3 Ring 2 (`CR3 #2`):
+        //    Ring 0 `SyscallRealmPolicy` MUST reject all 3 with `u64::MAX` (`PermissionDenied`).
+        let focus_rc = sys_input_focus_bump(99);
+        let bind_rc = sys_service_bind_channel(2, 1, 0, 0);
+        let halt_rc = sys_power_halt_request(1);
+        if focus_rc != u64::MAX || bind_rc != u64::MAX || halt_rc != u64::MAX {
+            sys_exit_console(KERN_USER_EXIT_PORTAL_ERR);
+        }
+
+        // 2. Real Dual-CPL3 IPC roundtrip (`CR3 #2 -> CR3 #1 SYSD.ELF -> CR3 #2`) + watchdog rerender.
+        for &b in b"sys.status\n" {
+            let tick = sys_clock_read();
+            let ev = console.feed_serial_byte(b, tick);
+            if let ConsoleLoopEvent::IdlDispatched(inv) = ev {
+                dispatch_to_ring1_and_stream(inv, &mut portal, &mut console, &mut frame_seq);
+            }
+        }
+        flush_l0_dirty_grid(&mut portal, &mut console, &mut frame_seq);
+        sys_exit_console(KERN_USER_EXIT_SELFCHECK_OK);
+    }
+
     loop {
+        // Check zero-syscall Ring 1 governance watchdog rerender epoch bump.
+        let wd_bump =
+            portal.with_regions(|r| console.stream_consumer.check_watchdog_epoch(r.heartbeat));
+        if wd_bump.is_some() {
+            fill_l0_backdrop_and_flush(&mut portal, &mut console, &mut frame_seq);
+        }
+
         let mut drained = false;
         while let Some(key) = portal.poll_key_event() {
             drained = true;
             let tick = sys_clock_read();
-            let ev = console.feed_key_event(key, tick, ApprovalAuthority::HumanSupervisor);
-            if matches!(ev, ConsoleLoopEvent::ApprovalRequired { .. })
-                && console
-                    .overlay
-                    .active_prompt()
-                    .is_some_and(|p| p.operation_id == RING0_OP_CONSOLE_POWER_HALT)
-            {
-                pending_halt_approval = true;
+            let ev = console.feed_key_event(key, tick);
+            if let ConsoleLoopEvent::IdlDispatched(inv) = ev {
+                dispatch_to_ring1_and_stream(inv, &mut portal, &mut console, &mut frame_seq);
             }
-            let should_halt =
-                handle_loop_event(ev, &mut portal, &mut console, &mut comp, &mut frame_seq);
-            flush_dirty_grid(&mut portal, &mut console, &mut comp, &mut frame_seq);
-            if should_halt
-                || (pending_halt_approval
-                    && matches!(
-                        ev,
-                        ConsoleLoopEvent::ApprovalSealed(r)
-                            if r.decision == RING0_APPROVAL_DECISION_APPROVE
-                    ))
-            {
-                sys_exit_console(RING0_USER_EXIT_POWER_HALT);
-            }
-            if matches!(ev, ConsoleLoopEvent::ApprovalSealed(_)) {
-                pending_halt_approval = false;
-            }
+            flush_l0_dirty_grid(&mut portal, &mut console, &mut frame_seq);
         }
         if !drained {
             let now = sys_clock_read();
+            portal.with_regions(|r| r.heartbeat.pulse_loop(now, 0));
             let _ = sys_wait_notify(now.saturating_add(1));
         }
     }

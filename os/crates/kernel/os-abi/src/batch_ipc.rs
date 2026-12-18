@@ -5,17 +5,17 @@
 use crate::error::KernelErrorCode;
 
 /// Operation mutates state and charges Path 1B folded batch audit.
-pub const RING0_BATCH_SQE_FLAG_MUTATING: u16 = 1 << 0;
+pub const KERN_BATCH_SQE_FLAG_MUTATING: u16 = 1 << 0;
 /// Payload resides inside a pre-registered `FixedBufTable` slot (zero-copy).
-pub const RING0_BATCH_SQE_FLAG_FIXED_BUF: u16 = 1 << 1;
+pub const KERN_BATCH_SQE_FLAG_FIXED_BUF: u16 = 1 << 1;
 /// Operation writes into the registered buffer (requires writable grant).
-pub const RING0_BATCH_SQE_FLAG_WRITE_BUF: u16 = 1 << 2;
+pub const KERN_BATCH_SQE_FLAG_WRITE_BUF: u16 = 1 << 2;
 /// Mask of all valid `BatchSqeV2::op_flags` bits.
-pub const RING0_BATCH_SQE_FLAG_ALL: u16 =
-    RING0_BATCH_SQE_FLAG_MUTATING | RING0_BATCH_SQE_FLAG_FIXED_BUF | RING0_BATCH_SQE_FLAG_WRITE_BUF;
+pub const KERN_BATCH_SQE_FLAG_ALL: u16 =
+    KERN_BATCH_SQE_FLAG_MUTATING | KERN_BATCH_SQE_FLAG_FIXED_BUF | KERN_BATCH_SQE_FLAG_WRITE_BUF;
 
 /// Maximum operations submitted in one single-trap Ring 0 batch call.
-pub const RING0_MAX_BATCH_OPS: usize = 64;
+pub const KERN_MAX_BATCH_OPS: usize = 64;
 
 /// Fixed buffer permission bits.
 pub const FIXED_BUF_FLAG_READ: u16 = 1 << 0;
@@ -50,19 +50,19 @@ impl BatchSqeV2 {
     #[inline(always)]
     #[must_use]
     pub const fn is_mutating(&self) -> bool {
-        (self.op_flags & RING0_BATCH_SQE_FLAG_MUTATING) != 0
+        (self.op_flags & KERN_BATCH_SQE_FLAG_MUTATING) != 0
     }
 
     #[inline(always)]
     #[must_use]
     pub const fn uses_fixed_buf(&self) -> bool {
-        (self.op_flags & RING0_BATCH_SQE_FLAG_FIXED_BUF) != 0
+        (self.op_flags & KERN_BATCH_SQE_FLAG_FIXED_BUF) != 0
     }
 
     #[inline(always)]
     #[must_use]
     pub const fn writes_fixed_buf(&self) -> bool {
-        (self.op_flags & RING0_BATCH_SQE_FLAG_WRITE_BUF) != 0
+        (self.op_flags & KERN_BATCH_SQE_FLAG_WRITE_BUF) != 0
     }
 
     #[inline(always)]
@@ -70,7 +70,7 @@ impl BatchSqeV2 {
         if self.reserved != 0 {
             return Err(KernelErrorCode::ReservedNonZero);
         }
-        if (self.op_flags & !RING0_BATCH_SQE_FLAG_ALL) != 0 {
+        if (self.op_flags & !KERN_BATCH_SQE_FLAG_ALL) != 0 {
             return Err(KernelErrorCode::UnknownFlag);
         }
         if self.operation_id == 0 || self.request_id == 0 {

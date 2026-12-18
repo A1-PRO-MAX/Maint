@@ -123,20 +123,20 @@ fn gov_audit_loop_enforces_declarative_device_policy_and_seals_audit_batch() {
     let req_ok = DeviceAdmissionReqV2 {
         device_uid: 1,
         rule_id: 10,
-        bus_kind: RING0_BUS_KIND_PCIE_ECAM,
-        class_id: RING0_DRIVER_CLASS_BLOCK,
+        bus_kind: BUS_KIND_PCIE_ECAM,
+        class_id: DRV_CLASS_BLOCK,
         driver_image_hash_prefix: 0xAA00_0001,
         requested_dma_bytes: 32 * 1024 * 1024,
         policy_epoch: 1,
-        dev_flags: RING0_DEV_FLAG_ACS_ISOLATED,
+        dev_flags: SVC_DEV_FLAG_ACS_ISOLATED,
         ..DeviceAdmissionReqV2::default()
     }
     .seal();
     let req_no_acs = DeviceAdmissionReqV2 {
         device_uid: 2,
         rule_id: 10,
-        bus_kind: RING0_BUS_KIND_PCIE_ECAM,
-        class_id: RING0_DRIVER_CLASS_BLOCK,
+        bus_kind: BUS_KIND_PCIE_ECAM,
+        class_id: DRV_CLASS_BLOCK,
         driver_image_hash_prefix: 0xAA00_0001,
         requested_dma_bytes: 16 * 1024 * 1024,
         policy_epoch: 1,
@@ -147,25 +147,25 @@ fn gov_audit_loop_enforces_declarative_device_policy_and_seals_audit_batch() {
     let req_over_dma = DeviceAdmissionReqV2 {
         device_uid: 3,
         rule_id: 10,
-        bus_kind: RING0_BUS_KIND_PCIE_ECAM,
-        class_id: RING0_DRIVER_CLASS_BLOCK,
+        bus_kind: BUS_KIND_PCIE_ECAM,
+        class_id: DRV_CLASS_BLOCK,
         driver_image_hash_prefix: 0xAA00_0001,
         requested_dma_bytes: 128 * 1024 * 1024,
         policy_epoch: 1,
-        dev_flags: RING0_DEV_FLAG_ACS_ISOLATED,
+        dev_flags: SVC_DEV_FLAG_ACS_ISOLATED,
         ..DeviceAdmissionReqV2::default()
     }
     .seal();
     let req_pasid_denied = DeviceAdmissionReqV2 {
         device_uid: 4,
         rule_id: 10,
-        bus_kind: RING0_BUS_KIND_PCIE_ECAM,
-        class_id: RING0_DRIVER_CLASS_BLOCK,
+        bus_kind: BUS_KIND_PCIE_ECAM,
+        class_id: DRV_CLASS_BLOCK,
         driver_image_hash_prefix: 0xAA00_0001,
         requested_dma_bytes: 16 * 1024 * 1024,
         policy_epoch: 1,
         requested_pasid: 7,
-        dev_flags: RING0_DEV_FLAG_ACS_ISOLATED,
+        dev_flags: SVC_DEV_FLAG_ACS_ISOLATED,
         ..DeviceAdmissionReqV2::default()
     }
     .seal();
@@ -176,8 +176,8 @@ fn gov_audit_loop_enforces_declarative_device_policy_and_seals_audit_batch() {
     let mut gov_loop = GovAuditLoop::new();
     let audit_entry = MacAuditEntry {
         seq: 1,
-        domain_id: RING0_DOMAIN_DEVMGR,
-        tool_id: RING0_OP_GOV_DEVICE_ADMIT,
+        domain_id: DOMAIN_DEVMGR,
+        tool_id: OP_GOV_DEVICE_ADMIT,
         decision: 1,
         reserved: [0; 7],
         error_code: 0,

@@ -10,5 +10,6 @@ pub use entry_asm::{
     signal_cpl3_selftest_complete, syscall_entry_addr,
 };
 pub use frame::{
-    CPL3_SELFTEST_OP_DONE, TRAP_VECTOR_SYSCALL, TrapFrame, USER_RFLAGS_FORBIDDEN_MASK,
+    CPL3_SELFTEST_OP_DONE, TRAP_VECTOR_SYSCALL, TRAP_VECTOR_SYSCALL_SWITCH, TrapFrame,
+    USER_RFLAGS_FORBIDDEN_MASK,
 };

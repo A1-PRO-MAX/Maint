@@ -1,0 +1,216 @@
+//! Bare-metal COM1 & PS/2 Set 1 scancode-to-`KeyEventV2` decoder (`#![cfg(target_os = "none")]`).
+
+#![cfg(target_os = "none")]
+
+use core::sync::atomic::{AtomicU32, Ordering};
+
+use os_abi::console_shm::{
+    SHM_INPUT_RING_CONS_TAIL_OFF, SHM_INPUT_RING_PROD_HEAD_OFF, SHM_INPUT_RING_SLOTS_OFF,
+};
+use os_abi::constants::{
+    KEY_BACKSPACE, KEY_DOWN, KEY_ENTER, KEY_ESC, KEY_F2, KEY_MOD_CTRL, KEY_MOD_SHIFT, KEY_RIGHT,
+    KEY_TAB, KEY_UP,
+};
+use os_abi::input_abi::{KeyActionV2, KeyCodeV2, KeyEventV2, KeyModifiersV2, ps2_set1_to_ascii};
+use os_arch_x86_64::Uart16550;
+use os_arch_x86_64::cpu::adaptive_spin_wait;
+use os_arch_x86_64::ps2_port::try_read_ps2_scancode;
+
+/// Stateful modifier/prefix tracker for PS/2 Set 1 keyboard streams.
+pub struct InputDecoderState {
+    e0_prefix: bool,
+    shift_held: bool,
+    ctrl_held: bool,
+}
+
+impl InputDecoderState {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            e0_prefix: false,
+            shift_held: false,
+            ctrl_held: false,
+        }
+    }
+
+    pub fn decode_ps2_set1(
+        &mut self,
+        sc: u8,
+        focus_generation: u64,
+        tick_seq: u64,
+    ) -> Option<KeyEventV2> {
+        if sc == 0xE0 {
+            self.e0_prefix = true;
+            return None;
+        }
+        let ext = self.e0_prefix;
+        self.e0_prefix = false;
+        let released = (sc & 0x80) != 0;
+        let code = sc & 0x7F;
+        if !ext && (code == 0x2A || code == 0x36) {
+            self.shift_held = !released;
+            return None;
+        }
+        if code == 0x1D {
+            self.ctrl_held = !released;
+            return None;
+        }
+        if released {
+            return None;
+        }
+        let mods = (if self.shift_held { KEY_MOD_SHIFT } else { 0 })
+            | (if self.ctrl_held { KEY_MOD_CTRL } else { 0 });
+        let (kc, ch) = if ext {
+            match code {
+                0x48 => (KEY_UP, 0u8),
+                0x50 => (KEY_DOWN, 0u8),
+                0x4D => (KEY_RIGHT, 0u8),
+                _ => return None,
+            }
+        } else {
+            match code {
+                0x01 => (KEY_ESC, 0),
+                0x0E => (KEY_BACKSPACE, 0),
+                0x0F => (KEY_TAB, b'\t'),
+                0x1C => (KEY_ENTER, b'\n'),
+                0x3C => (KEY_F2, 0),
+                _ => {
+                    let ascii = ps2_set1_to_ascii(code, self.shift_held)?;
+                    (u16::from(code), ascii)
+                }
+            }
+        };
+        Some(KeyEventV2::new(
+            KeyCodeV2(kc),
+            KeyActionV2::Press,
+            KeyModifiersV2(mods),
+            u32::from(ch),
+            focus_generation,
+            tick_seq,
+        ))
+    }
+}
+
+/// Decode one COM1 UART byte into a strongly-typed [`KeyEventV2`].
+pub fn serial_byte_to_key(b: u8, focus_gen: u64, tick: u64) -> Option<KeyEventV2> {
+    let ev = match b {
+        b'\r' | b'\n' => KeyEventV2::new(
+            KeyCodeV2(KEY_ENTER),
+            KeyActionV2::Press,
+            KeyModifiersV2(0),
+            u32::from(b'\n'),
+            focus_gen,
+            tick,
+        ),
+        0x08 | 0x7F => KeyEventV2::new(
+            KeyCodeV2(KEY_BACKSPACE),
+            KeyActionV2::Press,
+            KeyModifiersV2(0),
+            0,
+            focus_gen,
+            tick,
+        ),
+        b'\t' => KeyEventV2::new(
+            KeyCodeV2(KEY_TAB),
+            KeyActionV2::Press,
+            KeyModifiersV2(0),
+            u32::from(b'\t'),
+            focus_gen,
+            tick,
+        ),
+        0x03 => KeyEventV2::new(
+            KeyCodeV2(46),
+            KeyActionV2::Press,
+            KeyModifiersV2(KEY_MOD_CTRL),
+            u32::from(b'c'),
+            focus_gen,
+            tick,
+        ),
+        0x0C => KeyEventV2::new(
+            KeyCodeV2(38),
+            KeyActionV2::Press,
+            KeyModifiersV2(KEY_MOD_CTRL),
+            u32::from(b'l'),
+            focus_gen,
+            tick,
+        ),
+        0x1B => KeyEventV2::new(
+            KeyCodeV2(KEY_ESC),
+            KeyActionV2::Press,
+            KeyModifiersV2(0),
+            0,
+            focus_gen,
+            tick,
+        ),
+        0x20..=0x7E => KeyEventV2::new(
+            KeyCodeV2(0),
+            KeyActionV2::Press,
+            KeyModifiersV2(0),
+            u32::from(b),
+            focus_gen,
+            tick,
+        ),
+        _ => return None,
+    };
+    Some(ev)
+}
+
+unsafe fn push_key_event_ring(ring_va: usize, slots: u32, ev: KeyEventV2) -> bool {
+    let mask = slots - 1;
+    // SAFETY: Caller guarantees `ring_va` points to a validated HHDM SPSC `InputRing` of `slots`.
+    unsafe {
+        let prod = &*((ring_va + SHM_INPUT_RING_PROD_HEAD_OFF) as *const AtomicU32);
+        let cons = &*((ring_va + SHM_INPUT_RING_CONS_TAIL_OFF) as *const AtomicU32);
+        let head = prod.load(Ordering::Relaxed);
+        let tail = cons.load(Ordering::Acquire);
+        if head.wrapping_sub(tail) >= slots {
+            return false;
+        }
+        let idx = (head & mask) as usize;
+        let slot_ptr = ((ring_va + SHM_INPUT_RING_SLOTS_OFF) as *mut KeyEventV2).add(idx);
+        core::ptr::write_volatile(slot_ptr, ev);
+        prod.store(head.wrapping_add(1), Ordering::Release);
+        true
+    }
+}
+
+/// Pump COM1 + PS/2 Set 1 keys into the validated HHDM SPSC `InputRing`.
+///
+/// # Safety
+/// `ring_va` must point to a validated HHDM-mapped `InputRing` with power-of-two `slots`.
+pub unsafe fn pump_shm_input_events(
+    ring_va: usize,
+    slots: u32,
+    focus_generation: u64,
+    tick_seq: u64,
+    decoder: &mut InputDecoderState,
+) -> u64 {
+    let mut pushed = 0u64;
+    let serial = Uart16550::com1();
+    for _ in 0..8 {
+        let Some(b) = serial.try_read_byte() else {
+            break;
+        };
+        // SAFETY: `ring_va` and `slots` guaranteed valid by caller.
+        if let Some(ev) = serial_byte_to_key(b, focus_generation, tick_seq)
+            && unsafe { push_key_event_ring(ring_va, slots, ev) }
+        {
+            pushed += 1;
+        }
+    }
+    for _ in 0..8 {
+        let Some(sc) = try_read_ps2_scancode() else {
+            break;
+        };
+        // SAFETY: `ring_va` and `slots` guaranteed valid by caller.
+        if let Some(ev) = decoder.decode_ps2_set1(sc, focus_generation, tick_seq)
+            && unsafe { push_key_event_ring(ring_va, slots, ev) }
+        {
+            pushed += 1;
+        }
+    }
+    if pushed == 0 {
+        adaptive_spin_wait(8, 0);
+    }
+    pushed
+}

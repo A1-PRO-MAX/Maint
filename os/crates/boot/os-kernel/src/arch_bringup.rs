@@ -6,38 +6,40 @@
 use core::arch::asm;
 
 use os_abi::boot_info::KernelBootInfoV2;
-use os_abi::console_shm::RING0_USER_EXIT_SYSCALL_OP;
+use os_abi::compositor_abi::InitUserProcessDescV2;
+use os_abi::console_shm::KERN_USER_EXIT_SYSCALL_OP;
 use os_abi::constants::{
-    RING0_BOOT_FLAG_HAS_FRAMEBUFFER, RING0_CPL3_SELFTEST_CODE_VA, RING0_CPL3_SELFTEST_STACK_TOP_VA,
-    RING0_FB_BASE_VA, RING0_KSTACK_IST_BYTES, RING0_KSTACK_SYSCALL_BYTES,
-    RING0_TAG_KERNEL_TRAP_UNHANDLED, RING0_USER_RFLAGS_DEFAULT,
+    KERN_BOOT_FLAG_HAS_FRAMEBUFFER, KERN_CPL3_SELFTEST_CODE_VA, KERN_CPL3_SELFTEST_STACK_TOP_VA,
+    KERN_FB_BASE_VA, KERN_KSTACK_IST_BYTES, KERN_KSTACK_SYSCALL_BYTES,
+    KERN_TAG_KERNEL_TRAP_UNHANDLED, KERN_USER_RFLAGS_DEFAULT,
 };
 use os_abi::display_abi::BootFramebufferDescV2;
 use os_arch_x86_64::apic::{LocalApic, remap_and_disable_8259_pic};
 use os_arch_x86_64::cpu::{
     CpuFeatures, GdtTable, IdtTable256, PerCpuArea, SyscallMsrConfig, Tss64,
-    enable_cpu_security_and_pat,
+    enable_cpu_security_and_pat, write_cr3_phys,
 };
 use os_arch_x86_64::trap::{
-    CPL3_SELFTEST_OP_DONE, TrapFrame, enter_cpl3_selftest, install_default_isr_stubs,
-    register_trap_handlers, signal_cpl3_selftest_complete, syscall_entry_addr,
+    CPL3_SELFTEST_OP_DONE, TrapFrame, enter_cpl3_selftest, enter_cpl3_user_process,
+    install_default_isr_stubs, register_trap_handlers, signal_cpl3_selftest_complete,
+    syscall_entry_addr,
 };
 use os_arch_x86_64::{Uart16550, X86_64Arch};
 use os_kernel::ClosedSyscallOp;
 
-use crate::console_bridge;
+use crate::{console_bridge, dual_cpl3};
 
 #[repr(C, align(16))]
 struct AlignedStack<const N: usize>([u8; N]);
 
-static mut IST1_DF_STACK: AlignedStack<RING0_KSTACK_IST_BYTES> =
-    AlignedStack([0; RING0_KSTACK_IST_BYTES]);
-static mut IST2_NMI_STACK: AlignedStack<RING0_KSTACK_IST_BYTES> =
-    AlignedStack([0; RING0_KSTACK_IST_BYTES]);
-static mut IST3_MC_STACK: AlignedStack<RING0_KSTACK_IST_BYTES> =
-    AlignedStack([0; RING0_KSTACK_IST_BYTES]);
-static mut SYSCALL_KSTACK: AlignedStack<RING0_KSTACK_SYSCALL_BYTES> =
-    AlignedStack([0; RING0_KSTACK_SYSCALL_BYTES]);
+static mut IST1_DF_STACK: AlignedStack<KERN_KSTACK_IST_BYTES> =
+    AlignedStack([0; KERN_KSTACK_IST_BYTES]);
+static mut IST2_NMI_STACK: AlignedStack<KERN_KSTACK_IST_BYTES> =
+    AlignedStack([0; KERN_KSTACK_IST_BYTES]);
+static mut IST3_MC_STACK: AlignedStack<KERN_KSTACK_IST_BYTES> =
+    AlignedStack([0; KERN_KSTACK_IST_BYTES]);
+static mut SYSCALL_KSTACK: AlignedStack<KERN_KSTACK_SYSCALL_BYTES> =
+    AlignedStack([0; KERN_KSTACK_SYSCALL_BYTES]);
 static mut BOOT_TSS: Tss64 = Tss64::new();
 static mut BOOT_GDT: GdtTable = GdtTable::build_for_tss_addr(0);
 static mut BOOT_IDT: IdtTable256 = IdtTable256::new();
@@ -51,7 +53,9 @@ static mut BOOT_PERCPU: PerCpuArea = PerCpuArea {
     active_asid: 0,
     fpu_owner_dirty: 0,
     selftest_exit_flag: 0,
-    reserved: [0; 4],
+    active_pid: 0,
+    active_realm: 0,
+    force_iret_switch: 0,
     active_pml4_phys: 0,
 };
 
@@ -65,6 +69,12 @@ fn read_cr3_phys() -> u64 {
 }
 
 fn baremetal_syscall_handler(frame: &mut TrapFrame) {
+    let percpu_ptr = &raw mut BOOT_PERCPU;
+    // SAFETY: Single-core BSP syscall handler owns `BOOT_PERCPU` exclusively while at CPL0.
+    let percpu = unsafe { &mut *percpu_ptr };
+    if dual_cpl3::handle_dual_syscall(frame, percpu) {
+        return;
+    }
     let op = frame.rax;
     if op == ClosedSyscallOp::ClockRead as u64 {
         // SAFETY: `RDTSC` is architecturally available on x86_64 and has no memory side effects.
@@ -85,10 +95,10 @@ fn baremetal_syscall_handler(frame: &mut TrapFrame) {
         return;
     }
     if op == ClosedSyscallOp::UserWaitNotify as u64 {
-        frame.rax = console_bridge::handle_wait_notify();
+        frame.rax = console_bridge::pump_input_events();
         return;
     }
-    if op == CPL3_SELFTEST_OP_DONE || op == RING0_USER_EXIT_SYSCALL_OP {
+    if op == CPL3_SELFTEST_OP_DONE || op == KERN_USER_EXIT_SYSCALL_OP {
         // SAFETY: Inside `os_arch_syscall_rust_entry` with active `PerCpuArea`.
         unsafe {
             signal_cpl3_selftest_complete(frame.rdi);
@@ -110,16 +120,22 @@ fn write_hex_u64(serial: &Uart16550, v: u64) {
 }
 
 fn baremetal_trap_handler(frame: &mut TrapFrame) {
-    let serial = Uart16550::com1();
     if frame.vector == 255 {
         return;
     }
+    let percpu_ptr = &raw mut BOOT_PERCPU;
+    // SAFETY: Single-core BSP trap handler owns `BOOT_PERCPU` exclusively while at CPL0.
+    let percpu = unsafe { &mut *percpu_ptr };
+    if dual_cpl3::try_recover_ring2_fault(frame, percpu) {
+        return;
+    }
+    let serial = Uart16550::com1();
     let cr2: u64;
     // SAFETY: Reading `CR2` at CPL0 inside exception handler has no side effects.
     unsafe {
         asm!("mov {}, cr2", out(reg) cr2, options(nomem, nostack, preserves_flags));
     }
-    serial.write_str(RING0_TAG_KERNEL_TRAP_UNHANDLED);
+    serial.write_str(KERN_TAG_KERNEL_TRAP_UNHANDLED);
     serial.write_str("VEC=");
     write_hex_u64(&serial, frame.vector);
     serial.write_str(" ERR=");
@@ -150,10 +166,10 @@ pub fn bringup_x86_64_and_verify_cpl3(
     // SAFETY: Single-threaded BSP early boot before interrupts or APs are enabled; all static
     // descriptor tables & stacks live in `.bss` mapped permanently in the higher-half kernel.
     unsafe {
-        let rsp0 = (&raw const SYSCALL_KSTACK as u64) + (RING0_KSTACK_SYSCALL_BYTES as u64);
-        let ist1 = (&raw const IST1_DF_STACK as u64) + (RING0_KSTACK_IST_BYTES as u64);
-        let ist2 = (&raw const IST2_NMI_STACK as u64) + (RING0_KSTACK_IST_BYTES as u64);
-        let ist3 = (&raw const IST3_MC_STACK as u64) + (RING0_KSTACK_IST_BYTES as u64);
+        let rsp0 = (&raw const SYSCALL_KSTACK as u64) + (KERN_KSTACK_SYSCALL_BYTES as u64);
+        let ist1 = (&raw const IST1_DF_STACK as u64) + (KERN_KSTACK_IST_BYTES as u64);
+        let ist2 = (&raw const IST2_NMI_STACK as u64) + (KERN_KSTACK_IST_BYTES as u64);
+        let ist3 = (&raw const IST3_MC_STACK as u64) + (KERN_KSTACK_IST_BYTES as u64);
         let tss_ptr = &raw mut BOOT_TSS;
         let _ = (*tss_ptr).configure_stacks(rsp0, ist1, ist2, ist3);
         let tss_addr = tss_ptr as u64;
@@ -181,16 +197,16 @@ pub fn bringup_x86_64_and_verify_cpl3(
     }
 
     // Real CPL0 -> CPL3 (`IRETQ`) -> `SYSCALL(ClockRead)` -> `SYSRETQ` -> `SYSCALL(Done)` probe!
-    // SAFETY: `os-boot-uefi` mapped immutable W^X CPL3 probe at `RING0_CPL3_SELFTEST_CODE_VA`.
+    // SAFETY: `os-boot-uefi` mapped immutable W^X CPL3 probe at `KERN_CPL3_SELFTEST_CODE_VA`.
     let cpl3_tick = unsafe {
         enter_cpl3_selftest(
-            RING0_CPL3_SELFTEST_CODE_VA,
-            RING0_CPL3_SELFTEST_STACK_TOP_VA,
-            RING0_USER_RFLAGS_DEFAULT,
+            KERN_CPL3_SELFTEST_CODE_VA,
+            KERN_CPL3_SELFTEST_STACK_TOP_VA,
+            KERN_USER_RFLAGS_DEFAULT,
         )
     };
 
-    let fb_desc = if (boot_info.boot_flags & RING0_BOOT_FLAG_HAS_FRAMEBUFFER) != 0
+    let fb_desc = if (boot_info.boot_flags & KERN_BOOT_FLAG_HAS_FRAMEBUFFER) != 0
         && boot_info.framebuffer_desc_phys != 0
     {
         let fb_va = boot_info
@@ -198,7 +214,7 @@ pub fn bringup_x86_64_and_verify_cpl3(
             .wrapping_add(boot_info.framebuffer_desc_phys);
         // SAFETY: Bootloader sealed `BootFramebufferDescV2` inside HHDM-mapped `boot_info` page.
         let candidate = unsafe { core::ptr::read(fb_va as *const BootFramebufferDescV2) };
-        if candidate.validate().is_ok() && candidate.virt_base == RING0_FB_BASE_VA {
+        if candidate.validate().is_ok() && candidate.virt_base == KERN_FB_BASE_VA {
             Some(candidate)
         } else {
             None
@@ -209,4 +225,33 @@ pub fn bringup_x86_64_and_verify_cpl3(
 
     let arch = X86_64Arch::new(boot_info.hhdm_offset, cr3_phys, None, None);
     (arch, fb_desc, cpl3_tick)
+}
+
+/// Launch hardware-isolated Ring 1 `SYSD.ELF` (`CR3 #1`) + Ring 2 `CONSOLE.ELF` (`CR3 #2`).
+///
+/// # Safety
+/// Both descriptors must have been SHA-256 measured, W^X audited, and mapped into disjoint PML4s
+/// sharing higher-half kernel mappings by `os-boot-uefi`.
+pub unsafe fn launch_dual_cpl3(
+    sysd_desc: &InitUserProcessDescV2,
+    console_desc: &InitUserProcessDescV2,
+) -> u64 {
+    let kernel_pml4 = read_cr3_phys();
+    let percpu_ptr = &raw mut BOOT_PERCPU;
+    // SAFETY: Single-BSP transition to audited Dual-CPL3 page tables.
+    unsafe {
+        let percpu = &mut *percpu_ptr;
+        if !dual_cpl3::prepare_dual_cpl3(kernel_pml4, sysd_desc, console_desc, percpu) {
+            return u64::MAX;
+        }
+        write_cr3_phys(sysd_desc.page_table_root_phys);
+        let exit_reason = enter_cpl3_user_process(
+            sysd_desc.entry_vaddr,
+            sysd_desc.stack_top_vaddr,
+            KERN_USER_RFLAGS_DEFAULT,
+            sysd_desc.shm_portal_vaddr,
+        );
+        dual_cpl3::finish_dual_cpl3(percpu);
+        exit_reason
+    }
 }

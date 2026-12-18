@@ -4,11 +4,9 @@
 //! (`Shift/Ctrl/Alt/CapsLock`), and emits focus-generation-stamped [`KeyEventV2`] frames.
 
 use os_abi::constants::{
-    RING0_KEY_BACKSPACE, RING0_KEY_CAPSLOCK, RING0_KEY_DELETE, RING0_KEY_DOWN, RING0_KEY_END,
-    RING0_KEY_ENTER, RING0_KEY_ESC, RING0_KEY_HOME, RING0_KEY_LALT, RING0_KEY_LCTRL,
-    RING0_KEY_LEFT, RING0_KEY_LSHIFT, RING0_KEY_MOD_ALT, RING0_KEY_MOD_CAPS, RING0_KEY_MOD_CTRL,
-    RING0_KEY_MOD_SHIFT, RING0_KEY_PGDN, RING0_KEY_PGUP, RING0_KEY_RIGHT, RING0_KEY_RSHIFT,
-    RING0_KEY_SPACE, RING0_KEY_TAB, RING0_KEY_UP,
+    KEY_BACKSPACE, KEY_CAPSLOCK, KEY_DELETE, KEY_DOWN, KEY_END, KEY_ENTER, KEY_ESC, KEY_HOME,
+    KEY_LALT, KEY_LCTRL, KEY_LEFT, KEY_LSHIFT, KEY_MOD_ALT, KEY_MOD_CAPS, KEY_MOD_CTRL,
+    KEY_MOD_SHIFT, KEY_PGDN, KEY_PGUP, KEY_RIGHT, KEY_RSHIFT, KEY_SPACE, KEY_TAB, KEY_UP,
 };
 use os_abi::input_abi::{KeyActionV2, KeyCodeV2, KeyEventV2, KeyModifiersV2};
 
@@ -102,18 +100,18 @@ impl ScancodeSet1Fsm {
 
         let keycode = if is_ext {
             match make {
-                0x47 => RING0_KEY_HOME,
-                0x48 => RING0_KEY_UP,
-                0x49 => RING0_KEY_PGUP,
-                0x4B => RING0_KEY_LEFT,
-                0x4D => RING0_KEY_RIGHT,
-                0x4F => RING0_KEY_END,
-                0x50 => RING0_KEY_DOWN,
-                0x51 => RING0_KEY_PGDN,
-                0x53 => RING0_KEY_DELETE,
-                0x1C => RING0_KEY_ENTER,
-                0x1D => RING0_KEY_LCTRL,
-                0x38 => RING0_KEY_LALT,
+                0x47 => KEY_HOME,
+                0x48 => KEY_UP,
+                0x49 => KEY_PGUP,
+                0x4B => KEY_LEFT,
+                0x4D => KEY_RIGHT,
+                0x4F => KEY_END,
+                0x50 => KEY_DOWN,
+                0x51 => KEY_PGDN,
+                0x53 => KEY_DELETE,
+                0x1C => KEY_ENTER,
+                0x1D => KEY_LCTRL,
+                0x38 => KEY_LALT,
                 _ => {
                     self.malformed_bytes = self.malformed_bytes.saturating_add(1);
                     return None;
@@ -173,12 +171,12 @@ impl ScancodeSet1Fsm {
 
     fn update_modifiers(&mut self, keycode: u16, released: bool) {
         let bit = match keycode {
-            RING0_KEY_LSHIFT | RING0_KEY_RSHIFT => RING0_KEY_MOD_SHIFT,
-            RING0_KEY_LCTRL => RING0_KEY_MOD_CTRL,
-            RING0_KEY_LALT => RING0_KEY_MOD_ALT,
-            RING0_KEY_CAPSLOCK => {
+            KEY_LSHIFT | KEY_RSHIFT => KEY_MOD_SHIFT,
+            KEY_LCTRL => KEY_MOD_CTRL,
+            KEY_LALT => KEY_MOD_ALT,
+            KEY_CAPSLOCK => {
                 if !released {
-                    self.modifiers ^= RING0_KEY_MOD_CAPS;
+                    self.modifiers ^= KEY_MOD_CAPS;
                 }
                 return;
             }
@@ -195,14 +193,14 @@ impl ScancodeSet1Fsm {
 /// Map standard US QWERTY logical keycode + modifier mask to printable ASCII (or `\n`/`\t`/0).
 #[must_use]
 pub const fn keycode_to_ascii(keycode: u16, modifiers: u8) -> u8 {
-    let shift = (modifiers & RING0_KEY_MOD_SHIFT) != 0;
-    let caps = (modifiers & RING0_KEY_MOD_CAPS) != 0;
+    let shift = (modifiers & KEY_MOD_SHIFT) != 0;
+    let caps = (modifiers & KEY_MOD_CAPS) != 0;
     let upper = shift ^ caps;
     match keycode {
-        RING0_KEY_ESC | RING0_KEY_BACKSPACE => 0,
-        RING0_KEY_TAB => b'\t',
-        RING0_KEY_ENTER => b'\n',
-        RING0_KEY_SPACE => b' ',
+        KEY_ESC | KEY_BACKSPACE => 0,
+        KEY_TAB => b'\t',
+        KEY_ENTER => b'\n',
+        KEY_SPACE => b' ',
         2..=11 => {
             let unshifted = b"1234567890"[(keycode - 2) as usize];
             let shifted = b"!@#$%^&*()"[(keycode - 2) as usize];

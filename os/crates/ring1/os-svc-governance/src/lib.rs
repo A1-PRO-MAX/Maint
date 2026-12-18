@@ -15,15 +15,27 @@
 #![forbid(unsafe_code)]
 #![doc(hidden)]
 
+#[cfg(feature = "alloc-bridge")]
 extern crate alloc;
 
+pub mod approval_channel;
+#[cfg(feature = "alloc-bridge")]
 pub mod audit_merkle;
+#[cfg(feature = "alloc-bridge")]
 pub mod audit_seal;
 pub mod dev_policy;
+#[cfg(feature = "alloc-bridge")]
 pub mod loop_engine;
+#[cfg(feature = "alloc-bridge")]
 pub mod meta_bridge;
+#[cfg(feature = "alloc-bridge")]
 pub mod policy_bridge;
+pub mod render_watchdog;
 
+pub use approval_channel::{
+    ConsumedApprovalPermit, Ring1ApprovalChannel, StageApprovalSpec, StagedApprovalIntent,
+};
+#[cfg(feature = "alloc-bridge")]
 pub use audit_merkle::{
     AuditAckReceipt, AuditCommitOutcome, DurableAuditSinkPort, Ring1AuditMerkleBridge,
 };
@@ -33,10 +45,16 @@ pub use dev_policy::{
     DENY_REASON_STALE_POLICY_EPOCH, DeviceClassPolicyRule, DevicePolicyAdmission,
     default_fw_platform_policy_rule,
 };
+#[cfg(feature = "alloc-bridge")]
 pub use loop_engine::{GovAuditLoop, GovAuditTickReport};
+#[cfg(feature = "alloc-bridge")]
 pub use meta_bridge::{
     apply_zns_hint_to_meta, object_meta_to_zns_hint, verify_meta_hint_consistency,
 };
+#[cfg(feature = "alloc-bridge")]
 pub use policy_bridge::{
     GovernanceBridgeError, compile_profile_to_ring0, verify_anti_downgrade_dual,
+};
+pub use render_watchdog::{
+    RenderLivenessWatchdog, RenderWatchdogConfig, RenderWatchdogDirective, RenderWatchdogStats,
 };

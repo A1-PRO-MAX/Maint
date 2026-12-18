@@ -125,8 +125,8 @@ dependencies = [
  "os-drv-accel",
  "os-drv-block",
  "os-drv-display",
- "os-drv-fw-platform",
  "os-drv-input",
+ "os-drv-platform",
  "os-svc-bus",
  "os-svc-compositor",
  "os-svc-devmgr",
@@ -163,8 +163,6 @@ version = "0.1.0"
 dependencies = [
  "os-abi",
  "os-console",
- "os-svc-bus",
- "os-svc-compositor",
  "os-user-rt",
 ]
 
@@ -181,7 +179,7 @@ version = "0.1.0"
 dependencies = [
  "os-abi",
  "os-drv-accel",
- "os-drv-fw-platform",
+ "os-drv-platform",
  "os-svc-bus",
  "os-svc-devmgr",
  "os-svc-governance",
@@ -196,14 +194,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "os-drv-fw-platform"
+name = "os-drv-input"
 version = "0.1.0"
 dependencies = [
  "os-abi",
 ]
 
 [[package]]
-name = "os-drv-input"
+name = "os-drv-platform"
 version = "0.1.0"
 dependencies = [
  "os-abi",
@@ -220,8 +218,8 @@ dependencies = [
  "os-drv-accel",
  "os-drv-block",
  "os-drv-display",
- "os-drv-fw-platform",
  "os-drv-input",
+ "os-drv-platform",
  "os-mcp-bridge",
  "os-svc-bus",
  "os-svc-compositor",
@@ -274,13 +272,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "os-rescue-core"
-version = "0.1.0"
-dependencies = [
- "os-abi",
-]
-
-[[package]]
 name = "os-svc-bus"
 version = "0.1.0"
 dependencies = [
@@ -299,6 +290,12 @@ name = "os-svc-devmgr"
 version = "0.1.0"
 dependencies = [
  "os-abi",
+ "os-drv-accel",
+ "os-drv-block",
+ "os-drv-display",
+ "os-drv-input",
+ "os-drv-platform",
+ "os-svc-procmgr",
 ]
 
 [[package]]
@@ -319,12 +316,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "os-svc-rescue"
+version = "0.1.0"
+dependencies = [
+ "os-abi",
+]
+
+[[package]]
 name = "os-svc-storage"
 version = "0.1.0"
 dependencies = [
  "maint-data-core",
  "os-abi",
+ "os-svc-procmgr",
+]
+
+[[package]]
+name = "os-sysd-bin"
+version = "0.1.0"
+dependencies = [
+ "os-abi",
  "os-svc-bus",
+ "os-svc-compositor",
+ "os-svc-governance",
+ "os-svc-storage",
+ "os-user-rt",
 ]
 
 [[package]]

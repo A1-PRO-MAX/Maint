@@ -3,7 +3,7 @@
 
 use os_abi::error::KernelErrorCode;
 use os_abi::shm_ring::{
-    RING0_SHM_STATE_CLOSED, RING0_SHM_STATE_QUARANTINED, RING0_SHM_STATE_READY, ShmRingHeaderV2,
+    ABI_SHM_STATE_CLOSED, ABI_SHM_STATE_QUARANTINED, ABI_SHM_STATE_READY, ShmRingHeaderV2,
 };
 
 /// Kernel binding for one validated SHM SPSC ring header.
@@ -59,7 +59,7 @@ impl ShmRingBinding {
             producer_cap_gen,
             consumer_cap_id,
             consumer_cap_gen,
-            state: RING0_SHM_STATE_READY,
+            state: ABI_SHM_STATE_READY,
             header,
         })
     }
@@ -71,12 +71,12 @@ impl ShmRingBinding {
 
     #[must_use]
     pub const fn is_ready(&self) -> bool {
-        self.state == RING0_SHM_STATE_READY
+        self.state == ABI_SHM_STATE_READY
     }
 
     #[must_use]
     pub const fn is_closed(&self) -> bool {
-        self.state == RING0_SHM_STATE_CLOSED
+        self.state == ABI_SHM_STATE_CLOSED
     }
 
     #[must_use]
@@ -87,31 +87,31 @@ impl ShmRingBinding {
     /// Quarantine the ring on detected corruption. `CLOSED` is strictly terminal and can
     /// never transition back to `QUARANTINED` or `READY`.
     pub fn quarantine(&mut self, bad_seq: u64, skip_seq: u64) {
-        if self.state == RING0_SHM_STATE_CLOSED {
+        if self.state == ABI_SHM_STATE_CLOSED {
             return;
         }
         self.header.mark_poisoned(bad_seq, skip_seq);
-        self.state = RING0_SHM_STATE_QUARANTINED;
+        self.state = ABI_SHM_STATE_QUARANTINED;
     }
 
     /// Recover only from `QUARANTINED` (never resurrects a `CLOSED` ring).
     pub fn recover(&mut self) -> Result<(), KernelErrorCode> {
-        if self.state == RING0_SHM_STATE_CLOSED {
+        if self.state == ABI_SHM_STATE_CLOSED {
             return Err(KernelErrorCode::CapRetired);
         }
-        if self.state != RING0_SHM_STATE_QUARANTINED {
+        if self.state != ABI_SHM_STATE_QUARANTINED {
             return Err(KernelErrorCode::InvalidRequest);
         }
         self.header.recover_consumer()?;
         if self.header.validate().is_err() {
             return Err(KernelErrorCode::ShmPoisoned);
         }
-        self.state = RING0_SHM_STATE_READY;
+        self.state = ABI_SHM_STATE_READY;
         Ok(())
     }
 
     pub fn close(&mut self) {
-        self.state = RING0_SHM_STATE_CLOSED;
+        self.state = ABI_SHM_STATE_CLOSED;
     }
 
     /// Revoke by cap id (closes ring irreversibly).

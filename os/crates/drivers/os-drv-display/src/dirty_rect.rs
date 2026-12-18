@@ -4,12 +4,12 @@
 //! rectangles via `os_abi::display_geom::DirtyRectV2`, and smoothly degrades to bounding-box
 //! union on saturation so every output rectangle is mechanically guaranteed in-bounds.
 
-use os_abi::constants::RING0_MAX_DIRTY_RECTS;
+use os_abi::constants::UI_MAX_DIRTY_RECTS;
 use os_abi::display_abi::DirtyRectV2;
 
-/// Zero-heap dirty-rectangle damage coalescer bounded to `N <= RING0_MAX_DIRTY_RECTS`.
+/// Zero-heap dirty-rectangle damage coalescer bounded to `N <= UI_MAX_DIRTY_RECTS`.
 #[derive(Debug, Clone, Copy)]
-pub struct DamageCoalescer<const N: usize = RING0_MAX_DIRTY_RECTS> {
+pub struct DamageCoalescer<const N: usize = UI_MAX_DIRTY_RECTS> {
     screen_w: u16,
     screen_h: u16,
     rects: [DirtyRectV2; N],
@@ -20,7 +20,7 @@ pub struct DamageCoalescer<const N: usize = RING0_MAX_DIRTY_RECTS> {
 impl<const N: usize> DamageCoalescer<N> {
     #[must_use]
     pub const fn new(screen_w: u16, screen_h: u16) -> Self {
-        assert!(N > 0 && N <= RING0_MAX_DIRTY_RECTS);
+        assert!(N > 0 && N <= UI_MAX_DIRTY_RECTS);
         Self {
             screen_w,
             screen_h,

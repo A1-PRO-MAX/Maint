@@ -1,11 +1,11 @@
 //! Compile-time O(1) perfect-hash verb lookup, SSOT parameter resolution, and contract materialization.
 
 use os_abi::constants::{
-    RING0_IDL_MAX_PARAMS, RING0_IDL_PARAM_HAS_BOUNDS, RING0_IDL_PARAM_REQUIRED, RING0_OBJ_DEVICE,
-    RING0_OP_CONSOLE_POWER_HALT, RING0_OP_CONSOLE_THEME, RING0_OP_IDL_SCHEMA_INSPECT,
-    RING0_OP_NS_STAT, RING0_OP_STORAGE_CACHE_PLAN, RING0_OP_STORAGE_DISK_FORMAT,
-    RING0_OP_STORAGE_GROWTH_QUERY, RING0_OP_STORAGE_POOL_INSPECT, RING0_OP_STORAGE_SNAPSHOT,
-    RING0_OP_USER_JOB_CANCEL,
+    IDL_MAX_PARAMS, IDL_PARAM_HAS_BOUNDS, IDL_PARAM_REQUIRED, KERN_OBJ_DEVICE,
+    OP_CONSOLE_POWER_HALT, OP_CONSOLE_THEME, OP_IDL_SCHEMA_INSPECT, OP_NS_STAT,
+    OP_NS_WORKSPACE_ACTIVATE, OP_STORAGE_CACHE_PLAN, OP_STORAGE_DISK_FORMAT,
+    OP_STORAGE_GROWTH_QUERY, OP_STORAGE_MOUNT, OP_STORAGE_POOL_INSPECT, OP_STORAGE_SNAPSHOT,
+    OP_STORAGE_UNMOUNT, OP_USER_JOB_CANCEL,
 };
 use os_abi::idl::{
     IdlEffectMask, IdlOpContractV2, IdlParamSpecV2, IdlPrimitiveType, copy_fixed_ascii,
@@ -143,23 +143,25 @@ pub const fn lookup_builtin_param(
     flag_name: &[u8],
 ) -> Option<(u8, IdlPrimitiveType)> {
     match (operation_id, flag_name) {
-        (RING0_OP_STORAGE_CACHE_PLAN, b"older-than") => Some((0, IdlPrimitiveType::DurationSecs)),
-        (RING0_OP_STORAGE_CACHE_PLAN, b"limit") => Some((1, IdlPrimitiveType::ByteSize)),
+        (OP_STORAGE_CACHE_PLAN, b"older-than") => Some((0, IdlPrimitiveType::DurationSecs)),
+        (OP_STORAGE_CACHE_PLAN, b"limit") => Some((1, IdlPrimitiveType::ByteSize)),
         (
-            RING0_OP_STORAGE_DISK_FORMAT
-            | RING0_OP_STORAGE_SNAPSHOT
-            | RING0_OP_STORAGE_POOL_INSPECT
-            | RING0_OP_NS_STAT,
+            OP_STORAGE_DISK_FORMAT | OP_STORAGE_SNAPSHOT | OP_STORAGE_POOL_INSPECT | OP_NS_STAT,
             b"device",
         ) => Some((2, IdlPrimitiveType::U16)),
-        (RING0_OP_STORAGE_DISK_FORMAT | RING0_OP_CONSOLE_POWER_HALT, b"approval-id") => {
+        (OP_STORAGE_DISK_FORMAT | OP_CONSOLE_POWER_HALT, b"approval-id") => {
             Some((3, IdlPrimitiveType::U64))
         }
-        (RING0_OP_STORAGE_GROWTH_QUERY, b"window") => Some((4, IdlPrimitiveType::DurationSecs)),
-        (RING0_OP_IDL_SCHEMA_INSPECT | RING0_OP_CONSOLE_THEME, b"name") => {
+        (OP_STORAGE_GROWTH_QUERY, b"window") => Some((4, IdlPrimitiveType::DurationSecs)),
+        (OP_IDL_SCHEMA_INSPECT | OP_CONSOLE_THEME | OP_NS_WORKSPACE_ACTIVATE, b"name") => {
             Some((5, IdlPrimitiveType::BoundedUtf8))
         }
-        (RING0_OP_USER_JOB_CANCEL, b"job-id") => Some((6, IdlPrimitiveType::U64)),
+        (OP_USER_JOB_CANCEL, b"job-id") => Some((6, IdlPrimitiveType::U64)),
+        (OP_STORAGE_MOUNT, b"volume-id") => Some((7, IdlPrimitiveType::U16)),
+        (OP_STORAGE_MOUNT | OP_STORAGE_UNMOUNT, b"target") => {
+            Some((8, IdlPrimitiveType::BoundedUtf8))
+        }
+        (OP_STORAGE_MOUNT, b"mode") => Some((9, IdlPrimitiveType::BoundedUtf8)),
         _ => None,
     }
 }
@@ -173,15 +175,15 @@ pub fn build_builtin_idl_contract_at(i: usize) -> Option<IdlOpContractV2> {
     let h = &BUILTIN_CONTRACTS_HOT[i];
     let (name, name_len) = copy_fixed_ascii::<48>(h.name);
     let (summary, summary_len) = copy_fixed_ascii::<64>(h.summary);
-    let mut params = [IdlParamSpecV2::empty(); RING0_IDL_MAX_PARAMS];
+    let mut params = [IdlParamSpecV2::empty(); IDL_MAX_PARAMS];
     let mut pcount = 0u8;
     match h.operation_id {
-        RING0_OP_STORAGE_CACHE_PLAN => {
+        OP_STORAGE_CACHE_PLAN => {
             params[0] = param_spec(
                 1,
                 "older-than",
                 IdlPrimitiveType::DurationSecs,
-                RING0_IDL_PARAM_HAS_BOUNDS,
+                IDL_PARAM_HAS_BOUNDS,
                 1,
                 31_536_000,
             );
@@ -189,67 +191,98 @@ pub fn build_builtin_idl_contract_at(i: usize) -> Option<IdlOpContractV2> {
                 2,
                 "limit",
                 IdlPrimitiveType::ByteSize,
-                RING0_IDL_PARAM_HAS_BOUNDS,
+                IDL_PARAM_HAS_BOUNDS,
                 4096,
                 1 << 40,
             );
             pcount = 2;
         }
-        RING0_OP_STORAGE_DISK_FORMAT => {
+        OP_STORAGE_DISK_FORMAT => {
             params[0] = param_spec(
                 1,
                 "device",
                 IdlPrimitiveType::U16,
-                RING0_IDL_PARAM_REQUIRED | RING0_IDL_PARAM_HAS_BOUNDS,
+                IDL_PARAM_REQUIRED | IDL_PARAM_HAS_BOUNDS,
                 1,
                 1024,
             );
             params[1] = param_spec(2, "approval-id", IdlPrimitiveType::U64, 0, 1, u64::MAX);
             pcount = 2;
         }
-        RING0_OP_STORAGE_SNAPSHOT | RING0_OP_STORAGE_POOL_INSPECT | RING0_OP_NS_STAT => {
+        OP_STORAGE_SNAPSHOT | OP_STORAGE_POOL_INSPECT | OP_NS_STAT => {
             params[0] = param_spec(
                 1,
                 "device",
                 IdlPrimitiveType::U16,
-                RING0_IDL_PARAM_HAS_BOUNDS,
+                IDL_PARAM_HAS_BOUNDS,
                 1,
                 1024,
             );
             pcount = 1;
         }
-        RING0_OP_STORAGE_GROWTH_QUERY => {
+        OP_STORAGE_GROWTH_QUERY => {
             params[0] = param_spec(
                 1,
                 "window",
                 IdlPrimitiveType::DurationSecs,
-                RING0_IDL_PARAM_HAS_BOUNDS,
+                IDL_PARAM_HAS_BOUNDS,
                 3600,
                 31_536_000,
             );
             pcount = 1;
         }
-        RING0_OP_IDL_SCHEMA_INSPECT | RING0_OP_CONSOLE_THEME => {
+        OP_IDL_SCHEMA_INSPECT | OP_CONSOLE_THEME | OP_NS_WORKSPACE_ACTIVATE => {
             params[0] = param_spec(
                 1,
                 "name",
                 IdlPrimitiveType::BoundedUtf8,
-                RING0_IDL_PARAM_REQUIRED,
+                IDL_PARAM_REQUIRED,
                 0,
                 48,
             );
             pcount = 1;
         }
-        RING0_OP_CONSOLE_POWER_HALT => {
+        OP_STORAGE_MOUNT => {
+            params[0] = param_spec(
+                1,
+                "volume-id",
+                IdlPrimitiveType::U16,
+                IDL_PARAM_REQUIRED | IDL_PARAM_HAS_BOUNDS,
+                1,
+                1024,
+            );
+            params[1] = param_spec(
+                2,
+                "target",
+                IdlPrimitiveType::BoundedUtf8,
+                IDL_PARAM_REQUIRED,
+                0,
+                48,
+            );
+            params[2] = param_spec(3, "mode", IdlPrimitiveType::BoundedUtf8, 0, 0, 16);
+            pcount = 3;
+        }
+        OP_STORAGE_UNMOUNT => {
+            params[0] = param_spec(
+                1,
+                "target",
+                IdlPrimitiveType::BoundedUtf8,
+                IDL_PARAM_REQUIRED,
+                0,
+                48,
+            );
+            pcount = 1;
+        }
+        OP_CONSOLE_POWER_HALT => {
             params[0] = param_spec(1, "approval-id", IdlPrimitiveType::U64, 0, 1, u64::MAX);
             pcount = 1;
         }
-        RING0_OP_USER_JOB_CANCEL => {
+        OP_USER_JOB_CANCEL => {
             params[0] = param_spec(
                 1,
                 "job-id",
                 IdlPrimitiveType::U64,
-                RING0_IDL_PARAM_REQUIRED | RING0_IDL_PARAM_HAS_BOUNDS,
+                IDL_PARAM_REQUIRED | IDL_PARAM_HAS_BOUNDS,
                 1,
                 u64::MAX,
             );
@@ -267,7 +300,7 @@ pub fn build_builtin_idl_contract_at(i: usize) -> Option<IdlOpContractV2> {
             contract_flags: h.contract_flags,
             effect_mask: IdlEffectMask(h.effect_bits),
             required_cap_rights: h.required_rights,
-            required_cap_kind: RING0_OBJ_DEVICE,
+            required_cap_kind: KERN_OBJ_DEVICE,
             max_args_bytes: 256,
             max_reply_bytes: 512,
             return_schema_id: 1,

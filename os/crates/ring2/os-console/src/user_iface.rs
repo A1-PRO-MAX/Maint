@@ -8,9 +8,7 @@
 //!   fetched only on `resolve_handle`.
 
 use os_abi::error::KernelErrorCode;
-use os_abi::native_bus::{
-    ApprovalAuthority, FrontendKind, LocalHandle, NativePrincipalRole, ObjectId, ObjectVersion,
-};
+use os_abi::native_bus::{FrontendKind, LocalHandle, NativePrincipalRole, ObjectId, ObjectVersion};
 use os_abi::uri::CanonicalUriV2;
 
 /// Handle binding inside a Ring 2 session (object or event subscription).
@@ -83,13 +81,13 @@ impl HandleHotSlot {
 }
 
 /// Interactive Ring 2 session owning local handles and frontend UI role (GUI/TUI/CLI/Voice/Headless).
+/// Strictly unprivileged: Ring 2 sessions NEVER hold supervisor approval authority.
 #[derive(Debug, Clone)]
 pub struct Ring2Session<const H: usize = 16> {
     pub session_badge: u64,
     pub owner_domain_id: u32,
     pub principal_role: NativePrincipalRole,
     pub frontend: FrontendKind,
-    pub approval_authority: ApprovalAuthority,
     hot_slots: [HandleHotSlot; H],
     cold_bindings: [Option<HandleBinding>; H],
     live_mask_lo: u64,
@@ -111,7 +109,6 @@ impl<const H: usize> Ring2Session<H> {
             owner_domain_id,
             principal_role,
             frontend,
-            approval_authority: ApprovalAuthority::None,
             hot_slots: [const { HandleHotSlot::empty() }; H],
             cold_bindings: [const { None }; H],
             live_mask_lo: 0,
@@ -119,17 +116,10 @@ impl<const H: usize> Ring2Session<H> {
         })
     }
 
-    #[must_use]
-    pub const fn approval_authority(&self) -> ApprovalAuthority {
-        self.approval_authority
-    }
-
+    /// Ring 2 interactive sessions NEVER hold supervisor approval authority (strict Ring 1 boundary).
     #[must_use]
     pub const fn can_approve(&self) -> bool {
-        matches!(
-            self.approval_authority,
-            ApprovalAuthority::HumanSupervisor | ApprovalAuthority::BreakGlassAdmin
-        )
+        false
     }
 
     #[must_use]

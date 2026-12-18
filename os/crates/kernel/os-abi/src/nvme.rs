@@ -1,7 +1,7 @@
 //! Strict V2 NVMe FDP/queue and storage placement hint descriptors.
 
 use crate::codec::{crc32c_abi, read_u16_le, read_u32_le, read_u64_le, write_bytes};
-use crate::constants::{RING0_ABI_VERSION, RING0_NVME_FDP_MAGIC, RING0_NVME_QUEUE_MAGIC};
+use crate::constants::{ABI_NVME_FDP_MAGIC, ABI_NVME_QUEUE_MAGIC, ABI_VERSION};
 use crate::error::KernelErrorCode;
 /// 64 B NVMe FDP / ZNS zone descriptor.
 #[repr(C)]
@@ -72,10 +72,10 @@ impl NvmeFdpZoneDescV2 {
     }
 
     pub fn validate(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_NVME_FDP_MAGIC {
+        if self.magic != ABI_NVME_FDP_MAGIC {
             return Err(KernelErrorCode::InvalidMagic);
         }
-        if self.abi_version != RING0_ABI_VERSION {
+        if self.abi_version != ABI_VERSION {
             return Err(KernelErrorCode::UnsupportedVersion);
         }
         if self.nsid == 0 || self.block_size_bytes == 0 || self.zone_size_bytes == 0 {
@@ -157,10 +157,10 @@ impl NvmeQueueCapDescV2 {
     }
 
     pub fn validate(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_NVME_QUEUE_MAGIC {
+        if self.magic != ABI_NVME_QUEUE_MAGIC {
             return Err(KernelErrorCode::InvalidMagic);
         }
-        if self.abi_version != RING0_ABI_VERSION {
+        if self.abi_version != ABI_VERSION {
             return Err(KernelErrorCode::UnsupportedVersion);
         }
         if self.queue_id == 0
@@ -243,10 +243,10 @@ impl ZnsObjectZoneHintV2 {
     }
 
     pub fn validate(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_NVME_FDP_MAGIC {
+        if self.magic != ABI_NVME_FDP_MAGIC {
             return Err(KernelErrorCode::InvalidMagic);
         }
-        if self.abi_version != RING0_ABI_VERSION {
+        if self.abi_version != ABI_VERSION {
             return Err(KernelErrorCode::UnsupportedVersion);
         }
         if self.mutability > 2 || self.replica_tier > 2 || self.placement_handle > 0x0FFF {

@@ -7,12 +7,12 @@
 //! trailing slashes are collapsed canonically.
 
 use crate::codec::write_bytes;
-use crate::constants::{RING0_MAX_AUTHORITY_BYTES, RING0_MAX_SCHEME_BYTES, RING0_MAX_URI_BYTES};
+use crate::constants::{ABI_MAX_AUTHORITY_BYTES, ABI_MAX_SCHEME_BYTES, ABI_MAX_URI_BYTES};
 use crate::crypto::domain_hash;
 use crate::error::KernelErrorCode;
 
 /// Maximum canonical URI length in bytes.
-pub const MAX_CANONICAL_URI_BYTES: usize = RING0_MAX_URI_BYTES;
+pub const MAX_CANONICAL_URI_BYTES: usize = ABI_MAX_URI_BYTES;
 
 /// Fixed-capacity canonical URI (ASCII, lower-case scheme).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,7 +49,7 @@ impl CanonicalUriV2 {
             return Err(KernelErrorCode::InvalidUri);
         };
         let scheme_raw = &raw[..sep];
-        if scheme_raw.is_empty() || scheme_raw.len() > RING0_MAX_SCHEME_BYTES {
+        if scheme_raw.is_empty() || scheme_raw.len() > ABI_MAX_SCHEME_BYTES {
             return Err(KernelErrorCode::InvalidUri);
         }
         let mut out = [0u8; MAX_CANONICAL_URI_BYTES];
@@ -81,7 +81,7 @@ impl CanonicalUriV2 {
             Some(i) => (&rest[..i], &rest[i..]),
             None => (rest, ""),
         };
-        if authority.len() > RING0_MAX_AUTHORITY_BYTES {
+        if authority.len() > ABI_MAX_AUTHORITY_BYTES {
             return Err(KernelErrorCode::InvalidUri);
         }
         for b in authority.bytes() {
@@ -164,7 +164,7 @@ impl CanonicalUriV2 {
                 return Err(KernelErrorCode::InvalidUri);
             }
             pos += 1;
-            if pos > RING0_MAX_SCHEME_BYTES {
+            if pos > ABI_MAX_SCHEME_BYTES {
                 return Err(KernelErrorCode::InvalidUri);
             }
         }
@@ -184,7 +184,7 @@ impl CanonicalUriV2 {
                 return Err(KernelErrorCode::InvalidUri);
             }
             pos += 1;
-            if pos - auth_start > RING0_MAX_AUTHORITY_BYTES {
+            if pos - auth_start > ABI_MAX_AUTHORITY_BYTES {
                 return Err(KernelErrorCode::InvalidUri);
             }
         }
@@ -260,7 +260,7 @@ impl CanonicalUriV2 {
     /// Domain-separated SHA-256 of the canonical URI.
     #[must_use]
     pub fn sha256(&self) -> [u8; 32] {
-        domain_hash(crate::constants::RING0_DOM_URI_V2, self.as_bytes())
+        domain_hash(crate::constants::ABI_DOM_URI_V2, self.as_bytes())
     }
 
     /// Copy canonical bytes into a fixed buffer; returns `BufferTooSmall` if too short.

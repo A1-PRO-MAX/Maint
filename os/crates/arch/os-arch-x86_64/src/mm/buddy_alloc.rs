@@ -10,7 +10,7 @@
 use os_abi::arch_port::FrameId;
 use os_abi::boot::MemoryMapEntryV2;
 use os_abi::boot_handoff::BOOT_NULL_PAGE_BYTES;
-use os_abi::constants::RING0_MEM_TYPE_USABLE;
+use os_abi::constants::KERN_MEM_TYPE_USABLE;
 use os_abi::error::KernelErrorCode;
 
 use crate::paging::PAGE_BYTES;
@@ -98,7 +98,7 @@ impl BuddyFrameAllocator {
     /// (clips physical null page `BOOT_NULL_PAGE_BYTES`; replaces legacy `StaticFrameAllocator`).
     pub fn from_memmap(entries: &[MemoryMapEntryV2]) -> Result<Self, KernelErrorCode> {
         for entry in entries {
-            if entry.mem_type != RING0_MEM_TYPE_USABLE || entry.len_bytes < PAGE_BYTES {
+            if entry.mem_type != KERN_MEM_TYPE_USABLE || entry.len_bytes < PAGE_BYTES {
                 continue;
             }
             let raw_start = entry.base_phys.max(BOOT_NULL_PAGE_BYTES);

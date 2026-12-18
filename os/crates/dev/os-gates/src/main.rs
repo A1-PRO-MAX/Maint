@@ -1,6 +1,6 @@
 //! Entry point for `os-gates`: independent mechanical boundary verification for `os/`.
 //!
-//! Enforces all 19 locked gates (LD-1 through LD-7 + LD-W1/LD-W2 + Driver Isolation + Hygiene + Baseline v2 + User/IDL/Arch/NoHardcoded/Anti-Dup SSOT):
+//! Enforces all 21 locked gates (LD-1 through LD-7 + LD-W1/LD-W2 + Driver Isolation + Hygiene + Baseline v2 + User/IDL/Arch/NoHardcoded/Anti-Dup/NoJargon/ColorIsolation SSOT):
 //! 1. `OS_RING0_NO_CORE_OR_ALLOC`
 //! 2. `OS_RING1_CORE_WHITELIST`
 //! 3. `OS_MODULE_SIZE` (<= 450 lines/file, 0 unconditional dead_code, mandatory ALLOW_REASON)
@@ -14,18 +14,21 @@
 //! 11. `OS_DRIVER_TIER_ISOLATION`
 //! 12. `OS_NO_SCATTERED_DOMAIN_OR_ACPI_STRINGS`
 //! 13. `OS_NO_DUPLICATE_UTIL_OR_MODULO_RING`
-//! 14. `OS_BASELINE_CONTRACT` (Schema v2: >= 84 metrics, >= 28 footprints, 0-alloc invariant)
-//! 15. `OS_USER_ALLOC_ISOLATION` (CPL3 `os-alloc`/`os-user-rt` isolated from Ring 0/1/drivers; audited unsafe budgets)
+//! 14. `OS_BASELINE_CONTRACT` (Schema v2: >= 97 metrics, >= 34 footprints, 0-alloc invariant)
+//! 15. `OS_USER_ALLOC_ISOLATION` (CPL3 `os-alloc`/`os-user-rt` isolated from Ring 0/drivers/Ring 1 libs; audited unsafe budgets)
 //! 16. `OS_IDL_SSOT_NO_HARDCODED_COMMANDS` (`os-console` zero hardcoded `COMMAND_SPECS`)
 //! 17. `OS_ARCH_NO_RAW_MSR_OR_PORT_LITERALS` (MSR/PIC/PS2 hex literals centralized in `cpu/msr.rs`/`cpu/syscall.rs`)
 //! 18. `OS_NO_HARDCODED_RUNTIME_EXPECTATIONS` (zero fake `procs=3`/hardcoded CLI/resolution clamps/scattered offsets)
 //! 19. `OS_NO_CROSS_LAYER_DUPLICATION` (zero duplicate `SharedEpochTracker`/`SmpScheduler`/`encode_pixel`/`wrap_idx`/`SYSCALL_*`/display fonts)
+//! 20. `OS_NO_JARGON_OR_DUMMY_SECRETS` (zero third-party theme brands, jargon buzzwords, or dummy hex secrets in prod `src/`)
+//! 21. `OS_COLOR_ISOLATION_STRICT` (zero trusted palette/approval/supervisor authority tokens in Ring 2 `os-console`/`os-console-bin`)
 
 #![forbid(unsafe_code)]
 
 mod arch_kani;
 mod checks;
 mod driver_hygiene;
+mod security_gates;
 mod user_idl_gates;
 
 use std::env;
@@ -56,7 +59,7 @@ fn main() -> ExitCode {
     };
     let violations = checks::run_all_gates(&os_root);
     if violations.is_empty() {
-        println!("os-gates: PASS (0 violations across all 19 boundary gates)");
+        println!("os-gates: PASS (0 violations across all 21 boundary gates)");
         ExitCode::SUCCESS
     } else {
         for v in &violations {

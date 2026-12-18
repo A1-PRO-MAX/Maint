@@ -6,14 +6,14 @@
 //! `rights <= max_rights_mask`, memory & concurrency quotas).
 
 use os_abi::bitset_pool::valid_mask_u64;
-use os_abi::constants::RING0_MAX_USER_SESSIONS;
+use os_abi::constants::SVC_MAX_USER_SESSIONS;
 use os_abi::error::KernelErrorCode;
 use os_abi::pipeline_abi::UserSessionScopeV2;
 
 /// Fixed-capacity Ring 2 user session registry (`1 <= N <= 64`, 0 heap).
 #[repr(C, align(64))]
 #[derive(Debug, Clone)]
-pub struct UserSessionTable<const N: usize = RING0_MAX_USER_SESSIONS> {
+pub struct UserSessionTable<const N: usize = SVC_MAX_USER_SESSIONS> {
     active_mask: u64,
     hot_session_ids: [u32; N],
     hot_badges: [u64; N],

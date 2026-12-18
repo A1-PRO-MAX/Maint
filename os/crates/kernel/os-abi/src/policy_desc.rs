@@ -2,9 +2,9 @@
 
 use crate::codec::{crc32c_abi, crc32c_update, read_u16_le, read_u32_le, read_u64_le, write_bytes};
 use crate::constants::{
-    RING0_ABI_VERSION, RING0_MAX_BUDGET_DEPTH, RING0_MAX_DELEGATION_DEPTH,
-    RING0_MAX_POLICY_BINDINGS, RING0_MAX_POLICY_CEILINGS, RING0_MAX_POLICY_PREFIXES,
-    RING0_POLICY_DESC_MAGIC, RING0_POLICY_ID_BYTES, RING0_POLICY_SCHEMA_VERSION,
+    ABI_POLICY_DESC_MAGIC, ABI_VERSION, KERN_MAX_BUDGET_DEPTH, SVC_MAX_DELEGATION_DEPTH,
+    SVC_MAX_POLICY_BINDINGS, SVC_MAX_POLICY_CEILINGS, SVC_MAX_POLICY_PREFIXES, SVC_POLICY_ID_BYTES,
+    SVC_POLICY_SCHEMA_VERSION,
 };
 use crate::crypto::domain_hash;
 use crate::error::KernelErrorCode;
@@ -13,7 +13,7 @@ use crate::policy::{
 };
 
 /// Serialized size of [`StaticPolicyDescV2`].
-pub const RING0_POLICY_DESC_BYTES: usize = 2720;
+pub const SVC_POLICY_DESC_BYTES: usize = 2720;
 const POLICY_FIELDS_BYTES: usize = 2684;
 const POLICY_CRC_OFFSET: usize = 2716;
 /// Complete zero-allocation static governance policy descriptor.
@@ -35,17 +35,17 @@ pub struct StaticPolicyDescV2 {
     pub ceiling_count: u16,
     pub profile_id_len: u16,
     pub reserved1: u16,
-    pub profile_id: [u8; RING0_POLICY_ID_BYTES],
-    pub protected_uri_prefixes: [StaticUriPrefixV2; RING0_MAX_POLICY_PREFIXES],
-    pub allowed_mutation_prefixes: [StaticUriPrefixV2; RING0_MAX_POLICY_PREFIXES],
-    pub ceilings: [PrincipalCeilingV2; RING0_MAX_POLICY_CEILINGS],
-    pub bindings: [StaticNamespaceBindingV2; RING0_MAX_POLICY_BINDINGS],
+    pub profile_id: [u8; SVC_POLICY_ID_BYTES],
+    pub protected_uri_prefixes: [StaticUriPrefixV2; SVC_MAX_POLICY_PREFIXES],
+    pub allowed_mutation_prefixes: [StaticUriPrefixV2; SVC_MAX_POLICY_PREFIXES],
+    pub ceilings: [PrincipalCeilingV2; SVC_MAX_POLICY_CEILINGS],
+    pub bindings: [StaticNamespaceBindingV2; SVC_MAX_POLICY_BINDINGS],
     pub policy_sha256: [u8; 32],
     pub crc32c: u32,
 }
 
 const _: () = {
-    assert!(core::mem::size_of::<StaticPolicyDescV2>() == RING0_POLICY_DESC_BYTES);
+    assert!(core::mem::size_of::<StaticPolicyDescV2>() == SVC_POLICY_DESC_BYTES);
     assert!(core::mem::align_of::<StaticPolicyDescV2>() == 8);
     assert!(core::mem::offset_of!(StaticPolicyDescV2, protected_uri_prefixes) == 96);
     assert!(core::mem::offset_of!(StaticPolicyDescV2, ceilings) == 1152);
@@ -58,14 +58,14 @@ impl StaticPolicyDescV2 {
     #[must_use]
     pub const fn zeroed() -> Self {
         Self {
-            magic: RING0_POLICY_DESC_MAGIC,
-            abi_version: RING0_ABI_VERSION,
+            magic: ABI_POLICY_DESC_MAGIC,
+            abi_version: ABI_VERSION,
             deny_agent_subprocesses: 1,
             fail_closed_ledger: 1,
-            schema_version: RING0_POLICY_SCHEMA_VERSION,
+            schema_version: SVC_POLICY_SCHEMA_VERSION,
             default_permit_ttl_secs: 60,
-            max_delegation_depth: RING0_MAX_DELEGATION_DEPTH,
-            max_budget_depth: RING0_MAX_BUDGET_DEPTH,
+            max_delegation_depth: SVC_MAX_DELEGATION_DEPTH,
+            max_budget_depth: KERN_MAX_BUDGET_DEPTH,
             reserved0: 0,
             protected_count: 0,
             allowed_count: 0,
@@ -73,18 +73,18 @@ impl StaticPolicyDescV2 {
             ceiling_count: 0,
             profile_id_len: 0,
             reserved1: 0,
-            profile_id: [0u8; RING0_POLICY_ID_BYTES],
-            protected_uri_prefixes: [StaticUriPrefixV2::empty(); RING0_MAX_POLICY_PREFIXES],
-            allowed_mutation_prefixes: [StaticUriPrefixV2::empty(); RING0_MAX_POLICY_PREFIXES],
-            ceilings: [PrincipalCeilingV2::zeroed(); RING0_MAX_POLICY_CEILINGS],
-            bindings: [StaticNamespaceBindingV2::zeroed(); RING0_MAX_POLICY_BINDINGS],
+            profile_id: [0u8; SVC_POLICY_ID_BYTES],
+            protected_uri_prefixes: [StaticUriPrefixV2::empty(); SVC_MAX_POLICY_PREFIXES],
+            allowed_mutation_prefixes: [StaticUriPrefixV2::empty(); SVC_MAX_POLICY_PREFIXES],
+            ceilings: [PrincipalCeilingV2::zeroed(); SVC_MAX_POLICY_CEILINGS],
+            bindings: [StaticNamespaceBindingV2::zeroed(); SVC_MAX_POLICY_BINDINGS],
             policy_sha256: [0u8; 32],
             crc32c: 0,
         }
     }
 
-    fn encode_fields(&self) -> [u8; RING0_POLICY_DESC_BYTES] {
-        let mut out = [0u8; RING0_POLICY_DESC_BYTES];
+    fn encode_fields(&self) -> [u8; SVC_POLICY_DESC_BYTES] {
+        let mut out = [0u8; SVC_POLICY_DESC_BYTES];
         let _ = write_bytes(&mut out, 0, &self.magic.to_le_bytes());
         let _ = write_bytes(&mut out, 4, &self.abi_version.to_le_bytes());
         let _ = write_bytes(
@@ -153,7 +153,7 @@ impl StaticPolicyDescV2 {
     pub fn seal(&mut self) {
         let mut fields = self.encode_fields();
         let digest = domain_hash(
-            crate::constants::RING0_DOM_POLICY_V2,
+            crate::constants::ABI_DOM_POLICY_V2,
             &fields[..POLICY_FIELDS_BYTES],
         );
         self.policy_sha256 = digest;
@@ -166,17 +166,17 @@ impl StaticPolicyDescV2 {
     pub fn compute_policy_sha256(&self) -> [u8; 32] {
         let fields = self.encode_fields();
         domain_hash(
-            crate::constants::RING0_DOM_POLICY_V2,
+            crate::constants::ABI_DOM_POLICY_V2,
             &fields[..POLICY_FIELDS_BYTES],
         )
     }
 
     /// Encode to little-endian bytes (fields + canonical digest + CRC32C).
     #[must_use]
-    pub fn to_le_bytes(&self) -> [u8; RING0_POLICY_DESC_BYTES] {
+    pub fn to_le_bytes(&self) -> [u8; SVC_POLICY_DESC_BYTES] {
         let mut out = self.encode_fields();
         let digest = domain_hash(
-            crate::constants::RING0_DOM_POLICY_V2,
+            crate::constants::ABI_DOM_POLICY_V2,
             &out[..POLICY_FIELDS_BYTES],
         );
         let _ = write_bytes(&mut out, POLICY_FIELDS_BYTES, &digest);
@@ -188,12 +188,12 @@ impl StaticPolicyDescV2 {
     /// Decode from bytes without trusting stored digest/CRC until [`Self::validate`].
     #[must_use]
     pub fn from_le_bytes(buf: &[u8]) -> Self {
-        let mut profile_id = [0u8; RING0_POLICY_ID_BYTES];
+        let mut profile_id = [0u8; SVC_POLICY_ID_BYTES];
         let _ = write_bytes(&mut profile_id, 0, &buf[32..96]);
-        let mut protected = [StaticUriPrefixV2::empty(); RING0_MAX_POLICY_PREFIXES];
-        let mut allowed = [StaticUriPrefixV2::empty(); RING0_MAX_POLICY_PREFIXES];
-        let mut ceilings = [PrincipalCeilingV2::zeroed(); RING0_MAX_POLICY_CEILINGS];
-        let mut bindings = [StaticNamespaceBindingV2::zeroed(); RING0_MAX_POLICY_BINDINGS];
+        let mut protected = [StaticUriPrefixV2::empty(); SVC_MAX_POLICY_PREFIXES];
+        let mut allowed = [StaticUriPrefixV2::empty(); SVC_MAX_POLICY_PREFIXES];
+        let mut ceilings = [PrincipalCeilingV2::zeroed(); SVC_MAX_POLICY_CEILINGS];
+        let mut bindings = [StaticNamespaceBindingV2::zeroed(); SVC_MAX_POLICY_BINDINGS];
         let mut pos = 96usize;
         for slot in &mut protected {
             slot.len = read_u16_le(buf, pos);
@@ -266,33 +266,33 @@ impl StaticPolicyDescV2 {
 
     /// Validate structural invariants, digest, and CRC.
     pub fn validate(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_POLICY_DESC_MAGIC {
+        if self.magic != ABI_POLICY_DESC_MAGIC {
             return Err(KernelErrorCode::InvalidMagic);
         }
-        if self.abi_version != RING0_ABI_VERSION {
+        if self.abi_version != ABI_VERSION {
             return Err(KernelErrorCode::UnsupportedVersion);
         }
         if self.deny_agent_subprocesses != 1 || self.fail_closed_ledger != 1 {
             return Err(KernelErrorCode::InvalidPolicy);
         }
-        if self.schema_version != RING0_POLICY_SCHEMA_VERSION {
+        if self.schema_version != SVC_POLICY_SCHEMA_VERSION {
             return Err(KernelErrorCode::InvalidPolicy);
         }
         if self.default_permit_ttl_secs == 0
-            || self.max_delegation_depth > RING0_MAX_DELEGATION_DEPTH
-            || self.max_budget_depth > RING0_MAX_BUDGET_DEPTH
+            || self.max_delegation_depth > SVC_MAX_DELEGATION_DEPTH
+            || self.max_budget_depth > KERN_MAX_BUDGET_DEPTH
         {
             return Err(KernelErrorCode::InvalidPolicy);
         }
-        if usize::from(self.protected_count) > RING0_MAX_POLICY_PREFIXES
-            || usize::from(self.allowed_count) > RING0_MAX_POLICY_PREFIXES
-            || usize::from(self.ceiling_count) > RING0_MAX_POLICY_CEILINGS
-            || usize::from(self.binding_count) > RING0_MAX_POLICY_BINDINGS
+        if usize::from(self.protected_count) > SVC_MAX_POLICY_PREFIXES
+            || usize::from(self.allowed_count) > SVC_MAX_POLICY_PREFIXES
+            || usize::from(self.ceiling_count) > SVC_MAX_POLICY_CEILINGS
+            || usize::from(self.binding_count) > SVC_MAX_POLICY_BINDINGS
         {
             return Err(KernelErrorCode::InvalidPolicy);
         }
         let pid_len = usize::from(self.profile_id_len);
-        if pid_len == 0 || pid_len > RING0_POLICY_ID_BYTES {
+        if pid_len == 0 || pid_len > SVC_POLICY_ID_BYTES {
             return Err(KernelErrorCode::InvalidPolicy);
         }
         let mut pid_i = 0usize;
@@ -355,7 +355,7 @@ impl StaticPolicyDescV2 {
     pub fn verify_seal(&self) -> Result<(), KernelErrorCode> {
         let fields = self.encode_fields();
         let digest = domain_hash(
-            crate::constants::RING0_DOM_POLICY_V2,
+            crate::constants::ABI_DOM_POLICY_V2,
             &fields[..POLICY_FIELDS_BYTES],
         );
         if !crate::crypto::ct_eq(&digest, &self.policy_sha256) {

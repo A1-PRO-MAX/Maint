@@ -2,8 +2,8 @@
 
 use crate::codec::{crc32c_abi, write_bytes};
 use crate::constants::{
-    RING0_ABI_VERSION, RING0_ENDPOINT_MAGIC, RING0_FAULT_MAGIC, RING0_IPC_BUFFER_MAGIC,
-    RING0_MAX_CAP_TRANSFER_SLOTS, RING0_NOTIFICATION_MAGIC, RING0_REPLY_MAGIC,
+    ABI_ENDPOINT_MAGIC, ABI_FAULT_MAGIC, ABI_IPC_BUFFER_MAGIC, ABI_NOTIFICATION_MAGIC,
+    ABI_REPLY_MAGIC, ABI_VERSION, KERN_MAX_CAP_TRANSFER_SLOTS,
 };
 use crate::error::KernelErrorCode;
 
@@ -47,7 +47,7 @@ impl MsgTagV2 {
     }
 
     pub fn validate(self) -> Result<(), KernelErrorCode> {
-        if self.msg_words() > 64 || u16::from(self.caps_count()) > RING0_MAX_CAP_TRANSFER_SLOTS {
+        if self.msg_words() > 64 || u16::from(self.caps_count()) > KERN_MAX_CAP_TRANSFER_SLOTS {
             return Err(KernelErrorCode::InvalidField);
         }
         if (self.0 >> 48) != 0 {
@@ -106,10 +106,10 @@ impl EndpointDescV2 {
     }
 
     pub fn validate(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_ENDPOINT_MAGIC {
+        if self.magic != ABI_ENDPOINT_MAGIC {
             return Err(KernelErrorCode::InvalidMagic);
         }
-        if self.abi_version != RING0_ABI_VERSION {
+        if self.abi_version != ABI_VERSION {
             return Err(KernelErrorCode::UnsupportedVersion);
         }
         if self.cap_id == 0 || self.generation == 0 || self.max_queue_depth == 0 {
@@ -177,10 +177,10 @@ impl NotificationDescV2 {
     }
 
     pub fn validate(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_NOTIFICATION_MAGIC {
+        if self.magic != ABI_NOTIFICATION_MAGIC {
             return Err(KernelErrorCode::InvalidMagic);
         }
-        if self.abi_version != RING0_ABI_VERSION {
+        if self.abi_version != ABI_VERSION {
             return Err(KernelErrorCode::UnsupportedVersion);
         }
         if self.cap_id == 0 || self.generation == 0 {
@@ -240,10 +240,10 @@ impl ReplyDescV2 {
     }
 
     pub fn validate(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_REPLY_MAGIC {
+        if self.magic != ABI_REPLY_MAGIC {
             return Err(KernelErrorCode::InvalidMagic);
         }
-        if self.abi_version != RING0_ABI_VERSION {
+        if self.abi_version != ABI_VERSION {
             return Err(KernelErrorCode::UnsupportedVersion);
         }
         if self.cap_id == 0 || self.generation == 0 {
@@ -305,10 +305,10 @@ impl IpcBufferDescV2 {
     }
 
     pub fn validate(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_IPC_BUFFER_MAGIC {
+        if self.magic != ABI_IPC_BUFFER_MAGIC {
             return Err(KernelErrorCode::InvalidMagic);
         }
-        if self.abi_version != RING0_ABI_VERSION {
+        if self.abi_version != ABI_VERSION {
             return Err(KernelErrorCode::UnsupportedVersion);
         }
         if self.cap_id == 0
@@ -373,10 +373,10 @@ impl FaultFrameV2 {
     }
 
     pub fn validate(&self) -> Result<(), KernelErrorCode> {
-        if self.magic != RING0_FAULT_MAGIC {
+        if self.magic != ABI_FAULT_MAGIC {
             return Err(KernelErrorCode::InvalidMagic);
         }
-        if self.abi_version != RING0_ABI_VERSION {
+        if self.abi_version != ABI_VERSION {
             return Err(KernelErrorCode::UnsupportedVersion);
         }
         if self.fault_code == 0 || self.faulting_tcb_id == 0 {

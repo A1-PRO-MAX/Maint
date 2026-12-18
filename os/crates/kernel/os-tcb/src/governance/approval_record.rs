@@ -3,22 +3,22 @@
 use core::fmt;
 use os_abi::bus_payload::ElicitationRespondPayloadV2;
 use os_abi::constants::{
-    RING0_APPROVAL_APPROVED, RING0_APPROVAL_CANCELLED, RING0_APPROVAL_CONSUMED,
-    RING0_APPROVAL_DENIED, RING0_APPROVAL_EXPIRED, RING0_APPROVAL_NONCE_BYTES,
-    RING0_APPROVAL_PENDING, RING0_DEFAULT_APPROVAL_RETENTION_TICKS, RING0_REDACTED_DEBUG_LABEL,
+    ABI_REDACTED_DEBUG_LABEL, SVC_APPROVAL_APPROVED, SVC_APPROVAL_CANCELLED, SVC_APPROVAL_CONSUMED,
+    SVC_APPROVAL_DENIED, SVC_APPROVAL_EXPIRED, SVC_APPROVAL_NONCE_BYTES, SVC_APPROVAL_PENDING,
+    SVC_DEFAULT_APPROVAL_RETENTION_TICKS,
 };
 use os_abi::crypto::{ct_eq, is_entropy_healthy};
 use os_abi::native_bus::approval_action_sha256;
 
-pub const APPROVAL_PENDING: u8 = RING0_APPROVAL_PENDING;
-pub const APPROVAL_APPROVED: u8 = RING0_APPROVAL_APPROVED;
-pub const APPROVAL_DENIED: u8 = RING0_APPROVAL_DENIED;
-pub const APPROVAL_EXPIRED: u8 = RING0_APPROVAL_EXPIRED;
-pub const APPROVAL_CANCELLED: u8 = RING0_APPROVAL_CANCELLED;
-pub const APPROVAL_CONSUMED: u8 = RING0_APPROVAL_CONSUMED;
+pub const APPROVAL_PENDING: u8 = SVC_APPROVAL_PENDING;
+pub const APPROVAL_APPROVED: u8 = SVC_APPROVAL_APPROVED;
+pub const APPROVAL_DENIED: u8 = SVC_APPROVAL_DENIED;
+pub const APPROVAL_EXPIRED: u8 = SVC_APPROVAL_EXPIRED;
+pub const APPROVAL_CANCELLED: u8 = SVC_APPROVAL_CANCELLED;
+pub const APPROVAL_CONSUMED: u8 = SVC_APPROVAL_CONSUMED;
 
 /// Default retention window (ticks) before a terminal approval slot becomes reclaimable.
-pub const DEFAULT_APPROVAL_RETENTION_TICKS: u64 = RING0_DEFAULT_APPROVAL_RETENTION_TICKS;
+pub const DEFAULT_APPROVAL_RETENTION_TICKS: u64 = SVC_DEFAULT_APPROVAL_RETENTION_TICKS;
 
 /// Proof token constructible only inside the kernel when an invocation enters through the
 /// dedicated `ApprovalEndpoint` (never through an ordinary caller endpoint).
@@ -51,7 +51,7 @@ pub struct ApprovalRecord {
     pub expires_tick: u64,
     pub terminal_tick: u64,
     pub state: u8,
-    pub(crate) nonce: Option<[u8; RING0_APPROVAL_NONCE_BYTES]>,
+    pub(crate) nonce: Option<[u8; SVC_APPROVAL_NONCE_BYTES]>,
 }
 
 impl fmt::Debug for ApprovalRecord {
@@ -66,7 +66,7 @@ impl fmt::Debug for ApprovalRecord {
             .field("expires_tick", &self.expires_tick)
             .field("terminal_tick", &self.terminal_tick)
             .field("state", &self.state)
-            .field("nonce", &RING0_REDACTED_DEBUG_LABEL)
+            .field("nonce", &ABI_REDACTED_DEBUG_LABEL)
             .finish()
     }
 }
@@ -88,7 +88,7 @@ impl ApprovalRecord {
     /// Nonce is never exposed in ordinary caller frames (kernel / dedicated approval channel only).
     /// Returns `None` for unoccupied or terminal records.
     #[must_use]
-    pub const fn nonce(&self) -> Option<[u8; RING0_APPROVAL_NONCE_BYTES]> {
+    pub const fn nonce(&self) -> Option<[u8; SVC_APPROVAL_NONCE_BYTES]> {
         self.nonce
     }
 

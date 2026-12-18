@@ -12,8 +12,9 @@ use os_abi::error::KernelErrorCode;
 
 use super::types::{
     CommitPolicy, DomainMemoryLedger, GlobalMemoryAccounting, MemoryClass, PAGE_BYTES,
-    SharedRegionEntry, VmaEntry, VmaHandle, va_ranges_overlap,
+    SharedRegionEntry, VmaEntry, VmaHandle,
 };
+use super::vma_index::VmaRangeIndex;
 
 /// Fixed-capacity arch-neutral Private / Committed / Shared memory conservation controller.
 #[derive(Debug, Clone)]
@@ -39,6 +40,7 @@ pub struct MemoryCommitController<
     pub(super) domains: [DomainMemoryLedger; DOMAINS],
     pub(super) vmas: [VmaEntry; VMAS],
     pub(super) shared: [SharedRegionEntry; SHARED],
+    pub(super) vma_index: VmaRangeIndex<VMAS>,
 }
 
 impl<const DOMAINS: usize, const VMAS: usize, const SHARED: usize>
@@ -78,6 +80,7 @@ impl<const DOMAINS: usize, const VMAS: usize, const SHARED: usize>
             domains: [const { DomainMemoryLedger::empty() }; DOMAINS],
             vmas: [const { VmaEntry::empty() }; VMAS],
             shared: [const { SharedRegionEntry::empty() }; SHARED],
+            vma_index: VmaRangeIndex::new(),
         })
     }
 
@@ -224,31 +227,18 @@ impl<const DOMAINS: usize, const VMAS: usize, const SHARED: usize>
         {
             return Err(KernelErrorCode::InvalidField);
         }
-        if page_count
+        let Some(end_vaddr) = page_count
             .checked_mul(PAGE_BYTES)
             .and_then(|bytes| base_vaddr.checked_add(bytes))
-            .is_none()
-        {
+        else {
             return Err(KernelErrorCode::InvalidLength);
-        }
+        };
         let free_mask = (!self.active_vma_mask) & (!self.retired_vma_mask) & Self::VMA_VALID_MASK;
         if free_mask == 0 {
             return Err(KernelErrorCode::QuotaExceeded);
         }
-        let mut scan = self.active_vma_mask;
-        while scan != 0 {
-            let i = scan.trailing_zeros() as usize;
-            scan &= scan - 1;
-            if self.vmas[i].domain_id == domain_id
-                && va_ranges_overlap(
-                    base_vaddr,
-                    page_count,
-                    self.vmas[i].base_vaddr,
-                    self.vmas[i].reserved_pages,
-                )
-            {
-                return Err(KernelErrorCode::ProviderConflict);
-            }
+        if self.vma_index.has_overlap(domain_id, base_vaddr, end_vaddr) {
+            return Err(KernelErrorCode::ProviderConflict);
         }
         Ok(free_mask.trailing_zeros() as usize)
     }
@@ -285,6 +275,9 @@ impl<const DOMAINS: usize, const VMAS: usize, const SHARED: usize>
             .generation
             .checked_add(1)
             .ok_or(KernelErrorCode::CapRetired)?;
+        let end_vaddr = base_vaddr.saturating_add(page_count.saturating_mul(PAGE_BYTES));
+        self.vma_index
+            .insert(domain_id, base_vaddr, end_vaddr, slot as u16)?;
         self.active_vma_mask |= 1u64 << slot;
         self.vmas[slot] = VmaEntry {
             active: true,

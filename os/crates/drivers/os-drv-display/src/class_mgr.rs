@@ -2,9 +2,9 @@
 
 use os_abi::bitset_pool::GenHandle;
 use os_abi::constants::{
-    PCI_SPEC_CLASS_DISPLAY, RING0_BUS_KIND_FIRMWARE_TABLE, RING0_BUS_KIND_PCIE_ECAM,
-    RING0_DOMAIN_DISPLAY, RING0_DRIVER_CLASS_DISPLAY, RING0_MATCH_BUS, RING0_MATCH_CLASS,
-    RING0_MATCH_DEVICE, RING0_MATCH_VENDOR, VIRTIO_SPEC_DEV_GPU, VIRTIO_SPEC_PCI_VENDOR_ID,
+    BUS_KIND_FIRMWARE_TABLE, BUS_KIND_PCIE_ECAM, DOMAIN_DISPLAY, DRV_CLASS_DISPLAY,
+    PCI_SPEC_CLASS_DISPLAY, SVC_MATCH_BUS, SVC_MATCH_CLASS, SVC_MATCH_DEVICE, SVC_MATCH_VENDOR,
+    VIRTIO_SPEC_DEV_GPU, VIRTIO_SPEC_PCI_VENDOR_ID,
 };
 use os_abi::device_abi::{
     DeviceDescV2, DriverBindPlanV2, DriverClassId, DriverClassManagerPort, DriverMatchRuleV2,
@@ -20,9 +20,9 @@ pub fn default_display_match_rules(image_hash_prefix: u64) -> [DriverMatchRuleV2
     [
         DriverMatchRuleV2 {
             rule_id: 4001,
-            class_id: RING0_DRIVER_CLASS_DISPLAY,
-            bus_kind: RING0_BUS_KIND_PCIE_ECAM,
-            match_mask: RING0_MATCH_BUS | RING0_MATCH_VENDOR | RING0_MATCH_DEVICE,
+            class_id: DRV_CLASS_DISPLAY,
+            bus_kind: BUS_KIND_PCIE_ECAM,
+            match_mask: SVC_MATCH_BUS | SVC_MATCH_VENDOR | SVC_MATCH_DEVICE,
             vendor_id: VIRTIO_SPEC_PCI_VENDOR_ID,
             device_id: VIRTIO_SPEC_DEV_GPU,
             driver_image_hash_prefix: image_hash_prefix,
@@ -34,9 +34,9 @@ pub fn default_display_match_rules(image_hash_prefix: u64) -> [DriverMatchRuleV2
         .seal(),
         DriverMatchRuleV2 {
             rule_id: 4002,
-            class_id: RING0_DRIVER_CLASS_DISPLAY,
-            bus_kind: RING0_BUS_KIND_FIRMWARE_TABLE,
-            match_mask: RING0_MATCH_BUS | RING0_MATCH_CLASS,
+            class_id: DRV_CLASS_DISPLAY,
+            bus_kind: BUS_KIND_FIRMWARE_TABLE,
+            match_mask: SVC_MATCH_BUS | SVC_MATCH_CLASS,
             class_code: PCI_SPEC_CLASS_DISPLAY,
             driver_image_hash_prefix: image_hash_prefix,
             priority: 100,
@@ -95,7 +95,7 @@ impl<const MAX_DEVS: usize> DriverClassManagerPort for DisplayClassManager<MAX_D
             class_id: DriverClassId::DISPLAY.0,
             placement_class: TaskPlacementClass::InteractiveForeground as u8,
             requested_pasid_flag: 0,
-            domain_id: u32::from(RING0_DOMAIN_DISPLAY)
+            domain_id: u32::from(DOMAIN_DISPLAY)
                 .saturating_mul(100)
                 .saturating_add(dev.device_uid & 0x3F),
             service_id: rule

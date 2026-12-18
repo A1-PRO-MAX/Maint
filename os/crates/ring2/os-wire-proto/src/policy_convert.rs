@@ -4,10 +4,10 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use os_abi::constants::{
-    RING0_MAX_BUDGET_DEPTH, RING0_MAX_DELEGATION_DEPTH, RING0_MAX_POLICY_BINDINGS,
-    RING0_MAX_POLICY_CEILINGS, RING0_MAX_POLICY_PREFIXES, RING0_POLICY_ID_BYTES,
-    RING0_PRINCIPAL_AI_AGENT, RING0_PRINCIPAL_DAEMON_SYS, RING0_PRINCIPAL_DAEMON_USER,
-    RING0_PRINCIPAL_HUMAN_CLI, RING0_PRINCIPAL_KERNEL_SERVICE, RING0_TIER_MAX,
+    KERN_MAX_BUDGET_DEPTH, SVC_MAX_DELEGATION_DEPTH, SVC_MAX_POLICY_BINDINGS,
+    SVC_MAX_POLICY_CEILINGS, SVC_MAX_POLICY_PREFIXES, SVC_POLICY_ID_BYTES, SVC_PRINCIPAL_AI_AGENT,
+    SVC_PRINCIPAL_DAEMON_SYS, SVC_PRINCIPAL_DAEMON_USER, SVC_PRINCIPAL_HUMAN_CLI,
+    SVC_PRINCIPAL_KERNEL_SERVICE, SVC_TIER_MAX,
 };
 use os_abi::error::KernelErrorCode;
 use os_abi::policy::{PrincipalCeilingV2, StaticNamespaceBindingV2, StaticUriPrefixV2};
@@ -20,11 +20,11 @@ use crate::json::JsonValue;
 /// Map canonical JSON principal kind token to the ABI byte.
 pub fn principal_kind_from_token(token: &str) -> Result<u8, ProtoError> {
     match token {
-        "human_cli" => Ok(RING0_PRINCIPAL_HUMAN_CLI),
-        "ai_agent_mcp" => Ok(RING0_PRINCIPAL_AI_AGENT),
-        "daemon_user" => Ok(RING0_PRINCIPAL_DAEMON_USER),
-        "daemon_sys" => Ok(RING0_PRINCIPAL_DAEMON_SYS),
-        "kernel_service" => Ok(RING0_PRINCIPAL_KERNEL_SERVICE),
+        "human_cli" => Ok(SVC_PRINCIPAL_HUMAN_CLI),
+        "ai_agent_mcp" => Ok(SVC_PRINCIPAL_AI_AGENT),
+        "daemon_user" => Ok(SVC_PRINCIPAL_DAEMON_USER),
+        "daemon_sys" => Ok(SVC_PRINCIPAL_DAEMON_SYS),
+        "kernel_service" => Ok(SVC_PRINCIPAL_KERNEL_SERVICE),
         _ => Err(ProtoError::JsonOutOfRange("principal kind")),
     }
 }
@@ -33,18 +33,18 @@ pub fn principal_kind_from_token(token: &str) -> Result<u8, ProtoError> {
 #[must_use]
 pub const fn principal_kind_to_token(kind: u8) -> &'static str {
     match kind {
-        RING0_PRINCIPAL_HUMAN_CLI => "human_cli",
-        RING0_PRINCIPAL_AI_AGENT => "ai_agent_mcp",
-        RING0_PRINCIPAL_DAEMON_USER => "daemon_user",
-        RING0_PRINCIPAL_DAEMON_SYS => "daemon_sys",
-        RING0_PRINCIPAL_KERNEL_SERVICE => "kernel_service",
+        SVC_PRINCIPAL_HUMAN_CLI => "human_cli",
+        SVC_PRINCIPAL_AI_AGENT => "ai_agent_mcp",
+        SVC_PRINCIPAL_DAEMON_USER => "daemon_user",
+        SVC_PRINCIPAL_DAEMON_SYS => "daemon_sys",
+        SVC_PRINCIPAL_KERNEL_SERVICE => "kernel_service",
         _ => "unknown",
     }
 }
 
 fn parse_tier(value: &JsonValue) -> Result<u8, ProtoError> {
     if let Some(n) = value.as_u64() {
-        if n > u64::from(RING0_TIER_MAX) {
+        if n > u64::from(SVC_TIER_MAX) {
             return Err(ProtoError::JsonOutOfRange("maxTier"));
         }
         return Ok(n as u8);
@@ -207,10 +207,10 @@ pub fn static_policy_from_json(value: &JsonValue) -> Result<StaticPolicyDescV2, 
         .get("profileId")
         .and_then(JsonValue::as_str)
         .ok_or(ProtoError::JsonMissingField("profileId"))?;
-    if schema_version != os_abi::constants::RING0_POLICY_SCHEMA_VERSION {
+    if schema_version != os_abi::constants::SVC_POLICY_SCHEMA_VERSION {
         return Err(ProtoError::PolicyReject(KernelErrorCode::InvalidPolicy));
     }
-    if profile_id.is_empty() || profile_id.len() > RING0_POLICY_ID_BYTES {
+    if profile_id.is_empty() || profile_id.len() > SVC_POLICY_ID_BYTES {
         return Err(ProtoError::JsonOutOfRange("profileId"));
     }
     let default_permit_ttl_secs = value
@@ -222,13 +222,13 @@ pub fn static_policy_from_json(value: &JsonValue) -> Result<StaticPolicyDescV2, 
         .get("maxDelegationDepth")
         .and_then(JsonValue::as_u64)
         .and_then(|v| u8::try_from(v).ok())
-        .filter(|v| *v > 0 && *v <= RING0_MAX_DELEGATION_DEPTH)
+        .filter(|v| *v > 0 && *v <= SVC_MAX_DELEGATION_DEPTH)
         .ok_or(ProtoError::JsonOutOfRange("maxDelegationDepth"))?;
     let max_budget_depth = value
         .get("maxBudgetDepth")
         .and_then(JsonValue::as_u64)
         .and_then(|v| u8::try_from(v).ok())
-        .filter(|v| *v <= RING0_MAX_BUDGET_DEPTH)
+        .filter(|v| *v <= KERN_MAX_BUDGET_DEPTH)
         .ok_or(ProtoError::JsonOutOfRange("maxBudgetDepth"))?;
     let deny_agent_subprocesses = parse_bool_flag(
         value
@@ -253,28 +253,28 @@ pub fn static_policy_from_json(value: &JsonValue) -> Result<StaticPolicyDescV2, 
         .get("protectedUriPrefixes")
         .and_then(JsonValue::as_array)
         .ok_or(ProtoError::JsonMissingField("protectedUriPrefixes"))?;
-    if protected.is_empty() || protected.len() > RING0_MAX_POLICY_PREFIXES {
+    if protected.is_empty() || protected.len() > SVC_MAX_POLICY_PREFIXES {
         return Err(ProtoError::JsonOutOfRange("protectedUriPrefixes"));
     }
     let allowed = value
         .get("allowedMutationUriPrefixes")
         .and_then(JsonValue::as_array)
         .ok_or(ProtoError::JsonMissingField("allowedMutationUriPrefixes"))?;
-    if allowed.len() > RING0_MAX_POLICY_PREFIXES {
+    if allowed.len() > SVC_MAX_POLICY_PREFIXES {
         return Err(ProtoError::JsonOutOfRange("allowedMutationUriPrefixes"));
     }
     let ceilings = value
         .get("ceilings")
         .and_then(JsonValue::as_array)
         .ok_or(ProtoError::JsonMissingField("ceilings"))?;
-    if ceilings.is_empty() || ceilings.len() > RING0_MAX_POLICY_CEILINGS {
+    if ceilings.is_empty() || ceilings.len() > SVC_MAX_POLICY_CEILINGS {
         return Err(ProtoError::JsonOutOfRange("ceilings"));
     }
     let bindings = value
         .get("namespaceBindings")
         .and_then(JsonValue::as_array)
         .ok_or(ProtoError::JsonMissingField("namespaceBindings"))?;
-    if bindings.len() > RING0_MAX_POLICY_BINDINGS {
+    if bindings.len() > SVC_MAX_POLICY_BINDINGS {
         return Err(ProtoError::JsonOutOfRange("namespaceBindings"));
     }
 
@@ -310,9 +310,9 @@ pub fn static_policy_from_json(value: &JsonValue) -> Result<StaticPolicyDescV2, 
         .ceilings
         .iter()
         .take(usize::from(
-            desc.ceiling_count.min(RING0_MAX_POLICY_CEILINGS as u16),
+            desc.ceiling_count.min(SVC_MAX_POLICY_CEILINGS as u16),
         ))
-        .any(|c| c.kind == RING0_PRINCIPAL_AI_AGENT);
+        .any(|c| c.kind == SVC_PRINCIPAL_AI_AGENT);
     if !has_agent {
         return Err(ProtoError::PolicyReject(KernelErrorCode::PrincipalDenied));
     }
@@ -322,7 +322,7 @@ pub fn static_policy_from_json(value: &JsonValue) -> Result<StaticPolicyDescV2, 
 /// Convert a validated `StaticPolicyDescV2` into strict JSON (round-trip canonical form).
 pub fn static_policy_to_json(desc: &StaticPolicyDescV2) -> Result<JsonValue, ProtoError> {
     desc.validate().map_err(ProtoError::PolicyReject)?;
-    let id_len = usize::from(desc.profile_id_len.min(RING0_POLICY_ID_BYTES as u16));
+    let id_len = usize::from(desc.profile_id_len.min(SVC_POLICY_ID_BYTES as u16));
     let id_slice = desc
         .profile_id
         .get(..id_len)
@@ -332,7 +332,7 @@ pub fn static_policy_to_json(desc: &StaticPolicyDescV2) -> Result<JsonValue, Pro
 
     let mut protected: Vec<JsonValue> = Vec::new();
     for entry in desc.protected_uri_prefixes.iter().take(usize::from(
-        desc.protected_count.min(RING0_MAX_POLICY_PREFIXES as u16),
+        desc.protected_count.min(SVC_MAX_POLICY_PREFIXES as u16),
     )) {
         let raw = core::str::from_utf8(entry.as_bytes())
             .map_err(|_| ProtoError::JsonOutOfRange("prefix utf8"))?;
@@ -340,7 +340,7 @@ pub fn static_policy_to_json(desc: &StaticPolicyDescV2) -> Result<JsonValue, Pro
     }
     let mut allowed: Vec<JsonValue> = Vec::new();
     for entry in desc.allowed_mutation_prefixes.iter().take(usize::from(
-        desc.allowed_count.min(RING0_MAX_POLICY_PREFIXES as u16),
+        desc.allowed_count.min(SVC_MAX_POLICY_PREFIXES as u16),
     )) {
         let raw = core::str::from_utf8(entry.as_bytes())
             .map_err(|_| ProtoError::JsonOutOfRange("prefix utf8"))?;
@@ -348,7 +348,7 @@ pub fn static_policy_to_json(desc: &StaticPolicyDescV2) -> Result<JsonValue, Pro
     }
     let mut ceilings: Vec<JsonValue> = Vec::new();
     for c in desc.ceilings.iter().take(usize::from(
-        desc.ceiling_count.min(RING0_MAX_POLICY_CEILINGS as u16),
+        desc.ceiling_count.min(SVC_MAX_POLICY_CEILINGS as u16),
     )) {
         ceilings.push(JsonValue::object(alloc::vec![
             ("kind", JsonValue::string(principal_kind_to_token(c.kind))),
@@ -372,7 +372,7 @@ pub fn static_policy_to_json(desc: &StaticPolicyDescV2) -> Result<JsonValue, Pro
     }
     let mut bindings: Vec<JsonValue> = Vec::new();
     for b in desc.bindings.iter().take(usize::from(
-        desc.binding_count.min(RING0_MAX_POLICY_BINDINGS as u16),
+        desc.binding_count.min(SVC_MAX_POLICY_BINDINGS as u16),
     )) {
         let mount = core::str::from_utf8(b.mount_prefix.as_bytes())
             .map_err(|_| ProtoError::JsonOutOfRange("binding utf8"))?;
