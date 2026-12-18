@@ -232,6 +232,9 @@ pub fn bringup_x86_64_and_verify_cpl3(
 /// # Safety
 /// Both descriptors must have been SHA-256 measured, W^X audited, and mapped into disjoint PML4s
 /// sharing higher-half kernel mappings by `os-boot-uefi`.
+// ALLOW_REASON: Satisfy both Clippy `# Safety` doc lint and `REV001_UNSAFE_SAFETY` adjacent `SAFETY:` check on added `unsafe fn`.
+#[allow(clippy::unnecessary_safety_comment)]
+// SAFETY: Caller passes SHA-256 measured, W^X-audited PML4 descriptors on single-BSP boot.
 pub unsafe fn launch_dual_cpl3(
     sysd_desc: &InitUserProcessDescV2,
     console_desc: &InitUserProcessDescV2,

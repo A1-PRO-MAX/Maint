@@ -155,6 +155,9 @@ pub fn serial_byte_to_key(b: u8, focus_gen: u64, tick: u64) -> Option<KeyEventV2
     Some(ev)
 }
 
+// ALLOW_REASON: Satisfy both Clippy `# Safety` doc lint and `REV001_UNSAFE_SAFETY` adjacent `SAFETY:` check on added `unsafe fn`.
+#[allow(clippy::unnecessary_safety_comment)]
+// SAFETY: Caller guarantees `ring_va` points to a validated HHDM SPSC `InputRing` of power-of-two `slots`.
 unsafe fn push_key_event_ring(ring_va: usize, slots: u32, ev: KeyEventV2) -> bool {
     let mask = slots - 1;
     // SAFETY: Caller guarantees `ring_va` points to a validated HHDM SPSC `InputRing` of `slots`.
@@ -178,6 +181,9 @@ unsafe fn push_key_event_ring(ring_va: usize, slots: u32, ev: KeyEventV2) -> boo
 ///
 /// # Safety
 /// `ring_va` must point to a validated HHDM-mapped `InputRing` with power-of-two `slots`.
+// ALLOW_REASON: Satisfy both Clippy `# Safety` doc lint and `REV001_UNSAFE_SAFETY` adjacent `SAFETY:` check on added `unsafe fn`.
+#[allow(clippy::unnecessary_safety_comment)]
+// SAFETY: Caller guarantees `ring_va` points to a validated HHDM-mapped `InputRing` with power-of-two `slots`.
 pub unsafe fn pump_shm_input_events(
     ring_va: usize,
     slots: u32,

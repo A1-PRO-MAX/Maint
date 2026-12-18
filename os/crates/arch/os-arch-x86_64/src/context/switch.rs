@@ -86,6 +86,9 @@ impl ContextFrame {
 /// # Safety
 /// Caller must execute at CPL0 and guarantee `pml4_phys` is a valid W^X-audited 4-level page table
 /// mapping the identical higher-half kernel text, stack, and per-CPU descriptor area.
+// ALLOW_REASON: Satisfy both Clippy `# Safety` doc lint and `REV001_UNSAFE_SAFETY` adjacent `SAFETY:` check on added `unsafe fn`.
+#[allow(clippy::unnecessary_safety_comment)]
+// SAFETY: Caller executes at CPL0 with a W^X-audited higher-half-compatible PML4 physical address.
 #[cfg(target_os = "none")]
 pub unsafe fn write_cr3_phys(pml4_phys: u64) {
     // SAFETY: Caller guarantees `pml4_phys` is a validated higher-half-compatible PML4 root.

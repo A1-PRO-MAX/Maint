@@ -120,6 +120,9 @@ fn stamp_percpu_slot(percpu: &mut PerCpuArea, slot: &Cpl3ProcessSlot) {
 ///
 /// # Safety
 /// Must be called once on single-BSP boot before switching CR3 to `sysd_desc.pml4_phys`.
+// ALLOW_REASON: Satisfy both Clippy `# Safety` doc lint and `REV001_UNSAFE_SAFETY` adjacent `SAFETY:` check on added `unsafe fn`.
+#[allow(clippy::unnecessary_safety_comment)]
+// SAFETY: Caller invokes once on single-BSP boot with validated disjoint Ring 1 and Ring 2 PML4 roots.
 pub unsafe fn prepare_dual_cpl3(
     kernel_pml4_phys: u64,
     sysd_desc: &InitUserProcessDescV2,

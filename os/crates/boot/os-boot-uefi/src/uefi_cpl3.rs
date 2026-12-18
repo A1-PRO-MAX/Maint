@@ -75,6 +75,9 @@ struct Cpl3ImageLayout {
     map_ring1_private: bool,
 }
 
+// ALLOW_REASON: Satisfy both Clippy `# Safety` doc lint and `REV001_UNSAFE_SAFETY` adjacent `SAFETY:` check on added `unsafe fn`.
+#[allow(clippy::unnecessary_safety_comment)]
+// SAFETY: Caller guarantees `bs` is valid before `ExitBootServices` and `parsed` validated `elf_bytes`.
 #[inline(never)]
 pub(crate) unsafe fn map_parsed_elf_segments<S: PageFrameSink>(
     bs: *mut EfiBootServices,
@@ -128,6 +131,9 @@ struct Cpl3BuildCtx {
     interactive_mode: bool,
 }
 
+// ALLOW_REASON: Satisfy both Clippy `# Safety` doc lint and `REV001_UNSAFE_SAFETY` adjacent `SAFETY:` check on added `unsafe fn`.
+#[allow(clippy::unnecessary_safety_comment)]
+// SAFETY: Caller guarantees `bs` is valid before `ExitBootServices` and `ctx` holds live boot mappings.
 #[inline(never)]
 unsafe fn build_isolated_cpl3_desc<S: PageFrameSink>(
     bs: *mut EfiBootServices,
@@ -224,8 +230,9 @@ unsafe fn build_isolated_cpl3_desc<S: PageFrameSink>(
 ///
 /// # Safety
 /// Must be called before `ExitBootServices` after higher-half kernel/ACPI/FB mappings exist in `kernel_ptb`.
-// ALLOW_REASON: bare-metal UEFI staging helper passes explicit physical/UEFI descriptors without heap.
-#[allow(clippy::too_many_arguments)]
+// ALLOW_REASON: bare-metal UEFI staging helper passes explicit physical/UEFI descriptors without heap and satisfies `REV001_UNSAFE_SAFETY`.
+#[allow(clippy::too_many_arguments, clippy::unnecessary_safety_comment)]
+// SAFETY: Caller invokes before `ExitBootServices` after higher-half kernel/ACPI/FB mappings exist.
 pub unsafe fn stage_dual_cpl3_bundle<S: PageFrameSink>(
     image_handle: *mut c_void,
     bs: *mut EfiBootServices,

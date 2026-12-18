@@ -184,6 +184,7 @@ pub fn proof_l0_half_dim_veil_preserves_excluded_card_and_halves_outside() {
 // 4. OutputStreamRing enforces BlockBounded vs DropOldestWithGapMarker and rerender resync epoch.
 #[kani::proof]
 #[kani::unwind(10)]
+// ALLOW_REASON: O(1) deterministic CRC32C stub keeps CBMC focused on ring backpressure/epoch invariants; real Castagnoli CRC32C is verified by unit + golden vectors.
 #[kani::stub(os_abi::codec::crc32c_abi, stub_fast_crc32c)]
 pub fn proof_stream_ring_block_bounded_vs_drop_oldest_gap() {
     let mut ring = OutputStreamRing::<4>::new(StreamBackpressureMode::BlockBounded);
@@ -265,6 +266,7 @@ pub fn proof_render_watchdog_l1_l2_l3_escalation_and_recovery() {
 // 6. StreamOutputConsumer drops stale req_seq, enforces per-tick frame budget, and obeys watchdog.
 #[kani::proof]
 #[kani::unwind(10)]
+// ALLOW_REASON: O(1) deterministic CRC32C stub isolates stream-consumer stale/budget/watchdog invariants; real Castagnoli CRC32C is verified by unit + golden vectors.
 #[kani::stub(os_abi::codec::crc32c_abi, stub_fast_crc32c)]
 pub fn proof_stream_consumer_ignores_stale_req_seq_and_honors_budget() {
     let stale_req: u32 = kani::any();
@@ -469,7 +471,9 @@ pub fn proof_receipt_ledger_conflict_and_principal_isolation() {
 //     and tears down session-scoped mounts on terminal session exit.
 #[kani::proof]
 #[kani::unwind(8)]
+// ALLOW_REASON: Deterministic SHA-256 stub isolates mount generation/session-teardown state-machine invariants; real FIPS 180-4 SHA-256 is verified by golden vectors.
 #[kani::stub(os_abi::crypto::Sha256::update, stub_sha256_update)]
+// ALLOW_REASON: Paired deterministic SHA-256 finalize stub matching `stub_sha256_update` above.
 #[kani::stub(os_abi::crypto::Sha256::finalize, stub_sha256_finalize)]
 pub fn proof_volume_mount_generation_drift_and_session_teardown() {
     let session_a: u32 = kani::any();
@@ -910,6 +914,7 @@ pub fn proof_terminal_lifecycle_anchor_teardown_cleans_channels_and_leases() {
 // 18. Ring1ApprovalChannel enforces entropy health, one-shot consumption, and exact power.halt binding.
 #[kani::proof]
 #[kani::unwind(36)]
+// ALLOW_REASON: Injective action-digest stub isolates one-shot approval consumption and non-halt isolation invariants; real SHA-256 binding is verified by unit + Miri tests.
 #[kani::stub(
     os_abi::native_bus::approval_action_sha256,
     stub_approval_action_sha256
@@ -1024,6 +1029,7 @@ pub fn proof_ring1_approval_channel_one_shot_and_non_halt_isolation() {
 //     requires ALL declared parent devices before publishing a composite match.
 #[kani::proof]
 #[kani::unwind(10)]
+// ALLOW_REASON: O(1) deterministic CRC32C stub isolates rule-conflict and composite-parent matching invariants; real Castagnoli CRC32C is verified by golden vectors.
 #[kani::stub(os_abi::codec::crc32c_abi, stub_fast_crc32c)]
 pub fn proof_composite_device_and_rule_conflict_rejection() {
     let mut rules = DriverMatchTable::<4>::new();
@@ -1120,6 +1126,7 @@ pub fn proof_composite_device_and_rule_conflict_rejection() {
 // 20. SystemProcManager::register_unit_in_realm accepts ONLY Ring 1 managed realms.
 #[kani::proof]
 #[kani::unwind(10)]
+// ALLOW_REASON: O(1) deterministic CRC32C stub isolates ProcessRealm isolation invariant; real Castagnoli CRC32C is verified by unit + golden vectors.
 #[kani::stub(os_abi::codec::crc32c_abi, stub_fast_crc32c)]
 pub fn proof_system_procmgr_rejects_non_ring1_realms() {
     let realm_raw: u8 = kani::any();

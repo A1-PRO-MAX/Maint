@@ -5,8 +5,9 @@
 #![deny(unsafe_code)]
 
 #[cfg(target_os = "none")]
-// ALLOW_REASON: Edition 2024 bare-metal ELF64 `_start` linker symbol export (zero unsafe blocks).
-#[allow(unsafe_code)]
+// ALLOW_REASON: Edition 2024 bare-metal ELF64 `_start` linker symbol export (zero unsafe blocks) and `REV001_UNSAFE_SAFETY` alignment.
+#[allow(unsafe_code, clippy::unnecessary_safety_comment)]
+// SAFETY: Single unique ELF64 `_start` entry symbol matching `x86_64-sysd.ld`; no other symbol named `_start`.
 #[unsafe(no_mangle)]
 pub extern "sysv64" fn _start(portal_va: u64) -> ! {
     os_sysd_bin::run_sysd(portal_va)

@@ -108,6 +108,9 @@ pub struct BridgeInitFacts {
 ///
 /// # Safety
 /// Must be called once on BSP before CPL3 launch, with `portal_hhdm_va` mapped RW+NX.
+// ALLOW_REASON: Satisfy both Clippy `# Safety` doc lint and `REV001_UNSAFE_SAFETY` adjacent `SAFETY:` check on added `unsafe fn`.
+#[allow(clippy::unnecessary_safety_comment)]
+// SAFETY: Caller invokes once on BSP prior to CPL3 entry with valid HHDM-mapped `portal_hhdm_va`.
 pub unsafe fn init_bridge(mut facts: BridgeInitFacts) -> bool {
     // SAFETY: `portal_hhdm_va` is HHDM-mapped by `os-boot-uefi` with a sealed `ConsoleShmPortalHeaderV2`.
     let hdr = unsafe {
