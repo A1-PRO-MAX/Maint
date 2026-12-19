@@ -6,6 +6,12 @@
 
 ## [Unreleased]
 
+### Added
+- `maint-dev`、`.githooks/` 与 `.github/workflows/`：新增统一 `commit_spec` 单一权威校验引擎（`CS001`–`CS012`、必填 scope、移除旧 `sec` 别名、空行、结构化正文、`Verification:` 结果状态、PR 正文与注解标签校验）、双轨路由与原子压缩合入 `maint-dev git route` / `git check-range` / `git integrate`，以及 `maint-dev release readiness` / `release cut-tag` 与双语规范文档（`docs/commit-and-release-standard.{md,zh-CN.md}`）。
+
+### Changed
+- `.github/workflows/{pr-review,security-audit,release}.yml` 与 `.githooks/{commit-msg,pre-push}`：在 `compat-sarif-review` 中复用 `maint-dev.exe` 执行 PR 正文与提交区间校验，钩子兼容 `CARGO_TARGET_DIR` 并阻断超规模/高危直推 `main`，`release.yml` 补齐 `origin/main` 祖先可达、双语 `CHANGELOG*.md`、标签正文校验、SHA-256 逐文件复核与发布后资产校验。
+
 ## [5.0.0] - 2026-12-19
 
 ### Added

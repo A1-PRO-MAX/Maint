@@ -226,3 +226,19 @@ timings:
 # Install repo-local .githooks into core.hooksPath
 install-hooks:
     git config --local core.hooksPath .githooks
+
+# Classify diff into local_main (small/low-risk) vs pull_request (large/high-risk)
+route base="main" head="HEAD":
+    cargo run -p maint-dev --bin maint-dev -- git route --base {{base}} --head {{head}} --format json
+
+# Dry-run or execute atomic local-main squash integration for small low-risk branches
+integrate branch msg_file:
+    cargo run -p maint-dev --bin maint-dev -- git integrate --from {{branch}} --message-file {{msg_file}} --dry-run --format json
+
+# Check release readiness for workspace Cargo.toml version against origin/main and bilingual CHANGELOG
+release-ready:
+    cargo run -p maint-dev --bin maint-dev -- release readiness --format json
+
+# Preview standardized annotated release tag creation (add --approve --push via maint-dev directly to publish)
+cut-tag:
+    cargo run -p maint-dev --bin maint-dev -- release cut-tag --dry-run --format json
