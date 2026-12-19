@@ -1,7 +1,7 @@
 use maint_core::config::{CleanCatalogOverrideCfg, Policy};
 use maint_core::rules::{
-    HostPathEnv, PathOriginSpec, RecognitionZoneSpec, RegisteredRuleSpec, RuleMatcherSpec,
-    SemanticAnchor, merge_rule_specs, merge_zone_specs, resolve_origin_path,
+    HostPathEnv, PathOriginSpec, RecognitionZoneSpec, RegisteredRuleSpec, merge_rule_specs,
+    merge_zone_specs, resolve_origin_path,
 };
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -21,10 +21,12 @@ mod resolvers;
 mod rules_apps;
 mod rules_core;
 mod rules_system;
+mod static_spec;
 
 pub use rules_apps::OPTIONAL_APP_RULES;
 pub use rules_core::CORE_OS_RULES;
 pub use rules_system::OPTIONAL_EXT_RULES;
+pub use static_spec::{CleanRuleApproval, StaticCleanRule, StaticPathOrigin, StaticRuleMatcher};
 
 #[cfg(feature = "full-scanners")]
 pub use resolvers::discover_rustup_tmp_roots_with_env;
@@ -33,249 +35,9 @@ pub use resolvers::{
     resolve_toolchain_store_roots_with_env,
 };
 
-/// Compile-time zero-heap path origin descriptor converted lazily into [`PathOriginSpec`].
-#[derive(Debug, Clone, Copy)]
-pub enum StaticPathOrigin {
-    WindowsDir(&'static str),
-    LocalAppData(&'static str),
-    LocalAppDataLow(&'static str),
-    AppData(&'static str),
-    ProgramData(&'static str),
-    UserHome(&'static str),
-    DevRoot(&'static str),
-    ToolCache {
-        key: &'static str,
-        fallback: Option<&'static StaticPathOrigin>,
-        sub: &'static str,
-    },
-}
+use static_spec::DEFAULT_STATIC_RULE;
 
-impl StaticPathOrigin {
-    #[inline(never)]
-    fn to_spec(self) -> PathOriginSpec {
-        match self {
-            Self::WindowsDir(rel) => PathOriginSpec::Anchor {
-                anchor: SemanticAnchor::SystemRoot,
-                rel: rel.to_owned(),
-            },
-            Self::LocalAppData(rel) => PathOriginSpec::Anchor {
-                anchor: SemanticAnchor::UserData,
-                rel: rel.to_owned(),
-            },
-            Self::LocalAppDataLow(rel) => {
-                let trimmed = rel.trim_start_matches(['\\', '/']);
-                let combined = if trimmed.is_empty() {
-                    "AppData/LocalLow".to_owned()
-                } else {
-                    format!("AppData/LocalLow/{trimmed}")
-                };
-                PathOriginSpec::Anchor {
-                    anchor: SemanticAnchor::UserHome,
-                    rel: combined,
-                }
-            }
-            Self::AppData(rel) => PathOriginSpec::Anchor {
-                anchor: SemanticAnchor::UserConfig,
-                rel: rel.to_owned(),
-            },
-            Self::ProgramData(rel) => PathOriginSpec::Anchor {
-                anchor: SemanticAnchor::SystemData,
-                rel: rel.to_owned(),
-            },
-            Self::UserHome(rel) => PathOriginSpec::Anchor {
-                anchor: SemanticAnchor::UserHome,
-                rel: rel.to_owned(),
-            },
-            Self::DevRoot(rel) => PathOriginSpec::Anchor {
-                anchor: SemanticAnchor::DevWorkspace,
-                rel: rel.to_owned(),
-            },
-            Self::ToolCache { key, fallback, sub } => PathOriginSpec::ToolCache {
-                key: key.to_owned(),
-                fallback: fallback.map(|fb| Box::new(fb.to_spec())),
-                sub: sub.to_owned(),
-            },
-        }
-    }
-}
-
-/// Compile-time zero-heap rule matcher descriptor converted lazily into [`RuleMatcherSpec`].
-#[derive(Debug, Clone, Copy)]
-pub enum StaticRuleMatcher {
-    DirSize,
-    AgedEntries {
-        min_age_days: u32,
-        exclude_regex: &'static str,
-        stale_swap_vhdx_hours: Option<u32>,
-    },
-    KeepNewestSubdirs {
-        keep: usize,
-    },
-    VersionedSubdirs {
-        regex: &'static str,
-        min_count: usize,
-        clean_obsolete: bool,
-        numeric_tail: bool,
-    },
-    AgedLogsAndBackups {
-        extensions: &'static [&'static str],
-        min_size_bytes: u64,
-        min_age_days: u32,
-        exclude_path_regex: &'static str,
-    },
-    RecycleBinQuery,
-}
-
-impl StaticRuleMatcher {
-    #[inline(never)]
-    fn to_spec(self) -> RuleMatcherSpec {
-        match self {
-            Self::DirSize => RuleMatcherSpec::DirSize,
-            Self::AgedEntries {
-                min_age_days,
-                exclude_regex,
-                stale_swap_vhdx_hours,
-            } => RuleMatcherSpec::AgedEntries {
-                min_age_days,
-                exclude_regex: exclude_regex.to_owned(),
-                stale_swap_vhdx_hours,
-            },
-            Self::KeepNewestSubdirs { keep } => RuleMatcherSpec::KeepNewestSubdirs { keep },
-            Self::VersionedSubdirs {
-                regex,
-                min_count,
-                clean_obsolete,
-                numeric_tail,
-            } => RuleMatcherSpec::VersionedSubdirs {
-                regex: regex.to_owned(),
-                min_count,
-                clean_obsolete,
-                numeric_tail,
-                readonly_patterns: Vec::new(),
-            },
-            Self::AgedLogsAndBackups {
-                extensions,
-                min_size_bytes,
-                min_age_days,
-                exclude_path_regex,
-            } => RuleMatcherSpec::AgedLogsAndBackups {
-                extensions: extensions.iter().map(|s| (*s).to_owned()).collect(),
-                min_size_bytes,
-                min_age_days,
-                exclude_path_regex: exclude_path_regex.to_owned(),
-            },
-            Self::RecycleBinQuery => RuleMatcherSpec::RecycleBinQuery,
-        }
-    }
-}
-
-/// Typed approval semantics mapped 1:1 to canonical wire display tags.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CleanRuleApproval {
-    Yes,
-    No,
-    ByR1,
-    ReportOnly,
-}
-
-impl CleanRuleApproval {
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Yes => "是",
-            Self::No => "否",
-            Self::ByR1 => "按R1",
-            Self::ReportOnly => "只报告",
-        }
-    }
-}
-
-/// Compile-time `const` clean rule descriptor (`0` startup heap allocations / `.text` drop glue).
-#[derive(Debug, Clone, Copy)]
-pub struct StaticCleanRule {
-    pub id: &'static str,
-    pub zone_id: &'static str,
-    pub name: &'static str,
-    pub pack: &'static str,
-    pub is_core_os: bool,
-    pub origin: Option<StaticPathOrigin>,
-    pub matcher: StaticRuleMatcher,
-    pub approval: &'static str,
-    pub action_tier: &'static str,
-    pub elevate: bool,
-    pub cleanable: bool,
-    pub use_phys: bool,
-    pub min_report_bytes: u64,
-    pub trigger_gb: Option<f64>,
-    pub lock_procs: &'static [&'static str],
-    pub requires_capabilities: &'static [&'static str],
-    pub detect_paths: &'static [StaticPathOrigin],
-    pub service_deps: &'static [&'static str],
-    pub note: &'static str,
-    pub enabled: bool,
-}
-
-pub(super) const DEFAULT_STATIC_RULE: StaticCleanRule = StaticCleanRule {
-    id: "",
-    zone_id: maint_core::rules::ZONE_CACHES_BLINDSPOT,
-    name: "",
-    pack: "optional",
-    is_core_os: false,
-    origin: None,
-    matcher: StaticRuleMatcher::DirSize,
-    approval: CleanRuleApproval::No.as_str(),
-    action_tier: maint_core::config::catalog::RULE_TIER_T1_USER_AUTO_SAFE,
-    elevate: false,
-    cleanable: false,
-    use_phys: false,
-    min_report_bytes: 0,
-    trigger_gb: None,
-    lock_procs: &[],
-    requires_capabilities: &[],
-    detect_paths: &[],
-    service_deps: &[],
-    note: "",
-    enabled: true,
-};
-
-impl StaticCleanRule {
-    /// Materialize a dynamic [`RegisteredRuleSpec`] through a single shared out-of-line helper.
-    #[inline(never)]
-    #[must_use]
-    pub fn to_registered_spec(&self) -> RegisteredRuleSpec {
-        RegisteredRuleSpec {
-            id: self.id.to_owned(),
-            zone_id: self.zone_id.to_owned(),
-            name: self.name.to_owned(),
-            origin: self.origin.map(StaticPathOrigin::to_spec),
-            matcher: self.matcher.to_spec(),
-            approval: self.approval.to_owned(),
-            action_tier: self.action_tier.to_owned(),
-            elevate: self.elevate,
-            cleanable: self.cleanable,
-            use_phys: self.use_phys,
-            min_report_bytes: self.min_report_bytes,
-            trigger_gb: self.trigger_gb,
-            lock_procs: self.lock_procs.iter().map(|s| (*s).to_owned()).collect(),
-            requires_capabilities: self
-                .requires_capabilities
-                .iter()
-                .map(|s| (*s).to_owned())
-                .collect(),
-            detect_paths: self
-                .detect_paths
-                .iter()
-                .copied()
-                .map(StaticPathOrigin::to_spec)
-                .collect(),
-            service_deps: self.service_deps.iter().map(|s| (*s).to_owned()).collect(),
-            note: self.note.to_owned(),
-            enabled: self.enabled,
-        }
-    }
-}
-
-/// Iterate every built-in static rule descriptor (`CORE_OS_RULES` followed by optional ecosystem packs).
+/// Iterate every built-in static rule descriptor (`CORE_OS_RULES` followed by any optional rule slices).
 pub fn all_static_clean_rules() -> impl Iterator<Item = &'static StaticCleanRule> {
     CORE_OS_RULES
         .iter()
@@ -340,7 +102,7 @@ fn builtin_enabled_registered_rules_slice() -> &'static [RegisteredRuleSpec] {
     builtin_registered_rules_slice()
 }
 
-/// Unified built-in declarative rule specs (`CleanerML`-inspired SSOT covering OS temp, Dev Drive, and blindspots).
+/// Unified built-in declarative rule specs (`CleanerML`-inspired SSOT covering OS temp and caches).
 /// Prefers the active [`maint_core::PlatformRuleCatalogPort`] when supported (e.g. POSIX / custom OS),
 /// falling back cleanly to the static cross-anchor catalog.
 #[must_use]
@@ -358,7 +120,7 @@ pub fn effective_recognition_zones(policy: &Policy) -> Vec<RecognitionZoneSpec> 
     merge_zone_specs(&policy.scan_zones, &policy.registered_zones)
 }
 
-/// Effective rules merging built-in catalog + internalized manual rules with `policy.registered_rules`.
+/// Effective rules merging built-in catalog + host rules with `policy.registered_rules`.
 #[must_use]
 pub fn effective_registered_rules(policy: &Policy) -> Vec<RegisteredRuleSpec> {
     effective_registered_rules_with_overrides(policy, None)
@@ -472,56 +234,40 @@ pub fn visit_effective_registered_rules_with_overrides(
     }
 }
 
-/// Canonical built-in `T1_USER_AUTO_SAFE` imperative cleanup category IDs mirrored 1:1 with `maint_remediate::clean::CLEANUP_RULES`.
+/// Canonical built-in `reversible_local` cleanup category IDs mirrored 1:1 with `maint_remediate::clean::CLEANUP_RULES`.
 pub const BUILTIN_SAFE_CLEAN_RULE_IDS: &[(&str, &str)] = &[
     (
-        "A1",
-        maint_core::config::catalog::RULE_TIER_T1_USER_AUTO_SAFE,
+        "os.user_temp",
+        maint_core::config::catalog::ACCESS_TIER_REVERSIBLE_LOCAL,
     ),
     (
-        "A3",
-        maint_core::config::catalog::RULE_TIER_T1_USER_AUTO_SAFE,
+        "os.user_crash_dumps",
+        maint_core::config::catalog::ACCESS_TIER_REVERSIBLE_LOCAL,
     ),
     (
-        "A4",
-        maint_core::config::catalog::RULE_TIER_T1_USER_AUTO_SAFE,
+        "os.wer_user_archive",
+        maint_core::config::catalog::ACCESS_TIER_REVERSIBLE_LOCAL,
     ),
     (
-        "A5",
-        maint_core::config::catalog::RULE_TIER_T1_USER_AUTO_SAFE,
+        "os.wer_user_queue",
+        maint_core::config::catalog::ACCESS_TIER_REVERSIBLE_LOCAL,
     ),
     (
-        "A8",
-        maint_core::config::catalog::RULE_TIER_T1_USER_AUTO_SAFE,
+        "os.package_manager_temp",
+        maint_core::config::catalog::ACCESS_TIER_REVERSIBLE_LOCAL,
     ),
     (
-        "A10",
-        maint_core::config::catalog::RULE_TIER_T1_USER_AUTO_SAFE,
-    ),
-    (
-        "A12",
-        maint_core::config::catalog::RULE_TIER_T1_USER_AUTO_SAFE,
-    ),
-    (
-        "A13",
-        maint_core::config::catalog::RULE_TIER_T1_USER_AUTO_SAFE,
-    ),
-    (
-        "B4",
-        maint_core::config::catalog::RULE_TIER_T1_USER_AUTO_SAFE,
-    ),
-    (
-        "A15",
-        maint_core::config::catalog::RULE_TIER_T1_USER_AUTO_SAFE,
+        "storage.workspace_caches",
+        maint_core::config::catalog::ACCESS_TIER_REVERSIBLE_LOCAL,
     ),
 ];
 
-/// Complete ordered list of `T1_USER_AUTO_SAFE` cleanup categories combining imperative rules and declarative catalog rules.
+/// Complete ordered list of `reversible_local` cleanup categories combining core and policy rules.
 #[must_use]
-pub fn all_t1_safe_clean_categories(policy: &Policy) -> Vec<String> {
+pub fn all_reversible_clean_categories(policy: &Policy) -> Vec<String> {
     let mut ids: Vec<String> = Vec::new();
     for &(id, tier) in BUILTIN_SAFE_CLEAN_RULE_IDS {
-        if tier == maint_core::config::catalog::RULE_TIER_T1_USER_AUTO_SAFE
+        if tier == maint_core::config::catalog::ACCESS_TIER_REVERSIBLE_LOCAL
             && !ids.iter().any(|x| x == id)
         {
             ids.push(id.to_owned());
@@ -535,13 +281,13 @@ pub fn all_t1_safe_clean_categories(policy: &Policy) -> Vec<String> {
     ids
 }
 
-/// Default safe auto-clean categories (`T1_USER_AUTO_SAFE`, `cleanable = true`) resolved from [`effective_registered_rules`].
+/// Default safe reversible auto-clean categories (`reversible_local`, `cleanable = true`) resolved from [`effective_registered_rules`].
 #[must_use]
 pub fn default_safe_clean_categories(policy: &Policy) -> Vec<String> {
     let mut ids: Vec<String> = Vec::new();
     visit_effective_registered_rules(policy, |rule| {
         if rule.cleanable
-            && rule.action_tier == maint_core::config::catalog::RULE_TIER_T1_USER_AUTO_SAFE
+            && rule.action_tier == maint_core::config::catalog::ACCESS_TIER_REVERSIBLE_LOCAL
             && !rule.id.trim().is_empty()
             && !ids.iter().any(|x| x == &rule.id)
         {
@@ -549,7 +295,10 @@ pub fn default_safe_clean_categories(policy: &Policy) -> Vec<String> {
         }
     });
     if ids.is_empty() {
-        vec!["A1".to_owned(), "A3".to_owned()]
+        vec![
+            "os.user_crash_dumps".to_owned(),
+            "os.wer_user_queue".to_owned(),
+        ]
     } else {
         ids
     }

@@ -316,7 +316,7 @@ impl Default for AutoGcPathRuleSpec {
                 rel: String::new(),
             },
             matcher: RuleMatcherSpec::DirSize,
-            action_tier: "T2_CONFIRM".to_owned(),
+            action_tier: crate::config::catalog::ACCESS_TIER_ELEVATED_SYSTEM.to_owned(),
             action_kind: crate::config::catalog::ACTION_KIND_NONE.to_owned(),
             safe_auto: false,
             min_reclaim_mb: 32,
@@ -460,8 +460,10 @@ impl Default for RegisteredRuleSpec {
             name: String::new(),
             origin: None,
             matcher: RuleMatcherSpec::DirSize,
-            approval: "按R1".to_owned(),
-            action_tier: "T2_CONFIRM".to_owned(),
+            approval: maint_primitives::ApprovalMode::PolicyRule
+                .as_str()
+                .to_owned(),
+            action_tier: crate::config::catalog::ACCESS_TIER_ELEVATED_SYSTEM.to_owned(),
             elevate: false,
             cleanable: false,
             use_phys: false,
@@ -1462,7 +1464,10 @@ where
         }
         if !matches!(
             r.action_tier.as_str(),
-            "T0_REPORT" | "T1_USER_AUTO_SAFE" | "T2_CONFIRM" | "T3_ELEVATED"
+            crate::config::catalog::ACCESS_TIER_READ_ONLY
+                | crate::config::catalog::ACCESS_TIER_REVERSIBLE_LOCAL
+                | crate::config::catalog::ACCESS_TIER_ELEVATED_SYSTEM
+                | crate::config::catalog::ACCESS_TIER_ELEVATED_BATCH
         ) {
             return Err(MaintError::InvalidConfig(format!(
                 "invalid actionTier `{}` on rule `{}`",
@@ -1509,7 +1514,9 @@ where
         }
         if !matches!(
             ar.action_tier.as_str(),
-            "T0_REPORT" | "T1_USER_AUTO_SAFE" | "T2_CONFIRM"
+            crate::config::catalog::ACCESS_TIER_READ_ONLY
+                | crate::config::catalog::ACCESS_TIER_REVERSIBLE_LOCAL
+                | crate::config::catalog::ACCESS_TIER_ELEVATED_SYSTEM
         ) {
             return Err(MaintError::InvalidConfig(format!(
                 "invalid actionTier `{}` on autogc rule `{}`",

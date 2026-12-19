@@ -1,22 +1,18 @@
 //! Unified Config Plane (`ConfigPlanePool`, typed domain projections, and reader provenance registry).
-//!
-//! Organizes Maint's runtime configuration into **8 orthogonal logical domains** backed by
-//! **4 compact config groups + 1 Medium-IL user extension file**:
-//! 1. `config/policy(.local).json` -> `core_host`, `storage_gc`, `daemon_runtime`, `sessions_memory`
-//! 2. `config/network(.local).json` -> `network` (unifies `profile`, `ports`, `doh`, admin `stacks`)
-//! 3. `config/logging-policy(.local).json` -> `observability_logs` (unifies logging, rotation, retention & `telemetryDigest`)
-//! 4. `config/catalog-overrides.local.json` -> `governance_ssot` (sparse overrides on compiled-in SSOT catalogs)
-//! 5. `<out_dir>/config/third-party-extensions.json` -> `user_extensions` (Medium-IL only; `maintd-sys` never reads)
 
 pub mod contract;
+pub mod pool;
+
 pub use contract::{
     ConfigDiffEntry, ContractValidationReport, ContractViolation, check_pointer_contract,
-    compute_json_patch_diff, config_lkg_path, load_config_lkg_snapshot, save_config_lkg_snapshot,
-    validate_catalog_overrides_contract, validate_network_contract,
+    compute_json_patch_diff, validate_catalog_overrides_contract, validate_network_contract,
     validate_observability_contract, validate_policy_contract,
 };
+pub use pool::{
+    ConfigDomainStatusRow, ConfigPlanePool, build_domain_inventory, global_config_plane_pool,
+    inventory_rows,
+};
 
-use crate::config::HomePaths;
 use crate::config::catalog_overrides::CatalogOverridesDoc;
 use crate::config::governance_cfg::{ElevationRegistry, GovernanceMatrix};
 use crate::config::logging_cfg::LoggingPolicy;
@@ -30,13 +26,11 @@ use crate::config::policy::{
 };
 use crate::config::session_cfg::{AgentCatalogDoc, SessionGovernanceCfg};
 use crate::error::{MaintError, Result};
-use crate::pool::{ConfigSnapshotCache, PoolStats};
 use crate::rules::{AutoGcPathRuleSpec, RecognitionZoneSpec, RegisteredRuleSpec};
-use crate::sync::sha256_hex_file;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::path::Path;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -78,21 +72,15 @@ impl ConfigDomainId {
     }
 
     pub fn parse(raw: &str) -> Result<Self> {
-        match raw.trim().to_ascii_lowercase().as_str() {
-            "core_host" | "core" | "host" => Ok(Self::CoreHost),
-            "storage_gc" | "storage" | "gc" | "autogc" => Ok(Self::StorageGc),
-            "network" | "net" => Ok(Self::Network),
-            "observability_logs" | "observability" | "logs" | "logging" => {
-                Ok(Self::ObservabilityLogs)
+        let norm = raw.trim();
+        for &domain in &Self::ALL {
+            if norm == domain.id() {
+                return Ok(domain);
             }
-            "daemon_runtime" | "daemon" | "daemons" | "runtime" => Ok(Self::DaemonRuntime),
-            "sessions_memory" | "sessions" | "memory" | "ai" => Ok(Self::SessionsMemory),
-            "governance_ssot" | "governance" | "ssot" | "catalog" => Ok(Self::GovernanceSsot),
-            "user_extensions" | "extensions" | "ext" => Ok(Self::UserExtensions),
-            other => Err(MaintError::InvalidConfig(format!(
-                "unknown config domain `{other}` (expected core_host|storage_gc|network|observability_logs|daemon_runtime|sessions_memory|governance_ssot|user_extensions)"
-            ))),
         }
+        Err(MaintError::InvalidConfig(format!(
+            "unknown config domain `{norm}` (expected core_host|storage_gc|network|observability_logs|daemon_runtime|sessions_memory|governance_ssot|user_extensions)"
+        )))
     }
 }
 
@@ -112,8 +100,6 @@ pub struct ConfigDomainSpec {
     pub key_sections: &'static [&'static str],
 }
 
-/// Compile-time SSOT provenance catalog documenting every configuration domain,
-/// its physical storage file, IL trust wall, consuming crates, and hot-reload group.
 pub const CONFIG_DOMAIN_SPECS: &[ConfigDomainSpec] = &[
     ConfigDomainSpec {
         id: "core_host",
@@ -145,7 +131,7 @@ pub const CONFIG_DOMAIN_SPECS: &[ConfigDomainSpec] = &[
     },
     ConfigDomainSpec {
         id: "storage_gc",
-        title: "4-Zone Storage Thresholds, AutoGC, Clean & WSL Clean",
+        title: "4-Zone Storage Thresholds, Storage Reclaim, Clean & WSL Clean",
         physical_target: "policy",
         base_file: crate::config::catalog::REL_POLICY_JSON,
         overlay_file: crate::config::catalog::REL_POLICY_LOCAL_JSON,
@@ -222,7 +208,7 @@ pub const CONFIG_DOMAIN_SPECS: &[ConfigDomainSpec] = &[
     },
     ConfigDomainSpec {
         id: "daemon_runtime",
-        title: "Dual-IL Daemon Scheduling, Hot Reload, Pools, Governor & Companions",
+        title: "Standard/Elevated Daemon Scheduling, Hot Reload, Pools, Governor & Companions",
         physical_target: "policy",
         base_file: crate::config::catalog::REL_POLICY_JSON,
         overlay_file: crate::config::catalog::REL_POLICY_LOCAL_JSON,
@@ -341,8 +327,8 @@ pub struct StorageGcView<'a> {
     pub scan_zones: &'a ScanZoneCfg,
     pub clean_behavior: &'a CleanBehaviorCfg,
     pub wsl_clean: &'a WslCleanCfg,
-    pub a1_temp_exclude_regex: &'a str,
-    pub a6_exclude_dir_regex: &'a str,
+    pub temp_exclude_regex: &'a str,
+    pub exclude_dir_regex: &'a str,
     pub custom_project_markers: &'a [CustomProjectMarkerSpec],
     pub blindspot_vendor_safelist_extra: &'a [String],
     pub dev_drive_skip_dirs_extra: &'a [String],
@@ -445,8 +431,8 @@ impl ConfigPlaneSnapshot {
             scan_zones: &p.scan_zones,
             clean_behavior: &p.clean_behavior,
             wsl_clean: &p.wsl_clean,
-            a1_temp_exclude_regex: &p.a1_temp_exclude_regex,
-            a6_exclude_dir_regex: &p.a6_exclude_dir_regex,
+            temp_exclude_regex: &p.temp_exclude_regex,
+            exclude_dir_regex: &p.exclude_dir_regex,
             custom_project_markers: &p.custom_project_markers,
             blindspot_vendor_safelist_extra: &p.blindspot_vendor_safelist_extra,
             dev_drive_skip_dirs_extra: &p.dev_drive_skip_dirs_extra,
@@ -518,283 +504,4 @@ impl ConfigPlaneSnapshot {
         self.catalog_overrides
             .apply_to_elevation_registry(proxy_configured, main_dir)
     }
-}
-
-/// Unified per-domain hot-reload snapshot pool replacing scattered global config caches.
-pub struct ConfigPlanePool {
-    policy: ConfigSnapshotCache<Policy>,
-    network: ConfigSnapshotCache<NetworkConfig>,
-    observability: ConfigSnapshotCache<LoggingPolicy>,
-    catalog_overrides: ConfigSnapshotCache<CatalogOverridesDoc>,
-}
-
-impl ConfigPlanePool {
-    #[must_use]
-    pub fn new() -> Self {
-        Self {
-            policy: ConfigSnapshotCache::new(16),
-            network: ConfigSnapshotCache::new(16),
-            observability: ConfigSnapshotCache::new(16),
-            catalog_overrides: ConfigSnapshotCache::new(8),
-        }
-    }
-
-    pub fn snapshot_for(&self, main_dir: &Path) -> Result<ConfigPlaneSnapshot> {
-        self.load_impl(main_dir, false)
-    }
-
-    pub fn force_reload(&self, main_dir: &Path) -> Result<ConfigPlaneSnapshot> {
-        self.load_impl(main_dir, true)
-    }
-
-    fn load_impl(&self, main_dir: &Path, bypass_stat: bool) -> Result<ConfigPlaneSnapshot> {
-        let hp = HomePaths::new(main_dir);
-        let pol_base = hp.policy();
-        let pol_local = hp.policy_local();
-        let net_base = hp.network();
-        let net_local = hp.network_local();
-        let obs_base = hp.logging_policy();
-        let obs_local = hp.logging_policy_local();
-        let cat_ov = hp.catalog_overrides_local();
-
-        let pol_snap = self.policy.get_or_load_with(
-            main_dir,
-            &[pol_base.as_path(), pol_local.as_path()],
-            bypass_stat,
-            || Policy::load_from_main_dir(main_dir),
-        )?;
-
-        let net_snap = self.network.get_or_load_with(
-            main_dir,
-            &[net_base.as_path(), net_local.as_path()],
-            bypass_stat,
-            || NetworkConfig::load_from_main_dir(main_dir),
-        )?;
-
-        let obs_snap = self.observability.get_or_load_with(
-            main_dir,
-            &[obs_base.as_path(), obs_local.as_path()],
-            bypass_stat,
-            || LoggingPolicy::load_layers(&obs_base, &obs_local),
-        )?;
-
-        let cat_snap = self.catalog_overrides.get_or_load_with(
-            main_dir,
-            &[cat_ov.as_path()],
-            bypass_stat,
-            || CatalogOverridesDoc::load_from_main_dir(main_dir),
-        )?;
-
-        let mut errs = Vec::new();
-        for e in [
-            &pol_snap.last_error,
-            &net_snap.last_error,
-            &obs_snap.last_error,
-            &cat_snap.last_error,
-        ]
-        .into_iter()
-        .flatten()
-        {
-            errs.push(e.as_ref());
-        }
-
-        Ok(ConfigPlaneSnapshot {
-            policy: pol_snap.value,
-            network: net_snap.value,
-            observability: obs_snap.value,
-            catalog_overrides: cat_snap.value,
-            generations: DomainGenerationSet {
-                core: pol_snap.generation,
-                network: net_snap.generation,
-                observability: obs_snap.generation,
-                catalog_overrides: cat_snap.generation,
-            },
-            fingerprints: ConfigDomainFingerprints {
-                core: pol_snap.fingerprint,
-                network: net_snap.fingerprint,
-                observability: obs_snap.fingerprint,
-                catalog_overrides: cat_snap.fingerprint,
-            },
-            loaded_from_lkg: pol_snap.loaded_from_lkg
-                || net_snap.loaded_from_lkg
-                || obs_snap.loaded_from_lkg
-                || cat_snap.loaded_from_lkg,
-            last_error: (!errs.is_empty()).then(|| errs.join(" | ")),
-        })
-    }
-
-    pub fn invalidate(&self, main_dir: &Path) {
-        self.policy.invalidate(main_dir);
-        self.network.invalidate(main_dir);
-        self.observability.invalidate(main_dir);
-        self.catalog_overrides.invalidate(main_dir);
-    }
-
-    pub fn invalidate_target(&self, main_dir: &Path, domain: ConfigDomainId) {
-        match domain {
-            ConfigDomainId::CoreHost
-            | ConfigDomainId::StorageGc
-            | ConfigDomainId::DaemonRuntime
-            | ConfigDomainId::SessionsMemory => self.policy.invalidate(main_dir),
-            ConfigDomainId::Network => self.network.invalidate(main_dir),
-            ConfigDomainId::ObservabilityLogs => self.observability.invalidate(main_dir),
-            ConfigDomainId::GovernanceSsot => self.catalog_overrides.invalidate(main_dir),
-            ConfigDomainId::UserExtensions => {}
-        }
-    }
-
-    #[must_use]
-    pub fn stats(&self) -> BTreeMap<&'static str, PoolStats> {
-        BTreeMap::from([
-            ("policy", self.policy.stats()),
-            ("network", self.network.stats()),
-            ("observability", self.observability.stats()),
-            ("catalog_overrides", self.catalog_overrides.stats()),
-        ])
-    }
-}
-
-impl Default for ConfigPlanePool {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-static GLOBAL_CONFIG_PLANE: OnceLock<ConfigPlanePool> = OnceLock::new();
-
-#[must_use]
-pub fn global_config_plane_pool() -> &'static ConfigPlanePool {
-    GLOBAL_CONFIG_PLANE.get_or_init(ConfigPlanePool::new)
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ConfigDomainStatusRow {
-    pub id: &'static str,
-    pub title: &'static str,
-    pub physical_target: &'static str,
-    pub base_path: String,
-    pub base_exists: bool,
-    pub overlay_path: String,
-    pub overlay_exists: bool,
-    pub base_sha256: Option<String>,
-    pub overlay_sha256: Option<String>,
-    pub generation: u64,
-    pub il_boundary: &'static str,
-    pub sys_daemon_readable: bool,
-    pub consumer_crates: &'static [&'static str],
-    pub hot_reload_group: &'static str,
-    pub key_sections: &'static [&'static str],
-}
-
-fn push_portable_rel(base: &Path, rel: &str) -> PathBuf {
-    let mut out = base.to_path_buf();
-    for seg in rel.split(['\\', '/']).filter(|s| !s.is_empty()) {
-        out.push(seg);
-    }
-    out
-}
-
-fn domain_path(main_dir: &Path, out_dir: Option<&Path>, file: &str) -> PathBuf {
-    if file.is_empty() {
-        return PathBuf::new();
-    }
-    if let Some(relative) = file
-        .strip_prefix(r"<out_dir>\")
-        .or_else(|| file.strip_prefix("<out_dir>/"))
-    {
-        return out_dir.map_or_else(
-            || {
-                push_portable_rel(
-                    &crate::discovery::resolve_out_dir_from_home(main_dir, None),
-                    relative,
-                )
-            },
-            |out| push_portable_rel(out, relative),
-        );
-    }
-    push_portable_rel(main_dir, file)
-}
-
-/// Build the complete live status inventory across all 8 configuration domains.
-#[must_use]
-pub fn build_domain_inventory(
-    main_dir: &Path,
-    out_dir: Option<&Path>,
-) -> Vec<ConfigDomainStatusRow> {
-    let gens = global_config_plane_pool()
-        .snapshot_for(main_dir)
-        .map(|s| s.generations)
-        .unwrap_or_default();
-    inventory_rows(main_dir, out_dir, gens, |path| {
-        sha256_hex_file(path).ok().map(|(h, _)| h)
-    })
-}
-
-#[doc(hidden)]
-pub fn inventory_rows(
-    main_dir: &Path,
-    out_dir: Option<&Path>,
-    gens: DomainGenerationSet,
-    mut hash: impl FnMut(&Path) -> Option<String>,
-) -> Vec<ConfigDomainStatusRow> {
-    let mut rows: Vec<ConfigDomainStatusRow> = Vec::with_capacity(CONFIG_DOMAIN_SPECS.len());
-    for spec in CONFIG_DOMAIN_SPECS {
-        let base_p = domain_path(main_dir, out_dir, spec.base_file);
-        let ov_p = domain_path(main_dir, out_dir, spec.overlay_file);
-        // Several logical domains share a file. Reuse the first observation only within this call.
-        let prior = rows
-            .iter()
-            .find(|row| row.physical_target == spec.physical_target);
-        let (base_exists, overlay_exists, base_sha256, overlay_sha256) = if let Some(row) = prior {
-            (
-                row.base_exists,
-                row.overlay_exists,
-                row.base_sha256.clone(),
-                row.overlay_sha256.clone(),
-            )
-        } else {
-            let base = !base_p.as_os_str().is_empty() && base_p.is_file();
-            let local = !ov_p.as_os_str().is_empty() && ov_p.is_file();
-            (
-                base,
-                local,
-                if base { hash(&base_p) } else { None },
-                if local { hash(&ov_p) } else { None },
-            )
-        };
-        let generation = match spec.hot_reload_group {
-            "core" => gens.core,
-            "network" => gens.network,
-            "observability" => gens.observability,
-            "catalog_overrides" => gens.catalog_overrides,
-            _ => 0,
-        };
-        rows.push(ConfigDomainStatusRow {
-            id: spec.id,
-            title: spec.title,
-            physical_target: spec.physical_target,
-            base_path: if base_p.as_os_str().is_empty() {
-                "compiled-in://ssot".to_owned()
-            } else {
-                base_p.display().to_string()
-            },
-            base_exists,
-            overlay_path: if ov_p.as_os_str().is_empty() {
-                String::new()
-            } else {
-                ov_p.display().to_string()
-            },
-            overlay_exists,
-            base_sha256,
-            overlay_sha256,
-            generation,
-            il_boundary: spec.il_boundary,
-            sys_daemon_readable: spec.sys_daemon_readable,
-            consumer_crates: spec.consumer_crates,
-            hot_reload_group: spec.hot_reload_group,
-            key_sections: spec.key_sections,
-        });
-    }
-    rows
 }

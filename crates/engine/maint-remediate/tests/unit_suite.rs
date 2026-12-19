@@ -408,12 +408,12 @@ mod autogc_tests {
                 },
             );
             assert!(maint_core::capabilities::init_maint_home(cfg_dir.path(), &reg, true).is_ok());
-            // Configure absurdly large boot_quiet_minutes + permissive m1_full_gb=0 so deferral triggers reliably.
+            // Configure absurdly large boot_quiet_minutes + permissive system_volume_free_critical_gib=0.1 so deferral triggers reliably.
             let pol_p = cfg_dir.path().join(r"config\policy.json");
             let pol_raw = fs::read_to_string(&pol_p).unwrap_or_default();
             if let Ok(mut pv) = serde_json::from_str::<serde_json::Value>(&pol_raw) {
                 pv["autogc"]["boot_quiet_minutes"] = serde_json::json!(999_999.0);
-                pv["thresholds"]["m1_full_gb"] = serde_json::json!(0.1);
+                pv["thresholds"]["system_volume_free_critical_gib"] = serde_json::json!(0.1);
                 let _ = fs::write(&pol_p, pv.to_string());
             }
             let rep_p = out_dir.path().join(r"reports\autogc-latest.json");
@@ -935,7 +935,7 @@ mod governor_tests {
                 out_dir_override: Some(dir.path()),
                 reason: "test",
                 dry_run: true,
-                force_memcache_report: false,
+                force_memory_file_cache_report: false,
                 force_log_distill: false,
                 skip_wsl: true,
                 wsl_only: false,
@@ -996,10 +996,20 @@ mod governor_tests {
             top_io3: &["rustc#4242:120.5MBs".to_owned()],
             spike_free_gb: 3.0,
         });
-        assert_eq!(rec["source"], "runtime-governor");
+        assert_eq!(rec["source"], "resource_guard");
         assert_eq!(rec["mem"]["topRuntime"][0]["family"], "Antigravity");
         assert_eq!(rec["mem"]["topRuntime"][0]["pid"], 4242);
         assert_eq!(rec["mem"]["topIo3"][0], "rustc#4242:120.5MBs");
+    }
+
+    #[test]
+    fn mcp_worker_python_returns_false_when_extra_tokens_unconfigured() {
+        assert!(
+            !maint_remediate::governor::runtime_guards::is_mcp_worker_python(
+                std::process::id(),
+                &[],
+            )
+        );
     }
 
     #[test]
@@ -1560,7 +1570,7 @@ mod clean {
         let approved = run_clean(CleanOpts {
             main_dir: home,
             out_dir_override: Some(home),
-            categories: vec!["A15".to_owned()],
+            categories: vec!["os.user_temp".to_owned()],
             paths: vec![],
             approve: true,
             max_temp_days: 7,
@@ -2109,7 +2119,7 @@ mod plan_engine {
         let steps = vec![PlanStep {
             step_id: "S001".to_owned(),
             kind: PLAN_KIND_NTFS_HARDLINK_DEDUP.to_owned(),
-            tier: "T1_USER_AUTO_SAFE".to_owned(),
+            tier: maint_core::config::catalog::ACCESS_TIER_REVERSIBLE_LOCAL.to_owned(),
             action_id: td.path().join("src.bin").display().to_string(),
             target_path: td.path().join("dup.bin").display().to_string(),
             estimated_mb: 1.0,
@@ -2187,8 +2197,8 @@ mod plan_engine {
         let steps = vec![PlanStep {
             step_id: "S001".to_owned(),
             kind: PLAN_KIND_QUARANTINE_CLEAN.to_owned(),
-            tier: "T1_USER_AUTO_SAFE".to_owned(),
-            action_id: "A1".to_owned(),
+            tier: maint_core::config::catalog::ACCESS_TIER_REVERSIBLE_LOCAL.to_owned(),
+            action_id: "os.user_temp".to_owned(),
             target_path: target_dir.display().to_string(),
             estimated_mb: 0.01,
             safe_auto: true,
@@ -2278,27 +2288,70 @@ mod plan_engine {
     }
 
     #[test]
-    fn plan_upcaster_chain_upcasts_legacy_v0_and_rejects_downgrade() {
-        let chain = build_plan_upcaster_chain();
-        let v0 = maint_data::VersionedEnvelope::new(
-            0,
-            "maint.plan",
-            serde_json::json!({"planId": "p1"}),
-        );
-        let up = chain.upcast_to(v0, PLAN_SCHEMA_VERSION);
-        assert!(up.is_ok());
-        if let Ok(res) = up {
-            assert_eq!(res.steps_applied, 1);
-            assert_eq!(res.envelope.schema_version, PLAN_SCHEMA_VERSION);
-            assert_eq!(res.envelope.payload["schemaVersion"], 1);
-        }
-        // Future v2 plan MUST fail closed (no downgrade).
-        let v2 = maint_data::VersionedEnvelope::new(
-            2,
-            "maint.plan",
-            serde_json::json!({"schemaVersion": 2}),
-        );
-        assert!(chain.upcast_to(v2, PLAN_SCHEMA_VERSION).is_err());
+    fn load_and_validate_plan_rejects_legacy_v0_and_checks_streamed_fingerprint() {
+        let Ok(td) = tempfile::tempdir() else {
+            return;
+        };
+        let home = td.path().join("home");
+        let out_dir = td.path().join("out");
+        let reg = build_capability_registry(ProbeSnapshot {
+            maint_home: home.clone(),
+            home_source: "test".to_owned(),
+            out_dir: out_dir.clone(),
+            system_drive: "C:".to_owned(),
+            ..Default::default()
+        });
+        assert!(init_maint_home(&home, &reg, true).is_ok());
+
+        let now = UtcTimestamp::now();
+        let created = now.to_rfc3339();
+        let expires = (now + TimeDelta::minutes(30)).to_rfc3339();
+        let home_s = home.display().to_string();
+        let out_s = out_dir.display().to_string();
+        let fp = compute_plan_fingerprint_sha256(&PlanFingerprintPayload {
+            schema_version: 0,
+            plan_id: "p-v0",
+            created_at_utc: &created,
+            expires_at_utc: &expires,
+            maint_home: &home_s,
+            out_dir: &out_s,
+            target: "clean",
+            steps: &[],
+        })
+        .unwrap_or_default();
+        let v0_plan = MaintPlan {
+            schema_version: 0,
+            plan_id: "p-v0".to_owned(),
+            created_at_utc: created,
+            expires_at_utc: expires,
+            maint_home: home_s,
+            out_dir: out_s,
+            target: "clean".to_owned(),
+            steps: Vec::new(),
+            fingerprint_sha256: fp,
+        };
+        let p_v0 = td.path().join("plan_v0.json");
+        assert!(fs::write(&p_v0, serde_json::to_string(&v0_plan).unwrap_or_default()).is_ok());
+        assert!(load_and_validate_plan(&p_v0).is_err());
+
+        let ledger_out = td.path().join("ledger_out");
+        assert!(fs::create_dir_all(&ledger_out).is_ok());
+        let ev = maint_observe::storage_reclaim::ReclaimLedgerEvent {
+            schema: 2,
+            event_id: "reclaim|op-1".to_owned(),
+            ts: UtcTimestamp::now().to_rfc3339(),
+            day: UtcTimestamp::now().to_ymd(),
+            source: "clean".to_owned(),
+            mode: "AUTO".to_owned(),
+            op_id: "op-1".to_owned(),
+            disk_reclaimed_mib: 12.5,
+            ..Default::default()
+        };
+        let first =
+            maint_remediate::reclaim_ledger::write_reclaim_event(&ledger_out, &home, ev.clone());
+        let dup = maint_remediate::reclaim_ledger::write_reclaim_event(&ledger_out, &home, ev);
+        assert!(matches!(first, Ok(true)));
+        assert!(matches!(dup, Ok(false)));
     }
 }
 
@@ -2396,10 +2449,47 @@ mod sessions_pipeline_adapters {
     fn auto_present_readonly_discovers_present_store_and_explicit_only_skips() {
         let Ok(td) = tempfile::tempdir() else { return };
         let home = td.path();
-        let claude_proj = home.join(".claude").join("projects").join("demo");
-        assert!(std::fs::create_dir_all(&claude_proj).is_ok());
+        let main_dir = home.join("maint-home");
+        let cfg_dir = main_dir.join("config");
+        assert!(std::fs::create_dir_all(&cfg_dir).is_ok());
+        let doc = maint_core::config::CatalogOverridesDoc {
+            agent_catalog: Some(maint_core::config::AgentCatalogOverrideCfg {
+                adapters: vec![
+                    spec(
+                        "sample-agent",
+                        "light",
+                        &["~/.sample-agent"],
+                        &[],
+                        "",
+                        &[],
+                        "",
+                    ),
+                    spec(
+                        "absent-agent",
+                        "light",
+                        &["~/.absent-agent"],
+                        &[],
+                        "",
+                        &[],
+                        "",
+                    ),
+                ],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(
+            std::fs::write(
+                cfg_dir.join("catalog-overrides.local.json"),
+                serde_json::to_string(&doc).unwrap_or_default()
+            )
+            .is_ok()
+        );
+
+        let present_store = home.join(".sample-agent").join("projects").join("demo");
+        assert!(std::fs::create_dir_all(&present_store).is_ok());
         assert!(std::fs::write(
-            claude_proj.join("c1.jsonl"),
+            present_store.join("c1.jsonl"),
             r#"{"type":"user","cwd":"R:/CODE/demo","message":{"role":"user","content":"Fix WAL sidecar WOF check"}}"#
         )
         .is_ok());
@@ -2410,9 +2500,10 @@ mod sessions_pipeline_adapters {
             Some(&pol_auto),
             home,
             &roam,
-            None,
+            Some(&main_dir),
         );
-        assert!(discovered.iter().any(|a| a.id == "claude"));
+        assert!(discovered.iter().any(|a| a.id == "sample-agent"));
+        assert!(!discovered.iter().any(|a| a.id == "absent-agent"));
 
         let mut pol_explicit = Policy::default();
         pol_explicit.session_governance.adapter_discovery_mode = "explicit_only".to_owned();
@@ -2420,7 +2511,7 @@ mod sessions_pipeline_adapters {
             Some(&pol_explicit),
             home,
             &roam,
-            None,
+            Some(&main_dir),
         );
         assert!(skipped.is_empty());
     }
@@ -2500,7 +2591,7 @@ mod sessions_pipeline {
                 bytes: 4096,
                 mb: 0.01,
                 action_kind: ACTION_KIND_SEAL_COLD_ARCHIVE.to_owned(),
-                tier: "T2_USER_APPROVAL_GATED".to_owned(),
+                tier: maint_core::config::catalog::ACCESS_TIER_ELEVATED_SYSTEM.to_owned(),
                 safe_auto: false,
                 session_id: "u1".to_owned(),
                 age_days: 45.0,
@@ -2520,7 +2611,7 @@ mod sessions_pipeline {
                 bytes: 4096,
                 mb: 0.01,
                 action_kind: ACTION_KIND_SEAL_COLD_ARCHIVE.to_owned(),
-                tier: "T2_USER_APPROVAL_GATED".to_owned(),
+                tier: maint_core::config::catalog::ACCESS_TIER_ELEVATED_SYSTEM.to_owned(),
                 safe_auto: false,
                 session_id: "u2".to_owned(),
                 age_days: 45.0,
@@ -2616,7 +2707,7 @@ mod sessions_pipeline {
             bytes: 2048,
             mb: 0.01,
             action_kind: ACTION_KIND_SEAL_COLD_ARCHIVE.to_owned(),
-            tier: "T2_USER_APPROVAL_GATED".to_owned(),
+            tier: maint_core::config::catalog::ACCESS_TIER_ELEVATED_SYSTEM.to_owned(),
             safe_auto: false,
             session_id: id.to_owned(),
             age_days: 14.0,

@@ -120,6 +120,7 @@ const EVASIVE_JUSTIFICATION_WORDS: &[&str] = &[
 ];
 
 pub(super) struct ScanAccum<'a> {
+    pub current_ver: maint_core::SemVer3,
     pub metrics: &'a mut CompatDimensionMetrics,
     pub violations: &'a mut Vec<CompatViolation>,
     pub entry_hits: &'a mut BTreeMap<&'static str, usize>,
@@ -850,10 +851,11 @@ pub(super) fn scan_file_contents(
                 });
             }
 
-            // T11b: Forbid raw `std::process::Command::new` / shell spawns outside PAL default (`pal.rs`), OS adapters (`maint-win32`, `maint-posix`), `maint-cli`, and `maint-dev`.
+            // T11b: Forbid raw `std::process::Command::new` / shell spawns outside PAL default (`pal/`), OS adapters (`maint-win32`, `maint-posix`), `maint-cli`, and `maint-dev`.
             if !in_test_scope
                 && !is_bench_file(rel)
                 && rel != "crates/domain/maint-core/src/pal.rs"
+                && !rel.starts_with("crates/domain/maint-core/src/pal/")
                 && (rel.starts_with("crates/domain/maint-core/src/")
                     || rel.starts_with("crates/domain/maint-protocol/src/")
                     || rel.starts_with("crates/domain/maint-sessions/src/")
@@ -1144,6 +1146,51 @@ pub(super) fn scan_file_contents(
                     "Use `ProxySetupPaths` / `Policy::resolved_proxy_setup_dir()` / `DEFAULT_NETWORK_ROOT` instead."
                         .to_owned(),
             });
+        }
+
+        // T14: Protocol & Schema Sunset Schedule (respects comments, tests, Cargo feature cfgs, typos dictionary, and v4->v5 offline migrator).
+        let is_sunset_exempt_file = rel == "typos.toml"
+            || rel == "crates/engine/maint-ops/src/config/migrate.rs"
+            || rel == "CHANGELOG.md"
+            || rel == "CHANGELOG.zh-CN.md";
+        let is_cfg_or_comment_only = if is_rs {
+            let code_only = strip_line_comment_outside_strings(trimmed);
+            code_only.is_empty()
+                || code_only.starts_with("#[cfg(")
+                || code_only.starts_with("#[cfg_attr(")
+        } else {
+            is_comment
+                || ((rel.ends_with(".yml")
+                    || rel.ends_with(".yaml")
+                    || rel.ends_with(".toml")
+                    || is_script_sh_ps1)
+                    && trimmed.starts_with('#'))
+                || (is_toml && trimmed.contains("memcache-report"))
+                || (rel.starts_with(".github/workflows/") && trimmed.contains("memcache-report"))
+        };
+        if !in_test_scope && !is_sunset_exempt_file && !is_cfg_or_comment_only {
+            let scan_slice = if is_rs {
+                strip_line_comment_outside_strings(trimmed)
+            } else {
+                trimmed
+            };
+            for item in super::PROTOCOL_SUNSET_SCHEDULE {
+                if acc.current_ver >= item.sunset_ver && scan_slice.contains(item.pattern) {
+                    acc.metrics.expired_entries += 1;
+                    acc.violations.push(CompatViolation {
+                        code: "PROTOCOL_SUNSET_EXPIRED",
+                        dimension: "ProtocolSunset",
+                        file: rel.to_owned(),
+                        line: line_no,
+                        pattern: item.pattern.to_owned(),
+                        message: format!(
+                            "{} expired at v{} (replace with: {})",
+                            item.id, item.sunset_ver, item.target_replacement
+                        ),
+                        remediation: item.target_replacement.to_owned(),
+                    });
+                }
+            }
         }
     }
 }

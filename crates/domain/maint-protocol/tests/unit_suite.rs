@@ -6,13 +6,13 @@ mod governance_ir {
     #[test]
     fn declarative_rule_binding_validates_known_and_rejects_unknown_op_id() {
         let good = DeclarativeConstraintRule {
-            id: "CON-CUSTOM-QUARANTINE".to_owned(),
+            id: "audit.quarantine.size".to_owned(),
             metric_key: "quarantine.total_mb".to_owned(),
             op: CompareOp::Lte,
             warn_threshold: Some(1024.0),
             fail_threshold: 2048.0,
-            severity: "S2_MEDIUM".to_owned(),
-            action_tier: "T1_USER_AUTO_SAFE".to_owned(),
+            severity: "medium".to_owned(),
+            action_tier: "reversible_local".to_owned(),
             remediation_op_id: Some("remediate.purge_quarantine".to_owned()),
             description: "Keep quarantine footprint bounded".to_owned(),
         };
@@ -91,7 +91,10 @@ mod mcp_contract_dispatch {
     fn reports_validation_accepts_known_and_rejects_bad_sections() {
         assert!(validate_reports_kind_section("digest", "openmetrics").is_ok());
         assert!(validate_reports_kind_section("logs", "trace").is_ok());
+        assert!(validate_reports_kind_section("memory_file_cache", "curves").is_ok());
+        assert!(validate_reports_kind_section("storage_reclaim", "daily").is_ok());
         assert!(validate_reports_kind_section("logs", "openmetrics").is_err());
+        assert!(validate_reports_kind_section("digest", "snapshot").is_err());
         assert!(validate_reports_kind_section("bogus", "summary").is_err());
     }
 
@@ -115,6 +118,18 @@ mod mcp_contract_dispatch {
                 .is_err()
         );
         assert!(validate_clustered_action_args("maint_observe", "inspect", &json!({})).is_err());
+        assert!(
+            validate_clustered_action_args("maint_extensions", "upsert_companion", &json!({}))
+                .is_err()
+        );
+        assert!(
+            validate_clustered_action_args(
+                "maint_extensions",
+                "remove_adapter_rule",
+                &json!({"adapterId":"a"})
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -188,6 +203,7 @@ mod open_bus_contract {
             OPEN_BUS_DISCOVERY_MCP_RESOURCES.as_slice(),
             maint_protocol::canonical_open_bus_resource_uris().as_slice()
         );
+        assert!(OPEN_BUS_DISCOVERY_MCP_RESOURCES.contains(&"maint://telemetry/push-stream"));
     }
 }
 
@@ -202,18 +218,26 @@ mod operation_ir {
         let mut mcp_triples = BTreeSet::new();
         for op in OPERATION_REGISTRY {
             assert!(ids.insert(op.id), "duplicate op id {}", op.id);
-            assert!(
-                cli_keys.insert((op.cli_command, op.cli_subcommand)),
-                "duplicate cli key ({}, {:?})",
-                op.cli_command,
-                op.cli_subcommand
-            );
+            if let Some(cmd) = op.cli_command {
+                assert!(
+                    cli_keys.insert((cmd, op.cli_subcommand)),
+                    "duplicate cli key ({}, {:?})",
+                    cmd,
+                    op.cli_subcommand
+                );
+            }
             if let (Some(t), Some(a), Some(tgt)) = (op.mcp_tool, op.mcp_action, op.mcp_target) {
                 assert!(
                     mcp_triples.insert((t, a, tgt)),
                     "duplicate mcp triple ({t}, {a}, {tgt})"
                 );
             }
+            assert_ne!(
+                op.mcp_target,
+                Some("snapshot"),
+                "invalid digest section on {}",
+                op.id
+            );
         }
         assert_eq!(
             lookup_mcp_operation_with_target("maint_observe", Some("inspect"), Some("tz_probe"))
@@ -223,6 +247,14 @@ mod operation_ir {
         assert_eq!(
             lookup_http_operation("/v1/runtime/capabilities").map(|o| o.id),
             Some("observe.capabilities")
+        );
+        assert_eq!(
+            lookup_cli_operation("config", Some("validate")).map(|o| o.id),
+            Some("control.config.validate")
+        );
+        assert_eq!(
+            lookup_cli_operation("config", Some("migrate")).map(|o| o.id),
+            Some("control.config.migrate")
         );
     }
 }

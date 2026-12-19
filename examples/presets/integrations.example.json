@@ -1,0 +1,48 @@
+{
+  "schema": 1,
+  "updated": "2026-12-19",
+  "webhooks": [
+    {
+      "id": "ops-cloudevents",
+      "url": "https://telemetry.example.invalid/cloudevents",
+      "enabled": false,
+      "events": [
+        "dev.maint.telemetry.digest.ready.v1",
+        "dev.maint.telemetry.audit.completed.v1",
+        "dev.maint.telemetry.gc.completed.v1"
+      ],
+      "timeoutMs": 5000
+    }
+  ],
+  "otlpEndpoints": [
+    {
+      "id": "local-otlp-collector",
+      "url": "http://127.0.0.1:4318/v1/metrics",
+      "enabled": false,
+      "bearerEnv": "MAINT_OTLP_BEARER_TOKEN",
+      "timeoutMs": 5000
+    }
+  ],
+  "mcpServers": [
+    {
+      "id": "peer-workstation",
+      "endpoint": "http://127.0.0.1:8788/mcp",
+      "transport": "http",
+      "enabled": false,
+      "audience": "maint-openbus"
+    }
+  ],
+  "memoryBridge": {
+    "enabled": false,
+    "targetPaths": [
+      "%LOCALAPPDATA%/Maint/analytics/sessions/memory-bridge.jsonl"
+    ]
+  },
+  "externalSources": [
+    {
+      "id": "companion-logs",
+      "path": "%LOCALAPPDATA%/Maint/logs/companions/*.log",
+      "origin": "third_party"
+    }
+  ]
+}

@@ -20,7 +20,6 @@ maint-core.workspace = true
 maint-data.workspace = true
 maint-governance-core.workspace = true
 serde.workspace = true
-sha2.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

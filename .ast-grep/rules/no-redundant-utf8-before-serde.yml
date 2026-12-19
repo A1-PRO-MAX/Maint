@@ -1,0 +1,41 @@
+id: no-redundant-utf8-before-serde
+language: Rust
+severity: error
+message: "Redundant `std::str::from_utf8(...)?` before `serde_json::from_str`; parse bytes directly in a single pass."
+note: "Use `serde_json::from_slice` / `maint_core::from_json_bytes` instead of validating UTF-8 twice."
+files:
+  - "crates/core/maint-primitives/src/**/*.rs"
+  - "crates/core/maint-data-core/src/**/*.rs"
+  - "crates/core/maint-governance-core/src/**/*.rs"
+  - "crates/domain/maint-core/src/**/*.rs"
+  - "crates/domain/maint-data/src/**/*.rs"
+  - "crates/domain/maint-governance/src/**/*.rs"
+  - "crates/domain/maint-protocol/src/**/*.rs"
+  - "crates/platform/maint-posix/src/**/*.rs"
+  - "crates/platform/maint-win32/src/**/*.rs"
+  - "crates/domain/maint-sessions/src/**/*.rs"
+  - "crates/engine/maint-observe/src/**/*.rs"
+  - "crates/engine/maint-bus/src/**/*.rs"
+  - "crates/engine/maint-remediate/src/**/*.rs"
+  - "crates/engine/maint-ops/src/**/*.rs"
+  - "crates/apps/maint-cli/src/**/*.rs"
+  - "crates/apps/maintd-user/src/**/*.rs"
+  - "crates/apps/maintd-sys/src/**/*.rs"
+rule:
+  any:
+    - pattern: serde_json::from_str(std::str::from_utf8($$$)?)
+    - pattern: serde_json::from_str(core::str::from_utf8($$$)?)
+    - all:
+        - pattern: serde_json::from_str($S)
+        - inside:
+            kind: block
+            has:
+              pattern: let $S = std::str::from_utf8($$$)?;
+            stopBy: end
+    - all:
+        - pattern: serde_json::from_str($S)
+        - inside:
+            kind: block
+            has:
+              pattern: let $S = core::str::from_utf8($$$)?;
+            stopBy: end

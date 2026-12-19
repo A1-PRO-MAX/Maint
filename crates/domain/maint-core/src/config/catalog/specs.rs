@@ -101,7 +101,7 @@ pub const TOOLCHAIN_CACHE_ENV_KEYS: &[ToolchainEnvVarSpec] = &[
     },
 ];
 
-/// Canonical developer CLI / toolchain executables probed during host discovery (SSOT).
+/// Canonical generic developer CLI / toolchain executables probed during host discovery (SSOT).
 pub const TOOLCHAIN_PROBES: &[&str] = &[
     "cargo",
     "rustc",
@@ -111,9 +111,6 @@ pub const TOOLCHAIN_PROBES: &[&str] = &[
     "cargo-llvm-lines",
     "cargo-shear",
     "cargo-nextest",
-    "hyperfine",
-    "samply",
-    "wperf",
     "node",
     "npm",
     "pnpm",
@@ -133,9 +130,6 @@ pub const TOOLCHAIN_PROBES: &[&str] = &[
     "rg",
     "fd",
     "jq",
-    "rtk",
-    "just",
-    "ast-grep",
 ];
 
 /// Default command stems inspected for `PATH` shadowing collisions across dev/system setups (SSOT).
@@ -156,23 +150,16 @@ pub const DEFAULT_PATH_FOCUS_CMDS: &[&str] = &[
     "cargo-bloat",
     "cargo-llvm-lines",
     "cargo-shear",
-    "wperf",
-    "hyperfine",
     "git",
     "gh",
     "go",
     "pwsh",
     "fd",
     "rg",
-    "bat",
-    "eza",
-    "rtk",
     "sccache",
     "sqlite3",
     "cmake",
     "ninja",
-    "just",
-    "ast-grep",
     "maint",
 ];
 
@@ -190,7 +177,7 @@ pub const CHROMIUM_SURGICAL_CACHE_SUBDIRS: &[&str] = &[
     r"Crashpad\reports",
 ];
 
-/// Collect home-relative dot-directories (e.g. `\.gemini\`, `\.codex\`) from an [`crate::config::AgentAdapterSpec`] slice.
+/// Collect home-relative dot-directories (e.g. `/.config/`) from an [`crate::config::AgentAdapterSpec`] slice.
 #[must_use]
 pub fn collect_agent_dot_dirs_from_adapters(
     adapters: &[crate::config::policy::AgentAdapterSpec],
@@ -216,7 +203,7 @@ pub fn collect_agent_dot_dirs_from_adapters(
     out
 }
 
-/// Collect home-relative dot-directories (e.g. `\.gemini\`, `\.codex\`) from an [`crate::config::AgentCatalogDoc`].
+/// Collect home-relative dot-directories from an [`crate::config::AgentCatalogDoc`].
 #[must_use]
 pub fn collect_agent_dot_dirs(doc: &crate::config::session_cfg::AgentCatalogDoc) -> Vec<String> {
     collect_agent_dot_dirs_from_adapters(&doc.adapters)
@@ -233,75 +220,10 @@ pub struct KnownProxyStackSpec {
     pub is_bridge: bool,
 }
 
-/// Canonical supported desktop proxy & relay descriptors (Clash-agnostic).
-pub const KNOWN_PROXY_STACK_SPECS: &[KnownProxyStackSpec] = &[
-    KnownProxyStackSpec {
-        id: "clash-verge",
-        label: "Clash Verge / Mihomo",
-        process_names: &["verge-mihomo", "clash-verge", "mihomo", "clash"],
-        default_ports: &[7890, 7897, 9090, 9097],
-        default_protocol: "mixed",
-        is_bridge: false,
-    },
-    KnownProxyStackSpec {
-        id: "v2rayn",
-        label: "v2rayN / Xray",
-        process_names: &["v2rayn", "xray", "v2ray"],
-        default_ports: &[10808, 10809, 10810],
-        default_protocol: "socks5+http",
-        is_bridge: false,
-    },
-    KnownProxyStackSpec {
-        id: "sing-box",
-        label: "sing-box",
-        process_names: &["sing-box"],
-        default_ports: &[2080, 10808, 17890],
-        default_protocol: "mixed",
-        is_bridge: false,
-    },
-    KnownProxyStackSpec {
-        id: "nekoray",
-        label: "Nekoray / NekoBox",
-        process_names: &["nekobox", "nekobox_core", "nekoray"],
-        default_ports: &[2080, 2081],
-        default_protocol: "mixed",
-        is_bridge: false,
-    },
-    KnownProxyStackSpec {
-        id: "flclash",
-        label: "FlClash",
-        process_names: &["flclash", "flclashcore"],
-        default_ports: &[7890, 9090],
-        default_protocol: "mixed",
-        is_bridge: false,
-    },
-    KnownProxyStackSpec {
-        id: "shadowsocks",
-        label: "Shadowsocks",
-        process_names: &["ss-local", "sslocal", "shadowsocks"],
-        default_ports: &[1080],
-        default_protocol: "socks5",
-        is_bridge: false,
-    },
-    KnownProxyStackSpec {
-        id: "hysteria",
-        label: "Hysteria / Naive / Surge",
-        process_names: &["hysteria", "naive", "surge-cli"],
-        default_ports: &[1080, 6152, 6153],
-        default_protocol: "mixed",
-        is_bridge: false,
-    },
-    KnownProxyStackSpec {
-        id: "proxybridge",
-        label: "ProxyBridge Relay",
-        process_names: &["proxybridge_cli", "proxybridge"],
-        default_ports: &[8329],
-        default_protocol: "tcp-relay",
-        is_bridge: true,
-    },
-];
+/// Neutral empty built-in proxy stack list (vendor entries belong in `examples/presets/*.json` or `catalog-overrides.local.json`).
+pub const KNOWN_PROXY_STACK_SPECS: &[KnownProxyStackSpec] = &[];
 
-pub const DEFAULT_BRIDGE_PROCESS_NAMES: &[&str] = &["proxybridge_cli", "proxybridge"];
+pub const DEFAULT_BRIDGE_PROCESS_NAMES: &[&str] = &[];
 
 /// Return bridge relay process names derived from [`KNOWN_PROXY_STACK_SPECS`].
 #[must_use]
@@ -322,7 +244,7 @@ pub struct KnownPortAppRule {
     pub protocol: &'static str,
 }
 
-/// Canonical process/category classification rules (covers AI, Dev, DB, IDE/RPC, System).
+/// Canonical generic process/category classification rules (vendor-neutral).
 pub const KNOWN_PORT_APP_RULES: &[KnownPortAppRule] = &[
     KnownPortAppRule {
         process_substr: "ollama",
@@ -338,12 +260,6 @@ pub const KNOWN_PORT_APP_RULES: &[KnownPortAppRule] = &[
     },
     KnownPortAppRule {
         process_substr: "vllm",
-        category_id: "AiInference",
-        band_id: "aiInference",
-        protocol: "http",
-    },
-    KnownPortAppRule {
-        process_substr: "lm studio",
         category_id: "AiInference",
         band_id: "aiInference",
         protocol: "http",
@@ -371,12 +287,6 @@ pub const KNOWN_PORT_APP_RULES: &[KnownPortAppRule] = &[
         category_id: "Database",
         band_id: "databaseCache",
         protocol: "mongodb",
-    },
-    KnownPortAppRule {
-        process_substr: "antigravity",
-        category_id: "IdeRpc",
-        band_id: "ideRpc",
-        protocol: "grpc+http",
     },
     KnownPortAppRule {
         process_substr: "rust-analyzer",

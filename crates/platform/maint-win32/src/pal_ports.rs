@@ -113,9 +113,7 @@ impl maint_core::DaemonControlPort for Win32DaemonControlPort {
             wake_target.trim().to_owned()
         };
         let ok = crate::sync::NamedEvent::signal_existing(&primary)
-            || crate::sync::NamedEvent::signal_existing(
-                maint_core::config::catalog::EVENT_USER_WAKE_FALLBACK,
-            );
+            || crate::sync::NamedEvent::signal_existing(crate::constants::EVENT_USER_WAKE_FALLBACK);
         maint_core::PortOutcome::Ok(ok)
     }
 }
@@ -232,13 +230,61 @@ impl maint_core::PlatformProfilePort for Win32PlatformProfilePort {
         crate::constants::WIN32_ELEVATED_UPDATE_PATHS
     }
     fn elevated_gpu_cache_paths(&self) -> &'static [&'static str] {
-        crate::constants::WIN32_ELEVATED_NVIDIA_PATHS
+        crate::constants::WIN32_ELEVATED_GPU_CACHE_PATHS
     }
     fn browser_policy_registry_keys(&self) -> &'static [&'static str] {
         crate::constants::WIN32_BROWSER_POLICY_KEYS
     }
     fn default_blindspot_skip_names(&self) -> &'static [&'static str] {
         crate::constants::WIN32_BLINDSPOT_SKIP_NAMES
+    }
+    fn ipc_mutex_prefix(&self) -> &'static str {
+        crate::constants::IPC_MUTEX_PREFIX
+    }
+    fn ipc_companion_sync_prefix(&self) -> &'static str {
+        crate::constants::DEFAULT_COMPANION_SYNC_MUTEX_PREFIX
+    }
+    fn ipc_user_power_wake_prefix(&self) -> &'static str {
+        crate::constants::IPC_EVENT_USER_POWER_WAKE_PREFIX
+    }
+    fn ipc_user_net_change_prefix(&self) -> &'static str {
+        crate::constants::IPC_EVENT_USER_NET_CHANGE_PREFIX
+    }
+    fn ipc_sys_power_wake_prefix(&self) -> &'static str {
+        crate::constants::IPC_EVENT_SYS_POWER_WAKE_PREFIX
+    }
+    fn default_supervisor_mutex(&self) -> &'static str {
+        crate::constants::DEFAULT_SUPERVISOR_MUTEX
+    }
+    fn default_user_daemon_mutex(&self) -> &'static str {
+        crate::constants::DEFAULT_USER_DAEMON_MUTEX
+    }
+    fn default_tz_mutex(&self) -> &'static str {
+        crate::constants::DEFAULT_TZ_MUTEX
+    }
+    fn default_user_wake_event(&self) -> &'static str {
+        crate::constants::DEFAULT_USER_WAKE_EVENT
+    }
+    fn default_user_stop_event(&self) -> &'static str {
+        crate::constants::DEFAULT_USER_STOP_EVENT
+    }
+    fn default_user_reload_event(&self) -> &'static str {
+        crate::constants::DEFAULT_USER_RELOAD_EVENT
+    }
+    fn default_sys_wake_event(&self) -> &'static str {
+        crate::constants::DEFAULT_SYS_WAKE_EVENT
+    }
+    fn default_sys_stop_event(&self) -> &'static str {
+        crate::constants::DEFAULT_SYS_STOP_EVENT
+    }
+    fn default_sys_reload_event(&self) -> &'static str {
+        crate::constants::DEFAULT_SYS_RELOAD_EVENT
+    }
+    fn default_sys_mem_rescue_event(&self) -> &'static str {
+        crate::constants::DEFAULT_SYS_MEM_RESCUE_EVENT
+    }
+    fn default_sys_tz_sync_event(&self) -> &'static str {
+        crate::constants::DEFAULT_SYS_TZ_SYNC_EVENT
     }
     fn mirror_os_event_log(
         &self,

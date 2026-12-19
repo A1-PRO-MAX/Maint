@@ -1,167 +1,19 @@
-use super::cli_filter_audit::{CliFilterAudit, audit_cli_filter_leaks_with_cfg};
+use super::cli_filter_audit::audit_cli_filter_leaks_with_cfg;
+use super::orchestrator_types::{
+    ColdMcpRow, ContextCandidates, ContextTelemetryReport, ContextTotals, SkillUsageRow,
+    SubagentUsageRow, TelemetryMetrics, WorkspaceSummary,
+};
 use super::probes::{
-    CONTEXT_SCHEMA_VERSION, DupPluginEntry, GatewayMcpAudit, GlobalContextAudit, SystemSyncAudit,
-    audit_global_and_gateway_single_pass, audit_system_and_gc_state, audit_workspace_context,
-    expand_home_path,
+    CONTEXT_SCHEMA_VERSION, audit_global_and_gateway_single_pass, audit_system_and_gc_state,
+    audit_workspace_context, expand_home_path,
 };
 use super::transcript::collect_transcript_telemetry;
 use maint_core::config::Policy;
 use maint_core::error::Result;
 use maint_core::math::round_n;
-use maint_core::sync::write_atomic_utf8_no_sync;
-use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-#[serde(default)]
-pub struct SkillUsageRow {
-    pub name: String,
-    #[serde(rename = "mdBytes")]
-    pub md_bytes: u64,
-    #[serde(rename = "descChars")]
-    pub desc_chars: usize,
-    pub reads30d: usize,
-    pub reads14d: usize,
-    #[serde(rename = "readsAll")]
-    pub reads_all: usize,
-    pub sessions: usize,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-#[serde(default)]
-pub struct SubagentUsageRow {
-    pub preset: String,
-    pub calls30d: usize,
-    #[serde(rename = "callsAll")]
-    pub calls_all: usize,
-    pub sessions: usize,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-#[serde(default)]
-pub struct ColdMcpRow {
-    pub server: String,
-    pub calls30d: usize,
-    #[serde(rename = "callsAll")]
-    pub calls_all: usize,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ContextConstraint {
-    pub id: String,
-    pub pass: bool,
-    pub sev: String,
-    pub tier: String,
-    pub detail: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-#[serde(default)]
-pub struct WorkspaceSummary {
-    pub exists: bool,
-    pub path: String,
-    #[serde(rename = "agentsMdBytes")]
-    pub agents_md_bytes: u64,
-    #[serde(rename = "agentsMdKb")]
-    pub agents_md_kb: f64,
-    #[serde(rename = "skillsCount")]
-    pub skills_count: usize,
-    #[serde(rename = "skillsMdBytes")]
-    pub skills_md_bytes: u64,
-    #[serde(rename = "skillsFrontmatterChars")]
-    pub skills_frontmatter_chars: usize,
-    #[serde(rename = "subagentPresetsCount")]
-    pub subagent_presets_count: usize,
-    #[serde(rename = "subagentPresets")]
-    pub subagent_presets: Vec<String>,
-    #[serde(rename = "subagentMdBytes")]
-    pub subagent_md_bytes: u64,
-    #[serde(rename = "duplicateRuntimePlugins")]
-    pub duplicate_runtime_plugins: Vec<DupPluginEntry>,
-    #[serde(rename = "mcpServers")]
-    pub mcp_servers: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-#[serde(default)]
-pub struct ContextTotals {
-    #[serde(rename = "alwaysOnRulesBytes")]
-    pub always_on_rules_bytes: u64,
-    #[serde(rename = "alwaysOnRulesKb")]
-    pub always_on_rules_kb: f64,
-    #[serde(rename = "duplicateRuntimePluginsCount")]
-    pub duplicate_runtime_plugins_count: usize,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-#[serde(default)]
-pub struct TelemetryMetrics {
-    #[serde(rename = "sessionsTotal")]
-    pub sessions_total: usize,
-    #[serde(rename = "sessions30d")]
-    pub sessions_30d: usize,
-    #[serde(rename = "steps30d")]
-    pub steps_30d: usize,
-    #[serde(rename = "avgInputTokens30d")]
-    pub avg_input_tokens_30d: i64,
-    #[serde(rename = "avgCacheReadTokens30d")]
-    pub avg_cache_read_tokens_30d: i64,
-    #[serde(rename = "cacheHitRatioPct30d")]
-    pub cache_hit_ratio_pct_30d: f64,
-    #[serde(rename = "batchToolCalls30d")]
-    pub batch_tool_calls_30d: usize,
-    #[serde(rename = "batchToolLogicalOps30d")]
-    pub batch_tool_logical_ops_30d: usize,
-    #[serde(rename = "batchToolCliCalls30d")]
-    pub batch_tool_cli_calls_30d: usize,
-    #[serde(rename = "batchToolAvgPack30d")]
-    pub batch_tool_avg_pack_30d: f64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-#[serde(default)]
-pub struct ContextCandidates {
-    #[serde(rename = "coldSkills")]
-    pub cold_skills: Vec<SkillUsageRow>,
-    #[serde(rename = "coldSubagents")]
-    pub cold_subagents: Vec<SubagentUsageRow>,
-    #[serde(rename = "coldMcpServers")]
-    pub cold_mcp_servers: Vec<ColdMcpRow>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-#[serde(default)]
-pub struct ContextTelemetryReport {
-    #[serde(rename = "schemaVersion")]
-    pub schema_version: u32,
-    #[serde(rename = "generatedAt")]
-    pub generated_at: String,
-    #[serde(rename = "rollingDays")]
-    pub rolling_days: i64,
-    #[serde(rename = "recentDays")]
-    pub recent_days: i64,
-    #[serde(rename = "parsedFreshTranscripts")]
-    pub parsed_fresh_transcripts: usize,
-    pub global: GlobalContextAudit,
-    #[serde(rename = "cliFilter")]
-    pub cli_filter: CliFilterAudit,
-    pub gateway: GatewayMcpAudit,
-    #[serde(rename = "systemSync")]
-    pub system_sync: SystemSyncAudit,
-    pub workspace: WorkspaceSummary,
-    pub totals: ContextTotals,
-    pub telemetry: TelemetryMetrics,
-    #[serde(rename = "skillUsage")]
-    pub skill_usage: Vec<SkillUsageRow>,
-    #[serde(rename = "subagentUsage")]
-    pub subagent_usage: Vec<SubagentUsageRow>,
-    pub candidates: ContextCandidates,
-    #[serde(rename = "rulesHealthy")]
-    pub rules_healthy: bool,
-    pub recommendations: Vec<String>,
-}
-
-/// Generate `analytics\context\context-analytics-latest.json` (`context_telemetry.py`).
+/// Compute pure read-only context analytics report (zero disk writes).
 pub fn build_context_analytics(
     home: &Path,
     out_dir: &Path,
@@ -170,7 +22,7 @@ pub fn build_context_analytics(
     build_context_analytics_for_main_dir(home, out_dir, None, policy)
 }
 
-/// Generate `analytics\context\context-analytics-latest.json` using explicit `main_dir` for catalog overlays.
+/// Compute pure read-only context analytics using explicit `main_dir` for catalog overlays.
 pub fn build_context_analytics_for_main_dir(
     home: &Path,
     out_dir: &Path,
@@ -188,8 +40,8 @@ pub fn build_context_analytics_for_main_dir(
     } else {
         14
     };
-    let max_glob_kb = if cg.max_global_gemini_kb > 0.0 {
-        cg.max_global_gemini_kb
+    let max_glob_kb = if cg.max_global_agent_kb > 0.0 {
+        cg.max_global_agent_kb
     } else {
         4.5
     };
@@ -344,7 +196,7 @@ pub fn build_context_analytics_for_main_dir(
     }
     if glob_ctx.global_rules_kb > max_glob_kb {
         recs.push(format!(
-            "Global context rules ({}KB) exceeds {max_glob_kb}KB budget.",
+            "Global context rules ({} KiB) exceeds {max_glob_kb} KiB budget.",
             glob_ctx.global_rules_kb
         ));
     }
@@ -395,7 +247,7 @@ pub fn build_context_analytics_for_main_dir(
             st.join(", ")
         ));
     }
-    if cg.cli_filter_audit_enabled {
+    if cg.cli_filter_audit_enabled && !cg.cli_filter_config_dir.trim().is_empty() {
         if !cli_filter_ctx.config_exists || cli_filter_ctx.active_filters == 0 {
             recs.push(
                 "CLI filter config.toml or active filters.toml missing; restore tuned filter rules."
@@ -412,10 +264,17 @@ pub fn build_context_analytics_for_main_dir(
                 .leaks
                 .iter()
                 .take(3)
-                .map(|x| format!("{}({}K,{}%)", x.family, x.output_tokens / 1000, x.saved_pct))
+                .map(|x| {
+                    format!(
+                        "{}({}k tok,{}%)",
+                        x.family,
+                        x.output_tokens / 1000,
+                        x.saved_pct
+                    )
+                })
                 .collect();
             recs.push(format!(
-                "CLI filter high-output low-savings leaks (30d): {}; route rg->batch_search, noisy checks->run_checks(compact), or add filters.toml.",
+                "CLI filter high-output low-savings leaks (30d): {}; tighten filters.toml.",
                 top_leak.join(", ")
             ));
         }
@@ -423,14 +282,14 @@ pub fn build_context_analytics_for_main_dir(
     if let Some(ref wm) = sys_ctx.watermark {
         if wm != "GREEN" {
             recs.push(format!(
-                "Auto-GC watermark={wm} (Sys={}GB, Dev={}GB); run safe GC IDs: {}",
+                "Storage reclaim watermark={wm} (System={} GiB, Dev={} GiB); run safe reclaim IDs: {}",
                 sys_ctx.system_free_gb.unwrap_or(0.0),
                 sys_ctx.dev_free_gb.unwrap_or(0.0),
                 sys_ctx.safe_now_ids.join(",")
             ));
         } else if sys_ctx.safe_now_gb.unwrap_or(0.0) >= 1.0 {
             recs.push(format!(
-                "Safe cleanable Auto-GC items available ({} GB): {}",
+                "Safe reclaimable storage items available ({} GiB): {}",
                 sys_ctx.safe_now_gb.unwrap_or(0.0),
                 sys_ctx.safe_now_ids.join(",")
             ));
@@ -460,7 +319,7 @@ pub fn build_context_analytics_for_main_dir(
         mcp_servers: ws_ctx.mcp_servers,
     };
 
-    let report = ContextTelemetryReport {
+    Ok(ContextTelemetryReport {
         schema_version: CONTEXT_SCHEMA_VERSION,
         generated_at: maint_core::now_iso_utc(),
         rolling_days,
@@ -485,7 +344,7 @@ pub fn build_context_analytics_for_main_dir(
             cache_hit_ratio_pct_30d: hit_pct,
             batch_tool_calls_30d: agg.batch_tool_calls_30d,
             batch_tool_logical_ops_30d: agg.batch_tool_ops_30d,
-            batch_tool_cli_calls_30d: agg.batch_tool_cli_30d,
+            batch_tool_cli_calls_30d: agg.batch_tool_cli_calls_30d,
             batch_tool_avg_pack_30d,
         },
         skill_usage,
@@ -497,11 +356,5 @@ pub fn build_context_analytics_for_main_dir(
         },
         rules_healthy,
         recommendations: recs,
-    };
-
-    write_atomic_utf8_no_sync(
-        &op.context_analytics_latest(),
-        &format!("{}\n", maint_core::to_pretty_json(&report)?),
-    )?;
-    Ok(report)
+    })
 }

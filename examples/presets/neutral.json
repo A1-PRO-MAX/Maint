@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "preset": "neutral",
+  "optional": true,
+  "description": "Optional neutral baseline overlay pack matching compiled Maint v5.0.0 defaults. Apply slices selectively into <MAINT_HOME>/config/*.local.json via `maint config patch` or `maint config set`.",
+  "targets": {
+    "policy": {
+      "version": "5.0.0",
+      "thresholds": {
+        "system_volume_free_healthy_gib": 100.0,
+        "system_volume_free_critical_gib": 80.0,
+        "workspace_volume_free_healthy_gib": 35.0,
+        "elevated_approval_threshold_gib": 2.0,
+        "temp_file_retention_days": 7,
+        "crash_dump_min_report_mib": 20,
+        "triage_cleanable_trigger_mib": 500
+      },
+      "autogc": {
+        "auto_safe_tier1": false,
+        "governor_auto_trigger": false,
+        "watermark_mode": "gb"
+      },
+      "mcp": {
+        "profile": "standard",
+        "expose_mutation_tools": true,
+        "default_dry_run": true,
+        "summary_only_plans": true
+      },
+      "governance_runtime": {
+        "default_preset": "agent_sandbox",
+        "permit_ttl_sec": 90,
+        "ledger_flush_mode": "sync_strict"
+      }
+    },
+    "network": {
+      "schema": 1,
+      "profile": {
+        "enabled": false,
+        "preset": "neutral",
+        "auto_detect_proxy": false,
+        "proxy_env_cascade": false,
+        "timezone_cascade": false
+      },
+      "doh": {
+        "enabled": false
+      }
+    },
+    "logging_policy": {
+      "schema": 4,
+      "minLevel": "INFO",
+      "redactUserPaths": true,
+      "telemetryDigest": {
+        "enabled": false
+      }
+    }
+  }
+}

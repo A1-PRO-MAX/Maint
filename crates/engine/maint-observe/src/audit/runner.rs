@@ -1,158 +1,57 @@
 use super::evaluator::classify_constraints;
-use super::hw_probe::{build_m6_value, collect_hardware_telemetry, summarize_process_telemetry};
+use super::hw_probe::{
+    build_memory_telemetry_value, collect_hardware_telemetry, summarize_process_telemetry,
+};
 use super::net_sec::{
     build_network_section, build_quick_network_section, build_security_section,
     discover_host_vhdx_and_largest_wsl, run_wsl_audit_script,
 };
 use super::probe_metrics::{
-    AuditHistoryInput, ResolveFindingsInput, build_triage_value, compute_drive_space,
-    extract_drive_prefix, load_or_refresh_sessions, measure_agent_sqlite_db_mb,
-    measure_inference_cache_mb, record_audit_history, resolve_findings_summary,
+    AuditHistoryInput, ResolveFindingsInput, build_triage_value, compute_audit_history_payloads,
+    compute_drive_space, extract_drive_prefix, load_or_refresh_sessions,
+    measure_agent_sqlite_db_mb, measure_inference_cache_mb, resolve_findings_summary,
 };
+use super::runner_types::{check_audit_cancelled, emit_audit_summary_frame, resolve_audit_policy};
 #[cfg(feature = "sqlite-sessions")]
 use crate::context_telemetry::invoke_context_audit;
-use crate::gc::build_maint_gc_trend_report;
-use crate::json_extract::val_f64;
-use crate::json_extract::{probe_inference_health, resolve_inference_base_url};
+use crate::json_extract::{probe_inference_health, resolve_inference_base_url, val_f64};
 use crate::logs::{LogFilterOpts, get_maint_log_analytics};
 #[cfg(feature = "memcache-report")]
-use crate::memcache::build_maint_mem_cache_report;
+use crate::memory_file_cache::build_maint_memory_file_cache_report;
+use crate::storage_reclaim::build_maint_storage_reclaim_report;
 use maint_core::UtcTimestamp;
 use maint_core::error::{MaintError, Result};
 use maint_core::logging::new_op_id;
 use maint_core::math::round_n;
 use maint_core::{StreamFrameKind, StreamSink, emit_typed_frame};
 use maint_win32::filesystem_ntfs::query_fixed_volumes;
-use serde::Serialize;
 use serde_json::Value;
-use std::borrow::Cow;
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Instant;
 
-pub use maint_core::platform_dto::AuditScope;
+pub use super::runner_types::{AuditConstraintRow, AuditOpts, AuditRunResult, AuditScope};
 
-#[derive(Debug, Clone)]
-pub struct AuditOpts<'a> {
-    pub main_dir: &'a Path,
-    pub out_dir_override: Option<&'a Path>,
-    pub scope: AuditScope,
-    pub no_wsl: bool,
-    pub quiet: bool,
-    pub agent_summary: bool,
-    pub include_context: bool,
-    pub all_zones: bool,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct AuditConstraintRow {
-    pub id: String,
-    pub pass: bool,
-    pub sev: Cow<'static, str>,
-    pub tier: Cow<'static, str>,
-    pub detail: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct AuditRunResult {
-    #[serde(rename = "exitCode")]
-    pub exit_code: i32,
-    pub verdict: String,
-    #[serde(rename = "reportJsonPath")]
-    pub report_json_path: PathBuf,
-    #[serde(rename = "reportMdPath")]
-    pub report_md_path: PathBuf,
-    #[serde(rename = "agentSummaryJson")]
-    pub agent_summary_json: String,
-    pub report: Value,
-}
-
-/// Complete Rust equivalent of `Invoke-Audit.ps1` across `Quick|Full|Security|Network|Context`.
+/// Run host telemetry audit across `Quick|Full|Security|Network|Context` in pure read-only mode.
 pub fn run_audit(opts: &AuditOpts<'_>) -> Result<AuditRunResult> {
     run_audit_with_sink(opts, None)
 }
 
-fn check_audit_cancelled(sink: &Option<&mut dyn StreamSink>, stage: &str) -> Result<()> {
-    if let Some(s) = sink.as_deref()
-        && s.should_cancel()
-    {
-        return Err(MaintError::Cancelled {
-            op_id: s.op_id().to_owned(),
-            reason: format!("audit cancelled at `{stage}`"),
-        });
-    }
-    Ok(())
-}
-
-/// Execute `Invoke-Audit` while streaming incremental `maint.stream.v1` frames into `sink`.
+/// Execute read-only host audit while streaming incremental `maint.stream.v1` frames into `sink`.
 pub fn run_audit_with_sink(
     opts: &AuditOpts<'_>,
     mut sink: Option<&mut dyn StreamSink>,
 ) -> Result<AuditRunResult> {
     let sw = Instant::now();
-    let policy_arc = maint_core::pool::global_policy_pool()
+    let base_policy = maint_core::pool::global_policy_pool()
         .snapshot_for(opts.main_dir)?
         .policy;
     let out_dir = opts
         .out_dir_override
         .map(PathBuf::from)
-        .unwrap_or_else(|| policy_arc.resolved_output_dir());
+        .unwrap_or_else(|| base_policy.resolved_output_dir());
+    let policy = resolve_audit_policy(opts, &out_dir)?;
     let outp = maint_core::OutPaths::new(&out_dir);
-    let ext_path = outp.third_party_extensions();
-    let policy = if let Ok(meta) = fs::metadata(&ext_path) {
-        let mtime_ns = meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map_or(0, |d| d.as_nanos());
-        let f_len = meta.len();
-        struct MergedPolicyCache {
-            base_ptr: usize,
-            ext_path: PathBuf,
-            mtime_ns: u128,
-            len: u64,
-            merged: std::sync::Arc<maint_core::config::Policy>,
-        }
-        static MERGED_POLICY_CACHE: std::sync::OnceLock<
-            std::sync::Mutex<Option<MergedPolicyCache>>,
-        > = std::sync::OnceLock::new();
-        let base_ptr = std::sync::Arc::as_ptr(&policy_arc) as usize;
-        let cache = MERGED_POLICY_CACHE.get_or_init(|| std::sync::Mutex::new(None));
-        let cached_hit = cache.lock().ok().and_then(|guard| {
-            guard
-                .as_ref()
-                .filter(|c| {
-                    c.base_ptr == base_ptr
-                        && c.ext_path == ext_path
-                        && c.mtime_ns == mtime_ns
-                        && c.len == f_len
-                })
-                .map(|hit| hit.merged.clone())
-        });
-        if let Some(hit) = cached_hit {
-            hit
-        } else {
-            let mut merged = (*policy_arc).clone();
-            let ext_doc = maint_core::load_third_party_extensions(&out_dir);
-            let _ = maint_core::merge_user_extensions_into_policy(&mut merged, &ext_doc);
-            let arc = std::sync::Arc::new(merged);
-            if let Ok(mut w) = cache.lock() {
-                *w = Some(MergedPolicyCache {
-                    base_ptr,
-                    ext_path,
-                    mtime_ns,
-                    len: f_len,
-                    merged: arc.clone(),
-                });
-            }
-            arc
-        }
-    } else {
-        policy_arc
-    };
     let (log_dir, rep_dir) = (outp.logs_dir(), outp.reports_dir());
-    fs::create_dir_all(&log_dir)?;
-    fs::create_dir_all(&rep_dir)?;
 
     let op_id = new_op_id("audit");
     if let Some(s) = sink.as_deref_mut() {
@@ -184,11 +83,10 @@ pub fn run_audit_with_sink(
     let dev_drv_path = policy.resolved_dev_drive();
     let dev_drv_prefix = extract_drive_prefix(dev_drv_path.as_deref());
 
-    // Overlap independent volume, WMI DevDrive, VHDX, log-analytics, GC/MC trends, Quick network, and inference probes with the 500ms/2000ms PDH sample window.
     let (
         hw_res,
         volumes,
-        m2_info,
+        wsl_vhdx_info,
         vhdx_footprints,
         devdrive_volumes,
         inf_health,
@@ -238,30 +136,35 @@ pub fn run_audit_with_sink(
             )
         });
         let h_gc = (!is_focused_domain).then(|| {
-            scope.spawn(|| build_maint_gc_trend_report(&out_dir, opts.main_dir, false).ok())
+            scope.spawn(|| build_maint_storage_reclaim_report(&out_dir, opts.main_dir).ok())
         });
         #[cfg(feature = "memcache-report")]
         let h_mc = (!is_focused_domain).then(|| {
-            scope.spawn(|| build_maint_mem_cache_report(&out_dir, opts.main_dir, 48, None).ok())
+            scope.spawn(|| {
+                build_maint_memory_file_cache_report(&out_dir, opts.main_dir, 48, None).ok()
+            })
         });
         #[cfg(not(feature = "memcache-report"))]
         let h_mc: Option<
-            std::thread::ScopedJoinHandle<'_, Option<crate::memcache::BuiltMemCacheReport>>,
+            std::thread::ScopedJoinHandle<
+                '_,
+                Option<crate::memory_file_cache::BuiltMemoryFileCacheReport>,
+            >,
         > = None;
         let h_qnet = (opts.scope == AuditScope::Quick).then(|| {
             scope.spawn(|| build_quick_network_section(&net_cfg, opts.main_dir, &out_dir))
         });
         let hw = collect_hardware_telemetry(opts.scope, is_focused_domain, &policy);
-        let (vhdx_footprints, m2_info) = h_vhdx.join().unwrap_or((Vec::new(), None));
+        let (vhdx_footprints, wsl_vhdx_info) = h_vhdx.join().unwrap_or((Vec::new(), None));
         (
             hw,
             h_vol.join().unwrap_or_default(),
-            m2_info,
+            wsl_vhdx_info,
             vhdx_footprints,
             h_ddv.join().unwrap_or_default(),
             h_inf.join().unwrap_or(None),
             h_log.join().unwrap_or_else(|_| {
-                Err(maint_core::error::MaintError::Io(std::io::Error::other(
+                Err(MaintError::Io(std::io::Error::other(
                     "get_maint_log_analytics worker thread panicked",
                 )))
             }),
@@ -279,13 +182,14 @@ pub fn run_audit_with_sink(
         .then(|| crate::discovery::resolve_wsl_distro(&policy.wsl_governor.distro))
         .flatten()
         .and_then(|d| run_wsl_audit_script(&d, &policy.wsl_governor));
-    let m3_used = wsl_snap.as_ref().map(|w| w.used_gb);
-    let m4_dev = wsl_snap.as_ref().map(|w| w.dev_gb);
-    let m5_wsl_mb = wsl_snap.as_ref().and_then(|w| w.oc_mb);
-    let m5_wsl_events = wsl_snap.as_ref().and_then(|w| w.oc_events);
-    let oc_mb = measure_agent_sqlite_db_mb(&policy, opts.main_dir, &home, is_focused_domain);
+    let wsl_used = wsl_snap.as_ref().map(|w| w.used_gb);
+    let wsl_dev_used = wsl_snap.as_ref().map(|w| w.dev_gb);
+    let wsl_store_mb = wsl_snap.as_ref().and_then(|w| w.oc_mb);
+    let wsl_store_events = wsl_snap.as_ref().and_then(|w| w.oc_events);
+    let agent_store_mb =
+        measure_agent_sqlite_db_mb(&policy, opts.main_dir, &home, is_focused_domain);
 
-    let findings_sum = resolve_findings_summary(&ResolveFindingsInput {
+    let (findings_sum, updated_zone_store) = resolve_findings_summary(&ResolveFindingsInput {
         opts,
         policy: &policy,
         out_dir: &out_dir,
@@ -309,7 +213,7 @@ pub fn run_audit_with_sink(
         );
     }
     check_audit_cancelled(&sink, "findings")?;
-    let cleanable_gb = val_f64(&findings_sum.totals, "cleanableGb").unwrap_or(0.0);
+    let cleanable_gb = val_f64(&findings_sum.totals, "cleanableGib").unwrap_or(0.0);
     let cleanable_bytes = findings_sum
         .totals
         .get("cleanableBytes")
@@ -343,12 +247,12 @@ pub fn run_audit_with_sink(
     } else {
         quick_net_val
     };
-    let sec_val = (matches!(opts.scope, AuditScope::Full | AuditScope::Security))
+    let sec_val = matches!(opts.scope, AuditScope::Full | AuditScope::Security)
         .then(|| build_security_section(&policy, &net_cfg, opts.main_dir, &out_dir));
     #[cfg(feature = "sqlite-sessions")]
     let ctx_val = (opts.scope == AuditScope::Context || opts.include_context)
         .then(|| {
-            invoke_context_audit(&home, &out_dir, opts.main_dir, &policy, false, &op_id)
+            invoke_context_audit(&home, &out_dir, opts.main_dir, &policy, false)
                 .ok()
                 .and_then(|c| serde_json::from_str::<Value>(&c.agent_summary_json).ok())
         })
@@ -368,9 +272,9 @@ pub fn run_audit_with_sink(
             now_utc,
             sys_drv: &sys_drv,
             c_free,
-            m2_info: m2_info.as_ref(),
-            m3_used,
-            m4_dev,
+            wsl_vhdx_info: wsl_vhdx_info.as_ref(),
+            wsl_guest_used: wsl_used,
+            wsl_dev_used,
             os_mem: &hw.os_mem,
             hiberboot: hw.hiberboot,
             core_boot_gb: pt.core_boot_gb,
@@ -431,7 +335,7 @@ pub fn run_audit_with_sink(
         1,
     );
     let inc_cnt = log_an.recent_incidents.len();
-    let triage_trigger_mb = policy.thresholds.resolved_triage_cleanable_trigger_mb();
+    let triage_trigger_mb = policy.thresholds.resolved_triage_cleanable_trigger_mib();
     let (verdict, mut exit_code) = classify_constraints(&constraints);
     if !is_focused_domain && cleanable_bytes > triage_trigger_mb * 1_048_576 && exit_code == 0 {
         exit_code = 10;
@@ -439,9 +343,8 @@ pub fn run_audit_with_sink(
     let pass_cnt = constraints.iter().filter(|c| c.pass).count();
     let tot_cnt = constraints.len();
     let hist_path = outp.history_metrics();
-    let delta_since = record_audit_history(&AuditHistoryInput {
+    let history_payloads = compute_audit_history_payloads(&AuditHistoryInput {
         hist_path: &hist_path,
-        log_dir: &log_dir,
         main_dir: opts.main_dir,
         scope: opts.scope,
         policy: &policy,
@@ -452,8 +355,8 @@ pub fn run_audit_with_sink(
         verdict,
         c_free,
         r_free,
-        m3_used,
-        oc_mb,
+        wsl_used,
+        agent_store_mb,
         cleanable_gb,
         agent_phys_gb,
         pass_cnt,
@@ -471,19 +374,15 @@ pub fn run_audit_with_sink(
         inc_cnt,
         cleanable_trigger_mb: triage_trigger_mb,
     });
-    let m6_val = build_m6_value(&hw, &pt, hw.procs_soa.len());
+    let mem_val = build_memory_telemetry_value(&hw, &pt, hw.procs_soa.len());
     let _ = (opts.quiet, opts.agent_summary);
-
-    let res = super::report::finalize_and_write_audit_report(super::report::AuditReportInput {
+    let res = super::report::finalize_audit_report(super::report::AuditReportInput {
         opts,
         policy: &policy,
         sys_drv: &sys_drv,
         dev_drv_present: dev_drv_prefix.is_some(),
         out_dir: &out_dir,
         rep_dir: &rep_dir,
-        log_dir: &log_dir,
-        hist_path: &hist_path,
-        now_utc,
         now_iso: &now_iso,
         sw: &sw,
         op_id: &op_id,
@@ -495,13 +394,13 @@ pub fn run_audit_with_sink(
         c_used,
         r_free,
         r_used,
-        m2_info: m2_info.as_ref(),
-        m3_used,
-        m4_dev,
-        oc_mb,
-        m5_wsl_mb,
-        m5_wsl_events,
-        m6_val,
+        wsl_vhdx_info: wsl_vhdx_info.as_ref(),
+        wsl_used,
+        wsl_dev_used,
+        agent_store_mb,
+        wsl_store_mb,
+        wsl_store_events,
+        mem_val,
         os_mem: &hw.os_mem,
         mc_delta: &hw.mc_delta,
         cpu_hw: &hw.cpu_hw,
@@ -523,7 +422,8 @@ pub fn run_audit_with_sink(
         max_q: hw.metrics.max_q,
         max_lat: hw.metrics.max_lat,
         triage_val,
-        delta_since,
+        history_payloads,
+        updated_zone_store,
         findings_sum: &findings_sum,
         sess_v: sess_v.as_ref(),
         inf_health: inf_health.as_ref(),
@@ -542,16 +442,6 @@ pub fn run_audit_with_sink(
         mc_built: mc_built.as_ref(),
         constraints: &constraints,
     })?;
-    if let Some(s) = sink {
-        let sum_val = serde_json::from_str::<Value>(&res.agent_summary_json).unwrap_or_else(|_| {
-            serde_json::json!({
-                "ok": res.exit_code == 0,
-                "exitCode": res.exit_code,
-                "verdict": res.verdict,
-                "reportMdPath": res.report_md_path.display().to_string(),
-            })
-        });
-        let _ = s.emit_frame_value(StreamFrameKind::Summary, &sum_val);
-    }
+    emit_audit_summary_frame(sink, &res);
     Ok(res)
 }

@@ -6,7 +6,7 @@ Describe what changed and why. Link related issues (e.g., `Fixes #123` or `Close
 
 - [ ] `maint-core` / SSOT config, `Policy`, `ProbeIR`, & protocol (`area: core`)
 - [ ] `maint-win32` / Native Win32 / NT / COM / WMI PAL probes (`area: win32`)
-- [ ] `maint-observe` / `maint-remediate` / Audit, AutoGC, Governor, Sessions, Dedup, Ledger (`area: analytics`)
+- [ ] `maint-observe` / `maint-remediate` / Audit, Storage Reclaim, Governor, Sessions, Dedup, Ledger (`area: analytics`)
 - [ ] `maint-ops` / `maint-cli` / `maint-dev` / `maintd-sys` / `maintd-user` (`area: cli`, `area: daemons`)
 - [ ] Benchmarks / Bilingual Docs / CI & Labels (`area: bench`, `area: docs`, `area: ci`)
 

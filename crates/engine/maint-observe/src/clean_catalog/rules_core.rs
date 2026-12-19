@@ -2,7 +2,7 @@ use super::{
     CleanRuleApproval, DEFAULT_STATIC_RULE, StaticCleanRule, StaticPathOrigin, StaticRuleMatcher,
 };
 use maint_core::config::catalog::{
-    RULE_TIER_T0_REPORT, RULE_TIER_T2_CONFIRM, RULE_TIER_T3_ELEVATED,
+    ACCESS_TIER_ELEVATED_SYSTEM, ACCESS_TIER_READ_ONLY, ACCESS_TIER_REVERSIBLE_LOCAL,
 };
 use maint_core::rules::{ZONE_CACHES_BLINDSPOT, ZONE_OS_TEMP};
 
@@ -13,96 +13,98 @@ const DEFAULT_CORE_OS_RULE: StaticCleanRule = StaticCleanRule {
     ..DEFAULT_STATIC_RULE
 };
 
-/// Core Windows OS cleanup rules (`CORE_OS_RULES`): always active regardless of optional third-party pack switches.
+/// Core OS cleanup rules (`CORE_OS_RULES`): neutral baseline rules always active regardless of optional third-party packs.
 pub const CORE_OS_RULES: &[StaticCleanRule] = &[
     StaticCleanRule {
-        id: "A1",
-        name: r"系统 Windows\Temp",
-        origin: Some(StaticPathOrigin::WindowsDir("Temp")),
-        approval: CleanRuleApproval::No.as_str(),
-        action_tier: RULE_TIER_T3_ELEVATED,
+        id: "os.system_temp",
+        name: "System Temp Directory (Windows/Temp)",
+        origin: Some(StaticPathOrigin::SystemRoot("Temp")),
+        approval: CleanRuleApproval::ExplicitApprove.as_str(),
+        action_tier: ACCESS_TIER_ELEVATED_SYSTEM,
         elevate: true,
         ..DEFAULT_CORE_OS_RULE
     },
     StaticCleanRule {
-        id: "A7",
-        name: "系统回收站 ($Recycle.Bin)",
+        id: "os.recycle_bin",
+        name: "System Recycle Bin ($Recycle.Bin)",
         matcher: StaticRuleMatcher::RecycleBinQuery,
-        approval: CleanRuleApproval::Yes.as_str(),
-        action_tier: RULE_TIER_T2_CONFIRM,
-        trigger_gb: Some(1.0),
-        note: "SHQueryRecycleBinW 只读统计，>1GB 列入待批",
+        approval: CleanRuleApproval::ExplicitApprove.as_str(),
+        action_tier: ACCESS_TIER_REVERSIBLE_LOCAL,
+        trigger_gib: Some(1.0),
+        note: "Read-only recycle bin query; queues approval above 1 GiB",
         ..DEFAULT_CORE_OS_RULE
     },
     StaticCleanRule {
-        id: "A2",
+        id: "os.shader_cache",
         zone_id: ZONE_CACHES_BLINDSPOT,
-        name: "DirectX 着色器缓存 (D3DSCache)",
-        origin: Some(StaticPathOrigin::LocalAppData("D3DSCache")),
+        name: "DirectX Shader Cache (D3DSCache)",
+        origin: Some(StaticPathOrigin::UserData("D3DSCache")),
         matcher: StaticRuleMatcher::AgedEntries {
             min_age_days: 14,
             exclude_regex: "",
             stale_swap_vhdx_hours: None,
         },
-        approval: CleanRuleApproval::Yes.as_str(),
-        action_tier: RULE_TIER_T2_CONFIRM,
+        approval: CleanRuleApproval::ExplicitApprove.as_str(),
+        action_tier: ACCESS_TIER_REVERSIBLE_LOCAL,
         cleanable: true,
         min_report_bytes: 64 * 1024 * 1024,
-        note: ">14 天 DirectX 着色器缓存，可自动重编",
+        note: "DirectX shader cache older than 14 days (regenerable)",
         ..DEFAULT_CORE_OS_RULE
     },
     StaticCleanRule {
-        id: "A1",
-        name: r"应用崩溃转储 (LocalAppData\CrashDumps)",
-        origin: Some(StaticPathOrigin::LocalAppData("CrashDumps")),
+        id: "os.user_crash_dumps",
+        name: "User Crash Dumps (LocalAppData/CrashDumps)",
+        origin: Some(StaticPathOrigin::UserData("CrashDumps")),
         matcher: StaticRuleMatcher::AgedEntries {
             min_age_days: 7,
             exclude_regex: "",
             stale_swap_vhdx_hours: None,
         },
+        approval: CleanRuleApproval::PolicyRule.as_str(),
+        action_tier: ACCESS_TIER_REVERSIBLE_LOCAL,
         cleanable: true,
         min_report_bytes: 16 * 1024 * 1024,
-        note: ">7 天用户态程序崩溃 dump",
+        note: "User-mode crash dumps older than 7 days",
         ..DEFAULT_CORE_OS_RULE
     },
     StaticCleanRule {
-        id: "A1",
-        name: r"内核小转储 (Windows\Minidump)",
-        origin: Some(StaticPathOrigin::WindowsDir("Minidump")),
+        id: "os.kernel_minidump",
+        name: "Kernel Minidump (Windows/Minidump)",
+        origin: Some(StaticPathOrigin::SystemRoot("Minidump")),
         matcher: StaticRuleMatcher::AgedEntries {
             min_age_days: 14,
             exclude_regex: "",
             stale_swap_vhdx_hours: None,
         },
-        approval: CleanRuleApproval::Yes.as_str(),
-        action_tier: RULE_TIER_T3_ELEVATED,
+        approval: CleanRuleApproval::ExplicitApprove.as_str(),
+        action_tier: ACCESS_TIER_ELEVATED_SYSTEM,
         elevate: true,
         cleanable: true,
         min_report_bytes: 16 * 1024 * 1024,
-        note: ">14 天蓝屏内核 Minidump，需提权清理",
+        note: "Kernel minidumps older than 14 days; elevated execution required",
         ..DEFAULT_CORE_OS_RULE
     },
     StaticCleanRule {
-        id: "A1",
-        name: r"实时内核转储 (Windows\LiveKernelReports)",
-        origin: Some(StaticPathOrigin::WindowsDir("LiveKernelReports")),
+        id: "os.live_kernel_reports",
+        name: "Live Kernel Reports (Windows/LiveKernelReports)",
+        origin: Some(StaticPathOrigin::SystemRoot("LiveKernelReports")),
         matcher: StaticRuleMatcher::AgedEntries {
             min_age_days: 14,
             exclude_regex: "",
             stale_swap_vhdx_hours: None,
         },
-        approval: CleanRuleApproval::Yes.as_str(),
-        action_tier: RULE_TIER_T3_ELEVATED,
+        approval: CleanRuleApproval::ExplicitApprove.as_str(),
+        action_tier: ACCESS_TIER_ELEVATED_SYSTEM,
         elevate: true,
         cleanable: true,
         min_report_bytes: 32 * 1024 * 1024,
-        note: ">14 天 LiveKernelReports 内核转储，需提权清理",
+        note: "Live kernel reports older than 14 days; elevated execution required",
         ..DEFAULT_CORE_OS_RULE
     },
     StaticCleanRule {
-        id: "A1",
-        name: r"Windows 错误报告归档 (WER\ReportArchive)",
-        origin: Some(StaticPathOrigin::ProgramData(
+        id: "os.wer_system_archive",
+        name: "System Error Reporting Archive (WER/ReportArchive)",
+        origin: Some(StaticPathOrigin::SystemData(
             r"Microsoft\Windows\WER\ReportArchive",
         )),
         matcher: StaticRuleMatcher::AgedEntries {
@@ -110,18 +112,18 @@ pub const CORE_OS_RULES: &[StaticCleanRule] = &[
             exclude_regex: "",
             stale_swap_vhdx_hours: None,
         },
-        approval: CleanRuleApproval::Yes.as_str(),
-        action_tier: RULE_TIER_T3_ELEVATED,
+        approval: CleanRuleApproval::ExplicitApprove.as_str(),
+        action_tier: ACCESS_TIER_ELEVATED_SYSTEM,
         elevate: true,
         cleanable: true,
         min_report_bytes: 32 * 1024 * 1024,
-        note: ">14 天 Windows 错误报告历史归档，需提权清理",
+        note: "System WER archives older than 14 days; elevated execution required",
         ..DEFAULT_CORE_OS_RULE
     },
     StaticCleanRule {
-        id: "A1",
-        name: r"用户错误报告归档 (LocalAppData\WER\ReportArchive)",
-        origin: Some(StaticPathOrigin::LocalAppData(
+        id: "os.wer_user_archive",
+        name: "User Error Reporting Archive (LocalAppData/WER/ReportArchive)",
+        origin: Some(StaticPathOrigin::UserData(
             r"Microsoft\Windows\WER\ReportArchive",
         )),
         matcher: StaticRuleMatcher::AgedEntries {
@@ -129,15 +131,17 @@ pub const CORE_OS_RULES: &[StaticCleanRule] = &[
             exclude_regex: "",
             stale_swap_vhdx_hours: None,
         },
+        approval: CleanRuleApproval::PolicyRule.as_str(),
+        action_tier: ACCESS_TIER_REVERSIBLE_LOCAL,
         cleanable: true,
         min_report_bytes: 16 * 1024 * 1024,
-        note: ">14 天用户态 WER 报告归档",
+        note: "User-mode WER report archive older than 14 days",
         ..DEFAULT_CORE_OS_RULE
     },
     StaticCleanRule {
-        id: "A1",
-        name: r"用户错误报告队列 (LocalAppData\WER\ReportQueue)",
-        origin: Some(StaticPathOrigin::LocalAppData(
+        id: "os.wer_user_queue",
+        name: "User Error Reporting Queue (LocalAppData/WER/ReportQueue)",
+        origin: Some(StaticPathOrigin::UserData(
             r"Microsoft\Windows\WER\ReportQueue",
         )),
         matcher: StaticRuleMatcher::AgedEntries {
@@ -145,15 +149,17 @@ pub const CORE_OS_RULES: &[StaticCleanRule] = &[
             exclude_regex: "",
             stale_swap_vhdx_hours: None,
         },
+        approval: CleanRuleApproval::PolicyRule.as_str(),
+        action_tier: ACCESS_TIER_REVERSIBLE_LOCAL,
         cleanable: true,
         min_report_bytes: 16 * 1024 * 1024,
-        note: ">7 天用户态 WER 待传队列",
+        note: "User-mode WER pending queue older than 7 days",
         ..DEFAULT_CORE_OS_RULE
     },
     StaticCleanRule {
-        id: "A1",
-        name: r"系统错误报告队列 (ProgramData\WER\ReportQueue)",
-        origin: Some(StaticPathOrigin::ProgramData(
+        id: "os.wer_system_queue",
+        name: "System Error Reporting Queue (ProgramData/WER/ReportQueue)",
+        origin: Some(StaticPathOrigin::SystemData(
             r"Microsoft\Windows\WER\ReportQueue",
         )),
         matcher: StaticRuleMatcher::AgedEntries {
@@ -161,47 +167,48 @@ pub const CORE_OS_RULES: &[StaticCleanRule] = &[
             exclude_regex: "",
             stale_swap_vhdx_hours: None,
         },
-        approval: CleanRuleApproval::Yes.as_str(),
-        action_tier: RULE_TIER_T3_ELEVATED,
+        approval: CleanRuleApproval::ExplicitApprove.as_str(),
+        action_tier: ACCESS_TIER_ELEVATED_SYSTEM,
         elevate: true,
         cleanable: true,
         min_report_bytes: 32 * 1024 * 1024,
-        note: ">14 天系统级 WER 待传队列，需提权清理",
+        note: "System WER pending queue older than 14 days; elevated execution required",
         ..DEFAULT_CORE_OS_RULE
     },
     StaticCleanRule {
-        id: "A1",
-        name: r"Windows 更新 CBS 日志 (Windows\Logs\CBS)",
-        origin: Some(StaticPathOrigin::WindowsDir(r"Logs\CBS")),
+        id: "os.cbs_logs",
+        name: "Component-Based Servicing Logs (Windows/Logs/CBS)",
+        origin: Some(StaticPathOrigin::SystemRoot(r"Logs\CBS")),
         matcher: StaticRuleMatcher::AgedLogsAndBackups {
             extensions: &["log", "cab"],
             min_size_bytes: 1_048_576,
             min_age_days: 7,
             exclude_path_regex: "",
         },
-        approval: CleanRuleApproval::Yes.as_str(),
-        action_tier: RULE_TIER_T3_ELEVATED,
+        approval: CleanRuleApproval::ExplicitApprove.as_str(),
+        action_tier: ACCESS_TIER_ELEVATED_SYSTEM,
         elevate: true,
         cleanable: true,
         min_report_bytes: 64 * 1024 * 1024,
-        note: ">7 天 CBS 安装日志/归档，需提权清理",
+        note: "Aged CBS installer logs and archives older than 7 days",
         ..DEFAULT_CORE_OS_RULE
     },
     StaticCleanRule {
-        id: "A8",
-        name: "Windows Update 缓存",
-        origin: Some(StaticPathOrigin::WindowsDir(
+        id: "os.update_download_cache",
+        name: "Windows Update Download Cache",
+        origin: Some(StaticPathOrigin::SystemRoot(
             r"SoftwareDistribution\Download",
         )),
-        approval: CleanRuleApproval::ByR1.as_str(),
-        action_tier: RULE_TIER_T3_ELEVATED,
+        approval: CleanRuleApproval::PolicyRule.as_str(),
+        action_tier: ACCESS_TIER_ELEVATED_SYSTEM,
         elevate: true,
+        note: "OS update download staging cache; policy-governed elevated cleanup",
         ..DEFAULT_CORE_OS_RULE
     },
     StaticCleanRule {
-        id: "A1",
-        name: r"Windows 传递优化缓存 (DeliveryOptimization\Cache)",
-        origin: Some(StaticPathOrigin::WindowsDir(
+        id: "os.delivery_optimization_cache",
+        name: "Delivery Optimization Cache",
+        origin: Some(StaticPathOrigin::SystemRoot(
             r"SoftwareDistribution\DeliveryOptimization\Cache",
         )),
         matcher: StaticRuleMatcher::AgedEntries {
@@ -209,18 +216,18 @@ pub const CORE_OS_RULES: &[StaticCleanRule] = &[
             exclude_regex: "",
             stale_swap_vhdx_hours: None,
         },
-        approval: CleanRuleApproval::Yes.as_str(),
-        action_tier: RULE_TIER_T3_ELEVATED,
+        approval: CleanRuleApproval::ExplicitApprove.as_str(),
+        action_tier: ACCESS_TIER_ELEVATED_SYSTEM,
         elevate: true,
         cleanable: true,
         min_report_bytes: 64 * 1024 * 1024,
-        note: ">7 天更新 P2P 缓存，需提权清理",
+        note: "Aged peer update delivery cache older than 7 days",
         ..DEFAULT_CORE_OS_RULE
     },
     StaticCleanRule {
-        id: "A1",
-        name: r"Win11 传递优化缓存 (NetworkService\DeliveryOptimization\Cache)",
-        origin: Some(StaticPathOrigin::WindowsDir(
+        id: "os.network_service_do_cache",
+        name: "NetworkService Delivery Optimization Cache",
+        origin: Some(StaticPathOrigin::SystemRoot(
             r"ServiceProfiles\NetworkService\AppData\Local\Microsoft\Windows\DeliveryOptimization\Cache",
         )),
         matcher: StaticRuleMatcher::AgedEntries {
@@ -228,51 +235,51 @@ pub const CORE_OS_RULES: &[StaticCleanRule] = &[
             exclude_regex: "",
             stale_swap_vhdx_hours: None,
         },
-        approval: CleanRuleApproval::Yes.as_str(),
-        action_tier: RULE_TIER_T3_ELEVATED,
+        approval: CleanRuleApproval::ExplicitApprove.as_str(),
+        action_tier: ACCESS_TIER_ELEVATED_SYSTEM,
         elevate: true,
         cleanable: true,
         min_report_bytes: 64 * 1024 * 1024,
-        note: ">7 天 Win11 实际传递优化 P2P 缓存，需提权清理",
+        note: "Aged service-profile delivery optimization cache older than 7 days",
         ..DEFAULT_CORE_OS_RULE
     },
     StaticCleanRule {
-        id: "A8",
+        id: "os.package_manager_store",
         zone_id: ZONE_CACHES_BLINDSPOT,
-        name: "WinGet Packages(受控只报)",
-        origin: Some(StaticPathOrigin::LocalAppData(r"Microsoft\WinGet\Packages")),
+        name: "WinGet Installed Packages Store (Read-Only)",
+        origin: Some(StaticPathOrigin::UserData(r"Microsoft\WinGet\Packages")),
         approval: CleanRuleApproval::ReportOnly.as_str(),
-        action_tier: RULE_TIER_T0_REPORT,
+        action_tier: ACCESS_TIER_READ_ONLY,
         min_report_bytes: 1_048_576,
-        note: "便携软件本体，严禁通配删除",
+        note: "Portable application payload store; report-only without wildcard deletion",
         ..DEFAULT_CORE_OS_RULE
     },
     StaticCleanRule {
-        id: "A1",
-        name: r"WinGet 安装包临时缓存 (Temp\WinGet)",
-        origin: Some(StaticPathOrigin::LocalAppData(r"Temp\WinGet")),
+        id: "os.package_manager_temp",
+        name: "WinGet Installer Staging Cache (Temp/WinGet)",
+        origin: Some(StaticPathOrigin::UserData(r"Temp\WinGet")),
         matcher: StaticRuleMatcher::AgedEntries {
             min_age_days: 7,
             exclude_regex: "",
             stale_swap_vhdx_hours: None,
         },
+        approval: CleanRuleApproval::PolicyRule.as_str(),
+        action_tier: ACCESS_TIER_REVERSIBLE_LOCAL,
         cleanable: true,
         min_report_bytes: 32 * 1024 * 1024,
         lock_procs: &["winget.exe"],
-        note: "Winapp2 规则: >7 天 WinGet 遗留安装包暂存目录",
+        note: "Aged package manager installer staging cache older than 7 days",
         ..DEFAULT_CORE_OS_RULE
     },
     StaticCleanRule {
-        id: "A12",
+        id: "os.shell_thumbnail_cache",
         zone_id: ZONE_CACHES_BLINDSPOT,
-        name: "Explorer 缩略图/图标缓存",
-        origin: Some(StaticPathOrigin::LocalAppData(
-            r"Microsoft\Windows\Explorer",
-        )),
-        approval: CleanRuleApproval::ByR1.as_str(),
-        action_tier: RULE_TIER_T2_CONFIRM,
+        name: "Shell Thumbnail and Icon Cache",
+        origin: Some(StaticPathOrigin::UserData(r"Microsoft\Windows\Explorer")),
+        approval: CleanRuleApproval::PolicyRule.as_str(),
+        action_tier: ACCESS_TIER_REVERSIBLE_LOCAL,
         min_report_bytes: 1_048_576,
-        note: "Explorer 占用，可按需重建",
+        note: "Shell thumbnail and icon cache; rebuilt on demand",
         ..DEFAULT_CORE_OS_RULE
     },
 ];

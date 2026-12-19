@@ -55,7 +55,7 @@ fn portable_cli_help_capabilities_config_and_mcp_stdio_roundtrip() {
         }
     }
 
-    // 3. `mcp-serve` stdio JSON-RPC initialize + tools/list works identically across OSes
+    // 3. `mcp-serve` stdio stateless MCP 2026-07-28 `server/discover` + `tools/list` roundtrip
     let child_res = Command::new(exe)
         .arg("--home")
         .arg(home_td.path())
@@ -70,7 +70,7 @@ fn portable_cli_help_capabilities_config_and_mcp_stdio_roundtrip() {
     if let Ok(mut child) = child_res {
         if let Some(mut stdin) = child.stdin.take() {
             let reqs = concat!(
-                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2026-07-28\",\"capabilities\":{},\"clientInfo\":{\"name\":\"cross-os-smoke\",\"version\":\"1.0\"}}}\n",
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"server/discover\",\"params\":{\"_meta\":{\"protocolVersion\":\"2026-07-28\",\"capabilities\":{},\"clientInfo\":{\"name\":\"cross-os-smoke\",\"version\":\"1.0\"}}}}\n",
                 "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}\n"
             );
             let _ = stdin.write_all(reqs.as_bytes());
@@ -89,12 +89,18 @@ fn portable_cli_help_capabilities_config_and_mcp_stdio_roundtrip() {
                 lines.len() >= 2,
                 "expected >=2 JSON-RPC responses, got: {stdout}"
             );
-            let init_v: Value = serde_json::from_str(lines[0]).unwrap_or(Value::Null);
+            let discover_v: Value = serde_json::from_str(lines[0]).unwrap_or(Value::Null);
             assert_eq!(
-                init_v
-                    .pointer("/result/protocolVersion")
+                discover_v
+                    .pointer("/result/defaultProtocolVersion")
                     .and_then(Value::as_str),
                 Some("2026-07-28")
+            );
+            assert_eq!(
+                discover_v
+                    .pointer("/result/stateless")
+                    .and_then(Value::as_bool),
+                Some(true)
             );
             let tools_v: Value = serde_json::from_str(lines[1]).unwrap_or(Value::Null);
             let tools_cnt = tools_v
@@ -119,7 +125,7 @@ fn portable_cli_help_capabilities_config_and_mcp_stdio_roundtrip() {
         let v: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
         assert_eq!(
             v.get("schema").and_then(Value::as_str),
-            Some("maint.control.gov.presets.v4")
+            Some("maint.control.governance.presets.v4")
         );
         assert_eq!(v.pointer("/data/ok").and_then(Value::as_bool), Some(true));
     }

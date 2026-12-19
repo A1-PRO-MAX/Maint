@@ -1,4 +1,17 @@
 use super::*;
+use crate::config::{
+    config_diff, config_domains, config_get, config_inventory, config_migrate_v4_to_v5,
+    config_patch_or_set, config_reset_overlay, config_schema_summary, config_set, config_validate,
+};
+use crate::governance_gate::{OpsMutationGateReq, authorize_ops_mutation_req};
+use maint_core::AccessTier;
+use maint_core::config::SessionGovernanceCfg;
+use maint_core::error::MaintError;
+use maint_core::json_val::from_json_value;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use std::path::Path;
 
 mod extensions;
 mod gov;
@@ -9,7 +22,7 @@ pub(crate) use extensions::handle_maint_extensions;
 pub(crate) use gov::handle_gov_control_action;
 pub(crate) use net::handle_net_control_action;
 pub(crate) use zones::{
-    execute_autogc_paths_args, execute_probe_candidate_args, handle_maint_storage_policy,
+    execute_probe_candidate_args, execute_storage_reclaim_paths_args, handle_maint_storage_policy,
 };
 
 #[derive(Default)]
@@ -41,20 +54,20 @@ impl FromJsonArgs for ConfigArgs {
     }
 }
 
-fn merge_typed_component<T: Serialize + DeserializeOwned>(
+pub(crate) fn merge_typed_component<T: Serialize + DeserializeOwned>(
     current: &T,
     patch: &Value,
     merge_objects: bool,
 ) -> std::result::Result<T, DispatchErr> {
     if !merge_objects {
-        return maint_core::config::parse_json_value(patch).map_err(DispatchErr::from);
+        return from_json_value(patch.clone()).map_err(DispatchErr::from);
     }
     let mut base = maint_core::to_json_value(current).map_err(MaintError::from)?;
     maint_core::config::merge_json_overlay(&mut base, patch.clone());
-    maint_core::config::parse_json_value(&base).map_err(DispatchErr::from)
+    from_json_value(base).map_err(DispatchErr::from)
 }
 
-fn apply_session_policy_patch(
+pub(crate) fn apply_session_policy_patch(
     session_gov: &mut SessionGovernanceCfg,
     patch: &Value,
     merge_objects: bool,
@@ -67,11 +80,7 @@ fn apply_session_policy_patch(
     };
     let looks_like_full_session_gov = obj.contains_key("auto_lifecycle")
         || obj.contains_key("subagent_gc")
-        || obj.contains_key("adapter_overrides")
-        || obj.contains_key("adapter_discovery_mode")
-        || obj.contains_key("autogc_distill_mode")
-        || obj.contains_key("archive_vault")
-        || obj.contains_key("gateway_interop");
+        || obj.contains_key("adapter_overrides");
     if looks_like_full_session_gov {
         *session_gov = merge_typed_component(session_gov, patch, merge_objects)?;
     } else {
@@ -79,14 +88,6 @@ fn apply_session_policy_patch(
             merge_typed_component(&session_gov.auto_lifecycle, patch, merge_objects)?;
     }
     Ok(())
-}
-
-pub(crate) fn canonical_autogc_key(raw: &str) -> String {
-    if raw.contains('_') {
-        raw.to_owned()
-    } else {
-        maint_core::camel_to_snake_key(raw)
-    }
 }
 
 pub(crate) fn signal_hot_reload(main_dir: &Path) -> Value {
@@ -102,15 +103,17 @@ pub(crate) fn commit_overlay_with_reload(
 ) -> std::result::Result<(bool, Value), DispatchErr> {
     let mutated = !dry_run && approve;
     if mutated && !patches.is_empty() {
-        let _receipt = crate::governance_gate::authorize_ops_mutation(
-            None,
+        let _receipt = authorize_ops_mutation_req(
             main_dir,
             None,
-            "mcp.overlay_mutate",
-            maint_core::ExposureTier::T1Reversible,
-            true,
-            &[],
-            false,
+            OpsMutationGateReq {
+                ctx: None,
+                action_name: "mcp.overlay_mutate",
+                required_tier: AccessTier::ReversibleLocal,
+                approve: true,
+                target_paths: &[],
+                requires_safelist: false,
+            },
         )?;
         let _ = maint_core::pool::update_policy_local_overlay(main_dir, patches)?;
         let _ = maint_core::config_plane::global_config_plane_pool().force_reload(main_dir);
@@ -123,10 +126,27 @@ pub(crate) fn commit_overlay_with_reload(
     Ok((mutated, hot_reload))
 }
 
+fn attach_hot_reload(main_dir: &Path, mut res: Value) -> Value {
+    let persisted = res
+        .get("persisted")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let hot_reload = if persisted {
+        signal_hot_reload(main_dir)
+    } else {
+        json!({ "user": false, "sys": false })
+    };
+    if let Some(m) = res.as_object_mut() {
+        m.insert("hotReloadSignaled".to_owned(), hot_reload);
+    }
+    res
+}
+
 pub(super) fn handle_config_control_action(
     action: &str,
     args: &Value,
     main_dir: &Path,
+    out_dir: &Path,
     default_dry_run: bool,
 ) -> std::result::Result<Value, DispatchErr> {
     let parsed: ConfigArgs = parse_typed_args(args)?;
@@ -148,33 +168,17 @@ pub(super) fn handle_config_control_action(
 
     match action {
         "inventory" => Ok(config_inventory(main_dir)?),
-        "domains" => {
-            let out_dir = maint_core::discovery::resolve_out_dir_from_home(main_dir, None);
-            Ok(config_domains(main_dir, &out_dir)?)
-        }
+        "domains" => Ok(config_domains(main_dir, out_dir)?),
         "schema" => Ok(config_schema_summary(main_dir, target_opt, domain_opt)?),
         "doctor" => {
-            let out_dir = maint_core::discovery::resolve_out_dir_from_home(main_dir, None);
             let fix = parsed.fix.unwrap_or(false);
-            let mut res = crate::config_doctor::config_doctor(
+            let res = crate::config_doctor::config_doctor(
                 main_dir,
-                &out_dir,
+                out_dir,
                 fix,
                 fix && !dry_run && approve,
             )?;
-            let persisted = res
-                .get("persisted")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            let hot_reload = if persisted {
-                signal_hot_reload(main_dir)
-            } else {
-                json!({ "user": false, "sys": false })
-            };
-            if let Some(m) = res.as_object_mut() {
-                m.insert("hotReloadSignaled".to_owned(), hot_reload);
-            }
-            Ok(res)
+            Ok(attach_hot_reload(main_dir, res))
         }
         "get" => Ok(config_get(
             main_dir,
@@ -183,47 +187,56 @@ pub(super) fn handle_config_control_action(
             pointer_opt,
             view,
         )?),
-        "validate" | "diff" | "set" | "patch" => {
+        "validate" => Ok(config_validate(
+            main_dir,
+            target_opt,
+            domain_opt,
+            parsed.value.as_ref(),
+        )?),
+        "diff" => Ok(config_diff(
+            main_dir,
+            target_opt,
+            domain_opt,
+            parsed.value.as_ref(),
+        )?),
+        "set" => {
             let val = parsed.value.ok_or_else(|| {
-                DispatchErr::Protocol(
-                    -32602,
-                    "missing `value` for config validate/diff/set/patch".to_owned(),
-                )
+                DispatchErr::Protocol(-32602, "missing `value` for config.set".to_owned())
             })?;
-            let is_readonly = action == "validate" || action == "diff";
-            let eff_dry = if is_readonly { true } else { dry_run };
-            let eff_approve = if is_readonly { false } else { approve };
-            let eff_merge = if action == "set" {
-                false
-            } else {
-                merge_objects
-            };
-            let mut res = config_patch_or_set(crate::config::ConfigPatchReq {
+            let res = config_set(crate::config::ConfigPatchReq {
                 main_dir,
                 target_opt,
                 domain_opt,
                 pointer_opt,
                 value: val,
-                merge_objects: eff_merge,
-                dry_run: eff_dry,
-                approve: eff_approve,
+                merge_objects: false,
+                dry_run,
+                approve,
             })?;
-            let persisted = res
-                .get("persisted")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            let hot_reload = if persisted {
-                signal_hot_reload(main_dir)
-            } else {
-                json!({ "user": false, "sys": false })
-            };
-            if let Some(m) = res.as_object_mut() {
-                m.insert("hotReloadSignaled".to_owned(), hot_reload);
-            }
-            Ok(res)
+            Ok(attach_hot_reload(main_dir, res))
+        }
+        "patch" => {
+            let val = parsed.value.ok_or_else(|| {
+                DispatchErr::Protocol(-32602, "missing `value` for config.patch".to_owned())
+            })?;
+            let res = config_patch_or_set(crate::config::ConfigPatchReq {
+                main_dir,
+                target_opt,
+                domain_opt,
+                pointer_opt,
+                value: val,
+                merge_objects,
+                dry_run,
+                approve,
+            })?;
+            Ok(attach_hot_reload(main_dir, res))
+        }
+        "migrate" => {
+            let res = config_migrate_v4_to_v5(main_dir, Some(out_dir), None, dry_run, approve)?;
+            Ok(attach_hot_reload(main_dir, res))
         }
         "reset_overlay" => {
-            let mut res = config_reset_overlay(
+            let res = config_reset_overlay(
                 main_dir,
                 target_opt,
                 domain_opt,
@@ -231,19 +244,7 @@ pub(super) fn handle_config_control_action(
                 dry_run,
                 approve,
             )?;
-            let persisted = res
-                .get("persisted")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            let hot_reload = if persisted {
-                signal_hot_reload(main_dir)
-            } else {
-                json!({ "user": false, "sys": false })
-            };
-            if let Some(m) = res.as_object_mut() {
-                m.insert("hotReloadSignaled".to_owned(), hot_reload);
-            }
-            Ok(res)
+            Ok(attach_hot_reload(main_dir, res))
         }
         other => Err(DispatchErr::Protocol(
             -32602,

@@ -1,5 +1,4 @@
 use crate::core::{parse_ts_i64, parse_ts_str};
-use maint_core::val_str;
 use serde::Deserialize;
 use serde::de::{self, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde_json::Value;
@@ -42,7 +41,8 @@ where
 
 /// Zero-DOM serde wrapper that extracts text from String, Array<String|Obj>, or Object(`text`/`content`).
 #[derive(Default)]
-pub(super) struct ExtractedText(pub String);
+#[doc(hidden)]
+pub struct ExtractedText(pub String);
 
 impl<'de> Deserialize<'de> for ExtractedText {
     fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
@@ -218,36 +218,12 @@ impl<'de> Deserialize<'de> for ExtractedText {
     }
 }
 
-pub(super) fn extract_content_text(v: Option<&Value>) -> String {
+#[doc(hidden)]
+pub fn extract_content_text(v: Option<&Value>) -> String {
     let Some(val) = v else {
         return String::new();
     };
-    match val {
-        Value::String(s) => s.clone(),
-        Value::Array(arr) => {
-            let mut parts = Vec::new();
-            for item in arr {
-                if let Some(s) = item.as_str() {
-                    parts.push(s.to_owned());
-                } else if item.is_object() {
-                    // INTEROP_EXTERNAL: external assistant content blocks store string in `text`, `content`, or `output`.
-                    let t = val_str(item, "text")
-                        .or_else(|| val_str(item, "content"))
-                        .or_else(|| val_str(item, "output"))
-                        .unwrap_or_default();
-                    if !t.is_empty() {
-                        parts.push(t);
-                    }
-                }
-            }
-            parts.join("\n")
-        }
-        // INTEROP_EXTERNAL: external content objects store string in `text` or `content`.
-        Value::Object(_) => val_str(val, "text")
-            .or_else(|| val_str(val, "content"))
-            .unwrap_or_default(),
-        _ => String::new(),
-    }
+    ExtractedText::deserialize(val).map_or_else(|_| String::new(), |ext| ext.0)
 }
 
 pub(super) fn sql_val_to_f64(v: &rusqlite::types::Value) -> f64 {

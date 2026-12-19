@@ -78,7 +78,7 @@ jobs:
           cargo +nightly miri test --locked -p maint-formal-proofs --test formal_properties_dst formal_kernel_wire_and_dedup_bounds_smoke
           MIRIFLAGS="-Zmiri-disable-isolation -Zmiri-tree-borrows" cargo +nightly miri test --locked -p maint-formal-proofs --test formal_properties_dst miri_spsc_ring_cursor_wraparound_and_limited_writer_invariants
           MIRIFLAGS="-Zmiri-disable-isolation -Zmiri-tree-borrows" cargo +nightly miri test --locked -p maint-formal-proofs --test formal_properties_dst dst_rolling_store_compact_and_crash_recovery_200_seeds
-          MIRIFLAGS="-Zmiri-disable-isolation -Zmiri-tree-borrows" cargo +nightly miri test --locked -p maint-formal-proofs --test formal_properties_dst dst_plan9_kernel_router_cap_ns_idempotency_200_seeds
+          MIRIFLAGS="-Zmiri-disable-isolation -Zmiri-tree-borrows" cargo +nightly miri test --locked -p maint-formal-proofs --test formal_properties_dst dst_kernel_router_cap_ns_idempotency_200_seeds
 
   kani-bounded-model-checking:
     name: Kani Proofs (${{ matrix.shard }})
@@ -92,8 +92,8 @@ jobs:
             filter: "kani_primitives_data::"
           - shard: governance-and-wire
             filter: "kani_gov_wire::"
-          - shard: dedup-and-plan9
-            filter: "kani_dedup_plan9::"
+          - shard: dedup-and-namespace
+            filter: "kani_dedup_namespace::"
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

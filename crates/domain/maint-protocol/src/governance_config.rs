@@ -1,6 +1,6 @@
-//! Strict typed wire contracts & JSON Schema 2020-12 definitions for rapid AI-Agent
-//! configuration of the Host Governance Kernel (`gov.presets`, `gov.inspect`,
-//! `gov.plan_apply`, `gov.apply`, `gov.rollback`).
+//! Strict typed wire contracts & JSON Schema 2020-12 definitions for AI-Agent
+//! configuration of the Host Governance Kernel (`governance.presets`, `governance.inspect`,
+//! `governance.plan_apply`, `governance.apply`, `governance.rollback`).
 
 use maint_core::config::catalog::{
     GOV_PROFILE_ID_MAX_LEN, MAX_DELEGATION_DEPTH, MAX_KERNEL_PERMIT_TTL_SEC,
@@ -18,7 +18,7 @@ pub const OPEN_BUS_SERVER_NAME: &str = maint_core::config::catalog::OPEN_BUS_SER
 /// Maximum bounded byte size for MCP `resources/read` payloads (protocol-layer SSOT).
 pub const MAX_MCP_RESOURCE_BYTES: usize = maint_core::config::catalog::MAX_MCP_RESOURCE_BYTES;
 
-/// Single built-in governance preset metadata entry returned by `gov.presets`.
+/// Single built-in governance preset metadata entry returned by `governance.presets`.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GovernancePresetDescriptor {
@@ -31,7 +31,7 @@ pub struct GovernancePresetDescriptor {
     pub profile: SecurityGovernanceProfileV4,
 }
 
-/// Typed payload for `control.gov.presets` (`maint.control.gov.presets.v4`).
+/// Typed payload for `control.governance.presets` (`maint.control.governance.presets.v4`).
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GovernancePresetsPayload {
@@ -44,7 +44,7 @@ pub struct GovernancePresetsPayload {
     pub profile_schema: Option<Value>,
 }
 
-/// Build typed data payload for `gov.presets` including the compiled JSON Schema 2020-12.
+/// Build typed data payload for `governance.presets` including optional compiled JSON Schema 2020-12.
 #[must_use]
 pub fn build_governance_presets_data(include_schema: bool) -> GovernancePresetsPayload {
     let presets: Vec<GovernancePresetDescriptor> = GovernancePresetId::ALL
@@ -73,19 +73,19 @@ pub fn build_governance_presets_data(include_schema: bool) -> GovernancePresetsP
     }
 }
 
-/// Deterministic payload for `maint_control_plane(action="gov.presets")`.
+/// Deterministic payload for `maint_control_plane(action="governance.presets")` including Draft 2020-12 `profileSchema`.
 #[must_use]
 pub fn build_governance_presets_payload() -> Value {
-    maint_core::to_json_value(build_governance_presets_data(false)).unwrap_or_else(|_| json!({}))
+    maint_core::to_json_value(build_governance_presets_data(true)).unwrap_or_else(|_| json!({}))
 }
 
-/// Strict `additionalProperties: false` JSON Schema 2020-12 for `SecurityGovernanceProfileV4`
-/// suitable for LLM constrained decoding (structured outputs).
+/// Strict `additionalProperties: false` JSON Schema Draft 2020-12 for `SecurityGovernanceProfileV4`.
 #[must_use]
 pub fn governance_profile_json_schema() -> Value {
     json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "SecurityGovernanceProfileV4",
+        "description": "Declarative host capability governance profile manifest.",
         "type": "object",
         "additionalProperties": false,
         "required": [
@@ -100,49 +100,52 @@ pub fn governance_profile_json_schema() -> Value {
             "allowedMutationUriPrefixes"
         ],
         "properties": {
-            "schemaVersion": { "type": "integer", "const": 4 },
-            "profileId": { "type": "string", "minLength": 1, "maxLength": GOV_PROFILE_ID_MAX_LEN },
-            "denyAgentSubprocesses": { "type": "boolean" },
-            "failClosedLedger": { "type": "boolean" },
-            "defaultPermitTtlSecs": { "type": "integer", "minimum": 1, "maximum": MAX_KERNEL_PERMIT_TTL_SEC },
-            "maxDelegationDepth": { "type": "integer", "minimum": 0, "maximum": MAX_DELEGATION_DEPTH },
+            "schemaVersion": { "type": "integer", "const": 4, "description": "Governance profile schema version" },
+            "profileId": { "type": "string", "minLength": 1, "maxLength": GOV_PROFILE_ID_MAX_LEN, "description": "Unique profile identifier" },
+            "denyAgentSubprocesses": { "type": "boolean", "description": "Block child process spawning by agents" },
+            "failClosedLedger": { "type": "boolean", "description": "Deny mutations if audit ledger fails" },
+            "defaultPermitTtlSecs": { "type": "integer", "minimum": 1, "maximum": MAX_KERNEL_PERMIT_TTL_SEC, "description": "Default capability permit lifetime seconds" },
+            "maxDelegationDepth": { "type": "integer", "minimum": 0, "maximum": MAX_DELEGATION_DEPTH, "description": "Maximum delegation chain depth" },
             "principalCeilings": {
                 "type": "array",
+                "description": "Per-principal authorization ceilings",
                 "items": {
                     "type": "object",
                     "additionalProperties": false,
                     "required": ["kind", "maxTier", "maxBudget", "requireElicitationForT2", "allowSubprocesses"],
                     "properties": {
-                        "kind": { "type": "string", "enum": ["human_cli", "ai_agent_mcp", "daemon_user", "daemon_sys", "kernel_service"] },
-                        "maxTier": { "type": "string", "enum": ["T0_READ_ONLY", "T1_REVERSIBLE", "T2_ELEVATED"] },
+                        "kind": { "type": "string", "enum": ["human_cli", "ai_agent_mcp", "daemon_user", "daemon_sys", "kernel_service"], "description": "Caller principal classification" },
+                        "maxTier": { "type": "string", "enum": ["read_only", "reversible_local", "elevated_system", "elevated_batch"], "description": "Maximum permitted access tier" },
                         "maxBudget": {
                             "type": "object",
                             "additionalProperties": false,
                             "required": ["maxTargets", "maxBytes", "maxDeletes", "maxSubprocesses"],
+                            "description": "Maximum blast-radius execution budget",
                             "properties": {
-                                "maxTargets": { "type": "integer", "minimum": 0 },
-                                "maxBytes": { "type": "integer", "minimum": 0 },
-                                "maxDeletes": { "type": "integer", "minimum": 0 },
-                                "maxSubprocesses": { "type": "integer", "minimum": 0 }
+                                "maxTargets": { "type": "integer", "minimum": 0, "description": "Maximum target paths per execution" },
+                                "maxBytes": { "type": "integer", "minimum": 0, "description": "Maximum affected bytes per execution" },
+                                "maxDeletes": { "type": "integer", "minimum": 0, "description": "Maximum delete operations per execution" },
+                                "maxSubprocesses": { "type": "integer", "minimum": 0, "description": "Maximum child processes per execution" }
                             }
                         },
-                        "requireElicitationForT2": { "type": "boolean" },
-                        "allowSubprocesses": { "type": "boolean" }
+                        "requireElicitationForT2": { "type": "boolean", "description": "Require explicit confirmation for elevated actions" },
+                        "allowSubprocesses": { "type": "boolean", "description": "Allow subprocess execution for principal" }
                     }
                 }
             },
-            "protectedUriPrefixes": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
-            "allowedMutationUriPrefixes": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+            "protectedUriPrefixes": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 }, "description": "Immutable protected URI prefixes" },
+            "allowedMutationUriPrefixes": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Allowlisted writable URI prefixes" },
             "namespaceBindings": {
                 "type": "array",
+                "description": "Optional namespace mount bindings",
                 "items": {
                     "type": "object",
                     "additionalProperties": false,
                     "required": ["mountPrefix", "providerDomain", "readOnly"],
                     "properties": {
-                        "mountPrefix": { "type": "string", "minLength": 1 },
-                        "providerDomain": { "type": "string", "minLength": 1 },
-                        "readOnly": { "type": "boolean" }
+                        "mountPrefix": { "type": "string", "minLength": 1, "description": "Mount URI prefix" },
+                        "providerDomain": { "type": "string", "minLength": 1, "description": "Owning subsystem domain identifier" },
+                        "readOnly": { "type": "boolean", "description": "Restrict namespace binding to read-only" }
                     }
                 }
             }

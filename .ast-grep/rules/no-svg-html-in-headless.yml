@@ -1,0 +1,26 @@
+id: no-svg-html-in-headless
+language: Rust
+severity: error
+message: "Headless production crates must never emit SVG, HTML, CSS `<style>`, or Mermaid markup."
+note: "Keep telemetry/reports strictly structured JSON, OpenMetrics, OTLP, or plain text CLI formatters."
+files:
+  - "crates/core/maint-primitives/src/**/*.rs"
+  - "crates/core/maint-data-core/src/**/*.rs"
+  - "crates/core/maint-governance-core/src/**/*.rs"
+  - "crates/domain/maint-core/src/**/*.rs"
+  - "crates/domain/maint-data/src/**/*.rs"
+  - "crates/domain/maint-governance/src/**/*.rs"
+  - "crates/domain/maint-protocol/src/**/*.rs"
+  - "crates/platform/maint-posix/src/**/*.rs"
+  - "crates/platform/maint-win32/src/**/*.rs"
+  - "crates/domain/maint-sessions/src/**/*.rs"
+  - "crates/engine/maint-observe/src/**/*.rs"
+  - "crates/engine/maint-bus/src/**/*.rs"
+  - "crates/engine/maint-remediate/src/**/*.rs"
+  - "crates/engine/maint-ops/src/**/*.rs"
+  - "crates/apps/maint-cli/src/**/*.rs"
+  - "crates/apps/maintd-user/src/**/*.rs"
+  - "crates/apps/maintd-sys/src/**/*.rs"
+rule:
+  kind: string_literal
+  regex: '(?i)(<svg|\.svg|text/html|<!DOCTYPE|<style|mermaid)'

@@ -1,9 +1,19 @@
+use super::telemetry_query_logs::query_logs_section;
+use maint_core::OutPaths;
 use maint_core::error::{MaintError, Result};
 use maint_core::open_bus::validate_reports_kind_section;
 use maint_core::sync::read_json_no_bom;
-use maint_core::{OutPaths, truncate_chars_ellipsis};
 use serde::Serialize;
 use serde_json::{Value, json};
+use std::io::Read as _;
+use std::path::Path;
+#[cfg(feature = "telemetry-digest")]
+use std::sync::Arc;
+
+#[cfg(feature = "telemetry-digest")]
+use crate::telemetry_digest::{
+    DigestWindowQuery, MaintTelemetryDigestV1, build_telemetry_digest_report, wire_standards,
+};
 
 #[derive(Serialize)]
 struct OkEnvelope<'a, T: ?Sized + Serialize> {
@@ -16,15 +26,6 @@ struct OkEnvelope<'a, T: ?Sized + Serialize> {
 fn serialize_ok_envelope<T: ?Sized + Serialize>(body: &T) -> Result<Value> {
     Ok(maint_core::to_json_value(OkEnvelope { ok: true, body })?)
 }
-use std::io::Read as _;
-use std::path::Path;
-#[cfg(feature = "telemetry-digest")]
-use std::sync::Arc;
-
-#[cfg(feature = "telemetry-digest")]
-use crate::telemetry_digest::{
-    DigestWindowQuery, MaintTelemetryDigestV1, build_telemetry_digest_report, wire_standards,
-};
 
 /// Read a UTF-8 JSON/text artifact bounded cleanly to `max_bytes` (prevents unbounded file slurp).
 pub fn read_bounded_json_text(path: &Path, max_bytes: usize) -> Result<String> {
@@ -144,7 +145,7 @@ pub type DigestCacheFn<'a> = &'a dyn Fn(&DigestWindowQuery) -> Result<Arc<MaintT
 #[cfg(not(feature = "telemetry-digest"))]
 pub type DigestCacheFn<'a> = &'a dyn Fn() -> Result<()>;
 
-/// Unified read-only `maint_telemetry` query arguments across CLI, Stdio MCP, Open Bus `/mcp`, and Named Pipe.
+/// Unified read-only `maint_telemetry` query arguments across CLI, Stdio MCP, Open Bus HTTP `/mcp`, and Named Pipe.
 #[derive(Debug, Clone, Default)]
 pub struct TelemetryQueryReq<'a> {
     pub kind: &'a str,
@@ -172,9 +173,13 @@ pub struct TelemetryQueryReq<'a> {
     pub refresh: bool,
 }
 
-fn query_gc_section(main_dir: &Path, out_dir: &Path, req: &TelemetryQueryReq<'_>) -> Result<Value> {
+fn query_storage_reclaim_section(
+    main_dir: &Path,
+    out_dir: &Path,
+    req: &TelemetryQueryReq<'_>,
+) -> Result<Value> {
     let limit = req.limit.clamp(1, 500);
-    let built = crate::gc::build_maint_gc_trend_report(out_dir, main_dir, req.sync_history)?;
+    let built = crate::storage_reclaim::build_maint_storage_reclaim_report(out_dir, main_dir)?;
     let an = built.analytics;
     let v = match req.section {
         "categories" => json!({
@@ -200,7 +205,7 @@ fn query_gc_section(main_dir: &Path, out_dir: &Path, req: &TelemetryQueryReq<'_>
     Ok(v)
 }
 
-fn query_memcache_section(
+fn query_memory_file_cache_section(
     main_dir: &Path,
     out_dir: &Path,
     req: &TelemetryQueryReq<'_>,
@@ -210,14 +215,16 @@ fn query_memcache_section(
     #[cfg(feature = "memcache-report")]
     {
         let live_val = if req.include_live {
-            Some(crate::memcache::sample_live_memcache_value(
-                main_dir,
-                "query_live",
-            )?)
+            Some(
+                crate::memory_file_cache::sample_live_memory_file_cache_value(
+                    main_dir,
+                    "query_live",
+                )?,
+            )
         } else {
             None
         };
-        let built = crate::memcache::build_maint_mem_cache_report(
+        let built = crate::memory_file_cache::build_maint_memory_file_cache_report(
             out_dir,
             main_dir,
             hours,
@@ -267,7 +274,8 @@ fn query_memcache_section(
     #[cfg(not(feature = "memcache-report"))]
     {
         let _ = (main_dir, req.include_live);
-        let mut an: Value = read_json_no_bom(&OutPaths::new(out_dir).memcache_trend_latest())?;
+        let mut an: Value =
+            read_json_no_bom(&OutPaths::new(out_dir).memory_file_cache_trend_latest())?;
         if let Some(obj) = an.as_object_mut() {
             obj.entry("ok").or_insert(Value::Bool(true));
         }
@@ -325,163 +333,6 @@ fn query_memcache_section(
     }
 }
 
-fn query_logs_section(
-    main_dir: &Path,
-    out_dir: &Path,
-    req: &TelemetryQueryReq<'_>,
-) -> Result<(Value, &'static str)> {
-    if req.section == "health" {
-        let health = crate::logs::build_log_health_snapshot(Some(out_dir), main_dir);
-        return Ok((
-            json!({ "ok": true, "logHealth": health }),
-            "maint://logs/health",
-        ));
-    }
-    let hours = req.hours.clamp(1, 24 * 30);
-    let limit = req.limit.clamp(1, 500);
-    let op_id = req.op_id.map(str::trim).unwrap_or("");
-    let trace_id = req.trace_id.map(str::trim).unwrap_or("");
-    let opts = crate::logs::LogFilterOpts {
-        hours,
-        levels: req
-            .level
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(ToOwned::to_owned)
-            .into_iter()
-            .collect(),
-        components: req
-            .component
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(ToOwned::to_owned)
-            .into_iter()
-            .collect(),
-        domains: req
-            .domain
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(ToOwned::to_owned)
-            .into_iter()
-            .collect(),
-        op_id: op_id.to_owned(),
-        trace_id: trace_id.to_owned(),
-        include_external: req.include_external,
-        source_scope: req
-            .scope
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(ToOwned::to_owned),
-    };
-    let an = crate::logs::get_maint_log_analytics(Some(out_dir), main_dir, &opts)?;
-    let cfg_gens = maint_core::global_config_plane_pool()
-        .snapshot_for(main_dir)
-        .ok()
-        .map(|s| s.generations);
-    let payload = match req.section {
-        "agent" => {
-            let mut obj = crate::logs::format_logs_agent_summary_value(&an, op_id);
-            if let Some(m) = obj.as_object_mut() {
-                m.insert("ok".to_owned(), json!(true));
-                m.insert("configGenerations".to_owned(), json!(cfg_gens));
-            }
-            obj
-        }
-        "trace" => {
-            let tr: Vec<String> = an
-                .op_trace
-                .iter()
-                .take(limit)
-                .map(|t| {
-                    let hms = t.ts.get(11..19).unwrap_or(&t.ts);
-                    format!(
-                        "{hms} [{}|{}|{}] {}",
-                        t.level,
-                        t.component,
-                        t.event,
-                        truncate_chars_ellipsis(&t.message, 160)
-                    )
-                })
-                .collect();
-            json!({
-                "ok": true,
-                "opId": op_id,
-                "traceId": trace_id,
-                "count": tr.len(),
-                "trace": tr,
-            })
-        }
-        "recent" => {
-            if req.compact {
-                let rec: Vec<Value> = an
-                    .recent_warn_errors
-                    .iter()
-                    .take(limit)
-                    .map(|r| {
-                        let hms = r.ts.get(11..19).unwrap_or(&r.ts);
-                        json!({
-                            "ts": hms,
-                            "lvl": r.level,
-                            "dom": r.domain,
-                            "ev": r.event,
-                            "op": r.op_id,
-                            "msg": truncate_chars_ellipsis(&r.message, 160),
-                        })
-                    })
-                    .collect();
-                json!({
-                    "ok": true,
-                    "verdict": an.triage_verdict,
-                    "hours": an.window_hours,
-                    "recentWarnErrors": rec,
-                })
-            } else {
-                json!({
-                    "ok": true,
-                    "triageVerdict": an.triage_verdict,
-                    "windowHours": an.window_hours,
-                    "recentWarnErrors": an.recent_warn_errors.into_iter().take(limit).collect::<Vec<_>>(),
-                })
-            }
-        }
-        "categories" | "insights" => json!({
-            "ok": true,
-            "triageVerdict": an.triage_verdict,
-            "warnErrorClusters": an.warn_error_clusters.into_iter().take(limit).collect::<Vec<_>>(),
-            "externalAnomalies": an.external_anomalies.into_iter().take(limit).collect::<Vec<_>>(),
-        }),
-        "all" => {
-            let mut val = maint_core::to_json_value(an)?;
-            if let Some(m) = val.as_object_mut() {
-                m.insert("ok".to_owned(), json!(true));
-                m.insert("configGenerations".to_owned(), json!(cfg_gens));
-            }
-            val
-        }
-        _ if req.compact => {
-            let mut obj = crate::logs::format_logs_agent_summary_value(&an, op_id);
-            if let Some(m) = obj.as_object_mut() {
-                m.insert("ok".to_owned(), json!(true));
-                m.insert("configGenerations".to_owned(), json!(cfg_gens));
-            }
-            obj
-        }
-        _ => json!({
-            "ok": true,
-            "triageVerdict": an.triage_verdict,
-            "windowHours": an.window_hours,
-            "totalMatchedEvents": an.total_matched_events,
-            "warnErrorCount": an.warn_error_count,
-            "byLevel": an.by_level,
-            "byDomain": an.by_domain,
-            "configGenerations": cfg_gens,
-            "warnErrorClusters": an.warn_error_clusters.into_iter().take(limit).collect::<Vec<_>>(),
-            "recentIncidents": an.recent_incidents.into_iter().take(limit).collect::<Vec<_>>(),
-        }),
-    };
-    Ok((payload, "maint://reports/logs"))
-}
-
 /// Shared T0 read-only query entrypoint across CLI, Stdio MCP, Open Bus HTTP `/mcp`, and Named Pipe.
 pub fn query_telemetry_report(
     main_dir: &Path,
@@ -492,13 +343,13 @@ pub fn query_telemetry_report(
 ) -> Result<(Value, Option<&'static str>)> {
     validate_reports_kind_section(req.kind, req.section).map_err(MaintError::InvalidConfig)?;
     match req.kind {
-        "gc" => Ok((
-            query_gc_section(main_dir, out_dir, req)?,
-            Some("maint://reports/gc-trend"),
+        "storage_reclaim" => Ok((
+            query_storage_reclaim_section(main_dir, out_dir, req)?,
+            Some("maint://reports/storage-reclaim"),
         )),
-        "memcache" => Ok((
-            query_memcache_section(main_dir, out_dir, req)?,
-            Some("maint://reports/memcache"),
+        "memory_file_cache" => Ok((
+            query_memory_file_cache_section(main_dir, out_dir, req)?,
+            Some("maint://reports/memory-file-cache"),
         )),
         "logs" => {
             let (v, uri) = query_logs_section(main_dir, out_dir, req)?;

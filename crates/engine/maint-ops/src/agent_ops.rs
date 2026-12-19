@@ -1,9 +1,12 @@
+use crate::governance_gate::{OpsMutationGateReq, authorize_ops_mutation_with_policy_req};
+use maint_core::capabilities::{InitReport, NetworkInitMode, init_maint_home_with_network};
 use maint_core::config::{Policy, catalog, local_overlay_path};
 use maint_core::discovery::MaintHomeResolution;
 #[cfg(windows)]
 use maint_core::rules::RuleMatcherSpec;
 use maint_core::rules::{AutoGcPathRuleSpec, validate_zones_rules_and_autogc};
-use maint_core::sync::read_json_no_bom;
+use maint_core::sync::{read_json_no_bom, write_atomic_utf8};
+use maint_core::{AccessTier, HomePaths, MaintError};
 #[cfg(windows)]
 use maint_observe::clean_catalog::{
     build_host_path_env, effective_recognition_zones, effective_registered_rules_cow,
@@ -16,6 +19,81 @@ use std::path::{Path, PathBuf};
 
 #[cfg(windows)]
 pub use maint_win32::{discover_resident_daemons, trigger_daemon_reload_and_verify};
+
+/// Neutral initialization profile preset for `maint init --discover --profile neutral|workstation|server`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum InitProfilePreset {
+    #[default]
+    Neutral,
+    Workstation,
+    Server,
+}
+
+impl InitProfilePreset {
+    pub fn parse(raw: Option<&str>) -> maint_core::error::Result<Self> {
+        match raw
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+        {
+            None | Some("neutral") => Ok(Self::Neutral),
+            Some("workstation") => Ok(Self::Workstation),
+            Some("server") => Ok(Self::Server),
+            Some(other) => Err(MaintError::InvalidConfig(format!(
+                "unknown init profile `{other}` (expected neutral|workstation|server)"
+            ))),
+        }
+    }
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Neutral => "neutral",
+            Self::Workstation => "workstation",
+            Self::Server => "server",
+        }
+    }
+}
+
+/// Initialize `<main_dir>/config` with a neutral baseline plus optional `--discover --profile neutral|workstation|server`.
+pub fn run_init_with_profile(
+    main_dir: &Path,
+    registry: &maint_core::capabilities::CapabilityRegistry,
+    profile: InitProfilePreset,
+    net_mode: NetworkInitMode,
+    force: bool,
+) -> maint_core::error::Result<InitReport> {
+    let mut rep = init_maint_home_with_network(main_dir, registry, force, net_mode)?;
+    if profile == InitProfilePreset::Neutral {
+        return Ok(rep);
+    }
+    let pol_path = HomePaths::new(main_dir).policy();
+    if !pol_path.is_file() {
+        return Ok(rep);
+    }
+    let mut pol: Policy = read_json_no_bom(&pol_path)?;
+    match profile {
+        InitProfilePreset::Neutral => {}
+        InitProfilePreset::Workstation => {
+            pol.autogc.auto_safe_tier1 = true;
+            pol.governance_runtime.default_preset = "agent_sandbox".to_owned();
+        }
+        InitProfilePreset::Server => {
+            pol.autogc.auto_safe_tier1 = true;
+            pol.governance_runtime.default_preset = "headless_server".to_owned();
+            pol.mcp.profile = "core".to_owned();
+        }
+    }
+    pol.validate()?;
+    let body = format!("{}\n", maint_core::to_pretty_json(&pol)?);
+    write_atomic_utf8(&pol_path, &body)?;
+    let p_str = pol_path.display().to_string();
+    if !rep.written_files.contains(&p_str) {
+        rep.written_files.push(p_str);
+    }
+    Ok(rep)
+}
 
 /// Build resident daemon status payload via the active platform's [`maint_core::DaemonControlPort`].
 #[must_use]
@@ -115,15 +193,17 @@ fn persist_autogc_paths_if_approved(
     let mutated = !dry_run && approve;
     let base_p = main_dir.join(catalog::REL_POLICY_JSON);
     let local_p = if mutated {
-        let _receipt = crate::governance_gate::authorize_ops_mutation_with_policy(
-            None,
+        let _receipt = authorize_ops_mutation_with_policy_req(
             pol,
             Some(&maint_core::resolve_out_dir_from_home(main_dir, None)),
-            "zones.mutate",
-            maint_core::ExposureTier::T1Reversible,
-            true,
-            &[],
-            false,
+            OpsMutationGateReq {
+                ctx: None,
+                action_name: "zones.mutate",
+                required_tier: AccessTier::ReversibleLocal,
+                approve: true,
+                target_paths: &[],
+                requires_safelist: false,
+            },
         )?;
         maint_core::pool::update_policy_local_overlay(
             main_dir,

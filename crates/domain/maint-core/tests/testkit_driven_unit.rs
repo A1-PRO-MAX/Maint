@@ -208,7 +208,7 @@ fn validate_zones_and_rules_refuses_cleanable_protected_target() {
             anchor: SemanticAnchor::UserHome,
             rel: ".codex/sessions".to_owned(),
         }),
-        action_tier: "T1_USER_AUTO_SAFE".to_owned(),
+        action_tier: maint_core::config::catalog::ACCESS_TIER_REVERSIBLE_LOCAL.to_owned(),
         cleanable: true,
         ..Default::default()
     };

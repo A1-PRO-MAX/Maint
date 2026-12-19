@@ -1,8 +1,10 @@
-use super::http_router::write_http_err_json;
-use super::{PushRuntimeState, read_stream_file_sig, try_acquire_slot};
+use crate::cors::push_cors_headers;
+use crate::http_io::write_http_err_json;
+use crate::{PushRuntimeState, read_stream_file_sig, try_acquire_slot};
 use maint_core::sync::read_json_no_bom;
 use maint_core::{OutPaths, now_iso_utc};
 use maint_observe::telemetry_digest::{MaintTelemetryDigestV1, read_push_stream_since};
+use maint_protocol::strings::MCP_HEADER_PROTOCOL_VERSION;
 use serde_json::json;
 use std::io::Write;
 use std::net::TcpStream;
@@ -53,11 +55,7 @@ pub(super) fn serve_sse_stream(
     let mut hdr = String::from(
         "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n",
     );
-    if let Some(org) = cors_origin {
-        hdr.push_str(&format!(
-            "Access-Control-Allow-Origin: {org}\r\nVary: Origin\r\n"
-        ));
-    }
+    push_cors_headers(&mut hdr, cors_origin);
     hdr.push_str("\r\nretry: 3000\n\n");
     if stream.write_all(hdr.as_bytes()).is_err() {
         return;
@@ -170,13 +168,12 @@ pub(super) fn serve_sse_stream(
     }
 }
 
-/// Serve MCP Streamable HTTP `GET /mcp` SSE stream emitting strictly JSON-RPC 2.0 `event: message` frames.
+/// Serve stateless MCP Streamable HTTP `GET /mcp` SSE stream emitting JSON-RPC 2.0 `event: message` frames.
 pub(super) fn serve_mcp_sse_stream(
     mut stream: TcpStream,
     shared: Arc<PushRuntimeState>,
     stop: Arc<AtomicBool>,
     last_event_id: Option<u64>,
-    session_id: Option<&str>,
     negotiated_version: &str,
     cors_origin: Option<&str>,
 ) {
@@ -199,16 +196,9 @@ pub(super) fn serve_mcp_sse_stream(
     let _guard = ClientGuard(Arc::clone(&shared));
 
     let mut hdr = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\nMcp-Protocol-Version: {negotiated_version}\r\n"
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n{MCP_HEADER_PROTOCOL_VERSION}: {negotiated_version}\r\n"
     );
-    if let Some(sid) = session_id {
-        hdr.push_str(&format!("Mcp-Session-Id: {sid}\r\n"));
-    }
-    if let Some(org) = cors_origin {
-        hdr.push_str(&format!(
-            "Access-Control-Allow-Origin: {org}\r\nAccess-Control-Allow-Headers: Authorization, Content-Type, Accept, Mcp-Session-Id, Mcp-Protocol-Version, Mcp-Method, Mcp-Name, Last-Event-ID, X-Trace-Id, Traceparent\r\nVary: Origin\r\n"
-        ));
-    }
+    push_cors_headers(&mut hdr, cors_origin);
     hdr.push_str("\r\nretry: 3000\n\n");
     if stream.write_all(hdr.as_bytes()).is_err() || stream.flush().is_err() {
         return;
@@ -280,10 +270,16 @@ pub(super) fn serve_mcp_sse_stream(
                 let res_notif = json!({
                     "jsonrpc": "2.0",
                     "method": "notifications/resources/updated",
-                    "params": { "uri": "maint://telemetry/push-stream" }
+                    "params": { "uri": maint_protocol::strings::URI_TELEMETRY_PUSH_STREAM }
                 });
                 let seq = shared.mcp_sse_seq.fetch_add(1, Ordering::AcqRel) + 1;
                 if let Ok(line) = serde_json::to_string(&res_notif) {
+                    if let Ok(mut q) = shared.mcp_sse_replay.lock() {
+                        if q.len() >= 64 {
+                            q.pop_front();
+                        }
+                        q.push_back((seq, line.clone()));
+                    }
                     let frame = format!("id: {seq}\nevent: message\ndata: {line}\n\n");
                     if stream.write_all(frame.as_bytes()).is_err() || stream.flush().is_err() {
                         return;

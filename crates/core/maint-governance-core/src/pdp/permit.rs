@@ -7,9 +7,11 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, Ordering};
 
+use maint_primitives::AccessTier;
+
 use super::ledger::KernelConsumedReceipt;
 use super::types::{
-    BlastRadiusBudget, CapBinding, CapRevocationCheckPort, ExposureTier, KernelGovernanceError,
+    BlastRadiusBudget, CapBinding, CapRevocationCheckPort, KernelGovernanceError,
     MAX_DELEGATION_DEPTH, MonotonicClockPort, PrincipalContext, uri_within_prefix,
 };
 
@@ -22,30 +24,15 @@ pub fn unconsumed_dropped_count() -> u64 {
     UNCONSUMED_DROPS.load(Ordering::Relaxed)
 }
 
-/// Owned payload extracted from [`KernelPermit::into_parts`] without secondary heap clones.
-#[derive(Debug)]
-pub struct KernelPermitParts {
-    pub decision_id: String,
-    pub op_id: String,
-    pub trace_id: String,
-    pub action_name: String,
-    pub policy_sha256: String,
-    pub issued_epoch_secs: i64,
-    pub expires_at_epoch_secs: i64,
-    pub principal: PrincipalContext,
-    pub budget: BlastRadiusBudget,
-    pub args_sha256: Option<String>,
-}
-
 /// Sealed linear (non-`Clone`) capability token minted exclusively by [`super::KernelGovernancePdp`].
 #[derive(Debug)]
-#[must_use = "KernelPermit MUST be consumed via consume_for_execution_checked() before executing side effects"]
+#[must_use = "KernelPermit MUST be consumed via consume_for_execution_checked() or consume_for_dry_run() before dropping"]
 pub struct KernelPermit {
     pub(super) decision_id: String,
     pub(super) op_id: String,
     pub(super) trace_id: String,
     pub(super) action_name: String,
-    pub(super) tier: ExposureTier,
+    pub(super) tier: AccessTier,
     pub(super) policy_sha256: String,
     pub(super) policy_epoch: u64,
     pub(super) domain_id: u32,
@@ -83,13 +70,23 @@ impl KernelPermit {
     }
 
     #[must_use]
+    pub fn trace_id(&self) -> &str {
+        &self.trace_id
+    }
+
+    #[must_use]
     pub fn action_name(&self) -> &str {
         &self.action_name
     }
 
     #[must_use]
-    pub const fn tier(&self) -> ExposureTier {
+    pub const fn tier(&self) -> AccessTier {
         self.tier
+    }
+
+    #[must_use]
+    pub fn policy_sha256(&self) -> &str {
+        &self.policy_sha256
     }
 
     #[must_use]
@@ -152,27 +149,45 @@ impl KernelPermit {
         now_epoch_secs < self.issued_epoch_secs || now_epoch_secs > self.expires_at_epoch_secs
     }
 
-    /// Owned fields moved out when transferring custody to the host `GovernancePermit` adapter.
-    pub fn into_parts(mut self) -> KernelPermitParts {
+    /// Consume a `dry_run` plan-only permit without executing mutating side effects.
+    pub fn consume_for_dry_run(
+        mut self,
+        expected_action: &str,
+        clock: &dyn MonotonicClockPort,
+    ) -> Result<KernelConsumedReceipt, KernelGovernanceError> {
+        if self.consumed {
+            return Err(KernelGovernanceError::PermitRejected {
+                code: super::errors::GovernanceErrorCode::PermitAlreadyConsumed,
+                detail: format!("kernel permit `{}` already consumed", self.decision_id),
+            });
+        }
+        if self.action_name != expected_action {
+            return Err(KernelGovernanceError::PermitRejected {
+                code: super::errors::GovernanceErrorCode::PermitActionMismatch,
+                detail: format!(
+                    "kernel permit action mismatch: issued for `{}`, attempted `{expected_action}`",
+                    self.action_name
+                ),
+            });
+        }
+        let now = clock.now_epoch_secs();
+        if self.is_expired_at(now) {
+            return Err(KernelGovernanceError::PermitRejected {
+                code: super::errors::GovernanceErrorCode::PermitExpired,
+                detail: format!(
+                    "kernel permit `{}` expired before dry-run plan completion",
+                    self.decision_id
+                ),
+            });
+        }
         self.consumed = true;
-        KernelPermitParts {
+        Ok(KernelConsumedReceipt {
             decision_id: core::mem::take(&mut self.decision_id),
             op_id: core::mem::take(&mut self.op_id),
-            trace_id: core::mem::take(&mut self.trace_id),
             action_name: core::mem::take(&mut self.action_name),
-            policy_sha256: core::mem::take(&mut self.policy_sha256),
-            issued_epoch_secs: self.issued_epoch_secs,
-            expires_at_epoch_secs: self.expires_at_epoch_secs,
-            principal: core::mem::take(&mut self.principal),
-            budget: self.budget,
-            args_sha256: self.args_sha256.take(),
-        }
-    }
-
-    /// Mark a permit as handed off to the host governance adapter (field extraction for
-    /// legacy JSONL receipts); the adapter assumes ownership of the execution gate.
-    pub fn hand_off_to_host_adapter(mut self) {
-        self.consumed = true;
+            principal_id: core::mem::take(&mut self.principal.principal_id),
+            consumed_epoch_secs: now,
+        })
     }
 
     /// Monotonically attenuate this linear permit for a delegated child actor or narrower scope.
@@ -363,9 +378,7 @@ impl KernelPermit {
             }
         }
         if self.authorized_uris.is_empty() {
-            if let Some(_uri) = expected_uri
-                && !self.allow_empty_targets
-            {
+            if !self.allow_empty_targets {
                 return Err(KernelGovernanceError::EmptyTargetScope {
                     action: self.action_name.clone(),
                 });

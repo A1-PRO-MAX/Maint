@@ -3,7 +3,7 @@
 
 use alloc::borrow::{Cow, ToOwned};
 use alloc::string::String;
-use maint_primitives::{format_hex_lower_32, limits, strings};
+use maint_primitives::{AccessTier, format_hex_lower_32, limits, strings};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -17,26 +17,6 @@ pub const DEFAULT_KERNEL_PERMIT_TTL_SEC: i64 = limits::DEFAULT_KERNEL_PERMIT_TTL
 
 /// Maximum monotonic OCap delegation depth for attenuated permits.
 pub const MAX_DELEGATION_DEPTH: u8 = limits::MAX_DELEGATION_DEPTH;
-
-/// Risk/exposure tier enforced by the Governance Kernel PDP.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum ExposureTier {
-    T0ReadOnly = 0,
-    T1Reversible = 1,
-    T2Elevated = 2,
-}
-
-impl ExposureTier {
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::T0ReadOnly => strings::TIER_SHORT_T0,
-            Self::T1Reversible => strings::TIER_SHORT_T1,
-            Self::T2Elevated => strings::TIER_SHORT_T2,
-        }
-    }
-}
 
 /// 3-valued Kleene authorization algebra (`Deny` strictly dominates `Allow` and `Indeterminate`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -195,11 +175,11 @@ pub struct ApprovalFlags {
 #[inline]
 #[must_use]
 pub const fn check_mutation_approval_gate(
-    required_tier: ExposureTier,
+    required_tier: AccessTier,
     request_flags: ApprovalFlags,
     session_flags: ApprovalFlags,
 ) -> bool {
-    matches!(required_tier, ExposureTier::T0ReadOnly)
+    matches!(required_tier, AccessTier::ReadOnly)
         || (!request_flags.dry_run
             && request_flags.approve
             && !session_flags.dry_run
@@ -211,11 +191,11 @@ pub const fn check_mutation_approval_gate(
 #[inline]
 #[must_use]
 pub const fn check_dry_run_plan_gate(
-    required_tier: ExposureTier,
+    required_tier: AccessTier,
     request_flags: ApprovalFlags,
     session_flags: ApprovalFlags,
 ) -> bool {
-    !matches!(required_tier, ExposureTier::T0ReadOnly)
+    !matches!(required_tier, AccessTier::ReadOnly)
         && (request_flags.dry_run || session_flags.dry_run)
 }
 
@@ -276,7 +256,7 @@ pub fn scoped_idempotency_key(
     raw_key: &str,
 ) -> String {
     let mut hasher = Sha256::new();
-    hasher.update(strings::DOM_TAG_IDEMP_KEY_V4);
+    hasher.update(strings::DOM_TAG_IDEMP_KEY_V5);
     for field in [principal_id, session_id, action_name, raw_key] {
         let len = u32::try_from(field.len()).unwrap_or(u32::MAX);
         hasher.update(len.to_le_bytes());

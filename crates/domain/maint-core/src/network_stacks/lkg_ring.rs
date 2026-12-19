@@ -23,13 +23,21 @@ pub struct NetworkCompileSnapshot {
     pub compiled_at_utc: String,
     pub source_sha256: String,
     pub profile_sha256: String,
-    pub rendered_json: String,
     pub profile: ProxyBridgeProfileDoc,
     pub provenance: Vec<NetworkRuleProvenance>,
     pub conflicts: Vec<NetworkStackConflict>,
     pub merged_stack_ids: Vec<String>,
     pub process_aliases: Vec<NetworkProcessAliasSpec>,
     pub resolved_envs: BTreeMap<String, ResolvedCompanionNetwork>,
+}
+
+impl NetworkCompileSnapshot {
+    /// Render canonical `.pbprofile` pretty JSON deterministically from `self.profile`.
+    pub fn render_profile_json(&self) -> Result<String> {
+        let mut rendered = crate::to_pretty_json(&self.profile)?;
+        rendered.push('\n');
+        Ok(rendered)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -155,6 +163,19 @@ struct LkgRingIndexDoc {
     pub entries: Vec<NetworkLkgEntry>,
 }
 
+impl LkgRingIndexDoc {
+    fn next_gen_from_index(&self) -> u64 {
+        self.next_generation.max(
+            self.entries
+                .iter()
+                .map(|e| e.generation)
+                .max()
+                .unwrap_or(0)
+                .saturating_add(1),
+        )
+    }
+}
+
 /// Bounded LKG snapshot history ring storing verified `.pbprofile` + provenance snapshots on disk.
 pub struct LkgCompileRing;
 
@@ -177,27 +198,20 @@ impl LkgCompileRing {
     pub fn peek_next_generation(ring_dir: &Path) -> u64 {
         let idx =
             read_json_no_bom::<LkgRingIndexDoc>(&Self::index_path(ring_dir)).unwrap_or_default();
-        idx.next_generation.max(
-            idx.entries
-                .iter()
-                .map(|e| e.generation)
-                .max()
-                .unwrap_or(0)
-                .saturating_add(1),
-        )
+        idx.next_gen_from_index()
     }
 
-    /// Record a verified snapshot into `ring_dir`, pruning oldest entries beyond `keep_max`.
+    /// Record a verified snapshot into `ring_dir` (single `index.json` read), pruning oldest entries beyond `keep_max`.
     pub fn record_snapshot(
         ring_dir: &Path,
         mut snap: NetworkCompileSnapshot,
         keep_max: usize,
     ) -> Result<NetworkLkgEntry> {
         fs::create_dir_all(ring_dir)?;
-        let mut idx =
-            read_json_no_bom::<LkgRingIndexDoc>(&Self::index_path(ring_dir)).unwrap_or_default();
+        let idx_path = Self::index_path(ring_dir);
+        let mut idx = read_json_no_bom::<LkgRingIndexDoc>(&idx_path).unwrap_or_default();
         idx.schema = 1;
-        let generation = snap.generation.max(Self::peek_next_generation(ring_dir));
+        let generation = snap.generation.max(idx.next_gen_from_index());
         snap.generation = generation;
         if snap.compiled_at_utc.trim().is_empty() {
             snap.compiled_at_utc = now_iso_utc();
@@ -230,7 +244,7 @@ impl LkgCompileRing {
         idx.next_generation = generation.saturating_add(1);
         let mut idx_body = serde_json::to_string(&idx)?;
         idx_body.push('\n');
-        write_atomic_utf8(&Self::index_path(ring_dir), &idx_body)?;
+        write_atomic_utf8(&idx_path, &idx_body)?;
         Ok(entry)
     }
 
@@ -254,7 +268,8 @@ impl LkgCompileRing {
             })?,
         };
         let snap: NetworkCompileSnapshot = read_json_no_bom(&ring_dir.join(&entry.file_name))?;
-        let actual_sha = sha256_hex_bytes(snap.rendered_json.as_bytes());
+        let rendered = snap.render_profile_json()?;
+        let actual_sha = sha256_hex_bytes(rendered.as_bytes());
         if actual_sha != entry.profile_sha256 || actual_sha != snap.profile_sha256 {
             return Err(MaintError::InvalidConfig(format!(
                 "network LKG generation {} SHA-256 mismatch (expected {}, got {actual_sha})",

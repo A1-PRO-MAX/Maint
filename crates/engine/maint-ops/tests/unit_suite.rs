@@ -231,7 +231,7 @@ mod uac_worker_tests {
         assert!(errors.iter().any(|s| s.contains(".git")));
         assert!(errors.iter().any(|s| s.contains("inner protected prefix")));
         assert!(errors.iter().any(|s| s.contains("non-disk path prefix")));
-        assert!(errors.iter().any(|s| s.contains("unsafe path segment")));
+        assert!(errors.iter().any(|s| s.contains("disallowed path segment")));
         if junction_created {
             assert!(errors.iter().any(|s| s.contains("reparse point")));
         }
@@ -779,7 +779,7 @@ mod config {
         let Ok(sandbox) = sandbox else { return };
         let home = sandbox.path();
         let local = home.join("catalog-overrides.local.json");
-        let target = ConfigTargetKind::CatalogOverrides;
+        let target = maint_observe::facade::ConfigTargetKind::CatalogOverrides;
         let effective = maint_observe::facade::config_read::load_effective_target_json(
             home, target, home, &local,
         );
@@ -924,7 +924,7 @@ mod config {
             .get("targets")
             .and_then(Value::as_array)
             .map_or(0, Vec::len);
-        assert_eq!(count, 5);
+        assert_eq!(count, 8);
 
         let doms = config_domains(home, &out_dir);
         assert!(doms.is_ok());
@@ -1118,7 +1118,7 @@ mod config_doctor {
         assert!(
             std::fs::write(
                 cfg.join("logging-policy.json"),
-                r#"{"schema":4,"logDir":"C:\\Old\\Logs","minLevel":"INFO"}"#,
+                r#"{"schema":4,"minLevel":"INFO"}"#,
             )
             .is_ok()
         );
@@ -1140,16 +1140,12 @@ mod config_doctor {
         assert!(!cfg.join("policy.local.json.bak").exists());
         assert!(!home.join("service.log").exists());
         assert!(!cfg.join("logging-policy.local.json").exists());
-        let lp_after =
-            read_json_no_bom::<Value>(&cfg.join("logging-policy.json")).unwrap_or(Value::Null);
-        assert!(lp_after.get("logDir").is_none());
 
         let clean = config_doctor(&home, &out, false, false).unwrap_or(Value::Null);
         assert_eq!(clean.get("ok").and_then(Value::as_bool), Some(true));
 
-        // Both repairs touch the same overlay. Neither may undo the other.
         let local = cfg.join("logging-policy.local.json");
-        let mixed = r#"{"logDir":"obsolete","minLevel":"INFO","distill":{"adjacentDays":4}}"#;
+        let mixed = r#"{"minLevel":"INFO","distill":{"adjacentDays":4}}"#;
         assert!(std::fs::write(&local, mixed).is_ok());
         assert!(config_doctor(&home, &out, true, false).is_ok());
         assert_eq!(std::fs::read_to_string(&local).ok().as_deref(), Some(mixed));
@@ -1716,6 +1712,7 @@ mod verify {
         }
     }
 
+    #[cfg(feature = "telemetry-digest")]
     #[test]
     fn zero_ssh_http_bridge_peer_federation_and_role_scopes_work_end_to_end() {
         let Ok(peer_td) = tempfile::tempdir() else {
@@ -2005,6 +2002,7 @@ mod verify {
         }
     }
 
+    #[cfg(feature = "telemetry-digest")]
     #[test]
     fn bidirectional_peer_wake_and_reverse_sse_notify_within_subsecond() {
         let Ok(peer_td) = tempfile::tempdir() else {
@@ -2101,7 +2099,7 @@ mod verify {
             None,
             None,
             maint_core::ExposurePolicy {
-                tier: maint_core::ExposureTier::T2Elevated,
+                tier: maint_core::AccessTier::ElevatedBatch,
                 dry_run: false,
                 approve: true,
                 ..Default::default()
@@ -2141,6 +2139,411 @@ mod verify {
         assert!(
             maint_ops::services::read_latest_push_seq(&local_out) >= 1,
             "local push stream must persist dev.maint.peer.wake.v1"
+        );
+    }
+}
+
+mod v5_config_and_ops_contracts {
+    use maint_core::capabilities::{NetworkInitMode, ProbeSnapshot, build_capability_registry};
+    use maint_core::config::{LoggingPolicy, NetworkConfig, Policy};
+    use maint_core::sync::read_json_no_bom;
+    use maint_ops::agent_ops::{InitProfilePreset, run_init_with_profile};
+    use maint_ops::config::*;
+    use maint_ops::config_doctor::config_doctor;
+    use serde_json::{Value, json};
+    use std::fs;
+
+    #[test]
+    fn schema_summary_exposes_draft_2020_12_for_all_8_targets() {
+        let Ok(td) = tempfile::tempdir() else {
+            return;
+        };
+        let home = td.path().join("home");
+        assert!(fs::create_dir_all(home.join("config")).is_ok());
+
+        let summary = config_schema_summary(&home, None, None);
+        assert!(summary.is_ok(), "config_schema_summary failed: {summary:?}");
+        let val = summary.unwrap_or(Value::Null);
+        assert_eq!(
+            val.get("schemaDialect").and_then(Value::as_str),
+            Some("https://json-schema.org/draft/2020-12/schema")
+        );
+        let targets = val.get("targets").and_then(Value::as_array);
+        assert_eq!(targets.map(Vec::len), Some(8));
+        for entry in targets.into_iter().flatten() {
+            assert!(
+                entry.get("jsonSchema").is_some_and(Value::is_object),
+                "missing Draft 2020-12 jsonSchema object on {entry:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn config_set_validate_diff_and_extended_targets_roundtrip() {
+        let Ok(td) = tempfile::tempdir() else {
+            return;
+        };
+        let home = td.path().join("home");
+        let cfg = home.join("config");
+        assert!(fs::create_dir_all(&cfg).is_ok());
+        let pol = Policy {
+            output_dir: home.join("out").display().to_string(),
+            protected_prefixes: vec![
+                r"C:\Windows".to_owned(),
+                r"C:\Program Files".to_owned(),
+                r"C:\Maintenance".to_owned(),
+            ],
+            ..Default::default()
+        };
+        assert!(
+            fs::write(
+                cfg.join("policy.json"),
+                serde_json::to_string(&pol).unwrap_or_default()
+            )
+            .is_ok()
+        );
+
+        let set_res = config_set(ConfigPatchReq {
+            main_dir: &home,
+            target_opt: Some("integrations"),
+            domain_opt: None,
+            pointer_opt: Some("/webhooks"),
+            value: json!([{
+                "id": "ops_hook",
+                "url": "https://hooks.example.org/maint",
+                "enabled": true,
+                "events": ["audit_done"],
+                "timeoutMs": 5000
+            }]),
+            merge_objects: true,
+            dry_run: false,
+            approve: true,
+        });
+        assert!(
+            set_res.is_ok(),
+            "config_set(integrations) failed: {set_res:?}"
+        );
+
+        let bad_webhook = config_validate(
+            &home,
+            Some("integrations"),
+            None,
+            Some(&json!({
+                "schema": 1,
+                "webhooks": [{
+                    "id": "bad",
+                    "url": "http://insecure.example.org/hook",
+                    "enabled": true,
+                    "events": [],
+                    "timeoutMs": 1000
+                }]
+            })),
+        );
+        assert!(bad_webhook.is_ok());
+        assert_eq!(
+            bad_webhook
+                .ok()
+                .and_then(|v| v.get("ok").and_then(Value::as_bool)),
+            Some(false)
+        );
+
+        let diff_res = config_diff(&home, Some("integrations"), None, None);
+        assert!(diff_res.is_ok(), "config_diff failed: {diff_res:?}");
+        assert!(
+            diff_res
+                .ok()
+                .and_then(|v| v.get("diffCount").and_then(Value::as_u64))
+                .unwrap_or(0)
+                >= 1
+        );
+
+        let gov_set = config_set(ConfigPatchReq {
+            main_dir: &home,
+            target_opt: Some("governance_profile"),
+            domain_opt: None,
+            pointer_opt: Some("/denyAgentSubprocesses"),
+            value: json!(true),
+            merge_objects: false,
+            dry_run: false,
+            approve: true,
+        });
+        assert!(
+            gov_set.is_ok(),
+            "config_set(governance_profile) failed: {gov_set:?}"
+        );
+
+        let all_val = config_validate(&home, None, None, None);
+        assert!(all_val.is_ok());
+        assert_eq!(
+            all_val
+                .as_ref()
+                .ok()
+                .and_then(|v| v.get("validatedCount").and_then(Value::as_u64)),
+            Some(8)
+        );
+        assert_eq!(
+            all_val
+                .as_ref()
+                .ok()
+                .and_then(|v| v.get("ok").and_then(Value::as_bool)),
+            Some(true),
+            "expected all 8 targets valid, got {all_val:?}"
+        );
+    }
+
+    #[test]
+    fn config_migrate_v4_to_v5_converts_legacy_keys_and_creates_backup() {
+        let Ok(td) = tempfile::tempdir() else {
+            return;
+        };
+        let home = td.path().join("home");
+        let cfg = home.join("config");
+        assert!(fs::create_dir_all(&cfg).is_ok());
+
+        assert!(
+            fs::write(
+                cfg.join("policy.json"),
+                json!({
+                    "version": "4.0.0",
+                    "thresholds": { "a1_days": 14, "m1_healthy_gb": 50 },
+                    "mcp": { "exposure_profile": "minimal" },
+                    "deploy_pipeline": { "elevated_nvidia_paths": ["C:\\Temp\\gpu"] }
+                })
+                .to_string()
+            )
+            .is_ok()
+        );
+        assert!(
+            fs::write(
+                cfg.join("logging-policy.json"),
+                json!({
+                    "schema": 4,
+                    "logDir": "C:\\Legacy\\Logs",
+                    "telemetryDigest": { "default_window": "24h" }
+                })
+                .to_string()
+            )
+            .is_ok()
+        );
+        assert!(
+            fs::write(
+                cfg.join("network.json"),
+                json!({ "profile": { "lkg_generations": 3 } }).to_string()
+            )
+            .is_ok()
+        );
+        assert!(
+            fs::write(
+                cfg.join(".docs-contract.json"),
+                json!({ "schema": 1 }).to_string()
+            )
+            .is_ok()
+        );
+
+        let out = td.path().join("out");
+        let dry = config_migrate_v4_to_v5(&home, Some(&out), None, true, false);
+        assert!(dry.is_ok());
+        assert_eq!(
+            dry.ok()
+                .and_then(|v| v.get("migratedCount").and_then(Value::as_u64)),
+            Some(4)
+        );
+
+        let live = config_migrate_v4_to_v5(&home, Some(&out), None, false, true);
+        assert!(live.is_ok(), "live v4->v5 migration failed: {live:?}");
+        let live_val = live.unwrap_or(Value::Null);
+        assert_eq!(
+            live_val.get("persisted").and_then(Value::as_bool),
+            Some(true)
+        );
+        let backups = live_val
+            .get("backups")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        assert!(!backups.is_empty());
+        let expected_bak_dir = out.join("backups").join("config");
+        for b in &backups {
+            let bp = std::path::PathBuf::from(b.as_str().unwrap_or_default());
+            assert!(
+                bp.starts_with(&expected_bak_dir) && bp.is_file(),
+                "expected backup inside {}, got {}",
+                expected_bak_dir.display(),
+                bp.display()
+            );
+        }
+
+        let pol_after: Value = read_json_no_bom(&cfg.join("policy.json")).unwrap_or(Value::Null);
+        assert_eq!(
+            pol_after.get("version").and_then(Value::as_str),
+            Some("5.0.0")
+        );
+        assert_eq!(
+            pol_after
+                .pointer("/thresholds/temp_file_retention_days")
+                .and_then(Value::as_u64),
+            Some(14)
+        );
+        assert_eq!(
+            pol_after.pointer("/mcp/profile").and_then(Value::as_str),
+            Some("core")
+        );
+        assert!(
+            pol_after
+                .pointer("/deploy_pipeline/elevated_gpu_cache_paths")
+                .is_some()
+        );
+
+        let log_after: Value =
+            read_json_no_bom(&cfg.join("logging-policy.json")).unwrap_or(Value::Null);
+        assert!(log_after.get("logDir").is_none());
+        assert_eq!(
+            log_after
+                .pointer("/telemetryDigest/default_window")
+                .and_then(Value::as_str),
+            Some("rolling_24h")
+        );
+
+        assert!(!cfg.join(".docs-contract.json").exists());
+        assert!(cfg.join("docs-contract.json").is_file());
+    }
+
+    #[test]
+    fn config_doctor_detects_host_leaks_across_network_logging_and_governance() {
+        let Ok(td) = tempfile::tempdir() else {
+            return;
+        };
+        let home = td.path().join("home");
+        let out = td.path().join("out");
+        let cfg = home.join("config");
+        assert!(fs::create_dir_all(&cfg).is_ok());
+        assert!(fs::create_dir_all(&out).is_ok());
+
+        let pol = Policy {
+            output_dir: out.display().to_string(),
+            ..Default::default()
+        };
+        assert!(
+            fs::write(
+                cfg.join("policy.json"),
+                serde_json::to_string(&pol).unwrap_or_default()
+            )
+            .is_ok()
+        );
+        let mut net = NetworkConfig::default();
+        net.profile.proxy_root = r"C:\Tools\proxy".to_owned();
+        assert!(
+            fs::write(
+                cfg.join("network.json"),
+                serde_json::to_string(&net).unwrap_or_default()
+            )
+            .is_ok()
+        );
+        let mut lp = LoggingPolicy::default();
+        lp.telemetry_digest.push.trusted_hosts = vec!["10.0.0.9".to_owned()];
+        assert!(
+            fs::write(
+                cfg.join("logging-policy.json"),
+                serde_json::to_string(&lp).unwrap_or_default()
+            )
+            .is_ok()
+        );
+        assert!(
+            fs::write(
+                cfg.join("governance-profile.json"),
+                json!({
+                    "schemaVersion": 4,
+                    "protectedUriPrefixes": ["maint://path/C:/Custom"]
+                })
+                .to_string()
+            )
+            .is_ok()
+        );
+
+        let doc = config_doctor(&home, &out, false, false).unwrap_or(Value::Null);
+        let ids: Vec<String> = doc
+            .get("issues")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|i| i.get("id").and_then(Value::as_str).map(ToOwned::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert!(
+            ids.iter().any(|id| id == "base-network-host-leaks"),
+            "missing base-network-host-leaks in {ids:?}"
+        );
+        assert!(
+            ids.iter().any(|id| id == "base-logging_policy-host-leaks"),
+            "missing base-logging_policy-host-leaks in {ids:?}"
+        );
+        assert!(
+            ids.iter()
+                .any(|id| id == "base-governance_profile-host-leaks"),
+            "missing base-governance_profile-host-leaks in {ids:?}"
+        );
+    }
+
+    #[test]
+    fn init_with_profile_applies_neutral_workstation_and_server_presets() {
+        let Ok(td) = tempfile::tempdir() else {
+            return;
+        };
+        for (sub, preset, expected_mcp, expected_gov) in [
+            ("srv", InitProfilePreset::Server, "core", "headless_server"),
+            (
+                "ws",
+                InitProfilePreset::Workstation,
+                "standard",
+                "agent_sandbox",
+            ),
+        ] {
+            let home = td.path().join(sub);
+            let out = td.path().join(format!("{sub}_out"));
+            let reg = build_capability_registry(ProbeSnapshot {
+                maint_home: home.clone(),
+                home_source: "test".to_owned(),
+                out_dir: out,
+                system_drive: "C:".to_owned(),
+                ..Default::default()
+            });
+            let rep = run_init_with_profile(&home, &reg, preset, NetworkInitMode::Skip, true);
+            assert!(rep.is_ok(), "run_init_with_profile({sub}) failed: {rep:?}");
+            let pol: Policy =
+                read_json_no_bom(&home.join("config/policy.json")).unwrap_or_default();
+            assert_eq!(pol.mcp.profile, expected_mcp);
+            assert_eq!(pol.governance_runtime.default_preset, expected_gov);
+            assert!(pol.autogc.auto_safe_tier1);
+        }
+    }
+
+    #[test]
+    fn init_maint_home_passes_config_doctor_without_host_leaks() {
+        let Ok(td) = tempfile::tempdir() else {
+            return;
+        };
+        let home = td.path().join("home");
+        let out = td.path().join("out");
+        let mut reg = build_capability_registry(ProbeSnapshot {
+            maint_home: home.clone(),
+            home_source: "cli_arg".to_owned(),
+            out_dir: out.clone(),
+            system_drive: "C:".to_owned(),
+            ..Default::default()
+        });
+        reg.dev_drive_root = Some("R:\\".to_owned());
+        assert!(maint_core::capabilities::init_maint_home(&home, &reg, false).is_ok());
+        let doc = config_doctor(&home, &out, false, false).unwrap_or(Value::Null);
+        assert_eq!(
+            doc.get("ok").and_then(Value::as_bool),
+            Some(true),
+            "fresh init should pass config_doctor cleanly: {doc:?}"
+        );
+        assert_eq!(
+            doc.get("issueCount").and_then(Value::as_u64),
+            Some(0),
+            "unexpected config_doctor issues after fresh init: {doc:?}"
         );
     }
 }

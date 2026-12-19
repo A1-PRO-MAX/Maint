@@ -2,19 +2,17 @@
 
 use super::AutoGcCandidate;
 use super::ecosystem::GcRootsIndex;
+use super::git_probe_items::{GitProbeRepoCtx, collect_dead_worktrees, collect_stale_git_tmps};
 use super::rules::{CandidateSpec, build_candidate};
 use super::scanners::{
     DiscoveredProject, discover_dev_projects_in_roots, is_kondo_skip_dir_public,
 };
 use maint_core::FastHashSet;
-use maint_core::config::catalog::{
-    ACTION_KIND_GIT_MAINTAIN, ACTION_KIND_NONE, ACTION_KIND_REMOVE_PATHS_SIDECAR,
-};
+use maint_core::config::catalog::{ACTION_KIND_GIT_MAINTAIN, ACTION_KIND_NONE};
 use maint_core::config::{Policy, expand_env_vars, normalize_win_path};
 use maint_core::math::round_n;
 use maint_win32::filesystem_ntfs::{
-    DirVisitSink, KernelDirScanOpts, KernelEntryRef, get_dir_stats_kernel_simple,
-    walk_kernel_tree_with,
+    DirVisitSink, KernelDirScanOpts, KernelEntryRef, walk_kernel_tree_with,
 };
 use maint_win32::git_probe::{
     GitDirKernelStats, current_windows_filetime, filetime_age_hours,
@@ -223,115 +221,30 @@ pub fn scan_git_repositories_for_autogc(
             }
         }
 
+        let probe_ctx = GitProbeRepoCtx {
+            st: &st,
+            is_protected,
+            locked_by_git,
+            prot_by,
+            repo_name,
+        };
+
         // 2. Dead linked worktree admin dirs
-        let dead_wts: Vec<&maint_win32::git_probe::GitWorktreeEntry> = st
-            .worktrees
-            .iter()
-            .filter(|w| !w.target_alive && !w.locked && !w.unsafe_target)
-            .collect();
-        if !dead_wts.is_empty() {
-            let mut dead_bytes = 0u64;
-            let mut dead_paths = Vec::with_capacity(dead_wts.len());
-            let mut dead_names = Vec::with_capacity(dead_wts.len());
-            let wt_parent = st.git_dir.join("worktrees");
-            for w in &dead_wts {
-                if w.admin_dir.starts_with(&wt_parent) && w.admin_dir.is_dir() {
-                    dead_bytes = dead_bytes.saturating_add(
-                        get_dir_stats_kernel_simple(&w.admin_dir, true)
-                            .physical_bytes
-                            .max(4096),
-                    );
-                    dead_paths.push(w.admin_dir.display().to_string());
-                    dead_names.push(w.name.clone());
-                }
-            }
-            if !dead_paths.is_empty() {
-                let id = alloc_id();
-                let safe_auto =
-                    !is_protected && !locked_by_git && git_cfg.safe_auto_prune_dead_worktrees;
-                let action_kind = if is_protected {
-                    ACTION_KIND_NONE
-                } else {
-                    sidecar_insert(&mut out.sidecar, &id, dead_paths);
-                    ACTION_KIND_REMOVE_PATHS_SIDECAR
-                };
-                out.candidates.push(build_candidate(CandidateSpec {
-                    id,
-                    category: "GitRepoBloat",
-                    title: format!("Git 死链 Worktree ({}): {}", dead_names.len(), repo_name),
-                    path: &st.git_dir,
-                    total_bytes_for_display: dead_bytes,
-                    reclaimable_bytes: if is_protected { 0 } else { dead_bytes },
-                    safe_auto,
-                    locked: is_protected || locked_by_git,
-                    reason: format_git_reason(
-                        prot_by,
-                        st.lock_reason.as_deref(),
-                        format!(
-                            "检测到 {} 个目标目录已不存在的死链 worktree: {}",
-                            dead_names.len(),
-                            dead_names.join(", ")
-                        ),
-                    ),
-                    action_kind,
-                    action_meta: json!({
-                        "subKind": "dead_worktrees",
-                        "repoRoot": st.repo_root.display().to_string(),
-                        "deadWorktrees": dead_names,
-                        "protectedBy": prot_by,
-                    }),
-                }));
-            }
-        }
+        collect_dead_worktrees(
+            &probe_ctx,
+            &mut out,
+            git_cfg.safe_auto_prune_dead_worktrees,
+            alloc_id,
+        );
 
         // 3. Stale interrupted tmp_pack_* / lfs/tmp files
-        let stale_tmps: Vec<&maint_win32::git_probe::GitTempFileEntry> = st
-            .tmp_pack_entries
-            .iter()
-            .chain(st.lfs_tmp_entries.iter())
-            .filter(|e| e.age_hours >= tmp_min_age_h)
-            .collect();
-        if !stale_tmps.is_empty() {
-            let stale_bytes: u64 = stale_tmps.iter().map(|e| e.bytes).sum();
-            let stale_paths: Vec<String> = stale_tmps
-                .iter()
-                .map(|e| e.path.display().to_string())
-                .collect();
-            let id = alloc_id();
-            let safe_auto = !is_protected && !locked_by_git && git_cfg.safe_auto_clean_tmp_objects;
-            let action_kind = if is_protected {
-                ACTION_KIND_NONE
-            } else {
-                sidecar_insert(&mut out.sidecar, &id, stale_paths);
-                ACTION_KIND_REMOVE_PATHS_SIDECAR
-            };
-            out.candidates.push(build_candidate(CandidateSpec {
-                id,
-                category: "GitRepoBloat",
-                title: format!("Git 中断临时对象 ({}): {}", stale_tmps.len(), repo_name),
-                path: &st.git_dir,
-                total_bytes_for_display: stale_bytes,
-                reclaimable_bytes: if is_protected { 0 } else { stale_bytes },
-                safe_auto,
-                locked: is_protected || locked_by_git,
-                reason: format_git_reason(
-                    prot_by,
-                    st.lock_reason.as_deref(),
-                    format!(
-                        "发现 {} 个超 {:.1}h 未更新的 tmp_pack/lfs 临时对象",
-                        stale_tmps.len(),
-                        tmp_min_age_h
-                    ),
-                ),
-                action_kind,
-                action_meta: json!({
-                    "subKind": "stale_tmp_objects",
-                    "repoRoot": st.repo_root.display().to_string(),
-                    "fileCount": stale_tmps.len(),
-                    "protectedBy": prot_by,
-                }),
-            }));
-        }
+        collect_stale_git_tmps(
+            &probe_ctx,
+            &mut out,
+            tmp_min_age_h,
+            git_cfg.safe_auto_clean_tmp_objects,
+            alloc_id,
+        );
 
         // 4. Excessive loose objects or fragmented multi-packs -> safe incremental repack
         let obj_bytes = st.loose_bytes.saturating_add(st.pack_bytes);
@@ -348,7 +261,7 @@ pub fn scan_git_repositories_for_autogc(
                 id,
                 category: "GitRepoBloat",
                 title: format!(
-                    "Git 松散对象/碎片 Pack ({} loose, {} packs): {}",
+                    "Git Loose Objects / Pack Fragmentation ({} loose, {} packs): {}",
                     st.loose_objects, st.pack_files, repo_name
                 ),
                 path: &st.git_dir,
@@ -361,12 +274,12 @@ pub fn scan_git_repositories_for_autogc(
                     st.lock_reason.as_deref(),
                     if gc_log_blocked {
                         format!(
-                            "objects 累计 {} 松散对象 / {} packs，但存在 gc.log 异常，仅报告不自动 repack",
+                            "Detected {} loose objects / {} packs, blocked by gc.log error (report-only)",
                             st.loose_objects, st.pack_files
                         )
                     } else {
                         format!(
-                            "objects 含 {} 个松散对象 ({:.1} MB) 与 {} 个 pack，最近空闲 {:.1}h (安全增量 repack，不使用 --prune=now)",
+                            "Detected {} loose objects ({:.1} MiB) across {} packs, idle {:.1}h (safe incremental repack without --prune=now)",
                             st.loose_objects,
                             st.loose_bytes as f64 / 1_048_576.0,
                             st.pack_files,
@@ -400,7 +313,7 @@ pub fn scan_git_repositories_for_autogc(
                 id,
                 category: "GitRepoBloat",
                 title: format!(
-                    "Git LFS 对象缓存 ({:.1} MB): {}",
+                    "Git LFS Object Cache ({:.1} MiB): {}",
                     st.lfs_objects_bytes as f64 / 1_048_576.0,
                     repo_name
                 ),
@@ -413,7 +326,7 @@ pub fn scan_git_repositories_for_autogc(
                     prot_by,
                     st.lock_reason.as_deref(),
                     format!(
-                        "只报不自动删; .git/lfs/objects 占用 {:.1} MB ({} 文件)，确认远程同步后可手动执行 git lfs prune --verify-remote",
+                        "Read-only advisory; .git/lfs/objects uses {:.1} MiB ({} files); run `git lfs prune --verify-remote` manually if synced",
                         st.lfs_objects_bytes as f64 / 1_048_576.0,
                         st.lfs_objects_count
                     ),
@@ -437,15 +350,23 @@ pub fn scan_git_repositories_for_autogc(
     out
 }
 
-fn sidecar_insert(sidecar: &mut BTreeMap<String, Vec<String>>, id: &str, paths: Vec<String>) {
+pub(super) fn sidecar_insert(
+    sidecar: &mut BTreeMap<String, Vec<String>>,
+    id: &str,
+    paths: Vec<String>,
+) {
     sidecar.insert(id.to_owned(), paths);
 }
 
-fn format_git_reason(prot_by: Option<&str>, lock_reason: Option<&str>, base: String) -> String {
+pub(super) fn format_git_reason(
+    prot_by: Option<&str>,
+    lock_reason: Option<&str>,
+    base: String,
+) -> String {
     if let Some(pb) = prot_by {
-        format!("[只读-受 {pb} 保护] {base}")
+        format!("[read-only: protected by {pb}] {base}")
     } else if let Some(lk) = lock_reason {
-        format!("[已锁定: {lk}] {base}")
+        format!("[locked: {lk}] {base}")
     } else {
         base
     }

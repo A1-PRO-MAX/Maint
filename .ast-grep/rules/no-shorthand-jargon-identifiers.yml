@@ -1,0 +1,38 @@
+id: no-shorthand-jargon-identifiers
+language: Rust
+severity: error
+message: "Retired v4 shorthand jargon (`m1_healthy_gb`, `m1FreeGb`, `C_Gb`, `R_Gb`, `MDED05`, `MDED06`, `AutoGC`, `DiskGC`, `memcache`, `dual-IL`) is forbidden in v5.0.0 production `src/` contracts and strings."
+note: "Use canonical v5 terminology (`system_volume_free_healthy_gib`, `by_volume_gib`, `storage_reclaim`, `memory_file_cache`, standard/elevated privilege)."
+files:
+  - "crates/core/maint-primitives/src/**/*.rs"
+  - "crates/core/maint-data-core/src/**/*.rs"
+  - "crates/core/maint-governance-core/src/**/*.rs"
+  - "crates/domain/maint-core/src/**/*.rs"
+  - "crates/domain/maint-data/src/**/*.rs"
+  - "crates/domain/maint-governance/src/**/*.rs"
+  - "crates/domain/maint-protocol/src/**/*.rs"
+  - "crates/platform/maint-posix/src/**/*.rs"
+  - "crates/platform/maint-win32/src/**/*.rs"
+  - "crates/domain/maint-sessions/src/**/*.rs"
+  - "crates/engine/maint-observe/src/**/*.rs"
+  - "crates/engine/maint-bus/src/**/*.rs"
+  - "crates/engine/maint-remediate/src/**/*.rs"
+  - "crates/engine/maint-ops/src/**/*.rs"
+  - "crates/apps/maint-cli/src/**/*.rs"
+  - "crates/apps/maintd-user/src/**/*.rs"
+  - "crates/apps/maintd-sys/src/**/*.rs"
+ignores:
+  - "crates/engine/maint-ops/src/config/migrate.rs"
+rule:
+  any:
+    - kind: string_literal
+      regex: '(m1_healthy_gb|m1FreeGb|C_Gb|R_Gb|MDED05|MDED06|AutoGC|DiskGC|memcache|dual-IL|Dual-IL)'
+      not:
+        any:
+          - inside:
+              kind: attribute_item
+              regex: 'cfg(_attr)?\('
+              stopBy: end
+          - regex: '^b"'
+    - kind: identifier
+      regex: '^(m1_healthy_gb|m1FreeGb|C_Gb|R_Gb|MDED05|MDED06|AutoGC|DiskGC|memcache)$'

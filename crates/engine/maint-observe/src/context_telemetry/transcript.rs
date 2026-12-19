@@ -1,507 +1,12 @@
-use super::probes::extract_ws_skill_name;
+use super::transcript_types::{
+    PlannerLine, TRANSCRIPT_CACHE_VER, TranscriptCacheEntry, process_tool_calls_into,
+};
 use maint_core::config::AgentAdapterSpec;
-use maint_core::sync::write_atomic_utf8_no_sync;
 use maint_core::{FastHashMap, StringInterner};
 use maint_sessions::usage_ledger::now_unix_secs;
-use serde::de::{self, IgnoredAny, SeqAccess, Visitor};
-use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::Value;
-use std::borrow::Cow;
-use std::collections::BTreeMap;
-use std::fmt;
 use std::fs::File;
 use std::path::Path;
 use std::sync::OnceLock;
-
-const TRANSCRIPT_CACHE_VER: u32 = 3;
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub(super) struct TranscriptCacheEntry {
-    #[serde(default)]
-    pub schema: u32,
-    pub size: u64,
-    pub mtime: f64,
-    pub steps: usize,
-    #[serde(rename = "sumIn")]
-    pub sum_in: i64,
-    #[serde(rename = "sumCache")]
-    pub sum_cache: i64,
-    #[serde(rename = "batchToolCalls", default)]
-    pub batch_tool_calls: usize,
-    #[serde(rename = "batchToolLogicalOps", default)]
-    pub batch_tool_logical_ops: usize,
-    #[serde(rename = "batchToolCliCalls", default)]
-    pub batch_tool_cli_calls: usize,
-    #[serde(rename = "skillReads")]
-    pub skill_reads: BTreeMap<String, usize>,
-    #[serde(rename = "subagentCalls")]
-    pub subagent_calls: BTreeMap<String, usize>,
-    #[serde(rename = "mcpCalls")]
-    pub mcp_calls: BTreeMap<String, usize>,
-}
-
-#[derive(Default, Clone, Copy)]
-struct SeqCount(usize);
-
-impl<'de> Deserialize<'de> for SeqCount {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct SeqCountVisitor;
-        impl<'de> Visitor<'de> for SeqCountVisitor {
-            type Value = SeqCount;
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("a sequence or non-sequence")
-            }
-            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<SeqCount, A::Error> {
-                let mut n = 0usize;
-                while seq.next_element::<IgnoredAny>()?.is_some() {
-                    n += 1;
-                }
-                Ok(SeqCount(n))
-            }
-            fn visit_str<E: de::Error>(self, s: &str) -> Result<SeqCount, E> {
-                if let Ok(sc) = serde_json::from_str::<SeqCount>(s) {
-                    Ok(sc)
-                } else {
-                    Ok(SeqCount(0))
-                }
-            }
-            fn visit_none<E: de::Error>(self) -> Result<SeqCount, E> {
-                Ok(SeqCount(0))
-            }
-            fn visit_unit<E: de::Error>(self) -> Result<SeqCount, E> {
-                Ok(SeqCount(0))
-            }
-            fn visit_map<M: de::MapAccess<'de>>(self, mut m: M) -> Result<SeqCount, M::Error> {
-                while m.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
-                Ok(SeqCount(0))
-            }
-        }
-        deserializer.deserialize_any(SeqCountVisitor)
-    }
-}
-
-#[derive(Deserialize, Default)]
-#[serde(default, rename_all = "camelCase")]
-struct BatchToolArgsHint {
-    queries: Option<SeqCount>,
-    edits: Option<SeqCount>,
-    commands: Option<SeqCount>,
-    paths: Option<SeqCount>,
-    outlines: Option<SeqCount>,
-    slices: Option<SeqCount>,
-    line_ranges: Option<SeqCount>,
-}
-
-impl BatchToolArgsHint {
-    fn count_ops(&self, tool_name: &str) -> usize {
-        if tool_name.ends_with("batch_search") || tool_name == "batch_search" {
-            return self.queries.map_or(1, |c| c.0).max(1);
-        }
-        if tool_name.ends_with("apply_edits") || tool_name == "apply_edits" {
-            return self.edits.map_or(1, |c| c.0).max(1);
-        }
-        if tool_name.ends_with("run_checks") || tool_name == "run_checks" {
-            return self.commands.map_or(1, |c| c.0).max(1);
-        }
-        if tool_name.ends_with("quick_outline") || tool_name == "quick_outline" {
-            return self.paths.map_or(1, |c| c.0).max(1);
-        }
-        if tool_name.ends_with("read_slices") || tool_name == "read_slices" {
-            let o = self.outlines.map_or(0, |c| c.0);
-            let s = self.slices.map_or(0, |c| c.0);
-            let lr = self.line_ranges.map_or(0, |c| c.0);
-            return (o + s + lr).max(1);
-        }
-        1
-    }
-}
-
-#[derive(Default)]
-struct ArgumentsHint(BatchToolArgsHint);
-
-impl<'de> Deserialize<'de> for ArgumentsHint {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct V;
-        impl<'de> Visitor<'de> for V {
-            type Value = ArgumentsHint;
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("object or json string")
-            }
-            fn visit_str<E: de::Error>(self, s: &str) -> Result<ArgumentsHint, E> {
-                Ok(ArgumentsHint(
-                    serde_json::from_str::<BatchToolArgsHint>(s).unwrap_or_default(),
-                ))
-            }
-            fn visit_map<M: de::MapAccess<'de>>(self, map: M) -> Result<ArgumentsHint, M::Error> {
-                let hint =
-                    BatchToolArgsHint::deserialize(de::value::MapAccessDeserializer::new(map))?;
-                Ok(ArgumentsHint(hint))
-            }
-            fn visit_none<E: de::Error>(self) -> Result<ArgumentsHint, E> {
-                Ok(ArgumentsHint::default())
-            }
-            fn visit_unit<E: de::Error>(self) -> Result<ArgumentsHint, E> {
-                Ok(ArgumentsHint::default())
-            }
-            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<ArgumentsHint, A::Error> {
-                while seq.next_element::<IgnoredAny>()?.is_some() {}
-                Ok(ArgumentsHint::default())
-            }
-        }
-        deserializer.deserialize_any(V)
-    }
-}
-
-#[derive(Deserialize, Default)]
-#[serde(default)]
-struct ToolArgsRef<'a> {
-    // INTEROP_EXTERNAL: support both `Path` and `AbsolutePath` across agent tool logs.
-    #[serde(borrow, rename = "Path")]
-    path: Option<Cow<'a, str>>,
-    #[serde(borrow, rename = "AbsolutePath")]
-    abs_path: Option<Cow<'a, str>>,
-    #[serde(borrow, rename = "TypeName")]
-    type_name: Option<Cow<'a, str>>,
-    #[serde(borrow, rename = "ServerName")]
-    server_name: Option<Cow<'a, str>>,
-    #[serde(borrow, rename = "ToolName")]
-    tool_name: Option<Cow<'a, str>>,
-    #[serde(rename = "Arguments")]
-    arguments: Option<ArgumentsHint>,
-    #[serde(borrow, rename = "CommandLine")]
-    command_line: Option<Cow<'a, str>>,
-    queries: Option<SeqCount>,
-    edits: Option<SeqCount>,
-    commands: Option<SeqCount>,
-    paths: Option<SeqCount>,
-    outlines: Option<SeqCount>,
-    slices: Option<SeqCount>,
-    #[serde(rename = "lineRanges")]
-    line_ranges: Option<SeqCount>,
-}
-
-impl ToolArgsRef<'_> {
-    fn count_direct_ops(&self, tool_name: &str) -> usize {
-        if tool_name.ends_with("batch_search") || tool_name == "batch_search" {
-            return self.queries.map_or(1, |c| c.0).max(1);
-        }
-        if tool_name.ends_with("apply_edits") || tool_name == "apply_edits" {
-            return self.edits.map_or(1, |c| c.0).max(1);
-        }
-        if tool_name.ends_with("run_checks") || tool_name == "run_checks" {
-            return self.commands.map_or(1, |c| c.0).max(1);
-        }
-        if tool_name.ends_with("quick_outline") || tool_name == "quick_outline" {
-            return self.paths.map_or(1, |c| c.0).max(1);
-        }
-        if tool_name.ends_with("read_slices") || tool_name == "read_slices" {
-            let o = self.outlines.map_or(0, |c| c.0);
-            let s = self.slices.map_or(0, |c| c.0);
-            let lr = self.line_ranges.map_or(0, |c| c.0);
-            return (o + s + lr).max(1);
-        }
-        1
-    }
-}
-
-#[derive(Default)]
-struct OptToolArgs<'a>(Option<ToolArgsRef<'a>>);
-
-impl<'de: 'a, 'a> Deserialize<'de> for OptToolArgs<'a> {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct V;
-        impl<'de> Visitor<'de> for V {
-            type Value = OptToolArgs<'de>;
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("object or ignored")
-            }
-            fn visit_map<M: de::MapAccess<'de>>(
-                self,
-                map: M,
-            ) -> Result<OptToolArgs<'de>, M::Error> {
-                let inner = ToolArgsRef::deserialize(de::value::MapAccessDeserializer::new(map))?;
-                Ok(OptToolArgs(Some(inner)))
-            }
-            fn visit_str<E: de::Error>(self, _: &str) -> Result<OptToolArgs<'de>, E> {
-                Ok(OptToolArgs(None))
-            }
-            fn visit_none<E: de::Error>(self) -> Result<OptToolArgs<'de>, E> {
-                Ok(OptToolArgs(None))
-            }
-            fn visit_unit<E: de::Error>(self) -> Result<OptToolArgs<'de>, E> {
-                Ok(OptToolArgs(None))
-            }
-            fn visit_bool<E: de::Error>(self, _: bool) -> Result<OptToolArgs<'de>, E> {
-                Ok(OptToolArgs(None))
-            }
-            fn visit_i64<E: de::Error>(self, _: i64) -> Result<OptToolArgs<'de>, E> {
-                Ok(OptToolArgs(None))
-            }
-            fn visit_u64<E: de::Error>(self, _: u64) -> Result<OptToolArgs<'de>, E> {
-                Ok(OptToolArgs(None))
-            }
-            fn visit_f64<E: de::Error>(self, _: f64) -> Result<OptToolArgs<'de>, E> {
-                Ok(OptToolArgs(None))
-            }
-            fn visit_seq<A: SeqAccess<'de>>(
-                self,
-                mut seq: A,
-            ) -> Result<OptToolArgs<'de>, A::Error> {
-                while seq.next_element::<IgnoredAny>()?.is_some() {}
-                Ok(OptToolArgs(None))
-            }
-        }
-        deserializer.deserialize_any(V)
-    }
-}
-
-#[derive(Deserialize, Default)]
-#[serde(default)]
-struct ToolCallRef<'a> {
-    #[serde(borrow)]
-    name: Option<Cow<'a, str>>,
-    #[serde(borrow)]
-    args: OptToolArgs<'a>,
-}
-
-fn matches_tracked_batch_server(name: &str, tracked_batch_tools: &[String]) -> bool {
-    tracked_batch_tools.iter().any(|t| {
-        let tr = t.trim();
-        !tr.is_empty() && (name == tr || name.starts_with(tr))
-    })
-}
-
-fn process_tool_calls_into(
-    tcs: &[ToolCallRef<'_>],
-    tracked_batch_tools: &[String],
-    rec: &mut TranscriptCacheEntry,
-) {
-    for tc in tcs {
-        let Some(name) = tc.name.as_deref() else {
-            continue;
-        };
-        let Some(ref args) = tc.args.0 else { continue };
-        match name {
-            "read_file" | "view_file" => {
-                let raw_p = args.path.as_deref().or(args.abs_path.as_deref());
-                if let Some(rp) = raw_p {
-                    let cleaned = rp.trim().trim_matches('"');
-                    if let Some(sk) = extract_ws_skill_name(cleaned) {
-                        *rec.skill_reads.entry(sk.to_owned()).or_insert(0) += 1;
-                    }
-                }
-            }
-            "invoke_subagent" => {
-                let tn = args
-                    .type_name
-                    .as_deref()
-                    .unwrap_or("")
-                    .trim()
-                    .trim_matches('"');
-                if !tn.is_empty() && tn.len() < 60 {
-                    *rec.subagent_calls.entry(tn.to_owned()).or_insert(0) += 1;
-                }
-            }
-            "call_mcp_tool" => {
-                let sn = args
-                    .server_name
-                    .as_deref()
-                    .unwrap_or("")
-                    .trim()
-                    .trim_matches('"');
-                if !sn.is_empty() {
-                    *rec.mcp_calls.entry(sn.to_owned()).or_insert(0) += 1;
-                }
-                if matches_tracked_batch_server(sn, tracked_batch_tools) {
-                    rec.batch_tool_calls += 1;
-                    let tn = args.tool_name.as_deref().unwrap_or("");
-                    let ops = args.arguments.as_ref().map_or(1, |h| h.0.count_ops(tn));
-                    rec.batch_tool_logical_ops += ops;
-                }
-            }
-            "run_command" => {
-                let cmd = args.command_line.as_deref().unwrap_or("");
-                if cmd.contains("--cli")
-                    && tracked_batch_tools
-                        .iter()
-                        .any(|t| !t.trim().is_empty() && cmd.contains(t.trim()))
-                {
-                    rec.batch_tool_cli_calls += 1;
-                }
-            }
-            other if other.starts_with("mcp_") => {
-                let mut it = other.split('_');
-                let _ = it.next();
-                if let Some(srv) = it.next()
-                    && !srv.is_empty()
-                {
-                    *rec.mcp_calls.entry(srv.to_owned()).or_insert(0) += 1;
-                }
-                let trimmed = other.trim_start_matches("mcp_");
-                if matches_tracked_batch_server(trimmed, tracked_batch_tools) {
-                    rec.batch_tool_calls += 1;
-                    rec.batch_tool_logical_ops += args.count_direct_ops(other);
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-#[derive(Default)]
-struct ToolCallsField<'a>(Vec<ToolCallRef<'a>>);
-
-impl<'de: 'a, 'a> Deserialize<'de> for ToolCallsField<'a> {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct V;
-        impl<'de> Visitor<'de> for V {
-            type Value = ToolCallsField<'de>;
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("array or json string")
-            }
-            fn visit_seq<A: SeqAccess<'de>>(
-                self,
-                mut seq: A,
-            ) -> Result<ToolCallsField<'de>, A::Error> {
-                let mut out = Vec::new();
-                while let Some(item) = seq.next_element::<ToolCallRef<'de>>()? {
-                    out.push(item);
-                }
-                Ok(ToolCallsField(out))
-            }
-            fn visit_str<E: de::Error>(self, s: &str) -> Result<ToolCallsField<'de>, E> {
-                if s.is_empty() || s == "[]" {
-                    return Ok(ToolCallsField(Vec::new()));
-                }
-                // Deserialize owned JSON strings cleanly when agent logs stringify `tool_calls`.
-                let parsed: Vec<ToolCallRefOwned> = serde_json::from_str(s).unwrap_or_default();
-                Ok(ToolCallsField(
-                    parsed.into_iter().map(ToolCallRef::from).collect(),
-                ))
-            }
-            fn visit_none<E: de::Error>(self) -> Result<ToolCallsField<'de>, E> {
-                Ok(ToolCallsField(Vec::new()))
-            }
-            fn visit_unit<E: de::Error>(self) -> Result<ToolCallsField<'de>, E> {
-                Ok(ToolCallsField(Vec::new()))
-            }
-        }
-        deserializer.deserialize_any(V)
-    }
-}
-
-#[derive(Deserialize, Default)]
-#[serde(default)]
-struct ToolCallRefOwned {
-    name: Option<String>,
-    args: OptToolArgsOwned,
-}
-
-#[derive(Default)]
-struct OptToolArgsOwned(Option<ToolArgsOwned>);
-
-impl<'de> Deserialize<'de> for OptToolArgsOwned {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct V;
-        impl<'de> Visitor<'de> for V {
-            type Value = OptToolArgsOwned;
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("object or ignored")
-            }
-            fn visit_map<M: de::MapAccess<'de>>(
-                self,
-                map: M,
-            ) -> Result<OptToolArgsOwned, M::Error> {
-                Ok(OptToolArgsOwned(Some(ToolArgsOwned::deserialize(
-                    de::value::MapAccessDeserializer::new(map),
-                )?)))
-            }
-            fn visit_none<E: de::Error>(self) -> Result<OptToolArgsOwned, E> {
-                Ok(OptToolArgsOwned(None))
-            }
-            fn visit_unit<E: de::Error>(self) -> Result<OptToolArgsOwned, E> {
-                Ok(OptToolArgsOwned(None))
-            }
-            fn visit_str<E: de::Error>(self, _: &str) -> Result<OptToolArgsOwned, E> {
-                Ok(OptToolArgsOwned(None))
-            }
-            fn visit_seq<A: SeqAccess<'de>>(
-                self,
-                mut seq: A,
-            ) -> Result<OptToolArgsOwned, A::Error> {
-                while seq.next_element::<IgnoredAny>()?.is_some() {}
-                Ok(OptToolArgsOwned(None))
-            }
-        }
-        deserializer.deserialize_any(V)
-    }
-}
-
-#[derive(Deserialize, Default)]
-#[serde(default)]
-struct ToolArgsOwned {
-    #[serde(rename = "Path")]
-    path: Option<String>,
-    #[serde(rename = "AbsolutePath")]
-    abs_path: Option<String>,
-    #[serde(rename = "TypeName")]
-    type_name: Option<String>,
-    #[serde(rename = "ServerName")]
-    server_name: Option<String>,
-    #[serde(rename = "ToolName")]
-    tool_name: Option<String>,
-    #[serde(rename = "Arguments")]
-    arguments: Option<ArgumentsHint>,
-    #[serde(rename = "CommandLine")]
-    command_line: Option<String>,
-    queries: Option<SeqCount>,
-    edits: Option<SeqCount>,
-    commands: Option<SeqCount>,
-    paths: Option<SeqCount>,
-    outlines: Option<SeqCount>,
-    slices: Option<SeqCount>,
-    #[serde(rename = "lineRanges")]
-    line_ranges: Option<SeqCount>,
-}
-
-impl<'a> From<ToolCallRefOwned> for ToolCallRef<'a> {
-    fn from(o: ToolCallRefOwned) -> Self {
-        Self {
-            name: o.name.map(Cow::Owned),
-            args: OptToolArgs(o.args.0.map(|a| ToolArgsRef {
-                path: a.path.map(Cow::Owned),
-                abs_path: a.abs_path.map(Cow::Owned),
-                type_name: a.type_name.map(Cow::Owned),
-                server_name: a.server_name.map(Cow::Owned),
-                tool_name: a.tool_name.map(Cow::Owned),
-                arguments: a.arguments,
-                command_line: a.command_line.map(Cow::Owned),
-                queries: a.queries,
-                edits: a.edits,
-                commands: a.commands,
-                paths: a.paths,
-                outlines: a.outlines,
-                slices: a.slices,
-                line_ranges: a.line_ranges,
-            })),
-        }
-    }
-}
-
-#[derive(Deserialize, Default)]
-#[serde(default)]
-struct PlannerLine<'a> {
-    input_tokens: i64,
-    cache_read_tokens: i64,
-    #[serde(borrow)]
-    tool_calls: ToolCallsField<'a>,
-}
-
-#[doc(hidden)]
-pub fn count_batch_tool_logical_ops(tool_name: &str, args: &Value) -> usize {
-    let parsed: ArgumentsHint = maint_core::config::parse_json_value(args).unwrap_or_default();
-    parsed.0.count_ops(tool_name)
-}
 
 fn planner_finder() -> &'static memchr::memmem::Finder<'static> {
     static F: OnceLock<memchr::memmem::Finder<'static>> = OnceLock::new();
@@ -566,7 +71,7 @@ pub(super) struct TranscriptAgg {
     pub(super) sum_cache_30d: i64,
     pub(super) batch_tool_calls_30d: usize,
     pub(super) batch_tool_ops_30d: usize,
-    pub(super) batch_tool_cli_30d: usize,
+    pub(super) batch_tool_cli_calls_30d: usize,
     skill_interner: StringInterner,
     skill_rows: Vec<SkillAggRow>,
     sub_interner: StringInterner,
@@ -585,7 +90,7 @@ impl TranscriptAgg {
             sum_cache_30d: 0,
             batch_tool_calls_30d: 0,
             batch_tool_ops_30d: 0,
-            batch_tool_cli_30d: 0,
+            batch_tool_cli_calls_30d: 0,
             skill_interner: StringInterner::with_capacity(512, 32),
             skill_rows: Vec::new(),
             sub_interner: StringInterner::with_capacity(256, 16),
@@ -626,6 +131,7 @@ impl TranscriptAgg {
     }
 }
 
+/// Pure read-only transcript telemetry collector (reads optional transcript cache, zero disk writes).
 pub(super) fn collect_transcript_telemetry(
     home: &Path,
     adapters: &[AgentAdapterSpec],
@@ -654,14 +160,12 @@ pub(super) fn collect_transcript_telemetry(
     };
 
     let now = now_unix_secs();
-    let mut new_cache: BTreeMap<String, TranscriptCacheEntry> = BTreeMap::new();
     let mut agg = TranscriptAgg::new();
     if brain_dirs.is_empty() {
         return (agg, 0);
     }
     use rayon::prelude::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    let cache_exists = cache_path.is_file();
     let mut entries: Vec<(String, std::path::PathBuf, u64, f64)> = Vec::new();
     for brain_dir in brain_dirs {
         if let Ok(rd) = std::fs::read_dir(&brain_dir) {
@@ -719,8 +223,7 @@ pub(super) fn collect_transcript_telemetry(
         });
     let parsed_fresh = fresh_counter.load(Ordering::Relaxed);
 
-    for (cid, mt, rec) in resolved {
-        new_cache.insert(cid, rec.clone());
+    for (_cid, mt, rec) in resolved {
         let age_days = (now - mt) / 86_400.0;
         let in_roll = age_days <= rolling_days as f64;
         let in_recent = age_days <= recent_days as f64;
@@ -732,7 +235,7 @@ pub(super) fn collect_transcript_telemetry(
             agg.sum_cache_30d += rec.sum_cache;
             agg.batch_tool_calls_30d += rec.batch_tool_calls;
             agg.batch_tool_ops_30d += rec.batch_tool_logical_ops;
-            agg.batch_tool_cli_30d += rec.batch_tool_cli_calls;
+            agg.batch_tool_cli_calls_30d += rec.batch_tool_cli_calls;
         }
         for (sk, cnt) in &rec.skill_reads {
             let id = agg.skill_interner.intern(sk).0 as usize;
@@ -783,10 +286,5 @@ pub(super) fn collect_transcript_telemetry(
         }
     }
 
-    if (parsed_fresh > 0 || !cache_exists || new_cache.len() != cache.len())
-        && let Ok(js) = serde_json::to_string(&new_cache)
-    {
-        let _ = write_atomic_utf8_no_sync(cache_path, &js);
-    }
     (agg, parsed_fresh)
 }

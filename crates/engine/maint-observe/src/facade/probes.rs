@@ -7,8 +7,8 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 /// Sample live OS memory cache & standby counters via shared analytics kernel probe.
-pub fn sample_live_memcache_value(main_dir: &Path, reason: &str) -> Result<Value> {
-    crate::memcache::sample_live_memcache_value(main_dir, reason)
+pub fn sample_live_memory_file_cache_value(main_dir: &Path, reason: &str) -> Result<Value> {
+    crate::memory_file_cache::sample_live_memory_file_cache_value(main_dir, reason)
 }
 
 /// Inspect toolchain & OS timezone baseline, exit proxy route, and WSL sync state.

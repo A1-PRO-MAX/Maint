@@ -22,6 +22,10 @@ pub struct KernelDecisionReceipt {
     pub op_id: String,
     pub trace_id: String,
     pub principal_id: String,
+    pub policy_epoch: u64,
+    pub domain_id: u32,
+    pub manifest_id: u64,
+    pub dry_run: bool,
     pub action: String,
     pub tier: String,
     pub outcome: String,
@@ -32,30 +36,79 @@ pub struct KernelDecisionReceipt {
     pub receipt_hash: String,
 }
 
-/// Compute the deterministic, injective length-prefixed SHA-256 chain hash for a [`KernelDecisionReceipt`].
+/// Borrowed canonical view of a v5 governance decision receipt for zero-allocation SHA-256 hashing.
+pub struct KernelReceiptHashFields<'a> {
+    pub schema: u32,
+    pub decision_id: &'a str,
+    pub epoch_secs: i64,
+    pub op_id: &'a str,
+    pub trace_id: &'a str,
+    pub principal_id: &'a str,
+    pub policy_epoch: u64,
+    pub domain_id: u32,
+    pub manifest_id: u64,
+    pub dry_run: bool,
+    pub action: &'a str,
+    pub tier: &'a str,
+    pub outcome: &'a str,
+    pub reason: &'a str,
+    pub policy_sha256: &'a str,
+    pub target_count: usize,
+    pub prev_hash: &'a str,
+}
+
+/// Compute the raw 32-byte deterministic, injective length-prefixed SHA-256 digest under `DOM_TAG_GOV_RECEIPT_V5`.
 #[must_use]
-pub fn compute_kernel_receipt_hash(receipt: &KernelDecisionReceipt) -> String {
+pub fn compute_kernel_receipt_digest(fields: &KernelReceiptHashFields<'_>) -> [u8; 32] {
     let mut hasher = Sha256::new();
     let update_str = |sha256: &mut Sha256, value: &str| {
         let len = u32::try_from(value.len()).unwrap_or(u32::MAX);
         sha256.update(len.to_le_bytes());
         sha256.update(value.as_bytes());
     };
-    hasher.update(strings::DOM_TAG_GOV_RECEIPT_V4);
-    hasher.update(receipt.schema.to_le_bytes());
-    update_str(&mut hasher, &receipt.decision_id);
-    hasher.update(receipt.epoch_secs.to_le_bytes());
-    update_str(&mut hasher, &receipt.op_id);
-    update_str(&mut hasher, &receipt.trace_id);
-    update_str(&mut hasher, &receipt.principal_id);
-    update_str(&mut hasher, &receipt.action);
-    update_str(&mut hasher, &receipt.tier);
-    update_str(&mut hasher, &receipt.outcome);
-    update_str(&mut hasher, &receipt.reason);
-    update_str(&mut hasher, &receipt.policy_sha256);
-    hasher.update((receipt.target_count as u64).to_le_bytes());
-    update_str(&mut hasher, &receipt.prev_hash);
-    let digest: [u8; 32] = hasher.finalize().into();
+    hasher.update(strings::DOM_TAG_GOV_RECEIPT_V5);
+    hasher.update(fields.schema.to_le_bytes());
+    update_str(&mut hasher, fields.decision_id);
+    hasher.update(fields.epoch_secs.to_le_bytes());
+    update_str(&mut hasher, fields.op_id);
+    update_str(&mut hasher, fields.trace_id);
+    update_str(&mut hasher, fields.principal_id);
+    hasher.update(fields.policy_epoch.to_le_bytes());
+    hasher.update(fields.domain_id.to_le_bytes());
+    hasher.update(fields.manifest_id.to_le_bytes());
+    hasher.update([u8::from(fields.dry_run)]);
+    update_str(&mut hasher, fields.action);
+    update_str(&mut hasher, fields.tier);
+    update_str(&mut hasher, fields.outcome);
+    update_str(&mut hasher, fields.reason);
+    update_str(&mut hasher, fields.policy_sha256);
+    hasher.update((fields.target_count as u64).to_le_bytes());
+    update_str(&mut hasher, fields.prev_hash);
+    hasher.finalize().into()
+}
+
+/// Compute the deterministic, injective length-prefixed SHA-256 chain hash for a [`KernelDecisionReceipt`].
+#[must_use]
+pub fn compute_kernel_receipt_hash(receipt: &KernelDecisionReceipt) -> String {
+    let digest = compute_kernel_receipt_digest(&KernelReceiptHashFields {
+        schema: receipt.schema,
+        decision_id: &receipt.decision_id,
+        epoch_secs: receipt.epoch_secs,
+        op_id: &receipt.op_id,
+        trace_id: &receipt.trace_id,
+        principal_id: &receipt.principal_id,
+        policy_epoch: receipt.policy_epoch,
+        domain_id: receipt.domain_id,
+        manifest_id: receipt.manifest_id,
+        dry_run: receipt.dry_run,
+        action: &receipt.action,
+        tier: &receipt.tier,
+        outcome: &receipt.outcome,
+        reason: &receipt.reason,
+        policy_sha256: &receipt.policy_sha256,
+        target_count: receipt.target_count,
+        prev_hash: &receipt.prev_hash,
+    });
     format_hex_lower_32(&digest)
 }
 
@@ -88,26 +141,73 @@ pub trait NumericLedgerPort {
     ) -> Result<[u8; 16], GovernanceErrorCode>;
 }
 
-/// Domain-separated SHA-256 IV (`H256_256` XOR `"MGNR1"` tag) for single-block Davies-Meyer chaining.
-const NUMERIC_LEDGER_IV: [u32; 8] = [
-    0x6a09_e667 ^ 0x4d47_4e52,
-    0xbb67_ae85 ^ 0x3100_0001,
-    0x3c6e_f372,
-    0xa54f_f53a,
-    0x510e_527f,
-    0x9b05_688c,
-    0x1f83_d9ab,
-    0x5be0_cd19,
+/// Domain-separated SipHash-1-3-128 IV (`"somepseudorandomlygeneratedbytes"` XOR `"MGNR2"` tag).
+const NUMERIC_LEDGER_IV: [u64; 4] = [
+    0x736f_6d65_7073_6575 ^ 0x4d47_4e52_3200_0001,
+    0x646f_7261_6e64_6f6d,
+    0x6c79_6765_6e65_7261,
+    0x7465_6462_7974_6573,
 ];
 
+#[inline(always)]
+fn sip_round(v0: &mut u64, v1: &mut u64, v2: &mut u64, v3: &mut u64) {
+    *v0 = v0.wrapping_add(*v1);
+    *v1 = v1.rotate_left(13);
+    *v1 ^= *v0;
+    *v0 = v0.rotate_left(32);
+    *v2 = v2.wrapping_add(*v3);
+    *v3 = v3.rotate_left(16);
+    *v3 ^= *v2;
+    *v0 = v0.wrapping_add(*v3);
+    *v3 = v3.rotate_left(21);
+    *v3 ^= *v0;
+    *v2 = v2.wrapping_add(*v1);
+    *v1 = v1.rotate_left(17);
+    *v1 ^= *v2;
+    *v2 = v2.rotate_left(32);
+}
+
+#[inline]
+fn siphash13_128_chain(state: &mut [u64; 4], words: [u64; 8]) -> [u8; 16] {
+    let mut v0 = state[0];
+    let mut v1 = state[1] ^ 0xee;
+    let mut v2 = state[2];
+    let mut v3 = state[3];
+    for m in words {
+        v3 ^= m;
+        sip_round(&mut v0, &mut v1, &mut v2, &mut v3);
+        v0 ^= m;
+    }
+    // SipHash-1-3-128 finalization producing two independent 64-bit halves with full 256-bit chaining.
+    v3 ^= 64;
+    sip_round(&mut v0, &mut v1, &mut v2, &mut v3);
+    v0 ^= 64;
+    v2 ^= 0xee;
+    sip_round(&mut v0, &mut v1, &mut v2, &mut v3);
+    sip_round(&mut v0, &mut v1, &mut v2, &mut v3);
+    sip_round(&mut v0, &mut v1, &mut v2, &mut v3);
+    let lo = v0 ^ v1 ^ v2 ^ v3;
+    v2 ^= 0xdd;
+    sip_round(&mut v0, &mut v1, &mut v2, &mut v3);
+    sip_round(&mut v0, &mut v1, &mut v2, &mut v3);
+    sip_round(&mut v0, &mut v1, &mut v2, &mut v3);
+    let hi = v0 ^ v1 ^ v2 ^ v3;
+    *state = [v0, v1, v2, v3];
+    let mut next = [0u8; 16];
+    next[0..8].copy_from_slice(&lo.to_le_bytes());
+    next[8..16].copy_from_slice(&hi.to_le_bytes());
+    next
+}
+
 /// Fixed-stack zero-allocation bounded ring sink implementing [`NumericLedgerPort`]
-/// with a full 256-bit SHA-256 single-block Davies-Meyer chain (no interior mutability; `&mut` only).
+/// with a full 256-bit SipHash-1-3-128 ARX chain (no interior mutability; `&mut` only).
+/// Persistent JSONL audit chains and Merkle roots remain full SHA-256.
 #[derive(Debug)]
 pub struct FixedRingNumericLedger<const N: usize> {
     ring: [NumericReceiptRecord; N],
     head: usize,
     total_count: u64,
-    chain_state: [u32; 8],
+    chain_state: [u64; 4],
     fail_writes: bool,
 }
 
@@ -158,25 +258,32 @@ impl<const N: usize> NumericLedgerPort for FixedRingNumericLedger<N> {
         if self.fail_writes {
             return Err(GovernanceErrorCode::LedgerFailClosed);
         }
-        // Pack all record fields + domain tag + monotonic counter into one exact 64-byte
-        // SHA-256 block so each receipt runs a single full-strength 256-bit compression.
-        let mut block = [0u8; 64];
-        block[0..8].copy_from_slice(strings::DOM_TAG_GOV_NUMERIC_V4);
-        block[8..16].copy_from_slice(&self.total_count.to_le_bytes());
-        block[16..24].copy_from_slice(&record.seq.to_le_bytes());
-        block[24..32].copy_from_slice(&record.epoch_secs.to_le_bytes());
-        block[32..36].copy_from_slice(&record.domain_id.to_le_bytes());
-        block[36..38].copy_from_slice(&record.op_code.to_le_bytes());
-        block[38..40].copy_from_slice(&record.error_code.as_u16().to_le_bytes());
-        block[40..48].copy_from_slice(&record.principal_id_hash.to_le_bytes());
-        block[48..56].copy_from_slice(&record.target_uri_hash.to_le_bytes());
-        block[56..64].copy_from_slice(&record.policy_epoch.to_le_bytes());
-        sha2::block_api::compress256(&mut self.chain_state, &[block]);
-        let mut next = [0u8; 16];
-        next[0..4].copy_from_slice(&self.chain_state[0].to_be_bytes());
-        next[4..8].copy_from_slice(&self.chain_state[1].to_be_bytes());
-        next[8..12].copy_from_slice(&self.chain_state[2].to_be_bytes());
-        next[12..16].copy_from_slice(&self.chain_state[3].to_be_bytes());
+        let dom_tag = u64::from_le_bytes([
+            strings::DOM_TAG_GOV_NUMERIC_V5[0],
+            strings::DOM_TAG_GOV_NUMERIC_V5[1],
+            strings::DOM_TAG_GOV_NUMERIC_V5[2],
+            strings::DOM_TAG_GOV_NUMERIC_V5[3],
+            strings::DOM_TAG_GOV_NUMERIC_V5[4],
+            strings::DOM_TAG_GOV_NUMERIC_V5[5],
+            strings::DOM_TAG_GOV_NUMERIC_V5[6],
+            strings::DOM_TAG_GOV_NUMERIC_V5[7],
+        ]);
+        let packed_ids = u64::from(record.domain_id)
+            | (u64::from(record.op_code) << 32)
+            | (u64::from(record.error_code.as_u16()) << 48);
+        let next = siphash13_128_chain(
+            &mut self.chain_state,
+            [
+                dom_tag,
+                self.total_count,
+                record.seq,
+                record.epoch_secs as u64,
+                packed_ids,
+                record.principal_id_hash,
+                record.target_uri_hash,
+                record.policy_epoch,
+            ],
+        );
         if N > 0 {
             let idx = self.head;
             self.ring[idx] = record;

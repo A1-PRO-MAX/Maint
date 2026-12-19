@@ -205,12 +205,15 @@ mod archive {
 
         let cfg = ArchiveVaultCfg::default();
         let rec = seal_cold_session(
-            &out_dir,
-            "antigravity",
-            "sess-roundtrip-01",
-            &[f1.clone(), f2.clone()],
-            &cfg,
-            true,
+            &SealColdSessionOpts {
+                out_dir: &out_dir,
+                agent: "agent-alpha",
+                session_id: "sess-roundtrip-01",
+                sources: &[f1.clone(), f2.clone()],
+                cfg: &cfg,
+                remove_originals: true,
+                verify_after_seal: true,
+            },
             |_| false,
         );
         assert!(rec.is_ok(), "seal failed: {rec:?}");
@@ -238,6 +241,133 @@ mod archive {
             fs::read(&f2).map(|b| sha256_bytes_raw(&b)).ok(),
             Some(expected_h2)
         );
+    }
+
+    #[test]
+    fn maintpk3_rejects_legacy_maintpk2_and_honors_verify_after_seal_flag() {
+        let Ok(td) = tempfile::tempdir() else {
+            return;
+        };
+        let v2_path = td.path().join("legacy.maintpack");
+        assert!(fs::write(&v2_path, b"MAINTPK2{\"legacy\":true}").is_ok());
+        let mut f = fs::File::open(&v2_path).ok();
+        let err = f.as_mut().map(read_v3_pack_manifest);
+        assert!(matches!(err, Some(Err(_))));
+
+        let out_dir = td.path().join("out");
+        let src_file = td.path().join("trace.jsonl");
+        assert!(fs::write(&src_file, "{\"role\":\"user\",\"text\":\"hi\"}\n").is_ok());
+        let cfg = ArchiveVaultCfg::default();
+        let unverified = seal_cold_session(
+            &SealColdSessionOpts {
+                out_dir: &out_dir,
+                agent: "agent-alpha",
+                session_id: "sess-noverify",
+                sources: &[src_file],
+                cfg: &cfg,
+                remove_originals: false,
+                verify_after_seal: false,
+            },
+            |_| false,
+        );
+        assert!(unverified.is_ok(), "unverified seal failed: {unverified:?}");
+        if let Ok(rec) = unverified {
+            assert!(!rec.verified_after_seal);
+            assert!(!rec.removed_originals);
+            assert_eq!(
+                verify_v3_pack_file_streaming(std::path::Path::new(&rec.pack_path))
+                    .ok()
+                    .map(|m| m.zlib_level),
+                Some(9)
+            );
+        }
+    }
+
+    #[test]
+    fn collector_collect_subtrees_flag_controls_deep_reclaim_candidates_and_line_reader_unifies() {
+        use maint_core::FastHashMap;
+        use maint_sessions::core::WorkspaceNormCfg;
+        use maint_sessions::line_reader::{ExtractedText, extract_content_text};
+        use maint_sessions::protobuf_sessions::{
+            AntigravityCollectCtx, collect_antigravity_family,
+        };
+        use serde::Deserialize;
+        use std::collections::HashSet;
+
+        let val =
+            serde_json::json!([{"text": "alpha"}, "beta", {"type": "input_text", "text": "gamma"}]);
+        let via_helper = extract_content_text(Some(&val));
+        let via_visitor = ExtractedText::deserialize(&val)
+            .map(|e| e.0)
+            .unwrap_or_default();
+        assert_eq!(via_helper, via_visitor);
+        assert_eq!(via_helper, "alpha\nbeta\ngamma");
+
+        let Ok(td) = tempfile::tempdir() else {
+            return;
+        };
+        let base = td.path().join("pb-store");
+        let uid = "12345678-1234-1234-1234-1234567890ab";
+        let scratch = base.join("brain").join(uid).join("scratch");
+        assert!(fs::create_dir_all(&scratch).is_ok());
+        let art_file = scratch.join("artifact.bin");
+        assert!(fs::write(&art_file, vec![7u8; 4096]).is_ok());
+        let ten_days_ago =
+            std::time::SystemTime::now() - std::time::Duration::from_secs(10 * 86_400);
+        if let Ok(f) = fs::File::options().write(true).open(&art_file) {
+            let _ = f.set_modified(ten_days_ago);
+        }
+
+        let gob = HashSet::new();
+        let mp = HashSet::new();
+        let dist = td.path().join("dist");
+        let ledger = FastHashMap::default();
+        let ws_norm = WorkspaceNormCfg::default();
+        let cfg = maint_core::config::AgentStorageGovCfg::default();
+
+        let mut cache_off = FastHashMap::default();
+        let mut ctx_off = AntigravityCollectCtx {
+            agent_name: "agent-alpha",
+            base_dir: &base,
+            bin_dir: None,
+            mode: "audit",
+            hot_days: 3,
+            policy_cfg: &cfg,
+            noise_keywords: &[],
+            gob_stems: &gob,
+            mp_distill_ids: &mp,
+            distilled_root: &dist,
+            db_cache: &mut cache_off,
+            active_conv: "",
+            ledger_sess_map: &ledger,
+            workspace_norm: &ws_norm,
+            wire_map: None,
+            collect_subtrees: false,
+        };
+        let (_rows_off, stats_off) = collect_antigravity_family(&mut ctx_off);
+        assert!(stats_off.candidates.brain_scratch_dirs.is_empty());
+
+        let mut cache_on = FastHashMap::default();
+        let mut ctx_on = AntigravityCollectCtx {
+            agent_name: "agent-alpha",
+            base_dir: &base,
+            bin_dir: None,
+            mode: "audit",
+            hot_days: 3,
+            policy_cfg: &cfg,
+            noise_keywords: &[],
+            gob_stems: &gob,
+            mp_distill_ids: &mp,
+            distilled_root: &dist,
+            db_cache: &mut cache_on,
+            active_conv: "",
+            ledger_sess_map: &ledger,
+            workspace_norm: &ws_norm,
+            wire_map: None,
+            collect_subtrees: true,
+        };
+        let (_rows_on, stats_on) = collect_antigravity_family(&mut ctx_on);
+        assert_eq!(stats_on.candidates.brain_scratch_dirs.len(), 1);
     }
 }
 

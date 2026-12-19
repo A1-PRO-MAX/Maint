@@ -1,11 +1,14 @@
 use super::runner::AuditConstraintRow;
-use maint_core::config::DEFAULT_TRIAGE_CLEANABLE_TRIGGER_MB;
+use maint_core::config::DEFAULT_TRIAGE_CLEANABLE_TRIGGER_MIB;
+use maint_core::config::catalog::{
+    ACCESS_TIER_ELEVATED_BATCH, ACCESS_TIER_READ_ONLY, ACCESS_TIER_REVERSIBLE_LOCAL,
+};
 use serde_json::{Value, json};
 
 fn safe_cleanup_categories_csv() -> &'static str {
     static CSV: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     CSV.get_or_init(|| {
-        crate::clean_catalog::all_t1_safe_clean_categories(&maint_core::config::Policy::default())
+        crate::clean_catalog::all_reversible_clean_categories(&maint_core::config::Policy::default())
             .join(",")
     })
     .as_str()
@@ -27,7 +30,7 @@ fn action_entry(
     })
 }
 
-/// Derive concrete, agent-executable `triage.nextActions` from constraint failures and cleanable disk totals.
+/// Derive concrete, agent-executable `triage.nextActions` from constraint failures and cleanable storage totals.
 #[must_use]
 pub fn build_next_actions(
     constraints: &[AuditConstraintRow],
@@ -38,11 +41,11 @@ pub fn build_next_actions(
         constraints,
         totals,
         sys_drv,
-        DEFAULT_TRIAGE_CLEANABLE_TRIGGER_MB,
+        DEFAULT_TRIAGE_CLEANABLE_TRIGGER_MIB,
     )
 }
 
-/// Derive concrete `triage.nextActions` using policy-configured `cleanable_trigger_mb`.
+/// Derive concrete `triage.nextActions` using policy-configured `cleanable_trigger_mib`.
 #[must_use]
 pub fn build_next_actions_with_threshold(
     constraints: &[AuditConstraintRow],
@@ -69,11 +72,11 @@ pub fn build_next_actions_with_threshold(
         .and_then(Value::as_u64)
         .unwrap_or(0);
     if cleanable_bytes > trig_mb * 1_048_576 {
-        let mb = (cleanable_bytes as f64 / 1_048_576.0).round() as u64;
+        let mib = (cleanable_bytes as f64 / 1_048_576.0).round() as u64;
         push_unique(action_entry(
             "clean.plan_safe",
-            "T1_USER_AUTO_SAFE",
-            format!("{sys_drv} cleanable cache reached {mb}MB (>{trig_mb}MB)"),
+            ACCESS_TIER_REVERSIBLE_LOCAL,
+            format!("{sys_drv} cleanable cache reached {mib} MiB (>{trig_mb} MiB)"),
             &["clean", "--categories", safe_cleanup_categories_csv()],
             Some("clean"),
         ));
@@ -81,31 +84,31 @@ pub fn build_next_actions_with_threshold(
 
     for row in constraints.iter().filter(|c| !c.pass) {
         match row.id.as_str() {
-            "CON-DISK-01" | "CON-DISK-02" => {
+            "storage.system_volume_free" | "storage.wsl_footprint" => {
                 push_unique(action_entry(
-                    "autogc.dry_run",
-                    "T1_USER_AUTO_SAFE",
+                    "storage_reclaim.dry_run",
+                    ACCESS_TIER_REVERSIBLE_LOCAL,
                     format!("{}: {}", row.id, row.detail),
                     &["autogc", "--dry-run"],
                     Some("autogc"),
                 ));
             }
-            "CON-AGENT-01" => {
+            "agents.storage_bounded" => {
                 push_unique(action_entry(
                     "distill.clean",
-                    "T1_USER_AUTO_SAFE",
+                    ACCESS_TIER_REVERSIBLE_LOCAL,
                     format!("{}: {}", row.id, row.detail),
                     &["distill", "--mode", "clean"],
                     Some("autogc"),
                 ));
             }
-            "CON-PORT-04" => {
+            "network.proxy_supervision" => {
                 let hygiene_dirty = row.detail.contains("proxyHygiene=[")
                     && !row.detail.contains("proxyHygiene=OK");
                 if hygiene_dirty {
                     push_unique(action_entry(
                         "doh.restore_full",
-                        "T3_ELEVATED_BATCH",
+                        ACCESS_TIER_ELEVATED_BATCH,
                         format!("{}: {}", row.id, row.detail),
                         &["doh", "restore", "--full"],
                         None,
@@ -113,23 +116,27 @@ pub fn build_next_actions_with_threshold(
                 } else {
                     push_unique(action_entry(
                         "net.verify",
-                        "T0_READONLY",
+                        ACCESS_TIER_READ_ONLY,
                         format!("{}: {}", row.id, row.detail),
                         &["net-verify"],
                         None,
                     ));
                 }
             }
-            "CON-PORT-01" | "CON-PORT-02" | "CON-PORT-03" => {
+            "network.port_bands_disjoint"
+            | "network.port_exclusions_clear"
+            | "network.loopback_binding" => {
                 push_unique(action_entry(
                     "net.verify",
-                    "T0_READONLY",
+                    ACCESS_TIER_READ_ONLY,
                     format!("{}: {}", row.id, row.detail),
                     &["net-verify"],
                     None,
                 ));
             }
-            "CON-ELEV-01" | "CON-DISK-03" | "CON-MEM-01" => {
+            "elevation.tasks_registered"
+            | "storage.physical_disk_health"
+            | "memory.pool_and_commit" => {
                 push_unique(action_entry(
                     "elevated.inspect_uac",
                     row.tier.as_ref(),
@@ -138,28 +145,34 @@ pub fn build_next_actions_with_threshold(
                     None,
                 ));
             }
-            "CON-MEM-03" => {
+            "memory.process_anomalies" => {
                 push_unique(action_entry(
-                    "inspect.con-mem-03",
+                    "inspect.memory.process_anomalies",
                     row.tier.as_ref(),
                     format!("{}: {}", row.id, row.detail),
-                    &["report", "memcache", "--hours", "6", "--include-live"],
+                    &[
+                        "report",
+                        "memory-file-cache",
+                        "--hours",
+                        "6",
+                        "--include-live",
+                    ],
                     None,
                 ));
             }
-            "CON-LOG-01" => {
+            "logging.retention_and_compression" => {
                 push_unique(action_entry(
                     "logs.distill",
-                    "T1_USER_AUTO_SAFE",
+                    ACCESS_TIER_REVERSIBLE_LOCAL,
                     format!("{}: {}", row.id, row.detail),
                     &["report", "logs", "--hours", "24"],
                     None,
                 ));
             }
-            "CON-INF-01" | "CON-WSL-01" => {
+            "inference.runtime_idle_clean" | "wsl.idle_shutdown_active" => {
                 push_unique(action_entry(
                     "governor.once",
-                    "T1_USER_AUTO_SAFE",
+                    ACCESS_TIER_REVERSIBLE_LOCAL,
                     format!("{}: {}", row.id, row.detail),
                     &["governor", "--once", "--dry-run"],
                     None,

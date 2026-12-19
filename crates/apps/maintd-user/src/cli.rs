@@ -6,7 +6,7 @@ use std::process::Stdio;
 pub struct Args {
     pub once: bool,
     pub dry_run: bool,
-    pub skip_governor: bool,
+    pub skip_resource_guard: bool,
     pub root_dir: Option<PathBuf>,
     pub main_dir: Option<PathBuf>,
     /// Execute sibling `maint.exe` completely windowless (`CREATE_NO_WINDOW`) for Scheduled Tasks.
@@ -31,7 +31,7 @@ impl Args {
             match arg.as_str() {
                 "--once" => out.once = true,
                 "--dry-run" => out.dry_run = true,
-                "--skip-governor" => out.skip_governor = true,
+                "--skip-resource-guard" => out.skip_resource_guard = true,
                 "--bg-exec" => out.bg_exec = true,
                 "--root-dir" => {
                     let v = it
@@ -47,7 +47,7 @@ impl Args {
                     return Err(format!("maintd-user {}", env!("CARGO_PKG_VERSION")));
                 }
                 "-h" | "--help" => {
-                    return Err("maintd-user [--once] [--dry-run] [--skip-governor] [--root-dir PATH] [--home PATH] [--bg-exec ...]".to_owned());
+                    return Err("maintd-user [--once] [--dry-run] [--skip-resource-guard] [--root-dir PATH] [--home PATH] [--bg-exec ...]".to_owned());
                 }
                 other => return Err(format!("unknown flag: {other}")),
             }

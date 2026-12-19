@@ -1,13 +1,15 @@
 //! Zero-heap-allocation numeric PDP fast path (`KernelGovernancePdp::authorize_numeric`)
 //! semantically isomorphic to [`super::KernelGovernancePdp::authorize`] for binary TCB gates.
 
+use maint_primitives::AccessTier;
+
 use super::evaluate::KernelGovernancePdp;
 use super::ledger::{NumericLedgerPort, NumericReceiptRecord};
 use super::types::{
     ApprovalFlags, BlastRadiusBudget, CapBinding, CapRevocationCheckPort,
-    DEFAULT_KERNEL_PERMIT_TTL_SEC, ExposureTier, GovernanceErrorCode, KernelPolicyPort,
-    MonotonicClockPort, PolicyEffect, PrincipalKind, check_dry_run_plan_gate,
-    check_mutation_approval_gate, check_precondition_etag_hash_matches,
+    DEFAULT_KERNEL_PERMIT_TTL_SEC, GovernanceErrorCode, KernelPolicyPort, MonotonicClockPort,
+    PolicyEffect, PrincipalKind, check_dry_run_plan_gate, check_mutation_approval_gate,
+    check_precondition_etag_hash_matches,
 };
 
 /// Stack-only zero-allocation request mirror of [`super::KernelRequest`] for binary TCB gates.
@@ -16,8 +18,8 @@ pub struct NumericKernelRequest<'a> {
     pub seq: u64,
     pub domain_id: u32,
     pub op_code: u16,
-    pub required_tier: ExposureTier,
-    pub session_max_tier: ExposureTier,
+    pub required_tier: AccessTier,
+    pub session_max_tier: AccessTier,
     pub req_flags: ApprovalFlags,
     pub session_flags: ApprovalFlags,
     pub target_uri: Option<&'a str>,
@@ -54,7 +56,7 @@ pub struct NumericKernelPermit {
     seq: u64,
     domain_id: u32,
     op_code: u16,
-    tier: ExposureTier,
+    tier: AccessTier,
     issued_epoch_secs: i64,
     expires_at_epoch_secs: i64,
     args_sha256: [u8; 32],
@@ -89,7 +91,7 @@ impl NumericKernelPermit {
 
     #[inline]
     #[must_use]
-    pub const fn tier(&self) -> ExposureTier {
+    pub const fn tier(&self) -> AccessTier {
         self.tier
     }
 

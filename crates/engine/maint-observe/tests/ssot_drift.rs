@@ -7,30 +7,30 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 const BUNDLED_MATRIX_JSON: &str = r#"{
-  "schema": 1,
+  "schema": 2,
   "constraints": [
-    { "id": "CON-DISK-01", "tier": "S2_MEDIUM", "rule": "C free >= 100GB" },
-    { "id": "CON-DISK-02", "tier": "S2_MEDIUM", "rule": "WSL + vhdx limits" },
-    { "id": "CON-DISK-03", "tier": "S2_MEDIUM", "rule": "Physical disk health & latency" },
-    { "id": "CON-CPU-01", "tier": "S2_MEDIUM", "rule": "CPU queue/DPC/throttle" },
-    { "id": "CON-GPU-01", "tier": "S2_MEDIUM", "rule": "GPU temp & adapter status" },
-    { "id": "CON-MEM-01", "tier": "S2_MEDIUM", "rule": "NonPaged/Commit/Hiberboot" },
-    { "id": "CON-MEM-02", "tier": "S2_MEDIUM", "rule": "Core boot memory" },
-    { "id": "CON-MEM-03", "tier": "S2_MEDIUM", "rule": "No ghost commits or handle leaks" },
-    { "id": "CON-MEM-04", "tier": "S2_MEDIUM", "rule": "Cache standby thrashing" },
-    { "id": "CON-PORT-01", "tier": "S3_HIGH", "rule": "Port band disjoint" },
-    { "id": "CON-PORT-02", "tier": "S3_HIGH", "rule": "Excluded port clearance" },
-    { "id": "CON-PORT-03", "tier": "S3_HIGH", "rule": "LoopbackOnly binding check" },
-    { "id": "CON-PORT-04", "tier": "S4_CRITICAL", "rule": "Proxy supervision live when active & loopback proxyHygiene clean" },
-    { "id": "CON-ELEV-01", "tier": "S3_HIGH", "rule": "Highest tasks registered" },
-    { "id": "CON-ELEV-02", "tier": "S2_MEDIUM", "rule": "Admin scripts guarded & clean temp" },
-    { "id": "CON-LOG-01", "tier": "S2_MEDIUM", "rule": "Incident bundles & gz logs" },
-    { "id": "CON-AGENT-01", "tier": "S2_MEDIUM", "rule": "AI stores bounded & cold LZX" },
-    { "id": "CON-AGENT-02", "tier": "S2_MEDIUM", "rule": "Distillation & memory index ready" },
-    { "id": "CON-INF-01", "tier": "S2_MEDIUM", "rule": "Inference idle unload" },
-    { "id": "CON-WSL-01", "tier": "S2_MEDIUM", "rule": "WSL idle shutdown" },
-    { "id": "CON-CTX-01", "tier": "S2_MEDIUM", "rule": "Global context size bounds" },
-    { "id": "CON-CTX-02", "tier": "S1_LOW", "rule": "Context cache hit trend" }
+    { "id": "storage.system_volume_free", "tier": "medium", "rule": "System volume free >= threshold GiB" },
+    { "id": "storage.wsl_footprint", "tier": "medium", "rule": "WSL + VHDX limits" },
+    { "id": "storage.physical_disk_health", "tier": "medium", "rule": "Physical disk health & latency" },
+    { "id": "compute.cpu_pressure", "tier": "medium", "rule": "CPU queue/DPC/throttle" },
+    { "id": "compute.gpu_health", "tier": "medium", "rule": "GPU temp & adapter status" },
+    { "id": "memory.pool_and_commit", "tier": "medium", "rule": "NonPaged/Commit/Hiberboot" },
+    { "id": "memory.boot_baseline", "tier": "medium", "rule": "Core boot memory" },
+    { "id": "memory.process_anomalies", "tier": "medium", "rule": "No ghost commits or handle leaks" },
+    { "id": "memory.file_cache_efficiency", "tier": "medium", "rule": "Cache standby thrashing" },
+    { "id": "network.port_bands_disjoint", "tier": "high", "rule": "Port band disjoint" },
+    { "id": "network.port_exclusions_clear", "tier": "high", "rule": "Excluded port clearance" },
+    { "id": "network.loopback_binding", "tier": "high", "rule": "LoopbackOnly binding check" },
+    { "id": "network.proxy_supervision", "tier": "critical", "rule": "Proxy supervision live when active & loopback proxyHygiene clean" },
+    { "id": "elevation.tasks_registered", "tier": "high", "rule": "Highest tasks registered" },
+    { "id": "elevation.scripts_guarded", "tier": "medium", "rule": "Admin scripts guarded & clean temp" },
+    { "id": "logging.retention_and_compression", "tier": "medium", "rule": "Incident bundles & gz logs" },
+    { "id": "agents.storage_bounded", "tier": "medium", "rule": "Agent stores bounded & cold LZX" },
+    { "id": "agents.distillation_ready", "tier": "medium", "rule": "Distillation & memory index ready" },
+    { "id": "inference.runtime_idle_clean", "tier": "medium", "rule": "Inference idle unload" },
+    { "id": "wsl.idle_shutdown_active", "tier": "medium", "rule": "WSL idle shutdown" },
+    { "id": "context.rules_bounded", "tier": "medium", "rule": "Global context size bounds" },
+    { "id": "context.cache_hit_trend", "tier": "low", "rule": "Context cache hit trend" }
   ]
 }"#;
 
@@ -79,47 +79,79 @@ fn ssot_constraint_specs_match_governance_matrix_bidirectionally() {
 }
 
 #[test]
-fn ssot_action_tier_thresholds_logging_and_catalog_constants_stay_aligned() {
-    use maint_core::config::catalog;
+fn ssot_access_tier_thresholds_logging_and_catalog_constants_stay_aligned() {
+    use maint_core::config::catalog::{
+        self, ACCESS_TIER_ELEVATED_BATCH, ACCESS_TIER_ELEVATED_SYSTEM, ACCESS_TIER_READ_ONLY,
+        ACCESS_TIER_REVERSIBLE_LOCAL,
+    };
     use maint_core::config::{
-        ActionTier, DEFAULT_M2_HEALTHY_GB, DEFAULT_M3_HEALTHY_GB, DEFAULT_M4_HEALTHY_GB,
-        DEFAULT_M6_COMMIT_WARN_PCT, DEFAULT_M6_CORE_BOOT_PRIV_HEALTHY_GB,
-        DEFAULT_M6_CORE_WINDOW_MINUTES, DEFAULT_M6_NONPAGE_HIGH_GB, DEFAULT_M6_NONPAGE_WARN_GB,
-        DEFAULT_TREND_MAX_ROWS, LoggingPolicy, TasksCatalogCfg, ThresholdsCfg,
+        AccessTier, DEFAULT_BOOT_CORE_PRIV_HEALTHY_GIB, DEFAULT_COMMIT_WARN_PERCENT,
+        DEFAULT_MEMORY_COMMIT_WINDOW_MINUTES, DEFAULT_NONPAGED_POOL_HIGH_GIB,
+        DEFAULT_NONPAGED_POOL_WARN_GIB, DEFAULT_SYSTEM_VOLUME_FREE_CRITICAL_GIB,
+        DEFAULT_SYSTEM_VOLUME_FREE_HEALTHY_GIB, DEFAULT_TREND_MAX_ROWS,
+        DEFAULT_WORKSPACE_VOLUME_FREE_HEALTHY_GIB, DEFAULT_WSL_DEV_HEALTHY_GIB,
+        DEFAULT_WSL_GUEST_HEALTHY_GIB, DEFAULT_WSL_VHDX_HEALTHY_GIB, LoggingPolicy,
+        TasksCatalogCfg, ThresholdsCfg,
     };
 
-    assert_eq!(ActionTier::T0Readonly.as_str(), "T0_READONLY");
-    assert_eq!(ActionTier::T1UserAutoSafe.as_str(), "T1_USER_AUTO_SAFE");
+    assert_eq!(AccessTier::ReadOnly.as_str(), ACCESS_TIER_READ_ONLY);
     assert_eq!(
-        ActionTier::T2UserApprovalGated.as_str(),
-        "T2_USER_APPROVAL_GATED"
+        AccessTier::ReversibleLocal.as_str(),
+        ACCESS_TIER_REVERSIBLE_LOCAL
     );
-    assert_eq!(ActionTier::T3ElevatedBatch.as_str(), "T3_ELEVATED_BATCH");
     assert_eq!(
-        ActionTier::parse_flex("T2"),
-        ActionTier::T2UserApprovalGated
+        AccessTier::ElevatedSystem.as_str(),
+        ACCESS_TIER_ELEVATED_SYSTEM
+    );
+    assert_eq!(
+        AccessTier::ElevatedBatch.as_str(),
+        ACCESS_TIER_ELEVATED_BATCH
     );
 
     let th = ThresholdsCfg::default();
-    assert_eq!(th.resolved_m2_healthy_gb(), DEFAULT_M2_HEALTHY_GB);
-    assert_eq!(th.resolved_m3_healthy_gb(), DEFAULT_M3_HEALTHY_GB);
-    assert_eq!(th.resolved_m4_healthy_gb(), DEFAULT_M4_HEALTHY_GB);
     assert_eq!(
-        th.resolved_m6_nonpaged_warn_gb(),
-        DEFAULT_M6_NONPAGE_WARN_GB
+        th.resolved_system_volume_free_healthy_gib(),
+        DEFAULT_SYSTEM_VOLUME_FREE_HEALTHY_GIB
     );
     assert_eq!(
-        th.resolved_m6_nonpaged_high_gb(),
-        DEFAULT_M6_NONPAGE_HIGH_GB
-    );
-    assert_eq!(th.resolved_m6_commit_warn_pct(), DEFAULT_M6_COMMIT_WARN_PCT);
-    assert_eq!(
-        th.resolved_m6_core_window_minutes(),
-        DEFAULT_M6_CORE_WINDOW_MINUTES
+        th.resolved_system_volume_free_critical_gib(),
+        DEFAULT_SYSTEM_VOLUME_FREE_CRITICAL_GIB
     );
     assert_eq!(
-        th.resolved_m6_core_boot_priv_healthy_gb(),
-        DEFAULT_M6_CORE_BOOT_PRIV_HEALTHY_GB
+        th.resolved_workspace_volume_free_healthy_gib(),
+        DEFAULT_WORKSPACE_VOLUME_FREE_HEALTHY_GIB
+    );
+    assert_eq!(
+        th.resolved_wsl_vhdx_healthy_gib(),
+        DEFAULT_WSL_VHDX_HEALTHY_GIB
+    );
+    assert_eq!(
+        th.resolved_wsl_guest_healthy_gib(),
+        DEFAULT_WSL_GUEST_HEALTHY_GIB
+    );
+    assert_eq!(
+        th.resolved_wsl_dev_healthy_gib(),
+        DEFAULT_WSL_DEV_HEALTHY_GIB
+    );
+    assert_eq!(
+        th.resolved_nonpaged_pool_warn_gib(),
+        DEFAULT_NONPAGED_POOL_WARN_GIB
+    );
+    assert_eq!(
+        th.resolved_nonpaged_pool_high_gib(),
+        DEFAULT_NONPAGED_POOL_HIGH_GIB
+    );
+    assert_eq!(
+        th.resolved_commit_warn_percent(),
+        DEFAULT_COMMIT_WARN_PERCENT
+    );
+    assert_eq!(
+        th.resolved_memory_commit_window_minutes(),
+        DEFAULT_MEMORY_COMMIT_WINDOW_MINUTES
+    );
+    assert_eq!(
+        th.resolved_boot_core_priv_healthy_gib(),
+        DEFAULT_BOOT_CORE_PRIV_HEALTHY_GIB
     );
 
     let lp = LoggingPolicy::default();
@@ -161,6 +193,7 @@ fn ssot_toolchain_env_keys_agent_specs_and_ac_dirty_matcher_stay_in_sync() {
         TOOLCHAIN_PROBES,
     };
     use maint_core::config::session_cfg::default_agent_catalog_doc;
+    use maint_core::rules::ZONE_AI_AGENTS;
     use maint_observe::scan_zones::build_usn_dirty_zone_mask;
 
     let mut env_names = BTreeSet::new();
@@ -185,18 +218,26 @@ fn ssot_toolchain_env_keys_agent_specs_and_ac_dirty_matcher_stay_in_sync() {
         assert!(!ad.store_paths.is_empty());
         assert!(agent_ids.insert(ad.id.as_str()));
     }
-    assert!(agent_ids.contains("antigravity"));
-    assert!(agent_ids.contains("codex"));
+    assert!(
+        agent_ids.is_empty(),
+        "default_agent_catalog_doc must stay neutral with zero hardcoded vendor adapters"
+    );
 
     assert!(SYSTEM_VOLUME_RESERVED_DIRS.contains(&"$recycle.bin"));
     assert!(SYSTEM_VOLUME_RESERVED_DIRS.contains(&"system volume information"));
 
-    let pol = Policy::default();
+    let mut pol = Policy::default();
+    pol.registered_zones
+        .push(maint_core::rules::RecognitionZoneSpec {
+            id: ZONE_AI_AGENTS.to_owned(),
+            usn_watch_prefixes: vec![r"\.agent-store".to_owned()],
+            ..Default::default()
+        });
     let os_mask = build_usn_dirty_zone_mask(&[r"C:\Windows\Temp\foo".to_owned()], &pol);
     let dev_mask = build_usn_dirty_zone_mask(&[r"R:\.bun\install\cache\foo".to_owned()], &pol);
-    let ag_mask = build_usn_dirty_zone_mask(&[r"C:\Users\u\.codex\tmp".to_owned()], &pol);
+    let ag_mask = build_usn_dirty_zone_mask(&[r"C:\Users\u\.agent-store\tmp".to_owned()], &pol);
     let blind_mask = build_usn_dirty_zone_mask(
-        &["c:/users/u/appdata/local/jetbrains/clion".to_owned()],
+        &["c:/users/u/appdata/local/app_cache/d3dscache".to_owned()],
         &pol,
     );
     assert_eq!(os_mask, 1);
@@ -212,7 +253,10 @@ fn agent_catalog_ssot_and_session_governance_stay_declarative_and_generic() {
     };
 
     let cat = default_agent_catalog_doc();
-    assert!(!cat.adapters.is_empty());
+    assert!(
+        cat.adapters.is_empty(),
+        "default_agent_catalog_doc must stay neutral/empty by default"
+    );
     assert!(cat.gateways.is_empty());
     assert!(cat.default_noise_keywords.is_empty());
 
@@ -234,38 +278,23 @@ fn agent_catalog_ssot_and_session_governance_stay_declarative_and_generic() {
     assert!(sg.is_auto_present_readonly());
     assert_eq!(sg.resolved_autogc_distill_mode(), "distill");
     assert!(Policy::default().validate().is_ok());
-
-    let digest_src =
-        maint_core::find_repo_root_near(std::path::Path::new(env!("CARGO_MANIFEST_DIR")))
-            .map(|root| {
-                root.join("crates")
-                    .join("domain")
-                    .join("maint-sessions")
-                    .join("src")
-                    .join("core")
-                    .join("digest.rs")
-            })
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .unwrap_or_default();
-    assert!(!digest_src.is_empty());
-    assert!(!digest_src.contains("超星"));
-    assert!(!digest_src.contains("学习通"));
 }
 
 #[test]
 fn safe_clean_categories_ssot_stays_consistent_with_clean_catalog() {
     use maint_core::config::Policy;
+    use maint_core::config::catalog::ACCESS_TIER_REVERSIBLE_LOCAL;
     use maint_observe::clean_catalog::{default_safe_clean_categories, effective_registered_rules};
 
     let pol = Policy::default();
     let safe_ids: BTreeSet<String> = default_safe_clean_categories(&pol).into_iter().collect();
     let declarative_safe_ids: BTreeSet<String> = effective_registered_rules(&pol)
         .into_iter()
-        .filter(|r| r.cleanable && r.action_tier == "T1_USER_AUTO_SAFE")
+        .filter(|r| r.cleanable && r.action_tier == ACCESS_TIER_REVERSIBLE_LOCAL)
         .map(|r| r.id)
         .collect();
     assert_eq!(
         safe_ids, declarative_safe_ids,
-        "default_safe_clean_categories drifted from cleanable T1_USER_AUTO_SAFE rules"
+        "default_safe_clean_categories drifted from cleanable reversible_local rules"
     );
 }

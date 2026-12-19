@@ -192,29 +192,28 @@ struct DomainPattern {
 
 impl DomainPattern {
     fn parse(raw: &str) -> Option<Self> {
-        let mut t = raw.trim().to_ascii_lowercase();
-        if t.is_empty() {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
             return None;
         }
-        let wildcard_sub = if let Some(s) = t.strip_prefix("*.") {
-            t = s.to_owned();
-            true
-        } else if let Some(s) = t.strip_prefix('.') {
-            t = s.to_owned();
-            true
+        let (wildcard_sub, body) = if let Some(s) = trimmed.strip_prefix("*.") {
+            (true, s)
+        } else if let Some(s) = trimmed.strip_prefix('.') {
+            (true, s)
         } else {
-            false
+            (false, trimmed)
         };
-        if t.is_empty()
-            || t.starts_with('.')
-            || t.ends_with('.')
-            || t.contains("..")
-            || t.chars()
-                .any(|c| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_')))
+        if body.is_empty()
+            || body.starts_with('.')
+            || body.ends_with('.')
+            || body.contains("..")
+            || body
+                .bytes()
+                .any(|b| !(b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_')))
         {
             return None;
         }
-        let mut rev_labels: Vec<String> = t.split('.').map(ToOwned::to_owned).collect();
+        let mut rev_labels: Vec<String> = body.split('.').map(str::to_ascii_lowercase).collect();
         rev_labels.reverse();
         Some(Self {
             rev_labels,

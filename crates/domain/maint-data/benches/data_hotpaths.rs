@@ -34,7 +34,7 @@ fn main() {
         }
     }
     runner.run_batched_with_metrics(
-        "mfr1_zero_copy_scan_4k_frames",
+        "binary_frame_v1_zero_copy_scan_4k_frames",
         5,
         30,
         2,

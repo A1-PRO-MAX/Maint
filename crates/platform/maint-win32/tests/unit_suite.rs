@@ -1679,37 +1679,46 @@ mod network_win_proxy_discovery {
     use maint_win32::network_win::proxy_discovery::*;
 
     #[test]
-    fn tun_and_proxy_process_matchers_avoid_clash_lockin() {
+    fn tun_and_proxy_process_matchers_are_config_driven() {
         assert!(classify_tun_adapter_name("Wintun Userspace Tunnel", 53));
-        assert!(classify_tun_adapter_name("sing-box tun0", 1));
+        assert!(!classify_tun_adapter_name("custom tun0", 1));
+        assert!(classify_tun_adapter_name_with(
+            "custom tun0",
+            1,
+            &["tun".to_owned()],
+            &[]
+        ));
         assert!(!classify_tun_adapter_name("vEthernet (WSL)", 53));
         assert!(!classify_tun_adapter_name(
             "Realtek Gaming 2.5GbE Family Controller",
             6
         ));
 
-        assert_eq!(
-            is_known_proxy_process_lower("v2rayn.exe", &[]),
-            Some("v2rayn")
-        );
-        assert_eq!(
-            is_known_proxy_process_lower("sing-box.exe", &[]),
-            Some("sing-box")
-        );
-        assert_eq!(
-            is_known_proxy_process_lower("nekobox.exe", &[]),
-            Some("nekoray")
-        );
+        // Emptied default catalog matches nothing without explicit configuration or overrides.
+        assert_eq!(is_known_proxy_process_lower("local-proxy.exe", &[]), None);
+        assert_eq!(is_known_proxy_process_lower("explorer.exe", &[]), None);
         assert_eq!(
             is_known_proxy_process_lower("custom-tun-proxy.exe", &["custom-tun".to_owned()]),
             Some("configured")
         );
-        assert_eq!(is_known_proxy_process_lower("explorer.exe", &[]), None);
+
+        let overrides = maint_core::ProxyStackCatalogOverrideCfg {
+            stacks: vec![maint_core::ProxyStackOverrideSpec {
+                id: "custom-stack".to_owned(),
+                process_names: vec!["local-proxy.exe".to_owned()],
+                ..Default::default()
+            }],
+            disable_ids: Vec::new(),
+        };
+        assert_eq!(
+            is_known_proxy_process_lower_with_overrides("local-proxy.exe", &[], Some(&overrides)),
+            Some("custom-stack".to_owned())
+        );
 
         let procs = ProcessTableSoA {
             pids: vec![101, 202],
-            names: vec!["v2rayN.exe".into(), "unrelated.exe".into()],
-            names_lower: vec!["v2rayn.exe".into(), "unrelated.exe".into()],
+            names: vec!["local-proxy.exe".into(), "unrelated.exe".into()],
+            names_lower: vec!["local-proxy.exe".into(), "unrelated.exe".into()],
             ..Default::default()
         };
         use maint_win32::network_win::probe_tables::TcpRow;
@@ -1760,7 +1769,12 @@ mod network_win_proxy_discovery {
                 pid: 101,
             },
         ];
-        let cands = collect_candidate_ports_from_processes(&procs, &rows, &[], None);
+        let cands = collect_candidate_ports_from_processes(
+            &procs,
+            &rows,
+            &["local-proxy.exe".to_owned()],
+            None,
+        );
         assert_eq!(cands.len(), 2);
         assert_eq!(cands[0].0, 10808);
         assert_eq!(cands[0].1, "127.0.0.1");
@@ -3176,5 +3190,110 @@ mod wof {
         let _ = summary.files_scanned;
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+mod win32_pal_v5_profile {
+    use maint_core::AccessTier;
+    use maint_win32::{Win32IntegrityLevel, init_win32_pal_ports};
+
+    #[test]
+    fn win32_profile_port_binds_windows_ipc_and_integrity_levels() {
+        init_win32_pal_ports();
+        let profile = maint_core::platform_ports().profile;
+        assert!(profile.ipc_mutex_prefix().starts_with(r"Local\Maint"));
+        assert!(
+            profile
+                .ipc_companion_sync_prefix()
+                .starts_with(r"Local\Maint")
+        );
+        assert!(
+            profile
+                .ipc_user_power_wake_prefix()
+                .starts_with(r"Local\Maint")
+        );
+        assert!(
+            profile
+                .ipc_user_net_change_prefix()
+                .starts_with(r"Local\Maint")
+        );
+        assert!(
+            profile
+                .ipc_sys_power_wake_prefix()
+                .starts_with(r"Local\Maint")
+        );
+        assert!(
+            profile
+                .default_supervisor_mutex()
+                .starts_with(r"Global\Maint")
+        );
+        assert!(
+            profile
+                .default_user_daemon_mutex()
+                .starts_with(r"Local\Maint")
+        );
+        assert!(profile.default_tz_mutex().starts_with(r"Local\Maint"));
+        assert!(
+            profile
+                .default_user_wake_event()
+                .starts_with(r"Local\Maint")
+        );
+        assert!(
+            profile
+                .default_user_stop_event()
+                .starts_with(r"Local\Maint")
+        );
+        assert!(
+            profile
+                .default_user_reload_event()
+                .starts_with(r"Local\Maint")
+        );
+        assert!(
+            profile
+                .default_sys_wake_event()
+                .starts_with(r"Global\Maint")
+        );
+        assert!(
+            profile
+                .default_sys_stop_event()
+                .starts_with(r"Global\Maint")
+        );
+        assert!(
+            profile
+                .default_sys_reload_event()
+                .starts_with(r"Global\Maint")
+        );
+        assert!(
+            profile
+                .default_sys_mem_rescue_event()
+                .starts_with(r"Global\Maint")
+        );
+        assert!(
+            profile
+                .default_sys_tz_sync_event()
+                .starts_with(r"Global\Maint")
+        );
+        assert!(!profile.elevated_gpu_cache_paths().is_empty());
+
+        assert_eq!(
+            Win32IntegrityLevel::from_access_tier(AccessTier::ReadOnly),
+            Win32IntegrityLevel::Medium
+        );
+        assert_eq!(
+            Win32IntegrityLevel::from_access_tier(AccessTier::ReversibleLocal),
+            Win32IntegrityLevel::Medium
+        );
+        assert_eq!(
+            Win32IntegrityLevel::from_access_tier(AccessTier::ElevatedSystem),
+            Win32IntegrityLevel::High
+        );
+        assert_eq!(
+            Win32IntegrityLevel::from_access_tier(AccessTier::ElevatedBatch),
+            Win32IntegrityLevel::High
+        );
+        assert_eq!(Win32IntegrityLevel::for_daemon(true).as_str(), "High");
+        assert_eq!(Win32IntegrityLevel::for_daemon(false).as_str(), "Medium");
+        assert_eq!(Win32IntegrityLevel::Medium.sddl_ml_sid(), "ME");
+        assert_eq!(Win32IntegrityLevel::High.mandatory_rid(), 0x3000);
     }
 }

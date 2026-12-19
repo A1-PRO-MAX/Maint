@@ -32,12 +32,8 @@ pub fn scan_dormant_tools(
         ".cargo",
         ".rustup",
         ".nuget",
-        ".gemini",
-        ".codex",
-        ".claude",
         ".config",
         ".local",
-        ".vscode",
         ".ssh",
         ".gnupg",
         ".cache",
@@ -58,11 +54,8 @@ pub fn scan_dormant_tools(
         "crashdumps",
         "maint",
         "wsl",
-        "nvidia",
-        "nvidia corporation",
         "squirreltemp",
         "peerdistrep",
-        "code",
     ]
     .into_iter()
     .map(str::to_owned)

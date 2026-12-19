@@ -65,13 +65,15 @@ pub fn append_manual_history_line(doc: &str, entry: &str) -> Result<String> {
     Ok(out)
 }
 
-/// Replace the `> **最近快照...` baseline snapshot line inside the manual without touching other content.
+/// Replace the `> **Latest Snapshot...` baseline snapshot line inside the manual without touching other content.
 pub fn update_manual_snapshot_line(doc: &str, snapshot_line: &str) -> Result<String> {
     let trimmed = snapshot_line.trim();
-    if !trimmed.starts_with("> **最近快照") || trimmed.contains('\n') || trimmed.contains('\r')
+    if !trimmed.starts_with("> **Latest Snapshot")
+        || trimmed.contains('\n')
+        || trimmed.contains('\r')
     {
         return Err(MaintError::InvalidConfig(
-            "snapshot_line must be a single line starting with `> **最近快照`".to_owned(),
+            "snapshot_line must be a single line starting with `> **Latest Snapshot`".to_owned(),
         ));
     }
     let nl = if doc.contains("\r\n") { "\r\n" } else { "\n" };
@@ -79,7 +81,7 @@ pub fn update_manual_snapshot_line(doc: &str, snapshot_line: &str) -> Result<Str
     let mut hit = false;
     let mut out = Vec::with_capacity(lines.len());
     for ln in lines {
-        if !hit && ln.starts_with("> **最近快照") {
+        if !hit && ln.starts_with("> **Latest Snapshot") {
             out.push(trimmed);
             hit = true;
         } else {
@@ -88,7 +90,7 @@ pub fn update_manual_snapshot_line(doc: &str, snapshot_line: &str) -> Result<Str
     }
     if !hit {
         return Err(MaintError::InvalidConfig(
-            "manual snapshot anchor line (`> **最近快照`) not found".to_owned(),
+            "manual snapshot anchor line (`> **Latest Snapshot`) not found".to_owned(),
         ));
     }
     let mut joined = out.join(nl);

@@ -1,4 +1,4 @@
-//! Read-only `maint://` MCP resource reader for Open Telemetry Bus Streamable HTTP `/mcp`.
+//! Compact read-only `maint://` MCP resource reader for Open Telemetry Bus Streamable HTTP `/mcp`.
 
 use std::sync::Arc;
 
@@ -10,17 +10,24 @@ use maint_observe::facade::{
 };
 use maint_observe::telemetry_digest::wire_standards::{
     TELEMETRY_JSON_SCHEMA_2020_12_STR, build_otlp_logs_json, build_otlp_metrics_json,
-    build_telemetry_asyncapi_3_0, render_openmetrics_1_0,
+    build_telemetry_asyncapi_3_1, render_openmetrics_1_0_with_push_stats,
 };
 use maint_observe::telemetry_digest::{
-    DigestWindowQuery, MaintTelemetryDigestV1, build_open_bus_discovery_payload,
+    DigestWindowQuery, MaintTelemetryDigestV1, build_open_bus_discovery_json,
+    read_push_stream_since,
 };
+use maint_protocol::strings::ERROR_CODE_MCP_NOT_FOUND;
 use maint_protocol::{build_mcp_protocol_catalog_payload, parse_maint_resource_uri};
 
 use crate::PushRuntimeState;
-use crate::http_router::get_or_build_cached_digest;
+use crate::outbound_push::push_telemetry_snapshot;
+use crate::routes_telemetry::get_or_build_cached_digest;
 
 const MAX_BOUNDED_MCP_RESOURCE_BYTES: usize = maint_core::config::catalog::MAX_MCP_RESOURCE_BYTES;
+
+fn to_compact_json<T: serde::Serialize>(val: &T) -> Result<String, (i64, String)> {
+    serde_json::to_string(val).map_err(|e| (-32603, format!("json serialization failed: {e}")))
+}
 
 fn read_digest_cached_or_err(
     shared: &PushRuntimeState,
@@ -45,24 +52,26 @@ pub(super) fn read_resource(
     match parsed.base {
         "maint://protocol/catalog" => Ok((
             "application/json",
-            maint_core::to_pretty_json(&build_mcp_protocol_catalog_payload("open_bus_t0", false))
-                .unwrap_or_default(),
+            to_compact_json(&build_mcp_protocol_catalog_payload("open_bus_t0", false))?,
         )),
         "maint://telemetry/discovery" | "maint://telemetry/endpoints" => {
             if !cfg.enabled {
-                return Err((-32004, "telemetry_digest_disabled".to_owned()));
+                return Err((
+                    ERROR_CODE_MCP_NOT_FOUND,
+                    "telemetry_digest_disabled".to_owned(),
+                ));
             }
             Ok((
                 "application/json",
-                maint_core::to_pretty_json(&build_open_bus_discovery_payload(
-                    main_dir, out_dir, cfg, live_ep, live_pipe,
-                ))
-                .unwrap_or_default(),
+                build_open_bus_discovery_json(main_dir, out_dir, cfg, live_ep, live_pipe),
             ))
         }
         "maint://telemetry/snapshot" => {
             if !cfg.enabled {
-                return Err((-32004, "telemetry_digest_disabled".to_owned()));
+                return Err((
+                    ERROR_CODE_MCP_NOT_FOUND,
+                    "telemetry_digest_disabled".to_owned(),
+                ));
             }
             let q = DigestWindowQuery {
                 preset: parsed.query.get("window").cloned(),
@@ -74,14 +83,14 @@ pub(super) fn read_resource(
                 ..Default::default()
             };
             let d = read_digest_cached_or_err(shared, &q, uri)?;
-            Ok((
-                "application/json",
-                maint_core::to_pretty_json(d.as_ref()).unwrap_or_default(),
-            ))
+            Ok(("application/json", to_compact_json(d.as_ref())?))
         }
         "maint://telemetry/series" => {
             if !cfg.enabled {
-                return Err((-32004, "telemetry_digest_disabled".to_owned()));
+                return Err((
+                    ERROR_CODE_MCP_NOT_FOUND,
+                    "telemetry_digest_disabled".to_owned(),
+                ));
             }
             let q = DigestWindowQuery {
                 preset: parsed.query.get("window").cloned(),
@@ -101,38 +110,75 @@ pub(super) fn read_resource(
             }
             Ok((
                 "application/json",
-                maint_core::to_pretty_json(&TelemetrySeriesResource {
+                to_compact_json(&TelemetrySeriesResource {
                     ok: true,
                     schema_version: &d.schema_version,
                     window: &d.window,
                     series: &series,
-                })
-                .unwrap_or_default(),
+                })?,
             ))
         }
         "maint://telemetry/openmetrics" => {
             if !cfg.enabled {
-                return Err((-32004, "telemetry_digest_disabled".to_owned()));
+                return Err((
+                    ERROR_CODE_MCP_NOT_FOUND,
+                    "telemetry_digest_disabled".to_owned(),
+                ));
             }
             let d = read_digest_cached_or_err(shared, &DigestWindowQuery::default(), uri)?;
+            let push_stats = push_telemetry_snapshot();
             Ok((
                 "application/openmetrics-text; version=1.0.0; charset=utf-8",
-                render_openmetrics_1_0(&d),
+                render_openmetrics_1_0_with_push_stats(&d, &push_stats),
             ))
         }
         "maint://telemetry/otlp-metrics" => {
             if !cfg.enabled {
-                return Err((-32004, "telemetry_digest_disabled".to_owned()));
+                return Err((
+                    ERROR_CODE_MCP_NOT_FOUND,
+                    "telemetry_digest_disabled".to_owned(),
+                ));
             }
             let d = read_digest_cached_or_err(shared, &DigestWindowQuery::default(), uri)?;
             Ok((
                 "application/json",
-                maint_core::to_pretty_json(&build_otlp_metrics_json(&d)).unwrap_or_default(),
+                to_compact_json(&build_otlp_metrics_json(&d))?,
             ))
+        }
+        "maint://telemetry/push-stream" => {
+            if !cfg.enabled {
+                return Err((
+                    ERROR_CODE_MCP_NOT_FOUND,
+                    "telemetry_digest_disabled".to_owned(),
+                ));
+            }
+            let after_seq = parsed
+                .query
+                .get("afterSeq")
+                .and_then(|s| s.trim().parse::<u64>().ok())
+                .unwrap_or(0);
+            let limit = parsed
+                .query
+                .get("limit")
+                .and_then(|s| s.trim().parse::<usize>().ok())
+                .unwrap_or(64)
+                .clamp(1, 500);
+            let events = read_push_stream_since(out_dir, after_seq, limit);
+            let mut ndjson = String::new();
+            for ev in events {
+                if let Ok(line) = serde_json::to_string(&ev) {
+                    ndjson.push_str(&line);
+                    ndjson.push('\n');
+                }
+            }
+            Ok(("application/x-ndjson", ndjson))
         }
         "maint://telemetry/schema" => {
             if !cfg.enabled || !cfg.schema_discovery_enabled {
-                return Err((-32004, "schema_discovery_disabled".to_owned()));
+                return Err((
+                    ERROR_CODE_MCP_NOT_FOUND,
+                    "schema_discovery_disabled".to_owned(),
+                ));
             }
             Ok((
                 "application/schema+json",
@@ -141,43 +187,42 @@ pub(super) fn read_resource(
         }
         "maint://telemetry/asyncapi" => {
             if !cfg.enabled || !cfg.schema_discovery_enabled {
-                return Err((-32004, "schema_discovery_disabled".to_owned()));
+                return Err((
+                    ERROR_CODE_MCP_NOT_FOUND,
+                    "schema_discovery_disabled".to_owned(),
+                ));
             }
-            Ok(("application/yaml", build_telemetry_asyncapi_3_0()))
+            Ok(("application/yaml", build_telemetry_asyncapi_3_1()))
         }
         "maint://runtime/daemons" => Ok((
             "application/json",
-            maint_core::to_pretty_json(
+            to_compact_json(
                 &maint_core::platform_ports()
                     .daemon_control
                     .build_daemon_status_payload(main_dir, out_dir),
-            )
-            .unwrap_or_default(),
+            )?,
         )),
         "maint://config/capabilities" => Ok((
             "application/json",
-            maint_core::to_pretty_json(&build_capabilities_payload(&CapabilitiesInput {
+            to_compact_json(&build_capabilities_payload(&CapabilitiesInput {
                 main_dir,
                 out_dir,
                 home_source: "open_bus",
                 initialized: true,
                 include_open_bus: false,
                 include_mcp_snippet: false,
-            }))
-            .unwrap_or_default(),
+            }))?,
         )),
         "maint://config/domains" => Ok((
             "application/json",
-            maint_core::to_pretty_json(&build_config_domains_payload(main_dir, out_dir))
-                .unwrap_or_default(),
+            to_compact_json(&build_config_domains_payload(main_dir, out_dir))?,
         )),
         "maint://logs/health" => Ok((
             "application/json",
-            maint_core::to_pretty_json(&maint_observe::logs::build_log_health_snapshot(
+            to_compact_json(&maint_observe::logs::build_log_health_snapshot(
                 Some(out_dir),
                 main_dir,
-            ))
-            .unwrap_or_default(),
+            ))?,
         )),
         "maint://reports/logs" => {
             let hours = parsed
@@ -201,27 +246,33 @@ pub(super) fn read_resource(
             let ledger = CachedJsonSessionProvider;
             let (payload, _) = query_telemetry_report(main_dir, out_dir, &req, None, &ledger)
                 .map_err(|e| (-32000, redact_text_cow(&e.to_string()).into_owned()))?;
-            Ok((
-                "application/json",
-                maint_core::to_pretty_json(&payload).unwrap_or_default(),
-            ))
+            Ok(("application/json", to_compact_json(&payload)?))
         }
         "maint://reports/audit-latest" => {
             let p = OutPaths::new(out_dir).audit_latest_json();
-            let raw = read_bounded_json_text(&p, MAX_BOUNDED_MCP_RESOURCE_BYTES)
-                .map_err(|e| (-32002, redact_text_cow(&e.to_string()).into_owned()))?;
+            let raw = read_bounded_json_text(&p, MAX_BOUNDED_MCP_RESOURCE_BYTES).map_err(|e| {
+                (
+                    ERROR_CODE_MCP_NOT_FOUND,
+                    redact_text_cow(&e.to_string()).into_owned(),
+                )
+            })?;
             Ok(("application/json", raw))
         }
         "maint://telemetry/otlp-logs" => {
             if !cfg.enabled {
-                return Err((-32002, "telemetry_digest_disabled".to_owned()));
+                return Err((
+                    ERROR_CODE_MCP_NOT_FOUND,
+                    "telemetry_digest_disabled".to_owned(),
+                ));
             }
             Ok((
                 "application/json",
-                maint_core::to_pretty_json(&build_otlp_logs_json(out_dir, main_dir, 24, 100))
-                    .unwrap_or_default(),
+                to_compact_json(&build_otlp_logs_json(out_dir, main_dir, 24, 100))?,
             ))
         }
-        _ => Err((-32002, format!("resource not found: {uri}"))),
+        _ => Err((
+            ERROR_CODE_MCP_NOT_FOUND,
+            format!("resource not found: {uri}"),
+        )),
     }
 }

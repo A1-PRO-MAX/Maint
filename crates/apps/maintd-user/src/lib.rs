@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 #[doc(hidden)]
 pub mod cli;
 #[doc(hidden)]
@@ -13,14 +15,15 @@ pub mod tz_proxy_tick;
 
 use cli::{Args, run_windowless_maint_exec};
 use governor_tick::{tick_background_workers, tick_probes_and_telemetry};
-use maint_core::config::catalog::{
-    DEFAULT_USER_BOOT_GOV_DELAY_SEC, EVENT_USER_RELOAD_FALLBACK, EVENT_USER_STOP_FALLBACK,
-    EVENT_USER_WAKE_FALLBACK, IPC_EVENT_USER_NET_CHANGE_PREFIX, IPC_EVENT_USER_POWER_WAKE_PREFIX,
-};
+use maint_core::config::catalog::DEFAULT_USER_BOOT_GOV_DELAY_SEC;
 use maint_core::discovery::resolve_maint_home;
 use maint_core::now_iso_utc;
 use maint_core::{TimeDelta, UtcTimestamp};
 use maint_remediate::governor::{GovernorOpts, run_runtime_governor};
+use maint_win32::constants::{
+    EVENT_USER_RELOAD_FALLBACK, EVENT_USER_STOP_FALLBACK, EVENT_USER_WAKE_FALLBACK,
+    IPC_EVENT_USER_NET_CHANGE_PREFIX, IPC_EVENT_USER_POWER_WAKE_PREFIX,
+};
 use maint_win32::daemon_rt::create_named_event_or_exit;
 use maint_win32::network_win::{
     IpInterfaceWatcher, append_user_log_for_home, invalidate_winhttp_sessions,
@@ -88,13 +91,13 @@ pub fn run_daemon() {
     install_lifecycle_message_pump(Arc::clone(&stop_ev), Some(Arc::clone(&power_resumed_wake)));
 
     if args.once {
-        if !args.skip_governor && maint_core::HomePaths::new(&main_dir).policy().is_file() {
+        if !args.skip_resource_guard && maint_core::HomePaths::new(&main_dir).policy().is_file() {
             let _ = run_runtime_governor(&GovernorOpts {
                 main_dir: &main_dir,
                 out_dir_override: None,
                 reason: "daemon_once",
                 dry_run: args.dry_run,
-                force_memcache_report: false,
+                force_memory_file_cache_report: false,
                 force_log_distill: false,
                 skip_wsl: false,
                 wsl_only: false,

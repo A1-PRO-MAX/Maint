@@ -878,22 +878,20 @@ pub fn anomaly_domain_with_rules(
     if overrides.is_empty() {
         return anomaly_domain(component, message).to_owned();
     }
-    let comp_low = component.to_ascii_lowercase();
-    let msg_low = message.to_ascii_lowercase();
     for rule in overrides {
         let pat_raw = rule.pattern.trim();
         let dom = rule.domain.trim();
         if pat_raw.is_empty() || dom.is_empty() {
             continue;
         }
-        let pat = pat_raw.to_ascii_lowercase();
         let scope = rule.scope.trim();
         let matched = if scope.eq_ignore_ascii_case("component") {
-            comp_low.contains(&pat)
+            crate::sync::contains_ignore_ascii_case(component, pat_raw)
         } else if scope.eq_ignore_ascii_case("message") {
-            msg_low.contains(&pat)
+            crate::sync::contains_ignore_ascii_case(message, pat_raw)
         } else {
-            comp_low.contains(&pat) || msg_low.contains(&pat)
+            crate::sync::contains_ignore_ascii_case(component, pat_raw)
+                || crate::sync::contains_ignore_ascii_case(message, pat_raw)
         };
         if matched {
             return dom.to_ascii_uppercase();

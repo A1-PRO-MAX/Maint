@@ -10,7 +10,7 @@ use maint_core::open_bus::{
 use serde_json::Value;
 use std::path::Path;
 
-/// Filter [`QuantitativeCurve`] items by domain identifier (`disk_gc`, `memory_cache`, `audit_health`, `ai_sessions`).
+/// Filter [`QuantitativeCurve`] items by domain identifier (`storage_reclaim`, `memory_file_cache`, `audit_health`, `ai_sessions`).
 #[must_use]
 pub fn filter_curves_by_domain(
     curves: &[QuantitativeCurve],

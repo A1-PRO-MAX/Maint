@@ -4,15 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
-const ALLOWED_TIERS: &[&str] = &[
-    "core",
-    "domain",
-    "platform",
-    "engine",
-    "apps",
-    "dev",
-    "experimental",
-];
+const ALLOWED_TIERS: &[&str] = &["core", "domain", "platform", "engine", "apps", "dev"];
 
 const VAGUE_FILENAMES: &[&str] = &[
     "common.rs",
@@ -86,8 +78,7 @@ pub(super) fn run_whole_repo_hygiene_gates(
     };
     check_workspace_hierarchy_and_layer_dag(repo_root, &mut sink);
     check_ring0_isolation(repo_root, &mut sink);
-    check_ring0_boundaries(repo_root, &mut sink);
-    check_ring0_formal_and_softfloat_gates(repo_root, &mut sink);
+    check_formal_kani_gates(repo_root, &mut sink);
     check_repo_structure_hygiene(repo_root, &mut sink);
     check_glob_self_checks(repo_root, &mut sink);
     super::module_size_gate::check_module_size_and_dead_code_gates(repo_root, &mut sink);
@@ -137,20 +128,12 @@ fn extract_quoted_tokens(line: &str, out: &mut Vec<String>) {
 fn is_layer_dep_allowed(from_tier: &str, from_pkg: &str, to_tier: &str, to_pkg: &str) -> bool {
     match from_tier {
         "core" => to_tier == "core",
-        "experimental" => to_tier == "core" || to_tier == "experimental",
         "domain" => {
             to_tier == "core"
                 || (to_tier == "domain"
                     && (to_pkg != "maint-protocol" || from_pkg == "maint-protocol"))
         }
-        "platform" => {
-            to_tier == "core"
-                || to_tier == "domain"
-                || to_tier == "platform"
-                || (to_tier == "experimental"
-                    && to_pkg == "maint-ring0-abi"
-                    && from_pkg.starts_with("maint-ring0-arch-"))
-        }
+        "platform" => to_tier == "core" || to_tier == "domain" || to_tier == "platform",
         "engine" => match to_tier {
             "core" | "engine" => true,
             "domain" => !(from_pkg == "maint-observe" && to_pkg == "maint-protocol"),
@@ -194,10 +177,10 @@ fn check_workspace_hierarchy_and_layer_dag(repo_root: &Path, sink: &mut HygieneS
                         1,
                         name.to_owned(),
                         format!(
-                            "Top-level directory `crates/{name}` is outside the 7-tier hierarchy ({}).",
+                            "Top-level directory `crates/{name}` is outside the 6-tier hierarchy ({}).",
                             ALLOWED_TIERS.join(", ")
                         ),
-                        "Move crate under `crates/{core,domain,platform,engine,apps,dev,experimental}/<crate>`.",
+                        "Move crate under `crates/{core,domain,platform,engine,apps,dev}/<crate>`.",
                     );
                 }
             }
@@ -224,7 +207,7 @@ fn check_workspace_hierarchy_and_layer_dag(repo_root: &Path, sink: &mut HygieneS
                 format!(
                     "Workspace member `{m}` does not conform to `crates/<tier>/<crate>`."
                 ),
-                "Register all workspace crates inside `crates/{core,domain,platform,engine,apps,dev,experimental}/<crate>`.",
+                "Register all workspace crates inside `crates/{core,domain,platform,engine,apps,dev}/<crate>`.",
             );
             continue;
         };
@@ -292,8 +275,6 @@ fn check_workspace_hierarchy_and_layer_dag(repo_root: &Path, sink: &mut HygieneS
             continue;
         };
         let mut cur_sec = "";
-        let mut has_publish_false = false;
-        let mut default_has_ring0 = false;
         for (idx, line) in txt.lines().enumerate() {
             let t = line.trim();
             if t.is_empty() || t.starts_with('#') {
@@ -302,18 +283,6 @@ fn check_workspace_hierarchy_and_layer_dag(repo_root: &Path, sink: &mut HygieneS
             if t.starts_with('[') {
                 cur_sec = t;
                 continue;
-            }
-            if cur_sec == "[package]" && t.starts_with("publish") && t.contains("false") {
-                has_publish_false = true;
-            } else if cur_sec == "[features]"
-                && t.starts_with("default")
-                && (t.contains("experimental-ring0")
-                    || t.contains("maint-ring0-abi")
-                    || t.contains("maint-ring0-tcb")
-                    || t.contains("maint-ring0-wire-proto")
-                    || t.contains("maint-ring0-mcp-bridge"))
-            {
-                default_has_ring0 = true;
             }
             let in_normal_deps = cur_sec == "[dependencies]"
                 || (cur_sec.starts_with("[target.") && cur_sec.ends_with(".dependencies]"));
@@ -357,7 +326,7 @@ fn check_workspace_hierarchy_and_layer_dag(repo_root: &Path, sink: &mut HygieneS
                     "Remove all references to `os/` from host Maint crates; only `os/crates/ring1/*` may read-only reuse `crates/core/*`.",
                 );
             }
-            if is_ring0_dep && !matches!(from_tier, "experimental" | "dev") {
+            if is_ring0_dep && from_tier != "dev" {
                 sink.push(
                     "EXPERIMENTAL_RING0_EXPOSED",
                     "ArchitectureIsolation",
@@ -387,94 +356,10 @@ fn check_workspace_hierarchy_and_layer_dag(repo_root: &Path, sink: &mut HygieneS
                 );
             }
         }
-        if from_tier == "experimental" && !has_publish_false {
-            sink.push(
-                "EXPERIMENTAL_PUBLISH_EXPOSED",
-                "ArchitectureIsolation",
-                manifest_rel.clone(),
-                1,
-                "publish = false".to_owned(),
-                format!("Experimental crate `{from_pkg}` must declare `publish = false`."),
-                "Add `publish = false` under `[package]` in experimental crate manifest.",
-            );
-        }
-        if default_has_ring0 {
-            sink.push(
-                "EXPERIMENTAL_RING0_DEFAULT_FEATURE",
-                "ArchitectureIsolation",
-                manifest_rel,
-                1,
-                "experimental-ring0".to_owned(),
-                format!("Crate `{from_pkg}` must never enable Ring0 in `[features].default`."),
-                "Keep `experimental-ring0` strictly opt-in (excluded from `default`).",
-            );
-        }
     }
 }
 
 fn check_ring0_isolation(repo_root: &Path, sink: &mut HygieneSink<'_>) {
-    let exp_dir = repo_root.join("crates").join("experimental");
-    if exp_dir.is_dir() {
-        for crate_name in [
-            "maint-ring0-abi",
-            "maint-ring0-tcb",
-            "maint-ring0-wire-proto",
-            "maint-ring0-mcp-bridge",
-            "maint-ring1-services",
-        ] {
-            let rel = format!("crates/experimental/{crate_name}/src/lib.rs");
-            let full = repo_root.join(&rel);
-            if full.is_file()
-                && let Ok(txt) = fs::read_to_string(&full)
-                && !txt.contains("#![doc(hidden)]")
-            {
-                sink.push(
-                    "RING0_DOC_HIDDEN_MISSING",
-                    "ArchitectureIsolation",
-                    rel,
-                    1,
-                    "#![doc(hidden)]".to_owned(),
-                    format!(
-                        "Experimental crate `{crate_name}` must mark crate root `#![doc(hidden)]`."
-                    ),
-                    "Add `#![doc(hidden)]` at the top of `src/lib.rs`.",
-                );
-            }
-        }
-    }
-
-    for bridge in [
-        "crates/core/maint-data-core/src/object_meta.rs",
-        "crates/domain/maint-protocol/src/lib.rs",
-    ] {
-        let full = repo_root.join(bridge);
-        let Ok(txt) = fs::read_to_string(&full) else {
-            continue;
-        };
-        let lines: Vec<&str> = txt.lines().collect();
-        for (idx, line) in lines.iter().enumerate() {
-            if line.contains("feature = \"experimental-ring0\"") {
-                let end = (idx + 3).min(lines.len().saturating_sub(1));
-                let start = idx.saturating_sub(2);
-                let has_hidden = lines[start..=end]
-                    .iter()
-                    .any(|l| l.contains("#[doc(hidden)]"));
-                if !has_hidden {
-                    sink.push(
-                        "RING0_ITEM_NOT_DOC_HIDDEN",
-                        "ArchitectureIsolation",
-                        bridge.to_owned(),
-                        idx + 1,
-                        "experimental-ring0".to_owned(),
-                        "Bridge item gated on `experimental-ring0` must carry `#[doc(hidden)]`."
-                            .to_owned(),
-                        "Add `#[doc(hidden)]` directly alongside `#[cfg(feature = \"experimental-ring0\")]`.",
-                    );
-                }
-            }
-        }
-    }
-
     let public_docs = collect_public_doc_targets(repo_root);
     for (rel, full) in public_docs {
         let Ok(raw) = fs::read_to_string(&full) else {
@@ -522,365 +407,8 @@ fn check_ring0_isolation(repo_root: &Path, sink: &mut HygieneSink<'_>) {
     }
 }
 
-fn ring0_normal_deps(cargo_path: &std::path::Path) -> Option<Vec<String>> {
-    let raw = fs::read_to_string(cargo_path).ok()?;
-    let mut in_deps = false;
-    let mut deps = Vec::new();
-    for line in raw.lines() {
-        let t = line.trim();
-        if t.starts_with('[') {
-            in_deps = t == "[dependencies]";
-            continue;
-        }
-        if !in_deps || t.is_empty() || t.starts_with('#') {
-            continue;
-        }
-        let key = t.split(['=', '.', ' ']).next().map(str::trim).unwrap_or("");
-        if !key.is_empty() {
-            deps.push(key.to_owned());
-        }
-    }
-    Some(deps)
-}
-
-fn check_ring0_boundaries(repo_root: &Path, sink: &mut HygieneSink<'_>) {
-    let expectations: [(&str, &str, &[&str]); 6] = [
-        ("experimental", "maint-ring0-abi", &[]),
-        ("experimental", "maint-ring0-tcb", &["maint-ring0-abi"]),
-        (
-            "experimental",
-            "maint-ring0-wire-proto",
-            &["maint-ring0-abi"],
-        ),
-        (
-            "experimental",
-            "maint-ring0-mcp-bridge",
-            &["maint-ring0-abi", "maint-ring0-wire-proto"],
-        ),
-        ("experimental", "maint-ring1-services", &["maint-ring0-abi"]),
-        ("platform", "maint-ring0-arch-x86_64", &["maint-ring0-abi"]),
-    ];
-    for (tier, pkg, allowed) in expectations {
-        let crate_dir = repo_root.join("crates").join(tier).join(pkg);
-        let cargo = crate_dir.join("Cargo.toml");
-        let Some(deps) = ring0_normal_deps(&cargo) else {
-            continue;
-        };
-        for dep in &deps {
-            if !allowed.contains(&dep.as_str()) {
-                sink.push(
-                    "RING0_DEPENDENCY_BOUNDARY",
-                    "ArchitectureIsolation",
-                    format!("crates/{tier}/{pkg}/Cargo.toml"),
-                    1,
-                    dep.clone(),
-                    format!(
-                        "Ring0 crate `{pkg}` may only normally depend on {allowed:?}, found `{dep}`."
-                    ),
-                    "Remove forbidden dependency; keep bare-metal ABI isolation intact.",
-                );
-            }
-        }
-        let lib_p = crate_dir.join("src").join("lib.rs");
-        let Ok(lib_src) = fs::read_to_string(&lib_p) else {
-            sink.push(
-                "RING0_LIB_MISSING",
-                "ArchitectureIsolation",
-                format!("crates/{tier}/{pkg}/src/lib.rs"),
-                1,
-                pkg.to_owned(),
-                format!("Ring0 crate `{pkg}` is missing src/lib.rs."),
-                "Restore the crate root.",
-            );
-            continue;
-        };
-        let rel_lib = format!("crates/{tier}/{pkg}/src/lib.rs");
-        if !lib_src.contains("#![doc(hidden)]") && tier == "experimental" {
-            sink.push(
-                "RING0_NOT_DOC_HIDDEN",
-                "ArchitectureIsolation",
-                rel_lib.clone(),
-                1,
-                pkg.to_owned(),
-                format!("Ring0 crate `{pkg}` must carry `#![doc(hidden)]`."),
-                "Add `#![doc(hidden)]` to the crate root.",
-            );
-        }
-        if pkg == "maint-ring0-arch-x86_64" {
-            for needle in [
-                "#![no_std]",
-                "#![doc(hidden)]",
-                "#![forbid(unsafe_op_in_unsafe_fn)]",
-                "#![deny(clippy::undocumented_unsafe_blocks)]",
-            ] {
-                if !lib_src.contains(needle) {
-                    sink.push(
-                        "RING0_ARCH_CRATE_ATTR",
-                        "ArchitectureIsolation",
-                        rel_lib.clone(),
-                        1,
-                        needle.to_owned(),
-                        format!("Arch crate missing required lint attribute `{needle}`."),
-                        "Restore mandatory no_std and unsafe-audit attributes.",
-                    );
-                }
-            }
-            if !fs::read_to_string(&cargo)
-                .map(|raw| raw.contains("publish = false"))
-                .unwrap_or(false)
-            {
-                sink.push(
-                    "RING0_ARCH_PUBLISH",
-                    "ArchitectureIsolation",
-                    format!("crates/{tier}/{pkg}/Cargo.toml"),
-                    1,
-                    pkg.to_owned(),
-                    "Arch crate must set `publish = false`.".to_owned(),
-                    "Set `publish = false`.",
-                );
-            }
-        } else if pkg != "maint-ring0-mcp-bridge" && !lib_src.contains("#![no_std]") {
-            sink.push(
-                "RING0_NOT_NO_STD",
-                "ArchitectureIsolation",
-                rel_lib.clone(),
-                1,
-                pkg.to_owned(),
-                format!("Ring0 crate `{pkg}` must be `#![no_std]` (except hosted bridge)."),
-                "Restore `#![no_std]`.",
-            );
-        }
-        let expect_forbid_unsafe = pkg != "maint-ring0-arch-x86_64";
-        if expect_forbid_unsafe && !lib_src.contains("#![forbid(unsafe_code)]") {
-            sink.push(
-                "RING0_NOT_FORBID_UNSAFE",
-                "ArchitectureIsolation",
-                rel_lib.clone(),
-                1,
-                pkg.to_owned(),
-                format!("Ring0 crate `{pkg}` must enforce `#![forbid(unsafe_code)]`."),
-                "Restore `#![forbid(unsafe_code)]`.",
-            );
-        }
-        if pkg == "maint-ring0-tcb" || pkg == "maint-ring1-services" {
-            if lib_src.contains("extern crate alloc") {
-                sink.push(
-                    "RING0_TCB_HAS_ALLOC",
-                    "ArchitectureIsolation",
-                    rel_lib.clone(),
-                    1,
-                    "extern crate alloc".to_owned(),
-                    "Zero-allocation TCB must not link `alloc`.".to_owned(),
-                    "Remove alloc usage from maint-ring0-tcb.",
-                );
-            }
-            // Mechanical source scan for std/alloc/panic/unsafe tokens in TCB sources.
-            let src_dir = crate_dir.join("src");
-            let mut stack = vec![src_dir];
-            while let Some(dir) = stack.pop() {
-                let Ok(rd) = fs::read_dir(&dir) else {
-                    continue;
-                };
-                for ent in rd.flatten() {
-                    let path = ent.path();
-                    if path.is_dir() {
-                        stack.push(path);
-                        continue;
-                    }
-                    if path.extension().and_then(|e| e.to_str()) != Some("rs") {
-                        continue;
-                    }
-                    let Ok(raw) = fs::read_to_string(&path) else {
-                        continue;
-                    };
-                    let rel = path
-                        .strip_prefix(repo_root)
-                        .unwrap_or(&path)
-                        .to_string_lossy()
-                        .replace('\\', "/");
-                    for (idx, line) in raw.lines().enumerate() {
-                        let trimmed = line.trim();
-                        let offender = if trimmed.starts_with("//") {
-                            None
-                        } else if trimmed.contains("use alloc::") || trimmed.contains("use std::") {
-                            Some("use alloc/std")
-                        } else if trimmed.contains("panic!(") {
-                            Some("panic!")
-                        } else if trimmed.contains("unsafe {") || trimmed.contains("unsafe fn") {
-                            Some("unsafe")
-                        } else {
-                            None
-                        };
-                        if let Some(token) = offender {
-                            sink.push(
-                                "RING0_TCB_FORBIDDEN_TOKEN",
-                                "ArchitectureIsolation",
-                                rel.clone(),
-                                idx + 1,
-                                token.to_owned(),
-                                format!("TCB source contains forbidden token `{token}`."),
-                                "Keep TCB zero-alloc, panics-free, and unsafe-free.",
-                            );
-                        }
-                    }
-                }
-            }
-        }
-        if pkg == "maint-ring0-wire-proto" {
-            if !lib_src.contains("extern crate alloc") {
-                sink.push(
-                    "RING0_WIRE_PROTO_NO_ALLOC",
-                    "ArchitectureIsolation",
-                    rel_lib,
-                    1,
-                    "extern crate alloc".to_owned(),
-                    "wire-proto must use core+alloc explicitly with no std linkage.".to_owned(),
-                    "Add `extern crate alloc;` and avoid std.",
-                );
-            }
-            let src_dir = crate_dir.join("src");
-            let mut stack = vec![src_dir];
-            while let Some(dir) = stack.pop() {
-                let Ok(rd) = fs::read_dir(&dir) else {
-                    continue;
-                };
-                for ent in rd.flatten() {
-                    let path = ent.path();
-                    if path.is_dir() {
-                        stack.push(path);
-                        continue;
-                    }
-                    if path.extension().and_then(|e| e.to_str()) != Some("rs") {
-                        continue;
-                    }
-                    let Ok(raw) = fs::read_to_string(&path) else {
-                        continue;
-                    };
-                    let rel = path
-                        .strip_prefix(repo_root)
-                        .unwrap_or(&path)
-                        .to_string_lossy()
-                        .replace('\\', "/");
-                    for (idx, line) in raw.lines().enumerate() {
-                        let trimmed = line.trim();
-                        let offender = if trimmed.starts_with("//") {
-                            None
-                        } else if trimmed.contains("serde_json") {
-                            Some("serde_json")
-                        } else if trimmed.contains("use std::") {
-                            Some("std")
-                        } else if trimmed.contains("unsafe {") || trimmed.contains("unsafe fn") {
-                            Some("unsafe")
-                        } else {
-                            None
-                        };
-                        if let Some(token) = offender {
-                            sink.push(
-                                "RING0_WIRE_PROTO_FORBIDDEN_TOKEN",
-                                "ArchitectureIsolation",
-                                rel.clone(),
-                                idx + 1,
-                                token.to_owned(),
-                                format!("wire-proto source contains forbidden token `{token}`."),
-                                "Keep wire-proto no_std+alloc, serde-free, and unsafe-free.",
-                            );
-                        }
-                    }
-                }
-            }
-        }
-        if pkg == "maint-ring0-arch-x86_64" {
-            // Every unsafe block must have a preceding SAFETY comment within 3 lines.
-            let src_dir = crate_dir.join("src");
-            let mut stack = vec![src_dir];
-            while let Some(dir) = stack.pop() {
-                let Ok(rd) = fs::read_dir(&dir) else {
-                    continue;
-                };
-                for ent in rd.flatten() {
-                    let path = ent.path();
-                    if path.is_dir() {
-                        stack.push(path);
-                        continue;
-                    }
-                    if path.extension().and_then(|e| e.to_str()) != Some("rs") {
-                        continue;
-                    }
-                    let Ok(raw) = fs::read_to_string(&path) else {
-                        continue;
-                    };
-                    let lines: Vec<&str> = raw.lines().collect();
-                    let rel = path
-                        .strip_prefix(repo_root)
-                        .unwrap_or(&path)
-                        .to_string_lossy()
-                        .replace('\\', "/");
-                    for (idx, line) in lines.iter().enumerate() {
-                        if line.is_empty()
-                            || !line.contains("unsafe {") && !line.contains("unsafe fn")
-                        {
-                            continue;
-                        }
-                        if line.trim_start().starts_with("//") {
-                            continue;
-                        }
-                        let start = idx.saturating_sub(3);
-                        let has_safety = lines[start..=idx].iter().any(|l| l.contains("SAFETY:"));
-                        if !has_safety {
-                            sink.push(
-                                "RING0_ARCH_UNAUDITED_UNSAFE",
-                                "ArchitectureIsolation",
-                                rel.clone(),
-                                idx + 1,
-                                "unsafe".to_owned(),
-                                "Arch crate unsafe block lacks a preceding `// SAFETY:` proof."
-                                    .to_owned(),
-                                "Document portable safety invariants in a SAFETY comment.",
-                            );
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-fn check_ring0_formal_and_softfloat_gates(repo_root: &Path, sink: &mut HygieneSink<'_>) {
-    // 1. RING1_DEV_DEP_LEAK: Ring 1 dev-dependencies must stay free of MCP/JSON/serde crates.
-    let ring1_cargo = repo_root.join("crates/experimental/maint-ring1-services/Cargo.toml");
-    if let Ok(raw) = fs::read_to_string(&ring1_cargo) {
-        let mut in_dev_deps = false;
-        for (idx, line) in raw.lines().enumerate() {
-            let t = line.trim();
-            if t.starts_with('[') {
-                in_dev_deps = t == "[dev-dependencies]"
-                    || (t.starts_with("[target.") && t.ends_with(".dev-dependencies]"));
-                continue;
-            }
-            if !in_dev_deps || t.is_empty() || t.starts_with('#') {
-                continue;
-            }
-            let dep = t.split(['=', '.', ' ']).next().map(str::trim).unwrap_or("");
-            if matches!(
-                dep,
-                "maint-ring0-wire-proto" | "maint-ring0-mcp-bridge" | "serde" | "serde_json"
-            ) {
-                sink.push(
-                    "RING1_DEV_DEP_LEAK",
-                    "ArchitectureIsolation",
-                    "crates/experimental/maint-ring1-services/Cargo.toml".to_owned(),
-                    idx + 1,
-                    dep.to_owned(),
-                    format!(
-                        "Ring 1 `[dev-dependencies]` must not import external protocol/JSON crate `{dep}`."
-                    ),
-                    "Keep Ring 1 tests strictly independent of MCP/JSON/serde.",
-                );
-            }
-        }
-    }
-
-    // 2. KANI_HARNESS_UNWIND_MISSING & KANI_SHARD_UNREGISTERED.
+fn check_formal_kani_gates(repo_root: &Path, sink: &mut HygieneSink<'_>) {
+    // KANI_HARNESS_UNWIND_MISSING & KANI_SHARD_UNREGISTERED.
     let kani_dir = repo_root.join("crates/dev/maint-formal-proofs/src");
     let formal_yml = fs::read_to_string(repo_root.join(".github/workflows/formal-and-dst.yml"))
         .unwrap_or_default();
@@ -925,122 +453,6 @@ fn check_ring0_formal_and_softfloat_gates(repo_root: &Path, sink: &mut HygieneSi
                                 "Add `#[kani::unwind(N)]` immediately below `#[kani::proof]`.",
                             );
                         }
-                    }
-                }
-            }
-        }
-    }
-
-    // 3. RING0_ARCH_UNSAFE_BUDGET: cap total unsafe blocks/fns in maint-ring0-arch-x86_64/src/.
-    let arch_src = repo_root.join("crates/platform/maint-ring0-arch-x86_64/src");
-    if arch_src.is_dir() {
-        const MAX_ARCH_UNSAFE_BLOCKS: usize = 16;
-        let mut unsafe_hits = 0usize;
-        let mut stack = vec![arch_src];
-        while let Some(dir) = stack.pop() {
-            let Ok(rd) = fs::read_dir(&dir) else {
-                continue;
-            };
-            for ent in rd.flatten() {
-                let p = ent.path();
-                if p.is_dir() {
-                    stack.push(p);
-                    continue;
-                }
-                if p.extension().and_then(|e| e.to_str()) != Some("rs") {
-                    continue;
-                }
-                if let Ok(raw) = fs::read_to_string(&p) {
-                    for line in raw.lines() {
-                        let t = line.trim();
-                        if !t.starts_with("//")
-                            && (t.contains("unsafe {") || t.contains("unsafe fn"))
-                        {
-                            unsafe_hits += 1;
-                        }
-                    }
-                }
-            }
-        }
-        if unsafe_hits > MAX_ARCH_UNSAFE_BLOCKS {
-            sink.push(
-                "RING0_ARCH_UNSAFE_BUDGET",
-                "ArchitectureIsolation",
-                "crates/platform/maint-ring0-arch-x86_64/src".to_owned(),
-                1,
-                format!("{unsafe_hits} > {MAX_ARCH_UNSAFE_BLOCKS}"),
-                format!(
-                    "Arch crate unsafe count ({unsafe_hits}) exceeds budget ({MAX_ARCH_UNSAFE_BLOCKS})."
-                ),
-                "Keep arch unsafe blocks minimal, audited, and <= 16 total.",
-            );
-        }
-    }
-
-    // 4. RING0_NO_FLOAT_OR_ARCH_INTRINSICS: ban soft-float/SIMD/split_once in Ring 0/1 src/.
-    for crate_dir in [
-        "crates/experimental/maint-ring0-abi/src",
-        "crates/experimental/maint-ring0-tcb/src",
-        "crates/experimental/maint-ring1-services/src",
-    ] {
-        let root = repo_root.join(crate_dir);
-        if !root.is_dir() {
-            continue;
-        }
-        let mut stack = vec![root];
-        while let Some(dir) = stack.pop() {
-            let Ok(rd) = fs::read_dir(&dir) else {
-                continue;
-            };
-            for ent in rd.flatten() {
-                let p = ent.path();
-                if p.is_dir() {
-                    stack.push(p);
-                    continue;
-                }
-                if p.extension().and_then(|e| e.to_str()) != Some("rs") {
-                    continue;
-                }
-                let Ok(raw) = fs::read_to_string(&p) else {
-                    continue;
-                };
-                let rel = p
-                    .strip_prefix(repo_root)
-                    .unwrap_or(&p)
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                for (idx, line) in raw.lines().enumerate() {
-                    let t = line.trim();
-                    if t.starts_with("//") {
-                        continue;
-                    }
-                    let forbidden = if t.contains("core::arch::") || t.contains("std::arch::") {
-                        Some("arch::")
-                    } else if t.contains(".split_once(") {
-                        Some(".split_once(")
-                    } else if t.contains(": f32")
-                        || t.contains(": f64")
-                        || t.contains("-> f32")
-                        || t.contains("-> f64")
-                        || t.contains("as f32")
-                        || t.contains("as f64")
-                    {
-                        Some("float")
-                    } else {
-                        None
-                    };
-                    if let Some(tok) = forbidden {
-                        sink.push(
-                            "RING0_NO_FLOAT_OR_ARCH_INTRINSICS",
-                            "ArchitectureIsolation",
-                            rel.clone(),
-                            idx + 1,
-                            tok.to_owned(),
-                            format!(
-                                "Bare-metal Ring 0/1 source `{rel}` uses forbidden soft-float/SIMD token `{tok}`."
-                            ),
-                            "Use integer-only portable `#![no_std]` logic in Ring 0/1 crates.",
-                        );
                     }
                 }
             }
@@ -1200,7 +612,8 @@ fn check_glob_self_checks(repo_root: &Path, sink: &mut HygieneSink<'_>) {
     let ast_dir = repo_root.join(".ast-grep").join("rules");
     let labeler_p = repo_root.join(".github").join("labeler.yml");
     let mutants_p = repo_root.join(".config").join("mutants.toml");
-    if !ast_dir.is_dir() && !labeler_p.is_file() && !mutants_p.is_file() {
+    let typos_p = repo_root.join("typos.toml");
+    if !ast_dir.is_dir() && !labeler_p.is_file() && !mutants_p.is_file() && !typos_p.is_file() {
         return;
     }
 
@@ -1228,7 +641,7 @@ fn check_glob_self_checks(repo_root: &Path, sink: &mut HygieneSink<'_>) {
                             ln,
                             glob.clone(),
                             format!("ast-grep rule glob `{glob}` matches zero files in workspace."),
-                            "Update glob to match valid 7-tier crate paths.",
+                            "Update glob to match valid 6-tier crate paths.",
                         );
                     }
                 }
@@ -1269,6 +682,44 @@ fn check_glob_self_checks(repo_root: &Path, sink: &mut HygieneSink<'_>) {
                     glob.clone(),
                     format!("cargo-mutants examine_globs pattern `{glob}` matches zero files."),
                     "Update `.config/mutants.toml` examine_globs to current crate layout.",
+                );
+            }
+        }
+    }
+
+    if let Ok(txt) = fs::read_to_string(&typos_p) {
+        for (ln, raw_pat) in parse_toml_array_globs(&txt, "extend-exclude") {
+            let trimmed = raw_pat.trim_end_matches('/');
+            let is_tracked_tree = [
+                "crates/",
+                "docs/",
+                "scripts/",
+                ".github/",
+                ".ast-grep/",
+                ".config/",
+            ]
+            .iter()
+            .any(|prefix| raw_pat.starts_with(prefix));
+            if !is_tracked_tree {
+                continue;
+            }
+            let dir_exists = repo_root.join(trimmed).is_dir();
+            let file_exists = repo_root.join(trimmed).is_file();
+            let glob_matches = if raw_pat.ends_with('/') {
+                let dir_glob = format!("{trimmed}/**");
+                any_file_matches_glob(&all_files, &dir_glob)
+            } else {
+                any_file_matches_glob(&all_files, &raw_pat)
+            };
+            if !dir_exists && !file_exists && !glob_matches {
+                sink.push(
+                    "DEAD_CONFIG_GLOB",
+                    "RepoStructureHygiene",
+                    "typos.toml".to_owned(),
+                    ln,
+                    raw_pat.clone(),
+                    format!("typos.toml extend-exclude path `{raw_pat}` matches zero files in workspace."),
+                    "Update `typos.toml` extend-exclude path to match current workspace layout.",
                 );
             }
         }

@@ -1,4 +1,4 @@
-use maint_core::UtcTimestamp;
+use crate::governance_gate::{OpsMutationGateReq, authorize_ops_mutation_with_policy_req};
 use maint_core::config::expand_env_vars;
 use maint_core::manual::{
     append_manual_history_line, archive_excess_history_entries, update_manual_snapshot_line,
@@ -6,6 +6,7 @@ use maint_core::manual::{
 };
 use maint_core::math::round_n;
 use maint_core::sync::read_json_no_bom;
+use maint_core::{AccessTier, UtcTimestamp};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -87,23 +88,25 @@ pub fn run_manual_log(
             sections.trim()
         };
         let rec = if reclaim.trim().is_empty() {
-            "未清理"
+            "none"
         } else {
             reclaim.trim()
         };
-        format!("[v{ver}|{ts}] Agent={agent} 执行={sec} 回收={rec} 备注={trimmed}")
+        format!("[v{ver}|{ts}] agent={agent} actions={sec} reclaim={rec} note={trimmed}")
     };
     let updated = append_manual_history_line(doc, &entry)?;
     let used_uac = if approve {
-        let _receipt = crate::governance_gate::authorize_ops_mutation_with_policy(
-            None,
+        let _receipt = authorize_ops_mutation_with_policy_req(
             &pol,
             Some(out_dir),
-            "manual.log",
-            maint_core::ExposureTier::T1Reversible,
-            true,
-            &[],
-            false,
+            OpsMutationGateReq {
+                ctx: None,
+                action_name: "manual.log",
+                required_tier: AccessTier::ReversibleLocal,
+                approve: true,
+                target_paths: &[],
+                requires_safelist: false,
+            },
         )?;
         write_or_uac_sync_pairs(main_dir, out_dir, vec![(man_path.clone(), updated.clone())])?
     } else {
@@ -135,13 +138,13 @@ pub fn run_manual_snapshot(
     let audit_p = maint_core::OutPaths::new(out_dir).audit_latest_json();
     let audit_val: Value = read_json_no_bom(&audit_p).unwrap_or_else(|_| json!({}));
     let sys_drv = pol.resolved_system_drive();
-    let m1 = audit_val
-        .pointer("/baseline/m1FreeGb")
+    let sys_free = audit_val
+        .pointer("/baseline/systemVolume/systemFreeGib")
         .and_then(Value::as_f64)
         .or_else(|| pal_drive_free_gb(&sys_drv))
         .map_or(0.0, |v| round_n(v, 2));
-    let r_free = audit_val
-        .pointer("/baseline/devFreeGb")
+    let dev_free = audit_val
+        .pointer("/baseline/devDrive/devFreeGib")
         .and_then(Value::as_f64)
         .or_else(|| {
             pol.resolved_dev_drive_prefix()
@@ -149,15 +152,15 @@ pub fn run_manual_snapshot(
         })
         .map_or(0.0, |v| round_n(v, 2));
     let regime = audit_val
-        .pointer("/baseline/m6/cacheRegime")
+        .pointer("/baseline/memory/cacheRegime")
         .and_then(Value::as_str)
         .unwrap_or("UNKNOWN");
     let used_gb = audit_val
-        .pointer("/baseline/m6/usedGb")
+        .pointer("/baseline/memory/usedGb")
         .and_then(Value::as_f64)
         .unwrap_or(0.0);
     let commit_pct = audit_val
-        .pointer("/baseline/m6/commitPct")
+        .pointer("/baseline/memory/commitPct")
         .and_then(Value::as_f64)
         .unwrap_or(0.0);
     let local_bias = pal_tz_utc_bias_minutes();
@@ -167,19 +170,21 @@ pub fn run_manual_snapshot(
     let ver = env!("CARGO_PKG_VERSION");
     let mver = extract_manual_version(doc);
     let snap_line = format!(
-        "> **最近快照（{today} v{mver} / `Maint v{ver}`）**：`M1={m1:.2} GB`（`DevDrive={r_free:.2} GB`）｜ `M6={regime}(Used {used_gb:.2} GB / Commit {commit_pct:.1}%)` ｜ 守护 `maintd-sys v{ver} + maintd-user v{ver}`"
+        "> **Latest Snapshot ({today} v{mver} / `Maint v{ver}`)**: `SystemVolume={sys_free:.2} GiB` (`WorkspaceVolume={dev_free:.2} GiB`) | `Memory={regime}(Used {used_gb:.2} GiB / Commit {commit_pct:.1}%)` | daemons `maintd-sys v{ver} + maintd-user v{ver}`"
     );
     let updated = update_manual_snapshot_line(doc, &snap_line)?;
     let used_uac = if approve {
-        let _receipt = crate::governance_gate::authorize_ops_mutation_with_policy(
-            None,
+        let _receipt = authorize_ops_mutation_with_policy_req(
             &pol,
             Some(out_dir),
-            "manual.snapshot",
-            maint_core::ExposureTier::T1Reversible,
-            true,
-            std::slice::from_ref(&man_path),
-            false,
+            OpsMutationGateReq {
+                ctx: None,
+                action_name: "manual.snapshot",
+                required_tier: AccessTier::ReversibleLocal,
+                approve: true,
+                target_paths: std::slice::from_ref(&man_path),
+                requires_safelist: false,
+            },
         )?;
         write_or_uac_sync_pairs(main_dir, out_dir, vec![(man_path.clone(), updated.clone())])?
     } else {
@@ -219,15 +224,17 @@ pub fn run_manual_archive(
         archive_excess_history_entries(man_doc, arch_doc, keep_latest)?;
     let used_uac = if approve && moved > 0 {
         let targets = [man_path.clone(), arch_path.clone()];
-        let _receipt = crate::governance_gate::authorize_ops_mutation_with_policy(
-            None,
+        let _receipt = authorize_ops_mutation_with_policy_req(
             &pol,
             Some(out_dir),
-            "manual.archive",
-            maint_core::ExposureTier::T1Reversible,
-            true,
-            &targets,
-            false,
+            OpsMutationGateReq {
+                ctx: None,
+                action_name: "manual.archive",
+                required_tier: AccessTier::ReversibleLocal,
+                approve: true,
+                target_paths: &targets,
+                requires_safelist: false,
+            },
         )?;
         write_or_uac_sync_pairs(
             main_dir,

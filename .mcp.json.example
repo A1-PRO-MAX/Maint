@@ -1,14 +1,18 @@
 {
   "mcpServers": {
     "maint": {
-      "command": "C:\\Maintenance\\bin\\maint.exe",
+      "command": "<MAINT_HOME>/bin/maint.exe",
       "args": [
         "mcp-serve",
         "--profile",
-        "standard"
+        "standard",
+        "--transport",
+        "stdio",
+        "--role",
+        "full"
       ],
       "env": {
-        "MAINT_HOME": "C:\\Maintenance"
+        "MAINT_HOME": "<MAINT_HOME>"
       }
     }
   }

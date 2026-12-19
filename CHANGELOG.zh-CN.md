@@ -6,6 +6,27 @@
 
 ## [Unreleased]
 
+## [5.0.0] - 2026-12-19
+
+### Added
+- `examples/presets/` 与 `maint-ops`：新增可选中立外部预设包（`neutral.json`、`workstation-dev.json`、`server-minimal.json`、`integrations.example.json`）、一次性迁移命令 `maint config migrate`（`config/migrate.rs`）、显式 `config/persist.rs` 与 `mrtr_confirm.rs`。
+- `maint-protocol`、`maint-bus`、`maint-remediate` 与 `maint-cli`：新增 MCP `2026-07-28` 的 `server/discover` 与 `tasks/update` 处理器、含 HMAC-SHA256 `requestState` 的 `resultType`（`complete` / `task` / `input_required`）、`8` 目标 Draft 2020-12 `config_schema`、`16` 条发现 URI、`maint-cli/src/formatters/`、`maint-bus/src/outbound_push.rs` + `outbound_dlq.rs` 与 `maint-remediate/src/reclaim_ledger.rs`。
+- `maint-data` 与 `maint-dev`：将 `DATASET_CATALOG` 扩展至 `25` 项数据集（新增 `governance.profile`、`config.docs_contract`），新增 `5` 条 `ast-grep` 错误级规则，将 Glob 自检覆盖至 `typos.toml`，扩大 `ModuleSizeGate` 受管目录范围（单文件 `<= 450` 行），并在 `trusted-gate-overlay.yml` 独立运行 Fail-Closed `compat gate`。
+
+### Security
+- **破坏性变更 — 严格无状态 MCP `2026-07-28`**：移除 `initialize`、`logging/setLevel`、`Mcp-Session-Id` 与 `DELETE /mcp`；强制单请求 `params._meta`、`-32020..-32022` / `-32004` 错误码、`cacheScope` 及单行 `content[0].text`（`<= 120 B`）+ `structuredContent`。
+- `maint-governance-core` 与 `maint-win32`：将治理裁决哈希域标签升级为单趟 `DOM_TAG_GOV_*_V5`，强化 `KernelPermit` 的 `dry_run` 仅计划约束，清空编译期默认绑定（`agent_catalog.default.json`、`KNOWN_PROXY_STACK_SPECS`、`DEFAULT_BRIDGE_PROCESS_NAMES`），将完整性级别与 IPC 字面量严格收口至 `maint-win32`，并更新分权守护标志（`--skip-resource-guard`、`--apply-dns-over-https-check`）。
+
+### Fixed
+- `maint-observe` 与 `maint-bus`：将 `maint-observe` 严格纯化为 100% 纯只读 DTO（零写盘、零 HTTP POST、零 Markdown/SVG 渲染），开放免鉴权 `/.well-known/*` 与 `OnceLock` 缓存式 OpenAPI 3.1，并修复 OpenMetrics 1.0（`# TYPE`/`# UNIT`、单调计数器）、OTLP 1.x JSON（`asDouble`、`buckets`、`exemplars`、Trace Span）、CloudEvents 1.0.2 与 AsyncAPI 3.1.0 线缆合规性。
+
+### Changed
+- **破坏性变更 — 缩略命名与遗留壳清零**：移除运行时双读回退、`MAINTPK2`/`ruzstd`（仅保留基于 `flate2`/`zlib-rs` 的 `MAINTPK3` 流式 Zlib）与遗留简称/分级枚举，统一采用规范 `AccessTier`、`Severity`、`ApprovalMode`、`22` 条分层约束 ID、中立 SI/IEC 阈值与 `GenerationRingStore`。
+- `benches/baseline.json` 与 `maint-dev`：规范重命名 `7` 项缩略命名基准指标且所有 SLA 上限零放宽（`updatedAtUtc`：`2026-12-19T10:30:00Z`），将 `CURRENT_COMPAT_BUDGET` 收紧至 `v5.0.0-strict-governance`，并将形式化矩阵与工作区真相统一为 `27` 项有界 Kani 证明 / `3` 个并行 CI 分片（`kani_dedup_namespace.rs`）与 `14` 项 Linux CI 跨平台 Crate（`17` 非开发 + `4` 开发 = `21` Workspace Crate）。
+
+### Documentation
+- 新增中英双语迁移指南（[docs/migrations/v4-to-v5.zh-CN.md](docs/migrations/v4-to-v5.zh-CN.md)、[docs/migrations/v4-to-v5.md](docs/migrations/v4-to-v5.md)），并同步对齐 `AGENTS.md`、`README*.md`、`.mcp.json.example` 与全部 `docs/*.{md,zh-CN.md}` 文档至 `v5.0.0` 代码实况。
+
 ## [4.0.0] - 2026-12-18
 
 ### Added

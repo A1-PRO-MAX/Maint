@@ -3,46 +3,73 @@
 pub use maint_primitives::radix_rules::{CidrPrefix, CidrRadixSet, DomainSuffixTrie, PortRangeSet};
 
 use super::{NetworkProcessAliasSpec, NetworkRuleProvenance, NetworkStackConflict, PbProxyRule};
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
-struct CompiledRuleMatcher {
-    procs: BTreeSet<String>,
-    proto: String,
+#[derive(Clone, Copy)]
+struct CiStr<'a>(&'a str);
+
+impl PartialEq for CiStr<'_> {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.0.eq_ignore_ascii_case(other.0)
+    }
+}
+
+impl Eq for CiStr<'_> {}
+
+impl PartialOrd for CiStr<'_> {
+    #[inline]
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for CiStr<'_> {
+    #[inline]
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.0
+            .bytes()
+            .map(|b| b.to_ascii_lowercase())
+            .cmp(other.0.bytes().map(|b| b.to_ascii_lowercase()))
+    }
+}
+
+struct CompiledRuleMatcher<'a> {
+    procs: BTreeSet<CiStr<'a>>,
+    proto: &'a str,
     hosts: CidrRadixSet,
     domains: DomainSuffixTrie,
     ports: PortRangeSet,
-    action: String,
+    action: &'a str,
     proxy_config_id: u32,
 }
 
-impl CompiledRuleMatcher {
-    fn from_rule(r: &PbProxyRule) -> Self {
+impl<'a> CompiledRuleMatcher<'a> {
+    fn from_rule(r: &'a PbProxyRule) -> Self {
         let procs = r
             .process_name
             .split(';')
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .map(|s| {
-                s.rsplit(['\\', '/'])
-                    .next()
-                    .unwrap_or(s)
-                    .to_ascii_lowercase()
-            })
+            .map(|s| CiStr(s.rsplit(['\\', '/']).next().unwrap_or(s)))
             .collect();
         Self {
             procs,
-            proto: r.protocol.trim().to_ascii_uppercase(),
+            proto: r.protocol.trim(),
             hosts: CidrRadixSet::from_pb_list(&r.target_hosts),
             domains: DomainSuffixTrie::from_pb_list(&r.target_domains),
             ports: PortRangeSet::from_pb_list(&r.target_ports),
-            action: r.action.trim().to_ascii_uppercase(),
+            action: r.action.trim(),
             proxy_config_id: r.proxy_config_id,
         }
     }
 
     fn covers(&self, other: &Self) -> bool {
-        let proto_ok = self.proto == other.proto || self.proto == "BOTH" || self.proto == "ALL";
-        let procs_ok = self.procs.contains("*")
+        let proto_ok = self.proto.eq_ignore_ascii_case(other.proto)
+            || self.proto.eq_ignore_ascii_case("BOTH")
+            || self.proto.eq_ignore_ascii_case("ALL");
+        let procs_ok = self.procs.contains(&CiStr("*"))
             || (!other.procs.is_empty() && other.procs.iter().all(|p| self.procs.contains(p)));
         proto_ok
             && procs_ok
@@ -53,11 +80,11 @@ impl CompiledRuleMatcher {
 
     fn exact_match(&self, other: &Self) -> bool {
         self.procs == other.procs
-            && self.proto == other.proto
+            && self.proto.eq_ignore_ascii_case(other.proto)
             && self.hosts == other.hosts
             && self.domains == other.domains
             && self.ports == other.ports
-            && self.action == other.action
+            && self.action.eq_ignore_ascii_case(other.action)
             && self.proxy_config_id == other.proxy_config_id
     }
 }
@@ -70,22 +97,19 @@ pub fn analyze_compiled_rule_shadows(
     aliases: &[NetworkProcessAliasSpec],
     existing_conflicts: &mut Vec<NetworkStackConflict>,
 ) {
-    let compiled: Vec<CompiledRuleMatcher> =
+    let compiled: Vec<CompiledRuleMatcher<'_>> =
         rules.iter().map(CompiledRuleMatcher::from_rule).collect();
-    let mut active_procs = BTreeSet::new();
+    let mut active_procs: BTreeSet<CiStr<'_>> = BTreeSet::new();
 
     for (idx, m) in compiled.iter().enumerate() {
         let stack_id = provenance
             .get(idx)
             .map_or("unknown", |p| p.source_stack_id.as_str());
-        if stack_id == "core-base" {
-            for p in &m.procs {
-                active_procs.insert(p.clone());
-            }
-            continue;
+        for &p in &m.procs {
+            active_procs.insert(p);
         }
-        for p in &m.procs {
-            active_procs.insert(p.clone());
+        if stack_id == "core-base" {
+            continue;
         }
         if !m.hosts.invalid_tokens.is_empty()
             || !m.domains.invalid_tokens.is_empty()
@@ -147,24 +171,25 @@ pub fn analyze_compiled_rule_shadows(
         }
     }
 
-    let mut seen_alias = BTreeMap::<String, String>::new();
+    let mut seen_alias = BTreeMap::<CiStr<'_>, &str>::new();
     for alias in aliases {
-        let leaf = alias
+        let leaf_raw = alias
             .alias_exe
             .trim()
             .trim_matches('"')
             .rsplit(['\\', '/'])
             .next()
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        if leaf.is_empty() {
+            .unwrap_or("");
+        if leaf_raw.is_empty() {
             continue;
         }
+        let leaf = CiStr(leaf_raw);
+        let src_trimmed = alias.source_exe.trim();
         if let Some(prev_src) = seen_alias.get(&leaf) {
-            if !prev_src.eq_ignore_ascii_case(alias.source_exe.trim()) {
+            if !prev_src.eq_ignore_ascii_case(src_trimmed) {
                 existing_conflicts.push(NetworkStackConflict {
                     stack_id: "aliases".to_owned(),
-                    process_name: leaf.clone(),
+                    process_name: leaf_raw.to_ascii_lowercase(),
                     conflict_kind: "conflicting_alias_target".to_owned(),
                     severity: "warn".to_owned(),
                     message: format!(
@@ -174,12 +199,12 @@ pub fn analyze_compiled_rule_shadows(
                 });
             }
         } else {
-            seen_alias.insert(leaf.clone(), alias.source_exe.trim().to_owned());
+            seen_alias.insert(leaf, src_trimmed);
         }
         if !active_procs.contains(&leaf) {
             existing_conflicts.push(NetworkStackConflict {
                 stack_id: "aliases".to_owned(),
-                process_name: leaf,
+                process_name: leaf_raw.to_ascii_lowercase(),
                 conflict_kind: "unused_process_alias".to_owned(),
                 severity: "info".to_owned(),
                 message: format!(

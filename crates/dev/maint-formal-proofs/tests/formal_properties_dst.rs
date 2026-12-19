@@ -10,10 +10,10 @@ use maint_core::lifecycle::{
 use maint_core::pool::ConfigSnapshotCache;
 use maint_core::redaction::redact_text_cow;
 use maint_core::utc_time::{UtcTimestamp, parse_rfc3339};
-use maint_core::{ExecutionContext, ExposurePolicy, ExposureTier};
+use maint_core::{AccessTier, ExecutionContext, ExposurePolicy};
 use maint_data::atomic_json::AtomicJsonStore;
 use maint_data::framing::{decode_framed_records_recovering, encode_framed_record};
-use maint_data::lkg_ring::LkgRingStore;
+use maint_data::lkg_ring::SnapshotRingStore;
 use maint_governance::{
     BlastRadiusBudget, GovernanceKernel, GovernanceRequest, IdempotencyLedger, IdempotencyLookup,
     OcapAuthorizationMeta, PrincipalContext, PrincipalKind, canonical_args_sha256,
@@ -294,7 +294,7 @@ struct SimConfigDoc {
 
 #[test]
 fn dst_lkg_ring_and_atomic_json_200_seeds() {
-    let ring = LkgRingStore::<SimConfigDoc>::in_dir(PathBuf::from("/sim/lkg"), "policy", 3);
+    let ring = SnapshotRingStore::<SimConfigDoc>::in_dir(PathBuf::from("/sim/lkg"), "policy", 3);
     let atomic = AtomicJsonStore::<SimConfigDoc>::new(PathBuf::from("/sim/state/doc.json"));
 
     #[cfg(miri)]
@@ -343,7 +343,7 @@ fn dst_lkg_ring_and_atomic_json_200_seeds() {
 
 #[test]
 fn dst_lkg_ring_recovers_previous_generation_under_primary_bitflip() {
-    let ring = LkgRingStore::<SimConfigDoc>::in_dir(PathBuf::from("/sim/lkg"), "network", 3);
+    let ring = SnapshotRingStore::<SimConfigDoc>::in_dir(PathBuf::from("/sim/lkg"), "network", 3);
     let fs = FaultInjectFs::new(FaultSchedule::clean(7));
     assert!(
         ring.commit_with_fs(
@@ -423,7 +423,7 @@ fn authorize_test_standalone(
 fn prop_governance_never_mints_permit_when_dry_run_or_unapproved() {
     let policy = Policy::default();
     let mut rng = SplitMix64::new(0x3000_0001);
-    let tiers = [ExposureTier::T1Reversible, ExposureTier::T2Elevated];
+    let tiers = [AccessTier::ReversibleLocal, AccessTier::ElevatedSystem];
     for i in 0..120 {
         let tier = tiers[(rng.next_u64() as usize) % tiers.len()];
         let (dry_run, approve) = match i % 3 {
@@ -474,7 +474,7 @@ fn prop_governance_rejects_protected_paths_and_variants() {
         let req = GovernanceRequest {
             op_id: "prop-prot",
             action_name: "clean.delete",
-            required_tier: ExposureTier::T2Elevated,
+            required_tier: AccessTier::ElevatedSystem,
             dry_run: false,
             approve: true,
             target_paths: &targets,
@@ -496,7 +496,7 @@ fn governance_ledger_hash_chain_verifies_and_detects_tampering() {
     let allow_req = GovernanceRequest {
         op_id: "op-allow-1",
         action_name: "plan.purge",
-        required_tier: ExposureTier::T2Elevated,
+        required_tier: AccessTier::ElevatedSystem,
         dry_run: false,
         approve: true,
         target_paths: &safe_target,
@@ -508,7 +508,7 @@ fn governance_ledger_hash_chain_verifies_and_detects_tampering() {
     let deny_req = GovernanceRequest {
         op_id: "op-deny-2",
         action_name: "plan.purge",
-        required_tier: ExposureTier::T2Elevated,
+        required_tier: AccessTier::ElevatedSystem,
         dry_run: false,
         approve: false,
         target_paths: &safe_target,
@@ -538,7 +538,7 @@ fn linear_governance_permit_consume_once_enforces_action_and_merkle_checkpoint()
     let req = GovernanceRequest {
         op_id: "op-linear-1",
         action_name: "clean",
-        required_tier: ExposureTier::T1Reversible,
+        required_tier: AccessTier::ReversibleLocal,
         dry_run: false,
         approve: true,
         target_paths: &[],
@@ -568,7 +568,7 @@ fn dst_permit_expiry_virtual_clock_and_tampered_ledger_fail_closed() {
     let req = GovernanceRequest {
         op_id: "op-dst-ttl-1",
         action_name: "clean",
-        required_tier: ExposureTier::T1Reversible,
+        required_tier: AccessTier::ReversibleLocal,
         dry_run: false,
         approve: true,
         target_paths: &[],
@@ -603,7 +603,7 @@ fn ocap_attenuation_toctou_cas_idempotency_and_fail_closed_ledger() {
         None,
         None,
         ExposurePolicy {
-            tier: ExposureTier::T2Elevated,
+            tier: AccessTier::ElevatedSystem,
             dry_run: false,
             approve: true,
             ..Default::default()
@@ -618,7 +618,7 @@ fn ocap_attenuation_toctou_cas_idempotency_and_fail_closed_ledger() {
     let req = GovernanceRequest {
         op_id: "op-ocap-1",
         action_name: "clean.apply",
-        required_tier: ExposureTier::T2Elevated,
+        required_tier: AccessTier::ElevatedSystem,
         dry_run: false,
         approve: true,
         target_paths: &targets,
@@ -759,11 +759,11 @@ fn ocap_attenuation_toctou_cas_idempotency_and_fail_closed_ledger() {
 
 #[test]
 fn formal_kernel_wire_and_dedup_bounds_smoke() {
-    use maint_governance_core::{ApprovalFlags, ExposureTier, check_mutation_approval_gate};
+    use maint_governance_core::{AccessTier, ApprovalFlags, check_mutation_approval_gate};
     use maint_remediate::dedup::{EdgeCacheRecord, build_edge_bucket_bounds};
 
     assert!(!check_mutation_approval_gate(
-        ExposureTier::T1Reversible,
+        AccessTier::ReversibleLocal,
         ApprovalFlags {
             dry_run: true,
             approve: true
@@ -907,12 +907,11 @@ fn dst_mded06_bitflip_and_truncation_200_seeds() {
 }
 
 #[test]
-fn dst_plan9_kernel_router_cap_ns_idempotency_200_seeds() {
+fn dst_kernel_router_cap_ns_idempotency_200_seeds() {
     use maint_governance_core::{
-        ApprovalFlags, BlastRadiusBudget, ExposureTier, GovernancePolicyCompiler,
-        GovernancePresetId, IdempotencyLedger, IdempotencyLookup, KernelGovernancePdp,
-        KernelRequest, MemoryGovernanceLedger, OcapRequestMeta, PrincipalContext, PrincipalKind,
-        StaticClock,
+        AccessTier, ApprovalFlags, BlastRadiusBudget, GovernancePolicyCompiler, GovernancePresetId,
+        IdempotencyLedger, IdempotencyLookup, KernelGovernancePdp, KernelRequest,
+        MemoryGovernanceLedger, OcapRequestMeta, PrincipalContext, PrincipalKind, StaticClock,
     };
 
     let profile = maint_governance_core::SecurityGovernanceProfileV4::from_preset(
@@ -933,8 +932,8 @@ fn dst_plan9_kernel_router_cap_ns_idempotency_200_seeds() {
             op_id: "dst-op",
             trace_id: "dst-trace",
             action_name: "vfs.clean",
-            required_tier: ExposureTier::T1Reversible,
-            session_max_tier: ExposureTier::T1Reversible,
+            required_tier: AccessTier::ReversibleLocal,
+            session_max_tier: AccessTier::ReversibleLocal,
             req_flags: ApprovalFlags {
                 dry_run: false,
                 approve: true,
@@ -990,7 +989,7 @@ fn dst_plan9_kernel_router_cap_ns_idempotency_200_seeds() {
 #[test]
 fn series3_extreme_perf_and_ring0_formal_invariants_suite() {
     use maint_governance_core::{
-        ApprovalFlags, BlastRadiusBudget, ExposureTier, FixedRingNumericLedger,
+        AccessTier, ApprovalFlags, BlastRadiusBudget, FixedRingNumericLedger,
         GovernancePolicyCompiler, GovernancePresetId, KernelGovernancePdp, NumericKernelRequest,
         NumericOcapMeta, PrincipalKind, StaticClock,
     };
@@ -1009,8 +1008,8 @@ fn series3_extreme_perf_and_ring0_formal_invariants_suite() {
         seq: 1,
         domain_id: 3,
         op_code: 11,
-        required_tier: ExposureTier::T1Reversible,
-        session_max_tier: ExposureTier::T1Reversible,
+        required_tier: AccessTier::ReversibleLocal,
+        session_max_tier: AccessTier::ReversibleLocal,
         req_flags: ApprovalFlags {
             dry_run: false,
             approve: true,

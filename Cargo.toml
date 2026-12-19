@@ -26,13 +26,13 @@ members = [
 exclude = ["fuzz", "os"]
 
 [workspace.package]
-version = "4.0.0"
+version = "5.0.0"
 edition = "2024"
 rust-version = "1.89"
 authors = ["guiling"]
 license = "MIT"
 repository = "https://github.com/guilingzhouyi-creator/Maint"
-description = "Config-driven, zero-panic Rust Windows maintenance kernel, dual-IL telemetry daemons, and MCP agent backend"
+description = "Config-driven, zero-panic Rust host maintenance kernel, dual-privilege telemetry daemons, and stateless MCP 2026-07-28 backend"
 readme = "README.md"
 keywords = ["windows", "telemetry", "maintenance", "mcp", "daemon"]
 categories = ["command-line-utilities", "os::windows-apis"]
@@ -105,13 +105,13 @@ blake3 = "1.8"
 crossbeam-deque = "0.8"
 fastcdc = "5.0"
 flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
-hex = "0.4"
 libloading = "0.9"
 memchr = "2.8"
 mimalloc = { version = "0.1", default-features = false }
 rayon = "1.12"
 regex = { package = "regex-lite", version = "0.1" }
 rusqlite = { version = "0.44", features = ["bundled"] }
+rustix = { version = "1.1", features = ["fs"] }
 serde = { version = "1.0", default-features = false, features = ["derive", "alloc"] }
 serde_json = { version = "1.0", default-features = false, features = ["alloc", "raw_value"] }
 sha2 = { version = "0.11", default-features = false }

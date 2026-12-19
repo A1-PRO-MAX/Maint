@@ -57,7 +57,9 @@ pub use stats::{
     ceil_f64, detect_series_change_points, floor_f64, ln_f64, sqrt_f64,
 };
 pub use strings::{
-    StaticStrPair, format_hex_lower_32, lookup_static_str, push_bounded_single_line,
+    AccessTier, ApprovalMode, HEX_PAIRS, Severity, StaticStrPair, encode_hex_lower,
+    format_hex_lower_32, lookup_static_str, push_bounded_single_line, push_hex_lower,
+    push_hex_lower_32,
 };
 pub use uri_radix::{
     CompactUriRadixBuilder, CompactUriRadixTrie, KleenePrefixPolicy, KleeneVerdict,

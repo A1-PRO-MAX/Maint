@@ -147,7 +147,9 @@ mod catalog {
             resolve_file("deployments.ledger"),
             Some(hp.root().join("releases").join("deployments.jsonl"))
         );
-        assert_eq!(DATASET_CATALOG.len(), 23);
+        assert!(find_dataset("governance.profile").is_some());
+        assert!(find_dataset("config.docs_contract").is_some());
+        assert_eq!(DATASET_CATALOG.len(), 25);
     }
 
     #[test]
@@ -185,9 +187,9 @@ mod lkg_ring {
     }
 
     #[test]
-    fn lkg_ring_rotates_and_recovers_previous_generation_on_corruption() {
+    fn snapshot_ring_rotates_and_recovers_previous_generation_on_corruption() {
         let Ok(td) = tempfile::tempdir() else { return };
-        let ring = LkgRingStore::<CfgSnap>::for_out_dir(td.path(), "policy", 3);
+        let ring = SnapshotRingStore::<CfgSnap>::for_out_dir(td.path(), "policy", 3);
         assert!(ring.commit(&CfgSnap { rev: 1 }).is_ok());
         assert!(ring.commit(&CfgSnap { rev: 2 }).is_ok());
         assert_eq!(ring.load_latest_valid(), Some(CfgSnap { rev: 2 }));

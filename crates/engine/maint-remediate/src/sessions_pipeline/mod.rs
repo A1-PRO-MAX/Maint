@@ -94,8 +94,8 @@ pub struct UnifiedCliSummary {
     pub other_compact_count: usize,
     #[serde(rename = "otherCompactEstSaveMb")]
     pub other_compact_est_save_mb: f64,
-    #[serde(rename = "zcodeReclaimableMb")]
-    pub zcode_reclaimable_mb: f64,
+    #[serde(rename = "agentCacheReclaimableMb")]
+    pub agent_cache_reclaimable_mb: f64,
     #[serde(rename = "safeReclaimMb")]
     pub safe_reclaim_mb: f64,
     #[serde(rename = "uncompressedColdMb")]
@@ -158,7 +158,7 @@ pub(crate) fn run_unified_pipeline_with_backfill(
             &maint_governance::GovernanceRequest {
                 op_id: &op_id,
                 action_name: "sessions.pipeline",
-                required_tier: maint_core::ExposureTier::T1Reversible,
+                required_tier: maint_core::AccessTier::ReversibleLocal,
                 dry_run: false,
                 approve: true,
                 target_paths: &[],

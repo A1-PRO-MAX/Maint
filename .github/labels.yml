@@ -46,7 +46,7 @@
 
 - name: "area: analytics"
   color: "006b75"
-  description: "Audit, AutoGC, Governor, Sessions & Dedup (maint-observe, maint-remediate, maint-sessions)"
+  description: "Audit, Storage Reclaim, Governor, Sessions & Dedup (maint-observe, maint-remediate, maint-sessions)"
 
 - name: "area: cli"
   color: "1d76db"
@@ -83,7 +83,7 @@
 
 - name: "domain: storage-gc"
   color: "1d76db"
-  description: "4-Zone AutoGC, MDED05 dedup, ReFS CoW, WOF compression, and USN journals"
+  description: "4-Zone Storage Reclaim, BLAKE3 dedup, ReFS CoW, WOF compression, and USN journals"
 
 - name: "domain: network-tz"
   color: "006b75"

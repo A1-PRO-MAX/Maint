@@ -1,7 +1,7 @@
 //! Typed atomic JSON file store with UTF-8 BOM tolerance and SHA-256 verification.
 
 use crate::fs_port::{DataFsPort, StdDataFs};
-use maint_core::error::{MaintError, Result};
+use maint_core::error::Result;
 use maint_core::sync::sha256_hex_file;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -47,10 +47,7 @@ where
     /// Load and parse the JSON document via an explicit [`DataFsPort`] (supports DST `FaultInjectFs`).
     pub fn load_with_fs(&self, fs: &dyn DataFsPort) -> Result<T> {
         let raw = fs.read_bytes(&self.path)?;
-        let text = std::str::from_utf8(&raw).map_err(|e| {
-            MaintError::InvalidConfig(format!("invalid UTF-8 in `{}`: {e}", self.path.display()))
-        })?;
-        Ok(serde_json::from_str(maint_core::strip_utf8_bom(text))?)
+        Ok(maint_core::from_json_bytes(&raw)?)
     }
 
     #[must_use]

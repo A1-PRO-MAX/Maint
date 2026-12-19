@@ -1,5 +1,6 @@
 use super::AutoGcCandidate;
 use maint_core::config::catalog::{
+    ACCESS_TIER_ELEVATED_BATCH, ACCESS_TIER_READ_ONLY, ACCESS_TIER_REVERSIBLE_LOCAL,
     ACTION_KIND_CARGO_SWEEP, ACTION_KIND_COMPACT_NTFS_PATHS, ACTION_KIND_GIT_MAINTAIN,
     ACTION_KIND_NONE, ACTION_KIND_NTFS_IMMUTABLE_HARDLINK, ACTION_KIND_REFS_BLOCK_CLONE,
     ACTION_KIND_REMOVE_DIR, ACTION_KIND_REMOVE_PATHS_SIDECAR, ACTION_KIND_SPARSE_ZERO_PUNCH,
@@ -9,7 +10,7 @@ use maint_core::math::{bytes_to_gb, bytes_to_mb};
 use serde_json::Value;
 use std::path::Path;
 
-/// Declarative Auto-GC rule classification table joining categories to governance action tiers.
+/// Declarative storage-reclaim rule classification table joining categories to governance access tiers.
 #[derive(Debug, Clone, Copy)]
 pub struct AutoGcRuleSpec {
     pub category: &'static str,
@@ -21,115 +22,115 @@ pub struct AutoGcRuleSpec {
 pub const AUTOGC_RULES: &[AutoGcRuleSpec] = &[
     AutoGcRuleSpec {
         category: "IncrementalPrune",
-        action_tier: "T1_USER_AUTO_SAFE",
+        action_tier: ACCESS_TIER_REVERSIBLE_LOCAL,
         default_action_kind: ACTION_KIND_REMOVE_PATHS_SIDECAR,
         auto_safe_eligible: true,
     },
     AutoGcRuleSpec {
         category: "OrphanBucket",
-        action_tier: "T2_USER_APPROVAL_GATED",
+        action_tier: ACCESS_TIER_REVERSIBLE_LOCAL,
         default_action_kind: ACTION_KIND_REMOVE_DIR,
         auto_safe_eligible: true,
     },
     AutoGcRuleSpec {
         category: "UnindexedProject",
-        action_tier: "T0_READONLY",
+        action_tier: ACCESS_TIER_READ_ONLY,
         default_action_kind: ACTION_KIND_NONE,
         auto_safe_eligible: false,
     },
     AutoGcRuleSpec {
         category: "SccacheTrim",
-        action_tier: "T1_USER_AUTO_SAFE",
+        action_tier: ACCESS_TIER_REVERSIBLE_LOCAL,
         default_action_kind: ACTION_KIND_TRIM_SCCACHE_LRU,
         auto_safe_eligible: true,
     },
     AutoGcRuleSpec {
         category: "GradleCache",
-        action_tier: "T1_USER_AUTO_SAFE",
+        action_tier: ACCESS_TIER_REVERSIBLE_LOCAL,
         default_action_kind: ACTION_KIND_REMOVE_PATHS_SIDECAR,
         auto_safe_eligible: true,
     },
     AutoGcRuleSpec {
         category: "ToolLogs",
-        action_tier: "T1_USER_AUTO_SAFE",
+        action_tier: ACCESS_TIER_REVERSIBLE_LOCAL,
         default_action_kind: ACTION_KIND_REMOVE_DIR,
         auto_safe_eligible: true,
     },
     AutoGcRuleSpec {
         category: "DormantTool",
-        action_tier: "T0_READONLY",
+        action_tier: ACCESS_TIER_READ_ONLY,
         default_action_kind: ACTION_KIND_NONE,
         auto_safe_eligible: false,
     },
     AutoGcRuleSpec {
         category: "ToolchainCache",
-        action_tier: "T1_USER_AUTO_SAFE",
+        action_tier: ACCESS_TIER_REVERSIBLE_LOCAL,
         default_action_kind: ACTION_KIND_REMOVE_DIR,
         auto_safe_eligible: true,
     },
     AutoGcRuleSpec {
         category: "DeadToolchainFingerprint",
-        action_tier: "T1_USER_AUTO_SAFE",
+        action_tier: ACCESS_TIER_REVERSIBLE_LOCAL,
         default_action_kind: ACTION_KIND_REMOVE_DIR,
         auto_safe_eligible: true,
     },
     AutoGcRuleSpec {
         category: "DormantProjectArtifact",
-        action_tier: "T2_USER_APPROVAL_GATED",
+        action_tier: ACCESS_TIER_REVERSIBLE_LOCAL,
         default_action_kind: ACTION_KIND_REMOVE_DIR,
         auto_safe_eligible: true,
     },
     AutoGcRuleSpec {
         category: "AgentNtfsCompact",
-        action_tier: "T1_USER_AUTO_SAFE",
+        action_tier: ACCESS_TIER_REVERSIBLE_LOCAL,
         default_action_kind: ACTION_KIND_COMPACT_NTFS_PATHS,
         auto_safe_eligible: true,
     },
     AutoGcRuleSpec {
         category: "ColdWofCompress",
-        action_tier: "T1_USER_AUTO_SAFE",
+        action_tier: ACCESS_TIER_REVERSIBLE_LOCAL,
         default_action_kind: ACTION_KIND_COMPACT_NTFS_PATHS,
         auto_safe_eligible: true,
     },
     AutoGcRuleSpec {
         category: "RefsBlockClone",
-        action_tier: "T1_USER_AUTO_SAFE",
+        action_tier: ACCESS_TIER_REVERSIBLE_LOCAL,
         default_action_kind: ACTION_KIND_REFS_BLOCK_CLONE,
         auto_safe_eligible: true,
     },
     AutoGcRuleSpec {
         category: "NtfsImmutableHardlink",
-        action_tier: "T2_USER_APPROVAL_GATED",
+        action_tier: ACCESS_TIER_REVERSIBLE_LOCAL,
         default_action_kind: ACTION_KIND_NTFS_IMMUTABLE_HARDLINK,
         auto_safe_eligible: true,
     },
     AutoGcRuleSpec {
         category: "SparseZeroPunch",
-        action_tier: "T1_USER_AUTO_SAFE",
+        action_tier: ACCESS_TIER_REVERSIBLE_LOCAL,
         default_action_kind: ACTION_KIND_SPARSE_ZERO_PUNCH,
         auto_safe_eligible: true,
     },
     AutoGcRuleSpec {
         category: "SqliteVacuum",
-        action_tier: "T1_USER_AUTO_SAFE",
+        action_tier: ACCESS_TIER_REVERSIBLE_LOCAL,
         default_action_kind: ACTION_KIND_SQLITE_VACUUM,
         auto_safe_eligible: true,
     },
     AutoGcRuleSpec {
         category: "VhdxCompact",
-        action_tier: "T3_ELEVATED_BATCH",
+        action_tier: ACCESS_TIER_ELEVATED_BATCH,
         default_action_kind: ACTION_KIND_VHDX_COMPACT,
         auto_safe_eligible: false,
     },
     AutoGcRuleSpec {
-        category: "CustomAutoGc",
-        action_tier: "T2_CONFIRM",
+        category: "CustomStorageReclaim",
+        action_tier: ACCESS_TIER_REVERSIBLE_LOCAL,
         default_action_kind: ACTION_KIND_REMOVE_PATHS_SIDECAR,
         auto_safe_eligible: true,
     },
     AutoGcRuleSpec {
         category: "GitRepoBloat",
-        action_tier: "T2_USER_APPROVAL_GATED",
+        action_tier: ACCESS_TIER_REVERSIBLE_LOCAL,
         default_action_kind: ACTION_KIND_GIT_MAINTAIN,
         auto_safe_eligible: true,
     },

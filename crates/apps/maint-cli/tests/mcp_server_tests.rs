@@ -74,26 +74,18 @@ fn mcp_v2_dynamic_tools_resources_prompts_and_zone_registration_work() {
     });
     assert!(init_maint_home(&home, &reg, true).is_ok());
 
-    let init_r = handle_jsonrpc_value(
-        &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}),
+    let discover_r = handle_jsonrpc_value(
+        &json!({"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"protocolVersion":"2026-07-28"}}}),
         &home,
         &out_dir,
     );
     assert!(
-        init_r
+        discover_r
             .as_ref()
             .and_then(|v| v.pointer("/result/capabilities/resources"))
             .is_some()
     );
 
-    let notif = handle_jsonrpc_value(
-        &json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
-        &home,
-        &out_dir,
-    );
-    assert!(notif.is_none());
-
-    // Standard profile dynamically exposes 5-cluster surface (including maint_control_plane, before extensions configured).
     let list_std = handle_jsonrpc_value(
         &json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
         &home,
@@ -308,7 +300,7 @@ fn mcp_v2_dynamic_tools_resources_prompts_and_zone_registration_work() {
             "jsonrpc": "2.0",
             "id": 10,
             "method": "tools/call",
-            "params": { "name": "maint_storage_policy", "arguments": { "action": "get_autogc_policy" } }
+            "params": { "name": "maint_storage_policy", "arguments": { "action": "get_reclaim_policy" } }
         }),
         &home,
         &out_dir,
@@ -329,10 +321,10 @@ fn mcp_v2_dynamic_tools_resources_prompts_and_zone_registration_work() {
             "params": {
                 "name": "maint_storage_policy",
                 "arguments": {
-                    "action": "set_autogc_policy",
+                    "action": "set_reclaim_policy",
                     "dryRun": false,
                     "approve": true,
-                    "autogcPolicy": { "watermarkYellowGb": 20.0, "watermarkRedGb": 30.0 }
+                    "reclaimPolicy": { "watermarkYellowGb": 20.0, "watermarkRedGb": 30.0 }
                 }
             }
         }),
@@ -355,10 +347,10 @@ fn mcp_v2_dynamic_tools_resources_prompts_and_zone_registration_work() {
             "params": {
                 "name": "maint_storage_policy",
                 "arguments": {
-                    "action": "set_autogc_policy",
+                    "action": "set_reclaim_policy",
                     "dryRun": false,
                     "approve": true,
-                    "autogcPolicy": { "watermarkMode": "pct", "watermarkYellowPct": 28.0, "watermarkRedPct": 12.0 }
+                    "reclaimPolicy": { "watermark_mode": "pct", "watermark_yellow_pct": 28.0, "watermark_red_pct": 12.0 }
                 }
             }
         }),
@@ -401,15 +393,15 @@ fn mcp_v2_dynamic_tools_resources_prompts_and_zone_registration_work() {
                 "arguments": {
                     "action": "inspect",
                     "target": "probe_candidate",
-                    "mode": "autogc",
-                    "autogcRule": {
+                    "mode": "storage_reclaim",
+                    "reclaimRule": {
                         "id": "ag_custom_sdk",
                         "zoneId": "caches_blindspot",
                         "category": "CustomAutoGc",
                         "title": "Custom SDK Cache",
                         "origin": { "kind": "absolute", "path": sample_cache.display().to_string() },
                         "matcher": { "kind": "dir_size" },
-                        "actionTier": "T2_CONFIRM",
+                        "actionTier": "elevated_system",
                         "actionKind": "RemoveDir",
                         "safeAuto": false
                     }
@@ -434,17 +426,17 @@ fn mcp_v2_dynamic_tools_resources_prompts_and_zone_registration_work() {
             "params": {
                 "name": "maint_storage_policy",
                 "arguments": {
-                    "action": "register_autogc_path",
+                    "action": "register_reclaim_path",
                     "dryRun": false,
                     "approve": true,
-                    "autogcRule": {
+                    "reclaimRule": {
                         "id": "ag_custom_sdk",
                         "zoneId": "caches_blindspot",
                         "category": "CustomAutoGc",
                         "title": "Custom SDK Cache",
                         "origin": { "kind": "absolute", "path": sample_cache.display().to_string() },
                         "matcher": { "kind": "dir_size" },
-                        "actionTier": "T2_CONFIRM",
+                        "actionTier": "elevated_system",
                         "actionKind": "RemoveDir",
                         "safeAuto": false
                     }
@@ -469,10 +461,10 @@ fn mcp_v2_dynamic_tools_resources_prompts_and_zone_registration_work() {
             "params": {
                 "name": "maint_storage_policy",
                 "arguments": {
-                    "action": "register_autogc_path",
+                    "action": "register_reclaim_path",
                     "dryRun": false,
                     "approve": true,
-                    "autogcRule": {
+                    "reclaimRule": {
                         "id": "bad_sys_root",
                         "origin": { "kind": "absolute", "path": "C:\\" },
                         "actionKind": "RemoveDir",
@@ -498,7 +490,7 @@ fn mcp_v2_dynamic_tools_resources_prompts_and_zone_registration_work() {
             "method": "tools/call",
             "params": {
                 "name": "maint_observe",
-                "arguments": { "action": "inspect", "target": "autogc_paths", "limit": 5 }
+                "arguments": { "action": "inspect", "target": "storage_reclaim", "limit": 5 }
             }
         }),
         &home,
@@ -857,21 +849,21 @@ fn mcp_v2_dynamic_tools_resources_prompts_and_zone_registration_work() {
     assert_eq!(
         log_rep
             .as_ref()
-            .and_then(|v| v.pointer("/result/structuredContent/uniqClust"))
+            .and_then(|v| v.pointer("/result/structuredContent/uniqueClustersCount"))
             .and_then(Value::as_u64),
         Some(1)
     );
     assert_eq!(
         log_rep
             .as_ref()
-            .and_then(|v| v.pointer("/result/structuredContent/clusters/0/cnt"))
+            .and_then(|v| v.pointer("/result/structuredContent/clusters/0/count"))
             .and_then(Value::as_u64),
         Some(2)
     );
     assert!(
         log_rep
             .as_ref()
-            .and_then(|v| v.pointer("/result/structuredContent/extAnoms"))
+            .and_then(|v| v.pointer("/result/structuredContent/externalAnomalies"))
             .is_none()
     );
 
@@ -974,7 +966,7 @@ fn mcp_v2_dynamic_tools_resources_prompts_and_zone_registration_work() {
             .and_then(|v| v.pointer("/result/structuredContent/targets"))
             .and_then(Value::as_array)
             .map_or(0, Vec::len),
-        5
+        8
     );
 
     let cfg_doms = handle_jsonrpc_value(
@@ -1125,7 +1117,7 @@ fn mcp_v2_dynamic_tools_resources_prompts_and_zone_registration_work() {
                 .as_ref()
                 .and_then(|v| v.pointer("/result/contents/0/text"))
                 .and_then(Value::as_str)
-                .is_some_and(|s| s.contains("asyncapi: '3.0.0'"))
+                .is_some_and(|s| s.contains("asyncapi: '3.1.0'"))
         );
     }
 }
@@ -1233,78 +1225,56 @@ fn mcp_v2025_protocol_negotiation_validation_and_parity_work() {
     });
     assert!(init_maint_home(&home, &reg, true).is_ok());
 
-    // Protocol negotiation strictly enforces MCP 2026-07-28 and rejects/upgrades retired versions.
-    let init_latest = handle_jsonrpc_value(
-        &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2026-07-28"}}),
+    // Stateless MCP 2026-07-28: server/discover replaces initialize, and unsupported legacy stateful methods return -32601.
+    let discover_latest = handle_jsonrpc_value(
+        &json!({"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"protocolVersion":"2026-07-28"}}}),
         &home,
         &out_dir,
     );
     assert_eq!(
-        init_latest
+        discover_latest
             .as_ref()
-            .and_then(|v| v.pointer("/result/protocolVersion"))
+            .and_then(|v| v.pointer("/result/defaultProtocolVersion"))
             .and_then(Value::as_str),
         Some("2026-07-28")
     );
     assert!(
-        init_latest
+        discover_latest
             .as_ref()
-            .and_then(|v| v.pointer("/result/capabilities/logging"))
+            .and_then(|v| v.pointer("/result/capabilities"))
             .is_some()
     );
     assert!(
-        init_latest
+        discover_latest
             .as_ref()
-            .and_then(|v| v.pointer("/result/serverInfo/title"))
+            .and_then(|v| v.pointer("/result/serverInfo/name"))
             .and_then(Value::as_str)
             .is_some()
     );
 
-    let legacy_2025_11 = format!("{}-11-25", 2025);
-    let init_sunset_v1 = handle_jsonrpc_value(
-        &json!({"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion": legacy_2025_11}}),
+    let init_rejected = handle_jsonrpc_value(
+        &json!({"jsonrpc":"2.0","id":2,"method":"initialize","params":{}}),
         &home,
         &out_dir,
     );
     assert_eq!(
-        init_sunset_v1
+        init_rejected
             .as_ref()
-            .and_then(|v| v.pointer("/result/protocolVersion"))
-            .and_then(Value::as_str),
-        Some("2026-07-28")
+            .and_then(|v| v.pointer("/error/code"))
+            .and_then(Value::as_i64),
+        Some(-32601)
     );
-    let legacy_2025_06 = format!("{}-06-18", 2025);
-    let init_sunset_v0 = handle_jsonrpc_value(
-        &json!({"jsonrpc":"2.0","id":20,"method":"initialize","params":{"protocolVersion": legacy_2025_06}}),
-        &home,
-        &out_dir,
-    );
-    assert_eq!(
-        init_sunset_v0
-            .as_ref()
-            .and_then(|v| v.pointer("/result/protocolVersion"))
-            .and_then(Value::as_str),
-        Some("2026-07-28")
-    );
-
-    // logging/setLevel validation
-    let log_ok = handle_jsonrpc_value(
+    let set_level_rejected = handle_jsonrpc_value(
         &json!({"jsonrpc":"2.0","id":3,"method":"logging/setLevel","params":{"level":"warning"}}),
         &home,
         &out_dir,
     );
-    assert!(log_ok.as_ref().and_then(|v| v.get("result")).is_some());
-    let log_bad = handle_jsonrpc_value(
-        &json!({"jsonrpc":"2.0","id":4,"method":"logging/setLevel","params":{"level":"verbose"}}),
-        &home,
-        &out_dir,
-    );
     assert_eq!(
-        log_bad
+        set_level_rejected
             .as_ref()
             .and_then(|v| v.pointer("/error/code"))
             .and_then(Value::as_i64),
-        Some(-32602)
+        Some(-32601)
     );
 
     // resources/templates/list and parameterized template read
@@ -1955,8 +1925,8 @@ fn mcp_v2_ui_resources_templates_and_discovery_work() {
         .unwrap_or_default();
     for required in [
         "maint://runtime/daemons",
-        "maint://reports/memcache",
-        "maint://reports/gc-trend",
+        "maint://reports/memory-file-cache",
+        "maint://reports/storage-reclaim",
         "maint://reports/audit-history",
     ] {
         assert!(uris.contains(&required), "missing resource {required}");
@@ -1979,15 +1949,15 @@ fn mcp_v2_ui_resources_templates_and_discovery_work() {
                 .collect()
         })
         .unwrap_or_default();
-    assert!(tmpl_uris.contains(&"maint://reports/memcache{?hours}"));
+    assert!(tmpl_uris.contains(&"maint://reports/memory-file-cache{?hours}"));
     #[cfg(feature = "telemetry-digest")]
     assert!(tmpl_uris.contains(&"maint://telemetry/series{?window,bucket,domain}"));
 
     for uri in [
         "maint://runtime/daemons",
         "maint://reports/audit-history",
-        "maint://reports/memcache?hours=24",
-        "maint://reports/gc-trend",
+        "maint://reports/memory-file-cache?hours=24",
+        "maint://reports/storage-reclaim",
     ] {
         let r = handle_jsonrpc_value(
             &json!({ "jsonrpc": "2.0", "id": 203, "method": "resources/read", "params": { "uri": uri } }),
@@ -2024,7 +1994,7 @@ fn mcp_v2_ui_resources_templates_and_discovery_work() {
         assert!(!ep_txt.contains("secret-token-must-not-leak"));
 
         let series_res = handle_jsonrpc_value(
-            &json!({ "jsonrpc": "2.0", "id": 205, "method": "resources/read", "params": { "uri": "maint://telemetry/series?domain=disk_gc" } }),
+            &json!({ "jsonrpc": "2.0", "id": 205, "method": "resources/read", "params": { "uri": "maint://telemetry/series?domain=storage_reclaim" } }),
             &home,
             &out_dir,
         );
@@ -2043,7 +2013,7 @@ fn mcp_v2_ui_resources_templates_and_discovery_work() {
         assert!(
             series
                 .iter()
-                .all(|c| c.get("domain").and_then(Value::as_str) == Some("disk_gc"))
+                .all(|c| c.get("domain").and_then(Value::as_str) == Some("storage_reclaim"))
         );
     }
 
@@ -2201,19 +2171,20 @@ fn mcp_all_tools_declare_output_schema_resource_links_and_kind_section_errors() 
         .is_ok()
     );
 
-    let init = handle_jsonrpc_value_with_profile(
+    let discover = handle_jsonrpc_value_with_profile(
         &json!({
             "jsonrpc": "2.0",
             "id": 1,
-            "method": "initialize",
-            "params": { "protocolVersion": "2026-07-28" }
+            "method": "server/discover",
+            "params": { "_meta": { "protocolVersion": "2026-07-28" } }
         }),
         &home,
         &out_dir,
         Some(McpExposureProfile::Full),
     );
     assert_eq!(
-        init.as_ref()
+        discover
+            .as_ref()
             .and_then(|v| v.pointer("/result/serverInfo/_meta/binaryStale"))
             .and_then(Value::as_bool),
         Some(false)
@@ -2479,7 +2450,7 @@ fn mcp_cluster_ssot_parity_and_bounded_stdio_line() {
             "method": "tools/call",
             "params": {
                 "name": "maint_observe",
-                "arguments": { "action": "inspect", "target": "autogc_paths", "limit": 3 }
+                "arguments": { "action": "inspect", "target": "storage_reclaim", "limit": 3 }
             }
         }),
         &home,

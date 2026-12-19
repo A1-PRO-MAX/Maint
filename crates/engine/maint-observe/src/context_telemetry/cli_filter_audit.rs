@@ -56,41 +56,31 @@ pub struct CliFilterAudit {
     pub leaks: Vec<CliFilterLeakItem>,
 }
 
+fn resolve_data_dir_for_filter(config_dir: &Path, local_app: &Path) -> PathBuf {
+    if config_dir.join("history.db").is_file() {
+        return config_dir.to_path_buf();
+    }
+    if let Some(leaf) = config_dir.file_name().filter(|n| !n.is_empty()) {
+        return local_app.join(leaf);
+    }
+    config_dir.to_path_buf()
+}
+
 #[must_use]
 pub fn audit_cli_filter_leaks_with_cfg(rolling_days: i64, cg: &ContextGovCfg) -> CliFilterAudit {
-    if !cg.cli_filter_audit_enabled {
+    let raw_dir = cg.cli_filter_config_dir.trim();
+    if !cg.cli_filter_audit_enabled || raw_dir.is_empty() {
         return CliFilterAudit {
-            exists: false,
-            config_exists: false,
-            active_filters: 0,
             filters_trusted: true,
-            trusted_filters_count: 0,
-            commands_30d: 0,
-            output_tokens_30d: 0,
-            saved_pct_30d: 0.0,
-            saved_pct_7d: None,
-            all_time_commands: 0,
-            all_time_saved_tokens: 0,
-            all_time_saved_pct: 0.0,
-            oversized_excluded: 0,
-            parse_failures_30d: 0,
-            recall_elisions: 0,
-            recall_count: 0,
-            recall_rate_pct: 0.0,
-            leaks: Vec::new(),
+            ..Default::default()
         };
     }
     let udirs = maint_core::host_user_dirs();
-    let local_app = udirs.data_dir;
-    // INTEROP_EXTERNAL: external rtk CLI filter cache & SQLite store layout (`%APPDATA%/rtk`, `%LOCALAPPDATA%/rtk`).
-    let roam_dir = if !cg.cli_filter_config_dir.trim().is_empty() {
-        PathBuf::from(expand_env_vars(cg.cli_filter_config_dir.trim()))
-    } else {
-        udirs.config_dir.join("rtk")
-    };
+    let roam_dir = PathBuf::from(expand_env_vars(raw_dir));
+    let data_dir = resolve_data_dir_for_filter(&roam_dir, &udirs.data_dir);
 
-    let db_path = local_app.join("rtk").join("history.db");
-    let recall_path = local_app.join("rtk").join("recall.db");
+    let db_path = data_dir.join("history.db");
+    let recall_path = data_dir.join("recall.db");
     let cfg_exists = roam_dir.join("config.toml").is_file();
     let flt_path = roam_dir.join("filters.toml");
     let active_filters = std::fs::read_to_string(&flt_path)
@@ -100,7 +90,7 @@ pub fn audit_cli_filter_leaks_with_cfg(rolling_days: i64, cg: &ContextGovCfg) ->
                 .count()
         })
         .unwrap_or(0);
-    let trust_path = local_app.join("rtk").join("trusted_filters.json");
+    let trust_path = data_dir.join("trusted_filters.json");
     let (filters_trusted, trusted_filters_count) = check_cli_filter_trust(&flt_path, &trust_path);
 
     let (mut elisions_tot, mut recalls_tot) = (0i64, 0i64);
@@ -121,24 +111,13 @@ pub fn audit_cli_filter_leaks_with_cfg(rolling_days: i64, cg: &ContextGovCfg) ->
 
     if !db_path.is_file() {
         return CliFilterAudit {
-            exists: false,
             config_exists: cfg_exists,
             active_filters,
             filters_trusted,
             trusted_filters_count,
-            commands_30d: 0,
-            output_tokens_30d: 0,
-            saved_pct_30d: 0.0,
-            saved_pct_7d: None,
-            all_time_commands: 0,
-            all_time_saved_tokens: 0,
-            all_time_saved_pct: 0.0,
-            oversized_excluded: 0,
-            parse_failures_30d: 0,
             recall_elisions: elisions_tot,
             recall_count: recalls_tot,
-            recall_rate_pct: 0.0,
-            leaks: Vec::new(),
+            ..Default::default()
         };
     }
 
@@ -190,15 +169,12 @@ pub fn audit_cli_filter_leaks_with_cfg(rolling_days: i64, cg: &ContextGovCfg) ->
         ) {
             parse_fail_30d = pf;
         }
-        // INTEROP_EXTERNAL: external rtk history.db stores `rtk_cmd` column values.
         if let Ok(mut stmt) = con.prepare(
             "SELECT \
                CASE \
                  WHEN original_cmd LIKE 'npm run %' THEN substr(original_cmd, 1, 32) \
                  WHEN original_cmd LIKE 'python %' OR original_cmd LIKE 'python3 %' THEN 'python' \
-                 WHEN original_cmd LIKE 'pwsh %' THEN 'pwsh' \
                  WHEN original_cmd LIKE 'git status%' THEN 'git status' \
-                 WHEN rtk_cmd LIKE 'rtk rg%' THEN 'rg (filtered/shell)' \
                  ELSE substr(original_cmd, 1, 24) \
                END AS family, \
                COUNT(*) AS n, SUM(input_tokens) AS inp, SUM(output_tokens) AS outp, SUM(saved_tokens) AS sav \
@@ -244,7 +220,6 @@ pub fn audit_cli_filter_leaks_with_cfg(rolling_days: i64, cg: &ContextGovCfg) ->
     } else {
         0.0
     };
-
     let all_sav_pct = if all_in > 0 {
         round_n(all_sav as f64 * 100.0 / all_in as f64, 1)
     } else {

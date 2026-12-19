@@ -1,0 +1,142 @@
+{
+  "schema": 1,
+  "preset": "workstation-dev",
+  "optional": true,
+  "description": "Optional developer workstation example pack demonstrating opt-in AI agent adapters, IDE/cache cleanup rules, local proxy stack templates, and toolchain probes for <MAINT_HOME>/config/*.local.json.",
+  "targets": {
+    "policy": {
+      "version": "5.0.0",
+      "code_roots": [
+        "%USERPROFILE%/source",
+        "<DEV_DRIVE>/repos"
+      ],
+      "protected_prefixes": [
+        "%USERPROFILE%/Documents",
+        "%USERPROFILE%/source"
+      ],
+      "thresholds": {
+        "system_volume_free_healthy_gib": 100.0,
+        "system_volume_free_critical_gib": 64.0,
+        "workspace_volume_free_healthy_gib": 40.0,
+        "elevated_approval_threshold_gib": 2.0,
+        "temp_file_retention_days": 7,
+        "rule_triggers_gib": {
+          "os.directx_shader_cache": 1.0,
+          "os.recycle_bin": 2.0,
+          "storage.gpu_shader_cache": 2.0,
+          "storage.ide_build_cache": 4.0
+        }
+      },
+      "autogc": {
+        "auto_safe_tier1": true,
+        "governor_auto_trigger": true,
+        "watermark_mode": "gb",
+        "wof_algorithm": "adaptive",
+        "cargo_pruner_mode": "native",
+        "git_gc": {
+          "enabled": false
+        }
+      },
+      "mcp": {
+        "profile": "standard",
+        "expose_mutation_tools": true,
+        "default_dry_run": true,
+        "summary_only_plans": true
+      },
+      "governance_runtime": {
+        "default_preset": "agent_sandbox",
+        "permit_ttl_sec": 90,
+        "ledger_flush_mode": "hybrid_tiered",
+        "ledger_max_buffered_receipts": 16,
+        "ledger_flush_interval_ms": 500
+      },
+      "registered_autogc_paths": [
+        {
+          "id": "custom.local_shader_cache",
+          "label": "Local Graphics Shader Cache",
+          "zone_id": "caches_blindspot",
+          "path": "%LOCALAPPDATA%/ExampleEngine/ShaderCache",
+          "tier": "reversible_local",
+          "min_age_days": 14,
+          "min_mb": 256,
+          "enabled": false
+        }
+      ]
+    },
+    "network": {
+      "schema": 1,
+      "profile": {
+        "enabled": false,
+        "preset": "auto_proxy",
+        "auto_detect_proxy": true,
+        "proxy_env_cascade": false,
+        "timezone_cascade": false
+      },
+      "stacks": {
+        "schema": 1,
+        "stacks": [
+          {
+            "id": "local-dev-proxy",
+            "label": "Local Developer Loopback Proxy",
+            "enabled": false,
+            "routeMode": "ProxyFirst",
+            "noProxyMode": "Auto",
+            "envCaseMode": "DualCase"
+          }
+        ]
+      }
+    },
+    "catalog_overrides": {
+      "schema": 1,
+      "updated": "2026-12-19",
+      "agentCatalog": {
+        "adapters": [
+          {
+            "id": "example-coding-agent",
+            "kind": "jsonl_turns",
+            "label": "Example Coding Agent",
+            "store_paths": [
+              "%USERPROFILE%/.example-agent/sessions"
+            ],
+            "log_dirs": [
+              "%USERPROFILE%/.example-agent/logs"
+            ],
+            "log_prune_days": 14,
+            "lzx_compress_enabled": true,
+            "enabled": false
+          }
+        ],
+        "default_noise_keywords": [
+          "heartbeat_ping"
+        ]
+      },
+      "proxyStacks": {
+        "stacks": [
+          {
+            "id": "loopback-mixed-proxy",
+            "label": "Loopback Mixed Proxy Client",
+            "process_names": [
+              "proxy-core.exe"
+            ],
+            "default_ports": [
+              7890,
+              7897
+            ],
+            "default_protocol": "mixed",
+            "is_bridge": false
+          }
+        ]
+      },
+      "toolchainProbes": [
+        {
+          "id": "node-runtime",
+          "executable": "node",
+          "tz_args": [
+            "-e",
+            "console.log(Intl.DateTimeFormat().resolvedOptions().timeZone)"
+          ]
+        }
+      ]
+    }
+  }
+}

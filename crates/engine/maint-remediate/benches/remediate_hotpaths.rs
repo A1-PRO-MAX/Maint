@@ -49,7 +49,7 @@ fn main() {
         }
         records.sort_unstable_by_key(|r| r.path_hash128);
         let idx = EdgeCacheIndex::from_records(records);
-        runner.run_batched("mded05_edge_cache_lookup", 10, 40, 200, || {
+        runner.run_batched("dedup_edge_cache_lookup", 10, 40, 200, || {
             let mut hits = 0usize;
             for q in 0..queries {
                 let mut needle = [0u8; 16];
@@ -95,7 +95,7 @@ fn main() {
                 edge_blake3: [0x22u8; 32],
             });
         }
-        runner.run("mded06_merge_50k_records", 3, 20, || {
+        runner.run("dedup_merge_50k_records", 3, 20, || {
             let mut merged_count = 0usize;
             let mut running_crc = 0u32;
             maint_remediate::dedup::for_each_merged_edge_record(&base_50k, &updates_5k, |r| {

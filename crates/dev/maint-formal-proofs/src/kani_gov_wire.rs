@@ -1,7 +1,7 @@
 //! Shard 2 Kani symbolic proofs: host `maint-governance-core` gates & URI boundary proofs.
 
 use maint_governance_core::{
-    ApprovalFlags, ExposureTier, check_dry_run_plan_gate, check_mutation_approval_gate,
+    AccessTier, ApprovalFlags, check_dry_run_plan_gate, check_mutation_approval_gate,
     uri_within_prefix,
 };
 
@@ -9,11 +9,12 @@ use maint_governance_core::{
 #[kani::unwind(16)]
 fn kani_kernel_approval_and_dry_run_gate_partition() {
     let tier_bits: u8 = kani::any();
-    kani::assume(tier_bits <= 2);
+    kani::assume(tier_bits <= 3);
     let tier = match tier_bits {
-        0 => ExposureTier::T0ReadOnly,
-        1 => ExposureTier::T1Reversible,
-        _ => ExposureTier::T2Elevated,
+        0 => AccessTier::ReadOnly,
+        1 => AccessTier::ReversibleLocal,
+        2 => AccessTier::ElevatedSystem,
+        _ => AccessTier::ElevatedBatch,
     };
     let req = ApprovalFlags {
         dry_run: kani::any(),
@@ -25,7 +26,7 @@ fn kani_kernel_approval_and_dry_run_gate_partition() {
     };
     let execute = check_mutation_approval_gate(tier, req, session);
     let plan_only = check_dry_run_plan_gate(tier, req, session);
-    if matches!(tier, ExposureTier::T0ReadOnly) {
+    if matches!(tier, AccessTier::ReadOnly) {
         assert!(execute);
         assert!(!plan_only);
     } else {

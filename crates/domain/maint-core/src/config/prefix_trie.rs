@@ -1,7 +1,8 @@
-//! O(depth) component-wise prefix trie for `policy.protected_prefixes` checks.
+//! O(depth) component-wise prefix trie for `policy.protected_prefixes`, unified atop
+//! [`maint_primitives::CompactUriRadixTrie`] and [`maint_primitives::PathStyle`].
 
-use crate::FastHashMap;
-use crate::config::{expand_env_vars, normalize_win_path};
+use crate::config::expand_env_vars;
+use maint_primitives::{CompactUriRadixBuilder, CompactUriRadixTrie, PathStyle};
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -14,27 +15,61 @@ fn prefix_trie_epoch_ms() -> u64 {
     base.elapsed().as_millis().min(u128::from(u64::MAX)) as u64
 }
 
-#[derive(Debug, Default, Clone)]
-struct TrieNode {
-    terminal: bool,
-    children: FastHashMap<String, TrieNode>,
-}
+static TRIE_REVISION_COUNTER: AtomicU64 = AtomicU64::new(1);
 
-/// Case-insensitive (ASCII-folded) component prefix trie compiled from `Policy.protected_prefixes`.
-#[derive(Debug, Default, Clone)]
+/// OS-neutral component prefix trie compiled from `Policy.protected_prefixes`.
+///
+/// Backed by bare-metal [`CompactUriRadixTrie`] with monotonic `revision` + content/env hashes
+/// (eliminating `(raw_ptr, raw_len)` aliasing bugs).
+#[derive(Debug, Clone)]
 pub struct PathPrefixTrie {
-    root: TrieNode,
-    fingerprint: u64,
+    trie: CompactUriRadixTrie<()>,
+    style: PathStyle,
+    raw_hash: u64,
+    env_hash: u64,
+    revision: u64,
     non_empty_prefixes: usize,
     watched_env_keys: Vec<String>,
-    raw_ptr: usize,
-    raw_len: usize,
     last_env_ok_ms: Arc<AtomicU64>,
 }
 
+impl Default for PathPrefixTrie {
+    fn default() -> Self {
+        let style = PathStyle::for_separator(std::path::MAIN_SEPARATOR);
+        Self {
+            trie: CompactUriRadixTrie::new(style.case_sensitive),
+            style,
+            raw_hash: maint_primitives::FNV1A_OFFSET_BASIS,
+            env_hash: maint_primitives::FNV1A_OFFSET_BASIS,
+            revision: 0,
+            non_empty_prefixes: 0,
+            watched_env_keys: Vec::new(),
+            last_env_ok_ms: Arc::new(AtomicU64::new(0)),
+        }
+    }
+}
+
+/// Fast zero-alloc word-wise hash extension for cache-coherence verification across `Policy` clones.
+#[inline]
+fn fast_hash_extend(mut hash: u64, bytes: &[u8]) -> u64 {
+    const K: u64 = 0x517c_c1b7_2722_0a95;
+    hash = hash.wrapping_add(bytes.len() as u64);
+    let (chunks, rem) = bytes.as_chunks::<8>();
+    for c in chunks {
+        hash = (hash ^ u64::from_ne_bytes(*c)).wrapping_mul(K);
+    }
+    if !rem.is_empty() {
+        let mut tail = 0u64;
+        for (i, &b) in rem.iter().enumerate() {
+            tail |= u64::from(b) << (i * 8);
+        }
+        hash = (hash ^ tail).wrapping_mul(K);
+    }
+    hash
+}
+
 fn fnv1a_extend(hash: u64, bytes: &[u8]) -> u64 {
-    let h = crate::fnv1a64_update(hash, bytes);
-    crate::fnv1a64_update(h, &[0xff])
+    fast_hash_extend(hash, bytes)
 }
 
 fn extract_env_keys(raw_prefixes: &[String]) -> Vec<String> {
@@ -64,14 +99,16 @@ fn extract_env_keys(raw_prefixes: &[String]) -> Vec<String> {
     keys.into_iter().collect()
 }
 
-pub(crate) fn compute_prefixes_fingerprint(
-    raw_prefixes: &[String],
-    watched_env_keys: &[String],
-) -> u64 {
-    let mut h = maint_primitives::FNV1A_OFFSET_BASIS;
+pub(crate) fn compute_raw_prefixes_hash(raw_prefixes: &[String]) -> u64 {
+    let mut h = maint_primitives::FNV1A_OFFSET_BASIS ^ (raw_prefixes.len() as u64);
     for p in raw_prefixes {
-        h = fnv1a_extend(h, p.as_bytes());
+        h = fast_hash_extend(h, p.as_bytes());
     }
+    h
+}
+
+pub(crate) fn compute_env_keys_hash(watched_env_keys: &[String]) -> u64 {
+    let mut h = maint_primitives::FNV1A_OFFSET_BASIS;
     for k in watched_env_keys {
         h = fnv1a_extend(h, k.as_bytes());
         if let Ok(v) = std::env::var(k) {
@@ -83,64 +120,83 @@ pub(crate) fn compute_prefixes_fingerprint(
 
 impl PathPrefixTrie {
     /// Compile a component trie from raw `protected_prefixes` entries, expanding `%VAR%` placeholders once.
+    ///
+    /// Selects `PathStyle::WINDOWS` (dual-separator, ASCII case-insensitive) on Windows hosts OR when
+    /// any prefix uses Windows backslash/drive-letter syntax so cross-platform tests and policies never
+    /// bypass Windows protected roots on POSIX hosts.
     #[must_use]
     pub fn compile(raw_prefixes: &[String]) -> Self {
+        let mut style = PathStyle::for_separator(std::path::MAIN_SEPARATOR);
+        if style.case_sensitive
+            && raw_prefixes.iter().any(|raw| {
+                let expanded = expand_env_vars(raw);
+                PathStyle::for_path_hint(&expanded, std::path::MAIN_SEPARATOR) == PathStyle::WINDOWS
+            })
+        {
+            style = PathStyle::WINDOWS;
+        }
+        Self::compile_with_style(raw_prefixes, style)
+    }
+
+    /// Compile a component trie using an explicit [`PathStyle`].
+    #[must_use]
+    pub fn compile_with_style(raw_prefixes: &[String], style: PathStyle) -> Self {
         let watched_env_keys = extract_env_keys(raw_prefixes);
-        let fingerprint = compute_prefixes_fingerprint(raw_prefixes, &watched_env_keys);
-        let mut root = TrieNode::default();
+        let raw_hash = compute_raw_prefixes_hash(raw_prefixes);
+        let env_hash = compute_env_keys_hash(&watched_env_keys);
+        let mut builder = CompactUriRadixBuilder::<()>::new(style);
         let mut non_empty_prefixes = 0usize;
 
         for raw in raw_prefixes {
             let expanded = expand_env_vars(raw);
-            let norm = normalize_win_path(Path::new(&expanded)).to_ascii_lowercase();
-            if norm.is_empty() {
+            let stripped = Self::normalize_str_view(expanded.trim());
+            let trimmed = stripped.trim_matches(['\\', '/']);
+            if trimmed.is_empty() && !stripped.starts_with('/') {
                 continue;
             }
-            let mut segs = norm.split('\\').filter(|s| !s.is_empty()).peekable();
-            if segs.peek().is_none() {
+            if stripped.trim().is_empty() {
                 continue;
             }
             non_empty_prefixes += 1;
-            let mut cur = &mut root;
-            for seg in segs {
-                cur = cur.children.entry(seg.to_owned()).or_default();
-            }
-            cur.terminal = true;
+            builder.insert(stripped, ());
         }
 
         Self {
-            root,
-            fingerprint,
+            trie: builder.build(),
+            style,
+            raw_hash,
+            env_hash,
+            revision: TRIE_REVISION_COUNTER.fetch_add(1, Ordering::Relaxed),
             non_empty_prefixes,
             watched_env_keys,
-            raw_ptr: raw_prefixes.as_ptr() as usize,
-            raw_len: raw_prefixes.len(),
             last_env_ok_ms: Arc::new(AtomicU64::new(prefix_trie_epoch_ms())),
         }
     }
 
     #[must_use]
+    pub const fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Verify cache validity strictly by content hash + env hash (zero `(raw_ptr, raw_len)` aliasing).
+    #[must_use]
     pub fn matches_current(&self, raw_prefixes: &[String]) -> bool {
-        let same_slice =
-            self.raw_ptr == raw_prefixes.as_ptr() as usize && self.raw_len == raw_prefixes.len();
-        if same_slice {
-            if self.watched_env_keys.is_empty() {
-                return true;
-            }
-            let now_ms = prefix_trie_epoch_ms();
-            let last_ms = self.last_env_ok_ms.load(Ordering::Relaxed);
-            if now_ms.saturating_sub(last_ms) < 2_000 {
-                return true;
-            }
-            if compute_prefixes_fingerprint(raw_prefixes, &self.watched_env_keys)
-                == self.fingerprint
-            {
-                self.last_env_ok_ms.store(now_ms, Ordering::Relaxed);
-                return true;
-            }
+        if compute_raw_prefixes_hash(raw_prefixes) != self.raw_hash {
             return false;
         }
-        compute_prefixes_fingerprint(raw_prefixes, &self.watched_env_keys) == self.fingerprint
+        if self.watched_env_keys.is_empty() {
+            return true;
+        }
+        let now_ms = prefix_trie_epoch_ms();
+        let last_ms = self.last_env_ok_ms.load(Ordering::Relaxed);
+        if now_ms.saturating_sub(last_ms) < 2_000 {
+            return true;
+        }
+        if compute_env_keys_hash(&self.watched_env_keys) == self.env_hash {
+            self.last_env_ok_ms.store(now_ms, Ordering::Relaxed);
+            return true;
+        }
+        false
     }
 
     #[must_use]
@@ -154,59 +210,37 @@ impl PathPrefixTrie {
             .unwrap_or(raw)
     }
 
-    fn lookup_child<'a>(node: &'a TrieNode, seg: &str) -> Option<&'a TrieNode> {
-        // Zero-allocation ASCII lowercase folding for components up to 160 UTF-8 bytes.
-        let b = seg.as_bytes();
-        if b.len() <= 160 {
-            let mut buf = [0u8; 160];
-            for (dst, &src) in buf.iter_mut().zip(b.iter()) {
-                *dst = src.to_ascii_lowercase();
-            }
-            if let Ok(folded) = std::str::from_utf8(&buf[..b.len()]) {
-                return node.children.get(folded);
-            }
-        }
-        node.children.get(&seg.to_ascii_lowercase())
-    }
-
     /// Return `true` when `candidate` equals or sits inside any registered protected prefix.
     #[must_use]
     pub fn contains_or_is_descendant(&self, candidate: &Path) -> bool {
         let lossy = candidate.to_string_lossy();
-        let trimmed = Self::normalize_str_view(&lossy).trim_matches(['\\', '/']);
-        if trimmed.is_empty() {
+        let view = Self::normalize_str_view(lossy.trim());
+        if view.trim_matches(['\\', '/']).is_empty() {
             return true;
         }
-        let mut cur = &self.root;
-        let mut had_seg = false;
-        for seg in trimmed.split(['\\', '/']).filter(|s| !s.is_empty()) {
-            had_seg = true;
-            if cur.terminal {
-                return true;
-            }
-            let Some(next) = Self::lookup_child(cur, seg) else {
-                return false;
-            };
-            cur = next;
-        }
-        had_seg && cur.terminal
+        self.trie.has_any_prefix_match(view, self.style)
     }
 
     /// Return `true` when `candidate` is an ancestor of (or equal to) any protected prefix.
     #[must_use]
     pub fn is_ancestor_or_equal(&self, candidate: &Path) -> bool {
         let lossy = candidate.to_string_lossy();
-        let trimmed = Self::normalize_str_view(&lossy).trim_matches(['\\', '/']);
-        if trimmed.is_empty() {
+        let view = Self::normalize_str_view(lossy.trim());
+        if view.trim_matches(['\\', '/']).is_empty() {
             return true;
         }
-        let mut cur = &self.root;
-        for seg in trimmed.split(['\\', '/']).filter(|s| !s.is_empty()) {
-            let Some(next) = Self::lookup_child(cur, seg) else {
-                return false;
-            };
-            cur = next;
+        self.trie.is_ancestor_or_equal(view, self.style)
+    }
+
+    /// Single-pass check returning `true` when `candidate` is either inside a protected prefix
+    /// OR an ancestor of (or equal to) any protected prefix.
+    #[must_use]
+    pub fn contains_or_is_ancestor(&self, candidate: &Path) -> bool {
+        let lossy = candidate.to_string_lossy();
+        let view = Self::normalize_str_view(lossy.trim());
+        if view.trim_matches(['\\', '/']).is_empty() {
+            return true;
         }
-        cur.terminal || !cur.children.is_empty()
+        self.trie.subtree_may_contain_match(view, self.style)
     }
 }

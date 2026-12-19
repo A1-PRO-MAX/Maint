@@ -41,25 +41,20 @@ pub(super) struct CargoBucketScanOut<'a> {
     pub sidecar: &'a mut BTreeMap<String, Vec<String>>,
 }
 
-fn volume_drive_key(path: &Path) -> Option<String> {
-    let norm = maint_core::config::normalize_win_path(path);
-    let trimmed = norm.trim();
-    let bytes = trimmed.as_bytes();
-    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
-        Some(format!("{}:", (bytes[0] as char).to_ascii_uppercase()))
-    } else {
-        None
-    }
-}
-
 #[doc(hidden)]
 pub fn usn_covers_root_volume(root: &Path, dirty_prefixes: &[String]) -> bool {
-    let Some(root_drv) = volume_drive_key(root) else {
+    let drv_key = |p: &Path| {
+        let norm = maint_core::config::normalize_win_path(p);
+        let b = norm.trim().as_bytes();
+        (b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':')
+            .then(|| format!("{}:", (b[0] as char).to_ascii_uppercase()))
+    };
+    let Some(root_drv) = drv_key(root) else {
         return false;
     };
     dirty_prefixes
         .iter()
-        .any(|raw| volume_drive_key(Path::new(raw.trim())).is_some_and(|drv| drv == root_drv))
+        .any(|raw| drv_key(Path::new(raw.trim())).is_some_and(|drv| drv == root_drv))
 }
 
 #[doc(hidden)]
@@ -86,23 +81,20 @@ pub(super) fn scan_cargo_buckets_into(
     out: &mut CargoBucketScanOut<'_>,
     alloc_id: &mut impl FnMut() -> String,
 ) {
-    let CargoBucketScanCtx {
-        policy,
-        autogc,
-        opts,
-        home,
-        dev_root_opt,
-        dev_tag,
-        watermark,
-        cargo_busy,
-        shared_kondo_projects,
-        usn_dirty_prefixes,
-        cached_dev_zone,
-    } = *ctx;
-    let dev_breakdown = &mut *out.dev_breakdown;
-    let bucket_bytes_out = &mut *out.bucket_bytes;
-    let candidates = &mut *out.candidates;
-    let sidecar = &mut *out.sidecar;
+    let (policy, autogc, opts, home) = (ctx.policy, ctx.autogc, ctx.opts, ctx.home);
+    let (dev_root_opt, dev_tag, watermark, cargo_busy) =
+        (ctx.dev_root_opt, ctx.dev_tag, ctx.watermark, ctx.cargo_busy);
+    let (shared_kondo_projects, usn_dirty_prefixes, cached_dev_zone) = (
+        ctx.shared_kondo_projects,
+        ctx.usn_dirty_prefixes,
+        ctx.cached_dev_zone,
+    );
+    let (dev_breakdown, bucket_bytes_out, candidates, sidecar) = (
+        &mut *out.dev_breakdown,
+        &mut *out.bucket_bytes,
+        &mut *out.candidates,
+        &mut *out.sidecar,
+    );
     let live_projects = shared_kondo_projects
         .map(build_live_cargo_projects_from)
         .unwrap_or_else(|| discover_live_cargo_projects(policy, home));
@@ -252,9 +244,8 @@ pub(super) fn scan_cargo_buckets_into(
         },
     );
 
-    let cargo_build_tot_bytes: u64 = cached_reused_bytes
+    let cargo_build_tot_bytes = cached_reused_bytes
         .saturating_add(scanned_buckets.iter().map(|(phys, _)| *phys).sum::<u64>());
-    // Apply soft 4 GiB per-bucket target when cumulative cargo-build exceeds 16 GiB across buckets.
     let cap_mb = if cargo_build_tot_bytes > 16 * BYTES_PER_GIB_U64 {
         base_cap_mb.min(red_soft_cap_mb)
     } else {

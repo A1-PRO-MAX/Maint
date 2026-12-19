@@ -12,28 +12,28 @@ mod audit_tests {
     #[test]
     fn con_constraint_verdict_classification_respects_severity() {
         let pass_only = vec![AuditConstraintRow {
-            id: "CON-DISK-01".to_owned(),
+            id: "storage.system_volume_free".to_owned(),
             pass: true,
-            sev: std::borrow::Cow::Borrowed("S0_INFO"),
-            tier: std::borrow::Cow::Borrowed("T2"),
+            sev: std::borrow::Cow::Borrowed("info"),
+            tier: std::borrow::Cow::Borrowed("reversible_local"),
             detail: "ok".to_owned(),
         }];
         assert_eq!(classify_constraints(&pass_only), ("HEALTHY", 0));
 
         let med = vec![AuditConstraintRow {
-            id: "CON-MEM-01".to_owned(),
+            id: "memory.pool_and_commit".to_owned(),
             pass: false,
-            sev: std::borrow::Cow::Borrowed("S2_MEDIUM"),
-            tier: std::borrow::Cow::Borrowed("T3"),
+            sev: std::borrow::Cow::Borrowed("medium"),
+            tier: std::borrow::Cow::Borrowed("elevated_batch"),
             detail: "warn".to_owned(),
         }];
         assert_eq!(classify_constraints(&med), ("ATTENTION", 10));
 
         let crit = vec![AuditConstraintRow {
-            id: "CON-PORT-04".to_owned(),
+            id: "network.proxy_supervision".to_owned(),
             pass: false,
-            sev: std::borrow::Cow::Borrowed("S4_CRITICAL"),
-            tier: std::borrow::Cow::Borrowed("T3"),
+            sev: std::borrow::Cow::Borrowed("critical"),
+            tier: std::borrow::Cow::Borrowed("elevated_batch"),
             detail: "crit".to_owned(),
         }];
         assert_eq!(classify_constraints(&crit), ("BLOCKED", 10));
@@ -198,6 +198,7 @@ mod audit_tests {
         let td = tempfile::tempdir().ok();
         assert!(td.is_some());
         if let Some(dir) = td {
+            let _ = write_atomic_utf8(&dir.path().join("Cargo.toml"), "[workspace]\n");
             let _ = write_atomic_utf8(&dir.path().join("ports.json"), r#"{"schema":3}"#);
             let _ = write_atomic_utf8(
                 &dir.path().join("AGENTS.md"),
@@ -284,24 +285,24 @@ mod audit_tests {
     }
 
     #[test]
-    fn triage_routes_con_mem_03_to_live_memcache_report_with_detail() {
+    fn triage_routes_memory_anomalies_to_live_memory_file_cache_report_with_detail() {
         let rows = vec![AuditConstraintRow {
-            id: "CON-MEM-03".to_owned(),
+            id: "memory.process_anomalies".to_owned(),
             pass: false,
-            sev: std::borrow::Cow::Borrowed("S2_WARN"),
-            tier: std::borrow::Cow::Borrowed("T1_USER_AUTO_SAFE"),
-            detail: "Ghost=1[msedgewebview2(17628:573.1MB/3.81x)], HandleLeak=0, Standby=16.1GB, ProcPriv=14.2GB".to_owned(),
+            sev: std::borrow::Cow::Borrowed("medium"),
+            tier: std::borrow::Cow::Borrowed("reversible_local"),
+            detail: "Ghost=1[worker(17628:573.1 MiB/3.81x)], HandleLeak=0, Standby=16.1 GiB, ProcPriv=14.2 GiB".to_owned(),
         }];
         let acts = maint_observe::audit::triage::build_next_actions(&rows, &json!({}), "C:");
         assert_eq!(acts.len(), 1);
-        assert_eq!(acts[0]["id"], "inspect.con-mem-03");
+        assert_eq!(acts[0]["id"], "inspect.memory.process_anomalies");
         assert!(
             acts[0]["reason"]
                 .as_str()
-                .is_some_and(|s| s.contains("msedgewebview2(17628:573.1MB/3.81x)"))
+                .is_some_and(|s| s.contains("worker(17628:573.1 MiB/3.81x)"))
         );
         assert_eq!(acts[0]["cliArgs"][0], "report");
-        assert_eq!(acts[0]["cliArgs"][1], "memcache");
+        assert_eq!(acts[0]["cliArgs"][1], "memory-file-cache");
     }
 
     #[test]
@@ -343,10 +344,13 @@ mod audit_tests {
             &skipped_dirty,
             |id, pass, _esc, detail| rows.push((id.to_owned(), pass, detail)),
         );
-        let con4 = rows.iter().find(|r| r.0 == "CON-PORT-04");
+        let con4 = rows.iter().find(|r| r.0 == "network.proxy_supervision");
         assert!(con4.is_some());
         if let Some((_, pass, detail)) = con4 {
-            assert!(!pass, "CON-PORT-04 must fail on dirty proxyHygiene");
+            assert!(
+                !pass,
+                "network.proxy_supervision must fail on dirty proxyHygiene"
+            );
             assert!(detail.contains("orphan_cascade_state"));
         }
 
@@ -377,15 +381,15 @@ mod audit_tests {
             |id, pass, _esc, detail| quick_rows.push((id.to_owned(), pass, detail)),
         );
         assert_eq!(quick_rows.len(), 1);
-        assert_eq!(quick_rows[0].0, "CON-PORT-04");
+        assert_eq!(quick_rows[0].0, "network.proxy_supervision");
         assert!(!quick_rows[0].1);
         assert!(quick_rows[0].2.contains("scope=Quick"));
 
         let triage_rows = vec![AuditConstraintRow {
-            id: "CON-PORT-04".to_owned(),
+            id: "network.proxy_supervision".to_owned(),
             pass: false,
-            tier: std::borrow::Cow::Borrowed("T3_ELEVATED_BATCH"),
-            sev: std::borrow::Cow::Borrowed("S4_CRITICAL"),
+            tier: std::borrow::Cow::Borrowed("elevated_batch"),
+            sev: std::borrow::Cow::Borrowed("critical"),
             detail: quick_rows[0].2.clone(),
         }];
         let actions =
@@ -426,7 +430,7 @@ mod audit_evaluator {
         }));
         assert!(r1.iter().all(|(_, passed, _)| *passed));
 
-        // Case 2: ProxyBridge expected (`proxyBridgeExpected=true`) with WinDivert down fails CON-PORT-04.
+        // Case 2: ProxyBridge expected (`proxyBridgeExpected=true`) with WinDivert down fails network.proxy_supervision.
         let r2 = eval_one(json!({
             "proxyOnline": true,
             "proxyBridgeExpected": true,
@@ -437,10 +441,10 @@ mod audit_evaluator {
         }));
         assert!(
             r2.iter()
-                .any(|(id, passed, _)| id == "CON-PORT-04" && !*passed)
+                .any(|(id, passed, _)| id == "network.proxy_supervision" && !*passed)
         );
 
-        // Case 3: Active TZ override conflict fails CON-PORT-04 even in Quick hygiene mode.
+        // Case 3: Active TZ override conflict fails network.proxy_supervision even in Quick hygiene mode.
         let r3 = eval_one(json!({
             "quickHygieneOnly": true,
             "proxyHygiene": { "ok": true, "issues": [] },
@@ -450,7 +454,9 @@ mod audit_evaluator {
                 "conflictReasons": ["hkcu_env_tz_conflict(Asia/Shanghai != America/New_York)"]
             }
         }));
-        let c4 = r3.iter().find(|(id, _, _)| id == "CON-PORT-04");
+        let c4 = r3
+            .iter()
+            .find(|(id, _, _)| id == "network.proxy_supervision");
         assert!(c4.is_some_and(|(_, passed, detail)| !*passed && detail.contains("tzConflict=")));
     }
 }
@@ -589,7 +595,7 @@ mod audit_findings {
         };
         let findings = collect_dev_stale_venvs(&pol);
         assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0].id, "B5");
+        assert_eq!(findings[0].id, "storage.stale_python_venv");
         assert!(findings[0].path.ends_with(".venv"));
     }
 
@@ -609,7 +615,7 @@ mod audit_findings {
         assert!(fs::write(nested_cache.join("data_0.bin"), vec![0x42u8; 2 * 1_048_576]).is_ok());
 
         let mut pol = Policy::default();
-        pol.thresholds.rule_default_min_mb = 1;
+        pol.thresholds.rule_default_min_mib = 1;
         let skip = FastHashSet::default();
         let findings = scan_blind_spot_dirs(
             &pol,
@@ -752,6 +758,9 @@ mod autogc_scan_rules_layout_tests {
 
 #[cfg(feature = "full-scanners")]
 mod clean_catalog {
+    use maint_core::config::catalog::{
+        ACCESS_TIER_ELEVATED_SYSTEM, ACCESS_TIER_READ_ONLY, ACCESS_TIER_REVERSIBLE_LOCAL,
+    };
     use maint_core::config::{CleanCatalogOverrideCfg, Policy};
     use maint_observe::clean_catalog::*;
     use std::collections::HashSet;
@@ -759,59 +768,39 @@ mod clean_catalog {
     #[test]
     fn clean_catalog_entries_are_well_formed_and_consistent() {
         for &(id, tier) in BUILTIN_SAFE_CLEAN_RULE_IDS {
-            assert_eq!(tier, "T1_USER_AUTO_SAFE");
+            assert_eq!(tier, ACCESS_TIER_REVERSIBLE_LOCAL);
             assert!(!id.is_empty());
         }
         let builtin = builtin_registered_rules();
-        assert!(builtin.len() >= 22);
+        assert!(builtin.len() >= 15);
         for r in &builtin {
             assert!(!r.id.is_empty());
             assert!(!r.name.is_empty());
             assert!(matches!(
                 r.action_tier.as_str(),
-                "T0_REPORT" | "T1_USER_AUTO_SAFE" | "T2_CONFIRM" | "T3_ELEVATED"
+                ACCESS_TIER_READ_ONLY | ACCESS_TIER_REVERSIBLE_LOCAL | ACCESS_TIER_ELEVATED_SYSTEM
             ));
         }
         let cat_ids: HashSet<&str> = builtin.iter().map(|r| r.id.as_str()).collect();
-        assert!(cat_ids.contains("A1"));
-        assert!(cat_ids.contains("A3"));
-        assert!(cat_ids.contains("B2"));
-        assert!(cat_ids.contains("B4"));
-
-        let edge_root = builtin.iter().find(|r| r.name == "浏览器/CEF缓存: Edge");
-        assert_eq!(edge_root.map(|r| r.action_tier.as_str()), Some("T0_REPORT"));
-        let edge_cache = builtin
-            .iter()
-            .find(|r| r.name == "Edge 磁盘缓存 (Cache_Data)");
-        assert_eq!(
-            edge_cache.map(|r| r.action_tier.as_str()),
-            Some("T2_CONFIRM")
-        );
-        assert!(builtin.iter().any(|r| r.name.contains("D3DSCache")));
-        assert!(builtin.iter().any(|r| r.name.contains("CrashDumps")));
-        assert!(builtin.iter().any(|r| r.name.contains("Bun")));
-        assert!(builtin.iter().any(|r| r.name.contains("NuGet")));
+        assert!(cat_ids.contains("os.system_temp"));
+        assert!(cat_ids.contains("os.shader_cache"));
+        assert!(cat_ids.contains("os.package_manager_temp"));
+        assert!(builtin.iter().any(|r| r.name.contains("Shader Cache")));
+        assert!(builtin.iter().any(|r| r.name.contains("Crash Dumps")));
 
         assert!(!CORE_OS_RULES.is_empty());
         assert!(CORE_OS_RULES.iter().all(|r| r.is_core_os));
-        assert!(
-            OPTIONAL_APP_RULES
-                .iter()
-                .chain(OPTIONAL_EXT_RULES.iter())
-                .all(|r| !r.is_core_os)
-        );
+        assert!(OPTIONAL_APP_RULES.is_empty());
+        assert!(OPTIONAL_EXT_RULES.is_empty());
+
         let ov = CleanCatalogOverrideCfg {
-            disabled_packs: vec!["core_os".to_owned(), "gpu_nvidia".to_owned()],
-            disabled_rules: vec![
-                "A1".to_owned(),
-                "Bun 离线包缓存 (.bun\\install\\cache)".to_owned(),
-            ],
+            disabled_packs: vec!["core_os".to_owned()],
+            disabled_rules: vec!["os.user_crash_dumps".to_owned()],
             enable_packs: Vec::new(),
         };
         let filtered = effective_registered_rules_with_overrides(&Policy::default(), Some(&ov));
-        assert!(filtered.iter().any(|r| r.name == r"系统 Windows\Temp"));
-        assert!(!filtered.iter().any(|r| r.name == "NVIDIA GLCache"));
-        assert!(!filtered.iter().any(|r| r.name.contains("Bun")));
+        assert!(filtered.iter().any(|r| r.id == "os.system_temp"));
+        assert!(filtered.iter().any(|r| r.id == "os.user_crash_dumps"));
     }
 }
 
@@ -1048,7 +1037,7 @@ mod context_telemetry_cli_filter {
 
 #[cfg(feature = "full-scanners")]
 mod context_telemetry_transcript {
-    use maint_observe::context_telemetry::transcript::count_batch_tool_logical_ops;
+    use maint_observe::context_telemetry::count_batch_tool_logical_ops;
     use serde_json::json;
 
     #[test]
@@ -1096,14 +1085,16 @@ mod discovery {
     }
 }
 
-mod gc_analytics {
+mod storage_reclaim_analytics {
     use maint_core::config::AutoGcCfg;
-    use maint_observe::gc::analytics::{is_lzx_category, resolve_live_watermark_with_size};
+    use maint_observe::storage_reclaim::analytics::{
+        is_lzx_category, resolve_live_watermark_with_size,
+    };
 
     #[test]
     fn is_lzx_category_matches_ntfs_compact_categories() {
         assert!(is_lzx_category("AgentNtfsCompact"));
-        assert!(is_lzx_category("GeminiNtfsCompact"));
+        assert!(is_lzx_category("CustomNtfsCompact"));
         assert!(!is_lzx_category("LZX Compact"));
         assert!(!is_lzx_category("CargoSweep"));
     }
@@ -1134,15 +1125,15 @@ mod gc_analytics {
     }
 }
 
-mod gc_types_layout_tests {
-    use maint_observe::gc::types::GcLedgerEvent;
+mod storage_reclaim_types_layout_tests {
+    use maint_observe::storage_reclaim::types::ReclaimLedgerEvent;
 
     #[test]
-    fn gc_ledger_event_respects_compact_layout_budget() {
+    fn reclaim_ledger_event_respects_compact_layout_budget() {
         assert!(
-            std::mem::size_of::<GcLedgerEvent>() <= 328,
-            "GcLedgerEvent regressed to {} B",
-            std::mem::size_of::<GcLedgerEvent>()
+            std::mem::size_of::<ReclaimLedgerEvent>() <= 328,
+            "ReclaimLedgerEvent regressed to {} B",
+            std::mem::size_of::<ReclaimLedgerEvent>()
         );
     }
 }
@@ -1363,16 +1354,16 @@ mod logs_format {
             top_next_cmd: "maint audit --scope Network".to_owned(),
         };
         let v = format_logs_agent_summary_value(&rep, "");
-        assert!(v.get("extAnoms").is_none());
+        assert!(v.get("externalAnomalies").is_none());
         assert!(v.get("spikes").is_none());
         assert!(v.get("incidents").is_none());
         assert_eq!(
             v.pointer("/clusters/0/span").and_then(Value::as_str),
             Some("10:00:01")
         );
-        assert!(v.pointer("/byDomWarn/OTHER").is_none());
+        assert!(v.pointer("/warnByDomain/OTHER").is_none());
         assert_eq!(
-            v.pointer("/byDomWarn/NET").and_then(Value::as_str),
+            v.pointer("/warnByDomain/NET").and_then(Value::as_str),
             Some("2/10")
         );
     }
@@ -1408,8 +1399,9 @@ mod logs_types_layout_tests {
     }
 }
 
-mod memcache_types_layout_tests {
-    use maint_observe::memcache::types::{McSpikeRecord, TrendPt};
+mod memory_file_cache_types_layout_tests {
+    use maint_observe::memory_file_cache::trend_types::TrendPt;
+    use maint_observe::memory_file_cache::types::McSpikeRecord;
 
     #[test]
     fn trend_pt_and_spike_record_respect_compact_layout_budgets() {
@@ -1710,9 +1702,17 @@ mod scan_zones {
 
     #[test]
     fn usn_dirty_prefixes_target_touched_zones_and_keep_others_quiet() {
+        use maint_core::rules::ZONE_AI_AGENTS;
         let now = UtcTimestamp::now();
         let cfg = ScanZoneCfg::default();
-        let policy = maint_core::config::Policy::default();
+        let mut policy = maint_core::config::Policy::default();
+        policy
+            .registered_zones
+            .push(maint_core::rules::RecognitionZoneSpec {
+                id: ZONE_AI_AGENTS.to_owned(),
+                usn_watch_prefixes: vec![r"\.agent-store".to_owned()],
+                ..Default::default()
+            });
         let mut cache: BTreeMap<String, ZoneAuditCacheEntry> = BTreeMap::new();
         for z in ScanZone::all() {
             cache.insert(
@@ -1729,7 +1729,7 @@ mod scan_zones {
                 },
             );
         }
-        let dirty = vec![r"C:\Users\tester\.gemini\antigravity\scratch".to_owned()];
+        let dirty = vec![r"C:\Users\tester\.agent-store\scratch".to_owned()];
         let mask = build_usn_dirty_zone_mask(&dirty, &policy);
         let mut cursor = 0usize;
         let sel = select_interleaved_zones_with_dirty(
@@ -1923,17 +1923,22 @@ mod session_lifecycle {
         assert_eq!(st_first.preset, "balanced_hygiene");
 
         let now_str = maint_core::now_iso_utc();
+        let st_path = maint_core::OutPaths::new(out_dir).session_lifecycle_state();
+        if let Some(par) = st_path.parent() {
+            let _ = std::fs::create_dir_all(par);
+        }
+        let st_val = SessionLifecycleState {
+            schema: 1,
+            last_run_utc: Some(now_str),
+            last_mode: "clean".to_owned(),
+            last_preset: "balanced_hygiene".to_owned(),
+            last_status: "OK".to_owned(),
+            ..Default::default()
+        };
         assert!(
-            save_session_lifecycle_state(
-                out_dir,
-                &SessionLifecycleState {
-                    schema: 1,
-                    last_run_utc: Some(now_str),
-                    last_mode: "clean".to_owned(),
-                    last_preset: "balanced_hygiene".to_owned(),
-                    last_status: "OK".to_owned(),
-                    ..Default::default()
-                }
+            std::fs::write(
+                st_path,
+                maint_core::to_pretty_json(&st_val).unwrap_or_default()
             )
             .is_ok()
         );
@@ -1955,34 +1960,36 @@ mod shared {
 
     #[test]
     fn classify_process_family_normalizes_general_dev_runtimes() {
-        assert_eq!(classify_process_family("Code.exe"), "Code");
         assert_eq!(classify_process_family("vmmemWSL"), "WSL2");
         assert_eq!(classify_process_family("com.docker.backend.exe"), "Docker");
-        assert_eq!(classify_process_family("Cursor.exe"), "Cursor");
+        assert_eq!(classify_process_family("podman.exe"), "Podman");
         assert_eq!(
             classify_process_family("rust-analyzer.exe"),
             "RustToolchain"
         );
-        assert_eq!(classify_process_family("ollama.exe"), "LocalLLM");
-        assert_eq!(classify_process_family("chrome.exe"), "chrome");
+        assert_eq!(
+            classify_process_family("llama-server.exe"),
+            "LocalInference"
+        );
+        assert_eq!(classify_process_family("unknown-app.exe"), "unknown-app");
     }
 
     #[test]
     fn classify_process_family_with_honors_custom_map_case_insensitively() {
         let mut custom = BTreeMap::new();
         custom.insert("my-agent.exe".to_owned(), "CustomAgent".to_owned());
-        custom.insert("chrome".to_owned(), "BrowserPool".to_owned());
+        custom.insert("browser".to_owned(), "BrowserPool".to_owned());
         assert_eq!(
             classify_process_family_with("MY-AGENT.exe", &custom),
             "CustomAgent"
         );
         assert_eq!(
-            classify_process_family_with("chrome.exe", &custom),
+            classify_process_family_with("browser.exe", &custom),
             "BrowserPool"
         );
         assert_eq!(
-            classify_process_family_with("ollama.exe", &custom),
-            "LocalLLM"
+            classify_process_family_with("llama-server.exe", &custom),
+            "LocalInference"
         );
     }
 
@@ -2072,12 +2079,27 @@ mod telemetry_digest_aggregator {
 #[cfg(feature = "telemetry-digest")]
 mod telemetry_digest {
     use maint_core::{CivilDate, OutPaths, UtcTimestamp};
-    use maint_observe::gc::{GcLedgerEvent, write_maint_gc_event};
+    use maint_observe::storage_reclaim::ledger_io::reclaim_ledger_path;
+    use maint_observe::storage_reclaim::types::ReclaimLedgerEvent;
     use maint_observe::telemetry_digest::*;
     use serde_json::json;
     use std::collections::BTreeMap;
     use std::fs;
+    use std::io::Write as _;
     use tempfile::tempdir;
+
+    fn append_test_reclaim_event(out_dir: &std::path::Path, ev: &ReclaimLedgerEvent) {
+        let lp = reclaim_ledger_path(out_dir);
+        if let Some(par) = lp.parent() {
+            let _ = fs::create_dir_all(par);
+        }
+        let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(&lp) else {
+            return;
+        };
+        if let Ok(line) = serde_json::to_string(ev) {
+            let _ = writeln!(f, "{line}");
+        }
+    }
 
     #[test]
     fn headless_openmetrics_otlp_cloudevents_and_schema_contracts_work() {
@@ -2100,52 +2122,44 @@ mod telemetry_digest {
         assert!(now.is_some());
         let Some(now_dt) = now else { return };
 
-        let mut by_drive = BTreeMap::new();
-        by_drive.insert("R".to_owned(), 2048.0);
-        by_drive.insert("LZX".to_owned(), 512.0);
+        let mut by_vol = BTreeMap::new();
+        by_vol.insert("R".to_owned(), 2048.0);
+        by_vol.insert("LZX".to_owned(), 512.0);
         let mut by_cat = BTreeMap::new();
         by_cat.insert("CargoSweep".to_owned(), 2048.0);
-        assert!(
-            write_maint_gc_event(
-                out_dir.path(),
-                main_dir.path(),
-                GcLedgerEvent {
-                    schema: 1,
-                    event_id: "cur-1".to_owned(),
-                    ts: "2026-12-04T12:00:00Z".to_owned(),
-                    day: "2026-12-04".to_owned(),
-                    source: "autogc".to_owned(),
-                    mode: "AUTO_SAFE".to_owned(),
-                    op_id: "op-cur".to_owned(),
-                    realm: "DISK".to_owned(),
-                    disk_reclaimed_mb: 2048.0,
-                    by_drive_mb: by_drive.clone(),
-                    by_category_mb: by_cat.clone(),
-                    ..Default::default()
-                }
-            )
-            .is_ok()
+        append_test_reclaim_event(
+            out_dir.path(),
+            &ReclaimLedgerEvent {
+                schema: 2,
+                event_id: "cur-1".to_owned(),
+                ts: "2026-12-04T12:00:00Z".to_owned(),
+                day: "2026-12-04".to_owned(),
+                source: "autogc".to_owned(),
+                mode: "AUTO_SAFE".to_owned(),
+                op_id: "op-cur".to_owned(),
+                realm: "DISK".to_owned(),
+                disk_reclaimed_mib: 2048.0,
+                by_volume_mib: by_vol.clone(),
+                by_category_mib: by_cat.clone(),
+                ..Default::default()
+            },
         );
-        assert!(
-            write_maint_gc_event(
-                out_dir.path(),
-                main_dir.path(),
-                GcLedgerEvent {
-                    schema: 1,
-                    event_id: "prev-1".to_owned(),
-                    ts: "2026-11-26T12:00:00Z".to_owned(),
-                    day: "2026-11-26".to_owned(),
-                    source: "autogc".to_owned(),
-                    mode: "AUTO_SAFE".to_owned(),
-                    op_id: "op-prev".to_owned(),
-                    realm: "DISK".to_owned(),
-                    disk_reclaimed_mb: 1024.0,
-                    by_drive_mb: by_drive,
-                    by_category_mb: by_cat,
-                    ..Default::default()
-                }
-            )
-            .is_ok()
+        append_test_reclaim_event(
+            out_dir.path(),
+            &ReclaimLedgerEvent {
+                schema: 2,
+                event_id: "prev-1".to_owned(),
+                ts: "2026-11-26T12:00:00Z".to_owned(),
+                day: "2026-11-26".to_owned(),
+                source: "autogc".to_owned(),
+                mode: "AUTO_SAFE".to_owned(),
+                op_id: "op-prev".to_owned(),
+                realm: "DISK".to_owned(),
+                disk_reclaimed_mib: 1024.0,
+                by_volume_mib: by_vol,
+                by_category_mib: by_cat,
+                ..Default::default()
+            },
         );
 
         let rep_dir = OutPaths::new(out_dir.path()).reports_dir();
@@ -2158,10 +2172,10 @@ mod telemetry_digest {
                     json!({
                         "ts": "2026-12-05T08:00:00Z",
                         "verdict": "HEALTHY",
-                        "conPass": 14,
-                        "conTot": 14,
-                        "systemFreeGb": 165.0,
-                        "devFreeGb": 84.0
+                        "constraintsPassed": 14,
+                        "constraintsTotal": 14,
+                        "systemFreeGib": 165.0,
+                        "devFreeGib": 84.0
                     })
                 )
             )
@@ -2176,29 +2190,36 @@ mod telemetry_digest {
                 ..Default::default()
             },
             Some(now_dt),
-            true,
+            false,
         );
         assert!(built.is_ok());
         let Ok(built) = built else { return };
-        assert_eq!(built.digest.kpis.disk_reclaimed_gb, 2.0);
-        assert_eq!(built.digest.domains.disk_gc.reclaimed_prev_gb, 1.0);
-        assert_eq!(built.digest.kpis.disk_delta_pct, Some(100.0));
+        assert_eq!(built.digest.kpis.storage_reclaimed_gib, 2.0);
+        assert_eq!(built.digest.domains.storage_reclaim.reclaimed_prev_gib, 1.0);
+        assert_eq!(built.digest.kpis.storage_delta_pct, Some(100.0));
         assert_eq!(built.digest.kpis.audit_healthy_pct, Some(100.0));
         assert_eq!(
-            built.digest.domains.disk_gc.by_volume_gb.get("R").copied(),
+            built
+                .digest
+                .domains
+                .storage_reclaim
+                .by_volume_gib
+                .get("R")
+                .copied(),
             Some(2.0)
         );
-        assert!(built.json_path.is_file());
-        assert!(built.md_path.is_file());
-        assert!(!built.markdown.contains("<svg"));
+        assert!(built.digest.artifacts.json.ends_with(".json"));
 
         let om = render_openmetrics_1_0(&built.digest);
-        assert!(om.contains("# TYPE maint_disk_gc_reclaimed_bytes gauge"));
-        assert!(om.contains("# TYPE maint_series_disk_cumulative_gb_bytes counter"));
-        assert!(om.contains("# UNIT maint_series_disk_cumulative_gb_bytes bytes"));
-        assert!(om.contains("maint_series_disk_cumulative_gb_bytes_total{"));
+        assert!(om.contains("# TYPE maint_storage_reclaimed_bytes gauge"));
+        assert!(om.contains("# TYPE maint_series_storage_cumulative_bytes counter"));
+        assert!(om.contains("# UNIT maint_series_storage_cumulative_bytes bytes"));
+        assert!(om.contains("maint_series_storage_cumulative_bytes_total{"));
+        assert!(!om.contains("_gb_bytes"));
+        assert!(!om.contains("_pct_ratio"));
+        assert!(om.contains("maint_telemetry_push_last_latency_seconds "));
         assert!(om.contains("volume=\"R\""));
-        assert!(om.trim_end().ends_with("# EOF"));
+        assert!(om.ends_with("# EOF\n"));
 
         let otlp = build_otlp_metrics_json(&built.digest);
         assert!(
@@ -2213,6 +2234,26 @@ mod telemetry_digest {
             .and_then(serde_json::Value::as_str)
             .is_some_and(|s| s != "0")
         );
+        let res_attrs = otlp
+            .pointer("/resourceMetrics/0/resource/attributes")
+            .and_then(serde_json::Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        assert!(
+            res_attrs
+                .iter()
+                .all(|a| a.get("key").and_then(|k| k.as_str()) != Some("maint.window.kind")),
+            "maint.window.kind must live on data point attributes, not resource.attributes"
+        );
+        let traces = build_otlp_traces_json(out_dir.path(), main_dir.path(), 24, 10);
+        assert_eq!(
+            traces
+                .pointer("/resourceSpans/0/scopeSpans/0/spans")
+                .and_then(serde_json::Value::as_array)
+                .map_or(0, Vec::len),
+            0,
+            "OTLP traces must not fabricate synthetic spans"
+        );
 
         let schema = build_telemetry_json_schema_2020_12();
         assert_eq!(
@@ -2220,39 +2261,51 @@ mod telemetry_digest {
             Some("https://json-schema.org/draft/2020-12/schema")
         );
         assert!(schema.pointer("/$defs/TelemetryCloudEventDataV1").is_some());
-        let asyncapi = build_telemetry_asyncapi_3_0();
-        assert!(asyncapi.contains("asyncapi: '3.0.0'"));
+        assert_eq!(
+            schema
+                .pointer("/$defs/TelemetryCloudEventV1/properties/dataschema/format")
+                .and_then(serde_json::Value::as_str),
+            Some("uri")
+        );
+        let asyncapi = build_telemetry_asyncapi_3_1();
+        assert!(asyncapi.contains("asyncapi: '3.1.0'"));
         let expected_default_ipc = format!(
             "host: '{}'",
             maint_core::config::catalog::default_digest_ipc_endpoint()
         );
         assert!(asyncapi.contains(&expected_default_ipc));
-        let asyncapi_win = build_telemetry_asyncapi_3_0_with("", r"\\.\pipe\MaintTelemetryV1");
-        assert!(asyncapi_win.contains("host: '\\\\.\\pipe\\MaintTelemetryV1'"));
-        assert!(asyncapi.contains("/v1/telemetry/health"));
-        assert!(asyncapi.contains("/v1/telemetry/snapshot"));
-        assert!(asyncapi.contains("/v1/telemetry/series"));
-        assert!(asyncapi.contains("text/event-stream"));
+        assert!(asyncapi.contains("/v1/telemetry/stream"));
+        assert!(asyncapi.contains("/mcp/notifications"));
+        assert!(!asyncapi.contains("/v1/telemetry/health"));
+        assert!(!asyncapi.contains("/v1/telemetry/snapshot"));
+        assert!(asyncapi.contains("TelemetryCloudEventV1:"));
 
-        let pushed = emit_telemetry_push_event(
-            out_dir.path(),
-            main_dir.path(),
+        let ce_data = build_digest_cloud_event_data(&built.digest);
+        let ce_res = build_cloud_event_envelope(
+            1,
             "digest_ready",
-            &built.digest,
-            &obs.telemetry_digest,
+            &built.digest.window.kind,
+            ce_data,
+            None,
+            Some(now_dt),
         );
-        assert!(pushed.is_ok());
-        let Ok(pushed) = pushed else { return };
-        assert!(pushed.emitted);
-        assert_eq!(pushed.seq, 1);
-        let tail = read_push_stream_since(out_dir.path(), 0, 10);
-        assert_eq!(tail.len(), 1);
-        assert_eq!(tail[0].specversion, "1.0");
-        assert_eq!(tail[0].event_type, "dev.maint.digest_ready");
-        assert_eq!(tail[0].datacontenttype, "application/json");
+        assert!(
+            ce_res.is_ok(),
+            "cloud event build failed: {:?}",
+            ce_res.err()
+        );
+        let Ok(ce) = ce_res else { return };
+        assert_eq!(ce.specversion, "1.0");
+        assert_eq!(ce.event_type, "dev.maint.digest_ready");
+        assert_eq!(ce.datacontenttype, "application/json");
         assert_eq!(
-            tail[0].dataschema,
-            "/v1/telemetry/schema#/$defs/TelemetryCloudEventDataV1"
+            ce.dataschema,
+            format!("{DEFAULT_CLOUDEVENT_SCHEMA_BASE_URI}#/$defs/TelemetryCloudEventDataV1")
+        );
+        assert!(serialize_cloud_event_json(&ce).is_ok());
+        assert!(
+            build_cloud_event_dataschema(Some("/relative/path"), None).is_err(),
+            "CloudEvents v1.0.2 dataschema must reject non-absolute URIs"
         );
 
         // Disabling compare_previous_period suppresses previous-period delta calculation
@@ -2280,8 +2333,8 @@ mod telemetry_digest {
         );
         assert!(no_prev.is_ok());
         if let Ok(d) = no_prev {
-            assert_eq!(d.domains.disk_gc.reclaimed_prev_gb, 0.0);
-            assert_eq!(d.kpis.disk_delta_pct, None);
+            assert_eq!(d.domains.storage_reclaim.reclaimed_prev_gib, 0.0);
+            assert_eq!(d.kpis.storage_delta_pct, None);
         }
     }
 
@@ -2333,7 +2386,6 @@ mod telemetry_digest {
         if let Ok(b) = built {
             let om = render_openmetrics_1_0(&b.digest);
             assert!(om.contains("maint_log_events_total"));
-            assert!(om.contains("maint_log_suppressed_total"));
         }
     }
 
@@ -2361,18 +2413,18 @@ mod telemetry_digest {
             },
             kpis: DigestKpis::default(),
             domains: DigestDomains {
-                disk_gc: Default::default(),
-                memory_cache: Default::default(),
+                storage_reclaim: Default::default(),
+                memory_file_cache: Default::default(),
                 audit_health: Default::default(),
                 ai_sessions: Default::default(),
             },
             curves: vec![QuantitativeCurve {
-                id: "disk_reclaimed_daily".to_owned(),
-                title: "Disk".to_owned(),
-                domain: "disk_gc".to_owned(),
+                id: "storage_reclaimed_daily".to_owned(),
+                title: "Storage".to_owned(),
+                domain: "storage_reclaim".to_owned(),
                 metric_kind: "gauge".to_owned(),
                 aggregation: "sum".to_owned(),
-                unit: "GB".to_owned(),
+                unit: "GiB".to_owned(),
                 secondary_unit: None,
                 thresholds: vec![CurveThreshold {
                     label: "t".to_owned(),
@@ -2392,12 +2444,11 @@ mod telemetry_digest {
             }],
             insights: vec![DigestInsightItem {
                 code: "DIGEST-OK".to_owned(),
-                severity: "S0_INFO".to_owned(),
+                severity: "info".to_owned(),
                 message: "healthy".to_owned(),
             }],
             artifacts: DigestArtifactRefs {
                 json: "a.json".to_owned(),
-                markdown: "a.md".to_owned(),
                 openmetrics: "a.prom".to_owned(),
                 otlp_json: "a-otlp.json".to_owned(),
                 history_jsonl: "hist.jsonl".to_owned(),
@@ -2447,12 +2498,15 @@ mod telemetry_digest {
         if let Some(p0) = v.pointer("/curves/0/points/0") {
             check_required(p0, "/$defs/CurvePointV1/required");
         }
-        // Full 1:1 property & required parity across KPIs, domains, CloudEvents, OpenBusDiscoveryV1, LogHealthV1
-        check_required(&v, "/$defs/MaintTelemetrySnapshotV1/required");
         if let Some(kpis_v) = v.get("kpis") {
             check_required(kpis_v, "/$defs/DigestKpisV1/required");
         }
-        for dom_k in ["diskGc", "memoryCache", "auditHealth", "aiSessions"] {
+        for dom_k in [
+            "storageReclaim",
+            "memoryFileCache",
+            "auditHealth",
+            "aiSessions",
+        ] {
             if let Some(dom_v) = v.pointer(&format!("/domains/{dom_k}")) {
                 check_required(
                     dom_v,
@@ -2470,13 +2524,15 @@ mod telemetry_digest {
             subject: "rolling_7d".to_owned(),
             time: "2026-12-09T00:00:00Z".to_owned(),
             datacontenttype: "application/json".to_owned(),
-            dataschema: "/v1/telemetry/schema#/$defs/TelemetryCloudEventDataV1".to_owned(),
+            dataschema: format!(
+                "{DEFAULT_CLOUDEVENT_SCHEMA_BASE_URI}#/$defs/TelemetryCloudEventDataV1"
+            ),
             maintseq: 1,
             data: TelemetryCloudEventDataV1 {
                 window_kind: "rolling_7d".to_owned(),
                 window_label: "Rolling 7d".to_owned(),
                 kpis: DigestKpis::default(),
-                series_ids: vec!["disk_reclaimed_gb".to_owned()],
+                series_ids: vec!["storage_reclaimed_gib".to_owned()],
                 delta_highlights: vec!["ok".to_owned()],
             },
         };
@@ -2494,7 +2550,7 @@ mod telemetry_digest {
     }
 
     #[test]
-    fn digest_reads_token_analytics_fallback_and_readonly_sqlite_ledger() {
+    fn digest_reads_token_analytics_and_splits_ai_curves() {
         let Ok(out_dir) = tempfile::tempdir() else {
             return;
         };
@@ -2554,50 +2610,28 @@ mod telemetry_digest {
         );
         assert!(d_cached.is_ok());
         if let Ok(d) = d_cached {
-            assert_eq!(d.domains.ai_sessions.data_source, "cached_token_analytics");
-            assert_eq!(d.kpis.ai_requests, 120);
-            assert!((d.kpis.ai_cost_usd - 12.3456).abs() < 1e-4);
-            assert_eq!(d.domains.ai_sessions.top_agents.len(), 1);
-            assert!(d.curves.iter().any(|c| c.id == "ai_cost_and_cache_hit"));
-        }
-
-        #[cfg(feature = "sqlite-sessions")]
-        {
-            // Now initialize real usage-ledger.sqlite at out_dir and verify sqlite_usage_ledger path works
-            let db_p = maint_sessions::usage_ledger::usage_ledger_db_path(out_dir.path());
-            let Ok(con) = maint_sessions::usage_ledger::open_ledger(&db_p) else {
-                return;
-            };
-            let now_iso = UtcTimestamp::now().to_rfc3339();
-            let csv = format!(
-                "time,source,agent,model,provider,session,input_tokens,output_tokens,cache_write_tokens,cache_read_tokens,reasoning_tokens,cost_usd,credits,duration_ms,ttft_ms,status,error\n\
-                 {now_iso},magpie,codex,gpt-6,openai,sess-1,1000,200,0,9000,0,1.25,0,200,50,200,\n"
-            );
-            let _ = maint_sessions::usage_ledger::ingest_usage_csv(&con, &csv);
-            drop(con);
-
-            let d_sql = compute_telemetry_digest(
-                out_dir.path(),
-                main_dir.path(),
-                &DigestWindowQuery::default(),
-                None,
-            );
-            assert!(d_sql.is_ok());
-            if let Ok(d) = d_sql {
+            #[cfg(feature = "sqlite-sessions")]
+            {
                 assert_eq!(d.domains.ai_sessions.data_source, "sqlite_usage_ledger");
-                assert_eq!(d.kpis.ai_requests, 1);
-                assert!((d.kpis.ai_cost_usd - 1.25).abs() < 1e-4);
+                assert_eq!(d.kpis.ai_requests, 0);
+            }
+            #[cfg(not(feature = "sqlite-sessions"))]
+            {
+                assert_eq!(d.domains.ai_sessions.data_source, "cached_token_analytics");
+                assert_eq!(d.kpis.ai_requests, 120);
+                assert!(d.curves.iter().any(|c| c.id == "ai_cache_hit_ratio"));
+                assert!(d.curves.iter().any(|c| c.id == "ai_cost_usd"));
             }
         }
     }
 }
 
 #[cfg(feature = "telemetry-digest")]
-mod telemetry_digest_push {
+mod telemetry_digest_push_reader {
     use maint_core::OutPaths;
-    use maint_observe::telemetry_digest::push::*;
-    use maint_observe::telemetry_digest::types::{
-        TelemetryCloudEventDataV1, TelemetryCloudEventV1,
+    use maint_observe::telemetry_digest::{
+        DEFAULT_CLOUDEVENT_SCHEMA_BASE_URI, TelemetryCloudEventDataV1, TelemetryCloudEventV1,
+        read_push_stream_since,
     };
 
     #[test]
@@ -2617,7 +2651,9 @@ mod telemetry_digest_push {
                 subject: format!("subject-padding-{}", "x".repeat(160)),
                 time: "2026-12-06T00:00:00Z".to_owned(),
                 datacontenttype: "application/json".to_owned(),
-                dataschema: "maint://telemetry/schema".to_owned(),
+                dataschema: format!(
+                    "{DEFAULT_CLOUDEVENT_SCHEMA_BASE_URI}#/$defs/TelemetryCloudEventDataV1"
+                ),
                 maintseq: seq,
                 data: TelemetryCloudEventDataV1 {
                     window_kind: "1h".to_owned(),

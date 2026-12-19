@@ -1,5 +1,14 @@
+mod eco_qos;
+mod procs;
 pub mod runner;
 pub mod runtime_guards;
+mod spikes;
+mod telemetry;
+mod tick_helpers;
+mod trend_write;
+mod types;
+mod volume_burn;
+mod wsl;
 
 pub use runner::run_runtime_governor;
 pub use runtime_guards::{

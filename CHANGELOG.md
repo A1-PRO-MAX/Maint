@@ -7,6 +7,27 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [5.0.0] - 2026-12-19
+
+### Added
+- `examples/presets/` & `maint-ops`: Added optional neutral preset packs (`neutral.json`, `workstation-dev.json`, `server-minimal.json`, `integrations.example.json`) plus one-shot `maint config migrate` (`config/migrate.rs`), explicit `config/persist.rs`, and `mrtr_confirm.rs`.
+- `maint-protocol`, `maint-bus`, `maint-remediate`, & `maint-cli`: Added MCP `2026-07-28` `server/discover` and `tasks/update` handlers, `resultType` (`complete` / `task` / `input_required`) with HMAC-SHA256 `requestState`, `config_schema` for all `8` Draft 2020-12 configuration targets, `16` discovery URIs, `maint-cli/src/formatters/`, `maint-bus/src/outbound_push.rs` + `outbound_dlq.rs`, and `maint-remediate/src/reclaim_ledger.rs`.
+- `maint-data` & `maint-dev`: Expanded `DATASET_CATALOG` to `25` datasets (`governance.profile`, `config.docs_contract`), added `5` `ast-grep` error rules, extended glob self-checks to `typos.toml`, expanded `ModuleSizeGate` (`<= 450` lines/file across governed host crates), and wired standalone `compat gate` in `trusted-gate-overlay.yml`.
+
+### Security
+- **Breaking — Strictly Stateless MCP `2026-07-28`**: Removed `initialize`, `logging/setLevel`, `Mcp-Session-Id`, and `DELETE /mcp`; enforced single-request `params._meta`, `-32020..-32022` / `-32004` error codes, `cacheScope`, and 1-line `content[0].text` (`<= 120 B`) paired with `structuredContent`.
+- `maint-governance-core` & `maint-win32`: Switched governance receipt domain tags to single-pass `DOM_TAG_GOV_*_V5`, enforced `KernelPermit` `dry_run` plan-only gating, emptied compiled defaults (`agent_catalog.default.json`, `KNOWN_PROXY_STACK_SPECS`, `DEFAULT_BRIDGE_PROCESS_NAMES`), isolated OS integrity-level/IPC literals inside `maint-win32`, and updated daemon flags (`--skip-resource-guard`, `--apply-dns-over-https-check`).
+
+### Fixed
+- `maint-observe` & `maint-bus`: Isolated `maint-observe` as 100% pure read-only DTOs (zero disk writes, HTTP POSTs, or Markdown/SVG rendering), made `/.well-known/*` unauthenticated, cached OpenAPI 3.1 (`OnceLock`), and fixed OpenMetrics 1.0 (`# TYPE`/`# UNIT`, monotonic counters), OTLP 1.x JSON (`asDouble`, `buckets`, `exemplars`, trace spans), CloudEvents 1.0.2, and AsyncAPI 3.1.0 wire compliance.
+
+### Changed
+- **Breaking — Shorthand & Legacy Removal**: Purged runtime dual-read fallbacks, `MAINTPK2`/`ruzstd` (`MAINTPK3` streaming Zlib via `flate2`/`zlib-rs` only), and legacy shorthand/tier identifiers in favor of canonical `AccessTier`, `Severity`, `ApprovalMode`, `22` hierarchical constraint IDs, neutral SI/IEC thresholds, and `GenerationRingStore`.
+- `benches/baseline.json` & `maint-dev`: Renamed `7` shorthand benchmark metric keys with zero SLA budget relaxation (`updatedAtUtc`: `2026-12-19T10:30:00Z`), tightened `CURRENT_COMPAT_BUDGET` to `v5.0.0-strict-governance`, and aligned `27` bounded Kani proofs across `3` CI shards (`kani_dedup_namespace.rs`) plus `14` Linux CI portable crates (`17` non-dev + `4` dev = `21` workspace crates).
+
+### Documentation
+- Added bilingual migration guides ([docs/migrations/v4-to-v5.md](docs/migrations/v4-to-v5.md), [docs/migrations/v4-to-v5.zh-CN.md](docs/migrations/v4-to-v5.zh-CN.md)) and reconciled `AGENTS.md`, `README*.md`, `.mcp.json.example`, and all `docs/*.{md,zh-CN.md}` pairs to `v5.0.0` workspace ground truth.
+
 ## [4.0.0] - 2026-12-18
 
 ### Added

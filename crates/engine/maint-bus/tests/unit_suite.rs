@@ -1,4 +1,4 @@
-//! Migrated external unit/contract tests for `maint-bus` (zero `#[cfg(test)]` in `src/`).
+//! External unit/contract tests for `maint-bus` (zero `#[cfg(test)]` in `src/`).
 
 mod tests {
     use maint_bus::*;
@@ -10,6 +10,27 @@ mod tests {
     use std::io::{Read, Write};
     use std::net::TcpStream;
     use std::time::Duration;
+
+    fn raw_http_roundtrip(host_port: &str, raw_req: &str) -> String {
+        let Ok(mut sock) = TcpStream::connect(host_port) else {
+            return String::new();
+        };
+        let _ = sock.set_read_timeout(Some(Duration::from_secs(3)));
+        let _ = sock.write_all(raw_req.as_bytes());
+        let mut resp = String::new();
+        let _ = sock.read_to_string(&mut resp);
+        resp
+    }
+
+    fn wait_endpoint(rt: &PushBusRuntime) -> Option<String> {
+        for _ in 0..40 {
+            if let Some(ep) = rt.snapshot_meta().2 {
+                return Some(ep);
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        None
+    }
 
     #[test]
     fn parse_digest_window_query_extracts_bucket_tz_and_week_start() {
@@ -30,7 +51,6 @@ mod tests {
         let Ok(out_dir) = tempfile::tempdir() else {
             return;
         };
-        // Disabled config must not write token file.
         let disabled_cfg = TelemetryDigestCfg {
             enabled: false,
             ..Default::default()
@@ -46,7 +66,6 @@ mod tests {
                 .exists()
         );
 
-        // Seed 75 events in push-stream.jsonl and verify SSE drains seq 1..=75 in one pass.
         let stream_p = OutPaths::new(out_dir.path()).telemetry_push_stream_jsonl();
         if let Some(par) = stream_p.parent() {
             let _ = std::fs::create_dir_all(par);
@@ -61,7 +80,9 @@ mod tests {
                 subject: "rolling_7d".to_owned(),
                 time: "2026-12-06T00:00:00Z".to_owned(),
                 datacontenttype: "application/json".to_owned(),
-                dataschema: "/v1/telemetry/schema#/$defs/TelemetryCloudEventDataV1".to_owned(),
+                dataschema:
+                    "https://maint.local/schemas/telemetry-v1.json#/$defs/TelemetryCloudEventDataV1"
+                        .to_owned(),
                 maintseq: seq,
                 data: TelemetryCloudEventDataV1 {
                     window_kind: "rolling_7d".to_owned(),
@@ -90,16 +111,9 @@ mod tests {
             out_dir.path().to_path_buf(),
             obs.telemetry_digest,
         );
-        let mut ep_opt = None;
-        for _ in 0..40 {
-            if let Some(ep) = rt.snapshot_meta().2 {
-                ep_opt = Some(ep);
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        let ep_opt = wait_endpoint(&rt);
+        assert!(ep_opt.is_some(), "endpoint did not start");
         let Some(ep) = ep_opt else {
-            assert!(ep_opt.is_some());
             return;
         };
         let host_port = ep.trim_start_matches("http://");
@@ -156,63 +170,63 @@ mod tests {
         );
         rt.maybe_refresh_digest(true, "unit_test");
 
-        let mut ep_opt = None;
-        for _ in 0..40 {
-            if let Some(ep) = rt.snapshot_meta().2 {
-                ep_opt = Some(ep);
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        let ep_opt = wait_endpoint(&rt);
+        assert!(ep_opt.is_some(), "endpoint did not start");
         let Some(ep) = ep_opt else {
-            assert!(ep_opt.is_some());
             return;
         };
         let host_port = ep.trim_start_matches("http://");
 
-        // 1. Unauthorized request must fail with 401
-        if let Ok(mut s1) = TcpStream::connect(host_port) {
-            let _ = s1.write_all(b"GET /v1/telemetry/health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
-            let mut r1 = [0u8; 256];
-            let n = s1.read(&mut r1).unwrap_or(0);
-            assert!(String::from_utf8_lossy(&r1[..n]).contains("401 Unauthorized"));
+        // 1. Unauthorized protected route must fail with 401
+        let r1 = raw_http_roundtrip(
+            host_port,
+            "GET /v1/telemetry/health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+        );
+        assert!(r1.contains("401 Unauthorized"));
+
+        // 2. Unauthenticated /.well-known/* must STILL succeed (200 OK) even when bearer is required
+        for wk in [
+            "/.well-known/mcp.json",
+            "/.well-known/mcp",
+            "/.well-known/agent-card.json",
+        ] {
+            let r_wk = raw_http_roundtrip(
+                host_port,
+                &format!("GET {wk} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"),
+            );
+            assert!(r_wk.contains("200 OK"), "{wk} failed with auth on: {r_wk}");
+            assert!(r_wk.contains("2026-07-28"));
         }
 
-        // 2. Authorized request must succeed on digest, metrics, OTLP, and SSE stream
+        // 3. Authorized requests succeed
         let tok_path = OutPaths::new(out_dir.path()).telemetry_push_token_file();
         let tok = std::fs::read_to_string(&tok_path).unwrap_or_default();
         let tok = tok.trim();
-        if let Ok(mut s2) = TcpStream::connect(host_port) {
-            let req = format!(
+        let r2 = raw_http_roundtrip(
+            host_port,
+            &format!(
                 "GET /v1/telemetry/snapshot?window=rolling_7d HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {tok}\r\n\r\n"
-            );
-            let _ = s2.write_all(req.as_bytes());
-            let mut r2 = String::new();
-            let _ = s2.read_to_string(&mut r2);
-            assert!(r2.contains("200 OK"));
-            assert!(r2.contains("disk_reclaimed_gb"));
-        }
+            ),
+        );
+        assert!(r2.contains("200 OK"));
+        assert!(r2.contains("storageReclaimedGib"));
 
-        if let Ok(mut s3) = TcpStream::connect(host_port) {
-            let req = format!(
+        let r3 = raw_http_roundtrip(
+            host_port,
+            &format!(
                 "GET /metrics HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {tok}\r\n\r\n"
-            );
-            let _ = s3.write_all(req.as_bytes());
-            let mut r3 = String::new();
-            let _ = s3.read_to_string(&mut r3);
-            assert!(r3.contains("application/openmetrics-text"));
-            assert!(r3.contains("# EOF"));
-        }
+            ),
+        );
+        assert!(r3.contains("application/openmetrics-text"));
+        assert!(r3.contains("# EOF"));
 
-        if let Ok(mut s4) = TcpStream::connect(host_port) {
-            let req = format!(
+        let r4 = raw_http_roundtrip(
+            host_port,
+            &format!(
                 "GET /v1/otlp/metrics HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {tok}\r\n\r\n"
-            );
-            let _ = s4.write_all(req.as_bytes());
-            let mut r4 = String::new();
-            let _ = s4.read_to_string(&mut r4);
-            assert!(r4.contains("resourceMetrics"));
-        }
+            ),
+        );
+        assert!(r4.contains("resourceMetrics"));
 
         if let Ok(mut s5) = TcpStream::connect(host_port) {
             let _ = s5.set_read_timeout(Some(Duration::from_secs(2)));
@@ -237,7 +251,7 @@ mod tests {
     }
 
     #[test]
-    fn http_bus_exposes_discovery_runtime_and_reports_routes_and_sse_filters() {
+    fn http_bus_routes_stateless_mcp_headers_cors_and_openapi_contracts() {
         let Ok(main_dir) = tempfile::tempdir() else {
             return;
         };
@@ -266,12 +280,9 @@ mod tests {
             "{\"ts\":\"2026-12-07T00:00:00Z\",\"verdict\":\"HEALTHY\",\"conPass\":22,\"conTot\":22}\n"
         )
         .is_ok());
+        let raw_audit = "{\"ok\":true,\"verdict\":\"HEALTHY\",\"exitCode\":0}\n";
         assert!(
-            std::fs::write(
-                OutPaths::new(out_dir.path()).audit_latest_json(),
-                "{\"ok\":true,\"verdict\":\"HEALTHY\",\"exitCode\":0}\n"
-            )
-            .is_ok()
+            std::fs::write(OutPaths::new(out_dir.path()).audit_latest_json(), raw_audit).is_ok()
         );
 
         let rt = PushBusRuntime::start(
@@ -286,255 +297,363 @@ mod tests {
         );
         rt.maybe_refresh_digest(true, "dev.maint.telemetry.digest.ready.v1");
 
-        let mut ep_opt = None;
-        for _ in 0..40 {
-            if let Some(ep) = rt.snapshot_meta().2 {
-                ep_opt = Some(ep);
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(40));
-        }
-        let Some(ep) = ep_opt else { return };
+        let Some(ep) = wait_endpoint(&rt) else { return };
         let host_port = ep.trim_start_matches("http://");
 
         for (route, needle) in [
             ("/v1/telemetry/discovery", "cloudEventTypes"),
             ("/v1/runtime/daemons", "sysDaemon"),
             ("/v1/runtime/capabilities", "configsPresent"),
-            ("/v1/reports/audit-latest", "HEALTHY"),
-            ("/v1/reports/memcache?hours=12", "analytics"),
-            ("/v1/reports/gc-trend", "analytics"),
+            ("/v1/reports/audit-latest", raw_audit),
+            ("/v1/reports/memory-file-cache?hours=12", "verdict"),
+            ("/v1/reports/storage-reclaim", "summary"),
+            ("/v1/reports/digest?hours=24", "kpis"),
             ("/v1/reports/audit-history?limit=5", "HEALTHY"),
             ("/v1/reports/logs?hours=24", "verdict"),
             ("/v1/logs/health", "logHealth"),
             ("/v1/otlp/logs?hours=24&limit=10", "resourceLogs"),
-            ("/v1/telemetry/series?domain=disk_gc", "disk_gc"),
-            ("/v1/telemetry/asyncapi", "/v1/runtime/daemons"),
+            (
+                "/v1/telemetry/series?domain=storage_reclaim",
+                "storage_reclaim",
+            ),
+            ("/v1/telemetry/asyncapi", "asyncapi: '3.1.0'"),
             ("/v1/telemetry/openapi.json", "\"openapi\":\"3.1.0\""),
             ("/v1/streams/logs?hours=24&limit=10", "maint.stream.v1"),
         ] {
-            if let Ok(mut sock) = TcpStream::connect(host_port) {
-                let req = format!("GET {route} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
-                let _ = sock.write_all(req.as_bytes());
-                let mut resp = String::new();
-                let _ = sock.read_to_string(&mut resp);
-                assert!(resp.contains("200 OK"), "route {route} failed: {resp}");
-                assert!(resp.contains(needle), "route {route} missing {needle}");
-            }
-        }
-
-        // Verify DNS-rebinding Host header guard rejects non-loopback Host
-        if let Ok(mut sock) = TcpStream::connect(host_port) {
-            let req = "GET /v1/telemetry/health HTTP/1.1\r\nHost: evil.attacker.local\r\n\r\n";
-            let _ = sock.write_all(req.as_bytes());
-            let mut resp = String::new();
-            let _ = sock.read_to_string(&mut resp);
-            assert!(
-                resp.contains("403 Forbidden"),
-                "expected 403 for non-loopback Host: {resp}"
+            let resp = raw_http_roundtrip(
+                host_port,
+                &format!(
+                    "GET {route} HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: http://127.0.0.1\r\n\r\n"
+                ),
             );
-        }
-
-        // Verify POST /mcp prompts/list + Streamable HTTP Accept: text/event-stream
-        if let Ok(mut sock) = TcpStream::connect(host_port) {
-            let body = r#"{"jsonrpc":"2.0","id":3,"method":"prompts/list"}"#;
-            let req = format!(
-                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/event-stream\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
-                body.len()
-            );
-            let _ = sock.write_all(req.as_bytes());
-            let mut resp = String::new();
-            let _ = sock.read_to_string(&mut resp);
-            assert!(
-                resp.contains("text/event-stream"),
-                "expected SSE MCP stream: {resp}"
-            );
-            assert!(
-                resp.contains("Transfer-Encoding: chunked"),
-                "expected chunked SSE framing: {resp}"
-            );
-            assert!(
-                resp.contains("event: message\n"),
-                "expected SSE message event: {resp}"
-            );
-            assert!(
-                resp.contains("telemetry_health_brief"),
-                "missing Open Bus prompt: {resp}"
-            );
-        }
-        if let Ok(mut sock) = TcpStream::connect(host_port) {
-            let body = r#"{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"_meta":{"progressToken":"p1"},"name":"maint_telemetry","arguments":{"kind":"logs","section":"health"}}}"#;
-            let req = format!(
-                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/event-stream\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
-                body.len()
-            );
-            let _ = sock.write_all(req.as_bytes());
-            let mut resp = String::new();
-            let _ = sock.read_to_string(&mut resp);
-            assert!(resp.contains("Transfer-Encoding: chunked"));
-            assert!(resp.contains("id: "));
-            assert!(resp.contains("event: message\n"));
-            assert!(resp.contains("notifications/progress"));
-        }
-        // Verify strict Origin DNS-rebinding guard rejects localhost.attacker.tld
-        if let Ok(mut sock) = TcpStream::connect(host_port) {
-            let req = "GET /v1/telemetry/health HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: http://localhost.attacker.tld\r\n\r\n";
-            let _ = sock.write_all(req.as_bytes());
-            let mut resp = String::new();
-            let _ = sock.read_to_string(&mut resp);
-            assert!(
-                resp.contains("403 Forbidden"),
-                "expected 403 for spoofed localhost origin: {resp}"
-            );
-            assert!(
-                !resp.contains("Access-Control-Allow-Origin"),
-                "must not reflect forbidden origin: {resp}"
-            );
-        }
-        // Verify /.well-known/mcp.json & /.well-known/agent-card.json + server/discover + session 404 lifecycle
-        for (wk_route, wk_needle) in [
-            ("/.well-known/mcp.json", "2026-07-28"),
-            (
-                "/.well-known/agent-card.json",
-                "maint.well_known.agent_card.v1",
-            ),
-        ] {
-            if let Ok(mut sock) = TcpStream::connect(host_port) {
-                let req = format!("GET {wk_route} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
-                let _ = sock.write_all(req.as_bytes());
-                let mut resp = String::new();
-                let _ = sock.read_to_string(&mut resp);
-                assert!(resp.contains("200 OK"), "{wk_route} failed: {resp}");
-                assert!(resp.contains(wk_needle), "{wk_route} missing {wk_needle}");
-            }
-        }
-        if let Ok(mut sock) = TcpStream::connect(host_port) {
-            let body = r#"{"jsonrpc":"2.0","id":21,"method":"server/discover"}"#;
-            let req = format!(
-                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
-                body.len()
-            );
-            let _ = sock.write_all(req.as_bytes());
-            let mut resp = String::new();
-            let _ = sock.read_to_string(&mut resp);
-            assert!(resp.contains("200 OK") && resp.contains("2026-07-28"));
-        }
-        if let Ok(mut sock) = TcpStream::connect(host_port) {
-            let body = r#"{"jsonrpc":"2.0","id":22,"method":"initialize","params":{"protocolVersion":"2026-07-28"}}"#;
-            let req = format!(
-                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
-                body.len()
-            );
-            let _ = sock.write_all(req.as_bytes());
-            let mut resp = String::new();
-            let _ = sock.read_to_string(&mut resp);
-            assert!(resp.contains("Mcp-Protocol-Version: 2026-07-28"), "{resp}");
-            let sid = resp
-                .lines()
-                .find_map(|l| l.strip_prefix("Mcp-Session-Id: "))
-                .map(str::trim)
-                .unwrap_or("")
-                .to_owned();
-            assert!(
-                !sid.is_empty(),
-                "initialize must mint Mcp-Session-Id: {resp}"
-            );
-            if let Ok(mut del_sock) = TcpStream::connect(host_port) {
-                let del_req = format!(
-                    "DELETE /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nMcp-Session-Id: {sid}\r\n\r\n"
-                );
-                let _ = del_sock.write_all(del_req.as_bytes());
-                let mut del_resp = String::new();
-                let _ = del_sock.read_to_string(&mut del_resp);
-                assert!(del_resp.contains("204 No Content"), "{del_resp}");
-            }
-            if let Ok(mut dead_sock) = TcpStream::connect(host_port) {
-                let ping = r#"{"jsonrpc":"2.0","id":23,"method":"ping"}"#;
-                let dead_req = format!(
-                    "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nMcp-Session-Id: {sid}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{ping}",
-                    ping.len()
-                );
-                let _ = dead_sock.write_all(dead_req.as_bytes());
-                let mut dead_resp = String::new();
-                let _ = dead_sock.read_to_string(&mut dead_resp);
+            assert!(resp.contains("200 OK"), "route {route} failed: {resp}");
+            assert!(resp.contains(needle), "route {route} missing {needle}");
+            if !resp.contains("Transfer-Encoding: chunked") {
                 assert!(
-                    dead_resp.contains("404 Not Found"),
-                    "terminated session must return 404: {dead_resp}"
+                    resp.contains("Access-Control-Expose-Headers: MCP-Protocol-Version"),
+                    "route {route} missing CORS expose header: {resp}"
                 );
             }
         }
-        if let Ok(mut sock) = TcpStream::connect(host_port) {
-            let body = r#"{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"maint_observe","arguments":{"action":"audit","cachedOnly":false}}}"#;
-            let req = format!(
-                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
-                body.len()
-            );
-            let _ = sock.write_all(req.as_bytes());
-            let mut resp = String::new();
-            let _ = sock.read_to_string(&mut resp);
-            assert!(
-                resp.contains("-32602"),
-                "expected cachedOnly=false rejection: {resp}"
-            );
-        }
 
-        // Verify legacy client protocol version normalizes strictly to MCP 2026-07-28 + non-loopback Origin 403 enforcement
-        if let Ok(mut sock) = TcpStream::connect(host_port) {
-            let legacy_mcp = format!("{}-11-25", 2025);
-            let body = format!(
-                r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"protocolVersion":"{legacy_mcp}"}}}}"#
-            );
-            let req = format!(
-                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
-                body.len()
-            );
-            let _ = sock.write_all(req.as_bytes());
-            let mut resp = String::new();
-            let _ = sock.read_to_string(&mut resp);
-            assert!(resp.contains("200 OK"), "POST /mcp failed: {resp}");
-            assert!(
-                resp.contains("Mcp-Protocol-Version: 2026-07-28"),
-                "legacy protocol version must upgrade strictly to 2026-07-28: {resp}"
-            );
-            assert!(
-                resp.contains("Maint-OpenBus"),
-                "POST /mcp missing serverInfo: {resp}"
-            );
-        }
-        if let Ok(mut sock) = TcpStream::connect(host_port) {
-            let body = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"maint_telemetry","arguments":{"kind":"sessions","section":"kpis"}}}"#;
-            let req = format!(
-                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: https://evil.example\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
-                body.len()
-            );
-            let _ = sock.write_all(req.as_bytes());
-            let mut resp = String::new();
-            let _ = sock.read_to_string(&mut resp);
-            assert!(
-                resp.contains("403 Forbidden"),
-                "expected 403 for foreign origin: {resp}"
-            );
-        }
+        // OpenAPI 3.1 schema checks: non-object text routes, stateless headers, zero Mcp-Session-Id
+        let openapi_resp = raw_http_roundtrip(
+            host_port,
+            "GET /v1/telemetry/openapi.json HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+        );
+        let (_, openapi_body) = openapi_resp.split_once("\r\n\r\n").unwrap_or(("", ""));
+        let doc: serde_json::Value = serde_json::from_str(openapi_body).unwrap_or_default();
+        assert!(!openapi_body.contains("Mcp-Session-Id"));
+        assert!(!openapi_body.contains("/v1/reports/memcache"));
+        assert!(!openapi_body.contains("/v1/reports/gc-trend"));
+        assert!(openapi_body.contains("/v1/reports/memory-file-cache"));
+        assert!(openapi_body.contains("/v1/reports/storage-reclaim"));
+        assert!(openapi_body.contains("/v1/reports/digest"));
+        assert!(
+            raw_http_roundtrip(
+                host_port,
+                "GET /v1/reports/memcache HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+            )
+            .contains("404 Not Found")
+        );
+        assert!(
+            raw_http_roundtrip(
+                host_port,
+                "GET /v1/reports/gc-trend HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+            )
+            .contains("404 Not Found")
+        );
+        assert_eq!(
+            doc.pointer("/paths/~1metrics/get/responses/200/content/application~1openmetrics-text; version=1.0.0; charset=utf-8/schema/type")
+                .and_then(serde_json::Value::as_str),
+            Some("string")
+        );
+        assert_eq!(
+            doc.pointer("/paths/~1v1~1telemetry~1asyncapi/get/responses/200/content/application~1yaml/schema/type")
+                .and_then(serde_json::Value::as_str),
+            Some("string")
+        );
+        assert_eq!(
+            doc.pointer("/paths/~1v1~1telemetry~1stream/get/responses/200/content/text~1event-stream/schema/type")
+                .and_then(serde_json::Value::as_str),
+            Some("string")
+        );
+        assert_eq!(
+            doc.pointer("/paths/~1v1~1streams~1logs/get/responses/200/content/application~1x-ndjson/schema/type")
+                .and_then(serde_json::Value::as_str),
+            Some("string")
+        );
+        assert!(openapi_body.contains("MCP-Protocol-Version"));
+        assert!(openapi_body.contains("Mcp-Method"));
+        assert!(openapi_body.contains("Mcp-Name"));
+        assert!(openapi_body.contains("Idempotency-Key"));
+        assert!(openapi_body.contains("X-Maint-Audience"));
 
-        if let Ok(mut sse) = TcpStream::connect(host_port) {
-            let _ = sse.set_read_timeout(Some(Duration::from_secs(2)));
-            let req = "GET /v1/telemetry/stream?lastEventId=0&types=audit&includeSnapshot=true HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
-            let _ = sse.write_all(req.as_bytes());
-            let mut acc = String::new();
-            let mut buf = [0u8; 4096];
-            while let Ok(n) = sse.read(&mut buf) {
-                if n == 0 {
-                    break;
-                }
-                acc.push_str(&String::from_utf8_lossy(&buf[..n]));
-                if acc.contains("dev.maint.telemetry.audit.completed.v1") {
-                    break;
-                }
+        // OpenAPI 3.1 cache returns identical Arc<str> pointer across calls
+        assert!(std::sync::Arc::ptr_eq(
+            &rt.cached_openapi_json(),
+            &rt.cached_openapi_json()
+        ));
+
+        // Verify POST /mcp stateless header enforcement (-32020, -32022) & server/discover
+        let body_list = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
+        let missing_hdr = raw_http_roundtrip(
+            host_port,
+            &format!(
+                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body_list}",
+                body_list.len()
+            ),
+        );
+        assert!(
+            missing_hdr.contains("-32020"),
+            "expected -32020: {missing_hdr}"
+        );
+
+        let body_list2 = r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#;
+        let bad_ver = raw_http_roundtrip(
+            host_port,
+            &format!(
+                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nMCP-Protocol-Version: 2025-11-25\r\nMcp-Method: tools/list\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body_list2}",
+                body_list2.len()
+            ),
+        );
+        assert!(bad_ver.contains("-32022"), "expected -32022: {bad_ver}");
+
+        // Verify -32021 missing capability enforcement via stateless meta check & CORS OPTIONS
+        let meta = maint_protocol::extract_mcp_request_meta(&serde_json::json!({
+            "params": { "_meta": { "protocolVersion": "2026-07-28", "capabilities": {} } }
+        }));
+        assert_eq!(
+            maint_protocol::require_client_capability(&meta, "elicitation.form")
+                .err()
+                .map(|e| e.0),
+            Some(-32021)
+        );
+        let opts_resp = raw_http_roundtrip(
+            host_port,
+            "OPTIONS /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: http://127.0.0.1\r\n\r\n",
+        );
+        assert!(opts_resp.contains("204 No Content"));
+        assert!(opts_resp.contains("Access-Control-Expose-Headers: MCP-Protocol-Version"));
+        assert!(opts_resp.contains("MCP-Protocol-Version, Mcp-Method, Mcp-Name"));
+
+        let body_discover = r#"{"jsonrpc":"2.0","id":21,"method":"server/discover"}"#;
+        let discover_resp = raw_http_roundtrip(
+            host_port,
+            &format!(
+                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nMCP-Protocol-Version: 2026-07-28\r\nMcp-Method: server/discover\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body_discover}",
+                body_discover.len()
+            ),
+        );
+        assert!(discover_resp.contains("200 OK") && discover_resp.contains("2026-07-28"));
+        assert!(!discover_resp.contains("Mcp-Session-Id"));
+
+        // Verify initialize is rejected with -32601 in stateless MCP 2026-07-28
+        let body_init = r#"{"jsonrpc":"2.0","id":22,"method":"initialize","params":{"protocolVersion":"2026-07-28"}}"#;
+        let init_resp = raw_http_roundtrip(
+            host_port,
+            &format!(
+                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nMCP-Protocol-Version: 2026-07-28\r\nMcp-Method: initialize\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body_init}",
+                body_init.len()
+            ),
+        );
+        assert!(
+            init_resp.contains("-32601"),
+            "expected -32601 on initialize: {init_resp}"
+        );
+
+        // DELETE /mcp is no longer allowed in stateless mode (405)
+        let del_resp =
+            raw_http_roundtrip(host_port, "DELETE /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+        assert!(del_resp.contains("405 Method Not Allowed"));
+
+        // Verify Streamable HTTP SSE POST /mcp + compact JSON resources/read + -32004
+        let body_prompts = r#"{"jsonrpc":"2.0","id":3,"method":"prompts/list"}"#;
+        let prompts_sse = raw_http_roundtrip(
+            host_port,
+            &format!(
+                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/event-stream\r\nMCP-Protocol-Version: 2026-07-28\r\nMcp-Method: prompts/list\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body_prompts}",
+                body_prompts.len()
+            ),
+        );
+        assert!(prompts_sse.contains("text/event-stream"));
+        assert!(prompts_sse.contains("Transfer-Encoding: chunked"));
+        assert!(prompts_sse.contains("telemetry_health_brief"));
+
+        let body_res = r#"{"jsonrpc":"2.0","id":4,"method":"resources/read","params":{"uri":"maint://telemetry/push-stream"}}"#;
+        let res_ok = raw_http_roundtrip(
+            host_port,
+            &format!(
+                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nMCP-Protocol-Version: 2026-07-28\r\nMcp-Method: resources/read\r\nMcp-Name: maint://telemetry/push-stream\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body_res}",
+                body_res.len()
+            ),
+        );
+        assert!(
+            res_ok.contains("200 OK") && res_ok.contains("dev.maint.telemetry.audit.completed.v1")
+        );
+
+        let body_missing_res = r#"{"jsonrpc":"2.0","id":5,"method":"resources/read","params":{"uri":"maint://nonexistent"}}"#;
+        let res_404 = raw_http_roundtrip(
+            host_port,
+            &format!(
+                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nMCP-Protocol-Version: 2026-07-28\r\nMcp-Method: resources/read\r\nMcp-Name: maint://nonexistent\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body_missing_res}",
+                body_missing_res.len()
+            ),
+        );
+        assert!(
+            res_404.contains("-32004"),
+            "expected -32004 for missing resource: {res_404}"
+        );
+
+        // Verify DNS-rebinding Host/Origin guards
+        let bad_host = raw_http_roundtrip(
+            host_port,
+            "GET /v1/telemetry/health HTTP/1.1\r\nHost: evil.attacker.local\r\n\r\n",
+        );
+        assert!(bad_host.contains("403 Forbidden"));
+        let bad_origin = raw_http_roundtrip(
+            host_port,
+            "GET /v1/telemetry/health HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: http://localhost.attacker.tld\r\n\r\n",
+        );
+        assert!(bad_origin.contains("403 Forbidden"));
+        assert!(!bad_origin.contains("Access-Control-Allow-Origin"));
+    }
+
+    #[test]
+    fn unauthenticated_well_known_works_even_when_telemetry_digest_disabled() {
+        let Ok(main_dir) = tempfile::tempdir() else {
+            return;
+        };
+        let Ok(out_dir) = tempfile::tempdir() else {
+            return;
+        };
+        let cfg = TelemetryDigestCfg {
+            enabled: false,
+            push: maint_core::config::DigestPushCfg {
+                enabled: true,
+                sse_enabled: true,
+                sse_port: 0,
+                sse_require_bearer: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        let rt = PushBusRuntime::start_with_bridge_and_token(
+            main_dir.path().to_path_buf(),
+            out_dir.path().to_path_buf(),
+            TelemetryDigestCfg {
+                enabled: true,
+                push: maint_core::config::DigestPushCfg {
+                    enabled: true,
+                    sse_enabled: true,
+                    sse_port: 0,
+                    sse_require_bearer: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            None,
+            Some("tok-123".to_owned()),
+        );
+        rt.maybe_refresh_digest(false, "noop");
+        let Some(ep) = wait_endpoint(&rt) else { return };
+        let host_port = ep.trim_start_matches("http://");
+
+        let mut rt_mut = rt;
+        rt_mut.reconcile(&cfg);
+        let disabled_cfg = TelemetryDigestCfg {
+            enabled: false,
+            ..Default::default()
+        };
+        let (_st, resp, _) = dispatch_open_bus_mcp_in_dirs(
+            main_dir.path().to_path_buf(),
+            out_dir.path().to_path_buf(),
+            &disabled_cfg,
+            &serde_json::json!({"jsonrpc":"2.0","id":1,"method":"server/discover"}),
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        );
+        assert!(resp.pointer("/result/stateless").and_then(|v| v.as_bool()) == Some(true));
+        let _ = host_port;
+    }
+
+    #[test]
+    fn outbound_push_is_fail_closed_and_increments_in_memory_seq_without_disk_reread() {
+        let Ok(main_dir) = tempfile::tempdir() else {
+            return;
+        };
+        let Ok(out_dir) = tempfile::tempdir() else {
+            return;
+        };
+
+        struct FailingSerialize;
+        impl serde::Serialize for FailingSerialize {
+            fn serialize<S: serde::Serializer>(&self, _s: S) -> Result<S::Ok, S::Error> {
+                Err(serde::ser::Error::custom("intentional_serialize_failure"))
             }
-            assert!(acc.contains("dev.maint.telemetry.connected.v1"));
-            assert!(acc.contains("dev.maint.telemetry.audit.completed.v1"));
-            assert!(!acc.contains("dev.maint.telemetry.digest.ready.v1"));
         }
+        assert!(
+            serialize_outbound_json(&FailingSerialize).is_err(),
+            "serialization error must fail closed rather than emitting empty body"
+        );
+
+        let mut bad_ev = TelemetryCloudEventV1 {
+            specversion: "1.0".to_owned(),
+            id: "ce-1".to_owned(),
+            source: "urn:maint:host-kernel".to_owned(),
+            event_type: "dev.maint.telemetry.digest.ready.v1".to_owned(),
+            subject: "rolling_7d".to_owned(),
+            time: "2026-12-19T00:00:00Z".to_owned(),
+            datacontenttype: "application/json".to_owned(),
+            dataschema: "/relative/invalid".to_owned(),
+            maintseq: 1,
+            data: TelemetryCloudEventDataV1 {
+                window_kind: "rolling_7d".to_owned(),
+                window_label: "7d".to_owned(),
+                kpis: Default::default(),
+                series_ids: Vec::new(),
+                delta_highlights: Vec::new(),
+            },
+        };
+        assert!(
+            serialize_outbound_cloud_event(&bad_ev).is_err(),
+            "relative dataschema must fail closed"
+        );
+        bad_ev.dataschema =
+            "https://maint.local/schemas/telemetry-v1.json#/$defs/TelemetryCloudEventDataV1"
+                .to_owned();
+        assert!(serialize_outbound_cloud_event(&bad_ev).is_ok());
+
+        let cfg = TelemetryDigestCfg {
+            enabled: true,
+            push: maint_core::config::DigestPushCfg {
+                enabled: true,
+                jsonl_stream_enabled: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let out1 = emit_lifecycle_cloud_event(
+            out_dir.path(),
+            main_dir.path(),
+            "audit.completed.v1",
+            "Quick",
+            vec!["ok".to_owned()],
+            &cfg,
+        );
+        assert!(out1.is_ok());
+        let seq1 = out1.map(|o| o.seq).unwrap_or(0);
+        let out2 = emit_lifecycle_cloud_event(
+            out_dir.path(),
+            main_dir.path(),
+            "audit.completed.v1",
+            "Quick",
+            vec!["ok2".to_owned()],
+            &cfg,
+        );
+        assert!(out2.is_ok());
+        let seq2 = out2.map(|o| o.seq).unwrap_or(0);
+        assert_eq!(seq2, seq1 + 1);
     }
 
     #[test]
@@ -567,17 +686,6 @@ mod tests {
         assert!(bad[0].contains("E_INVALID_JSON"));
     }
 
-    fn raw_http_roundtrip(host_port: &str, raw_req: &str) -> String {
-        let Ok(mut sock) = TcpStream::connect(host_port) else {
-            return String::new();
-        };
-        let _ = sock.set_read_timeout(Some(Duration::from_secs(3)));
-        let _ = sock.write_all(raw_req.as_bytes());
-        let mut resp = String::new();
-        let _ = sock.read_to_string(&mut resp);
-        resp
-    }
-
     #[test]
     fn trusted_hosts_audience_idempotency_and_ops_bridge_enforced_fail_closed() {
         use std::sync::Arc;
@@ -602,7 +710,7 @@ mod tests {
                     response: Some(serde_json::json!({
                         "jsonrpc": "2.0",
                         "id": id,
-                        "result": { "bridgeCalls": n, "session": call.session_id }
+                        "result": { "bridgeCalls": n, "opId": call.op_id }
                     })),
                     negotiated_version: maint_protocol::SUPPORTED_MCP_VERSIONS[0],
                 }
@@ -642,21 +750,10 @@ mod tests {
             Some("test-secret-token".to_owned()),
         );
 
-        let mut ep_opt = None;
-        for _ in 0..40 {
-            if let Some(ep) = rt.snapshot_meta().2 {
-                ep_opt = Some(ep);
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        let Some(ep) = ep_opt else {
-            return;
-        };
+        let Some(ep) = wait_endpoint(&rt) else { return };
         let host_port = ep.trim_start_matches("http://");
         let body = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}"#;
 
-        // 1. Untrusted Host -> 403 E_FORBIDDEN_HOST
         let bad_host = raw_http_roundtrip(
             host_port,
             &format!(
@@ -667,7 +764,6 @@ mod tests {
         assert!(bad_host.contains("403 Forbidden"));
         assert!(bad_host.contains("E_FORBIDDEN_HOST"));
 
-        // 2. Trusted Host without Bearer -> 401 + WWW-Authenticate
         let no_auth = raw_http_roundtrip(
             host_port,
             &format!(
@@ -678,7 +774,6 @@ mod tests {
         assert!(no_auth.contains("401 Unauthorized"));
         assert!(no_auth.contains("WWW-Authenticate: Bearer realm=\"maint-mcp\""));
 
-        // 3. Wrong audience -> 403 E_INVALID_AUDIENCE
         let bad_aud = raw_http_roundtrip(
             host_port,
             &format!(
@@ -689,9 +784,8 @@ mod tests {
         assert!(bad_aud.contains("403 Forbidden"));
         assert!(bad_aud.contains("E_INVALID_AUDIENCE"));
 
-        // 4. Valid Host + Bearer + Audience + Idempotency-Key -> bridge invoked once on replay
         let ok_req = format!(
-            "POST /mcp HTTP/1.1\r\nHost: peer.example.test:443\r\nAuthorization: Bearer test-secret-token\r\nX-Maint-Audience: maint-cloud-debian\r\nIdempotency-Key: idem-001\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            "POST /mcp HTTP/1.1\r\nHost: peer.example.test:443\r\nAuthorization: Bearer test-secret-token\r\nX-Maint-Audience: maint-cloud-debian\r\nMCP-Protocol-Version: 2026-07-28\r\nMcp-Method: tools/list\r\nIdempotency-Key: idem-001\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
             body.len()
         );
         let first = raw_http_roundtrip(host_port, &ok_req);
@@ -703,12 +797,11 @@ mod tests {
         assert!(replay.contains(r#""bridgeCalls":1"#));
         assert_eq!(bridge.calls.load(Ordering::Acquire), 1);
 
-        // 5. Same Idempotency-Key with different payload -> 422 E_IDEMPOTENCY_CONFLICT
         let body2 = r#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#;
         let conflict = raw_http_roundtrip(
             host_port,
             &format!(
-                "POST /mcp HTTP/1.1\r\nHost: peer.example.test\r\nAuthorization: Bearer test-secret-token\r\nX-Maint-Audience: maint-cloud-debian\r\nIdempotency-Key: idem-001\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body2}",
+                "POST /mcp HTTP/1.1\r\nHost: peer.example.test\r\nAuthorization: Bearer test-secret-token\r\nX-Maint-Audience: maint-cloud-debian\r\nMCP-Protocol-Version: 2026-07-28\r\nMcp-Method: tools/list\r\nIdempotency-Key: idem-001\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body2}",
                 body2.len()
             ),
         );

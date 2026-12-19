@@ -1,5 +1,5 @@
 //! Read-only host observation, 4-zone audit, clean/zone catalogs, T0 service facades,
-//! runtime trend/GC/log analytics, and headless Open Telemetry Bus (`maint-observe`).
+//! runtime trend/storage-reclaim/log analytics, and headless Open Telemetry Bus (`maint-observe`).
 
 #![forbid(unsafe_code)]
 
@@ -19,10 +19,9 @@ pub mod context_telemetry;
 #[cfg(windows)]
 pub mod discovery;
 pub mod facade;
-pub mod gc;
 pub mod json_extract;
 pub mod logs;
-pub mod memcache;
+pub mod memory_file_cache;
 #[cfg(feature = "rayon-pool")]
 pub mod pool;
 #[cfg(all(windows, feature = "full-scanners"))]
@@ -30,6 +29,7 @@ pub mod probe_engine;
 #[cfg(all(windows, feature = "full-scanners"))]
 pub mod scan_zones;
 pub mod session_lifecycle;
+pub mod storage_reclaim;
 #[cfg(feature = "telemetry-digest")]
 pub mod telemetry_digest;
 

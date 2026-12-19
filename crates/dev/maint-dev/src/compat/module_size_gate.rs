@@ -8,13 +8,22 @@ use std::path::Path;
 /// Maximum permitted line count per `.rs` file inside governed modular trees.
 pub const MAX_GOVERNED_MODULE_LINES: usize = 450;
 
-/// Modularized production & experimental source trees governed by `MAX_GOVERNED_MODULE_LINES`.
+/// Modularized production source trees governed by `MAX_GOVERNED_MODULE_LINES`.
 const GOVERNED_MODULAR_PREFIXES: &[&str] = &[
-    "crates/core/maint-governance-core/src/pdp/",
-    "crates/core/maint-governance-core/src/merkle/",
-    "crates/domain/maint-protocol/src/operation_ir/",
-    "crates/engine/maint-bus/src/mcp_http/",
-    "crates/domain/maint-sessions/src/catalog/",
+    "crates/core/maint-data-core/src/",
+    "crates/core/maint-governance-core/src/",
+    "crates/domain/maint-data/src/",
+    "crates/domain/maint-governance/src/",
+    "crates/domain/maint-protocol/src/",
+    "crates/domain/maint-sessions/src/",
+    "crates/platform/maint-posix/src/",
+    "crates/engine/maint-observe/src/",
+    "crates/engine/maint-bus/src/",
+    "crates/engine/maint-remediate/src/",
+    "crates/engine/maint-ops/src/",
+    "crates/apps/maint-cli/src/",
+    "crates/apps/maintd-user/src/",
+    "crates/apps/maintd-sys/src/",
 ];
 
 pub(super) fn check_module_size_and_dead_code_gates(repo_root: &Path, sink: &mut HygieneSink<'_>) {

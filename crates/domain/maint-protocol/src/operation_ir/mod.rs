@@ -51,13 +51,13 @@ pub fn lookup_cli_operation(
     if let Some(sub) = subcommand
         && let Some(exact) = OPERATION_REGISTRY
             .iter()
-            .find(|op| op.cli_command == command && op.cli_subcommand == Some(sub))
+            .find(|op| op.cli_command == Some(command) && op.cli_subcommand == Some(sub))
     {
         return Some(exact);
     }
     OPERATION_REGISTRY
         .iter()
-        .find(|op| op.cli_command == command && op.cli_subcommand.is_none())
+        .find(|op| op.cli_command == Some(command) && op.cli_subcommand.is_none())
 }
 
 /// Look up an operation descriptor by MCP tool name, action, and optional `target`/`section` discriminator.

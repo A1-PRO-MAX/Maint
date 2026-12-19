@@ -72,7 +72,7 @@ pub fn maybe_handle_standby_rescue(
         append_svc_log(
             svc_log,
             "WARN",
-            "[MEM_RESCUE_SKIP] reason=kernel_query_unavailable",
+            "[STANDBY_PURGE_SKIP] reason=kernel_query_unavailable",
         );
         return false;
     };
@@ -88,7 +88,7 @@ pub fn maybe_handle_standby_rescue(
             svc_log,
             "INFO",
             &format!(
-                "[MEM_RESCUE_SKIP] reason={:?} commit={}% lowPrio={}G highPrio={}G freeZero={}G",
+                "[STANDBY_PURGE_SKIP] reason={:?} commit={}% lowPrio={}G highPrio={}G freeZero={}G",
                 dec.skip_reason,
                 mem.commit_pct,
                 dec.low_prio_gb,
@@ -110,8 +110,8 @@ pub fn maybe_handle_standby_rescue(
                 "commit={}% lowPrioBefore={}G lowPrioAfter={}G highPrio={}G freeZero={}G",
                 mem.commit_pct, dec.low_prio_gb, after_low_gb, dec.high_prio_gb, dec.free_zero_gb
             );
-            append_svc_log(svc_log, "INFO", &format!("[MEM_RESCUE] {msg}"));
-            let op_id = new_op_id("rescue");
+            append_svc_log(svc_log, "INFO", &format!("[STANDBY_PURGE] {msg}"));
+            let op_id = new_op_id("standby");
             let _ = write_maint_event(MaintEvent {
                 out_dir: None,
                 main_dir,
@@ -125,11 +125,15 @@ pub fn maybe_handle_standby_rescue(
             true
         }
         Ok(false) => {
-            append_svc_log(svc_log, "WARN", "[MEM_RESCUE_SKIP] reason=privilege_denied");
+            append_svc_log(
+                svc_log,
+                "WARN",
+                "[STANDBY_PURGE_SKIP] reason=privilege_denied",
+            );
             false
         }
         Err(e) => {
-            append_svc_log(svc_log, "WARN", &format!("[MEM_RESCUE_ERR] {e}"));
+            append_svc_log(svc_log, "WARN", &format!("[STANDBY_PURGE_ERR] {e}"));
             false
         }
     }

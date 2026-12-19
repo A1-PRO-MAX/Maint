@@ -1,6 +1,7 @@
-//! Bounded in-memory MCP `2026-07-28` Tasks runtime (`tasks/get`, `tasks/result`, `tasks/list`, `tasks/cancel`).
+//! Bounded in-memory MCP `2026-07-28` Tasks runtime (`tasks/get`, `tasks/result`, `tasks/list`, `tasks/cancel`, `tasks/update`).
 
 use super::{DispatchErr, McpExposureContext, dispatch_tool_call, tool_resource_link};
+use maint_core::AccessTier;
 use maint_core::exec_ctx::{ExecutionContext, ExposurePolicy};
 use maint_protocol::{format_mcp_tool_call_err, format_mcp_tool_call_ok};
 use serde_json::{Value, json};
@@ -94,6 +95,37 @@ fn global_task_registry() -> &'static Arc<McpTaskRegistry> {
     REG.get_or_init(|| Arc::new(McpTaskRegistry::new()))
 }
 
+fn validated_task_exposure(
+    tool_name: &str,
+    args: &Value,
+    ctx: McpExposureContext,
+) -> ExposurePolicy {
+    let req_dry = args.get("dryRun").and_then(Value::as_bool);
+    let req_approve = args
+        .get("approve")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let dry_run = if !ctx.expose_mutations {
+        true
+    } else {
+        req_dry.unwrap_or(!req_approve || ctx.default_dry_run)
+    };
+    let approve = ctx.expose_mutations && !dry_run && req_approve;
+    let tier = if !approve {
+        AccessTier::ReadOnly
+    } else if tool_name == "maint_control_plane" {
+        AccessTier::ElevatedSystem
+    } else {
+        AccessTier::ReversibleLocal
+    };
+    ExposurePolicy {
+        tier,
+        dry_run,
+        approve,
+        ..Default::default()
+    }
+}
+
 /// Enqueue a bounded asynchronous MCP `2026-07-28` tool task and return `CreateTaskResult`.
 pub(super) fn spawn_mcp_tool_task(
     tool_name: &str,
@@ -115,6 +147,7 @@ pub(super) fn spawn_mcp_tool_task(
         ));
     }
 
+    let exposure = validated_task_exposure(tool_name, args, ctx);
     let task_id = maint_core::new_op_id("mcptask");
     let now_iso = maint_core::now_iso_utc();
     let eff_ttl = ttl_ms
@@ -158,7 +191,7 @@ pub(super) fn spawn_mcp_tool_task(
                 Some(&tid_worker),
                 Some(&tid_worker),
                 Some(Arc::clone(&cancel_flag)),
-                ExposurePolicy::default(),
+                exposure,
                 None,
             );
             let call_res = dispatch_tool_call(
@@ -309,6 +342,48 @@ pub(super) fn cancel_mcp_task(task_id: &str) -> std::result::Result<Value, (i64,
     rec.cancel_flag.store(true, Ordering::Release);
     rec.status = "cancelled".to_owned();
     rec.status_message = "Cancelled by client via tasks/cancel".to_owned();
+    rec.last_updated_at = maint_core::now_iso_utc();
+    Ok(rec.to_wire_json())
+}
+
+/// Update bounded mutable task metadata (`ttl`, `statusMessage`) for an active task (`tasks/update`).
+pub(super) fn update_mcp_task(
+    task_id: &str,
+    patch: &Value,
+) -> std::result::Result<Value, (i64, String)> {
+    let reg = global_task_registry();
+    let Ok(mut map) = reg.tasks.lock() else {
+        return Err((-32603, "task registry lock poisoned".to_owned()));
+    };
+    McpTaskRegistry::prune_locked(&mut map);
+    let Some(rec) = map.get_mut(task_id) else {
+        return Err((-32602, format!("unknown or expired taskId `{task_id}`")));
+    };
+    if rec.is_terminal() {
+        return Err((
+            -32602,
+            format!(
+                "cannot update terminal task `{task_id}` (status={})",
+                rec.status
+            ),
+        ));
+    }
+    if let Some(ttl) = patch.get("ttl").and_then(Value::as_u64) {
+        rec.ttl_ms = ttl.clamp(5_000, MAX_TASK_TTL_MS);
+    }
+    if let Some(msg) = patch.get("statusMessage").and_then(Value::as_str) {
+        let trimmed = msg.trim();
+        if !trimmed.is_empty() {
+            rec.status_message = trimmed.chars().take(240).collect();
+        }
+    }
+    if patch.get("status").and_then(Value::as_str) == Some("cancelled") {
+        rec.cancel_flag.store(true, Ordering::Release);
+        rec.status = "cancelled".to_owned();
+        if patch.get("statusMessage").is_none() {
+            rec.status_message = "Cancelled via tasks/update".to_owned();
+        }
+    }
     rec.last_updated_at = maint_core::now_iso_utc();
     Ok(rec.to_wire_json())
 }

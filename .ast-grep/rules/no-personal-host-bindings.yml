@@ -1,0 +1,26 @@
+id: no-personal-host-bindings
+language: Rust
+severity: error
+message: "Personal host directory bindings (`C:\\Users\\`, `D:\\`) or local proxy ports (`127.0.0.1:789*`) are forbidden in production `src/`."
+note: "Externalize host-specific paths and proxy endpoints into `<MAINT_HOME>/config/*.local.json` or `examples/presets/`."
+files:
+  - "crates/core/maint-primitives/src/**/*.rs"
+  - "crates/core/maint-data-core/src/**/*.rs"
+  - "crates/core/maint-governance-core/src/**/*.rs"
+  - "crates/domain/maint-core/src/**/*.rs"
+  - "crates/domain/maint-data/src/**/*.rs"
+  - "crates/domain/maint-governance/src/**/*.rs"
+  - "crates/domain/maint-protocol/src/**/*.rs"
+  - "crates/platform/maint-posix/src/**/*.rs"
+  - "crates/platform/maint-win32/src/**/*.rs"
+  - "crates/domain/maint-sessions/src/**/*.rs"
+  - "crates/engine/maint-observe/src/**/*.rs"
+  - "crates/engine/maint-bus/src/**/*.rs"
+  - "crates/engine/maint-remediate/src/**/*.rs"
+  - "crates/engine/maint-ops/src/**/*.rs"
+  - "crates/apps/maint-cli/src/**/*.rs"
+  - "crates/apps/maintd-user/src/**/*.rs"
+  - "crates/apps/maintd-sys/src/**/*.rs"
+rule:
+  kind: string_literal
+  regex: '(?i)(\bC:\\+Users\\+|\bD:\\+|127\.0\.0\.1:789)'

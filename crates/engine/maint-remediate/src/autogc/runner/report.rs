@@ -5,30 +5,27 @@ use super::{
     dev_vol_size_from_list,
 };
 use crate::autogc::executors::ExecOutcome;
-use crate::autogc::scanners::{append_gc_log, evaluate_dev_watermark};
+use crate::autogc::scanners::evaluate_dev_watermark;
 use maint_core::OutPaths;
-use maint_core::UtcTimestamp;
 use maint_core::config::catalog::FILE_AUTOGC_PATHS_JSON;
 use maint_core::config::{AutoGcCfg, Policy};
 use maint_core::error::Result;
-use maint_core::logging::write_maint_event_meta;
-use maint_core::logging::{LogLevel, MaintEvent, MaintEventMeta};
 use maint_core::math::round_n;
 use maint_core::sync::write_atomic_utf8;
 #[cfg(feature = "sqlite-sessions")]
 use maint_observe::context_telemetry::invoke_context_audit;
-use maint_observe::gc::{
-    GcLedgerEvent, GcLedgerItem, build_maint_gc_trend_report, write_maint_gc_event,
-};
+use maint_observe::storage_reclaim::ReclaimLedgerItem;
 use maint_win32::filesystem_ntfs::{query_drive_free_gb, query_fixed_volumes};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Instant;
 
+use super::report_emit::{AutoGcLedgerEmitInput, emit_markdown_and_ledger};
+
 pub(super) struct PostExecMutationAcc {
     pub executed: Vec<AutoGcExecutedEntry>,
-    pub ledger_items: Vec<GcLedgerItem>,
+    pub ledger_items: Vec<ReclaimLedgerItem>,
     pub by_drive: BTreeMap<String, f64>,
     pub by_cat: BTreeMap<String, f64>,
     pub total_reclaimed_mb: f64,
@@ -94,11 +91,11 @@ pub(super) fn append_wsl_and_custom_executions(
                         .entry(format!("WSL:{}", wsl_rep.distro))
                         .or_insert(0.0) += act.freed_mb;
                     *acc.by_cat.entry(format!("WSL {}", act.id)).or_insert(0.0) += act.freed_mb;
-                    acc.ledger_items.push(GcLedgerItem {
+                    acc.ledger_items.push(ReclaimLedgerItem {
                         id: cid.clone(),
-                        cat: format!("WSL {}", act.id),
-                        drive: format!("WSL:{}", wsl_rep.distro),
-                        mb: act.freed_mb,
+                        category: format!("WSL {}", act.id),
+                        volume_id: format!("WSL:{}", wsl_rep.distro),
+                        mib: act.freed_mb,
                         target: act.target,
                     });
                     acc.executed.push(AutoGcExecutedEntry {
@@ -194,9 +191,7 @@ pub(super) fn finalize_and_emit_report(input: AutoGcReportInput<'_>) -> Result<A
     } = input;
     #[cfg(feature = "sqlite-sessions")]
     let ctx_summary = if !opts.skip_context_audit {
-        if let Ok(ca) =
-            invoke_context_audit(&ctx.home, out_dir, opts.main_dir, policy, false, op_id)
-        {
+        if let Ok(ca) = invoke_context_audit(&ctx.home, out_dir, opts.main_dir, policy, false) {
             serde_json::from_str::<Value>(&ca.agent_summary_json).ok()
         } else {
             None
@@ -338,159 +333,4 @@ pub(super) fn finalize_and_emit_report(input: AutoGcReportInput<'_>) -> Result<A
     })?;
 
     Ok(report)
-}
-
-struct AutoGcLedgerEmitInput<'a> {
-    ctx: &'a AutoGcScanCtx,
-    opts: &'a AutoGcOpts<'a>,
-    out_dir: &'a Path,
-    outp: &'a OutPaths<'a>,
-    log_file: &'a Path,
-    sw: Instant,
-    op_id: &'a str,
-    mode_str: &'a str,
-    watermark_after: &'a str,
-    c_after: f64,
-    r_after: Option<f64>,
-    report: &'a AutoGcReport,
-    total_reclaimed_mb: f64,
-    by_drive: BTreeMap<String, f64>,
-    by_cat: BTreeMap<String, f64>,
-    ledger_items: Vec<GcLedgerItem>,
-}
-
-fn emit_markdown_and_ledger(input: AutoGcLedgerEmitInput<'_>) -> Result<()> {
-    let AutoGcLedgerEmitInput {
-        ctx,
-        opts,
-        out_dir,
-        outp,
-        log_file,
-        sw,
-        op_id,
-        mode_str,
-        watermark_after,
-        c_after,
-        r_after,
-        report,
-        total_reclaimed_mb,
-        by_drive,
-        by_cat,
-        ledger_items,
-    } = input;
-    let dev_free_display = if ctx.dev_drv_opt.is_some() {
-        format!("{} 可用 **{:.2} GB**", ctx.dev_tag, r_after.unwrap_or(0.0))
-    } else {
-        "DevDrive 未配置".to_owned()
-    };
-    let mut md = vec![
-        format!(
-            "# {} 自动化 GC 报告 (Schema {} · {})",
-            ctx.dev_tag, report.schema_version, report.generated_at
-        ),
-        format!(
-            "- 模式：**{}** ｜ 水位：**{}** ｜ {} 可用 **{c_after} GB** ｜ {dev_free_display} ｜ 本次实收：**{total_reclaimed_mb:.1} MB**",
-            report.mode, report.watermark, ctx.sys_drv
-        ),
-        String::new(),
-        "| ID | 类别 | 标题 | 体积(MB) | 可收(MB) | 已执行 | 说明 |".to_owned(),
-        "|---|---|---|---:|---:|:---:|---|".to_owned(),
-    ];
-    for c in &report.candidates {
-        md.push(format!(
-            "| {} | {} | {} | {:.1} | {:.1} | {} | {} |",
-            c.id,
-            c.category,
-            c.title,
-            c.total_mb,
-            c.reclaimable_mb,
-            if c.executed { "YES" } else { "-" },
-            c.reason
-        ));
-    }
-    write_atomic_utf8(&outp.autogc_latest_md(), &format!("{}\n", md.join("\n")))?;
-
-    if !opts.dry_run && total_reclaimed_mb >= 0.1 {
-        let log_leaf = log_file
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("auto-gc.log");
-        let _ = write_maint_gc_event(
-            out_dir,
-            opts.main_dir,
-            GcLedgerEvent {
-                schema: 1,
-                event_id: format!("autogc|{op_id}"),
-                ts: report.generated_at.clone(),
-                day: UtcTimestamp::now().to_ymd(),
-                source: "autogc".to_owned(),
-                mode: mode_str.to_owned(),
-                op_id: op_id.to_owned(),
-                log_ref: format!(r"logs\{log_leaf}"),
-                realm: "DISK".to_owned(),
-                disk_reclaimed_mb: round_n(total_reclaimed_mb, 2),
-                by_drive_mb: by_drive,
-                by_category_mb: by_cat,
-                system_free_before_gb: maint_core::OptF32::from_opt(Some(ctx.c_free)),
-                system_free_after_gb: maint_core::OptF32::from_opt(Some(c_after)),
-                dev_free_before_gb: maint_core::OptF32::from_opt(ctx.r_free),
-                dev_free_after_gb: maint_core::OptF32::from_opt(r_after),
-                items: ledger_items,
-                ..Default::default()
-            },
-        );
-        let _ = build_maint_gc_trend_report(out_dir, opts.main_dir, false);
-        #[cfg(feature = "telemetry-digest")]
-        {
-            let obs_cfg = maint_core::cached_logging_policy(opts.main_dir);
-            if obs_cfg.telemetry_digest.enabled && obs_cfg.telemetry_digest.push.enabled {
-                let _ = maint_observe::telemetry_digest::emit_lifecycle_cloud_event(
-                    out_dir,
-                    opts.main_dir,
-                    "dev.maint.telemetry.gc.completed.v1",
-                    mode_str,
-                    vec![
-                        format!("reclaimedMb={total_reclaimed_mb:.1}"),
-                        format!("watermark={watermark_after}"),
-                    ],
-                    &obs_cfg.telemetry_digest,
-                );
-            }
-        }
-    }
-
-    append_gc_log(
-        log_file,
-        &format!(
-            "[{}] Auto-GC DONE (Mode={mode_str}, Watermark={watermark_after}, WatermarkBefore={}, Reclaimed={total_reclaimed_mb:.1}MB, Duration={:.1}s)",
-            UtcTimestamp::now().to_iso_z(),
-            ctx.watermark,
-            report.duration_sec
-        ),
-    );
-    let msg = format!(
-        "mode={mode_str} watermarkAfter={watermark_after} watermarkBefore={} reclaimedMb={total_reclaimed_mb:.1} pendingGb={}",
-        ctx.watermark, report.total_reclaimable_gb
-    );
-    let outcome_str = if opts.dry_run { "dry_run" } else { "success" };
-    let dur_ms = sw.elapsed().as_millis() as u64;
-    let _ = write_maint_event_meta(
-        MaintEvent {
-            out_dir: Some(out_dir),
-            main_dir: opts.main_dir,
-            component: "autogc",
-            event: "autogc_done",
-            message: &msg,
-            level: LogLevel::Info,
-            op_id,
-            data: None,
-        },
-        MaintEventMeta {
-            domain: Some("DISK"),
-            outcome: Some(outcome_str),
-            duration_ms: Some(dur_ms),
-            ..Default::default()
-        },
-    );
-    Ok(())
 }
