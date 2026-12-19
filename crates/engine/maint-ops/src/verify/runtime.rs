@@ -148,7 +148,7 @@ pub(super) fn verify_cli_sandbox_daemons_and_mcp(
         logs_bytes = t.len();
         *c == 0
             && logs_bytes < 4500
-            && serde_json::from_slice::<Value>(t.as_bytes())
+            && maint_core::from_json_bytes::<Value>(t.as_bytes())
                 .is_ok_and(|v| v.get("schemaVersion").and_then(Value::as_str) == Some("5.0"))
     });
     check(
@@ -297,7 +297,7 @@ fn verify_sandbox(
     );
     let mc_ok = mc.as_ref().is_ok_and(|(c, txt)| {
         *c == 0
-            && serde_json::from_slice::<Value>(txt.trim().as_bytes()).is_ok_and(|v| {
+            && maint_core::from_json_bytes::<Value>(txt.trim().as_bytes()).is_ok_and(|v| {
                 v.get("schemaVersion").and_then(Value::as_str) == Some("2.0")
                     && v.pointer("/summary/windowSamples").and_then(Value::as_u64) == Some(2)
             })

@@ -131,7 +131,7 @@ jobs:
           & $runnerExe bench --check-baseline --format json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ($isKeepMode) {
-            cargo build --release --locked -p maint-cli --bin maint --features mimalloc-alloc
+            cargo build --release --locked -p maint-cli --bin maint
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             cargo build --release --locked -p maintd-user --bin maintd-user
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -207,7 +207,7 @@ jobs:
               for p in meta.get('packages', [])
           }
           crates_map = {}
-          for pkg, extra in (('maint-cli', ['--features', 'mimalloc-alloc']), ('maintd-user', []), ('maintd-sys', [])):
+          for pkg, extra in (('maint-cli', []), ('maintd-user', []), ('maintd-sys', [])):
               out = subprocess.check_output(
                   [
                       'cargo', 'tree', '--locked', '-p', pkg, *extra,
