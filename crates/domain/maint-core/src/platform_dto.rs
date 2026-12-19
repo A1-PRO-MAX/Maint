@@ -29,6 +29,20 @@ pub struct VolumeSpaceInfo {
     pub used_pct: f64,
 }
 
+/// OS-neutral volume capacity runway forecast replacing drive-letter-hardcoded fields (`C_Gb`/`R_Gb`/`Other_Gb`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct VolumeForecast {
+    pub volume_id: String,
+    pub role: String,
+    pub free_gib: f64,
+    pub daily_burn_gib: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runway_days: Option<f64>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub by_volume_gib: std::collections::BTreeMap<String, f64>,
+}
+
 /// OS-neutral fast memory & commit telemetry snapshot.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct OsMemoryQuick {

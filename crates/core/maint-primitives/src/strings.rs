@@ -1,10 +1,208 @@
-//! Centralized `#![no_std]` + `alloc` string vocabulary, domain-separation tags,
-//! redaction placeholders, and bounded log-line formatting primitives (SSOT).
-//!
-//! Eliminates scattered magic string literals, duplicated error/tier/outcome labels,
-//! and ad-hoc hex formatting loops across `maint-*` and `os-svc-*` crates.
+//! Centralized `#![no_std]` + `alloc` string vocabulary, canonical v5 governance enums,
+//! domain-separation tags, redaction placeholders, and `HEX_PAIRS` lookup formatting (SSOT).
 
 use alloc::string::String;
+use core::str::FromStr;
+use serde::{Deserialize, Serialize};
+
+// ── Pure-Safe Lookup Table Hex Encoder (Zero Unsafe, Zero `from_utf8`) ──────────────────────────
+
+#[rustfmt::skip]
+pub const HEX_PAIRS: [&str; 256] = [
+    "00", "01", "02", "03", "04", "05", "06", "07", "08", "09", "0a", "0b", "0c", "0d", "0e", "0f",
+    "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "1a", "1b", "1c", "1d", "1e", "1f",
+    "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "2a", "2b", "2c", "2d", "2e", "2f",
+    "30", "31", "32", "33", "34", "35", "36", "37", "38", "39", "3a", "3b", "3c", "3d", "3e", "3f",
+    "40", "41", "42", "43", "44", "45", "46", "47", "48", "49", "4a", "4b", "4c", "4d", "4e", "4f",
+    "50", "51", "52", "53", "54", "55", "56", "57", "58", "59", "5a", "5b", "5c", "5d", "5e", "5f",
+    "60", "61", "62", "63", "64", "65", "66", "67", "68", "69", "6a", "6b", "6c", "6d", "6e", "6f",
+    "70", "71", "72", "73", "74", "75", "76", "77", "78", "79", "7a", "7b", "7c", "7d", "7e", "7f",
+    "80", "81", "82", "83", "84", "85", "86", "87", "88", "89", "8a", "8b", "8c", "8d", "8e", "8f",
+    "90", "91", "92", "93", "94", "95", "96", "97", "98", "99", "9a", "9b", "9c", "9d", "9e", "9f",
+    "a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "aa", "ab", "ac", "ad", "ae", "af",
+    "b0", "b1", "b2", "b3", "b4", "b5", "b6", "b7", "b8", "b9", "ba", "bb", "bc", "bd", "be", "bf",
+    "c0", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9", "ca", "cb", "cc", "cd", "ce", "cf",
+    "d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7", "d8", "d9", "da", "db", "dc", "dd", "de", "df",
+    "e0", "e1", "e2", "e3", "e4", "e5", "e6", "e7", "e8", "e9", "ea", "eb", "ec", "ed", "ee", "ef",
+    "f0", "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "fa", "fb", "fc", "fd", "fe", "ff",
+];
+
+/// Append lowercase hexadecimal digits for `bytes` onto `out` via [`HEX_PAIRS`] (zero `from_utf8`).
+#[inline]
+pub fn push_hex_lower(bytes: &[u8], out: &mut String) {
+    out.reserve(bytes.len().saturating_mul(2));
+    for &b in bytes {
+        out.push_str(HEX_PAIRS[b as usize]);
+    }
+}
+
+/// Append a 32-byte digest as 64 lowercase hexadecimal chars onto `out` (zero `from_utf8`).
+#[inline]
+pub fn push_hex_lower_32(digest: &[u8; 32], out: &mut String) {
+    push_hex_lower(digest, out);
+}
+
+/// Encode arbitrary bytes as a lowercase hexadecimal `String` (single allocation, zero `from_utf8`).
+#[must_use]
+pub fn encode_hex_lower(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len().saturating_mul(2));
+    push_hex_lower(bytes, &mut out);
+    out
+}
+
+/// Encode a 32-byte digest into a 64-character lowercase hexadecimal `String` (single allocation, zero `from_utf8`).
+#[must_use]
+pub fn format_hex_lower_32(digest: &[u8; 32]) -> String {
+    let mut out = String::with_capacity(64);
+    push_hex_lower_32(digest, &mut out);
+    out
+}
+
+// ── Canonical v5.0.0 Governance Vocabulary Enums ─────────────────────────────────────────────────
+
+/// Unified execution & exposure access tier (replaces legacy 4-tier `ActionTier` and 3-tier `ExposureTier`).
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Default,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum AccessTier {
+    #[default]
+    ReadOnly,
+    ReversibleLocal,
+    ElevatedSystem,
+    ElevatedBatch,
+}
+
+impl AccessTier {
+    pub const ALL: [Self; 4] = [
+        Self::ReadOnly,
+        Self::ReversibleLocal,
+        Self::ElevatedSystem,
+        Self::ElevatedBatch,
+    ];
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ReadOnly => ACCESS_TIER_READ_ONLY,
+            Self::ReversibleLocal => ACCESS_TIER_REVERSIBLE_LOCAL,
+            Self::ElevatedSystem => ACCESS_TIER_ELEVATED_SYSTEM,
+            Self::ElevatedBatch => ACCESS_TIER_ELEVATED_BATCH,
+        }
+    }
+
+    #[must_use]
+    pub const fn is_read_only(self) -> bool {
+        matches!(self, Self::ReadOnly)
+    }
+
+    #[must_use]
+    pub const fn is_mutating(self) -> bool {
+        !matches!(self, Self::ReadOnly)
+    }
+
+    #[must_use]
+    pub const fn is_elevated(self) -> bool {
+        matches!(self, Self::ElevatedSystem | Self::ElevatedBatch)
+    }
+}
+
+impl FromStr for AccessTier {
+    type Err = ();
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            ACCESS_TIER_READ_ONLY => Ok(Self::ReadOnly),
+            ACCESS_TIER_REVERSIBLE_LOCAL => Ok(Self::ReversibleLocal),
+            ACCESS_TIER_ELEVATED_SYSTEM => Ok(Self::ElevatedSystem),
+            ACCESS_TIER_ELEVATED_BATCH => Ok(Self::ElevatedBatch),
+            _ => Err(()),
+        }
+    }
+}
+
+/// Canonical finding & telemetry severity enum (replaces legacy `S0..S4`).
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Default,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Severity {
+    #[default]
+    Info,
+    Low,
+    Medium,
+    High,
+    Critical,
+}
+
+impl Severity {
+    pub const ALL: [Self; 5] = [
+        Self::Info,
+        Self::Low,
+        Self::Medium,
+        Self::High,
+        Self::Critical,
+    ];
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Info => SEVERITY_INFO,
+            Self::Low => SEVERITY_LOW,
+            Self::Medium => SEVERITY_MEDIUM,
+            Self::High => SEVERITY_HIGH,
+            Self::Critical => SEVERITY_CRITICAL,
+        }
+    }
+}
+
+impl FromStr for Severity {
+    type Err = ();
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            SEVERITY_INFO => Ok(Self::Info),
+            SEVERITY_LOW => Ok(Self::Low),
+            SEVERITY_MEDIUM => Ok(Self::Medium),
+            SEVERITY_HIGH => Ok(Self::High),
+            SEVERITY_CRITICAL => Ok(Self::Critical),
+            _ => Err(()),
+        }
+    }
+}
+
+/// Canonical remediation approval policy mode (replaces legacy `ByR1`).
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Default,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalMode {
+    #[default]
+    PolicyRule,
+    ExplicitApprove,
+}
+
+impl ApprovalMode {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::PolicyRule => "policy_rule",
+            Self::ExplicitApprove => "explicit_approve",
+        }
+    }
+}
+
+impl FromStr for ApprovalMode {
+    type Err = ();
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "policy_rule" => Ok(Self::PolicyRule),
+            "explicit_approve" => Ok(Self::ExplicitApprove),
+            _ => Err(()),
+        }
+    }
+}
 
 // ── Cryptographic & Ledger Domain-Separation Tags ────────────────────────────────────────────────
 
@@ -12,20 +210,28 @@ use alloc::string::String;
 pub const GENESIS_HASH_64: &str =
     "0000000000000000000000000000000000000000000000000000000000000000";
 
-/// Domain-separation prefix for SHA-256 governance profile fingerprints (v4).
-pub const DOM_TAG_GOV_PROFILE_V4: &[u8] = b"MGVP4\0";
+/// Domain-separation prefix for SHA-256 governance profile fingerprints (v5).
+pub const DOM_TAG_GOV_PROFILE_V5: &[u8] = b"MGVP5\0";
 
-/// Domain-separation prefix for SHA-256 governance decision receipts (v4).
-pub const DOM_TAG_GOV_RECEIPT_V4: &[u8] = b"MGVR4\0";
+/// Domain-separation prefix for SHA-256 governance decision receipts (v5).
+pub const DOM_TAG_GOV_RECEIPT_V5: &[u8] = b"MGVR5\0";
 
-/// Domain-separation 8-byte tag for fixed-ring single-block Davies-Meyer numeric receipts (v4).
-pub const DOM_TAG_GOV_NUMERIC_V4: &[u8; 8] = b"MGNR4\0\0\0";
+/// Domain-separation 8-byte tag for fixed-ring single-block Davies-Meyer numeric receipts (v5).
+pub const DOM_TAG_GOV_NUMERIC_V5: &[u8; 8] = b"MGNR5\0\0\0";
 
-/// Domain-separation prefix for tenant-isolated governance idempotency keys (v4).
-pub const DOM_TAG_IDEMP_KEY_V4: &[u8] = b"MGIK4\0";
+/// Domain-separation prefix for tenant-isolated governance idempotency keys (v5).
+pub const DOM_TAG_IDEMP_KEY_V5: &[u8] = b"MGIK5\0";
 
 /// ASCII unit-separator byte slice separating canonical hash fields.
 pub const DOM_TAG_FIELD_SEP: &[u8] = b"\x1f";
+
+// ── Canonical Governance Preset IDs ──────────────────────────────────────────────────────────────
+
+pub const PRESET_ID_STRICT_NONINTERACTIVE: &str = "strict_noninteractive";
+pub const PRESET_ID_AGENT_SANDBOX: &str = "agent_sandbox";
+pub const PRESET_ID_HEADLESS_SERVER: &str = "headless_server";
+pub const PRESET_ID_MICROKERNEL_MINIMAL: &str = "microkernel_minimal";
+pub const PROFILE_ID_FAIL_CLOSED_MINIMAL: &str = "fail_closed_minimal";
 
 // ── Governance Outcomes, Reasons, Principals & Operation Prefixes ────────────────────────────────
 
@@ -87,27 +293,18 @@ pub const OP_PREFIX_GOV: &str = "gov";
 pub const OP_PREFIX_ERR: &str = "err";
 pub const GOV_CANCEL_STAGE_PDP: &str = "governance-pdp";
 
-// ── Action Tier, Rule Tier & Severity Strings ────────────────────────────────────────────────────
+// ── Access Tier & Severity Strings ───────────────────────────────────────────────────────────────
 
-pub const TIER_T0_READONLY: &str = "T0_READONLY";
-pub const TIER_T1_USER_AUTO_SAFE: &str = "T1_USER_AUTO_SAFE";
-pub const TIER_T2_USER_APPROVAL_GATED: &str = "T2_USER_APPROVAL_GATED";
-pub const TIER_T3_ELEVATED_BATCH: &str = "T3_ELEVATED_BATCH";
+pub const ACCESS_TIER_READ_ONLY: &str = "read_only";
+pub const ACCESS_TIER_REVERSIBLE_LOCAL: &str = "reversible_local";
+pub const ACCESS_TIER_ELEVATED_SYSTEM: &str = "elevated_system";
+pub const ACCESS_TIER_ELEVATED_BATCH: &str = "elevated_batch";
 
-pub const TIER_SHORT_T0: &str = "T0";
-pub const TIER_SHORT_T1: &str = "T1";
-pub const TIER_SHORT_T2: &str = "T2";
-
-pub const RULE_TIER_T0_REPORT: &str = "T0_REPORT";
-pub const RULE_TIER_T1_USER_AUTO_SAFE: &str = "T1_USER_AUTO_SAFE";
-pub const RULE_TIER_T2_CONFIRM: &str = "T2_CONFIRM";
-pub const RULE_TIER_T3_ELEVATED: &str = "T3_ELEVATED";
-
-pub const SEVERITY_S0_INFO: &str = "S0_INFO";
-pub const SEVERITY_S1_LOW: &str = "S1_LOW";
-pub const SEVERITY_S2_MEDIUM: &str = "S2_MEDIUM";
-pub const SEVERITY_S3_HIGH: &str = "S3_HIGH";
-pub const SEVERITY_S4_CRITICAL: &str = "S4_CRITICAL";
+pub const SEVERITY_INFO: &str = "info";
+pub const SEVERITY_LOW: &str = "low";
+pub const SEVERITY_MEDIUM: &str = "medium";
+pub const SEVERITY_HIGH: &str = "high";
+pub const SEVERITY_CRITICAL: &str = "critical";
 
 // ── Canonical Semantic Exit Codes & Machine Error Codes ──────────────────────────────────────────
 
@@ -163,22 +360,6 @@ pub type StaticStrPair = (&'static str, &'static str);
 #[must_use]
 pub fn lookup_static_str(table: &[StaticStrPair], key: &str) -> Option<&'static str> {
     table.iter().find(|&&(k, _)| k == key).map(|&(_, v)| v)
-}
-
-/// Encode a 32-byte digest into a 64-character lowercase hexadecimal `String` (single allocation, zero `fmt`).
-#[must_use]
-pub fn format_hex_lower_32(digest: &[u8; 32]) -> String {
-    const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
-    let mut buf = [0u8; 64];
-    for (i, &b) in digest.iter().enumerate() {
-        buf[i * 2] = HEX_LOWER[(b >> 4) as usize];
-        buf[i * 2 + 1] = HEX_LOWER[(b & 0x0F) as usize];
-    }
-    let mut out = String::with_capacity(64);
-    if let Ok(s) = core::str::from_utf8(&buf) {
-        out.push_str(s);
-    }
-    out
 }
 
 /// Append a bounded single-line log string (`\r`/`\n`/`\0` flattened to spaces) onto `out`

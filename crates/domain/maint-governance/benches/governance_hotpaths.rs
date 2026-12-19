@@ -5,7 +5,7 @@ mod common;
 use common::BenchRunner;
 use maint_governance::merkle::{FlatMerkleTree, hash_leaf, verify_inclusion_proof};
 use maint_governance_core::{
-    ApprovalFlags, BlastRadiusBudget, ExposureTier, FixedRingNumericLedger, KernelGovernancePdp,
+    AccessTier, ApprovalFlags, BlastRadiusBudget, FixedRingNumericLedger, KernelGovernancePdp,
     KernelPolicyDenial, KernelPolicyPort, NumericKernelRequest, NumericOcapMeta, PrincipalKind,
     StaticClock,
 };
@@ -80,8 +80,8 @@ fn main() {
                 seq,
                 domain_id: 1,
                 op_code: 0x0301,
-                required_tier: ExposureTier::T1Reversible,
-                session_max_tier: ExposureTier::T2Elevated,
+                required_tier: AccessTier::ReversibleLocal,
+                session_max_tier: AccessTier::ElevatedSystem,
                 req_flags: ApprovalFlags {
                     dry_run: false,
                     approve: true,

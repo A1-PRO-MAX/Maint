@@ -70,8 +70,8 @@ mod pdp_and_profile {
             op_id: "op-1",
             trace_id: "tr-1",
             action_name: "vfs.clean",
-            required_tier: ExposureTier::T1Reversible,
-            session_max_tier: ExposureTier::T1Reversible,
+            required_tier: AccessTier::ReversibleLocal,
+            session_max_tier: AccessTier::ReversibleLocal,
             req_flags: ApprovalFlags {
                 dry_run: false,
                 approve: true,
@@ -188,6 +188,10 @@ mod pdp_and_profile {
             op_id: "op".to_owned(),
             trace_id: "tr".to_owned(),
             principal_id: "p".to_owned(),
+            policy_epoch: 1,
+            domain_id: 2,
+            manifest_id: 3,
+            dry_run: false,
             action: "a|T1".to_owned(),
             tier: "ALLOW".to_owned(),
             outcome: "ok".to_owned(),
@@ -203,6 +207,18 @@ mod pdp_and_profile {
         assert_ne!(
             compute_kernel_receipt_hash(&r1),
             compute_kernel_receipt_hash(&r2)
+        );
+        let mut r3 = r1.clone();
+        r3.principal_id = "other-principal".to_owned();
+        assert_ne!(
+            compute_kernel_receipt_hash(&r1),
+            compute_kernel_receipt_hash(&r3)
+        );
+        let mut r4 = r1.clone();
+        r4.dry_run = true;
+        assert_ne!(
+            compute_kernel_receipt_hash(&r1),
+            compute_kernel_receipt_hash(&r4)
         );
     }
 
@@ -222,7 +238,7 @@ mod pdp_and_profile {
         );
 
         let mut bad2 = SecurityGovernanceProfileV4::from_preset(GovernancePresetId::AgentSandbox);
-        bad2.principal_ceilings[0].max_tier = ExposureTier::T2Elevated;
+        bad2.principal_ceilings[0].max_tier = AccessTier::ElevatedSystem;
         bad2.principal_ceilings[0].require_elicitation_for_t2 = false;
         let errs2_res = GovernancePolicyCompiler::compile(&bad2, 2);
         assert!(errs2_res.is_err(), "must reject T2 without elicitation");
@@ -272,8 +288,8 @@ mod hardening_regressions {
             op_id: "op-1",
             trace_id: "tr-1",
             action_name: "vfs.clean",
-            required_tier: ExposureTier::T1Reversible,
-            session_max_tier: ExposureTier::T1Reversible,
+            required_tier: AccessTier::ReversibleLocal,
+            session_max_tier: AccessTier::ReversibleLocal,
             req_flags: ApprovalFlags {
                 dry_run: false,
                 approve: true,
@@ -432,6 +448,20 @@ mod hardening_regressions {
             Some(GovernanceErrorCode::DryRunNotExecutable)
         );
 
+        let plan2 = expect_ok(
+            KernelGovernancePdp::authorize(&compiled, &mut ledger, &clock, &plan_req, &meta),
+            "dry-run plan authorize 2",
+        );
+        let drops_before = unconsumed_dropped_count();
+        let dry_receipt = expect_ok(
+            plan2.consume_for_dry_run("vfs.clean", &clock),
+            "consume_for_dry_run",
+        );
+        assert_eq!(dry_receipt.action_name, "vfs.clean");
+        assert_eq!(unconsumed_dropped_count(), drops_before);
+        assert!(GovernancePresetId::parse("strict_noninteractive").is_some());
+        assert!(GovernancePresetId::parse("strict-noninteractive").is_none());
+
         let p = expect_ok(
             KernelGovernancePdp::authorize(&compiled, &mut ledger, &clock, &req, &meta),
             "execution permit authorize",
@@ -449,6 +479,20 @@ mod hardening_regressions {
             stale.err().map(|e| e.error_code()),
             Some(GovernanceErrorCode::StalePolicyEpoch)
         );
+
+        let plan2 = expect_ok(
+            KernelGovernancePdp::authorize(&compiled, &mut ledger, &clock, &plan_req, &meta),
+            "dry-run plan authorize 2",
+        );
+        let drops_before = unconsumed_dropped_count();
+        let dry_receipt = expect_ok(
+            plan2.consume_for_dry_run("vfs.clean", &clock),
+            "consume_for_dry_run",
+        );
+        assert_eq!(dry_receipt.action_name, "vfs.clean");
+        assert_eq!(unconsumed_dropped_count(), drops_before);
+        assert!(GovernancePresetId::parse("strict_noninteractive").is_some());
+        assert!(GovernancePresetId::parse("strict-noninteractive").is_none());
 
         let p = expect_ok(
             KernelGovernancePdp::authorize(&compiled, &mut ledger, &clock, &req, &meta),
@@ -475,6 +519,20 @@ mod hardening_regressions {
             revocation_epoch: 1,
             rights_mask: 1,
         });
+        let plan2 = expect_ok(
+            KernelGovernancePdp::authorize(&compiled, &mut ledger, &clock, &plan_req, &meta),
+            "dry-run plan authorize 2",
+        );
+        let drops_before = unconsumed_dropped_count();
+        let dry_receipt = expect_ok(
+            plan2.consume_for_dry_run("vfs.clean", &clock),
+            "consume_for_dry_run",
+        );
+        assert_eq!(dry_receipt.action_name, "vfs.clean");
+        assert_eq!(unconsumed_dropped_count(), drops_before);
+        assert!(GovernancePresetId::parse("strict_noninteractive").is_some());
+        assert!(GovernancePresetId::parse("strict-noninteractive").is_none());
+
         let p = expect_ok(
             KernelGovernancePdp::authorize(&compiled, &mut ledger, &clock, &req, &bound_meta),
             "bound permit authorize",
@@ -492,6 +550,20 @@ mod hardening_regressions {
             missing.err().map(|e| e.error_code()),
             Some(GovernanceErrorCode::PermitCapCheckRequired)
         );
+        let plan2 = expect_ok(
+            KernelGovernancePdp::authorize(&compiled, &mut ledger, &clock, &plan_req, &meta),
+            "dry-run plan authorize 2",
+        );
+        let drops_before = unconsumed_dropped_count();
+        let dry_receipt = expect_ok(
+            plan2.consume_for_dry_run("vfs.clean", &clock),
+            "consume_for_dry_run",
+        );
+        assert_eq!(dry_receipt.action_name, "vfs.clean");
+        assert_eq!(unconsumed_dropped_count(), drops_before);
+        assert!(GovernancePresetId::parse("strict_noninteractive").is_some());
+        assert!(GovernancePresetId::parse("strict-noninteractive").is_none());
+
         let p = expect_ok(
             KernelGovernancePdp::authorize(&compiled, &mut ledger, &clock, &req, &bound_meta),
             "bound permit authorize 2",
@@ -544,6 +616,42 @@ mod hardening_regressions {
     }
 
     #[test]
+    fn fixed_ring_numeric_ledger_chain_is_deterministic_tamper_and_order_sensitive() {
+        let base = NumericReceiptRecord {
+            seq: 1,
+            epoch_secs: 1_000,
+            domain_id: 2,
+            op_code: 3,
+            error_code: GovernanceErrorCode::Ok,
+            principal_id_hash: 4,
+            target_uri_hash: 5,
+            policy_epoch: 6,
+        };
+        let mut l1 = FixedRingNumericLedger::<4>::new();
+        let mut l2 = FixedRingNumericLedger::<4>::new();
+        let h1 = l1.append_numeric_receipt(base);
+        let h2 = l2.append_numeric_receipt(base);
+        assert_eq!(h1, h2);
+        let mut tampered = base;
+        tampered.target_uri_hash ^= 1;
+        let mut l3 = FixedRingNumericLedger::<4>::new();
+        assert_ne!(h1, l3.append_numeric_receipt(tampered));
+        let mut ord_a = FixedRingNumericLedger::<4>::new();
+        let mut ord_b = FixedRingNumericLedger::<4>::new();
+        let _ = ord_a.append_numeric_receipt(base);
+        let _ = ord_b.append_numeric_receipt(tampered);
+        assert_ne!(
+            ord_a.append_numeric_receipt(tampered),
+            ord_b.append_numeric_receipt(base)
+        );
+        ord_a.set_fail_writes(true);
+        assert_eq!(
+            ord_a.append_numeric_receipt(base),
+            Err(GovernanceErrorCode::LedgerFailClosed)
+        );
+    }
+
+    #[test]
     fn numeric_pdp_validates_epoch_domain_manifest_and_quota() {
         let compiled = strict_noninteractive_compiled();
         let mut ledger = FixedRingNumericLedger::<8>::new();
@@ -553,8 +661,8 @@ mod hardening_regressions {
             seq: 1,
             domain_id: 9,
             op_code: 11,
-            required_tier: ExposureTier::T1Reversible,
-            session_max_tier: ExposureTier::T1Reversible,
+            required_tier: AccessTier::ReversibleLocal,
+            session_max_tier: AccessTier::ReversibleLocal,
             req_flags: ApprovalFlags {
                 dry_run: false,
                 approve: true,

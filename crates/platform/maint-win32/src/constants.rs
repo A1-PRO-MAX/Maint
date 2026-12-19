@@ -30,9 +30,105 @@ pub const STORAGE_DEVICE_SEEK_PENALTY_PROP_ID: u32 = 7;
 /// Medium-IL-signallable auto-reset NamedEvent SDDL (`SY/BA/OW = GA`, `IU = SYNCHRONIZE|EVENT_MODIFY_STATE`, SACL `ML;;NW;;;ME`).
 pub const DEFAULT_SYSTEM_MEM_RESCUE_SDDL: &str =
     "D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;OW)(A;;0x00100002;;;IU)S:(ML;;NW;;;ME)";
-/// Dual-IL cross-process IPC mutex SDDL (`SY/BA/OW = GA`, `IU = MUTEX_ALL_ACCESS (0x001F0001)`, SACL `ML;;NW;;;ME`).
+/// Cross-integrity-level (Medium/High) cross-process IPC mutex SDDL (`SY/BA/OW = GA`, `IU = MUTEX_ALL_ACCESS (0x001F0001)`, SACL `ML;;NW;;;ME`).
 pub const DEFAULT_DUAL_IL_MUTEX_SDDL: &str =
     "D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;OW)(A;;0x001F0001;;;IU)S:(ML;;NW;;;ME)";
+
+/// Win32 Windows Integrity Level labels & Mandatory Label RIDs.
+pub const WIN32_IL_LOW: &str = "Low";
+pub const WIN32_IL_MEDIUM: &str = "Medium";
+pub const WIN32_IL_HIGH: &str = "High";
+pub const WIN32_IL_SYSTEM: &str = "System";
+
+/// Win32 Mandatory Integrity Level representation & mapping from OS-agnostic [`maint_core::AccessTier`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Win32IntegrityLevel {
+    Low,
+    Medium,
+    High,
+    System,
+}
+
+impl Win32IntegrityLevel {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Low => WIN32_IL_LOW,
+            Self::Medium => WIN32_IL_MEDIUM,
+            Self::High => WIN32_IL_HIGH,
+            Self::System => WIN32_IL_SYSTEM,
+        }
+    }
+
+    /// Windows `SECURITY_MANDATORY_*_RID` sub-authority value.
+    #[must_use]
+    pub const fn mandatory_rid(self) -> u32 {
+        match self {
+            Self::Low => 0x1000,
+            Self::Medium => 0x2000,
+            Self::High => 0x3000,
+            Self::System => 0x4000,
+        }
+    }
+
+    /// Canonical SDDL Mandatory Label SID string.
+    #[must_use]
+    pub const fn sddl_ml_sid(self) -> &'static str {
+        match self {
+            Self::Low => "LW",
+            Self::Medium => "ME",
+            Self::High => "HI",
+            Self::System => "SI",
+        }
+    }
+
+    #[must_use]
+    pub const fn from_access_tier(tier: maint_core::AccessTier) -> Self {
+        match tier {
+            maint_core::AccessTier::ReadOnly | maint_core::AccessTier::ReversibleLocal => {
+                Self::Medium
+            }
+            maint_core::AccessTier::ElevatedSystem | maint_core::AccessTier::ElevatedBatch => {
+                Self::High
+            }
+        }
+    }
+
+    #[must_use]
+    pub const fn for_daemon(is_system_daemon: bool) -> Self {
+        if is_system_daemon {
+            Self::High
+        } else {
+            Self::Medium
+        }
+    }
+}
+
+/// Win32 Named Mutex / Named Event IPC prefixes & defaults (absorbed from `maint-core` v5).
+pub const IPC_MUTEX_PREFIX: &str = r"Local\Maint_";
+pub const DEFAULT_COMPANION_SYNC_MUTEX_PREFIX: &str = r"Local\MaintCompanionSync_";
+pub const DEFAULT_SUPERVISOR_MUTEX: &str = r"Global\MaintNetworkSupervisor";
+pub const DEFAULT_USER_DAEMON_MUTEX: &str = r"Local\MaintUserDaemon";
+pub const DEFAULT_TZ_MUTEX: &str = r"Local\MaintTimezoneCascadeWatcher";
+pub const DEFAULT_USER_WAKE_EVENT: &str = r"Local\MaintUserDaemonWake";
+pub const DEFAULT_USER_STOP_EVENT: &str = r"Local\MaintUserDaemonStop";
+pub const DEFAULT_USER_RELOAD_EVENT: &str = r"Local\MaintUserDaemonReload";
+pub const DEFAULT_SYS_WAKE_EVENT: &str = r"Global\MaintSysDohWake";
+pub const DEFAULT_SYS_STOP_EVENT: &str = r"Global\MaintSysStop";
+pub const DEFAULT_SYS_RELOAD_EVENT: &str = r"Global\MaintSysReload";
+pub const DEFAULT_SYS_MEM_RESCUE_EVENT: &str = r"Global\MaintSysMemRescue";
+pub const DEFAULT_SYS_TZ_SYNC_EVENT: &str = r"Global\MaintSysTzSync";
+pub const IPC_EVENT_USER_POWER_WAKE_PREFIX: &str = r"Local\MaintUserPowerWake_";
+pub const IPC_EVENT_USER_NET_CHANGE_PREFIX: &str = r"Local\MaintUserNetChange_";
+pub const IPC_EVENT_SYS_POWER_WAKE_PREFIX: &str = r"Local\MaintSysPowerWake_";
+pub const EVENT_USER_STOP_FALLBACK: &str = r"Local\MaintStopFallback";
+pub const EVENT_USER_WAKE_FALLBACK: &str = r"Local\MaintWakeFallback";
+pub const EVENT_USER_RELOAD_FALLBACK: &str = r"Local\MaintReloadFallback";
+pub const EVENT_SYS_STOP_FALLBACK: &str = r"Local\MaintSysStopFallback";
+pub const EVENT_SYS_DOH_FALLBACK: &str = r"Local\MaintSysDohFallback";
+pub const EVENT_SYS_RELOAD_FALLBACK: &str = r"Local\MaintSysReloadFallback";
+pub const EVENT_SYS_MEM_RESCUE_FALLBACK: &str = r"Local\MaintSysMemRescueFallback";
+pub const EVENT_SYS_TZ_SYNC_FALLBACK: &str = r"Local\MaintSysTzSyncFallback";
 
 /// NT Native status codes consolidated from `phnt` / WDK headers.
 pub const NT_STATUS_SUCCESS: i32 = 0;
@@ -307,7 +403,7 @@ pub const WIN32_ELEVATED_UPDATE_PATHS: &[&str] = &[
     r"%SystemRoot%\SoftwareDistribution\Download",
     r"%SystemRoot%\ServiceProfiles\NetworkService\AppData\Local\Microsoft\Windows\DeliveryOptimization\Cache",
 ];
-pub const WIN32_ELEVATED_NVIDIA_PATHS: &[&str] = &[
+pub const WIN32_ELEVATED_GPU_CACHE_PATHS: &[&str] = &[
     r"%LOCALAPPDATA%\NVIDIA\DXCache",
     r"%APPDATA%\NVIDIA\ComputeCache",
     r"%LOCALAPPDATA%\NVIDIA Corporation\NV_Cache",

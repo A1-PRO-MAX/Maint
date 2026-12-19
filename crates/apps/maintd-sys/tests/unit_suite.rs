@@ -48,11 +48,11 @@ mod root_tests {
     }
 
     #[test]
-    fn cli_parser_accepts_bg_doh_nudge_flag() {
-        let parsed = Args::try_parse_from(["maintd-sys", "--bg-doh-nudge"]);
+    fn cli_parser_accepts_apply_doh_check_flag() {
+        let parsed = Args::try_parse_from(["maintd-sys", "--apply-dns-over-https-check"]);
         assert!(parsed.is_ok());
         if let Ok(a) = parsed {
-            assert!(a.bg_doh_nudge);
+            assert!(a.apply_dns_over_https_check);
         }
     }
 
@@ -201,7 +201,7 @@ mod cli {
             "maintd-sys.exe",
             "--once",
             "--skip-doh",
-            "--bg-doh-nudge",
+            "--apply-dns-over-https-check",
             "--home",
             r"C:\Maint",
             "--root-dir",
@@ -211,7 +211,7 @@ mod cli {
         if let Ok(a) = parsed {
             assert!(a.once);
             assert!(a.skip_doh);
-            assert!(a.bg_doh_nudge);
+            assert!(a.apply_dns_over_https_check);
             assert_eq!(a.main_dir.as_deref(), Some(Path::new(r"C:\Maint")));
             assert_eq!(a.root_dir.as_deref(), Some(Path::new(r"C:\Proxy")));
         }
@@ -224,7 +224,7 @@ mod cli {
         assert!(
             Args::try_parse_from(["maintd-sys.exe", "-h"])
                 .err()
-                .is_some_and(|e| e.contains("--bg-doh-nudge"))
+                .is_some_and(|e| e.contains("--apply-dns-over-https-check"))
         );
         assert!(Args::try_parse_from(["maintd-sys.exe", "--root-dir"]).is_err());
         assert!(Args::try_parse_from(["maintd-sys.exe", "--invalid"]).is_err());
@@ -343,6 +343,6 @@ mod state {
         }
 
         let fallbacks = generic_upstream_fallbacks_cached();
-        assert!(!fallbacks.is_empty());
+        assert!(fallbacks.is_empty());
     }
 }

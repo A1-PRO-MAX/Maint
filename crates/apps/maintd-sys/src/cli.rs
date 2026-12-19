@@ -9,8 +9,8 @@ pub struct Args {
     pub root_dir: Option<PathBuf>,
     pub main_dir: Option<PathBuf>,
     pub skip_doh: bool,
-    /// Windowless High-IL DoH wake/nudge entrypoint for Scheduled Tasks (`\DNS-DoH-Guard`).
-    pub bg_doh_nudge: bool,
+    /// Windowless High-IL DNS-over-HTTPS verification entrypoint for Scheduled Tasks (`\DNS-DoH-Guard`).
+    pub apply_dns_over_https_check: bool,
 }
 
 impl Args {
@@ -26,7 +26,7 @@ impl Args {
             match arg.as_str() {
                 "--once" => out.once = true,
                 "--skip-doh" => out.skip_doh = true,
-                "--bg-doh-nudge" => out.bg_doh_nudge = true,
+                "--apply-dns-over-https-check" => out.apply_dns_over_https_check = true,
                 "--root-dir" => {
                     let v = it
                         .next()
@@ -41,7 +41,7 @@ impl Args {
                     return Err(format!("maintd-sys {}", env!("CARGO_PKG_VERSION")));
                 }
                 "-h" | "--help" => {
-                    return Err("maintd-sys [--once] [--skip-doh] [--bg-doh-nudge] [--root-dir PATH] [--home PATH]".to_owned());
+                    return Err("maintd-sys [--once] [--skip-doh] [--apply-dns-over-https-check] [--root-dir PATH] [--home PATH]".to_owned());
                 }
                 other => return Err(format!("unknown flag: {other}")),
             }

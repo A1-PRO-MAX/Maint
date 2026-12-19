@@ -1,0 +1,64 @@
+{
+  "schema": 1,
+  "preset": "server-minimal",
+  "optional": true,
+  "description": "Optional headless server minimal posture pack for unattended hosts: read-only MCP core profile, strict ledger sync, and Prometheus/OTLP observability endpoints.",
+  "targets": {
+    "policy": {
+      "version": "5.0.0",
+      "thresholds": {
+        "system_volume_free_healthy_gib": 60.0,
+        "system_volume_free_critical_gib": 30.0,
+        "elevated_approval_threshold_gib": 1.0,
+        "temp_file_retention_days": 7
+      },
+      "autogc": {
+        "auto_safe_tier1": true,
+        "governor_auto_trigger": true,
+        "watermark_mode": "pct",
+        "watermark_yellow_pct": 25.0,
+        "watermark_red_pct": 12.0
+      },
+      "mcp": {
+        "profile": "core",
+        "expose_mutation_tools": false,
+        "default_dry_run": true,
+        "summary_only_plans": true
+      },
+      "governance_runtime": {
+        "default_preset": "headless_server",
+        "permit_ttl_sec": 120,
+        "ledger_flush_mode": "sync_strict"
+      }
+    },
+    "network": {
+      "schema": 1,
+      "profile": {
+        "enabled": false,
+        "preset": "neutral",
+        "auto_detect_proxy": false,
+        "proxy_env_cascade": false,
+        "timezone_cascade": false
+      }
+    },
+    "logging_policy": {
+      "schema": 4,
+      "minLevel": "INFO",
+      "redactUserPaths": true,
+      "stormDedupSecs": 60,
+      "telemetryDigest": {
+        "enabled": true,
+        "openmetrics_enabled": true,
+        "otlp_http_json_enabled": true,
+        "push": {
+          "enabled": false,
+          "sse_enabled": true,
+          "sse_bind_addr": "127.0.0.1",
+          "sse_require_bearer": true,
+          "max_concurrent_mcp_requests": 8,
+          "rate_limit_rps": 30
+        }
+      }
+    }
+  }
+}

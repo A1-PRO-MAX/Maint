@@ -1,10 +1,10 @@
-# 架构与工程演进编年史（`v0.1.0 → v4.0.0`）
+# 架构与工程演进编年史（`v0.1.0 → v5.0.0`）
 
 > [English](evolution-and-architecture.md) · [简体中文](evolution-and-architecture.zh-CN.md) · [文档中心](README.zh-CN.md) · [README](../README.zh-CN.md) · [配置驱动与泛化架构](config-driven-architecture.zh-CN.md) · [Win32 内核原语详解](win32-kernel-internals.zh-CN.md)
 >
-> 最后验证：2026-12-18（`v4.0.0`）
+> 最后验证：2026-12-19（`v5.0.0`）
 >
-> 记录 `Maint` 如何从早期散落的 PowerShell 维护脚本，演进为零兼容壳、Dual-IL 双权限隔离、OCap 线性持证治理、第三方伴生托管与声明式网络栈、`MCP 2026-07-28` 纯净契约系统内核。
+> 记录 `Maint` 如何从早期散落的 PowerShell 维护脚本，演进为零兼容壳、分权隔离、OCap 线性持证治理、自动化存储回收、第三方伴生托管与声明式网络栈、`MCP 2026-07-28` 严格无状态系统内核。
 
 > **基准参考声明**：本文记录的历代耗时与吞吐收益均采自维护者参考测试机；不同用户设备因硬件、存储与电源状态不同，实测存在合理偏差。
 
@@ -31,28 +31,30 @@ flowchart TB
     P53["14 · 治理内核、数据域与开放总线拆分 (v2.10.0 – v3.2.0)<br/>+maint-data / +maint-governance / +maint-bus + 老协议清零<br/>forbid(unsafe_code) + DST + RFC 6962 Merkle + DdSketch/CUSUM + CRC32C/Upcaster"]
     P54["15 · OCap 治理 v2、非交互子进程拦截与 81 项 DOD 基线 (v3.3.0 – v3.16.0)<br/>MCP 2026-07-28 无状态 + 线性 KernelPermit + Kleene + CAS ETag<br/>零 AST DbCacheEntry + IsoZ20/TrendPt<=144B + 解释器跳板拦截"]
     P55["16 · 100% 生产纯洁度、23 项数据集与 35 项 Kani 证明 (v3.18.0 – v3.20.0)<br/>+maint-testkit / +maint-prof / +maint-formal-proofs + 8 大 DOD 零拷贝优化<br/>SpscRingCursor + 30 分钟 FIFO 淘汰 + Miri Tree Borrows + 亚分钟级 CBMC"]
-    P56["17 · v4.0.0 治理统一、分层工作区与 61 项 Kani 证明 (v4.0.0)<br/>crates/{core,domain,platform,engine,apps,dev} + SecurityGovernanceProfileV4/MCP 2026-07-28<br/>SSE4.2 CRC32C + MAINT_COL1 + numeric_pdp + ModuleSizeGate + 5 分片 Kani"]
+    P56["17 · v4.0.0 治理统一、分层工作区与形式化矩阵 (v4.0.0)<br/>crates/{core,domain,platform,engine,apps,dev} + SecurityGovernanceProfileV4/MCP 2026-07-28<br/>SSE4.2 CRC32C + MAINT_COL1 + numeric_pdp + ModuleSizeGate"]
+    P57["18 · v5.0.0 宿主治理重构、中立默认值与无状态 MCP (v5.0.0)<br/>21 Crate 矩阵 + 纯只读 maint-observe + 8 目标 Draft 2020-12<br/>严格无状态 MCP 2026-07-28 + MAINTPK3 + 27 项 Kani / 3 分片"]
 
-    P0 --> P3 --> P14 --> P20 --> P26 --> P36 --> P40 --> P43 --> P48 --> P49 --> P50 --> P51 --> P52 --> P53 --> P54 --> P55 --> P56
+    P0 --> P3 --> P14 --> P20 --> P26 --> P36 --> P40 --> P43 --> P48 --> P49 --> P50 --> P51 --> P52 --> P53 --> P54 --> P55 --> P56 --> P57
 ```
 
-### Workspace 分层边界（`v4.0.0`）
+### Workspace 分层边界（`v5.0.0` · `17` 非开发 + `4` 开发 = `21` Crate）
 
 | Crate | 职责分层 | 依赖方向 |
 | :--- | :--- | :--- |
-| `maint-primitives` | 可复用 `#![no_std]` `#![forbid(unsafe_code)]` 有界容器、Rigtorp 影子缓存 `SpscRingCursor`、`BinaryFuse8`、`EytzingerIndex`、`GermanString16`、`BitSet64`、`CachePadded`、`CompactUriRadixTrie`、`DdSketch`/`EwmaTracker`/`CusumDetector` | `serde` |
-| `maint-core` | 业务 SSOT 模型、`Policy`、`PathPrefixTrie`、`ObjectPool`、`compact_tail_slice`、`write_atomic_slices`、PAL Trait | `maint-primitives` |
-| `maint-data-core` 与 `maint-data` | `#![forbid(unsafe_code)]` 裸机数据核（`MFR1`+CRC32C 含 SSE4.2 钩子、`MAINT_COL1`、`UpcasterChain`）+ 数据域（23 项 `DATASET_CATALOG`、`AtomicJsonStore`、`LkgRingStore`、`boot_snapshots`） | `maint-primitives`、`maint-core` |
-| `maint-governance-core` 与 `maint-governance` | `#![forbid(unsafe_code)]` 裸机 OCap PDP（`authorize_numeric`、线性 `KernelPermit::consume_for_execution_checked`、`check_anti_downgrade`、`&mut` 账本、`FlatMerkleTree`）+ 宿主 `GovernanceKernel`（`governance-decisions.jsonl`、RFC 6962 `MerkleLog`） | `maint-primitives`、`maint-core` |
-| `maint-protocol` | `#![forbid(unsafe_code)]` 协议契约（`mcp_contract` 支持 `2026-07-28`/`2025-11-25`/`2025-06-18`、`LimitedStringWriter`、`stream_wire`、`open_bus_contract`、`operation_ir`） | `maint-core` |
-| `maint-win32` | 原生 Win32/NT/DXGI/IOCTL/WOF/USN/MFT/PDH/SIMD FFI、原生 PAL、`companion`、`daemon_rt`、`LockFreeRing` | `maint-core`、`maint-primitives` |
-| `maint-sessions` | `#![forbid(unsafe_code)]` 零拷贝 LRU 会话缓存、脱敏、`usage-ledger`（含 `STRICT, WITHOUT ROWID` 日汇总）、多助手适配器与 `.maintpack`（唯一 `rusqlite` 持有者） | `maint-core` |
-| `maint-observe` | 100% 纯只读 `#![forbid(unsafe_code)]` 审计（`22` 条 `CON-*`、零分配 `[ScanZone; 4]`）、能力探测、`DriverNameInterner`/`IsoHour13`（`TrendPt <= 144 B`）、`telemetry_digest`（`p95` + CUSUM 漂移） | `maint-core`、`maint-data`、`maint-protocol`、`maint-win32`、`maint-sessions` |
-| `maint-bus` | 独立 `#![forbid(unsafe_code)]` 回环 HTTP/1.1 + WHATWG SSE + Named Pipe + Streamable HTTP `/mcp` + `/.well-known/*` + OpenAPI 3.1 总线服务端（`PushBusRuntime`） | `maint-core`、`maint-protocol`、`maint-win32`、`maint-observe` |
-| `maint-remediate` | 持证可逆 `#![forbid(unsafe_code)]` 变更执行器（`autogc`、`clean`、`dedup`、`governor`、`log_retention`、`plan_engine` 含 30m FIFO 隔离淘汰、`wsl_clean`） | `maint-core`、`maint-data`、`maint-governance`、`maint-win32`、`maint-sessions`、`maint-observe` |
-| `maint-ops` | 强类型 `#![forbid(unsafe_code)]` `services/` 门面、`config_doctor`（策略冲突 + Merkle 根）、`net_stacks`、`uac_worker`、`deploy`、`verify-prod`、`mcp/` 引擎 | `maint-core`、`maint-data`、`maint-governance`、`maint-protocol`、`maint-win32`、`maint-sessions`、`maint-observe`、`maint-bus`、`maint-remediate` |
-| `maint-cli` | 瘦 `#![forbid(unsafe_code)]` CLI 前端（`cli_parser`）、NDJSON 流式输出与并发读写分离 stdio MCP（`2026-07-28` / `2025-11-25`） | `maint-core`、`maint-protocol`、`maint-ops` |
-| `maint-dev`、`maint-testkit`、`maint-prof`、`maint-formal-proofs` | 非生产开发工具（`maint-dev.exe`：`compat`、`bench`、`review`、`stats`、`hotspot`、`docs-verify`、`git`、`release`）、DST 仿真（`FaultInjectFs`/`VirtualClock`）、DHAT/Chrome 剖析与 61 项有界 Kani 证明（5 个 CI 分片） | 严禁链接或部署进任何生产产物 |
+| `maint-primitives` | 可复用 `#![no_std]` `#![forbid(unsafe_code)]` 有界容器、Rigtorp 影子缓存 `SpscRingCursor`、`BinaryFuse8`、`EytzingerIndex`、`GermanString16`、`BitSet64`、`CachePadded`、`CompactUriRadixTrie`、`DdSketch`/`EwmaTracker`/`CusumDetector` 与规范 `AccessTier`/`Severity` | `serde` |
+| `maint-core` | 业务 SSOT 中立配置与覆盖（默认 `agent_catalog.default.json` 为空）、`Policy`、`PathPrefixTrie`、`ObjectPool`、`compact_tail_slice`、`write_atomic_slices`、PAL Trait | `maint-primitives` |
+| `maint-data-core` 与 `maint-data` | `#![forbid(unsafe_code)]` 裸机数据核（`binary_frame_v1`+CRC32C 含 SSE4.2 钩子、`MAINT_COL1`、`UpcasterChain`）+ 数据域（`25` 项 `DATASET_CATALOG`、`AtomicJsonStore`、`GenerationRingStore`、`boot_snapshots`） | `maint-primitives`、`maint-core` |
+| `maint-governance-core` 与 `maint-governance` | `#![forbid(unsafe_code)]` 裸机 OCap PDP（`authorize_numeric`、线性 `KernelPermit::consume_for_execution_checked` + `dry_run` 守护、`check_anti_downgrade`、`&mut` 账本、`FlatMerkleTree`、单趟 `DOM_TAG_GOV_*_V5`）+ 宿主 `GovernanceKernel`（`governance-decisions.jsonl`、RFC 6962 `MerkleLog`） | `maint-primitives`、`maint-core` |
+| `maint-protocol` | `#![forbid(unsafe_code)]` 协议契约（`mcp_contract` 严格仅支持无状态 `2026-07-28`：`server/discover`、`params._meta`、`-32020..-32022`、`tasks/update`、MRTR `input_required`；`config_schema` 8 目标 Draft 2020-12；`LimitedStringWriter`；`stream_wire`；`open_bus_contract` 16 URI；`operation_ir`） | `maint-core` |
+| `maint-win32` 与 `maint-posix` | 可插拔 OS 适配层：`maint-win32`（原生 Win32/NT/DXGI/IOCTL/WOF/USN/MFT/PDH/SIMD FFI、完整性级别隔离、`companion`、`daemon_rt`、`LockFreeRing`）与 `maint-posix`（`#![forbid(unsafe_code)]` UDS `0600`/`/dev/urandom`/`/proc`/XDG 参照实现） | `maint-core`、`maint-primitives` |
+| `maint-sessions` | `#![forbid(unsafe_code)]` 零拷贝 LRU 会话缓存、脱敏、`usage-ledger`（含 `STRICT, WITHOUT ROWID` 日汇总）、多助手适配器与 `MAINTPK3` 流式 Zlib 归档（唯一 `rusqlite` 持有者；零 `maint-win32`） | `maint-core`、`maint-data-core` |
+| `maint-observe` | 100% 纯只读 `#![forbid(unsafe_code)]` 审计（`22` 条规范分层约束、零分配 `[ScanZone; 4]`）、能力探测、`DriverNameInterner`/`IsoHour13`（`TrendPt <= 144 B`）、`telemetry_digest`（`p95` + CUSUM 漂移），零磁盘写与零 Markdown/SVG 渲染 | `maint-core`、`maint-data`、`maint-protocol`、`maint-win32`、`maint-sessions` |
+| `maint-bus` | 独立 `#![forbid(unsafe_code)]` 回环 HTTP/1.1 + WHATWG SSE + `outbound_push.rs`/`outbound_dlq.rs` + 无状态 `POST /mcp` + 免鉴权 `/.well-known/*` + 缓存式 OpenAPI 3.1 总线服务端（`PushBusRuntime`；零 `maint-win32`） | `maint-core`、`maint-protocol`、`maint-observe` |
+| `maint-remediate` | 持证可逆 `#![forbid(unsafe_code)]` 变更执行器（`autogc`、`clean`、`dedup`、`governor`、`log_retention`、`reclaim_ledger.rs`、`plan_engine` 含 30m FIFO 隔离淘汰、`wsl_clean`） | `maint-core`、`maint-data`、`maint-governance`、`maint-win32`、`maint-sessions`、`maint-observe` |
+| `maint-ops` | 强类型 `#![forbid(unsafe_code)]` `services/` 门面、`config`（`migrate.rs` 8 目标）、`config_doctor`（策略冲突 + Merkle 根）、`persist.rs`、`mrtr_confirm.rs`、`net_stacks`、`uac_worker`、`deploy`、`verify-prod`、`mcp/` 引擎 | `maint-core`、`maint-data`、`maint-governance`、`maint-protocol`、`maint-win32`、`maint-sessions`、`maint-observe`、`maint-bus`、`maint-remediate` |
+| `maint-cli` | 瘦 `#![forbid(unsafe_code)]` CLI 前端（`parser/`、`args/`、`formatters/`）、NDJSON 流式输出与严格无状态 `2026-07-28` 并发 stdio MCP | `maint-core`、`maint-protocol`、`maint-ops` |
+| `maintd-user` 与 `maintd-sys` | 分权无窗守护进程（`maintd-user` 含 `--skip-resource-guard`/`--bg-exec`，不链接 `md-reports`；`maintd-sys` 含 `--apply-dns-over-https-check`） | `maint-core`、`maint-win32`（`maintd-user` 另依 `maint-observe`/`maint-bus`/`maint-remediate`） |
+| `maint-dev`、`maint-testkit`、`maint-prof`、`maint-formal-proofs` | 非生产开发工具（`maint-dev.exe`：`compat`、`bench`、`review`、`stats`、`hotspot`、`docs-verify`、`git`、`release`）、DST 仿真（`FaultInjectFs`/`VirtualClock`）、DHAT/Chrome 剖析与 `27` 项有界 Kani 证明（`3` 个并行 CI 分片；`14` 项 Linux CI 跨平台 Crate；`3` 个裸机 `#![no_std]` Crate） | 严禁链接或部署进任何生产产物 |
 
 ---
 
@@ -229,20 +231,21 @@ flowchart TB
 | 21 · MCP `2026-07-28`、零 AST 优化与 81 项基线 | `v3.3.0–v3.15.0` | 上线无状态 MCP `2026-07-28`（`server/discover`、单请求 `_meta`、`tools/list` TTL、模块化 Tasks）；抽离 `maint-primitives`（纯 IEEE-754 `DdSketch::powi_exact`、`StringInterner::get/iter`、`AtomicJsonStore` + `LkgRingStore` DST `FaultInjectFs`）；用 `CountingWriter` 消除双次 JSON 序列化与 `DbCacheEntry::from_json_str` 零 AST 解析；`TrendPt.ts` 压入 20B `IsoZ20`（维持 `<= 144 B`）；升级 `DIR_STATS_SESSION_CACHE`；基线由 75 项扩至 **81** 项（+6 项热路径微基准） | `sessions-catalog.sqlite` 零 AST 反序列化开销；MCP 响应单趟有界序列化；`81` 项三层基线零放宽通过 |
 | 22 · OCap 治理 v2 与非交互子进程拦截 | `v3.16.0` | `GovernanceKernel::authorize_ocap_port` 升级支持 `PrincipalContext`、`BlastRadiusBudget` 爆炸半径预算、线性令牌单调衰减与摘要绑定（`canonical_args_sha256` + `consume_for_execution`）、CAS `precondition_etag`、`IdempotencyLedger`、Kleene 三值格与账本 Fail-Closed 落盘；全量封堵配置/伴生/任务/守护/遥测未持证写入口；将 `rtk gain` 子进程替换为只读查询 `history.db`，并上线 `DISALLOWED_SHELL_EXECUTABLES` 与 `.ast-grep/rules/no-spawn-in-zero-pty.yml` 阻断解释器跳板 | 全仓零未持证写路径；防重放防篡改 OCap 审计闭环；Hot-path 壳/解释器拉起静态清零 |
 | 23 · 100% 生产纯洁度、23 项数据集与 35 项 Kani 证明 | `v3.18.0–v3.20.0` | 将全部测试替身、DST 仿真、剖析插桩与符号证明抽离至非生产 `maint-testkit`、`maint-prof` 与 `maint-formal-proofs`，迁移生产 `src/` 100% 内联 `#[cfg(test)]`（519/519 用例通过，锁定 `ProdSourcePurity`）；以 `SpscRingCursor` 修复 `LockFreeRing::len()` 原子下溢；落地 8 大 DOD 零拷贝优化（`[ScanZone; 4]`、`LimitedStringWriter`、`RawGcLedgerLine<'a>`、`DriverNameInterner`/`IsoHour13`、`Arc<BuiltTelemetryDigest>` + `maintd-user.exe` 剥离 `md-reports`、`compact_tail_slice` + `write_atomic_slices`、零 DOM `BootSnapshotRow`）；`DATASET_CATALOG` 扩至 **23 项**（含 `*.sqlite*` WAL/SHM）+ 30m `QUARANTINE_ROLLBACK_PROTECT_SECS = 1800` FIFO 淘汰；`maint-formal-proofs` 扩至 **35** 项亚分钟级 Kani 证明（3 分片并行）+ Miri Tree Borrows + `200`-Seed DST；守护自检标志 XOR 掩码净化 PE `.rdata` | 生产 `src/` 与 PE32+ `.rdata` 零测试/Kani/剖析污染；单趟消除 ~65 次堆分配与 350 KB 拷贝缓冲；`23` 项磁盘数据集全域纳管 + `35` 项 Kani 证明全绿 |
-| 24 · v4.0.0 治理内核统一、分层工作区与 61 项形式化矩阵 | `v4.0.0` | 将工作区 Crate 重排为 `crates/{core,domain,platform,engine,apps,dev}/`；统一升级 OCap 治理契约至 v4（`SecurityGovernanceProfileV4` `schemaVersion = 4`、`maint.control.gov.*.v4`、`AgentSubprocessDenied`、`numeric_pdp.rs`、`authorize_with_runtime`、`no-spawn-in-non-interactive.yml`）；收口单版本 `MCP 2026-07-28`，清零 `legacy-v1-zstd`（`ruzstd`/`MAINTPK1`）与 `companion_cfg` `dep_*`；上线零分配 DOD 原语与 Rigtorp 影子缓存 `SpscRingCursor`、SSE4.2 硬件 CRC32C、`MAINT_COL1` 列式遥测、`MAINTPK3` 流式归档、`MCB1` 解析缓存、`OperationId` $O(1)$ 分发、`FlatMerkleTree`、零分配 `authorize_numeric` 与加固版 `KernelPermit::consume_for_execution_checked` + `check_anti_downgrade` + `&mut` 账本；扩至 **112** 项六维 Schema v3 基准、`ModuleSizeGate` 与 **61** 项有界 Kani 证明（**5** 分片并行，100% 显式 `#[kani::unwind]`） | `mded05_edge_cache_lookup` `2.35 us`；`open_bus_discovery_and_mcp_ro` `92.55 us`；`crc32c_hw_sse42_1mb_throughput` `> 10 GB/s`；零兼容债务 `v4.0.0-strict-governance`、112 项基准与 61 项 Kani 全绿 |
+| 24 · v4.0.0 治理内核统一与分层工作区 | `v4.0.0` | 将工作区 Crate 重排为 `crates/{core,domain,platform,engine,apps,dev}/`；统一升级 OCap 治理契约至 v4（`SecurityGovernanceProfileV4` `schemaVersion = 4`、`maint.control.gov.*.v4`、`AgentSubprocessDenied`、`numeric_pdp.rs`、`authorize_with_runtime`、`no-spawn-in-non-interactive.yml`）；收口单版本 `MCP 2026-07-28`，清零 `legacy-v1-zstd` 与 `companion_cfg` `dep_*`；上线零分配 DOD 原语与 Rigtorp 影子缓存 `SpscRingCursor`、SSE4.2 硬件 CRC32C、`MAINT_COL1` 列式遥测、`MAINTPK3` 流式归档、`MCB1` 解析缓存、`OperationId` $O(1)$ 分发、`FlatMerkleTree`、零分配 `authorize_numeric` 与加固版 `KernelPermit::consume_for_execution_checked` + `check_anti_downgrade` + `&mut` 账本；扩至 **112** 项六维 Schema v3 基准与 `ModuleSizeGate`（`<= 450` 行） | `open_bus_discovery_and_mcp_ro` `92.55 us`；`crc32c_hw_sse42_1mb_throughput` `> 10 GB/s`；`112` 项基准全绿 |
+| 25 · v5.0.0 宿主治理重构与无状态 MCP | `v5.0.0` | 清除运行时双读兼容壳（`maint config migrate` 一次性迁移 + `docs/migrations/v4-to-v5.zh-CN.md`）；强制严格无状态 `MCP 2026-07-28`（`server/discover`、`params._meta`、`-32020..-32022`、`tasks/update`、MRTR `input_required`、单行 `content[0].text`）；落地 `8` 目标 Draft 2020-12 配置体系（`config_schema`）、编译期中立默认值 + `examples/presets/`、100% 纯只读 `maint-observe` + `maint-cli/src/formatters/` + `maint-bus/src/outbound_push.rs` + `maint-remediate/src/reclaim_ledger.rs`、纯 `MAINTPK3` 流式 Zlib（`flate2`/`zlib-rs`，零 `ruzstd`）、规范 `AccessTier`/`Severity`/`22` 条分层约束/`25` 项 `DATASET_CATALOG`、单趟 `DOM_TAG_GOV_*_V5` + `dry_run` 持证守护、分权守护标志、OpenMetrics/OTLP/CloudEvents/AsyncAPI 3.1.0 修复、7 项基准重命名（零阈值放宽）、`v5.0.0-strict-governance` 兼容/AST 门禁及 **27** 项 Kani 证明（**3** 个并行 CI 分片） | 零运行时双读兼容；`14` 项 Linux CI 跨平台 Crate + `19/21` `#![forbid(unsafe_code)]`；`112` 项基准与 `27` 项 Kani 全绿 |
 
 ## 不可退化的五大核心架构不变式
 
 | 核心不变式 | 工程强制约束 | 自动化门禁 |
 | :--- | :--- | :--- |
 | 零 Panic 红线 | 全工作区 `#![deny(clippy::unwrap_used, expect_used, panic)]` | `cargo clippy --all-targets -- -D warnings` |
-| 内核中立、覆盖在边 | `Policy::default()` 零私有路径，本机配置沉淀于 `policy.local.json` | 沙箱 `init --discover` 隔离验证 |
-| 双权限与无窗口原则 | Medium-IL `maintd-user` + High-IL `maintd-sys` / `uac-batch` | `verify-prod` 与守护状态审计 |
+| 内核中立、覆盖在边 | `Policy::default()` 与 `agent_catalog.default.json` 零私有路径，本机配置沉淀于 `*.local.json` | 沙箱 `init --discover`、`examples/presets/` 与沙箱基准验证 |
+| 分权隔离与无窗口原则 | 常规用户权限 `maintd-user` + 提权管理态 `maintd-sys` / `uac-batch`，`CREATE_NO_WINDOW` | `verify-prod` 与守护状态审计 |
 | 先干跑后可逆 | 默认 Dry-Run，写入强制 `--approve`、`PathPrefixTrie` 与 30m 隔离区 | `plan -> apply --approve -> rollback` 回归 |
 | 生产制品绝对纯净 | 剥离态产物（`DebugDirectory == 0`），生产 `src/` 零 `#[cfg(test)]`/`#[cfg(kani)]`，无 `.pdb` / `.ps1` / `maint-dev` | `verify-prod --strict-bins` 与 `ProdSourcePurity` |
 
 1. **零 Panic 红线**：全工作区 `unwrap_used`、`expect_used`、`panic`、`panic_in_result_fn`、`todo`、`unimplemented`、`unsafe_op_in_unsafe_fn` 持续处于 `deny`。
 2. **内核中立、覆盖在边**：个人盘符、专属路径、自定义区域与受管代理栈永不硬编码进核心源码默认值。
-3. **双权限与无窗口原则**：用户态守护始终维持 Medium IL；管理员动作唯一流经 `maintd-sys` 或白名单化单次 UAC `uac-batch`，全链路禁绝命令行弹窗。
+3. **分权隔离与无窗口原则**：用户态守护始终维持常规用户权限；管理员动作唯一流经 `maintd-sys` 或白名单化单次 UAC `uac-batch`，全链路禁绝命令行弹窗。
 4. **先干跑后可逆**：一切有副作用操作默认只读且需显式 `--approve` 与 `PathPrefixTrie` 放行，文件清理优先迁入隔离箱保留回滚收据。
 5. **生产制品绝对纯净**：现网运行目录零 `dev-ops` 工具、零测试/调试符号（`DebugDirectory == 0`）、零 `.pdb`、零遗留 `.ps1` 封装脚本。

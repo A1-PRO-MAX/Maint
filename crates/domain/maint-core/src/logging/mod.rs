@@ -550,33 +550,58 @@ pub fn write_maint_event_meta_with_cfg(
         message: clean_msg.as_ref(),
         data: clean_data.as_ref(),
     };
-    let mut json_line = serde_json::to_string(&rec)?;
-    json_line.push('\n');
-    let text_line = if let Some(sup) = suppressed_count {
-        format!(
-            "{now_iso} [{:<5}] [{}] [{}] [suppressed={sup}] {clean_msg}\n",
-            ev.level.as_str(),
-            ev.component,
-            ev.op_id
-        )
-    } else {
-        format!(
-            "{now_iso} [{:<5}] [{}] [{}] {clean_msg}\n",
-            ev.level.as_str(),
-            ev.component,
-            ev.op_id
-        )
-    };
-
     let jsonl_path = log_dir.join(&cfg.central_jsonl);
     let text_path = log_dir.join(&cfg.central_text);
+
+    thread_local! {
+        static LOG_JSON_SCRATCH: std::cell::RefCell<Vec<u8>> =
+            std::cell::RefCell::new(Vec::with_capacity(512));
+        static LOG_TEXT_SCRATCH: std::cell::RefCell<String> =
+            std::cell::RefCell::new(String::with_capacity(256));
+    }
+
+    let (json_bytes, text_bytes) = LOG_JSON_SCRATCH.with(|j_cell| {
+        LOG_TEXT_SCRATCH.with(|t_cell| -> Result<(Vec<u8>, Vec<u8>)> {
+            use std::fmt::Write as _;
+            let mut j_buf = j_cell.borrow_mut();
+            let mut t_buf = t_cell.borrow_mut();
+            j_buf.clear();
+            t_buf.clear();
+            serde_json::to_writer(&mut *j_buf, &rec)?;
+            j_buf.push(b'\n');
+            if let Some(sup) = suppressed_count {
+                let _ = writeln!(
+                    &mut *t_buf,
+                    "{now_iso} [{:<5}] [{}] [{}] [suppressed={sup}] {clean_msg}",
+                    ev.level.as_str(),
+                    ev.component,
+                    ev.op_id
+                );
+            } else {
+                let _ = writeln!(
+                    &mut *t_buf,
+                    "{now_iso} [{:<5}] [{}] [{}] {clean_msg}",
+                    ev.level.as_str(),
+                    ev.component,
+                    ev.op_id
+                );
+            }
+            if j_buf.capacity() > 64 * 1024 {
+                j_buf.shrink_to(1024);
+            }
+            if t_buf.capacity() > 32 * 1024 {
+                t_buf.shrink_to(512);
+            }
+            Ok((j_buf.clone(), t_buf.as_bytes().to_vec()))
+        })
+    })?;
 
     let (json_bytes, text_bytes) = if async_sink::is_enabled() {
         match async_sink::try_enqueue(async_sink::AsyncLogItem::Central {
             jsonl_path: jsonl_path.clone(),
             text_path: text_path.clone(),
-            json_line: json_line.into_bytes(),
-            text_line: text_line.into_bytes(),
+            json_line: json_bytes,
+            text_line: text_bytes,
             max_bytes: cfg.max_file_bytes,
             keep_archives: cfg.keep_archives,
         }) {
@@ -594,7 +619,7 @@ pub fn write_maint_event_meta_with_cfg(
             },
         }
     } else {
-        (json_line.into_bytes(), text_line.into_bytes())
+        (json_bytes, text_bytes)
     };
     let mtx_name = named_mutex_key(catalog::IPC_MUTEX_CENTRAL_LOG);
 

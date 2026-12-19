@@ -6,7 +6,7 @@ use common::BenchRunner;
 use maint_core::config::{ScanZoneCfg, WorkspaceAliasCfg};
 use maint_core::{TimeDelta, UtcTimestamp};
 use maint_data::save_boot_snapshot_entry;
-use maint_observe::memcache::build_maint_mem_cache_report;
+use maint_observe::memory_file_cache::build_maint_memory_file_cache_report;
 use maint_observe::scan_zones::{
     ScanZone, ZoneAuditCacheEntry, ZoneProbeInput, build_usn_dirty_zone_mask,
     select_interleaved_zones,
@@ -127,8 +127,8 @@ fn main() {
         }
         let _ = std::fs::write(rep_dir.join("runtime-trend.jsonl"), trend_buf);
 
-        runner.run("memcache_3072_report_build", 2, 10, || {
-            build_maint_mem_cache_report(&out_dir, &main_dir, 48, None)
+        runner.run("memory_file_cache_3072_report_build", 2, 10, || {
+            build_maint_memory_file_cache_report(&out_dir, &main_dir, 48, None)
                 .map(|r| r.analytics.summary.window_samples)
                 .unwrap_or(0)
         });
@@ -187,24 +187,30 @@ fn main() {
                 "source": "autogc",
                 "opId": format!("gc-op-{i:04}"),
                 "mode": "apply",
-                "totalReclaimedMb": 48.5 + (i % 30) as f64,
-                "lzxSavedMb": 6.2,
-                "ramFreedMb": 120.0,
-                "vramFreedMb": 0.0,
+                "byVolumeMib": { drv: 48.5 + (i % 30) as f64 },
+                "byCategoryMib": { cat: 48.5 + (i % 30) as f64 },
+                "diskReclaimedMib": 48.5 + (i % 30) as f64,
+                "memReclaimedMib": 120.0,
+                "vramReclaimedMib": 0.0,
                 "items": [{
                     "category": cat,
-                    "drive": drv,
-                    "reclaimedMb": 48.5 + (i % 30) as f64,
-                    "path": format!("{drv}\\cache\\{cat}_{}", i % 8),
+                    "volumeId": drv,
+                    "mib": 48.5 + (i % 30) as f64,
+                    "target": format!("{drv}\\cache\\{cat}_{}", i % 8),
                 }]
             });
             let _ = writeln!(gc_buf, "{row}");
         }
-        let _ = std::fs::write(maint_observe::gc::gc_ledger_path(&out_dir), gc_buf);
-        runner.run("gc_analytics_512_events", 2, 15, || {
-            maint_observe::gc::get_maint_gc_analytics(&out_dir, &main_dir, false, 20)
-                .map(|r| r.summary.total_events + r.by_category.len())
-                .unwrap_or(0)
+        let _ = std::fs::write(
+            maint_observe::storage_reclaim::reclaim_ledger_path(&out_dir),
+            gc_buf,
+        );
+        runner.run("storage_reclaim_analytics_512_events", 2, 15, || {
+            maint_observe::storage_reclaim::get_maint_storage_reclaim_analytics(
+                &out_dir, &main_dir, 20,
+            )
+            .map(|r| r.summary.total_events + r.by_category.len())
+            .unwrap_or(0)
         });
 
         let boot_path = log_dir.join("boot-snapshots.jsonl");

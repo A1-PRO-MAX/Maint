@@ -512,8 +512,8 @@ pub fn run_bench_gate(opts: &BenchGateOpts) -> anyhow::Result<BenchGateReport> {
         }
         write_atomic_utf8(&sbx_mc_out.join(r"reports\runtime-trend.jsonl"), &trend_buf)?;
 
-        let mcp_payload = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}\n";
-        let mcp_roundtrip_payload = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}\n{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"resources/list\"}\n{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"maint_observe\",\"arguments\":{\"action\":\"inspect\",\"target\":\"capabilities\"}}}\n";
+        let mcp_payload = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"server/discover\",\"params\":{}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}\n";
+        let mcp_roundtrip_payload = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"server/discover\",\"params\":{}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}\n{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"resources/list\"}\n{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"maint_observe\",\"arguments\":{\"action\":\"inspect\",\"target\":\"capabilities\"}}}\n";
         let user_daemon_exe = bin_dir.join(maint_core::config::catalog::BIN_MAINTD_USER_EXE);
         let clean_init_dir = || {
             let _ = fs::remove_dir_all(&sbx_init_home);
@@ -625,7 +625,7 @@ pub fn run_bench_gate(opts: &BenchGateOpts) -> anyhow::Result<BenchGateReport> {
                         ("TMP", &sbx_temp_s),
                     ],
                 )?,
-                "sandbox_memcache_3072_report" => measure_cmd_median_ms(
+                "sandbox_memory_file_cache_3072_report" => measure_cmd_median_ms(
                     &exe,
                     &[
                         "--home",
@@ -633,7 +633,7 @@ pub fn run_bench_gate(opts: &BenchGateOpts) -> anyhow::Result<BenchGateReport> {
                         "--out-dir",
                         &sbx_mc_s,
                         "report",
-                        "memcache",
+                        "memory-file-cache",
                         "--hours",
                         "48",
                         "--agent-summary",
@@ -888,7 +888,7 @@ pub fn run_bench_gate(opts: &BenchGateOpts) -> anyhow::Result<BenchGateReport> {
                         live_runs,
                         None,
                     )?,
-                    "live_autogc_interleaved_dry" => measure_cmd_median_ms(
+                    "live_storage_reclaim_interleaved_dry" => measure_cmd_median_ms(
                         &exe,
                         &[
                             "--home",

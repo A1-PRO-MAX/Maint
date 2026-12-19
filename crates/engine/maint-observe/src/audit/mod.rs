@@ -1,11 +1,14 @@
 pub mod docs;
 pub mod evaluator;
+mod history_triage;
 mod hw_probe;
 pub mod net_sec;
 mod probe_metrics;
 pub mod report;
+mod report_types;
 pub mod rules;
 pub mod runner;
+mod runner_types;
 pub mod triage;
 
 pub use docs::{

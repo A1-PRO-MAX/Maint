@@ -330,7 +330,7 @@ pub fn save_boot_snapshot_entry(
         BOOT_SNAPSHOT_LOCK_TIMEOUT_MS,
         &mut || {
             let track_raw = new_entry.is_none();
-            let mut raw_lines: Vec<String> = Vec::new();
+            let mut raw_buf: Vec<u8> = Vec::new();
             let mut raw_count = 0usize;
             let mut by_boot: BTreeMap<i64, (String, BootSnapshotRow)> = BTreeMap::new();
 
@@ -368,14 +368,15 @@ pub fn save_boot_snapshot_entry(
                 }
                 raw_count += 1;
                 if track_raw {
-                    raw_lines.push(bl.to_owned());
+                    raw_buf.extend_from_slice(bl.as_bytes());
+                    raw_buf.push(b'\n');
                 }
                 if let Ok(bo) = serde_json::from_str::<BootSnapshotRow>(bl) {
                     insert_row(bo);
                 }
             });
             if let Some(ent) = new_entry
-                && let Ok(parsed) = maint_core::config::parse_json_value::<BootSnapshotRow>(ent)
+                && let Ok(parsed) = serde_json::from_value::<BootSnapshotRow>(ent.clone())
             {
                 insert_row(parsed);
             }
@@ -388,25 +389,8 @@ pub fn save_boot_snapshot_entry(
             if max_rows > 0 && ordered.len() > max_rows {
                 ordered = ordered.split_off(ordered.len() - max_rows);
             }
-            let written_rows = if track_raw {
-                let out_lines: Vec<String> = ordered
-                    .iter()
-                    .filter_map(|(_, v)| serde_json::to_string(v).ok())
-                    .collect();
-                let changed = out_lines != raw_lines;
-                let n = if changed {
-                    maint_core::write_capped_lines(boot_snap_path, &out_lines, max_rows)?
-                } else {
-                    ordered.len()
-                };
-                out = BootSnapshotSaveResult {
-                    changed,
-                    rows: n,
-                    before: raw_count,
-                };
-                return Ok(());
-            } else {
-                BOOT_SNAP_SER_SCRATCH.with(|cell| -> Result<usize> {
+            let (changed, written_rows) =
+                BOOT_SNAP_SER_SCRATCH.with(|cell| -> Result<(bool, usize)> {
                     let mut buf = cell.borrow_mut();
                     buf.clear();
                     let need = ordered.len().saturating_mul(256);
@@ -421,15 +405,17 @@ pub fn save_boot_snapshot_entry(
                             rows_ok += 1;
                         }
                     }
-                    maint_core::sync::write_atomic_bytes(boot_snap_path, &buf)?;
+                    let changed = !track_raw || buf.as_slice() != raw_buf.as_slice();
+                    if changed {
+                        maint_core::sync::write_atomic_bytes(boot_snap_path, &buf)?;
+                    }
                     if buf.capacity() > 64 * 1024 {
                         buf.shrink_to(16 * 1024);
                     }
-                    Ok(rows_ok)
-                })?
-            };
+                    Ok((changed, rows_ok))
+                })?;
             out = BootSnapshotSaveResult {
-                changed: true,
+                changed,
                 rows: written_rows,
                 before: raw_count,
             };

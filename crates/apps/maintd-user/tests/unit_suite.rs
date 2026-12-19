@@ -28,7 +28,7 @@ fn init_sandbox_state_for_test(root: &std::path::Path) -> maintd_user::state::Da
     let args = maintd_user::cli::Args {
         once: true,
         dry_run: true,
-        skip_governor: true,
+        skip_resource_guard: true,
         main_dir: Some(root.to_path_buf()),
         ..Default::default()
     };
@@ -46,7 +46,7 @@ mod cli {
             "maintd-user.exe",
             "--once",
             "--dry-run",
-            "--skip-governor",
+            "--skip-resource-guard",
             "--home",
             r"C:\Maint",
             "--root-dir",
@@ -60,7 +60,7 @@ mod cli {
         if let Ok(a) = parsed {
             assert!(a.once);
             assert!(a.dry_run);
-            assert!(a.skip_governor);
+            assert!(a.skip_resource_guard);
             assert_eq!(a.main_dir.as_deref(), Some(Path::new(r"C:\Maint")));
             assert_eq!(a.root_dir.as_deref(), Some(Path::new(r"C:\Root")));
             assert!(a.bg_exec);
@@ -178,7 +178,7 @@ mod tests {
     use maintd_user::*;
 
     #[test]
-    fn supervisor_boot_nudge_enforces_30s_startup_grace_and_cooldown() {
+    fn supervisor_boot_check_enforces_30s_startup_grace_and_cooldown() {
         assert!(!should_nudge_supervisor_on_boot(
             true,
             29,

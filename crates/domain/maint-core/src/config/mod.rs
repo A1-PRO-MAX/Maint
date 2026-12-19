@@ -21,7 +21,7 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 pub use governance_cfg::{
-    ActionTier, AuditMetricBag, CompareOp, DeclarativeConstraintRule, DocsContractCfg,
+    AccessTier, AuditMetricBag, CompareOp, DeclarativeConstraintRule, DocsContractCfg,
     ElevationRegistry, ElevationTaskEntry, ElevationTiers, GovernanceConstraintSpec,
     GovernanceLedgerFlushMode, GovernanceMatrix, GovernanceRuntimeCfg, evaluate_declarative_rule,
 };
@@ -41,37 +41,41 @@ pub use policy::{
     AgentAdapterSpec, AgentStorageGovCfg, AppLogRetentionCfg, AutoGcCfg, CleanBehaviorCfg,
     CliLeakCategoryRule, CompanionLivenessProbeSpec, CompanionSupervisorSpec,
     CompanionWatchReloadCfg, ContextGovCfg, CustomCommandMeasureSpec, CustomProjectMarkerSpec,
-    DEFAULT_A1_DAYS, DEFAULT_A6_MIN_REPORT_MB, DEFAULT_AGENT_HEALTHY_ALL_DISK_GB,
-    DEFAULT_AGENT_HEALTHY_RECLAIMABLE_SAFE_MB, DEFAULT_AGENT_HEALTHY_UNCOMPRESSED_COLD_MB,
-    DEFAULT_CARGO_BUCKET_MIN_REPORT_MB, DEFAULT_CARGO_CAP_GREEN_MB, DEFAULT_CARGO_CAP_RED_MB,
-    DEFAULT_CARGO_CAP_YELLOW_MB, DEFAULT_CARGO_INCREMENTAL_KEEP_SESSIONS,
+    DEFAULT_AGENT_HEALTHY_ALL_DISK_GB, DEFAULT_AGENT_HEALTHY_RECLAIMABLE_SAFE_MB,
+    DEFAULT_AGENT_HEALTHY_UNCOMPRESSED_COLD_MB, DEFAULT_BOOT_CORE_PRIV_HEALTHY_GIB,
+    DEFAULT_BOOT_WINDOW_MINUTES, DEFAULT_CARGO_BUCKET_MIN_REPORT_MB, DEFAULT_CARGO_CAP_GREEN_MB,
+    DEFAULT_CARGO_CAP_RED_MB, DEFAULT_CARGO_CAP_YELLOW_MB, DEFAULT_CARGO_INCREMENTAL_KEEP_SESSIONS,
     DEFAULT_CARGO_INCREMENTAL_WINDOW_H, DEFAULT_CARGO_SWEEP_DAYS_GREEN,
-    DEFAULT_CARGO_SWEEP_DAYS_PRESSURE, DEFAULT_CASCADE_NO_PROXY, DEFAULT_DORMANT_ARTIFACT_MIN_MB,
-    DEFAULT_DORMANT_MIN_AGE_DAYS, DEFAULT_DORMANT_TOOL_MIN_MB, DEFAULT_GOV_DEV_YELLOW_COOLDOWN_H,
-    DEFAULT_GOV_SYSTEM_LOW_COOLDOWN_H, DEFAULT_M1_FULL_GB, DEFAULT_M1_HEALTHY_GB,
-    DEFAULT_M2_HEALTHY_GB, DEFAULT_M3_HEALTHY_GB, DEFAULT_M4_HEALTHY_GB,
-    DEFAULT_M6_BOOT_WINDOW_MINUTES, DEFAULT_M6_COMMIT_WARN_PCT,
-    DEFAULT_M6_CORE_BOOT_PRIV_HEALTHY_GB, DEFAULT_M6_CORE_WINDOW_MINUTES,
-    DEFAULT_M6_GHOST_COMMIT_MIN_MB, DEFAULT_M6_GHOST_COMMIT_RATIO, DEFAULT_M6_HANDLE_WARN_SYS,
-    DEFAULT_M6_HANDLE_WARN_USER, DEFAULT_M6_NONPAGE_HIGH_GB, DEFAULT_M6_NONPAGE_WARN_GB,
-    DEFAULT_M7_CLOCK_THROTTLE_RATIO, DEFAULT_M7_CPU_WARN_PCT, DEFAULT_M7_DPC_WARN_PCT,
-    DEFAULT_M7_QUEUE_PER_CORE_WARN, DEFAULT_M8_TEMP_HIGH_C, DEFAULT_M8_TEMP_WARN_C,
-    DEFAULT_M8_VRAM_WARN_PCT, DEFAULT_M9_DISK_BUSY_WARN_PCT, DEFAULT_M9_DISK_LATENCY_WARN_MS,
-    DEFAULT_M9_DISK_QUEUE_WARN, DEFAULT_M9_VOL_FREE_MIN_GB, DEFAULT_M9_VOL_FREE_WARN_PCT,
-    DEFAULT_MAX_IDLE_UNLOAD_SEC, DEFAULT_RULE_MIN_MB, DEFAULT_SCCACHE_CAP_GREEN_GB,
+    DEFAULT_CARGO_SWEEP_DAYS_PRESSURE, DEFAULT_CASCADE_NO_PROXY, DEFAULT_CLOCK_THROTTLE_RATIO,
+    DEFAULT_COMMIT_WARN_PERCENT, DEFAULT_CPU_QUEUE_PER_CORE_WARN, DEFAULT_CPU_WARN_PERCENT,
+    DEFAULT_CRASH_DUMP_MIN_REPORT_MIB, DEFAULT_DISK_BUSY_WARN_PERCENT,
+    DEFAULT_DISK_LATENCY_WARN_MS, DEFAULT_DISK_QUEUE_WARN, DEFAULT_DORMANT_ARTIFACT_MIN_MB,
+    DEFAULT_DORMANT_MIN_AGE_DAYS, DEFAULT_DORMANT_TOOL_MIN_MB, DEFAULT_DPC_WARN_PERCENT,
+    DEFAULT_ELEVATED_APPROVAL_THRESHOLD_GIB, DEFAULT_GHOST_COMMIT_MIN_MIB,
+    DEFAULT_GHOST_COMMIT_RATIO, DEFAULT_GOV_DEV_YELLOW_COOLDOWN_H,
+    DEFAULT_GOV_SYSTEM_LOW_COOLDOWN_H, DEFAULT_GPU_TEMP_HIGH_CELSIUS,
+    DEFAULT_GPU_TEMP_WARN_CELSIUS, DEFAULT_HANDLE_WARN_SYS, DEFAULT_HANDLE_WARN_USER,
+    DEFAULT_MAX_IDLE_UNLOAD_SEC, DEFAULT_MEMORY_COMMIT_WINDOW_MINUTES,
+    DEFAULT_MEMORY_STANDBY_HEALTHY_GIB, DEFAULT_NONPAGED_POOL_HIGH_GIB,
+    DEFAULT_NONPAGED_POOL_WARN_GIB, DEFAULT_RULE_DEFAULT_MIN_MIB, DEFAULT_SCCACHE_CAP_GREEN_GB,
     DEFAULT_SCCACHE_CAP_RED_GB, DEFAULT_SCCACHE_CAP_YELLOW_GB, DEFAULT_SCCACHE_MIN_AGE_H,
     DEFAULT_SQLITE_VACUUM_MIN_FREELIST_PCT, DEFAULT_SQLITE_VACUUM_MIN_WAL_MB,
-    DEFAULT_TIER1_MAX_ITEM_GB, DEFAULT_TREND_MAX_ROWS, DEFAULT_TREND_MIN_INTERVAL_SEC,
-    DEFAULT_TRIAGE_CLEANABLE_TRIGGER_MB, DEFAULT_USN_NOISE_SUBSTRINGS, DEFAULT_WATERMARK_RED_GB,
-    DEFAULT_WATERMARK_RED_PCT, DEFAULT_WATERMARK_YELLOW_GB, DEFAULT_WATERMARK_YELLOW_PCT,
-    DEFAULT_WSL_PROXY_SCRIPT, DaemonScheduleCfg, DeployPipelineCfg, DohDefaultsCfg,
-    DohGuardPolicyCfg, HardwareGuardCfg, HotReloadCfg, HttpClientPolicyCfg, HttpsProbeCfg,
-    HttpsProbeTarget, InferenceGovCfg, LedgerCategoryRuleSpec, LocaleTriplet, McpProfileCfg,
-    MemoryBridgeCfg, MonitoredPluginSpec, NetworkLogRotationCfg, NetworkProfileCfg,
-    OrphanPruneRuleSpec, PeerNodeSpec, PluginProbeSpec, Policy, ProcessIsolationCfg, RuntimeMonCfg,
-    RuntimePoolsCfg, ScanZoneCfg, ScheduledTaskTemplateSpec, SupervisorPolicyCfg, SystemTuningCfg,
-    TaskEventTriggerSpec, TaskHealthPolicyCfg, TaskPathBinding, TasksCatalogCfg, ThresholdsCfg,
-    WorkspaceAliasCfg, WslCleanCfg, WslCleanRuleSpec, WslGovCfg, parse_https_probe_target,
+    DEFAULT_SYSTEM_VOLUME_FREE_CRITICAL_GIB, DEFAULT_SYSTEM_VOLUME_FREE_HEALTHY_GIB,
+    DEFAULT_TEMP_FILE_RETENTION_DAYS, DEFAULT_TIER1_MAX_ITEM_GB, DEFAULT_TREND_MAX_ROWS,
+    DEFAULT_TREND_MIN_INTERVAL_SEC, DEFAULT_TRIAGE_CLEANABLE_TRIGGER_MIB,
+    DEFAULT_USN_NOISE_SUBSTRINGS, DEFAULT_VOLUME_FREE_MIN_GIB, DEFAULT_VOLUME_FREE_WARN_PERCENT,
+    DEFAULT_VRAM_WARN_PERCENT, DEFAULT_WATERMARK_RED_GB, DEFAULT_WATERMARK_RED_PCT,
+    DEFAULT_WATERMARK_YELLOW_GB, DEFAULT_WATERMARK_YELLOW_PCT,
+    DEFAULT_WORKSPACE_VOLUME_FREE_HEALTHY_GIB, DEFAULT_WSL_DEV_HEALTHY_GIB,
+    DEFAULT_WSL_GUEST_HEALTHY_GIB, DEFAULT_WSL_PROXY_SCRIPT, DEFAULT_WSL_VHDX_HEALTHY_GIB,
+    DaemonScheduleCfg, DeployPipelineCfg, DohDefaultsCfg, DohGuardPolicyCfg, HardwareGuardCfg,
+    HotReloadCfg, HttpClientPolicyCfg, HttpsProbeCfg, HttpsProbeTarget, InferenceGovCfg,
+    LedgerCategoryRuleSpec, LocaleTriplet, McpProfileCfg, MemoryBridgeCfg, MonitoredPluginSpec,
+    NetworkLogRotationCfg, NetworkProfileCfg, OrphanPruneRuleSpec, PeerNodeSpec, PluginProbeSpec,
+    Policy, ProcessIsolationCfg, RuntimeMonCfg, RuntimePoolsCfg, ScanZoneCfg,
+    ScheduledTaskTemplateSpec, SupervisorPolicyCfg, SystemTuningCfg, TaskEventTriggerSpec,
+    TaskHealthPolicyCfg, TaskPathBinding, TasksCatalogCfg, ThresholdsCfg, WorkspaceAliasCfg,
+    WslCleanCfg, WslCleanRuleSpec, WslGovCfg, parse_https_probe_target,
 };
 pub use prefix_trie::PathPrefixTrie;
 pub use session_cfg::{
@@ -110,11 +114,10 @@ pub fn or_pos_usize(val: usize, default: usize) -> usize {
     if val > 0 { val } else { default }
 }
 
-/// Deserialize a merged `serde_json::Value` through the canonical `StrRead` JSON parser,
-/// avoiding duplicate `ValueDeserializer` monomorphization across large config structs.
+/// Deserialize a `serde_json::Value` via the shared slice deserializer.
 pub fn parse_json_value<T: serde::de::DeserializeOwned>(val: &Value) -> Result<T> {
-    let raw = serde_json::to_string(val)?;
-    Ok(serde_json::from_str(&raw)?)
+    let bytes = serde_json::to_vec(val)?;
+    Ok(crate::json_val::from_json_bytes(&bytes)?)
 }
 
 /// Expand `%VAR%` environment placeholders using case-insensitive lookup matching Windows `[Environment]::ExpandEnvironmentVariables`.
@@ -173,7 +176,6 @@ fn lookup_env_ci(target: &str) -> Option<String> {
 }
 
 /// Expand leading `~/`, `~\`, `$HOME`, `%USERPROFILE%`, and `%VAR%` environment placeholders into a normalized `PathBuf`.
-/// Preserves custom OS URI schemes (e.g. `sys://state/maint`) and respects the active platform's [`maint_primitives::PathStyle`].
 #[must_use]
 pub fn expand_home_and_env(raw: &str, home: &Path) -> PathBuf {
     let trimmed = raw.trim();
@@ -232,7 +234,6 @@ pub fn local_overlay_path(base_path: &Path) -> Option<PathBuf> {
 }
 
 /// Recursively deep-merge a JSON overlay (`overlay`) into `base`.
-/// Nested JSON objects merge key-by-key; arrays and scalars replace the base value.
 pub fn merge_json_overlay(base: &mut Value, overlay: Value) {
     match (base, overlay) {
         (Value::Object(base_map), Value::Object(over_map)) => {
@@ -263,21 +264,25 @@ pub fn load_json_with_local_overlay(base_path: &Path) -> Result<Value> {
 }
 
 /// Only absence and JSON whitespace (after BOM stripping) mean no local settings.
-/// A malformed or non-object overlay must never be replaced by an implicit empty object.
 pub fn read_optional_overlay(path: &Path) -> Result<Option<Value>> {
-    let text = match crate::sync::read_utf8_no_bom(path) {
-        Ok(text) => text,
-        Err(crate::MaintError::IoPath { source, .. })
-            if source.kind() == std::io::ErrorKind::NotFound =>
-        {
-            return Ok(None);
+    let raw = match std::fs::read(path) {
+        Ok(raw) => raw,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(source) => {
+            return Err(crate::MaintError::IoPath {
+                path: path.to_path_buf(),
+                source,
+            });
         }
-        Err(err) => return Err(err),
     };
-    if text.trim_matches([' ', '\t', '\r', '\n']).is_empty() {
+    let clean = crate::sync::strip_utf8_bom_bytes(&raw);
+    if clean
+        .iter()
+        .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+    {
         return Ok(None);
     }
-    let value: Value = serde_json::from_str(&text)?;
+    let value: Value = crate::from_json_bytes(clean)?;
     if !value.is_object() {
         return Err(crate::MaintError::InvalidConfig(format!(
             "{} must contain a JSON object",

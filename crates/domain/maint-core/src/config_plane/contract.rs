@@ -1,15 +1,11 @@
-//! Declarative configuration contract validation, unified LKG snapshots, and RFC 6902-style semantic diffs.
+//! Declarative configuration contract validation and RFC 6902-style semantic diffs.
 
-use crate::config::OutPaths;
 use crate::config::catalog_overrides::CatalogOverridesDoc;
 use crate::config::logging_cfg::LoggingPolicy;
 use crate::config::network_cfg::NetworkConfig;
 use crate::config::policy::Policy;
-use crate::error::Result;
-use crate::sync::{read_json_no_bom, write_atomic_utf8};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::path::{Path, PathBuf};
 
 /// Single contract violation detected during declarative pre-activation validation.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -68,12 +64,15 @@ pub fn validate_policy_contract(policy: &Policy) -> ContractValidationReport {
             message: "quarantine_plan_ttl_days=0 will be clamped to 1 day".to_owned(),
         });
     }
-    if policy.thresholds.resolved_m1_healthy_gb() < policy.thresholds.resolved_m1_full_gb() {
+    if policy.thresholds.resolved_system_volume_free_healthy_gib()
+        < policy.thresholds.resolved_system_volume_free_critical_gib()
+    {
         violations.push(ContractViolation {
             pointer: "/thresholds".to_owned(),
             code: "E_THRESHOLD_INVERSION".to_owned(),
             severity: "ERROR".to_owned(),
-            message: "m1_healthy_gb must be >= m1_full_gb".to_owned(),
+            message: "system_volume_free_healthy_gib must be >= system_volume_free_critical_gib"
+                .to_owned(),
         });
     }
     if policy.autogc.watermark_red_gb > 0.0
@@ -180,51 +179,6 @@ pub fn validate_catalog_overrides_contract(doc: &CatalogOverridesDoc) -> Contrac
         doc.schema.to_string(),
         violations,
     )
-}
-
-/// Canonical LKG snapshot path for a config target under `<out_dir>/state/config-lkg/<target>.lkg.json`.
-#[must_use]
-pub fn config_lkg_path(out_dir: &Path, target_id: &str) -> PathBuf {
-    let safe_id: String = target_id
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    OutPaths::new(out_dir)
-        .state_dir()
-        .join("config-lkg")
-        .join(format!("{safe_id}.lkg.json"))
-}
-
-/// Persist an atomic Last-Known-Good (LKG) snapshot of a validated configuration target.
-pub fn save_config_lkg_snapshot<T: Serialize>(
-    out_dir: &Path,
-    target_id: &str,
-    value: &T,
-) -> Result<PathBuf> {
-    let p = config_lkg_path(out_dir, target_id);
-    let mut text = crate::to_pretty_json(value)?;
-    text.push('\n');
-    write_atomic_utf8(&p, &text)?;
-    Ok(p)
-}
-
-/// Load the Last-Known-Good (LKG) snapshot for a configuration target if present and valid.
-#[must_use]
-pub fn load_config_lkg_snapshot<T: serde::de::DeserializeOwned>(
-    out_dir: &Path,
-    target_id: &str,
-) -> Option<T> {
-    let p = config_lkg_path(out_dir, target_id);
-    if !p.is_file() {
-        return None;
-    }
-    read_json_no_bom::<T>(&p).ok()
 }
 
 /// RFC 6902-style semantic difference entry emitted by [`compute_json_patch_diff`].

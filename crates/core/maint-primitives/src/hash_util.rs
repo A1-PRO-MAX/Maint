@@ -52,11 +52,15 @@ pub fn ct_eq_bytes(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
     }
-    let mut diff = 0u8;
-    let mut i = 0usize;
-    while i < a.len() {
-        diff |= a[i] ^ b[i];
-        i += 1;
+    let (a_chunks, a_rem) = a.as_chunks::<8>();
+    let (b_chunks, b_rem) = b.as_chunks::<8>();
+    let mut diff_w = 0u64;
+    for (ac, bc) in a_chunks.iter().zip(b_chunks.iter()) {
+        diff_w |= u64::from_ne_bytes(*ac) ^ u64::from_ne_bytes(*bc);
     }
-    diff == 0
+    let mut diff_b = 0u8;
+    for (&ab, &bb) in a_rem.iter().zip(b_rem.iter()) {
+        diff_b |= ab ^ bb;
+    }
+    (diff_w | u64::from(diff_b)) == 0
 }

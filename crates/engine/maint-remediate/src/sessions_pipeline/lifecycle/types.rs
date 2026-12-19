@@ -1,0 +1,71 @@
+use super::super::UnifiedReclaimExecItem;
+use super::super::adapters::ReclaimCandidateItem;
+use maint_core::config::Policy;
+use serde::Serialize;
+use std::path::Path;
+
+pub struct SessionLifecycleOpts<'a> {
+    pub main_dir: &'a Path,
+    pub home: &'a Path,
+    pub out_dir: &'a Path,
+    pub policy: &'a Policy,
+    pub dry_run: bool,
+    pub approve: bool,
+    pub lifecycle_auto: bool,
+    pub force_interval: bool,
+    pub skip_gateway: bool,
+    pub full_ledger_sync: bool,
+    pub skip_ledger_write: bool,
+    pub mode_override: Option<&'a str>,
+    pub target_agents: &'a [String],
+    pub reclaim_categories: &'a [String],
+    pub include_l1_compact: Option<bool>,
+    pub include_l4_seal: Option<bool>,
+    pub sync_memory_bridge: Option<bool>,
+    pub subagent_gc_mode_override: Option<&'a str>,
+    pub subagent_min_age_override: Option<u32>,
+    pub backfill_fts_limit: Option<usize>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionLifecycleReport {
+    pub ok: bool,
+    pub dry_run: bool,
+    pub persisted: bool,
+    pub skipped: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skipped_reason: Option<String>,
+    pub status: String,
+    pub mode: String,
+    pub preset: String,
+    pub sessions_total: usize,
+    pub distilled_total: usize,
+    pub newly_distilled: usize,
+    pub fts_backfilled_count: usize,
+    pub fts_total_count: usize,
+    pub l1_candidate_files: usize,
+    pub l1_compressed_files: u64,
+    pub l1_saved_mb: f64,
+    pub l2_candidate_count: usize,
+    pub l2_candidate_mb: f64,
+    pub l2_reclaimed_count: usize,
+    pub l2_reclaimed_mb: f64,
+    pub l4_candidate_count: usize,
+    pub l4_candidate_mb: f64,
+    pub l4_sealed_count: usize,
+    pub l4_saved_mb: f64,
+    pub subagent_gc_mode: String,
+    pub subagent_candidate_count: usize,
+    pub subagent_candidate_mb: f64,
+    pub subagent_reclaimed_count: usize,
+    pub subagent_reclaimed_mb: f64,
+    pub memory_bridge_synced: bool,
+    pub memory_bridge_status: String,
+    pub rollback_receipt: Option<String>,
+    pub preview_l2_items: Vec<ReclaimCandidateItem>,
+    pub preview_l4_items: Vec<ReclaimCandidateItem>,
+    pub preview_subagent_items: Vec<ReclaimCandidateItem>,
+    pub executed_items: Vec<UnifiedReclaimExecItem>,
+    pub warnings: Vec<String>,
+}

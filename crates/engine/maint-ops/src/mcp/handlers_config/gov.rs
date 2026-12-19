@@ -1,7 +1,8 @@
-//! AI-Agent rapid declarative governance profile control-plane handlers (`gov.*`).
+//! AI-Agent rapid declarative governance profile control-plane handlers (`governance.*`).
 
 use super::*;
 use crate::services::{ControlPlaneService, HostOpsRuntime};
+use maint_core::{AccessTier, ExposurePolicy};
 use maint_governance::{GovernancePresetId, SecurityGovernanceProfileV4};
 
 fn allowed_preset_names() -> String {
@@ -15,17 +16,17 @@ fn allowed_preset_names() -> String {
 fn resolve_candidate_profile(
     args: &Value,
 ) -> std::result::Result<SecurityGovernanceProfileV4, DispatchErr> {
-    if let Some(raw_profile) = args.get("govProfile") {
-        return serde_json::from_value::<SecurityGovernanceProfileV4>(raw_profile.clone()).map_err(
-            |parse_err| DispatchErr::Protocol(-32602, format!("invalid `govProfile`: {parse_err}")),
-        );
+    if let Some(raw_profile) = args.get("governanceProfile") {
+        return from_json_value(raw_profile.clone()).map_err(|parse_err| {
+            DispatchErr::Protocol(-32602, format!("invalid `governanceProfile`: {parse_err}"))
+        });
     }
-    if let Some(preset_raw) = args.get("govPreset").and_then(Value::as_str) {
+    if let Some(preset_raw) = args.get("governancePreset").and_then(Value::as_str) {
         let preset = GovernancePresetId::parse(preset_raw).ok_or_else(|| {
             DispatchErr::Protocol(
                 -32602,
                 format!(
-                    "unknown `govPreset` `{preset_raw}` (expected {})",
+                    "unknown `governancePreset` `{preset_raw}` (expected {})",
                     allowed_preset_names()
                 ),
             )
@@ -34,7 +35,8 @@ fn resolve_candidate_profile(
     }
     Err(DispatchErr::Protocol(
         -32602,
-        "gov.plan_apply / gov.apply requires `govPreset` or `govProfile`".to_owned(),
+        "governance.plan_apply / governance.apply requires `governancePreset` or `governanceProfile`"
+            .to_owned(),
     ))
 }
 
@@ -63,11 +65,11 @@ pub(crate) fn handle_gov_control_action(
         None,
         None,
         None,
-        maint_core::ExposurePolicy {
+        ExposurePolicy {
             tier: if is_readonly || dry_run {
-                maint_core::ExposureTier::T0ReadOnly
+                AccessTier::ReadOnly
             } else {
-                maint_core::ExposureTier::T1Reversible
+                AccessTier::ReversibleLocal
             },
             dry_run: is_readonly || dry_run,
             approve: !is_readonly && approve,
@@ -96,17 +98,17 @@ pub(crate) fn handle_gov_control_action(
                 .map_err(DispatchErr::from)
         }
         "rollback" => {
-            let lkg_generation = json_args
-                .get("lkgGeneration")
+            let generation = json_args
+                .get("generation")
                 .and_then(Value::as_u64)
                 .and_then(|raw_gen| usize::try_from(raw_gen).ok());
             HostOpsRuntime
-                .gov_rollback(&mut exec_ctx, main_dir, out_dir, lkg_generation)
+                .gov_rollback(&mut exec_ctx, main_dir, out_dir, generation)
                 .map_err(DispatchErr::from)
         }
         other => Err(DispatchErr::Protocol(
             -32602,
-            format!("unknown gov control-plane action `{other}`"),
+            format!("unknown governance control-plane action `{other}`"),
         )),
     }
 }

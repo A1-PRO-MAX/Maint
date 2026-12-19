@@ -1,0 +1,258 @@
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::Path;
+
+pub(crate) enum PbWireValue<'a> {
+    Varint(u64),
+    Fixed64,
+    Fixed32,
+    Bytes(&'a [u8]),
+}
+
+pub(crate) struct PbFieldIter<'a> {
+    buf: &'a [u8],
+    idx: usize,
+}
+
+impl<'a> PbFieldIter<'a> {
+    #[inline]
+    pub(crate) fn new(buf: &'a [u8]) -> Self {
+        Self { buf, idx: 0 }
+    }
+}
+
+impl<'a> Iterator for PbFieldIter<'a> {
+    type Item = (u64, PbWireValue<'a>);
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.idx >= self.buf.len() {
+            return None;
+        }
+        let (tag, nxt) = read_varint(self.buf, self.idx);
+        self.idx = nxt;
+        if tag == 0 {
+            self.idx = self.buf.len();
+            return None;
+        }
+        let fnum = tag >> 3;
+        match tag & 7 {
+            0 => {
+                let (val, nxt2) = read_varint(self.buf, self.idx);
+                self.idx = nxt2;
+                Some((fnum, PbWireValue::Varint(val)))
+            }
+            1 => {
+                let end = self.idx.checked_add(8)?;
+                if end > self.buf.len() {
+                    self.idx = self.buf.len();
+                    return None;
+                }
+                self.idx = end;
+                Some((fnum, PbWireValue::Fixed64))
+            }
+            5 => {
+                let end = self.idx.checked_add(4)?;
+                if end > self.buf.len() {
+                    self.idx = self.buf.len();
+                    return None;
+                }
+                self.idx = end;
+                Some((fnum, PbWireValue::Fixed32))
+            }
+            2 => {
+                let (ln_u64, nxt2) = read_varint(self.buf, self.idx);
+                self.idx = nxt2;
+                let ln = usize::try_from(ln_u64).ok()?;
+                let end = self.idx.checked_add(ln)?;
+                if end > self.buf.len() {
+                    self.idx = self.buf.len();
+                    return None;
+                }
+                let slice = &self.buf[self.idx..end];
+                self.idx = end;
+                Some((fnum, PbWireValue::Bytes(slice)))
+            }
+            _ => {
+                self.idx = self.buf.len();
+                None
+            }
+        }
+    }
+}
+
+pub(crate) fn read_varint(buf: &[u8], mut idx: usize) -> (u64, usize) {
+    let mut val = 0u64;
+    let mut shift = 0u32;
+    while idx < buf.len() && shift < 64 {
+        let b = buf[idx];
+        idx += 1;
+        val |= u64::from(b & 0x7F) << shift;
+        if (b & 0x80) == 0 {
+            return (val, idx);
+        }
+        shift += 7;
+    }
+    (val, idx)
+}
+
+pub fn parse_agy_step_pb(meta: &[u8], need_cmd: bool) -> (i64, i64, i64, String, String) {
+    parse_agy_step_pb_with_spec(
+        meta,
+        need_cmd,
+        &maint_core::config::session_cfg::ProtobufWireMapSpec::default_step_wire_v1(),
+    )
+}
+
+/// Parse Antigravity protobuf step metadata using configurable [`maint_core::config::session_cfg::ProtobufWireMapSpec`].
+pub fn parse_agy_step_pb_with_spec(
+    meta: &[u8],
+    need_cmd: bool,
+    spec: &maint_core::config::session_cfg::ProtobufWireMapSpec,
+) -> (i64, i64, i64, String, String) {
+    let (mut in_tok, mut out_tok, mut cache_tok) = (0i64, 0i64, 0i64);
+    let (mut tool, mut cmd) = (String::new(), String::new());
+    let tool_sf = spec.step_kind_subfields.first().copied().unwrap_or(2);
+    let args_sf = spec.step_kind_subfields.get(1).copied().unwrap_or(3);
+    for (fnum, val) in PbFieldIter::new(meta) {
+        let PbWireValue::Bytes(sub) = val else {
+            continue;
+        };
+        if fnum == u64::from(spec.step_outer_field) {
+            for (sf, sval) in PbFieldIter::new(sub) {
+                let PbWireValue::Bytes(sb) = sval else {
+                    continue;
+                };
+                if sf == u64::from(tool_sf) {
+                    tool = String::from_utf8_lossy(sb).into_owned();
+                } else if sf == u64::from(args_sf) && need_cmd && cmd.is_empty() {
+                    #[derive(Deserialize, Default)]
+                    #[serde(default)]
+                    struct ToolArgsPreview<'a> {
+                        #[serde(rename = "CommandLine")]
+                        command_line: Option<&'a str>,
+                        #[serde(rename = "Path")]
+                        path: Option<&'a str>,
+                        #[serde(rename = "AbsolutePath")]
+                        abs_path: Option<&'a str>,
+                        #[serde(rename = "Cwd")]
+                        cwd: Option<&'a str>,
+                        #[serde(rename = "TargetFile")]
+                        target_file: Option<&'a str>,
+                        #[serde(rename = "SearchPath")]
+                        search_path: Option<&'a str>,
+                    }
+                    if let Ok(prev) = maint_core::from_json_bytes::<ToolArgsPreview<'_>>(sb) {
+                        for cand in [
+                            prev.command_line,
+                            prev.path,
+                            prev.abs_path,
+                            prev.cwd,
+                            prev.target_file,
+                            prev.search_path,
+                        ]
+                        .into_iter()
+                        .flatten()
+                        {
+                            if !cand.is_empty() {
+                                cmd = cand.to_owned();
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        } else if fnum == u64::from(spec.meta_outer_field) {
+            for (sf, sval) in PbFieldIter::new(sub) {
+                if let PbWireValue::Varint(sv) = sval {
+                    if sf == u64::from(spec.meta_type_subfield) {
+                        in_tok = sv as i64;
+                    } else if sf == u64::from(spec.meta_cmd_subfield) {
+                        out_tok = sv as i64;
+                    } else if sf == u64::from(spec.meta_path_subfield) {
+                        cache_tok = sv as i64;
+                    }
+                }
+            }
+        }
+    }
+    (in_tok, out_tok, cache_tok, tool, cmd)
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AgyDbMetrics {
+    #[serde(rename = "mtimeNs")]
+    pub mtime_ns: u64,
+    pub size: u64,
+    #[serde(rename = "inTokens")]
+    pub in_tokens: i64,
+    #[serde(rename = "outTokens")]
+    pub out_tokens: i64,
+    #[serde(rename = "cacheTokens")]
+    pub cache_tokens: i64,
+    pub steps: usize,
+    #[serde(rename = "topTools")]
+    pub top_tools: BTreeMap<String, usize>,
+    #[serde(rename = "execMetaBytes")]
+    pub exec_meta_bytes: u64,
+    pub cmds: Vec<String>,
+}
+
+pub(crate) fn inspect_agy_db_with_spec(
+    db_path: &Path,
+    mtime_ns: u64,
+    logical_sz: u64,
+    wire_spec: Option<&maint_core::config::session_cfg::ProtobufWireMapSpec>,
+) -> AgyDbMetrics {
+    let mut info = AgyDbMetrics {
+        mtime_ns,
+        size: logical_sz,
+        ..Default::default()
+    };
+    let Ok(con) = crate::core::open_readonly_sqlite(
+        db_path,
+        maint_core::config::catalog::DEFAULT_SQLITE_READONLY_TIMEOUT_MS,
+    ) else {
+        return info;
+    };
+    let mut tools: maint_core::FastHashMap<String, usize> = Default::default();
+    let mut cmds: Vec<String> = Vec::new();
+    if let Ok(mut st) = con.prepare("SELECT metadata FROM steps")
+        && let Ok(mut rows) = st.query([])
+    {
+        while let Ok(Some(r)) = rows.next() {
+            info.steps += 1;
+            if let Ok(meta_ref) = r.get_ref(0)
+                && let Ok(meta) = meta_ref.as_blob()
+            {
+                let (i_t, o_t, c_t, tool, cmd) = match wire_spec {
+                    Some(spec) => parse_agy_step_pb_with_spec(meta, cmds.len() < 24, spec),
+                    None => parse_agy_step_pb(meta, cmds.len() < 24),
+                };
+                info.in_tokens += i_t;
+                info.out_tokens += o_t;
+                info.cache_tokens += c_t;
+                if !tool.is_empty() {
+                    *tools.entry(tool).or_insert(0) += 1;
+                }
+                if !cmd.is_empty() && cmds.len() < 24 {
+                    cmds.push(cmd.chars().take(240).collect());
+                }
+            }
+        }
+    }
+    let mut tv: Vec<(String, usize)> = tools.into_iter().collect();
+    tv.sort_by_key(|a| std::cmp::Reverse(a.1));
+    for (k, v) in tv.into_iter().take(12) {
+        info.top_tools.insert(k, v);
+    }
+    info.cmds = cmds;
+    if let Ok(em) = con.query_row(
+        "SELECT COALESCE(SUM(length(data)), 0) FROM executor_metadata",
+        [],
+        |r| r.get::<_, i64>(0),
+    ) {
+        info.exec_meta_bytes = em.max(0) as u64;
+    }
+    info
+}

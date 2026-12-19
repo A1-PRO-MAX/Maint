@@ -245,16 +245,19 @@ fn main() {
             }
             let pack_out = tmp.path().join("bench_v3.maintpack");
             let vcfg = maint_core::config::ArchiveVaultCfg::default();
-            let sample_packed = maint_sessions::archive::seal_files_to_v3_pack_streaming(
-                &pack_files,
-                &pack_out,
-                "bench-v3",
-                "bench",
-                "sess-1",
-                &vcfg,
-            )
-            .map(|(_, b)| b)
-            .unwrap_or(1);
+            let seal_opts = maint_sessions::archive::SealPackStreamOpts {
+                files: &pack_files,
+                dest_pack_path: &pack_out,
+                archive_id: "bench-v3",
+                agent: "bench",
+                session_id: "sess-1",
+                cfg: &vcfg,
+                verify_after_seal: true,
+            };
+            let sample_packed =
+                maint_sessions::archive::seal_files_to_v3_pack_streaming(&seal_opts)
+                    .map(|(_, b, _)| b)
+                    .unwrap_or(1);
             let bpr = (sample_packed as f64) / 4096.0;
             let cr = (raw_total as f64) / (sample_packed.max(1) as f64);
             runner.run_batched_with_metrics(
@@ -268,16 +271,9 @@ fn main() {
                     compression_ratio: Some(cr),
                 },
                 || {
-                    maint_sessions::archive::seal_files_to_v3_pack_streaming(
-                        &pack_files,
-                        &pack_out,
-                        "bench-v3",
-                        "bench",
-                        "sess-1",
-                        &vcfg,
-                    )
-                    .map(|(_, b)| b as usize)
-                    .unwrap_or(0)
+                    maint_sessions::archive::seal_files_to_v3_pack_streaming(&seal_opts)
+                        .map(|(_, b, _)| b as usize)
+                        .unwrap_or(0)
                 },
             );
         }

@@ -34,10 +34,99 @@ mod tests {
             "WARN,ERROR",
             "--domain",
             "MEM",
-            "--no-external",
+            "--include-external",
             "--agent-summary",
         ]);
         assert!(p4.is_ok());
+        assert!(
+            Cli::try_parse_from([
+                "maint",
+                "plan",
+                "--target",
+                "all",
+                "--dedup-root",
+                r"R:\cargo-build",
+                "--dedup-min-kib",
+                "512",
+                "--dedup-mode",
+                "dry_run",
+                "--reclaim-categories",
+                "logs,cache",
+                "--include-cold-seal",
+                "--summary-only",
+                "--max-steps",
+                "10",
+            ])
+            .is_ok()
+        );
+        assert!(
+            Cli::try_parse_from([
+                "maint",
+                "config",
+                "set",
+                "--target",
+                "policy",
+                "--pointer",
+                "/thresholds/tempDays",
+                "--json-value",
+                "7",
+            ])
+            .is_ok()
+        );
+        assert!(Cli::try_parse_from(["maint", "config", "validate", "--target", "policy"]).is_ok());
+        assert!(Cli::try_parse_from(["maint", "config", "diff", "--target", "policy"]).is_ok());
+        assert!(
+            Cli::try_parse_from([
+                "maint",
+                "config",
+                "migrate",
+                "--from-version",
+                "4",
+                "--to-version",
+                "5"
+            ])
+            .is_ok()
+        );
+        assert!(
+            Cli::try_parse_from([
+                "maint",
+                "config",
+                "patch",
+                "--target",
+                "policy",
+                "--pointer",
+                "/clean_behavior",
+                "--json-value",
+                "{}",
+                "--merge-objects",
+            ])
+            .is_ok()
+        );
+        assert!(
+            Cli::try_parse_from([
+                "maint",
+                "tasks",
+                "unregister",
+                "custom-task",
+                "--remove-config"
+            ])
+            .is_ok()
+        );
+        assert!(
+            Cli::try_parse_from([
+                "maint",
+                "net-stacks",
+                "rollback",
+                "--snapshot-generation",
+                "2"
+            ])
+            .is_ok()
+        );
+        assert!(
+            Cli::try_parse_from(["maint", "gov", "rollback", "--snapshot-generation", "1"]).is_ok()
+        );
+        assert!(Cli::try_parse_from(["maint", "dedup", "--mode", "dry-run"]).is_err());
+        assert!(Cli::try_parse_from(["maint", "digest", "--export-spec", "prom"]).is_err());
         let p5 = Cli::try_parse_from([
             "maint",
             "governor",
@@ -224,12 +313,197 @@ mod protocol {
         assert!(schema.get("openBus").is_some());
         assert_eq!(
             subcommand_tier("config", "split-local"),
-            "T2_USER_APPROVAL_GATED"
+            "reversible_approval_gated"
         );
         assert_eq!(
             subcommand_tier("tasks", "register"),
-            "T2_USER_APPROVAL_GATED"
+            "reversible_approval_gated"
         );
-        assert_eq!(subcommand_tier("tasks", "run"), "T1_USER_AUTO_SAFE");
+        assert_eq!(subcommand_tier("tasks", "run"), "reversible_approval_gated");
+        assert_eq!(subcommand_tier("audit", ""), "read_only");
+    }
+
+    #[test]
+    fn render_value_rejects_md_and_human_without_silent_json_fallback() {
+        let sample = serde_json::json!({"ok": true});
+        assert!(render_value(&sample, Some(CliOutputFormat::Json)).is_ok());
+        assert!(render_value(&sample, Some(CliOutputFormat::Jsonl)).is_ok());
+        assert!(render_value(&sample, Some(CliOutputFormat::Md)).is_err());
+        assert!(render_value(&sample, Some(CliOutputFormat::Human)).is_err());
+    }
+}
+
+mod regressions {
+    use maint_cli::args::{GLOBAL_ARGS, ROOT_SUBCOMMANDS};
+    use maint_cli::dispatch_admin::parse_config_json_value;
+    use maint_cli::formatters::format_audit_markdown;
+    use maint_cli::mcp_server::{apply_subscription_delta, read_bounded_stdio_line};
+    use maint_cli::parser::CmdSpec;
+    use std::collections::BTreeSet;
+    use std::io::{self, BufReader};
+    use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn read_bounded_stdio_line_handles_cross_buffer_cjk_utf8_losslessly() {
+        let line = "{\"msg\":\"你好世界维护系统\"}\n";
+        let bytes = line.as_bytes();
+        // Force 4-byte BufReader refills so 3-byte CJK UTF-8 sequences split across buffer boundaries.
+        let mut reader = BufReader::with_capacity(4, bytes);
+        let mut out = String::new();
+        let res = read_bounded_stdio_line(&mut reader, &mut out, 4096);
+        assert_eq!(res.ok(), Some(Some(true)));
+        assert_eq!(out, line);
+        assert!(!out.contains('\u{FFFD}'));
+
+        let mut bad_reader = BufReader::with_capacity(4, b"{\"bad\":\xFF\xFE}\n".as_slice());
+        let bad_res = read_bounded_stdio_line(&mut bad_reader, &mut out, 4096);
+        assert_eq!(
+            bad_res.err().map(|e| e.kind()),
+            Some(io::ErrorKind::InvalidData)
+        );
+    }
+
+    #[test]
+    fn subscribed_uris_four_thread_concurrency_loses_zero_updates() {
+        let shared = Arc::new(Mutex::new(BTreeSet::<String>::new()));
+        std::thread::scope(|scope| {
+            for tid in 0..4usize {
+                let s = Arc::clone(&shared);
+                scope.spawn(move || {
+                    for i in 0..50usize {
+                        let uri = format!("maint://t/{tid}/item/{i}");
+                        if let Ok(mut g) = s.lock() {
+                            apply_subscription_delta(
+                                &mut g,
+                                "resources/subscribe",
+                                Some(&uri),
+                                true,
+                            );
+                        }
+                    }
+                    for i in 0..10usize {
+                        let uri = format!("maint://t/{tid}/item/{i}");
+                        if let Ok(mut g) = s.lock() {
+                            apply_subscription_delta(
+                                &mut g,
+                                "resources/unsubscribe",
+                                Some(&uri),
+                                true,
+                            );
+                        }
+                    }
+                    let failed_uri = format!("maint://t/{tid}/should-not-stick");
+                    if let Ok(mut g) = s.lock() {
+                        apply_subscription_delta(
+                            &mut g,
+                            "resources/subscribe",
+                            Some(&failed_uri),
+                            false,
+                        );
+                    }
+                });
+            }
+        });
+        let guard = shared.lock().ok();
+        assert!(guard.is_some());
+        if let Some(subs) = guard {
+            assert_eq!(subs.len(), 4 * 40);
+            for tid in 0..4usize {
+                for i in 10..50usize {
+                    assert!(subs.contains(&format!("maint://t/{tid}/item/{i}")));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn config_patch_json_value_rejects_malformed_json() {
+        assert!(parse_config_json_value("{\"bad\":").is_err());
+        assert!(parse_config_json_value("unquoted-raw-string").is_err());
+        assert_eq!(
+            parse_config_json_value("true").ok(),
+            Some(serde_json::Value::Bool(true))
+        );
+        assert_eq!(
+            parse_config_json_value("\"hello\"").ok(),
+            Some(serde_json::Value::String("hello".to_owned()))
+        );
+    }
+
+    fn walk_cmd_specs<'a>(
+        cmds: &'a [CmdSpec],
+        out: &mut Vec<(&'a str, Option<&'a str>, &'a CmdSpec)>,
+    ) {
+        for cmd in cmds {
+            out.push((cmd.name, None, cmd));
+            for sub in cmd.subcommands {
+                out.push((cmd.name, Some(sub.name), sub));
+            }
+        }
+    }
+
+    #[test]
+    fn arg_spec_help_completeness_and_operation_registry_parity() {
+        for g in GLOBAL_ARGS {
+            assert!(
+                !g.help.trim().is_empty(),
+                "global arg `--{}` missing help text",
+                g.name
+            );
+        }
+        let mut flat = Vec::new();
+        walk_cmd_specs(ROOT_SUBCOMMANDS, &mut flat);
+        let forbidden = [
+            "network-stacks.local.json",
+            "Full SHA-256",
+            "§D",
+            "§2",
+            "§G",
+            "R13",
+            "最近快照",
+            "dual-IL",
+        ];
+        for (root, sub, spec) in &flat {
+            assert!(
+                !spec.about.trim().is_empty(),
+                "command `{root} {sub:?}` missing about"
+            );
+            for tok in forbidden {
+                assert!(
+                    !spec.about.contains(tok),
+                    "command `{root} {sub:?}` about contains stale token `{tok}`"
+                );
+            }
+            for arg in spec.args {
+                assert!(
+                    !arg.help.trim().is_empty(),
+                    "arg `{}` on `{root} {sub:?}` missing help text",
+                    arg.name
+                );
+                for tok in forbidden {
+                    assert!(
+                        !arg.help.contains(tok),
+                        "arg `{}` help contains stale token `{tok}`",
+                        arg.name
+                    );
+                }
+            }
+        }
+        for op in maint_protocol::OPERATION_REGISTRY {
+            let Some(cmd_name) = op.cli_command else {
+                continue;
+            };
+            let found = flat.iter().any(|(r, s, _)| {
+                *r == cmd_name && (op.cli_subcommand.is_none() || *s == op.cli_subcommand)
+            });
+            assert!(
+                found,
+                "OPERATION_REGISTRY entry `{}` ({cmd_name} {:?}) missing from ROOT_SUBCOMMANDS",
+                op.id, op.cli_subcommand
+            );
+        }
+        let md = format_audit_markdown("HEALTHY", 0, "op-1", &serde_json::json!({"scope":"quick"}));
+        assert!(md.contains("# Host Health Audit"));
+        assert!(md.contains("| Verdict | HEALTHY |"));
     }
 }

@@ -107,13 +107,13 @@ fn prop_declarative_rule_eval_matches_compare_op_semantics() {
         let mut bag = AuditMetricBag::default();
         bag.insert("probe.val", actual);
         let rule = DeclarativeConstraintRule {
-            id: "CON-PROP-1".to_owned(),
+            id: "audit.prop.1".to_owned(),
             metric_key: "probe.val".to_owned(),
             op,
             warn_threshold: None,
             fail_threshold: thresh,
-            severity: "S2_MEDIUM".to_owned(),
-            action_tier: "T0_READONLY".to_owned(),
+            severity: "medium".to_owned(),
+            action_tier: "read_only".to_owned(),
             remediation_op_id: None,
             description: String::new(),
         };

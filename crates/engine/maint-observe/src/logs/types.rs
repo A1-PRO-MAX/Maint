@@ -1,4 +1,4 @@
-use maint_core::{FastHashMap, SymId, UtcTimestamp};
+use maint_core::{FastHashMap, UtcTimestamp};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -142,24 +142,6 @@ pub struct SpikeRow {
     pub utc: UtcTimestamp,
     pub ts_iso: String,
     pub data: SpikePayload,
-}
-
-pub(super) struct ClusterAccum {
-    pub(super) sig_id: Box<str>,
-    pub(super) domain: SymId,
-    pub(super) level: SymId,
-    pub(super) component: SymId,
-    pub(super) event: SymId,
-    pub(super) source_scope: SymId,
-    pub(super) level_rank: u8,
-    pub(super) count: usize,
-    pub(super) suppressed_total: u64,
-    pub(super) first_ts_ms: i64,
-    pub(super) last_ts_ms: i64,
-    pub(super) latest_op_id: String,
-    pub(super) op_ids: maint_core::FastHashSet<String>,
-    pub(super) sample_msg: String,
-    pub(super) hint_cmd: String,
 }
 
 #[derive(Debug, Clone, Default)]

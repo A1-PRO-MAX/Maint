@@ -196,7 +196,7 @@ pub fn discover_resident_daemons(
             .to_ascii_lowercase();
         let is_daemon_img = canon.is_some()
             && !cmd_lower.contains("--bg-exec")
-            && !cmd_lower.contains("--bg-doh-nudge");
+            && !cmd_lower.contains(maint_core::config::catalog::TASK_ARG_DOH_GUARD);
         if in_purgatory && p.pid != self_pid {
             snap.purgatory_processes.push((p.pid, exe_display.clone()));
             if is_daemon_img {
@@ -267,14 +267,14 @@ pub fn build_daemon_status_payload(main_dir: &Path, out_dir: &Path) -> Value {
         "purgatoryProcesses": daemons.purgatory_processes.iter().map(|(pid, exe)| json!({ "pid": pid, "exe": exe })).collect::<Vec<_>>(),
         "purgatoryDaemons": daemons.purgatory_daemons.iter().map(|(pid, exe)| json!({ "pid": pid, "exe": exe })).collect::<Vec<_>>(),
         "sysDaemon": {
-            "il": "High",
+            "il": crate::constants::Win32IntegrityLevel::for_daemon(true).as_str(),
             "mutex": sup_mutex,
             "mutexAlive": daemons.sys_mutex_alive,
             "pids": daemons.sys_pids,
             "snapshot": sys_state,
         },
         "userDaemon": {
-            "il": "Medium",
+            "il": crate::constants::Win32IntegrityLevel::for_daemon(false).as_str(),
             "mutex": user_mutex,
             "mutexAlive": daemons.user_mutex_alive,
             "pids": daemons.user_pids,
@@ -283,7 +283,7 @@ pub fn build_daemon_status_payload(main_dir: &Path, out_dir: &Path) -> Value {
     })
 }
 
-/// Validate unified ConfigPlane, signal user/system daemon hot-reload events, and poll generation advancement + LKG health.
+/// Validate unified ConfigPlane, signal user/system daemon hot-reload events, and poll generation advancement + last-known-good health.
 pub fn trigger_daemon_reload_and_verify(main_dir: &Path, out_dir: &Path) -> Result<Value> {
     let plane = maint_core::global_config_plane_pool().force_reload(main_dir)?;
     let pol = &plane.policy;

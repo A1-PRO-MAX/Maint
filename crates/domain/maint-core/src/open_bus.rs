@@ -42,9 +42,9 @@ pub const OPEN_BUS_CLOUD_EVENT_TYPES: [&str; 7] = [
 /// Alias for consumers expecting `CLOUD_EVENT_TYPES`.
 pub const CLOUD_EVENT_TYPES: [&str; 7] = OPEN_BUS_CLOUD_EVENT_TYPES;
 
-/// Canonical list of all 15 Open Bus T0 MCP resource URIs (SSOT shared across observe & protocol).
+/// Canonical list of all 16 Open Bus T0 MCP resource URIs (SSOT shared across observe & protocol).
 #[must_use]
-pub const fn canonical_open_bus_resource_uris() -> [&'static str; 15] {
+pub const fn canonical_open_bus_resource_uris() -> [&'static str; 16] {
     [
         "maint://protocol/catalog",
         "maint://runtime/daemons",
@@ -59,13 +59,14 @@ pub const fn canonical_open_bus_resource_uris() -> [&'static str; 15] {
         "maint://telemetry/openmetrics",
         "maint://telemetry/otlp-metrics",
         "maint://telemetry/otlp-logs",
+        "maint://telemetry/push-stream",
         "maint://telemetry/schema",
         "maint://telemetry/asyncapi",
     ]
 }
 
 /// Canonical MCP resource URIs associated with the Open Telemetry Bus discovery manifest.
-pub const OPEN_BUS_DISCOVERY_MCP_RESOURCES: [&str; 15] = canonical_open_bus_resource_uris();
+pub const OPEN_BUS_DISCOVERY_MCP_RESOURCES: [&str; 16] = canonical_open_bus_resource_uris();
 
 /// Canonical HTTP route descriptor shared across `http_router`, AsyncAPI 3.0, OpenAPI 3.1, and `maint schema`.
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -199,7 +200,7 @@ pub const OPEN_BUS_ROUTES: [OpenBusRouteSpec; 29] = [
         path: "/v1/runtime/daemons",
         method: "GET",
         content_type: "application/json",
-        summary: "Dual-IL daemon liveness and queue telemetry",
+        summary: "Standard and elevated daemon liveness and queue telemetry",
     },
     OpenBusRouteSpec {
         key: "runtimeCapabilities",
@@ -226,20 +227,20 @@ pub const OPEN_BUS_ROUTES: [OpenBusRouteSpec; 29] = [
         summary: "Latest persisted host audit verdict",
     },
     OpenBusRouteSpec {
-        key: "reportsMemcache",
-        template: "/v1/reports/memcache{?hours}",
-        path: "/v1/reports/memcache",
+        key: "reportsMemoryFileCache",
+        template: "/v1/reports/memory-file-cache{?hours}",
+        path: "/v1/reports/memory-file-cache",
         method: "GET",
         content_type: "application/json",
-        summary: "Memory cache & standby footprint analytics",
+        summary: "Memory file-cache and standby footprint analytics",
     },
     OpenBusRouteSpec {
-        key: "reportsGcTrend",
-        template: "/v1/reports/gc-trend",
-        path: "/v1/reports/gc-trend",
+        key: "reportsStorageReclaim",
+        template: "/v1/reports/storage-reclaim",
+        path: "/v1/reports/storage-reclaim",
         method: "GET",
         content_type: "application/json",
-        summary: "AutoGC & clean reclaim history trend",
+        summary: "Storage reclaim history and category analytics",
     },
     OpenBusRouteSpec {
         key: "reportsAuditHistory",
@@ -328,8 +329,8 @@ pub fn validate_reports_kind_section(kind: &str, section: &str) -> std::result::
             "health",
             "all",
         ],
-        "memcache" => &["summary", "kpis", "curves", "recent", "insights", "all"],
-        "gc" => &[
+        "memory_file_cache" => &["summary", "kpis", "curves", "recent", "insights", "all"],
+        "storage_reclaim" => &[
             "summary",
             "categories",
             "daily",
@@ -361,7 +362,7 @@ pub fn validate_reports_kind_section(kind: &str, section: &str) -> std::result::
         ],
         other => {
             return Err(format!(
-                "unknown report kind `{other}`; expected one of: logs, memcache, gc, sessions, digest"
+                "unknown report kind `{other}`; expected one of: logs, memory_file_cache, storage_reclaim, sessions, digest"
             ));
         }
     };

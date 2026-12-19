@@ -213,15 +213,17 @@ pub fn run_deploy_rollback(
         let out_dir = out_dir_override
             .map(Path::to_path_buf)
             .unwrap_or_else(|| maint_core::resolve_out_dir_from_home(target_home, None));
-        let _receipt = crate::governance_gate::authorize_ops_mutation_with_policy(
-            None,
+        let _receipt = crate::governance_gate::authorize_ops_mutation_with_policy_req(
             &pol_cfg,
             Some(&out_dir),
-            "deploy.rollback",
-            maint_core::ExposureTier::T2Elevated,
-            true,
-            &[],
-            false,
+            crate::governance_gate::OpsMutationGateReq {
+                ctx: None,
+                action_name: "deploy.rollback",
+                required_tier: maint_core::AccessTier::ElevatedSystem,
+                approve: true,
+                target_paths: &[],
+                requires_safelist: false,
+            },
         )?;
     }
     let net_cfg = cfg_snap

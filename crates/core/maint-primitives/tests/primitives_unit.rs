@@ -102,6 +102,30 @@ fn path_trie_arena_preserves_posix_and_custom_rustos_scheme_paths() {
 }
 
 #[test]
+fn path_style_for_path_hint_upgrades_windows_syntax_on_posix() {
+    assert_eq!(
+        PathStyle::for_path_hint("/etc/maint", '/'),
+        PathStyle::POSIX
+    );
+    assert_eq!(
+        PathStyle::for_path_hint(r"C:\Windows\System32", '/'),
+        PathStyle::WINDOWS
+    );
+    assert_eq!(
+        PathStyle::for_path_hint("c:/windows/system32", '/'),
+        PathStyle::WINDOWS
+    );
+    assert_eq!(
+        PathStyle::for_path_hint(r"\\?\c:\program files\app", '/'),
+        PathStyle::WINDOWS
+    );
+    assert_eq!(
+        PathStyle::for_path_hint("/etc/maint", '\\'),
+        PathStyle::WINDOWS
+    );
+}
+
+#[test]
 fn bounded_primitives_clamp_and_validate_deterministically() {
     type Workers = BoundedUsize<1, 8>;
     assert_eq!(Workers::new_clamped(0).get(), 1);
@@ -480,4 +504,48 @@ fn strings_registry_hex_and_bounded_line_behave_safely() {
     push_bounded_single_line("line1\r\nline2\0你好世界", &mut line, 16);
     assert!(!line.contains(['\r', '\n', '\0']));
     assert!(line.len() <= 16);
+
+    assert_eq!(HEX_PAIRS[0x00], "00");
+    assert_eq!(HEX_PAIRS[0xab], "ab");
+    assert_eq!(HEX_PAIRS[0xff], "ff");
+    assert_eq!(encode_hex_lower(&[0x00, 0x0f, 0xa5, 0xff]), "000fa5ff");
+
+    assert_eq!(
+        serde_json::to_string(&AccessTier::ReversibleLocal)
+            .ok()
+            .as_deref(),
+        Some("\"reversible_local\"")
+    );
+    assert!("read_only".parse::<AccessTier>().is_ok());
+    assert!("T0".parse::<AccessTier>().is_err());
+    assert!("S2_MEDIUM".parse::<Severity>().is_err());
+    assert_eq!("critical".parse::<Severity>(), Ok(Severity::Critical));
+    assert_eq!(
+        "explicit_approve".parse::<ApprovalMode>(),
+        Ok(ApprovalMode::ExplicitApprove)
+    );
+    assert!("ByR1".parse::<ApprovalMode>().is_err());
+}
+
+#[test]
+fn inline_text_hash_matches_borrow_str_for_hashmap_lookup() {
+    use maint_primitives::InlineText;
+    use std::collections::HashMap;
+    use std::hash::{Hash, Hasher};
+
+    let mut map: HashMap<InlineText<16>, u32> = HashMap::new();
+    let short = InlineText::<16>::from_str_slice("alpha");
+    let long = InlineText::<16>::from_str_slice("a_very_long_segment_name_spilled");
+    map.insert(short.clone(), 1);
+    map.insert(long, 2);
+
+    assert_eq!(map.get("alpha"), Some(&1));
+    assert_eq!(map.get("a_very_long_segment_name_spilled"), Some(&2));
+    assert_eq!(map.get("missing"), None);
+
+    let mut h1 = std::collections::hash_map::DefaultHasher::new();
+    let mut h2 = std::collections::hash_map::DefaultHasher::new();
+    short.hash(&mut h1);
+    "alpha".hash(&mut h2);
+    assert_eq!(h1.finish(), h2.finish());
 }

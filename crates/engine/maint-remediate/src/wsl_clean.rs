@@ -41,9 +41,8 @@ fn running_wsl_distros_set() -> Vec<String> {
     maint_observe::discovery::parse_wsl_distro_list(&stdout)
 }
 
-/// Build bounded T1-safe WSL cleanup script (`B3/B4/B5/A10`), preserving toolchains & active stores.
+/// Build bounded T1-safe WSL cleanup script (`B3/B5/B1` + config-driven `cfg.rules`), preserving toolchains & active stores.
 pub fn build_wsl_clean_script(cfg: &WslCleanCfg, gov: &WslGovCfg, dry_run: bool) -> String {
-    let keep_vsc = cfg.keep_vsc_versions.max(1);
     let dry_flag = if dry_run { "1" } else { "0" };
     let clean_wt = if cfg.clean_merged_worktrees { "1" } else { "0" };
     let clean_oc = if cfg.clean_opencode_events { "1" } else { "0" };
@@ -83,7 +82,6 @@ set -u
 DRY={dry_flag}
 CLEAN_WT={clean_wt}
 CLEAN_OC={clean_oc}
-KEEP_VSC={keep_vsc}
 DEF_BRANCH='{default_branch}'
 
 dir_bytes() {{
@@ -102,21 +100,6 @@ for d in "$HOME/.cache/pre-commit" "$HOME/.cache/go-build" "$HOME/.cache/pip" "$
       rm -rf "$d" 2>/dev/null || true
       after=$(dir_bytes "$d")
       echo "ACT|B3|$d|$((b - after))|CLEANED|cache pruned"
-    fi
-  fi
-done
-
-# B4 .codex/.tmp and .codex/cache (strictly preserving sessions/ & packages/)
-for d in "$HOME/.codex/.tmp" "$HOME/.codex/cache"; do
-  [ -d "$d" ] || continue
-  b=$(dir_bytes "$d")
-  if [ "$b" -gt 0 ]; then
-    if [ "$DRY" = "1" ]; then
-      echo "ACT|B4|$d|$b|DRYRUN|.codex scratch/cache"
-    else
-      rm -rf "$d"/* 2>/dev/null || true
-      after=$(dir_bytes "$d")
-      echo "ACT|B4|$d|$((b - after))|CLEANED|.codex scratch/cache pruned"
     fi
   fi
 done
@@ -147,23 +130,6 @@ if [ -d "$HOME/.cache/sccache" ]; then
     fi
   fi
 fi
-
-# A10_WSL old .vscode-server versions beyond keep_vsc_versions
-for sub in "$HOME/.vscode-server/bin" "$HOME/.vscode-server/cli/servers"; do
-  [ -d "$sub" ] || continue
-  cnt=$(find "$sub" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l)
-  if [ "$cnt" -gt "$KEEP_VSC" ]; then
-    ls -1dt "$sub"/*/ 2>/dev/null | tail -n +$((KEEP_VSC + 1)) | while read -r old_d; do
-      b=$(dir_bytes "$old_d")
-      if [ "$DRY" = "1" ]; then
-        echo "ACT|A10|$old_d|$b|DRYRUN|stale vscode-server"
-      else
-        rm -rf "$old_d" 2>/dev/null || true
-        echo "ACT|A10|$old_d|$b|CLEANED|stale vscode-server pruned"
-      fi
-    done
-  fi
-done
 
 # A5/B4 WSL agent sqlite event-only prune (never touch session/message/part per R6)
 OC="{oc_db_expr}"
@@ -387,7 +353,7 @@ pub fn run_wsl_safe_clean(
             &maint_governance::GovernanceRequest {
                 op_id: &op_id,
                 action_name: "wsl.clean",
-                required_tier: maint_core::ExposureTier::T1Reversible,
+                required_tier: maint_core::AccessTier::ReversibleLocal,
                 dry_run: false,
                 approve: true,
                 target_paths: &[],

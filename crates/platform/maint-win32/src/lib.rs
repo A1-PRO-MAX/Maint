@@ -48,6 +48,7 @@ pub use companion::{
     probe_companion_health_in, probe_companion_health_with_liveness_in,
     probe_companion_liveness_check, snapshot_watch_tree, split_cli_args, validate_json_watch_files,
 };
+pub use constants::Win32IntegrityLevel;
 pub use daemon_rt::{
     PrevDaemonStateMeta, ResidentDaemonsSnapshot, build_daemon_status_payload,
     canonical_daemon_bin_name, create_named_event_or_exit, discover_resident_daemons,

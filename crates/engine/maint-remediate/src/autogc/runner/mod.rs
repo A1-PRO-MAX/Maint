@@ -1,9 +1,12 @@
 mod collectors;
+mod collectors_extra;
+mod collectors_wof;
 mod preflight;
 mod report;
+mod report_emit;
 
+use super::append_gc_log;
 use super::executors::{AutoGcExecCtx, execute_candidates_and_lzx};
-use super::scanners::append_gc_log;
 use maint_core::UtcTimestamp;
 use maint_core::config::catalog::{FILE_AUTOGC_ROTATING_LOG, IPC_MUTEX_AUTOGC};
 use maint_core::config::{AutoGcCfg, Policy};
@@ -238,9 +241,9 @@ pub fn run_auto_gc_with_sink(
                 op_id: &op_id,
                 action_name: "autogc",
                 required_tier: if opts.approve {
-                    maint_core::ExposureTier::T2Elevated
+                    maint_core::AccessTier::ElevatedSystem
                 } else {
-                    maint_core::ExposureTier::T1Reversible
+                    maint_core::AccessTier::ReversibleLocal
                 },
                 dry_run: false,
                 approve: true,
@@ -260,12 +263,7 @@ pub fn run_auto_gc_with_sink(
     if let Some(s) = sink.as_deref_mut() {
         let _ = s.emit_frame_value(
             StreamFrameKind::Meta,
-            &json!({
-                "command": "autogc",
-                "mode": &mode_str,
-                "dryRun": opts.dry_run,
-                "opId": &op_id,
-            }),
+            &json!({ "command": "autogc", "mode": &mode_str, "dryRun": opts.dry_run, "opId": &op_id }),
         );
         if s.should_cancel() {
             return Err(MaintError::Cancelled {
@@ -274,23 +272,19 @@ pub fn run_auto_gc_with_sink(
             });
         }
     }
-
     let _hw_threads =
         match check_boot_quiet_or_hw_guard(opts, &policy, &eff_autogc, &out_dir, &op_id, sw) {
             HwGuardOutcome::Proceed(threads) => threads,
             HwGuardOutcome::Deferred(deferred_report) => {
                 if let Some(s) = sink.as_deref_mut() {
                     let _ = s.emit_frame_value(
-                        StreamFrameKind::Summary,
-                        &json!({
-                            "ok": true,
-                            "deferred": true,
-                            "mode": deferred_report.mode,
-                            "watermark": deferred_report.watermark,
-                            "summary": deferred_report.summary,
-                            "executedCount": deferred_report.executed.len(),
-                        }),
-                    );
+                    StreamFrameKind::Summary,
+                    &json!({
+                        "ok": true, "deferred": true, "mode": deferred_report.mode,
+                        "watermark": deferred_report.watermark, "summary": deferred_report.summary,
+                        "executedCount": deferred_report.executed.len(),
+                    }),
+                );
                 }
                 return Ok(*deferred_report);
             }

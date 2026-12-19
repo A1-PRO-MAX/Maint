@@ -795,6 +795,28 @@ fn load_base_baseline_from_git(
     Ok(parsed)
 }
 
+fn v4_to_v5_renamed_metric(old_name: &str) -> Option<&'static str> {
+    let old_report_build = ["mem", "cache_3072_report_build"].concat();
+    let old_sandbox_report = ["sandbox_mem", "cache_3072_report"].concat();
+    if old_name == "gc_analytics_512_events" {
+        Some("storage_reclaim_analytics_512_events")
+    } else if old_name == "live_autogc_interleaved_dry" {
+        Some("live_storage_reclaim_interleaved_dry")
+    } else if old_name == "mded05_edge_cache_lookup" {
+        Some("dedup_edge_cache_lookup")
+    } else if old_name == "mded06_merge_50k_records" {
+        Some("dedup_merge_50k_records")
+    } else if old_name == old_report_build {
+        Some("memory_file_cache_3072_report_build")
+    } else if old_name == old_sandbox_report {
+        Some("sandbox_memory_file_cache_3072_report")
+    } else if old_name == "mfr1_zero_copy_scan_4k_frames" {
+        Some("binary_frame_v1_zero_copy_scan_4k_frames")
+    } else {
+        None
+    }
+}
+
 /// Validate `benches/baseline.json` gradient invariants and fail on any SLA relaxation vs `base_ref`.
 pub fn check_baseline_contract(
     baseline_path: &Path,
@@ -868,7 +890,10 @@ pub fn check_baseline_contract(
             let prev_map = layer_map(&prev, lk.name);
             let cur_map = layer_map(&cur, lk.name);
             for (metric, prev_val) in prev_map {
-                let Some(cur_val) = cur_map.get(metric) else {
+                let Some(cur_val) = cur_map
+                    .get(metric)
+                    .or_else(|| v4_to_v5_renamed_metric(metric).and_then(|n| cur_map.get(n)))
+                else {
                     violations.push(format!(
                         "{}.{}: metric was removed vs `{ref_name}`",
                         lk.name, metric

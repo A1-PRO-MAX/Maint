@@ -1,4 +1,5 @@
-//! Bounded Last-Known-Good (LKG) snapshot ring store under `<out_dir>/state/config-lkg/`.
+//! Unified Last-Known-Good (LKG) snapshot ring store under `<out_dir>/state/config-lkg/`
+//! and arbitrary caller-provided ring directories (`governance-profile-lkg`, etc.).
 
 use crate::fs_port::{DataFsPort, StdDataFs};
 use maint_core::OutPaths;
@@ -8,9 +9,10 @@ use serde::de::DeserializeOwned;
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 
-/// Ring-buffered Last-Known-Good snapshot store keeping a primary `.lkg.json` plus bounded `.prev.<N>.json` generations.
+/// Unified crash-safe ring-buffered Last-Known-Good snapshot store keeping a primary `.lkg.json`
+/// plus bounded `.lkg.prev<N>.json` generations (replacing separate config single-file LKG helpers).
 #[derive(Debug, Clone)]
-pub struct LkgRingStore<T> {
+pub struct SnapshotRingStore<T> {
     dir: PathBuf,
     target_id: String,
     max_generations: usize,
@@ -29,7 +31,7 @@ fn sanitize_target_id(raw: &str) -> String {
         .collect()
 }
 
-impl<T> LkgRingStore<T>
+impl<T> SnapshotRingStore<T>
 where
     T: Serialize + DeserializeOwned,
 {
@@ -39,7 +41,13 @@ where
         Self::in_dir(dir, target_id, max_generations)
     }
 
-    /// Construct a domain-agnostic LKG ring rooted at any directory.
+    /// Construct a single-generation (`max_generations = 1`) config snapshot store under `<out_dir>/state/config-lkg/`.
+    #[must_use]
+    pub fn single_for_out_dir(out_dir: &Path, target_id: &str) -> Self {
+        Self::for_out_dir(out_dir, target_id, 1)
+    }
+
+    /// Construct a domain-agnostic snapshot ring rooted at any directory.
     #[must_use]
     pub fn in_dir(dir: PathBuf, target_id: &str, max_generations: usize) -> Self {
         Self {
@@ -91,21 +99,20 @@ where
         Ok(latest)
     }
 
-    /// Load the newest valid LKG snapshot (falling back to older ring generations if primary is corrupt).
+    /// Load the newest valid snapshot (falling back to older ring generations if primary is corrupt).
     #[must_use]
     pub fn load_latest_valid(&self) -> Option<T> {
         self.load_latest_valid_with_fs(&StdDataFs)
     }
 
-    /// Load the newest valid LKG snapshot via `fs`, falling back across older ring generations on corruption.
+    /// Load the newest valid snapshot via `fs` using direct `serde_json::from_slice`, falling back on corruption.
     #[must_use]
     pub fn load_latest_valid_with_fs(&self, fs: &dyn DataFsPort) -> Option<T> {
         for idx in 0..self.max_generations {
             let p = self.generation_path(idx);
             if fs.exists(&p)
                 && let Ok(raw) = fs.read_bytes(&p)
-                && let Ok(text) = std::str::from_utf8(&raw)
-                && let Ok(val) = serde_json::from_str::<T>(maint_core::strip_utf8_bom(text))
+                && let Ok(val) = maint_core::from_json_bytes::<T>(&raw)
             {
                 return Some(val);
             }

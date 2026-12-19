@@ -65,6 +65,41 @@ const FIXTURES: &[RuleFixture] = &[
         pass_path: "crates/domain/maint-core/src/probe.rs",
         pass_src: "pub const CLEAN: u32 = 1;\n",
     },
+    RuleFixture {
+        rule: "no-svg-html-in-headless.yml",
+        fail_path: "crates/engine/maint-observe/src/probe.rs",
+        fail_src: "pub const BAD: &str = \"<svg viewBox='0 0 10 10'></svg>\";\n",
+        pass_path: "crates/engine/maint-observe/src/probe.rs",
+        pass_src: "pub const CLEAN: &str = \"application/json\";\n",
+    },
+    RuleFixture {
+        rule: "no-manual-alias-match.yml",
+        fail_path: "crates/domain/maint-core/src/probe.rs",
+        fail_src: "pub fn from_str(s: &str) -> Option<u8> { match s { \"a\" | \"b\" => Some(1), _ => None } }\n",
+        pass_path: "crates/domain/maint-core/src/probe.rs",
+        pass_src: "pub fn from_str(s: &str) -> Option<u8> { match s { \"a\" => Some(1), _ => None } }\n",
+    },
+    RuleFixture {
+        rule: "no-personal-host-bindings.yml",
+        fail_path: "crates/domain/maint-core/src/probe.rs",
+        fail_src: "pub const BAD: &str = \"http://127.0.0.1:7897\";\n",
+        pass_path: "crates/domain/maint-core/src/probe.rs",
+        pass_src: "pub const CLEAN: &str = \"http://127.0.0.1:34020\";\n",
+    },
+    RuleFixture {
+        rule: "no-shorthand-jargon-identifiers.yml",
+        fail_path: "crates/domain/maint-core/src/probe.rs",
+        fail_src: "pub const BAD: &str = \"m1_healthy_gb\";\n",
+        pass_path: "crates/domain/maint-core/src/probe.rs",
+        pass_src: "pub const CLEAN: &str = \"system_volume_free_healthy_gib\";\n",
+    },
+    RuleFixture {
+        rule: "no-redundant-utf8-before-serde.yml",
+        fail_path: "crates/domain/maint-core/src/probe.rs",
+        fail_src: "pub fn p(b: &[u8]) -> Result<serde_json::Value, Box<dyn std::error::Error>> { let s = std::str::from_utf8(b)?; Ok(serde_json::from_str(s)?) }\n",
+        pass_path: "crates/domain/maint-core/src/probe.rs",
+        pass_src: "pub fn p(b: &[u8]) -> serde_json::Result<serde_json::Value> { serde_json::from_slice(b) }\n",
+    },
 ];
 
 fn ast_grep_available() -> bool {

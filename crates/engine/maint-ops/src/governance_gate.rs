@@ -6,22 +6,25 @@
 
 use maint_core::config::Policy;
 use maint_core::error::Result;
-use maint_core::{ExecutionContext, ExposureTier, resolve_out_dir_from_home};
+use maint_core::{AccessTier, ExecutionContext, ExposurePolicy, resolve_out_dir_from_home};
 use maint_governance::{ConsumedPermitReceipt, GovernanceKernel, GovernanceRequest};
 use std::path::{Path, PathBuf};
 
-/// Authorize and consume a linear governance permit for a `maint-ops` mutation using the host's live [`Policy`].
-// ALLOW_REASON: internal control-plane governance gate forwarding explicit PDP request fields.
-#[allow(clippy::too_many_arguments)]
-pub fn authorize_ops_mutation(
-    ctx_opt: Option<&ExecutionContext<'_>>,
+/// Explicit parameter bundle for [`authorize_ops_mutation_req`] and [`authorize_ops_mutation_with_policy_req`].
+pub struct OpsMutationGateReq<'a, 'b> {
+    pub ctx: Option<&'a ExecutionContext<'b>>,
+    pub action_name: &'a str,
+    pub required_tier: AccessTier,
+    pub approve: bool,
+    pub target_paths: &'a [PathBuf],
+    pub requires_safelist: bool,
+}
+
+/// Authorize and consume a linear governance permit using the host's live [`Policy`].
+pub fn authorize_ops_mutation_req(
     main_dir: &Path,
     out_dir_opt: Option<&Path>,
-    action_name: &str,
-    required_tier: ExposureTier,
-    approve: bool,
-    target_paths: &[PathBuf],
-    requires_safelist: bool,
+    req: OpsMutationGateReq<'_, '_>,
 ) -> Result<ConsumedPermitReceipt> {
     let policy = maint_core::pool::global_policy_pool()
         .snapshot_for(main_dir)
@@ -30,33 +33,18 @@ pub fn authorize_ops_mutation(
     let resolved_out = out_dir_opt
         .map(Path::to_path_buf)
         .unwrap_or_else(|| resolve_out_dir_from_home(main_dir, None));
-    authorize_ops_mutation_with_policy(
-        ctx_opt,
-        &policy,
-        Some(&resolved_out),
-        action_name,
-        required_tier,
-        approve,
-        target_paths,
-        requires_safelist,
-    )
+    authorize_ops_mutation_with_policy_req(&policy, Some(&resolved_out), req)
 }
 
 /// Authorize and consume a linear governance permit against an explicit [`Policy`] instance.
-// ALLOW_REASON: internal control-plane governance gate forwarding explicit PDP request fields.
-#[allow(clippy::too_many_arguments)]
-pub fn authorize_ops_mutation_with_policy(
-    ctx_opt: Option<&ExecutionContext<'_>>,
+pub fn authorize_ops_mutation_with_policy_req(
     policy: &Policy,
     out_dir: Option<&Path>,
-    action_name: &str,
-    required_tier: ExposureTier,
-    approve: bool,
-    target_paths: &[PathBuf],
-    requires_safelist: bool,
+    req: OpsMutationGateReq<'_, '_>,
 ) -> Result<ConsumedPermitReceipt> {
     let op_id = maint_core::new_op_id(maint_core::strings::OP_PREFIX_OPS);
-    let target_uris: Vec<String> = target_paths
+    let target_uris: Vec<String> = req
+        .target_paths
         .iter()
         .map(|target_path| {
             format!(
@@ -77,16 +65,20 @@ pub fn authorize_ops_mutation_with_policy(
     };
     let gov_request = GovernanceRequest {
         op_id: &op_id,
-        action_name,
-        required_tier,
+        action_name: req.action_name,
+        required_tier: req.required_tier,
         dry_run: false,
-        approve,
-        target_paths: if requires_safelist { target_paths } else { &[] },
-        requires_safelist,
+        approve: req.approve,
+        target_paths: if req.requires_safelist {
+            req.target_paths
+        } else {
+            &[]
+        },
+        requires_safelist: req.requires_safelist,
         requires_delete_tree_guard: false,
     };
     let ledger_path = out_dir.map(maint_governance::governance_decisions_path);
-    let permit = if let Some(exec_ctx) = ctx_opt {
+    let permit = if let Some(exec_ctx) = req.ctx {
         GovernanceKernel::authorize_with_runtime(
             exec_ctx,
             policy,
@@ -101,10 +93,10 @@ pub fn authorize_ops_mutation_with_policy(
             trace_ctx.trace_id.as_deref(),
             Some(op_id.as_str()),
             None,
-            maint_core::ExposurePolicy {
-                tier: required_tier,
+            ExposurePolicy {
+                tier: req.required_tier,
                 dry_run: false,
-                approve,
+                approve: req.approve,
                 ..Default::default()
             },
             None,
@@ -118,5 +110,5 @@ pub fn authorize_ops_mutation_with_policy(
             &policy.governance_runtime,
         )?
     };
-    permit.consume_once(action_name)
+    permit.consume_once(req.action_name)
 }

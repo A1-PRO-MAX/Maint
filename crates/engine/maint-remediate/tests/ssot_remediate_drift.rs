@@ -21,8 +21,11 @@ fn cleanup_rules_ssot_matches_clean_catalog() {
         "maint_remediate::clean::CLEANUP_RULES drifted from maint_observe::clean_catalog::BUILTIN_SAFE_CLEAN_RULE_IDS"
     );
     for rule in maint_remediate::clean::CLEANUP_RULES {
-        assert_eq!(rule.action_tier, "T1_USER_AUTO_SAFE");
-        if !matches!(rule.id, "A5" | "A15") {
+        assert_eq!(
+            rule.action_tier,
+            maint_core::config::catalog::ACCESS_TIER_REVERSIBLE_LOCAL
+        );
+        if !matches!(rule.id, "os.user_temp" | "storage.workspace_caches") {
             assert!(
                 known_rule_ids.contains(rule.id),
                 "CLEANUP_RULES category `{}` missing from clean_catalog::effective_registered_rules",

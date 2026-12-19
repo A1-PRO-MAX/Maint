@@ -137,4 +137,31 @@ uarch\t\t: sifive,u74-mc
             vec![("DRIVER", "virtio-pci"), ("PCI_SLOT_NAME", "0000:00:02.0")]
         );
     }
+
+    #[test]
+    fn posix_rule_catalog_uses_canonical_v5_access_tiers_and_approval_modes() {
+        use maint_core::PlatformRuleCatalogPort;
+        use maint_core::strings::{AccessTier, ApprovalMode};
+
+        let catalog = PosixRuleCatalogPort;
+        assert!(catalog.is_supported());
+        let rules = catalog.builtin_clean_rules();
+        assert_eq!(rules.len(), 2);
+        for rule in &rules {
+            assert!(
+                rule.action_tier.parse::<AccessTier>().is_ok(),
+                "invalid AccessTier `{}` on `{}`",
+                rule.action_tier,
+                rule.id
+            );
+            assert!(
+                rule.approval.parse::<ApprovalMode>().is_ok(),
+                "invalid ApprovalMode `{}` on `{}`",
+                rule.approval,
+                rule.id
+            );
+            assert!(rule.id.is_ascii());
+            assert!(rule.approval.is_ascii());
+        }
+    }
 }

@@ -1,7 +1,7 @@
 id: no-rustos-legacy-identifiers
 language: Rust
 severity: error
-message: "Legacy `RUSTOS_*` identifiers are forbidden (D5): use the unified neutral `RING0_*` naming everywhere."
+message: "Legacy `RUSTOS_*` identifiers are forbidden; use canonical neutral `MAINT_*` naming."
 files:
   - "crates/**/*.rs"
 rule:

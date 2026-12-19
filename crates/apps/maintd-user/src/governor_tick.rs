@@ -58,7 +58,7 @@ impl ReusableGovWorker {
                                 out_dir_override: None,
                                 reason: j.reason,
                                 dry_run: j.dry_run,
-                                force_memcache_report: false,
+                                force_memory_file_cache_report: false,
                                 force_log_distill: false,
                                 skip_wsl: false,
                                 wsl_only: false,
@@ -135,7 +135,7 @@ pub fn tick_background_workers(
     }
     let now_tick = Instant::now();
     let now_gov_wall = UtcTimestamp::now();
-    if !st.skip_governor
+    if !st.skip_resource_guard
         && !st.gov_in_flight.load(Ordering::Acquire)
         && (wake_triggered || now_tick >= st.next_gov_at || now_gov_wall >= st.wall_next_gov_at)
         && maint_core::HomePaths::new(&st.main_dir).policy().is_file()
@@ -175,7 +175,7 @@ pub fn tick_background_workers(
     }
 
     if !st.dry_run
-        && !st.skip_governor
+        && !st.skip_resource_guard
         && (st.policy.session_governance.auto_lifecycle.enabled
             || st.policy.session_governance.subagent_gc.enabled)
         && !st.session_lc_in_flight.load(Ordering::Acquire)
@@ -381,7 +381,7 @@ pub fn tick_probes_and_telemetry(
         .unwrap_or(u32::MAX);
         wait_ms = wait_ms.min(confirm_ms.max(1000));
     }
-    if !st.skip_governor && !st.gov_in_flight.load(Ordering::Acquire) {
+    if !st.skip_resource_guard && !st.gov_in_flight.load(Ordering::Acquire) {
         let rem_ms = st
             .next_gov_at
             .saturating_duration_since(Instant::now())

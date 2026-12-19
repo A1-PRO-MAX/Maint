@@ -1,150 +1,149 @@
 use super::runner::AuditConstraintRow;
-use maint_core::FastHashMap;
-use maint_core::config::{ActionTier, GovernanceConstraintSpec, GovernanceMatrix, Policy};
+use maint_core::config::{GovernanceConstraintSpec, GovernanceMatrix, Policy};
+use maint_core::{FastHashMap, Severity};
 use std::borrow::Cow;
 use std::path::Path;
 
 fn canonical_sev(s: &str) -> Cow<'static, str> {
     match s {
-        "S0_INFO" => Cow::Borrowed("S0_INFO"),
-        "S1_LOW" => Cow::Borrowed("S1_LOW"),
-        "S2_MEDIUM" => Cow::Borrowed("S2_MEDIUM"),
-        "S2_WARN" => Cow::Borrowed("S2_WARN"),
-        "S3_HIGH" => Cow::Borrowed("S3_HIGH"),
-        "S4_CRITICAL" => Cow::Borrowed("S4_CRITICAL"),
+        "info" => Cow::Borrowed(Severity::Info.as_str()),
+        "low" => Cow::Borrowed(Severity::Low.as_str()),
+        "medium" => Cow::Borrowed(Severity::Medium.as_str()),
+        "high" => Cow::Borrowed(Severity::High.as_str()),
+        "critical" => Cow::Borrowed(Severity::Critical.as_str()),
         _ => Cow::Owned(s.to_owned()),
     }
 }
 
-/// Declarative binding between a constraint rule ID, baseline fallback severity, and default action tier.
+/// Declarative binding between a constraint rule ID, baseline fallback severity, and default access tier.
 #[derive(Debug, Clone, Copy)]
 pub struct ConstraintSpec {
     pub id: &'static str,
-    pub default_fail_sev: &'static str,
-    pub action_tier: ActionTier,
+    pub default_fail_sev: Severity,
+    pub action_tier: maint_core::config::AccessTier,
 }
 
-/// Complete SSOT catalog of all `CON-*` constraint IDs verified against `governance-matrix.json`.
+/// Complete SSOT catalog of all 22 v5 hierarchical constraint IDs verified against `governance-matrix.json`.
 pub const CONSTRAINT_SPECS: &[ConstraintSpec] = &[
     ConstraintSpec {
-        id: "CON-DISK-01",
-        default_fail_sev: "S2_MEDIUM",
-        action_tier: ActionTier::T2UserApprovalGated,
+        id: "storage.system_volume_free",
+        default_fail_sev: Severity::Medium,
+        action_tier: maint_core::config::AccessTier::ReversibleLocal,
     },
     ConstraintSpec {
-        id: "CON-DISK-02",
-        default_fail_sev: "S2_MEDIUM",
-        action_tier: ActionTier::T2UserApprovalGated,
+        id: "storage.wsl_footprint",
+        default_fail_sev: Severity::Medium,
+        action_tier: maint_core::config::AccessTier::ReversibleLocal,
     },
     ConstraintSpec {
-        id: "CON-DISK-03",
-        default_fail_sev: "S2_MEDIUM",
-        action_tier: ActionTier::T3ElevatedBatch,
+        id: "storage.physical_disk_health",
+        default_fail_sev: Severity::Medium,
+        action_tier: maint_core::config::AccessTier::ElevatedBatch,
     },
     ConstraintSpec {
-        id: "CON-CPU-01",
-        default_fail_sev: "S2_MEDIUM",
-        action_tier: ActionTier::T0Readonly,
+        id: "compute.cpu_pressure",
+        default_fail_sev: Severity::Medium,
+        action_tier: maint_core::config::AccessTier::ReadOnly,
     },
     ConstraintSpec {
-        id: "CON-GPU-01",
-        default_fail_sev: "S2_MEDIUM",
-        action_tier: ActionTier::T0Readonly,
+        id: "compute.gpu_health",
+        default_fail_sev: Severity::Medium,
+        action_tier: maint_core::config::AccessTier::ReadOnly,
     },
     ConstraintSpec {
-        id: "CON-MEM-01",
-        default_fail_sev: "S2_MEDIUM",
-        action_tier: ActionTier::T3ElevatedBatch,
+        id: "memory.pool_and_commit",
+        default_fail_sev: Severity::Medium,
+        action_tier: maint_core::config::AccessTier::ElevatedBatch,
     },
     ConstraintSpec {
-        id: "CON-MEM-02",
-        default_fail_sev: "S2_MEDIUM",
-        action_tier: ActionTier::T1UserAutoSafe,
+        id: "memory.boot_baseline",
+        default_fail_sev: Severity::Medium,
+        action_tier: maint_core::config::AccessTier::ReversibleLocal,
     },
     ConstraintSpec {
-        id: "CON-MEM-03",
-        default_fail_sev: "S2_MEDIUM",
-        action_tier: ActionTier::T0Readonly,
+        id: "memory.process_anomalies",
+        default_fail_sev: Severity::Medium,
+        action_tier: maint_core::config::AccessTier::ReadOnly,
     },
     ConstraintSpec {
-        id: "CON-MEM-04",
-        default_fail_sev: "S2_MEDIUM",
-        action_tier: ActionTier::T1UserAutoSafe,
+        id: "memory.file_cache_efficiency",
+        default_fail_sev: Severity::Medium,
+        action_tier: maint_core::config::AccessTier::ReversibleLocal,
     },
     ConstraintSpec {
-        id: "CON-PORT-01",
-        default_fail_sev: "S3_HIGH",
-        action_tier: ActionTier::T0Readonly,
+        id: "network.port_bands_disjoint",
+        default_fail_sev: Severity::High,
+        action_tier: maint_core::config::AccessTier::ReadOnly,
     },
     ConstraintSpec {
-        id: "CON-PORT-02",
-        default_fail_sev: "S3_HIGH",
-        action_tier: ActionTier::T3ElevatedBatch,
+        id: "network.port_exclusions_clear",
+        default_fail_sev: Severity::High,
+        action_tier: maint_core::config::AccessTier::ElevatedBatch,
     },
     ConstraintSpec {
-        id: "CON-PORT-03",
-        default_fail_sev: "S3_HIGH",
-        action_tier: ActionTier::T3ElevatedBatch,
+        id: "network.loopback_binding",
+        default_fail_sev: Severity::High,
+        action_tier: maint_core::config::AccessTier::ElevatedBatch,
     },
     ConstraintSpec {
-        id: "CON-PORT-04",
-        default_fail_sev: "S4_CRITICAL",
-        action_tier: ActionTier::T3ElevatedBatch,
+        id: "network.proxy_supervision",
+        default_fail_sev: Severity::Critical,
+        action_tier: maint_core::config::AccessTier::ElevatedBatch,
     },
     ConstraintSpec {
-        id: "CON-ELEV-01",
-        default_fail_sev: "S3_HIGH",
-        action_tier: ActionTier::T3ElevatedBatch,
+        id: "elevation.tasks_registered",
+        default_fail_sev: Severity::High,
+        action_tier: maint_core::config::AccessTier::ElevatedBatch,
     },
     ConstraintSpec {
-        id: "CON-ELEV-02",
-        default_fail_sev: "S2_MEDIUM",
-        action_tier: ActionTier::T1UserAutoSafe,
+        id: "elevation.scripts_guarded",
+        default_fail_sev: Severity::Medium,
+        action_tier: maint_core::config::AccessTier::ReversibleLocal,
     },
     ConstraintSpec {
-        id: "CON-LOG-01",
-        default_fail_sev: "S2_MEDIUM",
-        action_tier: ActionTier::T1UserAutoSafe,
+        id: "logging.retention_and_compression",
+        default_fail_sev: Severity::Medium,
+        action_tier: maint_core::config::AccessTier::ReversibleLocal,
     },
     ConstraintSpec {
-        id: "CON-AGENT-01",
-        default_fail_sev: "S2_MEDIUM",
-        action_tier: ActionTier::T1UserAutoSafe,
+        id: "agents.storage_bounded",
+        default_fail_sev: Severity::Medium,
+        action_tier: maint_core::config::AccessTier::ReversibleLocal,
     },
     ConstraintSpec {
-        id: "CON-AGENT-02",
-        default_fail_sev: "S2_MEDIUM",
-        action_tier: ActionTier::T0Readonly,
+        id: "agents.distillation_ready",
+        default_fail_sev: Severity::Medium,
+        action_tier: maint_core::config::AccessTier::ReadOnly,
     },
     ConstraintSpec {
-        id: "CON-INF-01",
-        default_fail_sev: "S2_MEDIUM",
-        action_tier: ActionTier::T1UserAutoSafe,
+        id: "inference.runtime_idle_clean",
+        default_fail_sev: Severity::Medium,
+        action_tier: maint_core::config::AccessTier::ReversibleLocal,
     },
     ConstraintSpec {
-        id: "CON-WSL-01",
-        default_fail_sev: "S2_MEDIUM",
-        action_tier: ActionTier::T1UserAutoSafe,
+        id: "wsl.idle_shutdown_active",
+        default_fail_sev: Severity::Medium,
+        action_tier: maint_core::config::AccessTier::ReversibleLocal,
     },
     ConstraintSpec {
-        id: "CON-CTX-01",
-        default_fail_sev: "S2_MEDIUM",
-        action_tier: ActionTier::T0Readonly,
+        id: "context.rules_bounded",
+        default_fail_sev: Severity::Medium,
+        action_tier: maint_core::config::AccessTier::ReadOnly,
     },
     ConstraintSpec {
-        id: "CON-CTX-02",
-        default_fail_sev: "S1_LOW",
-        action_tier: ActionTier::T0Readonly,
+        id: "context.cache_hit_trend",
+        default_fail_sev: Severity::Low,
+        action_tier: maint_core::config::AccessTier::ReadOnly,
     },
 ];
 
 #[must_use]
 pub fn severity_rank(sev: &str) -> u8 {
     match sev {
-        "S4_CRITICAL" => 4,
-        "S3_HIGH" => 3,
-        "S2_MEDIUM" => 2,
-        "S1_LOW" => 1,
+        "critical" => 4,
+        "high" => 3,
+        "medium" => 2,
+        "low" => 1,
         _ => 0,
     }
 }
@@ -157,7 +156,7 @@ pub struct ConstraintRegistry {
 }
 
 impl ConstraintRegistry {
-    /// Load effective [`GovernanceMatrix`] via unified `ConfigPlane` (compiled-in SSOT + sparse `catalog-overrides.local.json`).
+    /// Load effective [`GovernanceMatrix`] via unified `ConfigPlane`.
     #[must_use]
     pub fn from_policy_and_dir(_policy: &Policy, main_dir: &Path) -> Self {
         let gm = maint_core::global_config_plane_pool()
@@ -201,20 +200,20 @@ impl ConstraintRegistry {
             .get(id)
             .map(|g| g.tier.as_str())
             .filter(|s| !s.is_empty())
-            .or_else(|| spec.map(|s| s.default_fail_sev))
-            .unwrap_or("S2_MEDIUM");
+            .or_else(|| spec.map(|s| s.default_fail_sev.as_str()))
+            .unwrap_or(Severity::Medium.as_str());
         let fail_sev = match escalated_sev {
             Some(esc) if severity_rank(esc) > severity_rank(base_sev) => esc,
             _ => base_sev,
         };
         let tier = spec
-            .map_or(ActionTier::T0Readonly, |s| s.action_tier)
+            .map_or(maint_core::config::AccessTier::ReadOnly, |s| s.action_tier)
             .as_str();
         AuditConstraintRow {
             id: id.to_owned(),
             pass,
             sev: if pass {
-                Cow::Borrowed("S0_INFO")
+                Cow::Borrowed(Severity::Info.as_str())
             } else {
                 canonical_sev(fail_sev)
             },

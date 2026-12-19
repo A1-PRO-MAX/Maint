@@ -1,0 +1,179 @@
+use super::super::*;
+
+/// Opt-in configuration for single-pass `.git` repository bloat probes and safe maintenance.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GitGcCfg {
+    pub enabled: bool,
+    pub safe_auto_clean_tmp_objects: bool,
+    pub safe_auto_prune_dead_worktrees: bool,
+    pub safe_auto_repack_loose: bool,
+    pub scan_linked_worktree_artifacts: bool,
+    pub extra_repo_roots: Vec<String>,
+    pub loose_object_threshold: u64,
+    pub pack_fragment_threshold: u64,
+    pub min_idle_hours: f64,
+    pub tmp_min_age_hours: f64,
+    pub min_report_mb: u64,
+    pub include_vcs_dirs: Vec<String>,
+    pub max_discovery_depth: usize,
+    pub scan_nested_repos: bool,
+}
+
+impl Default for GitGcCfg {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            safe_auto_clean_tmp_objects: false,
+            safe_auto_prune_dead_worktrees: false,
+            safe_auto_repack_loose: false,
+            scan_linked_worktree_artifacts: false,
+            extra_repo_roots: Vec::new(),
+            loose_object_threshold: DEFAULT_GIT_LOOSE_OBJECT_THRESHOLD,
+            pack_fragment_threshold: DEFAULT_GIT_PACK_FRAGMENT_THRESHOLD,
+            min_idle_hours: DEFAULT_GIT_MIN_IDLE_HOURS,
+            tmp_min_age_hours: DEFAULT_GIT_TMP_MIN_AGE_HOURS,
+            min_report_mb: DEFAULT_GIT_MIN_REPORT_MB,
+            include_vcs_dirs: vec![".git".to_owned()],
+            max_discovery_depth: DEFAULT_GIT_DISCOVERY_MAX_DEPTH,
+            scan_nested_repos: true,
+        }
+    }
+}
+
+impl GitGcCfg {
+    #[must_use]
+    pub fn resolved_max_discovery_depth(&self) -> usize {
+        or_pos_usize(self.max_discovery_depth, DEFAULT_GIT_DISCOVERY_MAX_DEPTH).min(64)
+    }
+    #[must_use]
+    pub fn resolved_loose_object_threshold(&self) -> u64 {
+        or_pos_u64(
+            self.loose_object_threshold,
+            DEFAULT_GIT_LOOSE_OBJECT_THRESHOLD,
+        )
+    }
+
+    #[must_use]
+    pub fn resolved_pack_fragment_threshold(&self) -> u64 {
+        or_pos_u64(
+            self.pack_fragment_threshold,
+            DEFAULT_GIT_PACK_FRAGMENT_THRESHOLD,
+        )
+    }
+
+    #[must_use]
+    pub fn resolved_min_idle_hours(&self) -> f64 {
+        or_pos_f64(self.min_idle_hours, DEFAULT_GIT_MIN_IDLE_HOURS)
+    }
+
+    #[must_use]
+    pub fn resolved_tmp_min_age_hours(&self) -> f64 {
+        or_pos_f64(self.tmp_min_age_hours, DEFAULT_GIT_TMP_MIN_AGE_HOURS)
+    }
+
+    #[must_use]
+    pub fn resolved_min_report_bytes(&self) -> u64 {
+        or_pos_u64(self.min_report_mb, DEFAULT_GIT_MIN_REPORT_MB).saturating_mul(1_048_576)
+    }
+
+    #[must_use]
+    pub fn resolved_vcs_dirs(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for raw in &self.include_vcs_dirs {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty()
+                && !trimmed.contains('\\')
+                && !trimmed.contains('/')
+                && !trimmed.contains("..")
+                && !out
+                    .iter()
+                    .any(|existing: &String| existing.eq_ignore_ascii_case(trimmed))
+            {
+                out.push(trimmed.to_owned());
+            }
+        }
+        if out.is_empty() {
+            out.push(".git".to_owned());
+        }
+        out
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        validate_non_neg("autogc.git_gc.min_idle_hours", self.min_idle_hours)?;
+        validate_non_neg("autogc.git_gc.tmp_min_age_hours", self.tmp_min_age_hours)?;
+        for raw in &self.extra_repo_roots {
+            let t = raw.trim();
+            if t.is_empty() {
+                continue;
+            }
+            if t.contains("..") {
+                return Err(MaintError::InvalidConfig(format!(
+                    "autogc.git_gc.extra_repo_roots cannot contain '..': {t}"
+                )));
+            }
+            let p = PathBuf::from(expand_env_vars(t));
+            if p.components()
+                .any(|c| matches!(c, std::path::Component::ParentDir))
+            {
+                return Err(MaintError::InvalidConfig(format!(
+                    "autogc.git_gc.extra_repo_roots expanded path cannot contain '..': {}",
+                    p.display()
+                )));
+            }
+            if crate::rules::is_shallow_system_root(&p) {
+                return Err(MaintError::InvalidConfig(format!(
+                    "autogc.git_gc.extra_repo_roots refuses shallow OS/drive root `{}`",
+                    p.display()
+                )));
+            }
+        }
+        for vcs in &self.include_vcs_dirs {
+            let t = vcs.trim();
+            if !t.is_empty() && (t.contains('\\') || t.contains('/') || t.contains("..")) {
+                return Err(MaintError::InvalidConfig(format!(
+                    "autogc.git_gc.include_vcs_dirs must contain single directory names (got `{t}`)"
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CleanBehaviorCfg {
+    pub query_lock_owners: bool,
+    pub delay_delete_on_reboot: bool,
+    pub empty_recycle_bin_min_mb: u64,
+    pub coordinate_update_services: bool,
+    pub skip_dirs: Vec<String>,
+    pub quarantine_plan_ttl_days: u32,
+    pub quarantine_max_total_mb: u64,
+}
+
+impl CleanBehaviorCfg {
+    #[must_use]
+    pub fn resolved_quarantine_plan_ttl_days(&self) -> u32 {
+        self.quarantine_plan_ttl_days.max(1)
+    }
+
+    #[must_use]
+    pub fn resolved_quarantine_max_total_mb(&self) -> u64 {
+        self.quarantine_max_total_mb.max(128)
+    }
+}
+
+impl Default for CleanBehaviorCfg {
+    fn default() -> Self {
+        Self {
+            query_lock_owners: true,
+            delay_delete_on_reboot: false,
+            empty_recycle_bin_min_mb: 1024,
+            coordinate_update_services: true,
+            skip_dirs: Vec::new(),
+            quarantine_plan_ttl_days: 7,
+            quarantine_max_total_mb: 2048,
+        }
+    }
+}

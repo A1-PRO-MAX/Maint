@@ -4,7 +4,7 @@ use alloc::string::String;
 use core::fmt;
 use serde::{Deserialize, Serialize};
 
-use super::types::ExposureTier;
+use maint_primitives::AccessTier;
 
 /// Closed-set deterministic verdict/error code emitted across Ring 0 ABI, Ring 1 PDP, and MCP envelopes.
 #[repr(u16)]
@@ -151,8 +151,8 @@ pub enum KernelGovernanceError {
     },
     TierDenied {
         action: String,
-        required: ExposureTier,
-        allowed: ExposureTier,
+        required: AccessTier,
+        allowed: AccessTier,
     },
     PolicyDenied(KernelPolicyDenial),
     PreconditionFailed(String),

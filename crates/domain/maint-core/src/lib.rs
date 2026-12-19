@@ -74,7 +74,7 @@ pub use capabilities::{
     init_maint_home_with_network,
 };
 pub use config::{
-    ActionTier, AgentAdapterSpec, AgentCatalogOverrideCfg, AppLogRetentionCfg, CatalogOverridesDoc,
+    AccessTier, AgentAdapterSpec, AgentCatalogOverrideCfg, AppLogRetentionCfg, CatalogOverridesDoc,
     CleanBehaviorCfg, CleanCatalogOverrideCfg, CliLeakCategoryRule, CompanionLivenessProbeSpec,
     CompanionSupervisorSpec, CompanionWatchReloadCfg, ContextGovCfg, CustomCommandMeasureSpec,
     CustomProjectMarkerSpec, DEFAULT_CASCADE_NO_PROXY, DEFAULT_OUT_DIR, DEFAULT_WSL_PROXY_SCRIPT,
@@ -103,14 +103,14 @@ pub use discovery::{
     resolve_out_dir_from_home,
 };
 pub use error::{MaintError, MaintErrorEnvelope, Result};
-pub use exec_ctx::{ExecutionContext, ExposurePolicy, ExposureTier};
+pub use exec_ctx::{ExecutionContext, ExposurePolicy};
 pub use eytzinger::{BitSet64, BitSetOnesIter, EytzingerIndex};
 pub use fuse_filter::BinaryFuse8;
 pub use german_str::{GERMAN_STR_INLINE_MAX, GermanString16, GermanStringArena};
 pub use governance_port::{GovernancePolicyDenial, GovernancePolicyPort};
 pub use json_val::{
-    from_json_bytes, mcp_ro_annotations, rpc_err, rpc_ok, to_json_value, to_pretty_json, val_bool,
-    val_f64, val_i64, val_str, val_str_arr, write_json_bytes,
+    from_json_bytes, from_json_value, mcp_ro_annotations, rpc_err, rpc_ok, to_json_value,
+    to_pretty_json, val_bool, val_f64, val_i64, val_str, val_str_arr, write_json_bytes,
 };
 pub use lifecycle::{
     BackoffSchedule, CircuitBreaker, CircuitBreakerPolicyCfg, CircuitStateKind, CircuitTransition,
@@ -175,7 +175,7 @@ pub use pal::{
 pub use platform_dto::{
     AcceleratorOrPciSummary, BlockDeviceSummary, FileCompressionState, HostHardwareQuick,
     NetworkInterfaceSummary, OsMemoryQuick, PeerNodeTelemetrySnapshot, SystemBoardIdentity,
-    TcpListenerRow, VolumeScanBackend, VolumeSpaceInfo, WorkspaceRoleScope,
+    TcpListenerRow, VolumeForecast, VolumeScanBackend, VolumeSpaceInfo, WorkspaceRoleScope,
 };
 pub use pool::{
     AlignedU64Pool, BoundedLruCache, ByteBufferPool, CachedSnapshot, CompiledRegex,
@@ -216,20 +216,23 @@ pub use stats::{
     ChangePointAlert, ChangePointDirection, CusumDetector, DdSketch, EwmaState, EwmaTracker,
     detect_series_change_points,
 };
-pub use store::{RollingStore, read_tail_lines, write_capped_lines};
+pub use store::{RollingStore, read_tail_lines, scan_tail_jsonl_bytes_rev, write_capped_lines};
 pub use stream::{
     NdjsonFrameV1, NdjsonWriterSink, OwnedNdjsonFrameV1, STREAM_SCHEMA_V1, StreamFrameKind,
     StreamSink, emit_stream_envelope, emit_stream_error, emit_typed_frame,
     format_ndjson_frame_redacted,
 };
+pub use strings::{
+    ApprovalMode, HEX_PAIRS, Severity, encode_hex_lower, push_hex_lower, push_hex_lower_32,
+};
 pub use submission_ring::{
     StdTypedSubmissionRingPort, TypedIoCqe, TypedIoSqe, TypedSubmissionRingPort,
 };
 pub use sync::{
-    TempStageDir, ZipExtractLimits, camel_to_snake_key, contains_ignore_ascii_case,
+    Sha256Writer, TempStageDir, ZipExtractLimits, camel_to_snake_key, contains_ignore_ascii_case,
     contains_local_file_uri, extract_zip_archive_safe, find_repo_root_near, is_safe_op_id,
     lexically_normalize_abs, named_mutex_key, path_mutex_name, read_json_no_bom, read_utf8_no_bom,
-    sha256_bytes_raw, sha256_file_raw, sha256_hex_bytes, sha256_hex_file, sha256_parts_hex_buf,
+    sha256_bytes_raw, sha256_file_raw, sha256_hex_bytes, sha256_hex_file, sha256_parts_hex_into,
     sha256_reader_raw, starts_with_ignore_ascii_case, strip_utf8_bom, sweep_stale_sync_artifacts,
     sweep_stale_sync_artifacts_in, truncate_chars_ellipsis, write_atomic_utf8, write_json_atomic,
 };

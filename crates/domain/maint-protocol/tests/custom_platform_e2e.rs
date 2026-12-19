@@ -1,5 +1,5 @@
 //! End-to-end simulation proving a brand-new custom Rust OS (non-Windows, non-macOS, non-iOS,
-//! non-Android, non-Linux) can drive Maint's full OS-agnostic MCP 2.0 + Governance + Data stack
+//! non-Android, non-Linux) can drive Maint's full OS-agnostic stateless MCP `2026-07-28` stack
 //! using ONLY custom `sys://` paths and an in-memory `chan://mcp` [`AgentMessageChannel`]
 //! with ZERO sockets, ZERO pipes, ZERO stdio, and ZERO edits to OS-agnostic crates.
 
@@ -10,7 +10,9 @@ use maint_core::pal::{
 use maint_core::rules::is_shallow_system_root;
 use maint_core::{PathStyle, PathTrieArena};
 use maint_protocol::transport::{MemoryAgentChannel, serve_channel_sync};
-use maint_protocol::{McpBackendEngine, McpToolCallResult, SUPPORTED_MCP_VERSIONS};
+use maint_protocol::{
+    McpBackendEngine, McpToolCallResult, SUPPORTED_MCP_VERSIONS, build_discover_result,
+};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -60,18 +62,21 @@ impl DaemonControlPort for SimCustomPlatformDaemon {
 
 struct SimCustomPlatformMcpBackend;
 impl McpBackendEngine for SimCustomPlatformMcpBackend {
-    fn initialize_result(&mut self, negotiated_version: &str) -> Value {
-        json!({
-            "protocolVersion": negotiated_version,
-            "capabilities": { "tools": { "listChanged": false }, "resources": { "subscribe": false } },
-            "serverInfo": { "name": "Maint-SimCustomPlatform", "version": env!("CARGO_PKG_VERSION") }
-        })
+    fn discover_result(&mut self) -> Value {
+        build_discover_result(
+            "Maint-SimCustomPlatform",
+            env!("CARGO_PKG_VERSION"),
+            json!({
+                "tools": { "listChanged": false },
+                "resources": { "subscribe": false }
+            }),
+        )
     }
 
     fn list_tools(&mut self) -> Value {
         json!([{
             "name": "maint_observe",
-            "inputSchema": { "type": "object" },
+            "inputSchema": { "type": "object", "properties": {} },
             "annotations": { "readOnlyHint": true }
         }])
     }
@@ -141,7 +146,6 @@ fn custom_non_win_non_posix_rust_os_runs_full_mcp_and_path_guards() {
         "custom-platform"
     );
 
-    // Custom OS shallow root guards & open IPC URI validation
     assert!(is_shallow_system_root(Path::new("sys://kernel")));
     assert!(is_shallow_system_root(Path::new("sys://")));
     assert!(is_shallow_system_root(Path::new("/etc")));
@@ -152,7 +156,6 @@ fn custom_non_win_non_posix_rust_os_runs_full_mcp_and_path_guards() {
     assert!(validate_open_ipc_endpoint(r"\\.\pipe\MaintTelemetryV1").is_ok());
     assert!(validate_open_ipc_endpoint("evil/unnamespaced").is_err());
 
-    // PathTrieArena preserves custom scheme paths losslessly
     let mut arena = PathTrieArena::with_capacity(4);
     let node = arena.push_path_str(None, "sys://state/maint/governance.jsonl");
     let mut mat = String::new();
@@ -165,13 +168,22 @@ fn custom_non_win_non_posix_rust_os_runs_full_mcp_and_path_guards() {
     );
     assert_eq!(mat, "sys://state/maint/governance.jsonl");
 
-    // Drive full MCP 2026-07-28 session over zero-socket in-memory `chan://mcp`
+    // Drive full stateless MCP 2026-07-28 exchange over zero-socket in-memory `chan://mcp`
     let mut channel = MemoryAgentChannel::new(
         "chan",
         vec![
             json!({"jsonrpc":"2.0","id":1,"method":"server/discover"}),
             json!({"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion": SUPPORTED_MCP_VERSIONS[0]}}),
-            json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"maint_observe","arguments":{}}}),
+            json!({
+                "jsonrpc":"2.0",
+                "id":3,
+                "method":"tools/call",
+                "params":{
+                    "name":"maint_observe",
+                    "arguments":{},
+                    "_meta":{"protocolVersion": SUPPORTED_MCP_VERSIONS[0]}
+                }
+            }),
             json!({"jsonrpc":"2.0","id":4,"method":"resources/read","params":{"uri":"maint://runtime/daemons"}}),
         ],
     );
@@ -187,6 +199,12 @@ fn custom_non_win_non_posix_rust_os_runs_full_mcp_and_path_guards() {
             .pointer("/result/defaultProtocolVersion")
             .and_then(Value::as_str),
         Some("2026-07-28")
+    );
+    assert_eq!(
+        responses[0]
+            .pointer("/result/_meta/cacheScope")
+            .and_then(Value::as_str),
+        Some("public")
     );
     assert_eq!(
         responses[0]
@@ -212,7 +230,6 @@ fn custom_non_win_non_posix_rust_os_runs_full_mcp_and_path_guards() {
             .and_then(Value::as_bool),
         Some(false)
     );
-    // Optional domain ports degrade cleanly via PortOutcome::Unsupported on a minimal 4-port Rust OS
     assert!(matches!(
         maint_core::platform_ports().fs_volume.query_fixed_volumes(),
         maint_core::PortOutcome::Unsupported(_)
@@ -229,17 +246,22 @@ fn custom_non_win_non_posix_rust_os_runs_full_mcp_and_path_guards() {
             .query_tcp_listeners(),
         maint_core::PortOutcome::Unsupported(_)
     ));
+    // Stateful `initialize` must be rejected with -32601 in stateless MCP 2026-07-28
     assert_eq!(
-        responses[1]
-            .pointer("/result/protocolVersion")
-            .and_then(Value::as_str),
-        Some("2026-07-28")
+        responses[1].pointer("/error/code").and_then(Value::as_i64),
+        Some(-32601)
     );
     assert_eq!(
         responses[2]
             .pointer("/result/structuredContent/ok")
             .and_then(Value::as_bool),
         Some(true)
+    );
+    assert_eq!(
+        responses[2]
+            .pointer("/result/resultType")
+            .and_then(Value::as_str),
+        Some("complete")
     );
     assert_eq!(
         responses[2]

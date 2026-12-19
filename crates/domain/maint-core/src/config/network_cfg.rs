@@ -750,7 +750,7 @@ pub struct NormalizedPortSummary {
     pub entries: Vec<NormalizedPortEntry>,
 }
 
-/// Unified O(1) internal port lookup and normalization table ("散而不乱").
+/// Unified O(1) internal port lookup and normalization table.
 ///
 /// Maps arbitrary scattered numeric ports `0..=65535` to canonical entries via a dense index vector
 /// while grouping entries deterministically by domain category and protocol.
@@ -1098,7 +1098,7 @@ impl NormalizedPortMap {
         &self.detected_proxies
     }
 
-    /// Produce a clean categorized summary ("散而不乱") suitable for JSON APIs and audits.
+    /// Produce a clean categorized summary suitable for JSON APIs and audits.
     #[must_use]
     pub fn summary(&self) -> NormalizedPortSummary {
         let mut categories = BTreeMap::new();

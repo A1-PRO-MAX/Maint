@@ -4,8 +4,9 @@
 //! semantics and detects policy contradictions or shadowed prefixes before configuration activation.
 
 use maint_core::config::{DeclarativeConstraintRule, Policy};
+use maint_core::config_plane::validate_policy_contract;
 pub use maint_governance_core::PolicyEffect;
-use maint_primitives::strings;
+use maint_primitives::{PathStyle, strings};
 use serde::Serialize;
 use std::collections::BTreeSet;
 
@@ -29,6 +30,39 @@ pub struct PolicyConflictReport {
     pub findings: Vec<PolicyConflictFinding>,
 }
 
+fn normalize_prefix_for_style(raw: &str, style: PathStyle) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let stripped = if style.sep == '\\' {
+        trimmed
+            .strip_prefix(r"\\?\")
+            .or_else(|| trimmed.strip_prefix("//?/"))
+            .unwrap_or(trimmed)
+    } else {
+        trimmed
+    };
+    let mut out = String::with_capacity(stripped.len());
+    for ch in stripped.chars() {
+        let mapped = if style.alt_sep == Some(ch) {
+            style.sep
+        } else if !style.case_sensitive {
+            ch.to_ascii_lowercase()
+        } else {
+            ch
+        };
+        out.push(mapped);
+    }
+    while out.len() > 1 && out.ends_with(style.sep) {
+        if style.sep == '\\' && out.len() == 3 && out.as_bytes()[1] == b':' {
+            break;
+        }
+        out.pop();
+    }
+    out
+}
+
 /// Statically analyze [`Policy`] and optional declarative rules for contradictions, shadowing, and inversions.
 #[must_use]
 pub fn analyze_policy_conflicts(
@@ -36,11 +70,17 @@ pub fn analyze_policy_conflicts(
     declarative_rules: &[DeclarativeConstraintRule],
 ) -> PolicyConflictReport {
     let mut findings = Vec::new();
+    let style = PathStyle::for_separator(std::path::MAIN_SEPARATOR);
 
     // 1. Check protected_prefixes hygiene & duplicate shadowing
     let mut seen_prot = BTreeSet::new();
     for (idx, raw) in policy.protected_prefixes.iter().enumerate() {
-        let norm = raw.trim().replace('/', "\\").to_ascii_lowercase();
+        let entry_style = if style.case_sensitive {
+            PathStyle::for_path_hint(raw, std::path::MAIN_SEPARATOR)
+        } else {
+            style
+        };
+        let norm = normalize_prefix_for_style(raw, entry_style);
         if norm.is_empty() {
             findings.push(PolicyConflictFinding {
                 code: strings::GOV_CODE_EMPTY_PROTECTED_PREFIX,
@@ -60,28 +100,26 @@ pub fn analyze_policy_conflicts(
         }
     }
 
-    // 2. Check threshold & watermark inversions
-    if policy.thresholds.resolved_m1_healthy_gb() < policy.thresholds.resolved_m1_full_gb() {
+    // 2. Reuse `maint-core::config_plane::validate_policy_contract` for threshold & watermark inversions
+    let contract_report = validate_policy_contract(policy);
+    for violation in contract_report.violations {
+        if violation.severity != strings::RULE_SEVERITY_ERROR {
+            continue;
+        }
+        let code = match violation.code.as_str() {
+            "E_THRESHOLD_INVERSION" => strings::GOV_CODE_THRESHOLD_INVERSION,
+            "E_WATERMARK_INVERSION" => strings::GOV_CODE_WATERMARK_INVERSION,
+            _ => continue,
+        };
         findings.push(PolicyConflictFinding {
-            code: strings::GOV_CODE_THRESHOLD_INVERSION,
+            code,
             severity: strings::RULE_SEVERITY_ERROR,
-            pointer: "/thresholds".to_owned(),
-            message: "m1_healthy_gb must be >= m1_full_gb".to_owned(),
-        });
-    }
-    if policy.autogc.watermark_red_gb > 0.0
-        && policy.autogc.watermark_yellow_gb > 0.0
-        && policy.autogc.watermark_yellow_gb < policy.autogc.watermark_red_gb
-    {
-        findings.push(PolicyConflictFinding {
-            code: strings::GOV_CODE_WATERMARK_INVERSION,
-            severity: strings::RULE_SEVERITY_ERROR,
-            pointer: "/autogc".to_owned(),
-            message: "autogc.watermark_yellow_gb must be >= watermark_red_gb".to_owned(),
+            pointer: violation.pointer,
+            message: violation.message,
         });
     }
 
-    // 3. Check AutoGC custom path rules shadowed by protected_prefixes
+    // 3. Check storage reclaim custom path rules shadowed by protected_prefixes
     for (idx, rule) in policy.registered_autogc_paths.iter().enumerate() {
         if !rule.enabled {
             continue;
@@ -94,7 +132,7 @@ pub fn analyze_policy_conflicts(
                     severity: strings::RULE_SEVERITY_WARN,
                     pointer: format!("/registered_autogc_paths/{idx}"),
                     message: format!(
-                        "AutoGC rule `{}` target `{path}` is shadowed by protected_prefixes (Deny overrides Allow)",
+                        "storage reclaim rule `{}` target `{path}` is shadowed by protected_prefixes (Deny overrides Allow)",
                         rule.id
                     ),
                 });

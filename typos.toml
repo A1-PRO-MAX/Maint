@@ -37,7 +37,7 @@ extend-exclude = [
     "Cargo.lock",
     "benches/baseline.json",
     "docs/releases/",
-    "crates/maint-win32/src/tz_lookup.rs",
+    "crates/platform/maint-win32/src/tz_lookup/",
     "*.local.json",
     "*.sarif",
     "compat-summary.md",

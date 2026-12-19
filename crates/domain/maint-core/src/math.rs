@@ -73,7 +73,7 @@ pub fn strip_exe_suffix(name: &str) -> &str {
     }
 }
 
-/// Deterministic scalar rounding helper shared across all telemetry, chart, and ledger crates.
+/// Deterministic scalar rounding helper shared across all telemetry, analytics, and ledger crates.
 #[inline]
 #[must_use]
 pub fn round_n(val: f64, digits: i32) -> f64 {

@@ -1,5 +1,5 @@
-//! MCP 2026-07-28 Streamable HTTP (`POST /mcp`) handler for the Open Telemetry Bus.
-//! Modularized into `sse_sink`, `prompts`, `tool_dispatch`, and `resources` (`<= 270` lines each).
+//! Stateless MCP `2026-07-28` Streamable HTTP (`POST /mcp`) handler for the Open Telemetry Bus.
+//! Modularized into `sse_sink`, `prompts`, `tool_dispatch`, and `resources` (`<= 300` lines each).
 
 mod prompts;
 mod resources;
@@ -12,13 +12,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use maint_core::config::TelemetryDigestCfg;
 use maint_core::{
-    ExecutionContext, ExposurePolicy, ExposureTier, current_trace_context, now_iso_utc_stack,
-    rpc_err,
+    AccessTier, ExecutionContext, ExposurePolicy, current_trace_context, now_iso_utc_stack,
+};
+use maint_protocol::mcp_contract::stateless::{
+    McpRequestMeta, extract_mcp_request_meta, validate_mcp_http_headers,
+    validate_mcp_protocol_version,
 };
 use maint_protocol::{
-    McpBackendEngine, McpToolCallResult, canonical_open_bus_resource_templates,
-    canonical_open_bus_resources, dispatch_mcp_jsonrpc_with_ctx, project_open_bus_tools_arc,
-    project_open_bus_tools_cached,
+    McpBackendEngine, McpToolCallResult, SUPPORTED_MCP_VERSIONS, build_discover_result,
+    build_rpc_protocol_err, canonical_open_bus_resource_templates, canonical_open_bus_resources,
+    dispatch_mcp_jsonrpc_with_ctx, project_open_bus_tools_arc, project_open_bus_tools_cached,
 };
 use serde_json::{Value, json};
 
@@ -31,12 +34,23 @@ use super::PushRuntimeState;
 pub(super) struct McpHttpOutcome {
     pub status: &'static str,
     pub body: Vec<u8>,
-    pub session_id: String,
     pub negotiated_version: &'static str,
-    pub is_initialize: bool,
     pub is_notification: bool,
     pub streamed_sse: bool,
     pub progress_events: Vec<String>,
+}
+
+pub(crate) fn extract_rpc_target_name<'a>(req: &'a Value, method: &str) -> Option<&'a str> {
+    match method {
+        "tools/call" | "prompts/get" => req.pointer("/params/name").and_then(Value::as_str),
+        "resources/read" | "resources/subscribe" | "resources/unsubscribe" => {
+            req.pointer("/params/uri").and_then(Value::as_str)
+        }
+        "tasks/get" | "tasks/result" | "tasks/cancel" | "tasks/update" => {
+            req.pointer("/params/taskId").and_then(Value::as_str)
+        }
+        _ => None,
+    }
 }
 
 struct OpenBusMcpBackend<'a> {
@@ -44,28 +58,23 @@ struct OpenBusMcpBackend<'a> {
     cfg: &'a TelemetryDigestCfg,
     live_ep: Option<&'a str>,
     live_pipe: Option<&'a str>,
-    negotiated_version: &'static str,
 }
 
 impl McpBackendEngine for OpenBusMcpBackend<'_> {
-    fn initialize_result(&mut self, negotiated_version: &str) -> Value {
-        self.negotiated_version =
-            maint_protocol::negotiate_mcp_protocol_version(negotiated_version);
-        json!({
-            "protocolVersion": self.negotiated_version,
-            "capabilities": {
+    fn discover_result(&mut self) -> Value {
+        build_discover_result(
+            maint_core::config::catalog::OPEN_BUS_SERVER_NAME,
+            env!("CARGO_PKG_VERSION"),
+            json!({
                 "tools": { "listChanged": false },
                 "resources": { "subscribe": false, "listChanged": false },
-                "prompts": { "listChanged": false },
-                "logging": {}
-            },
-            "serverInfo": {
-                "name": maint_core::config::catalog::OPEN_BUS_SERVER_NAME,
-                "title": "Maint Open Telemetry Bus (Streamable HTTP MCP)",
-                "version": env!("CARGO_PKG_VERSION")
-            },
-            "instructions": "Loopback T0 read-only MCP endpoint over Open Telemetry Bus."
-        })
+                "prompts": { "listChanged": false }
+            }),
+        )
+    }
+
+    fn tools_cache_scope(&self) -> &'static str {
+        maint_protocol::strings::CACHE_SCOPE_PUBLIC
     }
 
     fn list_tools(&mut self) -> Value {
@@ -98,6 +107,16 @@ impl McpBackendEngine for OpenBusMcpBackend<'_> {
         )
     }
 
+    fn call_tool_with_meta(
+        &mut self,
+        ctx: &mut ExecutionContext<'_>,
+        _meta: &McpRequestMeta,
+        name: &str,
+        args: &Value,
+    ) -> McpToolCallResult {
+        self.call_tool_with_ctx(ctx, name, args)
+    }
+
     fn list_resources(&mut self) -> Value {
         canonical_open_bus_resources(self.cfg.enabled, self.cfg.schema_discovery_enabled)
     }
@@ -121,8 +140,10 @@ impl McpBackendEngine for OpenBusMcpBackend<'_> {
 }
 
 pub(super) struct McpHttpPostCtx<'a> {
-    pub session_id: String,
-    pub negotiated_version: &'static str,
+    pub op_id: String,
+    pub protocol_version_header: Option<&'a str>,
+    pub mcp_method_header: Option<&'a str>,
+    pub mcp_name_header: Option<&'a str>,
     pub shared: &'a PushRuntimeState,
     pub cfg: &'a TelemetryDigestCfg,
     pub live_ep: Option<&'a str>,
@@ -137,8 +158,10 @@ pub(super) fn handle_mcp_http_post(
     post_ctx: McpHttpPostCtx<'_>,
 ) -> McpHttpOutcome {
     let McpHttpPostCtx {
-        session_id,
-        negotiated_version,
+        op_id,
+        protocol_version_header,
+        mcp_method_header,
+        mcp_name_header,
         shared,
         cfg,
         live_ep,
@@ -147,16 +170,27 @@ pub(super) fn handle_mcp_http_post(
         sse_writer,
         force_sse,
     } = post_ctx;
+    let policy = ExposurePolicy {
+        tier: AccessTier::ReadOnly,
+        dry_run: true,
+        approve: false,
+        telemetry_enabled: cfg.enabled,
+        schema_discovery_enabled: cfg.schema_discovery_enabled,
+    };
     let Ok(req) = maint_core::from_json_bytes::<Value>(body_bytes) else {
-        let body = serde_json::to_string(&rpc_err(Value::Null, -32700, "invalid JSON-RPC payload"))
-            .unwrap_or_default()
-            .into_bytes();
+        let ctx = ExecutionContext::enter(None, Some(&op_id), None, policy, None);
+        let body = serde_json::to_string(&build_rpc_protocol_err(
+            Value::Null,
+            -32700,
+            "invalid JSON-RPC payload",
+            &ctx,
+        ))
+        .unwrap_or_default()
+        .into_bytes();
         return McpHttpOutcome {
             status: "400 Bad Request",
             body,
-            session_id,
-            negotiated_version,
-            is_initialize: false,
+            negotiated_version: SUPPORTED_MCP_VERSIONS[0],
             is_notification: false,
             streamed_sse: false,
             progress_events: Vec::new(),
@@ -164,7 +198,6 @@ pub(super) fn handle_mcp_http_post(
     };
 
     let method_name = req.get("method").and_then(Value::as_str).unwrap_or("");
-    let is_initialize = method_name == "initialize";
     if method_name == "notifications/cancelled" {
         if let Some(req_id) = req.pointer("/params/requestId") {
             let key = req_id
@@ -179,13 +212,77 @@ pub(super) fn handle_mcp_http_post(
         return McpHttpOutcome {
             status: "202 Accepted",
             body: Vec::new(),
-            session_id,
-            negotiated_version,
-            is_initialize: false,
+            negotiated_version: SUPPORTED_MCP_VERSIONS[0],
             is_notification: true,
             streamed_sse: false,
             progress_events: Vec::new(),
         };
+    }
+
+    let req_id = req.get("id").cloned().unwrap_or(Value::Null);
+    let rpc_name = extract_rpc_target_name(&req, method_name);
+    if !method_name.is_empty()
+        && let Err((code, msg)) = validate_mcp_http_headers(
+            protocol_version_header,
+            mcp_method_header,
+            mcp_name_header,
+            method_name,
+            rpc_name,
+        )
+    {
+        let ctx = ExecutionContext::enter(None, Some(&op_id), None, policy, None);
+        let body = serde_json::to_string(&build_rpc_protocol_err(req_id, code, &msg, &ctx))
+            .unwrap_or_default()
+            .into_bytes();
+        return McpHttpOutcome {
+            status: "400 Bad Request",
+            body,
+            negotiated_version: SUPPORTED_MCP_VERSIONS[0],
+            is_notification: false,
+            streamed_sse: false,
+            progress_events: Vec::new(),
+        };
+    }
+
+    let meta = extract_mcp_request_meta(&req);
+    if let Some(ref proto) = meta.protocol_version {
+        if let Err((code, msg)) = validate_mcp_protocol_version(proto) {
+            let ctx = ExecutionContext::enter(None, Some(&op_id), None, policy, None);
+            let body = serde_json::to_string(&build_rpc_protocol_err(req_id, code, &msg, &ctx))
+                .unwrap_or_default()
+                .into_bytes();
+            return McpHttpOutcome {
+                status: "400 Bad Request",
+                body,
+                negotiated_version: SUPPORTED_MCP_VERSIONS[0],
+                is_notification: false,
+                streamed_sse: false,
+                progress_events: Vec::new(),
+            };
+        }
+        if let Some(hdr_proto) = protocol_version_header
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            && hdr_proto != proto
+        {
+            let ctx = ExecutionContext::enter(None, Some(&op_id), None, policy, None);
+            let body = serde_json::to_string(&build_rpc_protocol_err(
+                req_id,
+                maint_protocol::strings::ERROR_CODE_MCP_HEADER_MISMATCH,
+                "MCP-Protocol-Version header disagrees with params._meta.protocolVersion",
+                &ctx,
+            ))
+            .unwrap_or_default()
+            .into_bytes();
+            return McpHttpOutcome {
+                status: "400 Bad Request",
+                body,
+                negotiated_version: SUPPORTED_MCP_VERSIONS[0],
+                is_notification: false,
+                streamed_sse: false,
+                progress_events: Vec::new(),
+            };
+        }
     }
 
     let req_cancel = Arc::new(AtomicBool::new(cancel_flag.load(Ordering::Acquire)));
@@ -206,7 +303,7 @@ pub(super) fn handle_mcp_http_post(
         .or_else(|| current_trace_context().trace_id);
     let progress_token = req.pointer("/params/_meta/progressToken").cloned();
     let mut progress_sink = ChunkedSseStreamSink {
-        op_id: session_id.clone(),
+        op_id: op_id.clone(),
         seq: 0,
         shared,
         cancel: Arc::clone(&req_cancel),
@@ -222,25 +319,17 @@ pub(super) fn handle_mcp_http_post(
                 req: &req,
                 main_dir: &shared.main_dir,
                 out_dir: &shared.out_dir,
-                session_id: &session_id,
                 trace_id: req_trace.as_deref(),
-                op_id: &session_id,
+                op_id: &op_id,
                 cancel: Arc::clone(&req_cancel),
             },
             Some(&mut progress_sink),
         );
         (reply.response, reply.negotiated_version)
     } else {
-        let policy = ExposurePolicy {
-            tier: ExposureTier::T0ReadOnly,
-            dry_run: true,
-            approve: false,
-            telemetry_enabled: cfg.enabled,
-            schema_discovery_enabled: cfg.schema_discovery_enabled,
-        };
         let mut ctx = ExecutionContext::enter(
             req_trace.as_deref(),
-            Some(&session_id),
+            Some(&op_id),
             Some(Arc::clone(&req_cancel)),
             policy,
             Some(&mut progress_sink),
@@ -250,7 +339,6 @@ pub(super) fn handle_mcp_http_post(
             cfg,
             live_ep,
             live_pipe,
-            negotiated_version,
         };
         let mut ts_buf = [0u8; 20];
         let resp_opt = dispatch_mcp_jsonrpc_with_ctx(
@@ -259,9 +347,8 @@ pub(super) fn handle_mcp_http_post(
             &mut ctx,
             now_iso_utc_stack(&mut ts_buf),
         );
-        let ver = backend.negotiated_version;
         drop(ctx);
-        (resp_opt, ver)
+        (resp_opt, SUPPORTED_MCP_VERSIONS[0])
     };
     if let Some(ref k) = req_id_key
         && let Ok(mut map) = shared.mcp_inflight_cancels.lock()
@@ -273,9 +360,7 @@ pub(super) fn handle_mcp_http_post(
         return McpHttpOutcome {
             status: "202 Accepted",
             body: Vec::new(),
-            session_id,
             negotiated_version: final_version,
-            is_initialize,
             is_notification: true,
             streamed_sse: false,
             progress_events: Vec::new(),
@@ -291,9 +376,7 @@ pub(super) fn handle_mcp_http_post(
         } else {
             resp_str.into_bytes()
         },
-        session_id,
         negotiated_version: final_version,
-        is_initialize,
         is_notification: false,
         streamed_sse,
         progress_events: progress_sink.collected_events,

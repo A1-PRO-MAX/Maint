@@ -109,7 +109,7 @@ fn with_sddl_security_attributes<R>(
 impl NamedMutex {
     /// Acquire or wait up to `timeout_ms` on an existing/newly-created named mutex.
     pub fn acquire(name: &str, timeout_ms: u32) -> Result<Option<Self>> {
-        let use_dual_il_sddl = name.starts_with(maint_core::config::catalog::IPC_MUTEX_PREFIX);
+        let use_dual_il_sddl = name.starts_with(crate::constants::IPC_MUTEX_PREFIX);
         let (h, create_err) = with_wide_nul(name, |wide| {
             if use_dual_il_sddl {
                 with_sddl_security_attributes(

@@ -7,13 +7,13 @@ examine_globs = [
   "crates/domain/maint-core/src/config/prefix_trie.rs",
   "crates/domain/maint-core/src/config_plane/contract.rs",
   "crates/domain/maint-core/src/exec_ctx.rs",
-  "crates/domain/maint-core/src/pool.rs",
-  "crates/domain/maint-data/src/catalog.rs",
-  "crates/domain/maint-governance/src/permit.rs",
+  "crates/domain/maint-core/src/pool/*.rs",
+  "crates/domain/maint-data/src/catalog/*.rs",
+  "crates/domain/maint-governance/src/permit/*.rs",
   "crates/domain/maint-protocol/src/mcp_contract/*.rs",
   "crates/domain/maint-protocol/src/governance_ir.rs",
   "crates/engine/maint-observe/src/audit/rules.rs",
-  "crates/engine/maint-remediate/src/plan_engine.rs",
+  "crates/engine/maint-remediate/src/plan_engine/*.rs",
 ]
 exclude_globs = [
   "**/tests.rs",

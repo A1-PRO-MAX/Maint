@@ -81,7 +81,6 @@ pub fn noise_context_rx() -> Option<&'static maint_core::AcPatternMatcher<()>> {
                 "SyncFiles OK:",
                 "UAC_START ",
                 "UAC_DONE ",
-                "M1_POST_UAC=",
                 "GitCommit (0)",
                 "Starting elevated batch",
                 r#""event":"uac_step""#,

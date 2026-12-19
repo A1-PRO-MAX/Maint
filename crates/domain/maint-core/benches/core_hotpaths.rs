@@ -96,16 +96,16 @@ fn main() {
         let base = td.path().join("policy.json");
         let local = td.path().join("policy.local.json");
         let base_json = serde_json::to_string(&json!({
-            "version": "2.0",
+            "version": "5.0.0",
             "system_drive": "C:",
-            "thresholds": { "m1_healthy_gb": 100.0, "m1_full_gb": 80.0 },
+            "thresholds": { "system_volume_free_healthy_gib": 100.0, "system_volume_free_critical_gib": 80.0 },
             "daemon_schedule": { "poll_active_sec": 3, "poll_idle_sec": 9, "trend_max_rows": 3072 },
             "scan_zones": { "interleaved_enabled": true, "os_temp_ttl_hours": 6.0 }
         }))
         .unwrap_or_default();
         let local_json = serde_json::to_string(&json!({
             "dev_drive_root": "R:\\",
-            "thresholds": { "m1_full_gb": 75.0 },
+            "thresholds": { "system_volume_free_critical_gib": 75.0 },
             "daemon_schedule": { "governor_idle_sec": 600 }
         }))
         .unwrap_or_default();

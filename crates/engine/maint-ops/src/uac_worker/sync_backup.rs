@@ -1,0 +1,397 @@
+use super::fs_ops::{ensure_start_resident_daemons, sync_file_pair_with_purgatory};
+use super::git_ops::execute_git_commit;
+use super::{UacDoneReport, UacPlan};
+use maint_core::config::{NetworkConfig, Policy, expand_env_vars};
+use maint_core::error::Result;
+use maint_core::logging::{LogLevel, MaintEvent};
+use maint_core::math::round_n;
+use maint_core::sync::{read_json_no_bom, write_atomic_utf8};
+use maint_core::{OutPaths, UtcTimestamp};
+use maint_observe::storage_reclaim::{
+    ReclaimLedgerEvent, ReclaimLedgerItem, build_maint_storage_reclaim_report,
+};
+use maint_win32::filesystem_ntfs::query_drive_free_gb;
+use maint_win32::os_env::write_maint_event;
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+fn copy_dir_recursive_plain(src: &Path, dst: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(dst)?;
+    for ent in fs::read_dir(src)? {
+        let ent = ent?;
+        let p = ent.path();
+        let target = dst.join(ent.file_name());
+        if ent.file_type()?.is_dir() {
+            copy_dir_recursive_plain(&p, &target)?;
+        } else if ent.file_type()?.is_file() {
+            fs::copy(&p, &target)?;
+        }
+    }
+    Ok(())
+}
+
+fn is_ledger_append_only_rel(rel: &Path) -> bool {
+    let s = rel
+        .to_string_lossy()
+        .replace('\\', "/")
+        .to_ascii_lowercase();
+    s == maint_core::config::catalog::REL_DEPLOYMENT_LEDGER.to_ascii_lowercase()
+        || s == maint_core::config::catalog::REL_DEPLOYMENTS_README.to_ascii_lowercase()
+}
+
+fn rotate_last_good_into_generations(
+    bdir: &Path,
+    main_dir: &Path,
+    keep_gens: usize,
+) -> Option<String> {
+    let cur_maint = bdir
+        .join(maint_core::config::catalog::REL_BIN_DIR)
+        .join(maint_core::config::catalog::BIN_MAINT_EXE);
+    if !cur_maint.is_file() {
+        return None;
+    }
+    let live_maint = main_dir
+        .join(maint_core::config::catalog::REL_BIN_DIR)
+        .join(maint_core::config::catalog::BIN_MAINT_EXE);
+    let snap_sha = maint_core::sha256_hex_file(&cur_maint).ok().map(|x| x.0);
+    let live_sha = maint_core::sha256_hex_file(&live_maint).ok().map(|x| x.0);
+    let gens_root = main_dir.join(maint_core::config::catalog::REL_DEPLOY_GENERATIONS_DIR);
+    let snap_ver = read_json_no_bom::<serde_json::Value>(
+        &bdir.join(maint_core::config::catalog::REL_BUILD_MANIFEST),
+    )
+    .ok()
+    .and_then(|v| {
+        v.get("version")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+    })
+    .unwrap_or_else(|| "unknown".to_owned());
+    let stamp = maint_core::utc_compact_iso_stamp();
+    let gen_name = format!("{stamp}-v{snap_ver}");
+    let gen_dir = gens_root.join(&gen_name);
+
+    let duplicate_latest = fs::read_dir(&gens_root)
+        .ok()
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .any(|e| {
+            let p = e
+                .path()
+                .join(maint_core::config::catalog::REL_BIN_DIR)
+                .join(maint_core::config::catalog::BIN_MAINT_EXE);
+            snap_sha.is_some() && maint_core::sha256_hex_file(&p).ok().map(|x| x.0) == snap_sha
+        });
+
+    let archived = if keep_gens > 1 && (!duplicate_latest || snap_sha != live_sha) {
+        if copy_dir_recursive_plain(bdir, &gen_dir).is_ok() {
+            Some(gen_name)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    if let Ok(rd) = fs::read_dir(&gens_root) {
+        let mut dirs: Vec<PathBuf> = rd
+            .flatten()
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+            .map(|e| e.path())
+            .collect();
+        dirs.sort();
+        let excess = dirs.len().saturating_sub(keep_gens);
+        for stale in dirs.into_iter().take(excess) {
+            let _ = fs::remove_dir_all(stale);
+        }
+    }
+    archived
+}
+
+pub(super) struct SyncPlanState<'a> {
+    pub policy: &'a mut Policy,
+    pub network: &'a mut NetworkConfig,
+    pub out_dir: &'a mut PathBuf,
+    pub executed: &'a mut Vec<String>,
+    pub errors: &'a mut Vec<String>,
+}
+
+pub(super) fn sync_plan_files_and_reload(
+    plan: &UacPlan,
+    main_dir: &Path,
+    out_override: Option<&Path>,
+    st: &mut SyncPlanState<'_>,
+) {
+    let SyncPlanState {
+        policy,
+        network,
+        out_dir,
+        executed,
+        errors,
+    } = st;
+    let purgatory_dir = main_dir.join(maint_core::config::catalog::REL_PURGATORY_BACKUP);
+    let backup_root = plan
+        .backup_dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
+    if let Some(ref bdir) = backup_root {
+        if !plan.is_rollback {
+            let keep_gens = if plan.rollback_keep_generations > 0 {
+                plan.rollback_keep_generations
+            } else {
+                policy.deploy_pipeline.resolved_rollback_keep_generations()
+            };
+            if let Some(gen_name) = rotate_last_good_into_generations(bdir, main_dir, keep_gens) {
+                executed.push(format!("BackupGenerationArchived:{gen_name}"));
+            }
+            if bdir.is_dir() {
+                let _ = fs::remove_dir_all(bdir);
+            }
+        }
+        let _ = fs::create_dir_all(bdir);
+        for sp in &plan.sync_pairs {
+            let dst = PathBuf::from(expand_env_vars(&sp.dst));
+            if dst.is_file()
+                && let Ok(rel) = dst.strip_prefix(main_dir)
+            {
+                if is_ledger_append_only_rel(rel) {
+                    continue;
+                }
+                let bdst = bdir.join(rel);
+                if let Some(par) = bdst.parent() {
+                    let _ = fs::create_dir_all(par);
+                }
+                let _ = fs::copy(&dst, &bdst);
+            }
+        }
+        let meta = serde_json::json!({
+            "opId": plan.op_id,
+            "capturedAtUtc": maint_core::now_iso_utc(),
+            "mainDir": main_dir.display().to_string(),
+        });
+        let _ = write_atomic_utf8(
+            &bdir.join(maint_core::config::catalog::FILE_ROLLBACK_META_JSON),
+            &format!("{meta}\n"),
+        );
+        executed.push(format!("BackupSnapshot:{}", bdir.display()));
+    }
+    for sp in &plan.sync_pairs {
+        let src = PathBuf::from(expand_env_vars(&sp.src));
+        let dst = PathBuf::from(expand_env_vars(&sp.dst));
+        match sync_file_pair_with_purgatory(&src, &dst, Some(&purgatory_dir)) {
+            Ok(()) => executed.push(format!("Sync:{}->{}", src.display(), dst.display())),
+            Err(e) => errors.push(format!(
+                "Sync failed {}->{}: {e}",
+                src.display(),
+                dst.display()
+            )),
+        }
+    }
+    let _ = maint_core::sync::sweep_stale_sync_artifacts_in(
+        &purgatory_dir,
+        std::time::Duration::from_secs(1),
+    );
+    if !plan.sync_pairs.is_empty()
+        && let Ok(reloaded) =
+            maint_core::config_plane::global_config_plane_pool().force_reload(main_dir)
+    {
+        **policy = (*reloaded.policy).clone();
+        **network = (*reloaded.network).clone();
+        **out_dir = out_override
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| policy.resolved_output_dir());
+    }
+}
+
+pub(super) fn apply_tasks_and_restart(
+    plan: &UacPlan,
+    main_dir: &Path,
+    policy: &Policy,
+    network: &NetworkConfig,
+    executed: &mut Vec<String>,
+    errors: &mut Vec<String>,
+) {
+    if plan.install_tasks {
+        match crate::tasks::run_tasks_install_with_opts(
+            main_dir,
+            policy,
+            plan.install_elevated_tasks,
+            plan.install_digest_task,
+            false,
+        ) {
+            Ok(tr) => {
+                for r in tr.registered {
+                    executed.push(format!("InstallTask:{r}"));
+                }
+                for s in tr.skipped {
+                    executed.push(format!("SkipTask:{s}"));
+                }
+                for e in tr.errors {
+                    errors.push(format!("InstallTask:{e}"));
+                }
+            }
+            Err(e) => errors.push(format!("InstallTasks failed: {e}")),
+        }
+    }
+    if plan.restart_daemons {
+        let sup_task_opt = network
+            .profile
+            .enabled
+            .then_some(network.profile.resolved_supervisor_task_name());
+        ensure_start_resident_daemons(
+            executed,
+            policy,
+            policy.daemon_schedule.resolved_user_daemon_task_name(),
+            sup_task_opt,
+        );
+    }
+}
+
+pub(super) fn apply_manual_note_and_git(
+    plan: &UacPlan,
+    main_dir: &Path,
+    policy: &Policy,
+    executed: &mut Vec<String>,
+    errors: &mut Vec<String>,
+) {
+    if let Some(ref note) = plan.manual_log_note {
+        let man = PathBuf::from(expand_env_vars(&policy.manual_path));
+        if man.is_file() && !note.trim().is_empty() {
+            match fs::read(&man) {
+                Ok(raw) => match maint_core::validate_utf8_no_bom_nl(&raw) {
+                    Ok((cur, _)) => {
+                        let stamp = UtcTimestamp::now().to_space_hm();
+                        let trimmed = note.trim();
+                        let line = if trimmed.starts_with("[v") || trimmed.starts_with("[maint|") {
+                            trimmed.to_owned()
+                        } else {
+                            format!("[maint|{stamp}] {trimmed}")
+                        };
+                        match maint_core::append_manual_history_line(cur, &line)
+                            .and_then(|updated| write_atomic_utf8(&man, &updated))
+                        {
+                            Ok(()) => executed.push("ManualLog:appended".to_owned()),
+                            Err(e) => errors.push(format!("ManualLog write failed: {e}")),
+                        }
+                    }
+                    Err(e) => errors.push(format!("ManualLog invalid UTF-8/BOM: {e}")),
+                },
+                Err(e) => errors.push(format!("ManualLog read failed: {e}")),
+            }
+        }
+    }
+    for gc in &plan.git_commits {
+        match execute_git_commit(gc, main_dir, policy) {
+            Ok(Some(msg)) => executed.push(msg),
+            Ok(None) => {}
+            Err(err) => errors.push(err),
+        }
+    }
+}
+
+pub(super) struct UacFinalizeCtx<'a> {
+    pub plan_path: &'a Path,
+    pub main_dir: &'a Path,
+    pub out_dir: &'a Path,
+    pub op_id: &'a str,
+    pub sys_drv: &'a str,
+    pub dev_drv_opt: Option<&'a str>,
+    pub c_before: Option<f64>,
+    pub r_before: Option<f64>,
+    pub tot_mb: f64,
+    pub by_drive: BTreeMap<String, f64>,
+    pub by_cat: BTreeMap<String, f64>,
+    pub items: Vec<ReclaimLedgerItem>,
+    pub executed: Vec<String>,
+    pub errors: Vec<String>,
+}
+
+pub(super) fn record_uac_ledger_and_done(ctx: UacFinalizeCtx<'_>) -> Result<UacDoneReport> {
+    let UacFinalizeCtx {
+        plan_path,
+        main_dir,
+        out_dir,
+        op_id,
+        sys_drv,
+        dev_drv_opt,
+        c_before,
+        r_before,
+        tot_mb,
+        by_drive,
+        by_cat,
+        items,
+        executed,
+        errors,
+    } = ctx;
+    let c_after = query_drive_free_gb(sys_drv);
+    let r_after = dev_drv_opt.and_then(query_drive_free_gb);
+    if tot_mb >= 0.1 {
+        let _ = maint_remediate::reclaim_ledger::write_reclaim_event(
+            out_dir,
+            main_dir,
+            ReclaimLedgerEvent {
+                schema: 2,
+                event_id: format!("uac|{op_id}"),
+                ts: maint_core::now_iso_utc(),
+                day: UtcTimestamp::now().to_ymd(),
+                source: "uac".to_owned(),
+                mode: "ELEVATED".to_owned(),
+                op_id: op_id.to_owned(),
+                log_ref: maint_core::config::catalog::REL_MAINT_EVENTS_JSONL.to_owned(),
+                realm: "DISK".to_owned(),
+                disk_reclaimed_mib: round_n(tot_mb, 2),
+                by_volume_mib: by_drive,
+                by_category_mib: by_cat,
+                system_free_before_gib: maint_core::OptF32::from_opt(c_before),
+                system_free_after_gib: maint_core::OptF32::from_opt(c_after),
+                dev_free_before_gib: maint_core::OptF32::from_opt(r_before),
+                dev_free_after_gib: maint_core::OptF32::from_opt(r_after),
+                items,
+                ..Default::default()
+            },
+        );
+        if let Ok(built) = build_maint_storage_reclaim_report(out_dir, main_dir)
+            && let Ok(txt) = maint_core::to_pretty_json(&built.analytics)
+        {
+            let _ = write_atomic_utf8(&OutPaths::new(out_dir).gc_trend_latest_json(), &txt);
+        }
+    }
+
+    let summary_msg = format!(
+        "uac-worker op={op_id} ok={} exec={} errs={} reclaimed={}MB",
+        errors.is_empty(),
+        executed.len(),
+        errors.len(),
+        round_n(tot_mb, 1)
+    );
+    let _ = write_maint_event(MaintEvent {
+        out_dir: Some(out_dir),
+        main_dir,
+        component: "uac-worker",
+        event: "uac_done",
+        message: &summary_msg,
+        level: if errors.is_empty() {
+            LogLevel::Info
+        } else {
+            LogLevel::Warn
+        },
+        op_id,
+        data: None,
+    });
+
+    let done = UacDoneReport {
+        ok: errors.is_empty(),
+        op_id: op_id.to_owned(),
+        executed,
+        errors,
+        reclaimed_mb: round_n(tot_mb, 2),
+        finished_at: maint_core::now_iso_utc(),
+    };
+    let done_path = plan_path.with_extension("done");
+    write_atomic_utf8(&done_path, &maint_core::to_pretty_json(&done)?)?;
+    Ok(done)
+}

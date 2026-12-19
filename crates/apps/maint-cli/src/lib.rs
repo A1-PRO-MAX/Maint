@@ -3,11 +3,15 @@
 #[doc(hidden)]
 pub mod args;
 mod dispatch;
-mod dispatch_admin;
+#[doc(hidden)]
+pub mod dispatch_admin;
 mod dispatch_agent;
 #[doc(hidden)]
+pub mod formatters;
+#[doc(hidden)]
 pub mod mcp_server;
-mod parser;
+#[doc(hidden)]
+pub mod parser;
 #[doc(hidden)]
 pub mod protocol;
 

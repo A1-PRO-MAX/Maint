@@ -4,25 +4,15 @@
 use crate::error::{MaintError, Result};
 use crate::logging::{TraceScope, new_op_id};
 use crate::stream::{StreamFrameKind, StreamSink, emit_stream_error};
+pub use maint_primitives::AccessTier;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Exposure tier shared across CLI, Stdio MCP, Open Bus HTTP/MCP, and Named Pipe transports.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum ExposureTier {
-    /// Strict T0 read-only (e.g., Open Bus HTTP REST / `POST /mcp`, or read-only Named Pipe).
-    T0ReadOnly,
-    /// T1 reversible mutations (requires explicit `approve = true` for disk/registry changes).
-    T1Reversible,
-    /// T2 elevated/control-plane operations (requires High-IL / UAC plan or elevated CLI/Stdio MCP).
-    T2Elevated,
-}
-
 /// Transport exposure & feature-gating policy bound into an [`ExecutionContext`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExposurePolicy {
-    pub tier: ExposureTier,
+    pub tier: AccessTier,
     pub dry_run: bool,
     pub approve: bool,
     pub telemetry_enabled: bool,
@@ -32,7 +22,7 @@ pub struct ExposurePolicy {
 impl Default for ExposurePolicy {
     fn default() -> Self {
         Self {
-            tier: ExposureTier::T0ReadOnly,
+            tier: AccessTier::ReadOnly,
             dry_run: true,
             approve: false,
             telemetry_enabled: true,
@@ -43,7 +33,7 @@ impl Default for ExposurePolicy {
 
 impl ExposurePolicy {
     /// Enforce that the active execution context permits the requested tier.
-    pub fn require_tier(&self, required: ExposureTier, op_name: &str) -> Result<()> {
+    pub fn require_tier(&self, required: AccessTier, op_name: &str) -> Result<()> {
         if self.tier < required {
             return Err(MaintError::InvalidConfig(format!(
                 "operation `{op_name}` requires tier {:?} (active exposure is {:?})",

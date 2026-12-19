@@ -4,10 +4,12 @@ use alloc::borrow::ToOwned;
 use alloc::format;
 use alloc::string::String;
 
+use maint_primitives::AccessTier;
+
 use super::ledger::{GovernanceLedgerPort, KernelDecisionReceipt};
 use super::permit::KernelPermit;
 use super::types::{
-    ApprovalFlags, BlastRadiusBudget, CapBinding, DEFAULT_KERNEL_PERMIT_TTL_SEC, ExposureTier,
+    ApprovalFlags, BlastRadiusBudget, CapBinding, DEFAULT_KERNEL_PERMIT_TTL_SEC,
     KernelGovernanceError, KernelPolicyPort, MonotonicClockPort, PolicyEffect, PrincipalContext,
     PrincipalKind, check_dry_run_plan_gate, check_mutation_approval_gate,
     check_precondition_etag_matches,
@@ -20,8 +22,8 @@ pub struct KernelRequest<'a> {
     pub op_id: &'a str,
     pub trace_id: &'a str,
     pub action_name: &'a str,
-    pub required_tier: ExposureTier,
-    pub session_max_tier: ExposureTier,
+    pub required_tier: AccessTier,
+    pub session_max_tier: AccessTier,
     pub req_flags: ApprovalFlags,
     pub session_flags: ApprovalFlags,
     pub target_uris: &'a [String],
@@ -81,7 +83,13 @@ impl KernelGovernancePdp {
         ocap_meta: &OcapRequestMeta<'_>,
     ) -> Result<KernelPermit, KernelGovernanceError> {
         let now = clock.now_epoch_secs();
+        let policy_epoch = policy.policy_epoch();
         let policy_sha256 = policy.policy_fingerprint_cow().into_owned();
+        let dry_run = check_dry_run_plan_gate(
+            kernel_request.required_tier,
+            kernel_request.req_flags,
+            kernel_request.session_flags,
+        );
         let make_receipt = |outcome: &str, reason: String| KernelDecisionReceipt {
             schema: maint_primitives::limits::GOV_RECORD_SCHEMA_VERSION,
             decision_id: kernel_request.decision_id.to_owned(),
@@ -89,6 +97,10 @@ impl KernelGovernancePdp {
             op_id: kernel_request.op_id.to_owned(),
             trace_id: kernel_request.trace_id.to_owned(),
             principal_id: ocap_meta.principal.principal_id.clone(),
+            policy_epoch,
+            domain_id: ocap_meta.domain_id,
+            manifest_id: ocap_meta.manifest_id,
+            dry_run,
             action: kernel_request.action_name.to_owned(),
             tier: kernel_request.required_tier.as_str().to_owned(),
             outcome: outcome.to_owned(),
@@ -116,11 +128,6 @@ impl KernelGovernancePdp {
             });
         }
 
-        let dry_run = check_dry_run_plan_gate(
-            kernel_request.required_tier,
-            kernel_request.req_flags,
-            kernel_request.session_flags,
-        );
         if !dry_run
             && !check_mutation_approval_gate(
                 kernel_request.required_tier,
@@ -225,7 +232,7 @@ impl KernelGovernancePdp {
             action_name: kernel_request.action_name.to_owned(),
             tier: kernel_request.required_tier,
             policy_sha256,
-            policy_epoch: policy.policy_epoch(),
+            policy_epoch,
             domain_id: ocap_meta.domain_id,
             manifest_id: ocap_meta.manifest_id,
             issued_epoch_secs: now,

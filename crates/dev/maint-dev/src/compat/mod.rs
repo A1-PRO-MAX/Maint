@@ -97,7 +97,7 @@ impl CompatBudgetCeiling {
 /// zero runtime/CLI/env aliases, zero deprecated/storage shims, zero undocumented suppressions,
 /// zero eager hot-path regexes, and zero crate/feature isolation breaches.
 pub const CURRENT_COMPAT_BUDGET: CompatBudgetCeiling = CompatBudgetCeiling {
-    milestone: "v4.0.0-strict-governance",
+    milestone: "v5.0.0-strict-governance",
     max_serde_aliases: 0,
     max_cli_aliases: 0,
     max_unregistered_brand_refs: 0,
@@ -186,7 +186,7 @@ pub const PROTOCOL_SUNSET_SCHEDULE: &[ProtocolSunsetSpec] = &[
             patch: 0,
         },
         pattern: "legacy-v1-zstd",
-        target_replacement: "MAINTPK2 / MAINTPK3 native flate2 zlib-rs streams",
+        target_replacement: "MAINTPK3 native flate2 zlib-rs streams",
     },
     ProtocolSunsetSpec {
         id: "SUNSET-GOV-ZEROPTY",
@@ -207,6 +207,96 @@ pub const PROTOCOL_SUNSET_SCHEDULE: &[ProtocolSunsetSpec] = &[
         },
         pattern: "GovernanceKernelProfileV1",
         target_replacement: "SecurityGovernanceProfileV4",
+    },
+    ProtocolSunsetSpec {
+        id: "SUNSET-MCP-INITIALIZE",
+        sunset_ver: SemVer3 {
+            major: 5,
+            minor: 0,
+            patch: 0,
+        },
+        pattern: "\"initialize\"",
+        target_replacement: "MCP 2026-07-28 server/discover",
+    },
+    ProtocolSunsetSpec {
+        id: "SUNSET-MCP-LOGGING-SET-LEVEL",
+        sunset_ver: SemVer3 {
+            major: 5,
+            minor: 0,
+            patch: 0,
+        },
+        pattern: "\"logging/setLevel\"",
+        target_replacement: "MCP 2026-07-28 per-request params._meta.logLevel",
+    },
+    ProtocolSunsetSpec {
+        id: "SUNSET-THRESHOLD-M1-HEALTHY-GB",
+        sunset_ver: SemVer3 {
+            major: 5,
+            minor: 0,
+            patch: 0,
+        },
+        pattern: "m1_healthy_gb",
+        target_replacement: "system_volume_free_healthy_gib",
+    },
+    ProtocolSunsetSpec {
+        id: "SUNSET-DRIVE-KEY-C-GB",
+        sunset_ver: SemVer3 {
+            major: 5,
+            minor: 0,
+            patch: 0,
+        },
+        pattern: "C_Gb",
+        target_replacement: "by_volume_gib",
+    },
+    ProtocolSunsetSpec {
+        id: "SUNSET-DRIVE-KEY-R-GB",
+        sunset_ver: SemVer3 {
+            major: 5,
+            minor: 0,
+            patch: 0,
+        },
+        pattern: "R_Gb",
+        target_replacement: "by_volume_gib",
+    },
+    ProtocolSunsetSpec {
+        id: "SUNSET-ARCHIVE-MAINTPK2",
+        sunset_ver: SemVer3 {
+            major: 5,
+            minor: 0,
+            patch: 0,
+        },
+        pattern: "MAINTPK2",
+        target_replacement: "MAINTPK3 streaming Zlib archive",
+    },
+    ProtocolSunsetSpec {
+        id: "SUNSET-JARGON-AUTOGC",
+        sunset_ver: SemVer3 {
+            major: 5,
+            minor: 0,
+            patch: 0,
+        },
+        pattern: "AutoGC",
+        target_replacement: "storage_reclaim / StorageReclaim",
+    },
+    ProtocolSunsetSpec {
+        id: "SUNSET-JARGON-DISKGC",
+        sunset_ver: SemVer3 {
+            major: 5,
+            minor: 0,
+            patch: 0,
+        },
+        pattern: "DiskGC",
+        target_replacement: "storage_reclaim / StorageReclaim",
+    },
+    ProtocolSunsetSpec {
+        id: "SUNSET-JARGON-MEMCACHE",
+        sunset_ver: SemVer3 {
+            major: 5,
+            minor: 0,
+            patch: 0,
+        },
+        pattern: "memcache",
+        target_replacement: "memory_file_cache",
     },
 ];
 
@@ -415,6 +505,7 @@ fn evaluate_compat_workspace_with_spec(
     let mut documented_suppressions = Vec::new();
 
     let mut accum = ScanAccum {
+        current_ver,
         metrics: &mut metrics,
         violations: &mut violations,
         entry_hits: &mut entry_hits,
@@ -440,23 +531,6 @@ fn evaluate_compat_workspace_with_spec(
             &allowed_schema,
             &mut accum,
         );
-        for item in PROTOCOL_SUNSET_SCHEDULE {
-            if current_ver >= item.sunset_ver && raw.contains(item.pattern) {
-                accum.metrics.expired_entries += 1;
-                accum.violations.push(CompatViolation {
-                    code: "PROTOCOL_SUNSET_EXPIRED",
-                    dimension: "ProtocolSunset",
-                    file: rel.clone(),
-                    line: 1,
-                    pattern: item.pattern.to_owned(),
-                    message: format!(
-                        "{} expired at v{} (replace with: {})",
-                        item.id, item.sunset_ver, item.target_replacement
-                    ),
-                    remediation: item.target_replacement.to_owned(),
-                });
-            }
-        }
     }
 
     let mut registry = Vec::with_capacity(registry_spec.len());
@@ -987,7 +1061,7 @@ const OLD_DIR: &str = r"%LOCALAPPDATA%\PC-Maintenance";
     }
 
     #[test]
-    fn compat_gate_enforces_7_tier_dag_ring0_and_structure_hygiene() {
+    fn compat_gate_enforces_6_tier_dag_isolation_and_structure_hygiene() {
         let sb = tempfile::tempdir().ok();
         let Some(sb) = sb else {
             return;
@@ -999,19 +1073,12 @@ const OLD_DIR: &str = r"%LOCALAPPDATA%\PC-Maintenance";
             .join("maint-primitives")
             .join("src");
         let bad_tier = sb.path().join("crates").join("legacy-crate").join("src");
-        let exp_src = sb
-            .path()
-            .join("crates")
-            .join("experimental")
-            .join("maint-ring0-abi")
-            .join("src");
         assert!(fs::create_dir_all(&core_src).is_ok());
         assert!(fs::create_dir_all(&bad_tier).is_ok());
-        assert!(fs::create_dir_all(&exp_src).is_ok());
         assert!(
             fs::write(
                 sb.path().join("Cargo.toml"),
-                "[workspace]\nmembers = [\n    \"crates/core/maint-primitives\",\n    \"crates/experimental/maint-ring0-abi\",\n]\n",
+                "[workspace]\nmembers = [\n    \"crates/core/maint-primitives\",\n]\n",
             )
             .is_ok()
         );
@@ -1022,16 +1089,14 @@ const OLD_DIR: &str = r"%LOCALAPPDATA%\PC-Maintenance";
             )
             .is_ok()
         );
-        assert!(fs::write(core_src.join("common.rs"), "pub fn bad() {}\n").is_ok());
-        assert!(fs::write(core_src.join("helper.sh"), "#!/bin/sh\n").is_ok());
         assert!(
             fs::write(
-                sb.path().join("crates").join("experimental").join("maint-ring0-abi").join("Cargo.toml"),
-                "[package]\nname = \"maint-ring0-abi\"\nversion.workspace = true\nedition.workspace = true\nrust-version.workspace = true\n[lints]\nworkspace = true\n",
+                core_src.join("common.rs"),
+                "pub fn bad() -> &'static str { \"AutoGC\" }\n"
             )
             .is_ok()
         );
-        assert!(fs::write(exp_src.join("lib.rs"), "pub fn unhidden() {}\n").is_ok());
+        assert!(fs::write(core_src.join("helper.sh"), "#!/bin/sh\n").is_ok());
         assert!(
             fs::write(
                 sb.path().join("README.md"),
@@ -1040,19 +1105,18 @@ const OLD_DIR: &str = r"%LOCALAPPDATA%\PC-Maintenance";
             .is_ok()
         );
 
-        let rep = evaluate_compat_workspace(sb.path(), SemVer3::new(3, 20, 0));
+        let rep = evaluate_compat_workspace(sb.path(), SemVer3::new(5, 0, 0));
         assert!(rep.is_ok());
         if let Ok(r) = rep {
             assert!(!r.ok);
             for expected in [
                 "INVALID_CRATE_TIER_DIR",
                 "EXPERIMENTAL_RING0_EXPOSED",
-                "EXPERIMENTAL_PUBLISH_EXPOSED",
-                "RING0_DOC_HIDDEN_MISSING",
                 "EXPERIMENTAL_RING0_DOC_EXPOSURE",
                 "VAGUE_MODULE_OR_FILE",
                 "NON_RUST_ASSET_IN_SRC",
                 "UNREGISTERED_LEGACY_BRAND",
+                "PROTOCOL_SUNSET_EXPIRED",
             ] {
                 assert!(
                     r.violations.iter().any(|v| v.code == expected),

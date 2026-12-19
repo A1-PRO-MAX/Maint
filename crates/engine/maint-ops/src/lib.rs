@@ -14,6 +14,7 @@ pub mod governance_gate;
 pub mod manual;
 pub mod mcp;
 pub mod net_stacks;
+pub mod persist;
 #[cfg(not(windows))]
 mod portable_facades;
 pub mod services;

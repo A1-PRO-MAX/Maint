@@ -9,7 +9,7 @@ use maint_core::config::catalog::{
 };
 use maint_core::config::{OutPaths, Policy, SubAgentGcCfg};
 use maint_core::math::round_n;
-use maint_sessions::archive::seal_cold_session;
+use maint_sessions::archive::{SealColdSessionOpts, seal_cold_session};
 use maint_sessions::catalog::{mark_sessions_reclaimed, open_sessions_catalog};
 use std::path::{Path, PathBuf};
 
@@ -197,13 +197,17 @@ pub fn execute_subagent_gc_items(
         } else {
             item.session_id.clone()
         };
+        let srcs = [p.to_path_buf()];
         match seal_cold_session(
-            out_dir,
-            &item.agent,
-            &sid,
-            &[p.to_path_buf()],
-            &policy.session_governance.archive_vault,
-            true,
+            &SealColdSessionOpts {
+                out_dir,
+                agent: &item.agent,
+                session_id: &sid,
+                sources: &srcs,
+                cfg: &policy.session_governance.archive_vault,
+                remove_originals: true,
+                verify_after_seal: true,
+            },
             |cp| policy.is_protected_path(cp),
         ) {
             Ok(receipt) if receipt.removed_originals => {

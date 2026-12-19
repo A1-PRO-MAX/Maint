@@ -1,5 +1,4 @@
-//! Strictly T0 read-only MCP tool dispatcher for Open Telemetry Bus `/mcp`, unified on
-//! `maint_protocol::OperationId` metadata lookup.
+//! Strictly read-only MCP tool dispatcher for Open Telemetry Bus `/mcp`.
 
 use maint_core::config::TelemetryDigestCfg;
 use maint_core::{ExecutionContext, OutPaths};
@@ -9,13 +8,11 @@ use maint_observe::facade::{
     read_bounded_json_text, read_cached_token_analytics, read_config_slice_payload,
 };
 use maint_observe::telemetry_digest::{DigestWindowQuery, build_open_bus_discovery_payload};
-use maint_protocol::{
-    McpToolCallErr, McpToolCallResult, OperationId, lookup_mcp_operation_with_target,
-};
+use maint_protocol::{McpToolCallErr, McpToolCallResult};
 use serde_json::{Value, json};
 
 use crate::PushRuntimeState;
-use crate::http_router::get_or_build_cached_digest;
+use crate::routes_telemetry::get_or_build_cached_digest;
 
 const MAX_BOUNDED_MCP_RESOURCE_BYTES: usize = maint_core::config::catalog::MAX_MCP_RESOURCE_BYTES;
 
@@ -40,20 +37,6 @@ pub(super) fn call_tool(
         ));
     }
 
-    let (action_hint, target_hint) = match name {
-        "maint_telemetry" => (args.get("kind").and_then(Value::as_str), None),
-        "maint_control_plane" => (
-            args.get("action").and_then(Value::as_str),
-            args.get("section").and_then(Value::as_str),
-        ),
-        _ => (
-            args.get("action").and_then(Value::as_str),
-            args.get("target").and_then(Value::as_str),
-        ),
-    };
-    let _op_id: OperationId = lookup_mcp_operation_with_target(name, action_hint, target_hint)
-        .map_or(OperationId::UNKNOWN, |d| d.op_code);
-
     match name {
         "maint_observe" => {
             let act = args
@@ -70,7 +53,7 @@ pub(super) fn call_tool(
                 if args.get("cachedOnly").and_then(Value::as_bool) == Some(false) {
                     return Err(McpToolCallErr::Protocol(
                         -32602,
-                        "Open Bus `maint_observe(audit)` is strictly T0 cached read-only (`cachedOnly=false` forbidden)".to_owned(),
+                        "Open Bus `maint_observe(audit)` is strictly read-only (`cachedOnly=false` forbidden)".to_owned(),
                     ));
                 }
                 let p = OutPaths::new(out_dir).audit_latest_json();
@@ -151,7 +134,8 @@ pub(super) fn call_tool(
             {
                 return Err(McpToolCallErr::Protocol(
                     -32602,
-                    "Open Bus `maint_telemetry` is strictly T0 read-only (`refresh`/`push` forbidden)".to_owned(),
+                    "Open Bus `maint_telemetry` is strictly read-only (`refresh`/`push` forbidden)"
+                        .to_owned(),
                 ));
             }
             let kind = args
@@ -258,14 +242,14 @@ pub(super) fn call_tool(
                 other => Err(McpToolCallErr::Protocol(
                     -32602,
                     format!(
-                        "Open Bus `maint_control_plane` only allows T0 read-only `config.domains` or `config.get` (got `{other}`)"
+                        "Open Bus `maint_control_plane` only allows read-only `config.domains` or `config.get` (got `{other}`)"
                     ),
                 )),
             }
         }
         other => Err(McpToolCallErr::Protocol(
             -32601,
-            format!("tool `{other}` not exposed on T0 Open Bus"),
+            format!("tool `{other}` not exposed on read-only Open Bus"),
         )),
     }
 }

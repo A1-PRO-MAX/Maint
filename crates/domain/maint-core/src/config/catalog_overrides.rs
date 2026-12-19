@@ -287,16 +287,12 @@ fn merge_task_entries(
     extra: &[crate::config::governance_cfg::ElevationTaskEntry],
 ) {
     for item in extra {
-        let norm = item
-            .task_name
-            .trim()
-            .trim_start_matches('\\')
-            .to_ascii_lowercase();
+        let norm = item.task_name.trim().trim_start_matches('\\');
         if let Some(slot) = dst.iter_mut().find(|x| {
             x.task_name
                 .trim()
                 .trim_start_matches('\\')
-                .eq_ignore_ascii_case(&norm)
+                .eq_ignore_ascii_case(norm)
         }) {
             *slot = item.clone();
         } else {

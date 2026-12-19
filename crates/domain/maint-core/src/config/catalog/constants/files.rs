@@ -1,0 +1,255 @@
+pub const BIN_MAINT_EXE: &str = "maint.exe";
+pub const BIN_MAINT_DEV_EXE: &str = "maint-dev.exe";
+pub const BIN_MAINTD_USER_EXE: &str = "maintd-user.exe";
+pub const BIN_MAINTD_SYS_EXE: &str = "maintd-sys.exe";
+
+/// Production executables bundled in `<main_dir>\bin` and release archives.
+pub const CORE_BINARIES: &[&str] = &[BIN_MAINT_EXE, BIN_MAINTD_USER_EXE, BIN_MAINTD_SYS_EXE];
+
+pub const DIR_BIN: &str = "bin";
+pub const DIR_CONFIG: &str = "config";
+pub const DIR_DOCS: &str = "docs";
+pub const DIR_LIB: &str = "lib";
+pub const DIR_RELEASES: &str = "releases";
+pub const DIR_LOGS: &str = "logs";
+pub const DIR_STATE: &str = "state";
+pub const DIR_REPORTS: &str = "reports";
+pub const DIR_ANALYTICS: &str = "analytics";
+pub const DIR_CONTEXT: &str = "context";
+pub const DIR_SESSIONS: &str = "sessions";
+pub const DIR_SESSION_ARCHIVES: &str = "archives";
+pub const DIR_QUARANTINE: &str = "quarantine";
+pub const DIR_PLANS: &str = "plans";
+pub const DIR_INCIDENTS: &str = "incidents";
+pub const DIR_ARCHIVE: &str = "archive";
+pub const DIR_TMP: &str = "tmp";
+pub const DIR_LAST_GOOD: &str = "last-good";
+pub const DIR_NETWORK_LKG_RING: &str = "network-lkg-ring";
+pub const DIR_COMPANIONS: &str = "companions";
+pub const DIR_DISTILLED: &str = "distilled";
+pub const DIR_BACKUPS: &str = "backups";
+pub const DIR_REG: &str = "reg";
+pub const DIR_PURGATORY: &str = "purgatory";
+pub const DIR_BACKUP: &str = ".deploy-backup";
+pub const DIR_BENCHES: &str = "benches";
+pub const DIR_DIST: &str = "dist";
+pub const DIR_SETUP: &str = "setup";
+
+pub const FILE_POLICY_JSON: &str = "policy.json";
+pub const FILE_POLICY_LOCAL_JSON: &str = "policy.local.json";
+pub const FILE_NETWORK_JSON: &str = "network.json";
+pub const FILE_NETWORK_LOCAL_JSON: &str = "network.local.json";
+pub const FILE_CATALOG_OVERRIDES_JSON: &str = "catalog-overrides.json";
+pub const FILE_CATALOG_OVERRIDES_LOCAL_JSON: &str = "catalog-overrides.local.json";
+pub const FILE_LOGGING_POLICY_JSON: &str = "logging-policy.json";
+pub const FILE_LOGGING_POLICY_LOCAL_JSON: &str = "logging-policy.local.json";
+pub const FILE_THIRD_PARTY_EXTENSIONS_JSON: &str = "third-party-extensions.json";
+pub const FILE_DNS_DOH_CONFIG_JSON: &str = "dns-doh-config.json";
+pub const FILE_DNS_HEALTH_JSON: &str = "dns-health.json";
+pub const FILE_DOCS_CONTRACT_JSON: &str = "docs-contract.json";
+pub const FILE_DOCS_CONTRACT_DOT_JSON: &str = ".docs-contract.json";
+pub const FILE_BUILD_MANIFEST_JSON: &str = "maint-build-manifest.json";
+
+pub const FILE_AUDIT_LATEST_JSON: &str = "audit-latest.json";
+pub const FILE_AUDIT_LATEST_MD: &str = "audit-latest.md";
+pub const FILE_AUDIT_LOG: &str = "audit.log";
+pub const FILE_BOOT_SNAPSHOTS_JSONL: &str = "boot-snapshots.jsonl";
+pub const FILE_RESOURCE_SPIKES_JSONL: &str = "resource-spikes.jsonl";
+pub const FILE_RUNTIME_TREND_JSONL: &str = "runtime-trend.jsonl";
+pub const FILE_HISTORY_METRICS_JSONL: &str = "history-metrics.jsonl";
+pub const FILE_ELEVATED_SNAPSHOT_JSON: &str = "elevated-system-snapshot.json";
+pub const FILE_MEMCACHE_TREND_LATEST_JSON: &str = "mem-cache-trend-latest.json";
+pub const FILE_GC_TREND_LATEST_JSON: &str = "gc-trend-latest.json";
+pub const FILE_GC_TREND_LATEST_MD: &str = "gc-trend-latest.md";
+pub const FILE_TELEMETRY_DIGEST_LATEST_JSON: &str = "telemetry-digest-latest.json";
+pub const FILE_TELEMETRY_DIGEST_LATEST_MD: &str = "telemetry-digest-latest.md";
+pub const FILE_TELEMETRY_DIGEST_HISTORY_JSONL: &str = "telemetry-digest-history.jsonl";
+pub const FILE_TELEMETRY_OPENMETRICS_PROM: &str = "telemetry.prom";
+pub const FILE_TELEMETRY_OTLP_LATEST_JSON: &str = "otlp-metrics-latest.json";
+pub const FILE_TELEMETRY_PUSH_STREAM_JSONL: &str = "push-stream.jsonl";
+pub const FILE_TELEMETRY_PUSH_TOKEN: &str = "telemetry-push-token";
+pub const FILE_INCIDENTS_INDEX_JSON: &str = "incidents-index.json";
+pub const FILE_MAINT_EVENTS_JSONL: &str = "maintenance.jsonl";
+pub const FILE_RUNTIME_GOVERNOR_STATE_JSON: &str = "runtime-governor-state.json";
+pub const FILE_AUTOGC_ACTIVE_JSON: &str = "autogc-active.json";
+pub const FILE_SCAN_ZONES_CACHE_JSON: &str = "scan-zones-cache.json";
+pub const FILE_DAEMON_USER_STATE_JSON: &str = "daemon-user-state.json";
+pub const FILE_DAEMON_SYS_STATE_JSON: &str = "daemon-sys-state.json";
+pub const FILE_CASCADE_PROXY_STATE_JSON: &str = "cascade-proxy-state.json";
+pub const FILE_ENV_TZ_BASELINE_JSON: &str = "env-tz-baseline.json";
+pub const FILE_TZ_SYNC_REQUEST_JSON: &str = "tz-sync-request.json";
+pub const FILE_USAGE_LEDGER_SQLITE: &str = "usage-ledger.sqlite";
+pub const FILE_TOKEN_ANALYTICS_LATEST_JSON: &str = "token-analytics-latest.json";
+pub const FILE_TOKEN_ANALYTICS_LATEST_MD: &str = "token-analytics-latest.md";
+pub const FILE_SESSIONS_ANALYTICS_LATEST_JSON: &str = "sessions-analytics-latest.json";
+pub const FILE_SESSIONS_ANALYTICS_LATEST_MD: &str = "sessions-analytics-latest.md";
+pub const FILE_SESSIONS_INDEX_JSONL: &str = "sessions-index.jsonl";
+pub const FILE_SESSIONS_CATALOG_SQLITE: &str = "sessions-catalog.sqlite";
+pub const FILE_SESSIONS_IR_JSONL: &str = "sessions-ir.jsonl";
+pub const FILE_SESSION_LIFECYCLE_STATE_JSON: &str = "session-lifecycle-state.json";
+pub const FILE_SESSION_ZSTD_DICT: &str = "jsonl-v1.zdict";
+pub const FILE_GC_LEDGER_JSONL: &str = "gc-ledger.jsonl";
+pub const FILE_GC_SYNC_STATE_JSON: &str = "gc-sync-state.json";
+pub const FILE_AUTOGC_LATEST_JSON: &str = "autogc-latest.json";
+pub const FILE_AUTOGC_LATEST_MD: &str = "autogc-latest.md";
+pub const FILE_AUTOGC_PATHS_JSON: &str = "autogc-paths.json";
+pub const FILE_CONTEXT_AUDIT_LATEST_JSON: &str = "context-audit-latest.json";
+pub const FILE_CONTEXT_AUDIT_LATEST_MD: &str = "context-audit-latest.md";
+pub const FILE_CONTEXT_ANALYTICS_LATEST_JSON: &str = "context-analytics-latest.json";
+pub const FILE_CONTEXT_CACHE_JSON: &str = "context-cache.json";
+pub const FILE_CONTEXT_HISTORY_JSONL: &str = "context-history.jsonl";
+pub const FILE_DISTILL_INDEX_JSON: &str = "distill-index.json";
+pub const FILE_MAINTENANCE_LOG: &str = "maintenance.log";
+pub const FILE_AUTOGC_ROTATING_LOG: &str = "auto-gc.log";
+pub const FILE_CLEAN_ROTATING_LOG: &str = "clean.log";
+pub const FILE_MEMCACHE_TREND_LATEST_MD: &str = "mem-cache-trend-latest.md";
+pub const FILE_DEDUP_EDGE_CACHE_BLAKE3_BIN: &str = "dedup-edge-cache-blake3.bin";
+pub const FILE_TIMEZONE_CASCADE_LOG: &str = "timezone-cascade.log";
+pub const FILE_SERVICE_LOG: &str = "service.log";
+pub const FILE_BRIDGE_LOG: &str = "bridge.log";
+pub const FILE_BRIDGE_ERROR_LOG: &str = "bridge-error.log";
+pub const FILE_ROLLBACK_JSON: &str = "rollback.json";
+pub const FILE_INFERENCE_CACHE_DB: &str = "inference_cache.db";
+pub const FILE_DEPLOY_AUDIT_JSONL: &str = "deploy-audit.jsonl";
+pub const FILE_DEPLOYMENTS_JSONL: &str = "deployments.jsonl";
+pub const FILE_DEPLOYMENTS_README: &str = "README.md";
+pub const FILE_UAC_PLAN_JSON: &str = "uac-plan.json";
+pub const FILE_RELOAD_TRACE_JSON: &str = "reload-trace.json";
+pub const FILE_QUARANTINE_MSI_RECEIPT_JSON: &str = "quarantine-msi-receipt.json";
+pub const FILE_DISKPART_COMPACT_TXT: &str = "diskpart-compact.txt";
+pub const FILE_MEMORY_BRIDGE_REGISTRY_JSON: &str = "registry.json";
+
+pub const SQLITE_SIDECAR_SUFFIXES: &[&str] = &["-wal", "-shm", "-journal"];
+pub const SQLITE_JOURNAL_EXT_SUFFIXES: &[&str] = &[
+    "db-wal",
+    "db-shm",
+    "db-journal",
+    "sqlite-wal",
+    "sqlite-shm",
+    "sqlite-journal",
+];
+pub const DEFAULT_SQLITE_BUSY_TIMEOUT_MS: u64 = 5_000;
+pub const DEFAULT_SQLITE_READONLY_TIMEOUT_MS: u64 = 3_000;
+
+pub const FILE_CARGO_TOML: &str = "Cargo.toml";
+pub const FILE_CARGO_LOCK: &str = "Cargo.lock";
+pub const FILE_CHANGELOG_MD: &str = "CHANGELOG.md";
+pub const FILE_CHANGELOG_ZH_MD: &str = "CHANGELOG.zh-CN.md";
+pub const FILE_BASELINE_JSON: &str = "baseline.json";
+pub const FILE_AGENTS_MD: &str = "AGENTS.md";
+pub const FILE_README_MD: &str = "README.md";
+pub const FILE_README_ZH_MD: &str = "README.zh-CN.md";
+pub const FILE_CONTRACT_DOC: &str = "agent-telemetry-contract.md";
+pub const DEFAULT_HISTORY_DOC_REL: &str = "docs/evolution-and-architecture.md";
+pub const DIR_RELEASES_DOCS_UNIX: &str = "docs/releases/";
+
+/// Machine-agnostic core configuration manifests under `<main_dir>\config`.
+pub const CORE_CONFIG_FILES: &[&str] = &[
+    FILE_POLICY_JSON,
+    FILE_NETWORK_JSON,
+    FILE_LOGGING_POLICY_JSON,
+];
+
+/// Site-specific overlay files permitted during `--site-overlay-dir` merges.
+pub const SITE_OVERLAY_FILES: &[&str] = &[
+    FILE_POLICY_LOCAL_JSON,
+    FILE_NETWORK_LOCAL_JSON,
+    FILE_LOGGING_POLICY_LOCAL_JSON,
+    FILE_CATALOG_OVERRIDES_LOCAL_JSON,
+    FILE_README_MD,
+    FILE_AGENTS_MD,
+];
+
+/// Root-level documentation files copied alongside release bundles.
+pub const RELEASE_ROOT_DOCS: &[&str] = &[
+    FILE_README_MD,
+    FILE_README_ZH_MD,
+    FILE_CHANGELOG_MD,
+    FILE_CHANGELOG_ZH_MD,
+];
+
+pub const REL_BIN_DIR: &str = DIR_BIN;
+pub const REL_CONFIG_DIR: &str = DIR_CONFIG;
+pub const REL_DOCS_DIR: &str = DIR_DOCS;
+pub const REL_LIB_DIR: &str = DIR_LIB;
+pub const REL_RELEASES_DIR: &str = DIR_RELEASES;
+pub const REL_BACKUP_ROOT: &str = DIR_BACKUP;
+pub const REL_LAST_GOOD_BACKUP: &str = ".deploy-backup/last-good";
+pub const REL_PURGATORY_BACKUP: &str = ".deploy-backup/purgatory";
+pub const REL_DEPLOY_GENERATIONS_DIR: &str = ".deploy-backup/generations";
+pub const FILE_ROLLBACK_META_JSON: &str = "snapshot-meta.json";
+pub const FILE_AGENT_CATALOG_DEF_EXT: &str = ".sha256";
+
+pub const REL_BUILD_MANIFEST: &str = "bin/maint-build-manifest.json";
+pub const REL_POLICY_JSON: &str = "config/policy.json";
+pub const REL_POLICY_LOCAL_JSON: &str = "config/policy.local.json";
+pub const REL_NETWORK_JSON: &str = "config/network.json";
+pub const REL_NETWORK_LOCAL_JSON: &str = "config/network.local.json";
+pub const REL_CATALOG_OVERRIDES_LOCAL_JSON: &str = "config/catalog-overrides.local.json";
+pub const REL_LOGGING_POLICY_JSON: &str = "config/logging-policy.json";
+pub const REL_LOGGING_POLICY_LOCAL_JSON: &str = "config/logging-policy.local.json";
+pub const REL_GOVERNANCE_MATRIX_JSON: &str = "config/governance-matrix.json";
+pub const REL_ELEVATION_REGISTRY_JSON: &str = "config/elevation-registry.json";
+pub const REL_NETWORK_STACKS_JSON: &str = "config/network-stacks.json";
+pub const REL_NETWORK_STACKS_LOCAL_JSON: &str = "config/network-stacks.local.json";
+pub const REL_CONTRACT_DOC: &str = "docs/agent-telemetry-contract.md";
+pub const REL_BRIDGE_SYNC_LAST_LOG: &str = "logs/memory-bridge-sync-last.log";
+pub const REL_BRIDGE_SYNC_LATEST_JSON: &str = "analytics/sessions/memory-bridge-sync-latest.json";
+pub const REL_PORTS_JSON: &str = "config/ports.json";
+pub const REL_ARCHIVE_DNS_DOH_CONFIG: &str = "archive/dns-doh-config.json";
+pub const REL_ARCHIVE_DNS_HEALTH: &str = "archive/dns-health.json";
+pub const REL_MAINT_EVENTS_JSONL: &str = "logs/maintenance.jsonl";
+pub const REL_DEPLOYMENT_LEDGER: &str = "releases/deployments.jsonl";
+pub const REL_DEPLOYMENTS_README: &str = "releases/README.md";
+pub const REL_DEPLOY_AUDIT_LOG: &str = "logs/deploy-audit.jsonl";
+pub const REL_AUTOGC_ACTIVE_LOCK: &str = "logs/autogc-active.json";
+pub const REL_DAEMON_SYS_STATE: &str = "state/daemon-sys-state.json";
+pub const REL_DAEMON_USER_STATE: &str = "state/daemon-user-state.json";
+pub const REL_CASCADE_PROXY_STATE: &str = "state/cascade-proxy-state.json";
+pub const REL_ENV_TZ_BASELINE: &str = "state/env-tz-baseline.json";
+pub const REL_TZ_SYNC_REQUEST: &str = "state/tz-sync-request.json";
+
+pub const FILE_DNS_BASELINE_JSON: &str = "dns-baseline.json";
+pub const FILE_DNS_APPLIED_JSON: &str = "dns-applied.json";
+pub const FILE_DNS_DOH_DISABLED_FLAG: &str = "dns-doh-disabled.flag";
+pub const FILE_DNS_SWITCH_LOG: &str = "dns-switch.log";
+pub const FILE_DNS_RESTORE_LOG: &str = "dns-restore.log";
+pub const FILE_DNS_GUARD_LOG: &str = "dns-guard.log";
+pub const FILE_WSL_PROXY_DISABLED_FLAG: &str = "wsl-proxy-disabled.flag";
+pub const FILE_CURRENT_TZ_IANA: &str = "current-tz.iana";
+pub const FILE_AUDIT_LATEST_PREFIX: &str = "audit-latest";
+pub const FILE_AUTOGC_LATEST_PREFIX: &str = "autogc-latest";
+pub const FILE_DEVDRIVE_SETUP_LOG: &str = "devdrive-setup.log";
+pub const FILE_BOOT_OPT_BACKUP_PREFIX: &str = "boot-opt-backup-";
+
+pub const DEFAULT_LOG_NEVER_DELETE: &[&str] = &[
+    FILE_MAINT_EVENTS_JSONL,
+    FILE_MAINTENANCE_LOG,
+    FILE_AUDIT_LOG,
+    FILE_AUDIT_LATEST_MD,
+    FILE_AUDIT_LATEST_JSON,
+    FILE_AUTOGC_LATEST_MD,
+    FILE_AUTOGC_LATEST_JSON,
+    FILE_AUTOGC_PATHS_JSON,
+    FILE_CONTEXT_AUDIT_LATEST_MD,
+    FILE_CONTEXT_AUDIT_LATEST_JSON,
+    FILE_CONTEXT_HISTORY_JSONL,
+    FILE_GC_TREND_LATEST_MD,
+    FILE_GC_TREND_LATEST_JSON,
+    FILE_MEMCACHE_TREND_LATEST_MD,
+    FILE_MEMCACHE_TREND_LATEST_JSON,
+    FILE_GC_LEDGER_JSONL,
+    FILE_HISTORY_METRICS_JSONL,
+    FILE_BOOT_SNAPSHOTS_JSONL,
+    FILE_RESOURCE_SPIKES_JSONL,
+    FILE_RUNTIME_TREND_JSONL,
+    FILE_RUNTIME_GOVERNOR_STATE_JSON,
+    FILE_ELEVATED_SNAPSHOT_JSON,
+    FILE_DISTILL_INDEX_JSON,
+    FILE_INCIDENTS_INDEX_JSON,
+];
+
+pub const DEFAULT_LOG_PROTECTED_PATTERNS: &[&str] = &[
+    r"^devdrive-setup\.log$",
+    r"^boot-opt-backup-.*\.json(?:\.gz)?$",
+];

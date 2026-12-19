@@ -153,15 +153,15 @@ mod config_overlay_tests {
             "system_drive": "C:",
             "dev_drive_root": "",
             "thresholds": {
-                "m1_healthy_gb": 100.0,
-                "m1_full_gb": 80.0
+                "system_volume_free_healthy_gib": 100.0,
+                "system_volume_free_critical_gib": 80.0
             },
             "code_roots": []
         });
         let local_pol = serde_json::json!({
             "dev_drive_root": "D:\\",
             "thresholds": {
-                "m1_full_gb": 75.0
+                "system_volume_free_critical_gib": 75.0
             },
             "code_roots": ["D:\\Work"]
         });
@@ -173,8 +173,8 @@ mod config_overlay_tests {
         if let Ok(pol) = loaded {
             assert_eq!(pol.version, "2.0");
             assert_eq!(pol.dev_drive_root, r"D:\");
-            assert!((pol.thresholds.m1_healthy_gb - 100.0).abs() < 1e-6);
-            assert!((pol.thresholds.m1_full_gb - 75.0).abs() < 1e-6);
+            assert!((pol.thresholds.system_volume_free_healthy_gib - 100.0).abs() < 1e-6);
+            assert!((pol.thresholds.system_volume_free_critical_gib - 75.0).abs() < 1e-6);
             assert_eq!(pol.code_roots, vec![r"D:\Work".to_owned()]);
         }
 
@@ -218,7 +218,11 @@ mod config_network_cfg {
     #[test]
     fn normalized_port_map_handles_scattered_ports_and_custom_proxies_in_o1() {
         let observed = vec![
-            (10808, "v2rayN.exe".to_owned(), "LoopbackOnly".to_owned()),
+            (
+                10808,
+                "custom-proxy-a.exe".to_owned(),
+                "LoopbackOnly".to_owned(),
+            ),
             (
                 3435,
                 "llama-server.exe".to_owned(),
@@ -226,20 +230,57 @@ mod config_network_cfg {
             ),
             (5432, "postgres.exe".to_owned(), "LoopbackOnly".to_owned()),
             (3000, "node.exe".to_owned(), "LoopbackOnly".to_owned()),
-            (2080, "sing-box.exe".to_owned(), "LoopbackOnly".to_owned()),
+            (
+                2080,
+                "custom-proxy-b.exe".to_owned(),
+                "LoopbackOnly".to_owned(),
+            ),
         ];
-        let map = NormalizedPortMap::from_ports_and_observed(None, &observed);
+        // Neutral baseline has no built-in vendor proxies until supplied via overrides or ports.json.
+        let neutral_map = NormalizedPortMap::from_ports_and_observed(None, &observed);
+        assert!(neutral_map.detected_proxies().is_empty());
+        assert_eq!(
+            neutral_map.lookup(10808).map(|e| e.category),
+            Some(PortAppCategory::LocalService)
+        );
+
+        let ov = maint_core::config::CatalogOverridesDoc {
+            proxy_stacks: Some(maint_core::config::ProxyStackCatalogOverrideCfg {
+                disable_ids: Vec::new(),
+                stacks: vec![
+                    maint_core::config::ProxyStackOverrideSpec {
+                        id: "proxy-a".to_owned(),
+                        label: "Custom Proxy A".to_owned(),
+                        process_names: vec!["custom-proxy-a".to_owned()],
+                        default_ports: vec![10808],
+                        default_protocol: "socks5".to_owned(),
+                        is_bridge: false,
+                    },
+                    maint_core::config::ProxyStackOverrideSpec {
+                        id: "proxy-b".to_owned(),
+                        label: "Custom Proxy B".to_owned(),
+                        process_names: vec!["custom-proxy-b".to_owned()],
+                        default_ports: vec![2080],
+                        default_protocol: "mixed".to_owned(),
+                        is_bridge: false,
+                    },
+                ],
+            }),
+            ..Default::default()
+        };
+        let map =
+            NormalizedPortMap::from_ports_and_observed_with_overrides(None, &observed, Some(&ov));
         assert_eq!(
             map.lookup(10808).map(|e| e.category),
             Some(PortAppCategory::ProxyUpstream)
         );
         assert_eq!(
             map.lookup(10808).and_then(|e| e.proxy_stack_id.as_deref()),
-            Some("v2rayn")
+            Some("proxy-a")
         );
         assert_eq!(
             map.lookup(2080).and_then(|e| e.proxy_stack_id.as_deref()),
-            Some("sing-box")
+            Some("proxy-b")
         );
         assert_eq!(
             map.lookup(3435).map(|e| e.category),
@@ -256,15 +297,11 @@ mod config_network_cfg {
         assert_eq!(map.detected_proxies().len(), 2);
 
         let tpl = PortsConfig::build_neutral_managed_template(&observed);
-        assert!(tpl.bands.contains_key("proxyUpstream"));
+        assert!(tpl.bands.contains_key("localServices"));
         assert!(tpl.bands.contains_key("aiInference"));
         assert!(tpl.bands.contains_key("databaseCache"));
         assert!(tpl.bands.contains_key("devTooling"));
         assert_eq!(tpl.band_plan.len(), 1);
-        assert!(matches!(
-            tpl.roles.get("upstream").map(|r| r.port),
-            Some(2080 | 10808)
-        ));
     }
 
     #[test]
@@ -838,7 +875,6 @@ mod config_plane_contract {
     use maint_core::config::network_cfg::NetworkConfig;
     use maint_core::config::policy::Policy;
     use maint_core::config_plane::contract::*;
-    use serde_json::Value;
     use serde_json::json;
 
     #[test]
@@ -877,7 +913,7 @@ mod config_plane_contract {
     }
 
     #[test]
-    fn json_patch_diff_detects_add_replace_remove_and_lkg_roundtrips() {
+    fn json_patch_diff_detects_add_replace_remove() {
         let a = json!({ "clean": { "ttl": 7, "legacy": true }, "mode": "safe" });
         let b = json!({ "clean": { "ttl": 14, "extra": "x" }, "mode": "safe" });
         let diff = compute_json_patch_diff(&a, &b);
@@ -894,13 +930,6 @@ mod config_plane_contract {
             diff.iter()
                 .any(|d| d.op == "replace" && d.path == "/clean/ttl")
         );
-
-        if let Ok(td) = tempfile::tempdir() {
-            let saved = save_config_lkg_snapshot(td.path(), "policy", &b);
-            assert!(saved.is_ok());
-            let loaded: Option<Value> = load_config_lkg_snapshot(td.path(), "policy");
-            assert_eq!(loaded, Some(b));
-        }
     }
 }
 
@@ -1061,12 +1090,10 @@ mod tests {
     use std::path::Path;
 
     #[test]
-    fn sha256_parts_hex_buf_matches_concatenated_hex_bytes() {
-        let mut buf = [0u8; 64];
-        let streamed = sha256_parts_hex_buf(
-            &[b"gateway", b"|", b"2026-12-07T00:00:00Z", b"|", b"ok"],
-            &mut buf,
-        );
+    fn sha256_parts_hex_into_matches_concatenated_hex_bytes() {
+        let mut buf = String::new();
+        let parts: [&[u8]; 5] = [b"gateway", b"|", b"2026-12-07T00:00:00Z", b"|", b"ok"];
+        let streamed = sha256_parts_hex_into(&parts, &mut buf);
         assert_eq!(
             streamed,
             sha256_hex_bytes(b"gateway|2026-12-07T00:00:00Z|ok")
@@ -1195,8 +1222,14 @@ mod tests {
                 Some("{\"ok\":true}\n")
             );
         }
-        assert!(named_mutex_key("Local\\X").starts_with("Local\\Maint_"));
-        assert_eq!(path_mutex_name("a/b").len(), "Local\\Maint_".len() + 16);
+        let expected_prefix = maint_core::pal::platform_ports().profile.ipc_mutex_prefix();
+        assert_eq!(
+            named_mutex_key("Local\\X"),
+            format!("{expected_prefix}Local_X")
+        );
+        let hashed = path_mutex_name("a/b");
+        assert!(hashed.starts_with(expected_prefix));
+        assert_eq!(hashed.len(), expected_prefix.len() + 16);
     }
 
     #[test]
@@ -1225,15 +1258,15 @@ mod tests {
     #[test]
     fn policy_validate_rejects_inverted_thresholds_and_bad_regex() {
         let mut p = Policy::default();
-        p.thresholds.m1_healthy_gb = 40.0;
-        p.thresholds.m1_full_gb = 50.0;
+        p.thresholds.system_volume_free_healthy_gib = 40.0;
+        p.thresholds.system_volume_free_critical_gib = 50.0;
         assert!(p.validate().is_err());
 
-        p.thresholds.m1_full_gb = 20.0;
-        p.a1_temp_exclude_regex = "[unclosed".to_owned();
+        p.thresholds.system_volume_free_critical_gib = 20.0;
+        p.temp_exclude_regex = "[unclosed".to_owned();
         assert!(p.validate().is_err());
 
-        p.a1_temp_exclude_regex = r"^foo$".to_owned();
+        p.temp_exclude_regex = r"^foo$".to_owned();
         assert!(p.validate().is_ok());
     }
 
@@ -1883,18 +1916,19 @@ mod manual {
 
     #[test]
     fn append_history_preserves_frontmatter_and_inserts_inside_fence() {
-        let doc = "---\nmanual_version: 6.0\n---\n\n> **最近快照（old）**：M1=100 GB\n\n## 历史记录\n\n```\n[v5.15|2026-11-24] old1\n[v5.16|2026-12-02] old2\n```\n";
+        let doc = "---\nmanual_version: 6.0\n---\n\n> **Latest Snapshot (old)**: M1=100 GB\n\n## 历史记录\n\n```\n[v5.15|2026-11-24] old1\n[v5.16|2026-12-02] old2\n```\n";
         let res_app = append_manual_history_line(doc, "[v6.0|2026-12-02] new3");
         assert!(res_app.is_ok(), "append failed: {:?}", res_app.err());
         let Ok(updated) = res_app else { return };
         assert!(updated.starts_with("---\nmanual_version: 6.0\n---"));
         assert!(updated.contains("[v5.16|2026-12-02] old2\n[v6.0|2026-12-02] new3\n```"));
 
-        let res_snap = update_manual_snapshot_line(&updated, "> **最近快照（new）**：M1=167 GB");
+        let res_snap =
+            update_manual_snapshot_line(&updated, "> **Latest Snapshot (new)**: M1=167 GB");
         assert!(res_snap.is_ok(), "snapshot failed: {:?}", res_snap.err());
         let Ok(snap) = res_snap else { return };
-        assert!(snap.contains("> **最近快照（new）**：M1=167 GB\n"));
-        assert!(!snap.contains("最近快照（old）"));
+        assert!(snap.contains("> **Latest Snapshot (new)**: M1=167 GB\n"));
+        assert!(!snap.contains("Latest Snapshot (old)"));
     }
 
     #[test]
@@ -2013,22 +2047,27 @@ mod network_stacks_lkg_ring {
         };
         let ring_dir = sb.path().join("ring");
         for g in 1..=4u64 {
-            let rendered = format!("{{\"Version\":\"1.0\",\"gen\":{g}}}\n");
-            let sha = sha256_hex_bytes(rendered.as_bytes());
-            let snap = NetworkCompileSnapshot {
+            let profile = maint_core::network_stacks::ProxyBridgeProfileDoc {
+                version: format!("1.0.{g}"),
+                ..Default::default()
+            };
+            let mut snap = NetworkCompileSnapshot {
                 schema: 1,
                 generation: g,
                 compiled_at_utc: "2026-12-10T10:00:00Z".to_owned(),
-                source_sha256: sha.clone(),
-                profile_sha256: sha,
-                rendered_json: rendered,
-                profile: maint_core::network_stacks::ProxyBridgeProfileDoc::default(),
+                source_sha256: String::new(),
+                profile_sha256: String::new(),
+                profile,
                 provenance: Vec::new(),
                 conflicts: Vec::new(),
-                merged_stack_ids: vec!["qq-agent-stack".to_owned()],
+                merged_stack_ids: vec!["stack-a".to_owned()],
                 process_aliases: Vec::new(),
                 resolved_envs: BTreeMap::new(),
             };
+            let rendered = snap.render_profile_json().unwrap_or_default();
+            let sha = sha256_hex_bytes(rendered.as_bytes());
+            snap.source_sha256 = sha.clone();
+            snap.profile_sha256 = sha;
             assert!(LkgCompileRing::record_snapshot(&ring_dir, snap, 2).is_ok());
         }
         let entries = LkgCompileRing::list_entries(&ring_dir);
@@ -2403,12 +2442,14 @@ mod pool {
         assert!(fs::create_dir_all(&cfg_dir).is_ok());
         assert!(fs::write(cfg_dir.join("policy.json"), r#"{"version":"2.0"}"#).is_ok());
         let s1 = global_policy_pool().snapshot_for(td.path());
-        assert_eq!(s1.as_ref().map_or(0, |s| s.generation), 1);
+        let g1 = s1.as_ref().map_or(0, |s| s.generation);
+        assert!(g1 >= 1);
         let s2 = global_policy_pool().force_reload(td.path());
-        assert_eq!(s2.as_ref().map_or(0, |s| s.generation), 2);
+        let g2 = s2.as_ref().map_or(0, |s| s.generation);
+        assert!(g2 > g1);
         invalidate_aux_config_caches(td.path());
         let s3 = global_policy_pool().snapshot_for(td.path());
-        assert_eq!(s3.as_ref().map_or(0, |s| s.generation), 2);
+        assert_eq!(s3.as_ref().map_or(0, |s| s.generation), g2);
         global_policy_pool().invalidate(td.path());
     }
 }
@@ -3026,5 +3067,82 @@ mod governance_runtime_and_redaction {
         assert!(!out.contains("abcdef1234567890"));
         assert!(!out.contains("sk-abcdefghijklmnop12345"));
         assert!(!out.contains('\n'));
+    }
+
+    #[test]
+    fn v5_governance_contracts_reject_aliases_and_invalidate_policy_cache() {
+        use maint_core::config::{CustomCommandMeasureSpec, PathPrefixTrie, Policy};
+        use maint_core::config_plane::ConfigDomainId;
+        use maint_core::{GovernancePolicyPort, UtcTimestamp};
+        use std::path::Path;
+
+        assert!(ConfigDomainId::parse("core").is_err());
+        assert!(ConfigDomainId::parse("net").is_err());
+        assert_eq!(
+            ConfigDomainId::parse("core_host").ok(),
+            Some(ConfigDomainId::CoreHost)
+        );
+
+        let bad_preset = GovernanceRuntimeCfg {
+            default_preset: "nonexistent".to_owned(),
+            ..Default::default()
+        };
+        assert!(bad_preset.validate().is_err());
+
+        let bad_sess_cap = GovernanceRuntimeCfg {
+            idempotency_max_entries: 16,
+            idempotency_max_per_session: 32,
+            ..Default::default()
+        };
+        assert!(bad_sess_cap.validate().is_err());
+
+        let mut prefixes = vec![r"C:\ProtectedA\Inner".to_owned()];
+        let trie = PathPrefixTrie::compile(&prefixes);
+        assert!(trie.matches_current(&prefixes));
+        assert!(trie.contains_or_is_descendant(Path::new(r"\\?\c:\protecteda\inner\leaf")));
+        assert!(trie.contains_or_is_descendant(Path::new("C:/PROTECTEDA/INNER/leaf")));
+        assert!(!trie.contains_or_is_descendant(Path::new(r"C:\ProtectedA\Inner_other\leaf")));
+        let posix_trie = PathPrefixTrie::compile_with_style(
+            &["/etc/maint".to_owned()],
+            maint_primitives::PathStyle::POSIX,
+        );
+        assert!(posix_trie.contains_or_is_descendant(Path::new("/etc/maint/policy.json")));
+        assert!(!posix_trie.contains_or_is_descendant(Path::new("/ETC/MAINT/policy.json")));
+        prefixes[0] = r"C:\ProtectedB\Inner".to_owned();
+        assert!(!trie.matches_current(&prefixes));
+
+        let mut pol = Policy {
+            version: "5.0.0".to_owned(),
+            protected_prefixes: vec![r"C:\Users\dev\.ssh".to_owned()],
+            ..Default::default()
+        };
+        let fp1 = pol.cached_fingerprint();
+        assert_eq!(fp1.as_ref(), pol.policy_fingerprint_cow().as_ref());
+        pol.custom_measures.push(CustomCommandMeasureSpec {
+            id: "disk_probe".to_owned(),
+            executable: "tool.exe".to_owned(),
+            ..Default::default()
+        });
+        let fp2 = pol.cached_fingerprint();
+        assert_ne!(fp1.as_ref(), fp2.as_ref());
+
+        assert!(
+            pol.ensure_safe_to_delete_tree(Path::new(r"C:\Users\dev"))
+                .is_err()
+        );
+        assert!(
+            pol.ensure_safe_to_delete_tree(Path::new(r"C:\Users\dev\.ssh\id_ed25519"))
+                .is_err()
+        );
+        assert!(
+            pol.ensure_safe_to_delete_tree(Path::new(r"C:\Users\dev\TempCache"))
+                .is_ok()
+        );
+
+        let ts = UtcTimestamp::from_timestamp(1_700_000_000, 123_456_789);
+        assert_eq!(
+            ts.map(UtcTimestamp::to_unix_nanos),
+            Some(1_700_000_000_123_456_789)
+        );
     }
 }

@@ -19,6 +19,7 @@ pub mod log_retention;
     feature = "full-scanners"
 ))]
 pub mod plan_engine;
+pub mod reclaim_ledger;
 #[cfg(all(windows, feature = "sqlite-sessions", feature = "full-scanners"))]
 pub mod sessions_pipeline;
 #[cfg(all(windows, feature = "full-scanners"))]

@@ -1,5 +1,69 @@
-pub use maint_core::open_bus::validate_reports_kind_section;
-use serde_json::{Value, json};
+//! Action-scoped argument pre-validation and telemetry report kind/section validation
+//! across all 6 orthogonal MCP cluster tools.
+
+pub(super) use super::output_schema::canonical_tool_output_schema_ref;
+pub use super::output_schema::{build_output_schema, canonical_tool_output_schema};
+use serde_json::Value;
+
+/// Canonical SSOT validation for `maint_telemetry(kind, section)` using v5 vocabulary.
+pub fn validate_reports_kind_section(kind: &str, section: &str) -> std::result::Result<(), String> {
+    let valid: &[&str] = match kind {
+        "logs" => &[
+            "summary",
+            "agent",
+            "trace",
+            "categories",
+            "recent",
+            "insights",
+            "health",
+            "all",
+        ],
+        "memory_file_cache" => &["summary", "kpis", "curves", "recent", "insights", "all"],
+        "storage_reclaim" => &[
+            "summary",
+            "categories",
+            "daily",
+            "recent",
+            "insights",
+            "all",
+        ],
+        "sessions" => &[
+            "summary",
+            "agent",
+            "tiers",
+            "reclaim",
+            "subagents",
+            "search",
+            "archives",
+            "gateway",
+            "all",
+        ],
+        "digest" => &[
+            "summary",
+            "kpis",
+            "curves",
+            "domains",
+            "insights",
+            "openmetrics",
+            "otlp",
+            "schema",
+            "all",
+        ],
+        other => {
+            return Err(format!(
+                "unknown report kind `{other}`; expected: logs, memory_file_cache, storage_reclaim, sessions, digest"
+            ));
+        }
+    };
+    if valid.contains(&section) {
+        Ok(())
+    } else {
+        Err(format!(
+            "section `{section}` is invalid for kind `{kind}`; valid sections: {}",
+            valid.join(", ")
+        ))
+    }
+}
 
 fn has_non_empty_str(args: &Value, key: &str) -> bool {
     args.get(key)
@@ -47,7 +111,7 @@ const ACTION_REQ_RULES: &[ActionReqRule] = &[
         actions: &[
             "unregister_zone",
             "unregister_rule",
-            "unregister_autogc_path",
+            "unregister_reclaim_path",
         ],
         req_strs: &["id"],
         req_objs: &[],
@@ -62,9 +126,9 @@ const ACTION_REQ_RULES: &[ActionReqRule] = &[
     },
     ActionReqRule {
         tool: "maint_storage_policy",
-        actions: &["register_autogc_path"],
+        actions: &["register_reclaim_path"],
         req_strs: &[],
-        req_objs: &["autogcRule"],
+        req_objs: &["reclaimRule"],
         req_value: false,
     },
     ActionReqRule {
@@ -76,9 +140,9 @@ const ACTION_REQ_RULES: &[ActionReqRule] = &[
     },
     ActionReqRule {
         tool: "maint_storage_policy",
-        actions: &["set_autogc_policy"],
+        actions: &["set_reclaim_policy"],
         req_strs: &[],
-        req_objs: &["autogcPolicy"],
+        req_objs: &["reclaimPolicy"],
         req_value: false,
     },
     ActionReqRule {
@@ -108,13 +172,6 @@ const ACTION_REQ_RULES: &[ActionReqRule] = &[
         req_strs: &[],
         req_objs: &[],
         req_value: true,
-    },
-    ActionReqRule {
-        tool: "maint_control_plane",
-        actions: &["config.reset_overlay"],
-        req_strs: &[],
-        req_objs: &[],
-        req_value: false,
     },
     ActionReqRule {
         tool: "maint_control_plane",
@@ -158,6 +215,27 @@ const ACTION_REQ_RULES: &[ActionReqRule] = &[
         req_value: false,
     },
     ActionReqRule {
+        tool: "maint_control_plane",
+        actions: &["peer.dispatch"],
+        req_strs: &["peerId", "tool"],
+        req_objs: &[],
+        req_value: false,
+    },
+    ActionReqRule {
+        tool: "maint_control_plane",
+        actions: &["peer.wake"],
+        req_strs: &["peerId"],
+        req_objs: &[],
+        req_value: false,
+    },
+    ActionReqRule {
+        tool: "maint_control_plane",
+        actions: &["scope.check"],
+        req_strs: &["path"],
+        req_objs: &[],
+        req_value: false,
+    },
+    ActionReqRule {
         tool: "maint_extensions",
         actions: &[
             "show",
@@ -175,6 +253,34 @@ const ACTION_REQ_RULES: &[ActionReqRule] = &[
         ],
         req_strs: &["id"],
         req_objs: &[],
+        req_value: false,
+    },
+    ActionReqRule {
+        tool: "maint_extensions",
+        actions: &["upsert_adapter"],
+        req_strs: &[],
+        req_objs: &["adapter"],
+        req_value: false,
+    },
+    ActionReqRule {
+        tool: "maint_extensions",
+        actions: &["upsert_custom_measure"],
+        req_strs: &[],
+        req_objs: &["measure"],
+        req_value: false,
+    },
+    ActionReqRule {
+        tool: "maint_extensions",
+        actions: &["upsert_custom_marker"],
+        req_strs: &[],
+        req_objs: &["customMarker"],
+        req_value: false,
+    },
+    ActionReqRule {
+        tool: "maint_extensions",
+        actions: &["upsert_companion"],
+        req_strs: &[],
+        req_objs: &["companion"],
         req_value: false,
     },
     ActionReqRule {
@@ -200,30 +306,23 @@ const ACTION_REQ_RULES: &[ActionReqRule] = &[
     },
     ActionReqRule {
         tool: "maint_extensions",
+        actions: &["upsert_adapter_rule"],
+        req_strs: &["adapterId"],
+        req_objs: &[],
+        req_value: false,
+    },
+    ActionReqRule {
+        tool: "maint_extensions",
+        actions: &["remove_adapter_rule"],
+        req_strs: &["adapterId", "ruleId"],
+        req_objs: &[],
+        req_value: false,
+    },
+    ActionReqRule {
+        tool: "maint_extensions",
         actions: &["set_subagent_gc"],
         req_strs: &[],
         req_objs: &["subagentGcPolicy"],
-        req_value: false,
-    },
-    ActionReqRule {
-        tool: "maint_control_plane",
-        actions: &["peer.dispatch"],
-        req_strs: &["peerId", "tool"],
-        req_objs: &[],
-        req_value: false,
-    },
-    ActionReqRule {
-        tool: "maint_control_plane",
-        actions: &["peer.wake"],
-        req_strs: &["peerId"],
-        req_objs: &[],
-        req_value: false,
-    },
-    ActionReqRule {
-        tool: "maint_control_plane",
-        actions: &["scope.check"],
-        req_strs: &["path"],
-        req_objs: &[],
         req_value: false,
     },
 ];
@@ -234,27 +333,57 @@ pub fn validate_clustered_action_args(
     action: &str,
     args: &Value,
 ) -> std::result::Result<(), String> {
-    if tool_name == "maint_control_plane"
-        && matches!(
+    if tool_name == "maint_control_plane" {
+        if matches!(
             action,
-            "config.set" | "config.patch" | "config.reset_overlay"
-        )
-        && !has_non_empty_str(args, "target")
-        && !has_non_empty_str(args, "domain")
-    {
-        return Err(format!(
-            "maint_control_plane action `{action}` requires non-empty `target` or `domain`"
-        ));
+            "config.get" | "config.set" | "config.patch" | "config.reset_overlay"
+        ) && !has_non_empty_str(args, "target")
+            && !has_non_empty_str(args, "domain")
+        {
+            return Err(format!(
+                "maint_control_plane action `{action}` requires non-empty `target` or `domain`"
+            ));
+        }
+        if action == "net.set_config"
+            && !has_object(args, "networkProfile")
+            && !has_object(args, "portsConfig")
+            && !has_object(args, "dnsDohConfig")
+            && !has_object(args, "processFamilies")
+        {
+            return Err(
+                "maint_control_plane action `net.set_config` requires one of: networkProfile, portsConfig, dnsDohConfig, processFamilies"
+                    .to_owned(),
+            );
+        }
+        if matches!(action, "governance.plan_apply" | "governance.apply")
+            && !has_non_empty_str(args, "governancePreset")
+            && !has_object(args, "governanceProfile")
+        {
+            return Err(format!(
+                "maint_control_plane action `{action}` requires `governancePreset` or `governanceProfile`"
+            ));
+        }
     }
     if tool_name == "maint_observe"
         && action == "inspect"
         && args.get("target").and_then(Value::as_str) == Some("probe_candidate")
         && !has_non_empty_str(args, "path")
-        && !has_object(args, "autogcRule")
+        && !has_object(args, "reclaimRule")
         && !has_object(args, "rule")
     {
         return Err(
-            "maint_observe(inspect, target=probe_candidate) requires one of: path, autogcRule, rule"
+            "maint_observe(inspect, target=probe_candidate) requires one of: path, reclaimRule, rule"
+                .to_owned(),
+        );
+    }
+    if tool_name == "maint_extensions"
+        && action == "upsert_adapter_rule"
+        && !has_object(args, "ruleOverride")
+        && !has_object(args, "extraRule")
+        && !has_object(args, "adapterOverride")
+    {
+        return Err(
+            "maint_extensions action `upsert_adapter_rule` requires one of: ruleOverride, extraRule, adapterOverride"
                 .to_owned(),
         );
     }
@@ -280,167 +409,4 @@ pub fn validate_clustered_action_args(
         }
     }
     Ok(())
-}
-
-/// Build a canonical Draft 2020-12 `outputSchema` object from typed property tuples.
-#[must_use]
-pub fn build_output_schema(fields: &[(&str, &str)], required: &[&str]) -> Value {
-    let mut props = serde_json::Map::with_capacity(fields.len() + 2);
-    props.insert("ok".to_owned(), json!({ "type": "boolean" }));
-    props.insert("truncated".to_owned(), json!({ "type": "boolean" }));
-    for &(name, ty) in fields {
-        let mut entry = serde_json::Map::with_capacity(1);
-        entry.insert("type".to_owned(), Value::String(ty.to_owned()));
-        props.insert(name.to_owned(), Value::Object(entry));
-    }
-    let req: Vec<Value> = if required.is_empty() {
-        vec![Value::String("ok".to_owned())]
-    } else {
-        required
-            .iter()
-            .map(|r| Value::String((*r).to_owned()))
-            .collect()
-    };
-    json!({
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "required": req,
-        "additionalProperties": true,
-        "properties": Value::Object(props)
-    })
-}
-
-pub(super) fn canonical_tool_output_schema_ref(name: &str) -> Option<&'static Value> {
-    use std::sync::OnceLock;
-    static OBS: OnceLock<Value> = OnceLock::new();
-    static TEL: OnceLock<Value> = OnceLock::new();
-    static REM: OnceLock<Value> = OnceLock::new();
-    static STO: OnceLock<Value> = OnceLock::new();
-    static CP: OnceLock<Value> = OnceLock::new();
-    static EXT: OnceLock<Value> = OnceLock::new();
-    match name {
-        "maint_observe" => Some(OBS.get_or_init(|| canonical_tool_output_schema_uncached(name))),
-        "maint_telemetry" => Some(TEL.get_or_init(|| canonical_tool_output_schema_uncached(name))),
-        "maint_remediate" => Some(REM.get_or_init(|| canonical_tool_output_schema_uncached(name))),
-        "maint_storage_policy" => {
-            Some(STO.get_or_init(|| canonical_tool_output_schema_uncached(name)))
-        }
-        "maint_control_plane" => {
-            Some(CP.get_or_init(|| canonical_tool_output_schema_uncached(name)))
-        }
-        "maint_extensions" => Some(EXT.get_or_init(|| canonical_tool_output_schema_uncached(name))),
-        _ => None,
-    }
-}
-
-/// Canonical shared `outputSchema` for any of the 6 physical cluster `maint_*` tools (used by both stdio & HTTP `/mcp`).
-#[must_use]
-pub fn canonical_tool_output_schema(name: &str) -> Value {
-    match canonical_tool_output_schema_ref(name) {
-        Some(v) => v.clone(),
-        None => canonical_tool_output_schema_uncached(name),
-    }
-}
-
-fn canonical_tool_output_schema_uncached(name: &str) -> Value {
-    match name {
-        "maint_observe" => build_output_schema(
-            &[
-                ("verdict", "string"),
-                ("scope", "string"),
-                ("constraints", "object"),
-                ("triage", "object"),
-                ("summary", "object"),
-                ("target", "string"),
-                ("version", "string"),
-                ("binaryStale", "boolean"),
-                ("exists", "boolean"),
-                ("collisionCount", "integer"),
-                ("report", "object"),
-            ],
-            &["ok"],
-        ),
-        "maint_telemetry" => build_output_schema(
-            &[
-                ("enabled", "boolean"),
-                ("skipped", "boolean"),
-                ("schemaVersion", "string"),
-                ("generatedAtUtc", "string"),
-                ("window", "object"),
-                ("kpis", "object"),
-                ("curves", "array"),
-                ("domains", "object"),
-                ("summary", "object"),
-                ("insights", "array"),
-                ("openmetrics", "string"),
-                ("otlp", "object"),
-                ("schema", "object"),
-                ("artifacts", "object"),
-                ("pushOutcome", "object"),
-                ("nextCursor", "string"),
-            ],
-            &["ok"],
-        ),
-        "maint_remediate" => build_output_schema(
-            &[
-                ("action", "string"),
-                ("dryRun", "boolean"),
-                ("planPath", "string"),
-                ("planId", "string"),
-                ("stepCount", "integer"),
-                ("estimatedMb", "number"),
-                ("plan", "object"),
-                ("appliedCount", "integer"),
-                ("skippedCount", "integer"),
-                ("restoredCount", "integer"),
-                ("failedCount", "integer"),
-                ("rollbackManifestPath", "string"),
-                ("reclaimableGb", "number"),
-                ("reclaimedMb", "number"),
-                ("watermark", "string"),
-                ("verdict", "string"),
-            ],
-            &["ok"],
-        ),
-        "maint_storage_policy" => build_output_schema(
-            &[
-                ("action", "string"),
-                ("dryRun", "boolean"),
-                ("persisted", "boolean"),
-                ("zones", "array"),
-                ("rules", "array"),
-                ("candidates", "array"),
-            ],
-            &["ok"],
-        ),
-        "maint_control_plane" => build_output_schema(
-            &[
-                ("action", "string"),
-                ("target", "string"),
-                ("domain", "string"),
-                ("targets", "array"),
-                ("domains", "array"),
-                ("dryRun", "boolean"),
-                ("persisted", "boolean"),
-                ("diffs", "array"),
-                ("preset", "string"),
-                ("hotReloadSignaled", "object"),
-                ("signaled", "object"),
-                ("tasks", "array"),
-                ("healthyCount", "integer"),
-            ],
-            &["ok"],
-        ),
-        "maint_extensions" => build_output_schema(
-            &[
-                ("action", "string"),
-                ("dryRun", "boolean"),
-                ("persisted", "boolean"),
-                ("adapters", "array"),
-                ("companions", "array"),
-            ],
-            &["ok"],
-        ),
-        _ => build_output_schema(&[], &["ok"]),
-    }
 }

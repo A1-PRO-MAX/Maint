@@ -119,30 +119,6 @@ pub fn plan_stale_dataset_cleanup(out_dir: &Path, now_utc: UtcTimestamp) -> Rete
     plan
 }
 
-fn dir_bytes_bounded(dir: &Path, depth: u32) -> u64 {
-    if depth >= 8 {
-        return 0;
-    }
-    let Ok(rd) = std::fs::read_dir(dir) else {
-        return 0;
-    };
-    let mut sum = 0u64;
-    for ent in rd.flatten() {
-        let Ok(meta) = std::fs::symlink_metadata(ent.path()) else {
-            continue;
-        };
-        if meta.file_type().is_symlink() {
-            continue;
-        }
-        if meta.is_dir() {
-            sum = sum.saturating_add(dir_bytes_bounded(&ent.path(), depth + 1));
-        } else {
-            sum = sum.saturating_add(meta.len());
-        }
-    }
-    sum
-}
-
 /// Pure read-only FIFO eviction planner for `quarantine/plan-*` directories.
 ///
 /// Unconditionally protects any `plan-*` directory younger than [`QUARANTINE_ROLLBACK_PROTECT_SECS`] (30m).
@@ -197,7 +173,7 @@ pub fn plan_quarantine_fifo_eviction(
         let ref_mt = receipt_mt.or_else(|| meta.modified().ok());
         let mtime_utc = ref_mt.map(UtcTimestamp::from).unwrap_or(now_utc);
         let age_secs = (now_utc - mtime_utc).num_seconds().max(0);
-        let bytes = dir_bytes_bounded(&path, 0);
+        let bytes = crate::catalog::recursive_dir_bytes(&path, 0);
         total_bytes = total_bytes.saturating_add(bytes);
         entries.push(EntryInfo {
             path,

@@ -5,7 +5,7 @@
 //! - Strings `> 12` bytes store a 4-byte inline prefix + `u64` byte offset into [`GermanStringArena`],
 //!   short-circuiting >95% of non-equal comparisons in a single 64-bit `(len, prefix)` register compare.
 
-use alloc::vec::Vec;
+use alloc::string::String;
 use core::cmp::Ordering;
 
 /// Maximum UTF-8 byte length stored completely inline inside [`GermanString16`].
@@ -147,33 +147,33 @@ impl GermanString16 {
     }
 }
 
-/// Contiguous byte slab backing out-of-line [`GermanString16`] values (`len > 12`).
+/// Contiguous UTF-8 slab backing out-of-line [`GermanString16`] values (`len > 12`).
 #[derive(Debug, Default, Clone)]
 pub struct GermanStringArena {
-    bytes: Vec<u8>,
+    text: String,
 }
 
 impl GermanStringArena {
     #[must_use]
     pub fn with_capacity(bytes: usize) -> Self {
         Self {
-            bytes: Vec::with_capacity(bytes),
+            text: String::with_capacity(bytes),
         }
     }
 
     #[inline]
     #[must_use]
     pub fn byte_len(&self) -> usize {
-        self.bytes.len()
+        self.text.len()
     }
 
     pub fn clear(&mut self) {
-        self.bytes.clear();
+        self.text.clear();
     }
 
     /// Release excess backing capacity after batch ingestion to minimize resident memory.
     pub fn shrink_to_fit(&mut self) {
-        self.bytes.shrink_to_fit();
+        self.text.shrink_to_fit();
     }
 
     /// Store `s` as a 16-byte [`GermanString16`]. Strings `<= 12` bytes consume zero arena bytes.
@@ -182,16 +182,19 @@ impl GermanStringArena {
         if let Some(inline) = GermanString16::try_from_inline(s) {
             return inline;
         }
-        let raw = s.as_bytes();
-        let len_u32 = u32::try_from(raw.len()).unwrap_or(u32::MAX);
-        let capped = &raw[..len_u32 as usize];
-        let prefix = [capped[0], capped[1], capped[2], capped[3]];
-        let offset = self.bytes.len() as u64;
-        self.bytes.extend_from_slice(capped);
-        GermanString16::from_arena_parts(len_u32, prefix, offset)
+        let mut cap = s.len().min(u32::MAX as usize);
+        while cap > 0 && !s.is_char_boundary(cap) {
+            cap -= 1;
+        }
+        let capped_str = &s[..cap];
+        let raw = capped_str.as_bytes();
+        let prefix = [raw[0], raw[1], raw[2], raw[3]];
+        let offset = self.text.len() as u64;
+        self.text.push_str(capped_str);
+        GermanString16::from_arena_parts(cap as u32, prefix, offset)
     }
 
-    /// Resolve an out-of-line [`GermanString16`] into a borrowed `&str` slice.
+    /// Resolve an out-of-line [`GermanString16`] into a borrowed `&str` slice with zero UTF-8 revalidation.
     /// Returns `None` for inline strings (use [`Self::eq_str`] or [`GermanString16::copy_inline_bytes`])
     /// or corrupted out-of-bounds handles.
     #[inline]
@@ -199,8 +202,14 @@ impl GermanStringArena {
     pub fn get_out_of_line(&self, handle: GermanString16) -> Option<&str> {
         let off = handle.arena_offset()?;
         let end = off.checked_add(handle.len())?;
-        let slice = self.bytes.get(off..end)?;
-        core::str::from_utf8(slice).ok()
+        self.text.get(off..end)
+    }
+
+    #[inline]
+    fn get_out_of_line_bytes(&self, handle: GermanString16) -> Option<&[u8]> {
+        let off = handle.arena_offset()?;
+        let end = off.checked_add(handle.len())?;
+        self.text.as_bytes().get(off..end)
     }
 
     /// Fast equality against a borrowed `&str` using length + 4-byte prefix short-circuiting.
@@ -222,8 +231,7 @@ impl GermanStringArena {
         if handle.prefix != [ob[0], ob[1], ob[2], ob[3]] {
             return false;
         }
-        self.get_out_of_line(handle)
-            .is_some_and(|s| s.as_bytes() == ob)
+        self.get_out_of_line_bytes(handle).is_some_and(|b| b == ob)
     }
 
     /// Fast equality between two [`GermanString16`] values from this arena.
@@ -239,8 +247,8 @@ impl GermanStringArena {
         if a.tail_or_off == b.tail_or_off {
             return true;
         }
-        match (self.get_out_of_line(a), self.get_out_of_line(b)) {
-            (Some(sa), Some(sb)) => sa.as_bytes() == sb.as_bytes(),
+        match (self.get_out_of_line_bytes(a), self.get_out_of_line_bytes(b)) {
+            (Some(sa), Some(sb)) => sa == sb,
             _ => false,
         }
     }
@@ -262,12 +270,12 @@ impl GermanStringArena {
         let sa = if a.is_inline() {
             None
         } else {
-            self.get_out_of_line(a).map(str::as_bytes)
+            self.get_out_of_line_bytes(a)
         };
         let sb = if b.is_inline() {
             None
         } else {
-            self.get_out_of_line(b).map(str::as_bytes)
+            self.get_out_of_line_bytes(b)
         };
         let (ba, na) = a.copy_inline_bytes();
         let (bb, nb) = b.copy_inline_bytes();

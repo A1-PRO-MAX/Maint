@@ -12,7 +12,7 @@ pub mod kani_primitives_data;
 pub mod kani_gov_wire;
 
 #[cfg(kani)]
-pub mod kani_dedup_plan9;
+pub mod kani_dedup_namespace;
 
 /// Anchor references so `cargo clippy` does not flag Kani-only library dependencies on host builds.
 #[must_use]

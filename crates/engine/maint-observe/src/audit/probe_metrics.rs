@@ -1,5 +1,8 @@
-use super::hw_probe::{HardwareSample, ProcessTelemetrySummary};
-use super::runner::{AuditConstraintRow, AuditOpts, AuditScope};
+pub(super) use super::history_triage::{
+    AuditHistoryInput, AuditTriageInput, BuiltHistoryPayloads, build_triage_value,
+    compute_audit_history_payloads,
+};
+use super::runner::{AuditOpts, AuditScope};
 use crate::audit_findings::{
     AuditFinding, FindingsSummary, scan_audit_findings_by_zone_in, summarize_audit_findings,
 };
@@ -10,15 +13,10 @@ use crate::scan_zones::{
 };
 use maint_core::UtcTimestamp;
 use maint_core::config::Policy;
-use maint_core::logging::parse_utc_datetime as parse_utc_flex;
 use maint_core::math::round_n;
-use maint_core::store::RollingStore;
 use maint_core::sync::read_json_no_bom;
-use maint_core::with_named_lock;
-use maint_data::save_boot_snapshot_entry;
 use maint_win32::filesystem_ntfs::{VolumeSpaceInfo, query_drive_free_gb};
 use maint_win32::memory_pdh::{ProcessTableSoA, query_power_and_idle_status};
-use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs;
@@ -39,25 +37,25 @@ pub(super) fn compute_drive_space(
     sys_drv: &str,
     dev_drv_prefix: Option<&str>,
 ) -> (f64, f64, f64, f64) {
-    let c_vol = volumes
+    let sys_vol = volumes
         .iter()
         .find(|v| v.drive.eq_ignore_ascii_case(sys_drv));
-    let r_vol =
+    let dev_vol =
         dev_drv_prefix.and_then(|drv| volumes.iter().find(|v| v.drive.eq_ignore_ascii_case(drv)));
-    let c_free = c_vol
+    let sys_free = sys_vol
         .map(|v| v.free_gb)
         .unwrap_or_else(|| query_drive_free_gb(sys_drv).unwrap_or(0.0));
-    let c_used = c_vol
+    let sys_used = sys_vol
         .map(|v| round_n(v.size_gb - v.free_gb, 2))
         .unwrap_or(0.0);
-    let r_free = r_vol
+    let dev_free = dev_vol
         .map(|v| v.free_gb)
         .or_else(|| dev_drv_prefix.and_then(query_drive_free_gb))
         .unwrap_or(0.0);
-    let r_used = r_vol
+    let dev_used = dev_vol
         .map(|v| round_n(v.size_gb - v.free_gb, 2))
         .unwrap_or(0.0);
-    (c_free, c_used, r_free, r_used)
+    (sys_free, sys_used, dev_free, dev_used)
 }
 
 #[inline]
@@ -143,7 +141,7 @@ pub type SessionAuditRefreshFn = fn(&Policy, &Path, &Path, &Path);
 static SESSION_AUDIT_REFRESHER: std::sync::OnceLock<SessionAuditRefreshFn> =
     std::sync::OnceLock::new();
 
-/// Register the full-audit session refresh callback (idempotent; called by `maint_remediate::init_remediate_hooks`).
+/// Register the full-audit session refresh callback.
 pub fn register_session_audit_refresher(hook: SessionAuditRefreshFn) {
     let _ = SESSION_AUDIT_REFRESHER.set(hook);
 }
@@ -181,7 +179,10 @@ pub(super) struct ResolveFindingsInput<'a> {
     pub is_focused_domain: bool,
 }
 
-pub(super) fn resolve_findings_summary(input: &ResolveFindingsInput<'_>) -> FindingsSummary {
+/// Pure read-only zone finding evaluation: returns `(FindingsSummary, Option<ScanZoneCacheStore>)` so callers in `maint-ops`/`maint-remediate` may persist updated caches without disk writes inside `maint-observe`.
+pub(super) fn resolve_findings_summary(
+    input: &ResolveFindingsInput<'_>,
+) -> (FindingsSummary, Option<ScanZoneCacheStore>) {
     let ResolveFindingsInput {
         opts,
         policy,
@@ -196,43 +197,46 @@ pub(super) fn resolve_findings_summary(input: &ResolveFindingsInput<'_>) -> Find
         is_focused_domain,
     } = *input;
     if is_focused_domain {
-        return FindingsSummary {
-            totals: json!({
-                "cleanableBytes": 0u64,
-                "cleanableGb": 0.0,
-                "r1Gb": 0.0,
-                "r1DevDriveGb": 0.0,
-                "approvalGb": 0.0,
-                "totalFindingsCount": 0usize,
-            }),
-            findings: Vec::new(),
-        };
+        return (
+            FindingsSummary {
+                totals: json!({
+                    "cleanableBytes": 0u64,
+                    "cleanableGib": 0.0,
+                    "policyRuleSystemGib": 0.0,
+                    "policyRuleDevDriveGib": 0.0,
+                    "approvalRequiredGib": 0.0,
+                    "totalFindingsCount": 0usize,
+                }),
+                findings: Vec::new(),
+            },
+            None,
+        );
     }
 
     let mut zone_store = ScanZoneCacheStore::load(out_dir);
     let pwr_idle = query_power_and_idle_status();
     let defer_heavy = (policy.scan_zones.defer_on_battery && !pwr_idle.on_ac_power)
         || (policy.scan_zones.defer_on_active_fullscreen && pwr_idle.foreground_fullscreen);
-    let r_size_opt = if policy.autogc.normalized_watermark_mode() == "pct" {
-        dev_drv_prefix.and_then(|dd| {
-            let want = dd.trim_end_matches(['\\', '/']);
-            volumes
-                .iter()
-                .find(|v| {
-                    v.drive
-                        .trim_end_matches(['\\', '/'])
-                        .eq_ignore_ascii_case(want)
-                })
-                .map(|v| v.size_gb)
+    let r_size_opt = (policy.autogc.normalized_watermark_mode() == "pct")
+        .then(|| {
+            dev_drv_prefix.and_then(|dd| {
+                let want = dd.trim_end_matches(['\\', '/']);
+                volumes
+                    .iter()
+                    .find(|v| {
+                        v.drive
+                            .trim_end_matches(['\\', '/'])
+                            .eq_ignore_ascii_case(want)
+                    })
+                    .map(|v| v.size_gb)
+            })
         })
-    } else {
-        None
-    };
+        .flatten();
     let dev_red = dev_drv_prefix.is_some()
         && crate::json_extract::evaluate_dev_watermark(Some(r_free), r_size_opt, &policy.autogc)
             == "RED";
-    let c_full = policy.thresholds.resolved_m1_full_gb();
-    let emergency = c_free < c_full || dev_red;
+    let sys_critical = policy.thresholds.resolved_system_volume_free_critical_gib();
+    let emergency = c_free < sys_critical || dev_red;
     let force_all = opts.scope == AuditScope::Full || opts.all_zones;
     let zones = effective_recognition_zones(policy);
     let vol_drives: Vec<String> = volumes.iter().map(|v| v.drive.clone()).collect();
@@ -305,15 +309,15 @@ pub(super) fn resolve_findings_summary(input: &ResolveFindingsInput<'_>) -> Find
             },
         );
     }
-    if !sel.scan_zone_ids.is_empty() {
-        let _ = zone_store.save_atomic(out_dir);
-    }
+    let updated_zone_store = (!sel.scan_zone_ids.is_empty()).then_some(zone_store);
+
     let mut merged_items: Vec<AuditFinding> = Vec::new();
+    let store_ref = updated_zone_store.as_ref();
     for z in &zones {
         if z.uses_dev_drive && dev_drv_prefix.is_none() {
             continue;
         }
-        if let Some(ent) = zone_store.audit.get(&z.id) {
+        if let Some(ent) = store_ref.and_then(|s| s.audit.get(&z.id)) {
             merged_items.extend(ent.findings.clone());
         } else if let Some(z_items) = scanned_map.get(&z.id) {
             merged_items.extend(z_items.clone());
@@ -331,303 +335,5 @@ pub(super) fn resolve_findings_summary(input: &ResolveFindingsInput<'_>) -> Find
             );
         }
     }
-    summary
-}
-
-pub(super) struct AuditHistoryInput<'a> {
-    pub hist_path: &'a Path,
-    pub log_dir: &'a Path,
-    pub main_dir: &'a Path,
-    pub scope: AuditScope,
-    pub policy: &'a Policy,
-    pub hw: &'a HardwareSample,
-    pub pt: &'a ProcessTelemetrySummary,
-    pub now_utc: UtcTimestamp,
-    pub now_iso: &'a str,
-    pub verdict: &'a str,
-    pub c_free: f64,
-    pub r_free: f64,
-    pub m3_used: Option<f64>,
-    pub oc_mb: f64,
-    pub cleanable_gb: f64,
-    pub agent_phys_gb: Option<f64>,
-    pub pass_cnt: usize,
-    pub tot_cnt: usize,
-    pub warn_error_count: usize,
-    pub is_focused_domain: bool,
-}
-
-pub(super) fn record_audit_history(input: &AuditHistoryInput<'_>) -> Option<Value> {
-    let AuditHistoryInput {
-        hist_path,
-        log_dir,
-        main_dir,
-        scope,
-        policy,
-        hw,
-        pt,
-        now_utc,
-        now_iso,
-        verdict,
-        c_free,
-        r_free,
-        m3_used,
-        oc_mb,
-        cleanable_gb,
-        agent_phys_gb,
-        pass_cnt,
-        tot_cnt,
-        warn_error_count,
-        is_focused_domain,
-    } = *input;
-    #[derive(Default, Serialize, serde::Deserialize)]
-    #[serde(rename_all = "camelCase", default)]
-    struct PrevHistoryRow {
-        ts: String,
-        verdict: String,
-        system_free_gb: Option<f64>,
-        dev_free_gb: Option<f64>,
-        wsl_gb: Option<f64>,
-        m5_mb: Option<f64>,
-        cleanable_gb: Option<f64>,
-        mem_used_gb: Option<f64>,
-        commit_pct: Option<f64>,
-        non_paged_gb: Option<f64>,
-    }
-
-    let lp = maint_core::cached_logging_policy(main_dir);
-    let hist_store: RollingStore<PrevHistoryRow> =
-        RollingStore::new(hist_path, lp.history_metrics_max_rows.max(1));
-    let prev_hist: Option<PrevHistoryRow> = hist_store.read_tail(1).pop();
-    #[derive(Serialize)]
-    struct HistoryMetricDelta {
-        #[serde(rename = "previousAt")]
-        previous_at: String,
-        #[serde(rename = "hoursElapsed")]
-        hours_elapsed: f64,
-        #[serde(rename = "previousVerdict")]
-        previous_verdict: String,
-        #[serde(rename = "m1DeltaGb")]
-        m1_delta_gb: Option<f64>,
-        #[serde(rename = "devFreeDeltaGb")]
-        dev_free_delta_gb: Option<f64>,
-        #[serde(rename = "m3DeltaGb")]
-        m3_delta_gb: Option<f64>,
-        #[serde(rename = "m5DeltaMb")]
-        m5_delta_mb: Option<f64>,
-        #[serde(rename = "cleanableDeltaGb")]
-        cleanable_delta_gb: Option<f64>,
-        #[serde(rename = "memUsedDeltaGb")]
-        mem_used_delta_gb: Option<f64>,
-        #[serde(rename = "commitDeltaPct")]
-        commit_delta_pct: Option<f64>,
-        #[serde(rename = "nonPagedDeltaGb")]
-        non_paged_delta_gb: Option<f64>,
-    }
-
-    #[derive(Serialize)]
-    struct HistoryMetricRow<'a> {
-        ts: &'a str,
-        scope: &'a str,
-        verdict: &'a str,
-        #[serde(rename = "systemFreeGb")]
-        system_free_gb: f64,
-        #[serde(rename = "devFreeGb")]
-        dev_free_gb: f64,
-        #[serde(rename = "wslGb")]
-        wsl_gb: Option<f64>,
-        #[serde(rename = "m5Mb")]
-        m5_mb: f64,
-        #[serde(rename = "memUsedGb")]
-        mem_used_gb: f64,
-        #[serde(rename = "nonPagedGb")]
-        non_paged_gb: f64,
-        #[serde(rename = "commitPct")]
-        commit_pct: f64,
-        #[serde(rename = "coreBootPrivGb")]
-        core_boot_priv_gb: f64,
-        #[serde(rename = "earlyAppPrivGb")]
-        early_app_priv_gb: f64,
-        #[serde(rename = "bootWinPrivGb")]
-        boot_win_priv_gb: f64,
-        #[serde(rename = "cleanableGb")]
-        cleanable_gb: f64,
-        #[serde(rename = "agentPhysGb")]
-        agent_phys_gb: Option<f64>,
-        #[serde(rename = "conPass")]
-        con_pass: usize,
-        #[serde(rename = "conTot")]
-        con_tot: usize,
-        #[serde(rename = "warnErr24h")]
-        warn_err_24h: usize,
-    }
-
-    let delta_since = prev_hist.as_ref().and_then(|p| {
-        let hrs = parse_utc_flex(&p.ts)
-            .map(|dt| round_n((now_utc - dt).num_seconds() as f64 / 3600.0, 1))
-            .unwrap_or(0.0);
-        let delta = HistoryMetricDelta {
-            previous_at: p.ts.clone(),
-            hours_elapsed: hrs,
-            previous_verdict: p.verdict.clone(),
-            m1_delta_gb: p.system_free_gb.map(|v| round_n(c_free - v, 2)),
-            dev_free_delta_gb: p.dev_free_gb.map(|v| round_n(r_free - v, 2)),
-            m3_delta_gb: m3_used.and_then(|m3| p.wsl_gb.map(|v| round_n(m3 - v, 2))),
-            m5_delta_mb: p.m5_mb.map(|v| round_n(oc_mb - v, 1)),
-            cleanable_delta_gb: p.cleanable_gb.map(|v| round_n(cleanable_gb - v, 2)),
-            mem_used_delta_gb: p.mem_used_gb.map(|v| round_n(hw.os_mem.used_gb - v, 2)),
-            commit_delta_pct: p.commit_pct.map(|v| round_n(hw.os_mem.commit_pct - v, 1)),
-            non_paged_delta_gb: p
-                .non_paged_gb
-                .map(|v| round_n(hw.os_mem.non_paged_gb - v, 2)),
-        };
-        maint_core::to_json_value(delta).ok()
-    });
-
-    let hist_row = HistoryMetricRow {
-        ts: now_iso,
-        scope: scope.as_str(),
-        verdict,
-        system_free_gb: c_free,
-        dev_free_gb: r_free,
-        wsl_gb: m3_used,
-        m5_mb: oc_mb,
-        mem_used_gb: hw.os_mem.used_gb,
-        non_paged_gb: hw.os_mem.non_paged_gb,
-        commit_pct: hw.os_mem.commit_pct,
-        core_boot_priv_gb: pt.core_boot_gb,
-        early_app_priv_gb: pt.early_app_gb,
-        boot_win_priv_gb: round_n(pt.core_boot_gb + pt.early_app_gb, 2),
-        cleanable_gb,
-        agent_phys_gb,
-        con_pass: pass_cnt,
-        con_tot: tot_cnt,
-        warn_err_24h: warn_error_count,
-    };
-    let hist_lock = hist_store.lock_key();
-    let _ = with_named_lock(&hist_lock, 1500, || {
-        hist_store.append_serialized_capped(&hist_row)
-    });
-
-    if !is_focused_domain {
-        let boot_payload = crate::json_extract::build_boot_snapshot_payload(
-            &crate::json_extract::BootSnapshotInput {
-                policy,
-                procs: &hw.procs_soa,
-                os_mem: &hw.os_mem,
-                mc_delta: &hw.mc_delta,
-                boot_utc: hw.boot_utc,
-                now_iso,
-                uptime_hours: hw.up_hr,
-                pagefile_used_mb: hw.pf_used_mb,
-                pagefile_peak_mb: hw.pf_peak_mb,
-                hiberboot: hw.hiberboot,
-                sysmain: &hw.sysmain,
-                cpu_pct: Some(hw.metrics.load_pct),
-                boot_win_max_min: policy.daemon_schedule.boot_spike_window_min as f64,
-            },
-        );
-        let _ = save_boot_snapshot_entry(
-            &log_dir.join(maint_core::config::catalog::FILE_BOOT_SNAPSHOTS_JSONL),
-            Some(&boot_payload),
-            lp.boot_snapshots_max_rows.max(1),
-            lp.boot_snapshot_keep_days.max(1),
-        );
-    }
-    delta_since
-}
-
-pub(super) struct AuditTriageInput<'a> {
-    pub constraints: &'a [AuditConstraintRow],
-    pub totals: &'a Value,
-    pub sys_drv: &'a str,
-    pub verdict: &'a str,
-    pub pass_cnt: usize,
-    pub tot_cnt: usize,
-    pub inc_cnt: usize,
-    pub cleanable_trigger_mb: u64,
-}
-
-pub(super) fn build_triage_value(input: AuditTriageInput<'_>) -> Value {
-    let AuditTriageInput {
-        constraints,
-        totals,
-        sys_drv,
-        verdict,
-        pass_cnt,
-        tot_cnt,
-        inc_cnt,
-        cleanable_trigger_mb,
-    } = input;
-    #[derive(Default, Serialize)]
-    struct AnomalyCounts {
-        critical: usize,
-        high: usize,
-        medium: usize,
-        info: usize,
-    }
-
-    #[derive(Serialize)]
-    struct TriageAnomalyRow<'a> {
-        id: &'a str,
-        sev: &'a str,
-        tier: &'a str,
-        detail: &'a str,
-    }
-
-    #[derive(Serialize)]
-    struct TriageReport<'a> {
-        verdict: &'a str,
-        #[serde(rename = "constraintsPass")]
-        constraints_pass: usize,
-        #[serde(rename = "constraintsTot")]
-        constraints_tot: usize,
-        #[serde(rename = "anomalyCounts")]
-        anomaly_counts: AnomalyCounts,
-        anomalies: Vec<TriageAnomalyRow<'a>>,
-        constraints: &'a [AuditConstraintRow],
-        #[serde(rename = "incidentBundles")]
-        incident_bundles: usize,
-        #[serde(rename = "actionCount")]
-        action_count: usize,
-        #[serde(rename = "nextActions")]
-        next_actions: Vec<Value>,
-    }
-
-    let mut anom_counts = AnomalyCounts::default();
-    let mut anomalies = Vec::new();
-    for c in constraints {
-        if !c.pass {
-            match c.sev.as_ref() {
-                "S4_CRITICAL" => anom_counts.critical += 1,
-                "S3_HIGH" => anom_counts.high += 1,
-                "S2_MEDIUM" => anom_counts.medium += 1,
-                _ => anom_counts.info += 1,
-            }
-            anomalies.push(TriageAnomalyRow {
-                id: &c.id,
-                sev: &c.sev,
-                tier: &c.tier,
-                detail: &c.detail,
-            });
-        }
-    }
-    let next_actions = super::triage::build_next_actions_with_threshold(
-        constraints,
-        totals,
-        sys_drv,
-        cleanable_trigger_mb,
-    );
-    let triage = TriageReport {
-        verdict,
-        constraints_pass: pass_cnt,
-        constraints_tot: tot_cnt,
-        anomaly_counts: anom_counts,
-        anomalies,
-        constraints,
-        incident_bundles: inc_cnt,
-        action_count: next_actions.len(),
-        next_actions,
-    };
-    maint_core::to_json_value(triage).unwrap_or(Value::Null)
+    (summary, updated_zone_store)
 }

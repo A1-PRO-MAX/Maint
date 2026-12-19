@@ -6,7 +6,7 @@
 use maint_core::error::{MaintError, Result};
 use std::path::Path;
 
-/// Minimal crash-safe filesystem port consumed by `AtomicJsonStore`, `LkgRingStore`, and DST harnesses.
+/// Minimal crash-safe filesystem port consumed by `AtomicJsonStore`, `SnapshotRingStore`, and DST harnesses.
 pub trait DataFsPort: Send + Sync {
     /// Read the complete contents of `path`.
     fn read_bytes(&self, path: &Path) -> Result<Vec<u8>>;

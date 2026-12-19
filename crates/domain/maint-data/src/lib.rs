@@ -21,7 +21,7 @@ pub use boot_snapshots::{BootSnapshotSaveResult, save_boot_snapshot_entry};
 pub use catalog::{
     DATASET_CATALOG, DatasetBudgetAuditRow, DatasetContract, DatasetFormat, DatasetRootScope,
     audit_dataset_budgets, audit_dataset_budgets_full, audit_dataset_budgets_with,
-    datasets_for_layer, find_dataset,
+    datasets_for_layer, find_dataset, recursive_dir_bytes,
 };
 pub use columnar_store::ColumnarSegmentStore;
 pub use framing::{
@@ -31,7 +31,7 @@ pub use framing::{
     encode_framed_record_with_flags,
 };
 pub use fs_port::{DataFsPort, StdDataFs};
-pub use lkg_ring::LkgRingStore;
+pub use lkg_ring::SnapshotRingStore;
 pub use maint_core::store::{
     AuditHistoryRecord, RollingStore, compact_tail_slice, read_tail_lines, write_capped_lines,
 };

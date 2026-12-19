@@ -95,7 +95,7 @@ pub fn tick_proxy_and_tz(
         append_user_log_cfg(
             &st.tz_log,
             "INFO",
-            &format!("Poked {} because bridge mutex absent", st.sup_task_name),
+            &format!("Triggered {} because bridge mutex absent", st.sup_task_name),
             st.observability.resolved_daemon_log_rotate_bytes(),
             st.observability.resolved_daemon_log_keep_files(),
         );

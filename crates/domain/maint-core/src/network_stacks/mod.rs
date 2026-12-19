@@ -959,8 +959,9 @@ pub fn compile_network_snapshot(
     generation: u64,
 ) -> Result<NetworkCompileSnapshot> {
     let compiled = compile_network_stacks(base_profile, doc, upstream_port_override)?;
-    let source_bytes = serde_json::to_string(doc)?;
-    let source_sha256 = sha256_hex_bytes(source_bytes.as_bytes());
+    let mut sha_writer = crate::sync::Sha256Writer::new();
+    serde_json::to_writer(&mut sha_writer, doc)?;
+    let source_sha256 = sha_writer.finalize_hex();
     let eff_upstream = upstream_port_override.unwrap_or_else(|| {
         compiled
             .profile
@@ -976,7 +977,6 @@ pub fn compile_network_snapshot(
         compiled_at_utc: crate::math::now_iso_utc(),
         source_sha256,
         profile_sha256: compiled.profile_sha256,
-        rendered_json: compiled.rendered_json,
         profile: compiled.profile,
         provenance: compiled.provenance,
         conflicts: compiled.conflicts,

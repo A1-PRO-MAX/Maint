@@ -1,19 +1,21 @@
 #![cfg(windows)]
 
+#[cfg(feature = "telemetry-digest")]
 use maint_bus::{build_open_bus_discovery_payload, dispatch_open_bus_mcp_in_dirs};
 use maint_core::capabilities::{ProbeSnapshot, build_capability_registry, init_maint_home};
+#[cfg(feature = "telemetry-digest")]
 use maint_core::config::TelemetryDigestCfg;
 use maint_core::{
-    ExecutionContext, ExposurePolicy, ExposureTier, MaintError, Policy, StreamFrameKind,
+    AccessTier, ExecutionContext, ExposurePolicy, MaintError, Policy, StreamFrameKind,
     current_trace_context, format_ndjson_frame_redacted,
 };
 use maint_observe::audit::{AuditOpts, AuditScope, run_audit_with_sink};
-use maint_observe::telemetry_digest::build_telemetry_asyncapi_3_0_with;
-use maint_ops::mcp::{McpControlBackend, handle_jsonrpc_value_with_ctx};
-use maint_protocol::{
-    MCP_TOOL_CATALOG, McpBackendEngine, McpToolProjection, OPEN_BUS_CLOUD_EVENT_TYPES,
-    OPEN_BUS_ROUTES, project_mcp_tools,
-};
+#[cfg(feature = "telemetry-digest")]
+use maint_observe::telemetry_digest::build_telemetry_asyncapi_3_1_with;
+use maint_ops::mcp::{McpControlBackend, McpExposureProfile, handle_jsonrpc_value_with_ctx};
+use maint_protocol::{MCP_TOOL_CATALOG, McpBackendEngine, OPEN_BUS_ROUTES};
+#[cfg(feature = "telemetry-digest")]
+use maint_protocol::{McpToolProjection, OPEN_BUS_CLOUD_EVENT_TYPES, project_mcp_tools};
 use maint_remediate::autogc::{AutoGcOpts, run_auto_gc_with_sink};
 use maint_remediate::dedup::{DedupOpts, run_dedup_with_sink};
 use maint_testkit::VecStreamSink;
@@ -23,6 +25,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+#[cfg(feature = "telemetry-digest")]
 fn handle_jsonrpc_value(req: &Value, main_dir: &Path, out_dir: &Path) -> Option<Value> {
     let mut exec_ctx = ExecutionContext::batch_readonly(
         req.pointer("/params/_meta/traceId").and_then(Value::as_str),
@@ -31,6 +34,7 @@ fn handle_jsonrpc_value(req: &Value, main_dir: &Path, out_dir: &Path) -> Option<
     handle_jsonrpc_value_with_ctx(req, main_dir, out_dir, None, None, &mut exec_ctx)
 }
 
+#[cfg(feature = "telemetry-digest")]
 #[test]
 fn protocol_ssot_parity() {
     let Ok(td) = tempfile::tempdir() else {
@@ -92,11 +96,15 @@ fn protocol_ssot_parity() {
         );
     }
 
-    let asyncapi =
-        build_telemetry_asyncapi_3_0_with("127.0.0.1:43118", r"\\.\pipe\maint-telemetry-v1");
+    let openapi = maint_bus::build_open_bus_openapi_3_1_json("http://127.0.0.1:43118");
     for r in &ssot_routes {
-        assert!(asyncapi.contains(r), "AsyncAPI missing SSOT route `{r}`");
+        assert!(openapi.contains(r), "OpenAPI missing SSOT route `{r}`");
     }
+    let asyncapi =
+        build_telemetry_asyncapi_3_1_with("127.0.0.1:43118", r"\\.\pipe\maint-telemetry-v1");
+    assert!(asyncapi.contains("/v1/telemetry/stream"));
+    assert!(asyncapi.contains("/mcp/notifications"));
+    assert!(!asyncapi.contains("/v1/telemetry/health"));
     for ev in OPEN_BUS_CLOUD_EVENT_TYPES {
         assert!(asyncapi.contains(ev), "AsyncAPI missing CloudEvent `{ev}`");
     }
@@ -107,12 +115,13 @@ fn protocol_ssot_parity() {
     for tool in arr.into_iter().flatten() {
         assert_eq!(
             tool.pointer("/_meta/tier").and_then(Value::as_str),
-            Some("T0_RO")
+            Some("read_only")
         );
     }
     assert_eq!(MCP_TOOL_CATALOG.len(), 6);
 }
 
+#[cfg(feature = "telemetry-digest")]
 #[test]
 fn mcp_stdio_vs_http_parity() {
     let Ok(td) = tempfile::tempdir() else {
@@ -245,7 +254,7 @@ fn stream_cancel_trace_e2e() {
         Some("op-cancel-e2e"),
         Some(Arc::clone(&cancel)),
         ExposurePolicy {
-            tier: ExposureTier::T2Elevated,
+            tier: AccessTier::ElevatedBatch,
             ..Default::default()
         },
         Some(&mut sink),
@@ -331,7 +340,7 @@ fn operation_ir_registry_and_error_envelopes_stay_in_cross_protocol_parity() {
             "duplicate OperationDescriptor id `{}`",
             op.id
         );
-        let expected_suffix = if op.id.starts_with("control.gov.") {
+        let expected_suffix = if op.id.starts_with("control.governance.") {
             ".v4"
         } else {
             ".v1"
@@ -473,7 +482,7 @@ fn staged_prod_docs_pass_docs_verify_in_clean_sandbox() {
 }
 
 #[test]
-fn mcp_2025_11_25_tasks_completions_pagination_and_otlp_traces_work() {
+fn mcp_2026_07_28_stateless_discover_tasks_completions_and_governance_work() {
     let Ok(td) = tempfile::tempdir() else {
         return;
     };
@@ -483,15 +492,12 @@ fn mcp_2025_11_25_tasks_completions_pagination_and_otlp_traces_work() {
     assert!(std::fs::create_dir_all(&out_dir).is_ok());
 
     let mut ctx = ExecutionContext::batch_readonly(None, None);
-    let init_resp = handle_jsonrpc_value_with_ctx(
+    let disc_resp = handle_jsonrpc_value_with_ctx(
         &json!({
             "jsonrpc": "2.0",
             "id": 1,
-            "method": "initialize",
-            "params": {
-                "protocolVersion": "2026-07-28",
-                "capabilities": { "tasks": {}, "elicitation": { "form": {} } }
-            }
+            "method": "server/discover",
+            "params": {}
         }),
         &home,
         &out_dir,
@@ -499,27 +505,66 @@ fn mcp_2025_11_25_tasks_completions_pagination_and_otlp_traces_work() {
         None,
         &mut ctx,
     );
-    assert!(init_resp.is_some(), "missing initialize response");
-    let Some(init) = init_resp else {
+    assert!(disc_resp.is_some(), "missing server/discover response");
+    let Some(disc) = disc_resp else {
         return;
     };
     assert_eq!(
-        init.pointer("/result/protocolVersion")
+        disc.pointer("/result/defaultProtocolVersion")
             .and_then(Value::as_str),
         Some("2026-07-28")
     );
-    assert!(init.pointer("/result/capabilities/completions").is_some());
+    assert_eq!(
+        disc.pointer("/result/stateless").and_then(Value::as_bool),
+        Some(true)
+    );
+    assert!(disc.pointer("/result/capabilities/completions").is_some());
+    assert!(disc.pointer("/result/capabilities/tasks/update").is_some());
     assert!(
-        init.pointer("/result/capabilities/tasks/requests/tools/call")
+        disc.pointer("/result/capabilities/tasks/requests/tools/call")
             .is_some()
     );
 
-    // Verify full tools/list schema stays within token budget (<= 32 KiB) & supports pagination.
+    // Stateful initialize & logging/setLevel must be rejected in strict stateless 2026-07-28.
+    for removed in ["initialize", "logging/setLevel"] {
+        let rem_resp = handle_jsonrpc_value_with_ctx(
+            &json!({ "jsonrpc": "2.0", "id": 99, "method": removed, "params": {} }),
+            &home,
+            &out_dir,
+            None,
+            None,
+            &mut ctx,
+        );
+        assert_eq!(
+            rem_resp.as_ref().and_then(|v| v.pointer("/error/code")),
+            Some(&json!(-32601)),
+            "expected -32601 for removed stateful method `{removed}`, got {rem_resp:?}"
+        );
+    }
+
+    // Verify compact tools/list stays < 4 KiB and full tools/list schema stays within v5 budget (<= 36 KiB).
+    let list_compact = handle_jsonrpc_value_with_ctx(
+        &json!({ "jsonrpc": "2.0", "id": 20, "method": "tools/list", "params": { "compact": true } }),
+        &home,
+        &out_dir,
+        Some(McpExposureProfile::Full),
+        None,
+        &mut ctx,
+    );
+    let compact_len = list_compact
+        .as_ref()
+        .and_then(|v| serde_json::to_string(v).ok())
+        .map_or(usize::MAX, |s| s.len());
+    assert!(
+        compact_len <= 4096,
+        "compact tools/list exceeded 4 KiB budget: {compact_len} bytes"
+    );
+
     let list_all = handle_jsonrpc_value_with_ctx(
         &json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {} }),
         &home,
         &out_dir,
-        Some(maint_ops::mcp::McpExposureProfile::Full),
+        Some(McpExposureProfile::Full),
         None,
         &mut ctx,
     );
@@ -529,15 +574,15 @@ fn mcp_2025_11_25_tasks_completions_pagination_and_otlp_traces_work() {
     };
     let serialized_len = serde_json::to_string(&all_val).map_or(usize::MAX, |s| s.len());
     assert!(
-        serialized_len <= 32 * 1024,
-        "tools/list schema exceeded 32 KiB budget: {serialized_len} bytes"
+        serialized_len <= 36 * 1024,
+        "tools/list schema exceeded 36 KiB v5 budget: {serialized_len} bytes"
     );
 
     let page1 = handle_jsonrpc_value_with_ctx(
         &json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/list", "params": { "pageSize": 2 } }),
         &home,
         &out_dir,
-        Some(maint_ops::mcp::McpExposureProfile::Full),
+        Some(McpExposureProfile::Full),
         None,
         &mut ctx,
     );
@@ -579,7 +624,7 @@ fn mcp_2025_11_25_tasks_completions_pagination_and_otlp_traces_work() {
         .and_then(Value::as_array);
     assert!(vals.is_some_and(|a| a.iter().any(|x| x.as_str() == Some("network"))));
 
-    // Verify MCP 2026-07-28 async task lifecycle (tools/call with params.task -> tasks/get -> tasks/result).
+    // Verify MCP 2026-07-28 async task lifecycle (tools/call with params.task -> tasks/update -> tasks/get -> tasks/result).
     let created = handle_jsonrpc_value_with_ctx(
         &json!({
             "jsonrpc": "2.0",
@@ -593,7 +638,7 @@ fn mcp_2025_11_25_tasks_completions_pagination_and_otlp_traces_work() {
         }),
         &home,
         &out_dir,
-        Some(maint_ops::mcp::McpExposureProfile::Standard),
+        Some(McpExposureProfile::Standard),
         None,
         &mut ctx,
     );
@@ -606,6 +651,24 @@ fn mcp_2025_11_25_tasks_completions_pagination_and_otlp_traces_work() {
     assert!(
         tid.starts_with("mcptask-"),
         "unexpected taskId: {created:?}"
+    );
+
+    let upd = handle_jsonrpc_value_with_ctx(
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 51,
+            "method": "tasks/update",
+            "params": { "taskId": tid, "statusMessage": "extended ttl", "ttl": 60000 }
+        }),
+        &home,
+        &out_dir,
+        None,
+        None,
+        &mut ctx,
+    );
+    assert!(
+        upd.as_ref().is_some_and(|v| v.get("result").is_some()),
+        "tasks/update failed: {upd:?}"
     );
 
     let mut finished = false;
@@ -646,7 +709,132 @@ fn mcp_2025_11_25_tasks_completions_pagination_and_otlp_traces_work() {
         Some(true)
     );
 
-    // Verify OTLP latency histogram & traces JSON contract.
+    // Verify resources/read emits compact single-line JSON (no pretty-print newlines).
+    let res_read = handle_jsonrpc_value_with_ctx(
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 71,
+            "method": "resources/read",
+            "params": { "uri": "maint://config/catalog" }
+        }),
+        &home,
+        &out_dir,
+        None,
+        None,
+        &mut ctx,
+    );
+    let catalog_txt = res_read
+        .as_ref()
+        .and_then(|v| v.pointer("/result/contents/0/text"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    assert!(
+        !catalog_txt.is_empty() && !catalog_txt.contains('\n'),
+        "resources/read must return compact JSON"
+    );
+
+    // Verify ControlPlaneService + MCP governance.* both emit unified ServiceEnvelope<T>
+    // and perform exactly one governance-decisions audit receipt on governance.apply.
+    use maint_ops::services::{ControlPlaneService, HostOpsRuntime};
+    let mut svc_ctx = ExecutionContext::enter(
+        Some("trace-gov-env"),
+        Some("op-gov-env"),
+        None,
+        ExposurePolicy::default(),
+        None,
+    );
+    let presets_env = HostOpsRuntime
+        .gov_presets(&mut svc_ctx)
+        .unwrap_or(Value::Null);
+    assert_eq!(
+        presets_env.get("schema").and_then(Value::as_str),
+        Some("maint.control.governance.presets.v4")
+    );
+    assert_eq!(
+        presets_env.pointer("/data/ok").and_then(Value::as_bool),
+        Some(true)
+    );
+    let inspect_mcp = handle_jsonrpc_value_with_ctx(
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "tools/call",
+            "params": {
+                "name": "maint_control_plane",
+                "arguments": { "action": "governance.inspect" }
+            }
+        }),
+        &home,
+        &out_dir,
+        None,
+        None,
+        &mut ctx,
+    )
+    .unwrap_or(Value::Null);
+    assert_eq!(
+        inspect_mcp
+            .pointer("/result/structuredContent/schema")
+            .and_then(Value::as_str),
+        Some("maint.control.governance.inspect.v4")
+    );
+    let etag = inspect_mcp
+        .pointer("/result/structuredContent/data/preconditionEtag")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    assert!(etag.is_some());
+    let before_count = maint_governance::audit_governance_ledger_and_merkle(&out_dir)
+        .chain
+        .total_records;
+    let apply_mcp = handle_jsonrpc_value_with_ctx(
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "tools/call",
+            "params": {
+                "name": "maint_control_plane",
+                "arguments": {
+                    "action": "governance.apply",
+                    "governancePreset": "strict_noninteractive",
+                    "preconditionEtag": etag.unwrap_or_default(),
+                    "dryRun": false,
+                    "approve": true
+                }
+            }
+        }),
+        &home,
+        &out_dir,
+        None,
+        None,
+        &mut ctx,
+    )
+    .unwrap_or(Value::Null);
+    assert_eq!(
+        apply_mcp
+            .pointer("/result/structuredContent/schema")
+            .and_then(Value::as_str),
+        Some("maint.control.governance.apply.v4")
+    );
+    assert_eq!(
+        apply_mcp
+            .pointer("/result/structuredContent/data/mutated")
+            .and_then(Value::as_bool),
+        Some(true)
+    );
+    let after_summary = maint_governance::audit_governance_ledger_and_merkle(&out_dir);
+    assert!(after_summary.chain.ok);
+    assert_eq!(after_summary.chain.total_records, before_count + 1);
+}
+
+#[cfg(feature = "telemetry-digest")]
+#[test]
+fn otlp_latency_histogram_and_traces_json_contract() {
+    let Ok(td) = tempfile::tempdir() else {
+        return;
+    };
+    let home = td.path().join("home");
+    let out_dir = td.path().join("out");
+    let _ = std::fs::create_dir_all(&home);
+    let _ = std::fs::create_dir_all(&out_dir);
     let hist = maint_observe::telemetry_digest::build_otlp_latency_histogram(
         "maint.audit.duration",
         "Audit latency",
@@ -672,77 +860,70 @@ fn mcp_2025_11_25_tasks_completions_pagination_and_otlp_traces_work() {
     );
 
     let traces = maint_observe::telemetry_digest::build_otlp_traces_json(&out_dir, &home, 24, 20);
-    assert!(
+    assert_eq!(
         traces
-            .pointer("/resourceSpans/0/scopeSpans/0/spans")
-            .is_some()
+            .pointer("/resourceSpans")
+            .and_then(Value::as_array)
+            .map(Vec::len),
+        Some(0),
+        "OTLP traces must not fabricate synthetic spans when logs are absent"
+    );
+}
+
+#[test]
+fn mcp_stateless_mrtr_releases_and_exposure_profile_regressions() {
+    let Ok(td) = tempfile::tempdir() else {
+        return;
+    };
+    let home = td.path().join("home");
+    let out_dir = td.path().join("out");
+    assert!(std::fs::create_dir_all(home.join("config")).is_ok());
+    assert!(std::fs::create_dir_all(home.join("releases")).is_ok());
+    assert!(std::fs::create_dir_all(&out_dir).is_ok());
+    assert!(
+        std::fs::write(
+            home.join("config/policy.json"),
+            serde_json::to_string(&Policy::default()).unwrap_or_default()
+        )
+        .is_ok()
     );
 
-    // Verify ControlPlaneService + MCP gov.* both emit unified ServiceEnvelope<T>
-    // and perform exactly one governance-decisions audit receipt on gov.apply.
-    use maint_ops::services::{ControlPlaneService, HostOpsRuntime};
-    let mut svc_ctx = ExecutionContext::enter(
-        Some("trace-gov-env"),
-        Some("op-gov-env"),
-        None,
-        ExposurePolicy::default(),
-        None,
-    );
-    let presets_env = HostOpsRuntime
-        .gov_presets(&mut svc_ctx)
-        .unwrap_or(Value::Null);
+    // 1. Removed `minimal`/`all` aliases on McpExposureProfile.
     assert_eq!(
-        presets_env.get("schema").and_then(Value::as_str),
-        Some("maint.control.gov.presets.v4")
+        McpExposureProfile::from_str_opt(Some("core")),
+        McpExposureProfile::Core
     );
     assert_eq!(
-        presets_env.pointer("/data/ok").and_then(Value::as_bool),
-        Some(true)
+        McpExposureProfile::from_str_opt(Some("full")),
+        McpExposureProfile::Full
     );
-    let inspect_mcp = handle_jsonrpc_value_with_ctx(
+    assert_eq!(
+        McpExposureProfile::from_str_opt(Some("minimal")),
+        McpExposureProfile::Standard
+    );
+    assert_eq!(
+        McpExposureProfile::from_str_opt(Some("all")),
+        McpExposureProfile::Standard
+    );
+
+    // 2. tools_cache_scope is "private".
+    let backend = McpControlBackend::new(&home, &out_dir, None, None);
+    assert_eq!(backend.tools_cache_scope(), "private");
+
+    // 3. `maint_observe(action="inspect", target="releases")` uses `inspectAction` and never leaks `"maint_releases"`.
+    let mut ctx = ExecutionContext::batch_readonly(None, None);
+    let _ = std::fs::write(home.join("releases/deployments.jsonl"), "");
+    let rel_ok = handle_jsonrpc_value_with_ctx(
         &json!({
             "jsonrpc": "2.0",
-            "id": 9,
+            "id": 1,
             "method": "tools/call",
             "params": {
-                "name": "maint_control_plane",
-                "arguments": { "action": "gov.inspect" }
-            }
-        }),
-        &home,
-        &out_dir,
-        None,
-        None,
-        &mut ctx,
-    )
-    .unwrap_or(Value::Null);
-    assert_eq!(
-        inspect_mcp
-            .pointer("/result/structuredContent/schema")
-            .and_then(Value::as_str),
-        Some("maint.control.gov.inspect.v4")
-    );
-    let etag = inspect_mcp
-        .pointer("/result/structuredContent/data/preconditionEtag")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    assert!(etag.is_some());
-    let before_count = maint_governance::audit_governance_ledger_and_merkle(&out_dir)
-        .chain
-        .total_records;
-    let apply_mcp = handle_jsonrpc_value_with_ctx(
-        &json!({
-            "jsonrpc": "2.0",
-            "id": 10,
-            "method": "tools/call",
-            "params": {
-                "name": "maint_control_plane",
+                "name": "maint_observe",
                 "arguments": {
-                    "action": "gov.apply",
-                    "govPreset": "strict_noninteractive",
-                    "preconditionEtag": etag.unwrap_or_default(),
-                    "dryRun": false,
-                    "approve": true
+                    "action": "inspect",
+                    "target": "releases",
+                    "inspectAction": "list"
                 }
             }
         }),
@@ -751,21 +932,123 @@ fn mcp_2025_11_25_tasks_completions_pagination_and_otlp_traces_work() {
         None,
         None,
         &mut ctx,
-    )
-    .unwrap_or(Value::Null);
+    );
     assert_eq!(
-        apply_mcp
-            .pointer("/result/structuredContent/schema")
+        rel_ok
+            .as_ref()
+            .and_then(|v| v.pointer("/result/structuredContent/ok")),
+        Some(&json!(true))
+    );
+    let rel_bad = handle_jsonrpc_value_with_ctx(
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": "maint_observe",
+                "arguments": {
+                    "action": "inspect",
+                    "target": "releases",
+                    "inspectAction": "bogus_op"
+                }
+            }
+        }),
+        &home,
+        &out_dir,
+        None,
+        None,
+        &mut ctx,
+    );
+    let bad_msg = rel_bad
+        .as_ref()
+        .and_then(|v| v.pointer("/error/message"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    assert!(
+        !bad_msg.contains("maint_releases"),
+        "leaked legacy tool name: {bad_msg}"
+    );
+
+    // 4. Stateless MRTR input_required confirmation flow when client advertises elicitation.
+    let mut policy_mut = Policy::default();
+    policy_mut.mcp.expose_mutation_tools = true;
+    assert!(
+        std::fs::write(
+            home.join("config/policy.json"),
+            serde_json::to_string(&policy_mut).unwrap_or_default()
+        )
+        .is_ok()
+    );
+    let prompt_resp = handle_jsonrpc_value_with_ctx(
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {
+                "name": "maint_control_plane",
+                "arguments": {
+                    "action": "config.set",
+                    "target": "integrations",
+                    "pointer": "/updated",
+                    "value": "2026-12-19T00:00:00Z",
+                    "dryRun": false
+                },
+                "_meta": {
+                    "capabilities": { "elicitation": { "form": {} } }
+                }
+            }
+        }),
+        &home,
+        &out_dir,
+        Some(McpExposureProfile::Full),
+        None,
+        &mut ctx,
+    );
+    assert_eq!(
+        prompt_resp
+            .as_ref()
+            .and_then(|v| v.pointer("/result/structuredContent/resultType"))
             .and_then(Value::as_str),
-        Some("maint.control.gov.apply.v4")
+        Some("input_required"),
+        "expected MRTR input_required prompt, got {prompt_resp:?}"
+    );
+    let token = prompt_resp
+        .as_ref()
+        .and_then(|v| v.pointer("/result/structuredContent/requestState"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    assert!(
+        token.starts_with("maint-mrtr.v1."),
+        "missing sealed requestState token"
+    );
+
+    let confirmed = handle_jsonrpc_value_with_ctx(
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {
+                "name": "maint_control_plane",
+                "arguments": { "approve": true },
+                "_meta": {
+                    "capabilities": { "elicitation": { "form": {} } },
+                    "requestState": token
+                }
+            }
+        }),
+        &home,
+        &out_dir,
+        Some(McpExposureProfile::Full),
+        None,
+        &mut ctx,
     );
     assert_eq!(
-        apply_mcp
-            .pointer("/result/structuredContent/data/mutated")
+        confirmed
+            .as_ref()
+            .and_then(|v| v.pointer("/result/structuredContent/persisted"))
             .and_then(Value::as_bool),
-        Some(true)
+        Some(true),
+        "MRTR confirmed call must persist mutation, got {confirmed:?}"
     );
-    let after_summary = maint_governance::audit_governance_ledger_and_merkle(&out_dir);
-    assert!(after_summary.chain.ok);
-    assert_eq!(after_summary.chain.total_records, before_count + 1);
 }

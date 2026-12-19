@@ -4,10 +4,7 @@
 
 use maint_core::config::WorkspaceAliasCfg;
 use maint_core::math::quantile;
-use maint_observe::gc::{
-    GcLedgerEvent, gc_clean_category_name, gc_drive_key, write_maint_gc_event,
-};
-use maint_observe::memcache::save_maint_runtime_trend_entry;
+use maint_observe::storage_reclaim::{reclaim_clean_category_name, volume_key};
 use maint_sessions::core::{
     ExtractArtifactsInput, WorkspaceNormCfg, extract_engineering_artifacts,
     normalize_to_repo_root_with, redact_secret_text, strip_boilerplate,
@@ -15,7 +12,6 @@ use maint_sessions::core::{
 use maint_sessions::usage_ledger::{
     IngestStats, build_token_analytics, ingest_usage_csv, open_ledger,
 };
-use serde_json::json;
 use tempfile::tempdir;
 
 #[test]
@@ -66,32 +62,18 @@ fn session_extract_and_repo_normalization() {
 }
 
 #[test]
-fn gc_classification_and_ledger_dedup() {
-    assert_eq!(gc_drive_key(r"R:\cargo-build\foo", ""), "R");
-    assert_eq!(gc_drive_key(r"F:\scratch\cache", ""), "F");
-    assert_eq!(gc_drive_key(r"\\?\Z:\rustup\tmp", ""), "Z");
+fn storage_reclaim_classification_and_volume_key_work() {
+    assert_eq!(volume_key(r"R:\cargo-build\foo", ""), "R");
+    assert_eq!(volume_key(r"F:\scratch\cache", ""), "F");
+    assert_eq!(volume_key(r"\\?\Z:\rustup\tmp", ""), "Z");
     assert_eq!(
-        gc_clean_category_name("A1", r"C:\Temp\proc-macro-srv-1"),
+        reclaim_clean_category_name("os.user_temp", r"C:\Temp\proc-macro-srv-1"),
         "ProcMacroSrv"
     );
-
-    let dir = tempdir().ok();
-    let Some(d) = dir else { return };
-    let ev = GcLedgerEvent {
-        event_id: "evt-1".to_owned(),
-        ts: maint_core::now_iso_utc(),
-        source: "clean".to_owned(),
-        mode: "EXECUTE".to_owned(),
-        op_id: "op-1".to_owned(),
-        log_ref: r"logs\clean-20261130-000000Z.log".to_owned(),
-        realm: "DISK".to_owned(),
-        disk_reclaimed_mb: 128.5,
-        ..Default::default()
-    };
-    let first = write_maint_gc_event(d.path(), d.path(), ev.clone()).ok();
-    let dup = write_maint_gc_event(d.path(), d.path(), ev).ok();
-    assert_eq!(first, Some(true));
-    assert_eq!(dup, Some(false));
+    assert_eq!(
+        reclaim_clean_category_name("os.user_temp", r"C:\Temp\old.tmp"),
+        "Temp"
+    );
 }
 
 #[test]
@@ -127,19 +109,4 @@ fn usage_ledger_sqlite_ingest_is_idempotent() {
             .join("token-analytics-latest.json")
             .is_file()
     );
-}
-
-#[test]
-fn runtime_trend_dedups_rapid_scheduled_samples() {
-    let dir = tempdir().ok();
-    let Some(d) = dir else { return };
-    let tp = d.path().join("reports").join("runtime-trend.jsonl");
-    let e1 = json!({"ts": "2026-11-30T01:00:00Z", "reason": "scheduled", "usedGb": 12.0});
-    let e2 = json!({"ts": "2026-11-30T01:00:30Z", "reason": "scheduled", "usedGb": 12.1});
-    let e3 = json!({"ts": "2026-11-30T01:05:00Z", "reason": "scheduled", "usedGb": 12.2});
-    assert!(save_maint_runtime_trend_entry(&tp, &e1, 100, 120.0).is_ok());
-    let r2 = save_maint_runtime_trend_entry(&tp, &e2, 100, 120.0).ok();
-    assert_eq!(r2.as_ref().map(|r| r.deduped), Some(true));
-    let r3 = save_maint_runtime_trend_entry(&tp, &e3, 100, 120.0).ok();
-    assert_eq!(r3.as_ref().map(|r| r.rows), Some(2));
 }

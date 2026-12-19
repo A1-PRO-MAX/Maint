@@ -1,18 +1,124 @@
 use super::types::LogAnalyticsReport;
 use maint_core::truncate_chars_ellipsis;
-use serde_json::{Map, Value, json};
+use serde::Serialize;
+use serde_json::Value;
+use std::borrow::Cow;
+use std::collections::BTreeMap;
 
-pub fn format_logs_agent_summary_value(an: &LogAnalyticsReport, op_id: &str) -> Value {
-    let mut dom_summary = Map::new();
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ClusterSummaryItem<'a> {
+    signature_id: &'a str,
+    domain: &'a str,
+    level: &'a str,
+    count: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    suppressed_count: Option<u64>,
+    span: Cow<'a, str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    latest_op_id: Option<&'a str>,
+    message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    next_command: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ExtAnomalySummaryItem<'a> {
+    origin: &'a str,
+    domain: &'a str,
+    count: usize,
+    timestamp: &'a str,
+    message: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SpikeSummaryItem<'a> {
+    timestamp: &'a str,
+    triggers: String,
+    memory_used_gib: maint_core::OptF32,
+    commit_pct: maint_core::OptF32,
+    runtime_ok: Option<bool>,
+    cpu_pct: maint_core::OptF32,
+    gpu_temp_celsius: maint_core::OptF32,
+    disk_latency_ms: maint_core::OptF32,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct IncidentSummaryItem<'a> {
+    day: &'a str,
+    origin: &'a str,
+    hits_raw: usize,
+    hits_unique: usize,
+    bundle_file: &'a str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CompactLogHealth<'a> {
+    total_storage_mib: &'a f64,
+    budget_used_pct: &'a f64,
+    pending_compress_files: usize,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LogAgentSummaryPayload<'a> {
+    schema_version: &'a str,
+    window_hours: i64,
+    verdict: &'a str,
+    total_matched_events: usize,
+    warn_error_count: usize,
+    unique_clusters_count: usize,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    warn_by_domain: &'a BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    by_source_scope: Option<&'a BTreeMap<String, usize>>,
+    #[serde(skip_serializing_if = "slice_is_empty")]
+    clusters: &'a [ClusterSummaryItem<'a>],
+    #[serde(skip_serializing_if = "slice_is_empty")]
+    external_anomalies: &'a [ExtAnomalySummaryItem<'a>],
+    #[serde(skip_serializing_if = "slice_is_empty")]
+    spikes: &'a [SpikeSummaryItem<'a>],
+    #[serde(skip_serializing_if = "slice_is_empty")]
+    incidents: &'a [IncidentSummaryItem<'a>],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    log_health: Option<CompactLogHealth<'a>>,
+    top_next_command: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    op_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    op_trace: Option<Vec<String>>,
+}
+
+#[inline]
+fn slice_is_empty<T>(s: &&[T]) -> bool {
+    s.is_empty()
+}
+
+struct PreparedSummaryParts<'a> {
+    warn_by_domain: BTreeMap<String, String>,
+    clusters: Vec<ClusterSummaryItem<'a>>,
+    ext_anoms: Vec<ExtAnomalySummaryItem<'a>>,
+    spikes: Vec<SpikeSummaryItem<'a>>,
+    incidents: Vec<IncidentSummaryItem<'a>>,
+    log_health: Option<CompactLogHealth<'a>>,
+    op_trace: Option<Vec<String>>,
+}
+
+fn prepare_summary_parts<'a>(
+    an: &'a LogAnalyticsReport,
+    op_id: &'a str,
+) -> PreparedSummaryParts<'a> {
+    let mut warn_by_domain = BTreeMap::new();
     for (k, v) in &an.by_domain {
         if v.warn_error > 0 {
-            dom_summary.insert(
-                k.clone(),
-                Value::String(format!("{}/{}", v.warn_error, v.total)),
-            );
+            warn_by_domain.insert(k.clone(), format!("{}/{}", v.warn_error, v.total));
         }
     }
-    let mut clusters: Vec<Value> = an
+    let clusters: Vec<ClusterSummaryItem<'a>> = an
         .warn_error_clusters
         .iter()
         .take(6)
@@ -20,264 +126,154 @@ pub fn format_logs_agent_summary_value(an: &LogAnalyticsReport, op_id: &str) -> 
             let f_hms = c.first_ts.get(11..19).unwrap_or(&c.first_ts);
             let l_hms = c.last_ts.get(11..19).unwrap_or(&c.last_ts);
             let span = if f_hms == l_hms {
-                f_hms.to_owned()
+                Cow::Borrowed(f_hms)
             } else {
-                format!("{f_hms}..{l_hms}")
+                Cow::Owned(format!("{f_hms}..{l_hms}"))
             };
-            let mut m = Map::new();
-            m.insert("id".to_owned(), json!(c.sig_id));
-            m.insert("dom".to_owned(), json!(c.domain));
-            m.insert("lvl".to_owned(), json!(c.level));
-            m.insert("cnt".to_owned(), json!(c.count));
-            if c.suppressed_total > 0 {
-                m.insert("sup".to_owned(), json!(c.suppressed_total));
+            ClusterSummaryItem {
+                signature_id: &c.sig_id,
+                domain: &c.domain,
+                level: &c.level,
+                count: c.count,
+                suppressed_count: (c.suppressed_total > 0).then_some(c.suppressed_total),
+                span,
+                latest_op_id: (!c.latest_op_id.is_empty()).then_some(c.latest_op_id.as_ref()),
+                message: truncate_chars_ellipsis(&c.sample_msg, 180),
+                next_command: (!c.hint_cmd.is_empty() && c.hint_cmd.as_ref() != an.top_next_cmd)
+                    .then_some(c.hint_cmd.as_ref()),
             }
-            m.insert("span".to_owned(), json!(span));
-            if !c.latest_op_id.is_empty() {
-                m.insert("op".to_owned(), json!(c.latest_op_id));
-            }
-            m.insert(
-                "msg".to_owned(),
-                json!(truncate_chars_ellipsis(&c.sample_msg, 180)),
-            );
-            if !c.hint_cmd.is_empty() && c.hint_cmd.as_ref() != an.top_next_cmd.as_str() {
-                m.insert("next".to_owned(), json!(c.hint_cmd));
-            }
-            Value::Object(m)
         })
         .collect();
-    let mut ext_anoms: Vec<Value> = an
+    let ext_anoms: Vec<ExtAnomalySummaryItem<'a>> = an
         .external_anomalies
         .iter()
         .take(4)
-        .map(|ea| {
-            json!({
-                "orig": ea.origin,
-                "dom": ea.domain,
-                "cnt": ea.count,
-                "ts": ea.last_ts,
-                "msg": truncate_chars_ellipsis(&ea.sample, 160),
-            })
+        .map(|ea| ExtAnomalySummaryItem {
+            origin: &ea.origin,
+            domain: &ea.domain,
+            count: ea.count,
+            timestamp: &ea.last_ts,
+            message: truncate_chars_ellipsis(&ea.sample, 160),
         })
         .collect();
-    let mut spikes: Vec<Value> = an
+    let spikes: Vec<SpikeSummaryItem<'a>> = an
         .correlated_spikes
         .iter()
         .take(4)
-        .map(|sp| {
-            json!({
-                "ts": sp.ts,
-                "trig": sp.triggers.join(","),
-                "memGb": sp.mem_used_gb,
-                "comP": sp.commit_pct,
-                "rtOk": sp.rt_ok,
-                "cpuP": sp.cpu_pct,
-                "gpuC": sp.gpu_temp_c,
-                "dLat": sp.disk_lat_ms,
-            })
+        .map(|sp| SpikeSummaryItem {
+            timestamp: &sp.ts,
+            triggers: sp.triggers.join(","),
+            memory_used_gib: sp.mem_used_gb,
+            commit_pct: sp.commit_pct,
+            runtime_ok: sp.rt_ok,
+            cpu_pct: sp.cpu_pct,
+            gpu_temp_celsius: sp.gpu_temp_c,
+            disk_latency_ms: sp.disk_lat_ms,
         })
         .collect();
-    let mut incidents: Vec<Value> = an
+    let incidents: Vec<IncidentSummaryItem<'a>> = an
         .recent_incidents
         .iter()
         .take(4)
-        .map(|inc| {
-            json!({
-                "day": inc.day,
-                "orig": inc.origin,
-                "raw": inc.hits_raw,
-                "uniq": inc.hits_unique,
-                "file": inc.bundle_file,
-            })
+        .map(|inc| IncidentSummaryItem {
+            day: &inc.day,
+            origin: &inc.origin,
+            hits_raw: inc.hits_raw,
+            hits_unique: inc.hits_unique,
+            bundle_file: &inc.bundle_file,
         })
         .collect();
-
-    let build_val = |cl: &[Value], ea: &[Value], sp: &[Value], inc: &[Value]| -> Value {
-        let mut root = Map::new();
-        root.insert("v".to_owned(), json!(an.schema_version));
-        root.insert("hours".to_owned(), json!(an.window_hours));
-        root.insert("verdict".to_owned(), json!(an.triage_verdict));
-        root.insert("events".to_owned(), json!(an.total_matched_events));
-        root.insert("warnErr".to_owned(), json!(an.warn_error_count));
-        root.insert("uniqClust".to_owned(), json!(an.unique_clusters_count));
-        if !dom_summary.is_empty() {
-            root.insert("byDomWarn".to_owned(), Value::Object(dom_summary.clone()));
-        }
-        if an.by_source_scope.values().any(|&v| v > 0) {
-            root.insert("byScope".to_owned(), json!(an.by_source_scope));
-        }
-        if !cl.is_empty() {
-            root.insert("clusters".to_owned(), Value::Array(cl.to_vec()));
-        }
-        if !ea.is_empty() {
-            root.insert("extAnoms".to_owned(), Value::Array(ea.to_vec()));
-        }
-        if !sp.is_empty() {
-            root.insert("spikes".to_owned(), Value::Array(sp.to_vec()));
-        }
-        if !inc.is_empty() {
-            root.insert("incidents".to_owned(), Value::Array(inc.to_vec()));
-        }
-        if an.log_health.budget_used_pct >= 80.0 || an.log_health.pending_compress_files > 0 {
-            root.insert(
-                "logHealth".to_owned(),
-                json!({
-                    "mb": an.log_health.total_storage_mb,
-                    "pct": an.log_health.budget_used_pct,
-                    "pending": an.log_health.pending_compress_files,
-                }),
-            );
-        }
-        root.insert("nextCmd".to_owned(), json!(an.top_next_cmd));
-        if !op_id.is_empty() || !an.op_trace.is_empty() {
-            if !op_id.is_empty() {
-                root.insert("opId".to_owned(), json!(op_id));
-            }
-            let tr: Vec<String> = an
-                .op_trace
-                .iter()
-                .take(25)
-                .map(|t| {
-                    let hms = t.ts.get(11..19).unwrap_or(&t.ts);
-                    let dur_part = t.duration_ms.map(|d| format!(" {d}ms")).unwrap_or_default();
-                    let sup_part = t
-                        .suppressed_count
-                        .filter(|&s| s > 0)
-                        .map(|s| format!(" sup={s}"))
-                        .unwrap_or_default();
-                    format!(
-                        "{hms} [{}|{}]{dur_part}{sup_part} {}",
-                        t.level,
-                        t.component,
-                        truncate_chars_ellipsis(&t.message, 150)
-                    )
-                })
-                .collect();
-            root.insert("opTrace".to_owned(), json!(tr));
-        }
-        Value::Object(root)
-    };
-
-    let mut out_val = build_val(&clusters, &ext_anoms, &spikes, &incidents);
-    if op_id.is_empty() && serde_json::to_string(&out_val).is_ok_and(|s| s.chars().count() > 4300) {
-        ext_anoms.truncate(2);
-        spikes.truncate(3);
-        incidents.truncate(3);
-        clusters.truncate(5);
-        out_val = build_val(&clusters, &ext_anoms, &spikes, &incidents);
+    let log_health = (an.log_health.budget_used_pct >= 80.0
+        || an.log_health.pending_compress_files > 0)
+        .then_some(CompactLogHealth {
+            total_storage_mib: &an.log_health.total_storage_mb,
+            budget_used_pct: &an.log_health.budget_used_pct,
+            pending_compress_files: an.log_health.pending_compress_files,
+        });
+    let op_trace = (!op_id.is_empty() || !an.op_trace.is_empty()).then(|| {
+        an.op_trace
+            .iter()
+            .take(25)
+            .map(|t| {
+                let hms = t.ts.get(11..19).unwrap_or(&t.ts);
+                let dur_part = t.duration_ms.map(|d| format!(" {d}ms")).unwrap_or_default();
+                let sup_part = t
+                    .suppressed_count
+                    .filter(|&s| s > 0)
+                    .map(|s| format!(" suppressed={s}"))
+                    .unwrap_or_default();
+                format!(
+                    "{hms} [{}|{}]{dur_part}{sup_part} {}",
+                    t.level,
+                    t.component,
+                    truncate_chars_ellipsis(&t.message, 150)
+                )
+            })
+            .collect()
+    });
+    PreparedSummaryParts {
+        warn_by_domain,
+        clusters,
+        ext_anoms,
+        spikes,
+        incidents,
+        log_health,
+        op_trace,
     }
-    out_val
 }
 
-/// Compact JSON summary matching `Get-MaintLogs.ps1 -AgentSummary` (under 4300 chars when unfiltered by OpId).
+/// Compact bounded JSON summary (<= 4300 chars when unfiltered by `op_id`), serialized in one pass.
 #[must_use]
 pub fn format_logs_agent_summary(an: &LogAnalyticsReport, op_id: &str) -> String {
-    serde_json::to_string(&format_logs_agent_summary_value(an, op_id)).unwrap_or_default()
+    let PreparedSummaryParts {
+        warn_by_domain,
+        clusters,
+        ext_anoms,
+        spikes,
+        incidents,
+        log_health,
+        op_trace,
+    } = prepare_summary_parts(an, op_id);
+    let has_scope = an.by_source_scope.values().any(|&v| v > 0);
+    let make_payload =
+        |c_end: usize, e_end: usize, s_end: usize, i_end: usize| LogAgentSummaryPayload {
+            schema_version: &an.schema_version,
+            window_hours: an.window_hours,
+            verdict: &an.triage_verdict,
+            total_matched_events: an.total_matched_events,
+            warn_error_count: an.warn_error_count,
+            unique_clusters_count: an.unique_clusters_count,
+            warn_by_domain: &warn_by_domain,
+            by_source_scope: has_scope.then_some(&an.by_source_scope),
+            clusters: &clusters[..c_end.min(clusters.len())],
+            external_anomalies: &ext_anoms[..e_end.min(ext_anoms.len())],
+            spikes: &spikes[..s_end.min(spikes.len())],
+            incidents: &incidents[..i_end.min(incidents.len())],
+            log_health: log_health.as_ref().map(|h| CompactLogHealth {
+                total_storage_mib: h.total_storage_mib,
+                budget_used_pct: h.budget_used_pct,
+                pending_compress_files: h.pending_compress_files,
+            }),
+            top_next_command: &an.top_next_cmd,
+            op_id: (!op_id.is_empty()).then_some(op_id),
+            op_trace: op_trace.clone(),
+        };
+    let s = serde_json::to_string(&make_payload(
+        clusters.len(),
+        ext_anoms.len(),
+        spikes.len(),
+        incidents.len(),
+    ))
+    .unwrap_or_default();
+    if op_id.is_empty() && s.chars().count() > 4300 {
+        return serde_json::to_string(&make_payload(5, 2, 3, 3)).unwrap_or_default();
+    }
+    s
 }
 
-/// Human-readable Markdown report matching `Get-MaintLogs.ps1` default output.
+/// Compact bounded JSON summary as `serde_json::Value` without double serialization.
 #[must_use]
-pub fn format_logs_markdown(an: &LogAnalyticsReport, op_id: &str) -> String {
-    let mut lines = Vec::new();
-    let warn_c = an.by_level.get("WARN").copied().unwrap_or(0);
-    let err_c = an.by_level.get("ERROR").copied().unwrap_or(0);
-    lines.push(format!(
-        "# Maint 结构化日志排查报告 (v{} · 最近 {}h · UTC)",
-        an.schema_version, an.window_hours
-    ));
-    lines.push(format!(
-        "- **状态裁决**：**{}** ｜ 匹配事件：{} ｜ WARN={} ｜ ERROR={} ｜ 去重告警簇=**{}** ｜ 外部异常={}",
-        an.triage_verdict,
-        an.total_matched_events,
-        warn_c,
-        err_c,
-        an.unique_clusters_count,
-        an.external_anomalies.len()
-    ));
-    if !an.by_domain.is_empty() {
-        let d_txt: Vec<String> = an
-            .by_domain
-            .iter()
-            .map(|(k, v)| format!("{k}:{}/{}", v.warn_error, v.total))
-            .collect();
-        lines.push(format!(
-            "- **领域分布 (warnErr/total)**：{}",
-            d_txt.join(", ")
-        ));
-    }
-    if !an.warn_error_clusters.is_empty() {
-        lines.push(format!(
-            "## 去重告警簇 Top {}",
-            an.warn_error_clusters.len()
-        ));
-        for cl in &an.warn_error_clusters {
-            lines.push(format!(
-                "- **[{}|{}|{}]** x{} ({} .. {}, op={}): {}",
-                cl.level,
-                cl.domain,
-                cl.sig_id,
-                cl.count,
-                cl.first_ts,
-                cl.last_ts,
-                cl.latest_op_id,
-                cl.sample_msg
-            ));
-            lines.push(format!("  - 下一步：`{}`", cl.hint_cmd));
-        }
-    }
-    if !an.external_anomalies.is_empty() {
-        lines.push(format!(
-            "## 外部只读源异常 ({})",
-            an.external_anomalies.len()
-        ));
-        for ea in &an.external_anomalies {
-            lines.push(format!(
-                "- [{}|{}] x{} ({}): {}",
-                ea.origin, ea.domain, ea.count, ea.last_ts, ea.sample
-            ));
-        }
-    }
-    if !an.correlated_spikes.is_empty() {
-        lines.push(format!(
-            "## 关联硬件突刺现场 (Top {})",
-            an.correlated_spikes.len()
-        ));
-        for sp in &an.correlated_spikes {
-            lines.push(format!(
-                "- [{} | {}] MEM={}GB(Commit={}%,rtOk={}) CPU={}% GPU={}C DiskLat={}ms",
-                sp.ts,
-                sp.triggers.join(","),
-                sp.mem_used_gb.get().unwrap_or(0.0),
-                sp.commit_pct.get().unwrap_or(0.0),
-                sp.rt_ok.unwrap_or(false),
-                sp.cpu_pct.get().unwrap_or(0.0),
-                sp.gpu_temp_c.get().unwrap_or(0.0),
-                sp.disk_lat_ms.get().unwrap_or(0.0)
-            ));
-        }
-    }
-    if !op_id.is_empty() && !an.op_trace.is_empty() {
-        lines.push(format!("## OpId 全链路追踪 ({op_id})"));
-        for tr in &an.op_trace {
-            lines.push(format!(
-                "- {} [{}|{}|{}] {}",
-                tr.ts, tr.level, tr.component, tr.event, tr.message
-            ));
-        }
-    }
-    if !an.recent_incidents.is_empty() {
-        lines.push("## 事故提纯包索引".to_owned());
-        for inc in &an.recent_incidents {
-            lines.push(format!(
-                "- [{}|{}] raw={} -> unique={} | `{}` :: {}",
-                inc.day,
-                inc.origin,
-                inc.hits_raw,
-                inc.hits_unique,
-                inc.bundle_file,
-                inc.top_signature
-            ));
-        }
-    }
-    lines.join("\n")
+pub fn format_logs_agent_summary_value(an: &LogAnalyticsReport, op_id: &str) -> Value {
+    let raw = format_logs_agent_summary(an, op_id);
+    serde_json::from_str(&raw).unwrap_or(Value::Null)
 }

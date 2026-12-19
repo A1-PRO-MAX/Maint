@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 /// Unified machine/human output selector accepted globally via `--format`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CliOutputFormat {
+pub enum CliOutputFormat {
     Json,
     Jsonl,
     Md,
@@ -39,15 +39,18 @@ pub(crate) fn effective_output_format(
     format.or_else(|| agent_summary.then_some(CliOutputFormat::Jsonl))
 }
 
-pub(crate) fn render_value<T: Serialize + ?Sized>(
+pub fn render_value<T: Serialize + ?Sized>(
     val: &T,
     format: Option<CliOutputFormat>,
 ) -> anyhow::Result<String> {
     match format {
         Some(CliOutputFormat::Jsonl) => Ok(serde_json::to_string(val)?),
-        Some(CliOutputFormat::Json | CliOutputFormat::Md | CliOutputFormat::Human) | None => {
-            Ok(maint_core::to_pretty_json(val)?)
-        }
+        Some(CliOutputFormat::Json) | None => Ok(maint_core::to_pretty_json(val)?),
+        Some(CliOutputFormat::Md | CliOutputFormat::Human) => Err(MaintError::InvalidConfig(
+            "markdown/human output is not supported for this command; use --format json or --format jsonl"
+                .to_owned(),
+        )
+        .into()),
     }
 }
 
@@ -169,10 +172,10 @@ pub(crate) fn emit_parse_error(msg: &str, wants_json: bool) -> i32 {
 }
 
 fn command_tier(name: &str) -> &'static str {
-    maint_protocol::lookup_cli_operation(name, None)
-        .map_or(maint_core::config::catalog::CLI_TIER_UNKNOWN_VERIFY, |op| {
-            op.cli_tier_label
-        })
+    maint_protocol::lookup_cli_operation(name, None).map_or(
+        maint_core::config::catalog::ACCESS_TIER_ELEVATED_SYSTEM,
+        |op| op.cli_tier_label,
+    )
 }
 
 pub fn subcommand_tier(parent: &str, sub: &str) -> &'static str {
@@ -192,6 +195,10 @@ pub fn build_cli_schema(cmd_filter: Option<&str>) -> Value {
         .iter()
         .map(crate::parser::ArgSpec::schema_spec)
         .collect();
+    let global_flag_details: Vec<Value> = crate::args::GLOBAL_ARGS
+        .iter()
+        .map(crate::parser::ArgSpec::schema_json)
+        .collect();
     let all_commands: Vec<Value> = crate::args::ROOT_SUBCOMMANDS
         .iter()
         .map(|sc| {
@@ -205,10 +212,16 @@ pub fn build_cli_schema(cmd_filter: Option<&str>) -> Value {
                         .iter()
                         .map(crate::parser::ArgSpec::schema_spec)
                         .collect();
+                    let sub_arg_details: Vec<Value> = sub
+                        .args
+                        .iter()
+                        .map(crate::parser::ArgSpec::schema_json)
+                        .collect();
                     json!({
                         "name": sub.name,
                         "tier": subcommand_tier(sc.name, sub.name),
                         "args": sub_args,
+                        "argDetails": sub_arg_details,
                         "summary": sub.about,
                     })
                 })
@@ -223,10 +236,16 @@ pub fn build_cli_schema(cmd_filter: Option<&str>) -> Value {
             for a in sc.args {
                 args.push(a.schema_spec());
             }
+            let arg_details: Vec<Value> = sc
+                .args
+                .iter()
+                .map(crate::parser::ArgSpec::schema_json)
+                .collect();
             let mut obj = json!({
                 "name": sc.name,
                 "tier": command_tier(sc.name),
                 "args": args,
+                "argDetails": arg_details,
                 "summary": sc.about,
             });
             if !sub_details.is_empty()
@@ -265,6 +284,7 @@ pub fn build_cli_schema(cmd_filter: Option<&str>) -> Value {
             "filter": needle,
             "exitCodes": exit_codes,
             "globalFlags": global_flags,
+            "globalFlagDetails": global_flag_details,
             "errorEnvelopeSchema": error_envelope_schema,
             "openBus": open_bus,
             "commands": matched,
@@ -275,6 +295,7 @@ pub fn build_cli_schema(cmd_filter: Option<&str>) -> Value {
         "schemaVersion": 1,
         "exitCodes": exit_codes,
         "globalFlags": global_flags,
+        "globalFlagDetails": global_flag_details,
         "errorEnvelopeSchema": error_envelope_schema,
         "openBus": open_bus,
         "commands": all_commands,

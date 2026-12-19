@@ -455,7 +455,7 @@ impl<'a> OutPaths<'a> {
     }
 
     #[must_use]
-    pub fn memcache_trend_latest_md(self) -> PathBuf {
+    pub fn memory_file_cache_trend_latest_md(self) -> PathBuf {
         self.reports_dir().join(FILE_MEMCACHE_TREND_LATEST_MD)
     }
 
@@ -530,7 +530,7 @@ impl<'a> OutPaths<'a> {
     }
 
     #[must_use]
-    pub fn memcache_trend_latest(self) -> PathBuf {
+    pub fn memory_file_cache_trend_latest(self) -> PathBuf {
         self.reports_dir().join(FILE_MEMCACHE_TREND_LATEST_JSON)
     }
 

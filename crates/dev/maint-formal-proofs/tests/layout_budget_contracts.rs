@@ -32,8 +32,8 @@ fn hot_dod_struct_layouts_match_baseline_v3_budgets_strictly() {
     actual.insert(
         "TrendPt",
         (
-            maint_observe::memcache::TREND_PT_SIZE_BYTES,
-            maint_observe::memcache::TREND_PT_ALIGN_BYTES,
+            maint_observe::memory_file_cache::TREND_PT_SIZE_BYTES,
+            maint_observe::memory_file_cache::TREND_PT_ALIGN_BYTES,
         ),
     );
     actual.insert(

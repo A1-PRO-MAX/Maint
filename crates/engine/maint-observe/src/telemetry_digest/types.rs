@@ -1,6 +1,5 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 
 #[derive(Debug, Clone, Deserialize, Serialize, Default)]
 #[serde(default)]
@@ -98,16 +97,17 @@ pub struct QuantitativeCurve {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DigestVolumeForecast {
-    pub drive: String,
+    #[serde(rename = "volumeId")]
+    pub volume_id: String,
     pub role: String,
-    #[serde(rename = "freeGb")]
-    pub free_gb: f64,
-    #[serde(rename = "yellowGb")]
-    pub yellow_gb: f64,
-    #[serde(rename = "redGb")]
-    pub red_gb: f64,
-    #[serde(rename = "burnGbPerDay")]
-    pub burn_gb_per_day: Option<f64>,
+    #[serde(rename = "freeGib")]
+    pub free_gib: f64,
+    #[serde(rename = "yellowGib")]
+    pub yellow_gib: f64,
+    #[serde(rename = "redGib")]
+    pub red_gib: f64,
+    #[serde(rename = "burnGibPerDay")]
+    pub burn_gib_per_day: Option<f64>,
     #[serde(rename = "daysToYellow")]
     pub days_to_yellow: Option<f64>,
     pub watermark: String,
@@ -116,34 +116,34 @@ pub struct DigestVolumeForecast {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DigestCategorySummary {
     pub category: String,
-    pub mb: f64,
-    pub gb: f64,
+    pub mib: f64,
+    pub gib: f64,
     #[serde(rename = "sharePct")]
     pub share_pct: f64,
     pub count: usize,
-    #[serde(rename = "maxMb")]
-    pub max_mb: f64,
+    #[serde(rename = "maxMib")]
+    pub max_mib: f64,
     #[serde(rename = "lastTs")]
     pub last_ts: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct DigestDiskDomain {
+pub struct DigestStorageReclaimDomain {
     pub runs: usize,
-    #[serde(rename = "reclaimedGb")]
-    pub reclaimed_gb: f64,
-    #[serde(rename = "reclaimedPrevGb")]
-    pub reclaimed_prev_gb: f64,
+    #[serde(rename = "reclaimedGib")]
+    pub reclaimed_gib: f64,
+    #[serde(rename = "reclaimedPrevGib")]
+    pub reclaimed_prev_gib: f64,
     #[serde(rename = "deltaPct")]
     pub delta_pct: Option<f64>,
-    #[serde(rename = "byVolumeGb")]
-    pub by_volume_gb: BTreeMap<String, f64>,
-    #[serde(rename = "lzxSavedGb")]
-    pub lzx_saved_gb: f64,
-    #[serde(rename = "avgDailyGb")]
-    pub avg_daily_gb: f64,
-    #[serde(rename = "pendingSafeGb")]
-    pub pending_safe_gb: Option<f64>,
+    #[serde(rename = "byVolumeGib")]
+    pub by_volume_gib: BTreeMap<String, f64>,
+    #[serde(rename = "lzxSavedGib")]
+    pub lzx_saved_gib: f64,
+    #[serde(rename = "avgDailyGib")]
+    pub avg_daily_gib: f64,
+    #[serde(rename = "pendingSafeGib")]
+    pub pending_safe_gib: Option<f64>,
     #[serde(rename = "volumeForecasts")]
     pub volume_forecasts: Vec<DigestVolumeForecast>,
     #[serde(rename = "topCategories")]
@@ -151,18 +151,18 @@ pub struct DigestDiskDomain {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct DigestMemCacheDomain {
+pub struct DigestMemoryFileCacheDomain {
     pub samples: usize,
     #[serde(rename = "activeCopySamples")]
     pub active_copy_samples: usize,
-    #[serde(rename = "avgUsedRamGb")]
-    pub avg_used_ram_gb: Option<f64>,
-    #[serde(rename = "maxUsedRamGb")]
-    pub max_used_ram_gb: Option<f64>,
+    #[serde(rename = "avgUsedRamGib")]
+    pub avg_used_ram_gib: Option<f64>,
+    #[serde(rename = "maxUsedRamGib")]
+    pub max_used_ram_gib: Option<f64>,
     #[serde(rename = "avgCommitPct")]
     pub avg_commit_pct: Option<f64>,
-    #[serde(rename = "minStandbyGb")]
-    pub min_standby_gb: Option<f64>,
+    #[serde(rename = "minStandbyGib")]
+    pub min_standby_gib: Option<f64>,
     #[serde(rename = "avgCopyHitPct")]
     pub avg_copy_hit_pct: Option<f64>,
     #[serde(rename = "p10CopyHitPct")]
@@ -173,8 +173,8 @@ pub struct DigestMemCacheDomain {
     pub max_pages_in_sec: f64,
     #[serde(rename = "spikeEvents")]
     pub spike_events: usize,
-    #[serde(rename = "memVramReclaimedGb")]
-    pub mem_vram_reclaimed_gb: f64,
+    #[serde(rename = "memVramReclaimedGib")]
+    pub mem_vram_reclaimed_gib: f64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -235,22 +235,22 @@ pub struct DigestAiDomain {
     pub distilled_sessions: usize,
     #[serde(rename = "totalSessions")]
     pub total_sessions: usize,
-    #[serde(rename = "sessionsPhysicalGb")]
-    pub sessions_physical_gb: f64,
+    #[serde(rename = "sessionsPhysicalGib")]
+    pub sessions_physical_gib: f64,
     #[serde(rename = "topAgents")]
     pub top_agents: Vec<DigestAiAgentSlice>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct DigestKpis {
-    #[serde(rename = "diskReclaimedGb")]
-    pub disk_reclaimed_gb: f64,
-    #[serde(rename = "diskDeltaPct")]
-    pub disk_delta_pct: Option<f64>,
-    #[serde(rename = "lzxSavedGb")]
-    pub lzx_saved_gb: f64,
-    #[serde(rename = "memVramReclaimedGb")]
-    pub mem_vram_reclaimed_gb: f64,
+    #[serde(rename = "storageReclaimedGib")]
+    pub storage_reclaimed_gib: f64,
+    #[serde(rename = "storageDeltaPct")]
+    pub storage_delta_pct: Option<f64>,
+    #[serde(rename = "lzxSavedGib")]
+    pub lzx_saved_gib: f64,
+    #[serde(rename = "memVramReclaimedGib")]
+    pub mem_vram_reclaimed_gib: f64,
     #[serde(rename = "avgCopyHitPct")]
     pub avg_copy_hit_pct: Option<f64>,
     #[serde(rename = "auditHealthyPct")]
@@ -274,10 +274,10 @@ pub struct DigestInsightItem {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DigestDomains {
-    #[serde(rename = "diskGc")]
-    pub disk_gc: DigestDiskDomain,
-    #[serde(rename = "memoryCache")]
-    pub memory_cache: DigestMemCacheDomain,
+    #[serde(rename = "storageReclaim")]
+    pub storage_reclaim: DigestStorageReclaimDomain,
+    #[serde(rename = "memoryFileCache")]
+    pub memory_file_cache: DigestMemoryFileCacheDomain,
     #[serde(rename = "auditHealth")]
     pub audit_health: DigestAuditDomain,
     #[serde(rename = "aiSessions")]
@@ -287,7 +287,6 @@ pub struct DigestDomains {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DigestArtifactRefs {
     pub json: String,
-    pub markdown: String,
     pub openmetrics: String,
     #[serde(rename = "otlpJson")]
     pub otlp_json: String,
@@ -312,9 +311,6 @@ pub struct MaintTelemetryDigestV1 {
 #[derive(Debug, Clone)]
 pub struct BuiltTelemetryDigest {
     pub digest: MaintTelemetryDigestV1,
-    pub markdown: String,
-    pub json_path: PathBuf,
-    pub md_path: PathBuf,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -330,7 +326,7 @@ pub struct TelemetryCloudEventDataV1 {
     pub delta_highlights: Vec<String>,
 }
 
-/// CNCF CloudEvents v1.0 compliant push envelope emitted over NDJSON, SSE, Named Pipe, and HTTP Webhooks.
+/// CNCF CloudEvents v1.0.2 compliant envelope DTO emitted over NDJSON, SSE, IPC streams, and HTTP Webhooks.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TelemetryCloudEventV1 {
     pub specversion: String,
@@ -344,4 +340,14 @@ pub struct TelemetryCloudEventV1 {
     pub dataschema: String,
     pub maintseq: u64,
     pub data: TelemetryCloudEventDataV1,
+}
+
+/// Pure telemetry delivery health metrics DTO (populated by `maint-bus` transport runtime).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PushTelemetryStats {
+    pub delivered_total: u64,
+    pub dropped_total: u64,
+    pub dlq_written_total: u64,
+    pub last_latency_us: u64,
 }

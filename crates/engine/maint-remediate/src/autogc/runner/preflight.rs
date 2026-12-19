@@ -6,7 +6,7 @@ use crate::autogc::scanners::{
 };
 use maint_core::FastHashSet;
 use maint_core::UtcTimestamp;
-use maint_core::config::{AutoGcCfg, Policy, or_pos_f64};
+use maint_core::config::{AutoGcCfg, Policy};
 use maint_core::logging::write_maint_event;
 use maint_core::logging::{LogLevel, MaintEvent};
 use maint_core::math::round_n;
@@ -106,7 +106,7 @@ pub(super) fn check_boot_quiet_or_hw_guard(
                 .and_then(|dd| dev_vol_size_from_list(&vols_q, dd));
             let r_used = dev_used_gb_from_list(&vols_q, dev_drv_opt.as_deref());
             let watermark = evaluate_dev_watermark(r_free, r_size, eff_autogc).to_owned();
-            let c_red_lim = or_pos_f64(policy.thresholds.m1_full_gb, 80.0);
+            let c_red_lim = policy.thresholds.resolved_system_volume_free_critical_gib();
             let is_red = watermark == "RED" || c_free < c_red_lim;
             if is_red {
                 hw_eval = maint_observe::compute_guard::evaluate_hardware_guard(
@@ -438,5 +438,5 @@ pub(super) fn persist_zone_cache(ctx: &mut AutoGcScanCtx, input: ZoneCachePersis
             },
         );
     }
-    let _ = ctx.zone_store.save_atomic(out_dir);
+    let _ = crate::autogc::save_zone_cache_atomic(&ctx.zone_store, out_dir);
 }

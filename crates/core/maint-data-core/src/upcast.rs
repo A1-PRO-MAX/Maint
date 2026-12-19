@@ -213,4 +213,39 @@ impl CoreUpcasterChain {
             steps_applied,
         })
     }
+
+    /// Upcast `envelope` forward through all registered consecutive transitions for its `kind`.
+    pub fn upcast_latest(
+        &self,
+        mut envelope: VersionedEnvelope,
+    ) -> Result<UpcastOutcome, DataCoreError> {
+        let original_version = envelope.schema_version;
+        let mut steps_applied = 0usize;
+        while let Some(step) = self
+            .steps
+            .get(&(envelope.kind.clone(), envelope.schema_version))
+        {
+            if steps_applied >= MAX_UPCAST_HOPS {
+                return Err(DataCoreError::InvalidConfig(format!(
+                    "upcaster chain exceeded max hops ({MAX_UPCAST_HOPS})"
+                )));
+            }
+            if step.target_version() <= envelope.schema_version {
+                return Err(DataCoreError::InvalidConfig(format!(
+                    "non-monotonic upcast step for '{}' (v{} -> v{})",
+                    envelope.kind,
+                    envelope.schema_version,
+                    step.target_version()
+                )));
+            }
+            envelope.payload = step.upcast(envelope.payload)?;
+            envelope.schema_version = step.target_version();
+            steps_applied += 1;
+        }
+        Ok(UpcastOutcome {
+            envelope,
+            original_version,
+            steps_applied,
+        })
+    }
 }
