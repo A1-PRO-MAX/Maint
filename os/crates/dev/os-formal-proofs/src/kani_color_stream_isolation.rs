@@ -983,9 +983,11 @@ pub fn proof_ring1_approval_channel_one_shot_and_non_halt_isolation() {
     );
     // Non-halt T2 permit can NEVER authorize power.halt!
     assert_eq!(
-        Ring1ApprovalChannel::<4>::authorize_power_halt_permit(
+        Ring1ApprovalChannel::<4>::verify_permit_binding(
             &permit,
             ProcessRealm::GovernanceControl,
+            DOMAIN_CONSOLE,
+            OP_CONSOLE_POWER_HALT,
         ),
         Err(KernelErrorCode::IdentityMismatch)
     );
@@ -1010,16 +1012,20 @@ pub fn proof_ring1_approval_channel_one_shot_and_non_halt_isolation() {
         return;
     };
     assert_eq!(
-        Ring1ApprovalChannel::<4>::authorize_power_halt_permit(
+        Ring1ApprovalChannel::<4>::verify_permit_binding(
             &h_permit,
             ProcessRealm::UserSession,
+            DOMAIN_CONSOLE,
+            OP_CONSOLE_POWER_HALT,
         ),
         Err(KernelErrorCode::PermissionDenied)
     );
     assert_eq!(
-        Ring1ApprovalChannel::<4>::authorize_power_halt_permit(
+        Ring1ApprovalChannel::<4>::verify_permit_binding(
             &h_permit,
             ProcessRealm::GovernanceControl,
+            DOMAIN_CONSOLE,
+            OP_CONSOLE_POWER_HALT,
         ),
         Ok(())
     );
@@ -1031,6 +1037,10 @@ pub fn proof_ring1_approval_channel_one_shot_and_non_halt_isolation() {
 #[kani::unwind(10)]
 // ALLOW_REASON: O(1) deterministic CRC32C stub isolates rule-conflict and composite-parent matching invariants; real Castagnoli CRC32C is verified by golden vectors.
 #[kani::stub(os_abi::codec::crc32c_abi, stub_fast_crc32c)]
+#[kani::stub(
+    os_abi::codec::Crc32cHasher::write_u32_words,
+    crate::stub_hasher_write_u32_words
+)]
 pub fn proof_composite_device_and_rule_conflict_rejection() {
     let mut rules = DriverMatchTable::<4>::new();
     let r_gpu = DriverMatchRuleV2 {
@@ -1162,6 +1172,7 @@ pub fn proof_system_procmgr_rejects_non_ring1_realms() {
         spec_fingerprint: 0xABCD,
         spawn_req,
         circuit_policy: CircuitBreakerPolicy::default(),
+        default_channel: None,
     };
     let res = pm.register_unit_in_realm(realm, &spec);
     if realm.is_ring1_managed() {
