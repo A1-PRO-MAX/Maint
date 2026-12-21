@@ -1,22 +1,24 @@
 //! Ring 1 exclusive Layer 2 T2 human approval modal & 50% L0 dim veil (`os-sysd-bin`, `CR3 #1`).
 
+use os_abi::color_abi::{PAL_BG, dim_pixel_half};
 use os_abi::compositor_abi::{
-    CONSOLE_PORTAL_FLAG_HAS_GOP, CompositorLayerKind, SURFACE_CAP_TRUSTED_OVERLAY,
-    SURFACE_LAYER_FLAG_TRUSTED_OVERLAY, SurfaceLayerDescV2,
+    CONSOLE_PORTAL_FLAG_BAND_STAGING, CONSOLE_PORTAL_FLAG_HAS_GOP, CompositorLayerKind,
+    SURFACE_CAP_TRUSTED_OVERLAY, SURFACE_LAYER_FLAG_TRUSTED_OVERLAY, SurfaceLayerDescV2,
 };
 use os_abi::console_shm::ConsoleIpcReplyV2;
 use os_abi::constants::{DOMAIN_GOV, SVC_APPROVAL_DECISION_APPROVE, UI_CONSOLE_APPROVAL_HINT};
 use os_abi::crypto::Sha256;
-use os_abi::display_abi::DirtyRectV2;
+use os_abi::display_abi::{DirtyRectV2, encode_pixel_v2};
 use os_abi::native_bus::ApprovalAuthority;
 use os_abi::operation_abi::{AuthenticatedPeer, DataFreshness, ProcessRealm};
 use os_svc_bus::{ApprovedActionBinding, ServiceDispatchOutcome, T2ActionExecutorPort};
 use os_svc_compositor::{
-    ApprovalKeyOutcome, ApprovalPromptSpec, ApprovalPromptView, rasterize_approval_card_overlay,
+    ApprovalKeyOutcome, ApprovalPromptSpec, ApprovalPromptView, rasterize_approval_card_band,
+    rasterize_approval_card_overlay,
 };
 use os_svc_governance::StageApprovalSpec;
 use os_user_rt::{
-    ConsoleShmPortalView, sys_input_focus_bump, sys_power_halt_request, sys_surface_commit_batch,
+    Ring1PortalView, sys_input_focus_bump, sys_power_halt_request, sys_surface_commit_batch,
     sys_wait_notify, user_monotonic_ticks,
 };
 
@@ -25,6 +27,46 @@ use crate::dispatch::{finalize_reply_eof, push_reply_line};
 use crate::services::PowerHaltT2Executor;
 
 impl SysdRuntimeState {
+    /// Construct `SysdRuntimeState` directly on caller's stack without a 2x MIR return-slot copy.
+    #[inline(always)]
+    pub fn with_empty<R>(f: impl FnOnce(&mut Self) -> R) -> R {
+        let mut this = Self {
+            registry: os_svc_bus::IdlSchemaRegistry::new(),
+            query_routes: os_svc_bus::QueryProviderRegistry::new(),
+            handler_routes: os_svc_bus::ServiceHandlerRegistry::new(),
+            t2_routes: os_svc_bus::T2ActionExecutorRegistry::new(),
+            proc_loop: os_svc_procmgr::ProcMgrLoop::new(),
+            dev_loop: os_svc_devmgr::DevMgrLoop::new(),
+            gov_loop: os_svc_governance::GovAuditLoop::new(),
+            compositor: os_svc_compositor::CompositorEngine::new(),
+            color_pipeline: os_svc_compositor::TrustedColorPipeline::from_preset(
+                os_abi::color_abi::ConsoleThemePreset::SlateDark,
+            ),
+            overlay: os_svc_compositor::ApprovalCardOverlay::new(),
+            approvals: os_svc_governance::Ring1ApprovalChannel::new(),
+            watchdog: os_svc_governance::RenderLivenessWatchdog::new(
+                os_svc_governance::RenderWatchdogConfig {
+                    l1_stall_ticks: 500_000_000,
+                    l2_stall_ticks: 1_500_000_000,
+                    l3_stall_ticks: 5_000_000_000,
+                    max_consecutive_l2: 2,
+                },
+            ),
+            volumes: os_svc_storage::MemoryVolumeTable::new(),
+            receipts: os_svc_bus::OperationReceiptLedger::new(),
+            stream_ring: os_svc_bus::OutputStreamRing::new(
+                os_abi::stream_abi::StreamBackpressureMode::DropOldestWithGapMarker,
+            ),
+            focus_gen: 1,
+            frame_seq: 0,
+            nonce_counter: 1,
+            upcalls_drained: 0,
+            observed_l0_frames: 0,
+            discovered_disk_blocks: 0,
+        };
+        f(&mut this)
+    }
+
     fn derive_hw_nonce(&mut self, lo: u32, hi: u32, tick: u64) -> [u8; 16] {
         self.nonce_counter = self.nonce_counter.saturating_add(1);
         let mut h = Sha256::new();
@@ -43,7 +85,7 @@ impl SysdRuntimeState {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn run_t2_approval_modal(
         &mut self,
-        portal: &mut ConsoleShmPortalView,
+        portal: &mut Ring1PortalView,
         peer: AuthenticatedPeer,
         domain_id: u16,
         operation_id: u32,
@@ -142,34 +184,73 @@ impl SysdRuntimeState {
                 .lookup_by_id(domain_id, operation_id)
                 .map_or(UI_CONSOLE_APPROVAL_HINT, |c| c.summary_str());
             let trusted = self.color_pipeline.trusted_palette();
-            portal.with_regions(|r| {
-                let _ = self.color_pipeline.apply_l0_half_dim_veil(
-                    r.surface,
-                    hdr.fb_stride_pixels as usize,
-                    fb_w,
-                    fb_h,
-                    card,
-                );
-                let _ = rasterize_approval_card_overlay(
-                    r.surface,
-                    hdr.fb_stride_pixels as usize,
-                    card,
+            let stride = hdr.fb_stride_pixels as usize;
+            if (hdr.boot_mode_flags & CONSOLE_PORTAL_FLAG_BAND_STAGING) != 0 {
+                // Band-staged mode (256 KiB = 64 px L2-hot surface): composite dim veil +
+                // centered 520x112 approval card seamlessly in one single top-to-bottom band pass!
+                let band_h = hdr.surface_band_height_px().max(16).min(fb_h);
+                let veil_px = dim_pixel_half(encode_pixel_v2(
+                    self.color_pipeline.client_palette().color(PAL_BG),
                     hdr.pixel_format,
-                    trusted,
-                    summary,
+                ));
+                self.frame_seq = self.frame_seq.saturating_add(1);
+                let mut y = 0u16;
+                while y < fb_h {
+                    let cur_h = band_h.min(fb_h - y);
+                    let fill_len = usize::from(cur_h).saturating_mul(stride);
+                    portal.with_regions(|r| {
+                        let lim = fill_len.min(r.surface.len());
+                        r.surface[..lim].fill(veil_px);
+                        let _ = rasterize_approval_card_band(
+                            r.surface,
+                            stride,
+                            card,
+                            y,
+                            cur_h,
+                            hdr.pixel_format,
+                            trusted,
+                            summary,
+                        );
+                    });
+                    let n = portal.stage_band_dirty_rects(
+                        &[DirtyRectV2 {
+                            x: 0,
+                            y,
+                            width: fb_w,
+                            height: cur_h,
+                        }],
+                        y,
+                        self.frame_seq,
+                    );
+                    let _ = sys_surface_commit_batch(n, self.frame_seq);
+                    y = y.saturating_add(cur_h);
+                }
+            } else {
+                portal.with_regions(|r| {
+                    let _ = self
+                        .color_pipeline
+                        .apply_l0_half_dim_veil(r.surface, stride, fb_w, fb_h, card);
+                    let _ = rasterize_approval_card_overlay(
+                        r.surface,
+                        stride,
+                        card,
+                        hdr.pixel_format,
+                        trusted,
+                        summary,
+                    );
+                });
+                self.frame_seq = self.frame_seq.saturating_add(1);
+                let n = portal.stage_dirty_rects(
+                    &[DirtyRectV2 {
+                        x: 0,
+                        y: 0,
+                        width: fb_w,
+                        height: fb_h,
+                    }],
+                    self.frame_seq,
                 );
-            });
-            self.frame_seq = self.frame_seq.saturating_add(1);
-            let n = portal.stage_dirty_rects(
-                &[DirtyRectV2 {
-                    x: 0,
-                    y: 0,
-                    width: fb_w,
-                    height: fb_h,
-                }],
-                self.frame_seq,
-            );
-            let _ = sys_surface_commit_batch(n, self.frame_seq);
+                let _ = sys_surface_commit_batch(n, self.frame_seq);
+            }
         }
 
         // Isolated Ring 1 modal decision loop: Ring 2 NEVER receives [A]/[D] keystrokes.

@@ -1,19 +1,23 @@
 //! Local Ring 2 console built-ins, serial-to-KeyEvent projection, freshness-tagged rendering,
 //! and default streaming chunk ingestion for [`InteractiveConsole`].
 
+use os_abi::ascii_fmt::{copy_ascii_at, write_u64_dec};
 use os_abi::color_abi::{
-    ConsoleThemePreset, PAL_TOK_COMMAND, PAL_TOK_ERROR, PAL_TOK_MUTED, PAL_TOK_PARAM,
-    PAL_TOK_STRING,
+    ConsoleThemePreset, PAL_CONTEXT_FG, PAL_FG, PAL_LIST_SEL_BG, PAL_TOK_COMMAND, PAL_TOK_ERROR,
+    PAL_TOK_MUTED, PAL_TOK_PARAM, PAL_TOK_STRING,
 };
 use os_abi::constants::{
     DOMAIN_USER_PROCMGR, IDL_MSG_FLAG_PREVIEW, OP_CONSOLE_CLEAR, OP_CONSOLE_HELP, OP_CONSOLE_THEME,
     OP_IDL_SCHEMA_LIST, OP_USER_JOB_CANCEL, OP_USER_JOBS_LIST,
 };
 use os_abi::error::KernelErrorCode;
-use os_abi::idl::{IdlCellV2, IdlColumnDescV2, IdlFieldValue, IdlResultTableV2, IdlWireReader};
+use os_abi::fast_status::KernelFastStatusSnapshot;
+use os_abi::idl::{IdlFieldValue, IdlWireReader};
 use os_abi::input_abi::serial_byte_to_key_event;
-use os_abi::operation_abi::{CatalogEntryState, DataFreshness};
-use os_abi::stream_abi::{StreamChunkHeaderV2, StreamOriginBadge, StreamRenderHeartbeatV2};
+use os_abi::locale_abi::{
+    EnglishDefaultLocale, LocaleCatalogPort, MSG_STATUS_HINTS, english_default_message,
+};
+use os_abi::stream_abi::{StreamChunkHeaderV2, StreamRenderHeartbeatV2};
 use os_abi::utf8::{copy_bytes_at, str_from_fixed};
 use os_user_procmgr::{UserJobKind, UserJobSpawnSpec};
 
@@ -45,6 +49,109 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
         }
     }
 
+    /// Record last command execution outcome for prompt status coloring.
+    #[inline]
+    pub fn set_last_cmd_ok(&mut self, ok: bool) {
+        self.last_cmd_ok = ok;
+    }
+
+    /// Update pinned bottom engineering status bar from zero-syscall Domain A `KernelFastStatusV2`.
+    pub fn update_fast_status(&mut self, seq: u32, snap: KernelFastStatusSnapshot) {
+        self.update_fast_status_with(seq, snap, &EnglishDefaultLocale);
+    }
+
+    /// Update pinned bottom engineering status bar with an optional read-only [`LocaleCatalogPort`].
+    pub fn update_fast_status_with(
+        &mut self,
+        seq: u32,
+        snap: KernelFastStatusSnapshot,
+        locale: &dyn LocaleCatalogPort,
+    ) {
+        if seq != 0 && seq == self.last_fast_status_seq {
+            return;
+        }
+        self.last_fast_status_seq = seq;
+        self.last_fast_status = snap;
+        self.paint_pinned_status_bar_with(locale);
+    }
+
+    /// Paint the pinned 1-row bottom engineering status bar using neutral English defaults.
+    pub fn paint_pinned_status_bar(&mut self) {
+        self.paint_pinned_status_bar_with(&EnglishDefaultLocale);
+    }
+
+    /// Paint the pinned 1-row bottom engineering status bar (`vr - 1`, `PAL_LIST_SEL_BG` `#313244`).
+    pub fn paint_pinned_status_bar_with(&mut self, locale: &dyn LocaleCatalogPort) {
+        let vr = self.grid.visible_rows();
+        let vc = self.grid.visible_cols();
+        if vr < 4 || self.grid.scroll_rows() >= vr {
+            return;
+        }
+        let bar_row = vr - 1;
+        let snap = self.last_fast_status;
+        let epoch = snap.policy_epoch.max(self.policy_epoch);
+        let mut left = [0u8; 112];
+        let mut p = copy_ascii_at(&mut left, 0, " GateOS 0.1.0 | ep:");
+        p = write_u64_dec(&mut left, p, epoch);
+        p = copy_ascii_at(&mut left, p, " | mem:");
+        // 1 MiB = 256 x 4 KiB pages; render integer X.XX MiB without floating-point ops.
+        let used_mib_int = snap.mem_committed_pages / 256;
+        let used_mib_frac = ((snap.mem_committed_pages % 256) * 100) / 256;
+        let total_mib = snap.mem_total_pages / 256;
+        p = write_u64_dec(&mut left, p, used_mib_int);
+        p = copy_ascii_at(&mut left, p, ".");
+        if used_mib_frac < 10 {
+            p = copy_ascii_at(&mut left, p, "0");
+        }
+        p = write_u64_dec(&mut left, p, used_mib_frac);
+        if total_mib > 0 {
+            p = copy_ascii_at(&mut left, p, "/");
+            p = write_u64_dec(&mut left, p, total_mib);
+        }
+        p = copy_ascii_at(&mut left, p, "MiB | procs:");
+        p = write_u64_dec(&mut left, p, u64::from(snap.active_procs));
+        p = copy_ascii_at(&mut left, p, " | cpus:");
+        p = write_u64_dec(&mut left, p, u64::from(snap.online_cpus.max(1)));
+        if snap.disks_online > 0 {
+            p = copy_ascii_at(&mut left, p, " | disks:");
+            p = write_u64_dec(&mut left, p, u64::from(snap.disks_online));
+        }
+        let left_s = str_from_fixed(&left, p);
+        let mut left_end = self
+            .grid
+            .write_str_at(bar_row, 0, left_s, PAL_FG, PAL_LIST_SEL_BG);
+        if self.scroll_offset > 0 {
+            let mut sb = [0u8; 32];
+            let mut sp = copy_ascii_at(&mut sb, 0, " | SCROLL -");
+            sp = write_u64_dec(&mut sb, sp, self.scroll_offset as u64);
+            sp = copy_ascii_at(&mut sb, sp, "/");
+            sp = write_u64_dec(&mut sb, sp, self.scrollback.len() as u64);
+            left_end = self.grid.write_str_at(
+                bar_row,
+                left_end,
+                str_from_fixed(&sb, sp),
+                PAL_TOK_COMMAND,
+                PAL_LIST_SEL_BG,
+            );
+        }
+
+        let hints = locale.resolve(MSG_STATUS_HINTS, english_default_message(MSG_STATUS_HINTS));
+        let hints_cols = hints.chars().count();
+        if vc > left_end + hints_cols + 2 {
+            let start_c = vc - hints_cols;
+            for c in left_end..start_c {
+                self.grid
+                    .put_cell(bar_row, c, 0x20, PAL_FG, PAL_LIST_SEL_BG, 0);
+            }
+            let end_c =
+                self.grid
+                    .write_str_at(bar_row, start_c, hints, PAL_CONTEXT_FG, PAL_LIST_SEL_BG);
+            self.grid.clear_row_tail(bar_row, end_c, PAL_LIST_SEL_BG);
+        } else {
+            self.grid.clear_row_tail(bar_row, left_end, PAL_LIST_SEL_BG);
+        }
+    }
+
     /// Finish active remote stream job and paint a fresh live interactive prompt row.
     pub fn finish_stream_and_prompt(&mut self, exit_code: i32) {
         self.last_cmd_ok = exit_code == 0;
@@ -59,28 +166,6 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
         self.render_parse_err(err);
         self.advance_to_new_prompt();
         ConsoleLoopEvent::ParseRejected(err)
-    }
-
-    /// Render a Ring 1-delivered [`IdlResultTableV2`] with explicit provenance badge and freshness tag.
-    pub fn render_table_with_provenance(
-        &mut self,
-        table: &IdlResultTableV2,
-        freshness: DataFreshness,
-        badge: StreamOriginBadge,
-    ) {
-        let mut tag_buf = [0u8; 64];
-        let mut pos = badge.format_prefix(&mut tag_buf);
-        pos = copy_bytes_at(&mut tag_buf, pos, b" freshness=");
-        pos = copy_bytes_at(&mut tag_buf, pos, freshness.label().as_bytes());
-        let header_s = str_from_fixed(&tag_buf, pos);
-        let pal = if freshness.is_computable() {
-            PAL_TOK_MUTED
-        } else {
-            PAL_TOK_ERROR
-        };
-        self.push_status_line(header_s, pal);
-        self.render_result_table(table);
-        self.finish_active_job(0);
     }
 
     /// Ingest one sealed Ring 1 streaming output chunk, enforcing frame pacing, origin badges,
@@ -132,40 +217,19 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
         Ok(outcome)
     }
 
-    /// Render the capability-scoped read-only [`CatalogProjectionView`] for `console.help`/`idl.list`.
-    pub fn render_projected_catalog_help(&mut self) {
-        let mut tbl = IdlResultTableV2::new("CAPABILITY-SCOPED NATIVE IDL COMMANDS");
-        let _ = tbl.add_column(IdlColumnDescV2::new("VERB", 24));
-        let _ = tbl.add_column(IdlColumnDescV2::new("TIER", 5));
-        let _ = tbl.add_column(IdlColumnDescV2::new("STATE", 6));
-        let _ = tbl.add_column(IdlColumnDescV2::new("SUMMARY", 30));
-        self.catalog
-            .for_each_scoped(self.principal_max_tier, self.held_rights, "", |c| {
-                let tier = match c.required_tier {
-                    0 => "T0",
-                    1 => "T1",
-                    _ => "T2",
-                };
-                let state = match c.entry_state {
-                    CatalogEntryState::ExecutableNow => "exec",
-                    CatalogEntryState::ProviderAvailable => "prov",
-                    CatalogEntryState::Discoverable => "disc",
-                    CatalogEntryState::Declared => "decl",
-                };
-                tbl.push_row(&[
-                    IdlCellV2::text(c.name_str()),
-                    IdlCellV2::text(tier),
-                    IdlCellV2::text(state),
-                    IdlCellV2::text(c.summary_str()),
-                ])
-                .is_ok()
-            });
+    /// Cold isolated handler for `jobs.list` so its `IdlResultTableV2` local never bloats `submit_line`.
+    #[inline(never)]
+    fn handle_local_jobs_list(&mut self) {
+        let mut tbl = os_abi::idl::IdlResultTableV2::new("RING 2 USER JOBS (os-user-procmgr)");
+        self.user_procmgr
+            .export_jobs_table_into(self.active_session_id, &mut tbl);
         self.render_result_table(&tbl);
         self.finish_active_job(0);
     }
 
     /// Execute Ring 2 local console / user-job built-ins by decoding validated IDL wire args
     /// (zero raw CLI string re-splitting), returning `true` if handled locally.
+    #[inline(never)]
     pub(crate) fn try_handle_local_builtin(
         &mut self,
         inv: &ParsedIdlInvocation,
@@ -173,13 +237,13 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
     ) -> bool {
         let op_id = inv.header.operation_id;
         if op_id == OP_CONSOLE_CLEAR {
-            self.active_pipe_stages = None;
+            self.active_pipe_stages = crate::viewport_scroll::BssOption::None;
             self.finish_active_job(0);
             self.reset_fullscreen_header();
             return true;
         }
         if op_id == OP_CONSOLE_THEME {
-            self.active_pipe_stages = None;
+            self.active_pipe_stages = crate::viewport_scroll::BssOption::None;
             let plen = inv.payload_len.min(self.wire_scratch.len());
             let mut preset_match = None;
             let mut saw_name = false;
@@ -211,13 +275,11 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
             return true;
         }
         if op_id == OP_USER_JOBS_LIST {
-            let tbl = self.user_procmgr.export_jobs_table(self.active_session_id);
-            self.render_result_table(&tbl);
-            self.finish_active_job(0);
+            self.handle_local_jobs_list();
             return true;
         }
         if op_id == OP_USER_JOB_CANCEL {
-            self.active_pipe_stages = None;
+            self.active_pipe_stages = crate::viewport_scroll::BssOption::None;
             let plen = inv.payload_len.min(self.wire_scratch.len());
             let mut jid_opt = None;
             if let Ok(mut reader) = IdlWireReader::new(&inv.header, &self.wire_scratch[..plen], &[])
@@ -247,7 +309,7 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
             return true;
         }
         if matches!(op_id, OP_CONSOLE_HELP | OP_IDL_SCHEMA_LIST) {
-            self.active_pipe_stages = None;
+            self.active_pipe_stages = crate::viewport_scroll::BssOption::None;
             self.render_projected_catalog_help();
             return true;
         }
@@ -286,7 +348,14 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
                 len: 1,
             });
         }
-        if self.draft.len == 0 {
+        if self.draft.as_str().trim().is_empty() {
+            if !preview_only {
+                self.fold_prompt_transient(true);
+                self.draft.clear();
+                self.predict_mode = PredictionViewMode::Inline;
+                self.advance_to_new_prompt();
+                return ConsoleLoopEvent::Edited;
+            }
             return self.reject_parse_err(ConsoleParseError {
                 kind: ConsoleParseErrorKind::EmptyInput,
                 offset: 0,
@@ -304,7 +373,10 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
         };
         let source_line = line[..parsed_pipe.source_end].trim();
 
-        let mut inv = match parse_idl_command(source_line, &self.catalog, &mut self.wire_scratch) {
+        let Some(cat) = self.catalog.as_ref() else {
+            return ConsoleLoopEvent::NoOp;
+        };
+        let mut inv = match parse_idl_command(source_line, cat, &mut self.wire_scratch) {
             Ok(inv) => inv,
             Err(err) => return self.reject_parse_err(err),
         };
@@ -351,9 +423,9 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
         };
         self.active_job_id = self.user_procmgr.spawn_job(&spec, &mut (), now_tick).ok();
         self.active_pipe_stages = if parsed_pipe.stages.is_empty() {
-            None
+            crate::viewport_scroll::BssOption::None
         } else {
-            Some(parsed_pipe.stages)
+            crate::viewport_scroll::BssOption::Some(parsed_pipe.stages)
         };
 
         self.fold_prompt_transient(true);

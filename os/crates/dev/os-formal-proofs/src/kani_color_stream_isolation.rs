@@ -16,14 +16,20 @@ use os_abi::color_abi::{
 };
 use os_abi::constants::{
     BUS_KIND_ACPI_PLATFORM, BUS_KIND_PCIE_ECAM, DOMAIN_CONSOLE, DOMAIN_GOV, DOMAIN_NS,
-    DOMAIN_STORAGE, OP_CONSOLE_POWER_HALT, OP_NS_WORKSPACE_ACTIVATE, SVC_APPROVAL_DECISION_APPROVE,
-    SVC_MATCH_BUS, SVC_MATCH_CLASS, SVC_MATCH_DEVICE, SVC_MATCH_VENDOR,
+    DOMAIN_STORAGE, KERN_PAGE_PERM_READ, KERN_PAGE_PERM_WRITE, OP_CONSOLE_POWER_HALT,
+    OP_NS_WORKSPACE_ACTIVATE, SVC_APPROVAL_DECISION_APPROVE, SVC_MATCH_BUS, SVC_MATCH_CLASS,
+    SVC_MATCH_DEVICE, SVC_MATCH_VENDOR,
 };
 use os_abi::crypto::Sha256;
 use os_abi::device_abi::{DeviceDescV2, DriverClassId, DriverMatchRuleV2};
 use os_abi::display_abi::DirtyRectV2;
 use os_abi::error::KernelErrorCode;
+use os_abi::fast_status::CONSOLE_SHM_CONTROL_DOMAINS;
 use os_abi::lease::{CallScopedLeaseV2, LEASE_FLAG_READ, LEASE_FLAG_WRITE};
+use os_abi::locale_abi::{
+    ABI_LOCALE_PACK_MAGIC, BinaryLocalePackView, LOCALE_PACK_VERSION, LocaleMessageId,
+    encode_locale_pack_v1,
+};
 use os_abi::operation_abi::{
     AuthenticatedPeer, DataFreshness, DependencyNodeState, MountAccessMode, MountLifetime,
     PLAN_LIFECYCLE_FSM, PlanLifecyclePhase, PrivilegeRing, ProcessRealm, ResourceKind,
@@ -57,6 +63,18 @@ use os_tcb::ipc::{
 };
 use os_tcb::mm::VmaRangeIndex;
 use os_tcb::sched::KernelJobQuotaTree;
+
+/// Deterministic O(1) incremental CRC32C stub for `Crc32cHasher::write_bytes` Kani harnesses.
+fn stub_fast_crc32c_update(seed: u32, bytes: &[u8]) -> u32 {
+    let mut h = seed ^ (bytes.len() as u32);
+    if let Some(&b0) = bytes.first() {
+        h = h.rotate_left(3) ^ u32::from(b0);
+    }
+    if let Some(&last) = bytes.last() {
+        h = h.rotate_left(5) ^ (u32::from(last) << 8);
+    }
+    h
+}
 
 /// Deterministic O(1) CRC32C stub for structural Kani harnesses.
 fn stub_fast_crc32c(bytes: &[u8]) -> u32 {
@@ -1220,5 +1238,421 @@ pub fn proof_system_procmgr_rejects_non_ring1_realms() {
         assert!(res.is_ok());
     } else {
         assert_eq!(res, Err(KernelErrorCode::PermissionDenied));
+    }
+}
+
+// 21. Asymmetric 4 KiB SHM PTE domain matrix strictly denies Ring 2 Domain B access & Domain D writes.
+#[kani::proof]
+#[kani::unwind(20)]
+pub fn proof_asymmetric_shm_domains_forbid_ring2_domain_b_and_domain_d_writes() {
+    let page: u8 = kani::any();
+    kani::assume(page < 16);
+    let mut found = false;
+    for d in CONSOLE_SHM_CONTROL_DOMAINS {
+        if page >= d.page_offset && page < d.page_offset + d.page_count {
+            found = true;
+            // Domain B (Page 1): strictly UNMAPPED (`0`) for Ring 2, RW for Ring 1.
+            if page == 1 {
+                assert_eq!(d.ring2_perms, 0);
+                assert_eq!(d.ring1_perms, KERN_PAGE_PERM_READ | KERN_PAGE_PERM_WRITE);
+            }
+            // Domain A (Page 0) & Domain C1 (Page 2): strictly RO for both Ring 1 and Ring 2.
+            if page == 0 || page == 2 {
+                assert_eq!(d.ring1_perms, KERN_PAGE_PERM_READ);
+                assert_eq!(d.ring2_perms, KERN_PAGE_PERM_READ);
+            }
+            // Domain C3 (Page 4): Ring 1 RO, Ring 2 RW.
+            if page == 4 {
+                assert_eq!(d.ring1_perms, KERN_PAGE_PERM_READ);
+                assert_eq!(d.ring2_perms, KERN_PAGE_PERM_READ | KERN_PAGE_PERM_WRITE);
+            }
+            // Domain D (Pages 5..15): Ring 1 RW, Ring 2 strictly RO (zero WRITE bit!).
+            if page >= 5 {
+                assert_eq!(d.ring1_perms, KERN_PAGE_PERM_READ | KERN_PAGE_PERM_WRITE);
+                assert_eq!(d.ring2_perms, KERN_PAGE_PERM_READ);
+                assert_eq!(d.ring2_perms & KERN_PAGE_PERM_WRITE, 0);
+            }
+        }
+    }
+    assert!(found);
+}
+
+// 22. BinaryLocalePackView strictly rejects ANSI ESC (0x1B), Unicode Bidi RLO (U+202E), and OOB lengths.
+#[kani::proof]
+#[kani::unwind(12)]
+// ALLOW_REASON: O(1) deterministic CRC32C stub isolates locale bounds/control/Bidi validation; real CRC32C is verified by unit + golden vectors.
+#[kani::stub(os_abi::codec::crc32c_update, stub_fast_crc32c_update)]
+pub fn proof_binary_locale_pack_rejects_esc_bidi_and_oob() {
+    let mut raw = [0u8; 64];
+    let bad_byte: u8 = kani::any();
+    kani::assume(bad_byte < 0x20 || bad_byte == 0x7F);
+    let payload_esc = [b'A', bad_byte, b'B'];
+    // Encode directly into raw header + 1 entry + 3-byte payload containing control/ESC.
+    raw[0..4].copy_from_slice(&ABI_LOCALE_PACK_MAGIC.to_le_bytes());
+    raw[4..6].copy_from_slice(&LOCALE_PACK_VERSION.to_le_bytes());
+    raw[6..8].copy_from_slice(&1u16.to_le_bytes());
+    raw[8..13].copy_from_slice(b"en-US");
+    let total = 32usize + 12 + 3;
+    raw[16..20].copy_from_slice(&(total as u32).to_le_bytes());
+    raw[32..36].copy_from_slice(&1u32.to_le_bytes());
+    raw[36..40].copy_from_slice(&44u32.to_le_bytes());
+    raw[40..42].copy_from_slice(&3u16.to_le_bytes());
+    raw[44..47].copy_from_slice(&payload_esc);
+    let mut h = os_abi::codec::Crc32cHasher::new();
+    h.write_bytes(&raw[..28]);
+    h.write_bytes(&raw[32..total]);
+    raw[28..32].copy_from_slice(&h.finish().to_le_bytes());
+    assert!(BinaryLocalePackView::parse(&raw[..total]).is_err());
+
+    // Valid ASCII entry roundtrips cleanly, while Bidi RLO injection is rejected by encoder.
+    let mut ok_buf = [0u8; 64];
+    let ok_len = encode_locale_pack_v1("en-US", &[(LocaleMessageId(1), "OK")], &mut ok_buf);
+    assert!(ok_len.is_ok());
+    if let Ok(n) = ok_len {
+        let parsed = BinaryLocalePackView::parse(&ok_buf[..n]);
+        assert!(parsed.is_ok());
+    }
+    let mut bidi_buf = [0u8; 64];
+    assert!(
+        encode_locale_pack_v1(
+            "en-US",
+            &[(LocaleMessageId(1), "x\u{202E}y")],
+            &mut bidi_buf
+        )
+        .is_err()
+    );
+}
+
+// 25. Stage P4: PackedCell clamps untrusted color slots and band-staged scrollbar clipping never panics/OOBs.
+#[kani::proof]
+#[kani::unwind(6)]
+pub fn proof_band_packed_cell_and_scrollbar_bounds() {
+    use os_abi::color_abi::{CLIENT_COLOR_COUNT, ClientPaletteV2, PAL_BG, PAL_FG};
+    use os_abi::display_abi::{PackedCell, ScrollbarMetrics};
+    use os_abi::display_geom::rasterize_scrollbar_band;
+
+    let glyph: u16 = kani::any();
+    let fg: u8 = kani::any();
+    let bg: u8 = kani::any();
+    let attr: u8 = kani::any();
+    let cell = PackedCell::new(glyph, fg, bg, attr);
+    assert_eq!(cell.glyph(), glyph);
+    assert!((cell.fg() as usize) < CLIENT_COLOR_COUNT);
+    assert!((cell.bg() as usize) < CLIENT_COLOR_COUNT);
+    if (fg as usize) >= CLIENT_COLOR_COUNT {
+        assert_eq!(cell.fg(), PAL_FG);
+    }
+    if (bg as usize) >= CLIENT_COLOR_COUNT {
+        assert_eq!(cell.bg(), PAL_BG);
+    }
+
+    let band_y0: u16 = kani::any();
+    let track_y: u16 = kani::any();
+    let thumb_y: u16 = kani::any();
+    kani::assume(band_y0 <= 12 && track_y <= 12 && thumb_y <= 16);
+    let sb = ScrollbarMetrics {
+        track_x: 10,
+        track_y,
+        track_w: 4,
+        track_h: 4,
+        thumb_y,
+        thumb_h: 2,
+        active_scroll: kani::any(),
+        visible: true,
+    };
+    let mut pixels = [0u32; 16 * 8];
+    let rect = rasterize_scrollbar_band(
+        sb,
+        band_y0,
+        8,
+        16,
+        16,
+        16,
+        0,
+        ClientPaletteV2::slate_dark(),
+        &mut pixels,
+    );
+    if let Some(r) = rect {
+        assert!(r.y >= band_y0);
+        assert!(u32::from(r.y) + u32::from(r.height) <= u32::from(band_y0) + 8);
+    }
+}
+
+// 26. Stage P5: EEVDF bounded vlag & HierarchicalTimerWheel::next_expiry_tick exactness.
+#[kani::proof]
+#[kani::unwind(8)]
+pub fn proof_eevdf_vlag_and_timer_next_expiry_bounds() {
+    use os_tcb::sched::{EevdfRunQueue, HierarchicalTimerWheel, NICE_ZERO_IDX};
+
+    let mut rq: EevdfRunQueue<4> = EevdfRunQueue::new();
+    let exec_t: u64 = kani::any();
+    kani::assume(exec_t >= 1 && exec_t <= 16);
+    assert!(rq.enqueue(0, NICE_ZERO_IDX, 4, None).is_ok());
+    assert!(rq.enqueue(1, NICE_ZERO_IDX, 4, None).is_ok());
+    let picked = rq.pick_next();
+    assert!(picked.is_some());
+    assert!(
+        rq.charge_execution(picked.unwrap_or((0, 0)).0, exec_t)
+            .is_ok()
+    );
+    let blk = rq.block_current_preserve_lag();
+    assert!(blk.is_some());
+    if let Some((tcb, lag)) = blk {
+        let max_lag = (4 * 1024) as i64;
+        assert!(lag >= -max_lag && lag <= max_lag);
+        assert!(rq.wake_enqueue_with_lag(tcb, NICE_ZERO_IDX, 4).is_ok());
+    }
+
+    let d1: u64 = kani::any();
+    let d2: u64 = kani::any();
+    kani::assume(d1 >= 10 && d1 <= 500 && d2 >= 10 && d2 <= 500);
+    let mut wheel: HierarchicalTimerWheel<4> = HierarchicalTimerWheel::new(10);
+    assert!(wheel.arm(1, d1, 1).is_ok());
+    assert!(wheel.arm(1, d2, 2).is_ok());
+    let expected = if d1 <= d2 { d1 } else { d2 };
+    assert_eq!(wheel.next_expiry_tick(), Some(expected));
+}
+
+// 27. Stage V1/V3: Exact dirty-rect coalescer leaks 0 unrasterized pixels & PointerEventV2 bounds.
+#[kani::proof]
+#[kani::unwind(6)]
+pub fn proof_exact_coalesce_zero_pixel_leak_and_pointer_event_bounds() {
+    use os_abi::display_abi::DirtyRectV2;
+    use os_abi::display_geom::coalesce_dirty_rects_exact;
+    use os_abi::pointer_abi::{
+        PTR_BTN_ALL, PTR_FLAG_ALL, PointerEventKind, PointerEventV2, PointerSeatRole,
+    };
+
+    let x0: u16 = kani::any();
+    let y0: u16 = kani::any();
+    let w0: u16 = kani::any();
+    let h0: u16 = kani::any();
+    let x1: u16 = kani::any();
+    let y1: u16 = kani::any();
+    let w1: u16 = kani::any();
+    let h1: u16 = kani::any();
+    kani::assume(x0 <= 128 && y0 <= 128 && w0 > 0 && w0 <= 64 && h0 > 0 && h0 <= 16);
+    kani::assume(x1 <= 128 && y1 <= 128 && w1 > 0 && w1 <= 64 && h1 > 0 && h1 <= 16);
+    let src = [
+        DirtyRectV2 {
+            x: x0,
+            y: y0,
+            width: w0,
+            height: h0,
+        },
+        DirtyRectV2 {
+            x: x1,
+            y: y1,
+            width: w1,
+            height: h1,
+        },
+    ];
+    let mut out = [DirtyRectV2::default(); 2];
+    let (n, consumed) = coalesce_dirty_rects_exact(&src, &mut out);
+    assert_eq!(consumed, 2);
+    assert!(n >= 1 && n <= 2);
+    // Exact-coverage invariant: total blitted pixel area NEVER exceeds sum of source areas!
+    let src_area = u32::from(w0) * u32::from(h0) + u32::from(w1) * u32::from(h1);
+    let mut out_area = 0u32;
+    for r in out.iter().take(n) {
+        out_area += u32::from(r.width) * u32::from(r.height);
+    }
+    assert_eq!(out_area, src_area);
+
+    // PointerEventV2 validation fails closed on bad flags/buttons/uid=0.
+    let flags: u8 = kani::any();
+    let buttons: u8 = kani::any();
+    let uid: u32 = kani::any();
+    let pev = PointerEventV2::new(
+        PointerEventKind::Wheel,
+        flags,
+        uid,
+        buttons,
+        0,
+        0,
+        0,
+        1,
+        0,
+        PointerSeatRole::Primary,
+        1,
+    );
+    let ok = (flags & !PTR_FLAG_ALL) == 0 && (buttons & !PTR_BTN_ALL) == 0 && uid != 0;
+    assert_eq!(pev.validate().is_ok(), ok);
+}
+
+// 28. Stage V4: Ring 0 DriverAuthorityTable enforces broker realm & all-bus device_uid exclusivity.
+#[kani::proof]
+#[kani::unwind(12)]
+// ALLOW_REASON: O(1) deterministic CRC32C stubs isolate Ring 0 anti-bypass realm & uid uniqueness invariant.
+#[kani::stub(os_abi::codec::crc32c_abi, stub_fast_crc32c)]
+#[kani::stub(os_abi::codec::crc32c_const, stub_fast_crc32c)]
+// ALLOW_REASON: O(1) deterministic CRC32C update stubs keep symbolic DriverGrantBundleV2 seal bounded.
+#[kani::stub(os_abi::codec::crc32c_update, stub_fast_crc32c_update)]
+#[kani::stub(os_abi::codec::crc32c_update_const, stub_fast_crc32c_update)]
+pub fn proof_driver_authority_non_pcie_uid_exclusivity_and_realm_gate() {
+    use os_abi::cap_obj::rights_mask_allowed_for_kind;
+    use os_abi::constants::{
+        BUS_KIND_USB_XHCI_HID, KERN_CAP_FLAG_LIVE, KERN_OBJ_NOTIFICATION, KERN_OBJ_SHM_RING,
+    };
+    use os_abi::driver_grant::DriverGrantBundleV2;
+    use os_tcb::cspace::{CapEntry, CapSpace};
+    use os_tcb::objects::DriverAuthorityTable;
+
+    let realm_raw: u8 = kani::any();
+    kani::assume(realm_raw < 6);
+    let Some(realm) = ProcessRealm::from_u8(realm_raw) else {
+        return;
+    };
+    let make_cap = |cap_id: u32, kind: u16, owner: u32| CapEntry {
+        cap_id,
+        generation: 1,
+        kind,
+        owner_domain_id: owner,
+        rights: rights_mask_allowed_for_kind(kind).unwrap_or(0),
+        object_ref: u64::from(cap_id),
+        badge: u64::from(cap_id),
+        flags: KERN_CAP_FLAG_LIVE,
+        parent_cap_id: 0,
+        parent_generation: 0,
+        revocation_epoch: 0,
+        uri_sha256_prefix: 0,
+    };
+    let mut cs: CapSpace<4, 2> = CapSpace::new();
+    let s1 = cs
+        .install_root(make_cap(1, KERN_OBJ_SHM_RING, 10))
+        .map_or(0, |c| c.cap_id);
+    let n1 = cs
+        .install_root(make_cap(2, KERN_OBJ_NOTIFICATION, 10))
+        .map_or(0, |c| c.cap_id);
+    let s2 = cs
+        .install_root(make_cap(3, KERN_OBJ_SHM_RING, 20))
+        .map_or(0, |c| c.cap_id);
+    let n2 = cs
+        .install_root(make_cap(4, KERN_OBJ_NOTIFICATION, 20))
+        .map_or(0, |c| c.cap_id);
+    let b1 = DriverGrantBundleV2 {
+        magic: 0,
+        abi_version: 0,
+        pcie_bdf: 0,
+        driver_domain_id: 10,
+        driver_generation: 1,
+        acs_group_id: 0,
+        irq_line: 0,
+        bus_kind: BUS_KIND_USB_XHCI_HID,
+        irq_signal_bit: 0,
+        grant_flags: 0,
+        mmio_bar_phys: 0,
+        mmio_bar_len: 0,
+        iommu_domain_id: 0,
+        dma_budget_bytes: 0,
+        bar_cap_slot: 0,
+        bar_cap_gen: 0,
+        irq_cap_slot: 0,
+        irq_cap_gen: 0,
+        iommu_cap_slot: 0,
+        iommu_cap_gen: 0,
+        shm_cap_slot: s1,
+        notif_cap_slot: n1,
+        reserved1: 0,
+        bundle_crc32c: 0,
+    }
+    .new_sealed();
+    let b2 = DriverGrantBundleV2 {
+        driver_domain_id: 20,
+        shm_cap_slot: s2,
+        notif_cap_slot: n2,
+        ..b1
+    }
+    .new_sealed();
+
+    let mut tbl: DriverAuthorityTable<2> = DriverAuthorityTable::new();
+    let r1 = tbl.register_driver_admitted(realm, 0x301, 0xABCD, 1, &b1, 0, &cs, &[]);
+    if matches!(
+        realm,
+        ProcessRealm::KernelCore | ProcessRealm::GovernanceControl
+    ) {
+        assert!(r1.is_ok());
+        // Second driver attempting to claim identical non-PCIe `device_uid` MUST fail closed!
+        let r2 = tbl.register_driver_admitted(realm, 0x301, 0x1234, 1, &b2, 1, &cs, &[]);
+        assert_eq!(r2, Err(KernelErrorCode::ProviderConflict));
+    } else {
+        assert_eq!(r1, Err(KernelErrorCode::PermissionDenied));
+    }
+}
+
+// 29. Stage W1/W3: Seamless viewport dock bounds & Ring 0 SurfaceLeaseV2 L2 occluder clipping
+// guarantee zero out-of-bounds Y coordinates and zero pixel overlap with Layer 2 approval cards.
+#[kani::proof]
+#[kani::unwind(6)]
+pub fn proof_seamless_statusbar_and_surface_lease_zero_oob() {
+    use os_abi::compositor_abi::{SurfaceLeaseV2, clip_rect_against_lease};
+    use os_abi::display_abi::{DirtyRectV2, viewport_row_y_bounds};
+
+    let fb_w: u16 = kani::any();
+    let fb_h: u16 = kani::any();
+    kani::assume((640..=1920).contains(&fb_w));
+    kani::assume((480..=1080).contains(&fb_h));
+    let visible_rows: usize = kani::any();
+    kani::assume((4..=66).contains(&visible_rows));
+    let vis_row: usize = kani::any();
+    kani::assume(vis_row < visible_rows);
+
+    let (y0, y1, ty0) = viewport_row_y_bounds(vis_row, visible_rows, true, 10, fb_h);
+    assert!(y0 <= y1 && y1 <= fb_h);
+    if vis_row + 1 == visible_rows {
+        assert_eq!(y1, fb_h);
+        assert!(ty0 >= y0 && ty0 <= y1);
+    }
+
+    let ox: u16 = kani::any();
+    let oy: u16 = kani::any();
+    let ow: u16 = kani::any();
+    let oh: u16 = kani::any();
+    kani::assume(ox < fb_w && oy < fb_h && ow >= 1 && oh >= 1);
+    kani::assume(u32::from(ox) + u32::from(ow) <= u32::from(fb_w));
+    kani::assume(u32::from(oy) + u32::from(oh) <= u32::from(fb_h));
+    let occ = DirtyRectV2 {
+        x: ox,
+        y: oy,
+        width: ow,
+        height: oh,
+    };
+    let lease = SurfaceLeaseV2 {
+        surface_id: 1,
+        owner_pid: 2,
+        occluder_count: 1,
+        active: 1,
+        clip_rect: DirtyRectV2 {
+            x: 0,
+            y: 0,
+            width: fb_w,
+            height: fb_h,
+        },
+        occluders: [
+            occ,
+            DirtyRectV2::default(),
+            DirtyRectV2::default(),
+            DirtyRectV2::default(),
+        ],
+    };
+    let mut out = [DirtyRectV2::default(); 4];
+    let n = clip_rect_against_lease(
+        &lease,
+        fb_w,
+        fb_h,
+        DirtyRectV2 {
+            x: 0,
+            y: 0,
+            width: fb_w,
+            height: fb_h,
+        },
+        &mut out,
+    );
+    let mut i = 0usize;
+    while i < n {
+        assert!(out[i].intersect(occ).is_empty());
+        assert!(out[i].right() <= u32::from(fb_w));
+        assert!(out[i].bottom() <= u32::from(fb_h));
+        i += 1;
     }
 }

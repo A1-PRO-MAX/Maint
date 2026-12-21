@@ -270,12 +270,23 @@ pub const fn format_compact_ns_path_fixed<const N: usize>(uri: &str) -> ([u8; N]
     };
     let rest_start = sp + 3;
     let mut last_slash = None;
+    let mut slashes = 0usize;
     let mut j = rest_start;
     while j < b.len() {
         if b[j] == b'/' {
+            slashes += 1;
             last_slash = Some(j);
         }
         j += 1;
+    }
+    if slashes <= 1 || b.len() <= 28 {
+        let n = floor_char_boundary(b, N);
+        let mut k = 0;
+        while k < n {
+            out[k] = b[k];
+            k += 1;
+        }
+        return (out, n);
     }
     let Some(ls) = last_slash else {
         let n = floor_char_boundary(b, N);
@@ -293,7 +304,7 @@ pub const fn format_compact_ns_path_fixed<const N: usize>(uri: &str) -> ([u8; N]
         pos += 1;
         k += 1;
     }
-    let mid = b"..\\";
+    let mid = b"../";
     let mut m = 0usize;
     while m < mid.len() && pos < N {
         out[pos] = mid[m];
@@ -310,8 +321,9 @@ pub const fn format_compact_ns_path_fixed<const N: usize>(uri: &str) -> ([u8; N]
     (out, final_len)
 }
 
-/// Fold a native namespace URI into compact form:
-/// e.g., `kern.storage://system/pool/cache` -> `kern.storage://..\cache`.
+/// Fold a native namespace URI into compact POSIX-neutral forward-slash form:
+/// short (`<= 28 B`) or shallow (`slashes <= 1`) URIs remain full (e.g. `kern.ns://s1/workspace`);
+/// deep URIs (`slashes >= 2`) fold to `kern.storage://../cache`.
 pub fn format_compact_ns_path(uri: &str, out: &mut [u8]) -> usize {
     let b = uri.as_bytes();
     let Some(scheme_pos) = find_subslice(b, b"://") else {
@@ -328,12 +340,12 @@ pub fn format_compact_ns_path(uri: &str, out: &mut [u8]) -> usize {
             last_slash = Some(i);
         }
     }
-    if slashes == 0 {
+    if slashes <= 1 || b.len() <= 28 {
         let n = floor_char_boundary(b, out.len());
         return copy_bytes_at(out, 0, &b[..n]);
     }
     let mut pos = copy_bytes_at(out, 0, &b[..rest_start]);
-    pos = copy_bytes_at(out, pos, b"..\\");
+    pos = copy_bytes_at(out, pos, b"../");
     if let Some(ls) = last_slash {
         let tail = &rest[ls + 1..];
         let tn = floor_char_boundary(tail, out.len().saturating_sub(pos));
@@ -355,4 +367,31 @@ fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
         i += 1;
     }
     None
+}
+
+pub(crate) const fn principal_label(kind: u8) -> &'static str {
+    match kind {
+        os_abi::constants::SVC_PRINCIPAL_HUMAN_CLI => "human",
+        os_abi::constants::SVC_PRINCIPAL_AI_AGENT => "agent",
+        os_abi::constants::SVC_PRINCIPAL_DAEMON_USER => "daemon",
+        os_abi::constants::SVC_PRINCIPAL_DAEMON_SYS => "sysd",
+        os_abi::constants::SVC_PRINCIPAL_KERNEL_SERVICE => "svc",
+        os_abi::constants::SVC_PRINCIPAL_USER_APP => "app",
+        os_abi::constants::SVC_PRINCIPAL_AUTOMATION => "auto",
+        _ => "scope",
+    }
+}
+
+pub(crate) const fn tier_envelope_label(max_tier: u8) -> (&'static str, u8) {
+    match max_tier {
+        0 => ("T0-RO", os_abi::color_abi::PAL_PROMPT_OK),
+        1 => ("T0..T1", os_abi::color_abi::PAL_TOK_PARAM),
+        _ => ("T0..T2", os_abi::color_abi::PAL_TOK_PARAM),
+    }
+}
+
+pub(crate) fn format_epoch_tag(epoch: u64, buf: &mut [u8; 24]) -> &str {
+    buf[..3].copy_from_slice(b"ep:");
+    let n = os_abi::ascii_fmt::write_u64_dec_slice(epoch, &mut buf[3..]);
+    str_from_fixed(buf, 3 + n)
 }

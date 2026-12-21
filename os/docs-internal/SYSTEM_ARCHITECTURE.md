@@ -361,3 +361,43 @@ Any non-terminal state -> Failed -> Quiescing -> Recovered
 - Mach 历史资料仅用于端口和消息能力机制对照，不作为 GateOS 实现依赖。
 
 外部资料的描述可能覆盖不同版本和平台。任何设计判断必须由本地实现、目标硬件测试和项目门禁重新验证。
+
+## 14. 非对称 4 KiB 共享内存域隔离与可插拔本地化配置包契约（M1–M4 已落地）
+
+### 14.1 非对称 4 KiB SHM PTE 内存域矩阵（已实现并经实机 PTE 审计）
+
+`ConsoleShmPortalV2` 顶部 64 KiB 控制窗口按 4 KiB 页对齐划分为 6 个硬件强制内存域（SSOT 定义于 `os-abi/src/fast_status.rs::CONSOLE_SHM_CONTROL_DOMAINS`，由 `os-boot-uefi` 在启动期建页并逐页审计 `PML4 #1`/`PML4 #2`，`os-user-rt` 通过 `Ring1PortalView` / `Ring2PortalView` 在编译期镜像同一非对称权限）：
+
+| 内存域 | 页范围 | Ring 0 (HHDM) | Ring 1 (`CR3 #1`) | Ring 2 (`CR3 #2`) | 承载对象 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Domain A | Page 0 (`0x0000..0x1000`) | RW+NX | **RO+NX** | **RO+NX** | `ConsoleShmPortalHeaderV2`、`KernelFastStatusV2`（64 B 无锁 Seqlock）、`ConsoleLiveTelemetryV2` |
+| Domain B | Page 1 (`0x1000..0x2000`) | RW+NX | **RW+NX** | **UNMAPPED (`#PF`)** | `AuthenticatedPeer`、Ring 0 -> Ring 1 `UpcallRing` |
+| Domain C1 | Page 2 (`0x2000..0x3000`) | RW+NX | **RO+NX** | **RO+NX** | `InputRing`（64 槽 `KeyEventV2`）与同页零额外 RAM `PointerRing`（32 槽 `PointerEventV2`，偏移 `0x2900`）生产者游标 |
+| Domain C2 | Page 3 (`0x3000..0x4000`) | RW+NX | RW+NX | RW+NX | `InputRing` / `PointerRing` 消费者游标、`StreamRenderHeartbeatV2`、`ConsoleDirtyBatchV2` |
+| Domain C3 | Page 4 (`0x4000..0x5000`) | RW+NX | **RO+NX** | **RW+NX** | `ConsoleIpcRequestV2`（Ring 2 -> Ring 1 请求） |
+| Domain D | Pages 5..15 (`0x5000..0x10000`) | RW+NX | **RW+NX** | **RO+NX** | `ConsoleIpcReplyV2`、`ConsoleTypedTableReplyV2`（单 CRC32C 表格直传）、`CatalogProjectionView<32>`（含 512 B 只读值提示池 `hints_pool`）、8 KiB 只读 `LOCALE.PACK` 暂存槽 |
+| Domain E | Pages 16+ (`0x10000..`) | RW+NX | RW+NX | RW+NX | L0 64 px 分带流式像素暂存区（`CONSOLE_PORTAL_FLAG_BAND_STAGING`，默认 `64 px` = 4 字符行 = `256 KiB` L2-Hot，较全屏 `3.00 MiB` 直省 `-2.75 MiB`；T2 审批卡按 2 个 64 px 带流式直绘） |
+
+同步落地的 Ring 0 可复用物理帧域（`os-kernel/src/mem_domain.rs`）对动态 DMA/页表帧实行按域配额记账与 HHDM 释放前零化擦除（Zero-on-Free）；Ring 2 通过 `KERN_WAIT_FLAG_COMMIT_DIRTY` 将脏矩形提交与 `band_y_origin` 合并入 `UserWaitNotify` 单 Trap，空转 `CR3` 切换按 Domain B 未决上调或 64 次节流触发，并在 `flush_slot_mask` 激活时使用单上下文 `INVPCID`。
+
+### 14.2 底座中性英文规范与安装器/引导器可选语言/字体包接口（设计契约 + 零堆只读解析器已落地）
+
+- **底座零非英文硬编码**：GateOS 原生内核、IDL 动词、状态栏与帮助文本统一编译标准中性英文（`EnglishDefaultLocale`、`Ascii8x16FontAtlas`），不在基础镜像中内置任何中文硬编码、个人路径或全局 `root` 隐喻（提示符采用主体与会话能力路径 `human@s1  kern.ns://s1/workspace  T0..T2  ep:1`）。
+- **未来安装器 / UEFI 引导联动路径（待安装器阶段接入）**：
+  - 安装器按用户选择的区域设置向 ESP 写入可选只读配置包 `\EFI\OS\CONFIG\LOCALE.PACK` 与可选宽字符点阵包 `\EFI\OS\CONFIG\FONT.PACK`。
+  - 启动阶段由 Ring 1（经 `LocalePackStagingPort` / `ShmLocaleStagingBuffer`）对配置包执行 Magic、版本、CRC32C、严格递增 ID、合法 UTF-8 及零 `ESC`/`C0`/Unicode Bidi 覆盖校验，通过后写入 Domain D 8 KiB 只读槽；Ring 2 经 `OverlayLocaleCatalog` 与 `FontAtlasPort` 零堆读取，任何缺包、损包或缺失键均自动回退至 `EnglishDefaultLocale` 与 `Ascii8x16FontAtlas`。
+
+### 14.3 分带渲染管线、无损矩形合并、参数补全与多指针零绕过驱动治理（P1–P5 & V1–V6 已落地）
+
+- **无损精确分带合并与细胞级 Diff（Bug R1/R2 根治）**：`TerminalGridSoA` 采用 `4 B/cell` `PackedCell(u32)` 与独立 `status_bar` 缓冲（滚动 `O(1)`，状态栏零搬移），`coalesce_dirty_rects_exact` 仅在无额外覆盖面积（相邻同 `y`/同 `h` 或相邻同 `x`/同 `w`）时合并脏矩形，彻底根绝跨行包围盒把临时分带缓冲内未光栅化旧像素 `blit` 进帧缓冲的幽灵字符缺陷；`paint_highlighted_input` 改为单趟着色写入，单次光标移动仅脏 `<= 2` 单元格；`display_packed_raster` 预编码 21 色 LUT 并以 `fill_blank_cell_clipped` 快路跳过空白格字形位图。
+- **按需细滚动条、底部呼吸缓冲与压缩回卷**：`reserved_bottom_rows = 2` 固定保留 Row 44 16 px 呼吸缓冲带与 Row 45 顶部 1 px 分割线；`ScrollbackRing`（16 KiB 二次幂环形缓冲 + 256 行 RLE 描述符，零堆）支持键盘（`PageUp`/`PageDown`/`Shift+Up/Down`/`Ctrl+Home/End`）与 PS/2 IntelliMouse 硬件滚轮实时回卷；右侧 `4 px` 细滚动条通过 `ScrollbarDrawOp` 状态机按需显隐——回卷未溢出时恒隐藏（右侧零像素），溢出后显现，执行 `console.clear`/`Ctrl+L` 时精确擦除回背景色。
+- **四态 Schema 驱动补全与零噪声交互**：Ring 2 `compute_schema_completion` 基于只读 `CatalogProjectionView<32>` 与 512 B `hints_pool` 实现四态补全（`Verb` / `FlagName` `[REQ]`/`[OPT]` / `FlagValue` `[VAL]` / `PipeStage` `[PIPE]`），列表选中替换保留整行前缀与光标；空行回车静默换行，缺值 `--flag` 给出精准错误提示（无泛型语法误报）。
+- **零额外 RAM 双鼠标/滚轮输入与零绕过设备管理器**：Domain C1/C2 复用剩余空闲页空间承载 `PointerRing`（32 槽 `PointerEventV2`），`os-drv-input` 提供硬件无关 `PointerDevicePort` 适配 PS/2 IntelliMouse 4 字节协议、VirtIO-Input 与通用 USB HID，并由 `DualPointerArbitrator<4>` 支持 `MergedAggregate`（默认双鼠同滚并保留硬件 `device_uid` 溯源）与 `IndependentDual`（主/副双鼠标独立仲裁与单设备故障隔离）；Ring 0 `DriverAuthorityTable::register_driver_admitted` 强制仅 `KernelCore`/`GovernanceControl` 域准入且校验全总线 `device_uid` 独占，Ring 1 `DeviceManagerCore` 以 64 槽 `uid_lut` 与 `DriverMatchRuleSet` 提供 `O(1)` 声明式总线匹配与故障隔离重启（0 硬编码驱动名）。
+- **极限低内存瘦身与栈帧原地直写**：Domain E 收敛至 `64 px`（`256 KiB` L2-Hot）、启动页表池收敛至 `48` 页、Ring 1/Ring 2 栈精准定容（`24`/`30` 页）并消除 `InteractiveConsole` 与 Ring 1 `LiveTelemetryQueryProvider` 的大栈临时副本（查询表原地直写 Domain D SHM），将全系统启动物理总占用压降至 `~1.01 MiB`（状态栏可比口径 `mem:0.53/207MiB`，较原始 `3.26 MiB` 下降 `-83.7%`）。
+
+### 14.4 16:9 原生无缝视口、零唤醒滚动条、通用 Ring 2 运行时与合成器控制/数据面拆分（W1–W3 已落地）
+
+- **16:9 原生宽屏与 0 px 无缝底栏（W1）**：`os-boot-uefi` 按 `1280×720 -> 1280×800 -> 1366×768 -> 1600×900 -> 1024×768` 优先选择真 16:9 GOP 模式（`156×43` 文本区 + `16 px` 呼吸缓冲带 + `22 px` 满宽无缝底栏 dock，底边 `y = fb_h - 1` 零黑缝）；`TerminalGridSoA` 以 `DirtyRowMask128([u64; 2])` 支持高达 `1920×1080`；运行时 `console.theme` 触发全屏边到边背景重绘并经 Domain C2 `StreamRenderHeartbeatV2::active_theme_preset` 原子同步至 `sys.status`；滚动条改为三态零空转唤醒模型（`Hidden` / `PinnedHistory` / `Transient { hide_at_tick }`），静止态零绘制、滚轮或按键回卷后自动显现并在回底 1.2s 后精确擦除归零；同时补齐 `SYSD.ELF` 默认工作区清单（`workspace` / `build-only` / `audit`）、结构化 Ring 1 错误回执（`ERR(<code>:<Name>): <hint>`）及 `run-qemu-console.sh gui` 实盘 VT-d + VirtIO-Blk 在线初始化（`disks_online = 1`）。
+- **`.bss` 静态零拷槽与通用 Ring 2 应用 SDK（W2）**：`os-user-rt` 提供 `StaticBssSlot<T>`（`SHT_NOBITS` `.bss` 零磁盘/零栈拷贝，配合 `#[repr(u8)]` / `BssOption` 与全零常量构造，将 Ring 2 栈自 `30` 页压降至 `12` 页 `48 KiB`，净抵消 1280 px 分带缓冲增量后仍净省 `8 KiB` 物理内存），以及通用 `Ring2App` / `Ring2LoopHost` / `IdlCallSpec` / `invoke_ring1_idl` 客户端 SDK；`os-console-bin` 收敛为 `Ring2App` 的薄客户端，并由异构第二应用 `StatusMonitorApp` 契约测试验证零控制台耦合。
+- **多 Ring 2 槽位、内核瘦身与合成器控制/数据面拆分（W3）**：移除裸机 `os-kernel/src/main.rs` 冗余 4-tick 演示主循环，使 `os-kernel` 二进制回落至 `47,384 B`（`<= 49,152 B`）；`os-kernel` 内核调度/路由切换至泛化多 Ring 2 槽位与焦点分发（`is_user_session_slot` / `focused_user_slot` / `resolve_resume_user_slot` / 逐槽 `slice_ticks`）；引入 `SurfaceLeaseV2` / `SurfaceLeaseTable<8>` 实现合成器控制面（Ring 1 `CompositorEngine::export_surface_leases` 仅在布局/弹窗/焦点变化时发布租约）与数据面（Ring 0 `SurfaceCommitOp` 硬件遮挡裁剪直刷 GOP，帧路径零 Ring 1 往返）分离。
+- **后续分支队列（W4–W6）**：统一内核事件多路复用与无死循环等待、USB xHCI + VirtIO-Input 真实输入驱动与 Ring 1 多驱动弹性隔离、以及多 Ring 2 应用并发调度与动态页面按需映射将在 `main` 合入后的新分支继续推进。

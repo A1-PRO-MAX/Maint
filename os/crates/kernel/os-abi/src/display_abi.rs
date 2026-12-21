@@ -130,7 +130,9 @@ impl BootFramebufferDescV2 {
     }
 }
 
-pub use crate::display_geom::{DirtyRectV2, encode_pixel_v2};
+pub use crate::display_geom::{
+    DirtyRectV2, DirtyRowMask128, encode_pixel_v2, viewport_pad_x, viewport_row_y_bounds,
+};
 
 /// Batched dirty-rect surface commit request for `ClosedSyscallOp::SurfaceCommitOp` (21).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -228,6 +230,149 @@ impl DisplaySurfaceGrantV2 {
         }
         Ok(())
     }
+}
+
+/// Compact 4-byte packed terminal cell (`glyph: u16 | fg: u5 | bg: u5 | attr: u6`, 0 alloc).
+///
+/// Enables single-instruction cell equality diffing and zero-bit-pack row hashing while
+/// preserving full 16-bit Unicode BMP support for pluggable `LOCALE.PACK` / `FONT.PACK`.
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PackedCell(pub u32);
+
+impl PackedCell {
+    pub const SPACE_DEFAULT: Self =
+        Self::new(0x20, crate::color_abi::PAL_FG, crate::color_abi::PAL_BG, 0);
+
+    #[inline(always)]
+    #[must_use]
+    pub const fn new(glyph: u16, fg: u8, bg: u8, attr: u8) -> Self {
+        let f = if (fg as usize) < crate::color_abi::CLIENT_COLOR_COUNT {
+            fg
+        } else {
+            crate::color_abi::PAL_FG
+        };
+        let b = if (bg as usize) < crate::color_abi::CLIENT_COLOR_COUNT {
+            bg
+        } else {
+            crate::color_abi::PAL_BG
+        };
+        Self(
+            (glyph as u32)
+                | ((f as u32 & 0x1F) << 16)
+                | ((b as u32 & 0x1F) << 21)
+                | ((attr as u32 & 0x3F) << 26),
+        )
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub const fn glyph(self) -> u16 {
+        (self.0 & 0xFFFF) as u16
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub const fn fg(self) -> u8 {
+        ((self.0 >> 16) & 0x1F) as u8
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub const fn bg(self) -> u8 {
+        ((self.0 >> 21) & 0x1F) as u8
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub const fn attr(self) -> u8 {
+        ((self.0 >> 26) & 0x3F) as u8
+    }
+}
+
+/// Pixel-exact geometry & state for the right-margin console scrollbar gutter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ScrollbarMetrics {
+    pub track_x: u16,
+    pub track_y: u16,
+    pub track_w: u16,
+    pub track_h: u16,
+    pub thumb_y: u16,
+    pub thumb_h: u16,
+    pub active_scroll: bool,
+    pub visible: bool,
+}
+
+impl ScrollbarMetrics {
+    pub const EMPTY: Self = Self {
+        track_x: 0,
+        track_y: 0,
+        track_w: 0,
+        track_h: 0,
+        thumb_y: 0,
+        thumb_h: 0,
+        active_scroll: false,
+        visible: false,
+    };
+
+    #[inline]
+    #[must_use]
+    pub const fn track_rect(self) -> DirtyRectV2 {
+        DirtyRectV2 {
+            x: self.track_x,
+            y: self.track_y,
+            width: self.track_w,
+            height: self.track_h,
+        }
+    }
+}
+
+/// Incremental right-margin scrollbar render operation (`#[repr(u8)]` so `None = 0` stays `.bss`).
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ScrollbarDrawOp {
+    #[default]
+    None = 0,
+    Draw(ScrollbarMetrics) = 1,
+    Erase(DirtyRectV2) = 2,
+}
+
+impl ScrollbarDrawOp {
+    #[inline]
+    #[must_use]
+    pub const fn rect(self) -> Option<DirtyRectV2> {
+        match self {
+            Self::None => None,
+            Self::Draw(s) => Some(s.track_rect()),
+            Self::Erase(r) => Some(r),
+        }
+    }
+}
+
+/// Borrowed descriptor of a packed `PackedCell` grid for band-staged L0 rasterization.
+#[derive(Debug, Clone, Copy)]
+pub struct PackedGridBandParams<'a> {
+    pub cols: usize,
+    pub visible_cols: usize,
+    pub visible_rows: usize,
+    pub scroll_rows: usize,
+    pub ring_rows: usize,
+    pub ring_top: usize,
+    pub dirty_rows: DirtyRowMask128,
+    pub dirty_spans: &'a [(u8, u8)],
+    pub cells: &'a [PackedCell],
+    pub status_bar: &'a [PackedCell],
+    pub cursor_col: usize,
+    pub cursor_row: usize,
+    pub cursor_visible: bool,
+    pub divider_above_status: bool,
+    pub fb_width: u16,
+    pub fb_height: u16,
+    pub fb_stride: usize,
+    pub band_y_origin: u16,
+    pub band_height_px: u16,
+    pub pixel_format: u16,
+    pub theme: crate::color_abi::ClientPaletteV2,
 }
 
 /// Borrowed descriptor of an incremental SoA terminal grid for L0/Ring 1 rasterization.

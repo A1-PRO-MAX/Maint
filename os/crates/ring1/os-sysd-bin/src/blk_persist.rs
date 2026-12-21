@@ -14,8 +14,8 @@ use os_abi::console_shm::SYSD_WAKE_DRIVER_FAULT;
 use os_abi::constants::KERN_DRV_BLK_SHM_VA;
 use os_abi::error::KernelErrorCode;
 use os_abi::upcall_abi::KernelUpcallKind;
-use os_svc_storage::BlockPoolStore;
-use os_user_rt::{ConsoleShmPortalView, sys_driver_grant_bind};
+use os_svc_storage::{BlockPoolStore, MemoryVolumeTable};
+use os_user_rt::{Ring1PortalView, sys_driver_grant_bind};
 
 const SLOT_BLKDRV: u64 = 2;
 const Q2_PERSIST_POOL_UUID: u64 = 0x4741_5445_4F53_5132;
@@ -25,7 +25,7 @@ const Q3_POST_RESTART_OBJ_ID: u64 = 0x2027;
 const Q3_POST_RESTART_PAYLOAD: &[u8] = b"GATEOS_Q3_BLKDRV_POST_RESTART_OK";
 
 struct IsolatedBlkDrvPort<'a> {
-    portal: &'a mut ConsoleShmPortalView,
+    portal: &'a mut Ring1PortalView,
     grant_epoch: u32,
     next_seq: u32,
     total_sectors: u64,
@@ -33,7 +33,7 @@ struct IsolatedBlkDrvPort<'a> {
 }
 
 impl<'a> IsolatedBlkDrvPort<'a> {
-    fn bind_and_start(portal: &'a mut ConsoleShmPortalView) -> Result<Self, KernelErrorCode> {
+    fn bind_and_start(portal: &'a mut Ring1PortalView) -> Result<Self, KernelErrorCode> {
         let epoch = sys_driver_grant_bind(SLOT_BLKDRV, DRV_GRANT_CMD_BIND, 0, 0);
         if epoch == 0 || epoch == u64::MAX {
             return Err(KernelErrorCode::PermissionDenied);
@@ -177,9 +177,32 @@ impl BlockTransportPort for IsolatedBlkDrvPort<'_> {
     }
 }
 
+/// Non-destructively bind an isolated CPL3 `BLKDRV.ELF` disk during interactive boot and register
+/// its real geometry/generation into `volumes` (`0` fake volumes if no VT-d disk is attached).
+pub fn probe_and_seed_online_volumes(
+    portal: &mut Ring1PortalView,
+    volumes: &mut MemoryVolumeTable<8, 16>,
+) -> u64 {
+    if sys_driver_grant_bind(SLOT_BLKDRV, DRV_GRANT_CMD_QUERY, 0, 0) != 1 {
+        return 0;
+    }
+    if portal.attach_blkdrv_shm(KERN_DRV_BLK_SHM_VA).is_err() {
+        return 0;
+    }
+    let Ok(mut blk) = IsolatedBlkDrvPort::bind_and_start(portal) else {
+        return 0;
+    };
+    let mut pool = BlockPoolStore::<16>::new(Q2_PERSIST_POOL_UUID);
+    let sb_gen = pool
+        .recover_from_disk(&mut blk)
+        .map_or(1u32, |rep| (rep.recovered_records as u32).saturating_add(1));
+    let _ = volumes.register_volume(1, sb_gen, "blk0", false, false);
+    blk.total_sectors / 8
+}
+
 /// Supervise isolated CPL3 `BLKDRV.ELF` (`CR3 #3`), prove cold-reboot `S0SuperblockV2` + `CommitLog`
 /// SHA-256 persistence, and verify Ring 0 fault containment + automatic Ring 1 driver restart.
-pub fn run_boot_block_persistence_probe(portal: &mut ConsoleShmPortalView) {
+pub fn run_boot_block_persistence_probe(portal: &mut Ring1PortalView) {
     if sys_driver_grant_bind(SLOT_BLKDRV, DRV_GRANT_CMD_QUERY, 0, 0) != 1 {
         return;
     }

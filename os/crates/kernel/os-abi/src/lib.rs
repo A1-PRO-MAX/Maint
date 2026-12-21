@@ -37,6 +37,7 @@ pub mod crypto;
 pub mod device_abi;
 pub mod display_abi;
 pub mod display_geom;
+mod display_packed_raster;
 mod display_raster;
 pub mod dma_nvme;
 pub mod driver_grant;
@@ -45,6 +46,7 @@ pub mod driver_loop;
 pub mod driver_ports;
 pub mod error;
 pub mod fast_ipc;
+pub mod fast_status;
 pub mod firmware_abi;
 pub mod fixed_ring;
 pub mod glyph_font;
@@ -53,6 +55,8 @@ mod init_proc_abi;
 pub mod input_abi;
 pub mod ipc;
 pub mod lease;
+pub mod locale_abi;
+mod locale_messages;
 pub mod lockfree;
 pub mod mpsc_ring;
 pub mod name_index;
@@ -64,6 +68,7 @@ pub mod passthrough_abi;
 pub mod pipe_stage_abi;
 pub mod pipeline_abi;
 mod plan_fsm;
+pub mod pointer_abi;
 pub mod policy;
 pub mod policy_desc;
 pub mod procmgr_abi;
@@ -76,10 +81,12 @@ pub mod shm_spsc;
 pub mod slot_mask;
 pub mod state_machine;
 pub mod stream_abi;
+pub mod surface_lease;
 pub mod syscall_abi;
 pub mod thread_abi;
 pub mod tlv;
 pub mod topology;
+pub mod typed_table_reply;
 pub mod upcall_abi;
 pub mod uri;
 pub mod utf8;
@@ -149,22 +156,22 @@ pub use color_abi::{
     sanitize_display_byte,
 };
 pub use compositor_abi::{
-    CONSOLE_PORTAL_FLAG_ALL, CONSOLE_PORTAL_FLAG_HAS_GOP, CONSOLE_PORTAL_FLAG_INTERACTIVE,
-    CONSOLE_PORTAL_FLAG_SELFCHECK, CompositorLayerKind, ConsoleShmPortalHeaderV2,
-    INIT_USER_FLAG_ALL, INIT_USER_FLAG_INTERACTIVE, INIT_USER_FLAG_SELFCHECK,
-    InitUserProcessDescV2, SURFACE_CAP_TRUSTED_OVERLAY, SURFACE_LAYER_FLAG_ALL,
-    SURFACE_LAYER_FLAG_DIRECT_BLIT_ELIGIBLE, SURFACE_LAYER_FLAG_TRUSTED_OVERLAY,
-    SurfaceLayerDescV2,
+    CONSOLE_PORTAL_FLAG_ALL, CONSOLE_PORTAL_FLAG_BAND_STAGING, CONSOLE_PORTAL_FLAG_HAS_GOP,
+    CONSOLE_PORTAL_FLAG_INTERACTIVE, CONSOLE_PORTAL_FLAG_SELFCHECK, CompositorLayerKind,
+    ConsoleShmPortalHeaderV2, INIT_USER_FLAG_ALL, INIT_USER_FLAG_INTERACTIVE,
+    INIT_USER_FLAG_SELFCHECK, InitUserProcessDescV2, SURFACE_CAP_TRUSTED_OVERLAY,
+    SURFACE_LAYER_FLAG_ALL, SURFACE_LAYER_FLAG_DIRECT_BLIT_ELIGIBLE,
+    SURFACE_LAYER_FLAG_TRUSTED_OVERLAY, SurfaceLayerDescV2,
 };
 pub use console_shm::{
     CONSOLE_IPC_FLAG_NEEDS_TELEMETRY, ConsoleDirtyBatchV2, ConsoleIpcReplyV2, ConsoleIpcRequestV2,
     ConsoleLiveTelemetryV2, ConsoleStreamChunkInlineV2, KERN_USER_EXIT_PORTAL_ERR,
     KERN_USER_EXIT_POWER_HALT, KERN_USER_EXIT_RING2_TERMINATED, KERN_USER_EXIT_SELFCHECK_OK,
-    KERN_USER_EXIT_SYSCALL_OP, SHM_INPUT_RING_CONS_TAIL_OFF, SHM_INPUT_RING_PROD_HEAD_OFF,
-    SHM_INPUT_RING_SLOTS_OFF, SHM_UPCALL_RING_BYTES, SHM_UPCALL_RING_CONS_TAIL_OFF,
-    SHM_UPCALL_RING_DROPPED_OFF, SHM_UPCALL_RING_PROD_HEAD_OFF, SHM_UPCALL_RING_SLOTS_OFF,
-    SYSD_WAKE_DRIVER_FAULT, SYSD_WAKE_IDL_REQUEST, SYSD_WAKE_IDLE_TICK, SYSD_WAKE_RING2_EXITED,
-    SYSD_WAKE_RING2_FAULTED, SYSD_WAKE_WATCHDOG_TICK,
+    KERN_USER_EXIT_SYSCALL_OP, KERN_WAIT_FLAG_COMMIT_DIRTY, SHM_INPUT_RING_CONS_TAIL_OFF,
+    SHM_INPUT_RING_PROD_HEAD_OFF, SHM_INPUT_RING_SLOTS_OFF, SHM_UPCALL_RING_BYTES,
+    SHM_UPCALL_RING_CONS_TAIL_OFF, SHM_UPCALL_RING_DROPPED_OFF, SHM_UPCALL_RING_PROD_HEAD_OFF,
+    SHM_UPCALL_RING_SLOTS_OFF, SYSD_WAKE_DRIVER_FAULT, SYSD_WAKE_IDL_REQUEST, SYSD_WAKE_IDLE_TICK,
+    SYSD_WAKE_RING2_EXITED, SYSD_WAKE_RING2_FAULTED, SYSD_WAKE_WATCHDOG_TICK,
 };
 pub use constants::*;
 pub use crypto::{Sha256, ct_eq, domain_hash, hex_nibble, is_entropy_healthy, sha256};
@@ -173,8 +180,8 @@ pub use device_abi::{
     DriverBindPlanV2, DriverClassId, DriverClassManagerPort, DriverMatchRuleV2,
 };
 pub use display_abi::{
-    BootFramebufferDescV2, DirtyRectV2, DisplaySurfaceGrantV2, RasterGridParams,
-    SurfaceCommitReqV2, encode_pixel_v2,
+    BootFramebufferDescV2, DirtyRectV2, DisplaySurfaceGrantV2, PackedCell, PackedGridBandParams,
+    RasterGridParams, ScrollbarMetrics, SurfaceCommitReqV2, encode_pixel_v2,
 };
 pub use dma_nvme::{DmaSgEntryV2, IommuMapDescV2};
 pub use driver_grant::{
@@ -207,6 +214,17 @@ pub use ipc::{
     EndpointDescV2, FaultFrameV2, IpcBufferDescV2, MsgTagV2, NotificationDescV2, ReplyDescV2,
 };
 pub use lease::{CallScopedLeaseV2, LEASE_FLAG_ALL, LEASE_FLAG_READ, LEASE_FLAG_WRITE};
+pub use locale_abi::{
+    ABI_LOCALE_PACK_MAGIC, Ascii8x16FontAtlas, BinaryLocalePackView, EnglishDefaultLocale,
+    FontAtlasPort, LOCALE_ENTRY_BYTES, LOCALE_HEADER_BYTES, LOCALE_MAX_ENTRIES,
+    LOCALE_PACK_VERSION, LocaleCatalogPort, LocaleEntryV1, LocaleMessageId, LocalePackHeaderV1,
+    LocalePackStagingPort, MSG_ERR_DUPLICATE_FLAG, MSG_ERR_INVALID_SYNTAX, MSG_ERR_INVALID_VALUE,
+    MSG_ERR_LINE_TOO_LONG, MSG_ERR_MISSING_FLAG, MSG_ERR_MISSING_VALUE, MSG_ERR_OUT_OF_RANGE,
+    MSG_ERR_SHELL_META, MSG_ERR_TRAILING_ARGS, MSG_ERR_UNKNOWN_FLAG, MSG_ERR_UNKNOWN_VERB,
+    MSG_F1_DEFAULT_HELP, MSG_HELP_TITLE, MSG_OVERFLOW_WARN, MSG_STATUS_HINTS,
+    MSG_WATCHDOG_RERENDER, OverlayLocaleCatalog, ShmLocaleStagingBuffer, encode_locale_pack_v1,
+    english_default_message,
+};
 pub use lockfree::{AtomicBitPool64, CachePadded, SeqLockWords};
 pub use mpsc_ring::{MPSC_MAX_CAPACITY, MpscBatchRingV2, MpscEnqueueOutcome};
 pub use name_index::{NameBucketIndex128, fnv1a32_bucket_128, inline_prefix4, inline_prefix4_mask};
@@ -225,6 +243,13 @@ pub use page_grant::{PageGrantDescV2, UntypedDescV2};
 pub use passthrough_abi::{DmaWindowTable, DriverPassthroughGrantV2, PassthroughMode};
 pub use pipe_stage_abi::{MAX_SELECT_COLS, PipeStageList, PipeStageSpec};
 pub use pipeline_abi::{PipeCmpOp, PipeStageOpKind, UserJobStateV2, UserSessionScopeV2};
+pub use pointer_abi::{
+    INPUT_CAP_ALL, INPUT_CAP_KEYBOARD, INPUT_CAP_MULTI_TOUCH, INPUT_CAP_POINTER_ABS,
+    INPUT_CAP_POINTER_REL, INPUT_CAP_WHEEL_H, INPUT_CAP_WHEEL_V, MultiPointerMode,
+    PS2_MOUSE_DEFAULT_DEVICE_UID, PTR_BTN_ALL, PTR_BTN_LEFT, PTR_BTN_MIDDLE, PTR_BTN_RIGHT,
+    PTR_BTN_SIDE4, PTR_BTN_SIDE5, PTR_FLAG_ALL, PTR_FLAG_COALESCED, PTR_FLAG_HIGH_RES_WHEEL,
+    PTR_FLAG_RELATIVE, PointerEventKind, PointerEventV2, PointerSeatRole,
+};
 pub use policy::{
     BudgetContextDescV2, PrincipalCeilingV2, StaticNamespaceBindingV2, StaticUriPrefixV2,
 };
@@ -273,6 +298,10 @@ pub use topology::{
     CPU_CORE_FLAG_ALL, CPU_CORE_FLAG_HAS_HFI, CPU_CORE_FLAG_HAS_WAITPKG, CPU_CORE_FLAG_ONLINE,
     CoreTopologyTable, CpuCoreClass, CpuCoreDescV2, FULL_CORE_CAPACITY_1024, MAX_LLC_CLUSTERS,
     MAX_NUMA_NODES, MAX_TOPOLOGY_CPUS,
+};
+pub use typed_table_reply::{
+    ABI_TYPED_TABLE_REPLY_MAGIC, ConsoleTypedTableReplyV2, REPLY_KIND_STREAM_CHUNKS,
+    REPLY_KIND_TYPED_TABLE,
 };
 pub use upcall_abi::{KernelUpcallEventV2, KernelUpcallKind, UpcallRingV2};
 pub use uri::{

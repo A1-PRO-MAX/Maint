@@ -17,6 +17,15 @@ pub const CONSOLE_IPC_FLAG_PREVIEW: u16 = 1 << 1;
 /// explicitly selected same-principal job/receipt (`Ctrl+C`).
 pub const CONSOLE_IPC_FLAG_CANCEL_JOB: u16 = 1 << 2;
 
+/// Bit 63 flag passed to `ClosedSyscallOp::UserWaitNotify` to atomically commit staged
+/// `ConsoleDirtyBatchV2` rects before waiting for input (eliminates 1 Ring 2 -> Ring 0 trap/frame).
+pub const KERN_WAIT_FLAG_COMMIT_DIRTY: u64 = 1u64 << 63;
+
+pub use crate::typed_table_reply::{
+    ABI_TYPED_TABLE_REPLY_MAGIC, ConsoleTypedTableReplyV2, REPLY_KIND_STREAM_CHUNKS,
+    REPLY_KIND_TYPED_TABLE,
+};
+
 /// Syscall completion op code returned by CPL3 console to exit back to Ring 0 cleanly.
 pub const KERN_USER_EXIT_SYSCALL_OP: u64 = 0x5E1F_0001;
 /// Reason codes passed in `rdi` to `KERN_USER_EXIT_SYSCALL_OP`.
@@ -121,7 +130,7 @@ pub struct ConsoleIpcReplyV2 {
     pub freshness: u8,
     pub stream_complete: u8,
     pub approval_applied: u8,
-    pub reserved0: u8,
+    pub reply_kind: u8,
     pub render_epoch: u32,
     pub origin_badge: crate::stream_abi::StreamOriginBadge,
     pub chunks: [ConsoleStreamChunkInlineV2; 16],
@@ -143,7 +152,7 @@ impl ConsoleIpcReplyV2 {
             freshness: crate::operation_abi::DataFreshness::Unavailable as u8,
             stream_complete: 1,
             approval_applied: 0,
-            reserved0: 0,
+            reply_kind: REPLY_KIND_STREAM_CHUNKS,
             render_epoch: 1,
             origin_badge: crate::stream_abi::StreamOriginBadge {
                 origin_domain_id: 0,
@@ -161,7 +170,8 @@ impl ConsoleIpcReplyV2 {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConsoleDirtyBatchV2 {
     pub count: u16,
-    pub flags: u16,
+    /// Screen Y pixel coordinate represented by scanline `0` of Domain E (`0` for full-frame mode).
+    pub band_y_origin: u16,
     pub frame_seq: u32,
     pub rects:
         [crate::display_abi::DirtyRectV2; crate::constants::KERN_CONSOLE_SHM_MAX_DIRTY_RECTS],
@@ -178,7 +188,7 @@ impl ConsoleDirtyBatchV2 {
     pub const fn empty() -> Self {
         Self {
             count: 0,
-            flags: 0,
+            band_y_origin: 0,
             frame_seq: 0,
             rects: [crate::display_abi::DirtyRectV2 {
                 x: 0,
@@ -189,10 +199,20 @@ impl ConsoleDirtyBatchV2 {
         }
     }
 
-    /// Stage up to `KERN_CONSOLE_SHM_MAX_DIRTY_RECTS` dirty rects for single-trap commit.
+    /// Stage up to `KERN_CONSOLE_SHM_MAX_DIRTY_RECTS` dirty rects for single-trap full-frame commit.
     pub fn stage_rects(
         &mut self,
         rects: &[crate::display_abi::DirtyRectV2],
+        frame_seq: u64,
+    ) -> u16 {
+        self.stage_band_rects(rects, 0, frame_seq)
+    }
+
+    /// Stage up to `KERN_CONSOLE_SHM_MAX_DIRTY_RECTS` dirty rects relative to `band_y_origin`.
+    pub fn stage_band_rects(
+        &mut self,
+        rects: &[crate::display_abi::DirtyRectV2],
+        band_y_origin: u16,
         frame_seq: u64,
     ) -> u16 {
         let n = rects
@@ -200,7 +220,7 @@ impl ConsoleDirtyBatchV2 {
             .min(crate::constants::KERN_CONSOLE_SHM_MAX_DIRTY_RECTS);
         self.rects[..n].copy_from_slice(&rects[..n]);
         self.count = n as u16;
-        self.flags = 0;
+        self.band_y_origin = band_y_origin;
         self.frame_seq = frame_seq as u32;
         self.count
     }
@@ -216,21 +236,82 @@ pub const SHM_UPCALL_RING_BYTES: usize = SHM_UPCALL_RING_SLOTS_OFF
         * core::mem::size_of::<crate::upcall_abi::KernelUpcallEventV2>();
 
 const _: () = {
-    assert!(core::mem::size_of::<ConsoleIpcRequestV2>() <= 4096);
-    assert!(core::mem::size_of::<ConsoleIpcReplyV2>() <= 8192);
+    use crate::constants::{
+        KERN_CONSOLE_SHM_CATALOG_OFF, KERN_CONSOLE_SHM_DIRTY_BATCH_OFF,
+        KERN_CONSOLE_SHM_FAST_STATUS_OFF, KERN_CONSOLE_SHM_HEARTBEAT_OFF,
+        KERN_CONSOLE_SHM_IDL_REQ_OFF, KERN_CONSOLE_SHM_INPUT_CONS_OFF,
+        KERN_CONSOLE_SHM_INPUT_RING_OFF, KERN_CONSOLE_SHM_INPUT_SLOTS,
+        KERN_CONSOLE_SHM_IPC_REPLY_OFF, KERN_CONSOLE_SHM_LIVE_TELEM_OFF,
+        KERN_CONSOLE_SHM_LOCALE_BYTES, KERN_CONSOLE_SHM_LOCALE_OFF, KERN_CONSOLE_SHM_PEER_OFF,
+        KERN_CONSOLE_SHM_POINTER_CONS_OFF, KERN_CONSOLE_SHM_POINTER_RING_OFF,
+        KERN_CONSOLE_SHM_POINTER_SLOTS, KERN_CONSOLE_SHM_SURFACE_OFF,
+        KERN_CONSOLE_SHM_TYPED_TABLE_OFF, KERN_CONSOLE_SHM_UPCALL_RING_OFF,
+    };
+    // Page 0 (0..4096): Domain A (Ring 0 RW | Ring 1 RO | Ring 2 RO)
     assert!(
-        crate::constants::KERN_CONSOLE_SHM_DIRTY_BATCH_OFF
-            + core::mem::size_of::<ConsoleDirtyBatchV2>()
-            <= crate::constants::KERN_CONSOLE_SHM_UPCALL_RING_OFF
+        KERN_CONSOLE_SHM_FAST_STATUS_OFF
+            + core::mem::size_of::<crate::fast_status::KernelFastStatusV2>()
+            <= KERN_CONSOLE_SHM_LIVE_TELEM_OFF
     );
     assert!(
-        crate::constants::KERN_CONSOLE_SHM_UPCALL_RING_OFF + SHM_UPCALL_RING_BYTES
-            <= crate::constants::KERN_CONSOLE_SHM_INPUT_RING_OFF as usize
+        KERN_CONSOLE_SHM_LIVE_TELEM_OFF + core::mem::size_of::<ConsoleLiveTelemetryV2>() <= 4_096
+    );
+    // Page 1 (4096..8192): Domain B (Ring 0 RW | Ring 1 RW | Ring 2 UNMAPPED)
+    assert!(KERN_CONSOLE_SHM_PEER_OFF == 4_096);
+    assert!(
+        KERN_CONSOLE_SHM_PEER_OFF + core::mem::size_of::<crate::operation_abi::AuthenticatedPeer>()
+            <= KERN_CONSOLE_SHM_UPCALL_RING_OFF
+    );
+    assert!(KERN_CONSOLE_SHM_UPCALL_RING_OFF + SHM_UPCALL_RING_BYTES <= 8_192);
+    // Page 2 (8192..12288): Domain C1 (Ring 0 RW | Ring 1 RO | Ring 2 RO)
+    assert!(KERN_CONSOLE_SHM_INPUT_RING_OFF as usize == 8_192);
+    assert!(
+        (KERN_CONSOLE_SHM_INPUT_RING_OFF as usize)
+            + SHM_INPUT_RING_SLOTS_OFF
+            + (KERN_CONSOLE_SHM_INPUT_SLOTS as usize)
+                * core::mem::size_of::<crate::input_abi::KeyEventV2>()
+            <= KERN_CONSOLE_SHM_POINTER_RING_OFF
     );
     assert!(
-        crate::constants::KERN_CONSOLE_SHM_CATALOG_OFF
+        KERN_CONSOLE_SHM_POINTER_RING_OFF
+            + SHM_INPUT_RING_SLOTS_OFF
+            + KERN_CONSOLE_SHM_POINTER_SLOTS
+                * core::mem::size_of::<crate::pointer_abi::PointerEventV2>()
+            <= 12_288
+    );
+    // Page 3 (12288..16384): Domain C2 (Ring 0 RW | Ring 1 RW | Ring 2 RW)
+    assert!(KERN_CONSOLE_SHM_INPUT_CONS_OFF == 12_288);
+    assert!(KERN_CONSOLE_SHM_POINTER_CONS_OFF == 12_292);
+    assert!(KERN_CONSOLE_SHM_POINTER_CONS_OFF + 4 <= KERN_CONSOLE_SHM_HEARTBEAT_OFF);
+    assert!(
+        KERN_CONSOLE_SHM_HEARTBEAT_OFF
+            + core::mem::size_of::<crate::stream_abi::StreamRenderHeartbeatV2>()
+            <= KERN_CONSOLE_SHM_DIRTY_BATCH_OFF
+    );
+    assert!(
+        KERN_CONSOLE_SHM_DIRTY_BATCH_OFF + core::mem::size_of::<ConsoleDirtyBatchV2>() <= 16_384
+    );
+    // Page 4 (16384..20480): Domain C3 (Ring 0 RW | Ring 1 RO | Ring 2 RW)
+    assert!(KERN_CONSOLE_SHM_IDL_REQ_OFF as usize == 16_384);
+    assert!(core::mem::size_of::<ConsoleIpcRequestV2>() <= 4_096);
+    // Pages 5..15 (20480..65536): Domain D (Ring 0 RW | Ring 1 RW | Ring 2 RO)
+    assert!(KERN_CONSOLE_SHM_IPC_REPLY_OFF == 20_480);
+    assert!(
+        KERN_CONSOLE_SHM_IPC_REPLY_OFF + core::mem::size_of::<ConsoleIpcReplyV2>()
+            <= KERN_CONSOLE_SHM_TYPED_TABLE_OFF
+    );
+    assert!(
+        KERN_CONSOLE_SHM_TYPED_TABLE_OFF + core::mem::size_of::<ConsoleTypedTableReplyV2>()
+            <= KERN_CONSOLE_SHM_CATALOG_OFF
+    );
+    assert!(
+        KERN_CONSOLE_SHM_CATALOG_OFF
             + core::mem::size_of::<crate::catalog_view::CatalogProjectionView<32>>()
-            <= crate::constants::KERN_CONSOLE_SHM_SURFACE_OFF as usize
+            <= KERN_CONSOLE_SHM_LOCALE_OFF
+    );
+    assert!(
+        KERN_CONSOLE_SHM_LOCALE_OFF + KERN_CONSOLE_SHM_LOCALE_BYTES
+            == KERN_CONSOLE_SHM_SURFACE_OFF as usize
     );
 };
 

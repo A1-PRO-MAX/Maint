@@ -11,6 +11,9 @@ use crate::error::KernelErrorCode;
 pub use crate::init_proc_abi::{
     INIT_USER_FLAG_ALL, INIT_USER_FLAG_INTERACTIVE, INIT_USER_FLAG_SELFCHECK, InitUserProcessDescV2,
 };
+pub use crate::surface_lease::{
+    SURFACE_LEASE_MAX_OCCLUDERS, SurfaceLeaseTable, SurfaceLeaseV2, clip_rect_against_lease,
+};
 
 /// Compositor Z-layer hierarchy enforcing trusted approval non-occlusion.
 #[repr(u8)]
@@ -37,7 +40,9 @@ impl CompositorLayerKind {
 pub const CONSOLE_PORTAL_FLAG_INTERACTIVE: u32 = 1 << 0;
 pub const CONSOLE_PORTAL_FLAG_SELFCHECK: u32 = 1 << 1;
 pub const CONSOLE_PORTAL_FLAG_HAS_GOP: u32 = 1 << 2;
-pub const CONSOLE_PORTAL_FLAG_ALL: u32 = 0x0007;
+/// Domain E holds a compact L2-cache-hot streaming band buffer (`>= 64 px` tall) rather than a full framebuffer.
+pub const CONSOLE_PORTAL_FLAG_BAND_STAGING: u32 = 1 << 3;
+pub const CONSOLE_PORTAL_FLAG_ALL: u32 = 0x000F;
 
 /// Flags for `SurfaceLayerDescV2::flags`.
 pub const SURFACE_LAYER_FLAG_DIRECT_BLIT_ELIGIBLE: u16 = 1 << 0;
@@ -147,7 +152,7 @@ impl SurfaceLayerDescV2 {
 /// 128-byte immutable CRC32C-sealed header placed at offset 0 of the shared-memory console portal
 /// mapped into Ring 2 CPL3 (`KERN_USER_CONSOLE_SHM_VA`) and Ring 0 direct map.
 #[repr(C, align(64))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ConsoleShmPortalHeaderV2 {
     pub magic: u32,
     pub abi_version: u16,
@@ -245,6 +250,28 @@ impl ConsoleShmPortalHeaderV2 {
         self
     }
 
+    /// Effective scanline height of the Domain E WB-RAM staging surface (`fb_height` in full mode,
+    /// or `surface_bytes / (fb_stride_pixels * 4)` in band-staged mode).
+    #[inline]
+    #[must_use]
+    pub const fn surface_band_height_px(&self) -> u16 {
+        if self.fb_stride_pixels == 0 {
+            return 0;
+        }
+        let row_bytes = (self.fb_stride_pixels as u64) * 4;
+        let rows = (self.surface_bytes as u64) / row_bytes;
+        let capped = if rows > self.fb_height as u64 {
+            self.fb_height as u64
+        } else {
+            rows
+        };
+        if capped > u16::MAX as u64 {
+            u16::MAX
+        } else {
+            capped as u16
+        }
+    }
+
     #[cold]
     pub fn validate(&self) -> Result<(), KernelErrorCode> {
         if self.magic != ABI_CONSOLE_PORTAL_MAGIC {
@@ -300,11 +327,18 @@ impl ConsoleShmPortalHeaderV2 {
             if self.fb_width == 0 || self.fb_height == 0 || self.fb_stride_pixels < self.fb_width {
                 return Err(KernelErrorCode::InvalidField);
             }
-            let min_surf = u64::from(self.fb_stride_pixels)
-                .checked_mul(u64::from(self.fb_height))
-                .and_then(|px| px.checked_mul(4))
+            let row_bytes = u64::from(self.fb_stride_pixels) * 4;
+            let req_rows = if (self.boot_mode_flags & CONSOLE_PORTAL_FLAG_BAND_STAGING) != 0 {
+                u64::from(self.fb_height.min(64))
+            } else {
+                u64::from(self.fb_height)
+            };
+            let min_surf = row_bytes
+                .checked_mul(req_rows)
                 .ok_or(KernelErrorCode::InvalidLength)?;
-            if u64::from(self.surface_bytes) < min_surf {
+            if u64::from(self.surface_bytes) < min_surf
+                || !u64::from(self.surface_bytes).is_multiple_of(row_bytes)
+            {
                 return Err(KernelErrorCode::InvalidLength);
             }
         }

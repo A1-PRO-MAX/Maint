@@ -5,17 +5,17 @@
 #![cfg(target_os = "none")]
 
 use core::mem::MaybeUninit;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::Ordering;
 
 use os_abi::arch_port::{FrameId, PagePerms};
 use os_abi::blkdrv_shm::{
     BLKDRV_MARKER_DRIVER_RESTART, BLKDRV_MARKER_PERSIST_RECOVER, BLKDRV_MARKER_PERSIST_WRITE,
-    BLKDRV_STATE_FAULTED, BLKDRV_STATE_QUARANTINED, BLKDRV_STATE_UNBOUND, BlkDrvPortalV2,
-    MAX_DRIVER_RESTARTS,
+    BLKDRV_PORTAL_MAGIC, BLKDRV_STATE_FAULTED, BLKDRV_STATE_QUARANTINED, BLKDRV_STATE_UNBOUND,
+    BlkDrvPortalV2, MAX_DRIVER_RESTARTS,
 };
 use os_abi::constants::{
-    ABI_PAGE_BYTES_U64, BUS_KIND_PCIE_ECAM, KERN_DRV_BLK_BAR_VA, KERN_DRV_BLK_DMA_VA,
-    KERN_PAGE_PERM_DEVICE, KERN_PAGE_PERM_READ, KERN_PAGE_PERM_WRITE,
+    ABI_PAGE_BYTES_U64, ABI_VERSION, BUS_KIND_PCIE_ECAM, DOMAIN_STORAGE, KERN_DRV_BLK_BAR_VA,
+    KERN_DRV_BLK_DMA_VA, KERN_PAGE_PERM_DEVICE, KERN_PAGE_PERM_READ, KERN_PAGE_PERM_WRITE,
     KERN_TAG_BLK_PERSIST_RECOVER_OK, KERN_TAG_BLK_PERSIST_WRITE_OK, KERN_TAG_KERNEL_BLKDRV_BOUND,
     KERN_TAG_KERNEL_VTD_DENY_OK, KERN_TAG_KERNEL_VTD_DMA_ENFORCED_OK,
     KERN_TAG_SYSD_DRIVER_RESTART_OK, PCI_SPEC_CMD_BUS_MASTER, PCI_SPEC_CMD_INTX_DISABLE,
@@ -23,13 +23,15 @@ use os_abi::constants::{
 };
 use os_abi::device_abi::DeviceDescV2;
 use os_abi::error::KernelErrorCode;
-use os_arch_x86_64::Uart16550;
 use os_arch_x86_64::acpi::{AcpiDiscoveryReport, McfgSegment};
 use os_arch_x86_64::iommu::VtdHwController;
-use os_arch_x86_64::paging::{map_page_4k_alloc, unmap_page_4k, zero_frame};
+use os_arch_x86_64::paging::{map_page_4k_alloc, unmap_page_4k};
 use os_arch_x86_64::pci::{EcamControlWindow, EcamReadWindow, read_bar64_phys};
 
+use crate::arch_bringup::log_com1;
+
 use crate::boot_discovery::find_virtio_blk_caps;
+use crate::mem_domain::{alloc_zeroed_frame_for, free_and_scrub_frame_for};
 
 const VIRTIO_PCI_VENDOR: u16 = 0x1AF4;
 const VIRTIO_PCI_DEV_BLK_MODERN: u16 = 0x1042;
@@ -47,17 +49,14 @@ struct VtdBlkAuthorityState {
     blkdrv_pml4: u64,
     blkdrv_shm_hhdm: u64,
     mcfg_seg: McfgSegment,
-    bus: u8,
-    slot: u8,
-    func: u8,
+    bdf: u16,
     bar_phys: u64,
     bar_pages: usize,
     common_off: u32,
     notify_off: u32,
     notify_mult: u32,
     device_off: u32,
-    dma0: FrameId,
-    dma1: FrameId,
+    dma: [FrameId; 2],
     grant_epoch: u32,
     restart_count: u32,
     vtd_ready: bool,
@@ -78,17 +77,14 @@ impl VtdBlkAuthorityState {
             start_bus: 0,
             end_bus: 0,
         },
-        bus: 0,
-        slot: 0,
-        func: 0,
+        bdf: 0,
         bar_phys: 0,
         bar_pages: 0,
         common_off: 0,
         notify_off: 0,
         notify_mult: 0,
         device_off: 0,
-        dma0: FrameId(0),
-        dma1: FrameId(0),
+        dma: [FrameId(0); 2],
         grant_epoch: 0,
         restart_count: 0,
         vtd_ready: false,
@@ -96,54 +92,22 @@ impl VtdBlkAuthorityState {
     };
 }
 
-static FRAME_ALLOC_LOCK: AtomicBool = AtomicBool::new(false);
-static mut FRAME_CUR_PHYS: u64 = 0;
-static mut FRAME_END_PHYS: u64 = 0;
 static mut AUTH_STATE: VtdBlkAuthorityState = VtdBlkAuthorityState::ZERO;
 
-#[inline]
-fn lock_frame_alloc() {
-    while FRAME_ALLOC_LOCK
-        .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
-        .is_err()
-    {
-        core::hint::spin_loop();
-    }
-}
-
-/// Seed the Ring 0 physical frame bump cursor once on BSP boot (lock order: `FrameAlloc`).
 #[cold]
-pub fn seed_frame_allocator(base: u64, end: u64) {
-    if base == 0 || end <= base {
-        return;
-    }
-    lock_frame_alloc();
-    // SAFETY: Protected by `FRAME_ALLOC_LOCK` (`Acquire`/`Release`); seeds cursor once from validated RAM.
-    unsafe {
-        if FRAME_CUR_PHYS == 0 {
-            FRAME_CUR_PHYS = base;
-            FRAME_END_PHYS = end;
-        }
-    }
-    FRAME_ALLOC_LOCK.store(false, Ordering::Release);
+#[inline(never)]
+fn vtd_map_4k_rw(
+    vtd: &mut VtdHwController,
+    dom: u16,
+    iova: u64,
+    pa: u64,
+) -> Result<(), KernelErrorCode> {
+    vtd.map_domain_4k(dom, iova, pa, true, &mut alloc_kernel_frame)
 }
 
 #[inline(never)]
 pub fn alloc_kernel_frame() -> Result<FrameId, KernelErrorCode> {
-    lock_frame_alloc();
-    // SAFETY: Protected by `FRAME_ALLOC_LOCK` (`Acquire`/`Release`); monotonic 4 KiB frame allocation.
-    let res = unsafe {
-        let cur = FRAME_CUR_PHYS;
-        match cur.checked_add(ABI_PAGE_BYTES_U64) {
-            Some(n) if cur != 0 && n <= FRAME_END_PHYS => {
-                FRAME_CUR_PHYS = n;
-                Ok(FrameId(cur))
-            }
-            _ => Err(KernelErrorCode::QuotaExceeded),
-        }
-    };
-    FRAME_ALLOC_LOCK.store(false, Ordering::Release);
-    res
+    alloc_zeroed_frame_for(DOMAIN_STORAGE)
 }
 
 /// Discover Intel VT-d `DMAR`, enforce hardware `GCMD.TE` default-deny DMA, locate PCIe Modern
@@ -174,15 +138,12 @@ pub fn init_vtd_blk_authority(
         return 0;
     }
     for (dom, iova) in [(0u16, IOVA_QUEUE_PAGE), (VTD_BLK_DOMAIN_ID, 0x123)] {
-        if vtd
-            .map_domain_4k(dom, iova, 0x0100_0000, true, &mut alloc_kernel_frame)
-            .is_ok()
-        {
+        if vtd_map_4k_rw(&mut vtd, dom, iova, 0x0100_0000).is_ok() {
             return 0;
         }
     }
-    Uart16550::com1().write_str(KERN_TAG_KERNEL_VTD_DENY_OK);
-    Uart16550::com1().write_str(KERN_TAG_KERNEL_VTD_DMA_ENFORCED_OK);
+    log_com1(KERN_TAG_KERNEL_VTD_DENY_OK);
+    log_com1(KERN_TAG_KERNEL_VTD_DMA_ENFORCED_OK);
 
     let seg = acpi.mcfg_segments[0];
     let Ok(ecam) = EcamReadWindow::new(hhdm, seg) else {
@@ -214,12 +175,6 @@ pub fn init_vtd_blk_authority(
         .saturating_add(0x1000) as usize;
     let bar_pages = max_off.div_ceil(4096).clamp(1, MAX_BAR_MAP_PAGES);
 
-    let (Ok(dma0), Ok(dma1)) = (alloc_kernel_frame(), alloc_kernel_frame()) else {
-        return 0;
-    };
-    if dma0.0 == IOVA_QUEUE_PAGE || dma1.0 == IOVA_DATA_PAGE {
-        return 0;
-    }
     if vtd
         .attach_bdf_domain(bdf, VTD_BLK_DOMAIN_ID, &mut alloc_kernel_frame)
         .is_err()
@@ -236,17 +191,13 @@ pub fn init_vtd_blk_authority(
         st.blkdrv_pml4 = blkdrv_pml4;
         st.blkdrv_shm_hhdm = blkdrv_shm_hhdm;
         st.mcfg_seg = seg;
-        st.bus = bus;
-        st.slot = slot;
-        st.func = func;
+        st.bdf = bdf;
         st.bar_phys = bar_phys;
         st.bar_pages = bar_pages;
         st.common_off = common_off;
         st.notify_off = notify_off;
         st.notify_mult = notify_mult;
         st.device_off = device_off;
-        st.dma0 = dma0;
-        st.dma1 = dma1;
         st.vtd_ready = true;
         st.vtd.write(vtd);
     }
@@ -288,10 +239,23 @@ pub fn unmap_4k_page(hhdm: u64, pml4: u64, va: u64) -> bool {
 }
 
 #[cold]
+fn free_dma_frames(frames: &mut [FrameId; 2]) {
+    for f in frames.iter_mut() {
+        if f.0 != 0 {
+            let _ = free_and_scrub_frame_for(DOMAIN_STORAGE, *f);
+            *f = FrameId(0);
+        }
+    }
+}
+
+#[cold]
 #[inline(never)]
 fn set_pci_cmd(st: &VtdBlkAuthorityState, set: u16, clear: u16) -> Result<u16, KernelErrorCode> {
     let ecam_r = EcamReadWindow::new(st.hhdm, st.mcfg_seg)?;
-    EcamControlWindow::new(ecam_r).set_command_bits(st.bus, st.slot, st.func, set, clear)
+    let bus = (st.bdf >> 8) as u8;
+    let slot = ((st.bdf >> 3) & 0x1F) as u8;
+    let func = (st.bdf & 0x07) as u8;
+    EcamControlWindow::new(ecam_r).set_command_bits(bus, slot, func, set, clear)
 }
 
 /// Ring 1 `ClosedSyscallOp::DriverGrantBind(BIND)`: scrub DMA, bind VT-d IOVAs, map UC+NX BAR &
@@ -302,34 +266,32 @@ pub fn bind_driver_grant() -> Result<u32, KernelErrorCode> {
     let p = &raw mut AUTH_STATE;
     // SAFETY: Single-BSP CPL0 syscall handler has exclusive access to `AUTH_STATE`.
     let st = unsafe { &mut *p };
-    if !st.discovered {
-        return Err(KernelErrorCode::ResourceNotFound);
-    }
-    if st.quarantined {
+    if !st.discovered || st.quarantined || st.bound || !st.vtd_ready {
         return Err(KernelErrorCode::PermissionDenied);
-    }
-    if st.bound {
-        return Err(KernelErrorCode::ProviderConflict);
     }
     if st.grant_epoch > MAX_DRIVER_RESTARTS {
         st.quarantined = true;
         write_portal_state(st, BLKDRV_STATE_QUARANTINED);
         return Err(KernelErrorCode::PermissionDenied);
     }
-    if !st.vtd_ready {
-        return Err(KernelErrorCode::InternalCorruption);
+    // Allocate 2 fresh zero-scrubbed 4 KiB DMA frames from the reusable Ring 0 frame domain.
+    for slot in &mut st.dma {
+        match alloc_kernel_frame() {
+            Ok(f) => *slot = f,
+            Err(e) => {
+                free_dma_frames(&mut st.dma);
+                return Err(e);
+            }
+        }
+    }
+    if st.dma[0].0 == IOVA_QUEUE_PAGE || st.dma[1].0 == IOVA_DATA_PAGE {
+        free_dma_frames(&mut st.dma);
+        return Err(KernelErrorCode::InvalidField);
     }
     // SAFETY: `vtd_ready == true` guarantees `st.vtd` was initialized in `init_vtd_blk_authority`.
     let vtd = unsafe { st.vtd.assume_init_mut() };
-    for (iova, frame) in [(IOVA_QUEUE_PAGE, st.dma0), (IOVA_DATA_PAGE, st.dma1)] {
-        zero_frame(st.hhdm, frame)?;
-        vtd.map_domain_4k(
-            VTD_BLK_DOMAIN_ID,
-            iova,
-            frame.0,
-            true,
-            &mut alloc_kernel_frame,
-        )?;
+    for (iova, frame) in [(IOVA_QUEUE_PAGE, st.dma[0]), (IOVA_DATA_PAGE, st.dma[1])] {
+        vtd_map_4k_rw(vtd, VTD_BLK_DOMAIN_ID, iova, frame.0)?;
     }
 
     let bar_perms = PagePerms(KERN_PAGE_PERM_READ | KERN_PAGE_PERM_WRITE | KERN_PAGE_PERM_DEVICE);
@@ -340,7 +302,7 @@ pub fn bind_driver_grant() -> Result<u32, KernelErrorCode> {
         map_4k_with_alloc(st.hhdm, st.blkdrv_pml4, va, pa, bar_perms, true)?;
     }
     let dma_perms = PagePerms(KERN_PAGE_PERM_READ | KERN_PAGE_PERM_WRITE);
-    for (idx, frame) in [st.dma0, st.dma1].into_iter().enumerate() {
+    for (idx, frame) in st.dma.into_iter().enumerate() {
         let va = KERN_DRV_BLK_DMA_VA.wrapping_add((idx as u64) * ABI_PAGE_BYTES_U64);
         map_4k_with_alloc(st.hhdm, st.blkdrv_pml4, va, frame, dma_perms, false)?;
     }
@@ -356,23 +318,25 @@ pub fn bind_driver_grant() -> Result<u32, KernelErrorCode> {
 
     // SAFETY: `blkdrv_shm_hhdm` is a validated 8 KiB HHDM WB-RAM alias owned by Ring 0 during grant setup.
     unsafe {
-        let portal = &mut *(st.blkdrv_shm_hhdm as *mut BlkDrvPortalV2);
-        *portal = BlkDrvPortalV2::empty();
-        portal.state = BLKDRV_STATE_UNBOUND;
-        portal.grant_epoch = st.grant_epoch;
-        portal.restart_count = st.restart_count;
-        portal.bar_user_va = KERN_DRV_BLK_BAR_VA;
-        portal.bar_len_bytes = (st.bar_pages * 4096) as u32;
-        portal.common_off = st.common_off;
-        portal.notify_off = st.notify_off;
-        portal.notify_mult = st.notify_mult;
-        portal.device_off = st.device_off;
-        portal.dma_user_va = KERN_DRV_BLK_DMA_VA;
-        portal.dma_iova_base = IOVA_QUEUE_PAGE;
+        let portal = st.blkdrv_shm_hhdm as *mut BlkDrvPortalV2;
+        core::ptr::write_bytes(portal, 0, 1);
+        (*portal).magic = BLKDRV_PORTAL_MAGIC;
+        (*portal).abi_version = ABI_VERSION;
+        (*portal).state = BLKDRV_STATE_UNBOUND;
+        (*portal).grant_epoch = st.grant_epoch;
+        (*portal).restart_count = st.restart_count;
+        (*portal).bar_user_va = KERN_DRV_BLK_BAR_VA;
+        (*portal).bar_len_bytes = (st.bar_pages * 4096) as u32;
+        (*portal).common_off = st.common_off;
+        (*portal).notify_off = st.notify_off;
+        (*portal).notify_mult = st.notify_mult;
+        (*portal).device_off = st.device_off;
+        (*portal).dma_user_va = KERN_DRV_BLK_DMA_VA;
+        (*portal).dma_iova_base = IOVA_QUEUE_PAGE;
     }
     core::sync::atomic::fence(core::sync::atomic::Ordering::Release);
     if st.grant_epoch == 1 {
-        Uart16550::com1().write_str(KERN_TAG_KERNEL_BLKDRV_BOUND);
+        log_com1(KERN_TAG_KERNEL_BLKDRV_BOUND);
     }
     Ok(st.grant_epoch)
 }
@@ -407,6 +371,8 @@ pub fn quiesce_and_revoke_driver_grant() {
             );
         }
     }
+    // Reclaim and zero-scrub DMA frames back to Ring 0 frame domain (zero frame leak!).
+    free_dma_frames(&mut st.dma);
     st.bound = false;
     write_portal_state(st, BLKDRV_STATE_FAULTED);
 }
@@ -436,6 +402,6 @@ pub fn log_blkdrv_marker(code: u64) -> u64 {
         BLKDRV_MARKER_DRIVER_RESTART => KERN_TAG_SYSD_DRIVER_RESTART_OK,
         _ => return u64::MAX,
     };
-    Uart16550::com1().write_str(tag);
+    log_com1(tag);
     0
 }

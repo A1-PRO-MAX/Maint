@@ -10,8 +10,8 @@ use os_abi::blkdrv_shm::{
 };
 use os_abi::compositor_abi::InitUserProcessDescV2;
 use os_abi::console_shm::{
-    KERN_USER_EXIT_POWER_HALT, KERN_USER_EXIT_SYSCALL_OP, SYSD_WAKE_DRIVER_FAULT,
-    SYSD_WAKE_IDL_REQUEST, SYSD_WAKE_RING2_EXITED, SYSD_WAKE_RING2_FAULTED,
+    KERN_USER_EXIT_POWER_HALT, KERN_USER_EXIT_SYSCALL_OP, KERN_WAIT_FLAG_COMMIT_DIRTY,
+    SYSD_WAKE_DRIVER_FAULT, SYSD_WAKE_IDL_REQUEST, SYSD_WAKE_RING2_EXITED, SYSD_WAKE_RING2_FAULTED,
     SYSD_WAKE_WATCHDOG_TICK,
 };
 use os_abi::constants::{
@@ -21,14 +21,15 @@ use os_abi::constants::{
 };
 use os_abi::operation_abi::ProcessRealm;
 use os_abi::syscall_abi::ClosedSyscallOp;
-use os_arch_x86_64::Uart16550;
 use os_arch_x86_64::cpu::{CpuFeatures, PerCpuArea, write_cr3_with_pcid};
 use os_arch_x86_64::trap::{TrapFrame, halt_until_irq, signal_cpl3_selftest_complete};
 use os_tcb::ipc::SyscallRealmPolicy;
 
+use crate::arch_bringup::log_com1;
+
 use crate::cpl3_table::{
     Cpl3ProcessTable, Cpl3SlotState, MAX_CPL3_SLOTS, SLOT_BLKDRV, SLOT_CONSOLE, SLOT_SYSD,
-    stamp_percpu_slot,
+    WAKE_KEEP_RAX, stamp_percpu_slot,
 };
 use crate::{arch_bringup, console_bridge, vtd_blk};
 
@@ -41,13 +42,13 @@ static mut PROC_TABLE: Cpl3ProcessTable<MAX_CPL3_SLOTS> = Cpl3ProcessTable::new_
 // ALLOW_REASON: Satisfy both Clippy `# Safety` doc lint and `REV001_UNSAFE_SAFETY` adjacent `SAFETY:` check on added `unsafe fn`.
 #[allow(clippy::unnecessary_safety_comment)]
 #[cold]
-#[inline(never)]
 // SAFETY: Caller invokes once on single-BSP boot with validated disjoint Ring 1/2/Driver PML4 roots.
 pub unsafe fn prepare_dual_cpl3(
     kernel_pml4_phys: u64,
     sysd_desc: &InitUserProcessDescV2,
     console_desc: &InitUserProcessDescV2,
     blkdrv_desc: Option<&InitUserProcessDescV2>,
+    feats: CpuFeatures,
     percpu: &mut PerCpuArea,
 ) -> bool {
     if sysd_desc.page_table_root_phys == 0
@@ -56,15 +57,17 @@ pub unsafe fn prepare_dual_cpl3(
     {
         return false;
     }
-    let pcid_enabled = CpuFeatures::detect().has_pcid();
     let ptr = &raw mut PROC_TABLE;
     // SAFETY: Single-BSP initialization prior to entering CPL3 (`PROC_TABLE` starts zeroed in `.bss`).
     unsafe {
         let st = &mut *ptr;
         st.active = true;
-        st.pcid_enabled = pcid_enabled;
+        st.pcid_enabled = feats.has_pcid();
+        st.invpcid_enabled = feats.has_invpcid();
         st.flush_slot_mask = 0b111;
         st.active_slot = SLOT_SYSD;
+        st.focused_user_slot = SLOT_CONSOLE;
+        st.last_user_slot = SLOT_CONSOLE;
         st.kernel_pml4_phys = kernel_pml4_phys;
         st.install_slot(
             SLOT_SYSD,
@@ -100,7 +103,6 @@ pub unsafe fn prepare_dual_cpl3(
 
 /// Tear down CPL3 process table after returning cleanly to Ring 0 `_start`.
 #[cold]
-#[inline(never)]
 pub fn finish_dual_cpl3(percpu: &mut PerCpuArea) {
     vtd_blk::quiesce_and_revoke_driver_grant();
     let ptr = &raw mut PROC_TABLE;
@@ -125,7 +127,17 @@ pub fn finish_dual_cpl3(percpu: &mut PerCpuArea) {
 fn maybe_log_watchdog_rerender(st: &mut Cpl3ProcessTable<MAX_CPL3_SLOTS>) {
     if !st.logged_watchdog_ok && console_bridge::read_heartbeat_render_epoch() >= 2 {
         st.logged_watchdog_ok = true;
-        Uart16550::com1().write_str(KERN_TAG_KERNEL_WATCHDOG_RERENDER_OK);
+        log_com1(KERN_TAG_KERNEL_WATCHDOG_RERENDER_OK);
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn exit_to_kernel_start(k_pml4: u64, code: u64) {
+    // SAFETY: Restoring validated kernel higher-half PML4 at CPL0 and returning cleanly to `_start`.
+    unsafe {
+        write_cr3_with_pcid(k_pml4, 0, false);
+        signal_cpl3_selftest_complete(code);
     }
 }
 
@@ -141,9 +153,18 @@ fn reject_escalation(
     console_bridge::record_security_violation(caller_domain, caller_pid, op_code);
     if !st.logged_escalation_blocked {
         st.logged_escalation_blocked = true;
-        Uart16550::com1().write_str(KERN_TAG_KERNEL_RING2_ESCALATION_BLOCKED);
+        log_com1(KERN_TAG_KERNEL_RING2_ESCALATION_BLOCKED);
     }
     frame.rax = u64::MAX;
+}
+
+#[cold]
+#[inline(never)]
+fn crash_driver_slot(st: &mut Cpl3ProcessTable<MAX_CPL3_SLOTS>, slot: usize) {
+    if slot == SLOT_BLKDRV {
+        vtd_blk::quiesce_and_revoke_driver_grant();
+    }
+    st.reset_slot_frame(slot, Cpl3SlotState::Crashed);
 }
 
 #[cold]
@@ -155,57 +176,72 @@ fn handle_driver_grant_bind(
 ) {
     let slot_idx = frame.rdi as usize;
     let cmd = frame.rsi;
-    if slot_idx != SLOT_BLKDRV {
-        frame.rax = u64::MAX;
+    frame.rax = u64::MAX;
+    let Some(slot) = st.slots.get(slot_idx) else {
+        return;
+    };
+    if slot.realm != ProcessRealm::DriverHost as u8 {
         return;
     }
+    let is_blk = slot_idx == SLOT_BLKDRV;
+    let pml4 = slot.pml4_phys;
+    let state = slot.state;
     match cmd {
         DRV_GRANT_CMD_QUERY => {
-            let ok = st.slots[SLOT_BLKDRV].pml4_phys != 0 && vtd_blk::is_blkdrv_available();
-            frame.rax = u64::from(ok);
+            frame.rax = u64::from(pml4 != 0 && (!is_blk || vtd_blk::is_blkdrv_available()));
         }
-        DRV_GRANT_CMD_BIND => {
-            if st.slots[SLOT_BLKDRV].pml4_phys == 0 {
-                frame.rax = u64::MAX;
-                return;
-            }
-            match vtd_blk::bind_driver_grant() {
+        DRV_GRANT_CMD_BIND if pml4 != 0 => {
+            let bind_res = if is_blk {
+                vtd_blk::bind_driver_grant()
+            } else {
+                Ok(1)
+            };
+            match bind_res {
                 Ok(epoch) => {
-                    st.reset_slot_frame(SLOT_BLKDRV, Cpl3SlotState::Runnable);
+                    st.reset_slot_frame(slot_idx, Cpl3SlotState::Runnable);
                     frame.rax = u64::from(epoch);
                 }
                 Err(_) => {
-                    st.slots[SLOT_BLKDRV].state = Cpl3SlotState::Quarantined;
-                    frame.rax = u64::MAX;
+                    if let Some(s) = st.slots.get_mut(slot_idx) {
+                        s.state = Cpl3SlotState::Quarantined;
+                    }
                 }
             }
         }
-        DRV_GRANT_CMD_STEP => {
-            if st.slots[SLOT_BLKDRV].state != Cpl3SlotState::Runnable {
-                frame.rax = u64::MAX;
-                return;
-            }
+        DRV_GRANT_CMD_STEP if state == Cpl3SlotState::Runnable => {
             frame.rax = 0;
-            st.switch_to_slot(frame, SLOT_BLKDRV, None, percpu);
+            st.switch_to_slot(frame, slot_idx, WAKE_KEEP_RAX, percpu);
         }
         DRV_GRANT_CMD_REVOKE => {
-            vtd_blk::quiesce_and_revoke_driver_grant();
-            st.reset_slot_frame(SLOT_BLKDRV, Cpl3SlotState::Empty);
+            if is_blk {
+                vtd_blk::quiesce_and_revoke_driver_grant();
+            }
+            st.reset_slot_frame(slot_idx, Cpl3SlotState::Empty);
             frame.rax = 0;
         }
-        DRV_GRANT_CMD_LOG_MARKER => {
+        DRV_GRANT_CMD_LOG_MARKER if is_blk => {
             frame.rax = vtd_blk::log_blkdrv_marker(frame.rdx);
         }
-        _ => frame.rax = u64::MAX,
+        _ => {}
     }
 }
 
-fn pump_or_halt_input() -> u64 {
+#[inline(never)]
+fn coalesce_idle_input_wait() -> u64 {
     let mut pushed = console_bridge::pump_input_events();
     if pushed == 0 && arch_bringup::is_timer_armed() {
-        // SAFETY: CPL0 syscall handler has `IF=0`, IDT loaded, and LAPIC timer armed.
-        unsafe { halt_until_irq() };
-        pushed = console_bridge::pump_input_events();
+        arch_bringup::set_timer_idle_backoff(true);
+        let mut spins = 0u8;
+        while pushed == 0 && spins < 16 {
+            if console_bridge::has_pending_ring1_upcalls() {
+                break;
+            }
+            // SAFETY: CPL0 syscall handler has `IF=0`, IDT loaded, and LAPIC timer armed.
+            unsafe { halt_until_irq() };
+            pushed = console_bridge::pump_input_events();
+            spins += 1;
+        }
+        arch_bringup::set_timer_idle_backoff(false);
     }
     pushed
 }
@@ -230,31 +266,24 @@ pub fn handle_dual_syscall(frame: &mut TrapFrame, percpu: &mut PerCpuArea) -> bo
                 reject_escalation(st, frame, caller_domain, caller_pid, op as u32);
                 return true;
             }
-            Uart16550::com1().write_str(KERN_TAG_SYSD_HALT_AUTHORIZED);
-            // SAFETY: Restoring kernel CR3 and signaling clean return to `_start`.
-            unsafe {
-                write_cr3_with_pcid(st.kernel_pml4_phys, 0, false);
-                signal_cpl3_selftest_complete(KERN_USER_EXIT_POWER_HALT);
-            }
+            log_com1(KERN_TAG_SYSD_HALT_AUTHORIZED);
+            exit_to_kernel_start(st.kernel_pml4_phys, KERN_USER_EXIT_POWER_HALT);
             return true;
         }
-        if st.active_slot == SLOT_CONSOLE {
+        let active = st.active_slot;
+        if st.is_user_session_slot(active) {
             maybe_log_watchdog_rerender(st);
             let _ = console_bridge::teardown_ring2_terminal(caller_pid);
-            st.switch_to_slot(frame, SLOT_SYSD, Some(SYSD_WAKE_RING2_EXITED), percpu);
+            st.slots[active].state = Cpl3SlotState::Empty;
+            st.switch_to_slot(frame, SLOT_SYSD, SYSD_WAKE_RING2_EXITED, percpu);
             return true;
         }
-        if st.active_slot == SLOT_BLKDRV {
-            vtd_blk::quiesce_and_revoke_driver_grant();
-            st.reset_slot_frame(SLOT_BLKDRV, Cpl3SlotState::Crashed);
-            st.switch_to_slot(frame, SLOT_SYSD, Some(SYSD_WAKE_DRIVER_FAULT), percpu);
+        if st.is_driver_slot(active) {
+            crash_driver_slot(st, active);
+            st.switch_to_slot(frame, SLOT_SYSD, SYSD_WAKE_DRIVER_FAULT, percpu);
             return true;
         }
-        // SAFETY: Ring 1 `SYSD.ELF` requested clean completion; restore kernel CR3.
-        unsafe {
-            write_cr3_with_pcid(st.kernel_pml4_phys, 0, false);
-            signal_cpl3_selftest_complete(frame.rdi);
-        }
+        exit_to_kernel_start(st.kernel_pml4_phys, frame.rdi);
         return true;
     }
 
@@ -282,9 +311,12 @@ pub fn handle_dual_syscall(frame: &mut TrapFrame, percpu: &mut PerCpuArea) -> bo
             );
         }
         ClosedSyscallOp::SurfaceCommitOp => {
-            frame.rax = console_bridge::handle_surface_commit(frame.rdi);
+            frame.rax = console_bridge::handle_surface_commit(caller_pid, frame.rdi);
         }
         ClosedSyscallOp::InputQueueOp => {
+            if frame.rsi != 0 {
+                let _ = st.set_focused_user_slot(frame.rsi as usize);
+            }
             frame.rax = console_bridge::handle_input_focus_bump(frame.rdi);
         }
         ClosedSyscallOp::DriverGrantBind => {
@@ -300,7 +332,9 @@ pub fn handle_dual_syscall(frame: &mut TrapFrame, percpu: &mut PerCpuArea) -> bo
             );
         }
         ClosedSyscallOp::IdlChannelCall => {
-            if st.active_slot == SLOT_CONSOLE {
+            let active = st.active_slot;
+            if st.is_user_session_slot(active) {
+                st.last_user_slot = active;
                 let rc = console_bridge::prepare_idl_handoff(
                     frame.rdi as u16,
                     frame.rsi as u32,
@@ -310,7 +344,7 @@ pub fn handle_dual_syscall(frame: &mut TrapFrame, percpu: &mut PerCpuArea) -> bo
                 );
                 frame.rax = rc;
                 if rc == 0 {
-                    st.switch_to_slot(frame, SLOT_SYSD, Some(SYSD_WAKE_IDL_REQUEST), percpu);
+                    st.switch_to_slot(frame, SLOT_SYSD, SYSD_WAKE_IDL_REQUEST, percpu);
                 }
             } else {
                 frame.rax = 0;
@@ -319,22 +353,29 @@ pub fn handle_dual_syscall(frame: &mut TrapFrame, percpu: &mut PerCpuArea) -> bo
         ClosedSyscallOp::UserWaitNotify => match st.active_slot {
             SLOT_SYSD => {
                 if frame.rdi == 0 {
-                    frame.rax = pump_or_halt_input();
+                    frame.rax = coalesce_idle_input_wait();
                 } else {
-                    st.switch_to_slot(frame, SLOT_CONSOLE, None, percpu);
+                    let target = st.resolve_resume_user_slot(frame.rdi as usize);
+                    st.switch_to_slot(frame, target, WAKE_KEEP_RAX, percpu);
                 }
             }
-            SLOT_BLKDRV => {
+            s if st.is_driver_slot(s) => {
                 frame.rax = 0;
-                st.switch_to_slot(frame, SLOT_SYSD, Some(0), percpu);
+                st.switch_to_slot(frame, SLOT_SYSD, 0, percpu);
             }
-            _ => {
+            active => {
+                if (frame.rdi & KERN_WAIT_FLAG_COMMIT_DIRTY) != 0 {
+                    let _ = console_bridge::handle_surface_commit(caller_pid, u64::MAX);
+                }
                 maybe_log_watchdog_rerender(st);
-                let pushed = pump_or_halt_input();
+                let pushed = coalesce_idle_input_wait();
+                st.slots[active].slice_ticks = 0;
                 st.ring2_wait_polls = st.ring2_wait_polls.wrapping_add(1);
-                if pushed == 0 && (st.ring2_wait_polls & 0x0F) == 0 {
+                if console_bridge::has_pending_ring1_upcalls()
+                    || (pushed == 0 && (st.ring2_wait_polls & 0x0F) == 0)
+                {
                     frame.rax = 0;
-                    st.switch_to_slot(frame, SLOT_SYSD, Some(SYSD_WAKE_WATCHDOG_TICK), percpu);
+                    st.switch_to_slot(frame, SLOT_SYSD, SYSD_WAKE_WATCHDOG_TICK, percpu);
                 } else {
                     frame.rax = pushed;
                 }
@@ -354,14 +395,17 @@ pub fn on_hardware_timer_irq(frame: &mut TrapFrame, percpu: &mut PerCpuArea) {
         return;
     }
     let _ = console_bridge::pump_input_events();
-    if st.active_slot == SLOT_CONSOLE {
-        st.ring2_slice_ticks = st.ring2_slice_ticks.saturating_add(1);
-        if st.ring2_slice_ticks >= 2 {
+    let active = st.active_slot;
+    if st.is_user_session_slot(active) && st.slots[active].sched_class != 0 {
+        st.slots[active].vtime_ticks = st.slots[active].vtime_ticks.saturating_add(1);
+        st.slots[active].slice_ticks = st.slots[active].slice_ticks.saturating_add(1);
+        let q = u32::from(st.slots[active].quantum_ticks.max(1));
+        if st.slots[active].slice_ticks >= q {
             if !st.logged_timer_preempt_ok {
                 st.logged_timer_preempt_ok = true;
-                Uart16550::com1().write_str(KERN_TAG_KERNEL_TIMER_PREEMPT_OK);
+                log_com1(KERN_TAG_KERNEL_TIMER_PREEMPT_OK);
             }
-            st.switch_to_slot(frame, SLOT_SYSD, Some(SYSD_WAKE_WATCHDOG_TICK), percpu);
+            st.switch_to_slot(frame, SLOT_SYSD, SYSD_WAKE_WATCHDOG_TICK, percpu);
         }
     }
 }
@@ -377,28 +421,28 @@ pub fn contain_cpl3_fault(frame: &mut TrapFrame, percpu: &mut PerCpuArea) -> boo
     if !st.active || !frame.from_user_mode() {
         return false;
     }
-    let wake =
-        if st.active_slot == SLOT_BLKDRV && percpu.active_realm == ProcessRealm::DriverHost as u8 {
-            vtd_blk::quiesce_and_revoke_driver_grant();
-            console_bridge::record_driver_fault(
-                percpu.active_domain_id,
-                percpu.active_pid,
-                frame.vector as u32,
-            );
-            Uart16550::com1().write_str(KERN_TAG_KERNEL_DRIVER_FAULT_CONTAINED);
-            st.reset_slot_frame(SLOT_BLKDRV, Cpl3SlotState::Crashed);
-            SYSD_WAKE_DRIVER_FAULT
-        } else if st.active_slot == SLOT_CONSOLE
-            && percpu.active_realm == ProcessRealm::UserSession as u8
-        {
-            Uart16550::com1().write_str(KERN_TAG_KERNEL_RING2_FAULT_RECOVERED);
-            let _ = console_bridge::teardown_ring2_terminal(percpu.active_pid);
-            st.reset_slot_frame(SLOT_CONSOLE, Cpl3SlotState::Runnable);
-            SYSD_WAKE_RING2_FAULTED
-        } else {
-            return false;
-        };
+    let active = st.active_slot;
+    let wake = if st.is_driver_slot(active) && percpu.active_realm == ProcessRealm::DriverHost as u8
+    {
+        crash_driver_slot(st, active);
+        console_bridge::record_driver_fault(
+            percpu.active_domain_id,
+            percpu.active_pid,
+            frame.vector as u32,
+        );
+        log_com1(KERN_TAG_KERNEL_DRIVER_FAULT_CONTAINED);
+        SYSD_WAKE_DRIVER_FAULT
+    } else if st.is_user_session_slot(active)
+        && percpu.active_realm == ProcessRealm::UserSession as u8
+    {
+        log_com1(KERN_TAG_KERNEL_RING2_FAULT_RECOVERED);
+        let _ = console_bridge::teardown_ring2_terminal(percpu.active_pid);
+        st.reset_slot_frame(active, Cpl3SlotState::Runnable);
+        SYSD_WAKE_RING2_FAULTED
+    } else {
+        return false;
+    };
 
-    st.activate_slot(frame, SLOT_SYSD, Some(wake), percpu);
+    st.activate_slot(frame, SLOT_SYSD, wake, percpu);
     true
 }

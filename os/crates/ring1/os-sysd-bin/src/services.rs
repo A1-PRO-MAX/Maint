@@ -258,17 +258,17 @@ impl ServiceHandlerPort for StorageMountHandler<'_> {
 
 /// Namespace domain T1 handler resolving declarative `WorkspaceManifestV2` profiles via live
 /// Ring 1 probes (`MemoryVolumeTable`, `IdlSchemaRegistry`, `DevMgrLoop`, `Ring1ApprovalChannel`).
-pub struct WorkspaceActivateHandler<'a> {
+pub struct WorkspaceActivateHandler<'a, const CAP: usize = 64> {
     pub manifests: &'a [WorkspaceManifestV2<'a>],
     pub volumes: &'a MemoryVolumeTable<8, 16>,
-    pub registry: &'a IdlSchemaRegistry<64>,
+    pub registry: &'a IdlSchemaRegistry<CAP>,
     pub approvals: &'a Ring1ApprovalChannel<8>,
     pub dev_loop: &'a DevMgrLoop,
     pub telem: ConsoleLiveTelemetryV2,
     pub schema_fingerprint: u64,
 }
 
-impl WorkspaceActivateHandler<'_> {
+impl<const CAP: usize> WorkspaceActivateHandler<'_, CAP> {
     fn probe_live_dep(&self, dep: &WorkspaceDepSpec, session_id: u32) -> DependencyNodeState {
         if self
             .approvals
@@ -293,7 +293,8 @@ impl WorkspaceActivateHandler<'_> {
                 }
             }
             ResourceKind::Service => {
-                let dom = ((dep.resource_id >> 32) as u16).max(dep.resource_id as u16);
+                let hi = (dep.resource_id >> 32) as u16;
+                let dom = if hi != 0 { hi } else { dep.resource_id as u16 };
                 let op = dep.resource_id as u32;
                 if let Some(c) = self.registry.lookup_by_id(dom, op) {
                     if dep.required_interface_ver != 0
@@ -351,7 +352,7 @@ fn dep_state_tag(st: DependencyNodeState) -> &'static str {
     }
 }
 
-impl ServiceHandlerPort for WorkspaceActivateHandler<'_> {
+impl<const CAP: usize> ServiceHandlerPort for WorkspaceActivateHandler<'_, CAP> {
     fn domain_id(&self) -> u16 {
         DOMAIN_NS
     }

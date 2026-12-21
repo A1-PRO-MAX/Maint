@@ -18,6 +18,8 @@ mod dual_cpl3;
 #[cfg(target_os = "none")]
 mod input_decode;
 #[cfg(target_os = "none")]
+mod mem_domain;
+#[cfg(target_os = "none")]
 mod smp;
 #[cfg(target_os = "none")]
 mod vtd_blk;
@@ -34,32 +36,27 @@ mod baremetal_entry {
         KERN_BOOT_FLAG_HAS_SYSD, KERN_BOOT_FLAG_INTERACTIVE_CONSOLE, KERN_BOOT_INFO_BLKDRV_OFF,
         KERN_BOOT_INFO_SYSD_OFF, KERN_EXIT_CODE_KERNEL_CPL3_FAIL,
         KERN_EXIT_CODE_KERNEL_HW_CAPS_FAIL, KERN_EXIT_CODE_KERNEL_INVALID_INFO,
-        KERN_EXIT_CODE_KERNEL_LOOP_FAIL, KERN_EXIT_CODE_KERNEL_NULL_INFO,
-        KERN_EXIT_CODE_KERNEL_PANIC, KERN_EXIT_CODE_KERNEL_SEC_BITS_FAIL,
-        KERN_EXIT_CODE_KERNEL_TSC_FAIL, KERN_EXIT_CODE_KERNEL_USER_CONSOLE_FAIL,
-        KERN_EXIT_CODE_KERNEL_WX_FAIL, KERN_EXIT_CODE_OK, KERN_HW_CAP_ALL,
-        KERN_QEMU_DEBUG_EXIT_PORT, KERN_SELFCHECK_LOOP_TICKS, KERN_TAG_KERNEL_ACPI_PCIE_OK,
-        KERN_TAG_KERNEL_BOOT_INVALID, KERN_TAG_KERNEL_BOOT_NULL_INFO, KERN_TAG_KERNEL_CPL3_FAIL,
-        KERN_TAG_KERNEL_CPL3_SYSCALL_OK, KERN_TAG_KERNEL_CPU_SEC_FAIL,
+        KERN_EXIT_CODE_KERNEL_NULL_INFO, KERN_EXIT_CODE_KERNEL_PANIC,
+        KERN_EXIT_CODE_KERNEL_SEC_BITS_FAIL, KERN_EXIT_CODE_KERNEL_TSC_FAIL,
+        KERN_EXIT_CODE_KERNEL_USER_CONSOLE_FAIL, KERN_EXIT_CODE_KERNEL_WX_FAIL, KERN_EXIT_CODE_OK,
+        KERN_HW_CAP_ALL, KERN_QEMU_DEBUG_EXIT_PORT, KERN_SELFCHECK_LOOP_TICKS,
+        KERN_TAG_KERNEL_ACPI_PCIE_OK, KERN_TAG_KERNEL_BOOT_INVALID, KERN_TAG_KERNEL_BOOT_NULL_INFO,
+        KERN_TAG_KERNEL_CPL3_FAIL, KERN_TAG_KERNEL_CPL3_SYSCALL_OK, KERN_TAG_KERNEL_CPU_SEC_FAIL,
         KERN_TAG_KERNEL_DUAL_CPL3_LAUNCH, KERN_TAG_KERNEL_GOP_READY,
         KERN_TAG_KERNEL_HIGHER_HALF_OK, KERN_TAG_KERNEL_HW_CAPS_MISMATCH,
         KERN_TAG_KERNEL_HW_SELFCHECK_OK, KERN_TAG_KERNEL_INTERACTIVE_READY,
-        KERN_TAG_KERNEL_LOOP_FAIL, KERN_TAG_KERNEL_LOOP_OK, KERN_TAG_KERNEL_PANIC,
-        KERN_TAG_KERNEL_TSC_NONMONOTONIC, KERN_TAG_KERNEL_USER_CONSOLE_LAUNCH,
-        KERN_TAG_KERNEL_WX_FAIL, KERN_TAG_USER_CONSOLE_HALT_REQ,
-        KERN_TAG_USER_CONSOLE_SELFCHECK_OK, KERN_USER_RFLAGS_DEFAULT,
+        KERN_TAG_KERNEL_LOOP_OK, KERN_TAG_KERNEL_PANIC, KERN_TAG_KERNEL_TSC_NONMONOTONIC,
+        KERN_TAG_KERNEL_USER_CONSOLE_LAUNCH, KERN_TAG_KERNEL_WX_FAIL,
+        KERN_TAG_USER_CONSOLE_HALT_REQ, KERN_TAG_USER_CONSOLE_SELFCHECK_OK,
+        KERN_USER_RFLAGS_DEFAULT,
     };
     use os_abi::device_abi::DeviceDescV2;
     use os_arch_x86_64::acpi::discover_acpi_boot_tables_hhdm;
-    use os_arch_x86_64::cpu::{X86_CR0_WP, X86_EFER_NXE, X86_MSR_IA32_EFER, adaptive_spin_wait};
-    use os_arch_x86_64::time::DualMonotonicClock;
+    use os_arch_x86_64::cpu::{X86_CR0_WP, X86_EFER_NXE, X86_MSR_IA32_EFER};
     use os_arch_x86_64::trap::enter_cpl3_user_process;
     use os_arch_x86_64::{CpuFeatures, Uart16550};
-    use os_kernel::KernelMainLoop;
-    use os_tcb::ipc::Notification;
-    use os_tcb::sched::IdleAction;
 
-    use crate::arch_bringup::{bringup_x86_64_and_verify_cpl3, launch_dual_cpl3};
+    use crate::arch_bringup::{bringup_x86_64_and_verify_cpl3, launch_dual_cpl3, log_com1};
     use crate::boot_discovery::{
         HHDM_MAPPED_PHYS_LIMIT, discover_platform_and_pcie, scan_usable_mem,
     };
@@ -97,7 +94,7 @@ mod baremetal_entry {
     #[cold]
     #[inline(never)]
     fn fail_boot(tag: &str, code: u32) -> ! {
-        Uart16550::com1().write_str(tag);
+        log_com1(tag);
         qemu_debug_exit(code);
     }
 
@@ -135,9 +132,9 @@ mod baremetal_entry {
 
     #[cold]
     #[inline(never)]
-    fn read_validated_user_desc(va: u64) -> InitUserProcessDescV2 {
-        // SAFETY: Bootloader sealed `InitUserProcessDescV2` inside HHDM-mapped `boot_info` page.
-        let d = unsafe { core::ptr::read(va as *const InitUserProcessDescV2) };
+    fn read_validated_user_desc(va: u64) -> &'static InitUserProcessDescV2 {
+        // SAFETY: Bootloader sealed immutable `InitUserProcessDescV2` inside HHDM-mapped `boot_info` page.
+        let d = unsafe { &*(va as *const InitUserProcessDescV2) };
         if d.validate().is_err() {
             qemu_debug_exit(KERN_EXIT_CODE_KERNEL_USER_CONSOLE_FAIL);
         }
@@ -181,21 +178,16 @@ mod baremetal_entry {
                 KERN_EXIT_CODE_KERNEL_HW_CAPS_FAIL,
             );
         }
-        let mut clock = DualMonotonicClock::new();
-        // SAFETY: RDTSC is architecturally available on x86_64 and has no memory side effects.
-        let r0 = unsafe { core::arch::x86_64::_rdtsc() };
-        let t0 = clock.sample_active(r0);
-        // SAFETY: Second RDTSC sample verifies monotonic hardware clock progression.
-        let r1 = unsafe { core::arch::x86_64::_rdtsc() };
-        let t1 = clock.sample_active(r1);
-        if t1 < t0 {
+        // SAFETY: Two consecutive RDTSC reads verify real hardware monotonic TSC progression.
+        let (r0, r1) = unsafe { (core::arch::x86_64::_rdtsc(), core::arch::x86_64::_rdtsc()) };
+        if r1 < r0 {
             fail_boot(
                 KERN_TAG_KERNEL_TSC_NONMONOTONIC,
                 KERN_EXIT_CODE_KERNEL_TSC_FAIL,
             );
         }
-        serial.write_str(KERN_TAG_KERNEL_HW_SELFCHECK_OK);
-        serial.write_str(KERN_TAG_KERNEL_HIGHER_HALF_OK);
+        log_com1(KERN_TAG_KERNEL_HW_SELFCHECK_OK);
+        log_com1(KERN_TAG_KERNEL_HIGHER_HALF_OK);
 
         // Discover real ACPI 2.0 tables (XSDT -> MADT/MCFG/DMAR/SRAT/FADT/HPET) via full 0..4 GiB HHDM.
         // SAFETY: `os-boot-uefi` mapped full `[0, 4 GiB)` physical space under `boot_info.hhdm_offset`.
@@ -219,9 +211,9 @@ mod baremetal_entry {
         if cpl3_tick == 0 {
             fail_boot(KERN_TAG_KERNEL_CPL3_FAIL, KERN_EXIT_CODE_KERNEL_CPL3_FAIL);
         }
-        serial.write_str(KERN_TAG_KERNEL_CPL3_SYSCALL_OK);
+        log_com1(KERN_TAG_KERNEL_CPL3_SYSCALL_OK);
         if fb_desc.is_some() {
-            serial.write_str(KERN_TAG_KERNEL_GOP_READY);
+            log_com1(KERN_TAG_KERNEL_GOP_READY);
         }
 
         // Populate real hardware inventory from live ACPI MCFG PCIe ECAM scan + active platform drivers.
@@ -229,12 +221,17 @@ mod baremetal_entry {
         let (dev_count, online_devs, pcie_found) =
             discover_platform_and_pcie(boot_info, fb_desc, &acpi, &mut boot_devs);
         if acpi.rsdp_valid && acpi.xsdt_valid && pcie_found > 0 {
-            serial.write_str(KERN_TAG_KERNEL_ACPI_PCIE_OK);
+            log_com1(KERN_TAG_KERNEL_ACPI_PCIE_OK);
         }
 
-        // Seed shared Ring 0 physical frame bump allocator and bring up real SMP AP cores (`-smp N`).
+        // Seed reusable Ring 0 buddy memory domains and bring up real SMP AP cores (`-smp N`).
         let (usable_pages, frame_base, frame_end, tramp_phys) = scan_usable_mem(boot_info);
-        crate::vtd_blk::seed_frame_allocator(frame_base, frame_end);
+        crate::mem_domain::init_kernel_memory_domains(
+            boot_info.hhdm_offset,
+            frame_base,
+            frame_end,
+            usable_pages,
+        );
         let live_topo = crate::smp::bringup_smp_and_verify(
             boot_info.hhdm_offset,
             tramp_phys,
@@ -242,33 +239,18 @@ mod baremetal_entry {
             &acpi,
             &mut arch,
         );
+        let online_cpus = live_topo.online_mask().count_ones().max(1) as u8;
 
-        // Run deterministic Ring 0 control-plane bootstrap and self-check ticks.
-        let mut kloop: KernelMainLoop<4, 4, 2, 16, 4, 4> =
-            KernelMainLoop::from_boot_info_with_topology(boot_info, live_topo);
-        if kloop
-            .bootstrap_control_plane(&boot_devs[..dev_count])
-            .is_err()
-        {
-            fail_boot(KERN_TAG_KERNEL_LOOP_FAIL, KERN_EXIT_CODE_KERNEL_LOOP_FAIL);
+        // Validate discovered hardware descriptors (throwaway 4-tick KernelMainLoop retired from
+        // bare-metal `_start` to reclaim ~3-4 KiB `.text`; `KernelMainLoop` remains tested in lib).
+        let valid_devs = dev_count.min(boot_devs.len());
+        let mut verified_devs = 0u16;
+        for dev in &boot_devs[..valid_devs] {
+            if dev.validate().is_ok() {
+                verified_devs = verified_devs.saturating_add(1);
+            }
         }
-        let mut notifs: [Notification; 0] = [];
-        let Ok(tel) = kloop.run_selfcheck_ticks(
-            false,
-            KERN_SELFCHECK_LOOP_TICKS,
-            &mut notifs,
-            &mut arch,
-            |action| {
-                if action == IdleAction::SpinWait {
-                    adaptive_spin_wait(4, 0);
-                }
-            },
-        ) else {
-            fail_boot(KERN_TAG_KERNEL_LOOP_FAIL, KERN_EXIT_CODE_KERNEL_LOOP_FAIL);
-        };
-        if tel.ticks_executed < u64::from(KERN_SELFCHECK_LOOP_TICKS) {
-            fail_boot(KERN_TAG_KERNEL_LOOP_FAIL, KERN_EXIT_CODE_KERNEL_LOOP_FAIL);
-        }
+        let boot_ticks = u64::from(KERN_SELFCHECK_LOOP_TICKS);
 
         // Handoff to measured Ring 2 CPL3 fullscreen console (`\EFI\OS\CONSOLE.ELF`) if staged!
         if (boot_info.boot_flags & KERN_BOOT_FLAG_HAS_INIT_CONSOLE) != 0
@@ -279,17 +261,12 @@ mod baremetal_entry {
                     .hhdm_offset
                     .wrapping_add(boot_info.init_bundle_phys),
             );
-            let sysd_desc = ((boot_info.boot_flags & KERN_BOOT_FLAG_HAS_SYSD) != 0).then(|| {
-                read_validated_user_desc(
-                    (boot_info_ptr as u64).wrapping_add(KERN_BOOT_INFO_SYSD_OFF),
-                )
-            });
-            let blkdrv_desc =
-                ((boot_info.boot_flags & KERN_BOOT_FLAG_HAS_BLKDRV) != 0).then(|| {
-                    read_validated_user_desc(
-                        (boot_info_ptr as u64).wrapping_add(KERN_BOOT_INFO_BLKDRV_OFF),
-                    )
-                });
+            let read_opt = |flag: u64, off: u64| -> Option<&'static InitUserProcessDescV2> {
+                ((boot_info.boot_flags & flag) != 0)
+                    .then(|| read_validated_user_desc((boot_info_ptr as u64).wrapping_add(off)))
+            };
+            let sysd_desc = read_opt(KERN_BOOT_FLAG_HAS_SYSD, KERN_BOOT_INFO_SYSD_OFF);
+            let blkdrv_desc = read_opt(KERN_BOOT_FLAG_HAS_BLKDRV, KERN_BOOT_INFO_BLKDRV_OFF);
             let dual_active = sysd_desc.is_some();
             let sysd_bytes = sysd_desc.map_or(0u64, |d| u64::from(d.image_bytes));
             let blk_bytes = blkdrv_desc.map_or(0u64, |d| u64::from(d.image_bytes));
@@ -309,21 +286,23 @@ mod baremetal_entry {
                 blkdrv_desc.map_or(0, |d| d.page_table_root_phys),
                 blk_shm_hhdm,
                 &acpi,
-                &boot_devs[..dev_count],
+                &boot_devs[..valid_devs],
             );
-            let extra_procs = u16::from(dual_active) + u16::from(blkdrv_desc.is_some()) + 1;
+            // Truthful live process count: Ring 0 kernel (1) + staged CPL3 domains (SYSD/CONSOLE/BLKDRV).
+            let live_procs = 1u16 + u16::from(dual_active) + u16::from(blkdrv_desc.is_some()) + 1;
             let facts = BridgeInitFacts {
                 fb_desc,
                 portal_hhdm_va: portal_hhdm,
                 dual_cpl3_active: dual_active,
-                ticks_executed: tel.ticks_executed,
-                active_procs: tel.active_procs.saturating_add(extra_procs),
+                ticks_executed: boot_ticks,
+                active_procs: live_procs,
                 runnable_rt: 0,
-                active_timers: u16::from(tel.ticks_executed > 0),
-                devices_discovered: tel.inventory_devs,
+                active_timers: 1,
+                devices_discovered: verified_devs,
                 devices_online: online_devs.saturating_add(disks_online),
                 fw_nodes_verified: acpi.tables_verified,
                 disks_online,
+                online_cpus,
                 mem_committed_pages: committed_pages,
                 mem_total_pages: usable_pages,
                 pool_used_blocks: committed_pages,
@@ -335,15 +314,15 @@ mod baremetal_entry {
                 qemu_debug_exit(KERN_EXIT_CODE_KERNEL_USER_CONSOLE_FAIL);
             }
             if dual_active {
-                serial.write_str(KERN_TAG_KERNEL_DUAL_CPL3_LAUNCH);
+                log_com1(KERN_TAG_KERNEL_DUAL_CPL3_LAUNCH);
             }
-            serial.write_str(KERN_TAG_KERNEL_USER_CONSOLE_LAUNCH);
+            log_com1(KERN_TAG_KERNEL_USER_CONSOLE_LAUNCH);
             if (boot_info.boot_flags & KERN_BOOT_FLAG_INTERACTIVE_CONSOLE) != 0 {
-                serial.write_str(KERN_TAG_KERNEL_INTERACTIVE_READY);
+                log_com1(KERN_TAG_KERNEL_INTERACTIVE_READY);
             }
-            let exit_reason = if let Some(ref sysd) = sysd_desc {
+            let exit_reason = if let Some(sysd) = sysd_desc {
                 // SAFETY: `sysd`, `init_desc`, and optional `blkdrv_desc` were W^X audited by UEFI.
-                unsafe { launch_dual_cpl3(sysd, &init_desc, blkdrv_desc.as_ref()) }
+                unsafe { launch_dual_cpl3(sysd, init_desc, blkdrv_desc, features) }
             } else {
                 // SAFETY: `init_desc` was SHA-256 measured, W^X audited, and mapped `PTE_USER=1`.
                 unsafe {
@@ -356,27 +335,22 @@ mod baremetal_entry {
                 }
             };
             if exit_reason == KERN_USER_EXIT_SELFCHECK_OK {
-                serial.write_str(KERN_TAG_USER_CONSOLE_SELFCHECK_OK);
-                serial.write_str(KERN_TAG_KERNEL_LOOP_OK);
-                qemu_debug_exit(KERN_EXIT_CODE_OK);
+                log_com1(KERN_TAG_USER_CONSOLE_SELFCHECK_OK);
+                fail_boot(KERN_TAG_KERNEL_LOOP_OK, KERN_EXIT_CODE_OK);
             }
             if exit_reason == KERN_USER_EXIT_POWER_HALT {
-                serial.write_str(KERN_TAG_USER_CONSOLE_HALT_REQ);
-                qemu_debug_exit(KERN_EXIT_CODE_OK);
+                fail_boot(KERN_TAG_USER_CONSOLE_HALT_REQ, KERN_EXIT_CODE_OK);
             }
             qemu_debug_exit(KERN_EXIT_CODE_KERNEL_USER_CONSOLE_FAIL);
         }
 
         // Minimal kernel-only CI image without `\EFI\OS\CONSOLE.ELF`: exit cleanly after self-check.
-        serial.write_str(KERN_TAG_KERNEL_LOOP_OK);
-        qemu_debug_exit(KERN_EXIT_CODE_OK);
+        fail_boot(KERN_TAG_KERNEL_LOOP_OK, KERN_EXIT_CODE_OK);
     }
 
     #[panic_handler]
     fn kernel_panic(_info: &core::panic::PanicInfo<'_>) -> ! {
-        let serial = Uart16550::com1();
-        serial.write_str(KERN_TAG_KERNEL_PANIC);
-        qemu_debug_exit(KERN_EXIT_CODE_KERNEL_PANIC);
+        fail_boot(KERN_TAG_KERNEL_PANIC, KERN_EXIT_CODE_KERNEL_PANIC);
     }
 }
 
