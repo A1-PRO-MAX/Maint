@@ -23,21 +23,26 @@ BOOT_EFI="${OS_DIR}/target/x86_64-unknown-uefi/release/os-boot-uefi.efi"
 KERNEL_ELF="${OS_DIR}/target/x86_64-unknown-none/release/os-kernel"
 SYSD_ELF="${OS_DIR}/target/x86_64-unknown-none/release/os-sysd-bin"
 CONSOLE_ELF="${OS_DIR}/target/x86_64-unknown-none/release/os-console-bin"
+BLKDRV_ELF="${OS_DIR}/target/x86_64-unknown-none/release/os-blkdrv-bin"
 
-if [[ ! -f "${BOOT_EFI}" || ! -f "${KERNEL_ELF}" || ! -f "${SYSD_ELF}" || ! -f "${CONSOLE_ELF}" ]]; then
-    echo "ERROR: Build release artifacts first (os-boot-uefi.efi, os-kernel, os-sysd-bin, os-console-bin)." >&2
+if [[ ! -f "${BOOT_EFI}" || ! -f "${KERNEL_ELF}" || ! -f "${SYSD_ELF}" || ! -f "${CONSOLE_ELF}" || ! -f "${BLKDRV_ELF}" ]]; then
+    echo "ERROR: Build release artifacts first (os-boot-uefi.efi, os-kernel, os-sysd-bin, os-console-bin, os-blkdrv-bin)." >&2
     exit 1
 fi
 
 stage_esp() {
     local esp_dir="$1"
     local boot_mode="$2"
+    local include_blkdrv="${3:-no}"
     rm -rf "${esp_dir}"
     mkdir -p "${esp_dir}/EFI/BOOT" "${esp_dir}/EFI/OS"
     cp "${BOOT_EFI}" "${esp_dir}/EFI/BOOT/BOOTX64.EFI"
     cp "${KERNEL_ELF}" "${esp_dir}/EFI/OS/KERNEL.ELF"
     cp "${SYSD_ELF}" "${esp_dir}/EFI/OS/SYSD.ELF"
     cp "${CONSOLE_ELF}" "${esp_dir}/EFI/OS/CONSOLE.ELF"
+    if [[ "${include_blkdrv}" == "yes" ]]; then
+        cp "${BLKDRV_ELF}" "${esp_dir}/EFI/OS/BLKDRV.ELF"
+    fi
     if [[ "${boot_mode}" == "INTERACTIVE" ]]; then
         printf "INTERACTIVE\n" > "${esp_dir}/EFI/OS/BOOTMODE.CFG"
     fi
@@ -250,3 +255,94 @@ finally:
     if proc.poll() is None:
         proc.kill()
 PY
+
+# Mode 4 + Mode 5: Real Intel VT-d (GCMD.TE) + Isolated CPL3 BLKDRV.ELF (CR3 #3 / ASID=3)
+# Cold-Reboot Persistence (Boot #1 -> #2) + Injected #PF Containment & Auto-Restart (Boot #2 -> #3)
+ESP_M4="/tmp/nativeos-esp-ci-m4"
+DISK_M4="/tmp/nativeos-ci-m4-disk.img"
+LOG_M4_1="/tmp/nativeos-ci-m4-boot1.log"
+LOG_M4_2="/tmp/nativeos-ci-m4-boot2.log"
+LOG_M5_3="/tmp/nativeos-ci-m5-boot3.log"
+rm -f "${DISK_M4}" "${LOG_M4_1}" "${LOG_M4_2}" "${LOG_M5_3}"
+truncate -s 16M "${DISK_M4}"
+
+run_blkdrv_boot() {
+    local boot_idx="$1"
+    local log_file="$2"
+    shift 2
+    # Re-stage clean ESP with BLKDRV.ELF per boot (DISK_M4 persists across cold reboots!)
+    stage_esp "${ESP_M4}" "SELFCHECK" "yes"
+    set +e
+    timeout 30 qemu-system-x86_64 \
+        -machine q35 -cpu max -m 256M -vga std -display none \
+        -device intel-iommu,caching-mode=on,intremap=off \
+        -drive if=pflash,format=raw,readonly=on,file="${OVMF_CODE}" \
+        -drive format=raw,file="fat:rw:${ESP_M4}" \
+        -drive if=none,id=d0,format=raw,file="${DISK_M4}" \
+        -device virtio-blk-pci,drive=d0,iommu_platform=on,disable-legacy=on,disable-modern=off \
+        -device isa-debug-exit,iobase=0xf4,iosize=0x04 \
+        -serial file:"${log_file}" \
+        -no-reboot
+    local rc=$?
+    set -e
+    echo "=== MODE 4/5 BOOT #${boot_idx} SERIAL LOG (rc=${rc}) ==="
+    cat "${log_file}"
+    if [[ "${rc}" -ne 33 ]]; then
+        echo "FAIL: Mode 4/5 Boot #${boot_idx} expected exit 33, got ${rc}" >&2
+        exit 1
+    fi
+    for marker in \
+        "OS_BOOT_UEFI_BLKDRV_LOADED" \
+        "OS_KERNEL_ACPI_PCIE_OK" \
+        "OS_KERNEL_VTD_DENY_OK" \
+        "OS_KERNEL_VTD_DMA_ENFORCED_OK" \
+        "OS_KERNEL_BLKDRV_BOUND_OK" \
+        "OS_USER_CONSOLE_SELFCHECK_OK" \
+        "OS_KERNEL_LOOP_OK" \
+        "$@"; do
+        if ! grep -q "${marker}" "${log_file}"; then
+            echo "FAIL: Mode 4/5 Boot #${boot_idx} missing marker ${marker}" >&2
+            exit 1
+        fi
+    done
+}
+
+run_blkdrv_boot 1 "${LOG_M4_1}" "OS_BLK_PERSIST_WRITE_OK"
+run_blkdrv_boot 2 "${LOG_M4_2}" "OS_BLK_PERSIST_RECOVER_OK" "OS_KERNEL_DRIVER_FAULT_CONTAINED" "OS_SYSD_DRIVER_RESTART_OK"
+run_blkdrv_boot 3 "${LOG_M5_3}" "OS_BLK_PERSIST_RECOVER_OK" "OS_SYSD_DRIVER_RESTART_OK"
+echo "[PASS] Mode 4+5 (Intel VT-d + Isolated CPL3 BLKDRV.ELF CR3#3 Persistence + #PF Fault Containment + Auto-Restart Recovery)"
+
+# Mode 6: Real SMP Multi-Core (`-smp 2`, AP bring-up + Vector 0xFE TLB shootdown + Hybrid work-stealing)
+ESP_M6="/tmp/nativeos-esp-ci-m6"
+LOG_M6="/tmp/nativeos-ci-m6.log"
+rm -f "${LOG_M6}"
+stage_esp "${ESP_M6}" "SELFCHECK"
+set +e
+timeout 30 qemu-system-x86_64 \
+    -machine q35 -smp 2 -cpu max -m 256M -vga std -display none \
+    -drive if=pflash,format=raw,readonly=on,file="${OVMF_CODE}" \
+    -drive format=raw,file="fat:rw:${ESP_M6}" \
+    -device isa-debug-exit,iobase=0xf4,iosize=0x04 \
+    -serial file:"${LOG_M6}" \
+    -no-reboot
+rc_m6=$?
+set -e
+echo "=== MODE 6 SMP SERIAL LOG (rc=${rc_m6}) ==="
+cat "${LOG_M6}"
+if [[ "${rc_m6}" -ne 33 ]]; then
+    echo "FAIL: Mode 6 SMP expected exit 33, got ${rc_m6}" >&2
+    exit 1
+fi
+for marker in \
+    "OS_KERNEL_ACPI_PCIE_OK" \
+    "OS_KERNEL_SMP_AP_ONLINE_OK" \
+    "OS_KERNEL_TLB_SHOOTDOWN_OK" \
+    "OS_KERNEL_SMP_STEAL_OK" \
+    "OS_USER_CONSOLE_SELFCHECK_OK" \
+    "OS_KERNEL_LOOP_OK"; do
+    if ! grep -q "${marker}" "${LOG_M6}"; then
+        echo "FAIL: Mode 6 SMP missing marker ${marker}" >&2
+        exit 1
+    fi
+done
+echo "[PASS] Mode 6 (Real SMP -smp 2 AP Bring-Up + Vector 0xFE TLB Shootdown + Hybrid Work-Stealing exit=33)"

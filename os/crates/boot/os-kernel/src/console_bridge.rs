@@ -40,9 +40,9 @@ struct ConsoleBridgeState {
     active_channel_id: u32,
     active_proc_gen: u32,
     decoder: InputDecoderState,
-    channels: PinnedChannelTable<16>,
-    leases: IpcLeaseTable<16>,
-    anchors: TerminalLifecycleAnchorTable<8>,
+    channels: PinnedChannelTable<4>,
+    leases: IpcLeaseTable<4>,
+    anchors: TerminalLifecycleAnchorTable<4>,
 }
 
 static mut BRIDGE_READY: bool = false;
@@ -102,29 +102,24 @@ pub struct BridgeInitFacts {
 // SAFETY: Caller invokes once on BSP prior to CPL3 entry with valid HHDM-mapped `portal_hhdm_va`.
 #[cold]
 #[inline(never)]
-pub unsafe fn init_bridge(mut facts: BridgeInitFacts) -> bool {
-    // SAFETY: `portal_hhdm_va` is HHDM-mapped by `os-boot-uefi` with a sealed `ConsoleShmPortalHeaderV2`.
-    let hdr = unsafe {
-        core::ptr::read_volatile(facts.portal_hhdm_va as *const ConsoleShmPortalHeaderV2)
-    };
+pub unsafe fn init_bridge(facts_in: &BridgeInitFacts) -> bool {
+    // SAFETY: `portal_hhdm_va` is HHDM-mapped WB-RAM by `os-boot-uefi` with a sealed `ConsoleShmPortalHeaderV2`.
+    let hdr =
+        unsafe { core::ptr::read(facts_in.portal_hhdm_va as *const ConsoleShmPortalHeaderV2) };
     if hdr.validate().is_err() {
         return false;
     }
-    facts.policy_epoch = facts.policy_epoch.max(1);
-    let tick_seq = facts.ticks_executed.max(1);
+    let tick_seq = facts_in.ticks_executed.max(1);
     let p = (&raw mut BRIDGE).cast::<ConsoleBridgeState>();
-    // SAFETY: Single-BSP initialization prior to entering CPL3; initializes every field of `BRIDGE`
-    // in-place in `.bss` before publishing `BRIDGE_READY = true`.
+    // SAFETY: Single-BSP initialization prior to entering CPL3; `.bss` is already zeroed by boot loader,
+    // so only non-zero fields and structs need initialization before publishing `BRIDGE_READY = true`.
     unsafe {
-        core::ptr::write(&raw mut (*p).facts, facts);
+        core::ptr::write(&raw mut (*p).facts, *facts_in);
+        (*p).facts.policy_epoch = (*p).facts.policy_epoch.max(1);
         core::ptr::write(&raw mut (*p).portal_hdr, hdr);
         core::ptr::write(&raw mut (*p).tick_seq, tick_seq);
-        core::ptr::write(&raw mut (*p).ipc_switch_count, 0);
-        core::ptr::write(&raw mut (*p).async_completed_count, 0);
         core::ptr::write(&raw mut (*p).upcall_seq, 1);
-        core::ptr::write(&raw mut (*p).snapshot_seq, 0);
         core::ptr::write(&raw mut (*p).focus_generation, 1);
-        core::ptr::write(&raw mut (*p).active_channel_id, 0);
         core::ptr::write(&raw mut (*p).active_proc_gen, 1);
         core::ptr::write(&raw mut (*p).decoder, InputDecoderState::new());
         core::ptr::write(&raw mut (*p).channels, PinnedChannelTable::new());
@@ -232,8 +227,14 @@ pub fn handle_service_bind_channel(
     u64::from(cid)
 }
 
-/// Publish a Ring 2 privilege escalation block into the lock-free SHM `UpcallRing` for Ring 1.
-pub fn record_security_violation(caller_domain_id: u32, caller_pid: u16, op_code: u32) {
+#[cold]
+#[inline(never)]
+fn push_domain_upcall(
+    kind: KernelUpcallKind,
+    source_domain_id: u32,
+    subject_id: u16,
+    detail_code: u32,
+) {
     let Some(st) = bridge_mut() else {
         return;
     };
@@ -243,15 +244,35 @@ pub fn record_security_violation(caller_domain_id: u32, caller_pid: u16, op_code
         st.facts.portal_hhdm_va,
         seq,
         KernelUpcallEventV2 {
-            kind: KernelUpcallKind::SecurityViolation as u16,
+            kind: kind as u16,
             severity: 3,
             target_domain_id: u32::from(DOMAIN_GOV),
-            source_domain_id: caller_domain_id,
-            subject_id: u32::from(caller_pid),
-            detail_code: op_code,
+            source_domain_id,
+            subject_id: u32::from(subject_id),
+            detail_code,
             tick: st.tick_seq,
             ..KernelUpcallEventV2::empty()
         },
+    );
+}
+
+/// Publish an isolated CPL3 driver fault into the lock-free SHM `UpcallRing` for Ring 1.
+pub fn record_driver_fault(driver_domain_id: u32, driver_pid: u16, fault_vector: u32) {
+    push_domain_upcall(
+        KernelUpcallKind::DomainFault,
+        driver_domain_id,
+        driver_pid,
+        fault_vector,
+    );
+}
+
+/// Publish a Ring 2 privilege escalation block into the lock-free SHM `UpcallRing` for Ring 1.
+pub fn record_security_violation(caller_domain_id: u32, caller_pid: u16, op_code: u32) {
+    push_domain_upcall(
+        KernelUpcallKind::SecurityViolation,
+        caller_domain_id,
+        caller_pid,
+        op_code,
     );
 }
 
@@ -346,11 +367,6 @@ pub fn prepare_idl_handoff(
         );
     }
     0
-}
-
-/// Legacy single-console fallback wrapper for `ClosedSyscallOp::IdlChannelCall` (23).
-pub fn handle_idl_query(domain_id: u16, op_id: u32) -> u64 {
-    prepare_idl_handoff(domain_id, op_id, 0, 2, ProcessRealm::UserSession)
 }
 
 /// Pump COM1 + PS/2 Set 1 keys into `InputRing` (does NOT fabricate IPC counters).

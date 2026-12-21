@@ -11,7 +11,7 @@ use os_abi::constants::{
 };
 
 use super::firmware::{FadtInfo, HpetInfo, parse_fadt, parse_hpet};
-use super::tables::{McfgSegment, parse_madt, parse_mcfg};
+use super::tables::{DmarInfo, McfgSegment, parse_dmar, parse_madt, parse_mcfg};
 
 const MAX_ACPI_TABLE_BYTES: usize = 4096;
 const MAX_XSDT_BYTES: usize = 1024;
@@ -78,11 +78,13 @@ pub struct AcpiDiscoveryReport {
     pub tables_verified: u16,
     pub lapic_phys_base: u64,
     pub ioapic_phys_base: Option<u64>,
+    pub lapic_ids: [u32; 8],
     pub lapic_count: u16,
     pub x2apic_present: bool,
     pub mcfg_segments: [McfgSegment; 4],
     pub mcfg_count: usize,
     pub dmar_present: bool,
+    pub dmar_info: Option<DmarInfo>,
     pub srat_present: bool,
     pub fadt: Option<FadtInfo>,
     pub hpet: Option<HpetInfo>,
@@ -97,6 +99,7 @@ impl AcpiDiscoveryReport {
             tables_verified: 0,
             lapic_phys_base: 0,
             ioapic_phys_base: None,
+            lapic_ids: [0; 8],
             lapic_count: 0,
             x2apic_present: false,
             mcfg_segments: [McfgSegment {
@@ -107,6 +110,7 @@ impl AcpiDiscoveryReport {
             }; 4],
             mcfg_count: 0,
             dmar_present: false,
+            dmar_info: None,
             srat_present: false,
             fadt: None,
             hpet: None,
@@ -118,7 +122,7 @@ fn read_validated_sdt<R: PhysMemReader>(
     reader: &R,
     phys: u64,
     buf: &mut [u8; MAX_ACPI_TABLE_BYTES],
-) -> Option<([u8; 4], usize)> {
+) -> Option<(u8, usize)> {
     let mut hdr = [0u8; ACPI_SDT_HEADER_BYTES];
     if !reader.read_bytes(phys, &mut hdr) {
         return None;
@@ -128,25 +132,25 @@ fn read_validated_sdt<R: PhysMemReader>(
         return None;
     }
     let sig = [hdr[0], hdr[1], hdr[2], hdr[3]];
-    let interesting = &sig == ACPI_SIG_MADT
-        || &sig == ACPI_SIG_MCFG
-        || &sig == ACPI_SIG_DMAR
-        || &sig == ACPI_SIG_SRAT
-        || &sig == ACPI_SIG_FADT
-        || &sig == ACPI_SIG_HPET;
-    if !interesting {
-        return None;
-    }
-    if !reader.read_bytes(phys, &mut buf[..len]) {
-        return None;
-    }
-    Some((sig, len))
+    let kind = match &sig {
+        s if s == ACPI_SIG_MADT => 1u8,
+        s if s == ACPI_SIG_MCFG => 2,
+        s if s == ACPI_SIG_DMAR => 3,
+        s if s == ACPI_SIG_SRAT => 4,
+        s if s == ACPI_SIG_FADT => 5,
+        s if s == ACPI_SIG_HPET => 6,
+        _ => return None,
+    };
+    reader
+        .read_bytes(phys, &mut buf[..len])
+        .then_some((kind, len))
 }
 
-/// Walk validated ACPI 2.0 `RSDP -> XSDT` and parse `MADT`, `MCFG`, `DMAR`, `SRAT`, `FADT`, `HPET`.
 #[cold]
-#[inline(never)]
-pub fn discover_acpi_tables<R: PhysMemReader>(reader: &R, rsdp_phys: u64) -> AcpiDiscoveryReport {
+fn discover_acpi_tables_mode<R: PhysMemReader, const PARSE_FW: bool>(
+    reader: &R,
+    rsdp_phys: u64,
+) -> AcpiDiscoveryReport {
     let mut report = AcpiDiscoveryReport::empty();
     let mut rsdp_buf = [0u8; 36];
     if !reader.read_bytes(rsdp_phys, &mut rsdp_buf) {
@@ -180,49 +184,52 @@ pub fn discover_acpi_tables<R: PhysMemReader>(reader: &R, rsdp_phys: u64) -> Acp
     while off + 8 <= xsdt_len {
         let entry_phys = read_u64_le(&xsdt_buf, off);
         off += 8;
-        let Some((sig, len)) = read_validated_sdt(reader, entry_phys, &mut sdt_buf) else {
+        let Some((kind, len)) = read_validated_sdt(reader, entry_phys, &mut sdt_buf) else {
             continue;
         };
         let raw = &sdt_buf[..len];
-        if &sig == ACPI_SIG_MADT {
-            if let Ok(madt) = parse_madt(raw) {
-                report.lapic_phys_base = madt.lapic_phys_base;
-                report.ioapic_phys_base = madt.ioapic_phys_base;
-                report.lapic_count = madt.lapic_count as u16;
-                report.x2apic_present = madt.x2apic_present;
-                report.tables_verified = report.tables_verified.saturating_add(1);
+        let verified = match kind {
+            1 => parse_madt(raw)
+                .map(|madt| {
+                    report.lapic_phys_base = madt.lapic_phys_base;
+                    report.ioapic_phys_base = madt.ioapic_phys_base;
+                    let n = madt.lapic_count.min(report.lapic_ids.len());
+                    report.lapic_ids[..n].copy_from_slice(&madt.lapic_ids[..n]);
+                    report.lapic_count = madt.lapic_count as u16;
+                    report.x2apic_present = madt.x2apic_present;
+                })
+                .is_ok(),
+            2 => {
+                let rem = report.mcfg_segments.len().saturating_sub(report.mcfg_count);
+                rem > 0
+                    && parse_mcfg(raw, &mut report.mcfg_segments[report.mcfg_count..])
+                        .map(|n| report.mcfg_count = report.mcfg_count.saturating_add(n))
+                        .is_ok()
             }
-        } else if &sig == ACPI_SIG_MCFG {
-            let rem = report.mcfg_segments.len().saturating_sub(report.mcfg_count);
-            if rem > 0
-                && let Ok(n) = parse_mcfg(raw, &mut report.mcfg_segments[report.mcfg_count..])
-            {
-                report.mcfg_count = report.mcfg_count.saturating_add(n);
-                report.tables_verified = report.tables_verified.saturating_add(1);
-            }
-        } else if &sig == ACPI_SIG_DMAR {
-            if validate_acpi_sdt_table(raw, ACPI_SIG_DMAR).is_ok() {
-                report.dmar_present = true;
-                report.tables_verified = report.tables_verified.saturating_add(1);
-            }
-        } else if &sig == ACPI_SIG_SRAT {
-            if validate_acpi_sdt_table(raw, ACPI_SIG_SRAT).is_ok() {
-                report.srat_present = true;
-                report.tables_verified = report.tables_verified.saturating_add(1);
-            }
-        } else if &sig == ACPI_SIG_FADT {
-            if let Ok(fadt) = parse_fadt(raw) {
-                report.fadt = Some(fadt);
-                report.tables_verified = report.tables_verified.saturating_add(1);
-            }
-        } else if &sig == ACPI_SIG_HPET
-            && let Ok(hpet) = parse_hpet(raw)
-        {
-            report.hpet = Some(hpet);
+            3 => parse_dmar(raw)
+                .map(|dmar| {
+                    report.dmar_present = true;
+                    report.dmar_info = Some(dmar);
+                })
+                .is_ok(),
+            4 => validate_acpi_sdt_table(raw, ACPI_SIG_SRAT)
+                .map(|_| report.srat_present = true)
+                .is_ok(),
+            5 if PARSE_FW => parse_fadt(raw).map(|f| report.fadt = Some(f)).is_ok(),
+            6 if PARSE_FW => parse_hpet(raw).map(|h| report.hpet = Some(h)).is_ok(),
+            _ => false,
+        };
+        if verified {
             report.tables_verified = report.tables_verified.saturating_add(1);
         }
     }
     report
+}
+
+/// Walk validated ACPI 2.0 `RSDP -> XSDT` and parse `MADT`, `MCFG`, `DMAR`, `SRAT`, `FADT`, `HPET`.
+#[cold]
+pub fn discover_acpi_tables<R: PhysMemReader>(reader: &R, rsdp_phys: u64) -> AcpiDiscoveryReport {
+    discover_acpi_tables_mode::<R, true>(reader, rsdp_phys)
 }
 
 /// Convenience HHDM entrypoint for bare-metal Ring 0 bring-up.
@@ -240,4 +247,22 @@ pub unsafe fn discover_acpi_tables_hhdm(
     // SAFETY: Caller guarantees HHDM mapping over `[4096, max_phys_excl)`.
     let reader = unsafe { HhdmPhysReader::new(hhdm_offset, max_phys_excl) };
     discover_acpi_tables(&reader, rsdp_phys)
+}
+
+/// Compact Ring 0 boot HHDM walker parsing `MADT`, `MCFG`, `DMAR`, and `SRAT` (skips FADT/HPET).
+///
+/// # Safety
+/// Caller guarantees `[hhdm_offset + 4096, hhdm_offset + max_phys_excl)` is HHDM-mapped readable.
+// ALLOW_REASON: Satisfy both Clippy `# Safety` doc lint and `REV001_UNSAFE_SAFETY` adjacent `SAFETY:` check on added `unsafe fn`.
+#[allow(clippy::unnecessary_safety_comment)]
+#[cold]
+// SAFETY: Caller guarantees `[hhdm_offset + 4096, hhdm_offset + max_phys_excl)` is readable HHDM.
+pub unsafe fn discover_acpi_boot_tables_hhdm(
+    rsdp_phys: u64,
+    hhdm_offset: u64,
+    max_phys_excl: u64,
+) -> AcpiDiscoveryReport {
+    // SAFETY: Caller guarantees HHDM mapping over `[4096, max_phys_excl)`.
+    let reader = unsafe { HhdmPhysReader::new(hhdm_offset, max_phys_excl) };
+    discover_acpi_tables_mode::<HhdmPhysReader, false>(&reader, rsdp_phys)
 }
