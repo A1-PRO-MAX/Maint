@@ -29,7 +29,7 @@ const CONNECT_RETRY_DELAYS: [Duration; 2] =
     [Duration::from_millis(500), Duration::from_millis(1000)];
 
 /// Events emitted by the engine actor to the UI.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum EngineEvent {
     Reloading,
     Snapshot(Box<EngineSnapshot>),

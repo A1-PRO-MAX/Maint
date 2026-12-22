@@ -16,6 +16,9 @@ Maint Desk 的最小 M0 骨架：Iced 空壳窗口 + 常驻 stdio MCP worker + `
   `stateless = true` 与 v5 discovery 形状。窗口显示 Maint 名称、版本、兼容性状态和工具列表。
 - 不调用任何 `tools/call`，不自动填写 `approve`；本轮不包含托盘、主题切换界面、多语言界面与
   M1 及之后的页面。
+- UI 按页面拆分为 `pages/m0/state.rs` 与 `pages/m0/view.rs`：M0 页面状态、契约变化摘要和
+  可复用的 `PageCursor` 在 state 模块；工具列表每页显示 4 项并提供 Previous/Next 分页，
+  为后续报告列表和更多页面提供有界渲染模式。
 
 ## 上次操作缓存
 
