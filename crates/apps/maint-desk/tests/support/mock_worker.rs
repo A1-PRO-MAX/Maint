@@ -139,6 +139,16 @@ fn main() {
                 let is_first = first_discover;
                 first_discover = false;
                 discover_calls += 1;
+                if mode == "version_negotiation"
+                    && line.contains("\"protocolVersion\":\"2027-01-01\"")
+                {
+                    let _ = writeln!(
+                        out,
+                        "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"error\":{{\"code\":-32022,\"message\":\"unsupported MCP protocol version\",\"data\":{{\"errorCode\":\"E_MCP_UNSUPPORTED_VERSION\",\"supportedVersions\":[\"2026-07-28\"]}}}}}}"
+                    );
+                    let _ = out.flush();
+                    continue;
+                }
                 if mode == "timeout_first" && launch == 1 && is_first {
                     thread::sleep(Duration::from_secs(60));
                     continue;

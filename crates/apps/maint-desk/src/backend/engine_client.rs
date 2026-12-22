@@ -1,7 +1,8 @@
 //! Synchronous JSON-RPC 2.0 client for the resident stdio MCP worker.
 
 use super::compatibility::{
-    CompatibilityIssue, CompatibilityReport, report_for_discovery_rpc_error,
+    CompatibilityIssue, CompatibilityReport, client_protocol_versions,
+    report_for_discovery_rpc_error_with_versions,
 };
 use super::logging::DeskLogger;
 use super::mcp_worker::{McpWorker, WorkerConfig, WorkerError};
@@ -157,6 +158,7 @@ pub struct EngineClient {
     ready: BTreeMap<u64, RequestCompletion>,
     timeout: Duration,
     protocol_version: String,
+    supported_protocol_versions: Vec<String>,
     logger: Option<DeskLogger>,
 }
 
@@ -279,12 +281,41 @@ impl EngineClient {
             ready: BTreeMap::new(),
             timeout: READ_TIMEOUT,
             protocol_version: MCP_PROTOCOL_VERSION.to_owned(),
+            supported_protocol_versions: client_protocol_versions(),
             logger,
         };
         if let Some(logger) = &client.logger {
             logger.info("worker", "spawned");
         }
         Ok(client)
+    }
+
+    /// Replace the client-supported MCP protocol version list for this connection.
+    ///
+    /// Used by compatibility tests and future negotiated-allowlist configuration. The first
+    /// version is used for the next discovery attempt; higher-priority versions should come first.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EngineError::Protocol`] for an empty/invalid version list or while requests are
+    /// still pending.
+    pub fn set_supported_protocol_versions(
+        &mut self,
+        versions: Vec<String>,
+    ) -> Result<(), EngineError> {
+        if versions.is_empty() || versions.iter().any(|version| version.trim().is_empty()) {
+            return Err(EngineError::Protocol(
+                "supported protocol version list must not be empty".to_owned(),
+            ));
+        }
+        if !self.pending.is_empty() {
+            return Err(EngineError::Protocol(
+                "cannot change supported protocol versions while requests are pending".to_owned(),
+            ));
+        }
+        self.protocol_version = versions[0].clone();
+        self.supported_protocol_versions = versions;
+        Ok(())
     }
 
     /// Send one JSON-RPC request (stateless `params._meta` is added automatically) and wait for
@@ -585,12 +616,13 @@ impl EngineClient {
         let result = match result {
             Ok(result) => result,
             Err(EngineError::Rpc(error)) => {
-                let report = report_for_discovery_rpc_error(
+                let report = report_for_discovery_rpc_error_with_versions(
                     attempted,
                     error.code,
                     error.error_code.as_deref(),
                     &error.message,
                     &error.supported_versions,
+                    &self.supported_protocol_versions,
                 );
                 return Ok(DiscoveryAssessment {
                     discovery: None,
@@ -612,7 +644,10 @@ impl EngineClient {
                 });
             }
         };
-        let report = CompatibilityReport::assess(&discovery);
+        let report = CompatibilityReport::assess_with_versions(
+            &discovery,
+            &self.supported_protocol_versions,
+        );
         if let Some(selected) = &report.selected_protocol_version {
             self.protocol_version = selected.clone();
         }

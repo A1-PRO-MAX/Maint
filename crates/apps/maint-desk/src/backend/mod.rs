@@ -14,7 +14,8 @@ pub mod types;
 
 pub use compatibility::{
     CompatibilityIssue, CompatibilityReport, client_protocol_versions,
-    report_for_discovery_rpc_error, select_protocol_version,
+    report_for_discovery_rpc_error, report_for_discovery_rpc_error_with_versions,
+    select_protocol_version, select_protocol_version_from,
 };
 pub use contract_diff::{
     CatalogDiff, DiscoveryDiff, ToolChange, VersionChange, contract_fingerprint,

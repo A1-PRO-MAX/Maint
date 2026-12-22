@@ -634,3 +634,42 @@ fn reload_command_is_serviced_while_discover_is_pending() {
     assert_eq!(snapshot_tools(&recovered), vec![1], "events: {recovered:?}");
     drop(handle);
 }
+
+#[test]
+fn injected_protocol_versions_retry_intersection_and_succeed() {
+    let Some(mock) = MockWorker::new("version_negotiation") else {
+        return;
+    };
+    let client = EngineClient::connect_with_observers(&mock.config(), None, None, None, None);
+    assert!(client.is_ok(), "connect mock client failed");
+    let Ok(mut client) = client else {
+        return;
+    };
+    let configured = client
+        .set_supported_protocol_versions(vec!["2027-01-01".to_owned(), "2026-07-28".to_owned()]);
+    assert!(
+        configured.is_ok(),
+        "set supported protocol versions failed: {configured:?}"
+    );
+
+    let assessment = client.discover_assessment();
+    assert!(
+        assessment.is_ok(),
+        "injected-version discovery failed: {assessment:?}"
+    );
+    let Ok(assessment) = assessment else {
+        return;
+    };
+    assert!(assessment.report.is_compatible(), "{assessment:?}");
+    assert_eq!(
+        assessment.report.selected_protocol_version.as_deref(),
+        Some("2026-07-28")
+    );
+    assert_eq!(assessment.attempted_protocol, "2026-07-28");
+    assert_eq!(mock.launch_count(), 1);
+    assert_eq!(client.pending_request_count(), 0);
+
+    let empty = client.set_supported_protocol_versions(Vec::new());
+    assert!(empty.is_err(), "empty supported-version list was accepted");
+    drop(client);
+}

@@ -14,6 +14,9 @@ Maint Desk 的最小 M0 骨架：Iced 空壳窗口 + 常驻 stdio MCP worker + `
 - `server/discover` 通过客户端协议集合（取自 `maint-protocol` 的 `SUPPORTED_MCP_VERSIONS`）与
   服务端 `protocolVersions` 的交集选择协议版本；同时检查 `serverInfo.version` 属于 `5.x`、
   `stateless = true` 与 v5 discovery 形状。窗口显示 Maint 名称、版本、兼容性状态和工具列表。
+- 默认客户端版本来自 `maint-protocol`；测试和未来协议配置可通过
+  `EngineClient::set_supported_protocol_versions` 注入版本列表，`-32022` 交集切换已有
+  多版本 mock 往返回归测试。
 - 不调用任何 `tools/call`，不自动填写 `approve`；本轮不包含托盘、主题切换界面、多语言界面与
   M1 及之后的页面。
 - UI 按页面拆分为 `pages/m0/state.rs` 与 `pages/m0/view.rs`：M0 页面状态、契约变化摘要和

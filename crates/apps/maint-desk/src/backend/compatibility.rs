@@ -100,12 +100,22 @@ impl CompatibilityReport {
     /// v5 discovery-shape checks.
     #[must_use]
     pub fn assess(discovery: &Discovery) -> Self {
-        let selected_protocol_version = select_protocol_version(&discovery.protocol_versions);
+        Self::assess_with_versions(discovery, &client_protocol_versions())
+    }
+
+    /// Classify discovery using an explicit client-supported protocol list.
+    ///
+    /// This is the injectable variant used by compatibility tests and future protocol
+    /// allowlist configuration; [`Self::assess`] uses the compiled default.
+    #[must_use]
+    pub fn assess_with_versions(discovery: &Discovery, client_versions: &[String]) -> Self {
+        let selected_protocol_version =
+            select_protocol_version_from(client_versions, &discovery.protocol_versions);
         let mut issues = Vec::new();
 
         if selected_protocol_version.is_none() {
             issues.push(CompatibilityIssue::ProtocolUnsupported {
-                client_versions: client_protocol_versions(),
+                client_versions: client_versions.to_vec(),
                 server_versions: discovery.protocol_versions.clone(),
                 attempted_version: None,
                 detail: None,
@@ -184,11 +194,34 @@ pub fn report_for_discovery_rpc_error(
     message: &str,
     supported_versions: &[String],
 ) -> CompatibilityReport {
+    report_for_discovery_rpc_error_with_versions(
+        attempted_version,
+        code,
+        error_code,
+        message,
+        supported_versions,
+        &client_protocol_versions(),
+    )
+}
+
+/// Injectable-version variant of [`report_for_discovery_rpc_error`].
+#[must_use]
+pub fn report_for_discovery_rpc_error_with_versions(
+    attempted_version: &str,
+    code: i64,
+    error_code: Option<&str>,
+    message: &str,
+    supported_versions: &[String],
+    client_versions: &[String],
+) -> CompatibilityReport {
     if code == -32022 {
         return CompatibilityReport {
-            selected_protocol_version: select_protocol_version(supported_versions),
+            selected_protocol_version: select_protocol_version_from(
+                client_versions,
+                supported_versions,
+            ),
             issues: vec![CompatibilityIssue::ProtocolUnsupported {
-                client_versions: client_protocol_versions(),
+                client_versions: client_versions.to_vec(),
                 server_versions: supported_versions.to_vec(),
                 attempted_version: Some(attempted_version.to_owned()),
                 detail: Some(message.to_owned()),
@@ -239,10 +272,19 @@ impl fmt::Display for CompatibilityReport {
 /// Pick the highest compiled client-supported protocol version that the server also offers.
 #[must_use]
 pub fn select_protocol_version(server_versions: &[String]) -> Option<String> {
-    maint_protocol::SUPPORTED_MCP_VERSIONS
+    select_protocol_version_from(&client_protocol_versions(), server_versions)
+}
+
+/// Pick the first client-supported protocol version present on the server.
+#[must_use]
+pub fn select_protocol_version_from(
+    client_versions: &[String],
+    server_versions: &[String],
+) -> Option<String> {
+    client_versions
         .iter()
         .find(|candidate| server_versions.iter().any(|server| server == *candidate))
-        .map(|candidate| (*candidate).to_owned())
+        .cloned()
 }
 
 /// Protocol versions compiled into this client through the `maint-protocol` dependency.
