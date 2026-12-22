@@ -43,6 +43,7 @@ impl ParsedIdlInvocation {
 /// Full dynamic IDL command parser driven strictly by read-only [`CatalogProjectionView`]:
 /// validates verb, named `--param` flags, primitive types, numeric bounds, required params,
 /// and encodes directly into an 8-byte aligned [`IdlMessageHeaderV2`] binary frame.
+#[inline(never)]
 pub fn parse_idl_command<const CAP: usize>(
     input: &str,
     catalog: &CatalogProjectionView<CAP>,

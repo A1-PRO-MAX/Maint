@@ -15,7 +15,8 @@ use os_abi::fast_status::KernelFastStatusSnapshot;
 use os_abi::idl::{IdlFieldValue, IdlWireReader};
 use os_abi::input_abi::serial_byte_to_key_event;
 use os_abi::locale_abi::{
-    EnglishDefaultLocale, LocaleCatalogPort, MSG_STATUS_HINTS, english_default_message,
+    EnglishDefaultLocale, LocaleCatalogPort, MSG_STATUS_HINTS, MSG_WATCHDOG_RERENDER,
+    english_default_message,
 };
 use os_abi::stream_abi::{StreamChunkHeaderV2, StreamRenderHeartbeatV2};
 use os_abi::utf8::{copy_bytes_at, str_from_fixed};
@@ -176,7 +177,10 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
         match outcome {
             StreamConsumeOutcome::WatchdogRerenderRequested(_) => {
                 self.grid.mark_all_dirty();
-                self.push_status_line("[WATCHDOG] FORCED FULL VIEWPORT RERENDER", PAL_TOK_PARAM);
+                self.push_status_line(
+                    english_default_message(MSG_WATCHDOG_RERENDER),
+                    PAL_TOK_PARAM,
+                );
             }
             StreamConsumeOutcome::Accepted {
                 dropped_gap,

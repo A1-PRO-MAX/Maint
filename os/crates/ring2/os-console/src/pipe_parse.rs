@@ -23,6 +23,7 @@ pub struct ParsedPlan9Line {
 }
 
 /// Locate and parse optional Plan 9 `|>` typed pipeline stages from `line`.
+#[inline(never)]
 pub fn parse_plan9_pipeline(line: &str) -> Result<ParsedPlan9Line, ConsoleParseError> {
     let bytes = line.as_bytes();
     let Some(first_pipe) = find_pipe_op(bytes, 0) else {

@@ -5,6 +5,7 @@ use os_abi::ascii_fmt::{copy_ascii_at, write_u64_dec};
 use os_abi::color_abi::{
     PAL_BG, PAL_FG, PAL_TOK_COMMAND, PAL_TOK_MUTED, PAL_TOK_NUMBER, PAL_TOK_PARAM, PAL_TOK_TYPE,
 };
+use os_abi::locale_abi::{MSG_HELP_TITLE, english_default_message};
 use os_abi::pipe_stage_abi::{PipeStageList, PipeStageSpec};
 use os_abi::pipeline_abi::PipeCmpOp;
 use os_abi::utf8::{contains_ascii_ci, str_from_fixed};
@@ -130,7 +131,7 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
             &nat,
             0b1000,
         );
-        self.push_status_line("CAPABILITY-SCOPED NATIVE IDL COMMANDS", PAL_TOK_COMMAND);
+        self.push_status_line(english_default_message(MSG_HELP_TITLE), PAL_TOK_COMMAND);
         let hdr_row = self.newline_scrolled();
         for (i, label) in ["VERB", "ACCESS", "PARAMS", "SUMMARY"].iter().enumerate() {
             write_fitted(

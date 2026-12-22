@@ -316,6 +316,7 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
         self.advance_to_new_prompt();
     }
 
+    #[inline(never)]
     fn render_table_inner(
         &mut self,
         table: &IdlResultTableV2,

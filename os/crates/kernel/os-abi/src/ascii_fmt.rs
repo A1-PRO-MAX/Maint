@@ -37,6 +37,18 @@ pub const fn copy_ascii_at(dst: &mut [u8], pos: usize, s: &str) -> usize {
     pos + n
 }
 
+/// Exact unsigned base-10 ASCII digit count for `v` (`1..=20`, zero heap).
+#[inline]
+#[must_use]
+pub const fn u64_dec_digits(mut v: u64) -> usize {
+    let mut n = 1usize;
+    while v >= 10 {
+        v /= 10;
+        n += 1;
+    }
+    n
+}
+
 /// Format `v` as unsigned base-10 ASCII at the start of `dst`, returning the number of bytes written.
 #[must_use]
 pub const fn write_u64_dec_slice(mut v: u64, dst: &mut [u8]) -> usize {
@@ -65,32 +77,13 @@ pub const fn write_u64_dec_slice(mut v: u64, dst: &mut [u8]) -> usize {
 }
 
 /// Format `v` as unsigned base-10 ASCII into `dst[pos..]`, returning the new cursor position.
-#[inline]
 #[must_use]
-pub const fn write_u64_dec(dst: &mut [u8], pos: usize, mut v: u64) -> usize {
+pub const fn write_u64_dec(dst: &mut [u8], pos: usize, v: u64) -> usize {
     if pos >= dst.len() {
         return pos;
     }
-    if v == 0 {
-        dst[pos] = b'0';
-        return pos + 1;
-    }
-    let mut tmp = [0u8; 20];
-    let mut i = 20usize;
-    while v > 0 && i > 0 {
-        i -= 1;
-        tmp[i] = b'0' + (v % 10) as u8;
-        v /= 10;
-    }
-    let len = 20 - i;
-    let avail = dst.len() - pos;
-    let n = if len < avail { len } else { avail };
-    let mut k = 0usize;
-    while k < n {
-        dst[pos + k] = tmp[i + k];
-        k += 1;
-    }
-    pos + n
+    let (_, tail) = dst.split_at_mut(pos);
+    pos + write_u64_dec_slice(v, tail)
 }
 
 /// Write `b` as 2 uppercase ASCII hex digits into `dst[pos..]`, returning the new cursor position.

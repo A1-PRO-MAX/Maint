@@ -6,10 +6,9 @@
 //! - Underlying `IdlCellV2::Bytes(u64)` stays 100% exact raw bytes; Ring 2 presentation selects
 //!   `ByteFormatStyle` (`DualIec` default, or `|> raw` / `|> human [--si|--dual]`).
 
-use crate::ascii_fmt::{copy_ascii_at, write_u64_dec};
+use crate::ascii_fmt::{copy_ascii_at, u64_dec_digits as dec_digits, write_u64_dec};
 
-const IEC_UNITS: [&str; 7] = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
-const SI_UNITS: [&str; 7] = ["B", "KB", "MB", "GB", "TB", "PB", "EB"];
+const UNIT_PREFIXES: [u8; 7] = *b"BKMGTPE";
 const SI_POWERS: [u64; 7] = [
     1,
     1_000,
@@ -66,16 +65,6 @@ impl ByteFormatStyle {
 }
 
 #[inline(always)]
-const fn dec_digits(mut v: u64) -> usize {
-    let mut n = 1usize;
-    while v >= 10 {
-        v /= 10;
-        n += 1;
-    }
-    n
-}
-
-#[inline(always)]
 const fn iec_components(bytes: u64) -> (u64, u64, usize) {
     if bytes < 1024 {
         return (bytes, 0, 0);
@@ -126,25 +115,40 @@ const fn si_components(bytes: u64) -> (u64, u64, usize) {
     (whole, tenth, tier)
 }
 
-#[inline(always)]
+const fn push_byte(dst: &mut [u8], pos: usize, b: u8) -> usize {
+    if pos < dst.len() {
+        dst[pos] = b;
+        pos + 1
+    } else {
+        pos
+    }
+}
+
 const fn write_scaled(
     whole: u64,
     tenth: u64,
     tier: usize,
-    units: &[&str; 7],
+    is_iec: bool,
     compact: bool,
     dst: &mut [u8],
     pos: usize,
 ) -> usize {
     let mut p = write_u64_dec(dst, pos, whole);
     if tier > 0 && (!compact || tenth > 0) {
-        p = copy_ascii_at(dst, p, ".");
-        p = write_u64_dec(dst, p, tenth);
+        p = push_byte(dst, p, b'.');
+        p = push_byte(dst, p, b'0' + (tenth as u8));
     }
     if !compact {
-        p = copy_ascii_at(dst, p, " ");
+        p = push_byte(dst, p, b' ');
     }
-    copy_ascii_at(dst, p, units[tier])
+    if tier == 0 {
+        return push_byte(dst, p, b'B');
+    }
+    p = push_byte(dst, p, UNIT_PREFIXES[tier]);
+    if is_iec {
+        p = push_byte(dst, p, b'i');
+    }
+    push_byte(dst, p, b'B')
 }
 
 /// Format exact raw bytes (`"217186304B"`).
@@ -157,21 +161,21 @@ pub const fn format_bytes_raw(bytes: u64, dst: &mut [u8], pos: usize) -> usize {
 #[must_use]
 pub const fn format_bytes_iec(bytes: u64, dst: &mut [u8], pos: usize) -> usize {
     let (w, t, tier) = iec_components(bytes);
-    write_scaled(w, t, tier, &IEC_UNITS, false, dst, pos)
+    write_scaled(w, t, tier, true, false, dst, pos)
 }
 
 /// Compact zero-division IEC formatter for tight HUD/status bars (`"552KiB"`, `"3.5MiB"`, `"256MiB"`).
 #[must_use]
 pub const fn format_bytes_iec_compact(bytes: u64, dst: &mut [u8], pos: usize) -> usize {
     let (w, t, tier) = iec_components(bytes);
-    write_scaled(w, t, tier, &IEC_UNITS, true, dst, pos)
+    write_scaled(w, t, tier, true, true, dst, pos)
 }
 
 /// SI 1000-based byte formatter (`"217.2 MB"`, `"512 B"`).
 #[must_use]
 pub const fn format_bytes_si(bytes: u64, dst: &mut [u8], pos: usize) -> usize {
     let (w, t, tier) = si_components(bytes);
-    write_scaled(w, t, tier, &SI_UNITS, false, dst, pos)
+    write_scaled(w, t, tier, false, false, dst, pos)
 }
 
 /// Format bytes according to `style`, returning `(primary_end, total_end)` so UI renderers can
@@ -251,21 +255,16 @@ pub const fn bytes_styled_width(bytes: u64, style: ByteFormatStyle) -> usize {
     }
 }
 
-#[inline(always)]
 const fn write_u64_unit(dst: &mut [u8], pos: usize, v: u64, unit: &str) -> usize {
     let p = write_u64_dec(dst, pos, v);
     copy_ascii_at(dst, p, unit)
 }
 
-#[inline(always)]
-const fn write_2d_unit(dst: &mut [u8], pos: usize, v: u64, unit: &str) -> usize {
-    let p = copy_ascii_at(dst, pos, " ");
-    let p = if v < 10 {
-        copy_ascii_at(dst, p, "0")
-    } else {
-        p
-    };
-    write_u64_unit(dst, p, v, unit)
+const fn write_2d_unit(dst: &mut [u8], pos: usize, v: u64, unit: u8) -> usize {
+    let p = push_byte(dst, pos, b' ');
+    let p = push_byte(dst, p, b'0' + (v / 10) as u8);
+    let p = push_byte(dst, p, b'0' + (v % 10) as u8);
+    push_byte(dst, p, unit)
 }
 
 /// Compact human-readable duration formatter (`"45s"`, `"12m 05s"`, `"1h 02m 05s"`, `"7d"`).
@@ -274,32 +273,33 @@ pub const fn format_duration_human(secs: u64, dst: &mut [u8], pos: usize) -> usi
     if secs < 60 {
         return write_u64_unit(dst, pos, secs, "s");
     }
-    if secs < 3_600 {
-        let mut p = write_u64_unit(dst, pos, secs / 60, "m");
-        let rem = secs % 60;
-        if rem > 0 {
-            p = write_2d_unit(dst, p, rem, "s");
-        }
-        return p;
+    let (lead, lead_u, mid, mid_u, tail, tail_u) = if secs < 3_600 {
+        (secs / 60, "m", secs % 60, b's', 0, 0)
+    } else if secs < 86_400 {
+        (
+            secs / 3_600,
+            "h",
+            (secs % 3_600) / 60,
+            b'm',
+            secs % 60,
+            b's',
+        )
+    } else {
+        (
+            secs / 86_400,
+            "d",
+            (secs % 86_400) / 3_600,
+            b'h',
+            (secs % 3_600) / 60,
+            b'm',
+        )
+    };
+    let mut p = write_u64_unit(dst, pos, lead, lead_u);
+    if mid > 0 || tail > 0 {
+        p = write_2d_unit(dst, p, mid, mid_u);
     }
-    if secs < 86_400 {
-        let (m, s) = ((secs % 3_600) / 60, secs % 60);
-        let mut p = write_u64_unit(dst, pos, secs / 3_600, "h");
-        if m > 0 || s > 0 {
-            p = write_2d_unit(dst, p, m, "m");
-        }
-        if s > 0 {
-            p = write_2d_unit(dst, p, s, "s");
-        }
-        return p;
-    }
-    let (h, m) = ((secs % 86_400) / 3_600, (secs % 3_600) / 60);
-    let mut p = write_u64_unit(dst, pos, secs / 86_400, "d");
-    if h > 0 || m > 0 {
-        p = write_2d_unit(dst, p, h, "h");
-    }
-    if m > 0 {
-        p = write_2d_unit(dst, p, m, "m");
+    if tail > 0 && tail_u != 0 {
+        p = write_2d_unit(dst, p, tail, tail_u);
     }
     p
 }
@@ -311,7 +311,6 @@ pub const fn duration_human_width(secs: u64) -> usize {
     format_duration_human(secs, &mut tmp, 0)
 }
 
-#[inline(always)]
 const fn parse_u64_slice(bytes: &[u8], start: usize, end: usize) -> Option<u64> {
     if start >= end || end - start > 20 {
         return None;
