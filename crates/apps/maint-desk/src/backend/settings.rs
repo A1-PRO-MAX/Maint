@@ -32,13 +32,13 @@ pub struct DeskSettings {
     /// Optional Maint output directory passed as `--out-dir`.
     #[serde(default)]
     pub out_dir: Option<PathBuf>,
-    /// UI theme preference, reserved for the theme milestone.
+    /// UI theme preference (`light`/`dark`; unknown values fall back to light).
     #[serde(default)]
     pub theme: Option<String>,
-    /// UI language preference, reserved for the i18n milestone.
+    /// UI language preference (`en`/`zh-CN`; unknown values fall back to English).
     #[serde(default)]
     pub language: Option<String>,
-    /// Last selected page, reserved for the page-routing milestone.
+    /// Last selected page (`m0`; unknown pages fall back to the only M0 page).
     #[serde(default)]
     pub last_page: Option<String>,
 }

@@ -1,6 +1,9 @@
 //! Page-state tests for bounded tool/report list pagination.
 
-use maint_desk::pages::m0::state::{DEFAULT_TOOL_PAGE_SIZE, M0PageState, PageCursor};
+use maint_desk::backend::DeskSettings;
+use maint_desk::pages::m0::state::{
+    DEFAULT_TOOL_PAGE_SIZE, M0PageState, PageCursor, PageId, UiLanguage, UiPreferences, UiTheme,
+};
 
 #[test]
 fn default_tool_window_is_bounded_and_navigates_pages() {
@@ -42,4 +45,63 @@ fn page_size_is_at_least_one_and_custom_size_works() {
     let custom = PageCursor::new(2);
     assert_eq!(custom.bounds(5), 0..2);
     assert_eq!(custom.page_count(5), 3);
+}
+
+#[test]
+fn theme_language_and_last_page_are_read_from_settings_with_fallbacks() {
+    let defaults = UiPreferences::from_settings(&DeskSettings::default());
+    assert_eq!(defaults.theme, UiTheme::Light);
+    assert_eq!(defaults.language, UiLanguage::English);
+    assert_eq!(defaults.last_page, PageId::M0);
+
+    let settings = DeskSettings {
+        theme: Some("dark".to_owned()),
+        language: Some("zh-CN".to_owned()),
+        last_page: Some("m0".to_owned()),
+        ..DeskSettings::default()
+    };
+    let configured = UiPreferences::from_settings(&settings);
+    assert_eq!(configured.theme, UiTheme::Dark);
+    assert_eq!(configured.theme.iced(), iced::Theme::Dark);
+    assert_eq!(configured.language, UiLanguage::Chinese);
+    assert_eq!(configured.last_page, PageId::M0);
+
+    let fallback_settings = DeskSettings {
+        theme: Some("unknown-theme".to_owned()),
+        language: Some("xx".to_owned()),
+        last_page: Some("missing-page".to_owned()),
+        ..DeskSettings::default()
+    };
+    let fallback = UiPreferences::from_settings(&fallback_settings);
+    assert_eq!(fallback.theme, UiTheme::Light);
+    assert_eq!(fallback.language, UiLanguage::English);
+    assert_eq!(fallback.last_page, PageId::M0);
+    assert_eq!(fallback.last_page.as_str(), "m0");
+}
+
+#[test]
+fn persisted_ui_preferences_round_trip_through_settings_file() {
+    let dir = tempfile::tempdir();
+    assert!(dir.is_ok(), "tempdir failed: {dir:?}");
+    let Ok(dir) = dir else {
+        return;
+    };
+    let path = dir.path().join("settings.json");
+    let settings = DeskSettings {
+        theme: Some("dark".to_owned()),
+        language: Some("zh-CN".to_owned()),
+        last_page: Some("m0".to_owned()),
+        ..DeskSettings::default()
+    };
+    let saved = settings.save(&path);
+    assert!(saved.is_ok(), "settings save failed: {saved:?}");
+    let loaded = DeskSettings::load(&path);
+    assert!(loaded.is_some(), "settings did not reload");
+    let Some(loaded) = loaded else {
+        return;
+    };
+    let preferences = UiPreferences::from_settings(&loaded);
+    assert_eq!(preferences.theme, UiTheme::Dark);
+    assert_eq!(preferences.language, UiLanguage::Chinese);
+    assert_eq!(preferences.last_page, PageId::M0);
 }

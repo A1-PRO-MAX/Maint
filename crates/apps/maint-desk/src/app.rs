@@ -1,12 +1,12 @@
 //! Iced shell that presents the Maint engine version, compatibility status, and tool contracts.
 
 use crate::backend::{
-    CompatibilityReport, DeskLogger, Discovery, EngineEvent, EngineHandle, EngineSnapshot,
-    LastOperationCache, SingleInstanceError, SingleInstanceGuard, check_interval_from_env,
-    default_last_operation_path, default_settings_path, ensure_default_settings_file,
-    load_last_operation,
+    CompatibilityReport, DeskLogger, DeskSettings, Discovery, EngineEvent, EngineHandle,
+    EngineSnapshot, LastOperationCache, SingleInstanceError, SingleInstanceGuard,
+    check_interval_from_env, default_last_operation_path, default_settings_path,
+    ensure_default_settings_file, load_last_operation,
 };
-use crate::pages::m0::state::{ContractChanges, M0PageState};
+use crate::pages::m0::state::{ContractChanges, M0PageState, UiPreferences};
 use crate::pages::m0::view;
 use iced::Task;
 use iced::futures::channel::mpsc::{UnboundedReceiver, unbounded};
@@ -44,6 +44,7 @@ pub fn run() -> iced::Result {
     let result = iced::application(boot, update, view::view)
         .title("Maint Desk")
         .window_size([980.0, 720.0])
+        .theme(|state: &MaintDesk| state.preferences.theme.iced())
         .centered()
         .run();
     if result.is_ok() {
@@ -61,6 +62,7 @@ pub(crate) struct MaintDesk {
     pub(crate) changes: Option<ContractChanges>,
     pub(crate) reloading: bool,
     pub(crate) page: M0PageState,
+    pub(crate) preferences: UiPreferences,
     _handle: Option<EngineHandle>,
 }
 
@@ -85,6 +87,7 @@ pub(crate) enum Message {
 
 fn boot() -> (MaintDesk, Task<Message>) {
     let cached = load_last_operation(&default_last_operation_path());
+    let preferences = UiPreferences::from_settings(&DeskSettings::load_default());
     let (event_sender, event_receiver) = unbounded();
     let event_receiver = Arc::new(Mutex::new(Some(event_receiver)));
     match EngineHandle::spawn_default(event_sender, check_interval_from_env()) {
@@ -96,6 +99,7 @@ fn boot() -> (MaintDesk, Task<Message>) {
                 changes: None,
                 reloading: false,
                 page: M0PageState::default(),
+                preferences,
                 _handle: Some(handle),
             },
             listen(Arc::clone(&event_receiver)),
@@ -108,6 +112,7 @@ fn boot() -> (MaintDesk, Task<Message>) {
                 changes: None,
                 reloading: false,
                 page: M0PageState::default(),
+                preferences,
                 _handle: None,
             },
             Task::none(),

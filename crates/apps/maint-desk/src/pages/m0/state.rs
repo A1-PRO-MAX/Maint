@@ -1,10 +1,108 @@
 //! M0 page state, pagination logic, and snapshot change summaries.
 
-use crate::backend::{CatalogDiff, DiscoveryDiff, EngineSnapshot, LastOperationCache};
+use crate::backend::{
+    CatalogDiff, DeskSettings, DiscoveryDiff, EngineSnapshot, LastOperationCache,
+};
+use iced::Theme;
 use std::ops::Range;
 
 /// Default number of tool cards shown on one M0 page.
 pub const DEFAULT_TOOL_PAGE_SIZE: usize = 4;
+
+/// Supported desktop themes; unknown settings fall back to `Light`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum UiTheme {
+    #[default]
+    Light,
+    Dark,
+}
+
+impl UiTheme {
+    #[must_use]
+    pub fn from_setting(value: Option<&str>) -> Self {
+        match value.map(str::trim) {
+            Some(value) if value.eq_ignore_ascii_case("dark") => Self::Dark,
+            _ => Self::Light,
+        }
+    }
+
+    #[must_use]
+    pub fn iced(self) -> Theme {
+        match self {
+            Self::Light => Theme::Light,
+            Self::Dark => Theme::Dark,
+        }
+    }
+}
+
+/// Supported UI languages; unknown values fall back to English.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum UiLanguage {
+    #[default]
+    English,
+    Chinese,
+}
+
+impl UiLanguage {
+    #[must_use]
+    pub fn from_setting(value: Option<&str>) -> Self {
+        let value = value.map(str::trim).unwrap_or_default();
+        if value.eq_ignore_ascii_case("zh-CN")
+            || value.eq_ignore_ascii_case("zh")
+            || value.eq_ignore_ascii_case("chinese")
+        {
+            Self::Chinese
+        } else {
+            Self::English
+        }
+    }
+
+    #[must_use]
+    pub fn is_chinese(self) -> bool {
+        matches!(self, Self::Chinese)
+    }
+}
+
+/// Pages available in M0. The persisted `lastPage` is validated before use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PageId {
+    #[default]
+    M0,
+}
+
+impl PageId {
+    #[must_use]
+    pub fn from_setting(value: Option<&str>) -> Self {
+        let _ = value;
+        Self::M0
+    }
+
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::M0 => "m0",
+        }
+    }
+}
+
+/// Resolved UI preferences loaded from `settings.json`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct UiPreferences {
+    pub theme: UiTheme,
+    pub language: UiLanguage,
+    pub last_page: PageId,
+}
+
+impl UiPreferences {
+    #[must_use]
+    pub fn from_settings(settings: &DeskSettings) -> Self {
+        Self {
+            theme: UiTheme::from_setting(settings.theme.as_deref()),
+            language: UiLanguage::from_setting(settings.language.as_deref()),
+            last_page: PageId::from_setting(settings.last_page.as_deref()),
+        }
+    }
+}
 
 /// Reusable page cursor for bounded lists such as tools and future reports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

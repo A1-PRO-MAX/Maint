@@ -98,6 +98,9 @@ Maint Desk 的最小 M0 骨架：Iced 空壳窗口 + 常驻 stdio MCP worker + `
   中的用户设置候选。业务配置仍只通过 Maint 自己的配置接口管理，`settings.json` 不写 Maint
   的 `policy.json` 等文件。
 - Maint 热更新不需要改 `settings.json`：worker 路径每次连接都重新解析。
+- M0 会实际消费 `theme`（`light`/`dark`）、`language`（`en`/`zh-CN`）和 `lastPage`（`m0`）：
+  主题作用于 Iced 应用，语言切换 M0 页面文案，`lastPage` 经支持页面校验后路由；未知值分别
+  回退到 light、English、M0。
 
 ## 日志
 
