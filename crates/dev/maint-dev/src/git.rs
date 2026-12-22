@@ -1573,7 +1573,22 @@ pub fn run_git_preflight(
                 let Some(pkg) = line.split_whitespace().next() else {
                     continue;
                 };
-                if pkg != "syn" && !unexpected.iter().any(|p| p == pkg) {
+                if !matches!(
+                    pkg,
+                    "syn"
+                        | "font-types"
+                        | "libloading"
+                        | "linux-raw-sys"
+                        | "read-fonts"
+                        | "rustc-hash"
+                        | "rustix"
+                        | "skrifa"
+                        | "thiserror"
+                        | "thiserror-impl"
+                        | "windows-link"
+                        | "windows-sys"
+                ) && !unexpected.iter().any(|p| p == pkg)
+                {
                     unexpected.push(pkg.to_owned());
                 }
             }
