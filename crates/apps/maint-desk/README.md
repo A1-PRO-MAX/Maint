@@ -108,6 +108,8 @@ Maint Desk 的最小 M0 骨架：Iced 空壳窗口 + 常驻 stdio MCP worker + `
   2 MiB 轮转为 `maint-desk.log.1`，不写入 Maint 的日志目录。
 - 记录应用/actor 生命周期、连接与重载事件、缓存写入失败以及 JSON-RPC 摘要（method、结果、
   耗时、错误类别/错误码）；**不记录请求参数、工具结果或会话原文**。
+- 轻量内部指标记录启动到首个快照耗时、刷新次数/最近与平均耗时、重连次数；actor 退出时以
+  `metrics` 事件写入摘要，`EngineHandle::metrics()` 可读取同一份快照用于诊断。
 
 ## 单实例
 

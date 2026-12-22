@@ -11,6 +11,7 @@ use super::last_operation::{
 };
 use super::logging::DeskLogger;
 use super::mcp_worker::WorkerConfig;
+use super::metrics::{EngineMetrics, EngineMetricsSnapshot};
 use super::notifications::EngineNotification;
 use super::types::{Discovery, ToolContract, parse_tool_contract_page};
 use iced::futures::channel::mpsc::UnboundedSender;
@@ -102,6 +103,7 @@ pub fn check_interval_from_env() -> Duration {
 pub struct EngineHandle {
     commands: Sender<EngineInput>,
     join: Option<JoinHandle<()>>,
+    metrics: Arc<EngineMetrics>,
 }
 
 impl EngineHandle {
@@ -143,6 +145,8 @@ impl EngineHandle {
     ) -> Result<Self, String> {
         let (commands, input_receiver) = mpsc::channel();
         let actor_sender = commands.clone();
+        let metrics = Arc::new(EngineMetrics::new());
+        let actor_metrics = Arc::clone(&metrics);
         let join = thread::Builder::new()
             .name("maint-desk-engine-actor".to_owned())
             .spawn(move || {
@@ -155,6 +159,8 @@ impl EngineHandle {
                     current: None,
                     pending: None,
                     last_saved_cache: None,
+                    metrics: actor_metrics,
+                    refresh_started: None,
                     generation: 0,
                     refresh_due: None,
                 };
@@ -164,6 +170,7 @@ impl EngineHandle {
         Ok(Self {
             commands,
             join: Some(join),
+            metrics,
         })
     }
 
@@ -173,6 +180,12 @@ impl EngineHandle {
         self.commands
             .send(EngineInput::Command(EngineCommand::Reload))
             .is_ok()
+    }
+
+    /// Read the lightweight startup/refresh/reconnect metrics for this actor.
+    #[must_use]
+    pub fn metrics(&self) -> EngineMetricsSnapshot {
+        self.metrics.snapshot()
     }
 }
 
@@ -196,6 +209,8 @@ struct EngineActor {
     current: Option<EngineSession>,
     pending: Option<PendingOperation>,
     last_saved_cache: Option<LastOperationCache>,
+    metrics: Arc<EngineMetrics>,
+    refresh_started: Option<Instant>,
     generation: u64,
     refresh_due: Option<Instant>,
 }
@@ -298,6 +313,7 @@ impl EngineActor {
             }
         }
         // Dropping `current` here closes worker stdin and waits for (or kills) the child.
+        self.info("metrics", &self.metrics.summary());
     }
 
     fn emit(&self, event: EngineEvent) {
@@ -354,6 +370,10 @@ impl EngineActor {
     }
 
     fn connect_and_publish(&mut self) {
+        if self.metrics.startup_completed() {
+            self.metrics.record_reconnect();
+        }
+        self.refresh_started = None;
         let mut retry_index = 0usize;
         loop {
             self.generation = self.generation.wrapping_add(1);
@@ -446,6 +466,7 @@ impl EngineActor {
 
     fn publish_session(&mut self, session: EngineSession) {
         let snapshot = session.snapshot();
+        self.metrics.record_startup();
         self.save_snapshot_cache(&snapshot);
         self.info(
             "engine",
@@ -463,6 +484,7 @@ impl EngineActor {
     }
 
     fn reload(&mut self) {
+        self.refresh_started = None;
         self.cancel_pending_request();
         let previous = self.current.take();
         if previous.is_some() {
@@ -484,6 +506,7 @@ impl EngineActor {
     }
 
     fn handle_worker_closed(&mut self) -> bool {
+        self.refresh_started = None;
         self.pending = None;
         let Some(previous) = self.current.take() else {
             return false;
@@ -583,6 +606,7 @@ impl EngineActor {
     }
 
     fn reconnect_after_error(&mut self, event: &str, message: &str, error_text: String) {
+        self.refresh_started = None;
         self.pending = None;
         self.current = None;
         self.refresh_due = None;
@@ -785,6 +809,9 @@ impl EngineActor {
             session.apply_refresh(discovery, contracts, report);
             session.snapshot()
         };
+        if let Some(started) = self.refresh_started.take() {
+            self.metrics.record_refresh(started.elapsed());
+        }
         self.save_snapshot_cache(&snapshot);
         self.info(
             "refresh",
@@ -800,6 +827,7 @@ impl EngineActor {
         if self.pending.is_some() {
             return;
         }
+        self.refresh_started = Some(Instant::now());
         self.info("refresh", "starting tools/list refresh");
         let result = match self.current.as_mut() {
             Some(session) => {

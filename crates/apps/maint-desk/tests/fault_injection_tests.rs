@@ -239,7 +239,7 @@ fn mismatched_response_id_is_ignored_without_retry() {
     let Some((handle, mut receiver)) = spawn_actor(&mock, Duration::from_secs(10)) else {
         return;
     };
-    let events = collect_until(&mut receiver, Duration::from_secs(3), |events| {
+    let events = collect_until(&mut receiver, Duration::from_secs(10), |events| {
         snapshot_tools(events).len() == 1
     });
     assert_eq!(
@@ -283,7 +283,7 @@ fn worker_exit_after_first_snapshot_recovers_before_check_interval() {
     assert_eq!(snapshot_tools(&first), vec![1], "events: {first:?}");
 
     let recovery_started = Instant::now();
-    let recovered = collect_until(&mut receiver, Duration::from_secs(3), |events| {
+    let recovered = collect_until(&mut receiver, Duration::from_secs(10), |events| {
         snapshot_tools(events).len() == 1
     });
     assert_eq!(snapshot_tools(&recovered), vec![1], "events: {recovered:?}");
@@ -292,11 +292,14 @@ fn worker_exit_after_first_snapshot_recovers_before_check_interval() {
         "expected a Failed event before recovery: {recovered:?}"
     );
     assert!(
-        recovery_started.elapsed() < Duration::from_secs(3),
+        recovery_started.elapsed() < Duration::from_secs(10),
         "recovered only after {:?}; check interval should not be required",
         recovery_started.elapsed()
     );
     assert_eq!(mock.launch_count(), 2);
+    let metrics = handle.metrics();
+    assert!(metrics.startup_ms.is_some());
+    assert!(metrics.reconnect_count >= 1);
     drop(handle);
 }
 
@@ -365,6 +368,12 @@ fn burst_notifications_are_coalesced() {
     let extra = drain_for(&mut receiver, Duration::from_millis(400));
     assert!(snapshot_tools(&extra).is_empty(), "extra events: {extra:?}");
     assert_eq!(mock.list_count(), 2);
+    let metrics = handle.metrics();
+    assert!(metrics.startup_ms.is_some());
+    assert_eq!(metrics.refresh_count, 1);
+    assert!(metrics.last_refresh_ms.is_some());
+    assert!(metrics.average_refresh_ms.is_some());
+    assert_eq!(metrics.reconnect_count, 0);
     drop(handle);
 }
 

@@ -7,6 +7,7 @@ pub mod engine_client;
 pub mod last_operation;
 pub mod logging;
 pub mod mcp_worker;
+pub mod metrics;
 pub mod notifications;
 pub mod settings;
 pub mod single_instance;
@@ -37,6 +38,7 @@ pub use mcp_worker::{
     McpWorker, WorkerConfig, WorkerError, locate_maint_exe, locate_maint_exe_in_dir,
     locate_maint_exe_with_engine_path,
 };
+pub use metrics::{EngineMetrics, EngineMetricsSnapshot};
 pub use notifications::EngineNotification;
 pub use settings::{
     DeskSettings, SETTINGS_FILE_NAME, SETTINGS_SCHEMA_VERSION, default_settings_path,
