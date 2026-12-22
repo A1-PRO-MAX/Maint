@@ -7,13 +7,14 @@ use os_abi::console_shm::{
     REPLY_KIND_TYPED_TABLE,
 };
 use os_abi::constants::{
-    DOMAIN_CONSOLE, DOMAIN_DEVMGR, DOMAIN_GOV, IDL_CONTRACT_REQUIRES_APPROVAL, OP_CONSOLE_STATUS,
-    OP_DEVMGR_PROBE, OP_GOV_INSPECT, OP_NS_WORKSPACE_ACTIVATE, OP_STORAGE_MOUNT,
-    OP_STORAGE_UNMOUNT,
+    ABI_DOM_RING1_OP_IR_V1, DOMAIN_CONSOLE, DOMAIN_DEVMGR, DOMAIN_GOV,
+    IDL_CONTRACT_REQUIRES_APPROVAL, IDL_MSG_FLAG_REQUEST, OP_CONSOLE_STATUS, OP_DEVMGR_PROBE,
+    OP_GOV_INSPECT, OP_IDL_SCHEMA_INSPECT, OP_NS_WORKSPACE_ACTIVATE, OP_STORAGE_DISK_FORMAT,
+    OP_STORAGE_MOUNT, OP_STORAGE_SNAPSHOT, OP_STORAGE_UNMOUNT,
 };
 use os_abi::crypto::{Sha256, sha256_one_block};
 use os_abi::error::KernelErrorCode;
-use os_abi::idl::IdlResultTableV2;
+use os_abi::idl::{IdlMessageHeaderV2, IdlResultTableV2};
 use os_abi::operation_abi::{AuthenticatedPeer, DataFreshness, ProcessRealm, ResourceKind};
 use os_abi::stream_abi::{
     STREAM_FLAG_EOF, STREAM_FLAG_FIRST, StreamBackpressureMode, StreamChunkHeaderV2,
@@ -122,9 +123,13 @@ pub const fn diagnostic_reason_for_op(op_id: u32, err: KernelErrorCode) -> &'sta
         (OP_NS_WORKSPACE_ACTIVATE, KernelErrorCode::ResourceNotFound) => {
             "unknown workspace manifest (press Tab after --name)"
         }
-        (OP_STORAGE_MOUNT | OP_STORAGE_UNMOUNT, KernelErrorCode::ResourceNotFound) => {
-            "volume or mount target not online (inspect disk.list)"
+        (OP_IDL_SCHEMA_INSPECT, KernelErrorCode::ResourceNotFound) => {
+            "unknown IDL verb (run idl.list or press Tab)"
         }
+        (
+            OP_STORAGE_MOUNT | OP_STORAGE_UNMOUNT | OP_STORAGE_DISK_FORMAT | OP_STORAGE_SNAPSHOT,
+            KernelErrorCode::ResourceNotFound,
+        ) => "volume, disk, or mount target not online (inspect disk.list / ns.mounts.stat)",
         _ => err.default_hint(),
     }
 }
@@ -132,7 +137,7 @@ pub const fn diagnostic_reason_for_op(op_id: u32, err: KernelErrorCode) -> &'sta
 pub fn compute_op_plan_digest(req: &ConsoleIpcRequestV2, wire_args: &[u8]) -> [u8; 32] {
     if wire_args.len() <= 24 {
         let mut pre = [0u8; 55];
-        pre[0..17].copy_from_slice(b"OS-RING1-OP-IR-V1");
+        pre[0..17].copy_from_slice(ABI_DOM_RING1_OP_IR_V1);
         pre[17..19].copy_from_slice(&req.domain_id.to_le_bytes());
         pre[19..23].copy_from_slice(&req.operation_id.to_le_bytes());
         pre[23..31].copy_from_slice(&req.schema_fingerprint.to_le_bytes());
@@ -140,7 +145,7 @@ pub fn compute_op_plan_digest(req: &ConsoleIpcRequestV2, wire_args: &[u8]) -> [u
         return sha256_one_block(&pre[..31 + wire_args.len()]);
     }
     let mut h = Sha256::new();
-    h.update(b"OS-RING1-OP-IR-V1");
+    h.update(ABI_DOM_RING1_OP_IR_V1);
     h.update(&req.domain_id.to_le_bytes());
     h.update(&req.operation_id.to_le_bytes());
     h.update(&req.schema_fingerprint.to_le_bytes());
@@ -149,23 +154,33 @@ pub fn compute_op_plan_digest(req: &ConsoleIpcRequestV2, wire_args: &[u8]) -> [u
 }
 
 /// Unified 6-layer Ring 1 `Operation IR` pre-dispatch validation (L1..L5):
-/// decode bounds -> contract/schema_fingerprint -> capability/tier/rights/realm -> approval gate -> args quota.
+/// decode bounds -> strict `IdlSchemaRegistry::validate_wire_call` (fingerprint, types, bounds,
+/// required/unknown/duplicate fields) -> capability/tier/rights/realm -> approval gate -> args quota.
 pub fn validate_operation_ir<const CAP: usize>(
     registry: &IdlSchemaRegistry<CAP>,
     req: &ConsoleIpcRequestV2,
     peer: AuthenticatedPeer,
     is_preview: bool,
-) -> Result<(u8, usize), KernelErrorCode> {
+) -> Result<(u8, usize, bool), KernelErrorCode> {
     let wire_len = usize::from(req.wire_len);
     if req.domain_id == 0 || req.operation_id == 0 || wire_len > req.wire_args.len() {
         return Err(KernelErrorCode::InvalidField);
     }
-    let Some(contract) = registry.lookup_by_id(req.domain_id, req.operation_id) else {
-        return Err(KernelErrorCode::ToolNotFound);
-    };
-    if req.schema_fingerprint != 0 && req.schema_fingerprint != contract.schema_fingerprint() {
-        return Err(KernelErrorCode::InvalidRequest);
+    let hdr = IdlMessageHeaderV2 {
+        magic: 0,
+        abi_version: 0,
+        flags: IDL_MSG_FLAG_REQUEST,
+        domain_id: req.domain_id,
+        payload_len: wire_len as u16,
+        operation_id: req.operation_id,
+        schema_fingerprint: req.schema_fingerprint,
+        handle_count: 0,
+        depth: 1,
+        reserved0: 0,
+        crc32c: 0,
     }
+    .seal();
+    let contract = registry.validate_wire_call(&hdr, &req.wire_args[..wire_len], &[])?;
     let Some(_realm) = ProcessRealm::from_u8(peer.caller_realm) else {
         return Err(KernelErrorCode::PermissionDenied);
     };
@@ -174,13 +189,14 @@ pub fn validate_operation_ir<const CAP: usize>(
     {
         return Err(KernelErrorCode::PermissionDenied);
     }
-    if (contract.contract_flags & IDL_CONTRACT_REQUIRES_APPROVAL) != 0 && !is_preview {
+    let is_t2 = (contract.contract_flags & IDL_CONTRACT_REQUIRES_APPROVAL) != 0;
+    if is_t2 && !is_preview {
         return Err(KernelErrorCode::ApprovalRequired);
     }
     if wire_len > usize::from(contract.max_args_bytes) {
         return Err(KernelErrorCode::Overrun);
     }
-    Ok((contract.required_tier, wire_len))
+    Ok((contract.required_tier, wire_len, is_t2))
 }
 
 pub fn push_reply_line(
@@ -385,4 +401,32 @@ pub fn apply_pipe_stages_in_place(
 pub fn with_fallback_table<R>(f: impl FnOnce(&mut IdlResultTableV2) -> R) -> R {
     let mut tmp = IdlResultTableV2::new("");
     f(&mut tmp)
+}
+
+/// Emit a zero-write preview notice for T2 elevated operations (`Ctrl+P` without opening modal).
+pub fn push_t2_preview_reply(
+    reply: &mut ConsoleIpcReplyV2,
+    req_seq: u32,
+    domain_id: u16,
+    render_epoch: u32,
+    now_tick: u64,
+    verb: &str,
+) {
+    let mut pbuf = [0u8; 128];
+    let mut p = copy_ascii_at(&mut pbuf, 0, verb);
+    p = copy_ascii_at(
+        &mut pbuf,
+        p,
+        " PREVIEW (0 writes; Layer 2 human [A] approval required)",
+    );
+    push_reply_line(
+        reply,
+        req_seq,
+        domain_id,
+        DataFreshness::Live,
+        render_epoch,
+        now_tick,
+        &pbuf[..p],
+    );
+    finalize_reply_eof(reply);
 }

@@ -150,11 +150,25 @@ pub fn parse_idl_command<const CAP: usize>(
             | IdlPrimitiveType::U16
             | IdlPrimitiveType::U32
             | IdlPrimitiveType::U64 => {
-                let n = check_bounds(parse_ascii_u64(val_bytes).ok_or(ConsoleParseError {
+                let raw = parse_ascii_u64(val_bytes).ok_or(ConsoleParseError {
                     kind: ConsoleParseErrorKind::InvalidInteger,
                     offset: val_off,
                     len: val_bytes.len(),
-                })?)?;
+                })?;
+                let type_max = match spec.prim_type {
+                    IdlPrimitiveType::U8 => u64::from(u8::MAX),
+                    IdlPrimitiveType::U16 => u64::from(u16::MAX),
+                    IdlPrimitiveType::U32 => u64::from(u32::MAX),
+                    _ => u64::MAX,
+                };
+                if raw > type_max {
+                    return Err(ConsoleParseError {
+                        kind: ConsoleParseErrorKind::ValueOutOfRange,
+                        offset: val_off,
+                        len: val_bytes.len(),
+                    });
+                }
+                let n = check_bounds(raw)?;
                 writer.write_scalar(spec.field_id, spec.prim_type, n)
             }
             IdlPrimitiveType::Bool => {

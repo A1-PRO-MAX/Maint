@@ -305,8 +305,9 @@ mod baremetal_entry {
                 online_cpus,
                 mem_committed_pages: committed_pages,
                 mem_total_pages: usable_pages,
-                pool_used_blocks: committed_pages,
-                pool_total_blocks: usable_pages,
+                // Storage pool counters belong strictly to Ring 1 storage (never alias RAM pages).
+                pool_used_blocks: 0,
+                pool_total_blocks: 0,
                 policy_epoch: 1,
             };
             // SAFETY: Single-BSP initialization before launching CPL3 user processes.

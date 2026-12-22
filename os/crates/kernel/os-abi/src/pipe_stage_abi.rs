@@ -86,10 +86,14 @@ impl PipeStageSpec {
     }
 
     #[must_use]
-    pub fn project_select(col_names: &[&str]) -> Self {
+    pub const fn project_select(col_names: &[&str]) -> Self {
         let mut cols = [[0u8; 16]; MAX_SELECT_COLS];
         let mut col_lens = [0u8; MAX_SELECT_COLS];
-        let count = col_names.len().min(MAX_SELECT_COLS);
+        let count = if col_names.len() < MAX_SELECT_COLS {
+            col_names.len()
+        } else {
+            MAX_SELECT_COLS
+        };
         let mut i = 0usize;
         while i < count {
             let (b, l) = copy_fixed_ascii::<16>(col_names[i]);

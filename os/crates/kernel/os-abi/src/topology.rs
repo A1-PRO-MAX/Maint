@@ -344,7 +344,7 @@ const _: () = {
 
 impl HwTopologyDescV2 {
     #[must_use]
-    fn encode_raw_unsealed(&self) -> [u8; 64] {
+    const fn encode_raw_unsealed(&self) -> [u8; 64] {
         let mut out = [0u8; 64];
         let _ = write_bytes(&mut out, 0, &self.magic.to_le_bytes());
         let _ = write_bytes(&mut out, 4, &self.abi_version.to_le_bytes());
@@ -369,12 +369,13 @@ impl HwTopologyDescV2 {
     }
 
     #[inline]
-    fn compute_crc(raw: &[u8; 64]) -> u32 {
-        crc32c_update(crc32c_abi(&raw[..40]), &raw[44..64])
+    const fn compute_crc(raw: &[u8; 64]) -> u32 {
+        let (head, rest) = raw.split_at(40);
+        crc32c_update(crc32c_abi(head), rest.split_at(4).1)
     }
 
     #[must_use]
-    pub fn seal(mut self) -> Self {
+    pub const fn seal(mut self) -> Self {
         let raw = self.encode_raw_unsealed();
         self.crc32c = Self::compute_crc(&raw);
         self

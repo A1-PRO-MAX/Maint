@@ -241,11 +241,33 @@ fn w4b_dynamic_external_domain_registers_across_all_five_registries_and_unknown_
     ));
     assert_eq!(reply.status, KernelErrorCode::ToolNotFound.as_u16());
 
-    // 2. Built-in query `sys.status` still works via QueryProviderRegistry.
+    // 2. Built-in query `sys.status` still works via QueryProviderRegistry with valid fingerprint,
+    //    and `schema_fingerprint == 0` fails closed with `StalePolicyEpoch`.
+    let status_fp = state
+        .registry
+        .lookup_by_id(os_abi::constants::DOMAIN_CONSOLE, OP_CONSOLE_STATUS)
+        .map_or(1, |c| c.schema_fingerprint());
+    let zero_fp_req = ConsoleIpcRequestV2 {
+        req_seq: 20,
+        domain_id: os_abi::constants::DOMAIN_CONSOLE,
+        operation_id: OP_CONSOLE_STATUS,
+        schema_fingerprint: 0,
+        ..ConsoleIpcRequestV2::empty()
+    };
+    assert!(!state.handle_non_t2_request(
+        &zero_fp_req,
+        test_peer(),
+        ConsoleLiveTelemetryV2::default(),
+        10,
+        &mut reply,
+    ));
+    assert_eq!(reply.status, KernelErrorCode::StalePolicyEpoch.as_u16());
+
     let status_req = ConsoleIpcRequestV2 {
         req_seq: 2,
         domain_id: os_abi::constants::DOMAIN_CONSOLE,
         operation_id: OP_CONSOLE_STATUS,
+        schema_fingerprint: status_fp,
         ..ConsoleIpcRequestV2::empty()
     };
     assert!(state.handle_non_t2_request(
@@ -261,11 +283,16 @@ fn w4b_dynamic_external_domain_registers_across_all_five_registries_and_unknown_
     assert_eq!(reply.status, 0);
     assert!(reply.chunk_count >= 4);
 
-    // 3. `storage.mount` strictly requires wire volume-id and mounts manifest volume (no "data-vol" fallback!).
+    // 3. `storage.mount` strictly requires wire volume-id (U64) + target and mounts manifest volume.
+    let mount_fp = state
+        .registry
+        .lookup_by_id(DOMAIN_STORAGE, OP_STORAGE_MOUNT)
+        .map_or(1, |c| c.schema_fingerprint());
     let empty_mount = ConsoleIpcRequestV2 {
         req_seq: 3,
         domain_id: DOMAIN_STORAGE,
         operation_id: OP_STORAGE_MOUNT,
+        schema_fingerprint: mount_fp,
         ..ConsoleIpcRequestV2::empty()
     };
     assert!(!state.handle_non_t2_request(
@@ -279,12 +306,12 @@ fn w4b_dynamic_external_domain_registers_across_all_five_registries_and_unknown_
 
     let mut wbuf = [0u8; 256];
     let mut w = IdlWireWriter::new(&mut wbuf);
-    assert!(w.write_scalar(1, IdlPrimitiveType::U16, 42).is_ok());
+    assert!(w.write_scalar(1, IdlPrimitiveType::U64, 42).is_ok());
+    assert!(
+        w.write_bytes_field(2, IdlPrimitiveType::BoundedUtf8, b"/scratch")
+            .is_ok()
+    );
     let wlen = w.bytes_written();
-    let mount_fp = state
-        .registry
-        .lookup_by_id(DOMAIN_STORAGE, OP_STORAGE_MOUNT)
-        .map_or(1, |c| c.schema_fingerprint());
     let mount_req = ConsoleIpcRequestV2 {
         req_seq: 4,
         domain_id: DOMAIN_STORAGE,
@@ -309,10 +336,23 @@ fn w4b_dynamic_external_domain_registers_across_all_five_registries_and_unknown_
             .contains("scratch-pool")
     );
 
+    let unmount_fp = state
+        .registry
+        .lookup_by_id(DOMAIN_STORAGE, OP_STORAGE_UNMOUNT)
+        .map_or(1, |c| c.schema_fingerprint());
+    let mut ubuf = [0u8; 256];
+    let mut uw = IdlWireWriter::new(&mut ubuf);
+    assert!(
+        uw.write_bytes_field(1, IdlPrimitiveType::BoundedUtf8, b"/scratch")
+            .is_ok()
+    );
     let unmount_req = ConsoleIpcRequestV2 {
         req_seq: 5,
         domain_id: DOMAIN_STORAGE,
         operation_id: OP_STORAGE_UNMOUNT,
+        schema_fingerprint: unmount_fp,
+        wire_len: uw.bytes_written() as u16,
+        wire_args: ubuf,
         ..ConsoleIpcRequestV2::empty()
     };
     assert!(state.handle_non_t2_request(

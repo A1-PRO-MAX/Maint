@@ -13,11 +13,12 @@
 use os_abi::color_abi::{ConsoleThemePreset, PAL_BG};
 use os_abi::compositor_abi::ConsoleShmPortalHeaderV2;
 use os_abi::console_shm::{
-    CONSOLE_IPC_FLAG_NEEDS_TELEMETRY, CONSOLE_IPC_FLAG_PREVIEW, KERN_USER_EXIT_PORTAL_ERR,
-    REPLY_KIND_TYPED_TABLE,
+    CONSOLE_IPC_FLAG_CANCEL_JOB, CONSOLE_IPC_FLAG_NEEDS_TELEMETRY, CONSOLE_IPC_FLAG_PREVIEW,
+    KERN_USER_EXIT_PORTAL_ERR, REPLY_KIND_TYPED_TABLE,
 };
 use os_abi::constants::{
-    IDL_CONTRACT_LOCAL_RING2, IDL_CONTRACT_NEEDS_TELEMETRY, KERN_CONSOLE_SHM_LOCALE_BYTES,
+    DOMAIN_CONSOLE, IDL_CONTRACT_LOCAL_RING2, IDL_CONTRACT_NEEDS_TELEMETRY,
+    KERN_CONSOLE_SHM_LOCALE_BYTES, OP_CONSOLE_STATUS, UI_FB_MIN_HEIGHT_PX, UI_FB_MIN_WIDTH_PX,
     UI_GRID_DEFAULT_CELLS, UI_GRID_DEFAULT_COLS, UI_GRID_DEFAULT_ROWS,
 };
 use os_abi::display_abi::{ScrollbarDrawOp, ScrollbarMetrics};
@@ -80,8 +81,8 @@ impl ConsoleApp {
             wire_args: &wire_args[..wire_len],
         };
         self.console.stream_consumer.reset_tick_budget();
-        let (reply_status, force_full_redraw, prompt_already_advanced) =
-            host.call_ring1_idl(&spec, |reply, typed_table, heartbeat| {
+        let (reply_status, force_full_redraw, prompt_already_advanced, ws_ready) = host
+            .call_ring1_idl(&spec, |reply, typed_table, heartbeat| {
                 let mut redraw = reply.approval_applied != 0;
                 if reply.reply_kind == REPLY_KIND_TYPED_TABLE {
                     if typed_table.validate(inv.req_seq).is_ok() {
@@ -93,20 +94,6 @@ impl ConsoleApp {
                             redraw = true;
                             self.console.grid.mark_all_dirty();
                         }
-                        if reply.status == 0
-                            && inv.verb_name_str() == "workspace.activate"
-                            && let Ok(mut reader) =
-                                IdlWireReader::new(&inv.header, &wire_args[..wire_len], &[])
-                        {
-                            while let Ok(Some(f)) = reader.next_field() {
-                                if f.field_id == 1
-                                    && let IdlFieldValue::Utf8(ws_name) = f.value
-                                {
-                                    self.console.set_active_workspace(ws_name);
-                                    break;
-                                }
-                            }
-                        }
                         let freshness = DataFreshness::from_u8(typed_table.freshness)
                             .unwrap_or(DataFreshness::Live);
                         self.console.set_last_cmd_ok(reply.status == 0);
@@ -115,12 +102,17 @@ impl ConsoleApp {
                             freshness,
                             typed_table.origin_badge,
                         );
-                        return (i32::from(reply.status), redraw, true);
+                        return (i32::from(reply.status), redraw, true, reply.status == 0);
                     }
-                    return (-1, redraw, false);
+                    return (-1, redraw, false, false);
                 }
+                let mut saw_blocked = false;
                 let chunk_n = usize::from(reply.chunk_count).min(reply.chunks.len());
                 for chunk in reply.chunks.iter().take(chunk_n) {
+                    let plen = usize::from(chunk.header.payload_len).min(chunk.payload.len());
+                    if os_abi::utf8::contains_ascii_ci(&chunk.payload[..plen], b"BLOCKED:") {
+                        saw_blocked = true;
+                    }
                     let mut out = self.console.apply_stream_chunk(
                         &chunk.header,
                         &chunk.payload,
@@ -151,8 +143,27 @@ impl ConsoleApp {
                         redraw = true;
                     }
                 }
-                (i32::from(reply.status), redraw, false)
+                (
+                    i32::from(reply.status),
+                    redraw,
+                    false,
+                    reply.status == 0 && !saw_blocked,
+                )
             });
+        if ws_ready
+            && !inv.is_preview()
+            && inv.verb_name_str() == "workspace.activate"
+            && let Ok(mut reader) = IdlWireReader::new(&inv.header, &wire_args[..wire_len], &[])
+        {
+            while let Ok(Some(f)) = reader.next_field() {
+                if f.field_id == 1
+                    && let IdlFieldValue::Utf8(ws_name) = f.value
+                {
+                    self.console.set_active_workspace(ws_name);
+                    break;
+                }
+            }
+        }
         if !prompt_already_advanced {
             self.console.finish_stream_and_prompt(reply_status);
         }
@@ -160,6 +171,24 @@ impl ConsoleApp {
         if force_full_redraw {
             host.fill_backdrop_and_flush(self);
         }
+    }
+
+    fn dispatch_remote_cancel(&mut self, host: &mut Ring2LoopHost<'_>) {
+        let target_seq = self.console.active_req_seq();
+        if target_seq == 0 {
+            return;
+        }
+        let rid_bytes = u64::from(target_seq).to_le_bytes();
+        let spec = IdlCallSpec {
+            domain_id: DOMAIN_CONSOLE,
+            operation_id: OP_CONSOLE_STATUS,
+            req_seq: target_seq,
+            request_flags: CONSOLE_IPC_FLAG_CANCEL_JOB,
+            schema_fingerprint: 0,
+            pipe_stages: os_abi::pipe_stage_abi::PipeStageList::new(),
+            wire_args: &rid_bytes,
+        };
+        let _ = host.call_ring1_idl(&spec, |_, _, _| {});
     }
 }
 
@@ -171,8 +200,8 @@ impl Ring2App for ConsoleApp {
     ) -> Result<(), KernelErrorCode> {
         let preset = ConsoleThemePreset::from_u16(hdr.theme_preset_id)
             .unwrap_or(ConsoleThemePreset::SlateDark);
-        let fb_w = hdr.fb_width.max(320) as u16;
-        let fb_h = hdr.fb_height.max(200) as u16;
+        let fb_w = hdr.fb_width.max(UI_FB_MIN_WIDTH_PX) as u16;
+        let fb_h = hdr.fb_height.max(UI_FB_MIN_HEIGHT_PX) as u16;
         let scope = UserSessionScopeV2 {
             principal_kind: hdr.principal_kind,
             max_tier: hdr.session_max_tier,
@@ -217,13 +246,21 @@ impl Ring2App for ConsoleApp {
     }
 
     fn on_key_event(&mut self, ev: KeyEventV2, now_tick: u64, host: &mut Ring2LoopHost<'_>) {
-        if let ConsoleLoopEvent::IdlDispatched(inv) = self.console.feed_key_event(ev, now_tick) {
-            self.console.end_input_batch();
-            if (inv.contract_flags & IDL_CONTRACT_LOCAL_RING2) == 0 {
-                host.flush_dirty_now(self, false);
+        match self.console.feed_key_event(ev, now_tick) {
+            ConsoleLoopEvent::IdlDispatched(inv) => {
+                self.console.end_input_batch();
+                if (inv.contract_flags & IDL_CONTRACT_LOCAL_RING2) == 0 {
+                    host.flush_dirty_now(self, false);
+                }
+                self.dispatch_to_ring1(inv, host);
+                self.console.begin_input_batch();
             }
-            self.dispatch_to_ring1(inv, host);
-            self.console.begin_input_batch();
+            ConsoleLoopEvent::CancelDispatched => {
+                self.console.end_input_batch();
+                self.dispatch_remote_cancel(host);
+                self.console.begin_input_batch();
+            }
+            _ => {}
         }
     }
 

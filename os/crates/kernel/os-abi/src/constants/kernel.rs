@@ -187,3 +187,10 @@ pub const DRV_ACCEL_TDR_TIMEOUT_TICKS: u64 = 128;
 pub const SVC_PROCMGR_WATCHDOG_MISS_LIMIT: u32 = 3;
 pub const KERN_SELFCHECK_LOOP_TICKS: u32 = 8;
 pub const SVC_UPCALL_DRAIN_BATCH: usize = 16;
+pub const SVC_RECEIPT_DEFAULT_TTL_TICKS: u64 = 1_000;
+pub const SVC_MODAL_APPROVAL_TTL_TICKS: u64 = 10_000_000_000;
+/// Fixed boot kernel infrastructure pages beyond stacks & PT pool (GDT/TSS/IDT/LAPIC/HHDM scratch).
+pub const KERN_BOOT_INFRA_EXTRA_PAGES: usize = 6;
+/// Minimum clamped logical framebuffer dimensions for console/compositor viewport geometry.
+pub const UI_FB_MIN_WIDTH_PX: u32 = 320;
+pub const UI_FB_MIN_HEIGHT_PX: u32 = 200;

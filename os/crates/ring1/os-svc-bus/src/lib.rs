@@ -23,7 +23,7 @@ pub mod typed_pipeline;
 
 pub use contract_sidecar::{
     ContractSidecarRecord, ContractSidecarTable, PresentationMeta, SemanticDepProfile,
-    project_registry_to_view,
+    project_registry_to_view, project_registry_to_view_checked,
 };
 pub use core_services::{
     COMPOSITOR_SERVICE_DESC, CONSOLE_SERVICE_DESC, CORE_CONTRACT_SHA256S,

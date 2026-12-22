@@ -14,6 +14,7 @@
 
 pub mod clip;
 pub mod color_pipeline;
+pub mod focus_lease;
 pub mod glyph_atlas;
 pub mod pipeline;
 pub mod scene;

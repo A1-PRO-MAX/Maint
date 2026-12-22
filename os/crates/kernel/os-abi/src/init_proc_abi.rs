@@ -43,11 +43,11 @@ const _: () = {
 };
 
 impl InitUserProcessDescV2 {
-    fn compute_crc(&self) -> u32 {
+    const fn compute_crc(&self) -> u32 {
         let mut h = Crc32cHasher::new();
         let w0 = [
             self.magic,
-            u32::from(self.abi_version) | (u32::from(self.flags) << 16),
+            (self.abi_version as u32) | ((self.flags as u32) << 16),
             self.entry_vaddr as u32,
             (self.entry_vaddr >> 32) as u32,
             self.stack_top_vaddr as u32,
@@ -68,7 +68,7 @@ impl InitUserProcessDescV2 {
         let w1 = [
             self.page_table_root_phys as u32,
             (self.page_table_root_phys >> 32) as u32,
-            u32::from(self.asid) | (u32::from(self.realm) << 16) | (u32::from(self.pid) << 24),
+            (self.asid as u32) | ((self.realm as u32) << 16) | ((self.pid as u32) << 24),
             self.reserved1[0],
             self.reserved1[1],
             self.reserved1[2],
@@ -79,7 +79,7 @@ impl InitUserProcessDescV2 {
     }
 
     #[must_use]
-    pub fn seal(mut self) -> Self {
+    pub const fn seal(mut self) -> Self {
         self.magic = ABI_INIT_USER_MAGIC;
         self.abi_version = ABI_VERSION;
         self.crc32c = self.compute_crc();

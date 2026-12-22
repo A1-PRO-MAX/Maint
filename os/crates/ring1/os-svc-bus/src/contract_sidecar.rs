@@ -5,6 +5,7 @@
 //! execution, and changes invalidate previously resolved plans).
 
 use os_abi::catalog_view::CatalogProjectionView;
+use os_abi::constants::{ABI_DOM_SIDECAR_SEM_V1, IDL_CONTRACT_LOCAL_RING2};
 use os_abi::crypto::sha256_one_block;
 use os_abi::error::KernelErrorCode;
 use os_abi::idl::copy_fixed_ascii;
@@ -35,7 +36,7 @@ impl PresentationMeta {
     }
 
     #[must_use]
-    pub fn new(title: &str, example: &str) -> Self {
+    pub const fn new(title: &str, example: &str) -> Self {
         let mut p = Self::empty();
         let (tb, tl) = copy_fixed_ascii::<40>(title);
         let (eb, el) = copy_fixed_ascii::<64>(example);
@@ -83,7 +84,7 @@ impl SemanticDepProfile {
             i += 1;
         }
         let mut pre = [0u8; 25];
-        let tag = b"OS-SIDECAR-SEM-V1";
+        let tag = ABI_DOM_SIDECAR_SEM_V1;
         let mut j = 0usize;
         while j < 17 {
             pre[j] = tag[j];
@@ -248,6 +249,26 @@ pub fn project_registry_to_view<const CAP: usize, const VCAP: usize>(
     attached_domains_mask: u32,
     out: &mut CatalogProjectionView<VCAP>,
 ) -> usize {
+    project_registry_to_view_checked(
+        registry,
+        principal_max_tier,
+        held_rights_mask,
+        attached_domains_mask,
+        |_, _| true,
+        out,
+    )
+}
+
+/// Project capability-filtered contracts while checking per-op runtime route availability so
+/// unrouted or offline operations are honestly marked `Discoverable` instead of `ExecutableNow`.
+pub fn project_registry_to_view_checked<const CAP: usize, const VCAP: usize>(
+    registry: &IdlSchemaRegistry<CAP>,
+    principal_max_tier: u8,
+    held_rights_mask: u32,
+    attached_domains_mask: u32,
+    is_routed: impl Fn(u16, u32) -> bool,
+    out: &mut CatalogProjectionView<VCAP>,
+) -> usize {
     out.clear(registry.epoch());
     let mut added = 0usize;
     registry.for_each_scoped(principal_max_tier, held_rights_mask, "", |c| {
@@ -256,7 +277,10 @@ pub fn project_registry_to_view<const CAP: usize, const VCAP: usize>(
         } else {
             0
         };
-        let state = if (attached_domains_mask & dom_bit) != 0 {
+        let local_ring2 = (c.contract_flags & IDL_CONTRACT_LOCAL_RING2) != 0;
+        let state = if local_ring2
+            || ((attached_domains_mask & dom_bit) != 0 && is_routed(c.domain_id, c.operation_id))
+        {
             CatalogEntryState::ExecutableNow
         } else {
             CatalogEntryState::Discoverable

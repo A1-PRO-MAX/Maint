@@ -15,20 +15,15 @@ pub mod block_backend;
 #[cfg(feature = "alloc-bridge")]
 pub mod core_index;
 pub mod mount_table;
-#[cfg(feature = "alloc-bridge")]
+mod mount_types;
 pub mod query_service;
 pub mod s0_superblock;
-#[cfg(feature = "alloc-bridge")]
 pub mod storage_contract;
 #[cfg(feature = "alloc-bridge")]
 pub mod storage_engine;
-#[cfg(feature = "alloc-bridge")]
 pub mod storage_pool;
-#[cfg(feature = "alloc-bridge")]
 pub mod storage_recovery;
-#[cfg(feature = "alloc-bridge")]
 pub mod storage_types;
-#[cfg(feature = "alloc-bridge")]
 pub mod storage_views;
 
 pub use block_backend::{
@@ -41,10 +36,14 @@ pub use core_index::{
     ExtentEytzingerMap, MappedExtent, Mfr1WalCodec, OidFuseFilter, StorageSchemaUpcaster,
 };
 pub use mount_table::{ActiveMount, MemoryVolume, MemoryVolumeTable, MountPlan};
-#[cfg(feature = "alloc-bridge")]
 pub use query_service::{DiskStorageQueryService, StorageGrowthAttributionEntry};
 pub use s0_superblock::{S0_FORMAT_VERSION, S0_SUPERBLOCK_MAGIC, S0SuperblockV2};
-#[cfg(feature = "alloc-bridge")]
 pub use storage_contract::{StoragePurposeCap, StoragePurposeId};
 #[cfg(feature = "alloc-bridge")]
 pub use storage_engine::{GcReclaimReport, OutboxEntry, OutboxState, PutObjectReq, StorageEngine};
+pub use storage_pool::NativeStoragePool;
+pub use storage_types::{
+    BlockMediaProfileId, CommitLogEntry, DEFAULT_POOL_UUID, LogicalObjectRecord, PhysicalDevice,
+    PoolCapacitySummary, PowerCutPoint, ReconnectReport, StorageClass, StorageCommitSpec,
+};
+pub use storage_views::{LegacyFatVolume, StorageControlBus};

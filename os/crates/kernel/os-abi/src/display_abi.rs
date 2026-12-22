@@ -174,7 +174,7 @@ const _: () = {
 
 impl DisplaySurfaceGrantV2 {
     #[inline]
-    fn encode_body(&self) -> [u8; 60] {
+    const fn encode_body(&self) -> [u8; 60] {
         let mut out = [0u8; 60];
         let _ = write_bytes(&mut out, 0, &self.magic.to_le_bytes());
         let _ = write_bytes(&mut out, 4, &self.abi_version.to_le_bytes());
@@ -195,7 +195,7 @@ impl DisplaySurfaceGrantV2 {
     }
 
     #[must_use]
-    pub fn seal(mut self) -> Self {
+    pub const fn seal(mut self) -> Self {
         self.magic = ABI_DISPLAY_GRANT_MAGIC;
         self.abi_version = ABI_VERSION;
         self.crc32c = crc32c_abi(&self.encode_body());

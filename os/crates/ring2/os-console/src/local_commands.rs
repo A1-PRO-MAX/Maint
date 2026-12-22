@@ -304,8 +304,8 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
             return true;
         }
         if matches!(op_id, OP_CONSOLE_HELP | OP_IDL_SCHEMA_LIST) {
-            self.active_pipe_stages = crate::viewport_scroll::BssOption::None;
-            self.render_projected_catalog_help();
+            let stages = self.take_active_pipe_stages().unwrap_or_default();
+            self.render_projected_catalog_help_filtered(&stages);
             return true;
         }
         false
@@ -381,6 +381,15 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
         if preview_only {
             inv.header.flags |= IDL_MSG_FLAG_PREVIEW;
             inv.header = inv.header.seal();
+            if (inv.contract_flags & os_abi::constants::IDL_CONTRACT_LOCAL_RING2) != 0 {
+                let mut pbuf = [0u8; 96];
+                let mut pp = copy_ascii_at(&mut pbuf, 0, "LOCAL PREVIEW (0 Ring 1 IPC): ");
+                pp = copy_ascii_at(&mut pbuf, pp, inv.verb_name_str());
+                self.push_status_line(str_from_fixed(&pbuf, pp), PAL_TOK_PARAM);
+                self.draft.drawer = ActiveDrawer::None;
+                self.advance_to_new_prompt();
+                return ConsoleLoopEvent::IdlDispatched(inv);
+            }
             self.draft.drawer = ActiveDrawer::PreviewConfirm {
                 req_seq: inv.req_seq,
             };

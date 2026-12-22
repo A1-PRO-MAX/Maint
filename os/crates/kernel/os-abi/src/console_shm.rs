@@ -384,19 +384,19 @@ const _: () = {
 
 impl ConsoleLiveTelemetryV2 {
     #[inline]
-    fn compute_crc_with_valid_magic(&self) -> u32 {
+    const fn compute_crc_with_valid_magic(&self) -> u32 {
         let words = [
-            u32::from(self.abi_version) | (u32::from(self.active_procs) << 16),
+            (self.abi_version as u32) | ((self.active_procs as u32) << 16),
             self.ticks_executed as u32,
             (self.ticks_executed >> 32) as u32,
-            u32::from(self.runnable_rt) | (u32::from(self.runnable_fair) << 16),
-            u32::from(self.active_timers) | (u32::from(self.async_pending) << 16),
+            (self.runnable_rt as u32) | ((self.runnable_fair as u32) << 16),
+            (self.active_timers as u32) | ((self.async_pending as u32) << 16),
             self.direct_ipc_switches as u32,
             (self.direct_ipc_switches >> 32) as u32,
             self.async_completed as u32,
             (self.async_completed >> 32) as u32,
-            u32::from(self.devices_discovered) | (u32::from(self.devices_online) << 16),
-            u32::from(self.fw_nodes_verified) | (u32::from(self.disks_online) << 16),
+            (self.devices_discovered as u32) | ((self.devices_online as u32) << 16),
+            (self.fw_nodes_verified as u32) | ((self.disks_online as u32) << 16),
             self.mem_committed_pages as u32,
             (self.mem_committed_pages >> 32) as u32,
             self.mem_total_pages as u32,
@@ -410,11 +410,11 @@ impl ConsoleLiveTelemetryV2 {
             self.pool_total_blocks as u32,
             (self.pool_total_blocks >> 32) as u32,
             self.last_op_id,
-            u32::from(self.last_status) | (u32::from(self.theme_preset_id) << 16),
+            (self.last_status as u32) | ((self.theme_preset_id as u32) << 16),
             self.req_seq,
-            u32::from(self.response_domain_id)
-                | (u32::from(self.freshness) << 16)
-                | (u32::from(self.provider_ready_flags) << 24),
+            (self.response_domain_id as u32)
+                | ((self.freshness as u32) << 16)
+                | ((self.provider_ready_flags as u32) << 24),
             self.snapshot_seq,
             self.attached_domains_mask,
             self.reserved0,
@@ -425,7 +425,7 @@ impl ConsoleLiveTelemetryV2 {
     }
 
     #[must_use]
-    pub fn seal(mut self) -> Self {
+    pub const fn seal(mut self) -> Self {
         self.magic = ABI_CONSOLE_PORTAL_MAGIC;
         self.abi_version = ABI_VERSION;
         self.crc32c = self.compute_crc_with_valid_magic();

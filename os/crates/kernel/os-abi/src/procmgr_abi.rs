@@ -148,7 +148,7 @@ impl ProcSpawnRequestV2 {
         }
     }
 
-    fn encode_body(&self) -> [u8; 60] {
+    const fn encode_body(&self) -> [u8; 60] {
         let mut out = [0u8; 60];
         let _ = write_bytes(&mut out, 0, &self.magic.to_le_bytes());
         let _ = write_bytes(&mut out, 4, &self.abi_version.to_le_bytes());
@@ -178,7 +178,7 @@ impl ProcSpawnRequestV2 {
     }
 
     #[must_use]
-    pub fn seal(mut self) -> Self {
+    pub const fn seal(mut self) -> Self {
         self.magic = ABI_PROC_SPAWN_MAGIC;
         self.abi_version = ABI_VERSION;
         self.crc32c = crc32c_abi(&self.encode_body());
@@ -257,11 +257,11 @@ impl HeartbeatFrameV2 {
 }
 
 impl KernelLoopTelemetryV2 {
-    fn compute_crc(&self) -> u32 {
+    const fn compute_crc(&self) -> u32 {
         let mut h = Crc32cHasher::new();
         let w = [
             self.magic,
-            u32::from(self.abi_version) | (u32::from(self.flags) << 16),
+            (self.abi_version as u32) | ((self.flags as u32) << 16),
             self.ticks_executed as u32,
             (self.ticks_executed >> 32) as u32,
             self.irqs_captured as u32,
@@ -272,8 +272,8 @@ impl KernelLoopTelemetryV2 {
             self.threads_reaped,
             self.frames_scrubbed,
             self.idle_parks,
-            u32::from(self.active_procs) | (u32::from(self.inventory_devs) << 16),
-            u32::from(self.watchdog_misses) | (u32::from(self.rescue_alerts) << 16),
+            (self.active_procs as u32) | ((self.inventory_devs as u32) << 16),
+            (self.watchdog_misses as u32) | ((self.rescue_alerts as u32) << 16),
             self.reserved0,
         ];
         h.write_u32_words(&w);
@@ -282,7 +282,7 @@ impl KernelLoopTelemetryV2 {
 
     #[cold]
     #[must_use]
-    pub fn seal(mut self) -> Self {
+    pub const fn seal(mut self) -> Self {
         self.magic = ABI_LOOP_TELEMETRY_MAGIC;
         self.abi_version = ABI_VERSION;
         self.crc32c = self.compute_crc();

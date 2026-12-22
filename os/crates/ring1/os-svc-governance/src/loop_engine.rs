@@ -37,6 +37,16 @@ impl GovAuditLoop {
         Self { ticks_executed: 0 }
     }
 
+    #[must_use]
+    pub const fn ticks_executed(&self) -> u64 {
+        self.ticks_executed
+    }
+
+    /// Record one live Ring 1 watchdog supervisor heartbeat tick.
+    pub fn record_watchdog_tick(&mut self) {
+        self.ticks_executed = self.ticks_executed.saturating_add(1);
+    }
+
     /// Execute Stages `G0..=G4`: evaluate bounded device admissions, seal borrowed Ring 0 MAC
     /// entries into RFC 6962 `FlatMerkleTree`, extend PCR via `ArchPort`, and report ACK sequence.
     // ALLOW_REASON: zero-copy governance loop borrows policy, sealer, arch, accel, and I/O slices.

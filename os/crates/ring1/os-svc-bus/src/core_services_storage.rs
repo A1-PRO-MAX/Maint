@@ -174,11 +174,19 @@ const P_GROWTH: &[IdlParamSpecV2] = &[p(
     3600,
     31_536_000,
 )];
+const P_NS_STAT: &[IdlParamSpecV2] = &[p(
+    1,
+    "volume-id",
+    IdlPrimitiveType::U64,
+    IDL_PARAM_HAS_BOUNDS,
+    1,
+    1024,
+)];
 const P_MOUNT: &[IdlParamSpecV2] = &[
     p(
         1,
         "volume-id",
-        IdlPrimitiveType::U16,
+        IdlPrimitiveType::U64,
         IDL_PARAM_REQUIRED | IDL_PARAM_HAS_BOUNDS,
         1,
         1024,
@@ -222,7 +230,7 @@ pub const NS_SERVICE_DESC: CoreDomainDescriptor = CoreDomainDescriptor {
             DOMAIN_NS,
             OP_NS_STAT,
             NativeOpKind::Read,
-            P_DEV_OPT,
+            P_NS_STAT,
         ),
         OpDef {
             name: "workspace.activate",
@@ -294,7 +302,7 @@ pub const STORAGE_SERVICE_DESC: CoreDomainDescriptor = CoreDomainDescriptor {
             contract_flags: F_T1,
             required_rights: KERN_CAP_RIGHT_WRITE | KERN_CAP_RIGHT_CONFIGURE,
             params: P_MOUNT,
-            value_hints: &[(3, "ro|rw"), (6, "session|persistent")],
+            value_hints: &[(3, "ro|rw"), (6, "task|session|persistent")],
         },
         OpDef {
             name: "storage.object.snapshot",

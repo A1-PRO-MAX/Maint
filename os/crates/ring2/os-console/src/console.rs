@@ -75,7 +75,7 @@ const fn build_char_class_lut() -> [u8; 256] {
     lut
 }
 
-static CHAR_CLASS_LUT: [u8; 256] = build_char_class_lut();
+const CHAR_CLASS_LUT: [u8; 256] = build_char_class_lut();
 
 #[inline(always)]
 pub(crate) fn parse_ascii_u64(bytes: &[u8]) -> Option<u64> {

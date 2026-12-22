@@ -4,7 +4,7 @@
 use os_abi::ascii_fmt::{copy_ascii_at, write_u64_dec};
 use os_abi::catalog_view::CatalogProjectionEntry;
 use os_abi::color_abi::{
-    PAL_BG, PAL_FG, PAL_PROMPT_OK, PAL_TOK_COMMAND, PAL_TOK_DURATION, PAL_TOK_ERROR, PAL_TOK_MUTED,
+    PAL_BG, PAL_PROMPT_OK, PAL_TOK_COMMAND, PAL_TOK_DURATION, PAL_TOK_ERROR, PAL_TOK_MUTED,
     PAL_TOK_NUMBER, PAL_TOK_PARAM, PAL_TOK_STRING, PAL_TOK_TYPE,
 };
 use os_abi::constants::{IDL_CONTRACT_LOCAL_RING2, IDL_PARAM_REQUIRED};
@@ -129,7 +129,7 @@ impl ViewportColumnLayout {
 
 /// Semantic colored access badge replacing repetitive `STATE = exec` in `console.help` & `Tab` drawer.
 #[must_use]
-pub fn access_badge_for_entry(entry: &CatalogProjectionEntry) -> (&'static str, u8) {
+pub const fn access_badge_for_entry(entry: &CatalogProjectionEntry) -> (&'static str, u8) {
     let base = if (entry.contract_flags & IDL_CONTRACT_LOCAL_RING2) != 0 {
         ("T0:LOC", PAL_TOK_TYPE)
     } else {
@@ -362,80 +362,6 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
     /// Render capability-scoped `console.help` / `idl.list` directly from [`CatalogProjectionView`]
     /// across full viewport width (zero 32-byte `IdlCellV2::Text` summary truncation, semantic ACCESS badges).
     pub fn render_projected_catalog_help(&mut self) {
-        let Some(cat) = self.catalog.as_ref() else {
-            return;
-        };
-        let mut nat = [4usize, 7, 6, 7];
-        cat.for_each_scoped(self.principal_max_tier, self.held_rights, "", |c| {
-            nat[0] = nat[0].max(c.name_str().chars().count());
-            nat[1] = nat[1].max(access_badge_for_entry(c).0.len());
-            let mut pbuf = [0u8; 48];
-            nat[2] = nat[2].max(format_entry_params(c, &mut pbuf).min(25));
-            nat[3] = nat[3].max(c.summary_str().chars().count());
-            true
-        });
-        let layout = ViewportColumnLayout::compute(
-            self.grid.visible_cols(),
-            2,
-            &[12, 7, 8, 24],
-            &nat,
-            0b1000,
-        );
-        self.push_status_line("CAPABILITY-SCOPED NATIVE IDL COMMANDS", PAL_TOK_COMMAND);
-        let hdr_row = self.newline_scrolled();
-        for (i, label) in ["VERB", "ACCESS", "PARAMS", "SUMMARY"].iter().enumerate() {
-            write_fitted(
-                &mut self.grid,
-                hdr_row,
-                layout.starts[i],
-                layout.widths[i],
-                label,
-                PAL_TOK_TYPE,
-                PAL_BG,
-            );
-        }
-        let Self {
-            catalog,
-            grid,
-            scrollback,
-            principal_max_tier,
-            held_rights,
-            ..
-        } = self;
-        let Some(cat) = catalog.as_ref() else {
-            return;
-        };
-        cat.for_each_scoped(*principal_max_tier, *held_rights, "", |entry| {
-            let vr = grid.newline_with(PAL_BG, |ev| scrollback.push_row(ev, PAL_BG));
-            let (badge, bpal) = access_badge_for_entry(entry);
-            let mut pbuf = [0u8; 48];
-            let plen = format_entry_params(entry, &mut pbuf);
-            let p_str = str_from_fixed(&pbuf, plen);
-            let p_pal = if p_str == "-" {
-                PAL_TOK_MUTED
-            } else {
-                PAL_TOK_PARAM
-            };
-            let row_cols = [
-                (entry.name_str(), PAL_TOK_COMMAND),
-                (badge, bpal),
-                (p_str, p_pal),
-                (entry.summary_str(), PAL_FG),
-            ];
-            for (i, (txt, pal)) in row_cols.iter().enumerate() {
-                write_fitted(
-                    grid,
-                    vr,
-                    layout.starts[i],
-                    layout.widths[i],
-                    txt,
-                    *pal,
-                    PAL_BG,
-                );
-            }
-            true
-        });
-        self.finish_active_job(0);
-        self.advance_to_new_prompt();
+        self.render_projected_catalog_help_filtered(&os_abi::pipe_stage_abi::PipeStageList::new());
     }
 }

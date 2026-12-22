@@ -37,7 +37,7 @@ const _: () = {
 
 impl IdlMessageHeaderV2 {
     #[inline]
-    fn compute_crc_with_valid_magic(&self) -> u32 {
+    const fn compute_crc_with_valid_magic(&self) -> u32 {
         let mut h = Crc32cHasher::from_raw_seed(IDL_MAGIC_CRC_SEED);
         h.write_u16_pair(self.abi_version, self.flags);
         h.write_u16_pair(self.domain_id, self.payload_len);
@@ -48,7 +48,7 @@ impl IdlMessageHeaderV2 {
     }
 
     #[must_use]
-    pub fn seal(mut self) -> Self {
+    pub const fn seal(mut self) -> Self {
         self.magic = ABI_IDL_MSG_MAGIC;
         self.abi_version = ABI_VERSION;
         self.crc32c = self.compute_crc_with_valid_magic();

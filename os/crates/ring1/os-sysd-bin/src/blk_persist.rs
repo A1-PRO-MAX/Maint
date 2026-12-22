@@ -11,20 +11,70 @@ use os_abi::blkdrv_shm::{
 };
 use os_abi::block_abi::{BlockGeometry, BlockTransportPort};
 use os_abi::console_shm::SYSD_WAKE_DRIVER_FAULT;
-use os_abi::constants::KERN_DRV_BLK_SHM_VA;
+use os_abi::constants::{
+    ABI_PAGE_BYTES, BLK_SECTOR_BYTES, BLK_SECTOR_BYTES_U64, KERN_DRV_BLK_SHM_VA,
+};
 use os_abi::error::KernelErrorCode;
 use os_abi::upcall_abi::KernelUpcallKind;
-use os_svc_storage::{BlockPoolStore, MemoryVolumeTable};
+use os_svc_storage::{BlockPoolStore, BlockRecoveryReport, MemoryVolumeTable};
 use os_user_rt::{Ring1PortalView, sys_driver_grant_bind};
 
 const SLOT_BLKDRV: u64 = 2;
-const Q2_PERSIST_POOL_UUID: u64 = 0x4741_5445_4F53_5132;
+pub const Q2_PERSIST_POOL_UUID: u64 = 0x4741_5445_4F53_5132;
 const Q2_PERSIST_OBJ_ID: u64 = 0x2026;
 const Q2_PERSIST_PAYLOAD: &[u8] = b"GATEOS_Q2_VTD_VIRTIO_PERSIST_V1";
 const Q3_POST_RESTART_OBJ_ID: u64 = 0x2027;
 const Q3_POST_RESTART_PAYLOAD: &[u8] = b"GATEOS_Q3_BLKDRV_POST_RESTART_OK";
+const SECTORS_PER_4K_BLOCK: u64 = (ABI_PAGE_BYTES as u64) / BLK_SECTOR_BYTES_U64;
 
-struct IsolatedBlkDrvPort<'a> {
+/// Persistent zero-`.data` value handle to the live CPL3 `BLKDRV.ELF` transport (`0` heap).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BlkDrvHandle {
+    pub attached: bool,
+    pub grant_epoch: u32,
+    pub next_seq: u32,
+    pub total_sectors: u64,
+    pub supports_flush: bool,
+}
+
+impl BlkDrvHandle {
+    pub const ZERO: Self = Self {
+        attached: false,
+        grant_epoch: 0,
+        next_seq: 0,
+        total_sectors: 0,
+        supports_flush: false,
+    };
+
+    #[inline]
+    #[must_use]
+    pub const fn total_4k_blocks(&self) -> u64 {
+        self.total_sectors / SECTORS_PER_4K_BLOCK
+    }
+
+    /// Borrow `portal` transiently to issue live VT-d-enforced sector I/O or `FLUSH`.
+    pub fn with_port<R>(
+        &mut self,
+        portal: &mut Ring1PortalView,
+        f: impl FnOnce(&mut IsolatedBlkDrvPort<'_>) -> R,
+    ) -> Option<R> {
+        if !self.attached || self.grant_epoch == 0 || self.total_sectors == 0 {
+            return None;
+        }
+        let mut port = IsolatedBlkDrvPort {
+            portal,
+            grant_epoch: self.grant_epoch,
+            next_seq: self.next_seq.max(1),
+            total_sectors: self.total_sectors,
+            supports_flush: self.supports_flush,
+        };
+        let out = f(&mut port);
+        self.next_seq = port.next_seq;
+        Some(out)
+    }
+}
+
+pub struct IsolatedBlkDrvPort<'a> {
     portal: &'a mut Ring1PortalView,
     grant_epoch: u32,
     next_seq: u32,
@@ -122,7 +172,7 @@ impl<'a> IsolatedBlkDrvPort<'a> {
 impl BlockTransportPort for IsolatedBlkDrvPort<'_> {
     fn geometry(&self) -> BlockGeometry {
         BlockGeometry {
-            sector_bytes: 512,
+            sector_bytes: BLK_SECTOR_BYTES as u32,
             total_sectors: self.total_sectors,
             supports_flush: self.supports_flush,
             read_only: false,
@@ -130,7 +180,10 @@ impl BlockTransportPort for IsolatedBlkDrvPort<'_> {
     }
 
     fn read_sectors(&mut self, lba: u64, dst: &mut [u8]) -> Result<(), KernelErrorCode> {
-        if dst.is_empty() || !dst.len().is_multiple_of(512) || dst.len() > 4096 {
+        if dst.is_empty()
+            || !dst.len().is_multiple_of(BLK_SECTOR_BYTES)
+            || dst.len() > ABI_PAGE_BYTES
+        {
             return Err(KernelErrorCode::InvalidLength);
         }
         let w = self.submit_cmd(BLKDRV_REQ_READ, lba, dst.len(), None, Some(dst))?;
@@ -147,7 +200,10 @@ impl BlockTransportPort for IsolatedBlkDrvPort<'_> {
         src: &[u8],
         flush_fua: bool,
     ) -> Result<(), KernelErrorCode> {
-        if src.is_empty() || !src.len().is_multiple_of(512) || src.len() > 4096 {
+        if src.is_empty()
+            || !src.len().is_multiple_of(BLK_SECTOR_BYTES)
+            || src.len() > ABI_PAGE_BYTES
+        {
             return Err(KernelErrorCode::InvalidLength);
         }
         let w = self.submit_cmd(BLKDRV_REQ_WRITE, lba, src.len(), Some(src), None)?;
@@ -177,27 +233,40 @@ impl BlockTransportPort for IsolatedBlkDrvPort<'_> {
     }
 }
 
-/// Non-destructively bind an isolated CPL3 `BLKDRV.ELF` disk during interactive boot and register
+/// Non-destructively bind an isolated CPL3 `BLKDRV.ELF` disk during interactive boot, keep its
+/// persistent [`BlkDrvHandle`] and recovered [`BlockPoolStore`] alive in `SYSD_STATE`, and register
 /// its real geometry/generation into `volumes` (`0` fake volumes if no VT-d disk is attached).
 pub fn probe_and_seed_online_volumes(
     portal: &mut Ring1PortalView,
     volumes: &mut MemoryVolumeTable<8, 16>,
-) -> u64 {
+    handle_out: &mut BlkDrvHandle,
+    store_out: &mut BlockPoolStore<16>,
+) -> Option<BlockRecoveryReport> {
     if sys_driver_grant_bind(SLOT_BLKDRV, DRV_GRANT_CMD_QUERY, 0, 0) != 1 {
-        return 0;
+        return None;
     }
     if portal.attach_blkdrv_shm(KERN_DRV_BLK_SHM_VA).is_err() {
-        return 0;
+        return None;
     }
     let Ok(mut blk) = IsolatedBlkDrvPort::bind_and_start(portal) else {
-        return 0;
+        return None;
     };
-    let mut pool = BlockPoolStore::<16>::new(Q2_PERSIST_POOL_UUID);
-    let sb_gen = pool
-        .recover_from_disk(&mut blk)
-        .map_or(1u32, |rep| (rep.recovered_records as u32).saturating_add(1));
+    let report = store_out.recover_from_disk(&mut blk).ok();
+    let sb_gen = report.map_or(1u32, |rep| (rep.recovered_records as u32).saturating_add(1));
+    *handle_out = BlkDrvHandle {
+        attached: true,
+        grant_epoch: blk.grant_epoch,
+        next_seq: blk.next_seq,
+        total_sectors: blk.total_sectors,
+        supports_flush: blk.supports_flush,
+    };
     let _ = volumes.register_volume(1, sb_gen, "blk0", false, false);
-    blk.total_sectors / 8
+    report.or(Some(BlockRecoveryReport {
+        gen_epoch: 1,
+        recovered_records: 0,
+        truncated_tail_slots: 0,
+        live_physical_bytes: 0,
+    }))
 }
 
 /// Supervise isolated CPL3 `BLKDRV.ELF` (`CR3 #3`), prove cold-reboot `S0SuperblockV2` + `CommitLog`

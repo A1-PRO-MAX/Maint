@@ -50,6 +50,11 @@ impl DevMgrLoop {
         self.ticks_executed
     }
 
+    /// Record one live Ring 1 watchdog supervisor heartbeat tick.
+    pub fn record_watchdog_tick(&mut self) {
+        self.ticks_executed = self.ticks_executed.saturating_add(1);
+    }
+
     /// Execute Stages `M0..=M5` across pluggable buses, declarative rules, governance admission,
     /// open `ClassManagerRegistry`, `CompositeBindTable`, heartbeats, and `ProcControlPort`.
     // ALLOW_REASON: zero-copy orchestrator tick borrows independent Ring 1 subsystems without alloc.
