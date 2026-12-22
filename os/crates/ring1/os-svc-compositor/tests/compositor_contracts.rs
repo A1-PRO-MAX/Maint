@@ -1,6 +1,6 @@
 //! Contract tests for Ring 1 DOD `os-svc-compositor`.
 
-use os_abi::color_abi::{ClientPaletteV2, PAL_BG, PAL_FG, PAL_PATH_FG};
+use os_abi::color_abi::{PAL_BG, PAL_FG, PAL_PATH_FG};
 use os_abi::compositor_abi::{
     CompositorLayerKind, SURFACE_CAP_TRUSTED_OVERLAY, SURFACE_LAYER_FLAG_DIRECT_BLIT_ELIGIBLE,
     SURFACE_LAYER_FLAG_TRUSTED_OVERLAY, SurfaceLayerDescV2,
@@ -128,7 +128,7 @@ fn glyph_8x16_distinguishes_case_and_rasterizes_dirty_span_only() {
     glyphs[1] = u16::from(b'a');
     fgs[0] = PAL_PATH_FG;
     let spans = [(0u8, 1u8), (0, 0), (0, 0)];
-    let theme = ClientPaletteV2::slate_dark();
+    let theme = os_gfx_raster::slate_dark_palette();
     let params = RasterGridParams {
         cols: 16,
         rows: 3,

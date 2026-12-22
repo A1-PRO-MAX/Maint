@@ -2,14 +2,14 @@
 
 use os_abi::{
     ASYNC_SQE_FLAG_DOORBELL_COALESCE, AsyncCqeV2, AsyncEventKind, AsyncPriorityClass, AsyncSqeV2,
-    CONSOLE_PORTAL_FLAG_HAS_GOP, CONSOLE_PORTAL_FLAG_INTERACTIVE, ClientPaletteV2,
-    CompositorLayerKind, ConsoleShmPortalHeaderV2, ConsoleThemePreset, DOMAIN_CONSOLE, DirtyRectV2,
+    CONSOLE_PORTAL_FLAG_HAS_GOP, CONSOLE_PORTAL_FLAG_INTERACTIVE, CompositorLayerKind,
+    ConsoleShmPortalHeaderV2, ConsoleThemePreset, DOMAIN_CONSOLE, DirtyRectV2,
     INIT_USER_FLAG_INTERACTIVE, InitUserProcessDescV2, KERN_CONSOLE_SHM_IDL_BUF_BYTES,
     KERN_CONSOLE_SHM_IDL_REP_OFF, KERN_CONSOLE_SHM_IDL_REQ_OFF, KERN_CONSOLE_SHM_INPUT_RING_OFF,
     KERN_CONSOLE_SHM_INPUT_SLOTS, KERN_CONSOLE_SHM_SURFACE_OFF, KERN_USER_CONSOLE_BASE_VA,
     KERN_USER_CONSOLE_SHM_VA, KERN_USER_CONSOLE_STACK_GUARD_VA, KERN_USER_CONSOLE_STACK_TOP_VA,
-    KernelErrorCode, PAL_BG, PAL_CURSOR, PAL_FG, PAL_PATH_FG, PAL_PROMPT_OK,
-    SURFACE_LAYER_FLAG_DIRECT_BLIT_ELIGIBLE, SurfaceLayerDescV2, UI_PIXEL_FMT_BGRX8888,
+    KernelErrorCode, SURFACE_LAYER_FLAG_DIRECT_BLIT_ELIGIBLE, SurfaceLayerDescV2,
+    UI_PIXEL_FMT_BGRX8888,
 };
 
 #[test]
@@ -168,14 +168,12 @@ fn surface_layer_async_sqe_cqe_and_themes_validate() {
     .seal();
     assert_eq!(cqe.validate(), Ok(()));
 
-    let mocha = ClientPaletteV2::slate_dark();
-    assert_eq!(mocha.color(PAL_BG), 0x001E_1E2E);
-    assert_eq!(mocha.color(PAL_FG), 0x00CD_D6F4);
-    assert_eq!(mocha.color(PAL_PATH_FG), 0x00F5_C2E7);
-    assert_eq!(mocha.color(PAL_PROMPT_OK), 0x0089_B4FA);
-    assert_eq!(mocha.color(PAL_CURSOR), 0x00F5_E0DC);
     assert_eq!(
         ConsoleThemePreset::from_name_bytes(b"midnight"),
         Some(ConsoleThemePreset::MidnightBlue)
+    );
+    assert_eq!(
+        ConsoleThemePreset::from_name_bytes(b"slate-dark"),
+        Some(ConsoleThemePreset::SlateDark)
     );
 }

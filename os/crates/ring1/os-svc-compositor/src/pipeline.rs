@@ -7,8 +7,10 @@ use os_abi::constants::{
 };
 use os_abi::display_abi::DirtyRectV2;
 pub use os_abi::display_abi::RasterGridParams;
-use os_abi::display_geom::{
-    draw_ascii_clipped, encode_pixel_v2, rasterize_soa_grid_diff_raw, write_glyph_row_8px,
+use os_abi::display_geom::encode_pixel_v2;
+use os_gfx_raster::{
+    draw_ascii_clipped, glyph_8x16_ref, rasterize_soa_grid_diff_raw, trusted_palette_by_preset,
+    write_glyph_row_8px,
 };
 
 use crate::scene::LayerScene;
@@ -34,7 +36,7 @@ impl TextSurfaceRasterizer {
         theme: ClientPaletteV2,
         summary_line: &str,
     ) -> u64 {
-        let trusted = TrustedPaletteV2::by_preset(
+        let trusted = trusted_palette_by_preset(
             ConsoleThemePreset::from_u16(theme.preset_id).unwrap_or(ConsoleThemePreset::SlateDark),
         );
         rasterize_approval_card_overlay(
@@ -154,7 +156,7 @@ pub fn rasterize_approval_card_band(
             } else {
                 0x3F
             };
-            let bits = os_abi::glyph_font::glyph_8x16_ref(g);
+            let bits = glyph_8x16_ref(g);
             for (gr, &row_bits) in bits.iter().enumerate() {
                 let py = ly + gr;
                 if py < y0 || py >= y1 {

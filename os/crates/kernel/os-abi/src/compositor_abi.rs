@@ -12,7 +12,8 @@ pub use crate::init_proc_abi::{
     INIT_USER_FLAG_ALL, INIT_USER_FLAG_INTERACTIVE, INIT_USER_FLAG_SELFCHECK, InitUserProcessDescV2,
 };
 pub use crate::surface_lease::{
-    SURFACE_LEASE_MAX_OCCLUDERS, SurfaceLeaseTable, SurfaceLeaseV2, clip_rect_against_lease,
+    SURFACE_LEASE_MAX_OCCLUDERS, SURFACE_LEASE_SYNC_MAX_SLOTS, SurfaceLeaseSyncSlotV2,
+    SurfaceLeaseTable, SurfaceLeaseV2, clip_rect_against_lease,
 };
 
 /// Compositor Z-layer hierarchy enforcing trusted approval non-occlusion.

@@ -365,6 +365,7 @@ impl SysdRuntimeState {
             .compositor
             .scene_mut()
             .remove_layer(2, u32::from(DOMAIN_GOV));
+        self.publish_compositor_leases(portal, false);
         let render_ep = self.stream_ring.render_epoch();
         portal.with_regions(|r| {
             r.ipc_reply.reset_header();
@@ -409,6 +410,7 @@ impl SysdRuntimeState {
             policy_epoch,
             now_tick,
         )?;
+        self.publish_compositor_leases(portal, true);
         self.render_t2_modal_overlay(portal, &hdr, domain_id, operation_id, card);
 
         // Isolated Ring 1 modal decision loop: Ring 2 NEVER receives [A]/[D] keystrokes.

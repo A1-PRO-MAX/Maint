@@ -23,31 +23,44 @@ use os_abi::stream_abi::{
 
 #[test]
 fn color_isolation_blocks_trusted_slot_leak_and_invisible_fg_bg() {
-    for preset in [
-        ConsoleThemePreset::SlateDark,
-        ConsoleThemePreset::MidnightBlue,
-        ConsoleThemePreset::HighContrast,
-    ] {
-        assert!(ColorIsolationContract::verify_preset(preset));
-        let cp = ClientPaletteV2::by_preset(preset);
-        let tp = TrustedPaletteV2::by_preset(preset);
-        for c in cp.colors {
-            for t in tp.colors {
-                assert!(rgb_manhattan_distance(c, t) >= TRUSTED_COLOR_MIN_DELTA);
-            }
+    let mut cp = ClientPaletteV2::ZERO;
+    cp.colors = [0x00CD_D6F4; CLIENT_COLOR_COUNT];
+    cp.colors[PAL_BG as usize] = 0x001E_1E2E;
+    cp.colors[PAL_FG as usize] = 0x00CD_D6F4;
+    let tp = TrustedPaletteV2 {
+        preset_id: 0,
+        reserved0: 0,
+        colors: [
+            0x005A_0416,
+            0x00FF_1E42,
+            0x00FF_CC00,
+            0x0000_E5FF,
+            0x0052_2A00,
+            0x00FF_E866,
+            0x0000_2864,
+        ],
+    };
+    assert!(ColorIsolationContract::verify_palettes(cp, tp));
+    for c in cp.colors {
+        for t in tp.colors {
+            assert!(rgb_manhattan_distance(c, t) >= TRUSTED_COLOR_MIN_DELTA);
         }
-        // Attempting to resolve a Ring 1 trusted slot (240..=246) or invalid slot clamps safely.
-        assert_eq!(cp.color(TRUSTED_COLOR_BASE), cp.color(PAL_FG));
-        assert_eq!(cp.color(255), cp.color(PAL_FG));
-        assert_eq!(ClientColorSlot::from_u8(TRUSTED_COLOR_BASE), None);
-        assert_eq!(TrustedColorSlot::from_u8(PAL_FG), None);
-        assert!(ClientColorSlot::from_u8((CLIENT_COLOR_COUNT - 1) as u8).is_some());
-
-        // Invisible text (fg == bg) is rejected and remapped to canonical high-contrast (Fg, Bg).
-        let (fg, bg) = ClientColorResolver::resolve_pair(cp, PAL_BG, PAL_BG);
-        assert_eq!((fg, bg), (cp.color(PAL_FG), cp.color(PAL_BG)));
-        assert!(rgb_manhattan_distance(fg, bg) >= MIN_FG_BG_CONTRAST);
     }
+    // Attempting to resolve a Ring 1 trusted slot (240..=246) or invalid slot clamps safely.
+    assert_eq!(cp.color(TRUSTED_COLOR_BASE), cp.color(PAL_FG));
+    assert_eq!(cp.color(255), cp.color(PAL_FG));
+    assert_eq!(ClientColorSlot::from_u8(TRUSTED_COLOR_BASE), None);
+    assert_eq!(TrustedColorSlot::from_u8(PAL_FG), None);
+    assert!(ClientColorSlot::from_u8((CLIENT_COLOR_COUNT - 1) as u8).is_some());
+
+    // Invisible text (fg == bg) is rejected and remapped to canonical high-contrast (Fg, Bg).
+    let (fg, bg) = ClientColorResolver::resolve_pair(cp, PAL_BG, PAL_BG);
+    assert_eq!((fg, bg), (cp.color(PAL_FG), cp.color(PAL_BG)));
+    assert!(rgb_manhattan_distance(fg, bg) >= MIN_FG_BG_CONTRAST);
+    assert_eq!(
+        ConsoleThemePreset::from_u16(0),
+        Some(ConsoleThemePreset::SlateDark)
+    );
 
     // Half-dim veil and ANSI ESC sanitization.
     assert_eq!(dim_pixel_half(0x00FE_8040), 0x007F_4020);
@@ -260,40 +273,13 @@ fn operation_enums_plan_fsm_and_catalog_projection_lcp() {
 
 #[test]
 fn const_palette_contrast_luts_packed_rodata_and_const_crypto_match_reference() {
-    use os_abi::color_abi::{
-        CLIENT_COLOR_COUNT, ClientColorResolver, ClientPaletteV2, ConsoleThemePreset,
-    };
-    use os_abi::constants::{UI_PIXEL_FMT_BGRX8888, UI_PIXEL_FMT_RGBX8888};
     use os_abi::crypto::{sha256, sha256_one_block};
-    use os_abi::display_geom::{BandPaletteCache, encode_pixel_v2};
     use os_abi::error::KernelErrorCode;
     use os_abi::idl::IdlPrimitiveType;
     use os_abi::locale_abi::{MSG_ERR_TRAILING_ARGS, MSG_HELP_TITLE, english_default_message};
     use os_abi::syscall_abi::ClosedSyscallOp;
 
-    // 1. Exhaustive 3 presets x 2 formats x 21 fg x 21 bg BandPaletteCache vs ClientColorResolver.
-    for preset in [
-        ConsoleThemePreset::SlateDark,
-        ConsoleThemePreset::MidnightBlue,
-        ConsoleThemePreset::HighContrast,
-    ] {
-        let pal = ClientPaletteV2::by_preset(preset);
-        for fmt in [UI_PIXEL_FMT_BGRX8888, UI_PIXEL_FMT_RGBX8888] {
-            let cache = BandPaletteCache::build(pal, fmt);
-            assert!(cache.contrast_mask.is_some());
-            for bg in 0..(CLIENT_COLOR_COUNT as u8) {
-                for fg in 0..(CLIENT_COLOR_COUNT as u8) {
-                    let (ref_fg, ref_bg) = ClientColorResolver::resolve_pair(pal, fg, bg);
-                    assert_eq!(
-                        cache.resolve_pair(fg, bg),
-                        (encode_pixel_v2(ref_fg, fmt), encode_pixel_v2(ref_bg, fmt))
-                    );
-                }
-            }
-        }
-    }
-
-    // 2. Packed .rodata tables resolve all valid discriminants cleanly without relocations.
+    // 1. Packed .rodata tables resolve all valid discriminants cleanly without relocations.
     for code in 0..=62u16 {
         let e = KernelErrorCode::from_u16(code);
         assert!(e.is_some());

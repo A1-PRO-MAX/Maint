@@ -17,4 +17,4 @@ os-svc-devmgr = { workspace = true }
 os-svc-governance = { workspace = true, default-features = false }
 os-svc-procmgr = { workspace = true }
 os-svc-storage = { workspace = true, default-features = false }
-os-user-rt = { workspace = true }
+os-user-rt = { workspace = true, features = ["ring1-broker"] }

@@ -134,7 +134,7 @@ pub fn proof_color_isolation_contract_all_presets_disjoint() {
     let Some(preset) = ConsoleThemePreset::from_u16(preset_raw) else {
         return;
     };
-    assert!(ColorIsolationContract::verify_preset(preset));
+    assert!(os_gfx_raster::verify_preset_isolation(preset));
 }
 
 // 2. ClientColorResolver clamps invalid/trusted slots (21..=255), blocks fg==bg camouflage,
@@ -149,8 +149,8 @@ pub fn proof_client_color_resolver_clamps_trusted_slots_and_blocks_camo() {
     let Some(preset) = ConsoleThemePreset::from_u16(preset_raw) else {
         return;
     };
-    let client = ClientPaletteV2::by_preset(preset);
-    let trusted = TrustedPaletteV2::by_preset(preset);
+    let client = os_gfx_raster::client_palette_by_preset(preset);
+    let trusted = os_gfx_raster::trusted_palette_by_preset(preset);
     let (rfg, rbg) = ClientColorResolver::resolve_pair(client, fg_slot, bg_slot);
     assert!(rfg != rbg);
     assert!(rgb_manhattan_distance(rfg, rbg) >= MIN_FG_BG_CONTRAST);
@@ -1324,7 +1324,7 @@ pub fn proof_binary_locale_pack_rejects_esc_bidi_and_oob() {
 pub fn proof_band_packed_cell_and_scrollbar_bounds() {
     use os_abi::color_abi::{CLIENT_COLOR_COUNT, ClientPaletteV2, PAL_BG, PAL_FG};
     use os_abi::display_abi::{PackedCell, ScrollbarMetrics};
-    use os_abi::display_geom::rasterize_scrollbar_band;
+    use os_gfx_raster::rasterize_scrollbar_band;
 
     let glyph: u16 = kani::any();
     let fg: u8 = kani::any();
@@ -1364,7 +1364,7 @@ pub fn proof_band_packed_cell_and_scrollbar_bounds() {
         16,
         16,
         0,
-        ClientPaletteV2::slate_dark(),
+        os_gfx_raster::slate_dark_palette(),
         &mut pixels,
     );
     if let Some(r) = rect {
@@ -1413,10 +1413,10 @@ pub fn proof_eevdf_vlag_and_timer_next_expiry_bounds() {
 #[kani::unwind(6)]
 pub fn proof_exact_coalesce_zero_pixel_leak_and_pointer_event_bounds() {
     use os_abi::display_abi::DirtyRectV2;
-    use os_abi::display_geom::coalesce_dirty_rects_exact;
     use os_abi::pointer_abi::{
         PTR_BTN_ALL, PTR_FLAG_ALL, PointerEventKind, PointerEventV2, PointerSeatRole,
     };
+    use os_gfx_raster::coalesce_dirty_rects_exact;
 
     let x0: u16 = kani::any();
     let y0: u16 = kani::any();
@@ -1581,7 +1581,8 @@ pub fn proof_driver_authority_non_pcie_uid_exclusivity_and_realm_gate() {
 #[kani::unwind(6)]
 pub fn proof_seamless_statusbar_and_surface_lease_zero_oob() {
     use os_abi::compositor_abi::{SurfaceLeaseV2, clip_rect_against_lease};
-    use os_abi::display_abi::{DirtyRectV2, viewport_row_y_bounds};
+    use os_abi::display_abi::DirtyRectV2;
+    use os_gfx_raster::viewport_row_y_bounds;
 
     let fb_w: u16 = kani::any();
     let fb_h: u16 = kani::any();

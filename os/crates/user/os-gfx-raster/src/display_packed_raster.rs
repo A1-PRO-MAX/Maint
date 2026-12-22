@@ -1,17 +1,20 @@
 //! Packed-cell band-staged 8x16 rasterizer & pixel-exact right-margin scrollbar renderer
 //! (`#![no_std]`, `#![forbid(unsafe_code)]`, zero heap, pre-encoded 21-color LUT, space fast-path).
 
-use crate::color_abi::{
+use os_abi::color_abi::{
     CLIENT_COLOR_COUNT, ClientPaletteV2, ConsoleThemePreset, MIN_FG_BG_CONTRAST, PAL_BG,
     PAL_CONTEXT_FG, PAL_CURSOR, PAL_FG, PAL_LIST_SEL_BG, rgb_manhattan_distance,
 };
-use crate::constants::{
+use os_abi::constants::{
     UI_GLYPH_HEIGHT_PX, UI_GLYPH_WIDTH_PX, UI_PIXEL_FMT_BGRX8888, UI_PIXEL_FMT_RGBX8888,
 };
-use crate::display_abi::{PackedCell, PackedGridBandParams};
-use crate::display_geom::{DirtyRectV2, encode_pixel_v2, viewport_pad_x, viewport_row_y_bounds};
+use os_abi::display_abi::{PackedCell, PackedGridBandParams};
+use os_abi::display_geom::{DirtyRectV2, encode_pixel_v2};
+
 use crate::display_raster::write_glyph_row_8px;
 use crate::glyph_font::glyph_8x16_ref;
+use crate::palettes::client_palette_by_preset;
+use crate::viewport::{viewport_pad_x, viewport_row_y_bounds};
 
 const PRESET_ORDER: [ConsoleThemePreset; 3] = [
     ConsoleThemePreset::SlateDark,
@@ -21,15 +24,12 @@ const PRESET_ORDER: [ConsoleThemePreset; 3] = [
 
 /// Compile-time pre-encoded native pixel LUTs (`3 presets x 2 formats [BGRX, RGBX] x 21 slots = 504 B`).
 pub const ENCODED_CLIENT_PALETTES: [[[u32; CLIENT_COLOR_COUNT]; 2]; 3] = {
-    let (mut out, fmts) = (
-        [[[0u32; CLIENT_COLOR_COUNT]; 2]; 3],
-        [UI_PIXEL_FMT_BGRX8888, UI_PIXEL_FMT_RGBX8888],
-    );
+    let mut out = [[[0u32; CLIENT_COLOR_COUNT]; 2]; 3];
     let mut p = 0usize;
     while p < 3 {
-        let pal = ClientPaletteV2::by_preset(PRESET_ORDER[p]);
-        out[p][0] = encode_palette_lut(pal, fmts[0]);
-        out[p][1] = encode_palette_lut(pal, fmts[1]);
+        let pal = client_palette_by_preset(PRESET_ORDER[p]);
+        out[p][0] = encode_palette_lut(pal, UI_PIXEL_FMT_BGRX8888);
+        out[p][1] = encode_palette_lut(pal, UI_PIXEL_FMT_RGBX8888);
         p += 1;
     }
     out
@@ -40,7 +40,7 @@ pub const ENCODED_CLIENT_PALETTES: [[[u32; CLIENT_COLOR_COUNT]; 2]; 3] = {
 pub const CONTRAST_OK_MASK: [[u32; CLIENT_COLOR_COUNT]; 3] = {
     let (mut out, mut p) = ([[0u32; CLIENT_COLOR_COUNT]; 3], 0usize);
     while p < 3 {
-        let (pal, mut bg) = (ClientPaletteV2::by_preset(PRESET_ORDER[p]), 0usize);
+        let (pal, mut bg) = (client_palette_by_preset(PRESET_ORDER[p]), 0usize);
         while bg < CLIENT_COLOR_COUNT {
             let (mut mask, mut fg) = (0u32, 0usize);
             while fg < CLIENT_COLOR_COUNT {
@@ -65,47 +65,44 @@ pub struct BandPaletteCache {
     pub contrast_mask: Option<[u32; CLIENT_COLOR_COUNT]>,
 }
 
+#[inline(always)]
+const fn clamp_slot(slot: u8, fallback: u8) -> usize {
+    if (slot as usize) < CLIENT_COLOR_COUNT {
+        slot as usize
+    } else {
+        fallback as usize
+    }
+}
+
 impl BandPaletteCache {
     #[inline]
     #[must_use]
     pub fn build(theme: ClientPaletteV2, pixel_format: u16) -> Self {
         let std_preset = ConsoleThemePreset::from_u16(theme.preset_id)
-            .filter(|&p| theme.colors == ClientPaletteV2::by_preset(p).colors);
-        if let Some(p) = std_preset {
-            let pi = p as usize;
-            let pal_lut = if pixel_format == UI_PIXEL_FMT_BGRX8888 {
-                ENCODED_CLIENT_PALETTES[pi][0]
-            } else if pixel_format == UI_PIXEL_FMT_RGBX8888 {
-                ENCODED_CLIENT_PALETTES[pi][1]
-            } else {
-                encode_palette_lut(theme, pixel_format)
-            };
-            return Self {
-                theme,
-                pal_lut,
-                contrast_mask: Some(CONTRAST_OK_MASK[pi]),
-            };
-        }
+            .filter(|&p| theme.colors == client_palette_by_preset(p).colors);
+        let (pal_lut, contrast_mask) = match std_preset {
+            Some(p) => {
+                let pi = p as usize;
+                let lut = match pixel_format {
+                    UI_PIXEL_FMT_BGRX8888 => ENCODED_CLIENT_PALETTES[pi][0],
+                    UI_PIXEL_FMT_RGBX8888 => ENCODED_CLIENT_PALETTES[pi][1],
+                    _ => encode_palette_lut(theme, pixel_format),
+                };
+                (lut, Some(CONTRAST_OK_MASK[pi]))
+            }
+            None => (encode_palette_lut(theme, pixel_format), None),
+        };
         Self {
             theme,
-            pal_lut: encode_palette_lut(theme, pixel_format),
-            contrast_mask: None,
+            pal_lut,
+            contrast_mask,
         }
     }
 
     #[inline(always)]
     #[must_use]
     pub const fn resolve_pair(&self, fg_slot: u8, bg_slot: u8) -> (u32, u32) {
-        let f_idx = if (fg_slot as usize) < CLIENT_COLOR_COUNT {
-            fg_slot as usize
-        } else {
-            PAL_FG as usize
-        };
-        let b_idx = if (bg_slot as usize) < CLIENT_COLOR_COUNT {
-            bg_slot as usize
-        } else {
-            PAL_BG as usize
-        };
+        let (f_idx, b_idx) = (clamp_slot(fg_slot, PAL_FG), clamp_slot(bg_slot, PAL_BG));
         let ok = match &self.contrast_mask {
             Some(masks) => (masks[b_idx] & (1u32 << f_idx)) != 0,
             None => {

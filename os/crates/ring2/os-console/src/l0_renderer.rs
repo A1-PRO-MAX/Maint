@@ -5,15 +5,17 @@ use os_abi::catalog_view::CatalogProjectionView;
 use os_abi::color_abi::{ClientPaletteV2, PAL_FG, PAL_LIST_SEL_BG};
 use os_abi::display_abi::{
     DirtyRectV2, DirtyRowMask128, PackedCell, PackedGridBandParams, ScrollbarDrawOp,
-    ScrollbarMetrics, viewport_row_y_bounds,
-};
-use os_abi::display_geom::{
-    coalesce_dirty_rects as abi_coalesce, coalesce_dirty_rects_exact as abi_coalesce_exact,
-    erase_rect_band, rasterize_packed_grid_band, rasterize_scrollbar_band,
+    ScrollbarMetrics,
 };
 use os_abi::fast_status::KernelFastStatusSnapshot;
 use os_abi::stream_abi::RenderFrameBudget;
 use os_abi::units::ByteFormatStyle;
+use os_gfx_raster::{
+    coalesce_dirty_rects as abi_coalesce, coalesce_dirty_rects_exact as abi_coalesce_exact,
+    erase_rect_band, rasterize_packed_grid_band, rasterize_scrollbar_band, slate_dark_palette,
+    viewport_row_y_bounds,
+};
+use os_user_procmgr::UserProcessManager;
 
 use crate::console_history::ConsoleHistory;
 use crate::draft_drawer::DraftState;
@@ -306,7 +308,7 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
         assert!(COLS > 0 && COLS <= 255 && ROWS > 0 && ROWS <= 128 && COLS * ROWS == CELLS);
         Self {
             catalog: BssSlotOption::none(CatalogProjectionView::ZERO),
-            user_procmgr: os_user_procmgr::UserProcessManager::ZERO,
+            user_procmgr: UserProcessManager::ZERO,
             grid: TerminalGridSoA::ZERO,
             scrollback: ScrollbackRing::ZERO,
             theme: ClientPaletteV2::ZERO,
@@ -352,44 +354,19 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
     pub fn with_empty<R>(f: impl FnOnce(&mut Self) -> R) -> R {
         assert!(COLS > 0 && COLS <= 255 && ROWS > 0 && ROWS <= 128 && COLS * ROWS == CELLS);
         let mut this = Self {
-            catalog: BssSlotOption::none(CatalogProjectionView::ZERO),
-            user_procmgr: os_user_procmgr::UserProcessManager::new(),
-            grid: TerminalGridSoA::ZERO,
-            scrollback: ScrollbackRing::ZERO,
-            theme: ClientPaletteV2::slate_dark(),
-            history: ConsoleHistory::new(),
+            user_procmgr: UserProcessManager::new(),
+            theme: slate_dark_palette(),
             stream_consumer: StreamOutputConsumer::new(RenderFrameBudget::DEFAULT_INTERACTIVE),
-            predict_mode: PredictionViewMode::Inline,
-            draft: DraftState::new_const(),
-            completion_scratch: CompletionPlan::empty(),
-            wire_scratch: [0u8; 512],
-            history_nav: None,
-            active_pipe_stages: BssOption::None,
-            active_byte_format: ByteFormatStyle::DualIec,
-            active_job_id: None,
-            selected_job_id: None,
             active_session_id: 1,
-            active_req_seq: 0,
-            last_tick: 0,
-            principal_kind: 0,
-            principal_max_tier: 0,
-            held_rights: 0,
             policy_epoch: 1,
             focus_generation: 1,
             last_cmd_ok: true,
             prompt_row: 1,
-            listview_drawn_rows: 0,
             active_workspace: *b"workspace\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0",
             active_workspace_len: 9,
-            last_fast_status_seq: 0,
             last_fast_status: KernelFastStatusSnapshot::EMPTY,
-            scroll_offset: 0,
-            last_scrollbar: ScrollbarMetrics::EMPTY,
-            scrollbar_vis: ScrollbarVisibility::Hidden,
             scrollbar_autohide_ticks: DEFAULT_SCROLLBAR_AUTOHIDE_TICKS,
-            needs_backdrop_flush: false,
-            in_input_batch: false,
-            prompt_dirty: false,
+            ..Self::ZERO
         };
         this.grid.visible_cols = COLS as u16;
         this.grid.visible_rows = ROWS as u16;
@@ -402,49 +379,25 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
         f(&mut this)
     }
 
-    /// Construct an empty const-initialized instance (host tests and `new()`).
     #[must_use]
     pub const fn new_const() -> Self {
         assert!(COLS > 0 && COLS <= 255 && ROWS > 0 && ROWS <= 128 && COLS * ROWS == CELLS);
         Self {
-            catalog: BssSlotOption::none(CatalogProjectionView::ZERO),
-            user_procmgr: os_user_procmgr::UserProcessManager::new(),
+            user_procmgr: UserProcessManager::new(),
             grid: TerminalGridSoA::new(COLS as u16, ROWS as u16),
             scrollback: ScrollbackRing::new(),
-            theme: ClientPaletteV2::slate_dark(),
-            history: ConsoleHistory::new(),
+            theme: slate_dark_palette(),
             stream_consumer: StreamOutputConsumer::new(RenderFrameBudget::DEFAULT_INTERACTIVE),
-            predict_mode: PredictionViewMode::Inline,
-            draft: DraftState::new_const(),
-            completion_scratch: CompletionPlan::empty(),
-            wire_scratch: [0u8; 512],
-            history_nav: None,
-            active_pipe_stages: BssOption::None,
-            active_byte_format: ByteFormatStyle::DualIec,
-            active_job_id: None,
-            selected_job_id: None,
             active_session_id: 1,
-            active_req_seq: 0,
-            last_tick: 0,
-            principal_kind: 0,
-            principal_max_tier: 0,
-            held_rights: 0,
             policy_epoch: 1,
             focus_generation: 1,
             last_cmd_ok: true,
             prompt_row: 1,
-            listview_drawn_rows: 0,
             active_workspace: *b"workspace\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0",
             active_workspace_len: 9,
-            last_fast_status_seq: 0,
-            last_fast_status: os_abi::fast_status::KernelFastStatusSnapshot::EMPTY,
-            scroll_offset: 0,
-            last_scrollbar: ScrollbarMetrics::EMPTY,
-            scrollbar_vis: ScrollbarVisibility::Hidden,
+            last_fast_status: KernelFastStatusSnapshot::EMPTY,
             scrollbar_autohide_ticks: DEFAULT_SCROLLBAR_AUTOHIDE_TICKS,
-            needs_backdrop_flush: false,
-            in_input_batch: false,
-            prompt_dirty: false,
+            ..Self::ZERO
         }
     }
 }

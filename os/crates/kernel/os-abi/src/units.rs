@@ -276,8 +276,9 @@ pub const fn format_duration_human(secs: u64, dst: &mut [u8], pos: usize) -> usi
     }
     if secs < 3_600 {
         let mut p = write_u64_unit(dst, pos, secs / 60, "m");
-        if secs % 60 > 0 {
-            p = write_2d_unit(dst, p, secs % 60, "s");
+        let rem = secs % 60;
+        if rem > 0 {
+            p = write_2d_unit(dst, p, rem, "s");
         }
         return p;
     }
@@ -363,8 +364,8 @@ const fn byte_suffix_multiplier(bytes: &[u8], start: usize) -> Option<u64> {
             b'i' => prefix_power(b0, true),
             _ => None,
         },
-        3 if bytes[start + 1].to_ascii_lowercase() == b'i'
-            && bytes[start + 2].to_ascii_lowercase() == b'b' =>
+        3 if bytes[start + 1].eq_ignore_ascii_case(&b'i')
+            && bytes[start + 2].eq_ignore_ascii_case(&b'b') =>
         {
             prefix_power(b0, true)
         }

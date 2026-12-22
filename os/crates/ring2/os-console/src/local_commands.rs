@@ -132,7 +132,7 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
 
         let hints = locale.resolve(MSG_STATUS_HINTS, english_default_message(MSG_STATUS_HINTS));
         let hints_cols = hints.chars().count();
-        if vc >= left_end + hints_cols + 1 {
+        if vc > left_end + hints_cols {
             let start_c = vc - hints_cols;
             self.grid
                 .fill_span(bar_row, left_end, start_c, 0x20, PAL_FG, PAL_LIST_SEL_BG);

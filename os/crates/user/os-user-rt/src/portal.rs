@@ -1,53 +1,59 @@
 //! Zero-copy asymmetric shared-memory console portal views (`Ring1PortalView`, `Ring2PortalView`).
 //!
-//! Enforces strict Rust-level + hardware-PTE 4 KiB memory-domain asymmetry across Ring 1 (`CR3 #1`)
-//! and Ring 2 (`CR3 #2`) using **1** audited `unsafe` block total (`<= 4` crate unsafe budget):
-//! - Domain A (Page 0): `R1:RO, R2:RO` (`Header`, `KernelFastStatusV2`, `ConsoleLiveTelemetryV2`)
-//! - Domain B (Page 1): `R1:RW, R2:UNMAPPED` (`AuthenticatedPeer`, `UpcallRing` — absent in Ring 2)
-//! - Domain C1 (Page 2): `R1:RO, R2:RO` (`InputRing` producer head + 64 `KeyEventV2` slots)
-//! - Domain C2 (Page 3): `R1:RW, R2:RW` (`InputRing` consumer tail, `Heartbeat`, `DirtyBatch`)
-//! - Domain C3 (Page 4): `R1:RO, R2:RW` (`ConsoleIpcRequestV2`)
-//! - Domain D (Pages 5..15): `R1:RW, R2:RO` (`ConsoleIpcReplyV2`, `CatalogProjectionView`, `LOCALE`)
-//! - Domain E (Pages 16+): `R1:RW, R2:RW` (L0 Pixel Surface)
+//! Enforces Rust-level + hardware-PTE 4 KiB memory-domain asymmetry across Ring 1 (`CR3 #1`)
+//! and Ring 2 (`CR3 #2`) using **1** audited `unsafe` block total (`<= 4` crate unsafe budget).
 
 use core::sync::atomic::{AtomicU32, Ordering};
 
+#[cfg(feature = "ring1-broker")]
 use os_abi::blkdrv_shm::{BLKDRV_SHM_DATA_OFF, BlkDrvPortalV2};
 use os_abi::catalog_view::CatalogProjectionView;
 use os_abi::compositor_abi::ConsoleShmPortalHeaderV2;
+#[cfg(feature = "ring1-broker")]
+use os_abi::compositor_abi::SurfaceLeaseSyncSlotV2;
 use os_abi::console_shm::{
-    ConsoleDirtyBatchV2, ConsoleIpcReplyV2, ConsoleIpcRequestV2, ConsoleLiveTelemetryV2,
-    ConsoleTypedTableReplyV2, SHM_INPUT_RING_PROD_HEAD_OFF, SHM_INPUT_RING_SLOTS_OFF,
-    SHM_UPCALL_RING_CONS_TAIL_OFF, SHM_UPCALL_RING_PROD_HEAD_OFF, SHM_UPCALL_RING_SLOTS_OFF,
+    ConsoleDirtyBatchV2, ConsoleIpcReplyV2, ConsoleIpcRequestV2, ConsoleTypedTableReplyV2,
+    SHM_INPUT_RING_PROD_HEAD_OFF, SHM_INPUT_RING_SLOTS_OFF,
+};
+#[cfg(feature = "ring1-broker")]
+use os_abi::console_shm::{
+    ConsoleLiveTelemetryV2, SHM_UPCALL_RING_CONS_TAIL_OFF, SHM_UPCALL_RING_PROD_HEAD_OFF,
+    SHM_UPCALL_RING_SLOTS_OFF,
 };
 use os_abi::constants::{
     KERN_CONSOLE_SHM_CATALOG_OFF, KERN_CONSOLE_SHM_DIRTY_BATCH_OFF,
     KERN_CONSOLE_SHM_FAST_STATUS_OFF, KERN_CONSOLE_SHM_HEARTBEAT_OFF,
-    KERN_CONSOLE_SHM_INPUT_CONS_OFF, KERN_CONSOLE_SHM_IPC_REPLY_OFF,
-    KERN_CONSOLE_SHM_LIVE_TELEM_OFF, KERN_CONSOLE_SHM_LOCALE_BYTES, KERN_CONSOLE_SHM_LOCALE_OFF,
-    KERN_CONSOLE_SHM_PEER_OFF, KERN_CONSOLE_SHM_POINTER_CONS_OFF,
+    KERN_CONSOLE_SHM_INPUT_CONS_OFF, KERN_CONSOLE_SHM_IPC_REPLY_OFF, KERN_CONSOLE_SHM_LOCALE_BYTES,
+    KERN_CONSOLE_SHM_LOCALE_OFF, KERN_CONSOLE_SHM_POINTER_CONS_OFF,
     KERN_CONSOLE_SHM_POINTER_RING_OFF, KERN_CONSOLE_SHM_POINTER_SLOTS,
-    KERN_CONSOLE_SHM_TYPED_TABLE_OFF, KERN_CONSOLE_SHM_UPCALL_RING_OFF,
+    KERN_CONSOLE_SHM_TYPED_TABLE_OFF,
+};
+#[cfg(feature = "ring1-broker")]
+use os_abi::constants::{
+    KERN_CONSOLE_SHM_LIVE_TELEM_OFF, KERN_CONSOLE_SHM_PEER_OFF,
+    KERN_CONSOLE_SHM_SURFACE_LEASES_OFF, KERN_CONSOLE_SHM_UPCALL_RING_OFF,
     KERN_CONSOLE_SHM_UPCALL_SLOTS,
 };
 use os_abi::display_abi::DirtyRectV2;
 use os_abi::error::KernelErrorCode;
 use os_abi::fast_status::{KernelFastStatusSnapshot, KernelFastStatusV2};
 use os_abi::input_abi::KeyEventV2;
+#[cfg(feature = "ring1-broker")]
 use os_abi::operation_abi::AuthenticatedPeer;
 use os_abi::pointer_abi::PointerEventV2;
 use os_abi::stream_abi::StreamRenderHeartbeatV2;
+#[cfg(feature = "ring1-broker")]
 use os_abi::upcall_abi::KernelUpcallEventV2;
 
 /// Ring 1 (`CR3 #1`, `ProcessRealm::GovernanceControl`) asymmetric SHM projection.
-///
-/// Mirrors hardware PTEs: Domain A/C1/C3 are immutable (`&`), Domain B/C2/D/E are writable.
+#[cfg(feature = "ring1-broker")]
 pub struct Ring1PortalRegions<'a> {
     pub fast_status: &'a KernelFastStatusV2,
     pub peer: &'a AuthenticatedPeer,
     pub upcall_prod: &'a AtomicU32,
     pub upcall_cons: &'a AtomicU32,
     pub upcall_slots: &'a [KernelUpcallEventV2],
+    pub surface_leases: &'a mut SurfaceLeaseSyncSlotV2,
     pub input_prod: &'a AtomicU32,
     pub input_cons: &'a AtomicU32,
     pub input_slots: &'a [KeyEventV2],
@@ -65,10 +71,7 @@ pub struct Ring1PortalRegions<'a> {
     pub blkdrv_shm: Option<(&'a mut BlkDrvPortalV2, &'a mut [u8; 4096])>,
 }
 
-/// Ring 2 (`CR3 #2`, `ProcessRealm::UserSession`) asymmetric SHM projection.
-///
-/// Mirrors hardware PTEs: Domain B (Page 1) & `blkdrv_shm` are strictly absent (unmapped);
-/// Domain A/C1/D (`fast_status`, `ipc_reply`, `catalog`, `locale_bytes`) are strictly `&`.
+/// Ring 2 (`CR3 #2`, `ProcessRealm::UserSession`) asymmetric SHM projection (Domain B absent).
 pub struct Ring2PortalRegions<'a> {
     pub fast_status: &'a KernelFastStatusV2,
     pub input_prod: &'a AtomicU32,
@@ -90,20 +93,25 @@ pub struct Ring2PortalRegions<'a> {
 #[derive(Clone, Copy)]
 enum PortalMode {
     ReadHeader,
+    #[cfg(feature = "ring1-broker")]
     ReadTelemetry,
+    #[cfg(feature = "ring1-broker")]
     Ring1,
     Ring2,
 }
 
 enum ProjectedPortal<'a> {
     Header(ConsoleShmPortalHeaderV2),
+    #[cfg(feature = "ring1-broker")]
     Telemetry(Option<ConsoleLiveTelemetryV2>),
+    #[cfg(feature = "ring1-broker")]
     Ring1(Ring1PortalRegions<'a>),
     Ring2(Ring2PortalRegions<'a>),
 }
 
 struct PortalInner {
     base_va: usize,
+    #[cfg(feature = "ring1-broker")]
     blkdrv_va: usize,
     header: ConsoleShmPortalHeaderV2,
 }
@@ -115,6 +123,7 @@ impl PortalInner {
         }
         let mut probe = Self {
             base_va: portal_va as usize,
+            #[cfg(feature = "ring1-broker")]
             blkdrv_va: 0,
             header: ConsoleShmPortalHeaderV2::default(),
         };
@@ -136,12 +145,14 @@ impl PortalInner {
                 PortalMode::ReadHeader => ProjectedPortal::Header(core::ptr::read_volatile(
                     base as *const ConsoleShmPortalHeaderV2,
                 )),
+                #[cfg(feature = "ring1-broker")]
                 PortalMode::ReadTelemetry => {
                     let telem_ptr =
                         (base + KERN_CONSOLE_SHM_LIVE_TELEM_OFF) as *const ConsoleLiveTelemetryV2;
                     let raw_t = core::ptr::read_volatile(telem_ptr);
                     ProjectedPortal::Telemetry(raw_t.validate().ok().map(|()| raw_t))
                 }
+                #[cfg(feature = "ring1-broker")]
                 PortalMode::Ring1 => {
                     let fast_ptr =
                         (base + KERN_CONSOLE_SHM_FAST_STATUS_OFF) as *const KernelFastStatusV2;
@@ -162,6 +173,8 @@ impl PortalInner {
                             (upcall_base + SHM_UPCALL_RING_SLOTS_OFF) as *const KernelUpcallEventV2,
                             KERN_CONSOLE_SHM_UPCALL_SLOTS,
                         ),
+                        surface_leases: &mut *((base + KERN_CONSOLE_SHM_SURFACE_LEASES_OFF)
+                            as *mut SurfaceLeaseSyncSlotV2),
                         input_prod: &*((ring_base + SHM_INPUT_RING_PROD_HEAD_OFF)
                             as *const AtomicU32),
                         input_cons: &*((base + KERN_CONSOLE_SHM_INPUT_CONS_OFF)
@@ -252,10 +265,12 @@ impl PortalInner {
 }
 
 /// Validated Ring 1 (`SYSD.ELF`, `CR3 #1`) zero-copy SHM portal handle.
+#[cfg(feature = "ring1-broker")]
 pub struct Ring1PortalView {
     inner: PortalInner,
 }
 
+#[cfg(feature = "ring1-broker")]
 impl Ring1PortalView {
     /// Validate and bind to the Ring 1 SHM portal mapping at `portal_va`.
     pub fn from_user_va(portal_va: u64) -> Result<Self, KernelErrorCode> {
@@ -282,15 +297,13 @@ impl Ring1PortalView {
         &self.inner.header
     }
 
-    /// Project Ring 1-accessible SHM domains (`A:RO, B:RW, C1:RO, C2:RW, C3:RO, D:RW, E:RW`).
     #[inline]
     pub fn with_regions<R>(&mut self, f: impl FnOnce(Ring1PortalRegions<'_>) -> R) -> R {
         if let ProjectedPortal::Ring1(r) = self.inner.project(PortalMode::Ring1) {
-            f(r)
-        } else {
-            loop {
-                core::hint::spin_loop();
-            }
+            return f(r);
+        }
+        loop {
+            core::hint::spin_loop();
         }
     }
 
@@ -368,15 +381,13 @@ impl Ring2PortalView {
         &self.inner.header
     }
 
-    /// Project Ring 2-accessible SHM domains (`A:RO, C1:RO, C2:RW, C3:RW, D:RO, E:RW`; Domain B absent).
     #[inline]
     pub fn with_regions<R>(&mut self, f: impl FnOnce(Ring2PortalRegions<'_>) -> R) -> R {
         if let ProjectedPortal::Ring2(r) = self.inner.project(PortalMode::Ring2) {
-            f(r)
-        } else {
-            loop {
-                core::hint::spin_loop();
-            }
+            return f(r);
+        }
+        loop {
+            core::hint::spin_loop();
         }
     }
 

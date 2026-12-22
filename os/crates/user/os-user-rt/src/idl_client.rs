@@ -1,6 +1,9 @@
 //! Zero-unsafe Ring 2 -> Ring 1 typed IDL channel client (`#![no_std]`, 0 heap).
 
-use os_abi::console_shm::{ConsoleIpcReplyV2, ConsoleIpcRequestV2, ConsoleTypedTableReplyV2};
+use os_abi::console_shm::{
+    CONSOLE_IPC_FLAG_CANCEL_JOB, ConsoleIpcReplyV2, ConsoleIpcRequestV2, ConsoleTypedTableReplyV2,
+};
+use os_abi::constants::{DOMAIN_CONSOLE, OP_CONSOLE_STATUS};
 use os_abi::pipe_stage_abi::PipeStageList;
 use os_abi::stream_abi::StreamRenderHeartbeatV2;
 
@@ -49,4 +52,22 @@ pub fn invoke_ring1_idl<R>(
         wire_len as u32,
     );
     portal.with_regions(|r| on_reply(r.ipc_reply, r.typed_table, r.heartbeat))
+}
+
+/// Request Ring 1 cancellation of an active remote session job (`target_req_seq != 0`).
+pub fn cancel_ring1_job(portal: &mut Ring2PortalView, target_req_seq: u32) -> bool {
+    if target_req_seq == 0 {
+        return false;
+    }
+    let rid_bytes = u64::from(target_req_seq).to_le_bytes();
+    let spec = IdlCallSpec {
+        domain_id: DOMAIN_CONSOLE,
+        operation_id: OP_CONSOLE_STATUS,
+        req_seq: target_req_seq,
+        request_flags: CONSOLE_IPC_FLAG_CANCEL_JOB,
+        schema_fingerprint: 0,
+        pipe_stages: PipeStageList::new(),
+        wire_args: &rid_bytes,
+    };
+    invoke_ring1_idl(portal, &spec, |reply, _, _| reply.status == 0)
 }

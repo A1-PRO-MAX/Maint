@@ -96,10 +96,6 @@ pub(crate) fn check_jargon_secrets_and_color_isolation(
                 }
                 if is_ring2_console {
                     for (pat, desc) in FORBIDDEN_IN_RING2_CONSOLE {
-                        if *pat == "sys_input_focus_bump" && pkg == "os-console-bin" {
-                            // `os-console-bin` intentionally probes Ring 0 denial during selfcheck.
-                            continue;
-                        }
                         if code.contains(pat) {
                             out.push(GateViolation {
                                 code: "OS_COLOR_ISOLATION_STRICT",

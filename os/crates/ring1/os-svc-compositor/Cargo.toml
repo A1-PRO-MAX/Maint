@@ -10,3 +10,4 @@ workspace = true
 
 [dependencies]
 os-abi = { workspace = true }
+os-gfx-raster = { workspace = true }

@@ -130,9 +130,7 @@ impl BootFramebufferDescV2 {
     }
 }
 
-pub use crate::display_geom::{
-    DirtyRectV2, DirtyRowMask128, encode_pixel_v2, viewport_pad_x, viewport_row_y_bounds,
-};
+pub use crate::display_geom::{DirtyRectV2, DirtyRowMask128, encode_pixel_v2};
 
 /// Batched dirty-rect surface commit request for `ClosedSyscallOp::SurfaceCommitOp` (21).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

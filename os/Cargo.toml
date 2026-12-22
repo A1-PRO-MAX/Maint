@@ -7,6 +7,7 @@ members = [
     "crates/boot/os-boot-uefi",
     "crates/boot/os-kernel",
     "crates/user/os-alloc",
+    "crates/user/os-gfx-raster",
     "crates/user/os-user-rt",
     "crates/ring1/os-svc-bus",
     "crates/ring1/os-svc-procmgr",
@@ -91,6 +92,7 @@ os-abi = { path = "crates/kernel/os-abi" }
 os-tcb = { path = "crates/kernel/os-tcb" }
 os-arch-x86_64 = { path = "crates/arch/os-arch-x86_64" }
 os-alloc = { path = "crates/user/os-alloc" }
+os-gfx-raster = { path = "crates/user/os-gfx-raster" }
 os-user-rt = { path = "crates/user/os-user-rt" }
 os-svc-bus = { path = "crates/ring1/os-svc-bus" }
 os-svc-procmgr = { path = "crates/ring1/os-svc-procmgr" }

@@ -13,13 +13,62 @@ pub mod idl_client;
 pub mod portal;
 pub mod syscall;
 
-pub use app_rt::{FrameBandContext, Ring2App, Ring2LoopHost, run_ring2_app_loop};
+/// Ring 2-safe CPL3 syscall wrappers (`0` Ring 1 broker symbols).
+pub mod sys {
+    pub use crate::syscall::{
+        pack_dirty_rect_arg, sys_clock_read, sys_exit_console, sys_idl_channel_call,
+        sys_surface_commit_batch, sys_wait_notify, user_monotonic_ticks,
+    };
+}
+
+/// Typed Ring 2 -> Ring 1 IDL channel client (`IdlCallSpec`, `invoke_ring1_idl`, `cancel_ring1_job`).
+pub mod idl {
+    pub use crate::idl_client::{IdlCallSpec, cancel_ring1_job, invoke_ring1_idl};
+}
+
+/// Orthogonal Ring 2 application runtime traits and loop host (`Ring2AppCore` + `Ring2RenderSurface`).
+pub mod app {
+    pub use crate::app_rt::{
+        FrameBandContext, HeadlessApp, Ring2AppCore, Ring2LoopHost, Ring2RenderSurface,
+        run_ring2_app_loop,
+    };
+}
+
+/// Zero-`.data` exclusive `.bss` application slot (`StaticBssSlot`).
+pub mod mem {
+    pub use crate::bss_slot::StaticBssSlot;
+}
+
+/// Ring 2 negative privilege-isolation self-check probe (returns `bool`, exposes 0 broker APIs).
+pub mod selftest {
+    pub use crate::syscall::verify_ring2_escalation_denied;
+}
+
+/// Ring 1-only governance broker portal & syscalls (strictly gated behind `feature = "ring1-broker"`).
+#[cfg(feature = "ring1-broker")]
+pub mod broker {
+    pub use crate::portal::{Ring1PortalRegions, Ring1PortalView};
+    pub use crate::syscall::{
+        sys_driver_dma_control, sys_driver_grant_bind, sys_input_focus_bump,
+        sys_power_halt_request, sys_preauth_batch_submit, sys_service_bind_channel,
+    };
+}
+
+pub use app_rt::{
+    FrameBandContext, HeadlessApp, Ring2AppCore, Ring2LoopHost, Ring2RenderSurface,
+    run_ring2_app_loop,
+};
 pub use bss_slot::StaticBssSlot;
-pub use idl_client::{IdlCallSpec, invoke_ring1_idl};
-pub use portal::{Ring1PortalRegions, Ring1PortalView, Ring2PortalRegions, Ring2PortalView};
+pub use idl_client::{IdlCallSpec, cancel_ring1_job, invoke_ring1_idl};
+#[cfg(feature = "ring1-broker")]
+pub use portal::{Ring1PortalRegions, Ring1PortalView};
+pub use portal::{Ring2PortalRegions, Ring2PortalView};
 pub use syscall::{
-    pack_dirty_rect_arg, sys_clock_read, sys_driver_dma_control, sys_driver_grant_bind,
-    sys_exit_console, sys_idl_channel_call, sys_idl_query_live, sys_input_focus_bump,
-    sys_power_halt_request, sys_preauth_batch_submit, sys_service_bind_channel,
+    pack_dirty_rect_arg, sys_clock_read, sys_exit_console, sys_idl_channel_call,
     sys_surface_commit_batch, sys_wait_notify, user_monotonic_ticks,
+};
+#[cfg(feature = "ring1-broker")]
+pub use syscall::{
+    sys_driver_dma_control, sys_driver_grant_bind, sys_input_focus_bump, sys_power_halt_request,
+    sys_preauth_batch_submit, sys_service_bind_channel,
 };

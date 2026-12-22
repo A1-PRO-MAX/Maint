@@ -3,8 +3,8 @@
 //! Strictly isolated in hardware address space `CR3 #2 / ASID=2` (`ProcessRealm::UserSession`):
 //! - Hosted in `.bss` (`SHT_NOBITS`) via [`os_user_rt::StaticBssSlot`] (`0` ELF `.data` bytes,
 //!   `< 12 KiB` peak CPL3 stack inside 12-page `48 KiB` stack).
-//! - Implements [`os_user_rt::Ring2App`] and delegates event loop, band flushing, theme sync,
-//!   and IDL channel calls to `os-user-rt`.
+//! - Implements [`os_user_rt::Ring2AppCore`] + [`os_user_rt::Ring2RenderSurface`] and delegates
+//!   event loop, band flushing, theme sync, and IDL channel calls to `os-user-rt`.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -13,13 +13,13 @@
 use os_abi::color_abi::{ConsoleThemePreset, PAL_BG};
 use os_abi::compositor_abi::ConsoleShmPortalHeaderV2;
 use os_abi::console_shm::{
-    CONSOLE_IPC_FLAG_CANCEL_JOB, CONSOLE_IPC_FLAG_NEEDS_TELEMETRY, CONSOLE_IPC_FLAG_PREVIEW,
-    KERN_USER_EXIT_PORTAL_ERR, REPLY_KIND_TYPED_TABLE,
+    CONSOLE_IPC_FLAG_NEEDS_TELEMETRY, CONSOLE_IPC_FLAG_PREVIEW, KERN_USER_EXIT_PORTAL_ERR,
+    REPLY_KIND_TYPED_TABLE,
 };
 use os_abi::constants::{
-    DOMAIN_CONSOLE, IDL_CONTRACT_LOCAL_RING2, IDL_CONTRACT_NEEDS_TELEMETRY,
-    KERN_CONSOLE_SHM_LOCALE_BYTES, OP_CONSOLE_STATUS, UI_FB_MIN_HEIGHT_PX, UI_FB_MIN_WIDTH_PX,
-    UI_GRID_DEFAULT_CELLS, UI_GRID_DEFAULT_COLS, UI_GRID_DEFAULT_ROWS,
+    IDL_CONTRACT_LOCAL_RING2, IDL_CONTRACT_NEEDS_TELEMETRY, KERN_CONSOLE_SHM_LOCALE_BYTES,
+    UI_FB_MIN_HEIGHT_PX, UI_FB_MIN_WIDTH_PX, UI_GRID_DEFAULT_CELLS, UI_GRID_DEFAULT_COLS,
+    UI_GRID_DEFAULT_ROWS,
 };
 use os_abi::display_abi::{ScrollbarDrawOp, ScrollbarMetrics};
 use os_abi::error::KernelErrorCode;
@@ -32,11 +32,14 @@ use os_abi::pipeline_abi::UserSessionScopeV2;
 use os_abi::pointer_abi::PointerEventV2;
 use os_abi::stream_abi::StreamRenderHeartbeatV2;
 use os_console::{ConsoleLoopEvent, InteractiveConsole};
-use os_user_rt::{
-    FrameBandContext, IdlCallSpec, Ring2App, Ring2LoopHost, Ring2PortalRegions, StaticBssSlot,
-    run_ring2_app_loop, sys_exit_console, sys_input_focus_bump, sys_power_halt_request,
-    sys_service_bind_channel, user_monotonic_ticks,
+use os_user_rt::app::{
+    FrameBandContext, Ring2AppCore, Ring2LoopHost, Ring2RenderSurface, run_ring2_app_loop,
 };
+use os_user_rt::idl::IdlCallSpec;
+use os_user_rt::mem::StaticBssSlot;
+use os_user_rt::portal::Ring2PortalRegions;
+use os_user_rt::selftest::verify_ring2_escalation_denied;
+use os_user_rt::sys::{sys_exit_console, user_monotonic_ticks};
 
 struct ConsoleApp {
     console: InteractiveConsole<UI_GRID_DEFAULT_COLS, UI_GRID_DEFAULT_ROWS, UI_GRID_DEFAULT_CELLS>,
@@ -173,26 +176,15 @@ impl ConsoleApp {
         }
     }
 
-    fn dispatch_remote_cancel(&mut self, host: &mut Ring2LoopHost<'_>) {
+    fn dispatch_remote_cancel(&self, host: &mut Ring2LoopHost<'_>) {
         let target_seq = self.console.active_req_seq();
-        if target_seq == 0 {
-            return;
+        if target_seq != 0 {
+            let _ = host.cancel_ring1_job(target_seq);
         }
-        let rid_bytes = u64::from(target_seq).to_le_bytes();
-        let spec = IdlCallSpec {
-            domain_id: DOMAIN_CONSOLE,
-            operation_id: OP_CONSOLE_STATUS,
-            req_seq: target_seq,
-            request_flags: CONSOLE_IPC_FLAG_CANCEL_JOB,
-            schema_fingerprint: 0,
-            pipe_stages: os_abi::pipe_stage_abi::PipeStageList::new(),
-            wire_args: &rid_bytes,
-        };
-        let _ = host.call_ring1_idl(&spec, |_, _, _| {});
     }
 }
 
-impl Ring2App for ConsoleApp {
+impl Ring2AppCore for ConsoleApp {
     fn init(
         &mut self,
         hdr: ConsoleShmPortalHeaderV2,
@@ -276,6 +268,32 @@ impl Ring2App for ConsoleApp {
         self.console.stream_consumer.check_watchdog_epoch(hb)
     }
 
+    fn run_selfcheck(&mut self, host: &mut Ring2LoopHost<'_>) -> bool {
+        if !verify_ring2_escalation_denied() {
+            return false;
+        }
+        for &b in b"sys.status\n" {
+            let tick = user_monotonic_ticks();
+            if let ConsoleLoopEvent::IdlDispatched(inv) = self.console.feed_serial_byte(b, tick) {
+                self.dispatch_to_ring1(inv, host);
+            }
+        }
+        host.flush_dirty_now(self, false);
+        let before_wd = host
+            .portal_mut()
+            .with_regions(|r| r.heartbeat.requested_rerender_epoch());
+        while host
+            .portal_mut()
+            .with_regions(|r| r.heartbeat.requested_rerender_epoch())
+            == before_wd
+        {
+            core::hint::spin_loop();
+        }
+        true
+    }
+}
+
+impl Ring2RenderSurface for ConsoleApp {
     fn backdrop_color_rgb(&self) -> u32 {
         self.console.theme.color(PAL_BG)
     }
@@ -341,33 +359,6 @@ impl Ring2App for ConsoleApp {
             .record_frame_commit(hb, now_tick, frame_seq);
         self.console.grid.clear_dirty();
         self.console.mark_scrollbar_committed(self.frame_sb);
-    }
-
-    fn run_selfcheck(&mut self, host: &mut Ring2LoopHost<'_>) -> bool {
-        let focus_rc = sys_input_focus_bump(99);
-        let bind_rc = sys_service_bind_channel(2, 1, 0, 0);
-        let halt_rc = sys_power_halt_request(1);
-        if focus_rc != u64::MAX || bind_rc != u64::MAX || halt_rc != u64::MAX {
-            return false;
-        }
-        for &b in b"sys.status\n" {
-            let tick = user_monotonic_ticks();
-            if let ConsoleLoopEvent::IdlDispatched(inv) = self.console.feed_serial_byte(b, tick) {
-                self.dispatch_to_ring1(inv, host);
-            }
-        }
-        host.flush_dirty_now(self, false);
-        let before_wd = host
-            .portal_mut()
-            .with_regions(|r| r.heartbeat.requested_rerender_epoch());
-        while host
-            .portal_mut()
-            .with_regions(|r| r.heartbeat.requested_rerender_epoch())
-            == before_wd
-        {
-            core::hint::spin_loop();
-        }
-        true
     }
 }
 

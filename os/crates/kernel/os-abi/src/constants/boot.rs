@@ -116,6 +116,8 @@ pub const KERN_CONSOLE_SHM_LIVE_TELEM_OFF: usize = 256;
 pub const KERN_CONSOLE_SHM_PEER_OFF: usize = 4_096;
 pub const KERN_CONSOLE_SHM_UPCALL_RING_OFF: usize = 4_224;
 pub const KERN_CONSOLE_SHM_UPCALL_SLOTS: usize = 16;
+/// Ring 1 -> Ring 0 compositor `SurfaceLeaseSyncSlotV2` (256 B @ Page 1 `6144..6400`, R2 UNMAPPED).
+pub const KERN_CONSOLE_SHM_SURFACE_LEASES_OFF: usize = 6_144;
 /// Page 2 (`0x2000..0x3000`, Domain C1: R0 RW | R1 RO | R2 RO) — KeyEventV2 + PointerEventV2 SPSC rings.
 pub const KERN_CONSOLE_SHM_INPUT_RING_OFF: u32 = 8_192;
 pub const KERN_CONSOLE_SHM_INPUT_SLOTS: u16 = 64;

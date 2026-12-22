@@ -29,7 +29,6 @@ pub mod catalog_view;
 pub mod codec;
 mod codec_bytes;
 pub mod color_abi;
-mod color_palettes;
 pub mod compositor_abi;
 pub mod console_shm;
 pub mod constants;
@@ -37,8 +36,6 @@ pub mod crypto;
 pub mod device_abi;
 pub mod display_abi;
 pub mod display_geom;
-mod display_packed_raster;
-mod display_raster;
 pub mod dma_nvme;
 pub mod driver_grant;
 mod driver_id;
@@ -49,7 +46,6 @@ pub mod fast_ipc;
 pub mod fast_status;
 pub mod firmware_abi;
 pub mod fixed_ring;
-pub mod glyph_font;
 pub mod idl;
 mod init_proc_abi;
 pub mod input_abi;
@@ -198,10 +194,6 @@ pub use error::KernelErrorCode;
 pub use fast_ipc::{FastIpcCapCallV2, FastIpcReplyV2};
 pub use firmware_abi::{FirmwareNodeDescV2, FirmwareNodeKind, FirmwareTablePort};
 pub use fixed_ring::FixedRing;
-pub use glyph_font::{
-    GLYPH_CHECK, GLYPH_CHEVRON, GLYPH_CROSS, GLYPH_DOT, GLYPH_ELLIPSIS, GLYPH_OS_BADGE,
-    GlyphAtlas8x16, glyph_8x16,
-};
 pub use idl::{
     IdlCellV2, IdlColumnDescV2, IdlDecodedField, IdlEffectMask, IdlFieldValue, IdlMessageHeaderV2,
     IdlOpContractV2, IdlParamSpecV2, IdlPrimitiveType, IdlResultTableV2, IdlWireReader,
@@ -216,15 +208,14 @@ pub use ipc::{
 };
 pub use lease::{CallScopedLeaseV2, LEASE_FLAG_ALL, LEASE_FLAG_READ, LEASE_FLAG_WRITE};
 pub use locale_abi::{
-    ABI_LOCALE_PACK_MAGIC, Ascii8x16FontAtlas, BinaryLocalePackView, EnglishDefaultLocale,
-    FontAtlasPort, LOCALE_ENTRY_BYTES, LOCALE_HEADER_BYTES, LOCALE_MAX_ENTRIES,
-    LOCALE_PACK_VERSION, LocaleCatalogPort, LocaleEntryV1, LocaleMessageId, LocalePackHeaderV1,
-    LocalePackStagingPort, MSG_ERR_DUPLICATE_FLAG, MSG_ERR_INVALID_SYNTAX, MSG_ERR_INVALID_VALUE,
-    MSG_ERR_LINE_TOO_LONG, MSG_ERR_MISSING_FLAG, MSG_ERR_MISSING_VALUE, MSG_ERR_OUT_OF_RANGE,
-    MSG_ERR_SHELL_META, MSG_ERR_TRAILING_ARGS, MSG_ERR_UNKNOWN_FLAG, MSG_ERR_UNKNOWN_VERB,
-    MSG_F1_DEFAULT_HELP, MSG_HELP_TITLE, MSG_OVERFLOW_WARN, MSG_STATUS_HINTS,
-    MSG_WATCHDOG_RERENDER, OverlayLocaleCatalog, ShmLocaleStagingBuffer, encode_locale_pack_v1,
-    english_default_message,
+    ABI_LOCALE_PACK_MAGIC, BinaryLocalePackView, EnglishDefaultLocale, FontAtlasPort,
+    LOCALE_ENTRY_BYTES, LOCALE_HEADER_BYTES, LOCALE_MAX_ENTRIES, LOCALE_PACK_VERSION,
+    LocaleCatalogPort, LocaleEntryV1, LocaleMessageId, LocalePackHeaderV1, LocalePackStagingPort,
+    MSG_ERR_DUPLICATE_FLAG, MSG_ERR_INVALID_SYNTAX, MSG_ERR_INVALID_VALUE, MSG_ERR_LINE_TOO_LONG,
+    MSG_ERR_MISSING_FLAG, MSG_ERR_MISSING_VALUE, MSG_ERR_OUT_OF_RANGE, MSG_ERR_SHELL_META,
+    MSG_ERR_TRAILING_ARGS, MSG_ERR_UNKNOWN_FLAG, MSG_ERR_UNKNOWN_VERB, MSG_F1_DEFAULT_HELP,
+    MSG_HELP_TITLE, MSG_OVERFLOW_WARN, MSG_STATUS_HINTS, MSG_WATCHDOG_RERENDER,
+    OverlayLocaleCatalog, ShmLocaleStagingBuffer, encode_locale_pack_v1, english_default_message,
 };
 pub use lockfree::{AtomicBitPool64, CachePadded, SeqLockWords};
 pub use mpsc_ring::{MPSC_MAX_CAPACITY, MpscBatchRingV2, MpscEnqueueOutcome};

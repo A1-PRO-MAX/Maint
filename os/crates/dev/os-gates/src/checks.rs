@@ -204,9 +204,11 @@ fn is_allowed_dep_in_dag(tier: &str, pkg: &str, dep: &str) -> bool {
             "os-svc-governance" => dep == "os-abi" || is_allowed_host_core_crate(dep),
             "os-svc-storage" => matches!(dep, "os-abi" | "maint-data-core" | "maint-primitives"),
             "os-svc-devmgr" => matches!(dep, "os-abi" | "os-svc-bus"),
+            "os-svc-compositor" => matches!(dep, "os-abi" | "os-gfx-raster"),
             "os-sysd-bin" => matches!(
                 dep,
                 "os-abi"
+                    | "os-gfx-raster"
                     | "os-svc-bus"
                     | "os-svc-compositor"
                     | "os-svc-devmgr"
@@ -220,8 +222,13 @@ fn is_allowed_dep_in_dag(tier: &str, pkg: &str, dep: &str) -> bool {
         "ring2" => match pkg {
             "os-wire-proto" | "os-user-procmgr" => dep == "os-abi",
             "os-mcp-bridge" => matches!(dep, "os-abi" | "os-wire-proto"),
-            "os-console" => matches!(dep, "os-abi" | "os-user-procmgr"),
-            "os-console-bin" => matches!(dep, "os-abi" | "os-console" | "os-user-rt"),
+            "os-console" => matches!(dep, "os-abi" | "os-gfx-raster" | "os-user-procmgr"),
+            "os-console-bin" => {
+                matches!(
+                    dep,
+                    "os-abi" | "os-gfx-raster" | "os-console" | "os-user-rt"
+                )
+            }
             _ => matches!(dep, "os-abi" | "os-svc-bus" | "os-svc-compositor"),
         },
         "dev" => true,
@@ -318,13 +325,16 @@ fn check_crate_sources(
     if pkg == "os-bench" {
         return;
     }
-    let zero_unsafe_crate = !matches!(tier, "arch" | "boot" | "user");
+    let zero_unsafe_crate = !matches!(tier, "arch" | "boot" | "user") || pkg == "os-gfx-raster";
     let scan_unsafe_tokens = zero_unsafe_crate && pkg != "os-gates";
     let governed_size = tier != "dev";
-    let zero_alloc_ring0 = matches!(pkg, "os-abi" | "os-tcb" | "os-svc-bus") || tier == "drivers";
-    let arch_neutral_crate =
-        matches!(tier, "kernel" | "ring1" | "drivers") || pkg == "os-svc-rescue";
-    let no_float_ring0 = matches!(pkg, "os-abi" | "os-tcb" | "os-svc-bus") || tier == "drivers";
+    let zero_alloc_ring0 =
+        matches!(pkg, "os-abi" | "os-tcb" | "os-svc-bus" | "os-gfx-raster") || tier == "drivers";
+    let arch_neutral_crate = matches!(tier, "kernel" | "ring1" | "drivers")
+        || pkg == "os-svc-rescue"
+        || pkg == "os-gfx-raster";
+    let no_float_ring0 =
+        matches!(pkg, "os-abi" | "os-tcb" | "os-svc-bus" | "os-gfx-raster") || tier == "drivers";
     let no_protocol_leak = matches!(tier, "kernel" | "arch" | "boot" | "ring1" | "drivers");
 
     let root_rs = if src_dir.join("lib.rs").is_file() {

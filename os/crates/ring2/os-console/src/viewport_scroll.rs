@@ -158,7 +158,7 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
 
     /// Switch client theme preset live at runtime and schedule a full-screen backdrop flush.
     pub fn set_theme_preset(&mut self, preset: os_abi::color_abi::ConsoleThemePreset) {
-        self.theme = os_abi::color_abi::ClientPaletteV2::by_preset(preset);
+        self.theme = os_gfx_raster::client_palette_by_preset(preset);
         self.needs_backdrop_flush = true;
         self.grid.mark_all_dirty();
     }

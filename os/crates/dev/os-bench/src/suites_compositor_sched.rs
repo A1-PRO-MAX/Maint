@@ -9,7 +9,7 @@ use os_abi::async_abi::{
     ASYNC_SQE_FLAG_DOORBELL_COALESCE, AsyncCqeV2, AsyncEventKind, AsyncPriorityClass, AsyncSqeV2,
 };
 use os_abi::catalog_view::CatalogProjectionView;
-use os_abi::color_abi::{ClientPaletteV2, ConsoleThemePreset, PAL_BG, PAL_FG, PAL_TOK_COMMAND};
+use os_abi::color_abi::{ConsoleThemePreset, PAL_BG, PAL_FG, PAL_TOK_COMMAND};
 use os_abi::compositor_abi::{
     CompositorLayerKind, SURFACE_CAP_TRUSTED_OVERLAY, SURFACE_LAYER_FLAG_DIRECT_BLIT_ELIGIBLE,
     SURFACE_LAYER_FLAG_TRUSTED_OVERLAY, SurfaceLayerDescV2,
@@ -293,7 +293,7 @@ pub fn append_compositor_sched_benchmarks(out: &mut Vec<MetricSample>) -> Result
         fgs[i] = PAL_TOK_COMMAND;
     }
     let spans = [(0u8, 15u8), (0, 0)];
-    let theme = ClientPaletteV2::slate_dark();
+    let theme = os_gfx_raster::slate_dark_palette();
     let mut r_out = [DirtyRectV2::default(); 4];
     out.push(measure_7_rounds(
         "ring1_compositor_glyph_8x16_soa_dirty_line",

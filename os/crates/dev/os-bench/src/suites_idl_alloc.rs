@@ -273,9 +273,12 @@ pub fn append_cpl3_idl_alloc_benchmarks(out: &mut Vec<MetricSample>) -> Result<(
         }
     }
     let mut fb_ram = vec![0u32; 256 * 32];
+    let mut line_pixels = vec![0u32; 256 * 16];
     let mut surf = ShadowFramebuffer::new(&mut fb_ram, 256, 32, 256, UI_PIXEL_FMT_BGRX8888)
         .map_err(|e| format!("shadow surf: {e:?}"))?;
     let mut sink = NoopBlitSink;
+    let fg_px = os_abi::display_geom::encode_pixel_v2(UI_COLOR_FG, UI_PIXEL_FMT_BGRX8888);
+    let bg_px = os_abi::display_geom::encode_pixel_v2(UI_COLOR_BG, UI_PIXEL_FMT_BGRX8888);
     out.push(measure_7_rounds(
         "drv_display_glyph_8x16_raster_line",
         20_000,
@@ -283,14 +286,32 @@ pub fn append_cpl3_idl_alloc_benchmarks(out: &mut Vec<MetricSample>) -> Result<(
         |iters| {
             let (mut ok, mut err) = (0u64, 0u64);
             for _ in 0..iters {
-                let mut cur_x = 0u16;
+                let mut cur_x = 0usize;
                 let mut drawn = 0usize;
                 for &b in black_box(b"GATEOS RING2 CONSOLE READY 0x01!") {
                     let bits = GlyphAtlas8x16::lookup(u16::from(b));
-                    surf.blit_mono_bitmap_8x16(cur_x, 0, &bits, UI_COLOR_FG, UI_COLOR_BG);
+                    for (r, &mask) in bits.iter().enumerate() {
+                        let off = r * 256 + cur_x;
+                        os_gfx_raster::write_glyph_row_8px(
+                            &mut line_pixels[off..off + 8],
+                            mask,
+                            bg_px,
+                            fg_px,
+                        );
+                    }
                     cur_x += 8;
                     drawn += 1;
                 }
+                surf.blit_pixel_rect(
+                    DirtyRectV2 {
+                        x: 0,
+                        y: 0,
+                        width: 256,
+                        height: 16,
+                    },
+                    &line_pixels,
+                    256,
+                );
                 let _ = surf.flush_dirty(&mut sink);
                 if drawn == 32 {
                     ok += 1;

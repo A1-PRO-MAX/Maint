@@ -1,0 +1,33 @@
+//! Pure `#![no_std]`, `#![forbid(unsafe_code)]`, zero-heap visual rasterization & font atlas
+//! library for GateOS Ring 1 compositor and Ring 2 GUI/console applications (`os-gfx-raster`).
+//!
+//! Strictly decoupled from Layer 0 `os-abi`, Ring 0 (`os-tcb`/`os-arch-x86_64`/`os-kernel`),
+//! UEFI boot, and `os-drv-*` scanout drivers (mechanically enforced by `os-gates::OS_LAYER_DAG_STRICT`).
+
+#![no_std]
+#![forbid(unsafe_code)]
+#![doc(hidden)]
+
+pub mod display_packed_raster;
+pub mod display_raster;
+pub mod glyph_font;
+pub mod palettes;
+pub mod viewport;
+
+pub use display_packed_raster::{
+    BandPaletteCache, CONTRAST_OK_MASK, ENCODED_CLIENT_PALETTES, encode_palette_lut,
+    rasterize_packed_grid_band, rasterize_packed_grid_band_with_cache,
+};
+pub use display_raster::{
+    coalesce_dirty_rects, coalesce_dirty_rects_exact, draw_ascii_clipped, erase_rect_band,
+    rasterize_scrollbar_band, rasterize_soa_grid_diff_raw, write_glyph_row_8px,
+};
+pub use glyph_font::{
+    Ascii8x16FontAtlas, GLYPH_CHECK, GLYPH_CHEVRON, GLYPH_CROSS, GLYPH_DOT, GLYPH_ELLIPSIS,
+    GLYPH_OS_BADGE, GlyphAtlas8x16, glyph_8x16, glyph_8x16_ref,
+};
+pub use palettes::{
+    client_palette_by_preset, high_contrast_palette, midnight_blue_palette, slate_dark_palette,
+    trusted_palette_by_preset, verify_preset_isolation,
+};
+pub use viewport::{viewport_pad_x, viewport_row_y_bounds};

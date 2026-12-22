@@ -99,7 +99,7 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
         catalog: &CatalogProjectionView<32>,
     ) -> Result<(), KernelErrorCode> {
         scope.validate()?;
-        self.theme = ClientPaletteV2::by_preset(preset);
+        self.theme = os_gfx_raster::client_palette_by_preset(preset);
         self.focus_generation = 1;
         self.last_cmd_ok = true;
         self.last_fast_status = KernelFastStatusSnapshot::EMPTY;

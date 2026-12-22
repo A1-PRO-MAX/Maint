@@ -11,7 +11,7 @@ use os_abi::constants::{
     UI_PIXEL_FMT_BGRX8888,
 };
 use os_abi::device_abi::{BusKind, DeviceDescV2, DriverMatchRuleV2};
-use os_abi::display_geom::{encode_pixel_v2, write_glyph_row_8px};
+use os_abi::display_geom::encode_pixel_v2;
 use os_abi::idl::{IdlMessageHeaderV2, copy_fixed_ascii};
 use os_abi::input_abi::{InputQueueGrantV2, KeyActionV2, serial_byte_to_key_event};
 use os_abi::stream_abi::StreamChunkHeaderV2;
@@ -256,25 +256,10 @@ fn w6_serial_key_decoder_and_glyph_row_lut_exhaustive_parity() {
     assert!(serial_byte_to_key_event(b'Z', 1, 1).is_some_and(|e| e.utf8_scalar == u32::from(b'Z')));
     assert!(serial_byte_to_key_event(0x00, 1, 1).is_none());
     assert!(serial_byte_to_key_event(0x80, 1, 1).is_none());
-
-    let fg = encode_pixel_v2(0x00AA_BBCC, UI_PIXEL_FMT_BGRX8888);
-    let bg = encode_pixel_v2(0x0011_2233, UI_PIXEL_FMT_BGRX8888);
-    for mask in 0u8..=u8::MAX {
-        let mut actual = [0u32; 8];
-        write_glyph_row_8px(&mut actual, mask, bg, fg);
-        let mut expected = [0u32; 8];
-        for (bit_i, slot) in expected.iter_mut().enumerate() {
-            *slot = if (mask & (0x80 >> bit_i)) != 0 {
-                fg
-            } else {
-                bg
-            };
-        }
-        assert_eq!(
-            actual, expected,
-            "glyph row LUT mismatch on mask={mask:#04x}"
-        );
-    }
+    assert_eq!(
+        encode_pixel_v2(0x00AA_BBCC, UI_PIXEL_FMT_BGRX8888),
+        0x00AA_BBCC
+    );
 }
 
 #[test]

@@ -9,7 +9,6 @@ use crate::codec::Crc32cHasher;
 use crate::codec_bytes::{read_u16_le, read_u32_le};
 use crate::constants::KERN_CONSOLE_SHM_LOCALE_BYTES;
 use crate::error::KernelErrorCode;
-use crate::glyph_font::glyph_8x16;
 
 /// Magic identifying a GateOS read-only binary locale pack (`"GLOC"`).
 pub const ABI_LOCALE_PACK_MAGIC: u32 = 0x474C_4F43;
@@ -370,27 +369,6 @@ pub trait FontAtlasPort {
     fn lookup_glyph_8x16(&self, cp: u32) -> Option<[u8; 16]>;
     fn lookup_glyph_16x16(&self, _cp: u32) -> Option<[u8; 32]> {
         None
-    }
-}
-
-/// Compiled ASCII + box-drawing 8x16 glyph atlas default.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct Ascii8x16FontAtlas;
-
-impl FontAtlasPort for Ascii8x16FontAtlas {
-    #[inline]
-    fn glyph_cell_width(&self) -> u8 {
-        8
-    }
-
-    #[inline]
-    fn glyph_cell_height(&self) -> u8 {
-        16
-    }
-
-    #[inline]
-    fn lookup_glyph_8x16(&self, cp: u32) -> Option<[u8; 16]> {
-        u16::try_from(cp).ok().map(glyph_8x16)
     }
 }
 

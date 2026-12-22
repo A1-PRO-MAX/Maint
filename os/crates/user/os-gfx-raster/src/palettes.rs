@@ -1,7 +1,8 @@
 //! Preset palette data tables for [`ClientPaletteV2`] and [`TrustedPaletteV2`] (`#![no_std]`).
 
-use crate::color_abi::{
-    CLIENT_COLOR_COUNT, ClientPaletteV2, ConsoleThemePreset, TRUSTED_COLOR_COUNT, TrustedPaletteV2,
+use os_abi::color_abi::{
+    CLIENT_COLOR_COUNT, ClientPaletteV2, ColorIsolationContract, ConsoleThemePreset,
+    TRUSTED_COLOR_COUNT, TrustedPaletteV2,
 };
 
 pub(crate) const SLATE_DARK_CLIENT_COLORS: [u32; CLIENT_COLOR_COUNT] = [
@@ -96,58 +97,78 @@ pub(crate) const HIGH_CONTRAST_TRUSTED_COLORS: [u32; TRUSTED_COLOR_COUNT] = [
     0x0000_2864, // 246: RecoveryBackdropBg
 ];
 
-impl ClientPaletteV2 {
-    #[must_use]
-    pub const fn slate_dark() -> Self {
-        Self {
-            preset_id: ConsoleThemePreset::SlateDark as u16,
-            pad_x_px: 16,
-            pad_y_px: 10,
-            cursor_bar_width_px: 2,
-            transient_prompt_enabled: 1,
-            colors: SLATE_DARK_CLIENT_COLORS,
-        }
-    }
-
-    #[must_use]
-    pub const fn midnight_blue() -> Self {
-        Self {
-            preset_id: ConsoleThemePreset::MidnightBlue as u16,
-            pad_x_px: 16,
-            pad_y_px: 10,
-            cursor_bar_width_px: 2,
-            transient_prompt_enabled: 1,
-            colors: MIDNIGHT_BLUE_CLIENT_COLORS,
-        }
-    }
-
-    #[must_use]
-    pub const fn high_contrast() -> Self {
-        Self {
-            preset_id: ConsoleThemePreset::HighContrast as u16,
-            pad_x_px: 16,
-            pad_y_px: 10,
-            cursor_bar_width_px: 2,
-            transient_prompt_enabled: 1,
-            colors: HIGH_CONTRAST_CLIENT_COLORS,
-        }
+#[must_use]
+pub const fn slate_dark_palette() -> ClientPaletteV2 {
+    ClientPaletteV2 {
+        preset_id: ConsoleThemePreset::SlateDark as u16,
+        pad_x_px: 16,
+        pad_y_px: 10,
+        cursor_bar_width_px: 2,
+        transient_prompt_enabled: 1,
+        colors: SLATE_DARK_CLIENT_COLORS,
     }
 }
 
-impl TrustedPaletteV2 {
-    #[must_use]
-    pub const fn by_preset(preset: ConsoleThemePreset) -> Self {
-        match preset {
-            ConsoleThemePreset::SlateDark | ConsoleThemePreset::MidnightBlue => Self {
-                preset_id: preset as u16,
-                reserved0: 0,
-                colors: DARK_TRUSTED_COLORS,
-            },
-            ConsoleThemePreset::HighContrast => Self {
-                preset_id: preset as u16,
-                reserved0: 0,
-                colors: HIGH_CONTRAST_TRUSTED_COLORS,
-            },
-        }
+#[must_use]
+pub const fn midnight_blue_palette() -> ClientPaletteV2 {
+    ClientPaletteV2 {
+        preset_id: ConsoleThemePreset::MidnightBlue as u16,
+        pad_x_px: 16,
+        pad_y_px: 10,
+        cursor_bar_width_px: 2,
+        transient_prompt_enabled: 1,
+        colors: MIDNIGHT_BLUE_CLIENT_COLORS,
     }
 }
+
+#[must_use]
+pub const fn high_contrast_palette() -> ClientPaletteV2 {
+    ClientPaletteV2 {
+        preset_id: ConsoleThemePreset::HighContrast as u16,
+        pad_x_px: 16,
+        pad_y_px: 10,
+        cursor_bar_width_px: 2,
+        transient_prompt_enabled: 1,
+        colors: HIGH_CONTRAST_CLIENT_COLORS,
+    }
+}
+
+#[must_use]
+pub const fn client_palette_by_preset(preset: ConsoleThemePreset) -> ClientPaletteV2 {
+    match preset {
+        ConsoleThemePreset::SlateDark => slate_dark_palette(),
+        ConsoleThemePreset::MidnightBlue => midnight_blue_palette(),
+        ConsoleThemePreset::HighContrast => high_contrast_palette(),
+    }
+}
+
+#[must_use]
+pub const fn trusted_palette_by_preset(preset: ConsoleThemePreset) -> TrustedPaletteV2 {
+    match preset {
+        ConsoleThemePreset::SlateDark | ConsoleThemePreset::MidnightBlue => TrustedPaletteV2 {
+            preset_id: preset as u16,
+            reserved0: 0,
+            colors: DARK_TRUSTED_COLORS,
+        },
+        ConsoleThemePreset::HighContrast => TrustedPaletteV2 {
+            preset_id: preset as u16,
+            reserved0: 0,
+            colors: HIGH_CONTRAST_TRUSTED_COLORS,
+        },
+    }
+}
+
+/// Compile-time and Kani-checked preset color isolation verification.
+#[must_use]
+pub const fn verify_preset_isolation(preset: ConsoleThemePreset) -> bool {
+    ColorIsolationContract::verify_palettes(
+        client_palette_by_preset(preset),
+        trusted_palette_by_preset(preset),
+    )
+}
+
+const _: () = {
+    assert!(verify_preset_isolation(ConsoleThemePreset::SlateDark));
+    assert!(verify_preset_isolation(ConsoleThemePreset::MidnightBlue));
+    assert!(verify_preset_isolation(ConsoleThemePreset::HighContrast));
+};

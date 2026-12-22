@@ -9,7 +9,7 @@ use os_abi::units::{
 fn fmt_str(f: impl FnOnce(&mut [u8]) -> usize) -> String {
     let mut buf = [0u8; 64];
     let n = f(&mut buf);
-    core::str::from_utf8(&buf[..n]).unwrap_or("").to_string()
+    core::str::from_utf8(&buf[..n]).unwrap_or("").to_owned()
 }
 
 // Compile-time const evaluation proof (MSRV-1.89 const fn).

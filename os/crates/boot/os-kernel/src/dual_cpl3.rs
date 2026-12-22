@@ -125,7 +125,7 @@ pub fn finish_dual_cpl3(percpu: &mut PerCpuArea) {
 }
 
 fn maybe_log_watchdog_rerender(st: &mut Cpl3ProcessTable<MAX_CPL3_SLOTS>) {
-    if !st.logged_watchdog_ok && console_bridge::read_heartbeat_render_epoch() >= 2 {
+    if !st.logged_watchdog_ok && console_bridge::is_watchdog_rerender_acked() {
         st.logged_watchdog_ok = true;
         log_com1(KERN_TAG_KERNEL_WATCHDOG_RERENDER_OK);
     }
@@ -372,6 +372,7 @@ pub fn handle_dual_syscall(frame: &mut TrapFrame, percpu: &mut PerCpuArea) -> bo
                 st.slots[active].slice_ticks = 0;
                 st.ring2_wait_polls = st.ring2_wait_polls.wrapping_add(1);
                 if console_bridge::has_pending_ring1_upcalls()
+                    || console_bridge::is_trusted_modal_active()
                     || (pushed == 0 && (st.ring2_wait_polls & 0x0F) == 0)
                 {
                     frame.rax = 0;

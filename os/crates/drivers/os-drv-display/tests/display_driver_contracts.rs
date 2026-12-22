@@ -79,8 +79,17 @@ fn display_shadow_surface_dirty_coalescing_and_driver_loop_hold() -> Result<(), 
         },
         UI_COLOR_BG,
     );
-    let sample_glyph = [0x3Cu8; 16];
-    surface.blit_mono_bitmap_8x16(8, 8, &sample_glyph, UI_COLOR_FG, UI_COLOR_BG);
+    let sample_pixels = [UI_COLOR_FG; 8 * 16];
+    surface.blit_pixel_rect(
+        DirtyRectV2 {
+            x: 8,
+            y: 8,
+            width: 8,
+            height: 16,
+        },
+        &sample_pixels,
+        8,
+    );
     let mut sink = CountingBlitSink {
         rects_seen: 0,
         pixels_seen: 0,

@@ -31,7 +31,8 @@ use core::sync::atomic::Ordering;
 use os_abi::color_abi::ConsoleThemePreset;
 use os_abi::compositor_abi::{
     CONSOLE_PORTAL_FLAG_HAS_GOP, CONSOLE_PORTAL_FLAG_SELFCHECK, CompositorLayerKind,
-    SURFACE_LAYER_FLAG_DIRECT_BLIT_ELIGIBLE, SurfaceLayerDescV2,
+    SURFACE_LAYER_FLAG_DIRECT_BLIT_ELIGIBLE, SURFACE_LEASE_SYNC_MAX_SLOTS, SurfaceLayerDescV2,
+    SurfaceLeaseV2,
 };
 use os_abi::console_shm::{
     CONSOLE_IPC_FLAG_PREVIEW, KERN_USER_EXIT_PORTAL_ERR, KERN_USER_EXIT_SELFCHECK_OK,
@@ -97,7 +98,28 @@ impl Default for SysdRuntimeState {
     }
 }
 
+const RING2_CONSOLE_CLIENT_PID: u16 = 2;
+
 impl SysdRuntimeState {
+    /// Export visible client `SurfaceLeaseV2` records into Domain B so Ring 0 enforces hardware
+    /// occluder clipping inline on `SurfaceCommitOp` without per-frame Ring 1 hops.
+    pub(crate) fn publish_compositor_leases(
+        &self,
+        portal: &mut Ring1PortalView,
+        modal_active: bool,
+    ) {
+        let mut buf = [SurfaceLeaseV2::EMPTY; SURFACE_LEASE_SYNC_MAX_SLOTS];
+        let n = self.compositor.export_surface_leases(&mut buf);
+        for lease in buf.iter_mut().take(n) {
+            if lease.owner_pid == DOMAIN_CONSOLE {
+                lease.owner_pid = RING2_CONSOLE_CLIENT_PID;
+            }
+        }
+        portal.with_regions(|r| {
+            let _ = r.surface_leases.publish_leases(&buf[..n], modal_active);
+        });
+    }
+
     #[must_use]
     pub const fn new() -> Self {
         Self {
@@ -186,6 +208,7 @@ fn run_sysd_loop(
     }
     .seal();
     let _ = state.compositor.scene_mut().upsert_layer(l0);
+    state.publish_compositor_leases(portal, false);
 
     let boot_domains_mask = portal
         .read_live_telemetry()
@@ -253,8 +276,14 @@ fn run_sysd_loop(
             state.proc_loop.record_watchdog_tick();
             state.dev_loop.record_watchdog_tick();
             state.gov_loop.record_watchdog_tick();
-            let live_theme_id =
-                portal.with_regions(|r| r.heartbeat.active_theme(hdr.theme_preset_id));
+            let (live_theme_id, render_ep) = portal.with_regions(|r| {
+                let ep = r.heartbeat.render_epoch.load(Ordering::Acquire);
+                if ep >= 2 {
+                    r.surface_leases.mark_watchdog_rerender_acked();
+                }
+                (r.heartbeat.active_theme(hdr.theme_preset_id), ep)
+            });
+            let _ = render_ep;
             if let Some(p) = ConsoleThemePreset::from_u16(live_theme_id) {
                 state.color_pipeline.set_preset(p);
                 state.active_theme_id = p as u16;
@@ -296,6 +325,9 @@ fn run_sysd_loop(
         if wake == SYSD_WAKE_IDL_REQUEST {
             let telem = portal.read_live_telemetry().unwrap_or_default();
             let (req, peer, live_theme_id, l0_frames) = portal.with_regions(|r| {
+                if r.heartbeat.render_epoch.load(Ordering::Acquire) >= 2 {
+                    r.surface_leases.mark_watchdog_rerender_acked();
+                }
                 (
                     *r.ipc_req,
                     *r.peer,

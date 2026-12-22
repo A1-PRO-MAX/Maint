@@ -3,10 +3,13 @@
 use os_abi::console_shm::{KERN_USER_EXIT_POWER_HALT, KERN_USER_EXIT_SYSCALL_OP};
 use os_abi::display_abi::DirtyRectV2;
 use os_abi::syscall_abi::{
-    KERN_SYS_CLOCK_READ, KERN_SYS_DRIVER_DMA_CONTROL, KERN_SYS_DRIVER_GRANT_BIND,
-    KERN_SYS_IDL_CHANNEL_CALL, KERN_SYS_INPUT_QUEUE_OP, KERN_SYS_PREAUTH_BATCH_SUBMIT,
+    KERN_SYS_CLOCK_READ, KERN_SYS_IDL_CHANNEL_CALL, KERN_SYS_INPUT_QUEUE_OP,
     KERN_SYS_SERVICE_BIND_CHANNEL, KERN_SYS_SURFACE_COMMIT_OP, KERN_SYS_USER_WAIT_NOTIFY,
     pack_dirty_rect_u64,
+};
+#[cfg(feature = "ring1-broker")]
+use os_abi::syscall_abi::{
+    KERN_SYS_DRIVER_DMA_CONTROL, KERN_SYS_DRIVER_GRANT_BIND, KERN_SYS_PREAUTH_BATCH_SUBMIT,
 };
 
 /// Pack a `DirtyRectV2` into one 64-bit register via `os-abi` SSOT (`x | y<<16 | w<<32 | h<<48`).
@@ -85,6 +88,7 @@ pub fn sys_surface_commit_batch(rect_count: u16, frame_seq: u64) -> u64 {
 }
 
 /// Submit a pre-authorized Ring 1 driver/service batch in ONE Ring 0 trap (`12 = PreAuthBatchSubmit`).
+#[cfg(feature = "ring1-broker")]
 #[inline]
 #[must_use]
 pub fn sys_preauth_batch_submit(lane_slot: u32, lane_gen: u32, sqe_count: u32) -> u64 {
@@ -98,25 +102,12 @@ pub fn sys_preauth_batch_submit(lane_slot: u32, lane_gen: u32, sqe_count: u32) -
     )
 }
 
-/// Notify Ring 0 input focus router of a new monotonic `focus_generation` (22).
+/// Notify Ring 0 input focus router of a new monotonic `focus_generation` (`22 = InputQueueOp`).
+#[cfg(feature = "ring1-broker")]
 #[inline]
 #[must_use]
 pub fn sys_input_focus_bump(new_focus_gen: u64) -> u64 {
     raw_syscall5(KERN_SYS_INPUT_QUEUE_OP, new_focus_gen, 0, 0, 0, 0)
-}
-
-/// Invoke Ring 1 over the pinned IDL channel (`domain_id`, `operation_id`, `req_seq`, `req_len`).
-#[inline]
-#[must_use]
-pub fn sys_idl_query_live(domain_id: u16, operation_id: u32, req_len: u32) -> u64 {
-    raw_syscall5(
-        KERN_SYS_IDL_CHANNEL_CALL,
-        u64::from(domain_id),
-        u64::from(operation_id),
-        u64::from(req_len),
-        0,
-        0,
-    )
 }
 
 /// Invoke Ring 1 over the pinned IDL channel with explicit request sequence correlation.
@@ -133,7 +124,8 @@ pub fn sys_idl_channel_call(domain_id: u16, operation_id: u32, req_seq: u32, req
     )
 }
 
-/// Ring 1-only broker syscall: pin a Ring 2 terminal channel & lifecycle anchor in Ring 0 (`18`).
+/// Ring 1-only broker syscall: pin a Ring 2 terminal channel & lifecycle anchor (`13 = ServiceBindChannel`).
+#[cfg(feature = "ring1-broker")]
 #[inline]
 #[must_use]
 pub fn sys_service_bind_channel(
@@ -153,6 +145,7 @@ pub fn sys_service_bind_channel(
 }
 
 /// Ring 1-only broker syscall: invoke VT-d-enforced block DMA transport (`9 = DriverDmaControl`).
+#[cfg(feature = "ring1-broker")]
 #[inline]
 #[must_use]
 pub fn sys_driver_dma_control(subop: u64, lba: u64, shm_off: u64, byte_len: u64) -> u64 {
@@ -167,6 +160,7 @@ pub fn sys_driver_dma_control(subop: u64, lba: u64, shm_off: u64, byte_len: u64)
 }
 
 /// Ring 1-only broker syscall: bind, step, revoke, or log isolated CPL3 drivers (`19 = DriverGrantBind`).
+#[cfg(feature = "ring1-broker")]
 #[inline]
 #[must_use]
 pub fn sys_driver_grant_bind(slot: u64, cmd: u64, arg2: u64, arg3: u64) -> u64 {
@@ -174,6 +168,7 @@ pub fn sys_driver_grant_bind(slot: u64, cmd: u64, arg2: u64, arg3: u64) -> u64 {
 }
 
 /// Attempt hardware power-halt via Ring 0 (strictly authorized ONLY for Ring 1; Ring 2 gets `PermissionDenied`).
+#[cfg(feature = "ring1-broker")]
 #[inline]
 #[must_use]
 pub fn sys_power_halt_request(permit_approval_id: u64) -> u64 {
@@ -185,6 +180,23 @@ pub fn sys_power_halt_request(permit_approval_id: u64) -> u64 {
         0,
         0,
     )
+}
+
+/// Ring 2 negative self-check probe: verifies Ring 0 rejects unprivileged escalation attempts
+/// (`InputQueueOp`, `ServiceBindChannel`, `PowerHalt`) without exposing broker APIs to Ring 2.
+#[must_use]
+pub fn verify_ring2_escalation_denied() -> bool {
+    let focus_rc = raw_syscall5(KERN_SYS_INPUT_QUEUE_OP, 99, 0, 0, 0, 0);
+    let bind_rc = raw_syscall5(KERN_SYS_SERVICE_BIND_CHANNEL, 2, 1, 0, 0, 0);
+    let halt_rc = raw_syscall5(
+        KERN_USER_EXIT_SYSCALL_OP,
+        KERN_USER_EXIT_POWER_HALT,
+        1,
+        0,
+        0,
+        0,
+    );
+    focus_rc == u64::MAX && bind_rc == u64::MAX && halt_rc == u64::MAX
 }
 
 /// Sleep/pump Ring 0 input & tick loop when the zero-syscall `InputRing` is empty (24).
