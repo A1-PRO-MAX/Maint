@@ -52,6 +52,9 @@ Maint Desk 的最小 M0 骨架：Iced 空壳窗口 + 常驻 stdio MCP worker + `
   `serverInfo._meta.binary_stale == true` 时：发出 `Reloading` → 正常关闭旧 worker →
   重新 `WorkerConfig::discover()` → 连接新 worker → 写入 v2 缓存 → 发出新 `Snapshot`。
   UI 自动按上次快照与新快照重新计算兼容性/工具差异。
+- reader 线程在 stdout EOF 或读取错误时通过带 generation 的 `WorkerClosed` 输入立即唤醒
+  actor；当前会话会发出 `Failed` 并立即重连，不必等待 30 秒周期检查。旧 generation 的
+  worker 退出信号会被忽略，避免重载后的旧 worker 误触发再次重连。
 - 重载后的新引擎若不兼容或启动失败，保留上次成功快照为非实时回退，不覆盖缓存；之后按检查
   间隔继续尝试恢复。`EngineHandle::reload()` 也可立即请求重载。
 - 可用 `MAINT_DESK_CHECK_INTERVAL_MS` 覆盖检查间隔（最小 50 ms，主要用于测试）；其余时间

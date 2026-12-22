@@ -2,10 +2,14 @@
 //! and notification-generation boundaries.
 
 use iced::futures::channel::mpsc::{UnboundedReceiver, unbounded};
-use maint_desk::backend::{EngineEvent, EngineHandle, WorkerConfig};
+use maint_desk::backend::{
+    EngineClient, EngineEvent, EngineHandle, WorkerConfig, WorkerExitHandler,
+};
+use serde_json::Map;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
@@ -265,20 +269,62 @@ fn startup_crash_retries_then_recovers_on_next_check() {
 }
 
 #[test]
-fn worker_exit_after_first_snapshot_recovers() {
+fn worker_exit_after_first_snapshot_recovers_before_check_interval() {
     let Some(mock) = MockWorker::new("close_after_first") else {
         return;
     };
-    let Some((handle, mut receiver)) = spawn_actor(&mock, Duration::from_millis(100)) else {
+    let Some((handle, mut receiver)) = spawn_actor(&mock, Duration::from_secs(30)) else {
         return;
     };
-    let events = collect_until(&mut receiver, Duration::from_secs(10), |events| {
-        snapshot_tools(events).len() >= 2
+    let first = collect_until(&mut receiver, Duration::from_secs(3), |events| {
+        snapshot_tools(events).len() == 1
     });
-    assert_eq!(snapshot_tools(&events), vec![1, 1], "events: {events:?}");
-    assert!(has_failed(&events), "expected a Failed event: {events:?}");
-    assert!(mock.launch_count() >= 2);
+    assert_eq!(snapshot_tools(&first), vec![1], "events: {first:?}");
+
+    let recovery_started = Instant::now();
+    let recovered = collect_until(&mut receiver, Duration::from_secs(3), |events| {
+        snapshot_tools(events).len() == 1
+    });
+    assert_eq!(snapshot_tools(&recovered), vec![1], "events: {recovered:?}");
+    assert!(
+        has_failed(&recovered),
+        "expected a Failed event before recovery: {recovered:?}"
+    );
+    assert!(
+        recovery_started.elapsed() < Duration::from_secs(3),
+        "recovered only after {:?}; check interval should not be required",
+        recovery_started.elapsed()
+    );
+    assert_eq!(mock.launch_count(), 2);
     drop(handle);
+}
+
+#[test]
+fn worker_exit_observer_fires_once_when_stdout_closes() {
+    let Some(mock) = MockWorker::new("close_after_first") else {
+        return;
+    };
+    let exits = Arc::new(AtomicUsize::new(0));
+    let callback_exits = Arc::clone(&exits);
+    let handler: WorkerExitHandler = Arc::new(move || {
+        callback_exits.fetch_add(1, Ordering::SeqCst);
+    });
+    let client = EngineClient::connect_with_observers(&mock.config(), None, None, Some(handler));
+    assert!(client.is_ok(), "connect mock client failed");
+    let Ok(mut client) = client else {
+        return;
+    };
+    let discovered = client.send_request("server/discover", Map::new());
+    assert!(discovered.is_ok(), "discover failed: {discovered:?}");
+    let listed = client.send_request("tools/list", Map::new());
+    assert!(listed.is_ok(), "tools/list failed: {listed:?}");
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while exits.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(exits.load(Ordering::SeqCst), 1);
+    drop(client);
 }
 
 #[test]
@@ -357,7 +403,7 @@ fn unknown_notification_does_not_refresh() {
 }
 
 #[test]
-fn stale_generation_notification_is_ignored_after_reload() {
+fn stale_generation_signals_are_ignored_after_reload() {
     let Some(mock) = MockWorker::new("stale_on_eof") else {
         return;
     };
@@ -374,8 +420,13 @@ fn stale_generation_notification_is_ignored_after_reload() {
             .any(|event| matches!(event, EngineEvent::Reloading)),
         "expected Reloading event: {events:?}"
     );
+    assert!(!has_failed(&events), "reload should not fail: {events:?}");
     let extra = drain_for(&mut receiver, Duration::from_millis(500));
     assert!(snapshot_tools(&extra).is_empty(), "extra events: {extra:?}");
+    assert!(
+        !has_failed(&extra),
+        "stale signals should not fail: {extra:?}"
+    );
     assert_eq!(mock.launch_count(), 2);
     assert_eq!(mock.list_count(), 2);
     drop(handle);

@@ -63,6 +63,8 @@ pub struct DiscoveryAssessment {
 
 /// Callback invoked by the reader thread for every server notification.
 pub type NotificationHandler = Arc<dyn Fn(EngineNotification) + Send + Sync>;
+/// Callback invoked once when the stdout reader of a worker ends or errors.
+pub type WorkerExitHandler = Arc<dyn Fn() + Send + Sync>;
 
 impl fmt::Display for EngineError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -176,12 +178,27 @@ impl EngineClient {
         logger: Option<DeskLogger>,
         notification_handler: Option<NotificationHandler>,
     ) -> Result<Self, EngineError> {
+        Self::connect_with_observers(config, logger, notification_handler, None)
+    }
+
+    /// Spawn the worker with optional notification and worker-exit observers.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`WorkerError`] wrapped in [`EngineError::Worker`] on spawn failure.
+    pub fn connect_with_observers(
+        config: &WorkerConfig,
+        logger: Option<DeskLogger>,
+        notification_handler: Option<NotificationHandler>,
+        worker_exit_handler: Option<WorkerExitHandler>,
+    ) -> Result<Self, EngineError> {
         let mut worker = McpWorker::spawn(config)?;
         let stdout = worker
             .take_stdout()
             .ok_or(EngineError::Worker(WorkerError::MissingPipe("stdout")))?;
         let (sender, lines) = mpsc::channel::<String>();
         let reader_handler = notification_handler;
+        let reader_exit_handler = worker_exit_handler;
         let reader = thread::Builder::new()
             .name("maint-desk-mcp-reader".to_owned())
             .spawn(move || {
@@ -211,6 +228,9 @@ impl EngineClient {
                     if sender.send(line).is_err() {
                         break;
                     }
+                }
+                if let Some(handler) = &reader_exit_handler {
+                    handler();
                 }
             })
             .map_err(|error| {
@@ -519,15 +539,21 @@ impl EngineSession {
     ///
     /// Returns any error from spawning the worker or completing discovery and `tools/list`.
     pub fn connect(config: &WorkerConfig) -> Result<Self, EngineError> {
-        Self::connect_with_observer(config, None, None)
+        Self::connect_with_observer(config, None, None, None)
     }
 
     pub(crate) fn connect_with_observer(
         config: &WorkerConfig,
         logger: Option<DeskLogger>,
         notification_handler: Option<NotificationHandler>,
+        worker_exit_handler: Option<WorkerExitHandler>,
     ) -> Result<Self, EngineError> {
-        let mut client = EngineClient::connect_with_observer(config, logger, notification_handler)?;
+        let mut client = EngineClient::connect_with_observers(
+            config,
+            logger,
+            notification_handler,
+            worker_exit_handler,
+        )?;
         let assessment = client.discover_assessment()?;
         if !assessment.report.is_compatible() {
             return Err(EngineError::Incompatible {

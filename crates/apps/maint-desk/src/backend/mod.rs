@@ -24,7 +24,7 @@ pub use engine_actor::{
 };
 pub use engine_client::{
     DiscoveryAssessment, EngineClient, EngineError, EngineSession, EngineSnapshot,
-    NotificationHandler, RpcError,
+    NotificationHandler, RpcError, WorkerExitHandler,
 };
 pub use last_operation::{
     LAST_OPERATION_FILE_NAME, LAST_OPERATION_SCHEMA_VERSION, LastOperationCache,

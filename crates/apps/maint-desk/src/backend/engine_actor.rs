@@ -1,7 +1,9 @@
 //! Long-lived engine actor that owns the resident worker and reloads or refreshes it on change.
 
 use super::compatibility::CompatibilityReport;
-use super::engine_client::{EngineError, EngineSession, EngineSnapshot, NotificationHandler};
+use super::engine_client::{
+    EngineError, EngineSession, EngineSnapshot, NotificationHandler, WorkerExitHandler,
+};
 use super::last_operation::{LastOperationCache, default_last_operation_path, save_last_operation};
 use super::logging::DeskLogger;
 use super::mcp_worker::WorkerConfig;
@@ -43,6 +45,9 @@ enum EngineInput {
     Notification {
         generation: u64,
         notification: EngineNotification,
+    },
+    WorkerClosed {
+        generation: u64,
     },
 }
 
@@ -191,6 +196,18 @@ impl EngineActor {
                         );
                     }
                 }
+                Ok(EngineInput::WorkerClosed { generation }) => {
+                    if generation == self.generation {
+                        if self.handle_worker_closed() {
+                            next_check = Instant::now() + self.check_interval;
+                        }
+                    } else {
+                        self.info(
+                            "worker",
+                            &format!("ignored worker exit from stale generation {generation}"),
+                        );
+                    }
+                }
                 Err(RecvTimeoutError::Timeout) => {
                     let now = Instant::now();
                     if self.refresh_due.is_some_and(|due| due <= now) {
@@ -247,6 +264,13 @@ impl EngineActor {
         })
     }
 
+    fn worker_exit_handler(&self, generation: u64) -> WorkerExitHandler {
+        let input_sender = self.input_sender.clone();
+        Arc::new(move || {
+            let _ = input_sender.send(EngineInput::WorkerClosed { generation });
+        })
+    }
+
     fn connect_and_publish(&mut self) {
         let mut retry_index = 0usize;
         loop {
@@ -255,10 +279,12 @@ impl EngineActor {
             let result = match self.config() {
                 Ok(config) => {
                     let handler = self.notification_handler(generation);
+                    let exit_handler = self.worker_exit_handler(generation);
                     EngineSession::connect_with_observer(
                         &config,
                         self.logger.clone(),
                         Some(handler),
+                        Some(exit_handler),
                     )
                     .map_err(MatchConnectError::Engine)
                 }
@@ -357,6 +383,20 @@ impl EngineActor {
         self.refresh_due = None;
         drop(previous);
         self.connect_and_publish();
+    }
+
+    fn handle_worker_closed(&mut self) -> bool {
+        let Some(previous) = self.current.take() else {
+            return false;
+        };
+        self.refresh_due = None;
+        self.warn("worker", "stdout closed; reconnecting immediately");
+        self.emit(EngineEvent::Failed(
+            "the Maint worker closed stdout; reconnecting".to_owned(),
+        ));
+        drop(previous);
+        self.connect_and_publish();
+        true
     }
 
     fn handle_notification(&mut self, notification: EngineNotification) {
