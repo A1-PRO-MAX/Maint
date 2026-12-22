@@ -166,6 +166,32 @@ pub fn save_last_operation(path: &Path, cache: &LastOperationCache) -> std::io::
     Ok(())
 }
 
+/// Save only when the contract-bearing cache content changed.
+///
+/// Returns `true` when the file was rewritten. A missing file always triggers a write; the
+/// caller's `previous` snapshot is used to avoid rewriting a large, unchanged cache.
+///
+/// # Errors
+///
+/// Returns an I/O error when the cache file cannot be written or renamed into place.
+pub fn save_last_operation_if_changed(
+    path: &Path,
+    previous: Option<&LastOperationCache>,
+    cache: &LastOperationCache,
+) -> std::io::Result<bool> {
+    if path.is_file()
+        && previous.is_some_and(|saved| {
+            saved.discovery == cache.discovery
+                && saved.tools == cache.tools
+                && saved.contract_fingerprint == cache.contract_fingerprint
+        })
+    {
+        return Ok(false);
+    }
+    save_last_operation(path, cache)?;
+    Ok(true)
+}
+
 fn unix_now_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

@@ -3,7 +3,7 @@
 use maint_desk::backend::{
     Discovery, LAST_OPERATION_FILE_NAME, LAST_OPERATION_SCHEMA_VERSION, LastOperationCache,
     MAX_LAST_OPERATION_BYTES, OPERATION_DISCOVERY, ToolContract, default_last_operation_path,
-    load_last_operation, save_last_operation,
+    load_last_operation, save_last_operation, save_last_operation_if_changed,
 };
 use serde_json::{Value, json};
 use std::fs;
@@ -276,4 +276,53 @@ fn default_path_and_record_now_identify_the_dedicated_cache_and_operation() {
     assert!(cache.recorded_at_unix_secs > 0);
     assert_eq!(cache.contract_fingerprint.len(), 64);
     assert!(cache.validate().is_ok());
+}
+
+#[test]
+fn unchanged_snapshot_skips_cache_rewrite_until_contract_or_file_changes() {
+    let Some(discovery) = sample_discovery() else {
+        return;
+    };
+    let tools = sample_tools();
+    let dir = tempfile::tempdir();
+    assert!(dir.is_ok(), "tempdir failed: {dir:?}");
+    let Ok(dir) = dir else {
+        return;
+    };
+    let path = dir.path().join(LAST_OPERATION_FILE_NAME);
+
+    let first = LastOperationCache::record_at(&discovery, &tools, 100);
+    let wrote = save_last_operation_if_changed(&path, None, &first);
+    assert!(wrote.is_ok(), "first cache write failed: {wrote:?}");
+    assert_eq!(wrote.ok(), Some(true));
+
+    let same_content_new_timestamp = LastOperationCache::record_at(&discovery, &tools, 200);
+    let wrote = save_last_operation_if_changed(&path, Some(&first), &same_content_new_timestamp);
+    assert!(wrote.is_ok(), "unchanged cache check failed: {wrote:?}");
+    assert_eq!(wrote.ok(), Some(false));
+    let loaded = load_last_operation(&path);
+    assert!(loaded.is_some(), "cache disappeared after skipped write");
+    let Some(loaded) = loaded else {
+        return;
+    };
+    assert_eq!(loaded.recorded_at_unix_secs, 100);
+
+    let mut changed_discovery = discovery;
+    changed_discovery.server.version = "5.1.0".to_owned();
+    let changed = LastOperationCache::record_at(&changed_discovery, &tools, 300);
+    let wrote = save_last_operation_if_changed(&path, Some(&first), &changed);
+    assert!(wrote.is_ok(), "changed cache write failed: {wrote:?}");
+    assert_eq!(wrote.ok(), Some(true));
+    let loaded = load_last_operation(&path);
+    assert!(loaded.is_some(), "changed cache did not load");
+    if let Some(loaded) = loaded {
+        assert_eq!(loaded.recorded_at_unix_secs, 300);
+    }
+
+    let removed = fs::remove_file(&path);
+    assert!(removed.is_ok(), "remove cache file failed: {removed:?}");
+    let wrote = save_last_operation_if_changed(&path, Some(&first), &first);
+    assert!(wrote.is_ok(), "missing cache rewrite failed: {wrote:?}");
+    assert_eq!(wrote.ok(), Some(true));
+    assert!(path.is_file());
 }

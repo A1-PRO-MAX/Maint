@@ -169,10 +169,7 @@ pub fn contract_fingerprint(discovery: &Discovery, tools: &[ToolContract]) -> St
         cache_scope: discovery.cache_hints.scope.as_deref(),
         tools,
     };
-    let Ok(serialized) = serde_json::to_string(&view) else {
-        return String::new();
-    };
-    let Ok(value) = serde_json::from_str::<Value>(&serialized) else {
+    let Ok(value) = maint_core::to_json_value(&view) else {
         return String::new();
     };
     let canonical = canonical_json(&value);

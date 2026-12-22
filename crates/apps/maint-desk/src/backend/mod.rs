@@ -24,12 +24,12 @@ pub use engine_actor::{
 };
 pub use engine_client::{
     DiscoveryAssessment, EngineClient, EngineError, EngineSession, EngineSnapshot,
-    NotificationHandler, RpcError, WorkerExitHandler,
+    NotificationHandler, RequestCompletion, RequestWakeHandler, RpcError, WorkerExitHandler,
 };
 pub use last_operation::{
     LAST_OPERATION_FILE_NAME, LAST_OPERATION_SCHEMA_VERSION, LastOperationCache,
     MAX_LAST_OPERATION_BYTES, OPERATION_DISCOVERY, default_last_operation_path,
-    load_last_operation, save_last_operation,
+    load_last_operation, save_last_operation, save_last_operation_if_changed,
 };
 pub use logging::{DeskLogger, LOG_FILE_NAME, default_log_path};
 pub use mcp_worker::{

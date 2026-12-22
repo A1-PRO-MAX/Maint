@@ -3,7 +3,8 @@
 
 use iced::futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use maint_desk::backend::{
-    EngineClient, EngineEvent, EngineHandle, WorkerConfig, WorkerExitHandler,
+    EngineClient, EngineError, EngineEvent, EngineHandle, RequestCompletion, WorkerConfig,
+    WorkerExitHandler,
 };
 use serde_json::Map;
 use std::path::{Path, PathBuf};
@@ -309,7 +310,8 @@ fn worker_exit_observer_fires_once_when_stdout_closes() {
     let handler: WorkerExitHandler = Arc::new(move || {
         callback_exits.fetch_add(1, Ordering::SeqCst);
     });
-    let client = EngineClient::connect_with_observers(&mock.config(), None, None, Some(handler));
+    let client =
+        EngineClient::connect_with_observers(&mock.config(), None, None, Some(handler), None);
     assert!(client.is_ok(), "connect mock client failed");
     let Ok(mut client) = client else {
         return;
@@ -429,5 +431,206 @@ fn stale_generation_signals_are_ignored_after_reload() {
     );
     assert_eq!(mock.launch_count(), 2);
     assert_eq!(mock.list_count(), 2);
+    drop(handle);
+}
+
+#[test]
+fn out_of_order_responses_route_by_request_id() {
+    let Some(mock) = MockWorker::new("out_of_order") else {
+        return;
+    };
+    let client = EngineClient::connect_with_observers(&mock.config(), None, None, None, None);
+    assert!(client.is_ok(), "connect mock client failed");
+    let Ok(mut client) = client else {
+        return;
+    };
+    let discover = client.start_request("server/discover", Map::new());
+    assert!(discover.is_ok(), "start discover failed: {discover:?}");
+    let Ok(discover_id) = discover else {
+        return;
+    };
+    let tools = client.start_request("tools/list", Map::new());
+    assert!(tools.is_ok(), "start tools/list failed: {tools:?}");
+    let Ok(tools_id) = tools else {
+        return;
+    };
+    assert_eq!(client.pending_request_count(), 2);
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut completions: Vec<RequestCompletion> = Vec::new();
+    while Instant::now() < deadline && completions.len() < 2 {
+        let polled = client.poll_completions();
+        assert!(polled.is_ok(), "poll failed: {polled:?}");
+        let Ok(mut routed) = polled else {
+            return;
+        };
+        completions.append(&mut routed);
+        if completions.len() < 2 {
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+    assert_eq!(completions.len(), 2, "completions: {completions:?}");
+    assert!(
+        completions.iter().any(|item| item.id == discover_id),
+        "missing discover completion"
+    );
+    assert!(
+        completions.iter().any(|item| item.id == tools_id),
+        "missing tools completion"
+    );
+    let Some(discover_completion) = completions.iter().find(|item| item.id == discover_id) else {
+        return;
+    };
+    let Some(tools_completion) = completions.iter().find(|item| item.id == tools_id) else {
+        return;
+    };
+    assert_eq!(discover_completion.method, "server/discover");
+    assert_eq!(tools_completion.method, "tools/list");
+    assert!(
+        discover_completion
+            .result
+            .as_ref()
+            .ok()
+            .and_then(|value| value.get("protocolVersions"))
+            .is_some()
+    );
+    assert!(
+        tools_completion
+            .result
+            .as_ref()
+            .ok()
+            .and_then(|value| value.get("tools"))
+            .is_some()
+    );
+    assert_eq!(client.pending_request_count(), 0);
+    drop(client);
+}
+
+#[test]
+fn cancelled_request_ignores_its_late_response() {
+    let Some(mock) = MockWorker::new("delayed_response") else {
+        return;
+    };
+    let client = EngineClient::connect_with_observers(&mock.config(), None, None, None, None);
+    assert!(client.is_ok(), "connect mock client failed");
+    let Ok(mut client) = client else {
+        return;
+    };
+    let started = client.start_request("server/discover", Map::new());
+    assert!(started.is_ok(), "start discover failed: {started:?}");
+    let Ok(id) = started else {
+        return;
+    };
+    assert_eq!(client.pending_request_count(), 1);
+    assert!(client.cancel_request(id));
+    assert!(!client.cancel_request(id));
+    assert_eq!(client.pending_request_count(), 0);
+
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut completions: Vec<RequestCompletion> = Vec::new();
+    while Instant::now() < deadline {
+        let polled = client.poll_completions();
+        assert!(polled.is_ok(), "poll failed: {polled:?}");
+        let Ok(mut routed) = polled else {
+            return;
+        };
+        completions.append(&mut routed);
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        completions.is_empty(),
+        "late response surfaced: {completions:?}"
+    );
+    assert_eq!(client.pending_request_count(), 0);
+    drop(client);
+}
+
+#[test]
+fn request_timeout_is_independent_per_request() {
+    let Some(mock) = MockWorker::new("delayed_response") else {
+        return;
+    };
+    let client = EngineClient::connect_with_observers(&mock.config(), None, None, None, None);
+    assert!(client.is_ok(), "connect mock client failed");
+    let Ok(mut client) = client else {
+        return;
+    };
+    let started = Instant::now();
+    let request = client.start_request_with_timeout(
+        "server/discover",
+        Map::new(),
+        Duration::from_millis(150),
+    );
+    assert!(request.is_ok(), "start discover failed: {request:?}");
+    let Ok(id) = request else {
+        return;
+    };
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut completions: Vec<RequestCompletion> = Vec::new();
+    while Instant::now() < deadline && !completions.iter().any(|item| item.id == id) {
+        let polled = client.poll_completions();
+        assert!(polled.is_ok(), "poll failed: {polled:?}");
+        let Ok(mut routed) = polled else {
+            return;
+        };
+        completions.append(&mut routed);
+        if !completions.iter().any(|item| item.id == id) {
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+    assert!(
+        completions.iter().any(|item| item.id == id),
+        "request did not time out"
+    );
+    let Some(completion) = completions.into_iter().find(|item| item.id == id) else {
+        return;
+    };
+    assert!(matches!(
+        completion.result,
+        Err(EngineError::Timeout { ref method, waited })
+            if method == "server/discover" && waited == Duration::from_millis(150)
+    ));
+    assert!(started.elapsed() < Duration::from_secs(1));
+    assert_eq!(client.pending_request_count(), 0);
+    drop(client);
+}
+
+#[test]
+fn reload_command_is_serviced_while_discover_is_pending() {
+    let Some(mock) = MockWorker::new("slow_check") else {
+        return;
+    };
+    let Some((handle, mut receiver)) = spawn_actor(&mock, Duration::from_millis(100)) else {
+        return;
+    };
+    let first = collect_until(&mut receiver, Duration::from_secs(3), |events| {
+        snapshot_tools(events).len() == 1
+    });
+    assert_eq!(snapshot_tools(&first), vec![1], "events: {first:?}");
+    thread::sleep(Duration::from_millis(350));
+
+    let reload_started = Instant::now();
+    assert!(handle.reload());
+    let reload_events = collect_until(&mut receiver, Duration::from_secs(1), |events| {
+        events
+            .iter()
+            .any(|event| matches!(event, EngineEvent::Reloading))
+    });
+    assert!(
+        reload_events
+            .iter()
+            .any(|event| matches!(event, EngineEvent::Reloading)),
+        "reload was not serviced: {reload_events:?}"
+    );
+    assert!(
+        reload_started.elapsed() < Duration::from_millis(800),
+        "reload waited for the pending discovery: {:?}",
+        reload_started.elapsed()
+    );
+
+    let recovered = collect_until(&mut receiver, Duration::from_secs(6), |events| {
+        !snapshot_tools(events).is_empty()
+    });
+    assert_eq!(snapshot_tools(&recovered), vec![1], "events: {recovered:?}");
     drop(handle);
 }

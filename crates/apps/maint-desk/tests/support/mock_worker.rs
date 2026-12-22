@@ -91,6 +91,8 @@ fn main() {
     let mut out = io::stdout();
     let mut first_discover = true;
     let mut local_list_calls = 0usize;
+    let mut discover_calls = 0usize;
+    let mut out_of_order_first: Option<(String, String)> = None;
 
     for line in stdin.lock().lines() {
         let Ok(line) = line else {
@@ -102,10 +104,41 @@ fn main() {
         let Some(id) = id_from(&line) else {
             continue;
         };
-        match method_from(&line).unwrap_or("") {
+        let method = method_from(&line).unwrap_or("");
+        if mode == "out_of_order" {
+            if out_of_order_first.is_none() {
+                out_of_order_first = Some((id.to_owned(), method.to_owned()));
+                continue;
+            }
+            let Some((first_id, first_method)) = out_of_order_first.take() else {
+                continue;
+            };
+            let second_result = match method {
+                "server/discover" => discover_result(false),
+                "tools/list" => tools_result(1),
+                _ => continue,
+            };
+            let first_result = match first_method.as_str() {
+                "server/discover" => discover_result(false),
+                "tools/list" => tools_result(1),
+                _ => continue,
+            };
+            let _ = writeln!(
+                out,
+                "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{second_result}}}"
+            );
+            let _ = writeln!(
+                out,
+                "{{\"jsonrpc\":\"2.0\",\"id\":{first_id},\"result\":{first_result}}}"
+            );
+            let _ = out.flush();
+            continue;
+        }
+        match method {
             "server/discover" => {
                 let is_first = first_discover;
                 first_discover = false;
+                discover_calls += 1;
                 if mode == "timeout_first" && launch == 1 && is_first {
                     thread::sleep(Duration::from_secs(60));
                     continue;
@@ -114,6 +147,12 @@ fn main() {
                     let _ = writeln!(out, "this-is-not-json");
                     let _ = out.flush();
                     continue;
+                }
+                if mode == "slow_check" && launch == 1 && discover_calls == 2 {
+                    thread::sleep(Duration::from_millis(1500));
+                }
+                if mode == "delayed_response" {
+                    thread::sleep(Duration::from_millis(800));
                 }
                 if mode == "wrong_id_first" && launch == 1 && is_first {
                     let numeric: u64 = id.parse().unwrap_or(0);

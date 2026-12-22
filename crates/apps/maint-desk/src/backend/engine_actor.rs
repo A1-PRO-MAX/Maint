@@ -2,14 +2,19 @@
 
 use super::compatibility::CompatibilityReport;
 use super::engine_client::{
-    EngineError, EngineSession, EngineSnapshot, NotificationHandler, WorkerExitHandler,
+    EngineError, EngineSession, EngineSnapshot, MAX_TOOL_PAGES, NotificationHandler,
+    RequestCompletion, RequestWakeHandler, WorkerExitHandler,
 };
-use super::last_operation::{LastOperationCache, default_last_operation_path, save_last_operation};
+use super::last_operation::{
+    LastOperationCache, default_last_operation_path, load_last_operation,
+    save_last_operation_if_changed,
+};
 use super::logging::DeskLogger;
 use super::mcp_worker::WorkerConfig;
 use super::notifications::EngineNotification;
-use super::types::Discovery;
+use super::types::{Discovery, ToolContract, parse_tool_contract_page};
 use iced::futures::channel::mpsc::UnboundedSender;
+use serde_json::{Map, Value};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
@@ -49,6 +54,37 @@ enum EngineInput {
     WorkerClosed {
         generation: u64,
     },
+    ResponseReady {
+        generation: u64,
+    },
+}
+
+enum PendingOperation {
+    Check {
+        request_id: u64,
+        attempted_protocol: String,
+    },
+    RefreshDiscovery {
+        request_id: u64,
+        attempted_protocol: String,
+    },
+    RefreshTools {
+        request_id: u64,
+        discovery: Box<Discovery>,
+        report: CompatibilityReport,
+        contracts: Vec<ToolContract>,
+        pages: usize,
+    },
+}
+
+impl PendingOperation {
+    fn request_id(&self) -> u64 {
+        match self {
+            Self::Check { request_id, .. }
+            | Self::RefreshDiscovery { request_id, .. }
+            | Self::RefreshTools { request_id, .. } => *request_id,
+        }
+    }
 }
 
 /// Read the optional low-frequency check interval override, with a safe minimum.
@@ -117,6 +153,8 @@ impl EngineHandle {
                     check_interval,
                     logger,
                     current: None,
+                    pending: None,
+                    last_saved_cache: None,
                     generation: 0,
                     refresh_due: None,
                 };
@@ -156,6 +194,8 @@ struct EngineActor {
     check_interval: Duration,
     logger: Option<DeskLogger>,
     current: Option<EngineSession>,
+    pending: Option<PendingOperation>,
+    last_saved_cache: Option<LastOperationCache>,
     generation: u64,
     refresh_due: Option<Instant>,
 }
@@ -163,17 +203,28 @@ struct EngineActor {
 impl EngineActor {
     fn run(&mut self, inputs: Receiver<EngineInput>) {
         self.info("actor", "engine actor started");
+        self.last_saved_cache = load_last_operation(&default_last_operation_path());
         self.connect_and_publish();
         let mut next_check = Instant::now() + self.check_interval;
         loop {
             let now = Instant::now();
-            let mut timeout = next_check.saturating_duration_since(now);
-            if let Some(due) = self.refresh_due {
-                let refresh_timeout = due.saturating_duration_since(now);
-                if refresh_timeout < timeout {
-                    timeout = refresh_timeout;
+            let timeout = if self.pending.is_some() {
+                self.current
+                    .as_ref()
+                    .and_then(|session| session.client().next_deadline())
+                    .map_or(Duration::ZERO, |deadline| {
+                        deadline.saturating_duration_since(now)
+                    })
+            } else {
+                let mut timeout = next_check.saturating_duration_since(now);
+                if let Some(due) = self.refresh_due {
+                    let refresh_timeout = due.saturating_duration_since(now);
+                    if refresh_timeout < timeout {
+                        timeout = refresh_timeout;
+                    }
                 }
-            }
+                timeout
+            };
             match inputs.recv_timeout(timeout) {
                 Ok(EngineInput::Command(EngineCommand::Reload)) => {
                     self.reload();
@@ -208,16 +259,40 @@ impl EngineActor {
                         );
                     }
                 }
-                Err(RecvTimeoutError::Timeout) => {
-                    let now = Instant::now();
-                    if self.refresh_due.is_some_and(|due| due <= now) {
-                        self.refresh_due = None;
-                        self.refresh_tools();
+                Ok(EngineInput::ResponseReady { generation }) => {
+                    if generation == self.generation {
+                        if self.poll_ready_completions() {
+                            next_check = Instant::now() + self.check_interval;
+                        }
+                    } else {
+                        self.info(
+                            "rpc",
+                            &format!(
+                                "ignored response wake from stale worker generation {generation}"
+                            ),
+                        );
                     }
-                    let now = Instant::now();
-                    if now >= next_check {
-                        self.check_for_update();
+                }
+                Err(RecvTimeoutError::Timeout) => {
+                    let handled = if self.pending.is_some() {
+                        self.poll_ready_completions()
+                    } else {
+                        false
+                    };
+                    if handled {
                         next_check = Instant::now() + self.check_interval;
+                    }
+                    if self.pending.is_none() {
+                        let now = Instant::now();
+                        if self.refresh_due.is_some_and(|due| due <= now) {
+                            self.refresh_due = None;
+                            if self.current.is_some() {
+                                self.start_refresh();
+                            }
+                        } else if now >= next_check {
+                            self.start_check();
+                            next_check = Instant::now() + self.check_interval;
+                        }
                     }
                 }
             }
@@ -271,6 +346,13 @@ impl EngineActor {
         })
     }
 
+    fn request_wake_handler(&self, generation: u64) -> RequestWakeHandler {
+        let input_sender = self.input_sender.clone();
+        Arc::new(move || {
+            let _ = input_sender.send(EngineInput::ResponseReady { generation });
+        })
+    }
+
     fn connect_and_publish(&mut self) {
         let mut retry_index = 0usize;
         loop {
@@ -280,11 +362,13 @@ impl EngineActor {
                 Ok(config) => {
                     let handler = self.notification_handler(generation);
                     let exit_handler = self.worker_exit_handler(generation);
+                    let wake_handler = self.request_wake_handler(generation);
                     EngineSession::connect_with_observer(
                         &config,
                         self.logger.clone(),
                         Some(handler),
                         Some(exit_handler),
+                        Some(wake_handler),
                     )
                     .map_err(MatchConnectError::Engine)
                 }
@@ -347,13 +431,16 @@ impl EngineActor {
         }
     }
 
-    fn save_snapshot_cache(&self, snapshot: &EngineSnapshot) {
+    fn save_snapshot_cache(&mut self, snapshot: &EngineSnapshot) {
         let cache = LastOperationCache::record_now(&snapshot.discovery, &snapshot.contracts);
-        if let Err(error) = save_last_operation(&default_last_operation_path(), &cache) {
-            self.warn(
+        let path = default_last_operation_path();
+        match save_last_operation_if_changed(&path, self.last_saved_cache.as_ref(), &cache) {
+            Ok(true) => self.last_saved_cache = Some(cache),
+            Ok(false) => self.info("cache", "snapshot unchanged; skipped full cache rewrite"),
+            Err(error) => self.warn(
                 "cache",
                 &format!("failed to save last-operation cache: {error}"),
-            );
+            ),
         }
     }
 
@@ -370,11 +457,13 @@ impl EngineActor {
             ),
         );
         self.current = Some(session);
+        self.pending = None;
         self.refresh_due = None;
         self.emit(EngineEvent::Snapshot(Box::new(snapshot)));
     }
 
     fn reload(&mut self) {
+        self.cancel_pending_request();
         let previous = self.current.take();
         if previous.is_some() {
             self.info("reload", "binaryStale detected; restarting worker");
@@ -385,7 +474,17 @@ impl EngineActor {
         self.connect_and_publish();
     }
 
+    fn cancel_pending_request(&mut self) {
+        let Some(pending) = self.pending.take() else {
+            return;
+        };
+        if let Some(session) = self.current.as_mut() {
+            let _ = session.client_mut().cancel_request(pending.request_id());
+        }
+    }
+
     fn handle_worker_closed(&mut self) -> bool {
+        self.pending = None;
         let Some(previous) = self.current.take() else {
             return false;
         };
@@ -429,105 +528,81 @@ impl EngineActor {
         }
     }
 
-    fn refresh_tools(&mut self) {
-        if self.current.is_none() {
-            return;
-        }
-        self.info("refresh", "starting tools/list refresh");
+    fn poll_ready_completions(&mut self) -> bool {
         let result = match self.current.as_mut() {
-            Some(session) => session.client_mut().discover_assessment(),
-            None => return,
+            Some(session) => session.client_mut().poll_completions(),
+            None => return false,
         };
-        let assessment = match result {
-            Ok(assessment) => assessment,
-            Err(EngineError::Incompatible { discovery, report }) => {
-                self.current = None;
-                self.warn("engine", &format!("engine became incompatible: {report}"));
-                self.emit(EngineEvent::Incompatible { discovery, report });
-                return;
+        match result {
+            Ok(completions) => {
+                let mut handled = false;
+                for completion in completions {
+                    handled |= self.handle_completion(completion);
+                }
+                handled
             }
             Err(error) => {
-                self.current = None;
-                self.warn(
-                    "refresh",
-                    &format!("discovery check failed during tools refresh: {error}"),
+                let error_text = error.to_string();
+                self.reconnect_after_error(
+                    "rpc",
+                    &format!("engine response routing failed: {error}"),
+                    error_text,
                 );
-                self.emit(EngineEvent::Failed(error.to_string()));
-                self.connect_and_publish();
-                return;
+                true
             }
-        };
-        if !assessment.report.is_compatible() {
-            self.current = None;
-            self.emit(EngineEvent::Incompatible {
-                discovery: assessment.discovery.map(Box::new),
-                report: Box::new(assessment.report),
-            });
-            return;
         }
-        let Some(discovery) = assessment.discovery else {
-            self.current = None;
-            self.emit(EngineEvent::Failed(
-                "compatible refresh produced no discovery result".to_owned(),
-            ));
-            return;
-        };
-        if discovery.server_meta.binary_stale == Some(true) {
-            self.info(
-                "refresh",
-                "binaryStale detected during tools refresh; reloading worker",
-            );
-            self.reload();
-            return;
-        }
-        let list_result = match self.current.as_mut() {
-            Some(session) => session.client_mut().list_tool_contracts(),
-            None => return,
-        };
-        let contracts = match list_result {
-            Ok(contracts) => contracts,
-            Err(EngineError::Incompatible { discovery, report }) => {
-                self.current = None;
-                self.emit(EngineEvent::Incompatible { discovery, report });
-                return;
-            }
-            Err(error) => {
-                self.current = None;
-                self.warn("refresh", &format!("tools/list refresh failed: {error}"));
-                self.emit(EngineEvent::Failed(error.to_string()));
-                self.connect_and_publish();
-                return;
-            }
-        };
-        let snapshot = {
-            let Some(session) = self.current.as_mut() else {
-                return;
-            };
-            session.apply_refresh(discovery, contracts, assessment.report);
-            session.snapshot()
-        };
-        self.save_snapshot_cache(&snapshot);
-        self.info(
-            "refresh",
-            &format!(
-                "tools/list refresh completed with {} tools",
-                snapshot.contracts.len()
-            ),
-        );
-        self.emit(EngineEvent::Snapshot(Box::new(snapshot)));
-        self.refresh_due = None;
     }
 
-    fn check_for_update(&mut self) {
-        let Some(session) = self.current.as_mut() else {
-            self.connect_and_publish();
-            return;
+    fn handle_completion(&mut self, completion: RequestCompletion) -> bool {
+        let Some(pending) = self.pending.as_ref() else {
+            return false;
         };
-        let result = session.client_mut().discover_assessment();
-        match result {
+        if pending.request_id() != completion.id {
+            return false;
+        }
+        let Some(pending) = self.pending.take() else {
+            return false;
+        };
+        let result = completion.result;
+        match pending {
+            PendingOperation::Check {
+                attempted_protocol, ..
+            } => self.complete_check(attempted_protocol, result),
+            PendingOperation::RefreshDiscovery {
+                attempted_protocol, ..
+            } => self.complete_refresh_discovery(attempted_protocol, result),
+            PendingOperation::RefreshTools {
+                discovery,
+                report,
+                contracts,
+                pages,
+                ..
+            } => self.complete_refresh_tools(*discovery, report, contracts, pages, result),
+        }
+        true
+    }
+
+    fn reconnect_after_error(&mut self, event: &str, message: &str, error_text: String) {
+        self.pending = None;
+        self.current = None;
+        self.refresh_due = None;
+        self.warn(event, message);
+        self.emit(EngineEvent::Failed(error_text));
+        self.connect_and_publish();
+    }
+
+    fn complete_check(&mut self, attempted_protocol: String, result: Result<Value, EngineError>) {
+        let assessment = match self.current.as_mut() {
+            Some(session) => session
+                .client_mut()
+                .interpret_discovery_response(&attempted_protocol, result),
+            None => return,
+        };
+        match assessment {
             Ok(assessment) => {
                 if !assessment.report.is_compatible() {
                     self.current = None;
+                    self.refresh_due = None;
                     self.emit(EngineEvent::Incompatible {
                         discovery: assessment.discovery.map(Box::new),
                         report: Box::new(assessment.report),
@@ -542,15 +617,249 @@ impl EngineActor {
             }
             Err(EngineError::Incompatible { discovery, report }) => {
                 self.current = None;
+                self.refresh_due = None;
                 self.warn("engine", &format!("engine became incompatible: {report}"));
                 self.emit(EngineEvent::Incompatible { discovery, report });
             }
             Err(error) => {
+                let error_text = error.to_string();
+                self.reconnect_after_error(
+                    "check",
+                    &format!("engine check failed: {error}"),
+                    error_text,
+                );
+            }
+        }
+    }
+
+    fn complete_refresh_discovery(
+        &mut self,
+        attempted_protocol: String,
+        result: Result<Value, EngineError>,
+    ) {
+        let assessment = match self.current.as_mut() {
+            Some(session) => session
+                .client_mut()
+                .interpret_discovery_response(&attempted_protocol, result),
+            None => return,
+        };
+        let assessment = match assessment {
+            Ok(assessment) => assessment,
+            Err(EngineError::Incompatible { discovery, report }) => {
                 self.current = None;
-                self.warn("check", &format!("engine check failed: {error}"));
-                self.emit(EngineEvent::Failed(error.to_string()));
-                // Read-only M0 worker: recover immediately once, then fall back to the interval.
+                self.refresh_due = None;
+                self.warn("engine", &format!("engine became incompatible: {report}"));
+                self.emit(EngineEvent::Incompatible { discovery, report });
+                return;
+            }
+            Err(error) => {
+                let error_text = error.to_string();
+                self.reconnect_after_error(
+                    "refresh",
+                    &format!("discovery check failed during tools refresh: {error}"),
+                    error_text,
+                );
+                return;
+            }
+        };
+        if !assessment.report.is_compatible() {
+            self.current = None;
+            self.refresh_due = None;
+            self.emit(EngineEvent::Incompatible {
+                discovery: assessment.discovery.map(Box::new),
+                report: Box::new(assessment.report),
+            });
+            return;
+        }
+        let Some(discovery) = assessment.discovery else {
+            self.current = None;
+            self.refresh_due = None;
+            self.emit(EngineEvent::Failed(
+                "compatible refresh produced no discovery result".to_owned(),
+            ));
+            return;
+        };
+        if discovery.server_meta.binary_stale == Some(true) {
+            self.info(
+                "refresh",
+                "binaryStale detected during tools refresh; reloading worker",
+            );
+            self.reload();
+            return;
+        }
+        self.start_tools_page(discovery, assessment.report, Vec::new(), None, 0);
+    }
+
+    fn start_tools_page(
+        &mut self,
+        discovery: Discovery,
+        report: CompatibilityReport,
+        contracts: Vec<ToolContract>,
+        cursor: Option<String>,
+        pages: usize,
+    ) {
+        let mut params = Map::new();
+        if let Some(cursor) = cursor {
+            params.insert("cursor".to_owned(), Value::String(cursor));
+        }
+        let result = match self.current.as_mut() {
+            Some(session) => session.client_mut().start_request("tools/list", params),
+            None => return,
+        };
+        match result {
+            Ok(request_id) => {
+                self.pending = Some(PendingOperation::RefreshTools {
+                    request_id,
+                    discovery: Box::new(discovery),
+                    report,
+                    contracts,
+                    pages,
+                });
+            }
+            Err(error) => {
+                let error_text = error.to_string();
+                self.reconnect_after_error(
+                    "refresh",
+                    &format!("tools/list refresh failed: {error}"),
+                    error_text,
+                );
+            }
+        }
+    }
+
+    fn complete_refresh_tools(
+        &mut self,
+        discovery: Discovery,
+        report: CompatibilityReport,
+        mut contracts: Vec<ToolContract>,
+        pages: usize,
+        result: Result<Value, EngineError>,
+    ) {
+        let value = match result {
+            Ok(value) => value,
+            Err(error) => {
+                let error_text = error.to_string();
+                self.reconnect_after_error(
+                    "refresh",
+                    &format!("tools/list refresh failed: {error}"),
+                    error_text,
+                );
+                return;
+            }
+        };
+        let (mut page, next_cursor) = match parse_tool_contract_page(&value) {
+            Ok(page) => page,
+            Err(message) => {
+                let error = EngineError::Protocol(message);
+                let error_text = error.to_string();
+                self.reconnect_after_error(
+                    "refresh",
+                    &format!("tools/list refresh failed: {error}"),
+                    error_text,
+                );
+                return;
+            }
+        };
+        contracts.append(&mut page);
+        let pages = pages + 1;
+        if let Some(cursor) = next_cursor {
+            if pages >= MAX_TOOL_PAGES {
+                let error = EngineError::Protocol(format!(
+                    "tools/list pagination exceeded {MAX_TOOL_PAGES} pages"
+                ));
+                let error_text = error.to_string();
+                self.reconnect_after_error(
+                    "refresh",
+                    &format!("tools/list refresh failed: {error}"),
+                    error_text,
+                );
+                return;
+            }
+            self.start_tools_page(discovery, report, contracts, Some(cursor), pages);
+            return;
+        }
+        let snapshot = {
+            let Some(session) = self.current.as_mut() else {
+                return;
+            };
+            session.apply_refresh(discovery, contracts, report);
+            session.snapshot()
+        };
+        self.save_snapshot_cache(&snapshot);
+        self.info(
+            "refresh",
+            &format!(
+                "tools/list refresh completed with {} tools",
+                snapshot.contracts.len()
+            ),
+        );
+        self.emit(EngineEvent::Snapshot(Box::new(snapshot)));
+    }
+
+    fn start_refresh(&mut self) {
+        if self.pending.is_some() {
+            return;
+        }
+        self.info("refresh", "starting tools/list refresh");
+        let result = match self.current.as_mut() {
+            Some(session) => {
+                let attempted = session.client().protocol_version().to_owned();
+                session
+                    .client_mut()
+                    .start_request("server/discover", Map::new())
+                    .map(|request_id| (request_id, attempted))
+            }
+            None => return,
+        };
+        match result {
+            Ok((request_id, attempted_protocol)) => {
+                self.pending = Some(PendingOperation::RefreshDiscovery {
+                    request_id,
+                    attempted_protocol,
+                });
+            }
+            Err(error) => {
+                let error_text = error.to_string();
+                self.reconnect_after_error(
+                    "refresh",
+                    &format!("discovery check failed during tools refresh: {error}"),
+                    error_text,
+                );
+            }
+        }
+    }
+
+    fn start_check(&mut self) {
+        if self.pending.is_some() {
+            return;
+        }
+        let result = match self.current.as_mut() {
+            Some(session) => {
+                let attempted = session.client().protocol_version().to_owned();
+                session
+                    .client_mut()
+                    .start_request("server/discover", Map::new())
+                    .map(|request_id| (request_id, attempted))
+            }
+            None => {
                 self.connect_and_publish();
+                return;
+            }
+        };
+        match result {
+            Ok((request_id, attempted_protocol)) => {
+                self.pending = Some(PendingOperation::Check {
+                    request_id,
+                    attempted_protocol,
+                });
+            }
+            Err(error) => {
+                let error_text = error.to_string();
+                self.reconnect_after_error(
+                    "check",
+                    &format!("engine check failed: {error}"),
+                    error_text,
+                );
             }
         }
     }

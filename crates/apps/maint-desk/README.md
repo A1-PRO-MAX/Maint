@@ -29,6 +29,8 @@ Maint Desk 的最小 M0 骨架：Iced 空壳窗口 + 常驻 stdio MCP worker + `
   实时结果。连接失败时显示错误，并附带标记为非实时的上次缓存结果。
 - 缓存采用同目录临时文件加原子重命名写入；缺失、损坏、过大、旧版 schema（v1 摘要缓存）、
   版本/协议不兼容或契约指纹不一致的文件按缓存未命中忽略；缓存读写失败不影响实时连接结果。
+- actor 记住最近成功写入的发现与完整工具契约；discovery、工具定义和指纹都未变化且缓存文件
+  仍存在时跳过完整 v2 重写，避免无意义的写入放大。
 
 ## 兼容性与契约变更
 
@@ -61,6 +63,16 @@ Maint Desk 的最小 M0 骨架：Iced 空壳窗口 + 常驻 stdio MCP worker + `
   不做连续轮询动画，不使用 tokio。
 - 启动/重载连接失败时自动重试 2 次（500 ms、1000 ms），仍失败才发出 `Failed`；之后按检查
   间隔继续尝试恢复。
+
+## 请求调度
+
+- 初始连接仍使用同步的 connect/discover/list 流程；进入运行态后，周期 discovery 与
+  `tools/list` 刷新都通过 `EngineClient::start_request` 入队，不阻塞 actor 线程。
+- pending map 按 JSON-RPC id 记录 method、开始时间和独立 deadline；reader 线程的
+  `ResponseReady` 只负责唤醒 actor，由 `poll_completions` 完成响应路由、超时和 worker 关闭
+  的 completion 生成。
+- `cancel_request` 可在本地取消 pending；迟到响应会被忽略；重载、worker 退出和失败重连会
+  取消当前请求。
 
 ## 通知与工具目录刷新
 
