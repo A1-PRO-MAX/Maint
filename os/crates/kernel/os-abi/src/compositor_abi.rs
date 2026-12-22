@@ -12,7 +12,8 @@ pub use crate::init_proc_abi::{
     INIT_USER_FLAG_ALL, INIT_USER_FLAG_INTERACTIVE, INIT_USER_FLAG_SELFCHECK, InitUserProcessDescV2,
 };
 pub use crate::surface_lease::{
-    SURFACE_LEASE_MAX_OCCLUDERS, SurfaceLeaseTable, SurfaceLeaseV2, clip_rect_against_lease,
+    SURFACE_LEASE_MAX_OCCLUDERS, SURFACE_LEASE_SYNC_MAX_SLOTS, SurfaceLeaseSyncSlotV2,
+    SurfaceLeaseTable, SurfaceLeaseV2, clip_rect_against_lease,
 };
 
 /// Compositor Z-layer hierarchy enforcing trusted approval non-occlusion.
@@ -198,17 +199,17 @@ const _: () = {
 };
 
 impl ConsoleShmPortalHeaderV2 {
-    fn compute_crc(&self) -> u32 {
+    const fn compute_crc(&self) -> u32 {
         let mut h = Crc32cHasher::new();
         let w = [
             self.magic,
-            u32::from(self.abi_version) | (u32::from(self.pixel_format) << 16),
+            (self.abi_version as u32) | ((self.pixel_format as u32) << 16),
             self.fb_width,
             self.fb_height,
             self.fb_stride_pixels,
             self.boot_mode_flags,
             self.input_ring_offset,
-            u32::from(self.input_ring_slots) | (u32::from(self.theme_preset_id) << 16),
+            (self.input_ring_slots as u32) | ((self.theme_preset_id as u32) << 16),
             self.idl_req_offset,
             self.idl_rep_offset,
             self.idl_buf_bytes,
@@ -243,7 +244,7 @@ impl ConsoleShmPortalHeaderV2 {
     }
 
     #[must_use]
-    pub fn seal(mut self) -> Self {
+    pub const fn seal(mut self) -> Self {
         self.magic = ABI_CONSOLE_PORTAL_MAGIC;
         self.abi_version = ABI_VERSION;
         self.crc32c = self.compute_crc();

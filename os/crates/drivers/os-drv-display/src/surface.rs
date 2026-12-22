@@ -1,13 +1,11 @@
 //! Pure safe RAM shadow framebuffer scanout surface (`ShadowFramebuffer`, `0` unsafe, `0` alloc).
 //!
-//! Strictly scanout-only hardware driver layer (ZERO font/glyph tables — glyph rasterization
-//! lives exclusively in Ring 1 `os-svc-compositor::GlyphAtlas8x16`). Writes fills and caller-
-//! supplied bitmaps into regular WB system RAM and records coalesced damage for zero-VRAM-read
-//! PAT-WC scanout commits.
+//! Strictly scanout-only hardware driver layer (ZERO font/glyph tables or text rasterization —
+//! glyph rasterization lives exclusively in `os-gfx-raster`). Writes pixel fills/blits into
+//! regular WB system RAM and records coalesced damage for zero-VRAM-read PAT-WC scanout commits.
 
-use os_abi::constants::{UI_GLYPH_HEIGHT_PX, UI_GLYPH_WIDTH_PX};
 use os_abi::display_abi::DirtyRectV2;
-use os_abi::display_geom::{encode_pixel_v2, write_glyph_row_8px};
+use os_abi::display_geom::encode_pixel_v2;
 use os_abi::error::KernelErrorCode;
 
 use crate::dirty_rect::DamageCoalescer;
@@ -83,43 +81,26 @@ impl<'a> ShadowFramebuffer<'a> {
         self.dirty.push(c);
     }
 
-    /// Blit a caller-supplied 8x16 monochrome bitmap (sourced from Ring 1 `GlyphAtlas8x16`)
-    /// into WB-RAM shadow scanout memory and record its damage rect.
-    pub fn blit_mono_bitmap_8x16(
-        &mut self,
-        px_x: u16,
-        px_y: u16,
-        bitmap_rows: &[u8; 16],
-        fg_rgb: u32,
-        bg_rgb: u32,
-    ) {
-        if px_x.saturating_add(UI_GLYPH_WIDTH_PX) > self.width
-            || px_y.saturating_add(UI_GLYPH_HEIGHT_PX) > self.height
-        {
+    /// Blit a caller-supplied ARGB/BGRX pixel rectangle into RAM shadow memory and mark dirty.
+    pub fn blit_pixel_rect(&mut self, rect: DirtyRectV2, src: &[u32], src_stride: usize) {
+        let c = rect.clip(self.width, self.height);
+        if c.is_empty() || src_stride < usize::from(c.width) {
             return;
         }
-        let fg = encode_pixel_v2(fg_rgb, self.pixel_format);
-        let bg = encode_pixel_v2(bg_rgb, self.pixel_format);
-        let base_x = usize::from(px_x);
-        let base_y = usize::from(px_y);
-        let stride = self.stride;
-        let mut off = base_y * stride + base_x;
-        let Some(end) = off.checked_add(15 * stride + 8) else {
-            return;
-        };
-        if end > self.pixels.len() {
-            return;
+        let x0 = usize::from(c.x);
+        let y0 = usize::from(c.y);
+        let w = usize::from(c.width);
+        let h = usize::from(c.height);
+        for row in 0..h {
+            let soff = row.saturating_mul(src_stride);
+            let doff = (y0 + row).saturating_mul(self.stride) + x0;
+            if let (Some(srow), Some(drow)) =
+                (src.get(soff..soff + w), self.pixels.get_mut(doff..doff + w))
+            {
+                drow.copy_from_slice(srow);
+            }
         }
-        for &bits in bitmap_rows {
-            write_glyph_row_8px(&mut self.pixels[off..off + 8], bits, bg, fg);
-            off += stride;
-        }
-        self.dirty.push(DirtyRectV2 {
-            x: px_x,
-            y: px_y,
-            width: UI_GLYPH_WIDTH_PX,
-            height: UI_GLYPH_HEIGHT_PX,
-        });
+        self.dirty.push(c);
     }
 
     /// Flush all coalesced dirty rectangles to the WC scanout sink (zero VRAM reads).

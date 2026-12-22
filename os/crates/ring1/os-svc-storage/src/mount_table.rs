@@ -8,115 +8,13 @@
 //!   with `KernelErrorCode::StalePolicyEpoch` (never transferring old authority to a same-name volume).
 //! - Session termination drains and unmounts every `MountLifetime::Session` entry bound to that session.
 
+use os_abi::constants::ABI_DOM_STORAGE_MOUNT_PLAN_V1;
 use os_abi::crypto::sha256_one_block;
 use os_abi::error::KernelErrorCode;
 use os_abi::idl::copy_fixed_ascii;
 use os_abi::operation_abi::{MountAccessMode, MountLifetime, ResourceKind, TypedResourceRef};
 
-/// One in-memory test volume managed by Ring 1 `os-svc-storage` (zero real disk mutation).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MemoryVolume {
-    pub occupied: bool,
-    pub volume_id: u64,
-    pub generation: u32,
-    pub alias: [u8; 24],
-    pub alias_len: u8,
-    pub read_only_media: bool,
-    pub needs_journal_replay: bool,
-    pub online: bool,
-}
-
-impl MemoryVolume {
-    const fn empty() -> Self {
-        Self {
-            occupied: false,
-            volume_id: 0,
-            generation: 0,
-            alias: [0; 24],
-            alias_len: 0,
-            read_only_media: false,
-            needs_journal_replay: false,
-            online: false,
-        }
-    }
-
-    #[inline(always)]
-    #[must_use]
-    pub fn alias_bytes(&self) -> &[u8] {
-        let end = usize::from(self.alias_len).min(self.alias.len());
-        &self.alias[..end]
-    }
-
-    #[must_use]
-    pub fn alias_str(&self) -> &str {
-        core::str::from_utf8(self.alias_bytes()).unwrap_or("")
-    }
-
-    #[must_use]
-    pub const fn to_ref(&self, domain_id: u16) -> TypedResourceRef {
-        TypedResourceRef::new(
-            ResourceKind::Volume,
-            domain_id,
-            self.volume_id,
-            self.generation,
-        )
-    }
-}
-
-/// Previewed, generation-pinned mount plan (zero side effects until explicit commit).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MountPlan {
-    pub volume_ref: TypedResourceRef,
-    pub namespace_ref: TypedResourceRef,
-    pub expected_ns_version: u32,
-    pub mode: MountAccessMode,
-    pub lifetime: MountLifetime,
-    pub session_id: u32,
-    pub requires_rw_approval: bool,
-    pub plan_digest: [u8; 32],
-}
-
-/// Active published mount entry bound to a session/task lifetime.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ActiveMount {
-    pub occupied: bool,
-    pub mount_id: u64,
-    pub volume_ref: TypedResourceRef,
-    pub namespace_ref: TypedResourceRef,
-    pub mode: MountAccessMode,
-    pub lifetime: MountLifetime,
-    pub session_id: u32,
-    pub active_refs: u16,
-    pub draining: bool,
-}
-
-impl ActiveMount {
-    const fn empty() -> Self {
-        Self {
-            occupied: false,
-            mount_id: 0,
-            volume_ref: TypedResourceRef {
-                kind: 0,
-                flags: 0,
-                domain_id: 0,
-                generation: 0,
-                resource_id: 0,
-            },
-            namespace_ref: TypedResourceRef {
-                kind: 0,
-                flags: 0,
-                domain_id: 0,
-                generation: 0,
-                resource_id: 0,
-            },
-            mode: MountAccessMode::ReadOnly,
-            lifetime: MountLifetime::Task,
-            session_id: 0,
-            active_refs: 0,
-            draining: false,
-        }
-    }
-}
+pub use crate::mount_types::{ActiveMount, MemoryVolume, MountPlan};
 
 /// Bounded zero-heap Ring 1 memory volume & atomic mount table.
 #[derive(Debug, Clone)]
@@ -211,9 +109,25 @@ impl<const VOLS: usize, const MOUNTS: usize> MemoryVolumeTable<VOLS, MOUNTS> {
             read_only_media,
             needs_journal_replay,
             online: true,
+            backing_device_id: (volume_id as u16).max(1),
         };
         self.volumes[free] = rec;
         Ok(free)
+    }
+
+    /// Explicitly bind a volume to its underlying physical disk / pool device ID.
+    pub fn bind_volume_device(
+        &mut self,
+        volume_id: u64,
+        backing_device_id: u16,
+    ) -> Result<(), KernelErrorCode> {
+        let vol = self
+            .volumes
+            .iter_mut()
+            .find(|v| v.occupied && v.volume_id == volume_id)
+            .ok_or(KernelErrorCode::ResourceNotFound)?;
+        vol.backing_device_id = backing_device_id;
+        Ok(())
     }
 
     /// Simulate device hot-unplug & replug: bumps volume generation (invalidating stale plans!).
@@ -283,7 +197,7 @@ impl<const VOLS: usize, const MOUNTS: usize> MemoryVolumeTable<VOLS, MOUNTS> {
             self.ns_version,
         );
         let mut preimage = [0u8; 54];
-        preimage[0..24].copy_from_slice(b"OS-STORAGE-MOUNT-PLAN-V1");
+        preimage[0..24].copy_from_slice(ABI_DOM_STORAGE_MOUNT_PLAN_V1);
         preimage[24..32].copy_from_slice(&vol_ref.resource_id.to_le_bytes());
         preimage[32..36].copy_from_slice(&vol_ref.generation.to_le_bytes());
         preimage[36..44].copy_from_slice(&ns_ref.resource_id.to_le_bytes());
@@ -326,6 +240,7 @@ impl<const VOLS: usize, const MOUNTS: usize> MemoryVolumeTable<VOLS, MOUNTS> {
         if vol.generation != plan.volume_ref.generation {
             return Err(KernelErrorCode::StalePolicyEpoch);
         }
+        let backing_dev = vol.backing_device_id;
         if self
             .mounts
             .iter()
@@ -348,7 +263,10 @@ impl<const VOLS: usize, const MOUNTS: usize> MemoryVolumeTable<VOLS, MOUNTS> {
             lifetime: plan.lifetime,
             session_id: plan.session_id,
             active_refs: 0,
+            backing_device_id: backing_dev,
             draining: false,
+            target_path: [0; 48],
+            target_len: 0,
         };
         Ok(TypedResourceRef::new(
             ResourceKind::Mount,
@@ -396,5 +314,78 @@ impl<const VOLS: usize, const MOUNTS: usize> MemoryVolumeTable<VOLS, MOUNTS> {
             self.ns_version = self.ns_version.saturating_add(1);
         }
         removed
+    }
+
+    /// Record the human-readable UTF-8 target path (up to 48 B) for a committed mount slot.
+    pub fn set_mount_target_path(&mut self, mount_id: u64, target: &str) {
+        if let Some(m) = self
+            .mounts
+            .iter_mut()
+            .find(|m| m.occupied && m.mount_id == mount_id)
+        {
+            let (buf, len) = copy_fixed_ascii::<48>(target);
+            m.target_path = buf;
+            m.target_len = len;
+        }
+    }
+
+    /// Orderly unmount matching an exact namespace target ID for `session_id`, returning `volume_id`.
+    pub fn unmount_by_target(
+        &mut self,
+        target_ns_id: u64,
+        session_id: u32,
+    ) -> Result<u64, KernelErrorCode> {
+        let Some(m) = self
+            .mounts
+            .iter_mut()
+            .find(|m| m.occupied && m.namespace_ref.resource_id == target_ns_id)
+        else {
+            return Err(KernelErrorCode::ResourceNotFound);
+        };
+        if m.session_id != session_id {
+            return Err(KernelErrorCode::PermissionDenied);
+        }
+        m.draining = true;
+        if m.active_refs > 0 {
+            return Err(KernelErrorCode::BackpressureFull);
+        }
+        let vol_id = m.volume_ref.resource_id;
+        *m = ActiveMount::empty();
+        self.ns_version = self.ns_version.saturating_add(1);
+        Ok(vol_id)
+    }
+
+    /// Zero-copy visitor over active mounts (`ns.mounts.stat`).
+    pub fn for_each_mount(&self, mut f: impl FnMut(&ActiveMount)) {
+        for m in &self.mounts {
+            if m.occupied {
+                f(m);
+            }
+        }
+    }
+
+    /// Zero-copy visitor over registered volumes.
+    pub fn for_each_volume(&self, mut f: impl FnMut(&MemoryVolume)) {
+        for v in &self.volumes {
+            if v.occupied {
+                f(v);
+            }
+        }
+    }
+
+    /// Advance a volume's generation and drain stale mounts (e.g. after T2 `storage.disk.format`).
+    pub fn bump_volume_after_format(&mut self, volume_id: u64) -> Result<u32, KernelErrorCode> {
+        let new_gen = self.replug_volume(volume_id)?;
+        let mut removed = 0usize;
+        for m in &mut self.mounts {
+            if m.occupied && m.volume_ref.resource_id == volume_id {
+                *m = ActiveMount::empty();
+                removed += 1;
+            }
+        }
+        if removed > 0 {
+            self.ns_version = self.ns_version.saturating_add(1);
+        }
+        Ok(new_gen)
     }
 }

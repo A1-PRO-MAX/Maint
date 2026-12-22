@@ -265,14 +265,6 @@ pub fn write_live_telemetry(f: &BridgeInitFacts, hdr: &ConsoleShmPortalHeaderV2,
         DataFreshness::BootSnapshot as u8
     };
     let total_committed = live_committed_pages(f);
-    let hb_va = f
-        .portal_hhdm_va
-        .wrapping_add(os_abi::constants::KERN_CONSOLE_SHM_HEARTBEAT_OFF as u64);
-    // SAFETY: `StreamRenderHeartbeatV2` sits at validated Domain C2 Page 3 under HHDM.
-    let live_theme = unsafe {
-        (&*(hb_va as *const os_abi::stream_abi::StreamRenderHeartbeatV2))
-            .active_theme(hdr.theme_preset_id)
-    };
     let telem = ConsoleLiveTelemetryV2 {
         magic: 0,
         abi_version: 0,
@@ -297,7 +289,7 @@ pub fn write_live_telemetry(f: &BridgeInitFacts, hdr: &ConsoleShmPortalHeaderV2,
         pool_total_blocks: f.pool_total_blocks,
         last_op_id: d.op_id,
         last_status: 0,
-        theme_preset_id: live_theme,
+        theme_preset_id: hdr.theme_preset_id,
         req_seq: d.req_seq,
         response_domain_id: d.domain_id,
         freshness,
@@ -341,6 +333,7 @@ pub fn publish_fast_status(f: &BridgeInitFacts, tick_seq: u64, ipc_switch_count:
         devices_online: f.devices_online,
         online_cpus: f.online_cpus,
         disks_online: f.disks_online as u8,
+        storage_epoch: 0,
         locale_ready: false,
     });
 }

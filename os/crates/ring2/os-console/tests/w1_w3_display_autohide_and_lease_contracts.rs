@@ -14,11 +14,12 @@ use os_abi::compositor_abi::{
 use os_abi::constants::{
     KERN_CAP_RIGHT_ALL, SVC_PRINCIPAL_HUMAN_CLI, SVC_TIER_MAX, UI_PIXEL_FMT_BGRX8888,
 };
-use os_abi::display_abi::{DirtyRectV2, DirtyRowMask128, ScrollbarDrawOp, viewport_row_y_bounds};
+use os_abi::display_abi::{DirtyRectV2, DirtyRowMask128, ScrollbarDrawOp};
 use os_abi::display_geom::encode_pixel_v2;
 use os_abi::pipeline_abi::UserSessionScopeV2;
 use os_abi::pointer_abi::{PTR_FLAG_RELATIVE, PointerEventKind, PointerEventV2, PointerSeatRole};
 use os_console::{InteractiveConsole, ScrollbarVisibility, TerminalGridSoA};
+use os_gfx_raster::viewport_row_y_bounds;
 use os_svc_bus::{IdlSchemaRegistry, project_registry_to_view, register_core_domain_services};
 use os_svc_compositor::CompositorEngine;
 

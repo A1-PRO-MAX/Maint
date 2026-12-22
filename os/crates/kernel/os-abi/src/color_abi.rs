@@ -221,15 +221,6 @@ impl ClientPaletteV2 {
         colors: [0u32; CLIENT_COLOR_COUNT],
     };
 
-    #[must_use]
-    pub const fn by_preset(preset: ConsoleThemePreset) -> Self {
-        match preset {
-            ConsoleThemePreset::SlateDark => Self::slate_dark(),
-            ConsoleThemePreset::MidnightBlue => Self::midnight_blue(),
-            ConsoleThemePreset::HighContrast => Self::high_contrast(),
-        }
-    }
-
     /// Resolve a client slot safely: any out-of-range or trusted-range index (`>= 21`) is clamped to `Fg`.
     #[inline(always)]
     #[must_use]
@@ -381,24 +372,4 @@ impl ColorIsolationContract {
         }
         true
     }
-
-    #[must_use]
-    pub const fn verify_preset(preset: ConsoleThemePreset) -> bool {
-        Self::verify_palettes(
-            ClientPaletteV2::by_preset(preset),
-            TrustedPaletteV2::by_preset(preset),
-        )
-    }
 }
-
-const _: () = {
-    assert!(ColorIsolationContract::verify_preset(
-        ConsoleThemePreset::SlateDark
-    ));
-    assert!(ColorIsolationContract::verify_preset(
-        ConsoleThemePreset::MidnightBlue
-    ));
-    assert!(ColorIsolationContract::verify_preset(
-        ConsoleThemePreset::HighContrast
-    ));
-};

@@ -136,22 +136,22 @@ const _: () = {
 
 impl StreamChunkHeaderV2 {
     #[inline(always)]
-    fn compute_crc_with_valid_magic(&self) -> u32 {
+    const fn compute_crc_with_valid_magic(&self) -> u32 {
         crc32c_words14_seeded(
             STREAM_MAGIC_CRC_SEED,
             [
-                u32::from(self.abi_version) | (u32::from(self.flags) << 16),
+                (self.abi_version as u32) | ((self.flags as u32) << 16),
                 self.stream_id,
                 self.job_id,
                 self.req_seq,
                 self.chunk_seq,
-                u32::from(self.origin_domain_id)
-                    | (u32::from(self.origin_realm) << 16)
-                    | (u32::from(self.freshness) << 24),
-                u32::from(self.backpressure_mode)
-                    | (u32::from(self.payload_len) << 8)
-                    | (u32::from(self.row_offset) << 16),
-                u32::from(self.row_count) | (u32::from(self.reserved0) << 16),
+                (self.origin_domain_id as u32)
+                    | ((self.origin_realm as u32) << 16)
+                    | ((self.freshness as u32) << 24),
+                (self.backpressure_mode as u32)
+                    | ((self.payload_len as u32) << 8)
+                    | ((self.row_offset as u32) << 16),
+                (self.row_count as u32) | ((self.reserved0 as u32) << 16),
                 self.dropped_chunks_total,
                 self.render_epoch,
                 self.reserved1,
@@ -164,7 +164,7 @@ impl StreamChunkHeaderV2 {
 
     #[inline]
     #[must_use]
-    pub fn seal(mut self) -> Self {
+    pub const fn seal(mut self) -> Self {
         self.magic = ABI_STREAM_CHUNK_MAGIC;
         self.abi_version = ABI_VERSION;
         self.crc32c = self.compute_crc_with_valid_magic();

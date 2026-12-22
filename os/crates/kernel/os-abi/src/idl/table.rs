@@ -1,21 +1,13 @@
 //! Zero-heap strongly-typed structured result table (`IdlResultTableV2`) shared identically
 //! by the human interactive console, COM1 rescue terminal, and AI agent/SDK consumers.
 
-use crate::ascii_fmt::{copy_ascii_at, write_hex32_upper, write_u64_dec};
+use crate::ascii_fmt::{
+    copy_ascii_at, u64_dec_digits as u64_dec_len, write_hex32_upper, write_u64_dec,
+};
 use crate::constants::{IDL_MAX_TABLE_COLS, IDL_MAX_TABLE_ROWS};
 use crate::error::KernelErrorCode;
 use crate::idl::types::copy_fixed_ascii;
 use crate::utf8::{copy_bytes_at, floor_char_boundary, is_ascii_swar, str_from_fixed};
-
-#[inline]
-const fn u64_dec_len(mut v: u64) -> usize {
-    let mut n = 1usize;
-    while v >= 10 {
-        v /= 10;
-        n += 1;
-    }
-    n
-}
 
 /// Compact typed cell stored inside [`IdlResultTableV2`] (zero heap, Copy).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -1,17 +1,17 @@
 //! Compositor rasterization engine (`CompositorEngine`, `TextSurfaceRasterizer`),
 //! Direct-Blit fastpath, Layer 2 T2 Approval overlay rasterizer, and zero-alloc `FocusLeaseTable`.
 
-use os_abi::bitset_pool::valid_mask_u64;
 use os_abi::color_abi::{ClientPaletteV2, ConsoleThemePreset, TrustedColorSlot, TrustedPaletteV2};
 use os_abi::constants::{
     UI_CONSOLE_APPROVAL_HINT, UI_CONSOLE_APPROVAL_TITLE, UI_GLYPH_HEIGHT_PX, UI_GLYPH_WIDTH_PX,
 };
 use os_abi::display_abi::DirtyRectV2;
 pub use os_abi::display_abi::RasterGridParams;
-use os_abi::display_geom::{
-    draw_ascii_clipped, encode_pixel_v2, rasterize_soa_grid_diff_raw, write_glyph_row_8px,
+use os_abi::display_geom::encode_pixel_v2;
+use os_gfx_raster::{
+    draw_ascii_clipped, glyph_8x16_ref, rasterize_soa_grid_diff_raw, trusted_palette_by_preset,
+    write_glyph_row_8px,
 };
-use os_abi::error::KernelErrorCode;
 
 use crate::scene::LayerScene;
 
@@ -36,7 +36,7 @@ impl TextSurfaceRasterizer {
         theme: ClientPaletteV2,
         summary_line: &str,
     ) -> u64 {
-        let trusted = TrustedPaletteV2::by_preset(
+        let trusted = trusted_palette_by_preset(
             ConsoleThemePreset::from_u16(theme.preset_id).unwrap_or(ConsoleThemePreset::SlateDark),
         );
         rasterize_approval_card_overlay(
@@ -156,7 +156,7 @@ pub fn rasterize_approval_card_band(
             } else {
                 0x3F
             };
-            let bits = os_abi::glyph_font::glyph_8x16_ref(g);
+            let bits = glyph_8x16_ref(g);
             for (gr, &row_bits) in bits.iter().enumerate() {
                 let py = ly + gr;
                 if py < y0 || py >= y1 {
@@ -341,6 +341,31 @@ impl<const LAYERS: usize> CompositorEngine<LAYERS> {
         self.stats
     }
 
+    /// Record hardware-committed Ring 2 L0 direct-blit frame increments without synthetic copying.
+    pub fn record_l0_direct_blit_delta(&mut self, delta_frames: u64) {
+        self.stats.active_layers = self.scene.layer_count() as u8;
+        if delta_frames == 0 {
+            return;
+        }
+        self.stats.frames_committed = self.stats.frames_committed.saturating_add(delta_frames);
+        if self.scene.is_direct_blit_eligible() {
+            self.stats.direct_blit_hits = self.stats.direct_blit_hits.saturating_add(delta_frames);
+        } else {
+            self.stats.multi_layer_composites = self
+                .stats
+                .multi_layer_composites
+                .saturating_add(delta_frames);
+        }
+    }
+
+    /// Record a real Layer 2 trusted approval card occlusion event when modal opens.
+    pub fn record_l2_approval_occlusion(&mut self) {
+        self.stats.active_layers = self.scene.layer_count() as u8;
+        self.stats.frames_committed = self.stats.frames_committed.saturating_add(1);
+        self.stats.multi_layer_composites = self.stats.multi_layer_composites.saturating_add(1);
+        self.stats.approval_occlusions = self.stats.approval_occlusions.saturating_add(1);
+    }
+
     /// Export active client surface clipping leases for Ring 0 data-plane enforcement.
     pub fn export_surface_leases(
         &self,
@@ -350,83 +375,4 @@ impl<const LAYERS: usize> CompositorEngine<LAYERS> {
     }
 }
 
-/// Zero-alloc fixed-capacity focus-free background edit lease table (`FocusLeaseTable`, `1 <= N <= 64`).
-#[derive(Debug, Clone)]
-pub struct FocusLeaseTable<const N: usize = 16> {
-    human_focused_window: Option<u32>,
-    occupied_mask: u64,
-    object_ids: [u64; N],
-    agent_ids: [u32; N],
-}
-
-impl<const N: usize> Default for FocusLeaseTable<N> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl<const N: usize> FocusLeaseTable<N> {
-    #[must_use]
-    pub const fn new() -> Self {
-        assert!(N > 0 && N <= 64);
-        Self {
-            human_focused_window: None,
-            occupied_mask: 0,
-            object_ids: [0u64; N],
-            agent_ids: [0u32; N],
-        }
-    }
-
-    pub fn set_human_focus(&mut self, window_id: u32) {
-        self.human_focused_window = Some(window_id);
-    }
-
-    #[must_use]
-    pub const fn human_focused_window(&self) -> Option<u32> {
-        self.human_focused_window
-    }
-
-    pub fn acquire_background_agent_edit(
-        &mut self,
-        agent_id: u32,
-        object_id: u64,
-    ) -> Result<(), KernelErrorCode> {
-        if agent_id == 0 || object_id == 0 {
-            return Err(KernelErrorCode::InvalidField);
-        }
-        let mut m = self.occupied_mask;
-        while m != 0 {
-            let i = m.trailing_zeros() as usize;
-            m &= m - 1;
-            if self.object_ids[i] == object_id {
-                if self.agent_ids[i] != agent_id {
-                    return Err(KernelErrorCode::ProviderConflict);
-                }
-                return Ok(());
-            }
-        }
-        let free = (!self.occupied_mask) & valid_mask_u64(N);
-        if free == 0 {
-            return Err(KernelErrorCode::BackpressureFull);
-        }
-        let slot = free.trailing_zeros() as usize;
-        self.occupied_mask |= 1u64 << slot;
-        self.object_ids[slot] = object_id;
-        self.agent_ids[slot] = agent_id;
-        Ok(())
-    }
-
-    pub fn release_background_agent_edit(&mut self, agent_id: u32, object_id: u64) {
-        let mut m = self.occupied_mask;
-        while m != 0 {
-            let i = m.trailing_zeros() as usize;
-            m &= m - 1;
-            if self.object_ids[i] == object_id && self.agent_ids[i] == agent_id {
-                self.occupied_mask &= !(1u64 << i);
-                self.object_ids[i] = 0;
-                self.agent_ids[i] = 0;
-                return;
-            }
-        }
-    }
-}
+pub use crate::focus_lease::FocusLeaseTable;

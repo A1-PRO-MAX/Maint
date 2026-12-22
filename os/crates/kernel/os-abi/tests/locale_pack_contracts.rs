@@ -4,10 +4,9 @@
 use os_abi::constants::KERN_CONSOLE_SHM_LOCALE_BYTES;
 use os_abi::error::KernelErrorCode;
 use os_abi::locale_abi::{
-    Ascii8x16FontAtlas, BinaryLocalePackView, EnglishDefaultLocale, FontAtlasPort,
-    LocaleCatalogPort, LocaleMessageId, LocalePackStagingPort, MSG_ERR_UNKNOWN_VERB,
-    MSG_HELP_TITLE, MSG_STATUS_HINTS, OverlayLocaleCatalog, ShmLocaleStagingBuffer,
-    encode_locale_pack_v1, english_default_message,
+    BinaryLocalePackView, EnglishDefaultLocale, LocaleCatalogPort, LocaleMessageId,
+    LocalePackStagingPort, MSG_ERR_UNKNOWN_VERB, MSG_HELP_TITLE, MSG_STATUS_HINTS,
+    OverlayLocaleCatalog, ShmLocaleStagingBuffer, encode_locale_pack_v1, english_default_message,
 };
 
 #[test]
@@ -65,12 +64,6 @@ fn locale_pack_roundtrip_fallback_staging_and_font_port() {
         empty_overlay.resolve(MSG_HELP_TITLE, english_default_message(MSG_HELP_TITLE)),
         english_default_message(MSG_HELP_TITLE)
     );
-
-    // 6. FontAtlasPort compiled default (`Ascii8x16FontAtlas`).
-    let font = Ascii8x16FontAtlas;
-    assert_eq!((font.glyph_cell_width(), font.glyph_cell_height()), (8, 16));
-    assert!(font.lookup_glyph_8x16(u32::from('A')).is_some());
-    assert_eq!(font.lookup_glyph_16x16(0x4E2D), None);
 }
 
 #[test]

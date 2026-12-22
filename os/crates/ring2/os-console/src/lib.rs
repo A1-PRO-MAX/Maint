@@ -20,6 +20,7 @@ pub mod idl_parse;
 pub mod interactive_console;
 pub mod l0_renderer;
 mod local_commands;
+mod local_pipe;
 pub mod param_complete;
 pub mod pipe_parse;
 pub mod screen_model;

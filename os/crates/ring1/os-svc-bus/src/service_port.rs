@@ -24,15 +24,23 @@ pub enum ServiceDispatchOutcome {
 
 impl ServiceDispatchOutcome {
     #[must_use]
-    pub fn message(text: &str) -> Self {
+    pub const fn message(text: &str) -> Self {
         Self::message_bytes(text.as_bytes())
     }
 
     #[must_use]
-    pub fn message_bytes(bytes: &[u8]) -> Self {
+    pub const fn message_bytes(bytes: &[u8]) -> Self {
         let mut buf = [0u8; 128];
-        let len = bytes.len().min(buf.len());
-        buf[..len].copy_from_slice(&bytes[..len]);
+        let len = if bytes.len() < buf.len() {
+            bytes.len()
+        } else {
+            buf.len()
+        };
+        let mut i = 0usize;
+        while i < len {
+            buf[i] = bytes[i];
+            i += 1;
+        }
         Self::Message {
             buf,
             len: len as u8,
@@ -368,6 +376,11 @@ impl<const CAP: usize> T2ActionExecutorRegistry<CAP> {
 
     pub fn unregister_domain(&mut self, domain_id: u16) -> usize {
         self.0.unregister_domain(domain_id)
+    }
+
+    #[must_use]
+    pub fn has_route(&self, domain_id: u16, operation_id: u32) -> bool {
+        self.0.resolve(domain_id, operation_id).is_some()
     }
 
     pub fn dispatch(

@@ -7,8 +7,9 @@ use os_abi::color_abi::{
 };
 use os_abi::constants::UI_GLYPH_HEIGHT_PX;
 use os_abi::display_abi::DirtyRectV2;
-use os_abi::display_geom::{draw_ascii_clipped, encode_pixel_v2};
+use os_abi::display_geom::encode_pixel_v2;
 use os_abi::stream_abi::RenderWatchdogState;
+use os_gfx_raster::{client_palette_by_preset, draw_ascii_clipped, trusted_palette_by_preset};
 
 /// Ring 1 color-isolation & trusted surface pipeline.
 ///
@@ -42,8 +43,8 @@ impl TrustedColorPipeline {
 
     #[must_use]
     pub const fn from_preset(preset: ConsoleThemePreset) -> Self {
-        let client = ClientPaletteV2::by_preset(preset);
-        let trusted = TrustedPaletteV2::by_preset(preset);
+        let client = client_palette_by_preset(preset);
+        let trusted = trusted_palette_by_preset(preset);
         assert!(ColorIsolationContract::verify_palettes(client, trusted));
         Self {
             preset,
@@ -56,8 +57,8 @@ impl TrustedColorPipeline {
 
     pub fn set_preset(&mut self, preset: ConsoleThemePreset) {
         self.preset = preset;
-        self.client = ClientPaletteV2::by_preset(preset);
-        self.trusted = TrustedPaletteV2::by_preset(preset);
+        self.client = client_palette_by_preset(preset);
+        self.trusted = trusted_palette_by_preset(preset);
     }
 
     #[must_use]

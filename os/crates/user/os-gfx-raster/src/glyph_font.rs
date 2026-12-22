@@ -375,3 +375,24 @@ pub const fn glyph_8x16_ref(cp: u16) -> &'static [u8; 16] {
 pub const fn glyph_8x16(cp: u16) -> [u8; 16] {
     *glyph_8x16_ref(cp)
 }
+
+/// Compiled ASCII + box-drawing 8x16 glyph atlas default implementing [`os_abi::locale_abi::FontAtlasPort`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Ascii8x16FontAtlas;
+
+impl os_abi::locale_abi::FontAtlasPort for Ascii8x16FontAtlas {
+    #[inline]
+    fn glyph_cell_width(&self) -> u8 {
+        8
+    }
+
+    #[inline]
+    fn glyph_cell_height(&self) -> u8 {
+        16
+    }
+
+    #[inline]
+    fn lookup_glyph_8x16(&self, cp: u32) -> Option<[u8; 16]> {
+        u16::try_from(cp).ok().map(glyph_8x16)
+    }
+}

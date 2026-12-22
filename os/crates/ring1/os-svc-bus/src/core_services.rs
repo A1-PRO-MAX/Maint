@@ -9,11 +9,12 @@ use os_abi::constants::{
     IDL_CONTRACT_REQUIRES_APPROVAL, IDL_CONTRACT_REVERSIBLE, IDL_CONTRACT_SUPPORTS_PREVIEW,
     IDL_EFFECT_DESTRUCTIVE, IDL_EFFECT_PRIVILEGED_POLICY, IDL_EFFECT_READ_ONLY,
     IDL_EFFECT_WRITE_EPHEMERAL, IDL_MAX_PARAMS, KERN_CAP_RIGHT_CONFIGURE, KERN_CAP_RIGHT_INVOKE,
-    KERN_CAP_RIGHT_READ, KERN_OBJ_DEVICE, OP_COMPOSITOR_STATS, OP_CONSOLE_CLEAR, OP_CONSOLE_HELP,
-    OP_CONSOLE_POWER_HALT, OP_CONSOLE_STATUS, OP_CONSOLE_THEME, OP_DEVMGR_PROBE, OP_DEVMGR_TREE,
-    OP_FW_TELEMETRY_READ, OP_GOV_INSPECT, OP_IDL_SCHEMA_INSPECT, OP_IDL_SCHEMA_LIST,
-    OP_PROCMGR_INSPECT, OP_PROCMGR_MEM_STATS, OP_PROCMGR_SCHED_STATS, OP_USER_JOB_CANCEL,
-    OP_USER_JOBS_LIST, SVC_TIER_T0_READ_ONLY, SVC_TIER_T2_ELEVATED,
+    KERN_CAP_RIGHT_READ, KERN_OBJ_DEVICE, KERN_OBJ_DISPLAY_SURFACE, KERN_OBJ_ENDPOINT,
+    KERN_OBJ_GOV_ADMIN, KERN_OBJ_NAMESPACE, KERN_OBJ_TCB, OP_COMPOSITOR_STATS, OP_CONSOLE_CLEAR,
+    OP_CONSOLE_HELP, OP_CONSOLE_POWER_HALT, OP_CONSOLE_STATUS, OP_CONSOLE_THEME, OP_DEVMGR_PROBE,
+    OP_DEVMGR_TREE, OP_FW_TELEMETRY_READ, OP_GOV_INSPECT, OP_IDL_SCHEMA_INSPECT,
+    OP_IDL_SCHEMA_LIST, OP_PROCMGR_INSPECT, OP_PROCMGR_MEM_STATS, OP_PROCMGR_SCHED_STATS,
+    OP_USER_JOB_CANCEL, OP_USER_JOBS_LIST, SVC_TIER_T0_READ_ONLY, SVC_TIER_T2_ELEVATED,
 };
 use os_abi::error::KernelErrorCode;
 use os_abi::idl::{IdlEffectMask, IdlOpContractV2, IdlParamSpecV2, copy_fixed_ascii};
@@ -82,6 +83,14 @@ impl OpDef {
             i += 1;
         }
         let value_hints_pool = pack_value_hints(params.split_at_mut(pcount).0, self.value_hints);
+        let cap_kind = match self.domain_id {
+            DOMAIN_COMPOSITOR => KERN_OBJ_DISPLAY_SURFACE,
+            DOMAIN_GOV => KERN_OBJ_GOV_ADMIN,
+            DOMAIN_PROCMGR | DOMAIN_USER_PROCMGR => KERN_OBJ_TCB,
+            DOMAIN_CONSOLE | DOMAIN_IDL_REGISTRY => KERN_OBJ_ENDPOINT,
+            os_abi::constants::DOMAIN_NS => KERN_OBJ_NAMESPACE,
+            _ => KERN_OBJ_DEVICE,
+        };
         IdlOpContractV2 {
             domain_id: self.domain_id,
             operation_id: self.operation_id,
@@ -91,7 +100,7 @@ impl OpDef {
             contract_flags: self.contract_flags,
             effect_mask: IdlEffectMask(self.effect_bits),
             required_cap_rights: self.required_rights,
-            required_cap_kind: KERN_OBJ_DEVICE,
+            required_cap_kind: cap_kind,
             max_args_bytes: 256,
             max_reply_bytes: 512,
             return_schema_id: 1,
@@ -140,6 +149,21 @@ pub struct CoreDomainDescriptor {
     pub(crate) domain_id: u16,
     pub(crate) service_name: &'static str,
     pub(crate) ops: &'static [OpDef],
+}
+
+impl CoreDomainDescriptor {
+    /// Compile-time count of operations declared by this domain descriptor.
+    #[must_use]
+    pub const fn ops_len(&self) -> usize {
+        self.ops.len()
+    }
+
+    /// Compile-time `(domain_id, operation_id, contract_flags)` metadata for route completeness assertions.
+    #[must_use]
+    pub const fn op_route_meta(&self, idx: usize) -> (u16, u32, u16) {
+        let op = self.ops[idx];
+        (op.domain_id, op.operation_id, op.contract_flags)
+    }
 }
 
 impl Ring1ServicePort for CoreDomainDescriptor {

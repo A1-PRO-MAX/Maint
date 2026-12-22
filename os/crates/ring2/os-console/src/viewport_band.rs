@@ -4,7 +4,10 @@
 use os_abi::constants::{UI_GLYPH_HEIGHT_PX, UI_GLYPH_WIDTH_PX, UI_STATUS_BAR_HEIGHT_PX};
 use os_abi::display_abi::{
     DirtyRectV2, DirtyRowMask128, PackedCell, PackedGridBandParams, ScrollbarDrawOp,
-    ScrollbarMetrics, viewport_pad_x, viewport_row_y_bounds,
+    ScrollbarMetrics,
+};
+use os_gfx_raster::{
+    BandPaletteCache, rasterize_packed_grid_band_with_cache, viewport_pad_x, viewport_row_y_bounds,
 };
 
 use crate::interactive_console::InteractiveConsole;
@@ -178,7 +181,7 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
         let pad_y = self.theme.pad_y_px;
         let band_y_end = band_y_origin.saturating_add(band_height_px).min(fb_height);
         let sb_len = self.scrollback.len();
-        let pal_cache = os_abi::display_geom::BandPaletteCache::build(self.theme, pixel_format);
+        let pal_cache = BandPaletteCache::build(self.theme, pixel_format);
         let mut row_buf = [PackedCell::SPACE_DEFAULT; COLS];
         let mut single_span = [(0u8, 0u8); ROWS];
         let mut m = self.grid.dirty_rows();
@@ -229,9 +232,8 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
                 theme: self.theme,
             };
             let mut tmp = [DirtyRectV2::default(); 2];
-            let (rn, px) = os_abi::display_geom::rasterize_packed_grid_band_with_cache(
-                &params, &pal_cache, pixels, &mut tmp,
-            );
+            let (rn, px) =
+                rasterize_packed_grid_band_with_cache(&params, &pal_cache, pixels, &mut tmp);
             total_px = total_px.saturating_add(px);
             for rect in tmp.iter().take(rn) {
                 if raw_n < raw_rects.len() {

@@ -20,6 +20,7 @@ pub struct KernelFastStatusSnapshot {
     pub devices_online: u16,
     pub online_cpus: u8,
     pub disks_online: u8,
+    pub storage_epoch: u8,
     pub locale_ready: bool,
 }
 
@@ -38,6 +39,7 @@ impl KernelFastStatusSnapshot {
         devices_online: 0,
         online_cpus: 0,
         disks_online: 0,
+        storage_epoch: 0,
         locale_ready: false,
     };
 
@@ -54,6 +56,7 @@ impl KernelFastStatusSnapshot {
         devices_online: 0,
         online_cpus: 1,
         disks_online: 0,
+        storage_epoch: 0,
         locale_ready: false,
     };
 }
@@ -109,7 +112,8 @@ impl KernelFastStatusV2 {
         self.seq.store(odd, Ordering::Release);
         let flags = u32::from(s.locale_ready)
             | (u32::from(s.online_cpus) << 8)
-            | (u32::from(s.disks_online) << 16);
+            | (u32::from(s.disks_online) << 16)
+            | (u32::from(s.storage_epoch) << 24);
         let pt = u32::from(s.active_procs) | (u32::from(s.active_timers) << 16);
         let dv = u32::from(s.devices_discovered) | (u32::from(s.devices_online) << 16);
         self.flags_and_counts.store(flags, Ordering::Relaxed);
@@ -160,6 +164,7 @@ impl KernelFastStatusV2 {
                 devices_online: (dv >> 16) as u16,
                 online_cpus: ((flags >> 8) & 0xFF) as u8,
                 disks_online: ((flags >> 16) & 0xFF) as u8,
+                storage_epoch: ((flags >> 24) & 0xFF) as u8,
                 locale_ready: (flags & 1) != 0,
             };
             let s1 = self.seq.load(Ordering::Acquire);

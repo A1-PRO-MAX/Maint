@@ -6,8 +6,8 @@
 use std::fmt::Write as _;
 
 use os_abi::constants::{
-    ABI_IDL_MSG_MAGIC, ABI_VERSION, IDL_EFFECT_ALL, IDL_MSG_FLAG_REQUEST, KERN_CAP_RIGHT_READ,
-    KERN_OBJ_DEVICE,
+    ABI_IDL_MSG_MAGIC, ABI_VERSION, IDL_EFFECT_ALL, IDL_MSG_FLAG_REQUEST, IDL_PARAM_HAS_BOUNDS,
+    IDL_PARAM_REQUIRED, KERN_CAP_RIGHT_READ, KERN_OBJ_DEVICE,
 };
 use os_abi::error::KernelErrorCode;
 use os_abi::idl::{
@@ -73,15 +73,36 @@ pub fn emit_python_stub(contracts: &[IdlOpContractV2]) -> String {
     let _ = writeln!(out, "IDL_EFFECT_ALL = 0x{IDL_EFFECT_ALL:08X}\n");
     let _ = writeln!(out, "OPERATIONS = {{");
     for c in contracts {
+        let params: Vec<String> = c
+            .active_params()
+            .iter()
+            .map(|p| {
+                format!(
+                    "{{\"id\": {}, \"name\": {:?}, \"type\": {:?}, \"required\": {}, \"min\": {}, \"max\": {}, \"hints\": {:?}}}",
+                    p.field_id,
+                    p.name_str(),
+                    p.prim_type.type_label(),
+                    if (p.param_flags & IDL_PARAM_REQUIRED) != 0 {
+                        "True"
+                    } else {
+                        "False"
+                    },
+                    p.min_val,
+                    p.max_val,
+                    c.param_value_hints(p)
+                )
+            })
+            .collect();
         let _ = writeln!(
             out,
-            "    {:?}: {{\"domain_id\": {}, \"op_id\": 0x{:04X}, \"tier\": {}, \"fingerprint\": 0x{:016X}, \"effects\": 0x{:02X}}},",
+            "    {:?}: {{\"domain_id\": {}, \"op_id\": 0x{:04X}, \"tier\": {}, \"fingerprint\": 0x{:016X}, \"effects\": 0x{:02X}, \"params\": [{}]}},",
             c.name_str(),
             c.domain_id,
             c.operation_id,
             c.required_tier,
             c.schema_fingerprint(),
-            c.effect_mask.bits()
+            c.effect_mask.bits(),
+            params.join(", ")
         );
     }
     let _ = writeln!(out, "}}");
@@ -101,18 +122,101 @@ pub fn emit_typescript_stub(contracts: &[IdlOpContractV2]) -> String {
     );
     let _ = writeln!(out, "export const OS_IDL_OPERATIONS = {{");
     for c in contracts {
+        let params: Vec<String> = c
+            .active_params()
+            .iter()
+            .map(|p| {
+                format!(
+                    "{{ id: {}, name: {:?}, type: {:?}, required: {}, hasBounds: {}, min: {}, max: {}, hints: {:?} }}",
+                    p.field_id,
+                    p.name_str(),
+                    p.prim_type.type_label(),
+                    (p.param_flags & IDL_PARAM_REQUIRED) != 0,
+                    (p.param_flags & IDL_PARAM_HAS_BOUNDS) != 0,
+                    p.min_val,
+                    p.max_val,
+                    c.param_value_hints(p)
+                )
+            })
+            .collect();
         let _ = writeln!(
             out,
-            "  {:?}: {{ domainId: {}, operationId: 0x{:04X}, tier: {}, fingerprintHex: \"{:016x}\", effectMask: 0x{:02X} }},",
+            "  {:?}: {{ domainId: {}, operationId: 0x{:04X}, tier: {}, fingerprintHex: \"{:016x}\", effectMask: 0x{:02X}, params: [{}] }},",
             c.name_str(),
             c.domain_id,
             c.operation_id,
             c.required_tier,
             c.schema_fingerprint(),
-            c.effect_mask.bits()
+            c.effect_mask.bits(),
+            params.join(", ")
         );
     }
     let _ = writeln!(out, "}} as const;");
+    out
+}
+
+/// Generate a Draft 2020-12 JSON Schema projection of every SSOT IDL contract (shared with MCP/AI tools).
+pub fn emit_json_schema(contracts: &[IdlOpContractV2]) -> String {
+    let mut out = String::from(
+        "{\n  \"$schema\": \"https://json-schema.org/draft/2020-12/schema\",\n  \"abiVersion\": ",
+    );
+    let _ = writeln!(out, "{ABI_VERSION},\n  \"operations\": {{");
+    for (ci, c) in contracts.iter().enumerate() {
+        let comma = if ci + 1 < contracts.len() { "," } else { "" };
+        let _ = writeln!(
+            out,
+            "    {:?}: {{\n      \"domainId\": {}, \"operationId\": {}, \"tier\": {}, \"fingerprintHex\": \"{:016x}\", \"summary\": {:?}, \"params\": [",
+            c.name_str(),
+            c.domain_id,
+            c.operation_id,
+            c.required_tier,
+            c.schema_fingerprint(),
+            c.summary_str()
+        );
+        let params = c.active_params();
+        for (pi, p) in params.iter().enumerate() {
+            let pcomma = if pi + 1 < params.len() { "," } else { "" };
+            let _ = writeln!(
+                out,
+                "        {{\"fieldId\": {}, \"name\": {:?}, \"type\": {:?}, \"required\": {}, \"min\": {}, \"max\": {}, \"hints\": {:?}}}{pcomma}",
+                p.field_id,
+                p.name_str(),
+                p.prim_type.type_label(),
+                (p.param_flags & IDL_PARAM_REQUIRED) != 0,
+                p.min_val,
+                p.max_val,
+                c.param_value_hints(p)
+            );
+        }
+        let _ = writeln!(out, "      ]\n    }}{comma}");
+    }
+    out.push_str("  }\n}\n");
+    out
+}
+
+/// Generate typed `#![no_std]` Rust Ring 2 operation descriptors directly from SSOT contracts.
+pub fn emit_rust_client(contracts: &[IdlOpContractV2]) -> String {
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "// Auto-generated Native OS IDL Rust client descriptors (ABI v{ABI_VERSION})"
+    );
+    let _ = writeln!(
+        out,
+        "pub struct GeneratedIdlOp {{ pub name: &'static str, pub domain_id: u16, pub operation_id: u32, pub required_tier: u8, pub schema_fingerprint: u64 }}\n"
+    );
+    for c in contracts {
+        let sym = c.name_str().replace('.', "_").to_ascii_uppercase();
+        let _ = writeln!(
+            out,
+            "pub const IDL_OP_{sym}: GeneratedIdlOp = GeneratedIdlOp {{ name: {:?}, domain_id: {}, operation_id: 0x{:04X}, required_tier: {}, schema_fingerprint: 0x{:016X} }};",
+            c.name_str(),
+            c.domain_id,
+            c.operation_id,
+            c.required_tier,
+            c.schema_fingerprint()
+        );
+    }
     out
 }
 
@@ -236,8 +340,14 @@ pub fn verify_golden_vectors() -> Result<usize, String> {
     let c_hdr = emit_c_header(&builtins);
     let py = emit_python_stub(&builtins);
     let ts = emit_typescript_stub(&builtins);
+    let js = emit_json_schema(&builtins);
+    let rs = emit_rust_client(&builtins);
     for c in &builtins {
-        if !py.contains(c.name_str()) || !ts.contains(c.name_str()) {
+        if !py.contains(c.name_str())
+            || !ts.contains(c.name_str())
+            || !js.contains(c.name_str())
+            || !rs.contains(c.name_str())
+        {
             return Err(format!("emitter omitted contract {}", c.name_str()));
         }
     }
@@ -263,6 +373,8 @@ fn main() {
         "emit-c" => print!("{}", emit_c_header(&builtins)),
         "emit-py" => print!("{}", emit_python_stub(&builtins)),
         "emit-ts" => print!("{}", emit_typescript_stub(&builtins)),
+        "emit-json-schema" => print!("{}", emit_json_schema(&builtins)),
+        "emit-rust" => print!("{}", emit_rust_client(&builtins)),
         "verify-vectors" => match verify_golden_vectors() {
             Ok(n) => {
                 println!("os-idl-gen: PASS ({n} golden vectors & cross-language checks verified)")
@@ -274,7 +386,7 @@ fn main() {
         },
         other => {
             eprintln!(
-                "Unknown subcommand `{other}` (use emit-c | emit-py | emit-ts | verify-vectors)"
+                "Unknown subcommand `{other}` (use emit-c | emit-py | emit-ts | emit-json-schema | emit-rust | verify-vectors)"
             );
             std::process::exit(2);
         }

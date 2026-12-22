@@ -19,6 +19,7 @@ pub enum PipeStageOpKind {
     LimitHead = 5,
     CountAgg = 6,
     PlumbTee = 7,
+    FormatUnits = 8,
 }
 
 impl PipeStageOpKind {
@@ -33,6 +34,7 @@ impl PipeStageOpKind {
             5 => Some(Self::LimitHead),
             6 => Some(Self::CountAgg),
             7 => Some(Self::PlumbTee),
+            8 => Some(Self::FormatUnits),
             _ => None,
         }
     }

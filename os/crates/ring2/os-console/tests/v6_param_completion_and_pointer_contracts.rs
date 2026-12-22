@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use os_abi::catalog_view::CatalogProjectionView;
-use os_abi::color_abi::{ConsoleThemePreset, TrustedPaletteV2};
+use os_abi::color_abi::ConsoleThemePreset;
 use os_abi::constants::{
     KERN_CAP_RIGHT_ALL, KEY_DOWN, KEY_ENTER, KEY_RIGHT, KEY_TAB, SVC_PRINCIPAL_HUMAN_CLI,
     SVC_TIER_MAX, UI_PIXEL_FMT_BGRX8888,
@@ -180,7 +180,7 @@ fn schema_driven_param_value_pipe_completion_and_quiet_enter_zero_alloc() {
     }
     assert_eq!(
         c.feed_key_event(key(KEY_TAB), 14),
-        ConsoleLoopEvent::Completed(6)
+        ConsoleLoopEvent::Completed(8)
     );
     assert_eq!(c.draft.cand_kind, CompletionKind::PipeStage);
     for &b in b"wh" {
@@ -276,7 +276,7 @@ fn approval_card_64px_multi_band_is_pixel_identical_to_full_frame() {
             },
         )
     };
-    let trusted = TrustedPaletteV2::by_preset(ConsoleThemePreset::SlateDark);
+    let trusted = os_gfx_raster::trusted_palette_by_preset(ConsoleThemePreset::SlateDark);
     let summary = "Orderly Ring 0 quiesce and machine halt (T2 approval)";
 
     let mut full_fb = vec![0x1122_3344u32; stride * usize::from(fb_h)];

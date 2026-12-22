@@ -6,7 +6,7 @@ use std::hint::black_box;
 use std::time::Instant;
 
 use os_abi::arch_port::IommuDomainId;
-use os_abi::color_abi::{ClientColorResolver, ClientPaletteV2, ConsoleThemePreset, PAL_BG};
+use os_abi::color_abi::{ClientColorResolver, ConsoleThemePreset, PAL_BG};
 use os_abi::constants::{
     DOMAIN_CONSOLE, DOMAIN_GOV, DOMAIN_STORAGE, KERN_CAP_RIGHT_ALL, SVC_TIER_MAX,
 };
@@ -37,7 +37,7 @@ use crate::suites::measure_7_rounds;
 
 pub fn append_color_stream_isolation_benchmarks(out: &mut Vec<MetricSample>) -> Result<(), String> {
     // 85. ColorIsolation ClientColorResolver::resolve_pair
-    let pal = ClientPaletteV2::slate_dark();
+    let pal = os_gfx_raster::slate_dark_palette();
     out.push(measure_7_rounds(
         "color_resolve_pair",
         400_000,

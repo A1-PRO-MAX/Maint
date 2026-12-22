@@ -280,6 +280,21 @@ pub enum MountAccessMode {
     ReadWrite = 1,
 }
 
+#[inline]
+const fn eq_ascii_ci(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0usize;
+    while i < a.len() {
+        if !a[i].eq_ignore_ascii_case(&b[i]) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
 impl MountAccessMode {
     #[must_use]
     pub const fn from_u8(raw: u8) -> Option<Self> {
@@ -291,10 +306,11 @@ impl MountAccessMode {
     }
 
     #[must_use]
-    pub fn from_str_token(s: &str) -> Option<Self> {
-        if s.eq_ignore_ascii_case("ro") || s.eq_ignore_ascii_case("readonly") {
+    pub const fn from_str_token(s: &str) -> Option<Self> {
+        let b = s.as_bytes();
+        if eq_ascii_ci(b, b"ro") || eq_ascii_ci(b, b"readonly") {
             Some(Self::ReadOnly)
-        } else if s.eq_ignore_ascii_case("rw") || s.eq_ignore_ascii_case("readwrite") {
+        } else if eq_ascii_ci(b, b"rw") || eq_ascii_ci(b, b"readwrite") {
             Some(Self::ReadWrite)
         } else {
             None
@@ -324,12 +340,13 @@ impl MountLifetime {
     }
 
     #[must_use]
-    pub fn from_str_token(s: &str) -> Option<Self> {
-        if s.eq_ignore_ascii_case("task") {
+    pub const fn from_str_token(s: &str) -> Option<Self> {
+        let b = s.as_bytes();
+        if eq_ascii_ci(b, b"task") {
             Some(Self::Task)
-        } else if s.eq_ignore_ascii_case("session") {
+        } else if eq_ascii_ci(b, b"session") {
             Some(Self::Session)
-        } else if s.eq_ignore_ascii_case("persistent") {
+        } else if eq_ascii_ci(b, b"persistent") {
             Some(Self::Persistent)
         } else {
             None

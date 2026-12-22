@@ -1,63 +1,57 @@
-//! Read-only live telemetry query provider (`LiveTelemetryQueryProvider`) and IDL catalog
-//! query provider (`IdlCatalogQueryProvider`) for `os-sysd-bin` (`<= 450` lines).
+//! Read-only live telemetry query provider (`LiveTelemetryQueryProvider`) for `os-sysd-bin` (`<= 450` lines).
 
 use os_abi::color_abi::ConsoleThemePreset;
 use os_abi::console_shm::ConsoleLiveTelemetryV2;
 use os_abi::constants::{
-    ABI_PAGE_BYTES, DOMAIN_COMPOSITOR, DOMAIN_CONSOLE, DOMAIN_DEVMGR, DOMAIN_FIRMWARE, DOMAIN_GOV,
-    DOMAIN_IDL_REGISTRY, DOMAIN_PROCMGR, DOMAIN_STORAGE, KERN_BOOT_PT_POOL_PAGES,
+    ABI_PAGE_BYTES, DOMAIN_CONSOLE, KERN_BOOT_INFRA_EXTRA_PAGES, KERN_BOOT_PT_POOL_PAGES,
     KERN_DRV_BLK_STACK_PAGES, KERN_KERNEL_STACK_PAGES, KERN_RING1_PRIVATE_PAGES,
     KERN_RING1_SYSD_STACK_PAGES, KERN_USER_CONSOLE_STACK_PAGES, OP_COMPOSITOR_STATS,
-    OP_CONSOLE_HELP, OP_CONSOLE_STATUS, OP_DEVMGR_PROBE, OP_DEVMGR_TREE, OP_FW_TELEMETRY_READ,
-    OP_GOV_INSPECT, OP_IDL_SCHEMA_LIST, OP_PROCMGR_INSPECT, OP_PROCMGR_MEM_STATS,
-    OP_PROCMGR_SCHED_STATS, OP_STORAGE_DISK_LIST, OP_STORAGE_GROWTH_QUERY, OP_STORAGE_POOL_INSPECT,
+    OP_CONSOLE_STATUS, OP_DEVMGR_PROBE, OP_DEVMGR_TREE, OP_FW_TELEMETRY_READ, OP_GOV_INSPECT,
+    OP_PROCMGR_INSPECT, OP_PROCMGR_MEM_STATS, OP_PROCMGR_SCHED_STATS,
 };
 use os_abi::error::KernelErrorCode;
 use os_abi::idl::{IdlCellV2, IdlColumnDescV2, IdlResultTableV2};
 use os_abi::operation_abi::DataFreshness;
-use os_svc_bus::{IdlSchemaRegistry, QueryContext, QueryProviderPort, QueryProviderRegistry};
+use os_svc_bus::{QueryContext, QueryProviderPort};
 use os_svc_compositor::CompositorStatsSnapshot;
 
-/// Declarative route table for live Ring 0/Ring 1 telemetry queries (`provider_idx = 0`).
-pub const CORE_TELEMETRY_ROUTES: &[(u16, u32)] = &[
-    (DOMAIN_CONSOLE, OP_CONSOLE_STATUS),
-    (DOMAIN_PROCMGR, OP_PROCMGR_SCHED_STATS),
-    (DOMAIN_PROCMGR, OP_PROCMGR_MEM_STATS),
-    (DOMAIN_PROCMGR, OP_PROCMGR_INSPECT),
-    (DOMAIN_DEVMGR, OP_DEVMGR_PROBE),
-    (DOMAIN_DEVMGR, OP_DEVMGR_TREE),
-    (DOMAIN_FIRMWARE, OP_FW_TELEMETRY_READ),
-    (DOMAIN_GOV, OP_GOV_INSPECT),
-    (DOMAIN_STORAGE, OP_STORAGE_DISK_LIST),
-    (DOMAIN_STORAGE, OP_STORAGE_POOL_INSPECT),
-    (DOMAIN_STORAGE, OP_STORAGE_GROWTH_QUERY),
-    (DOMAIN_COMPOSITOR, OP_COMPOSITOR_STATS),
-];
+pub use crate::route_registry::{
+    CORE_CATALOG_ROUTES, CORE_STORAGE_QUERY_ROUTES, CORE_TELEMETRY_ROUTES, IdlCatalogQueryProvider,
+    register_core_query_routes,
+};
 
-/// Declarative route table for capability-scoped IDL catalog discovery (`provider_idx = 1`).
-pub const CORE_CATALOG_ROUTES: &[(u16, u32)] = &[
-    (DOMAIN_CONSOLE, OP_CONSOLE_HELP),
-    (DOMAIN_IDL_REGISTRY, OP_IDL_SCHEMA_LIST),
-];
-
-/// Register core query provider routes into `QueryProviderRegistry` from declarative tables.
-pub fn register_core_query_routes<const CAP: usize>(
-    qreg: &mut QueryProviderRegistry<CAP>,
-) -> Result<(), KernelErrorCode> {
-    for &(dom, op) in CORE_TELEMETRY_ROUTES {
-        let _ = qreg.register(dom, op, 0)?;
-    }
-    for &(dom, op) in CORE_CATALOG_ROUTES {
-        let _ = qreg.register(dom, op, 1)?;
-    }
-    Ok(())
-}
+const BOOT_INFRA_BYTES: u64 = ((KERN_BOOT_PT_POOL_PAGES
+    + KERN_RING1_SYSD_STACK_PAGES
+    + KERN_USER_CONSOLE_STACK_PAGES
+    + KERN_DRV_BLK_STACK_PAGES
+    + KERN_KERNEL_STACK_PAGES
+    + KERN_RING1_PRIVATE_PAGES
+    + KERN_BOOT_INFRA_EXTRA_PAGES) as u64)
+    * (ABI_PAGE_BYTES as u64);
 
 const KV_COLS: [IdlColumnDescV2; 3] = [
     IdlColumnDescV2::new("METRIC", 22),
     IdlColumnDescV2::new("VALUE", 20),
     IdlColumnDescV2::new("DOMAIN", 16),
 ];
+
+const DOM_TICK: IdlCellV2 = IdlCellV2::text("ring0.tick");
+const DOM_PROCMGR: IdlCellV2 = IdlCellV2::text("ring1.procmgr");
+const DOM_DEVMGR: IdlCellV2 = IdlCellV2::text("ring1.devmgr");
+const DOM_MM: IdlCellV2 = IdlCellV2::text("ring0.mm");
+const DOM_BOOT_MM: IdlCellV2 = IdlCellV2::text("boot.mm");
+const DOM_GOV: IdlCellV2 = IdlCellV2::text("ring1.gov");
+const DOM_DISP: IdlCellV2 = IdlCellV2::text("drv.display");
+const DOM_CONSOLE: IdlCellV2 = IdlCellV2::text("ring2.console");
+const DOM_BRIDGE: IdlCellV2 = IdlCellV2::text("ring0.bridge");
+const DOM_SCHED: IdlCellV2 = IdlCellV2::text("ring0.sched");
+const DOM_TIMER: IdlCellV2 = IdlCellV2::text("ring0.timer");
+const DOM_ASYNC: IdlCellV2 = IdlCellV2::text("ring1.async");
+const DOM_COMP: IdlCellV2 = IdlCellV2::text("ring1.comp");
+const DOM_STORAGE: IdlCellV2 = IdlCellV2::text("ring1.storage");
+const DOM_INPUT: IdlCellV2 = IdlCellV2::text("drv.input");
+const DOM_TCB: IdlCellV2 = IdlCellV2::text("ring0.tcb");
+const DOM_FW: IdlCellV2 = IdlCellV2::text("drv.fw");
 
 #[inline(never)]
 fn reset_kv_table(t: &mut IdlResultTableV2, title: &str) {
@@ -68,9 +62,9 @@ fn reset_kv_table(t: &mut IdlResultTableV2, title: &str) {
 }
 
 #[inline(never)]
-fn push_rows(t: &mut IdlResultTableV2, rows: &[(&str, IdlCellV2, &str)]) {
+fn push_const_rows(t: &mut IdlResultTableV2, rows: &[(IdlCellV2, IdlCellV2, IdlCellV2)]) {
     for &(k, v, d) in rows {
-        let _ = t.push_row(&[IdlCellV2::text(k), v, IdlCellV2::text(d)]);
+        let _ = t.push_row(&[k, v, d]);
     }
 }
 
@@ -78,6 +72,8 @@ fn push_rows(t: &mut IdlResultTableV2, rows: &[(&str, IdlCellV2, &str)]) {
 pub struct LiveTelemetryQueryProvider {
     pub telem: ConsoleLiveTelemetryV2,
     pub comp: CompositorStatsSnapshot,
+    pub active_theme_id: u16,
+    pub disks_online: u16,
 }
 
 impl QueryProviderPort for LiveTelemetryQueryProvider {
@@ -98,95 +94,109 @@ impl QueryProviderPort for LiveTelemetryQueryProvider {
         } else {
             IdlCellV2::U64(u64::from(s.devices_online))
         };
+        let disks_online = s.disks_online.max(self.disks_online);
         match ctx.operation_id {
             OP_CONSOLE_STATUS => {
                 reset_kv_table(out, "GATEOS LIVE SYSTEM STATUS (sys.status)");
-                let theme = ConsoleThemePreset::from_u16(s.theme_preset_id)
+                let theme = ConsoleThemePreset::from_u16(self.active_theme_id)
+                    .or_else(|| ConsoleThemePreset::from_u16(s.theme_preset_id))
                     .unwrap_or(ConsoleThemePreset::SlateDark)
                     .name();
-                push_rows(
+                push_const_rows(
                     out,
                     &[
                         (
-                            "kernel_ticks",
+                            const { IdlCellV2::text("kernel_ticks") },
                             IdlCellV2::U64(s.ticks_executed),
-                            "ring0.tick",
+                            DOM_TICK,
                         ),
                         (
-                            "active_processes",
+                            const { IdlCellV2::text("active_processes") },
                             IdlCellV2::U64(u64::from(s.active_procs)),
-                            "ring1.procmgr",
+                            DOM_PROCMGR,
                         ),
-                        ("devices_online", devices_online_cell, "ring1.devmgr"),
                         (
-                            "mem_committed",
+                            const { IdlCellV2::text("devices_online") },
+                            devices_online_cell,
+                            DOM_DEVMGR,
+                        ),
+                        (
+                            const { IdlCellV2::text("mem_committed") },
                             IdlCellV2::Bytes(s.mem_committed_pages.saturating_mul(pgb)),
-                            "ring0.mm",
+                            DOM_MM,
                         ),
-                        ("policy_epoch", IdlCellV2::U64(s.policy_epoch), "ring1.gov"),
                         (
-                            "fb_resolution_w",
+                            const { IdlCellV2::text("policy_epoch") },
+                            IdlCellV2::U64(s.policy_epoch),
+                            DOM_GOV,
+                        ),
+                        (
+                            const { IdlCellV2::text("fb_resolution_w") },
                             IdlCellV2::U64(u64::from(s.fb_width)),
-                            "drv.display",
+                            DOM_DISP,
                         ),
                         (
-                            "fb_resolution_h",
+                            const { IdlCellV2::text("fb_resolution_h") },
                             IdlCellV2::U64(u64::from(s.fb_height)),
-                            "drv.display",
+                            DOM_DISP,
                         ),
-                        ("console_theme", IdlCellV2::text(theme), "ring2.console"),
                         (
-                            "req_seq",
+                            const { IdlCellV2::text("console_theme") },
+                            IdlCellV2::text(theme),
+                            DOM_CONSOLE,
+                        ),
+                        (
+                            const { IdlCellV2::text("req_seq") },
                             IdlCellV2::U64(u64::from(s.req_seq)),
-                            "ring0.bridge",
+                            DOM_BRIDGE,
                         ),
                         (
-                            "snapshot_seq",
+                            const { IdlCellV2::text("snapshot_seq") },
                             IdlCellV2::U64(u64::from(s.snapshot_seq)),
-                            "ring0.bridge",
+                            DOM_BRIDGE,
                         ),
                         (
-                            "freshness",
+                            const { IdlCellV2::text("freshness") },
                             IdlCellV2::text(freshness.label()),
-                            "ring0.bridge",
+                            DOM_BRIDGE,
                         ),
                     ],
                 );
             }
             OP_PROCMGR_SCHED_STATS => {
                 reset_kv_table(out, "RING0 THREAD & RING1 ASYNC SCHEDULER");
-                push_rows(
+                push_const_rows(
                     out,
                     &[
                         (
-                            "band0_rt_runnable",
+                            const { IdlCellV2::text("band0_rt_runnable") },
                             IdlCellV2::U64(u64::from(s.runnable_rt)),
-                            "ring0.sched",
+                            DOM_SCHED,
                         ),
                         (
-                            "band1_eevdf_runnable",
+                            const { IdlCellV2::text("band1_eevdf_runnable") },
                             IdlCellV2::U64(u64::from(s.runnable_fair)),
-                            "ring0.sched",
+                            DOM_SCHED,
                         ),
                         (
-                            "direct_ipc_switches",
+                            const { IdlCellV2::text("direct_ipc_switches") },
                             IdlCellV2::U64(s.direct_ipc_switches),
-                            "ring0.sched",
+                            DOM_SCHED,
                         ),
                         (
-                            "timer_wheel_active",
+                            const { IdlCellV2::text("timer_wheel_active") },
                             IdlCellV2::U64(u64::from(s.active_timers)),
-                            "ring0.timer",
+                            DOM_TIMER,
                         ),
                         (
-                            "async_tasks_pending",
+                            const { IdlCellV2::text("async_tasks_pending") },
                             IdlCellV2::U64(u64::from(s.async_pending)),
-                            "ring1.async",
+                            DOM_ASYNC,
                         ),
                         (
-                            "async_cqe_completed",
+                            const { IdlCellV2::text("async_cqe_completed") },
                             IdlCellV2::U64(s.async_completed),
-                            "ring1.async",
+                            DOM_ASYNC,
                         ),
                     ],
                 );
@@ -194,235 +204,178 @@ impl QueryProviderPort for LiveTelemetryQueryProvider {
             OP_PROCMGR_MEM_STATS => {
                 reset_kv_table(out, "MEMORY COMMIT & POOL TELEMETRY");
                 let shm_elf_bytes = s.mem_committed_pages.saturating_mul(pgb);
-                let boot_infra_pages = (KERN_BOOT_PT_POOL_PAGES
-                    + KERN_RING1_SYSD_STACK_PAGES
-                    + KERN_USER_CONSOLE_STACK_PAGES
-                    + KERN_DRV_BLK_STACK_PAGES
-                    + KERN_KERNEL_STACK_PAGES
-                    + KERN_RING1_PRIVATE_PAGES
-                    + 6) as u64;
-                let infra_bytes = boot_infra_pages.saturating_mul(pgb);
-                push_rows(
+                push_const_rows(
                     out,
                     &[
                         (
-                            "shm_elf_committed",
+                            const { IdlCellV2::text("shm_elf_committed") },
                             IdlCellV2::Bytes(shm_elf_bytes),
-                            "ring0.mm",
+                            DOM_MM,
                         ),
                         (
-                            "stacks_and_pt_pool",
-                            IdlCellV2::Bytes(infra_bytes),
-                            "boot.mm",
+                            const { IdlCellV2::text("stacks_and_pt_pool") },
+                            IdlCellV2::Bytes(BOOT_INFRA_BYTES),
+                            DOM_BOOT_MM,
                         ),
                         (
-                            "total_boot_committed",
-                            IdlCellV2::Bytes(shm_elf_bytes.saturating_add(infra_bytes)),
-                            "ring0.mm",
+                            const { IdlCellV2::text("total_boot_committed") },
+                            IdlCellV2::Bytes(shm_elf_bytes.saturating_add(BOOT_INFRA_BYTES)),
+                            DOM_MM,
                         ),
                         (
-                            "total_managed_bytes",
+                            const { IdlCellV2::text("total_managed_bytes") },
                             IdlCellV2::Bytes(s.mem_total_pages.saturating_mul(pgb)),
-                            "ring0.mm",
+                            DOM_MM,
                         ),
                     ],
                 );
             }
             OP_COMPOSITOR_STATS => {
                 reset_kv_table(out, "RENDER COMPOSITOR TELEMETRY");
-                push_rows(
+                push_const_rows(
                     out,
                     &[
                         (
-                            "frames_committed",
+                            const { IdlCellV2::text("frames_committed") },
                             IdlCellV2::U64(self.comp.frames_committed),
-                            "ring1.comp",
+                            DOM_COMP,
                         ),
                         (
-                            "direct_blit_hits",
+                            const { IdlCellV2::text("direct_blit_hits") },
                             IdlCellV2::U64(self.comp.direct_blit_hits),
-                            "ring1.comp",
+                            DOM_COMP,
                         ),
                         (
-                            "layer2_occlusions",
+                            const { IdlCellV2::text("layer2_occlusions") },
                             IdlCellV2::U64(self.comp.approval_occlusions),
-                            "ring1.comp",
+                            DOM_COMP,
+                        ),
+                        (
+                            const { IdlCellV2::text("active_layers") },
+                            IdlCellV2::U64(u64::from(self.comp.active_layers)),
+                            DOM_COMP,
                         ),
                     ],
                 );
             }
             OP_DEVMGR_PROBE => {
                 reset_kv_table(out, "HARDWARE DEVICE INVENTORY (dev.list)");
-                push_rows(
+                push_const_rows(
                     out,
                     &[
                         (
-                            "devices_discovered",
+                            const { IdlCellV2::text("devices_discovered") },
                             IdlCellV2::U64(u64::from(s.devices_discovered)),
-                            "ring1.devmgr",
-                        ),
-                        ("devices_online", devices_online_cell, "ring1.devmgr"),
-                        (
-                            "disks_online",
-                            IdlCellV2::U64(u64::from(s.disks_online)),
-                            "ring1.storage",
+                            DOM_DEVMGR,
                         ),
                         (
-                            "input_pointer_bus",
-                            IdlCellV2::text("ps2+virtio+usb-hid"),
-                            "drv.input",
+                            const { IdlCellV2::text("devices_online") },
+                            devices_online_cell,
+                            DOM_DEVMGR,
                         ),
                         (
-                            "snapshot_seq",
+                            const { IdlCellV2::text("disks_online") },
+                            IdlCellV2::U64(u64::from(disks_online)),
+                            DOM_STORAGE,
+                        ),
+                        (
+                            const { IdlCellV2::text("input_pointer_bus") },
+                            const { IdlCellV2::text("ps2+virtio+usb-hid") },
+                            DOM_INPUT,
+                        ),
+                        (
+                            const { IdlCellV2::text("snapshot_seq") },
                             IdlCellV2::U64(u64::from(s.snapshot_seq)),
-                            "ring0.bridge",
+                            DOM_BRIDGE,
                         ),
                         (
-                            "freshness",
+                            const { IdlCellV2::text("freshness") },
                             IdlCellV2::text(freshness.label()),
-                            "ring0.bridge",
+                            DOM_BRIDGE,
                         ),
                     ],
                 );
             }
             OP_DEVMGR_TREE => {
                 reset_kv_table(out, "DEVICE MANAGER BINDING TOPOLOGY (dev.tree)");
-                push_rows(
+                push_const_rows(
                     out,
                     &[
                         (
-                            "root_bus_topology",
-                            IdlCellV2::text("pcie+acpi+fw+usb-hid"),
-                            "ring1.devmgr",
+                            const { IdlCellV2::text("root_bus_topology") },
+                            const { IdlCellV2::text("pcie+acpi+fw+usb-hid") },
+                            DOM_DEVMGR,
                         ),
                         (
-                            "devices_discovered",
+                            const { IdlCellV2::text("devices_discovered") },
                             IdlCellV2::U64(u64::from(s.devices_discovered)),
-                            "ring1.devmgr",
+                            DOM_DEVMGR,
                         ),
-                        ("devices_online", devices_online_cell, "ring1.devmgr"),
                         (
-                            "isolation_policy",
-                            IdlCellV2::text("ring0-ocap-exclusive"),
-                            "ring0.tcb",
+                            const { IdlCellV2::text("devices_online") },
+                            devices_online_cell,
+                            DOM_DEVMGR,
                         ),
-                        ("policy_epoch", IdlCellV2::U64(s.policy_epoch), "ring1.gov"),
                         (
-                            "freshness",
+                            const { IdlCellV2::text("isolation_policy") },
+                            const { IdlCellV2::text("ring0-ocap-exclusive") },
+                            DOM_TCB,
+                        ),
+                        (
+                            const { IdlCellV2::text("policy_epoch") },
+                            IdlCellV2::U64(s.policy_epoch),
+                            DOM_GOV,
+                        ),
+                        (
+                            const { IdlCellV2::text("freshness") },
                             IdlCellV2::text(freshness.label()),
-                            "ring0.bridge",
-                        ),
-                    ],
-                );
-            }
-            OP_STORAGE_DISK_LIST | OP_STORAGE_POOL_INSPECT => {
-                reset_kv_table(out, "STORAGE POOL & DISKS LIVE SUMMARY");
-                push_rows(
-                    out,
-                    &[
-                        (
-                            "disks_online",
-                            IdlCellV2::U64(u64::from(s.disks_online)),
-                            "ring1.storage",
-                        ),
-                        (
-                            "pool_used",
-                            IdlCellV2::Bytes(s.pool_used_blocks.saturating_mul(pgb)),
-                            "ring1.storage",
-                        ),
-                        (
-                            "pool_capacity",
-                            IdlCellV2::Bytes(s.pool_total_blocks.saturating_mul(pgb)),
-                            "ring1.storage",
-                        ),
-                    ],
-                );
-            }
-            OP_STORAGE_GROWTH_QUERY => {
-                reset_kv_table(out, "STORAGE GROWTH SNAPSHOT");
-                let free = s.pool_total_blocks.saturating_sub(s.pool_used_blocks);
-                push_rows(
-                    out,
-                    &[
-                        (
-                            "used_attributed",
-                            IdlCellV2::Bytes(s.pool_used_blocks.saturating_mul(pgb)),
-                            "ring1.storage",
-                        ),
-                        (
-                            "free_capacity",
-                            IdlCellV2::Bytes(free.saturating_mul(pgb)),
-                            "ring1.storage",
+                            DOM_BRIDGE,
                         ),
                     ],
                 );
             }
             OP_PROCMGR_INSPECT => {
                 reset_kv_table(out, "ACTIVE PROCESS & SERVICE SUMMARY");
-                push_rows(
+                push_const_rows(
                     out,
                     &[
                         (
-                            "active_processes",
+                            const { IdlCellV2::text("active_processes") },
                             IdlCellV2::U64(u64::from(s.active_procs)),
-                            "ring1.procmgr",
+                            DOM_PROCMGR,
                         ),
                         (
-                            "async_pending",
+                            const { IdlCellV2::text("async_pending") },
                             IdlCellV2::U64(u64::from(s.async_pending)),
-                            "ring1.procmgr",
+                            DOM_PROCMGR,
                         ),
                     ],
                 );
             }
             OP_FW_TELEMETRY_READ => {
                 reset_kv_table(out, "FIRMWARE INVENTORY SUMMARY");
-                push_rows(
+                push_const_rows(
                     out,
                     &[(
-                        "verified_nodes",
+                        const { IdlCellV2::text("verified_nodes") },
                         IdlCellV2::U64(u64::from(s.fw_nodes_verified)),
-                        "drv.fw",
+                        DOM_FW,
                     )],
                 );
             }
             OP_GOV_INSPECT => {
                 reset_kv_table(out, "GOVERNANCE KERNEL POLICY SUMMARY");
-                push_rows(
+                push_const_rows(
                     out,
-                    &[("policy_epoch", IdlCellV2::U64(s.policy_epoch), "ring1.gov")],
+                    &[(
+                        const { IdlCellV2::text("policy_epoch") },
+                        IdlCellV2::U64(s.policy_epoch),
+                        DOM_GOV,
+                    )],
                 );
             }
             _ => return Ok(false),
         }
-        Ok(true)
-    }
-}
-
-/// Read-only query provider projecting capability-scoped IDL contracts from `IdlSchemaRegistry`.
-pub struct IdlCatalogQueryProvider<'a, const CAP: usize> {
-    pub registry: &'a IdlSchemaRegistry<CAP>,
-}
-
-impl<const CAP: usize> QueryProviderPort for IdlCatalogQueryProvider<'_, CAP> {
-    fn domain_id(&self) -> u16 {
-        DOMAIN_IDL_REGISTRY
-    }
-
-    fn query(
-        &self,
-        ctx: &QueryContext<'_>,
-        out: &mut IdlResultTableV2,
-    ) -> Result<bool, KernelErrorCode> {
-        if !matches!(ctx.operation_id, OP_CONSOLE_HELP | OP_IDL_SCHEMA_LIST) {
-            return Ok(false);
-        }
-        os_svc_bus::build_scoped_idl_list_table_into(
-            self.registry,
-            ctx.peer.session_max_tier,
-            ctx.peer.session_rights_mask,
-            out,
-        );
         Ok(true)
     }
 }

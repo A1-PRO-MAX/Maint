@@ -1,0 +1,13 @@
+[package]
+name = "os-gfx-raster"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Pure #![no_std], #![forbid(unsafe_code)], zero-heap 8x16 glyph atlas, band-staged rasterizer, and theme palettes (strictly isolated from Ring 0/drivers/os-abi)"
+
+[lints]
+workspace = true
+
+[dependencies]
+os-abi = { workspace = true }

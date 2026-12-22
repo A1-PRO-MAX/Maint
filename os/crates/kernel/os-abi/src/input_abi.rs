@@ -173,15 +173,15 @@ const _: () = {
 
 impl InputQueueGrantV2 {
     #[inline]
-    fn compute_crc_with_valid_magic(&self) -> u32 {
+    const fn compute_crc_with_valid_magic(&self) -> u32 {
         let words = [
-            u32::from(self.abi_version) | (u32::from(self.flags) << 16),
+            (self.abi_version as u32) | ((self.flags as u32) << 16),
             self.owner_domain_id,
             self.queue_cap_slot,
             self.queue_cap_gen,
             self.revocation_epoch,
             self.device_uid,
-            u32::from(self.irq_line) | (u32::from(self.ring_capacity) << 16),
+            (self.irq_line as u32) | ((self.ring_capacity as u32) << 16),
             self.focus_generation as u32,
             (self.focus_generation >> 32) as u32,
             self.reserved0[0] as u32,
@@ -196,7 +196,7 @@ impl InputQueueGrantV2 {
     }
 
     #[must_use]
-    pub fn seal(mut self) -> Self {
+    pub const fn seal(mut self) -> Self {
         self.magic = ABI_INPUT_GRANT_MAGIC;
         self.abi_version = ABI_VERSION;
         self.crc32c = self.compute_crc_with_valid_magic();

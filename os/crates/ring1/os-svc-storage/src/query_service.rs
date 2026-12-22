@@ -3,10 +3,11 @@
 //! Exports live non-hardcoded `IdlResultTableV2` views for `disk.list`, `storage.pool.inspect`,
 //! and 72-hour storage growth attribution (`storage.growth`).
 
+use os_abi::constants::ABI_PAGE_BYTES;
 use os_abi::idl::{IdlCellV2, IdlColumnDescV2, IdlResultTableV2};
 
 use crate::storage_pool::NativeStoragePool;
-use crate::storage_types::BlockMediaProfileId;
+use crate::storage_types::{BlockMediaProfileId, PhysicalDevice, PoolCapacitySummary};
 
 /// Structured storage growth attribution record for time-window auditing (`storage.growth`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -149,5 +150,122 @@ impl DiskStorageQueryService {
             IdlCellV2::text("PROVEN"),
         ]);
         table
+    }
+
+    /// Zero-stack-copy in-place projection for live disks (`disk.list`) with typed byte capacities.
+    pub fn query_disk_list_into(devices: &[PhysicalDevice], out: &mut IdlResultTableV2) {
+        let pgb = ABI_PAGE_BYTES as u64;
+        out.reset_with_title_bytes(b"STORAGE DISKS & MEDIA PROFILES (disk.list)");
+        let _ = out.add_column(IdlColumnDescV2::new("DISK", 6));
+        let _ = out.add_column(IdlColumnDescV2::new("MEDIA", 10));
+        let _ = out.add_column(IdlColumnDescV2::new("USED", 14));
+        let _ = out.add_column(IdlColumnDescV2::new("CAPACITY", 16));
+        let _ = out.add_column(IdlColumnDescV2::new("GEN", 5));
+        let _ = out.add_column(IdlColumnDescV2::new("STATE", 8));
+        for dev in devices {
+            let state = if dev.online { "ONLINE" } else { "OFFLINE" };
+            let row = [
+                IdlCellV2::U64(u64::from(dev.device_id)),
+                IdlCellV2::text(Self::media_label(dev.kind)),
+                IdlCellV2::Bytes(dev.used_blocks.saturating_mul(pgb)),
+                IdlCellV2::Bytes(dev.capacity_blocks.saturating_mul(pgb)),
+                IdlCellV2::U64(dev.gen_epoch),
+                IdlCellV2::text(state),
+            ];
+            if out.push_row(&row).is_err() {
+                break;
+            }
+        }
+    }
+
+    /// Zero-stack-copy in-place projection for storage pool inspection (`storage.pool.inspect`).
+    pub fn query_pool_inspect_into(
+        pool_epoch: u64,
+        live_objects: u64,
+        cap: &PoolCapacitySummary,
+        used_bytes: u64,
+        out: &mut IdlResultTableV2,
+    ) {
+        let pgb = ABI_PAGE_BYTES as u64;
+        let total_bytes = cap.total_online_blocks.saturating_mul(pgb);
+        out.reset_with_title_bytes(b"NATIVE STORAGE POOL (storage.pool.inspect)");
+        let _ = out.add_column(IdlColumnDescV2::new("METRIC", 22));
+        let _ = out.add_column(IdlColumnDescV2::new("VALUE", 22));
+        let _ = out.add_column(IdlColumnDescV2::new("DETAIL", 16));
+        let _ = out.push_row(&[
+            IdlCellV2::text("pool_epoch"),
+            IdlCellV2::U64(pool_epoch),
+            IdlCellV2::text("S0-CRC32C"),
+        ]);
+        let _ = out.push_row(&[
+            IdlCellV2::text("online_fault_domains"),
+            IdlCellV2::U64(u64::from(cap.online_fault_domains)),
+            IdlCellV2::text(if cap.degraded { "DEGRADED" } else { "HEALTHY" }),
+        ]);
+        let _ = out.push_row(&[
+            IdlCellV2::text("pool_used"),
+            IdlCellV2::Bytes(used_bytes),
+            IdlCellV2::text("CoW-live"),
+        ]);
+        let _ = out.push_row(&[
+            IdlCellV2::text("pool_capacity"),
+            IdlCellV2::Bytes(total_bytes),
+            IdlCellV2::text("online-disk"),
+        ]);
+        let _ = out.push_row(&[
+            IdlCellV2::text("r2_dual_capacity"),
+            IdlCellV2::Bytes(cap.r2_dual_capacity_blocks.saturating_mul(pgb)),
+            IdlCellV2::text("cross-domain"),
+        ]);
+        let _ = out.push_row(&[
+            IdlCellV2::text("r1_single_capacity"),
+            IdlCellV2::Bytes(cap.r1_single_capacity_blocks.saturating_mul(pgb)),
+            IdlCellV2::text("reclaimable"),
+        ]);
+        let _ = out.push_row(&[
+            IdlCellV2::text("live_objects"),
+            IdlCellV2::U64(live_objects),
+            IdlCellV2::text("CoW-CAS"),
+        ]);
+    }
+
+    /// Zero-stack-copy in-place projection for `storage.growth`.
+    pub fn query_storage_growth_into(
+        entries: &[StorageGrowthAttributionEntry],
+        window_secs: u64,
+        out: &mut IdlResultTableV2,
+    ) {
+        out.reset_with_title_bytes(b"STORAGE GROWTH ATTRIBUTION (storage.growth)");
+        let _ = out.add_column(IdlColumnDescV2::new("DOMAIN", 7));
+        let _ = out.add_column(IdlColumnDescV2::new("PURPOSE", 12));
+        let _ = out.add_column(IdlColumnDescV2::new("ADDED", 14));
+        let _ = out.add_column(IdlColumnDescV2::new("FREED", 14));
+        let _ = out.add_column(IdlColumnDescV2::new("RETAINED", 14));
+        let _ = out.add_column(IdlColumnDescV2::new("STATUS", 12));
+        for entry in entries {
+            let row = [
+                IdlCellV2::U64(u64::from(entry.owner_domain_id)),
+                IdlCellV2::text(entry.purpose_label),
+                IdlCellV2::Bytes(entry.added_bytes),
+                IdlCellV2::Bytes(entry.freed_bytes),
+                IdlCellV2::Bytes(entry.retained_ref_bytes),
+                IdlCellV2::text(if entry.attributed {
+                    "ATTRIBUTED"
+                } else {
+                    "UNATTRIBUTED"
+                }),
+            ];
+            if out.push_row(&row).is_err() {
+                break;
+            }
+        }
+        let _ = out.push_row(&[
+            IdlCellV2::U64(0),
+            IdlCellV2::text("window"),
+            IdlCellV2::DurationSecs(window_secs),
+            IdlCellV2::Empty,
+            IdlCellV2::Empty,
+            IdlCellV2::text("PROVEN"),
+        ]);
     }
 }

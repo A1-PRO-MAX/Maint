@@ -6,15 +6,19 @@ use os_abi::compositor_abi::{
     SURFACE_CAP_TRUSTED_OVERLAY, SURFACE_LAYER_FLAG_TRUSTED_OVERLAY, SurfaceLayerDescV2,
 };
 use os_abi::constants::{
+    ABI_DOM_RING1_ARGS_V2, ABI_DOM_RING1_NONCE_V2, ABI_DOM_RING1_PROFILE_V2, ABI_DOM_RING1_URI_V2,
     DOMAIN_CONSOLE, DOMAIN_GOV, DOMAIN_STORAGE, OP_CONSOLE_POWER_HALT, OP_STORAGE_DISK_FORMAT,
-    SVC_APPROVAL_DECISION_APPROVE, UI_APPROVAL_CARD_HEIGHT_PX, UI_APPROVAL_CARD_WIDTH_PX,
-    UI_CONSOLE_APPROVAL_HINT,
+    OP_STORAGE_MOUNT, SVC_APPROVAL_DECISION_APPROVE, SVC_MODAL_APPROVAL_TTL_TICKS,
+    UI_APPROVAL_CARD_HEIGHT_PX, UI_APPROVAL_CARD_WIDTH_PX, UI_CONSOLE_APPROVAL_HINT,
 };
 use os_abi::crypto::{Sha256, sha256_one_block};
 use os_abi::display_abi::{DirtyRectV2, encode_pixel_v2};
 use os_abi::native_bus::ApprovalAuthority;
 use os_abi::operation_abi::{AuthenticatedPeer, DataFreshness, ProcessRealm};
-use os_svc_bus::{ApprovedActionBinding, ServiceDispatchOutcome, T2ActionExecutorPort};
+use os_svc_bus::{
+    ApprovedActionBinding, HandlerContext, ServiceDispatchOutcome, ServiceHandlerPort,
+    T2ActionExecutorPort,
+};
 use os_svc_compositor::{
     ApprovalKeyOutcome, ApprovalPromptSpec, ApprovalPromptView, rasterize_approval_card_band,
     rasterize_approval_card_overlay,
@@ -26,70 +30,28 @@ use os_user_rt::{
 };
 
 use crate::SysdRuntimeState;
-use crate::dispatch::{finalize_reply_eof, push_reply_line};
-use crate::services::PowerHaltT2Executor;
+use crate::dispatch::{finalize_reply_eof, push_reply_line, with_fallback_table};
+use crate::services::{PowerHaltT2Executor, StorageMountHandler};
+use crate::storage_handlers::DiskFormatT2Executor;
 
 const fn t2_uri_sha256(domain_id: u16, operation_id: u32) -> [u8; 32] {
     let d = domain_id.to_le_bytes();
     let o = operation_id.to_le_bytes();
+    let t = ABI_DOM_RING1_URI_V2;
     sha256_one_block(&[
-        b'O', b'S', b'-', b'U', b'R', b'I', b'-', b'V', b'2', d[0], d[1], o[0], o[1], o[2], o[3],
+        t[0], t[1], t[2], t[3], t[4], t[5], t[6], t[7], t[8], d[0], d[1], o[0], o[1], o[2], o[3],
     ])
 }
 
 const URI_SHA_POWER_HALT: [u8; 32] = t2_uri_sha256(DOMAIN_CONSOLE, OP_CONSOLE_POWER_HALT);
 const URI_SHA_DISK_FORMAT: [u8; 32] = t2_uri_sha256(DOMAIN_STORAGE, OP_STORAGE_DISK_FORMAT);
+const URI_SHA_STORAGE_MOUNT: [u8; 32] = t2_uri_sha256(DOMAIN_STORAGE, OP_STORAGE_MOUNT);
 
 impl SysdRuntimeState {
-    /// All-zero sentinel ensuring `SYSD_STATE` lives in `SHT_NOBITS` `.bss` (`0 B` `.data`, 0 stack copy).
-    pub const ZERO: Self = Self {
-        registry: os_svc_bus::IdlSchemaRegistry::ZERO,
-        query_routes: os_svc_bus::QueryProviderRegistry::ZERO,
-        handler_routes: os_svc_bus::ServiceHandlerRegistry::ZERO,
-        t2_routes: os_svc_bus::T2ActionExecutorRegistry::ZERO,
-        proc_loop: os_svc_procmgr::ProcMgrLoop::new(),
-        dev_loop: os_svc_devmgr::DevMgrLoop::new(),
-        gov_loop: os_svc_governance::GovAuditLoop::new(),
-        compositor: os_svc_compositor::CompositorEngine::new(),
-        color_pipeline: os_svc_compositor::TrustedColorPipeline::ZERO,
-        overlay: os_svc_compositor::ApprovalCardOverlay::new(),
-        approvals: os_svc_governance::Ring1ApprovalChannel::ZERO,
-        watchdog: os_svc_governance::RenderLivenessWatchdog::ZERO,
-        volumes: os_svc_storage::MemoryVolumeTable::ZERO,
-        receipts: os_svc_bus::OperationReceiptLedger::ZERO,
-        stream_ring: os_svc_bus::OutputStreamRing::ZERO,
-        focus_gen: 0,
-        frame_seq: 0,
-        nonce_counter: 0,
-        upcalls_drained: 0,
-        observed_l0_frames: 0,
-        discovered_disk_blocks: 0,
-    };
-
-    /// Initialize an all-zero `.bss` `SysdRuntimeState` in-place (zero stack copy).
-    #[inline(never)]
-    pub fn init_zeroed_runtime(&mut self) {
-        self.registry.init_zeroed();
-        self.query_routes.init_zeroed();
-        self.handler_routes.init_zeroed();
-        self.t2_routes.init_zeroed();
-        self.color_pipeline
-            .set_preset(os_abi::color_abi::ConsoleThemePreset::SlateDark);
-        self.approvals.init_zeroed();
-        self.watchdog
-            .set_config(os_svc_governance::RenderWatchdogConfig::DEFAULT_INTERACTIVE);
-        self.volumes.init_zeroed();
-        self.receipts.init_zeroed();
-        self.stream_ring
-            .init_zeroed(os_abi::stream_abi::StreamBackpressureMode::DropOldestWithGapMarker);
-        self.focus_gen = 1;
-        self.nonce_counter = 1;
-    }
-
     fn derive_hw_nonce(&mut self, lo: u32, hi: u32, tick: u64) -> [u8; 16] {
         self.nonce_counter = self.nonce_counter.saturating_add(1);
         let mut pre = [0u8; 41];
-        pre[0..17].copy_from_slice(b"OS-RING1-NONCE-V2");
+        pre[0..17].copy_from_slice(ABI_DOM_RING1_NONCE_V2);
         pre[17..21].copy_from_slice(&lo.to_le_bytes());
         pre[21..25].copy_from_slice(&hi.to_le_bytes());
         pre[25..33].copy_from_slice(&tick.to_le_bytes());
@@ -117,21 +79,22 @@ impl SysdRuntimeState {
         let uri_sha = match (domain_id, operation_id) {
             (DOMAIN_CONSOLE, OP_CONSOLE_POWER_HALT) => URI_SHA_POWER_HALT,
             (DOMAIN_STORAGE, OP_STORAGE_DISK_FORMAT) => URI_SHA_DISK_FORMAT,
+            (DOMAIN_STORAGE, OP_STORAGE_MOUNT) => URI_SHA_STORAGE_MOUNT,
             _ => t2_uri_sha256(domain_id, operation_id),
         };
         let args_sha = if wire_args.len() <= 45 {
             let mut pre = [0u8; 55];
-            pre[0..10].copy_from_slice(b"OS-ARGS-V2");
+            pre[0..10].copy_from_slice(ABI_DOM_RING1_ARGS_V2);
             pre[10..10 + wire_args.len()].copy_from_slice(wire_args);
             sha256_one_block(&pre[..10 + wire_args.len()])
         } else {
             let mut ah = Sha256::new();
-            ah.update(b"OS-ARGS-V2");
+            ah.update(ABI_DOM_RING1_ARGS_V2);
             ah.update(wire_args);
             ah.finalize()
         };
         let mut ppre = [0u8; 25];
-        ppre[0..13].copy_from_slice(b"OS-PROFILE-V2");
+        ppre[0..13].copy_from_slice(ABI_DOM_RING1_PROFILE_V2);
         ppre[13..21].copy_from_slice(&policy_epoch.to_le_bytes());
         ppre[21..25].copy_from_slice(&peer.session_id.to_le_bytes());
         let profile_sha = sha256_one_block(&ppre);
@@ -148,7 +111,7 @@ impl SysdRuntimeState {
                 bound_profile_sha256: profile_sha,
                 hw_nonce: nonce,
                 now_tick,
-                ttl_ticks: 10_000_000_000,
+                ttl_ticks: SVC_MODAL_APPROVAL_TTL_TICKS,
             })
             .ok()?;
 
@@ -197,6 +160,7 @@ impl SysdRuntimeState {
         }
         .seal();
         let _ = self.compositor.scene_mut().upsert_layer(l2);
+        self.compositor.record_l2_approval_occlusion();
         Some(card)
     }
 
@@ -292,10 +256,12 @@ impl SysdRuntimeState {
     fn commit_t2_modal_decision(
         &mut self,
         portal: &mut Ring1PortalView,
+        peer: AuthenticatedPeer,
         resp: &os_abi::bus_payload::ElicitationRespondPayloadV2,
         domain_id: u16,
         operation_id: u32,
         req_seq: u32,
+        schema_fingerprint: u64,
         wire_args: &[u8],
         policy_epoch: u64,
         modal_tick: u64,
@@ -314,24 +280,65 @@ impl SysdRuntimeState {
             && resp.decision == SVC_APPROVAL_DECISION_APPROVE
         {
             decided_permit_id = Some(permit.approval_id);
-            let binding = ApprovedActionBinding {
-                approval_id: permit.approval_id,
-                session_id: permit.session_id,
-                domain_id: permit.domain_id,
-                operation_id: permit.operation_id,
-                policy_epoch: permit.policy_epoch,
-                caller_realm: ProcessRealm::GovernanceControl,
-                wire_args,
+            let exec_res = if domain_id == DOMAIN_STORAGE && operation_id == OP_STORAGE_MOUNT {
+                let hctx = HandlerContext {
+                    domain_id,
+                    operation_id,
+                    req_seq,
+                    request_flags: 0,
+                    peer,
+                    now_tick: modal_tick,
+                    policy_epoch,
+                    wire_args,
+                };
+                with_fallback_table(|tbl| {
+                    let mut mh = StorageMountHandler {
+                        volumes: &mut self.volumes,
+                        approvals: &self.approvals,
+                        pending_blk_op: &mut self.storage.pending_op,
+                        schema_fingerprint,
+                        approved_rw_override: Some(permit.approval_id),
+                    };
+                    mh.handle(&hctx, tbl)
+                        .and_then(|o| o.ok_or(os_abi::error::KernelErrorCode::ToolNotFound))
+                })
+            } else if domain_id == DOMAIN_STORAGE && operation_id == OP_STORAGE_DISK_FORMAT {
+                let binding = ApprovedActionBinding {
+                    approval_id: permit.approval_id,
+                    session_id: permit.session_id,
+                    domain_id: permit.domain_id,
+                    operation_id: permit.operation_id,
+                    policy_epoch: permit.policy_epoch,
+                    caller_realm: ProcessRealm::GovernanceControl,
+                    wire_args,
+                };
+                let mut fmt_exec = DiskFormatT2Executor {
+                    storage: &mut self.storage,
+                    volumes: &mut self.volumes,
+                    portal: Some(portal),
+                };
+                fmt_exec.execute_approved(&binding)
+            } else {
+                let binding = ApprovedActionBinding {
+                    approval_id: permit.approval_id,
+                    session_id: permit.session_id,
+                    domain_id: permit.domain_id,
+                    operation_id: permit.operation_id,
+                    policy_epoch: permit.policy_epoch,
+                    caller_realm: ProcessRealm::GovernanceControl,
+                    wire_args,
+                };
+                let mut halt_exec = PowerHaltT2Executor {
+                    volumes: &mut self.volumes,
+                    approvals: &mut self.approvals,
+                    on_halt: |aid| {
+                        let _ = sys_power_halt_request(aid);
+                    },
+                };
+                let mut execs: [&mut dyn T2ActionExecutorPort; 1] = [&mut halt_exec];
+                self.t2_routes.dispatch(&binding, &mut execs)
             };
-            let mut halt_exec = PowerHaltT2Executor {
-                volumes: &mut self.volumes,
-                approvals: &mut self.approvals,
-                on_halt: |aid| {
-                    let _ = sys_power_halt_request(aid);
-                },
-            };
-            let mut execs: [&mut dyn T2ActionExecutorPort; 1] = [&mut halt_exec];
-            match self.t2_routes.dispatch(&binding, &mut execs) {
+            match exec_res {
                 Ok(ServiceDispatchOutcome::Message { buf, len }) => {
                     reply_len = usize::from(len).min(reply_buf.len());
                     reply_buf[..reply_len].copy_from_slice(&buf[..reply_len]);
@@ -341,10 +348,10 @@ impl SysdRuntimeState {
                     reply_len = s.len();
                     reply_buf[..reply_len].copy_from_slice(s);
                 }
-                Err(_) => {
-                    let s = b"RING1 T2 APPROVED (NO REGISTERED EXECUTOR)";
-                    reply_len = s.len();
-                    reply_buf[..reply_len].copy_from_slice(s);
+                Err(err) => {
+                    let s = err.default_hint().as_bytes();
+                    reply_len = s.len().min(reply_buf.len());
+                    reply_buf[..reply_len].copy_from_slice(&s[..reply_len]);
                 }
             }
         } else {
@@ -358,6 +365,7 @@ impl SysdRuntimeState {
             .compositor
             .scene_mut()
             .remove_layer(2, u32::from(DOMAIN_GOV));
+        self.publish_compositor_leases(portal, false);
         let render_ep = self.stream_ring.render_epoch();
         portal.with_regions(|r| {
             r.ipc_reply.reset_header();
@@ -387,6 +395,7 @@ impl SysdRuntimeState {
         domain_id: u16,
         operation_id: u32,
         req_seq: u32,
+        schema_fingerprint: u64,
         wire_args: &[u8],
         policy_epoch: u64,
     ) -> Option<u64> {
@@ -401,6 +410,7 @@ impl SysdRuntimeState {
             policy_epoch,
             now_tick,
         )?;
+        self.publish_compositor_leases(portal, true);
         self.render_t2_modal_overlay(portal, &hdr, domain_id, operation_id, card);
 
         // Isolated Ring 1 modal decision loop: Ring 2 NEVER receives [A]/[D] keystrokes.
@@ -415,10 +425,12 @@ impl SysdRuntimeState {
                 ) {
                     return self.commit_t2_modal_decision(
                         portal,
+                        peer,
                         &resp,
                         domain_id,
                         operation_id,
                         req_seq,
+                        schema_fingerprint,
                         wire_args,
                         policy_epoch,
                         modal_tick,

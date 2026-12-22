@@ -54,13 +54,27 @@ fn check_user_alloc_isolation(
     out: &mut Vec<GateViolation>,
 ) {
     for (tier, pkg, dir) in crates {
-        if matches!(
-            tier.as_str(),
-            "kernel" | "arch" | "boot" | "drivers" | "ring1"
-        ) {
-            let cargo_p = dir.join("Cargo.toml");
-            if let Ok(raw) = fs::read_to_string(&cargo_p) {
-                let rel = rel_path(os_root, &cargo_p);
+        let cargo_p = dir.join("Cargo.toml");
+        if let Ok(raw) = fs::read_to_string(&cargo_p) {
+            let rel = rel_path(os_root, &cargo_p);
+            if tier != "dev" && pkg != "os-sysd-bin" && pkg != "os-user-rt" {
+                for (idx, line) in raw.lines().enumerate() {
+                    if line.contains("ring1-broker") {
+                        out.push(GateViolation {
+                            code: "OS_USER_ALLOC_ISOLATION",
+                            file: rel.clone(),
+                            line: idx + 1,
+                            message: format!(
+                                "Only `os-sysd-bin` may enable `os-user-rt/ring1-broker` (forbidden in `{pkg}`)."
+                            ),
+                        });
+                    }
+                }
+            }
+            if matches!(
+                tier.as_str(),
+                "kernel" | "arch" | "boot" | "drivers" | "ring1"
+            ) {
                 for (line, dep, _) in parse_normal_deps(&raw) {
                     let allowed_cpl3_rt = matches!(pkg.as_str(), "os-sysd-bin" | "os-blkdrv-bin")
                         && dep == "os-user-rt";
@@ -400,16 +414,18 @@ fn check_no_cross_layer_duplication(
                         message: "Duplicate ring wrap helper forbidden; reuse `os_abi::codec::wrap_ring_index`.".to_owned(),
                     });
                 }
-                if pkg == "os-drv-display"
+                if (pkg == "os-drv-display" || matches!(tier.as_str(), "kernel" | "arch" | "boot"))
                     && (code.contains("font_8x16")
+                        || code.contains("ASCII_GLYPHS_8X16")
                         || code.contains("fn glyph_8x8")
-                        || code.contains("fn glyph_8x16"))
+                        || code.contains("fn glyph_8x16")
+                        || code.contains("fn rasterize_packed_grid_band"))
                 {
                     out.push(GateViolation {
                         code: "OS_NO_CROSS_LAYER_DUPLICATION",
                         file: rel.clone(),
                         line: idx + 1,
-                        message: "Font/glyph tables forbidden inside scanout driver `os-drv-display`; use `os-svc-compositor::GlyphAtlas8x16`.".to_owned(),
+                        message: "Font/glyph/raster code forbidden inside kernel/boot/arch/scanout driver; use `os-gfx-raster`.".to_owned(),
                     });
                 }
                 if pkg == "os-user-rt" && code.contains("const SYSCALL_") {

@@ -7,6 +7,7 @@
 
 use os_abi::pipe_stage_abi::{PipeStageList, PipeStageSpec};
 use os_abi::pipeline_abi::PipeCmpOp;
+use os_abi::units::{ByteFormatStyle, parse_byte_size, parse_duration_secs};
 use os_abi::utf8::copy_fixed_utf8;
 
 use crate::console::{
@@ -22,6 +23,7 @@ pub struct ParsedPlan9Line {
 }
 
 /// Locate and parse optional Plan 9 `|>` typed pipeline stages from `line`.
+#[inline(never)]
 pub fn parse_plan9_pipeline(line: &str) -> Result<ParsedPlan9Line, ConsoleParseError> {
     let bytes = line.as_bytes();
     let Some(first_pipe) = find_pipe_op(bytes, 0) else {
@@ -111,7 +113,9 @@ fn parse_single_stage(seg_str: &str, base_off: usize) -> Result<PipeStageSpec, C
                 });
             }
         };
-        let val_u64 = parse_ascii_u64(val_tok);
+        let val_u64 = parse_ascii_u64(val_tok)
+            .or_else(|| parse_byte_size(val_tok))
+            .or_else(|| parse_duration_secs(val_tok));
         return Ok(PipeStageSpec::filter_where(col_str, cmp, val_str, val_u64));
     }
     if op_tok.eq_ignore_ascii_case(b"select") {
@@ -176,6 +180,45 @@ fn parse_single_stage(seg_str: &str, base_off: usize) -> Result<PipeStageSpec, C
     }
     if op_tok.eq_ignore_ascii_case(b"count") {
         return Ok(PipeStageSpec::CountAgg);
+    }
+    if op_tok.eq_ignore_ascii_case(b"raw") {
+        return Ok(PipeStageSpec::FormatUnits {
+            style: ByteFormatStyle::Raw,
+        });
+    }
+    if op_tok.eq_ignore_ascii_case(b"human") {
+        let style = match next_token_span(seg, &mut cur) {
+            None => ByteFormatStyle::Iec,
+            Some((_, tok))
+                if tok.eq_ignore_ascii_case(b"iec") || tok.eq_ignore_ascii_case(b"--iec") =>
+            {
+                ByteFormatStyle::Iec
+            }
+            Some((_, tok))
+                if tok.eq_ignore_ascii_case(b"si") || tok.eq_ignore_ascii_case(b"--si") =>
+            {
+                ByteFormatStyle::Si
+            }
+            Some((_, tok))
+                if tok.eq_ignore_ascii_case(b"dual") || tok.eq_ignore_ascii_case(b"--dual") =>
+            {
+                ByteFormatStyle::DualIec
+            }
+            Some((_, tok))
+                if tok.eq_ignore_ascii_case(b"dual-si")
+                    || tok.eq_ignore_ascii_case(b"--dual-si") =>
+            {
+                ByteFormatStyle::DualSi
+            }
+            Some((off, tok)) => {
+                return Err(ConsoleParseError {
+                    kind: ConsoleParseErrorKind::ValueOutOfRange,
+                    offset: base_off + off,
+                    len: tok.len(),
+                });
+            }
+        };
+        return Ok(PipeStageSpec::FormatUnits { style });
     }
     if op_tok.eq_ignore_ascii_case(b"plumb") {
         let (voff, val_tok) = next_token_span(seg, &mut cur).ok_or(ConsoleParseError {

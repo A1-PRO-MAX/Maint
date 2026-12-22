@@ -52,6 +52,16 @@ impl ProcMgrLoop {
         Self { ticks_executed: 0 }
     }
 
+    #[must_use]
+    pub const fn ticks_executed(&self) -> u64 {
+        self.ticks_executed
+    }
+
+    /// Record one live Ring 1 watchdog supervisor heartbeat tick.
+    pub fn record_watchdog_tick(&mut self) {
+        self.ticks_executed = self.ticks_executed.saturating_add(1);
+    }
+
     /// Execute bounded Stages `P0..=P5` connecting upcall draining, heartbeats, cascading faults,
     /// teardown directives, channel-bound spawning, and Ring 1 cooperative async SQE/CQE pumping.
     // ALLOW_REASON: Explicit zero-alloc borrowed subsystems avoid wrapper boilerplate on the Ring 1 loop.

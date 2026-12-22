@@ -6,7 +6,7 @@ use os_abi::console_shm::{
     CONSOLE_IPC_FLAG_CANCEL_JOB, CONSOLE_IPC_FLAG_PREVIEW, ConsoleIpcReplyV2, ConsoleIpcRequestV2,
     ConsoleLiveTelemetryV2, ConsoleTypedTableReplyV2,
 };
-use os_abi::constants::IDL_MSG_FLAG_PREVIEW;
+use os_abi::constants::{IDL_MSG_FLAG_PREVIEW, SVC_RECEIPT_DEFAULT_TTL_TICKS};
 use os_abi::error::KernelErrorCode;
 use os_abi::idl::IdlResultTableV2;
 use os_abi::operation_abi::{AuthenticatedPeer, DataFreshness, PlanLifecyclePhase, ProcessRealm};
@@ -26,6 +26,8 @@ use crate::services::{
     IdlCatalogQueryProvider, LiveTelemetryQueryProvider, StorageMountHandler,
     WorkspaceActivateHandler,
 };
+use crate::storage_fs_handlers::StorageFsHandler;
+use crate::storage_handlers::{StorageQueryProvider, StorageSnapshotHandler};
 
 // ALLOW_REASON: bare-metal reply helper forwards scalar SHM metadata without heap wrappers.
 #[allow(clippy::too_many_arguments)]
@@ -83,6 +85,7 @@ impl SysdRuntimeState {
     /// when provided or falling back to streamed chunks otherwise.
     // ALLOW_REASON: bare-metal Ring 1 dispatcher borrows disjoint SHM reply slots without heap wrappers.
     #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
     pub fn handle_non_t2_with_typed_table(
         &mut self,
         req: &ConsoleIpcRequestV2,
@@ -105,46 +108,12 @@ impl SysdRuntimeState {
 
         // 0. Scoped Ring 2 `Ctrl+C` remote cancellation request (`CancelRequested`, same principal only).
         if (req.request_flags & CONSOLE_IPC_FLAG_CANCEL_JOB) != 0 {
-            let target_rid = if req.wire_len >= 8 {
-                let mut b = [0u8; 8];
-                b.copy_from_slice(&req.wire_args[..8]);
-                u64::from_le_bytes(b)
-            } else {
-                u64::from(req.req_seq)
-            };
-            return match self.receipts.request_cancel_for_principal(
-                peer.session_id,
-                target_rid,
-                now_tick,
-            ) {
-                Ok(_) => {
-                    push_reply_line(
-                        reply,
-                        req.req_seq,
-                        req.domain_id,
-                        DataFreshness::Live,
-                        render_epoch,
-                        now_tick,
-                        b"RING1 CANCEL_REQUESTED (same-principal)",
-                    );
-                    finalize_reply_eof(reply);
-                    true
-                }
-                Err(err) => fail_reply(
-                    reply,
-                    req,
-                    DataFreshness::Live,
-                    render_epoch,
-                    now_tick,
-                    err,
-                    "cancel denied or receipt not cancellable",
-                ),
-            };
+            return self.handle_cancel_job_request(req, peer, render_epoch, now_tick, reply);
         }
 
         let is_preview =
             (req.request_flags & (CONSOLE_IPC_FLAG_PREVIEW | IDL_MSG_FLAG_PREVIEW)) != 0;
-        let (req_tier, wire_len) =
+        let (req_tier, wire_len, is_t2) =
             match validate_operation_ir(&self.registry, req, peer, is_preview) {
                 Ok(v) => v,
                 Err(err) => {
@@ -157,27 +126,40 @@ impl SysdRuntimeState {
                 }
             };
         let wire_args = &req.wire_args[..wire_len];
+        if is_preview && is_t2 {
+            let verb = self
+                .registry
+                .lookup_by_id(req.domain_id, req.operation_id)
+                .map_or("t2.op", |c| c.name_str());
+            crate::reply_fmt::push_t2_preview_reply(
+                reply,
+                req.req_seq,
+                req.domain_id,
+                render_epoch,
+                now_tick,
+                verb,
+            );
+            return true;
+        }
 
         // 1. Registered read-only QueryProviderRegistry dispatch.
-        let mut live_telem = telem;
-        if self.discovered_disk_blocks > 0 {
-            live_telem.pool_total_blocks = live_telem
-                .pool_total_blocks
-                .max(self.discovered_disk_blocks);
-            live_telem.disks_online = live_telem.disks_online.max(1);
-        }
         if let Some(pidx) = self.query_routes.resolve(req.domain_id, req.operation_id) {
-            let mut comp = self.compositor.snapshot_stats();
-            comp.frames_committed = comp.frames_committed.max(self.observed_l0_frames);
-            comp.direct_blit_hits = comp.direct_blit_hits.max(self.observed_l0_frames);
             let telem_prov = LiveTelemetryQueryProvider {
-                telem: live_telem,
-                comp,
+                telem,
+                comp: self.compositor.snapshot_stats(),
+                active_theme_id: self.active_theme_id,
+                disks_online: u16::from(self.storage.device_count),
             };
             let idl_prov = IdlCatalogQueryProvider {
                 registry: &self.registry,
+                schema_fingerprint: req.schema_fingerprint,
             };
-            let providers: [&dyn QueryProviderPort; 2] = [&telem_prov, &idl_prov];
+            let stor_prov = StorageQueryProvider {
+                storage: &self.storage,
+                volumes: &self.volumes,
+                schema_fingerprint: req.schema_fingerprint,
+            };
+            let providers: [&dyn QueryProviderPort; 3] = [&telem_prov, &idl_prov, &stor_prov];
             let qctx = QueryContext {
                 operation_id: req.operation_id,
                 peer,
@@ -270,7 +252,7 @@ impl SysdRuntimeState {
                 digest,
                 PlanLifecyclePhase::CommitReady,
                 now_tick,
-                1_000,
+                SVC_RECEIPT_DEFAULT_TTL_TICKS,
             ) {
                 Ok(LedgerRegisterOutcome::Created(rec)) => {
                     let _ = self.receipts.transition(
@@ -330,7 +312,9 @@ impl SysdRuntimeState {
                 let mut storage_h = StorageMountHandler {
                     volumes: &mut self.volumes,
                     approvals: &self.approvals,
+                    pending_blk_op: &mut self.storage.pending_op,
                     schema_fingerprint: req.schema_fingerprint,
+                    approved_rw_override: None,
                 };
                 storage_h
                     .handle(&hctx, target_tbl)
@@ -343,12 +327,23 @@ impl SysdRuntimeState {
                     registry: &self.registry,
                     approvals: &self.approvals,
                     dev_loop: &self.dev_loop,
-                    telem: live_telem,
+                    telem,
                     schema_fingerprint: req.schema_fingerprint,
                 };
                 ws_h.handle(&hctx, target_tbl)
                     .and_then(|opt| opt.ok_or(KernelErrorCode::ToolNotFound))
             }
+            Some(2) => StorageSnapshotHandler {
+                storage: &mut self.storage,
+            }
+            .handle(&hctx, target_tbl)
+            .and_then(|opt| opt.ok_or(KernelErrorCode::ToolNotFound)),
+            Some(3) => StorageFsHandler {
+                storage: &mut self.storage,
+                schema_fingerprint: req.schema_fingerprint,
+            }
+            .handle(&hctx, target_tbl)
+            .and_then(|opt| opt.ok_or(KernelErrorCode::ToolNotFound)),
             _ => Err(KernelErrorCode::ToolNotFound),
         };
         let dispatch_res = if let Some(tt) = typed_table {
@@ -399,6 +394,8 @@ impl SysdRuntimeState {
                 true
             }
             Ok(ServiceDispatchOutcome::Message { buf, len }) => {
+                self.storage
+                    .record_mount_watch(req.operation_id, is_preview);
                 if let Some(rid) = active_receipt_id {
                     let _ = self.receipts.transition(
                         rid,

@@ -360,6 +360,7 @@ impl Plan9TypedPipeline {
                         )?;
                     }
                 }
+                PipeStageSpec::FormatUnits { .. } => {}
             }
         }
         Ok(PipeStagePlan {

@@ -2,12 +2,13 @@
 //! `#![forbid(unsafe_code)]`, zero heap, shared by `os-drv-display`, `os-svc-compositor`,
 //! and `os-console`).
 
-use crate::color_abi::{
+use os_abi::color_abi::{
     ClientPaletteV2, PAL_BG, PAL_CURSOR, PAL_FG, PAL_LIST_SEL_BG, PAL_TOK_COMMAND, PAL_TOK_MUTED,
 };
-use crate::constants::{UI_GLYPH_HEIGHT_PX, UI_GLYPH_WIDTH_PX};
-use crate::display_abi::{RasterGridParams, ScrollbarMetrics};
-use crate::display_geom::{DirtyRectV2, encode_pixel_v2};
+use os_abi::constants::{UI_GLYPH_HEIGHT_PX, UI_GLYPH_WIDTH_PX};
+use os_abi::display_abi::{RasterGridParams, ScrollbarMetrics};
+use os_abi::display_geom::{DirtyRectV2, encode_pixel_v2};
+
 use crate::display_packed_raster::BandPaletteCache;
 use crate::glyph_font::glyph_8x16_ref;
 

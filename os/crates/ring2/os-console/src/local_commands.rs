@@ -7,15 +7,16 @@ use os_abi::color_abi::{
     PAL_TOK_MUTED, PAL_TOK_PARAM, PAL_TOK_STRING,
 };
 use os_abi::constants::{
-    DOMAIN_USER_PROCMGR, IDL_MSG_FLAG_PREVIEW, OP_CONSOLE_CLEAR, OP_CONSOLE_HELP, OP_CONSOLE_THEME,
-    OP_IDL_SCHEMA_LIST, OP_USER_JOB_CANCEL, OP_USER_JOBS_LIST,
+    ABI_PAGE_BYTES, DOMAIN_USER_PROCMGR, IDL_MSG_FLAG_PREVIEW, OP_CONSOLE_CLEAR, OP_CONSOLE_HELP,
+    OP_CONSOLE_THEME, OP_IDL_SCHEMA_LIST, OP_USER_JOB_CANCEL, OP_USER_JOBS_LIST,
 };
 use os_abi::error::KernelErrorCode;
 use os_abi::fast_status::KernelFastStatusSnapshot;
 use os_abi::idl::{IdlFieldValue, IdlWireReader};
 use os_abi::input_abi::serial_byte_to_key_event;
 use os_abi::locale_abi::{
-    EnglishDefaultLocale, LocaleCatalogPort, MSG_STATUS_HINTS, english_default_message,
+    EnglishDefaultLocale, LocaleCatalogPort, MSG_STATUS_HINTS, MSG_WATCHDOG_RERENDER,
+    english_default_message,
 };
 use os_abi::stream_abi::{StreamChunkHeaderV2, StreamRenderHeartbeatV2};
 use os_abi::utf8::{copy_bytes_at, str_from_fixed};
@@ -94,21 +95,16 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
         let mut p = copy_ascii_at(&mut left, 0, " GateOS 0.1.0 | ep:");
         p = write_u64_dec(&mut left, p, epoch);
         p = copy_ascii_at(&mut left, p, " | mem:");
-        // 1 MiB = 256 x 4 KiB pages; render integer X.XX MiB without floating-point ops.
-        let used_mib_int = snap.mem_committed_pages / 256;
-        let used_mib_frac = ((snap.mem_committed_pages % 256) * 100) / 256;
-        let total_mib = snap.mem_total_pages / 256;
-        p = write_u64_dec(&mut left, p, used_mib_int);
-        p = copy_ascii_at(&mut left, p, ".");
-        if used_mib_frac < 10 {
-            p = copy_ascii_at(&mut left, p, "0");
-        }
-        p = write_u64_dec(&mut left, p, used_mib_frac);
-        if total_mib > 0 {
+        let used_bytes = snap
+            .mem_committed_pages
+            .saturating_mul(ABI_PAGE_BYTES as u64);
+        let total_bytes = snap.mem_total_pages.saturating_mul(ABI_PAGE_BYTES as u64);
+        p = os_abi::units::format_bytes_iec_compact(used_bytes, &mut left, p);
+        if total_bytes > 0 {
             p = copy_ascii_at(&mut left, p, "/");
-            p = write_u64_dec(&mut left, p, total_mib);
+            p = os_abi::units::format_bytes_iec_compact(total_bytes, &mut left, p);
         }
-        p = copy_ascii_at(&mut left, p, "MiB | procs:");
+        p = copy_ascii_at(&mut left, p, " | procs:");
         p = write_u64_dec(&mut left, p, u64::from(snap.active_procs));
         p = copy_ascii_at(&mut left, p, " | cpus:");
         p = write_u64_dec(&mut left, p, u64::from(snap.online_cpus.max(1)));
@@ -137,7 +133,7 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
 
         let hints = locale.resolve(MSG_STATUS_HINTS, english_default_message(MSG_STATUS_HINTS));
         let hints_cols = hints.chars().count();
-        if vc > left_end + hints_cols + 2 {
+        if vc > left_end + hints_cols {
             let start_c = vc - hints_cols;
             self.grid
                 .fill_span(bar_row, left_end, start_c, 0x20, PAL_FG, PAL_LIST_SEL_BG);
@@ -181,7 +177,10 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
         match outcome {
             StreamConsumeOutcome::WatchdogRerenderRequested(_) => {
                 self.grid.mark_all_dirty();
-                self.push_status_line("[WATCHDOG] FORCED FULL VIEWPORT RERENDER", PAL_TOK_PARAM);
+                self.push_status_line(
+                    english_default_message(MSG_WATCHDOG_RERENDER),
+                    PAL_TOK_PARAM,
+                );
             }
             StreamConsumeOutcome::Accepted {
                 dropped_gap,
@@ -304,8 +303,8 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
             return true;
         }
         if matches!(op_id, OP_CONSOLE_HELP | OP_IDL_SCHEMA_LIST) {
-            self.active_pipe_stages = crate::viewport_scroll::BssOption::None;
-            self.render_projected_catalog_help();
+            let stages = self.take_active_pipe_stages().unwrap_or_default();
+            self.render_projected_catalog_help_filtered(&stages);
             return true;
         }
         false
@@ -381,6 +380,15 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
         if preview_only {
             inv.header.flags |= IDL_MSG_FLAG_PREVIEW;
             inv.header = inv.header.seal();
+            if (inv.contract_flags & os_abi::constants::IDL_CONTRACT_LOCAL_RING2) != 0 {
+                let mut pbuf = [0u8; 96];
+                let mut pp = copy_ascii_at(&mut pbuf, 0, "LOCAL PREVIEW (0 Ring 1 IPC): ");
+                pp = copy_ascii_at(&mut pbuf, pp, inv.verb_name_str());
+                self.push_status_line(str_from_fixed(&pbuf, pp), PAL_TOK_PARAM);
+                self.draft.drawer = ActiveDrawer::None;
+                self.advance_to_new_prompt();
+                return ConsoleLoopEvent::IdlDispatched(inv);
+            }
             self.draft.drawer = ActiveDrawer::PreviewConfirm {
                 req_seq: inv.req_seq,
             };
@@ -417,6 +425,7 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
             label: inv.verb_name_str(),
         };
         self.active_job_id = self.user_procmgr.spawn_job(&spec, &mut (), now_tick).ok();
+        self.active_byte_format = parsed_pipe.stages.active_byte_format();
         self.active_pipe_stages = if parsed_pipe.stages.is_empty() {
             crate::viewport_scroll::BssOption::None
         } else {

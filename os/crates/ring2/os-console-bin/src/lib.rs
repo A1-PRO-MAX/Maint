@@ -3,8 +3,8 @@
 //! Strictly isolated in hardware address space `CR3 #2 / ASID=2` (`ProcessRealm::UserSession`):
 //! - Hosted in `.bss` (`SHT_NOBITS`) via [`os_user_rt::StaticBssSlot`] (`0` ELF `.data` bytes,
 //!   `< 12 KiB` peak CPL3 stack inside 12-page `48 KiB` stack).
-//! - Implements [`os_user_rt::Ring2App`] and delegates event loop, band flushing, theme sync,
-//!   and IDL channel calls to `os-user-rt`.
+//! - Implements [`os_user_rt::Ring2AppCore`] + [`os_user_rt::Ring2RenderSurface`] and delegates
+//!   event loop, band flushing, theme sync, and IDL channel calls to `os-user-rt`.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -18,7 +18,8 @@ use os_abi::console_shm::{
 };
 use os_abi::constants::{
     IDL_CONTRACT_LOCAL_RING2, IDL_CONTRACT_NEEDS_TELEMETRY, KERN_CONSOLE_SHM_LOCALE_BYTES,
-    UI_GRID_DEFAULT_CELLS, UI_GRID_DEFAULT_COLS, UI_GRID_DEFAULT_ROWS,
+    UI_FB_MIN_HEIGHT_PX, UI_FB_MIN_WIDTH_PX, UI_GRID_DEFAULT_CELLS, UI_GRID_DEFAULT_COLS,
+    UI_GRID_DEFAULT_ROWS,
 };
 use os_abi::display_abi::{ScrollbarDrawOp, ScrollbarMetrics};
 use os_abi::error::KernelErrorCode;
@@ -31,11 +32,14 @@ use os_abi::pipeline_abi::UserSessionScopeV2;
 use os_abi::pointer_abi::PointerEventV2;
 use os_abi::stream_abi::StreamRenderHeartbeatV2;
 use os_console::{ConsoleLoopEvent, InteractiveConsole};
-use os_user_rt::{
-    FrameBandContext, IdlCallSpec, Ring2App, Ring2LoopHost, Ring2PortalRegions, StaticBssSlot,
-    run_ring2_app_loop, sys_exit_console, sys_input_focus_bump, sys_power_halt_request,
-    sys_service_bind_channel, user_monotonic_ticks,
+use os_user_rt::app::{
+    FrameBandContext, Ring2AppCore, Ring2LoopHost, Ring2RenderSurface, run_ring2_app_loop,
 };
+use os_user_rt::idl::IdlCallSpec;
+use os_user_rt::mem::StaticBssSlot;
+use os_user_rt::portal::Ring2PortalRegions;
+use os_user_rt::selftest::verify_ring2_escalation_denied;
+use os_user_rt::sys::{sys_exit_console, user_monotonic_ticks};
 
 struct ConsoleApp {
     console: InteractiveConsole<UI_GRID_DEFAULT_COLS, UI_GRID_DEFAULT_ROWS, UI_GRID_DEFAULT_CELLS>,
@@ -80,8 +84,8 @@ impl ConsoleApp {
             wire_args: &wire_args[..wire_len],
         };
         self.console.stream_consumer.reset_tick_budget();
-        let (reply_status, force_full_redraw, prompt_already_advanced) =
-            host.call_ring1_idl(&spec, |reply, typed_table, heartbeat| {
+        let (reply_status, force_full_redraw, prompt_already_advanced, ws_ready) = host
+            .call_ring1_idl(&spec, |reply, typed_table, heartbeat| {
                 let mut redraw = reply.approval_applied != 0;
                 if reply.reply_kind == REPLY_KIND_TYPED_TABLE {
                     if typed_table.validate(inv.req_seq).is_ok() {
@@ -93,20 +97,6 @@ impl ConsoleApp {
                             redraw = true;
                             self.console.grid.mark_all_dirty();
                         }
-                        if reply.status == 0
-                            && inv.verb_name_str() == "workspace.activate"
-                            && let Ok(mut reader) =
-                                IdlWireReader::new(&inv.header, &wire_args[..wire_len], &[])
-                        {
-                            while let Ok(Some(f)) = reader.next_field() {
-                                if f.field_id == 1
-                                    && let IdlFieldValue::Utf8(ws_name) = f.value
-                                {
-                                    self.console.set_active_workspace(ws_name);
-                                    break;
-                                }
-                            }
-                        }
                         let freshness = DataFreshness::from_u8(typed_table.freshness)
                             .unwrap_or(DataFreshness::Live);
                         self.console.set_last_cmd_ok(reply.status == 0);
@@ -115,12 +105,17 @@ impl ConsoleApp {
                             freshness,
                             typed_table.origin_badge,
                         );
-                        return (i32::from(reply.status), redraw, true);
+                        return (i32::from(reply.status), redraw, true, reply.status == 0);
                     }
-                    return (-1, redraw, false);
+                    return (-1, redraw, false, false);
                 }
+                let mut saw_blocked = false;
                 let chunk_n = usize::from(reply.chunk_count).min(reply.chunks.len());
                 for chunk in reply.chunks.iter().take(chunk_n) {
+                    let plen = usize::from(chunk.header.payload_len).min(chunk.payload.len());
+                    if os_abi::utf8::contains_ascii_ci(&chunk.payload[..plen], b"BLOCKED:") {
+                        saw_blocked = true;
+                    }
                     let mut out = self.console.apply_stream_chunk(
                         &chunk.header,
                         &chunk.payload,
@@ -151,8 +146,27 @@ impl ConsoleApp {
                         redraw = true;
                     }
                 }
-                (i32::from(reply.status), redraw, false)
+                (
+                    i32::from(reply.status),
+                    redraw,
+                    false,
+                    reply.status == 0 && !saw_blocked,
+                )
             });
+        if ws_ready
+            && !inv.is_preview()
+            && inv.verb_name_str() == "workspace.activate"
+            && let Ok(mut reader) = IdlWireReader::new(&inv.header, &wire_args[..wire_len], &[])
+        {
+            while let Ok(Some(f)) = reader.next_field() {
+                if f.field_id == 1
+                    && let IdlFieldValue::Utf8(ws_name) = f.value
+                {
+                    self.console.set_active_workspace(ws_name);
+                    break;
+                }
+            }
+        }
         if !prompt_already_advanced {
             self.console.finish_stream_and_prompt(reply_status);
         }
@@ -161,9 +175,16 @@ impl ConsoleApp {
             host.fill_backdrop_and_flush(self);
         }
     }
+
+    fn dispatch_remote_cancel(&self, host: &mut Ring2LoopHost<'_>) {
+        let target_seq = self.console.active_req_seq();
+        if target_seq != 0 {
+            let _ = host.cancel_ring1_job(target_seq);
+        }
+    }
 }
 
-impl Ring2App for ConsoleApp {
+impl Ring2AppCore for ConsoleApp {
     fn init(
         &mut self,
         hdr: ConsoleShmPortalHeaderV2,
@@ -171,8 +192,8 @@ impl Ring2App for ConsoleApp {
     ) -> Result<(), KernelErrorCode> {
         let preset = ConsoleThemePreset::from_u16(hdr.theme_preset_id)
             .unwrap_or(ConsoleThemePreset::SlateDark);
-        let fb_w = hdr.fb_width.max(320) as u16;
-        let fb_h = hdr.fb_height.max(200) as u16;
+        let fb_w = hdr.fb_width.max(UI_FB_MIN_WIDTH_PX) as u16;
+        let fb_h = hdr.fb_height.max(UI_FB_MIN_HEIGHT_PX) as u16;
         let scope = UserSessionScopeV2 {
             principal_kind: hdr.principal_kind,
             max_tier: hdr.session_max_tier,
@@ -217,13 +238,21 @@ impl Ring2App for ConsoleApp {
     }
 
     fn on_key_event(&mut self, ev: KeyEventV2, now_tick: u64, host: &mut Ring2LoopHost<'_>) {
-        if let ConsoleLoopEvent::IdlDispatched(inv) = self.console.feed_key_event(ev, now_tick) {
-            self.console.end_input_batch();
-            if (inv.contract_flags & IDL_CONTRACT_LOCAL_RING2) == 0 {
-                host.flush_dirty_now(self, false);
+        match self.console.feed_key_event(ev, now_tick) {
+            ConsoleLoopEvent::IdlDispatched(inv) => {
+                self.console.end_input_batch();
+                if (inv.contract_flags & IDL_CONTRACT_LOCAL_RING2) == 0 {
+                    host.flush_dirty_now(self, false);
+                }
+                self.dispatch_to_ring1(inv, host);
+                self.console.begin_input_batch();
             }
-            self.dispatch_to_ring1(inv, host);
-            self.console.begin_input_batch();
+            ConsoleLoopEvent::CancelDispatched => {
+                self.console.end_input_batch();
+                self.dispatch_remote_cancel(host);
+                self.console.begin_input_batch();
+            }
+            _ => {}
         }
     }
 
@@ -239,6 +268,32 @@ impl Ring2App for ConsoleApp {
         self.console.stream_consumer.check_watchdog_epoch(hb)
     }
 
+    fn run_selfcheck(&mut self, host: &mut Ring2LoopHost<'_>) -> bool {
+        if !verify_ring2_escalation_denied() {
+            return false;
+        }
+        for &b in b"sys.status\n" {
+            let tick = user_monotonic_ticks();
+            if let ConsoleLoopEvent::IdlDispatched(inv) = self.console.feed_serial_byte(b, tick) {
+                self.dispatch_to_ring1(inv, host);
+            }
+        }
+        host.flush_dirty_now(self, false);
+        let before_wd = host
+            .portal_mut()
+            .with_regions(|r| r.heartbeat.requested_rerender_epoch());
+        while host
+            .portal_mut()
+            .with_regions(|r| r.heartbeat.requested_rerender_epoch())
+            == before_wd
+        {
+            core::hint::spin_loop();
+        }
+        true
+    }
+}
+
+impl Ring2RenderSurface for ConsoleApp {
     fn backdrop_color_rgb(&self) -> u32 {
         self.console.theme.color(PAL_BG)
     }
@@ -304,33 +359,6 @@ impl Ring2App for ConsoleApp {
             .record_frame_commit(hb, now_tick, frame_seq);
         self.console.grid.clear_dirty();
         self.console.mark_scrollbar_committed(self.frame_sb);
-    }
-
-    fn run_selfcheck(&mut self, host: &mut Ring2LoopHost<'_>) -> bool {
-        let focus_rc = sys_input_focus_bump(99);
-        let bind_rc = sys_service_bind_channel(2, 1, 0, 0);
-        let halt_rc = sys_power_halt_request(1);
-        if focus_rc != u64::MAX || bind_rc != u64::MAX || halt_rc != u64::MAX {
-            return false;
-        }
-        for &b in b"sys.status\n" {
-            let tick = user_monotonic_ticks();
-            if let ConsoleLoopEvent::IdlDispatched(inv) = self.console.feed_serial_byte(b, tick) {
-                self.dispatch_to_ring1(inv, host);
-            }
-        }
-        host.flush_dirty_now(self, false);
-        let before_wd = host
-            .portal_mut()
-            .with_regions(|r| r.heartbeat.requested_rerender_epoch());
-        while host
-            .portal_mut()
-            .with_regions(|r| r.heartbeat.requested_rerender_epoch())
-            == before_wd
-        {
-            core::hint::spin_loop();
-        }
-        true
     }
 }
 

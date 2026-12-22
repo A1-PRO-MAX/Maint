@@ -4,13 +4,17 @@
 use os_abi::ascii_fmt::{copy_ascii_at, write_u64_dec};
 use os_abi::catalog_view::CatalogProjectionEntry;
 use os_abi::color_abi::{
-    PAL_BG, PAL_FG, PAL_PROMPT_OK, PAL_TOK_COMMAND, PAL_TOK_DURATION, PAL_TOK_ERROR, PAL_TOK_MUTED,
+    PAL_BG, PAL_PROMPT_OK, PAL_TOK_COMMAND, PAL_TOK_DURATION, PAL_TOK_ERROR, PAL_TOK_MUTED,
     PAL_TOK_NUMBER, PAL_TOK_PARAM, PAL_TOK_STRING, PAL_TOK_TYPE,
 };
 use os_abi::constants::{IDL_CONTRACT_LOCAL_RING2, IDL_PARAM_REQUIRED};
 use os_abi::idl::{IdlCellV2, IdlResultTableV2};
 use os_abi::operation_abi::{CatalogEntryState, DataFreshness};
 use os_abi::stream_abi::StreamOriginBadge;
+use os_abi::units::{
+    ByteFormatStyle, bytes_styled_width, duration_human_width, format_bytes_dual_parts,
+    format_duration_human,
+};
 use os_abi::utf8::{copy_bytes_at, str_from_fixed};
 
 use crate::interactive_console::InteractiveConsole;
@@ -129,7 +133,7 @@ impl ViewportColumnLayout {
 
 /// Semantic colored access badge replacing repetitive `STATE = exec` in `console.help` & `Tab` drawer.
 #[must_use]
-pub fn access_badge_for_entry(entry: &CatalogProjectionEntry) -> (&'static str, u8) {
+pub const fn access_badge_for_entry(entry: &CatalogProjectionEntry) -> (&'static str, u8) {
     let base = if (entry.contract_flags & IDL_CONTRACT_LOCAL_RING2) != 0 {
         ("T0:LOC", PAL_TOK_TYPE)
     } else {
@@ -216,7 +220,20 @@ pub fn write_fitted<const COLS: usize, const ROWS: usize, const CELLS: usize>(
 }
 
 #[inline]
-pub(crate) fn format_cell_colored(cell: IdlCellV2, buf: &mut [u8; 40]) -> (&str, u8) {
+pub(crate) fn cell_display_width(cell: IdlCellV2, style: ByteFormatStyle) -> usize {
+    match cell {
+        IdlCellV2::Bytes(v) => bytes_styled_width(v, style),
+        IdlCellV2::DurationSecs(v) if style != ByteFormatStyle::Raw => duration_human_width(v),
+        _ => cell.display_width(),
+    }
+}
+
+#[inline]
+pub(crate) fn format_cell_colored(
+    cell: IdlCellV2,
+    style: ByteFormatStyle,
+    buf: &mut [u8; 48],
+) -> (&str, u8) {
     let pal = match cell {
         IdlCellV2::Empty => PAL_TOK_MUTED,
         IdlCellV2::Bool(_) | IdlCellV2::Status(_) => PAL_TOK_TYPE,
@@ -224,8 +241,58 @@ pub(crate) fn format_cell_colored(cell: IdlCellV2, buf: &mut [u8; 40]) -> (&str,
         IdlCellV2::DurationSecs(_) => PAL_TOK_DURATION,
         IdlCellV2::Text(_, _) => PAL_TOK_STRING,
     };
-    let n = cell.format_plain_into(buf, 0);
+    let n = match cell {
+        IdlCellV2::Bytes(v) => os_abi::units::format_bytes_styled(v, style, buf, 0),
+        IdlCellV2::DurationSecs(v) if style != ByteFormatStyle::Raw => {
+            format_duration_human(v, buf, 0)
+        }
+        _ => cell.format_plain_into(buf, 0),
+    };
     (str_from_fixed(buf, n), pal)
+}
+
+fn write_cell_styled<const COLS: usize, const ROWS: usize, const CELLS: usize>(
+    grid: &mut TerminalGridSoA<COLS, ROWS, CELLS>,
+    row: usize,
+    col: usize,
+    max_cols: usize,
+    cell: IdlCellV2,
+    style: ByteFormatStyle,
+) {
+    if let IdlCellV2::Bytes(v) = cell {
+        let eff = if style.is_dual() && bytes_styled_width(v, style) > max_cols {
+            style.compact_fallback()
+        } else {
+            style
+        };
+        let mut tmp = [0u8; 48];
+        let (prim_end, total_end) = format_bytes_dual_parts(v, eff, &mut tmp, 0);
+        if total_end > prim_end && total_end <= max_cols {
+            let c2 = grid.write_str_at(
+                row,
+                col,
+                str_from_fixed(&tmp, prim_end),
+                PAL_TOK_NUMBER,
+                PAL_BG,
+            );
+            let tail = core::str::from_utf8(&tmp[prim_end..total_end]).unwrap_or("");
+            let _ = grid.write_str_at(row, c2, tail, PAL_TOK_MUTED, PAL_BG);
+            return;
+        }
+        write_fitted(
+            grid,
+            row,
+            col,
+            max_cols,
+            str_from_fixed(&tmp, total_end),
+            PAL_TOK_NUMBER,
+            PAL_BG,
+        );
+        return;
+    }
+    let mut tmp = [0u8; 48];
+    let (s, pal) = format_cell_colored(cell, style, &mut tmp);
+    write_fitted(grid, row, col, max_cols, s, pal, PAL_BG);
 }
 
 impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
@@ -249,6 +316,7 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
         self.advance_to_new_prompt();
     }
 
+    #[inline(never)]
     fn render_table_inner(
         &mut self,
         table: &IdlResultTableV2,
@@ -287,12 +355,13 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
             min_w[i] = usize::from(col_desc.min_width).max(title_len).max(4);
             nat_w[i] = min_w[i];
         }
+        let byte_style = self.active_byte_format;
         for r in 0..usize::from(table.row_count) {
             let Some(cells) = table.row_slice(r) else {
                 break;
             };
             for (i, cell) in cells.iter().enumerate().take(n_cols) {
-                let chars = cell.display_width();
+                let chars = cell_display_width(*cell, byte_style);
                 if chars > nat_w[i] {
                     nat_w[i] = chars;
                 }
@@ -313,7 +382,7 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
             },
         );
         if n_cols == 3 {
-            let cap_mid = nat_w[1].max(min_w[1]).saturating_add(6).min(36);
+            let cap_mid = nat_w[1].max(min_w[1]).saturating_add(4).min(40);
             layout.widths[0] = nat_w[0].max(min_w[0]).saturating_add(4).min(34);
             layout.widths[1] = cap_mid;
             layout.starts[0] = 0;
@@ -344,16 +413,13 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
             };
             let vr = self.newline_scrolled();
             for (i, cell) in cells.iter().enumerate().take(n_cols) {
-                let mut tmp = [0u8; 40];
-                let (s, pal) = format_cell_colored(*cell, &mut tmp);
-                write_fitted(
+                write_cell_styled(
                     &mut self.grid,
                     vr,
                     layout.starts[i],
                     layout.widths[i],
-                    s,
-                    pal,
-                    PAL_BG,
+                    *cell,
+                    byte_style,
                 );
             }
         }
@@ -362,80 +428,6 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
     /// Render capability-scoped `console.help` / `idl.list` directly from [`CatalogProjectionView`]
     /// across full viewport width (zero 32-byte `IdlCellV2::Text` summary truncation, semantic ACCESS badges).
     pub fn render_projected_catalog_help(&mut self) {
-        let Some(cat) = self.catalog.as_ref() else {
-            return;
-        };
-        let mut nat = [4usize, 7, 6, 7];
-        cat.for_each_scoped(self.principal_max_tier, self.held_rights, "", |c| {
-            nat[0] = nat[0].max(c.name_str().chars().count());
-            nat[1] = nat[1].max(access_badge_for_entry(c).0.len());
-            let mut pbuf = [0u8; 48];
-            nat[2] = nat[2].max(format_entry_params(c, &mut pbuf).min(25));
-            nat[3] = nat[3].max(c.summary_str().chars().count());
-            true
-        });
-        let layout = ViewportColumnLayout::compute(
-            self.grid.visible_cols(),
-            2,
-            &[12, 7, 8, 24],
-            &nat,
-            0b1000,
-        );
-        self.push_status_line("CAPABILITY-SCOPED NATIVE IDL COMMANDS", PAL_TOK_COMMAND);
-        let hdr_row = self.newline_scrolled();
-        for (i, label) in ["VERB", "ACCESS", "PARAMS", "SUMMARY"].iter().enumerate() {
-            write_fitted(
-                &mut self.grid,
-                hdr_row,
-                layout.starts[i],
-                layout.widths[i],
-                label,
-                PAL_TOK_TYPE,
-                PAL_BG,
-            );
-        }
-        let Self {
-            catalog,
-            grid,
-            scrollback,
-            principal_max_tier,
-            held_rights,
-            ..
-        } = self;
-        let Some(cat) = catalog.as_ref() else {
-            return;
-        };
-        cat.for_each_scoped(*principal_max_tier, *held_rights, "", |entry| {
-            let vr = grid.newline_with(PAL_BG, |ev| scrollback.push_row(ev, PAL_BG));
-            let (badge, bpal) = access_badge_for_entry(entry);
-            let mut pbuf = [0u8; 48];
-            let plen = format_entry_params(entry, &mut pbuf);
-            let p_str = str_from_fixed(&pbuf, plen);
-            let p_pal = if p_str == "-" {
-                PAL_TOK_MUTED
-            } else {
-                PAL_TOK_PARAM
-            };
-            let row_cols = [
-                (entry.name_str(), PAL_TOK_COMMAND),
-                (badge, bpal),
-                (p_str, p_pal),
-                (entry.summary_str(), PAL_FG),
-            ];
-            for (i, (txt, pal)) in row_cols.iter().enumerate() {
-                write_fitted(
-                    grid,
-                    vr,
-                    layout.starts[i],
-                    layout.widths[i],
-                    txt,
-                    *pal,
-                    PAL_BG,
-                );
-            }
-            true
-        });
-        self.finish_active_job(0);
-        self.advance_to_new_prompt();
+        self.render_projected_catalog_help_filtered(&os_abi::pipe_stage_abi::PipeStageList::new());
     }
 }

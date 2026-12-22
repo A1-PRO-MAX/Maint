@@ -53,7 +53,7 @@ fn encode_mount_args(
     let mut buf = [0u8; 256];
     let mut w = IdlWireWriter::new(&mut buf);
     assert!(
-        w.write_scalar(1, IdlPrimitiveType::U16, u64::from(vol_id))
+        w.write_scalar(1, IdlPrimitiveType::U64, u64::from(vol_id))
             .is_ok()
     );
     assert!(
@@ -132,7 +132,7 @@ fn q5_storage_mount_preview_zero_writes_stale_gen_and_rw_independent_approval() 
         ..preview_req
     };
     assert!(!state.handle_non_t2_request(&bad_fp_req, peer, telem, 101, &mut reply));
-    assert_eq!(reply.status, KernelErrorCode::InvalidRequest.as_u16());
+    assert_eq!(reply.status, KernelErrorCode::StalePolicyEpoch.as_u16());
     let low_tier_req = ConsoleIpcRequestV2 {
         req_seq: 3,
         request_flags: 0,
@@ -310,10 +310,15 @@ fn q5_workspace_live_dependency_probes_honest_telemetry_and_scoped_cancel() {
     assert!(first_line(&reply).contains("PREVIEW BLOCKED: rust-ws (blockers=1 first=stale)"));
 
     // 3. Unconnected device driver table (`provider_ready_flags=0, devices_online=0`) reports `unavailable`.
+    let status_fp = state
+        .registry
+        .lookup_by_id(DOMAIN_CONSOLE, OP_CONSOLE_STATUS)
+        .map_or(1, |c| c.schema_fingerprint());
     let status_req = ConsoleIpcRequestV2 {
         req_seq: 2,
         domain_id: DOMAIN_CONSOLE,
         operation_id: OP_CONSOLE_STATUS,
+        schema_fingerprint: status_fp,
         ..ConsoleIpcRequestV2::empty()
     };
     let offline_telem = ConsoleLiveTelemetryV2 {

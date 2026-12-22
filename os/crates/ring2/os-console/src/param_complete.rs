@@ -22,6 +22,14 @@ const PIPE_STAGES: &[(&str, &str)] = &[
     ("sort", "Order rows ascending/descending by column"),
     ("limit", "Cap emitted rows to first N entries"),
     ("count", "Reduce table to a single row-count metric"),
+    (
+        "human",
+        "Format Bytes/Duration cells as human units [--si|--dual]",
+    ),
+    (
+        "raw",
+        "Display exact raw byte/second integers without scaling",
+    ),
     ("plumb", "Forward typed output row into plumber route"),
 ];
 

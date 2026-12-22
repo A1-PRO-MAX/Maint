@@ -5,12 +5,17 @@
 //! open/close/focus/Layer-2 approval card activation). Ring 0 enforces `clip_rect \ occluders`
 //! inline during `SurfaceCommitOp` PAT-WC blits with **0** per-frame Ring 1 hops.
 
+use core::sync::atomic::{AtomicU32, Ordering};
+
 use crate::bitset_pool::valid_mask_u64;
+use crate::constants::KERN_CONSOLE_SHM_SURFACE_LEASES_OFF;
 use crate::display_abi::DirtyRectV2;
 use crate::error::KernelErrorCode;
 
 /// Maximum higher-Z occluders tracked per client surface lease.
 pub const SURFACE_LEASE_MAX_OCCLUDERS: usize = 4;
+/// Maximum active client surface leases synced per epoch in Domain B (`4 x 48 B + 64 B = 256 B`).
+pub const SURFACE_LEASE_SYNC_MAX_SLOTS: usize = 4;
 
 /// Ring 1 -> Ring 0 hardware clipping lease for one visible client surface.
 #[repr(C)]
@@ -184,6 +189,27 @@ impl<const N: usize> SurfaceLeaseTable<N> {
         revoked
     }
 
+    /// Atomically replace all active surface leases from a fresh Ring 1 Domain B snapshot.
+    pub fn replace_all(&mut self, leases: &[SurfaceLeaseV2]) {
+        self.active_mask = 0;
+        let mut idx = 0usize;
+        for &lease in leases {
+            if idx >= N {
+                break;
+            }
+            if lease.is_active() && usize::from(lease.occluder_count) <= SURFACE_LEASE_MAX_OCCLUDERS
+            {
+                self.slots[idx] = lease;
+                self.active_mask |= 1u16 << idx;
+                idx += 1;
+            }
+        }
+        while idx < N {
+            self.slots[idx] = SurfaceLeaseV2::EMPTY;
+            idx += 1;
+        }
+    }
+
     /// Lookup the active lease owned by `owner_pid` (`None` -> unconstrained direct-blit fastpath).
     #[inline]
     #[must_use]
@@ -222,5 +248,105 @@ impl<const N: usize> SurfaceLeaseTable<N> {
         } else {
             0
         }
+    }
+}
+
+/// Ring 1 -> Ring 0 Domain B (`R0:RW, R1:RW, R2:UNMAPPED`) hardware-enforced compositor lease &
+/// trusted-modal sync slot (256 B at `KERN_CONSOLE_SHM_SURFACE_LEASES_OFF`, `+0 B` to locked ABI).
+#[repr(C, align(64))]
+pub struct SurfaceLeaseSyncSlotV2 {
+    /// Monotonic epoch bumped with `Ordering::Release` by Ring 1 after writing `leases`.
+    pub lease_epoch: AtomicU32,
+    /// Non-zero while Ring 1 Layer 2 Trusted Approval modal owns exclusive focus & occlusion.
+    pub trusted_modal_active: AtomicU32,
+    /// Number of valid entries in `leases` (`0..=SURFACE_LEASE_SYNC_MAX_SLOTS`).
+    pub lease_count: AtomicU32,
+    /// Non-zero once Ring 1's watchdog confirms Ring 2 acknowledged a forced rerender epoch `>= 2`.
+    pub watchdog_rerender_acked: AtomicU32,
+    pub reserved0: [u32; 12],
+    pub leases: [SurfaceLeaseV2; SURFACE_LEASE_SYNC_MAX_SLOTS],
+}
+
+const _: () = {
+    assert!(core::mem::size_of::<SurfaceLeaseSyncSlotV2>() == 256);
+    assert!(core::mem::align_of::<SurfaceLeaseSyncSlotV2>() == 64);
+    assert!(
+        KERN_CONSOLE_SHM_SURFACE_LEASES_OFF + core::mem::size_of::<SurfaceLeaseSyncSlotV2>()
+            <= 8_192
+    );
+};
+
+impl SurfaceLeaseSyncSlotV2 {
+    /// Zeroed Domain B sync slot initializer (`.bss` friendly, `const fn`).
+    #[must_use]
+    pub const fn new_zeroed() -> Self {
+        Self {
+            lease_epoch: AtomicU32::new(0),
+            trusted_modal_active: AtomicU32::new(0),
+            lease_count: AtomicU32::new(0),
+            watchdog_rerender_acked: AtomicU32::new(0),
+            reserved0: [0; 12],
+            leases: [SurfaceLeaseV2::EMPTY; SURFACE_LEASE_SYNC_MAX_SLOTS],
+        }
+    }
+
+    /// Publish a fresh lease table and trusted-modal state from Ring 1 (`SYSD.ELF`) to Ring 0.
+    pub fn publish_leases(&mut self, leases: &[SurfaceLeaseV2], modal_active: bool) -> u32 {
+        let count = leases.len().min(SURFACE_LEASE_SYNC_MAX_SLOTS);
+        for i in 0..SURFACE_LEASE_SYNC_MAX_SLOTS {
+            self.leases[i] = if i < count {
+                leases[i]
+            } else {
+                SurfaceLeaseV2::EMPTY
+            };
+        }
+        self.lease_count.store(count as u32, Ordering::Relaxed);
+        self.trusted_modal_active
+            .store(u32::from(modal_active), Ordering::Release);
+        let next = self
+            .lease_epoch
+            .load(Ordering::Relaxed)
+            .wrapping_add(1)
+            .max(1);
+        self.lease_epoch.store(next, Ordering::Release);
+        next
+    }
+
+    /// Snapshot current leases into `out` on Ring 0; returns `(epoch, count, trusted_modal_active)`.
+    pub fn read_snapshot(
+        &self,
+        out: &mut [SurfaceLeaseV2; SURFACE_LEASE_SYNC_MAX_SLOTS],
+    ) -> (u32, usize, bool) {
+        let ep = self.lease_epoch.load(Ordering::Acquire);
+        let count =
+            (self.lease_count.load(Ordering::Acquire) as usize).min(SURFACE_LEASE_SYNC_MAX_SLOTS);
+        let modal = self.trusted_modal_active.load(Ordering::Acquire) != 0;
+        let mut i = 0usize;
+        while i < count {
+            out[i] = self.leases[i];
+            i += 1;
+        }
+        while i < SURFACE_LEASE_SYNC_MAX_SLOTS {
+            out[i] = SurfaceLeaseV2::EMPTY;
+            i += 1;
+        }
+        (ep, count, modal)
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub fn is_trusted_modal_active(&self) -> bool {
+        self.trusted_modal_active.load(Ordering::Acquire) != 0
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub fn is_watchdog_rerender_acked(&self) -> bool {
+        self.watchdog_rerender_acked.load(Ordering::Acquire) != 0
+    }
+
+    #[inline(always)]
+    pub fn mark_watchdog_rerender_acked(&self) {
+        self.watchdog_rerender_acked.store(1, Ordering::Release);
     }
 }

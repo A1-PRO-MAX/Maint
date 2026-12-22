@@ -119,6 +119,23 @@ pub struct BlockPoolStore<const MAX_LOGS: usize = 32> {
 }
 
 impl<const MAX_LOGS: usize> BlockPoolStore<MAX_LOGS> {
+    /// All-zero sentinel for `SHT_NOBITS` `.bss` placement (`0 B` ELF `.data`).
+    pub const ZERO: Self = Self {
+        pool_uuid: 0,
+        gen_epoch: 0,
+        live_physical_bytes: 0,
+        last_log_crc: 0,
+        next_data_lba: 0,
+        log_count: 0,
+        records: [const { PersistedLogRecordV2::empty() }; MAX_LOGS],
+    };
+
+    /// Initialize an all-zero `.bss` pool store in-place.
+    pub fn init_zeroed(&mut self, pool_uuid: u64) {
+        self.pool_uuid = pool_uuid;
+        self.next_data_lba = BLOCK_POOL_DATA_START_LBA;
+    }
+
     #[must_use]
     pub const fn new(pool_uuid: u64) -> Self {
         Self {
@@ -140,6 +157,16 @@ impl<const MAX_LOGS: usize> BlockPoolStore<MAX_LOGS> {
     #[must_use]
     pub const fn record_count(&self) -> usize {
         self.log_count
+    }
+
+    #[must_use]
+    pub const fn live_physical_bytes(&self) -> u64 {
+        self.live_physical_bytes
+    }
+
+    #[must_use]
+    pub const fn is_formatted(&self) -> bool {
+        self.gen_epoch > 0
     }
 
     fn write_superblock<B: BlockTransportPort>(

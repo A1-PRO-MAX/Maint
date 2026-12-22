@@ -10,14 +10,16 @@ use core::mem::MaybeUninit;
 use core::sync::atomic::Ordering;
 
 use os_abi::batch_ipc::KERN_MAX_BATCH_OPS;
-use os_abi::compositor_abi::{ConsoleShmPortalHeaderV2, SurfaceLeaseTable};
+use os_abi::compositor_abi::{
+    ConsoleShmPortalHeaderV2, SURFACE_LEASE_SYNC_MAX_SLOTS, SurfaceLeaseSyncSlotV2,
+    SurfaceLeaseTable, SurfaceLeaseV2,
+};
 use os_abi::constants::{
-    DOMAIN_CONSOLE, DOMAIN_GOV, KERN_CONSOLE_SHM_HEARTBEAT_OFF, KERN_CONSOLE_SHM_INPUT_CONS_OFF,
-    KERN_CONSOLE_SHM_PEER_OFF,
+    DOMAIN_CONSOLE, DOMAIN_GOV, KERN_CONSOLE_SHM_INPUT_CONS_OFF, KERN_CONSOLE_SHM_PEER_OFF,
+    KERN_CONSOLE_SHM_SURFACE_LEASES_OFF,
 };
 use os_abi::display_abi::BootFramebufferDescV2;
 use os_abi::operation_abi::{AuthenticatedPeer, ProcessRealm, TerminalLifecycleAnchor};
-use os_abi::stream_abi::StreamRenderHeartbeatV2;
 use os_abi::upcall_abi::KernelUpcallKind;
 use os_tcb::ipc::{
     ChannelPinSpec, IpcLeaseTable, PinnedChannelTable, TerminalLifecycleAnchorTable,
@@ -46,6 +48,7 @@ struct ConsoleBridgeState {
     leases: IpcLeaseTable<1>,
     anchors: TerminalLifecycleAnchorTable<4>,
     surface_leases: SurfaceLeaseTable<8>,
+    last_lease_epoch: u32,
 }
 
 static mut BRIDGE_READY: bool = false;
@@ -140,15 +143,23 @@ pub unsafe fn init_bridge(facts_in: &BridgeInitFacts) -> bool {
 }
 
 /// Handle `ClosedSyscallOp::SurfaceCommitOp` (21): single-trap batched PAT-WC blit from SHM
-/// with Ring 0 `SurfaceLeaseTable` owner/occluder clipping (0 per-frame Ring 1 hops).
+/// with Ring 0 `SurfaceLeaseTable` owner/occluder clipping synced from Domain B (0 Ring 1 hops).
 #[inline(never)]
 pub fn handle_surface_commit(caller_pid: u16, rect_count: u64) -> u64 {
-    let Some(st) = bridge_ref() else {
+    let Some(st) = bridge_mut() else {
         return u64::MAX;
     };
     let Some(fb) = st.facts.fb_desc.as_ref() else {
         return 0;
     };
+    let slot = lease_sync_slot(st.facts.portal_hhdm_va);
+    let ep = slot.lease_epoch.load(Ordering::Acquire);
+    if ep != st.last_lease_epoch {
+        let mut buf = [SurfaceLeaseV2::EMPTY; SURFACE_LEASE_SYNC_MAX_SLOTS];
+        let (snap_ep, count, _) = slot.read_snapshot(&mut buf);
+        st.surface_leases.replace_all(&buf[..count]);
+        st.last_lease_epoch = snap_ep;
+    }
     blit_dirty_batch_from_shm(
         st.facts.portal_hhdm_va,
         &st.portal_hdr,
@@ -312,18 +323,25 @@ pub fn has_pending_ring1_upcalls() -> bool {
     bridge_ref().is_some_and(|st| has_pending_upcalls(st.facts.portal_hhdm_va))
 }
 
-/// Read Ring 2's zero-syscall atomic `StreamRenderHeartbeatV2::render_epoch` via HHDM.
-pub fn read_heartbeat_render_epoch() -> u32 {
-    let Some(st) = bridge_ref() else {
-        return 0;
-    };
-    let hb_va = st
-        .facts
-        .portal_hhdm_va
-        .wrapping_add(KERN_CONSOLE_SHM_HEARTBEAT_OFF as u64);
-    // SAFETY: `StreamRenderHeartbeatV2` was initialized at `KERN_CONSOLE_SHM_HEARTBEAT_OFF` by UEFI.
-    let hb = unsafe { &*(hb_va as *const StreamRenderHeartbeatV2) };
-    hb.render_epoch.load(Ordering::Acquire)
+#[inline(always)]
+fn lease_sync_slot(portal_hhdm_va: u64) -> &'static SurfaceLeaseSyncSlotV2 {
+    let va = portal_hhdm_va.wrapping_add(KERN_CONSOLE_SHM_SURFACE_LEASES_OFF as u64);
+    // SAFETY: Domain B Page 1 (`6144..6400`, R2 UNMAPPED) holds `SurfaceLeaseSyncSlotV2` under HHDM.
+    unsafe { &*(va as *const SurfaceLeaseSyncSlotV2) }
+}
+
+/// True iff Ring 1's Domain B slot marks Layer 2 Trusted Approval modal active (0 Ring 2 reads).
+#[inline]
+pub fn is_trusted_modal_active() -> bool {
+    bridge_ref()
+        .is_some_and(|st| lease_sync_slot(st.facts.portal_hhdm_va).is_trusted_modal_active())
+}
+
+/// True iff Ring 1's watchdog confirmed Ring 2 acknowledged a forced rerender epoch (Domain B).
+#[inline]
+pub fn is_watchdog_rerender_acked() -> bool {
+    bridge_ref()
+        .is_some_and(|st| lease_sync_slot(st.facts.portal_hhdm_va).is_watchdog_rerender_acked())
 }
 
 /// Stamp kernel-verified `AuthenticatedPeer` and truthful live telemetry before Ring 2 -> Ring 1 handoff.

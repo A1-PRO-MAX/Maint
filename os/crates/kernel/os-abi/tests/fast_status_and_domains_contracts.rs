@@ -32,6 +32,7 @@ fn fast_status_seqlock_roundtrip_and_monotonic_sequence() {
         devices_online: 9,
         online_cpus: 2,
         disks_online: 1,
+        storage_epoch: 3,
         locale_ready: true,
     };
     cell.publish(&snap);
