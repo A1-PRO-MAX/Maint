@@ -24,6 +24,7 @@ use os_abi::input_abi::{KeyActionV2, KeyEventV2};
 use os_abi::pipe_stage_abi::PipeStageList;
 use os_abi::pipeline_abi::UserSessionScopeV2;
 use os_abi::stream_abi::RenderFrameBudget;
+use os_abi::units::ByteFormatStyle;
 use os_user_procmgr::UserProcessManager;
 
 use crate::console_history::ConsoleHistory;
@@ -57,6 +58,7 @@ pub struct InteractiveConsole<
     pub(crate) wire_scratch: [u8; 512],
     pub(crate) history_nav: Option<usize>,
     pub(crate) active_pipe_stages: BssOption<PipeStageList>,
+    pub(crate) active_byte_format: ByteFormatStyle,
     pub(crate) active_job_id: Option<u32>,
     pub selected_job_id: Option<u32>,
     pub(crate) active_session_id: u32,
@@ -164,6 +166,7 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
         self.active_session_id = scope.session_id;
         self.set_active_workspace("workspace");
         self.active_pipe_stages = BssOption::None;
+        self.active_byte_format = ByteFormatStyle::DualIec;
         self.active_job_id = None;
         self.selected_job_id = None;
         self.active_req_seq = 0;
@@ -232,6 +235,7 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
             }
             // Empty draft: cancel ONLY explicitly selected (or foreground) same-principal job.
             self.active_pipe_stages = BssOption::None;
+            self.active_byte_format = ByteFormatStyle::DualIec;
             if let Some(sel_jid) = self.selected_job_id.take() {
                 if self
                     .user_procmgr

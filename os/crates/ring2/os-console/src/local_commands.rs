@@ -7,8 +7,8 @@ use os_abi::color_abi::{
     PAL_TOK_MUTED, PAL_TOK_PARAM, PAL_TOK_STRING,
 };
 use os_abi::constants::{
-    DOMAIN_USER_PROCMGR, IDL_MSG_FLAG_PREVIEW, OP_CONSOLE_CLEAR, OP_CONSOLE_HELP, OP_CONSOLE_THEME,
-    OP_IDL_SCHEMA_LIST, OP_USER_JOB_CANCEL, OP_USER_JOBS_LIST,
+    ABI_PAGE_BYTES, DOMAIN_USER_PROCMGR, IDL_MSG_FLAG_PREVIEW, OP_CONSOLE_CLEAR, OP_CONSOLE_HELP,
+    OP_CONSOLE_THEME, OP_IDL_SCHEMA_LIST, OP_USER_JOB_CANCEL, OP_USER_JOBS_LIST,
 };
 use os_abi::error::KernelErrorCode;
 use os_abi::fast_status::KernelFastStatusSnapshot;
@@ -94,21 +94,16 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
         let mut p = copy_ascii_at(&mut left, 0, " GateOS 0.1.0 | ep:");
         p = write_u64_dec(&mut left, p, epoch);
         p = copy_ascii_at(&mut left, p, " | mem:");
-        // 1 MiB = 256 x 4 KiB pages; render integer X.XX MiB without floating-point ops.
-        let used_mib_int = snap.mem_committed_pages / 256;
-        let used_mib_frac = ((snap.mem_committed_pages % 256) * 100) / 256;
-        let total_mib = snap.mem_total_pages / 256;
-        p = write_u64_dec(&mut left, p, used_mib_int);
-        p = copy_ascii_at(&mut left, p, ".");
-        if used_mib_frac < 10 {
-            p = copy_ascii_at(&mut left, p, "0");
-        }
-        p = write_u64_dec(&mut left, p, used_mib_frac);
-        if total_mib > 0 {
+        let used_bytes = snap
+            .mem_committed_pages
+            .saturating_mul(ABI_PAGE_BYTES as u64);
+        let total_bytes = snap.mem_total_pages.saturating_mul(ABI_PAGE_BYTES as u64);
+        p = os_abi::units::format_bytes_iec_compact(used_bytes, &mut left, p);
+        if total_bytes > 0 {
             p = copy_ascii_at(&mut left, p, "/");
-            p = write_u64_dec(&mut left, p, total_mib);
+            p = os_abi::units::format_bytes_iec_compact(total_bytes, &mut left, p);
         }
-        p = copy_ascii_at(&mut left, p, "MiB | procs:");
+        p = copy_ascii_at(&mut left, p, " | procs:");
         p = write_u64_dec(&mut left, p, u64::from(snap.active_procs));
         p = copy_ascii_at(&mut left, p, " | cpus:");
         p = write_u64_dec(&mut left, p, u64::from(snap.online_cpus.max(1)));
@@ -137,7 +132,7 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
 
         let hints = locale.resolve(MSG_STATUS_HINTS, english_default_message(MSG_STATUS_HINTS));
         let hints_cols = hints.chars().count();
-        if vc > left_end + hints_cols + 2 {
+        if vc >= left_end + hints_cols + 1 {
             let start_c = vc - hints_cols;
             self.grid
                 .fill_span(bar_row, left_end, start_c, 0x20, PAL_FG, PAL_LIST_SEL_BG);
@@ -426,6 +421,7 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
             label: inv.verb_name_str(),
         };
         self.active_job_id = self.user_procmgr.spawn_job(&spec, &mut (), now_tick).ok();
+        self.active_byte_format = parsed_pipe.stages.active_byte_format();
         self.active_pipe_stages = if parsed_pipe.stages.is_empty() {
             crate::viewport_scroll::BssOption::None
         } else {

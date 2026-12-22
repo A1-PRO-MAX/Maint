@@ -122,53 +122,18 @@ pub fn scan_forbidden_chars(input: &str) -> Result<(), ConsoleParseError> {
     Ok(())
 }
 
-/// Parse bounded duration strings like `30d`, `12h`, `45m`, `60s`.
+/// Parse bounded duration strings like `30d`, `12h`, `45m`, `60s` (delegates to `os_abi::units`).
 #[inline]
 #[must_use]
 pub fn parse_duration_secs(raw: &str) -> Option<u64> {
-    let bytes = raw.as_bytes();
-    if bytes.len() < 2 || bytes.len() > MAX_FLAG_VALUE_BYTES {
-        return None;
-    }
-    let mult = match bytes[bytes.len() - 1] {
-        b's' => 1u64,
-        b'm' => 60,
-        b'h' => 3_600,
-        b'd' => 86_400,
-        _ => return None,
-    };
-    parse_ascii_u64(&bytes[..bytes.len() - 1])?.checked_mul(mult)
+    os_abi::units::parse_duration_secs(raw.as_bytes())
 }
 
-/// Parse bounded byte sizes like `10GiB`, `256MiB`, `4KiB`, `512B`.
+/// Parse bounded byte sizes like `10GiB`, `1.5GiB`, `256MiB`, `512B` (delegates to `os_abi::units`).
 #[inline]
 #[must_use]
 pub fn parse_byte_size(raw: &str) -> Option<u64> {
-    let bytes = raw.as_bytes();
-    let len = bytes.len();
-    if len == 0 || len > MAX_FLAG_VALUE_BYTES {
-        return None;
-    }
-    let last = bytes[len - 1];
-    if last.is_ascii_digit() {
-        return parse_ascii_u64(bytes);
-    }
-    if last != b'B' {
-        return None;
-    }
-    if len >= 4 && bytes[len - 2] == b'i' {
-        let mult = match bytes[len - 3] {
-            b'G' => 1_073_741_824u64,
-            b'M' => 1_048_576,
-            b'K' => 1_024,
-            _ => return None,
-        };
-        return parse_ascii_u64(&bytes[..len - 3])?.checked_mul(mult);
-    }
-    if len >= 3 && bytes[len - 2] == b'G' {
-        return parse_ascii_u64(&bytes[..len - 2])?.checked_mul(1_000_000_000);
-    }
-    parse_ascii_u64(&bytes[..len - 1])
+    os_abi::units::parse_byte_size(raw.as_bytes())
 }
 
 #[inline(always)]

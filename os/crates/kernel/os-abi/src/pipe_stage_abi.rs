@@ -7,6 +7,7 @@ use crate::constants::{IDL_MAX_TABLE_COLS, PIPE_MAX_STAGES};
 use crate::error::KernelErrorCode;
 use crate::idl::copy_fixed_ascii;
 use crate::pipeline_abi::{PipeCmpOp, PipeStageOpKind};
+use crate::units::ByteFormatStyle;
 
 pub const MAX_SELECT_COLS: usize = IDL_MAX_TABLE_COLS;
 
@@ -40,6 +41,9 @@ pub enum PipeStageSpec {
         rule_id: u32,
         event_kind: u16,
     },
+    FormatUnits {
+        style: ByteFormatStyle,
+    },
 }
 
 impl PipeStageSpec {
@@ -53,6 +57,7 @@ impl PipeStageSpec {
             Self::LimitHead { .. } => Some(PipeStageOpKind::LimitHead),
             Self::CountAgg => Some(PipeStageOpKind::CountAgg),
             Self::PlumbTee { .. } => Some(PipeStageOpKind::PlumbTee),
+            Self::FormatUnits { .. } => Some(PipeStageOpKind::FormatUnits),
         }
     }
 
@@ -160,5 +165,24 @@ impl PipeStageList {
         self.stages[idx] = stage;
         self.stage_count += 1;
         Ok(())
+    }
+
+    /// Resolve the last `FormatUnits` presentation modifier in this pipeline (defaults to `DualIec`).
+    #[must_use]
+    pub const fn active_byte_format(&self) -> ByteFormatStyle {
+        let mut style = ByteFormatStyle::DualIec;
+        let end = if (self.stage_count as usize) < PIPE_MAX_STAGES {
+            self.stage_count as usize
+        } else {
+            PIPE_MAX_STAGES
+        };
+        let mut i = 0usize;
+        while i < end {
+            if let PipeStageSpec::FormatUnits { style: s } = self.stages[i] {
+                style = s;
+            }
+            i += 1;
+        }
+        style
     }
 }

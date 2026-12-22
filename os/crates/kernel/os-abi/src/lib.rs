@@ -87,6 +87,7 @@ pub mod thread_abi;
 pub mod tlv;
 pub mod topology;
 pub mod typed_table_reply;
+pub mod units;
 pub mod upcall_abi;
 pub mod uri;
 pub mod utf8;
@@ -302,6 +303,11 @@ pub use topology::{
 pub use typed_table_reply::{
     ABI_TYPED_TABLE_REPLY_MAGIC, ConsoleTypedTableReplyV2, REPLY_KIND_STREAM_CHUNKS,
     REPLY_KIND_TYPED_TABLE,
+};
+pub use units::{
+    ByteFormatStyle, bytes_styled_width, duration_human_width, format_bytes_dual_parts,
+    format_bytes_iec, format_bytes_iec_compact, format_bytes_raw, format_bytes_si,
+    format_bytes_styled, format_duration_human, parse_byte_size, parse_duration_secs,
 };
 pub use upcall_abi::{KernelUpcallEventV2, KernelUpcallKind, UpcallRingV2};
 pub use uri::{

@@ -180,7 +180,7 @@ fn schema_driven_param_value_pipe_completion_and_quiet_enter_zero_alloc() {
     }
     assert_eq!(
         c.feed_key_event(key(KEY_TAB), 14),
-        ConsoleLoopEvent::Completed(6)
+        ConsoleLoopEvent::Completed(8)
     );
     assert_eq!(c.draft.cand_kind, CompletionKind::PipeStage);
     for &b in b"wh" {

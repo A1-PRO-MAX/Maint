@@ -22,18 +22,24 @@ pub const fn hex_nibble_lower(n: u8) -> u8 {
 /// Copy `s` into `dst[pos..]` with saturating bounds, returning the new cursor position.
 #[inline]
 #[must_use]
-pub fn copy_ascii_at(dst: &mut [u8], pos: usize, s: &str) -> usize {
+pub const fn copy_ascii_at(dst: &mut [u8], pos: usize, s: &str) -> usize {
     let b = s.as_bytes();
-    let n = b.len().min(dst.len().saturating_sub(pos));
-    if n > 0 {
-        dst[pos..pos + n].copy_from_slice(&b[..n]);
+    if pos >= dst.len() {
+        return pos;
+    }
+    let avail = dst.len() - pos;
+    let n = if b.len() < avail { b.len() } else { avail };
+    let mut i = 0usize;
+    while i < n {
+        dst[pos + i] = b[i];
+        i += 1;
     }
     pos + n
 }
 
 /// Format `v` as unsigned base-10 ASCII at the start of `dst`, returning the number of bytes written.
 #[must_use]
-pub fn write_u64_dec_slice(mut v: u64, dst: &mut [u8]) -> usize {
+pub const fn write_u64_dec_slice(mut v: u64, dst: &mut [u8]) -> usize {
     if dst.is_empty() {
         return 0;
     }
@@ -48,29 +54,53 @@ pub fn write_u64_dec_slice(mut v: u64, dst: &mut [u8]) -> usize {
         tmp[i] = b'0' + (v % 10) as u8;
         v /= 10;
     }
-    let n = (20 - i).min(dst.len());
-    dst[..n].copy_from_slice(&tmp[i..i + n]);
+    let len = 20 - i;
+    let n = if len < dst.len() { len } else { dst.len() };
+    let mut k = 0usize;
+    while k < n {
+        dst[k] = tmp[i + k];
+        k += 1;
+    }
     n
 }
 
 /// Format `v` as unsigned base-10 ASCII into `dst[pos..]`, returning the new cursor position.
 #[inline]
 #[must_use]
-pub fn write_u64_dec(dst: &mut [u8], pos: usize, v: u64) -> usize {
+pub const fn write_u64_dec(dst: &mut [u8], pos: usize, mut v: u64) -> usize {
     if pos >= dst.len() {
         return pos;
     }
-    pos + write_u64_dec_slice(v, &mut dst[pos..])
+    if v == 0 {
+        dst[pos] = b'0';
+        return pos + 1;
+    }
+    let mut tmp = [0u8; 20];
+    let mut i = 20usize;
+    while v > 0 && i > 0 {
+        i -= 1;
+        tmp[i] = b'0' + (v % 10) as u8;
+        v /= 10;
+    }
+    let len = 20 - i;
+    let avail = dst.len() - pos;
+    let n = if len < avail { len } else { avail };
+    let mut k = 0usize;
+    while k < n {
+        dst[pos + k] = tmp[i + k];
+        k += 1;
+    }
+    pos + n
 }
 
 /// Write `b` as 2 uppercase ASCII hex digits into `dst[pos..]`, returning the new cursor position.
 #[inline]
 #[must_use]
-pub fn write_hex_byte_upper(dst: &mut [u8], pos: usize, b: u8) -> usize {
-    let avail = dst.len().saturating_sub(pos);
-    if avail == 0 {
+pub const fn write_hex_byte_upper(dst: &mut [u8], pos: usize, b: u8) -> usize {
+    if pos >= dst.len() {
         return pos;
     }
+    let avail = dst.len() - pos;
     dst[pos] = hex_nibble_upper(b >> 4);
     if avail >= 2 {
         dst[pos + 1] = hex_nibble_upper(b);
@@ -82,34 +112,34 @@ pub fn write_hex_byte_upper(dst: &mut [u8], pos: usize, b: u8) -> usize {
 
 /// Write `v` as 8 zero-padded uppercase ASCII hex digits (no `0x` prefix) into `dst[pos..]`.
 #[must_use]
-pub fn write_hex32_upper(dst: &mut [u8], pos: usize, v: u32) -> usize {
-    let mut tmp = [0u8; 8];
-    let mut i = 0usize;
-    while i < 8 {
-        let shift = (7 - i) * 4;
-        tmp[i] = hex_nibble_upper(((v >> shift) & 0xF) as u8);
-        i += 1;
+pub const fn write_hex32_upper(dst: &mut [u8], pos: usize, v: u32) -> usize {
+    if pos >= dst.len() {
+        return pos;
     }
-    let n = tmp.len().min(dst.len().saturating_sub(pos));
-    if n > 0 {
-        dst[pos..pos + n].copy_from_slice(&tmp[..n]);
+    let avail = dst.len() - pos;
+    let n = if 8 < avail { 8 } else { avail };
+    let mut i = 0usize;
+    while i < n {
+        let shift = (7 - i) * 4;
+        dst[pos + i] = hex_nibble_upper(((v >> shift) & 0xF) as u8);
+        i += 1;
     }
     pos + n
 }
 
 /// Write `v` as 16 zero-padded uppercase ASCII hex digits (no `0x` prefix) into `dst[pos..]`.
 #[must_use]
-pub fn write_hex64_upper(dst: &mut [u8], pos: usize, v: u64) -> usize {
-    let mut tmp = [0u8; 16];
-    let mut i = 0usize;
-    while i < 16 {
-        let shift = (15 - i) * 4;
-        tmp[i] = hex_nibble_upper(((v >> shift) & 0xF) as u8);
-        i += 1;
+pub const fn write_hex64_upper(dst: &mut [u8], pos: usize, v: u64) -> usize {
+    if pos >= dst.len() {
+        return pos;
     }
-    let n = tmp.len().min(dst.len().saturating_sub(pos));
-    if n > 0 {
-        dst[pos..pos + n].copy_from_slice(&tmp[..n]);
+    let avail = dst.len() - pos;
+    let n = if 16 < avail { 16 } else { avail };
+    let mut i = 0usize;
+    while i < n {
+        let shift = (15 - i) * 4;
+        dst[pos + i] = hex_nibble_upper(((v >> shift) & 0xF) as u8);
+        i += 1;
     }
     pos + n
 }
