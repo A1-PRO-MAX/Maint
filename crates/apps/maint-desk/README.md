@@ -119,6 +119,10 @@ discovery 契约漂移分类、RPC 拒绝分类、通知解析、完整工具契
 `cargo build -p maint-cli --bin maint`，或设置 `MAINT_EXE`）；找不到引擎二进制时该测试会打印
 `SKIP` 原因并跳过。
 
+`tests/fault_injection_tests.rs` 使用 `tests/support/mock_worker.rs` 按需编译的轻量
+mock worker，永久覆盖 discovery 超时、非法 JSON、错误响应 id、启动/空闲崩溃恢复、
+worker stdin EOF 强制回收、通知风暴合并、刷新中通知补刷以及旧 generation 隔离。
+
 ## 性能基线
 
 release 版的冷启动、首次连接、空闲 CPU/内存、通知刷新、退出与强制回收基线及
