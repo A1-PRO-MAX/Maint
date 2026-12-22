@@ -12,6 +12,19 @@ const FLAG_INITIALIZED: u64 = 1u64 << 63;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CpuFeatures(u64);
 
+#[cfg(all(target_arch = "x86_64", not(miri)))]
+#[cold]
+#[inline(never)]
+fn map_cpuid_bits(reg: u32, pairs: &[(u8, u8)]) -> u64 {
+    let mut out = 0u64;
+    for &(shift, dst_bit) in pairs {
+        if (reg & (1u32 << shift)) != 0 {
+            out |= 1u64 << dst_bit;
+        }
+    }
+    out
+}
+
 impl CpuFeatures {
     pub const SSE42_CRC32C: u64 = 1 << 0;
     pub const PCID: u64 = 1 << 1;
@@ -84,94 +97,51 @@ impl CpuFeatures {
             let mut osxsave = false;
             if max_leaf >= 1 {
                 let leaf1 = core::arch::x86_64::__cpuid(1);
-                if (leaf1.ecx & (1 << 1)) != 0 {
-                    bits |= Self::PCLMULQDQ;
-                }
-                if (leaf1.ecx & (1 << 17)) != 0 {
-                    bits |= Self::PCID;
-                }
-                if (leaf1.ecx & (1 << 19)) != 0 {
-                    bits |= Self::SSE41;
-                }
-                if (leaf1.ecx & (1 << 20)) != 0 {
-                    bits |= Self::SSE42_CRC32C;
-                }
-                if (leaf1.ecx & (1 << 21)) != 0 {
-                    bits |= Self::X2APIC;
-                }
-                if (leaf1.ecx & (1 << 22)) != 0 {
-                    bits |= Self::MOVBE;
-                }
-                if (leaf1.ecx & (1 << 23)) != 0 {
-                    bits |= Self::POPCNT;
-                }
-                if (leaf1.ecx & (1 << 24)) != 0 {
-                    bits |= Self::TSC_DEADLINE;
-                }
+                bits |= map_cpuid_bits(
+                    leaf1.ecx,
+                    &[
+                        (1, 12),
+                        (17, 1),
+                        (19, 15),
+                        (20, 0),
+                        (21, 27),
+                        (22, 19),
+                        (23, 18),
+                        (24, 28),
+                        (26, 6),
+                        (30, 3),
+                    ],
+                );
                 if (leaf1.edx & (1 << 16)) != 0 {
                     bits |= Self::PAT;
                 }
-                if (leaf1.ecx & (1 << 26)) != 0 {
-                    bits |= Self::XSAVE;
-                }
                 osxsave = (leaf1.ecx & (1 << 27)) != 0;
-                if (leaf1.ecx & (1 << 30)) != 0 {
-                    bits |= Self::RDRAND;
-                }
             }
             if max_leaf >= 6 {
                 let leaf6 = core::arch::x86_64::__cpuid(6);
-                if (leaf6.eax & (1 << 19)) != 0 {
-                    bits |= Self::HFI;
-                }
-                if (leaf6.eax & (1 << 23)) != 0 {
-                    bits |= Self::ITD;
-                }
+                bits |= map_cpuid_bits(leaf6.eax, &[(19, 24), (23, 25)]);
             }
             if max_leaf >= 7 {
                 let leaf7 = core::arch::x86_64::__cpuid_count(7, 0);
-                if (leaf7.ebx & (1 << 0)) != 0 {
-                    bits |= Self::FSGSBASE;
-                }
-                if (leaf7.ebx & (1 << 3)) != 0 {
-                    bits |= Self::BMI1;
-                }
+                bits |= map_cpuid_bits(
+                    leaf7.ebx,
+                    &[
+                        (0, 8),
+                        (3, 16),
+                        (7, 9),
+                        (8, 17),
+                        (10, 2),
+                        (18, 4),
+                        (20, 10),
+                        (23, 20),
+                        (24, 21),
+                        (29, 5),
+                    ],
+                );
                 if osxsave && (leaf7.ebx & (1 << 5)) != 0 {
                     bits |= Self::AVX2;
                 }
-                if (leaf7.ebx & (1 << 7)) != 0 {
-                    bits |= Self::SMEP;
-                }
-                if (leaf7.ebx & (1 << 8)) != 0 {
-                    bits |= Self::BMI2;
-                }
-                if (leaf7.ebx & (1 << 10)) != 0 {
-                    bits |= Self::INVPCID;
-                }
-                if (leaf7.ebx & (1 << 18)) != 0 {
-                    bits |= Self::RDSEED;
-                }
-                if (leaf7.ebx & (1 << 20)) != 0 {
-                    bits |= Self::SMAP;
-                }
-                if (leaf7.ebx & (1 << 23)) != 0 {
-                    bits |= Self::CLFLUSHOPT;
-                }
-                if (leaf7.ebx & (1 << 24)) != 0 {
-                    bits |= Self::CLWB;
-                }
-                if (leaf7.ebx & (1 << 29)) != 0 {
-                    bits |= Self::SHANI;
-                }
-                if (leaf7.ecx & (1 << 2)) != 0 {
-                    bits |= Self::UMIP;
-                }
-                if (leaf7.ecx & (1 << 5)) != 0 {
-                    bits |= Self::WAITPKG;
-                }
-                if (leaf7.ecx & (1 << 22)) != 0 {
-                    bits |= Self::RDPID;
-                }
+                bits |= map_cpuid_bits(leaf7.ecx, &[(2, 30), (5, 14), (22, 22)]);
                 if (leaf7.edx & (1 << 15)) != 0 {
                     bits |= Self::HYBRID;
                 }

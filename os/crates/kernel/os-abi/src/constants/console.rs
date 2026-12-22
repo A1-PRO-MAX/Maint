@@ -3,6 +3,13 @@
 /// Default console character grid dimensions for 1024x768 @ 8x16 font.
 pub const UI_CONSOLE_DEFAULT_COLS: usize = 128;
 pub const UI_CONSOLE_DEFAULT_ROWS: usize = 48;
+/// Default full-viewport terminal grid geometry (`160x50 = 8,000` cells covering 1280x720 & 1280x800).
+pub const UI_GRID_DEFAULT_COLS: usize = 160;
+pub const UI_GRID_DEFAULT_ROWS: usize = 50;
+pub const UI_GRID_DEFAULT_CELLS: usize = UI_GRID_DEFAULT_COLS * UI_GRID_DEFAULT_ROWS;
+/// Canonical Layer 2 Trusted Human Approval Card dimensions (pixels).
+pub const UI_APPROVAL_CARD_WIDTH_PX: u16 = 520;
+pub const UI_APPROVAL_CARD_HEIGHT_PX: u16 = 112;
 /// Reserved rows for trusted top status bar (never writable by untrusted apps).
 pub const UI_CONSOLE_STATUS_ROWS: usize = 2;
 /// Reserved rows for bottom typed command input and capability completion drawer.
@@ -28,7 +35,7 @@ pub const UI_CONSOLE_HEADER_LINE: &str = "GateOS Native Console 0.1.0";
 pub const UI_CONSOLE_PROMPT: &str = "os> ";
 pub const UI_CONSOLE_GLYPH_CHEVRON: u16 = 0x276F; // '❯'
 pub const UI_CONSOLE_GLYPH_OS_BADGE: u16 = 0x25A3; // '▣'
-pub const UI_CONSOLE_DEFAULT_NS_PATH: &str = "kern.ns://system/root";
+pub const UI_CONSOLE_DEFAULT_NS_PATH: &str = "kern.ns://session/workspace";
 pub const UI_CONSOLE_APPROVAL_TITLE: &str = "TRUSTED HUMAN APPROVAL REQUIRED (T2)";
 pub const UI_CONSOLE_APPROVAL_HINT: &str =
     "[A] APPROVE   [D] DENY   (Enter disabled; focus-locked)";

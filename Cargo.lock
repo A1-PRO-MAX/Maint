@@ -1073,7 +1073,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "maint-bus"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "maint-core",
  "maint-observe",
@@ -1085,7 +1085,7 @@ dependencies = [
 
 [[package]]
 name = "maint-cli"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "anyhow",
  "maint-core",
@@ -1099,7 +1099,7 @@ dependencies = [
 
 [[package]]
 name = "maint-core"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "aho-corasick",
  "flate2",
@@ -1117,7 +1117,7 @@ dependencies = [
 
 [[package]]
 name = "maint-data"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "maint-core",
  "maint-data-core",
@@ -1129,7 +1129,7 @@ dependencies = [
 
 [[package]]
 name = "maint-data-core"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1137,7 +1137,7 @@ dependencies = [
 
 [[package]]
 name = "maint-desk"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "iced",
  "maint-protocol",
@@ -1149,7 +1149,7 @@ dependencies = [
 
 [[package]]
 name = "maint-dev"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -1168,7 +1168,7 @@ dependencies = [
 
 [[package]]
 name = "maint-formal-proofs"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "maint-core",
  "maint-data",
@@ -1189,7 +1189,7 @@ dependencies = [
 
 [[package]]
 name = "maint-governance"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "maint-core",
  "maint-data",
@@ -1202,7 +1202,7 @@ dependencies = [
 
 [[package]]
 name = "maint-governance-core"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "maint-primitives",
  "serde",
@@ -1211,7 +1211,7 @@ dependencies = [
 
 [[package]]
 name = "maint-observe"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "maint-core",
  "maint-data",
@@ -1229,7 +1229,7 @@ dependencies = [
 
 [[package]]
 name = "maint-ops"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "anyhow",
  "maint-bus",
@@ -1250,7 +1250,7 @@ dependencies = [
 
 [[package]]
 name = "maint-posix"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "maint-core",
  "rustix 1.1.6",
@@ -1260,7 +1260,7 @@ dependencies = [
 
 [[package]]
 name = "maint-primitives"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1268,7 +1268,7 @@ dependencies = [
 
 [[package]]
 name = "maint-prof"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "maint-cli",
  "maint-core",
@@ -1277,7 +1277,7 @@ dependencies = [
 
 [[package]]
 name = "maint-protocol"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "maint-core",
  "maint-governance-core",
@@ -1287,7 +1287,7 @@ dependencies = [
 
 [[package]]
 name = "maint-remediate"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "blake3",
  "maint-core",
@@ -1305,7 +1305,7 @@ dependencies = [
 
 [[package]]
 name = "maint-sessions"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "fastcdc",
  "flate2",
@@ -1320,7 +1320,7 @@ dependencies = [
 
 [[package]]
 name = "maint-testkit"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "maint-core",
  "maint-data",
@@ -1329,7 +1329,7 @@ dependencies = [
 
 [[package]]
 name = "maint-win32"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "crossbeam-deque",
  "libloading 0.9.1",
@@ -1346,7 +1346,7 @@ dependencies = [
 
 [[package]]
 name = "maintd-sys"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "maint-core",
  "maint-win32",
@@ -1358,7 +1358,7 @@ dependencies = [
 
 [[package]]
 name = "maintd-user"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "maint-bus",
  "maint-core",

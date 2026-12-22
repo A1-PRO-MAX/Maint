@@ -1,4 +1,7 @@
 use super::preflight::AutoGcScanCtx;
+use super::report_types::{
+    DormantMeta, EcosystemRemoveMeta, OrphanMeta, RustSurgicalMeta, SccacheMeta, to_val,
+};
 use super::{AutoGcCandidate, AutoGcOpts};
 use crate::autogc::ecosystem::{GcRootsIndex, evaluate_ecosystem_artifacts_with_projects};
 use crate::autogc::git_probe::scan_git_repositories_for_autogc;
@@ -10,7 +13,6 @@ use crate::autogc::scanners::{
 use maint_core::config::{AutoGcCfg, Policy};
 use maint_core::math::round_n;
 use maint_win32::filesystem_ntfs::get_dir_stats_kernel_simple;
-use serde_json::json;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -73,6 +75,7 @@ pub(super) fn collect_all_candidates(
         super::collectors_wof::collect_dev_drive_candidates(
             ctx, opts, policy, eff_autogc, &mut state,
         );
+        collect_isolated_target_candidates(policy, eff_autogc, &mut state);
     } else {
         state.dev_breakdown = ctx.cached_dev_breakdown.clone();
     }
@@ -116,6 +119,81 @@ pub(super) fn collect_all_candidates(
     state.live_scanned_len = state.candidates.len();
     hydrate_cached_zone_candidates(ctx, &mut state);
     state
+}
+
+fn collect_isolated_target_candidates(
+    policy: &Policy,
+    eff_autogc: &AutoGcCfg,
+    state: &mut CollectedCandidates,
+) {
+    if eff_autogc.extra_cargo_target_parents.is_empty() {
+        return;
+    }
+    let mut eff_policy = policy.clone();
+    eff_policy.autogc = eff_autogc.clone();
+    let scan = crate::autogc::scanners::scan_isolated_cargo_targets(&eff_policy);
+    for hit in scan.hits {
+        if !hit.eligible_by_size_or_empty && !scan.total_warn_triggered {
+            continue;
+        }
+        let p_str = hit.path.display().to_string();
+        if state
+            .candidates
+            .iter()
+            .any(|c| c.path.eq_ignore_ascii_case(&p_str))
+        {
+            continue;
+        }
+        let name = hit
+            .path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("target-*");
+        let display_b = hit.physical_bytes.max(4096);
+        let id = state.alloc_id();
+        state.candidates.push(build_candidate(CandidateSpec {
+            id,
+            category: "IsolatedCargoTarget",
+            title: if hit.is_empty {
+                format!("Empty Isolated Cargo Target ({name})")
+            } else {
+                format!("Isolated Cargo Target ({name}, idle {:.1}h)", hit.idle_hours)
+            },
+            path: &hit.path,
+            total_bytes_for_display: display_b,
+            reclaimable_bytes: if hit.locked { 0 } else { display_b },
+            safe_auto: hit.safe_auto,
+            locked: hit.locked,
+            reason: if hit.locked {
+                "Active CARGO_TARGET_DIR or locked/in-use isolated target directory".to_owned()
+            } else if scan.total_warn_triggered && hit.physical_bytes < scan.min_report_bytes {
+                format!(
+                    "Aggregate isolated target size ({:.1} MiB) reached warning threshold ({:.1} MiB); idle {:.1}h",
+                    scan.total_bytes as f64 / 1_048_576.0,
+                    scan.total_warn_bytes as f64 / 1_048_576.0,
+                    hit.idle_hours
+                )
+            } else {
+                format!(
+                    "Idle isolated Cargo target ({:.1}h >= threshold); {}",
+                    hit.idle_hours,
+                    if hit.is_empty { "empty directory" } else { "Cargo build markers verified" }
+                )
+            },
+            action_kind: if hit.locked {
+                maint_core::config::catalog::ACTION_KIND_NONE
+            } else {
+                maint_core::config::catalog::ACTION_KIND_REMOVE_DIR
+            },
+            action_meta: to_val(&OrphanMeta {
+                parent: hit.parent.display().to_string(),
+                idle_hours: round_n(hit.idle_hours, 1),
+                is_empty: hit.is_empty,
+                total_isolated_bytes: scan.total_bytes,
+                total_warn_triggered: scan.total_warn_triggered,
+            }),
+        }));
+    }
 }
 
 pub(super) fn collect_sccache_candidate(
@@ -191,13 +269,13 @@ pub(super) fn collect_sccache_candidate(
                 sc_victims.len()
             ),
             action_kind: maint_core::config::catalog::ACTION_KIND_TRIM_SCCACHE_LRU,
-            action_meta: json!({
-                "capGb": sccache_cap,
-                "targetDir": sccache_dir.display().to_string(),
-                "minAgeHours": min_age_h,
-                "pathCount": sc_victims.len(),
-                "samplePaths": samples,
-                "sidecarRef": format!("autogc-paths.json#{id}"),
+            action_meta: to_val(&SccacheMeta {
+                cap_gb: sccache_cap,
+                target_dir: sccache_dir.display().to_string(),
+                min_age_hours: min_age_h,
+                path_count: sc_victims.len(),
+                sample_paths: &samples,
+                sidecar_ref: format!("autogc-paths.json#{id}"),
             }),
         }));
     }
@@ -235,7 +313,10 @@ fn collect_dormant_and_ecosystem_candidates(
                     d.dt.to_date_z()
                 ),
                 action_kind: maint_core::config::catalog::ACTION_KIND_NONE,
-                action_meta: json!({ "scope": d.scope, "ageDays": d.age_days }),
+                action_meta: to_val(&DormantMeta {
+                    scope: d.scope,
+                    age_days: d.age_days,
+                }),
             }));
         }
     }
@@ -332,24 +413,24 @@ fn collect_dormant_and_ecosystem_candidates(
                     maint_core::config::catalog::ACTION_KIND_REMOVE_DIR
                 },
                 action_meta: if is_rust_surgical {
-                    json!({
-                        "ecosystem": h.ecosystem,
-                        "package": h.pkg_name,
-                        "ageDays": h.age_days,
-                        "capMb": eff_autogc.resolved_cargo_cap_mb(&ctx.watermark),
-                        "days": (eff_autogc.resolved_dormant_min_age_days().round() as u64).max(7),
-                        "forceSweep": h.age_days >= eff_autogc.resolved_dormant_min_age_days(),
-                        "preserveBinaries": eff_autogc.preserve_cargo_binaries,
-                        "keepIncremental": eff_autogc.resolved_cargo_incremental_keep_sessions(),
-                        "protectedBy": h.protected_by,
+                    to_val(&RustSurgicalMeta {
+                        ecosystem: h.ecosystem,
+                        package: &h.pkg_name,
+                        age_days: h.age_days,
+                        cap_mb: eff_autogc.resolved_cargo_cap_mb(&ctx.watermark),
+                        days: (eff_autogc.resolved_dormant_min_age_days().round() as u64).max(7),
+                        force_sweep: h.age_days >= eff_autogc.resolved_dormant_min_age_days(),
+                        preserve_binaries: eff_autogc.preserve_cargo_binaries,
+                        keep_incremental: eff_autogc.resolved_cargo_incremental_keep_sessions(),
+                        protected_by: &h.protected_by,
                     })
                 } else {
-                    json!({
-                        "ecosystem": h.ecosystem,
-                        "package": h.pkg_name,
-                        "ageDays": h.age_days,
-                        "casHardlinked": h.cas_hardlinked,
-                        "protectedBy": h.protected_by,
+                    to_val(&EcosystemRemoveMeta {
+                        ecosystem: h.ecosystem,
+                        package: &h.pkg_name,
+                        age_days: h.age_days,
+                        cas_hardlinked: h.cas_hardlinked,
+                        protected_by: &h.protected_by,
                     })
                 },
             }));

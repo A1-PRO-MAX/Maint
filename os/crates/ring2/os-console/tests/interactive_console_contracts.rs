@@ -22,7 +22,6 @@ use os_abi::stream_abi::{
 use os_console::{
     ConsoleLoopEvent, InteractiveConsole, PredictionViewMode, StreamConsumeOutcome,
     StyledTokenSpan, format_compact_ns_path, highlight_input_line, is_sensitive_history_line,
-    rasterize_l0_grid_diff,
 };
 use os_svc_bus::{
     IdlSchemaRegistry, Plan9TypedPipeline, QueryContext, QueryProviderPort, QueryProviderRegistry,
@@ -138,11 +137,19 @@ fn fullscreen_console_highlights_lcp_tab_history_hygiene_and_session_switch() {
     assert!(matches!(ev, ConsoleLoopEvent::IdlDispatched(_)));
     assert_eq!(c.history.len(), 1);
     assert_eq!(c.history.get(0), Some("sys.status"));
+    let folded_row = usize::from(c.grid.cursor_row);
     assert_eq!(
-        c.grid.cell_at(1, 0).map(|t| t.0),
+        c.grid.cell_at(folded_row, 0).map(|t| t.0),
         Some(UI_CONSOLE_GLYPH_CHEVRON)
     );
-    assert_eq!(c.grid.cell_at(1, 2).map(|t| t.0), Some(u16::from(b's')));
+    assert_eq!(
+        c.grid.cell_at(folded_row, 2).map(|t| t.0),
+        Some(u16::from(b's'))
+    );
+    assert_eq!(
+        c.grid.cell_at(folded_row, 3).map(|t| t.0),
+        Some(u16::from(b'y'))
+    );
 
     // Render Ring 1 live query table via open QueryProviderPort + QueryProviderRegistry.
     struct MockStatusProvider;
@@ -245,7 +252,9 @@ fn capability_scoped_highlighter_l0_renderer_and_streaming_watchdog_work() {
 
     let mut folded = [0u8; 48];
     let len = format_compact_ns_path("kern.storage://system/pool/cache", &mut folded);
-    assert_eq!(&folded[..len], b"kern.storage://..\\cache");
+    assert_eq!(&folded[..len], b"kern.storage://../cache");
+    let short_len = format_compact_ns_path("kern.ns://s1/workspace", &mut folded);
+    assert_eq!(&folded[..short_len], b"kern.ns://s1/workspace");
     assert!(is_sensitive_history_line(
         "storage.disk.format --approval-id 99"
     ));
@@ -269,8 +278,13 @@ fn capability_scoped_highlighter_l0_renderer_and_streaming_watchdog_work() {
     assert_eq!(c.grid.cell_at(2, 0).map(|t| t.1), Some(PAL_FG));
     let mut fb = vec![0u32; 352 * 216];
     let mut rects = [DirtyRectV2::default(); 16];
-    let params = c.grid.raster_params(352, 216, 352, 0, c.theme);
-    let (rn, px) = rasterize_l0_grid_diff(&params, &mut fb, &mut rects);
+    let params = c.grid.packed_band_params(352, 216, 352, 0, 216, 0, c.theme);
+    let (rn, px) = os_console::rasterize_l0_packed_band(
+        &params,
+        os_abi::display_abi::ScrollbarDrawOp::None,
+        &mut fb,
+        &mut rects,
+    );
     assert!(rn > 0 && px > 0);
 
     // Streaming consumer enforces req_seq filtering, gap markers, and watchdog rerender epoch.
@@ -343,9 +357,13 @@ fn plan9_typed_pipeline_and_ring2_user_jobs_work_and_reject_single_pipe() {
 
     // Syntax highlighting marks `|>` as TYPE and stage ops as COMMAND.
     let mut spans = [StyledTokenSpan::default(); 16];
+    assert!(c.catalog.is_some());
+    let Some(cat) = c.catalog.as_ref() else {
+        return;
+    };
     let n = highlight_input_line(
         "dev.list |> where domain == ring1.devmgr |> select metric value",
-        &c.catalog,
+        cat,
         SVC_TIER_MAX,
         KERN_CAP_RIGHT_ALL,
         &mut spans,

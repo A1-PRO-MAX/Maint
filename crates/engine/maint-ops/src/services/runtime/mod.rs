@@ -2,6 +2,7 @@
 //! so transport frontends (`maint-cli`) never import `maint-win32` or `maint-sessions` directly.
 
 mod doh;
+mod doh_types;
 
 pub use doh::{
     DohServiceAction, DohServiceResult, cleanup_disabled_network_artifacts, run_doh_service_action,
@@ -12,6 +13,8 @@ use crate::governance_gate::{OpsMutationGateReq, authorize_ops_mutation_req};
 use maint_core::config::Policy;
 use maint_core::error::{MaintError, Result};
 use maint_core::{AccessTier, ExecutionContext, ExposurePolicy};
+#[cfg(not(windows))]
+use maint_posix::find_path_executables;
 use maint_sessions::usage_ledger::{
     IngestStats, build_token_analytics, ingest_usage_csv_with_ctx, open_ledger,
     pull_usage_incremental_with_args, usage_ledger_db_path,
@@ -23,28 +26,6 @@ use serde_json::Value;
 use serde_json::json;
 use std::fs;
 use std::path::{Path, PathBuf};
-
-#[cfg(not(windows))]
-fn find_path_executables(candidates: &[&str]) -> std::collections::BTreeMap<String, Vec<String>> {
-    let mut out = std::collections::BTreeMap::new();
-    let Some(path_os) = std::env::var_os("PATH") else {
-        return out;
-    };
-    let dirs: Vec<PathBuf> = std::env::split_paths(&path_os).collect();
-    for &cand in candidates {
-        let mut hits = Vec::new();
-        for dir in &dirs {
-            let p = dir.join(cand);
-            if p.is_file() {
-                hits.push(p.display().to_string());
-            }
-        }
-        if !hits.is_empty() {
-            out.insert(cand.to_owned(), hits);
-        }
-    }
-    out
-}
 
 /// Zero-sized default host service runtime implementing [`super::ObserveService`],
 /// [`super::RemediateService`], and [`super::ControlPlaneService`].

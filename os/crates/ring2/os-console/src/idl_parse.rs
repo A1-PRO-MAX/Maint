@@ -32,6 +32,12 @@ impl ParsedIdlInvocation {
         let end = usize::from(self.verb_name_len).min(self.verb_name.len());
         core::str::from_utf8(&self.verb_name[..end]).unwrap_or("")
     }
+
+    #[inline]
+    #[must_use]
+    pub const fn is_preview(&self) -> bool {
+        (self.header.flags & os_abi::constants::IDL_MSG_FLAG_PREVIEW) != 0
+    }
 }
 
 /// Full dynamic IDL command parser driven strictly by read-only [`CatalogProjectionView`]:
@@ -215,7 +221,7 @@ pub fn parse_idl_command<const CAP: usize>(
         header,
         payload_len,
         req_seq: 0,
-        op_kind: contract.op_kind,
+        op_kind: contract.op_kind(),
         required_tier: contract.required_tier,
         contract_flags: contract.contract_flags,
         effect_bits: contract.effect_mask.bits(),

@@ -8,7 +8,7 @@
 //!   with `KernelErrorCode::StalePolicyEpoch` (never transferring old authority to a same-name volume).
 //! - Session termination drains and unmounts every `MountLifetime::Session` entry bound to that session.
 
-use os_abi::crypto::Sha256;
+use os_abi::crypto::sha256_one_block;
 use os_abi::error::KernelErrorCode;
 use os_abi::idl::copy_fixed_ascii;
 use os_abi::operation_abi::{MountAccessMode, MountLifetime, ResourceKind, TypedResourceRef};
@@ -110,7 +110,7 @@ impl ActiveMount {
                 resource_id: 0,
             },
             mode: MountAccessMode::ReadOnly,
-            lifetime: MountLifetime::Session,
+            lifetime: MountLifetime::Task,
             session_id: 0,
             active_refs: 0,
             draining: false,
@@ -134,6 +134,18 @@ impl<const VOLS: usize, const MOUNTS: usize> Default for MemoryVolumeTable<VOLS,
 }
 
 impl<const VOLS: usize, const MOUNTS: usize> MemoryVolumeTable<VOLS, MOUNTS> {
+    pub const ZERO: Self = Self {
+        volumes: [const { MemoryVolume::empty() }; VOLS],
+        mounts: [const { ActiveMount::empty() }; MOUNTS],
+        ns_version: 0,
+        next_mount_id: 0,
+    };
+
+    pub fn init_zeroed(&mut self) {
+        self.ns_version = 1;
+        self.next_mount_id = 1;
+    }
+
     #[must_use]
     pub const fn new() -> Self {
         Self {
@@ -159,6 +171,20 @@ impl<const VOLS: usize, const MOUNTS: usize> MemoryVolumeTable<VOLS, MOUNTS> {
         self.volumes
             .iter()
             .find(|v| v.occupied && v.online && v.volume_id == volume_id)
+    }
+
+    #[must_use]
+    pub fn inspect_volume_by_id(&self, volume_id: u64) -> Option<&MemoryVolume> {
+        self.volumes
+            .iter()
+            .find(|v| v.occupied && v.volume_id == volume_id)
+    }
+
+    #[must_use]
+    pub fn has_active_mount(&self, mount_id: u64) -> bool {
+        self.mounts
+            .iter()
+            .any(|m| m.occupied && !m.draining && m.mount_id == mount_id)
     }
 
     pub fn register_volume(
@@ -265,8 +291,6 @@ impl<const VOLS: usize, const MOUNTS: usize> MemoryVolumeTable<VOLS, MOUNTS> {
         preimage[48] = mode as u8;
         preimage[49] = lifetime as u8;
         preimage[50..54].copy_from_slice(&session_id.to_le_bytes());
-        let mut h = Sha256::new();
-        h.update(&preimage);
         Ok(MountPlan {
             volume_ref: vol_ref,
             namespace_ref: ns_ref,
@@ -275,7 +299,7 @@ impl<const VOLS: usize, const MOUNTS: usize> MemoryVolumeTable<VOLS, MOUNTS> {
             lifetime,
             session_id,
             requires_rw_approval: mode == MountAccessMode::ReadWrite,
-            plan_digest: h.finalize(),
+            plan_digest: sha256_one_block(&preimage),
         })
     }
 

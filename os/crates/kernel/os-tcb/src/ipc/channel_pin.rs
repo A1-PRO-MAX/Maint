@@ -28,6 +28,14 @@ impl SyscallRealmPolicy {
         target_realm: Option<ProcessRealm>,
         is_focus_switch: bool,
     ) -> Result<(), KernelErrorCode> {
+        if matches!(caller_realm, ProcessRealm::DriverHost) {
+            return match op {
+                ClosedSyscallOp::ClockRead
+                | ClosedSyscallOp::UserWaitNotify
+                | ClosedSyscallOp::IrqAckWait => Ok(()),
+                _ => Err(KernelErrorCode::PermissionDenied),
+            };
+        }
         if !caller_realm.is_ring2_user() {
             return Ok(());
         }
@@ -168,6 +176,7 @@ impl<const CAP: usize> PinnedChannelTable<CAP> {
     }
 
     /// Pin an attenuated channel on behalf of a Ring 1 broker (rejects Ring 2 direct creation).
+    #[cold]
     pub fn pin_channel(
         &mut self,
         broker_realm: ProcessRealm,
@@ -192,8 +201,8 @@ impl<const CAP: usize> PinnedChannelTable<CAP> {
         let Some(slot) = self.active.alloc() else {
             return Err(KernelErrorCode::QuotaExceeded);
         };
-        let gen_id = self.next_gen;
-        self.next_gen = self.next_gen.saturating_add(1);
+        let gen_id = self.next_gen.max(1);
+        self.next_gen = gen_id.saturating_add(1);
         let cid = (gen_id << 8) | ((slot as u32) + 1);
         self.slots[slot] = PinnedChannelEntry {
             active: true,
@@ -255,6 +264,7 @@ impl<const CAP: usize> PinnedChannelTable<CAP> {
     }
 
     /// Revoke all pinned channels owned by `(pid, proc_gen)`.
+    #[cold]
     pub fn revoke_by_process(&mut self, pid: u16, proc_gen: u32) -> usize {
         let mut revoked = 0usize;
         for i in self.active.iter() {
@@ -334,6 +344,7 @@ impl<const CAP: usize> TerminalLifecycleAnchorTable<CAP> {
     }
 
     /// Register a terminal anchor strictly on behalf of Ring 1 for a `UserSession` Ring 2 process.
+    #[cold]
     pub fn register_anchor(
         &mut self,
         broker_realm: ProcessRealm,
@@ -364,6 +375,7 @@ impl<const CAP: usize> TerminalLifecycleAnchorTable<CAP> {
     }
 
     /// Atomically tear down a Ring 2 terminal anchor, revoking all its pinned channels & IPC leases.
+    #[cold]
     pub fn teardown_terminal_anchor<const CH: usize, const LS: usize>(
         &mut self,
         pid: u16,

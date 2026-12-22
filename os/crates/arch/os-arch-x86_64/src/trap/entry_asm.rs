@@ -319,6 +319,7 @@ pub fn syscall_entry_addr() -> u64 {
 }
 
 /// Populate `IdtTable256` with all audited exception (`0..=21`) and IRQ (`0x20/0x21/0x24/0xFE/0xFF`) stubs.
+#[cold]
 #[cfg(target_os = "none")]
 pub fn install_default_isr_stubs(idt: &mut crate::cpu::IdtTable256) {
     let base = os_arch_isr_base as *const () as usize as u64;
@@ -378,4 +379,21 @@ pub unsafe fn enter_cpl3_user_process(
 ) -> u64 {
     // SAFETY: Identical audited `swapgs; iretq` CPL3 transition trampoline passing `arg0_rdi` in `rdi`.
     unsafe { os_arch_enter_cpl3_selftest(entry_rip, user_rsp, user_rflags, arg0_rdi) }
+}
+
+/// Atomically unmask interrupts for a single `HLT` sleep (`sti; hlt; cli`, zero lost-wakeup race).
+///
+/// # Safety
+/// Caller MUST execute at CPL0 with `IF == 0`, IDT installed, and a live wake IRQ (e.g. LAPIC timer)
+/// armed so the CPU cannot sleep permanently.
+// ALLOW_REASON: Satisfy both Clippy `# Safety` doc lint and `REV001_UNSAFE_SAFETY` adjacent `SAFETY:` check on added `unsafe fn`.
+#[allow(clippy::unnecessary_safety_comment)]
+#[cfg(target_os = "none")]
+// SAFETY: Caller executes at CPL0 with `IF == 0`, IDT loaded, and a live wake IRQ armed.
+pub unsafe fn halt_until_irq() {
+    // SAFETY: `sti` shadow guarantees atomic entry into `hlt` before pending IRQs are delivered;
+    // `os_arch_common_isr` preserves kernel `GSBASE` (`CS.RPL == 0`) and returns to `cli`.
+    unsafe {
+        core::arch::asm!("sti", "hlt", "cli", options(nomem, nostack));
+    }
 }

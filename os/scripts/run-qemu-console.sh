@@ -9,7 +9,10 @@ set -euo pipefail
 MODE="${1:-ci}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OS_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
-OVMF_CODE="/usr/share/OVMF/OVMF_CODE_4M.fd"
+OVMF_CODE="${OVMF_CODE:-/usr/share/OVMF/OVMF_CODE_4M.fd}"
+if [[ ! -f "${OVMF_CODE}" && -f "/usr/share/OVMF/OVMF_CODE.fd" ]]; then
+    OVMF_CODE="/usr/share/OVMF/OVMF_CODE.fd"
+fi
 
 if [[ ! -f "${OVMF_CODE}" ]]; then
     echo "ERROR: Missing OVMF firmware at ${OVMF_CODE}" >&2
@@ -20,21 +23,26 @@ BOOT_EFI="${OS_DIR}/target/x86_64-unknown-uefi/release/os-boot-uefi.efi"
 KERNEL_ELF="${OS_DIR}/target/x86_64-unknown-none/release/os-kernel"
 SYSD_ELF="${OS_DIR}/target/x86_64-unknown-none/release/os-sysd-bin"
 CONSOLE_ELF="${OS_DIR}/target/x86_64-unknown-none/release/os-console-bin"
+BLKDRV_ELF="${OS_DIR}/target/x86_64-unknown-none/release/os-blkdrv-bin"
 
-if [[ ! -f "${BOOT_EFI}" || ! -f "${KERNEL_ELF}" || ! -f "${SYSD_ELF}" || ! -f "${CONSOLE_ELF}" ]]; then
-    echo "ERROR: Build release artifacts first (os-boot-uefi.efi, os-kernel, os-sysd-bin, os-console-bin)." >&2
+if [[ ! -f "${BOOT_EFI}" || ! -f "${KERNEL_ELF}" || ! -f "${SYSD_ELF}" || ! -f "${CONSOLE_ELF}" || ! -f "${BLKDRV_ELF}" ]]; then
+    echo "ERROR: Build release artifacts first (os-boot-uefi.efi, os-kernel, os-sysd-bin, os-console-bin, os-blkdrv-bin)." >&2
     exit 1
 fi
 
 stage_esp() {
     local esp_dir="$1"
     local boot_mode="$2"
+    local include_blkdrv="${3:-no}"
     rm -rf "${esp_dir}"
     mkdir -p "${esp_dir}/EFI/BOOT" "${esp_dir}/EFI/OS"
     cp "${BOOT_EFI}" "${esp_dir}/EFI/BOOT/BOOTX64.EFI"
     cp "${KERNEL_ELF}" "${esp_dir}/EFI/OS/KERNEL.ELF"
     cp "${SYSD_ELF}" "${esp_dir}/EFI/OS/SYSD.ELF"
     cp "${CONSOLE_ELF}" "${esp_dir}/EFI/OS/CONSOLE.ELF"
+    if [[ "${include_blkdrv}" == "yes" ]]; then
+        cp "${BLKDRV_ELF}" "${esp_dir}/EFI/OS/BLKDRV.ELF"
+    fi
     if [[ "${boot_mode}" == "INTERACTIVE" ]]; then
         printf "INTERACTIVE\n" > "${esp_dir}/EFI/OS/BOOTMODE.CFG"
     fi
@@ -42,13 +50,27 @@ stage_esp() {
 
 if [[ "${MODE}" == "gui" ]]; then
     ESP_DIR="/tmp/nativeos-esp-gui"
-    stage_esp "${ESP_DIR}" "INTERACTIVE"
-    DISPLAY_OPT="gtk"
+    GUI_DISK_IMG="${GUI_DISK_IMG:-/tmp/nativeos-gui-disk.img}"
+    QEMU_DISK_ARGS=()
+    if [[ "${GUI_NO_DISK:-0}" != "1" ]]; then
+        stage_esp "${ESP_DIR}" "INTERACTIVE" "yes"
+        if [[ ! -f "${GUI_DISK_IMG}" ]]; then
+            truncate -s 16M "${GUI_DISK_IMG}"
+        fi
+        QEMU_DISK_ARGS=(
+            -device intel-iommu,caching-mode=on,intremap=off
+            -drive "if=none,id=d0,format=raw,file=${GUI_DISK_IMG}"
+            -device virtio-blk-pci,drive=d0,iommu_platform=on,disable-legacy=on,disable-modern=off
+        )
+    else
+        stage_esp "${ESP_DIR}" "INTERACTIVE" "no"
+    fi
+    DISPLAY_OPT="gtk,zoom-to-fit=off"
     if ! qemu-system-x86_64 -display help 2>/dev/null | grep -q "^gtk"; then
         DISPLAY_OPT="sdl"
     fi
-    echo "[NativeOS] Launching Dual-CPL3 Console (SYSD.ELF CR3#1 + CONSOLE.ELF CR3#2) in QEMU (${DISPLAY_OPT})..."
-    echo "[NativeOS] Click window to type: console.help, sys.status, dev.list, storage.mount, workspace.activate, power.halt"
+    echo "[NativeOS] Launching Dual-CPL3 Console (SYSD.ELF CR3#1 + CONSOLE.ELF CR3#2 + BLKDRV.ELF CR3#3) in QEMU (${DISPLAY_OPT})..."
+    echo "[NativeOS] Click window to type: console.help, sys.status, dev.list, disk.list, storage.mount, workspace.activate, power.halt"
     exec qemu-system-x86_64 \
         -machine q35 \
         -cpu max \
@@ -57,6 +79,7 @@ if [[ "${MODE}" == "gui" ]]; then
         -display "${DISPLAY_OPT}" \
         -drive if=pflash,format=raw,readonly=on,file="${OVMF_CODE}" \
         -drive format=raw,file="fat:rw:${ESP_DIR}" \
+        "${QEMU_DISK_ARGS[@]}" \
         -device isa-debug-exit,iobase=0xf4,iosize=0x04 \
         -serial stdio \
         -no-reboot
@@ -89,9 +112,11 @@ for marker in \
     "OS_BOOT_UEFI_CONSOLE_LOADED" \
     "OS_BOOT_UEFI_PT_AUDITED" \
     "OS_KERNEL_CPL3_SYSCALL_OK" \
+    "OS_KERNEL_ACPI_PCIE_OK" \
     "OS_KERNEL_DUAL_CPL3_LAUNCH" \
     "OS_KERNEL_RING2_ESCALATION_BLOCKED" \
     "OS_KERNEL_WATCHDOG_RERENDER_OK" \
+    "OS_KERNEL_TIMER_PREEMPT_OK" \
     "OS_KERNEL_USER_CONSOLE_LAUNCH" \
     "OS_USER_CONSOLE_SELFCHECK_OK" \
     "OS_KERNEL_LOOP_OK"; do
@@ -201,6 +226,7 @@ try:
     print(f"=== MODE 2 SERIAL LOG (rc={rc}) ===")
     print(buf.decode("utf-8", errors="replace"))
     assert rc == 33, f"Expected Mode 2 exit 33, got {rc}"
+    assert b"OS_KERNEL_ACPI_PCIE_OK" in buf, "Missing OS_KERNEL_ACPI_PCIE_OK"
     assert b"OS_KERNEL_DUAL_CPL3_LAUNCH" in buf, "Missing OS_KERNEL_DUAL_CPL3_LAUNCH"
     assert b"OS_SYSD_HALT_AUTHORIZED" in buf, "Missing OS_SYSD_HALT_AUTHORIZED"
     assert b"OS_USER_CONSOLE_HALT_REQ" in buf, "Missing OS_USER_CONSOLE_HALT_REQ"
@@ -244,3 +270,94 @@ finally:
     if proc.poll() is None:
         proc.kill()
 PY
+
+# Mode 4 + Mode 5: Real Intel VT-d (GCMD.TE) + Isolated CPL3 BLKDRV.ELF (CR3 #3 / ASID=3)
+# Cold-Reboot Persistence (Boot #1 -> #2) + Injected #PF Containment & Auto-Restart (Boot #2 -> #3)
+ESP_M4="/tmp/nativeos-esp-ci-m4"
+DISK_M4="/tmp/nativeos-ci-m4-disk.img"
+LOG_M4_1="/tmp/nativeos-ci-m4-boot1.log"
+LOG_M4_2="/tmp/nativeos-ci-m4-boot2.log"
+LOG_M5_3="/tmp/nativeos-ci-m5-boot3.log"
+rm -f "${DISK_M4}" "${LOG_M4_1}" "${LOG_M4_2}" "${LOG_M5_3}"
+truncate -s 16M "${DISK_M4}"
+
+run_blkdrv_boot() {
+    local boot_idx="$1"
+    local log_file="$2"
+    shift 2
+    # Re-stage clean ESP with BLKDRV.ELF per boot (DISK_M4 persists across cold reboots!)
+    stage_esp "${ESP_M4}" "SELFCHECK" "yes"
+    set +e
+    timeout 30 qemu-system-x86_64 \
+        -machine q35 -cpu max -m 256M -vga std -display none \
+        -device intel-iommu,caching-mode=on,intremap=off \
+        -drive if=pflash,format=raw,readonly=on,file="${OVMF_CODE}" \
+        -drive format=raw,file="fat:rw:${ESP_M4}" \
+        -drive if=none,id=d0,format=raw,file="${DISK_M4}" \
+        -device virtio-blk-pci,drive=d0,iommu_platform=on,disable-legacy=on,disable-modern=off \
+        -device isa-debug-exit,iobase=0xf4,iosize=0x04 \
+        -serial file:"${log_file}" \
+        -no-reboot
+    local rc=$?
+    set -e
+    echo "=== MODE 4/5 BOOT #${boot_idx} SERIAL LOG (rc=${rc}) ==="
+    cat "${log_file}"
+    if [[ "${rc}" -ne 33 ]]; then
+        echo "FAIL: Mode 4/5 Boot #${boot_idx} expected exit 33, got ${rc}" >&2
+        exit 1
+    fi
+    for marker in \
+        "OS_BOOT_UEFI_BLKDRV_LOADED" \
+        "OS_KERNEL_ACPI_PCIE_OK" \
+        "OS_KERNEL_VTD_DENY_OK" \
+        "OS_KERNEL_VTD_DMA_ENFORCED_OK" \
+        "OS_KERNEL_BLKDRV_BOUND_OK" \
+        "OS_USER_CONSOLE_SELFCHECK_OK" \
+        "OS_KERNEL_LOOP_OK" \
+        "$@"; do
+        if ! grep -q "${marker}" "${log_file}"; then
+            echo "FAIL: Mode 4/5 Boot #${boot_idx} missing marker ${marker}" >&2
+            exit 1
+        fi
+    done
+}
+
+run_blkdrv_boot 1 "${LOG_M4_1}" "OS_BLK_PERSIST_WRITE_OK"
+run_blkdrv_boot 2 "${LOG_M4_2}" "OS_BLK_PERSIST_RECOVER_OK" "OS_KERNEL_DRIVER_FAULT_CONTAINED" "OS_SYSD_DRIVER_RESTART_OK"
+run_blkdrv_boot 3 "${LOG_M5_3}" "OS_BLK_PERSIST_RECOVER_OK" "OS_SYSD_DRIVER_RESTART_OK"
+echo "[PASS] Mode 4+5 (Intel VT-d + Isolated CPL3 BLKDRV.ELF CR3#3 Persistence + #PF Fault Containment + Auto-Restart Recovery)"
+
+# Mode 6: Real SMP Multi-Core (`-smp 2`, AP bring-up + Vector 0xFE TLB shootdown + Hybrid work-stealing)
+ESP_M6="/tmp/nativeos-esp-ci-m6"
+LOG_M6="/tmp/nativeos-ci-m6.log"
+rm -f "${LOG_M6}"
+stage_esp "${ESP_M6}" "SELFCHECK"
+set +e
+timeout 30 qemu-system-x86_64 \
+    -machine q35 -smp 2 -cpu max -m 256M -vga std -display none \
+    -drive if=pflash,format=raw,readonly=on,file="${OVMF_CODE}" \
+    -drive format=raw,file="fat:rw:${ESP_M6}" \
+    -device isa-debug-exit,iobase=0xf4,iosize=0x04 \
+    -serial file:"${LOG_M6}" \
+    -no-reboot
+rc_m6=$?
+set -e
+echo "=== MODE 6 SMP SERIAL LOG (rc=${rc_m6}) ==="
+cat "${LOG_M6}"
+if [[ "${rc_m6}" -ne 33 ]]; then
+    echo "FAIL: Mode 6 SMP expected exit 33, got ${rc_m6}" >&2
+    exit 1
+fi
+for marker in \
+    "OS_KERNEL_ACPI_PCIE_OK" \
+    "OS_KERNEL_SMP_AP_ONLINE_OK" \
+    "OS_KERNEL_TLB_SHOOTDOWN_OK" \
+    "OS_KERNEL_SMP_STEAL_OK" \
+    "OS_USER_CONSOLE_SELFCHECK_OK" \
+    "OS_KERNEL_LOOP_OK"; do
+    if ! grep -q "${marker}" "${LOG_M6}"; then
+        echo "FAIL: Mode 6 SMP missing marker ${marker}" >&2
+        exit 1
+    fi
+done
+echo "[PASS] Mode 6 (Real SMP -smp 2 AP Bring-Up + Vector 0xFE TLB Shootdown + Hybrid Work-Stealing exit=33)"

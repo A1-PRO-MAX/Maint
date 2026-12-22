@@ -47,6 +47,20 @@ impl Default for StreamOutputConsumer {
 }
 
 impl StreamOutputConsumer {
+    /// All-zero initializer for `.bss` (`SHT_NOBITS`) static placement.
+    pub const ZERO: Self = Self {
+        budget: RenderFrameBudget::ZERO,
+        active_req_seq: 0,
+        last_chunk_seq: 0,
+        local_render_epoch: 0,
+        last_observed_drops: 0,
+        chunks_consumed_total: 0,
+        stale_chunks_ignored: 0,
+        rerenders_executed: 0,
+        tick_chunks: 0,
+        tick_rows: 0,
+    };
+
     #[must_use]
     pub const fn new(budget: RenderFrameBudget) -> Self {
         Self {
@@ -168,6 +182,31 @@ impl StreamOutputConsumer {
             dropped_gap,
             rerender_triggered,
         })
+    }
+
+    /// Synchronize local render epoch for a single-CRC32C typed table reply, honoring
+    /// Ring 1 watchdog rerender requests identically to streamed chunks.
+    pub fn accept_typed_table_epoch(
+        &mut self,
+        render_epoch: u32,
+        flags: u32,
+        hb: Option<&StreamRenderHeartbeatV2>,
+    ) -> bool {
+        let mut rerender = false;
+        if let Some(h) = hb
+            && self.check_watchdog_epoch(h).is_some()
+        {
+            rerender = true;
+        }
+        let is_token = (flags & u32::from(STREAM_FLAG_RERENDER_EPOCH)) != 0;
+        if is_token || render_epoch > self.local_render_epoch {
+            self.local_render_epoch = render_epoch.max(self.local_render_epoch);
+            self.rerenders_executed = self.rerenders_executed.saturating_add(1);
+            rerender = true;
+        }
+        self.last_chunk_seq = self.last_chunk_seq.saturating_add(1);
+        self.chunks_consumed_total = self.chunks_consumed_total.saturating_add(1);
+        rerender
     }
 
     /// Record a completed L0 framebuffer commit to shared [`StreamRenderHeartbeatV2`] (0 syscalls).

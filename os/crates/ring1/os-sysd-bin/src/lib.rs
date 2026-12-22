@@ -1,7 +1,7 @@
 //! Zero-unsafe Ring 1 CPL3 System & Governance Daemon runtime (`os-sysd-bin`, `\EFI\OS\SYSD.ELF`).
 //!
 //! Executes strictly in isolated hardware address space `CR3 #1 / ASID=1` (`ProcessRealm::GovernanceControl`):
-//! - Owns `IdlSchemaRegistry<32>`, `CompositorEngine<8>`, `TrustedColorPipeline`,
+//! - Owns `IdlSchemaRegistry<40>`, `CompositorEngine<8>`, `TrustedColorPipeline`,
 //!   `ApprovalCardOverlay`, `Ring1ApprovalChannel<8>`, `RenderLivenessWatchdog`,
 //!   `MemoryVolumeTable<8, 16>`, `OperationReceiptLedger<32>`, and `OutputStreamRing<32>`.
 //! - Projects read-only `CatalogProjectionView<32>` to Ring 2 `CONSOLE.ELF` (`CR3 #2 / ASID=2`).
@@ -12,10 +12,16 @@
 #![forbid(unsafe_code)]
 #![doc(hidden)]
 
+mod blk_persist;
 mod dispatch;
 mod modal;
 pub mod query_providers;
+mod reply_fmt;
 pub mod services;
+
+pub use dispatch::DEFAULT_BOOT_WORKSPACES;
+
+use core::sync::atomic::Ordering;
 
 use os_abi::color_abi::ConsoleThemePreset;
 use os_abi::compositor_abi::{
@@ -23,7 +29,7 @@ use os_abi::compositor_abi::{
     SURFACE_LAYER_FLAG_DIRECT_BLIT_ELIGIBLE, SurfaceLayerDescV2,
 };
 use os_abi::console_shm::{
-    ConsoleLiveTelemetryV2, KERN_USER_EXIT_PORTAL_ERR, KERN_USER_EXIT_SELFCHECK_OK,
+    KERN_USER_EXIT_PORTAL_ERR, KERN_USER_EXIT_SELFCHECK_OK, REPLY_KIND_TYPED_TABLE,
     SYSD_WAKE_IDL_REQUEST, SYSD_WAKE_RING2_EXITED, SYSD_WAKE_RING2_FAULTED,
     SYSD_WAKE_WATCHDOG_TICK,
 };
@@ -48,15 +54,15 @@ use os_svc_governance::{
 use os_svc_procmgr::ProcMgrLoop;
 use os_svc_storage::MemoryVolumeTable;
 use os_user_rt::{
-    ConsoleShmPortalView, sys_exit_console, sys_service_bind_channel, sys_surface_commit_batch,
-    sys_wait_notify, user_monotonic_ticks,
+    Ring1PortalView, StaticBssSlot, sys_exit_console, sys_service_bind_channel,
+    sys_surface_commit_batch, sys_wait_notify, user_monotonic_ticks,
 };
 
 pub use services::{BootVolumeSpec, SysdBootManifest};
 
 /// Aggregated zero-heap Ring 1 daemon runtime state (`0` unsafe, `0` alloc).
 pub struct SysdRuntimeState {
-    pub registry: IdlSchemaRegistry<64>,
+    pub registry: IdlSchemaRegistry<40>,
     pub query_routes: QueryProviderRegistry<32>,
     pub handler_routes: ServiceHandlerRegistry<32>,
     pub t2_routes: T2ActionExecutorRegistry<16>,
@@ -75,6 +81,8 @@ pub struct SysdRuntimeState {
     pub frame_seq: u64,
     pub nonce_counter: u64,
     pub upcalls_drained: u64,
+    pub observed_l0_frames: u64,
+    pub discovered_disk_blocks: u64,
 }
 
 impl Default for SysdRuntimeState {
@@ -111,6 +119,8 @@ impl SysdRuntimeState {
             frame_seq: 0,
             nonce_counter: 1,
             upcalls_drained: 0,
+            observed_l0_frames: 0,
+            discovered_disk_blocks: 0,
         }
     }
 
@@ -227,6 +237,8 @@ impl SysdRuntimeState {
     }
 }
 
+static SYSD_STATE: StaticBssSlot<SysdRuntimeState> = StaticBssSlot::new(SysdRuntimeState::ZERO);
+
 /// Safe entry point executed by `_start(portal_va)` inside Ring 1 CPL3 (`CR3 #1 / ASID=1`).
 pub fn run_sysd(portal_va: u64) -> ! {
     let va = if portal_va != 0 {
@@ -234,11 +246,23 @@ pub fn run_sysd(portal_va: u64) -> ! {
     } else {
         KERN_USER_CONSOLE_SHM_VA
     };
-    let Ok(mut portal) = ConsoleShmPortalView::from_user_va(va) else {
+    let Ok(mut portal) = Ring1PortalView::from_user_va(va) else {
         sys_exit_console(KERN_USER_EXIT_PORTAL_ERR);
     };
     let hdr = *portal.header();
-    let mut state = SysdRuntimeState::new();
+    let _ = SYSD_STATE.with_exclusive(|state| {
+        state.init_zeroed_runtime();
+        run_sysd_loop(&mut portal, state, hdr);
+    });
+    sys_exit_console(KERN_USER_EXIT_PORTAL_ERR);
+}
+
+#[inline(never)]
+fn run_sysd_loop(
+    portal: &mut Ring1PortalView,
+    state: &mut SysdRuntimeState,
+    hdr: os_abi::compositor_abi::ConsoleShmPortalHeaderV2,
+) -> ! {
     if state.init_default().is_err() {
         sys_exit_console(KERN_USER_EXIT_PORTAL_ERR);
     }
@@ -290,6 +314,12 @@ pub fn run_sysd(portal_va: u64) -> ! {
     );
 
     let selfcheck_mode = (hdr.boot_mode_flags & CONSOLE_PORTAL_FLAG_SELFCHECK) != 0;
+    if selfcheck_mode {
+        blk_persist::run_boot_block_persistence_probe(portal);
+    } else {
+        state.discovered_disk_blocks =
+            blk_persist::probe_and_seed_online_volumes(portal, &mut state.volumes);
+    }
     let mut selfcheck_watchdog_injected = false;
 
     loop {
@@ -315,6 +345,17 @@ pub fn run_sysd(portal_va: u64) -> ! {
         }
 
         if wake == SYSD_WAKE_WATCHDOG_TICK {
+            let live_theme_id =
+                portal.with_regions(|r| r.heartbeat.active_theme(hdr.theme_preset_id));
+            if let Some(p) = ConsoleThemePreset::from_u16(live_theme_id) {
+                state.color_pipeline.set_preset(p);
+            }
+            if selfcheck_mode && selfcheck_watchdog_injected {
+                portal.with_regions(|r| {
+                    let next = r.heartbeat.requested_rerender_epoch().saturating_add(1);
+                    r.heartbeat.request_rerender_epoch(next);
+                });
+            }
             let directive =
                 portal.with_regions(|r| state.watchdog.poll_heartbeat(r.heartbeat, now_tick));
             if directive.action != RenderWatchdogAction::None {
@@ -344,13 +385,17 @@ pub fn run_sysd(portal_va: u64) -> ! {
         }
 
         if wake == SYSD_WAKE_IDL_REQUEST {
-            let (req, peer, telem) = portal.with_regions(|r| {
+            let telem = portal.read_live_telemetry().unwrap_or_default();
+            let (req, peer, live_theme_id) = portal.with_regions(|r| {
                 (
                     *r.ipc_req,
                     *r.peer,
-                    r.telemetry.unwrap_or_else(ConsoleLiveTelemetryV2::default),
+                    r.heartbeat.active_theme(hdr.theme_preset_id),
                 )
             });
+            if let Some(p) = ConsoleThemePreset::from_u16(live_theme_id) {
+                state.color_pipeline.set_preset(p);
+            }
             let is_t2 = state
                 .registry
                 .lookup_by_id(req.domain_id, req.operation_id)
@@ -358,7 +403,7 @@ pub fn run_sysd(portal_va: u64) -> ! {
             if is_t2 {
                 let wire_len = usize::from(req.wire_len).min(req.wire_args.len());
                 let _ = state.run_t2_approval_modal(
-                    &mut portal,
+                    portal,
                     peer,
                     req.domain_id,
                     req.operation_id,
@@ -378,10 +423,25 @@ pub fn run_sysd(portal_va: u64) -> ! {
                     });
                 }
                 portal.with_regions(|r| {
-                    let _ = state.handle_non_t2_request(&req, peer, telem, now_tick, r.ipc_reply);
-                    if inject_rerender && r.ipc_reply.chunk_count > 0 {
-                        r.ipc_reply.chunks[0].header.flags |= STREAM_FLAG_RERENDER_EPOCH;
-                        r.ipc_reply.chunks[0].header = r.ipc_reply.chunks[0].header.seal();
+                    state.observed_l0_frames =
+                        r.heartbeat.last_committed_frame_seq.load(Ordering::Acquire);
+                    let _ = state.handle_non_t2_with_typed_table(
+                        &req,
+                        peer,
+                        telem,
+                        now_tick,
+                        crate::dispatch::DEFAULT_BOOT_WORKSPACES,
+                        Some(r.typed_table),
+                        r.ipc_reply,
+                    );
+                    if inject_rerender {
+                        if r.ipc_reply.reply_kind == REPLY_KIND_TYPED_TABLE {
+                            r.typed_table.flags |= u32::from(STREAM_FLAG_RERENDER_EPOCH);
+                            r.typed_table.seal_in_place();
+                        } else if r.ipc_reply.chunk_count > 0 {
+                            r.ipc_reply.chunks[0].header.flags |= STREAM_FLAG_RERENDER_EPOCH;
+                            r.ipc_reply.chunks[0].header = r.ipc_reply.chunks[0].header.seal();
+                        }
                     }
                 });
             }

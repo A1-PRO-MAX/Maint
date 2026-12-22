@@ -2,7 +2,9 @@
 //! `#![forbid(unsafe_code)]`, zero heap, 64 B aligned).
 
 use crate::codec::{crc32c_abi, write_bytes};
-use crate::constants::{ABI_USER_SESSION_MAGIC, ABI_VERSION, KERN_CAP_RIGHT_ALL, SVC_TIER_MAX};
+use crate::constants::{
+    ABI_USER_SESSION_MAGIC, ABI_VERSION, KERN_CAP_RIGHT_ALL, SVC_PRINCIPAL_MAX, SVC_TIER_MAX,
+};
 use crate::error::KernelErrorCode;
 
 /// Strongly-typed Plan 9 pipeline stage operator kinds (Zero-PTY, zero text shell).
@@ -146,7 +148,7 @@ impl UserSessionScopeV2 {
     }
 
     #[inline]
-    fn encode_body(&self) -> [u8; 60] {
+    const fn encode_body(&self) -> [u8; 60] {
         let mut out = [0u8; 60];
         let _ = write_bytes(&mut out, 0, &self.magic.to_le_bytes());
         let _ = write_bytes(&mut out, 4, &self.abi_version.to_le_bytes());
@@ -165,7 +167,7 @@ impl UserSessionScopeV2 {
     }
 
     #[must_use]
-    pub fn seal(mut self) -> Self {
+    pub const fn seal(mut self) -> Self {
         self.magic = ABI_USER_SESSION_MAGIC;
         self.abi_version = ABI_VERSION;
         self.crc32c = crc32c_abi(&self.encode_body());
@@ -181,6 +183,7 @@ impl UserSessionScopeV2 {
         }
         if self.session_id == 0
             || self.session_badge == 0
+            || self.principal_kind > SVC_PRINCIPAL_MAX
             || self.max_tier > SVC_TIER_MAX
             || (self.max_rights_mask & !KERN_CAP_RIGHT_ALL) != 0
             || self.max_concurrent_jobs == 0

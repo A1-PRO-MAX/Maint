@@ -9,7 +9,7 @@ use os_abi::constants::{
 };
 use os_abi::crypto::sha256;
 use os_abi::error::KernelErrorCode;
-use os_arch_x86_64::paging::{PTE_NX, PTE_PRESENT, PTE_USER, PTE_WRITE};
+use os_arch_x86_64::paging::{PTE_NX, PTE_PCD, PTE_PRESENT, PTE_PWT, PTE_USER, PTE_WRITE};
 use os_boot_uefi::{
     BootChainInput, BootChainVerifier, BootSlotId, BootSlotMeta, PageFrameSink, PageTableBuilder,
     audit_page_tables_strict, lookup_leaf_pte,
@@ -206,6 +206,37 @@ fn page_table_builder_and_strict_auditor_enforce_wx_guard_null_and_smep() {
 }
 
 #[test]
+fn ensure_hhdm_2m_range_is_idempotent_and_marks_apic_mmio_uc() {
+    let mut sink = MockPageSink::new();
+    let Ok(mut ptb) = PageTableBuilder::new(&mut sink) else {
+        std::process::exit(101);
+    };
+    let rx = PagePerms(KERN_PAGE_PERM_READ | KERN_PAGE_PERM_EXEC);
+    let hhdm = 0xFFFF_8000_0000_0000u64;
+    assert!(ptb.map_page_4k(0xFFFF_FFFF_8000_0000, 0x200000, rx).is_ok());
+    // Map RAM slice + APIC MMIO slice [0xFEC0_0000..0xFF00_0000) and re-map idempotently.
+    assert!(ptb.ensure_hhdm_2m_range(hhdm, 0, 4 * 1024 * 1024).is_ok());
+    assert!(ptb.ensure_hhdm_2m_range(hhdm, 0, 4 * 1024 * 1024).is_ok());
+    assert!(ptb.ensure_hhdm_2m_range(hhdm, 0xFEE0_0000, 4096).is_ok());
+    let pml4 = ptb.pml4_phys();
+    let ram_pte = lookup_leaf_pte(&sink, pml4, hhdm)
+        .ok()
+        .flatten()
+        .unwrap_or(0);
+    assert_eq!(ram_pte & (PTE_PCD | PTE_PWT), 0);
+    assert_ne!(ram_pte & (PTE_PRESENT | PTE_WRITE | PTE_NX), 0);
+    let apic_pte = lookup_leaf_pte(&sink, pml4, hhdm + 0xFEE0_0000)
+        .ok()
+        .flatten()
+        .unwrap_or(0);
+    assert_eq!(apic_pte & (PTE_PCD | PTE_PWT), PTE_PCD | PTE_PWT);
+    assert_eq!(apic_pte & PTE_USER, 0);
+    assert!(
+        audit_page_tables_strict(&sink, pml4, 0xFFFF_FFFF_8000_0000, 0xFFFF_FFFF_8020_0000).is_ok()
+    );
+}
+
+#[test]
 fn boot_chain_verifier_validates_sha256_anti_rollback_and_seals_descriptors() {
     let elf = synthetic_wx_elf64();
     let digest = sha256(&elf);
@@ -277,4 +308,157 @@ fn boot_chain_verifier_validates_sha256_anti_rollback_and_seals_descriptors() {
         BootChainVerifier::verify_and_seal(&bad, &mut norm),
         Err(KernelErrorCode::InvalidCrc)
     );
+}
+
+#[test]
+fn asymmetric_shm_domains_enforce_ring1_ring2_pte_isolation() {
+    use os_abi::constants::{
+        ABI_PAGE_BYTES_U64, KERN_CONSOLE_SHM_CATALOG_OFF, KERN_CONSOLE_SHM_IDL_REQ_OFF,
+        KERN_CONSOLE_SHM_INPUT_CONS_OFF, KERN_CONSOLE_SHM_INPUT_RING_OFF,
+        KERN_CONSOLE_SHM_IPC_REPLY_OFF, KERN_CONSOLE_SHM_LOCALE_OFF, KERN_CONSOLE_SHM_PEER_OFF,
+        KERN_USER_CONSOLE_SHM_VA,
+    };
+    use os_abi::fast_status::CONSOLE_SHM_CONTROL_DOMAINS;
+
+    let mut sink1 = MockPageSink::new();
+    let mut sink2 = MockPageSink::new();
+    let Ok(mut ptb1) = PageTableBuilder::new(&mut sink1) else {
+        std::process::exit(101);
+    };
+    let Ok(mut ptb2) = PageTableBuilder::new(&mut sink2) else {
+        std::process::exit(101);
+    };
+    let shm_phys = 0x0040_0000u64;
+    for slice in CONSOLE_SHM_CONTROL_DOMAINS {
+        let off = u64::from(slice.page_offset) * ABI_PAGE_BYTES_U64;
+        let bytes = u64::from(slice.page_count) * ABI_PAGE_BYTES_U64;
+        if slice.ring1_perms != 0 {
+            assert!(
+                ptb1.map_range_4k(
+                    KERN_USER_CONSOLE_SHM_VA + off,
+                    shm_phys + off,
+                    bytes,
+                    PagePerms(slice.ring1_perms),
+                )
+                .is_ok()
+            );
+        }
+        if slice.ring2_perms != 0 {
+            assert!(
+                ptb2.map_range_4k(
+                    KERN_USER_CONSOLE_SHM_VA + off,
+                    shm_phys + off,
+                    bytes,
+                    PagePerms(slice.ring2_perms),
+                )
+                .is_ok()
+            );
+        }
+    }
+    let pml4_1 = ptb1.pml4_phys();
+    let pml4_2 = ptb2.pml4_phys();
+
+    let assert_ro = |sink: &MockPageSink, pml4: u64, off: u64| {
+        let pte = lookup_leaf_pte(sink, pml4, KERN_USER_CONSOLE_SHM_VA + off)
+            .ok()
+            .flatten()
+            .unwrap_or(0);
+        assert_ne!(pte & PTE_PRESENT, 0);
+        assert_ne!(pte & PTE_USER, 0);
+        assert_ne!(pte & PTE_NX, 0);
+        assert_eq!(pte & PTE_WRITE, 0);
+    };
+    let assert_rw = |sink: &MockPageSink, pml4: u64, off: u64| {
+        let pte = lookup_leaf_pte(sink, pml4, KERN_USER_CONSOLE_SHM_VA + off)
+            .ok()
+            .flatten()
+            .unwrap_or(0);
+        assert_ne!(pte & PTE_PRESENT, 0);
+        assert_ne!(pte & PTE_USER, 0);
+        assert_ne!(pte & PTE_NX, 0);
+        assert_ne!(pte & PTE_WRITE, 0);
+    };
+
+    // Ring 1 (`CR3 #1`): Domain A/C1/C3 RO+NX; Domain B/C2/D RW+NX.
+    assert_ro(&sink1, pml4_1, 0);
+    assert_rw(&sink1, pml4_1, KERN_CONSOLE_SHM_PEER_OFF as u64);
+    assert_ro(&sink1, pml4_1, u64::from(KERN_CONSOLE_SHM_INPUT_RING_OFF));
+    assert_rw(&sink1, pml4_1, KERN_CONSOLE_SHM_INPUT_CONS_OFF as u64);
+    assert_ro(&sink1, pml4_1, u64::from(KERN_CONSOLE_SHM_IDL_REQ_OFF));
+    assert_rw(&sink1, pml4_1, KERN_CONSOLE_SHM_IPC_REPLY_OFF as u64);
+    assert_rw(&sink1, pml4_1, KERN_CONSOLE_SHM_CATALOG_OFF as u64);
+    assert_rw(&sink1, pml4_1, KERN_CONSOLE_SHM_LOCALE_OFF as u64);
+
+    // Ring 2 (`CR3 #2`): Domain B UNMAPPED; Domain A/C1/D RO+NX; Domain C2/C3 RW+NX.
+    assert_ro(&sink2, pml4_2, 0);
+    assert_eq!(
+        lookup_leaf_pte(
+            &sink2,
+            pml4_2,
+            KERN_USER_CONSOLE_SHM_VA + KERN_CONSOLE_SHM_PEER_OFF as u64
+        ),
+        Ok(None)
+    );
+    assert_ro(&sink2, pml4_2, u64::from(KERN_CONSOLE_SHM_INPUT_RING_OFF));
+    assert_rw(&sink2, pml4_2, KERN_CONSOLE_SHM_INPUT_CONS_OFF as u64);
+    assert_rw(&sink2, pml4_2, u64::from(KERN_CONSOLE_SHM_IDL_REQ_OFF));
+    assert_ro(&sink2, pml4_2, KERN_CONSOLE_SHM_IPC_REPLY_OFF as u64);
+    assert_ro(&sink2, pml4_2, KERN_CONSOLE_SHM_CATALOG_OFF as u64);
+    assert_ro(&sink2, pml4_2, KERN_CONSOLE_SHM_LOCALE_OFF as u64);
+}
+
+#[test]
+fn two_phdr_static_blkdrv_elf64_without_writable_data_passes_strict_wx_parse() {
+    use os_abi::boot_handoff::{ELF_PF_R, ELF_PF_X};
+    use os_abi::constants::KERN_DRV_BLK_BASE_VA;
+    use os_boot_uefi::parse_and_validate_blkdrv_elf64;
+
+    // Minimal valid 2-PHDR ELF64 image (PF_R|PF_X `.text` + PF_R `.rodata`, zero `.data`/`.bss`).
+    let mut elf = vec![0u8; 0x3000];
+    elf[0..4].copy_from_slice(&[0x7F, b'E', b'L', b'F']);
+    elf[4] = 2; // ELFCLASS64
+    elf[5] = 1; // ELFDATA2LSB
+    elf[18..20].copy_from_slice(&62u16.to_le_bytes()); // EM_X86_64
+    elf[24..32].copy_from_slice(&KERN_DRV_BLK_BASE_VA.to_le_bytes()); // e_entry
+    elf[32..40].copy_from_slice(&64u64.to_le_bytes()); // e_phoff
+    elf[54..56].copy_from_slice(&56u16.to_le_bytes()); // e_phentsize
+    elf[56..58].copy_from_slice(&2u16.to_le_bytes()); // e_phnum = 2
+
+    let write_phdr = |buf: &mut [u8], idx: usize, flags: u32, off: u64, va: u64, len: u64| {
+        let b = 64 + idx * 56;
+        buf[b..b + 4].copy_from_slice(&1u32.to_le_bytes()); // PT_LOAD
+        buf[b + 4..b + 8].copy_from_slice(&flags.to_le_bytes());
+        buf[b + 8..b + 16].copy_from_slice(&off.to_le_bytes());
+        buf[b + 16..b + 24].copy_from_slice(&va.to_le_bytes());
+        buf[b + 32..b + 40].copy_from_slice(&len.to_le_bytes());
+        buf[b + 40..b + 48].copy_from_slice(&len.to_le_bytes());
+    };
+    write_phdr(
+        &mut elf,
+        0,
+        ELF_PF_R | ELF_PF_X,
+        0x1000,
+        KERN_DRV_BLK_BASE_VA,
+        0x1000,
+    );
+    write_phdr(
+        &mut elf,
+        1,
+        ELF_PF_R,
+        0x2000,
+        KERN_DRV_BLK_BASE_VA + 0x1000,
+        0x1000,
+    );
+
+    let parsed = parse_and_validate_blkdrv_elf64(&elf);
+    assert!(
+        parsed.is_ok(),
+        "2-PHDR static BLKDRV ELF must parse cleanly"
+    );
+    if let Ok(img) = parsed {
+        assert_eq!(img.load_count, 2);
+        assert_eq!(img.entry_vaddr, KERN_DRV_BLK_BASE_VA);
+        assert_eq!(img.load_segments[0].flags, ELF_PF_R | ELF_PF_X);
+        assert_eq!(img.load_segments[1].flags, ELF_PF_R);
+    }
 }

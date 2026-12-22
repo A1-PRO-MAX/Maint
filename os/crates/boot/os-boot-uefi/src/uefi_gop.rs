@@ -32,7 +32,28 @@ const CPL3_SELFTEST_PROBE_CODE: [u8; 19] = [
     0x0F, 0x0B, // ud2
 ];
 
-/// Acquire the active UEFI GOP 32bpp linear framebuffer (preferring 1024x768) and seal a 64 B
+const GOP_SCORES: [(u16, u16, u8); 5] = [
+    (KERN_FB_PREF_WIDTH as u16, KERN_FB_PREF_HEIGHT as u16, 100), // 1280x720 (16:9 exact 156x43 + 22px dock)
+    (1280, 800, 90),                                              // 16:10 exact 156x48 + 22px dock
+    (1366, 768, 80),                                              // 16:9 laptop native
+    (1600, 900, 70),                                              // 16:9 HD+
+    (1024, 768, 60),                                              // 4:3 legacy fallback
+];
+
+fn gop_mode_score(w: u32, h: u32) -> u8 {
+    for (gw, gh, score) in GOP_SCORES {
+        if w == u32::from(gw) && h == u32::from(gh) {
+            return score;
+        }
+    }
+    if (1024..=1920).contains(&w) && (600..=1080).contains(&h) && w * 9 >= h * 14 {
+        50
+    } else {
+        0
+    }
+}
+
+/// Acquire the active UEFI GOP 32bpp linear framebuffer (preferring 16:9 1280x720) and seal a 64 B
 /// [`BootFramebufferDescV2`]. Returns `None` gracefully on pure-headless firmware without GOP.
 ///
 /// # Safety
@@ -52,9 +73,9 @@ pub unsafe fn acquire_uefi_gop(bs: *mut EfiBootServices) -> Option<BootFramebuff
     // SAFETY: `gop` is a non-null aligned UEFI GOP protocol interface.
     let gop_ref = unsafe { gop.as_ref() };
     let mode_ptr = validate_uefi_ptr::<EfiGopMode>(gop_ref.mode.cast_mut().cast())?;
-    // SAFETY: Inspect available modes to select preferred 1024x768 32bpp mode if present.
+    // SAFETY: Inspect available 32bpp modes and choose the highest-scored widescreen geometry.
     let max_mode = unsafe { mode_ptr.as_ref().max_mode }.min(64);
-    let mut best_mode: Option<u32> = None;
+    let mut best_mode: Option<(u32, u8)> = None;
     for m in 0..max_mode {
         let mut info_sz = 0usize;
         let mut info_out = MaybeUninit::<*const EfiGopModeInfo>::uninit();
@@ -68,16 +89,18 @@ pub unsafe fn acquire_uefi_gop(bs: *mut EfiBootServices) -> Option<BootFramebuff
             // SAFETY: Firmware populated valid aligned `EfiGopModeInfo`.
             let info = unsafe { info_nn.as_ref() };
             let is_32bpp = info.pixel_format == 0 || info.pixel_format == 1;
-            if is_32bpp
-                && info.horizontal_resolution == KERN_FB_PREF_WIDTH
-                && info.vertical_resolution == KERN_FB_PREF_HEIGHT
-            {
-                best_mode = Some(m);
-                break;
+            if is_32bpp {
+                let score = gop_mode_score(info.horizontal_resolution, info.vertical_resolution);
+                if score > best_mode.map_or(0, |(_, s)| s) {
+                    best_mode = Some((m, score));
+                    if score == 100 {
+                        break;
+                    }
+                }
             }
         }
     }
-    if let Some(m) = best_mode {
+    if let Some((m, _)) = best_mode {
         let _ = (gop_ref.set_mode)(gop.as_ptr().cast(), m);
     }
     // SAFETY: Re-read and validate active GOP mode descriptor after optional mode switch.
@@ -103,28 +126,31 @@ pub unsafe fn acquire_uefi_gop(bs: *mut EfiBootServices) -> Option<BootFramebuff
         _ => return None,
     };
     let size_bytes = (mode.frame_buffer_size as u64).min(KERN_FB_MAX_BYTES);
-    let fb = BootFramebufferDescV2 {
-        magic: 0,
-        abi_version: 0,
-        pixel_format,
-        flags: KERN_FB_FLAG_PAT_WC_MAPPED,
-        reserved0: 0,
-        width: info.horizontal_resolution,
-        height: info.vertical_resolution,
-        stride_pixels: info.pixels_per_scan_line,
-        phys_base: mode.frame_buffer_base,
-        virt_base: KERN_FB_BASE_VA,
-        size_bytes,
-        reserved1: 0,
-        reserved2: 0,
-        crc32c: 0,
+    let min_bytes = u64::from(info.pixels_per_scan_line)
+        .checked_mul(u64::from(info.vertical_resolution))
+        .and_then(|px| px.checked_mul(4))?;
+    if min_bytes == 0 || size_bytes < min_bytes {
+        return None;
     }
-    .seal();
-    if fb.validate().is_ok() {
-        Some(fb)
-    } else {
-        None
-    }
+    Some(
+        BootFramebufferDescV2 {
+            magic: 0,
+            abi_version: 0,
+            pixel_format,
+            flags: KERN_FB_FLAG_PAT_WC_MAPPED,
+            reserved0: 0,
+            width: info.horizontal_resolution,
+            height: info.vertical_resolution,
+            stride_pixels: info.pixels_per_scan_line,
+            phys_base: mode.frame_buffer_base,
+            virt_base: KERN_FB_BASE_VA,
+            size_bytes,
+            reserved1: 0,
+            reserved2: 0,
+            crc32c: 0,
+        }
+        .seal(),
+    )
 }
 
 /// Map a validated linear framebuffer at `KERN_FB_BASE_VA` with PAT Write-Combining (`WC + NX`).

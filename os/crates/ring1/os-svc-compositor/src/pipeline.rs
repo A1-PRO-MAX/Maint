@@ -1,13 +1,16 @@
 //! Compositor rasterization engine (`CompositorEngine`, `TextSurfaceRasterizer`),
 //! Direct-Blit fastpath, Layer 2 T2 Approval overlay rasterizer, and zero-alloc `FocusLeaseTable`.
 
+use os_abi::bitset_pool::valid_mask_u64;
 use os_abi::color_abi::{ClientPaletteV2, ConsoleThemePreset, TrustedColorSlot, TrustedPaletteV2};
 use os_abi::constants::{
     UI_CONSOLE_APPROVAL_HINT, UI_CONSOLE_APPROVAL_TITLE, UI_GLYPH_HEIGHT_PX, UI_GLYPH_WIDTH_PX,
 };
 use os_abi::display_abi::DirtyRectV2;
 pub use os_abi::display_abi::RasterGridParams;
-use os_abi::display_geom::{draw_ascii_clipped, encode_pixel_v2, rasterize_soa_grid_diff_raw};
+use os_abi::display_geom::{
+    draw_ascii_clipped, encode_pixel_v2, rasterize_soa_grid_diff_raw, write_glyph_row_8px,
+};
 use os_abi::error::KernelErrorCode;
 
 use crate::scene::LayerScene;
@@ -67,6 +70,112 @@ pub fn rasterize_soa_grid_diff(
     out_rects: &mut [DirtyRectV2],
 ) -> (usize, u64) {
     rasterize_soa_grid_diff_raw(params, pixels, out_rects)
+}
+
+/// Draw the horizontal intersection of a Layer 2 Trusted Approval Card with `[band_y_origin, band_y_origin + band_h)`.
+/// Enables exact multi-band rendering of the 520x112 card over a `64 px` (`256 KiB`) Domain E staging surface.
+// ALLOW_REASON: bare-metal band rasterizer accepts scalar geometry directly without heap wrappers.
+#[allow(clippy::too_many_arguments)]
+pub fn rasterize_approval_card_band(
+    pixels: &mut [u32],
+    fb_stride: usize,
+    card: DirtyRectV2,
+    band_y_origin: u16,
+    band_height_px: u16,
+    pixel_format: u16,
+    trusted: TrustedPaletteV2,
+    summary_line: &str,
+) -> Option<DirtyRectV2> {
+    let band_y0 = usize::from(band_y_origin);
+    let band_y1 = band_y0.saturating_add(usize::from(band_height_px));
+    let card_y0 = usize::from(card.y);
+    let card_y1 = card_y0.saturating_add(usize::from(card.height));
+    let y0 = card_y0.max(band_y0);
+    let y1 = card_y1.min(band_y1);
+    if card.is_empty() || y0 >= y1 {
+        return None;
+    }
+    let bg = encode_pixel_v2(trusted.color(TrustedColorSlot::ApprovalBg), pixel_format);
+    let border = encode_pixel_v2(
+        trusted.color(TrustedColorSlot::ApprovalBorder),
+        pixel_format,
+    );
+    let title_fg = encode_pixel_v2(trusted.color(TrustedColorSlot::ApprovalTitle), pixel_format);
+    let body_fg = encode_pixel_v2(
+        trusted.color(TrustedColorSlot::WatchdogBannerFg),
+        pixel_format,
+    );
+    let x0 = usize::from(card.x);
+    let w = usize::from(card.width);
+    let h = usize::from(card.height);
+    for abs_y in y0..y1 {
+        let rel_card_y = abs_y - card_y0;
+        let rel_band_y = abs_y - band_y0;
+        let off = rel_band_y * fb_stride + x0;
+        if let Some(dst) = pixels.get_mut(off..off + w) {
+            if rel_card_y < 2 || rel_card_y + 2 >= h {
+                dst.fill(border);
+            } else {
+                dst.fill(bg);
+                if w >= 4 {
+                    dst[0] = border;
+                    dst[1] = border;
+                    dst[w - 2] = border;
+                    dst[w - 1] = border;
+                }
+            }
+        }
+    }
+    let pad_x = usize::from(UI_GLYPH_WIDTH_PX) * 2;
+    let pad_y = (usize::from(UI_GLYPH_HEIGHT_PX) * 3) / 4;
+    let line_step = usize::from(UI_GLYPH_HEIGHT_PX) + usize::from(UI_GLYPH_HEIGHT_PX) / 2;
+    let gh = usize::from(UI_GLYPH_HEIGHT_PX);
+    let lines = [
+        (card_y0 + pad_y, UI_CONSOLE_APPROVAL_TITLE, title_fg),
+        (card_y0 + pad_y + line_step, summary_line, body_fg),
+        (
+            card_y0 + pad_y + line_step * 2 + gh / 4,
+            UI_CONSOLE_APPROVAL_HINT,
+            border,
+        ),
+    ];
+    let max_x = x0 + w.saturating_sub(pad_x);
+    for (ly, text, fg) in lines {
+        let ly_end = ly.saturating_add(gh);
+        if ly_end <= y0 || ly >= y1 {
+            continue;
+        }
+        let mut cx = x0 + pad_x;
+        for ch in text.chars() {
+            if cx + usize::from(UI_GLYPH_WIDTH_PX) > max_x {
+                break;
+            }
+            let cp = u32::from(ch);
+            let g = if cp <= u32::from(u16::MAX) {
+                cp as u16
+            } else {
+                0x3F
+            };
+            let bits = os_abi::glyph_font::glyph_8x16_ref(g);
+            for (gr, &row_bits) in bits.iter().enumerate() {
+                let py = ly + gr;
+                if py < y0 || py >= y1 {
+                    continue;
+                }
+                let off = (py - band_y0) * fb_stride + cx;
+                if let Some(dst) = pixels.get_mut(off..off + 8) {
+                    write_glyph_row_8px(dst, row_bits, bg, fg);
+                }
+            }
+            cx += usize::from(UI_GLYPH_WIDTH_PX);
+        }
+    }
+    Some(DirtyRectV2 {
+        x: card.x,
+        y: y0 as u16,
+        width: card.width,
+        height: (y1 - y0) as u16,
+    })
 }
 
 /// Draw a Layer 2 Trusted Human Approval Card directly into WB-RAM pixels with crisp border.
@@ -231,12 +340,21 @@ impl<const LAYERS: usize> CompositorEngine<LAYERS> {
     pub const fn snapshot_stats(&self) -> CompositorStatsSnapshot {
         self.stats
     }
+
+    /// Export active client surface clipping leases for Ring 0 data-plane enforcement.
+    pub fn export_surface_leases(
+        &self,
+        out: &mut [os_abi::compositor_abi::SurfaceLeaseV2],
+    ) -> usize {
+        self.scene.export_surface_leases(out)
+    }
 }
 
-/// Zero-alloc fixed-capacity focus-free background edit lease table (`FocusLeaseTable`).
+/// Zero-alloc fixed-capacity focus-free background edit lease table (`FocusLeaseTable`, `1 <= N <= 64`).
 #[derive(Debug, Clone)]
 pub struct FocusLeaseTable<const N: usize = 16> {
     human_focused_window: Option<u32>,
+    occupied_mask: u64,
     object_ids: [u64; N],
     agent_ids: [u32; N],
 }
@@ -250,8 +368,10 @@ impl<const N: usize> Default for FocusLeaseTable<N> {
 impl<const N: usize> FocusLeaseTable<N> {
     #[must_use]
     pub const fn new() -> Self {
+        assert!(N > 0 && N <= 64);
         Self {
             human_focused_window: None,
+            occupied_mask: 0,
             object_ids: [0u64; N],
             agent_ids: [0u32; N],
         }
@@ -274,29 +394,35 @@ impl<const N: usize> FocusLeaseTable<N> {
         if agent_id == 0 || object_id == 0 {
             return Err(KernelErrorCode::InvalidField);
         }
-        let mut free_idx = None;
-        for i in 0..N {
+        let mut m = self.occupied_mask;
+        while m != 0 {
+            let i = m.trailing_zeros() as usize;
+            m &= m - 1;
             if self.object_ids[i] == object_id {
                 if self.agent_ids[i] != agent_id {
                     return Err(KernelErrorCode::ProviderConflict);
                 }
                 return Ok(());
             }
-            if self.object_ids[i] == 0 && free_idx.is_none() {
-                free_idx = Some(i);
-            }
         }
-        let Some(slot) = free_idx else {
+        let free = (!self.occupied_mask) & valid_mask_u64(N);
+        if free == 0 {
             return Err(KernelErrorCode::BackpressureFull);
-        };
+        }
+        let slot = free.trailing_zeros() as usize;
+        self.occupied_mask |= 1u64 << slot;
         self.object_ids[slot] = object_id;
         self.agent_ids[slot] = agent_id;
         Ok(())
     }
 
     pub fn release_background_agent_edit(&mut self, agent_id: u32, object_id: u64) {
-        for i in 0..N {
+        let mut m = self.occupied_mask;
+        while m != 0 {
+            let i = m.trailing_zeros() as usize;
+            m &= m - 1;
             if self.object_ids[i] == object_id && self.agent_ids[i] == agent_id {
+                self.occupied_mask &= !(1u64 << i);
                 self.object_ids[i] = 0;
                 self.agent_ids[i] = 0;
                 return;
