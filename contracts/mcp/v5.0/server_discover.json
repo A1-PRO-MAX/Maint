@@ -1,0 +1,70 @@
+{
+  "_meta": {
+    "cacheScope": "public",
+    "ttlMs": 60000
+  },
+  "capabilities": {
+    "completions": {},
+    "prompts": {
+      "listChanged": false
+    },
+    "resources": {
+      "listChanged": true,
+      "subscribe": true
+    },
+    "tasks": {
+      "cancel": {},
+      "list": {},
+      "requests": {
+        "tools": {
+          "call": {}
+        }
+      },
+      "update": {}
+    },
+    "tools": {
+      "listChanged": true
+    }
+  },
+  "defaultProtocolVersion": "2026-07-28",
+  "extensions": [
+    "io.modelcontextprotocol/tasks"
+  ],
+  "instructions": "Maint exposes stateless host telemetry, audits, remediation planning, and optional safe mutations. All mutating tools default to dryRun=true and require explicit dryRun=false + approve=true (or stateless MRTR elicitation confirmation) to modify host state.",
+  "platform": {
+    "caseSensitivePaths": false,
+    "domains": {
+      "fsOptimization": true,
+      "fsVolume": true,
+      "hostTelemetry": true,
+      "networkProbe": true,
+      "processControl": true,
+      "ruleCatalog": false,
+      "taskAndElevation": true,
+      "typedSubmissionRing": false
+    },
+    "exeSuffix": ".exe",
+    "family": "windows",
+    "id": "win32-native",
+    "ipcSchemes": [
+      "pipe",
+      "\\\\.\\pipe\\"
+    ],
+    "isNative": true,
+    "pathSeparator": "\\",
+    "schemeAwarePaths": false
+  },
+  "protocolVersions": [
+    "2026-07-28"
+  ],
+  "serverInfo": {
+    "_meta": {
+      "binaryStale": false,
+      "runningVersion": "5.0.0"
+    },
+    "name": "Maint",
+    "title": "Maint Host Governance Kernel",
+    "version": "5.0.0"
+  },
+  "stateless": true
+}

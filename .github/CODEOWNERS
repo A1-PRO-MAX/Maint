@@ -19,3 +19,5 @@
 /crates/dev/maint-dev/src/review*          @guilingzhouyi-creator
 /crates/dev/maint-formal-proofs/           @guilingzhouyi-creator
 /benches/baseline.json                     @guilingzhouyi-creator
+/crates/apps/maint-desk/                   @guilingzhouyi-creator
+/contracts/mcp/                            @guilingzhouyi-creator

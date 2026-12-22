@@ -1,0 +1,2184 @@
+{
+  "_meta": {
+    "cacheScope": "private",
+    "ttlMs": 60000
+  },
+  "tools": [
+    {
+      "_meta": {
+        "cluster": "observe",
+        "minProfile": "core",
+        "tier": "read_only",
+        "transports": [
+          "stdio",
+          "http"
+        ]
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Read-only host audit (`audit`) and dynamic subsystem inspector (`inspect`).",
+      "execution": {
+        "taskSupport": "optional"
+      },
+      "inputSchema": {
+        "$defs": {
+          "CandidateMatcher": {
+            "additionalProperties": false,
+            "properties": {
+              "category": {
+                "type": "string"
+              },
+              "id": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "markers": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "id",
+              "markers"
+            ],
+            "type": "object"
+          },
+          "ReclaimRule": {
+            "additionalProperties": false,
+            "properties": {
+              "algorithm": {
+                "enum": [
+                  "delete",
+                  "quarantine",
+                  "compress"
+                ],
+                "type": "string"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "id": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "maxAgeDays": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "root": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "root"
+            ],
+            "type": "object"
+          },
+          "RecognitionRule": {
+            "additionalProperties": false,
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "id": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "minMib": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "pathPattern": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "zone": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "pathPattern"
+            ],
+            "type": "object"
+          }
+        },
+        "properties": {
+          "action": {
+            "default": "audit",
+            "description": "Audit host or inspect subsystem",
+            "enum": [
+              "audit",
+              "inspect"
+            ],
+            "type": "string"
+          },
+          "allZones": {
+            "default": false,
+            "description": "Scan every configured zone depth",
+            "type": "boolean"
+          },
+          "cachedOnly": {
+            "default": false,
+            "description": "Read latest cached audit snapshot",
+            "type": "boolean"
+          },
+          "deep": {
+            "default": false,
+            "description": "Execute deep network egress probe",
+            "type": "boolean"
+          },
+          "expectDaemons": {
+            "default": false,
+            "description": "Require live background daemon processes",
+            "type": "boolean"
+          },
+          "expectNetworkProxy": {
+            "default": false,
+            "description": "Require active network proxy verification",
+            "type": "boolean"
+          },
+          "forceRefresh": {
+            "default": false,
+            "description": "Bypass cache and recompute ledger",
+            "type": "boolean"
+          },
+          "hours": {
+            "default": 168,
+            "description": "Trailing lookback window in hours",
+            "maximum": 8760,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "includeContext": {
+            "default": false,
+            "description": "Include instruction context budget scan",
+            "type": "boolean"
+          },
+          "inspectAction": {
+            "default": "list",
+            "description": "Sub-action for compatibility rule inspector",
+            "enum": [
+              "list",
+              "show",
+              "discover_optional"
+            ],
+            "type": "string"
+          },
+          "limit": {
+            "default": 100,
+            "description": "Maximum result rows to return",
+            "maximum": 500,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "matcher": {
+            "$ref": "#/$defs/CandidateMatcher",
+            "description": "Inline project marker matcher object"
+          },
+          "maxGroups": {
+            "default": 20,
+            "description": "Maximum duplicate hash groups reported",
+            "maximum": 200,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "minKb": {
+            "default": 64,
+            "description": "Minimum duplicate file size KiB",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "mode": {
+            "default": "audit",
+            "description": "Candidate rule probe evaluation mode",
+            "enum": [
+              "audit",
+              "storage_reclaim"
+            ],
+            "type": "string"
+          },
+          "noWsl": {
+            "default": true,
+            "description": "Skip Linux guest filesystem checks",
+            "type": "boolean"
+          },
+          "path": {
+            "description": "Filesystem path for rule probe",
+            "type": "string"
+          },
+          "reclaimRule": {
+            "$ref": "#/$defs/ReclaimRule",
+            "description": "Inline storage reclaim rule specification"
+          },
+          "rule": {
+            "$ref": "#/$defs/RecognitionRule",
+            "description": "Inline recognition rule specification object"
+          },
+          "scope": {
+            "default": "Quick",
+            "description": "Host audit depth scope selector",
+            "enum": [
+              "Quick",
+              "Full",
+              "Security",
+              "Network",
+              "Context"
+            ],
+            "type": "string"
+          },
+          "setupDir": {
+            "description": "Repository setup root directory path",
+            "type": "string"
+          },
+          "since": {
+            "description": "Start date or revision reference",
+            "type": "string"
+          },
+          "target": {
+            "description": "Subsystem target to inspect dynamically",
+            "enum": [
+              "capabilities",
+              "telemetry",
+              "peers",
+              "daemons",
+              "tasks",
+              "context",
+              "dedup",
+              "path_collisions",
+              "eventlog",
+              "extensions",
+              "tz_probe",
+              "docs_verify",
+              "token_ledger",
+              "probe_candidate",
+              "storage_reclaim"
+            ],
+            "type": "string"
+          },
+          "to": {
+            "description": "End date or revision reference",
+            "type": "string"
+          },
+          "version": {
+            "description": "Release version identifier to inspect",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "maint_observe",
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": true,
+        "properties": {
+          "binaryStale": {
+            "type": "boolean"
+          },
+          "collisionCount": {
+            "type": "integer"
+          },
+          "constraints": {
+            "type": "object"
+          },
+          "exists": {
+            "type": "boolean"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "report": {
+            "type": "object"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "object"
+          },
+          "target": {
+            "type": "string"
+          },
+          "triage": {
+            "type": "object"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "verdict": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "type": "object"
+      },
+      "title": "Host Audit & Subsystem Inspector"
+    },
+    {
+      "_meta": {
+        "cluster": "telemetry",
+        "minProfile": "core",
+        "tier": "read_only",
+        "transports": [
+          "stdio",
+          "http"
+        ]
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Inspect headless telemetry reports (`logs`, `memory_file_cache`, `storage_reclaim`, `sessions`, `digest`), OpenMetrics, and OTLP JSON.",
+      "inputSchema": {
+        "properties": {
+          "agent": {
+            "description": "Filter telemetry metrics by agent",
+            "type": "string"
+          },
+          "bucket": {
+            "description": "Time-series aggregation bucket size",
+            "enum": [
+              "auto",
+              "hour",
+              "day"
+            ],
+            "type": "string"
+          },
+          "compact": {
+            "default": true,
+            "description": "Omit verbose raw payload details",
+            "type": "boolean"
+          },
+          "component": {
+            "description": "Filter logs by emitting component",
+            "type": "string"
+          },
+          "days": {
+            "description": "Custom lookback duration in days",
+            "maximum": 3650,
+            "minimum": 0.05,
+            "type": "number"
+          },
+          "domain": {
+            "description": "Filter report by logical domain",
+            "type": "string"
+          },
+          "fromUtc": {
+            "description": "Custom window start UTC timestamp",
+            "type": "string"
+          },
+          "hours": {
+            "default": 24,
+            "description": "Trailing lookback window in hours",
+            "maximum": 8760,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "includeExternal": {
+            "default": false,
+            "description": "Include external log source summaries",
+            "type": "boolean"
+          },
+          "includeLive": {
+            "default": false,
+            "description": "Include currently active session files",
+            "type": "boolean"
+          },
+          "kind": {
+            "description": "Telemetry domain report category selector",
+            "enum": [
+              "logs",
+              "memory_file_cache",
+              "storage_reclaim",
+              "sessions",
+              "digest"
+            ],
+            "type": "string"
+          },
+          "level": {
+            "description": "Filter log entries by severity",
+            "enum": [
+              "TRACE",
+              "DEBUG",
+              "INFO",
+              "WARN",
+              "ERROR",
+              "FATAL"
+            ],
+            "type": "string"
+          },
+          "limit": {
+            "default": 20,
+            "description": "Maximum rows returned per section",
+            "maximum": 500,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "opId": {
+            "description": "Filter logs by operation identifier",
+            "type": "string"
+          },
+          "push": {
+            "default": false,
+            "description": "Dispatch telemetry push to subscribers",
+            "type": "boolean"
+          },
+          "query": {
+            "description": "Full-text search query for sessions",
+            "type": "string"
+          },
+          "refresh": {
+            "default": false,
+            "description": "Recompute digest snapshot before returning",
+            "type": "boolean"
+          },
+          "scope": {
+            "default": "all",
+            "description": "Filter by component origin scope",
+            "enum": [
+              "all",
+              "core",
+              "third_party"
+            ],
+            "type": "string"
+          },
+          "section": {
+            "default": "summary",
+            "description": "Report subsection or export format",
+            "enum": [
+              "summary",
+              "agent",
+              "trace",
+              "categories",
+              "daily",
+              "recent",
+              "insights",
+              "kpis",
+              "curves",
+              "domains",
+              "openmetrics",
+              "otlp",
+              "schema",
+              "all",
+              "tiers",
+              "reclaim",
+              "subagents",
+              "search",
+              "archives",
+              "gateway",
+              "health"
+            ],
+            "type": "string"
+          },
+          "syncHistory": {
+            "default": false,
+            "description": "Synchronize historical ledger before reading",
+            "type": "boolean"
+          },
+          "toUtc": {
+            "description": "Custom window end UTC timestamp",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "Filter logs by trace identifier",
+            "type": "string"
+          },
+          "tzOffsetMinutes": {
+            "description": "Local timezone offset in minutes",
+            "maximum": 840,
+            "minimum": -720,
+            "type": "integer"
+          },
+          "window": {
+            "description": "Named telemetry aggregation time window",
+            "enum": [
+              "24h",
+              "7d",
+              "14d",
+              "30d",
+              "calendar_week",
+              "custom"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "name": "maint_telemetry",
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": true,
+        "properties": {
+          "artifacts": {
+            "type": "object"
+          },
+          "curves": {
+            "type": "array"
+          },
+          "domains": {
+            "type": "object"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "generatedAtUtc": {
+            "type": "string"
+          },
+          "insights": {
+            "type": "array"
+          },
+          "kpis": {
+            "type": "object"
+          },
+          "nextCursor": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "openmetrics": {
+            "type": "string"
+          },
+          "otlp": {
+            "type": "object"
+          },
+          "pushOutcome": {
+            "type": "object"
+          },
+          "schema": {
+            "type": "object"
+          },
+          "schemaVersion": {
+            "type": "string"
+          },
+          "skipped": {
+            "type": "boolean"
+          },
+          "summary": {
+            "type": "object"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "window": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "type": "object"
+      },
+      "title": "Inspect Headless Telemetry & Analytics Reports"
+    },
+    {
+      "_meta": {
+        "cluster": "remediate",
+        "minProfile": "core",
+        "tier": "reversible_local",
+        "transports": [
+          "stdio"
+        ]
+      },
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Remediation cluster (`plan` read-only; mutating actions require `dryRun=false` + `approve=true`).",
+      "execution": {
+        "taskSupport": "optional"
+      },
+      "inputSchema": {
+        "properties": {
+          "action": {
+            "default": "plan",
+            "description": "Remediation operation to execute",
+            "enum": [
+              "plan",
+              "apply_plan",
+              "rollback_plan",
+              "purge_quarantine",
+              "storage_reclaim",
+              "clean",
+              "dedup",
+              "governor",
+              "distill"
+            ],
+            "type": "string"
+          },
+          "agent": {
+            "description": "Filter operation by agent name",
+            "type": "string"
+          },
+          "agents": {
+            "description": "Target AI agents for lifecycle",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "allSafe": {
+            "default": true,
+            "description": "Apply all reversible cleanup rules",
+            "type": "boolean"
+          },
+          "allZones": {
+            "default": false,
+            "description": "Scan every configured zone depth",
+            "type": "boolean"
+          },
+          "approve": {
+            "default": false,
+            "description": "Explicit authorization for mutating execution",
+            "type": "boolean"
+          },
+          "archiveId": {
+            "description": "Archive bundle identifier to restore",
+            "type": "string"
+          },
+          "autoCompactCold": {
+            "default": false,
+            "description": "Transparently compress stale build artifacts",
+            "type": "boolean"
+          },
+          "backfillFtsLimit": {
+            "description": "Maximum FTS backfill session count",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "categories": {
+            "description": "Filter cleanup rules by category",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "compactOnly": {
+            "default": false,
+            "description": "Compress files without deleting anything",
+            "type": "boolean"
+          },
+          "dedupMinKb": {
+            "default": 256,
+            "description": "Minimum plan dedup size KiB",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "dedupRoot": {
+            "description": "Root path for plan dedup",
+            "type": "string"
+          },
+          "dryRun": {
+            "default": true,
+            "description": "Preview changes without disk writes",
+            "type": "boolean"
+          },
+          "forceCargoSweep": {
+            "default": false,
+            "description": "Bypass cargo artifact freshness threshold",
+            "type": "boolean"
+          },
+          "forceInterval": {
+            "default": false,
+            "description": "Bypass minimum interval cooldown guard",
+            "type": "boolean"
+          },
+          "forceLogDistill": {
+            "default": false,
+            "description": "Force diagnostic log distillation run",
+            "type": "boolean"
+          },
+          "forceMemoryFileCacheReport": {
+            "default": false,
+            "description": "Force cache report generation pass",
+            "type": "boolean"
+          },
+          "fullLedgerSync": {
+            "default": false,
+            "description": "Resync full session usage ledger",
+            "type": "boolean"
+          },
+          "ignoreBootQuiet": {
+            "default": false,
+            "description": "Bypass post-boot stabilization delay",
+            "type": "boolean"
+          },
+          "ignoreHwGuard": {
+            "default": false,
+            "description": "Bypass thermal and busy guard",
+            "type": "boolean"
+          },
+          "immediateIfIdle": {
+            "default": false,
+            "description": "Unload idle inference worker immediately",
+            "type": "boolean"
+          },
+          "includeColdSeal": {
+            "description": "Include cold vault archival steps",
+            "type": "boolean"
+          },
+          "includeDormantScan": {
+            "default": false,
+            "description": "Include dormant workspace artifact scan",
+            "type": "boolean"
+          },
+          "includeGit": {
+            "default": false,
+            "description": "Pack eligible repository Git objects",
+            "type": "boolean"
+          },
+          "includeL1Compact": {
+            "description": "Compact hot-tier session transcripts",
+            "type": "boolean"
+          },
+          "includeL4Seal": {
+            "description": "Seal cold archive vault bundles",
+            "type": "boolean"
+          },
+          "includeWsl": {
+            "default": false,
+            "description": "Include Linux guest artifact cleanup",
+            "type": "boolean"
+          },
+          "inferenceOnly": {
+            "default": false,
+            "description": "Run inference worker check only",
+            "type": "boolean"
+          },
+          "lifecycleAuto": {
+            "default": false,
+            "description": "Execute configured session lifecycle policy",
+            "type": "boolean"
+          },
+          "maxGroupsReported": {
+            "default": 50,
+            "description": "Maximum duplicate hash groups reported",
+            "maximum": 500,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "maxSteps": {
+            "default": 25,
+            "description": "Maximum plan steps in response",
+            "maximum": 500,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "maxTempDays": {
+            "default": 7,
+            "description": "Minimum temp file retention days",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "minKb": {
+            "default": 64,
+            "description": "Minimum file size KiB dedup",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "mode": {
+            "default": "audit",
+            "description": "Distillation or deduplication execution mode",
+            "enum": [
+              "audit",
+              "distill",
+              "clean",
+              "export-ir",
+              "seal",
+              "restore",
+              "auto",
+              "auto_by_volume",
+              "refs_clone",
+              "ntfs_immutable_hardlink",
+              "dry_run"
+            ],
+            "type": "string"
+          },
+          "olderThanDays": {
+            "description": "Minimum quarantine age in days",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "onlyZones": {
+            "description": "Restrict scan to listed zones",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "path": {
+            "description": "Target root directory for dedup",
+            "type": "string"
+          },
+          "planPath": {
+            "description": "Saved plan JSON file path",
+            "type": "string"
+          },
+          "query": {
+            "description": "Search filter for session selection",
+            "type": "string"
+          },
+          "reason": {
+            "default": "mcp",
+            "description": "Audit trail reason annotation string",
+            "type": "string"
+          },
+          "reclaimCategories": {
+            "description": "Session artifact categories to reclaim",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "redGb": {
+            "description": "Critical free GiB watermark override",
+            "minimum": 0,
+            "type": "number"
+          },
+          "redPct": {
+            "description": "Critical free percent watermark override",
+            "maximum": 100,
+            "minimum": 0,
+            "type": "number"
+          },
+          "scanBackend": {
+            "default": "auto",
+            "description": "Filesystem volume scan backend strategy",
+            "enum": [
+              "auto",
+              "mft",
+              "worksteal"
+            ],
+            "type": "string"
+          },
+          "sessionId": {
+            "description": "Target specific session identifier string",
+            "type": "string"
+          },
+          "skipGateway": {
+            "default": false,
+            "description": "Skip gateway archive compaction pass",
+            "type": "boolean"
+          },
+          "skipWsl": {
+            "default": false,
+            "description": "Skip Linux guest memory trim",
+            "type": "boolean"
+          },
+          "sources": {
+            "description": "Explicit source paths for distillation",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "subagentGcMode": {
+            "description": "Subagent workspace cleanup strategy mode",
+            "enum": [
+              "off",
+              "trim_artifacts",
+              "quarantine_after_distill",
+              "seal_cold_vault"
+            ],
+            "type": "string"
+          },
+          "subagentMinAgeDays": {
+            "description": "Minimum age days before cleanup",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "summaryOnly": {
+            "default": false,
+            "description": "Return compact step count summary",
+            "type": "boolean"
+          },
+          "syncMemoryBridge": {
+            "description": "Synchronize summaries to memory bridge",
+            "type": "boolean"
+          },
+          "target": {
+            "default": "clean",
+            "description": "Target domain for plan generation",
+            "enum": [
+              "clean",
+              "storage_reclaim",
+              "dedup",
+              "sessions",
+              "all"
+            ],
+            "type": "string"
+          },
+          "watermarkMode": {
+            "description": "Volume space pressure watermark unit",
+            "enum": [
+              "gb",
+              "pct"
+            ],
+            "type": "string"
+          },
+          "wslOnly": {
+            "default": false,
+            "description": "Run Linux guest governor only",
+            "type": "boolean"
+          },
+          "yellowGb": {
+            "description": "Warning free GiB watermark override",
+            "minimum": 0,
+            "type": "number"
+          },
+          "yellowPct": {
+            "description": "Warning free percent watermark override",
+            "maximum": 100,
+            "minimum": 0,
+            "type": "number"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      },
+      "name": "maint_remediate",
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": true,
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "appliedCount": {
+            "type": "integer"
+          },
+          "dryRun": {
+            "type": "boolean"
+          },
+          "estimatedMb": {
+            "type": "number"
+          },
+          "failedCount": {
+            "type": "integer"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "plan": {
+            "type": "object"
+          },
+          "planId": {
+            "type": "string"
+          },
+          "planPath": {
+            "type": "string"
+          },
+          "reclaimableGb": {
+            "type": "number"
+          },
+          "reclaimedMb": {
+            "type": "number"
+          },
+          "restoredCount": {
+            "type": "integer"
+          },
+          "rollbackManifestPath": {
+            "type": "string"
+          },
+          "skippedCount": {
+            "type": "integer"
+          },
+          "stepCount": {
+            "type": "integer"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "verdict": {
+            "type": "string"
+          },
+          "watermark": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "type": "object"
+      },
+      "title": "Plan, Apply, Rollback & Execute Maintenance"
+    },
+    {
+      "_meta": {
+        "cluster": "storage_policy",
+        "minProfile": "core",
+        "tier": "reversible_local",
+        "transports": [
+          "stdio"
+        ]
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Manage recognition zones, cleanup rules, storage reclaim paths, and disk presets.",
+      "execution": {
+        "taskSupport": "optional"
+      },
+      "inputSchema": {
+        "$defs": {
+          "ReclaimPolicy": {
+            "additionalProperties": false,
+            "properties": {
+              "autoSafe": {
+                "type": "boolean"
+              },
+              "redGb": {
+                "minimum": 0,
+                "type": "number"
+              },
+              "watermarkMode": {
+                "enum": [
+                  "gb",
+                  "pct"
+                ],
+                "type": "string"
+              },
+              "yellowGb": {
+                "minimum": 0,
+                "type": "number"
+              }
+            },
+            "type": "object"
+          },
+          "ReclaimRule": {
+            "additionalProperties": false,
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "id": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "maxAgeDays": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "root": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "root"
+            ],
+            "type": "object"
+          },
+          "RecognitionRule": {
+            "additionalProperties": false,
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "id": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "minMib": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "pathPattern": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "zone": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "pathPattern"
+            ],
+            "type": "object"
+          },
+          "RecognitionZone": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "build",
+                  "cache",
+                  "logs",
+                  "sessions",
+                  "custom"
+                ],
+                "type": "string"
+              },
+              "maxDepth": {
+                "maximum": 32,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "root": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "root"
+            ],
+            "type": "object"
+          },
+          "StorageGovPolicy": {
+            "additionalProperties": false,
+            "properties": {
+              "healthyTotalDiskGb": {
+                "minimum": 0,
+                "type": "number"
+              },
+              "hotWindowDays": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "ntfsCompressAfterDays": {
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "WslPolicy": {
+            "additionalProperties": false,
+            "properties": {
+              "distro": {
+                "type": "string"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "tempRetentionDays": {
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "properties": {
+          "action": {
+            "default": "list",
+            "description": "Storage zone or policy action",
+            "enum": [
+              "list",
+              "validate",
+              "register_zone",
+              "unregister_zone",
+              "register_rule",
+              "unregister_rule",
+              "register_reclaim_path",
+              "unregister_reclaim_path",
+              "get_wsl_policy",
+              "set_wsl_policy",
+              "get_reclaim_policy",
+              "set_reclaim_policy",
+              "list_presets",
+              "apply_disk_preset",
+              "get_governance_policy",
+              "set_governance_policy"
+            ],
+            "type": "string"
+          },
+          "approve": {
+            "default": false,
+            "description": "Explicit authorization to persist policy",
+            "type": "boolean"
+          },
+          "dryRun": {
+            "default": true,
+            "description": "Preview changes without persisting policy",
+            "type": "boolean"
+          },
+          "governancePolicy": {
+            "$ref": "#/$defs/StorageGovPolicy",
+            "description": "Storage governance threshold patch object"
+          },
+          "id": {
+            "description": "Zone or rule identifier string",
+            "type": "string"
+          },
+          "name": {
+            "description": "Human-readable zone or rule name",
+            "type": "string"
+          },
+          "preset": {
+            "description": "Predefined disk governance posture preset",
+            "enum": [
+              "read_only",
+              "silent_hygiene",
+              "dev_aggressive"
+            ],
+            "type": "string"
+          },
+          "reclaimPolicy": {
+            "$ref": "#/$defs/ReclaimPolicy",
+            "description": "Automated storage reclaim policy patch"
+          },
+          "reclaimRule": {
+            "$ref": "#/$defs/ReclaimRule",
+            "description": "Storage reclaim rule to register"
+          },
+          "rule": {
+            "$ref": "#/$defs/RecognitionRule",
+            "description": "Cleanup rule specification to register"
+          },
+          "wslPolicy": {
+            "$ref": "#/$defs/WslPolicy",
+            "description": "Linux guest artifact cleanup policy"
+          },
+          "zone": {
+            "$ref": "#/$defs/RecognitionZone",
+            "description": "Recognition zone definition to register"
+          }
+        },
+        "type": "object"
+      },
+      "name": "maint_storage_policy",
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": true,
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "candidates": {
+            "type": "array"
+          },
+          "dryRun": {
+            "type": "boolean"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "persisted": {
+            "type": "boolean"
+          },
+          "rules": {
+            "type": "array"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "zones": {
+            "type": "array"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "type": "object"
+      },
+      "title": "Manage Recognition Zones & Disk Policy"
+    },
+    {
+      "_meta": {
+        "cluster": "control_plane",
+        "minProfile": "standard",
+        "tier": "elevated_system",
+        "transports": [
+          "stdio",
+          "http"
+        ]
+      },
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Unified config, network stacks, daemon, task scheduler, peer federation, and capability governance control plane.",
+      "execution": {
+        "taskSupport": "optional"
+      },
+      "inputSchema": {
+        "$defs": {
+          "DnsDohPatch": {
+            "additionalProperties": true,
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "provider_name": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "GovernanceProfile": {
+            "additionalProperties": false,
+            "properties": {
+              "allowedMutationUriPrefixes": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "defaultPermitTtlSecs": {
+                "maximum": 3600,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "denyAgentSubprocesses": {
+                "type": "boolean"
+              },
+              "failClosedLedger": {
+                "type": "boolean"
+              },
+              "maxDelegationDepth": {
+                "maximum": 8,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "principalCeilings": {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "profileId": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "protectedUriPrefixes": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "schemaVersion": {
+                "const": 4,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "schemaVersion",
+              "profileId"
+            ],
+            "type": "object"
+          },
+          "NetworkProfilePatch": {
+            "additionalProperties": true,
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "preset": {
+                "enum": [
+                  "neutral",
+                  "auto_proxy",
+                  "local_ports",
+                  "relay_doh"
+                ],
+                "type": "string"
+              },
+              "proxy_env_cascade": {
+                "type": "boolean"
+              },
+              "timezone_cascade": {
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "NetworkStackSpec": {
+            "additionalProperties": true,
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "id": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "routeMode": {
+                "enum": [
+                  "direct_first",
+                  "proxy_first",
+                  "direct_only",
+                  "custom"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "type": "object"
+          },
+          "PortsConfigPatch": {
+            "additionalProperties": true,
+            "properties": {
+              "roles": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "schema": {
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "ScheduledTaskSpec": {
+            "additionalProperties": true,
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "id": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "taskPath": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "type": "object"
+          }
+        },
+        "properties": {
+          "action": {
+            "default": "config.inventory",
+            "description": "Control plane action to execute",
+            "enum": [
+              "config.inventory",
+              "config.domains",
+              "config.get",
+              "config.validate",
+              "config.diff",
+              "config.schema",
+              "config.doctor",
+              "config.set",
+              "config.patch",
+              "config.migrate",
+              "config.reset_overlay",
+              "net.get",
+              "net.list_presets",
+              "net.apply_preset",
+              "net.set_config",
+              "net.get_stacks",
+              "net.sync_stacks",
+              "net.register_stack",
+              "net.remove_stack",
+              "net.rollback_stacks",
+              "net.compile_diagnostics",
+              "net.last_known_good_history",
+              "net.diff_stacks",
+              "net.rollback_last_known_good",
+              "daemon.status",
+              "daemon.reload",
+              "tasks.status",
+              "tasks.register",
+              "tasks.unregister",
+              "tasks.run",
+              "tasks.stop",
+              "tasks.enable",
+              "tasks.disable",
+              "tasks.install_all",
+              "tasks.uninstall_all",
+              "peer.status",
+              "peer.dispatch",
+              "peer.wake",
+              "bus.wake",
+              "scope.check",
+              "governance.presets",
+              "governance.inspect",
+              "governance.plan_apply",
+              "governance.apply",
+              "governance.rollback"
+            ],
+            "type": "string"
+          },
+          "approve": {
+            "default": false,
+            "description": "Explicit authorization for control mutation",
+            "type": "boolean"
+          },
+          "dnsDohConfig": {
+            "$ref": "#/$defs/DnsDohPatch",
+            "description": "DNS-over-HTTPS resolver settings patch"
+          },
+          "domain": {
+            "description": "Logical configuration domain identifier",
+            "enum": [
+              "core_host",
+              "storage_gc",
+              "network",
+              "observability_logs",
+              "daemon_runtime",
+              "sessions_memory",
+              "governance_ssot",
+              "user_extensions"
+            ],
+            "type": "string"
+          },
+          "dryRun": {
+            "default": true,
+            "description": "Preview changes without persisting state",
+            "type": "boolean"
+          },
+          "fix": {
+            "default": false,
+            "description": "Apply configuration doctor repairs",
+            "type": "boolean"
+          },
+          "generation": {
+            "description": "Governance profile generation for rollback",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "governancePreset": {
+            "description": "Built-in capability governance profile preset",
+            "enum": [
+              "strict_noninteractive",
+              "agent_sandbox",
+              "headless_server",
+              "microkernel_minimal"
+            ],
+            "type": "string"
+          },
+          "governanceProfile": {
+            "$ref": "#/$defs/GovernanceProfile",
+            "description": "Custom declarative capability governance profile"
+          },
+          "idempotencyKey": {
+            "description": "Deduplication key for mutating dispatch",
+            "type": "string"
+          },
+          "includeDigestTask": {
+            "default": false,
+            "description": "Include telemetry digest scheduled task",
+            "type": "boolean"
+          },
+          "includeElevated": {
+            "default": false,
+            "description": "Include elevated system scheduled tasks",
+            "type": "boolean"
+          },
+          "lastKnownGoodGeneration": {
+            "description": "Last-known-good network generation index",
+            "maximum": 7,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "logComponent": {
+            "description": "Component name for log routing",
+            "type": "string"
+          },
+          "mergeObjects": {
+            "default": true,
+            "description": "Deep-merge objects when patching",
+            "type": "boolean"
+          },
+          "networkProfile": {
+            "$ref": "#/$defs/NetworkProfilePatch",
+            "description": "Network profile runtime settings patch"
+          },
+          "networkStack": {
+            "$ref": "#/$defs/NetworkStackSpec",
+            "description": "Managed network stack specification"
+          },
+          "optional": {
+            "default": false,
+            "description": "Mark scheduled task as optional",
+            "type": "boolean"
+          },
+          "owner": {
+            "description": "Owning subsystem component name string",
+            "type": "string"
+          },
+          "path": {
+            "description": "Filesystem path checked against scope",
+            "type": "string"
+          },
+          "peerId": {
+            "description": "Registered federated peer server identifier",
+            "type": "string"
+          },
+          "pointer": {
+            "description": "RFC 6901 JSON Pointer path",
+            "type": "string"
+          },
+          "portsConfig": {
+            "$ref": "#/$defs/PortsConfigPatch",
+            "description": "Local port band map patch"
+          },
+          "preconditionEtag": {
+            "description": "Expected profile SHA-256 lock tag",
+            "type": "string"
+          },
+          "preset": {
+            "description": "Network configuration posture preset",
+            "enum": [
+              "neutral",
+              "auto_proxy",
+              "local_ports",
+              "relay_doh"
+            ],
+            "type": "string"
+          },
+          "processFamilies": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Executable to family label map",
+            "type": "object"
+          },
+          "reason": {
+            "description": "Audit trail reason for mutation",
+            "type": "string"
+          },
+          "registerElevation": {
+            "default": false,
+            "description": "Register task with elevated privileges",
+            "type": "boolean"
+          },
+          "removeConfig": {
+            "default": true,
+            "description": "Remove task entry from config",
+            "type": "boolean"
+          },
+          "stackId": {
+            "description": "Managed network stack identifier",
+            "type": "string"
+          },
+          "target": {
+            "description": "Config file or task target",
+            "type": "string"
+          },
+          "task": {
+            "$ref": "#/$defs/ScheduledTaskSpec",
+            "description": "Scheduled task registration specification"
+          },
+          "tool": {
+            "description": "Tool name invoked on peer",
+            "type": "string"
+          },
+          "toolArgs": {
+            "additionalProperties": true,
+            "description": "Arguments forwarded to peer tool",
+            "type": "object"
+          },
+          "topic": {
+            "description": "Asynchronous wake notification topic string",
+            "type": "string"
+          },
+          "urgency": {
+            "description": "Async wake delivery priority level",
+            "enum": [
+              "normal",
+              "high"
+            ],
+            "type": "string"
+          },
+          "userScope": {
+            "default": false,
+            "description": "Scope operation to user store",
+            "type": "boolean"
+          },
+          "value": {
+            "description": "JSON value or patch object"
+          },
+          "view": {
+            "default": "effective",
+            "description": "Merged or layer-specific config view",
+            "enum": [
+              "effective",
+              "base",
+              "local_overlay"
+            ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "maint_control_plane",
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": true,
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "diffs": {
+            "type": "array"
+          },
+          "domain": {
+            "type": "string"
+          },
+          "domains": {
+            "type": "array"
+          },
+          "dryRun": {
+            "type": "boolean"
+          },
+          "healthyCount": {
+            "type": "integer"
+          },
+          "hotReloadSignaled": {
+            "type": "object"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "persisted": {
+            "type": "boolean"
+          },
+          "preset": {
+            "type": "string"
+          },
+          "signaled": {
+            "type": "object"
+          },
+          "target": {
+            "type": "string"
+          },
+          "targets": {
+            "type": "array"
+          },
+          "tasks": {
+            "type": "array"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "type": "object"
+      },
+      "title": "Unified Config, Network, Daemon & Tasks Control Plane"
+    },
+    {
+      "_meta": {
+        "cluster": "extensions",
+        "minProfile": "standard",
+        "tier": "reversible_local",
+        "transports": [
+          "stdio"
+        ]
+      },
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Manage agent adapters, component policies, session lifecycle, companion supervision, and custom measures.",
+      "inputSchema": {
+        "$defs": {
+          "CompanionSpec": {
+            "additionalProperties": true,
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "exe": {
+                "type": "string"
+              },
+              "id": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "type": "object"
+          },
+          "CustomMeasureSpec": {
+            "additionalProperties": true,
+            "properties": {
+              "command": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "id": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "command"
+            ],
+            "type": "object"
+          },
+          "IdSpec": {
+            "additionalProperties": true,
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "id": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "type": "object"
+          },
+          "ProjectMarkerSpec": {
+            "additionalProperties": true,
+            "properties": {
+              "id": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "markers": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "id",
+              "markers"
+            ],
+            "type": "object"
+          },
+          "SessionPolicySpec": {
+            "additionalProperties": true,
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "intervalHours": {
+                "maximum": 168,
+                "minimum": 1,
+                "type": "number"
+              }
+            },
+            "type": "object"
+          },
+          "SubagentGcPolicySpec": {
+            "additionalProperties": true,
+            "properties": {
+              "minAgeDays": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "mode": {
+                "enum": [
+                  "off",
+                  "trim_artifacts",
+                  "quarantine_after_distill",
+                  "seal_cold_vault"
+                ],
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "properties": {
+          "action": {
+            "default": "list",
+            "description": "Extension or companion lifecycle action",
+            "enum": [
+              "list",
+              "show",
+              "discover_optional",
+              "apply_discovered",
+              "upsert_adapter",
+              "toggle_adapter",
+              "remove_adapter",
+              "upsert_custom_measure",
+              "toggle_custom_measure",
+              "remove_custom_measure",
+              "probe_custom_markers",
+              "upsert_custom_marker",
+              "remove_custom_marker",
+              "list_companions",
+              "topology",
+              "companion_logs",
+              "upsert_companion",
+              "remove_companion",
+              "pause_companion",
+              "resume_companion",
+              "circuit_reset",
+              "sync_companion",
+              "stop_companion",
+              "set_component_policy",
+              "get_session_lifecycle",
+              "set_session_lifecycle",
+              "list_session_presets",
+              "apply_session_preset",
+              "upsert_adapter_rule",
+              "remove_adapter_rule",
+              "preview_session_lifecycle",
+              "get_subagent_gc",
+              "set_subagent_gc",
+              "preview_subagent_gc"
+            ],
+            "type": "string"
+          },
+          "adapter": {
+            "$ref": "#/$defs/IdSpec",
+            "description": "Agent workspace adapter specification object"
+          },
+          "adapterId": {
+            "description": "Target agent adapter identifier string",
+            "type": "string"
+          },
+          "adapterOverride": {
+            "$ref": "#/$defs/IdSpec",
+            "description": "Partial override for existing adapter"
+          },
+          "agents": {
+            "description": "Filter lifecycle preview by agents",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "approve": {
+            "default": false,
+            "description": "Explicit authorization for extension mutation",
+            "type": "boolean"
+          },
+          "clusterErrors": {
+            "default": false,
+            "description": "Group repeated log error entries",
+            "type": "boolean"
+          },
+          "companion": {
+            "$ref": "#/$defs/CompanionSpec",
+            "description": "Background companion supervisor specification object"
+          },
+          "component": {
+            "description": "Optional subsystem component name selector",
+            "enum": [
+              "memory_bridge",
+              "context_governance",
+              "inference_governance",
+              "session_governance",
+              "session_auto_lifecycle",
+              "subagent_gc",
+              "agent_storage_governance",
+              "telemetry_digest",
+              "extras"
+            ],
+            "type": "string"
+          },
+          "config": {
+            "additionalProperties": true,
+            "description": "Optional component configuration patch object",
+            "type": "object"
+          },
+          "customMarker": {
+            "$ref": "#/$defs/ProjectMarkerSpec",
+            "description": "Custom project marker discovery spec"
+          },
+          "dryRun": {
+            "default": true,
+            "description": "Preview changes without persisting config",
+            "type": "boolean"
+          },
+          "enabled": {
+            "description": "Enable or disable target entry",
+            "type": "boolean"
+          },
+          "extraRule": {
+            "$ref": "#/$defs/IdSpec",
+            "description": "Custom rule appended to adapter"
+          },
+          "force": {
+            "default": false,
+            "description": "Force stop or overwrite entry",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "Extension or companion identifier string",
+            "type": "string"
+          },
+          "includeAppLogs": {
+            "default": false,
+            "description": "Include companion application stderr logs",
+            "type": "boolean"
+          },
+          "includeL1Compact": {
+            "description": "Compact hot-tier session transcripts",
+            "type": "boolean"
+          },
+          "includeL4Seal": {
+            "description": "Seal cold archive vault bundles",
+            "type": "boolean"
+          },
+          "lines": {
+            "description": "Maximum log lines to return",
+            "maximum": 500,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "measure": {
+            "$ref": "#/$defs/CustomMeasureSpec",
+            "description": "Allowlisted custom command measure spec"
+          },
+          "mergeObjects": {
+            "default": true,
+            "description": "Deep-merge objects when updating",
+            "type": "boolean"
+          },
+          "preset": {
+            "description": "Built-in session lifecycle preset name",
+            "enum": [
+              "disabled_readonly",
+              "distill_and_lzx",
+              "balanced_hygiene",
+              "full_lifecycle_vault"
+            ],
+            "type": "string"
+          },
+          "reason": {
+            "description": "Audit trail reason for mutation",
+            "type": "string"
+          },
+          "reclaimCategories": {
+            "description": "Session artifact categories for preview",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "ruleId": {
+            "description": "Target adapter rule identifier string",
+            "type": "string"
+          },
+          "ruleOverride": {
+            "$ref": "#/$defs/IdSpec",
+            "description": "Override for built-in adapter rule"
+          },
+          "sessionPolicy": {
+            "$ref": "#/$defs/SessionPolicySpec",
+            "description": "Session lifecycle policy patch object"
+          },
+          "stopIfDepDown": {
+            "default": false,
+            "description": "Stop companion if dependency fails",
+            "type": "boolean"
+          },
+          "subagentGcMode": {
+            "description": "Subagent workspace cleanup strategy mode",
+            "enum": [
+              "off",
+              "trim_artifacts",
+              "quarantine_after_distill",
+              "seal_cold_vault"
+            ],
+            "type": "string"
+          },
+          "subagentGcPolicy": {
+            "$ref": "#/$defs/SubagentGcPolicySpec",
+            "description": "Subagent cleanup policy settings object"
+          },
+          "subagentMinAgeDays": {
+            "description": "Minimum age days before cleanup",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "syncMemoryBridge": {
+            "description": "Synchronize summaries to memory bridge",
+            "type": "boolean"
+          },
+          "ttlSec": {
+            "description": "Temporary pause duration in seconds",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "userScope": {
+            "default": false,
+            "description": "Target user-scoped extensions store",
+            "type": "boolean"
+          },
+          "waitSec": {
+            "description": "Seconds to wait for transition",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "name": "maint_extensions",
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": true,
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "adapters": {
+            "type": "array"
+          },
+          "companions": {
+            "type": "array"
+          },
+          "dryRun": {
+            "type": "boolean"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "persisted": {
+            "type": "boolean"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "type": "object"
+      },
+      "title": "Manage Agent Adapters & Optional Extensions"
+    }
+  ]
+}
