@@ -13,5 +13,18 @@ user names, tokens, and local paths are not included.
 
 `tests/golden_contract_tests.rs` parses these files with the same v5 descriptors
 used at runtime and asserts the pinned fingerprint. When the upstream baseline
-changes, regenerate the snapshots from the new real worker, review the diff, and
-update the manifest in the same change.
+changes, capture new snapshots from a real worker instead of editing them by
+hand:
+
+```text
+cargo run -p maint-desk --example capture_golden -- \
+  --engine target\debug\maint.exe \
+  --out contracts\mcp\v5.0 \
+  --source-commit <short-sha>
+```
+
+The tool uses an isolated temporary home/out-dir, verifies that the discovery is
+compatible, prevents multi-page tool lists from being silently truncated,
+recomputes tool names and the fingerprint, and writes `server_discover.json`,
+`tools_list.json`, and `manifest.json` as pretty JSON. Review the diff and
+update the manifest commit in the same change.
