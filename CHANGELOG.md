@@ -7,6 +7,9 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- `maint-desk`, `maint-dev`, `deny.toml`, `.cargo/audit.toml`, `osv-scanner.toml`, & `.github/workflows/desk-ci.yml`: Added the M0 Windows Maint Desk desktop shell with Iced 0.14, a resident stateless MCP `2026-07-28` stdio worker client, compatibility and contract reporting, tool-catalog auto-refresh, golden snapshots, and independent desk CI.
+
 ## [5.1.0] - 2026-12-20
 
 ### Added

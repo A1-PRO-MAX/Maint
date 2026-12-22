@@ -63,7 +63,7 @@ impl DeskSettings {
     #[must_use]
     pub fn load(path: &Path) -> Option<Self> {
         let bytes = fs::read(path).ok()?;
-        let settings: Self = serde_json::from_slice(&bytes).ok()?;
+        let settings: Self = serde_json::from_str(std::str::from_utf8(&bytes).ok()?).ok()?;
         (settings.schema_version == SETTINGS_SCHEMA_VERSION).then_some(settings)
     }
 

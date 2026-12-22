@@ -117,7 +117,7 @@ pub fn load_last_operation(path: &Path) -> Option<LastOperationCache> {
         return None;
     }
     let bytes = fs::read(path).ok()?;
-    let cache: LastOperationCache = serde_json::from_slice(&bytes).ok()?;
+    let cache: LastOperationCache = serde_json::from_str(std::str::from_utf8(&bytes).ok()?).ok()?;
     cache.validate().ok()?;
     Some(cache)
 }

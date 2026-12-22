@@ -1140,6 +1140,7 @@ name = "maint-desk"
 version = "5.1.0"
 dependencies = [
  "iced",
+ "maint-core",
  "maint-protocol",
  "serde",
  "serde_json",

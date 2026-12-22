@@ -1,2 +1,4 @@
 [advisories]
-ignore = []
+ignore = [
+    "RUSTSEC-2026-0192", # ttf-parser is unmaintained via Iced 0.14's cosmic-text stack; no fixed upgrade is available.
+]

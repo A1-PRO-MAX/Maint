@@ -1,6 +1,7 @@
 //! Lifecycle of the resident Maint stdio MCP worker process.
 
 use super::settings::DeskSettings;
+use maint_core::config::catalog::BIN_MAINT_EXE;
 use std::ffi::OsString;
 use std::fmt;
 use std::io::Write;
@@ -132,7 +133,11 @@ pub fn locate_maint_exe_with_engine_path(engine_path: Option<&Path>) -> Option<P
 /// Resolve the engine binary in an explicit app directory; useful for tests and packaging checks.
 #[must_use]
 pub fn locate_maint_exe_in_dir(app_dir: &Path, engine_path: Option<&Path>) -> Option<PathBuf> {
-    let file_name = if cfg!(windows) { "maint.exe" } else { "maint" };
+    let file_name = if cfg!(windows) {
+        BIN_MAINT_EXE
+    } else {
+        "maint"
+    };
     let bundled = app_dir.join("bin").join(file_name);
     if bundled.is_file() {
         return Some(bundled);

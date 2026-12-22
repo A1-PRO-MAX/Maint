@@ -11,7 +11,9 @@ all-features = true
 [advisories]
 version = 2
 yanked = "deny"
-ignore = []
+ignore = [
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser 0.25.1 is an unmaintained transitive dependency of Iced 0.14's cosmic-text font stack with no fixed upgrade available" },
+]
 
 [licenses]
 version = 2
@@ -25,6 +27,8 @@ allow = [
     "Apache-2.0 WITH LLVM-exception",
     "BSD-2-Clause",
     "BSD-3-Clause",
+    # Iced's window_clipboard pulls clipboard-win/error-code.
+    "BSL-1.0",
     "CC0-1.0",
     "ISC",
     "MIT-0",
@@ -41,6 +45,20 @@ highlight = "all"
 skip = [
     # windows-core 0.62 proc-macros pull syn 2.0 while serde/thiserror use syn 3.0
     { crate = "syn", version = "=2.0.119", reason = "Required by windows-core 0.62 proc-macros while serde/thiserror use syn 3.0" },
+    # Iced 0.14's winit/font stack overlaps the host dependency graph at parallel versions.
+    { crate = "font-types", version = "=0.10.1", reason = "Iced 0.14 font stack alongside the host's newer font-types" },
+    { crate = "libloading", version = "=0.8.9", reason = "Iced 0.14 winit/glow stack alongside the host's libloading" },
+    { crate = "linux-raw-sys", version = "=0.4.15", reason = "Iced 0.14 winit stack alongside the host's newer linux-raw-sys" },
+    { crate = "read-fonts", version = "=0.35.0", reason = "Iced 0.14 font stack alongside the host's newer read-fonts" },
+    { crate = "rustc-hash", version = "=1.1.0", reason = "Iced 0.14 font stack alongside the host's newer rustc-hash" },
+    { crate = "rustix", version = "=0.38.44", reason = "Iced 0.14 winit stack alongside the host's newer rustix" },
+    { crate = "skrifa", version = "=0.37.0", reason = "Iced 0.14 font stack alongside the host's newer skrifa" },
+    { crate = "thiserror", version = "=1.0.69", reason = "Iced 0.14 font stack alongside the host's newer thiserror" },
+    { crate = "thiserror-impl", version = "=1.0.69", reason = "Iced 0.14 font stack alongside the host's newer thiserror-impl" },
+    { crate = "windows-link", version = "=0.2.1", reason = "Iced 0.14 winit stack alongside the host's newer windows-link" },
+    { crate = "windows-sys", version = "=0.52.0", reason = "Iced 0.14 winit stack alongside the host's newer windows-sys" },
+    { crate = "windows-sys", version = "=0.59.0", reason = "Iced 0.14 winit stack alongside the host's newer windows-sys" },
+    { crate = "windows-sys", version = "=0.61.2", reason = "Iced 0.14 winit stack alongside the host's newer windows-sys" },
 ]
 deny = [
     { name = "openssl-sys", reason = "Use WinHTTP / native Windows TLS rather than OpenSSL C bindings" },

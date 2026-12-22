@@ -27,6 +27,7 @@ bench = false
 workspace = true
 
 [dependencies]
+maint-core.workspace = true
 maint-protocol.workspace = true
 serde.workspace = true
 serde_json.workspace = true

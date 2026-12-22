@@ -1,2 +1,6 @@
 # OSV-Scanner configuration for OpenSSF Scorecard supply-chain checks.
-# Kept aligned with `.cargo/audit.toml` and `deny.toml` (zero ignored vulnerabilities).
+# Kept aligned with `.cargo/audit.toml` and `deny.toml`.
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0192"
+reason = "ttf-parser 0.25.1 is unmaintained via Iced 0.14's cosmic-text stack; no fixed upgrade is available."
