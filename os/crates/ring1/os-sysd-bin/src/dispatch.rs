@@ -26,6 +26,7 @@ use crate::services::{
     IdlCatalogQueryProvider, LiveTelemetryQueryProvider, StorageMountHandler,
     WorkspaceActivateHandler,
 };
+use crate::storage_fs_handlers::StorageFsHandler;
 use crate::storage_handlers::{StorageQueryProvider, StorageSnapshotHandler};
 
 // ALLOW_REASON: bare-metal reply helper forwards scalar SHM metadata without heap wrappers.
@@ -84,6 +85,7 @@ impl SysdRuntimeState {
     /// when provided or falling back to streamed chunks otherwise.
     // ALLOW_REASON: bare-metal Ring 1 dispatcher borrows disjoint SHM reply slots without heap wrappers.
     #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
     pub fn handle_non_t2_with_typed_table(
         &mut self,
         req: &ConsoleIpcRequestV2,
@@ -331,14 +333,17 @@ impl SysdRuntimeState {
                 ws_h.handle(&hctx, target_tbl)
                     .and_then(|opt| opt.ok_or(KernelErrorCode::ToolNotFound))
             }
-            Some(2) => {
-                let mut snap_h = StorageSnapshotHandler {
-                    storage: &mut self.storage,
-                };
-                snap_h
-                    .handle(&hctx, target_tbl)
-                    .and_then(|opt| opt.ok_or(KernelErrorCode::ToolNotFound))
+            Some(2) => StorageSnapshotHandler {
+                storage: &mut self.storage,
             }
+            .handle(&hctx, target_tbl)
+            .and_then(|opt| opt.ok_or(KernelErrorCode::ToolNotFound)),
+            Some(3) => StorageFsHandler {
+                storage: &mut self.storage,
+                schema_fingerprint: req.schema_fingerprint,
+            }
+            .handle(&hctx, target_tbl)
+            .and_then(|opt| opt.ok_or(KernelErrorCode::ToolNotFound)),
             _ => Err(KernelErrorCode::ToolNotFound),
         };
         let dispatch_res = if let Some(tt) = typed_table {
@@ -389,6 +394,8 @@ impl SysdRuntimeState {
                 true
             }
             Ok(ServiceDispatchOutcome::Message { buf, len }) => {
+                self.storage
+                    .record_mount_watch(req.operation_id, is_preview);
                 if let Some(rid) = active_receipt_id {
                     let _ = self.receipts.transition(
                         rid,

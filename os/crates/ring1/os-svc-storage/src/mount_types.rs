@@ -13,6 +13,7 @@ pub struct MemoryVolume {
     pub read_only_media: bool,
     pub needs_journal_replay: bool,
     pub online: bool,
+    pub backing_device_id: u16,
 }
 
 impl MemoryVolume {
@@ -26,6 +27,7 @@ impl MemoryVolume {
             read_only_media: false,
             needs_journal_replay: false,
             online: false,
+            backing_device_id: 0,
         }
     }
 
@@ -76,8 +78,9 @@ pub struct ActiveMount {
     pub lifetime: MountLifetime,
     pub session_id: u32,
     pub active_refs: u16,
+    pub backing_device_id: u16,
     pub draining: bool,
-    pub target_path: [u8; 32],
+    pub target_path: [u8; 48],
     pub target_len: u8,
 }
 
@@ -104,8 +107,9 @@ impl ActiveMount {
             lifetime: MountLifetime::Task,
             session_id: 0,
             active_refs: 0,
+            backing_device_id: 0,
             draining: false,
-            target_path: [0; 32],
+            target_path: [0; 48],
             target_len: 0,
         }
     }

@@ -109,9 +109,25 @@ impl<const VOLS: usize, const MOUNTS: usize> MemoryVolumeTable<VOLS, MOUNTS> {
             read_only_media,
             needs_journal_replay,
             online: true,
+            backing_device_id: (volume_id as u16).max(1),
         };
         self.volumes[free] = rec;
         Ok(free)
+    }
+
+    /// Explicitly bind a volume to its underlying physical disk / pool device ID.
+    pub fn bind_volume_device(
+        &mut self,
+        volume_id: u64,
+        backing_device_id: u16,
+    ) -> Result<(), KernelErrorCode> {
+        let vol = self
+            .volumes
+            .iter_mut()
+            .find(|v| v.occupied && v.volume_id == volume_id)
+            .ok_or(KernelErrorCode::ResourceNotFound)?;
+        vol.backing_device_id = backing_device_id;
+        Ok(())
     }
 
     /// Simulate device hot-unplug & replug: bumps volume generation (invalidating stale plans!).
@@ -224,6 +240,7 @@ impl<const VOLS: usize, const MOUNTS: usize> MemoryVolumeTable<VOLS, MOUNTS> {
         if vol.generation != plan.volume_ref.generation {
             return Err(KernelErrorCode::StalePolicyEpoch);
         }
+        let backing_dev = vol.backing_device_id;
         if self
             .mounts
             .iter()
@@ -246,8 +263,9 @@ impl<const VOLS: usize, const MOUNTS: usize> MemoryVolumeTable<VOLS, MOUNTS> {
             lifetime: plan.lifetime,
             session_id: plan.session_id,
             active_refs: 0,
+            backing_device_id: backing_dev,
             draining: false,
-            target_path: [0; 32],
+            target_path: [0; 48],
             target_len: 0,
         };
         Ok(TypedResourceRef::new(
@@ -298,14 +316,14 @@ impl<const VOLS: usize, const MOUNTS: usize> MemoryVolumeTable<VOLS, MOUNTS> {
         removed
     }
 
-    /// Record the human-readable target path label for an already-committed mount slot.
+    /// Record the human-readable UTF-8 target path (up to 48 B) for a committed mount slot.
     pub fn set_mount_target_path(&mut self, mount_id: u64, target: &str) {
         if let Some(m) = self
             .mounts
             .iter_mut()
             .find(|m| m.occupied && m.mount_id == mount_id)
         {
-            let (buf, len) = copy_fixed_ascii::<32>(target);
+            let (buf, len) = copy_fixed_ascii::<48>(target);
             m.target_path = buf;
             m.target_len = len;
         }

@@ -16,8 +16,12 @@ use os_abi::constants::{
 };
 use os_abi::error::KernelErrorCode;
 use os_abi::upcall_abi::KernelUpcallKind;
-use os_svc_storage::{BlockPoolStore, BlockRecoveryReport, MemoryVolumeTable};
+use os_svc_storage::{
+    BlockPoolStore, BlockRecoveryReport, MemoryVolumeTable, probe_partition_table,
+};
 use os_user_rt::{Ring1PortalView, sys_driver_grant_bind};
+
+use crate::storage_state::SysdStorageState;
 
 const SLOT_BLKDRV: u64 = 2;
 pub const Q2_PERSIST_POOL_UUID: u64 = 0x4741_5445_4F53_5132;
@@ -233,14 +237,13 @@ impl BlockTransportPort for IsolatedBlkDrvPort<'_> {
     }
 }
 
-/// Non-destructively bind an isolated CPL3 `BLKDRV.ELF` disk during interactive boot, keep its
-/// persistent [`BlkDrvHandle`] and recovered [`BlockPoolStore`] alive in `SYSD_STATE`, and register
-/// its real geometry/generation into `volumes` (`0` fake volumes if no VT-d disk is attached).
+/// Non-destructively bind an isolated CPL3 `BLKDRV.ELF` disk during interactive boot, probe GPT/MBR
+/// partitions, keep its persistent [`BlkDrvHandle`] and recovered [`BlockPoolStore`] alive in
+/// `SYSD_STATE`, and register its real geometry/generation into `volumes`.
 pub fn probe_and_seed_online_volumes(
     portal: &mut Ring1PortalView,
     volumes: &mut MemoryVolumeTable<8, 16>,
-    handle_out: &mut BlkDrvHandle,
-    store_out: &mut BlockPoolStore<16>,
+    storage: &mut SysdStorageState,
 ) -> Option<BlockRecoveryReport> {
     if sys_driver_grant_bind(SLOT_BLKDRV, DRV_GRANT_CMD_QUERY, 0, 0) != 1 {
         return None;
@@ -251,9 +254,13 @@ pub fn probe_and_seed_online_volumes(
     let Ok(mut blk) = IsolatedBlkDrvPort::bind_and_start(portal) else {
         return None;
     };
-    let report = store_out.recover_from_disk(&mut blk).ok();
+    if let Ok((scheme, count)) = probe_partition_table(&mut blk, &mut storage.partitions) {
+        storage.partition_scheme = scheme;
+        storage.partition_count = count as u8;
+    }
+    let report = storage.blk_store.recover_from_disk(&mut blk).ok();
     let sb_gen = report.map_or(1u32, |rep| (rep.recovered_records as u32).saturating_add(1));
-    *handle_out = BlkDrvHandle {
+    storage.blk_handle = BlkDrvHandle {
         attached: true,
         grant_epoch: blk.grant_epoch,
         next_seq: blk.next_seq,
@@ -261,6 +268,7 @@ pub fn probe_and_seed_online_volumes(
         supports_flush: blk.supports_flush,
     };
     let _ = volumes.register_volume(1, sb_gen, "blk0", false, false);
+    let _ = volumes.bind_volume_device(1, 1);
     report.or(Some(BlockRecoveryReport {
         gen_epoch: 1,
         recovered_records: 0,

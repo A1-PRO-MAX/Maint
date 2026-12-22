@@ -52,7 +52,7 @@ fn make_dynamic_contract(
 
 #[test]
 fn dynamic_command_registry_supports_o1_lookup_upgrade_and_domain_teardown() {
-    let Ok(mut reg) = IdlSchemaRegistry::<32>::with_builtins() else {
+    let Ok(mut reg) = IdlSchemaRegistry::<40>::with_builtins() else {
         return;
     };
     assert_eq!(reg.count(), os_svc_bus::CORE_DOMAIN_CONTRACT_COUNT);
@@ -71,7 +71,7 @@ fn dynamic_command_registry_supports_o1_lookup_upgrade_and_domain_teardown() {
 
     // Plan 9 mount URI formatting.
     let mut uri = [0u8; 64];
-    let n = IdlSchemaRegistry::<32>::format_plan9_mount_path(&c_v1, &mut uri);
+    let n = IdlSchemaRegistry::<40>::format_plan9_mount_path(&c_v1, &mut uri);
     assert_eq!(
         core::str::from_utf8(&uri[..n]),
         Ok("kern.svc://99/net.nic.stat")

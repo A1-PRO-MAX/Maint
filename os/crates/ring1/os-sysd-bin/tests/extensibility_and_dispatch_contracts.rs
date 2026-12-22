@@ -222,7 +222,10 @@ fn w4b_dynamic_external_domain_registers_across_all_five_registries_and_unknown_
         workspaces: WORKSPACES,
     };
     assert_eq!(state.init_from_manifest(&manifest), Ok(()));
-    assert_eq!(state.registry.count(), 27);
+    assert_eq!(
+        state.registry.count(),
+        os_svc_bus::CORE_DOMAIN_CONTRACT_COUNT
+    );
 
     // 1. Unknown operation MUST fail closed with ToolNotFound (zero fake "OK" fallback!).
     let mut reply = ConsoleIpcReplyV2::empty();

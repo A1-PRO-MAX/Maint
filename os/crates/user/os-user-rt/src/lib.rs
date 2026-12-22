@@ -11,6 +11,7 @@ pub mod app_rt;
 pub mod bss_slot;
 pub mod idl_client;
 pub mod portal;
+pub mod storage;
 pub mod syscall;
 
 /// Ring 2-safe CPL3 syscall wrappers (`0` Ring 1 broker symbols).

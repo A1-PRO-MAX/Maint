@@ -132,9 +132,12 @@ pub const KERN_CONSOLE_SHM_DIRTY_BATCH_OFF: usize = 12_416;
 pub const KERN_CONSOLE_SHM_MAX_DIRTY_RECTS: usize = 48;
 /// Page 4 (`0x4000..0x5000`, Domain C3: R0 RW | R1 RO | R2 RW) — Ring 2 -> Ring 1 IDL request.
 pub const KERN_CONSOLE_SHM_IDL_REQ_OFF: u32 = 16_384;
-/// Pages 5..15 (`0x5000..0x10000`, Domain D: R0 RW | R1 RW | R2 RO) — Reply + Catalog + Optional Locale.
+/// Pages 5..15 (`0x5000..0x10000`, Domain D: R0 RW | R1 RW | R2 RO) — Reply + WatchRing + Catalog + Locale.
 pub const KERN_CONSOLE_SHM_IDL_REP_OFF: u32 = 20_480;
 pub const KERN_CONSOLE_SHM_IPC_REPLY_OFF: usize = 20_480;
+/// Lock-free Ring 1 -> Ring 2 broadcast `StorageWatchRingV2` (576 B in Page 5 free tail `23680..24256`, +0 B RAM).
+pub const KERN_CONSOLE_SHM_STORAGE_WATCH_OFF: usize = 23_680;
+pub const KERN_CONSOLE_SHM_STORAGE_WATCH_SLOTS: usize = 16;
 pub const KERN_CONSOLE_SHM_TYPED_TABLE_OFF: usize = 24_576;
 pub const KERN_CONSOLE_SHM_CATALOG_OFF: usize = 32_768;
 pub const KERN_CONSOLE_SHM_LOCALE_OFF: usize = 57_344;

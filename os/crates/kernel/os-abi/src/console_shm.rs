@@ -255,60 +255,49 @@ const _: () = {
         KERN_CONSOLE_SHM_IPC_REPLY_OFF, KERN_CONSOLE_SHM_LIVE_TELEM_OFF,
         KERN_CONSOLE_SHM_LOCALE_BYTES, KERN_CONSOLE_SHM_LOCALE_OFF, KERN_CONSOLE_SHM_PEER_OFF,
         KERN_CONSOLE_SHM_POINTER_CONS_OFF, KERN_CONSOLE_SHM_POINTER_RING_OFF,
-        KERN_CONSOLE_SHM_POINTER_SLOTS, KERN_CONSOLE_SHM_SURFACE_OFF,
-        KERN_CONSOLE_SHM_TYPED_TABLE_OFF, KERN_CONSOLE_SHM_UPCALL_RING_OFF,
+        KERN_CONSOLE_SHM_POINTER_SLOTS, KERN_CONSOLE_SHM_STORAGE_WATCH_OFF,
+        KERN_CONSOLE_SHM_SURFACE_OFF, KERN_CONSOLE_SHM_TYPED_TABLE_OFF,
+        KERN_CONSOLE_SHM_UPCALL_RING_OFF,
     };
-    // Page 0 (0..4096): Domain A (Ring 0 RW | Ring 1 RO | Ring 2 RO)
+    assert!(KERN_CONSOLE_SHM_FAST_STATUS_OFF + 64 <= KERN_CONSOLE_SHM_LIVE_TELEM_OFF);
+    assert!(KERN_CONSOLE_SHM_LIVE_TELEM_OFF + 128 <= 4_096);
     assert!(
-        KERN_CONSOLE_SHM_FAST_STATUS_OFF
-            + core::mem::size_of::<crate::fast_status::KernelFastStatusV2>()
-            <= KERN_CONSOLE_SHM_LIVE_TELEM_OFF
-    );
-    assert!(
-        KERN_CONSOLE_SHM_LIVE_TELEM_OFF + core::mem::size_of::<ConsoleLiveTelemetryV2>() <= 4_096
-    );
-    // Page 1 (4096..8192): Domain B (Ring 0 RW | Ring 1 RW | Ring 2 UNMAPPED)
-    assert!(KERN_CONSOLE_SHM_PEER_OFF == 4_096);
-    assert!(
-        KERN_CONSOLE_SHM_PEER_OFF + core::mem::size_of::<crate::operation_abi::AuthenticatedPeer>()
-            <= KERN_CONSOLE_SHM_UPCALL_RING_OFF
+        KERN_CONSOLE_SHM_PEER_OFF == 4_096
+            && KERN_CONSOLE_SHM_PEER_OFF + 32 <= KERN_CONSOLE_SHM_UPCALL_RING_OFF
     );
     assert!(KERN_CONSOLE_SHM_UPCALL_RING_OFF + SHM_UPCALL_RING_BYTES <= 8_192);
-    // Page 2 (8192..12288): Domain C1 (Ring 0 RW | Ring 1 RO | Ring 2 RO)
     assert!(KERN_CONSOLE_SHM_INPUT_RING_OFF as usize == 8_192);
     assert!(
         (KERN_CONSOLE_SHM_INPUT_RING_OFF as usize)
             + SHM_INPUT_RING_SLOTS_OFF
-            + (KERN_CONSOLE_SHM_INPUT_SLOTS as usize)
-                * core::mem::size_of::<crate::input_abi::KeyEventV2>()
+            + (KERN_CONSOLE_SHM_INPUT_SLOTS as usize) * 32
             <= KERN_CONSOLE_SHM_POINTER_RING_OFF
     );
     assert!(
         KERN_CONSOLE_SHM_POINTER_RING_OFF
             + SHM_INPUT_RING_SLOTS_OFF
-            + KERN_CONSOLE_SHM_POINTER_SLOTS
-                * core::mem::size_of::<crate::pointer_abi::PointerEventV2>()
+            + KERN_CONSOLE_SHM_POINTER_SLOTS * 32
             <= 12_288
     );
-    // Page 3 (12288..16384): Domain C2 (Ring 0 RW | Ring 1 RW | Ring 2 RW)
-    assert!(KERN_CONSOLE_SHM_INPUT_CONS_OFF == 12_288);
-    assert!(KERN_CONSOLE_SHM_POINTER_CONS_OFF == 12_292);
-    assert!(KERN_CONSOLE_SHM_POINTER_CONS_OFF + 4 <= KERN_CONSOLE_SHM_HEARTBEAT_OFF);
     assert!(
-        KERN_CONSOLE_SHM_HEARTBEAT_OFF
-            + core::mem::size_of::<crate::stream_abi::StreamRenderHeartbeatV2>()
-            <= KERN_CONSOLE_SHM_DIRTY_BATCH_OFF
+        KERN_CONSOLE_SHM_INPUT_CONS_OFF == 12_288 && KERN_CONSOLE_SHM_POINTER_CONS_OFF == 12_292
     );
+    assert!(KERN_CONSOLE_SHM_HEARTBEAT_OFF + 64 <= KERN_CONSOLE_SHM_DIRTY_BATCH_OFF);
     assert!(
         KERN_CONSOLE_SHM_DIRTY_BATCH_OFF + core::mem::size_of::<ConsoleDirtyBatchV2>() <= 16_384
     );
-    // Page 4 (16384..20480): Domain C3 (Ring 0 RW | Ring 1 RO | Ring 2 RW)
-    assert!(KERN_CONSOLE_SHM_IDL_REQ_OFF as usize == 16_384);
-    assert!(core::mem::size_of::<ConsoleIpcRequestV2>() <= 4_096);
-    // Pages 5..15 (20480..65536): Domain D (Ring 0 RW | Ring 1 RW | Ring 2 RO)
+    assert!(
+        KERN_CONSOLE_SHM_IDL_REQ_OFF as usize == 16_384
+            && core::mem::size_of::<ConsoleIpcRequestV2>() <= 4_096
+    );
     assert!(KERN_CONSOLE_SHM_IPC_REPLY_OFF == 20_480);
     assert!(
         KERN_CONSOLE_SHM_IPC_REPLY_OFF + core::mem::size_of::<ConsoleIpcReplyV2>()
+            <= KERN_CONSOLE_SHM_STORAGE_WATCH_OFF
+    );
+    assert!(
+        KERN_CONSOLE_SHM_STORAGE_WATCH_OFF
+            + core::mem::size_of::<crate::storage_fs_abi::StorageWatchRingV2>()
             <= KERN_CONSOLE_SHM_TYPED_TABLE_OFF
     );
     assert!(

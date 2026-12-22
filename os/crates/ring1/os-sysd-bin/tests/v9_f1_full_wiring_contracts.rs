@@ -57,10 +57,13 @@ fn first_chunk_str(reply: &ConsoleIpcReplyV2) -> &str {
 }
 
 #[test]
-fn f1_all_27_core_ops_have_live_routes_and_checked_catalog_marks_unrouted_offline() {
+fn f1_all_core_ops_have_live_routes_and_checked_catalog_marks_unrouted_offline() {
     let mut state = SysdRuntimeState::new();
     assert_eq!(state.init_default(), Ok(()));
-    assert_eq!(state.registry.count(), 27);
+    assert_eq!(
+        state.registry.count(),
+        os_svc_bus::CORE_DOMAIN_CONTRACT_COUNT
+    );
 
     // Every non-local op registered in `CORE_DOMAIN_SERVICES` MUST be backed by one of the 3 route tables.
     let mut checked = 0usize;
@@ -89,7 +92,7 @@ fn f1_all_27_core_ops_have_live_routes_and_checked_catalog_marks_unrouted_offlin
             );
             true
         });
-    assert_eq!(checked, 27);
+    assert_eq!(checked, os_svc_bus::CORE_DOMAIN_CONTRACT_COUNT);
 
     // Checked projection marks routed ops ExecutableNow, and marks an unrouted op Discoverable.
     let mut view: CatalogProjectionView<32> = CatalogProjectionView::new();

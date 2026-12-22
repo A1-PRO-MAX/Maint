@@ -10,6 +10,7 @@ use os_abi::constants::{
 use os_abi::error::KernelErrorCode;
 use os_abi::idl::{IdlCellV2, IdlColumnDescV2, IdlFieldValue, IdlResultTableV2};
 use os_abi::operation_abi::{MountAccessMode, MountLifetime};
+use os_abi::storage_fs_abi::StorageWatchKind;
 use os_svc_bus::{
     ApprovedActionBinding, HandlerContext, QueryContext, QueryProviderPort, ServiceDispatchOutcome,
     ServiceHandlerPort, T2ActionExecutorPort,
@@ -226,7 +227,12 @@ impl QueryProviderPort for StorageQueryProvider<'_> {
                 }
                 Ok(true)
             }
-            _ => Ok(false),
+            _ => crate::storage_fs_handlers::handle_storage_fs_query(
+                self.storage,
+                ctx,
+                self.schema_fingerprint,
+                out,
+            ),
         }
     }
 }
@@ -259,6 +265,12 @@ impl ServiceHandlerPort for StorageSnapshotHandler<'_> {
             return Ok(Some(ServiceDispatchOutcome::message_bytes(&buf[..p])));
         }
         self.storage.snapshot_count = next_snap;
+        self.storage.record_watch(
+            StorageWatchKind::SnapshotCreated,
+            1,
+            1,
+            u64::from(next_snap),
+        );
         let durable_blk = self.storage.blk_handle.attached && self.storage.blk_store.is_formatted();
         if durable_blk {
             self.storage.pending_op = PendingBlkOp::PersistSnapshot(next_snap);
@@ -324,6 +336,8 @@ impl T2ActionExecutorPort for DiskFormatT2Executor<'_> {
         let cap = self.storage.blk_handle.total_4k_blocks();
         self.storage.snapshot_count = 0;
         self.storage.sync_online_blk0(cap, 0, u64::from(new_gen));
+        self.storage
+            .record_watch(StorageWatchKind::PoolFormatted, 1, 1, 0);
         let mut buf = [0u8; 128];
         let mut p = copy_ascii_at(&mut buf, 0, "RING1 T2 DISK FORMATTED: blk0 gen=");
         p = write_u64_dec(&mut buf, p, u64::from(new_gen));

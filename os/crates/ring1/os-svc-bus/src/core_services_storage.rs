@@ -5,19 +5,23 @@ use os_abi::constants::{
     DOMAIN_NS, DOMAIN_STORAGE, IDL_EFFECT_DESTRUCTIVE, IDL_EFFECT_MUTATE_PERSISTENT,
     IDL_EFFECT_WRITE_EPHEMERAL, IDL_PARAM_HAS_BOUNDS, IDL_PARAM_REQUIRED, KERN_CAP_RIGHT_CONFIGURE,
     KERN_CAP_RIGHT_INVOKE, KERN_CAP_RIGHT_WRITE, OP_NS_STAT, OP_NS_WORKSPACE_ACTIVATE,
-    OP_STORAGE_CACHE_PLAN, OP_STORAGE_DISK_FORMAT, OP_STORAGE_DISK_LIST, OP_STORAGE_GROWTH_QUERY,
-    OP_STORAGE_MOUNT, OP_STORAGE_POOL_INSPECT, OP_STORAGE_SNAPSHOT, OP_STORAGE_UNMOUNT,
-    SVC_TIER_T1_REVERSIBLE, SVC_TIER_T2_ELEVATED,
+    OP_STORAGE_CACHE_PLAN, OP_STORAGE_COLLECTION_CREATE, OP_STORAGE_DELETE, OP_STORAGE_DISK_FORMAT,
+    OP_STORAGE_DISK_LIST, OP_STORAGE_DISK_PARTITIONS, OP_STORAGE_GROWTH_QUERY, OP_STORAGE_LIST,
+    OP_STORAGE_MOUNT, OP_STORAGE_POOL_INSPECT, OP_STORAGE_SNAPSHOT, OP_STORAGE_STAT,
+    OP_STORAGE_UNMOUNT, SVC_TIER_T1_REVERSIBLE, SVC_TIER_T2_ELEVATED,
 };
-use os_abi::idl::{IdlParamSpecV2, IdlPrimitiveType, copy_fixed_ascii};
+use os_abi::idl::{IdlParamSpecV2, IdlPrimitiveType as T, copy_fixed_ascii};
 use os_abi::native_bus::NativeOpKind;
 
 use crate::core_services::{CoreDomainDescriptor, F_T1, F_T2, OpDef, ro};
 
+const REQ: u8 = IDL_PARAM_REQUIRED;
+const BND: u8 = IDL_PARAM_HAS_BOUNDS;
+
 const fn p(
     field_id: u16,
     name: &str,
-    prim_type: IdlPrimitiveType,
+    prim_type: T,
     flags: u8,
     min_val: u64,
     max_val: u64,
@@ -40,32 +44,11 @@ const fn p(
     }
 }
 
-pub(crate) const P_NAME: &[IdlParamSpecV2] = &[p(
-    1,
-    "name",
-    IdlPrimitiveType::BoundedUtf8,
-    IDL_PARAM_REQUIRED,
-    0,
-    48,
-)];
-pub(crate) const P_APPROVAL: &[IdlParamSpecV2] =
-    &[p(1, "approval-id", IdlPrimitiveType::U64, 0, 1, u64::MAX)];
-pub(crate) const P_DEV_OPT: &[IdlParamSpecV2] = &[p(
-    1,
-    "device",
-    IdlPrimitiveType::U16,
-    IDL_PARAM_HAS_BOUNDS,
-    1,
-    1024,
-)];
-pub(crate) const P_JOB_CANCEL: &[IdlParamSpecV2] = &[p(
-    1,
-    "job-id",
-    IdlPrimitiveType::U64,
-    IDL_PARAM_REQUIRED | IDL_PARAM_HAS_BOUNDS,
-    1,
-    u64::MAX,
-)];
+pub(crate) const P_NAME: &[IdlParamSpecV2] = &[p(1, "name", T::BoundedUtf8, REQ, 0, 48)];
+pub(crate) const P_APPROVAL: &[IdlParamSpecV2] = &[p(1, "approval-id", T::U64, 0, 1, u64::MAX)];
+pub(crate) const P_DEV_OPT: &[IdlParamSpecV2] = &[p(1, "device", T::U16, BND, 1, 1024)];
+pub(crate) const P_JOB_CANCEL: &[IdlParamSpecV2] =
+    &[p(1, "job-id", T::U64, REQ | BND, 1, u64::MAX)];
 
 pub(crate) const fn pack_value_hints(
     params: &mut [IdlParamSpecV2],
@@ -138,87 +121,67 @@ pub(crate) const fn core_domain_base_offset(domain_id: u16) -> Option<usize> {
 }
 
 const P_CACHE_PLAN: &[IdlParamSpecV2] = &[
-    p(
-        1,
-        "older-than",
-        IdlPrimitiveType::DurationSecs,
-        IDL_PARAM_HAS_BOUNDS,
-        1,
-        31_536_000,
-    ),
-    p(
-        2,
-        "limit",
-        IdlPrimitiveType::ByteSize,
-        IDL_PARAM_HAS_BOUNDS,
-        4096,
-        1 << 40,
-    ),
+    p(1, "older-than", T::DurationSecs, BND, 1, 31_536_000),
+    p(2, "limit", T::ByteSize, BND, 4096, 1 << 40),
 ];
 const P_DISK_FMT: &[IdlParamSpecV2] = &[
-    p(
-        1,
-        "device",
-        IdlPrimitiveType::U16,
-        IDL_PARAM_REQUIRED | IDL_PARAM_HAS_BOUNDS,
-        1,
-        1024,
-    ),
-    p(2, "approval-id", IdlPrimitiveType::U64, 0, 1, u64::MAX),
+    p(1, "device", T::U16, REQ | BND, 1, 1024),
+    p(2, "approval-id", T::U64, 0, 1, u64::MAX),
 ];
-const P_GROWTH: &[IdlParamSpecV2] = &[p(
-    1,
-    "window",
-    IdlPrimitiveType::DurationSecs,
-    IDL_PARAM_HAS_BOUNDS,
-    3600,
-    31_536_000,
-)];
-const P_NS_STAT: &[IdlParamSpecV2] = &[p(
-    1,
-    "volume-id",
-    IdlPrimitiveType::U64,
-    IDL_PARAM_HAS_BOUNDS,
-    1,
-    1024,
-)];
+const P_GROWTH: &[IdlParamSpecV2] = &[p(1, "window", T::DurationSecs, BND, 3600, 31_536_000)];
+const P_NS_STAT: &[IdlParamSpecV2] = &[p(1, "volume-id", T::U64, BND, 1, 1024)];
 const P_MOUNT: &[IdlParamSpecV2] = &[
-    p(
-        1,
-        "volume-id",
-        IdlPrimitiveType::U64,
-        IDL_PARAM_REQUIRED | IDL_PARAM_HAS_BOUNDS,
-        1,
-        1024,
-    ),
-    p(
-        2,
-        "target",
-        IdlPrimitiveType::BoundedUtf8,
-        IDL_PARAM_REQUIRED,
-        0,
-        48,
-    ),
-    p(3, "mode", IdlPrimitiveType::BoundedUtf8, 0, 0, 16),
-    p(
-        4,
-        "expected-gen",
-        IdlPrimitiveType::U32,
-        IDL_PARAM_HAS_BOUNDS,
-        1,
-        u32::MAX as u64,
-    ),
-    p(5, "approval-id", IdlPrimitiveType::U64, 0, 1, u64::MAX),
-    p(6, "lifetime", IdlPrimitiveType::BoundedUtf8, 0, 0, 16),
+    p(1, "volume-id", T::U64, REQ | BND, 1, 1024),
+    p(2, "target", T::BoundedUtf8, REQ, 0, 48),
+    p(3, "mode", T::BoundedUtf8, 0, 0, 16),
+    p(4, "expected-gen", T::U32, BND, 1, u32::MAX as u64),
+    p(5, "approval-id", T::U64, 0, 1, u64::MAX),
+    p(6, "lifetime", T::BoundedUtf8, 0, 0, 16),
 ];
-const P_UNMOUNT: &[IdlParamSpecV2] = &[p(
-    1,
-    "target",
-    IdlPrimitiveType::BoundedUtf8,
-    IDL_PARAM_REQUIRED,
-    0,
-    48,
-)];
+const P_UNMOUNT: &[IdlParamSpecV2] = &[p(1, "target", T::BoundedUtf8, REQ, 0, 48)];
+const P_STOR_LIST: &[IdlParamSpecV2] = &[
+    p(1, "parent", T::U64, BND, 1, u64::MAX),
+    p(2, "cursor", T::U32, 0, 0, u32::MAX as u64),
+    p(3, "limit", T::U16, BND, 1, 24),
+    p(4, "purpose", T::U16, 0, 0, u16::MAX as u64),
+];
+const P_STOR_STAT: &[IdlParamSpecV2] = &[
+    p(1, "id", T::U64, BND, 1, u64::MAX),
+    p(2, "tree", T::Bool, 0, 0, 1),
+];
+const P_STOR_CREATE: &[IdlParamSpecV2] = &[
+    p(1, "parent", T::U64, BND, 1, u64::MAX),
+    p(2, "name", T::BoundedUtf8, REQ, 0, 43),
+    p(3, "kind", T::BoundedUtf8, 0, 0, 16),
+    p(4, "purpose", T::U16, 0, 0, u16::MAX as u64),
+];
+const P_STOR_DELETE: &[IdlParamSpecV2] = &[
+    p(1, "id", T::U64, REQ | BND, 2, u64::MAX),
+    p(2, "restore", T::Bool, 0, 0, 1),
+];
+
+const fn t1_storage(
+    name: &'static str,
+    summary: &'static str,
+    operation_id: u32,
+    required_rights: u32,
+    params: &'static [IdlParamSpecV2],
+    value_hints: &'static [(u16, &'static str)],
+) -> OpDef {
+    OpDef {
+        name,
+        summary,
+        domain_id: DOMAIN_STORAGE,
+        operation_id,
+        op_kind: NativeOpKind::Execute,
+        required_tier: SVC_TIER_T1_REVERSIBLE,
+        effect_bits: IDL_EFFECT_MUTATE_PERSISTENT,
+        contract_flags: F_T1,
+        required_rights,
+        params,
+        value_hints,
+    }
+}
 
 pub const NS_SERVICE_DESC: CoreDomainDescriptor = CoreDomainDescriptor {
     domain_id: DOMAIN_NS,
@@ -261,6 +224,46 @@ pub const STORAGE_SERVICE_DESC: CoreDomainDescriptor = CoreDomainDescriptor {
             &[],
         ),
         ro(
+            "disk.partitions",
+            "Inspect read-only GPT/MBR partition table on target block disk",
+            DOMAIN_STORAGE,
+            OP_STORAGE_DISK_PARTITIONS,
+            NativeOpKind::Read,
+            P_DEV_OPT,
+        ),
+        ro(
+            "storage.list",
+            "List hierarchical storage collections and objects with cursor",
+            DOMAIN_STORAGE,
+            OP_STORAGE_LIST,
+            NativeOpKind::Read,
+            P_STOR_LIST,
+        ),
+        ro(
+            "storage.stat",
+            "Inspect storage entry metadata and optional subtree byte totals",
+            DOMAIN_STORAGE,
+            OP_STORAGE_STAT,
+            NativeOpKind::Read,
+            P_STOR_STAT,
+        ),
+        t1_storage(
+            "storage.collection.create",
+            "Create a typed collection or object in the storage catalog (T1)",
+            OP_STORAGE_COLLECTION_CREATE,
+            KERN_CAP_RIGHT_WRITE,
+            P_STOR_CREATE,
+            &[(3, "collection|object")],
+        ),
+        t1_storage(
+            "storage.delete",
+            "Soft-delete entry to quarantine tombstone or restore by ID (T1)",
+            OP_STORAGE_DELETE,
+            KERN_CAP_RIGHT_WRITE,
+            P_STOR_DELETE,
+            &[(2, "true|false")],
+        ),
+        ro(
             "storage.cache.plan",
             "Preview bounded cache reclaim plan with TTL and byte budget",
             DOMAIN_STORAGE,
@@ -291,32 +294,22 @@ pub const STORAGE_SERVICE_DESC: CoreDomainDescriptor = CoreDomainDescriptor {
             P_GROWTH,
         )
         .with_hints(&[(1, "1h|24h|7d|30d")]),
-        OpDef {
-            name: "storage.mount",
-            summary: "Mount an online volume into the active session namespace",
-            domain_id: DOMAIN_STORAGE,
-            operation_id: OP_STORAGE_MOUNT,
-            op_kind: NativeOpKind::Execute,
-            required_tier: SVC_TIER_T1_REVERSIBLE,
-            effect_bits: IDL_EFFECT_MUTATE_PERSISTENT,
-            contract_flags: F_T1,
-            required_rights: KERN_CAP_RIGHT_WRITE | KERN_CAP_RIGHT_CONFIGURE,
-            params: P_MOUNT,
-            value_hints: &[(3, "ro|rw"), (6, "task|session|persistent")],
-        },
-        OpDef {
-            name: "storage.object.snapshot",
-            summary: "Create immutable CoW versioned storage snapshot",
-            domain_id: DOMAIN_STORAGE,
-            operation_id: OP_STORAGE_SNAPSHOT,
-            op_kind: NativeOpKind::Execute,
-            required_tier: SVC_TIER_T1_REVERSIBLE,
-            effect_bits: IDL_EFFECT_MUTATE_PERSISTENT,
-            contract_flags: F_T1,
-            required_rights: KERN_CAP_RIGHT_WRITE,
-            params: P_DEV_OPT,
-            value_hints: &[],
-        },
+        t1_storage(
+            "storage.mount",
+            "Mount an online volume into the active session namespace",
+            OP_STORAGE_MOUNT,
+            KERN_CAP_RIGHT_WRITE | KERN_CAP_RIGHT_CONFIGURE,
+            P_MOUNT,
+            &[(3, "ro|rw"), (6, "task|session|persistent")],
+        ),
+        t1_storage(
+            "storage.object.snapshot",
+            "Create immutable CoW versioned storage snapshot",
+            OP_STORAGE_SNAPSHOT,
+            KERN_CAP_RIGHT_WRITE,
+            P_DEV_OPT,
+            &[],
+        ),
         ro(
             "storage.pool.inspect",
             "Inspect storage pool health, quotas, and S0 commit epoch",
@@ -325,18 +318,13 @@ pub const STORAGE_SERVICE_DESC: CoreDomainDescriptor = CoreDomainDescriptor {
             NativeOpKind::Read,
             P_DEV_OPT,
         ),
-        OpDef {
-            name: "storage.unmount",
-            summary: "Unmount a mounted volume target from the active namespace",
-            domain_id: DOMAIN_STORAGE,
-            operation_id: OP_STORAGE_UNMOUNT,
-            op_kind: NativeOpKind::Execute,
-            required_tier: SVC_TIER_T1_REVERSIBLE,
-            effect_bits: IDL_EFFECT_MUTATE_PERSISTENT,
-            contract_flags: F_T1,
-            required_rights: KERN_CAP_RIGHT_WRITE | KERN_CAP_RIGHT_CONFIGURE,
-            params: P_UNMOUNT,
-            value_hints: &[],
-        },
+        t1_storage(
+            "storage.unmount",
+            "Unmount a mounted volume target from the active namespace",
+            OP_STORAGE_UNMOUNT,
+            KERN_CAP_RIGHT_WRITE | KERN_CAP_RIGHT_CONFIGURE,
+            P_UNMOUNT,
+            &[],
+        ),
     ],
 };

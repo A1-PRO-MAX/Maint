@@ -100,6 +100,7 @@ fn m3_viewport_help_ocap_prompt_enriched_tab_and_pinned_status_bar_zero_alloc() 
         devices_online: 3,
         online_cpus: 2,
         disks_online: 1,
+        storage_epoch: 0,
         locale_ready: false,
     };
 

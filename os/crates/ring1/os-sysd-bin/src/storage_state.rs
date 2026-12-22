@@ -2,8 +2,11 @@
 
 use os_abi::ascii_fmt::{copy_ascii_at, write_u64_dec};
 use os_abi::block_abi::BlockTransportPort;
-use os_abi::constants::ABI_PAGE_BYTES;
-use os_svc_storage::{BlockMediaProfileId, BlockPoolStore, PhysicalDevice, PoolCapacitySummary};
+use os_abi::constants::{ABI_PAGE_BYTES, OP_STORAGE_MOUNT, OP_STORAGE_UNMOUNT};
+use os_abi::storage_fs_abi::{PartitionDescV2, PartitionSchemeV2, StorageWatchKind};
+use os_svc_storage::{
+    BlockMediaProfileId, BlockPoolStore, CatalogTreeIndex, PhysicalDevice, PoolCapacitySummary,
+};
 use os_user_rt::Ring1PortalView;
 
 use crate::blk_persist::{BlkDrvHandle, Q2_PERSIST_POOL_UUID};
@@ -23,11 +26,19 @@ pub enum PendingBlkOp {
 pub struct SysdStorageState {
     pub blk_handle: BlkDrvHandle,
     pub blk_store: BlockPoolStore<16>,
+    pub catalog: CatalogTreeIndex<64>,
+    pub partitions: [PartitionDescV2; 8],
+    pub partition_count: u8,
+    pub partition_scheme: PartitionSchemeV2,
     pub devices: [PhysicalDevice; 4],
     pub device_count: u8,
     pub snapshot_count: u32,
     pub r1_reclaimable_bytes: u64,
     pub pending_op: PendingBlkOp,
+    pub pending_watch_kind: u8,
+    pub pending_watch_vol: u16,
+    pub pending_watch_parent: u64,
+    pub pending_watch_entry: u64,
 }
 
 impl SysdStorageState {
@@ -35,15 +46,81 @@ impl SysdStorageState {
     pub const ZERO: Self = Self {
         blk_handle: BlkDrvHandle::ZERO,
         blk_store: BlockPoolStore::ZERO,
+        catalog: CatalogTreeIndex::ZERO,
+        partitions: [PartitionDescV2::ZERO; 8],
+        partition_count: 0,
+        partition_scheme: PartitionSchemeV2::Raw,
         devices: [const { empty_phys_device() }; 4],
         device_count: 0,
         snapshot_count: 0,
         r1_reclaimable_bytes: 0,
         pending_op: PendingBlkOp::None,
+        pending_watch_kind: 0,
+        pending_watch_vol: 0,
+        pending_watch_parent: 0,
+        pending_watch_entry: 0,
     };
 
     pub fn init_zeroed(&mut self) {
         self.blk_store.init_zeroed(Q2_PERSIST_POOL_UUID);
+        self.catalog.init_zeroed();
+        self.catalog.seed_default_hierarchy(1);
+    }
+
+    pub fn ensure_catalog_seeded(&mut self) {
+        if self.catalog.catalog_epoch() == 0 {
+            self.catalog.init_zeroed();
+            self.catalog.seed_default_hierarchy(1);
+        }
+    }
+
+    #[must_use]
+    pub fn active_partitions(&self) -> &[PartitionDescV2] {
+        &self.partitions[..usize::from(self.partition_count).min(self.partitions.len())]
+    }
+
+    pub fn record_watch(
+        &mut self,
+        kind: StorageWatchKind,
+        vol_id: u16,
+        parent_id: u64,
+        entry_id: u64,
+    ) {
+        self.pending_watch_kind = kind as u8;
+        self.pending_watch_vol = vol_id;
+        self.pending_watch_parent = parent_id;
+        self.pending_watch_entry = entry_id;
+    }
+
+    pub fn record_mount_watch(&mut self, op_id: u32, is_preview: bool) {
+        if is_preview {
+            return;
+        }
+        if op_id == OP_STORAGE_MOUNT {
+            self.record_watch(StorageWatchKind::Mounted, 1, 1, 0);
+        } else if op_id == OP_STORAGE_UNMOUNT {
+            self.record_watch(StorageWatchKind::Unmounted, 1, 1, 0);
+        }
+    }
+
+    /// Publish any deferred storage change notification into Domain D `StorageWatchRingV2`.
+    pub fn flush_pending_watch(&mut self, portal: &mut Ring1PortalView) {
+        let Some(kind) = StorageWatchKind::from_u8(self.pending_watch_kind) else {
+            return;
+        };
+        self.pending_watch_kind = 0;
+        let gen_ep = self
+            .blk_store
+            .gen_epoch()
+            .max(u64::from(self.catalog.catalog_epoch()));
+        let (vol, parent, entry) = (
+            self.pending_watch_vol,
+            self.pending_watch_parent,
+            self.pending_watch_entry,
+        );
+        portal.with_regions(|r| {
+            let _ = r.storage_watch.publish(kind, vol, parent, entry, gen_ep);
+        });
     }
 
     pub fn sync_online_blk0(&mut self, capacity_blocks: u64, used_bytes: u64, gen_epoch: u64) {

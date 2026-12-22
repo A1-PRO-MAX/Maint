@@ -147,6 +147,7 @@ impl SysdRuntimeState {
         manifest: &SysdBootManifest<'_>,
     ) -> Result<(), KernelErrorCode> {
         let _ = register_core_domain_services(&mut self.registry)?;
+        self.storage.ensure_catalog_seeded();
         services::register_core_query_routes(&mut self.query_routes)?;
         services::register_core_handler_routes(&mut self.handler_routes)?;
         services::register_core_t2_routes(&mut self.t2_routes)?;

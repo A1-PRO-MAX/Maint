@@ -76,6 +76,7 @@ pub mod shm_slot;
 pub mod shm_spsc;
 pub mod slot_mask;
 pub mod state_machine;
+pub mod storage_fs_abi;
 pub mod stream_abi;
 pub mod surface_lease;
 pub mod syscall_abi;

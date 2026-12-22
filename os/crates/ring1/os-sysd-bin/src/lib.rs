@@ -20,6 +20,7 @@ mod reply_fmt;
 mod route_registry;
 pub mod services;
 mod state_init;
+mod storage_fs_handlers;
 pub mod storage_handlers;
 mod storage_state;
 mod workspace_handler;
@@ -238,12 +239,9 @@ fn run_sysd_loop(
     let selfcheck_mode = (hdr.boot_mode_flags & CONSOLE_PORTAL_FLAG_SELFCHECK) != 0;
     if selfcheck_mode {
         blk_persist::run_boot_block_persistence_probe(portal);
-    } else if let Some(rep) = blk_persist::probe_and_seed_online_volumes(
-        portal,
-        &mut state.volumes,
-        &mut state.storage.blk_handle,
-        &mut state.storage.blk_store,
-    ) {
+    } else if let Some(rep) =
+        blk_persist::probe_and_seed_online_volumes(portal, &mut state.volumes, &mut state.storage)
+    {
         let cap = state.storage.blk_handle.total_4k_blocks();
         state
             .storage
@@ -370,6 +368,7 @@ fn run_sysd_loop(
                     &req.wire_args[..wire_len],
                     telem.policy_epoch.max(1),
                 );
+                state.storage.flush_pending_watch(portal);
             } else {
                 let inject_rerender = selfcheck_mode && !selfcheck_watchdog_injected;
                 if inject_rerender {
@@ -402,6 +401,7 @@ fn run_sysd_loop(
                     }
                 });
                 state.storage.drain_pending_blk_op(portal);
+                state.storage.flush_pending_watch(portal);
             }
         }
     }

@@ -333,6 +333,7 @@ pub fn publish_fast_status(f: &BridgeInitFacts, tick_seq: u64, ipc_switch_count:
         devices_online: f.devices_online,
         online_cpus: f.online_cpus,
         disks_online: f.disks_online as u8,
+        storage_epoch: 0,
         locale_ready: false,
     });
 }
