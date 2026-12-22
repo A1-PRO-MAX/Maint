@@ -118,3 +118,8 @@ discovery 契约漂移分类、RPC 拒绝分类、通知解析、完整工具契
 已构建的 `maint.exe`（先运行
 `cargo build -p maint-cli --bin maint`，或设置 `MAINT_EXE`）；找不到引擎二进制时该测试会打印
 `SKIP` 原因并跳过。
+
+## 性能基线
+
+release 版的冷启动、首次连接、空闲 CPU/内存、通知刷新、退出与强制回收基线及
+测量脚本见 [PERFORMANCE.md](PERFORMANCE.md)。
