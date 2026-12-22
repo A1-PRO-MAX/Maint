@@ -10,9 +10,8 @@
 
 use os_abi::bus_payload::ElicitationRespondPayloadV2;
 use os_abi::color_abi::{
-    ClientColorResolver, ClientPaletteV2, ColorIsolationContract, ConsoleThemePreset,
-    MIN_FG_BG_CONTRAST, TRUSTED_COLOR_COUNT, TRUSTED_COLOR_MIN_DELTA, TrustedPaletteV2,
-    dim_pixel_half, rgb_manhattan_distance,
+    ClientColorResolver, ConsoleThemePreset, MIN_FG_BG_CONTRAST, TRUSTED_COLOR_COUNT,
+    TRUSTED_COLOR_MIN_DELTA, dim_pixel_half, rgb_manhattan_distance,
 };
 use os_abi::constants::{
     BUS_KIND_ACPI_PLATFORM, BUS_KIND_PCIE_ECAM, DOMAIN_CONSOLE, DOMAIN_GOV, DOMAIN_NS,
@@ -1322,7 +1321,7 @@ pub fn proof_binary_locale_pack_rejects_esc_bidi_and_oob() {
 #[kani::proof]
 #[kani::unwind(6)]
 pub fn proof_band_packed_cell_and_scrollbar_bounds() {
-    use os_abi::color_abi::{CLIENT_COLOR_COUNT, ClientPaletteV2, PAL_BG, PAL_FG};
+    use os_abi::color_abi::{CLIENT_COLOR_COUNT, PAL_BG, PAL_FG};
     use os_abi::display_abi::{PackedCell, ScrollbarMetrics};
     use os_gfx_raster::rasterize_scrollbar_band;
 
