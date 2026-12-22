@@ -15,10 +15,7 @@ use os_abi::constants::{
 use os_abi::error::KernelErrorCode;
 use os_abi::idl::{IdlCellV2, IdlColumnDescV2, IdlResultTableV2};
 use os_abi::operation_abi::DataFreshness;
-use os_svc_bus::{
-    IdlSchemaRegistry, QueryContext, QueryProviderPort, QueryProviderRegistry,
-    build_scoped_idl_list_table,
-};
+use os_svc_bus::{IdlSchemaRegistry, QueryContext, QueryProviderPort, QueryProviderRegistry};
 use os_svc_compositor::CompositorStatsSnapshot;
 
 /// Declarative route table for live Ring 0/Ring 1 telemetry queries (`provider_idx = 0`).
@@ -56,15 +53,21 @@ pub fn register_core_query_routes<const CAP: usize>(
     Ok(())
 }
 
-#[inline]
+const KV_COLS: [IdlColumnDescV2; 3] = [
+    IdlColumnDescV2::new("METRIC", 22),
+    IdlColumnDescV2::new("VALUE", 20),
+    IdlColumnDescV2::new("DOMAIN", 16),
+];
+
+#[inline(never)]
 fn reset_kv_table(t: &mut IdlResultTableV2, title: &str) {
     t.reset_with_title_bytes(title.as_bytes());
-    let _ = t.add_column(IdlColumnDescV2::new("METRIC", 22));
-    let _ = t.add_column(IdlColumnDescV2::new("VALUE", 20));
-    let _ = t.add_column(IdlColumnDescV2::new("DOMAIN", 16));
+    for col in KV_COLS {
+        let _ = t.add_column(col);
+    }
 }
 
-#[inline]
+#[inline(never)]
 fn push_rows(t: &mut IdlResultTableV2, rows: &[(&str, IdlCellV2, &str)]) {
     for &(k, v, d) in rows {
         let _ = t.push_row(&[IdlCellV2::text(k), v, IdlCellV2::text(d)]);
@@ -414,10 +417,11 @@ impl<const CAP: usize> QueryProviderPort for IdlCatalogQueryProvider<'_, CAP> {
         if !matches!(ctx.operation_id, OP_CONSOLE_HELP | OP_IDL_SCHEMA_LIST) {
             return Ok(false);
         }
-        *out = build_scoped_idl_list_table(
+        os_svc_bus::build_scoped_idl_list_table_into(
             self.registry,
             ctx.peer.session_max_tier,
             ctx.peer.session_rights_mask,
+            out,
         );
         Ok(true)
     }

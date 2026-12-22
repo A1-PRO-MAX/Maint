@@ -95,6 +95,31 @@ pub enum NativeOpKind {
     ApprovalRespond = 11,
 }
 
+impl NativeOpKind {
+    #[inline(always)]
+    #[must_use]
+    pub const fn from_u8(raw: u8) -> Option<Self> {
+        const ALL: [NativeOpKind; 11] = [
+            NativeOpKind::Discover,
+            NativeOpKind::Open,
+            NativeOpKind::Read,
+            NativeOpKind::Preview,
+            NativeOpKind::Execute,
+            NativeOpKind::Cancel,
+            NativeOpKind::QueryReceipt,
+            NativeOpKind::Subscribe,
+            NativeOpKind::Unsubscribe,
+            NativeOpKind::Clunk,
+            NativeOpKind::ApprovalRespond,
+        ];
+        if raw >= 1 && (raw as usize) <= ALL.len() {
+            Some(ALL[(raw - 1) as usize])
+        } else {
+            None
+        }
+    }
+}
+
 /// Authoritative kernel-side operation lifecycle phase for atomic commit & receipt queries.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -359,9 +384,11 @@ impl NativeOperationSpec {
 /// Canonical domain-separated action hash used to bind `(domain_id, operation_id)` inside
 /// [`crate::bus_payload::ElicitationRespondPayloadV2::bound_action_sha256`].
 #[must_use]
-pub fn approval_action_sha256(domain_id: u16, operation_id: u32) -> [u8; 32] {
-    let mut raw = [0u8; 6];
-    raw[0..2].copy_from_slice(&domain_id.to_le_bytes());
-    raw[2..6].copy_from_slice(&operation_id.to_le_bytes());
-    domain_hash(crate::constants::ABI_DOM_ACTION_V1, &raw)
+pub const fn approval_action_sha256(domain_id: u16, operation_id: u32) -> [u8; 32] {
+    let d = domain_id.to_le_bytes();
+    let o = operation_id.to_le_bytes();
+    domain_hash(
+        crate::constants::ABI_DOM_ACTION_V1,
+        &[d[0], d[1], o[0], o[1], o[2], o[3]],
+    )
 }

@@ -11,7 +11,7 @@ use os_abi::constants::{
     OP_DEVMGR_PROBE, OP_GOV_INSPECT, OP_NS_WORKSPACE_ACTIVATE, OP_STORAGE_MOUNT,
     OP_STORAGE_UNMOUNT,
 };
-use os_abi::crypto::Sha256;
+use os_abi::crypto::{Sha256, sha256_one_block};
 use os_abi::error::KernelErrorCode;
 use os_abi::idl::IdlResultTableV2;
 use os_abi::operation_abi::{AuthenticatedPeer, DataFreshness, ProcessRealm, ResourceKind};
@@ -130,6 +130,15 @@ pub const fn diagnostic_reason_for_op(op_id: u32, err: KernelErrorCode) -> &'sta
 }
 
 pub fn compute_op_plan_digest(req: &ConsoleIpcRequestV2, wire_args: &[u8]) -> [u8; 32] {
+    if wire_args.len() <= 24 {
+        let mut pre = [0u8; 55];
+        pre[0..17].copy_from_slice(b"OS-RING1-OP-IR-V1");
+        pre[17..19].copy_from_slice(&req.domain_id.to_le_bytes());
+        pre[19..23].copy_from_slice(&req.operation_id.to_le_bytes());
+        pre[23..31].copy_from_slice(&req.schema_fingerprint.to_le_bytes());
+        pre[31..31 + wire_args.len()].copy_from_slice(wire_args);
+        return sha256_one_block(&pre[..31 + wire_args.len()]);
+    }
     let mut h = Sha256::new();
     h.update(b"OS-RING1-OP-IR-V1");
     h.update(&req.domain_id.to_le_bytes());
@@ -351,8 +360,7 @@ pub fn stream_table_into_reply(
     }
 }
 
-/// Apply Plan 9 typed pipeline stages in place in an isolated stack frame (`#[inline(never)]`)
-/// so non-piped queries never pay an `IdlResultTableV2` stack reservation on Ring 1's bounded stack.
+/// Apply Plan 9 typed pipeline stages in place (zero 7.8 KiB temporary `IdlResultTableV2` on Ring 1 stack).
 #[inline(never)]
 pub fn apply_pipe_stages_in_place(
     stages: &os_abi::pipe_stage_abi::PipeStageList,
@@ -362,18 +370,17 @@ pub fn apply_pipe_stages_in_place(
     policy_epoch: u64,
 ) -> Result<(), KernelErrorCode> {
     let pipe = Plan9TypedPipeline::from_stage_list(stages);
-    let filtered = pipe.execute_table_with_freshness::<1, 1>(
+    pipe.execute_table_in_place_with_freshness::<1, 1>(
         target_tbl,
         freshness,
         None,
         caller_domain_id,
         policy_epoch,
-    )?;
-    *target_tbl = filtered;
-    Ok(())
+    )
 }
 
 /// Cold stack-table fallback used only when callers omit Domain D `typed_table` (host tests).
+#[cold]
 #[inline(never)]
 pub fn with_fallback_table<R>(f: impl FnOnce(&mut IdlResultTableV2) -> R) -> R {
     let mut tmp = IdlResultTableV2::new("");

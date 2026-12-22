@@ -139,10 +139,8 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
         let hints_cols = hints.chars().count();
         if vc > left_end + hints_cols + 2 {
             let start_c = vc - hints_cols;
-            for c in left_end..start_c {
-                self.grid
-                    .put_cell(bar_row, c, 0x20, PAL_FG, PAL_LIST_SEL_BG, 0);
-            }
+            self.grid
+                .fill_span(bar_row, left_end, start_c, 0x20, PAL_FG, PAL_LIST_SEL_BG);
             let end_c =
                 self.grid
                     .write_str_at(bar_row, start_c, hints, PAL_CONTEXT_FG, PAL_LIST_SEL_BG);
@@ -217,13 +215,10 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
         Ok(outcome)
     }
 
-    /// Cold isolated handler for `jobs.list` so its `IdlResultTableV2` local never bloats `submit_line`.
+    /// Stream `jobs.list` directly into `TerminalGridSoA` (0 B `IdlResultTableV2` on Ring 2 stack).
     #[inline(never)]
     fn handle_local_jobs_list(&mut self) {
-        let mut tbl = os_abi::idl::IdlResultTableV2::new("RING 2 USER JOBS (os-user-procmgr)");
-        self.user_procmgr
-            .export_jobs_table_into(self.active_session_id, &mut tbl);
-        self.render_result_table(&tbl);
+        self.render_local_jobs_stream();
         self.finish_active_job(0);
     }
 

@@ -1,8 +1,5 @@
 //! Pure Ring 2 Layer 0 client cell-grid rasterizer (`#![no_std]`, `#![forbid(unsafe_code)]`, 0 heap).
-//!
-//! Strictly restricted to [`ClientPaletteV2`] (`0..=20`) resolved through pre-encoded LUTs
-//! matching [`ClientColorResolver::resolve_pair`] — NEVER references [`os_abi::TrustedPaletteV2`],
-//! Layer 2 approval overlays, or Ring 1 `os-svc-compositor`.
+//! Strictly restricted to [`ClientPaletteV2`] (`0..=20`); NEVER touches `TrustedPaletteV2` or Layer 2.
 
 use os_abi::color_abi::ClientPaletteV2;
 use os_abi::display_abi::{
@@ -10,22 +7,18 @@ use os_abi::display_abi::{
     ScrollbarMetrics, viewport_row_y_bounds,
 };
 use os_abi::display_geom::{
-    coalesce_dirty_rects as abi_coalesce_dirty_rects,
-    coalesce_dirty_rects_exact as abi_coalesce_dirty_rects_exact, erase_rect_band,
-    rasterize_packed_grid_band, rasterize_scrollbar_band,
+    coalesce_dirty_rects as abi_coalesce, coalesce_dirty_rects_exact as abi_coalesce_exact,
+    erase_rect_band, rasterize_packed_grid_band, rasterize_scrollbar_band,
 };
 
 use crate::terminal_grid::TerminalGridSoA;
 use crate::viewport_scroll::{DEFAULT_SCROLLBAR_AUTOHIDE_TICKS, ScrollbarVisibility};
 
-/// Coalesce dirty row rectangles into a bounded set of frame blits (merges adjacent matching spans).
 pub fn coalesce_dirty_rects(src: &[DirtyRectV2], out: &mut [DirtyRectV2]) -> usize {
-    abi_coalesce_dirty_rects(src, out)
+    abi_coalesce(src, out)
 }
-
-/// Lossless exact coalescer for ephemeral band-staged surfaces (0 unrasterized pixel leakage).
 pub fn coalesce_dirty_rects_exact(src: &[DirtyRectV2], out: &mut [DirtyRectV2]) -> usize {
-    abi_coalesce_dirty_rects_exact(src, out).0
+    abi_coalesce_exact(src, out).0
 }
 
 /// Dirty-row band clustering jump: find next band `(y0, h)` >= `after_y` covering dirty rows/scrollbar.
@@ -143,7 +136,7 @@ pub fn rasterize_l0_scrollbar_op(
 }
 
 impl<const COLS: usize, const ROWS: usize, const CELLS: usize> TerminalGridSoA<COLS, ROWS, CELLS> {
-    /// Compute 32-bit FNV-1a row hash including active cursor column so cursor moves never prune.
+    /// Compute 32-bit FNV-1a row hash bounded to `row_used_len` + cursor col (skips blank tails).
     #[must_use]
     pub fn compute_row_hash(&self, vis_row: usize) -> u32 {
         if vis_row >= self.visible_rows() {
@@ -152,14 +145,19 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize> TerminalGridSoA<C
         let mut h = 0x811C_9DC5u32;
         if self.is_breathing_gap_row(vis_row) {
             h = (h ^ PackedCell::SPACE_DEFAULT.0).wrapping_mul(0x0100_0193);
-        } else {
-            for &cell in self.row_cells(vis_row) {
+        } else if self.is_status_bar_row(vis_row) {
+            for &cell in self.status_bar_cells() {
                 h = (h ^ cell.0).wrapping_mul(0x0100_0193);
             }
-            if !self.is_status_bar_row(vis_row)
-                && self.cursor_visible
-                && vis_row == usize::from(self.cursor_row)
-            {
+        } else {
+            let phys = (usize::from(self.ring_top) + vis_row) % ROWS;
+            let used = usize::from(self.row_used_len[phys]).min(self.visible_cols());
+            let base = phys * COLS;
+            h = (h ^ (used as u32)).wrapping_mul(0x0100_0193);
+            for &cell in &self.cells[base..(base + used).min(CELLS)] {
+                h = (h ^ cell.0).wrapping_mul(0x0100_0193);
+            }
+            if self.cursor_visible && vis_row == usize::from(self.cursor_row) {
                 h = (h ^ (0x8000_0000u32 | u32::from(self.cursor_col))).wrapping_mul(0x0100_0193);
             }
         }
@@ -186,29 +184,66 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize> TerminalGridSoA<C
                 let (r, c) = (usize::from(pos.0), usize::from(pos.1));
                 if r < self.visible_rows() {
                     self.committed_row_hashes[r] = 0;
+                    self.staged_row_hashes[r] = 0;
                     self.mark_dirty_span(r, c, c);
                 }
             }
         }
     }
 
-    /// Prune unchanged dirty rows after running cursor damage closure.
+    /// Prune unchanged dirty rows in a single FNV-1a pass, staging hashes for `clear_dirty`.
     pub fn prune_unchanged_dirty_rows(&mut self) -> usize {
         self.prepare_frame_damage();
         let mut skipped = 0usize;
         let mut m = self.dirty_rows;
         while let Some(r) = m.pop_next() {
             if r < ROWS {
+                let h = self.compute_row_hash(r);
                 let prev = self.committed_row_hashes[r];
-                if prev != 0 && self.compute_row_hash(r) == prev {
+                if prev != 0 && h == prev {
                     self.dirty_rows.clear(r);
                     self.dirty_spans[r] = (0xFF, 0);
+                    self.staged_row_hashes[r] = 0;
                     self.row_hash_skips = self.row_hash_skips.saturating_add(1);
                     skipped += 1;
+                } else {
+                    self.staged_row_hashes[r] = h;
                 }
             }
         }
         skipped
+    }
+
+    /// Fill `start_col..end_col` with one `PackedCell`, updating dirty span once.
+    pub fn fill_span(
+        &mut self,
+        vis_row: usize,
+        start_col: usize,
+        end_col: usize,
+        glyph: u16,
+        fg: u8,
+        bg: u8,
+    ) {
+        let Some(row_slice) = self.row_cells_mut(vis_row) else {
+            return;
+        };
+        let lim = end_col.min(row_slice.len());
+        if start_col >= lim {
+            return;
+        }
+        let fill = PackedCell::new(glyph, fg, bg, 0);
+        let (mut lo, mut hi) = (usize::MAX, 0usize);
+        for (i, dst) in row_slice[start_col..lim].iter_mut().enumerate() {
+            if *dst != fill {
+                *dst = fill;
+                lo = lo.min(start_col + i);
+                hi = hi.max(start_col + i);
+            }
+        }
+        if lo <= hi {
+            self.bump_row_used(vis_row, hi + 1);
+            self.mark_dirty_span(vis_row, lo, hi);
+        }
     }
 
     // ALLOW_REASON: zero-alloc viewport parameter builder forwards scalar framebuffer geometry.
@@ -258,7 +293,9 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
     pub const ZERO: Self = {
         assert!(COLS > 0 && COLS <= 255 && ROWS > 0 && ROWS <= 128 && COLS * ROWS == CELLS);
         Self {
-            catalog: crate::viewport_scroll::BssOption::None,
+            catalog: crate::viewport_scroll::BssSlotOption::none(
+                os_abi::catalog_view::CatalogProjectionView::ZERO,
+            ),
             user_procmgr: os_user_procmgr::UserProcessManager::ZERO,
             grid: TerminalGridSoA::ZERO,
             scrollback: crate::scrollback::ScrollbackRing::ZERO,
@@ -267,6 +304,7 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
             stream_consumer: crate::stream_consumer::StreamOutputConsumer::ZERO,
             predict_mode: crate::syntax_predict::PredictionViewMode::Inline,
             draft: crate::draft_drawer::DraftState::new_const(),
+            completion_scratch: crate::param_complete::CompletionPlan::empty(),
             wire_scratch: [0u8; 512],
             history_nav: None,
             active_pipe_stages: crate::viewport_scroll::BssOption::None,
@@ -303,7 +341,9 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
     pub fn with_empty<R>(f: impl FnOnce(&mut Self) -> R) -> R {
         assert!(COLS > 0 && COLS <= 255 && ROWS > 0 && ROWS <= 128 && COLS * ROWS == CELLS);
         let mut this = Self {
-            catalog: crate::viewport_scroll::BssOption::None,
+            catalog: crate::viewport_scroll::BssSlotOption::none(
+                os_abi::catalog_view::CatalogProjectionView::ZERO,
+            ),
             user_procmgr: os_user_procmgr::UserProcessManager::new(),
             grid: TerminalGridSoA::ZERO,
             scrollback: crate::scrollback::ScrollbackRing::ZERO,
@@ -314,6 +354,7 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
             ),
             predict_mode: crate::syntax_predict::PredictionViewMode::Inline,
             draft: crate::draft_drawer::DraftState::new_const(),
+            completion_scratch: crate::param_complete::CompletionPlan::empty(),
             wire_scratch: [0u8; 512],
             history_nav: None,
             active_pipe_stages: crate::viewport_scroll::BssOption::None,
@@ -361,43 +402,12 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
     pub const fn new_const() -> Self {
         assert!(COLS > 0 && COLS <= 255 && ROWS > 0 && ROWS <= 128 && COLS * ROWS == CELLS);
         Self {
-            catalog: crate::viewport_scroll::BssOption::None,
+            catalog: crate::viewport_scroll::BssSlotOption::none(
+                os_abi::catalog_view::CatalogProjectionView::ZERO,
+            ),
             user_procmgr: os_user_procmgr::UserProcessManager::new(),
-            grid: TerminalGridSoA {
-                ring_top: 0,
-                visible_cols: COLS as u16,
-                visible_rows: ROWS as u16,
-                reserved_bottom_rows: 0,
-                cursor_col: 0,
-                cursor_row: 0,
-                cursor_visible: true,
-                last_committed_cursor: None,
-                dirty_rows: DirtyRowMask128::EMPTY,
-                dirty_spans: [(0xFF, 0); ROWS],
-                row_used_len: [0u8; ROWS],
-                committed_row_hashes: [0u32; ROWS],
-                row_hash_skips: 0,
-                status_bar: [PackedCell::new(
-                    0x20,
-                    os_abi::color_abi::PAL_FG,
-                    os_abi::color_abi::PAL_LIST_SEL_BG,
-                    0,
-                ); COLS],
-                cells: [PackedCell::SPACE_DEFAULT; CELLS],
-            },
-            scrollback: crate::scrollback::ScrollbackRing {
-                descs: [crate::scrollback::ScrollLineDesc {
-                    arena_off: 0,
-                    byte_len: 0,
-                    cell_len: 0,
-                    default_bg: os_abi::color_abi::PAL_BG,
-                }; crate::scrollback::SCROLLBACK_MAX_LINES],
-                arena: [0u8; crate::scrollback::SCROLLBACK_ARENA_BYTES],
-                head: 0,
-                tail: 0,
-                write_pos: 0,
-                oldest_byte_pos: 0,
-            },
+            grid: TerminalGridSoA::new(COLS as u16, ROWS as u16),
+            scrollback: crate::scrollback::ScrollbackRing::new(),
             theme: ClientPaletteV2::slate_dark(),
             history: crate::console_history::ConsoleHistory::new(),
             stream_consumer: crate::stream_consumer::StreamOutputConsumer::new(
@@ -405,6 +415,7 @@ impl<const COLS: usize, const ROWS: usize, const CELLS: usize>
             ),
             predict_mode: crate::syntax_predict::PredictionViewMode::Inline,
             draft: crate::draft_drawer::DraftState::new_const(),
+            completion_scratch: crate::param_complete::CompletionPlan::empty(),
             wire_scratch: [0u8; 512],
             history_nav: None,
             active_pipe_stages: crate::viewport_scroll::BssOption::None,

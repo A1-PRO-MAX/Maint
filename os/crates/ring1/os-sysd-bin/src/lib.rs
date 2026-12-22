@@ -29,8 +29,8 @@ use os_abi::compositor_abi::{
     SURFACE_LAYER_FLAG_DIRECT_BLIT_ELIGIBLE, SurfaceLayerDescV2,
 };
 use os_abi::console_shm::{
-    ConsoleLiveTelemetryV2, KERN_USER_EXIT_PORTAL_ERR, KERN_USER_EXIT_SELFCHECK_OK,
-    REPLY_KIND_TYPED_TABLE, SYSD_WAKE_IDL_REQUEST, SYSD_WAKE_RING2_EXITED, SYSD_WAKE_RING2_FAULTED,
+    KERN_USER_EXIT_PORTAL_ERR, KERN_USER_EXIT_SELFCHECK_OK, REPLY_KIND_TYPED_TABLE,
+    SYSD_WAKE_IDL_REQUEST, SYSD_WAKE_RING2_EXITED, SYSD_WAKE_RING2_FAULTED,
     SYSD_WAKE_WATCHDOG_TICK,
 };
 use os_abi::constants::{
@@ -54,8 +54,8 @@ use os_svc_governance::{
 use os_svc_procmgr::ProcMgrLoop;
 use os_svc_storage::MemoryVolumeTable;
 use os_user_rt::{
-    Ring1PortalView, sys_exit_console, sys_service_bind_channel, sys_surface_commit_batch,
-    sys_wait_notify, user_monotonic_ticks,
+    Ring1PortalView, StaticBssSlot, sys_exit_console, sys_service_bind_channel,
+    sys_surface_commit_batch, sys_wait_notify, user_monotonic_ticks,
 };
 
 pub use services::{BootVolumeSpec, SysdBootManifest};
@@ -237,6 +237,8 @@ impl SysdRuntimeState {
     }
 }
 
+static SYSD_STATE: StaticBssSlot<SysdRuntimeState> = StaticBssSlot::new(SysdRuntimeState::ZERO);
+
 /// Safe entry point executed by `_start(portal_va)` inside Ring 1 CPL3 (`CR3 #1 / ASID=1`).
 pub fn run_sysd(portal_va: u64) -> ! {
     let va = if portal_va != 0 {
@@ -248,7 +250,11 @@ pub fn run_sysd(portal_va: u64) -> ! {
         sys_exit_console(KERN_USER_EXIT_PORTAL_ERR);
     };
     let hdr = *portal.header();
-    SysdRuntimeState::with_empty(|state| run_sysd_loop(&mut portal, state, hdr))
+    let _ = SYSD_STATE.with_exclusive(|state| {
+        state.init_zeroed_runtime();
+        run_sysd_loop(&mut portal, state, hdr);
+    });
+    sys_exit_console(KERN_USER_EXIT_PORTAL_ERR);
 }
 
 #[inline(never)]
@@ -379,11 +385,11 @@ fn run_sysd_loop(
         }
 
         if wake == SYSD_WAKE_IDL_REQUEST {
-            let (req, peer, telem, live_theme_id) = portal.with_regions(|r| {
+            let telem = portal.read_live_telemetry().unwrap_or_default();
+            let (req, peer, live_theme_id) = portal.with_regions(|r| {
                 (
                     *r.ipc_req,
                     *r.peer,
-                    r.telemetry.unwrap_or_else(ConsoleLiveTelemetryV2::default),
                     r.heartbeat.active_theme(hdr.theme_preset_id),
                 )
             });
