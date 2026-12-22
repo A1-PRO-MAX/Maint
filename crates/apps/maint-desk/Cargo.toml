@@ -34,7 +34,6 @@ serde_json.workspace = true
 sha2.workspace = true
 iced = { version = "=0.14.0", default-features = false, features = [
     "tiny-skia",
-    "crisp",
     "thread-pool",
 ] }
 

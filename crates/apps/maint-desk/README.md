@@ -145,3 +145,8 @@ worker stdin EOF 强制回收、通知风暴合并、刷新中通知补刷以及
 
 release 版的冷启动、首次连接、空闲 CPU/内存、通知刷新、退出与强制回收基线及
 测量脚本见 [PERFORMANCE.md](PERFORMANCE.md)。
+
+## 依赖治理
+
+Iced 固定版本、启用的 feature、当前 advisory/license/重复版本例外及升级检查清单见
+[DEPENDENCY_GOVERNANCE.md](DEPENDENCY_GOVERNANCE.md)。
