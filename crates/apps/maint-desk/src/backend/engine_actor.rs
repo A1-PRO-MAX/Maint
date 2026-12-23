@@ -13,9 +13,11 @@ use super::logging::DeskLogger;
 use super::mcp_worker::WorkerConfig;
 use super::metrics::{EngineMetrics, EngineMetricsSnapshot};
 use super::notifications::EngineNotification;
+use super::read_only::{ReadCompletion, ReadOperation, decode_tool_result};
 use super::types::{Discovery, ToolContract, parse_tool_contract_page};
 use iced::futures::channel::mpsc::UnboundedSender;
 use serde_json::{Map, Value};
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
@@ -38,6 +40,7 @@ pub enum EngineEvent {
         discovery: Option<Box<Discovery>>,
         report: Box<CompatibilityReport>,
     },
+    ReadCompleted(ReadCompletion),
     Failed(String),
 }
 
@@ -58,6 +61,21 @@ enum EngineInput {
     ResponseReady {
         generation: u64,
     },
+    Read {
+        request_id: u64,
+        operation: ReadOperation,
+    },
+}
+
+struct ActiveRead {
+    request_id: u64,
+    ui_request_id: u64,
+    operation: ReadOperation,
+}
+
+struct QueuedRead {
+    request_id: u64,
+    operation: ReadOperation,
 }
 
 enum PendingOperation {
@@ -161,6 +179,8 @@ impl EngineHandle {
                     last_saved_cache: None,
                     metrics: actor_metrics,
                     refresh_started: None,
+                    read_active: None,
+                    read_queue: VecDeque::new(),
                     generation: 0,
                     refresh_due: None,
                 };
@@ -187,6 +207,17 @@ impl EngineHandle {
     pub fn metrics(&self) -> EngineMetricsSnapshot {
         self.metrics.snapshot()
     }
+
+    /// Queue a typed read-only MCP call. Completion is emitted as [`EngineEvent::ReadCompleted`].
+    #[must_use]
+    pub fn request_read(&self, request_id: u64, operation: ReadOperation) -> bool {
+        self.commands
+            .send(EngineInput::Read {
+                request_id,
+                operation,
+            })
+            .is_ok()
+    }
 }
 
 impl Drop for EngineHandle {
@@ -211,6 +242,8 @@ struct EngineActor {
     last_saved_cache: Option<LastOperationCache>,
     metrics: Arc<EngineMetrics>,
     refresh_started: Option<Instant>,
+    read_active: Option<ActiveRead>,
+    read_queue: VecDeque<QueuedRead>,
     generation: u64,
     refresh_due: Option<Instant>,
 }
@@ -223,23 +256,17 @@ impl EngineActor {
         let mut next_check = Instant::now() + self.check_interval;
         loop {
             let now = Instant::now();
-            let timeout = if self.pending.is_some() {
-                self.current
-                    .as_ref()
-                    .and_then(|session| session.client().next_deadline())
-                    .map_or(Duration::ZERO, |deadline| {
-                        deadline.saturating_duration_since(now)
-                    })
-            } else {
-                let mut timeout = next_check.saturating_duration_since(now);
-                if let Some(due) = self.refresh_due {
-                    let refresh_timeout = due.saturating_duration_since(now);
-                    if refresh_timeout < timeout {
-                        timeout = refresh_timeout;
-                    }
-                }
-                timeout
-            };
+            let mut timeout = next_check.saturating_duration_since(now);
+            if let Some(due) = self.refresh_due {
+                timeout = timeout.min(due.saturating_duration_since(now));
+            }
+            if let Some(deadline) = self
+                .current
+                .as_ref()
+                .and_then(|session| session.client().next_deadline())
+            {
+                timeout = timeout.min(deadline.saturating_duration_since(now));
+            }
             match inputs.recv_timeout(timeout) {
                 Ok(EngineInput::Command(EngineCommand::Reload)) => {
                     self.reload();
@@ -288,8 +315,22 @@ impl EngineActor {
                         );
                     }
                 }
+                Ok(EngineInput::Read {
+                    request_id,
+                    operation,
+                }) => {
+                    self.read_queue.push_back(QueuedRead {
+                        request_id,
+                        operation,
+                    });
+                    self.dispatch_reads();
+                }
                 Err(RecvTimeoutError::Timeout) => {
-                    let handled = if self.pending.is_some() {
+                    let handled = if self
+                        .current
+                        .as_ref()
+                        .is_some_and(|session| session.client().pending_request_count() > 0)
+                    {
                         self.poll_ready_completions()
                     } else {
                         false
@@ -481,11 +522,13 @@ impl EngineActor {
         self.pending = None;
         self.refresh_due = None;
         self.emit(EngineEvent::Snapshot(Box::new(snapshot)));
+        self.dispatch_reads();
     }
 
     fn reload(&mut self) {
         self.refresh_started = None;
         self.cancel_pending_request();
+        self.requeue_active_read();
         let previous = self.current.take();
         if previous.is_some() {
             self.info("reload", "binaryStale detected; restarting worker");
@@ -508,6 +551,7 @@ impl EngineActor {
     fn handle_worker_closed(&mut self) -> bool {
         self.refresh_started = None;
         self.pending = None;
+        self.requeue_active_read();
         let Some(previous) = self.current.take() else {
             return false;
         };
@@ -577,6 +621,22 @@ impl EngineActor {
     }
 
     fn handle_completion(&mut self, completion: RequestCompletion) -> bool {
+        if self
+            .read_active
+            .as_ref()
+            .is_some_and(|read| read.request_id == completion.id)
+        {
+            let Some(read) = self.read_active.take() else {
+                return false;
+            };
+            let result = decode_tool_result(completion.result);
+            self.emit(EngineEvent::ReadCompleted(ReadCompletion {
+                request_id: read.ui_request_id,
+                result,
+            }));
+            self.dispatch_reads();
+            return true;
+        }
         let Some(pending) = self.pending.as_ref() else {
             return false;
         };
@@ -605,9 +665,52 @@ impl EngineActor {
         true
     }
 
+    fn requeue_active_read(&mut self) {
+        if let Some(read) = self.read_active.take() {
+            self.read_queue.push_front(QueuedRead {
+                request_id: read.ui_request_id,
+                operation: read.operation,
+            });
+        }
+    }
+
+    fn dispatch_reads(&mut self) {
+        if self.read_active.is_some() {
+            return;
+        }
+        while let Some(read) = self.read_queue.pop_front() {
+            let Some(session) = self.current.as_mut() else {
+                self.read_queue.push_front(read);
+                return;
+            };
+            let params = read.operation.tool_call_params();
+            match session.client_mut().start_request_with_timeout(
+                "tools/call",
+                params,
+                Duration::from_secs(30),
+            ) {
+                Ok(request_id) => {
+                    self.read_active = Some(ActiveRead {
+                        request_id,
+                        ui_request_id: read.request_id,
+                        operation: read.operation,
+                    });
+                    return;
+                }
+                Err(error) => {
+                    self.emit(EngineEvent::ReadCompleted(ReadCompletion {
+                        request_id: read.request_id,
+                        result: Err(error.to_string()),
+                    }));
+                }
+            }
+        }
+    }
+
     fn reconnect_after_error(&mut self, event: &str, message: &str, error_text: String) {
         self.refresh_started = None;
         self.pending = None;
+        self.requeue_active_read();
         self.current = None;
         self.refresh_due = None;
         self.warn(event, message);

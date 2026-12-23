@@ -8,6 +8,7 @@
 
 ### Added
 - `maint-desk`、`maint-dev`、`deny.toml`、`.cargo/audit.toml`、`osv-scanner.toml` 与 `.github/workflows/desk-ci.yml`：新增 M0 阶段 Windows Maint Desk 桌面空壳（Iced 0.14）、常驻无状态 MCP `2026-07-28` stdio worker 客户端、兼容性与契约报告、工具目录自动刷新、golden 快照及独立 desk CI。
+- `maint-desk`：新增 M1 只读 MVP：首次向导（capabilities、显式 init、config validate/doctor、v4 配置提示）、Quick 审计表盘、报告/日志查看、白名单只读 MCP 调用，以及仅可见页面触发的 5 秒 TTL / 60 秒过期刷新策略。
 
 ## [5.1.0] - 2026-12-20
 

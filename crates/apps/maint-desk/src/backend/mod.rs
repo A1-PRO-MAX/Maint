@@ -1,5 +1,6 @@
 //! Backend integration with the resident Maint stdio MCP worker.
 
+pub mod cli;
 pub mod compatibility;
 pub mod contract_diff;
 pub mod engine_actor;
@@ -9,10 +10,12 @@ pub mod logging;
 pub mod mcp_worker;
 pub mod metrics;
 pub mod notifications;
+pub mod read_only;
 pub mod settings;
 pub mod single_instance;
 pub mod types;
 
+pub use cli::{CliCheck, CliContext, CliOutput, OnboardingProbe};
 pub use compatibility::{
     CompatibilityIssue, CompatibilityReport, client_protocol_versions,
     report_for_discovery_rpc_error, report_for_discovery_rpc_error_with_versions,
@@ -40,6 +43,9 @@ pub use mcp_worker::{
 };
 pub use metrics::{EngineMetrics, EngineMetricsSnapshot};
 pub use notifications::EngineNotification;
+pub use read_only::{
+    AuditSummary, ReadCompletion, ReadOperation, TelemetryKind, decode_tool_result,
+};
 pub use settings::{
     DeskSettings, SETTINGS_FILE_NAME, SETTINGS_SCHEMA_VERSION, default_settings_path,
     desk_data_dir, ensure_default_settings_file,

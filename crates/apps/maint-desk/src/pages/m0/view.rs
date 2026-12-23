@@ -2,100 +2,99 @@
 
 use crate::app::{EngineState, MaintDesk, Message};
 use crate::backend::{CompatibilityReport, Discovery, ToolContract};
-use crate::pages::m0::state::{ContractChanges, M0PageState, PageId, UiLanguage};
+use crate::pages::m0::state::{ContractChanges, M0PageState, UiLanguage};
 use iced::widget::{button, column, container, row, scrollable, text};
 use iced::{Element, Fill};
 
 /// Render the M0 page for the current engine state.
 pub(crate) fn view(state: &MaintDesk) -> Element<'_, Message> {
     let language = state.preferences.language;
-    let body: Element<'_, Message> = match state.preferences.last_page {
-        PageId::M0 => match &state.engine {
-            EngineState::Connecting => {
-                let mut content = column![
-                    text("Maint Desk").size(14),
+    let body: Element<'_, Message> = match &state.engine {
+        EngineState::Connecting => {
+            let mut content = column![
+                text("Maint Desk").size(14),
+                text(label(
+                    language,
+                    "Starting the Maint engine worker...",
+                    "正在启动 Maint 引擎 worker..."
+                ))
+                .size(20),
+            ]
+            .spacing(8);
+            if let Some(last) = last_known_view(state) {
+                content = content.push(
                     text(label(
                         language,
-                        "Starting the Maint engine worker...",
-                        "正在启动 Maint 引擎 worker..."
-                    ))
-                    .size(20),
-                ]
-                .spacing(8);
-                if let Some(last) = last_known_view(state) {
-                    content = content.push(
-                        text(label(
-                            language,
-                            "Showing the last cached discovery while refreshing",
-                            "正在后台刷新，显示上次缓存发现",
-                        ))
-                        .size(14),
-                    );
-                    content = content.push(last);
-                }
-                content.into()
-            }
-            EngineState::Failed(error) => {
-                let mut content = column![
-                    text("Maint Desk").size(14),
-                    text(label(
-                        language,
-                        "Maint engine unavailable",
-                        "Maint 引擎不可用"
-                    ))
-                    .size(22),
-                    text(error.clone()).size(15),
-                    text(label(
-                        language,
-                        "Install or build Maint v5, place maint.exe next to Maint Desk, \
-                         or point MAINT_EXE at it.",
-                        "请安装或构建 Maint v5，将 maint.exe 放到 Maint Desk 同目录，\
-                         或设置 MAINT_EXE。",
+                        "Showing the last cached discovery while refreshing",
+                        "正在后台刷新，显示上次缓存发现",
                     ))
                     .size(14),
-                ]
-                .spacing(10);
-                if let Some(last) = last_known_view(state) {
-                    content = content.push(last);
-                }
-                content.into()
+                );
+                content = content.push(last);
             }
-            EngineState::Incompatible { discovery, report } => {
-                let heading = match discovery {
-                    Some(discovery) => format!(
-                        "{}: {} {}",
-                        label(language, "Incompatible Maint engine", "不兼容的 Maint 引擎"),
-                        discovery.server.name,
-                        discovery.server.version
-                    ),
-                    None => label(language, "Incompatible Maint engine", "不兼容的 Maint 引擎")
-                        .to_owned(),
-                };
-                let mut content =
-                    column![text("Maint Desk").size(14), text(heading).size(22),].spacing(8);
-                content = content.push(compatibility_block(report.as_ref(), language));
-                if let Some(last) = last_known_view(state) {
-                    content = content.push(last);
-                }
-                content.into()
+            content.into()
+        }
+        EngineState::Failed(error) => {
+            let mut content = column![
+                text("Maint Desk").size(14),
+                text(label(
+                    language,
+                    "Maint engine unavailable",
+                    "Maint 引擎不可用"
+                ))
+                .size(22),
+                text(error.clone()).size(15),
+                text(label(
+                    language,
+                    "Install or build Maint v5, place maint.exe next to Maint Desk, \
+                         or point MAINT_EXE at it.",
+                    "请安装或构建 Maint v5，将 maint.exe 放到 Maint Desk 同目录，\
+                         或设置 MAINT_EXE。",
+                ))
+                .size(14),
+            ]
+            .spacing(10);
+            if let Some(last) = last_known_view(state) {
+                content = content.push(last);
             }
-            EngineState::Ready => {
-                let mut content = column![text("Maint Desk").size(14)].spacing(8);
-                if state.reloading {
+            content.into()
+        }
+        EngineState::Incompatible { discovery, report } => {
+            let heading = match discovery {
+                Some(discovery) => format!(
+                    "{}: {} {}",
+                    label(language, "Incompatible Maint engine", "不兼容的 Maint 引擎"),
+                    discovery.server.name,
+                    discovery.server.version
+                ),
+                None => {
+                    label(language, "Incompatible Maint engine", "不兼容的 Maint 引擎").to_owned()
+                }
+            };
+            let mut content =
+                column![text("Maint Desk").size(14), text(heading).size(22),].spacing(8);
+            content = content.push(compatibility_block(report.as_ref(), language));
+            if let Some(last) = last_known_view(state) {
+                content = content.push(last);
+            }
+            content.into()
+        }
+        EngineState::Ready => {
+            let mut content = column![text("Maint Desk").size(14)].spacing(8);
+            if state.reloading {
+                content = content.push(
+                    text(label(
+                        language,
+                        "Reloading the Maint engine worker to load the updated binary...",
+                        "正在重载 Maint 引擎 worker 以加载新版本二进制...",
+                    ))
+                    .size(18),
+                );
+            }
+            if let Some(snapshot) = &state.snapshot {
+                content = content.push(compatibility_block(&snapshot.compatibility, language));
+                if !state.reloading && snapshot.discovery.server_meta.binary_stale == Some(true) {
                     content = content.push(
-                        text(label(
-                            language,
-                            "Reloading the Maint engine worker to load the updated binary...",
-                            "正在重载 Maint 引擎 worker 以加载新版本二进制...",
-                        ))
-                        .size(18),
-                    );
-                }
-                if let Some(snapshot) = &state.snapshot {
-                    content = content.push(compatibility_block(&snapshot.compatibility, language));
-                    if !state.reloading && snapshot.discovery.server_meta.binary_stale == Some(true)
-                    {
-                        content = content.push(
                         text(label(
                             language,
                             "A newer Maint binary is on disk; the worker will reload automatically.",
@@ -103,24 +102,23 @@ pub(crate) fn view(state: &MaintDesk) -> Element<'_, Message> {
                         ))
                         .size(15),
                     );
-                    }
-                    if let Some(changes) = &state.changes
-                        && let Some(block) = changes_block(changes, language)
-                    {
-                        content = content.push(block);
-                    }
-                    content = content.push(snapshot_view(
-                        &snapshot.discovery,
-                        &snapshot.contracts,
-                        &state.page,
-                        language,
-                    ));
-                } else if let Some(last) = last_known_view(state) {
-                    content = content.push(last);
                 }
-                content.into()
+                if let Some(changes) = &state.changes
+                    && let Some(block) = changes_block(changes, language)
+                {
+                    content = content.push(block);
+                }
+                content = content.push(snapshot_view(
+                    &snapshot.discovery,
+                    &snapshot.contracts,
+                    &state.page,
+                    language,
+                ));
+            } else if let Some(last) = last_known_view(state) {
+                content = content.push(last);
             }
-        },
+            content.into()
+        }
     };
 
     container(scrollable(body))

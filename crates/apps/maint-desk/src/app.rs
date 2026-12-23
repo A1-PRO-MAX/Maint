@@ -1,16 +1,23 @@
-//! Iced shell that presents the Maint engine version, compatibility status, and tool contracts.
+//! Iced shell that presents Maint setup, read-only dashboard/reports, and tool contracts.
 
 use crate::backend::{
-    CompatibilityReport, DeskLogger, DeskSettings, Discovery, EngineEvent, EngineHandle,
-    EngineSnapshot, LastOperationCache, SingleInstanceError, SingleInstanceGuard,
+    AuditSummary, CliContext, CliOutput, CompatibilityReport, DeskLogger, DeskSettings, Discovery,
+    EngineEvent, EngineHandle, EngineSnapshot, LastOperationCache, OnboardingProbe, ReadCompletion,
+    ReadOperation, SingleInstanceError, SingleInstanceGuard, TelemetryKind, WorkerConfig,
     check_interval_from_env, default_last_operation_path, default_settings_path,
     ensure_default_settings_file, load_last_operation,
 };
-use crate::pages::m0::state::{ContractChanges, M0PageState, UiPreferences};
-use crate::pages::m0::view;
+use crate::pages::dashboard::state::DashboardState;
+use crate::pages::m0::state::{ContractChanges, M0PageState, PageId, UiPreferences};
+use crate::pages::onboarding::state::{OnboardingState, OnboardingStatus};
+use crate::pages::refresh::auto_refresh_due;
+use crate::pages::reports::state::ReportsState;
+use crate::pages::shell;
 use iced::Task;
 use iced::futures::channel::mpsc::{UnboundedReceiver, unbounded};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 /// Start the Maint Desk window.
 pub fn run() -> iced::Result {
@@ -41,7 +48,7 @@ pub fn run() -> iced::Result {
             None
         }
     };
-    let result = iced::application(boot, update, view::view)
+    let result = iced::application(boot, update, shell::view)
         .title("Maint Desk")
         .window_size([980.0, 720.0])
         .theme(|state: &MaintDesk| state.preferences.theme.iced())
@@ -63,7 +70,11 @@ pub(crate) struct MaintDesk {
     pub(crate) reloading: bool,
     pub(crate) page: M0PageState,
     pub(crate) preferences: UiPreferences,
-    _handle: Option<EngineHandle>,
+    pub(crate) onboarding: OnboardingState,
+    pub(crate) dashboard: DashboardState,
+    pub(crate) reports: ReportsState,
+    handle: Option<EngineHandle>,
+    next_read_request_id: u64,
 }
 
 pub(crate) enum EngineState {
@@ -83,44 +94,53 @@ pub(crate) enum Message {
     EngineEvent(Option<EngineEvent>, EngineEvents),
     ToolPagePrevious,
     ToolPageNext,
+    Navigate(PageId),
+    RefreshDashboard,
+    RefreshReport,
+    SelectReport(TelemetryKind),
+    OnboardingProbe,
+    OnboardingInitialize,
+    OnboardingHomeChanged(String),
+    OnboardingOutChanged(String),
+    OnboardingProbeFinished(Result<Box<OnboardingProbe>, String>),
+    OnboardingInitFinished(Result<CliOutput, String>),
 }
 
 fn boot() -> (MaintDesk, Task<Message>) {
     let cached = load_last_operation(&default_last_operation_path());
-    let preferences = UiPreferences::from_settings(&DeskSettings::load_default());
+    let settings = DeskSettings::load_default();
+    let preferences = UiPreferences::from_settings(&settings);
+    let onboarding = OnboardingState::from_settings(&settings);
     let (event_sender, event_receiver) = unbounded();
     let event_receiver = Arc::new(Mutex::new(Some(event_receiver)));
-    match EngineHandle::spawn_default(event_sender, check_interval_from_env()) {
-        Ok(handle) => (
-            MaintDesk {
-                engine: EngineState::Connecting,
-                snapshot: None,
-                cached,
-                changes: None,
-                reloading: false,
-                page: M0PageState::default(),
-                preferences,
-                _handle: Some(handle),
-            },
-            listen(Arc::clone(&event_receiver)),
-        ),
-        Err(error) => (
-            MaintDesk {
-                engine: EngineState::Failed(error),
-                snapshot: None,
-                cached,
-                changes: None,
-                reloading: false,
-                page: M0PageState::default(),
-                preferences,
-                _handle: None,
-            },
-            Task::none(),
-        ),
-    }
+    let mut state = MaintDesk {
+        engine: EngineState::Connecting,
+        snapshot: None,
+        cached,
+        changes: None,
+        reloading: false,
+        page: M0PageState::default(),
+        preferences,
+        onboarding,
+        dashboard: DashboardState::default(),
+        reports: ReportsState::default(),
+        handle: None,
+        next_read_request_id: 0,
+    };
+    let engine_task = match EngineHandle::spawn_default(event_sender, check_interval_from_env()) {
+        Ok(handle) => {
+            state.handle = Some(handle);
+            listen(Arc::clone(&event_receiver))
+        }
+        Err(error) => {
+            state.engine = EngineState::Failed(error);
+            Task::none()
+        }
+    };
+    (state, Task::batch([engine_task, probe_onboarding()]))
 }
 
-fn listen(handle: EngineEvents) -> Task<Message> {
+fn listener(handle: EngineEvents) -> Task<Message> {
     Task::perform(
         async move {
             let mut receiver = match handle.lock() {
@@ -137,6 +157,36 @@ fn listen(handle: EngineEvents) -> Task<Message> {
             (event, Arc::clone(&handle))
         },
         |(event, receiver)| Message::EngineEvent(event, receiver),
+    )
+}
+
+fn listen(handle: EngineEvents) -> Task<Message> {
+    listener(handle)
+}
+
+fn probe_onboarding() -> Task<Message> {
+    Task::perform(
+        async {
+            WorkerConfig::discover()
+                .map_err(|error| error.to_string())
+                .and_then(|config| {
+                    CliContext::from_worker_config(&config)
+                        .probe()
+                        .map(Box::new)
+                })
+        },
+        Message::OnboardingProbeFinished,
+    )
+}
+
+fn initialize_maint() -> Task<Message> {
+    Task::perform(
+        async {
+            WorkerConfig::discover()
+                .map_err(|error| error.to_string())
+                .and_then(|config| CliContext::from_worker_config(&config).initialize())
+        },
+        Message::OnboardingInitFinished,
     )
 }
 
@@ -157,22 +207,160 @@ fn update(state: &mut MaintDesk, message: Message) -> Task<Message> {
             let _ = state.page.next_tools(total);
             Task::none()
         }
+        Message::Navigate(page) => {
+            state.navigate(page);
+            Task::none()
+        }
+        Message::RefreshDashboard => {
+            state.start_dashboard_refresh(true);
+            Task::none()
+        }
+        Message::RefreshReport => {
+            let kind = state.reports.selected;
+            state.start_report_refresh(kind, true);
+            Task::none()
+        }
+        Message::SelectReport(kind) => {
+            state.reports.selected = kind;
+            state.maybe_auto_refresh_visible();
+            Task::none()
+        }
+        Message::OnboardingProbe => {
+            if state.onboarding.busy {
+                return Task::none();
+            }
+            state.onboarding.init_message = None;
+            state.onboarding.mark_checking();
+            if let Err(error) = save_onboarding_paths(state) {
+                state.onboarding.busy = false;
+                state.onboarding.status = OnboardingStatus::Error(error);
+                return Task::none();
+            }
+            probe_onboarding()
+        }
+        Message::OnboardingInitialize => {
+            if state.onboarding.busy {
+                return Task::none();
+            }
+            state.onboarding.busy = true;
+            state.onboarding.init_message = None;
+            if let Err(error) = save_onboarding_paths(state) {
+                state.onboarding.busy = false;
+                state.onboarding.status = OnboardingStatus::Error(error);
+                return Task::none();
+            }
+            initialize_maint()
+        }
+        Message::OnboardingHomeChanged(value) => {
+            state.onboarding.home_input = value;
+            Task::none()
+        }
+        Message::OnboardingOutChanged(value) => {
+            state.onboarding.out_dir_input = value;
+            Task::none()
+        }
+        Message::OnboardingProbeFinished(result) => {
+            handle_onboarding_probe_finished(state, result);
+            Task::none()
+        }
+        Message::OnboardingInitFinished(result) => handle_onboarding_init_finished(state, result),
     }
 }
 
 fn apply_engine_event(state: &mut MaintDesk, event: EngineEvent) {
     match event {
         EngineEvent::Reloading => state.reloading = true,
-        EngineEvent::Snapshot(snapshot) => commit_snapshot(state, *snapshot),
+        EngineEvent::Snapshot(snapshot) => {
+            commit_snapshot(state, *snapshot);
+            state.maybe_auto_refresh_visible();
+        }
         EngineEvent::Incompatible { discovery, report } => {
             state.reloading = false;
             state.engine = EngineState::Incompatible { discovery, report };
+        }
+        EngineEvent::ReadCompleted(completion) => {
+            state.handle_read_completion(completion);
         }
         EngineEvent::Failed(error) => {
             state.reloading = false;
             state.engine = EngineState::Failed(error);
         }
     }
+}
+
+fn handle_onboarding_probe_finished(
+    state: &mut MaintDesk,
+    result: Result<Box<OnboardingProbe>, String>,
+) {
+    state.onboarding.busy = false;
+    match result {
+        Ok(probe) => {
+            let initialized = probe.initialized;
+            state.onboarding.status = OnboardingStatus::Ready(probe);
+            if initialized {
+                state.maybe_auto_refresh_visible();
+            } else {
+                state.preferences.last_page = PageId::Onboarding;
+            }
+        }
+        Err(error) => {
+            state.onboarding.status = OnboardingStatus::Error(error);
+            state.preferences.last_page = PageId::Onboarding;
+        }
+    }
+}
+
+fn handle_onboarding_init_finished(
+    state: &mut MaintDesk,
+    result: Result<CliOutput, String>,
+) -> Task<Message> {
+    state.onboarding.busy = false;
+    match result {
+        Ok(output) if output.ok => {
+            state.onboarding.init_message =
+                Some("Maint initialized; re-probing capabilities and config...".to_owned());
+            if let Some(handle) = &state.handle {
+                let _ = handle.reload();
+            }
+            state.onboarding.mark_checking();
+            probe_onboarding()
+        }
+        Ok(output) => {
+            let message = output
+                .json
+                .get("message")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("initialization failed");
+            state.onboarding.init_message = Some(format!(
+                "init failed (exit {}): {message}",
+                output.exit_code
+            ));
+            Task::none()
+        }
+        Err(error) => {
+            state.onboarding.status = OnboardingStatus::Error(error);
+            Task::none()
+        }
+    }
+}
+
+fn save_onboarding_paths(state: &MaintDesk) -> Result<(), String> {
+    let home = state.onboarding.home_input.trim();
+    let out_dir = state.onboarding.out_dir_input.trim();
+    let mut settings = DeskSettings::load_default();
+    settings.home = if home.is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(home))
+    };
+    settings.out_dir = if out_dir.is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(out_dir))
+    };
+    settings
+        .save(&default_settings_path())
+        .map_err(|error| format!("failed to save onboarding paths: {error}"))
 }
 
 fn commit_snapshot(state: &mut MaintDesk, snapshot: EngineSnapshot) {
@@ -200,6 +388,127 @@ impl MaintDesk {
             cached.tools.len()
         } else {
             0
+        }
+    }
+
+    fn engine_ready(&self) -> bool {
+        matches!(self.engine, EngineState::Ready) && self.handle.is_some()
+    }
+
+    fn allocate_request_id(&mut self) -> u64 {
+        self.next_read_request_id = self.next_read_request_id.wrapping_add(1);
+        if self.next_read_request_id == 0 {
+            self.next_read_request_id = 1;
+        }
+        self.next_read_request_id
+    }
+
+    fn navigate(&mut self, page: PageId) {
+        if self.preferences.last_page == page {
+            self.maybe_auto_refresh_visible();
+            return;
+        }
+        self.preferences.last_page = page;
+        let mut settings = DeskSettings::load_default();
+        settings.last_page = Some(page.as_str().to_owned());
+        if let Err(error) = settings.save(&default_settings_path()) {
+            DeskLogger::default_logger()
+                .warn("settings", &format!("failed to persist lastPage: {error}"));
+        }
+        self.maybe_auto_refresh_visible();
+    }
+
+    fn maybe_auto_refresh_visible(&mut self) {
+        let now = Instant::now();
+        match self.preferences.last_page {
+            PageId::Dashboard => {
+                if auto_refresh_due(self.dashboard.last_success, now) {
+                    let _ = self.start_dashboard_refresh(false);
+                }
+            }
+            PageId::Reports => {
+                let kind = self.reports.selected;
+                if auto_refresh_due(self.reports.entry(kind).last_success, now) {
+                    let _ = self.start_report_refresh(kind, false);
+                }
+            }
+            PageId::Onboarding | PageId::M0 => {}
+        }
+    }
+
+    fn start_dashboard_refresh(&mut self, manual: bool) -> bool {
+        let now = Instant::now();
+        if !self.engine_ready() {
+            if manual {
+                self.dashboard.error =
+                    Some("Maint engine is not ready yet; try again after it connects".to_owned());
+            }
+            return false;
+        }
+        if !self.dashboard.gate.can_begin(now) {
+            return false;
+        }
+        let request_id = self.allocate_request_id();
+        if !self.dashboard.begin_request(now, request_id) {
+            return false;
+        }
+        let sent = self
+            .handle
+            .as_ref()
+            .is_some_and(|handle| handle.request_read(request_id, ReadOperation::QuickAudit));
+        if !sent {
+            self.dashboard
+                .finish_error("engine actor is unavailable".to_owned());
+            return false;
+        }
+        true
+    }
+
+    fn start_report_refresh(&mut self, kind: TelemetryKind, manual: bool) -> bool {
+        let now = Instant::now();
+        if !self.engine_ready() {
+            if manual {
+                self.reports.selected_entry_mut().error =
+                    Some("Maint engine is not ready yet; try again after it connects".to_owned());
+            }
+            return false;
+        }
+        if !self.reports.entry(kind).gate.can_begin(now) {
+            return false;
+        }
+        let request_id = self.allocate_request_id();
+        if !self.reports.begin_request(kind, now, request_id) {
+            return false;
+        }
+        let sent = self
+            .handle
+            .as_ref()
+            .is_some_and(|handle| handle.request_read(request_id, ReadOperation::Telemetry(kind)));
+        if !sent {
+            self.reports
+                .finish_error(kind, "engine actor is unavailable".to_owned());
+            return false;
+        }
+        true
+    }
+
+    fn handle_read_completion(&mut self, completion: ReadCompletion) {
+        let now = Instant::now();
+        if self.dashboard.pending_request == Some(completion.request_id) {
+            match completion.result {
+                Ok(payload) => match AuditSummary::from_payload(&payload) {
+                    Ok(audit) => self.dashboard.finish_success(audit, now),
+                    Err(error) => self.dashboard.finish_error(error),
+                },
+                Err(error) => self.dashboard.finish_error(error),
+            }
+            return;
+        }
+        if let Some(kind) = self.reports.kind_for_request(completion.request_id) {
+            match completion.result {
+                Ok(payload) => self.reports.finish_success(kind, payload, now),
+                Err(error) => self.reports.finish_error(kind, error),
+            }
         }
     }
 }

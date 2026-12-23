@@ -63,23 +63,37 @@ impl UiLanguage {
     }
 }
 
-/// Pages available in M0. The persisted `lastPage` is validated before use.
+/// M1 pages; persisted `lastPage` is validated before use and unknown values land on the dashboard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PageId {
+    Onboarding,
     #[default]
+    Dashboard,
+    Reports,
     M0,
 }
 
 impl PageId {
     #[must_use]
     pub fn from_setting(value: Option<&str>) -> Self {
-        let _ = value;
-        Self::M0
+        match value.map(str::trim) {
+            Some(value) if value.eq_ignore_ascii_case("onboarding") => Self::Onboarding,
+            Some(value) if value.eq_ignore_ascii_case("reports") => Self::Reports,
+            Some(value)
+                if value.eq_ignore_ascii_case("m0") || value.eq_ignore_ascii_case("engine") =>
+            {
+                Self::M0
+            }
+            _ => Self::Dashboard,
+        }
     }
 
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::Onboarding => "onboarding",
+            Self::Dashboard => "dashboard",
+            Self::Reports => "reports",
             Self::M0 => "m0",
         }
     }

@@ -227,6 +227,20 @@ fn main() {
                     });
                 }
             }
+            "tools/call" => {
+                let result = if mode == "read_error" {
+                    r#"{"resultType":"complete","isError":true,"structuredContent":{"ok":false,"errorCode":"E_IO","message":"simulated uninitialized home"}}"#
+                } else if line.contains("maint_observe") {
+                    r#"{"resultType":"complete","isError":false,"structuredContent":{"ok":true,"verdict":"HEALTHY","scope":"Quick","durationSec":0.02,"timestamp":"2026-12-23T00:00:00Z","version":"5.0","constraintsPassed":"14/14","commitPct":12.5,"systemFreeGib":100.0,"memUsedGib":4.0,"devFreeGib":0.0,"gpuTempCelsius":40.0,"maxDiskLatencyMs":0.2,"zonesScanned":["os_temp"],"zonesCached":[]}}"#
+                } else {
+                    r#"{"resultType":"complete","isError":false,"structuredContent":{"ok":true,"generatedAtUtc":"2026-12-23T00:00:00Z","schemaVersion":"5.0","window":{"label":"Rolling 7d"},"kpis":[]}}"#
+                };
+                let _ = writeln!(
+                    out,
+                    "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{result}}}"
+                );
+                let _ = out.flush();
+            }
             _ => {}
         }
     }

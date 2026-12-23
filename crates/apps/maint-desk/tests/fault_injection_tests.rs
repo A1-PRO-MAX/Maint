@@ -3,8 +3,8 @@
 
 use iced::futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use maint_desk::backend::{
-    EngineClient, EngineError, EngineEvent, EngineHandle, RequestCompletion, WorkerConfig,
-    WorkerExitHandler,
+    EngineClient, EngineError, EngineEvent, EngineHandle, ReadOperation, RequestCompletion,
+    TelemetryKind, WorkerConfig, WorkerExitHandler,
 };
 use serde_json::Map;
 use std::path::{Path, PathBuf};
@@ -681,4 +681,103 @@ fn injected_protocol_versions_retry_intersection_and_succeed() {
     let empty = client.set_supported_protocol_versions(Vec::new());
     assert!(empty.is_err(), "empty supported-version list was accepted");
     drop(client);
+}
+
+fn read_results(events: &[EngineEvent]) -> Vec<&maint_desk::backend::ReadCompletion> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            EngineEvent::ReadCompleted(completion) => Some(completion),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn read_only_requests_are_serialized_and_routed_by_request_id() {
+    let Some(mock) = MockWorker::new("read_ok") else {
+        return;
+    };
+    let Some((handle, mut receiver)) = spawn_actor(&mock, Duration::from_secs(30)) else {
+        return;
+    };
+    let initial = collect_until(&mut receiver, Duration::from_secs(5), |events| {
+        !snapshot_tools(events).is_empty()
+    });
+    assert_eq!(snapshot_tools(&initial), vec![1], "events: {initial:?}");
+    assert!(handle.request_read(41, ReadOperation::QuickAudit));
+    assert!(handle.request_read(42, ReadOperation::Telemetry(TelemetryKind::Digest)));
+    let events = collect_until(&mut receiver, Duration::from_secs(5), |events| {
+        read_results(events).len() == 2
+    });
+    let results = read_results(&events);
+    assert_eq!(results.len(), 2, "events: {events:?}");
+    let first = results
+        .iter()
+        .find(|completion| completion.request_id == 41);
+    assert!(first.is_some(), "missing QuickAudit completion");
+    if let Some(first) = first {
+        let payload = first.result.as_ref();
+        assert!(payload.is_ok(), "QuickAudit result: {payload:?}");
+        if let Ok(payload) = payload {
+            assert_eq!(
+                payload.get("verdict").and_then(|v| v.as_str()),
+                Some("HEALTHY")
+            );
+        }
+    }
+    let second = results
+        .iter()
+        .find(|completion| completion.request_id == 42);
+    assert!(second.is_some(), "missing telemetry completion");
+    if let Some(second) = second {
+        let payload = second.result.as_ref();
+        assert!(payload.is_ok(), "telemetry result: {payload:?}");
+        if let Ok(payload) = payload {
+            assert_eq!(
+                payload.get("schemaVersion").and_then(|v| v.as_str()),
+                Some("5.0")
+            );
+        }
+    }
+    assert_eq!(mock.launch_count(), 1, "read calls must reuse the worker");
+    assert_eq!(handle.metrics().refresh_count, 0);
+    drop(handle);
+}
+
+#[test]
+fn read_only_tool_error_is_returned_to_page_without_reconnect() {
+    let Some(mock) = MockWorker::new("read_error") else {
+        return;
+    };
+    let Some((handle, mut receiver)) = spawn_actor(&mock, Duration::from_secs(30)) else {
+        return;
+    };
+    let initial = collect_until(&mut receiver, Duration::from_secs(5), |events| {
+        !snapshot_tools(events).is_empty()
+    });
+    assert_eq!(snapshot_tools(&initial), vec![1], "events: {initial:?}");
+    assert!(handle.request_read(71, ReadOperation::Telemetry(TelemetryKind::Logs)));
+    let events = collect_until(&mut receiver, Duration::from_secs(5), |events| {
+        !read_results(events).is_empty()
+    });
+    let results = read_results(&events);
+    assert_eq!(results.len(), 1, "events: {events:?}");
+    if let Some(completion) = results.first() {
+        let error = completion.result.as_ref();
+        assert!(
+            error.is_err(),
+            "tool-level error was treated as success: {error:?}"
+        );
+        if let Err(error) = error {
+            assert!(error.contains("E_IO"), "error: {error}");
+            assert!(error.contains("uninitialized"), "error: {error}");
+        }
+    }
+    assert_eq!(
+        mock.launch_count(),
+        1,
+        "tool-level error must not reconnect"
+    );
+    drop(handle);
 }

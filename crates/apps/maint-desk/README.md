@@ -1,4 +1,4 @@
-# maint-desk（M0）
+# maint-desk（M0 + M1 只读 MVP）
 
 Maint Desk 的最小 M0 骨架：Iced 空壳窗口 + 常驻 stdio MCP worker + `EngineClient`，
 并带有协议兼容性检查与上次工具契约差异标注。
@@ -17,11 +17,30 @@ Maint Desk 的最小 M0 骨架：Iced 空壳窗口 + 常驻 stdio MCP worker + `
 - 默认客户端版本来自 `maint-protocol`；测试和未来协议配置可通过
   `EngineClient::set_supported_protocol_versions` 注入版本列表，`-32022` 交集切换已有
   多版本 mock 往返回归测试。
-- 不调用任何 `tools/call`，不自动填写 `approve`；本轮不包含托盘、主题切换界面、多语言界面与
-  M1 及之后的页面。
+- M0 不调用任何 `tools/call`；M1 只读 MVP 仅通过白名单 `ReadOperation` 调用
+  `maint_observe(action='audit', scope='Quick')` 与 `maint_telemetry(...)`，仍不调用
+  `maint_remediate` 等变更工具，也不自动填写 `approve`。
 - UI 按页面拆分为 `pages/m0/state.rs` 与 `pages/m0/view.rs`：M0 页面状态、契约变化摘要和
   可复用的 `PageCursor` 在 state 模块；工具列表每页显示 4 项并提供 Previous/Next 分页，
   为后续报告列表和更多页面提供有界渲染模式。
+
+## M1 只读 MVP
+
+- 应用壳顶部提供 `Dashboard`（表盘）、`Reports / Logs`（报告/日志）、`Setup`（首次向导）、
+  `Engine / Tools`（原 M0 引擎/工具页）导航；`lastPage` 支持这四个页面并回退表盘。
+- **首次向导**：复用现有 `maint.exe` CLI，调用 `capabilities`（只读），再对已初始化配置执行
+  `config validate` / `config doctor`；未初始化时显式点击后才运行 `init --discover`；界面提供
+  home/outDir 输入并写入 `settings.json`，发现 v4 `policy.json` 时提示手动预览迁移。
+- **表盘**：通过既有常驻 stdio worker 调用
+  `maint_observe(action='audit', scope='Quick')`，读取 `structuredContent` 投影为版本、结论、
+  约束、内存/磁盘/GPU 指标与区域摘要；只读工具错误显示在页面，不触发 worker 重连。
+- **报告/日志**：报告页可切换 `digest`、`logs`、`storage_reclaim`、`memory_file_cache`、
+  `sessions` 五类 `maint_telemetry` 只读报告，显示关键字段与格式化结构化内容。
+- **刷新策略**：数据页只在当前可见且数据过期（60 秒）时自动请求；同一数据的请求至少间隔
+  5 秒并抑制并发重复请求；提供手动刷新；隐藏页面不轮询、不启动定时器。
+- M1 通知/工具调用继续复用现有 `EngineClient` + actor 的 id 路由/超时机制：只读调用单通道
+  串行排队，worker 重连时会重排未完成的读请求；所有只读参数由类型化构造，不接受 UI 任意
+  tool 名/参数。
 
 ## 上次操作缓存
 

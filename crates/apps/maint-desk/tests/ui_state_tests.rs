@@ -52,7 +52,7 @@ fn theme_language_and_last_page_are_read_from_settings_with_fallbacks() {
     let defaults = UiPreferences::from_settings(&DeskSettings::default());
     assert_eq!(defaults.theme, UiTheme::Light);
     assert_eq!(defaults.language, UiLanguage::English);
-    assert_eq!(defaults.last_page, PageId::M0);
+    assert_eq!(defaults.last_page, PageId::Dashboard);
 
     let settings = DeskSettings {
         theme: Some("dark".to_owned()),
@@ -75,8 +75,19 @@ fn theme_language_and_last_page_are_read_from_settings_with_fallbacks() {
     let fallback = UiPreferences::from_settings(&fallback_settings);
     assert_eq!(fallback.theme, UiTheme::Light);
     assert_eq!(fallback.language, UiLanguage::English);
-    assert_eq!(fallback.last_page, PageId::M0);
-    assert_eq!(fallback.last_page.as_str(), "m0");
+    assert_eq!(fallback.last_page, PageId::Dashboard);
+    assert_eq!(fallback.last_page.as_str(), "dashboard");
+}
+
+#[test]
+fn m1_page_ids_parse_and_fall_back_to_dashboard() {
+    assert_eq!(PageId::from_setting(Some("onboarding")), PageId::Onboarding);
+    assert_eq!(PageId::from_setting(Some("reports")), PageId::Reports);
+    assert_eq!(PageId::from_setting(Some("m0")), PageId::M0);
+    assert_eq!(PageId::from_setting(Some("engine")), PageId::M0);
+    assert_eq!(PageId::from_setting(Some("unknown")), PageId::Dashboard);
+    assert_eq!(PageId::from_setting(None), PageId::Dashboard);
+    assert_eq!(PageId::Reports.as_str(), "reports");
 }
 
 #[test]
