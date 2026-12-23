@@ -57,8 +57,9 @@ Maint Desk 的最小 M0 骨架：Iced 空壳窗口 + 常驻 stdio MCP worker + `
 - **按钮样式**：所有页面按钮统一通过共享 `widgets::rounded_button` 包装，沿用 Iced 主按钮
   配色/悬停/禁用状态，仅将所有圆角从默认 2 px 调整为 10 px。
 - **窗口外观**：取消系统标题栏，改为与页面共用同一背景的 Iced 自绘标题栏，提供拖动区域、
-  最小化、最大化/还原和关闭按钮；Windows 11 通过 DWM `DWMWA_WINDOW_CORNER_PREFERENCE`
-  在窗口模式下使用圆角，窗口最大化时切换为直角并铺满工作区。
+  最小化、最大化/还原和关闭按钮；三个窗口按钮默认透明，悬停/按下时关闭按钮变红、其余变灰。
+  Windows 窗口模式下使用 22 px 圆形倒角的窗口区域（`SetWindowRgn` + `CreateRoundRectRgn`），
+  最大化时清除区域并以直角铺满工作区；恢复窗口后重新应用圆角。
 - M1 通知/工具调用继续复用现有 `EngineClient` + actor 的 id 路由/超时机制：只读调用单通道
   串行排队，worker 重连时会重排未完成的读请求；所有只读参数由类型化构造，不接受 UI 任意
   tool 名/参数。

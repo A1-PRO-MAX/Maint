@@ -3,7 +3,7 @@
 use crate::app::{MaintDesk, Message};
 use crate::pages::m0::state::PageId;
 use crate::pages::{dashboard, m0, onboarding, reports, settings};
-use crate::widgets::rounded_button as button;
+use crate::widgets::{WindowControl, rounded_button as button, window_control_button};
 use iced::widget::{column, container, mouse_area, row, text};
 use iced::{Alignment, Element, Fill};
 
@@ -57,9 +57,10 @@ pub(crate) fn view(state: &MaintDesk) -> Element<'_, Message> {
     .on_double_click(Message::ToggleMaximizeWindow);
     let maximize_label = "□";
     let window_controls = row![
-        button("—").on_press(Message::MinimizeWindow),
-        button(maximize_label).on_press(Message::ToggleMaximizeWindow),
-        button("×").on_press(Message::CloseWindow),
+        window_control_button("—", WindowControl::Minimize).on_press(Message::MinimizeWindow),
+        window_control_button(maximize_label, WindowControl::Maximize)
+            .on_press(Message::ToggleMaximizeWindow),
+        window_control_button("×", WindowControl::Close).on_press(Message::CloseWindow),
     ]
     .spacing(4);
     let title_bar = container(row![drag_region, window_controls].align_y(Alignment::Center))

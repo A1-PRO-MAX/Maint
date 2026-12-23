@@ -280,10 +280,13 @@ fn update(state: &mut MaintDesk, message: Message) -> Task<Message> {
             state.hardware.selected = metric;
             Task::none()
         }
-        Message::WindowStateCheck(window_id) => Task::batch([
-            iced::window::is_minimized(window_id).map(Message::WindowMinimized),
-            iced::window::is_maximized(window_id).map(Message::WindowMaximized),
-        ]),
+        Message::WindowStateCheck(window_id) => {
+            state.apply_window_corners();
+            Task::batch([
+                iced::window::is_minimized(window_id).map(Message::WindowMinimized),
+                iced::window::is_maximized(window_id).map(Message::WindowMaximized),
+            ])
+        }
         Message::WindowMinimized(minimized) => {
             if let Some(minimized) = minimized {
                 state.window_minimized = minimized;
