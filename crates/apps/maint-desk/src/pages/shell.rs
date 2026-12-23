@@ -2,7 +2,7 @@
 
 use crate::app::{MaintDesk, Message};
 use crate::pages::m0::state::PageId;
-use crate::pages::{dashboard, m0, onboarding, reports};
+use crate::pages::{dashboard, m0, onboarding, reports, settings};
 use iced::widget::{button, column, container, row, text};
 use iced::{Element, Fill};
 
@@ -14,6 +14,8 @@ fn page_label(page: PageId, chinese: bool) -> &'static str {
         (PageId::Reports, true) => "报告 / 日志",
         (PageId::Onboarding, false) => "Setup",
         (PageId::Onboarding, true) => "首次向导",
+        (PageId::Settings, false) => "Settings",
+        (PageId::Settings, true) => "设置",
         (PageId::M0, false) => "Engine / Tools",
         (PageId::M0, true) => "引擎 / 工具",
     }
@@ -25,6 +27,7 @@ pub(crate) fn view(state: &MaintDesk) -> Element<'_, Message> {
     for page in [
         PageId::Dashboard,
         PageId::Reports,
+        PageId::Settings,
         PageId::Onboarding,
         PageId::M0,
     ] {
@@ -39,6 +42,7 @@ pub(crate) fn view(state: &MaintDesk) -> Element<'_, Message> {
     let page: Element<'_, Message> = match state.preferences.last_page {
         PageId::Dashboard => dashboard::view::view(state),
         PageId::Reports => reports::view::view(state),
+        PageId::Settings => settings::view::view(state),
         PageId::Onboarding => onboarding::view::view(state),
         PageId::M0 => m0::view::view(state),
     };

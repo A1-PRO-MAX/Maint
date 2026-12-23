@@ -33,6 +33,14 @@ impl UiTheme {
             Self::Dark => Theme::Dark,
         }
     }
+
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
 }
 
 /// Supported UI languages; unknown values fall back to English.
@@ -61,6 +69,14 @@ impl UiLanguage {
     pub fn is_chinese(self) -> bool {
         matches!(self, Self::Chinese)
     }
+
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::English => "en",
+            Self::Chinese => "zh-CN",
+        }
+    }
 }
 
 /// M1 pages; persisted `lastPage` is validated before use and unknown values land on the dashboard.
@@ -70,6 +86,7 @@ pub enum PageId {
     #[default]
     Dashboard,
     Reports,
+    Settings,
     M0,
 }
 
@@ -79,6 +96,7 @@ impl PageId {
         match value.map(str::trim) {
             Some(value) if value.eq_ignore_ascii_case("onboarding") => Self::Onboarding,
             Some(value) if value.eq_ignore_ascii_case("reports") => Self::Reports,
+            Some(value) if value.eq_ignore_ascii_case("settings") => Self::Settings,
             Some(value)
                 if value.eq_ignore_ascii_case("m0") || value.eq_ignore_ascii_case("engine") =>
             {
@@ -94,6 +112,7 @@ impl PageId {
             Self::Onboarding => "onboarding",
             Self::Dashboard => "dashboard",
             Self::Reports => "reports",
+            Self::Settings => "settings",
             Self::M0 => "m0",
         }
     }

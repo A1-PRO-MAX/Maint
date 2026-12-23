@@ -4,6 +4,7 @@ use maint_desk::backend::DeskSettings;
 use maint_desk::pages::m0::state::{
     DEFAULT_TOOL_PAGE_SIZE, M0PageState, PageCursor, PageId, UiLanguage, UiPreferences, UiTheme,
 };
+use maint_desk::pages::settings::state::SettingsState;
 
 #[test]
 fn default_tool_window_is_bounded_and_navigates_pages() {
@@ -83,11 +84,34 @@ fn theme_language_and_last_page_are_read_from_settings_with_fallbacks() {
 fn m1_page_ids_parse_and_fall_back_to_dashboard() {
     assert_eq!(PageId::from_setting(Some("onboarding")), PageId::Onboarding);
     assert_eq!(PageId::from_setting(Some("reports")), PageId::Reports);
+    assert_eq!(PageId::from_setting(Some("settings")), PageId::Settings);
     assert_eq!(PageId::from_setting(Some("m0")), PageId::M0);
     assert_eq!(PageId::from_setting(Some("engine")), PageId::M0);
     assert_eq!(PageId::from_setting(Some("unknown")), PageId::Dashboard);
     assert_eq!(PageId::from_setting(None), PageId::Dashboard);
     assert_eq!(PageId::Reports.as_str(), "reports");
+    assert_eq!(PageId::Settings.as_str(), "settings");
+}
+
+#[test]
+fn settings_page_reads_editable_engine_paths_and_theme_values() {
+    let settings = DeskSettings {
+        engine_path: Some("C:/Maint/maint.exe".into()),
+        home: Some("C:/Maint/home".into()),
+        out_dir: Some("C:/Maint/out".into()),
+        theme: Some("dark".into()),
+        language: Some("zh-CN".into()),
+        last_page: Some("settings".into()),
+        ..DeskSettings::default()
+    };
+    let form = SettingsState::from_settings(&settings);
+    assert_eq!(form.engine_path_input, "C:/Maint/maint.exe");
+    assert_eq!(form.home_input, "C:/Maint/home");
+    assert_eq!(form.out_dir_input, "C:/Maint/out");
+    let preferences = UiPreferences::from_settings(&settings);
+    assert_eq!(preferences.theme.as_str(), "dark");
+    assert_eq!(preferences.language.as_str(), "zh-CN");
+    assert_eq!(preferences.last_page, PageId::Settings);
 }
 
 #[test]

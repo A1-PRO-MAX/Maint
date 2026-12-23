@@ -8,10 +8,13 @@ use crate::backend::{
     ensure_default_settings_file, load_last_operation,
 };
 use crate::pages::dashboard::state::DashboardState;
-use crate::pages::m0::state::{ContractChanges, M0PageState, PageId, UiPreferences};
+use crate::pages::m0::state::{
+    ContractChanges, M0PageState, PageId, UiLanguage, UiPreferences, UiTheme,
+};
 use crate::pages::onboarding::state::{OnboardingState, OnboardingStatus};
 use crate::pages::refresh::auto_refresh_due;
 use crate::pages::reports::state::ReportsState;
+use crate::pages::settings::state::SettingsState;
 use crate::pages::shell;
 use iced::Task;
 use iced::futures::channel::mpsc::{UnboundedReceiver, unbounded};
@@ -75,6 +78,7 @@ pub(crate) struct MaintDesk {
     pub(crate) onboarding: OnboardingState,
     pub(crate) dashboard: DashboardState,
     pub(crate) reports: ReportsState,
+    pub(crate) settings: SettingsState,
     handle: Option<EngineHandle>,
     next_read_request_id: u64,
 }
@@ -100,6 +104,13 @@ pub(crate) enum Message {
     RefreshDashboard,
     RefreshReport,
     SelectReport(TelemetryKind),
+    SelectTheme(UiTheme),
+    SelectLanguage(UiLanguage),
+    SettingsEnginePathChanged(String),
+    SettingsHomeChanged(String),
+    SettingsOutDirChanged(String),
+    SaveSettingsPaths,
+    ReloadWorker,
     OnboardingProbe,
     OnboardingInitialize,
     OnboardingHomeChanged(String),
@@ -113,6 +124,7 @@ fn boot() -> (MaintDesk, Task<Message>) {
     let settings = DeskSettings::load_default();
     let preferences = UiPreferences::from_settings(&settings);
     let onboarding = OnboardingState::from_settings(&settings);
+    let settings_page = SettingsState::from_settings(&settings);
     let (event_sender, event_receiver) = unbounded();
     let event_receiver = Arc::new(Mutex::new(Some(event_receiver)));
     let mut state = MaintDesk {
@@ -126,6 +138,7 @@ fn boot() -> (MaintDesk, Task<Message>) {
         onboarding,
         dashboard: DashboardState::default(),
         reports: ReportsState::default(),
+        settings: settings_page,
         handle: None,
         next_read_request_id: 0,
     };
@@ -225,6 +238,34 @@ fn update(state: &mut MaintDesk, message: Message) -> Task<Message> {
         Message::SelectReport(kind) => {
             state.reports.selected = kind;
             state.maybe_auto_refresh_visible();
+            Task::none()
+        }
+        Message::SelectTheme(theme) => {
+            state.select_theme(theme);
+            Task::none()
+        }
+        Message::SelectLanguage(language) => {
+            state.select_language(language);
+            Task::none()
+        }
+        Message::SettingsEnginePathChanged(value) => {
+            state.settings.engine_path_input = value;
+            Task::none()
+        }
+        Message::SettingsHomeChanged(value) => {
+            state.settings.home_input = value;
+            Task::none()
+        }
+        Message::SettingsOutDirChanged(value) => {
+            state.settings.out_dir_input = value;
+            Task::none()
+        }
+        Message::SaveSettingsPaths => {
+            state.save_settings_paths();
+            Task::none()
+        }
+        Message::ReloadWorker => {
+            state.reload_worker();
             Task::none()
         }
         Message::OnboardingProbe => {
@@ -417,7 +458,81 @@ impl MaintDesk {
             DeskLogger::default_logger()
                 .warn("settings", &format!("failed to persist lastPage: {error}"));
         }
+        if page == PageId::Settings {
+            self.settings = SettingsState::from_settings(&DeskSettings::load_default());
+        }
         self.maybe_auto_refresh_visible();
+    }
+
+    fn select_theme(&mut self, theme: UiTheme) {
+        let mut settings = DeskSettings::load_default();
+        settings.theme = Some(theme.as_str().to_owned());
+        match settings.save(&default_settings_path()) {
+            Ok(()) => {
+                self.preferences.theme = theme;
+                self.settings.error = None;
+                self.settings.message = Some("Theme saved".to_owned());
+            }
+            Err(error) => {
+                self.settings.error = Some(format!("failed to save theme: {error}"));
+            }
+        }
+    }
+
+    fn select_language(&mut self, language: UiLanguage) {
+        let mut settings = DeskSettings::load_default();
+        settings.language = Some(language.as_str().to_owned());
+        match settings.save(&default_settings_path()) {
+            Ok(()) => {
+                self.preferences.language = language;
+                self.settings.error = None;
+                self.settings.message = Some(
+                    if language.is_chinese() {
+                        "语言已保存"
+                    } else {
+                        "Language saved"
+                    }
+                    .to_owned(),
+                );
+            }
+            Err(error) => {
+                self.settings.error = Some(format!("failed to save language: {error}"));
+            }
+        }
+    }
+
+    fn save_settings_paths(&mut self) {
+        let engine_path = self.settings.engine_path_input.trim();
+        let home = self.settings.home_input.trim();
+        let out_dir = self.settings.out_dir_input.trim();
+        let mut settings = DeskSettings::load_default();
+        settings.engine_path = (!engine_path.is_empty()).then(|| PathBuf::from(engine_path));
+        settings.home = (!home.is_empty()).then(|| PathBuf::from(home));
+        settings.out_dir = (!out_dir.is_empty()).then(|| PathBuf::from(out_dir));
+        match settings.save(&default_settings_path()) {
+            Ok(()) => {
+                self.onboarding.home_input = home.to_owned();
+                self.onboarding.out_dir_input = out_dir.to_owned();
+                self.settings.error = None;
+                self.settings.message = Some("Paths saved; worker reload requested.".to_owned());
+                if let Some(handle) = &self.handle {
+                    let _ = handle.reload();
+                }
+            }
+            Err(error) => {
+                self.settings.error = Some(format!("failed to save paths: {error}"));
+            }
+        }
+    }
+
+    fn reload_worker(&mut self) {
+        let reloaded = self.handle.as_ref().is_some_and(|handle| handle.reload());
+        if reloaded {
+            self.settings.error = None;
+            self.settings.message = Some("Worker reload requested.".to_owned());
+        } else {
+            self.settings.error = Some("engine actor is unavailable".to_owned());
+        }
     }
 
     fn maybe_auto_refresh_visible(&mut self) {
@@ -434,7 +549,7 @@ impl MaintDesk {
                     let _ = self.start_report_refresh(kind, false);
                 }
             }
-            PageId::Onboarding | PageId::M0 => {}
+            PageId::Onboarding | PageId::Settings | PageId::M0 => {}
         }
     }
 
