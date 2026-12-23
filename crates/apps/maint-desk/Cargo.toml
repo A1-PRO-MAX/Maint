@@ -35,7 +35,11 @@ sha2.workspace = true
 iced = { version = "=0.14.0", default-features = false, features = [
     "tiny-skia",
     "thread-pool",
+    "canvas",
 ] }
+
+[target.'cfg(windows)'.dependencies]
+maint-win32.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

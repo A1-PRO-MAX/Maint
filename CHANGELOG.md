@@ -10,6 +10,7 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 - `maint-desk`, `maint-dev`, `deny.toml`, `.cargo/audit.toml`, `osv-scanner.toml`, & `.github/workflows/desk-ci.yml`: Added the M0 Windows Maint Desk desktop shell with Iced 0.14, a resident stateless MCP `2026-07-28` stdio worker client, compatibility and contract reporting, tool-catalog auto-refresh, golden snapshots, and independent desk CI.
 - `maint-desk`: Added the M1 read-only MVP: first-run onboarding bridge (capabilities, explicit init, config validate/doctor, v4 hint), Quick-audit dashboard, telemetry report/log viewer, white-listed read-only MCP calls, and visible-page 5s-TTL/60s-staleness refresh gating.
+- `maint-desk`: Reworked the dashboard into a Task-Manager-style performance view with CPU/GPU/memory/disk buttons, one selected 60-second Canvas curve, 1-second local sampling (maint-win32 safe APIs/NVML) that stops when the window is unfocused or hidden, and a Settings page for theme/language/path/reload actions.
 
 ## [5.1.0] - 2026-12-20
 

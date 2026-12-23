@@ -5,6 +5,7 @@ pub mod compatibility;
 pub mod contract_diff;
 pub mod engine_actor;
 pub mod engine_client;
+pub mod hardware;
 pub mod last_operation;
 pub mod logging;
 pub mod mcp_worker;
@@ -31,6 +32,7 @@ pub use engine_client::{
     DiscoveryAssessment, EngineClient, EngineError, EngineSession, EngineSnapshot,
     NotificationHandler, RequestCompletion, RequestWakeHandler, RpcError, WorkerExitHandler,
 };
+pub use hardware::{HardwareMetric, HardwareSampler, HardwareSnapshot};
 pub use last_operation::{
     LAST_OPERATION_FILE_NAME, LAST_OPERATION_SCHEMA_VERSION, LastOperationCache,
     MAX_LAST_OPERATION_BYTES, OPERATION_DISCOVERY, default_last_operation_path,

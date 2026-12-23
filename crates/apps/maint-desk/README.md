@@ -31,15 +31,23 @@ Maint Desk 的最小 M0 骨架：Iced 空壳窗口 + 常驻 stdio MCP worker + `
 - **首次向导**：复用现有 `maint.exe` CLI，调用 `capabilities`（只读），再对已初始化配置执行
   `config validate` / `config doctor`；未初始化时显式点击后才运行 `init --discover`；界面提供
   home/outDir 输入并写入 `settings.json`，发现 v4 `policy.json` 时提示手动预览迁移。
-- **表盘**：通过既有常驻 stdio worker 调用
-  `maint_observe(action='audit', scope='Quick')`，读取 `structuredContent` 投影为版本、结论、
-  约束、内存/磁盘/GPU 指标与区域摘要；只读工具错误显示在页面，不触发 worker 重连。
+- **表盘/性能监控**：采用任务管理器性能页结构，初始窗口 `1180×760`：
+  - 左侧 `CPU`、`GPU`、`内存`、`磁盘` 四个按钮区块，只显示当前值；右侧只绘制当前选中
+    区块的一张 Canvas 动态曲线（60 秒窗口，最多 60 个点）；
+  - CPU 利用率来自现有安全平台封装 `maint-win32::query_cpu_perf_nt`，内存来自
+    `query_os_memory_quick`，磁盘容量来自 `query_fixed_volumes`，GPU 利用率/温度/显存/功耗
+    来自 `query_nvidia_nvml`（无 NVML 时由 Quick audit 的 `gpuTempCelsius` 补齐温度文本）；
+  - 本地硬件采样固定 **1 秒**一次，仅在表盘可见且窗口处于前台时运行；窗口失去焦点、
+    最小化或切换页面立即停止并清空历史，不启动后台服务；
+  - Quick audit 仍通过既有常驻 stdio worker 只读调用，用于 verdict、约束、审计时间与 GPU
+    温度兜底；GPU 可用时同时作为约 5 秒的审计刷新。
 - **报告/日志**：报告页可切换 `digest`、`logs`、`storage_reclaim`、`memory_file_cache`、
   `sessions` 五类 `maint_telemetry` 只读报告，显示关键字段与格式化结构化内容。
-- **刷新策略**：数据页只在当前可见且数据过期（60 秒）时自动请求；同一数据的请求至少间隔
-  5 秒并抑制并发重复请求；提供手动刷新；隐藏页面不轮询、不启动定时器。
-- **中文字体**：内嵌 Noto Sans SC Regular 的 74,264 字节 UI 子集（ASCII + 当前全部非 ASCII
-  文案字符，SIL OFL 1.1），由 Iced 应用级默认字体加载；无需系统字体或运行时下载。来源、
+- **刷新策略**：表盘在前台且可见时 1 秒本地采样、约 5 秒 Quick audit；报告数据仍只在当前
+  可见且过期（60 秒）时自动请求；同一数据的请求至少间隔 5 秒并抑制并发重复请求；提供手动
+  刷新；隐藏页面不轮询、不启动定时器。窗口失焦时硬件采样停止。
+- **中文字体**：内嵌 Noto Sans SC Regular 的 UI 子集（ASCII + 当前全部非 ASCII 文案字符，
+  SIL OFL 1.1），由 Iced 应用级默认字体加载；无需系统字体或运行时下载。来源、
   覆盖范围和再生成说明见 `assets/fonts/README.md`。
 - **设置页**：顶部 `Settings` 入口提供浅/深主题、English/简体中文即时切换、`enginePath` /
   `home` / `outDir` 可编辑输入框（保存后重载 worker），以及手动 `Reload worker` 和跳转到

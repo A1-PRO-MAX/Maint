@@ -1,9 +1,12 @@
-//! Dashboard view: read-only Quick audit summary and explicit refresh action.
+//! Task-Manager-style hardware performance dashboard: one selected block and one live chart.
 
 use crate::app::{MaintDesk, Message};
-use crate::pages::m0::state::UiLanguage;
-use iced::widget::{button, column, container, scrollable, text};
-use iced::{Element, Fill};
+use crate::backend::{HardwareMetric, HardwareSnapshot};
+use crate::pages::dashboard::chart::{CHART_WINDOW, HardwareChart};
+use crate::pages::m0::state::{UiLanguage, UiTheme};
+use iced::widget::{button, canvas, column, container, row, scrollable, text};
+use iced::{Color, Element, Fill, Length};
+use std::time::Instant;
 
 fn t(language: UiLanguage, english: &'static str, chinese: &'static str) -> &'static str {
     if language.is_chinese() {
@@ -13,143 +16,255 @@ fn t(language: UiLanguage, english: &'static str, chinese: &'static str) -> &'st
     }
 }
 
+fn metric_label(metric: HardwareMetric, language: UiLanguage) -> &'static str {
+    match metric {
+        HardwareMetric::Cpu => t(language, "CPU", "处理器"),
+        HardwareMetric::Gpu => t(language, "GPU", "显卡"),
+        HardwareMetric::Memory => t(language, "Memory", "内存"),
+        HardwareMetric::Disk => t(language, "Disk", "磁盘"),
+    }
+}
+
+fn accent(metric: HardwareMetric) -> Color {
+    match metric {
+        HardwareMetric::Cpu => Color::from_rgb(0.28, 0.72, 1.0),
+        HardwareMetric::Gpu => Color::from_rgb(0.77, 0.51, 0.98),
+        HardwareMetric::Memory => Color::from_rgb(0.34, 0.79, 0.46),
+        HardwareMetric::Disk => Color::from_rgb(1.0, 0.67, 0.25),
+    }
+}
+
+fn format_for(metric: HardwareMetric, value: Option<f32>, language: UiLanguage) -> String {
+    match (metric, value) {
+        (HardwareMetric::Cpu | HardwareMetric::Gpu, Some(value)) => format!("{value:.1} %"),
+        (HardwareMetric::Memory | HardwareMetric::Disk, Some(value)) => {
+            format!("{value:.1} GiB")
+        }
+        (_, None) => t(language, "N/A", "不可用").to_owned(),
+    }
+}
+
+fn block_summary(
+    snapshot: &HardwareSnapshot,
+    metric: HardwareMetric,
+    language: UiLanguage,
+) -> String {
+    match metric {
+        HardwareMetric::Cpu => {
+            let name = if snapshot.cpu_name.is_empty() {
+                "CPU".to_owned()
+            } else {
+                snapshot.cpu_name.clone()
+            };
+            format!(
+                "{name}\n{}: {} / {} | {} MHz",
+                t(language, "cores", "核心"),
+                snapshot.cpu_cores,
+                snapshot.cpu_logical,
+                snapshot.cpu_max_mhz
+            )
+        }
+        HardwareMetric::Gpu => {
+            let name = if snapshot.gpu_name.is_empty() {
+                t(language, "NVML unavailable", "NVML 不可用")
+            } else {
+                snapshot.gpu_name.as_str()
+            };
+            format!(
+                "{name}\n{}: {} | {}: {}",
+                t(language, "Temp", "温度"),
+                format_optional(snapshot.gpu_temp_c, "°C", language),
+                t(language, "Power", "功耗"),
+                format_optional(snapshot.gpu_power_w, "W", language)
+            )
+        }
+        HardwareMetric::Memory => format!(
+            "{}: {} / {} | {}: {}",
+            t(language, "Used", "已用"),
+            format_optional(snapshot.memory_used_gib, "GiB", language),
+            format_optional(snapshot.memory_total_gib, "GiB", language),
+            t(language, "Commit", "提交"),
+            format_optional(snapshot.memory_commit_pct, "%", language)
+        ),
+        HardwareMetric::Disk => format!(
+            "{}: {} / {} | {}: {}",
+            t(language, "Used", "已用"),
+            format_optional(snapshot.disk_used_gib, "GiB", language),
+            format_optional(snapshot.disk_total_gib, "GiB", language),
+            t(language, "Free", "可用"),
+            format_optional(snapshot.disk_free_gib, "GiB", language)
+        ),
+    }
+}
+
+fn format_optional(value: Option<f32>, unit: &str, language: UiLanguage) -> String {
+    value.map_or_else(
+        || t(language, "N/A", "不可用").to_owned(),
+        |value| format!("{value:.1} {unit}"),
+    )
+}
+
 pub(crate) fn view(state: &MaintDesk) -> Element<'_, Message> {
     let language = state.preferences.language;
-    let mut content = column![
-        text(t(language, "Quick audit dashboard", "Quick 审计表盘")).size(28),
-        text(t(
-            language,
-            "Read-only Maint observation. Quick audit does not change configurations or files.",
-            "Maint 只读观测。Quick 审计不会修改配置或文件。"
+    let selected = state.hardware.selected;
+    let dark = state.preferences.theme == UiTheme::Dark;
+    let now = Instant::now();
+    let points = state.hardware.series(selected);
+    let visible_points: Vec<(Instant, f32)> = points
+        .iter()
+        .copied()
+        .filter(|(at, _)| now.saturating_duration_since(*at) <= CHART_WINDOW)
+        .collect();
+    let latest = state.hardware.latest_value(selected);
+    let maximum = visible_points
+        .iter()
+        .map(|(_, value)| *value)
+        .fold(0.0_f32, f32::max);
+    let average = if visible_points.is_empty() {
+        None
+    } else {
+        Some(
+            visible_points.iter().map(|(_, value)| *value).sum::<f32>()
+                / visible_points.len() as f32,
+        )
+    };
+    let y_max = if matches!(selected, HardwareMetric::Cpu | HardwareMetric::Gpu) {
+        100.0
+    } else {
+        let capacity = state
+            .hardware
+            .latest
+            .as_ref()
+            .and_then(|snapshot| match selected {
+                HardwareMetric::Memory => snapshot.memory_total_gib,
+                HardwareMetric::Disk => snapshot.disk_total_gib,
+                HardwareMetric::Cpu | HardwareMetric::Gpu => None,
+            });
+        capacity.unwrap_or_else(|| (maximum * 1.15).max(1.0))
+    };
+
+    let mut left = column![].spacing(8);
+    for metric in HardwareMetric::ALL {
+        let value = state.hardware.latest_value(metric);
+        let selected_marker = if metric == selected { "● " } else { "" };
+        let label = format!("{selected_marker}{}", metric_label(metric, language));
+        let value_text = format_for(metric, value, language);
+        let block = button(
+            container(column![text(label).size(18), text(value_text).size(22),].spacing(4))
+                .padding(10)
+                .width(Fill),
+        )
+        .on_press(Message::SelectHardware(metric))
+        .width(Fill);
+        left = left.push(block);
+    }
+
+    let mut right = column![
+        text(format!(
+            "{} {}",
+            metric_label(selected, language),
+            t(language, "performance", "性能")
         ))
-        .size(14),
+        .size(26),
+        text(format!(
+            "{}: {} | {}: {} | {}: {}",
+            t(language, "Now", "当前"),
+            format_for(selected, latest, language),
+            t(language, "Peak", "峰值"),
+            format_for(selected, (maximum > 0.0).then_some(maximum), language),
+            t(language, "Average", "平均"),
+            format_for(selected, average, language)
+        ))
+        .size(15),
     ]
-    .spacing(10);
+    .spacing(8);
 
-    let refresh_label = t(language, "Refresh Quick audit", "刷新 Quick 审计");
-    let refresh =
-        if state.dashboard.loading || !state.dashboard.gate.can_begin(std::time::Instant::now()) {
-            button(refresh_label)
-        } else {
-            button(refresh_label).on_press(Message::RefreshDashboard)
-        };
-    content = content.push(refresh);
-
-    if state.dashboard.loading {
-        content = content.push(
+    if state.hardware.running {
+        right = right.push(
+            canvas(HardwareChart {
+                points: visible_points,
+                now,
+                y_max,
+                accent: accent(selected),
+                dark,
+            })
+            .width(Fill)
+            .height(Length::Fixed(330.0)),
+        );
+    } else {
+        right = right.push(
             text(t(
                 language,
-                "Running Quick audit...",
-                "正在执行 Quick 审计...",
+                "Hardware sampling is paused while Maint Desk is in the background.",
+                "Maint Desk 在后台时已暂停硬件采样。",
             ))
             .size(16),
         );
     }
-    if let Some(error) = &state.dashboard.error {
-        content = content.push(
-            text(format!(
-                "{}: {error}",
-                t(language, "Last error", "上次错误")
-            ))
-            .size(15),
-        );
-    }
 
-    if let Some(audit) = &state.dashboard.audit {
-        let mut details = column![
+    if let Some(snapshot) = &state.hardware.latest {
+        right = right.push(text(block_summary(snapshot, selected, language)).size(14));
+    }
+    right = right.push(
+        text(format!(
+            "{}: {} | {}",
+            t(language, "Samples", "样本"),
+            state.hardware.sample_count(),
+            t(
+                language,
+                "1 sample/second while focused",
+                "前台时每秒 1 个样本"
+            )
+        ))
+        .size(13),
+    );
+
+    let mut content = column![
+        text(t(language, "Performance", "性能监控")).size(28),
+        text(t(
+            language,
+            "Local hardware observations update only while the dashboard is visible and the window is focused.",
+            "本地硬件观测仅在表盘可见且窗口处于前台时更新。",
+        ))
+        .size(14),
+        row![left.width(Length::Fixed(230.0)), right].spacing(18),
+    ]
+    .spacing(10);
+
+    let mut audit_line = format!(
+        "{}: {}",
+        t(language, "Quick audit", "Quick 审计"),
+        state.dashboard.audit.as_ref().map_or_else(
+            || t(language, "not loaded yet", "尚未加载").to_owned(),
+            |audit| format!(
+                "{} | {} {} | {:.2}s",
+                audit.verdict,
+                t(language, "constraints", "约束"),
+                audit.constraints_passed,
+                audit.duration_sec
+            ),
+        )
+    );
+    if let Some(error) = &state.dashboard.error {
+        audit_line.push_str(&format!(" | {}: {error}", t(language, "Error", "错误")));
+    }
+    content = content.push(text(audit_line).size(14));
+    if let Some(_audit) = &state.dashboard.audit {
+        content = content.push(
             text(format!(
                 "{}: {}",
-                t(language, "Verdict", "结论"),
-                audit.verdict
+                t(language, "Audit timestamp", "审计时间"),
+                state
+                    .dashboard
+                    .audit
+                    .as_ref()
+                    .map_or("", |audit| audit.timestamp.as_str())
             ))
-            .size(24),
-            text(format!(
-                "{}: {} | {}: {} | {}: {:.2}s",
-                t(language, "Scope", "范围"),
-                audit.scope,
-                t(language, "Timestamp", "时间"),
-                audit.timestamp,
-                t(language, "Duration", "耗时"),
-                audit.duration_sec
-            ))
-            .size(14),
-            text(format!(
-                "{}: {} | {}: {:.1}%",
-                t(language, "Constraints", "约束"),
-                audit.constraints_passed,
-                t(language, "Commit", "提交内存"),
-                audit.commit_pct
-            ))
-            .size(14),
-            text(format!(
-                "{}: {:.2} GiB | {}: {:.2} GiB | {}: {:.2} GiB",
-                t(language, "System free", "系统可用"),
-                audit.system_free_gib,
-                t(language, "Memory used", "已用内存"),
-                audit.mem_used_gib,
-                t(language, "Dev free", "开发盘可用"),
-                audit.dev_free_gib
-            ))
-            .size(14),
-            text(format!(
-                "{}: {} | {}: {:.2} ms",
-                t(language, "GPU temp", "GPU 温度"),
-                audit
-                    .gpu_temp_celsius
-                    .map_or_else(|| "n/a".to_owned(), |value| format!("{value:.0} C")),
-                t(language, "Max disk latency", "最大磁盘延迟"),
-                audit.max_disk_latency_ms
-            ))
-            .size(14),
-            text(format!(
-                "{}: {} | {}: {}",
-                t(language, "Zones scanned", "扫描区域"),
-                if audit.zones_scanned.is_empty() {
-                    "none".to_owned()
-                } else {
-                    audit.zones_scanned.join(", ")
-                },
-                t(language, "Zones cached", "缓存区域"),
-                if audit.zones_cached.is_empty() {
-                    "none".to_owned()
-                } else {
-                    audit.zones_cached.join(", ")
-                }
-            ))
-            .size(14),
-        ]
-        .spacing(6);
-        if !audit.anomalies.is_empty() {
-            details = details.push(
-                text(format!(
-                    "{}: {}",
-                    t(language, "Anomalies", "异常"),
-                    audit.anomalies.len()
-                ))
-                .size(14),
-            );
-        }
-        if !audit.next_actions.is_empty() {
-            details = details.push(
-                text(format!(
-                    "{}: {}",
-                    t(language, "Suggested next actions", "建议下一步"),
-                    audit.next_actions.len()
-                ))
-                .size(14),
-            );
-        }
-        content = content.push(details);
-    } else if !state.dashboard.loading {
-        content = content.push(
-            text(t(
-                language,
-                "No Quick audit data yet. Use Refresh to run the read-only audit.",
-                "尚无 Quick 审计数据。点击刷新运行只读审计。",
-            ))
-            .size(15),
+            .size(13),
         );
     }
+    let refresh_label = t(language, "Refresh Quick audit", "刷新 Quick 审计");
+    content = content.push(button(refresh_label).on_press(Message::RefreshDashboard));
 
     container(scrollable(content))
         .padding(28)

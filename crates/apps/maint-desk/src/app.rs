@@ -2,11 +2,12 @@
 
 use crate::backend::{
     AuditSummary, CliContext, CliOutput, CompatibilityReport, DeskLogger, DeskSettings, Discovery,
-    EngineEvent, EngineHandle, EngineSnapshot, LastOperationCache, OnboardingProbe, ReadCompletion,
-    ReadOperation, SingleInstanceError, SingleInstanceGuard, TelemetryKind, WorkerConfig,
-    check_interval_from_env, default_last_operation_path, default_settings_path,
+    EngineEvent, EngineHandle, EngineSnapshot, HardwareMetric, LastOperationCache, OnboardingProbe,
+    ReadCompletion, ReadOperation, SingleInstanceError, SingleInstanceGuard, TelemetryKind,
+    WorkerConfig, check_interval_from_env, default_last_operation_path, default_settings_path,
     ensure_default_settings_file, load_last_operation,
 };
+use crate::pages::dashboard::monitor::{HardwareMonitorState, SAMPLE_INTERVAL};
 use crate::pages::dashboard::state::DashboardState;
 use crate::pages::m0::state::{
     ContractChanges, M0PageState, PageId, UiLanguage, UiPreferences, UiTheme,
@@ -16,8 +17,8 @@ use crate::pages::refresh::auto_refresh_due;
 use crate::pages::reports::state::ReportsState;
 use crate::pages::settings::state::SettingsState;
 use crate::pages::shell;
-use iced::Task;
 use iced::futures::channel::mpsc::{UnboundedReceiver, unbounded};
+use iced::{Subscription, Task};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -53,10 +54,11 @@ pub fn run() -> iced::Result {
     };
     let result = iced::application(boot, update, shell::view)
         .title("Maint Desk")
-        .window_size([980.0, 720.0])
+        .window_size([1180.0, 760.0])
         .font(include_bytes!("../assets/fonts/NotoSansSC-UI-Subset.ttf").as_slice())
         .default_font(iced::Font::with_name("Noto Sans SC"))
         .theme(|state: &MaintDesk| state.preferences.theme.iced())
+        .subscription(MaintDesk::subscription)
         .centered()
         .run();
     if result.is_ok() {
@@ -79,6 +81,8 @@ pub(crate) struct MaintDesk {
     pub(crate) dashboard: DashboardState,
     pub(crate) reports: ReportsState,
     pub(crate) settings: SettingsState,
+    pub(crate) hardware: HardwareMonitorState,
+    window_focused: bool,
     handle: Option<EngineHandle>,
     next_read_request_id: u64,
 }
@@ -111,6 +115,9 @@ pub(crate) enum Message {
     SettingsOutDirChanged(String),
     SaveSettingsPaths,
     ReloadWorker,
+    WindowFocusChanged(bool),
+    HardwareTick(u64),
+    SelectHardware(HardwareMetric),
     OnboardingProbe,
     OnboardingInitialize,
     OnboardingHomeChanged(String),
@@ -139,6 +146,8 @@ fn boot() -> (MaintDesk, Task<Message>) {
         dashboard: DashboardState::default(),
         reports: ReportsState::default(),
         settings: settings_page,
+        hardware: HardwareMonitorState::default(),
+        window_focused: true,
         handle: None,
         next_read_request_id: 0,
     };
@@ -152,7 +161,11 @@ fn boot() -> (MaintDesk, Task<Message>) {
             Task::none()
         }
     };
-    (state, Task::batch([engine_task, probe_onboarding()]))
+    let hardware_task = state.sync_hardware_monitoring();
+    (
+        state,
+        Task::batch([engine_task, probe_onboarding(), hardware_task]),
+    )
 }
 
 fn listener(handle: EngineEvents) -> Task<Message> {
@@ -224,7 +237,7 @@ fn update(state: &mut MaintDesk, message: Message) -> Task<Message> {
         }
         Message::Navigate(page) => {
             state.navigate(page);
-            Task::none()
+            state.sync_hardware_monitoring()
         }
         Message::RefreshDashboard => {
             state.start_dashboard_refresh(true);
@@ -240,6 +253,15 @@ fn update(state: &mut MaintDesk, message: Message) -> Task<Message> {
             state.maybe_auto_refresh_visible();
             Task::none()
         }
+        Message::SelectHardware(metric) => {
+            state.hardware.selected = metric;
+            Task::none()
+        }
+        Message::WindowFocusChanged(focused) => {
+            state.window_focused = focused;
+            state.sync_hardware_monitoring()
+        }
+        Message::HardwareTick(generation) => state.handle_hardware_tick(generation),
         Message::SelectTheme(theme) => {
             state.select_theme(theme);
             Task::none()
@@ -304,7 +326,7 @@ fn update(state: &mut MaintDesk, message: Message) -> Task<Message> {
         }
         Message::OnboardingProbeFinished(result) => {
             handle_onboarding_probe_finished(state, result);
-            Task::none()
+            state.sync_hardware_monitoring()
         }
         Message::OnboardingInitFinished(result) => handle_onboarding_init_finished(state, result),
     }
@@ -424,6 +446,18 @@ fn commit_snapshot(state: &mut MaintDesk, snapshot: EngineSnapshot) {
 }
 
 impl MaintDesk {
+    fn subscription(_state: &Self) -> Subscription<Message> {
+        iced::event::listen_with(|event, _status, _window| match event {
+            iced::Event::Window(iced::window::Event::Focused) => {
+                Some(Message::WindowFocusChanged(true))
+            }
+            iced::Event::Window(iced::window::Event::Unfocused) => {
+                Some(Message::WindowFocusChanged(false))
+            }
+            _ => None,
+        })
+    }
+
     fn visible_tool_count(&self) -> usize {
         if let Some(snapshot) = &self.snapshot {
             snapshot.contracts.len()
@@ -535,11 +569,63 @@ impl MaintDesk {
         }
     }
 
+    fn hardware_active(&self) -> bool {
+        self.window_focused && self.preferences.last_page == PageId::Dashboard
+    }
+
+    /// Start or stop the visible-only sampler when page/focus changes.
+    fn sync_hardware_monitoring(&mut self) -> Task<Message> {
+        if self.hardware_active() {
+            if !self.hardware.running {
+                self.hardware.start();
+                self.hardware.sample_and_push(Instant::now());
+                if self.engine_ready() {
+                    let _ = self.start_dashboard_refresh(false);
+                }
+                return self.schedule_hardware_tick();
+            }
+        } else if self.hardware.running {
+            self.hardware.stop();
+        }
+        Task::none()
+    }
+
+    fn schedule_hardware_tick(&self) -> Task<Message> {
+        let generation = self.hardware.generation;
+        Task::perform(
+            async move {
+                let (sender, receiver) = iced::futures::channel::oneshot::channel();
+                std::thread::spawn(move || {
+                    std::thread::sleep(SAMPLE_INTERVAL);
+                    let _ = sender.send(());
+                });
+                let _ = receiver.await;
+                generation
+            },
+            Message::HardwareTick,
+        )
+    }
+
+    fn handle_hardware_tick(&mut self, generation: u64) -> Task<Message> {
+        if !self.hardware.running
+            || generation != self.hardware.generation
+            || !self.hardware_active()
+        {
+            return Task::none();
+        }
+        self.hardware.sample_and_push(Instant::now());
+        if self.engine_ready() {
+            // The existing 5s refresh gate doubles as the GPU/audit sample cadence.
+            let _ = self.start_dashboard_refresh(false);
+        }
+        self.schedule_hardware_tick()
+    }
+
     fn maybe_auto_refresh_visible(&mut self) {
         let now = Instant::now();
         match self.preferences.last_page {
             PageId::Dashboard => {
-                if auto_refresh_due(self.dashboard.last_success, now) {
+                if self.window_focused && auto_refresh_due(self.dashboard.last_success, now) {
                     let _ = self.start_dashboard_refresh(false);
                 }
             }
@@ -614,7 +700,11 @@ impl MaintDesk {
         if self.dashboard.pending_request == Some(completion.request_id) {
             match completion.result {
                 Ok(payload) => match AuditSummary::from_payload(&payload) {
-                    Ok(audit) => self.dashboard.finish_success(audit, now),
+                    Ok(audit) => {
+                        let gpu_temp = audit.gpu_temp_celsius.map(|value| value as f32);
+                        self.dashboard.finish_success(audit, now);
+                        self.hardware.record_audit_gpu_temperature(gpu_temp);
+                    }
                     Err(error) => self.dashboard.finish_error(error),
                 },
                 Err(error) => self.dashboard.finish_error(error),

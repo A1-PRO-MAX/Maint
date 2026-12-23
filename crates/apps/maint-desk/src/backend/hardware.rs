@@ -1,0 +1,179 @@
+//! Lightweight local hardware sampling for the dashboard performance view.
+//!
+//! Sampling is driven by the UI only while the dashboard is visible and the
+//! window is focused; this module does not start background services.
+
+/// Hardware blocks / curves exposed by the dashboard chart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum HardwareMetric {
+    #[default]
+    Cpu,
+    Gpu,
+    Memory,
+    Disk,
+}
+
+impl HardwareMetric {
+    pub const ALL: [Self; 4] = [Self::Cpu, Self::Gpu, Self::Memory, Self::Disk];
+
+    #[must_use]
+    pub fn unit(self) -> &'static str {
+        match self {
+            Self::Cpu | Self::Gpu => "%",
+            Self::Memory | Self::Disk => "GiB",
+        }
+    }
+}
+
+/// Latest local hardware reading plus details for the selected block.
+#[derive(Debug, Clone, Default)]
+pub struct HardwareSnapshot {
+    pub cpu_pct: Option<f32>,
+    pub cpu_name: String,
+    pub cpu_cores: u32,
+    pub cpu_logical: u32,
+    pub cpu_max_mhz: u32,
+    pub gpu_pct: Option<f32>,
+    pub gpu_temp_c: Option<f32>,
+    pub gpu_name: String,
+    pub gpu_vram_used_mb: Option<u64>,
+    pub gpu_vram_total_mb: Option<u64>,
+    pub gpu_power_w: Option<f32>,
+    pub memory_used_gib: Option<f32>,
+    pub memory_total_gib: Option<f32>,
+    pub memory_commit_pct: Option<f32>,
+    pub disk_used_gib: Option<f32>,
+    pub disk_total_gib: Option<f32>,
+    pub disk_free_gib: Option<f32>,
+}
+
+impl HardwareSnapshot {
+    #[must_use]
+    pub fn value(&self, metric: HardwareMetric) -> Option<f32> {
+        match metric {
+            HardwareMetric::Cpu => self.cpu_pct,
+            HardwareMetric::Gpu => self.gpu_pct,
+            HardwareMetric::Memory => self.memory_used_gib,
+            HardwareMetric::Disk => self.disk_used_gib,
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct HardwareSampler {
+    #[cfg(windows)]
+    previous_cpu: Option<maint_win32::NtCpuPerfTotals>,
+}
+
+impl HardwareSampler {
+    pub fn reset(&mut self) {
+        #[cfg(windows)]
+        {
+            self.previous_cpu = None;
+        }
+    }
+
+    pub fn sample(&mut self) -> HardwareSnapshot {
+        #[cfg(windows)]
+        {
+            self.sample_windows()
+        }
+        #[cfg(not(windows))]
+        {
+            HardwareSnapshot::default()
+        }
+    }
+
+    #[cfg(windows)]
+    fn sample_windows(&mut self) -> HardwareSnapshot {
+        let cpu_hw = maint_win32::query_cpu_hardware_info();
+        let mut cpu_pct = None;
+        if let Some(current) = maint_win32::query_cpu_perf_nt() {
+            if let Some(previous) = self.previous_cpu {
+                cpu_pct = cpu_utilization(previous, current);
+            }
+            self.previous_cpu = Some(current);
+        }
+
+        let memory = maint_win32::query_os_memory_quick().ok();
+        let volumes = maint_win32::query_fixed_volumes();
+        let system_drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_owned());
+        let volume = volumes
+            .iter()
+            .find(|volume| {
+                volume.drive.eq_ignore_ascii_case(&system_drive)
+                    || volume
+                        .drive
+                        .trim_end_matches(['\\', '/'])
+                        .eq_ignore_ascii_case(system_drive.trim_end_matches(['\\', '/']))
+            })
+            .or_else(|| volumes.first());
+        let gpu = maint_win32::query_nvidia_nvml();
+
+        HardwareSnapshot {
+            cpu_pct,
+            cpu_name: cpu_hw.name,
+            cpu_cores: cpu_hw.cores,
+            cpu_logical: cpu_hw.logical_procs,
+            cpu_max_mhz: cpu_hw.max_mhz,
+            gpu_pct: gpu.as_ref().map(|value| value.gpu_util_pct as f32),
+            gpu_temp_c: gpu.as_ref().map(|value| value.temp_c as f32),
+            gpu_name: gpu
+                .as_ref()
+                .map(|value| value.name.clone())
+                .unwrap_or_default(),
+            gpu_vram_used_mb: gpu.as_ref().map(|value| value.vram_used_mb),
+            gpu_vram_total_mb: gpu.as_ref().map(|value| value.vram_total_mb),
+            gpu_power_w: gpu.as_ref().map(|value| value.power_w as f32),
+            memory_used_gib: memory.as_ref().map(|value| value.used_gb as f32),
+            memory_total_gib: memory.as_ref().map(|value| value.total_gb as f32),
+            memory_commit_pct: memory.as_ref().map(|value| value.commit_pct as f32),
+            disk_used_gib: volume.map(|value| (value.size_gb - value.free_gb).max(0.0) as f32),
+            disk_total_gib: volume.map(|value| value.size_gb as f32),
+            disk_free_gib: volume.map(|value| value.free_gb as f32),
+        }
+    }
+}
+
+#[cfg(windows)]
+fn cpu_utilization(
+    previous: maint_win32::NtCpuPerfTotals,
+    current: maint_win32::NtCpuPerfTotals,
+) -> Option<f32> {
+    let elapsed = current.ts_100ns.saturating_sub(previous.ts_100ns) as f64;
+    if elapsed <= 0.0 {
+        return None;
+    }
+    let idle_delta = (current.idle_100ns - previous.idle_100ns).max(0) as f64;
+    Some(((1.0 - idle_delta / elapsed).clamp(0.0, 1.0) * 100.0) as f32)
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cpu_utilization_is_bounded_and_uses_idle_delta() {
+        let previous = maint_win32::NtCpuPerfTotals {
+            ts_100ns: 100,
+            idle_100ns: 40,
+            ..Default::default()
+        };
+        let current = maint_win32::NtCpuPerfTotals {
+            ts_100ns: 200,
+            idle_100ns: 70,
+            ..Default::default()
+        };
+        let pct = cpu_utilization(previous, current);
+        assert!(pct.is_some());
+        if let Some(pct) = pct {
+            assert!((pct - 70.0).abs() < 0.01, "pct={pct}");
+        }
+        assert!(cpu_utilization(current, previous).is_none());
+        let zero = cpu_utilization(
+            maint_win32::NtCpuPerfTotals::default(),
+            maint_win32::NtCpuPerfTotals::default(),
+        );
+        assert!(zero.is_none());
+    }
+}

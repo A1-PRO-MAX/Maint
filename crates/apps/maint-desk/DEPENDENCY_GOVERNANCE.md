@@ -12,9 +12,10 @@ background auto-update.
 |---|---|
 | `tiny-skia` | CPU renderer for the Windows desktop shell |
 | `thread-pool` | Native Iced.futures executor used by the event-listener `Task::perform` |
+| `canvas` | Task-Manager-style hardware line chart; rendered through the existing tiny-skia backend |
 
 `crisp` was removed from the M0 surface as optional text rendering polish.
-Other Iced features (`wgpu`, `webgl`, `canvas`, `svg`, `image`, `markdown`,
+Other Iced features (`wgpu`, `webgl`, `svg`, `image`, `markdown`,
 `qr_code`, `highlighter`, `lazy`, `debug`, `linux-theme-detection`, `x11`,
 `wayland`, `web-colors`) are not enabled. Re-check this list with:
 
@@ -22,6 +23,10 @@ Other Iced features (`wgpu`, `webgl`, `canvas`, `svg`, `image`, `markdown`,
 cargo tree -p maint-desk -e features -i iced
 cargo tree -p maint-desk -e features --depth 1
 ```
+
+The Windows target also directly depends on the in-repository `maint-win32`
+crate (default features disabled) for the safe PDH/NVML/volume APIs used by the
+dashboard sampler. No new external sampler runtime or service is introduced.
 
 ## Known dependency exceptions
 
