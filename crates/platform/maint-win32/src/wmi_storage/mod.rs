@@ -1,6 +1,7 @@
 mod com_helpers;
 mod defender_mmagent;
 mod hardware_disks;
+mod physical_memory;
 
 pub use com_helpers::{
     DefenderPreferenceWmi, MmAgentStatus, PhysicalDiskHealth, VideoAdapterStatus,
@@ -12,3 +13,4 @@ pub use defender_mmagent::{
 pub use hardware_disks::{
     query_physical_disks_health, query_video_controllers, query_volumes_devdrive_info,
 };
+pub use physical_memory::query_memory_hardware_name;

@@ -16,6 +16,7 @@ members = [
     "crates/engine/maint-remediate",
     "crates/engine/maint-ops",
     "crates/apps/maint-cli",
+    "crates/apps/maint-desk",
     "crates/apps/maintd-user",
     "crates/apps/maintd-sys",
     "crates/dev/maint-dev",

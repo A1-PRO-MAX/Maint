@@ -1,0 +1,45 @@
+[package]
+name = "maint-desk"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file = "../../../LICENSE"
+authors.workspace = true
+repository.workspace = true
+description = "Maint Desk: native Iced desktop shell over a resident stdio MCP worker"
+readme = "README.md"
+keywords.workspace = true
+categories.workspace = true
+publish = false
+autobins = false
+
+[lib]
+name = "maint_desk"
+path = "src/lib.rs"
+bench = false
+
+[[bin]]
+name = "maint-desk"
+path = "src/main.rs"
+bench = false
+
+[lints]
+workspace = true
+
+[dependencies]
+maint-core.workspace = true
+maint-protocol.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+iced = { version = "=0.14.0", default-features = false, features = [
+    "tiny-skia",
+    "thread-pool",
+    "canvas",
+] }
+
+[target.'cfg(windows)'.dependencies]
+maint-win32 = { workspace = true, features = ["win32-admin-com"] }
+
+[dev-dependencies]
+tempfile.workspace = true

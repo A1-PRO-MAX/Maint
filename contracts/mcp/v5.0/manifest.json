@@ -1,0 +1,18 @@
+{
+  "contractVersion": "v5.0",
+  "maintVersion": "5.0.0",
+  "mcpProtocolVersion": "2026-07-28",
+  "sourceCommit": "af0b98fb",
+  "toolNames": [
+    "maint_observe",
+    "maint_telemetry",
+    "maint_remediate",
+    "maint_storage_policy",
+    "maint_control_plane",
+    "maint_extensions"
+  ],
+  "contractFingerprint": "eb2596198aa28e57b5b15579456de636f8dd65f87da92d17925399f7790da4f9",
+  "sanitized": [
+    "platform capability summary retained as public protocol metadata; no host names, user names, tokens, or local paths captured"
+  ]
+}

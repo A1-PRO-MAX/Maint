@@ -6,6 +6,13 @@
 
 ## [Unreleased]
 
+### Added
+- `maint-desk`、`maint-dev`、`deny.toml`、`.cargo/audit.toml`、`osv-scanner.toml` 与 `.github/workflows/desk-ci.yml`：新增 M0 阶段 Windows Maint Desk 桌面空壳（Iced 0.14）、常驻无状态 MCP `2026-07-28` stdio worker 客户端、兼容性与契约报告、工具目录自动刷新、golden 快照及独立 desk CI。
+- `maint-desk`：新增 M1 只读 MVP：首次向导（capabilities、显式 init、config validate/doctor、v4 配置提示）、Quick 审计表盘、报告/日志查看、白名单只读 MCP 调用，以及仅可见页面触发的 5 秒 TTL / 60 秒过期刷新策略。
+- `maint-desk`：表盘改为任务管理器性能页风格：CPU/GPU/内存/磁盘四个区块按钮及型号名，一次只显示选中硬件的一张 60 秒 Canvas 曲线；通过 maint-win32 安全 API/NVML 做 1 秒本地采样，窗口失焦或切换页面仍继续，仅最小化/关闭停止；新增设置页处理主题/语言/路径/重载，并统一 10px 圆角按钮、透明标题栏按钮（关闭悬停红色，其余灰色）及按 DPI 换算的直径 40px（半径 20px）窗口圆形倒角，与 10px 关闭按钮同心对齐（最大化时清除）。
+- `maint-desk`：磁盘性能改为独立的读取速度 / 写入速度两张 Canvas 动态曲线（MiB/s，各自显示当前/峰值/平均）；磁盘区块显示当前读写速度，容量信息保留在下方。
+- `maint-desk`：新增 `Debug` 调试页，通过固定白名单运行只读 `maint.exe` 子命令（`capabilities`、`schema`、Quick `audit`、`config validate`、`config doctor`）并显示格式化 JSON 结果；不接受任意命令文本或修改类参数。
+
 ## [5.1.0] - 2026-12-20
 
 ### Added
