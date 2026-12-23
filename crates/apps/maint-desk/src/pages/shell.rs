@@ -64,7 +64,7 @@ pub(crate) fn view(state: &MaintDesk) -> Element<'_, Message> {
     ]
     .spacing(4);
     let title_bar = container(row![drag_region, window_controls].align_y(Alignment::Center))
-        .padding([4, 10])
+        .padding([10, 10])
         .width(Fill);
 
     column![

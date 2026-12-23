@@ -6,10 +6,13 @@ use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute,
 };
 use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, DeleteObject, HGDIOBJ, SetWindowRgn};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
 
-/// Visual corner radius for the windowed (non-maximized) window region.
-pub const WINDOW_CORNER_RADIUS_PX: i32 = 22;
+/// Logical outer radius for the windowed window region. The title-bar close
+/// button uses a 10 px radius with 10 px top/right insets, so an outer radius of
+/// 20 px makes the two arcs concentric at every DPI.
+pub const WINDOW_CORNER_RADIUS_LOGICAL: i32 = 20;
 
 /// Apply circular windowed corners via a rounded window region, or clear the
 /// region when maximized.
@@ -44,7 +47,13 @@ pub fn set_window_rounded_corners(hwnd_raw: isize, rounded: bool) -> bool {
     }
     let width = (rect.right - rect.left).max(1);
     let height = (rect.bottom - rect.top).max(1);
-    let diameter = WINDOW_CORNER_RADIUS_PX.saturating_mul(2).max(2);
+    // SAFETY: live HWND; GetDpiForWindow returns 0 only for an invalid/legacy
+    // window, in which case 96 DPI is the safe fallback.
+    let dpi = unsafe { GetDpiForWindow(hwnd) };
+    let dpi = if dpi == 0 { 96 } else { dpi };
+    let radius =
+        ((i64::from(WINDOW_CORNER_RADIUS_LOGICAL) * i64::from(dpi) + 48) / 96).max(2) as i32;
+    let diameter = radius.saturating_mul(2);
     // SAFETY: create an owned GDI region; ownership transfers to the window
     // when SetWindowRgn succeeds, otherwise DeleteObject releases it.
     unsafe {

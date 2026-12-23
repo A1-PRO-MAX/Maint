@@ -26,7 +26,7 @@ cargo tree -p maint-desk -e features --depth 1
 
 The Windows target also directly depends on the in-repository `maint-win32`
 crate (default features disabled, `win32-admin-com` enabled for read-only WMI
-model names and DWM/GDI window-chrome attributes) for the safe
+model names and DWM/GDI/DPI window-chrome attributes) for the safe
 CPU/memory/disk/NVML/volume and window-chrome APIs used by the desktop host.
 No new external sampler runtime or service is introduced.
 

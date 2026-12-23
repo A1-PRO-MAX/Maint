@@ -512,6 +512,7 @@ impl MaintDesk {
                 iced::window::Event::Focused
                 | iced::window::Event::Unfocused
                 | iced::window::Event::Resized(_)
+                | iced::window::Event::Rescaled(_)
                 | iced::window::Event::Opened { .. },
             ) => Some(Message::WindowStateCheck(window)),
             _ => None,
