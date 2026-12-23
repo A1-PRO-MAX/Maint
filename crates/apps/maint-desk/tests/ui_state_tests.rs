@@ -85,12 +85,14 @@ fn m1_page_ids_parse_and_fall_back_to_dashboard() {
     assert_eq!(PageId::from_setting(Some("onboarding")), PageId::Onboarding);
     assert_eq!(PageId::from_setting(Some("reports")), PageId::Reports);
     assert_eq!(PageId::from_setting(Some("settings")), PageId::Settings);
+    assert_eq!(PageId::from_setting(Some("debug")), PageId::Debug);
     assert_eq!(PageId::from_setting(Some("m0")), PageId::M0);
     assert_eq!(PageId::from_setting(Some("engine")), PageId::M0);
     assert_eq!(PageId::from_setting(Some("unknown")), PageId::Dashboard);
     assert_eq!(PageId::from_setting(None), PageId::Dashboard);
     assert_eq!(PageId::Reports.as_str(), "reports");
     assert_eq!(PageId::Settings.as_str(), "settings");
+    assert_eq!(PageId::Debug.as_str(), "debug");
 }
 
 #[test]

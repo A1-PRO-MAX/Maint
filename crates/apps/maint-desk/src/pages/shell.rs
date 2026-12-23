@@ -2,7 +2,7 @@
 
 use crate::app::{MaintDesk, Message};
 use crate::pages::m0::state::PageId;
-use crate::pages::{dashboard, m0, onboarding, reports, settings};
+use crate::pages::{dashboard, debug, m0, onboarding, reports, settings};
 use crate::widgets::{WindowControl, rounded_button as button, window_control_button};
 use iced::widget::{column, container, mouse_area, row, text};
 use iced::{Alignment, Element, Fill};
@@ -17,6 +17,8 @@ fn page_label(page: PageId, chinese: bool) -> &'static str {
         (PageId::Onboarding, true) => "首次向导",
         (PageId::Settings, false) => "Settings",
         (PageId::Settings, true) => "设置",
+        (PageId::Debug, false) => "Debug",
+        (PageId::Debug, true) => "调试",
         (PageId::M0, false) => "Engine / Tools",
         (PageId::M0, true) => "引擎 / 工具",
     }
@@ -29,6 +31,7 @@ pub(crate) fn view(state: &MaintDesk) -> Element<'_, Message> {
         PageId::Dashboard,
         PageId::Reports,
         PageId::Settings,
+        PageId::Debug,
         PageId::Onboarding,
         PageId::M0,
     ] {
@@ -44,6 +47,7 @@ pub(crate) fn view(state: &MaintDesk) -> Element<'_, Message> {
         PageId::Dashboard => dashboard::view::view(state),
         PageId::Reports => reports::view::view(state),
         PageId::Settings => settings::view::view(state),
+        PageId::Debug => debug::view::view(state),
         PageId::Onboarding => onboarding::view::view(state),
         PageId::M0 => m0::view::view(state),
     };

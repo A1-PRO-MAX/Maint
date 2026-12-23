@@ -12,6 +12,7 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `maint-desk`: Added the M1 read-only MVP: first-run onboarding bridge (capabilities, explicit init, config validate/doctor, v4 hint), Quick-audit dashboard, telemetry report/log viewer, white-listed read-only MCP calls, and visible-page 5s-TTL/60s-staleness refresh gating.
 - `maint-desk`: Reworked the dashboard into a Task-Manager-style performance view with CPU/GPU/memory/disk buttons and hardware model names, one selected 60-second Canvas curve, and 1-second local sampling (maint-win32 safe APIs/NVML) that continues while unfocused or on another page and stops only when minimized or closed; added a Settings page, shared 10px rounded buttons, transparent window controls with red/gray hover states, and a borderless same-background title bar with DPI-aware 40px-diameter (20px radius) circular windowed corners concentric with the 10px close button, cleared when maximized.
 - `maint-desk`: Disk performance now renders separate live Read speed and Write speed Canvas charts (MiB/s, each with its own peak/average) instead of a single disk chart; the disk block shows both current rates while capacity details remain below.
+- `maint-desk`: Added a Debug page that runs a fixed whitelist of read-only `maint.exe` subcommands (`capabilities`, `schema`, Quick `audit`, `config validate`, `config doctor`) and displays raw formatted JSON without accepting arbitrary command text or mutation flags.
 
 ## [5.1.0] - 2026-12-20
 

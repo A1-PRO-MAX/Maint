@@ -108,6 +108,11 @@ impl CliContext {
         self.run_json(&["init", "--discover"])
     }
 
+    /// Run one of the fixed read-only maintenance CLI subcommands for local diagnostics.
+    pub fn debug_command(&self, command: DebugCommand) -> Result<CliOutput, String> {
+        self.run_json(command.args())
+    }
+
     fn validate_check(&self) -> Result<CliCheck, String> {
         let output = self.run_json(&["config", "validate"])?;
         let targets = output
@@ -147,6 +152,39 @@ impl CliContext {
             ok: output.ok && issues == 0,
             summary: format!("{issues} issues, {remaining} remaining"),
         })
+    }
+}
+
+/// Fixed diagnostic commands exposed by the Maint Desk debug page.
+///
+/// Arbitrary subcommands or extra arguments are intentionally not accepted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DebugCommand {
+    Capabilities,
+    Schema,
+    QuickAudit,
+    ConfigValidate,
+    ConfigDoctor,
+}
+
+impl DebugCommand {
+    pub const ALL: [Self; 5] = [
+        Self::Capabilities,
+        Self::Schema,
+        Self::QuickAudit,
+        Self::ConfigValidate,
+        Self::ConfigDoctor,
+    ];
+
+    #[must_use]
+    pub fn args(self) -> &'static [&'static str] {
+        match self {
+            Self::Capabilities => &["capabilities"],
+            Self::Schema => &["schema"],
+            Self::QuickAudit => &["audit", "--scope", "Quick"],
+            Self::ConfigValidate => &["config", "validate"],
+            Self::ConfigDoctor => &["config", "doctor"],
+        }
     }
 }
 

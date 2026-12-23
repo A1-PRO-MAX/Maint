@@ -87,6 +87,7 @@ pub enum PageId {
     Dashboard,
     Reports,
     Settings,
+    Debug,
     M0,
 }
 
@@ -97,6 +98,12 @@ impl PageId {
             Some(value) if value.eq_ignore_ascii_case("onboarding") => Self::Onboarding,
             Some(value) if value.eq_ignore_ascii_case("reports") => Self::Reports,
             Some(value) if value.eq_ignore_ascii_case("settings") => Self::Settings,
+            Some(value)
+                if value.eq_ignore_ascii_case("debug")
+                    || value.eq_ignore_ascii_case("diagnostics") =>
+            {
+                Self::Debug
+            }
             Some(value)
                 if value.eq_ignore_ascii_case("m0") || value.eq_ignore_ascii_case("engine") =>
             {
@@ -113,6 +120,7 @@ impl PageId {
             Self::Dashboard => "dashboard",
             Self::Reports => "reports",
             Self::Settings => "settings",
+            Self::Debug => "debug",
             Self::M0 => "m0",
         }
     }

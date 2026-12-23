@@ -16,7 +16,7 @@ pub mod settings;
 pub mod single_instance;
 pub mod types;
 
-pub use cli::{CliCheck, CliContext, CliOutput, OnboardingProbe};
+pub use cli::{CliCheck, CliContext, CliOutput, DebugCommand, OnboardingProbe};
 pub use compatibility::{
     CompatibilityIssue, CompatibilityReport, client_protocol_versions,
     report_for_discovery_rpc_error, report_for_discovery_rpc_error_with_versions,

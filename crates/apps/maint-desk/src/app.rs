@@ -1,14 +1,16 @@
 //! Iced shell that presents Maint setup, read-only dashboard/reports, and tool contracts.
 
 use crate::backend::{
-    AuditSummary, CliContext, CliOutput, CompatibilityReport, DeskLogger, DeskSettings, Discovery,
-    EngineEvent, EngineHandle, EngineSnapshot, HardwareMetric, LastOperationCache, OnboardingProbe,
-    ReadCompletion, ReadOperation, SingleInstanceError, SingleInstanceGuard, TelemetryKind,
-    WorkerConfig, check_interval_from_env, default_last_operation_path, default_settings_path,
-    ensure_default_settings_file, load_last_operation,
+    AuditSummary, CliContext, CliOutput, CompatibilityReport, DebugCommand, DeskLogger,
+    DeskSettings, Discovery, EngineEvent, EngineHandle, EngineSnapshot, HardwareMetric,
+    LastOperationCache, OnboardingProbe, ReadCompletion, ReadOperation, SingleInstanceError,
+    SingleInstanceGuard, TelemetryKind, WorkerConfig, check_interval_from_env,
+    default_last_operation_path, default_settings_path, ensure_default_settings_file,
+    load_last_operation,
 };
 use crate::pages::dashboard::monitor::{HardwareMonitorState, SAMPLE_INTERVAL};
 use crate::pages::dashboard::state::DashboardState;
+use crate::pages::debug::state::DebugState;
 use crate::pages::m0::state::{
     ContractChanges, M0PageState, PageId, UiLanguage, UiPreferences, UiTheme,
 };
@@ -85,6 +87,7 @@ pub(crate) struct MaintDesk {
     pub(crate) dashboard: DashboardState,
     pub(crate) reports: ReportsState,
     pub(crate) settings: SettingsState,
+    pub(crate) debug: DebugState,
     pub(crate) hardware: HardwareMonitorState,
     window_minimized: bool,
     pub(crate) window_maximized: bool,
@@ -133,6 +136,8 @@ pub(crate) enum Message {
     CloseWindow,
     HardwareTick(u64),
     SelectHardware(HardwareMetric),
+    RunDebugCommand(DebugCommand),
+    DebugCommandFinished(DebugCommand, Result<CliOutput, String>),
     OnboardingProbe,
     OnboardingInitialize,
     OnboardingHomeChanged(String),
@@ -161,6 +166,7 @@ fn boot() -> (MaintDesk, Task<Message>) {
         dashboard: DashboardState::default(),
         reports: ReportsState::default(),
         settings: settings_page,
+        debug: DebugState::default(),
         hardware: HardwareMonitorState::default(),
         window_minimized: false,
         window_maximized: false,
@@ -278,6 +284,11 @@ fn update(state: &mut MaintDesk, message: Message) -> Task<Message> {
         }
         Message::SelectHardware(metric) => {
             state.hardware.selected = metric;
+            Task::none()
+        }
+        Message::RunDebugCommand(command) => state.run_debug_command(command),
+        Message::DebugCommandFinished(command, result) => {
+            state.debug.finish(command, result);
             Task::none()
         }
         Message::WindowStateCheck(window_id) => {
@@ -630,6 +641,21 @@ impl MaintDesk {
         }
     }
 
+    fn run_debug_command(&mut self, command: DebugCommand) -> Task<Message> {
+        self.debug.begin(command);
+        Task::perform(
+            async move {
+                let result = WorkerConfig::discover()
+                    .map_err(|error| error.to_string())
+                    .and_then(|config| {
+                        CliContext::from_worker_config(&config).debug_command(command)
+                    });
+                (command, result)
+            },
+            |(command, result)| Message::DebugCommandFinished(command, result),
+        )
+    }
+
     fn hardware_active(&self) -> bool {
         !self.window_minimized
     }
@@ -706,7 +732,7 @@ impl MaintDesk {
                     let _ = self.start_report_refresh(kind, false);
                 }
             }
-            PageId::Onboarding | PageId::Settings | PageId::M0 => {}
+            PageId::Onboarding | PageId::Settings | PageId::Debug | PageId::M0 => {}
         }
     }
 

@@ -1,7 +1,8 @@
 //! M1 unit coverage for read-only operation parameters, result decoding, audit projection, and refresh gating.
 
 use maint_desk::backend::{
-    AuditSummary, CliContext, ReadOperation, TelemetryKind, WorkerConfig, decode_tool_result,
+    AuditSummary, CliContext, DebugCommand, ReadOperation, TelemetryKind, WorkerConfig,
+    decode_tool_result,
 };
 use maint_desk::pages::refresh::{AUTO_REFRESH_AFTER, RefreshGate, auto_refresh_due};
 use serde_json::{Value, json};
@@ -129,4 +130,30 @@ fn onboarding_probe_parses_real_v500_capabilities_when_engine_is_available() {
     assert!(!probe.platform.is_empty());
     assert_eq!(probe.validate.is_some(), probe.initialized);
     assert_eq!(probe.doctor.is_some(), probe.initialized);
+}
+
+#[test]
+fn debug_page_exposes_only_fixed_read_only_subcommands() {
+    assert_eq!(
+        DebugCommand::ALL,
+        [
+            DebugCommand::Capabilities,
+            DebugCommand::Schema,
+            DebugCommand::QuickAudit,
+            DebugCommand::ConfigValidate,
+            DebugCommand::ConfigDoctor,
+        ]
+    );
+    for command in DebugCommand::ALL {
+        let args = command.args();
+        assert!(!args.is_empty());
+        for forbidden in ["apply", "clean", "harden", "deploy", "--approve"] {
+            assert!(!args.contains(&forbidden));
+        }
+    }
+    assert_eq!(DebugCommand::Capabilities.args(), ["capabilities"]);
+    assert_eq!(
+        DebugCommand::QuickAudit.args(),
+        ["audit", "--scope", "Quick"]
+    );
 }

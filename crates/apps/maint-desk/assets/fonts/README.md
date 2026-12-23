@@ -5,10 +5,10 @@ licensed under the SIL Open Font License 1.1 (see `OFL.txt`).
 
 - Source family: Noto Sans SC Regular (`NotoSansSC-Regular`, `wght=400`)
 - Origin: Google Fonts text-subset endpoint for `font-family=Noto Sans SC`
-- Coverage: printable ASCII `U+0020..U+007E` plus all 240 non-ASCII
+- Coverage: printable ASCII `U+0020..U+007E` plus all 259 non-ASCII
   characters currently present in `src/**/*.rs` (Chinese UI strings and
   punctuation)
-- Size: 76,512 bytes; 335 cmap entries / 371 glyphs
+- Size: 81,568 bytes; 354 cmap entries / 390 glyphs
 - The font is embedded with `iced::application(...).font(...)` and used as the
   application default font; no runtime download or system font dependency.
 

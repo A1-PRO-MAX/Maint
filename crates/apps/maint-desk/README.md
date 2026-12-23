@@ -26,8 +26,9 @@ Maint Desk 的最小 M0 骨架：Iced 空壳窗口 + 常驻 stdio MCP worker + `
 
 ## M1 只读 MVP
 
-- 应用壳顶部提供 `Dashboard`（表盘）、`Reports / Logs`（报告/日志）、`Setup`（首次向导）、
-  `Engine / Tools`（原 M0 引擎/工具页）导航；`lastPage` 支持这四个页面并回退表盘。
+- 应用壳顶部提供 `Dashboard`（表盘）、`Reports / Logs`（报告/日志）、`Settings`（设置）、
+  `Debug`（调试）、`Setup`（首次向导）、`Engine / Tools`（原 M0 引擎/工具页）导航；
+  `lastPage` 支持这些页面并回退表盘。
 - **首次向导**：复用现有 `maint.exe` CLI，调用 `capabilities`（只读），再对已初始化配置执行
   `config validate` / `config doctor`；未初始化时显式点击后才运行 `init --discover`；界面提供
   home/outDir 输入并写入 `settings.json`，发现 v4 `policy.json` 时提示手动预览迁移。
@@ -56,6 +57,10 @@ Maint Desk 的最小 M0 骨架：Iced 空壳窗口 + 常驻 stdio MCP worker + `
 - **设置页**：顶部 `Settings` 入口提供浅/深主题、English/简体中文即时切换、`enginePath` /
   `home` / `outDir` 可编辑输入框（保存后重载 worker），以及手动 `Reload worker` 和跳转到
   首次向导检查的按钮；修改立即写入 `settings.json`。
+- **CLI 调试页**：顶部 `Debug` 入口提供 5 个固定只读 `maint.exe` 子命令：
+  `capabilities`、`schema`、`audit --scope Quick`、`config validate`、`config doctor`；
+  接受单个命令在后台线程运行并以格式化 JSON 显示结果。仅使用固定参数表，不接受任意命令或
+  额外参数，不包含 apply/clean/harden/deploy 或 `--approve` 等修改类入口。
 - **按钮样式**：所有页面按钮统一通过共享 `widgets::rounded_button` 包装，沿用 Iced 主按钮
   配色/悬停/禁用状态，仅将所有圆角从默认 2 px 调整为 10 px。
 - **窗口外观**：取消系统标题栏，改为与页面共用同一背景的 Iced 自绘标题栏，提供拖动区域、
