@@ -129,52 +129,133 @@ fn format_optional(value: Option<f32>, unit: &str, language: UiLanguage) -> Stri
     )
 }
 
+fn visible_points(points: Vec<(Instant, f32)>, now: Instant) -> Vec<(Instant, f32)> {
+    points
+        .into_iter()
+        .filter(|(at, _)| now.saturating_duration_since(*at) <= CHART_WINDOW)
+        .collect()
+}
+
+fn point_stats(points: &[(Instant, f32)]) -> (Option<f32>, Option<f32>, Option<f32>) {
+    let latest = points.last().map(|(_, value)| *value);
+    let maximum = points
+        .iter()
+        .map(|(_, value)| *value)
+        .fold(0.0_f32, f32::max);
+    let average = if points.is_empty() {
+        None
+    } else {
+        Some(points.iter().map(|(_, value)| *value).sum::<f32>() / points.len() as f32)
+    };
+    (latest, (maximum > 0.0).then_some(maximum), average)
+}
+
+fn rate_value(value: Option<f32>, language: UiLanguage) -> String {
+    value.map_or_else(
+        || t(language, "N/A", "不可用").to_owned(),
+        |value| format!("{value:.2} MiB/s"),
+    )
+}
+
+fn compact_rate_value(value: Option<f32>, language: UiLanguage) -> String {
+    value.map_or_else(
+        || t(language, "N/A", "不可用").to_owned(),
+        |value| format!("{value:.1}"),
+    )
+}
+
+fn chart_element<'a>(
+    points: Vec<(Instant, f32)>,
+    now: Instant,
+    y_max: f32,
+    color: Color,
+    dark: bool,
+    height: f32,
+) -> Element<'a, Message> {
+    canvas(HardwareChart {
+        points,
+        now,
+        y_max,
+        accent: color,
+        dark,
+    })
+    .width(Fill)
+    .height(Length::Fixed(height))
+    .into()
+}
+
+fn disk_chart_section<'a>(
+    language: UiLanguage,
+    points: Vec<(Instant, f32)>,
+    now: Instant,
+    color: Color,
+    dark: bool,
+    read: bool,
+) -> Element<'a, Message> {
+    let (latest, peak, average) = point_stats(&points);
+    let maximum = points
+        .iter()
+        .map(|(_, value)| *value)
+        .fold(0.0_f32, f32::max);
+    let y_max = (maximum * 1.15).max(0.5);
+    let title = if read {
+        t(language, "Read speed", "读取速度")
+    } else {
+        t(language, "Write speed", "写入速度")
+    };
+    let stats = format!(
+        "{}: {} | {}: {} | {}: {}",
+        t(language, "Now", "当前"),
+        rate_value(latest, language),
+        t(language, "Peak", "峰值"),
+        rate_value(peak, language),
+        t(language, "Average", "平均"),
+        rate_value(average, language)
+    );
+    column![
+        text(format!("{title} (MiB/s)")).size(20),
+        text(stats).size(13),
+        chart_element(points, now, y_max, color, dark, 270.0),
+    ]
+    .spacing(6)
+    .into()
+}
+
 pub(crate) fn view(state: &MaintDesk) -> Element<'_, Message> {
     let language = state.preferences.language;
     let selected = state.hardware.selected;
     let dark = state.preferences.theme == UiTheme::Dark;
     let now = Instant::now();
-    let points = state.hardware.series(selected);
-    let visible_points: Vec<(Instant, f32)> = points
-        .iter()
-        .copied()
-        .filter(|(at, _)| now.saturating_duration_since(*at) <= CHART_WINDOW)
-        .collect();
-    let latest = state.hardware.latest_value(selected);
-    let maximum = visible_points
-        .iter()
-        .map(|(_, value)| *value)
-        .fold(0.0_f32, f32::max);
-    let average = if visible_points.is_empty() {
-        None
-    } else {
-        Some(
-            visible_points.iter().map(|(_, value)| *value).sum::<f32>()
-                / visible_points.len() as f32,
-        )
-    };
-    let y_max = if matches!(selected, HardwareMetric::Cpu | HardwareMetric::Gpu) {
-        100.0
-    } else {
-        let capacity = state
-            .hardware
-            .latest
-            .as_ref()
-            .and_then(|snapshot| match selected {
-                HardwareMetric::Memory => snapshot.memory_total_gib,
-                HardwareMetric::Disk => snapshot.disk_total_gib,
-                HardwareMetric::Cpu | HardwareMetric::Gpu => None,
-            });
-        capacity.unwrap_or_else(|| (maximum * 1.15).max(1.0))
-    };
 
     let mut left = column![].spacing(8);
     for metric in HardwareMetric::ALL {
         let value = state.hardware.latest_value(metric);
         let selected_marker = if metric == selected { "● " } else { "" };
         let label = format!("{selected_marker}{}", metric_label(metric, language));
-        let value_text = format_for(metric, value, language);
-        let mut block_content = column![text(label).size(18), text(value_text).size(22)].spacing(4);
+        let (value_text, value_size) = if metric == HardwareMetric::Disk {
+            let read = state
+                .hardware
+                .latest
+                .as_ref()
+                .and_then(|snapshot| snapshot.disk_read_mib_s);
+            let write = state
+                .hardware
+                .latest
+                .as_ref()
+                .and_then(|snapshot| snapshot.disk_write_mib_s);
+            (
+                format!(
+                    "R {} | W {} MiB/s",
+                    compact_rate_value(read, language),
+                    compact_rate_value(write, language)
+                ),
+                16,
+            )
+        } else {
+            (format_for(metric, value, language), 22)
+        };
+        let mut block_content =
+            column![text(label).size(18), text(value_text).size(value_size),].spacing(4);
         if let Some(model) = hardware_model(state.hardware.latest.as_ref(), metric) {
             block_content = block_content.push(text(model).size(11));
         }
@@ -190,32 +271,77 @@ pub(crate) fn view(state: &MaintDesk) -> Element<'_, Message> {
             metric_label(selected, language),
             t(language, "performance", "性能")
         ))
-        .size(26),
-        text(format!(
-            "{}: {} | {}: {} | {}: {}",
-            t(language, "Now", "当前"),
-            format_for(selected, latest, language),
-            t(language, "Peak", "峰值"),
-            format_for(selected, (maximum > 0.0).then_some(maximum), language),
-            t(language, "Average", "平均"),
-            format_for(selected, average, language)
-        ))
-        .size(15),
+        .size(26)
     ]
     .spacing(8);
 
     if state.hardware.running {
-        right = right.push(
-            canvas(HardwareChart {
-                points: visible_points,
+        if selected == HardwareMetric::Disk {
+            let reads = visible_points(state.hardware.disk_read_series(), now);
+            let writes = visible_points(state.hardware.disk_write_series(), now);
+            right = right.push(
+                row![
+                    disk_chart_section(
+                        language,
+                        reads,
+                        now,
+                        Color::from_rgb(0.22, 0.78, 0.78),
+                        dark,
+                        true
+                    ),
+                    disk_chart_section(
+                        language,
+                        writes,
+                        now,
+                        Color::from_rgb(1.0, 0.55, 0.28),
+                        dark,
+                        false
+                    ),
+                ]
+                .spacing(14),
+            );
+        } else {
+            let points = visible_points(state.hardware.series(selected), now);
+            let (latest, peak, average) = point_stats(&points);
+            let maximum = points
+                .iter()
+                .map(|(_, value)| *value)
+                .fold(0.0_f32, f32::max);
+            let y_max = if matches!(selected, HardwareMetric::Cpu | HardwareMetric::Gpu) {
+                100.0
+            } else {
+                let capacity = state
+                    .hardware
+                    .latest
+                    .as_ref()
+                    .and_then(|snapshot| match selected {
+                        HardwareMetric::Memory => snapshot.memory_total_gib,
+                        HardwareMetric::Disk => snapshot.disk_total_gib,
+                        HardwareMetric::Cpu | HardwareMetric::Gpu => None,
+                    });
+                capacity.unwrap_or_else(|| (maximum * 1.15).max(1.0))
+            };
+            right = right.push(
+                text(format!(
+                    "{}: {} | {}: {} | {}: {}",
+                    t(language, "Now", "当前"),
+                    format_for(selected, latest, language),
+                    t(language, "Peak", "峰值"),
+                    format_for(selected, peak, language),
+                    t(language, "Average", "平均"),
+                    format_for(selected, average, language)
+                ))
+                .size(15),
+            );
+            right = right.push(chart_element(
+                points,
                 now,
                 y_max,
-                accent: accent(selected),
+                accent(selected),
                 dark,
-            })
-            .width(Fill)
-            .height(Length::Fixed(330.0)),
-        );
+                330.0,
+            ));
+        }
     } else {
         right = right.push(
             text(t(
@@ -274,7 +400,7 @@ pub(crate) fn view(state: &MaintDesk) -> Element<'_, Message> {
         audit_line.push_str(&format!(" | {}: {error}", t(language, "Error", "错误")));
     }
     content = content.push(text(audit_line).size(14));
-    if let Some(_audit) = &state.dashboard.audit {
+    if state.dashboard.audit.is_some() {
         content = content.push(
             text(format!(
                 "{}: {}",

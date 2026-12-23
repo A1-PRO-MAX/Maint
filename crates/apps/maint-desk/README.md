@@ -32,10 +32,12 @@ Maint Desk 的最小 M0 骨架：Iced 空壳窗口 + 常驻 stdio MCP worker + `
   `config validate` / `config doctor`；未初始化时显式点击后才运行 `init --discover`；界面提供
   home/outDir 输入并写入 `settings.json`，发现 v4 `policy.json` 时提示手动预览迁移。
 - **表盘/性能监控**：采用任务管理器性能页结构，初始窗口 `1180×760`：
-  - 左侧 `CPU`、`GPU`、`内存`、`磁盘` 四个按钮区块，只显示当前值；右侧只绘制当前选中
-    区块的一张 Canvas 动态曲线（60 秒窗口，最多 60 个点）；
+  - 左侧 `CPU`、`GPU`、`内存`、`磁盘` 四个按钮区块，只显示当前值；CPU/GPU/内存右侧绘制一张
+    Canvas 动态曲线，磁盘区块右侧并排显示 **读取速度 / 写入速度** 两张 Canvas 动态曲线
+    （MiB/s，60 秒窗口，最多 60 个点）；
   - CPU 利用率来自现有安全平台封装 `maint-win32::query_cpu_perf_nt`，内存来自
-    `query_os_memory_quick`，磁盘容量来自 `query_fixed_volumes`，GPU 利用率/温度/显存/功耗
+    `query_os_memory_quick`，磁盘容量来自 `query_fixed_volumes`，磁盘读写速度来自
+    `maint_win32::PdhSampler` 的磁盘累计读写字节增量（按秒换算 MiB/s），GPU 利用率/温度/显存/功耗
     来自 `query_nvidia_nvml`（无 NVML 时由 Quick audit 的 `gpuTempCelsius` 补齐温度文本）；
   - 各硬件区块和详情显示型号名：CPU 来自处理器注册表信息，GPU 来自 NVML，内存模块来自
     `Win32_PhysicalMemory` 的厂商/料号，磁盘来自 `query_physical_disks_health` 的物理盘名称；

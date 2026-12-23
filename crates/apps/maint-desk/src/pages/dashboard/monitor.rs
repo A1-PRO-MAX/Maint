@@ -15,7 +15,8 @@ pub struct HardwareSample {
     pub cpu_pct: Option<f32>,
     pub gpu_pct: Option<f32>,
     pub memory_used_gib: Option<f32>,
-    pub disk_used_gib: Option<f32>,
+    pub disk_read_mib_s: Option<f32>,
+    pub disk_write_mib_s: Option<f32>,
 }
 
 impl HardwareSample {
@@ -25,7 +26,8 @@ impl HardwareSample {
             cpu_pct: snapshot.cpu_pct,
             gpu_pct: snapshot.gpu_pct,
             memory_used_gib: snapshot.memory_used_gib,
-            disk_used_gib: snapshot.disk_used_gib,
+            disk_read_mib_s: snapshot.disk_read_mib_s,
+            disk_write_mib_s: snapshot.disk_write_mib_s,
         }
     }
 
@@ -35,12 +37,12 @@ impl HardwareSample {
             HardwareMetric::Cpu => self.cpu_pct,
             HardwareMetric::Gpu => self.gpu_pct,
             HardwareMetric::Memory => self.memory_used_gib,
-            HardwareMetric::Disk => self.disk_used_gib,
+            HardwareMetric::Disk => None,
         }
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct HardwareMonitorState {
     pub selected: HardwareMetric,
     pub latest: Option<HardwareSnapshot>,
@@ -93,9 +95,26 @@ impl HardwareMonitorState {
 
     #[must_use]
     pub fn series(&self, metric: HardwareMetric) -> Vec<(Instant, f32)> {
+        match metric {
+            HardwareMetric::Disk => Vec::new(),
+            _ => self.series_by(|sample| sample.value(metric)),
+        }
+    }
+
+    #[must_use]
+    pub fn disk_read_series(&self) -> Vec<(Instant, f32)> {
+        self.series_by(|sample| sample.disk_read_mib_s)
+    }
+
+    #[must_use]
+    pub fn disk_write_series(&self) -> Vec<(Instant, f32)> {
+        self.series_by(|sample| sample.disk_write_mib_s)
+    }
+
+    fn series_by(&self, value: impl Fn(&HardwareSample) -> Option<f32>) -> Vec<(Instant, f32)> {
         self.history
             .iter()
-            .filter_map(|sample| sample.value(metric).map(|value| (sample.at, value)))
+            .filter_map(|sample| value(sample).map(|value| (sample.at, value)))
             .collect()
     }
 
@@ -165,5 +184,32 @@ mod tests {
             fallback.latest.as_ref().and_then(|s| s.gpu_temp_c),
             Some(55.0)
         );
+    }
+
+    #[test]
+    fn disk_history_exposes_independent_read_and_write_series() {
+        let mut state = HardwareMonitorState::default();
+        let base = Instant::now();
+        for (index, (read, write)) in [(1.0, 8.0), (2.0, 4.0), (3.0, 0.0)].into_iter().enumerate() {
+            state.push_sample(
+                base + Duration::from_secs(index as u64),
+                &HardwareSnapshot {
+                    disk_read_mib_s: Some(read),
+                    disk_write_mib_s: Some(write),
+                    ..HardwareSnapshot::default()
+                },
+            );
+        }
+        let reads = state.disk_read_series();
+        let writes = state.disk_write_series();
+        assert_eq!(
+            reads.iter().map(|(_, value)| *value).collect::<Vec<_>>(),
+            vec![1.0, 2.0, 3.0]
+        );
+        assert_eq!(
+            writes.iter().map(|(_, value)| *value).collect::<Vec<_>>(),
+            vec![8.0, 4.0, 0.0]
+        );
+        assert!(state.series(HardwareMetric::Disk).is_empty());
     }
 }

@@ -20,7 +20,8 @@ impl HardwareMetric {
     pub fn unit(self) -> &'static str {
         match self {
             Self::Cpu | Self::Gpu => "%",
-            Self::Memory | Self::Disk => "GiB",
+            Self::Memory => "GiB",
+            Self::Disk => "MiB/s",
         }
     }
 }
@@ -47,6 +48,8 @@ pub struct HardwareSnapshot {
     pub disk_total_gib: Option<f32>,
     pub disk_free_gib: Option<f32>,
     pub disk_name: String,
+    pub disk_read_mib_s: Option<f32>,
+    pub disk_write_mib_s: Option<f32>,
 }
 
 impl HardwareSnapshot {
@@ -61,12 +64,18 @@ impl HardwareSnapshot {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct HardwareSampler {
     #[cfg(windows)]
     previous_cpu: Option<maint_win32::NtCpuPerfTotals>,
     #[cfg(windows)]
     static_info: Option<StaticHardwareInfo>,
+    #[cfg(windows)]
+    disk_sampler: Option<maint_win32::PdhSampler>,
+    #[cfg(windows)]
+    disk_sampler_attempted: bool,
+    #[cfg(windows)]
+    previous_disks: std::collections::BTreeMap<String, DiskRateRaw>,
 }
 
 #[cfg(windows)]
@@ -76,11 +85,22 @@ struct StaticHardwareInfo {
     disk_name: String,
 }
 
+#[cfg(windows)]
+#[derive(Debug, Clone, Copy)]
+struct DiskRateRaw {
+    ts_100ns: u64,
+    read_bytes: i64,
+    write_bytes: i64,
+}
+
 impl HardwareSampler {
     pub fn reset(&mut self) {
         #[cfg(windows)]
         {
             self.previous_cpu = None;
+            self.previous_disks.clear();
+            self.disk_sampler = None;
+            self.disk_sampler_attempted = false;
         }
     }
 
@@ -120,6 +140,7 @@ impl HardwareSampler {
             })
             .or_else(|| volumes.first());
         let gpu = maint_win32::query_nvidia_nvml();
+        let (disk_read_mib_s, disk_write_mib_s) = self.sample_disk_speeds();
         if self.static_info.is_none() {
             let disk_name = volume
                 .and_then(|value| query_system_disk_name(value.size_gb))
@@ -164,7 +185,63 @@ impl HardwareSampler {
             disk_total_gib: volume.map(|value| value.size_gb as f32),
             disk_free_gib: volume.map(|value| value.free_gb as f32),
             disk_name,
+            disk_read_mib_s,
+            disk_write_mib_s,
         }
+    }
+
+    #[cfg(windows)]
+    fn sample_disk_speeds(&mut self) -> (Option<f32>, Option<f32>) {
+        if !self.disk_sampler_attempted {
+            self.disk_sampler = maint_win32::PdhSampler::open_system_monitor(true).ok();
+            self.disk_sampler_attempted = true;
+        }
+        let snapshot = match self.disk_sampler.as_ref() {
+            Some(sampler) => match sampler.collect() {
+                Ok(snapshot) => snapshot,
+                Err(_) => {
+                    self.previous_disks.clear();
+                    return (None, None);
+                }
+            },
+            None => return (None, None),
+        };
+        let mut read_bytes_per_sec = 0.0_f64;
+        let mut write_bytes_per_sec = 0.0_f64;
+        let mut have_rate = false;
+        let mut current = std::collections::BTreeMap::new();
+        for (name, disk) in &snapshot.disks {
+            if let Some(previous) = self.previous_disks.get(name) {
+                let elapsed_secs =
+                    disk.ts_100ns.saturating_sub(previous.ts_100ns) as f64 / 10_000_000.0;
+                if elapsed_secs > 0.0 {
+                    let read_delta =
+                        disk.read_bytes.saturating_sub(previous.read_bytes).max(0) as f64;
+                    let write_delta =
+                        disk.write_bytes.saturating_sub(previous.write_bytes).max(0) as f64;
+                    read_bytes_per_sec += read_delta / elapsed_secs;
+                    write_bytes_per_sec += write_delta / elapsed_secs;
+                    have_rate = true;
+                }
+            }
+            current.insert(
+                name.clone(),
+                DiskRateRaw {
+                    ts_100ns: disk.ts_100ns,
+                    read_bytes: disk.read_bytes,
+                    write_bytes: disk.write_bytes,
+                },
+            );
+        }
+        self.previous_disks = current;
+        if !have_rate {
+            return (None, None);
+        }
+        const MIB: f64 = 1_048_576.0;
+        (
+            Some((read_bytes_per_sec / MIB) as f32),
+            Some((write_bytes_per_sec / MIB) as f32),
+        )
     }
 }
 
