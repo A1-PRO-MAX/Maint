@@ -51,6 +51,8 @@ pub fn run() -> iced::Result {
     let result = iced::application(boot, update, shell::view)
         .title("Maint Desk")
         .window_size([980.0, 720.0])
+        .font(include_bytes!("../assets/fonts/NotoSansSC-UI-Subset.ttf").as_slice())
+        .default_font(iced::Font::with_name("Noto Sans SC"))
         .theme(|state: &MaintDesk| state.preferences.theme.iced())
         .centered()
         .run();

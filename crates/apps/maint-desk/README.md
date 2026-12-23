@@ -38,6 +38,9 @@ Maint Desk 的最小 M0 骨架：Iced 空壳窗口 + 常驻 stdio MCP worker + `
   `sessions` 五类 `maint_telemetry` 只读报告，显示关键字段与格式化结构化内容。
 - **刷新策略**：数据页只在当前可见且数据过期（60 秒）时自动请求；同一数据的请求至少间隔
   5 秒并抑制并发重复请求；提供手动刷新；隐藏页面不轮询、不启动定时器。
+- **中文字体**：内嵌 Noto Sans SC Regular 的 70,932 字节 UI 子集（ASCII + 当前全部非 ASCII
+  文案字符，SIL OFL 1.1），由 Iced 应用级默认字体加载；无需系统字体或运行时下载。来源、
+  覆盖范围和再生成说明见 `assets/fonts/README.md`。
 - M1 通知/工具调用继续复用现有 `EngineClient` + actor 的 id 路由/超时机制：只读调用单通道
   串行排队，worker 重连时会重排未完成的读请求；所有只读参数由类型化构造，不接受 UI 任意
   tool 名/参数。
