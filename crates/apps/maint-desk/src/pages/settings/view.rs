@@ -2,7 +2,8 @@
 
 use crate::app::{MaintDesk, Message};
 use crate::pages::m0::state::{PageId, UiLanguage, UiTheme};
-use iced::widget::{button, column, container, row, scrollable, text, text_input};
+use crate::widgets::rounded_button as button;
+use iced::widget::{column, container, row, scrollable, text, text_input};
 use iced::{Element, Fill};
 
 fn t(language: UiLanguage, english: &'static str, chinese: &'static str) -> &'static str {

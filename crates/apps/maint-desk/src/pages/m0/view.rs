@@ -3,7 +3,8 @@
 use crate::app::{EngineState, MaintDesk, Message};
 use crate::backend::{CompatibilityReport, Discovery, ToolContract};
 use crate::pages::m0::state::{ContractChanges, M0PageState, UiLanguage};
-use iced::widget::{button, column, container, row, scrollable, text};
+use crate::widgets::rounded_button as button;
+use iced::widget::{column, container, row, scrollable, text};
 use iced::{Element, Fill};
 
 /// Render the M0 page for the current engine state.

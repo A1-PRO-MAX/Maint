@@ -4,7 +4,8 @@ use crate::app::{MaintDesk, Message};
 use crate::backend::{HardwareMetric, HardwareSnapshot};
 use crate::pages::dashboard::chart::{CHART_WINDOW, HardwareChart};
 use crate::pages::m0::state::{UiLanguage, UiTheme};
-use iced::widget::{button, canvas, column, container, row, scrollable, text};
+use crate::widgets::rounded_button as button;
+use iced::widget::{canvas, column, container, row, scrollable, text};
 use iced::{Color, Element, Fill, Length};
 use std::time::Instant;
 

@@ -3,7 +3,8 @@
 use crate::app::{MaintDesk, Message};
 use crate::pages::m0::state::PageId;
 use crate::pages::{dashboard, m0, onboarding, reports, settings};
-use iced::widget::{button, column, container, row, text};
+use crate::widgets::rounded_button as button;
+use iced::widget::{column, container, row, text};
 use iced::{Element, Fill};
 
 fn page_label(page: PageId, chinese: bool) -> &'static str {

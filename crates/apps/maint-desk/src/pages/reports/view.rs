@@ -3,7 +3,8 @@
 use crate::app::{MaintDesk, Message};
 use crate::backend::TelemetryKind;
 use crate::pages::m0::state::UiLanguage;
-use iced::widget::{button, column, container, row, scrollable, text};
+use crate::widgets::rounded_button as button;
+use iced::widget::{column, container, row, scrollable, text};
 use iced::{Element, Fill};
 use serde_json::Value;
 

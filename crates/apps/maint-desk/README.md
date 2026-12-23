@@ -54,6 +54,8 @@ Maint Desk 的最小 M0 骨架：Iced 空壳窗口 + 常驻 stdio MCP worker + `
 - **设置页**：顶部 `Settings` 入口提供浅/深主题、English/简体中文即时切换、`enginePath` /
   `home` / `outDir` 可编辑输入框（保存后重载 worker），以及手动 `Reload worker` 和跳转到
   首次向导检查的按钮；修改立即写入 `settings.json`。
+- **按钮样式**：所有页面按钮统一通过共享 `widgets::rounded_button` 包装，沿用 Iced 主按钮
+  配色/悬停/禁用状态，仅将所有圆角从默认 2 px 调整为 10 px。
 - M1 通知/工具调用继续复用现有 `EngineClient` + actor 的 id 路由/超时机制：只读调用单通道
   串行排队，worker 重连时会重排未完成的读请求；所有只读参数由类型化构造，不接受 UI 任意
   tool 名/参数。
