@@ -54,7 +54,11 @@ pub fn run() -> iced::Result {
     };
     let result = iced::application(boot, update, shell::view)
         .title("Maint Desk")
-        .window_size([1180.0, 760.0])
+        .window(iced::window::Settings {
+            size: iced::Size::new(1180.0, 760.0),
+            decorations: false,
+            ..iced::window::Settings::default()
+        })
         .font(include_bytes!("../assets/fonts/NotoSansSC-UI-Subset.ttf").as_slice())
         .default_font(iced::Font::with_name("Noto Sans SC"))
         .theme(|state: &MaintDesk| state.preferences.theme.iced())
@@ -83,6 +87,9 @@ pub(crate) struct MaintDesk {
     pub(crate) settings: SettingsState,
     pub(crate) hardware: HardwareMonitorState,
     window_minimized: bool,
+    pub(crate) window_maximized: bool,
+    window_id: Option<iced::window::Id>,
+    raw_window_id: Option<u64>,
     handle: Option<EngineHandle>,
     next_read_request_id: u64,
 }
@@ -117,6 +124,13 @@ pub(crate) enum Message {
     ReloadWorker,
     WindowStateCheck(iced::window::Id),
     WindowMinimized(Option<bool>),
+    WindowMaximized(bool),
+    WindowId(Option<iced::window::Id>),
+    RawWindowId(u64),
+    DragWindow,
+    MinimizeWindow,
+    ToggleMaximizeWindow,
+    CloseWindow,
     HardwareTick(u64),
     SelectHardware(HardwareMetric),
     OnboardingProbe,
@@ -149,6 +163,9 @@ fn boot() -> (MaintDesk, Task<Message>) {
         settings: settings_page,
         hardware: HardwareMonitorState::default(),
         window_minimized: false,
+        window_maximized: false,
+        window_id: None,
+        raw_window_id: None,
         handle: None,
         next_read_request_id: 0,
     };
@@ -165,7 +182,12 @@ fn boot() -> (MaintDesk, Task<Message>) {
     let hardware_task = state.sync_hardware_monitoring();
     (
         state,
-        Task::batch([engine_task, probe_onboarding(), hardware_task]),
+        Task::batch([
+            engine_task,
+            probe_onboarding(),
+            hardware_task,
+            iced::window::latest().map(Message::WindowId),
+        ]),
     )
 }
 
@@ -258,15 +280,44 @@ fn update(state: &mut MaintDesk, message: Message) -> Task<Message> {
             state.hardware.selected = metric;
             Task::none()
         }
-        Message::WindowStateCheck(window_id) => {
-            iced::window::is_minimized(window_id).map(Message::WindowMinimized)
-        }
+        Message::WindowStateCheck(window_id) => Task::batch([
+            iced::window::is_minimized(window_id).map(Message::WindowMinimized),
+            iced::window::is_maximized(window_id).map(Message::WindowMaximized),
+        ]),
         Message::WindowMinimized(minimized) => {
             if let Some(minimized) = minimized {
                 state.window_minimized = minimized;
             }
             state.sync_hardware_monitoring()
         }
+        Message::WindowMaximized(maximized) => {
+            state.window_maximized = maximized;
+            state.apply_window_corners();
+            Task::none()
+        }
+        Message::WindowId(Some(window_id)) => {
+            state.window_id = Some(window_id);
+            iced::window::raw_id::<Message>(window_id).map(Message::RawWindowId)
+        }
+        Message::WindowId(None) => Task::none(),
+        Message::RawWindowId(raw_window_id) => {
+            state.raw_window_id = Some(raw_window_id);
+            state.apply_window_corners();
+            Task::none()
+        }
+        Message::DragWindow => state.window_id.map_or_else(Task::none, iced::window::drag),
+        Message::MinimizeWindow => {
+            let Some(window_id) = state.window_id else {
+                return Task::none();
+            };
+            state.window_minimized = true;
+            let _ = state.sync_hardware_monitoring();
+            iced::window::minimize(window_id, true)
+        }
+        Message::ToggleMaximizeWindow => state.window_id.map_or_else(Task::none, |window_id| {
+            iced::window::toggle_maximize(window_id)
+        }),
+        Message::CloseWindow => state.window_id.map_or_else(Task::none, iced::window::close),
         Message::HardwareTick(generation) => state.handle_hardware_tick(generation),
         Message::SelectTheme(theme) => {
             state.select_theme(theme);
@@ -577,6 +628,16 @@ impl MaintDesk {
 
     fn hardware_active(&self) -> bool {
         !self.window_minimized
+    }
+
+    fn apply_window_corners(&self) {
+        #[cfg(windows)]
+        if let Some(raw_window_id) = self.raw_window_id {
+            let _ = maint_win32::window_chrome::set_window_rounded_corners(
+                raw_window_id as isize,
+                !self.window_maximized,
+            );
+        }
     }
 
     /// Start or stop the visible-only sampler when page/focus changes.

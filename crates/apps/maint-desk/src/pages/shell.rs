@@ -4,8 +4,8 @@ use crate::app::{MaintDesk, Message};
 use crate::pages::m0::state::PageId;
 use crate::pages::{dashboard, m0, onboarding, reports, settings};
 use crate::widgets::rounded_button as button;
-use iced::widget::{column, container, row, text};
-use iced::{Element, Fill};
+use iced::widget::{column, container, mouse_area, row, text};
+use iced::{Alignment, Element, Fill};
 
 fn page_label(page: PageId, chinese: bool) -> &'static str {
     match (page, chinese) {
@@ -48,8 +48,30 @@ pub(crate) fn view(state: &MaintDesk) -> Element<'_, Message> {
         PageId::M0 => m0::view::view(state),
     };
 
-    column![container(navigation).padding([12, 20]).width(Fill), page]
-        .width(Fill)
-        .height(Fill)
-        .into()
+    let drag_region = mouse_area(
+        container(text("Maint Desk").size(13))
+            .padding([5, 10])
+            .width(Fill),
+    )
+    .on_press(Message::DragWindow)
+    .on_double_click(Message::ToggleMaximizeWindow);
+    let maximize_label = "□";
+    let window_controls = row![
+        button("—").on_press(Message::MinimizeWindow),
+        button(maximize_label).on_press(Message::ToggleMaximizeWindow),
+        button("×").on_press(Message::CloseWindow),
+    ]
+    .spacing(4);
+    let title_bar = container(row![drag_region, window_controls].align_y(Alignment::Center))
+        .padding([4, 10])
+        .width(Fill);
+
+    column![
+        title_bar,
+        container(navigation).padding([8, 20]).width(Fill),
+        page
+    ]
+    .width(Fill)
+    .height(Fill)
+    .into()
 }

@@ -38,6 +38,8 @@ pub mod usn_journal;
 pub mod vhd_compact;
 pub mod win_event_log;
 #[cfg(feature = "win32-admin-com")]
+pub mod window_chrome;
+#[cfg(feature = "win32-admin-com")]
 pub mod wmi_storage;
 pub mod wof;
 

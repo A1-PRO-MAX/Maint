@@ -18,6 +18,7 @@ mimalloc-purge = ["dep:mimalloc"]
 win32-admin-com = [
     "dep:windows",
     "windows/Win32_Graphics_Dxgi",
+    "windows/Win32_Graphics_Dwm",
     "windows/Win32_System_Wmi",
     "windows/Win32_System_Ole",
     "windows/Win32_System_Variant",
