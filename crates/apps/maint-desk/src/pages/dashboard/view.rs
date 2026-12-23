@@ -78,23 +78,47 @@ fn block_summary(
                 format_optional(snapshot.gpu_power_w, "W", language)
             )
         }
-        HardwareMetric::Memory => format!(
-            "{}: {} / {} | {}: {}",
-            t(language, "Used", "已用"),
-            format_optional(snapshot.memory_used_gib, "GiB", language),
-            format_optional(snapshot.memory_total_gib, "GiB", language),
-            t(language, "Commit", "提交"),
-            format_optional(snapshot.memory_commit_pct, "%", language)
+        HardwareMetric::Memory => model_with_details(
+            &snapshot.memory_name,
+            format!(
+                "{}: {} / {} | {}: {}",
+                t(language, "Used", "已用"),
+                format_optional(snapshot.memory_used_gib, "GiB", language),
+                format_optional(snapshot.memory_total_gib, "GiB", language),
+                t(language, "Commit", "提交"),
+                format_optional(snapshot.memory_commit_pct, "%", language)
+            ),
         ),
-        HardwareMetric::Disk => format!(
-            "{}: {} / {} | {}: {}",
-            t(language, "Used", "已用"),
-            format_optional(snapshot.disk_used_gib, "GiB", language),
-            format_optional(snapshot.disk_total_gib, "GiB", language),
-            t(language, "Free", "可用"),
-            format_optional(snapshot.disk_free_gib, "GiB", language)
+        HardwareMetric::Disk => model_with_details(
+            &snapshot.disk_name,
+            format!(
+                "{}: {} / {} | {}: {}",
+                t(language, "Used", "已用"),
+                format_optional(snapshot.disk_used_gib, "GiB", language),
+                format_optional(snapshot.disk_total_gib, "GiB", language),
+                t(language, "Free", "可用"),
+                format_optional(snapshot.disk_free_gib, "GiB", language)
+            ),
         ),
     }
+}
+
+fn model_with_details(model: &str, details: String) -> String {
+    if model.trim().is_empty() {
+        details
+    } else {
+        format!("{model}\n{details}")
+    }
+}
+
+fn hardware_model(snapshot: Option<&HardwareSnapshot>, metric: HardwareMetric) -> Option<&str> {
+    let model = match metric {
+        HardwareMetric::Cpu => snapshot?.cpu_name.as_str(),
+        HardwareMetric::Gpu => snapshot?.gpu_name.as_str(),
+        HardwareMetric::Memory => snapshot?.memory_name.as_str(),
+        HardwareMetric::Disk => snapshot?.disk_name.as_str(),
+    };
+    (!model.trim().is_empty()).then_some(model)
 }
 
 fn format_optional(value: Option<f32>, unit: &str, language: UiLanguage) -> String {
@@ -149,13 +173,13 @@ pub(crate) fn view(state: &MaintDesk) -> Element<'_, Message> {
         let selected_marker = if metric == selected { "● " } else { "" };
         let label = format!("{selected_marker}{}", metric_label(metric, language));
         let value_text = format_for(metric, value, language);
-        let block = button(
-            container(column![text(label).size(18), text(value_text).size(22),].spacing(4))
-                .padding(10)
-                .width(Fill),
-        )
-        .on_press(Message::SelectHardware(metric))
-        .width(Fill);
+        let mut block_content = column![text(label).size(18), text(value_text).size(22)].spacing(4);
+        if let Some(model) = hardware_model(state.hardware.latest.as_ref(), metric) {
+            block_content = block_content.push(text(model).size(11));
+        }
+        let block = button(container(block_content).padding(10).width(Fill))
+            .on_press(Message::SelectHardware(metric))
+            .width(Fill);
         left = left.push(block);
     }
 
@@ -195,8 +219,8 @@ pub(crate) fn view(state: &MaintDesk) -> Element<'_, Message> {
         right = right.push(
             text(t(
                 language,
-                "Hardware sampling is paused while Maint Desk is in the background.",
-                "Maint Desk 在后台时已暂停硬件采样。",
+                "Maint Desk is minimized; hardware sampling is paused.",
+                "Maint Desk 已最小化，硬件采样已暂停。",
             ))
             .size(16),
         );
@@ -212,8 +236,8 @@ pub(crate) fn view(state: &MaintDesk) -> Element<'_, Message> {
             state.hardware.sample_count(),
             t(
                 language,
-                "1 sample/second while focused",
-                "前台时每秒 1 个样本"
+                "1 sample/second while not minimized",
+                "未最小化时每秒 1 个样本"
             )
         ))
         .size(13),
@@ -223,8 +247,8 @@ pub(crate) fn view(state: &MaintDesk) -> Element<'_, Message> {
         text(t(language, "Performance", "性能监控")).size(28),
         text(t(
             language,
-            "Local hardware observations update only while the dashboard is visible and the window is focused.",
-            "本地硬件观测仅在表盘可见且窗口处于前台时更新。",
+            "Local hardware observations update while Maint Desk is open and not minimized.",
+            "Maint Desk 打开且未最小化时，本地硬件观测会持续更新。",
         ))
         .size(14),
         row![left.width(Length::Fixed(230.0)), right].spacing(18),

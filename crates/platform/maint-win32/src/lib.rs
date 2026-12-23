@@ -221,8 +221,8 @@ pub use vhd_compact::{VhdCompactResult, compact_vhdx_native};
 #[cfg(feature = "win32-admin-com")]
 pub use wmi_storage::{
     MmAgentStatus, PhysicalDiskHealth, VideoAdapterStatus, VolumeDevDriveInfo,
-    configure_defender_exclusions_and_cpu, query_mmagent_status, query_physical_disks_health,
-    query_video_controllers, query_volumes_devdrive_info,
+    configure_defender_exclusions_and_cpu, query_memory_hardware_name, query_mmagent_status,
+    query_physical_disks_health, query_video_controllers, query_volumes_devdrive_info,
 };
 pub use wof::{
     DEFAULT_LZX_MIN_BYTES, DEFAULT_WOF_ENTROPY_SKIP_THRESHOLD, LzxCompressSummary, WofAlgorithm,

@@ -42,9 +42,11 @@ pub struct HardwareSnapshot {
     pub memory_used_gib: Option<f32>,
     pub memory_total_gib: Option<f32>,
     pub memory_commit_pct: Option<f32>,
+    pub memory_name: String,
     pub disk_used_gib: Option<f32>,
     pub disk_total_gib: Option<f32>,
     pub disk_free_gib: Option<f32>,
+    pub disk_name: String,
 }
 
 impl HardwareSnapshot {
@@ -63,6 +65,15 @@ impl HardwareSnapshot {
 pub struct HardwareSampler {
     #[cfg(windows)]
     previous_cpu: Option<maint_win32::NtCpuPerfTotals>,
+    #[cfg(windows)]
+    static_info: Option<StaticHardwareInfo>,
+}
+
+#[cfg(windows)]
+#[derive(Debug, Default)]
+struct StaticHardwareInfo {
+    memory_name: String,
+    disk_name: String,
 }
 
 impl HardwareSampler {
@@ -109,6 +120,26 @@ impl HardwareSampler {
             })
             .or_else(|| volumes.first());
         let gpu = maint_win32::query_nvidia_nvml();
+        if self.static_info.is_none() {
+            let disk_name = volume
+                .and_then(|value| query_system_disk_name(value.size_gb))
+                .unwrap_or_default();
+            let memory_name = maint_win32::query_memory_hardware_name().unwrap_or_default();
+            self.static_info = Some(StaticHardwareInfo {
+                memory_name,
+                disk_name,
+            });
+        }
+        let memory_name = self
+            .static_info
+            .as_ref()
+            .map(|info| info.memory_name.clone())
+            .unwrap_or_default();
+        let disk_name = self
+            .static_info
+            .as_ref()
+            .map(|info| info.disk_name.clone())
+            .unwrap_or_default();
 
         HardwareSnapshot {
             cpu_pct,
@@ -128,9 +159,11 @@ impl HardwareSampler {
             memory_used_gib: memory.as_ref().map(|value| value.used_gb as f32),
             memory_total_gib: memory.as_ref().map(|value| value.total_gb as f32),
             memory_commit_pct: memory.as_ref().map(|value| value.commit_pct as f32),
+            memory_name,
             disk_used_gib: volume.map(|value| (value.size_gb - value.free_gb).max(0.0) as f32),
             disk_total_gib: volume.map(|value| value.size_gb as f32),
             disk_free_gib: volume.map(|value| value.free_gb as f32),
+            disk_name,
         }
     }
 }
@@ -146,6 +179,25 @@ fn cpu_utilization(
     }
     let idle_delta = (current.idle_100ns - previous.idle_100ns).max(0) as f64;
     Some(((1.0 - idle_delta / elapsed).clamp(0.0, 1.0) * 100.0) as f32)
+}
+
+#[cfg(windows)]
+fn query_system_disk_name(volume_size_gb: f64) -> Option<String> {
+    let disks = maint_win32::query_physical_disks_health();
+    let mut best: Option<&maint_win32::PhysicalDiskHealth> = None;
+    let mut best_difference = f64::INFINITY;
+    for disk in &disks {
+        if disk.name.trim().is_empty() || disk.size_gb <= 0.0 {
+            continue;
+        }
+        let difference = (disk.size_gb - volume_size_gb).abs();
+        if difference < best_difference {
+            best = Some(disk);
+            best_difference = difference;
+        }
+    }
+    let disk = best?;
+    (best_difference <= (volume_size_gb * 0.1).max(8.0)).then(|| disk.name.trim().to_owned())
 }
 
 #[cfg(all(test, windows))]

@@ -82,7 +82,7 @@ pub(crate) struct MaintDesk {
     pub(crate) reports: ReportsState,
     pub(crate) settings: SettingsState,
     pub(crate) hardware: HardwareMonitorState,
-    window_focused: bool,
+    window_minimized: bool,
     handle: Option<EngineHandle>,
     next_read_request_id: u64,
 }
@@ -115,7 +115,8 @@ pub(crate) enum Message {
     SettingsOutDirChanged(String),
     SaveSettingsPaths,
     ReloadWorker,
-    WindowFocusChanged(bool),
+    WindowStateCheck(iced::window::Id),
+    WindowMinimized(Option<bool>),
     HardwareTick(u64),
     SelectHardware(HardwareMetric),
     OnboardingProbe,
@@ -147,7 +148,7 @@ fn boot() -> (MaintDesk, Task<Message>) {
         reports: ReportsState::default(),
         settings: settings_page,
         hardware: HardwareMonitorState::default(),
-        window_focused: true,
+        window_minimized: false,
         handle: None,
         next_read_request_id: 0,
     };
@@ -257,8 +258,13 @@ fn update(state: &mut MaintDesk, message: Message) -> Task<Message> {
             state.hardware.selected = metric;
             Task::none()
         }
-        Message::WindowFocusChanged(focused) => {
-            state.window_focused = focused;
+        Message::WindowStateCheck(window_id) => {
+            iced::window::is_minimized(window_id).map(Message::WindowMinimized)
+        }
+        Message::WindowMinimized(minimized) => {
+            if let Some(minimized) = minimized {
+                state.window_minimized = minimized;
+            }
             state.sync_hardware_monitoring()
         }
         Message::HardwareTick(generation) => state.handle_hardware_tick(generation),
@@ -447,13 +453,13 @@ fn commit_snapshot(state: &mut MaintDesk, snapshot: EngineSnapshot) {
 
 impl MaintDesk {
     fn subscription(_state: &Self) -> Subscription<Message> {
-        iced::event::listen_with(|event, _status, _window| match event {
-            iced::Event::Window(iced::window::Event::Focused) => {
-                Some(Message::WindowFocusChanged(true))
-            }
-            iced::Event::Window(iced::window::Event::Unfocused) => {
-                Some(Message::WindowFocusChanged(false))
-            }
+        iced::event::listen_with(|event, _status, window| match event {
+            iced::Event::Window(
+                iced::window::Event::Focused
+                | iced::window::Event::Unfocused
+                | iced::window::Event::Resized(_)
+                | iced::window::Event::Opened { .. },
+            ) => Some(Message::WindowStateCheck(window)),
             _ => None,
         })
     }
@@ -570,7 +576,7 @@ impl MaintDesk {
     }
 
     fn hardware_active(&self) -> bool {
-        self.window_focused && self.preferences.last_page == PageId::Dashboard
+        !self.window_minimized
     }
 
     /// Start or stop the visible-only sampler when page/focus changes.
@@ -625,7 +631,7 @@ impl MaintDesk {
         let now = Instant::now();
         match self.preferences.last_page {
             PageId::Dashboard => {
-                if self.window_focused && auto_refresh_due(self.dashboard.last_success, now) {
+                if !self.window_minimized && auto_refresh_due(self.dashboard.last_success, now) {
                     let _ = self.start_dashboard_refresh(false);
                 }
             }

@@ -25,7 +25,8 @@ cargo tree -p maint-desk -e features --depth 1
 ```
 
 The Windows target also directly depends on the in-repository `maint-win32`
-crate (default features disabled) for the safe PDH/NVML/volume APIs used by the
+crate (default features disabled, `win32-admin-com` enabled for read-only WMI
+model names) for the safe CPU/memory/disk/NVML/volume APIs used by the
 dashboard sampler. No new external sampler runtime or service is introduced.
 
 ## Known dependency exceptions
