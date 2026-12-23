@@ -9,10 +9,9 @@ use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, DeleteObject, HGDIOBJ, S
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
 
-/// Logical outer radius for the windowed window region. The title-bar close
-/// button uses a 10 px radius with 10 px top/right insets, so an outer radius of
-/// 20 px makes the two arcs concentric at every DPI.
-pub const WINDOW_CORNER_RADIUS_LOGICAL: i32 = 20;
+/// Logical outer radius for the windowed window region. The requested corner
+/// diameter is 60 px, i.e. a 30 px radius (scaled by the window DPI).
+pub const WINDOW_CORNER_RADIUS_LOGICAL: i32 = 30;
 
 /// Apply circular windowed corners via a rounded window region, or clear the
 /// region when maximized.
